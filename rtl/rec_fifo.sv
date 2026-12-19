@@ -13,7 +13,8 @@
 module rec_fifo
   import syn_pkg::*;
 #(
-    parameter int DEPTH = 32
+    parameter int DEPTH = 32,
+    parameter int NBQ = 2                 // block records the reconstruction stage holds: at most NBQ - 1 taken records wait in the queue (K60-208)
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -113,6 +114,7 @@ module rec_fifo
     endfunction
     logic [DEPTH-1:0] sc_hi, sc_head, sc_s, sc_b, sc_t, sc_r, sc_ev, sc_f1, sc_f2;
     logic             sc_b1, sc_b2;
+    logic [AW:0]      sc_nt;                              // taken block records in the queue
     always_comb begin
         for (int j = 0; j < DEPTH; j++) begin
             logic in_q;
@@ -124,13 +126,17 @@ module rec_fifo
             sc_t[j] = in_q && (kind_q[j] == 2'd1) && taken_q[j];
             sc_r[j] = srow_q[j];
         end
-        sc_ev = sc_s | sc_b | sc_t;
+        // records already taken are passed over (K60-208); how many may wait is the count below. With NBQ = 2 this is the
+        // rule as it was: every taken record lies before every untaken one, so one taken record anywhere stopped the scan
+        sc_ev = sc_s | sc_b;
+        sc_nt = '0;
+        for (int j = 0; j < DEPTH; j++) sc_nt = sc_nt + (AW + 1)'(sc_t[j]);
         sc_f1 = first_from(sc_ev, sc_hi);
         sc_f2 = first_from(sc_ev & ~sc_f1, sc_hi);
         sc_b1 = |(sc_f1 & sc_b);
         sb_passed = |(sc_f1 & sc_s & sc_r & ~sc_head);
         sc_b2 = sb_passed && |(sc_f2 & sc_b);
-        nb_found = sc_b1 || sc_b2;
+        nb_found = (sc_b1 || sc_b2) && (sc_nt < (AW + 1)'(NBQ - 1));
         nb_scan = sc_b1 ? onehot_idx(sc_f1) : sc_b2 ? onehot_idx(sc_f2) : rd;
         sb_scan = sb_passed ? onehot_idx(sc_f1) : rd;
     end
