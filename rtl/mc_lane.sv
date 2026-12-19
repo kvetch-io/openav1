@@ -6,8 +6,8 @@
 // through a pair of 4-sample write streams (two words a clock). A second lane lets the chroma runs of a block be
 // fetched, filtered and written while the first lane works on its luma runs.
 //
-// What recon_top keeps: which strips come here, the count of runs started and finished per block parity (start /
-// done pulses with the run's parity, and pend: a queued run of that parity), and the rule for the write streams
+// What recon_top keeps: which strips come here, the count of runs started and finished per block slot (start /
+// done pulses with the run's slot, and pend: a queued run of that slot), and the rule for the write streams
 // (v_hold: the lane takes no run into its vertical side while another writer owns its write ports; v_active: a run
 // is in or waiting for the vertical side or has words on their way).
 //
@@ -20,7 +20,8 @@ module mc_lane #(
     parameter int FBY = 9,
     parameter int RING = 16,                                 // ref_fetch line buffers
     parameter int HW8 = 0,                                   // 1: eight patch words a cycle from the fetch into the filter (ref_fetch / mc_filt HW8, K60-153)
-    parameter int PK10 = 0                                   // 1: the fetch reads packed 10-bit pictures too (ref_fetch PK10, K60-164)
+    parameter int PK10 = 0,                                  // 1: the fetch reads packed 10-bit pictures too (ref_fetch PK10, K60-164)
+    parameter int NBQ = 2                                    // block records recon_top holds: the slots a run is counted by (K60-208)
 ) (
     input  logic          clk,
     input  logic          rst,
@@ -61,13 +62,13 @@ module mc_lane #(
     input  logic [PXW-1:0] q_px,                             // strip origin in its plane
     input  logic [PXW-1:0] q_py,
     input  logic [1:0]    q_pl,
-    input  logic          q_slot,                             // the block's parity
+    input  logic [$clog2(NBQ)-1:0] q_slot,                   // the block's slot
     // ---- for recon_top's tracker and its write-port rule ----
-    output logic          start,                             // a run starts (pulse), of a block of parity start_slot
-    output logic          start_slot,
+    output logic          start,                             // a run starts (pulse), of the block in slot start_slot
+    output logic [$clog2(NBQ)-1:0] start_slot,
     output logic          done,                              // a run has finished and its last word has left (pulse)
-    output logic          done_slot,
-    output logic [1:0]    pend,                              // per parity: a queued run that has not started
+    output logic [$clog2(NBQ)-1:0] done_slot,
+    output logic [NBQ-1:0] pend,                             // per slot: a queued run that has not started
     input  logic          v_hold,
     output logic          v_active,
     output logic          err,                               // sticky: a reference read answered with an error
@@ -118,7 +119,8 @@ module mc_lane #(
     logic [1:0]  pq_h, pq_t, pq_n;
     logic        pq_empty, pq_full, qh_ready, run_go, rec_held;
     logic [2:0]  qh_d;
-    logic [2:0]  pq_seq [0:1]; logic pq_buf [0:1], pq_slot [0:1], pq_chase [0:1], pq_l [0:1], pq_warp [0:1]; logic [1:0] pq_trim [0:1], st_trim;
+    logic [2:0]  pq_seq [0:1]; logic pq_buf [0:1], pq_chase [0:1], pq_l [0:1], pq_warp [0:1]; logic [1:0] pq_trim [0:1], st_trim;
+    logic [$clog2(NBQ)-1:0] pq_slot [0:1];
     logic [6:0]  pq_sw [0:1], pq_sh [0:1];
     logic [1:0]  pq_i0 [0:1], pq_i1 [0:1], pq_pl [0:1];
     logic [9:0]  pq_xf0 [0:1], pq_yf0 [0:1];
@@ -129,7 +131,7 @@ module mc_lane #(
     logic [PXW-1:0] pq_px [0:1], pq_py [0:1];
     // ---------------------------------------------------------------- run records (four: mc_filt keeps four runs alive)
     logic [PXW-1:0] rq_px [0:3], rq_py [0:3];
-    logic [1:0]  rq_pl [0:3]; logic rq_slot [0:3];
+    logic [1:0]  rq_pl [0:3]; logic [$clog2(NBQ)-1:0] rq_slot [0:3];
     assign pq_n = pq_t - pq_h;
     assign pq_empty = (pq_n == 2'd0); assign pq_full = (pq_n == 2'd2);
     assign qh_d = done_cnt - pq_seq[pq_h[0]];
@@ -149,14 +151,14 @@ module mc_lane #(
         logic [6:0] w, h, r_lo, r_hi;
         logic chase, warp; logic [1:0] trim; logic [6:0] sw, sh; logic [1:0] i0, i1; logic [9:0] xf0, yf0; logic [11:0] xs, ys;
         logic signed [15:0] wa, wb, wg, wd; logic [15:0] wsx, wsy; logic [2:0] mode; logic [4:0] wt0, wt1;
-        logic [PXW-1:0] px, py; logic [1:0] pl; logic slot;
+        logic [PXW-1:0] px, py; logic [1:0] pl; logic [$clog2(NBQ)-1:0] slot;
     } strip_t;
     strip_t      sq [SQ];
     strip_t      sh_;                                        // the head
     logic [$clog2(SQ)-1:0] sq_h, sq_t;
     logic [$clog2(SQ):0]   sq_n;
     logic        s_acc;                                      // the head goes to the fetch engine and its run to the queue
-    logic [1:0]  sq_pend;
+    logic [NBQ-1:0] sq_pend;
     assign sh_ = sq[sq_h];
     assign req_acc = req_valid && (sq_n != ($clog2(SQ)+1)'(SQ));
     assign s_acc = (sq_n != '0) && rf_req_ready && !pq_full;
@@ -165,15 +167,16 @@ module mc_lane #(
     // any entry once the FIFO had wrapped, never counted as pending, and a block's transforms were taken while its
     // chroma strips still waited here: te4_tall frame 5 on two stages, 2026-11-29, BUG-35)
     always_comb begin
-        sq_pend = 2'b00;
+        sq_pend = '0;
         for (int i = 0; i < SQ; i++) begin
             logic [$clog2(SQ)-1:0] d;
             d = ($clog2(SQ))'(i) - sq_h;
             if ({1'b0, d} < sq_n) sq_pend[sq[i].slot] = 1'b1;
         end
     end
-    assign pend[0] = (pq_n != 2'd0 && pq_slot[pq_h[0]] == 1'b0) || (pq_n == 2'd2 && pq_slot[!pq_h[0]] == 1'b0) || sq_pend[0];
-    assign pend[1] = (pq_n != 2'd0 && pq_slot[pq_h[0]] == 1'b1) || (pq_n == 2'd2 && pq_slot[!pq_h[0]] == 1'b1) || sq_pend[1];
+    generate for (genvar p = 0; p < NBQ; p++) begin : g_pend
+        assign pend[p] = (pq_n != 2'd0 && pq_slot[pq_h[0]] == ($clog2(NBQ))'(p)) || (pq_n == 2'd2 && pq_slot[!pq_h[0]] == ($clog2(NBQ))'(p)) || sq_pend[p];
+    end endgenerate
     always_ff @(posedge clk) begin
         if (rst) begin sq_h <= '0; sq_t <= '0; sq_n <= '0; end
         else begin

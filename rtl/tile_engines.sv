@@ -28,7 +28,8 @@ module tile_engines
     parameter int SPL2W = 5,
     parameter int CQ_DEPTH = 16384,           // entries of each engine's coefficient store (coef_rd)
     parameter int EVQ_DEPTH = 4096,           // events of each engine's deep store (ev_store)
-    parameter int BRQ_DEPTH = 512             // block records of each engine's deep store
+    parameter int BRQ_DEPTH = 512,            // block records of each engine's deep store
+    parameter int NBQ = 2                     // block records the reconstruction stage holds (rec_fifo NBQ, K60-208)
 ) (
     input  logic              clk,
     input  logic              rst,
@@ -77,11 +78,11 @@ module tile_engines
     output blk_rec_t          ev_blk,
     output tx_rec_t           ev_tx,
     input  logic              ev_pop,
-    output logic              ev_slot,         // early block take (rec_fifo): the head's block parity, a taken head, the next block record
+    output logic [$clog2(NBQ)-1:0] ev_slot,   // early block take (rec_fifo): the head's block slot, a taken head, the next block record
     output logic              ev_taken,
     output logic              nb_valid,
     output blk_rec_t          nb_blk,
-    output logic              nb_slot,
+    output logic [$clog2(NBQ)-1:0] nb_slot,
     output logic              nb_at_head,
     input  logic              nb_pop,
     output logic              nb_sb,          // rec_fifo: the record offered is behind a superblock start whose clear is owed
@@ -139,7 +140,8 @@ module tile_engines
     blk_rec_t    h_blk [TE];
     tx_rec_t     h_tx [TE];
     logic [TE-1:0] h_pop;
-    logic [TE-1:0] h_slot, h_taken, h_nb_valid, h_nb_slot, h_nb_at_head, h_nb_pop, h_nb_sb, h_nb_sb_ack, h_sb_early;
+    logic [$clog2(NBQ)-1:0] h_slot [TE], h_nb_slot [TE];
+    logic [TE-1:0] h_taken, h_nb_valid, h_nb_at_head, h_nb_pop, h_nb_sb, h_nb_sb_ack, h_sb_early;
     logic [MIW-1:0] h_nb_sb_r [TE], h_nb_sb_c [TE];
     blk_rec_t    h_nb_blk [TE];
     logic [TE-1:0] mask;                                      // the engines of this tile row (eng_mask, or engine 0)
@@ -206,7 +208,7 @@ module tile_engines
                       .out_valid(s_valid[e]), .out_kind(s_kind[e]), .out_sb_r(s_sb_r[e]), .out_sb_c(s_sb_c[e]), .out_blk(s_blk[e]), .out_tx(s_tx[e]),
                       .out_ready(s_ready[e]), .any(s_any[e]), .ev_count(s_ev_count[e]), .br_count(s_br_count[e]));
         assign q_any[e] = h_valid[e] || s_any[e];
-        rec_fifo u_q (.clk, .rst, .flush(e_start[e]), .in_valid(s_valid[e]), .in_kind(s_kind[e]), .in_sb_r(s_sb_r[e]), .in_sb_c(s_sb_c[e]),
+        rec_fifo #(.NBQ(NBQ)) u_q (.clk, .rst, .flush(e_start[e]), .in_valid(s_valid[e]), .in_kind(s_kind[e]), .in_sb_r(s_sb_r[e]), .in_sb_c(s_sb_c[e]),
                       .in_blk(s_blk[e]), .in_tx(s_tx[e]), .in_ready(s_ready[e]),
                       .ev_valid(h_valid[e]), .ev_kind(h_kind[e]), .ev_sb_r(h_sb_r[e]), .ev_sb_c(h_sb_c[e]), .ev_blk(h_blk[e]), .ev_tx(h_tx[e]),
                       .ev_pop(h_pop[e]), .ev_slot(h_slot[e]), .ev_taken(h_taken[e]),
@@ -339,11 +341,11 @@ module tile_engines
     assign ev_sb_c  = h_sb_c[cur];
     assign ev_blk   = h_blk[cur];
     assign ev_tx    = h_tx[cur];
-    assign ev_slot   = h_slot[cur];
+    assign ev_slot  = h_slot[cur];
     assign ev_taken = h_taken[cur];
     assign nb_valid = h_nb_valid[cur] && !(TE > 1 && (new_row || exhausted[cur]));
     assign nb_blk   = h_nb_blk[cur];
-    assign nb_slot   = h_nb_slot[cur];
+    assign nb_slot  = h_nb_slot[cur];
     assign nb_at_head = h_nb_at_head[cur];
     assign nb_sb = h_nb_sb[cur] && nb_valid;
     assign nb_sb_r = h_nb_sb_r[cur];
