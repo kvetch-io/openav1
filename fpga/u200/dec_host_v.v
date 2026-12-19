@@ -15,7 +15,8 @@ module dec_host_v #(
     parameter REF_RING = 16,
     parameter HW8 = 0,
     parameter RCH2 = 0,
-    parameter PK10 = 0
+    parameter PK10 = 0,
+    parameter NBQ = 2
 ) (
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 clk CLK" *)
     (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_axi:m_axi:m_rf_axi:m_rf2_axi, ASSOCIATED_RESET aresetn" *)
@@ -120,7 +121,7 @@ module dec_host_v #(
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi RVALID" *) input  wire        m_rf2_axi_rvalid,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_rf2_axi RREADY" *) output wire        m_rf2_axi_rready
 );
-    dec_host #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .REF_RING(REF_RING), .HW8(HW8), .RCH2(RCH2), .PK10(PK10)) u (
+    dec_host #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .REF_RING(REF_RING), .HW8(HW8), .RCH2(RCH2), .PK10(PK10), .NBQ(NBQ)) u (
         .clk(clk), .clk2x(clk2x), .phase(phase), .aresetn(aresetn),
         .s_axi_awaddr(s_axi_awaddr), .s_axi_awvalid(s_axi_awvalid), .s_axi_awready(s_axi_awready),
         .s_axi_wdata(s_axi_wdata), .s_axi_wstrb(s_axi_wstrb), .s_axi_wvalid(s_axi_wvalid), .s_axi_wready(s_axi_wready),
