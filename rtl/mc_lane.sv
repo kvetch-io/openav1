@@ -61,12 +61,12 @@ module mc_lane #(
     input  logic [PXW-1:0] q_px,                             // strip origin in its plane
     input  logic [PXW-1:0] q_py,
     input  logic [1:0]    q_pl,
-    input  logic          q_par,                             // the block's parity
+    input  logic          q_slot,                             // the block's parity
     // ---- for recon_top's tracker and its write-port rule ----
-    output logic          start,                             // a run starts (pulse), of a block of parity start_par
-    output logic          start_par,
+    output logic          start,                             // a run starts (pulse), of a block of parity start_slot
+    output logic          start_slot,
     output logic          done,                              // a run has finished and its last word has left (pulse)
-    output logic          done_par,
+    output logic          done_slot,
     output logic [1:0]    pend,                              // per parity: a queued run that has not started
     input  logic          v_hold,
     output logic          v_active,
@@ -118,7 +118,7 @@ module mc_lane #(
     logic [1:0]  pq_h, pq_t, pq_n;
     logic        pq_empty, pq_full, qh_ready, run_go, rec_held;
     logic [2:0]  qh_d;
-    logic [2:0]  pq_seq [0:1]; logic pq_buf [0:1], pq_par [0:1], pq_chase [0:1], pq_l [0:1], pq_warp [0:1]; logic [1:0] pq_trim [0:1], st_trim;
+    logic [2:0]  pq_seq [0:1]; logic pq_buf [0:1], pq_slot [0:1], pq_chase [0:1], pq_l [0:1], pq_warp [0:1]; logic [1:0] pq_trim [0:1], st_trim;
     logic [6:0]  pq_sw [0:1], pq_sh [0:1];
     logic [1:0]  pq_i0 [0:1], pq_i1 [0:1], pq_pl [0:1];
     logic [9:0]  pq_xf0 [0:1], pq_yf0 [0:1];
@@ -129,7 +129,7 @@ module mc_lane #(
     logic [PXW-1:0] pq_px [0:1], pq_py [0:1];
     // ---------------------------------------------------------------- run records (four: mc_filt keeps four runs alive)
     logic [PXW-1:0] rq_px [0:3], rq_py [0:3];
-    logic [1:0]  rq_pl [0:3]; logic rq_par [0:3];
+    logic [1:0]  rq_pl [0:3]; logic rq_slot [0:3];
     assign pq_n = pq_t - pq_h;
     assign pq_empty = (pq_n == 2'd0); assign pq_full = (pq_n == 2'd2);
     assign qh_d = done_cnt - pq_seq[pq_h[0]];
@@ -149,7 +149,7 @@ module mc_lane #(
         logic [6:0] w, h, r_lo, r_hi;
         logic chase, warp; logic [1:0] trim; logic [6:0] sw, sh; logic [1:0] i0, i1; logic [9:0] xf0, yf0; logic [11:0] xs, ys;
         logic signed [15:0] wa, wb, wg, wd; logic [15:0] wsx, wsy; logic [2:0] mode; logic [4:0] wt0, wt1;
-        logic [PXW-1:0] px, py; logic [1:0] pl; logic par;
+        logic [PXW-1:0] px, py; logic [1:0] pl; logic slot;
     } strip_t;
     strip_t      sq [SQ];
     strip_t      sh_;                                        // the head
@@ -169,11 +169,11 @@ module mc_lane #(
         for (int i = 0; i < SQ; i++) begin
             logic [$clog2(SQ)-1:0] d;
             d = ($clog2(SQ))'(i) - sq_h;
-            if ({1'b0, d} < sq_n) sq_pend[sq[i].par] = 1'b1;
+            if ({1'b0, d} < sq_n) sq_pend[sq[i].slot] = 1'b1;
         end
     end
-    assign pend[0] = (pq_n != 2'd0 && pq_par[pq_h[0]] == 1'b0) || (pq_n == 2'd2 && pq_par[!pq_h[0]] == 1'b0) || sq_pend[0];
-    assign pend[1] = (pq_n != 2'd0 && pq_par[pq_h[0]] == 1'b1) || (pq_n == 2'd2 && pq_par[!pq_h[0]] == 1'b1) || sq_pend[1];
+    assign pend[0] = (pq_n != 2'd0 && pq_slot[pq_h[0]] == 1'b0) || (pq_n == 2'd2 && pq_slot[!pq_h[0]] == 1'b0) || sq_pend[0];
+    assign pend[1] = (pq_n != 2'd0 && pq_slot[pq_h[0]] == 1'b1) || (pq_n == 2'd2 && pq_slot[!pq_h[0]] == 1'b1) || sq_pend[1];
     always_ff @(posedge clk) begin
         if (rst) begin sq_h <= '0; sq_t <= '0; sq_n <= '0; end
         else begin
@@ -181,15 +181,15 @@ module mc_lane #(
                 sq[sq_t] <= '{lst: req_lst, fmt16: req_fmt16, pk10: (PK10 != 0) && req_pk10, base: req_base, stride: req_stride, lastx: req_lastx, lasty: req_lasty, x0: req_x0, y0: req_y0,
                               w: req_w, h: req_h, r_lo: req_r_lo, r_hi: req_r_hi, chase: q_chase, warp: q_warp, trim: q_trim, sw: q_sw, sh: q_sh, i0: q_i0, i1: q_i1,
                               xf0: q_xf0, yf0: q_yf0, xs: q_xs, ys: q_ys, wa: q_wa, wb: q_wb, wg: q_wg, wd: q_wd, wsx: q_wsx, wsy: q_wsy,
-                              mode: q_mode, wt0: q_wt0, wt1: q_wt1, px: q_px, py: q_py, pl: q_pl, par: q_par};
+                              mode: q_mode, wt0: q_wt0, wt1: q_wt1, px: q_px, py: q_py, pl: q_pl, slot: q_slot};
                 sq_t <= sq_t + 1'b1;
             end
             if (s_acc) sq_h <= sq_h + 1'b1;
             sq_n <= sq_n + ($clog2(SQ)+1)'(req_acc) - ($clog2(SQ)+1)'(s_acc);
         end
     end
-    assign start = mc_start; assign start_par = rq_par[mc_tag];
-    assign done = mc_done;   assign done_par = rq_par[mc_done_tag];
+    assign start = mc_start; assign start_slot = rq_slot[mc_tag];
+    assign done = mc_done;   assign done_slot = rq_slot[mc_done_tag];
 
     always_ff @(posedge clk) begin
         mc_start <= 1'b0;
@@ -203,13 +203,13 @@ module mc_lane #(
             st_i0 <= pq_i0[pq_h[0]]; st_i1 <= pq_i1[pq_h[0]]; st_xf0 <= pq_xf0[pq_h[0]]; st_yf0 <= pq_yf0[pq_h[0]]; st_xs <= pq_xs[pq_h[0]]; st_ys <= pq_ys[pq_h[0]];
             st_wa <= pq_wa[pq_h[0]]; st_wb <= pq_wb[pq_h[0]]; st_wg <= pq_wg[pq_h[0]]; st_wd <= pq_wd[pq_h[0]]; st_wsx <= pq_wsx[pq_h[0]]; st_wsy <= pq_wsy[pq_h[0]];
             st_mode <= pq_mode[pq_h[0]]; st_wt0 <= pq_wt0[pq_h[0]]; st_wt1 <= pq_wt1[pq_h[0]];
-            rq_px[srun] <= pq_px[pq_h[0]]; rq_py[srun] <= pq_py[pq_h[0]]; rq_pl[srun] <= pq_pl[pq_h[0]]; rq_par[srun] <= pq_par[pq_h[0]];
+            rq_px[srun] <= pq_px[pq_h[0]]; rq_py[srun] <= pq_py[pq_h[0]]; rq_pl[srun] <= pq_pl[pq_h[0]]; rq_slot[srun] <= pq_slot[pq_h[0]];
             pq_h <= pq_h + 2'd1;
         end
         if (s_acc) begin
             // the request is with the fetch engine: its run joins the queue
             acc_cnt <= acc_cnt + 3'd1; pbuf <= !pbuf;
-            pq_seq[pq_t[0]] <= acc_cnt; pq_buf[pq_t[0]] <= pbuf; pq_par[pq_t[0]] <= sh_.par; pq_chase[pq_t[0]] <= sh_.chase; pq_trim[pq_t[0]] <= sh_.trim;
+            pq_seq[pq_t[0]] <= acc_cnt; pq_buf[pq_t[0]] <= pbuf; pq_slot[pq_t[0]] <= sh_.slot; pq_chase[pq_t[0]] <= sh_.chase; pq_trim[pq_t[0]] <= sh_.trim;
             pq_l[pq_t[0]] <= sh_.lst; pq_warp[pq_t[0]] <= sh_.warp; pq_sw[pq_t[0]] <= sh_.sw; pq_sh[pq_t[0]] <= sh_.sh;
             pq_i0[pq_t[0]] <= sh_.i0; pq_i1[pq_t[0]] <= sh_.i1; pq_xf0[pq_t[0]] <= sh_.xf0; pq_yf0[pq_t[0]] <= sh_.yf0; pq_xs[pq_t[0]] <= sh_.xs; pq_ys[pq_t[0]] <= sh_.ys;
             pq_wa[pq_t[0]] <= sh_.wa; pq_wb[pq_t[0]] <= sh_.wb; pq_wg[pq_t[0]] <= sh_.wg; pq_wd[pq_t[0]] <= sh_.wd; pq_wsx[pq_t[0]] <= sh_.wsx; pq_wsy[pq_t[0]] <= sh_.wsy;

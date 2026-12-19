@@ -28,7 +28,7 @@ from port_trace import PortTrace
 from test_mc_filt import model_pred, model_warp, warp_position, random_warp_params, unscaled_phases
 
 SIZES = [2, 4, 8, 16, 32, 64]
-OUT_PORTS = ["req_acc", "start", "start_par", "done", "done_par", "pend", "v_active", "err", "mc_pf", "rf_pf",
+OUT_PORTS = ["req_acc", "start", "start_slot", "done", "done_slot", "pend", "v_active", "err", "mc_pf", "rf_pf",
              "w_we", "w_plane", "w_x", "w_y", "w_data", "w_be", "wb_we", "wb_x", "wb_data",
              "m_axi_araddr", "m_axi_arlen", "m_axi_arvalid", "m_axi_rready"]
 
@@ -160,7 +160,7 @@ def drive_strip(dut, s, fmt16, base, stride, W, H):
         dut.q_wg.value = shear[2] & 0xFFFF; dut.q_wd.value = shear[3] & 0xFFFF
         dut.q_wsx.value = sx4; dut.q_wsy.value = sy4
     dut.q_mode.value = s["mode"]; dut.q_wt0.value = s["wt0"]; dut.q_wt1.value = s["wt1"]
-    dut.q_px.value = s["px"]; dut.q_py.value = s["py"]; dut.q_pl.value = s["pl"]; dut.q_par.value = s["par"]
+    dut.q_px.value = s["px"]; dut.q_py.value = s["py"]; dut.q_pl.value = s["pl"]; dut.q_slot.value = s["par"]
 
 
 class LaneCollector:
@@ -199,8 +199,8 @@ class LaneCollector:
                     continue
                 s = self.pending.pop(0)
                 got, self.words = self.words, {}
-                if int(dut.done_par.value) != s["par"]:
-                    self.failures.append(f"{s['label']}: done_par {int(dut.done_par.value)}, the strip's parity is {s['par']}")
+                if int(dut.done_slot.value) != s["par"]:
+                    self.failures.append(f"{s['label']}: done_slot {int(dut.done_slot.value)}, the strip's parity is {s['par']}")
                 if got.keys() != s["exp"].keys():
                     miss = sorted(s["exp"].keys() - got.keys())[:4]; extra = sorted(got.keys() - s["exp"].keys())[:4]
                     self.failures.append(f"{s['label']}: {len(got)} samples written, expected {len(s['exp'])}; missing {miss} extra {extra}")

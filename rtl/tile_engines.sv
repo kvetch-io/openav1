@@ -77,11 +77,11 @@ module tile_engines
     output blk_rec_t          ev_blk,
     output tx_rec_t           ev_tx,
     input  logic              ev_pop,
-    output logic              ev_par,         // early block take (rec_fifo): the head's block parity, a taken head, the next block record
+    output logic              ev_slot,         // early block take (rec_fifo): the head's block parity, a taken head, the next block record
     output logic              ev_taken,
     output logic              nb_valid,
     output blk_rec_t          nb_blk,
-    output logic              nb_par,
+    output logic              nb_slot,
     output logic              nb_at_head,
     input  logic              nb_pop,
     output logic              nb_sb,          // rec_fifo: the record offered is behind a superblock start whose clear is owed
@@ -139,7 +139,7 @@ module tile_engines
     blk_rec_t    h_blk [TE];
     tx_rec_t     h_tx [TE];
     logic [TE-1:0] h_pop;
-    logic [TE-1:0] h_par, h_taken, h_nb_valid, h_nb_par, h_nb_at_head, h_nb_pop, h_nb_sb, h_nb_sb_ack, h_sb_early;
+    logic [TE-1:0] h_slot, h_taken, h_nb_valid, h_nb_slot, h_nb_at_head, h_nb_pop, h_nb_sb, h_nb_sb_ack, h_sb_early;
     logic [MIW-1:0] h_nb_sb_r [TE], h_nb_sb_c [TE];
     blk_rec_t    h_nb_blk [TE];
     logic [TE-1:0] mask;                                      // the engines of this tile row (eng_mask, or engine 0)
@@ -209,8 +209,8 @@ module tile_engines
         rec_fifo u_q (.clk, .rst, .flush(e_start[e]), .in_valid(s_valid[e]), .in_kind(s_kind[e]), .in_sb_r(s_sb_r[e]), .in_sb_c(s_sb_c[e]),
                       .in_blk(s_blk[e]), .in_tx(s_tx[e]), .in_ready(s_ready[e]),
                       .ev_valid(h_valid[e]), .ev_kind(h_kind[e]), .ev_sb_r(h_sb_r[e]), .ev_sb_c(h_sb_c[e]), .ev_blk(h_blk[e]), .ev_tx(h_tx[e]),
-                      .ev_pop(h_pop[e]), .ev_par(h_par[e]), .ev_taken(h_taken[e]),
-                      .nb_valid(h_nb_valid[e]), .nb_blk(h_nb_blk[e]), .nb_par(h_nb_par[e]), .nb_at_head(h_nb_at_head[e]), .nb_pop(h_nb_pop[e]),
+                      .ev_pop(h_pop[e]), .ev_slot(h_slot[e]), .ev_taken(h_taken[e]),
+                      .nb_valid(h_nb_valid[e]), .nb_blk(h_nb_blk[e]), .nb_slot(h_nb_slot[e]), .nb_at_head(h_nb_at_head[e]), .nb_pop(h_nb_pop[e]),
                       .nb_sb(h_nb_sb[e]), .nb_sb_r(h_nb_sb_r[e]), .nb_sb_c(h_nb_sb_c[e]), .nb_sb_ack(h_nb_sb_ack[e]), .ev_sb_early(h_sb_early[e]));
     end
     assign in_ready = e_in_ready;
@@ -339,11 +339,11 @@ module tile_engines
     assign ev_sb_c  = h_sb_c[cur];
     assign ev_blk   = h_blk[cur];
     assign ev_tx    = h_tx[cur];
-    assign ev_par   = h_par[cur];
+    assign ev_slot   = h_slot[cur];
     assign ev_taken = h_taken[cur];
     assign nb_valid = h_nb_valid[cur] && !(TE > 1 && (new_row || exhausted[cur]));
     assign nb_blk   = h_nb_blk[cur];
-    assign nb_par   = h_nb_par[cur];
+    assign nb_slot   = h_nb_slot[cur];
     assign nb_at_head = h_nb_at_head[cur];
     assign nb_sb = h_nb_sb[cur] && nb_valid;
     assign nb_sb_r = h_nb_sb_r[cur];

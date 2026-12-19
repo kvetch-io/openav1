@@ -50,11 +50,11 @@ module recon_top
     input  tx_rec_t     ev_tx,
     output logic        ev_pop,
     // early block take (rec_fifo, 2026-11-09): the head's block parity, a taken head, the next untaken block record
-    input  logic        ev_par,
+    input  logic        ev_slot,
     input  logic        ev_taken,
     input  logic        nb_valid,
     input  blk_rec_t    nb_blk,
-    input  logic        nb_par,
+    input  logic        nb_slot,
     input  logic        nb_at_head,
     output logic        nb_pop,
     input  logic        nb_sb,                // the record offered is behind a superblock start (same row) whose cdef_idx clear is owed
@@ -228,18 +228,18 @@ module recon_top
     blk_rec_t    b;                                          // the block FSM's block (latched at blk_take)
     // Block-ahead MC step 1 (2026-11-08): transform events are popped when taken, so the block FSM can take the next
     // block while the transform FSM still works on the previous one. Two copies of the record, by block parity: the
-    // block FSM reads b (= bq[cur_par]); the transform FSM reads bt = bq[t_par], t_par latched when it takes an event
+    // block FSM reads b (= bq[cur_slot]); the transform FSM reads bt = bq[t_slot], t_slot latched when it takes an event
     // (the most recently taken block is the event's block: the next block record sits behind the event in the queue).
     blk_rec_t    bq [0:1];
-    logic        cur_par, t_par;
+    logic        cur_slot, t_slot;
     blk_rec_t    bt;
-    logic        tx_par;                                     // the block the transform side works for: its event's block, or the
-    assign tx_par = ii_run ? cur_par : t_par;
+    logic        tx_slot;                                     // the block the transform side works for: its event's block, or the
+    assign tx_slot = ii_run ? cur_slot : t_slot;
     // a transform event of an earlier block still queued at the head (early block take, 2026-11-09): the block FSM's
     // paths that read the reconstructed picture (inter-intra prediction, block copy) wait for it to be processed
     logic        tx_pending_other;
-    assign tx_pending_other = ev_valid && (ev_kind == 2'd0) && (ev_par != cur_par);                //   block FSM's block during an inter-intra intra prediction (ii_run)
-    assign bt = bq[tx_par];
+    assign tx_pending_other = ev_valid && (ev_kind == 2'd0) && (ev_slot != cur_slot);                //   block FSM's block during an inter-intra intra prediction (ii_run)
+    assign bt = bq[tx_slot];
     // A transform block of a motion-compensated (or block-copied) block without coefficients writes no sample: the
     // transform FSM only marks its area (R_FIN) and its transform sizes (R_MIW, which waits for the previous block's
     // area write: 99 clocks a transform block on the 64x64 crop frame). Such a block needs no turn on the frame
@@ -247,7 +247,7 @@ module recon_top
     // it (K60-107; before, three such blocks waited up to 530 clocks for a gap and held the filter ~300 more).
     logic        tx_nowr;                                    // the transform event at the head is one of those
     logic        tx_quiet;                                   // the transform FSM is on one
-    assign tx_nowr = (bq[ev_par].is_inter || bq[ev_par].intrabc) && (ev_tx.skip || (ev_tx.nnz == 11'd0));
+    assign tx_nowr = (bq[ev_slot].is_inter || bq[ev_slot].intrabc) && (ev_tx.skip || (ev_tx.nnz == 11'd0));
     // Block-ahead MC step 2 (2026-11-08): the block FSM leaves a block once its last run has STARTED; the block is ready
     // for its transform events when every run of its parity has finished (mc_filt done, counted per parity through the
     // run record) and the blend pipelines have drained. An intra block (or a block copy / inter-intra, which read the
@@ -258,18 +258,18 @@ module recon_top
     logic        blk_ready_q [0:1];                          // its prediction is complete: transform events may be taken
     logic        pred_done [0:1];
     logic        out_drained;
-    logic        blk_ready;                                  // = blk_ready_q[cur_par] (the block FSM's current block)
-    assign blk_ready = blk_ready_q[cur_par];
+    logic        blk_ready;                                  // = blk_ready_q[cur_slot] (the block FSM's current block)
+    assign blk_ready = blk_ready_q[cur_slot];
     logic [5:0]  bw4, bh4;
     logic        av_u, av_l, av_uc, av_lc;
     logic        ftq_y [0:1], ftq_uv [0:1];                 // intra filter type per plane class, per block parity (step 1)
     logic        ft_y, ft_uv;                              // the transform FSM's view: its block's
-    assign ft_y = ftq_y[tx_par]; assign ft_uv = ftq_uv[tx_par];
+    assign ft_y = ftq_y[tx_slot]; assign ft_uv = ftq_uv[tx_slot];
     // the transform FSM's neighbour availability, from its block (the block FSM may already hold the next block)
-    // Computed for both parities' records and selected by tx_par last (timing, K60-163 run 23): bt = bq[tx_par] at the
-    // front put the select bit (tx_par, fan-out 349) at the head of a 22-level path cur_par -> is_inside -> have_l /
+    // Computed for both parities' records and selected by tx_slot last (timing, K60-163 run 23): bt = bq[tx_slot] at the
+    // front put the select bit (tx_slot, fan-out 349) at the head of a 22-level path cur_slot -> is_inside -> have_l /
     // have_a -> the frame memory's request address, within 0.1 ns at 90 MHz in u200-sfq90-9b791f3 (0.079 ns). The
-    // same values: tav_* of bq[p] for p = 0, 1, then the tx_par select.
+    // same values: tav_* of bq[p] for p = 0, 1, then the tx_slot select.
     logic        tav_u, tav_l, tav_uc, tav_lc;
     logic        tavp_u [0:1], tavp_l [0:1], tavp_uc [0:1], tavp_lc [0:1];
     always_comb begin
@@ -285,7 +285,7 @@ module recon_top
                 if (hdr.ssx && w4 == 6'd1) tavp_lc[p] = is_inside(bq[p].r, bq[p].c - MIW'(2));
             end
         end
-        tav_u = tavp_u[tx_par]; tav_l = tavp_l[tx_par]; tav_uc = tavp_uc[tx_par]; tav_lc = tavp_lc[tx_par];
+        tav_u = tavp_u[tx_slot]; tav_l = tavp_l[tx_slot]; tav_uc = tavp_uc[tx_slot]; tav_lc = tavp_lc[tx_slot];
     end
     always_comb begin
         bw4 = num4x4w(b.bsize); bh4 = num4x4h(b.bsize);
@@ -421,7 +421,7 @@ module recon_top
     logic [2:0]  acc_cnt, done_cnt;
     logic [1:0]  pq_h, pq_t;                                 // queue head / tail (mod 4; the entry is bit 0)
     logic [1:0]  pq_n;
-    logic [2:0]  pq_seq [0:1]; logic pq_has_rf [0:1], pq_last [0:1], pq_buf [0:1], pq_par [0:1];
+    logic [2:0]  pq_seq [0:1]; logic pq_has_rf [0:1], pq_last [0:1], pq_buf [0:1], pq_slot [0:1];
     logic        pq_chase [0:1];                             // the run may start with its request: its horizontal pass follows the patch writer (K60-94; unscaled and warp runs, not the intra block copy)
     // Trimmed strips (K60-175, docs/mc-floor.md): an unscaled strip whose motion vector is a whole sample in x (in y)
     // is fetched and filtered without the filter's margin in that direction: [0] x, [1] y (mc_filt trim, ref_fetch
@@ -448,12 +448,12 @@ module recon_top
     logic [2:0]  qh_d;
     logic        pq_pend [0:1];                              // a queued (not started) run of that block parity
     logic        ibc_buf, ibc_has_rf, ibc_acc; logic [2:0] ibc_seq;   // the intra block copy's strip: buffer, DDR part, its accept and sequence
-    logic        blk_last_run_q, blk_last_par_q;            // the run thread started a block's last run (with its parity)
+    logic        blk_last_run_q, blk_last_slot_q;            // the run thread started a block's last run (with its parity)
     // The chroma lane (K60-105, rtl/mc_lane.sv): the strips of a chroma plane go to a second fetch + filter with its own
     // run queue and write streams when the block has no overlapped-block pass, no inter-intra and no mask (those
     // read-modify-write what the plane's own prediction wrote, or blend outside the filter: such a block stays whole on
     // this lane) and is not an intra block copy. lb_ok is the block's rule, lb_req_valid the strip's request.
-    logic        lb_ok, lb_req_valid, lb_acc, lb_start, lb_start_par, lb_done, lb_done_par, lb_v_active, lb_v_hold;
+    logic        lb_ok, lb_req_valid, lb_acc, lb_start, lb_start_slot, lb_done, lb_done_slot, lb_v_active, lb_v_hold;
     logic [1:0]  lb_pend;
     logic [3:0]  lb_mc_pf; logic [5:0] lb_rf_pf;
     // The chroma write streams have one user at a time. This lane writes a chroma plane with a chroma run of its own
@@ -481,8 +481,8 @@ module recon_top
     logic        rec_held;
     assign rec_held = (mc_out_valid || !out_drained) && (mc_out_tag == srun);
     assign run_go = !pq_empty && qh_ready && mc_h_ready && !run_v && !rec_held && !(ach_head && lb_v_writing);
-    assign pq_pend[0] = (pq_n != 2'd0 && pq_par[pq_h[0]] == 1'b0) || (pq_n == 2'd2 && pq_par[!pq_h[0]] == 1'b0);
-    assign pq_pend[1] = (pq_n != 2'd0 && pq_par[pq_h[0]] == 1'b1) || (pq_n == 2'd2 && pq_par[!pq_h[0]] == 1'b1);
+    assign pq_pend[0] = (pq_n != 2'd0 && pq_slot[pq_h[0]] == 1'b0) || (pq_n == 2'd2 && pq_slot[!pq_h[0]] == 1'b0);
+    assign pq_pend[1] = (pq_n != 2'd0 && pq_slot[pq_h[0]] == 1'b1) || (pq_n == 2'd2 && pq_slot[!pq_h[0]] == 1'b1);
     // Four run records (two from 2026-11-08 to 2026-11-23; mc_filt allows four runs alive): mc_filt overlaps the horizontal pass of run n + 1 with the vertical pass of run n, so a
     // start may come while the previous run still outputs. The record of a start goes to rq_*[srun]; the output path reads
     // r_* = the record of the run whose outputs arrive (mc_out_tag, which mc_filt returns with every output word).
@@ -492,7 +492,7 @@ module recon_top
     logic [1:0]  rq_pl [0:3]; logic rq_sx [0:3], rq_sy [0:3], rq_l [0:3];
     logic        rq_ob_active [0:3], rq_ob_pass [0:3]; logic [5:0] rq_ob_mlen [0:3];
     logic        rq_ii_active [0:3], rq_ii_wedge [0:3]; logic [3:0] rq_ii_mode [0:3]; logic [2:0] rq_ii_lsh [0:3];
-    logic        rq_mb_active [0:3], rq_mb_diff [0:3]; logic [3:0] rq_post [0:3]; logic rq_mask_type [0:3]; logic rq_par [0:3];
+    logic        rq_mb_active [0:3], rq_mb_diff [0:3]; logic [3:0] rq_post [0:3]; logic rq_mask_type [0:3]; logic rq_slot [0:3];
     logic [PXW-1:0] r_px, r_py, r_bx, r_by;                  // run record of the outputs: strip origin, plane block origin
     logic [1:0]  r_pl; logic r_sx, r_sy, r_l;
     logic        r_ob_active, r_ob_pass; logic [5:0] r_ob_mlen;
@@ -543,13 +543,13 @@ module recon_top
     logic [5:0]  mk_xoff, mk_yoff;
     logic        mk_inv;
     logic        mk_hold;                                    // the fill's first write waits for the previous block's masked outputs
-    assign mk_hold = (mk_x == 7'd0) && (mk_y == 7'd0) && !pred_done[!cur_par];
+    assign mk_hold = (mk_x == 7'd0) && (mk_y == 7'd0) && !pred_done[!cur_slot];
     logic        filt_free;                                  // no run in flight and the blend pipelines drained
     logic        mb_a_v, mb_b_v;                             // masked blend pipeline: A (the mask data lands, blend), B (write)
     assign out_drained = !ob_rd_v && !ob_rd2_v && !ob_rd3_v && !ob_wr_v && !mb_a_v && !mb_b_v;   // fm2: three read stages
     assign filt_free = !mc_busy && !run_v && out_drained;
-    logic mc_tag_par;                                        // the block parity of the run being started (declared before its use:
-    assign mc_tag_par = rq_par[mc_tag];                      // Vivado binds an identifier used before its declaration to an implicit net, Synth 8-6901)
+    logic mc_tag_slot;                                        // the block parity of the run being started (declared before its use:
+    assign mc_tag_slot = rq_slot[mc_tag];                      // Vivado binds an identifier used before its declaration to an implicit net, Synth 8-6901)
     assign ach_head = !pq_empty && (pq_pl[pq_h[0]] != 2'd0);
     assign lb_v_writing = lb_mc_pf[1] || lb_mc_pf[3];
     assign lb_v_hold = ((rs != R_IDLE) && !tx_quiet) || (ach_n != 3'd0) || !out_drained || ach_head;
@@ -558,8 +558,8 @@ module recon_top
     // holds its first write, started under a queued inter-intra run of the previous block and overwrote its mask
     // (2026-11-09, Argon test6641 frame 1: the early block take puts the next block in B_MC_MASK at that moment)
     // (the chroma lane's runs count the same way: queued, starting, started and finished)
-    assign pred_done[0] = (runs_started[0] == runs_done[0]) && out_drained && !pq_pend[0] && !(mc_start && (mc_tag_par == 1'b0)) && !lb_pend[0] && !(lb_start && (lb_start_par == 1'b0));
-    assign pred_done[1] = (runs_started[1] == runs_done[1]) && out_drained && !pq_pend[1] && !(mc_start && (mc_tag_par == 1'b1)) && !lb_pend[1] && !(lb_start && (lb_start_par == 1'b1));
+    assign pred_done[0] = (runs_started[0] == runs_done[0]) && out_drained && !pq_pend[0] && !(mc_start && (mc_tag_slot == 1'b0)) && !lb_pend[0] && !(lb_start && (lb_start_slot == 1'b0));
+    assign pred_done[1] = (runs_started[1] == runs_done[1]) && out_drained && !pq_pend[1] && !(mc_start && (mc_tag_slot == 1'b1)) && !lb_pend[1] && !(lb_start && (lb_start_slot == 1'b1));
     logic blk_last_run, blk_ready_set;
     // the tracker: runs started per parity (with the start pulse), runs finished per parity (mc_filt done, the run's
     // record says which block); the block is ready once its last run has started and all of its runs are done
@@ -568,15 +568,15 @@ module recon_top
             runs_started <= '{default: 8'd0}; runs_done <= '{default: 8'd0}; blk_last_started <= '{default: 1'b0}; blk_ready_q <= '{default: 1'b1};
         end else begin
             for (int p = 0; p < 2; p++) begin               // both lanes may start or finish a run of one parity in a cycle
-                runs_started[p] <= runs_started[p] + 8'(mc_start && (mc_tag_par == 1'(p))) + 8'(lb_start && (lb_start_par == 1'(p)));
-                runs_done[p] <= runs_done[p] + 8'(mc_done && (rq_par[mc_done_tag] == 1'(p))) + 8'(lb_done && (lb_done_par == 1'(p)));
+                runs_started[p] <= runs_started[p] + 8'(mc_start && (mc_tag_slot == 1'(p))) + 8'(lb_start && (lb_start_slot == 1'(p)));
+                runs_done[p] <= runs_done[p] + 8'(mc_done && (rq_slot[mc_done_tag] == 1'(p))) + 8'(lb_done && (lb_done_slot == 1'(p)));
             end
-            if (blk_take) begin blk_ready_q[nb_par] <= 1'b0; blk_last_started[nb_par] <= 1'b0; end
-            if (blk_last_run) blk_last_started[cur_par] <= 1'b1;
-            if (blk_last_run_q) blk_last_started[blk_last_par_q] <= 1'b1;
-            if (blk_ready_set) blk_ready_q[cur_par] <= 1'b1;
+            if (blk_take) begin blk_ready_q[nb_slot] <= 1'b0; blk_last_started[nb_slot] <= 1'b0; end
+            if (blk_last_run) blk_last_started[cur_slot] <= 1'b1;
+            if (blk_last_run_q) blk_last_started[blk_last_slot_q] <= 1'b1;
+            if (blk_ready_set) blk_ready_q[cur_slot] <= 1'b1;
             for (int p = 0; p < 2; p++)
-                if (blk_last_started[p] && pred_done[p] && !(blk_take && (1'(p) == nb_par))) blk_ready_q[p] <= 1'b1;
+                if (blk_last_started[p] && pred_done[p] && !(blk_take && (1'(p) == nb_slot))) blk_ready_q[p] <= 1'b1;
         end
     end
     logic [67:0] mb_a_p1;                                    // the A group's second predictions
@@ -683,8 +683,8 @@ module recon_top
         .req_x0(rf_x0), .req_y0(rf_y0), .req_w(rf_w), .req_h(rf_h), .req_r_lo(rf_r_lo), .req_r_hi(rf_r_hi),
         .q_chase(mc_warp || ((sc_xs == 12'd1024) && (sc_ys == 12'd1024))), .q_trim(mc_trim), .q_warp(mc_warp), .q_sw(mc_sw), .q_sh(mc_sh), .q_i0(u_i0), .q_i1(u_i1),
         .q_xf0(mc_xf0), .q_yf0(mc_yf0), .q_xs(sc_xs), .q_ys(sc_ys), .q_wa(w_al[mc_l]), .q_wb(w_be[mc_l]), .q_wg(w_ga[mc_l]), .q_wd(w_de[mc_l]), .q_wsx(mc_wsx), .q_wsy(mc_wsy),
-        .q_mode(mc_mode), .q_wt0(mc_wt0), .q_wt1(mc_wt1), .q_px(mc_px), .q_py(mc_py), .q_pl(mc_pl), .q_par(cur_par),
-        .start(lb_start), .start_par(lb_start_par), .done(lb_done), .done_par(lb_done_par), .pend(lb_pend), .v_hold(lb_v_hold), .v_active(lb_v_active), .err(lb_err),
+        .q_mode(mc_mode), .q_wt0(mc_wt0), .q_wt1(mc_wt1), .q_px(mc_px), .q_py(mc_py), .q_pl(mc_pl), .q_slot(cur_slot),
+        .start(lb_start), .start_slot(lb_start_slot), .done(lb_done), .done_slot(lb_done_slot), .pend(lb_pend), .v_hold(lb_v_hold), .v_active(lb_v_active), .err(lb_err),
         .mc_pf(lb_mc_pf), .rf_pf(lb_rf_pf),
         .w_we(fb4c_we), .w_plane(fb4c_plane), .w_x(fb4c_x), .w_y(fb4c_y), .w_data(fb4c_wdata), .w_be(fb4c_be), .wb_we(fb4d_we), .wb_x(fb4d_x), .wb_data(fb4d_wdata),
         .m_axi_araddr(la_araddr[1]), .m_axi_arlen(la_arlen[1]), .m_axi_arsize(lb_arsize), .m_axi_arburst(lb_arburst), .m_axi_arcache(lb_arcache), .m_axi_arprot(lb_arprot),
@@ -728,7 +728,7 @@ module recon_top
         assign m_axi2_araddr = '0; assign m_axi2_arlen = '0; assign m_axi2_arsize = '0; assign m_axi2_arburst = '0;
         assign m_axi2_arcache = '0; assign m_axi2_arprot = '0; assign m_axi2_arvalid = 1'b0; assign m_axi2_rready = 1'b0;
         assign pw_we = 1'b0; assign pw_buf = 1'b0; assign pw_list = 1'b0; assign pw_row = '0; assign pw_w4 = '0; assign pw_n = '0; assign pw_dq = '0;
-        assign lb_acc = 1'b0; assign lb_start = 1'b0; assign lb_start_par = 1'b0; assign lb_done = 1'b0; assign lb_done_par = 1'b0; assign lb_v_active = 1'b0; assign lb_err = 1'b0;
+        assign lb_acc = 1'b0; assign lb_start = 1'b0; assign lb_start_slot = 1'b0; assign lb_done = 1'b0; assign lb_done_slot = 1'b0; assign lb_v_active = 1'b0; assign lb_err = 1'b0;
         assign lb_pend = '0; assign lb_mc_pf = '0; assign lb_rf_pf = '0; assign fb4c_we = 1'b0; assign fb4c_plane = '0; assign fb4c_x = '0; assign fb4c_y = '0; assign fb4c_wdata = '0; assign fb4c_be = '0;
         assign fb4d_we = 1'b0; assign fb4d_x = '0; assign fb4d_wdata = '0;
         assign mc_busy = 1'b0; assign mc_h_ready = 1'b1; assign mc_done = 1'b0; assign mc_done_tag = 2'd0; assign mc_v_active = 1'b0; assign mc_out_valid = 1'b0; assign mc_out_valid_b = 1'b0; assign mc_out_pix4_b = '0; assign mc_out_wide = 1'b0; assign mc_out_n = '0; assign mc_out_pix16 = '0; assign mc_out_tag = 2'd0; assign mc_out_x = '0; assign mc_out_y = '0;
@@ -847,12 +847,12 @@ module recon_top
             rq_sx[srun] <= pq_sx[pq_h[0]]; rq_sy[srun] <= pq_sy[pq_h[0]]; rq_l[srun] <= pq_l[pq_h[0]];
             rq_ob_active[srun] <= pq_ob_active[pq_h[0]]; rq_ob_pass[srun] <= pq_ob_pass[pq_h[0]]; rq_ob_mlen[srun] <= pq_ob_mlen[pq_h[0]];
             rq_ii_active[srun] <= pq_ii_active[pq_h[0]]; rq_ii_wedge[srun] <= pq_ii_wedge[pq_h[0]]; rq_ii_mode[srun] <= pq_ii_mode[pq_h[0]]; rq_ii_lsh[srun] <= pq_ii_lsh[pq_h[0]];
-            rq_mb_active[srun] <= pq_mb_active[pq_h[0]]; rq_mb_diff[srun] <= pq_mb_diff[pq_h[0]]; rq_post[srun] <= pq_post[pq_h[0]]; rq_mask_type[srun] <= pq_mask_type[pq_h[0]]; rq_par[srun] <= pq_par[pq_h[0]];
-            if (pq_last[pq_h[0]]) begin blk_last_run_q <= 1'b1; blk_last_par_q <= pq_par[pq_h[0]]; end
+            rq_mb_active[srun] <= pq_mb_active[pq_h[0]]; rq_mb_diff[srun] <= pq_mb_diff[pq_h[0]]; rq_post[srun] <= pq_post[pq_h[0]]; rq_mask_type[srun] <= pq_mask_type[pq_h[0]]; rq_slot[srun] <= pq_slot[pq_h[0]];
+            if (pq_last[pq_h[0]]) begin blk_last_run_q <= 1'b1; blk_last_slot_q <= pq_slot[pq_h[0]]; end
             pq_h <= pq_h + 2'd1;
         end
         if (rst) begin
-            bst <= B_IDLE; mc_unsup <= 1'b0; rf_req_valid <= 1'b0; run_v <= 1'b0; pbuf <= 1'b0; srun <= 2'd0; mc_tag <= 2'd0; cur_par <= 1'b0;
+            bst <= B_IDLE; mc_unsup <= 1'b0; rf_req_valid <= 1'b0; run_v <= 1'b0; pbuf <= 1'b0; srun <= 2'd0; mc_tag <= 2'd0; cur_slot <= 1'b0;
             ff_req_valid <= 1'b0; ff_pend <= 1'b0; rf_wait <= 1'b0; ff_wait <= 1'b0; mc_ibc <= 1'b0;
             acc_cnt <= 3'd0; done_cnt <= 3'd0; pq_h <= 2'd0; pq_t <= 2'd0; ibc_acc <= 1'b0; ibc_has_rf <= 1'b0; pq_last <= '{default: 1'b0};
             lb_req_valid <= 1'b0; ach_n <= 3'd0;
@@ -861,7 +861,7 @@ module recon_top
             // motion compensation states (inter blocks)
             case (bst)
                 // ---- inter prediction (stage 2a): see the declarations above
-                B_MC_INIT: if (!b.intrabc || (rs == R_IDLE && pred_done[!cur_par] && !tx_pending_other)) begin   // a block copy reads the current frame
+                B_MC_INIT: if (!b.intrabc || (rs == R_IDLE && pred_done[!cur_slot] && !tx_pending_other)) begin   // a block copy reads the current frame
                     logic comp;
                     comp = !b.intrabc && (b.ref1 >= 4'd1) && (b.ref1 <= 4'd7);
                     mc_comp <= comp; mc_ibc <= b.intrabc;
@@ -947,7 +947,7 @@ module recon_top
                         // fetch (fc34a84) the sequencer gets here while that run is in flight, and an intra write that lost
                         // the port was dropped (Argon test7588_6663 frame 8, plane 2 (0,79): the census-7 narrow-chroma
                         // diffs, 2026-11-07). The request waits for the filter and its blends to drain.
-                        if (filt_free && pq_empty && rs == R_IDLE && pred_done[!cur_par] && !tx_pending_other && !lb_v_active) begin ii_req <= 1'b1; bst <= B_MC_II; end
+                        if (filt_free && pq_empty && rs == R_IDLE && pred_done[!cur_slot] && !tx_pending_other && !lb_v_active) begin ii_req <= 1'b1; bst <= B_MC_II; end
                     end else bst <= B_MC_UNIT;
                 end
                 B_MC_II: if (ii_done) bst <= B_MC_UNIT;                              // the intra prediction is in the frame memory
@@ -1121,7 +1121,7 @@ module recon_top
                         rf_req_valid <= 1'b0; rf_wait <= 1'b0; acc_cnt <= acc_cnt + 3'd1; pbuf <= !pbuf;
                         if (mc_ibc) begin ibc_acc <= 1'b1; ibc_seq <= acc_cnt; end
                         else begin
-                            pq_has_rf[pq_t[0]] <= 1'b1; pq_seq[pq_t[0]] <= acc_cnt; pq_buf[pq_t[0]] <= pbuf; pq_last[pq_t[0]] <= 1'b0; pq_par[pq_t[0]] <= cur_par;
+                            pq_has_rf[pq_t[0]] <= 1'b1; pq_seq[pq_t[0]] <= acc_cnt; pq_buf[pq_t[0]] <= pbuf; pq_last[pq_t[0]] <= 1'b0; pq_slot[pq_t[0]] <= cur_slot;
                             pq_chase[pq_t[0]] <= mc_warp || ((sc_xs == 12'd1024) && (sc_ys == 12'd1024)); pq_trim[pq_t[0]] <= mc_trim;
                             pq_l[pq_t[0]] <= mc_l; pq_warp[pq_t[0]] <= mc_warp; pq_sw[pq_t[0]] <= mc_sw; pq_sh[pq_t[0]] <= mc_sh;
                             pq_i0[pq_t[0]] <= u_i0; pq_i1[pq_t[0]] <= u_i1; pq_xf0[pq_t[0]] <= mc_xf0; pq_yf0[pq_t[0]] <= mc_yf0; pq_xs[pq_t[0]] <= sc_xs; pq_ys[pq_t[0]] <= sc_ys;
@@ -1145,7 +1145,7 @@ module recon_top
                         if (ff_req_valid && ff_req_ready) ff_req_valid <= 1'b0;
                         if (ff_pend && rf_in) begin ff_req_valid <= 1'b1; ff_pend <= 1'b0; end
                         if (rf_in && !ff_pend && !ff_req_valid && !(ff_wait && !ff_done) && !pq_full) begin
-                            pq_has_rf[pq_t[0]] <= ibc_has_rf; pq_seq[pq_t[0]] <= ibc_seq; pq_buf[pq_t[0]] <= ibc_buf; pq_last[pq_t[0]] <= 1'b0; pq_par[pq_t[0]] <= cur_par;
+                            pq_has_rf[pq_t[0]] <= ibc_has_rf; pq_seq[pq_t[0]] <= ibc_seq; pq_buf[pq_t[0]] <= ibc_buf; pq_last[pq_t[0]] <= 1'b0; pq_slot[pq_t[0]] <= cur_slot;
                             pq_chase[pq_t[0]] <= 1'b0; pq_trim[pq_t[0]] <= 2'b00;
                             pq_l[pq_t[0]] <= mc_l; pq_warp[pq_t[0]] <= mc_warp; pq_sw[pq_t[0]] <= mc_sw; pq_sh[pq_t[0]] <= mc_sh;
                             pq_i0[pq_t[0]] <= u_i0; pq_i1[pq_t[0]] <= u_i1; pq_xf0[pq_t[0]] <= mc_xf0; pq_yf0[pq_t[0]] <= mc_yf0; pq_xs[pq_t[0]] <= sc_xs; pq_ys[pq_t[0]] <= sc_ys;
@@ -1184,7 +1184,7 @@ module recon_top
                 B_MC_DRAIN: begin
                     // the block's last run: still queued (the newest entry is this block's and not starting now: its start pulses
                     // blk_last_run_q with the block's parity), else started already or starting this cycle
-                    if (!pq_empty && pq_par[!pq_t[0]] == cur_par && !(pq_n == 2'd1 && run_go)) pq_last[!pq_t[0]] <= 1'b1;
+                    if (!pq_empty && pq_slot[!pq_t[0]] == cur_slot && !(pq_n == 2'd1 && run_go)) pq_last[!pq_t[0]] <= 1'b1;
                     else blk_last_run <= 1'b1;
                     bst <= B_IDLE;
                 end
@@ -1222,7 +1222,7 @@ module recon_top
             endcase
         end else case (bst)
             B_IDLE: if (blk_take) begin
-                b <= nb_blk; bq[nb_par] <= nb_blk; cur_par <= nb_par; bst <= B_FT0;
+                b <= nb_blk; bq[nb_slot] <= nb_blk; cur_slot <= nb_slot; bst <= B_FT0;
             end
             // four neighbour-mode reads (issued by the combinational mm_addr; captured in the following state):
             // above Y, left Y, above UV, left UV
@@ -1232,12 +1232,12 @@ module recon_top
             B_FT3: begin nb_auv <= mm_rdata[8 * a_c_uv[3:0] +: 8]; bst <= B_FT4; end
             B_FT4: begin
                 nb_luv <= mm_rdata[8 * l_c_uv[3:0] +: 8];
-                ftq_y[cur_par] <= (av_u && is_smooth(nb_ay[3:0])) || (av_l && is_smooth(nb_ly[3:0]));
+                ftq_y[cur_slot] <= (av_u && is_smooth(nb_ay[3:0])) || (av_l && is_smooth(nb_ly[3:0]));
                 wr_i <= 6'd0; wr_j <= 1'b0;
                 bst <= B_WR;                             // mm_addr = first word to merge into; read lands in B_WR
             end
             B_WR: begin
-                if (wr_i == 6'd0 && !wr_j) ftq_uv[cur_par] <= (av_uc && is_smooth(nb_auv[7:4])) || (av_lc && is_smooth(nb_luv[7:4]));
+                if (wr_i == 6'd0 && !wr_j) ftq_uv[cur_slot] <= (av_uc && is_smooth(nb_auv[7:4])) || (av_lc && is_smooth(nb_luv[7:4]));
                 mm_we <= 1'b1; mm_waddr <= mm_addr;
                 mm_wdata <= mm_merge(mm_rdata, wr_j ? 4'd0 : b.c[3:0], wr_n, {b.uvmode, b.ymode[3:0]});
                 bst <= B_WR_W;
@@ -1250,7 +1250,7 @@ module recon_top
                     wr_j <= 1'b0; wr_i <= wr_i + 6'd1; bst <= B_WR;
                 end else if (b.intrabc || blk_inter) begin
                     bst <= B_MC_INIT;                                    // intra block copy goes through the MC path too (patch loaders)
-                end else if (pred_done[!cur_par]) begin         // intra: its edge reads need the previous block landed
+                end else if (pred_done[!cur_slot]) begin         // intra: its edge reads need the previous block landed
                     blk_ready_set <= 1'b1; bst <= B_IDLE;
                 end
             end
@@ -1674,10 +1674,10 @@ module recon_top
         // why an FSM sits idle with work queued (the transform FSM's unused indices 25 .. 31), from registered conditions
         perf_c <= {ev_valid && (ev_kind == 2'd2),                                                       // 31: a superblock start waits for both FSMs
                    !ev_valid,                                                                           // 30: nothing offered (empty, or held outside: dec_top's counters)
-                   (rs == R_IDLE) && ev_valid && (ev_kind == 2'd0) && !blk_ready_q[ev_par],             // 29: a transform block waits for its block's prediction
-                   (rs == R_IDLE) && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_par] && !tx_nowr && (mc_v_active || !out_drained),   // 28: ... for the MC output to drain
-                   (bst == B_IDLE) && nb_valid && blk_ready_q[nb_par] && (rs != R_IDLE) && (tx_par == nb_par),                // 27: the next block waits for the transform FSM on its parity
-                   (bst == B_IDLE) && ev_valid && nb_valid && !blk_ready_q[nb_par],                     // 26: the next block waits for the block before it to land
+                   (rs == R_IDLE) && ev_valid && (ev_kind == 2'd0) && !blk_ready_q[ev_slot],             // 29: a transform block waits for its block's prediction
+                   (rs == R_IDLE) && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_slot] && !tx_nowr && (mc_v_active || !out_drained),   // 28: ... for the MC output to drain
+                   (bst == B_IDLE) && nb_valid && blk_ready_q[nb_slot] && (rs != R_IDLE) && (tx_slot == nb_slot),                // 27: the next block waits for the transform FSM on its parity
+                   (bst == B_IDLE) && ev_valid && nb_valid && !blk_ready_q[nb_slot],                     // 26: the next block waits for the block before it to land
                    (bst == B_IDLE) && ev_valid && !nb_valid};                                           // 25: no block record to take
         if (rst) for (int i = 0; i < 8; i++) perf_why[i] <= 32'd0;
         else for (int i = 1; i < 8; i++) if (perf_c[i]) perf_why[i] <= perf_why[i] + 32'd1;
@@ -1735,11 +1735,11 @@ module recon_top
     // progress on bq[par] (2026-11-09: the left-column availability flipped mid-edge-preparation, dec_top seed 3 444)
     // across a superblock start (rec_fifo nb_sb): one cycle for that superblock's cdef_idx clear, then the take
     logic blk_take_ok;
-    assign blk_take_ok = ev_valid && nb_valid && (bst == B_IDLE) && blk_ready_q[nb_par] && !((rs != R_IDLE) && (tx_par == nb_par));
+    assign blk_take_ok = ev_valid && nb_valid && (bst == B_IDLE) && blk_ready_q[nb_slot] && !((rs != R_IDLE) && (tx_slot == nb_slot));
     assign nb_sb_ack = blk_take_ok && nb_sb;
     assign blk_take = blk_take_ok && !nb_sb;
     assign nb_pop = blk_take && !nb_at_head;
-    assign tx_take = ev_valid && (ev_kind == 2'd0) && (rs == R_IDLE) && blk_ready_q[ev_par] && !tx_ack && (tx_nowr || (!mc_v_active && out_drained && !lb_v_active));
+    assign tx_take = ev_valid && (ev_kind == 2'd0) && (rs == R_IDLE) && blk_ready_q[ev_slot] && !tx_ack && (tx_nowr || (!mc_v_active && out_drained && !lb_v_active));
     assign tx_pop = tx_take;                                 // popped at take since 2026-11-08 (was at R_MIW: it kept the next block behind the adds)
     assign ev_pop = sb_start || (blk_take && nb_at_head) || tx_pop || (ev_valid && ev_taken);   // a taken block record at the head pops as a no-op
     logic [6:0]  ci, cj;                                   // generic pixel / coefficient counters (row, col)
@@ -1865,7 +1865,7 @@ module recon_top
     // The transform block's quantisers are registered (K60-183): dc_q / ac_q follow from the block's record and the
     // tile's header through the segment's quantiser index, two clamps and the 256-entry tables, and stood in front
     // of the quantiser-matrix multiply in every dequant clock (2.86 ns in the decoder to q_eff_r). They are constant
-    // over the transform block, which is taken (t, tx_par) at least three clocks before its first coefficient is
+    // over the transform block, which is taken (t, tx_slot) at least three clocks before its first coefficient is
     // dequantised (R_SETUP, R_RESID, R_DQ's first position), so a register loaded every clock holds them by then.
     always_ff @(posedge clk) begin
         dc_q_r <= dc_q; ac_q_r <= ac_q; use_qm_r <= use_qm;
@@ -2115,7 +2115,7 @@ module recon_top
             if (sb_start) begin bdf_wr <= '0; l_sb_r <= sb_r; l_sb_c <= sb_c; end
             case (rs)
                 R_IDLE: if (tx_take) begin
-                    t <= ev_tx; t_par <= ev_par; rs <= R_SETUP; tx_quiet <= tx_nowr;
+                    t <= ev_tx; t_slot <= ev_slot; rs <= R_SETUP; tx_quiet <= tx_nowr;
                 end else if (ii_req) begin
                     tx_quiet <= 1'b0;
                     // inter-intra: the intra prediction of the plane block through the edge / ipred flow

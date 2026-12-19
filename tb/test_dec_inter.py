@@ -169,25 +169,25 @@ async def take_trace(dut, rc):
         cyc += 1
         if int(rc.blk_take.value):
             bb = TT.unpack(TT.BLK_FIELDS, int(rc.nb_blk.value))
-            dut._log.info(f"TK {cyc} blk r{bb['r']} c{bb['c']} bs{bb['bsize']} par {int(rc.nb_par.value)} head {int(rc.nb_at_head.value)} "
+            dut._log.info(f"TK {cyc} blk r{bb['r']} c{bb['c']} bs{bb['bsize']} par {int(rc.nb_slot.value)} head {int(rc.nb_at_head.value)} "
                           f"ii {bb['interintra']} skip {bb['skip']} inter {bb['is_inter']} rs {int(rc.rs.value)} "
                           f"ready {int(rc.blk_ready_q[0].value)}{int(rc.blk_ready_q[1].value)}")
         if int(rc.tx_take.value):
-            dut._log.info(f"TK {cyc} tx par {int(rc.ev_par.value)} bst {int(rc.bst.value)} cur_par {int(rc.cur_par.value)}")
+            dut._log.info(f"TK {cyc} tx par {int(rc.ev_slot.value)} bst {int(rc.bst.value)} cur_slot {int(rc.cur_slot.value)}")
         if int(rc.ii_req.value):
-            dut._log.info(f"TK {cyc} ii_req pl{int(rc.ii_pl.value)} ({int(rc.ii_x.value)},{int(rc.ii_y.value)}) cur_par {int(rc.cur_par.value)} "
+            dut._log.info(f"TK {cyc} ii_req pl{int(rc.ii_pl.value)} ({int(rc.ii_x.value)},{int(rc.ii_y.value)}) cur_slot {int(rc.cur_slot.value)} "
                           f"rs {int(rc.rs.value)} tx_take {int(rc.tx_take.value)} ev_valid {int(rc.ev_valid.value)} kind {int(rc.ev_kind.value)}")
         if int(rc.mc_start.value):
-            dut._log.info(f"TK {cyc} mc_start par {int(rc.mc_tag_par.value)} pred_done {int(rc.pred_done[0].value)}{int(rc.pred_done[1].value)}")
+            dut._log.info(f"TK {cyc} mc_start par {int(rc.mc_tag_slot.value)} pred_done {int(rc.pred_done[0].value)}{int(rc.pred_done[1].value)}")
         if int(rc.run_go.value):
             dut._log.info(f"TK {cyc} run_go pred_done {int(rc.pred_done[0].value)}{int(rc.pred_done[1].value)}")
         if int(rc.bst.value) == 29 and not int(rc.mk_hold.value) and int(rc.mk_x.value) == 0 and int(rc.mk_y.value) == 0:
-            dut._log.info(f"TK {cyc} mask fill starts cur_par {int(rc.cur_par.value)} pred_done {int(rc.pred_done[0].value)}{int(rc.pred_done[1].value)}")
+            dut._log.info(f"TK {cyc} mask fill starts cur_slot {int(rc.cur_slot.value)} pred_done {int(rc.pred_done[0].value)}{int(rc.pred_done[1].value)}")
         if int(rc.ii_done.value):
             dut._log.info(f"TK {cyc} ii_done")
         if int(rc.ii_run.value) and int(rc.fb_re.value):
             dut._log.info(f"TK {cyc} ii edge read ({int(rc.fb_x.value)},{int(rc.fb_y.value)}) have_a {int(rc.have_a_r.value)} "
-                          f"have_l {int(rc.have_l_r.value)} tx_par {int(rc.tx_par.value)} rs {int(rc.rs.value)}")
+                          f"have_l {int(rc.have_l_r.value)} tx_slot {int(rc.tx_slot.value)} rs {int(rc.rs.value)}")
 
 
 @cocotb.test()

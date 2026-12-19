@@ -221,7 +221,7 @@ async def win_trace(dut, rc, spec):
     parts = spec.split(",")
     target = int(parts[0], 16); cmin = int(parts[1]) if len(parts) > 1 else 0
     before = int(parts[2]) if len(parts) > 2 else 120; after = int(parts[3]) if len(parts) > 3 else 60
-    names = ["bst", "rs", "cur_par", "t_par", "ii_run", "blk_take", "tx_take", "ev_valid", "ev_kind", "ev_par", "ev_taken", "nb_valid", "nb_par",
+    names = ["bst", "rs", "cur_slot", "t_slot", "ii_run", "blk_take", "tx_take", "ev_valid", "ev_kind", "ev_slot", "ev_taken", "nb_valid", "nb_slot",
              "nb_at_head", "pq_n", "run_go", "mc_start", "mc_busy", "mc_h_ready", "mc_v_active", "mc_done", "out_drained", "filt_free",
              "mk_hold", "tx_pending_other", "rf_req_valid", "rf_req_ready", "rf_done", "acc_cnt", "done_cnt", "run_v", "mc_out_valid"]
     sigs = [(n, getattr(rc, n)) for n in names if hasattr(rc, n)]
@@ -231,7 +231,7 @@ async def win_trace(dut, rc, spec):
         q = dut.u_dec.u_ts.g_e[0].u_q                    # the event queue of engine 0 (rec_fifo)
     except Exception:
         q = None
-    qn = ["in_valid", "in_kind", "in_ready", "ev_valid", "ev_kind", "ev_pop", "ev_par", "ev_taken", "nb_valid", "nb_par", "nb_at_head",
+    qn = ["in_valid", "in_kind", "in_ready", "ev_valid", "ev_kind", "ev_pop", "ev_slot", "ev_taken", "nb_valid", "nb_slot", "nb_at_head",
           "nb_pop", "count", "nb_idx", "nb_q_valid", "flush", "rst"]
     qs = [(n, getattr(q, n)) for n in qn] if q is not None else []
     def snap():
