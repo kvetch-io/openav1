@@ -137,7 +137,7 @@ if {$twin} {
     set te $::env(U200_TE); set ring $::env(U200_REF_RING); set hw8 $::env(U200_HW8); set rch2 $::env(U200_RCH2); set pk10 $::env(U200_PK10); set itxu $::env(U200_ITXU); set ipl $::env(U200_IPL); set nbq $::env(U200_NBQ)
     set_property -dict [list CONFIG.FBX $fbx CONFIG.FBY $fby CONFIG.ITX_LANES {2} CONFIG.FRAME_URAM {1} CONFIG.FRAME_WIN $win \
                              CONFIG.FRAME_WIN2 $win2 CONFIG.SB128 $sb128 CONFIG.TE $te CONFIG.REF_RING $ring CONFIG.HW8 $hw8 CONFIG.RCH2 $rch2 CONFIG.PK10 $pk10 CONFIG.ITX_UNROLL $itxu CONFIG.IP_LANES $ipl CONFIG.NBQ $nbq] $host
-    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8 RCH2 $rch2 PK10 $pk10[expr {$itxu ? " ITX_UNROLL $itxu" : ""}][expr {$ipl != 4 ? " IP_LANES $ipl" : ""}][expr {$nbq != 2 ? " NBQ $nbq" : ""}]"
+    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8 RCH2 $rch2 PK10 $pk10[expr {$itxu ? " ITX_UNROLL $itxu" : ""}][expr {$ipl != 4 ? " IP_LANES $ipl" : ""}] NBQ $nbq"
     set pg [create_bd_cell -type module -reference phase_gen_v pg]
     connect_bd_net [get_bd_pins clkgen/clk_out1] [get_bd_pins host/clk] [get_bd_pins pg/clk]
     connect_bd_net [get_bd_pins clkgen/clk_out2] [get_bd_pins host/clk2x] [get_bd_pins pg/clk2x]

@@ -21,7 +21,7 @@ module mc_lane #(
     parameter int RING = 16,                                 // ref_fetch line buffers
     parameter int HW8 = 0,                                   // 1: eight patch words a cycle from the fetch into the filter (ref_fetch / mc_filt HW8, K60-153)
     parameter int PK10 = 0,                                  // 1: the fetch reads packed 10-bit pictures too (ref_fetch PK10, K60-164)
-    parameter int NBQ = 2                                    // block records recon_top holds: the slots a run is counted by (K60-208)
+    parameter int NBQ = 4                                    // block records recon_top holds: the slots a run is counted by (K60-208)
 ) (
     input  logic          clk,
     input  logic          rst,

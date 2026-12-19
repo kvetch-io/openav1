@@ -38,7 +38,7 @@ module recon_top
     parameter int RCH2 = 0,                  // 1: a read channel per fetcher (K60-162): this module's reference fetch on m_axi_*,
                                              //    the chroma lane's on m_axi2_*, no rf_axi_mux; 0: both through the mux on
                                              //    m_axi_* (m_axi2_* idle)
-    parameter int NBQ = 2                    // block records held (bq), 2 or more: the blocks whose prediction may be under way
+    parameter int NBQ = 4                    // block records held (bq), 2 or more: the blocks whose prediction may be under way
                                              //    while the transform events of the first of them wait (rec_fifo NBQ,
                                              //    docs/prediction-lookahead.md, K60-208)
 ) (

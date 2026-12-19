@@ -16,7 +16,7 @@ module dec_host_v #(
     parameter HW8 = 0,
     parameter RCH2 = 0,
     parameter PK10 = 0,
-    parameter NBQ = 2
+    parameter NBQ = 4
 ) (
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 clk CLK" *)
     (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_axi:m_axi:m_rf_axi:m_rf2_axi, ASSOCIATED_RESET aresetn" *)

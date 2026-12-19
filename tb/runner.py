@@ -100,7 +100,7 @@ if top in ("dec_top", "dec_host", "recon_top", "itx2d") and os.environ.get("ITX_
 # IP_LANES=8: the intra predictor with eight pixel lanes (rtl/ipred.sv NL; 4 without it; docs/intra-throughput.md, K60-172)
 if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("IP_LANES"):
     params["IP_LANES"] = int(os.environ["IP_LANES"])
-# NBQ=N: block records the reconstruction stage holds (rec_fifo / recon_top NBQ; 2 without it; docs/prediction-lookahead.md, K60-208)
+# NBQ=N: block records the reconstruction stage holds (rec_fifo / recon_top NBQ; 4 without it; docs/prediction-lookahead.md, K60-208)
 if top in ("dec_top", "dec_host") and os.environ.get("NBQ"):
     params["NBQ"] = int(os.environ["NBQ"])
 if top == "cfl" and os.environ.get("CFL_LANES"):                # pixels a clock out of the CfL block (rtl/cfl.sv EL, K60-174)

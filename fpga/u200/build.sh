@@ -26,7 +26,7 @@
 #                   host reads CFG bit 3); named like --hw8
 #   --itxu 0        1: the inverse transform's unrolled engine (dec_host ITX_UNROLL, K60-165); named like --hw8
 #   --ipl 4         the intra predictor's pixel lanes, 4 or 8 (dec_host IP_LANES, K60-172); named like --hw8
-#   --nbq 2         block records the reconstruction stage holds, 2 to 8 (dec_host NBQ, docs/prediction-lookahead.md,
+#   --nbq 4         block records the reconstruction stage holds, 2 to 8 (dec_host NBQ, docs/prediction-lookahead.md,
 #                   K60-208); the configuration line names it only when it is not 2
 #   --strategy Performance_ExtraTimingOpt   implementation strategy ("default" = Vivado's own)
 #   --threads 8     general.maxThreads (16 helps synthesis; place/route stay at 8)
@@ -38,7 +38,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-card=u200; design=decoder; cms=1; size=1080p; te=2; mhz=100; ring=16; hw8=0; rch2=0; pk10=0; itxu=0; ipl=4; nbq=2; strategy=Performance_ExtraTimingOpt; threads=8; board_repo=$HOME/vivado-dl/boards; tag=; print=0; sources_only=0; bdonly=0
+card=u200; design=decoder; cms=1; size=1080p; te=2; mhz=100; ring=16; hw8=0; rch2=0; pk10=0; itxu=0; ipl=4; nbq=4; strategy=Performance_ExtraTimingOpt; threads=8; board_repo=$HOME/vivado-dl/boards; tag=; print=0; sources_only=0; bdonly=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --card) card=$2; shift 2;; --design) design=$2; shift 2;; --cms) cms=$2; shift 2;;
@@ -66,7 +66,7 @@ if [ "$rch2" = 1 ]; then h8="$h8 RCH2=1"; fi
 if [ "$pk10" = 1 ]; then h8="$h8 PK10=1"; fi
 if [ "$itxu" = 1 ]; then h8="$h8 ITX_UNROLL=1"; fi
 if [ "$ipl" != 4 ]; then h8="$h8 IP_LANES=$ipl"; fi
-if [ "$nbq" != 2 ]; then h8="$h8 NBQ=$nbq"; fi
+if [ "$nbq" != 4 ]; then h8="$h8 NBQ=$nbq"; fi
 config="$size TE=$te RING=$ring$h8 $mhz MHz $strategy"
 [ $design = memtest ] && config="memtest DDR4x4 CMS=$cms $strategy"
 [ $card = u200 ] || config="$card $config"

@@ -29,7 +29,7 @@ module tile_engines
     parameter int CQ_DEPTH = 16384,           // entries of each engine's coefficient store (coef_rd)
     parameter int EVQ_DEPTH = 4096,           // events of each engine's deep store (ev_store)
     parameter int BRQ_DEPTH = 512,            // block records of each engine's deep store
-    parameter int NBQ = 2                     // block records the reconstruction stage holds (rec_fifo NBQ, K60-208)
+    parameter int NBQ = 4                     // block records the reconstruction stage holds (rec_fifo NBQ, K60-208)
 ) (
     input  logic              clk,
     input  logic              rst,

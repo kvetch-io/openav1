@@ -110,7 +110,7 @@ module dec_host
     parameter int CQ_DEPTH = 16384,          // per tile engine: coefficient store entries (dec_top CQ_DEPTH)
     parameter int EVQ_DEPTH = 4096,          // per tile engine: deep store events (dec_top EVQ_DEPTH)
     parameter int BRQ_DEPTH = 512,           // per tile engine: deep store block records (dec_top BRQ_DEPTH)
-    parameter int NBQ = 2                    // block records the reconstruction stage holds (dec_top NBQ, K60-208)
+    parameter int NBQ = 4                    // block records the reconstruction stage holds (dec_top NBQ, K60-208)
 ) (
     input  logic        clk,
     input  logic        clk2x,

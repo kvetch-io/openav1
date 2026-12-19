@@ -29,7 +29,7 @@ module dec_top
     parameter int CQ_DEPTH = 16384,          // per tile engine: entries of the coefficient store (coef_rd, K60-201)
     parameter int EVQ_DEPTH = 4096,          // per tile engine: events of the deep store (ev_store, K60-202)
     parameter int BRQ_DEPTH = 512,           // per tile engine: block records of the deep store
-    parameter int NBQ = 2                    // block records the reconstruction stage holds, 2 or more (recon_top / rec_fifo NBQ,
+    parameter int NBQ = 4                    // block records the reconstruction stage holds, 2 or more (recon_top / rec_fifo NBQ,
                                              //    docs/prediction-lookahead.md, K60-208)
 ) (
     input  logic              clk,

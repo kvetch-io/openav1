@@ -16,7 +16,7 @@ module rec_fifo
   import syn_pkg::*;
 #(
     parameter int DEPTH = 32,
-    parameter int NBQ = 2                 // block records the reconstruction stage holds: at most NBQ - 1 taken records wait in the queue (K60-208)
+    parameter int NBQ = 4                 // block records the reconstruction stage holds: at most NBQ - 1 taken records wait in the queue (K60-208)
 ) (
     input  logic        clk,
     input  logic        rst,
