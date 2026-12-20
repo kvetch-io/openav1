@@ -133,5 +133,21 @@ Verification: outputs are bit for bit the same, so `tb/test_mv_stack.py` (fuzz a
 is the first rung, then the inter suites, the nightly, the gate-level replay. The result is reported as measured
 clocks a call from the same counters on the same streams and on the Nocturne frame, and that frame's clocks.
 
+## Result (as built, `c71dc10`)
+
+One state uses the scans' entries (`M_SCAN`), one covers the temporal adds (`M_TPL`); `M_PH`, `M_ISSUE`, `M_WAIT`,
+`M_WAIT2`, `M_PROC` and the nine `M_TPL_*` states are gone. A slot goes out for every scan, also one the block does not
+have or whose position is outside the tile (one clock, nothing used). The simulation stops if an entry arrives outside
+`M_SCAN` or a temporal candidate is added outside `M_TPL`.
+
+| run | calls | clocks a call before | after |
+|---|---:|---:|---:|
+| `tb/test_mv_stack.py`, 200 seeds, against the model (PASS) | 5,854 | 79.5 | 37.2 |
+| small inter streams in the decoder (`k209-s1` / `k209-s3`, both PASS) | 841 | 104.7 | 36.0 |
+
+Small streams, a call after: scan slots 10.5, temporal 8.2, fixed 8.0, sort 6.0, extra search 3.4. Their tile rows:
+inter_obmc_8bit frame 7 65,382 -> 50,647 clocks, frame 6 30,404 -> 27,639, frame 4 33,569 -> 31,364; the frames where
+reconstruction sets the pace move by 70 to 560 clocks. The Nocturne frame: to be added when its run ends.
+
 Not proposed: a wider mv_mem word or a second read port. The measurement above gives no reason for it; it would be
 looked at again only if long side-by-side scans dominate on real 4K streams.
