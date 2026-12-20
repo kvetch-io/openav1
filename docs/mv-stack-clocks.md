@@ -115,9 +115,19 @@ band one). What changes is that addresses no longer wait for answers.
 6. Sort, extra search, contexts and clamp are left alone in this step (17 clocks a call here). `M_CTX` and `M_CLAMP`
    read different registers and could share a clock; the extra search can use the same issue-ahead reader later.
 
-Cost on the chip: no memory change; the tag registers (phase, first, valid, three stages), the generator's position
-mux, a second small pipeline of tags for the band. To be measured, not assumed: block-level Nangate45 synthesis of
-`mv_stack` before and after (clock and gates), per the chip-clock-before-merge rule.
+Cost on the chip: no memory change; the valid bits of the two pipelines, the reader's phase and offset, and the
+scan geometry decoded from the phase twice (the scan in use, the scan being read).
+
+Measured (`bin/chip_synth.sh mv_stack`, Nangate45, the module as its own top with `repair_timing`, before layout;
+atium `~/chip/k209/mv_stack-{before,after}`, 2026-12-20; the bar is 3.03 ns):
+
+| | needed | clock | cells | area |
+|---|---:|---:|---:|---:|
+| before (`8674f0b` tree) | 1.998 ns | 500 MHz | 35,748 | 51,538 um2 |
+| read-ahead (`c71dc10`) | 2.085 ns | 480 MHz | 36,167 | 52,049 um2 |
+
++1.0 % area (about 0.6 k NAND2-equivalents), +0.087 ns. The worst path moved: before, the global motion sum
+(`g_p3` to `gmv_row`); now `gbig1_q` to `st0_col[0]`, the candidate into the stack. Both far inside the bar.
 
 Verification: outputs are bit for bit the same, so `tb/test_mv_stack.py` (fuzz against `tile_model.find_mv_stack`)
 is the first rung, then the inter suites, the nightly, the gate-level replay. The result is reported as measured
