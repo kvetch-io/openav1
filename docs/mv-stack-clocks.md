@@ -51,9 +51,40 @@ What the figures say:
   capture, project, advance) and a sixth for the 5.47 that are added. Their positions do not depend on what is read.
 - Sort, the extra search and the fixed states together are 17 clocks a call.
 
-Not yet known, and measured next (counters `perf_rd`, `perf_len`, fsm `mvs_rd` / `mvs_len`): reads per scan phase and
-the distribution of call lengths on the Nocturne frame, whose calls are longer (133 against 107) and whose blocks are
-a 4K encoder's, not a test stream's.
+## Measured: the Nocturne frame
+
+NocturneDance-aom-ra-1t frame 41 again with the counters (branch `k60-209` `60040de`, run `k209-noct-f41` 2026-12-20,
+PASS, 4,491,225 clocks as before; `tools/mvs_calls.py --engine 0 ~/logs/k94/k209-noct-f41.syntax.csv` on atium):
+11,201 calls, 1,468,787 busy clocks, **131.1 a call** (133.1 as blk_syntax waits).
+
+| group | clocks | share | a call |
+|---|---:|---:|---:|
+| temporal candidates | 746,073 | 50.8 % | 66.6 |
+| spatial reads | 373,321 | 25.4 % | 33.3 |
+| sort | 130,313 | 8.9 % | 11.6 |
+| phase setup | 112,010 | 7.6 % | 10.0 |
+| fixed | 100,654 | 6.9 % | 9.0 |
+| extra search | 6,416 | 0.4 % | 0.6 |
+
+- Temporal: 10.60 positions a call, 9.30 read for the first list, 3.21 for the second (a third of the calls are
+  compound: `M_GM_A` 1.33 a call), 7.90 added. Half of every call.
+- **mv_mem reads by scan phase, a call**: row -1 1.06, col -1 1.06, top-right 0.97, top-left 0.98, row -3 1.06,
+  col -3 1.06, row -5 1.05, col -5 1.06. A scan reads one position; a second position happens in about one scan of
+  seventeen. So the reader predicts "the scan ends after its first position" and restarts on the rare continuation;
+  the walk at the smallest step is not needed.
+- Sort is 11.6 clocks a call here (6.0 on the small streams): more candidates found.
+- Calls by length (16-clock classes; share, running share): two groups, single-reference calls around 80 to 127 and
+  a tail to 270.
+
+```
+ 64    47   0.4 %   0.4 %      160   909   8.1 %  80.5 %
+ 80  2574  23.0 %  23.4 %      176   444   4.0 %  84.5 %
+ 96  3376  30.1 %  53.5 %      192   530   4.7 %  89.2 %
+112  1429  12.8 %  66.3 %      208   742   6.6 %  95.8 %
+128   305   2.7 %  69.0 %      224   362   3.2 %  99.1 %
+144   379   3.4 %  72.4 %      240    90   0.8 %  99.9 %
+                               256    14   0.1 % 100.0 %
+```
 
 ## Design: read ahead, use in order
 
@@ -69,9 +100,9 @@ band one). What changes is that addresses no longer wait for answers.
    stay where they are.
 2. **A scan that goes on** (`i + cand_len < end4`, known when its entry is used) drops the reads behind it and the
    generator restarts at the scan's next position, then continues with the following scans. That costs the three
-   clocks of latency once per continuation, what every position costs today. If `perf_rd` on Nocturne shows long
-   scans to be common, the generator instead walks the scan at its smallest step (1, 2 when far, 4 for 64-wide blocks)
-   and positions the previous entry already covers are skipped as they arrive: no restart, at most 16 reads.
+   clocks of latency once per continuation, what every position costs today. Chosen on the Nocturne figures above
+   (1.06 reads a scan); the alternative, walking every scan at its smallest step and skipping what the previous entry
+   covers, would issue up to 16 reads for a scan that nearly always needs one.
 3. **Temporal reads in a stream.** Positions and their validity are known from the block alone: one address a clock
    into the band (two for a compound block, one per list), capture, project (`lower_prec` into `tc_*`), add: the
    stages of today (timing rung 7 keeps its register), each position following the last by one clock instead of five.
