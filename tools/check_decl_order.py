@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Report module-scope identifiers used before their declaration line (Vivado turns such uses into implicit
-1-bit nets, with only a warning: [Synth 8-6901] / [Synth 8-8895]; Verilator accepts them silently).
+1-bit nets, with only a warning: [Synth 8-6901] / [Synth 8-8895]; Verilator accepted them silently until 5.055).
 Usage: tools/check_decl_order.py rtl/*.sv   (exit 1 if anything is reported)"""
 import re, sys
 decl_re = re.compile(r'^\s*(?:\(\*[^)]*\*\)\s*)?(?:logic|wire|reg|bit|int|integer|[A-Za-z_]\w*_t)\b(?:\s+(?:signed|unsigned))?\s*((?:\[[^\]]*\]\s*)*)([^;=]*?)(?:=[^;]*)?;')
@@ -61,7 +61,9 @@ for path in sys.argv[1:]:
     hdr_end = next((k for k, l in enumerate(lines) if re.match(r'^\);', l)), 0)
     for name, d in decl.items():
         if d <= hdr_end + 1 or name in args: continue
-        pat = re.compile(r'(?<![\w.])' + re.escape(name) + r'(?!\w)')
+        # a plain use, or an implicit port connection (.name followed by , or ): Verilator 5.055 makes that an error,
+        # USEBEFOREDECL; this check missed it until WF-68 because a name after a dot was taken for a struct member)
+        pat = re.compile(r'(?<![\w.])' + re.escape(name) + r'(?!\w)|(?<![\w\])])\.' + re.escape(name) + r'\s*[,)]')
         for k in range(hdr_end, d - 1):
             if pat.search(code[k]):
                 print(f"{path}:{k + 1}: '{name}' used before its declaration at line {d}")

@@ -302,6 +302,14 @@ module dec_top
     assign sp_wrow_i  = ld_sp_we ? ld_sp_wrow : sp_wrow;
     assign sp_wwc_i   = ld_sp_we ? ld_sp_wwc : sp_wwc;
     assign sp_wdata_i = ld_sp_we ? ld_sp_wdata : sp_wdata;
+    // declared ahead of their first use (the tile engines' connections below): Vivado makes an implicit 1-bit net of an
+    // identifier used before its declaration, and Verilator 5.055 refuses it
+    logic ev_valid_rc;                              // ev_valid as the reconstruction stage sees it (held by the window)
+    logic ev_valid, ev_pop; logic [1:0] ev_kind; logic [MIW-1:0] ev_sb_r, ev_sb_c; blk_rec_t ev_blk; tx_rec_t ev_tx;
+    logic [$clog2(NBQ)-1:0] ev_slot, nb_slot; logic ev_taken, nb_valid, nb_at_head, nb_pop; blk_rec_t nb_blk;   // early block take (rec_fifo)
+    logic nb_sb, nb_sb_ack, ev_sb_early; logic [MIW-1:0] nb_sb_r, nb_sb_c;            // ... across a superblock start
+    logic rc_busy;
+    logic [MIW-1:0] rc_col_start, rc_col_end;
     tile_engines #(.TE(TE), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
                    .clk, .rst, .hdr, .ihdr, .eng_mask, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
@@ -317,12 +325,6 @@ module dec_top
     // deep store and event queue (inside tile_engines, one each per engine): the syntax decoder runs ahead of
     // reconstruction; a palette block is released (blk_ack, per engine inside tile_engines) only once its engine's store and queue have drained and
     // reconstruction is idle, because its colour map lives in the syntax stage
-    logic ev_valid_rc;                              // ev_valid as the reconstruction stage sees it (held by the window)
-    logic ev_valid, ev_pop; logic [1:0] ev_kind; logic [MIW-1:0] ev_sb_r, ev_sb_c; blk_rec_t ev_blk; tx_rec_t ev_tx;
-    logic [$clog2(NBQ)-1:0] ev_slot, nb_slot; logic ev_taken, nb_valid, nb_at_head, nb_pop; blk_rec_t nb_blk;   // early block take (rec_fifo)
-    logic nb_sb, nb_sb_ack, ev_sb_early; logic [MIW-1:0] nb_sb_r, nb_sb_c;            // ... across a superblock start
-    // declared ahead of their first use: Vivado makes an implicit 1-bit net of an identifier used before its declaration
-    logic rc_busy;
     logic [31:0] rc_perf_val;
     logic [3:0] cdr_val; mi_lf_t cd_rd_info;
 
@@ -343,7 +345,6 @@ module dec_top
     // reconstruction's header: the frame's, with the tile column bounds of the engine whose block it is working on
     // (is_inside for neighbour availability, the superblock clip at the tile's right edge); the arbiter switches
     // engines only while reconstruction is idle
-    logic [MIW-1:0] rc_col_start, rc_col_end;
     hdr_t hdr_rc;
     always_comb begin hdr_rc = hdr; hdr_rc.mi_col_start = rc_col_start; hdr_rc.mi_col_end = rc_col_end; end
     recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 6 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh,
