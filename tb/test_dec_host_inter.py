@@ -295,7 +295,7 @@ PERF_COLS = list(HR.RECON_RS) + list(HR.RECON_BST) + list(HR.RECON_WHY.values())
 # reconstruction is busy 79-92 % of the frame; whether the syntax engines would be the next bound needs each
 # engine's own busy time.
 PERF_SYN = os.environ.get("TS_PERF_SYN") == "1"
-SYN_FSMS = (("tile", "tile_syntax.sv", "t_t"), ("blk", "blk_syntax.sv", "st_t"), ("coef", "coef_rd.sv", "st_t"))
+SYN_FSMS = (("tile", "tile_syntax.sv", "t_t"), ("blk", "blk_syntax.sv", "st_t"), ("coef", "coef_rd.sv", "st_t"), ("mvs", "mv_stack.sv", "st_t"))
 _syn_names = {}
 
 
@@ -314,9 +314,15 @@ def syn_read(dut):
     for e in range(int(os.environ.get("TE", "1"))):
         ts = dut.u_dec.u_ts.g_e[e].u_ts
         for fsm, fname, tname in SYN_FSMS:
-            inst = ts if fsm == "tile" else (ts.u_blk if fsm == "blk" else ts.u_coef)
+            inst = {"tile": ts, "blk": ts.u_blk, "coef": ts.u_coef, "mvs": ts.u_blk.u_mvs}[fsm]
             for i, n_ in enumerate(syn_enum(fname, tname)):
                 out[(e, fsm, n_)] = int(inst.perf_st[i].value)
+        # mv_stack beside its states (K60-209): mv_mem reads per scan phase, calls by length (16-clock classes)
+        mv = ts.u_blk.u_mvs
+        for i, n_ in enumerate(syn_enum("mv_stack.sv", "phase_t")):
+            out[(e, "mvs_rd", n_)] = int(mv.perf_rd[i].value)
+        for i in range(32):
+            out[(e, "mvs_len", f"{16 * i:03d}")] = int(mv.perf_len[i].value)
     return out
 
 

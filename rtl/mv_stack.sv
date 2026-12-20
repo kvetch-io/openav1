@@ -130,6 +130,27 @@ module mv_stack
                               M_SORT_END, M_SORT, M_EXTRA, M_EX_ISSUE, M_EX_WAIT, M_EX_WAIT2, M_EX_P0, M_EX_P1, M_EX_NEXT, M_EX_COMB, M_FILL,
                               M_CTX, M_CLAMP, M_SEL, M_DONE} st_t;
     st_t st;
+    // cycle counter per state (simulation profiling; read through the hierarchy by the testbench, as blk_syntax's)
+    logic [31:0] perf_st [0:63];
+    always_ff @(posedge clk) begin
+        if (rst) perf_st <= '{default: 32'd0};
+        else perf_st[st] <= perf_st[st] + 32'd1;
+    end
+`ifndef SYNTHESIS
+    // simulation profiling beside perf_st (K60-209): perf_rd[phase] = mv_mem reads of the spatial scans by phase (how
+    // many positions a scan reads); perf_len[n] = calls that took 16 n .. 16 n + 15 clocks from start to done (31: 496
+    // and more)
+    logic [31:0] perf_rd [0:15], perf_len [0:31];
+    logic [15:0] perf_n;
+    always_ff @(posedge clk) begin
+        if (rst) begin perf_rd <= '{default: 32'd0}; perf_len <= '{default: 32'd0}; perf_n <= 16'd0; end
+        else begin
+            if (st == M_WAIT) perf_rd[ph] <= perf_rd[ph] + 32'd1;
+            if (st == M_IDLE) perf_n <= 16'd0; else perf_n <= perf_n + 16'd1;
+            if (st == M_DONE) perf_len[(perf_n[15:4] > 12'd31) ? 5'd31 : perf_n[8:4]] <= perf_len[(perf_n[15:4] > 12'd31) ? 5'd31 : perf_n[8:4]] + 32'd1;
+        end
+    end
+`endif
     // The scanned entry is registered before the candidate logic (timing rung 2b, 2026-11-10): mv_mem's data leaves its
     // UltraRAM cascade 3.7 ns after the clock (fan-out 106) and the candidate compare / weight update behind it was the
     // largest family left in the syntax stage at 100 MHz (st_row0, st_col0, weight: ~300 endpoints in the image of
