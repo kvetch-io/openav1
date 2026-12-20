@@ -14,8 +14,9 @@ import argparse
 import collections
 import csv
 
-GROUPS = (("spatial read", ("M_ISSUE", "M_WAIT", "M_WAIT2", "M_PROC")),
-          ("temporal", ("M_TPL_ISSUE", "M_TPL_WAIT0", "M_TPL_CAP0", "M_TPL_PROC0", "M_TPL_WAIT1", "M_TPL_CAP1", "M_TPL_PROC1", "M_TPL_ADD", "M_TPL_ADV")),
+# state names of mv_stack before and after the read-ahead (60040de: M_ISSUE .. M_PROC, M_TPL_*, M_PH; since: M_SCAN, M_TPL)
+GROUPS = (("spatial read", ("M_ISSUE", "M_WAIT", "M_WAIT2", "M_PROC", "M_SCAN")),
+          ("temporal", ("M_TPL", "M_TPL_ISSUE", "M_TPL_WAIT0", "M_TPL_CAP0", "M_TPL_PROC0", "M_TPL_WAIT1", "M_TPL_CAP1", "M_TPL_PROC1", "M_TPL_ADD", "M_TPL_ADV")),
           ("phase setup", ("M_PH",)),
           ("sort", ("M_SORT_END", "M_SORT")),
           ("extra search", ("M_EXTRA", "M_EX_ISSUE", "M_EX_WAIT", "M_EX_WAIT2", "M_EX_P0", "M_EX_P1", "M_EX_NEXT", "M_EX_COMB", "M_FILL")),

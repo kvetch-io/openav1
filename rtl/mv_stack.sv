@@ -7,8 +7,10 @@
 // neighbours; compound combinations of same-reference and different-reference neighbours), the contexts
 // (NewMvContext / RefMvContext / ZeroMvContext / DrlCtxStack) and the clamping (7.10.2.14). PredMv for intra block
 // copy (assign_mv's stack[0] | stack[1] | fallback) is delivered as before.
-// Neighbour data comes from mv_mem (mv_ent_t, one registered read per scanned 4x4 position); the motion field
-// from mf_band (one registered read per 8x8 position and reference). tb/tile_model.find_mv_stack is the reference.
+// Neighbour data comes from mv_mem (mv_ent_t) and the motion field from mf_band, both read ahead (K60-209): the
+// addresses of the scans' first positions go out one a clock without waiting for the answers, and the entries are used
+// in the spec's order as they arrive, one a clock; the temporal positions likewise, one a clock and list.
+// docs/mv-stack-clocks.md has the measurement and the timing. tb/tile_model.find_mv_stack is the reference.
 module mv_stack
   import syn_pkg::*;
   import blk_tables_pkg::*;
@@ -37,7 +39,7 @@ module mv_stack
     input  mv_ent_t     rd_ent,
     input  logic        rd_written,
     // motion field band read port (1-cycle latency)
-    output logic        mf_re,               // the read whose answer M_TPL_CAP0 / M_TPL_CAP1 takes the clock after
+    output logic        mf_re,               // a read; its answer is taken the clock after
     output logic [2:0]  mf_ref,
     output logic [MIW-2:0] mf_y8, mf_x8,
     input  logic        mf_valid,
@@ -124,45 +126,89 @@ module mv_stack
 
     // ---------------------------------------------------------------- control
     typedef enum logic [3:0] {P_ROW1, P_COL1, P_TR, P_TPL, P_TL, P_ROW3, P_COL3, P_ROW5, P_COL5, P_END} phase_t;
-    phase_t ph, ph_done;
-    typedef enum logic [5:0] {M_IDLE, M_GM_A, M_GM_B, M_GM_C, M_PH, M_ISSUE, M_WAIT, M_WAIT2, M_PROC, M_NEAR,
-                              M_TPL_ADV, M_TPL_ISSUE, M_TPL_WAIT0, M_TPL_CAP0, M_TPL_PROC0, M_TPL_WAIT1, M_TPL_CAP1, M_TPL_PROC1, M_TPL_ADD,
+    phase_t ph;                               // the scan whose entry is used next (never P_TPL / P_END)
+    typedef enum logic [5:0] {M_IDLE, M_GM_A, M_GM_B, M_GM_C, M_SCAN, M_NEAR, M_TPL,
                               M_SORT_END, M_SORT, M_EXTRA, M_EX_ISSUE, M_EX_WAIT, M_EX_WAIT2, M_EX_P0, M_EX_P1, M_EX_NEXT, M_EX_COMB, M_FILL,
                               M_CTX, M_CLAMP, M_SEL, M_DONE} st_t;
     st_t st;
-    // cycle counter per state (simulation profiling; read through the hierarchy by the testbench, as blk_syntax's)
-    logic [31:0] perf_st [0:63];
-    always_ff @(posedge clk) begin
-        if (rst) perf_st <= '{default: 32'd0};
-        else perf_st[st] <= perf_st[st] + 32'd1;
-    end
-`ifndef SYNTHESIS
-    // simulation profiling beside perf_st (K60-209): perf_rd[phase] = mv_mem reads of the spatial scans by phase (how
-    // many positions a scan reads); perf_len[n] = calls that took 16 n .. 16 n + 15 clocks from start to done (31: 496
-    // and more)
-    logic [31:0] perf_rd [0:15], perf_len [0:31];
-    logic [15:0] perf_n;
-    always_ff @(posedge clk) begin
-        if (rst) begin perf_rd <= '{default: 32'd0}; perf_len <= '{default: 32'd0}; perf_n <= 16'd0; end
-        else begin
-            if (st == M_WAIT) perf_rd[ph] <= perf_rd[ph] + 32'd1;
-            if (st == M_IDLE) perf_n <= 16'd0; else perf_n <= perf_n + 16'd1;
-            if (st == M_DONE) perf_len[(perf_n[15:4] > 12'd31) ? 5'd31 : perf_n[8:4]] <= perf_len[(perf_n[15:4] > 12'd31) ? 5'd31 : perf_n[8:4]] + 32'd1;
-        end
-    end
-`endif
     // The scanned entry is registered before the candidate logic (timing rung 2b, 2026-11-10): mv_mem's data leaves its
     // UltraRAM cascade 3.7 ns after the clock (fan-out 106) and the candidate compare / weight update behind it was the
     // largest family left in the syntax stage at 100 MHz (st_row0, st_col0, weight: ~300 endpoints in the image of
-    // 86c2847). M_WAIT2 / M_EX_WAIT2 capture it; a scanned position takes four cycles, was three. On the 1080p clip
-    // the syntax stage waits on reconstruction for 65 % of a frame, so the stack's extra cycles are hidden.
+    // 86c2847). An address is answered two clocks later and used the clock after that (ent_q); M_EX_WAIT2 captures the
+    // extra search's.
     mv_ent_t     ent_q;
     logic        wr_q;
-    logic        is_row, is_point;
-    logic signed [MIS-1:0] d_row, d_col;         // scan offsets (after the odd-position adjustment)
-    logic [5:0]  end4, i;
-    logic        step16, far;                 // far: |delta| > 1
-    logic signed [MIS-1:0] mv_r, mv_c;           // position being scanned
+    logic [5:0]  i;                           // offset along the scan of the entry used next
+    // A scan's geometry follows from its phase and the block alone (after the odd-position adjustment; away: |delta| > 1;
+    // skip: the block has no such scan). Two readers: the scan in use (ph) and the scan being read ahead (sg_ph).
+    typedef struct packed {
+        logic is_row, is_point, away, step16, skip;
+        logic signed [MIS-1:0] d_row, d_col;
+        logic [5:0] end4;
+    } scan_t;
+    function automatic scan_t scan_of(input phase_t p);
+        logic [MIW-1:0] rem, e;
+        scan_of = '0; rem = '0; e = '0;
+        case (p)
+            P_ROW1, P_ROW3, P_ROW5: begin
+                scan_of.is_row = 1'b1;
+                rem = mi_cols - c;                               // end4 = Min(Min(bw4, MiCols - MiCol), 16), compared at full width
+                e = (MIW'(bw4) < rem) ? MIW'(bw4) : rem;
+                scan_of.end4 = (e > MIW'(16)) ? 6'd16 : 6'(e);
+                scan_of.step16 = (bw4 >= 6'd16);
+                if (p != P_ROW1) begin
+                    scan_of.away = 1'b1;
+                    scan_of.d_row = ((p == P_ROW3) ? -MIS'(3) : -MIS'(5)) + MIS'(signed'({12'b0, r[0]}));
+                    scan_of.d_col = MIS'(1) - MIS'(signed'({12'b0, c[0]}));
+                end else scan_of.d_row = -MIS'(1);
+                scan_of.skip = (p == P_ROW5) && (bh4 == 6'd1);  // rows -5 only for bh4 > 1
+            end
+            P_COL1, P_COL3, P_COL5: begin
+                rem = mi_rows - r;
+                e = (MIW'(bh4) < rem) ? MIW'(bh4) : rem;
+                scan_of.end4 = (e > MIW'(16)) ? 6'd16 : 6'(e);
+                scan_of.step16 = (bh4 >= 6'd16);
+                if (p != P_COL1) begin
+                    scan_of.away = 1'b1;
+                    scan_of.d_row = MIS'(1) - MIS'(signed'({12'b0, r[0]}));
+                    scan_of.d_col = ((p == P_COL3) ? -MIS'(3) : -MIS'(5)) + MIS'(signed'({12'b0, c[0]}));
+                end else scan_of.d_col = -MIS'(1);
+                scan_of.skip = (p == P_COL5) && (bw4 == 6'd1);
+            end
+            P_TR: begin
+                scan_of.is_point = 1'b1; scan_of.d_row = -MIS'(1); scan_of.d_col = MIS'(signed'({7'b0, bw4}));
+                scan_of.skip = ((bw4 > bh4 ? bw4 : bh4) > 6'd16);  // no top-right scan for big blocks
+            end
+            P_TL: begin scan_of.is_point = 1'b1; scan_of.d_row = -MIS'(1); scan_of.d_col = -MIS'(1); end
+            default: scan_of.skip = 1'b1;
+        endcase
+    endfunction
+    function automatic logic signed [MIS-1:0] scan_r(input scan_t s, input logic [5:0] k);
+        scan_r = MIS'(signed'({2'b0, r})) + s.d_row + ((s.is_row || s.is_point) ? MIS'(0) : MIS'(signed'({7'b0, k})));
+    endfunction
+    function automatic logic signed [MIS-1:0] scan_c(input scan_t s, input logic [5:0] k);
+        scan_c = MIS'(signed'({2'b0, c})) + s.d_col + (s.is_row ? MIS'(signed'({7'b0, k})) : MIS'(0));
+    endfunction
+    scan_t       cs, gs;                      // the scan in use, the scan being read ahead
+    logic signed [MIS-1:0] mv_r, mv_c;           // position of the entry used next
+    logic        cs_real;                     // it is a position of the tile and the block has the scan: an entry was read
+    // Read-ahead of the scans (K60-209). A slot is one position of one scan: ROW1, COL1, TR, then (once the temporal
+    // positions have all gone out: tg_done) TL, ROW3, COL3, ROW5, COL5, each scan's first position, one address a
+    // clock. A slot is issued for every scan, also one the block does not have or whose position is outside the tile
+    // (cs_real = 0 when it is used: nothing was read that counts). v1 / v2 / qv follow a slot through mv_mem's two
+    // clocks into ent_q; M_SCAN uses the slot in ent_q (ph, i) the clock it arrives, so what arrives is always what ph
+    // and i expect. A scan that goes on past the position just used (i + cand_len < end4) drops the slots behind it
+    // and the reader starts again at that scan's next position.
+    logic        sg_v, sg_issue;              // a slot to issue; it goes out this clock
+    phase_t      sg_ph;
+    logic [5:0]  sg_i;
+    logic        v1, v1_tr, v2, qv;           // slot in mv_mem (v1_tr: it is the top-right one), at mv_mem's output, in ent_q
+    // Temporal read-ahead: the positions go out one a clock (and list) from the clock the top-right slot is in mv_mem,
+    // which puts the first candidate's add in the clock after M_NEAR; x1 (the band's answer) / x2 (mfq_*: project) /
+    // x3 (tc_*: add) follow each read. tg_done: every position has gone out (or the frame has no motion field).
+    logic        tg_v, tg_l, tg_done;         // tg_l: the second list's read of the position (compound)
+    logic        x1_v, x1_l, x1_zero, x2_v, x2_l, x2_zero, x3_v, x3_zero, h_v0;   // *_zero: the (0, 0) position; h_v0: list 0 was valid
+    logic        tpl_fin;                     // no temporal candidate is still to be projected
     logic [5:0]  cand_len;
     logic [15:0] cand_w;
     logic [7:0]  hit;                         // stack match (idx < n_found)
@@ -183,10 +229,9 @@ module mv_stack
     logic [5:0]  t_dr, t_maxr, t_maxc, t_stepr, t_stepc;
     logic signed [6:0] t_dc;
     logic [1:0]  t_ext;                       // 0 grid, 1 .. 3 extension positions
-    logic        t_zero;                      // the (0, 0) position
     logic signed [MIS-1:0] t_row, t_col;
     logic signed [17:0] tc_r0, tc_c0, tc_r1, tc_c1;
-    logic        mfq_valid;                              // the motion field's answer, captured (M_TPL_CAP0 / M_TPL_CAP1)
+    logic        mfq_valid;                              // the motion field's answer, captured (x1)
     logic signed [15:0] mfq_row, mfq_col;
     // extra search
     logic        ex_pass;
@@ -210,25 +255,26 @@ module mv_stack
         ex_mc  = (st == M_EX_P1) ? e_mv1c : e_mv0c;
         if (sbias(ex_ref) != sbias(ref0_q)) begin ex_r0 = -ex_mr; ex_c0 = -ex_mc; end else begin ex_r0 = ex_mr; ex_c0 = ex_mc; end
         // temporal read address
-        mf_ref = 3'((st == M_TPL_WAIT1 || st == M_TPL_CAP1 ? ref1_q : ref0_q) - 4'd1);
-        mf_re  = (st == M_TPL_WAIT0) || (st == M_TPL_WAIT1);
+        mf_ref = 3'((tg_l ? ref1_q : ref0_q) - 4'd1);
         mf_y8  = (MIW-1)'(t_row >>> 1);
         mf_x8  = (MIW-1)'(t_col >>> 1);
-        // position of the current spatial scan step
-        if (is_point) begin mv_r = MIS'(signed'({2'b0, r})) + d_row; mv_c = MIS'(signed'({2'b0, c})) + d_col; end
-        else if (is_row) begin mv_r = MIS'(signed'({2'b0, r})) + d_row; mv_c = MIS'(signed'({2'b0, c})) + d_col + MIS'(signed'({7'b0, i})); end
-        else begin mv_r = MIS'(signed'({2'b0, r})) + d_row + MIS'(signed'({7'b0, i})); mv_c = MIS'(signed'({2'b0, c})) + d_col; end
+        // the scan in use and its position; the slot going out
+        cs = scan_of(ph); gs = scan_of(sg_ph);
+        mv_r = scan_r(cs, i); mv_c = scan_c(cs, i);
+        cs_real = !cs.skip && is_inside(mv_r, mv_c);
+        sg_issue = sg_v && (sg_ph == P_ROW1 || sg_ph == P_COL1 || sg_ph == P_TR || tg_done);
+        tpl_fin = tg_done && !x1_v && !x2_v;
         // mv_mem address: the extra search holds its own
         if (st == M_EX_ISSUE || st == M_EX_WAIT || st == M_EX_WAIT2 || st == M_EX_P0 || st == M_EX_P1 || st == M_EX_NEXT) begin
             rd_row = MIW'(ex_row); rd_col = MIW'(ex_col);
-        end else begin rd_row = MIW'(mv_r); rd_col = MIW'(mv_c); end
-        // step length from the entry just read
-        if (is_point) cand_len = 6'd0;
-        else if (is_row) cand_len = (bw4 < num4x4w(ent_q.bsize)) ? bw4 : num4x4w(ent_q.bsize);
+        end else begin rd_row = MIW'(scan_r(gs, sg_i)); rd_col = MIW'(scan_c(gs, sg_i)); end
+        // step length from the entry in ent_q
+        if (cs.is_point) cand_len = 6'd0;
+        else if (cs.is_row) cand_len = (bw4 < num4x4w(ent_q.bsize)) ? bw4 : num4x4w(ent_q.bsize);
         else cand_len = (bh4 < num4x4h(ent_q.bsize)) ? bh4 : num4x4h(ent_q.bsize);
-        if (!is_point && far && cand_len < 6'd2) cand_len = 6'd2;
-        if (!is_point && step16 && cand_len < 6'd4) cand_len = 6'd4;
-        cand_w = is_point ? 16'd4 : 16'(cand_len) * 16'd2;
+        if (!cs.is_point && cs.away && cand_len < 6'd2) cand_len = 6'd2;
+        if (!cs.is_point && cs.step16 && cand_len < 6'd4) cand_len = 6'd4;
+        cand_w = cs.is_point ? 16'd4 : 16'(cand_len) * 16'd2;
         // spatial candidate (add_ref_mv_candidate 7.10.2.7 -> search_stack 7.10.2.8 / compound_search_stack 7.10.2.9)
         sp_cl = (ent_q.ref0 == ref0_q) ? 2'd0 : (ent_q.ref1 == ref0_q) ? 2'd1 : 2'd2;
         big = (blk_w(ent_q.bsize) >= 8'd8) && (blk_h(ent_q.bsize) >= 8'd8);
@@ -246,7 +292,7 @@ module mv_stack
             cand_c1 = lower_prec((ent_q.globalmv_fam && gbig1_q) ? g_col[1] : e_mv1c);
         end
         // temporal / extra candidates replace the spatial one
-        if (st == M_TPL_ADD) begin cand_r0 = tc_r0; cand_c0 = tc_c0; cand_r1 = tc_r1; cand_c1 = tc_c1; end
+        if (x3_v) begin cand_r0 = tc_r0; cand_c0 = tc_c0; cand_r1 = tc_r1; cand_c1 = tc_c1; end
         if (st == M_EX_P0 || st == M_EX_P1) begin cand_r0 = ex_r0; cand_c0 = ex_c0; cand_r1 = 18'sd0; cand_c1 = 18'sd0; end
         for (int k = 0; k < 8; k++)
             hit[k] = (4'(k) < n_found) && (st_row0[k] == cand_r0) && (st_col0[k] == cand_c0) &&
@@ -318,6 +364,7 @@ module mv_stack
     end
     logic allow_ext;
     assign allow_ext = (bh4 >= 6'd2) && (bh4 < 6'd16) && (bw4 >= 6'd2) && (bw4 < 6'd16);
+    assign mf_re = tg_v && t_pos_ok;
 
     always_ff @(posedge clk)
         if (st == M_IDLE && start) begin
@@ -338,7 +385,74 @@ module mv_stack
         done <= 1'b0;
         if (rst) begin
             st <= M_IDLE;
-        end else case (st)
+            sg_v <= 1'b0; v1 <= 1'b0; v1_tr <= 1'b0; v2 <= 1'b0; qv <= 1'b0;
+            tg_v <= 1'b0; tg_done <= 1'b0; x1_v <= 1'b0; x2_v <= 1'b0; x3_v <= 1'b0;
+        end else begin
+            // ---- read-ahead of the scans: a slot's address this clock, its entry in ent_q three clocks on
+            v1 <= sg_issue; v1_tr <= sg_issue && (sg_ph == P_TR);
+            v2 <= v1; qv <= v2;
+            if (v2) begin ent_q <= rd_ent; wr_q <= rd_written; end
+            if (sg_issue) begin
+                sg_i <= 6'd0;
+                if (sg_ph == P_COL5) sg_v <= 1'b0;
+                else sg_ph <= (sg_ph == P_TR) ? P_TL : phase_t'(sg_ph + 4'd1);
+            end
+            // ---- temporal candidates (7.10.2.5 / 7.10.2.6), read ahead: positions stepping over the block, then the
+            // three extension positions; a position outside (t_pos_ok) is passed in one clock without a read
+            if (v1 && v1_tr) begin
+                if (ihdr.use_ref_frame_mvs) begin        // never in an intra frame
+                    tg_v <= 1'b1; tg_l <= 1'b0;
+                    t_dr <= 6'd0; t_dc <= 7'sd0; t_ext <= 2'd0;
+                    t_maxr <= (bh4 < 6'd16) ? bh4 : 6'd16; t_maxc <= (bw4 < 6'd16) ? bw4 : 6'd16;
+                    t_stepr <= (bh4 >= 6'd16) ? 6'd4 : 6'd2; t_stepc <= (bw4 >= 6'd16) ? 6'd4 : 6'd2;
+                end else tg_done <= 1'b1;
+            end
+            if (tg_v) begin
+                if (comp && !tg_l && t_pos_ok) tg_l <= 1'b1;            // the same position's second list next
+                else begin
+                    tg_l <= 1'b0;
+                    if (t_ext == 2'd0) begin
+                        if (6'(t_dc) + t_stepc < t_maxc) t_dc <= t_dc + 7'(t_stepc);
+                        else if (t_dr + t_stepr < t_maxr) begin t_dc <= 7'sd0; t_dr <= t_dr + t_stepr; end
+                        else if (allow_ext) begin t_ext <= 2'd1; t_dr <= bh4; t_dc <= -7'sd2; end
+                        else begin tg_v <= 1'b0; tg_done <= 1'b1; end
+                    end else if (t_ext == 2'd1) begin t_ext <= 2'd2; t_dr <= bh4; t_dc <= 7'(bw4); end
+                    else if (t_ext == 2'd2) begin t_ext <= 2'd3; t_dr <= bh4 - 6'd2; t_dc <= 7'(bw4); end
+                    else begin tg_v <= 1'b0; tg_done <= 1'b1; end
+                end
+            end
+            x1_v <= tg_v && t_pos_ok; x1_l <= tg_l; x1_zero <= (t_dr == 6'd0) && (t_dc == 7'sd0);
+            x2_v <= x1_v; x2_l <= x1_l; x2_zero <= x1_zero;
+            // The projected motion vector is captured before it is used (timing rung 7): the motion field band's output
+            // through the projection and lower_prec into tc_r* / tc_c* was 17-18 logic levels, among the last failing
+            // endpoints of the ring-16 100 MHz images of f9bfa6e and 9e125e3.
+            if (x1_v) begin mfq_valid <= mf_valid; mfq_row <= mf_row; mfq_col <= mf_col; end
+            x3_v <= 1'b0;
+            if (x2_v) begin
+                if (x2_zero && !x2_l) zero_ctx <= 1'b1;                 // the (0, 0) position is in the tile
+                if (!x2_l) begin
+                    tc_r0 <= lower_prec(18'(signed'(mfq_row))); tc_c0 <= lower_prec(18'(signed'(mfq_col)));
+                    tc_r1 <= 18'sd0; tc_c1 <= 18'sd0;
+                    h_v0 <= mfq_valid;
+                    if (!comp) begin x3_v <= mfq_valid; x3_zero <= x2_zero; end
+                end else begin
+                    tc_r1 <= lower_prec(18'(signed'(mfq_row))); tc_c1 <= lower_prec(18'(signed'(mfq_col)));
+                    x3_v <= h_v0 && mfq_valid; x3_zero <= x2_zero;
+                end
+            end
+            if (x3_v) begin                                             // add (in M_TPL: after M_NEAR, before the top-left slot)
+                if (x3_zero) zero_ctx <= big_diff(tc_r0, g_row[0]) || big_diff(tc_c0, g_col[0]) ||
+                                         (comp && (big_diff(tc_r1, g_row[1]) || big_diff(tc_c1, g_col[1])));
+                if (|hit) begin
+                    for (int k = 0; k < 8; k++) if (hit[k]) weight[k] <= weight[k] + 16'd2;
+                end else if (n_found < 4'd8) begin
+                    st_row0[n_found[2:0]] <= tc_r0; st_col0[n_found[2:0]] <= tc_c0;
+                    st_row1[n_found[2:0]] <= tc_r1; st_col1[n_found[2:0]] <= tc_c1;
+                    weight[n_found[2:0]] <= 16'd2;
+                    n_found <= n_found + 4'd1;
+                end
+            end
+            case (st)
             M_IDLE: if (start) begin
                 n_found <= 4'd0; n_nearest <= 4'd0; newmv_count <= 6'd0; num_new <= 6'd0;
                 found_above <= 1'b0; found_left <= 1'b0; fm <= 1'b0; close_matches <= 2'd0; zero_ctx <= 1'b0;
@@ -347,6 +461,10 @@ module mv_stack
                 end
                 g_row[0] <= 18'sd0; g_col[0] <= 18'sd0; g_row[1] <= 18'sd0; g_col[1] <= 18'sd0;
                 g_sel <= 1'b0; st <= M_GM_A;
+                // the first slot goes out in the last list's M_GM_A, so its entry is in ent_q the clock after M_GM_C
+                ph <= P_ROW1; i <= 6'd0;
+                sg_v <= !is_comp; sg_ph <= P_ROW1; sg_i <= 6'd0;
+                tg_v <= 1'b0; tg_done <= 1'b0;
             end
             // ---- setup_global_mv (7.10.2.1) for list g_sel: 3 cycles (parameters / products / sum, round, lower)
             M_GM_A: begin
@@ -375,83 +493,16 @@ module mv_stack
                 else if (ihdr.allow_hp_mv) begin mr = 18'(r2s(yc, 13)); mc = 18'(r2s(xc, 13)); end
                 else begin mr = 18'(r2s(yc, 14) <<< 1); mc = 18'(r2s(xc, 14) <<< 1); end
                 g_row[g_sel] <= lower_prec(mr); g_col[g_sel] <= lower_prec(mc);
-                if (!g_sel && comp) begin g_sel <= 1'b1; st <= M_GM_A; end
-                else begin ph <= P_ROW1; ph_done <= P_END; st <= M_PH; end
+                if (!g_sel && comp) begin g_sel <= 1'b1; st <= M_GM_A; sg_v <= 1'b1; end
+                else st <= M_SCAN;
             end
-            // ---- phase setup (scan row / scan col / scan point / temporal / sorts); folds the finished scan's FoundMatch
-            M_PH: begin
-                if (fm) begin
-                    if (ph_done == P_COL1 || ph_done == P_COL3 || ph_done == P_COL5) found_left <= 1'b1;
-                    else found_above <= 1'b1;
-                end
-                fm <= 1'b0;
-                i <= 6'd0; is_point <= 1'b0; far <= 1'b0; is_row <= 1'b0; step16 <= 1'b0; d_row <= MIS'(0); d_col <= MIS'(0);
-                case (ph)
-                    P_ROW1, P_ROW3, P_ROW5: begin
-                        logic signed [MIS-1:0] dr;
-                        dr = (ph == P_ROW1) ? -MIS'(1) : (ph == P_ROW3) ? -MIS'(3) : -MIS'(5);
-                        is_row <= 1'b1;
-                        begin   // end4 = Min(Min(bw4, MiCols - MiCol), 16), compared at full width
-                            logic [MIW-1:0] rem, e;
-                            rem = mi_cols - c;
-                            e = (MIW'(bw4) < rem) ? MIW'(bw4) : rem;
-                            end4 <= (e > MIW'(16)) ? 6'd16 : 6'(e);
-                        end
-                        step16 <= (bw4 >= 6'd16);
-                        if (ph != P_ROW1) begin far <= 1'b1; d_row <= dr + MIS'(signed'({12'b0, r[0]})); d_col <= MIS'(1) - MIS'(signed'({12'b0, c[0]})); end
-                        else d_row <= dr;
-                        // rows -5 only for bh4 > 1
-                        if (ph == P_ROW5 && bh4 == 6'd1) begin ph <= P_COL5; ph_done <= P_END; st <= M_PH; end
-                        else st <= M_ISSUE;
-                    end
-                    P_COL1, P_COL3, P_COL5: begin
-                        logic signed [MIS-1:0] dc;
-                        dc = (ph == P_COL1) ? -MIS'(1) : (ph == P_COL3) ? -MIS'(3) : -MIS'(5);
-                        begin
-                            logic [MIW-1:0] rem, e;
-                            rem = mi_rows - r;
-                            e = (MIW'(bh4) < rem) ? MIW'(bh4) : rem;
-                            end4 <= (e > MIW'(16)) ? 6'd16 : 6'(e);
-                        end
-                        step16 <= (bh4 >= 6'd16);
-                        if (ph != P_COL1) begin far <= 1'b1; d_row <= MIS'(1) - MIS'(signed'({12'b0, r[0]})); d_col <= dc + MIS'(signed'({12'b0, c[0]})); end
-                        else d_col <= dc;
-                        if (ph == P_COL5 && bw4 == 6'd1) begin ph <= P_END; ph_done <= P_END; st <= M_PH; end
-                        else st <= M_ISSUE;
-                    end
-                    P_TR: begin
-                        is_point <= 1'b1; d_row <= -MIS'(1); d_col <= MIS'(signed'({7'b0, bw4}));
-                        if ((bw4 > bh4 ? bw4 : bh4) <= 6'd16) st <= M_ISSUE;
-                        else st <= M_NEAR;                          // no top-right scan for big blocks
-                    end
-                    P_TPL: begin
-                        if (ihdr.use_ref_frame_mvs) begin        // never in an intra frame
-                            t_dr <= 6'd0; t_dc <= 7'sd0; t_ext <= 2'd0;
-                            t_maxr <= (bh4 < 6'd16) ? bh4 : 6'd16; t_maxc <= (bw4 < 6'd16) ? bw4 : 6'd16;
-                            t_stepr <= (bh4 >= 6'd16) ? 6'd4 : 6'd2; t_stepc <= (bw4 >= 6'd16) ? 6'd4 : 6'd2;
-                            st <= M_TPL_ISSUE;
-                        end else begin ph <= P_TL; ph_done <= P_END; st <= M_PH; end
-                    end
-                    P_TL: begin is_point <= 1'b1; d_row <= -MIS'(1); d_col <= -MIS'(1); st <= M_ISSUE; end
-                    default: begin                                  // P_END: sorts
-                        s_start <= 4'd0; s_end <= n_nearest; s_second <= 1'b0; st <= M_SORT_END;
-                    end
-                endcase
-            end
-            // ---- one scanned position: address out, entry in, stack update (mv_mem answers two cycles after the
-            // address: M_ISSUE presents it, M_WAIT covers the latency, M_WAIT2 registers the entry, M_PROC consumes; the same for M_EX_*)
-            M_ISSUE: begin
-                if (!is_inside(mv_r, mv_c)) begin
-                    // scan row / col: stop the whole scan; point: nothing to add
-                    st <= (ph == P_TR) ? M_NEAR : M_PH;
-                    if (ph != P_TR) begin ph <= phase_t'(ph + 4'd1); ph_done <= ph; end
-                end else st <= M_WAIT;
-            end
-            M_WAIT: st <= M_WAIT2;
-            M_WAIT2: begin ent_q <= rd_ent; wr_q <= rd_written; st <= M_PROC; end
-            M_PROC: begin
-                if (sp_ok) begin
-                    fm <= 1'b1;
+            // ---- one slot of a scan: the entry in ent_q into the stack (add_ref_mv_candidate); the scan's FoundMatch is
+            // folded when its last slot is used
+            M_SCAN: if (qv) begin
+                logic cand, last;
+                cand = cs_real && sp_ok;
+                last = !cs_real || cs.is_point || (i + cand_len >= cs.end4);
+                if (cand) begin
                     if (ent_q.newmv_fam) newmv_count <= newmv_count + 6'd1;
                     if (|hit) begin
                         for (int k = 0; k < 8; k++) if (hit[k]) weight[k] <= weight[k] + cand_w;
@@ -462,80 +513,41 @@ module mv_stack
                         n_found <= n_found + 4'd1;
                     end
                 end
-                if (is_point || (i + cand_len >= end4)) begin
-                    st <= (ph == P_TR) ? M_NEAR : M_PH;
-                    if (ph != P_TR) begin ph <= phase_t'(ph + 4'd1); ph_done <= ph; end
+                if (last) begin
+                    if (fm || cand) begin
+                        if (ph == P_COL1 || ph == P_COL3 || ph == P_COL5) found_left <= 1'b1;
+                        else found_above <= 1'b1;
+                    end
+                    fm <= 1'b0; i <= 6'd0;
+                    if (ph == P_TR) begin ph <= P_TL; st <= M_NEAR; end
+                    else if (ph == P_COL5) begin            // sorts
+                        s_start <= 4'd0; s_end <= n_nearest; s_second <= 1'b0; st <= M_SORT_END;
+                    end else ph <= phase_t'(ph + 4'd1);
                 end else begin
-                    i <= i + cand_len; st <= M_ISSUE;
+                    // the scan goes on: what was read ahead is dropped and the reader restarts at the scan's next position.
+                    // In the nearest scans no temporal candidate has been added yet, so those start again with it.
+                    if (cand) fm <= 1'b1;
+                    i <= i + cand_len;
+                    v1 <= 1'b0; v1_tr <= 1'b0; v2 <= 1'b0; qv <= 1'b0;
+                    sg_v <= 1'b1; sg_ph <= ph; sg_i <= i + cand_len;
+                    if (ph == P_ROW1 || ph == P_COL1) begin
+                        tg_v <= 1'b0; tg_done <= 1'b0; x1_v <= 1'b0; x2_v <= 1'b0; x3_v <= 1'b0;
+                    end
                 end
             end
             // ---- after the three nearest scans: CloseMatches, numNearest, numNew, REF_CAT_LEVEL bonus
             M_NEAR: begin
-                if (fm) found_above <= 1'b1;
-                fm <= 1'b0;
-                close_matches <= 2'(found_above | fm) + 2'(found_left);
+                close_matches <= 2'(found_above) + 2'(found_left);
                 n_nearest <= n_found; num_new <= newmv_count;
                 for (int k = 0; k < 8; k++) if (4'(k) < n_found) weight[k] <= weight[k] + 16'(REF_CAT_LEVEL);
-                zero_ctx <= 1'b0;
-                ph <= P_TPL; ph_done <= P_END; st <= M_PH;
+                st <= tpl_fin ? M_SCAN : M_TPL;
             end
-            // ---- temporal candidates (7.10.2.5 / 7.10.2.6)
-            M_TPL_ADV: begin
-                if (t_ext == 2'd0) begin
-                    if (6'(t_dc) + t_stepc < t_maxc) begin t_dc <= t_dc + 7'(t_stepc); st <= M_TPL_ISSUE; end
-                    else if (t_dr + t_stepr < t_maxr) begin t_dc <= 7'sd0; t_dr <= t_dr + t_stepr; st <= M_TPL_ISSUE; end
-                    else if (allow_ext) begin t_ext <= 2'd1; t_dr <= bh4; t_dc <= -7'sd2; st <= M_TPL_ISSUE; end
-                    else begin ph <= P_TL; ph_done <= P_END; st <= M_PH; end
-                end else if (t_ext == 2'd1) begin t_ext <= 2'd2; t_dr <= bh4; t_dc <= 7'(bw4); st <= M_TPL_ISSUE; end
-                else if (t_ext == 2'd2) begin t_ext <= 2'd3; t_dr <= bh4 - 6'd2; t_dc <= 7'(bw4); st <= M_TPL_ISSUE; end
-                else begin ph <= P_TL; ph_done <= P_END; st <= M_PH; end
-            end
-            M_TPL_ISSUE: begin
-                t_zero <= (t_dr == 6'd0) && (t_dc == 7'sd0);
-                if (!t_pos_ok) st <= M_TPL_ADV;
-                else begin
-                    if (t_dr == 6'd0 && t_dc == 7'sd0) zero_ctx <= 1'b1;
-                    st <= M_TPL_WAIT0;
-                end
-            end
-            // The projected motion vector is captured before it is used (timing rung 7): the motion field band's output
-            // through the projection and lower_prec into tc_r* / tc_c* was 17-18 logic levels, among the last failing
-            // endpoints of the ring-16 100 MHz images of f9bfa6e and 9e125e3. One more cycle per temporal candidate and list.
-            M_TPL_WAIT0: st <= M_TPL_CAP0;
-            M_TPL_CAP0: begin mfq_valid <= mf_valid; mfq_row <= mf_row; mfq_col <= mf_col; st <= M_TPL_PROC0; end
-            M_TPL_PROC0: begin
-                if (!mfq_valid) st <= M_TPL_ADV;
-                else begin
-                    tc_r0 <= lower_prec(18'(signed'(mfq_row))); tc_c0 <= lower_prec(18'(signed'(mfq_col)));
-                    tc_r1 <= 18'sd0; tc_c1 <= 18'sd0;
-                    st <= comp ? M_TPL_WAIT1 : M_TPL_ADD;
-                end
-            end
-            M_TPL_WAIT1: st <= M_TPL_CAP1;
-            M_TPL_CAP1: begin mfq_valid <= mf_valid; mfq_row <= mf_row; mfq_col <= mf_col; st <= M_TPL_PROC1; end
-            M_TPL_PROC1: begin
-                if (!mfq_valid) st <= M_TPL_ADV;
-                else begin
-                    tc_r1 <= lower_prec(18'(signed'(mfq_row))); tc_c1 <= lower_prec(18'(signed'(mfq_col)));
-                    st <= M_TPL_ADD;
-                end
-            end
-            M_TPL_ADD: begin
-                if (t_zero) zero_ctx <= big_diff(tc_r0, g_row[0]) || big_diff(tc_c0, g_col[0]) ||
-                                        (comp && (big_diff(tc_r1, g_row[1]) || big_diff(tc_c1, g_col[1])));
-                if (|hit) begin
-                    for (int k = 0; k < 8; k++) if (hit[k]) weight[k] <= weight[k] + 16'd2;
-                end else if (n_found < 4'd8) begin
-                    st_row0[n_found[2:0]] <= tc_r0; st_col0[n_found[2:0]] <= tc_c0;
-                    st_row1[n_found[2:0]] <= tc_r1; st_col1[n_found[2:0]] <= tc_c1;
-                    weight[n_found[2:0]] <= 16'd2;
-                    n_found <= n_found + 4'd1;
-                end
-                st <= M_TPL_ADV;
-            end
+            // ---- the temporal candidates are being added (the pipeline above); the top-left slot's entry arrives the
+            // clock after the last add
+            M_TPL: if (tpl_fin) st <= M_SCAN;
             // ---- sorting process (7.10.2.11): the spec's loop, one compare/swap per cycle
             M_SORT_END: begin
-                // TotalMatches is final here (the last scan's FoundMatch was folded in M_PH of P_END)
+                // TotalMatches is final here (the last scan's FoundMatch was folded when its last slot was used)
                 if (s_end > s_start) begin s_new <= s_start; s_idx <= s_start + 4'd1; st <= M_SORT; end
                 else if (!s_second) begin s_second <= 1'b1; s_start <= n_nearest; s_end <= n_found; end
                 else if (n_found < 4'd2) st <= M_EXTRA;
@@ -666,6 +678,30 @@ module mv_stack
             end
             M_DONE: begin done <= 1'b1; st <= M_IDLE; end
             default: st <= M_IDLE;
-        endcase
+            endcase
+        end
     end
+`ifndef SYNTHESIS
+    // the timing the read-ahead rests on: an entry arrives only when M_SCAN is there to use it, a temporal candidate
+    // is added only between M_NEAR and the top-left slot
+    always_ff @(posedge clk) if (!rst) begin
+        if (qv && st != M_SCAN) $fatal(1, "mv_stack: a scanned entry arrived in state %0d (phase %0d)", st, ph);
+        if (x3_v && st != M_TPL) $fatal(1, "mv_stack: a temporal candidate to add in state %0d (phase %0d)", st, ph);
+    end
+    // simulation profiling, read through the hierarchy by the testbenches (K60-209; tools/mvs_calls.py): perf_st[state]
+    // = clocks in the state, as blk_syntax's; perf_rd[phase] = mv_mem entries the spatial scans used, by phase (how
+    // many positions a scan reads); perf_len[n] = calls that took 16 n .. 16 n + 15 clocks from start to done (31: 496
+    // and more)
+    logic [31:0] perf_st [0:63], perf_rd [0:15], perf_len [0:31];
+    logic [15:0] perf_n;
+    always_ff @(posedge clk) begin
+        if (rst) begin perf_st <= '{default: 32'd0}; perf_rd <= '{default: 32'd0}; perf_len <= '{default: 32'd0}; perf_n <= 16'd0; end
+        else begin
+            perf_st[st] <= perf_st[st] + 32'd1;
+            if (st == M_SCAN && qv && cs_real) perf_rd[ph] <= perf_rd[ph] + 32'd1;
+            if (st == M_IDLE) perf_n <= 16'd0; else perf_n <= perf_n + 16'd1;
+            if (st == M_DONE) perf_len[(perf_n[15:4] > 12'd31) ? 5'd31 : perf_n[8:4]] <= perf_len[(perf_n[15:4] > 12'd31) ? 5'd31 : perf_n[8:4]] + 32'd1;
+        end
+    end
+`endif
 endmodule

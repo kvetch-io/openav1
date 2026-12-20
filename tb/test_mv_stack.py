@@ -301,4 +301,9 @@ async def mv_stack_vs_model(dut):
                     await wait_busy_low(dut, dut.mvm_busy, "mvm write")
         dut._log.info(f"seed {seed}: {h.MiCols * 4}x{h.MiRows * 4} sb{128 if h.use_128x128_superblock else 64} tile ({h.MiRowStart},{h.MiColStart})"
                       f" hp {h.allow_high_precision_mv} int {h.force_integer_mv} tmv {h.use_ref_frame_mvs}: {nblk} blocks OK")
+    # what a call costs (mv_stack's perf_st: clocks per state since reset; state 0 is M_IDLE)
+    busy = sum(int(dut.u_mvs.perf_st[k].value) for k in range(1, 64))
+    lens = {16 * k: int(dut.u_mvs.perf_len[k].value) for k in range(32) if int(dut.u_mvs.perf_len[k].value)}
+    stats["calls"] = sum(lens.values()); stats["clocks_per_call"] = round(busy / max(1, stats["calls"]), 1)
+    dut._log.info(f"calls by length (16-clock classes): {lens}")
     dut._log.info(f"OK: {stats}")
