@@ -209,6 +209,7 @@ run pal_ctx_unit       python tb/runner.py pal_ctx          # the palette colour
 run ev_store_unit      python tb/runner.py ev_store         # the deep event / block-record store: filled, wrapped, every event out in order (K60-202)
 run coef_top_unit      python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run mv_mem_unit        python tb/runner.py mv_mem           # the motion-info memory vs a clock-by-clock model: the written bitmap's registered reads (K60-184), lookups beside writes, clears beside fills, resets
+run mv_stack_unit      MVS_SEEDS=200 python tb/runner.py mv_stack_tb test_mv_stack   # find_mv_stack vs tb/tile_model.py on synthetic frames, 5,854 calls; prints clocks a call (the bench was in no suite until K60-209)
 run tile_syntax_plain  TS_SCREEN=0 TS_SEEDS=12 python tb/runner.py tile_syntax
 run tile_syntax_screen TS_SCREEN=1 TS_SEEDS=24 python tb/runner.py tile_syntax
 # the whole decoder: every frame under the frame sequencer, the streaming filter chain behind the tiles (docs/filter-chain.md)
