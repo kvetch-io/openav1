@@ -219,9 +219,19 @@ module pal_syntax
     //   nb_*  : in a pix_fast clock, the neighbours of the column after the one requested (dj - 2), from d1 / d2.
     // The diagonal's last column keeps the three clocks: the column after it is the next diagonal's first, whose
     // neighbours come out of dcur in the clock dcur is still being written (nb_lfix above).
+    //
+    // Chip clock (CHG-44's first form put the worst path of tile_syntax here, a pal register to msac, 2.346 -> 2.538 ns):
+    // nothing of a pix_fast request is computed in its clock. fast_ok (the column after this one is not the diagonal's
+    // last) and addr_nx (the next column's CDF address) are registered every clock like cc_nx and are a clock old at
+    // the earliest done for the same reason: dj, djmin, pl, n and nb_* change in the clock of a request or earlier.
     logic [26:0] cc_r, cc_n, cc_nx;
-    logic        pix_fast;
-    always_ff @(posedge clk) cc_nx <= cc_n;
+    logic        pix_fast, fast_ok;
+    logic [CDF_AW-1:0] addr_nx;
+    always_ff @(posedge clk) begin
+        cc_nx   <= cc_n;
+        addr_nx <= color_cdf(pl, n, cc_n[26:24]);
+        fast_ok <= (dj != djmin) && (dj - 7'd1 != djmin);
+    end
     logic        nb_hl, nb_ha, nb_lfix;
     logic [2:0]  nb_lv, nb_alv, nb_av;
     logic [6:0]  j0n;                                       // the next diagonal's first column
@@ -239,7 +249,7 @@ module pal_syntax
     assign nb_same = (dj != djmin);
     assign nb_jx = nb_same ? dj - 7'd1 : j0n;
     always_comb pix_val = cc_r[3 * sq_sym[2:0] +: 3];
-    assign pix_fast = (st == T_PIX_W) && sq_done && (dj != djmin) && (dj - 7'd1 != djmin);
+    assign pix_fast = (st == T_PIX_W) && sq_done && fast_ok;
     // read_ns(n) parameters
     logic [3:0] ns_w_c;
     always_comb ns_w_c = (n >= 4'd8) ? 4'd4 : (n >= 4'd4) ? 4'd3 : 4'd2;   // FloorLog2(n) + 1
@@ -259,7 +269,7 @@ module pal_syntax
                 sq_addr = pl ? CDF_AW'(CDF_PALETTE_UV_SIZE + int'(bsize_ctx(bs))) : CDF_AW'(CDF_PALETTE_Y_SIZE + int'(bsize_ctx(bs)));
             end
             T_PIX: begin sq_go = 1'b1; sq_addr = color_cdf(pl, n, cc_r[26:24]); sq_n = n - 4'd1; end
-            T_PIX_W: if (pix_fast) begin sq_go = 1'b1; sq_addr = color_cdf(pl, n, cc_nx[26:24]); sq_n = n - 4'd1; end
+            T_PIX_W: if (pix_fast) begin sq_go = 1'b1; sq_addr = addr_nx; sq_n = n - 4'd1; end
             P_LIT: if (lit_n != 4'd0) begin sq_go = 1'b1; sq_kind = 2'd2; end
             default: ;
         endcase
