@@ -101,6 +101,12 @@ module coef_rd
         if (rst) perf_st <= '{default: 32'd0};
         else perf_st[st] <= perf_st[st] + 32'd1;
     end
+    // symbols per state (K60-211): the coefficient sequencer's done seen in that state
+    logic [31:0] perf_sym [0:31];
+    always_ff @(posedge clk) begin
+        if (rst) perf_sym <= '{default: 32'd0};
+        else if (sq_done) perf_sym[st] <= perf_sym[st] + 32'd1;
+    end
 
     logic [10:0] eob, c;                     // eob 0..1024; c: coefficient index
     logic [3:0]  eob_pt;

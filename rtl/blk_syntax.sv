@@ -155,6 +155,13 @@ module blk_syntax
         if (rst) perf_st <= '{default: 32'd0};
         else perf_st[st] <= perf_st[st] + 32'd1;
     end
+    // symbols per state (K60-211): a sequencer done seen in that state, so perf_st / perf_sym of a wait state is its
+    // clocks a symbol. The palette's symbols land in S_PAL_W / S_PTOK_W (pal_syntax shares the done).
+    logic [31:0] perf_sym [0:255];
+    always_ff @(posedge clk) begin
+        if (rst) perf_sym <= '{default: 32'd0};
+        else if (sq_done) perf_sym[st] <= perf_sym[st] + 32'd1;
+    end
 `ifndef SYNTHESIS
     // the block waits for reconstruction (a transform record not yet taken, no room in the coefficient store for the
     // next transform block, a palette block held): simulation

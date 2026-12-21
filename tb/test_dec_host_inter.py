@@ -317,6 +317,8 @@ def syn_read(dut):
             inst = {"tile": ts, "blk": ts.u_blk, "coef": ts.u_coef, "mvs": ts.u_blk.u_mvs}[fsm]
             for i, n_ in enumerate(syn_enum(fname, tname)):
                 out[(e, fsm, n_)] = int(inst.perf_st[i].value)
+                if fsm != "mvs":            # symbols seen in the state (K60-211): fsm "<name>_sym", same state names
+                    out[(e, fsm + "_sym", n_)] = int(inst.perf_sym[i].value)
         # mv_stack beside its states (K60-209): mv_mem reads per scan phase, calls by length (16-clock classes)
         mv = ts.u_blk.u_mvs
         for i, n_ in enumerate(syn_enum("mv_stack.sv", "phase_t")):

@@ -236,6 +236,12 @@ module tile_syntax
         if (rst) perf_st <= '{default: 32'd0};
         else perf_st[st] <= perf_st[st] + 32'd1;
     end
+    // symbols per state (K60-211): the mode sequencer's done seen in that state; T_BLK_W is every symbol of blk_syntax, the palette and the loop-restoration reader
+    logic [31:0] perf_sym [0:31];
+    always_ff @(posedge clk) begin
+        if (rst) perf_sym <= '{default: 32'd0};
+        else if (k_done) perf_sym[st] <= perf_sym[st] + 32'd1;
+    end
     assign sb4 = hdr.sb128 ? 6'd32 : 6'd16;
     logic [5:0] half4, quarter4;
     logic [4:0] sub_size, split_size;
