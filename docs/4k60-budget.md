@@ -19,51 +19,59 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
 
 One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
 
-## Where it stands (main 8674f0b, image u200-bga90-8674f0b, Nangate45; read 2026-12-19)
+## Where it stands (main 8ec4b67, image u200-bha80-8ec4b67, Nangate45; read 2026-12-21)
 
 | | k = 0 | k = 2 | k = 4 | k = 8 | mean frame | worst frame |
 |---|---:|---:|---:|---:|---:|---:|
-| 4thTTlsnjFo needs, MHz | 475 | 216 | 165 | 161 | 2.59 M clocks | 7.42 M |
-| taras-YGehldC-PA needs, MHz | 321 | 194 | 174 | 172 | 2.83 M | 5.13 M |
+| 4thTTlsnjFo needs, MHz | 474 | 215 | 164 | 160 | 2.57 M clocks | 7.41 M |
+| taras-YGehldC-PA needs, MHz | 323 | 193 | 174 | 171 | 2.81 M | 5.15 M |
 
-(`docs/checkpoints/chip.csv`, row 8674f0b; both clips identical to the reference on the card, 240 and 250 pictures.
-The row before it, a9ccca1, read 475 / 216 / 175 / 171 and 321 / 195 / 181 / 177, mean frames 2.73 M and 2.91 M:
-between the two are the reference fetch asking for a row a clock (K60-94) and four block records in the
-reconstruction stage where there were two (K60-208, `docs/prediction-lookahead.md`), measured together.)
+(`docs/checkpoints/chip.csv`, row 8ec4b67; both clips identical to the reference on the card, 240 and 250 pictures.
+The row before it, 8674f0b, read 475 / 216 / 165 / 161 and 321 / 194 / 174 / 172: between the two is the motion
+vector candidate list scanning more than one position a clock (K60-209), which these two clips do not feel. This
+image is the 80 MHz build; the 90 MHz build of the same commit missed timing (WNS -0.417 ns, reconstruction's
+current-slot register to the frame buffer's write address) and was on the card only long enough to count these two
+clips: 662.0 M and 736.8 M clocks against 657.6 M and 733.8 M at 80 MHz, so under 1 % of a clip's clocks depends on
+the card's clock.)
 
 - Reach, before layout: **370 MHz**, set by the tile engine (`u_dec/u_ts/g_e[*].u_ts/u_lr`, unchanged);
-  reconstruction (`u_dec/u_rc`) is now the next block at 376 MHz (392 on a9ccca1); 255 endpoints miss 400 MHz;
-  clk2x worst path 2.516 ns. Margin at k = 4 on these two clips: **2.122** (2.049 on a9ccca1).
-- Size: 10.707 M NAND2-eq, 532,892 flip-flops, SRAM 273.9 Mbit.
+  reconstruction (`u_dec/u_rc`) is the next block at 377 MHz (376 on 8674f0b), then the symbol decoder at 391;
+  255 endpoints miss 400 MHz; clk2x worst path 2.473 ns. Margin at k = 4 on these two clips: **2.134** (2.122 on
+  8674f0b).
+- Size: 10.710 M NAND2-eq, 532,888 flip-flops, SRAM 273.9 Mbit.
 - **The AOM test set's 4K class sets the need** (AV1-17: eight A1 sources encoded here with libaom 3.15.3 and
-  SVT-AV1 4.3.0, 48 streams of 130 frames, each identical to dav1d on the card): worst at k = 4 **291 MHz**
-  (NocturneDance, libaom random access, one tile, 26.5 Mbit/s; 292 on a9ccca1), then NocturneDance at 45 Mbit/s 282
-  (294), FoodMarket2 at 39 Mbit/s 260 (267), FoodMarket2 at libaom's low-delay setting 258 (294). 11 of the 48 need
-  more than 197 MHz (17 on a9ccca1). Margin on the worst stream: **1.27** (1.26). Tables: atium
-  `~/ctc/need-130-bga90.txt`, `~/ctc/grid-130-bga90.txt`; on those counters the prediction wait halved leaves
-  247 MHz, gone 233, the reconstruction work halved 244, both halved 187.
-- The four block records did little for the stream that now sets the need: NocturneDance-aom-ra-1t's clip went from
-  602.3 M to 599.7 M clocks, its prediction wait from 280.9 M to 264.5 M; on its mid frames the block side has
-  nothing offered in 29 % of the clocks while the transform side waits for a prediction in 50 %. Not explained yet
-  (K60-94).
+  SVT-AV1 4.3.0, 48 streams of 130 frames, each identical to dav1d on the card): worst at k = 4 **277 MHz**
+  (NocturneDance at 45 Mbit/s, libaom, 64 x 64 superblocks; 282 on 8674f0b), then FoodMarket2 at 39 Mbit/s 258
+  (260), NocturneDance at libaom random access with one tile 246 (**291**, the worst on 8674f0b: its mean frame
+  went from 4.61 M to 3.80 M clocks), TimeLapse at 41 Mbit/s 245, FoodMarket2 at libaom's low-delay setting 220
+  (258). 11 of the 48 need 197 MHz or more (11 on 8674f0b), 2 more than 250 (4). Margin on the worst stream:
+  **1.34** (1.27). Tables: atium `~/ctc/need-130-bha80.txt`, `~/ctc/grid-130-bha80.txt`; on those counters the
+  prediction wait halved leaves 243 MHz, gone 231, the reconstruction work halved 197, both halved 152.
+- What sets the worst streams now (atium `~/ctc/setter.py`): NocturneDance at 45 Mbit/s is set by its first 28
+  frames (work 65 % of their clocks, prediction wait 25 %; inside the work, intra prediction 22 % and the wait for
+  the residual 19 %); FoodMarket2 at 39 Mbit/s and TimeLapse at 41 Mbit/s by their first 5 and 4 frames (work 78 %,
+  intra prediction 40 % and 36 %). K60-211.
+- The screen-content class (60 frames, 77 streams): worst **385 MHz**, MINECRAFT with libaom's screen tools (446 on
+  8674f0b, atium `~/ctc/need-b1-bga90.txt`), set by the mean of the clip: waits for the syntax engine 36 %,
+  prediction wait 32 %, work 17 %. Table: atium `~/ctc/need-b1-bha80.txt`.
 - Not in any figure: the 16 test-set streams with 8 x 4 tiles (refused by four tile engines; K60-179,
   `docs/eight-columns.md`), intra block copy, and layout.
 
 ## What sets the need
 
-`tools/chip_budget.py --image u200-bga90-8674f0b` (output kept in atium `~/logs/chip-budget-bga90-8674f0b.txt`). It
+`tools/chip_budget.py --image u200-bha80-8ec4b67` (output kept in atium `~/logs/chip-budget-bha80-8ec4b67.txt`). It
 splits every frame's clocks into the buckets of `tools/host/perf_budget.py` and gives the need with one bucket
 removed from every frame. These are bounds: they assume no other wait grows in the bucket's place. (The two YouTube
 clips; for the test set the same what-ifs are the grid named above.)
 
 | need at k = 4 / k = 8, MHz | 4thTTlsnjFo | taras-YGehldC-PA | share of the clip's clocks |
 |---|---|---|---|
-| today | 165 / 161 | 174 / 172 | |
-| reconstruction's own work gone | 94 / 91 | 79 / 76 | 47.7 % / 60.8 % |
-| waits for inter prediction gone | 135 / 94 | 139 / 120 | 41.8 % / 30.7 % |
-| waits for the syntax engines gone | 165 / 161 | 174 / 171 | 0.3 % / 0.2 % |
-| idle clocks no counter names gone | 156 / 152 | 167 / 164 | 5.4 % / 4.4 % |
-| mode-info writer, outside holds, tail (each) | 162 to 163 | 171 to 173 | 2.0 % or less each |
+| today | 164 / 160 | 174 / 171 | |
+| reconstruction's own work gone | 92 / 89 | 78 / 75 | 48.1 % / 61.1 % |
+| waits for inter prediction gone | 135 / 93 | 139 / 119 | 41.6 % / 30.6 % |
+| waits for the syntax engines gone | 163 / 159 | 173 / 171 | 0.3 % / 0.2 % |
+| idle clocks no counter names gone | 154 / 151 | 166 / 163 | 5.4 % / 4.4 % |
+| mode-info writer, outside holds, tail (each) | 161 to 162 | 171 to 172 | 1.7 % or less each |
 
 Which frames set it (the frame where cum clocks / ((i + 1 + k) T) is largest):
 
@@ -74,7 +82,7 @@ Which frames set it (the frame where cum clocks / ((i + 1 + k) T) is largest):
   31 %).
 
 The text from here to the end of this section was written on earlier images (7654384, b75c15e) and has not been
-redone on 8674f0b.
+redone on 8ec4b67.
 
 So there are two different things to shorten:
 
