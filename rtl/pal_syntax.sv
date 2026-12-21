@@ -207,7 +207,21 @@ module pal_syntax
     //   2. cc_r : the context and colour order of nb_* (pal_ctx, combinational), loaded when the column becomes the
     //             current one: with the symbol's sq_done inside a diagonal, in T_DIAG at a diagonal's start.
     // No clock is added: a symbol takes T_PIX and at least one clock of T_PIX_W, and nb_* is valid from the first.
-    logic [26:0] cc_r, cc_n;
+    //
+    // Two clocks a colour index inside a diagonal (K60-211; it was three: T_PIX, then the sequencer's two). The
+    // sequencer takes a request in the clock of its done (sym_seq.sv: the re-read of an adapted row), so when a
+    // column's symbol arrives and the column after it is not the diagonal's last, that column's symbol is requested
+    // in the same clock (pix_fast) and the FSM stays in T_PIX_W. What the request needs is a clock early:
+    //   cc_nx : cc_n registered every clock. nb_* is loaded in the clock of a request, cc_n follows in the next and
+    //           cc_nx in the one after, which is the earliest clock the request's done can come: at a done cc_nx is
+    //           the next column's context, and the request's CDF address comes from that register as it came from
+    //           cc_r, not from pal_ctx's logic.
+    //   nb_*  : in a pix_fast clock, the neighbours of the column after the one requested (dj - 2), from d1 / d2.
+    // The diagonal's last column keeps the three clocks: the column after it is the next diagonal's first, whose
+    // neighbours come out of dcur in the clock dcur is still being written (nb_lfix above).
+    logic [26:0] cc_r, cc_n, cc_nx;
+    logic        pix_fast;
+    always_ff @(posedge clk) cc_nx <= cc_n;
     logic        nb_hl, nb_ha, nb_lfix;
     logic [2:0]  nb_lv, nb_alv, nb_av;
     logic [6:0]  j0n;                                       // the next diagonal's first column
@@ -225,6 +239,7 @@ module pal_syntax
     assign nb_same = (dj != djmin);
     assign nb_jx = nb_same ? dj - 7'd1 : j0n;
     always_comb pix_val = cc_r[3 * sq_sym[2:0] +: 3];
+    assign pix_fast = (st == T_PIX_W) && sq_done && (dj != djmin) && (dj - 7'd1 != djmin);
     // read_ns(n) parameters
     logic [3:0] ns_w_c;
     always_comb ns_w_c = (n >= 4'd8) ? 4'd4 : (n >= 4'd4) ? 4'd3 : 4'd2;   // FloorLog2(n) + 1
@@ -244,6 +259,7 @@ module pal_syntax
                 sq_addr = pl ? CDF_AW'(CDF_PALETTE_UV_SIZE + int'(bsize_ctx(bs))) : CDF_AW'(CDF_PALETTE_Y_SIZE + int'(bsize_ctx(bs)));
             end
             T_PIX: begin sq_go = 1'b1; sq_addr = color_cdf(pl, n, cc_r[26:24]); sq_n = n - 4'd1; end
+            T_PIX_W: if (pix_fast) begin sq_go = 1'b1; sq_addr = color_cdf(pl, n, cc_nx[26:24]); sq_n = n - 4'd1; end
             P_LIT: if (lit_n != 4'd0) begin sq_go = 1'b1; sq_kind = 2'd2; end
             default: ;
         endcase
@@ -465,6 +481,15 @@ module pal_syntax
                         end
                         if (nb_lfix) nb_lv <= pix_val;                         // the neighbour was this pixel
                         di <= di + 8'd1; st <= T_DIAG;
+                    end else if (pix_fast) begin
+                        // the next column (dj - 1) is requested in this clock; the neighbours of the one after it
+                        dj <= dj - 7'd1; cc_r <= cc_nx;
+                        nb_hl  <= (dj - 7'd2 != 7'd0);
+                        nb_ha  <= (7'(di) - (dj - 7'd2) != 7'd0);
+                        nb_lv  <= (dj - 7'd2 != 7'd0) ? d1[6'(dj - 7'd3)] : 3'd0;
+                        nb_alv <= (dj - 7'd2 != 7'd0) ? d2[6'(dj - 7'd3)] : 3'd0;
+                        nb_av  <= d1[6'(dj - 7'd2)];
+                        nb_lfix <= 1'b0;
                     end else begin dj <= dj - 7'd1; cc_r <= cc_n; st <= T_PIX; end
                 end
                 T_NEXT_PLANE: begin

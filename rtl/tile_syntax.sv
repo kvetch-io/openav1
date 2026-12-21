@@ -112,7 +112,10 @@ module tile_syntax
                     .cdf_rd_en(k_rd_en), .cdf_rd_addr(k_rd_addr), .cdf_rd_data(rd_data),
                     .cdf_wb_we(k_wb_we), .cdf_wb_addr(k_wb_addr), .cdf_wb_data(k_wb_data), .cdf_wb_pre(k_wb_pre), .cdf_wb_pre_addr(k_wb_pre_addr),
                     .req_valid(k_req_valid), .req_ready(req_ready && sel_k), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt),
-                    .resp_valid(resp_valid && sel_k), .resp_sym, .resp_cdf, .resp_cnt);
+                    // k_busy, not sel_k: the sequencer looks at resp_valid only with a symbol in flight (S_RESP), where
+                    // the two are the same; with sel_k its done would depend on its own go, and a requester that asks
+                    // for the next symbol in the clock of a done (pal_syntax pix_fast, K60-211) closes that into a loop
+                    .resp_valid(resp_valid && k_busy), .resp_sym, .resp_cdf, .resp_cnt);
     assign rb_data = rd_data;
     always_comb begin
         rd_en   = sel_k ? k_rd_en   : c_rd_en;
