@@ -7,7 +7,8 @@ from pathlib import Path
 from cocotb_tools.runner import get_runner
 
 ROOT = Path(__file__).resolve().parent.parent
-# The repo's own Verilator (toolchain/oss-cad-suite, 5.053 = atium / sexica) ahead of a system one: the Pi's apt 5.032
+# The repo's own Verilator (toolchain/oss-cad-suite: 5.055 on atium since 2026-12-21, 5.053 on sexica) ahead of a system
+# one: the Pi's apt 5.032
 # miscompares pixels from the second 32-row band on (2026-10-19: "seed 1 mono" failed on every commit back to the
 # pre-inter main under 5.032 and was identical under 5.053; the 2026-10-18 dec_host "row 32+" failure was the same)
 _tc = ROOT / "toolchain" / "oss-cad-suite" / "bin"

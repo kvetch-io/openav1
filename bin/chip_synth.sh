@@ -74,7 +74,12 @@ done
 [ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]] [-G NAME=VALUE ...]" >&2; exit 2; }
 case "$rtlimit" in ''|*[!0-9]*) echo "chip_synth.sh: --repair-timing-limit is whole minutes (0: no limit), not '$rtlimit'" >&2; exit 2;; esac
 case "$from" in synth|repair|sta) ;; place) place=1;; *) echo "chip_synth.sh: --from is synth, repair, sta or place, not $from" >&2; exit 2;; esac
-tc=$root/toolchain/oss-cad-suite/bin
+# The front end is pinned apart from the simulators' suite: every chip figure (docs/chip-figures.md, the ledger's reach,
+# chip_check's before / after) is baselined on this yosys. ~/toolchains/tc-chip is that suite where there is one (atium,
+# since the simulators moved to OSS CAD Suite 20261220 on 2026-12-21, WF-71); it moves with a side-by-side re-baseline
+# (WF-67), not by itself. Elsewhere the checkout's own toolchain/ is the only suite.
+tc=$HOME/toolchains/tc-chip/oss-cad-suite/bin
+[ -x "$tc/yosys" ] || tc=$root/toolchain/oss-cad-suite/bin
 [ -x "$tc/yosys" ] || tc=$HOME/openav1/toolchain/oss-cad-suite/bin
 L=$HOME/chiplib/orfs/flow/platforms
 S=$HOME/pdk/sky130A/libs.ref/sky130_fd_sc_hd
