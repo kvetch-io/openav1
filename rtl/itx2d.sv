@@ -17,9 +17,9 @@
 // (2026-11-30: until then every row below 32 got a transform, whatever it held; over the five 4K clips 73-78 % of
 // the blocks with a residual have 16 coefficients or fewer, docs/tx-census.md, docs/recon-whatif.md candidate C.)
 //
-// Dequant and Residual share one transpose memory (below): 64 x 64 x TW in 64 banks of distributed RAM, skewed
-// so that any whole row or whole column is one access. Flips (FLIPADST) are applied by the reconstruction
-// stage, not here.
+// Dequant and Residual share one transpose memory (below): 64 x 64 elements in 32 banks of 32 words with a registered
+// read, skewed so that a pass reads the 32 elements of a row or column that can be non-zero, and writes all 64 of one,
+// in one access. Flips (FLIPADST) are applied by the reconstruction stage, not here.
 //
 // v2 (throughput): NLANES 1D engines run NLANES rows (then NLANES columns) at once. A group of rows is
 // loaded into the lanes one row per cycle, transformed (DCT4 5 cycles .. DCT64 65), and stored one row per
@@ -67,10 +67,16 @@
 // store controllers and itx_lvl are not built. S_DC, S_FLAT, the memory and the ports are unchanged, and so is
 // ITX_UNROLL = 0. Cost rule: tools/recon_candidates/itx/f1_rtl_itx2d_unroll.json, held by tb/test_itx2d.py.
 //
+// v8 (chip gates, 2026-12-22, K60-135): the transpose memory was 64 banks of 64 x TW read asynchronously, rotated and
+// then registered (rd_r): on a chip 90,112 flip-flops and their read multiplexers, half of this block. It is now 32
+// banks of 32 words of four elements, each with a write enable of its own, and the register is the memory's own output
+// register: what a compiled SRAM does. The rotator (32 elements wide, not 64) and the residual port's select follow
+// the register instead of preceding it, so every answer comes in the clock it came in before.
+//
 // v3 (mappable): the transpose memory replaces the two register arrays (coef[32][32], res[64][64]) whose
 // random multi-row reads were a 64:1 mux per element and synthesised to several hundred thousand LUTs.
-// Element (i, j) lives in bank (i + j) mod 64 at address i, so row i is "all banks, address i" and column j
-// is "bank b, address (b - j) mod 64", each followed by a rotate by i or j. Coefficients are written in
+// (v3 to v7) element (i, j) lived in bank (i + j) mod 64 at address i, so row i was "all banks, address i" and column j
+// "bank b, address (b - j) mod 64", each followed by a rotate by i or j; since v8 the same modulo 32. Coefficients are written in
 // place (one element per cycle while idle) and the row pass overwrites each row with its residual, so
 // no second array is needed; a 32x32 valid bitmap stands in for clearing the coefficient array.
 module itx2d #(
@@ -163,77 +169,130 @@ module itx2d #(
     endfunction
 
     // ---------------------------------------------------------------- transpose memory
-    // 64 banks x 64 entries x TW. Row/column access: element k of the vector is bank (k + s) mod 64, where s is
-    // the row index (row mode: every bank at address s) or the column index (column mode: bank b at address
-    // (b - s) mod 64). Distributed RAM: synchronous write, asynchronous read, so the residual read port below
-    // stays combinational as before.
-    typedef logic [TW-1:0] vec_t [64];
-    logic          tm_we [64];
-    logic [5:0]    tm_waddr [64], tm_raddr [64];
-    logic [TW-1:0] tm_wdata [64], tm_rdata [64];
+    // Element (i, j) is in bank (i + j) mod 32 at address i mod 32, in the part of the word its quadrant names:
+    //   A  i < 32,  j < 32    coefficients, intermediates, residuals
+    //   B  i < 32,  j >= 32   intermediates and residuals (blocks 64 wide)
+    //   C  i >= 32, j < 32    residuals (blocks 64 high)
+    //   D  i >= 32, j >= 32   residuals (64x64)
+    // Elements j and j + 32 of a row lie in one word (A, B), and so do elements i and i + 32 of a column (A, C or B, D):
+    // a row or column of 64 is one write to every bank. A pass reads 32 elements a clock, one part of every word: rows
+    // hold coefficients left of column 32 only, columns hold intermediates above row 32 only.
+    // Widths, from what is stored, for every bit depth up to 12 (checked at the write port in simulation): a coefficient
+    // has BitDepth + 8 = 20 bits (the caller clamps it); an intermediate is clamped to max(BitDepth + 6, 16) = 18 bits; a
+    // column's element of 32 or more is the output of the 64-point DCT, clamped to 18 bits by its last level, then
+    // Round2 by 4: 15 bits.
+    localparam int MA = (TW < 20) ? TW : 20;
+    localparam int MB = (TW < 18) ? TW : 18;
+    localparam int MC = (TW < 15) ? TW : 15;
+    localparam int MWD = MA + MB + 2 * MC;                 // a word: {D, C, B, A}
+    typedef logic [MA-1:0] vec_t [32];
+    logic [31:0]    tm_we_a, tm_we_b, tm_we_c, tm_we_d;
+    logic [4:0]     tm_waddr [32], tm_raddr [32];
+    logic [MWD-1:0] tm_wdata [32], tm_q [32];
     genvar gb;
     generate
-        for (gb = 0; gb < 64; gb++) begin : g_bank
-            (* ram_style = "distributed" *) logic [TW-1:0] mem [0:63];
-            always_ff @(posedge clk) if (tm_we[gb]) mem[tm_waddr[gb]] <= tm_wdata[gb];
-            assign tm_rdata[gb] = mem[tm_raddr[gb]];
+        for (gb = 0; gb < 32; gb++) begin : g_bank
+            (* ram_style = "distributed" *) logic [MWD-1:0] mem [0:31];
+            logic [MWD-1:0] q;
+            assign tm_q[gb] = q;
+            always_ff @(posedge clk) begin
+                if (tm_we_a[gb]) mem[tm_waddr[gb]][0            +: MA] <= tm_wdata[gb][0            +: MA];
+                if (tm_we_b[gb]) mem[tm_waddr[gb]][MA           +: MB] <= tm_wdata[gb][MA           +: MB];
+                if (tm_we_c[gb]) mem[tm_waddr[gb]][MA + MB      +: MC] <= tm_wdata[gb][MA + MB      +: MC];
+                if (tm_we_d[gb]) mem[tm_waddr[gb]][MA + MB + MC +: MC] <= tm_wdata[gb][MA + MB + MC +: MC];
+                q <= mem[tm_raddr[gb]];
+            end
         end
     endgenerate
-    // read side: mode/index chosen by the sequencer (loading a group) or the residual port (otherwise)
-    logic       rd_col;                 // 0: row s, 1: column s
-    logic [5:0] rd_s;
-    vec_t       rd_vec;                 // element k (column j = k in row mode, row i = k in column mode)
-    // The rotations by s are explicit 6-stage log rotators (2:1 muxes, 2^st words per stage): written as
-    // indexed lookups, Vivado built 64 independent 64:1 muxes per bit (~10k LUTs each way, 2026-10-13).
-    function automatic vec_t rot_left(input vec_t v, input logic [5:0] s);   // out[k] = in[(k + s) mod 64]
+    // The rotations are explicit 5-stage log rotators (2:1 muxes, 2^st words per stage): written as indexed lookups,
+    // Vivado built an independent wide mux per bit (2026-10-13).
+    function automatic vec_t rot_left(input vec_t v, input logic [4:0] s);   // out[k] = in[(k + s) mod 32]
         vec_t t;
         t = v;
-        for (int st = 0; st < 6; st++) if (s[st]) begin
+        for (int st = 0; st < 5; st++) if (s[st]) begin
             vec_t u;
-            for (int k = 0; k < 64; k++) u[k] = t[(k + (1 << st)) % 64];
+            for (int k = 0; k < 32; k++) u[k] = t[(k + (1 << st)) % 32];
             t = u;
         end
         return t;
     endfunction
-    function automatic vec_t rot_right(input vec_t v, input logic [5:0] s);  // out[b] = in[(b - s) mod 64]
+    function automatic vec_t rot_right(input vec_t v, input logic [4:0] s);  // out[b] = in[(b - s) mod 32]
         vec_t t;
         t = v;
-        for (int st = 0; st < 6; st++) if (s[st]) begin
+        for (int st = 0; st < 5; st++) if (s[st]) begin
             vec_t u;
-            for (int k = 0; k < 64; k++) u[k] = t[(k + 64 - (1 << st)) % 64];
+            for (int k = 0; k < 32; k++) u[k] = t[(k + 32 - (1 << st)) % 32];
             t = u;
         end
         return t;
     endfunction
+    // read side: mode/index chosen by the sequencer (loading a vector) or the residual port (otherwise). The answer
+    // is a window of 32 consecutive elements, rd_vec[k] = element k of the row / column loaded, or column rd_c0 + k of
+    // the residual row (the port's 16 columns are k = 0 .. 15).
+    logic        rd_pass;               // a pass reads (the residual port otherwise)
+    logic        rd_col;                // 0: row s, 1: column s
+    logic [5:0]  rd_s;
+    logic [5:0]  rd_c0;                 // the residual window's first column (modulo 64: -12 .. -1 are masked by res_be16)
+    logic [31:0] rd_hi;                 // the bank's element lies in column 32 or beyond (B, D)
+    logic [31:0] rd_lt;
+    logic [31:0] rd_hi_r;
+    logic        rd_low_r;              // ... in row 32 or below (C, D)
+    logic [4:0]  rd_rot_r;
+    vec_t        rd_vec;
     always_comb begin
-        vec_t rdat;
-        for (int b = 0; b < 64; b++) tm_raddr[b] = rd_col ? 6'(b - 32'(rd_s)) : rd_s;
-        for (int b = 0; b < 64; b++) rdat[b] = tm_rdata[b];
-        rd_vec = rot_left(rdat, rd_s);                                      // rotate left by s
+        for (int b = 0; b < 32; b++) tm_raddr[b] = rd_col ? 5'(b - 32'(rd_s[4:0])) : rd_s[4:0];
+        // window columns are c0 .. c0 + 31: the one that is j modulo 32 lies past the next multiple of 32 if j < c0 mod 32;
+        // bank b holds the column that is b - s modulo 32, so the flags of the columns are rotated by the row
+        for (int j = 0; j < 32; j++) rd_lt[j] = (5'(j) < rd_c0[4:0]) ^ rd_c0[5];
+        rd_hi = rd_pass ? {32{rd_col & rd_s[5]}} : 32'(({rd_lt, rd_lt} << rd_s[4:0]) >> 32);
     end
-    // write side: a vector (row or column s) with per-element enables, from the store states or the coefficient
-    // port, registered (wr_*_r) before the rotator and the bank write. Nothing reads a row / column in the cycle
-    // its write lands: the passes read other rows / columns than they store, S_GSZ separates the row pass from
-    // the column pass and S_DONE separates the last store from the residual reads.
-    logic        wr_col, wr_col_r;
-    logic [5:0]  wr_s, wr_s_r;
-    logic [63:0] wr_en, wr_en_r;
-    vec_t        wr_vec, wr_vec_r;
+    always_ff @(posedge clk) begin
+        rd_hi_r  <= rd_hi;
+        rd_low_r <= !rd_pass && rd_s[5];
+        rd_rot_r <= rd_pass ? rd_s[4:0] : rd_s[4:0] + rd_c0[4:0];
+    end
+    logic signed [MA-1:0] rd_l [32], rd_h [32];     // each bank's element of the row half: left of column 32, right of it
+    always_comb begin
+        vec_t sel;
+        for (int b = 0; b < 32; b++) begin
+            rd_l[b] = rd_low_r ? MA'($signed(tm_q[b][MA + MB +: MC]))      : tm_q[b][0 +: MA];
+            rd_h[b] = rd_low_r ? MA'($signed(tm_q[b][MA + MB + MC +: MC])) : MA'($signed(tm_q[b][MA +: MB]));
+            sel[b]  = rd_hi_r[b] ? rd_h[b] : rd_l[b];
+        end
+        rd_vec = rot_left(sel, rd_rot_r);
+    end
+    // write side: a whole vector (row or column s, wr_all) from the store states, or one element of row s from the
+    // coefficient port (wr_one: its value stands in every lane, its bank is wr_b), registered before the rotators and
+    // the bank write. Nothing reads a row / column in the cycle its write lands: the passes read other rows / columns
+    // than they store, S_GSZ separates the row pass from the column pass and S_DONE separates the last store from the
+    // residual reads.
+    logic                 wr_col, wr_col_r, wr_all, wr_all_r, wr_one, wr_one_r;
+    logic [5:0]           wr_s, wr_s_r;
+    logic [4:0]           wr_b, wr_b_r;
+    logic signed [TW-1:0] wr_vec [64];
+    vec_t                 wr_lo_r, wr_hi_r;         // elements 0 .. 31, 32 .. 63 (MB bits, sign-extended: the top bits are copies)
     always_ff @(posedge clk) begin
         wr_col_r <= wr_col;
         wr_s_r   <= wr_s;
-        wr_en_r  <= rst ? '0 : wr_en;
-        wr_vec_r <= wr_vec;
+        wr_b_r   <= wr_b;
+        wr_all_r <= wr_all && !rst;
+        wr_one_r <= wr_one && !rst;
+        for (int k = 0; k < 32; k++) begin
+            wr_lo_r[k] <= MA'(wr_vec[k]);
+            wr_hi_r[k] <= MA'($signed(MB'(wr_vec[32 + k])));
+        end
     end
     always_comb begin
-        vec_t wdat;
-        wdat = rot_right(wr_vec_r, wr_s_r);                                 // element b - s lands in bank b
-        for (int b = 0; b < 64; b++) begin
-            logic [5:0] k;
-            k = 6'(b - 32'(wr_s_r));
-            tm_we[b]    = wr_en_r[k];
-            tm_waddr[b] = wr_col_r ? k : wr_s_r;
-            tm_wdata[b] = wdat[b];
+        vec_t wlo, whi;
+        wlo = rot_right(wr_lo_r, wr_s_r[4:0]);                              // element b - s lands in bank b
+        whi = rot_right(wr_hi_r, wr_s_r[4:0]);
+        for (int b = 0; b < 32; b++) begin
+            tm_waddr[b] = wr_col_r ? 5'(b - 32'(wr_s_r[4:0])) : wr_s_r[4:0];
+            tm_we_a[b]  = (wr_all_r && !(wr_col_r && wr_s_r[5])) || (wr_one_r && wr_b_r == 5'(b));
+            tm_we_b[b]  = wr_all_r && (!wr_col_r || wr_s_r[5]);
+            tm_we_c[b]  = wr_all_r && wr_col_r && !wr_s_r[5];
+            tm_we_d[b]  = wr_all_r && wr_col_r && wr_s_r[5];
+            tm_wdata[b] = {MC'(whi[b]), MC'(whi[b]), wr_col_r ? MB'(wlo[b]) : MB'(whi[b]), wlo[b]};
         end
     end
 
@@ -296,7 +355,7 @@ module itx2d #(
     logic       l_on;                   // the vector at l_idx is read this cycle (a group is being read)
     logic [4:0] l_left;                 // vectors of that group still to read, this one included
     logic [4:0] l_gsz;                  // size of the group last begun: the one in pk_in when pk_in is whole
-    logic       ldp_v, ldp_last;        // the vector in rd_r shifts into pk_in this cycle / and is the last of its group
+    logic       ldp_v, ldp_last;        // the vector in tm_q shifts into pk_in this cycle / and is the last of its group
     logic       in_full;                // pk_in holds a whole group that has not started
     logic [6:0] l_rem;                  // vectors not yet read
     logic [4:0] l_ngsz;                 // size of the next group to read
@@ -335,7 +394,7 @@ module itx2d #(
         e_prog = (cls_l == 2'd0) ? 3'(n_l - 3'd2) : 3'(n_l + 3'd2);     // DCT n -> 0..4, ADST8 -> 5, ADST16 -> 6
         e_r    = col ? col_clamp : row_clamp;
     end
-    logic [64*TW-1:0] ld_vec_f;         // the loaded row as a flat vector
+    logic [64*TW-1:0] ld_vec_f;         // the loaded row as a flat vector (elements 32 .. 63 are zero)
     logic [64*TW-1:0] u_out;            // ITX_UNROLL: the unrolled engine's result for the vector loaded `lv` + 1 clocks before
     if (!UNR) begin : g_lvl
         itx_lvl #(.TW(TW)) u_lvl (.clk, .rst, .start(e_start), .prog(e_prog), .r(e_r), .in_vec(pk_in),
@@ -348,7 +407,7 @@ module itx2d #(
         assign e_out  = '0;
     end
     // streamed rows (ADST4 / identity / WHT): a 4-stage pipeline, one row per clock —
-    //   1 read row ri -> rd_r   2 rd_r -> mask / pre-scale -> ld_row   3 ld_row -> itx_row -> st_row
+    //   1 read row ri -> tm_q   2 tm_q -> rotate -> mask / pre-scale -> ld_row   3 ld_row -> itx_row -> st_row
     //   4 st_row -> round/clamp -> write row st_i (which lands a cycle later through wr_*_r)
     logic [1:0]       rk;               // row unit kind: 0 ADST4, 1 identity, 2 WHT
     logic [32*TW-1:0] rw_out;
@@ -391,69 +450,85 @@ module itx2d #(
         return TW'(t >>> sh);
     endfunction
 
+    // the clamp to the column range (16 bits, 18 at 12 bits a sample): a value fits when its bits from the range's sign bit up
+    // are all equal, so two small reductions instead of two comparisons
+    logic [TW-1:15]       cl_ovm;       // bit j: j >= col_clamp - 1
+    always_comb for (int j = 15; j < TW; j++) cl_ovm[j] = (j + 1 >= 32'(col_clamp));
+    function automatic logic signed [TW-1:0] clampc(input logic signed [TW-1:0] v, input logic [TW-1:15] ovm,
+                                                    input logic signed [TW-1:0] lo, input logic signed [TW-1:0] hi);
+        if (!v[TW-1] && (v[TW-1:15] & ovm) != '0) return hi;
+        if (v[TW-1] && (~v[TW-1:15] & ovm) != '0) return lo;
+        return v;
+    endfunction
     logic signed [TW-1:0] clip_lo, clip_hi;
     assign clip_lo = -(TW'(1) <<< (col_clamp - 5'd1));
     assign clip_hi =  (TW'(1) <<< (col_clamp - 5'd1)) - TW'(1);
 
-    // read stage register: the rotated vector read this cycle, with its index, its row's valid bits and the
-    // residual port's column; everything downstream reads these
+    // beside the memory's output register: the index of the vector read, its row's valid bits and the residual port's column
     logic [6:0] ld_idx;                 // the row / column being read: the stream index or the group's cur
     assign ld_idx = (state == S_STRM) ? ri : fl ? 7'd0 : l_idx;
-    vec_t        rd_r;
     logic [6:0]  rd_idx_r;
     logic [31:0] cv_row_r;
     logic [5:0]  res_lo_r;
+    logic [4:0]  res_row_r;
     logic signed [7:0] res_off_r;
     logic        res_flip_r;
     logic [6:0]  res_tw_r;
     always_ff @(posedge clk) begin
         res_off_r <= res_off; res_flip_r <= res_flip; res_tw_r <= res_tw;
-        rd_r     <= rd_vec;
         rd_idx_r <= ld_idx;
         cv_row_r <= cv[ld_idx[4:0]];
-        res_lo_r <= res_addr[5:0];
+        res_lo_r <= res_addr[5:0]; res_row_r <= rd_s[4:0];
     end
-    // loaded vector for the row / column in rd_r: a coefficient row (valid bits, size, rectangular pre-scale), a
+    // loaded vector for the row / column just read: a coefficient row (valid bits, size, rectangular pre-scale), a
     // residual column (rows below h), or in S_FLAT row 0 of the row pass's output times 2896 (the column pass of a
     // block with nothing below row 0, through the pre-scale multipliers)
-    vec_t ld_vec;
+    logic signed [MA-1:0] ld_vec [32];
     always_comb begin
-        for (int k = 0; k < 64; k++) begin
-            logic signed [TW-1:0]  c;
-            logic signed [TW+12:0] p;
-            c = '0; p = '0;
-            if (!col || fl) begin
-                if (fl) c = (k < 32 && k < 32'(w)) ? signed'(rd_r[k]) : '0;
-                else    c = (rd_idx_r < 7'd32 && rd_idx_r < h && k < 32 && k < 32'(w) && cv_row_r[k[4:0]]) ? signed'(rd_r[k]) : '0;
-                p = c * 13'sd2896;
-                ld_vec[k] = (rect || fl) ? TW'((p + (TW+13)'(2048)) >>> 12) : TW'(c);
-            end else begin
-                ld_vec[k] = (k < 32'(rrows) && rd_idx_r < w) ? rd_r[k] : '0;   // rows >= rrows were not stored: zero
-            end
-            ld_vec_f[k*TW +: TW] = ld_vec[k];
+        ld_vec_f = '0;
+        for (int k = 0; k < 32; k++) begin
+            logic                  en;
+            logic signed [MA-1:0]  c;
+            logic signed [MA+12:0] p;
+            if (fl)       en = (k < 32'(w));
+            else if (col) en = (k < 32'(rrows)) && (rd_idx_r < w);       // rows >= rrows were not stored: zero
+            else          en = (rd_idx_r < 7'd32) && (rd_idx_r < h) && (k < 32'(w)) && cv_row_r[k];
+            c = en ? $signed(rd_vec[k]) : '0;
+            p = c * 13'sd2896;
+            ld_vec[k] = ((rect && !col) || fl) ? MA'((p + (MA+13)'(2048)) >>> 12) : c;
+            ld_vec_f[k*TW +: TW] = TW'(ld_vec[k]);
         end
     end
     // read port select: the sequencer during a pass (in S_ENG always the next vector to load: a read has no effect
     // until ldp_v shifts it in), the residual port otherwise (row 0 for every row when the block is flat)
     always_comb begin
+        rd_pass = 1'b1;
         if (state == S_ENG) begin rd_col = col; rd_s = l_idx[5:0]; end
         else if (state == S_STRM) begin rd_col = col; rd_s = ri[5:0]; end
         else if (fl) begin rd_col = 1'b0; rd_s = 6'd0; end
-        else begin rd_col = 1'b0; rd_s = vflat ? 6'd0 : res_addr[11:6]; end
+        else begin rd_pass = 1'b0; rd_col = 1'b0; rd_s = vflat ? 6'd0 : res_addr[11:6]; end
+        // the window of the residual port: columns res_off .. res_off + 15, or their mirror images in ascending order
+        rd_c0 = res_flip ? 6'(res_tw) - 6'd16 - 6'(res_off) : 6'(res_off);
     end
-    assign res_data = rd_r[res_lo_r];
-    always_comb for (int l = 0; l < 4; l++) res_data4[l*TW +: TW] = rd_r[{res_lo_r[5:2], 2'(l)}];
+    // the aligned group of four at res_addr, its own selection from the banks (the decoder reads res_data16 only)
+    always_comb begin
+        for (int l = 0; l < 4; l++) begin
+            logic [4:0] b;
+            b = {res_lo_r[4:2], 2'(l)} + res_row_r;
+            res_data4[l*TW +: TW] = TW'(res_lo_r[5] ? rd_h[b] : rd_l[b]);
+        end
+        res_data = res_data4[32'(res_lo_r[1:0])*TW +: TW];
+    end
     always_comb begin
         for (int m = 0; m < 16; m++) begin
-            logic signed [8:0] c, cf;
-            c  = 9'(res_off_r) + 9'sd0 + 9'(m);
-            cf = res_flip_r ? (9'({2'b00, res_tw_r}) - 9'sd1 - c) : c;
+            logic signed [8:0] c;
+            c  = 9'(res_off_r) + 9'(m);
             res_be16[m] = (c >= 0) && (c < $signed({2'b00, res_tw_r}));
-            res_data16[m*TW +: TW] = res_be16[m] ? rd_r[cf[5:0]] : '0;
+            res_data16[m*TW +: TW] = res_be16[m] ? TW'($signed(res_flip_r ? rd_vec[15 - m] : rd_vec[m])) : '0;
         end
     end
 
-    // engine load: a vector read by the loader lands in rd_r; the cycle after (ldp_v), it shifts into pk_in from the
+    // engine load: a vector read by the loader lands in tm_q; the cycle after (ldp_v), it shifts into pk_in from the
     // top. The engine reads pk_in in its start cycle only, so the next group's first vector may shift in that cycle.
     always_ff @(posedge clk) begin
         if (ldp_v && !UNR) begin
@@ -517,25 +592,25 @@ module itx2d #(
     // S_FLAT writes row 0 (the column pass's rounding, no clamp); S_DC writes its one value to every lane of row 0.
     always_comb begin
         logic [2:0] st_sh;
-        wr_col = col; wr_s = (state == S_STRM || UNR) ? sto_i : st_cur; wr_en = '0;
+        wr_col = col; wr_s = (state == S_STRM || UNR) ? sto_i : st_cur; wr_all = 1'b0; wr_one = 1'b0;
+        wr_b = coef_addr[9:5] + coef_addr[4:0];
         if (fl || state == S_DC) begin wr_col = 1'b0; wr_s = 6'd0; end
         st_sh  = col ? (l_lossless ? 3'd0 : 3'd4) : 3'(l_rowshift);
         for (int k = 0; k < 64; k++) begin
             logic signed [TW-1:0] v;
             v = round2v(signed'(st_vec[k]), st_sh);
-            if (!col) v = (v < clip_lo) ? clip_lo : (v > clip_hi) ? clip_hi : v;
-            wr_vec[k] = (state == S_DC) ? dc_w : (state == S_ENG || state == S_STRM || fl) ? v : '0;
+            if (!col) v = clampc(v, cl_ovm, clip_lo, clip_hi);
+            wr_vec[k] = (state == S_DC) ? dc_w : (state == S_ENG || state == S_STRM || fl) ? v : coef_data;
         end
         case (state)
-            S_ENG:  wr_en = s_on ? '1 : '0;
-            S_STRM: wr_en = sto_v ? '1 : '0;
-            S_FLAT: wr_en = (fcnt == 3'd2) ? '1 : '0;
-            S_DC:   wr_en = (fcnt == 3'd4) ? '1 : '0;
+            S_ENG:  wr_all = s_on;
+            S_STRM: wr_all = sto_v;
+            S_FLAT: wr_all = (fcnt == 3'd2);
+            S_DC:   wr_all = (fcnt == 3'd4);
             S_IDLE: if (coef_we && !busy) begin
                 wr_col = 1'b0;
                 wr_s = {1'b0, coef_addr[9:5]};
-                wr_en[6'(coef_addr[4:0])] = 1'b1;
-                wr_vec[6'(coef_addr[4:0])] = coef_data;
+                wr_one = 1'b1;
             end
             default: ;
         endcase
@@ -691,6 +766,20 @@ module itx2d #(
     always_ff @(posedge clk)
         if (!rst && state == S_ENG && e_done && s_on && s_g + 5'd1 != s_gsz)
             $fatal(1, "itx2d: a group left the engine while vector %0d of %0d of the one before was being stored", s_g, s_gsz);
+    // the memory's widths hold what is written, and a word a pass reads is not being written in the same clock (a compiled
+    // two-port memory leaves that read undefined)
+    always_ff @(posedge clk) if (!rst) begin
+        if (wr_one && TW'($signed(MA'(wr_vec[0]))) != wr_vec[0]) $fatal(1, "itx2d: coefficient %0d does not fit %0d bits", wr_vec[0], MA);
+        if (wr_all) for (int k = 0; k < 32; k++) begin
+            if (TW'($signed(MA'(wr_vec[k]))) != wr_vec[k] || (wr_col && wr_s[5] && TW'($signed(MB'(wr_vec[k]))) != wr_vec[k])
+                || TW'($signed(MB'(wr_vec[32 + k]))) != wr_vec[32 + k] || (wr_col && TW'($signed(MC'(wr_vec[32 + k]))) != wr_vec[32 + k]))
+                $fatal(1, "itx2d: element %0d or %0d of the vector stored (%0d, %0d) does not fit its part of the word", k, 32 + k, wr_vec[k], wr_vec[32 + k]);
+        end
+        if ((state == S_STRM && ri < real_cnt) || (state == S_ENG && (l_on || go)) || fl)
+            for (int b = 0; b < 32; b++)
+                if ((tm_we_a[b] || tm_we_b[b] || tm_we_c[b] || tm_we_d[b]) && tm_waddr[b] == tm_raddr[b] && !(fl && fcnt != 3'd0))
+                    $fatal(1, "itx2d: bank %0d address %0d read by a pass and written in one clock", b, tm_raddr[b]);
+    end
     // ITX_UNROLL: there is no engine pass, and a streamed pass never stores a vector it has not read (the store is
     // `lv` + 2 stages behind the read of the same vector; a store at or ahead of the read index would overwrite a row /
     // column of the memory before the pass has loaded it)
