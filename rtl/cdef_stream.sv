@@ -186,18 +186,27 @@ module cdef_stream
         end
     end
     // the 8x8 block's samples for the direction search: window rows 1, 2 x columns 1, 2
-    logic [767:0] dir_px;
-    always_comb begin
-        for (int i = 0; i < 8; i++)
-            for (int j = 0; j < 8; j++)
-                dir_px[(8 * i + j) * 12 +: 12] = la_blk ? ((i < 4) ? win[3][1 + j / 4][((i % 4) * 4 + (j % 4)) * 12 +: 12]
-                                                                   : nx3[1 + j / 4][((i % 4) * 4 + (j % 4)) * 12 +: 12])
-                                                        : win[1 + i / 4][1 + j / 4][((i % 4) * 4 + (j % 4)) * 12 +: 12];
-    end
+    // The 4-lane build filters chroma planes only, whose direction is luma's (yd), so it has no search (K60-29: a chip
+    // synthesis that keeps the hierarchy built it in full for both chroma planes, 174 k NAND2-equivalents each, since
+    // only the instance's constant `luma` said that its result is not read).
     logic        dir_go, dir_v;
     logic [2:0]  dir_d;
     logic [31:0] dir_var;
-    cdef_dir u_dir (.clk, .rst, .v_in(dir_go), .px(dir_px), .cs, .v_out(dir_v), .dir(dir_d), .var_o(dir_var));
+    generate if (NL == 8) begin : g_dir
+        logic [767:0] dir_px;
+        always_comb begin
+            for (int i = 0; i < 8; i++)
+                for (int j = 0; j < 8; j++)
+                    dir_px[(8 * i + j) * 12 +: 12] = la_blk ? ((i < 4) ? win[3][1 + j / 4][((i % 4) * 4 + (j % 4)) * 12 +: 12]
+                                                                       : nx3[1 + j / 4][((i % 4) * 4 + (j % 4)) * 12 +: 12])
+                                                            : win[1 + i / 4][1 + j / 4][((i % 4) * 4 + (j % 4)) * 12 +: 12];
+        end
+        cdef_dir u_dir (.clk, .rst, .v_in(dir_go), .px(dir_px), .cs, .v_out(dir_v), .dir(dir_d), .var_o(dir_var));
+    end else begin : g_nodir
+        assign dir_v = 1'b0; assign dir_d = 3'd0; assign dir_var = 32'd0;
+        logic unused_dir;
+        assign unused_dir = dir_go;
+    end endgenerate
     // skip flags and cdef_idx
     logic [1:0]  sk_cnt;
     logic        sk_all;                     // all four units skipped so far
