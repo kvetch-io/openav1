@@ -385,6 +385,7 @@ module lr_stream
     logic [3:0]    ab_k;
     logic [309:0]  abn [2];                  // the row being formed: [pass], position k at bits k * 31
     logic [309:0]  abr [2][2];               // [pass][0 = the row before it, 1 = the one before that]
+    logic          fire_s, f_last;           // the engine's line gives one out; lr_sgr_f reads that one's last samples
     assign sg_sp = sgr_params(g_set);
     always_comb begin
         c5b = '0; c5a = '0; c3b = '0; c3a = '0;
@@ -422,7 +423,9 @@ module lr_stream
             ab_k <= ab_k + 4'd1;
             if (ab_k == 4'd9) sg_done <= 1'b1;
         end
-        if (sg_done) for (int p = 0; p < 2; p++) begin abr[p][1] <= abr[p][0]; abr[p][0] <= abn[p]; end
+        // the rows move on when lr_sgr_f has read the last samples of the line (the row being formed is not written before
+        // the next line has walked its first five columns), or with a line that gives nothing out
+        if (f_last || (sg_done && !fire_s)) for (int p = 0; p < 2; p++) begin abr[p][1] <= abr[p][0]; abr[p][0] <= abn[p]; end
         if (rst) begin sg_col <= 1'b0; h_pv <= 1'b0; bx_v <= 1'b0; sg_done <= 1'b0; end
     end
     lr_sgr_ab u_ab0 (.clk, .rst, .v_in(bx_v), .bd(bit_depth), .r1(1'b0), .s(sgr_s(g_set, 1'b0)), .box_a(bx5a), .box_b(bx5b),
@@ -439,7 +442,7 @@ module lr_stream
     (* ram_style = "block" *) logic [PXL+RSW-1:0] cy_mem [1 << (CW - 1)];
     logic [PXL+RSW-1:0] cy_wd;
     tag_t               ev;                  // the line that enters the count: from the horizontal pass or the engine
-    logic               ev_v, sg_ev, fire_s;
+    logic               ev_v, sg_ev;
     logic [95:0]        ev_raw;
     logic               cy_we;
     logic [SRW-1:0]     sr, sr_b, sr_n;      // line j (0 the newest) at bits j * 128
@@ -481,18 +484,6 @@ module lr_stream
         if (!rst && band_start && n_seg > (CW+1)'(1 << (CW - 1)))
             $fatal(1, "lr_stream: %0d segment columns, the carried lines hold %0d", n_seg, 1 << (CW - 1));
 `endif
-    logic            v_v;
-    logic [95:0]     v_out;
-    lr_wiener_v #(.N(8)) u_v (.clk, .rst, .v_in(fire), .bd(bit_depth), .coef(p4.vc), .hv, .v_out(v_v), .out(v_out));
-    // self-guided: the line three above the engine's newest, from the rows of a2 / b2 above, of and below it
-    logic            f_v;
-    logic [95:0]     f_out;
-    lr_sgr_f #(.N(8)) u_f (.clk, .rst, .v_in(fire_s), .bd(bit_depth), .odd(!sgt.par), .en0(sg_sp[15:14] != 2'd0), .en1(sg_sp[6:5] != 2'd0),
-                           .w0(g_xqd[7:0]), .w1(g_xqd[15:8]),
-                           .ab0_m(abr[0][1]), .ab0_c(abr[0][0]), .ab0_p(abn[0]), .ab1_m(abr[1][1]), .ab1_c(abr[1][0]), .ab1_p(abn[1]),
-                           .pix(rs_b[2 * 96 +: 96]), .v_out(f_v), .out(f_out));
-
-    // ---------------------------------------------------------------- out: the filtered samples inside the plane of a Wiener unit, else the source
     typedef struct packed {
         logic          wien;
         logic [3:0]    nv;
@@ -500,18 +491,45 @@ module lr_stream
         logic [YW-1:0] y;
         logic [95:0]   raw;
     } otag_t;
-    otag_t q5, q6, q7, qo;
+    logic            v_v;
+    logic [95:0]     v_out;
+    lr_wiener_v #(.N(8)) u_v (.clk, .rst, .v_in(fire), .bd(bit_depth), .coef(p4.vc), .hv, .v_out(v_v), .out(v_out));
+    // self-guided: the line three above the engine's newest, from the rows of a2 / b2 above, of and below it. lr_sgr_f
+    // takes it in four beats after fire_s; what it reads is held for them: the rows above, the line's place and source
+    // samples (qs) and its parameters (the sequencer may be reading the next stripe's unit by then)
+    logic            f_v;
+    logic [95:0]     f_out;
+    otag_t           qs;
+    logic            s_odd, s_en0, s_en1;
+    logic [15:0]     s_xqd;
+    always_ff @(posedge clk) if (fire_s) begin
+        qs <= '{wien: 1'b1, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 96 +: 96]};
+        s_odd <= !sgt.par; s_en0 <= sg_sp[15:14] != 2'd0; s_en1 <= sg_sp[6:5] != 2'd0; s_xqd <= g_xqd;
+    end
+    lr_sgr_f #(.N(8)) u_f (.clk, .rst, .v_in(fire_s), .bd(bit_depth), .odd(s_odd), .en0(s_en0), .en1(s_en1),
+                           .w0(s_xqd[7:0]), .w1(s_xqd[15:8]),
+                           .ab0_m(abr[0][1]), .ab0_c(abr[0][0]), .ab0_p(abn[0]), .ab1_m(abr[1][1]), .ab1_c(abr[1][0]), .ab1_p(abn[1]),
+                           .pix(qs.raw), .last(f_last), .v_out(f_v), .out(f_out));
+
+    // ---------------------------------------------------------------- out: the filtered samples inside the plane of a Wiener unit, else the source
+    otag_t q5, q6, qo;
     always_ff @(posedge clk) begin
-        q5 <= '{wien: ev.wien || ev.sgr, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 96 +: 96]};
-        q6 <= q5; q7 <= q6;
+        q5 <= '{wien: ev.wien, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 96 +: 96]};
+        q6 <= q5;
     end
     always_comb begin
         out_valid = v_v || f_v;
-        qo = f_v ? q7 : q6;                  // the self-guided line leaves a clock later than a Wiener line
+        qo = f_v ? qs : q6;                  // a self-guided line leaves seven clocks after fire_s, before any line pushed after it
         for (int l = 0; l < 8; l++)
             out_line[l * 12 +: 12] = !(qo.wien && 4'(l) < qo.nv) ? qo.raw[l * 12 +: 12] : f_v ? f_out[l * 12 +: 12] : v_out[l * 12 +: 12];
         out_n4 = n4;
         out_col = ssx ? qo.col : CW'(qo.col << 1);
         out_y = 9'(qo.y - y0);
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst) begin
+        if (v_v && f_v) $fatal(1, "lr_stream: a Wiener and a self-guided line leave in the same clock");
+        if (f_v && !act) $fatal(1, "lr_stream: a self-guided line leaves after the band's end");
+    end
+`endif
 endmodule
