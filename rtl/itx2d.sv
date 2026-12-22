@@ -195,11 +195,14 @@ module itx2d #(
             (* ram_style = "distributed" *) logic [MWD-1:0] mem [0:31];
             logic [MWD-1:0] q;
             assign tm_q[gb] = q;
+            // A write enable a bit, spelled out. Written as four part writes (mem[a][lo +: width] <= ..) Vivado 2025.2.1 took
+            // them for byte writes of ONE width, the first part's 20: bits 38, 39 got B's enable and 53 .. 59 C's, so 64-wide
+            // and 64-high blocks came out wrong (Synth 8-7032 is its only word on it). No RTL suite can see that: the netlist
+            // replay did, 2026-12-22.
+            logic [MWD-1:0] bwe;
+            assign bwe = {{MC{tm_we_d[gb]}}, {MC{tm_we_c[gb]}}, {MB{tm_we_b[gb]}}, {MA{tm_we_a[gb]}}};
             always_ff @(posedge clk) begin
-                if (tm_we_a[gb]) mem[tm_waddr[gb]][0            +: MA] <= tm_wdata[gb][0            +: MA];
-                if (tm_we_b[gb]) mem[tm_waddr[gb]][MA           +: MB] <= tm_wdata[gb][MA           +: MB];
-                if (tm_we_c[gb]) mem[tm_waddr[gb]][MA + MB      +: MC] <= tm_wdata[gb][MA + MB      +: MC];
-                if (tm_we_d[gb]) mem[tm_waddr[gb]][MA + MB + MC +: MC] <= tm_wdata[gb][MA + MB + MC +: MC];
+                for (int k = 0; k < MWD; k++) if (bwe[k]) mem[tm_waddr[gb]][k] <= tm_wdata[gb][k];
                 q <= mem[tm_raddr[gb]];
             end
         end
