@@ -7,7 +7,8 @@
 // below the available luma are the caller's to clamp (it reads the last available row pair again); columns right of
 // it are clamped here (luma_avail_w, the spec's Min(lumaX, MaxLumaW - (1 << subX))). The block subsamples the run as
 // it comes (pair sums along the row, the row pair added, << 3 - subX - subY), stores the chroma row's values eight
-// to a word and adds them up, so nothing of the luma is kept and no pass over it follows.
+// to a word and adds them up, so nothing of the luma is kept and no pass over it follows. The shift is 1 or more (subY
+// implies subX), so a value is even: the block keeps and sums its half, L / 2, a bit narrower.
 //
 // start (after the last run has been handed over): the average is taken once the load has drained, then the block
 // emits Clip1(dc + Round2Signed(alpha * (L - avg), 6)) in raster order, EL pixels a clock, positioned in the picture's
@@ -52,6 +53,7 @@ module cfl #(
     output logic [15:0]   out_be16          // valid where out_be16[m]
 );
     localparam int LW = PW + 3;              // an L value: up to 4 samples summed, << up to 3
+    localparam int HW = LW - 1;              // half of it, as stored
 
     // ------------------------------------------------------------------ load
     // stage 0: the run as it comes from the frame memory's read mux, registered
@@ -94,7 +96,7 @@ module cfl #(
         end
     end
     logic               r1_v;
-    logic [LW-1:0]      r1_val [16];
+    logic [HW-1:0]      r1_val [16];             // L / 2
     logic [4:0]         r1_row;
     logic [1:0]         r1_run;
     logic [3:0]         r1_pidx;             // the lane of the last available column, if it is in this run
@@ -105,16 +107,17 @@ module cfl #(
         r1_row <= q_row; r1_run <= q_run;
         r1_pidx <= 4'(jd); r1_jge <= jge; r1_ph <= pick_here_c; r1_av <= av_c; r1_in <= in_c;
         if (q_we && !q_second) for (int j = 0; j < 8; j++) hold[j] <= hs[j];
-        for (int j = 0; j < 16; j++) r1_val[j] <= LW'(vs[j]) << (2'd3 - 2'(sub_x) - 2'(sub_y));
+        for (int j = 0; j < 16; j++) r1_val[j] <= HW'(vs[j]) << (2'd2 - 2'(sub_x) - 2'(sub_y));
     end
     // stage 2: the clamp at the last available column, the store, the sum of the row's values inside the block.
     // The chroma row's values in words of eight: word (row, column >> 4) of half column[3] (two halves, so that a run
-    // of 16 chroma values, 4:4:4, is stored in one clock).
+    // of 16 chroma values, 4:4:4, is stored in one clock). Each half is a one-write one-read memory with a registered
+    // read (a compiled SRAM on a chip; until 2026-12-22 read asynchronously, 15,360 flip-flops, K60-188).
     // The sum is one sum of sixteen terms (a lane outside the block adds 0), not sixteen conditional additions one
     // behind the other: a synthesis tool builds the first as a carry-save tree.
-    logic [LW-1:0]      pick, lastv, lastsel;
-    logic [LW-1:0]      cv [16];
-    logic [LW+3:0]      s2_c, s2;
+    logic [HW-1:0]      pick, lastv, lastsel;
+    logic [HW-1:0]      cv [16];
+    logic [HW+3:0]      s2_c, s2;
     logic               s2_v, s2_first;
     always_comb begin
         pick = r1_val[r1_pidx];
@@ -122,28 +125,25 @@ module cfl #(
         s2_c = '0;
         for (int c = 0; c < 16; c++) begin
             cv[c] = r1_av[c] ? r1_val[c] : lastsel;
-            s2_c = s2_c + ((LW+4)'(cv[c]) & {(LW+4){r1_in[c]}});
+            s2_c = s2_c + ((HW+4)'(cv[c]) & {(HW+4){r1_in[c]}});
         end
     end
-    (* ram_style = "distributed" *) logic [8*LW-1:0] H0 [64];
-    (* ram_style = "distributed" *) logic [8*LW-1:0] H1 [64];
-    logic [8*LW-1:0]    cv_lo, cv_hi;
-    always_comb for (int c = 0; c < 8; c++) begin cv_lo[c * LW +: LW] = cv[c]; cv_hi[c * LW +: LW] = cv[c + 8]; end
-    logic [LW+9:0]      lsum;                // up to 1024 values
+    logic [8*HW-1:0]    cv_lo, cv_hi, q0, q1;
+    always_comb for (int c = 0; c < 8; c++) begin cv_lo[c * HW +: HW] = cv[c]; cv_hi[c * HW +: HW] = cv[c + 8]; end
+    logic               h_we0, h_we1;
+    logic [5:0]         h_wa, h_ra;
+    assign h_we0 = r1_v && (!sub_x || !r1_run[0]);
+    assign h_we1 = r1_v && (!sub_x ||  r1_run[0]);
+    assign h_wa  = {r1_row, sub_x ? r1_run[1] : r1_run[0]};
+    logic               h_re;
+    sram_1r1w #(.DW(8 * HW), .AW(6)) u_h0 (.clk, .we(h_we0), .wa(h_wa), .wd(cv_lo), .re(h_re), .ra(h_ra), .rd(q0));
+    sram_1r1w #(.DW(8 * HW), .AW(6)) u_h1 (.clk, .we(h_we1), .wa(h_wa), .wd(sub_x ? cv_lo : cv_hi), .re(h_re), .ra(h_ra), .rd(q1));
+    logic [HW+9:0]      lsum;                // up to 1024 values (halves)
     always_ff @(posedge clk) begin
         s2_v <= r1_v && !rst; s2 <= s2_c; s2_first <= (r1_row == 5'd0) && (r1_run == 2'd0);
         if (r1_v && r1_ph) lastv <= pick;
-        if (r1_v) begin
-            if (sub_x) begin
-                if (!r1_run[0]) H0[{r1_row, r1_run[1]}] <= cv_lo;
-                else            H1[{r1_row, r1_run[1]}] <= cv_lo;
-            end else begin
-                H0[{r1_row, r1_run[0]}] <= cv_lo;
-                H1[{r1_row, r1_run[0]}] <= cv_hi;
-            end
-        end
         // the sum restarts with the block's first run, so nothing is carried from one block to the next
-        if (s2_v) lsum <= (s2_first ? '0 : lsum) + (LW+10)'(s2);
+        if (s2_v) lsum <= (s2_first ? '0 : lsum) + (HW+10)'(s2);
     end
 
     // ------------------------------------------------------------------ emit
@@ -161,8 +161,17 @@ module cfl #(
     // the word of the position, and each lane's value in it: lane l is column px + l, or with eight lanes in a
     // 4-wide block column px + (l & 3) (so that every sample of the run of 16 is one lane's output wherever the
     // block lies in it)
-    logic [8*LW-1:0] word;
-    assign word = px[3] ? H1[{py, px[4]}] : H0[{py, px[4]}];
+    // The stores answer the clock after the address, so they are asked for the position of the next clock: (0, 0) while
+    // the average is taken (the load has drained then), the position after this one in S_OUT.
+    logic [8*HW-1:0] word;
+    logic [4:0]  px_n, py_n;
+    logic        row_end;
+    assign row_end = (6'(px) + 6'(EL) >= w);
+    assign px_n = (state != S_OUT) ? px : row_end ? 5'd0 : px + 5'(EL);
+    assign py_n = (state == S_OUT && row_end) ? py + 5'd1 : py;
+    assign h_ra = {py_n, px_n[4]};
+    assign h_re = (state == S_OUT) || (state == S_AVG && !r1_v);
+    assign word = px[3] ? q1 : q0;
     logic [15:0] be_c;
     always_comb begin
         logic [3:0] lo;
@@ -216,21 +225,19 @@ module cfl #(
                 end
             end
             S_AVG: if (!q_we && !r1_v && !s2_v) begin              // the load has drained: avg = Round2(sum, log2w + log2h)
-                avg <= LW'((lsum + ((LW+10)'(1) << (lsz - 4'd1))) >> lsz);
+                avg <= LW'(({lsum, 1'b0} + ((LW+10)'(1) << (lsz - 4'd1))) >> lsz);
                 state <= S_OUT;
             end
             S_OUT: begin
                 for (int l = 0; l < EL; l++) begin
                     logic [2:0] vi;
                     vi = (EL == 8) ? ((w == 6'd4) ? 3'(l & 3) : 3'(l)) : {px[2], 2'(l)};
-                    e_d[l] <= $signed({1'b0, word[32'(vi) * LW +: LW]}) - $signed({1'b0, avg});
+                    e_d[l] <= $signed({1'b0, word[32'(vi) * HW +: HW], 1'b0}) - $signed({1'b0, avg});
                 end
                 e_valid <= 1'b1; e_x <= px; e_y <= py; e_be <= be_c;
-                if (6'(px) + 6'(EL) >= w) begin
-                    px <= '0;
-                    if (6'(py) + 6'd1 == h) state <= S_DRAIN;
-                    else py <= py + 5'd1;
-                end else px <= px + 5'(EL);
+                px <= px_n;
+                py <= py_n;
+                if (row_end && 6'(py) + 6'd1 == h) state <= S_DRAIN;
             end
             S_DRAIN: begin                                          // the last group leaves the output register this cycle
                 done <= 1'b1; busy <= 1'b0; state <= S_IDLE;
