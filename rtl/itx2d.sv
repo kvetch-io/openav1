@@ -411,7 +411,9 @@ module itx2d #(
     //   4 st_row -> round/clamp -> write row st_i (which lands a cycle later through wr_*_r)
     logic [1:0]       rk;               // row unit kind: 0 ADST4, 1 identity, 2 WHT
     logic [32*TW-1:0] rw_out;
-    logic [32*TW-1:0] ld_row, st_row;
+    logic [32*TW-1:0] ld_row_x, st_row;
+    logic signed [MA-1:0] ld_row [32];
+    always_comb for (int j = 0; j < 32; j++) ld_row_x[j*TW +: TW] = TW'(ld_row[j]);
     logic             rd_v, ld_v, st_v;
     logic [6:0]       ri, ld_i, st_i;
     assign rk = l_lossless ? 2'd2 : (cls_l == 2'd2) ? 2'd1 : 2'd0;
@@ -440,7 +442,7 @@ module itx2d #(
         assign sto_i   = st_i[5:0];
         assign uq_busy = 1'b0;
     end
-    itx_row #(.TW(TW)) u_row (.kind(rk), .n(n_l), .wht_shift(col ? 2'd0 : 2'd2), .in_vec(ld_row), .out_vec(rw_out));
+    itx_row #(.TW(TW)) u_row (.kind(rk), .n(n_l), .wht_shift(col ? 2'd0 : 2'd2), .in_vec(ld_row_x), .out_vec(rw_out));
 
     // Round2 helper with a variable shift (0..4)
     function automatic logic signed [TW-1:0] round2v(input logic signed [TW-1:0] x, input logic [2:0] sh);
@@ -489,13 +491,18 @@ module itx2d #(
         for (int k = 0; k < 32; k++) begin
             logic                  en;
             logic signed [MA-1:0]  c;
-            logic signed [MA+12:0] p;
+            logic [MA-1:0]         u;
+            logic [MA+7:0]         p;
             if (fl)       en = (k < 32'(w));
             else if (col) en = (k < 32'(rrows)) && (rd_idx_r < w);       // rows >= rrows were not stored: zero
             else          en = (rd_idx_r < 7'd32) && (rd_idx_r < h) && (k < 32'(w)) && cv_row_r[k];
             c = en ? $signed(rd_vec[k]) : '0;
-            p = c * 13'sd2896;
-            ld_vec[k] = ((rect && !col) || fl) ? MA'((p + (MA+13)'(2048)) >>> 12) : c;
+            // Round2(2896 c, 12) = Round2(181 c, 8), 181 = 128 + 32 + 16 + 4 + 1: one sum of shifted copies of
+            // u = c + 2^(MA-1) (the sign bit inverted: never negative), 181 2^(MA-1) taken off with the rounding
+            u = {!c[MA-1], c[MA-2:0]};
+            p = {1'b0, u, 7'd0} + (MA+8)'({u, 5'd0}) + (MA+8)'({u, 4'd0}) + (MA+8)'({u, 2'd0}) + (MA+8)'(u)
+                + ((MA+8)'(128) - ((MA+8)'(181) << (MA - 1)));
+            ld_vec[k] = ((rect && !col) || fl) ? MA'($signed(p) >>> 8) : c;
             ld_vec_f[k*TW +: TW] = TW'(ld_vec[k]);
         end
     end
@@ -549,7 +556,7 @@ module itx2d #(
         if (netp && !fl) begin
             for (int j = 0; j < 64; j++) st_vec[j] = u_out[j*TW +: TW];
         end else if (state == S_STRM || fl) begin                           // S_FLAT stores straight from ld_row
-            for (int j = 0; j < 32; j++) st_vec[j] = fl ? ld_row[j*TW +: TW] : st_row[j*TW +: TW];
+            for (int j = 0; j < 32; j++) st_vec[j] = fl ? TW'(ld_row[j]) : st_row[j*TW +: TW];
         end else if (!UNR) begin
             case (n_l)
                 3'd2:    for (int j = 0; j < 4;  j++) st_vec[j] = pk_out[(60 + j)*TW +: TW];
@@ -676,7 +683,7 @@ module itx2d #(
                 S_STRM: begin
                     rd_v    <= (ri < real_cnt);
                     ri      <= ri + 7'd1;
-                    ld_row  <= ld_vec_f[32*TW-1:0];
+                    ld_row  <= ld_vec;
                     ld_v    <= rd_v;
                     ld_i    <= rd_idx_r;
                     st_row  <= rw_out;
@@ -743,7 +750,7 @@ module itx2d #(
                 // ---- the column pass of a block with nothing below row 0: read row 0, x 2896, write row 0
                 S_FLAT: begin
                     fcnt <= fcnt + 3'd1;
-                    if (fcnt == 3'd1) ld_row <= ld_vec_f[32*TW-1:0];
+                    if (fcnt == 3'd1) ld_row <= ld_vec;
                     if (fcnt == 3'd2) begin vflat <= 1'b1; state <= S_DONE; end
                 end
                 // ---- the block of one coefficient (the chain above)

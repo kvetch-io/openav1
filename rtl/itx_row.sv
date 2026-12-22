@@ -2,6 +2,7 @@
 // (7.13.2.15) and WHT (7.13.2.10). Combinational on one row (lanes 0 .. N-1 of in_vec); itx2d streams rows
 // through it one per clock, while the DCT / ADST8 / ADST16 rows go through the level engine (itx_lvl).
 // Same arithmetic as the dedicated single-cycle ops of the retired microcoded itx1d engine. Lanes beyond the transform are 0.
+// An element has at most 20 significant bits (BitDepth + 8 at 12 bits a sample).
 module itx_row #(
     parameter int TW = 20
 ) (
@@ -11,6 +12,8 @@ module itx_row #(
     input  logic [32*TW-1:0] in_vec,    // lanes 0 .. 31 (the longest of these transforms is identity 32)
     output logic [32*TW-1:0] out_vec
 );
+    localparam int EW = (TW < 20) ? TW : 20;     // bits of an element
+    localparam int PW = EW + 14;                 // ... and of 5793 times one
     logic signed [TW-1:0] T [32];
     always_comb for (int i = 0; i < 32; i++) T[i] = in_vec[i*TW +: TW];
 
@@ -19,16 +22,23 @@ module itx_row #(
     logic signed [TW-1:0] T_wht   [4];
     always_comb begin
         // identity (size-dependent scaling): 4: Round2(T*5793,12)  8: T*2  16: Round2(T*11586,12) = Round2(T*5793,11)  32: T*4
-        for (int i = 0; i < 32; i++) begin
-            logic signed [TW+13:0] p1;
-            p1 = T[i] * 14'sd5793;
+        // T*5793 as one sum of shifted copies, 5793 = 4096 + 1024 + 512 + 128 + 32 + 1, of u = T + 2^(EW-1) (the sign bit
+        // inverted: never negative, no sign extension), 5793 2^(EW-1) taken off with the rounding (2026-12-22, K60-135).
+        // Only the lanes that lengths 4 and 16 have carry it.
+        for (int i = 0; i < 16; i++) begin
+            logic [EW-1:0] u;
+            logic [PW-1:0] p1;
+            u  = {!T[i][EW-1], T[i][EW-2:0]};
+            p1 = (PW'(u) << 12) + (PW'(u) << 10) + (PW'(u) << 9) + (PW'(u) << 7) + (PW'(u) << 5) + PW'(u)
+                 + ((n == 3'd2) ? PW'(2048) - (PW'(5793) << (EW - 1)) : PW'(1024) - (PW'(5793) << (EW - 1)));
             case (n)
-                3'd2:    T_ident[i] = TW'((p1 + (TW+14)'(2048)) >>> 12);
+                3'd2:    T_ident[i] = TW'($signed(p1) >>> 12);
                 3'd3:    T_ident[i] = T[i] <<< 1;
-                3'd4:    T_ident[i] = TW'((p1 + (TW+14)'(1024)) >>> 11);
+                3'd4:    T_ident[i] = TW'($signed(p1) >>> 11);
                 default: T_ident[i] = T[i] <<< 2;
             endcase
         end
+        for (int i = 16; i < 32; i++) T_ident[i] = T[i] <<< 2;
         // ADST4 (spec 7.13.2.6)
         begin
             logic signed [TW+13:0] s0, s1, s2, s3, s4, s5, s6, x0, x1, x2, x3;

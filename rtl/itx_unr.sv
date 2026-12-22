@@ -5,6 +5,7 @@
 // depth = 2, 4, 6, 8, 10, 5, 7 levels. in_vec: elements 0 .. 31 (every vector of the 2D block is zero above).
 // prog and r pass through a register: they must be stable from two clocks before the first in_vec of a pass
 // until its last out_vec has been taken. No reset and no valid: the wrapper carries a valid bit beside the data.
+// An element of in_vec has at most 20 significant bits and r is at most 20 (BitDepth 12).
 module itx_unr #(
     parameter int TW = 20
 ) (
@@ -14,35 +15,43 @@ module itx_unr #(
     input  logic [32*TW-1:0] in_vec,
     output logic [64*TW-1:0] out_vec
 );
+    // register widths: the bits the values can need, and never more than TW
+    localparam int W15 = (TW < 15) ? TW : 15;
+    localparam int W17 = (TW < 17) ? TW : 17;
+    localparam int W18 = (TW < 18) ? TW : 18;
+    localparam int W19 = (TW < 19) ? TW : 19;
+    localparam int W20 = (TW < 20) ? TW : 20;
+    localparam int W21 = (TW < 21) ? TW : 21;
+    localparam int HW = W21;      // a Hadamard's widest operand
     logic [2:0] prog_q;
-    logic signed [TW-1:0] clip_lo, clip_hi;
-    logic [TW-1:15]       ovm;        // bit j: j >= r - 1
+    logic signed [W20-1:0] clip_lo, clip_hi;
+    logic [HW-1:15]       ovm;        // bit j: j >= r - 1
     always_ff @(posedge clk) begin
         prog_q  <= prog;
-        clip_lo <= -(TW'(1) <<< (r - 5'd1));
-        clip_hi <=  (TW'(1) <<< (r - 5'd1)) - TW'(1);
-        for (int j = 15; j < TW; j++) ovm[j] <= (j + 1 >= 32'(r));
+        clip_lo <= -(W20'(1) <<< (r - 5'd1));
+        clip_hi <=  (W20'(1) <<< (r - 5'd1)) - W20'(1);
+        for (int j = 15; j < HW; j++) ovm[j] <= (j + 1 >= 32'(r));
     end
-    // The Hadamard's clamp to r bits. A sum or difference (TW + 1 bits) fits r bits when its bits TW .. r - 1 are all
+    // The Hadamard's clamp to r bits. A sum or difference (HW + 1 bits) fits r bits when its bits HW .. r - 1 are all
     // equal: above the range if it is positive with one of them set, below if negative with one of them clear. r is 16
     // or more (BitDepth + 8 for rows, max(BitDepth + 6, 16) for columns; itx2d's simulation guard), so only bits 15
     // and up are looked at: two small reductions an output instead of two comparisons against the bounds (itx_pair's
-    // form; the same values for every r from 16 to TW).
-    function automatic logic signed [TW-1:0] clp(input logic signed [TW:0] v);
+    // form; the same values for every r from 16 to 20).
+    function automatic logic signed [W20-1:0] clp(input logic signed [HW:0] v);
         logic pos, neg;
-        pos = !v[TW] && ((v[TW-1:15] & ovm) != '0);
-        neg =  v[TW] && ((~v[TW-1:15] & ovm) != '0);
-        return pos ? clip_hi : neg ? clip_lo : v[TW-1:0];
+        pos = !v[HW] && ((v[HW-1:15] & ovm) != '0);
+        neg =  v[HW] && ((~v[HW-1:15] & ovm) != '0);
+        return pos ? clip_hi : neg ? clip_lo : v[W20-1:0];
     endfunction
-    logic signed [TW-1:0] in_e [32];
-    always_comb for (int i = 0; i < 32; i++) in_e[i] = in_vec[i*TW +: TW];
+    logic signed [W20-1:0] in_e [32];
+    always_comb for (int i = 0; i < 32; i++) in_e[i] = in_vec[i*TW +: W20];
 
     // input register. DCT lanes: the bit-reversed element of the program's size, zero where that element is 32 or
     // above (a lane with no element in any program does not exist). The ADST networks read elements 0 .. 15 in their
     // own fixed order: from the DCT lane that holds the element in every program where there is one (element 0 and the
     // odd ones), from ax<e> otherwise.
-    logic signed [TW-1:0] dx0, dx1, dx2, dx3, dx4, dx5, dx6, dx7, dx8, dx9, dx10, dx11, dx12, dx13, dx14, dx15, dx16, dx17, dx18, dx19, dx20, dx21, dx22, dx23, dx24, dx25, dx26, dx27, dx28, dx29, dx30, dx31, dx32, dx34, dx36, dx38, dx40, dx42, dx44, dx46, dx48, dx50, dx52, dx54, dx56, dx58, dx60, dx62;
-    logic signed [TW-1:0] ax2, ax4, ax6, ax8, ax10, ax12, ax14;
+    logic signed [W20-1:0] dx0, dx1, dx2, dx3, dx4, dx5, dx6, dx7, dx8, dx9, dx10, dx11, dx12, dx13, dx14, dx15, dx16, dx17, dx18, dx19, dx20, dx21, dx22, dx23, dx24, dx25, dx26, dx27, dx28, dx29, dx30, dx31, dx32, dx34, dx36, dx38, dx40, dx42, dx44, dx46, dx48, dx50, dx52, dx54, dx56, dx58, dx60, dx62;
+    logic signed [W20-1:0] ax2, ax4, ax6, ax8, ax10, ax12, ax14;
     always_ff @(posedge clk) begin
         dx0 <= in_e[0];
         case (prog_q)
@@ -220,1350 +229,1293 @@ module itx_unr #(
     end
 
     // ---------------------------------------------------------------- DCT64 and its sub-networks: 10 levels
-    logic signed [TW-1:0] dn_0 [64], dn_1 [64], dn_2 [64], dn_3 [64], dn_4 [64], dn_5 [64], dn_6 [64], dn_7 [64], dn_8 [64], dn_9 [64];   // the register after each level
-    logic signed [TW+15:0] dn0_32_63_x, dn0_32_63_y;
-    assign dn0_32_63_x = dx32 * 14'sd101 + (TW+16)'(2048);
-    assign dn0_32_63_y = dx32 * 14'sd4095 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_33_62_x, dn0_33_62_y;
-    assign dn0_33_62_x = dx62 * 14'sh34f8 + (TW+16)'(2048);
-    assign dn0_33_62_y = dx62 * 14'sd2967 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_34_61_x, dn0_34_61_y;
-    assign dn0_34_61_x = dx34 * 14'sd1660 + (TW+16)'(2048);
-    assign dn0_34_61_y = dx34 * 14'sd3745 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_35_60_x, dn0_35_60_y;
-    assign dn0_35_60_x = dx60 * 14'sh3a3e + (TW+16)'(2048);
-    assign dn0_35_60_y = dx60 * 14'sd3822 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_36_59_x, dn0_36_59_y;
-    assign dn0_36_59_x = dx36 * 14'sd897 + (TW+16)'(2048);
-    assign dn0_36_59_y = dx36 * 14'sd3996 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_37_58_x, dn0_37_58_y;
-    assign dn0_37_58_x = dx58 * 14'sh3771 + (TW+16)'(2048);
-    assign dn0_37_58_y = dx58 * 14'sd3461 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_38_57_x, dn0_38_57_y;
-    assign dn0_38_57_x = dx38 * 14'sd2359 + (TW+16)'(2048);
-    assign dn0_38_57_y = dx38 * 14'sd3349 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_39_56_x, dn0_39_56_y;
-    assign dn0_39_56_x = dx56 * 14'sh3d44 + (TW+16)'(2048);
-    assign dn0_39_56_y = dx56 * 14'sd4036 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_40_55_x, dn0_40_55_y;
-    assign dn0_40_55_x = dx40 * 14'sd501 + (TW+16)'(2048);
-    assign dn0_40_55_y = dx40 * 14'sd4065 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_41_54_x, dn0_41_54_y;
-    assign dn0_41_54_x = dx54 * 14'sh3628 + (TW+16)'(2048);
-    assign dn0_41_54_y = dx54 * 14'sd3229 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_42_53_x, dn0_42_53_y;
-    assign dn0_42_53_x = dx42 * 14'sd2019 + (TW+16)'(2048);
-    assign dn0_42_53_y = dx42 * 14'sd3564 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_43_52_x, dn0_43_52_y;
-    assign dn0_43_52_x = dx52 * 14'sh3bbc + (TW+16)'(2048);
-    assign dn0_43_52_y = dx52 * 14'sd3948 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_44_51_x, dn0_44_51_y;
-    assign dn0_44_51_x = dx44 * 14'sd1285 + (TW+16)'(2048);
-    assign dn0_44_51_y = dx44 * 14'sd3889 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_45_50_x, dn0_45_50_y;
-    assign dn0_45_50_x = dx50 * 14'sh38ce + (TW+16)'(2048);
-    assign dn0_45_50_y = dx50 * 14'sd3659 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_46_49_x, dn0_46_49_y;
-    assign dn0_46_49_x = dx46 * 14'sd2675 + (TW+16)'(2048);
-    assign dn0_46_49_y = dx46 * 14'sd3102 + (TW+16)'(2048);
-    logic signed [TW+15:0] dn0_47_48_x, dn0_47_48_y;
-    assign dn0_47_48_x = dx48 * 14'sh3ed3 + (TW+16)'(2048);
-    assign dn0_47_48_y = dx48 * 14'sd4085 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_16_31_p;
-    assign dn0_16_31_p = (TW+1)'(dx16) + (TW+1)'(dx31);
-    logic signed [TW+15:0] dn0_16_31_m1, dn0_16_31_m2, dn0_16_31_m3;
-    assign dn0_16_31_m1 = dn0_16_31_p * 14'sd201;
-    assign dn0_16_31_m2 = dx16 * 14'sd3890;
-    assign dn0_16_31_m3 = dx31 * 14'sd4292;
-    logic signed [TW+15:0] dn0_16_31_x, dn0_16_31_y;
-    assign dn0_16_31_x = dn0_16_31_m1 - dn0_16_31_m3 + (TW+16)'(2048);
-    assign dn0_16_31_y = dn0_16_31_m1 + dn0_16_31_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_17_30_p;
-    assign dn0_17_30_p = (TW+1)'(dx17) + (TW+1)'(dx30);
-    logic signed [TW+15:0] dn0_17_30_m1, dn0_17_30_m2, dn0_17_30_m3;
-    assign dn0_17_30_m1 = dn0_17_30_p * 14'sd3035;
-    assign dn0_17_30_m2 = dx17 * 14'sh3ee4;
-    assign dn0_17_30_m3 = dx30 * 14'sd5786;
-    logic signed [TW+15:0] dn0_17_30_x, dn0_17_30_y;
-    assign dn0_17_30_x = dn0_17_30_m1 - dn0_17_30_m3 + (TW+16)'(2048);
-    assign dn0_17_30_y = dn0_17_30_m1 + dn0_17_30_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_18_29_p;
-    assign dn0_18_29_p = (TW+1)'(dx18) + (TW+1)'(dx29);
-    logic signed [TW+15:0] dn0_18_29_m1, dn0_18_29_m2, dn0_18_29_m3;
-    assign dn0_18_29_m1 = dn0_18_29_p * 14'sd1751;
-    assign dn0_18_29_m2 = dx18 * 14'sd1952;
-    assign dn0_18_29_m3 = dx29 * 14'sd5454;
-    logic signed [TW+15:0] dn0_18_29_x, dn0_18_29_y;
-    assign dn0_18_29_x = dn0_18_29_m1 - dn0_18_29_m3 + (TW+16)'(2048);
-    assign dn0_18_29_y = dn0_18_29_m1 + dn0_18_29_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_19_28_p;
-    assign dn0_19_28_p = (TW+1)'(dx19) + (TW+1)'(dx28);
-    logic signed [TW+15:0] dn0_19_28_m1, dn0_19_28_m2, dn0_19_28_m3;
-    assign dn0_19_28_m1 = dn0_19_28_p * 14'sd3857;
-    assign dn0_19_28_m2 = dx19 * 14'sh3653;
-    assign dn0_19_28_m3 = dx28 * 14'sd5237;
-    logic signed [TW+15:0] dn0_19_28_x, dn0_19_28_y;
-    assign dn0_19_28_x = dn0_19_28_m1 - dn0_19_28_m3 + (TW+16)'(2048);
-    assign dn0_19_28_y = dn0_19_28_m1 + dn0_19_28_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_20_27_p;
-    assign dn0_20_27_p = (TW+1)'(dx20) + (TW+1)'(dx27);
-    logic signed [TW+15:0] dn0_20_27_m1, dn0_20_27_m2, dn0_20_27_m3;
-    assign dn0_20_27_m1 = dn0_20_27_p * 14'sd995;
-    assign dn0_20_27_m2 = dx20 * 14'sd2978;
-    assign dn0_20_27_m3 = dx27 * 14'sd4968;
-    logic signed [TW+15:0] dn0_20_27_x, dn0_20_27_y;
-    assign dn0_20_27_x = dn0_20_27_m1 - dn0_20_27_m3 + (TW+16)'(2048);
-    assign dn0_20_27_y = dn0_20_27_m1 + dn0_20_27_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_21_26_p;
-    assign dn0_21_26_p = (TW+1)'(dx21) + (TW+1)'(dx26);
-    logic signed [TW+15:0] dn0_21_26_m1, dn0_21_26_m2, dn0_21_26_m3;
-    assign dn0_21_26_m1 = dn0_21_26_p * 14'sd3513;
-    assign dn0_21_26_m2 = dx21 * 14'sh3a81;
-    assign dn0_21_26_m3 = dx26 * 14'sd5619;
-    logic signed [TW+15:0] dn0_21_26_x, dn0_21_26_y;
-    assign dn0_21_26_x = dn0_21_26_m1 - dn0_21_26_m3 + (TW+16)'(2048);
-    assign dn0_21_26_y = dn0_21_26_m1 + dn0_21_26_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_22_25_p;
-    assign dn0_22_25_p = (TW+1)'(dx22) + (TW+1)'(dx25);
-    logic signed [TW+15:0] dn0_22_25_m1, dn0_22_25_m2, dn0_22_25_m3;
-    assign dn0_22_25_m1 = dn0_22_25_p * 14'sd2440;
-    assign dn0_22_25_m2 = dx22 * 14'sd850;
-    assign dn0_22_25_m3 = dx25 * 14'sd5730;
-    logic signed [TW+15:0] dn0_22_25_x, dn0_22_25_y;
-    assign dn0_22_25_x = dn0_22_25_m1 - dn0_22_25_m3 + (TW+16)'(2048);
-    assign dn0_22_25_y = dn0_22_25_m1 + dn0_22_25_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_23_24_p;
-    assign dn0_23_24_p = (TW+1)'(dx23) + (TW+1)'(dx24);
-    logic signed [TW+15:0] dn0_23_24_m1, dn0_23_24_m2, dn0_23_24_m3;
-    assign dn0_23_24_m1 = dn0_23_24_p * 14'sd4052;
-    assign dn0_23_24_m2 = dx23 * 14'sh3285;
-    assign dn0_23_24_m3 = dx24 * 14'sd4653;
-    logic signed [TW+15:0] dn0_23_24_x, dn0_23_24_y;
-    assign dn0_23_24_x = dn0_23_24_m1 - dn0_23_24_m3 + (TW+16)'(2048);
-    assign dn0_23_24_y = dn0_23_24_m1 + dn0_23_24_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_8_15_p;
-    assign dn0_8_15_p = (TW+1)'(dx8) + (TW+1)'(dx15);
-    logic signed [TW+15:0] dn0_8_15_m1, dn0_8_15_m2, dn0_8_15_m3;
-    assign dn0_8_15_m1 = dn0_8_15_p * 14'sd401;
-    assign dn0_8_15_m2 = dx8 * 14'sd3675;
-    assign dn0_8_15_m3 = dx15 * 14'sd4477;
-    logic signed [TW+15:0] dn0_8_15_x, dn0_8_15_y;
-    assign dn0_8_15_x = dn0_8_15_m1 - dn0_8_15_m3 + (TW+16)'(2048);
-    assign dn0_8_15_y = dn0_8_15_m1 + dn0_8_15_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_9_14_p;
-    assign dn0_9_14_p = (TW+1)'(dx9) + (TW+1)'(dx14);
-    logic signed [TW+15:0] dn0_9_14_m1, dn0_9_14_m2, dn0_9_14_m3;
-    assign dn0_9_14_m1 = dn0_9_14_p * 14'sd3166;
-    assign dn0_9_14_m2 = dx9 * 14'sh3dc8;
-    assign dn0_9_14_m3 = dx14 * 14'sd5764;
-    logic signed [TW+15:0] dn0_9_14_x, dn0_9_14_y;
-    assign dn0_9_14_x = dn0_9_14_m1 - dn0_9_14_m3 + (TW+16)'(2048);
-    assign dn0_9_14_y = dn0_9_14_m1 + dn0_9_14_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_10_13_p;
-    assign dn0_10_13_p = (TW+1)'(dx10) + (TW+1)'(dx13);
-    logic signed [TW+15:0] dn0_10_13_m1, dn0_10_13_m2, dn0_10_13_m3;
-    assign dn0_10_13_m1 = dn0_10_13_p * 14'sd1931;
-    assign dn0_10_13_m2 = dx10 * 14'sd1681;
-    assign dn0_10_13_m3 = dx13 * 14'sd5543;
-    logic signed [TW+15:0] dn0_10_13_x, dn0_10_13_y;
-    assign dn0_10_13_x = dn0_10_13_m1 - dn0_10_13_m3 + (TW+16)'(2048);
-    assign dn0_10_13_y = dn0_10_13_m1 + dn0_10_13_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_11_12_p;
-    assign dn0_11_12_p = (TW+1)'(dx11) + (TW+1)'(dx12);
-    logic signed [TW+15:0] dn0_11_12_m1, dn0_11_12_m2, dn0_11_12_m3;
-    assign dn0_11_12_m1 = dn0_11_12_p * 14'sd3920;
-    assign dn0_11_12_m2 = dx11 * 14'sh3555;
-    assign dn0_11_12_m3 = dx12 * 14'sd5109;
-    logic signed [TW+15:0] dn0_11_12_x, dn0_11_12_y;
-    assign dn0_11_12_x = dn0_11_12_m1 - dn0_11_12_m3 + (TW+16)'(2048);
-    assign dn0_11_12_y = dn0_11_12_m1 + dn0_11_12_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_4_7_p;
-    assign dn0_4_7_p = (TW+1)'(dx4) + (TW+1)'(dx7);
-    logic signed [TW+15:0] dn0_4_7_m1, dn0_4_7_m2, dn0_4_7_m3;
-    assign dn0_4_7_m1 = dn0_4_7_p * 14'sd799;
-    assign dn0_4_7_m2 = dx4 * 14'sd3218;
-    assign dn0_4_7_m3 = dx7 * 14'sd4816;
-    logic signed [TW+15:0] dn0_4_7_x, dn0_4_7_y;
-    assign dn0_4_7_x = dn0_4_7_m1 - dn0_4_7_m3 + (TW+16)'(2048);
-    assign dn0_4_7_y = dn0_4_7_m1 + dn0_4_7_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_5_6_p;
-    assign dn0_5_6_p = (TW+1)'(dx5) + (TW+1)'(dx6);
-    logic signed [TW+15:0] dn0_5_6_m1, dn0_5_6_m2, dn0_5_6_m3;
-    assign dn0_5_6_m1 = dn0_5_6_p * 14'sd3406;
-    assign dn0_5_6_m2 = dx5 * 14'sh3b96;
-    assign dn0_5_6_m3 = dx6 * 14'sd5682;
-    logic signed [TW+15:0] dn0_5_6_x, dn0_5_6_y;
-    assign dn0_5_6_x = dn0_5_6_m1 - dn0_5_6_m3 + (TW+16)'(2048);
-    assign dn0_5_6_y = dn0_5_6_m1 + dn0_5_6_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_0_1_p, dn0_0_1_q;
-    assign dn0_0_1_p = (TW+1)'(dx0) - (TW+1)'(dx1);
-    assign dn0_0_1_q = (TW+1)'(dx1) + (TW+1)'(dx0);
-    logic signed [TW+15:0] dn0_0_1_x, dn0_0_1_y;
-    assign dn0_0_1_x = dn0_0_1_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn0_0_1_y = dn0_0_1_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn0_2_3_p;
-    assign dn0_2_3_p = (TW+1)'(dx2) + (TW+1)'(dx3);
-    logic signed [TW+15:0] dn0_2_3_m1, dn0_2_3_m2, dn0_2_3_m3;
-    assign dn0_2_3_m1 = dn0_2_3_p * 14'sd1567;
-    assign dn0_2_3_m2 = dx2 * 14'sd2217;
-    assign dn0_2_3_m3 = dx3 * 14'sd5351;
-    logic signed [TW+15:0] dn0_2_3_x, dn0_2_3_y;
-    assign dn0_2_3_x = dn0_2_3_m1 - dn0_2_3_m3 + (TW+16)'(2048);
-    assign dn0_2_3_y = dn0_2_3_m1 + dn0_2_3_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_62_33_p;
-    assign dn2_62_33_p = (TW+1)'(dn_1[62]) + (TW+1)'(dn_1[33]);
-    logic signed [TW+15:0] dn2_62_33_m1, dn2_62_33_m2, dn2_62_33_m3;
-    assign dn2_62_33_m1 = dn2_62_33_p * 14'sd401;
-    assign dn2_62_33_m2 = dn_1[62] * 14'sd3675;
-    assign dn2_62_33_m3 = dn_1[33] * 14'sd4477;
-    logic signed [TW+15:0] dn2_62_33_x, dn2_62_33_y;
-    assign dn2_62_33_x = dn2_62_33_m1 - dn2_62_33_m3 + (TW+16)'(2048);
-    assign dn2_62_33_y = dn2_62_33_m1 + dn2_62_33_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_61_34_p;
-    assign dn2_61_34_p = (TW+1)'(dn_1[61]) + (TW+1)'(dn_1[34]);
-    logic signed [TW+15:0] dn2_61_34_m1, dn2_61_34_m2, dn2_61_34_m3;
-    assign dn2_61_34_m1 = dn2_61_34_p * 14'sh3014;
-    assign dn2_61_34_m2 = dn_1[61] * 14'sd4477;
-    assign dn2_61_34_m3 = dn_1[34] * 14'sh31a5;
-    logic signed [TW+15:0] dn2_61_34_x, dn2_61_34_y;
-    assign dn2_61_34_x = dn2_61_34_m1 - dn2_61_34_m3 + (TW+16)'(2048);
-    assign dn2_61_34_y = dn2_61_34_m1 + dn2_61_34_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_58_37_p;
-    assign dn2_58_37_p = (TW+1)'(dn_1[58]) + (TW+1)'(dn_1[37]);
-    logic signed [TW+15:0] dn2_58_37_m1, dn2_58_37_m2, dn2_58_37_m3;
-    assign dn2_58_37_m1 = dn2_58_37_p * 14'sd3166;
-    assign dn2_58_37_m2 = dn_1[58] * 14'sh3dc8;
-    assign dn2_58_37_m3 = dn_1[37] * 14'sd5764;
-    logic signed [TW+15:0] dn2_58_37_x, dn2_58_37_y;
-    assign dn2_58_37_x = dn2_58_37_m1 - dn2_58_37_m3 + (TW+16)'(2048);
-    assign dn2_58_37_y = dn2_58_37_m1 + dn2_58_37_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_57_38_p;
-    assign dn2_57_38_p = (TW+1)'(dn_1[57]) + (TW+1)'(dn_1[38]);
-    logic signed [TW+15:0] dn2_57_38_m1, dn2_57_38_m2, dn2_57_38_m3;
-    assign dn2_57_38_m1 = dn2_57_38_p * 14'sh35da;
-    assign dn2_57_38_m2 = dn_1[57] * 14'sd5764;
-    assign dn2_57_38_m3 = dn_1[38] * 14'sd568;
-    logic signed [TW+15:0] dn2_57_38_x, dn2_57_38_y;
-    assign dn2_57_38_x = dn2_57_38_m1 - dn2_57_38_m3 + (TW+16)'(2048);
-    assign dn2_57_38_y = dn2_57_38_m1 + dn2_57_38_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_54_41_p;
-    assign dn2_54_41_p = (TW+1)'(dn_1[54]) + (TW+1)'(dn_1[41]);
-    logic signed [TW+15:0] dn2_54_41_m1, dn2_54_41_m2, dn2_54_41_m3;
-    assign dn2_54_41_m1 = dn2_54_41_p * 14'sd1931;
-    assign dn2_54_41_m2 = dn_1[54] * 14'sd1681;
-    assign dn2_54_41_m3 = dn_1[41] * 14'sd5543;
-    logic signed [TW+15:0] dn2_54_41_x, dn2_54_41_y;
-    assign dn2_54_41_x = dn2_54_41_m1 - dn2_54_41_m3 + (TW+16)'(2048);
-    assign dn2_54_41_y = dn2_54_41_m1 + dn2_54_41_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_53_42_p;
-    assign dn2_53_42_p = (TW+1)'(dn_1[53]) + (TW+1)'(dn_1[42]);
-    logic signed [TW+15:0] dn2_53_42_m1, dn2_53_42_m2, dn2_53_42_m3;
-    assign dn2_53_42_m1 = dn2_53_42_p * 14'sh31e4;
-    assign dn2_53_42_m2 = dn_1[53] * 14'sd5543;
-    assign dn2_53_42_m3 = dn_1[42] * 14'sh396f;
-    logic signed [TW+15:0] dn2_53_42_x, dn2_53_42_y;
-    assign dn2_53_42_x = dn2_53_42_m1 - dn2_53_42_m3 + (TW+16)'(2048);
-    assign dn2_53_42_y = dn2_53_42_m1 + dn2_53_42_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_50_45_p;
-    assign dn2_50_45_p = (TW+1)'(dn_1[50]) + (TW+1)'(dn_1[45]);
-    logic signed [TW+15:0] dn2_50_45_m1, dn2_50_45_m2, dn2_50_45_m3;
-    assign dn2_50_45_m1 = dn2_50_45_p * 14'sd3920;
-    assign dn2_50_45_m2 = dn_1[50] * 14'sh3555;
-    assign dn2_50_45_m3 = dn_1[45] * 14'sd5109;
-    logic signed [TW+15:0] dn2_50_45_x, dn2_50_45_y;
-    assign dn2_50_45_x = dn2_50_45_m1 - dn2_50_45_m3 + (TW+16)'(2048);
-    assign dn2_50_45_y = dn2_50_45_m1 + dn2_50_45_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_49_46_p;
-    assign dn2_49_46_p = (TW+1)'(dn_1[49]) + (TW+1)'(dn_1[46]);
-    logic signed [TW+15:0] dn2_49_46_m1, dn2_49_46_m2, dn2_49_46_m3;
-    assign dn2_49_46_m1 = dn2_49_46_p * 14'sh3b5b;
-    assign dn2_49_46_m2 = dn_1[49] * 14'sd5109;
-    assign dn2_49_46_m3 = dn_1[46] * 14'sd2731;
-    logic signed [TW+15:0] dn2_49_46_x, dn2_49_46_y;
-    assign dn2_49_46_x = dn2_49_46_m1 - dn2_49_46_m3 + (TW+16)'(2048);
-    assign dn2_49_46_y = dn2_49_46_m1 + dn2_49_46_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_30_17_p;
-    assign dn2_30_17_p = (TW+1)'(dn_1[30]) + (TW+1)'(dn_1[17]);
-    logic signed [TW+15:0] dn2_30_17_m1, dn2_30_17_m2, dn2_30_17_m3;
-    assign dn2_30_17_m1 = dn2_30_17_p * 14'sd799;
-    assign dn2_30_17_m2 = dn_1[30] * 14'sd3218;
-    assign dn2_30_17_m3 = dn_1[17] * 14'sd4816;
-    logic signed [TW+15:0] dn2_30_17_x, dn2_30_17_y;
-    assign dn2_30_17_x = dn2_30_17_m1 - dn2_30_17_m3 + (TW+16)'(2048);
-    assign dn2_30_17_y = dn2_30_17_m1 + dn2_30_17_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_29_18_p;
-    assign dn2_29_18_p = (TW+1)'(dn_1[29]) + (TW+1)'(dn_1[18]);
-    logic signed [TW+15:0] dn2_29_18_m1, dn2_29_18_m2, dn2_29_18_m3;
-    assign dn2_29_18_m1 = dn2_29_18_p * 14'sh304f;
-    assign dn2_29_18_m2 = dn_1[29] * 14'sd4816;
-    assign dn2_29_18_m3 = dn_1[18] * 14'sh336e;
-    logic signed [TW+15:0] dn2_29_18_x, dn2_29_18_y;
-    assign dn2_29_18_x = dn2_29_18_m1 - dn2_29_18_m3 + (TW+16)'(2048);
-    assign dn2_29_18_y = dn2_29_18_m1 + dn2_29_18_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_26_21_p;
-    assign dn2_26_21_p = (TW+1)'(dn_1[26]) + (TW+1)'(dn_1[21]);
-    logic signed [TW+15:0] dn2_26_21_m1, dn2_26_21_m2, dn2_26_21_m3;
-    assign dn2_26_21_m1 = dn2_26_21_p * 14'sd3406;
-    assign dn2_26_21_m2 = dn_1[26] * 14'sh3b96;
-    assign dn2_26_21_m3 = dn_1[21] * 14'sd5682;
-    logic signed [TW+15:0] dn2_26_21_x, dn2_26_21_y;
-    assign dn2_26_21_x = dn2_26_21_m1 - dn2_26_21_m3 + (TW+16)'(2048);
-    assign dn2_26_21_y = dn2_26_21_m1 + dn2_26_21_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_25_22_p;
-    assign dn2_25_22_p = (TW+1)'(dn_1[25]) + (TW+1)'(dn_1[22]);
-    logic signed [TW+15:0] dn2_25_22_m1, dn2_25_22_m2, dn2_25_22_m3;
-    assign dn2_25_22_m1 = dn2_25_22_p * 14'sh371c;
-    assign dn2_25_22_m2 = dn_1[25] * 14'sd5682;
-    assign dn2_25_22_m3 = dn_1[22] * 14'sd1130;
-    logic signed [TW+15:0] dn2_25_22_x, dn2_25_22_y;
-    assign dn2_25_22_x = dn2_25_22_m1 - dn2_25_22_m3 + (TW+16)'(2048);
-    assign dn2_25_22_y = dn2_25_22_m1 + dn2_25_22_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_14_9_p;
-    assign dn2_14_9_p = (TW+1)'(dn_1[14]) + (TW+1)'(dn_1[9]);
-    logic signed [TW+15:0] dn2_14_9_m1, dn2_14_9_m2, dn2_14_9_m3;
-    assign dn2_14_9_m1 = dn2_14_9_p * 14'sd1567;
-    assign dn2_14_9_m2 = dn_1[14] * 14'sd2217;
-    assign dn2_14_9_m3 = dn_1[9] * 14'sd5351;
-    logic signed [TW+15:0] dn2_14_9_x, dn2_14_9_y;
-    assign dn2_14_9_x = dn2_14_9_m1 - dn2_14_9_m3 + (TW+16)'(2048);
-    assign dn2_14_9_y = dn2_14_9_m1 + dn2_14_9_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_13_10_p;
-    assign dn2_13_10_p = (TW+1)'(dn_1[13]) + (TW+1)'(dn_1[10]);
-    logic signed [TW+15:0] dn2_13_10_m1, dn2_13_10_m2, dn2_13_10_m3;
-    assign dn2_13_10_m1 = dn2_13_10_p * 14'sh3138;
-    assign dn2_13_10_m2 = dn_1[13] * 14'sd5351;
-    assign dn2_13_10_m3 = dn_1[10] * 14'sh3757;
-    logic signed [TW+15:0] dn2_13_10_x, dn2_13_10_y;
-    assign dn2_13_10_x = dn2_13_10_m1 - dn2_13_10_m3 + (TW+16)'(2048);
-    assign dn2_13_10_y = dn2_13_10_m1 + dn2_13_10_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn2_6_5_p, dn2_6_5_q;
-    assign dn2_6_5_p = (TW+1)'(dn_1[6]) - (TW+1)'(dn_1[5]);
-    assign dn2_6_5_q = (TW+1)'(dn_1[5]) + (TW+1)'(dn_1[6]);
-    logic signed [TW+15:0] dn2_6_5_x, dn2_6_5_y;
-    assign dn2_6_5_x = dn2_6_5_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn2_6_5_y = dn2_6_5_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn3_60_35_p;
-    assign dn3_60_35_p = (TW+1)'(dn_2[60]) + (TW+1)'(dn_2[35]);
-    logic signed [TW+15:0] dn3_60_35_m1, dn3_60_35_m2, dn3_60_35_m3;
-    assign dn3_60_35_m1 = dn3_60_35_p * 14'sd799;
-    assign dn3_60_35_m2 = dn_2[60] * 14'sd3218;
-    assign dn3_60_35_m3 = dn_2[35] * 14'sd4816;
-    logic signed [TW+15:0] dn3_60_35_x, dn3_60_35_y;
-    assign dn3_60_35_x = dn3_60_35_m1 - dn3_60_35_m3 + (TW+16)'(2048);
-    assign dn3_60_35_y = dn3_60_35_m1 + dn3_60_35_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn3_59_36_p;
-    assign dn3_59_36_p = (TW+1)'(dn_2[59]) + (TW+1)'(dn_2[36]);
-    logic signed [TW+15:0] dn3_59_36_m1, dn3_59_36_m2, dn3_59_36_m3;
-    assign dn3_59_36_m1 = dn3_59_36_p * 14'sh304f;
-    assign dn3_59_36_m2 = dn_2[59] * 14'sd4816;
-    assign dn3_59_36_m3 = dn_2[36] * 14'sh336e;
-    logic signed [TW+15:0] dn3_59_36_x, dn3_59_36_y;
-    assign dn3_59_36_x = dn3_59_36_m1 - dn3_59_36_m3 + (TW+16)'(2048);
-    assign dn3_59_36_y = dn3_59_36_m1 + dn3_59_36_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn3_52_43_p;
-    assign dn3_52_43_p = (TW+1)'(dn_2[52]) + (TW+1)'(dn_2[43]);
-    logic signed [TW+15:0] dn3_52_43_m1, dn3_52_43_m2, dn3_52_43_m3;
-    assign dn3_52_43_m1 = dn3_52_43_p * 14'sd3406;
-    assign dn3_52_43_m2 = dn_2[52] * 14'sh3b96;
-    assign dn3_52_43_m3 = dn_2[43] * 14'sd5682;
-    logic signed [TW+15:0] dn3_52_43_x, dn3_52_43_y;
-    assign dn3_52_43_x = dn3_52_43_m1 - dn3_52_43_m3 + (TW+16)'(2048);
-    assign dn3_52_43_y = dn3_52_43_m1 + dn3_52_43_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn3_51_44_p;
-    assign dn3_51_44_p = (TW+1)'(dn_2[51]) + (TW+1)'(dn_2[44]);
-    logic signed [TW+15:0] dn3_51_44_m1, dn3_51_44_m2, dn3_51_44_m3;
-    assign dn3_51_44_m1 = dn3_51_44_p * 14'sh371c;
-    assign dn3_51_44_m2 = dn_2[51] * 14'sd5682;
-    assign dn3_51_44_m3 = dn_2[44] * 14'sd1130;
-    logic signed [TW+15:0] dn3_51_44_x, dn3_51_44_y;
-    assign dn3_51_44_x = dn3_51_44_m1 - dn3_51_44_m3 + (TW+16)'(2048);
-    assign dn3_51_44_y = dn3_51_44_m1 + dn3_51_44_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn3_28_19_p;
-    assign dn3_28_19_p = (TW+1)'(dn_2[28]) + (TW+1)'(dn_2[19]);
-    logic signed [TW+15:0] dn3_28_19_m1, dn3_28_19_m2, dn3_28_19_m3;
-    assign dn3_28_19_m1 = dn3_28_19_p * 14'sd1567;
-    assign dn3_28_19_m2 = dn_2[28] * 14'sd2217;
-    assign dn3_28_19_m3 = dn_2[19] * 14'sd5351;
-    logic signed [TW+15:0] dn3_28_19_x, dn3_28_19_y;
-    assign dn3_28_19_x = dn3_28_19_m1 - dn3_28_19_m3 + (TW+16)'(2048);
-    assign dn3_28_19_y = dn3_28_19_m1 + dn3_28_19_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn3_27_20_p;
-    assign dn3_27_20_p = (TW+1)'(dn_2[27]) + (TW+1)'(dn_2[20]);
-    logic signed [TW+15:0] dn3_27_20_m1, dn3_27_20_m2, dn3_27_20_m3;
-    assign dn3_27_20_m1 = dn3_27_20_p * 14'sh3138;
-    assign dn3_27_20_m2 = dn_2[27] * 14'sd5351;
-    assign dn3_27_20_m3 = dn_2[20] * 14'sh3757;
-    logic signed [TW+15:0] dn3_27_20_x, dn3_27_20_y;
-    assign dn3_27_20_x = dn3_27_20_m1 - dn3_27_20_m3 + (TW+16)'(2048);
-    assign dn3_27_20_y = dn3_27_20_m1 + dn3_27_20_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn3_12_11_p, dn3_12_11_q;
-    assign dn3_12_11_p = (TW+1)'(dn_2[12]) - (TW+1)'(dn_2[11]);
-    assign dn3_12_11_q = (TW+1)'(dn_2[11]) + (TW+1)'(dn_2[12]);
-    logic signed [TW+15:0] dn3_12_11_x, dn3_12_11_y;
-    assign dn3_12_11_x = dn3_12_11_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn3_12_11_y = dn3_12_11_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_61_34_p;
-    assign dn4_61_34_p = (TW+1)'(dn_3[61]) + (TW+1)'(dn_3[34]);
-    logic signed [TW+15:0] dn4_61_34_m1, dn4_61_34_m2, dn4_61_34_m3;
-    assign dn4_61_34_m1 = dn4_61_34_p * 14'sd799;
-    assign dn4_61_34_m2 = dn_3[61] * 14'sd3218;
-    assign dn4_61_34_m3 = dn_3[34] * 14'sd4816;
-    logic signed [TW+15:0] dn4_61_34_x, dn4_61_34_y;
-    assign dn4_61_34_x = dn4_61_34_m1 - dn4_61_34_m3 + (TW+16)'(2048);
-    assign dn4_61_34_y = dn4_61_34_m1 + dn4_61_34_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_58_37_p;
-    assign dn4_58_37_p = (TW+1)'(dn_3[58]) + (TW+1)'(dn_3[37]);
-    logic signed [TW+15:0] dn4_58_37_m1, dn4_58_37_m2, dn4_58_37_m3;
-    assign dn4_58_37_m1 = dn4_58_37_p * 14'sh304f;
-    assign dn4_58_37_m2 = dn_3[58] * 14'sd4816;
-    assign dn4_58_37_m3 = dn_3[37] * 14'sh336e;
-    logic signed [TW+15:0] dn4_58_37_x, dn4_58_37_y;
-    assign dn4_58_37_x = dn4_58_37_m1 - dn4_58_37_m3 + (TW+16)'(2048);
-    assign dn4_58_37_y = dn4_58_37_m1 + dn4_58_37_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_53_42_p;
-    assign dn4_53_42_p = (TW+1)'(dn_3[53]) + (TW+1)'(dn_3[42]);
-    logic signed [TW+15:0] dn4_53_42_m1, dn4_53_42_m2, dn4_53_42_m3;
-    assign dn4_53_42_m1 = dn4_53_42_p * 14'sd3406;
-    assign dn4_53_42_m2 = dn_3[53] * 14'sh3b96;
-    assign dn4_53_42_m3 = dn_3[42] * 14'sd5682;
-    logic signed [TW+15:0] dn4_53_42_x, dn4_53_42_y;
-    assign dn4_53_42_x = dn4_53_42_m1 - dn4_53_42_m3 + (TW+16)'(2048);
-    assign dn4_53_42_y = dn4_53_42_m1 + dn4_53_42_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_50_45_p;
-    assign dn4_50_45_p = (TW+1)'(dn_3[50]) + (TW+1)'(dn_3[45]);
-    logic signed [TW+15:0] dn4_50_45_m1, dn4_50_45_m2, dn4_50_45_m3;
-    assign dn4_50_45_m1 = dn4_50_45_p * 14'sh371c;
-    assign dn4_50_45_m2 = dn_3[50] * 14'sd5682;
-    assign dn4_50_45_m3 = dn_3[45] * 14'sd1130;
-    logic signed [TW+15:0] dn4_50_45_x, dn4_50_45_y;
-    assign dn4_50_45_x = dn4_50_45_m1 - dn4_50_45_m3 + (TW+16)'(2048);
-    assign dn4_50_45_y = dn4_50_45_m1 + dn4_50_45_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_29_18_p;
-    assign dn4_29_18_p = (TW+1)'(dn_3[29]) + (TW+1)'(dn_3[18]);
-    logic signed [TW+15:0] dn4_29_18_m1, dn4_29_18_m2, dn4_29_18_m3;
-    assign dn4_29_18_m1 = dn4_29_18_p * 14'sd1567;
-    assign dn4_29_18_m2 = dn_3[29] * 14'sd2217;
-    assign dn4_29_18_m3 = dn_3[18] * 14'sd5351;
-    logic signed [TW+15:0] dn4_29_18_x, dn4_29_18_y;
-    assign dn4_29_18_x = dn4_29_18_m1 - dn4_29_18_m3 + (TW+16)'(2048);
-    assign dn4_29_18_y = dn4_29_18_m1 + dn4_29_18_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_26_21_p;
-    assign dn4_26_21_p = (TW+1)'(dn_3[26]) + (TW+1)'(dn_3[21]);
-    logic signed [TW+15:0] dn4_26_21_m1, dn4_26_21_m2, dn4_26_21_m3;
-    assign dn4_26_21_m1 = dn4_26_21_p * 14'sh3138;
-    assign dn4_26_21_m2 = dn_3[26] * 14'sd5351;
-    assign dn4_26_21_m3 = dn_3[21] * 14'sh3757;
-    logic signed [TW+15:0] dn4_26_21_x, dn4_26_21_y;
-    assign dn4_26_21_x = dn4_26_21_m1 - dn4_26_21_m3 + (TW+16)'(2048);
-    assign dn4_26_21_y = dn4_26_21_m1 + dn4_26_21_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_13_10_p, dn4_13_10_q;
-    assign dn4_13_10_p = (TW+1)'(dn_3[13]) - (TW+1)'(dn_3[10]);
-    assign dn4_13_10_q = (TW+1)'(dn_3[10]) + (TW+1)'(dn_3[13]);
-    logic signed [TW+15:0] dn4_13_10_x, dn4_13_10_y;
-    assign dn4_13_10_x = dn4_13_10_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn4_13_10_y = dn4_13_10_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_56_39_p;
-    assign dn4_56_39_p = (TW+1)'(dn_3[56]) + (TW+1)'(dn_3[39]);
-    logic signed [TW+15:0] dn4_56_39_m1, dn4_56_39_m2, dn4_56_39_m3;
-    assign dn4_56_39_m1 = dn4_56_39_p * 14'sd1567;
-    assign dn4_56_39_m2 = dn_3[56] * 14'sd2217;
-    assign dn4_56_39_m3 = dn_3[39] * 14'sd5351;
-    logic signed [TW+15:0] dn4_56_39_x, dn4_56_39_y;
-    assign dn4_56_39_x = dn4_56_39_m1 - dn4_56_39_m3 + (TW+16)'(2048);
-    assign dn4_56_39_y = dn4_56_39_m1 + dn4_56_39_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_55_40_p;
-    assign dn4_55_40_p = (TW+1)'(dn_3[55]) + (TW+1)'(dn_3[40]);
-    logic signed [TW+15:0] dn4_55_40_m1, dn4_55_40_m2, dn4_55_40_m3;
-    assign dn4_55_40_m1 = dn4_55_40_p * 14'sh3138;
-    assign dn4_55_40_m2 = dn_3[55] * 14'sd5351;
-    assign dn4_55_40_m3 = dn_3[40] * 14'sh3757;
-    logic signed [TW+15:0] dn4_55_40_x, dn4_55_40_y;
-    assign dn4_55_40_x = dn4_55_40_m1 - dn4_55_40_m3 + (TW+16)'(2048);
-    assign dn4_55_40_y = dn4_55_40_m1 + dn4_55_40_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn4_24_23_p, dn4_24_23_q;
-    assign dn4_24_23_p = (TW+1)'(dn_3[24]) - (TW+1)'(dn_3[23]);
-    assign dn4_24_23_q = (TW+1)'(dn_3[23]) + (TW+1)'(dn_3[24]);
-    logic signed [TW+15:0] dn4_24_23_x, dn4_24_23_y;
-    assign dn4_24_23_x = dn4_24_23_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn4_24_23_y = dn4_24_23_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn5_59_36_p;
-    assign dn5_59_36_p = (TW+1)'(dn_4[59]) + (TW+1)'(dn_4[36]);
-    logic signed [TW+15:0] dn5_59_36_m1, dn5_59_36_m2, dn5_59_36_m3;
-    assign dn5_59_36_m1 = dn5_59_36_p * 14'sd1567;
-    assign dn5_59_36_m2 = dn_4[59] * 14'sd2217;
-    assign dn5_59_36_m3 = dn_4[36] * 14'sd5351;
-    logic signed [TW+15:0] dn5_59_36_x, dn5_59_36_y;
-    assign dn5_59_36_x = dn5_59_36_m1 - dn5_59_36_m3 + (TW+16)'(2048);
-    assign dn5_59_36_y = dn5_59_36_m1 + dn5_59_36_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn5_57_38_p;
-    assign dn5_57_38_p = (TW+1)'(dn_4[57]) + (TW+1)'(dn_4[38]);
-    logic signed [TW+15:0] dn5_57_38_m1, dn5_57_38_m2, dn5_57_38_m3;
-    assign dn5_57_38_m1 = dn5_57_38_p * 14'sd1567;
-    assign dn5_57_38_m2 = dn_4[57] * 14'sd2217;
-    assign dn5_57_38_m3 = dn_4[38] * 14'sd5351;
-    logic signed [TW+15:0] dn5_57_38_x, dn5_57_38_y;
-    assign dn5_57_38_x = dn5_57_38_m1 - dn5_57_38_m3 + (TW+16)'(2048);
-    assign dn5_57_38_y = dn5_57_38_m1 + dn5_57_38_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn5_54_41_p;
-    assign dn5_54_41_p = (TW+1)'(dn_4[54]) + (TW+1)'(dn_4[41]);
-    logic signed [TW+15:0] dn5_54_41_m1, dn5_54_41_m2, dn5_54_41_m3;
-    assign dn5_54_41_m1 = dn5_54_41_p * 14'sh3138;
-    assign dn5_54_41_m2 = dn_4[54] * 14'sd5351;
-    assign dn5_54_41_m3 = dn_4[41] * 14'sh3757;
-    logic signed [TW+15:0] dn5_54_41_x, dn5_54_41_y;
-    assign dn5_54_41_x = dn5_54_41_m1 - dn5_54_41_m3 + (TW+16)'(2048);
-    assign dn5_54_41_y = dn5_54_41_m1 + dn5_54_41_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn5_52_43_p;
-    assign dn5_52_43_p = (TW+1)'(dn_4[52]) + (TW+1)'(dn_4[43]);
-    logic signed [TW+15:0] dn5_52_43_m1, dn5_52_43_m2, dn5_52_43_m3;
-    assign dn5_52_43_m1 = dn5_52_43_p * 14'sh3138;
-    assign dn5_52_43_m2 = dn_4[52] * 14'sd5351;
-    assign dn5_52_43_m3 = dn_4[43] * 14'sh3757;
-    logic signed [TW+15:0] dn5_52_43_x, dn5_52_43_y;
-    assign dn5_52_43_x = dn5_52_43_m1 - dn5_52_43_m3 + (TW+16)'(2048);
-    assign dn5_52_43_y = dn5_52_43_m1 + dn5_52_43_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn5_27_20_p, dn5_27_20_q;
-    assign dn5_27_20_p = (TW+1)'(dn_4[27]) - (TW+1)'(dn_4[20]);
-    assign dn5_27_20_q = (TW+1)'(dn_4[20]) + (TW+1)'(dn_4[27]);
-    logic signed [TW+15:0] dn5_27_20_x, dn5_27_20_y;
-    assign dn5_27_20_x = dn5_27_20_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn5_27_20_y = dn5_27_20_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn5_25_22_p, dn5_25_22_q;
-    assign dn5_25_22_p = (TW+1)'(dn_4[25]) - (TW+1)'(dn_4[22]);
-    assign dn5_25_22_q = (TW+1)'(dn_4[22]) + (TW+1)'(dn_4[25]);
-    logic signed [TW+15:0] dn5_25_22_x, dn5_25_22_y;
-    assign dn5_25_22_x = dn5_25_22_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn5_25_22_y = dn5_25_22_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn5_48_47_p, dn5_48_47_q;
-    assign dn5_48_47_p = (TW+1)'(dn_4[48]) - (TW+1)'(dn_4[47]);
-    assign dn5_48_47_q = (TW+1)'(dn_4[47]) + (TW+1)'(dn_4[48]);
-    logic signed [TW+15:0] dn5_48_47_x, dn5_48_47_y;
-    assign dn5_48_47_x = dn5_48_47_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn5_48_47_y = dn5_48_47_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn6_58_37_p;
-    assign dn6_58_37_p = (TW+1)'(dn_5[58]) + (TW+1)'(dn_5[37]);
-    logic signed [TW+15:0] dn6_58_37_m1, dn6_58_37_m2, dn6_58_37_m3;
-    assign dn6_58_37_m1 = dn6_58_37_p * 14'sd1567;
-    assign dn6_58_37_m2 = dn_5[58] * 14'sd2217;
-    assign dn6_58_37_m3 = dn_5[37] * 14'sd5351;
-    logic signed [TW+15:0] dn6_58_37_x, dn6_58_37_y;
-    assign dn6_58_37_x = dn6_58_37_m1 - dn6_58_37_m3 + (TW+16)'(2048);
-    assign dn6_58_37_y = dn6_58_37_m1 + dn6_58_37_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn6_53_42_p;
-    assign dn6_53_42_p = (TW+1)'(dn_5[53]) + (TW+1)'(dn_5[42]);
-    logic signed [TW+15:0] dn6_53_42_m1, dn6_53_42_m2, dn6_53_42_m3;
-    assign dn6_53_42_m1 = dn6_53_42_p * 14'sh3138;
-    assign dn6_53_42_m2 = dn_5[53] * 14'sd5351;
-    assign dn6_53_42_m3 = dn_5[42] * 14'sh3757;
-    logic signed [TW+15:0] dn6_53_42_x, dn6_53_42_y;
-    assign dn6_53_42_x = dn6_53_42_m1 - dn6_53_42_m3 + (TW+16)'(2048);
-    assign dn6_53_42_y = dn6_53_42_m1 + dn6_53_42_m2 + (TW+16)'(2048);
-    logic signed [TW:0] dn6_26_21_p, dn6_26_21_q;
-    assign dn6_26_21_p = (TW+1)'(dn_5[26]) - (TW+1)'(dn_5[21]);
-    assign dn6_26_21_q = (TW+1)'(dn_5[21]) + (TW+1)'(dn_5[26]);
-    logic signed [TW+15:0] dn6_26_21_x, dn6_26_21_y;
-    assign dn6_26_21_x = dn6_26_21_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn6_26_21_y = dn6_26_21_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn6_55_40_p, dn6_55_40_q;
-    assign dn6_55_40_p = (TW+1)'(dn_5[55]) - (TW+1)'(dn_5[40]);
-    assign dn6_55_40_q = (TW+1)'(dn_5[40]) + (TW+1)'(dn_5[55]);
-    logic signed [TW+15:0] dn6_55_40_x, dn6_55_40_y;
-    assign dn6_55_40_x = dn6_55_40_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn6_55_40_y = dn6_55_40_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn6_51_44_p, dn6_51_44_q;
-    assign dn6_51_44_p = (TW+1)'(dn_5[51]) - (TW+1)'(dn_5[44]);
-    assign dn6_51_44_q = (TW+1)'(dn_5[44]) + (TW+1)'(dn_5[51]);
-    logic signed [TW+15:0] dn6_51_44_x, dn6_51_44_y;
-    assign dn6_51_44_x = dn6_51_44_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn6_51_44_y = dn6_51_44_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn6_49_46_p, dn6_49_46_q;
-    assign dn6_49_46_p = (TW+1)'(dn_5[49]) - (TW+1)'(dn_5[46]);
-    assign dn6_49_46_q = (TW+1)'(dn_5[46]) + (TW+1)'(dn_5[49]);
-    logic signed [TW+15:0] dn6_49_46_x, dn6_49_46_y;
-    assign dn6_49_46_x = dn6_49_46_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn6_49_46_y = dn6_49_46_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn7_54_41_p, dn7_54_41_q;
-    assign dn7_54_41_p = (TW+1)'(dn_6[54]) - (TW+1)'(dn_6[41]);
-    assign dn7_54_41_q = (TW+1)'(dn_6[41]) + (TW+1)'(dn_6[54]);
-    logic signed [TW+15:0] dn7_54_41_x, dn7_54_41_y;
-    assign dn7_54_41_x = dn7_54_41_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn7_54_41_y = dn7_54_41_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn7_52_43_p, dn7_52_43_q;
-    assign dn7_52_43_p = (TW+1)'(dn_6[52]) - (TW+1)'(dn_6[43]);
-    assign dn7_52_43_q = (TW+1)'(dn_6[43]) + (TW+1)'(dn_6[52]);
-    logic signed [TW+15:0] dn7_52_43_x, dn7_52_43_y;
-    assign dn7_52_43_x = dn7_52_43_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn7_52_43_y = dn7_52_43_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn7_50_45_p, dn7_50_45_q;
-    assign dn7_50_45_p = (TW+1)'(dn_6[50]) - (TW+1)'(dn_6[45]);
-    assign dn7_50_45_q = (TW+1)'(dn_6[45]) + (TW+1)'(dn_6[50]);
-    logic signed [TW+15:0] dn7_50_45_x, dn7_50_45_y;
-    assign dn7_50_45_x = dn7_50_45_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn7_50_45_y = dn7_50_45_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] dn8_53_42_p, dn8_53_42_q;
-    assign dn8_53_42_p = (TW+1)'(dn_7[53]) - (TW+1)'(dn_7[42]);
-    assign dn8_53_42_q = (TW+1)'(dn_7[42]) + (TW+1)'(dn_7[53]);
-    logic signed [TW+15:0] dn8_53_42_x, dn8_53_42_y;
-    assign dn8_53_42_x = dn8_53_42_p * 14'sd2896 + (TW+16)'(2048);
-    assign dn8_53_42_y = dn8_53_42_q * 14'sd2896 + (TW+16)'(2048);
+    // the register after each level, by width: <level>_<lane> (a lane that is zero until a later level has none before it)
+    logic signed [W15-1:0] dn0_32;
+    logic signed [W17-1:0] dn0_40, dn0_47;
+    logic signed [W18-1:0] dn0_36, dn0_39;
+    logic signed [W19-1:0] dn0_34, dn0_35, dn0_42, dn0_43, dn0_44, dn0_45;
+    logic signed [W20-1:0] dn0_33, dn0_37, dn0_38, dn0_41, dn0_46, dn0_48, dn0_49, dn0_50, dn0_51, dn0_52, dn0_53, dn0_54, dn0_55, dn0_56, dn0_57, dn0_58, dn0_59, dn0_60, dn0_61, dn0_62, dn0_63;
+    logic signed [W21-1:0] dn0_0, dn0_1, dn0_2, dn0_3, dn0_4, dn0_5, dn0_6, dn0_7, dn0_8, dn0_9, dn0_10, dn0_11, dn0_12, dn0_13, dn0_14, dn0_15, dn0_16, dn0_17, dn0_18, dn0_19, dn0_20, dn0_21, dn0_22, dn0_23, dn0_24, dn0_25, dn0_26, dn0_27, dn0_28, dn0_29, dn0_30, dn0_31;
+    logic signed [W20-1:0] dn1_0, dn1_1, dn1_2, dn1_3, dn1_4, dn1_5, dn1_6, dn1_7, dn1_8, dn1_9, dn1_10, dn1_11, dn1_12, dn1_13, dn1_14, dn1_15, dn1_16, dn1_17, dn1_18, dn1_19, dn1_20, dn1_21, dn1_22, dn1_23, dn1_24, dn1_25, dn1_26, dn1_27, dn1_28, dn1_29, dn1_30, dn1_31, dn1_32, dn1_33, dn1_34, dn1_35, dn1_36, dn1_37, dn1_38, dn1_39, dn1_40, dn1_41, dn1_42, dn1_43, dn1_44, dn1_45, dn1_46, dn1_47, dn1_48, dn1_49, dn1_50, dn1_51, dn1_52, dn1_53, dn1_54, dn1_55, dn1_56, dn1_57, dn1_58, dn1_59, dn1_60, dn1_61, dn1_62, dn1_63;
+    logic signed [W20-1:0] dn2_0, dn2_1, dn2_2, dn2_3, dn2_4, dn2_7, dn2_8, dn2_11, dn2_12, dn2_15, dn2_16, dn2_19, dn2_20, dn2_23, dn2_24, dn2_27, dn2_28, dn2_31, dn2_32, dn2_35, dn2_36, dn2_39, dn2_40, dn2_43, dn2_44, dn2_47, dn2_48, dn2_51, dn2_52, dn2_55, dn2_56, dn2_59, dn2_60, dn2_63;
+    logic signed [W21-1:0] dn2_5, dn2_6, dn2_9, dn2_10, dn2_13, dn2_14, dn2_17, dn2_18, dn2_21, dn2_22, dn2_25, dn2_26, dn2_29, dn2_30, dn2_33, dn2_34, dn2_37, dn2_38, dn2_41, dn2_42, dn2_45, dn2_46, dn2_49, dn2_50, dn2_53, dn2_54, dn2_57, dn2_58, dn2_61, dn2_62;
+    logic signed [W20-1:0] dn3_0, dn3_1, dn3_2, dn3_3, dn3_4, dn3_5, dn3_6, dn3_7, dn3_8, dn3_9, dn3_10, dn3_13, dn3_14, dn3_15, dn3_16, dn3_17, dn3_18, dn3_21, dn3_22, dn3_23, dn3_24, dn3_25, dn3_26, dn3_29, dn3_30, dn3_31, dn3_32, dn3_33, dn3_34, dn3_37, dn3_38, dn3_39, dn3_40, dn3_41, dn3_42, dn3_45, dn3_46, dn3_47, dn3_48, dn3_49, dn3_50, dn3_53, dn3_54, dn3_55, dn3_56, dn3_57, dn3_58, dn3_61, dn3_62, dn3_63;
+    logic signed [W21-1:0] dn3_11, dn3_12, dn3_19, dn3_20, dn3_27, dn3_28, dn3_35, dn3_36, dn3_43, dn3_44, dn3_51, dn3_52, dn3_59, dn3_60;
+    logic signed [W20-1:0] dn4_0, dn4_1, dn4_2, dn4_3, dn4_4, dn4_5, dn4_6, dn4_7, dn4_8, dn4_9, dn4_11, dn4_12, dn4_14, dn4_15, dn4_16, dn4_17, dn4_19, dn4_20, dn4_22, dn4_25, dn4_27, dn4_28, dn4_30, dn4_31, dn4_32, dn4_33, dn4_35, dn4_36, dn4_38, dn4_41, dn4_43, dn4_44, dn4_46, dn4_47, dn4_48, dn4_49, dn4_51, dn4_52, dn4_54, dn4_57, dn4_59, dn4_60, dn4_62, dn4_63;
+    logic signed [W21-1:0] dn4_10, dn4_13, dn4_18, dn4_21, dn4_23, dn4_24, dn4_26, dn4_29, dn4_34, dn4_37, dn4_39, dn4_40, dn4_42, dn4_45, dn4_50, dn4_53, dn4_55, dn4_56, dn4_58, dn4_61;
+    logic signed [W20-1:0] dn5_0, dn5_1, dn5_2, dn5_3, dn5_4, dn5_5, dn5_6, dn5_7, dn5_8, dn5_9, dn5_10, dn5_11, dn5_12, dn5_13, dn5_14, dn5_15, dn5_16, dn5_17, dn5_18, dn5_19, dn5_21, dn5_26, dn5_28, dn5_29, dn5_30, dn5_31, dn5_32, dn5_33, dn5_34, dn5_35, dn5_37, dn5_39, dn5_40, dn5_42, dn5_44, dn5_45, dn5_46, dn5_49, dn5_50, dn5_51, dn5_53, dn5_55, dn5_56, dn5_58, dn5_60, dn5_61, dn5_62, dn5_63;
+    logic signed [W21-1:0] dn5_20, dn5_22, dn5_23, dn5_24, dn5_25, dn5_27, dn5_36, dn5_38, dn5_41, dn5_43, dn5_47, dn5_48, dn5_52, dn5_54, dn5_57, dn5_59;
+    logic signed [W20-1:0] dn6_0, dn6_1, dn6_2, dn6_3, dn6_4, dn6_5, dn6_6, dn6_7, dn6_8, dn6_9, dn6_10, dn6_11, dn6_12, dn6_13, dn6_14, dn6_15, dn6_16, dn6_17, dn6_18, dn6_19, dn6_20, dn6_22, dn6_23, dn6_24, dn6_25, dn6_27, dn6_28, dn6_29, dn6_30, dn6_31, dn6_32, dn6_33, dn6_34, dn6_35, dn6_36, dn6_38, dn6_39, dn6_41, dn6_43, dn6_45, dn6_50, dn6_52, dn6_54, dn6_56, dn6_57, dn6_59, dn6_60, dn6_61, dn6_62, dn6_63;
+    logic signed [W21-1:0] dn6_21, dn6_26, dn6_37, dn6_40, dn6_42, dn6_44, dn6_46, dn6_47, dn6_48, dn6_49, dn6_51, dn6_53, dn6_55, dn6_58;
+    logic signed [W20-1:0] dn7_0, dn7_1, dn7_2, dn7_3, dn7_4, dn7_5, dn7_6, dn7_7, dn7_8, dn7_9, dn7_10, dn7_11, dn7_12, dn7_13, dn7_14, dn7_15, dn7_16, dn7_17, dn7_18, dn7_19, dn7_20, dn7_21, dn7_22, dn7_23, dn7_24, dn7_25, dn7_26, dn7_27, dn7_28, dn7_29, dn7_30, dn7_31, dn7_32, dn7_33, dn7_34, dn7_35, dn7_36, dn7_37, dn7_38, dn7_39, dn7_42, dn7_53, dn7_56, dn7_57, dn7_58, dn7_59, dn7_60, dn7_61, dn7_62, dn7_63;
+    logic signed [W21-1:0] dn7_40, dn7_41, dn7_43, dn7_44, dn7_45, dn7_46, dn7_47, dn7_48, dn7_49, dn7_50, dn7_51, dn7_52, dn7_54, dn7_55;
+    logic signed [W20-1:0] dn8_0, dn8_1, dn8_2, dn8_3, dn8_4, dn8_5, dn8_6, dn8_7, dn8_8, dn8_9, dn8_10, dn8_11, dn8_12, dn8_13, dn8_14, dn8_15, dn8_16, dn8_17, dn8_18, dn8_19, dn8_20, dn8_21, dn8_22, dn8_23, dn8_24, dn8_25, dn8_26, dn8_27, dn8_28, dn8_29, dn8_30, dn8_31, dn8_32, dn8_33, dn8_34, dn8_35, dn8_36, dn8_37, dn8_38, dn8_39, dn8_40, dn8_41, dn8_43, dn8_44, dn8_45, dn8_46, dn8_47, dn8_48, dn8_49, dn8_50, dn8_51, dn8_52, dn8_54, dn8_55, dn8_56, dn8_57, dn8_58, dn8_59, dn8_60, dn8_61, dn8_62, dn8_63;
+    logic signed [W21-1:0] dn8_42, dn8_53;
+    logic signed [W20-1:0] dn9_0, dn9_1, dn9_2, dn9_3, dn9_4, dn9_5, dn9_6, dn9_7, dn9_8, dn9_9, dn9_10, dn9_11, dn9_12, dn9_13, dn9_14, dn9_15, dn9_16, dn9_17, dn9_18, dn9_19, dn9_20, dn9_21, dn9_22, dn9_23, dn9_24, dn9_25, dn9_26, dn9_27, dn9_28, dn9_29, dn9_30, dn9_31, dn9_32, dn9_33, dn9_34, dn9_35, dn9_36, dn9_37, dn9_38, dn9_39, dn9_40, dn9_41, dn9_42, dn9_43, dn9_44, dn9_45, dn9_46, dn9_47, dn9_48, dn9_49, dn9_50, dn9_51, dn9_52, dn9_53, dn9_54, dn9_55, dn9_56, dn9_57, dn9_58, dn9_59, dn9_60, dn9_61, dn9_62, dn9_63;
+    logic [12+W15-1:0] rdn0_32_63_x;
+    assign rdn0_32_63_x = (12+W15)'({~dx32[W20-1], dx32[W20-2:0]}) + (12+W15)'({~dx32[W20-1], dx32[W20-2:0], 2'd0}) + (12+W15)'({dx32[W20-1], ~dx32[W20-2:0], 5'd0}) + (12+W15)'({~dx32[W20-1], dx32[W20-2:0], 7'd0})
+        + ((12+W15)'(2080) - ((12+W15)'(165) << (W20-1)));
+    logic [12+W20-1:0] rdn0_32_63_y;
+    assign rdn0_32_63_y = (12+W20)'({dx32[W20-1], ~dx32[W20-2:0]}) + (12+W20)'({~dx32[W20-1], dx32[W20-2:0], 12'd0})
+        + ((12+W20)'(2049) - ((12+W20)'(4097) << (W20-1)));
+    logic [12+W20-1:0] rdn0_33_62_x;
+    assign rdn0_33_62_x = (12+W20)'({dx62[W20-1], ~dx62[W20-2:0], 3'd0}) + (12+W20)'({~dx62[W20-1], dx62[W20-2:0], 8'd0}) + (12+W20)'({~dx62[W20-1], dx62[W20-2:0], 10'd0}) + (12+W20)'({dx62[W20-1], ~dx62[W20-2:0], 12'd0})
+        + ((12+W20)'(6152) - ((12+W20)'(5384) << (W20-1)));
+    logic [12+W20-1:0] rdn0_33_62_y;
+    assign rdn0_33_62_y = (12+W20)'({dx62[W20-1], ~dx62[W20-2:0]}) + (12+W20)'({dx62[W20-1], ~dx62[W20-2:0], 3'd0}) + (12+W20)'({~dx62[W20-1], dx62[W20-2:0], 5'd0}) + (12+W20)'({dx62[W20-1], ~dx62[W20-2:0], 7'd0}) + (12+W20)'({dx62[W20-1], ~dx62[W20-2:0], 10'd0}) + (12+W20)'({~dx62[W20-1], dx62[W20-2:0], 12'd0})
+        + ((12+W20)'(3209) - ((12+W20)'(5289) << (W20-1)));
+    logic [12+W19-1:0] rdn0_34_61_x;
+    assign rdn0_34_61_x = (12+W19)'({dx34[W20-1], ~dx34[W20-2:0], 2'd0}) + (12+W19)'({~dx34[W20-1], dx34[W20-2:0], 7'd0}) + (12+W19)'({dx34[W20-1], ~dx34[W20-2:0], 9'd0}) + (12+W19)'({~dx34[W20-1], dx34[W20-2:0], 11'd0})
+        + ((12+W19)'(2564) - ((12+W19)'(2692) << (W20-1)));
+    logic [12+W20-1:0] rdn0_34_61_y;
+    assign rdn0_34_61_y = (12+W20)'({~dx34[W20-1], dx34[W20-2:0]}) + (12+W20)'({~dx34[W20-1], dx34[W20-2:0], 5'd0}) + (12+W20)'({~dx34[W20-1], dx34[W20-2:0], 7'd0}) + (12+W20)'({dx34[W20-1], ~dx34[W20-2:0], 9'd0}) + (12+W20)'({~dx34[W20-1], dx34[W20-2:0], 12'd0})
+        + ((12+W20)'(2560) - ((12+W20)'(4769) << (W20-1)));
+    logic [12+W19-1:0] rdn0_35_60_x;
+    assign rdn0_35_60_x = (12+W19)'({dx60[W20-1], ~dx60[W20-2:0], 1'd0}) + (12+W19)'({~dx60[W20-1], dx60[W20-2:0], 6'd0}) + (12+W19)'({~dx60[W20-1], dx60[W20-2:0], 9'd0}) + (12+W19)'({dx60[W20-1], ~dx60[W20-2:0], 11'd0})
+        + ((12+W19)'(4098) - ((12+W19)'(2626) << (W20-1)));
+    logic [12+W20-1:0] rdn0_35_60_y;
+    assign rdn0_35_60_y = (12+W20)'({dx60[W20-1], ~dx60[W20-2:0], 1'd0}) + (12+W20)'({dx60[W20-1], ~dx60[W20-2:0], 4'd0}) + (12+W20)'({dx60[W20-1], ~dx60[W20-2:0], 8'd0}) + (12+W20)'({~dx60[W20-1], dx60[W20-2:0], 12'd0})
+        + ((12+W20)'(2322) - ((12+W20)'(4370) << (W20-1)));
+    logic [12+W18-1:0] rdn0_36_59_x;
+    assign rdn0_36_59_x = (12+W18)'({~dx36[W20-1], dx36[W20-2:0]}) + (12+W18)'({dx36[W20-1], ~dx36[W20-2:0], 7'd0}) + (12+W18)'({~dx36[W20-1], dx36[W20-2:0], 10'd0})
+        + ((12+W18)'(2176) - ((12+W18)'(1153) << (W20-1)));
+    logic [12+W20-1:0] rdn0_36_59_y;
+    assign rdn0_36_59_y = (12+W20)'({dx36[W20-1], ~dx36[W20-2:0], 2'd0}) + (12+W20)'({~dx36[W20-1], dx36[W20-2:0], 5'd0}) + (12+W20)'({dx36[W20-1], ~dx36[W20-2:0], 7'd0}) + (12+W20)'({~dx36[W20-1], dx36[W20-2:0], 12'd0})
+        + ((12+W20)'(2180) - ((12+W20)'(4260) << (W20-1)));
+    logic [12+W20-1:0] rdn0_37_58_x;
+    assign rdn0_37_58_x = (12+W20)'({~dx58[W20-1], dx58[W20-2:0]}) + (12+W20)'({dx58[W20-1], ~dx58[W20-2:0], 4'd0}) + (12+W20)'({dx58[W20-1], ~dx58[W20-2:0], 7'd0}) + (12+W20)'({dx58[W20-1], ~dx58[W20-2:0], 11'd0})
+        + ((12+W20)'(4240) - ((12+W20)'(2193) << (W20-1)));
+    logic [12+W20-1:0] rdn0_37_58_y;
+    assign rdn0_37_58_y = (12+W20)'({~dx58[W20-1], dx58[W20-2:0]}) + (12+W20)'({~dx58[W20-1], dx58[W20-2:0], 2'd0}) + (12+W20)'({dx58[W20-1], ~dx58[W20-2:0], 7'd0}) + (12+W20)'({dx58[W20-1], ~dx58[W20-2:0], 9'd0}) + (12+W20)'({~dx58[W20-1], dx58[W20-2:0], 12'd0})
+        + ((12+W20)'(2688) - ((12+W20)'(4741) << (W20-1)));
+    logic [12+W20-1:0] rdn0_38_57_x;
+    assign rdn0_38_57_x = (12+W20)'({dx38[W20-1], ~dx38[W20-2:0]}) + (12+W20)'({dx38[W20-1], ~dx38[W20-2:0], 3'd0}) + (12+W20)'({~dx38[W20-1], dx38[W20-2:0], 6'd0}) + (12+W20)'({~dx38[W20-1], dx38[W20-2:0], 8'd0}) + (12+W20)'({~dx38[W20-1], dx38[W20-2:0], 11'd0})
+        + ((12+W20)'(2057) - ((12+W20)'(2377) << (W20-1)));
+    logic [12+W20-1:0] rdn0_38_57_y;
+    assign rdn0_38_57_y = (12+W20)'({~dx38[W20-1], dx38[W20-2:0]}) + (12+W20)'({~dx38[W20-1], dx38[W20-2:0], 2'd0}) + (12+W20)'({~dx38[W20-1], dx38[W20-2:0], 4'd0}) + (12+W20)'({~dx38[W20-1], dx38[W20-2:0], 8'd0}) + (12+W20)'({dx38[W20-1], ~dx38[W20-2:0], 10'd0}) + (12+W20)'({~dx38[W20-1], dx38[W20-2:0], 12'd0})
+        + ((12+W20)'(3072) - ((12+W20)'(5397) << (W20-1)));
+    logic [12+W18-1:0] rdn0_39_56_x;
+    assign rdn0_39_56_x = (12+W18)'({~dx56[W20-1], dx56[W20-2:0], 2'd0}) + (12+W18)'({~dx56[W20-1], dx56[W20-2:0], 6'd0}) + (12+W18)'({~dx56[W20-1], dx56[W20-2:0], 8'd0}) + (12+W18)'({dx56[W20-1], ~dx56[W20-2:0], 10'd0})
+        + ((12+W18)'(3072) - ((12+W18)'(1348) << (W20-1)));
+    logic [12+W20-1:0] rdn0_39_56_y;
+    assign rdn0_39_56_y = (12+W20)'({~dx56[W20-1], dx56[W20-2:0], 2'd0}) + (12+W20)'({dx56[W20-1], ~dx56[W20-2:0], 6'd0}) + (12+W20)'({~dx56[W20-1], dx56[W20-2:0], 12'd0})
+        + ((12+W20)'(2112) - ((12+W20)'(4164) << (W20-1)));
+    logic [12+W17-1:0] rdn0_40_55_x;
+    assign rdn0_40_55_x = (12+W17)'({~dx40[W20-1], dx40[W20-2:0]}) + (12+W17)'({~dx40[W20-1], dx40[W20-2:0], 2'd0}) + (12+W17)'({dx40[W20-1], ~dx40[W20-2:0], 4'd0}) + (12+W17)'({~dx40[W20-1], dx40[W20-2:0], 9'd0})
+        + ((12+W17)'(2064) - ((12+W17)'(533) << (W20-1)));
+    logic [12+W20-1:0] rdn0_40_55_y;
+    assign rdn0_40_55_y = (12+W20)'({~dx40[W20-1], dx40[W20-2:0]}) + (12+W20)'({dx40[W20-1], ~dx40[W20-2:0], 5'd0}) + (12+W20)'({~dx40[W20-1], dx40[W20-2:0], 12'd0})
+        + ((12+W20)'(2080) - ((12+W20)'(4129) << (W20-1)));
+    logic [12+W20-1:0] rdn0_41_54_x;
+    assign rdn0_41_54_x = (12+W20)'({~dx54[W20-1], dx54[W20-2:0], 3'd0}) + (12+W20)'({~dx54[W20-1], dx54[W20-2:0], 5'd0}) + (12+W20)'({dx54[W20-1], ~dx54[W20-2:0], 9'd0}) + (12+W20)'({dx54[W20-1], ~dx54[W20-2:0], 11'd0})
+        + ((12+W20)'(4608) - ((12+W20)'(2600) << (W20-1)));
+    logic [12+W20-1:0] rdn0_41_54_y;
+    assign rdn0_41_54_y = (12+W20)'({~dx54[W20-1], dx54[W20-2:0]}) + (12+W20)'({dx54[W20-1], ~dx54[W20-2:0], 2'd0}) + (12+W20)'({~dx54[W20-1], dx54[W20-2:0], 5'd0}) + (12+W20)'({~dx54[W20-1], dx54[W20-2:0], 7'd0}) + (12+W20)'({dx54[W20-1], ~dx54[W20-2:0], 10'd0}) + (12+W20)'({~dx54[W20-1], dx54[W20-2:0], 12'd0})
+        + ((12+W20)'(3076) - ((12+W20)'(5285) << (W20-1)));
+    logic [12+W19-1:0] rdn0_42_53_x;
+    assign rdn0_42_53_x = (12+W19)'({dx42[W20-1], ~dx42[W20-2:0]}) + (12+W19)'({~dx42[W20-1], dx42[W20-2:0], 2'd0}) + (12+W19)'({dx42[W20-1], ~dx42[W20-2:0], 5'd0}) + (12+W19)'({~dx42[W20-1], dx42[W20-2:0], 11'd0})
+        + ((12+W19)'(2081) - ((12+W19)'(2085) << (W20-1)));
+    logic [12+W20-1:0] rdn0_42_53_y;
+    assign rdn0_42_53_y = (12+W20)'({dx42[W20-1], ~dx42[W20-2:0], 2'd0}) + (12+W20)'({dx42[W20-1], ~dx42[W20-2:0], 4'd0}) + (12+W20)'({dx42[W20-1], ~dx42[W20-2:0], 9'd0}) + (12+W20)'({~dx42[W20-1], dx42[W20-2:0], 12'd0})
+        + ((12+W20)'(2580) - ((12+W20)'(4628) << (W20-1)));
+    logic [12+W19-1:0] rdn0_43_52_x;
+    assign rdn0_43_52_x = (12+W19)'({dx52[W20-1], ~dx52[W20-2:0], 2'd0}) + (12+W19)'({dx52[W20-1], ~dx52[W20-2:0], 6'd0}) + (12+W19)'({dx52[W20-1], ~dx52[W20-2:0], 10'd0})
+        + ((12+W19)'(3140) - ((12+W19)'(1092) << (W20-1)));
+    logic [12+W20-1:0] rdn0_43_52_y;
+    assign rdn0_43_52_y = (12+W20)'({dx52[W20-1], ~dx52[W20-2:0], 2'd0}) + (12+W20)'({dx52[W20-1], ~dx52[W20-2:0], 4'd0}) + (12+W20)'({dx52[W20-1], ~dx52[W20-2:0], 7'd0}) + (12+W20)'({~dx52[W20-1], dx52[W20-2:0], 12'd0})
+        + ((12+W20)'(2196) - ((12+W20)'(4244) << (W20-1)));
+    logic [12+W19-1:0] rdn0_44_51_x;
+    assign rdn0_44_51_x = (12+W19)'({~dx44[W20-1], dx44[W20-2:0]}) + (12+W19)'({~dx44[W20-1], dx44[W20-2:0], 2'd0}) + (12+W19)'({~dx44[W20-1], dx44[W20-2:0], 8'd0}) + (12+W19)'({~dx44[W20-1], dx44[W20-2:0], 10'd0})
+        + ((12+W19)'(2048) - ((12+W19)'(1285) << (W20-1)));
+    logic [12+W20-1:0] rdn0_44_51_y;
+    assign rdn0_44_51_y = (12+W20)'({~dx44[W20-1], dx44[W20-2:0]}) + (12+W20)'({dx44[W20-1], ~dx44[W20-2:0], 4'd0}) + (12+W20)'({~dx44[W20-1], dx44[W20-2:0], 6'd0}) + (12+W20)'({dx44[W20-1], ~dx44[W20-2:0], 8'd0}) + (12+W20)'({~dx44[W20-1], dx44[W20-2:0], 12'd0})
+        + ((12+W20)'(2320) - ((12+W20)'(4433) << (W20-1)));
+    logic [12+W19-1:0] rdn0_45_50_x;
+    assign rdn0_45_50_x = (12+W19)'({dx50[W20-1], ~dx50[W20-2:0], 1'd0}) + (12+W19)'({~dx50[W20-1], dx50[W20-2:0], 4'd0}) + (12+W19)'({dx50[W20-1], ~dx50[W20-2:0], 6'd0}) + (12+W19)'({~dx50[W20-1], dx50[W20-2:0], 8'd0}) + (12+W19)'({dx50[W20-1], ~dx50[W20-2:0], 11'd0})
+        + ((12+W19)'(4162) - ((12+W19)'(2386) << (W20-1)));
+    logic [12+W20-1:0] rdn0_45_50_y;
+    assign rdn0_45_50_y = (12+W20)'({dx50[W20-1], ~dx50[W20-2:0]}) + (12+W20)'({dx50[W20-1], ~dx50[W20-2:0], 2'd0}) + (12+W20)'({~dx50[W20-1], dx50[W20-2:0], 4'd0}) + (12+W20)'({~dx50[W20-1], dx50[W20-2:0], 6'd0}) + (12+W20)'({dx50[W20-1], ~dx50[W20-2:0], 9'd0}) + (12+W20)'({~dx50[W20-1], dx50[W20-2:0], 12'd0})
+        + ((12+W20)'(2565) - ((12+W20)'(4693) << (W20-1)));
+    logic [12+W20-1:0] rdn0_46_49_x;
+    assign rdn0_46_49_x = (12+W20)'({dx46[W20-1], ~dx46[W20-2:0]}) + (12+W20)'({~dx46[W20-1], dx46[W20-2:0], 2'd0}) + (12+W20)'({dx46[W20-1], ~dx46[W20-2:0], 4'd0}) + (12+W20)'({~dx46[W20-1], dx46[W20-2:0], 7'd0}) + (12+W20)'({~dx46[W20-1], dx46[W20-2:0], 9'd0}) + (12+W20)'({~dx46[W20-1], dx46[W20-2:0], 11'd0})
+        + ((12+W20)'(2065) - ((12+W20)'(2709) << (W20-1)));
+    logic [12+W20-1:0] rdn0_46_49_y;
+    assign rdn0_46_49_y = (12+W20)'({dx46[W20-1], ~dx46[W20-2:0], 1'd0}) + (12+W20)'({~dx46[W20-1], dx46[W20-2:0], 5'd0}) + (12+W20)'({dx46[W20-1], ~dx46[W20-2:0], 10'd0}) + (12+W20)'({~dx46[W20-1], dx46[W20-2:0], 12'd0})
+        + ((12+W20)'(3074) - ((12+W20)'(5154) << (W20-1)));
+    logic [12+W17-1:0] rdn0_47_48_x;
+    assign rdn0_47_48_x = (12+W17)'({dx48[W20-1], ~dx48[W20-2:0]}) + (12+W17)'({~dx48[W20-1], dx48[W20-2:0], 2'd0}) + (12+W17)'({~dx48[W20-1], dx48[W20-2:0], 4'd0}) + (12+W17)'({dx48[W20-1], ~dx48[W20-2:0], 6'd0}) + (12+W17)'({dx48[W20-1], ~dx48[W20-2:0], 8'd0})
+        + ((12+W17)'(2369) - ((12+W17)'(341) << (W20-1)));
+    logic [12+W20-1:0] rdn0_47_48_y;
+    assign rdn0_47_48_y = (12+W20)'({~dx48[W20-1], dx48[W20-2:0]}) + (12+W20)'({~dx48[W20-1], dx48[W20-2:0], 2'd0}) + (12+W20)'({dx48[W20-1], ~dx48[W20-2:0], 4'd0}) + (12+W20)'({~dx48[W20-1], dx48[W20-2:0], 12'd0})
+        + ((12+W20)'(2064) - ((12+W20)'(4117) << (W20-1)));
+    logic [12+W21-1:0] rdn0_16_31_x;
+    assign rdn0_16_31_x = (12+W21)'({~dx16[W20-1], dx16[W20-2:0]}) + (12+W21)'({~dx16[W20-1], dx16[W20-2:0], 3'd0}) + (12+W21)'({dx16[W20-1], ~dx16[W20-2:0], 6'd0}) + (12+W21)'({~dx16[W20-1], dx16[W20-2:0], 8'd0}) + (12+W21)'({~dx31[W20-1], dx31[W20-2:0]}) + (12+W21)'({~dx31[W20-1], dx31[W20-2:0], 2'd0}) + (12+W21)'({dx31[W20-1], ~dx31[W20-2:0], 12'd0})
+        + ((12+W21)'(6208) - ((12+W21)'(329) << (W20-1)) - ((12+W21)'(4101) << (W20-1)));
+    logic [12+W21-1:0] rdn0_16_31_y;
+    assign rdn0_16_31_y = (12+W21)'({dx16[W20-1], ~dx16[W20-2:0]}) + (12+W21)'({dx16[W20-1], ~dx16[W20-2:0], 2'd0}) + (12+W21)'({~dx16[W20-1], dx16[W20-2:0], 12'd0}) + (12+W21)'({~dx31[W20-1], dx31[W20-2:0]}) + (12+W21)'({~dx31[W20-1], dx31[W20-2:0], 3'd0}) + (12+W21)'({dx31[W20-1], ~dx31[W20-2:0], 6'd0}) + (12+W21)'({~dx31[W20-1], dx31[W20-2:0], 8'd0})
+        + ((12+W21)'(2117) - ((12+W21)'(4101) << (W20-1)) - ((12+W21)'(329) << (W20-1)));
+    logic [12+W21-1:0] rdn0_17_30_x;
+    assign rdn0_17_30_x = (12+W21)'({dx17[W20-1], ~dx17[W20-2:0]}) + (12+W21)'({dx17[W20-1], ~dx17[W20-2:0], 2'd0}) + (12+W21)'({dx17[W20-1], ~dx17[W20-2:0], 5'd0}) + (12+W21)'({dx17[W20-1], ~dx17[W20-2:0], 10'd0}) + (12+W21)'({~dx17[W20-1], dx17[W20-2:0], 12'd0}) + (12+W21)'({~dx30[W20-1], dx30[W20-2:0]}) + (12+W21)'({~dx30[W20-1], dx30[W20-2:0], 6'd0}) + (12+W21)'({~dx30[W20-1], dx30[W20-2:0], 8'd0}) + (12+W21)'({~dx30[W20-1], dx30[W20-2:0], 10'd0}) + (12+W21)'({dx30[W20-1], ~dx30[W20-2:0], 12'd0})
+        + ((12+W21)'(7205) - ((12+W21)'(5157) << (W20-1)) - ((12+W21)'(5441) << (W20-1)));
+    logic [12+W21-1:0] rdn0_17_30_y;
+    assign rdn0_17_30_y = (12+W21)'({dx17[W20-1], ~dx17[W20-2:0]}) + (12+W21)'({dx17[W20-1], ~dx17[W20-2:0], 6'd0}) + (12+W21)'({dx17[W20-1], ~dx17[W20-2:0], 8'd0}) + (12+W21)'({dx17[W20-1], ~dx17[W20-2:0], 10'd0}) + (12+W21)'({~dx17[W20-1], dx17[W20-2:0], 12'd0}) + (12+W21)'({dx30[W20-1], ~dx30[W20-2:0]}) + (12+W21)'({dx30[W20-1], ~dx30[W20-2:0], 2'd0}) + (12+W21)'({dx30[W20-1], ~dx30[W20-2:0], 5'd0}) + (12+W21)'({dx30[W20-1], ~dx30[W20-2:0], 10'd0}) + (12+W21)'({~dx30[W20-1], dx30[W20-2:0], 12'd0})
+        + ((12+W21)'(4454) - ((12+W21)'(5441) << (W20-1)) - ((12+W21)'(5157) << (W20-1)));
+    logic [12+W21-1:0] rdn0_18_29_x;
+    assign rdn0_18_29_x = (12+W21)'({dx18[W20-1], ~dx18[W20-2:0]}) + (12+W21)'({dx18[W20-1], ~dx18[W20-2:0], 3'd0}) + (12+W21)'({dx18[W20-1], ~dx18[W20-2:0], 5'd0}) + (12+W21)'({dx18[W20-1], ~dx18[W20-2:0], 8'd0}) + (12+W21)'({~dx18[W20-1], dx18[W20-2:0], 11'd0}) + (12+W21)'({~dx29[W20-1], dx29[W20-2:0]}) + (12+W21)'({~dx29[W20-1], dx29[W20-2:0], 3'd0}) + (12+W21)'({dx29[W20-1], ~dx29[W20-2:0], 7'd0}) + (12+W21)'({~dx29[W20-1], dx29[W20-2:0], 9'd0}) + (12+W21)'({dx29[W20-1], ~dx29[W20-2:0], 12'd0})
+        + ((12+W21)'(6569) - ((12+W21)'(2345) << (W20-1)) - ((12+W21)'(4745) << (W20-1)));
+    logic [12+W21-1:0] rdn0_18_29_y;
+    assign rdn0_18_29_y = (12+W21)'({dx18[W20-1], ~dx18[W20-2:0]}) + (12+W21)'({dx18[W20-1], ~dx18[W20-2:0], 3'd0}) + (12+W21)'({~dx18[W20-1], dx18[W20-2:0], 7'd0}) + (12+W21)'({dx18[W20-1], ~dx18[W20-2:0], 9'd0}) + (12+W21)'({~dx18[W20-1], dx18[W20-2:0], 12'd0}) + (12+W21)'({dx29[W20-1], ~dx29[W20-2:0]}) + (12+W21)'({dx29[W20-1], ~dx29[W20-2:0], 3'd0}) + (12+W21)'({dx29[W20-1], ~dx29[W20-2:0], 5'd0}) + (12+W21)'({dx29[W20-1], ~dx29[W20-2:0], 8'd0}) + (12+W21)'({~dx29[W20-1], dx29[W20-2:0], 11'd0})
+        + ((12+W21)'(2866) - ((12+W21)'(4745) << (W20-1)) - ((12+W21)'(2345) << (W20-1)));
+    logic [12+W21-1:0] rdn0_19_28_x;
+    assign rdn0_19_28_x = (12+W21)'({~dx19[W20-1], dx19[W20-2:0]}) + (12+W21)'({~dx19[W20-1], dx19[W20-2:0], 4'd0}) + (12+W21)'({dx19[W20-1], ~dx19[W20-2:0], 8'd0}) + (12+W21)'({~dx19[W20-1], dx19[W20-2:0], 12'd0}) + (12+W21)'({dx28[W20-1], ~dx28[W20-2:0], 2'd0}) + (12+W21)'({~dx28[W20-1], dx28[W20-2:0], 5'd0}) + (12+W21)'({~dx28[W20-1], dx28[W20-2:0], 7'd0}) + (12+W21)'({~dx28[W20-1], dx28[W20-2:0], 9'd0}) + (12+W21)'({dx28[W20-1], ~dx28[W20-2:0], 11'd0})
+        + ((12+W21)'(4356) - ((12+W21)'(4369) << (W20-1)) - ((12+W21)'(2724) << (W20-1)));
+    logic [12+W21-1:0] rdn0_19_28_y;
+    assign rdn0_19_28_y = (12+W21)'({~dx19[W20-1], dx19[W20-2:0], 2'd0}) + (12+W21)'({dx19[W20-1], ~dx19[W20-2:0], 5'd0}) + (12+W21)'({dx19[W20-1], ~dx19[W20-2:0], 7'd0}) + (12+W21)'({dx19[W20-1], ~dx19[W20-2:0], 9'd0}) + (12+W21)'({~dx19[W20-1], dx19[W20-2:0], 11'd0}) + (12+W21)'({~dx28[W20-1], dx28[W20-2:0]}) + (12+W21)'({~dx28[W20-1], dx28[W20-2:0], 4'd0}) + (12+W21)'({dx28[W20-1], ~dx28[W20-2:0], 8'd0}) + (12+W21)'({~dx28[W20-1], dx28[W20-2:0], 12'd0})
+        + ((12+W21)'(2976) - ((12+W21)'(2724) << (W20-1)) - ((12+W21)'(4369) << (W20-1)));
+    logic [12+W21-1:0] rdn0_20_27_x;
+    assign rdn0_20_27_x = (12+W21)'({dx20[W20-1], ~dx20[W20-2:0]}) + (12+W21)'({~dx20[W20-1], dx20[W20-2:0], 2'd0}) + (12+W21)'({dx20[W20-1], ~dx20[W20-2:0], 5'd0}) + (12+W21)'({~dx20[W20-1], dx20[W20-2:0], 10'd0}) + (12+W21)'({dx27[W20-1], ~dx27[W20-2:0]}) + (12+W21)'({dx27[W20-1], ~dx27[W20-2:0], 2'd0}) + (12+W21)'({~dx27[W20-1], dx27[W20-2:0], 7'd0}) + (12+W21)'({dx27[W20-1], ~dx27[W20-2:0], 12'd0})
+        + ((12+W21)'(6182) - ((12+W21)'(1061) << (W20-1)) - ((12+W21)'(4229) << (W20-1)));
+    logic [12+W21-1:0] rdn0_20_27_y;
+    assign rdn0_20_27_y = (12+W21)'({~dx20[W20-1], dx20[W20-2:0]}) + (12+W21)'({~dx20[W20-1], dx20[W20-2:0], 2'd0}) + (12+W21)'({dx20[W20-1], ~dx20[W20-2:0], 7'd0}) + (12+W21)'({~dx20[W20-1], dx20[W20-2:0], 12'd0}) + (12+W21)'({dx27[W20-1], ~dx27[W20-2:0]}) + (12+W21)'({~dx27[W20-1], dx27[W20-2:0], 2'd0}) + (12+W21)'({dx27[W20-1], ~dx27[W20-2:0], 5'd0}) + (12+W21)'({~dx27[W20-1], dx27[W20-2:0], 10'd0})
+        + ((12+W21)'(2209) - ((12+W21)'(4229) << (W20-1)) - ((12+W21)'(1061) << (W20-1)));
+    logic [12+W21-1:0] rdn0_21_26_x;
+    assign rdn0_21_26_x = (12+W21)'({~dx21[W20-1], dx21[W20-2:0]}) + (12+W21)'({dx21[W20-1], ~dx21[W20-2:0], 3'd0}) + (12+W21)'({dx21[W20-1], ~dx21[W20-2:0], 6'd0}) + (12+W21)'({dx21[W20-1], ~dx21[W20-2:0], 9'd0}) + (12+W21)'({~dx21[W20-1], dx21[W20-2:0], 12'd0}) + (12+W21)'({dx26[W20-1], ~dx26[W20-2:0], 1'd0}) + (12+W21)'({~dx26[W20-1], dx26[W20-2:0], 3'd0}) + (12+W21)'({dx26[W20-1], ~dx26[W20-2:0], 6'd0}) + (12+W21)'({dx26[W20-1], ~dx26[W20-2:0], 11'd0})
+        + ((12+W21)'(4746) - ((12+W21)'(4681) << (W20-1)) - ((12+W21)'(2122) << (W20-1)));
+    logic [12+W21-1:0] rdn0_21_26_y;
+    assign rdn0_21_26_y = (12+W21)'({~dx21[W20-1], dx21[W20-2:0], 1'd0}) + (12+W21)'({dx21[W20-1], ~dx21[W20-2:0], 3'd0}) + (12+W21)'({~dx21[W20-1], dx21[W20-2:0], 6'd0}) + (12+W21)'({~dx21[W20-1], dx21[W20-2:0], 11'd0}) + (12+W21)'({~dx26[W20-1], dx26[W20-2:0]}) + (12+W21)'({dx26[W20-1], ~dx26[W20-2:0], 3'd0}) + (12+W21)'({dx26[W20-1], ~dx26[W20-2:0], 6'd0}) + (12+W21)'({dx26[W20-1], ~dx26[W20-2:0], 9'd0}) + (12+W21)'({~dx26[W20-1], dx26[W20-2:0], 12'd0})
+        + ((12+W21)'(2640) - ((12+W21)'(2122) << (W20-1)) - ((12+W21)'(4681) << (W20-1)));
+    logic [12+W21-1:0] rdn0_22_25_x;
+    assign rdn0_22_25_x = (12+W21)'({~dx22[W20-1], dx22[W20-2:0], 3'd0}) + (12+W21)'({dx22[W20-1], ~dx22[W20-2:0], 7'd0}) + (12+W21)'({~dx22[W20-1], dx22[W20-2:0], 9'd0}) + (12+W21)'({~dx22[W20-1], dx22[W20-2:0], 11'd0}) + (12+W21)'({dx25[W20-1], ~dx25[W20-2:0], 1'd0}) + (12+W21)'({~dx25[W20-1], dx25[W20-2:0], 3'd0}) + (12+W21)'({~dx25[W20-1], dx25[W20-2:0], 5'd0}) + (12+W21)'({dx25[W20-1], ~dx25[W20-2:0], 8'd0}) + (12+W21)'({~dx25[W20-1], dx25[W20-2:0], 10'd0}) + (12+W21)'({dx25[W20-1], ~dx25[W20-2:0], 12'd0})
+        + ((12+W21)'(6530) - ((12+W21)'(2696) << (W20-1)) - ((12+W21)'(5418) << (W20-1)));
+    logic [12+W21-1:0] rdn0_22_25_y;
+    assign rdn0_22_25_y = (12+W21)'({~dx22[W20-1], dx22[W20-2:0], 1'd0}) + (12+W21)'({dx22[W20-1], ~dx22[W20-2:0], 3'd0}) + (12+W21)'({dx22[W20-1], ~dx22[W20-2:0], 5'd0}) + (12+W21)'({~dx22[W20-1], dx22[W20-2:0], 8'd0}) + (12+W21)'({dx22[W20-1], ~dx22[W20-2:0], 10'd0}) + (12+W21)'({~dx22[W20-1], dx22[W20-2:0], 12'd0}) + (12+W21)'({~dx25[W20-1], dx25[W20-2:0], 3'd0}) + (12+W21)'({dx25[W20-1], ~dx25[W20-2:0], 7'd0}) + (12+W21)'({~dx25[W20-1], dx25[W20-2:0], 9'd0}) + (12+W21)'({~dx25[W20-1], dx25[W20-2:0], 11'd0})
+        + ((12+W21)'(3240) - ((12+W21)'(5418) << (W20-1)) - ((12+W21)'(2696) << (W20-1)));
+    logic [12+W21-1:0] rdn0_23_24_x;
+    assign rdn0_23_24_x = (12+W21)'({~dx23[W20-1], dx23[W20-2:0], 2'd0}) + (12+W21)'({~dx23[W20-1], dx23[W20-2:0], 4'd0}) + (12+W21)'({dx23[W20-1], ~dx23[W20-2:0], 6'd0}) + (12+W21)'({~dx23[W20-1], dx23[W20-2:0], 12'd0}) + (12+W21)'({dx24[W20-1], ~dx24[W20-2:0]}) + (12+W21)'({~dx24[W20-1], dx24[W20-2:0], 3'd0}) + (12+W21)'({~dx24[W20-1], dx24[W20-2:0], 5'd0}) + (12+W21)'({dx24[W20-1], ~dx24[W20-2:0], 7'd0}) + (12+W21)'({dx24[W20-1], ~dx24[W20-2:0], 9'd0})
+        + ((12+W21)'(2753) - ((12+W21)'(4180) << (W20-1)) - ((12+W21)'(681) << (W20-1)));
+    logic [12+W21-1:0] rdn0_23_24_y;
+    assign rdn0_23_24_y = (12+W21)'({~dx23[W20-1], dx23[W20-2:0]}) + (12+W21)'({dx23[W20-1], ~dx23[W20-2:0], 3'd0}) + (12+W21)'({dx23[W20-1], ~dx23[W20-2:0], 5'd0}) + (12+W21)'({~dx23[W20-1], dx23[W20-2:0], 7'd0}) + (12+W21)'({~dx23[W20-1], dx23[W20-2:0], 9'd0}) + (12+W21)'({~dx24[W20-1], dx24[W20-2:0], 2'd0}) + (12+W21)'({~dx24[W20-1], dx24[W20-2:0], 4'd0}) + (12+W21)'({dx24[W20-1], ~dx24[W20-2:0], 6'd0}) + (12+W21)'({~dx24[W20-1], dx24[W20-2:0], 12'd0})
+        + ((12+W21)'(2152) - ((12+W21)'(681) << (W20-1)) - ((12+W21)'(4180) << (W20-1)));
+    logic [12+W21-1:0] rdn0_8_15_x;
+    assign rdn0_8_15_x = (12+W21)'({~dx8[W20-1], dx8[W20-2:0]}) + (12+W21)'({~dx8[W20-1], dx8[W20-2:0], 4'd0}) + (12+W21)'({dx8[W20-1], ~dx8[W20-2:0], 7'd0}) + (12+W21)'({~dx8[W20-1], dx8[W20-2:0], 9'd0}) + (12+W21)'({~dx15[W20-1], dx15[W20-2:0], 2'd0}) + (12+W21)'({~dx15[W20-1], dx15[W20-2:0], 4'd0}) + (12+W21)'({dx15[W20-1], ~dx15[W20-2:0], 12'd0})
+        + ((12+W21)'(6272) - ((12+W21)'(657) << (W20-1)) - ((12+W21)'(4116) << (W20-1)));
+    logic [12+W21-1:0] rdn0_8_15_y;
+    assign rdn0_8_15_y = (12+W21)'({dx8[W20-1], ~dx8[W20-2:0], 2'd0}) + (12+W21)'({dx8[W20-1], ~dx8[W20-2:0], 4'd0}) + (12+W21)'({~dx8[W20-1], dx8[W20-2:0], 12'd0}) + (12+W21)'({~dx15[W20-1], dx15[W20-2:0]}) + (12+W21)'({~dx15[W20-1], dx15[W20-2:0], 4'd0}) + (12+W21)'({dx15[W20-1], ~dx15[W20-2:0], 7'd0}) + (12+W21)'({~dx15[W20-1], dx15[W20-2:0], 9'd0})
+        + ((12+W21)'(2196) - ((12+W21)'(4116) << (W20-1)) - ((12+W21)'(657) << (W20-1)));
+    logic [12+W21-1:0] rdn0_9_14_x;
+    assign rdn0_9_14_x = (12+W21)'({dx9[W20-1], ~dx9[W20-2:0], 1'd0}) + (12+W21)'({dx9[W20-1], ~dx9[W20-2:0], 5'd0}) + (12+W21)'({~dx9[W20-1], dx9[W20-2:0], 7'd0}) + (12+W21)'({dx9[W20-1], ~dx9[W20-2:0], 10'd0}) + (12+W21)'({~dx9[W20-1], dx9[W20-2:0], 12'd0}) + (12+W21)'({~dx14[W20-1], dx14[W20-2:0], 1'd0}) + (12+W21)'({dx14[W20-1], ~dx14[W20-2:0], 3'd0}) + (12+W21)'({dx14[W20-1], ~dx14[W20-2:0], 5'd0}) + (12+W21)'({dx14[W20-1], ~dx14[W20-2:0], 9'd0}) + (12+W21)'({dx14[W20-1], ~dx14[W20-2:0], 11'd0})
+        + ((12+W21)'(5706) - ((12+W21)'(5282) << (W20-1)) - ((12+W21)'(2602) << (W20-1)));
+    logic [12+W21-1:0] rdn0_9_14_y;
+    assign rdn0_9_14_y = (12+W21)'({dx9[W20-1], ~dx9[W20-2:0], 1'd0}) + (12+W21)'({~dx9[W20-1], dx9[W20-2:0], 3'd0}) + (12+W21)'({~dx9[W20-1], dx9[W20-2:0], 5'd0}) + (12+W21)'({~dx9[W20-1], dx9[W20-2:0], 9'd0}) + (12+W21)'({~dx9[W20-1], dx9[W20-2:0], 11'd0}) + (12+W21)'({dx14[W20-1], ~dx14[W20-2:0], 1'd0}) + (12+W21)'({dx14[W20-1], ~dx14[W20-2:0], 5'd0}) + (12+W21)'({~dx14[W20-1], dx14[W20-2:0], 7'd0}) + (12+W21)'({dx14[W20-1], ~dx14[W20-2:0], 10'd0}) + (12+W21)'({~dx14[W20-1], dx14[W20-2:0], 12'd0})
+        + ((12+W21)'(3108) - ((12+W21)'(2602) << (W20-1)) - ((12+W21)'(5282) << (W20-1)));
+    logic [12+W21-1:0] rdn0_10_13_x;
+    assign rdn0_10_13_x = (12+W21)'({dx10[W20-1], ~dx10[W20-2:0]}) + (12+W21)'({dx10[W20-1], ~dx10[W20-2:0], 2'd0}) + (12+W21)'({~dx10[W20-1], dx10[W20-2:0], 4'd0}) + (12+W21)'({dx10[W20-1], ~dx10[W20-2:0], 7'd0}) + (12+W21)'({~dx10[W20-1], dx10[W20-2:0], 11'd0}) + (12+W21)'({~dx13[W20-1], dx13[W20-2:0], 2'd0}) + (12+W21)'({dx13[W20-1], ~dx13[W20-2:0], 5'd0}) + (12+W21)'({~dx13[W20-1], dx13[W20-2:0], 9'd0}) + (12+W21)'({dx13[W20-1], ~dx13[W20-2:0], 12'd0})
+        + ((12+W21)'(6309) - ((12+W21)'(2197) << (W20-1)) - ((12+W21)'(4644) << (W20-1)));
+    logic [12+W21-1:0] rdn0_10_13_y;
+    assign rdn0_10_13_y = (12+W21)'({dx10[W20-1], ~dx10[W20-2:0], 2'd0}) + (12+W21)'({~dx10[W20-1], dx10[W20-2:0], 5'd0}) + (12+W21)'({dx10[W20-1], ~dx10[W20-2:0], 9'd0}) + (12+W21)'({~dx10[W20-1], dx10[W20-2:0], 12'd0}) + (12+W21)'({dx13[W20-1], ~dx13[W20-2:0]}) + (12+W21)'({dx13[W20-1], ~dx13[W20-2:0], 2'd0}) + (12+W21)'({~dx13[W20-1], dx13[W20-2:0], 4'd0}) + (12+W21)'({dx13[W20-1], ~dx13[W20-2:0], 7'd0}) + (12+W21)'({~dx13[W20-1], dx13[W20-2:0], 11'd0})
+        + ((12+W21)'(2697) - ((12+W21)'(4644) << (W20-1)) - ((12+W21)'(2197) << (W20-1)));
+    logic [12+W21-1:0] rdn0_11_12_x;
+    assign rdn0_11_12_x = (12+W21)'({~dx11[W20-1], dx11[W20-2:0], 4'd0}) + (12+W21)'({~dx11[W20-1], dx11[W20-2:0], 6'd0}) + (12+W21)'({dx11[W20-1], ~dx11[W20-2:0], 8'd0}) + (12+W21)'({~dx11[W20-1], dx11[W20-2:0], 12'd0}) + (12+W21)'({dx12[W20-1], ~dx12[W20-2:0]}) + (12+W21)'({dx12[W20-1], ~dx12[W20-2:0], 2'd0}) + (12+W21)'({dx12[W20-1], ~dx12[W20-2:0], 5'd0}) + (12+W21)'({dx12[W20-1], ~dx12[W20-2:0], 7'd0}) + (12+W21)'({dx12[W20-1], ~dx12[W20-2:0], 10'd0})
+        + ((12+W21)'(3493) - ((12+W21)'(4432) << (W20-1)) - ((12+W21)'(1189) << (W20-1)));
+    logic [12+W21-1:0] rdn0_11_12_y;
+    assign rdn0_11_12_y = (12+W21)'({~dx11[W20-1], dx11[W20-2:0]}) + (12+W21)'({~dx11[W20-1], dx11[W20-2:0], 2'd0}) + (12+W21)'({~dx11[W20-1], dx11[W20-2:0], 5'd0}) + (12+W21)'({~dx11[W20-1], dx11[W20-2:0], 7'd0}) + (12+W21)'({~dx11[W20-1], dx11[W20-2:0], 10'd0}) + (12+W21)'({~dx12[W20-1], dx12[W20-2:0], 4'd0}) + (12+W21)'({~dx12[W20-1], dx12[W20-2:0], 6'd0}) + (12+W21)'({dx12[W20-1], ~dx12[W20-2:0], 8'd0}) + (12+W21)'({~dx12[W20-1], dx12[W20-2:0], 12'd0})
+        + ((12+W21)'(2304) - ((12+W21)'(1189) << (W20-1)) - ((12+W21)'(4432) << (W20-1)));
+    logic [12+W21-1:0] rdn0_4_7_x;
+    assign rdn0_4_7_x = (12+W21)'({dx4[W20-1], ~dx4[W20-2:0]}) + (12+W21)'({~dx4[W20-1], dx4[W20-2:0], 5'd0}) + (12+W21)'({dx4[W20-1], ~dx4[W20-2:0], 8'd0}) + (12+W21)'({~dx4[W20-1], dx4[W20-2:0], 10'd0}) + (12+W21)'({dx7[W20-1], ~dx7[W20-2:0]}) + (12+W21)'({~dx7[W20-1], dx7[W20-2:0], 4'd0}) + (12+W21)'({~dx7[W20-1], dx7[W20-2:0], 6'd0}) + (12+W21)'({dx7[W20-1], ~dx7[W20-2:0], 12'd0})
+        + ((12+W21)'(6402) - ((12+W21)'(1313) << (W20-1)) - ((12+W21)'(4177) << (W20-1)));
+    logic [12+W21-1:0] rdn0_4_7_y;
+    assign rdn0_4_7_y = (12+W21)'({~dx4[W20-1], dx4[W20-2:0]}) + (12+W21)'({dx4[W20-1], ~dx4[W20-2:0], 4'd0}) + (12+W21)'({dx4[W20-1], ~dx4[W20-2:0], 6'd0}) + (12+W21)'({~dx4[W20-1], dx4[W20-2:0], 12'd0}) + (12+W21)'({dx7[W20-1], ~dx7[W20-2:0]}) + (12+W21)'({~dx7[W20-1], dx7[W20-2:0], 5'd0}) + (12+W21)'({dx7[W20-1], ~dx7[W20-2:0], 8'd0}) + (12+W21)'({~dx7[W20-1], dx7[W20-2:0], 10'd0})
+        + ((12+W21)'(2385) - ((12+W21)'(4177) << (W20-1)) - ((12+W21)'(1313) << (W20-1)));
+    logic [12+W21-1:0] rdn0_5_6_x;
+    assign rdn0_5_6_x = (12+W21)'({dx5[W20-1], ~dx5[W20-2:0], 1'd0}) + (12+W21)'({~dx5[W20-1], dx5[W20-2:0], 4'd0}) + (12+W21)'({~dx5[W20-1], dx5[W20-2:0], 6'd0}) + (12+W21)'({~dx5[W20-1], dx5[W20-2:0], 8'd0}) + (12+W21)'({dx5[W20-1], ~dx5[W20-2:0], 10'd0}) + (12+W21)'({~dx5[W20-1], dx5[W20-2:0], 12'd0}) + (12+W21)'({dx6[W20-1], ~dx6[W20-2:0], 2'd0}) + (12+W21)'({~dx6[W20-1], dx6[W20-2:0], 5'd0}) + (12+W21)'({dx6[W20-1], ~dx6[W20-2:0], 8'd0}) + (12+W21)'({dx6[W20-1], ~dx6[W20-2:0], 11'd0})
+        + ((12+W21)'(5382) - ((12+W21)'(5458) << (W20-1)) - ((12+W21)'(2340) << (W20-1)));
+    logic [12+W21-1:0] rdn0_5_6_y;
+    assign rdn0_5_6_y = (12+W21)'({~dx5[W20-1], dx5[W20-2:0], 2'd0}) + (12+W21)'({dx5[W20-1], ~dx5[W20-2:0], 5'd0}) + (12+W21)'({~dx5[W20-1], dx5[W20-2:0], 8'd0}) + (12+W21)'({~dx5[W20-1], dx5[W20-2:0], 11'd0}) + (12+W21)'({dx6[W20-1], ~dx6[W20-2:0], 1'd0}) + (12+W21)'({~dx6[W20-1], dx6[W20-2:0], 4'd0}) + (12+W21)'({~dx6[W20-1], dx6[W20-2:0], 6'd0}) + (12+W21)'({~dx6[W20-1], dx6[W20-2:0], 8'd0}) + (12+W21)'({dx6[W20-1], ~dx6[W20-2:0], 10'd0}) + (12+W21)'({~dx6[W20-1], dx6[W20-2:0], 12'd0})
+        + ((12+W21)'(3106) - ((12+W21)'(2340) << (W20-1)) - ((12+W21)'(5458) << (W20-1)));
+    logic signed [HW:0] rdn0_0_1_p, rdn0_0_1_q;
+    assign rdn0_0_1_p = (HW+1)'(dx0) - (HW+1)'(dx1);
+    assign rdn0_0_1_q = (HW+1)'(dx1) + (HW+1)'(dx0);
+    logic [12+W21-1:0] rdn0_0_1_x;
+    assign rdn0_0_1_x = (12+W21)'({~rdn0_0_1_p[(HW+1)-1], rdn0_0_1_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn0_0_1_p[(HW+1)-1], rdn0_0_1_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn0_0_1_p[(HW+1)-1], ~rdn0_0_1_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn0_0_1_p[(HW+1)-1], ~rdn0_0_1_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn0_0_1_p[(HW+1)-1], rdn0_0_1_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn0_0_1_y;
+    assign rdn0_0_1_y = (12+W21)'({~rdn0_0_1_q[(HW+1)-1], rdn0_0_1_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn0_0_1_q[(HW+1)-1], rdn0_0_1_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn0_0_1_q[(HW+1)-1], ~rdn0_0_1_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn0_0_1_q[(HW+1)-1], ~rdn0_0_1_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn0_0_1_q[(HW+1)-1], rdn0_0_1_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn0_2_3_x;
+    assign rdn0_2_3_x = (12+W21)'({dx2[W20-1], ~dx2[W20-2:0]}) + (12+W21)'({~dx2[W20-1], dx2[W20-2:0], 5'd0}) + (12+W21)'({dx2[W20-1], ~dx2[W20-2:0], 9'd0}) + (12+W21)'({~dx2[W20-1], dx2[W20-2:0], 11'd0}) + (12+W21)'({dx3[W20-1], ~dx3[W20-2:0], 3'd0}) + (12+W21)'({~dx3[W20-1], dx3[W20-2:0], 6'd0}) + (12+W21)'({~dx3[W20-1], dx3[W20-2:0], 8'd0}) + (12+W21)'({dx3[W20-1], ~dx3[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rdn0_2_3_y;
+    assign rdn0_2_3_y = (12+W21)'({~dx2[W20-1], dx2[W20-2:0], 3'd0}) + (12+W21)'({dx2[W20-1], ~dx2[W20-2:0], 6'd0}) + (12+W21)'({dx2[W20-1], ~dx2[W20-2:0], 8'd0}) + (12+W21)'({~dx2[W20-1], dx2[W20-2:0], 12'd0}) + (12+W21)'({dx3[W20-1], ~dx3[W20-2:0]}) + (12+W21)'({~dx3[W20-1], dx3[W20-2:0], 5'd0}) + (12+W21)'({dx3[W20-1], ~dx3[W20-2:0], 9'd0}) + (12+W21)'({~dx3[W20-1], dx3[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn2_62_33_x;
+    assign rdn2_62_33_x = (12+W21)'({~dn1_62[W20-1], dn1_62[W20-2:0]}) + (12+W21)'({~dn1_62[W20-1], dn1_62[W20-2:0], 4'd0}) + (12+W21)'({dn1_62[W20-1], ~dn1_62[W20-2:0], 7'd0}) + (12+W21)'({~dn1_62[W20-1], dn1_62[W20-2:0], 9'd0}) + (12+W21)'({~dn1_33[W20-1], dn1_33[W20-2:0], 2'd0}) + (12+W21)'({~dn1_33[W20-1], dn1_33[W20-2:0], 4'd0}) + (12+W21)'({dn1_33[W20-1], ~dn1_33[W20-2:0], 12'd0})
+        + ((12+W21)'(6272) - ((12+W21)'(657) << (W20-1)) - ((12+W21)'(4116) << (W20-1)));
+    logic [12+W21-1:0] rdn2_62_33_y;
+    assign rdn2_62_33_y = (12+W21)'({dn1_62[W20-1], ~dn1_62[W20-2:0], 2'd0}) + (12+W21)'({dn1_62[W20-1], ~dn1_62[W20-2:0], 4'd0}) + (12+W21)'({~dn1_62[W20-1], dn1_62[W20-2:0], 12'd0}) + (12+W21)'({~dn1_33[W20-1], dn1_33[W20-2:0]}) + (12+W21)'({~dn1_33[W20-1], dn1_33[W20-2:0], 4'd0}) + (12+W21)'({dn1_33[W20-1], ~dn1_33[W20-2:0], 7'd0}) + (12+W21)'({~dn1_33[W20-1], dn1_33[W20-2:0], 9'd0})
+        + ((12+W21)'(2196) - ((12+W21)'(4116) << (W20-1)) - ((12+W21)'(657) << (W20-1)));
+    logic [12+W21-1:0] rdn2_61_34_x;
+    assign rdn2_61_34_x = (12+W21)'({~dn1_61[W20-1], dn1_61[W20-2:0], 2'd0}) + (12+W21)'({~dn1_61[W20-1], dn1_61[W20-2:0], 4'd0}) + (12+W21)'({dn1_61[W20-1], ~dn1_61[W20-2:0], 12'd0}) + (12+W21)'({dn1_34[W20-1], ~dn1_34[W20-2:0]}) + (12+W21)'({dn1_34[W20-1], ~dn1_34[W20-2:0], 4'd0}) + (12+W21)'({~dn1_34[W20-1], dn1_34[W20-2:0], 7'd0}) + (12+W21)'({dn1_34[W20-1], ~dn1_34[W20-2:0], 9'd0})
+        + ((12+W21)'(6673) - ((12+W21)'(4116) << (W20-1)) - ((12+W21)'(657) << (W20-1)));
+    logic [12+W21-1:0] rdn2_61_34_y;
+    assign rdn2_61_34_y = (12+W21)'({~dn1_61[W20-1], dn1_61[W20-2:0]}) + (12+W21)'({~dn1_61[W20-1], dn1_61[W20-2:0], 4'd0}) + (12+W21)'({dn1_61[W20-1], ~dn1_61[W20-2:0], 7'd0}) + (12+W21)'({~dn1_61[W20-1], dn1_61[W20-2:0], 9'd0}) + (12+W21)'({~dn1_34[W20-1], dn1_34[W20-2:0], 2'd0}) + (12+W21)'({~dn1_34[W20-1], dn1_34[W20-2:0], 4'd0}) + (12+W21)'({dn1_34[W20-1], ~dn1_34[W20-2:0], 12'd0})
+        + ((12+W21)'(6272) - ((12+W21)'(657) << (W20-1)) - ((12+W21)'(4116) << (W20-1)));
+    logic [12+W21-1:0] rdn2_58_37_x;
+    assign rdn2_58_37_x = (12+W21)'({dn1_58[W20-1], ~dn1_58[W20-2:0], 1'd0}) + (12+W21)'({dn1_58[W20-1], ~dn1_58[W20-2:0], 5'd0}) + (12+W21)'({~dn1_58[W20-1], dn1_58[W20-2:0], 7'd0}) + (12+W21)'({dn1_58[W20-1], ~dn1_58[W20-2:0], 10'd0}) + (12+W21)'({~dn1_58[W20-1], dn1_58[W20-2:0], 12'd0}) + (12+W21)'({~dn1_37[W20-1], dn1_37[W20-2:0], 1'd0}) + (12+W21)'({dn1_37[W20-1], ~dn1_37[W20-2:0], 3'd0}) + (12+W21)'({dn1_37[W20-1], ~dn1_37[W20-2:0], 5'd0}) + (12+W21)'({dn1_37[W20-1], ~dn1_37[W20-2:0], 9'd0}) + (12+W21)'({dn1_37[W20-1], ~dn1_37[W20-2:0], 11'd0})
+        + ((12+W21)'(5706) - ((12+W21)'(5282) << (W20-1)) - ((12+W21)'(2602) << (W20-1)));
+    logic [12+W21-1:0] rdn2_58_37_y;
+    assign rdn2_58_37_y = (12+W21)'({dn1_58[W20-1], ~dn1_58[W20-2:0], 1'd0}) + (12+W21)'({~dn1_58[W20-1], dn1_58[W20-2:0], 3'd0}) + (12+W21)'({~dn1_58[W20-1], dn1_58[W20-2:0], 5'd0}) + (12+W21)'({~dn1_58[W20-1], dn1_58[W20-2:0], 9'd0}) + (12+W21)'({~dn1_58[W20-1], dn1_58[W20-2:0], 11'd0}) + (12+W21)'({dn1_37[W20-1], ~dn1_37[W20-2:0], 1'd0}) + (12+W21)'({dn1_37[W20-1], ~dn1_37[W20-2:0], 5'd0}) + (12+W21)'({~dn1_37[W20-1], dn1_37[W20-2:0], 7'd0}) + (12+W21)'({dn1_37[W20-1], ~dn1_37[W20-2:0], 10'd0}) + (12+W21)'({~dn1_37[W20-1], dn1_37[W20-2:0], 12'd0})
+        + ((12+W21)'(3108) - ((12+W21)'(2602) << (W20-1)) - ((12+W21)'(5282) << (W20-1)));
+    logic [12+W21-1:0] rdn2_57_38_x;
+    assign rdn2_57_38_x = (12+W21)'({~dn1_57[W20-1], dn1_57[W20-2:0], 1'd0}) + (12+W21)'({dn1_57[W20-1], ~dn1_57[W20-2:0], 3'd0}) + (12+W21)'({dn1_57[W20-1], ~dn1_57[W20-2:0], 5'd0}) + (12+W21)'({dn1_57[W20-1], ~dn1_57[W20-2:0], 9'd0}) + (12+W21)'({dn1_57[W20-1], ~dn1_57[W20-2:0], 11'd0}) + (12+W21)'({~dn1_38[W20-1], dn1_38[W20-2:0], 1'd0}) + (12+W21)'({~dn1_38[W20-1], dn1_38[W20-2:0], 5'd0}) + (12+W21)'({dn1_38[W20-1], ~dn1_38[W20-2:0], 7'd0}) + (12+W21)'({~dn1_38[W20-1], dn1_38[W20-2:0], 10'd0}) + (12+W21)'({dn1_38[W20-1], ~dn1_38[W20-2:0], 12'd0})
+        + ((12+W21)'(8872) - ((12+W21)'(2602) << (W20-1)) - ((12+W21)'(5282) << (W20-1)));
+    logic [12+W21-1:0] rdn2_57_38_y;
+    assign rdn2_57_38_y = (12+W21)'({dn1_57[W20-1], ~dn1_57[W20-2:0], 1'd0}) + (12+W21)'({dn1_57[W20-1], ~dn1_57[W20-2:0], 5'd0}) + (12+W21)'({~dn1_57[W20-1], dn1_57[W20-2:0], 7'd0}) + (12+W21)'({dn1_57[W20-1], ~dn1_57[W20-2:0], 10'd0}) + (12+W21)'({~dn1_57[W20-1], dn1_57[W20-2:0], 12'd0}) + (12+W21)'({~dn1_38[W20-1], dn1_38[W20-2:0], 1'd0}) + (12+W21)'({dn1_38[W20-1], ~dn1_38[W20-2:0], 3'd0}) + (12+W21)'({dn1_38[W20-1], ~dn1_38[W20-2:0], 5'd0}) + (12+W21)'({dn1_38[W20-1], ~dn1_38[W20-2:0], 9'd0}) + (12+W21)'({dn1_38[W20-1], ~dn1_38[W20-2:0], 11'd0})
+        + ((12+W21)'(5706) - ((12+W21)'(5282) << (W20-1)) - ((12+W21)'(2602) << (W20-1)));
+    logic [12+W21-1:0] rdn2_54_41_x;
+    assign rdn2_54_41_x = (12+W21)'({dn1_54[W20-1], ~dn1_54[W20-2:0]}) + (12+W21)'({dn1_54[W20-1], ~dn1_54[W20-2:0], 2'd0}) + (12+W21)'({~dn1_54[W20-1], dn1_54[W20-2:0], 4'd0}) + (12+W21)'({dn1_54[W20-1], ~dn1_54[W20-2:0], 7'd0}) + (12+W21)'({~dn1_54[W20-1], dn1_54[W20-2:0], 11'd0}) + (12+W21)'({~dn1_41[W20-1], dn1_41[W20-2:0], 2'd0}) + (12+W21)'({dn1_41[W20-1], ~dn1_41[W20-2:0], 5'd0}) + (12+W21)'({~dn1_41[W20-1], dn1_41[W20-2:0], 9'd0}) + (12+W21)'({dn1_41[W20-1], ~dn1_41[W20-2:0], 12'd0})
+        + ((12+W21)'(6309) - ((12+W21)'(2197) << (W20-1)) - ((12+W21)'(4644) << (W20-1)));
+    logic [12+W21-1:0] rdn2_54_41_y;
+    assign rdn2_54_41_y = (12+W21)'({dn1_54[W20-1], ~dn1_54[W20-2:0], 2'd0}) + (12+W21)'({~dn1_54[W20-1], dn1_54[W20-2:0], 5'd0}) + (12+W21)'({dn1_54[W20-1], ~dn1_54[W20-2:0], 9'd0}) + (12+W21)'({~dn1_54[W20-1], dn1_54[W20-2:0], 12'd0}) + (12+W21)'({dn1_41[W20-1], ~dn1_41[W20-2:0]}) + (12+W21)'({dn1_41[W20-1], ~dn1_41[W20-2:0], 2'd0}) + (12+W21)'({~dn1_41[W20-1], dn1_41[W20-2:0], 4'd0}) + (12+W21)'({dn1_41[W20-1], ~dn1_41[W20-2:0], 7'd0}) + (12+W21)'({~dn1_41[W20-1], dn1_41[W20-2:0], 11'd0})
+        + ((12+W21)'(2697) - ((12+W21)'(4644) << (W20-1)) - ((12+W21)'(2197) << (W20-1)));
+    logic [12+W21-1:0] rdn2_53_42_x;
+    assign rdn2_53_42_x = (12+W21)'({~dn1_53[W20-1], dn1_53[W20-2:0], 2'd0}) + (12+W21)'({dn1_53[W20-1], ~dn1_53[W20-2:0], 5'd0}) + (12+W21)'({~dn1_53[W20-1], dn1_53[W20-2:0], 9'd0}) + (12+W21)'({dn1_53[W20-1], ~dn1_53[W20-2:0], 12'd0}) + (12+W21)'({~dn1_42[W20-1], dn1_42[W20-2:0]}) + (12+W21)'({~dn1_42[W20-1], dn1_42[W20-2:0], 2'd0}) + (12+W21)'({dn1_42[W20-1], ~dn1_42[W20-2:0], 4'd0}) + (12+W21)'({~dn1_42[W20-1], dn1_42[W20-2:0], 7'd0}) + (12+W21)'({dn1_42[W20-1], ~dn1_42[W20-2:0], 11'd0})
+        + ((12+W21)'(8240) - ((12+W21)'(4644) << (W20-1)) - ((12+W21)'(2197) << (W20-1)));
+    logic [12+W21-1:0] rdn2_53_42_y;
+    assign rdn2_53_42_y = (12+W21)'({dn1_53[W20-1], ~dn1_53[W20-2:0]}) + (12+W21)'({dn1_53[W20-1], ~dn1_53[W20-2:0], 2'd0}) + (12+W21)'({~dn1_53[W20-1], dn1_53[W20-2:0], 4'd0}) + (12+W21)'({dn1_53[W20-1], ~dn1_53[W20-2:0], 7'd0}) + (12+W21)'({~dn1_53[W20-1], dn1_53[W20-2:0], 11'd0}) + (12+W21)'({~dn1_42[W20-1], dn1_42[W20-2:0], 2'd0}) + (12+W21)'({dn1_42[W20-1], ~dn1_42[W20-2:0], 5'd0}) + (12+W21)'({~dn1_42[W20-1], dn1_42[W20-2:0], 9'd0}) + (12+W21)'({dn1_42[W20-1], ~dn1_42[W20-2:0], 12'd0})
+        + ((12+W21)'(6309) - ((12+W21)'(2197) << (W20-1)) - ((12+W21)'(4644) << (W20-1)));
+    logic [12+W21-1:0] rdn2_50_45_x;
+    assign rdn2_50_45_x = (12+W21)'({~dn1_50[W20-1], dn1_50[W20-2:0], 4'd0}) + (12+W21)'({~dn1_50[W20-1], dn1_50[W20-2:0], 6'd0}) + (12+W21)'({dn1_50[W20-1], ~dn1_50[W20-2:0], 8'd0}) + (12+W21)'({~dn1_50[W20-1], dn1_50[W20-2:0], 12'd0}) + (12+W21)'({dn1_45[W20-1], ~dn1_45[W20-2:0]}) + (12+W21)'({dn1_45[W20-1], ~dn1_45[W20-2:0], 2'd0}) + (12+W21)'({dn1_45[W20-1], ~dn1_45[W20-2:0], 5'd0}) + (12+W21)'({dn1_45[W20-1], ~dn1_45[W20-2:0], 7'd0}) + (12+W21)'({dn1_45[W20-1], ~dn1_45[W20-2:0], 10'd0})
+        + ((12+W21)'(3493) - ((12+W21)'(4432) << (W20-1)) - ((12+W21)'(1189) << (W20-1)));
+    logic [12+W21-1:0] rdn2_50_45_y;
+    assign rdn2_50_45_y = (12+W21)'({~dn1_50[W20-1], dn1_50[W20-2:0]}) + (12+W21)'({~dn1_50[W20-1], dn1_50[W20-2:0], 2'd0}) + (12+W21)'({~dn1_50[W20-1], dn1_50[W20-2:0], 5'd0}) + (12+W21)'({~dn1_50[W20-1], dn1_50[W20-2:0], 7'd0}) + (12+W21)'({~dn1_50[W20-1], dn1_50[W20-2:0], 10'd0}) + (12+W21)'({~dn1_45[W20-1], dn1_45[W20-2:0], 4'd0}) + (12+W21)'({~dn1_45[W20-1], dn1_45[W20-2:0], 6'd0}) + (12+W21)'({dn1_45[W20-1], ~dn1_45[W20-2:0], 8'd0}) + (12+W21)'({~dn1_45[W20-1], dn1_45[W20-2:0], 12'd0})
+        + ((12+W21)'(2304) - ((12+W21)'(1189) << (W20-1)) - ((12+W21)'(4432) << (W20-1)));
+    logic [12+W21-1:0] rdn2_49_46_x;
+    assign rdn2_49_46_x = (12+W21)'({dn1_49[W20-1], ~dn1_49[W20-2:0]}) + (12+W21)'({dn1_49[W20-1], ~dn1_49[W20-2:0], 2'd0}) + (12+W21)'({dn1_49[W20-1], ~dn1_49[W20-2:0], 5'd0}) + (12+W21)'({dn1_49[W20-1], ~dn1_49[W20-2:0], 7'd0}) + (12+W21)'({dn1_49[W20-1], ~dn1_49[W20-2:0], 10'd0}) + (12+W21)'({dn1_46[W20-1], ~dn1_46[W20-2:0], 4'd0}) + (12+W21)'({dn1_46[W20-1], ~dn1_46[W20-2:0], 6'd0}) + (12+W21)'({~dn1_46[W20-1], dn1_46[W20-2:0], 8'd0}) + (12+W21)'({dn1_46[W20-1], ~dn1_46[W20-2:0], 12'd0})
+        + ((12+W21)'(7413) - ((12+W21)'(1189) << (W20-1)) - ((12+W21)'(4432) << (W20-1)));
+    logic [12+W21-1:0] rdn2_49_46_y;
+    assign rdn2_49_46_y = (12+W21)'({~dn1_49[W20-1], dn1_49[W20-2:0], 4'd0}) + (12+W21)'({~dn1_49[W20-1], dn1_49[W20-2:0], 6'd0}) + (12+W21)'({dn1_49[W20-1], ~dn1_49[W20-2:0], 8'd0}) + (12+W21)'({~dn1_49[W20-1], dn1_49[W20-2:0], 12'd0}) + (12+W21)'({dn1_46[W20-1], ~dn1_46[W20-2:0]}) + (12+W21)'({dn1_46[W20-1], ~dn1_46[W20-2:0], 2'd0}) + (12+W21)'({dn1_46[W20-1], ~dn1_46[W20-2:0], 5'd0}) + (12+W21)'({dn1_46[W20-1], ~dn1_46[W20-2:0], 7'd0}) + (12+W21)'({dn1_46[W20-1], ~dn1_46[W20-2:0], 10'd0})
+        + ((12+W21)'(3493) - ((12+W21)'(4432) << (W20-1)) - ((12+W21)'(1189) << (W20-1)));
+    logic [12+W21-1:0] rdn2_30_17_x;
+    assign rdn2_30_17_x = (12+W21)'({dn1_30[W20-1], ~dn1_30[W20-2:0]}) + (12+W21)'({~dn1_30[W20-1], dn1_30[W20-2:0], 5'd0}) + (12+W21)'({dn1_30[W20-1], ~dn1_30[W20-2:0], 8'd0}) + (12+W21)'({~dn1_30[W20-1], dn1_30[W20-2:0], 10'd0}) + (12+W21)'({dn1_17[W20-1], ~dn1_17[W20-2:0]}) + (12+W21)'({~dn1_17[W20-1], dn1_17[W20-2:0], 4'd0}) + (12+W21)'({~dn1_17[W20-1], dn1_17[W20-2:0], 6'd0}) + (12+W21)'({dn1_17[W20-1], ~dn1_17[W20-2:0], 12'd0})
+        + ((12+W21)'(6402) - ((12+W21)'(1313) << (W20-1)) - ((12+W21)'(4177) << (W20-1)));
+    logic [12+W21-1:0] rdn2_30_17_y;
+    assign rdn2_30_17_y = (12+W21)'({~dn1_30[W20-1], dn1_30[W20-2:0]}) + (12+W21)'({dn1_30[W20-1], ~dn1_30[W20-2:0], 4'd0}) + (12+W21)'({dn1_30[W20-1], ~dn1_30[W20-2:0], 6'd0}) + (12+W21)'({~dn1_30[W20-1], dn1_30[W20-2:0], 12'd0}) + (12+W21)'({dn1_17[W20-1], ~dn1_17[W20-2:0]}) + (12+W21)'({~dn1_17[W20-1], dn1_17[W20-2:0], 5'd0}) + (12+W21)'({dn1_17[W20-1], ~dn1_17[W20-2:0], 8'd0}) + (12+W21)'({~dn1_17[W20-1], dn1_17[W20-2:0], 10'd0})
+        + ((12+W21)'(2385) - ((12+W21)'(4177) << (W20-1)) - ((12+W21)'(1313) << (W20-1)));
+    logic [12+W21-1:0] rdn2_29_18_x;
+    assign rdn2_29_18_x = (12+W21)'({dn1_29[W20-1], ~dn1_29[W20-2:0]}) + (12+W21)'({~dn1_29[W20-1], dn1_29[W20-2:0], 4'd0}) + (12+W21)'({~dn1_29[W20-1], dn1_29[W20-2:0], 6'd0}) + (12+W21)'({dn1_29[W20-1], ~dn1_29[W20-2:0], 12'd0}) + (12+W21)'({~dn1_18[W20-1], dn1_18[W20-2:0]}) + (12+W21)'({dn1_18[W20-1], ~dn1_18[W20-2:0], 5'd0}) + (12+W21)'({~dn1_18[W20-1], dn1_18[W20-2:0], 8'd0}) + (12+W21)'({dn1_18[W20-1], ~dn1_18[W20-2:0], 10'd0})
+        + ((12+W21)'(7201) - ((12+W21)'(4177) << (W20-1)) - ((12+W21)'(1313) << (W20-1)));
+    logic [12+W21-1:0] rdn2_29_18_y;
+    assign rdn2_29_18_y = (12+W21)'({dn1_29[W20-1], ~dn1_29[W20-2:0]}) + (12+W21)'({~dn1_29[W20-1], dn1_29[W20-2:0], 5'd0}) + (12+W21)'({dn1_29[W20-1], ~dn1_29[W20-2:0], 8'd0}) + (12+W21)'({~dn1_29[W20-1], dn1_29[W20-2:0], 10'd0}) + (12+W21)'({dn1_18[W20-1], ~dn1_18[W20-2:0]}) + (12+W21)'({~dn1_18[W20-1], dn1_18[W20-2:0], 4'd0}) + (12+W21)'({~dn1_18[W20-1], dn1_18[W20-2:0], 6'd0}) + (12+W21)'({dn1_18[W20-1], ~dn1_18[W20-2:0], 12'd0})
+        + ((12+W21)'(6402) - ((12+W21)'(1313) << (W20-1)) - ((12+W21)'(4177) << (W20-1)));
+    logic [12+W21-1:0] rdn2_26_21_x;
+    assign rdn2_26_21_x = (12+W21)'({dn1_26[W20-1], ~dn1_26[W20-2:0], 1'd0}) + (12+W21)'({~dn1_26[W20-1], dn1_26[W20-2:0], 4'd0}) + (12+W21)'({~dn1_26[W20-1], dn1_26[W20-2:0], 6'd0}) + (12+W21)'({~dn1_26[W20-1], dn1_26[W20-2:0], 8'd0}) + (12+W21)'({dn1_26[W20-1], ~dn1_26[W20-2:0], 10'd0}) + (12+W21)'({~dn1_26[W20-1], dn1_26[W20-2:0], 12'd0}) + (12+W21)'({dn1_21[W20-1], ~dn1_21[W20-2:0], 2'd0}) + (12+W21)'({~dn1_21[W20-1], dn1_21[W20-2:0], 5'd0}) + (12+W21)'({dn1_21[W20-1], ~dn1_21[W20-2:0], 8'd0}) + (12+W21)'({dn1_21[W20-1], ~dn1_21[W20-2:0], 11'd0})
+        + ((12+W21)'(5382) - ((12+W21)'(5458) << (W20-1)) - ((12+W21)'(2340) << (W20-1)));
+    logic [12+W21-1:0] rdn2_26_21_y;
+    assign rdn2_26_21_y = (12+W21)'({~dn1_26[W20-1], dn1_26[W20-2:0], 2'd0}) + (12+W21)'({dn1_26[W20-1], ~dn1_26[W20-2:0], 5'd0}) + (12+W21)'({~dn1_26[W20-1], dn1_26[W20-2:0], 8'd0}) + (12+W21)'({~dn1_26[W20-1], dn1_26[W20-2:0], 11'd0}) + (12+W21)'({dn1_21[W20-1], ~dn1_21[W20-2:0], 1'd0}) + (12+W21)'({~dn1_21[W20-1], dn1_21[W20-2:0], 4'd0}) + (12+W21)'({~dn1_21[W20-1], dn1_21[W20-2:0], 6'd0}) + (12+W21)'({~dn1_21[W20-1], dn1_21[W20-2:0], 8'd0}) + (12+W21)'({dn1_21[W20-1], ~dn1_21[W20-2:0], 10'd0}) + (12+W21)'({~dn1_21[W20-1], dn1_21[W20-2:0], 12'd0})
+        + ((12+W21)'(3106) - ((12+W21)'(2340) << (W20-1)) - ((12+W21)'(5458) << (W20-1)));
+    logic [12+W21-1:0] rdn2_25_22_x;
+    assign rdn2_25_22_x = (12+W21)'({dn1_25[W20-1], ~dn1_25[W20-2:0], 2'd0}) + (12+W21)'({~dn1_25[W20-1], dn1_25[W20-2:0], 5'd0}) + (12+W21)'({dn1_25[W20-1], ~dn1_25[W20-2:0], 8'd0}) + (12+W21)'({dn1_25[W20-1], ~dn1_25[W20-2:0], 11'd0}) + (12+W21)'({~dn1_22[W20-1], dn1_22[W20-2:0], 1'd0}) + (12+W21)'({dn1_22[W20-1], ~dn1_22[W20-2:0], 4'd0}) + (12+W21)'({dn1_22[W20-1], ~dn1_22[W20-2:0], 6'd0}) + (12+W21)'({dn1_22[W20-1], ~dn1_22[W20-2:0], 8'd0}) + (12+W21)'({~dn1_22[W20-1], dn1_22[W20-2:0], 10'd0}) + (12+W21)'({dn1_22[W20-1], ~dn1_22[W20-2:0], 12'd0})
+        + ((12+W21)'(8788) - ((12+W21)'(2340) << (W20-1)) - ((12+W21)'(5458) << (W20-1)));
+    logic [12+W21-1:0] rdn2_25_22_y;
+    assign rdn2_25_22_y = (12+W21)'({dn1_25[W20-1], ~dn1_25[W20-2:0], 1'd0}) + (12+W21)'({~dn1_25[W20-1], dn1_25[W20-2:0], 4'd0}) + (12+W21)'({~dn1_25[W20-1], dn1_25[W20-2:0], 6'd0}) + (12+W21)'({~dn1_25[W20-1], dn1_25[W20-2:0], 8'd0}) + (12+W21)'({dn1_25[W20-1], ~dn1_25[W20-2:0], 10'd0}) + (12+W21)'({~dn1_25[W20-1], dn1_25[W20-2:0], 12'd0}) + (12+W21)'({dn1_22[W20-1], ~dn1_22[W20-2:0], 2'd0}) + (12+W21)'({~dn1_22[W20-1], dn1_22[W20-2:0], 5'd0}) + (12+W21)'({dn1_22[W20-1], ~dn1_22[W20-2:0], 8'd0}) + (12+W21)'({dn1_22[W20-1], ~dn1_22[W20-2:0], 11'd0})
+        + ((12+W21)'(5382) - ((12+W21)'(5458) << (W20-1)) - ((12+W21)'(2340) << (W20-1)));
+    logic [12+W21-1:0] rdn2_14_9_x;
+    assign rdn2_14_9_x = (12+W21)'({dn1_14[W20-1], ~dn1_14[W20-2:0]}) + (12+W21)'({~dn1_14[W20-1], dn1_14[W20-2:0], 5'd0}) + (12+W21)'({dn1_14[W20-1], ~dn1_14[W20-2:0], 9'd0}) + (12+W21)'({~dn1_14[W20-1], dn1_14[W20-2:0], 11'd0}) + (12+W21)'({dn1_9[W20-1], ~dn1_9[W20-2:0], 3'd0}) + (12+W21)'({~dn1_9[W20-1], dn1_9[W20-2:0], 6'd0}) + (12+W21)'({~dn1_9[W20-1], dn1_9[W20-2:0], 8'd0}) + (12+W21)'({dn1_9[W20-1], ~dn1_9[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rdn2_14_9_y;
+    assign rdn2_14_9_y = (12+W21)'({~dn1_14[W20-1], dn1_14[W20-2:0], 3'd0}) + (12+W21)'({dn1_14[W20-1], ~dn1_14[W20-2:0], 6'd0}) + (12+W21)'({dn1_14[W20-1], ~dn1_14[W20-2:0], 8'd0}) + (12+W21)'({~dn1_14[W20-1], dn1_14[W20-2:0], 12'd0}) + (12+W21)'({dn1_9[W20-1], ~dn1_9[W20-2:0]}) + (12+W21)'({~dn1_9[W20-1], dn1_9[W20-2:0], 5'd0}) + (12+W21)'({dn1_9[W20-1], ~dn1_9[W20-2:0], 9'd0}) + (12+W21)'({~dn1_9[W20-1], dn1_9[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn2_13_10_x;
+    assign rdn2_13_10_x = (12+W21)'({dn1_13[W20-1], ~dn1_13[W20-2:0], 3'd0}) + (12+W21)'({~dn1_13[W20-1], dn1_13[W20-2:0], 6'd0}) + (12+W21)'({~dn1_13[W20-1], dn1_13[W20-2:0], 8'd0}) + (12+W21)'({dn1_13[W20-1], ~dn1_13[W20-2:0], 12'd0}) + (12+W21)'({~dn1_10[W20-1], dn1_10[W20-2:0]}) + (12+W21)'({dn1_10[W20-1], ~dn1_10[W20-2:0], 5'd0}) + (12+W21)'({~dn1_10[W20-1], dn1_10[W20-2:0], 9'd0}) + (12+W21)'({dn1_10[W20-1], ~dn1_10[W20-2:0], 11'd0})
+        + ((12+W21)'(8232) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn2_13_10_y;
+    assign rdn2_13_10_y = (12+W21)'({dn1_13[W20-1], ~dn1_13[W20-2:0]}) + (12+W21)'({~dn1_13[W20-1], dn1_13[W20-2:0], 5'd0}) + (12+W21)'({dn1_13[W20-1], ~dn1_13[W20-2:0], 9'd0}) + (12+W21)'({~dn1_13[W20-1], dn1_13[W20-2:0], 11'd0}) + (12+W21)'({dn1_10[W20-1], ~dn1_10[W20-2:0], 3'd0}) + (12+W21)'({~dn1_10[W20-1], dn1_10[W20-2:0], 6'd0}) + (12+W21)'({~dn1_10[W20-1], dn1_10[W20-2:0], 8'd0}) + (12+W21)'({dn1_10[W20-1], ~dn1_10[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic signed [HW:0] rdn2_6_5_p, rdn2_6_5_q;
+    assign rdn2_6_5_p = (HW+1)'(dn1_6) - (HW+1)'(dn1_5);
+    assign rdn2_6_5_q = (HW+1)'(dn1_5) + (HW+1)'(dn1_6);
+    logic [12+W21-1:0] rdn2_6_5_x;
+    assign rdn2_6_5_x = (12+W21)'({~rdn2_6_5_p[(HW+1)-1], rdn2_6_5_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn2_6_5_p[(HW+1)-1], rdn2_6_5_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn2_6_5_p[(HW+1)-1], ~rdn2_6_5_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn2_6_5_p[(HW+1)-1], ~rdn2_6_5_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn2_6_5_p[(HW+1)-1], rdn2_6_5_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn2_6_5_y;
+    assign rdn2_6_5_y = (12+W21)'({~rdn2_6_5_q[(HW+1)-1], rdn2_6_5_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn2_6_5_q[(HW+1)-1], rdn2_6_5_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn2_6_5_q[(HW+1)-1], ~rdn2_6_5_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn2_6_5_q[(HW+1)-1], ~rdn2_6_5_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn2_6_5_q[(HW+1)-1], rdn2_6_5_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn3_60_35_x;
+    assign rdn3_60_35_x = (12+W21)'({dn2_60[W20-1], ~dn2_60[W20-2:0]}) + (12+W21)'({~dn2_60[W20-1], dn2_60[W20-2:0], 5'd0}) + (12+W21)'({dn2_60[W20-1], ~dn2_60[W20-2:0], 8'd0}) + (12+W21)'({~dn2_60[W20-1], dn2_60[W20-2:0], 10'd0}) + (12+W21)'({dn2_35[W20-1], ~dn2_35[W20-2:0]}) + (12+W21)'({~dn2_35[W20-1], dn2_35[W20-2:0], 4'd0}) + (12+W21)'({~dn2_35[W20-1], dn2_35[W20-2:0], 6'd0}) + (12+W21)'({dn2_35[W20-1], ~dn2_35[W20-2:0], 12'd0})
+        + ((12+W21)'(6402) - ((12+W21)'(1313) << (W20-1)) - ((12+W21)'(4177) << (W20-1)));
+    logic [12+W21-1:0] rdn3_60_35_y;
+    assign rdn3_60_35_y = (12+W21)'({~dn2_60[W20-1], dn2_60[W20-2:0]}) + (12+W21)'({dn2_60[W20-1], ~dn2_60[W20-2:0], 4'd0}) + (12+W21)'({dn2_60[W20-1], ~dn2_60[W20-2:0], 6'd0}) + (12+W21)'({~dn2_60[W20-1], dn2_60[W20-2:0], 12'd0}) + (12+W21)'({dn2_35[W20-1], ~dn2_35[W20-2:0]}) + (12+W21)'({~dn2_35[W20-1], dn2_35[W20-2:0], 5'd0}) + (12+W21)'({dn2_35[W20-1], ~dn2_35[W20-2:0], 8'd0}) + (12+W21)'({~dn2_35[W20-1], dn2_35[W20-2:0], 10'd0})
+        + ((12+W21)'(2385) - ((12+W21)'(4177) << (W20-1)) - ((12+W21)'(1313) << (W20-1)));
+    logic [12+W21-1:0] rdn3_59_36_x;
+    assign rdn3_59_36_x = (12+W21)'({dn2_59[W20-1], ~dn2_59[W20-2:0]}) + (12+W21)'({~dn2_59[W20-1], dn2_59[W20-2:0], 4'd0}) + (12+W21)'({~dn2_59[W20-1], dn2_59[W20-2:0], 6'd0}) + (12+W21)'({dn2_59[W20-1], ~dn2_59[W20-2:0], 12'd0}) + (12+W21)'({~dn2_36[W20-1], dn2_36[W20-2:0]}) + (12+W21)'({dn2_36[W20-1], ~dn2_36[W20-2:0], 5'd0}) + (12+W21)'({~dn2_36[W20-1], dn2_36[W20-2:0], 8'd0}) + (12+W21)'({dn2_36[W20-1], ~dn2_36[W20-2:0], 10'd0})
+        + ((12+W21)'(7201) - ((12+W21)'(4177) << (W20-1)) - ((12+W21)'(1313) << (W20-1)));
+    logic [12+W21-1:0] rdn3_59_36_y;
+    assign rdn3_59_36_y = (12+W21)'({dn2_59[W20-1], ~dn2_59[W20-2:0]}) + (12+W21)'({~dn2_59[W20-1], dn2_59[W20-2:0], 5'd0}) + (12+W21)'({dn2_59[W20-1], ~dn2_59[W20-2:0], 8'd0}) + (12+W21)'({~dn2_59[W20-1], dn2_59[W20-2:0], 10'd0}) + (12+W21)'({dn2_36[W20-1], ~dn2_36[W20-2:0]}) + (12+W21)'({~dn2_36[W20-1], dn2_36[W20-2:0], 4'd0}) + (12+W21)'({~dn2_36[W20-1], dn2_36[W20-2:0], 6'd0}) + (12+W21)'({dn2_36[W20-1], ~dn2_36[W20-2:0], 12'd0})
+        + ((12+W21)'(6402) - ((12+W21)'(1313) << (W20-1)) - ((12+W21)'(4177) << (W20-1)));
+    logic [12+W21-1:0] rdn3_52_43_x;
+    assign rdn3_52_43_x = (12+W21)'({dn2_52[W20-1], ~dn2_52[W20-2:0], 1'd0}) + (12+W21)'({~dn2_52[W20-1], dn2_52[W20-2:0], 4'd0}) + (12+W21)'({~dn2_52[W20-1], dn2_52[W20-2:0], 6'd0}) + (12+W21)'({~dn2_52[W20-1], dn2_52[W20-2:0], 8'd0}) + (12+W21)'({dn2_52[W20-1], ~dn2_52[W20-2:0], 10'd0}) + (12+W21)'({~dn2_52[W20-1], dn2_52[W20-2:0], 12'd0}) + (12+W21)'({dn2_43[W20-1], ~dn2_43[W20-2:0], 2'd0}) + (12+W21)'({~dn2_43[W20-1], dn2_43[W20-2:0], 5'd0}) + (12+W21)'({dn2_43[W20-1], ~dn2_43[W20-2:0], 8'd0}) + (12+W21)'({dn2_43[W20-1], ~dn2_43[W20-2:0], 11'd0})
+        + ((12+W21)'(5382) - ((12+W21)'(5458) << (W20-1)) - ((12+W21)'(2340) << (W20-1)));
+    logic [12+W21-1:0] rdn3_52_43_y;
+    assign rdn3_52_43_y = (12+W21)'({~dn2_52[W20-1], dn2_52[W20-2:0], 2'd0}) + (12+W21)'({dn2_52[W20-1], ~dn2_52[W20-2:0], 5'd0}) + (12+W21)'({~dn2_52[W20-1], dn2_52[W20-2:0], 8'd0}) + (12+W21)'({~dn2_52[W20-1], dn2_52[W20-2:0], 11'd0}) + (12+W21)'({dn2_43[W20-1], ~dn2_43[W20-2:0], 1'd0}) + (12+W21)'({~dn2_43[W20-1], dn2_43[W20-2:0], 4'd0}) + (12+W21)'({~dn2_43[W20-1], dn2_43[W20-2:0], 6'd0}) + (12+W21)'({~dn2_43[W20-1], dn2_43[W20-2:0], 8'd0}) + (12+W21)'({dn2_43[W20-1], ~dn2_43[W20-2:0], 10'd0}) + (12+W21)'({~dn2_43[W20-1], dn2_43[W20-2:0], 12'd0})
+        + ((12+W21)'(3106) - ((12+W21)'(2340) << (W20-1)) - ((12+W21)'(5458) << (W20-1)));
+    logic [12+W21-1:0] rdn3_51_44_x;
+    assign rdn3_51_44_x = (12+W21)'({dn2_51[W20-1], ~dn2_51[W20-2:0], 2'd0}) + (12+W21)'({~dn2_51[W20-1], dn2_51[W20-2:0], 5'd0}) + (12+W21)'({dn2_51[W20-1], ~dn2_51[W20-2:0], 8'd0}) + (12+W21)'({dn2_51[W20-1], ~dn2_51[W20-2:0], 11'd0}) + (12+W21)'({~dn2_44[W20-1], dn2_44[W20-2:0], 1'd0}) + (12+W21)'({dn2_44[W20-1], ~dn2_44[W20-2:0], 4'd0}) + (12+W21)'({dn2_44[W20-1], ~dn2_44[W20-2:0], 6'd0}) + (12+W21)'({dn2_44[W20-1], ~dn2_44[W20-2:0], 8'd0}) + (12+W21)'({~dn2_44[W20-1], dn2_44[W20-2:0], 10'd0}) + (12+W21)'({dn2_44[W20-1], ~dn2_44[W20-2:0], 12'd0})
+        + ((12+W21)'(8788) - ((12+W21)'(2340) << (W20-1)) - ((12+W21)'(5458) << (W20-1)));
+    logic [12+W21-1:0] rdn3_51_44_y;
+    assign rdn3_51_44_y = (12+W21)'({dn2_51[W20-1], ~dn2_51[W20-2:0], 1'd0}) + (12+W21)'({~dn2_51[W20-1], dn2_51[W20-2:0], 4'd0}) + (12+W21)'({~dn2_51[W20-1], dn2_51[W20-2:0], 6'd0}) + (12+W21)'({~dn2_51[W20-1], dn2_51[W20-2:0], 8'd0}) + (12+W21)'({dn2_51[W20-1], ~dn2_51[W20-2:0], 10'd0}) + (12+W21)'({~dn2_51[W20-1], dn2_51[W20-2:0], 12'd0}) + (12+W21)'({dn2_44[W20-1], ~dn2_44[W20-2:0], 2'd0}) + (12+W21)'({~dn2_44[W20-1], dn2_44[W20-2:0], 5'd0}) + (12+W21)'({dn2_44[W20-1], ~dn2_44[W20-2:0], 8'd0}) + (12+W21)'({dn2_44[W20-1], ~dn2_44[W20-2:0], 11'd0})
+        + ((12+W21)'(5382) - ((12+W21)'(5458) << (W20-1)) - ((12+W21)'(2340) << (W20-1)));
+    logic [12+W21-1:0] rdn3_28_19_x;
+    assign rdn3_28_19_x = (12+W21)'({dn2_28[W20-1], ~dn2_28[W20-2:0]}) + (12+W21)'({~dn2_28[W20-1], dn2_28[W20-2:0], 5'd0}) + (12+W21)'({dn2_28[W20-1], ~dn2_28[W20-2:0], 9'd0}) + (12+W21)'({~dn2_28[W20-1], dn2_28[W20-2:0], 11'd0}) + (12+W21)'({dn2_19[W20-1], ~dn2_19[W20-2:0], 3'd0}) + (12+W21)'({~dn2_19[W20-1], dn2_19[W20-2:0], 6'd0}) + (12+W21)'({~dn2_19[W20-1], dn2_19[W20-2:0], 8'd0}) + (12+W21)'({dn2_19[W20-1], ~dn2_19[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rdn3_28_19_y;
+    assign rdn3_28_19_y = (12+W21)'({~dn2_28[W20-1], dn2_28[W20-2:0], 3'd0}) + (12+W21)'({dn2_28[W20-1], ~dn2_28[W20-2:0], 6'd0}) + (12+W21)'({dn2_28[W20-1], ~dn2_28[W20-2:0], 8'd0}) + (12+W21)'({~dn2_28[W20-1], dn2_28[W20-2:0], 12'd0}) + (12+W21)'({dn2_19[W20-1], ~dn2_19[W20-2:0]}) + (12+W21)'({~dn2_19[W20-1], dn2_19[W20-2:0], 5'd0}) + (12+W21)'({dn2_19[W20-1], ~dn2_19[W20-2:0], 9'd0}) + (12+W21)'({~dn2_19[W20-1], dn2_19[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn3_27_20_x;
+    assign rdn3_27_20_x = (12+W21)'({dn2_27[W20-1], ~dn2_27[W20-2:0], 3'd0}) + (12+W21)'({~dn2_27[W20-1], dn2_27[W20-2:0], 6'd0}) + (12+W21)'({~dn2_27[W20-1], dn2_27[W20-2:0], 8'd0}) + (12+W21)'({dn2_27[W20-1], ~dn2_27[W20-2:0], 12'd0}) + (12+W21)'({~dn2_20[W20-1], dn2_20[W20-2:0]}) + (12+W21)'({dn2_20[W20-1], ~dn2_20[W20-2:0], 5'd0}) + (12+W21)'({~dn2_20[W20-1], dn2_20[W20-2:0], 9'd0}) + (12+W21)'({dn2_20[W20-1], ~dn2_20[W20-2:0], 11'd0})
+        + ((12+W21)'(8232) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn3_27_20_y;
+    assign rdn3_27_20_y = (12+W21)'({dn2_27[W20-1], ~dn2_27[W20-2:0]}) + (12+W21)'({~dn2_27[W20-1], dn2_27[W20-2:0], 5'd0}) + (12+W21)'({dn2_27[W20-1], ~dn2_27[W20-2:0], 9'd0}) + (12+W21)'({~dn2_27[W20-1], dn2_27[W20-2:0], 11'd0}) + (12+W21)'({dn2_20[W20-1], ~dn2_20[W20-2:0], 3'd0}) + (12+W21)'({~dn2_20[W20-1], dn2_20[W20-2:0], 6'd0}) + (12+W21)'({~dn2_20[W20-1], dn2_20[W20-2:0], 8'd0}) + (12+W21)'({dn2_20[W20-1], ~dn2_20[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic signed [HW:0] rdn3_12_11_p, rdn3_12_11_q;
+    assign rdn3_12_11_p = (HW+1)'(dn2_12) - (HW+1)'(dn2_11);
+    assign rdn3_12_11_q = (HW+1)'(dn2_11) + (HW+1)'(dn2_12);
+    logic [12+W21-1:0] rdn3_12_11_x;
+    assign rdn3_12_11_x = (12+W21)'({~rdn3_12_11_p[(HW+1)-1], rdn3_12_11_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn3_12_11_p[(HW+1)-1], rdn3_12_11_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn3_12_11_p[(HW+1)-1], ~rdn3_12_11_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn3_12_11_p[(HW+1)-1], ~rdn3_12_11_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn3_12_11_p[(HW+1)-1], rdn3_12_11_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn3_12_11_y;
+    assign rdn3_12_11_y = (12+W21)'({~rdn3_12_11_q[(HW+1)-1], rdn3_12_11_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn3_12_11_q[(HW+1)-1], rdn3_12_11_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn3_12_11_q[(HW+1)-1], ~rdn3_12_11_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn3_12_11_q[(HW+1)-1], ~rdn3_12_11_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn3_12_11_q[(HW+1)-1], rdn3_12_11_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn4_61_34_x;
+    assign rdn4_61_34_x = (12+W21)'({dn3_61[W20-1], ~dn3_61[W20-2:0]}) + (12+W21)'({~dn3_61[W20-1], dn3_61[W20-2:0], 5'd0}) + (12+W21)'({dn3_61[W20-1], ~dn3_61[W20-2:0], 8'd0}) + (12+W21)'({~dn3_61[W20-1], dn3_61[W20-2:0], 10'd0}) + (12+W21)'({dn3_34[W20-1], ~dn3_34[W20-2:0]}) + (12+W21)'({~dn3_34[W20-1], dn3_34[W20-2:0], 4'd0}) + (12+W21)'({~dn3_34[W20-1], dn3_34[W20-2:0], 6'd0}) + (12+W21)'({dn3_34[W20-1], ~dn3_34[W20-2:0], 12'd0})
+        + ((12+W21)'(6402) - ((12+W21)'(1313) << (W20-1)) - ((12+W21)'(4177) << (W20-1)));
+    logic [12+W21-1:0] rdn4_61_34_y;
+    assign rdn4_61_34_y = (12+W21)'({~dn3_61[W20-1], dn3_61[W20-2:0]}) + (12+W21)'({dn3_61[W20-1], ~dn3_61[W20-2:0], 4'd0}) + (12+W21)'({dn3_61[W20-1], ~dn3_61[W20-2:0], 6'd0}) + (12+W21)'({~dn3_61[W20-1], dn3_61[W20-2:0], 12'd0}) + (12+W21)'({dn3_34[W20-1], ~dn3_34[W20-2:0]}) + (12+W21)'({~dn3_34[W20-1], dn3_34[W20-2:0], 5'd0}) + (12+W21)'({dn3_34[W20-1], ~dn3_34[W20-2:0], 8'd0}) + (12+W21)'({~dn3_34[W20-1], dn3_34[W20-2:0], 10'd0})
+        + ((12+W21)'(2385) - ((12+W21)'(4177) << (W20-1)) - ((12+W21)'(1313) << (W20-1)));
+    logic [12+W21-1:0] rdn4_58_37_x;
+    assign rdn4_58_37_x = (12+W21)'({dn3_58[W20-1], ~dn3_58[W20-2:0]}) + (12+W21)'({~dn3_58[W20-1], dn3_58[W20-2:0], 4'd0}) + (12+W21)'({~dn3_58[W20-1], dn3_58[W20-2:0], 6'd0}) + (12+W21)'({dn3_58[W20-1], ~dn3_58[W20-2:0], 12'd0}) + (12+W21)'({~dn3_37[W20-1], dn3_37[W20-2:0]}) + (12+W21)'({dn3_37[W20-1], ~dn3_37[W20-2:0], 5'd0}) + (12+W21)'({~dn3_37[W20-1], dn3_37[W20-2:0], 8'd0}) + (12+W21)'({dn3_37[W20-1], ~dn3_37[W20-2:0], 10'd0})
+        + ((12+W21)'(7201) - ((12+W21)'(4177) << (W20-1)) - ((12+W21)'(1313) << (W20-1)));
+    logic [12+W21-1:0] rdn4_58_37_y;
+    assign rdn4_58_37_y = (12+W21)'({dn3_58[W20-1], ~dn3_58[W20-2:0]}) + (12+W21)'({~dn3_58[W20-1], dn3_58[W20-2:0], 5'd0}) + (12+W21)'({dn3_58[W20-1], ~dn3_58[W20-2:0], 8'd0}) + (12+W21)'({~dn3_58[W20-1], dn3_58[W20-2:0], 10'd0}) + (12+W21)'({dn3_37[W20-1], ~dn3_37[W20-2:0]}) + (12+W21)'({~dn3_37[W20-1], dn3_37[W20-2:0], 4'd0}) + (12+W21)'({~dn3_37[W20-1], dn3_37[W20-2:0], 6'd0}) + (12+W21)'({dn3_37[W20-1], ~dn3_37[W20-2:0], 12'd0})
+        + ((12+W21)'(6402) - ((12+W21)'(1313) << (W20-1)) - ((12+W21)'(4177) << (W20-1)));
+    logic [12+W21-1:0] rdn4_53_42_x;
+    assign rdn4_53_42_x = (12+W21)'({dn3_53[W20-1], ~dn3_53[W20-2:0], 1'd0}) + (12+W21)'({~dn3_53[W20-1], dn3_53[W20-2:0], 4'd0}) + (12+W21)'({~dn3_53[W20-1], dn3_53[W20-2:0], 6'd0}) + (12+W21)'({~dn3_53[W20-1], dn3_53[W20-2:0], 8'd0}) + (12+W21)'({dn3_53[W20-1], ~dn3_53[W20-2:0], 10'd0}) + (12+W21)'({~dn3_53[W20-1], dn3_53[W20-2:0], 12'd0}) + (12+W21)'({dn3_42[W20-1], ~dn3_42[W20-2:0], 2'd0}) + (12+W21)'({~dn3_42[W20-1], dn3_42[W20-2:0], 5'd0}) + (12+W21)'({dn3_42[W20-1], ~dn3_42[W20-2:0], 8'd0}) + (12+W21)'({dn3_42[W20-1], ~dn3_42[W20-2:0], 11'd0})
+        + ((12+W21)'(5382) - ((12+W21)'(5458) << (W20-1)) - ((12+W21)'(2340) << (W20-1)));
+    logic [12+W21-1:0] rdn4_53_42_y;
+    assign rdn4_53_42_y = (12+W21)'({~dn3_53[W20-1], dn3_53[W20-2:0], 2'd0}) + (12+W21)'({dn3_53[W20-1], ~dn3_53[W20-2:0], 5'd0}) + (12+W21)'({~dn3_53[W20-1], dn3_53[W20-2:0], 8'd0}) + (12+W21)'({~dn3_53[W20-1], dn3_53[W20-2:0], 11'd0}) + (12+W21)'({dn3_42[W20-1], ~dn3_42[W20-2:0], 1'd0}) + (12+W21)'({~dn3_42[W20-1], dn3_42[W20-2:0], 4'd0}) + (12+W21)'({~dn3_42[W20-1], dn3_42[W20-2:0], 6'd0}) + (12+W21)'({~dn3_42[W20-1], dn3_42[W20-2:0], 8'd0}) + (12+W21)'({dn3_42[W20-1], ~dn3_42[W20-2:0], 10'd0}) + (12+W21)'({~dn3_42[W20-1], dn3_42[W20-2:0], 12'd0})
+        + ((12+W21)'(3106) - ((12+W21)'(2340) << (W20-1)) - ((12+W21)'(5458) << (W20-1)));
+    logic [12+W21-1:0] rdn4_50_45_x;
+    assign rdn4_50_45_x = (12+W21)'({dn3_50[W20-1], ~dn3_50[W20-2:0], 2'd0}) + (12+W21)'({~dn3_50[W20-1], dn3_50[W20-2:0], 5'd0}) + (12+W21)'({dn3_50[W20-1], ~dn3_50[W20-2:0], 8'd0}) + (12+W21)'({dn3_50[W20-1], ~dn3_50[W20-2:0], 11'd0}) + (12+W21)'({~dn3_45[W20-1], dn3_45[W20-2:0], 1'd0}) + (12+W21)'({dn3_45[W20-1], ~dn3_45[W20-2:0], 4'd0}) + (12+W21)'({dn3_45[W20-1], ~dn3_45[W20-2:0], 6'd0}) + (12+W21)'({dn3_45[W20-1], ~dn3_45[W20-2:0], 8'd0}) + (12+W21)'({~dn3_45[W20-1], dn3_45[W20-2:0], 10'd0}) + (12+W21)'({dn3_45[W20-1], ~dn3_45[W20-2:0], 12'd0})
+        + ((12+W21)'(8788) - ((12+W21)'(2340) << (W20-1)) - ((12+W21)'(5458) << (W20-1)));
+    logic [12+W21-1:0] rdn4_50_45_y;
+    assign rdn4_50_45_y = (12+W21)'({dn3_50[W20-1], ~dn3_50[W20-2:0], 1'd0}) + (12+W21)'({~dn3_50[W20-1], dn3_50[W20-2:0], 4'd0}) + (12+W21)'({~dn3_50[W20-1], dn3_50[W20-2:0], 6'd0}) + (12+W21)'({~dn3_50[W20-1], dn3_50[W20-2:0], 8'd0}) + (12+W21)'({dn3_50[W20-1], ~dn3_50[W20-2:0], 10'd0}) + (12+W21)'({~dn3_50[W20-1], dn3_50[W20-2:0], 12'd0}) + (12+W21)'({dn3_45[W20-1], ~dn3_45[W20-2:0], 2'd0}) + (12+W21)'({~dn3_45[W20-1], dn3_45[W20-2:0], 5'd0}) + (12+W21)'({dn3_45[W20-1], ~dn3_45[W20-2:0], 8'd0}) + (12+W21)'({dn3_45[W20-1], ~dn3_45[W20-2:0], 11'd0})
+        + ((12+W21)'(5382) - ((12+W21)'(5458) << (W20-1)) - ((12+W21)'(2340) << (W20-1)));
+    logic [12+W21-1:0] rdn4_29_18_x;
+    assign rdn4_29_18_x = (12+W21)'({dn3_29[W20-1], ~dn3_29[W20-2:0]}) + (12+W21)'({~dn3_29[W20-1], dn3_29[W20-2:0], 5'd0}) + (12+W21)'({dn3_29[W20-1], ~dn3_29[W20-2:0], 9'd0}) + (12+W21)'({~dn3_29[W20-1], dn3_29[W20-2:0], 11'd0}) + (12+W21)'({dn3_18[W20-1], ~dn3_18[W20-2:0], 3'd0}) + (12+W21)'({~dn3_18[W20-1], dn3_18[W20-2:0], 6'd0}) + (12+W21)'({~dn3_18[W20-1], dn3_18[W20-2:0], 8'd0}) + (12+W21)'({dn3_18[W20-1], ~dn3_18[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rdn4_29_18_y;
+    assign rdn4_29_18_y = (12+W21)'({~dn3_29[W20-1], dn3_29[W20-2:0], 3'd0}) + (12+W21)'({dn3_29[W20-1], ~dn3_29[W20-2:0], 6'd0}) + (12+W21)'({dn3_29[W20-1], ~dn3_29[W20-2:0], 8'd0}) + (12+W21)'({~dn3_29[W20-1], dn3_29[W20-2:0], 12'd0}) + (12+W21)'({dn3_18[W20-1], ~dn3_18[W20-2:0]}) + (12+W21)'({~dn3_18[W20-1], dn3_18[W20-2:0], 5'd0}) + (12+W21)'({dn3_18[W20-1], ~dn3_18[W20-2:0], 9'd0}) + (12+W21)'({~dn3_18[W20-1], dn3_18[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn4_26_21_x;
+    assign rdn4_26_21_x = (12+W21)'({dn3_26[W20-1], ~dn3_26[W20-2:0], 3'd0}) + (12+W21)'({~dn3_26[W20-1], dn3_26[W20-2:0], 6'd0}) + (12+W21)'({~dn3_26[W20-1], dn3_26[W20-2:0], 8'd0}) + (12+W21)'({dn3_26[W20-1], ~dn3_26[W20-2:0], 12'd0}) + (12+W21)'({~dn3_21[W20-1], dn3_21[W20-2:0]}) + (12+W21)'({dn3_21[W20-1], ~dn3_21[W20-2:0], 5'd0}) + (12+W21)'({~dn3_21[W20-1], dn3_21[W20-2:0], 9'd0}) + (12+W21)'({dn3_21[W20-1], ~dn3_21[W20-2:0], 11'd0})
+        + ((12+W21)'(8232) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn4_26_21_y;
+    assign rdn4_26_21_y = (12+W21)'({dn3_26[W20-1], ~dn3_26[W20-2:0]}) + (12+W21)'({~dn3_26[W20-1], dn3_26[W20-2:0], 5'd0}) + (12+W21)'({dn3_26[W20-1], ~dn3_26[W20-2:0], 9'd0}) + (12+W21)'({~dn3_26[W20-1], dn3_26[W20-2:0], 11'd0}) + (12+W21)'({dn3_21[W20-1], ~dn3_21[W20-2:0], 3'd0}) + (12+W21)'({~dn3_21[W20-1], dn3_21[W20-2:0], 6'd0}) + (12+W21)'({~dn3_21[W20-1], dn3_21[W20-2:0], 8'd0}) + (12+W21)'({dn3_21[W20-1], ~dn3_21[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic signed [HW:0] rdn4_13_10_p, rdn4_13_10_q;
+    assign rdn4_13_10_p = (HW+1)'(dn3_13) - (HW+1)'(dn3_10);
+    assign rdn4_13_10_q = (HW+1)'(dn3_10) + (HW+1)'(dn3_13);
+    logic [12+W21-1:0] rdn4_13_10_x;
+    assign rdn4_13_10_x = (12+W21)'({~rdn4_13_10_p[(HW+1)-1], rdn4_13_10_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn4_13_10_p[(HW+1)-1], rdn4_13_10_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn4_13_10_p[(HW+1)-1], ~rdn4_13_10_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn4_13_10_p[(HW+1)-1], ~rdn4_13_10_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn4_13_10_p[(HW+1)-1], rdn4_13_10_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn4_13_10_y;
+    assign rdn4_13_10_y = (12+W21)'({~rdn4_13_10_q[(HW+1)-1], rdn4_13_10_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn4_13_10_q[(HW+1)-1], rdn4_13_10_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn4_13_10_q[(HW+1)-1], ~rdn4_13_10_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn4_13_10_q[(HW+1)-1], ~rdn4_13_10_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn4_13_10_q[(HW+1)-1], rdn4_13_10_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn4_56_39_x;
+    assign rdn4_56_39_x = (12+W21)'({dn3_56[W20-1], ~dn3_56[W20-2:0]}) + (12+W21)'({~dn3_56[W20-1], dn3_56[W20-2:0], 5'd0}) + (12+W21)'({dn3_56[W20-1], ~dn3_56[W20-2:0], 9'd0}) + (12+W21)'({~dn3_56[W20-1], dn3_56[W20-2:0], 11'd0}) + (12+W21)'({dn3_39[W20-1], ~dn3_39[W20-2:0], 3'd0}) + (12+W21)'({~dn3_39[W20-1], dn3_39[W20-2:0], 6'd0}) + (12+W21)'({~dn3_39[W20-1], dn3_39[W20-2:0], 8'd0}) + (12+W21)'({dn3_39[W20-1], ~dn3_39[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rdn4_56_39_y;
+    assign rdn4_56_39_y = (12+W21)'({~dn3_56[W20-1], dn3_56[W20-2:0], 3'd0}) + (12+W21)'({dn3_56[W20-1], ~dn3_56[W20-2:0], 6'd0}) + (12+W21)'({dn3_56[W20-1], ~dn3_56[W20-2:0], 8'd0}) + (12+W21)'({~dn3_56[W20-1], dn3_56[W20-2:0], 12'd0}) + (12+W21)'({dn3_39[W20-1], ~dn3_39[W20-2:0]}) + (12+W21)'({~dn3_39[W20-1], dn3_39[W20-2:0], 5'd0}) + (12+W21)'({dn3_39[W20-1], ~dn3_39[W20-2:0], 9'd0}) + (12+W21)'({~dn3_39[W20-1], dn3_39[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn4_55_40_x;
+    assign rdn4_55_40_x = (12+W21)'({dn3_55[W20-1], ~dn3_55[W20-2:0], 3'd0}) + (12+W21)'({~dn3_55[W20-1], dn3_55[W20-2:0], 6'd0}) + (12+W21)'({~dn3_55[W20-1], dn3_55[W20-2:0], 8'd0}) + (12+W21)'({dn3_55[W20-1], ~dn3_55[W20-2:0], 12'd0}) + (12+W21)'({~dn3_40[W20-1], dn3_40[W20-2:0]}) + (12+W21)'({dn3_40[W20-1], ~dn3_40[W20-2:0], 5'd0}) + (12+W21)'({~dn3_40[W20-1], dn3_40[W20-2:0], 9'd0}) + (12+W21)'({dn3_40[W20-1], ~dn3_40[W20-2:0], 11'd0})
+        + ((12+W21)'(8232) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn4_55_40_y;
+    assign rdn4_55_40_y = (12+W21)'({dn3_55[W20-1], ~dn3_55[W20-2:0]}) + (12+W21)'({~dn3_55[W20-1], dn3_55[W20-2:0], 5'd0}) + (12+W21)'({dn3_55[W20-1], ~dn3_55[W20-2:0], 9'd0}) + (12+W21)'({~dn3_55[W20-1], dn3_55[W20-2:0], 11'd0}) + (12+W21)'({dn3_40[W20-1], ~dn3_40[W20-2:0], 3'd0}) + (12+W21)'({~dn3_40[W20-1], dn3_40[W20-2:0], 6'd0}) + (12+W21)'({~dn3_40[W20-1], dn3_40[W20-2:0], 8'd0}) + (12+W21)'({dn3_40[W20-1], ~dn3_40[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic signed [HW:0] rdn4_24_23_p, rdn4_24_23_q;
+    assign rdn4_24_23_p = (HW+1)'(dn3_24) - (HW+1)'(dn3_23);
+    assign rdn4_24_23_q = (HW+1)'(dn3_23) + (HW+1)'(dn3_24);
+    logic [12+W21-1:0] rdn4_24_23_x;
+    assign rdn4_24_23_x = (12+W21)'({~rdn4_24_23_p[(HW+1)-1], rdn4_24_23_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn4_24_23_p[(HW+1)-1], rdn4_24_23_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn4_24_23_p[(HW+1)-1], ~rdn4_24_23_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn4_24_23_p[(HW+1)-1], ~rdn4_24_23_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn4_24_23_p[(HW+1)-1], rdn4_24_23_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn4_24_23_y;
+    assign rdn4_24_23_y = (12+W21)'({~rdn4_24_23_q[(HW+1)-1], rdn4_24_23_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn4_24_23_q[(HW+1)-1], rdn4_24_23_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn4_24_23_q[(HW+1)-1], ~rdn4_24_23_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn4_24_23_q[(HW+1)-1], ~rdn4_24_23_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn4_24_23_q[(HW+1)-1], rdn4_24_23_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn5_59_36_x;
+    assign rdn5_59_36_x = (12+W21)'({dn4_59[W20-1], ~dn4_59[W20-2:0]}) + (12+W21)'({~dn4_59[W20-1], dn4_59[W20-2:0], 5'd0}) + (12+W21)'({dn4_59[W20-1], ~dn4_59[W20-2:0], 9'd0}) + (12+W21)'({~dn4_59[W20-1], dn4_59[W20-2:0], 11'd0}) + (12+W21)'({dn4_36[W20-1], ~dn4_36[W20-2:0], 3'd0}) + (12+W21)'({~dn4_36[W20-1], dn4_36[W20-2:0], 6'd0}) + (12+W21)'({~dn4_36[W20-1], dn4_36[W20-2:0], 8'd0}) + (12+W21)'({dn4_36[W20-1], ~dn4_36[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rdn5_59_36_y;
+    assign rdn5_59_36_y = (12+W21)'({~dn4_59[W20-1], dn4_59[W20-2:0], 3'd0}) + (12+W21)'({dn4_59[W20-1], ~dn4_59[W20-2:0], 6'd0}) + (12+W21)'({dn4_59[W20-1], ~dn4_59[W20-2:0], 8'd0}) + (12+W21)'({~dn4_59[W20-1], dn4_59[W20-2:0], 12'd0}) + (12+W21)'({dn4_36[W20-1], ~dn4_36[W20-2:0]}) + (12+W21)'({~dn4_36[W20-1], dn4_36[W20-2:0], 5'd0}) + (12+W21)'({dn4_36[W20-1], ~dn4_36[W20-2:0], 9'd0}) + (12+W21)'({~dn4_36[W20-1], dn4_36[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn5_57_38_x;
+    assign rdn5_57_38_x = (12+W21)'({dn4_57[W20-1], ~dn4_57[W20-2:0]}) + (12+W21)'({~dn4_57[W20-1], dn4_57[W20-2:0], 5'd0}) + (12+W21)'({dn4_57[W20-1], ~dn4_57[W20-2:0], 9'd0}) + (12+W21)'({~dn4_57[W20-1], dn4_57[W20-2:0], 11'd0}) + (12+W21)'({dn4_38[W20-1], ~dn4_38[W20-2:0], 3'd0}) + (12+W21)'({~dn4_38[W20-1], dn4_38[W20-2:0], 6'd0}) + (12+W21)'({~dn4_38[W20-1], dn4_38[W20-2:0], 8'd0}) + (12+W21)'({dn4_38[W20-1], ~dn4_38[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rdn5_57_38_y;
+    assign rdn5_57_38_y = (12+W21)'({~dn4_57[W20-1], dn4_57[W20-2:0], 3'd0}) + (12+W21)'({dn4_57[W20-1], ~dn4_57[W20-2:0], 6'd0}) + (12+W21)'({dn4_57[W20-1], ~dn4_57[W20-2:0], 8'd0}) + (12+W21)'({~dn4_57[W20-1], dn4_57[W20-2:0], 12'd0}) + (12+W21)'({dn4_38[W20-1], ~dn4_38[W20-2:0]}) + (12+W21)'({~dn4_38[W20-1], dn4_38[W20-2:0], 5'd0}) + (12+W21)'({dn4_38[W20-1], ~dn4_38[W20-2:0], 9'd0}) + (12+W21)'({~dn4_38[W20-1], dn4_38[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn5_54_41_x;
+    assign rdn5_54_41_x = (12+W21)'({dn4_54[W20-1], ~dn4_54[W20-2:0], 3'd0}) + (12+W21)'({~dn4_54[W20-1], dn4_54[W20-2:0], 6'd0}) + (12+W21)'({~dn4_54[W20-1], dn4_54[W20-2:0], 8'd0}) + (12+W21)'({dn4_54[W20-1], ~dn4_54[W20-2:0], 12'd0}) + (12+W21)'({~dn4_41[W20-1], dn4_41[W20-2:0]}) + (12+W21)'({dn4_41[W20-1], ~dn4_41[W20-2:0], 5'd0}) + (12+W21)'({~dn4_41[W20-1], dn4_41[W20-2:0], 9'd0}) + (12+W21)'({dn4_41[W20-1], ~dn4_41[W20-2:0], 11'd0})
+        + ((12+W21)'(8232) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn5_54_41_y;
+    assign rdn5_54_41_y = (12+W21)'({dn4_54[W20-1], ~dn4_54[W20-2:0]}) + (12+W21)'({~dn4_54[W20-1], dn4_54[W20-2:0], 5'd0}) + (12+W21)'({dn4_54[W20-1], ~dn4_54[W20-2:0], 9'd0}) + (12+W21)'({~dn4_54[W20-1], dn4_54[W20-2:0], 11'd0}) + (12+W21)'({dn4_41[W20-1], ~dn4_41[W20-2:0], 3'd0}) + (12+W21)'({~dn4_41[W20-1], dn4_41[W20-2:0], 6'd0}) + (12+W21)'({~dn4_41[W20-1], dn4_41[W20-2:0], 8'd0}) + (12+W21)'({dn4_41[W20-1], ~dn4_41[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rdn5_52_43_x;
+    assign rdn5_52_43_x = (12+W21)'({dn4_52[W20-1], ~dn4_52[W20-2:0], 3'd0}) + (12+W21)'({~dn4_52[W20-1], dn4_52[W20-2:0], 6'd0}) + (12+W21)'({~dn4_52[W20-1], dn4_52[W20-2:0], 8'd0}) + (12+W21)'({dn4_52[W20-1], ~dn4_52[W20-2:0], 12'd0}) + (12+W21)'({~dn4_43[W20-1], dn4_43[W20-2:0]}) + (12+W21)'({dn4_43[W20-1], ~dn4_43[W20-2:0], 5'd0}) + (12+W21)'({~dn4_43[W20-1], dn4_43[W20-2:0], 9'd0}) + (12+W21)'({dn4_43[W20-1], ~dn4_43[W20-2:0], 11'd0})
+        + ((12+W21)'(8232) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn5_52_43_y;
+    assign rdn5_52_43_y = (12+W21)'({dn4_52[W20-1], ~dn4_52[W20-2:0]}) + (12+W21)'({~dn4_52[W20-1], dn4_52[W20-2:0], 5'd0}) + (12+W21)'({dn4_52[W20-1], ~dn4_52[W20-2:0], 9'd0}) + (12+W21)'({~dn4_52[W20-1], dn4_52[W20-2:0], 11'd0}) + (12+W21)'({dn4_43[W20-1], ~dn4_43[W20-2:0], 3'd0}) + (12+W21)'({~dn4_43[W20-1], dn4_43[W20-2:0], 6'd0}) + (12+W21)'({~dn4_43[W20-1], dn4_43[W20-2:0], 8'd0}) + (12+W21)'({dn4_43[W20-1], ~dn4_43[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic signed [HW:0] rdn5_27_20_p, rdn5_27_20_q;
+    assign rdn5_27_20_p = (HW+1)'(dn4_27) - (HW+1)'(dn4_20);
+    assign rdn5_27_20_q = (HW+1)'(dn4_20) + (HW+1)'(dn4_27);
+    logic [12+W21-1:0] rdn5_27_20_x;
+    assign rdn5_27_20_x = (12+W21)'({~rdn5_27_20_p[(HW+1)-1], rdn5_27_20_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn5_27_20_p[(HW+1)-1], rdn5_27_20_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn5_27_20_p[(HW+1)-1], ~rdn5_27_20_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn5_27_20_p[(HW+1)-1], ~rdn5_27_20_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn5_27_20_p[(HW+1)-1], rdn5_27_20_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn5_27_20_y;
+    assign rdn5_27_20_y = (12+W21)'({~rdn5_27_20_q[(HW+1)-1], rdn5_27_20_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn5_27_20_q[(HW+1)-1], rdn5_27_20_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn5_27_20_q[(HW+1)-1], ~rdn5_27_20_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn5_27_20_q[(HW+1)-1], ~rdn5_27_20_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn5_27_20_q[(HW+1)-1], rdn5_27_20_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rdn5_25_22_p, rdn5_25_22_q;
+    assign rdn5_25_22_p = (HW+1)'(dn4_25) - (HW+1)'(dn4_22);
+    assign rdn5_25_22_q = (HW+1)'(dn4_22) + (HW+1)'(dn4_25);
+    logic [12+W21-1:0] rdn5_25_22_x;
+    assign rdn5_25_22_x = (12+W21)'({~rdn5_25_22_p[(HW+1)-1], rdn5_25_22_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn5_25_22_p[(HW+1)-1], rdn5_25_22_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn5_25_22_p[(HW+1)-1], ~rdn5_25_22_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn5_25_22_p[(HW+1)-1], ~rdn5_25_22_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn5_25_22_p[(HW+1)-1], rdn5_25_22_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn5_25_22_y;
+    assign rdn5_25_22_y = (12+W21)'({~rdn5_25_22_q[(HW+1)-1], rdn5_25_22_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn5_25_22_q[(HW+1)-1], rdn5_25_22_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn5_25_22_q[(HW+1)-1], ~rdn5_25_22_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn5_25_22_q[(HW+1)-1], ~rdn5_25_22_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn5_25_22_q[(HW+1)-1], rdn5_25_22_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rdn5_48_47_p, rdn5_48_47_q;
+    assign rdn5_48_47_p = (HW+1)'(dn4_48) - (HW+1)'(dn4_47);
+    assign rdn5_48_47_q = (HW+1)'(dn4_47) + (HW+1)'(dn4_48);
+    logic [12+W21-1:0] rdn5_48_47_x;
+    assign rdn5_48_47_x = (12+W21)'({~rdn5_48_47_p[(HW+1)-1], rdn5_48_47_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn5_48_47_p[(HW+1)-1], rdn5_48_47_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn5_48_47_p[(HW+1)-1], ~rdn5_48_47_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn5_48_47_p[(HW+1)-1], ~rdn5_48_47_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn5_48_47_p[(HW+1)-1], rdn5_48_47_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn5_48_47_y;
+    assign rdn5_48_47_y = (12+W21)'({~rdn5_48_47_q[(HW+1)-1], rdn5_48_47_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn5_48_47_q[(HW+1)-1], rdn5_48_47_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn5_48_47_q[(HW+1)-1], ~rdn5_48_47_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn5_48_47_q[(HW+1)-1], ~rdn5_48_47_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn5_48_47_q[(HW+1)-1], rdn5_48_47_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn6_58_37_x;
+    assign rdn6_58_37_x = (12+W21)'({dn5_58[W20-1], ~dn5_58[W20-2:0]}) + (12+W21)'({~dn5_58[W20-1], dn5_58[W20-2:0], 5'd0}) + (12+W21)'({dn5_58[W20-1], ~dn5_58[W20-2:0], 9'd0}) + (12+W21)'({~dn5_58[W20-1], dn5_58[W20-2:0], 11'd0}) + (12+W21)'({dn5_37[W20-1], ~dn5_37[W20-2:0], 3'd0}) + (12+W21)'({~dn5_37[W20-1], dn5_37[W20-2:0], 6'd0}) + (12+W21)'({~dn5_37[W20-1], dn5_37[W20-2:0], 8'd0}) + (12+W21)'({dn5_37[W20-1], ~dn5_37[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rdn6_58_37_y;
+    assign rdn6_58_37_y = (12+W21)'({~dn5_58[W20-1], dn5_58[W20-2:0], 3'd0}) + (12+W21)'({dn5_58[W20-1], ~dn5_58[W20-2:0], 6'd0}) + (12+W21)'({dn5_58[W20-1], ~dn5_58[W20-2:0], 8'd0}) + (12+W21)'({~dn5_58[W20-1], dn5_58[W20-2:0], 12'd0}) + (12+W21)'({dn5_37[W20-1], ~dn5_37[W20-2:0]}) + (12+W21)'({~dn5_37[W20-1], dn5_37[W20-2:0], 5'd0}) + (12+W21)'({dn5_37[W20-1], ~dn5_37[W20-2:0], 9'd0}) + (12+W21)'({~dn5_37[W20-1], dn5_37[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn6_53_42_x;
+    assign rdn6_53_42_x = (12+W21)'({dn5_53[W20-1], ~dn5_53[W20-2:0], 3'd0}) + (12+W21)'({~dn5_53[W20-1], dn5_53[W20-2:0], 6'd0}) + (12+W21)'({~dn5_53[W20-1], dn5_53[W20-2:0], 8'd0}) + (12+W21)'({dn5_53[W20-1], ~dn5_53[W20-2:0], 12'd0}) + (12+W21)'({~dn5_42[W20-1], dn5_42[W20-2:0]}) + (12+W21)'({dn5_42[W20-1], ~dn5_42[W20-2:0], 5'd0}) + (12+W21)'({~dn5_42[W20-1], dn5_42[W20-2:0], 9'd0}) + (12+W21)'({dn5_42[W20-1], ~dn5_42[W20-2:0], 11'd0})
+        + ((12+W21)'(8232) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rdn6_53_42_y;
+    assign rdn6_53_42_y = (12+W21)'({dn5_53[W20-1], ~dn5_53[W20-2:0]}) + (12+W21)'({~dn5_53[W20-1], dn5_53[W20-2:0], 5'd0}) + (12+W21)'({dn5_53[W20-1], ~dn5_53[W20-2:0], 9'd0}) + (12+W21)'({~dn5_53[W20-1], dn5_53[W20-2:0], 11'd0}) + (12+W21)'({dn5_42[W20-1], ~dn5_42[W20-2:0], 3'd0}) + (12+W21)'({~dn5_42[W20-1], dn5_42[W20-2:0], 6'd0}) + (12+W21)'({~dn5_42[W20-1], dn5_42[W20-2:0], 8'd0}) + (12+W21)'({dn5_42[W20-1], ~dn5_42[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic signed [HW:0] rdn6_26_21_p, rdn6_26_21_q;
+    assign rdn6_26_21_p = (HW+1)'(dn5_26) - (HW+1)'(dn5_21);
+    assign rdn6_26_21_q = (HW+1)'(dn5_21) + (HW+1)'(dn5_26);
+    logic [12+W21-1:0] rdn6_26_21_x;
+    assign rdn6_26_21_x = (12+W21)'({~rdn6_26_21_p[(HW+1)-1], rdn6_26_21_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn6_26_21_p[(HW+1)-1], rdn6_26_21_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn6_26_21_p[(HW+1)-1], ~rdn6_26_21_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn6_26_21_p[(HW+1)-1], ~rdn6_26_21_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn6_26_21_p[(HW+1)-1], rdn6_26_21_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn6_26_21_y;
+    assign rdn6_26_21_y = (12+W21)'({~rdn6_26_21_q[(HW+1)-1], rdn6_26_21_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn6_26_21_q[(HW+1)-1], rdn6_26_21_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn6_26_21_q[(HW+1)-1], ~rdn6_26_21_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn6_26_21_q[(HW+1)-1], ~rdn6_26_21_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn6_26_21_q[(HW+1)-1], rdn6_26_21_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rdn6_55_40_p, rdn6_55_40_q;
+    assign rdn6_55_40_p = (HW+1)'(dn5_55) - (HW+1)'(dn5_40);
+    assign rdn6_55_40_q = (HW+1)'(dn5_40) + (HW+1)'(dn5_55);
+    logic [12+W21-1:0] rdn6_55_40_x;
+    assign rdn6_55_40_x = (12+W21)'({~rdn6_55_40_p[(HW+1)-1], rdn6_55_40_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn6_55_40_p[(HW+1)-1], rdn6_55_40_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn6_55_40_p[(HW+1)-1], ~rdn6_55_40_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn6_55_40_p[(HW+1)-1], ~rdn6_55_40_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn6_55_40_p[(HW+1)-1], rdn6_55_40_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn6_55_40_y;
+    assign rdn6_55_40_y = (12+W21)'({~rdn6_55_40_q[(HW+1)-1], rdn6_55_40_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn6_55_40_q[(HW+1)-1], rdn6_55_40_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn6_55_40_q[(HW+1)-1], ~rdn6_55_40_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn6_55_40_q[(HW+1)-1], ~rdn6_55_40_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn6_55_40_q[(HW+1)-1], rdn6_55_40_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rdn6_51_44_p, rdn6_51_44_q;
+    assign rdn6_51_44_p = (HW+1)'(dn5_51) - (HW+1)'(dn5_44);
+    assign rdn6_51_44_q = (HW+1)'(dn5_44) + (HW+1)'(dn5_51);
+    logic [12+W21-1:0] rdn6_51_44_x;
+    assign rdn6_51_44_x = (12+W21)'({~rdn6_51_44_p[(HW+1)-1], rdn6_51_44_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn6_51_44_p[(HW+1)-1], rdn6_51_44_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn6_51_44_p[(HW+1)-1], ~rdn6_51_44_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn6_51_44_p[(HW+1)-1], ~rdn6_51_44_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn6_51_44_p[(HW+1)-1], rdn6_51_44_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn6_51_44_y;
+    assign rdn6_51_44_y = (12+W21)'({~rdn6_51_44_q[(HW+1)-1], rdn6_51_44_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn6_51_44_q[(HW+1)-1], rdn6_51_44_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn6_51_44_q[(HW+1)-1], ~rdn6_51_44_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn6_51_44_q[(HW+1)-1], ~rdn6_51_44_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn6_51_44_q[(HW+1)-1], rdn6_51_44_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rdn6_49_46_p, rdn6_49_46_q;
+    assign rdn6_49_46_p = (HW+1)'(dn5_49) - (HW+1)'(dn5_46);
+    assign rdn6_49_46_q = (HW+1)'(dn5_46) + (HW+1)'(dn5_49);
+    logic [12+W21-1:0] rdn6_49_46_x;
+    assign rdn6_49_46_x = (12+W21)'({~rdn6_49_46_p[(HW+1)-1], rdn6_49_46_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn6_49_46_p[(HW+1)-1], rdn6_49_46_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn6_49_46_p[(HW+1)-1], ~rdn6_49_46_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn6_49_46_p[(HW+1)-1], ~rdn6_49_46_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn6_49_46_p[(HW+1)-1], rdn6_49_46_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn6_49_46_y;
+    assign rdn6_49_46_y = (12+W21)'({~rdn6_49_46_q[(HW+1)-1], rdn6_49_46_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn6_49_46_q[(HW+1)-1], rdn6_49_46_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn6_49_46_q[(HW+1)-1], ~rdn6_49_46_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn6_49_46_q[(HW+1)-1], ~rdn6_49_46_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn6_49_46_q[(HW+1)-1], rdn6_49_46_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rdn7_54_41_p, rdn7_54_41_q;
+    assign rdn7_54_41_p = (HW+1)'(dn6_54) - (HW+1)'(dn6_41);
+    assign rdn7_54_41_q = (HW+1)'(dn6_41) + (HW+1)'(dn6_54);
+    logic [12+W21-1:0] rdn7_54_41_x;
+    assign rdn7_54_41_x = (12+W21)'({~rdn7_54_41_p[(HW+1)-1], rdn7_54_41_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn7_54_41_p[(HW+1)-1], rdn7_54_41_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn7_54_41_p[(HW+1)-1], ~rdn7_54_41_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn7_54_41_p[(HW+1)-1], ~rdn7_54_41_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn7_54_41_p[(HW+1)-1], rdn7_54_41_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn7_54_41_y;
+    assign rdn7_54_41_y = (12+W21)'({~rdn7_54_41_q[(HW+1)-1], rdn7_54_41_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn7_54_41_q[(HW+1)-1], rdn7_54_41_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn7_54_41_q[(HW+1)-1], ~rdn7_54_41_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn7_54_41_q[(HW+1)-1], ~rdn7_54_41_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn7_54_41_q[(HW+1)-1], rdn7_54_41_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rdn7_52_43_p, rdn7_52_43_q;
+    assign rdn7_52_43_p = (HW+1)'(dn6_52) - (HW+1)'(dn6_43);
+    assign rdn7_52_43_q = (HW+1)'(dn6_43) + (HW+1)'(dn6_52);
+    logic [12+W21-1:0] rdn7_52_43_x;
+    assign rdn7_52_43_x = (12+W21)'({~rdn7_52_43_p[(HW+1)-1], rdn7_52_43_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn7_52_43_p[(HW+1)-1], rdn7_52_43_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn7_52_43_p[(HW+1)-1], ~rdn7_52_43_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn7_52_43_p[(HW+1)-1], ~rdn7_52_43_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn7_52_43_p[(HW+1)-1], rdn7_52_43_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn7_52_43_y;
+    assign rdn7_52_43_y = (12+W21)'({~rdn7_52_43_q[(HW+1)-1], rdn7_52_43_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn7_52_43_q[(HW+1)-1], rdn7_52_43_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn7_52_43_q[(HW+1)-1], ~rdn7_52_43_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn7_52_43_q[(HW+1)-1], ~rdn7_52_43_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn7_52_43_q[(HW+1)-1], rdn7_52_43_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rdn7_50_45_p, rdn7_50_45_q;
+    assign rdn7_50_45_p = (HW+1)'(dn6_50) - (HW+1)'(dn6_45);
+    assign rdn7_50_45_q = (HW+1)'(dn6_45) + (HW+1)'(dn6_50);
+    logic [12+W21-1:0] rdn7_50_45_x;
+    assign rdn7_50_45_x = (12+W21)'({~rdn7_50_45_p[(HW+1)-1], rdn7_50_45_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn7_50_45_p[(HW+1)-1], rdn7_50_45_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn7_50_45_p[(HW+1)-1], ~rdn7_50_45_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn7_50_45_p[(HW+1)-1], ~rdn7_50_45_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn7_50_45_p[(HW+1)-1], rdn7_50_45_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn7_50_45_y;
+    assign rdn7_50_45_y = (12+W21)'({~rdn7_50_45_q[(HW+1)-1], rdn7_50_45_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn7_50_45_q[(HW+1)-1], rdn7_50_45_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn7_50_45_q[(HW+1)-1], ~rdn7_50_45_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn7_50_45_q[(HW+1)-1], ~rdn7_50_45_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn7_50_45_q[(HW+1)-1], rdn7_50_45_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rdn8_53_42_p, rdn8_53_42_q;
+    assign rdn8_53_42_p = (HW+1)'(dn7_53) - (HW+1)'(dn7_42);
+    assign rdn8_53_42_q = (HW+1)'(dn7_42) + (HW+1)'(dn7_53);
+    logic [12+W21-1:0] rdn8_53_42_x;
+    assign rdn8_53_42_x = (12+W21)'({~rdn8_53_42_p[(HW+1)-1], rdn8_53_42_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn8_53_42_p[(HW+1)-1], rdn8_53_42_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn8_53_42_p[(HW+1)-1], ~rdn8_53_42_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn8_53_42_p[(HW+1)-1], ~rdn8_53_42_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn8_53_42_p[(HW+1)-1], rdn8_53_42_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rdn8_53_42_y;
+    assign rdn8_53_42_y = (12+W21)'({~rdn8_53_42_q[(HW+1)-1], rdn8_53_42_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rdn8_53_42_q[(HW+1)-1], rdn8_53_42_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rdn8_53_42_q[(HW+1)-1], ~rdn8_53_42_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rdn8_53_42_q[(HW+1)-1], ~rdn8_53_42_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rdn8_53_42_q[(HW+1)-1], rdn8_53_42_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
     always_ff @(posedge clk) begin
         // level 0
-        dn_0[32] <= dn0_32_63_x[12 +: TW]; dn_0[63] <= dn0_32_63_y[12 +: TW];
-        dn_0[33] <= dn0_33_62_x[12 +: TW]; dn_0[62] <= dn0_33_62_y[12 +: TW];
-        dn_0[34] <= dn0_34_61_x[12 +: TW]; dn_0[61] <= dn0_34_61_y[12 +: TW];
-        dn_0[35] <= dn0_35_60_x[12 +: TW]; dn_0[60] <= dn0_35_60_y[12 +: TW];
-        dn_0[36] <= dn0_36_59_x[12 +: TW]; dn_0[59] <= dn0_36_59_y[12 +: TW];
-        dn_0[37] <= dn0_37_58_x[12 +: TW]; dn_0[58] <= dn0_37_58_y[12 +: TW];
-        dn_0[38] <= dn0_38_57_x[12 +: TW]; dn_0[57] <= dn0_38_57_y[12 +: TW];
-        dn_0[39] <= dn0_39_56_x[12 +: TW]; dn_0[56] <= dn0_39_56_y[12 +: TW];
-        dn_0[40] <= dn0_40_55_x[12 +: TW]; dn_0[55] <= dn0_40_55_y[12 +: TW];
-        dn_0[41] <= dn0_41_54_x[12 +: TW]; dn_0[54] <= dn0_41_54_y[12 +: TW];
-        dn_0[42] <= dn0_42_53_x[12 +: TW]; dn_0[53] <= dn0_42_53_y[12 +: TW];
-        dn_0[43] <= dn0_43_52_x[12 +: TW]; dn_0[52] <= dn0_43_52_y[12 +: TW];
-        dn_0[44] <= dn0_44_51_x[12 +: TW]; dn_0[51] <= dn0_44_51_y[12 +: TW];
-        dn_0[45] <= dn0_45_50_x[12 +: TW]; dn_0[50] <= dn0_45_50_y[12 +: TW];
-        dn_0[46] <= dn0_46_49_x[12 +: TW]; dn_0[49] <= dn0_46_49_y[12 +: TW];
-        dn_0[47] <= dn0_47_48_x[12 +: TW]; dn_0[48] <= dn0_47_48_y[12 +: TW];
-        dn_0[16] <= dn0_16_31_x[12 +: TW]; dn_0[31] <= dn0_16_31_y[12 +: TW];
-        dn_0[17] <= dn0_17_30_x[12 +: TW]; dn_0[30] <= dn0_17_30_y[12 +: TW];
-        dn_0[18] <= dn0_18_29_x[12 +: TW]; dn_0[29] <= dn0_18_29_y[12 +: TW];
-        dn_0[19] <= dn0_19_28_x[12 +: TW]; dn_0[28] <= dn0_19_28_y[12 +: TW];
-        dn_0[20] <= dn0_20_27_x[12 +: TW]; dn_0[27] <= dn0_20_27_y[12 +: TW];
-        dn_0[21] <= dn0_21_26_x[12 +: TW]; dn_0[26] <= dn0_21_26_y[12 +: TW];
-        dn_0[22] <= dn0_22_25_x[12 +: TW]; dn_0[25] <= dn0_22_25_y[12 +: TW];
-        dn_0[23] <= dn0_23_24_x[12 +: TW]; dn_0[24] <= dn0_23_24_y[12 +: TW];
-        dn_0[8] <= dn0_8_15_x[12 +: TW]; dn_0[15] <= dn0_8_15_y[12 +: TW];
-        dn_0[9] <= dn0_9_14_x[12 +: TW]; dn_0[14] <= dn0_9_14_y[12 +: TW];
-        dn_0[10] <= dn0_10_13_x[12 +: TW]; dn_0[13] <= dn0_10_13_y[12 +: TW];
-        dn_0[11] <= dn0_11_12_x[12 +: TW]; dn_0[12] <= dn0_11_12_y[12 +: TW];
-        dn_0[4] <= dn0_4_7_x[12 +: TW]; dn_0[7] <= dn0_4_7_y[12 +: TW];
-        dn_0[5] <= dn0_5_6_x[12 +: TW]; dn_0[6] <= dn0_5_6_y[12 +: TW];
-        dn_0[1] <= dn0_0_1_x[12 +: TW]; dn_0[0] <= dn0_0_1_y[12 +: TW];
-        dn_0[2] <= dn0_2_3_x[12 +: TW]; dn_0[3] <= dn0_2_3_y[12 +: TW];
+        dn0_32 <= rdn0_32_63_x[12 +: W15]; dn0_63 <= rdn0_32_63_y[12 +: W20];
+        dn0_33 <= rdn0_33_62_x[12 +: W20]; dn0_62 <= rdn0_33_62_y[12 +: W20];
+        dn0_34 <= rdn0_34_61_x[12 +: W19]; dn0_61 <= rdn0_34_61_y[12 +: W20];
+        dn0_35 <= rdn0_35_60_x[12 +: W19]; dn0_60 <= rdn0_35_60_y[12 +: W20];
+        dn0_36 <= rdn0_36_59_x[12 +: W18]; dn0_59 <= rdn0_36_59_y[12 +: W20];
+        dn0_37 <= rdn0_37_58_x[12 +: W20]; dn0_58 <= rdn0_37_58_y[12 +: W20];
+        dn0_38 <= rdn0_38_57_x[12 +: W20]; dn0_57 <= rdn0_38_57_y[12 +: W20];
+        dn0_39 <= rdn0_39_56_x[12 +: W18]; dn0_56 <= rdn0_39_56_y[12 +: W20];
+        dn0_40 <= rdn0_40_55_x[12 +: W17]; dn0_55 <= rdn0_40_55_y[12 +: W20];
+        dn0_41 <= rdn0_41_54_x[12 +: W20]; dn0_54 <= rdn0_41_54_y[12 +: W20];
+        dn0_42 <= rdn0_42_53_x[12 +: W19]; dn0_53 <= rdn0_42_53_y[12 +: W20];
+        dn0_43 <= rdn0_43_52_x[12 +: W19]; dn0_52 <= rdn0_43_52_y[12 +: W20];
+        dn0_44 <= rdn0_44_51_x[12 +: W19]; dn0_51 <= rdn0_44_51_y[12 +: W20];
+        dn0_45 <= rdn0_45_50_x[12 +: W19]; dn0_50 <= rdn0_45_50_y[12 +: W20];
+        dn0_46 <= rdn0_46_49_x[12 +: W20]; dn0_49 <= rdn0_46_49_y[12 +: W20];
+        dn0_47 <= rdn0_47_48_x[12 +: W17]; dn0_48 <= rdn0_47_48_y[12 +: W20];
+        dn0_16 <= rdn0_16_31_x[12 +: W21]; dn0_31 <= rdn0_16_31_y[12 +: W21];
+        dn0_17 <= rdn0_17_30_x[12 +: W21]; dn0_30 <= rdn0_17_30_y[12 +: W21];
+        dn0_18 <= rdn0_18_29_x[12 +: W21]; dn0_29 <= rdn0_18_29_y[12 +: W21];
+        dn0_19 <= rdn0_19_28_x[12 +: W21]; dn0_28 <= rdn0_19_28_y[12 +: W21];
+        dn0_20 <= rdn0_20_27_x[12 +: W21]; dn0_27 <= rdn0_20_27_y[12 +: W21];
+        dn0_21 <= rdn0_21_26_x[12 +: W21]; dn0_26 <= rdn0_21_26_y[12 +: W21];
+        dn0_22 <= rdn0_22_25_x[12 +: W21]; dn0_25 <= rdn0_22_25_y[12 +: W21];
+        dn0_23 <= rdn0_23_24_x[12 +: W21]; dn0_24 <= rdn0_23_24_y[12 +: W21];
+        dn0_8 <= rdn0_8_15_x[12 +: W21]; dn0_15 <= rdn0_8_15_y[12 +: W21];
+        dn0_9 <= rdn0_9_14_x[12 +: W21]; dn0_14 <= rdn0_9_14_y[12 +: W21];
+        dn0_10 <= rdn0_10_13_x[12 +: W21]; dn0_13 <= rdn0_10_13_y[12 +: W21];
+        dn0_11 <= rdn0_11_12_x[12 +: W21]; dn0_12 <= rdn0_11_12_y[12 +: W21];
+        dn0_4 <= rdn0_4_7_x[12 +: W21]; dn0_7 <= rdn0_4_7_y[12 +: W21];
+        dn0_5 <= rdn0_5_6_x[12 +: W21]; dn0_6 <= rdn0_5_6_y[12 +: W21];
+        dn0_1 <= rdn0_0_1_x[12 +: W21]; dn0_0 <= rdn0_0_1_y[12 +: W21];
+        dn0_2 <= rdn0_2_3_x[12 +: W21]; dn0_3 <= rdn0_2_3_y[12 +: W21];
         // level 1
-        dn_1[32] <= clp((TW+1)'(dn_0[32]) + (TW+1)'(dn_0[33])); dn_1[33] <= clp((TW+1)'(dn_0[32]) - (TW+1)'(dn_0[33]));
-        dn_1[35] <= clp((TW+1)'(dn_0[35]) + (TW+1)'(dn_0[34])); dn_1[34] <= clp((TW+1)'(dn_0[35]) - (TW+1)'(dn_0[34]));
-        dn_1[36] <= clp((TW+1)'(dn_0[36]) + (TW+1)'(dn_0[37])); dn_1[37] <= clp((TW+1)'(dn_0[36]) - (TW+1)'(dn_0[37]));
-        dn_1[39] <= clp((TW+1)'(dn_0[39]) + (TW+1)'(dn_0[38])); dn_1[38] <= clp((TW+1)'(dn_0[39]) - (TW+1)'(dn_0[38]));
-        dn_1[40] <= clp((TW+1)'(dn_0[40]) + (TW+1)'(dn_0[41])); dn_1[41] <= clp((TW+1)'(dn_0[40]) - (TW+1)'(dn_0[41]));
-        dn_1[43] <= clp((TW+1)'(dn_0[43]) + (TW+1)'(dn_0[42])); dn_1[42] <= clp((TW+1)'(dn_0[43]) - (TW+1)'(dn_0[42]));
-        dn_1[44] <= clp((TW+1)'(dn_0[44]) + (TW+1)'(dn_0[45])); dn_1[45] <= clp((TW+1)'(dn_0[44]) - (TW+1)'(dn_0[45]));
-        dn_1[47] <= clp((TW+1)'(dn_0[47]) + (TW+1)'(dn_0[46])); dn_1[46] <= clp((TW+1)'(dn_0[47]) - (TW+1)'(dn_0[46]));
-        dn_1[48] <= clp((TW+1)'(dn_0[48]) + (TW+1)'(dn_0[49])); dn_1[49] <= clp((TW+1)'(dn_0[48]) - (TW+1)'(dn_0[49]));
-        dn_1[51] <= clp((TW+1)'(dn_0[51]) + (TW+1)'(dn_0[50])); dn_1[50] <= clp((TW+1)'(dn_0[51]) - (TW+1)'(dn_0[50]));
-        dn_1[52] <= clp((TW+1)'(dn_0[52]) + (TW+1)'(dn_0[53])); dn_1[53] <= clp((TW+1)'(dn_0[52]) - (TW+1)'(dn_0[53]));
-        dn_1[55] <= clp((TW+1)'(dn_0[55]) + (TW+1)'(dn_0[54])); dn_1[54] <= clp((TW+1)'(dn_0[55]) - (TW+1)'(dn_0[54]));
-        dn_1[56] <= clp((TW+1)'(dn_0[56]) + (TW+1)'(dn_0[57])); dn_1[57] <= clp((TW+1)'(dn_0[56]) - (TW+1)'(dn_0[57]));
-        dn_1[59] <= clp((TW+1)'(dn_0[59]) + (TW+1)'(dn_0[58])); dn_1[58] <= clp((TW+1)'(dn_0[59]) - (TW+1)'(dn_0[58]));
-        dn_1[60] <= clp((TW+1)'(dn_0[60]) + (TW+1)'(dn_0[61])); dn_1[61] <= clp((TW+1)'(dn_0[60]) - (TW+1)'(dn_0[61]));
-        dn_1[63] <= clp((TW+1)'(dn_0[63]) + (TW+1)'(dn_0[62])); dn_1[62] <= clp((TW+1)'(dn_0[63]) - (TW+1)'(dn_0[62]));
-        dn_1[16] <= clp((TW+1)'(dn_0[16]) + (TW+1)'(dn_0[17])); dn_1[17] <= clp((TW+1)'(dn_0[16]) - (TW+1)'(dn_0[17]));
-        dn_1[19] <= clp((TW+1)'(dn_0[19]) + (TW+1)'(dn_0[18])); dn_1[18] <= clp((TW+1)'(dn_0[19]) - (TW+1)'(dn_0[18]));
-        dn_1[20] <= clp((TW+1)'(dn_0[20]) + (TW+1)'(dn_0[21])); dn_1[21] <= clp((TW+1)'(dn_0[20]) - (TW+1)'(dn_0[21]));
-        dn_1[23] <= clp((TW+1)'(dn_0[23]) + (TW+1)'(dn_0[22])); dn_1[22] <= clp((TW+1)'(dn_0[23]) - (TW+1)'(dn_0[22]));
-        dn_1[24] <= clp((TW+1)'(dn_0[24]) + (TW+1)'(dn_0[25])); dn_1[25] <= clp((TW+1)'(dn_0[24]) - (TW+1)'(dn_0[25]));
-        dn_1[27] <= clp((TW+1)'(dn_0[27]) + (TW+1)'(dn_0[26])); dn_1[26] <= clp((TW+1)'(dn_0[27]) - (TW+1)'(dn_0[26]));
-        dn_1[28] <= clp((TW+1)'(dn_0[28]) + (TW+1)'(dn_0[29])); dn_1[29] <= clp((TW+1)'(dn_0[28]) - (TW+1)'(dn_0[29]));
-        dn_1[31] <= clp((TW+1)'(dn_0[31]) + (TW+1)'(dn_0[30])); dn_1[30] <= clp((TW+1)'(dn_0[31]) - (TW+1)'(dn_0[30]));
-        dn_1[8] <= clp((TW+1)'(dn_0[8]) + (TW+1)'(dn_0[9])); dn_1[9] <= clp((TW+1)'(dn_0[8]) - (TW+1)'(dn_0[9]));
-        dn_1[11] <= clp((TW+1)'(dn_0[11]) + (TW+1)'(dn_0[10])); dn_1[10] <= clp((TW+1)'(dn_0[11]) - (TW+1)'(dn_0[10]));
-        dn_1[12] <= clp((TW+1)'(dn_0[12]) + (TW+1)'(dn_0[13])); dn_1[13] <= clp((TW+1)'(dn_0[12]) - (TW+1)'(dn_0[13]));
-        dn_1[15] <= clp((TW+1)'(dn_0[15]) + (TW+1)'(dn_0[14])); dn_1[14] <= clp((TW+1)'(dn_0[15]) - (TW+1)'(dn_0[14]));
-        dn_1[4] <= clp((TW+1)'(dn_0[4]) + (TW+1)'(dn_0[5])); dn_1[5] <= clp((TW+1)'(dn_0[4]) - (TW+1)'(dn_0[5]));
-        dn_1[7] <= clp((TW+1)'(dn_0[7]) + (TW+1)'(dn_0[6])); dn_1[6] <= clp((TW+1)'(dn_0[7]) - (TW+1)'(dn_0[6]));
-        dn_1[0] <= clp((TW+1)'(dn_0[0]) + (TW+1)'(dn_0[3])); dn_1[3] <= clp((TW+1)'(dn_0[0]) - (TW+1)'(dn_0[3]));
-        dn_1[1] <= clp((TW+1)'(dn_0[1]) + (TW+1)'(dn_0[2])); dn_1[2] <= clp((TW+1)'(dn_0[1]) - (TW+1)'(dn_0[2]));
+        dn1_32 <= clp((HW+1)'(dn0_32) + (HW+1)'(dn0_33)); dn1_33 <= clp((HW+1)'(dn0_32) - (HW+1)'(dn0_33));
+        dn1_35 <= clp((HW+1)'(dn0_35) + (HW+1)'(dn0_34)); dn1_34 <= clp((HW+1)'(dn0_35) - (HW+1)'(dn0_34));
+        dn1_36 <= clp((HW+1)'(dn0_36) + (HW+1)'(dn0_37)); dn1_37 <= clp((HW+1)'(dn0_36) - (HW+1)'(dn0_37));
+        dn1_39 <= clp((HW+1)'(dn0_39) + (HW+1)'(dn0_38)); dn1_38 <= clp((HW+1)'(dn0_39) - (HW+1)'(dn0_38));
+        dn1_40 <= clp((HW+1)'(dn0_40) + (HW+1)'(dn0_41)); dn1_41 <= clp((HW+1)'(dn0_40) - (HW+1)'(dn0_41));
+        dn1_43 <= clp((HW+1)'(dn0_43) + (HW+1)'(dn0_42)); dn1_42 <= clp((HW+1)'(dn0_43) - (HW+1)'(dn0_42));
+        dn1_44 <= clp((HW+1)'(dn0_44) + (HW+1)'(dn0_45)); dn1_45 <= clp((HW+1)'(dn0_44) - (HW+1)'(dn0_45));
+        dn1_47 <= clp((HW+1)'(dn0_47) + (HW+1)'(dn0_46)); dn1_46 <= clp((HW+1)'(dn0_47) - (HW+1)'(dn0_46));
+        dn1_48 <= clp((HW+1)'(dn0_48) + (HW+1)'(dn0_49)); dn1_49 <= clp((HW+1)'(dn0_48) - (HW+1)'(dn0_49));
+        dn1_51 <= clp((HW+1)'(dn0_51) + (HW+1)'(dn0_50)); dn1_50 <= clp((HW+1)'(dn0_51) - (HW+1)'(dn0_50));
+        dn1_52 <= clp((HW+1)'(dn0_52) + (HW+1)'(dn0_53)); dn1_53 <= clp((HW+1)'(dn0_52) - (HW+1)'(dn0_53));
+        dn1_55 <= clp((HW+1)'(dn0_55) + (HW+1)'(dn0_54)); dn1_54 <= clp((HW+1)'(dn0_55) - (HW+1)'(dn0_54));
+        dn1_56 <= clp((HW+1)'(dn0_56) + (HW+1)'(dn0_57)); dn1_57 <= clp((HW+1)'(dn0_56) - (HW+1)'(dn0_57));
+        dn1_59 <= clp((HW+1)'(dn0_59) + (HW+1)'(dn0_58)); dn1_58 <= clp((HW+1)'(dn0_59) - (HW+1)'(dn0_58));
+        dn1_60 <= clp((HW+1)'(dn0_60) + (HW+1)'(dn0_61)); dn1_61 <= clp((HW+1)'(dn0_60) - (HW+1)'(dn0_61));
+        dn1_63 <= clp((HW+1)'(dn0_63) + (HW+1)'(dn0_62)); dn1_62 <= clp((HW+1)'(dn0_63) - (HW+1)'(dn0_62));
+        dn1_16 <= clp((HW+1)'(dn0_16) + (HW+1)'(dn0_17)); dn1_17 <= clp((HW+1)'(dn0_16) - (HW+1)'(dn0_17));
+        dn1_19 <= clp((HW+1)'(dn0_19) + (HW+1)'(dn0_18)); dn1_18 <= clp((HW+1)'(dn0_19) - (HW+1)'(dn0_18));
+        dn1_20 <= clp((HW+1)'(dn0_20) + (HW+1)'(dn0_21)); dn1_21 <= clp((HW+1)'(dn0_20) - (HW+1)'(dn0_21));
+        dn1_23 <= clp((HW+1)'(dn0_23) + (HW+1)'(dn0_22)); dn1_22 <= clp((HW+1)'(dn0_23) - (HW+1)'(dn0_22));
+        dn1_24 <= clp((HW+1)'(dn0_24) + (HW+1)'(dn0_25)); dn1_25 <= clp((HW+1)'(dn0_24) - (HW+1)'(dn0_25));
+        dn1_27 <= clp((HW+1)'(dn0_27) + (HW+1)'(dn0_26)); dn1_26 <= clp((HW+1)'(dn0_27) - (HW+1)'(dn0_26));
+        dn1_28 <= clp((HW+1)'(dn0_28) + (HW+1)'(dn0_29)); dn1_29 <= clp((HW+1)'(dn0_28) - (HW+1)'(dn0_29));
+        dn1_31 <= clp((HW+1)'(dn0_31) + (HW+1)'(dn0_30)); dn1_30 <= clp((HW+1)'(dn0_31) - (HW+1)'(dn0_30));
+        dn1_8 <= clp((HW+1)'(dn0_8) + (HW+1)'(dn0_9)); dn1_9 <= clp((HW+1)'(dn0_8) - (HW+1)'(dn0_9));
+        dn1_11 <= clp((HW+1)'(dn0_11) + (HW+1)'(dn0_10)); dn1_10 <= clp((HW+1)'(dn0_11) - (HW+1)'(dn0_10));
+        dn1_12 <= clp((HW+1)'(dn0_12) + (HW+1)'(dn0_13)); dn1_13 <= clp((HW+1)'(dn0_12) - (HW+1)'(dn0_13));
+        dn1_15 <= clp((HW+1)'(dn0_15) + (HW+1)'(dn0_14)); dn1_14 <= clp((HW+1)'(dn0_15) - (HW+1)'(dn0_14));
+        dn1_4 <= clp((HW+1)'(dn0_4) + (HW+1)'(dn0_5)); dn1_5 <= clp((HW+1)'(dn0_4) - (HW+1)'(dn0_5));
+        dn1_7 <= clp((HW+1)'(dn0_7) + (HW+1)'(dn0_6)); dn1_6 <= clp((HW+1)'(dn0_7) - (HW+1)'(dn0_6));
+        dn1_0 <= clp((HW+1)'(dn0_0) + (HW+1)'(dn0_3)); dn1_3 <= clp((HW+1)'(dn0_0) - (HW+1)'(dn0_3));
+        dn1_1 <= clp((HW+1)'(dn0_1) + (HW+1)'(dn0_2)); dn1_2 <= clp((HW+1)'(dn0_1) - (HW+1)'(dn0_2));
         // level 2
-        dn_2[33] <= dn2_62_33_x[12 +: TW]; dn_2[62] <= dn2_62_33_y[12 +: TW];
-        dn_2[34] <= dn2_61_34_x[12 +: TW]; dn_2[61] <= dn2_61_34_y[12 +: TW];
-        dn_2[37] <= dn2_58_37_x[12 +: TW]; dn_2[58] <= dn2_58_37_y[12 +: TW];
-        dn_2[38] <= dn2_57_38_x[12 +: TW]; dn_2[57] <= dn2_57_38_y[12 +: TW];
-        dn_2[41] <= dn2_54_41_x[12 +: TW]; dn_2[54] <= dn2_54_41_y[12 +: TW];
-        dn_2[42] <= dn2_53_42_x[12 +: TW]; dn_2[53] <= dn2_53_42_y[12 +: TW];
-        dn_2[45] <= dn2_50_45_x[12 +: TW]; dn_2[50] <= dn2_50_45_y[12 +: TW];
-        dn_2[46] <= dn2_49_46_x[12 +: TW]; dn_2[49] <= dn2_49_46_y[12 +: TW];
-        dn_2[17] <= dn2_30_17_x[12 +: TW]; dn_2[30] <= dn2_30_17_y[12 +: TW];
-        dn_2[18] <= dn2_29_18_x[12 +: TW]; dn_2[29] <= dn2_29_18_y[12 +: TW];
-        dn_2[21] <= dn2_26_21_x[12 +: TW]; dn_2[26] <= dn2_26_21_y[12 +: TW];
-        dn_2[22] <= dn2_25_22_x[12 +: TW]; dn_2[25] <= dn2_25_22_y[12 +: TW];
-        dn_2[32] <= clp((TW+1)'(dn_1[32]) + (TW+1)'(dn_1[35])); dn_2[35] <= clp((TW+1)'(dn_1[32]) - (TW+1)'(dn_1[35]));
-        dn_2[39] <= clp((TW+1)'(dn_1[39]) + (TW+1)'(dn_1[36])); dn_2[36] <= clp((TW+1)'(dn_1[39]) - (TW+1)'(dn_1[36]));
-        dn_2[40] <= clp((TW+1)'(dn_1[40]) + (TW+1)'(dn_1[43])); dn_2[43] <= clp((TW+1)'(dn_1[40]) - (TW+1)'(dn_1[43]));
-        dn_2[47] <= clp((TW+1)'(dn_1[47]) + (TW+1)'(dn_1[44])); dn_2[44] <= clp((TW+1)'(dn_1[47]) - (TW+1)'(dn_1[44]));
-        dn_2[48] <= clp((TW+1)'(dn_1[48]) + (TW+1)'(dn_1[51])); dn_2[51] <= clp((TW+1)'(dn_1[48]) - (TW+1)'(dn_1[51]));
-        dn_2[55] <= clp((TW+1)'(dn_1[55]) + (TW+1)'(dn_1[52])); dn_2[52] <= clp((TW+1)'(dn_1[55]) - (TW+1)'(dn_1[52]));
-        dn_2[56] <= clp((TW+1)'(dn_1[56]) + (TW+1)'(dn_1[59])); dn_2[59] <= clp((TW+1)'(dn_1[56]) - (TW+1)'(dn_1[59]));
-        dn_2[63] <= clp((TW+1)'(dn_1[63]) + (TW+1)'(dn_1[60])); dn_2[60] <= clp((TW+1)'(dn_1[63]) - (TW+1)'(dn_1[60]));
-        dn_2[9] <= dn2_14_9_x[12 +: TW]; dn_2[14] <= dn2_14_9_y[12 +: TW];
-        dn_2[10] <= dn2_13_10_x[12 +: TW]; dn_2[13] <= dn2_13_10_y[12 +: TW];
-        dn_2[16] <= clp((TW+1)'(dn_1[16]) + (TW+1)'(dn_1[19])); dn_2[19] <= clp((TW+1)'(dn_1[16]) - (TW+1)'(dn_1[19]));
-        dn_2[23] <= clp((TW+1)'(dn_1[23]) + (TW+1)'(dn_1[20])); dn_2[20] <= clp((TW+1)'(dn_1[23]) - (TW+1)'(dn_1[20]));
-        dn_2[24] <= clp((TW+1)'(dn_1[24]) + (TW+1)'(dn_1[27])); dn_2[27] <= clp((TW+1)'(dn_1[24]) - (TW+1)'(dn_1[27]));
-        dn_2[31] <= clp((TW+1)'(dn_1[31]) + (TW+1)'(dn_1[28])); dn_2[28] <= clp((TW+1)'(dn_1[31]) - (TW+1)'(dn_1[28]));
-        dn_2[5] <= dn2_6_5_x[12 +: TW]; dn_2[6] <= dn2_6_5_y[12 +: TW];
-        dn_2[8] <= clp((TW+1)'(dn_1[8]) + (TW+1)'(dn_1[11])); dn_2[11] <= clp((TW+1)'(dn_1[8]) - (TW+1)'(dn_1[11]));
-        dn_2[15] <= clp((TW+1)'(dn_1[15]) + (TW+1)'(dn_1[12])); dn_2[12] <= clp((TW+1)'(dn_1[15]) - (TW+1)'(dn_1[12]));
-        dn_2[0] <= clp((TW+1)'(dn_1[0]) + (TW+1)'(dn_1[7])); dn_2[7] <= clp((TW+1)'(dn_1[0]) - (TW+1)'(dn_1[7]));
-        dn_2[3] <= clp((TW+1)'(dn_1[3]) + (TW+1)'(dn_1[4])); dn_2[4] <= clp((TW+1)'(dn_1[3]) - (TW+1)'(dn_1[4]));
-        dn_2[1] <= dn_1[1];
-        dn_2[2] <= dn_1[2];
+        dn2_33 <= rdn2_62_33_x[12 +: W21]; dn2_62 <= rdn2_62_33_y[12 +: W21];
+        dn2_34 <= rdn2_61_34_x[12 +: W21]; dn2_61 <= rdn2_61_34_y[12 +: W21];
+        dn2_37 <= rdn2_58_37_x[12 +: W21]; dn2_58 <= rdn2_58_37_y[12 +: W21];
+        dn2_38 <= rdn2_57_38_x[12 +: W21]; dn2_57 <= rdn2_57_38_y[12 +: W21];
+        dn2_41 <= rdn2_54_41_x[12 +: W21]; dn2_54 <= rdn2_54_41_y[12 +: W21];
+        dn2_42 <= rdn2_53_42_x[12 +: W21]; dn2_53 <= rdn2_53_42_y[12 +: W21];
+        dn2_45 <= rdn2_50_45_x[12 +: W21]; dn2_50 <= rdn2_50_45_y[12 +: W21];
+        dn2_46 <= rdn2_49_46_x[12 +: W21]; dn2_49 <= rdn2_49_46_y[12 +: W21];
+        dn2_17 <= rdn2_30_17_x[12 +: W21]; dn2_30 <= rdn2_30_17_y[12 +: W21];
+        dn2_18 <= rdn2_29_18_x[12 +: W21]; dn2_29 <= rdn2_29_18_y[12 +: W21];
+        dn2_21 <= rdn2_26_21_x[12 +: W21]; dn2_26 <= rdn2_26_21_y[12 +: W21];
+        dn2_22 <= rdn2_25_22_x[12 +: W21]; dn2_25 <= rdn2_25_22_y[12 +: W21];
+        dn2_32 <= clp((HW+1)'(dn1_32) + (HW+1)'(dn1_35)); dn2_35 <= clp((HW+1)'(dn1_32) - (HW+1)'(dn1_35));
+        dn2_39 <= clp((HW+1)'(dn1_39) + (HW+1)'(dn1_36)); dn2_36 <= clp((HW+1)'(dn1_39) - (HW+1)'(dn1_36));
+        dn2_40 <= clp((HW+1)'(dn1_40) + (HW+1)'(dn1_43)); dn2_43 <= clp((HW+1)'(dn1_40) - (HW+1)'(dn1_43));
+        dn2_47 <= clp((HW+1)'(dn1_47) + (HW+1)'(dn1_44)); dn2_44 <= clp((HW+1)'(dn1_47) - (HW+1)'(dn1_44));
+        dn2_48 <= clp((HW+1)'(dn1_48) + (HW+1)'(dn1_51)); dn2_51 <= clp((HW+1)'(dn1_48) - (HW+1)'(dn1_51));
+        dn2_55 <= clp((HW+1)'(dn1_55) + (HW+1)'(dn1_52)); dn2_52 <= clp((HW+1)'(dn1_55) - (HW+1)'(dn1_52));
+        dn2_56 <= clp((HW+1)'(dn1_56) + (HW+1)'(dn1_59)); dn2_59 <= clp((HW+1)'(dn1_56) - (HW+1)'(dn1_59));
+        dn2_63 <= clp((HW+1)'(dn1_63) + (HW+1)'(dn1_60)); dn2_60 <= clp((HW+1)'(dn1_63) - (HW+1)'(dn1_60));
+        dn2_9 <= rdn2_14_9_x[12 +: W21]; dn2_14 <= rdn2_14_9_y[12 +: W21];
+        dn2_10 <= rdn2_13_10_x[12 +: W21]; dn2_13 <= rdn2_13_10_y[12 +: W21];
+        dn2_16 <= clp((HW+1)'(dn1_16) + (HW+1)'(dn1_19)); dn2_19 <= clp((HW+1)'(dn1_16) - (HW+1)'(dn1_19));
+        dn2_23 <= clp((HW+1)'(dn1_23) + (HW+1)'(dn1_20)); dn2_20 <= clp((HW+1)'(dn1_23) - (HW+1)'(dn1_20));
+        dn2_24 <= clp((HW+1)'(dn1_24) + (HW+1)'(dn1_27)); dn2_27 <= clp((HW+1)'(dn1_24) - (HW+1)'(dn1_27));
+        dn2_31 <= clp((HW+1)'(dn1_31) + (HW+1)'(dn1_28)); dn2_28 <= clp((HW+1)'(dn1_31) - (HW+1)'(dn1_28));
+        dn2_5 <= rdn2_6_5_x[12 +: W21]; dn2_6 <= rdn2_6_5_y[12 +: W21];
+        dn2_8 <= clp((HW+1)'(dn1_8) + (HW+1)'(dn1_11)); dn2_11 <= clp((HW+1)'(dn1_8) - (HW+1)'(dn1_11));
+        dn2_15 <= clp((HW+1)'(dn1_15) + (HW+1)'(dn1_12)); dn2_12 <= clp((HW+1)'(dn1_15) - (HW+1)'(dn1_12));
+        dn2_0 <= clp((HW+1)'(dn1_0) + (HW+1)'(dn1_7)); dn2_7 <= clp((HW+1)'(dn1_0) - (HW+1)'(dn1_7));
+        dn2_3 <= clp((HW+1)'(dn1_3) + (HW+1)'(dn1_4)); dn2_4 <= clp((HW+1)'(dn1_3) - (HW+1)'(dn1_4));
+        dn2_1 <= dn1_1;
+        dn2_2 <= dn1_2;
         // level 3
-        dn_3[33] <= clp((TW+1)'(dn_2[33]) + (TW+1)'(dn_2[34])); dn_3[34] <= clp((TW+1)'(dn_2[33]) - (TW+1)'(dn_2[34]));
-        dn_3[38] <= clp((TW+1)'(dn_2[38]) + (TW+1)'(dn_2[37])); dn_3[37] <= clp((TW+1)'(dn_2[38]) - (TW+1)'(dn_2[37]));
-        dn_3[41] <= clp((TW+1)'(dn_2[41]) + (TW+1)'(dn_2[42])); dn_3[42] <= clp((TW+1)'(dn_2[41]) - (TW+1)'(dn_2[42]));
-        dn_3[46] <= clp((TW+1)'(dn_2[46]) + (TW+1)'(dn_2[45])); dn_3[45] <= clp((TW+1)'(dn_2[46]) - (TW+1)'(dn_2[45]));
-        dn_3[49] <= clp((TW+1)'(dn_2[49]) + (TW+1)'(dn_2[50])); dn_3[50] <= clp((TW+1)'(dn_2[49]) - (TW+1)'(dn_2[50]));
-        dn_3[54] <= clp((TW+1)'(dn_2[54]) + (TW+1)'(dn_2[53])); dn_3[53] <= clp((TW+1)'(dn_2[54]) - (TW+1)'(dn_2[53]));
-        dn_3[57] <= clp((TW+1)'(dn_2[57]) + (TW+1)'(dn_2[58])); dn_3[58] <= clp((TW+1)'(dn_2[57]) - (TW+1)'(dn_2[58]));
-        dn_3[62] <= clp((TW+1)'(dn_2[62]) + (TW+1)'(dn_2[61])); dn_3[61] <= clp((TW+1)'(dn_2[62]) - (TW+1)'(dn_2[61]));
-        dn_3[17] <= clp((TW+1)'(dn_2[17]) + (TW+1)'(dn_2[18])); dn_3[18] <= clp((TW+1)'(dn_2[17]) - (TW+1)'(dn_2[18]));
-        dn_3[22] <= clp((TW+1)'(dn_2[22]) + (TW+1)'(dn_2[21])); dn_3[21] <= clp((TW+1)'(dn_2[22]) - (TW+1)'(dn_2[21]));
-        dn_3[25] <= clp((TW+1)'(dn_2[25]) + (TW+1)'(dn_2[26])); dn_3[26] <= clp((TW+1)'(dn_2[25]) - (TW+1)'(dn_2[26]));
-        dn_3[30] <= clp((TW+1)'(dn_2[30]) + (TW+1)'(dn_2[29])); dn_3[29] <= clp((TW+1)'(dn_2[30]) - (TW+1)'(dn_2[29]));
-        dn_3[35] <= dn3_60_35_x[12 +: TW]; dn_3[60] <= dn3_60_35_y[12 +: TW];
-        dn_3[36] <= dn3_59_36_x[12 +: TW]; dn_3[59] <= dn3_59_36_y[12 +: TW];
-        dn_3[43] <= dn3_52_43_x[12 +: TW]; dn_3[52] <= dn3_52_43_y[12 +: TW];
-        dn_3[44] <= dn3_51_44_x[12 +: TW]; dn_3[51] <= dn3_51_44_y[12 +: TW];
-        dn_3[9] <= clp((TW+1)'(dn_2[9]) + (TW+1)'(dn_2[10])); dn_3[10] <= clp((TW+1)'(dn_2[9]) - (TW+1)'(dn_2[10]));
-        dn_3[14] <= clp((TW+1)'(dn_2[14]) + (TW+1)'(dn_2[13])); dn_3[13] <= clp((TW+1)'(dn_2[14]) - (TW+1)'(dn_2[13]));
-        dn_3[19] <= dn3_28_19_x[12 +: TW]; dn_3[28] <= dn3_28_19_y[12 +: TW];
-        dn_3[20] <= dn3_27_20_x[12 +: TW]; dn_3[27] <= dn3_27_20_y[12 +: TW];
-        dn_3[32] <= clp((TW+1)'(dn_2[32]) + (TW+1)'(dn_2[39])); dn_3[39] <= clp((TW+1)'(dn_2[32]) - (TW+1)'(dn_2[39]));
-        dn_3[47] <= clp((TW+1)'(dn_2[47]) + (TW+1)'(dn_2[40])); dn_3[40] <= clp((TW+1)'(dn_2[47]) - (TW+1)'(dn_2[40]));
-        dn_3[48] <= clp((TW+1)'(dn_2[48]) + (TW+1)'(dn_2[55])); dn_3[55] <= clp((TW+1)'(dn_2[48]) - (TW+1)'(dn_2[55]));
-        dn_3[63] <= clp((TW+1)'(dn_2[63]) + (TW+1)'(dn_2[56])); dn_3[56] <= clp((TW+1)'(dn_2[63]) - (TW+1)'(dn_2[56]));
-        dn_3[1] <= clp((TW+1)'(dn_2[1]) + (TW+1)'(dn_2[6])); dn_3[6] <= clp((TW+1)'(dn_2[1]) - (TW+1)'(dn_2[6]));
-        dn_3[2] <= clp((TW+1)'(dn_2[2]) + (TW+1)'(dn_2[5])); dn_3[5] <= clp((TW+1)'(dn_2[2]) - (TW+1)'(dn_2[5]));
-        dn_3[11] <= dn3_12_11_x[12 +: TW]; dn_3[12] <= dn3_12_11_y[12 +: TW];
-        dn_3[16] <= clp((TW+1)'(dn_2[16]) + (TW+1)'(dn_2[23])); dn_3[23] <= clp((TW+1)'(dn_2[16]) - (TW+1)'(dn_2[23]));
-        dn_3[31] <= clp((TW+1)'(dn_2[31]) + (TW+1)'(dn_2[24])); dn_3[24] <= clp((TW+1)'(dn_2[31]) - (TW+1)'(dn_2[24]));
-        dn_3[0] <= dn_2[0];
-        dn_3[3] <= dn_2[3];
-        dn_3[4] <= dn_2[4];
-        dn_3[7] <= dn_2[7];
-        dn_3[8] <= dn_2[8];
-        dn_3[15] <= dn_2[15];
+        dn3_33 <= clp((HW+1)'(dn2_33) + (HW+1)'(dn2_34)); dn3_34 <= clp((HW+1)'(dn2_33) - (HW+1)'(dn2_34));
+        dn3_38 <= clp((HW+1)'(dn2_38) + (HW+1)'(dn2_37)); dn3_37 <= clp((HW+1)'(dn2_38) - (HW+1)'(dn2_37));
+        dn3_41 <= clp((HW+1)'(dn2_41) + (HW+1)'(dn2_42)); dn3_42 <= clp((HW+1)'(dn2_41) - (HW+1)'(dn2_42));
+        dn3_46 <= clp((HW+1)'(dn2_46) + (HW+1)'(dn2_45)); dn3_45 <= clp((HW+1)'(dn2_46) - (HW+1)'(dn2_45));
+        dn3_49 <= clp((HW+1)'(dn2_49) + (HW+1)'(dn2_50)); dn3_50 <= clp((HW+1)'(dn2_49) - (HW+1)'(dn2_50));
+        dn3_54 <= clp((HW+1)'(dn2_54) + (HW+1)'(dn2_53)); dn3_53 <= clp((HW+1)'(dn2_54) - (HW+1)'(dn2_53));
+        dn3_57 <= clp((HW+1)'(dn2_57) + (HW+1)'(dn2_58)); dn3_58 <= clp((HW+1)'(dn2_57) - (HW+1)'(dn2_58));
+        dn3_62 <= clp((HW+1)'(dn2_62) + (HW+1)'(dn2_61)); dn3_61 <= clp((HW+1)'(dn2_62) - (HW+1)'(dn2_61));
+        dn3_17 <= clp((HW+1)'(dn2_17) + (HW+1)'(dn2_18)); dn3_18 <= clp((HW+1)'(dn2_17) - (HW+1)'(dn2_18));
+        dn3_22 <= clp((HW+1)'(dn2_22) + (HW+1)'(dn2_21)); dn3_21 <= clp((HW+1)'(dn2_22) - (HW+1)'(dn2_21));
+        dn3_25 <= clp((HW+1)'(dn2_25) + (HW+1)'(dn2_26)); dn3_26 <= clp((HW+1)'(dn2_25) - (HW+1)'(dn2_26));
+        dn3_30 <= clp((HW+1)'(dn2_30) + (HW+1)'(dn2_29)); dn3_29 <= clp((HW+1)'(dn2_30) - (HW+1)'(dn2_29));
+        dn3_35 <= rdn3_60_35_x[12 +: W21]; dn3_60 <= rdn3_60_35_y[12 +: W21];
+        dn3_36 <= rdn3_59_36_x[12 +: W21]; dn3_59 <= rdn3_59_36_y[12 +: W21];
+        dn3_43 <= rdn3_52_43_x[12 +: W21]; dn3_52 <= rdn3_52_43_y[12 +: W21];
+        dn3_44 <= rdn3_51_44_x[12 +: W21]; dn3_51 <= rdn3_51_44_y[12 +: W21];
+        dn3_9 <= clp((HW+1)'(dn2_9) + (HW+1)'(dn2_10)); dn3_10 <= clp((HW+1)'(dn2_9) - (HW+1)'(dn2_10));
+        dn3_14 <= clp((HW+1)'(dn2_14) + (HW+1)'(dn2_13)); dn3_13 <= clp((HW+1)'(dn2_14) - (HW+1)'(dn2_13));
+        dn3_19 <= rdn3_28_19_x[12 +: W21]; dn3_28 <= rdn3_28_19_y[12 +: W21];
+        dn3_20 <= rdn3_27_20_x[12 +: W21]; dn3_27 <= rdn3_27_20_y[12 +: W21];
+        dn3_32 <= clp((HW+1)'(dn2_32) + (HW+1)'(dn2_39)); dn3_39 <= clp((HW+1)'(dn2_32) - (HW+1)'(dn2_39));
+        dn3_47 <= clp((HW+1)'(dn2_47) + (HW+1)'(dn2_40)); dn3_40 <= clp((HW+1)'(dn2_47) - (HW+1)'(dn2_40));
+        dn3_48 <= clp((HW+1)'(dn2_48) + (HW+1)'(dn2_55)); dn3_55 <= clp((HW+1)'(dn2_48) - (HW+1)'(dn2_55));
+        dn3_63 <= clp((HW+1)'(dn2_63) + (HW+1)'(dn2_56)); dn3_56 <= clp((HW+1)'(dn2_63) - (HW+1)'(dn2_56));
+        dn3_1 <= clp((HW+1)'(dn2_1) + (HW+1)'(dn2_6)); dn3_6 <= clp((HW+1)'(dn2_1) - (HW+1)'(dn2_6));
+        dn3_2 <= clp((HW+1)'(dn2_2) + (HW+1)'(dn2_5)); dn3_5 <= clp((HW+1)'(dn2_2) - (HW+1)'(dn2_5));
+        dn3_11 <= rdn3_12_11_x[12 +: W21]; dn3_12 <= rdn3_12_11_y[12 +: W21];
+        dn3_16 <= clp((HW+1)'(dn2_16) + (HW+1)'(dn2_23)); dn3_23 <= clp((HW+1)'(dn2_16) - (HW+1)'(dn2_23));
+        dn3_31 <= clp((HW+1)'(dn2_31) + (HW+1)'(dn2_24)); dn3_24 <= clp((HW+1)'(dn2_31) - (HW+1)'(dn2_24));
+        dn3_0 <= dn2_0;
+        dn3_3 <= dn2_3;
+        dn3_4 <= dn2_4;
+        dn3_7 <= dn2_7;
+        dn3_8 <= dn2_8;
+        dn3_15 <= dn2_15;
         // level 4
-        dn_4[34] <= dn4_61_34_x[12 +: TW]; dn_4[61] <= dn4_61_34_y[12 +: TW];
-        dn_4[37] <= dn4_58_37_x[12 +: TW]; dn_4[58] <= dn4_58_37_y[12 +: TW];
-        dn_4[42] <= dn4_53_42_x[12 +: TW]; dn_4[53] <= dn4_53_42_y[12 +: TW];
-        dn_4[45] <= dn4_50_45_x[12 +: TW]; dn_4[50] <= dn4_50_45_y[12 +: TW];
-        dn_4[18] <= dn4_29_18_x[12 +: TW]; dn_4[29] <= dn4_29_18_y[12 +: TW];
-        dn_4[21] <= dn4_26_21_x[12 +: TW]; dn_4[26] <= dn4_26_21_y[12 +: TW];
-        dn_4[33] <= clp((TW+1)'(dn_3[33]) + (TW+1)'(dn_3[38])); dn_4[38] <= clp((TW+1)'(dn_3[33]) - (TW+1)'(dn_3[38]));
-        dn_4[35] <= clp((TW+1)'(dn_3[35]) + (TW+1)'(dn_3[36])); dn_4[36] <= clp((TW+1)'(dn_3[35]) - (TW+1)'(dn_3[36]));
-        dn_4[46] <= clp((TW+1)'(dn_3[46]) + (TW+1)'(dn_3[41])); dn_4[41] <= clp((TW+1)'(dn_3[46]) - (TW+1)'(dn_3[41]));
-        dn_4[44] <= clp((TW+1)'(dn_3[44]) + (TW+1)'(dn_3[43])); dn_4[43] <= clp((TW+1)'(dn_3[44]) - (TW+1)'(dn_3[43]));
-        dn_4[49] <= clp((TW+1)'(dn_3[49]) + (TW+1)'(dn_3[54])); dn_4[54] <= clp((TW+1)'(dn_3[49]) - (TW+1)'(dn_3[54]));
-        dn_4[51] <= clp((TW+1)'(dn_3[51]) + (TW+1)'(dn_3[52])); dn_4[52] <= clp((TW+1)'(dn_3[51]) - (TW+1)'(dn_3[52]));
-        dn_4[62] <= clp((TW+1)'(dn_3[62]) + (TW+1)'(dn_3[57])); dn_4[57] <= clp((TW+1)'(dn_3[62]) - (TW+1)'(dn_3[57]));
-        dn_4[60] <= clp((TW+1)'(dn_3[60]) + (TW+1)'(dn_3[59])); dn_4[59] <= clp((TW+1)'(dn_3[60]) - (TW+1)'(dn_3[59]));
-        dn_4[10] <= dn4_13_10_x[12 +: TW]; dn_4[13] <= dn4_13_10_y[12 +: TW];
-        dn_4[17] <= clp((TW+1)'(dn_3[17]) + (TW+1)'(dn_3[22])); dn_4[22] <= clp((TW+1)'(dn_3[17]) - (TW+1)'(dn_3[22]));
-        dn_4[19] <= clp((TW+1)'(dn_3[19]) + (TW+1)'(dn_3[20])); dn_4[20] <= clp((TW+1)'(dn_3[19]) - (TW+1)'(dn_3[20]));
-        dn_4[30] <= clp((TW+1)'(dn_3[30]) + (TW+1)'(dn_3[25])); dn_4[25] <= clp((TW+1)'(dn_3[30]) - (TW+1)'(dn_3[25]));
-        dn_4[28] <= clp((TW+1)'(dn_3[28]) + (TW+1)'(dn_3[27])); dn_4[27] <= clp((TW+1)'(dn_3[28]) - (TW+1)'(dn_3[27]));
-        dn_4[39] <= dn4_56_39_x[12 +: TW]; dn_4[56] <= dn4_56_39_y[12 +: TW];
-        dn_4[40] <= dn4_55_40_x[12 +: TW]; dn_4[55] <= dn4_55_40_y[12 +: TW];
-        dn_4[0] <= clp((TW+1)'(dn_3[0]) + (TW+1)'(dn_3[15])); dn_4[15] <= clp((TW+1)'(dn_3[0]) - (TW+1)'(dn_3[15]));
-        dn_4[1] <= clp((TW+1)'(dn_3[1]) + (TW+1)'(dn_3[14])); dn_4[14] <= clp((TW+1)'(dn_3[1]) - (TW+1)'(dn_3[14]));
-        dn_4[3] <= clp((TW+1)'(dn_3[3]) + (TW+1)'(dn_3[12])); dn_4[12] <= clp((TW+1)'(dn_3[3]) - (TW+1)'(dn_3[12]));
-        dn_4[4] <= clp((TW+1)'(dn_3[4]) + (TW+1)'(dn_3[11])); dn_4[11] <= clp((TW+1)'(dn_3[4]) - (TW+1)'(dn_3[11]));
-        dn_4[6] <= clp((TW+1)'(dn_3[6]) + (TW+1)'(dn_3[9])); dn_4[9] <= clp((TW+1)'(dn_3[6]) - (TW+1)'(dn_3[9]));
-        dn_4[7] <= clp((TW+1)'(dn_3[7]) + (TW+1)'(dn_3[8])); dn_4[8] <= clp((TW+1)'(dn_3[7]) - (TW+1)'(dn_3[8]));
-        dn_4[23] <= dn4_24_23_x[12 +: TW]; dn_4[24] <= dn4_24_23_y[12 +: TW];
-        dn_4[32] <= clp((TW+1)'(dn_3[32]) + (TW+1)'(dn_3[47])); dn_4[47] <= clp((TW+1)'(dn_3[32]) - (TW+1)'(dn_3[47]));
-        dn_4[63] <= clp((TW+1)'(dn_3[63]) + (TW+1)'(dn_3[48])); dn_4[48] <= clp((TW+1)'(dn_3[63]) - (TW+1)'(dn_3[48]));
-        dn_4[2] <= dn_3[2];
-        dn_4[5] <= dn_3[5];
-        dn_4[16] <= dn_3[16];
-        dn_4[31] <= dn_3[31];
+        dn4_34 <= rdn4_61_34_x[12 +: W21]; dn4_61 <= rdn4_61_34_y[12 +: W21];
+        dn4_37 <= rdn4_58_37_x[12 +: W21]; dn4_58 <= rdn4_58_37_y[12 +: W21];
+        dn4_42 <= rdn4_53_42_x[12 +: W21]; dn4_53 <= rdn4_53_42_y[12 +: W21];
+        dn4_45 <= rdn4_50_45_x[12 +: W21]; dn4_50 <= rdn4_50_45_y[12 +: W21];
+        dn4_18 <= rdn4_29_18_x[12 +: W21]; dn4_29 <= rdn4_29_18_y[12 +: W21];
+        dn4_21 <= rdn4_26_21_x[12 +: W21]; dn4_26 <= rdn4_26_21_y[12 +: W21];
+        dn4_33 <= clp((HW+1)'(dn3_33) + (HW+1)'(dn3_38)); dn4_38 <= clp((HW+1)'(dn3_33) - (HW+1)'(dn3_38));
+        dn4_35 <= clp((HW+1)'(dn3_35) + (HW+1)'(dn3_36)); dn4_36 <= clp((HW+1)'(dn3_35) - (HW+1)'(dn3_36));
+        dn4_46 <= clp((HW+1)'(dn3_46) + (HW+1)'(dn3_41)); dn4_41 <= clp((HW+1)'(dn3_46) - (HW+1)'(dn3_41));
+        dn4_44 <= clp((HW+1)'(dn3_44) + (HW+1)'(dn3_43)); dn4_43 <= clp((HW+1)'(dn3_44) - (HW+1)'(dn3_43));
+        dn4_49 <= clp((HW+1)'(dn3_49) + (HW+1)'(dn3_54)); dn4_54 <= clp((HW+1)'(dn3_49) - (HW+1)'(dn3_54));
+        dn4_51 <= clp((HW+1)'(dn3_51) + (HW+1)'(dn3_52)); dn4_52 <= clp((HW+1)'(dn3_51) - (HW+1)'(dn3_52));
+        dn4_62 <= clp((HW+1)'(dn3_62) + (HW+1)'(dn3_57)); dn4_57 <= clp((HW+1)'(dn3_62) - (HW+1)'(dn3_57));
+        dn4_60 <= clp((HW+1)'(dn3_60) + (HW+1)'(dn3_59)); dn4_59 <= clp((HW+1)'(dn3_60) - (HW+1)'(dn3_59));
+        dn4_10 <= rdn4_13_10_x[12 +: W21]; dn4_13 <= rdn4_13_10_y[12 +: W21];
+        dn4_17 <= clp((HW+1)'(dn3_17) + (HW+1)'(dn3_22)); dn4_22 <= clp((HW+1)'(dn3_17) - (HW+1)'(dn3_22));
+        dn4_19 <= clp((HW+1)'(dn3_19) + (HW+1)'(dn3_20)); dn4_20 <= clp((HW+1)'(dn3_19) - (HW+1)'(dn3_20));
+        dn4_30 <= clp((HW+1)'(dn3_30) + (HW+1)'(dn3_25)); dn4_25 <= clp((HW+1)'(dn3_30) - (HW+1)'(dn3_25));
+        dn4_28 <= clp((HW+1)'(dn3_28) + (HW+1)'(dn3_27)); dn4_27 <= clp((HW+1)'(dn3_28) - (HW+1)'(dn3_27));
+        dn4_39 <= rdn4_56_39_x[12 +: W21]; dn4_56 <= rdn4_56_39_y[12 +: W21];
+        dn4_40 <= rdn4_55_40_x[12 +: W21]; dn4_55 <= rdn4_55_40_y[12 +: W21];
+        dn4_0 <= clp((HW+1)'(dn3_0) + (HW+1)'(dn3_15)); dn4_15 <= clp((HW+1)'(dn3_0) - (HW+1)'(dn3_15));
+        dn4_1 <= clp((HW+1)'(dn3_1) + (HW+1)'(dn3_14)); dn4_14 <= clp((HW+1)'(dn3_1) - (HW+1)'(dn3_14));
+        dn4_3 <= clp((HW+1)'(dn3_3) + (HW+1)'(dn3_12)); dn4_12 <= clp((HW+1)'(dn3_3) - (HW+1)'(dn3_12));
+        dn4_4 <= clp((HW+1)'(dn3_4) + (HW+1)'(dn3_11)); dn4_11 <= clp((HW+1)'(dn3_4) - (HW+1)'(dn3_11));
+        dn4_6 <= clp((HW+1)'(dn3_6) + (HW+1)'(dn3_9)); dn4_9 <= clp((HW+1)'(dn3_6) - (HW+1)'(dn3_9));
+        dn4_7 <= clp((HW+1)'(dn3_7) + (HW+1)'(dn3_8)); dn4_8 <= clp((HW+1)'(dn3_7) - (HW+1)'(dn3_8));
+        dn4_23 <= rdn4_24_23_x[12 +: W21]; dn4_24 <= rdn4_24_23_y[12 +: W21];
+        dn4_32 <= clp((HW+1)'(dn3_32) + (HW+1)'(dn3_47)); dn4_47 <= clp((HW+1)'(dn3_32) - (HW+1)'(dn3_47));
+        dn4_63 <= clp((HW+1)'(dn3_63) + (HW+1)'(dn3_48)); dn4_48 <= clp((HW+1)'(dn3_63) - (HW+1)'(dn3_48));
+        dn4_2 <= dn3_2;
+        dn4_5 <= dn3_5;
+        dn4_16 <= dn3_16;
+        dn4_31 <= dn3_31;
         // level 5
-        dn_5[34] <= clp((TW+1)'(dn_4[34]) + (TW+1)'(dn_4[37])); dn_5[37] <= clp((TW+1)'(dn_4[34]) - (TW+1)'(dn_4[37]));
-        dn_5[45] <= clp((TW+1)'(dn_4[45]) + (TW+1)'(dn_4[42])); dn_5[42] <= clp((TW+1)'(dn_4[45]) - (TW+1)'(dn_4[42]));
-        dn_5[50] <= clp((TW+1)'(dn_4[50]) + (TW+1)'(dn_4[53])); dn_5[53] <= clp((TW+1)'(dn_4[50]) - (TW+1)'(dn_4[53]));
-        dn_5[61] <= clp((TW+1)'(dn_4[61]) + (TW+1)'(dn_4[58])); dn_5[58] <= clp((TW+1)'(dn_4[61]) - (TW+1)'(dn_4[58]));
-        dn_5[18] <= clp((TW+1)'(dn_4[18]) + (TW+1)'(dn_4[21])); dn_5[21] <= clp((TW+1)'(dn_4[18]) - (TW+1)'(dn_4[21]));
-        dn_5[29] <= clp((TW+1)'(dn_4[29]) + (TW+1)'(dn_4[26])); dn_5[26] <= clp((TW+1)'(dn_4[29]) - (TW+1)'(dn_4[26]));
-        dn_5[36] <= dn5_59_36_x[12 +: TW]; dn_5[59] <= dn5_59_36_y[12 +: TW];
-        dn_5[38] <= dn5_57_38_x[12 +: TW]; dn_5[57] <= dn5_57_38_y[12 +: TW];
-        dn_5[41] <= dn5_54_41_x[12 +: TW]; dn_5[54] <= dn5_54_41_y[12 +: TW];
-        dn_5[43] <= dn5_52_43_x[12 +: TW]; dn_5[52] <= dn5_52_43_y[12 +: TW];
-        dn_5[2] <= clp((TW+1)'(dn_4[2]) + (TW+1)'(dn_4[13])); dn_5[13] <= clp((TW+1)'(dn_4[2]) - (TW+1)'(dn_4[13]));
-        dn_5[5] <= clp((TW+1)'(dn_4[5]) + (TW+1)'(dn_4[10])); dn_5[10] <= clp((TW+1)'(dn_4[5]) - (TW+1)'(dn_4[10]));
-        dn_5[20] <= dn5_27_20_x[12 +: TW]; dn_5[27] <= dn5_27_20_y[12 +: TW];
-        dn_5[22] <= dn5_25_22_x[12 +: TW]; dn_5[25] <= dn5_25_22_y[12 +: TW];
-        dn_5[33] <= clp((TW+1)'(dn_4[33]) + (TW+1)'(dn_4[46])); dn_5[46] <= clp((TW+1)'(dn_4[33]) - (TW+1)'(dn_4[46]));
-        dn_5[62] <= clp((TW+1)'(dn_4[62]) + (TW+1)'(dn_4[49])); dn_5[49] <= clp((TW+1)'(dn_4[62]) - (TW+1)'(dn_4[49]));
-        dn_5[35] <= clp((TW+1)'(dn_4[35]) + (TW+1)'(dn_4[44])); dn_5[44] <= clp((TW+1)'(dn_4[35]) - (TW+1)'(dn_4[44]));
-        dn_5[60] <= clp((TW+1)'(dn_4[60]) + (TW+1)'(dn_4[51])); dn_5[51] <= clp((TW+1)'(dn_4[60]) - (TW+1)'(dn_4[51]));
-        dn_5[39] <= clp((TW+1)'(dn_4[39]) + (TW+1)'(dn_4[40])); dn_5[40] <= clp((TW+1)'(dn_4[39]) - (TW+1)'(dn_4[40]));
-        dn_5[56] <= clp((TW+1)'(dn_4[56]) + (TW+1)'(dn_4[55])); dn_5[55] <= clp((TW+1)'(dn_4[56]) - (TW+1)'(dn_4[55]));
-        dn_5[47] <= dn5_48_47_x[12 +: TW]; dn_5[48] <= dn5_48_47_y[12 +: TW];
-        dn_5[0] <= dn_4[0];
-        dn_5[1] <= dn_4[1];
-        dn_5[3] <= dn_4[3];
-        dn_5[4] <= dn_4[4];
-        dn_5[6] <= dn_4[6];
-        dn_5[7] <= dn_4[7];
-        dn_5[8] <= dn_4[8];
-        dn_5[9] <= dn_4[9];
-        dn_5[11] <= dn_4[11];
-        dn_5[12] <= dn_4[12];
-        dn_5[14] <= dn_4[14];
-        dn_5[15] <= dn_4[15];
-        dn_5[16] <= dn_4[16];
-        dn_5[17] <= dn_4[17];
-        dn_5[19] <= dn_4[19];
-        dn_5[23] <= dn_4[23];
-        dn_5[24] <= dn_4[24];
-        dn_5[28] <= dn_4[28];
-        dn_5[30] <= dn_4[30];
-        dn_5[31] <= dn_4[31];
-        dn_5[32] <= dn_4[32];
-        dn_5[63] <= dn_4[63];
+        dn5_34 <= clp((HW+1)'(dn4_34) + (HW+1)'(dn4_37)); dn5_37 <= clp((HW+1)'(dn4_34) - (HW+1)'(dn4_37));
+        dn5_45 <= clp((HW+1)'(dn4_45) + (HW+1)'(dn4_42)); dn5_42 <= clp((HW+1)'(dn4_45) - (HW+1)'(dn4_42));
+        dn5_50 <= clp((HW+1)'(dn4_50) + (HW+1)'(dn4_53)); dn5_53 <= clp((HW+1)'(dn4_50) - (HW+1)'(dn4_53));
+        dn5_61 <= clp((HW+1)'(dn4_61) + (HW+1)'(dn4_58)); dn5_58 <= clp((HW+1)'(dn4_61) - (HW+1)'(dn4_58));
+        dn5_18 <= clp((HW+1)'(dn4_18) + (HW+1)'(dn4_21)); dn5_21 <= clp((HW+1)'(dn4_18) - (HW+1)'(dn4_21));
+        dn5_29 <= clp((HW+1)'(dn4_29) + (HW+1)'(dn4_26)); dn5_26 <= clp((HW+1)'(dn4_29) - (HW+1)'(dn4_26));
+        dn5_36 <= rdn5_59_36_x[12 +: W21]; dn5_59 <= rdn5_59_36_y[12 +: W21];
+        dn5_38 <= rdn5_57_38_x[12 +: W21]; dn5_57 <= rdn5_57_38_y[12 +: W21];
+        dn5_41 <= rdn5_54_41_x[12 +: W21]; dn5_54 <= rdn5_54_41_y[12 +: W21];
+        dn5_43 <= rdn5_52_43_x[12 +: W21]; dn5_52 <= rdn5_52_43_y[12 +: W21];
+        dn5_2 <= clp((HW+1)'(dn4_2) + (HW+1)'(dn4_13)); dn5_13 <= clp((HW+1)'(dn4_2) - (HW+1)'(dn4_13));
+        dn5_5 <= clp((HW+1)'(dn4_5) + (HW+1)'(dn4_10)); dn5_10 <= clp((HW+1)'(dn4_5) - (HW+1)'(dn4_10));
+        dn5_20 <= rdn5_27_20_x[12 +: W21]; dn5_27 <= rdn5_27_20_y[12 +: W21];
+        dn5_22 <= rdn5_25_22_x[12 +: W21]; dn5_25 <= rdn5_25_22_y[12 +: W21];
+        dn5_33 <= clp((HW+1)'(dn4_33) + (HW+1)'(dn4_46)); dn5_46 <= clp((HW+1)'(dn4_33) - (HW+1)'(dn4_46));
+        dn5_62 <= clp((HW+1)'(dn4_62) + (HW+1)'(dn4_49)); dn5_49 <= clp((HW+1)'(dn4_62) - (HW+1)'(dn4_49));
+        dn5_35 <= clp((HW+1)'(dn4_35) + (HW+1)'(dn4_44)); dn5_44 <= clp((HW+1)'(dn4_35) - (HW+1)'(dn4_44));
+        dn5_60 <= clp((HW+1)'(dn4_60) + (HW+1)'(dn4_51)); dn5_51 <= clp((HW+1)'(dn4_60) - (HW+1)'(dn4_51));
+        dn5_39 <= clp((HW+1)'(dn4_39) + (HW+1)'(dn4_40)); dn5_40 <= clp((HW+1)'(dn4_39) - (HW+1)'(dn4_40));
+        dn5_56 <= clp((HW+1)'(dn4_56) + (HW+1)'(dn4_55)); dn5_55 <= clp((HW+1)'(dn4_56) - (HW+1)'(dn4_55));
+        dn5_47 <= rdn5_48_47_x[12 +: W21]; dn5_48 <= rdn5_48_47_y[12 +: W21];
+        dn5_0 <= dn4_0;
+        dn5_1 <= dn4_1;
+        dn5_3 <= dn4_3;
+        dn5_4 <= dn4_4;
+        dn5_6 <= dn4_6;
+        dn5_7 <= dn4_7;
+        dn5_8 <= dn4_8;
+        dn5_9 <= dn4_9;
+        dn5_11 <= dn4_11;
+        dn5_12 <= dn4_12;
+        dn5_14 <= dn4_14;
+        dn5_15 <= dn4_15;
+        dn5_16 <= dn4_16;
+        dn5_17 <= dn4_17;
+        dn5_19 <= dn4_19;
+        dn5_23 <= dn4_23;
+        dn5_24 <= dn4_24;
+        dn5_28 <= dn4_28;
+        dn5_30 <= dn4_30;
+        dn5_31 <= dn4_31;
+        dn5_32 <= dn4_32;
+        dn5_63 <= dn4_63;
         // level 6
-        dn_6[37] <= dn6_58_37_x[12 +: TW]; dn_6[58] <= dn6_58_37_y[12 +: TW];
-        dn_6[42] <= dn6_53_42_x[12 +: TW]; dn_6[53] <= dn6_53_42_y[12 +: TW];
-        dn_6[21] <= dn6_26_21_x[12 +: TW]; dn_6[26] <= dn6_26_21_y[12 +: TW];
-        dn_6[34] <= clp((TW+1)'(dn_5[34]) + (TW+1)'(dn_5[45])); dn_6[45] <= clp((TW+1)'(dn_5[34]) - (TW+1)'(dn_5[45]));
-        dn_6[61] <= clp((TW+1)'(dn_5[61]) + (TW+1)'(dn_5[50])); dn_6[50] <= clp((TW+1)'(dn_5[61]) - (TW+1)'(dn_5[50]));
-        dn_6[36] <= clp((TW+1)'(dn_5[36]) + (TW+1)'(dn_5[43])); dn_6[43] <= clp((TW+1)'(dn_5[36]) - (TW+1)'(dn_5[43]));
-        dn_6[59] <= clp((TW+1)'(dn_5[59]) + (TW+1)'(dn_5[52])); dn_6[52] <= clp((TW+1)'(dn_5[59]) - (TW+1)'(dn_5[52]));
-        dn_6[38] <= clp((TW+1)'(dn_5[38]) + (TW+1)'(dn_5[41])); dn_6[41] <= clp((TW+1)'(dn_5[38]) - (TW+1)'(dn_5[41]));
-        dn_6[57] <= clp((TW+1)'(dn_5[57]) + (TW+1)'(dn_5[54])); dn_6[54] <= clp((TW+1)'(dn_5[57]) - (TW+1)'(dn_5[54]));
-        dn_6[0] <= clp((TW+1)'(dn_5[0]) + (TW+1)'(dn_5[31])); dn_6[31] <= clp((TW+1)'(dn_5[0]) - (TW+1)'(dn_5[31]));
-        dn_6[1] <= clp((TW+1)'(dn_5[1]) + (TW+1)'(dn_5[30])); dn_6[30] <= clp((TW+1)'(dn_5[1]) - (TW+1)'(dn_5[30]));
-        dn_6[2] <= clp((TW+1)'(dn_5[2]) + (TW+1)'(dn_5[29])); dn_6[29] <= clp((TW+1)'(dn_5[2]) - (TW+1)'(dn_5[29]));
-        dn_6[3] <= clp((TW+1)'(dn_5[3]) + (TW+1)'(dn_5[28])); dn_6[28] <= clp((TW+1)'(dn_5[3]) - (TW+1)'(dn_5[28]));
-        dn_6[4] <= clp((TW+1)'(dn_5[4]) + (TW+1)'(dn_5[27])); dn_6[27] <= clp((TW+1)'(dn_5[4]) - (TW+1)'(dn_5[27]));
-        dn_6[6] <= clp((TW+1)'(dn_5[6]) + (TW+1)'(dn_5[25])); dn_6[25] <= clp((TW+1)'(dn_5[6]) - (TW+1)'(dn_5[25]));
-        dn_6[7] <= clp((TW+1)'(dn_5[7]) + (TW+1)'(dn_5[24])); dn_6[24] <= clp((TW+1)'(dn_5[7]) - (TW+1)'(dn_5[24]));
-        dn_6[8] <= clp((TW+1)'(dn_5[8]) + (TW+1)'(dn_5[23])); dn_6[23] <= clp((TW+1)'(dn_5[8]) - (TW+1)'(dn_5[23]));
-        dn_6[9] <= clp((TW+1)'(dn_5[9]) + (TW+1)'(dn_5[22])); dn_6[22] <= clp((TW+1)'(dn_5[9]) - (TW+1)'(dn_5[22]));
-        dn_6[11] <= clp((TW+1)'(dn_5[11]) + (TW+1)'(dn_5[20])); dn_6[20] <= clp((TW+1)'(dn_5[11]) - (TW+1)'(dn_5[20]));
-        dn_6[12] <= clp((TW+1)'(dn_5[12]) + (TW+1)'(dn_5[19])); dn_6[19] <= clp((TW+1)'(dn_5[12]) - (TW+1)'(dn_5[19]));
-        dn_6[13] <= clp((TW+1)'(dn_5[13]) + (TW+1)'(dn_5[18])); dn_6[18] <= clp((TW+1)'(dn_5[13]) - (TW+1)'(dn_5[18]));
-        dn_6[14] <= clp((TW+1)'(dn_5[14]) + (TW+1)'(dn_5[17])); dn_6[17] <= clp((TW+1)'(dn_5[14]) - (TW+1)'(dn_5[17]));
-        dn_6[15] <= clp((TW+1)'(dn_5[15]) + (TW+1)'(dn_5[16])); dn_6[16] <= clp((TW+1)'(dn_5[15]) - (TW+1)'(dn_5[16]));
-        dn_6[40] <= dn6_55_40_x[12 +: TW]; dn_6[55] <= dn6_55_40_y[12 +: TW];
-        dn_6[44] <= dn6_51_44_x[12 +: TW]; dn_6[51] <= dn6_51_44_y[12 +: TW];
-        dn_6[46] <= dn6_49_46_x[12 +: TW]; dn_6[49] <= dn6_49_46_y[12 +: TW];
-        dn_6[5] <= dn_5[5];
-        dn_6[10] <= dn_5[10];
-        dn_6[32] <= dn_5[32];
-        dn_6[33] <= dn_5[33];
-        dn_6[35] <= dn_5[35];
-        dn_6[39] <= dn_5[39];
-        dn_6[47] <= dn_5[47];
-        dn_6[48] <= dn_5[48];
-        dn_6[56] <= dn_5[56];
-        dn_6[60] <= dn_5[60];
-        dn_6[62] <= dn_5[62];
-        dn_6[63] <= dn_5[63];
+        dn6_37 <= rdn6_58_37_x[12 +: W21]; dn6_58 <= rdn6_58_37_y[12 +: W21];
+        dn6_42 <= rdn6_53_42_x[12 +: W21]; dn6_53 <= rdn6_53_42_y[12 +: W21];
+        dn6_21 <= rdn6_26_21_x[12 +: W21]; dn6_26 <= rdn6_26_21_y[12 +: W21];
+        dn6_34 <= clp((HW+1)'(dn5_34) + (HW+1)'(dn5_45)); dn6_45 <= clp((HW+1)'(dn5_34) - (HW+1)'(dn5_45));
+        dn6_61 <= clp((HW+1)'(dn5_61) + (HW+1)'(dn5_50)); dn6_50 <= clp((HW+1)'(dn5_61) - (HW+1)'(dn5_50));
+        dn6_36 <= clp((HW+1)'(dn5_36) + (HW+1)'(dn5_43)); dn6_43 <= clp((HW+1)'(dn5_36) - (HW+1)'(dn5_43));
+        dn6_59 <= clp((HW+1)'(dn5_59) + (HW+1)'(dn5_52)); dn6_52 <= clp((HW+1)'(dn5_59) - (HW+1)'(dn5_52));
+        dn6_38 <= clp((HW+1)'(dn5_38) + (HW+1)'(dn5_41)); dn6_41 <= clp((HW+1)'(dn5_38) - (HW+1)'(dn5_41));
+        dn6_57 <= clp((HW+1)'(dn5_57) + (HW+1)'(dn5_54)); dn6_54 <= clp((HW+1)'(dn5_57) - (HW+1)'(dn5_54));
+        dn6_0 <= clp((HW+1)'(dn5_0) + (HW+1)'(dn5_31)); dn6_31 <= clp((HW+1)'(dn5_0) - (HW+1)'(dn5_31));
+        dn6_1 <= clp((HW+1)'(dn5_1) + (HW+1)'(dn5_30)); dn6_30 <= clp((HW+1)'(dn5_1) - (HW+1)'(dn5_30));
+        dn6_2 <= clp((HW+1)'(dn5_2) + (HW+1)'(dn5_29)); dn6_29 <= clp((HW+1)'(dn5_2) - (HW+1)'(dn5_29));
+        dn6_3 <= clp((HW+1)'(dn5_3) + (HW+1)'(dn5_28)); dn6_28 <= clp((HW+1)'(dn5_3) - (HW+1)'(dn5_28));
+        dn6_4 <= clp((HW+1)'(dn5_4) + (HW+1)'(dn5_27)); dn6_27 <= clp((HW+1)'(dn5_4) - (HW+1)'(dn5_27));
+        dn6_6 <= clp((HW+1)'(dn5_6) + (HW+1)'(dn5_25)); dn6_25 <= clp((HW+1)'(dn5_6) - (HW+1)'(dn5_25));
+        dn6_7 <= clp((HW+1)'(dn5_7) + (HW+1)'(dn5_24)); dn6_24 <= clp((HW+1)'(dn5_7) - (HW+1)'(dn5_24));
+        dn6_8 <= clp((HW+1)'(dn5_8) + (HW+1)'(dn5_23)); dn6_23 <= clp((HW+1)'(dn5_8) - (HW+1)'(dn5_23));
+        dn6_9 <= clp((HW+1)'(dn5_9) + (HW+1)'(dn5_22)); dn6_22 <= clp((HW+1)'(dn5_9) - (HW+1)'(dn5_22));
+        dn6_11 <= clp((HW+1)'(dn5_11) + (HW+1)'(dn5_20)); dn6_20 <= clp((HW+1)'(dn5_11) - (HW+1)'(dn5_20));
+        dn6_12 <= clp((HW+1)'(dn5_12) + (HW+1)'(dn5_19)); dn6_19 <= clp((HW+1)'(dn5_12) - (HW+1)'(dn5_19));
+        dn6_13 <= clp((HW+1)'(dn5_13) + (HW+1)'(dn5_18)); dn6_18 <= clp((HW+1)'(dn5_13) - (HW+1)'(dn5_18));
+        dn6_14 <= clp((HW+1)'(dn5_14) + (HW+1)'(dn5_17)); dn6_17 <= clp((HW+1)'(dn5_14) - (HW+1)'(dn5_17));
+        dn6_15 <= clp((HW+1)'(dn5_15) + (HW+1)'(dn5_16)); dn6_16 <= clp((HW+1)'(dn5_15) - (HW+1)'(dn5_16));
+        dn6_40 <= rdn6_55_40_x[12 +: W21]; dn6_55 <= rdn6_55_40_y[12 +: W21];
+        dn6_44 <= rdn6_51_44_x[12 +: W21]; dn6_51 <= rdn6_51_44_y[12 +: W21];
+        dn6_46 <= rdn6_49_46_x[12 +: W21]; dn6_49 <= rdn6_49_46_y[12 +: W21];
+        dn6_5 <= dn5_5;
+        dn6_10 <= dn5_10;
+        dn6_32 <= dn5_32;
+        dn6_33 <= dn5_33;
+        dn6_35 <= dn5_35;
+        dn6_39 <= dn5_39;
+        dn6_47 <= dn5_47;
+        dn6_48 <= dn5_48;
+        dn6_56 <= dn5_56;
+        dn6_60 <= dn5_60;
+        dn6_62 <= dn5_62;
+        dn6_63 <= dn5_63;
         // level 7
-        dn_7[37] <= clp((TW+1)'(dn_6[37]) + (TW+1)'(dn_6[42])); dn_7[42] <= clp((TW+1)'(dn_6[37]) - (TW+1)'(dn_6[42]));
-        dn_7[58] <= clp((TW+1)'(dn_6[58]) + (TW+1)'(dn_6[53])); dn_7[53] <= clp((TW+1)'(dn_6[58]) - (TW+1)'(dn_6[53]));
-        dn_7[5] <= clp((TW+1)'(dn_6[5]) + (TW+1)'(dn_6[26])); dn_7[26] <= clp((TW+1)'(dn_6[5]) - (TW+1)'(dn_6[26]));
-        dn_7[10] <= clp((TW+1)'(dn_6[10]) + (TW+1)'(dn_6[21])); dn_7[21] <= clp((TW+1)'(dn_6[10]) - (TW+1)'(dn_6[21]));
-        dn_7[41] <= dn7_54_41_x[12 +: TW]; dn_7[54] <= dn7_54_41_y[12 +: TW];
-        dn_7[43] <= dn7_52_43_x[12 +: TW]; dn_7[52] <= dn7_52_43_y[12 +: TW];
-        dn_7[45] <= dn7_50_45_x[12 +: TW]; dn_7[50] <= dn7_50_45_y[12 +: TW];
-        dn_7[0] <= dn_6[0];
-        dn_7[1] <= dn_6[1];
-        dn_7[2] <= dn_6[2];
-        dn_7[3] <= dn_6[3];
-        dn_7[4] <= dn_6[4];
-        dn_7[6] <= dn_6[6];
-        dn_7[7] <= dn_6[7];
-        dn_7[8] <= dn_6[8];
-        dn_7[9] <= dn_6[9];
-        dn_7[11] <= dn_6[11];
-        dn_7[12] <= dn_6[12];
-        dn_7[13] <= dn_6[13];
-        dn_7[14] <= dn_6[14];
-        dn_7[15] <= dn_6[15];
-        dn_7[16] <= dn_6[16];
-        dn_7[17] <= dn_6[17];
-        dn_7[18] <= dn_6[18];
-        dn_7[19] <= dn_6[19];
-        dn_7[20] <= dn_6[20];
-        dn_7[22] <= dn_6[22];
-        dn_7[23] <= dn_6[23];
-        dn_7[24] <= dn_6[24];
-        dn_7[25] <= dn_6[25];
-        dn_7[27] <= dn_6[27];
-        dn_7[28] <= dn_6[28];
-        dn_7[29] <= dn_6[29];
-        dn_7[30] <= dn_6[30];
-        dn_7[31] <= dn_6[31];
-        dn_7[32] <= dn_6[32];
-        dn_7[33] <= dn_6[33];
-        dn_7[34] <= dn_6[34];
-        dn_7[35] <= dn_6[35];
-        dn_7[36] <= dn_6[36];
-        dn_7[38] <= dn_6[38];
-        dn_7[39] <= dn_6[39];
-        dn_7[40] <= dn_6[40];
-        dn_7[44] <= dn_6[44];
-        dn_7[46] <= dn_6[46];
-        dn_7[47] <= dn_6[47];
-        dn_7[48] <= dn_6[48];
-        dn_7[49] <= dn_6[49];
-        dn_7[51] <= dn_6[51];
-        dn_7[55] <= dn_6[55];
-        dn_7[56] <= dn_6[56];
-        dn_7[57] <= dn_6[57];
-        dn_7[59] <= dn_6[59];
-        dn_7[60] <= dn_6[60];
-        dn_7[61] <= dn_6[61];
-        dn_7[62] <= dn_6[62];
-        dn_7[63] <= dn_6[63];
+        dn7_37 <= clp((HW+1)'(dn6_37) + (HW+1)'(dn6_42)); dn7_42 <= clp((HW+1)'(dn6_37) - (HW+1)'(dn6_42));
+        dn7_58 <= clp((HW+1)'(dn6_58) + (HW+1)'(dn6_53)); dn7_53 <= clp((HW+1)'(dn6_58) - (HW+1)'(dn6_53));
+        dn7_5 <= clp((HW+1)'(dn6_5) + (HW+1)'(dn6_26)); dn7_26 <= clp((HW+1)'(dn6_5) - (HW+1)'(dn6_26));
+        dn7_10 <= clp((HW+1)'(dn6_10) + (HW+1)'(dn6_21)); dn7_21 <= clp((HW+1)'(dn6_10) - (HW+1)'(dn6_21));
+        dn7_41 <= rdn7_54_41_x[12 +: W21]; dn7_54 <= rdn7_54_41_y[12 +: W21];
+        dn7_43 <= rdn7_52_43_x[12 +: W21]; dn7_52 <= rdn7_52_43_y[12 +: W21];
+        dn7_45 <= rdn7_50_45_x[12 +: W21]; dn7_50 <= rdn7_50_45_y[12 +: W21];
+        dn7_0 <= dn6_0;
+        dn7_1 <= dn6_1;
+        dn7_2 <= dn6_2;
+        dn7_3 <= dn6_3;
+        dn7_4 <= dn6_4;
+        dn7_6 <= dn6_6;
+        dn7_7 <= dn6_7;
+        dn7_8 <= dn6_8;
+        dn7_9 <= dn6_9;
+        dn7_11 <= dn6_11;
+        dn7_12 <= dn6_12;
+        dn7_13 <= dn6_13;
+        dn7_14 <= dn6_14;
+        dn7_15 <= dn6_15;
+        dn7_16 <= dn6_16;
+        dn7_17 <= dn6_17;
+        dn7_18 <= dn6_18;
+        dn7_19 <= dn6_19;
+        dn7_20 <= dn6_20;
+        dn7_22 <= dn6_22;
+        dn7_23 <= dn6_23;
+        dn7_24 <= dn6_24;
+        dn7_25 <= dn6_25;
+        dn7_27 <= dn6_27;
+        dn7_28 <= dn6_28;
+        dn7_29 <= dn6_29;
+        dn7_30 <= dn6_30;
+        dn7_31 <= dn6_31;
+        dn7_32 <= dn6_32;
+        dn7_33 <= dn6_33;
+        dn7_34 <= dn6_34;
+        dn7_35 <= dn6_35;
+        dn7_36 <= dn6_36;
+        dn7_38 <= dn6_38;
+        dn7_39 <= dn6_39;
+        dn7_40 <= dn6_40;
+        dn7_44 <= dn6_44;
+        dn7_46 <= dn6_46;
+        dn7_47 <= dn6_47;
+        dn7_48 <= dn6_48;
+        dn7_49 <= dn6_49;
+        dn7_51 <= dn6_51;
+        dn7_55 <= dn6_55;
+        dn7_56 <= dn6_56;
+        dn7_57 <= dn6_57;
+        dn7_59 <= dn6_59;
+        dn7_60 <= dn6_60;
+        dn7_61 <= dn6_61;
+        dn7_62 <= dn6_62;
+        dn7_63 <= dn6_63;
         // level 8
-        dn_8[42] <= dn8_53_42_x[12 +: TW]; dn_8[53] <= dn8_53_42_y[12 +: TW];
-        dn_8[0] <= clp((TW+1)'(dn_7[0]) + (TW+1)'(dn_7[63])); dn_8[63] <= clp((TW+1)'(dn_7[0]) - (TW+1)'(dn_7[63]));
-        dn_8[1] <= clp((TW+1)'(dn_7[1]) + (TW+1)'(dn_7[62])); dn_8[62] <= clp((TW+1)'(dn_7[1]) - (TW+1)'(dn_7[62]));
-        dn_8[2] <= clp((TW+1)'(dn_7[2]) + (TW+1)'(dn_7[61])); dn_8[61] <= clp((TW+1)'(dn_7[2]) - (TW+1)'(dn_7[61]));
-        dn_8[3] <= clp((TW+1)'(dn_7[3]) + (TW+1)'(dn_7[60])); dn_8[60] <= clp((TW+1)'(dn_7[3]) - (TW+1)'(dn_7[60]));
-        dn_8[4] <= clp((TW+1)'(dn_7[4]) + (TW+1)'(dn_7[59])); dn_8[59] <= clp((TW+1)'(dn_7[4]) - (TW+1)'(dn_7[59]));
-        dn_8[5] <= clp((TW+1)'(dn_7[5]) + (TW+1)'(dn_7[58])); dn_8[58] <= clp((TW+1)'(dn_7[5]) - (TW+1)'(dn_7[58]));
-        dn_8[6] <= clp((TW+1)'(dn_7[6]) + (TW+1)'(dn_7[57])); dn_8[57] <= clp((TW+1)'(dn_7[6]) - (TW+1)'(dn_7[57]));
-        dn_8[7] <= clp((TW+1)'(dn_7[7]) + (TW+1)'(dn_7[56])); dn_8[56] <= clp((TW+1)'(dn_7[7]) - (TW+1)'(dn_7[56]));
-        dn_8[8] <= clp((TW+1)'(dn_7[8]) + (TW+1)'(dn_7[55])); dn_8[55] <= clp((TW+1)'(dn_7[8]) - (TW+1)'(dn_7[55]));
-        dn_8[9] <= clp((TW+1)'(dn_7[9]) + (TW+1)'(dn_7[54])); dn_8[54] <= clp((TW+1)'(dn_7[9]) - (TW+1)'(dn_7[54]));
-        dn_8[11] <= clp((TW+1)'(dn_7[11]) + (TW+1)'(dn_7[52])); dn_8[52] <= clp((TW+1)'(dn_7[11]) - (TW+1)'(dn_7[52]));
-        dn_8[12] <= clp((TW+1)'(dn_7[12]) + (TW+1)'(dn_7[51])); dn_8[51] <= clp((TW+1)'(dn_7[12]) - (TW+1)'(dn_7[51]));
-        dn_8[13] <= clp((TW+1)'(dn_7[13]) + (TW+1)'(dn_7[50])); dn_8[50] <= clp((TW+1)'(dn_7[13]) - (TW+1)'(dn_7[50]));
-        dn_8[14] <= clp((TW+1)'(dn_7[14]) + (TW+1)'(dn_7[49])); dn_8[49] <= clp((TW+1)'(dn_7[14]) - (TW+1)'(dn_7[49]));
-        dn_8[15] <= clp((TW+1)'(dn_7[15]) + (TW+1)'(dn_7[48])); dn_8[48] <= clp((TW+1)'(dn_7[15]) - (TW+1)'(dn_7[48]));
-        dn_8[16] <= clp((TW+1)'(dn_7[16]) + (TW+1)'(dn_7[47])); dn_8[47] <= clp((TW+1)'(dn_7[16]) - (TW+1)'(dn_7[47]));
-        dn_8[17] <= clp((TW+1)'(dn_7[17]) + (TW+1)'(dn_7[46])); dn_8[46] <= clp((TW+1)'(dn_7[17]) - (TW+1)'(dn_7[46]));
-        dn_8[18] <= clp((TW+1)'(dn_7[18]) + (TW+1)'(dn_7[45])); dn_8[45] <= clp((TW+1)'(dn_7[18]) - (TW+1)'(dn_7[45]));
-        dn_8[19] <= clp((TW+1)'(dn_7[19]) + (TW+1)'(dn_7[44])); dn_8[44] <= clp((TW+1)'(dn_7[19]) - (TW+1)'(dn_7[44]));
-        dn_8[20] <= clp((TW+1)'(dn_7[20]) + (TW+1)'(dn_7[43])); dn_8[43] <= clp((TW+1)'(dn_7[20]) - (TW+1)'(dn_7[43]));
-        dn_8[22] <= clp((TW+1)'(dn_7[22]) + (TW+1)'(dn_7[41])); dn_8[41] <= clp((TW+1)'(dn_7[22]) - (TW+1)'(dn_7[41]));
-        dn_8[23] <= clp((TW+1)'(dn_7[23]) + (TW+1)'(dn_7[40])); dn_8[40] <= clp((TW+1)'(dn_7[23]) - (TW+1)'(dn_7[40]));
-        dn_8[24] <= clp((TW+1)'(dn_7[24]) + (TW+1)'(dn_7[39])); dn_8[39] <= clp((TW+1)'(dn_7[24]) - (TW+1)'(dn_7[39]));
-        dn_8[25] <= clp((TW+1)'(dn_7[25]) + (TW+1)'(dn_7[38])); dn_8[38] <= clp((TW+1)'(dn_7[25]) - (TW+1)'(dn_7[38]));
-        dn_8[26] <= clp((TW+1)'(dn_7[26]) + (TW+1)'(dn_7[37])); dn_8[37] <= clp((TW+1)'(dn_7[26]) - (TW+1)'(dn_7[37]));
-        dn_8[27] <= clp((TW+1)'(dn_7[27]) + (TW+1)'(dn_7[36])); dn_8[36] <= clp((TW+1)'(dn_7[27]) - (TW+1)'(dn_7[36]));
-        dn_8[28] <= clp((TW+1)'(dn_7[28]) + (TW+1)'(dn_7[35])); dn_8[35] <= clp((TW+1)'(dn_7[28]) - (TW+1)'(dn_7[35]));
-        dn_8[29] <= clp((TW+1)'(dn_7[29]) + (TW+1)'(dn_7[34])); dn_8[34] <= clp((TW+1)'(dn_7[29]) - (TW+1)'(dn_7[34]));
-        dn_8[30] <= clp((TW+1)'(dn_7[30]) + (TW+1)'(dn_7[33])); dn_8[33] <= clp((TW+1)'(dn_7[30]) - (TW+1)'(dn_7[33]));
-        dn_8[31] <= clp((TW+1)'(dn_7[31]) + (TW+1)'(dn_7[32])); dn_8[32] <= clp((TW+1)'(dn_7[31]) - (TW+1)'(dn_7[32]));
-        dn_8[10] <= dn_7[10];
-        dn_8[21] <= dn_7[21];
+        dn8_42 <= rdn8_53_42_x[12 +: W21]; dn8_53 <= rdn8_53_42_y[12 +: W21];
+        dn8_0 <= clp((HW+1)'(dn7_0) + (HW+1)'(dn7_63)); dn8_63 <= clp((HW+1)'(dn7_0) - (HW+1)'(dn7_63));
+        dn8_1 <= clp((HW+1)'(dn7_1) + (HW+1)'(dn7_62)); dn8_62 <= clp((HW+1)'(dn7_1) - (HW+1)'(dn7_62));
+        dn8_2 <= clp((HW+1)'(dn7_2) + (HW+1)'(dn7_61)); dn8_61 <= clp((HW+1)'(dn7_2) - (HW+1)'(dn7_61));
+        dn8_3 <= clp((HW+1)'(dn7_3) + (HW+1)'(dn7_60)); dn8_60 <= clp((HW+1)'(dn7_3) - (HW+1)'(dn7_60));
+        dn8_4 <= clp((HW+1)'(dn7_4) + (HW+1)'(dn7_59)); dn8_59 <= clp((HW+1)'(dn7_4) - (HW+1)'(dn7_59));
+        dn8_5 <= clp((HW+1)'(dn7_5) + (HW+1)'(dn7_58)); dn8_58 <= clp((HW+1)'(dn7_5) - (HW+1)'(dn7_58));
+        dn8_6 <= clp((HW+1)'(dn7_6) + (HW+1)'(dn7_57)); dn8_57 <= clp((HW+1)'(dn7_6) - (HW+1)'(dn7_57));
+        dn8_7 <= clp((HW+1)'(dn7_7) + (HW+1)'(dn7_56)); dn8_56 <= clp((HW+1)'(dn7_7) - (HW+1)'(dn7_56));
+        dn8_8 <= clp((HW+1)'(dn7_8) + (HW+1)'(dn7_55)); dn8_55 <= clp((HW+1)'(dn7_8) - (HW+1)'(dn7_55));
+        dn8_9 <= clp((HW+1)'(dn7_9) + (HW+1)'(dn7_54)); dn8_54 <= clp((HW+1)'(dn7_9) - (HW+1)'(dn7_54));
+        dn8_11 <= clp((HW+1)'(dn7_11) + (HW+1)'(dn7_52)); dn8_52 <= clp((HW+1)'(dn7_11) - (HW+1)'(dn7_52));
+        dn8_12 <= clp((HW+1)'(dn7_12) + (HW+1)'(dn7_51)); dn8_51 <= clp((HW+1)'(dn7_12) - (HW+1)'(dn7_51));
+        dn8_13 <= clp((HW+1)'(dn7_13) + (HW+1)'(dn7_50)); dn8_50 <= clp((HW+1)'(dn7_13) - (HW+1)'(dn7_50));
+        dn8_14 <= clp((HW+1)'(dn7_14) + (HW+1)'(dn7_49)); dn8_49 <= clp((HW+1)'(dn7_14) - (HW+1)'(dn7_49));
+        dn8_15 <= clp((HW+1)'(dn7_15) + (HW+1)'(dn7_48)); dn8_48 <= clp((HW+1)'(dn7_15) - (HW+1)'(dn7_48));
+        dn8_16 <= clp((HW+1)'(dn7_16) + (HW+1)'(dn7_47)); dn8_47 <= clp((HW+1)'(dn7_16) - (HW+1)'(dn7_47));
+        dn8_17 <= clp((HW+1)'(dn7_17) + (HW+1)'(dn7_46)); dn8_46 <= clp((HW+1)'(dn7_17) - (HW+1)'(dn7_46));
+        dn8_18 <= clp((HW+1)'(dn7_18) + (HW+1)'(dn7_45)); dn8_45 <= clp((HW+1)'(dn7_18) - (HW+1)'(dn7_45));
+        dn8_19 <= clp((HW+1)'(dn7_19) + (HW+1)'(dn7_44)); dn8_44 <= clp((HW+1)'(dn7_19) - (HW+1)'(dn7_44));
+        dn8_20 <= clp((HW+1)'(dn7_20) + (HW+1)'(dn7_43)); dn8_43 <= clp((HW+1)'(dn7_20) - (HW+1)'(dn7_43));
+        dn8_22 <= clp((HW+1)'(dn7_22) + (HW+1)'(dn7_41)); dn8_41 <= clp((HW+1)'(dn7_22) - (HW+1)'(dn7_41));
+        dn8_23 <= clp((HW+1)'(dn7_23) + (HW+1)'(dn7_40)); dn8_40 <= clp((HW+1)'(dn7_23) - (HW+1)'(dn7_40));
+        dn8_24 <= clp((HW+1)'(dn7_24) + (HW+1)'(dn7_39)); dn8_39 <= clp((HW+1)'(dn7_24) - (HW+1)'(dn7_39));
+        dn8_25 <= clp((HW+1)'(dn7_25) + (HW+1)'(dn7_38)); dn8_38 <= clp((HW+1)'(dn7_25) - (HW+1)'(dn7_38));
+        dn8_26 <= clp((HW+1)'(dn7_26) + (HW+1)'(dn7_37)); dn8_37 <= clp((HW+1)'(dn7_26) - (HW+1)'(dn7_37));
+        dn8_27 <= clp((HW+1)'(dn7_27) + (HW+1)'(dn7_36)); dn8_36 <= clp((HW+1)'(dn7_27) - (HW+1)'(dn7_36));
+        dn8_28 <= clp((HW+1)'(dn7_28) + (HW+1)'(dn7_35)); dn8_35 <= clp((HW+1)'(dn7_28) - (HW+1)'(dn7_35));
+        dn8_29 <= clp((HW+1)'(dn7_29) + (HW+1)'(dn7_34)); dn8_34 <= clp((HW+1)'(dn7_29) - (HW+1)'(dn7_34));
+        dn8_30 <= clp((HW+1)'(dn7_30) + (HW+1)'(dn7_33)); dn8_33 <= clp((HW+1)'(dn7_30) - (HW+1)'(dn7_33));
+        dn8_31 <= clp((HW+1)'(dn7_31) + (HW+1)'(dn7_32)); dn8_32 <= clp((HW+1)'(dn7_31) - (HW+1)'(dn7_32));
+        dn8_10 <= dn7_10;
+        dn8_21 <= dn7_21;
         // level 9
-        dn_9[10] <= clp((TW+1)'(dn_8[10]) + (TW+1)'(dn_8[53])); dn_9[53] <= clp((TW+1)'(dn_8[10]) - (TW+1)'(dn_8[53]));
-        dn_9[21] <= clp((TW+1)'(dn_8[21]) + (TW+1)'(dn_8[42])); dn_9[42] <= clp((TW+1)'(dn_8[21]) - (TW+1)'(dn_8[42]));
-        dn_9[0] <= dn_8[0];
-        dn_9[1] <= dn_8[1];
-        dn_9[2] <= dn_8[2];
-        dn_9[3] <= dn_8[3];
-        dn_9[4] <= dn_8[4];
-        dn_9[5] <= dn_8[5];
-        dn_9[6] <= dn_8[6];
-        dn_9[7] <= dn_8[7];
-        dn_9[8] <= dn_8[8];
-        dn_9[9] <= dn_8[9];
-        dn_9[11] <= dn_8[11];
-        dn_9[12] <= dn_8[12];
-        dn_9[13] <= dn_8[13];
-        dn_9[14] <= dn_8[14];
-        dn_9[15] <= dn_8[15];
-        dn_9[16] <= dn_8[16];
-        dn_9[17] <= dn_8[17];
-        dn_9[18] <= dn_8[18];
-        dn_9[19] <= dn_8[19];
-        dn_9[20] <= dn_8[20];
-        dn_9[22] <= dn_8[22];
-        dn_9[23] <= dn_8[23];
-        dn_9[24] <= dn_8[24];
-        dn_9[25] <= dn_8[25];
-        dn_9[26] <= dn_8[26];
-        dn_9[27] <= dn_8[27];
-        dn_9[28] <= dn_8[28];
-        dn_9[29] <= dn_8[29];
-        dn_9[30] <= dn_8[30];
-        dn_9[31] <= dn_8[31];
-        dn_9[32] <= dn_8[32];
-        dn_9[33] <= dn_8[33];
-        dn_9[34] <= dn_8[34];
-        dn_9[35] <= dn_8[35];
-        dn_9[36] <= dn_8[36];
-        dn_9[37] <= dn_8[37];
-        dn_9[38] <= dn_8[38];
-        dn_9[39] <= dn_8[39];
-        dn_9[40] <= dn_8[40];
-        dn_9[41] <= dn_8[41];
-        dn_9[43] <= dn_8[43];
-        dn_9[44] <= dn_8[44];
-        dn_9[45] <= dn_8[45];
-        dn_9[46] <= dn_8[46];
-        dn_9[47] <= dn_8[47];
-        dn_9[48] <= dn_8[48];
-        dn_9[49] <= dn_8[49];
-        dn_9[50] <= dn_8[50];
-        dn_9[51] <= dn_8[51];
-        dn_9[52] <= dn_8[52];
-        dn_9[54] <= dn_8[54];
-        dn_9[55] <= dn_8[55];
-        dn_9[56] <= dn_8[56];
-        dn_9[57] <= dn_8[57];
-        dn_9[58] <= dn_8[58];
-        dn_9[59] <= dn_8[59];
-        dn_9[60] <= dn_8[60];
-        dn_9[61] <= dn_8[61];
-        dn_9[62] <= dn_8[62];
-        dn_9[63] <= dn_8[63];
+        dn9_10 <= clp((HW+1)'(dn8_10) + (HW+1)'(dn8_53)); dn9_53 <= clp((HW+1)'(dn8_10) - (HW+1)'(dn8_53));
+        dn9_21 <= clp((HW+1)'(dn8_21) + (HW+1)'(dn8_42)); dn9_42 <= clp((HW+1)'(dn8_21) - (HW+1)'(dn8_42));
+        dn9_0 <= dn8_0;
+        dn9_1 <= dn8_1;
+        dn9_2 <= dn8_2;
+        dn9_3 <= dn8_3;
+        dn9_4 <= dn8_4;
+        dn9_5 <= dn8_5;
+        dn9_6 <= dn8_6;
+        dn9_7 <= dn8_7;
+        dn9_8 <= dn8_8;
+        dn9_9 <= dn8_9;
+        dn9_11 <= dn8_11;
+        dn9_12 <= dn8_12;
+        dn9_13 <= dn8_13;
+        dn9_14 <= dn8_14;
+        dn9_15 <= dn8_15;
+        dn9_16 <= dn8_16;
+        dn9_17 <= dn8_17;
+        dn9_18 <= dn8_18;
+        dn9_19 <= dn8_19;
+        dn9_20 <= dn8_20;
+        dn9_22 <= dn8_22;
+        dn9_23 <= dn8_23;
+        dn9_24 <= dn8_24;
+        dn9_25 <= dn8_25;
+        dn9_26 <= dn8_26;
+        dn9_27 <= dn8_27;
+        dn9_28 <= dn8_28;
+        dn9_29 <= dn8_29;
+        dn9_30 <= dn8_30;
+        dn9_31 <= dn8_31;
+        dn9_32 <= dn8_32;
+        dn9_33 <= dn8_33;
+        dn9_34 <= dn8_34;
+        dn9_35 <= dn8_35;
+        dn9_36 <= dn8_36;
+        dn9_37 <= dn8_37;
+        dn9_38 <= dn8_38;
+        dn9_39 <= dn8_39;
+        dn9_40 <= dn8_40;
+        dn9_41 <= dn8_41;
+        dn9_43 <= dn8_43;
+        dn9_44 <= dn8_44;
+        dn9_45 <= dn8_45;
+        dn9_46 <= dn8_46;
+        dn9_47 <= dn8_47;
+        dn9_48 <= dn8_48;
+        dn9_49 <= dn8_49;
+        dn9_50 <= dn8_50;
+        dn9_51 <= dn8_51;
+        dn9_52 <= dn8_52;
+        dn9_54 <= dn8_54;
+        dn9_55 <= dn8_55;
+        dn9_56 <= dn8_56;
+        dn9_57 <= dn8_57;
+        dn9_58 <= dn8_58;
+        dn9_59 <= dn8_59;
+        dn9_60 <= dn8_60;
+        dn9_61 <= dn8_61;
+        dn9_62 <= dn8_62;
+        dn9_63 <= dn8_63;
     end
 
     // ---------------------------------------------------------------- ADST8: 5 levels
-    logic signed [TW-1:0] s8_0 [8], s8_1 [8], s8_2 [8], s8_3 [8], s8_4 [8];   // the register after each level
-    logic signed [TW:0] s80_0_1_p;
-    assign s80_0_1_p = (TW+1)'(dx56) + (TW+1)'(dx0);
-    logic signed [TW+15:0] s80_0_1_m1, s80_0_1_m2, s80_0_1_m3;
-    assign s80_0_1_m1 = s80_0_1_p * 14'sd401;
-    assign s80_0_1_m2 = dx56 * 14'sd3675;
-    assign s80_0_1_m3 = dx0 * 14'sd4477;
-    logic signed [TW+15:0] s80_0_1_x, s80_0_1_y;
-    assign s80_0_1_x = s80_0_1_m1 - s80_0_1_m3 + (TW+16)'(2048);
-    assign s80_0_1_y = s80_0_1_m1 + s80_0_1_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s80_2_3_p;
-    assign s80_2_3_p = (TW+1)'(dx40) + (TW+1)'(ax2);
-    logic signed [TW+15:0] s80_2_3_m1, s80_2_3_m2, s80_2_3_m3;
-    assign s80_2_3_m1 = s80_2_3_p * 14'sd1931;
-    assign s80_2_3_m2 = dx40 * 14'sd1681;
-    assign s80_2_3_m3 = ax2 * 14'sd5543;
-    logic signed [TW+15:0] s80_2_3_x, s80_2_3_y;
-    assign s80_2_3_x = s80_2_3_m1 - s80_2_3_m3 + (TW+16)'(2048);
-    assign s80_2_3_y = s80_2_3_m1 + s80_2_3_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s80_4_5_p;
-    assign s80_4_5_p = (TW+1)'(dx48) + (TW+1)'(ax4);
-    logic signed [TW+15:0] s80_4_5_m1, s80_4_5_m2, s80_4_5_m3;
-    assign s80_4_5_m1 = s80_4_5_p * 14'sd3166;
-    assign s80_4_5_m2 = dx48 * 14'sh3dc8;
-    assign s80_4_5_m3 = ax4 * 14'sd5764;
-    logic signed [TW+15:0] s80_4_5_x, s80_4_5_y;
-    assign s80_4_5_x = s80_4_5_m1 - s80_4_5_m3 + (TW+16)'(2048);
-    assign s80_4_5_y = s80_4_5_m1 + s80_4_5_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s80_6_7_p;
-    assign s80_6_7_p = (TW+1)'(dx32) + (TW+1)'(ax6);
-    logic signed [TW+15:0] s80_6_7_m1, s80_6_7_m2, s80_6_7_m3;
-    assign s80_6_7_m1 = s80_6_7_p * 14'sd3920;
-    assign s80_6_7_m2 = dx32 * 14'sh3555;
-    assign s80_6_7_m3 = ax6 * 14'sd5109;
-    logic signed [TW+15:0] s80_6_7_x, s80_6_7_y;
-    assign s80_6_7_x = s80_6_7_m1 - s80_6_7_m3 + (TW+16)'(2048);
-    assign s80_6_7_y = s80_6_7_m1 + s80_6_7_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s82_4_5_p;
-    assign s82_4_5_p = (TW+1)'(s8_1[4]) + (TW+1)'(s8_1[5]);
-    logic signed [TW+15:0] s82_4_5_m1, s82_4_5_m2, s82_4_5_m3;
-    assign s82_4_5_m1 = s82_4_5_p * 14'sd1567;
-    assign s82_4_5_m2 = s8_1[4] * 14'sd2217;
-    assign s82_4_5_m3 = s8_1[5] * 14'sd5351;
-    logic signed [TW+15:0] s82_4_5_x, s82_4_5_y;
-    assign s82_4_5_x = s82_4_5_m1 - s82_4_5_m3 + (TW+16)'(2048);
-    assign s82_4_5_y = s82_4_5_m1 + s82_4_5_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s82_7_6_p;
-    assign s82_7_6_p = (TW+1)'(s8_1[7]) + (TW+1)'(s8_1[6]);
-    logic signed [TW+15:0] s82_7_6_m1, s82_7_6_m2, s82_7_6_m3;
-    assign s82_7_6_m1 = s82_7_6_p * 14'sd3784;
-    assign s82_7_6_m2 = s8_1[7] * 14'sh3757;
-    assign s82_7_6_m3 = s8_1[6] * 14'sd5351;
-    logic signed [TW+15:0] s82_7_6_x, s82_7_6_y;
-    assign s82_7_6_x = s82_7_6_m1 - s82_7_6_m3 + (TW+16)'(2048);
-    assign s82_7_6_y = s82_7_6_m1 + s82_7_6_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s83_2_3_p, s83_2_3_q;
-    assign s83_2_3_p = (TW+1)'(s8_2[2]) - (TW+1)'(s8_2[3]);
-    assign s83_2_3_q = (TW+1)'(s8_2[3]) + (TW+1)'(s8_2[2]);
-    logic signed [TW+15:0] s83_2_3_x, s83_2_3_y;
-    assign s83_2_3_x = s83_2_3_p * 14'sd2896 + (TW+16)'(2048);
-    assign s83_2_3_y = s83_2_3_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] s84_6_7_p, s84_6_7_q;
-    assign s84_6_7_p = (TW+1)'(s8_3[6]) - (TW+1)'(s8_3[7]);
-    assign s84_6_7_q = (TW+1)'(s8_3[7]) + (TW+1)'(s8_3[6]);
-    logic signed [TW+15:0] s84_6_7_x, s84_6_7_y;
-    assign s84_6_7_x = (TW+16)'(2047) - (s84_6_7_p * 14'sd2896);
-    assign s84_6_7_y = s84_6_7_q * 14'sd2896 + (TW+16)'(2048);
+    // the register after each level, by width: <level>_<lane> (a lane that is zero until a later level has none before it)
+    logic signed [W21-1:0] s80_0, s80_1, s80_2, s80_3, s80_4, s80_5, s80_6, s80_7;
+    logic signed [W20-1:0] s81_0, s81_1, s81_2, s81_3, s81_4, s81_5, s81_6, s81_7;
+    logic signed [W20-1:0] s82_0, s82_1, s82_2, s82_3;
+    logic signed [W21-1:0] s82_4, s82_5, s82_6, s82_7;
+    logic signed [W20-1:0] s83_0, s83_1, s83_4, s83_5, s83_6, s83_7;
+    logic signed [W21-1:0] s83_2, s83_3;
+    logic signed [W20-1:0] s84_0, s84_5;
+    logic signed [W21-1:0] s84_1, s84_2, s84_3, s84_4, s84_6, s84_7;
+    logic [12+W21-1:0] rs80_0_1_x;
+    assign rs80_0_1_x = (12+W21)'({~dx56[W20-1], dx56[W20-2:0]}) + (12+W21)'({~dx56[W20-1], dx56[W20-2:0], 4'd0}) + (12+W21)'({dx56[W20-1], ~dx56[W20-2:0], 7'd0}) + (12+W21)'({~dx56[W20-1], dx56[W20-2:0], 9'd0}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0], 2'd0}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0], 4'd0}) + (12+W21)'({dx0[W20-1], ~dx0[W20-2:0], 12'd0})
+        + ((12+W21)'(6272) - ((12+W21)'(657) << (W20-1)) - ((12+W21)'(4116) << (W20-1)));
+    logic [12+W21-1:0] rs80_0_1_y;
+    assign rs80_0_1_y = (12+W21)'({dx56[W20-1], ~dx56[W20-2:0], 2'd0}) + (12+W21)'({dx56[W20-1], ~dx56[W20-2:0], 4'd0}) + (12+W21)'({~dx56[W20-1], dx56[W20-2:0], 12'd0}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0]}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0], 4'd0}) + (12+W21)'({dx0[W20-1], ~dx0[W20-2:0], 7'd0}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0], 9'd0})
+        + ((12+W21)'(2196) - ((12+W21)'(4116) << (W20-1)) - ((12+W21)'(657) << (W20-1)));
+    logic [12+W21-1:0] rs80_2_3_x;
+    assign rs80_2_3_x = (12+W21)'({dx40[W20-1], ~dx40[W20-2:0]}) + (12+W21)'({dx40[W20-1], ~dx40[W20-2:0], 2'd0}) + (12+W21)'({~dx40[W20-1], dx40[W20-2:0], 4'd0}) + (12+W21)'({dx40[W20-1], ~dx40[W20-2:0], 7'd0}) + (12+W21)'({~dx40[W20-1], dx40[W20-2:0], 11'd0}) + (12+W21)'({~ax2[W20-1], ax2[W20-2:0], 2'd0}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0], 5'd0}) + (12+W21)'({~ax2[W20-1], ax2[W20-2:0], 9'd0}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0], 12'd0})
+        + ((12+W21)'(6309) - ((12+W21)'(2197) << (W20-1)) - ((12+W21)'(4644) << (W20-1)));
+    logic [12+W21-1:0] rs80_2_3_y;
+    assign rs80_2_3_y = (12+W21)'({dx40[W20-1], ~dx40[W20-2:0], 2'd0}) + (12+W21)'({~dx40[W20-1], dx40[W20-2:0], 5'd0}) + (12+W21)'({dx40[W20-1], ~dx40[W20-2:0], 9'd0}) + (12+W21)'({~dx40[W20-1], dx40[W20-2:0], 12'd0}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0]}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0], 2'd0}) + (12+W21)'({~ax2[W20-1], ax2[W20-2:0], 4'd0}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0], 7'd0}) + (12+W21)'({~ax2[W20-1], ax2[W20-2:0], 11'd0})
+        + ((12+W21)'(2697) - ((12+W21)'(4644) << (W20-1)) - ((12+W21)'(2197) << (W20-1)));
+    logic [12+W21-1:0] rs80_4_5_x;
+    assign rs80_4_5_x = (12+W21)'({dx48[W20-1], ~dx48[W20-2:0], 1'd0}) + (12+W21)'({dx48[W20-1], ~dx48[W20-2:0], 5'd0}) + (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 7'd0}) + (12+W21)'({dx48[W20-1], ~dx48[W20-2:0], 10'd0}) + (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 12'd0}) + (12+W21)'({~ax4[W20-1], ax4[W20-2:0], 1'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 3'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 5'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 9'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 11'd0})
+        + ((12+W21)'(5706) - ((12+W21)'(5282) << (W20-1)) - ((12+W21)'(2602) << (W20-1)));
+    logic [12+W21-1:0] rs80_4_5_y;
+    assign rs80_4_5_y = (12+W21)'({dx48[W20-1], ~dx48[W20-2:0], 1'd0}) + (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 3'd0}) + (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 5'd0}) + (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 9'd0}) + (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 11'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 1'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 5'd0}) + (12+W21)'({~ax4[W20-1], ax4[W20-2:0], 7'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 10'd0}) + (12+W21)'({~ax4[W20-1], ax4[W20-2:0], 12'd0})
+        + ((12+W21)'(3108) - ((12+W21)'(2602) << (W20-1)) - ((12+W21)'(5282) << (W20-1)));
+    logic [12+W21-1:0] rs80_6_7_x;
+    assign rs80_6_7_x = (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 4'd0}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 6'd0}) + (12+W21)'({dx32[W20-1], ~dx32[W20-2:0], 8'd0}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 12'd0}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0]}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0], 2'd0}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0], 5'd0}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0], 7'd0}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0], 10'd0})
+        + ((12+W21)'(3493) - ((12+W21)'(4432) << (W20-1)) - ((12+W21)'(1189) << (W20-1)));
+    logic [12+W21-1:0] rs80_6_7_y;
+    assign rs80_6_7_y = (12+W21)'({~dx32[W20-1], dx32[W20-2:0]}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 2'd0}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 5'd0}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 7'd0}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 10'd0}) + (12+W21)'({~ax6[W20-1], ax6[W20-2:0], 4'd0}) + (12+W21)'({~ax6[W20-1], ax6[W20-2:0], 6'd0}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0], 8'd0}) + (12+W21)'({~ax6[W20-1], ax6[W20-2:0], 12'd0})
+        + ((12+W21)'(2304) - ((12+W21)'(1189) << (W20-1)) - ((12+W21)'(4432) << (W20-1)));
+    logic [12+W21-1:0] rs82_4_5_x;
+    assign rs82_4_5_x = (12+W21)'({s81_4[W20-1], ~s81_4[W20-2:0]}) + (12+W21)'({~s81_4[W20-1], s81_4[W20-2:0], 5'd0}) + (12+W21)'({s81_4[W20-1], ~s81_4[W20-2:0], 9'd0}) + (12+W21)'({~s81_4[W20-1], s81_4[W20-2:0], 11'd0}) + (12+W21)'({s81_5[W20-1], ~s81_5[W20-2:0], 3'd0}) + (12+W21)'({~s81_5[W20-1], s81_5[W20-2:0], 6'd0}) + (12+W21)'({~s81_5[W20-1], s81_5[W20-2:0], 8'd0}) + (12+W21)'({s81_5[W20-1], ~s81_5[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rs82_4_5_y;
+    assign rs82_4_5_y = (12+W21)'({~s81_4[W20-1], s81_4[W20-2:0], 3'd0}) + (12+W21)'({s81_4[W20-1], ~s81_4[W20-2:0], 6'd0}) + (12+W21)'({s81_4[W20-1], ~s81_4[W20-2:0], 8'd0}) + (12+W21)'({~s81_4[W20-1], s81_4[W20-2:0], 12'd0}) + (12+W21)'({s81_5[W20-1], ~s81_5[W20-2:0]}) + (12+W21)'({~s81_5[W20-1], s81_5[W20-2:0], 5'd0}) + (12+W21)'({s81_5[W20-1], ~s81_5[W20-2:0], 9'd0}) + (12+W21)'({~s81_5[W20-1], s81_5[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rs82_7_6_x;
+    assign rs82_7_6_x = (12+W21)'({~s81_7[W20-1], s81_7[W20-2:0], 3'd0}) + (12+W21)'({s81_7[W20-1], ~s81_7[W20-2:0], 6'd0}) + (12+W21)'({s81_7[W20-1], ~s81_7[W20-2:0], 8'd0}) + (12+W21)'({~s81_7[W20-1], s81_7[W20-2:0], 12'd0}) + (12+W21)'({~s81_6[W20-1], s81_6[W20-2:0]}) + (12+W21)'({s81_6[W20-1], ~s81_6[W20-2:0], 5'd0}) + (12+W21)'({~s81_6[W20-1], s81_6[W20-2:0], 9'd0}) + (12+W21)'({s81_6[W20-1], ~s81_6[W20-2:0], 11'd0})
+        + ((12+W21)'(4448) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rs82_7_6_y;
+    assign rs82_7_6_y = (12+W21)'({s81_7[W20-1], ~s81_7[W20-2:0]}) + (12+W21)'({~s81_7[W20-1], s81_7[W20-2:0], 5'd0}) + (12+W21)'({s81_7[W20-1], ~s81_7[W20-2:0], 9'd0}) + (12+W21)'({~s81_7[W20-1], s81_7[W20-2:0], 11'd0}) + (12+W21)'({~s81_6[W20-1], s81_6[W20-2:0], 3'd0}) + (12+W21)'({s81_6[W20-1], ~s81_6[W20-2:0], 6'd0}) + (12+W21)'({s81_6[W20-1], ~s81_6[W20-2:0], 8'd0}) + (12+W21)'({~s81_6[W20-1], s81_6[W20-2:0], 12'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic signed [HW:0] rs83_2_3_p, rs83_2_3_q;
+    assign rs83_2_3_p = (HW+1)'(s82_2) - (HW+1)'(s82_3);
+    assign rs83_2_3_q = (HW+1)'(s82_3) + (HW+1)'(s82_2);
+    logic [12+W21-1:0] rs83_2_3_x;
+    assign rs83_2_3_x = (12+W21)'({~rs83_2_3_p[(HW+1)-1], rs83_2_3_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs83_2_3_p[(HW+1)-1], rs83_2_3_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs83_2_3_p[(HW+1)-1], ~rs83_2_3_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs83_2_3_p[(HW+1)-1], ~rs83_2_3_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs83_2_3_p[(HW+1)-1], rs83_2_3_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rs83_2_3_y;
+    assign rs83_2_3_y = (12+W21)'({~rs83_2_3_q[(HW+1)-1], rs83_2_3_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs83_2_3_q[(HW+1)-1], rs83_2_3_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs83_2_3_q[(HW+1)-1], ~rs83_2_3_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs83_2_3_q[(HW+1)-1], ~rs83_2_3_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs83_2_3_q[(HW+1)-1], rs83_2_3_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rs84_6_7_p, rs84_6_7_q;
+    assign rs84_6_7_p = (HW+1)'(s83_6) - (HW+1)'(s83_7);
+    assign rs84_6_7_q = (HW+1)'(s83_7) + (HW+1)'(s83_6);
+    logic [12+W21-1:0] rs84_6_7_x;
+    assign rs84_6_7_x = (12+W21)'({rs84_6_7_p[(HW+1)-1], ~rs84_6_7_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({rs84_6_7_p[(HW+1)-1], ~rs84_6_7_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({~rs84_6_7_p[(HW+1)-1], rs84_6_7_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({~rs84_6_7_p[(HW+1)-1], rs84_6_7_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({rs84_6_7_p[(HW+1)-1], ~rs84_6_7_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(6223) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rs84_6_7_y;
+    assign rs84_6_7_y = (12+W21)'({~rs84_6_7_q[(HW+1)-1], rs84_6_7_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs84_6_7_q[(HW+1)-1], rs84_6_7_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs84_6_7_q[(HW+1)-1], ~rs84_6_7_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs84_6_7_q[(HW+1)-1], ~rs84_6_7_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs84_6_7_q[(HW+1)-1], rs84_6_7_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
     always_ff @(posedge clk) begin
         // level 0
-        s8_0[1] <= s80_0_1_x[12 +: TW]; s8_0[0] <= s80_0_1_y[12 +: TW];
-        s8_0[3] <= s80_2_3_x[12 +: TW]; s8_0[2] <= s80_2_3_y[12 +: TW];
-        s8_0[5] <= s80_4_5_x[12 +: TW]; s8_0[4] <= s80_4_5_y[12 +: TW];
-        s8_0[7] <= s80_6_7_x[12 +: TW]; s8_0[6] <= s80_6_7_y[12 +: TW];
+        s80_1 <= rs80_0_1_x[12 +: W21]; s80_0 <= rs80_0_1_y[12 +: W21];
+        s80_3 <= rs80_2_3_x[12 +: W21]; s80_2 <= rs80_2_3_y[12 +: W21];
+        s80_5 <= rs80_4_5_x[12 +: W21]; s80_4 <= rs80_4_5_y[12 +: W21];
+        s80_7 <= rs80_6_7_x[12 +: W21]; s80_6 <= rs80_6_7_y[12 +: W21];
         // level 1
-        s8_1[0] <= clp((TW+1)'(s8_0[0]) + (TW+1)'(s8_0[4])); s8_1[4] <= clp((TW+1)'(s8_0[0]) - (TW+1)'(s8_0[4]));
-        s8_1[1] <= clp((TW+1)'(s8_0[1]) + (TW+1)'(s8_0[5])); s8_1[5] <= clp((TW+1)'(s8_0[1]) - (TW+1)'(s8_0[5]));
-        s8_1[2] <= clp((TW+1)'(s8_0[2]) + (TW+1)'(s8_0[6])); s8_1[6] <= clp((TW+1)'(s8_0[2]) - (TW+1)'(s8_0[6]));
-        s8_1[3] <= clp((TW+1)'(s8_0[3]) + (TW+1)'(s8_0[7])); s8_1[7] <= clp((TW+1)'(s8_0[3]) - (TW+1)'(s8_0[7]));
+        s81_0 <= clp((HW+1)'(s80_0) + (HW+1)'(s80_4)); s81_4 <= clp((HW+1)'(s80_0) - (HW+1)'(s80_4));
+        s81_1 <= clp((HW+1)'(s80_1) + (HW+1)'(s80_5)); s81_5 <= clp((HW+1)'(s80_1) - (HW+1)'(s80_5));
+        s81_2 <= clp((HW+1)'(s80_2) + (HW+1)'(s80_6)); s81_6 <= clp((HW+1)'(s80_2) - (HW+1)'(s80_6));
+        s81_3 <= clp((HW+1)'(s80_3) + (HW+1)'(s80_7)); s81_7 <= clp((HW+1)'(s80_3) - (HW+1)'(s80_7));
         // level 2
-        s8_2[5] <= s82_4_5_x[12 +: TW]; s8_2[4] <= s82_4_5_y[12 +: TW];
-        s8_2[6] <= s82_7_6_x[12 +: TW]; s8_2[7] <= s82_7_6_y[12 +: TW];
-        s8_2[0] <= clp((TW+1)'(s8_1[0]) + (TW+1)'(s8_1[2])); s8_2[2] <= clp((TW+1)'(s8_1[0]) - (TW+1)'(s8_1[2]));
-        s8_2[1] <= clp((TW+1)'(s8_1[1]) + (TW+1)'(s8_1[3])); s8_2[3] <= clp((TW+1)'(s8_1[1]) - (TW+1)'(s8_1[3]));
+        s82_5 <= rs82_4_5_x[12 +: W21]; s82_4 <= rs82_4_5_y[12 +: W21];
+        s82_6 <= rs82_7_6_x[12 +: W21]; s82_7 <= rs82_7_6_y[12 +: W21];
+        s82_0 <= clp((HW+1)'(s81_0) + (HW+1)'(s81_2)); s82_2 <= clp((HW+1)'(s81_0) - (HW+1)'(s81_2));
+        s82_1 <= clp((HW+1)'(s81_1) + (HW+1)'(s81_3)); s82_3 <= clp((HW+1)'(s81_1) - (HW+1)'(s81_3));
         // level 3
-        s8_3[4] <= clp((TW+1)'(s8_2[4]) + (TW+1)'(s8_2[6])); s8_3[6] <= clp((TW+1)'(s8_2[4]) - (TW+1)'(s8_2[6]));
-        s8_3[5] <= clp((TW+1)'(s8_2[5]) + (TW+1)'(s8_2[7])); s8_3[7] <= clp((TW+1)'(s8_2[5]) - (TW+1)'(s8_2[7]));
-        s8_3[3] <= s83_2_3_x[12 +: TW]; s8_3[2] <= s83_2_3_y[12 +: TW];
-        s8_3[0] <= s8_2[0];
-        s8_3[1] <= s8_2[1];
+        s83_4 <= clp((HW+1)'(s82_4) + (HW+1)'(s82_6)); s83_6 <= clp((HW+1)'(s82_4) - (HW+1)'(s82_6));
+        s83_5 <= clp((HW+1)'(s82_5) + (HW+1)'(s82_7)); s83_7 <= clp((HW+1)'(s82_5) - (HW+1)'(s82_7));
+        s83_3 <= rs83_2_3_x[12 +: W21]; s83_2 <= rs83_2_3_y[12 +: W21];
+        s83_0 <= s82_0;
+        s83_1 <= s82_1;
         // level 4
-        s8_4[7] <= s84_6_7_x[12 +: TW]; s8_4[6] <= s84_6_7_y[12 +: TW];
-        s8_4[0] <= s8_3[0];
-        s8_4[1] <= -s8_3[1];
-        s8_4[2] <= -s8_3[2];
-        s8_4[3] <= s8_3[3];
-        s8_4[4] <= -s8_3[4];
-        s8_4[5] <= s8_3[5];
+        s84_7 <= rs84_6_7_x[12 +: W21]; s84_6 <= rs84_6_7_y[12 +: W21];
+        s84_0 <= s83_0;
+        s84_1 <= -W21'(s83_1);
+        s84_2 <= -W21'(s83_2);
+        s84_3 <= s83_3;
+        s84_4 <= -W21'(s83_4);
+        s84_5 <= s83_5;
     end
 
     // ---------------------------------------------------------------- ADST16: 7 levels
-    logic signed [TW-1:0] s16_0 [16], s16_1 [16], s16_2 [16], s16_3 [16], s16_4 [16], s16_5 [16], s16_6 [16];   // the register after each level
-    logic signed [TW:0] s160_0_1_p;
-    assign s160_0_1_p = (TW+1)'(dx60) + (TW+1)'(dx0);
-    logic signed [TW+15:0] s160_0_1_m1, s160_0_1_m2, s160_0_1_m3;
-    assign s160_0_1_m1 = s160_0_1_p * 14'sd201;
-    assign s160_0_1_m2 = dx60 * 14'sd3890;
-    assign s160_0_1_m3 = dx0 * 14'sd4292;
-    logic signed [TW+15:0] s160_0_1_x, s160_0_1_y;
-    assign s160_0_1_x = s160_0_1_m1 - s160_0_1_m3 + (TW+16)'(2048);
-    assign s160_0_1_y = s160_0_1_m1 + s160_0_1_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s160_2_3_p;
-    assign s160_2_3_p = (TW+1)'(dx44) + (TW+1)'(ax2);
-    logic signed [TW+15:0] s160_2_3_m1, s160_2_3_m2, s160_2_3_m3;
-    assign s160_2_3_m1 = s160_2_3_p * 14'sd995;
-    assign s160_2_3_m2 = dx44 * 14'sd2978;
-    assign s160_2_3_m3 = ax2 * 14'sd4968;
-    logic signed [TW+15:0] s160_2_3_x, s160_2_3_y;
-    assign s160_2_3_x = s160_2_3_m1 - s160_2_3_m3 + (TW+16)'(2048);
-    assign s160_2_3_y = s160_2_3_m1 + s160_2_3_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s160_4_5_p;
-    assign s160_4_5_p = (TW+1)'(dx52) + (TW+1)'(ax4);
-    logic signed [TW+15:0] s160_4_5_m1, s160_4_5_m2, s160_4_5_m3;
-    assign s160_4_5_m1 = s160_4_5_p * 14'sd1751;
-    assign s160_4_5_m2 = dx52 * 14'sd1952;
-    assign s160_4_5_m3 = ax4 * 14'sd5454;
-    logic signed [TW+15:0] s160_4_5_x, s160_4_5_y;
-    assign s160_4_5_x = s160_4_5_m1 - s160_4_5_m3 + (TW+16)'(2048);
-    assign s160_4_5_y = s160_4_5_m1 + s160_4_5_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s160_6_7_p;
-    assign s160_6_7_p = (TW+1)'(dx36) + (TW+1)'(ax6);
-    logic signed [TW+15:0] s160_6_7_m1, s160_6_7_m2, s160_6_7_m3;
-    assign s160_6_7_m1 = s160_6_7_p * 14'sd2440;
-    assign s160_6_7_m2 = dx36 * 14'sd850;
-    assign s160_6_7_m3 = ax6 * 14'sd5730;
-    logic signed [TW+15:0] s160_6_7_x, s160_6_7_y;
-    assign s160_6_7_x = s160_6_7_m1 - s160_6_7_m3 + (TW+16)'(2048);
-    assign s160_6_7_y = s160_6_7_m1 + s160_6_7_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s160_8_9_p;
-    assign s160_8_9_p = (TW+1)'(dx56) + (TW+1)'(ax8);
-    logic signed [TW+15:0] s160_8_9_m1, s160_8_9_m2, s160_8_9_m3;
-    assign s160_8_9_m1 = s160_8_9_p * 14'sd3035;
-    assign s160_8_9_m2 = dx56 * 14'sh3ee4;
-    assign s160_8_9_m3 = ax8 * 14'sd5786;
-    logic signed [TW+15:0] s160_8_9_x, s160_8_9_y;
-    assign s160_8_9_x = s160_8_9_m1 - s160_8_9_m3 + (TW+16)'(2048);
-    assign s160_8_9_y = s160_8_9_m1 + s160_8_9_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s160_10_11_p;
-    assign s160_10_11_p = (TW+1)'(dx40) + (TW+1)'(ax10);
-    logic signed [TW+15:0] s160_10_11_m1, s160_10_11_m2, s160_10_11_m3;
-    assign s160_10_11_m1 = s160_10_11_p * 14'sd3513;
-    assign s160_10_11_m2 = dx40 * 14'sh3a81;
-    assign s160_10_11_m3 = ax10 * 14'sd5619;
-    logic signed [TW+15:0] s160_10_11_x, s160_10_11_y;
-    assign s160_10_11_x = s160_10_11_m1 - s160_10_11_m3 + (TW+16)'(2048);
-    assign s160_10_11_y = s160_10_11_m1 + s160_10_11_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s160_12_13_p;
-    assign s160_12_13_p = (TW+1)'(dx48) + (TW+1)'(ax12);
-    logic signed [TW+15:0] s160_12_13_m1, s160_12_13_m2, s160_12_13_m3;
-    assign s160_12_13_m1 = s160_12_13_p * 14'sd3857;
-    assign s160_12_13_m2 = dx48 * 14'sh3653;
-    assign s160_12_13_m3 = ax12 * 14'sd5237;
-    logic signed [TW+15:0] s160_12_13_x, s160_12_13_y;
-    assign s160_12_13_x = s160_12_13_m1 - s160_12_13_m3 + (TW+16)'(2048);
-    assign s160_12_13_y = s160_12_13_m1 + s160_12_13_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s160_14_15_p;
-    assign s160_14_15_p = (TW+1)'(dx32) + (TW+1)'(ax14);
-    logic signed [TW+15:0] s160_14_15_m1, s160_14_15_m2, s160_14_15_m3;
-    assign s160_14_15_m1 = s160_14_15_p * 14'sd4052;
-    assign s160_14_15_m2 = dx32 * 14'sh3285;
-    assign s160_14_15_m3 = ax14 * 14'sd4653;
-    logic signed [TW+15:0] s160_14_15_x, s160_14_15_y;
-    assign s160_14_15_x = s160_14_15_m1 - s160_14_15_m3 + (TW+16)'(2048);
-    assign s160_14_15_y = s160_14_15_m1 + s160_14_15_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s162_8_9_p;
-    assign s162_8_9_p = (TW+1)'(s16_1[8]) + (TW+1)'(s16_1[9]);
-    logic signed [TW+15:0] s162_8_9_m1, s162_8_9_m2, s162_8_9_m3;
-    assign s162_8_9_m1 = s162_8_9_p * 14'sd799;
-    assign s162_8_9_m2 = s16_1[8] * 14'sd3218;
-    assign s162_8_9_m3 = s16_1[9] * 14'sd4816;
-    logic signed [TW+15:0] s162_8_9_x, s162_8_9_y;
-    assign s162_8_9_x = s162_8_9_m1 - s162_8_9_m3 + (TW+16)'(2048);
-    assign s162_8_9_y = s162_8_9_m1 + s162_8_9_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s162_13_12_p;
-    assign s162_13_12_p = (TW+1)'(s16_1[13]) + (TW+1)'(s16_1[12]);
-    logic signed [TW+15:0] s162_13_12_m1, s162_13_12_m2, s162_13_12_m3;
-    assign s162_13_12_m1 = s162_13_12_p * 14'sd4017;
-    assign s162_13_12_m2 = s16_1[13] * 14'sh336e;
-    assign s162_13_12_m3 = s16_1[12] * 14'sd4816;
-    logic signed [TW+15:0] s162_13_12_x, s162_13_12_y;
-    assign s162_13_12_x = s162_13_12_m1 - s162_13_12_m3 + (TW+16)'(2048);
-    assign s162_13_12_y = s162_13_12_m1 + s162_13_12_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s162_10_11_p;
-    assign s162_10_11_p = (TW+1)'(s16_1[10]) + (TW+1)'(s16_1[11]);
-    logic signed [TW+15:0] s162_10_11_m1, s162_10_11_m2, s162_10_11_m3;
-    assign s162_10_11_m1 = s162_10_11_p * 14'sd3406;
-    assign s162_10_11_m2 = s16_1[10] * 14'sh3b96;
-    assign s162_10_11_m3 = s16_1[11] * 14'sd5682;
-    logic signed [TW+15:0] s162_10_11_x, s162_10_11_y;
-    assign s162_10_11_x = s162_10_11_m1 - s162_10_11_m3 + (TW+16)'(2048);
-    assign s162_10_11_y = s162_10_11_m1 + s162_10_11_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s162_15_14_p;
-    assign s162_15_14_p = (TW+1)'(s16_1[15]) + (TW+1)'(s16_1[14]);
-    logic signed [TW+15:0] s162_15_14_m1, s162_15_14_m2, s162_15_14_m3;
-    assign s162_15_14_m1 = s162_15_14_p * 14'sd2276;
-    assign s162_15_14_m2 = s16_1[15] * 14'sd1130;
-    assign s162_15_14_m3 = s16_1[14] * 14'sd5682;
-    logic signed [TW+15:0] s162_15_14_x, s162_15_14_y;
-    assign s162_15_14_x = s162_15_14_m1 - s162_15_14_m3 + (TW+16)'(2048);
-    assign s162_15_14_y = s162_15_14_m1 + s162_15_14_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s163_4_5_p;
-    assign s163_4_5_p = (TW+1)'(s16_2[4]) + (TW+1)'(s16_2[5]);
-    logic signed [TW+15:0] s163_4_5_m1, s163_4_5_m2, s163_4_5_m3;
-    assign s163_4_5_m1 = s163_4_5_p * 14'sd1567;
-    assign s163_4_5_m2 = s16_2[4] * 14'sd2217;
-    assign s163_4_5_m3 = s16_2[5] * 14'sd5351;
-    logic signed [TW+15:0] s163_4_5_x, s163_4_5_y;
-    assign s163_4_5_x = s163_4_5_m1 - s163_4_5_m3 + (TW+16)'(2048);
-    assign s163_4_5_y = s163_4_5_m1 + s163_4_5_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s163_7_6_p;
-    assign s163_7_6_p = (TW+1)'(s16_2[7]) + (TW+1)'(s16_2[6]);
-    logic signed [TW+15:0] s163_7_6_m1, s163_7_6_m2, s163_7_6_m3;
-    assign s163_7_6_m1 = s163_7_6_p * 14'sd3784;
-    assign s163_7_6_m2 = s16_2[7] * 14'sh3757;
-    assign s163_7_6_m3 = s16_2[6] * 14'sd5351;
-    logic signed [TW+15:0] s163_7_6_x, s163_7_6_y;
-    assign s163_7_6_x = s163_7_6_m1 - s163_7_6_m3 + (TW+16)'(2048);
-    assign s163_7_6_y = s163_7_6_m1 + s163_7_6_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s164_12_13_p;
-    assign s164_12_13_p = (TW+1)'(s16_3[12]) + (TW+1)'(s16_3[13]);
-    logic signed [TW+15:0] s164_12_13_m1, s164_12_13_m2, s164_12_13_m3;
-    assign s164_12_13_m1 = s164_12_13_p * 14'sd1567;
-    assign s164_12_13_m2 = s16_3[12] * 14'sd2217;
-    assign s164_12_13_m3 = s16_3[13] * 14'sd5351;
-    logic signed [TW+15:0] s164_12_13_x, s164_12_13_y;
-    assign s164_12_13_x = s164_12_13_m1 - s164_12_13_m3 + (TW+16)'(2048);
-    assign s164_12_13_y = s164_12_13_m1 + s164_12_13_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s164_15_14_p;
-    assign s164_15_14_p = (TW+1)'(s16_3[15]) + (TW+1)'(s16_3[14]);
-    logic signed [TW+15:0] s164_15_14_m1, s164_15_14_m2, s164_15_14_m3;
-    assign s164_15_14_m1 = s164_15_14_p * 14'sd3784;
-    assign s164_15_14_m2 = s16_3[15] * 14'sh3757;
-    assign s164_15_14_m3 = s16_3[14] * 14'sd5351;
-    logic signed [TW+15:0] s164_15_14_x, s164_15_14_y;
-    assign s164_15_14_x = s164_15_14_m1 - s164_15_14_m3 + (TW+16)'(2048);
-    assign s164_15_14_y = s164_15_14_m1 + s164_15_14_m2 + (TW+16)'(2048);
-    logic signed [TW:0] s164_2_3_p, s164_2_3_q;
-    assign s164_2_3_p = (TW+1)'(s16_3[2]) - (TW+1)'(s16_3[3]);
-    assign s164_2_3_q = (TW+1)'(s16_3[3]) + (TW+1)'(s16_3[2]);
-    logic signed [TW+15:0] s164_2_3_x, s164_2_3_y;
-    assign s164_2_3_x = s164_2_3_p * 14'sd2896 + (TW+16)'(2048);
-    assign s164_2_3_y = s164_2_3_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] s165_6_7_p, s165_6_7_q;
-    assign s165_6_7_p = (TW+1)'(s16_4[6]) - (TW+1)'(s16_4[7]);
-    assign s165_6_7_q = (TW+1)'(s16_4[7]) + (TW+1)'(s16_4[6]);
-    logic signed [TW+15:0] s165_6_7_x, s165_6_7_y;
-    assign s165_6_7_x = s165_6_7_p * 14'sd2896 + (TW+16)'(2048);
-    assign s165_6_7_y = s165_6_7_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] s165_10_11_p, s165_10_11_q;
-    assign s165_10_11_p = (TW+1)'(s16_4[10]) - (TW+1)'(s16_4[11]);
-    assign s165_10_11_q = (TW+1)'(s16_4[11]) + (TW+1)'(s16_4[10]);
-    logic signed [TW+15:0] s165_10_11_x, s165_10_11_y;
-    assign s165_10_11_x = s165_10_11_p * 14'sd2896 + (TW+16)'(2048);
-    assign s165_10_11_y = s165_10_11_q * 14'sd2896 + (TW+16)'(2048);
-    logic signed [TW:0] s166_14_15_p, s166_14_15_q;
-    assign s166_14_15_p = (TW+1)'(s16_5[14]) - (TW+1)'(s16_5[15]);
-    assign s166_14_15_q = (TW+1)'(s16_5[15]) + (TW+1)'(s16_5[14]);
-    logic signed [TW+15:0] s166_14_15_x, s166_14_15_y;
-    assign s166_14_15_x = s166_14_15_p * 14'sd2896 + (TW+16)'(2048);
-    assign s166_14_15_y = (TW+16)'(2047) - (s166_14_15_q * 14'sd2896);
+    // the register after each level, by width: <level>_<lane> (a lane that is zero until a later level has none before it)
+    logic signed [W21-1:0] s160_0, s160_1, s160_2, s160_3, s160_4, s160_5, s160_6, s160_7, s160_8, s160_9, s160_10, s160_11, s160_12, s160_13, s160_14, s160_15;
+    logic signed [W20-1:0] s161_0, s161_1, s161_2, s161_3, s161_4, s161_5, s161_6, s161_7, s161_8, s161_9, s161_10, s161_11, s161_12, s161_13, s161_14, s161_15;
+    logic signed [W20-1:0] s162_0, s162_1, s162_2, s162_3, s162_4, s162_5, s162_6, s162_7;
+    logic signed [W21-1:0] s162_8, s162_9, s162_10, s162_11, s162_12, s162_13, s162_14, s162_15;
+    logic signed [W20-1:0] s163_0, s163_1, s163_2, s163_3, s163_8, s163_9, s163_10, s163_11, s163_12, s163_13, s163_14, s163_15;
+    logic signed [W21-1:0] s163_4, s163_5, s163_6, s163_7;
+    logic signed [W20-1:0] s164_0, s164_1, s164_4, s164_5, s164_6, s164_7, s164_8, s164_9, s164_10, s164_11;
+    logic signed [W21-1:0] s164_2, s164_3, s164_12, s164_13, s164_14, s164_15;
+    logic signed [W20-1:0] s165_0, s165_1, s165_4, s165_5, s165_8, s165_9, s165_12, s165_13, s165_14, s165_15;
+    logic signed [W21-1:0] s165_2, s165_3, s165_6, s165_7, s165_10, s165_11;
+    logic signed [W20-1:0] s166_0, s166_5, s166_9, s166_12;
+    logic signed [W21-1:0] s166_1, s166_2, s166_3, s166_4, s166_6, s166_7, s166_8, s166_10, s166_11, s166_13, s166_14, s166_15;
+    logic [12+W21-1:0] rs160_0_1_x;
+    assign rs160_0_1_x = (12+W21)'({~dx60[W20-1], dx60[W20-2:0]}) + (12+W21)'({~dx60[W20-1], dx60[W20-2:0], 3'd0}) + (12+W21)'({dx60[W20-1], ~dx60[W20-2:0], 6'd0}) + (12+W21)'({~dx60[W20-1], dx60[W20-2:0], 8'd0}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0]}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0], 2'd0}) + (12+W21)'({dx0[W20-1], ~dx0[W20-2:0], 12'd0})
+        + ((12+W21)'(6208) - ((12+W21)'(329) << (W20-1)) - ((12+W21)'(4101) << (W20-1)));
+    logic [12+W21-1:0] rs160_0_1_y;
+    assign rs160_0_1_y = (12+W21)'({dx60[W20-1], ~dx60[W20-2:0]}) + (12+W21)'({dx60[W20-1], ~dx60[W20-2:0], 2'd0}) + (12+W21)'({~dx60[W20-1], dx60[W20-2:0], 12'd0}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0]}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0], 3'd0}) + (12+W21)'({dx0[W20-1], ~dx0[W20-2:0], 6'd0}) + (12+W21)'({~dx0[W20-1], dx0[W20-2:0], 8'd0})
+        + ((12+W21)'(2117) - ((12+W21)'(4101) << (W20-1)) - ((12+W21)'(329) << (W20-1)));
+    logic [12+W21-1:0] rs160_2_3_x;
+    assign rs160_2_3_x = (12+W21)'({dx44[W20-1], ~dx44[W20-2:0]}) + (12+W21)'({~dx44[W20-1], dx44[W20-2:0], 2'd0}) + (12+W21)'({dx44[W20-1], ~dx44[W20-2:0], 5'd0}) + (12+W21)'({~dx44[W20-1], dx44[W20-2:0], 10'd0}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0]}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0], 2'd0}) + (12+W21)'({~ax2[W20-1], ax2[W20-2:0], 7'd0}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0], 12'd0})
+        + ((12+W21)'(6182) - ((12+W21)'(1061) << (W20-1)) - ((12+W21)'(4229) << (W20-1)));
+    logic [12+W21-1:0] rs160_2_3_y;
+    assign rs160_2_3_y = (12+W21)'({~dx44[W20-1], dx44[W20-2:0]}) + (12+W21)'({~dx44[W20-1], dx44[W20-2:0], 2'd0}) + (12+W21)'({dx44[W20-1], ~dx44[W20-2:0], 7'd0}) + (12+W21)'({~dx44[W20-1], dx44[W20-2:0], 12'd0}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0]}) + (12+W21)'({~ax2[W20-1], ax2[W20-2:0], 2'd0}) + (12+W21)'({ax2[W20-1], ~ax2[W20-2:0], 5'd0}) + (12+W21)'({~ax2[W20-1], ax2[W20-2:0], 10'd0})
+        + ((12+W21)'(2209) - ((12+W21)'(4229) << (W20-1)) - ((12+W21)'(1061) << (W20-1)));
+    logic [12+W21-1:0] rs160_4_5_x;
+    assign rs160_4_5_x = (12+W21)'({dx52[W20-1], ~dx52[W20-2:0]}) + (12+W21)'({dx52[W20-1], ~dx52[W20-2:0], 3'd0}) + (12+W21)'({dx52[W20-1], ~dx52[W20-2:0], 5'd0}) + (12+W21)'({dx52[W20-1], ~dx52[W20-2:0], 8'd0}) + (12+W21)'({~dx52[W20-1], dx52[W20-2:0], 11'd0}) + (12+W21)'({~ax4[W20-1], ax4[W20-2:0]}) + (12+W21)'({~ax4[W20-1], ax4[W20-2:0], 3'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 7'd0}) + (12+W21)'({~ax4[W20-1], ax4[W20-2:0], 9'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 12'd0})
+        + ((12+W21)'(6569) - ((12+W21)'(2345) << (W20-1)) - ((12+W21)'(4745) << (W20-1)));
+    logic [12+W21-1:0] rs160_4_5_y;
+    assign rs160_4_5_y = (12+W21)'({dx52[W20-1], ~dx52[W20-2:0]}) + (12+W21)'({dx52[W20-1], ~dx52[W20-2:0], 3'd0}) + (12+W21)'({~dx52[W20-1], dx52[W20-2:0], 7'd0}) + (12+W21)'({dx52[W20-1], ~dx52[W20-2:0], 9'd0}) + (12+W21)'({~dx52[W20-1], dx52[W20-2:0], 12'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0]}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 3'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 5'd0}) + (12+W21)'({ax4[W20-1], ~ax4[W20-2:0], 8'd0}) + (12+W21)'({~ax4[W20-1], ax4[W20-2:0], 11'd0})
+        + ((12+W21)'(2866) - ((12+W21)'(4745) << (W20-1)) - ((12+W21)'(2345) << (W20-1)));
+    logic [12+W21-1:0] rs160_6_7_x;
+    assign rs160_6_7_x = (12+W21)'({~dx36[W20-1], dx36[W20-2:0], 3'd0}) + (12+W21)'({dx36[W20-1], ~dx36[W20-2:0], 7'd0}) + (12+W21)'({~dx36[W20-1], dx36[W20-2:0], 9'd0}) + (12+W21)'({~dx36[W20-1], dx36[W20-2:0], 11'd0}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0], 1'd0}) + (12+W21)'({~ax6[W20-1], ax6[W20-2:0], 3'd0}) + (12+W21)'({~ax6[W20-1], ax6[W20-2:0], 5'd0}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0], 8'd0}) + (12+W21)'({~ax6[W20-1], ax6[W20-2:0], 10'd0}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0], 12'd0})
+        + ((12+W21)'(6530) - ((12+W21)'(2696) << (W20-1)) - ((12+W21)'(5418) << (W20-1)));
+    logic [12+W21-1:0] rs160_6_7_y;
+    assign rs160_6_7_y = (12+W21)'({~dx36[W20-1], dx36[W20-2:0], 1'd0}) + (12+W21)'({dx36[W20-1], ~dx36[W20-2:0], 3'd0}) + (12+W21)'({dx36[W20-1], ~dx36[W20-2:0], 5'd0}) + (12+W21)'({~dx36[W20-1], dx36[W20-2:0], 8'd0}) + (12+W21)'({dx36[W20-1], ~dx36[W20-2:0], 10'd0}) + (12+W21)'({~dx36[W20-1], dx36[W20-2:0], 12'd0}) + (12+W21)'({~ax6[W20-1], ax6[W20-2:0], 3'd0}) + (12+W21)'({ax6[W20-1], ~ax6[W20-2:0], 7'd0}) + (12+W21)'({~ax6[W20-1], ax6[W20-2:0], 9'd0}) + (12+W21)'({~ax6[W20-1], ax6[W20-2:0], 11'd0})
+        + ((12+W21)'(3240) - ((12+W21)'(5418) << (W20-1)) - ((12+W21)'(2696) << (W20-1)));
+    logic [12+W21-1:0] rs160_8_9_x;
+    assign rs160_8_9_x = (12+W21)'({dx56[W20-1], ~dx56[W20-2:0]}) + (12+W21)'({dx56[W20-1], ~dx56[W20-2:0], 2'd0}) + (12+W21)'({dx56[W20-1], ~dx56[W20-2:0], 5'd0}) + (12+W21)'({dx56[W20-1], ~dx56[W20-2:0], 10'd0}) + (12+W21)'({~dx56[W20-1], dx56[W20-2:0], 12'd0}) + (12+W21)'({~ax8[W20-1], ax8[W20-2:0]}) + (12+W21)'({~ax8[W20-1], ax8[W20-2:0], 6'd0}) + (12+W21)'({~ax8[W20-1], ax8[W20-2:0], 8'd0}) + (12+W21)'({~ax8[W20-1], ax8[W20-2:0], 10'd0}) + (12+W21)'({ax8[W20-1], ~ax8[W20-2:0], 12'd0})
+        + ((12+W21)'(7205) - ((12+W21)'(5157) << (W20-1)) - ((12+W21)'(5441) << (W20-1)));
+    logic [12+W21-1:0] rs160_8_9_y;
+    assign rs160_8_9_y = (12+W21)'({dx56[W20-1], ~dx56[W20-2:0]}) + (12+W21)'({dx56[W20-1], ~dx56[W20-2:0], 6'd0}) + (12+W21)'({dx56[W20-1], ~dx56[W20-2:0], 8'd0}) + (12+W21)'({dx56[W20-1], ~dx56[W20-2:0], 10'd0}) + (12+W21)'({~dx56[W20-1], dx56[W20-2:0], 12'd0}) + (12+W21)'({ax8[W20-1], ~ax8[W20-2:0]}) + (12+W21)'({ax8[W20-1], ~ax8[W20-2:0], 2'd0}) + (12+W21)'({ax8[W20-1], ~ax8[W20-2:0], 5'd0}) + (12+W21)'({ax8[W20-1], ~ax8[W20-2:0], 10'd0}) + (12+W21)'({~ax8[W20-1], ax8[W20-2:0], 12'd0})
+        + ((12+W21)'(4454) - ((12+W21)'(5441) << (W20-1)) - ((12+W21)'(5157) << (W20-1)));
+    logic [12+W21-1:0] rs160_10_11_x;
+    assign rs160_10_11_x = (12+W21)'({~dx40[W20-1], dx40[W20-2:0]}) + (12+W21)'({dx40[W20-1], ~dx40[W20-2:0], 3'd0}) + (12+W21)'({dx40[W20-1], ~dx40[W20-2:0], 6'd0}) + (12+W21)'({dx40[W20-1], ~dx40[W20-2:0], 9'd0}) + (12+W21)'({~dx40[W20-1], dx40[W20-2:0], 12'd0}) + (12+W21)'({ax10[W20-1], ~ax10[W20-2:0], 1'd0}) + (12+W21)'({~ax10[W20-1], ax10[W20-2:0], 3'd0}) + (12+W21)'({ax10[W20-1], ~ax10[W20-2:0], 6'd0}) + (12+W21)'({ax10[W20-1], ~ax10[W20-2:0], 11'd0})
+        + ((12+W21)'(4746) - ((12+W21)'(4681) << (W20-1)) - ((12+W21)'(2122) << (W20-1)));
+    logic [12+W21-1:0] rs160_10_11_y;
+    assign rs160_10_11_y = (12+W21)'({~dx40[W20-1], dx40[W20-2:0], 1'd0}) + (12+W21)'({dx40[W20-1], ~dx40[W20-2:0], 3'd0}) + (12+W21)'({~dx40[W20-1], dx40[W20-2:0], 6'd0}) + (12+W21)'({~dx40[W20-1], dx40[W20-2:0], 11'd0}) + (12+W21)'({~ax10[W20-1], ax10[W20-2:0]}) + (12+W21)'({ax10[W20-1], ~ax10[W20-2:0], 3'd0}) + (12+W21)'({ax10[W20-1], ~ax10[W20-2:0], 6'd0}) + (12+W21)'({ax10[W20-1], ~ax10[W20-2:0], 9'd0}) + (12+W21)'({~ax10[W20-1], ax10[W20-2:0], 12'd0})
+        + ((12+W21)'(2640) - ((12+W21)'(2122) << (W20-1)) - ((12+W21)'(4681) << (W20-1)));
+    logic [12+W21-1:0] rs160_12_13_x;
+    assign rs160_12_13_x = (12+W21)'({~dx48[W20-1], dx48[W20-2:0]}) + (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 4'd0}) + (12+W21)'({dx48[W20-1], ~dx48[W20-2:0], 8'd0}) + (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 12'd0}) + (12+W21)'({ax12[W20-1], ~ax12[W20-2:0], 2'd0}) + (12+W21)'({~ax12[W20-1], ax12[W20-2:0], 5'd0}) + (12+W21)'({~ax12[W20-1], ax12[W20-2:0], 7'd0}) + (12+W21)'({~ax12[W20-1], ax12[W20-2:0], 9'd0}) + (12+W21)'({ax12[W20-1], ~ax12[W20-2:0], 11'd0})
+        + ((12+W21)'(4356) - ((12+W21)'(4369) << (W20-1)) - ((12+W21)'(2724) << (W20-1)));
+    logic [12+W21-1:0] rs160_12_13_y;
+    assign rs160_12_13_y = (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 2'd0}) + (12+W21)'({dx48[W20-1], ~dx48[W20-2:0], 5'd0}) + (12+W21)'({dx48[W20-1], ~dx48[W20-2:0], 7'd0}) + (12+W21)'({dx48[W20-1], ~dx48[W20-2:0], 9'd0}) + (12+W21)'({~dx48[W20-1], dx48[W20-2:0], 11'd0}) + (12+W21)'({~ax12[W20-1], ax12[W20-2:0]}) + (12+W21)'({~ax12[W20-1], ax12[W20-2:0], 4'd0}) + (12+W21)'({ax12[W20-1], ~ax12[W20-2:0], 8'd0}) + (12+W21)'({~ax12[W20-1], ax12[W20-2:0], 12'd0})
+        + ((12+W21)'(2976) - ((12+W21)'(2724) << (W20-1)) - ((12+W21)'(4369) << (W20-1)));
+    logic [12+W21-1:0] rs160_14_15_x;
+    assign rs160_14_15_x = (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 2'd0}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 4'd0}) + (12+W21)'({dx32[W20-1], ~dx32[W20-2:0], 6'd0}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 12'd0}) + (12+W21)'({ax14[W20-1], ~ax14[W20-2:0]}) + (12+W21)'({~ax14[W20-1], ax14[W20-2:0], 3'd0}) + (12+W21)'({~ax14[W20-1], ax14[W20-2:0], 5'd0}) + (12+W21)'({ax14[W20-1], ~ax14[W20-2:0], 7'd0}) + (12+W21)'({ax14[W20-1], ~ax14[W20-2:0], 9'd0})
+        + ((12+W21)'(2753) - ((12+W21)'(4180) << (W20-1)) - ((12+W21)'(681) << (W20-1)));
+    logic [12+W21-1:0] rs160_14_15_y;
+    assign rs160_14_15_y = (12+W21)'({~dx32[W20-1], dx32[W20-2:0]}) + (12+W21)'({dx32[W20-1], ~dx32[W20-2:0], 3'd0}) + (12+W21)'({dx32[W20-1], ~dx32[W20-2:0], 5'd0}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 7'd0}) + (12+W21)'({~dx32[W20-1], dx32[W20-2:0], 9'd0}) + (12+W21)'({~ax14[W20-1], ax14[W20-2:0], 2'd0}) + (12+W21)'({~ax14[W20-1], ax14[W20-2:0], 4'd0}) + (12+W21)'({ax14[W20-1], ~ax14[W20-2:0], 6'd0}) + (12+W21)'({~ax14[W20-1], ax14[W20-2:0], 12'd0})
+        + ((12+W21)'(2152) - ((12+W21)'(681) << (W20-1)) - ((12+W21)'(4180) << (W20-1)));
+    logic [12+W21-1:0] rs162_8_9_x;
+    assign rs162_8_9_x = (12+W21)'({s161_8[W20-1], ~s161_8[W20-2:0]}) + (12+W21)'({~s161_8[W20-1], s161_8[W20-2:0], 5'd0}) + (12+W21)'({s161_8[W20-1], ~s161_8[W20-2:0], 8'd0}) + (12+W21)'({~s161_8[W20-1], s161_8[W20-2:0], 10'd0}) + (12+W21)'({s161_9[W20-1], ~s161_9[W20-2:0]}) + (12+W21)'({~s161_9[W20-1], s161_9[W20-2:0], 4'd0}) + (12+W21)'({~s161_9[W20-1], s161_9[W20-2:0], 6'd0}) + (12+W21)'({s161_9[W20-1], ~s161_9[W20-2:0], 12'd0})
+        + ((12+W21)'(6402) - ((12+W21)'(1313) << (W20-1)) - ((12+W21)'(4177) << (W20-1)));
+    logic [12+W21-1:0] rs162_8_9_y;
+    assign rs162_8_9_y = (12+W21)'({~s161_8[W20-1], s161_8[W20-2:0]}) + (12+W21)'({s161_8[W20-1], ~s161_8[W20-2:0], 4'd0}) + (12+W21)'({s161_8[W20-1], ~s161_8[W20-2:0], 6'd0}) + (12+W21)'({~s161_8[W20-1], s161_8[W20-2:0], 12'd0}) + (12+W21)'({s161_9[W20-1], ~s161_9[W20-2:0]}) + (12+W21)'({~s161_9[W20-1], s161_9[W20-2:0], 5'd0}) + (12+W21)'({s161_9[W20-1], ~s161_9[W20-2:0], 8'd0}) + (12+W21)'({~s161_9[W20-1], s161_9[W20-2:0], 10'd0})
+        + ((12+W21)'(2385) - ((12+W21)'(4177) << (W20-1)) - ((12+W21)'(1313) << (W20-1)));
+    logic [12+W21-1:0] rs162_13_12_x;
+    assign rs162_13_12_x = (12+W21)'({~s161_13[W20-1], s161_13[W20-2:0]}) + (12+W21)'({s161_13[W20-1], ~s161_13[W20-2:0], 4'd0}) + (12+W21)'({s161_13[W20-1], ~s161_13[W20-2:0], 6'd0}) + (12+W21)'({~s161_13[W20-1], s161_13[W20-2:0], 12'd0}) + (12+W21)'({~s161_12[W20-1], s161_12[W20-2:0]}) + (12+W21)'({s161_12[W20-1], ~s161_12[W20-2:0], 5'd0}) + (12+W21)'({~s161_12[W20-1], s161_12[W20-2:0], 8'd0}) + (12+W21)'({s161_12[W20-1], ~s161_12[W20-2:0], 10'd0})
+        + ((12+W21)'(3184) - ((12+W21)'(4177) << (W20-1)) - ((12+W21)'(1313) << (W20-1)));
+    logic [12+W21-1:0] rs162_13_12_y;
+    assign rs162_13_12_y = (12+W21)'({s161_13[W20-1], ~s161_13[W20-2:0]}) + (12+W21)'({~s161_13[W20-1], s161_13[W20-2:0], 5'd0}) + (12+W21)'({s161_13[W20-1], ~s161_13[W20-2:0], 8'd0}) + (12+W21)'({~s161_13[W20-1], s161_13[W20-2:0], 10'd0}) + (12+W21)'({~s161_12[W20-1], s161_12[W20-2:0]}) + (12+W21)'({s161_12[W20-1], ~s161_12[W20-2:0], 4'd0}) + (12+W21)'({s161_12[W20-1], ~s161_12[W20-2:0], 6'd0}) + (12+W21)'({~s161_12[W20-1], s161_12[W20-2:0], 12'd0})
+        + ((12+W21)'(2385) - ((12+W21)'(1313) << (W20-1)) - ((12+W21)'(4177) << (W20-1)));
+    logic [12+W21-1:0] rs162_10_11_x;
+    assign rs162_10_11_x = (12+W21)'({s161_10[W20-1], ~s161_10[W20-2:0], 1'd0}) + (12+W21)'({~s161_10[W20-1], s161_10[W20-2:0], 4'd0}) + (12+W21)'({~s161_10[W20-1], s161_10[W20-2:0], 6'd0}) + (12+W21)'({~s161_10[W20-1], s161_10[W20-2:0], 8'd0}) + (12+W21)'({s161_10[W20-1], ~s161_10[W20-2:0], 10'd0}) + (12+W21)'({~s161_10[W20-1], s161_10[W20-2:0], 12'd0}) + (12+W21)'({s161_11[W20-1], ~s161_11[W20-2:0], 2'd0}) + (12+W21)'({~s161_11[W20-1], s161_11[W20-2:0], 5'd0}) + (12+W21)'({s161_11[W20-1], ~s161_11[W20-2:0], 8'd0}) + (12+W21)'({s161_11[W20-1], ~s161_11[W20-2:0], 11'd0})
+        + ((12+W21)'(5382) - ((12+W21)'(5458) << (W20-1)) - ((12+W21)'(2340) << (W20-1)));
+    logic [12+W21-1:0] rs162_10_11_y;
+    assign rs162_10_11_y = (12+W21)'({~s161_10[W20-1], s161_10[W20-2:0], 2'd0}) + (12+W21)'({s161_10[W20-1], ~s161_10[W20-2:0], 5'd0}) + (12+W21)'({~s161_10[W20-1], s161_10[W20-2:0], 8'd0}) + (12+W21)'({~s161_10[W20-1], s161_10[W20-2:0], 11'd0}) + (12+W21)'({s161_11[W20-1], ~s161_11[W20-2:0], 1'd0}) + (12+W21)'({~s161_11[W20-1], s161_11[W20-2:0], 4'd0}) + (12+W21)'({~s161_11[W20-1], s161_11[W20-2:0], 6'd0}) + (12+W21)'({~s161_11[W20-1], s161_11[W20-2:0], 8'd0}) + (12+W21)'({s161_11[W20-1], ~s161_11[W20-2:0], 10'd0}) + (12+W21)'({~s161_11[W20-1], s161_11[W20-2:0], 12'd0})
+        + ((12+W21)'(3106) - ((12+W21)'(2340) << (W20-1)) - ((12+W21)'(5458) << (W20-1)));
+    logic [12+W21-1:0] rs162_15_14_x;
+    assign rs162_15_14_x = (12+W21)'({~s161_15[W20-1], s161_15[W20-2:0], 2'd0}) + (12+W21)'({s161_15[W20-1], ~s161_15[W20-2:0], 5'd0}) + (12+W21)'({~s161_15[W20-1], s161_15[W20-2:0], 8'd0}) + (12+W21)'({~s161_15[W20-1], s161_15[W20-2:0], 11'd0}) + (12+W21)'({~s161_14[W20-1], s161_14[W20-2:0], 1'd0}) + (12+W21)'({s161_14[W20-1], ~s161_14[W20-2:0], 4'd0}) + (12+W21)'({s161_14[W20-1], ~s161_14[W20-2:0], 6'd0}) + (12+W21)'({s161_14[W20-1], ~s161_14[W20-2:0], 8'd0}) + (12+W21)'({~s161_14[W20-1], s161_14[W20-2:0], 10'd0}) + (12+W21)'({s161_14[W20-1], ~s161_14[W20-2:0], 12'd0})
+        + ((12+W21)'(6512) - ((12+W21)'(2340) << (W20-1)) - ((12+W21)'(5458) << (W20-1)));
+    logic [12+W21-1:0] rs162_15_14_y;
+    assign rs162_15_14_y = (12+W21)'({s161_15[W20-1], ~s161_15[W20-2:0], 1'd0}) + (12+W21)'({~s161_15[W20-1], s161_15[W20-2:0], 4'd0}) + (12+W21)'({~s161_15[W20-1], s161_15[W20-2:0], 6'd0}) + (12+W21)'({~s161_15[W20-1], s161_15[W20-2:0], 8'd0}) + (12+W21)'({s161_15[W20-1], ~s161_15[W20-2:0], 10'd0}) + (12+W21)'({~s161_15[W20-1], s161_15[W20-2:0], 12'd0}) + (12+W21)'({~s161_14[W20-1], s161_14[W20-2:0], 2'd0}) + (12+W21)'({s161_14[W20-1], ~s161_14[W20-2:0], 5'd0}) + (12+W21)'({~s161_14[W20-1], s161_14[W20-2:0], 8'd0}) + (12+W21)'({~s161_14[W20-1], s161_14[W20-2:0], 11'd0})
+        + ((12+W21)'(3106) - ((12+W21)'(5458) << (W20-1)) - ((12+W21)'(2340) << (W20-1)));
+    logic [12+W21-1:0] rs163_4_5_x;
+    assign rs163_4_5_x = (12+W21)'({s162_4[W20-1], ~s162_4[W20-2:0]}) + (12+W21)'({~s162_4[W20-1], s162_4[W20-2:0], 5'd0}) + (12+W21)'({s162_4[W20-1], ~s162_4[W20-2:0], 9'd0}) + (12+W21)'({~s162_4[W20-1], s162_4[W20-2:0], 11'd0}) + (12+W21)'({s162_5[W20-1], ~s162_5[W20-2:0], 3'd0}) + (12+W21)'({~s162_5[W20-1], s162_5[W20-2:0], 6'd0}) + (12+W21)'({~s162_5[W20-1], s162_5[W20-2:0], 8'd0}) + (12+W21)'({s162_5[W20-1], ~s162_5[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rs163_4_5_y;
+    assign rs163_4_5_y = (12+W21)'({~s162_4[W20-1], s162_4[W20-2:0], 3'd0}) + (12+W21)'({s162_4[W20-1], ~s162_4[W20-2:0], 6'd0}) + (12+W21)'({s162_4[W20-1], ~s162_4[W20-2:0], 8'd0}) + (12+W21)'({~s162_4[W20-1], s162_4[W20-2:0], 12'd0}) + (12+W21)'({s162_5[W20-1], ~s162_5[W20-2:0]}) + (12+W21)'({~s162_5[W20-1], s162_5[W20-2:0], 5'd0}) + (12+W21)'({s162_5[W20-1], ~s162_5[W20-2:0], 9'd0}) + (12+W21)'({~s162_5[W20-1], s162_5[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rs163_7_6_x;
+    assign rs163_7_6_x = (12+W21)'({~s162_7[W20-1], s162_7[W20-2:0], 3'd0}) + (12+W21)'({s162_7[W20-1], ~s162_7[W20-2:0], 6'd0}) + (12+W21)'({s162_7[W20-1], ~s162_7[W20-2:0], 8'd0}) + (12+W21)'({~s162_7[W20-1], s162_7[W20-2:0], 12'd0}) + (12+W21)'({~s162_6[W20-1], s162_6[W20-2:0]}) + (12+W21)'({s162_6[W20-1], ~s162_6[W20-2:0], 5'd0}) + (12+W21)'({~s162_6[W20-1], s162_6[W20-2:0], 9'd0}) + (12+W21)'({s162_6[W20-1], ~s162_6[W20-2:0], 11'd0})
+        + ((12+W21)'(4448) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rs163_7_6_y;
+    assign rs163_7_6_y = (12+W21)'({s162_7[W20-1], ~s162_7[W20-2:0]}) + (12+W21)'({~s162_7[W20-1], s162_7[W20-2:0], 5'd0}) + (12+W21)'({s162_7[W20-1], ~s162_7[W20-2:0], 9'd0}) + (12+W21)'({~s162_7[W20-1], s162_7[W20-2:0], 11'd0}) + (12+W21)'({~s162_6[W20-1], s162_6[W20-2:0], 3'd0}) + (12+W21)'({s162_6[W20-1], ~s162_6[W20-2:0], 6'd0}) + (12+W21)'({s162_6[W20-1], ~s162_6[W20-2:0], 8'd0}) + (12+W21)'({~s162_6[W20-1], s162_6[W20-2:0], 12'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rs164_12_13_x;
+    assign rs164_12_13_x = (12+W21)'({s163_12[W20-1], ~s163_12[W20-2:0]}) + (12+W21)'({~s163_12[W20-1], s163_12[W20-2:0], 5'd0}) + (12+W21)'({s163_12[W20-1], ~s163_12[W20-2:0], 9'd0}) + (12+W21)'({~s163_12[W20-1], s163_12[W20-2:0], 11'd0}) + (12+W21)'({s163_13[W20-1], ~s163_13[W20-2:0], 3'd0}) + (12+W21)'({~s163_13[W20-1], s163_13[W20-2:0], 6'd0}) + (12+W21)'({~s163_13[W20-1], s163_13[W20-2:0], 8'd0}) + (12+W21)'({s163_13[W20-1], ~s163_13[W20-2:0], 12'd0})
+        + ((12+W21)'(6665) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic [12+W21-1:0] rs164_12_13_y;
+    assign rs164_12_13_y = (12+W21)'({~s163_12[W20-1], s163_12[W20-2:0], 3'd0}) + (12+W21)'({s163_12[W20-1], ~s163_12[W20-2:0], 6'd0}) + (12+W21)'({s163_12[W20-1], ~s163_12[W20-2:0], 8'd0}) + (12+W21)'({~s163_12[W20-1], s163_12[W20-2:0], 12'd0}) + (12+W21)'({s163_13[W20-1], ~s163_13[W20-2:0]}) + (12+W21)'({~s163_13[W20-1], s163_13[W20-2:0], 5'd0}) + (12+W21)'({s163_13[W20-1], ~s163_13[W20-2:0], 9'd0}) + (12+W21)'({~s163_13[W20-1], s163_13[W20-2:0], 11'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rs164_15_14_x;
+    assign rs164_15_14_x = (12+W21)'({~s163_15[W20-1], s163_15[W20-2:0], 3'd0}) + (12+W21)'({s163_15[W20-1], ~s163_15[W20-2:0], 6'd0}) + (12+W21)'({s163_15[W20-1], ~s163_15[W20-2:0], 8'd0}) + (12+W21)'({~s163_15[W20-1], s163_15[W20-2:0], 12'd0}) + (12+W21)'({~s163_14[W20-1], s163_14[W20-2:0]}) + (12+W21)'({s163_14[W20-1], ~s163_14[W20-2:0], 5'd0}) + (12+W21)'({~s163_14[W20-1], s163_14[W20-2:0], 9'd0}) + (12+W21)'({s163_14[W20-1], ~s163_14[W20-2:0], 11'd0})
+        + ((12+W21)'(4448) - ((12+W21)'(4424) << (W20-1)) - ((12+W21)'(2593) << (W20-1)));
+    logic [12+W21-1:0] rs164_15_14_y;
+    assign rs164_15_14_y = (12+W21)'({s163_15[W20-1], ~s163_15[W20-2:0]}) + (12+W21)'({~s163_15[W20-1], s163_15[W20-2:0], 5'd0}) + (12+W21)'({s163_15[W20-1], ~s163_15[W20-2:0], 9'd0}) + (12+W21)'({~s163_15[W20-1], s163_15[W20-2:0], 11'd0}) + (12+W21)'({~s163_14[W20-1], s163_14[W20-2:0], 3'd0}) + (12+W21)'({s163_14[W20-1], ~s163_14[W20-2:0], 6'd0}) + (12+W21)'({s163_14[W20-1], ~s163_14[W20-2:0], 8'd0}) + (12+W21)'({~s163_14[W20-1], s163_14[W20-2:0], 12'd0})
+        + ((12+W21)'(2881) - ((12+W21)'(2593) << (W20-1)) - ((12+W21)'(4424) << (W20-1)));
+    logic signed [HW:0] rs164_2_3_p, rs164_2_3_q;
+    assign rs164_2_3_p = (HW+1)'(s163_2) - (HW+1)'(s163_3);
+    assign rs164_2_3_q = (HW+1)'(s163_3) + (HW+1)'(s163_2);
+    logic [12+W21-1:0] rs164_2_3_x;
+    assign rs164_2_3_x = (12+W21)'({~rs164_2_3_p[(HW+1)-1], rs164_2_3_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs164_2_3_p[(HW+1)-1], rs164_2_3_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs164_2_3_p[(HW+1)-1], ~rs164_2_3_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs164_2_3_p[(HW+1)-1], ~rs164_2_3_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs164_2_3_p[(HW+1)-1], rs164_2_3_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rs164_2_3_y;
+    assign rs164_2_3_y = (12+W21)'({~rs164_2_3_q[(HW+1)-1], rs164_2_3_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs164_2_3_q[(HW+1)-1], rs164_2_3_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs164_2_3_q[(HW+1)-1], ~rs164_2_3_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs164_2_3_q[(HW+1)-1], ~rs164_2_3_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs164_2_3_q[(HW+1)-1], rs164_2_3_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rs165_6_7_p, rs165_6_7_q;
+    assign rs165_6_7_p = (HW+1)'(s164_6) - (HW+1)'(s164_7);
+    assign rs165_6_7_q = (HW+1)'(s164_7) + (HW+1)'(s164_6);
+    logic [12+W21-1:0] rs165_6_7_x;
+    assign rs165_6_7_x = (12+W21)'({~rs165_6_7_p[(HW+1)-1], rs165_6_7_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs165_6_7_p[(HW+1)-1], rs165_6_7_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs165_6_7_p[(HW+1)-1], ~rs165_6_7_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs165_6_7_p[(HW+1)-1], ~rs165_6_7_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs165_6_7_p[(HW+1)-1], rs165_6_7_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rs165_6_7_y;
+    assign rs165_6_7_y = (12+W21)'({~rs165_6_7_q[(HW+1)-1], rs165_6_7_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs165_6_7_q[(HW+1)-1], rs165_6_7_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs165_6_7_q[(HW+1)-1], ~rs165_6_7_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs165_6_7_q[(HW+1)-1], ~rs165_6_7_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs165_6_7_q[(HW+1)-1], rs165_6_7_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rs165_10_11_p, rs165_10_11_q;
+    assign rs165_10_11_p = (HW+1)'(s164_10) - (HW+1)'(s164_11);
+    assign rs165_10_11_q = (HW+1)'(s164_11) + (HW+1)'(s164_10);
+    logic [12+W21-1:0] rs165_10_11_x;
+    assign rs165_10_11_x = (12+W21)'({~rs165_10_11_p[(HW+1)-1], rs165_10_11_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs165_10_11_p[(HW+1)-1], rs165_10_11_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs165_10_11_p[(HW+1)-1], ~rs165_10_11_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs165_10_11_p[(HW+1)-1], ~rs165_10_11_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs165_10_11_p[(HW+1)-1], rs165_10_11_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rs165_10_11_y;
+    assign rs165_10_11_y = (12+W21)'({~rs165_10_11_q[(HW+1)-1], rs165_10_11_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs165_10_11_q[(HW+1)-1], rs165_10_11_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs165_10_11_q[(HW+1)-1], ~rs165_10_11_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs165_10_11_q[(HW+1)-1], ~rs165_10_11_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs165_10_11_q[(HW+1)-1], rs165_10_11_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic signed [HW:0] rs166_14_15_p, rs166_14_15_q;
+    assign rs166_14_15_p = (HW+1)'(s165_14) - (HW+1)'(s165_15);
+    assign rs166_14_15_q = (HW+1)'(s165_15) + (HW+1)'(s165_14);
+    logic [12+W21-1:0] rs166_14_15_x;
+    assign rs166_14_15_x = (12+W21)'({~rs166_14_15_p[(HW+1)-1], rs166_14_15_p[(HW+1)-2:0], 4'd0}) + (12+W21)'({~rs166_14_15_p[(HW+1)-1], rs166_14_15_p[(HW+1)-2:0], 6'd0}) + (12+W21)'({rs166_14_15_p[(HW+1)-1], ~rs166_14_15_p[(HW+1)-2:0], 8'd0}) + (12+W21)'({rs166_14_15_p[(HW+1)-1], ~rs166_14_15_p[(HW+1)-2:0], 10'd0}) + (12+W21)'({~rs166_14_15_p[(HW+1)-1], rs166_14_15_p[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(3328) - ((12+W21)'(5456) << ((HW+1)-1)));
+    logic [12+W21-1:0] rs166_14_15_y;
+    assign rs166_14_15_y = (12+W21)'({rs166_14_15_q[(HW+1)-1], ~rs166_14_15_q[(HW+1)-2:0], 4'd0}) + (12+W21)'({rs166_14_15_q[(HW+1)-1], ~rs166_14_15_q[(HW+1)-2:0], 6'd0}) + (12+W21)'({~rs166_14_15_q[(HW+1)-1], rs166_14_15_q[(HW+1)-2:0], 8'd0}) + (12+W21)'({~rs166_14_15_q[(HW+1)-1], rs166_14_15_q[(HW+1)-2:0], 10'd0}) + (12+W21)'({rs166_14_15_q[(HW+1)-1], ~rs166_14_15_q[(HW+1)-2:0], 12'd0})
+        + ((12+W21)'(6223) - ((12+W21)'(5456) << ((HW+1)-1)));
     always_ff @(posedge clk) begin
         // level 0
-        s16_0[1] <= s160_0_1_x[12 +: TW]; s16_0[0] <= s160_0_1_y[12 +: TW];
-        s16_0[3] <= s160_2_3_x[12 +: TW]; s16_0[2] <= s160_2_3_y[12 +: TW];
-        s16_0[5] <= s160_4_5_x[12 +: TW]; s16_0[4] <= s160_4_5_y[12 +: TW];
-        s16_0[7] <= s160_6_7_x[12 +: TW]; s16_0[6] <= s160_6_7_y[12 +: TW];
-        s16_0[9] <= s160_8_9_x[12 +: TW]; s16_0[8] <= s160_8_9_y[12 +: TW];
-        s16_0[11] <= s160_10_11_x[12 +: TW]; s16_0[10] <= s160_10_11_y[12 +: TW];
-        s16_0[13] <= s160_12_13_x[12 +: TW]; s16_0[12] <= s160_12_13_y[12 +: TW];
-        s16_0[15] <= s160_14_15_x[12 +: TW]; s16_0[14] <= s160_14_15_y[12 +: TW];
+        s160_1 <= rs160_0_1_x[12 +: W21]; s160_0 <= rs160_0_1_y[12 +: W21];
+        s160_3 <= rs160_2_3_x[12 +: W21]; s160_2 <= rs160_2_3_y[12 +: W21];
+        s160_5 <= rs160_4_5_x[12 +: W21]; s160_4 <= rs160_4_5_y[12 +: W21];
+        s160_7 <= rs160_6_7_x[12 +: W21]; s160_6 <= rs160_6_7_y[12 +: W21];
+        s160_9 <= rs160_8_9_x[12 +: W21]; s160_8 <= rs160_8_9_y[12 +: W21];
+        s160_11 <= rs160_10_11_x[12 +: W21]; s160_10 <= rs160_10_11_y[12 +: W21];
+        s160_13 <= rs160_12_13_x[12 +: W21]; s160_12 <= rs160_12_13_y[12 +: W21];
+        s160_15 <= rs160_14_15_x[12 +: W21]; s160_14 <= rs160_14_15_y[12 +: W21];
         // level 1
-        s16_1[0] <= clp((TW+1)'(s16_0[0]) + (TW+1)'(s16_0[8])); s16_1[8] <= clp((TW+1)'(s16_0[0]) - (TW+1)'(s16_0[8]));
-        s16_1[1] <= clp((TW+1)'(s16_0[1]) + (TW+1)'(s16_0[9])); s16_1[9] <= clp((TW+1)'(s16_0[1]) - (TW+1)'(s16_0[9]));
-        s16_1[2] <= clp((TW+1)'(s16_0[2]) + (TW+1)'(s16_0[10])); s16_1[10] <= clp((TW+1)'(s16_0[2]) - (TW+1)'(s16_0[10]));
-        s16_1[3] <= clp((TW+1)'(s16_0[3]) + (TW+1)'(s16_0[11])); s16_1[11] <= clp((TW+1)'(s16_0[3]) - (TW+1)'(s16_0[11]));
-        s16_1[4] <= clp((TW+1)'(s16_0[4]) + (TW+1)'(s16_0[12])); s16_1[12] <= clp((TW+1)'(s16_0[4]) - (TW+1)'(s16_0[12]));
-        s16_1[5] <= clp((TW+1)'(s16_0[5]) + (TW+1)'(s16_0[13])); s16_1[13] <= clp((TW+1)'(s16_0[5]) - (TW+1)'(s16_0[13]));
-        s16_1[6] <= clp((TW+1)'(s16_0[6]) + (TW+1)'(s16_0[14])); s16_1[14] <= clp((TW+1)'(s16_0[6]) - (TW+1)'(s16_0[14]));
-        s16_1[7] <= clp((TW+1)'(s16_0[7]) + (TW+1)'(s16_0[15])); s16_1[15] <= clp((TW+1)'(s16_0[7]) - (TW+1)'(s16_0[15]));
+        s161_0 <= clp((HW+1)'(s160_0) + (HW+1)'(s160_8)); s161_8 <= clp((HW+1)'(s160_0) - (HW+1)'(s160_8));
+        s161_1 <= clp((HW+1)'(s160_1) + (HW+1)'(s160_9)); s161_9 <= clp((HW+1)'(s160_1) - (HW+1)'(s160_9));
+        s161_2 <= clp((HW+1)'(s160_2) + (HW+1)'(s160_10)); s161_10 <= clp((HW+1)'(s160_2) - (HW+1)'(s160_10));
+        s161_3 <= clp((HW+1)'(s160_3) + (HW+1)'(s160_11)); s161_11 <= clp((HW+1)'(s160_3) - (HW+1)'(s160_11));
+        s161_4 <= clp((HW+1)'(s160_4) + (HW+1)'(s160_12)); s161_12 <= clp((HW+1)'(s160_4) - (HW+1)'(s160_12));
+        s161_5 <= clp((HW+1)'(s160_5) + (HW+1)'(s160_13)); s161_13 <= clp((HW+1)'(s160_5) - (HW+1)'(s160_13));
+        s161_6 <= clp((HW+1)'(s160_6) + (HW+1)'(s160_14)); s161_14 <= clp((HW+1)'(s160_6) - (HW+1)'(s160_14));
+        s161_7 <= clp((HW+1)'(s160_7) + (HW+1)'(s160_15)); s161_15 <= clp((HW+1)'(s160_7) - (HW+1)'(s160_15));
         // level 2
-        s16_2[9] <= s162_8_9_x[12 +: TW]; s16_2[8] <= s162_8_9_y[12 +: TW];
-        s16_2[12] <= s162_13_12_x[12 +: TW]; s16_2[13] <= s162_13_12_y[12 +: TW];
-        s16_2[11] <= s162_10_11_x[12 +: TW]; s16_2[10] <= s162_10_11_y[12 +: TW];
-        s16_2[14] <= s162_15_14_x[12 +: TW]; s16_2[15] <= s162_15_14_y[12 +: TW];
-        s16_2[0] <= clp((TW+1)'(s16_1[0]) + (TW+1)'(s16_1[4])); s16_2[4] <= clp((TW+1)'(s16_1[0]) - (TW+1)'(s16_1[4]));
-        s16_2[1] <= clp((TW+1)'(s16_1[1]) + (TW+1)'(s16_1[5])); s16_2[5] <= clp((TW+1)'(s16_1[1]) - (TW+1)'(s16_1[5]));
-        s16_2[2] <= clp((TW+1)'(s16_1[2]) + (TW+1)'(s16_1[6])); s16_2[6] <= clp((TW+1)'(s16_1[2]) - (TW+1)'(s16_1[6]));
-        s16_2[3] <= clp((TW+1)'(s16_1[3]) + (TW+1)'(s16_1[7])); s16_2[7] <= clp((TW+1)'(s16_1[3]) - (TW+1)'(s16_1[7]));
+        s162_9 <= rs162_8_9_x[12 +: W21]; s162_8 <= rs162_8_9_y[12 +: W21];
+        s162_12 <= rs162_13_12_x[12 +: W21]; s162_13 <= rs162_13_12_y[12 +: W21];
+        s162_11 <= rs162_10_11_x[12 +: W21]; s162_10 <= rs162_10_11_y[12 +: W21];
+        s162_14 <= rs162_15_14_x[12 +: W21]; s162_15 <= rs162_15_14_y[12 +: W21];
+        s162_0 <= clp((HW+1)'(s161_0) + (HW+1)'(s161_4)); s162_4 <= clp((HW+1)'(s161_0) - (HW+1)'(s161_4));
+        s162_1 <= clp((HW+1)'(s161_1) + (HW+1)'(s161_5)); s162_5 <= clp((HW+1)'(s161_1) - (HW+1)'(s161_5));
+        s162_2 <= clp((HW+1)'(s161_2) + (HW+1)'(s161_6)); s162_6 <= clp((HW+1)'(s161_2) - (HW+1)'(s161_6));
+        s162_3 <= clp((HW+1)'(s161_3) + (HW+1)'(s161_7)); s162_7 <= clp((HW+1)'(s161_3) - (HW+1)'(s161_7));
         // level 3
-        s16_3[8] <= clp((TW+1)'(s16_2[8]) + (TW+1)'(s16_2[12])); s16_3[12] <= clp((TW+1)'(s16_2[8]) - (TW+1)'(s16_2[12]));
-        s16_3[9] <= clp((TW+1)'(s16_2[9]) + (TW+1)'(s16_2[13])); s16_3[13] <= clp((TW+1)'(s16_2[9]) - (TW+1)'(s16_2[13]));
-        s16_3[10] <= clp((TW+1)'(s16_2[10]) + (TW+1)'(s16_2[14])); s16_3[14] <= clp((TW+1)'(s16_2[10]) - (TW+1)'(s16_2[14]));
-        s16_3[11] <= clp((TW+1)'(s16_2[11]) + (TW+1)'(s16_2[15])); s16_3[15] <= clp((TW+1)'(s16_2[11]) - (TW+1)'(s16_2[15]));
-        s16_3[5] <= s163_4_5_x[12 +: TW]; s16_3[4] <= s163_4_5_y[12 +: TW];
-        s16_3[6] <= s163_7_6_x[12 +: TW]; s16_3[7] <= s163_7_6_y[12 +: TW];
-        s16_3[0] <= clp((TW+1)'(s16_2[0]) + (TW+1)'(s16_2[2])); s16_3[2] <= clp((TW+1)'(s16_2[0]) - (TW+1)'(s16_2[2]));
-        s16_3[1] <= clp((TW+1)'(s16_2[1]) + (TW+1)'(s16_2[3])); s16_3[3] <= clp((TW+1)'(s16_2[1]) - (TW+1)'(s16_2[3]));
+        s163_8 <= clp((HW+1)'(s162_8) + (HW+1)'(s162_12)); s163_12 <= clp((HW+1)'(s162_8) - (HW+1)'(s162_12));
+        s163_9 <= clp((HW+1)'(s162_9) + (HW+1)'(s162_13)); s163_13 <= clp((HW+1)'(s162_9) - (HW+1)'(s162_13));
+        s163_10 <= clp((HW+1)'(s162_10) + (HW+1)'(s162_14)); s163_14 <= clp((HW+1)'(s162_10) - (HW+1)'(s162_14));
+        s163_11 <= clp((HW+1)'(s162_11) + (HW+1)'(s162_15)); s163_15 <= clp((HW+1)'(s162_11) - (HW+1)'(s162_15));
+        s163_5 <= rs163_4_5_x[12 +: W21]; s163_4 <= rs163_4_5_y[12 +: W21];
+        s163_6 <= rs163_7_6_x[12 +: W21]; s163_7 <= rs163_7_6_y[12 +: W21];
+        s163_0 <= clp((HW+1)'(s162_0) + (HW+1)'(s162_2)); s163_2 <= clp((HW+1)'(s162_0) - (HW+1)'(s162_2));
+        s163_1 <= clp((HW+1)'(s162_1) + (HW+1)'(s162_3)); s163_3 <= clp((HW+1)'(s162_1) - (HW+1)'(s162_3));
         // level 4
-        s16_4[13] <= s164_12_13_x[12 +: TW]; s16_4[12] <= s164_12_13_y[12 +: TW];
-        s16_4[14] <= s164_15_14_x[12 +: TW]; s16_4[15] <= s164_15_14_y[12 +: TW];
-        s16_4[4] <= clp((TW+1)'(s16_3[4]) + (TW+1)'(s16_3[6])); s16_4[6] <= clp((TW+1)'(s16_3[4]) - (TW+1)'(s16_3[6]));
-        s16_4[8] <= clp((TW+1)'(s16_3[8]) + (TW+1)'(s16_3[10])); s16_4[10] <= clp((TW+1)'(s16_3[8]) - (TW+1)'(s16_3[10]));
-        s16_4[5] <= clp((TW+1)'(s16_3[5]) + (TW+1)'(s16_3[7])); s16_4[7] <= clp((TW+1)'(s16_3[5]) - (TW+1)'(s16_3[7]));
-        s16_4[9] <= clp((TW+1)'(s16_3[9]) + (TW+1)'(s16_3[11])); s16_4[11] <= clp((TW+1)'(s16_3[9]) - (TW+1)'(s16_3[11]));
-        s16_4[3] <= s164_2_3_x[12 +: TW]; s16_4[2] <= s164_2_3_y[12 +: TW];
-        s16_4[0] <= s16_3[0];
-        s16_4[1] <= s16_3[1];
+        s164_13 <= rs164_12_13_x[12 +: W21]; s164_12 <= rs164_12_13_y[12 +: W21];
+        s164_14 <= rs164_15_14_x[12 +: W21]; s164_15 <= rs164_15_14_y[12 +: W21];
+        s164_4 <= clp((HW+1)'(s163_4) + (HW+1)'(s163_6)); s164_6 <= clp((HW+1)'(s163_4) - (HW+1)'(s163_6));
+        s164_8 <= clp((HW+1)'(s163_8) + (HW+1)'(s163_10)); s164_10 <= clp((HW+1)'(s163_8) - (HW+1)'(s163_10));
+        s164_5 <= clp((HW+1)'(s163_5) + (HW+1)'(s163_7)); s164_7 <= clp((HW+1)'(s163_5) - (HW+1)'(s163_7));
+        s164_9 <= clp((HW+1)'(s163_9) + (HW+1)'(s163_11)); s164_11 <= clp((HW+1)'(s163_9) - (HW+1)'(s163_11));
+        s164_3 <= rs164_2_3_x[12 +: W21]; s164_2 <= rs164_2_3_y[12 +: W21];
+        s164_0 <= s163_0;
+        s164_1 <= s163_1;
         // level 5
-        s16_5[12] <= clp((TW+1)'(s16_4[12]) + (TW+1)'(s16_4[14])); s16_5[14] <= clp((TW+1)'(s16_4[12]) - (TW+1)'(s16_4[14]));
-        s16_5[13] <= clp((TW+1)'(s16_4[13]) + (TW+1)'(s16_4[15])); s16_5[15] <= clp((TW+1)'(s16_4[13]) - (TW+1)'(s16_4[15]));
-        s16_5[7] <= s165_6_7_x[12 +: TW]; s16_5[6] <= s165_6_7_y[12 +: TW];
-        s16_5[11] <= s165_10_11_x[12 +: TW]; s16_5[10] <= s165_10_11_y[12 +: TW];
-        s16_5[0] <= s16_4[0];
-        s16_5[1] <= s16_4[1];
-        s16_5[2] <= s16_4[2];
-        s16_5[3] <= s16_4[3];
-        s16_5[4] <= s16_4[4];
-        s16_5[5] <= s16_4[5];
-        s16_5[8] <= s16_4[8];
-        s16_5[9] <= s16_4[9];
+        s165_12 <= clp((HW+1)'(s164_12) + (HW+1)'(s164_14)); s165_14 <= clp((HW+1)'(s164_12) - (HW+1)'(s164_14));
+        s165_13 <= clp((HW+1)'(s164_13) + (HW+1)'(s164_15)); s165_15 <= clp((HW+1)'(s164_13) - (HW+1)'(s164_15));
+        s165_7 <= rs165_6_7_x[12 +: W21]; s165_6 <= rs165_6_7_y[12 +: W21];
+        s165_11 <= rs165_10_11_x[12 +: W21]; s165_10 <= rs165_10_11_y[12 +: W21];
+        s165_0 <= s164_0;
+        s165_1 <= s164_1;
+        s165_2 <= s164_2;
+        s165_3 <= s164_3;
+        s165_4 <= s164_4;
+        s165_5 <= s164_5;
+        s165_8 <= s164_8;
+        s165_9 <= s164_9;
         // level 6
-        s16_6[15] <= s166_14_15_x[12 +: TW]; s16_6[14] <= s166_14_15_y[12 +: TW];
-        s16_6[0] <= s16_5[0];
-        s16_6[1] <= -s16_5[1];
-        s16_6[2] <= -s16_5[2];
-        s16_6[3] <= s16_5[3];
-        s16_6[4] <= -s16_5[4];
-        s16_6[5] <= s16_5[5];
-        s16_6[6] <= s16_5[6];
-        s16_6[7] <= -s16_5[7];
-        s16_6[8] <= -s16_5[8];
-        s16_6[9] <= s16_5[9];
-        s16_6[10] <= s16_5[10];
-        s16_6[11] <= -s16_5[11];
-        s16_6[12] <= s16_5[12];
-        s16_6[13] <= -s16_5[13];
+        s166_15 <= rs166_14_15_x[12 +: W21]; s166_14 <= rs166_14_15_y[12 +: W21];
+        s166_0 <= s165_0;
+        s166_1 <= -W21'(s165_1);
+        s166_2 <= -W21'(s165_2);
+        s166_3 <= s165_3;
+        s166_4 <= -W21'(s165_4);
+        s166_5 <= s165_5;
+        s166_6 <= s165_6;
+        s166_7 <= -W21'(s165_7);
+        s166_8 <= -W21'(s165_8);
+        s166_9 <= s165_9;
+        s166_10 <= s165_10;
+        s166_11 <= -W21'(s165_11);
+        s166_12 <= s165_12;
+        s166_13 <= -W21'(s165_13);
     end
 
     // output: the register after the program's last level (lanes above the transform's size read zero)
@@ -1571,168 +1523,173 @@ module itx_unr #(
         out_vec = '0;
         case (prog_q)
             3'd0: begin
-                out_vec[0*TW +: TW] = dn_1[0];
-                out_vec[1*TW +: TW] = dn_1[1];
-                out_vec[2*TW +: TW] = dn_1[2];
-                out_vec[3*TW +: TW] = dn_1[3];
+                out_vec[0*TW +: TW] = TW'(dn1_0);
+                out_vec[1*TW +: TW] = TW'(dn1_1);
+                out_vec[2*TW +: TW] = TW'(dn1_2);
+                out_vec[3*TW +: TW] = TW'(dn1_3);
             end
             3'd1: begin
-                out_vec[0*TW +: TW] = dn_3[0];
-                out_vec[1*TW +: TW] = dn_3[1];
-                out_vec[2*TW +: TW] = dn_3[2];
-                out_vec[3*TW +: TW] = dn_3[3];
-                out_vec[4*TW +: TW] = dn_3[4];
-                out_vec[5*TW +: TW] = dn_3[5];
-                out_vec[6*TW +: TW] = dn_3[6];
-                out_vec[7*TW +: TW] = dn_3[7];
+                out_vec[0*TW +: TW] = TW'(dn3_0);
+                out_vec[1*TW +: TW] = TW'(dn3_1);
+                out_vec[2*TW +: TW] = TW'(dn3_2);
+                out_vec[3*TW +: TW] = TW'(dn3_3);
+                out_vec[4*TW +: TW] = TW'(dn3_4);
+                out_vec[5*TW +: TW] = TW'(dn3_5);
+                out_vec[6*TW +: TW] = TW'(dn3_6);
+                out_vec[7*TW +: TW] = TW'(dn3_7);
             end
             3'd2: begin
-                out_vec[0*TW +: TW] = dn_5[0];
-                out_vec[1*TW +: TW] = dn_5[1];
-                out_vec[2*TW +: TW] = dn_5[2];
-                out_vec[3*TW +: TW] = dn_5[3];
-                out_vec[4*TW +: TW] = dn_5[4];
-                out_vec[5*TW +: TW] = dn_5[5];
-                out_vec[6*TW +: TW] = dn_5[6];
-                out_vec[7*TW +: TW] = dn_5[7];
-                out_vec[8*TW +: TW] = dn_5[8];
-                out_vec[9*TW +: TW] = dn_5[9];
-                out_vec[10*TW +: TW] = dn_5[10];
-                out_vec[11*TW +: TW] = dn_5[11];
-                out_vec[12*TW +: TW] = dn_5[12];
-                out_vec[13*TW +: TW] = dn_5[13];
-                out_vec[14*TW +: TW] = dn_5[14];
-                out_vec[15*TW +: TW] = dn_5[15];
+                out_vec[0*TW +: TW] = TW'(dn5_0);
+                out_vec[1*TW +: TW] = TW'(dn5_1);
+                out_vec[2*TW +: TW] = TW'(dn5_2);
+                out_vec[3*TW +: TW] = TW'(dn5_3);
+                out_vec[4*TW +: TW] = TW'(dn5_4);
+                out_vec[5*TW +: TW] = TW'(dn5_5);
+                out_vec[6*TW +: TW] = TW'(dn5_6);
+                out_vec[7*TW +: TW] = TW'(dn5_7);
+                out_vec[8*TW +: TW] = TW'(dn5_8);
+                out_vec[9*TW +: TW] = TW'(dn5_9);
+                out_vec[10*TW +: TW] = TW'(dn5_10);
+                out_vec[11*TW +: TW] = TW'(dn5_11);
+                out_vec[12*TW +: TW] = TW'(dn5_12);
+                out_vec[13*TW +: TW] = TW'(dn5_13);
+                out_vec[14*TW +: TW] = TW'(dn5_14);
+                out_vec[15*TW +: TW] = TW'(dn5_15);
             end
             3'd3: begin
-                out_vec[0*TW +: TW] = dn_7[0];
-                out_vec[1*TW +: TW] = dn_7[1];
-                out_vec[2*TW +: TW] = dn_7[2];
-                out_vec[3*TW +: TW] = dn_7[3];
-                out_vec[4*TW +: TW] = dn_7[4];
-                out_vec[5*TW +: TW] = dn_7[5];
-                out_vec[6*TW +: TW] = dn_7[6];
-                out_vec[7*TW +: TW] = dn_7[7];
-                out_vec[8*TW +: TW] = dn_7[8];
-                out_vec[9*TW +: TW] = dn_7[9];
-                out_vec[10*TW +: TW] = dn_7[10];
-                out_vec[11*TW +: TW] = dn_7[11];
-                out_vec[12*TW +: TW] = dn_7[12];
-                out_vec[13*TW +: TW] = dn_7[13];
-                out_vec[14*TW +: TW] = dn_7[14];
-                out_vec[15*TW +: TW] = dn_7[15];
-                out_vec[16*TW +: TW] = dn_7[16];
-                out_vec[17*TW +: TW] = dn_7[17];
-                out_vec[18*TW +: TW] = dn_7[18];
-                out_vec[19*TW +: TW] = dn_7[19];
-                out_vec[20*TW +: TW] = dn_7[20];
-                out_vec[21*TW +: TW] = dn_7[21];
-                out_vec[22*TW +: TW] = dn_7[22];
-                out_vec[23*TW +: TW] = dn_7[23];
-                out_vec[24*TW +: TW] = dn_7[24];
-                out_vec[25*TW +: TW] = dn_7[25];
-                out_vec[26*TW +: TW] = dn_7[26];
-                out_vec[27*TW +: TW] = dn_7[27];
-                out_vec[28*TW +: TW] = dn_7[28];
-                out_vec[29*TW +: TW] = dn_7[29];
-                out_vec[30*TW +: TW] = dn_7[30];
-                out_vec[31*TW +: TW] = dn_7[31];
+                out_vec[0*TW +: TW] = TW'(dn7_0);
+                out_vec[1*TW +: TW] = TW'(dn7_1);
+                out_vec[2*TW +: TW] = TW'(dn7_2);
+                out_vec[3*TW +: TW] = TW'(dn7_3);
+                out_vec[4*TW +: TW] = TW'(dn7_4);
+                out_vec[5*TW +: TW] = TW'(dn7_5);
+                out_vec[6*TW +: TW] = TW'(dn7_6);
+                out_vec[7*TW +: TW] = TW'(dn7_7);
+                out_vec[8*TW +: TW] = TW'(dn7_8);
+                out_vec[9*TW +: TW] = TW'(dn7_9);
+                out_vec[10*TW +: TW] = TW'(dn7_10);
+                out_vec[11*TW +: TW] = TW'(dn7_11);
+                out_vec[12*TW +: TW] = TW'(dn7_12);
+                out_vec[13*TW +: TW] = TW'(dn7_13);
+                out_vec[14*TW +: TW] = TW'(dn7_14);
+                out_vec[15*TW +: TW] = TW'(dn7_15);
+                out_vec[16*TW +: TW] = TW'(dn7_16);
+                out_vec[17*TW +: TW] = TW'(dn7_17);
+                out_vec[18*TW +: TW] = TW'(dn7_18);
+                out_vec[19*TW +: TW] = TW'(dn7_19);
+                out_vec[20*TW +: TW] = TW'(dn7_20);
+                out_vec[21*TW +: TW] = TW'(dn7_21);
+                out_vec[22*TW +: TW] = TW'(dn7_22);
+                out_vec[23*TW +: TW] = TW'(dn7_23);
+                out_vec[24*TW +: TW] = TW'(dn7_24);
+                out_vec[25*TW +: TW] = TW'(dn7_25);
+                out_vec[26*TW +: TW] = TW'(dn7_26);
+                out_vec[27*TW +: TW] = TW'(dn7_27);
+                out_vec[28*TW +: TW] = TW'(dn7_28);
+                out_vec[29*TW +: TW] = TW'(dn7_29);
+                out_vec[30*TW +: TW] = TW'(dn7_30);
+                out_vec[31*TW +: TW] = TW'(dn7_31);
             end
             3'd4: begin
-                out_vec[0*TW +: TW] = dn_9[0];
-                out_vec[1*TW +: TW] = dn_9[1];
-                out_vec[2*TW +: TW] = dn_9[2];
-                out_vec[3*TW +: TW] = dn_9[3];
-                out_vec[4*TW +: TW] = dn_9[4];
-                out_vec[5*TW +: TW] = dn_9[5];
-                out_vec[6*TW +: TW] = dn_9[6];
-                out_vec[7*TW +: TW] = dn_9[7];
-                out_vec[8*TW +: TW] = dn_9[8];
-                out_vec[9*TW +: TW] = dn_9[9];
-                out_vec[10*TW +: TW] = dn_9[10];
-                out_vec[11*TW +: TW] = dn_9[11];
-                out_vec[12*TW +: TW] = dn_9[12];
-                out_vec[13*TW +: TW] = dn_9[13];
-                out_vec[14*TW +: TW] = dn_9[14];
-                out_vec[15*TW +: TW] = dn_9[15];
-                out_vec[16*TW +: TW] = dn_9[16];
-                out_vec[17*TW +: TW] = dn_9[17];
-                out_vec[18*TW +: TW] = dn_9[18];
-                out_vec[19*TW +: TW] = dn_9[19];
-                out_vec[20*TW +: TW] = dn_9[20];
-                out_vec[21*TW +: TW] = dn_9[21];
-                out_vec[22*TW +: TW] = dn_9[22];
-                out_vec[23*TW +: TW] = dn_9[23];
-                out_vec[24*TW +: TW] = dn_9[24];
-                out_vec[25*TW +: TW] = dn_9[25];
-                out_vec[26*TW +: TW] = dn_9[26];
-                out_vec[27*TW +: TW] = dn_9[27];
-                out_vec[28*TW +: TW] = dn_9[28];
-                out_vec[29*TW +: TW] = dn_9[29];
-                out_vec[30*TW +: TW] = dn_9[30];
-                out_vec[31*TW +: TW] = dn_9[31];
-                out_vec[32*TW +: TW] = dn_9[32];
-                out_vec[33*TW +: TW] = dn_9[33];
-                out_vec[34*TW +: TW] = dn_9[34];
-                out_vec[35*TW +: TW] = dn_9[35];
-                out_vec[36*TW +: TW] = dn_9[36];
-                out_vec[37*TW +: TW] = dn_9[37];
-                out_vec[38*TW +: TW] = dn_9[38];
-                out_vec[39*TW +: TW] = dn_9[39];
-                out_vec[40*TW +: TW] = dn_9[40];
-                out_vec[41*TW +: TW] = dn_9[41];
-                out_vec[42*TW +: TW] = dn_9[42];
-                out_vec[43*TW +: TW] = dn_9[43];
-                out_vec[44*TW +: TW] = dn_9[44];
-                out_vec[45*TW +: TW] = dn_9[45];
-                out_vec[46*TW +: TW] = dn_9[46];
-                out_vec[47*TW +: TW] = dn_9[47];
-                out_vec[48*TW +: TW] = dn_9[48];
-                out_vec[49*TW +: TW] = dn_9[49];
-                out_vec[50*TW +: TW] = dn_9[50];
-                out_vec[51*TW +: TW] = dn_9[51];
-                out_vec[52*TW +: TW] = dn_9[52];
-                out_vec[53*TW +: TW] = dn_9[53];
-                out_vec[54*TW +: TW] = dn_9[54];
-                out_vec[55*TW +: TW] = dn_9[55];
-                out_vec[56*TW +: TW] = dn_9[56];
-                out_vec[57*TW +: TW] = dn_9[57];
-                out_vec[58*TW +: TW] = dn_9[58];
-                out_vec[59*TW +: TW] = dn_9[59];
-                out_vec[60*TW +: TW] = dn_9[60];
-                out_vec[61*TW +: TW] = dn_9[61];
-                out_vec[62*TW +: TW] = dn_9[62];
-                out_vec[63*TW +: TW] = dn_9[63];
+                out_vec[0*TW +: TW] = TW'(dn9_0);
+                out_vec[1*TW +: TW] = TW'(dn9_1);
+                out_vec[2*TW +: TW] = TW'(dn9_2);
+                out_vec[3*TW +: TW] = TW'(dn9_3);
+                out_vec[4*TW +: TW] = TW'(dn9_4);
+                out_vec[5*TW +: TW] = TW'(dn9_5);
+                out_vec[6*TW +: TW] = TW'(dn9_6);
+                out_vec[7*TW +: TW] = TW'(dn9_7);
+                out_vec[8*TW +: TW] = TW'(dn9_8);
+                out_vec[9*TW +: TW] = TW'(dn9_9);
+                out_vec[10*TW +: TW] = TW'(dn9_10);
+                out_vec[11*TW +: TW] = TW'(dn9_11);
+                out_vec[12*TW +: TW] = TW'(dn9_12);
+                out_vec[13*TW +: TW] = TW'(dn9_13);
+                out_vec[14*TW +: TW] = TW'(dn9_14);
+                out_vec[15*TW +: TW] = TW'(dn9_15);
+                out_vec[16*TW +: TW] = TW'(dn9_16);
+                out_vec[17*TW +: TW] = TW'(dn9_17);
+                out_vec[18*TW +: TW] = TW'(dn9_18);
+                out_vec[19*TW +: TW] = TW'(dn9_19);
+                out_vec[20*TW +: TW] = TW'(dn9_20);
+                out_vec[21*TW +: TW] = TW'(dn9_21);
+                out_vec[22*TW +: TW] = TW'(dn9_22);
+                out_vec[23*TW +: TW] = TW'(dn9_23);
+                out_vec[24*TW +: TW] = TW'(dn9_24);
+                out_vec[25*TW +: TW] = TW'(dn9_25);
+                out_vec[26*TW +: TW] = TW'(dn9_26);
+                out_vec[27*TW +: TW] = TW'(dn9_27);
+                out_vec[28*TW +: TW] = TW'(dn9_28);
+                out_vec[29*TW +: TW] = TW'(dn9_29);
+                out_vec[30*TW +: TW] = TW'(dn9_30);
+                out_vec[31*TW +: TW] = TW'(dn9_31);
+                out_vec[32*TW +: TW] = TW'(dn9_32);
+                out_vec[33*TW +: TW] = TW'(dn9_33);
+                out_vec[34*TW +: TW] = TW'(dn9_34);
+                out_vec[35*TW +: TW] = TW'(dn9_35);
+                out_vec[36*TW +: TW] = TW'(dn9_36);
+                out_vec[37*TW +: TW] = TW'(dn9_37);
+                out_vec[38*TW +: TW] = TW'(dn9_38);
+                out_vec[39*TW +: TW] = TW'(dn9_39);
+                out_vec[40*TW +: TW] = TW'(dn9_40);
+                out_vec[41*TW +: TW] = TW'(dn9_41);
+                out_vec[42*TW +: TW] = TW'(dn9_42);
+                out_vec[43*TW +: TW] = TW'(dn9_43);
+                out_vec[44*TW +: TW] = TW'(dn9_44);
+                out_vec[45*TW +: TW] = TW'(dn9_45);
+                out_vec[46*TW +: TW] = TW'(dn9_46);
+                out_vec[47*TW +: TW] = TW'(dn9_47);
+                out_vec[48*TW +: TW] = TW'(dn9_48);
+                out_vec[49*TW +: TW] = TW'(dn9_49);
+                out_vec[50*TW +: TW] = TW'(dn9_50);
+                out_vec[51*TW +: TW] = TW'(dn9_51);
+                out_vec[52*TW +: TW] = TW'(dn9_52);
+                out_vec[53*TW +: TW] = TW'(dn9_53);
+                out_vec[54*TW +: TW] = TW'(dn9_54);
+                out_vec[55*TW +: TW] = TW'(dn9_55);
+                out_vec[56*TW +: TW] = TW'(dn9_56);
+                out_vec[57*TW +: TW] = TW'(dn9_57);
+                out_vec[58*TW +: TW] = TW'(dn9_58);
+                out_vec[59*TW +: TW] = TW'(dn9_59);
+                out_vec[60*TW +: TW] = TW'(dn9_60);
+                out_vec[61*TW +: TW] = TW'(dn9_61);
+                out_vec[62*TW +: TW] = TW'(dn9_62);
+                out_vec[63*TW +: TW] = TW'(dn9_63);
             end
             3'd5: begin
-                out_vec[0*TW +: TW] = s8_4[0];
-                out_vec[1*TW +: TW] = s8_4[4];
-                out_vec[2*TW +: TW] = s8_4[6];
-                out_vec[3*TW +: TW] = s8_4[2];
-                out_vec[4*TW +: TW] = s8_4[3];
-                out_vec[5*TW +: TW] = s8_4[7];
-                out_vec[6*TW +: TW] = s8_4[5];
-                out_vec[7*TW +: TW] = s8_4[1];
+                out_vec[0*TW +: TW] = TW'(s84_0);
+                out_vec[1*TW +: TW] = TW'(s84_4);
+                out_vec[2*TW +: TW] = TW'(s84_6);
+                out_vec[3*TW +: TW] = TW'(s84_2);
+                out_vec[4*TW +: TW] = TW'(s84_3);
+                out_vec[5*TW +: TW] = TW'(s84_7);
+                out_vec[6*TW +: TW] = TW'(s84_5);
+                out_vec[7*TW +: TW] = TW'(s84_1);
             end
             3'd6: begin
-                out_vec[0*TW +: TW] = s16_6[0];
-                out_vec[1*TW +: TW] = s16_6[8];
-                out_vec[2*TW +: TW] = s16_6[12];
-                out_vec[3*TW +: TW] = s16_6[4];
-                out_vec[4*TW +: TW] = s16_6[6];
-                out_vec[5*TW +: TW] = s16_6[14];
-                out_vec[6*TW +: TW] = s16_6[10];
-                out_vec[7*TW +: TW] = s16_6[2];
-                out_vec[8*TW +: TW] = s16_6[3];
-                out_vec[9*TW +: TW] = s16_6[11];
-                out_vec[10*TW +: TW] = s16_6[15];
-                out_vec[11*TW +: TW] = s16_6[7];
-                out_vec[12*TW +: TW] = s16_6[5];
-                out_vec[13*TW +: TW] = s16_6[13];
-                out_vec[14*TW +: TW] = s16_6[9];
-                out_vec[15*TW +: TW] = s16_6[1];
+                out_vec[0*TW +: TW] = TW'(s166_0);
+                out_vec[1*TW +: TW] = TW'(s166_8);
+                out_vec[2*TW +: TW] = TW'(s166_12);
+                out_vec[3*TW +: TW] = TW'(s166_4);
+                out_vec[4*TW +: TW] = TW'(s166_6);
+                out_vec[5*TW +: TW] = TW'(s166_14);
+                out_vec[6*TW +: TW] = TW'(s166_10);
+                out_vec[7*TW +: TW] = TW'(s166_2);
+                out_vec[8*TW +: TW] = TW'(s166_3);
+                out_vec[9*TW +: TW] = TW'(s166_11);
+                out_vec[10*TW +: TW] = TW'(s166_15);
+                out_vec[11*TW +: TW] = TW'(s166_7);
+                out_vec[12*TW +: TW] = TW'(s166_5);
+                out_vec[13*TW +: TW] = TW'(s166_13);
+                out_vec[14*TW +: TW] = TW'(s166_9);
+                out_vec[15*TW +: TW] = TW'(s166_1);
             end
             default: ;
         endcase
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)
+        for (int i = 0; i < 32; i++)
+            if (TW'(in_e[i]) != $signed(in_vec[i*TW +: TW])) $fatal(1, "itx_unr: element %0d of in_vec does not fit 20 bits", i);
+`endif
 endmodule

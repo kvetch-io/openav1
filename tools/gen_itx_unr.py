@@ -21,18 +21,24 @@ exist in the top-left 32x32 only, and the row pass leaves rows >= 32 zero), so t
 input would be one of those elements are constants, and the 16 first-level rotations of the 64-point part have one
 operand each.
 
-A rotation by a constant angle, x = a c - b s, y = a s + b c, each then Round2 by 12 and registered:
-  one operand zero        one multiply an output                                             (2 multipliers)
-  |c| = |s| (angle 32)    x = c (a - k b), y = c (k a + b), k = s / c = +-1: the difference
-                          or sum first, one multiply an output                               (2 multipliers)
-  otherwise               m1 = (a + b) c, m2 = a (s - c), m3 = b (c + s); x = m1 - m3, y = m1 + m2: exact in the
-                          integers (expand the products), three multiplies for the two outputs  (3 multipliers)
-No path holds two multiplies: every level is register -> (sum) -> multiply -> (sum) -> register.
+A rotation by a constant angle, x = a c - b s, y = a s + b c, each then Round2 by 12 and registered, is written as one
+sum of shifted copies of a and b an output, a copy for each non-zero digit of the constants in canonical signed digit
+form (2 to 6 digits), so that a synthesis tool builds one carry-save tree and one carry chain an output (2026-12-22,
+K60-135; until then products, a carry chain each: 5.1 .. 5.4 kNAND2-eq and 1.46 .. 1.59 ns a rotation of 22 bits in
+Nangate45, against 2.9 .. 4.2 kNAND2-eq and 0.87 .. 1.01 ns):
+  one operand zero        its copies only
+  |c| = |s| (angle 32)    p = a - k b, q = k a + b, k = s / c = +-1; x = c p, y = c q: the copies of one operand
+  otherwise               the copies of a and of b
+A signed word v of w bits enters the sum as v + 2^(w-1), its sign bit inverted, which is never negative and needs no
+sign extension; -v as its complement, -v - 1 + 2^(w-1). What that adds is known, and goes with the rounding into the
+one constant of the sum (copies()).
 The negation of the odd ADST outputs is folded into the last level: -Round2(x, 12) = (-x + 2047) >> 12.
 
-Values wrap to TW bits exactly as itx_pair's do (a rotation's result is truncated to TW bits, a Hadamard clamps to r
-bits), so the engine equals itx_lvl bit for bit on any input, conformant or not, for every clamp range r from 16 to TW
-(the clamp looks at bits 15 and up only; the 2D block's ranges are 16, 18 and 20).
+Widths: each register has the bits its values can need (ranges()), for inputs of 20 bits and clamp ranges of at most 20
+bits, which is what the 2D block gives at BitDepth 12 (BitDepth + 8): 20 bits after a Hadamard, 21 after a rotation. TW
+is the width of the ports and the most any register has: with TW < 21 a value that does not fit wraps to TW bits, as
+itx_pair's do. So the engine equals itx_lvl bit for bit on any input of 20 bits, conformant or not, for every clamp
+range r from 16 to 20 (the clamp looks at bits 15 and up only; the 2D block's ranges are 16, 18 and 20).
 
 Usage: tools/gen_itx_unr.py > rtl/itx_unr.sv     --check: the network as emitted (levels, taps, the three rotation
 forms, zero lanes, folded negation), simulated in Python against the model on random vectors (after every change).
@@ -119,11 +125,70 @@ def dct_elem(k, prog):
 def rot_form(c, s, za, zb):
     if za or zb:
         return "one"
-    return "eq" if abs(c) == abs(s) else "three"
+    return "eq" if abs(c) == abs(s) else "two"
 
 
-def n_mult(c, s, za, zb):
-    return {"one": 2, "eq": 2, "three": 3}[rot_form(c, s, za, zb)]
+def csd(v):
+    """canonical signed digits of v: [(shift, +1 or -1)]"""
+    out, i, x = [], 0, v
+    while x:
+        if x & 1:
+            d = 2 - (x & 3)                              # +1 or -1: the one that leaves two zeros behind
+            out.append((i, d))
+            x -= d
+        x >>= 1
+        i += 1
+    assert sum(d << i for i, d in out) == v
+    return out
+
+
+def n_copies(c, s, za, zb):
+    """shifted copies summed for the two outputs"""
+    nc, ns = len(csd(c)), len(csd(s))
+    return {"one": nc + ns, "eq": 2 * nc, "two": 2 * (nc + ns)}[rot_form(c, s, za, zb)]
+
+
+WIN = 20                                                 # bits of an input element, and the widest clamp range
+
+
+def ranges(net):
+    """bits each lane's register needs after each level: [{lane: bits}], for inputs of WIN bits and clamps to WIN or fewer.
+    A sum of two rotation outputs is clamped, so only chains of rotations grow."""
+    full = (-(1 << (WIN - 1)), (1 << (WIN - 1)) - 1)
+    rng = {k: (0, 0) if net.cls == 0 and dct_const0(k) else full for k in range(net.N)}
+    op_ = g.out_perm(net.n, net.cls)
+    neg_lane = {idx: neg for (idx, neg) in op_} if net.cls else {}
+
+    def prod(k, c):
+        v = (rng[k][0] * c, rng[k][1] * c)
+        return min(v), max(v)
+
+    def bits(r):
+        return max(max(r[1], 0).bit_length(), max(-r[0] - 1, 0).bit_length()) + 1
+    out = []
+    for L, ops in enumerate(net.levels):
+        final = net.cls == 1 and L == len(net.levels) - 1
+        new, touched = dict(rng), set()
+        for (op, a, b, ang, fl) in ops:
+            touched |= {a, b}
+            la, lb = (b, a) if fl else (a, b)
+            if op == OP_B:
+                c, s = m.cos128(ang), m.sin128(ang)
+                for lane, (ca, cb) in ((la, (c, -s)), (lb, (s, c))):
+                    pa, pb = prod(a, ca), prod(b, cb)
+                    lo, hi = pa[0] + pb[0], pa[1] + pb[1]
+                    if final and neg_lane.get(lane, 0):
+                        new[lane] = ((-hi + 2047) >> 12, (-lo + 2047) >> 12)
+                    else:
+                        new[lane] = ((lo + 2048) >> 12, (hi + 2048) >> 12)
+            else:
+                new[la] = new[lb] = full
+        for k in range(net.N):
+            if k not in touched and final and neg_lane.get(k, 0):
+                new[k] = (-rng[k][1], -rng[k][0])
+        rng = new
+        out.append({k: bits(rng[k]) for k in range(net.N)})
+    return out
 
 
 # ---------------------------------------------------------------- python simulation of what is emitted
@@ -141,8 +206,7 @@ def rot(a, b, c, s, za, zb, neg_x, neg_y, tw):
         k = s // c
         x, y = c * (a - k * b), c * (k * a + b)
     else:
-        m1, m2, m3 = (a + b) * c, a * (s - c), b * (c + s)
-        x, y = m1 - m3, m1 + m2
+        x, y = a * c - b * s, a * s + b * c
     assert (x, y) == (a * c - b * s, a * s + b * c)
     ox = wrap(((-x + 2047) if neg_x else (x + 2048)) >> 12, tw)
     oy = wrap(((-y + 2047) if neg_y else (y + 2048)) >> 12, tw)
@@ -166,6 +230,7 @@ def sim(prog, vec, r, tw=22):
     op_ = g.out_perm(n, net.cls)
     neg_lane = {idx: neg for (idx, neg) in op_} if net.cls else {}
     lo, hi = -(1 << (r - 1)), (1 << (r - 1)) - 1
+    width = ranges(net)
     for L in range(depth):
         new = list(T)
         final = net.cls == 1 and L == depth - 1
@@ -191,6 +256,7 @@ def sim(prog, vec, r, tw=22):
                 if k not in touched and neg_lane.get(k, 0):
                     new[k] = wrap(-T[k], tw)
         T = new
+        assert all(m.fits(T[k], width[L][k]) for k in range(N)), f"prog {prog} level {L}: a value outside its register"
     out = [0] * 64
     for i in range(N):
         out[i] = T[op_[i][0]]
@@ -199,6 +265,7 @@ def sim(prog, vec, r, tw=22):
 
 def check(iters=400, seed=1, tw=22):
     rng = random.Random(seed)
+    check_sums()
     for prog in range(7):
         ni, n = PROG_NET[prog]
         cls = NETS[ni].cls
@@ -224,17 +291,48 @@ def check(iters=400, seed=1, tw=22):
     nm = {}
     for net in NETS:
         zero = [net.cls == 0 and dct_const0(k) for k in range(net.N)]
-        nm[net.name] = sum(n_mult(m.cos128(ang), m.sin128(ang), L == 0 and zero[a], L == 0 and zero[b])
+        nm[net.name] = sum(n_copies(m.cos128(ang), m.sin128(ang), L == 0 and zero[a], L == 0 and zero[b])
                            for L, ops in enumerate(net.levels) for (op, a, b, ang, fl) in ops if op == OP_B)
-    print(f"multipliers: DCT64 {nm['dn']}, ADST8 {nm['s8']}, ADST16 {nm['s16']}, together {sum(nm.values())}", file=sys.stderr)
+    print(f"shifted copies summed: DCT64 {nm['dn']}, ADST8 {nm['s8']}, ADST16 {nm['s16']}, together {sum(nm.values())}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- SystemVerilog emission
-def K(v):
-    """a signed 14-bit constant (a negative one in two's complement: Verilator's lint counts a unary minus on a sized
-    literal as a width expansion)"""
-    assert -8192 <= v < 8192
-    return f"14'sd{v}" if v >= 0 else f"14'sh{v & 0x3fff:04x}"
+def copies(c):
+    """the shifted copies of a word v of w bits in the sum of c v, and what they leave for the sum's constant:
+    ([(shift, sign)], units, shifts): c v = the copies + units - shifts 2^(w-1)"""
+    d = csd(c)
+    return d, sum(1 << i for i, s in d if s < 0), sum(1 << i for i, s in d)
+
+
+def total(name, wo, parts, rnd):
+    """the declaration and the assignment of the sum (parts: (word, width, constant) each) + rnd, of 12 + wo bits"""
+    terms, const, sub = [], rnd, ""
+    for v, w, c in parts:
+        d, units, shifts = copies(c)
+        for i, s in d:
+            body = f"~{v}[{w}-1], {v}[{w}-2:0]" if s > 0 else f"{v}[{w}-1], ~{v}[{w}-2:0]"
+            terms.append(f"(12+{wo})'({{{body}" + (f", {i}'d0" if i else "") + "})")
+        const += units
+        sub += f" - ((12+{wo})'({shifts}) << ({w}-1))"
+    return [f"    logic [12+{wo}-1:0] {name};", f"    assign {name} = {' + '.join(terms)}", f"        + ((12+{wo})'({const}){sub});"]
+
+
+def check_sums():
+    """the copies and the constant as emitted, every bit of the sum (a unit bench sees bits 12 and up only: a constant one
+    off shows there once in 4096 vectors), for every constant of the networks and both signs"""
+    n = 0
+    for net in NETS:
+        for ops in net.levels:
+            for (op, _, _, ang, _) in ops:
+                for c in ({m.cos128(ang), m.sin128(ang)} if op == OP_B else ()):
+                    for c_, w in ((c, 20), (-c, 20), (c, 21), (-c, 21), (c, 22), (-c, 22)):
+                        d, units, shifts = copies(c_)
+                        for v in (0, -1, 1, (1 << (w - 1)) - 1, -(1 << (w - 1)), 0x2A5A5):
+                            u = (v & ((1 << w) - 1)) ^ (1 << (w - 1))                    # sign bit inverted
+                            got = sum((u if s > 0 else u ^ ((1 << w) - 1)) << i for i, s in d) + units - (shifts << (w - 1))
+                            assert got == c_ * v, (c_, w, v, got)
+                            n += 1
+    print(f"constant products: {n} sums of shifted copies exact", file=sys.stderr)
 
 
 def emit():
@@ -247,6 +345,7 @@ def emit():
     w("// depth = 2, 4, 6, 8, 10, 5, 7 levels. in_vec: elements 0 .. 31 (every vector of the 2D block is zero above).")
     w("// prog and r pass through a register: they must be stable from two clocks before the first in_vec of a pass")
     w("// until its last out_vec has been taken. No reset and no valid: the wrapper carries a valid bit beside the data.")
+    w(f"// An element of in_vec has at most {WIN} significant bits and r is at most {WIN} (BitDepth 12).")
     w("module itx_unr #(")
     w("    parameter int TW = 20")
     w(") (")
@@ -256,28 +355,35 @@ def emit():
     w(f"    input  logic [{NIN}*TW-1:0] in_vec,")
     w("    output logic [64*TW-1:0] out_vec")
     w(");")
+    width = {net.name: ranges(net) for net in NETS}
+    used = sorted({b for rs in width.values() for lv in rs for b in lv.values() if b > 1} | {WIN})
+    wmax = used[-1]
+    w("    // register widths: the bits the values can need, and never more than TW")
+    for b in used:
+        w(f"    localparam int W{b} = (TW < {b}) ? TW : {b};")
+    w(f"    localparam int HW = W{wmax};      // a Hadamard's widest operand")
     w("    logic [2:0] prog_q;")
-    w("    logic signed [TW-1:0] clip_lo, clip_hi;")
-    w("    logic [TW-1:15]       ovm;        // bit j: j >= r - 1")
+    w(f"    logic signed [W{WIN}-1:0] clip_lo, clip_hi;")
+    w("    logic [HW-1:15]       ovm;        // bit j: j >= r - 1")
     w("    always_ff @(posedge clk) begin")
     w("        prog_q  <= prog;")
-    w("        clip_lo <= -(TW'(1) <<< (r - 5'd1));")
-    w("        clip_hi <=  (TW'(1) <<< (r - 5'd1)) - TW'(1);")
-    w("        for (int j = 15; j < TW; j++) ovm[j] <= (j + 1 >= 32'(r));")
+    w(f"        clip_lo <= -(W{WIN}'(1) <<< (r - 5'd1));")
+    w(f"        clip_hi <=  (W{WIN}'(1) <<< (r - 5'd1)) - W{WIN}'(1);")
+    w("        for (int j = 15; j < HW; j++) ovm[j] <= (j + 1 >= 32'(r));")
     w("    end")
-    w("    // The Hadamard's clamp to r bits. A sum or difference (TW + 1 bits) fits r bits when its bits TW .. r - 1 are all")
+    w("    // The Hadamard's clamp to r bits. A sum or difference (HW + 1 bits) fits r bits when its bits HW .. r - 1 are all")
     w("    // equal: above the range if it is positive with one of them set, below if negative with one of them clear. r is 16")
     w("    // or more (BitDepth + 8 for rows, max(BitDepth + 6, 16) for columns; itx2d's simulation guard), so only bits 15")
     w("    // and up are looked at: two small reductions an output instead of two comparisons against the bounds (itx_pair's")
-    w("    // form; the same values for every r from 16 to TW).")
-    w("    function automatic logic signed [TW-1:0] clp(input logic signed [TW:0] v);")
+    w("    // form; the same values for every r from 16 to 20).")
+    w(f"    function automatic logic signed [W{WIN}-1:0] clp(input logic signed [HW:0] v);")
     w("        logic pos, neg;")
-    w("        pos = !v[TW] && ((v[TW-1:15] & ovm) != '0);")
-    w("        neg =  v[TW] && ((~v[TW-1:15] & ovm) != '0);")
-    w("        return pos ? clip_hi : neg ? clip_lo : v[TW-1:0];")
+    w("        pos = !v[HW] && ((v[HW-1:15] & ovm) != '0);")
+    w("        neg =  v[HW] && ((~v[HW-1:15] & ovm) != '0);")
+    w(f"        return pos ? clip_hi : neg ? clip_lo : v[W{WIN}-1:0];")
     w("    endfunction")
-    w(f"    logic signed [TW-1:0] in_e [{NIN}];")
-    w(f"    always_comb for (int i = 0; i < {NIN}; i++) in_e[i] = in_vec[i*TW +: TW];")
+    w(f"    logic signed [W{WIN}-1:0] in_e [{NIN}];")
+    w(f"    always_comb for (int i = 0; i < {NIN}; i++) in_e[i] = in_vec[i*TW +: W{WIN}];")
     w("")
     # ---- input registers
     zero = [dct_const0(k) for k in range(64)]
@@ -287,8 +393,8 @@ def emit():
     w("    // odd ones), from ax<e> otherwise.")
     fixed = {dct_elems(k)[0]: k for k in range(64) if not zero[k] and len(dct_elems(k)) == 1}
     ax = [e for e in range(16) if e not in fixed]
-    w("    logic signed [TW-1:0] " + ", ".join(f"dx{k}" for k in range(64) if not zero[k]) + ";")
-    w("    logic signed [TW-1:0] " + ", ".join(f"ax{e}" for e in ax) + ";")
+    w(f"    logic signed [W{WIN}-1:0] " + ", ".join(f"dx{k}" for k in range(64) if not zero[k]) + ";")
+    w(f"    logic signed [W{WIN}-1:0] " + ", ".join(f"ax{e}" for e in ax) + ";")
     w("    always_ff @(posedge clk) begin")
 
     def ev(e):
@@ -320,17 +426,26 @@ def emit():
         ip = g.in_perm(net.n, 1) if net.cls else None
         w(f"    // ---------------------------------------------------------------- "
           f"{'DCT64 and its sub-networks' if net.cls == 0 else 'ADST' + str(N)}: {nl} levels")
-        w("    logic signed [TW-1:0] " + ", ".join(f"{nm}_{L} [{N}]" for L in range(nl)) + ";   // the register after each level")
+        wd = width[nm]
+        w("    // the register after each level, by width: <level>_<lane> (a lane that is zero until a later level has none before it)")
+        for L in range(nl):
+            for b in used:
+                ks = [k for k in range(N) if wd[L][k] == b]
+                if ks:
+                    w(f"    logic signed [W{b}-1:0] " + ", ".join(f"{nm}{L}_{k}" for k in ks) + ";")
         decl, ffs = [], []
         for L, ops in enumerate(net.levels):
             final = net.cls == 1 and L == nl - 1
 
             def src(k):
                 if L > 0:
-                    return f"{nm}_{L - 1}[{k}]"
+                    return f"{nm}{L - 1}_{k}" if wd[L - 1][k] > 1 else None
                 if net.cls == 0:
                     return None if zero[k] else f"dx{k}"
                 return f"dx{fixed[ip[k]]}" if ip[k] in fixed else f"ax{ip[k]}"
+
+            def bw(k):
+                return f"W{wd[L - 1][k]}" if L > 0 else f"W{WIN}"
             ffs.append(f"        // level {L}")
             touched = set()
             for (op, a, b, ang, fl) in ops:
@@ -342,40 +457,42 @@ def emit():
                     nx, ny = bool(final and neg_lane.get(la, 0)), bool(final and neg_lane.get(lb, 0))
                     f = rot_form(c, s, sa is None, sb is None)
                     assert not (sa is None and sb is None)
-                    t = f"{nm}{L}_{a}_{b}"
+                    t = f"r{nm}{L}_{a}_{b}"
+                    ox, oy = f"W{wd[L][la]}", f"W{wd[L][lb]}"
+                    rx, ry = 2047 if nx else 2048, 2047 if ny else 2048
+                    sx, sy = -1 if nx else 1, -1 if ny else 1
                     if f == "one":
-                        px = f"{sb} * {K(-s)}" if sa is None else f"{sa} * {K(c)}"
-                        py = f"{sb} * {K(c)}" if sa is None else f"{sa} * {K(s)}"
+                        p = (sb, bw(b), -s, c) if sa is None else (sa, bw(a), c, s)
+                        decl += total(t + "_x", ox, [(p[0], p[1], sx * p[2])], rx)
+                        decl += total(t + "_y", oy, [(p[0], p[1], sy * p[3])], ry)
                     elif f == "eq":
                         k = s // c
-                        decl.append(f"    logic signed [TW:0] {t}_p, {t}_q;")
-                        decl.append(f"    assign {t}_p = (TW+1)'({sa}) {'-' if k > 0 else '+'} (TW+1)'({sb});")
-                        decl.append(f"    assign {t}_q = (TW+1)'({sb}) {'+' if k > 0 else '-'} (TW+1)'({sa});")
-                        px = f"{t}_p * {K(c)}"
-                        py = f"{t}_q * {K(c)}"
+                        wp = f"(HW+1)"
+                        decl.append(f"    logic signed [HW:0] {t}_p, {t}_q;")
+                        decl.append(f"    assign {t}_p = (HW+1)'({sa}) {'-' if k > 0 else '+'} (HW+1)'({sb});")
+                        decl.append(f"    assign {t}_q = (HW+1)'({sb}) {'+' if k > 0 else '-'} (HW+1)'({sa});")
+                        decl += total(t + "_x", ox, [(t + "_p", wp, sx * c)], rx)
+                        decl += total(t + "_y", oy, [(t + "_q", wp, sy * c)], ry)
                     else:
-                        decl.append(f"    logic signed [TW:0] {t}_p;")
-                        decl.append(f"    assign {t}_p = (TW+1)'({sa}) + (TW+1)'({sb});")
-                        decl.append(f"    logic signed [TW+15:0] {t}_m1, {t}_m2, {t}_m3;")
-                        decl.append(f"    assign {t}_m1 = {t}_p * {K(c)};")
-                        decl.append(f"    assign {t}_m2 = {sa} * {K(s - c)};")
-                        decl.append(f"    assign {t}_m3 = {sb} * {K(c + s)};")
-                        px, py = f"{t}_m1 - {t}_m3", f"{t}_m1 + {t}_m2"
-                    decl.append(f"    logic signed [TW+15:0] {t}_x, {t}_y;")
-                    decl.append(f"    assign {t}_x = " + (f"(TW+16)'(2047) - ({px});" if nx else f"{px} + (TW+16)'(2048);"))
-                    decl.append(f"    assign {t}_y = " + (f"(TW+16)'(2047) - ({py});" if ny else f"{py} + (TW+16)'(2048);"))
-                    ffs.append(f"        {nm}_{L}[{la}] <= {t}_x[12 +: TW]; {nm}_{L}[{lb}] <= {t}_y[12 +: TW];")
+                        decl += total(t + "_x", ox, [(sa, bw(a), sx * c), (sb, bw(b), -sx * s)], rx)
+                        decl += total(t + "_y", oy, [(sa, bw(a), sy * s), (sb, bw(b), sy * c)], ry)
+                    ffs.append(f"        {nm}{L}_{la} <= {t}_x[12 +: {ox}]; {nm}{L}_{lb} <= {t}_y[12 +: {oy}];")
                 else:
-                    assert sa is not None and sb is not None
                     aa, bb = (b, a) if fl else (a, b)
                     sx, sy = src(aa), src(bb)
+                    assert sx is not None and sy is not None
                     assert not (final and (neg_lane.get(aa, 0) or neg_lane.get(bb, 0)))
-                    ffs.append(f"        {nm}_{L}[{aa}] <= clp((TW+1)'({sx}) + (TW+1)'({sy})); "
-                               f"{nm}_{L}[{bb}] <= clp((TW+1)'({sx}) - (TW+1)'({sy}));")
+                    ffs.append(f"        {nm}{L}_{aa} <= clp((HW+1)'({sx}) + (HW+1)'({sy})); "
+                               f"{nm}{L}_{bb} <= clp((HW+1)'({sx}) - (HW+1)'({sy}));")
             for k in range(N):
                 if k not in touched:
                     assert L > 0
-                    ffs.append(f"        {nm}_{L}[{k}] <= {'-' if final and neg_lane.get(k, 0) else ''}{nm}_{L - 1}[{k}];")
+                    if wd[L][k] == 1:
+                        continue                         # still zero
+                    if final and neg_lane.get(k, 0):
+                        ffs.append(f"        {nm}{L}_{k} <= -W{wd[L][k]}'({nm}{L - 1}_{k});")
+                    else:
+                        ffs.append(f"        {nm}{L}_{k} <= {nm}{L - 1}_{k};")
         o.extend(decl)
         w("    always_ff @(posedge clk) begin")
         o.extend(ffs)
@@ -394,11 +511,16 @@ def emit():
         L = DEPTH[prog] - 1
         w(f"            3'd{prog}: begin")
         for i in range(N):
-            w(f"                out_vec[{i}*TW +: TW] = {net.name}_{L}[{op_[i][0]}];")
+            w(f"                out_vec[{i}*TW +: TW] = TW'({net.name}{L}_{op_[i][0]});")
         w("            end")
     w("            default: ;")
     w("        endcase")
     w("    end")
+    w("`ifndef SYNTHESIS")
+    w("    always_ff @(posedge clk)")
+    w(f"        for (int i = 0; i < {NIN}; i++)")
+    w(f"            if (TW'(in_e[i]) != $signed(in_vec[i*TW +: TW])) $fatal(1, \"itx_unr: element %0d of in_vec does not fit {WIN} bits\", i);")
+    w("`endif")
     w("endmodule")
     return "\n".join(o) + "\n"
 
