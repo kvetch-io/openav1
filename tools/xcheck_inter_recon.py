@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """xcheck_inter_recon.py <stream.ivf|.obu> <reference.yuv>: the model's reconstruction of every shown picture of an
-inter stream against a reference decoder's output (`aomdec --rawvideo --i420 -o reference.yuv stream.ivf`, 8-bit).
+inter stream against a reference decoder's output (`aomdec --rawvideo --i420 -o reference.yuv stream.ivf`; a 10-bit
+stream's samples are two bytes there, the low one first).
 
 The inter benches (dec_inter at TS_STAGE=recon) compare the RTL with the model's pictures, so a stream added to them
 is only as good as the model on that stream. This is the model's own check, without the RTL. It needs a stream with
@@ -25,13 +26,13 @@ def unfiltered(h, seq_hdr):
     return why
 
 
-def picture_bytes(planes, w, hgt, ssx, ssy):
+def picture_bytes(planes, w, hgt, ssx, ssy, bd=8):
     out = bytearray()
     for p, pl in enumerate(planes):
         pw = w if p == 0 else (w + ssx) >> ssx
         ph = hgt if p == 0 else (hgt + ssy) >> ssy
         for row in pl[:ph]:
-            out += bytes(row[:pw])
+            out += bytes(row[:pw]) if bd == 8 else b"".join(int(v).to_bytes(2, "little") for v in row[:pw])
     return bytes(out)
 
 
@@ -60,7 +61,6 @@ def main():
         fi += 1
         tile_idx = next(frames)
         why = unfiltered(h, d.seq)
-        if h.BitDepth != 8: why.append(f"{h.BitDepth}-bit")
         if why:
             sys.exit(f"xcheck_inter_recon: frame {fi} of {Path(path).name}: {', '.join(why)}: the reconstruction is not the output picture")
         ctx = seq.start_frame(h)
@@ -72,7 +72,7 @@ def main():
             dec.decode_tile()
             summaries.append(sm.TileSummary(dec, keep_cdf=(k == h.context_update_tile_id)))
         seq.end_frame(h, summaries, frame_cdfs=ctx.cdfs)
-        pic = (picture_bytes(frame["planes"], h.FrameWidth, h.FrameHeight, h.subsampling_x, h.subsampling_y), fi,
+        pic = (picture_bytes(frame["planes"], h.FrameWidth, h.FrameHeight, h.subsampling_x, h.subsampling_y, h.BitDepth), fi,
                dict(planes=frame["planes"], upscaled_width=h.UpscaledWidth, frame_height=h.FrameHeight, hdr=d.tiles[tile_idx[0]][0]))
         for i in range(8):
             if (h.refresh_frame_flags >> i) & 1:

@@ -9,6 +9,7 @@ size, tx type, eob, all Quant coefficients).
 Env: TS_SEEDS (comma list or count, default "1,2,3"), TS_W/TS_H (default 128x96), TS_FMT (default random),
 TS_IVF=a.ivf,b.obu (real streams), TS_FRAMES=0,3 (with TS_IVF: only these decoded-frame indices), TS_DEBUG=1.
 """
+import ast
 import os
 import random
 import sys
@@ -311,6 +312,10 @@ def gen(seed, w, h, fmt):
                 lossless=rng.random() < 0.15, nolr=bool(os.environ.get("TS_NOLR")), frames=1)
     if fmt == "422":
         args["bd"] = rng.choice([10, 12])
+    if os.environ.get("TS_BD"):
+        args["bd"] = int(os.environ["TS_BD"])
+    # TS_FORCE="qm_y=15;loop_filter_level=[20,20,9,0]": fields of the generated header set by hand (tools/gen_stream.py)
+    args["force"] = {k.strip(): ast.literal_eval(v) for k, v in (f.split("=", 1) for f in os.environ.get("TS_FORCE", "").split(";") if f)}
     data, info = g.generate(seed, args)
     d = op.Decoder()
     d.feed_ivf(data)

@@ -100,6 +100,9 @@ def make_params(rng, args):
     q["lr_uv_shift"] = rng.randint(0, 1)
     q["TxMode"] = 0 if lossless else rng.choice([1, 2, 2])
     q["reduced_tx_set"] = rng.randint(0, 1)
+    for k, v in (args.get("force") or {}).items():          # header fields set whatever was drawn (the draws stay as they were)
+        assert k in q or k in seq, f"no such header field: {k}"
+        (q if k in q else seq)[k] = v
     return seq, q
 
 

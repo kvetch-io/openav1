@@ -215,6 +215,10 @@ run tile_syntax_screen TS_SCREEN=1 TS_SEEDS=24 python tb/runner.py tile_syntax
 # the whole decoder: every frame under the frame sequencer, the streaming filter chain behind the tiles (docs/filter-chain.md)
 run dec_top_small      TS_SEEDS=12 python tb/runner.py dec_top
 run dec_top_large      TS_SEEDS=101,102,103,104,105,106 TS_W=256 TS_H=160 python tb/runner.py dec_top
+# the header corners the seeds above never draw, on Main-profile frames whose last superblocks are cut by the picture's edges, compared at the final
+# picture: quantiser-matrix level 15 (no matrix), matrices with identity transforms, 16x64 / 64x16 dequantisation, chroma from luma, the below-left edge and the edge filter past the picture,
+# deblocking on in V and off in U, the lower half of a 128 superblock (docs/mutation-survey.md: each was a one-line fault the generated suites passed)
+run dec_top_edge       TS_STAGE=lr TS_FMT=420 TS_BD=10 TS_W=88 TS_H=88 TS_SEEDS=46,70,142,4311,5547 "TS_FORCE=using_qmatrix=1;qm_y=3;qm_u=15;qm_v=15;loop_filter_level=[24,16,0,11]" python tb/runner.py dec_top
 run dec_top_small_unroll ITX_UNROLL=1 TS_SEEDS=12 python tb/runner.py dec_top   # ITX_UNROLL = 1 (K60-165): the generated frames through the unrolled transform engine
 # IP_LANES = 8 (K60-172): the generated frames, and below the card's form on the generated one-frame streams and the
 # 10-bit stream, with the eight-lane intra predictor
@@ -347,11 +351,13 @@ runsh dec_host_te4        FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRA
 # 0-3 and 3-7 in processes of their own (overlapping by one frame, see runsh), the three short ones round-robin over three; in four shards it took 10,367 s
 GIVFS=$(for s in inter2a_8bit inter_scaled_8bit inter_scaled2_8bit; do echo -n "$PWD/streams/inter/$s.ivf,"; done
         for s in inter2b_8bit inter2c_8bit inter2d_8bit inter_obmc_8bit inter_mask_8bit inter_mask2_8bit inter_ii_8bit; do echo -n "$PWD/streams/inter/$s.ivf@0-3,$PWD/streams/inter/$s.ivf@3-,"; done
-        echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf@0-3,$PWD/streams/inter/inter_wedge_8bit.ivf@3-6,$PWD/streams/inter/inter_wedge_8bit.ivf@6-")
+        echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf@0-3,$PWD/streams/inter/inter_wedge_8bit.ivf@3-6,$PWD/streams/inter/inter_wedge_8bit.ivf@6-"
+        # 10-bit samples through every mask (wedge, DIFFWTD, inter-intra, OBMC): the other 10-bit stream here (inter_10bit) has ten OBMC blocks and none of the rest
+        echo -n ",$PWD/streams/inter/inter_masks_10bit.ivf@0-2,$PWD/streams/inter/inter_masks_10bit.ivf@2-")
 # K60-191: the streams that stand for the blend masks hold blocks of each kind (inter_mask has one DIFFWTD block and
 # inter_mask2 nine wedge blocks; inter_wedge was made for the wedge and inter-intra masks, the mf_tall streams of
 # dec_host_band carry the difference-weighted ones). A re-encoded stream that lost them fails here, not silently.
-run mask_census        bash -c 'python3 tools/mask_census.py --min wedge=100,ii_smooth=200,ii_wedge=200 streams/inter/inter_wedge_8bit.ivf && python3 tools/mask_census.py --min diff0=200,diff1=150 streams/inter/mf_tall_8bit.ivf streams/inter/mf_tall128_8bit.ivf streams/inter/mf_tall1c_8bit.ivf && echo "OK: {mask_census: the mask streams hold their blocks}" || { echo "%Error: a mask stream has too few masked blocks"; exit 1; }'
+run mask_census        bash -c 'python3 tools/mask_census.py --min wedge=100,ii_smooth=200,ii_wedge=200 streams/inter/inter_wedge_8bit.ivf && python3 tools/mask_census.py --min wedge=30,diff0=4,diff1=5,ii_smooth=25,ii_wedge=20,obmc=130 streams/inter/inter_masks_10bit.ivf && python3 tools/mask_census.py --min diff0=200,diff1=150 streams/inter/mf_tall_8bit.ivf streams/inter/mf_tall128_8bit.ivf streams/inter/mf_tall1c_8bit.ivf && echo "OK: {mask_census: the mask streams hold their blocks}" || { echo "%Error: a mask stream has too few masked blocks"; exit 1; }'
 runsh dec_inter          SHARDS=3 TS_STAGE=recon TS_IVF="$GIVFS" python tb/runner.py dec_top test_dec_inter
 wait
 [[ $PAR -gt 1 ]] && rc=$(( $(grep -c '^FAIL' "$out") > 0 ? 1 : 0 ))

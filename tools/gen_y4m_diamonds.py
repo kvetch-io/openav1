@@ -10,6 +10,12 @@ tools/mask_census.py) is, with aomenc 3.12.1:
   aomenc s16.y4m -o inter_wedge_8bit.ivf --ivf --passes=2 --end-usage=q --cq-level=50 --lag-in-frames=8 \
       --kf-max-dist=30 --limit=10 --cpu-used=0 --enable-diff-wtd-comp=0 --enable-obmc=0 \
       --loopfilter-control=0 --enable-cdef=0 --enable-restoration=0
+streams/inter/inter_masks_10bit.ivf (10-bit, five 256x192 frames, blocks of 16x16 and up: 32 wedge and 9 difference-
+weighted compound, 28 smooth and 21 wedge inter-intra, 134 OBMC blocks) is, with aomenc 3.3.0:
+  tools/gen_y4m_diamonds.py m.y4m --w 256 --h 192 --frames 5 --shapes 10 --speed 1.0 --seed 11
+  aomenc m.y4m -o inter_masks_10bit.ivf --ivf --passes=2 --end-usage=q --cq-level=55 --lag-in-frames=5 \
+      --kf-max-dist=30 --limit=5 --cpu-used=0 --bit-depth=10 --min-partition-size=16 --max-partition-size=64 \
+      --sb-size=64 --enable-global-motion=0 --loopfilter-control=0 --enable-cdef=0 --enable-restoration=0
 The in-loop filters are off so that the reconstruction is the output picture and tools/xcheck_inter_recon.py can hold
 the model against aomdec on it. A lower --cq-level gives fewer masked blocks (32: 51 wedge, 20: 17)."""
 import argparse, numpy as np
