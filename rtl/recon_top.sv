@@ -224,7 +224,12 @@ module recon_top
     // the residual FSM (K60-206): the block's dequantisation and inverse transform, beside the prediction states of rs
     typedef enum logic [2:0] {X_IDLE, X_CLR, X_DQ, X_DQ_LAST, X_DQ_LAST2, X_START, X_W, X_RDY} xst_t;
     xst_t xs;
-    logic xs_pal;                                          // a palette block: its colour map read comes first (R_PAL)
+    // Its block is xt (K60-212), latched from the event at the queue's head as soon as the transform's array is free: while the
+    // block before is still in its last rows of the add, or while the event waits for its prediction. x_ahead: xt is still
+    // at the head (tx_take makes it t, the block FSM's block). x_owed: t has coefficients and was taken without: a palette
+    // block, whose colour map read comes first (R_PAL).
+    tx_rec_t     xt;
+    logic        x_ahead, x_owed, x_go_ev, x_go_t, x_free, x_rdy;
     logic sb_start, blk_take;
     logic ii_run;                                            // the transform FSM runs an inter-intra intra prediction
     // ================================================================ block state (latched on blk_info)
@@ -1501,8 +1506,7 @@ module recon_top
     logic        sub_x, sub_y;
     logic [6:0]  tw_px, th_px;                             // transform width / height in pixels
     logic [2:0]  l2w, l2h;
-    logic [5:0]  tw_c;                                     // coefficient width: min(32, w)
-    logic [2:0]  tw_cl2;                                   // log2(tw_c): the coefficient row stride is a power of two
+    logic [2:0]  xw_cl2;                                   // log2 of the coefficient width of xt: the row stride is a power of two
     // the quantizer-matrix level base as a table (qm_lvl 0..14 x 6688): written as a product it was a multiplier in
     // front of the ROM address; with the row stride as a shift the scan ROM -> address -> qm ROM path drops its DSP
     // (18 levels, -0.32 ns on the K26 at 100 MHz)
@@ -1579,8 +1583,7 @@ module recon_top
         sub_y = (t.plane != 2'd0) && hdr.ssy;
         tw_px = tx_width(t.txsz); th_px = tx_height(t.txsz);
         l2w = tx_w_log2(t.txsz); l2h = tx_h_log2(t.txsz);
-        tw_c = (tw_px > 7'd32) ? 6'd32 : 6'(tw_px);
-        tw_cl2 = (tw_c == 6'd4) ? 3'd2 : (tw_c == 6'd8) ? 3'd3 : (tw_c == 6'd16) ? 3'd4 : 3'd5;
+        xw_cl2 = (tx_w_log2(xt.txsz) > 3'd5) ? 3'd5 : tx_w_log2(xt.txsz);
         step_x = 5'(tw_px >> 2); step_y = 5'(th_px >> 2);
         mi_row = MIW'((t.y << sub_y) >> 2); mi_col = MIW'((t.x << sub_x) >> 2);
         sb_row_p = 6'((mi_row & MIW'(hdr.sb128 ? 31 : 15)) >> sub_y);
@@ -1589,7 +1592,6 @@ module recon_top
         max_y = PXW'(((PXW'(hdr.mi_rows) << 2) >> sub_y) - PXW'(1));
         base_x = PXW'((PXW'(bt.c) >> sub_x) << 2); base_y = PXW'((PXW'(bt.r) >> sub_y) << 2);
         is_pal = !ii_run && ((t.plane == 2'd0) ? (bt.pal_y != 4'd0) : (bt.pal_uv != 4'd0));
-        xs_pal = !(bt.intrabc || bt.is_inter) && is_pal;
         is_cfl = !ii_run && (t.plane != 2'd0) && (bt.uvmode == UV_CFL_PRED);
         mode = ii_run ? ii_mode : (t.plane == 2'd0) ? bt.ymode[3:0] : (is_cfl ? DC_PRED : bt.uvmode);
         begin
@@ -1607,7 +1609,9 @@ module recon_top
         pal_cols = (t.plane == 2'd0) ? bt.sh.pal.col_y : (t.plane == 2'd1) ? bt.sh.pal.col_u : bt.sh.pal.col_v;
     end
 
-    // ---------------------------------------------------------------- dequant parameters (per tx block)
+    // ---------------------------------------------------------------- dequant parameters (per tx block: the residual path's, xt)
+    logic [7:0]  x_qidx;                                      // xt's block's quantiser index and segment, latched with it
+    logic [2:0]  x_seg;
     logic [7:0]  qindex, dc_qi, ac_qi;
     logic [14:0] dc_q, ac_q, dc_q_r, ac_q_r;
     logic [3:0]  qm_lvl;
@@ -1617,10 +1621,10 @@ module recon_top
     logic signed [10:0] q_base;
     logic signed [6:0] d_dc, d_ac;
     always_comb begin
-        q_base = 11'(signed'({3'b0, hdr.delta_q_present ? bt.qidx : hdr.base_q_idx}));
-        if (hdr.seg_enabled && rh.seg_altq_en[bt.seg]) qindex = clip255(q_base + 11'(signed'(rh.seg_altq[9 * bt.seg +: 9])));
+        q_base = 11'(signed'({3'b0, hdr.delta_q_present ? x_qidx : hdr.base_q_idx}));
+        if (hdr.seg_enabled && rh.seg_altq_en[x_seg]) qindex = clip255(q_base + 11'(signed'(rh.seg_altq[9 * x_seg +: 9])));
         else qindex = 8'(q_base);
-        case (t.plane)
+        case (xt.plane)
             2'd0: begin d_dc = rh.dq_ydc; d_ac = 7'sd0; end
             2'd1: begin d_dc = rh.dq_udc; d_ac = rh.dq_uac; end
             default: begin d_dc = rh.dq_vdc; d_ac = rh.dq_vac; end
@@ -1630,9 +1634,9 @@ module recon_top
         bd_idx = 2'((hdr.bit_depth - 4'd8) >> 1);
         dc_q = dc_qlookup(bd_idx, dc_qi);
         ac_q = ac_qlookup(bd_idx, ac_qi);
-        qm_lvl = rh.qm_level[(int'(t.plane) * 8 + int'(bt.seg)) * 4 +: 4];
-        use_qm = rh.using_qmatrix && (t.txtype < IDTX) && (qm_lvl < 4'd15);
-        case (t.txsz)
+        qm_lvl = rh.qm_level[(int'(xt.plane) * 8 + int'(x_seg)) * 4 +: 4];
+        use_qm = rh.using_qmatrix && (xt.txtype < IDTX) && (qm_lvl < 4'd15);
+        case (xt.txsz)
             5'd3, 5'd9, 5'd10, 5'd17, 5'd18: dq_shift = 2'd1;    // TX_32X32, 16X32, 32X16, 16X64, 64X16
             5'd4, 5'd11, 5'd12: dq_shift = 2'd2;                 // TX_64X64, 32X64, 64X32
             default: dq_shift = 2'd0;
@@ -1649,7 +1653,7 @@ module recon_top
     logic itx_we, itx_clr, itx_start, itx_done; logic [9:0] itx_addr; logic [TW-1:0] itx_data; logic [11:0] res_addr; logic [4*TW-1:0] res_data4;
     logic signed [7:0] res_off; logic [16*TW-1:0] res_data16; logic [15:0] res_be16;   // the residual of a run of 16 picture samples (K60-139)
     itx2d #(.TW(TW), .NLANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL)) u_itx (.clk, .rst, .coef_clr(itx_clr), .coef_we(itx_we), .coef_addr(itx_addr), .coef_data(itx_data),
-                            .start(itx_start), .tx_sz(t.txsz), .tx_type(t.lossless ? 4'd0 : t.txtype), .bit_depth(hdr.bit_depth), .lossless(t.lossless),
+                            .start(itx_start), .tx_sz(xt.txsz), .tx_type(xt.lossless ? 4'd0 : xt.txtype), .bit_depth(hdr.bit_depth), .lossless(xt.lossless),
                             .busy(), .done(itx_done), .res_addr, .res_data(), .res_data4,
                             .res_off, .res_flip(flip_lr), .res_tw(tw_px), .res_data16, .res_be16);
     // ipred
@@ -1789,6 +1793,18 @@ module recon_top
     assign tx_pop = tx_take;                                 // popped at take since 2026-11-08 (was at R_MIW: it kept the next block behind the adds)
     assign ev_pop = sb_start || (blk_take && nb_at_head) || tx_pop || (ev_valid && ev_taken);   // a taken block record at the head pops as a no-op
     logic [6:0]  ci, cj;                                   // generic pixel / coefficient counters (row, col)
+    // The residual path starts on the event at the head as soon as the transform's array is free (K60-212). The array is
+    // free from the clock in which at most four runs of the block before are still to be issued by R_ADD: started then
+    // (clock r), the first coefficient is written into the array in r + 7 (X_CLR, a pop, its read, the quantiser, the
+    // product, the shift, itx2d's write register), and the last of those runs is read from it in r + 6 at the latest (its
+    // issue r + 4, res_addr two stages on). A palette block waits for its colour map read, as before.
+    logic ev_coded, ev_pal;
+    assign ev_coded = ev_valid && (ev_kind == 2'd0) && !(ev_tx.skip || (ev_tx.nnz == 11'd0));
+    assign ev_pal = !(bq[ev_slot].is_inter || bq[ev_slot].intrabc) && ((ev_tx.plane == 2'd0) ? (bq[ev_slot].pal_y != 4'd0) : (bq[ev_slot].pal_uv != 4'd0));
+    assign x_free  = (xs == X_IDLE) || ((xs == X_RDY) && (rs == R_ADD) && (tw_px <= 7'd16) && (ci + 7'd5 >= th_px)) || ((xs == X_RDY) && (rs == R_ADD_LAST));
+    assign x_go_ev = x_free && ev_coded && !ev_pal && !x_owed;
+    assign x_go_t  = x_owed && (rs == R_PAL_LAST);
+    assign x_rdy   = (xs == X_RDY) || ((xs == X_W) && itx_done);
     logic [8:0]  ek, n_edges;                              // edge entry counter: 0 .. n_edges (the corner)
     logic        ep_valid, ep_const;                       // edge pipeline register
     // above-row groups: entries 0 .. w+h-1 are gathered 4 per read (aligned at t.x); entries past AboveRow's last
@@ -1816,19 +1832,19 @@ module recon_top
     // the same for the runs in the pipeline. Until 2026-12-01 it walked groups of 4 (cj), 4 samples a clock.
     logic signed [7:0] aro, aro0, p_ro, p2_ro;
     assign aro0 = 8'sd0 - $signed({4'b0000, t.x[3:0]});
-    // dequant visits the block's non-zero coefficients only (K60-201): its t.nnz entries of the engine's coefficient
+    // dequant visits the block's non-zero coefficients only (K60-201): its xt.nnz entries of the engine's coefficient
     // store, popped one a clock (registered read) -> position -> quantiser-matrix read -> dequant -> itx coefficient
-    // write at that position. The transform engine's array is cleared per block (itx_clr in R_RESID), so positions
+    // write at that position. The transform engine's array is cleared per block (itx_clr in X_CLR), so positions
     // never written are zero. (Until then: the scan index 0 .. eob - 1 through a scan ROM here, each position read
     // from coef_rd's positional slots, a clock for every zero.)
     logic [10:0] dq_n;                                     // entries popped so far
     logic        sd_valid;                                 // an entry was popped last cycle (it is on cq_data now)
     logic [6:0]  sc_ci, sc_cj;                             // its coefficient row / column
     logic signed [20:0] pq;                                // its value, beside (pci, pcj)
-    assign cq_pop = (xs == X_DQ) && (dq_n < t.nnz);
+    assign cq_pop = (xs == X_DQ) && (dq_n < xt.nnz);
     always_comb begin
-        sc_ci = 7'(cq_data[30:21] >> tw_cl2);
-        sc_cj = 7'(cq_data[30:21] & ((10'd1 << tw_cl2) - 10'd1));
+        sc_ci = 7'(cq_data[30:21] >> xw_cl2);
+        sc_cj = 7'(cq_data[30:21] & ((10'd1 << xw_cl2) - 10'd1));
     end
     logic [11:0] mid_m1, mid_p1, mid;
     assign mid = 12'(13'd1 << (hdr.bit_depth - 4'd1));
@@ -1911,8 +1927,8 @@ module recon_top
     // The transform block's quantisers are registered (K60-183): dc_q / ac_q follow from the block's record and the
     // tile's header through the segment's quantiser index, two clamps and the 256-entry tables, and stood in front
     // of the quantiser-matrix multiply in every dequant clock (2.86 ns in the decoder to q_eff_r). They are constant
-    // over the transform block, which is taken (t, tx_slot) at least three clocks before its first coefficient is
-    // dequantised (R_SETUP, R_RESID, R_DQ's first position), so a register loaded every clock holds them by then.
+    // over the transform block, which is latched (xt, x_qidx, x_seg) three clocks before its first coefficient is
+    // dequantised (X_CLR, the pop, its read), so a register loaded every clock holds them by then.
     always_ff @(posedge clk) begin
         dc_q_r <= dc_q; ac_q_r <= ac_q; use_qm_r <= use_qm;
 `ifndef SYNTHESIS
@@ -1996,7 +2012,16 @@ module recon_top
     // K60-212: a block leaves with its bookkeeping done and the add pipeline at its last stage, and its residual read
     always_ff @(posedge clk) if (!rst && tx_take) begin
         if (mi_pend || (fin_on && !fin_last)) $fatal(1, "recon_top: a transform block taken over the bookkeeping of the one before (fin %b row %0d, mi %b)", fin_on, fy, mi_pend);
+        if (ev_coded && !x_ahead && !x_go_ev && !ev_pal) $fatal(1, "recon_top: a transform block with coefficients taken and its residual not started (xs %0d)", xs);
         if (p_valid || p2_valid) $fatal(1, "recon_top: a transform block taken with a run of the one before still unread");
+    end
+    // ... and the transform's array: no coefficient of the next block is written while a run of this one is still to be read,
+    // and an add runs on its own block's residual
+    always_ff @(posedge clk) if (!rst) begin
+        if ((itx_we || itx_start) && (rs == R_ADD || p_valid)) $fatal(1, "recon_top: the transform's array changes under the add (rs %0d ci %0d of %0d, xs %0d, start %b)", rs, ci, th_px, xs, itx_start);
+        if (rs == R_ADD && ci == 7'd0 && !p_valid && (x_ahead || xt != t)) $fatal(1, "recon_top: the add starts on another block's residual (ahead %b)", x_ahead);
+        if (x_ahead && ev_valid && ((ev_kind != 2'd0) || (ev_tx != xt))) $fatal(1, "recon_top: the event whose residual was started left the head");
+        if (x_owed && !is_pal) $fatal(1, "recon_top: a residual owed by a block that is not a palette block");
     end
     // CfL: a group lies in one run of 16, and the luma region starts at a multiple of its width (of 16 if wider)
     always_ff @(posedge clk) if (!rst) begin
@@ -2028,7 +2053,7 @@ module recon_top
         cl_lwe = cq2_v;                                   // a CfL luma run lands two cycles after its read
         res_addr = 12'({p2ci[5:0], 6'd0}); res_off = p2_ro;   // residual of the run whose prediction lands this cycle (two-cycle read)
         pm_plane = (t.plane != 2'd0); pm_x = 6'(t.x - base_x + PXW'(cj)); pm_y = 6'(t.y - base_y + PXW'(ci));
-        qm_addr = qm_lvl_base(qm_lvl) + ((t.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(t.txsz)) + (17'(sc_ci) << tw_cl2) + 17'(sc_cj);
+        qm_addr = qm_lvl_base(qm_lvl) + ((xt.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(xt.txsz)) + (17'(sc_ci) << xw_cl2) + 17'(sc_cj);
         itx_clr = (xs == X_CLR);
         // dequant: one non-zero coefficient per clock, by the residual FSM (K60-206)
         if (dq_v3 && (xs == X_DQ || xs == X_DQ_LAST || xs == X_DQ_LAST2 || xs == X_START)) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
@@ -2093,7 +2118,7 @@ module recon_top
         if (ob_wr_v) begin fb4_we = 1'b1; fb4_plane = r_pl; fb4_x = FBX'(ob_b_x); fb4_y = FBY'(ob_b_y); fb4_wdata = ob_b_pix; fb4_be = ob_b_be; end
         if (mb_b_v) begin fb4_we = 1'b1; fb4_plane = r_pl; fb4_x = FBX'(mb_b_x); fb4_y = FBY'(mb_b_y); fb4_wdata = mb_b_pix; fb4_be = mb_b_be; end
     end
-    assign busy = (rs != R_IDLE) || (bst != B_IDLE) || !all_ready || mi_blk_busy || mi_tx_busy;
+    assign busy = (rs != R_IDLE) || (xs != X_IDLE) || (bst != B_IDLE) || !all_ready || mi_blk_busy || mi_tx_busy;
 `ifndef SYNTHESIS
     // a second word comes only with a first one that is written directly, at an aligned group
     always_ff @(posedge clk)
@@ -2159,7 +2184,7 @@ module recon_top
         ep2_xb <= ep_xb; ep2_side <= ep_side; ep2_idx <= ep_idx; ep2_val <= ep_val;
         cq2_v <= cq_v && !rst; cq2_i <= cq_i; cq2_k <= cq_k; cq2_dy <= cq_dy;
         if (rst) begin
-            rs <= R_IDLE; xs <= X_IDLE; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; tx_quiet <= 1'b0; cq_v <= 1'b0;
+            rs <= R_IDLE; xs <= X_IDLE; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; tx_quiet <= 1'b0; cq_v <= 1'b0; x_ahead <= 1'b0; x_owed <= 1'b0;
             bdf_wr <= '0; fin_on <= 1'b0; mi_pend <= 1'b0; fy <= '0; l_sb_r <= '0; l_sb_c <= '0;
         end else begin
             // 5.11.3 clear_block_decoded_flags at each superblock start
@@ -2253,7 +2278,7 @@ module recon_top
                 R_RESID: begin
                     ci <= 7'd0; cj <= 7'd0; p_valid <= 1'b0;
                     if (tx_none) rs <= bk_ok ? R_IDLE : R_MIW;
-                    else if (xs == X_RDY) begin aro <= aro0; rs <= R_ADD; end
+                    else if (x_rdy) begin aro <= aro0; rs <= R_ADD; end
                 end
                 R_ADD: begin                             // read the run at (row ci, offset aro); an earlier run is added and written this cycle
                     p_valid <= 1'b1; pci <= ci; p_ro <= aro;
@@ -2274,11 +2299,11 @@ module recon_top
             endcase
             // a transform event is taken, from R_IDLE or in the last clock of the block before (tx_open)
             if (tx_take) begin t <= ev_tx; t_slot <= ev_slot; rs <= R_SETUP; tx_quiet <= tx_nowr; end
-            // ---- the residual path of the transform block in t, beside the block FSM's prediction states (K60-206):
-            // clear the transform's array, pop and dequantise the block's non-zero coefficients, run the transform,
-            // hold the result until the add has read it. It reads nothing of the picture or the prediction.
+            // ---- the residual path of the transform block in xt, beside the block FSM (K60-206): clear the transform's
+            // array, pop and dequantise the block's non-zero coefficients, run the transform, hold the result until the
+            // add has read it. It reads nothing of the picture or the prediction.
             case (xs)
-                X_IDLE: if (!t.skip && t.nnz != 11'd0 && ((rs == R_SETUP && !ii_run && !xs_pal) || rs == R_PAL_LAST)) xs <= X_CLR;
+                X_IDLE: ;
                 X_CLR: begin d_valid <= 1'b0; sd_valid <= 1'b0; dq_n <= 11'd0; xs <= X_DQ; end   // itx coefficient array cleared this cycle (itx_clr)
                 X_DQ: begin                              // pop an entry (cq_pop); the entry popped before is on cq_data: its position reads qm; the one before that is dequantised
                     sd_valid <= cq_pop;
@@ -2290,9 +2315,13 @@ module recon_top
                 X_DQ_LAST2: xs <= X_START;
                 X_START: begin itx_start <= 1'b1; xs <= X_W; end   // the last coefficient lands this cycle
                 X_W: if (itx_done) xs <= X_RDY;
-                X_RDY: if (rs == R_ADD_LAST2) xs <= X_IDLE;       // the last run's residual is read in this clock (res_addr from the p2 stage)
+                X_RDY: if (x_free) xs <= X_IDLE;                 // the add has read it, or is about to (x_free)
                 default: xs <= X_IDLE;
             endcase
+            if (x_go_ev) begin xs <= X_CLR; xt <= ev_tx; x_qidx <= bq[ev_slot].qidx; x_seg <= bq[ev_slot].seg; x_ahead <= !tx_take; end
+            else if (tx_take) x_ahead <= 1'b0;
+            if (x_go_t) begin xs <= X_CLR; xt <= t; x_qidx <= bt.qidx; x_seg <= bt.seg; x_owed <= 1'b0; end
+            else if (tx_take) x_owed <= ev_coded && !x_ahead && !x_go_ev;
         end
     end
 endmodule
