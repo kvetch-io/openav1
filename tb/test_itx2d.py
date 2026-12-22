@@ -56,6 +56,33 @@ def allowed_types(tx_sz):
     return types
 
 
+def directed(tx_sz):
+    """The corners the fuzz reaches by luck or not at all (docs/mutation-survey.md): (type, bit depth, coefficients).
+      * only (0, 0) written, at both ends of the coefficient range: the scalar chain's clamp to the column range, which
+        a 10-bit block of row shift 0 or 1 needs;
+      * only row 0 written, more than one coefficient, every width: the column pass that is one multiplication up to 32
+        columns and must not be taken for 64 (ITX2D_ITERS = 12 had no such 64-wide block);
+      * odd multiples of 1024 and 2048, whose identity-16 and identity-4 products lie exactly between two results."""
+    w, h = 1 << m.TX_WIDTH_LOG2[tx_sz], 1 << m.TX_HEIGHT_LOG2[tx_sz]
+    nw, nh = min(w, 32), min(h, 32)
+    rng = random.Random(1000 + tx_sz)
+    zero = lambda: [[0] * w for _ in range(h)]
+    for bd in (8, 10):
+        lim = (1 << (7 + bd)) - 1
+        for v in (lim, -lim - 1):
+            d = zero(); d[0][0] = v
+            yield 0, bd, d
+    d = zero()
+    for j in range(nw): d[0][j] = rng.randint(-300, 300)
+    yield 0, 8, d
+    for t in (9, 10, 11):                                    # IDTX, V_DCT, H_DCT: identity both ways, along rows, along columns
+        if t in allowed_types(tx_sz):
+            d = zero()
+            for i in range(0, nh, 3):
+                for j in range(0, nw, 3): d[i][j] = rng.choice([-3, -1, 1, 3]) * rng.choice([1024, 2048])
+            yield t, 10, d
+
+
 def to_signed(x):
     return x - (1 << TW) if x >> (TW - 1) else x
 
@@ -82,6 +109,7 @@ async def fuzz_vs_model(dut):
     await RisingEdge(dut.clk)
 
     checked = 0
+    ndirected = 0
     clocks = 0
     paths = {"dc": 0, "flat": 0, "several groups": 0, "one group / stream": 0}
     sizes = [int(x) for x in os.environ.get("ITX2D_SIZES", "").split(",") if x] or list(range(19))
@@ -92,7 +120,11 @@ async def fuzz_vs_model(dut):
         types = allowed_types(tx_sz)
         if only_types: types = [t for t in types if t in only_types] or types
         good = 0
-        while good < iters:
+        extra = directed(tx_sz)
+        while True:
+            case = next(extra, None) if good >= iters else None
+            if good >= iters and case is None:
+                break
             lossless = (tx_sz == 0 and rng.random() < 0.25)
             tx_type = 0 if lossless else rng.choice(types)
             bd = rng.choice([8, 10, 10, 12] if TW >= 22 else [8, 10, 10])
@@ -116,6 +148,8 @@ async def fuzz_vs_model(dut):
                 for i in range(4):
                     for j in range(4):
                         deq[i][j] = rng.randint(-600, 600)
+            if case is not None:
+                lossless = False; tx_type, bd, deq = case; ext_h = "directed"
             try:
                 exp = m.inverse_transform_2d(deq, tx_sz, tx_type, bd, lossless)
             except m.Nonconformant:
@@ -198,9 +232,11 @@ async def fuzz_vs_model(dut):
                 paths["one group / stream"] += 1
             assert ncyc == want, (f"tx_sz {tx_sz} ({w}x{h}) type {tx_type} ll {int(lossless)} rows written {ext_h}: {ncyc} clocks, "
                                   f"the cost rule ({Path(RULES_FILE).name}) says {want}")
-            good += 1
+            if case is None: good += 1
+            else: ndirected += 1
             checked += 1
             clocks += ncyc
             dut._log.info(f"tx_sz {tx_sz:2d} {w:2d}x{h:2d} type {tx_type:2d} bd {bd} ll {int(lossless)} ok in {ncyc} cycles")
-    dut._log.info(f"OK: {checked} blocks across 19 sizes match the spec model and the cost rule of {Path(RULES_FILE).name} "
+    assert only_types or ndirected >= 3 * len(sizes), f"only {ndirected} directed blocks were conformant"
+    dut._log.info(f"OK: {checked} blocks ({ndirected} directed) across 19 sizes match the spec model and the cost rule of {Path(RULES_FILE).name} "
                   f"({clocks} clocks); {runs16} runs of 16 columns read; paths {paths}")

@@ -162,7 +162,7 @@ async def run_frame(dut, hdr, state, dbl, post, tag, stats, rng):
     dut._log.info(f"{tag}: identical ({stats})")
 
 
-async def one_frame(dut, tiles, tag, stats, rng):
+async def one_frame(dut, tiles, tag, stats, rng, dark=False):
     frame = {}; decs = []
     for th, data in tiles:
         dec = rm.FrameRecon(th, data, frame); dec.decode_tile(); decs.append(dec)
@@ -175,6 +175,11 @@ async def one_frame(dut, tiles, tag, stats, rng):
     if not (hdr.enable_cdef and not hdr.CodedLossless and not hdr.allow_intrabc):
         stats["skipped"] += 1
         return
+    if dark:                                                 # samples of 0 .. 15: the window holds zeros outside the picture, which
+        # only samples this small tell from "not available" (a tap differing by more than the strength allows counts for
+        # nothing); at normal levels a wrong picture edge went unseen (docs/mutation-survey.md)
+        planes = [[[v >> (hdr.BitDepth - 4) for v in row] for row in p] for p in planes]
+        tag += " dark"; stats["dark_frames"] += 1
     cd = cdm.Cdef(hdr, state, planes)
     post = cd.apply()
     if NL == 8:
@@ -192,6 +197,7 @@ async def one_frame(dut, tiles, tag, stats, rng):
         for sb in (64, 128):
             await one_plane(dut, hdr, state, planes[plane], post[plane], sb, rng, tag, stats, plane, ydir)
             stats["chroma_runs"] += 1
+    return True
 
 
 @cocotb.test()
@@ -207,7 +213,7 @@ async def cdef_stream_vs_model(dut):
     dut.rst.value = 0
     await RisingEdge(dut.clk)
     rng = random.Random(1)
-    stats = dict(frames=0, runs=0, chroma_runs=0, lines=0, changed=0, cycles=0, skipped=0, hold_clocks=0, nogap_clocks=0, nogap_blocks=0)
+    stats = dict(frames=0, runs=0, chroma_runs=0, lines=0, changed=0, cycles=0, skipped=0, hold_clocks=0, nogap_clocks=0, nogap_blocks=0, dark_frames=0)
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     vdir = os.environ.get("TS_CDEF_VEC", "")
     if vdir:                                                 # frames dumped by a decoder test bench (cdef_vec.dump): inter frames
@@ -237,7 +243,9 @@ async def cdef_stream_vs_model(dut):
             except Exception:
                 stats["skipped"] += 1
                 continue
-            await one_frame(dut, d.tiles, f"seed {seed} {fmt} bd{args['bd']} {W}x{H}", stats, rng)
+            tag = f"seed {seed} {fmt} bd{args['bd']} {W}x{H}"
+            if await one_frame(dut, d.tiles, tag, stats, rng) and stats["dark_frames"] < 2:
+                await one_frame(dut, d.tiles, tag, stats, rng, dark=True)
     assert stats["frames"] > 0 and stats["changed"] > 0, stats
     if stats["nogap_blocks"]:
         stats["clocks_per_block"] = round(stats["nogap_clocks"] / stats["nogap_blocks"], 2)
