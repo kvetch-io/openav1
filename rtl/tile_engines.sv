@@ -336,7 +336,18 @@ module tile_engines
     end
 `endif
     // the head presented to reconstruction: never the next row's superblock start of an engine still waiting its turn
-    assign ev_valid = h_valid[cur] && !(TE > 1 && (new_row || exhausted[cur]));
+    // +te_slow=<n> (simulation): the head looks empty for n clocks after every pop, so that reconstruction falls behind
+    // and the stores behind it fill, which small streams never do (the colour-map slots, K60-213)
+    logic slow;
+`ifndef SYNTHESIS
+    int slow_n, slow_c;
+    initial if (!$value$plusargs("te_slow=%d", slow_n)) slow_n = 0;
+    always_ff @(posedge clk) slow_c <= rst ? 0 : (ev_valid && ev_pop) ? slow_n : (slow_c > 0) ? slow_c - 1 : 0;
+    assign slow = (slow_c > 0);
+`else
+    assign slow = 1'b0;
+`endif
+    assign ev_valid = h_valid[cur] && !(TE > 1 && (new_row || exhausted[cur])) && !slow;
     assign ev_kind  = h_kind[cur];
     assign ev_sb_r  = h_sb_r[cur];
     assign ev_sb_c  = h_sb_c[cur];
@@ -344,7 +355,7 @@ module tile_engines
     assign ev_tx    = h_tx[cur];
     assign ev_slot  = h_slot[cur];
     assign ev_taken = h_taken[cur];
-    assign nb_valid = h_nb_valid[cur] && !(TE > 1 && (new_row || exhausted[cur]));
+    assign nb_valid = h_nb_valid[cur] && !(TE > 1 && (new_row || exhausted[cur])) && !slow;
     assign nb_blk   = h_nb_blk[cur];
     assign nb_slot  = h_nb_slot[cur];
     assign nb_at_head = h_nb_at_head[cur];

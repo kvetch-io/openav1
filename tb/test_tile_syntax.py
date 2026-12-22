@@ -489,7 +489,6 @@ async def tile_vs_model(dut):
                 symlog.clear()
                 nblog.clear()
                 pbase = prof_read(dut) if PROF else None
-                pal_slot = 0                       # colour-map slots are used in turn from the tile start (K60-213)
                 dut.tile_start.value = 1
                 await RisingEdge(dut.clk)
                 await Timer(1, "ns")
@@ -588,6 +587,7 @@ async def load_frame_state(dut, h, ctx):
 
 
 async def collect(dut, dec, tag0, stats):
+            pal_slot = 0                           # colour-map slots are used in turn from the tile start (K60-213)
             blk_i = 0
             tx_i = 0
             lr_i = 0
