@@ -32,7 +32,20 @@ Nangate45, against 2.9 .. 4.2 kNAND2-eq and 0.87 .. 1.01 ns):
 A signed word v of w bits enters the sum as v + 2^(w-1), its sign bit inverted, which is never negative and needs no
 sign extension; -v as its complement, -v - 1 + 2^(w-1). What that adds is known, and goes with the rounding into the
 one constant of the sum (copies()).
-The negation of the odd ADST outputs is folded into the last level: -Round2(x, 12) = (-x + 2047) >> 12.
+
+The ADST networks have no hardware of their own (2026-12-22, K60-135; until then 28 rotations and 32 Hadamards). A
+pass is of one program, so while it is an ADST the DCT network's operations are free, any level at any time, and each
+operation of the ADSTs has one there with its constants (share()): the operation's operands get a multiplexer and its
+result stands in that operation's register.
+  * ADST8 is a rotation level of its own followed by levels 2 .. 5 of ADST16 on lanes 0 .. 7: one mapping serves both.
+  * Angles 8, 16 and 40 do not occur in the DCT; 120, 112 and 88 do. With the operands exchanged such a rotation gives
+    x' = -y and y' = -x, and with 2047 for 2048 in its rounding exactly the negated results. All of them go into a
+    Hadamard as its second operand, where a + (-b) and a - (-b) are its two outputs exchanged.
+  * A value that waits for a later level waits in registers of DCT lanes that only pass on at those levels.
+  * The odd ADST outputs are negative. Most of them wait before the output and are negated on the way into the first
+    register they wait in (a negation behind the output multiplexer was the 2D block's longest path: 2.801 ns against
+    2.266). Two come from a rotation by 32 in the last level: ADST8's (ADST16's lane 7) is c (a - b), negated by
+    exchanging a and b; ADST16's lane 14 is c (a + b), where -c q + 2047 = c ~q + c + 2047.
 
 Widths: each register has the bits its values can need (ranges()), for inputs of 20 bits and clamp ranges of at most 20
 bits, which is what the 2D block gives at BitDepth 12 (BitDepth + 8): 20 bits after a Hadamard, 21 after a rotation. TW
@@ -156,9 +169,6 @@ def ranges(net):
     A sum of two rotation outputs is clamped, so only chains of rotations grow."""
     full = (-(1 << (WIN - 1)), (1 << (WIN - 1)) - 1)
     rng = {k: (0, 0) if net.cls == 0 and dct_const0(k) else full for k in range(net.N)}
-    op_ = g.out_perm(net.n, net.cls)
-    neg_lane = {idx: neg for (idx, neg) in op_} if net.cls else {}
-
     def prod(k, c):
         v = (rng[k][0] * c, rng[k][1] * c)
         return min(v), max(v)
@@ -167,28 +177,146 @@ def ranges(net):
         return max(max(r[1], 0).bit_length(), max(-r[0] - 1, 0).bit_length()) + 1
     out = []
     for L, ops in enumerate(net.levels):
-        final = net.cls == 1 and L == len(net.levels) - 1
-        new, touched = dict(rng), set()
+        new = dict(rng)
         for (op, a, b, ang, fl) in ops:
-            touched |= {a, b}
             la, lb = (b, a) if fl else (a, b)
             if op == OP_B:
                 c, s = m.cos128(ang), m.sin128(ang)
                 for lane, (ca, cb) in ((la, (c, -s)), (lb, (s, c))):
                     pa, pb = prod(a, ca), prod(b, cb)
                     lo, hi = pa[0] + pb[0], pa[1] + pb[1]
-                    if final and neg_lane.get(lane, 0):
-                        new[lane] = ((-hi + 2047) >> 12, (-lo + 2047) >> 12)
-                    else:
-                        new[lane] = ((lo + 2048) >> 12, (hi + 2048) >> 12)
+                    new[lane] = ((lo + 2048) >> 12, (hi + 2048) >> 12)
             else:
                 new[la] = new[lb] = full
-        for k in range(net.N):
-            if k not in touched and final and neg_lane.get(k, 0):
-                new[k] = (-rng[k][1], -rng[k][0])
         rng = new
         out.append({k: bits(rng[k]) for k in range(net.N)})
     return out
+
+
+class Share:
+    """where the ADSTs run on the DCT network: use[(L, a, b)] = the operands an operation takes in an ADST pass, for its
+    lanes a and b, each a list [(programs, value)]; hold[(L, k)] = the value a lane that passes on at level L takes
+    instead, and whether negated; mirror = the operations that round with 2047 then; negx, negy = the rotations by 32 whose
+    x (operands exchanged) or y is negated then; sign = the registers with one more bit then, dt<level>_<lane> above them
+    (the negative of the least value); val[(l, lane)] = (level, lane, negated) of the register
+    that holds lane `lane` of ADST16 after its level l; elem[e] = the lane of the input registers with element e"""
+
+
+def share():
+    dn, s8, s16 = NETS
+    w = ranges(dn)
+    sh = Share()
+    sh.use, sh.hold, sh.mirror, sh.val, sh.elem, sh.negx, sh.negy, sh.sign = {}, {}, set(), {}, {}, set(), set(), set()
+    odd = {lane for lane, neg in g.out_perm(4, 1) if neg}
+    assert {lane for lane, neg in g.out_perm(3, 1) if neg} == {k for k in odd if k < 8}
+    negated = set()                                      # odd lanes whose rotation already negates them
+    # input elements: a lane that has element e for some DCT keeps it for the ADSTs (a matching, by augmenting paths)
+    lane_of = {}
+
+    def place(e, seen):
+        for k in range(64):
+            if k not in seen and e in dct_src(k).values():
+                seen.add(k)
+                if k not in lane_of or place(lane_of[k], seen):
+                    lane_of[k] = e
+                    return True
+        return False
+    for e in range(16):
+        assert place(e, set()), e
+    sh.elem = {e: k for k, e in lane_of.items()}
+    # ADST8 behind its first level is ADST16's levels 2 .. 5 on lanes 0 .. 7
+    for l in range(1, 5):
+        assert sorted(s8.levels[l]) == sorted(o for o in s16.levels[l + 1] if o[1] < 8 and o[2] < 8)
+
+    def unit(op, ang):
+        """a free operation of the DCT, the shallowest: rotation by `ang` with two operands, or a Hadamard"""
+        for L, ops in enumerate(dn.levels):
+            for (o, a, b, g_, fl) in ops:
+                if o == op and (L, a, b) not in sh.use and (op != OP_B or (g_ == ang and not (L == 0 and (dct_const0(a) or dct_const0(b))))):
+                    return L, a, b, fl
+        return None
+
+    def rotation(ang, va, vb, progs, nx=False, ny=False):
+        """the registers with (x, y) of the rotation of the values va, vb: ((L, k, negated), (L, k, negated))"""
+        u = unit(OP_B, ang)
+        neg = u is None
+        if neg:
+            u = unit(OP_B, 128 - ang)
+            va, vb = vb, va
+        L, a, b, fl = u
+        if nx or ny:
+            assert ang == 32 and not neg and not (nx and ny)
+            (sh.negx if nx else sh.negy).add((L, a, b))
+            if nx:
+                va, vb = vb, va
+        assert w[L][a] == w[L][b] == WIN + 1
+        sh.use[(L, a, b)] = ([(progs, va)], [(progs, vb)])
+        if neg:
+            sh.mirror.add((L, a, b))
+        x, y = ((L, b, neg), (L, a, neg)) if fl else ((L, a, neg), (L, b, neg))
+        return (y, x) if neg else (x, y)
+    ip8, ip16 = g.in_perm(3, 1), g.in_perm(4, 1)
+    v8 = {}
+    for (op, a, b, ang, fl) in s8.levels[0]:
+        x, y = rotation(ang, ("in", sh.elem[ip8[a]]), ("in", sh.elem[ip8[b]]), (5,))
+        v8[b if fl else a], v8[a if fl else b] = x, y
+    val = {k: ("in", sh.elem[ip16[k]]) for k in range(16)}
+    born = {}                                            # lane -> the level that gave it its present value
+    waits = []                                           # (lane, first level, levels) a value stands still
+    for l, ops in enumerate(s16.levels):
+        new = dict(val)
+        for (op, a, b, ang, fl) in ops:
+            for k in (a, b):
+                assert l == 0 or born[k] == l - 1
+            la, lb = (b, a) if fl else (a, b)
+            if op == OP_B:
+                # an odd output that comes from this rotation and is an output of ADST8 or ADST16 at once
+                now = {k for k in (la, lb) if k in odd and ((k < 8 and l == 5) or l == 6)}
+                negated |= now
+                new[la], new[lb] = rotation(ang, val[a], val[b], (6,) if l < 2 or a >= 8 else (5, 6), la in now, lb in now)
+            else:
+                assert not val[la][2]
+                L, p, q, f = unit(OP_H, 0)
+                p, q = (q, p) if f else (p, q)
+                src = []
+                for k in (la, lb):
+                    if l == 2 and k < 8:
+                        assert not val[k][2]
+                        src.append([((5,), v8[k]), ((6,), val[k])])
+                    else:
+                        src.append([((5, 6), val[k])])
+                sh.use[(L, q, p) if f else (L, p, q)] = (src[1], src[0]) if f else (src[0], src[1])
+                new[la], new[lb] = ((L, q, False), (L, p, False)) if val[lb][2] else ((L, p, False), (L, q, False))
+            for k in (a, b):
+                if l + 1 < len(s16.levels) and not any(k in o[1:3] for o in s16.levels[l + 1]):
+                    waits.append((k, l + 1))
+                born[k] = l
+        val = new
+        for k in range(16):
+            sh.val[(l, k)] = val[k]
+    # the values that stand still to the end: a run of DCT lanes that pass on
+    end = len(s16.levels)
+    for k, l0 in sorted(waits, key=lambda x: x[1]):
+        assert not any(k in o[1:3] for l in range(l0, end) for o in s16.levels[l]), "a value that waits and is used again"
+        src = sh.val[(l0 - 1, k)]
+        assert not src[2]
+        neg = k in odd and k not in negated
+        negated |= {k} if neg else set()
+        n, need = end - l0, WIN + 1 if neg else w[src[0]][src[1]]
+
+        def passes(L, j):
+            return (0 < L < len(dn.levels) and w[L][j] >= min(need, WIN) and (L, j) not in sh.hold and (L, j) not in taken
+                    and not any(j in o[1:3] for o in dn.levels[L]))
+        taken = {(r[0], r[1]) for r in getattr(sh, "runs", [])}
+        L, j = next((L, j) for j in range(64) for L in range(1, len(dn.levels) - n + 1) if all(passes(L + i, j) for i in range(n)))
+        sh.hold[(L, j)] = src, neg
+        sh.runs = getattr(sh, "runs", []) + [(L + i, j) for i in range(n)]
+        for i in range(n):
+            sh.val[(l0 + i, k)] = (L + i, j, False)
+            if w[L + i][j] < need:
+                sh.sign.add((L + i, j))
+    assert negated == odd
+    return sh
 
 
 # ---------------------------------------------------------------- python simulation of what is emitted
@@ -197,7 +325,7 @@ def wrap(x, tw):
     return x - (1 << tw) if x >> (tw - 1) else x
 
 
-def rot(a, b, c, s, za, zb, neg_x, neg_y, tw):
+def rot(a, b, c, s, za, zb, tw):
     """the two registered outputs (x, y) of a rotation as the RTL computes them"""
     f = rot_form(c, s, za, zb)
     if f == "one":
@@ -208,9 +336,7 @@ def rot(a, b, c, s, za, zb, neg_x, neg_y, tw):
     else:
         x, y = a * c - b * s, a * s + b * c
     assert (x, y) == (a * c - b * s, a * s + b * c)
-    ox = wrap(((-x + 2047) if neg_x else (x + 2048)) >> 12, tw)
-    oy = wrap(((-y + 2047) if neg_y else (y + 2048)) >> 12, tw)
-    return ox, oy
+    return wrap((x + 2048) >> 12, tw), wrap((y + 2048) >> 12, tw)
 
 
 def sim(prog, vec, r, tw=22):
@@ -228,21 +354,16 @@ def sim(prog, vec, r, tw=22):
         zero = [False] * N
         depth = len(net.levels)
     op_ = g.out_perm(n, net.cls)
-    neg_lane = {idx: neg for (idx, neg) in op_} if net.cls else {}
     lo, hi = -(1 << (r - 1)), (1 << (r - 1)) - 1
     width = ranges(net)
     for L in range(depth):
         new = list(T)
-        final = net.cls == 1 and L == depth - 1
-        touched = set()
         for (op, a, b, ang, fl) in net.levels[L]:
-            touched |= {a, b}
             if op == OP_B:
                 za, zb = (L == 0 and zero[a]), (L == 0 and zero[b])
                 assert not (za and zb)
                 la, lb = (b, a) if fl else (a, b)                     # the lanes that take x and y
-                x, y = rot(T[a], T[b], m.cos128(ang), m.sin128(ang), za, zb,
-                           final and neg_lane.get(la, 0), final and neg_lane.get(lb, 0), tw)
+                x, y = rot(T[a], T[b], m.cos128(ang), m.sin128(ang), za, zb, tw)
                 new[la], new[lb] = x, y
             else:
                 assert L > 0
@@ -250,16 +371,11 @@ def sim(prog, vec, r, tw=22):
                 sx, sy = T[aa], T[bb]
                 new[aa] = m.clip3(lo, hi, sx + sy)
                 new[bb] = m.clip3(lo, hi, sx - sy)
-                assert not (final and (neg_lane.get(aa, 0) or neg_lane.get(bb, 0)))
-        if final:
-            for k in range(N):
-                if k not in touched and neg_lane.get(k, 0):
-                    new[k] = wrap(-T[k], tw)
         T = new
         assert all(m.fits(T[k], width[L][k]) for k in range(N)), f"prog {prog} level {L}: a value outside its register"
     out = [0] * 64
     for i in range(N):
-        out[i] = T[op_[i][0]]
+        out[i] = wrap(-T[op_[i][0]], tw) if op_[i][1] else T[op_[i][0]]
     return out
 
 
@@ -288,12 +404,12 @@ def check(iters=400, seed=1, tw=22):
             good += 1
         print(f"prog {prog} ({'DCT' if cls == 0 else 'ADST'}{N}): depth {DEPTH[prog]}, {iters} random vectors match the model",
               file=sys.stderr)
-    nm = {}
-    for net in NETS:
-        zero = [net.cls == 0 and dct_const0(k) for k in range(net.N)]
-        nm[net.name] = sum(n_copies(m.cos128(ang), m.sin128(ang), L == 0 and zero[a], L == 0 and zero[b])
-                           for L, ops in enumerate(net.levels) for (op, a, b, ang, fl) in ops if op == OP_B)
-    print(f"shifted copies summed: DCT64 {nm['dn']}, ADST8 {nm['s8']}, ADST16 {nm['s16']}, together {sum(nm.values())}", file=sys.stderr)
+    dn = NETS[0]
+    n = sum(n_copies(m.cos128(ang), m.sin128(ang), L == 0 and dct_const0(a), L == 0 and dct_const0(b))
+            for L, ops in enumerate(dn.levels) for (op, a, b, ang, fl) in ops if op == OP_B)
+    sh = share()
+    print(f"DCT64: {n} shifted copies summed; of its operations {len(sh.use)} serve the ADSTs too, of its registers "
+          f"{len(sh.hold)} hold a waiting value", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- SystemVerilog emission
@@ -304,9 +420,10 @@ def copies(c):
     return d, sum(1 << i for i, s in d if s < 0), sum(1 << i for i, s in d)
 
 
-def total(name, wo, parts, rnd):
-    """the declaration and the assignment of the sum (parts: (word, width, constant) each) + rnd, of 12 + wo bits"""
-    terms, const, sub = [], rnd, ""
+def total(name, wo, parts, mirror=False, more=0):
+    """the declaration and the assignment of the sum (parts: (word, width, constant) each) + 2048, of 12 + wo bits; mirror:
+    + 2047 + more in an ADST pass (share())"""
+    terms, const, sub = [], 2047 if mirror else 2048, ""
     for v, w, c in parts:
         d, units, shifts = copies(c)
         for i, s in d:
@@ -314,6 +431,8 @@ def total(name, wo, parts, rnd):
             terms.append(f"(12+{wo})'({{{body}" + (f", {i}'d0" if i else "") + "})")
         const += units
         sub += f" - ((12+{wo})'({shifts}) << ({w}-1))"
+    if mirror:
+        terms.append(f"(adst ? (12+{wo})'({more}) : (12+{wo})'(1))" if more else f"(12+{wo})'(!adst)")
     return [f"    logic [12+{wo}-1:0] {name};", f"    assign {name} = {' + '.join(terms)}", f"        + ((12+{wo})'({const}){sub});"]
 
 
@@ -355,18 +474,23 @@ def emit():
     w(f"    input  logic [{NIN}*TW-1:0] in_vec,")
     w("    output logic [64*TW-1:0] out_vec")
     w(");")
-    width = {net.name: ranges(net) for net in NETS}
-    used = sorted({b for rs in width.values() for lv in rs for b in lv.values() if b > 1} | {WIN})
+    dn = NETS[0]
+    wd = ranges(dn)
+    sh = share()
+    used = sorted({b for lv in wd for b in lv.values() if b > 1} | {WIN})
     wmax = used[-1]
     w("    // register widths: the bits the values can need, and never more than TW")
     for b in used:
         w(f"    localparam int W{b} = (TW < {b}) ? TW : {b};")
     w(f"    localparam int HW = W{wmax};      // a Hadamard's widest operand")
     w("    logic [2:0] prog_q;")
+    w("    logic       adst, adst8;    // the pass is an ADST; it is the ADST8")
     w(f"    logic signed [W{WIN}-1:0] clip_lo, clip_hi;")
     w("    logic [HW-1:15]       ovm;        // bit j: j >= r - 1")
     w("    always_ff @(posedge clk) begin")
     w("        prog_q  <= prog;")
+    w("        adst    <= (prog >= 3'd5);")
+    w("        adst8   <= (prog == 3'd5);")
     w(f"        clip_lo <= -(W{WIN}'(1) <<< (r - 5'd1));")
     w(f"        clip_hi <=  (W{WIN}'(1) <<< (r - 5'd1)) - W{WIN}'(1);")
     w("        for (int j = 15; j < HW; j++) ovm[j] <= (j + 1 >= 32'(r));")
@@ -388,13 +512,9 @@ def emit():
     # ---- input registers
     zero = [dct_const0(k) for k in range(64)]
     w("    // input register. DCT lanes: the bit-reversed element of the program's size, zero where that element is 32 or")
-    w("    // above (a lane with no element in any program does not exist). The ADST networks read elements 0 .. 15 in their")
-    w("    // own fixed order: from the DCT lane that holds the element in every program where there is one (element 0 and the")
-    w("    // odd ones), from ax<e> otherwise.")
-    fixed = {dct_elems(k)[0]: k for k in range(64) if not zero[k] and len(dct_elems(k)) == 1}
-    ax = [e for e in range(16) if e not in fixed]
+    w("    // above (a lane with no element in any program does not exist). For the ADSTs elements 0 .. 15 stand in the lanes")
+    w("    // " + ", ".join(str(sh.elem[e]) for e in range(16)) + ".")
     w(f"    logic signed [W{WIN}-1:0] " + ", ".join(f"dx{k}" for k in range(64) if not zero[k]) + ";")
-    w(f"    logic signed [W{WIN}-1:0] " + ", ".join(f"ax{e}" for e in ax) + ";")
     w("    always_ff @(posedge clk) begin")
 
     def ev(e):
@@ -404,6 +524,7 @@ def emit():
             continue
         src = dct_src(k)
         elems = dct_elems(k)
+        src.update({p: e for e in range(16) if sh.elem[e] == k for p in (5, 6)})
         if len(elems) == 1:
             w(f"        dx{k} <= {ev(elems[0])};")
         else:
@@ -413,91 +534,101 @@ def emit():
                 w(f"            {', '.join(f'3{chr(39)}d{p}' for p in ps)}: dx{k} <= {ev(e)};")
             w(f"            default: dx{k} <= {ev(elems[0])};")
             w("        endcase")
-    for e in ax:
-        w(f"        ax{e} <= in_e[{e}];")
     w("    end")
     w("")
-    # ---- the networks
-    for net in NETS:
-        N, nl = net.N, len(net.levels)
-        nm = net.name
-        op_ = g.out_perm(net.n, net.cls)
-        neg_lane = {idx: neg for (idx, neg) in op_} if net.cls else {}
-        ip = g.in_perm(net.n, 1) if net.cls else None
-        w(f"    // ---------------------------------------------------------------- "
-          f"{'DCT64 and its sub-networks' if net.cls == 0 else 'ADST' + str(N)}: {nl} levels")
-        wd = width[nm]
-        w("    // the register after each level, by width: <level>_<lane> (a lane that is zero until a later level has none before it)")
-        for L in range(nl):
-            for b in used:
-                ks = [k for k in range(N) if wd[L][k] == b]
-                if ks:
-                    w(f"    logic signed [W{b}-1:0] " + ", ".join(f"{nm}{L}_{k}" for k in ks) + ";")
-        decl, ffs = [], []
-        for L, ops in enumerate(net.levels):
-            final = net.cls == 1 and L == nl - 1
+    # ---- the network
+    N, nl = 64, len(dn.levels)
 
-            def src(k):
-                if L > 0:
-                    return f"{nm}{L - 1}_{k}" if wd[L - 1][k] > 1 else None
-                if net.cls == 0:
-                    return None if zero[k] else f"dx{k}"
-                return f"dx{fixed[ip[k]]}" if ip[k] in fixed else f"ax{ip[k]}"
+    def reg(v):
+        if v[0] != "in" and v[2:] and v[:2] in sh.sign:  # (as an ADST value; the DCT has no use for the bit)
+            return f"$signed({{dt{v[0]}_{v[1]}, dn{v[0]}_{v[1]}}})", wd[v[0]][v[1]] + 1
+        return (f"dx{v[1]}", WIN) if v[0] == "in" else (f"dn{v[0]}_{v[1]}", wd[v[0]][v[1]])
 
-            def bw(k):
-                return f"W{wd[L - 1][k]}" if L > 0 else f"W{WIN}"
-            ffs.append(f"        // level {L}")
-            touched = set()
-            for (op, a, b, ang, fl) in ops:
-                touched |= {a, b}
-                sa, sb = src(a), src(b)
-                if op == OP_B:
-                    c, s = m.cos128(ang), m.sin128(ang)
-                    la, lb = (b, a) if fl else (a, b)
-                    nx, ny = bool(final and neg_lane.get(la, 0)), bool(final and neg_lane.get(lb, 0))
-                    f = rot_form(c, s, sa is None, sb is None)
-                    assert not (sa is None and sb is None)
-                    t = f"r{nm}{L}_{a}_{b}"
-                    ox, oy = f"W{wd[L][la]}", f"W{wd[L][lb]}"
-                    rx, ry = 2047 if nx else 2048, 2047 if ny else 2048
-                    sx, sy = -1 if nx else 1, -1 if ny else 1
-                    if f == "one":
-                        p = (sb, bw(b), -s, c) if sa is None else (sa, bw(a), c, s)
-                        decl += total(t + "_x", ox, [(p[0], p[1], sx * p[2])], rx)
-                        decl += total(t + "_y", oy, [(p[0], p[1], sy * p[3])], ry)
-                    elif f == "eq":
-                        k = s // c
-                        wp = f"(HW+1)"
-                        decl.append(f"    logic signed [HW:0] {t}_p, {t}_q;")
-                        decl.append(f"    assign {t}_p = (HW+1)'({sa}) {'-' if k > 0 else '+'} (HW+1)'({sb});")
-                        decl.append(f"    assign {t}_q = (HW+1)'({sb}) {'+' if k > 0 else '-'} (HW+1)'({sa});")
-                        decl += total(t + "_x", ox, [(t + "_p", wp, sx * c)], rx)
-                        decl += total(t + "_y", oy, [(t + "_q", wp, sy * c)], ry)
-                    else:
-                        decl += total(t + "_x", ox, [(sa, bw(a), sx * c), (sb, bw(b), -sx * s)], rx)
-                        decl += total(t + "_y", oy, [(sa, bw(a), sy * s), (sb, bw(b), sy * c)], ry)
-                    ffs.append(f"        {nm}{L}_{la} <= {t}_x[12 +: {ox}]; {nm}{L}_{lb} <= {t}_y[12 +: {oy}];")
+    def src(L, k):
+        """the register lane k has before level L (None: zero)"""
+        if L == 0:
+            return None if zero[k] else ("in", k)
+        return (L - 1, k) if wd[L - 1][k] > 1 else None
+    w(f"    // ---------------------------------------------------------------- DCT64, its sub-networks and the ADSTs: {nl} levels")
+    w("    // the register after each level, by width: dn<level>_<lane> (a lane that is zero until a later level has none before it)")
+    for L in range(nl):
+        for b in used:
+            ks = [k for k in range(N) if wd[L][k] == b]
+            if ks:
+                w(f"    logic signed [W{b}-1:0] " + ", ".join(f"dn{L}_{k}" for k in ks) + ";")
+    w("    logic " + ", ".join(f"dt{L}_{k}" for L, k in sorted(sh.sign)) + ";")
+    decl, ffs = [], []
+    for L, ops in enumerate(dn.levels):
+        ffs.append(f"        // level {L}")
+        touched = set()
+        for (op, a, b, ang, fl) in ops:
+            touched |= {a, b}
+            opd = []                                     # (name, width) of the two operands, None for a zero
+            for i, k in enumerate((a, b)):
+                r = src(L, k)
+                if (L, a, b) in sh.use:
+                    alts = sh.use[(L, a, b)][i]
+                    rs = [reg(r)] + [reg(v) for _, v in alts]
+                    bw = max(x[1] for x in rs)
+                    nm = f"m{L}_{k}"
+                    e = f"W{bw}'({reg(alts[-1][1])[0]})"
+                    if len(alts) == 2:
+                        assert alts[0][0] == (5,)
+                        e = f"adst8 ? W{bw}'({reg(alts[0][1])[0]}) : {e}"
+                    decl.append(f"    logic signed [W{bw}-1:0] {nm};")
+                    decl.append(f"    assign {nm} = !adst ? W{bw}'({rs[0][0]}) : {e};")
+                    opd.append((nm, bw))
                 else:
-                    aa, bb = (b, a) if fl else (a, b)
-                    sx, sy = src(aa), src(bb)
-                    assert sx is not None and sy is not None
-                    assert not (final and (neg_lane.get(aa, 0) or neg_lane.get(bb, 0)))
-                    ffs.append(f"        {nm}{L}_{aa} <= clp((HW+1)'({sx}) + (HW+1)'({sy})); "
-                               f"{nm}{L}_{bb} <= clp((HW+1)'({sx}) - (HW+1)'({sy}));")
-            for k in range(N):
-                if k not in touched:
-                    assert L > 0
-                    if wd[L][k] == 1:
-                        continue                         # still zero
-                    if final and neg_lane.get(k, 0):
-                        ffs.append(f"        {nm}{L}_{k} <= -W{wd[L][k]}'({nm}{L - 1}_{k});")
-                    else:
-                        ffs.append(f"        {nm}{L}_{k} <= {nm}{L - 1}_{k};")
-        o.extend(decl)
-        w("    always_ff @(posedge clk) begin")
-        o.extend(ffs)
-        w("    end")
-        w("")
+                    opd.append(None if r is None else reg(r))
+            if op == OP_B:
+                c, s = m.cos128(ang), m.sin128(ang)
+                la, lb = (b, a) if fl else (a, b)
+                f = rot_form(c, s, opd[0] is None, opd[1] is None)
+                mir = (L, a, b) in sh.mirror
+                assert not (opd[0] is None and opd[1] is None) and not (mir and f != "two")
+                t = f"r{L}_{a}_{b}"
+                ox, oy = f"W{wd[L][la]}", f"W{wd[L][lb]}"
+                pa, pb = [(o[0], f"W{o[1]}") if o else None for o in opd]
+                if f == "one":
+                    decl += total(t + "_x", ox, [(*pb, -s) if pa is None else (*pa, c)])
+                    decl += total(t + "_y", oy, [(*pb, c) if pa is None else (*pa, s)])
+                elif f == "eq":
+                    k = s // c
+                    decl.append(f"    logic signed [HW:0] {t}_p, {t}_q;")
+                    decl.append(f"    assign {t}_p = (HW+1)'({pa[0]}) {'-' if k > 0 else '+'} (HW+1)'({pb[0]});")
+                    q = f"(HW+1)'({pb[0]}) {'+' if k > 0 else '-'} (HW+1)'({pa[0]})"
+                    ny = (L, a, b) in sh.negy
+                    decl.append(f"    assign {t}_q = " + (f"({q}) ^ {{(HW+1){{adst}}}};" if ny else f"{q};"))
+                    decl += total(t + "_x", ox, [(t + "_p", "(HW+1)", c)], (L, a, b) in sh.negx)
+                    decl += total(t + "_y", oy, [(t + "_q", "(HW+1)", c)], ny, c if ny else 0)
+                else:
+                    decl += total(t + "_x", ox, [(*pa, c), (*pb, -s)], mir)
+                    decl += total(t + "_y", oy, [(*pa, s), (*pb, c)], mir)
+                ffs.append(f"        dn{L}_{la} <= {t}_x[12 +: {ox}]; dn{L}_{lb} <= {t}_y[12 +: {oy}];")
+            else:
+                aa, bb = (b, a) if fl else (a, b)
+                sx, sy = [o[0] for o in (opd[::-1] if fl else opd)]
+                ffs.append(f"        dn{L}_{aa} <= clp((HW+1)'({sx}) + (HW+1)'({sy})); dn{L}_{bb} <= clp((HW+1)'({sx}) - (HW+1)'({sy}));")
+        for k in range(N):
+            if k in touched or wd[L][k] == 1:            # (1 bit: still zero)
+                continue
+            assert L > 0
+            prev = f"dn{L - 1}_{k}"
+            if (L, k) in sh.hold:
+                v, neg = sh.hold[(L, k)]
+                r, wk = reg(v)[0], f"W{wd[L][k]}"
+                prev = f"adst ? {'-' if neg else ''}{wk}'({r}) : {wk}'({prev})"
+            if (L, k) in sh.sign and (L, k) in sh.hold:
+                ffs.append(f"        {{dt{L}_{k}, dn{L}_{k}}} <= adst ? {'-' if neg else ''}{wd[L][k] + 1}'({r}) : {wd[L][k] + 1}'(dn{L - 1}_{k});")
+                continue
+            if (L, k) in sh.sign:
+                ffs.append(f"        dt{L}_{k} <= dt{L - 1}_{k};")
+            ffs.append(f"        dn{L}_{k} <= {prev};")
+    o.extend(decl)
+    w("    always_ff @(posedge clk) begin")
+    o.extend(ffs)
+    w("    end")
+    w("")
     # ---- taps
     w("    // output: the register after the program's last level (lanes above the transform's size read zero)")
     w("    always_comb begin")
@@ -508,10 +639,16 @@ def emit():
         net = NETS[ni]
         N = 1 << n
         op_ = g.out_perm(n, net.cls)
-        L = DEPTH[prog] - 1
+        L = DEPTH[prog] - 1 if net.cls == 0 else 5 if n == 3 else 6
         w(f"            3'd{prog}: begin")
         for i in range(N):
-            w(f"                out_vec[{i}*TW +: TW] = TW'({net.name}{L}_{op_[i][0]});")
+            lane, neg = op_[i]
+            if net.cls == 0:
+                w(f"                out_vec[{i}*TW +: TW] = TW'(dn{L}_{lane});")
+                continue
+            v = sh.val[(L, lane)]
+            assert not v[2] and neg == i % 2
+            w(f"                out_vec[{i}*TW +: TW] = TW'({reg(v)[0]});")
         w("            end")
     w("            default: ;")
     w("        endcase")
