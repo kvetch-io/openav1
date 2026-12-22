@@ -11,14 +11,14 @@
 //      samples (out_pix16 / out_be16; run_off = the block's x within its run, in groups of 4), with (x, y) of the
 //      group's first pixel alongside. A group is NL pixels (NL = 4 or 8 interpolating lanes); 16 for the modes that
 //      are constant along a row (DC, H_PRED at 180 degrees); 2 NL for V_PRED at 90 degrees in blocks at least that
-//      wide (a lane's two above-row reads); 4 for filter-intra (one 4x2 patch per two clocks, as before).
-// R_IP_W of recon_top = 5 + setup + rows * ceil(w / group): start seen, start register, S_SETUP, the pixels,
+//      wide (a lane's two above-row reads); a row, up to 16, for filter-intra (one 4x2 patch computed a clock, K60-212).
+// R_IP_W of recon_top = 5 + setup + rows * ceil(w / group) (filter-intra: see S_FI): start seen, start register, S_SETUP, the pixels,
 // S_DRAIN (done is raised with the last group). setup: DC with an edge 1; a directional mode's edge passes as before.
 // With dc_only (a CfL block's DC) there are no pixels: the value is on dc_out when done is raised.
 //
 // Edge storage: A[] = AboveRow, L[] = LeftCol, indexed -2 .. 257 (index -1 holds the top-left
 // sample of that side, exactly like the spec's two arrays; upsampling may rewrite it).
-// Filter-intra keeps its own copy of the emitted pixels (max 32x32) for the recursion.
+// Filter-intra keeps the predicted pixels (max 32x32) for the recursion and is emitted from that store.
 module ipred #(
     parameter int PW = 12,                   // pixel width (covers 8/10/12-bit)
     parameter int NL = 4                     // pixel lanes of S_PIX: 4 or 8 (each: two edge reads per side, the products)
@@ -217,14 +217,14 @@ module ipred #(
     logic [1:0]  l_roff;
     // The group of a clock, from the latched parameters (valid from S_SETUP on) and registered in S_SETUP for the
     // stepping: its size as a shift (4, 8 or 16 pixels), whether it is V_PRED's double group (lanes NL .. 2 NL - 1
-    // from each lane's second above-row read), the lane index mask (lanes beyond a 4-wide row or a filter-intra patch
+    // from each lane's second above-row read), the lane index mask (lanes beyond a 4-wide
     // row repeat lanes 0..3, so that every sample of the run of 16 is one lane's output whatever the block's offset),
     // and the samples a group holds (the row's width if that is less).
     logic [2:0]  gl_c, gl_r;
     logic        vw_c, vw_r;
     logic [2:0]  lm_c, lm_r;
     logic [4:0]  gn_c, gn_r;
-    // The position after this one (the S_PIX / S_FI2 stepping: four lanes along the row, then the next row), used
+    // The position after this one (the S_PIX stepping: four lanes along the row, then the next row), used
     // both for the register updates and for the edge-read address lookahead below.
     logic        nx_row_end;
     logic [5:0]  nx_px, nx_py;
@@ -255,11 +255,10 @@ module ipred #(
     wire is_dir = !l_fi && (l_mode >= 4'd1) && (l_mode <= 4'd8);
     always_comb begin
         vw_c = is_dir && (p_angle == 9'd90) && (w >= 7'(2 * NL));
-        if (l_fi) gl_c = 3'd2;
-        else if (l_mode == DC_PRED || (is_dir && p_angle == 9'd180)) gl_c = 3'd4;
+        if (l_mode == DC_PRED || (is_dir && p_angle == 9'd180)) gl_c = 3'd4;
         else if (vw_c) gl_c = 3'($clog2(2 * NL));
         else gl_c = 3'($clog2(NL));
-        lm_c = (l_fi || w == 7'd4) ? 3'd3 : 3'(NL - 1);
+        lm_c = (w == 7'd4) ? 3'd3 : 3'(NL - 1);
         gn_c = (w < (7'd1 << gl_c)) ? 5'(w) : 5'd1 << gl_c;
     end
 
@@ -372,7 +371,7 @@ module ipred #(
 
     // ------------------------------------------------------------------ control state
     typedef enum logic [3:0] {
-        S_IDLE, S_SETUP, S_CORNER, S_EF_PRE, S_EF, S_UP_A, S_UP_L, S_UP_DONE, S_DC, S_PIX, S_FI2, S_DRAIN
+        S_IDLE, S_SETUP, S_CORNER, S_EF_PRE, S_EF, S_UP_A, S_UP_L, S_UP_DONE, S_DC, S_PIX, S_FI, S_DRAIN
     } state_t;
     state_t state;
 
@@ -458,21 +457,83 @@ module ipred #(
     end
 
 
-    // filter-intra: emitted pixels, one 4x2 patch (8 pixels) per entry, entry = (row>>1)*8 + (col>>2)
-    (* ram_style = "distributed" *) logic [8*PW-1:0] fi_buf [0:127];   // one write, four lane reads: LUT RAM
+    // Filter-intra: a 4x2 patch a clock (K60-212). A patch takes two clocks, S_FI's issue (its operands read, the 56 tap
+    // products formed into fi_m_r) and the sum (rounded, clipped, stored), so one that uses it can be issued two clocks after
+    // it. Its operands are the patch to its left, the one above and the one above-left: the patches of an anti-diagonal
+    // (row pair + column constant) do not use each other, and taken from the lower left to the upper right each finds what
+    // it needs stored, but where a diagonal is so short that its successor's first patch uses the patch just issued: there
+    // one clock is left out (fi_hold). A block one patch wide has only such diagonals and takes two clocks a patch.
+    // Until then the patches were taken in raster order, three clocks each: products, sum and top row out, bottom row out.
+    // The rows leave from the store, up to 16 samples a clock in raster order, once their row pair is complete.
+    // The store: patch (row pair, column) as 8 pixels, four banks by the patch's place in the picture's run of 16
+    // ((column + run_off) mod 4), so that a row's samples of a run are one read of each bank with no rotation behind it.
+    (* ram_style = "distributed" *) logic [8*PW-1:0] fi_b0 [0:31];
+    (* ram_style = "distributed" *) logic [8*PW-1:0] fi_b1 [0:31];
+    (* ram_style = "distributed" *) logic [8*PW-1:0] fi_b2 [0:31];
+    (* ram_style = "distributed" *) logic [8*PW-1:0] fi_b3 [0:31];
     logic [8*PW-1:0] fi_next_packed;
-    // Buffer reads as fixed ports: the current patch row for the four output lanes, and the three neighbouring
-    // words the next patch's taps come from. (Read through a function, Vivado dropped the buffer as unused and
-    // the hardware predicted zeros for the second row of every patch — caught by the gate-level replay.)
-    logic [8*PW-1:0] fi_wq, fi_wup, fi_wupl, fi_wleft;
-    logic [PW-1:0]   fi_q_pix [4];           // (filter-intra keeps four lanes: a patch depends on the one to its left)
+    logic [3:0]      fi_r, fi_sr;            // the patch to issue: row pair; that of its diagonal's first patch
+    logic [2:0]      fi_c, fi_sc;            // ... column
+    logic            fi_iss, fi_hold;        // patches are left to issue; this clock issues none
+    logic            fq_v;                   // the sum stage holds patch (fq_r, fq_c)
+    logic [3:0]      fq_r;
+    logic [2:0]      fq_c;
+    logic [4:0]      fi_done;                // row pairs complete in the store
+    logic [3:0]      fe_r;                   // the row leaving: pair fe_r, its lower row (fe_b), run fe_u of 16 samples
+    logic            fe_b, fe_u;
+    logic            fe_v, fe_lastu, fe_last;
+    logic [3:0]      fi_rm1;                 // the block's row pairs and patch columns, less one
+    logic [2:0]      fi_cm1;
+    assign fi_rm1 = 4'((h >> 1) - 7'd1);
+    assign fi_cm1 = 3'((w >> 2) - 7'd1);
+    // the next patch: up and to the right, or the next diagonal's first one
+    logic            fi_dend;
+    logic [3:0]      fi_nr;
+    logic [2:0]      fi_nc;
+    logic            fi_nhold;
     always_comb begin
-        fi_wq    = fi_buf[{py[4:1], px[4:2]}];                               // patch (py>>1, px>>2)
-        fi_wup   = fi_buf[{4'(py[4:1] - 4'd1), px[4:2]}];                   // patch above
-        fi_wupl  = fi_buf[{4'(py[4:1] - 4'd1), 3'(px[4:2] - 3'd1)}];        // above-left
-        fi_wleft = fi_buf[{py[4:1], 3'(px[4:2] - 3'd1)}];                   // left
-        for (int l = 0; l < 4; l++) fi_q_pix[l] = py[0] ? fi_wq[(4 + l) * PW +: PW] : fi_wq[l * PW +: PW];
+        fi_dend = (fi_r == 4'd0) || (fi_c == fi_cm1);
+        if (!fi_dend)              begin fi_nr = fi_r - 4'd1;  fi_nc = fi_c + 3'd1; end
+        else if (fi_sr != fi_rm1)  begin fi_nr = fi_sr + 4'd1; fi_nc = fi_sc; end
+        else                       begin fi_nr = fi_sr;        fi_nc = fi_sc + 3'd1; end
+        // it uses the patch issued in this clock (to its left, above it or above-left): only at a diagonal's start
+        fi_nhold = fi_dend && (((fi_nr == fi_r) && (fi_nc == fi_c + 3'd1)) || ((fi_nr == fi_r + 4'd1) && ((fi_nc == fi_c) || (fi_nc == fi_c + 3'd1))));
     end
+    // Buffer reads as fixed ports: the three neighbouring words the patch's taps come from, and a word of each bank for the
+    // row leaving. (Read through a function, Vivado dropped the buffer as unused and the hardware predicted zeros for the
+    // second row of every patch: caught by the gate-level replay.)
+    logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+    logic [8*PW-1:0] fe_w [4];
+    logic [3:0]      fi_ru;
+    logic [2:0]      fi_cl;
+    logic [1:0]      fi_bk, fi_bkl, fq_bk;
+    assign fi_ru = fi_r - 4'd1;              // the row pair above, the column to the left
+    assign fi_cl = fi_c - 3'd1;
+    assign fi_bk = fi_c[1:0] + l_roff; assign fi_bkl = fi_cl[1:0] + l_roff; assign fq_bk = fq_c[1:0] + l_roff;
+    always_comb begin
+        case (fi_bk)
+            2'd0: fi_wup = fi_b0[{fi_ru, fi_c[2]}];
+            2'd1: fi_wup = fi_b1[{fi_ru, fi_c[2]}];
+            2'd2: fi_wup = fi_b2[{fi_ru, fi_c[2]}];
+            default: fi_wup = fi_b3[{fi_ru, fi_c[2]}];
+        endcase
+        case (fi_bkl)
+            2'd0: begin fi_wupl = fi_b0[{fi_ru, fi_cl[2]}]; fi_wleft = fi_b0[{fi_r, fi_cl[2]}]; end
+            2'd1: begin fi_wupl = fi_b1[{fi_ru, fi_cl[2]}]; fi_wleft = fi_b1[{fi_r, fi_cl[2]}]; end
+            2'd2: begin fi_wupl = fi_b2[{fi_ru, fi_cl[2]}]; fi_wleft = fi_b2[{fi_r, fi_cl[2]}]; end
+            default: begin fi_wupl = fi_b3[{fi_ru, fi_cl[2]}]; fi_wleft = fi_b3[{fi_r, fi_cl[2]}]; end
+        endcase
+        fe_w[0] = fi_b0[{fe_r, fe_u}]; fe_w[1] = fi_b1[{fe_r, fe_u}]; fe_w[2] = fi_b2[{fe_r, fe_u}]; fe_w[3] = fi_b3[{fe_r, fe_u}];
+    end
+    always_ff @(posedge clk) begin
+        if (fq_v && fq_bk == 2'd0) fi_b0[{fq_r, fq_c[2]}] <= fi_next_packed;
+        if (fq_v && fq_bk == 2'd1) fi_b1[{fq_r, fq_c[2]}] <= fi_next_packed;
+        if (fq_v && fq_bk == 2'd2) fi_b2[{fq_r, fq_c[2]}] <= fi_next_packed;
+        if (fq_v && fq_bk == 2'd3) fi_b3[{fq_r, fq_c[2]}] <= fi_next_packed;
+    end
+    assign fe_v     = (state == S_FI) && (5'(fe_r) < fi_done);
+    assign fe_lastu = (w != 7'd32) || fe_u;
+    assign fe_last  = fe_v && fe_lastu && fe_b && (fe_r == fi_rm1);
 
     // ------------------------------------------------------------------ pixel datapath: pred[i][j]
     // Address half: the (up to) two above and two left reads a lane needs for pred[i][j], as {a0, a1, l0, l1};
@@ -523,7 +584,7 @@ module ipred #(
     assign maxb_c = 10'((int'(w) + int'(h) - 1) << int'(up_a));
     always_ff @(posedge clk) begin
         for (int l = 0; l < NL; l++) begin
-            if (state == S_PIX && !l_fi)                      // addresses for the position after this one
+            if (state == S_PIX)                               // addresses for the position after this one
                 {la_a0[l], la_a1[l], la_l0[l], la_l1[l]} <= pred_addr(int'(nx_py), int'(nx_px) + lj(l, lm_r), int'(nx_idx_i), int'(nx_idx_j[l]), int'(maxb_c));
             else if (state == S_SETUP)                        // the first position, from the values S_SETUP loads
                 {la_a0[l], la_a1[l], la_l0[l], la_l1[l]} <= pred_addr(0, lj(l, lm_c), int'(dx), (lj(l, lm_c) + 1) * int'(dy), int'(maxb_c));
@@ -616,42 +677,44 @@ module ipred #(
     always_comb for (int l = 0; l < NL; l++)
         prep4[l] = pred_prep(int'(py), int'(px) + lj(l, lm_r), int'(idx_i_r), int'(idx_j_r[l]),
                              rpA_d[2 * l], rpA_d[2 * l + 1], rpL_d[2 * l], rpL_d[2 * l + 1]);
-    // stage-1 registers: either a lane's prepared operands or a ready pixel (filter-intra rows), and where the
-    // group lies in its run of 16
-    logic             s_valid, s_raw;
+    // stage-1 registers: a lane's prepared operands, and where the group lies in its run of 16
+    logic             s_valid;
     logic [5:0]       s_x, s_y;
     logic [PREPW-1:0] s_prep [NL];
-    logic [PW-1:0]    s_pix [NL];
-    logic [15:0]      s_be, be_c;
+    logic [15:0]      s_be, be_c, be_fi;
+    assign be_fi = ((w >= 7'd16) ? 16'hFFFF : (w == 7'd8) ? 16'h00FF : 16'h000F) << {l_roff, 2'b00};
     always_comb begin                             // the group at px: gn_r samples from 4 run_off + (px & 15)
         logic [3:0] lo;
         lo = {l_roff, 2'b00} + px[3:0];
         be_c = 16'((32'd1 << gn_r) - 32'd1) << lo;
     end
     logic [PW-1:0]    fin [NL];
-    always_comb for (int l = 0; l < NL; l++) fin[l] = s_raw ? s_pix[l] : pred_fin(s_prep[l]);
+    always_comb for (int l = 0; l < NL; l++) fin[l] = pred_fin(s_prep[l]);
     always_ff @(posedge clk) begin                // stage 2: sample m of the run is lane m mod NL (a group never
-        out_valid <= s_valid && !rst;             // straddles a run, and lanes repeat below the group's size), or for
-        out_x <= s_x; out_y <= s_y;               // V_PRED's double group the lane's second above-row value (vA1)
-        out_be16 <= s_be;
+        out_valid <= (s_valid || fe_v) && !rst;   // straddles a run, and lanes repeat below the group's size), or for
+                                                  // V_PRED's double group the lane's second above-row value (vA1);
+        out_x <= l_fi ? {1'b0, fe_u, 4'd0} : s_x; // filter-intra: a row of the store
+        out_y <= l_fi ? {1'b0, fe_r, fe_b} : s_y;
+        out_be16 <= l_fi ? be_fi : s_be;
         for (int m = 0; m < 16; m++)
-            out_pix16[m*PW +: PW] <= (vw_r && ((m % (2 * NL)) >= NL)) ? s_prep[m % NL][PW:1] : fin[m % NL];
+            out_pix16[m*PW +: PW] <= l_fi ? fe_w[m / 4][(4 * int'(fe_b) + m % 4) * PW +: PW]
+                                   : (vw_r && ((m % (2 * NL)) >= NL)) ? s_prep[m % NL][PW:1] : fin[m % NL];
     end
 
-    // filter-intra: the 4x2 patch at (i2 = py>>1, j4 = px>>2), from edges and already-predicted pixels
+    // filter-intra: the 4x2 patch at (i2 = fi_r, j4 = fi_c), from edges and already-predicted pixels
     logic [PW-1:0] fi_next [2][4];
     // (the taps p[], i2, j4 and pr live at module scope: declared inside this block, Vivado folded the whole
     // filter to a constant and dropped the patch buffer, while simulation matched dav1d)
-    // A filter-intra patch takes two cycles: S_PIX forms the 56 tap products (buffer read, tap mux, one
-    // multiply) into fi_m_r, and S_FI2 sums, rounds and clips them, writes the patch and emits its top row.
+    // A filter-intra patch takes two cycles: its issue forms the 56 tap products (buffer read, tap mux, one
+    // multiply) into fi_m_r, the next sums, rounds and clips them and writes the patch.
     // Done in one cycle the products-and-sum were a seven-deep DSP cascade into fi_buf, the block's worst path
     // (-7 ns at 100 MHz, balanced tree or not: Vivado chains the adders through the DSP post-adders).
     int p [7];
     int fi_m [2][4][7];                 // the taps' products, per output (this cycle)
     logic signed [PW+6:0] fi_m_r [2][4][7];   // ... registered (|tap| < 32, so PW+6 bits hold the product)
     int i2, j4, pr;
-    assign i2 = int'(py) >> 1;          // (own assigns: in the block below they would look to Verilator like a loop
-    assign j4 = int'(px) >> 2;          //  through the read ports)
+    assign i2 = int'(fi_r);             // (own assigns: in the block below they would look to Verilator like a loop
+    assign j4 = int'(fi_c);             //  through the read ports)
     always_comb begin
         pr = 0;
         for (int t = 0; t < 7; t++) begin
@@ -750,10 +813,11 @@ module ipred #(
     always_comb begin
         for (int q = 0; q < NRP; q++) begin rpA_a[q] = '0; rpL_a[q] = '0; end
         case (state)
-            S_PIX: if (l_fi) begin                                  // filter-intra taps from the edges
+            S_FI: begin                                             // filter-intra taps from the edges
                 for (int t = 0; t < 5; t++) rpA_a[t] = 10'((j4 << 2) + t - 1);
                 for (int t = 0; t < 3; t++) rpL_a[t] = 10'((i2 << 1) - 1 + t);
-            end else begin
+            end
+            S_PIX: begin
                 for (int l = 0; l < NL; l++)
                     {rpA_a[2 * l], rpA_a[2 * l + 1], rpL_a[2 * l], rpL_a[2 * l + 1]} = {la_a0[l], la_a1[l], la_l0[l], la_l1[l]};
             end
@@ -763,8 +827,6 @@ module ipred #(
             default: ;
         endcase
     end
-    logic first_of_patch;           // filter-intra: an even row emits the freshly computed 4x2 patch's top row
-    assign first_of_patch = l_fi && (py[0] == 1'b0);
 
     // ------------------------------------------------------------------ sequencer
     // ------------------------------------------------------------------ edge-write requests (one slot per site)
@@ -832,9 +894,14 @@ module ipred #(
 
     logic [8:0] pa_c;                        // the block's prediction angle, from the inputs at start
     assign pa_c = mode_to_angle(mode) + 9'(signed'({{6{angle_delta[2]}}, angle_delta}) * 3);
+    always_ff @(posedge clk)
+        for (int i1 = 0; i1 < 2; i1++)
+            for (int j1 = 0; j1 < 4; j1++)
+                for (int t = 0; t < 7; t++) fi_m_r[i1][j1][t] <= (PW + 7)'(fi_m[i1][j1][t]);
     always_ff @(posedge clk) begin
         done      <= 1'b0;
         s_valid   <= 1'b0;
+        fq_v      <= 1'b0;
         if (rst) begin
             state <= S_IDLE;
             busy  <= 1'b0;
@@ -876,7 +943,9 @@ module ipred #(
                 end else if (!l_fi && l_mode == DC_PRED) begin
                     if (!l_hl && !l_ha) begin dc_val <= PW'(1 << (l_bd - 1)); state <= l_dconly ? S_DRAIN : S_PIX; end
                     else state <= S_DC;
-                end else state <= S_PIX;
+                end else state <= l_fi ? S_FI : S_PIX;
+                fi_r <= '0; fi_c <= '0; fi_sr <= '0; fi_sc <= '0; fi_iss <= 1'b1; fi_hold <= 1'b0; fi_done <= '0;
+                fe_r <= '0; fe_b <= 1'b0; fe_u <= 1'b0;
             end
             S_CORNER: begin
                 // set up the above-edge filter pass (or the left one if there is no above)
@@ -965,37 +1034,33 @@ module ipred #(
                 state <= l_dconly ? S_DRAIN : S_PIX;
             end
             S_PIX: begin
-                if (first_of_patch) begin                           // filter-intra, even row: products this cycle
-                    for (int i1 = 0; i1 < 2; i1++)
-                        for (int j1 = 0; j1 < 4; j1++)
-                            for (int t = 0; t < 7; t++) fi_m_r[i1][j1][t] <= (PW + 7)'(fi_m[i1][j1][t]);
-                    state <= S_FI2;
-                end else begin
-                    for (int l = 0; l < NL; l++) begin s_prep[l] <= prep4[l]; s_pix[l] <= fi_q_pix[l & 3]; end
-                    s_raw <= l_fi;                                  // filter-intra odd rows: read back from the patch buffer
-                    s_valid <= 1'b1;
-                    s_x <= px; s_y <= py; s_be <= be_c;
-                    px <= nx_px; idx_i_r <= nx_idx_i;
-                    for (int l = 0; l < NL; l++) idx_j_r[l] <= nx_idx_j[l];
-                    if (nx_row_end) begin
-                        if (py + 7'd1 == h) state <= S_DRAIN;
-                        else py <= nx_py;
-                    end
-                end
-            end
-            S_FI2: begin                                            // the patch, summed: stored and its top row emitted
-                fi_buf[{py[4:1], px[4:2]}] <= fi_next_packed;       // filter-intra blocks are at most 32x32
-                for (int l = 0; l < NL; l++) s_pix[l] <= fi_next[0][l & 3];
-                s_raw <= 1'b1;
+                for (int l = 0; l < NL; l++) s_prep[l] <= prep4[l];
                 s_valid <= 1'b1;
                 s_x <= px; s_y <= py; s_be <= be_c;
-                state <= S_PIX;
                 px <= nx_px; idx_i_r <= nx_idx_i;
                 for (int l = 0; l < NL; l++) idx_j_r[l] <= nx_idx_j[l];
                 if (nx_row_end) begin
                     if (py + 7'd1 == h) state <= S_DRAIN;
                     else py <= nx_py;
                 end
+            end
+            S_FI: begin                                             // filter-intra, a patch a clock by anti-diagonals
+                fi_hold <= 1'b0;
+                if (fi_iss && !fi_hold) begin                       // the products of patch (fi_r, fi_c)
+                    fq_v <= 1'b1; fq_r <= fi_r; fq_c <= fi_c;
+                    fi_r <= fi_nr; fi_c <= fi_nc; fi_hold <= fi_nhold;
+                    if (fi_dend) begin fi_sr <= fi_nr; fi_sc <= fi_nc; end
+                    if (fi_r == fi_rm1 && fi_c == fi_cm1) fi_iss <= 1'b0;
+                end
+                if (fq_v && fq_c == fi_cm1) fi_done <= fi_done + 5'd1;   // the pair's last patch is stored (pairs end in order)
+                if (fe_v) begin                                     // a row (32 wide: half of one) goes to the output register
+                    fe_u <= !fe_lastu;
+                    if (fe_lastu) begin
+                        fe_b <= !fe_b;
+                        if (fe_b) fe_r <= fe_r + 4'd1;
+                    end
+                end
+                if (fe_last) begin done <= 1'b1; busy <= 1'b0; state <= S_IDLE; end   // done is seen with the last row
             end
             S_DRAIN: begin                                          // the last group leaves stage 2 this cycle: done is
                 done  <= 1'b1;                                      // seen in the cycle its pixels are (until K60-172 a

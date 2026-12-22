@@ -54,6 +54,7 @@ are applied first, then the rules (later ones override). Rules, each optional (d
                  angle 180); an integer, or "row" (a whole row a clock)
   K60-172 (docs/intra-throughput.md), all optional:
   "ip_fi_px":    pixels a clock of a filter-intra block (default: ip_px; the built predictor keeps 4, a patch a clock)
+  "ip_fi_diag":  1 = K60-212: a filter-intra block's 4x2 patches by anti-diagonals, one a clock (fi_diag_clocks)
   "ip_v_px":     pixels a clock of V_PRED at angle 90 (two edge reads a lane, both on the above row)
   "ip_fixed":    clocks of R_IP_W outside setup and pixels (6 today)
   "ip_dc_setup": clocks of the DC edge sum when an edge exists (today ceil(n / 8) + 1; 1 = the sum is formed while
@@ -169,7 +170,7 @@ def load_candidate(path, seen=None):
     rules.update(c.get("rules", {}))
     known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
              "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
-             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fixed", "ip_dc_setup", "cfl_el", "edge_need"}
+             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fi_diag", "ip_fixed", "ip_dc_setup", "cfl_el", "edge_need"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -267,6 +268,32 @@ def itx_block(blk, rules, parts=False):
     return p if parts else sum(p.values())
 
 
+def fi_diag_clocks(w, h):
+    """S_FI of rtl/ipred.sv (K60-212), counted clock by clock: patches issued by anti-diagonals, one a clock, a clock left out
+    where a patch uses the one just issued; a row pair leaves the store (a run of 16 a clock) once its last patch is stored,
+    two clocks after its issue. Returns the clocks from the first issue to the last row, both counted, less one (S_DRAIN's)."""
+    rows, cols = h // 2, w // 4
+    order = [(d - c, c) for d in range(rows + cols - 1) for c in range(max(0, d - rows + 1), min(cols, d + 1))]
+    t = -1; prev = None; stored = {}
+    for r, c in order:
+        t += 1
+        if prev in ((r, c - 1), (r - 1, c), (r - 1, c - 1)):
+            t += 1
+        if c == cols - 1:
+            stored[r] = t + 2
+        prev = (r, c)
+    e = 0
+    for r in range(rows):
+        e = max(e, stored[r]) + 2 * max(1, w // 16)
+    return e - 1
+
+
+FI_DIAG = np.zeros((65, 65), dtype=np.int64)
+for _w in (4, 8, 16, 32):
+    for _h in (4, 8, 16, 32):
+        FI_DIAG[_w, _h] = fi_diag_clocks(_w, _h)
+
+
 def ip_w_clocks(w, h, mode, fi, ha, hl, pang, ft, apx, lpx, efe, rules, dc_only=None):
     """R_IP_W of an intra-predicted transform block (arrays or scalars): the rule tb/test_ipred.py holds rtl/ipred.sv to"""
     w = np.asarray(w); h = np.asarray(h); mode = np.asarray(mode); fi = np.asarray(fi); ha = np.asarray(ha); hl = np.asarray(hl)
@@ -291,7 +318,8 @@ def ip_w_clocks(w, h, mode, fi, ha, hl, pang, ft, apx, lpx, efe, rules, dc_only=
     px = rules.get("ip_px", 4)
     rowc = -(-w // px)
     firow = -(-w // rules.get("ip_fi_px", px))
-    pix = np.where(fi, firow * h + (h // 2) * firow, rowc * h)
+    fipix = FI_DIAG[np.minimum(w, 64), np.minimum(h, 64)] if rules.get("ip_fi_diag") else firow * h + (h // 2) * firow
+    pix = np.where(fi, fipix, rowc * h)
     if rules.get("ip_v_px") is not None:
         pix = np.where(isdir & (pang == 90), np.minimum(-(-w // int(rules["ip_v_px"])) * h, pix), pix)
     cpx = rules.get("ip_const_px")

@@ -5,7 +5,7 @@ Random edges, all modes (incl. filter-intra), all angle deltas, block sizes 4..6
 (the build's NL, 4 or 8: tb/runner.py passes it as the parameter).
 
 Every block is also held to its clocks: the R_IP_W rule of tools/recon_whatif.py (ip_w_clocks) with the rules of
-tools/recon_candidates/ip/built_ip<NL>.json, and every group to its place in the run of 16 samples (out_be16 exactly
+tools/recon_candidates/ip/built_ip<NL>_fi.json, and every group to its place in the run of 16 samples (out_be16 exactly
 the group's samples from 4 run_off + (x & 15)). The above row is written in groups of four (edge_we4, as recon_top
 does) for about half the blocks and one sample a clock for the rest.
 """
@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import recon_whatif as rw
 
 NL = int(os.environ.get("IP_LANES", "4"))
-RULES = json.load(open(ROOT / "tools" / "recon_candidates" / "ip" / f"built_ip{NL}.json"))["rules"]
+RULES = json.load(open(ROOT / "tools" / "recon_candidates" / "ip" / f"built_ip{NL}_fi.json"))["rules"]
 
 
 async def load_edges(dut, above, left, tl, grp):

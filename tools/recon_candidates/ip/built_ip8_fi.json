@@ -1,0 +1,1 @@
+{"name": "ip8 fi built (K60-212)", "desc": "built_ip8 with filter-intra a 4x2 patch a clock by anti-diagonals (rtl/ipred.sv S_FI); tb/test_ipred.py with IP_LANES=8 holds every block to these rules", "include": ["built_ip8.json"], "rules": {"ip_px": 8, "ip_fi_px": 4, "ip_const_px": 16, "ip_v_px": 16, "ip_dc_setup": 1, "ip_fixed": 5, "ip_fi_diag": 1}}
