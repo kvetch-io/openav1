@@ -1457,14 +1457,20 @@ module recon_top
     // [plane][y+1] is a 34-bit row, bit x+1, for y,x in -1..32: 102 rows (plane*34 + y+1) in a dual-read
     // distributed RAM. A row not written since the superblock start reads as its 5.11.3 initial value
     // (bdf_wr tracks that), so sb_start clears 102 bits, not 102 rows. A transform block marks its area in
-    // R_FIN with one read-modify-write per row (step_y clocks). Was 3,468 flip-flops of OR/mux logic (5k LUTs,
+    // fin_on's clocks with one read-modify-write per row (step_y clocks). Was 3,468 flip-flops of OR/mux logic (5k LUTs,
     // 2026-10-13); before that, per-bit writes with computed indices never finished synthesis.
     (* ram_style = "distributed" *) logic [33:0] bdf_m [0:127];
     logic [101:0] bdf_wr;
     logic [6:0]   bdf_a_rd, bdf_a_bl, bdf_a_fin;      // row addresses: read port A (above-right / FIN rmw), below-left, FIN write
     logic [5:0]   bdf_y_rd;
     logic [33:0]  bdf_row_a, bdf_row_bl;
-    logic [4:0]   fy;                                  // FIN row counter
+    // The block's bookkeeping runs beside its prediction (K60-212): its area is marked here a row a clock from the clock
+    // after R_SETUP on (fin_on, row fy; until then a state of its own, R_FIN, behind the add), and its transform size
+    // goes to the mode-info writer as soon as that is free (mi_pend). Nothing reads either before the next transform
+    // block's R_SETUP, and R_SETUP registers the block's own flags (above_lim_r, left_lim_r), so read port A is free
+    // after it. bk_ok: this clock ends the bookkeeping (or it is done), and t may be replaced at its end.
+    logic         fin_on, fin_last, mi_pend, bk_ok;
+    logic [4:0]   fy;                                  // fin_on's row counter
     logic [MIW-1:0] l_sb_r, l_sb_c;                    // the superblock's position, latched at sb_start (sb_r/sb_c are the event head's)
     assign sb_size4 = hdr.sb128 ? 6'd32 : 6'd16;
     // 5.11.3 clear_block_decoded_flags: the row a superblock starts with (above row decoded up to the frame
@@ -1546,18 +1552,20 @@ module recon_top
     // path (-1.03 ns, 2026-10-17).
     logic [PXW-1:0] above_lim_r, left_lim_r;
     always_comb begin
-        bdf_y_rd  = (rs == R_FIN) ? 6'(sb_row_p + 6'd1 + 6'(fy)) : sb_row_p;
+        bdf_y_rd  = fin_on ? 6'(sb_row_p + 6'd1 + 6'(fy)) : sb_row_p;
         bdf_a_rd  = 7'(t.plane) * 7'd34 + 7'(bdf_y_rd);
         bdf_a_bl  = 7'(t.plane) * 7'd34 + 7'(sb_row_p) + 7'(step_y) + 7'd1;
         bdf_a_fin = bdf_a_rd;
         bdf_row_a  = bdf_wr[bdf_a_rd] ? bdf_m[bdf_a_rd] : bdf_init_row(t.plane, bdf_y_rd);
         bdf_row_bl = bdf_wr[bdf_a_bl] ? bdf_m[bdf_a_bl] : bdf_init_row(t.plane, 6'(sb_row_p + 6'(step_y) + 6'd1));
     end
-    always_ff @(posedge clk) if (rs == R_FIN) bdf_m[bdf_a_fin] <= bdf_row_a | fin_mask;
+    always_ff @(posedge clk) if (fin_on) bdf_m[bdf_a_fin] <= bdf_row_a | fin_mask;
+    assign fin_last = (fy + 5'd1 >= step_y);
+    assign bk_ok = (!fin_on || fin_last) && !mi_pend;
     // availability beyond the block (above-right, below-left) from the flags, and the sample limits
     // (its own block: geometry -> flag rows -> availability, no scheduling cycle)
     always_comb begin
-        have_ar = bdf_row_a[sb_col_p + 6'(step_x) + 6'd1];     // read port A shows row sb_row_p outside R_FIN
+        have_ar = bdf_row_a[sb_col_p + 6'(step_x) + 6'd1];     // read port A shows row sb_row_p while fin_on is low (R_SETUP)
         have_bl = bdf_row_bl[sb_col_p];
         above_lim = t.x + (have_ar ? PXW'(tw_px) * 2 : PXW'(tw_px)) - PXW'(1);
         if (above_lim > max_x) above_lim = max_x;
@@ -1676,7 +1684,6 @@ module recon_top
     qm_rom u_qm (.clk, .addr(qm_addr), .data(qm_data));
 
     // ================================================================ per-transform-block FSM
-    logic tx_ack;                                          // registered: the transform block was fully written (R_MIW)
     // cycle counters per transform-FSM state and per block-FSM state: where reconstruction's clocks go. Never reset
     // except by rst (the host resets the decoder before every frame, so a read after the frame is the frame's
     // histogram). The testbench reads them through the hierarchy; the host reads one at a time through perf_sel /
@@ -1754,6 +1761,15 @@ module recon_top
         else for (int i = 0; i < 32; i++) if (perf_m[i]) perf_mc[i] <= perf_mc[i] + 32'd1;
     end
     logic tx_take, tx_pop;
+    // The transform FSM can take an event: idle, or in a block's last clock (K60-212; until then every block went
+    // through R_FIN, R_MIW and two clocks of R_IDLE). A block without coefficients ends in R_RESID, its last sample
+    // written the clock before; one with coefficients ends at the earliest in R_ADD_LAST3: its last run is written the
+    // clock after (R_ADD_LAST4's), which is the next block's R_SETUP, and that block's first read of the frame memory
+    // comes in the clock after that and sees it (frame_mem_uram: a write of clock t is seen by the reads of t + 1).
+    // Only a transform event is taken this way: everything else that waits for R_IDLE finds all samples written.
+    logic tx_open, tx_none;
+    assign tx_none = t.skip || (t.nnz == 11'd0);
+    assign tx_open = (rs == R_IDLE) || (bk_ok && ((rs == R_RESID && tx_none) || rs == R_ADD_LAST3 || rs == R_ADD_LAST4 || rs == R_MIW));
     assign sb_start = ev_valid && (ev_kind == 2'd2) && (rs == R_IDLE) && ((bst == B_IDLE) || ev_sb_early);
     assign sb_r = ev_sb_r; assign sb_c = ev_sb_c;
     // the block FSM takes the next untaken block record, past the transform events still queued for the current block
@@ -1769,7 +1785,7 @@ module recon_top
     assign nb_sb_ack = blk_take_ok && nb_sb;
     assign blk_take = blk_take_ok && !nb_sb;
     assign nb_pop = blk_take && !nb_at_head;
-    assign tx_take = ev_valid && (ev_kind == 2'd0) && (rs == R_IDLE) && blk_ready_q[ev_slot] && !tx_ack && (tx_nowr || (!mc_v_active && out_drained && !lb_v_active));
+    assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && blk_ready_q[ev_slot] && (tx_nowr || (!mc_v_active && out_drained && !lb_v_active));
     assign tx_pop = tx_take;                                 // popped at take since 2026-11-08 (was at R_MIW: it kept the next block behind the adds)
     assign ev_pop = sb_start || (blk_take && nb_at_head) || tx_pop || (ev_valid && ev_taken);   // a taken block record at the head pops as a no-op
     logic [6:0]  ci, cj;                                   // generic pixel / coefficient counters (row, col)
@@ -1922,7 +1938,7 @@ module recon_top
     // The sum is registered too and written the cycle after: the residual read out of the transform engine's
     // banks, the add, the clamp and the frame memory's write-port mux and capture were one path (0.00 ns at 80 MHz,
     // 2026-10-18). Groups of a block are each written once and read (for the prediction) before their own add, so
-    // the later landing changes nothing; R_ADD_LAST2 .. R_ADD_LAST4 drain the last write before R_FIN.
+    // the later landing changes nothing; R_ADD_LAST .. R_ADD_LAST4 drain the last write.
     // Stages: R_ADD issues the read of row ci, run aro -> p: (pci, p_ro) issued -> p2: res_addr / res_off out,
     // prediction fb_rdata16 in -> q: prediction held in fb16_q, residual res_data16 / res_be16 in, sum -> a: add_r
     // written with abe_r (the samples of the run that lie inside the block).
@@ -1935,6 +1951,7 @@ module recon_top
     logic [15:0]    abe_r;
     logic [FBX-1:0] aadd_x_r;
     logic [FBY-1:0] aadd_y_r;
+    logic [1:0]     aadd_pl_r;                              // the last run is written when t may hold the next block
     assign add_yy = flip_ud ? 7'(th_px - 7'd1 - ci) : ci;
     logic [191:0] add_out16;
     always_comb begin
@@ -1947,14 +1964,14 @@ module recon_top
         end
     end
     always_ff @(posedge clk) begin                            // residual stage: the prediction group read last cycle waits
-        p2_valid <= p_valid && (rs == R_ADD || rs == R_ADD_LAST) && !rst;  // the prediction read lands two cycles after the
+        p2_valid <= p_valid && !rst;  // the prediction read lands two cycles after the
         p2add_x_r <= padd_x_r; p2add_y_r <= padd_y_r; p2ci <= pci; p2_ro <= p_ro;   // issue (2026-10-31): one more stage, res_addr from p2
-        q_valid <= p2_valid && (rs == R_ADD || rs == R_ADD_LAST || rs == R_ADD_LAST2) && !rst;   // for the residual (itx2d answers a cycle
+        q_valid <= p2_valid && !rst;   // for the residual (itx2d answers a cycle
         fb16_q <= fb_rdata16; qadd_x_r <= p2add_x_r; qadd_y_r <= p2add_y_r;   // after res_addr since 2026-10-26)
     end
     always_ff @(posedge clk) begin                            // add stage: the sum, written the cycle after
         a_valid <= q_valid && !rst;
-        add_r <= add_out16; abe_r <= res_be16; aadd_x_r <= qadd_x_r; aadd_y_r <= qadd_y_r;
+        add_r <= add_out16; abe_r <= res_be16; aadd_x_r <= qadd_x_r; aadd_y_r <= qadd_y_r; aadd_pl_r <= t.plane;
     end
 
     // the luma row of chroma row ci: the last available row (pair) again below the available luma (the spec's
@@ -1976,6 +1993,11 @@ module recon_top
             $fatal(1, "recon_top: intra group at x %0d (block x %0d, w %0d) does not fit its run of 16: be %h", ip_wx, t.x, tw_px, ip_be16);
 `endif
 `ifndef SYNTHESIS
+    // K60-212: a block leaves with its bookkeeping done and the add pipeline at its last stage, and its residual read
+    always_ff @(posedge clk) if (!rst && tx_take) begin
+        if (mi_pend || (fin_on && !fin_last)) $fatal(1, "recon_top: a transform block taken over the bookkeeping of the one before (fin %b row %0d, mi %b)", fin_on, fy, mi_pend);
+        if (p_valid || p2_valid) $fatal(1, "recon_top: a transform block taken with a run of the one before still unread");
+    end
     // CfL: a group lies in one run of 16, and the luma region starts at a multiple of its width (of 16 if wider)
     always_ff @(posedge clk) if (!rst) begin
         if (rs == R_CFL_W && cl_ov && (32'(cl_wx[3:0]) + 32'($countones(cl_be16)) > 32'd16 || !cl_be16[cl_wx[3:0]]))
@@ -2042,12 +2064,11 @@ module recon_top
             end
             // dequant: one non-zero coefficient per clock
             // residual add: read the run of 16 at (row ci, offset aro), write the run added three cycles before
-            R_ADD, R_ADD_LAST, R_ADD_LAST2, R_ADD_LAST3, R_ADD_LAST4: begin
-                if (rs == R_ADD) begin fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
-                if (a_valid) begin fb16_we = 1'b1; fb16_x = aadd_x_r; fb16_y = aadd_y_r; fb16_wdata = add_r; fb16_be = abe_r; end
-            end
+            R_ADD: begin fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
             default: ;
         endcase
+        // (outside the case: a block's last run is written in R_ADD_LAST4, or in the next block's R_SETUP)
+        if (a_valid) begin fb16_we = 1'b1; fb16_plane = aadd_pl_r; fb16_x = aadd_x_r; fb16_y = aadd_y_r; fb16_wdata = add_r; fb16_be = abe_r; end
         // intra block copy: the ring loader's reads on the MC path own the read port while the transform FSM is idle
         if (ff_fb_re) begin fb_edge = 1'b0; fb_re = 1'b1; fb_r16 = 1'b0; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
         // motion compensation output: 4 samples at (strip origin + out_x, + out_y); a 2-wide unit at an x offset of 2
@@ -2092,7 +2113,7 @@ module recon_top
     logic [4:0] pc_fb4; logic [1:0] pc_fb2; logic [5:0] pc_fb;
     always_comb begin
         pc_fb4 = {((rs == R_IP_W) && ip_ov) || ((rs == R_CFL_W) && cl_ov),
-                  (rs == R_ADD || rs == R_ADD_LAST || rs == R_ADD_LAST2 || rs == R_ADD_LAST3 || rs == R_ADD_LAST4) && a_valid,
+                  a_valid,
                   mc_out_valid && !r_ob_active && !r_ii_active && !(r_mb_active && r_l),
                   ob_wr_v, mb_b_v};
         pc_fb2 = {(rs == R_PAL || rs == R_PAL_LAST) && px_valid, 1'b0};
@@ -2133,26 +2154,36 @@ module recon_top
 
     // ---------------------------------------------------------------- sequential
     always_ff @(posedge clk) begin
-        tx_ack <= 1'b0; itx_start <= 1'b0; ip_start <= 1'b0; cl_start <= 1'b0; mi_tx_we <= 1'b0; ii_done <= 1'b0;
+        itx_start <= 1'b0; ip_start <= 1'b0; cl_start <= 1'b0; mi_tx_we <= 1'b0; ii_done <= 1'b0;
         ep2_valid <= ep_valid && !rst; ep2_const <= ep_const; ep2_grp <= ep_grp; ep2_rep <= ep_rep;   // second stages (two-cycle read)
         ep2_xb <= ep_xb; ep2_side <= ep_side; ep2_idx <= ep_idx; ep2_val <= ep_val;
         cq2_v <= cq_v && !rst; cq2_i <= cq_i; cq2_k <= cq_k; cq2_dy <= cq_dy;
         if (rst) begin
             rs <= R_IDLE; xs <= X_IDLE; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; tx_quiet <= 1'b0; cq_v <= 1'b0;
-            bdf_wr <= '0; fy <= '0; l_sb_r <= '0; l_sb_c <= '0;
+            bdf_wr <= '0; fin_on <= 1'b0; mi_pend <= 1'b0; fy <= '0; l_sb_r <= '0; l_sb_c <= '0;
         end else begin
             // 5.11.3 clear_block_decoded_flags at each superblock start
             if (sb_start) begin bdf_wr <= '0; l_sb_r <= sb_r; l_sb_c <= sb_c; end
+            // the block's bookkeeping, beside the states below: its area a row a clock (rows sb_row_p+1 .. sb_row_p+step_y:
+            // the RAM write and the row read on port A follow fy above), its transform size to the mode-info writer
+            // (LoopfilterTxSizes over its area; mi_tx_* are t's, which holds still in the clock mi_tx_we is high)
+            if (fin_on) begin
+                bdf_wr[bdf_a_fin] <= 1'b1;
+                if (fin_last) begin fin_on <= 1'b0; fy <= '0; end else fy <= fy + 5'd1;
+            end
+            if (mi_pend && !mi_tx_busy && !mi_tx_we) begin mi_tx_we <= 1'b1; mi_pend <= 1'b0; end
             case (rs)
-                R_IDLE: if (tx_take) begin
-                    t <= ev_tx; t_slot <= ev_slot; rs <= R_SETUP; tx_quiet <= tx_nowr;
-                end else if (ii_req) begin
+                R_IDLE: if (ii_req && !tx_take) begin
                     tx_quiet <= 1'b0;
                     // inter-intra: the intra prediction of the plane block through the edge / ipred flow
                     t <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz, txtype: 4'd0, skip: 1'b1, lossless: 1'b0, nnz: 11'd0};
                     ii_run <= 1'b1; rs <= R_SETUP;
                 end
                 R_SETUP: begin
+                    if (!ii_run) begin
+                        fin_on <= 1'b1; mi_pend <= 1'b1;
+                        if (t.plane == 2'd0) begin max_luma_w <= t.x + PXW'(tw_px); max_luma_h <= t.y + PXW'(th_px); end
+                    end
                     ci <= 7'd0; cj <= 7'd0; px_valid <= 1'b0; ek <= 9'd0; ep_valid <= 1'b0;
                     cl_k <= 2'd0; cl_dy <= 1'b0; cl_end <= 1'b0;
                     n_above <= 9'(tw_px) + (need_ar ? 9'(th_px) : 9'd0);
@@ -2221,7 +2252,7 @@ module recon_top
                 // reads the state counters by index)
                 R_RESID: begin
                     ci <= 7'd0; cj <= 7'd0; p_valid <= 1'b0;
-                    if (t.skip || t.nnz == 11'd0) rs <= R_FIN;
+                    if (tx_none) rs <= bk_ok ? R_IDLE : R_MIW;
                     else if (xs == X_RDY) begin aro <= aro0; rs <= R_ADD; end
                 end
                 R_ADD: begin                             // read the run at (row ci, offset aro); an earlier run is added and written this cycle
@@ -2235,24 +2266,17 @@ module recon_top
                 R_ADD_LAST: begin p_valid <= 1'b0; rs <= R_ADD_LAST2; end
                 R_ADD_LAST2: begin rs <= R_ADD_LAST3; end
                 R_ADD_LAST3: begin rs <= R_ADD_LAST4; end
-                R_ADD_LAST4: begin rs <= R_FIN; end          // one more drain state: the last prediction lands a cycle later
-                // ---- bookkeeping + ack
-                R_FIN: begin
-                    // mark the block's area: one row per clock, rows sb_row_p+1 .. sb_row_p+step_y (the RAM write
-                    // and the row read on port A follow fy above)
-                    bdf_wr[bdf_a_fin] <= 1'b1;
-                    if (t.plane == 2'd0) begin max_luma_w <= t.x + PXW'(tw_px); max_luma_h <= t.y + PXW'(th_px); end
-                    if (fy + 5'd1 >= step_y) begin fy <= '0; rs <= R_MIW; end
-                    else fy <= fy + 5'd1;
-                end
-                R_MIW: if (!mi_tx_busy && !mi_tx_we) begin       // LoopfilterTxSizes over the transform block's area
-                    mi_tx_we <= 1'b1; tx_ack <= 1'b1; rs <= R_IDLE;
-                end
+                R_ADD_LAST4: rs <= bk_ok ? R_IDLE : R_MIW;      // one more drain state: the last run is written in this clock
+                // ---- the block's samples are written, its bookkeeping is not done (R_FIN is no longer entered: the name stays
+                // because the host reads the state counters by index)
+                R_MIW: if (bk_ok) rs <= R_IDLE;
                 default: rs <= R_IDLE;
             endcase
+            // a transform event is taken, from R_IDLE or in the last clock of the block before (tx_open)
+            if (tx_take) begin t <= ev_tx; t_slot <= ev_slot; rs <= R_SETUP; tx_quiet <= tx_nowr; end
             // ---- the residual path of the transform block in t, beside the block FSM's prediction states (K60-206):
             // clear the transform's array, pop and dequantise the block's non-zero coefficients, run the transform,
-            // hold the result until the add has read it (R_FIN). It reads nothing of the picture or the prediction.
+            // hold the result until the add has read it. It reads nothing of the picture or the prediction.
             case (xs)
                 X_IDLE: if (!t.skip && t.nnz != 11'd0 && ((rs == R_SETUP && !ii_run && !xs_pal) || rs == R_PAL_LAST)) xs <= X_CLR;
                 X_CLR: begin d_valid <= 1'b0; sd_valid <= 1'b0; dq_n <= 11'd0; xs <= X_DQ; end   // itx coefficient array cleared this cycle (itx_clr)
@@ -2266,7 +2290,7 @@ module recon_top
                 X_DQ_LAST2: xs <= X_START;
                 X_START: begin itx_start <= 1'b1; xs <= X_W; end   // the last coefficient lands this cycle
                 X_W: if (itx_done) xs <= X_RDY;
-                X_RDY: if (rs == R_FIN) xs <= X_IDLE;
+                X_RDY: if (rs == R_ADD_LAST2) xs <= X_IDLE;       // the last run's residual is read in this clock (res_addr from the p2 stage)
                 default: xs <= X_IDLE;
             endcase
         end
