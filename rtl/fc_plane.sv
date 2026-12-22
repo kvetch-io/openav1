@@ -155,6 +155,9 @@ module fc_plane
         .out_valid(ri_valid), .out_ready(ri_ready), .out_data({ri_y, ri_line}), .free(ff_free));
     // super-resolution (7.16) sits in front of restoration: on CDEF's lines and on the deblocked boundary lines.
     // Behind it everything is in the upscaled picture's columns. Without super-resolution both upscalers are wires.
+    // The picture lines are upscaled a whole segment a clock. The boundary lines are four of every stripe's 64 (32)
+    // lines and take 2 samples a clock (K60-29): a column of them, at most four clocks a line, is done before the
+    // column's picture lines are, so the line store is written before restoration reads it (checked at the end of this file).
     logic [PXW-1:0] dw_p, max_x_p;
     logic [CW:0]    n_seg, n_seg_up, n_col_lr;
     logic signed [8:0] y_last;               // a column's last line from CDEF, counted from the band's first line
@@ -178,7 +181,7 @@ module fc_plane
     lr_bconv #(.CW(CW)) u_bc (.clk, .rst, .ssx, .ssy, .band_start, .row0(prow0), .n_blk, .last_band,
         .in_valid(lo_valid && cd_ready), .in_ready(bc_ready), .in_blk(lo_blk), .in_col(lo_col), .in_row(lo_row),
         .out_valid(bc_v), .out_ready(bc_rdy), .out_line(bc_line), .out_tag(bc_tag), .out_last(bc_last));
-    sr_stream #(.CW(CW)) u_srb (.clk, .rst, .bit_depth(hdr.bit_depth), .use_sr(hdr.use_superres), .ssx, .down_w(dw_p), .up_w(fw_p), .max_x(max_x_p),
+    sr_stream #(.CW(CW), .NL(2)) u_srb (.clk, .rst, .bit_depth(hdr.bit_depth), .use_sr(hdr.use_superres), .ssx, .down_w(dw_p), .up_w(fw_p), .max_x(max_x_p),
         .band_start, .n_seg_in(n_seg), .n_seg_out(), .busy(sb_busy),
         .in_valid(bc_v), .in_ready(bc_rdy), .in_line(bc_line), .in_tag(bc_tag), .in_last(bc_last),
         .out_valid(bu_v), .out_ready(1'b1), .out_line(bu_line), .out_tag(bu_tag), .out_last(bu_last));
@@ -204,4 +207,22 @@ module fc_plane
             if (act && done_l && !f_busy && !s_busy && !c_busy && !r_busy && !sa_busy && !sb_busy && !bc_v) begin act <= 1'b0; done_l <= 1'b0; band_done <= 1'b1; end
         end
     end
+`ifndef SYNTHESIS
+    // Restoration copies a boundary's lines out of the store without asking whether they are there: every line it copies
+    // that lies in the coded picture must have been written in this band or the one before (a slot's last use is at least
+    // two bands older), whatever the upscaler of the boundary lines took
+    int band_n;
+    int wr_band [4][4][1 << (CW - 1)];       // [line][boundary modulo 4][segment column]: the band that wrote it
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            band_n <= 4;
+            for (int l = 0; l < 4; l++) for (int k = 0; k < 4; k++) for (int c = 0; c < (1 << (CW - 1)); c++) wr_band[l][k][c] <= 0;
+        end else if (band_start) band_n <= band_n + 1;
+        if (!rst && bu_v) wr_band[bu_tag[1:0]][bu_tag[3:2]][u_bs.w_seg[CW-2:0]] <= band_n;
+        if (!rst && u_lr.ast == 2'd1)
+            for (int l = 0; l < 4; l++)
+                if (32'(u_lr.a_s) + l - 2 < 32'(u_lr.hcod) && wr_band[l][bl_k[1:0]][u_bs.r_seg] < band_n - 1)
+                    $fatal(1, "fc_plane: restoration reads line %0d of boundary %0d at segment column %0d before it is written", l, bl_k, u_bs.r_seg);
+    end
+`endif
 endmodule

@@ -79,6 +79,8 @@ if top == "lr_wiener_tb_top" and os.environ.get("LW_N"):       # lanes of the Wi
     params["N"] = int(os.environ["LW_N"])
 if top == "cdef_row" and os.environ.get("CR_N"):                # lanes of the CDEF line filter
     params["N"] = int(os.environ["CR_N"])
+if top == "sr_stream" and os.environ.get("SR_NL"):                # samples the upscaler filters a clock (8, 4, 2)
+    params["NL"] = int(os.environ["SR_NL"])
 if top == "cdef_stream" and os.environ.get("CDEF_NL"):           # lanes of the CDEF stage's line filter (4: the chroma planes' build)
     params["NL"] = int(os.environ["CDEF_NL"])
 if top == "lf_filt" and os.environ.get("LFF_PIPE") == "1":      # the deblocking sample filter in its two-stage form
