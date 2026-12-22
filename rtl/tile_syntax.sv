@@ -4,8 +4,8 @@
 // transform-block records stream out (tx_done held until tx_ack), and the non-zero coefficients of the transform
 // blocks wait in coef_rd's coefficient store, popped in record order through cq_pop / cq_data.
 //
-// Palette blocks are held after their record (pal_hold) until blk_ack, so the colour index map can be read
-// through pm_* (pm_plane/pm_x/pm_y -> pm_idx, 1-cycle latency) before the next block overwrites it.
+// The colour index maps of the last four palette blocks are kept and read through pm_* (pm_slot/pm_plane/pm_x/pm_y ->
+// pm_idx, 1-cycle latency); a palette block ends in pal_hold until blk_ack says that a slot is free for the next one.
 // Intra block copy is decoded (mv_mem holds the frame's motion info for the MV stacks). Inter frames: not yet.
 module tile_syntax
   import cdf_map_pkg::*;
@@ -69,9 +69,11 @@ module tile_syntax
     output logic [30:0]       cq_data,         // {position[9:0], value[20:0]}
     output logic [$clog2(CQ_DEPTH):0] cq_count,   // entries held
     output logic              cq_wait,         // a transform block waits for room in the store
-    // palette colour map of the block held on pal_hold
+    // palette colour maps: a palette block ends in pal_hold until blk_ack says a slot is free for the next (four slots,
+    // used in turn from slot 0 at the tile start; tile_engines keeps the count)
     output logic              pal_hold,
     input  logic              blk_ack,
+    input  logic [1:0]        pm_slot,         // the colour-map slot read
     input  logic              pm_plane,
     input  logic [5:0]        pm_x, pm_y,
     output logic [2:0]        pm_idx
@@ -201,7 +203,7 @@ module tile_syntax
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
     blk_syntax u_blk (.clk, .rst, .hdr, .ihdr, .sb_start, .tile_start, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .busy(),
-                      .blk_info, .blk_done, .blk_rec, .unsupported(b_unsup), .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold,
+                      .blk_info, .blk_done, .blk_rec, .unsupported(b_unsup), .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
                       .pm_plane, .pm_x, .pm_y, .pm_idx,
                       .sq_go(bq_go), .sq_addr(bq_addr), .sq_n(bq_n), .sq_kind(bq_kind), .sq_done(k_done), .sq_sym(k_sym),

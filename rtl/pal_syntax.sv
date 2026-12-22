@@ -41,6 +41,9 @@ module pal_syntax
     output logic [3:0]  pal_y, pal_uv,
     output logic [95:0] col_y, col_u, col_v,    // 8 x 12 bits, colour k at [12k +: 12]
     // colour map read port (1-cycle latency)
+    input  logic        map_reset,              // tile start: the next map goes to slot 0
+    input  logic        map_next,               // this block's map is complete: the next one goes to the next slot
+    input  logic [1:0]  pm_slot,                // the slot read
     input  logic        pm_plane,
     input  logic [5:0]  pm_x, pm_y,
     output logic [2:0]  pm_idx,
@@ -88,7 +91,8 @@ module pal_syntax
     logic [15:0] lit_val;
     // tokens
     logic [6:0]  tw, th;                         // onscreen plane dims
-    logic [6:0]  tw_p [2], th_p [2];             // the same per plane, kept for the map read port
+    logic [6:0]  tw_p [4][2], th_p [4][2];       // the same per map slot and plane, kept for the map read port
+    logic [1:0]  mslot;                          // the slot being written
     logic [7:0]  di;                             // diagonal index i
     logic [6:0]  dj, djmin;                      // column j and its lower bound on this diagonal
     logic [2:0]  d1 [64];
@@ -100,9 +104,12 @@ module pal_syntax
     // One array for both maps, the plane as the address's top bit (K60-184): as two arrays behind one output register
     // the read had a multiplexer between the arrays and the register, which no memory has inside it, so for a chip
     // both maps were flip-flops (24,576 a tile engine).
-    logic [2:0]  cmap [0:8191];                    // {0, row, column}: the luma map; {1, row, column}: the chroma map
+    // Four slots (K60-213), so that the engine decodes on while reconstruction still paints from the maps of up to
+    // three earlier palette blocks. tile_engines counts the slots in use and names the one read.
+    logic [2:0]  cmap [0:32767];                   // {slot, 0, row, column}: the luma map; {slot, 1, row, column}: the chroma map
     logic        cm_we; logic [11:0] cm_addr; logic [2:0] cm_data;
-    always_ff @(posedge clk) if (cm_we) cmap[{pl, cm_addr}] <= cm_data;
+    always_ff @(posedge clk) if (cm_we) cmap[{mslot, pl, cm_addr}] <= cm_data;
+    always_ff @(posedge clk) if (rst || map_reset) mslot <= 2'd0; else if (map_next) mslot <= mslot + 2'd1;
 
     // ---------------------------------------------------------------- helpers
     function automatic logic [3:0] ceil_log2(input logic [12:0] x);
@@ -279,10 +286,10 @@ module pal_syntax
     // offscreen positions read the last onscreen column / row (the spec's ColorMap replication)
     logic [5:0] pm_xc, pm_yc;
     always_comb begin
-        pm_xc = (7'(pm_x) >= tw_p[pm_plane]) ? 6'(tw_p[pm_plane] - 7'd1) : pm_x;
-        pm_yc = (7'(pm_y) >= th_p[pm_plane]) ? 6'(th_p[pm_plane] - 7'd1) : pm_y;
+        pm_xc = (7'(pm_x) >= tw_p[pm_slot][pm_plane]) ? 6'(tw_p[pm_slot][pm_plane] - 7'd1) : pm_x;
+        pm_yc = (7'(pm_y) >= th_p[pm_slot][pm_plane]) ? 6'(th_p[pm_slot][pm_plane] - 7'd1) : pm_y;
     end
-    always_ff @(posedge clk) pm_idx <= cmap[{pm_plane, pm_yc, pm_xc}];
+    always_ff @(posedge clk) pm_idx <= cmap[{pm_slot, pm_plane, pm_yc, pm_xc}];
     // colour-map write: the first colour (index 0) from the literal states, then one pixel per diagonal step
     always_comb begin
         logic [3:0] v;
@@ -423,8 +430,8 @@ module pal_syntax
                     n <= pl ? pal_uv : pal_y;
                     tw <= pl ? 7'(os_w >> hdr.ssx) + ((hdr.ssx && blk_w(bs) == 8'd4) ? 7'd2 : 7'd0) : 7'(os_w);
                     th <= pl ? 7'(os_h >> hdr.ssy) + ((hdr.ssy && blk_h(bs) == 8'd4) ? 7'd2 : 7'd0) : 7'(os_h);
-                    tw_p[pl] <= pl ? 7'(os_w >> hdr.ssx) + ((hdr.ssx && blk_w(bs) == 8'd4) ? 7'd2 : 7'd0) : 7'(os_w);
-                    th_p[pl] <= pl ? 7'(os_h >> hdr.ssy) + ((hdr.ssy && blk_h(bs) == 8'd4) ? 7'd2 : 7'd0) : 7'(os_h);
+                    tw_p[mslot][pl] <= pl ? 7'(os_w >> hdr.ssx) + ((hdr.ssx && blk_w(bs) == 8'd4) ? 7'd2 : 7'd0) : 7'(os_w);
+                    th_p[mslot][pl] <= pl ? 7'(os_h >> hdr.ssy) + ((hdr.ssy && blk_h(bs) == 8'd4) ? 7'd2 : 7'd0) : 7'(os_h);
                     st <= T_NS;
                 end
                 T_NS: begin

@@ -4,7 +4,7 @@
 // the inter transform-size tree (read_var_tx_size), inter transform types and the transform_tree residual
 // walk (leaf list). One symbol at a time through the shared symbol sequencer; neighbour
 // contexts from blk_ctx. A block with a palette is held (pal_hold) after its record is complete until
-// blk_ack, so the colour index map can be read through pm_* before the next block overwrites it.
+// blk_ack, which says that a colour-map slot is free for the next one (pal_syntax keeps four, K60-213).
 module blk_syntax
   import cdf_map_pkg::*;
   import blk_tables_pkg::*;
@@ -30,13 +30,14 @@ module blk_syntax
     output logic        tx_done,              // held until tx_ack
     output tx_rec_t     tx_rec,
     input  logic        tx_ack,
-    input  logic        blk_ack,              // releases a palette block held on pal_hold
+    input  logic        blk_ack,              // a colour-map slot is free: ends pal_hold
     output logic        pal_hold,
     // palette: neighbour palettes in, this block's palette out (to blk_ctx), colour map read port
     input  logic [3:0]  a_pal_y, l_pal_y, a_pal_uv, l_pal_uv,
     input  logic [95:0] a_col_y, l_col_y, a_col_u, l_col_u,
     output logic [3:0]  w_pal_y, w_pal_uv,
     output logic [95:0] w_col_y, w_col_u,
+    input  logic [1:0]  pm_slot,              // the colour-map slot read
     input  logic        pm_plane,
     input  logic [5:0]  pm_x, pm_y,
     output logic [2:0]  pm_idx,
@@ -418,7 +419,7 @@ module blk_syntax
         os_w = (rem_w < PXW'(bwp)) ? rem_w[7:0] : bwp;
         os_h = (rem_h < PXW'(bhp)) ? rem_h[7:0] : bhp;
     end
-    pal_syntax u_pal (.clk, .rst, .hdr, .clr(pal_clr),
+    pal_syntax u_pal (.clk, .rst, .hdr, .clr(pal_clr), .map_reset(tile_start), .map_next(pal_hold && blk_ack), .pm_slot,
                       .start_mi(pal_start_mi), .bs, .ymode, .uvmode, .hc, .avail_u, .avail_l, .br,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .done_mi(pal_done_mi),
                       .start_tok(pal_start_tok), .os_w, .os_h, .done_tok(pal_done_tok),
@@ -1752,7 +1753,7 @@ module blk_syntax
                 // ---- block end
                 S_END: if (!ctx_wbusy) begin ctx_we <= 1'b1; st <= S_END_W; end
                 S_END_W: st <= has_pal ? S_HOLD : S_DONE;
-                S_HOLD: if (blk_ack) st <= S_DONE;          // colour map readable through pm_* meanwhile
+                S_HOLD: if (blk_ack) st <= S_DONE;          // waits for a free colour-map slot (tile_engines)
                 S_DONE: begin blk_done <= 1'b1; st <= S_IDLE; end
                 // ---- literal reader: lit_n equiprobable bools, MSB first
                 S_LIT: begin

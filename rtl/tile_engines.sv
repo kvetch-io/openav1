@@ -122,6 +122,7 @@ module tile_engines
     logic [$clog2(CQ_DEPTH):0] e_cq_count [TE];
     logic [TE-1:0] e_cq_pop, e_cq_wait;
     logic [2:0]  e_pm_idx [TE];
+    logic [1:0]  pm_slot [TE];                                // the colour-map slot reconstruction reads, per engine
     logic [245:0] e_rb_data [TE];
     logic        e_start [TE];
     // each engine's deep store (ev_store) and what it offers its queue
@@ -201,7 +202,7 @@ module tile_engines
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_rec(e_blk_rec[e]),
             .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_done(e_lr_done[e]), .lr_rec(e_lr_rec[e]),
             .cq_pop(e_cq_pop[e]), .cq_data(e_cq_data[e]), .cq_count(e_cq_count[e]), .cq_wait(e_cq_wait[e]),
-            .pal_hold(e_pal_hold[e]), .blk_ack(e_blk_ack[e]), .pm_plane, .pm_x, .pm_y, .pm_idx(e_pm_idx[e]));
+            .pal_hold(e_pal_hold[e]), .blk_ack(e_blk_ack[e]), .pm_slot(pm_slot[e]), .pm_plane, .pm_x, .pm_y, .pm_idx(e_pm_idx[e]));
         ev_store #(.EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_es (
                       .clk, .rst, .flush(e_start[e]), .sb_start(e_sb_start[e]), .sb_r(e_sb_r[e]), .sb_c(e_sb_c[e]),
                       .blk_info(e_blk_info[e]), .blk_rec(e_blk_rec[e]), .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]),
@@ -356,12 +357,6 @@ module tile_engines
         h_nb_pop = '0; h_nb_pop[cur] = nb_pop && nb_valid;
         h_nb_sb_ack = '0; h_nb_sb_ack[cur] = nb_sb_ack && nb_sb;
         e_cq_pop = '0; e_cq_pop[cur] = cq_pop;
-        // a held palette block (its colour map lives in the syntax stage) is released once ITS engine's store and
-        // queue have drained and reconstruction is idle (the pop's busy may follow a cycle later). dec_top's old engine-blind
-        // "queue drained" (!ev_valid) also held while the head was a next-row superblock start kept back from
-        // reconstruction (new_row): the ack then let the engine decode on, and its next palette block overwrote the
-        // map before the held block was painted (test7218 frame 10 / test8334 frame 3, column 0, 2026-10-28)
-        for (int e = 0; e < TE; e++) e_blk_ack[e] = e_pal_hold[e] && !q_any[e] && !rc_busy && !pop_q;
     end
     assign cq_data  = e_cq_data[cur];
     assign cq_wait  = e_cq_wait[cur];
@@ -374,6 +369,37 @@ module tile_engines
         rc_col_start <= hdr_e[cur_nx].mi_col_start;
         rc_col_end   <= hdr_e[cur_nx].mi_col_end;
     end
+    // Colour-map slots (K60-213): pal_syntax keeps the maps of an engine's last four palette blocks, written in turn. Per
+    // engine: pm_made = palette block records pushed, pm_seen = palette block records popped at the head, pm_rel = slots
+    // free again (all counted from the tile start, modulo 8). Reconstruction loads a transform record in the clock it
+    // pops it and works on one at a time, so at such a pop every earlier block is painted: the slots before the popped
+    // record's block are free, and that block's slot is the one to read until the next pop. An engine passes a palette
+    // block once a slot is free for the next one. (Until 2026-12-22 there was one map, held until the engine's store had
+    // drained and reconstruction was idle; test7218 frame 10 and test8334 frame 3 catch a map overwritten too early.)
+    logic [2:0] pm_made [TE], pm_seen [TE], pm_rel [TE];
+    logic       pm_hpal [TE];                                 // the block whose records are at the head has a palette
+    always_ff @(posedge clk) begin
+        for (int e = 0; e < TE; e++) begin
+            if (rst || e_start[e]) begin
+                pm_made[e] <= '0; pm_seen[e] <= '0; pm_rel[e] <= '0; pm_hpal[e] <= 1'b0; pm_slot[e] <= '0;
+            end else begin
+                if (e_blk_info[e] && (e_blk_rec[e].pal_y != 4'd0 || e_blk_rec[e].pal_uv != 4'd0)) pm_made[e] <= pm_made[e] + 3'd1;
+                if (h_pop[e] && h_kind[e] == 2'd1) begin
+                    pm_hpal[e] <= (h_blk[e].pal_y != 4'd0) || (h_blk[e].pal_uv != 4'd0);
+                    if (h_blk[e].pal_y != 4'd0 || h_blk[e].pal_uv != 4'd0) pm_seen[e] <= pm_seen[e] + 3'd1;
+                end
+                if (h_pop[e] && h_kind[e] == 2'd0) begin
+                    pm_rel[e] <= pm_seen[e] - 3'(pm_hpal[e]);
+                    pm_slot[e] <= 2'(pm_seen[e] - 3'd1);
+                end
+            end
+        end
+    end
+    always_comb for (int e = 0; e < TE; e++) e_blk_ack[e] = e_pal_hold[e] && (3'(pm_made[e] - pm_rel[e]) < 3'd4);
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst) for (int e = 0; e < TE; e++)
+        if (3'(pm_made[e] - pm_rel[e]) > 3'd4) $fatal(1, "tile_engines: engine %0d has %0d colour maps in use, four slots", e, 3'(pm_made[e] - pm_rel[e]));
+`endif
     assign pm_idx   = e_pm_idx[cur];
     assign blk_done = e_blk_done[cur];
     assign blk_rec  = e_blk_rec[cur];

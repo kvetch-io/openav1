@@ -323,8 +323,7 @@ module dec_top
                    .cq_pop, .cq_data, .cq_wait, .pm_plane, .pm_x, .pm_y, .pm_idx,
                    .lr_done, .lr_rec, .blk_done, .blk_rec, .tx_done, .tx_rec, .tx_ack);
     // deep store and event queue (inside tile_engines, one each per engine): the syntax decoder runs ahead of
-    // reconstruction; a palette block is released (blk_ack, per engine inside tile_engines) only once its engine's store and queue have drained and
-    // reconstruction is idle, because its colour map lives in the syntax stage
+    // reconstruction, past palette blocks too while a colour-map slot is free (tile_engines, K60-213)
     logic [31:0] rc_perf_val;
     logic [3:0] cdr_val; mi_lf_t cd_rd_info;
 

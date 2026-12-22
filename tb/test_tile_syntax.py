@@ -340,7 +340,7 @@ async def tile_vs_model(dut):
                 dut.phase.value = 0
         dut.phase.value = 0
         cocotb.start_soon(phase_gen())
-    for s in ("in_valid", "in_eos", "def_we", "rb_en", "rb_addr", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_plane", "pm_x", "pm_y",
+    for s in ("in_valid", "in_eos", "def_we", "rb_en", "rb_addr", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_slot", "pm_plane", "pm_x", "pm_y",
               "mf_we", "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "sp_we", "sp_wrow", "sp_wwc", "sp_wdata", "sb_hold"):
         if hasattr(dut, s):
             getattr(dut, s).value = 0
@@ -489,6 +489,7 @@ async def tile_vs_model(dut):
                 symlog.clear()
                 nblog.clear()
                 pbase = prof_read(dut) if PROF else None
+                pal_slot = 0                       # colour-map slots are used in turn from the tile start (K60-213)
                 dut.tile_start.value = 1
                 await RisingEdge(dut.clk)
                 await Timer(1, "ns")
@@ -614,6 +615,7 @@ async def collect(dut, dec, tag0, stats):
                     assert blk_i < len(dec.blocks), f"{tag0}: RTL holds a palette block beyond the model's last block"
                     m = dec.blocks[blk_i]
                     await Timer(1, "ns")
+                    dut.pm_slot.value = pal_slot
                     for plane, size_key, cmap_key in ((0, "pal_y", "cmap_y"), (1, "pal_uv", "cmap_uv")):
                         if got[size_key] == 0:
                             continue
@@ -642,6 +644,7 @@ async def collect(dut, dec, tag0, stats):
                         assert not bad, f"{tag0} block {blk_i} at ({m['r']},{m['c']}) plane {plane}: {len(bad)} colour-map mismatches (y, x, rtl, model), first {bad[:8]}"
                         stats["palpix"] += osw * osh
                     stats["palblocks"] += 1
+                    pal_slot = (pal_slot + 1) % 4
                     dut.blk_ack.value = 1
                     await RisingEdge(dut.clk)
                     await Timer(1, "ns")
