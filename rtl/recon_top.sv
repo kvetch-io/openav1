@@ -90,11 +90,9 @@ module recon_top
     output logic [2:0]  mi_cd_idx,
     // frame buffer (single port, registered read)
     output logic        fb_re,
-    output logic        fb_we,
     output logic [1:0]  fb_plane,
     output logic [FBX-1:0] fb_x,
     output logic [FBY-1:0] fb_y,
-    output logic [11:0] fb_wdata,
     input  logic [11:0] fb_rdata,
     input  logic [47:0] fb_rdata4,            // aligned group of 4 samples containing fb_x (with fb_re)
     output logic        fb_r16,               // the read also asks for the aligned run of 16 samples containing fb_x (K60-139)
@@ -105,7 +103,7 @@ module recon_top
     input  logic        el_sel,
     input  logic [11:0] el_rdata,
     input  logic [47:0] el_rdata4,
-    // frame buffer write port (all of this stage's writes; fb_we stays 0)
+    // frame buffer write port (all of this stage's single-sample writes; fb_* above only reads)
     output logic        fb2_we,
     output logic [1:0]  fb2_plane,
     output logic [FBX-1:0] fb2_x,
@@ -2033,7 +2031,7 @@ module recon_top
 `endif
     // ---------------------------------------------------------------- combinational outputs
     always_comb begin
-        fb_re = 1'b0; fb_we = 1'b0; fb_plane = t.plane; fb_x = '0; fb_y = '0; fb_wdata = 12'd0; fb_edge = 1'b0;
+        fb_re = 1'b0; fb_plane = t.plane; fb_x = '0; fb_y = '0; fb_edge = 1'b0;
         fb2_we = 1'b0; fb2_plane = t.plane; fb2_x = '0; fb2_y = '0; fb2_wdata = 12'd0;
         fb4_we = 1'b0; fb4_plane = t.plane; fb4_x = '0; fb4_y = '0; fb4_wdata = 48'd0; fb4_be = 4'hF;
         fb_r16 = 1'b0; fb16_we = 1'b0; fb16_plane = t.plane; fb16_x = '0; fb16_y = '0; fb16_wdata = '0; fb16_be = '0;
