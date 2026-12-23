@@ -362,7 +362,7 @@ module lr_stream
     end
 
     // ---------------------------------------------------------------- horizontal pass, the last lines, vertical pass
-    logic [8*21-1:0] h_out;
+    logic [127:0] h_out;
     lr_wiener_h #(.N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
 
     // ---------------------------------------------------------------- self-guided: the engine
@@ -447,24 +447,21 @@ module lr_stream
     logic               cy_we;
     logic [SRW-1:0]     sr, sr_b, sr_n;      // line j (0 the newest) at bits j * 128
     logic [RSW-1:0]     rs, rs_b, rs_n;
-    logic [127:0]       h16;
-    logic [7*8*21-1:0]  hv;
+    logic [7*128-1:0]   hv;
     logic [2:0]         fill, fill_b, fill_n;
     logic               fire;
     logic [YW-1:0]      oy, oy_b;            // the line the vertical pass gives next
     always_comb begin
-        for (int l = 0; l < 8; l++) h16[l * 16 +: 16] = h_out[l * 21 +: 16];
         sg_ev = sg_done && !sgt.rpl;
         ev = sg_ev ? sgt : p4;
         ev_v = sg_ev || (p4.v && !p4.sgr);
         ev_raw = sg_ev ? sg_raw : raw4;
         sr_b = ev.load ? cy_q[SRW-1:0] : sr;
         rs_b = ev.load ? cy_q[PXL +: RSW] : rs;
-        sr_n = {sr_b[SRW-129:0], h16};
+        sr_n = {sr_b[SRW-129:0], h_out};
         rs_n = {rs_b[RSW-97:0], ev_raw};
-        for (int r = 0; r < 6; r++)
-            for (int l = 0; l < 8; l++) hv[(r * 8 + l) * 21 +: 21] = 21'(signed'(sr_b[((5 - r) * 8 + l) * 16 +: 16]));
-        for (int l = 0; l < 8; l++) hv[(48 + l) * 21 +: 21] = 21'(signed'(h16[l * 16 +: 16]));
+        for (int r = 0; r < 6; r++) hv[r * 128 +: 128] = sr_b[(5 - r) * 128 +: 128];
+        hv[6 * 128 +: 128] = h_out;
         fill_b = ev.load ? 3'd6 : fill;
         fill_n = ev.seed ? 3'd1 : (fill_b == 3'd7) ? 3'd7 : fill_b + 3'd1;
         fire = ev_v && !sg_ev && (fill_n == 3'd7);

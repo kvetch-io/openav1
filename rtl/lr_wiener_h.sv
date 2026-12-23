@@ -11,30 +11,33 @@ module lr_wiener_h
     input  logic [20:0]           coef,        // the horizontal filter's c0, c1, c2
     input  logic [(N+6)*12-1:0]   px,          // source samples x - 3 .. x + N + 2
     output logic                  v_out,
-    output logic [N*21-1:0]       out          // N signed 21-bit intermediates
+    output logic [N*WIW-1:0]      out          // N signed intermediates
 );
-    logic [3:0]  round0;
-    logic signed [20:0] w_offset, w_limit;
+    logic bd12;
+    logic signed [19:0] lo, hi;                // the clamp: -offset .. limit - offset
     always_comb begin
-        round0 = (bd == 4'd12) ? 4'd5 : 4'd3;
-        w_offset = 21'sd1 <<< (bd + 4'd7 - round0 - 4'd1);
-        w_limit = (21'sd1 <<< (bd + 4'd8 - round0)) - 21'sd1;
+        bd12 = (bd == 4'd12);
+        lo = (bd == 4'd8) ? -20'sd2048 : -20'sd8192;
+        hi = (bd == 4'd8) ? 20'sd6143 : 20'sd24575;
     end
-    logic signed [9:0] hf [0:6];
-    always_comb for (int t = 0; t < 7; t++) hf[t] = wcoef(coef, 3'(t));
+    logic signed [4:0] c0; logic signed [5:0] c1; logic signed [6:0] c2;
+    assign c0 = coef[4:0]; assign c1 = coef[12:7]; assign c2 = coef[20:14];
     logic v1;
-    logic signed [30:0] pa [N], pb [N];
+    logic signed [20:0] pa [N], pb [N];
     always_ff @(posedge clk) begin
         v1 <= v_in && !rst; v_out <= v1 && !rst;
         for (int l = 0; l < N; l++) begin
-            logic signed [30:0] a, b, s, v;
-            a = 31'sd0; b = 31'sd0;
-            for (int t = 0; t < 4; t++) a = a + 31'(hf[t]) * 31'(signed'({19'b0, px[(l + t) * 12 +: 12]}));
-            for (int t = 4; t < 7; t++) b = b + 31'(hf[t]) * 31'(signed'({19'b0, px[(l + t) * 12 +: 12]}));
-            pa[l] <= a; pb[l] <= b;
-            s = pa[l] + pb[l];
-            v = (s + (31'sd1 <<< (round0 - 4'd1))) >>> round0;
-            out[l * 21 +: 21] <= (v < -31'(w_offset)) ? -w_offset : (v > 31'(w_limit) - 31'(w_offset)) ? 21'(w_limit - w_offset) : 21'(v);
+            logic signed [13:0] d [0:2]; logic signed [21:0] s; logic signed [19:0] v;
+            for (int t = 0; t < 3; t++)
+                d[t] = 14'(px[(l + t) * 12 +: 12]) + 14'(px[(l + 6 - t) * 12 +: 12]) - 14'({px[(l + 3) * 12 +: 12], 1'b0});
+            pa[l] <= 21'({px[(l + 3) * 12 +: 12], 7'd0}) + 21'(c0) * 21'(d[0]);
+            pb[l] <= 21'(c1) * 21'(d[1]) + 21'(c2) * 21'(d[2]);
+            s = 22'(pa[l]) + 22'(pb[l]) + (bd12 ? 22'sd16 : 22'sd4);
+            v = bd12 ? 20'(s >>> 5) : 20'(s >>> 3);
+            out[l * WIW +: WIW] <= (v < lo) ? WIW'(lo) : (v > hi) ? WIW'(hi) : WIW'(v);
         end
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (v_in && !rst && !coef_ok(coef)) $fatal(1, "lr_wiener_h: coefficients %h outside read_lr_unit's ranges", coef);
+`endif
 endmodule

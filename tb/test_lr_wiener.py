@@ -27,7 +27,7 @@ async def lr_wiener_vs_model(dut):
     dut.rst.value = 0
     await RisingEdge(dut.clk); await Timer(1, "ns")
     expect = []; seen = [0]; last_bd = [0]
-    stats = dict(blocks=0, lines=0, changed=0, stripe_edge=0, plane_edge=0, clamped_out=0)
+    stats = dict(blocks=0, lines=0, changed=0, stripe_edge=0, plane_edge=0, clamped_out=0, extreme=0)
 
     async def monitor():
         while True:
@@ -47,17 +47,26 @@ async def lr_wiener_vs_model(dut):
         mk = lambda: [[max(0, min(mx, base + rng.randint(-nz, nz))) for _ in range(W)] for _ in range(H)]
         if rng.random() < 0.15:                              # extremes, to reach the clamps
             mk = lambda: [[rng.choice([0, mx]) for _ in range(W)] for _ in range(H)]
+        vc = [rng.randint(-5, 10), rng.randint(-23, 8), rng.randint(-17, 46)]
+        hc = [rng.randint(-5, 10), rng.randint(-23, 8), rng.randint(-17, 46)]
+        row = rng.randrange(H // 4); col = rng.randrange(0, W // 4, N // 4)
+        if rng.random() < 0.2:                               # the largest sums: taps at the ends of their ranges and, for one
+            vc, hc = ([rng.choice(e) for e in ((-5, 10), (-23, 8), (-17, 46))] for _ in range(2))
+            taps = lambda c: c + [128 - 2 * sum(c)] + c[::-1]    # position, every sample at the end that adds to them
+            hi = rng.random() < 0.5; xs = col * 4 + rng.randrange(N); ys = row * 4 + rng.randrange(4)
+            def far(y, x):
+                t = taps(hc)[(x - xs + 3) % 7] * taps(vc)[(y - ys + 3) % 7]
+                return mx if (t > 0) == hi else 0
+            mk = lambda: [[far(y, x) for x in range(W)] for y in range(H)]
+            stats["extreme"] += 1
         cur, cdef = mk(), mk()
         hdr = types.SimpleNamespace(BitDepth=bd, FrameHeight=H, UpscaledWidth=W, subsampling_x=0, subsampling_y=0, NumPlanes=1,
                                     LoopRestorationSize=[64], FrameRestorationType=[1])
-        vc = [rng.randint(-5, 10), rng.randint(-23, 8), rng.randint(-17, 46)]
-        hc = [rng.randint(-5, 10), rng.randint(-23, 8), rng.randint(-17, 46)]
         keys = {(0, ur, uc): 1 for ur in range(4) for uc in range(4)}
         state = types.SimpleNamespace(LrType=keys, LrWiener={k: [vc, hc] for k in keys})
         m = lrm.LoopRestoration(hdr, state, [cur], [cdef])
         m.lr = [[row[:] for row in cdef]]
         m.InterRound0 = 3 + (2 if bd == 12 else 0); m.InterRound1 = 11 - (2 if bd == 12 else 0)
-        row = rng.randrange(H // 4); col = rng.randrange(0, W // 4, N // 4)
         for b in range(N // 4):
             m.block(0, row, col + b)
         x, y = col * 4, row * 4
@@ -87,5 +96,5 @@ async def lr_wiener_vs_model(dut):
     dut.v_in.value = 0
     await ClockCycles(dut.clk, 8)
     assert not expect and seen[0] == stats["lines"], f"{seen[0]} lines came out, {stats['lines']} went in"
-    assert stats["changed"] > stats["lines"] // 2 and stats["stripe_edge"] > 50 and stats["plane_edge"] > 100 and stats["clamped_out"] > 100, stats
+    assert stats["changed"] > stats["lines"] // 2 and stats["stripe_edge"] > 50 and stats["plane_edge"] > 100 and stats["clamped_out"] > 100 and stats["extreme"] > iters // 10, stats
     dut._log.info(f"OK: {stats}")
