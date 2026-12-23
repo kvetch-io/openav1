@@ -47,7 +47,10 @@ proc reports {out sfx} {
     report_checks -path_delay max -group_path_count 1000000 -endpoint_path_count 1 -format end -digits 3 > $out/sta_ends$sfx.txt
     # flip-flop to flip-flop only (no ports; the macros are not sequential cells in macros.lib): the figure for one module synthesised as a top,
     # whose ports would be registers or other logic in the decoder
-    report_checks -path_delay max -from [all_registers -edge_triggered -clock_pins] -to [all_registers -edge_triggered -data_pins] -group_path_count 1 -fields {fanout} -digits 3 > $out/sta_reg2reg$sfx.txt
+    # (a module without registers, rtl/lf_edge.sv, has none: report_checks stops at an empty list)
+    if {[llength [all_registers -edge_triggered -cells]]} {
+        report_checks -path_delay max -from [all_registers -edge_triggered -clock_pins] -to [all_registers -edge_triggered -data_pins] -group_path_count 1 -fields {fanout} -digits 3 > $out/sta_reg2reg$sfx.txt
+    } else { set f [open $out/sta_reg2reg$sfx.txt w]; puts $f "no registers"; close $f }
     set f [open $out/sta_summary$sfx.txt w]
     puts $f "wns_ns [sta::format_time [sta::worst_slack_cmd max] 3]"
     puts $f "tns_ns [sta::format_time [sta::total_negative_slack_cmd max] 3]"
