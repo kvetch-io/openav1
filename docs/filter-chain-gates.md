@@ -4,7 +4,7 @@ The frame-wide filter chain (`fc_top`) was 3,705 k NAND2-equivalents, 34.6 % of 
 before layout; its RTL did not change up to 73e6a54). Every gate figure here is `tools/chip_figures.py` on a
 `bin/chip_synth.sh` run. Gate counts are the synthesis tool's, good for before / after.
 
-## Census at 73e6a54, summed over the three planes
+## Census at 73e6a54 (before the changes below), summed over the three planes
 
 | what | k NAND2-eq | how often it works |
 |---|---:|---|
@@ -40,6 +40,61 @@ between 73e6a54 and e103f3d:
 | super-resolution, every unit self-guided | 572,702 | 572,702 |
 | super-resolution, every unit Wiener | 27,214 | 27,214 |
 
+
+## Done on branch k60-216-wiener (K60-216, 2026-12-23, from main 33712dc)
+
+| change | block, before -> after (k) | instances | saved (k) | clocks |
+|---|---|---:|---:|---|
+| Wiener filters, three products a sample | `lr_stream`: 292 -> 237 (`lr_wiener_v` 96 -> 49, `lr_wiener_h` 49 -> 37) | 3 | 165 | the same |
+| an edge's strength kept as a level | `lf_stream`: luma 306 -> 252, chroma 172 -> 114; `lf_feed`: 31 -> 14 | 1 + 2; 3 | 221 | `lf_feed` the same; `lf_stream` measured with the next row |
+| one set of four deblocking filters for both passes | `lf_stream`: luma 252 -> 142, chroma 114 -> 71 | 1 + 2 | 196 | below |
+
+Whole planes (`fc_plane`): luma 1,239 -> 1,007 k and 41,994 -> 33,185 flip-flops, 429 -> 438 MHz; chroma 867 -> 696 k and
+36,524 -> 28,016 flip-flops, 433 -> 439 MHz. That is 232 + 2 x 171 = 574 k over the three planes. The whole decoder has not
+been synthesised. `lr_stream` alone needs 2.239 ns instead of 2.217 (447 MHz, 1 % slower); the other changed
+blocks are faster than at 33712dc (`lf_edge` has no registers, so no figure of its own). Between the second and the third
+change the chroma `lf_stream` goes from 500 to 463 MHz; it was 455.
+
+**Wiener filters, three products a sample.** The taps are symmetric and tap 3 is 128 - 2 (c0 + c1 + c2) (7.17.5), so a
+sample is 128 x3 + sum over j = 0 .. 2 of c_j (x_j + x_(6-j) - 2 x3). `read_lr_unit` (5.11.58) can only give c0 in
+-5 .. 10, c1 in -23 .. 8, c2 in -17 .. 46: every (reference, code) pair of `decode_signed_subexp_with_ref_bool` was
+enumerated and gives exactly those 16, 32 and 64 values. Tap 3 is therefore 0 .. 218 (the prototype's doubt, a tap 3
+above 511, cannot arise) and the magnitudes of the seven taps add up to 308 at most, which sizes the sums. Both modules
+stop a simulation that brings a coefficient outside the ranges.
+
+**Strengths kept as a level.** Limit, blimit and thresh are functions of the level and the frame's sharpness (7.14.4).
+An edge is now {size class, level}, 8 bits instead of 30, level 0 = not filtered; `lf_stream` forms the limits in front
+of the register the filters read (all 1536 inputs compared with the specification's formula). The top edge's strength
+sits beside its block in the column buffers (memories, 200 bits a word instead of 192), the left edge's in a 32 x 8
+buffer. The same fact serves `lf_feed`: of a neighbour it keeps the size class and the level in that pass (8 bits), not
+the 46 bits of mode info; its memory of the band above goes from 1024 x 46 to 1024 x 8. `lf_feed` ran in lock step with
+its form at 33712dc for 6 M clocks of random bands: every output equal in every clock.
+
+**One set of four deblocking filters for both passes.** A filtered edge takes two clocks in its pass and uses the
+filters in one of them; the two passes take turns. An edge without a filter still takes one clock. The slowest band is
+two clocks a block, and CDEF behind needs about three.
+
+Clocks through `fc_top`, band by band, 33712dc -> this branch (64-line superblock rows unless noted; no restoration):
+
+| picture | as coded | every 4x4 edge filtered (made up: the most deblocking can have to do) |
+|---|---|---|
+| 384x256 4:2:0, `natural_lf_cdef_8bit` frame 0 | 3654 4470 4470 5300 -> 3653 4470 4470 5299 | the same -> 3707 4525 4525 5359 |
+| the same, 128-line rows | 7036 9046 -> 7036 9047 | the same -> 7225 9159 |
+| 1000x200 4:2:0, generated | 9044 11092 11092 5428 -> 9044 11103 11092 5411 | the same -> 9097 11147 11147 5415 |
+| the same, 128-line rows | 17354 14190 -> 17366 14191 | the same -> 17697 14255 |
+| 1000x200 4:4:4, generated | 14743 18807 18807 8086 -> 14743 18808 18818 8069 | the same -> 14796 18862 18862 8073 |
+| the same, 128-line rows | 31117 24433 -> 31119 24446 | the same -> 31220 24498 |
+
+So a picture as coded keeps its clocks to within 17 a band, either way. With every edge filtered a 64-line band takes up to
+59 clocks more, at 384 samples of width as at 1000 (the first columns reach CDEF later). At 55 a band, the 34 bands of a 4K
+picture would add 1.9 k clocks to the chain's 1.50 M, 0.12 %. That 4K figure is arithmetic; the widest picture simulated is
+1000 samples. With 128-line rows the added clocks do grow with the width in 4:2:0: 189 in the first band at 384 samples, 343 at 1000.
+
+With restoration, `natural_lf_cdef_lr_10bit` frame 0 takes the same clocks as the first row, 3654 4470 4470 5300 -> 3653 4470
+4470 5299, both as coded and with every unit of every plane made a Wiener unit.
+
+If luma's CDEF ever goes to two lines a clock (K60-31), deblocking with every edge filtered becomes the slower of the
+two, and luma needs its second set of filters back.
 
 ## What is left, largest first
 
@@ -79,35 +134,17 @@ What has to be decided first:
 Worth: up to 867 k, less the multiplexers and the second plane's control, which are not measured.
 Recommendation: not now.
 
-### 2. Wiener filters with three products a sample (measured, not committed)
-
-The seven taps are symmetric and tap 3 is 128 - 2 (c0 + c1 + c2), so a sample is
-128 x3 + sum over j = 0 .. 2 of c_j (x_j + x_(6-j) - 2 x3). The vertical inputs also hold 16-bit values in 21 bits.
-
-| block | before (k) | after (k) | worst path before -> after |
-|---|---:|---:|---|
-| `lr_wiener_v` | 96.4 | 52.1 | 522 -> 575 MHz |
-| `lr_wiener_h` | 48.6 | 38.6 | 574 -> 627 MHz |
-
-163 k over three planes, the same latency. A prototype passes `lr_wiener_unit` and `lr_wiener_4`; it has not run in
-the stage or the chain. It differs from today's RTL only for coefficients no stream can code (tap 3 above 511).
-
-### 3. Picture-line upscaler of the chroma planes at 4 samples a clock (measured, not taken: it costs clocks in 4:4:4)
+### 2. Picture-line upscaler of the chroma planes at 4 samples a clock (measured, not taken: it costs clocks in 4:4:4)
 
 `sr_stream` with NL = 4 is 67.5 k against 102.9 k: 71 k over two planes, one parameter in `fc_plane`. A 4:2:0 or 4:2:2
 segment is 4 samples wide, so nothing changes there. 4:4:4 super-resolution frames get slower: six generated frames of
 128x96 took 863,660 clocks instead of 860,250 (+0.4 %). All six have restoration units, whose self-guided lines are slow enough to hide most of it; a frame without
 restoration could lose far more, since the upscaler alone would take twice as long a line.
 
-### 4. Deblocking at the rate the chain needs (not measured)
+### 3. The deblocking filter's own arithmetic (measured, not committed)
 
-The luma stage takes a 4x4 block a clock. A 4K luma plane is 518,400 blocks, and the chain needs about 1.50 M clocks for
-a frame. Half as many `lf_filt` in luma and a quarter in chroma would take out about 97 + 112 = 209 k by the instance
-figures, less the multiplexers. It changes both passes' sequencing, and the shorter lead of deblocking over CDEF has to
-be shown not to lengthen a band.
-
-### 5. Strength buffers (not measured)
-
-A row's 30 bits are an enable, a size and limit, blimit and thresh, which all follow from the level: blimit =
-2 (level + 2) + limit and thresh = level >> 4. Kept as enable, size, level and limit it is 15 bits, about half of
-181 k.
+The wide filters written with shared partial sums, the narrow filter without its offset (it cancels), comparisons at the
+width of a sample, and a luma-only build without the 6-tap filter: `lf_filt` 25 -> 18 k in luma; `lf_stream` 142 -> 113 k
+in luma and 71 -> 66 k in chroma, 39 k over three planes. The luma stage falls from 498 to 426 MHz (chroma rises from
+463 to 541), still above the decoder's 370. The patch passes the `lf_filt`, `lf_stream`, `lf_stage`, `fc_plane_unit`
+and `fc_top` suites (2026-12-23); it has not run in the decoder.
