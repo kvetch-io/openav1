@@ -91,6 +91,8 @@ if top == "lf_filt" and os.environ.get("LFF_PIPE") == "1":      # the deblocking
 # REF_RING=N: ref_fetch line buffers (reference rows in flight ahead of the writer; the U200 image's U200_REF_RING)
 if top in ("dec_top", "dec_host") and os.environ.get("REF_RING"):
     params["REF_RING"] = int(os.environ["REF_RING"])
+if top in ("ref_fetch", "mc_lane") and os.environ.get("REF_RING"):   # the same on the blocks' own benches (K60-94)
+    params["RING"] = int(os.environ["REF_RING"])
 # HW8=1: reference patches eight words a cycle (ref_fetch's writer, mc_filt's patch store and horizontal pass; K60-153)
 if top in ("dec_top", "dec_host", "recon_top", "mc_filt", "ref_fetch", "mc_lane") and os.environ.get("HW8"):
     params["HW8"] = int(os.environ["HW8"])

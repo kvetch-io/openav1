@@ -429,3 +429,73 @@ after the instance that uses them; fixed before the commit, and `tools/check_dec
 - No gate-level (netlist) replay and no card image: the rungs after the suites are not done.
 - "No hold" and "blocks in flight" are designs with a model's price. I did not check them against the transform
   FSM's ordering rules in the RTL beyond reading its start condition.
+
+## 7. K60-94 (2026-12-23): the wait for prediction taken apart, and three changes
+
+Card counters: image u200-b2490-33712dc, `~/ctc/perf-b2490-60` (149 clips) and `-130` (48). Simulation: whole 4K frames,
+the card's decoder form, 32 clocks of memory latency and 16 reads outstanding unless a line says otherwise, every frame
+bit-exact. `PRED_PROBE=1` and `tools/pred_split.py` give the split; logs `whatif-p94-*.log` on atium.
+
+**What the wait was.** Share of the block-FSM clocks before the changes, and of the wait by what the owing lane did:
+
+| frame | wait for prediction | wait for the ports | of the prediction wait: both sides at work | output FIFO held | H alone | starved of data | record late (syntax) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FoodMarket2-aom-hi-sb64 f4 | 50.4 % | 21.5 % | 43.0 % | 18.0 % | 17.2 % | 3.7 % | under 1 % |
+| NocturneDance-aom-hi-sb64 f6 | 34.5 % | 19.6 % | 44.4 % | 7.7 % | 21.6 % | 5.0 % | about 3 % |
+| FoodMarket2-aom-rt-ld f3 | 72.4 % | 3.9 % | 44.3 % | 11.2 % | 11.2 % | 9.5 % | about 10 % |
+
+So on the hi-sb64 streams a fifth of the clocks was the transform side and the filters keeping each other off the frame
+memory's ports, on top of the prediction wait; on rt-ld (small blocks) the chroma lane alone owed the block for 57.5 % of the wait and a third
+of its clocks went to rows that had not come: 16 rows in flight over 32 clocks of latency is a row every two clocks.
+
+**Built** (in this order on the branch):
+
+1. `HW8 = 2` in `mc_filt`: octets in, four groups out of every read. Off by default.
+2. The turnaround: the next run enters either side while the last one leaves it. Always on.
+3. The transform side holds the filters' output words, not their runs (touches `recon_top.sv`). Always on.
+
+And one parameter that already existed: `REF_RING = 32` (32 rows in flight a lane; the memory must take 32 reads).
+
+**Measured**, block-FSM clocks of the frame:
+
+| frame | 33712dc | 1 + 2 + 3, HW8 = 2 | and REF_RING = 32 |
+|---|---:|---:|---:|
+| FoodMarket2-aom-hi-sb64 f4 | 4,123,994 | 3,646,759 (-11.6 %) | not run |
+| NocturneDance-aom-hi-sb64 f6 | 3,792,554 | 3,303,906 (-12.9 %) | -20 % on the first 2.2 M clocks, run stopped there |
+| FoodMarket2-aom-rt-ld f3 | 2,974,503 | 2,869,608 (-3.5 %) | 2,455,467 (-17.4 %) |
+
+The part of a frame is compared at equal numbers of blocks out of the syntax engines (`te_probe.txt`).
+NocturneDance-aom-ra-1t frame 8 (one tile) with all of it, REF_RING = 32 included, gained nothing on the first 1.23 M
+clocks (4,468 blocks at the same clock): its records come late, not its predictions.
+
+The wait for the ports fell from 21.5, 19.6 and 3.9 % to 0.3, 0.3 and 0.1 %. HW8 = 2 alone was compared on the first
+part of the first and the third frame only: about -1 % and 0.0 %. The other two were not separated.
+
+**Latency.** The first three gains do not need the memory to be fast or slow. The REF_RING gain is latency: with a
+memory of 1 clock and the ring of 16, rt-ld f3 was only 1.8 % faster than with 32 clocks and the ring of 32 (first
+1.5 M clocks), so the wider ring buys back nearly all of it. 32 clocks are 86 ns at 370 MHz. A longer latency
+needs a proportionally deeper ring for the same rate: size it when the chip's memory is known.
+
+**Gates and clock** (Nangate45, block level): 
+
+| block | before | after | verdict |
+|---|---|---|---|
+| mc_filt, HW8 = 0 (`tools/chip_check.py`) | 2.098 ns, 559 kNAND2 | 2.047 ns, 562 kNAND2 | faster |
+| recon_top, defaults (`tools/chip_check.py`) | 2.540 ns, 2,767 kNAND2 | 2.552 ns, 2,778 kNAND2 | same |
+| mc_filt, HW8 = 2 | | 2.002 ns, 544 kNAND2, SRAM 685,824 -> 741,120 bits | |
+| ref_fetch, HW8 = 0 / 2, ring 16 | | 1.680 / 1.373 ns, 99 / 44 kNAND2 | |
+| ref_fetch, HW8 = 2, ring 32 | | 1.331 ns, 53 kNAND2, SRAM 32,768 -> 65,536 bits | |
+
+`CHIP_CHECK c20f563: 2 modules, 0 slower`. recon_top was not synthesised with HW8 = 2 or REF_RING = 32. As in section 6,
+why ref_fetch is so much smaller with octets out is not explained.
+
+**Whole clips, an estimate, not a measurement.** The three measured savings against the same frames' W_tx_waits_mc_drain on
+the card fit 3.2 % + 0.49 x that share (three points, two parameters: read it as a scale, not a prediction). Applied frame by frame, REF_RING left at 16, and with nothing
+for the streams whose reconstruction waits for records more than 8 % of the clocks (`~/logs/p94/est.py`):
+NocturneDance-hi 228 -> 212 MHz, FoodMarket2-hi 220 -> 209, FoodMarket2-rt-ld 218 -> 208, TimeLapse-hi 214 -> 204,
+BoxingPractice-hi 185 -> 172. The worst need (MINECRAFT-aom-screen-noibc, 360 MHz) waits for records 36 % of the
+clocks, so it is not expected to move; nor is NocturneDance-aom-ra-1t (244 MHz).
+
+**Not separated, not proven.** No card run, no Vivado synthesis, no gate-level replay. No whole frame was run with changes
+2 and 3 at HW8 = 0, which is what the decoder builds by default. The probe's ring fields are five bits: with
+REF_RING = 32 a full ring reads as an empty one, so its data-starved shares are not reliable there.
