@@ -19,45 +19,45 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
 
 One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
 
-## Where it stands (main 8ec4b67, image u200-bha80-8ec4b67, Nangate45; read 2026-12-21)
+## Where it stands (main 33712dc, image u200-b2490-33712dc, Nangate45; read 2026-12-23)
 
 | | k = 0 | k = 2 | k = 4 | k = 8 | mean frame | worst frame |
 |---|---:|---:|---:|---:|---:|---:|
-| 4thTTlsnjFo needs, MHz | 474 | 215 | 164 | 160 | 2.57 M clocks | 7.41 M |
-| taras-YGehldC-PA needs, MHz | 323 | 193 | 174 | 171 | 2.81 M | 5.15 M |
+| 4thTTlsnjFo needs, MHz | 395 | 177 | 146 | 142 | 2.29 M clocks | 6.18 M |
+| taras-YGehldC-PA needs, MHz | 288 | 171 | 156 | 153 | 2.52 M | 4.60 M |
 
-(`docs/checkpoints/chip.csv`, row 8ec4b67; both clips identical to the reference on the card, 240 and 250 pictures.
-The row before it, 8674f0b, read 475 / 216 / 165 / 161 and 321 / 194 / 174 / 172: between the two is the motion
-vector candidate list scanning more than one position a clock (K60-209), which these two clips do not feel. This
-image is the 80 MHz build; the 90 MHz build of the same commit missed timing (WNS -0.417 ns, reconstruction's
-current-slot register to the frame buffer's write address) and was on the card only long enough to count these two
-clips: 662.0 M and 736.8 M clocks against 657.6 M and 733.8 M at 80 MHz, so under 1 % of a clip's clocks depends on
-the card's clock.)
+(`docs/checkpoints/chip.csv`, row 33712dc; both clips identical to the reference on the card, 240 and 250 pictures.
+The row before it, 8ec4b67, read 474 / 215 / 164 / 160 and 323 / 193 / 174 / 171. Between the two are palette colour
+indices at a higher rate (K60-211), four colour maps an engine (K60-213), the reconstruction stage taking a transform
+block while the one before is still adding and filter-intra by anti-diagonals (K60-212), and the gate work of K60-29
+and K60-135. This image runs at 90 MHz, the one before at 80: under 1 % of a clip's clocks was found to depend on
+that.)
 
-- Reach, before layout: **370 MHz**, set by the tile engine (`u_dec/u_ts/g_e[*].u_ts/u_lr`, unchanged);
-  reconstruction (`u_dec/u_rc`) is the next block at 377 MHz (376 on 8674f0b), then the symbol decoder at 391;
-  255 endpoints miss 400 MHz; clk2x worst path 2.473 ns. Margin at k = 4 on these two clips: **2.134** (2.122 on
-  8674f0b).
-- Size: 10.710 M NAND2-eq, 532,888 flip-flops, SRAM 273.9 Mbit.
-- **The AOM test set's 4K class sets the need** (AV1-17: eight A1 sources encoded here with libaom 3.15.3 and
-  SVT-AV1 4.3.0, 48 streams of 130 frames, each identical to dav1d on the card): worst at k = 4 **277 MHz**
-  (NocturneDance at 45 Mbit/s, libaom, 64 x 64 superblocks; 282 on 8674f0b), then FoodMarket2 at 39 Mbit/s 258
-  (260), NocturneDance at libaom random access with one tile 246 (**291**, the worst on 8674f0b: its mean frame
-  went from 4.61 M to 3.80 M clocks), TimeLapse at 41 Mbit/s 245, FoodMarket2 at libaom's low-delay setting 220
-  (258). 11 of the 48 need 197 MHz or more (11 on 8674f0b), 2 more than 250 (4). Margin on the worst stream:
-  **1.34** (1.27). Tables: atium `~/ctc/need-130-bha80.txt`, `~/ctc/grid-130-bha80.txt`; on those counters the
-  prediction wait halved leaves 243 MHz, gone 231, the reconstruction work halved 197, both halved 152.
-- What sets the worst streams now (atium `~/ctc/setter.py`): NocturneDance at 45 Mbit/s is set by its first 28
-  frames (work 65 % of their clocks, prediction wait 25 %; inside the work, intra prediction 22 % and the wait for
-  the residual 19 %); FoodMarket2 at 39 Mbit/s and TimeLapse at 41 Mbit/s by their first 5 and 4 frames (work 78 %,
-  intra prediction 40 % and 36 %). K60-211.
-- The screen-content class (60 frames, 77 streams): worst **385 MHz**, MINECRAFT with libaom's screen tools (446 on
-  8674f0b, atium `~/ctc/need-b1-bga90.txt`), set by the mean of the clip: waits for the syntax engine 36 %,
-  prediction wait 32 %, work 17 %. Table: atium `~/ctc/need-b1-bha80.txt`.
+- Reach, before layout: **370 MHz**, still a path into the tile engine's restoration syntax
+  (`u_dec/u_ts/g_e[*].u_ts/u_lr`, K60-219); then the symbol decoder at 381, reconstruction (`u_dec/u_rc`) at 389 (377)
+  and the filter chain at 392; 257 endpoints miss 400 MHz; clk2x worst path 2.553 ns. Margin at k = 4 on these two
+  clips: **2.379** (2.134).
+- Size: **8.524 M NAND2-eq (10.710), 407,147 flip-flops (532,888)**, SRAM 274.3 Mbit (273.9). Reconstruction went from
+  4.068 M to 2.604 M (`itx2d` 1.815 to 0.513 M, its coefficient store now in memory macros), the filter chain from
+  3.705 M to 2.974 M. The area of the memories is in neither figure.
+- **The AOM test set's 4K class** (AV1-17: 48 streams of 130 frames, each identical to dav1d on the card): worst at
+  k = 4 **244 MHz**, NocturneDance at libaom random access with one tile (246 on 8ec4b67); then NocturneDance at
+  45 Mbit/s 228 (277), FoodMarket2 at 39 Mbit/s 220 (258), FoodMarket2 at libaom's low-delay setting 218 (220),
+  TimeLapse at 41 Mbit/s 214 (245). Margin on the worst stream: **1.52** (1.34). Tables: atium
+  `~/ctc/need-130-b2490.txt`, `~/ctc/need-a1-b2490.txt`.
+- **The screen-content class sets the chip's need** (60 frames, 77 streams): worst **360 MHz** (385), MINECRAFT with
+  libaom's screen tools at 39.8 Mbit/s, so the margin there is **1.03**. Table: atium `~/ctc/need-b1-b2490.txt`. Up to
+  the frame that sets it: waits for the syntax engine 36 %, prediction wait 35 %, reconstruction's own work 14 %
+  (`~/ctc/setter.py`).
+- All the waiting for a residual (`R_RESID`) is 6.5 % of the clocks of the 130-frame set (10.8 on 8ec4b67) and 6.9 % of
+  the 60-frame set (10.4): the most a second transform result buffer could give (K60-218).
 - Not in any figure: the 16 test-set streams with 8 x 4 tiles (refused by four tile engines; K60-179,
   `docs/eight-columns.md`), intra block copy, and layout.
 
 ## What sets the need
+
+(Read on 8ec4b67. `tools/chip_budget.py` stops on the counters of 33712dc: its idle buckets sum past the idle clocks by up to
+11,871 clocks a frame, 0.02 % of the 60-frame set, K60-220.)
 
 `tools/chip_budget.py --image u200-bha80-8ec4b67` (output kept in atium `~/logs/chip-budget-bha80-8ec4b67.txt`). It
 splits every frame's clocks into the buckets of `tools/host/perf_budget.py` and gives the need with one bucket
