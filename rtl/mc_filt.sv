@@ -374,7 +374,24 @@ module mc_filt
     // tag, and a run's output words stay in the FIFO after the vertical side has moved on, so a third run started
     // then would take the record its words still need (2026-11-09: every inter suite failed without this)
     logic [2:0]  alive;
-    assign h_ready = (hst == H_IDLE) && !pend && (alive < 3'd4);
+    // Turnaround (K60-94, 2026-12-23). A run used to leave a side only when the side's pipeline had emptied: seven clocks
+    // without a patch read between two runs of the horizontal side, nine without a strip read between two of the
+    // vertical one, in runs that are 11 rows of one group for a 4 x 4 chroma block. Now
+    //   - the horizontal side hands a run over in the clock after its last patch read (T). The run's last strip word can be
+    //     read from T + 7 on, the vertical side's first read is at T + 3 + hdrain at the earliest and the last row of the
+    //     first quad comes nrow - 1 reads later, so five rows need no wait and h_owe is what fewer rows lack (a run of
+    //     2 or 4 rows, trimmed in y). The strip buffer of a word goes down the pipeline with it (h*_b); the run's
+    //     other parameters are used last in T + 2, and a start changes them from T + 3 on. Scaled runs wait as before.
+    //   - the vertical side takes the next run from T + 2 on (T its last strip read; v_take). The parameters used behind
+    //     the products are a copy (x_*) that follows the run down the pipeline, and the done marker is written behind the
+    //     run's last word instead of after a fixed drain. A list 1 run reads the words list 0 parked: its first
+    //     output row is read seven clocks after its first strip row unless it is trimmed in y, and then rows of its first
+    //     quad follow their writes only from 8 rows on; shorter ones, and scaled runs, wait for the pipeline.
+    logic        v_take;
+    logic [2:0]  h_owe;
+    assign h_owe  = (p_ty && (p_h < 7'd5)) ? 3'(7'd5 - p_h) : 3'd0;
+    assign v_take = pend && !v_hold && ((vst == V_IDLE) || ((vst == V_DRAIN) && (drain <= 4'd4) && !q_scaled && !v_scaled && !(q_ty && (q_h < 7'd8))));
+    assign h_ready = (hst == H_IDLE) && (!pend || v_take) && (alive < 3'd4);
     assign h_buf_busy = ((hst != H_IDLE) ? (2'b01 << p_buf) : 2'b00) | (start ? (2'b01 << rbuf) : 2'b00);
     assign v_active = pend || (vst != V_IDLE) || !f_empty;
     assign perf_flags = {!f_empty, pend, vst != V_IDLE, hst != H_IDLE};
@@ -491,6 +508,9 @@ module mc_filt
     logic signed [20:0] hp [0:NS-1][0:3][0:7];
     logic        h4_v, h4_q;  logic [NS-1:0] h4_gv;  logic [6:0] h4_r;  logic [4:0] h4_k, h4_g;
     logic signed [15:0] hs [0:NS-1][0:3];
+    logic        h0_b, h1_b, h2_b, h3_b, h4_b;           // the strip buffer the word goes to (hb is the next run's once the run is handed over)
+    logic [3:0]  h1_r0, h2_r0, h3_r0;                    // the run's p_r0 and p_tx beside its words
+    logic        h1_tx, h2_tx, h3_tx, h4_tx;
 
     // the window of a quad / octet read: {W3, W4, the words just read} (W3 = oldest), sample s at [s*PW +: PW]
     logic [(NS+2)*4*PW-1:0] hwin;
@@ -551,8 +571,17 @@ module mc_filt
     logic signed [24:0] vp [0:3][0:3][0:7];
     logic        v4_v, v4_q;  logic [3:0] v4_gv;  logic [6:0] v4_i;  logic [4:0] v4_g;  logic [67:0] v4_pred [0:3];
     logic signed [16:0] vs [0:3][0:3];                   // the vertical output: 17 bits (compound intermediates)
+    // the run parameters used from v3 on, a copy that a run's take loads three clocks later: the words of the run before
+    // are past v4 then, and the run's own first word has not reached v3
+    logic [2:0]  x_ld;
+    logic [1:0]  x_tag, v5_tag;
+    logic        x_direct, x_wide;
+    logic [3:0]  x_bd, x_r1, x_post, x_mask;
+    logic [2:0]  x_mode;
+    logic [4:0]  x_wt0, x_wt1;
+    logic        v0_l, v1_l, v2_l, v3_l, v4_l, v5_l;     // the run's last strip read; v5_l: its last word went to the FIFO last clock
     logic [PW-1:0] pix_max;
-    assign pix_max = PW'((13'd1 << v_bd) - 13'd1);      // the vertical side clips
+    assign pix_max = PW'((13'd1 << x_bd) - 13'd1);      // the vertical side clips
     // v5: the output word of a group: the blend of the parked word (modes 2, 3) with this list's sums, clipped
     function automatic logic [4*PW-1:0] blend4(input logic [67:0] vsum, input logic [67:0] pred, input logic [2:0] md,
                                                input logic [4:0] w0, input logic [4:0] w1, input logic [3:0] post, input logic [PW-1:0] pmax);
@@ -580,7 +609,7 @@ module mc_filt
         done <= 1'b0;
         sw_we <= '0; pk_we <= 4'b0000;
         out_valid <= 1'b0; out_valid_b <= 1'b0; out_wide <= 1'b0; f_we <= 1'b0;
-        h0_v <= 1'b0; h0_q <= 1'b0; h0_gv <= '0; v0_v <= 1'b0; v0_q <= 1'b0; v0_gv <= 4'b0000;
+        h0_v <= 1'b0; h0_q <= 1'b0; h0_gv <= '0; v0_v <= 1'b0; v0_l <= 1'b0; v0_q <= 1'b0; v0_gv <= 4'b0000;
         if (f_we) fifo_ram[f_wp] <= f_d;
         if (rst) begin
             f_wp <= '0; f_rp <= '0; f_cnt <= '0; f_qv <= 1'b0; f_curv <= 1'b0; f_sel <= 2'd0; alive <= 3'd0; f_first <= 1'b1;
@@ -588,11 +617,13 @@ module mc_filt
             nx_v[0] <= 1'b0; nx_v[1] <= 1'b0; p_chase <= 1'b0;
             h1_v <= 1'b0; h2_v <= 1'b0; h3_v <= 1'b0; h4_v <= 1'b0;
             v1_v <= 1'b0; v2_v <= 1'b0; v3_v <= 1'b0; v4_v <= 1'b0;
+            v1_l <= 1'b0; v2_l <= 1'b0; v3_l <= 1'b0; v4_l <= 1'b0; v5_l <= 1'b0; x_ld <= 3'd0;
         end else begin
             // ---------------- horizontal side: patch words in, strip words out. A run may start while the vertical side
             // still runs the previous one (the passes of consecutive runs overlap); it is handed over once its strip is complete
 `ifndef SYNTHESIS
-            if (start && !(hst == H_IDLE && !pend)) $fatal(1, "mc_filt: start while not h_ready");
+            if (start && !(hst == H_IDLE && (!pend || v_take))) $fatal(1, "mc_filt: start while not h_ready");
+            if (v5_l && v4_v) $fatal(1, "mc_filt: a word in the done marker's clock");
             if (start && alive == 3'd4 && !done) $fatal(1, "mc_filt: a fifth run started while four are alive");
             if (start && (trim != 2'b00) && (warp || (x_step != 12'd1024) || (y_step != 12'd1024))) $fatal(1, "mc_filt: a trimmed run that is warp or scaled");
             if (start && ((trim[0] && (x_frac0[9:6] != 4'd0)) || (trim[1] && (y_frac0[9:6] != 4'd0)))) $fatal(1, "mc_filt: trimmed in a direction whose phase is not 0");
@@ -649,7 +680,7 @@ module mc_filt
                                          : ((8'(hk) * 8'(NS) + 8'(j) >= 8'd2) && (8'(hk) * 8'(NS) + 8'(j) < 8'(p_ngrp) + 8'd2));
                     if (h_last) begin
                         hk <= 5'd0;
-                        if (hr == p_nrow - 7'd1) begin hdrain <= 3'd4; hst <= H_DRAIN; end
+                        if (hr == p_nrow - 7'd1) begin hdrain <= h_owe; hst <= H_DRAIN; end
                         else hr <= hr + 7'd1;
                     end else hk <= hk + 5'd1;
                 end
@@ -669,7 +700,7 @@ module mc_filt
                         end else hg <= hg + 5'd1;
                     end
                 end
-                H_DRAIN: if (hdrain == 3'd0) begin                  // the last strip words have landed (h1 .. h4 + the write)
+                H_DRAIN: if (hdrain == 3'd0) begin                  // the strip may be read: it is complete before the reads that need it (h_owe)
                     nx_v[p_buf] <= 1'b0;                            // the buffer's rows are used up (a write this cycle sets the mark again, below)
                     pend <= 1'b1; hb <= !hb; q_sb <= hb; q_tag <= p_tag;
                     q_ty <= p_ty;
@@ -687,7 +718,7 @@ module mc_filt
             end
             // ---------------- vertical side: strip words in, prediction out
             case (vst)
-                V_IDLE: if (pend && !v_hold) begin                  // take the pending run (not while the transform FSM owns the write port)
+                V_IDLE, V_DRAIN: if (v_take) begin                  // take the pending run (not while the transform FSM owns the write port)
                     pend <= 1'b0; vb <= q_sb; v_tag <= q_tag;
                     v_ty <= q_ty;
                     v_scaled <= q_scaled; v_warp <= q_warp; v_wg <= q_wg; v_wd <= q_wd; v_wsy <= q_wsy;
@@ -696,6 +727,8 @@ module mc_filt
                     for (int t = 0; t < 8; t++) vty[t] <= qty[t];
                     vg <= 5'd0; vk <= q_ty ? 7'd3 : 7'd0; vi <= 7'd0; vt <= 3'd0; vpos <= 17'(q_yf0);
                     vst <= q_scaled ? V_RUNS : V_RUN4;
+                end else if (vst == V_DRAIN) begin               // no run to take: idle once the done marker is in the FIFO
+                    if (drain == 4'd0) vst <= V_IDLE; else drain <= drain - 4'd1;
                 end
                 V_RUN4: if (!f_stall) begin                // unscaled and warp: a strip quad per cycle, groups vg .. vg + 3 (vg a multiple of 4)
                     // the strip is complete before any read of it that matters: the last horizontal write lands 4
@@ -707,7 +740,7 @@ module mc_filt
                     v0_g <= vg; v0_c <= v_ty || (vk >= 7'd7); v0_i <= vk - v_r0; v0_ph <= v_yf0[9:6];
                     if (vk == v_nrow - 7'd1) begin
                         vk <= v_ty ? 7'd3 : 7'd0;
-                        if (6'(vg) + 6'd4 >= 6'(v_ngrp)) begin drain <= 4'd8; vst <= V_DRAIN; end
+                        if (6'(vg) + 6'd4 >= 6'(v_ngrp)) begin drain <= 4'd5; v0_l <= 1'b1; vst <= V_DRAIN; end
                         else vg <= vg + 5'd4;
                     end else vk <= vk + 7'd1;
                 end
@@ -717,19 +750,17 @@ module mc_filt
                         vt <= 3'd0;
                         if (vi == v_h - 7'd1) begin
                             vi <= 7'd0; vpos <= 17'(v_yf0);
-                            if (vg == v_ngrp - 5'd1) begin drain <= 4'd8; vst <= V_DRAIN; end
+                            if (vg == v_ngrp - 5'd1) begin drain <= 4'd5; v0_l <= 1'b1; vst <= V_DRAIN; end
                             else vg <= vg + 5'd1;
                         end else begin vi <= vi + 7'd1; vpos <= vpos + 17'(v_ys); end
                     end else vt <= vt + 3'd1;
                 end
-                // the pipeline has emptied into the FIFO (or the parked memory): the run's done marker follows its last word
-                V_DRAIN: if (drain == 4'd0) begin
-                    f_we <= 1'b1; f_d <= '0; f_d.fin <= 1'b1; f_d.tag <= v_tag; vst <= V_IDLE;
-                end else drain <= drain - 4'd1;
                 default: vst <= V_IDLE;
             endcase
 
             // ---------------- horizontal pipeline
+            h1_r0 <= p_r0; h2_r0 <= h1_r0; h3_r0 <= h2_r0; h1_tx <= p_tx; h2_tx <= h1_tx; h3_tx <= h2_tx; h4_tx <= h3_tx;   // (used behind the products, when a start may have changed them)
+            h0_b <= hb; h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b; h4_b <= h3_b;
             h1_v <= h0_v; h1_rd <= h0_rd; h1_em <= h0_em; h1_r <= h0_r; h1_k <= h0_k; h1_g <= h0_g; h1_q <= h0_q; h1_gv <= h0_gv;
             if (h1_v && h1_rd) begin
                 if (h1_q) begin
@@ -776,30 +807,36 @@ module mc_filt
                     logic signed [23:0] s;
                     s = 24'sd0;
                     for (int t = 0; t < 8; t++) s = s + 24'(hp[j][l][t]);
-                    hs[j][l] <= 16'((s + (24'sd1 <<< (p_r0 - 4'd1))) >>> p_r0);
+                    hs[j][l] <= 16'((s + (24'sd1 <<< (h3_r0 - 4'd1))) >>> h3_r0);
                 end
             if (h4_v) begin
                 if (h4_q) begin
                     // lane sets 2, 3 (groups 4k, 4k + 1) are lanes 0, 1 of strip quad k; lane sets 0, 1 (groups 4k - 2, 4k - 1)
                     // lanes 2, 3 of quad k - 1 (HW8: lane sets 2 .. 7 are lanes 0 .. 5 of strip octet k, lane sets 0, 1 lanes
                     // 6, 7 of octet k - 1): strip lane i takes lane set (i + 2) mod NS
-                    swr_a01 <= SAW'(hb) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_k[2:0]);
+                    swr_a01 <= SAW'(h4_b) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_k[2:0]);
                     // (trimmed in x: the last two lanes are groups of this read too)
-                    swr_a23 <= SAW'(hb) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_k[2:0]) - ((p_tx || HW8 == 2) ? SAW'(0) : SAW'(1));
+                    swr_a23 <= SAW'(h4_b) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_k[2:0]) - ((h4_tx || HW8 == 2) ? SAW'(0) : SAW'(1));
                     for (int i = 0; i < NS; i++) begin
                         sw_we[i] <= h4_gv[(i + LS0) % NS];
                         sw_d[i]  <= {hs[(i + LS0) % NS][3], hs[(i + LS0) % NS][2], hs[(i + LS0) % NS][1], hs[(i + LS0) % NS][0]};
                     end
                 end else begin
                     // a single group (scaled) goes to the memory of its lane
-                    swr_a01 <= SAW'(hb) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_g >> LSW);
-                    swr_a23 <= SAW'(hb) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_g >> LSW);
+                    swr_a01 <= SAW'(h4_b) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_g >> LSW);
+                    swr_a23 <= SAW'(h4_b) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_g >> LSW);
                     sw_we <= NS'(1) << h4_g[LSW-1:0];
                     for (int j = 0; j < NS; j++) sw_d[j] <= {hs[0][3], hs[0][2], hs[0][1], hs[0][0]};
                 end
             end
 
             // ---------------- vertical pipeline
+            v1_l <= v0_l; v2_l <= v1_l; v3_l <= v2_l; v4_l <= v3_l; v5_l <= v4_l;
+            x_ld <= {x_ld[1:0], v_take};
+            if (x_ld[2]) begin
+                x_tag <= v_tag; x_direct <= v_direct; x_wide <= v_wide; x_bd <= v_bd; x_mode <= v_mode; x_wt0 <= v_wt0; x_wt1 <= v_wt1;
+                x_r1 <= v_r1; x_post <= v_post; x_mask <= v_mask;
+            end
             v1_v <= v0_v; v1_c <= v0_c; v1_i <= v0_i; v1_g <= v0_g; v1_ph <= v0_ph; v1_q <= v0_q; v1_gv <= v0_gv;
             if (v1_v) begin
                 for (int j = 0; j < 4; j++) begin
@@ -832,12 +869,12 @@ module mc_filt
                     logic signed [27:0] s;
                     s = 28'sd0;
                     for (int t = 0; t < 8; t++) s = s + 28'(vp[j][l][t]);
-                    vs[j][l] <= 17'((s + (28'sd1 <<< (v_r1 - 4'd1))) >>> v_r1);
+                    vs[j][l] <= 17'((s + (28'sd1 <<< (x_r1 - 4'd1))) >>> x_r1);
                 end
             end
             // v5: park, or blend / clip into the output FIFO
             if (v4_v) begin
-                if (v_mode == 3'd1) begin
+                if (x_mode == 3'd1) begin
                     // a quad (groups v4_g .. v4_g + 3, those that exist) to the lanes; a single group to the memory of its lane
                     pwr_addr <= 8'(v4_i) * 8'(GRP / 4) + 8'(v4_g[4:2]);
                     pk_we <= v4_q ? v4_gv : (4'b0001 << v4_g[1:0]);
@@ -846,14 +883,18 @@ module mc_filt
                 end else begin
                     f_we <= 1'b1;
                     f_d.nw <= !v4_q ? 2'd0 : v4_gv[3] ? 2'd3 : v4_gv[2] ? 2'd2 : v4_gv[1] ? 2'd1 : 2'd0;
-                    f_d.fin <= 1'b0; f_d.tag <= v_tag; f_d.mask <= v_mask; f_d.two <= v_direct; f_d.four <= v_wide;
+                    f_d.fin <= 1'b0; f_d.tag <= x_tag; f_d.mask <= x_mask; f_d.two <= x_direct; f_d.four <= x_wide;
                     f_d.y <= v4_i; f_d.g <= v4_g;
                     for (int j = 0; j < 4; j++) begin
-                        f_d.pix[j*4*PW +: 4*PW] <= blend4({vs[j][3], vs[j][2], vs[j][1], vs[j][0]}, v4_pred[j], v_mode, v_wt0, v_wt1, v_post, pix_max);
+                        f_d.pix[j*4*PW +: 4*PW] <= blend4({vs[j][3], vs[j][2], vs[j][1], vs[j][0]}, v4_pred[j], x_mode, x_wt0, x_wt1, x_post, pix_max);
                         f_d.pair[j*136 +: 136]  <= {vs[j][3], vs[j][2], vs[j][1], vs[j][0], v4_pred[j]};
                     end
                 end
             end
+
+            // the run's done marker, in the clock after its last word (the next run's first word comes three later at the earliest)
+            if (v4_v && v4_l) v5_tag <= x_tag;
+            if (v5_l) begin f_we <= 1'b1; f_d <= '0; f_d.fin <= 1'b1; f_d.tag <= v5_tag; end
 
             // ---------------- output FIFO: entries in, one word a cycle out (f_q reads ahead of f_cur, so an entry of
             // n words costs n cycles)
