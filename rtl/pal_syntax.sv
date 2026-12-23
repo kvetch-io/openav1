@@ -48,7 +48,8 @@ module pal_syntax
     input  logic [5:0]  pm_x, pm_y,
     output logic [2:0]  pm_idx,
     // symbol sequencer master
-    output logic              sq_go,
+    output logic              sq_go,          // a request in any case
+    output logic              sq_nx,          // a request in this clock if sq_done comes in it (the user ands the two)
     output logic [CDF_AW-1:0] sq_addr,
     output logic [3:0]        sq_n,
     output logic [1:0]        sq_kind,
@@ -256,7 +257,8 @@ module pal_syntax
     assign nb_same = (dj != djmin);
     assign nb_jx = nb_same ? dj - 7'd1 : j0n;
     always_comb pix_val = cc_r[3 * sq_sym[2:0] +: 3];
-    assign pix_fast = (st == T_PIX_W) && sq_done && fast_ok;
+    assign sq_nx = (st == T_PIX_W) && fast_ok;
+    assign pix_fast = sq_done && sq_nx;
     // read_ns(n) parameters
     logic [3:0] ns_w_c;
     always_comb ns_w_c = (n >= 4'd8) ? 4'd4 : (n >= 4'd4) ? 4'd3 : 4'd2;   // FloorLog2(n) + 1
@@ -276,7 +278,7 @@ module pal_syntax
                 sq_addr = pl ? CDF_AW'(CDF_PALETTE_UV_SIZE + int'(bsize_ctx(bs))) : CDF_AW'(CDF_PALETTE_Y_SIZE + int'(bsize_ctx(bs)));
             end
             T_PIX: begin sq_go = 1'b1; sq_addr = color_cdf(pl, n, cc_r[26:24]); sq_n = n - 4'd1; end
-            T_PIX_W: if (pix_fast) begin sq_go = 1'b1; sq_addr = addr_nx; sq_n = n - 4'd1; end
+            T_PIX_W: begin sq_addr = addr_nx; sq_n = n - 4'd1; end      // sq_nx
             P_LIT: if (lit_n != 4'd0) begin sq_go = 1'b1; sq_kind = 2'd2; end
             default: ;
         endcase

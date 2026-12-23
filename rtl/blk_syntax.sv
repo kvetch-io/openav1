@@ -127,7 +127,7 @@ module blk_syntax
 
     typedef enum logic [7:0] {
         S_IDLE, S_NB,
-        S_SEG_A, S_SEG_A_W, S_SKIP, S_SKIP_GO, S_SKIP_W, S_SEG_B, S_SEG_B_GO, S_SEG_B_W,
+        S_SEG_A, S_SEG_A_W, S_SKIP, S_SKIP_W, S_SEG_B, S_SEG_B_GO, S_SEG_B_W,
         S_CDEF, S_CDEF_W,
         S_DQ, S_DQ_GO, S_DQ_W, S_DQ_REM_W, S_DQ_ABS_W, S_DQ_SIGN, S_DQ_SIGN_W,
         S_DLF, S_DLF_GO, S_DLF_W, S_DLF_REM_W, S_DLF_ABS_W, S_DLF_SIGN, S_DLF_SIGN_W, S_DLF_NEXT,
@@ -137,17 +137,17 @@ module blk_syntax
         S_RES_PLANE, S_RES_TX, S_TX_CTX_W, S_TX_A, S_TX_A_W, S_TXTYPE, S_TXTYPE_W, S_TX_B, S_TX_B_W, S_TX_UPD, S_TX_EMIT,
         S_RES_NEXT, S_END, S_END_W, S_DONE,
         S_PAL, S_PAL_W, S_PTOK, S_PTOK_W, S_HOLD, S_IBC, S_IBC_GO, S_IBC_W,
-        S_MVS, S_MVS_W, S_MVJ, S_MVJ_W, S_MVC, S_MVSGN, S_MVSGN_W, S_MVCLS, S_MVCLS_W, S_MVC0B, S_MVC0B_W,
-        S_MVBIT, S_MVBIT_W, S_MVMAG, S_MVEND,
+        S_MVS, S_MVS_W, S_MVJ, S_MVJ_W, S_MVSGN_W, S_MVCLS_W, S_MVC0B_W,
+        S_MVBIT_W, S_MVMAG, S_MVEND,
         S_VTX_INIT, S_VTX_NODE, S_VTX_GO, S_VTX_W, S_VTX_LEAF, S_VTX_POP, S_RES_LEAF, S_RES_PLANE_END, S_TX_UVT,
         S_LIT, S_LIT_W, S_SEG_A0,
-        S_MVFR, S_MVFR_GO, S_MVFR_W, S_MVHP, S_MVHP_GO, S_MVHP_W,   // shared with the intra block copy path (kept out of the inter group below)
+        S_MVFR_W, S_MVHP, S_MVHP_W,   // shared with the intra block copy path (kept out of the inter group below)
         // inter frames (5.11.7 inter_frame_mode_info and 5.11.23 .. 5.11.33)
         S_ISEG, S_SP_RD, S_SP_W, S_SP_W1, S_SP_W2, S_SP_END, S_SEGP_GO, S_SEGP_W,
-        S_SKM, S_SKM_GO, S_SKM_W, S_ISI, S_ISI_GO, S_ISI_W, S_RF, S_RFS_GO, S_RFS_W,
-        S_MODE, S_CMODE_GO, S_CMODE_W, S_NEWMV_GO, S_NEWMV_W, S_ZEROMV_GO, S_ZEROMV_W, S_REFMV_GO, S_REFMV_W,
-        S_DRL, S_DRL_IT, S_DRL_GO, S_DRL_W, S_AMV, S_AMV_NEXT,
-        S_II, S_II_GO, S_II_W, S_IIM_GO, S_IIM_W, S_WII_GO, S_WII_W, S_WIDX_GO, S_WIDX_W,
+        S_SKM, S_SKM_W, S_ISI, S_ISI_W, S_RF, S_RFS_GO, S_RFS_W,
+        S_MODE, S_CMODE_W, S_NEWMV_W, S_ZEROMV_W, S_REFMV_W,
+        S_DRL, S_DRL_IT, S_DRL_W, S_AMV,
+        S_II_GO, S_II_W, S_IIM_GO, S_IIM_W, S_WII_GO, S_WII_W, S_WIDX_GO, S_WIDX_W,
         S_MM, S_OV, S_OV_W, S_OV_W2, S_OV_P, S_WS, S_WS_W, S_WS_W2, S_WS_R, S_WS_P, S_MM2, S_OBMC_GO, S_OBMC_W, S_MMS_GO, S_MMS_W,
         S_OB_A, S_OB_A_W, S_OB_A_W2, S_OB_A_P, S_OB_L, S_OB_L_W, S_OB_L_W2, S_OB_L_P,
         S_CT, S_CGI_GO, S_CGI_W, S_CT2, S_CIDX_GO, S_CIDX_W, S_CTYPE_GO, S_CTYPE_W, S_CT3, S_WIDX2_GO, S_WIDX2_W, S_WSGN_W, S_MASK_W,
@@ -246,7 +246,8 @@ module blk_syntax
     logic signed [17:0] mv_row, mv_col, diff_row, diff_col;
     logic signed [17:0] pred_row, pred_col;
     logic        mvs_start, mvs_busy, mvs_done;
-    logic [1:0]  mvj, mv_comp;
+    logic        mvj;                                       // mv_joint[0]: a column difference
+    logic [1:0]  mv_comp;
     logic        mv_sgn, mv_c0b;
     logic [3:0]  mv_cls, mv_bi;
     logic [9:0]  mv_d;
@@ -433,7 +434,7 @@ module blk_syntax
     logic        pal_clr, pal_start_mi, pal_start_tok, pal_done_mi, pal_done_tok;
     logic [3:0]  pal_y, pal_uv;
     logic [95:0] col_y, col_u, col_v;
-    logic        pq_go; logic [CDF_AW-1:0] pq_addr; logic [3:0] pq_n; logic [1:0] pq_kind;
+    logic        pq_go, pq_nx; logic [CDF_AW-1:0] pq_addr; logic [3:0] pq_n; logic [1:0] pq_kind;
     logic [PXW-1:0] rem_w, rem_h;
     logic [7:0]  os_w, os_h;                     // onscreen block dims (luma pixels)
     always_comb begin
@@ -448,7 +449,7 @@ module blk_syntax
                       .start_tok(pal_start_tok), .os_w, .os_h, .done_tok(pal_done_tok),
                       .pal_y, .pal_uv, .col_y, .col_u, .col_v,
                       .pm_plane, .pm_x, .pm_y, .pm_idx,
-                      .sq_go(pq_go), .sq_addr(pq_addr), .sq_n(pq_n), .sq_kind(pq_kind), .sq_done, .sq_sym);
+                      .sq_go(pq_go), .sq_nx(pq_nx), .sq_addr(pq_addr), .sq_n(pq_n), .sq_kind(pq_kind), .sq_done, .sq_sym);
     assign w_pal_y = pal_y; assign w_pal_uv = pal_uv; assign w_col_y = col_y; assign w_col_u = col_u;
     assign pal_hold = (st == S_HOLD);
     logic pal_allowed, has_pal;
@@ -706,27 +707,26 @@ module blk_syntax
         else begin amv_r = mvs_st1_row[apos]; amv_c = mvs_st1_col[apos]; end
     end
     // the reference-frame symbol of step rf_step (read_ref_frames 5.11.25)
-    logic [CDF_AW-1:0] rfs_addr;
-    always_comb begin
-        case (rf_step)
-            4'd0: rfs_addr = CDF_AW'(CDF_COMP_MODE + int'(ctx_comp_mode));
-            4'd1: rfs_addr = CDF_AW'(CDF_COMP_REF_TYPE + int'(ctx_comp_ref_type));
-            4'd2: rfs_addr = CDF_AW'(CDF_UNI_COMP_REF + int'(ctx_single_ref_p1) * CDF_UNI_COMP_REF_S0 + 0);
-            4'd3: rfs_addr = CDF_AW'(CDF_UNI_COMP_REF + int'(ctx_uni_comp_ref_p1) * CDF_UNI_COMP_REF_S0 + 1);
-            4'd4: rfs_addr = CDF_AW'(CDF_UNI_COMP_REF + int'(ctx_comp_ref_p2) * CDF_UNI_COMP_REF_S0 + 2);
-            4'd5: rfs_addr = CDF_AW'(CDF_COMP_REF + int'(ctx_comp_ref) * CDF_COMP_REF_S0 + 0);
-            4'd6: rfs_addr = CDF_AW'(CDF_COMP_REF + int'(ctx_comp_ref_p1) * CDF_COMP_REF_S0 + 1);
-            4'd7: rfs_addr = CDF_AW'(CDF_COMP_REF + int'(ctx_comp_ref_p2) * CDF_COMP_REF_S0 + 2);
-            4'd8: rfs_addr = CDF_AW'(CDF_COMP_BWD_REF + int'(ctx_comp_bwdref) * CDF_COMP_BWD_REF_S0 + 0);
-            4'd9: rfs_addr = CDF_AW'(CDF_COMP_BWD_REF + int'(ctx_comp_bwdref_p1) * CDF_COMP_BWD_REF_S0 + 1);
-            4'd10: rfs_addr = CDF_AW'(CDF_SINGLE_REF + int'(ctx_single_ref_p1) * CDF_SINGLE_REF_S0 + 0);
-            4'd11: rfs_addr = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_bwdref) * CDF_SINGLE_REF_S0 + 1);
-            4'd12: rfs_addr = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_ref) * CDF_SINGLE_REF_S0 + 2);
-            4'd13: rfs_addr = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_ref_p1) * CDF_SINGLE_REF_S0 + 3);
-            4'd14: rfs_addr = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_ref_p2) * CDF_SINGLE_REF_S0 + 4);
-            default: rfs_addr = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_bwdref_p1) * CDF_SINGLE_REF_S0 + 5);
+    function automatic logic [CDF_AW-1:0] rfs_row(input logic [3:0] step);
+        case (step)
+            4'd0: rfs_row = CDF_AW'(CDF_COMP_MODE + int'(ctx_comp_mode));
+            4'd1: rfs_row = CDF_AW'(CDF_COMP_REF_TYPE + int'(ctx_comp_ref_type));
+            4'd2: rfs_row = CDF_AW'(CDF_UNI_COMP_REF + int'(ctx_single_ref_p1) * CDF_UNI_COMP_REF_S0 + 0);
+            4'd3: rfs_row = CDF_AW'(CDF_UNI_COMP_REF + int'(ctx_uni_comp_ref_p1) * CDF_UNI_COMP_REF_S0 + 1);
+            4'd4: rfs_row = CDF_AW'(CDF_UNI_COMP_REF + int'(ctx_comp_ref_p2) * CDF_UNI_COMP_REF_S0 + 2);
+            4'd5: rfs_row = CDF_AW'(CDF_COMP_REF + int'(ctx_comp_ref) * CDF_COMP_REF_S0 + 0);
+            4'd6: rfs_row = CDF_AW'(CDF_COMP_REF + int'(ctx_comp_ref_p1) * CDF_COMP_REF_S0 + 1);
+            4'd7: rfs_row = CDF_AW'(CDF_COMP_REF + int'(ctx_comp_ref_p2) * CDF_COMP_REF_S0 + 2);
+            4'd8: rfs_row = CDF_AW'(CDF_COMP_BWD_REF + int'(ctx_comp_bwdref) * CDF_COMP_BWD_REF_S0 + 0);
+            4'd9: rfs_row = CDF_AW'(CDF_COMP_BWD_REF + int'(ctx_comp_bwdref_p1) * CDF_COMP_BWD_REF_S0 + 1);
+            4'd10: rfs_row = CDF_AW'(CDF_SINGLE_REF + int'(ctx_single_ref_p1) * CDF_SINGLE_REF_S0 + 0);
+            4'd11: rfs_row = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_bwdref) * CDF_SINGLE_REF_S0 + 1);
+            4'd12: rfs_row = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_ref) * CDF_SINGLE_REF_S0 + 2);
+            4'd13: rfs_row = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_ref_p1) * CDF_SINGLE_REF_S0 + 3);
+            4'd14: rfs_row = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_ref_p2) * CDF_SINGLE_REF_S0 + 4);
+            default: rfs_row = CDF_AW'(CDF_SINGLE_REF + int'(ctx_comp_bwdref_p1) * CDF_SINGLE_REF_S0 + 5);
         endcase
-    end
+    endfunction
     assign mvm_r = br; assign mvm_c = bc; assign mvm_bw4 = bw4; assign mvm_bh4 = bh4;
     assign mvm_data = '{is_inter: inter_any, is_intrabc: use_ibc, ref0: is_inter_b ? rf0 : 4'd0, ref1: is_inter_b ? rf1 : 4'd15,
                         mv_row: 16'(mv_row), mv_col: 16'(mv_col), mv1_row: 16'(mv1_row), mv1_col: 16'(mv1_col),
@@ -778,55 +778,149 @@ module blk_syntax
                   && (uvt_rx >= leaf_c[uvt_k[5:0]]) && (7'(uvt_rx) < 7'(leaf_c[uvt_k[5:0]]) + 7'(tx_width(leaf_tx[uvt_k[5:0]]) >> 2));
     end
 
-    // ---------------------------------------------------------------- symbol requests (combinational)
+    // ---------------------------------------------------------------- the next request, prepared (K60-211)
+    // Most mode symbols are followed by another whose row depends on the symbol just read by one bit at most. While a
+    // symbol is awaited (its S_*_W state) the two rows that can follow it are formed into nx_a0 / nx_a1, with what says
+    // whether one follows at all (nx_v[0] / nx_v[1]); in the clock the symbol arrives nx_sel, one bit of it, picks, the
+    // request goes out (nx_go) and the block FSM goes from wait state to wait state: two clocks a symbol, the
+    // sequencer's pace, where a decision state and a request state took three to five. The registers are right from a
+    // wait state's second clock on, and a symbol never arrives in its first (the sequencer asks msac in that clock).
+    logic [1:0]  nx_v, nx_vc;
+    logic [CDF_AW-1:0] nx_a0, nx_a1, nx_a0c, nx_a1c;
+    logic [3:0]  nx_n, nx_nc;
+    logic        nx_sel, nx_ok, nx_go;
+    assign nx_sel = (st == S_MVJ_W) ? sq_sym[1] : (st == S_MVCLS_W) ? (sq_sym != 4'd0) : sq_sym[0];
+    assign nx_ok = (nx_sel ? nx_v[1] : nx_v[0]) && !(st == S_MVJ_W && sq_sym == 4'd0);
+    assign nx_go = sq_done && nx_ok;
+    // conditions of the decision states, shared with them
+    logic        skm_rd, skip_rd, isi_rd, drl_rd, mode_rd, ii_rd, mv_two, mv_last;
+    logic [1:0]  isi_plain;                                 // [skip]: nothing is read between skip and is_inter
+    logic [CDF_AW-1:0] skip_addr, mvhp_addr, mvfr_addr;
+    logic [3:0]  rf_first, rf_n0, rf_n1;                    // read_ref_frames: the first step; the step after rf_step for symbol 0 / 1 (0: none)
+    assign skm_rd = !((hdr.seg_enabled && (hdr.seg_skip_en[seg] || ihdr.seg_ref_en[seg] || ihdr.seg_globalmv_en[seg])) ||
+                      !ihdr.skip_mode_present || bwp < 8'd8 || bhp < 8'd8);
+    assign skip_rd = !(hdr.seg_preskip && hdr.seg_enabled && hdr.seg_skip_en[seg]);
+    assign isi_rd = !skip_mode && !(hdr.seg_enabled && (ihdr.seg_ref_en[seg] || ihdr.seg_globalmv_en[seg]));
+    assign isi_plain[0] = inter_frm && !hdr.seg_enabled && !read_deltas && (hdr.coded_lossless || !hdr.enable_cdef || hdr.allow_intrabc || cdef_flags[cdef_unit]);
+    assign isi_plain[1] = inter_frm && !hdr.seg_enabled && (!read_deltas || bs == sb_bs);
+    assign drl_rd = (drl_i < drl_end) && (mvs_n > 4'(drl_i) + 4'd1);
+    assign mode_rd = !use_ibc && !skip_mode && !(hdr.seg_enabled && (hdr.seg_skip_en[seg] || ihdr.seg_globalmv_en[seg]));
+    assign ii_rd = !skip_mode && ihdr.enable_interintra_compound && !is_comp && bs >= BLOCK_8X8 && bs <= 5'd9;
+    assign mv_two = (mv_comp == 2'd0) && mvj;            // the column's difference follows the row's
+    assign mv_last = !(mv_bi + 4'd1 < mv_cls);              // the last integer bit
+    assign skip_addr = CDF_AW'(CDF_SKIP + ((avail_u && a_skip) ? 1 : 0) + ((avail_l && l_skip) ? 1 : 0));
+    assign mvhp_addr = (mv_cls == 4'd0) ? CDF_AW'(CDF_MV_CLASS0_HP + (use_ibc ? CDF_MV_CLASS0_HP_S0 : 0) + int'(mv_comp))
+                                        : CDF_AW'(CDF_MV_HP + (use_ibc ? CDF_MV_HP_S0 : 0) + int'(mv_comp));
+    assign mvfr_addr = CDF_AW'(CDF_MV_FR + (use_ibc ? CDF_MV_FR_S0 : 0) + int'(mv_comp));
+    assign rf_first = (ihdr.reference_select && bw4 >= 6'd2 && bh4 >= 6'd2) ? 4'd0 : 4'd10;
     always_comb begin
-        sq_go = 1'b0; sq_addr = '0; sq_n = 4'd1; sq_kind = 2'd0;
+        case (rf_step)
+            4'd0:  begin rf_n0 = 4'd10; rf_n1 = 4'd1;  end   // comp_mode
+            4'd1:  begin rf_n0 = 4'd2;  rf_n1 = 4'd5;  end   // comp_ref_type (0 = UNIDIR)
+            4'd2:  begin rf_n0 = 4'd3;  rf_n1 = 4'd0;  end
+            4'd3:  begin rf_n0 = 4'd0;  rf_n1 = 4'd4;  end
+            4'd5:  begin rf_n0 = 4'd6;  rf_n1 = 4'd7;  end   // comp_ref
+            4'd6, 4'd7: begin rf_n0 = 4'd8; rf_n1 = 4'd8; end
+            4'd8:  begin rf_n0 = 4'd9;  rf_n1 = 4'd0;  end   // comp_bwdref
+            4'd10: begin rf_n0 = 4'd12; rf_n1 = 4'd11; end   // single_ref_p1
+            4'd11: begin rf_n0 = 4'd15; rf_n1 = 4'd0;  end   // single_ref_p2
+            4'd12: begin rf_n0 = 4'd13; rf_n1 = 4'd14; end   // single_ref_p3
+            default: begin rf_n0 = 4'd0; rf_n1 = 4'd0; end
+        endcase
+    end
+    always_comb begin
+        nx_vc = 2'b00; nx_a0c = '0; nx_a1c = '0; nx_nc = 4'd1;
+        case (st)
+            S_SKM_W:    begin nx_vc = {1'b0, skip_rd}; nx_a0c = skip_addr; end
+            S_SKIP_W:   begin nx_vc = isi_plain; nx_a0c = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); nx_a1c = nx_a0c; end
+            S_ISI_W:    begin nx_vc = {!hdr.seg_enabled, 1'b0}; nx_a1c = rfs_row(rf_first); end
+            S_RFS_W:    begin nx_vc = {rf_n1 != 4'd0, rf_n0 != 4'd0}; nx_a0c = rfs_row(rf_n0); nx_a1c = rfs_row(rf_n1); end
+            S_NEWMV_W:  begin nx_vc = {1'b1, mvs_n > 4'd1}; nx_a0c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[0])); nx_a1c = CDF_AW'(CDF_ZERO_MV + int'(mvs_zero_ctx)); end
+            S_ZEROMV_W: begin nx_vc = 2'b10; nx_a1c = CDF_AW'(CDF_REF_MV + int'(mvs_ref_ctx)); end
+            S_REFMV_W:  begin nx_vc = {mvs_n > 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[1])); end
+            S_DRL_W:    begin nx_vc = {drl_i + 2'd1 < drl_end && mvs_n > 4'(drl_i) + 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i[0] ? 2'd2 : 2'd1])); end
+            // MV coding: MvCtx = MV_INTRABC_CONTEXT (1) for intra block copy, 0 for inter blocks
+            S_MVJ_W:    begin nx_vc = 2'b11; nx_a1c = CDF_AW'(CDF_MV_SIGN + (use_ibc ? CDF_MV_SIGN_S0 : 0)); nx_a0c = nx_a1c + CDF_AW'(1); end   // joint 2, 3: the row first; 1: the column
+            S_MVSGN_W:  begin nx_vc = 2'b11; nx_a0c = CDF_AW'(CDF_MV_CLASS + (use_ibc ? CDF_MV_CLASS_S0 : 0) + int'(mv_comp)); nx_a1c = nx_a0c; nx_nc = 4'd10; end
+            S_MVCLS_W:  begin nx_vc = 2'b11; nx_a0c = CDF_AW'(CDF_MV_CLASS0_BIT + (use_ibc ? CDF_MV_CLASS0_BIT_S0 : 0) + int'(mv_comp));
+                              nx_a1c = CDF_AW'(CDF_MV_BIT + (use_ibc ? CDF_MV_BIT_S0 : 0) + int'(mv_comp) * CDF_MV_BIT_S1); end
+            S_MVC0B_W:  begin nx_vc = {2{!mv_int}}; nx_a0c = CDF_AW'(CDF_MV_CLASS0_FR + (use_ibc ? CDF_MV_CLASS0_FR_S0 : 0) + int'(mv_comp) * CDF_MV_CLASS0_FR_S1);
+                              nx_a1c = nx_a0c + CDF_AW'(1); nx_nc = 4'd3; end
+            S_MVBIT_W:  begin
+                if (!mv_last) begin nx_vc = 2'b11; nx_a0c = CDF_AW'(CDF_MV_BIT + (use_ibc ? CDF_MV_BIT_S0 : 0) + int'(mv_comp) * CDF_MV_BIT_S1 + int'(mv_bi) + 1); end
+                else begin nx_vc = {2{!mv_int}}; nx_a0c = mvfr_addr; nx_nc = 4'd3; end
+                nx_a1c = nx_a0c;
+            end
+            S_MVFR_W:   begin nx_vc = {2{mv_hp_en}}; nx_a0c = mvhp_addr; nx_a1c = mvhp_addr; end
+            default: ;
+        endcase
+    end
+    always_ff @(posedge clk) begin
+        // valid only in the wait state it was formed in: the clock a symbol arrives ends that state's request
+        nx_v <= (rst || sq_done) ? 2'b00 : nx_vc;
+        nx_a0 <= nx_a0c; nx_a1 <= nx_a1c; nx_n <= nx_nc;
+    end
+`ifndef SYNTHESIS
+    // what the registers rest on: a symbol never arrives in the first clock of its wait state
+    st_t st_q;
+    logic done_q;
+    always_ff @(posedge clk) begin
+        st_q <= st; done_q <= sq_done;
+        if (!rst && sq_done && nx_vc != 2'b00 && (st != st_q || done_q)) $fatal(1, "blk_syntax: a symbol in the first clock of state %0d", st);
+    end
+`endif
+
+    // ---------------------------------------------------------------- symbol requests (combinational)
+    // sq_done is msac's answer and sq_go reaches msac's request multiplexer in the same clock (tile_syntax's sel_k), so
+    // it comes in at the last gate: rq_go is what the state asks for by itself, nx_ok / pq_nx what it asks for if a
+    // symbol arrives (never both: the block FSM is in S_PTOK_W while pal_syntax reads indices).
+    logic        rq_go;
+    assign sq_go = rq_go || (sq_done && (nx_ok || pq_nx));
+    always_comb begin
+        rq_go = 1'b0; sq_addr = '0; sq_n = 4'd1; sq_kind = 2'd0;
         if (int'(st) >= int'(S_ISEG)) begin
             // inter-frame states (5.11.7 inter_frame_mode_info and 5.11.23 .. 5.11.33)
             case (st)
                 // inter frames
-                S_SEGP_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_SEGMENT_ID_PREDICTED + int'(ctx_segp)); sq_n = 4'd1; end
-                S_SKM_GO:  begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_SKIP_MODE + int'(ctx_skm)); sq_n = 4'd1; end
-                S_ISI_GO:  begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); sq_n = 4'd1; end
-                S_RFS_GO:  begin sq_go = 1'b1; sq_addr = rfs_addr; sq_n = 4'd1; end
-                S_CMODE_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_COMPOUND_MODE + int'(ctx_cmode)); sq_n = 4'd7; end
-                S_NEWMV_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_NEW_MV + int'(mvs_new_ctx)); sq_n = 4'd1; end
-                S_ZEROMV_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_ZERO_MV + int'(mvs_zero_ctx)); sq_n = 4'd1; end
-                S_REFMV_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_REF_MV + int'(mvs_ref_ctx)); sq_n = 4'd1; end
-                S_DRL_GO:  begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i])); sq_n = 4'd1; end
-                S_II_GO:   begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTER_INTRA + int'(size_group(bs)) - 1); sq_n = 4'd1; end
-                S_IIM_GO:  begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTER_INTRA_MODE + int'(size_group(bs)) - 1); sq_n = 4'd3; end
-                S_WII_GO:  begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_WEDGE_INTER_INTRA + int'(bs)); sq_n = 4'd1; end
-                S_WIDX_GO, S_WIDX2_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_WEDGE_INDEX + int'(bs)); sq_n = 4'd15; end
-                S_OBMC_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_USE_OBMC + int'(bs)); sq_n = 4'd1; end
-                S_MMS_GO:  begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_MOTION_MODE + int'(bs)); sq_n = 4'd2; end
-                S_CGI_GO:  begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_COMP_GROUP_IDX + int'(ctx_cgi)); sq_n = 4'd1; end
-                S_CIDX_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_COMPOUND_IDX + int'(ctx_cidx)); sq_n = 4'd1; end
-                S_CTYPE_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_COMPOUND_TYPE + int'(bs)); sq_n = 4'd1; end
-                S_IF_GO:   begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTERP_FILTER + int'(ctx_interp)); sq_n = 4'd2; end
+                S_SEGP_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_SEGMENT_ID_PREDICTED + int'(ctx_segp)); sq_n = 4'd1; end
+                S_SKM:     begin rq_go = skm_rd; sq_addr = CDF_AW'(CDF_SKIP_MODE + int'(ctx_skm)); sq_n = 4'd1; end
+                S_ISI:     begin rq_go = isi_rd; sq_addr = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); sq_n = 4'd1; end
+                S_RFS_GO:  begin rq_go = 1'b1; sq_addr = rfs_row(rf_step); sq_n = 4'd1; end
+                S_DRL_IT:  begin rq_go = drl_rd; sq_addr = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i])); sq_n = 4'd1; end
+                S_AMV:     begin rq_go = (amode == NEWMV); sq_addr = CDF_AW'(CDF_MV_JOINT); sq_n = 4'd3; end
+                S_II_GO:   begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTER_INTRA + int'(size_group(bs)) - 1); sq_n = 4'd1; end
+                S_IIM_GO:  begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTER_INTRA_MODE + int'(size_group(bs)) - 1); sq_n = 4'd3; end
+                S_WII_GO:  begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_WEDGE_INTER_INTRA + int'(bs)); sq_n = 4'd1; end
+                S_WIDX_GO, S_WIDX2_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_WEDGE_INDEX + int'(bs)); sq_n = 4'd15; end
+                S_OBMC_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_USE_OBMC + int'(bs)); sq_n = 4'd1; end
+                S_MMS_GO:  begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_MOTION_MODE + int'(bs)); sq_n = 4'd2; end
+                S_CGI_GO:  begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_COMP_GROUP_IDX + int'(ctx_cgi)); sq_n = 4'd1; end
+                S_CIDX_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_COMPOUND_IDX + int'(ctx_cidx)); sq_n = 4'd1; end
+                S_CTYPE_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_COMPOUND_TYPE + int'(bs)); sq_n = 4'd1; end
+                S_IF_GO:   begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTERP_FILTER + int'(ctx_interp)); sq_n = 4'd2; end
                 default: ;
             endcase
         end else case (st)
-            S_SEG_A, S_SEG_B_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_SEGMENT_ID + int'(seg_ctx)); sq_n = 4'd7; end
-            S_SKIP_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_SKIP + ((avail_u && a_skip) ? 1 : 0) + ((avail_l && l_skip) ? 1 : 0)); sq_n = 4'd1; end
-            S_DQ_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_DELTA_Q); sq_n = 4'd3; end
-            S_IBC_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTRABC); sq_n = 4'd1; end
-            S_DLF_GO: begin sq_go = 1'b1; sq_addr = hdr.delta_lf_multi ? CDF_AW'(CDF_DELTA_LF_MULTI + int'(dlf_i)) : CDF_AW'(CDF_DELTA_LF); sq_n = 4'd3; end
-            S_YMODE: begin sq_go = 1'b1; sq_n = 4'd12;
+            S_SEG_A, S_SEG_B_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_SEGMENT_ID + int'(seg_ctx)); sq_n = 4'd7; end
+            S_SKIP:  begin rq_go = skip_rd; sq_addr = skip_addr; sq_n = 4'd1; end
+            S_DQ_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_DELTA_Q); sq_n = 4'd3; end
+            S_IBC_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTRABC); sq_n = 4'd1; end
+            S_DLF_GO: begin rq_go = 1'b1; sq_addr = hdr.delta_lf_multi ? CDF_AW'(CDF_DELTA_LF_MULTI + int'(dlf_i)) : CDF_AW'(CDF_DELTA_LF); sq_n = 4'd3; end
+            S_YMODE: begin rq_go = 1'b1; sq_n = 4'd12;
                            if (inter_frm) sq_addr = CDF_AW'(CDF_Y_MODE + int'(size_group(bs)));
                            else sq_addr = CDF_AW'(CDF_INTRA_FRAME_Y_MODE + int'(intra_mode_ctx(avail_u ? a_ymode : DC_PRED)) * CDF_INTRA_FRAME_Y_MODE_S0
                                                   + int'(intra_mode_ctx(avail_l ? l_ymode : DC_PRED))); end
-            S_ANGY_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_ANGLE_DELTA + int'(ymode) - 1); sq_n = 4'd6; end
-            S_UV:    begin sq_go = 1'b1; sq_addr = uv_cfl_allowed ? CDF_AW'(CDF_UV_MODE_CFL_ALLOWED + int'(ymode)) : CDF_AW'(CDF_UV_MODE_CFL_NOT_ALLOWED + int'(ymode));
+            S_ANGY_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_ANGLE_DELTA + int'(ymode) - 1); sq_n = 4'd6; end
+            S_UV:    begin rq_go = 1'b1; sq_addr = uv_cfl_allowed ? CDF_AW'(CDF_UV_MODE_CFL_ALLOWED + int'(ymode)) : CDF_AW'(CDF_UV_MODE_CFL_NOT_ALLOWED + int'(ymode));
                            sq_n = uv_cfl_allowed ? 4'd13 : 4'd12; end
-            S_CFLS:  begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_CFL_SIGN); sq_n = 4'd7; end
-            S_CFLU_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_CFL_ALPHA + (int'(sign_u) - 1) * 3 + int'(sign_v)); sq_n = 4'd15; end
-            S_CFLV_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_CFL_ALPHA + (int'(sign_v) - 1) * 3 + int'(sign_u)); sq_n = 4'd15; end
-            S_ANGUV_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_ANGLE_DELTA + int'(uvmode) - 1); sq_n = 4'd6; end
-            S_FI_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_FILTER_INTRA + int'(bs)); sq_n = 4'd1; end
-            S_FIM:   begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_FILTER_INTRA_MODE); sq_n = 4'd4; end
+            S_CFLS:  begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_CFL_SIGN); sq_n = 4'd7; end
+            S_CFLU_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_CFL_ALPHA + (int'(sign_u) - 1) * 3 + int'(sign_v)); sq_n = 4'd15; end
+            S_CFLV_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_CFL_ALPHA + (int'(sign_v) - 1) * 3 + int'(sign_u)); sq_n = 4'd15; end
+            S_ANGUV_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_ANGLE_DELTA + int'(uvmode) - 1); sq_n = 4'd6; end
+            S_FI_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_FILTER_INTRA + int'(bs)); sq_n = 4'd1; end
+            S_FIM:   begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_FILTER_INTRA_MODE); sq_n = 4'd4; end
             S_TXD_GO: begin
-                sq_go = 1'b1;
+                rq_go = 1'b1;
                 case (max_depth)
                     3'd4: begin sq_addr = CDF_AW'(CDF_TX_64X64 + int'(txd_ctx)); sq_n = 4'd2; end
                     3'd3: begin sq_addr = CDF_AW'(CDF_TX_32X32 + int'(txd_ctx)); sq_n = 4'd2; end
@@ -834,24 +928,20 @@ module blk_syntax
                     default: begin sq_addr = CDF_AW'(CDF_TX_8X8 + int'(txd_ctx)); sq_n = 4'd1; end
                 endcase
             end
-            S_VTX_GO: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_TXFM_SPLIT + int'(vt_ctx_r)); sq_n = 4'd1; end
+            S_VTX_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_TXFM_SPLIT + int'(vt_ctx_r)); sq_n = 4'd1; end
             // MV coding: MvCtx = MV_INTRABC_CONTEXT (1) for intra block copy, 0 for inter blocks
-            S_MVJ:   begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_MV_JOINT + (use_ibc ? 1 : 0)); sq_n = 4'd3; end
-            S_MVSGN: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_MV_SIGN + (use_ibc ? CDF_MV_SIGN_S0 : 0) + int'(mv_comp)); sq_n = 4'd1; end
-            S_MVCLS: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_MV_CLASS + (use_ibc ? CDF_MV_CLASS_S0 : 0) + int'(mv_comp)); sq_n = 4'd10; end
-            S_MVC0B: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_MV_CLASS0_BIT + (use_ibc ? CDF_MV_CLASS0_BIT_S0 : 0) + int'(mv_comp)); sq_n = 4'd1; end
-            S_MVBIT: begin sq_go = 1'b1; sq_addr = CDF_AW'(CDF_MV_BIT + (use_ibc ? CDF_MV_BIT_S0 : 0) + int'(mv_comp) * CDF_MV_BIT_S1 + int'(mv_bi)); sq_n = 4'd1; end
-            S_MVFR_GO: begin sq_go = 1'b1; sq_n = 4'd3;
-                           if (mv_cls == 4'd0) sq_addr = CDF_AW'(CDF_MV_CLASS0_FR + (use_ibc ? CDF_MV_CLASS0_FR_S0 : 0) + int'(mv_comp) * CDF_MV_CLASS0_FR_S1 + int'(mv_c0b));
-                           else sq_addr = CDF_AW'(CDF_MV_FR + (use_ibc ? CDF_MV_FR_S0 : 0) + int'(mv_comp)); end
-            S_MVHP_GO: begin sq_go = 1'b1; sq_n = 4'd1;
-                           if (mv_cls == 4'd0) sq_addr = CDF_AW'(CDF_MV_CLASS0_HP + (use_ibc ? CDF_MV_CLASS0_HP_S0 : 0) + int'(mv_comp));
-                           else sq_addr = CDF_AW'(CDF_MV_HP + (use_ibc ? CDF_MV_HP_S0 : 0) + int'(mv_comp)); end
-            S_TXTYPE: begin sq_go = 1'b1; sq_addr = txt_addr_q; sq_n = txt_n_q; end   // computed a cycle ahead (above)
-            S_LIT:   if (lit_n != 4'd0) begin sq_go = 1'b1; sq_kind = 2'd2; end
-            S_PAL_W, S_PTOK_W: begin sq_go = pq_go; sq_addr = pq_addr; sq_n = pq_n; sq_kind = pq_kind; end
+            S_MVJ:   begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_MV_JOINT + (use_ibc ? 1 : 0)); sq_n = 4'd3; end
+            S_MVMAG: begin rq_go = mv_two; sq_addr = CDF_AW'(CDF_MV_SIGN + (use_ibc ? CDF_MV_SIGN_S0 : 0) + 1); sq_n = 4'd1; end   // the column's sign
+            S_MVHP:  begin rq_go = mv_hp_en; sq_addr = mvhp_addr; sq_n = 4'd1; end
+            // find_mv_stack is done: the first mode symbol, new_mv or compound_mode
+            S_MVS_W: begin rq_go = mvs_done && mode_rd;
+                           sq_addr = is_comp ? CDF_AW'(CDF_COMPOUND_MODE + int'(ctx_cmode)) : CDF_AW'(CDF_NEW_MV + int'(mvs_new_ctx)); sq_n = is_comp ? 4'd7 : 4'd1; end
+            S_TXTYPE: begin rq_go = 1'b1; sq_addr = txt_addr_q; sq_n = txt_n_q; end   // computed a cycle ahead (above)
+            S_LIT:   if (lit_n != 4'd0) begin rq_go = 1'b1; sq_kind = 2'd2; end
+            S_PAL_W, S_PTOK_W: begin rq_go = pq_go; sq_addr = pq_addr; sq_n = pq_n; sq_kind = pq_kind; end
             default: ;
         endcase
+        if (nx_v != 2'b00) begin sq_addr = nx_sel ? nx_a1 : nx_a0; sq_n = nx_n; end
     end
 
     // ---------------------------------------------------------------- outputs to blk_ctx / coef_rd (registered pulses)
@@ -887,6 +977,12 @@ module blk_syntax
             start_y = base_y + ((PXW'(ry) + (chunk_y ? (PXW'(16) >> sub_y) : PXW'(0))) << 2);
         end
     end
+
+    // where assign_mv goes on: the second list, interintra, or the motion mode; where the motion mode goes on: a block with
+    // one reference and no interintra has no compound type to read (it keeps S_IDLE's: COMPOUND_AVERAGE)
+    st_t after_mv, after_mm;
+    assign after_mv = (is_comp && !mv_list) ? S_AMV : ii_rd ? S_II_GO : S_MM;
+    assign after_mm = (is_comp || interintra) ? S_CT : S_IF;
 
     // ---------------------------------------------------------------- main FSM
     always_ff @(posedge clk) begin
@@ -961,18 +1057,14 @@ module blk_syntax
                         else begin seg_ret <= seg_pre ? S_SKM : S_CDEF; st <= S_SEG_B; end
                     end
                     // read_skip_mode (5.11.10)
-                    S_SKM: begin
-                        if ((hdr.seg_enabled && (hdr.seg_skip_en[seg] || ihdr.seg_ref_en[seg] || ihdr.seg_globalmv_en[seg])) ||
-                            !ihdr.skip_mode_present || bwp < 8'd8 || bhp < 8'd8) begin skip_mode <= 1'b0; st <= S_SKIP; end
-                        else st <= S_SKM_GO;
-                    end
-                    S_SKM_GO: st <= S_SKM_W;
+                    S_SKM: if (skm_rd) st <= S_SKM_W; else begin skip_mode <= 1'b0; st <= S_SKIP; end
                     S_SKM_W: if (sq_done) begin
                         skip_mode <= sq_sym[0];
                         if (sq_sym[0]) begin
                             skip <= 1'b1;
                             if (!hdr.seg_preskip) begin seg_pre <= 1'b0; st <= S_ISEG; end else st <= S_CDEF;
-                        end else st <= S_SKIP;
+                        end else if (nx_go) begin lossless <= hdr.lossless[seg]; st <= S_SKIP_W; end       // skip asked for
+                        else st <= S_SKIP;
                     end
                     // ---- read_is_inter (5.11.20)
                     S_ISI: begin
@@ -982,55 +1074,56 @@ module blk_syntax
                             is_inter_b <= (ihdr.seg_ref_data[3 * seg +: 3] != 3'd0); st <= (ihdr.seg_ref_data[3 * seg +: 3] != 3'd0) ? S_RF : S_YMODE;
                         end
                         else if (hdr.seg_enabled && ihdr.seg_globalmv_en[seg]) begin is_inter_b <= 1'b1; st <= S_RF; end
-                        else st <= S_ISI_GO;
+                        else st <= S_ISI_W;
                     end
-                    S_ISI_GO: st <= S_ISI_W;
-                    S_ISI_W: if (sq_done) begin is_inter_b <= sq_sym[0]; st <= sq_sym[0] ? S_RF : S_YMODE; end
+                    S_ISI_W: if (sq_done) begin
+                        is_inter_b <= sq_sym[0];
+                        rf_step <= rf_first;                               // (S_RF's, when the first reference symbol goes out now)
+                        st <= nx_go ? S_RFS_W : sq_sym[0] ? S_RF : S_YMODE;
+                    end
                     // ---- read_ref_frames (5.11.25): one symbol per step of the decision tree
                     S_RF: begin
                         rf1 <= R_NONE;
                         if (skip_mode) begin rf0 <= {1'b0, ihdr.skip_mode_frame0}; rf1 <= {1'b0, ihdr.skip_mode_frame1}; is_comp <= 1'b1; st <= S_MVS; end
                         else if (hdr.seg_enabled && ihdr.seg_ref_en[seg]) begin rf0 <= {1'b0, ihdr.seg_ref_data[3 * seg +: 3]}; st <= S_MVS; end
                         else if (hdr.seg_enabled && (hdr.seg_skip_en[seg] || ihdr.seg_globalmv_en[seg])) begin rf0 <= R_LAST; st <= S_MVS; end
-                        else begin rf_step <= (ihdr.reference_select && bw4 >= 6'd2 && bh4 >= 6'd2) ? 4'd0 : 4'd10; st <= S_RFS_GO; end
+                        else begin rf_step <= rf_first; st <= S_RFS_GO; end
                     end
                     S_RFS_GO: st <= S_RFS_W;
                     S_RFS_W: if (sq_done) begin
-                        st <= S_RFS_GO;
+                        rf_step <= sq_sym[0] ? rf_n1 : rf_n0;
+                        if (!nx_go) st <= S_MVS;                           // the last symbol of the tree
                         case (rf_step)
-                            4'd0: rf_step <= sq_sym[0] ? 4'd1 : 4'd10;                                                   // comp_mode
-                            4'd1: rf_step <= sq_sym[0] ? 4'd5 : 4'd2;                                                    // comp_ref_type (0 = UNIDIR)
-                            4'd2: if (sq_sym[0]) begin rf0 <= R_BWDREF; rf1 <= R_ALTREF; is_comp <= 1'b1; st <= S_MVS; end else rf_step <= 4'd3;
-                            4'd3: if (sq_sym[0]) rf_step <= 4'd4; else begin rf0 <= R_LAST; rf1 <= R_LAST2; is_comp <= 1'b1; st <= S_MVS; end
-                            4'd4: begin rf0 <= R_LAST; rf1 <= sq_sym[0] ? R_GOLDEN : R_LAST3; is_comp <= 1'b1; st <= S_MVS; end
-                            4'd5: rf_step <= sq_sym[0] ? 4'd7 : 4'd6;                                                    // comp_ref
-                            4'd6: begin rf0 <= sq_sym[0] ? R_LAST2 : R_LAST; rf_step <= 4'd8; end
-                            4'd7: begin rf0 <= sq_sym[0] ? R_GOLDEN : R_LAST3; rf_step <= 4'd8; end
-                            4'd8: if (sq_sym[0]) begin rf1 <= R_ALTREF; is_comp <= 1'b1; st <= S_MVS; end else rf_step <= 4'd9;    // comp_bwdref
-                            4'd9: begin rf1 <= sq_sym[0] ? R_ALTREF2 : R_BWDREF; is_comp <= 1'b1; st <= S_MVS; end
-                            4'd10: rf_step <= sq_sym[0] ? 4'd11 : 4'd12;                                                 // single_ref_p1
-                            4'd11: if (sq_sym[0]) begin rf0 <= R_ALTREF; st <= S_MVS; end else rf_step <= 4'd15;        // single_ref_p2
-                            4'd12: rf_step <= sq_sym[0] ? 4'd14 : 4'd13;                                                 // single_ref_p3
-                            4'd13: begin rf0 <= sq_sym[0] ? R_LAST2 : R_LAST; st <= S_MVS; end                           // single_ref_p4
-                            4'd14: begin rf0 <= sq_sym[0] ? R_GOLDEN : R_LAST3; st <= S_MVS; end                         // single_ref_p5
-                            default: begin rf0 <= sq_sym[0] ? R_ALTREF2 : R_BWDREF; st <= S_MVS; end                     // single_ref_p6
+                            4'd2: if (sq_sym[0]) begin rf0 <= R_BWDREF; rf1 <= R_ALTREF; is_comp <= 1'b1; end
+                            4'd3: if (!sq_sym[0]) begin rf0 <= R_LAST; rf1 <= R_LAST2; is_comp <= 1'b1; end
+                            4'd4: begin rf0 <= R_LAST; rf1 <= sq_sym[0] ? R_GOLDEN : R_LAST3; is_comp <= 1'b1; end
+                            4'd6: rf0 <= sq_sym[0] ? R_LAST2 : R_LAST;
+                            4'd7: rf0 <= sq_sym[0] ? R_GOLDEN : R_LAST3;
+                            4'd8: if (sq_sym[0]) begin rf1 <= R_ALTREF; is_comp <= 1'b1; end                             // comp_bwdref
+                            4'd9: begin rf1 <= sq_sym[0] ? R_ALTREF2 : R_BWDREF; is_comp <= 1'b1; end
+                            4'd11: if (sq_sym[0]) rf0 <= R_ALTREF;                                                       // single_ref_p2
+                            4'd13: rf0 <= sq_sym[0] ? R_LAST2 : R_LAST;                                                  // single_ref_p4
+                            4'd14: rf0 <= sq_sym[0] ? R_GOLDEN : R_LAST3;                                                // single_ref_p5
+                            4'd15: rf0 <= sq_sym[0] ? R_ALTREF2 : R_BWDREF;                                              // single_ref_p6
+                            default: ;                                                                                   // comp_mode, comp_ref_type, comp_ref, single_ref_p1, _p3: the next step only
                         endcase
                     end
                     // ---- the mode (5.11.23 after find_mv_stack)
-                    S_MODE: begin
-                        if (skip_mode) begin imode <= NEAREST_NEARESTMV; st <= S_DRL; end
-                        else if (hdr.seg_enabled && (hdr.seg_skip_en[seg] || ihdr.seg_globalmv_en[seg])) begin imode <= GLOBALMV; st <= S_DRL; end
-                        else if (is_comp) st <= S_CMODE_GO;
-                        else st <= S_NEWMV_GO;
-                    end
-                    S_CMODE_GO: st <= S_CMODE_W;
+                    // (new_mv and compound_mode are asked for in S_MVS_W, in the clock find_mv_stack is done)
+                    S_MODE: begin imode <= skip_mode ? NEAREST_NEARESTMV : GLOBALMV; st <= S_DRL; end
                     S_CMODE_W: if (sq_done) begin imode <= NEAREST_NEARESTMV + 5'(sq_sym); st <= S_DRL; end
-                    S_NEWMV_GO: st <= S_NEWMV_W;
-                    S_NEWMV_W: if (sq_done) begin if (sq_sym[0] == 1'b0) begin imode <= NEWMV; st <= S_DRL; end else st <= S_ZEROMV_GO; end
-                    S_ZEROMV_GO: st <= S_ZEROMV_W;
-                    S_ZEROMV_W: if (sq_done) begin if (sq_sym[0] == 1'b0) begin imode <= GLOBALMV; st <= S_DRL; end else st <= S_REFMV_GO; end
-                    S_REFMV_GO: st <= S_REFMV_W;
-                    S_REFMV_W: if (sq_done) begin imode <= sq_sym[0] ? NEARMV : NEARESTMV; st <= S_DRL; end
+                    S_NEWMV_W: if (sq_done) begin
+                        if (sq_sym[0] == 1'b0) begin imode <= NEWMV; ref_mv_idx <= 2'd0; drl_i <= 2'd0; drl_end <= 2'd2; mv_list <= 1'b0; st <= nx_go ? S_DRL_W : S_AMV; end
+                        else st <= S_ZEROMV_W;
+                    end
+                    S_ZEROMV_W: if (sq_done) begin
+                        if (sq_sym[0] == 1'b0) begin imode <= GLOBALMV; ref_mv_idx <= 2'd0; mv_list <= 1'b0; st <= S_AMV; end
+                        else st <= S_REFMV_W;
+                    end
+                    S_REFMV_W: if (sq_done) begin
+                        imode <= sq_sym[0] ? NEARMV : NEARESTMV; ref_mv_idx <= 2'(sq_sym[0]); drl_i <= 2'd1; drl_end <= 2'd3; mv_list <= 1'b0;
+                        st <= nx_go ? S_DRL_W : S_AMV;
+                    end
                     // ---- drl_mode
                     S_DRL: begin
                         ref_mv_idx <= 2'd0;
@@ -1038,34 +1131,23 @@ module blk_syntax
                         else if (has_nearmv(imode)) begin ref_mv_idx <= 2'd1; drl_i <= 2'd1; drl_end <= 2'd3; st <= S_DRL_IT; end
                         else begin mv_list <= 1'b0; st <= S_AMV; end
                     end
-                    S_DRL_IT: begin
-                        if (drl_i >= drl_end) begin mv_list <= 1'b0; st <= S_AMV; end
-                        else if (mvs_n > 4'(drl_i) + 4'd1) st <= S_DRL_GO;
-                        else drl_i <= drl_i + 2'd1;
+                    S_DRL_IT: begin                                        // NumMvFound does not grow: no later index has one either
+                        mv_list <= 1'b0; st <= drl_rd ? S_DRL_W : S_AMV;
                     end
-                    S_DRL_GO: st <= S_DRL_W;
                     S_DRL_W: if (sq_done) begin
-                        if (sq_sym[0] == 1'b0) begin ref_mv_idx <= drl_i; mv_list <= 1'b0; st <= S_AMV; end
-                        else begin ref_mv_idx <= drl_i + 2'd1; drl_i <= drl_i + 2'd1; st <= S_DRL_IT; end
+                        ref_mv_idx <= drl_i + 2'(sq_sym[0]); drl_i <= drl_i + 2'(sq_sym[0]);
+                        if (!nx_go) st <= S_AMV;
                     end
-                    // ---- assign_mv (5.11.26) for list mv_list: NEWMV reads a difference on the predicted MV
+                    // ---- assign_mv (5.11.26) for list mv_list: NEWMV reads a difference on the predicted MV (mv_joint asked for here)
                     S_AMV: begin
                         pr_r <= amv_r; pr_c <= amv_c;
-                        if (amode == NEWMV) st <= S_MVJ;
+                        if (amode == NEWMV) st <= S_MVJ_W;
                         else begin
                             if (!mv_list) begin mv_row <= amv_r; mv_col <= amv_c; end else begin mv1_row <= amv_r; mv1_col <= amv_c; end
-                            st <= S_AMV_NEXT;
+                            mv_list <= is_comp; st <= after_mv;
                         end
                     end
-                    S_AMV_NEXT: begin
-                        if (is_comp && !mv_list) begin mv_list <= 1'b1; st <= S_AMV; end
-                        else st <= S_II;
-                    end
-                    // ---- read_interintra_mode (5.11.28)
-                    S_II: begin
-                        if (!skip_mode && ihdr.enable_interintra_compound && !is_comp && bs >= BLOCK_8X8 && bs <= 5'd9) st <= S_II_GO;
-                        else st <= S_MM;
-                    end
+                    // ---- read_interintra_mode (5.11.28): only with ii_rd (after_mv)
                     S_II_GO: st <= S_II_W;
                     S_II_W: if (sq_done) begin interintra <= sq_sym[0]; st <= sq_sym[0] ? S_IIM_GO : S_MM; end
                     S_IIM_GO: st <= S_IIM_W;
@@ -1078,7 +1160,7 @@ module blk_syntax
                     S_MM: begin
                         motion_mode <= 2'd0;
                         if (skip_mode || !ihdr.motion_mode_switchable || bwp < 8'd8 || bhp < 8'd8 ||
-                            (!ihdr.force_integer_mv && globalmv_fam && gmt2(rf0) > 2'd1) || is_comp || rf1 == R_INTRA) st <= S_CT;
+                            (!ihdr.force_integer_mv && globalmv_fam && gmt2(rf0) > 2'd1) || is_comp || rf1 == R_INTRA) st <= after_mm;
                         else begin ov_above <= avail_u; ov_x <= bc; ov_y <= br; st <= S_OV; end
                     end
                     S_OV: begin         // has_overlappable_candidates (7.10.3): above row at odd columns, then left column at odd rows
@@ -1087,7 +1169,7 @@ module blk_syntax
                             else ov_above <= 1'b0;
                         end else begin
                             if (avail_l && ov_y < hdr.mi_rows && ov_y < br + MIW'(bh4)) begin nb_row <= ov_y | MIW'(1); nb_col <= bc - MIW'(1); st <= S_OV_W; end
-                            else st <= S_CT;                                                    // none: SIMPLE
+                            else st <= after_mm;                                                // none: SIMPLE
                         end
                     end
                     S_OV_W: st <= S_OV_W2;
@@ -1186,13 +1268,13 @@ module blk_syntax
                     S_OBMC_W: if (sq_done) begin
                         motion_mode <= sq_sym[0] ? 2'd1 : 2'd0;
                         obmc <= '0; ob_x <= bc; ob_n <= 3'd0; ob_lim <= ob_limit(bw4); ob_i <= 3'd0;
-                        st <= sq_sym[0] ? S_OB_A : S_CT;
+                        st <= sq_sym[0] ? S_OB_A : after_mm;
                     end
                     S_MMS_GO: st <= S_MMS_W;
                     S_MMS_W: if (sq_done) begin
                         motion_mode <= sq_sym[1:0];
                         obmc <= '0; ob_x <= bc; ob_n <= 3'd0; ob_lim <= ob_limit(bw4); ob_i <= 3'd0;
-                        st <= (sq_sym[1:0] == 2'd1) ? S_OB_A : S_CT;
+                        st <= (sq_sym[1:0] == 2'd1) ? S_OB_A : after_mm;
                     end
                     // ---- OBMC overlap neighbours (7.11.3.10, model obmc_neighbours): above row, then left column
                     S_OB_A: begin
@@ -1217,7 +1299,7 @@ module blk_syntax
                     S_OB_L: begin
                         if (avail_l && ob_n < ob_lim && ob_x < hdr.mi_rows && ob_x < br + MIW'(bh4)) begin
                             nb_row <= ob_x | MIW'(1); nb_col <= bc - MIW'(1); st <= S_OB_L_W;
-                        end else st <= S_CT;
+                        end else st <= after_mm;
                     end
                     S_OB_L_W: st <= S_OB_L_W2;
                     S_OB_L_W2: st <= S_OB_L_P;
@@ -1322,13 +1404,12 @@ module blk_syntax
                 S_SKIP: begin
                     lossless <= hdr.lossless[seg];
                     if (hdr.seg_preskip && hdr.seg_enabled && hdr.seg_skip_en[seg]) begin skip <= 1'b1; st <= S_CDEF; end
-                    else st <= S_SKIP_GO;
-                end
-                S_SKIP_GO: begin st <= S_SKIP_W;
+                    else st <= S_SKIP_W;
                 end
                 S_SKIP_W: if (sq_done) begin
                     skip <= sq_sym[0];
-                    if (inter_frm) begin
+                    if (nx_go) begin read_deltas <= 1'b0; seg_pre <= 1'b0; st <= S_ISI_W; end      // nothing between (isi_plain): is_inter asked for
+                    else if (inter_frm) begin
                         if (!hdr.seg_preskip) begin seg_pre <= 1'b0; st <= S_ISEG; end else st <= S_CDEF;
                     end
                     else if (!hdr.seg_preskip && hdr.seg_enabled) begin seg_ret <= S_CDEF; st <= S_SEG_B; end
@@ -1442,34 +1523,23 @@ module blk_syntax
                 end
                 // ---- intra block copy: find_mv_stack -> assign_mv / read_mv (MvCtx = 1; fr = 3, hp = 1 in intra frames)
                 S_MVS: if (!mvs_busy) begin mvs_start <= 1'b1; st <= S_MVS_W; end
-                S_MVS_W: if (mvs_done) st <= use_ibc ? S_MVJ : S_MODE;
+                S_MVS_W: if (mvs_done) st <= use_ibc ? S_MVJ : !mode_rd ? S_MODE : is_comp ? S_CMODE_W : S_NEWMV_W;
                 S_MVJ: st <= S_MVJ_W;
-                S_MVJ_W: if (sq_done) begin mvj <= sq_sym[1:0]; mv_comp <= 2'd0; diff_row <= 18'sd0; diff_col <= 18'sd0; st <= S_MVC; end
-                S_MVC: begin                                  // component 0 (row) if mv_joint is HZVNZ/HNZVNZ, 1 (col) if HNZVZ/HNZVNZ
-                    if (mv_comp == 2'd2) st <= S_MVEND;
-                    else if ((mv_comp == 2'd0 && mvj[1]) || (mv_comp == 2'd1 && mvj[0])) st <= S_MVSGN;
-                    else mv_comp <= mv_comp + 2'd1;
-                end
-                S_MVSGN: st <= S_MVSGN_W;
-                S_MVSGN_W: if (sq_done) begin mv_sgn <= sq_sym[0]; st <= S_MVCLS; end
-                S_MVCLS: st <= S_MVCLS_W;
+                // component 0 (row) if mv_joint is HZVNZ / HNZVNZ (2, 3), 1 (col) if HNZVZ / HNZVNZ (1, 3)
+                S_MVJ_W: if (sq_done) begin mvj <= sq_sym[0]; mv_comp <= {1'b0, !sq_sym[1]}; diff_row <= 18'sd0; diff_col <= 18'sd0; st <= nx_go ? S_MVSGN_W : S_MVEND; end
+                S_MVSGN_W: if (sq_done) begin mv_sgn <= sq_sym[0]; st <= S_MVCLS_W; end
                 S_MVCLS_W: if (sq_done) begin
                     mv_cls <= sq_sym; mv_d <= 10'd0; mv_bi <= 4'd0;
-                    st <= (sq_sym == 4'd0) ? S_MVC0B : S_MVBIT;
+                    st <= (sq_sym == 4'd0) ? S_MVC0B_W : S_MVBIT_W;
                 end
-                S_MVC0B: st <= S_MVC0B_W;
-                S_MVC0B_W: if (sq_done) begin mv_c0b <= sq_sym[0]; st <= S_MVFR; end
-                S_MVBIT: st <= S_MVBIT_W;
+                S_MVC0B_W: if (sq_done) begin mv_c0b <= sq_sym[0]; mv_fr <= 2'd3; st <= nx_go ? S_MVFR_W : S_MVHP; end    // whole samples (mv_int): fr = 3
                 S_MVBIT_W: if (sq_done) begin
-                    mv_d[mv_bi] <= sq_sym[0];
-                    if (mv_bi + 4'd1 < mv_cls) begin mv_bi <= mv_bi + 4'd1; st <= S_MVBIT; end
-                    else st <= S_MVFR;
+                    mv_d[mv_bi] <= sq_sym[0]; mv_fr <= 2'd3;
+                    if (!mv_last) mv_bi <= mv_bi + 4'd1;
+                    else st <= nx_go ? S_MVFR_W : S_MVHP;
                 end
-                S_MVFR: if (mv_int) begin mv_fr <= 2'd3; st <= S_MVHP; end else st <= S_MVFR_GO;
-                S_MVFR_GO: st <= S_MVFR_W;
-                S_MVFR_W: if (sq_done) begin mv_fr <= sq_sym[1:0]; st <= S_MVHP; end
-                S_MVHP: if (!mv_hp_en) begin mv_hp <= 1'b1; st <= S_MVMAG; end else st <= S_MVHP_GO;
-                S_MVHP_GO: st <= S_MVHP_W;
+                S_MVFR_W: if (sq_done) begin mv_fr <= sq_sym[1:0]; mv_hp <= 1'b1; st <= nx_go ? S_MVHP_W : S_MVMAG; end
+                S_MVHP: begin mv_hp <= 1'b1; st <= mv_hp_en ? S_MVHP_W : S_MVMAG; end
                 S_MVHP_W: if (sq_done) begin mv_hp <= sq_sym[0]; st <= S_MVMAG; end
                 S_MVMAG: begin
                     logic [17:0] mag;
@@ -1477,7 +1547,7 @@ module blk_syntax
                     else mag = (18'd2 << (mv_cls + 4'd2)) + (18'(mv_d) << 3) + (18'(mv_fr) << 1) + 18'(mv_hp) + 18'd1;   // CLASS0_SIZE << (class + 2) + ...
                     if (mv_comp == 2'd0) diff_row <= mv_sgn ? -18'(signed'(mag)) : 18'(signed'(mag));
                     else diff_col <= mv_sgn ? -18'(signed'(mag)) : 18'(signed'(mag));
-                    mv_comp <= mv_comp + 2'd1; st <= S_MVC;
+                    mv_comp <= 2'd1; st <= mv_two ? S_MVSGN_W : S_MVEND;
                 end
                 S_MVEND: begin
                     if (use_ibc) begin
@@ -1487,7 +1557,7 @@ module blk_syntax
                     end else begin
                         if (!mv_list) begin mv_row <= pr_r + diff_row; mv_col <= pr_c + diff_col; end
                         else begin mv1_row <= pr_r + diff_row; mv1_col <= pr_c + diff_col; end
-                        st <= S_AMV_NEXT;
+                        mv_list <= is_comp; st <= after_mv;
                     end
                 end
                 // ---- modes  (ReadDeltas cleared here: after delta syntax, before anything else)
