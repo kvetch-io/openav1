@@ -299,6 +299,11 @@ module blk_syntax
     mv_ent_t     ws_ent;                                 // the scanned neighbour's entry, registered (S_WS_R)
     logic        ws_wr;
     logic [223:0] ls_rec;
+    // read_motion_mode reads motion_mode (and so may choose local warp) only under these conditions, and only when a warp
+    // sample was found; otherwise it reads use_obmc and nothing ever looks at the samples: the scan is not walked then
+    // (K60-211: 1.3 of them a block, 5 clocks and more each, on streams that never allow warped motion).
+    logic        warp_ok;
+    assign warp_ok = !ihdr.force_integer_mv && ihdr.allow_warped_motion && !ihdr.ref_scaled[3'(rf0 - 4'd1)];
     always_comb for (int i = 0; i < 7; i++) ls_rec[32 * i +: 32] = (ws_nv != 4'd0) ? ls_v[i] : ls_1[i];
     function automatic logic signed [31:0] ls_product(input logic signed [15:0] a, input logic signed [15:0] b);
         return ((32'(a) * 32'(b)) >>> 2) + 32'(a) + 32'(b);          // the shift binds looser than +: parenthesised
@@ -1074,7 +1079,7 @@ module blk_syntax
                         if (mvr_written && mvr_ent.ref0 >= R_LAST && mvr_ent.ref0 <= R_ALTREF) begin
                             ws_found <= 1'b0; do_tl <= 1'b1; do_tr <= 1'b1; ws_i <= 6'd0;
                             ws_n <= 4'd0; ws_nv <= 4'd0; for (int i = 0; i < 7; i++) begin ls_v[i] <= 32'sd0; ls_1[i] <= 32'sd0; end
-                            ws_ph <= avail_u ? 3'd0 : (avail_l ? 3'd2 : 3'd4); st <= S_WS;
+                            ws_ph <= avail_u ? 3'd0 : (avail_l ? 3'd2 : 3'd4); st <= warp_ok ? S_WS : S_OBMC_GO;
                         end
                         else begin if (ov_above) ov_x <= ov_x + MIW'(2); else ov_y <= ov_y + MIW'(2); st <= S_OV; end
                     end
@@ -1158,8 +1163,7 @@ module blk_syntax
                         st <= S_WS;
                     end
                     S_MM2: begin
-                        if (ihdr.force_integer_mv || !ws_found || !ihdr.allow_warped_motion || ihdr.ref_scaled[3'(rf0 - 4'd1)]) st <= S_OBMC_GO;
-                        else st <= S_MMS_GO;
+                        st <= ws_found ? S_MMS_GO : S_OBMC_GO;         // (the scan runs only with warp_ok)
                     end
                     S_OBMC_GO: st <= S_OBMC_W;
                     S_OBMC_W: if (sq_done) begin
