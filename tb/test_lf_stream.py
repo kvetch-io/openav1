@@ -1,7 +1,8 @@
 """The streaming deblock stage (rtl/lf_stream.sv) against lf_model on whole frames: per plane the frame is fed band by
 band (superblock rows of 64 and of 128 lines), block column by block column, with the edge strengths the model uses;
 every block the stage sends out must equal the model's final picture, and every sample of the plane's coded area must
-come out exactly once. Input valid is dropped at random.
+come out exactly once. Input valid is dropped at random. Every generated frame is filtered again under drawn levels
+with each sharpness in turn: the stage forms the limits from the level and the sharpness.
 Env: TS_SEEDS / TS_W / TS_H / TS_FMT (generated frames), TS_IVF (frame 0 of real streams)."""
 import copy
 import os
@@ -34,7 +35,7 @@ class _Params(lfm.LoopFilter):
         if self.got is None:
             return 0
         fs, limit, blimit, thresh = self.got
-        return (1 << 29) | (fs << 24) | (limit << 16) | (blimit << 8) | thresh
+        return ({4: 0, 8: 1, 16: 2}[fs] << 6) | ((blimit - limit) // 2 - 2)      # {size class, level}, as rtl/lf_edge.sv gives it
 
 
 def blk_of(plane_rows, y, x):
@@ -53,7 +54,7 @@ async def one_plane(dut, hdr, state, pre, post, plane, sb_lines, rng, tag, stats
     cols = list(range(0, hdr.MiCols, 1 << sx))
     W = len(cols) * 4; H = ((hdr.MiRows * 4) >> sy)
     seen = [[0] * W for _ in range(H)]
-    dut.bit_depth.value = hdr.BitDepth; dut.chroma.value = 1 if plane else 0
+    dut.sharpness.value = hdr.loop_filter_sharpness; dut.bit_depth.value = hdr.BitDepth; dut.chroma.value = 1 if plane else 0
     band = sb_lines // 4
     out = []
     orng = random.Random(plane * 7 + sb_lines)
@@ -131,7 +132,7 @@ async def one_plane(dut, hdr, state, pre, post, plane, sb_lines, rng, tag, stats
     stats["filtered"] += sum(1 for y in range(H) for x in range(W) if post[plane][y][x] != pre[plane][y][x])
 
 
-async def one_frame(dut, tiles, tag, stats, rng):
+async def one_frame(dut, tiles, tag, stats, rng, params=0):
     frame = {}; decs = []
     for th, data in tiles:
         dec = rm.FrameRecon(th, data, frame); dec.decode_tile(); decs.append(dec)
@@ -151,6 +152,17 @@ async def one_frame(dut, tiles, tag, stats, rng):
             for sb in (64, 128):
                 await one_plane(dut, hdr, state, pre, post, plane, sb, rng, tag, stats)
                 stats["planes"] += 1
+    for k in range(params):                                  # the same samples under other levels, each sharpness in turn
+        h = copy.copy(hdr)
+        h.loop_filter_sharpness = stats["param_sets"] % 8
+        lo = 4 * (9 - h.loop_filter_sharpness) + 3           # above this level every sharpness but 0 gives the same limit
+        h.loop_filter_level = [rng.randint(4, 63) if rng.random() < 0.3 else rng.randint(4, lo) for _ in range(4)]
+        q = copy.deepcopy(pre)
+        lfm.LoopFilter(h, state, q).apply()
+        for plane in (range(1, hdr.NumPlanes) if chroma_only else range(1)):
+            await one_plane(dut, h, state, pre, q, plane, 64, rng, f"{tag} levels {h.loop_filter_level} sharpness {h.loop_filter_sharpness}", stats)
+            stats["planes"] += 1
+        stats["param_sets"] += 1
     stats["frames"] += 1
     dut._log.info(f"{tag}: identical ({stats})")
 
@@ -161,14 +173,14 @@ async def lf_stream_vs_model(dut):
     seeds = [int(x) for x in seeds_env.split(",") if x]
     W = int(os.environ.get("TS_W", "128")); H = int(os.environ.get("TS_H", "96"))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    for s in ("band_start", "out_ready", "in_valid", "in_blk", "in_vpar", "in_hpar", "n_blk", "n_col", "first_band", "last_band", "bit_depth", "chroma"):
+    for s in ("band_start", "out_ready", "in_valid", "in_blk", "in_vpar", "in_hpar", "n_blk", "n_col", "first_band", "last_band", "bit_depth", "chroma", "sharpness"):
         getattr(dut, s).value = 0
     dut.rst.value = 1
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
     rng = random.Random(1)
-    stats = dict(frames=0, planes=0, blocks=0, filtered=0, cycles=0, skipped=0, nogap_cycles=0, nogap_blocks=0)
+    stats = dict(frames=0, planes=0, blocks=0, filtered=0, cycles=0, skipped=0, nogap_cycles=0, nogap_blocks=0, param_sets=0)
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     if ivfs:
         import obu_parser as op
@@ -183,7 +195,7 @@ async def lf_stream_vs_model(dut):
             except Exception as e:
                 dut._log.info(f"seed {seed}: generation rejected ({type(e).__name__})"); stats["skipped"] += 1
                 continue
-            await one_frame(dut, d.tiles, f"seed {seed} {fmt} bd{args['bd']} {W}x{H}", stats, rng)
+            await one_frame(dut, d.tiles, f"seed {seed} {fmt} bd{args['bd']} {W}x{H}", stats, rng, params=int(os.environ.get("LFS_PARAMS", "8")))
     assert stats["frames"] > 0 and stats["filtered"] > 0, stats
     if stats["nogap_blocks"]:
         stats["clocks_per_block"] = round(stats["nogap_cycles"] / stats["nogap_blocks"], 3)

@@ -3,8 +3,10 @@
 // eight context lines carried from band to band).
 //
 // Blocks of the band enter column by column (left to right; inside a column top to bottom), each with the strength of
-// the edge on its left side (vpar) and of the edge on its top side (hpar): {apply, size[4:0], limit[7:0], blimit[7:0],
-// thresh[7:0]}, apply = the edge is filtered (7.14.2, level > 0), the rest as lf_filt takes them.
+// the edge on its left side (vpar) and of the edge on its top side (hpar) as rtl/lf_edge.sv gives them: {size class,
+// level}, level 0 = the edge is not filtered. The limits lf_filt takes follow from the level and the frame's sharpness
+// (lf_strength); they are formed in front of the register lf_filt reads. The top edge's strength is kept beside its
+// block in the column buffers; the left edge's in a small buffer of its own (one column's worth).
 //   pass A, as block (i, r) enters: the vertical edge on the left of column i - 1, row r. Its 14 samples a line lie in
 //           columns i - 3 .. i; the four lines of the edge unit go through four lf_filt side by side and the four
 //           blocks are stored back. After the band's last column one more (empty) column runs for the last edge.
@@ -39,6 +41,7 @@ module lf_stream #(
     input  logic            rst,
     input  logic [3:0]      bit_depth,
     input  logic            chroma,
+    input  logic [2:0]      sharpness,       // loop_filter_sharpness
     input  logic            band_start,      // pulse while idle
     input  logic [5:0]      n_blk,           // block rows in the band, 1 .. NBMAX
     input  logic [CW:0]     n_col,           // block columns, >= 1
@@ -49,8 +52,8 @@ module lf_stream #(
     input  logic            in_valid,
     output logic            in_ready,
     input  logic [191:0]    in_blk,
-    input  logic [29:0]     in_vpar,
-    input  logic [29:0]     in_hpar,
+    input  logic [7:0]      in_vpar,
+    input  logic [7:0]      in_hpar,
     output logic            out_valid,
     input  logic            out_ready,       // a block is taken when out_valid && out_ready; pass B waits otherwise
     output logic [191:0]    out_blk,
@@ -58,22 +61,29 @@ module lf_stream #(
     output logic signed [6:0] out_row
 );
     localparam int RW = $clog2(NBMAX);
-    // ---------------------------------------------------------------- column and strength buffers
+    // the strength of an edge as lf_filt takes it (7.14.4): the size in samples, limit, blimit and thresh
+    typedef struct packed {logic app; logic [4:0] size; logic [7:0] limit, blimit, thresh;} str_t;
+    function automatic str_t lf_strength(input logic [7:0] par, input logic [2:0] sharp);
+        logic [5:0] lvl, lim, top;
+        lvl = par[5:0];
+        lim = (sharp > 3'd4) ? lvl >> 2 : (sharp != 3'd0) ? lvl >> 1 : lvl;
+        top = 6'd9 - 6'(sharp);
+        if (sharp != 3'd0 && lim > top) lim = top;
+        if (lim == 6'd0) lim = 6'd1;
+        lf_strength = '{app: lvl != 6'd0, size: 5'd4 << par[7:6], limit: 8'(lim), blimit: ((8'(lvl) + 8'd2) << 1) + 8'(lim), thresh: 8'(lvl[5:4])};
+    endfunction
+    // ---------------------------------------------------------------- column buffers: a word is {top edge's strength, block}
     logic [4:0]      cb_we;
     logic [RW-1:0]   cb_wa [5], cb_ra [5];
-    logic [191:0]    cb_wd [5], cb_q [5];
+    logic [199:0]    cb_wd [5], cb_q [5];
     logic [4:0]      cb_re;
-    logic [4:0]      hb_we;
-    logic [RW-1:0]   hb_ra;
-    logic [29:0]     hb_q [5];
     logic [RW-1:0]   a_row;
-    logic [29:0]     vp_rd;
+    logic [7:0]      vp_rd;
     logic            vb_we;
     generate for (genvar k = 0; k < 5; k++) begin : g_cb
-        sram_1r1w #(.DW(192), .AW(RW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa[k]), .wd(cb_wd[k]), .re(cb_re[k]), .ra(cb_ra[k]), .rd(cb_q[k]));
-        lf_cbuf #(.DW(30), .AW(RW)) u_h (.clk, .we(hb_we[k]), .wa(a_row), .wd(in_hpar), .ra(hb_ra), .rd(hb_q[k]));   // top-edge strengths, with the column
+        sram_1r1w #(.DW(200), .AW(RW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa[k]), .wd(cb_wd[k]), .re(cb_re[k]), .ra(cb_ra[k]), .rd(cb_q[k]));
     end endgenerate
-    lf_cbuf #(.DW(30), .AW(RW)) u_v (.clk, .we(vb_we), .wa(a_row), .wd(in_vpar), .ra(a_row), .rd(vp_rd));   // left-edge strengths of the column before
+    lf_cbuf #(.DW(8), .AW(RW)) u_v (.clk, .we(vb_we), .wa(a_row), .wd(in_vpar), .ra(a_row), .rd(vp_rd));   // left-edge strengths of the column before
     logic [383:0]    ctx_mem [1 << CW];      // per block column: the last two blocks of the band above
     logic [383:0]    ctx_q;
     logic            ctx_we;
@@ -110,13 +120,13 @@ module lf_stream #(
     logic [RW-1:0]   row1, row2;
     logic [2:0]      t3_1, t2_1, t1_1, t0_1, t3_2, t2_2, t1_2, t0_2;      // the buffers the unit's four blocks go back to
     logic [3:0]      w_1, w_2;                                            // which of the four are written back
-    logic            ap_1, ap_2;                                          // the edge is filtered
-    logic [191:0]    b3_1, b2_1, b1_1, b0_1, b3_2, b2_2, b1_2, b0_2, n3, n2, n1, n0;
+    logic            in_1, ap_2;                                          // the edge is inside the plane; it is filtered
+    logic [199:0]    b3_1, b2_1, b1_1, b0_1, b3_2, b2_2, b1_2, b0_2, n3, n2, n1, n0;
     // stage 1's three blocks from the buffers: read at a_step, on the buffers' outputs in the clock after (v1)
     assign b3_1 = w_1[3] ? cb_q[t3_1] : '0;
     assign b2_1 = w_1[2] ? cb_q[t2_1] : '0;
     assign b1_1 = w_1[1] ? cb_q[t1_1] : '0;
-    logic [29:0]     vp_1;
+    str_t            vp_1;
     logic [14*12-1:0] a_pix [4];
     logic [12*12-1:0] a_out [4];
     logic [11:0]      a_mod [4];
@@ -128,8 +138,8 @@ module lf_stream #(
                         b3_1[(4*l+3)*12 +: 12], b3_1[(4*l+2)*12 +: 12], b3_1[(4*l+1)*12 +: 12]};
     end
     generate for (genvar gl = 0; gl < 4; gl++) begin : g_av
-        lf_filt #(.PIPE(1), .LUMA(LUMA)) u_f (.clk, .ce(1'b1), .bit_depth, .chroma, .filter_size(vp_1[28:24]), .limit(vp_1[23:16]), .blimit(vp_1[15:8]),
-                                 .thresh(vp_1[7:0]), .pix(a_pix[gl]), .out(a_out[gl]), .mod(a_mod[gl]));
+        lf_filt #(.PIPE(1), .LUMA(LUMA)) u_f (.clk, .ce(1'b1), .bit_depth, .chroma, .filter_size(vp_1.size), .limit(vp_1.limit), .blimit(vp_1.blimit),
+                                 .thresh(vp_1.thresh), .pix(a_pix[gl]), .out(a_out[gl]), .mod(a_mod[gl]));
     end endgenerate
     always_comb begin                        // stage 2: the changed samples into the four blocks
         n3 = b3_2; n2 = b2_2; n1 = b1_2; n0 = b0_2;
@@ -160,10 +170,8 @@ module lf_stream #(
     logic [5:0]      d_r;
     logic            b_en;                   // pass B advances: no block is waiting at the output
     assign b_en = !out_valid || out_ready;
-    logic [29:0]     hp;
-    assign hb_ra = b_r[RW-1:0];
-    assign hp = hb_q[b_slot];                // strength of edge b_r
-    assign w3 = w3_v ? cb_q[b_slot] : '0;
+    str_t            hp;                     // strength of edge b_r (w2's top edge), loaded with w2
+    assign w3 = w3_v ? cb_q[b_slot][191:0] : '0;
     logic [14*12-1:0] b_pix [4];
     logic [12*12-1:0] b_out [4];
     logic [11:0]      b_mod [4];
@@ -175,8 +183,8 @@ module lf_stream #(
                         w0[(4*3+c)*12 +: 12], w0[(4*2+c)*12 +: 12], w0[(4*1+c)*12 +: 12]};
     end
     generate for (genvar gc = 0; gc < 4; gc++) begin : g_bh
-        lf_filt #(.PIPE(1), .LUMA(LUMA)) u_f (.clk, .ce(b_en), .bit_depth, .chroma, .filter_size(hp[28:24]), .limit(hp[23:16]), .blimit(hp[15:8]),
-                                 .thresh(hp[7:0]), .pix(b_pix[gc]), .out(b_out[gc]), .mod(b_mod[gc]));
+        lf_filt #(.PIPE(1), .LUMA(LUMA)) u_f (.clk, .ce(b_en), .bit_depth, .chroma, .filter_size(hp.size), .limit(hp.limit), .blimit(hp.blimit),
+                                 .thresh(hp.thresh), .pix(b_pix[gc]), .out(b_out[gc]), .mod(b_mod[gc]));
     end endgenerate
     // the edge decided last clock (d_r), applied now: its rows d_r - 2 .. d_r + 1 are in wx, w0, w1, w2
     logic [191:0] wxa, w0a, w1a, w2a;
@@ -216,14 +224,13 @@ module lf_stream #(
     // ---------------------------------------------------------------- writes
     always_comb begin
         for (int k = 0; k < 5; k++) begin
-            cb_we[k] = 1'b0; cb_wa[k] = row2; cb_wd[k] = n0; hb_we[k] = 1'b0;
+            cb_we[k] = 1'b0; cb_wa[k] = row2; cb_wd[k] = n0;
             if (v2) begin
                 if (w_2[3] && t3_2 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n3; end
                 if (w_2[2] && t2_2 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n2; end
                 if (w_2[1] && t1_2 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n1; end
                 if (w_2[0] && t0_2 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n0; end
             end
-            hb_we[k] = a_step && a_real && !a_short && (s0 == 3'(k));
         end
         vb_we = a_step && a_real && !a_short;
     end
@@ -240,11 +247,11 @@ module lf_stream #(
             out_valid <= 1'b0;
             a_act <= 1'b0; a_col <= '0; a_row <= '0; bst <= B_IDLE; done_pend <= 1'b0; b_pend <= 1'b0; v1 <= 1'b0; v2 <= 1'b0;
             s0 <= 3'd0; s1 <= 3'd1; s2 <= 3'd2; s3 <= 3'd3; sb <= 3'd4;
-            b_col <= '0; b_slot <= '0; b_r <= '0; wx <= '0; w0 <= '0; w1 <= '0; w2 <= '0; w3_v <= 1'b0; ctx_q <= '0;
+            b_col <= '0; b_slot <= '0; b_r <= '0; wx <= '0; w0 <= '0; w1 <= '0; w2 <= '0; w3_v <= 1'b0; ctx_q <= '0; hp <= '0;
             d_v <= 1'b0; d_app <= 1'b0; d_r <= '0;
             out_blk <= '0; out_col <= '0; out_row <= '0; ctx_wa <= '0; ctx_wd <= '0;
             b_pend_col <= '0; b_pend_slot <= '0;
-            row1 <= '0; row2 <= '0; w_1 <= '0; w_2 <= '0; ap_1 <= 1'b0; ap_2 <= 1'b0; vp_1 <= '0;
+            row1 <= '0; row2 <= '0; w_1 <= '0; w_2 <= '0; in_1 <= 1'b0; ap_2 <= 1'b0; vp_1 <= '0;
             t3_1 <= '0; t2_1 <= '0; t1_1 <= '0; t0_1 <= '0; t3_2 <= '0; t2_2 <= '0; t1_2 <= '0; t0_2 <= '0;
         end else begin
             if (band_start && !busy) begin a_act <= 1'b1; a_col <= '0; a_row <= '0; done_pend <= 1'b1; end
@@ -253,12 +260,12 @@ module lf_stream #(
             if (a_step && !a_short) begin
                 row1 <= a_row; t3_1 <= s3; t2_1 <= s2; t1_1 <= s1; t0_1 <= s0;
                 w_1 <= {ex3r, ex2, ex1, a_real};
-                b0_1 <= a_real ? in_blk : '0;
-                vp_1 <= vp_rd; ap_1 <= vp_rd[29] && ex1 && ex2;
+                b0_1 <= a_real ? {in_hpar, in_blk} : '0;
+                vp_1 <= lf_strength(vp_rd, sharpness); in_1 <= ex1 && ex2;
             end
             // ---- stage 2: lf_filt has decided (its own register); the blocks follow
             v2 <= v1;
-            row2 <= row1; t3_2 <= t3_1; t2_2 <= t2_1; t1_2 <= t1_1; t0_2 <= t0_1; w_2 <= w_1; ap_2 <= ap_1;
+            row2 <= row1; t3_2 <= t3_1; t2_2 <= t2_1; t1_2 <= t1_1; t0_2 <= t0_1; w_2 <= w_1; ap_2 <= vp_1.app && in_1;
             b3_2 <= b3_1; b2_2 <= b2_1; b1_2 <= b1_1; b0_2 <= b0_1;
             // ---- column advance
             if (a_step) begin
@@ -287,7 +294,7 @@ module lf_stream #(
                 B_P0: begin
                     w0 <= ctx_q[191:0]; w1 <= ctx_q[383:192]; bst <= B_P1;
                 end
-                B_P1: begin w2 <= cb_q[b_slot]; w3_v <= (n_blk >= 6'd2); bst <= B_EDGE; end
+                B_P1: begin w2 <= cb_q[b_slot][191:0]; hp <= lf_strength(cb_q[b_slot][199:192], sharpness); w3_v <= (n_blk >= 6'd2); bst <= B_EDGE; end
                 B_EDGE, B_LAST: begin
                     // the edge decided a clock ago is applied where its rows now are; the block that left goes out
                     if (d_v && (d_r >= 6'd2 || !first_band)) begin
@@ -295,8 +302,8 @@ module lf_stream #(
                     end
                     if (bst == B_EDGE) begin
                         // edge b_r is decided this clock (lf_filt's register); the window moves on a block
-                        d_v <= 1'b1; d_app <= hp[29]; d_r <= b_r;
-                        wx <= w0a; w0 <= w1a; w1 <= w2a; w2 <= w3;
+                        d_v <= 1'b1; d_app <= hp.app; d_r <= b_r;
+                        wx <= w0a; w0 <= w1a; w1 <= w2a; w2 <= w3; hp <= lf_strength(cb_q[b_slot][199:192], sharpness);
                         w3_v <= (b_r + 6'd2 < n_blk);
                         b_r <= b_r + 6'd1;
                         if (b_r == n_blk - 6'd1) bst <= B_LAST;

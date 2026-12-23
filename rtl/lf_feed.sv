@@ -1,6 +1,7 @@
 // Feeds the streaming deblock stage (rtl/lf_stream.sv): walks a band's 4x4 blocks column by column, reads each
 // block's samples from the row store and its mode info and transform size from mi_store (all one clock after the
-// request), and gives lf_stream the block with the strengths of its left and top edges (two lf_edge).
+// request), and gives lf_stream the block with the size class and level of its left and top edges (two lf_edge).
+// Of a neighbour only its size class and level in the pass are kept (lf_edge's ent, 8 bits), not its mode info.
 // The neighbour across the left edge is the same row of the column before: kept in a register file over the band's
 // rows. The neighbour across the top edge is the row before in the column, or, for a column's first block, the last
 // block of that column in the band above: kept per column from band to band in a memory with a registered read
@@ -44,8 +45,8 @@ module lf_feed
     output logic            in_valid,
     input  logic            in_ready,
     output logic [191:0]    in_blk,
-    output logic [29:0]     in_vpar,
-    output logic [29:0]     in_hpar
+    output logic [7:0]      in_vpar,         // {size class, level} of the left edge, level 0 = not filtered (rtl/lf_edge.sv)
+    output logic [7:0]      in_hpar
 );
     localparam int IW = $bits(mi_lf_t);
     localparam int EW = IW + 5;                     // {mode info, transform size}
@@ -71,7 +72,7 @@ module lf_feed
     assign txr_col = MIW'(i_col);
     // ---------------------------------------------------------------- queue of blocks with their mode info
     logic [EW-1:0]   q_e [2];
-    logic [EW-1:0]   q_p [2];                       // the band above's entry of the block's column (read with the request)
+    logic [7:0]      q_p [2];                       // the band above's entry of the block's column (read with the request)
     logic [191:0]    q_b [2];
     logic [5:0]      q_r [2];
     logic [CW:0]     q_c [2];
@@ -83,30 +84,30 @@ module lf_feed
     logic [CW:0]     h_c;
     assign h_e = q_e[q_h]; assign h_r = q_r[q_h]; assign h_c = q_c[q_h];
     // ---------------------------------------------------------------- neighbours
-    logic [EW-1:0]   left_e [NBMAX];                // the column before, by row
-    logic [EW-1:0]   above_e;                       // the row before in this column
-    logic [EW-1:0]   top_q;                         // the band above: last row of each column, a clock after the request
+    logic [7:0]      left_e [NBMAX];                // the column before, by row (left edges)
+    logic [7:0]      above_e;                       // the row before in this column
+    logic [7:0]      top_q;                           // the band above: last row of each column, a clock after the request
     logic            top_we;
-    logic [EW-1:0]   pv_e, ph_e;
+    logic [7:0]      pv_e, ph_e, ent_v, ent_h;
     assign pv_e = (h_c != '0) ? left_e[h_r[RW-1:0]] : '0;
     assign ph_e = (h_r != 6'd0) ? above_e : q_p[q_h];
-    mi_lf_t h_info, pv_info, ph_info;
-    assign h_info = mi_lf_t'(h_e[EW-1:5]); assign pv_info = mi_lf_t'(pv_e[EW-1:5]); assign ph_info = mi_lf_t'(ph_e[EW-1:5]);
+    mi_lf_t h_info;
+    assign h_info = mi_lf_t'(h_e[EW-1:5]);
     logic [MIW-1:0] e_row, e_col;
     assign e_row = row0 + (MIW'(h_r) << sub_y);
     assign e_col = MIW'(h_c) << sub_x;
-    logic [29:0] e_vpar, e_hpar;
-    lf_edge u_ev (.hdr, .lh, .plane, .pss(1'b0), .row(e_row), .col(e_col), .cur(h_info), .prv(pv_info),
-                  .cur_tx(h_e[4:0]), .prv_tx(pv_e[4:0]), .par(e_vpar));
-    lf_edge u_eh (.hdr, .lh, .plane, .pss(1'b1), .row(e_row), .col(e_col), .cur(h_info), .prv(ph_info),
-                  .cur_tx(h_e[4:0]), .prv_tx(ph_e[4:0]), .par(e_hpar));
+    logic [7:0] e_vpar, e_hpar;
+    lf_edge u_ev (.hdr, .lh, .plane, .pss(1'b0), .row(e_row), .col(e_col), .cur(h_info),
+                  .cur_tx(h_e[4:0]), .prv(pv_e), .ent(ent_v), .par(e_vpar));
+    lf_edge u_eh (.hdr, .lh, .plane, .pss(1'b1), .row(e_row), .col(e_col), .cur(h_info),
+                  .cur_tx(h_e[4:0]), .prv(ph_e), .ent(ent_h), .par(e_hpar));
     // output register: the block with its two strengths (the edge decision ends here, not inside lf_stream)
     logic o_v;
     assign in_valid = o_v;
     assign pop = (q_n != 2'd0) && (!o_v || in_ready);
     assign busy = i_act || rq_v || (q_n != 2'd0) || o_v;
     assign top_we = !rst && pop && (h_r == n_blk - 6'd1);
-    sram_1r1w #(.DW(EW), .AW(CW)) u_top (.clk, .we(top_we), .wa(h_c[CW-1:0]), .wd(h_e),
+    sram_1r1w #(.DW(8), .AW(CW)) u_top (.clk, .we(top_we), .wa(h_c[CW-1:0]), .wd(ent_h),
                                          .re(issue && (i_row == 6'd0)), .ra(i_col[CW-1:0]), .rd(top_q));
     always_ff @(posedge clk) begin
         if (rst) begin
@@ -133,8 +134,8 @@ module lf_feed
             if (pop) begin
                 o_v <= 1'b1; in_blk <= q_b[q_h]; in_vpar <= e_vpar; in_hpar <= e_hpar;
                 q_h <= !q_h;
-                left_e[h_r[RW-1:0]] <= h_e;
-                above_e <= h_e;
+                left_e[h_r[RW-1:0]] <= ent_v;
+                above_e <= ent_h;
             end
             q_n <= q_n + 2'(rq_v) - 2'(pop);
         end

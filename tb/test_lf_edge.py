@@ -1,7 +1,9 @@
 """The deblocking edge decision (rtl/lf_edge.sv, combinational) against lf_model on whole frames: for every plane,
 pass and 4x4 position the module gets the frame header, the mode info of the position and of its neighbour across the
-edge and the two transform sizes, as the streaming stage will supply them; its {apply, size, limit, blimit, thresh}
-must equal what lf_model would call the sample filter with (or apply = 0 where the model does not filter).
+edge and the two transform sizes, as the streaming stage will supply them: the neighbour first by itself, for the
+{size class, level} the module makes of it (ent), then the position with that beside it. The {size class, level} of the
+edge must equal what lf_model would call the sample filter with (or level 0 where the model does not filter); limit,
+blimit and thresh are functions of the level (7.14.4), formed in lf_stream and tested there.
 Env: TS_SEEDS / TS_W / TS_H / TS_FMT (generated intra frames), TS_IVF (frame 0 of real streams), TS_LF_VEC=<dir>
 (frames dumped by a decoder test bench run with TS_LF_VEC_OUT=<dir>: inter frames; see tb/lf_edge_vec.py)."""
 import copy
@@ -29,18 +31,20 @@ async def run_vectors(dut, v, stats):
     dut.hdr.value = v["hdr"]; dut.lh.value = v["lh"]
     for (plane, pss, row, col, cur, prv, cur_tx, prv_tx, exp) in v["vec"]:
         dut.plane.value = plane; dut.pss.value = pss; dut.row.value = row; dut.col.value = col
-        dut.cur.value = cur; dut.prv.value = prv; dut.cur_tx.value = cur_tx; dut.prv_tx.value = prv_tx
+        dut.cur.value = prv; dut.cur_tx.value = prv_tx
+        await Timer(1, "ns")
+        dut.prv.value = int(dut.ent.value); dut.cur.value = cur; dut.cur_tx.value = cur_tx
         await Timer(1, "ns")
         got = int(dut.par.value)
         if exp is None:
-            assert (got >> 29) == 0, f"{tag} plane {plane} pass {pss} ({row}, {col}): apply set, the model does not filter"
+            assert (got & 63) == 0, f"{tag} plane {plane} pass {pss} ({row}, {col}): level {got & 63}, the model does not filter"
             stats["off"] += 1
         else:
             fs, limit, blimit, thresh = exp
-            e = (1 << 29) | (fs << 24) | (limit << 16) | (blimit << 8) | thresh
-            assert got == e, (f"{tag} plane {plane} pass {pss} ({row}, {col}): par {got:08x} "
-                              f"(apply {got >> 29} size {(got >> 24) & 31} limit {(got >> 16) & 255} blimit {(got >> 8) & 255} thresh {got & 255}), "
-                              f"model size {fs} limit {limit} blimit {blimit} thresh {thresh}")
+            lvl = (blimit - limit) // 2 - 2                   # blimit = 2 (lvl + 2) + limit
+            assert thresh == lvl >> 4
+            assert (4 << (got >> 6), got & 63) == (fs, lvl), (f"{tag} plane {plane} pass {pss} ({row}, {col}): size {4 << (got >> 6)} level {got & 63}, "
+                                                              f"model size {fs} level {lvl}")
             stats["on"] += 1
             stats[f"size{fs}"] = stats.get(f"size{fs}", 0) + 1
     stats["frames"] += 1

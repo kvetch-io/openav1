@@ -57,11 +57,11 @@ module lf_stage_tb_top
         if (bm_we) bmem[{bm_col, bm_row[RW-1:0]}] <= bm_data;
         if (bk_re) bk_data <= bmem[{bk_col, bk_row[RW-1:0]}];
     end
-    logic         in_valid, in_ready, f_busy, s_busy; logic [191:0] in_blk; logic [29:0] in_vpar, in_hpar;
+    logic         in_valid, in_ready, f_busy, s_busy; logic [191:0] in_blk; logic [7:0] in_vpar, in_hpar;
     lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .busy(f_busy),
         .rd_row, .rd_col, .rd_info, .txr_plane, .txr_row, .txr_col, .txr_sz,
         .bk_re, .bk_row, .bk_col, .bk_data, .in_valid, .in_ready, .in_blk, .in_vpar, .in_hpar);
-    lf_stream #(.NBMAX(NBMAX), .CW(CW)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0),
+    lf_stream #(.NBMAX(NBMAX), .CW(CW)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0), .sharpness(lh.sharpness),
         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done,
         .in_valid, .in_ready, .in_blk, .in_vpar, .in_hpar, .out_valid, .out_ready, .out_blk, .out_col, .out_row);
     assign busy = f_busy || s_busy;

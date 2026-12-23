@@ -111,7 +111,7 @@ module fc_plane
     logic         f_busy, s_busy, c_busy, r_busy;
     logic         fi_valid, fi_ready;
     logic [191:0] fi_blk;
-    logic [29:0]  fi_vpar, fi_hpar;
+    logic [7:0]   fi_vpar, fi_hpar;
     logic         lo_valid, lo_ready;
     logic         cd_ready, bc_ready;        // a deblocked block goes to CDEF and past the boundary-line converter in the same clock
     assign lo_ready = cd_ready && bc_ready;
@@ -121,10 +121,10 @@ module fc_plane
     lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .busy(f_busy),
         .rd_row, .rd_col, .rd_info, .txr_plane, .txr_row, .txr_col, .txr_sz,
         .bk_re, .bk_row, .bk_col, .bk_data, .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk), .in_vpar(fi_vpar), .in_hpar(fi_hpar));
-    lf_stream #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0),
+    lf_stream #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0), .sharpness(lh.sharpness),
         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done(),
         .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk),
-        .in_vpar({fi_vpar[29] && lf_on, fi_vpar[28:0]}), .in_hpar({fi_hpar[29] && lf_on, fi_hpar[28:0]}),
+        .in_vpar(lf_on ? fi_vpar : 8'd0), .in_hpar(lf_on ? fi_hpar : 8'd0),
         .out_valid(lo_valid), .out_ready(lo_ready), .out_blk(lo_blk), .out_col(lo_col), .out_row(lo_row));
 
     // ---------------------------------------------------------------- CDEF
