@@ -38,7 +38,7 @@ FIELDS = ['module', 'rtl_tree', 'commit', 'lib', 'needed_ns', 'r2r_ns', 'nand2_k
 WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
 # ramq reservations (GB) from the k185 block runs (ramq ledger, 2026-12-06: yosys peaks; OpenROAD runs in docker
 # outside ramq's accounting and is counted into these): the default, then the large blocks
-GB = {'recon_top': 50, 'itx2d': 30, 'cdef_stream': 24, 'mc_filt': 16, 'tile_syntax': 16, 'ipred': 16,
+GB = {'recon_top': 50, 'itx2d': 30, 'cdef_stream': 24, 'fc_plane': 26, 'mc_filt': 16, 'tile_syntax': 16, 'ipred': 16,
       'lr_stream': 16, 'lf_stream': 12}
 out_lines = []
 
