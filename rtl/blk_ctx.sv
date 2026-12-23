@@ -104,7 +104,7 @@ module blk_ctx
     end
     // registers: left records, segment ids of the previous superblock row's last row, palettes, left levels
     // left_rec is flops by attribute: two words of 384 bits read three ways (both words in Q_RD, the merged one in
-    // W_LREC). Left to itself Vivado made distributed RAM of it, 768 RAM16X1D = 1,536 LUTs a tile engine for 768 bits
+    // W_RUN). Left to itself Vivado made distributed RAM of it, 768 RAM16X1D = 1,536 LUTs a tile engine for 768 bits
     // (card image u200-k4bx80-3a22c6e, docs/footprint.md, K60-146).
     (* ram_style = "registers" *) logic [16*REC_W-1:0] left_rec [0:1];
     logic [47:0]         seg_prev  [0:WORDS-1];
@@ -134,7 +134,7 @@ module blk_ctx
     assign rm1 = q_r - MIW'(1);
     assign cm1 = q_c - MIW'(1);
 
-    typedef enum logic [2:0] {Q_IDLE, Q_WAIT, Q_RD, Q_RD1, Q_RD2, Q_RD3, Q_OUT} q_t;
+    typedef enum logic [2:0] {Q_IDLE, Q_WAIT, Q_RD, Q_RD1, Q_RD2, Q_RD3} q_t;
     q_t qst;
     logic q_top;                               // the block sits on the superblock's top row: row r-1 is in seg_prev
     assign q_top = ((q_r[4:0] & sbm) == 5'd0);
@@ -150,11 +150,15 @@ module blk_ctx
                 // a query must see the previous block's (multi-cycle) context write: wait for it
                 q_r <= blk_r; q_c <= blk_c; q_bs <= blk_bsize;
                 q_bw4 <= num4x4w(blk_bsize); q_bh4 <= num4x4h(blk_bsize);
-                qst <= Q_WAIT;
+                qst <= w_idle ? Q_RD : Q_WAIT;
             end
             Q_WAIT: if (w_idle) qst <= Q_RD;
             // RAM reads one word per clock (addresses in the port mux below), landing the clock after:
             //   Q_RD: strip(u), above(c)     Q_RD1: strip(ul), above(c+1)     Q_RD2: strip(l)     Q_RD3: last lands
+            // The answer is given as soon as the records of the block's own row and column are there (K60-211): with
+            // nb_valid come the availability, both records, the palettes, the left words and seg_u; a_recs' second word
+            // and seg_ul follow one clock later and seg_l two. Their readers come later than that: blk_syntax reads the
+            // segment ids in S_SEG_B at the earliest (S_SEG_A waits in S_SEG_A0) and the second word in the transform-size walk.
             Q_RD: begin
                 l_word  <= left_rec[q_r[4]];
                 l_word1 <= left_rec[~q_r[4]];
@@ -163,17 +167,17 @@ module blk_ctx
                 lp_y <= l_pal_y_m[q_r[4:0]]; lp_u <= l_pal_u_m[q_r[4:0]];
                 qst <= Q_RD1;
             end
-            Q_RD1: begin if (!q_top) seg_w_u <= sg_rdata; a_word <= ar_rdata; qst <= Q_RD2; end
+            Q_RD1: begin if (!q_top) seg_w_u <= sg_rdata; a_word <= ar_rdata; nb_valid <= 1'b1; qst <= Q_RD2; end
             Q_RD2: begin if (!q_top) seg_w_ul <= sg_rdata; a_word1 <= ar_rdata; qst <= Q_RD3; end
-            Q_RD3: begin seg_w_l <= sg_rdata; qst <= Q_OUT; end
-            Q_OUT: begin
-                nb_valid <= 1'b1;
-                qst <= Q_IDLE;
-            end
+            Q_RD3: begin seg_w_l <= sg_rdata; qst <= Q_IDLE; end
             default: qst <= Q_IDLE;
         endcase
     end
 
+`ifndef SYNTHESIS
+    // the answer comes before the query's last reads: the next query must not come before they are done
+    always_ff @(posedge clk) if (!rst && blk_req && qst != Q_IDLE) $fatal(1, "blk_ctx: a query while the one before is in state %0d", qst);
+`endif
     // availability (spec is_inside on the tile bounds)
     logic au, al, hc, auc, alc;
     always_comb begin
@@ -212,18 +216,27 @@ module blk_ctx
     assign a_col_y = ap_y; assign a_col_u = ap_u; assign l_col_y = lp_y; assign l_col_u = lp_u;
 
     // ------------------------------------------------------------------ block end write FSM
-    // rows: seg strip words for each of bh4 rows (1 or 2 words); above records (1 or 2 words); left records
-    // (1 or 2 words); palette colours per column (bw4, only if any palette) and per row (bh4).
-    typedef enum logic [3:0] {W_IDLE, W_SEG, W_SEG_W, W_AREC, W_AREC_W, W_LREC, W_PALA, W_PALL, W_SBROW, W_SBROW_W} w_t;
+    // Three stores and the palette caches are written side by side (K60-211; one after the other until then, 2 bh4 + 3
+    // clocks and bw4 + bh4 more with a palette, which the next block's query waited for):
+    //   segment strip   a word a clock, bh4 rows of 1 or 2 words: word (si, sj) is read, merged and written the clock after
+    //                   while the next one is read (never the same word)
+    //   above records   1 or 2 words, the same way
+    //   left records    registers: 1 or 2 clocks
+    //   palettes        only if any: a column and a row a clock
+    typedef enum logic [1:0] {W_IDLE, W_RUN, W_SBROW, W_SBROW_W} w_t;
     w_t wst;
-    logic [5:0]  wi;                            // row / column counter
-    logic        wj;                            // word half (0/1) for 32-wide blocks
+    logic        sg1_v, sg2_v, sj, s2j;         // strip: a word to read; the word read before, to write
+    logic [5:0]  si, s2i;
+    logic        ar1_v, ar2_v, aj, a2j;         // above records, likewise
+    logic        lr_v, lj;                      // left records
+    logic        pl_v;                          // palettes
+    logic [5:0]  pi;
+    logic        w_last;                        // nothing is left to do after this clock
     logic [REC_W-1:0] wrec;
     logic        wvartx;
     logic [159:0] wtx_col, wtx_row;
     logic [2:0]  wseg;
     logic [95:0] wcol_y, wcol_u;
-    logic        wpal;
     logic [CAW-1:0] cp_i;
     logic sbrow_pend;                          // sbrow_end arrived while a block write was in flight
     assign wbusy = (wst != W_IDLE) || blk_we || sbrow_end || sbrow_pend;
@@ -252,18 +265,21 @@ module blk_ctx
     logic [5:0] n_cols_word, n_rows_word;
     assign n_cols_word = wr_bw4 > 6'd16 ? 6'd16 : wr_bw4;
     assign n_rows_word = wr_bh4 > 6'd16 ? 6'd16 : wr_bh4;
-    logic [MIW-1:0] wrow;
-    assign wrow = wr_r + MIW'(wi);
-    logic [CAW-1:0] wcol_word;
-    assign wcol_word = wr_c[CAW+3:4] + CAW'(wj);
-    logic [MIW-1:0] wcol4;
-    always_ff @(posedge clk) if (wst == W_PALA) begin a_pal_y_m[wcol4[4:0]] <= wcol_y; a_pal_u_m[wcol4[4:0]] <= wcol_u; end
-    always_ff @(posedge clk) if (wst == W_PALL) begin l_pal_y_m[wrow[4:0]]  <= wcol_y; l_pal_u_m[wrow[4:0]]  <= wcol_u; end
-    assign wcol4 = wr_c + MIW'(wi);
+    logic wide, tall;                           // two words of columns / rows
+    assign wide = wr_bw4 > 6'd16; assign tall = wr_bh4 > 6'd16;
+    logic [MIW-1:0] s2row;
+    logic [4:0]  s1row, pcol4, prow4;            // rows / columns within 32
+    assign s1row = wr_r[4:0] + 5'(si); assign s2row = wr_r + MIW'(s2i);
+    assign pcol4 = wr_c[4:0] + 5'(pi); assign prow4 = wr_r[4:0] + 5'(pi);
+    assign w_last = !sg1_v && !ar1_v && !(lr_v && tall && !lj) && !(pl_v && (pi + 6'd1 < wr_bw4 || pi + 6'd1 < wr_bh4));
+    // palette blocks are <= 64 px: bw4, bh4 <= 16
+    always_ff @(posedge clk) if (pl_v && pi < wr_bw4) begin a_pal_y_m[pcol4] <= wcol_y; a_pal_u_m[pcol4] <= wcol_u; end
+    always_ff @(posedge clk) if (pl_v && pi < wr_bh4) begin l_pal_y_m[prow4] <= wcol_y; l_pal_u_m[prow4] <= wcol_u; end
 
     always_ff @(posedge clk) begin
         if (rst) begin
             wst <= W_IDLE; sbrow_pend <= 1'b0;
+            sg1_v <= 1'b0; sg2_v <= 1'b0; ar1_v <= 1'b0; ar2_v <= 1'b0; lr_v <= 1'b0; pl_v <= 1'b0;
         end else case (wst)
             W_IDLE: begin
                 if (sbrow_end) sbrow_pend <= 1'b1;
@@ -272,53 +288,36 @@ module blk_ctx
                     // (and clears its palette state) while this write is still in flight
                     wrec <= {w_is_inter, w_pal_uv, w_pal_y, w_txsz, q_bs, w_skip, w_ymode};
                     wvartx <= w_vartx; wtx_col <= w_txsz_col; wtx_row <= w_txsz_row;
-                    wcol_y <= w_col_y; wcol_u <= w_col_u; wpal <= (w_pal_y != 4'd0) || (w_pal_uv != 4'd0);
+                    wcol_y <= w_col_y; wcol_u <= w_col_u;
                     wr_r <= q_r; wr_c <= q_c; wr_bw4 <= q_bw4; wr_bh4 <= q_bh4; wseg <= w_seg;
-                    wi <= 6'd0; wj <= 1'b0;
-                    wst <= W_SEG;
-                end else if ((sbrow_end || sbrow_pend) && (qst == Q_IDLE || qst == Q_WAIT || qst == Q_OUT)) begin
+                    sg1_v <= 1'b1; si <= 6'd0; sj <= 1'b0;
+                    ar1_v <= 1'b1; aj <= 1'b0;
+                    lr_v <= 1'b1; lj <= 1'b0;
+                    pl_v <= (w_pal_y != 4'd0) || (w_pal_uv != 4'd0); pi <= 6'd0;
+                    wst <= W_RUN;
+                end else if ((sbrow_end || sbrow_pend) && (qst == Q_IDLE || qst == Q_WAIT)) begin
                     sbrow_pend <= 1'b0;                    // (a query's reads share the strip RAM port: let them finish)
                     cp_i <= '0; wst <= W_SBROW;
                 end
             end
-            W_SEG: begin                                   // the word is read this clock (address below), merged next
+            W_RUN: begin
                 if (sbrow_end) sbrow_pend <= 1'b1;
-                wst <= W_SEG_W;
-            end
-            W_SEG_W: begin
-                if (sbrow_end) sbrow_pend <= 1'b1;
-                wst <= W_SEG;
-                if (wr_bw4 > 6'd16 && !wj) wj <= 1'b1;
-                else begin
-                    wj <= 1'b0;
-                    if (wi + 6'd1 >= wr_bh4) begin wi <= 6'd0; wst <= W_AREC; end
-                    else wi <= wi + 6'd1;
+                sg2_v <= sg1_v; s2i <= si; s2j <= sj;
+                if (sg1_v) begin
+                    if (wide && !sj) sj <= 1'b1;
+                    else begin sj <= 1'b0; si <= si + 6'd1; if (si + 6'd1 >= wr_bh4) sg1_v <= 1'b0; end
                 end
-            end
-            W_AREC: begin                                  // read the record word, merge and write next clock
-                if (sbrow_end) sbrow_pend <= 1'b1;
-                wst <= W_AREC_W;
-            end
-            W_AREC_W: begin
-                if (sbrow_end) sbrow_pend <= 1'b1;
-                if (wr_bw4 > 6'd16 && !wj) begin wj <= 1'b1; wst <= W_AREC; end
-                else begin wj <= 1'b0; wst <= W_LREC; end
-            end
-            W_LREC: begin
-                if (sbrow_end) sbrow_pend <= 1'b1;
-                left_rec[wr_r[4] ^ wj] <= merge_rec(left_rec[wr_r[4] ^ wj], wj ? 4'd0 : wr_r[3:0], n_rows_word, wrec, wvartx, wtx_row, wj ? 5'd16 : 5'd0);
-                if (wr_bh4 > 6'd16 && !wj) wj <= 1'b1;
-                else begin wj <= 1'b0; wi <= 6'd0; wst <= wpal ? W_PALA : W_IDLE; end
-            end
-            W_PALA: begin
-                if (sbrow_end) sbrow_pend <= 1'b1;                                  // palette blocks are <= 64 px: bw4, bh4 <= 16
-                if (wi + 6'd1 >= wr_bw4) begin wi <= 6'd0; wst <= W_PALL; end
-                else wi <= wi + 6'd1;
-            end
-            W_PALL: begin
-                if (sbrow_end) sbrow_pend <= 1'b1;
-                if (wi + 6'd1 >= wr_bh4) begin wi <= 6'd0; wst <= W_IDLE; end
-                else wi <= wi + 6'd1;
+                ar2_v <= ar1_v; a2j <= aj;
+                if (ar1_v) begin if (wide && !aj) aj <= 1'b1; else ar1_v <= 1'b0; end
+                if (lr_v) begin
+                    left_rec[wr_r[4] ^ lj] <= merge_rec(left_rec[wr_r[4] ^ lj], lj ? 4'd0 : wr_r[3:0], n_rows_word, wrec, wvartx, wtx_row, lj ? 5'd16 : 5'd0);
+                    if (tall && !lj) lj <= 1'b1; else lr_v <= 1'b0;
+                end
+                if (pl_v) begin
+                    pi <= pi + 6'd1;
+                    if (!(pi + 6'd1 < wr_bw4 || pi + 6'd1 < wr_bh4)) pl_v <= 1'b0;
+                end
+                if (w_last) wst <= W_IDLE;
             end
             W_SBROW: begin                                 // seg_prev := last row of the superblock row: read word cp_i,
                 wst <= W_SBROW_W;                          // it lands next clock
@@ -334,12 +333,11 @@ module blk_ctx
 
     // ---- segment strip and above record RAM ports: the write FSM owns them while busy, queries otherwise
     always_comb begin
-        sg_we = 1'b0; sg_waddr = {wrow[4:0] & sbm, wcol_word}; sg_wdata = merge_seg(sg_rdata, wj ? 4'd0 : wr_c[3:0], n_cols_word, wseg);
-        ar_we = 1'b0; ar_waddr = wcol_word; ar_wdata = merge_rec(ar_rdata, wj ? 4'd0 : wr_c[3:0], n_cols_word, wrec, wvartx, wtx_col, wj ? 5'd16 : 5'd0);
-        sg_raddr = {wrow[4:0] & sbm, wcol_word}; ar_raddr = wcol_word;
+        sg_we = 1'b0; sg_waddr = {s2row[4:0] & sbm, wr_c[CAW+3:4] + CAW'(s2j)}; sg_wdata = merge_seg(sg_rdata, s2j ? 4'd0 : wr_c[3:0], n_cols_word, wseg);
+        ar_we = 1'b0; ar_waddr = wr_c[CAW+3:4] + CAW'(a2j); ar_wdata = merge_rec(ar_rdata, a2j ? 4'd0 : wr_c[3:0], n_cols_word, wrec, wvartx, wtx_col, a2j ? 5'd16 : 5'd0);
+        sg_raddr = {s1row & sbm, wr_c[CAW+3:4] + CAW'(sj)}; ar_raddr = wr_c[CAW+3:4] + CAW'(aj);
         case (wst)
-            W_SEG_W:  sg_we = (wrow < mi_rows);
-            W_AREC_W: ar_we = 1'b1;
+            W_RUN: begin sg_we = sg2_v && (s2row < mi_rows); ar_we = ar2_v; end
             W_SBROW, W_SBROW_W: sg_raddr = {sbm, cp_i};
             default: ;
         endcase

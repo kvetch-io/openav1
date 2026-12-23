@@ -140,10 +140,10 @@ module blk_syntax
         S_MVS, S_MVS_W, S_MVJ, S_MVJ_W, S_MVC, S_MVSGN, S_MVSGN_W, S_MVCLS, S_MVCLS_W, S_MVC0B, S_MVC0B_W,
         S_MVBIT, S_MVBIT_W, S_MVMAG, S_MVEND,
         S_VTX_INIT, S_VTX_NODE, S_VTX_GO, S_VTX_W, S_VTX_LEAF, S_VTX_POP, S_RES_LEAF, S_RES_PLANE_END, S_TX_UVT,
-        S_LIT, S_LIT_W,
-        S_NBW, S_MVFR, S_MVFR_GO, S_MVFR_W, S_MVHP, S_MVHP_GO, S_MVHP_W,   // shared with the intra block copy path (kept out of the inter group below)
+        S_LIT, S_LIT_W, S_SEG_A0,
+        S_MVFR, S_MVFR_GO, S_MVFR_W, S_MVHP, S_MVHP_GO, S_MVHP_W,   // shared with the intra block copy path (kept out of the inter group below)
         // inter frames (5.11.7 inter_frame_mode_info and 5.11.23 .. 5.11.33)
-        S_NBA, S_NBA_W, S_NBA_W2, S_NBL, S_NBL_W, S_NBL_W2, S_ISEG, S_SP_RD, S_SP_W, S_SP_W1, S_SP_W2, S_SP_END, S_SEGP_GO, S_SEGP_W,
+        S_ISEG, S_SP_RD, S_SP_W, S_SP_W1, S_SP_W2, S_SP_END, S_SEGP_GO, S_SEGP_W,
         S_SKM, S_SKM_GO, S_SKM_W, S_ISI, S_ISI_GO, S_ISI_W, S_RF, S_RFS_GO, S_RFS_W,
         S_MODE, S_CMODE_GO, S_CMODE_W, S_NEWMV_GO, S_NEWMV_W, S_ZEROMV_GO, S_ZEROMV_W, S_REFMV_GO, S_REFMV_W,
         S_DRL, S_DRL_IT, S_DRL_GO, S_DRL_W, S_AMV, S_AMV_NEXT,
@@ -270,8 +270,11 @@ module blk_syntax
     logic        mv_hp, mv_int, mv_hp_en;
     st_t         seg_ret;
     mv_ent_t     a_ent, l_ent;                              // neighbours (r - 1, c) and (r, c - 1)
+    logic [3:0]  nb_k;                                      // S_NB's clocks: 0 address of (r - 1, c), 1 of (r, c - 1), 2 / 3 their entries
     logic        nb_rd;                                     // blk_syntax owns the mv_mem read port (else the stack)
     logic [MIW-1:0] nb_row, nb_col, mvs_rd_row, mvs_rd_col;
+    mv_ent_t     nbr_ent;                                   // mv_mem's answer, or the last written block's entry (below)
+    logic        nbr_written;
     // segment map band scan (get_segment_id: the minimum over the block)
     logic [2:0]  sp_min;
     logic [5:0]  sp_y;
@@ -460,7 +463,7 @@ module blk_syntax
                     .busy(mvs_busy), .done(mvs_done), .pred_row, .pred_col, .n_found(mvs_n),
                     .st0_row(mvs_st0_row), .st0_col(mvs_st0_col), .st1_row(mvs_st1_row), .st1_col(mvs_st1_col), .gmv_row(mvs_gmv_row), .gmv_col(mvs_gmv_col),
                     .new_mv_ctx(mvs_new_ctx), .ref_mv_ctx(mvs_ref_ctx), .zero_mv_ctx(mvs_zero_ctx), .drl_ctx(mvs_drl),
-                    .rd_row(mvs_rd_row), .rd_col(mvs_rd_col), .rd_ent(mvr_ent), .rd_written(mvr_written),
+                    .rd_row(mvs_rd_row), .rd_col(mvs_rd_col), .rd_ent(nbr_ent), .rd_written(nbr_written),
                     .mf_re, .mf_ref, .mf_y8, .mf_x8, .mf_valid, .mf_row, .mf_col);
     function automatic logic [2:0] ob_limit(input logic [5:0] n4);   // min(4, log2(n4)) for n4 in 1 .. 32
         if (n4 >= 6'd16) return 3'd4;
@@ -474,15 +477,37 @@ module blk_syntax
         if (n4 > 6'd16) return 5'd16;
         return 5'(n4);
     endfunction
-    assign nb_rd = ((st == S_NBA) || (st == S_NBA_W) || (st == S_NBA_W2) || (st == S_NBL) || (st == S_NBL_W) || (st == S_NBL_W2)
-                 || (st == S_OV_W) || (st == S_OV_W2) || (st == S_OV_P) || (st == S_WS_W) || (st == S_WS_W2) || (st == S_WS_R) || (st == S_WS_P) || (st == S_CMV_W) || (st == S_CMV_W2) || (st == S_CMV_P)
+    assign nb_rd = ((st == S_OV_W) || (st == S_OV_W2) || (st == S_OV_P) || (st == S_WS_W) || (st == S_WS_W2) || (st == S_WS_R) || (st == S_WS_P) || (st == S_CMV_W) || (st == S_CMV_W2) || (st == S_CMV_P)
                  || (st == S_OB_A_W) || (st == S_OB_A_W2) || (st == S_OB_A_P) || (st == S_OB_L_W) || (st == S_OB_L_W2) || (st == S_OB_L_P));
     always_comb begin
-        if (st == S_NBA || st == S_NBA_W || st == S_NBA_W2) begin mvr_row = br - MIW'(1); mvr_col = bc; end
-        else if (st == S_NBL || st == S_NBL_W || st == S_NBL_W2) begin mvr_row = br; mvr_col = bc - MIW'(1); end
+        if (st == S_NB) begin                                 // the two neighbours, one clock each
+            if (nb_k[0]) begin mvr_row = br - MIW'(1); mvr_col = bc; end
+            else begin mvr_row = br; mvr_col = bc - MIW'(1); end
+        end
         else if (nb_rd) begin mvr_row = nb_row; mvr_col = nb_col; end
         else begin mvr_row = mvs_rd_row; mvr_col = mvs_rd_col; end
     end
+    // The entry of the block before this one, kept until its fill of mv_mem is done and beyond (K60-211): a read inside
+    // that block is answered from here, so no read waits for the fill, a clock for every 4x4 of the block. mv_mem holds the
+    // same entry there once the fill has passed, so it does not matter whether it has. Only the next write waits (S_RBC).
+    // The clear of the superblock row's written bits needs no wait either: the first write waits for it, and until
+    // then every position of those rows is outside the tile or the block's own.
+    mv_ent_t     last_ent;
+    logic [MIW-1:0] last_r, last_c;
+    logic [5:0]  last_bw4, last_bh4;
+    logic        last_v, last_hit, last_hit1, last_hit2;
+    logic [MIW-1:0] last_dr, last_dc;                       // offset into it (a position before it wraps to a large one)
+    assign last_dr = mvr_row - last_r; assign last_dc = mvr_col - last_c;
+    assign last_hit = last_v && last_dr < MIW'(last_bh4) && last_dc < MIW'(last_bw4);
+    always_ff @(posedge clk) begin
+        last_hit1 <= last_hit; last_hit2 <= last_hit1;      // beside mv_mem's two clocks
+        if (rst || tile_start) last_v <= 1'b0;
+        else if (mvm_we) begin
+            last_v <= 1'b1; last_ent <= mvm_data; last_r <= mvm_r; last_c <= mvm_c; last_bw4 <= mvm_bw4; last_bh4 <= mvm_bh4;
+        end
+    end
+    assign nbr_ent = last_hit2 ? last_ent : mvr_ent;
+    assign nbr_written = last_hit2 | mvr_written;
     assign inter_frm = ihdr.is_inter;
     assign inter_any = use_ibc | is_inter_b;
     assign mv_int = use_ibc | ihdr.force_integer_mv;              // intra frames read whole-sample MVs (fr = 3, hp = 1)
@@ -756,7 +781,7 @@ module blk_syntax
     // ---------------------------------------------------------------- symbol requests (combinational)
     always_comb begin
         sq_go = 1'b0; sq_addr = '0; sq_n = 4'd1; sq_kind = 2'd0;
-        if (int'(st) >= int'(S_NBA)) begin
+        if (int'(st) >= int'(S_ISEG)) begin
             // inter-frame states (5.11.7 inter_frame_mode_info and 5.11.23 .. 5.11.33)
             case (st)
                 // inter frames
@@ -898,17 +923,9 @@ module blk_syntax
                 read_deltas <= hdr.delta_q_present;
                 cdef_flags <= '0;
             end
-            if (int'(st) >= int'(S_NBA)) begin
+            if (int'(st) >= int'(S_ISEG)) begin
                 // inter-frame states (5.11.7 inter_frame_mode_info and 5.11.23 .. 5.11.33)
                 case (st)
-                    // ---- inter frame: the two neighbours' motion info (contexts), then inter_frame_mode_info
-                    // (mv_mem answers two cycles after the address: the *_W states cover the latency)
-                    S_NBA: st <= S_NBA_W;
-                    S_NBA_W: st <= S_NBA_W2;
-                    S_NBA_W2: begin a_ent <= mvr_ent; st <= S_NBL; end
-                    S_NBL: st <= S_NBL_W;
-                    S_NBL_W: st <= S_NBL_W2;
-                    S_NBL_W2: begin l_ent <= mvr_ent; seg_pre <= 1'b1; st <= S_ISEG; end
                     // inter_segment_id(preSkip = seg_pre) (5.11.8)
                     S_ISEG: begin
                         if (!hdr.seg_enabled) begin seg <= 3'd0; lossless <= hdr.lossless[0]; st <= seg_pre ? S_SKM : S_CDEF; end
@@ -1076,7 +1093,7 @@ module blk_syntax
                     S_OV_W: st <= S_OV_W2;
                     S_OV_W2: st <= S_OV_P;
                     S_OV_P: begin
-                        if (mvr_written && mvr_ent.ref0 >= R_LAST && mvr_ent.ref0 <= R_ALTREF) begin
+                        if (nbr_written && nbr_ent.ref0 >= R_LAST && nbr_ent.ref0 <= R_ALTREF) begin
                             ws_found <= 1'b0; do_tl <= 1'b1; do_tr <= 1'b1; ws_i <= 6'd0;
                             ws_n <= 4'd0; ws_nv <= 4'd0; for (int i = 0; i < 7; i++) begin ls_v[i] <= 32'sd0; ls_1[i] <= 32'sd0; end
                             ws_ph <= avail_u ? 3'd0 : (avail_l ? 3'd2 : 3'd4); st <= warp_ok ? S_WS : S_OBMC_GO;
@@ -1102,7 +1119,7 @@ module blk_syntax
                     // the entry is registered before the sample's arithmetic (timing rung 2a, 2026-11-10): from the MV memory's
                     // UltraRAM cascade through the centre / difference adders, a DSP product and the accumulator in one cycle
                     // was 29 levels, 10.4 ns, -0.516 ns at 100 MHz (85 endpoints in ls_v). One more cycle per scanned sample.
-                    S_WS_R: begin ws_ent <= mvr_ent; ws_wr <= mvr_written; st <= S_WS_P; end
+                    S_WS_R: begin ws_ent <= nbr_ent; ws_wr <= nbr_written; st <= S_WS_P; end
                     S_WS_P: begin
                         logic [5:0] srcw, srch;
                         logic in_tile;
@@ -1189,9 +1206,9 @@ module blk_syntax
                     S_OB_A_W2: st <= S_OB_A_P;
                     S_OB_A_P: begin
                         logic [4:0] step4;
-                        step4 = ob_step(num4x4w(mvr_ent.bsize));
-                        if (mvr_ent.ref0 >= R_LAST && mvr_ent.ref0 <= R_ALTREF) begin
-                            obmc[51 * int'(ob_i) +: 51] <= {mvr_ent.interp1, mvr_ent.interp0, mvr_ent.mv_col, mvr_ent.mv_row, mvr_ent.ref0, step4, 5'(ob_x - bc), 1'b1};
+                        step4 = ob_step(num4x4w(nbr_ent.bsize));
+                        if (nbr_ent.ref0 >= R_LAST && nbr_ent.ref0 <= R_ALTREF) begin
+                            obmc[51 * int'(ob_i) +: 51] <= {nbr_ent.interp1, nbr_ent.interp0, nbr_ent.mv_col, nbr_ent.mv_row, nbr_ent.ref0, step4, 5'(ob_x - bc), 1'b1};
                             ob_n <= ob_n + 3'd1; ob_i <= ob_i + 3'd1;
                         end
                         ob_x <= ob_x + MIW'(step4);
@@ -1206,9 +1223,9 @@ module blk_syntax
                     S_OB_L_W2: st <= S_OB_L_P;
                     S_OB_L_P: begin
                         logic [4:0] step4;
-                        step4 = ob_step(num4x4h(mvr_ent.bsize));
-                        if (mvr_ent.ref0 >= R_LAST && mvr_ent.ref0 <= R_ALTREF) begin
-                            obmc[51 * int'(ob_i) +: 51] <= {mvr_ent.interp1, mvr_ent.interp0, mvr_ent.mv_col, mvr_ent.mv_row, mvr_ent.ref0, step4, 5'(ob_x - br), 1'b1};
+                        step4 = ob_step(num4x4h(nbr_ent.bsize));
+                        if (nbr_ent.ref0 >= R_LAST && nbr_ent.ref0 <= R_ALTREF) begin
+                            obmc[51 * int'(ob_i) +: 51] <= {nbr_ent.interp1, nbr_ent.interp0, nbr_ent.mv_col, nbr_ent.mv_row, nbr_ent.ref0, step4, 5'(ob_x - br), 1'b1};
                             ob_n <= ob_n + 3'd1; ob_i <= ob_i + 3'd1;
                         end
                         ob_x <= ob_x + MIW'(step4);
@@ -1280,15 +1297,21 @@ module blk_syntax
                     interintra <= 1'b0; ii_mode <= 2'd0; wedge_ii <= 1'b0; wedge_idx <= 4'd0; wedge_sign <= 1'b0; mask_type <= 1'b0;
                     comp_group_idx <= 1'b0; compound_idx <= 1'b1; interp[0] <= 2'd0; interp[1] <= 2'd0; seg_pred_sym <= 1'b0; seg_pre <= 1'b1;
                     pal_clr <= 1'b1;
-                    st <= S_NBW;
+                    nb_req <= 1'b1; nb_k <= 4'b0001; st <= S_NB;
                 end
-                // the previous block's motion entry must be written before this block's neighbour reads (inter contexts)
-                S_NBW: if (!mvm_busy) begin nb_req <= 1'b1; st <= S_NB; end
-                S_NB: if (nb_valid) begin
-                    hc <= has_chroma;
-                    if (inter_frm) st <= S_NBA;
-                    else st <= hdr.seg_preskip ? (hdr.seg_enabled ? S_SEG_A : S_SKIP) : S_SKIP;
+                // blk_ctx's answer (requested in S_IDLE; 4 clocks at least) and, beside it, the two neighbours' motion info
+                // for the inter contexts: the entry of (r, c - 1) lands in the fourth clock
+                S_NB: begin
+                    nb_k <= {nb_k[2:0], 1'b0};
+                    if (nb_k[2]) a_ent <= nbr_ent;
+                    if (nb_k[3]) l_ent <= nbr_ent;
+                    if (nb_valid) begin
+                        hc <= has_chroma; seg_pre <= 1'b1;
+                        if (inter_frm) st <= S_ISEG;
+                        else st <= (hdr.seg_preskip && hdr.seg_enabled) ? S_SEG_A0 : S_SKIP;
+                    end
                 end
+                S_SEG_A0: st <= S_SEG_A;                       // blk_ctx's left segment id lands
                 // ---- segment id before skip (SegIdPreSkip)
                 S_SEG_A: st <= S_SEG_A_W;
                 S_SEG_A_W: if (sq_done) begin
@@ -1418,7 +1441,7 @@ module blk_syntax
                     else st <= S_YMODE;
                 end
                 // ---- intra block copy: find_mv_stack -> assign_mv / read_mv (MvCtx = 1; fr = 3, hp = 1 in intra frames)
-                S_MVS: if (!mvm_busy && !mvs_busy) begin mvs_start <= 1'b1; st <= S_MVS_W; end
+                S_MVS: if (!mvs_busy) begin mvs_start <= 1'b1; st <= S_MVS_W; end
                 S_MVS_W: if (mvs_done) st <= use_ibc ? S_MVJ : S_MODE;
                 S_MVJ: st <= S_MVJ_W;
                 S_MVJ_W: if (sq_done) begin mvj <= sq_sym[1:0]; mv_comp <= 2'd0; diff_row <= 18'sd0; diff_col <= 18'sd0; st <= S_MVC; end
@@ -1641,11 +1664,11 @@ module blk_syntax
                 S_CMV_W: st <= S_CMV_W2;
                 S_CMV_W2: st <= S_CMV_P;
                 S_CMV_P: begin
-                    if (mvr_written) begin
-                        if (mvr_ent.ref0 == R_INTRA) cmv_intra <= 1'b1;
+                    if (nbr_written) begin
+                        if (nbr_ent.ref0 == R_INTRA) cmv_intra <= 1'b1;
                         if (cm_r < cm_ur && cm_c < cm_uc)
-                            cmv[76 * cm_u +: 76] <= {mvr_ent.interp1, mvr_ent.interp0, mvr_ent.mv1_col, mvr_ent.mv1_row,
-                                                                                mvr_ent.mv_col, mvr_ent.mv_row, mvr_ent.ref1, mvr_ent.ref0};
+                            cmv[76 * cm_u +: 76] <= {nbr_ent.interp1, nbr_ent.interp0, nbr_ent.mv1_col, nbr_ent.mv1_row,
+                                                                                nbr_ent.mv_col, nbr_ent.mv_row, nbr_ent.ref1, nbr_ent.ref0};
                     end
                     if (cm_c + 3'd1 < cm_nc) begin cm_c <= cm_c + 3'd1; st <= S_CMV; end
                     else begin cm_c <= 3'd0; if (cm_r + 3'd1 < cm_nr) begin cm_r <= cm_r + 3'd1; st <= S_CMV; end else st <= S_RBC; end
