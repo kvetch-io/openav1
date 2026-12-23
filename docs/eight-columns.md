@@ -371,7 +371,10 @@ is not full at a switch: one byte every 61 clocks (`g60-good`, `g60-scrub`, `g60
 (`g300-good`, `g300-good2`), all PASS. (At 301 clocks the bench's 100,000-clock watchdog first called a large block a hang; it now
 grows with the starvation.)
 
-**With one tile nothing changed.** 128 tiles (generated, screen content, inter streams) on 33712dc, on the new RTL with
+The table is of 066a8eb. On the RTL as committed last (the same function, section 12) `c-pair`, `c-real` (LXb3EKWsInQ f5), `c-scrub` and
+`c-gap` were run again, and on 066a8eb over `next` with K60-219's `lr_syntax` `mg-pair` and `mg-scrub`: all PASS.
+
+**With one tile no clock changed.** 128 tiles (generated, screen content, inter streams) on 33712dc, on the new RTL with
 `TPE = 1` and with `TPE = 2` and no second tile: the per-tile lines with the clocks are the same text in all three (3,543,948
 clocks, `{base,one,two}-{plain,screen,inter}.log`).
 
@@ -412,15 +415,30 @@ Nangate45, before layout, `tile_syntax` as its own top at its default sizes (lar
   engines: 12 thousand NAND2 equivalents, 1.48 Mbit, and outside the engine four byte FIFOs.
 - **A switch costs no clocks** (table in 11.1: -0.04 % over 141 pairs, -284 to +610 a pair). The start of a tile row costs
   1,501 clocks more than with one tile, once: the default CDFs are copied into two sets.
-- **The clock with `TPE = 1`**: `tools/chip_check.py` says SLOWER for `tile_syntax` (2.332 to 2.358 ns, 1.1 %) and `sym_path`
-  (1.978 to 2.024, 2.3 %), FASTER for `lr_syntax` (2.371 to 2.326, 1.9 %). Before technology mapping the cell counts of `lr_syntax`, `msac`
-  and `sym_path` are the same on both sides, and `tile_syntax` differs by four one- and two-bit cells
-  (`logs/prestat.log`). So movements of 2 % here are the mapper's, and this one cannot be told from them.
-- **The clock with `TPE = 2`**: 2.380 ns, 0.9 % over `TPE = 1`, inside the same 2 %. Two paths are close: into `u_lr` (2.371) and from
-  `u_blk` through the request to `u_msac` (2.380; 2.355 with `TPE = 1`, 2.322 on 33712dc). When `u_lr` gets faster, the second
-  is the engine's limit.
+- **The clock** is the open point: next table.
 - The memory model gives every macro the same access time whatever its depth, so a CDF memory of 3,002 rows instead of 1,501
   shows no cost in these figures. A real macro of twice the depth is slower. Not measured.
+
+**The clock on top of K60-219** (`next` 98b6ca1, where `u_lr` is no longer the longest path; scratch trees, not a merge).
+ns needed by `tile_syntax`; "commuted" is the same RTL with the operands of one OR in `msac` exchanged, a change without meaning,
+to see how far the flow wanders by itself. Figures in `logs/chipv.txt` and `~/chip/k179-ts-*`, `~/chip/k179-v`:
+
+| RTL | tiles | as is | commuted |
+|---|---|---:|---:|
+| `next` | 1 | 2.259 (443 MHz) | 2.211 |
+| `next` with 066a8eb | 1 | 2.400 (417) | 2.475 |
+| the switch signals constant with `TPE = 1` | 1 | 2.323 (430) | 2.281 |
+| **as committed**: the second tile's branches gone with `TPE = 1` | 1 | 2.314 (432) | 2.301 |
+| `next` with 066a8eb | 2 | 2.498 (400) | |
+| the switch signals constant with `TPE = 1` | 2 | 2.271 (440) | |
+
+- With one tile the RTL as committed has, before mapping, the same number of every kind of cell as `next` (`~/k179/pre-nx`,
+  `~/k179/pre-mg-gen`). 066a8eb had four small cells more.
+- The two rows with two tiles are the same function and are 0.23 ns apart. So a difference of that size in this table is the flow, not the design,
+  and `tools/chip_check.py`'s 1 % limit cannot judge this module from one run.
+- Every tree with this work came out slower than both runs of `next`, though. A small real cost with one tile is not excluded.
+- The longest path always ends in the decoded symbol (`c_sym`), a register the switch does not write.
+- All are above the 370 MHz the decoder is held to. The whole decoder was not synthesised; that is the figure to read before a merge.
 
 ## 13. What is left: the integration
 
