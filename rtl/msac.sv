@@ -22,7 +22,13 @@
 // request and receives the adapted row back with the response. This keeps the core
 // small and lets the same block serve an FPGA (CDFs in BRAM) or a tiny chip (CDFs fed
 // from off-chip).
-module msac (
+//
+// TPE = 2 (an engine that takes two tiles in turn, docs/eight-columns.md): the state of the tile that is not being
+// decoded (range, value, bit window, end of its bytes) waits in a second set of registers. A pulse of `swap`, given
+// between two symbols, exchanges the two sets; with `init` in the same clock the state is saved and a new tile starts.
+module msac #(
+    parameter int TPE = 1                 // tiles whose state is kept (1 or 2)
+) (
     input  logic         clk,
     input  logic         rst,
 
@@ -34,6 +40,7 @@ module msac (
 
     // ---- control ----
     input  logic         init,         // pulse: start decoding a new tile
+    input  logic         swap,         // pulse (TPE = 2): the other tile's state in, this one's kept
     input  logic         cdf_update_en,// !disable_cdf_update
 
     // ---- symbol request ----
@@ -68,7 +75,8 @@ module msac (
     // ------------------------------------------------------------------
     // Byte refill (happens before consumption within the same cycle)
     // ------------------------------------------------------------------
-    assign in_ready = (state != S_IDLE) && !eos && (wcnt <= 6'd24);
+    // (not in the clock of a swap: the byte offered is already the other tile's, the window still this one's)
+    assign in_ready = (state != S_IDLE) && !eos && (wcnt <= 6'd24) && !((TPE > 1) && swap);
 
     logic [31:0] win_r;        // window after refill
     logic [5:0]  wcnt_r;
@@ -188,6 +196,17 @@ module msac (
     wire   accept    = req_valid && req_ready;
     wire   init_go   = (state == S_INIT) && (wcnt_r >= 6'd15 || eos || in_eos);
 
+    // The waiting tile's state (TPE = 2). A tile waits only between superblock rows, so its `state` is S_READY.
+    logic [15:0] rng_w, val_w;
+    logic [31:0] win_w;
+    logic [5:0]  wcnt_w;
+    logic        eos_w;
+    if (TPE > 1) begin : g_wait
+        always_ff @(posedge clk) if (swap) begin rng_w <= rng; val_w <= val; win_w <= win; wcnt_w <= wcnt; eos_w <= eos; end
+    end else begin : g_nowait
+        assign rng_w = '0; assign val_w = '0; assign win_w = '0; assign wcnt_w = '0; assign eos_w = 1'b0;
+    end
+
     // ------------------------------------------------------------------
     // State update
     // ------------------------------------------------------------------
@@ -209,6 +228,13 @@ module msac (
             win   <= 32'hFFFF_FFFF;
             rng   <= 16'h8000;
             val   <= 16'd0;
+        end else if ((TPE > 1) && swap) begin
+            state <= S_READY;
+            eos   <= eos_w;
+            wcnt  <= wcnt_w;
+            win   <= win_w;
+            rng   <= rng_w;
+            val   <= val_w;
         end else begin
             if (in_eos && state != S_IDLE) eos <= 1'b1;
             win  <= win_r;
@@ -245,4 +271,8 @@ module msac (
             endcase
         end
     end
+
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst && (TPE > 1) && swap && (s1_v || accept || state != S_READY)) $fatal(1, "msac %m: swap with a symbol under way or before the tile's start");
+`endif
 endmodule

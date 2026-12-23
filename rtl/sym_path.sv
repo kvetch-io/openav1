@@ -31,10 +31,10 @@ module sym_path
     logic [1:0] req_kind; logic [3:0] req_n; logic [239:0] req_cdf; logic [5:0] req_cnt;
     logic [3:0] resp_sym; logic [15:0] resp_rng; logic [239:0] resp_cdf; logic [5:0] resp_cnt;
     logic rd_en, wb_we, wb_pre; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, wb_data;
-    msac u_msac (.clk, .rst, .in_data, .in_valid, .in_ready, .in_eos, .init, .cdf_update_en,
+    msac u_msac (.clk, .rst, .in_data, .in_valid, .in_ready, .in_eos, .init, .swap(1'b0), .cdf_update_en,
                  .req_valid, .req_ready, .req_kind, .req_n, .req_cdf, .req_cnt,
                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng, .resp_cdf, .resp_cnt);
-    cdf_store u_cdf (.clk, .rst, .def_we, .def_addr, .def_data, .init(cdf_init), .busy(cdf_busy),
+    cdf_store u_cdf (.clk, .rst, .def_we, .def_addr, .def_data, .init(cdf_init), .two(1'b0), .busy(cdf_busy), .tile(1'b0),
                      .rd_en, .rd_addr, .rd_data, .wb_we, .wb_addr, .wb_data, .wb_pre, .wb_pre_addr);
     sym_seq u_sq (.clk, .rst, .go, .addr, .n, .kind, .f_in, .busy, .done, .sym, .row_out,
                   .cdf_rd_en(rd_en), .cdf_rd_addr(rd_addr), .cdf_rd_data(rd_data),

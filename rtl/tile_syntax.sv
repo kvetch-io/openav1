@@ -6,6 +6,14 @@
 //
 // The colour index maps of the last four palette blocks are kept and read through pm_* (pm_slot/pm_plane/pm_x/pm_y ->
 // pm_idx, 1-cycle latency); a palette block ends in pal_hold until blk_ack says that a slot is free for the next one.
+// TPE = 2 (docs/eight-columns.md, K60-179): the engine can take a second tile of the tile row, whose columns lie to the
+// right of the first one's (`two`, col_start_b / col_end_b at the tile start). It decodes one superblock row of the
+// first tile, the same superblock row of the second, the next row of the first ..., so that the records leave in the
+// order reconstruction takes them, and `tile_done` comes once, after both. A switch (T_SB_ROW_END) costs no clock. What
+// is kept per tile: the working CDFs (cdf_store), the arithmetic decoder (msac), CurrentQIndex and DeltaLF (blk_syntax),
+// the loop-restoration references (lr_syntax) and the column bounds here; every memory addressed by the position in the
+// frame holds both tiles, and the rest of the state ends with a superblock row (the list: docs/eight-columns.md).
+//
 // Intra block copy is decoded (mv_mem holds the frame's motion info for the MV stacks). Inter frames: not yet.
 module tile_syntax
   import cdf_map_pkg::*;
@@ -18,17 +26,21 @@ module tile_syntax
     parameter int MFL2C = 9,
     parameter int SPL2R = 9,                 // log2 rows / 16-column words of the segmentation map band
     parameter int SPL2W = 6,
-    parameter int CQ_DEPTH = 16384           // entries of the coefficient store (coef_rd)
+    parameter int CQ_DEPTH = 16384,          // entries of the coefficient store (coef_rd)
+    parameter int TPE = 1                    // tiles the engine can take in turn (1 or 2)
 ) (
     input  logic              clk,
     input  logic              rst,
     input  hdr_t              hdr,
     input  ihdr_t             ihdr,            // inter frame header (zero in intra frames)
-    // tile bytes -> msac
-    input  logic [7:0]        in_data,
-    input  logic              in_valid,
-    output logic              in_ready,
-    input  logic              in_eos,
+    // the second tile (TPE = 2; else tied off): sampled at tile_start and stable until tile_done, as hdr is
+    input  logic              two,             // there is one: the same rows as hdr's tile
+    input  logic [MIW-1:0]    col_start_b, col_end_b,   // its MiColStart / MiColEnd, to the right of hdr's
+    // tile bytes -> msac, each tile's on its own lane (lane 0: hdr's tile)
+    input  logic [TPE*8-1:0]  in_data,
+    input  logic [TPE-1:0]    in_valid,
+    output logic [TPE-1:0]    in_ready,
+    input  logic [TPE-1:0]    in_eos,
     // cdf defaults (host)
     input  logic              def_we,
     input  logic [CDF_AW-1:0] def_addr,
@@ -36,6 +48,7 @@ module tile_syntax
     // cdf read-back (host, between tiles): rb_en/rb_addr -> rb_data one cycle later, the adapted working row
     input  logic              rb_en,
     input  logic [CDF_AW-1:0] rb_addr,
+    input  logic              rb_tile,         // whose working store (TPE = 2: 1 is the second tile's; else 0)
     output logic [245:0]      rb_data,
     // motion field band (spec 7.9 MotionFieldMvs): written by the host / projection engine, read by the MV stacks
     input  logic [6:0]        mf_we,               // one per reference: the host writes one, the projection engine all seven
@@ -82,17 +95,41 @@ module tile_syntax
     localparam logic [3:0] P_NONE = 4'd0, P_HORZ = 4'd1, P_VERT = 4'd2, P_SPLIT = 4'd3, P_HORZ_A = 4'd4, P_HORZ_B = 4'd5,
                            P_VERT_A = 4'd6, P_VERT_B = 4'd7, P_HORZ_4 = 4'd8, P_VERT_4 = 4'd9;
 
+    // ------------------------------------------------------------------ the tile being decoded (TPE = 2: one of two)
+    logic tile, two_q, tile_swap, tile_first;  // tile_swap: the clock after a switch, tile_first with it when the other tile starts
+    hdr_t ht;                                  // the header with this tile's columns
+    logic       m_valid, m_ready, m_eos; logic [7:0] m_data;
+    if (TPE > 1) begin : g_two
+        // registered, a clock behind `tile`: nothing reads the bounds in the clock after a switch (T_SB)
+        logic [MIW-1:0] cs_q, ce_q;
+        always_ff @(posedge clk) begin
+            cs_q <= tile ? col_start_b : hdr.mi_col_start;
+            ce_q <= tile ? col_end_b : hdr.mi_col_end;
+        end
+        always_comb begin
+            ht = hdr; ht.mi_col_start = cs_q; ht.mi_col_end = ce_q;
+            m_data = in_data[8 * tile +: 8]; m_valid = in_valid[tile]; m_eos = in_eos[tile];
+            in_ready = '0; in_ready[tile] = m_ready;
+        end
+    end else begin : g_one
+        assign ht = hdr;
+        assign m_data = in_data; assign m_valid = in_valid; assign m_eos = in_eos; assign in_ready = m_ready;
+        logic unused; assign unused = ^{1'b0, col_end_b};
+    end
+
     // ------------------------------------------------------------------ shared decode resources
     logic req_valid, req_ready, resp_valid;
     logic [1:0] req_kind; logic [3:0] req_n; logic [239:0] req_cdf; logic [5:0] req_cnt;
     logic [3:0] resp_sym; logic [239:0] resp_cdf; logic [5:0] resp_cnt;
     logic msac_init;
-    msac u_msac (.clk, .rst, .in_data, .in_valid, .in_ready, .in_eos, .init(msac_init), .cdf_update_en(!hdr.disable_cdf_update),
+    msac #(.TPE(TPE)) u_msac (.clk, .rst, .in_data(m_data), .in_valid(m_valid), .in_ready(m_ready), .in_eos(m_eos), .init(msac_init), .swap(tile_swap), .cdf_update_en(!hdr.disable_cdf_update),
                  .req_valid, .req_ready, .req_kind, .req_n, .req_cdf, .req_cnt,
                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
 
+    logic cdf_tile;
+    assign cdf_tile = (rb_en && !tile_busy) ? rb_tile : tile;
     logic rd_en, wb_we, wb_pre, cdf_init, cdf_busy; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, wb_data;
-    cdf_store u_cdf (.clk, .rst, .def_we, .def_addr, .def_data, .init(cdf_init), .busy(cdf_busy),
+    cdf_store #(.TPE(TPE)) u_cdf (.clk, .rst, .def_we, .def_addr, .def_data, .init(cdf_init), .two, .busy(cdf_busy), .tile(cdf_tile),
                      .rd_en, .rd_addr, .rd_data, .wb_we, .wb_addr, .wb_data, .wb_pre, .wb_pre_addr);
 
     // two sequencer masters: 'c' = coef_rd, 'k' = control (partition FSM + blk_syntax)
@@ -168,7 +205,7 @@ module tile_syntax
 
     logic a_is_inter, l_is_inter, w_is_inter, w_vartx; logic [16*24*2-1:0] a_recs, l_recs; logic [159:0] w_txsz_col, w_txsz_row;
     blk_ctx u_ctx (.clk, .rst, .mi_cols(hdr.mi_cols), .mi_rows(hdr.mi_rows),
-                   .mi_col_start(hdr.mi_col_start), .mi_col_end(hdr.mi_col_end), .mi_row_start(hdr.mi_row_start), .mi_row_end(hdr.mi_row_end),
+                   .mi_col_start(ht.mi_col_start), .mi_col_end(ht.mi_col_end), .mi_row_start(hdr.mi_row_start), .mi_row_end(hdr.mi_row_end),
                    .ssx(hdr.ssx), .ssy(hdr.ssy), .mono(hdr.mono), .sb128(hdr.sb128),
                    .clear_above, .clear_left, .sbrow_end,
                    .blk_req(nb_req), .blk_r(nb_r), .blk_c(nb_c), .blk_bsize(nb_bs), .nb_valid,
@@ -202,7 +239,7 @@ module tile_syntax
     end else begin : g_nobands
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
-    blk_syntax u_blk (.clk, .rst, .hdr, .ihdr, .sb_start, .tile_start, .tile_swap(1'b0), .tile_first(1'b0), .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .busy(),
+    blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .busy(),
                       .blk_info, .blk_done, .blk_rec, .unsupported(b_unsup), .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
                       .pm_plane, .pm_x, .pm_y, .pm_idx,
@@ -287,7 +324,7 @@ module tile_syntax
     // loop-restoration unit syntax at superblock start
     logic lr_start, lr_fin, lr_active;
     logic lq_go; logic [CDF_AW-1:0] lq_addr; logic [3:0] lq_n; logic [1:0] lq_kind;
-    lr_syntax u_lr (.clk, .rst, .hdr, .tile_start, .tile_swap(1'b0), .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
+    lr_syntax #(.TPE(TPE)) u_lr (.clk, .rst, .hdr(ht), .tile_start(tile_start || tile_first), .tile_swap, .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
                     .lr_done, .lr_rec, .sq_go(lq_go), .sq_addr(lq_addr), .sq_n(lq_n), .sq_kind(lq_kind), .sq_done(k_done), .sq_sym(k_sym));
 
     // control sequencer mux: blk_syntax when a block is active, lr_syntax at superblock start, else the partition FSM
@@ -379,25 +416,34 @@ module tile_syntax
     // coding); checked on every block.
     always_ff @(posedge clk)
         if (!rst && cf_done_b && ((cf_eob == 11'd0) != (cf_nnz == 11'd0))) $fatal(1, "tile_syntax %m: eob %0d with %0d non-zero coefficients", cf_eob, cf_nnz);
+    // a switch finds no symbol, write-back or block under way (what cdf_store and msac rest on)
+    always_ff @(posedge clk)
+        if (!rst && tile_swap && (k_busy || k_go || c_go || req_valid || wb_pre || wb_we || blk_active || lr_active))
+            $fatal(1, "tile_syntax %m: a tile switch with a symbol or a block under way");
+    initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_syntax: TPE %0d: 1 or 2", TPE);
 `endif
     assign p_r = top.r; assign p_c = top.c; assign p_bs = top.bs;
 
     always_ff @(posedge clk) begin
         tile_done <= 1'b0; msac_init <= 1'b0; cdf_init <= 1'b0; clear_above <= 1'b0; clear_left <= 1'b0; sbrow_end <= 1'b0; mvm_clr <= 1'b0;
+        tile_swap <= 1'b0; tile_first <= 1'b0;
         sb_start <= 1'b0; nb_req_p <= 1'b0; p_go_sym <= 1'b0; p_go_peek <= 1'b0; p_go_bool <= 1'b0; b_start <= 1'b0; lr_start <= 1'b0;
         if (rst) begin
-            st <= T_IDLE; sp <= 4'd0; blk_active <= 1'b0; lr_active <= 1'b0;
+            st <= T_IDLE; sp <= 4'd0; blk_active <= 1'b0; lr_active <= 1'b0; tile <= 1'b0; two_q <= 1'b0;
         end else case (st)
             T_IDLE: if (tile_start) begin
                 cdf_init <= 1'b1; msac_init <= 1'b1; clear_above <= 1'b1; clear_left <= 1'b1;
                 sb_r <= hdr.mi_row_start; sb_c <= hdr.mi_col_start;
+                tile <= 1'b0; two_q <= (TPE > 1) && two;
                 st <= T_INIT;
             end
             T_INIT: if (!cdf_busy && !cdf_init) st <= T_SB;
             T_SB: if (!sb_hold) begin
                 // superblock start: ReadDeltas, cdef flags (blk_syntax), read_lr, then decode_partition
                 sb_start <= 1'b1;
-                if (sb_c == hdr.mi_col_start) mvm_clr <= 1'b1;          // new superblock row: its motion-info rows are unwritten
+                // new superblock row: its motion-info rows are unwritten, over the whole width. The second tile's row
+                // comes after the first one's, whose bits its next row still needs: the one clear is for both
+                if (sb_c == hdr.mi_col_start && !tile) mvm_clr <= 1'b1;
                 sp <= 4'd1;
                 qstack[0].r <= sb_r; qstack[0].c <= sb_c; qstack[0].bs <= sb_size_bsize(hdr.sb128); qstack[0].child <= 3'd0;
                 lr_start <= 1'b1; lr_active <= 1'b1;
@@ -456,11 +502,16 @@ module tile_syntax
             T_BLK_W: if (blk_done) begin blk_active <= 1'b0; st <= T_CHILD; end
             // ---- next superblock
             T_SB_ROW_END: begin
-                if (sb_c + MIW'(sb4) < hdr.mi_col_end) begin sb_c <= sb_c + MIW'(sb4); st <= T_SB; end
+                if (sb_c + MIW'(sb4) < ht.mi_col_end) begin sb_c <= sb_c + MIW'(sb4); st <= T_SB; end
                 else begin
                     sbrow_end <= 1'b1;
-                    if (sb_r + MIW'(sb4) < hdr.mi_row_end) begin
+                    if (two_q && !tile) begin                  // the same superblock row of the second tile
+                        tile <= 1'b1; tile_swap <= 1'b1; sb_c <= col_start_b;
+                        if (sb_r == hdr.mi_row_start) begin tile_first <= 1'b1; msac_init <= 1'b1; end
+                        clear_left <= 1'b1; st <= T_SB;
+                    end else if (sb_r + MIW'(sb4) < hdr.mi_row_end) begin
                         sb_r <= sb_r + MIW'(sb4); sb_c <= hdr.mi_col_start; clear_left <= 1'b1; st <= T_SB;
+                        if (two_q) begin tile <= 1'b0; tile_swap <= 1'b1; end
                     end else st <= T_DONE;
                 end
             end
