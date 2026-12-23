@@ -148,6 +148,11 @@ build_dir = ROOT / "build" / (top + (f"_fb{params['FBX']}x{params['FBY']}" if "F
 # (tools/nightly.sh with NIGHTLY_PAR sets it to the suite's name)
 if os.environ.get("TS_BUILD_TAG"):
     build_dir = build_dir.parent / (build_dir.name + "_" + os.environ["TS_BUILD_TAG"])
+# PRED_PROBE=1: tb/pred_probe.sv bound into recon_top and tile_engines (four engines): the prediction side's signals on
+# every change, pred_probe.txt and te_probe.txt in the run directory, read by tools/pred_split.py (K60-94)
+if os.environ.get("PRED_PROBE") == "1":
+    sources.append(ROOT / "tb" / "pred_probe.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":
