@@ -268,8 +268,9 @@ nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
 [ -f "$out/$nl" ] || { echo "chip_synth.sh: no $out/$nl to start --from $from" >&2; exit 1; }
 if [ "$from" != place ]; then
   echo "sta (OpenSTA) on $nl at $period ns"
+  python3 "$root/synth/chip/fm_edge_flops.py" "$out/$nl" "$out/clk2x_edge_flops.txt"
   dock -e STA_LIBS="$clibs /w/macros.lib" -e STA_NETLIST=/w/$nl -e STA_TOP="$top" -e STA_PERIOD="$period" -e STA_CLK_SLEW=$clkslew \
-    -e STA_WLM="$wlm" -e STA_OUT=/w $image sta -no_init -exit /s/sta.tcl > "$out/sta.log" 2>&1 \
+    -e STA_WLM="$wlm" -e STA_EDGE_FLOPS=/w/clk2x_edge_flops.txt -e STA_OUT=/w $image sta -no_init -exit /s/sta.tcl > "$out/sta.log" 2>&1 \
     || { echo "chip_synth.sh: OpenSTA failed, see $out/sta.log" >&2; exit 1; }
 fi
 if [ $place = 1 ]; then

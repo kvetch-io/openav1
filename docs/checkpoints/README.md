@@ -23,6 +23,9 @@ It reads what main Claw's card run and one whole-decoder chip run left behind, a
   period, its own group): the worst ones start in `clk` (at 7654384 the worst listed in `sta_paths.txt` start at a
   `u_dec/u_rc` flip-flop clocked by clk) and carry a two-cycle exception on the FPGA, so 2.583 ns there means a `clk` period of 2.583 ns (387 MHz) for those crossings; a path inside `clk2x` needs twice the margin. The
   double clock goes when the frame memory is rebuilt for the chip (chip-figures item 14).
+  Rows up to 33712dc read `u_dec/u_rc` too slow (389 MHz there): its worst path started at the frame memory's read
+  select, a clk2x register that loads at the clk-aligned edge only, and was given half a period. Since WF-84
+  (`synth/chip/fm_edge_flops.py`) such paths have the whole one; no `reach_mhz` so far was set by them.
 - **size**: NAND2-equivalents of logic, flip-flops, SRAM and ROM macro bits (`tools/chip_figures.py`'s total).
 - **margin_k4**: reach / the larger need at k = 4. Above 1 the RTL before layout is fast enough for both clips with
   four pictures of buffer; the target Claw proposed to Jonah (not confirmed by him) is 30 % to spare after layout.
