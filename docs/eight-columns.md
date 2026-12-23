@@ -1,7 +1,8 @@
 # Eight tile columns: eight engines, or four that take two tiles each (K60-179)
 
-Status 2026-12-18: priced from measurements, nothing built. No RTL changed for this note (one fix to
-`bin/chip_synth.sh`: a `-G` of a standing option now replaces it).
+Status 2026-12-23: design (b) was chosen. The engine takes two tiles (`tile_syntax` with `TPE = 2`), proven alone,
+sections 10 to 12; the decoder still builds `TPE = 1` and still refuses more than four columns; what is left is section 13.
+Sections 1 to 9 are the pricing of 2026-12-18, before anything was built; where the build proved them wrong they say so.
 
 ## 1. The question
 
@@ -179,6 +180,10 @@ no block is in flight. What is still live per tile:
 | above contexts, segment strip, MV and motion-field memories | 10.9 Mbit | frame-addressed | shared as they are |
 | the row store (K60-202: events, block records, non-zero coefficients) | 1,063,936 bits | one first-in first-out store an engine | shared: see below |
 
+(Corrected 2026-12-23: the table lacks CurrentQIndex with DeltaLF, 36 bits, and the loop-restoration references, 174
+bits; the arithmetic decoder's state is 71 bits with its end-of-bytes flag; and `mv_mem`'s clear, next paragraph, needs no column
+range. Section 10.1 is the list as built.)
+
 Two clears are not column-ranged today and would wipe the other tile's state: `mv_mem` clears the written bits of
 whole rows when a tile starts a superblock row, and `blk_ctx`'s tile-start clear of the level contexts is a valid
 bit per word for the whole width. Both tiles of a pair start together, so the second is harmless; the first has to
@@ -208,7 +213,7 @@ neighbours seen in these frames (the largest: 32,242 coefficients).
 **Price.** Memory: +369,246 bits an engine for the CDF set, +1.48 Mbit for four (0.5 % of the decoder's 273.9
 Mbit); with the store doubled +4.8 Mbit (1.8 %). Logic: a second `msac` state, the tile bit on the CDF address, the
 column-ranged clear, four more byte FIFOs with their feed, and the switch in `tile_syntax`'s control. Not
-synthesised; none of it is a datapath, and the engine's 453 thousand NAND2 equivalents are the yardstick it should
+synthesised then (section 12 has it now: +0.6 %); none of it is a datapath, and the engine's 453 thousand NAND2 equivalents are the yardstick it should
 be a few per cent of. Clocks: a switch is the end of a row that the engine reaches anyway plus the swap of 70 bits;
 with 8x4 tiles of 128-line rows an engine switches about 34 times a frame (17 superblock rows, two tiles). The cost that matters is the busiest
 engine's load of section 3.
@@ -231,7 +236,7 @@ checked per module before any merge, as every change is.
   (`rows_*.jsonl`) but counts records and coefficients, not symbols.
 - **Sixteen frames a clip**, all from the start of an excerpt (one key frame each). The largest frames are those
   key frames.
-- **The switch logic in gates**, and its effect on the engine's clock.
+- The switch logic in gates, and its effect on the engine's clock: known since 2026-12-23, section 12.
 - **Either design after layout.** All clocks here are before layout; 51.75 Mbit more of macros is also more area to
   route around.
 - **Whether TE=8 decodes correctly once the register map has room.** Nothing here shows it does.
@@ -272,3 +277,171 @@ instead of one per engine: that is where 10.9 of an engine's 12.9 Mbit are.
 - atium `~/openav1-wt-k179/logs/`: `whatif-k179-f0/f1/f2.log` with `-syntax.csv`, `-recon.csv`, `-perf.csv`;
   `whatif-k179-te8-*.log` (failed, kept for the failure).
 - Chip figures: `~/chip/decoder-nangate45-13cd8b1` (four engines), `~/chip/decoder-nangate45-baeee60-te8` (eight).
+
+## 10. Built: one engine, two tiles (2026-12-23)
+
+`tile_syntax` with `TPE = 2` takes a second tile (`two`, `col_start_b` / `col_end_b`, a byte lane of its own) and changes
+tile at the end of every superblock row: row r of the lower tile, row r of the higher, row r + 1 of the lower.
+`TPE = 1` is the default and what `tile_engines` instantiates.
+
+### 10.1 What an engine holds, and what a switch does with it
+
+From the RTL of 066a8eb: every flip-flop and memory of the hierarchy as yosys elaborates it (atium
+`~/k179/regs-tpe2/list.txt`), at the module's default sizes unless it says "in the decoder".
+
+**Kept per tile: a second copy**
+
+| state | module | bits | how |
+|---|---|---:|---|
+| working CDFs | `cdf_store` `mem` | 369,246 | one memory twice as deep, the tile the low bit of the address |
+| SymbolRange, SymbolValue, bit window, bits in it, end of bytes | `msac` | 71 | second registers, exchanged by `tile_swap` |
+| CurrentQIndex, DeltaLF | `blk_syntax` `cur_qidx`, `dlf` | 36 | the same |
+| RefLrWiener, RefSgrXqd | `lr_syntax` `ref_w`, `ref_x` | 174 | the same |
+| the tile's columns | `tile_syntax` `cs_q`, `ce_q` | 26 | one register pair, loaded from the ports of the current tile |
+| position in the tile's bytes | outside the engine: a byte FIFO a tile | | section 13 |
+
+Which tile, and where in it: `tile`, `two_q`, `sb_r`, `sb_c`. The row is common to both.
+
+**Shared: addressed by the position in the frame, so two tiles never use the same entry**
+
+| state | module | bits |
+|---|---|---:|
+| motion information of the frame | `mv_mem` `mem` | 5,832,704 in the decoder |
+| its "written" bits, two copies | `mv_mem` `u_wl`, `u_wm` | 131,072 in the decoder |
+| motion-field band, segment-map band (read only for the engine) | `mf_band`, `seg_band` | 4,718,592 and 196,608 in the decoder |
+| above contexts: records, coefficient levels and their valid bits | `blk_ctx` `above_rec`, `a_lvl`, `al_ok` | 24,576, 24,576 and 192 |
+| segment ids of this superblock row, and the last line of the one before | `blk_ctx` `seg_strip`, `seg_prev` | 98,304 and 3,072 |
+
+Three writes cover the whole width. They are harmless because the two tiles go down the frame in step:
+
+- `mv_mem`'s clear of the written bits is done once, at the lower tile's row. The rows it clears hold nothing either tile
+  still reads. The second tile must not clear: it would wipe the row the first has just written (`mvmclr` in 11.2).
+- `blk_ctx`'s clear of `al_ok` at the start: both tiles start there.
+- `blk_ctx`'s copy of the strip's last line to `seg_prev` at a row end: in the other tile's columns it writes what is
+  there already.
+
+**Shared: queues in record order.** The coefficient queue (`coef_rd` `u_cq`, 507,904, and its pointers) and the four
+colour-map slots (`pal_syntax` `cmap`, 98,304, and the slot counter `mslot`, which must not be reset when the second tile starts).
+Outside the engine: `ev_store`, `rec_fifo` and the slot counters of `tile_engines`.
+
+**The frame's:** the default CDFs (369,246), the headers, the scan ROM.
+
+**Finished with the superblock row, nothing to do:** the left contexts, the palette colour caches, the partition stack,
+`read_deltas` and `cdef_flags` (set at every superblock), the level map and stack of `coef_rd`, all of `mv_stack`,
+`sym_seq`, and every pipeline register.
+
+### 10.2 How the list is checked for completeness
+
+`tb/tile_state.py` holds the list. With `TS_SCRUB` the bench stops the engine at every switch until it is still, checks that
+the control registers are at rest, and overwrites every register NOT listed as kept with random bits (about 500 registers,
+36,103 bits); the records must still be the model's. The registers are read from the RTL source, so one added later is
+scrubbed until somebody lists it. Not covered: the read pipelines of the two band memories, and `coef_rd`'s stack
+memory (`u_stk`, which the simulator does not expose).
+
+## 11. Proof
+
+`tb/test_tile_syntax.py` on `tile_syntax` alone with `TPE=2`. Every record and coefficient of a pair is compared with the
+model's of the two tiles decoded alone, and both CDF sets are read back after it. With `TS_TWIN` each tile then goes alone through the
+same engine, and every bit of its records, its coefficients and its symbols is compared with the pair's. Two fields are
+left out where they mean nothing: a `cdef_idx` that is not valid, and palette colours past the palette's size.
+Logs: atium `~/openav1-wt-k179b/logs/par/<run>.log`.
+
+### 11.1 Two tiles in turn are the two tiles alone
+
+All `TESTS=1 PASS=1 FAIL=0`. "Neighbours": tiles 0+1, 2+3; "ends": first with last.
+
+| run | stream | pairs | symbols compared | clocks, pair | clocks, each alone, summed | switches |
+|---|---|---:|---:|---:|---:|---:|
+| `pair-8col` | Argon test10299 f4, test10570 f1, neighbours | 28 | 143,824 | 973,614 | 976,796 | 180 |
+| `pair-8colE` | test10299 f4, test10291 f4, ends | 40 | 167,081 | 1,389,184 | 1,392,836 | 320 |
+| `pair-ibc` | test2043 f0-1, test4984 f0 (palette, intra block copy) | 10 | 383,862 | 1,039,259 | 1,039,381 | 78 |
+| `Bpair-lrdlf` | test1350 f0-1, test10111 f3 (loop restoration, delta q / lf, palette) | 6 | 143,033 | 461,754 | 461,932 | 52 |
+| `Bpair-sb128` | test10444 f0 (128x128, palette), ends | 5 | 91,839 | 492,705 | 492,797 | 33 |
+| `Breal-A2` | A2NO7BWFt8M f4 (8x4 tiles, 2160p), ends | 16 | 308,770 | 2,211,888 | 2,211,705 | 120 |
+| `Breal-Im7` | Im7PaprUhqE f3 (8x1), neighbours | 4 | 186,387 | 1,452,716 | 1,453,649 | 268 |
+| `Breal-LXb` | LXb3EKWsInQ f5 (8x4, 10 bit), neighbours | 16 | 133,931 | 1,459,438 | 1,457,230 | 120 |
+| `Breal-A2key` | A2NO7BWFt8M f0 (key frame), neighbours | 16 | records only | 4,641,335 | 4,641,556 | 120 |
+| all | | 141 | 1,558,727 | 14,121,893 | 14,127,882 | 1,291 |
+
+Unequal tiles are in there: test10299 f4 has columns of 80, 64, 64, 224, 208, 128, 16 and 160 units of 4 samples in rows of 48, 32, 32, 16 and 42;
+test10444 f0 has columns of 32, 32 and 8 in rows of 64, 128, 96, 288 and 6.
+
+With the scrub: `scrub-lrdlf`, `scrub-8col`, `scrub-ibc`, `Bscrub-real2` (LXb3EKWsInQ f5), all PASS. With the bytes starved, so that the bit window
+is not full at a switch: one byte every 61 clocks (`g60-good`, `g60-scrub`, `g60-ibc`) and every 301 clocks
+(`g300-good`, `g300-good2`), all PASS. (At 301 clocks the bench's 100,000-clock watchdog first called a large block a hang; it now
+grows with the starvation.)
+
+**With one tile nothing changed.** 128 tiles (generated, screen content, inter streams) on 33712dc, on the new RTL with
+`TPE = 1` and with `TPE = 2` and no second tile: the per-tile lines with the clocks are the same text in all three (3,543,948
+clocks, `{base,one,two}-{plain,screen,inter}.log`).
+
+### 11.2 The tests can fail
+
+Each change was made in a copy; every one FAILED, at the state it breaks:
+
+| change | first mismatch |
+|---|---|
+| `range`: SymbolRange not restored | restoration unit 1 of the first pair |
+| `eosk`: end-of-bytes flag of the other tile kept | transform size, frame 0 tile 4+5 |
+| `gapb`: a byte may be taken in the clock of the swap (`g60-mut`; needs the starved feed: it passed with a full one and at one byte every 13 clocks) | transform size |
+| `cdf`: both tiles in one CDF set | transform type |
+| `cdfcopy`: the second set not filled at the start | transform size |
+| `lrref`, `lrsave`: restoration references not restored / not saved | `xqd` / Wiener coefficients |
+| `qidx`, `dlf`: CurrentQIndex / DeltaLF not restored | `qidx` / `dlf` of a block record |
+| `mvmclr`: the second tile clears the written bits too | motion vector |
+| `left`: left contexts not cleared at a switch | coefficients |
+| `palslot`: slot counter reset at the second tile | colour map |
+| the kept list short of `ref_x`, `dlf`, `seg_prev`, `cq_wp`, `win` (scrubbed) | the same kinds |
+
+One change passed and is no fault: restoring the end-of-bytes flag as 0 (`eos`). The byte lane holds `in_eos` as a level, so
+the flag is set again a clock later.
+
+## 12. Cost
+
+Nangate45, before layout, `tile_syntax` as its own top at its default sizes (larger than the decoder's; good for before / after),
+`tools/chip_figures.py`:
+
+| | 33712dc | `TPE = 1` (066a8eb) | `TPE = 2` |
+|---|---:|---:|---:|
+| thousand NAND2 equivalents | 475 | 474.2 | 477.1 |
+| flip-flops | 23,947 | 23,946 | 24,261 |
+| SRAM bits | 87,634,108 | 87,634,108 | 88,003,354 |
+| clock needed, ns | 2.332 (429 MHz) | 2.358 (424 MHz) | 2.380 (420 MHz) |
+
+- **Two tiles cost** +2.9 thousand NAND2 equivalents (+0.6 %), +315 flip-flops and +369,246 SRAM bits an engine. Four
+  engines: 12 thousand NAND2 equivalents, 1.48 Mbit, and outside the engine four byte FIFOs.
+- **A switch costs no clocks** (table in 11.1: -0.04 % over 141 pairs, -284 to +610 a pair). The start of a tile row costs
+  1,501 clocks more than with one tile, once: the default CDFs are copied into two sets.
+- **The clock with `TPE = 1`**: `tools/chip_check.py` says SLOWER for `tile_syntax` (2.332 to 2.358 ns, 1.1 %) and `sym_path`
+  (1.978 to 2.024, 2.3 %), FASTER for `lr_syntax` (2.371 to 2.326, 1.9 %). Before technology mapping the cell counts of `lr_syntax`, `msac`
+  and `sym_path` are the same on both sides, and `tile_syntax` differs by four one- and two-bit cells
+  (`logs/prestat.log`). So movements of 2 % here are the mapper's, and this one cannot be told from them.
+- **The clock with `TPE = 2`**: 2.380 ns, 0.9 % over `TPE = 1`, inside the same 2 %. Two paths are close: into `u_lr` (2.371) and from
+  `u_blk` through the request to `u_msac` (2.380; 2.355 with `TPE = 1`, 2.322 on 33712dc). When `u_lr` gets faster, the second
+  is the engine's limit.
+- The memory model gives every macro the same access time whatever its depth, so a CDF memory of 3,002 rows instead of 1,501
+  shows no cost in these figures. A real macro of twice the depth is slower. Not measured.
+
+## 13. What is left: the integration
+
+Index everything outside the engine by **lane**: lane 2e + t is tile t of engine e, eight lanes for TE = 4 and TPE = 2.
+Byte FIFOs and columns belong to lanes. The host chooses which column goes to which lane (that is the pairing), under one rule: lane
+2e has the lower column of its pair. The hardware needs one thing more, the order of the lanes from left to right.
+
+| step | files | what | size |
+|---|---|---|---|
+| 1 | `tile_engines.sv` | `TPE` parameter; lane-wide ports for bytes, columns and CDF read-back; `two`, `col_*_b`, `rb_tile` to each engine | small, wiring |
+| 2 | `tile_engines.sv` | the arbiter walks lanes in column order, not engines: `cur` is a position in the order table. It moves on when the head is a superblock start of a later row (today's rule) OR one outside the lane's columns, since the next column may be in the same queue. `rc_col_start` / `rc_col_end` from the lane. An engine's last column of the last row ends with `exhausted`; its lower column there ends only by the new rule | the real change |
+| 3 | `rec_fifo.sv` | the look-ahead passes one superblock start of the same row (`sc_r`, `nb_sb`). With two tiles that can be the other tile's first superblock: it must stop at a change of tile | small, easy to miss |
+| 4 | a TE = 2, TPE = 2 bench of `dec_top` on 4 columns | every pairing; palette blocks in both tiles of a pair (slot counters across a switch); loop restoration. With TPE = 1 the clocks must equal today's | bench |
+| 5 | `dec_host.sv` | eight byte FIFOs with `eos` each; lane select in CTRL[26:24] (the header reserves [27:24]); lane columns and FIFO status at new addresses, eight words each, because 0x060 + 4e runs into 0x070 at the fifth (no register is decoded at 0x300 to 0x3FC today); one register for the order; `SV_ENG` and the read-back select a lane; TPE in CFG's free bits | medium, registers |
+| 6 | `dec_top.sv` | port widths; `win_unsup` refuses more than TE x TPE columns instead of TE | small |
+| 7 | `tb/host_regs.py`, `tb/dec_host_tb.py` | up to TE columns: as today, on lanes 2e. More: sorted by coded size, heaviest with lightest, lower column to lane 2e; the push loop over lanes; the context tile's lane for the CDF save | medium |
+| 8 | suites, chip check, card | `dec_host` with TE = 2, TPE = 2 on 4 columns, then TE = 4, TPE = 2 on the 8-column excerpts (`~/k179/streams`); the whole-decoder synthesis; the image's block RAM for four more CDF sets and FIFOs is not checked | runs |
+
+To watch in step 2: the arbiter leaves a column only when it SEES the next head. The engine shows it only after decoding on
+into its other tile, and until then reconstruction stands still although another engine's column may be ready. If the clocks show it, an
+end-of-row mark in the queue removes the wait.
+
+To measure in step 8: the clocks of an 8-column frame; whether the row store must be doubled (section 6: 0.2 to 5 % of the
+rows of two neighbours do not fit); pairing by size against neighbours.
