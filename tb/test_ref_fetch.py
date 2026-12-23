@@ -30,7 +30,7 @@ from port_trace import PortTrace
 SIZES = [2, 4, 8, 16, 32, 64]
 PK10 = os.environ.get("PK10", "0") == "1"                   # the build reads packed 10-bit pictures (ref_fetch PK10)
 assert all((x * 41121) >> 21 == x // 51 for x in range(1 << 16)), "ref_fetch's divide by 51 (A_PREP) is not exact"
-NWC = 8 if os.environ.get("HW8", "0") == "1" else 4        # patch words a cycle (ref_fetch HW8)
+NWC = 8 if os.environ.get("HW8", "0") in ("1", "2") else 4        # patch words a cycle (ref_fetch HW8)
 OUT_PORTS = ["req_ready", "done", "err", "perf_flags", "m_axi_araddr", "m_axi_arlen", "m_axi_arsize", "m_axi_arburst",
              "m_axi_arcache", "m_axi_arprot", "m_axi_arvalid", "m_axi_rready",
              "patch_we", "patch_buf", "patch_list", "patch_seq", "patch_row", "patch_w4", "patch_n", "patch_dq"]

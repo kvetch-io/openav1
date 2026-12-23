@@ -24,7 +24,7 @@ import av1_tables as T
 from port_trace import PortTrace
 
 SIZES = [2, 4, 8, 16, 32, 64]
-NWC = 8 if os.environ.get("HW8", "0") == "1" else 4        # patch words a cycle (mc_filt HW8)
+NWC = 8 if os.environ.get("HW8", "0") in ("1", "2") else 4        # patch words a cycle (mc_filt HW8)
 OUT_PORTS = ["busy", "h_ready", "done", "done_tag", "v_active", "perf_flags", "h_chase", "h_seq", "h_buf_busy",
              "out_valid", "out_tag", "out_x", "out_y", "out_pix4", "out_mask", "out_pair", "out_valid_b", "out_pix4_b", "out_wide", "out_n", "out_pix16"]
 
