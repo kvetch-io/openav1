@@ -59,11 +59,11 @@ def frames(perf, recon):
         d["syn"] = int(x["rec_idle_cycles"] or 0)
         d["hold"] = g("H_frame_state") + g("H_fb0_window") + g("H_row_store")
         d["tail"] = c - g("T_tile_busy")
-        d["rest"] = g("R_IDLE") - d["pred"] - d["syn"] - d["hold"] - d["tail"]
+        # C is read later than the transform FSM's counters (c - rs, about 10,000 clocks over PCIe), and tail = C - T_tile_busy
+        # holds that gap while R_IDLE does not: the gap belongs in the sum before the check (K60-220)
+        d["rest"] = g("R_IDLE") + (c - rs) - d["pred"] - d["syn"] - d["hold"] - d["tail"]
         if d["rest"] < 0:
             sys.exit(f"perf_budget: {y['frame']}: the idle buckets sum past R_IDLE by {-d['rest']}: they overlap")
-        # the partition is of rs; put the readout difference into rest so the buckets sum to C exactly
-        d["rest"] += c - rs
         d["nothing"] = g("W_nothing_offered") - d["tail"]
         d["stall"] = int(x["syn_stall_cycles"] or 0)
         d["ip"] = g("R_IP_W") + g("R_IP_START") + g("R_EDGE") + sum(g(k) for k in ("R_CFL_L", "R_CFL_D", "R_CFL_D2", "R_CFL_START", "R_CFL_W", "R_PAL", "R_PAL_LAST"))

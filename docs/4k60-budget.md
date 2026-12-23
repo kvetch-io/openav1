@@ -56,33 +56,29 @@ that.)
 
 ## What sets the need
 
-(Read on 8ec4b67. `tools/chip_budget.py` stops on the counters of 33712dc: its idle buckets sum past the idle clocks by up to
-11,871 clocks a frame, 0.02 % of the 60-frame set, K60-220.)
-
-`tools/chip_budget.py --image u200-bha80-8ec4b67` (output kept in atium `~/logs/chip-budget-bha80-8ec4b67.txt`). It
+`tools/chip_budget.py --image u200-b2490-33712dc` (output kept in atium `~/logs/chip-budget-b2490-33712dc.txt`). It
 splits every frame's clocks into the buckets of `tools/host/perf_budget.py` and gives the need with one bucket
 removed from every frame. These are bounds: they assume no other wait grows in the bucket's place. (The two YouTube
-clips; for the test set the same what-ifs are the grid named above.)
+clips; what sets the test-set streams is in the section above.)
 
 | need at k = 4 / k = 8, MHz | 4thTTlsnjFo | taras-YGehldC-PA | share of the clip's clocks |
 |---|---|---|---|
-| today | 164 / 160 | 174 / 171 | |
-| reconstruction's own work gone | 92 / 89 | 78 / 75 | 48.1 % / 61.1 % |
-| waits for inter prediction gone | 135 / 93 | 139 / 119 | 41.6 % / 30.6 % |
-| waits for the syntax engines gone | 163 / 159 | 173 / 171 | 0.3 % / 0.2 % |
-| idle clocks no counter names gone | 154 / 151 | 166 / 163 | 5.4 % / 4.4 % |
-| mode-info writer, outside holds, tail (each) | 161 to 162 | 171 to 172 | 1.7 % or less each |
+| today | 146 / 142 | 156 / 153 | |
+| reconstruction's own work gone | 97 / 94 | 79 / 76 | 39.2 % / 56.4 % |
+| waits for inter prediction gone | 109 / 71 | 121 / 99 | 49.8 % / 35.5 % |
+| waits for the syntax engines gone | 145 / 142 | 155 / 153 | 0.3 % / 0.2 % |
+| idle clocks no counter names gone | 140 / 137 | 151 / 148 | 4.0 % / 3.2 % |
+| mode-info writer, outside holds, tail (each) | 141 to 143 | 153 to 154 | 2.9 % or less each |
 
 Which frames set it (the frame where cum clocks / ((i + 1 + k) T) is largest):
 
-- **4thTT at k = 4 and k = 8 is the average of its first 152 frames** (work 47 %, prediction waits 43 %). Its
-  opening frames set only k = 0 and k = 2 now (frame 0 alone 7.4 M clocks, work 92 %); on b75c15e the first three
-  frames set k = 4.
-- **taras at k = 4 and k = 8 is the average of nearly the whole clip** (258 frames: work 61 %, prediction waits
-  31 %).
+- **4thTT at k = 4 is the average of its first 152 frames** (work 38 %, prediction waits 51 %), at k = 8 of the whole
+  clip. Its opening frames set only k = 0 and k = 2 (frame 0 alone 6.2 M clocks, work 97 %).
+- **taras at k = 4 and k = 8 is the average of nearly the whole clip** (258 frames: work 57 %, prediction waits
+  35 %).
 
 The text from here to the end of this section was written on earlier images (7654384, b75c15e) and has not been
-redone on 8ec4b67.
+redone on 33712dc.
 
 So there are two different things to shorten:
 
