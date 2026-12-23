@@ -434,6 +434,19 @@ class RunCollector:
                     return
 
 
+async def random_hold(dut, seed, word):
+    """v_hold as recon_top drives it while the transform FSM has the frame memory's ports: up for 1 .. 300 clocks at
+    random, a third of the time. No output word may be on its way in the clock after one with v_hold (K60-94)."""
+    rng = random.Random(seed)
+    while True:
+        on = rng.random() < 0.5
+        for _ in range(rng.choice([1, 2, 5, rng.randint(6, 40), rng.randint(40, 300)]) if on else rng.randint(1, 200)):
+            dut.v_hold.value = int(on)
+            await RisingEdge(dut.clk)
+            await Timer(1, "ns")
+            assert not (on and int(word.value)), "an output word in the clock after v_hold"
+
+
 @cocotb.test()
 async def mc_filt_overlap(dut):
     iters = int(os.environ.get("MC_OVERLAP_ITERS", "150"))
@@ -448,6 +461,7 @@ async def mc_filt_overlap(dut):
     await RisingEdge(dut.clk)
     col = RunCollector(dut)
     cocotb.start_soon(col.run())
+    cocotb.start_soon(random_hold(dut, seed + 7, dut.out_valid))
     tr = port_trace(dut)
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
@@ -614,6 +628,7 @@ async def mc_filt_chase(dut):
     await Timer(1, "ns")
     seq, pb = 5, 0
     stats = {"runs": 0, "run_first": 0, "writer_first": 0, "warp": 0, "samples": 0}
+    cocotb.start_soon(random_hold(dut, int(os.environ.get("MC_SEED", "1")) + 8, dut.out_valid))
     tr = port_trace(dut)
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
     for it in range(iters):

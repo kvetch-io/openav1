@@ -216,6 +216,19 @@ class LaneCollector:
         self.words[key] = v
 
 
+async def random_hold(dut, seed, word):
+    """v_hold as recon_top drives it while the transform FSM has the frame memory's ports: up for 1 .. 300 clocks at
+    random, a third of the time. No output word may be on its way in the clock after one with v_hold (K60-94)."""
+    rng = random.Random(seed)
+    while True:
+        on = rng.random() < 0.5
+        for _ in range(rng.choice([1, 2, 5, rng.randint(6, 40), rng.randint(40, 300)]) if on else rng.randint(1, 200)):
+            dut.v_hold.value = int(on)
+            await RisingEdge(dut.clk)
+            await Timer(1, "ns")
+            assert not (on and int(word.value)), "an output word in the clock after v_hold"
+
+
 @cocotb.test()
 async def mc_lane_vs_model(dut):
     groups = int(os.environ.get("ML_GROUPS", "60"))
@@ -237,6 +250,7 @@ async def mc_lane_vs_model(dut):
     await Timer(1, "ns")
     col = LaneCollector(dut)
     cocotb.start_soon(col.run())
+    cocotb.start_soon(random_hold(dut, seed + 7, dut.w_we))
     tr = PortTrace(dut, OUT_PORTS) if os.environ.get("ML_TRACE") else None
     stats = {"groups": 0, "strips": 0, "single": 0, "avg": 0, "dist": 0, "scaled": 0, "warp": 0, "samples": 0, "bd8": 0, "bd10": 0, "bd12": 0}
     issued = 0

@@ -108,7 +108,7 @@ module mc_filt
     // ---- run (parameters sampled at start) ----
     input  logic          start,
     input  logic [1:0]    run_tag,             // returned with the run's outputs (out_tag): recon_top's run record index
-    input  logic          v_hold,              // hold the vertical side in V_IDLE (recon_top: while the transform FSM writes the frame buffer)
+    input  logic          v_hold,              // no output word leaves the FIFO in this clock (recon_top: the transform FSM has the frame memory's ports, or is waiting for them); until K60-94 (2026-12-23) it kept runs out of the vertical side
     input  logic          lst,                 // the patch list to filter
     input  logic          rbuf,                // the patch buffer to filter from
     input  logic          chase,               // the run may start before its patch is complete: the horizontal pass follows the writer (unscaled / warp runs of ref_fetch requests)
@@ -390,7 +390,7 @@ module mc_filt
     logic        v_take;
     logic [2:0]  h_owe;
     assign h_owe  = (p_ty && (p_h < 7'd5)) ? 3'(7'd5 - p_h) : 3'd0;
-    assign v_take = pend && !v_hold && ((vst == V_IDLE) || ((vst == V_DRAIN) && (drain <= 4'd4) && !q_scaled && !v_scaled && !(q_ty && (q_h < 7'd8))));
+    assign v_take = pend && ((vst == V_IDLE) || ((vst == V_DRAIN) && (drain <= 4'd4) && !q_scaled && !v_scaled && !(q_ty && (q_h < 7'd8))));
     assign h_ready = (hst == H_IDLE) && (!pend || v_take) && (alive < 3'd4);
     assign h_buf_busy = ((hst != H_IDLE) ? (2'b01 << p_buf) : 2'b00) | (start ? (2'b01 << rbuf) : 2'b00);
     assign v_active = pend || (vst != V_IDLE) || !f_empty;
@@ -718,7 +718,7 @@ module mc_filt
             end
             // ---------------- vertical side: strip words in, prediction out
             case (vst)
-                V_IDLE, V_DRAIN: if (v_take) begin                  // take the pending run (not while the transform FSM owns the write port)
+                V_IDLE, V_DRAIN: if (v_take) begin                  // take the pending run
                     pend <= 1'b0; vb <= q_sb; v_tag <= q_tag;
                     v_ty <= q_ty;
                     v_scaled <= q_scaled; v_warp <= q_warp; v_wg <= q_wg; v_wd <= q_wd; v_wsy <= q_wsy;
@@ -905,7 +905,7 @@ module mc_filt
                 // read-modify-write blends of an OBMC / inter-intra / masked run (a few cycles behind their words) never met
                 // the direct writes of the next run on the frame-memory port; out of the FIFO the runs are back to back,
                 // so the first word of a run waits for those pipelines (2026-11-09: 'fb4 write port claimed twice: mc 1 ob 1')
-                if (f_curv && !(!f_cur.fin && f_first && out_wait)) begin
+                if (f_curv && (f_cur.fin || !(v_hold || (f_first && out_wait)))) begin      // (the done marker of a run is no word: it passes under v_hold)
                     if (f_cur.fin) begin done <= 1'b1; done_tag <= f_cur.tag; fin = 1'b1; f_first <= 1'b1; end
                     else begin
                         f_first <= 1'b0;

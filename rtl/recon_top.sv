@@ -284,6 +284,16 @@ module recon_top
         end
     end
     logic        out_drained;
+    // The transform FSM and the filters share the frame memory's ports word by word (K60-94, 2026-12-23): both filters
+    // compute on and leave their words in their output FIFOs while the FSM is on a block, or waits for one that is ready
+    // (tx_want): *_hold stops the words, not the runs. A block is taken when the last word let out has been written. Until
+    // then each side waited for the other whole: a block for every run a vertical side had or was about to take, and
+    // every later run for the end of the block. The chroma lane writes chroma only and has write ports of its own, so
+    // it has nothing to do with a luma block.
+    logic        tx_ch;                                      // the transform FSM's block is a chroma block
+    logic        tx_want, tx_want_ch;                        // a block that writes samples waits at the head of the events, its prediction ready (registered)
+    logic        mc_o_hold;                                  // lane A's output words are held
+    logic        lb_out;                                     // the chroma lane writes in this clock
     logic        blk_ready;                                  // = blk_ready_q[cur_slot] (the block FSM's current block)
     assign blk_ready = blk_ready_q[cur_slot];
     logic [5:0]  bw4, bh4;
@@ -484,17 +494,12 @@ module recon_top
     logic [NBQ-1:0] lb_pend;
     logic [3:0]  lb_mc_pf; logic [5:0] lb_rf_pf;
     // The chroma write streams have one user at a time. This lane writes a chroma plane with a chroma run of its own
-    // (ach_n: such runs started and not finished; their blend pipelines: out_drained) and with the transform FSM
-    // (rs != R_IDLE); the chroma lane takes no run into its vertical side then (lb_v_hold), and a chroma run of this
-    // lane and a transform block start only when the chroma lane's vertical side is empty (lb_v_active), as the
-    // transform FSM and this lane's filter have always done with each other. A chroma run waiting at the head of this
-    // lane's queue also holds the chroma lane, so that it gets its turn; it then waits only for the words the chroma
-    // lane's vertical side has already taken (lb_v_writing), not for a run that waits between that filter's sides:
-    // the hold keeps such a run where it is, and waiting for it stopped both lanes (nightly 2026-11-26,
-    // mf_tall1c frame 2: an 8x8 chroma strip at the head of this lane, a held run pending in the chroma lane).
+    // (ach_n: such runs started and not finished; their blend pipelines: out_drained) and with the transform FSM on a
+    // chroma block: no word leaves the chroma lane then (lb_v_hold). A chroma run waiting at the head of this lane's queue
+    // holds them too, and starts once the lane's last word is out (lb_out). Both filters go on computing into their output
+    // FIFOs meanwhile (mc_o_hold, above), so neither lane's runs wait for the other's to finish.
     logic [2:0]  ach_n;
     logic        ach_head;                                   // the head of this lane's queue is a chroma run
-    logic        lb_v_writing;                               // the chroma lane's vertical side is on a run or its output FIFO holds words
     assign pq_n = pq_t - pq_h;
     assign pq_empty = (pq_n == 2'd0); assign pq_full = (pq_n == 2'd2);
     assign qh_d = done_cnt - pq_seq[pq_h[0]];
@@ -507,7 +512,7 @@ module recon_top
     // chroma plane). The start waits while words of the record it would take are still on their way.
     logic        rec_held;
     assign rec_held = (mc_out_valid || !out_drained) && (mc_out_tag == srun);
-    assign run_go = !pq_empty && qh_ready && mc_h_ready && !run_v && !rec_held && !(ach_head && lb_v_writing);
+    assign run_go = !pq_empty && qh_ready && mc_h_ready && !run_v && !rec_held && !(ach_head && lb_out);
     generate for (genvar p = 0; p < NBQ; p++) begin : g_pq_pend
         assign pq_pend[p] = (pq_n != 2'd0 && pq_slot[pq_h[0]] == SW'(p)) || (pq_n == 2'd2 && pq_slot[!pq_h[0]] == SW'(p));
     end endgenerate
@@ -582,8 +587,9 @@ module recon_top
     logic [SW-1:0] mc_tag_slot;                              // the block slot of the run being started (declared before its use:
     assign mc_tag_slot = rq_slot[mc_tag];                    // Vivado binds an identifier used before its declaration to an implicit net, Synth 8-6901)
     assign ach_head = !pq_empty && (pq_pl[pq_h[0]] != 2'd0);
-    assign lb_v_writing = lb_mc_pf[1] || lb_mc_pf[3];
-    assign lb_v_hold = ((rs != R_IDLE) && !tx_quiet) || (ach_n != 3'd0) || !out_drained || ach_head;
+    assign lb_v_hold = ((rs != R_IDLE) && !tx_quiet && tx_ch) || tx_want_ch || (ach_n != 3'd0) || !out_drained || ach_head;
+    assign mc_o_hold = ((rs != R_IDLE) && !tx_quiet) || tx_want;
+    assign lb_out = fb4c_we;
     // a run in its start cycle has left the queue (pq_pend) but is not counted yet (runs_started follows mc_start): without
     // the mc_start term the block read as landed for that one cycle, and the next block's wedge mask fill, which only
     // holds its first write, started under a queued inter-intra run of the previous block and overwrote its mask
@@ -748,7 +754,7 @@ module recon_top
         .w(st_sw), .h(st_sh), .interp_x(st_i1), .interp_y(st_i0),
         .x_frac0(st_xf0), .y_frac0(st_yf0), .x_step(st_xs), .y_step(st_ys),
         .warp(st_warp), .w_alpha(st_wa), .w_beta(st_wb), .w_gamma(st_wg), .w_delta(st_wd), .w_sx4(st_wsx), .w_sy4(st_wsy),
-        .bit_depth(hdr.bit_depth), .mode(st_mode), .wt0(st_wt0), .wt1(st_wt1), .busy(mc_busy), .h_ready(mc_h_ready), .h_buf_busy(mc_buf_busy), .done(mc_done), .done_tag(mc_done_tag), .v_active(mc_v_active), .perf_flags(mc_pf), .v_hold((rs != R_IDLE) && !tx_quiet),
+        .bit_depth(hdr.bit_depth), .mode(st_mode), .wt0(st_wt0), .wt1(st_wt1), .busy(mc_busy), .h_ready(mc_h_ready), .h_buf_busy(mc_buf_busy), .done(mc_done), .done_tag(mc_done_tag), .v_active(mc_v_active), .perf_flags(mc_pf), .v_hold(mc_o_hold),
         .out_wait(!out_drained), .out_valid(mc_out_valid), .out_tag(mc_out_tag), .out_x(mc_out_x), .out_y(mc_out_y), .out_pix4(mc_out_pix4), .out_mask(mc_out_mask), .out_pair(mc_out_pair),
         .direct(mc_direct), .out_valid_b(mc_out_valid_b), .out_pix4_b(mc_out_pix4_b),
         .wide(mc_wide), .out_wide(mc_out_wide), .out_n(mc_out_n), .out_pix16(mc_out_pix16));
@@ -1713,7 +1719,7 @@ module recon_top
         perf_c <= {ev_valid && (ev_kind == 2'd2),                                                       // 31: a superblock start waits for both FSMs
                    !ev_valid,                                                                           // 30: nothing offered (empty, or held outside: dec_top's counters)
                    (rs == R_IDLE) && ev_valid && (ev_kind == 2'd0) && !blk_ready_q[ev_slot],             // 29: a transform block waits for its block's prediction
-                   (rs == R_IDLE) && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_slot] && !tx_nowr && (mc_v_active || !out_drained),   // 28: ... for the MC output to drain
+                   (rs == R_IDLE) && tx_want,   // 28: ... for the MC output to drain
                    (bst == B_IDLE) && nb_valid && blk_ready_q[nb_slot] && (rs != R_IDLE) && (tx_slot == nb_slot),                // 27: the next block waits for the transform FSM on its slot
                    (bst == B_IDLE) && ev_valid && nb_valid && !blk_ready_q[nb_slot],                     // 26: the next block waits for the block before it to land
                    (bst == B_IDLE) && ev_valid && !nb_valid};                                           // 25: no block record to take
@@ -1727,7 +1733,7 @@ module recon_top
     logic        perf_pipe;                                  // something is in the fetch engine, the run queue or the filter
     assign perf_pipe = mc_busy || !pq_empty || !rf_pf[5];
     always_ff @(posedge clk) begin
-        perf_m <= {lb_mc_pf[2] && lb_v_hold,                                           // 31: a chroma-lane run waits between its filter's sides while the lane is held (the transform FSM or a chroma run of this lane has the chroma write streams)
+        perf_m <= {(lb_mc_pf[2] || lb_mc_pf[3]) && lb_v_hold,                          // 31: the chroma lane has output words, or a run between its filter's sides, while its output is held (the transform FSM or a chroma run of this lane has the chroma write streams)
                    lb_mc_pf[1],                                                      // 30: the chroma lane's vertical side busy
                    lb_mc_pf[0],                                                      // 29: its horizontal side busy
                    lb_req_valid && !lb_acc,                                          // 28: a strip waits for the chroma lane to take it
@@ -1787,7 +1793,13 @@ module recon_top
     assign nb_sb_ack = blk_take_ok && nb_sb;
     assign blk_take = blk_take_ok && !nb_sb;
     assign nb_pop = blk_take && !nb_at_head;
-    assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && blk_ready_q[ev_slot] && (tx_nowr || (!mc_v_active && out_drained && !lb_v_active));
+    assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && blk_ready_q[ev_slot] && (tx_nowr ||
+                     (out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((ev_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)))));
+    assign tx_ch = (t.plane != 2'd0);
+    always_ff @(posedge clk) begin
+        tx_want    <= !rst && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_slot] && !tx_nowr && !tx_take;
+        tx_want_ch <= !rst && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_slot] && !tx_nowr && !tx_take && (ev_tx.plane != 2'd0);
+    end
     assign tx_pop = tx_take;                                 // popped at take since 2026-11-08 (was at R_MIW: it kept the next block behind the adds)
     assign ev_pop = sb_start || (blk_take && nb_at_head) || tx_pop || (ev_valid && ev_taken);   // a taken block record at the head pops as a no-op
     logic [6:0]  ci, cj;                                   // generic pixel / coefficient counters (row, col)
