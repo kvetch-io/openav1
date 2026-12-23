@@ -10,7 +10,9 @@ module blk_syntax
   import blk_tables_pkg::*;
   import tx_tables_pkg::*;
   import syn_pkg::*;
-(
+#(
+    parameter int TPE = 1                     // tiles whose quantiser index and loop-filter deltas are kept (1 or 2)
+) (
     input  logic        clk,
     input  logic        rst,
     input  hdr_t        hdr,
@@ -18,6 +20,8 @@ module blk_syntax
     // control
     input  logic        sb_start,             // superblock start: ReadDeltas := delta_q_present, cdef flags := 0
     input  logic        tile_start,           // CurrentQIndex := base_q_idx, DeltaLF := 0
+    input  logic        tile_swap,            // TPE = 2, between two superblocks: the other tile's CurrentQIndex and DeltaLF in, this one's kept
+    input  logic        tile_first,           // with tile_swap: the other tile starts (as tile_start, for these two alone)
     input  logic        start,
     input  logic [MIW-1:0] r, c,
     input  logic [4:0]  bsize,
@@ -202,6 +206,17 @@ module blk_syntax
     // persistent across blocks
     logic [7:0]  cur_qidx;
     logic signed [6:0] dlf [4];
+    logic [7:0]  cur_qidx_w;                   // the waiting tile's (TPE = 2, docs/eight-columns.md)
+    logic signed [6:0] dlf_w [4];
+    if (TPE > 1) begin : g_wait
+        always_ff @(posedge clk) if (tile_swap) begin
+            cur_qidx_w <= cur_qidx;
+            for (int i = 0; i < 4; i++) dlf_w[i] <= dlf[i];
+        end
+    end else begin : g_nowait
+        assign cur_qidx_w = '0;
+        always_comb for (int i = 0; i < 4; i++) dlf_w[i] = '0;
+    end
     logic        read_deltas;
     logic [3:0]  cdef_flags;
     logic [2:0]  cdef_val;
@@ -869,6 +884,10 @@ module blk_syntax
                 cur_qidx <= hdr.base_q_idx;
                 for (int i = 0; i < 4; i++) dlf[i] <= 7'sd0;
                 unsupported <= 1'b0;
+            end
+            if ((TPE > 1) && tile_swap) begin
+                cur_qidx <= tile_first ? hdr.base_q_idx : cur_qidx_w;
+                for (int i = 0; i < 4; i++) dlf[i] <= tile_first ? 7'sd0 : dlf_w[i];
             end
             if (sb_start) begin
                 read_deltas <= hdr.delta_q_present;

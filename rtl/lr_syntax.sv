@@ -1,14 +1,19 @@
 // read_lr( ) (spec 5.11.57-58): loop-restoration unit parameters signalled at superblock start, for every
 // LR unit whose top-left lies in this superblock, per plane with FrameRestorationType != NONE.
-// Uses the shared symbol sequencer; keeps the RefLrWiener / RefSgrXqd reference state per tile.
+// Uses the shared symbol sequencer; keeps the RefLrWiener / RefSgrXqd reference state per tile: with TPE = 2 (an engine
+// that takes two tiles in turn, docs/eight-columns.md) the waiting tile's in a second set of registers, exchanged by
+// tile_swap (with tile_start in the same clock: this tile's is kept and a new tile's starts).
 module lr_syntax
   import cdf_map_pkg::*;
   import syn_pkg::*;
-(
+#(
+    parameter int TPE = 1                      // tiles whose references are kept (1 or 2)
+) (
     input  logic        clk,
     input  logic        rst,
     input  hdr_t        hdr,
     input  logic        tile_start,
+    input  logic        tile_swap,             // between two superblocks
     input  logic        start,                 // superblock start
     input  logic [MIW-1:0] r, c,                  // superblock MiRow / MiCol
     input  logic        sb128,
@@ -36,6 +41,20 @@ module lr_syntax
     // reference state
     logic signed [6:0] ref_w [3][2][3];
     logic signed [7:0] ref_x [3][2];
+    logic signed [6:0] ref_w_w [3][2][3];      // the waiting tile's (TPE = 2)
+    logic signed [7:0] ref_x_w [3][2];
+    if (TPE > 1) begin : g_wait
+        always_ff @(posedge clk) if (tile_swap)
+            for (int p = 0; p < 3; p++) for (int q = 0; q < 2; q++) begin
+                ref_x_w[p][q] <= ref_x[p][q];
+                for (int j = 0; j < 3; j++) ref_w_w[p][q][j] <= ref_w[p][q][j];
+            end
+    end else begin : g_nowait
+        always_comb for (int p = 0; p < 3; p++) for (int q = 0; q < 2; q++) begin
+            ref_x_w[p][q] = '0;
+            for (int j = 0; j < 3; j++) ref_w_w[p][q][j] = '0;
+        end
+    end
 
     logic [1:0]  plane;
     logic [1:0]  frt;                          // FrameRestorationType[plane]
@@ -174,6 +193,11 @@ module lr_syntax
                         ref_w[p][q][0] <= 7'sd3; ref_w[p][q][1] <= -7'sd7; ref_w[p][q][2] <= 7'sd15;   // Wiener_Taps_Mid
                     end
                     ref_x[p][0] <= -8'sd32; ref_x[p][1] <= 8'sd31;                                   // Sgrproj_Xqd_Mid
+                end
+            end else if ((TPE > 1) && tile_swap) begin
+                for (int p = 0; p < 3; p++) for (int q = 0; q < 2; q++) begin
+                    ref_x[p][q] <= ref_x_w[p][q];
+                    for (int j = 0; j < 3; j++) ref_w[p][q][j] <= ref_w_w[p][q][j];
                 end
             end
             case (st)

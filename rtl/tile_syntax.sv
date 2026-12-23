@@ -202,7 +202,7 @@ module tile_syntax
     end else begin : g_nobands
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
-    blk_syntax u_blk (.clk, .rst, .hdr, .ihdr, .sb_start, .tile_start, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .busy(),
+    blk_syntax u_blk (.clk, .rst, .hdr, .ihdr, .sb_start, .tile_start, .tile_swap(1'b0), .tile_first(1'b0), .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .busy(),
                       .blk_info, .blk_done, .blk_rec, .unsupported(b_unsup), .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
                       .pm_plane, .pm_x, .pm_y, .pm_idx,
@@ -287,7 +287,7 @@ module tile_syntax
     // loop-restoration unit syntax at superblock start
     logic lr_start, lr_fin, lr_active;
     logic lq_go; logic [CDF_AW-1:0] lq_addr; logic [3:0] lq_n; logic [1:0] lq_kind;
-    lr_syntax u_lr (.clk, .rst, .hdr, .tile_start, .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
+    lr_syntax u_lr (.clk, .rst, .hdr, .tile_start, .tile_swap(1'b0), .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
                     .lr_done, .lr_rec, .sq_go(lq_go), .sq_addr(lq_addr), .sq_n(lq_n), .sq_kind(lq_kind), .sq_done(k_done), .sq_sym(k_sym));
 
     // control sequencer mux: blk_syntax when a block is active, lr_syntax at superblock start, else the partition FSM
