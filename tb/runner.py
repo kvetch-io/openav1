@@ -56,6 +56,9 @@ if top == "tile_syntax":
         # whole-frame bands for any Argon frame (up to 8192 x 8192): the RTL defaults are board-sized (2026-10-19:
         # test10147, 4352 px tall, aliased its previous segmentation map in a 512-row band)
         params = {"MFL2R": 10, "MFL2C": 10, "SPL2R": 11, "SPL2W": 7}
+# TPE=2: a tile engine that can take two tiles of a tile row in turn (docs/eight-columns.md, K60-179)
+if top == "tile_syntax" and os.environ.get("TPE"):
+    params["TPE"] = int(os.environ["TPE"])
 # ITX_LANES=2 builds the K26 configuration (two transform engines); vectors for a 2-lane netlist replay must be
 # recorded from this build, since the lane count changes the cycle cadence (2026-10-12: a 4-lane recording
 # replayed against the 2-lane netlist mismatched from the first transform block on).
@@ -139,7 +142,7 @@ build_dir = ROOT / "build" / (top + (f"_fb{params['FBX']}x{params['FBY']}" if "F
                               + (f"_l{params['ITX_LANES']}" if "ITX_LANES" in params else "")
                               + (f"_w{params['FRAME_WIN']}" if "FRAME_WIN" in params else "")
                               + (f"_q{params['FIFO_LW']}" if "FIFO_LW" in params else "")
-                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nbq{params['NBQ']}" if "NBQ" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_el{params['EL']}" if "EL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else ""))
+                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nbq{params['NBQ']}" if "NBQ" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_el{params['EL']}" if "EL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else "") + (f"_tpe{params['TPE']}" if "TPE" in params else ""))
 # TS_BUILD_TAG: a build directory of its own (build/<the usual name>_<tag>), so suites that run at the same time never
 # share one: the usual name leaves out TE, REF_RING, SB128 ..., and two builds in one directory collide
 # (tools/nightly.sh with NIGHTLY_PAR sets it to the suite's name)

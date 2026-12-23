@@ -7,13 +7,23 @@ alphas, filter-intra, tx size, CurrentQIndex, DeltaLF) and every transform block
 size, tx type, eob, all Quant coefficients).
 
 Env: TS_SEEDS (comma list or count, default "1,2,3"), TS_W/TS_H (default 128x96), TS_FMT (default random),
-TS_IVF=a.ivf,b.obu (real streams), TS_FRAMES=0,3 (with TS_IVF: only these decoded-frame indices), TS_DEBUG=1.
+TS_IVF=a.ivf,b.obu (real streams; a.obu@3 or @3-5: only those decoded frames of it), TS_FRAMES=0,3 (with TS_IVF: only
+these decoded-frame indices), TS_DEBUG=1.
+
+TS_PAIR (needs the TPE=2 build; docs/eight-columns.md): the engine takes the tiles of a tile row two at a time and
+switches at the end of every superblock row. next: neighbours; ends: the first with the last, the second with the last
+but one, ... (a tile left over is decoded alone). Expected: the model's records of the two tiles decoded each alone,
+their superblock rows alternating, and both working CDF sets as the two tiles alone leave them. TS_SCRUB=<seed> (with
+TS_PAIR): at every switch the engine is held (sb_hold) until it is still, and every register that tb/tile_state.py does
+not list as kept is overwritten with random bits: what the list leaves out must not matter. TS_TWIN=1 or syms (with
+TS_PAIR): after a pair each of its tiles alone, their records (and symbols) compared bit for bit with the pair's.
 """
 import ast
 import os
 import random
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import cocotb
 from cocotb.clock import Clock
@@ -29,6 +39,12 @@ import obu_parser as op         # noqa: E402
 import seq_model as sm          # noqa: E402
 import tile_model as tm         # noqa: E402
 
+PAIR = os.environ.get("TS_PAIR", "")
+assert PAIR in ("", "next", "ends"), PAIR
+SCRUB = os.environ.get("TS_SCRUB", "")
+TWIN = os.environ.get("TS_TWIN", "")                    # with TS_PAIR: then each tile alone, compared bit for bit (syms: the symbols too)
+assert TWIN in ("", "1", "syms"), TWIN
+TWIN_SYMS = TWIN == "syms"
 ACK_DELAY = int(os.environ.get("TS_ACK_DELAY", "0"))
 # TS_PROF=<file.csv> (K60-186, docs/entropy-floor.md): after every tile of a real stream, the tile's clocks by state of
 # the three syntax FSMs (perf_st, as TS_PERF_SYN of test_dec_host_inter.py writes them: tag, engine, fsm, state, clocks,
@@ -157,6 +173,7 @@ class RecDecoder(tm.TileDecoder):
         super().__init__(hdr, data, None, frame=frame)
         self.tx_recs = []
         self.lr_recs = []
+        self.row_marks = []           # per superblock row: how many blocks, transform blocks and LR units came before it
         self.symlog = []
         self.idmap = {}
         for name in M.TABLES:
@@ -212,6 +229,11 @@ class RecDecoder(tm.TileDecoder):
         rec["quant"] = list(self.Quant[:segEob]) if eob > 0 else [0] * segEob
         return eob
 
+    def clear_cdef(self, r, c):                 # called at every superblock's start, before anything is read
+        if c == self.h.MiColStart:
+            self.row_marks.append((len(self.blocks), len(self.tx_recs), len(self.lr_recs)))
+        super().clear_cdef(r, c)
+
     def read_lr_unit(self, plane, unitRow, unitCol):
         super().read_lr_unit(plane, unitRow, unitCol)
         key = (plane, unitRow, unitCol)
@@ -237,6 +259,36 @@ class RecDecoder(tm.TileDecoder):
         b["os"] = (min(T.Block_Width[subSize], (h.MiCols - c) * 4), min(T.Block_Height[subSize], (h.MiRows - r) * 4))
 
 
+
+
+def paired(a, b):
+    """What one engine must emit for tiles a and b (RecDecoders, each decoded alone) taken in turn by superblock rows."""
+    assert len(a.row_marks) == len(b.row_marks), "two tiles of one tile row with different numbers of superblock rows"
+    out = SimpleNamespace(h=a.h, blocks=[], tx_recs=[], lr_recs=[], coef_store_check=a.coef_store_check)
+    for d in (a, b):
+        d.row_marks.append((len(d.blocks), len(d.tx_recs), len(d.lr_recs)))
+    for i in range(len(a.row_marks) - 1):
+        for d in (a, b):
+            for k, name in enumerate(("blocks", "tx_recs", "lr_recs")):
+                getattr(out, name).extend(getattr(d, name)[d.row_marks[i][k]:d.row_marks[i + 1][k]])
+    return out
+
+
+def tile_groups(d, tl):
+    """The frame's tiles as the engine takes them: lists of one or two positions in tl (TS_PAIR)."""
+    if not PAIR:
+        return [[k] for k in range(len(tl))]
+    rows = {}
+    for k, ti in enumerate(tl):
+        rows.setdefault(d.tiles[ti][0].MiRowStart, []).append(k)
+    out = []
+    for ks in rows.values():
+        ks.sort(key=lambda k: d.tiles[tl[k]][0].MiColStart)
+        if PAIR == "next":
+            out += [ks[i:i + 2] for i in range(0, len(ks), 2)]
+        else:
+            out += [[ks[i], ks[-1 - i]] for i in range(len(ks) // 2)] + ([[ks[len(ks) // 2]]] if len(ks) % 2 else [])
+    return out
 
 
 _feed_task = [None]
@@ -265,6 +317,22 @@ async def monitor_syms(dut, log):
             k = int(dut.sel_k.value)
             addr = int(dut.u_sq_k.l_addr.value) if k else int(dut.u_sq_c.l_addr.value)
             pend.append(("k" if k else "c", addr, int(dut.req_n.value), int(dut.req_kind.value)))
+
+
+async def monitor_tile_syms(dut, logs):
+    """Per tile of the engine (0 / 1): every symbol's CDF row, size, kind, value and the range after it."""
+    pend = []
+    while True:
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        if int(dut.u_msac.resp_wb_valid.value):
+            t, rec = pend.pop(0)
+            logs[t].append(rec + (int(dut.u_msac.resp_rng.value),))
+        if int(dut.resp_valid.value):
+            pend[-1] = (pend[-1][0], pend[-1][1] + (int(dut.resp_sym.value),))
+        if int(dut.req_valid.value) and int(dut.req_ready.value):
+            sq = dut.u_sq_k if int(dut.sel_k.value) else dut.u_sq_c
+            pend.append((int(dut.tile.value), (int(sq.l_addr.value), int(dut.req_n.value), int(dut.req_kind.value))))
 
 
 async def monitor_nb(dut, log):
@@ -304,6 +372,33 @@ async def feed_bytes(dut, data):
     dut.in_eos.value = 1
 
 
+async def feed_lanes(dut, lanes):
+    """feed_bytes for the two byte lanes of a TPE = 2 build, each at its own pace. lanes: one or two tiles' bytes."""
+    pos, gap = [0] * len(lanes), [0] * len(lanes)
+    while True:
+        v = e = data = 0
+        for i, b in enumerate(lanes):
+            if pos[i] >= len(b):
+                e |= 1 << i
+            elif gap[i]:
+                gap[i] -= 1
+            else:
+                v |= 1 << i
+                data |= b[pos[i]] << (8 * i)
+        dut.in_valid.value, dut.in_eos.value, dut.in_data.value = v, e, data
+        if e == (1 << len(lanes)) - 1:
+            return
+        await ReadOnly()
+        took = v & int(dut.in_ready.value)
+        await RisingEdge(dut.clk)
+        for i in range(len(lanes)):
+            if took >> i & 1:
+                pos[i] += 1
+                if FEED_GAP[0] and pos[i] % FEED_GAP[0] == 0:
+                    gap[i] = FEED_GAP[1]
+        await Timer(1, "ns")
+
+
 def gen(seed, w, h, fmt):
     rng = random.Random(seed)
     screen_env = os.environ.get("TS_SCREEN", "rand")      # 1 / 0 / rand
@@ -341,13 +436,18 @@ async def tile_vs_model(dut):
         dut.phase.value = 0
         cocotb.start_soon(phase_gen())
     for s in ("in_valid", "in_eos", "def_we", "rb_en", "rb_addr", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_slot", "pm_plane", "pm_x", "pm_y",
-              "mf_we", "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "sp_we", "sp_wrow", "sp_wwc", "sp_wdata", "sb_hold"):
+              "mf_we", "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "sp_we", "sp_wrow", "sp_wwc", "sp_wdata", "sb_hold", "two", "col_start_b", "col_end_b", "rb_tile"):
         if hasattr(dut, s):
             getattr(dut, s).value = 0
     dut.rst.value = 1
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
+    tpe2 = hasattr(dut, "in_ready") and len(dut.in_ready) == 2  # the build takes two tiles (TPE = 2)
+    assert tpe2 or not (PAIR or SCRUB), "TS_PAIR / TS_SCRUB need the TPE=2 build"
+    if SCRUB:
+        import tile_state
+        cocotb.start_soon(tile_state.scrub(dut, int(SCRUB)))
     stats = dict(tiles=0, blocks=0, txblocks=0, coefs=0, lrunits=0, palblocks=0, palpix=0)
     symlog = []
     debug = bool(os.environ.get("TS_DEBUG"))
@@ -424,8 +524,13 @@ async def tile_vs_model(dut):
     # real streams (TS_IVF=a.ivf,b.obu): every tile of every frame, records compared like the generated ones
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     jobs = []
+    only = {}                                                    # label -> the frames of that stream (path@first[-last])
     if ivfs:
         for path in ivfs:
+            path, _, fr = path.partition("@")
+            if fr:
+                a, _, b = fr.partition("-")
+                only[os.path.basename(path)] = set(range(int(a), int(b or a) + 1))
             d = op.Decoder()
             with open(path, "rb") as fh:
                 raw = fh.read()
@@ -445,7 +550,7 @@ async def tile_vs_model(dut):
     for label, d, args in jobs:
         frames = list(getattr(d, "frames", None) or [list(range(len(d.tiles)))])
         frame_of = {ti: fi for fi, tl in enumerate(frames) for ti in tl}
-        frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}   # decoded-frame indices to run (default all)
+        frames_sel = only.get(label) or {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}   # decoded-frame indices to run (default all)
         # the frame sequence: CDFs, the segmentation map and the motion field a frame inherits (seq_model), as the host
         # will program them; frames with show_existing_frame only update the sequence state
         seq = sm.SequenceState()
@@ -470,15 +575,19 @@ async def tile_vs_model(dut):
                 continue
             rows = M.rows_of(ctx.cdfs) if ctx.cdfs is not None else M.default_rows(h.base_q_idx)
             await load_frame_state(dut, h, ctx)
-            decoders = []
-            for k, ti in enumerate(tl):
-                th, data = d.tiles[ti]
-                tag0 = f"{label} bd{args['bd']} frame {fi} tile {ti} ({th.MiColStart},{th.MiRowStart})"
-                dec = RecDecoder(th, data, frame=ctx)
-                dec.decode_tile()
-                hv = hdr_vals(th, dec, fi)
-                dut.hdr.value = pack(HDR_FIELDS, hv)
+            decoders = [None] * len(tl)
+
+            async def run_tiles(grp, decs, dec, tag, raw=None, syms=None):
+                """The tiles at positions grp of tl through the engine: records against dec. Returns the clocks from the
+                tile start to tile_done."""
+                th = d.tiles[tl[grp[0]]][0]
+                two = len(grp) == 2
+                dut.hdr.value = pack(HDR_FIELDS, hdr_vals(th, decs[0], fi))
                 dut.ihdr.value = pack(IHDR_FIELDS, ihdr_vals(th))
+                if tpe2:
+                    dut.two.value = int(two)
+                    # without a second tile its columns are noise: nothing may read them
+                    dut.col_start_b.value, dut.col_end_b.value = ((lambda t: (t.MiColStart, t.MiColEnd))(d.tiles[tl[grp[1]]][0]) if two else (5, 9))
                 # the frame's starting CDFs (the defaults for base_q_idx, or the primary reference's saved ones)
                 for i, row in enumerate(rows):
                     dut.def_we.value = 1
@@ -493,14 +602,21 @@ async def tile_vs_model(dut):
                 await RisingEdge(dut.clk)
                 await Timer(1, "ns")
                 dut.tile_start.value = 0
-                feeder = start_feed(dut, feed_bytes(dut, data))
+                if tpe2:
+                    start_feed(dut, feed_lanes(dut, [d.tiles[tl[j]][1] for j in grp]))
+                else:
+                    start_feed(dut, feed_bytes(dut, d.tiles[tl[grp[0]]][1]))
                 symlog.clear()
+                mon = cocotb.start_soon(monitor_tile_syms(dut, syms)) if syms is not None else None
                 try:
-                    await collect(dut, dec, tag0, stats)
+                    clocks = await collect(dut, dec, tag, stats, raw)
                 except AssertionError:
-                    dump(dec)
+                    if not two:
+                        dump(dec)
                     raise
                 await ClockCycles(dut.clk, 4)
+                if mon is not None:
+                    mon.cancel()
                 if PROF:
                     pcur = prof_read(dut)
                     # what a 64-line superblock row of the tile holds (the stream's, not the RTL's): block records,
@@ -514,23 +630,59 @@ async def tile_vs_model(dut):
                             pcur[("row_txnz", sr)] = pcur.get(("row_txnz", sr), 0) + 1
                             pcur[("row_eob", sr)] = pcur.get(("row_eob", sr), 0) + m["eob"]
                             pcur[("row_nz", sr)] = pcur.get(("row_nz", sr), 0) + sum(1 for v in m["quant"] if v)
-                    prof_write(f"{label} frame {fi} tile {k}", k, pbase, pcur)
+                    prof_write(f"{label} frame {fi} tile {grp[0]}", grp[0], pbase, pcur)
+                return clocks
+
+            for grp in tile_groups(d, tl):
+                k, ti = grp[0], tl[grp[0]]
+                two = len(grp) == 2
+                th = d.tiles[ti][0]
+                tag0 = f"{label} bd{args['bd']} frame {fi} tile {ti} ({th.MiColStart},{th.MiRowStart})" + (f" + tile {tl[grp[1]]}" if two else "")
+                decs = [RecDecoder(*d.tiles[tl[j]], frame=ctx) for j in grp]
+                for x in decs:
+                    x.decode_tile()
+                dec = paired(*decs) if two else decs[0]
+                raw = [[], []] if two else None
+                syms = [[], []] if two and TWIN_SYMS else None
+                clocks = await run_tiles(grp, decs, dec, tag0, raw, syms)
+                stats["pairs"] = stats.get("pairs", 0) + int(two)
                 if not th.FrameIsIntra:
                     stats["inter_blocks"] = stats.get("inter_blocks", 0) + sum(1 for b in dec.blocks if b.get("inter"))
                     stats["inter_frames"] = stats.get("inter_frames", 0) + (1 if k == 0 else 0)
-                if k == h.context_update_tile_id and os.environ.get("TS_RB", "1") == "1" and hasattr(dut, "rb_en"):
-                    # the frame's saved CDFs: the working store after this tile, read back as the host will (rb port)
-                    await check_cdf_readback(dut, dec, tag0, stats)
-                decoders.append(sm.TileSummary(dec, keep_cdf=(k == h.context_update_tile_id)))
-                del dec
+                for t, j in enumerate(grp):
+                    # the frame's saved CDFs: the working store after this tile, read back as the host will (rb port); of a
+                    # pair always both
+                    if (two or j == h.context_update_tile_id) and os.environ.get("TS_RB", "1") == "1" and hasattr(dut, "rb_en"):
+                        await check_cdf_readback(dut, decs[t], tag0, stats, t)
+                    decoders[j] = sm.TileSummary(decs[t], keep_cdf=(j == h.context_update_tile_id))
+                if two and TWIN:
+                    # each of the two alone on the same engine: every bit of every record, every coefficient (and with
+                    # TS_TWIN=syms every symbol) as in the pair; and the clocks
+                    alone = []
+                    for t, j in enumerate(grp):
+                        r1, s1 = [[], []], ([[], []] if TWIN_SYMS else None)
+                        alone.append(await run_tiles([j], [decs[t]], decs[t], f"{tag0}: tile {tl[j]} alone", r1, s1))
+                        assert not r1[1] and len(r1[0]) == len(raw[t]), f"{tag0}: {len(raw[t])} records of tile {tl[j]} in the pair, {len(r1[0])} alone"
+                        bad = next((i for i, (x, y) in enumerate(zip(raw[t], r1[0])) if x != y), None)
+                        assert bad is None, f"{tag0}: record {bad} of tile {tl[j]}: in the pair {raw[t][bad]}, alone {r1[0][bad]}"
+                        stats["twin_records"] = stats.get("twin_records", 0) + len(r1[0])
+                        if TWIN_SYMS:
+                            assert s1[0] and syms[t] == s1[0], f"{tag0}: the symbols of tile {tl[j]} differ, {len(syms[t])} in the pair, {len(s1[0])} alone"
+                            stats["twin_syms"] = stats.get("twin_syms", 0) + len(s1[0])
+                    sw = 2 * (len(decs[0].row_marks) - 1) - 1
+                    dut._log.info(f"{tag0}: TWIN pair {clocks} clocks, alone {alone[0]} + {alone[1]} = {sum(alone)}, difference {clocks - sum(alone)}, {sw} switches")
+                del dec, decs
             seq.end_frame(h, decoders, frame_cdfs=ctx.cdfs)
+    assert not PAIR or stats.get("pairs"), "TS_PAIR: no tile row with two tiles in these streams"
     dut._log.info(f"OK: {stats}")
 
 
-async def check_cdf_readback(dut, dec, tag0, stats):
+async def check_cdf_readback(dut, dec, tag0, stats, tile=0):
     """Every row of the working CDF store after a tile equals the model's adapted CDFs (counters included)."""
     want = M.rows_of(dec.cdf)
     bad = []
+    if hasattr(dut, "rb_tile"):
+        dut.rb_tile.value = tile
     for i in range(M.ROWS):
         dut.rb_en.value = 1
         dut.rb_addr.value = i
@@ -543,7 +695,7 @@ async def check_cdf_readback(dut, dec, tag0, stats):
         dut.rb_en.value = 0
     if bad:
         name = next(n for n in M.TABLES if M.MAP[n]["base"] <= bad[0] < M.MAP[n]["base"] + M.MAP[n]["rows"])
-        raise AssertionError(f"{tag0}: {len(bad)} CDF rows differ after the tile, first row {bad[0]} ({name}+{bad[0] - M.MAP[name]['base']})")
+        raise AssertionError(f"{tag0}: {len(bad)} CDF rows of its tile {tile} differ after the tile, first row {bad[0]} ({name}+{bad[0] - M.MAP[name]['base']})")
     stats["rb_rows"] = stats.get("rb_rows", 0) + M.ROWS
 
 
@@ -586,7 +738,22 @@ async def load_frame_state(dut, h, ctx):
         dut.mf_we.value = 0
 
 
-async def collect(dut, dec, tag0, stats):
+def as_raw(kind, bits):
+    """A record as compared between two runs of the RTL: every bit, but for a cdef_idx that is not valid (cdef_valid 0) and
+    the palette colours past a plane's palette size, which are left over from an earlier palette block (nobody reads them)."""
+    if kind == "blk":
+        r = unpack(BLK_FIELDS, bits)
+        if not r["cdef_valid"]:
+            r["cdef_idx"] = 0
+        if not r["is_inter"] and not r["intrabc"]:                   # sh = {col_y, col_u, col_v}, colour k at [12k +: 12]
+            for at, n in ((192, r["pal_y"]), (96, r["pal_uv"]), (0, r["pal_uv"])):
+                r["sh"] &= ~(((1 << 96) - (1 << 12 * n)) << at)
+        return tuple(sorted(r.items()))
+    return bits
+
+
+async def collect(dut, dec, tag0, stats, raw=None):
+            tile_of = (lambda: int(dut.tile.value)) if hasattr(dut, "tile") else (lambda: 0)
             pal_slot = 0                           # colour-map slots are used in turn from the tile start (K60-213)
             blk_i = 0
             tx_i = 0
@@ -598,11 +765,11 @@ async def collect(dut, dec, tag0, stats):
                 await ReadOnly()
                 cycles += 1
                 idle += 1
-                if idle > 100_000:
+                if idle > 100_000 + 4_000 * FEED_GAP[1]:                # (a starved feed: a large block's bytes take that long)
                     state = (f"tile st={int(dut.st.value)} blk st={int(dut.u_blk.st.value)} coef st={int(dut.u_coef.st.value)} "
                              f"ctx q/w/t/r={int(dut.u_ctx.qst.value)}/{int(dut.u_ctx.wst.value)}/{int(dut.u_ctx.tst.value)}/{int(dut.u_ctx.rstt.value)} "
                              f"msac st={int(dut.u_msac.state.value)} wcnt={int(dut.u_msac.wcnt.value)} eos={int(dut.u_msac.eos.value)} "
-                             f"k_busy={int(dut.k_busy.value)} c_busy={int(dut.c_busy.value)} sel_k={int(dut.sel_k.value)} tx_done={int(dut.tx_done.value)} "
+                             f"k_busy={int(dut.k_busy.value)} sel_k={int(dut.sel_k.value)} tx_done={int(dut.tx_done.value)} "
                              f"sp={int(dut.sp.value)} blk_active={int(dut.blk_active.value)}")
                     raise AssertionError(f"{tag0}: hang after {blk_i} blocks / {tx_i} tx blocks (model: {len(dec.blocks)} / {len(dec.tx_recs)}); {state}")
                 if int(dut.unsupported.value):
@@ -698,6 +865,8 @@ async def collect(dut, dec, tag0, stats):
                                    col_y=cols(got["col_y"], m["pal"][0]), col_u=cols(got["col_u"], m["pal"][1]), col_v=cols(got["col_v"], m["pal"][1]))
                     bad = {k: (gsigned[k], exp[k]) for k in exp if gsigned[k] != exp[k]}
                     assert not bad, f"{tag0} block {blk_i} at ({m['r']},{m['c']}) size {m['size']}: mismatches (rtl, model) {bad}"
+                    if raw is not None:
+                        raw[tile_of()].append(("blk", as_raw("blk", int(dut.blk_rec.value))))
                     blk_i += 1
                     stats["blocks"] += 1
                 if int(dut.lr_done.value):
@@ -710,6 +879,8 @@ async def collect(dut, dec, tag0, stats):
                     g = dict(plane=got["plane"], unit_row=got["unit_row"], unit_col=got["unit_col"], lr_type=got["lr_type"], wiener=gw, sgr_set=got["sgr_set"], xqd=gx)
                     bad = {k: (g[k], m[k]) for k in m if g[k] != m[k]}
                     assert not bad, f"{tag0} LR unit {lr_i}: mismatches (rtl, model) {bad}"
+                    if raw is not None:
+                        raw[tile_of()].append(("lr", int(dut.lr_rec.value)))
                     lr_i += 1
                     stats["lrunits"] += 1
                 if DBG_TX is not None and DBG_TX - 18 <= tx_i <= DBG_TX:
@@ -733,6 +904,8 @@ async def collect(dut, dec, tag0, stats):
                         br_ = unpack(BLK_FIELDS, int(dut.blk_rec.value))
                         bad["rtl_blk_rec"] = {k: br_[k] for k in ("r", "c", "bsize", "skip", "txsz", "is_inter", "seg", "lossless")}
                     assert not bad, f"{tag0} tx block {tx_i} (block {blk_i - 1}): mismatches (rtl, model) {bad}"
+                    if raw is not None:
+                        raw[tile_of()].append(("tx", int(dut.tx_rec.value)))
                     if not m["skip"] and m["eob"] > 0:
                         # the block's entries of the coefficient store (K60-201), popped as reconstruction pops them
                         q = m["quant"]
@@ -747,6 +920,8 @@ async def collect(dut, dec, tag0, stats):
                             ent.append((d >> 21, to_signed(d & 0x1FFFFF, 21)))
                             await Timer(1, "ns")
                         dut.cq_pop.value = 0
+                        if raw is not None:
+                            raw[tile_of()].append(("cq", tuple(ent)))
                         err = dec.coef_store_check(ent, q, m["txsz"], m["txtype"], m["eob"])
                         assert err is None, f"{tag0} tx block {tx_i}: coefficient store: {err}"
                         assert int(dut.cq_count.value) == 0, f"{tag0} tx block {tx_i}: {int(dut.cq_count.value)} entries left in the coefficient store"
@@ -770,3 +945,4 @@ async def collect(dut, dec, tag0, stats):
             assert lr_i == len(dec.lr_recs), f"{tag0}: RTL emitted {lr_i} LR units, model {len(dec.lr_recs)}"
             stats["tiles"] += 1
             dut._log.info(f"{tag0}: OK {len(dec.blocks)} blocks, {len(dec.tx_recs)} tx blocks, {len(dec.lr_recs)} LR units, {cycles} cycles")
+            return cycles
