@@ -74,8 +74,52 @@ module lr_syntax
         ceil_div_pow2 = SBW'((x + (16'd1 << lg) - 16'd1) >> lg);
     endfunction
 
-    logic [5:0] sb4;
-    assign sb4 = sb128 ? 6'd32 : 6'd16;
+    // The unit range a superblock covers in each plane, ready when S_PLANE looks at the plane (K60-219: from the header
+    // and r / c to the state it was one clock, 2.70 ns in Nangate45, the decoder's longest path). Three register
+    // stages in front of S_PLANE, none of which adds a clock:
+    //   n_rows / n_cols   the frame's units per plane, one plane a clock, round and round. They depend on the header
+    //                     alone, which stands from before tile_start to the tile's end; the first superblock starts
+    //                     after the CDF copy, hundreds of clocks later.
+    //   g_*0 / g_*1       the superblock's edges in units of 1/8 luma sample (columns times SuperresDenom, 8 without
+    //                     superres: 7.16 scales them by SuperresDenom / SUPERRES_NUM). r and c stand from the clock
+    //                     before start.
+    //   q_*               the range of plane q_plane: in S_IDLE plane 0, else the plane after the current one, so
+    //                     S_PLANE always finds its own plane here, also when it steps over a plane each clock.
+    logic [1:0]     n_p;
+    logic [SBW-1:0] n_rows [3], n_cols [3];
+    logic [15:0]    g_r0, g_r1;                // MI_SIZE x row edges (luma samples)
+    logic [19:0]    g_c0, g_c1;                // MI columns x denominator
+    logic [1:0]     g_p;                       // the plane q_* is computed for
+    logic [SBW-1:0] q_rs, q_re, q_cs, q_ce;
+    logic           q_none;                    // no unit starts in this superblock
+    function automatic logic [3:0] unit_lg(input logic [1:0] p); unit_lg = 4'd5 + 4'(hdr.lr_size[2*p +: 2]); endfunction
+    assign g_p = (st == S_IDLE) ? 2'd0 : plane + 2'd1;
+    logic [SBW-1:0] g_rs, g_re, g_cs, g_ce;
+    always_comb begin
+        logic [1:0] p;
+        logic [3:0] lg;
+        logic [4:0] dl;
+        logic [SBW-1:0] re, ce;
+        p = (g_p == 2'd3) ? 2'd2 : g_p;        // after the last plane nothing is used
+        lg = unit_lg(p); dl = 5'(lg) + 5'd3;
+        g_rs = ceil_div_pow2(g_r0 >> (p != 2'd0 && hdr.ssy), lg);
+        re   = ceil_div_pow2(g_r1 >> (p != 2'd0 && hdr.ssy), lg);
+        g_cs = SBW'(((p != 2'd0 && hdr.ssx ? 21'(g_c0) << 1 : 21'(g_c0) << 2) + (21'd1 << dl) - 21'd1) >> dl);
+        ce   = SBW'(((p != 2'd0 && hdr.ssx ? 21'(g_c1) << 1 : 21'(g_c1) << 2) + (21'd1 << dl) - 21'd1) >> dl);
+        g_re = (re < n_rows[p]) ? re : n_rows[p];
+        g_ce = (ce < n_cols[p]) ? ce : n_cols[p];
+    end
+    always_ff @(posedge clk) begin
+        n_p <= (rst || n_p == 2'd2) ? 2'd0 : n_p + 2'd1;
+        n_rows[n_p] <= count_units(unit_lg(n_p), round2(hdr.frame_height, n_p != 2'd0 && hdr.ssy));
+        n_cols[n_p] <= count_units(unit_lg(n_p), round2(hdr.upscaled_width, n_p != 2'd0 && hdr.ssx));
+        g_r0 <= 16'(r) << 2;
+        g_r1 <= (16'(r) + (sb128 ? 16'd32 : 16'd16)) << 2;
+        g_c0 <= 20'(c) * 20'(hdr.use_superres ? hdr.superres_denom : 5'd8);
+        g_c1 <= (20'(c) + (sb128 ? 20'd32 : 20'd16)) * 20'(hdr.use_superres ? hdr.superres_denom : 5'd8);
+        q_rs <= g_rs; q_re <= g_re; q_cs <= g_cs; q_ce <= g_ce;
+        q_none <= (g_rs >= g_re) || (g_cs >= g_ce);
+    end
 
     // Wiener / Sgrproj constants
     function automatic logic signed [6:0] wt_min(input logic [1:0] j); wt_min = (j == 0) ? -7'sd5 : (j == 1) ? -7'sd23 : -7'sd17; endfunction
@@ -139,37 +183,10 @@ module lr_syntax
                     if (plane >= (hdr.mono ? 2'd1 : 2'd3)) begin done <= 1'b1; st <= S_IDLE; end
                     else if (hdr.lr_type[2*plane +: 2] == R_NONE) plane <= plane + 2'd1;
                     else begin
-                        logic [3:0] lg;
-                        logic sx, sy;
-                        logic [SBW-1:0] urows, ucols, urs, ure, ucs, uce;
-                        sx = (plane != 0) && hdr.ssx; sy = (plane != 0) && hdr.ssy;
-                        lg = 4'd5 + 4'(hdr.lr_size[2*plane +: 2]);
-                        urows = count_units(lg, round2(hdr.frame_height, sy));
-                        ucols = count_units(lg, round2(hdr.upscaled_width, sx));
-                        urs = ceil_div_pow2(16'(r) * (16'd4 >> sy), lg);
-                        ure = ceil_div_pow2((16'(r) + 16'(sb4)) * (16'd4 >> sy), lg);
-                        // unit columns: with superres the superblock's columns scale by SuperresDenom / SUPERRES_NUM
-                        // (numerator = (MI_SIZE >> subX) * SuperresDenom, denominator = unitSize * 8)
-                        begin
-                            logic [19:0] ns, ne;
-                            logic [4:0] dl;
-                            if (hdr.use_superres) begin
-                                ns = 20'(c) * 20'(4 >> sx) * 20'(hdr.superres_denom);
-                                ne = (20'(c) + 20'(sb4)) * 20'(4 >> sx) * 20'(hdr.superres_denom);
-                                dl = 5'(lg) + 5'd3;
-                            end else begin
-                                ns = 20'(c) * 20'(4 >> sx);
-                                ne = (20'(c) + 20'(sb4)) * 20'(4 >> sx);
-                                dl = 5'(lg);
-                            end
-                            ucs = SBW'((ns + (20'd1 << dl) - 20'd1) >> dl);
-                            uce = SBW'((ne + (20'd1 << dl) - 20'd1) >> dl);
-                        end
                         frt <= hdr.lr_type[2*plane +: 2];
-                        ur_end <= (ure < urows) ? ure : urows;
-                        uc_start <= ucs; uc_end <= (uce < ucols) ? uce : ucols;
-                        ur <= urs; uc <= ucs;
-                        if (urs >= ((ure < urows) ? ure : urows) || ucs >= ((uce < ucols) ? uce : ucols)) plane <= plane + 2'd1;
+                        ur_end <= q_re; uc_start <= q_cs; uc_end <= q_ce;
+                        ur <= q_rs; uc <= q_cs;
+                        if (q_none) plane <= plane + 2'd1;
                         else st <= S_UNIT;
                     end
                 end
@@ -289,4 +306,24 @@ module lr_syntax
             endcase
         end
     end
+
+`ifndef SYNTHESIS
+    // The registered range against the range computed in the same clock from the ports, as S_PLANE did before: a header,
+    // r or c that moved too late for the registers stops the simulation.
+    always_ff @(posedge clk) if (!rst && st == S_PLANE && plane < (hdr.mono ? 2'd1 : 2'd3) && hdr.lr_type[2*plane +: 2] != R_NONE) begin
+        automatic int sx = (plane != 0 && hdr.ssx) ? 1 : 0, sy = (plane != 0 && hdr.ssy) ? 1 : 0;
+        automatic int lg = 5 + int'(hdr.lr_size[2*plane +: 2]), us = 1 << lg, sb = sb128 ? 32 : 16;
+        automatic int den = hdr.use_superres ? int'(hdr.superres_denom) : 8;
+        automatic int nr = (((int'(hdr.frame_height) + sy) >> sy) + us / 2) / us, nc = (((int'(hdr.upscaled_width) + sx) >> sx) + us / 2) / us;
+        automatic int rs = (int'(r) * (4 >> sy) + us - 1) / us, re = ((int'(r) + sb) * (4 >> sy) + us - 1) / us;
+        automatic int cs = (int'(c) * (4 >> sx) * den + us * 8 - 1) / (us * 8), ce = ((int'(c) + sb) * (4 >> sx) * den + us * 8 - 1) / (us * 8);
+        if (nr < 1) nr = 1;
+        if (nc < 1) nc = 1;
+        if (re > nr) re = nr;
+        if (ce > nc) ce = nc;
+        if (int'(q_rs) != rs || int'(q_re) != re || int'(q_cs) != cs || int'(q_ce) != ce || q_none != (rs >= re || cs >= ce))
+            $fatal(1, "lr_syntax %m: plane %0d of superblock (%0d,%0d): units %0d..%0d x %0d..%0d in the registers, %0d..%0d x %0d..%0d from the header",
+                   plane, r, c, q_rs, q_re, q_cs, q_ce, rs, re, cs, ce);
+    end
+`endif
 endmodule
