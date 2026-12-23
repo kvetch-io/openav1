@@ -1,6 +1,6 @@
 // Deblocking stage of the streaming filter chain (docs/filter-chain.md), one plane, one superblock row (band) at a
-// time, one 4x4 block a clock. Model: tb/lf_stage_model.py DeblockColStage (four block columns in the working window,
-// eight context lines carried from band to band).
+// time. Model: tb/lf_stage_model.py DeblockColStage (four block columns in the working window, eight context lines
+// carried from band to band).
 //
 // Blocks of the band enter column by column (left to right; inside a column top to bottom), each with the strength of
 // the edge on its left side (vpar) and of the edge on its top side (hpar) as rtl/lf_edge.sv gives them: {size class,
@@ -8,26 +8,24 @@
 // (lf_strength); they are formed in front of the register lf_filt reads. The top edge's strength is kept beside its
 // block in the column buffers; the left edge's in a small buffer of its own (one column's worth).
 //   pass A, as block (i, r) enters: the vertical edge on the left of column i - 1, row r. Its 14 samples a line lie in
-//           columns i - 3 .. i; the four lines of the edge unit go through four lf_filt side by side and the four
-//           blocks are stored back. After the band's last column one more (empty) column runs for the last edge.
-//           Three clocks: the blocks are read into registers, lf_filt decides, lf_filt's outputs are written back.
+//           columns i - 3 .. i. After the band's last column one more (empty) column runs for the last edge.
 //   pass B, for column i - 3 when column i is complete: its horizontal edges top to bottom, through a sliding window
-//           of four blocks and four more lf_filt (one per sample column). An edge is decided on the window in one
-//           clock and applied in the next, when the window has moved on by a block: the changed samples (lf_filt's
-//           mod bits) go into the blocks where they now are. Two applied edges in a row never read each other's
-//           changed samples (the filter size is bounded by the transform sizes on both sides), so the decision may
-//           run a clock ahead of the apply. The block that has left the window at the top is final and goes out.
-//           The window starts with the column's two context blocks (the last eight lines of the band above) and
-//           ends by saving the band's last two blocks as the next band's context; in the picture's last band they
-//           go out instead.
+//           of four blocks (block rows r - 2 .. r + 1 for edge r). The block that leaves the window at the top is
+//           final and goes out. The window starts with the column's two context blocks (the last eight lines of the
+//           band above) and ends by saving the band's last two blocks as the next band's context; in the picture's
+//           last band they go out instead.
+// One set of four lf_filt (one a sample line of the edge unit) serves both passes (K60-216). A filtered edge takes two
+// clocks in its pass: lf_filt decides in the first and gives its outputs in the second, while the unit's blocks stand
+// still where they are (pass A: on the column buffers' outputs; pass B: in the window), and the outputs go into them.
+// So each pass uses the filters at most every other clock: pass A has the first right, pass B decides in the clocks
+// between. An edge that is not filtered (most of them: inside a transform block) takes one clock and no filter. The
+// slowest band, every edge filtered, is two clocks a block; CDEF behind takes about three.
+//   pass A: a_step takes the block and reads the unit's other three blocks; the next clock (v1) lf_filt decides; the
+//           one after (v2) the four blocks are written. Without a filter only the new block is written, in v1's clock.
 // The five column buffers (four in pass A, one in pass B) are memories with a registered read (sram_1r1w, K60-184)
-// that change roles as columns advance. A buffer's output register is the stage register: pass A's stage 1 is the
-// outputs of the buffers of the three columns before, selected by the registered slot numbers; pass B's window
-// block w3 is the output of pass B's buffer. A buffer is read only in the clock the old stage register loaded (pass
-// A: a_step; pass B: b_en in the states that take a block), so its output holds what that register held.
+// that change roles as columns advance. Pass B's window block w3 is the output of pass B's buffer.
 // No block is read in the clock it is written (sram_1r1w's COLLIDE = 0, checked in simulation): pass A writes a unit
-// two clocks after reading it and a band under four block rows runs one unit at a time; pass B reads a block of its
-// column at least three clocks after pass A's last write of it.
+// at most two clocks after its step, and a band of a single block row runs one unit at a time.
 // Out: finished blocks with their column and row; row counts from the band's first block row, the two context rows
 // are rows -2 and -1 (not sent in the picture's first band). The output is valid / ready: pass B stands still while
 // a block waits to be taken, and pass A then waits for pass B at the end of its column.
@@ -95,41 +93,36 @@ module lf_stream #(
     logic            a_act;
     logic [CW+2:0]   a_col;                  // column entering (n_col .. n_col + 2: empty columns that flush)
     logic [2:0]      s0, s1, s2, s3, sb;     // buffers of columns a_col, a_col - 1, a_col - 2, a_col - 3; the fifth
-    logic            a_real, a_step, a_last_row, a_short, slow;
-    logic            b_idle, b_pend;
-    logic            v1, v2;                 // pass A's pipeline stages hold an edge unit
+    logic            a_real, a_step, a_last_row, a_short, a_app, slow;
+    logic            b_idle, b_pend, b_ends;                 // b_ends: pass B is done with its column at this clock's end
+    logic            v1, v2;                 // pass A: a unit was taken a clock ago; its filtered edge is written now
+    logic            app_1;                  // the unit's edge is filtered
     assign a_real = (a_col < (CW+3)'(n_col));
     assign a_short = (a_col > (CW+3)'(n_col));               // nothing to filter: one step
     assign a_last_row = a_short || (6'(a_row) == n_blk - 6'd1);
-    assign slow = (n_blk < 6'd4);                            // a band shorter than the pipeline: one unit at a time
+    assign slow = (n_blk == 6'd1);                           // the next column's unit reads the row this one writes
     logic a_go;
-    assign a_go = a_act && !(a_last_row && (!b_idle || b_pend)) && !(slow && (v1 || v2));
+    assign a_go = a_act && !(a_last_row && ((!b_idle && !b_ends) || b_pend)) && !(slow && (v1 || v2)) && !(v1 && app_1);
     assign in_ready = a_go && a_real;
     assign a_step = a_go && (a_real ? in_valid : 1'b1);
     logic ex3, ex2, ex1;
     assign ex3 = (a_col >= (CW+3)'(3)); assign ex2 = (a_col >= (CW+3)'(2));
     assign ex1 = (a_col >= (CW+3)'(1)) && (a_col <= (CW+3)'(n_col));
+    assign a_app = (vp_rd[5:0] != 6'd0) && ex1 && ex2;       // the edge is inside the plane and is filtered
     // The unit's block three columns back (b3: p6 .. p4 of its lines) is read and written back only where a filter can
-    // reach it: the 14-tap luma filter. A chroma-only stage (LUMA = 0: lf_filt's narrow and 6-tap filters read p2 .. q2
-    // and change p1 .. q1, its mod bits for p5 / p4 are constant 0) would write the block back unchanged, to the entry it
-    // was read from two clocks before, which nothing writes in between; so it neither reads nor writes it
-    // (K60-146 run 19).
+    // reach it: the 14-tap luma filter. A chroma-only stage (LUMA = 0) neither reads nor writes it (K60-146 run 19).
     logic ex3r;
     assign ex3r = ex3 && (LUMA != 0);
-    // ---------------------------------------------------------------- pass A: stage 1 (blocks read), stage 2 (decided)
-    logic [RW-1:0]   row1, row2;
-    logic [2:0]      t3_1, t2_1, t1_1, t0_1, t3_2, t2_2, t1_2, t0_2;      // the buffers the unit's four blocks go back to
-    logic [3:0]      w_1, w_2;                                            // which of the four are written back
-    logic            in_1, ap_2;                                          // the edge is inside the plane; it is filtered
-    logic [199:0]    b3_1, b2_1, b1_1, b0_1, b3_2, b2_2, b1_2, b0_2, n3, n2, n1, n0;
-    // stage 1's three blocks from the buffers: read at a_step, on the buffers' outputs in the clock after (v1)
+    // ---------------------------------------------------------------- pass A: the unit's blocks (b3 .. b1 on the buffers' outputs until the next step)
+    logic [RW-1:0]   row1;
+    logic [2:0]      t3_1, t2_1, t1_1, t0_1;                              // the buffers the unit's four blocks go back to
+    logic [3:0]      w_1;                                                 // which of the four exist
+    logic [199:0]    b3_1, b2_1, b1_1, b0_1, n3, n2, n1, n0;
     assign b3_1 = w_1[3] ? cb_q[t3_1] : '0;
     assign b2_1 = w_1[2] ? cb_q[t2_1] : '0;
     assign b1_1 = w_1[1] ? cb_q[t1_1] : '0;
     str_t            vp_1;
     logic [14*12-1:0] a_pix [4];
-    logic [12*12-1:0] a_out [4];
-    logic [11:0]      a_mod [4];
     always_comb begin                        // the edge unit's four lines
         for (int l = 0; l < 4; l++)
             a_pix[l] = {b0_1[(4*l+2)*12 +: 12], b0_1[(4*l+1)*12 +: 12], b0_1[(4*l+0)*12 +: 12],
@@ -137,73 +130,76 @@ module lf_stream #(
                         b2_1[(4*l+3)*12 +: 12], b2_1[(4*l+2)*12 +: 12], b2_1[(4*l+1)*12 +: 12], b2_1[(4*l+0)*12 +: 12],
                         b3_1[(4*l+3)*12 +: 12], b3_1[(4*l+2)*12 +: 12], b3_1[(4*l+1)*12 +: 12]};
     end
-    generate for (genvar gl = 0; gl < 4; gl++) begin : g_av
-        lf_filt #(.PIPE(1), .LUMA(LUMA)) u_f (.clk, .ce(1'b1), .bit_depth, .chroma, .filter_size(vp_1.size), .limit(vp_1.limit), .blimit(vp_1.blimit),
-                                 .thresh(vp_1.thresh), .pix(a_pix[gl]), .out(a_out[gl]), .mod(a_mod[gl]));
+    // ---------------------------------------------------------------- the filters: pass A's edge, else pass B's
+    logic             a_dec;
+    str_t             hp;                    // strength of edge b_r (w2's top edge), loaded with w2
+    str_t             f_str;
+    logic [14*12-1:0] b_pix [4];
+    logic [12*12-1:0] f_out [4];             // the outputs of the edge decided a clock ago
+    logic [11:0]      f_mod [4];
+    assign a_dec = v1 && app_1;
+    assign f_str = a_dec ? vp_1 : hp;
+    generate for (genvar g = 0; g < 4; g++) begin : g_f
+        lf_filt #(.PIPE(1), .LUMA(LUMA)) u_f (.clk, .ce(1'b1), .bit_depth, .chroma, .filter_size(f_str.size), .limit(f_str.limit), .blimit(f_str.blimit),
+                                 .thresh(f_str.thresh), .pix(a_dec ? a_pix[g] : b_pix[g]), .out(f_out[g]), .mod(f_mod[g]));
     end endgenerate
-    always_comb begin                        // stage 2: the changed samples into the four blocks
-        n3 = b3_2; n2 = b2_2; n1 = b1_2; n0 = b0_2;
+    always_comb begin                        // pass A, v2: the changed samples into the four blocks
+        n3 = b3_1; n2 = b2_1; n1 = b1_1; n0 = b0_1;
         for (int l = 0; l < 4; l++) begin
-            if (ap_2) begin
-                if (a_mod[l][0]) n3[(4*l+2)*12 +: 12] = a_out[l][0*12 +: 12];
-                if (a_mod[l][1]) n3[(4*l+3)*12 +: 12] = a_out[l][1*12 +: 12];
+            if (v2) begin
+                if (f_mod[l][0]) n3[(4*l+2)*12 +: 12] = f_out[l][0*12 +: 12];
+                if (f_mod[l][1]) n3[(4*l+3)*12 +: 12] = f_out[l][1*12 +: 12];
                 for (int c = 0; c < 4; c++) begin
-                    if (a_mod[l][2+c]) n2[(4*l+c)*12 +: 12] = a_out[l][(2+c)*12 +: 12];
-                    if (a_mod[l][6+c]) n1[(4*l+c)*12 +: 12] = a_out[l][(6+c)*12 +: 12];
+                    if (f_mod[l][2+c]) n2[(4*l+c)*12 +: 12] = f_out[l][(2+c)*12 +: 12];
+                    if (f_mod[l][6+c]) n1[(4*l+c)*12 +: 12] = f_out[l][(6+c)*12 +: 12];
                 end
-                if (a_mod[l][10]) n0[(4*l+0)*12 +: 12] = a_out[l][10*12 +: 12];
-                if (a_mod[l][11]) n0[(4*l+1)*12 +: 12] = a_out[l][11*12 +: 12];
+                if (f_mod[l][10]) n0[(4*l+0)*12 +: 12] = f_out[l][10*12 +: 12];
+                if (f_mod[l][11]) n0[(4*l+1)*12 +: 12] = f_out[l][11*12 +: 12];
             end
         end
     end
 
     // ---------------------------------------------------------------- pass B
-    typedef enum logic [2:0] {B_IDLE, B_P0, B_P1, B_EDGE, B_LAST, B_T0, B_T1, B_CTXW} bst_t;
+    typedef enum logic [2:0] {B_IDLE, B_P0, B_P1, B_EDGE, B_T0, B_T1} bst_t;
     bst_t            bst;
     logic [CW-1:0]   b_col;
     logic [2:0]      b_slot;
-    logic [5:0]      b_r;                    // the edge being decided
+    logic [5:0]      b_r;                    // the edge in the window: rows b_r - 2 .. b_r + 1 are w0 .. w3
     logic [RW-1:0]   b_ra;                   // the block row read from the column this clock
-    logic [191:0]    wx, w0, w1, w2, w3;     // wx: the block that left the window at the top a clock ago
+    logic [191:0]    w0, w1, w2, w3;
     logic            w3_v;                   // w3 is a block of the column (pass B's buffer output), not past its end
-    logic            d_v, d_app;             // an edge was decided last clock (its outputs are valid now); it is filtered
-    logic [5:0]      d_r;
-    logic            b_en;                   // pass B advances: no block is waiting at the output
-    assign b_en = !out_valid || out_ready;
-    str_t            hp;                     // strength of edge b_r (w2's top edge), loaded with w2
+    logic            b_ap;                   // edge b_r was decided a clock ago: lf_filt's outputs are its
+    logic            o_free;                 // the output register can take a block (it stays free until pass B fills it)
+    logic            b_dec, b_shift;         // edge b_r is decided; the window moves on a block
+    assign o_free = !out_valid || out_ready;
+    assign b_dec = (bst == B_EDGE) && hp.app && !b_ap && !a_dec && o_free;
+    assign b_shift = (bst == B_EDGE) && (b_ap || (!hp.app && o_free));
+    assign b_ends = b_ap && (b_r == n_blk - 6'd1) && !last_band;
     assign w3 = w3_v ? cb_q[b_slot][191:0] : '0;
-    logic [14*12-1:0] b_pix [4];
-    logic [12*12-1:0] b_out [4];
-    logic [11:0]      b_mod [4];
-    always_comb begin                        // edge b_r on the window: rows b_r - 2 .. b_r + 1 in w0 .. w3
+    always_comb begin
         for (int c = 0; c < 4; c++)
             b_pix[c] = {w3[(4*2+c)*12 +: 12], w3[(4*1+c)*12 +: 12], w3[(4*0+c)*12 +: 12],
                         w2[(4*3+c)*12 +: 12], w2[(4*2+c)*12 +: 12], w2[(4*1+c)*12 +: 12], w2[(4*0+c)*12 +: 12],
                         w1[(4*3+c)*12 +: 12], w1[(4*2+c)*12 +: 12], w1[(4*1+c)*12 +: 12], w1[(4*0+c)*12 +: 12],
                         w0[(4*3+c)*12 +: 12], w0[(4*2+c)*12 +: 12], w0[(4*1+c)*12 +: 12]};
     end
-    generate for (genvar gc = 0; gc < 4; gc++) begin : g_bh
-        lf_filt #(.PIPE(1), .LUMA(LUMA)) u_f (.clk, .ce(b_en), .bit_depth, .chroma, .filter_size(hp.size), .limit(hp.limit), .blimit(hp.blimit),
-                                 .thresh(hp.thresh), .pix(b_pix[gc]), .out(b_out[gc]), .mod(b_mod[gc]));
-    end endgenerate
-    // the edge decided last clock (d_r), applied now: its rows d_r - 2 .. d_r + 1 are in wx, w0, w1, w2
-    logic [191:0] wxa, w0a, w1a, w2a;
+    logic [191:0] w0a, w1a, w2a, w3a;        // the window with edge b_r applied
     always_comb begin
-        wxa = wx; w0a = w0; w1a = w1; w2a = w2;
+        w0a = w0; w1a = w1; w2a = w2; w3a = w3;
         for (int c = 0; c < 4; c++) begin
-            if (d_v && d_app) begin
-                if (b_mod[c][0]) wxa[(4*2+c)*12 +: 12] = b_out[c][0*12 +: 12];
-                if (b_mod[c][1]) wxa[(4*3+c)*12 +: 12] = b_out[c][1*12 +: 12];
+            if (b_ap) begin
+                if (f_mod[c][0]) w0a[(4*2+c)*12 +: 12] = f_out[c][0*12 +: 12];
+                if (f_mod[c][1]) w0a[(4*3+c)*12 +: 12] = f_out[c][1*12 +: 12];
                 for (int l = 0; l < 4; l++) begin
-                    if (b_mod[c][2+l]) w0a[(4*l+c)*12 +: 12] = b_out[c][(2+l)*12 +: 12];
-                    if (b_mod[c][6+l]) w1a[(4*l+c)*12 +: 12] = b_out[c][(6+l)*12 +: 12];
+                    if (f_mod[c][2+l]) w1a[(4*l+c)*12 +: 12] = f_out[c][(2+l)*12 +: 12];
+                    if (f_mod[c][6+l]) w2a[(4*l+c)*12 +: 12] = f_out[c][(6+l)*12 +: 12];
                 end
-                if (b_mod[c][10]) w2a[(4*0+c)*12 +: 12] = b_out[c][10*12 +: 12];
-                if (b_mod[c][11]) w2a[(4*1+c)*12 +: 12] = b_out[c][11*12 +: 12];
+                if (f_mod[c][10]) w3a[(4*0+c)*12 +: 12] = f_out[c][10*12 +: 12];
+                if (f_mod[c][11]) w3a[(4*1+c)*12 +: 12] = f_out[c][11*12 +: 12];
             end
         end
     end
-    // the fifth buffer is read by pass B (block row b_r + 2 while edge b_r is decided); the others by pass A at its row
+    // the fifth buffer is read by pass B (block row b_r + 2 as the window moves on from edge b_r); the others by pass A at its row, for a filtered edge
     always_comb begin
         case (bst)
             B_P1: b_ra = RW'(1);
@@ -213,10 +209,10 @@ module lf_stream #(
         for (int k = 0; k < 5; k++) begin
             if (!b_idle && b_slot == 3'(k)) begin
                 cb_ra[k] = b_ra;
-                cb_re[k] = b_en && (bst == B_P0 || bst == B_P1 || bst == B_EDGE);
+                cb_re[k] = bst == B_P0 || bst == B_P1 || b_shift;
             end else begin
                 cb_ra[k] = a_row;
-                cb_re[k] = a_step && !a_short && ((ex3r && s3 == 3'(k)) || (ex2 && s2 == 3'(k)) || (ex1 && s1 == 3'(k)));
+                cb_re[k] = a_step && a_app && ((ex3r && s3 == 3'(k)) || (ex2 && s2 == 3'(k)) || (ex1 && s1 == 3'(k)));
             end
         end
     end
@@ -224,13 +220,13 @@ module lf_stream #(
     // ---------------------------------------------------------------- writes
     always_comb begin
         for (int k = 0; k < 5; k++) begin
-            cb_we[k] = 1'b0; cb_wa[k] = row2; cb_wd[k] = n0;
+            cb_we[k] = 1'b0; cb_wa[k] = row1; cb_wd[k] = n0;
             if (v2) begin
-                if (w_2[3] && t3_2 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n3; end
-                if (w_2[2] && t2_2 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n2; end
-                if (w_2[1] && t1_2 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n1; end
-                if (w_2[0] && t0_2 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n0; end
+                if (w_1[3] && t3_1 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n3; end
+                if (w_1[2] && t2_1 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n2; end
+                if (w_1[1] && t1_1 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n1; end
             end
+            if ((v2 || (v1 && !app_1)) && w_1[0] && t0_1 == 3'(k)) begin cb_we[k] = 1'b1; cb_wd[k] = n0; end
         end
         vb_we = a_step && a_real && !a_short;
     end
@@ -247,26 +243,21 @@ module lf_stream #(
             out_valid <= 1'b0;
             a_act <= 1'b0; a_col <= '0; a_row <= '0; bst <= B_IDLE; done_pend <= 1'b0; b_pend <= 1'b0; v1 <= 1'b0; v2 <= 1'b0;
             s0 <= 3'd0; s1 <= 3'd1; s2 <= 3'd2; s3 <= 3'd3; sb <= 3'd4;
-            b_col <= '0; b_slot <= '0; b_r <= '0; wx <= '0; w0 <= '0; w1 <= '0; w2 <= '0; w3_v <= 1'b0; ctx_q <= '0; hp <= '0;
-            d_v <= 1'b0; d_app <= 1'b0; d_r <= '0;
+            b_col <= '0; b_slot <= '0; b_r <= '0; w0 <= '0; w1 <= '0; w2 <= '0; w3_v <= 1'b0; ctx_q <= '0; hp <= '0;
+            b_ap <= 1'b0; app_1 <= 1'b0;
             out_blk <= '0; out_col <= '0; out_row <= '0; ctx_wa <= '0; ctx_wd <= '0;
             b_pend_col <= '0; b_pend_slot <= '0;
-            row1 <= '0; row2 <= '0; w_1 <= '0; w_2 <= '0; in_1 <= 1'b0; ap_2 <= 1'b0; vp_1 <= '0;
-            t3_1 <= '0; t2_1 <= '0; t1_1 <= '0; t0_1 <= '0; t3_2 <= '0; t2_2 <= '0; t1_2 <= '0; t0_2 <= '0;
+            row1 <= '0; w_1 <= '0; vp_1 <= '0; t3_1 <= '0; t2_1 <= '0; t1_1 <= '0; t0_1 <= '0;
         end else begin
             if (band_start && !busy) begin a_act <= 1'b1; a_col <= '0; a_row <= '0; done_pend <= 1'b1; end
-            // ---- pass A, stage 1: the unit's blocks and strength into registers
-            v1 <= a_step && !a_short;
+            // ---- pass A: the unit's new block and strength into registers
+            v1 <= a_step && !a_short; v2 <= a_dec;
             if (a_step && !a_short) begin
                 row1 <= a_row; t3_1 <= s3; t2_1 <= s2; t1_1 <= s1; t0_1 <= s0;
                 w_1 <= {ex3r, ex2, ex1, a_real};
                 b0_1 <= a_real ? {in_hpar, in_blk} : '0;
-                vp_1 <= lf_strength(vp_rd, sharpness); in_1 <= ex1 && ex2;
+                vp_1 <= lf_strength(vp_rd, sharpness); app_1 <= a_app;
             end
-            // ---- stage 2: lf_filt has decided (its own register); the blocks follow
-            v2 <= v1;
-            row2 <= row1; t3_2 <= t3_1; t2_2 <= t2_1; t1_2 <= t1_1; t0_2 <= t0_1; w_2 <= w_1; ap_2 <= vp_1.app && in_1;
-            b3_2 <= b3_1; b2_2 <= b2_1; b1_2 <= b1_1; b0_2 <= b0_1;
             // ---- column advance
             if (a_step) begin
                 if (a_last_row) begin
@@ -278,10 +269,9 @@ module lf_stream #(
                     end
                 end else a_row <= a_row + 1'b1;
             end
-            // ---- pass B (stands still while an output block waits)
-            if (b_en) begin
-            out_valid <= 1'b0;
-            d_v <= 1'b0;
+            // ---- pass B
+            if (out_ready) out_valid <= 1'b0;
+            b_ap <= b_dec;
             case (bst)
                 B_IDLE: if (b_pend && !(slow && (v1 || v2))) begin
                     b_pend <= 1'b0;
@@ -289,44 +279,39 @@ module lf_stream #(
                     ctx_q <= ctx_mem[CW'(b_pend_col)];
                     bst <= B_P0;
                 end
-                // the column's first block is read in B_P0 and is on the buffer's output in B_P1, where w2 takes it (a
-                // clock later than it did; the window is first used in B_EDGE); the second is read in B_P1 and is w3
-                B_P0: begin
-                    w0 <= ctx_q[191:0]; w1 <= ctx_q[383:192]; bst <= B_P1;
+                // the column's first block is read in B_P0 and is on the buffer's output in B_P1, where w2 takes it; the
+                // second is read in B_P1 and is w3
+                B_P0: begin w0 <= ctx_q[191:0]; w1 <= ctx_q[383:192]; bst <= B_P1; end
+                B_P1: begin
+                    w2 <= cb_q[b_slot][191:0]; hp <= lf_strength(cb_q[b_slot][199:192], sharpness);
+                    w3_v <= (n_blk >= 6'd2); bst <= B_EDGE;
                 end
-                B_P1: begin w2 <= cb_q[b_slot][191:0]; hp <= lf_strength(cb_q[b_slot][199:192], sharpness); w3_v <= (n_blk >= 6'd2); bst <= B_EDGE; end
-                B_EDGE, B_LAST: begin
-                    // the edge decided a clock ago is applied where its rows now are; the block that left goes out
-                    if (d_v && (d_r >= 6'd2 || !first_band)) begin
-                        out_valid <= 1'b1; out_blk <= wxa; out_col <= b_col; out_row <= 7'(d_r) - 7'sd2;
+                B_EDGE: if (b_shift) begin
+                    // edge b_r is applied or needs no filter: the top block is final, the window moves on
+                    if (b_r >= 6'd2 || !first_band) begin
+                        out_valid <= 1'b1; out_blk <= w0a; out_col <= b_col; out_row <= 7'(b_r) - 7'sd2;
                     end
-                    if (bst == B_EDGE) begin
-                        // edge b_r is decided this clock (lf_filt's register); the window moves on a block
-                        d_v <= 1'b1; d_app <= hp.app; d_r <= b_r;
-                        wx <= w0a; w0 <= w1a; w1 <= w2a; w2 <= w3; hp <= lf_strength(cb_q[b_slot][199:192], sharpness);
-                        w3_v <= (b_r + 6'd2 < n_blk);
-                        b_r <= b_r + 6'd1;
-                        if (b_r == n_blk - 6'd1) bst <= B_LAST;
-                    end else begin
-                        // the last edge's apply: the two blocks still held are final
-                        wx <= w0a; w0 <= w1a;
-                        bst <= last_band ? B_T0 : B_CTXW;
+                    w0 <= w1a; w1 <= w2a; w2 <= w3a; hp <= lf_strength(cb_q[b_slot][199:192], sharpness);
+                    w3_v <= (b_r + 6'd2 < n_blk);
+                    b_r <= b_r + 6'd1;
+                    if (b_r == n_blk - 6'd1) begin
+                        // the band's last two blocks: the next band's context, or out in the picture's last band
+                        bst <= last_band ? B_T0 : B_IDLE;
+                        ctx_we <= !last_band; ctx_wa <= b_col; ctx_wd <= {w2a, w1a};
                     end
                 end
-                B_T0: begin                                   // the picture's last band: the last two blocks go out too
+                B_T0: if (o_free) begin
                     if (n_blk >= 6'd2 || !first_band) begin
-                        out_valid <= 1'b1; out_blk <= wx; out_col <= b_col; out_row <= 7'(n_blk) - 7'sd2;
+                        out_valid <= 1'b1; out_blk <= w0; out_col <= b_col; out_row <= 7'(n_blk) - 7'sd2;
                     end
                     bst <= B_T1;
                 end
-                B_T1: begin
-                    out_valid <= 1'b1; out_blk <= w0; out_col <= b_col; out_row <= 7'(n_blk) - 7'sd1;
+                B_T1: if (o_free) begin
+                    out_valid <= 1'b1; out_blk <= w1; out_col <= b_col; out_row <= 7'(n_blk) - 7'sd1;
                     bst <= B_IDLE;
                 end
-                B_CTXW: begin ctx_we <= 1'b1; ctx_wa <= b_col; ctx_wd <= {w0, wx}; bst <= B_IDLE; end
                 default: bst <= B_IDLE;
             endcase
-            end
             if (done_pend && !a_act && b_idle && !b_pend && !v1 && !v2 && !ctx_we && !out_valid && !(band_start && !busy)) begin done_pend <= 1'b0; band_done <= 1'b1; end
         end
     end
