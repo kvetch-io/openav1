@@ -97,6 +97,9 @@ module tile_syntax
 
     // ------------------------------------------------------------------ the tile being decoded (TPE = 2: one of two)
     logic tile, two_q, tile_swap, tile_first;  // tile_swap: the clock after a switch, tile_first with it when the other tile starts
+    logic tile_r, two_r, swap_r, first_r;      // their registers. With TPE = 1 the four are constants here, not left to synthesis to find
+    assign tile = (TPE > 1) && tile_r; assign two_q = (TPE > 1) && two_r;
+    assign tile_swap = (TPE > 1) && swap_r; assign tile_first = (TPE > 1) && first_r;
     hdr_t ht;                                  // the header with this tile's columns
     logic       m_valid, m_ready, m_eos; logic [7:0] m_data;
     if (TPE > 1) begin : g_two
@@ -426,15 +429,15 @@ module tile_syntax
 
     always_ff @(posedge clk) begin
         tile_done <= 1'b0; msac_init <= 1'b0; cdf_init <= 1'b0; clear_above <= 1'b0; clear_left <= 1'b0; sbrow_end <= 1'b0; mvm_clr <= 1'b0;
-        tile_swap <= 1'b0; tile_first <= 1'b0;
+        swap_r <= 1'b0; first_r <= 1'b0;
         sb_start <= 1'b0; nb_req_p <= 1'b0; p_go_sym <= 1'b0; p_go_peek <= 1'b0; p_go_bool <= 1'b0; b_start <= 1'b0; lr_start <= 1'b0;
         if (rst) begin
-            st <= T_IDLE; sp <= 4'd0; blk_active <= 1'b0; lr_active <= 1'b0; tile <= 1'b0; two_q <= 1'b0;
+            st <= T_IDLE; sp <= 4'd0; blk_active <= 1'b0; lr_active <= 1'b0; tile_r <= 1'b0; two_r <= 1'b0;
         end else case (st)
             T_IDLE: if (tile_start) begin
                 cdf_init <= 1'b1; msac_init <= 1'b1; clear_above <= 1'b1; clear_left <= 1'b1;
                 sb_r <= hdr.mi_row_start; sb_c <= hdr.mi_col_start;
-                tile <= 1'b0; two_q <= (TPE > 1) && two;
+                tile_r <= 1'b0; two_r <= (TPE > 1) && two;
                 st <= T_INIT;
             end
             T_INIT: if (!cdf_busy && !cdf_init) st <= T_SB;
@@ -443,7 +446,7 @@ module tile_syntax
                 sb_start <= 1'b1;
                 // new superblock row: its motion-info rows are unwritten, over the whole width. The second tile's row
                 // comes after the first one's, whose bits its next row still needs: the one clear is for both
-                if (sb_c == hdr.mi_col_start && !tile) mvm_clr <= 1'b1;
+                if (sb_c == hdr.mi_col_start && !((TPE > 1) && tile)) mvm_clr <= 1'b1;
                 sp <= 4'd1;
                 qstack[0].r <= sb_r; qstack[0].c <= sb_c; qstack[0].bs <= sb_size_bsize(hdr.sb128); qstack[0].child <= 3'd0;
                 lr_start <= 1'b1; lr_active <= 1'b1;
@@ -505,13 +508,13 @@ module tile_syntax
                 if (sb_c + MIW'(sb4) < ht.mi_col_end) begin sb_c <= sb_c + MIW'(sb4); st <= T_SB; end
                 else begin
                     sbrow_end <= 1'b1;
-                    if (two_q && !tile) begin                  // the same superblock row of the second tile
-                        tile <= 1'b1; tile_swap <= 1'b1; sb_c <= col_start_b;
-                        if (sb_r == hdr.mi_row_start) begin tile_first <= 1'b1; msac_init <= 1'b1; end
+                    if ((TPE > 1) && two_q && !tile) begin     // the same superblock row of the second tile
+                        tile_r <= 1'b1; swap_r <= 1'b1; sb_c <= col_start_b;
+                        if (sb_r == hdr.mi_row_start) begin first_r <= 1'b1; msac_init <= 1'b1; end
                         clear_left <= 1'b1; st <= T_SB;
                     end else if (sb_r + MIW'(sb4) < hdr.mi_row_end) begin
                         sb_r <= sb_r + MIW'(sb4); sb_c <= hdr.mi_col_start; clear_left <= 1'b1; st <= T_SB;
-                        if (two_q) begin tile <= 1'b0; tile_swap <= 1'b1; end
+                        if ((TPE > 1) && two_q) begin tile_r <= 1'b0; swap_r <= 1'b1; end
                     end else st <= T_DONE;
                 end
             end

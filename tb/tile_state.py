@@ -26,7 +26,7 @@ INST = {"": "tile_syntax", "u_msac": "msac", "u_cdf": "cdf_store", "u_sq_c": "sy
 NOT_WALKED = {"g_bands.u_mf": "mf_band", "g_bands.u_sp": "seg_band"}
 IDLE = {
     "": "tile_done msac_init cdf_init clear_above clear_left sbrow_end mvm_clr sb_start nb_req_p p_go_sym p_go_peek p_go_bool "
-        "b_start lr_start tile_swap tile_first blk_active lr_active",
+        "b_start lr_start swap_r first_r blk_active lr_active",
     "u_msac": "s1_v resp_valid resp_wb_valid",
     "u_cdf": "cp_run cp_wr fwd_next",
     "u_sq_c": "st wb_pend first_req", "u_sq_k": "st wb_pend first_req",
@@ -39,7 +39,7 @@ IDLE = {
 }
 KEPT = {
     # which tile, and where in it (its column bounds, g_two.cs_q / ce_q, are reloaded in every clock)
-    "": "st tile two_q sb_r sb_c",
+    "": "st tile_r two_r sb_r sb_c",
     # the arithmetic decoder: this tile's, and the waiting one's (_w)
     "u_msac": "state rng val win wcnt eos rng_w val_w win_w wcnt_w eos_w",
     "u_cdf": "mem def_mem",                                     # two working sets, and the frame's defaults
