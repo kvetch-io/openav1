@@ -62,7 +62,7 @@ endmodule
 bind tile_engines te_probe u_te_probe (.clk, .info(4'(e_blk_info)), .busy(4'(e_busy)), .stall(4'((e_tx_done & ~e_tx_ack) | e_cq_wait)),
     .push({s_valid[3] && s_ready[3] && (s_kind[3] == 2'd1), s_valid[2] && s_ready[2] && (s_kind[2] == 2'd1),
            s_valid[1] && s_ready[1] && (s_kind[1] == 2'd1), s_valid[0] && s_ready[0] && (s_kind[0] == 2'd1)}),
-    .take(nb_pop || (ev_pop && (ev_kind == 2'd1) && !ev_taken)), .cur(2'(cur)));
+    .take(nb_pop || (ev_pop && (ev_kind == 2'd1) && !ev_taken)), .cur(2'(cur_e)));
 
 bind recon_top pred_probe u_pred_probe (.clk,
     .bst(5'(bst)), .rs(5'(rs)), .tx_quiet, .tx_nowr, .ev_valid, .ev_kind, .ev_slot(2'(ev_slot)), .nb_valid, .nb_slot(2'(nb_slot)), .cur_slot(2'(cur_slot)), .blk_take, .tx_take,

@@ -22,6 +22,7 @@ module dec_top
                                              //    to DDR before its slot is reused (docs/picture-memory.md); 0: the whole picture
     parameter int SB128 = 0,                 // 1: the window build takes 128x128 superblocks too (128-line window rows, deeper mode-info rings)
     parameter int TE = 1,                     // tile engines: the tile columns of a tile row decoded at once (rtl/tile_engines.sv)
+    parameter int TPE = 1,                   // tile columns an engine takes in turn, 1 or 2 (tile_engines TPE, K60-179): TE x TPE lanes
     parameter int REF_RING = 16,             // ref_fetch line buffers (recon_top REF_RING; the U200 build's U200_REF_RING)
     parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (recon_top HW8, K60-153)
     parameter int PK10 = 0,                  // 1: the reference fetches read packed 10-bit pictures too (recon_top PK10, docs/packed-ref.md, K60-164)
@@ -41,18 +42,18 @@ module dec_top
     input  rec_hdr_t          rh,
     input  lf_hdr_t           lh,
     input  cdef_hdr_t         ch,
-    // tile bytes, one feed per tile engine
-    input  logic [TE*8-1:0]   in_data,
-    input  logic [TE-1:0]     in_valid,
-    output logic [TE-1:0]     in_ready,
-    input  logic [TE-1:0]     in_eos,
+    // tile bytes, one feed per lane (tile t of engine e is lane TPE * e + t: rtl/tile_engines.sv)
+    input  logic [TE*TPE*8-1:0] in_data,
+    input  logic [TE*TPE-1:0] in_valid,
+    output logic [TE*TPE-1:0] in_ready,
+    input  logic [TE*TPE-1:0] in_eos,
     // cdf defaults
     input  logic              def_we,
     input  logic [CDF_AW-1:0] def_addr,
     input  logic [245:0]      def_data,
     input  logic              rb_en,           // cdf read-back (tile_syntax)
     input  logic [CDF_AW-1:0] rb_addr,
-    input  logic [$clog2(TE > 1 ? TE : 2)-1:0] rb_sel,   // the engine read back
+    input  logic [$clog2(TE * TPE > 1 ? TE * TPE : 2)-1:0] rb_sel,   // the lane read back
     output logic [245:0]      rb_data,
     // inter frames: the motion field band and the previous segmentation map band (host-written in stage 1)
     input  logic [6:0]        mf_we,               // one per reference: the host writes one, the projection engine all seven
@@ -116,9 +117,11 @@ module dec_top
     input  logic              m_rf2_axi_rvalid,
     output logic              m_rf2_axi_rready,
     input  logic              tile_start,
-    input  logic [TE-1:0]     eng_mask,            // engines of this tile row (0: engine 0, the header's columns)
-    input  logic [TE*MIW-1:0] col_start,           // MiColStart / MiColEnd per engine
-    input  logic [TE*MIW-1:0] col_end,
+    input  logic [TE*TPE-1:0] eng_mask,            // lanes of this tile row (0: lane 0, the header's columns)
+    input  logic [TE*TPE*MIW-1:0] col_start,       // MiColStart / MiColEnd per lane
+    input  logic [TE*TPE*MIW-1:0] col_end,
+    input  logic [TE*TPE*$clog2(TE * TPE > 1 ? TE * TPE : 2)-1:0] lane_order = '0,   // the lanes from left to right (tile_engines); 0: as
+                                                   //    numbered, right for one tile an engine (dec_host has no register for it yet)
     output logic              tile_busy,
     output logic              tile_done,           // syntax finished and every block reconstructed (1-cycle pulse)
     output logic              tile_done_lvl,       // same, held until the next tile_start (for slow pollers)
@@ -310,9 +313,9 @@ module dec_top
     logic nb_sb, nb_sb_ack, ev_sb_early; logic [MIW-1:0] nb_sb_r, nb_sb_c;            // ... across a superblock start
     logic rc_busy;
     logic [MIW-1:0] rc_col_start, rc_col_end;
-    tile_engines #(.TE(TE), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
+    tile_engines #(.TE(TE), .TPE(TPE), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
-                   .clk, .rst, .hdr, .ihdr, .eng_mask, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
+                   .clk, .rst, .hdr, .ihdr, .eng_mask, .lane_order, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
                    .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_sel, .rb_data,
                    .mf_we(mf_we | pj_we), .mf_wy8(pj_we != 7'd0 ? pj_wy8 : mf_wy8), .mf_wx8(pj_we != 7'd0 ? pj_wx8 : mf_wx8),
                    .mf_wvalid(pj_we != 7'd0 ? pj_wvalid : mf_wvalid), .mf_wrow(pj_we != 7'd0 ? pj_wrow : mf_wrow), .mf_wcol(pj_we != 7'd0 ? pj_wcol : mf_wcol),
@@ -458,7 +461,7 @@ module dec_top
 
     // ================================================================ frame sequencer: the chain's bands per superblock row
     // Row r of the frame is decoded once every tile column has reconstructed past it (row_cnt[r] >= n_tile_cols): a pass of
-    // the reconstruction stream (the first superblock of the next row popped, or tile_done) counts for the engines of
+    // the reconstruction stream (the first superblock of the next row popped, or tile_done) counts for the lanes of
     // the tile row (n_pass): the tile engines merge the columns they run at once into one raster-ordered stream, so a
     // row of a two-engine tile row passes once and counts twice, while tiles fed one at a time (run_tile) pass it once
     // per column (2026-10-28: counting one pass per row started LF on a row whose other column was still undecoded,
@@ -470,7 +473,7 @@ module dec_top
     logic [SBW-1:0]  n_rows;
     logic [7:0]  row_cnt [0:NSBR-1];
     logic [7:0]  n_pass;                                    // tile columns a pass of the reconstruction stream stands for: the
-    assign n_pass = (eng_mask == '0) ? 8'd1 : 8'($countones(eng_mask));   // engines of the tile row (one, when tiles come one at a time)
+    assign n_pass = (eng_mask == '0) ? 8'd1 : 8'($countones(eng_mask));   // lanes of the tile row (one, when tiles come one at a time)
     logic        seq_active, rows_seen;
     // frame geometry and stage enables follow the live header (the host loads it with the first tile, after frame_start)
     assign n_rows = SBW'((hdr.mi_rows + (MIW'(1) << sb_shift) - MIW'(1)) >> sb_shift);
@@ -552,8 +555,8 @@ module dec_top
     end else begin : g_nofsw
         assign fs_hold = 1'b0; assign fs_row_ready = 1'b0; assign fs_row_idx = '0; assign fs_rd_data = '0;
     end
-    // the window build's limits (docs/frame-memory.md): 64-pixel superblocks (128 with SB128), 4:2:0 or mono, at most TE
-    // tile columns (a tile column spans every row, so a window of the full width could never release one unless every
+    // the window build's limits (docs/frame-memory.md): 64-pixel superblocks (128 with SB128), 4:2:0 or mono, at most
+    // TE x TPE tile columns (a tile column spans every row, so a window of the full width could never release one unless every
     // column of the row is decoded at once: rtl/tile_engines.sv). And in every build a tile needs its frame: the chain
     // runs under the sequencer, so a tile started without frame_start would never be filtered. Sticky until the next
     // frame, so software sees it after the tile (which may well have deadlocked on a hold).
@@ -561,7 +564,7 @@ module dec_top
     always_ff @(posedge clk) begin
         if (rst || frame_start) win_unsup <= 1'b0;
         else if ((FRAME_WIN > 0) && tile_busy && ((hdr.sb128 && SB128 == 0) || (!hdr.mono && !(hdr.ssx && hdr.ssy))
-                                                  || 32'(n_tile_cols) > TE)) win_unsup <= 1'b1;   // more tile columns than engines
+                                                  || 32'(n_tile_cols) > TE * TPE)) win_unsup <= 1'b1;   // more tile columns than lanes
         else if (tile_busy && !seq_active) win_unsup <= 1'b1;
     end
     // the fb0 ring holds the row in reconstruction, the band in the chain and the hold slot: a shallower one would deadlock

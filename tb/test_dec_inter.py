@@ -73,6 +73,39 @@ def load_slot(mem, hdr, slot, planes):
             mem.load(base + y * stride, data)
 
 
+def load_refs(dut, mem, loaded, store, ph, th0, tag, stats):
+    """An inter frame's references: the model's pictures into the AXI memory (those not there yet: loaded, slot -> the
+    frame written at its address) and the slot table into the DUT's registers."""
+    ref_slot = 0
+    ref_planes = 0
+    ref_dims = 0
+    ref_scales = 0
+    for i in range(7):
+        slot = ph.ref_frame_idx[i]
+        ref_slot |= slot << (3 * i)
+        assert slot in store, f"{tag}: reference {i + 1} points at empty slot {slot}"
+        st = store[slot]
+        if loaded.get(slot) != st["gen"]:       # not id(planes): CPython reuses ids of freed lists
+            load_slot(mem, st["hdr"], slot, st["planes"])
+            loaded[slot] = st["gen"]
+            stats["ref_loads"] += 1
+        for p, (w, h, stride) in enumerate(plane_geometry(st["hdr"], st["planes"])):
+            base = SLOT_BASE + slot * SLOT_STRIDE + p * PLANE_STRIDE
+            ref_planes |= (base | (stride << 40)) << (72 * (3 * slot + p))
+        ref_dims |= (st["upscaled_width"] | (st["frame_height"] << 16)) << (32 * slot)
+        # 7.11.3.3 scale factors of this reference for the current frame (REF_SCALE_SHIFT 14)
+        xsc = ((st["upscaled_width"] << 14) + ph.FrameWidth // 2) // ph.FrameWidth
+        ysc = ((st["frame_height"] << 14) + ph.FrameHeight // 2) // ph.FrameHeight
+        ref_scales |= (xsc | (ysc << 16)) << (32 * slot)
+    dut.ref_slot.value = ref_slot
+    dut.ref_planes.value = ref_planes
+    dut.ref_dims.value = ref_dims
+    dut.ref_scales.value = ref_scales
+    dut.ref_fmt16.value = 1 if th0.BitDepth > 8 else 0
+    dut.ref_pk10.value = int(packed(th0))        # the model's pictures were loaded packed (load_slot)
+    stats["inter_frames"] += 1
+
+
 async def mc_trace(dut, rc):
     """TD_MCTRACE: every motion-compensation launch of the reconstruction (rc = the recon_top instance)."""
     # every motion-compensation run the reconstruction launches: the strip's geometry and reference position
@@ -327,34 +360,7 @@ async def dec_inter_vs_model(dut):
             dut.ihdr.value = TT.pack(TT.IHDR_FIELDS, TT.ihdr_vals(th0))
             await TT.load_frame_state(dut, ph, ctx)
             if not ph.FrameIsIntra:
-                ref_slot = 0
-                ref_planes = 0
-                ref_dims = 0
-                ref_scales = 0
-                for i in range(7):
-                    slot = ph.ref_frame_idx[i]
-                    ref_slot |= slot << (3 * i)
-                    assert slot in store, f"{tag}: reference {i + 1} points at empty slot {slot}"
-                    st = store[slot]
-                    if loaded.get(slot) != st["gen"]:       # not id(planes): CPython reuses ids of freed lists
-                        load_slot(mem, st["hdr"], slot, st["planes"])
-                        loaded[slot] = st["gen"]
-                        stats["ref_loads"] += 1
-                    for p, (w, h, stride) in enumerate(plane_geometry(st["hdr"], st["planes"])):
-                        base = SLOT_BASE + slot * SLOT_STRIDE + p * PLANE_STRIDE
-                        ref_planes |= (base | (stride << 40)) << (72 * (3 * slot + p))
-                    ref_dims |= (st["upscaled_width"] | (st["frame_height"] << 16)) << (32 * slot)
-                    # 7.11.3.3 scale factors of this reference for the current frame (REF_SCALE_SHIFT 14)
-                    xsc = ((st["upscaled_width"] << 14) + ph.FrameWidth // 2) // ph.FrameWidth
-                    ysc = ((st["frame_height"] << 14) + ph.FrameHeight // 2) // ph.FrameHeight
-                    ref_scales |= (xsc | (ysc << 16)) << (32 * slot)
-                dut.ref_slot.value = ref_slot
-                dut.ref_planes.value = ref_planes
-                dut.ref_dims.value = ref_dims
-                dut.ref_scales.value = ref_scales
-                dut.ref_fmt16.value = 1 if th0.BitDepth > 8 else 0
-                dut.ref_pk10.value = int(packed(th0))        # the model's pictures were loaded packed (load_slot)
-                stats["inter_frames"] += 1
+                load_refs(dut, mem, loaded, store, ph, th0, tag, stats)
             rows = M.rows_of(ctx.cdfs) if ctx.cdfs is not None else M.default_rows(th0.base_q_idx)
             # ---- tiles: the model decodes each, the RTL follows, records compared
             frame = {"refs": store}

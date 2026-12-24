@@ -14,12 +14,21 @@
 // all; the host pushes every tile's bytes into that engine's FIFO (round-robin in chunks: an engine starved of
 // bytes stalls the row, since reconstruction waits for its row before moving on); tile_done when every engine has
 // finished and every queue has drained. The frame's initial CDF rows are the same for every tile, so the default
-// loads (def_*) and the band writes (mf_*, sp_*) are broadcast; the CDF read-back selects an engine (rb_sel).
+// loads (def_*) and the band writes (mf_*, sp_*) are broadcast; the CDF read-back selects a lane (rb_sel).
+//
+// TPE = 2 (K60-179, docs/eight-columns.md): an engine takes two tile columns of the tile row in turn, a superblock row of
+// the one, the same row of the other. Everything outside an engine is indexed by LANE: lane TPE * e + t is tile t of
+// engine e (with TPE = 1 a lane is an engine). The host chooses which column goes to which lane under one rule, that lane
+// 2e has the lower column of its pair (so an engine's records come in the order reconstruction takes them), and gives
+// the lanes from left to right in lane_order (0: as they are numbered, today's one tile an engine). The arbiter walks that table: it leaves a lane when the head of its engine's
+// queue is a superblock start of a later row, or one of this row past the lane's columns (the engine's other tile), or
+// when the engine has finished and drained.
 module tile_engines
   import syn_pkg::*;
   import cdf_map_pkg::*;
 #(
     parameter int TE = 1,                     // tile engines
+    parameter int TPE = 1,                    // tile columns an engine takes in turn (tile_syntax TPE, 1 or 2)
     parameter int ML2R = 9,
     parameter int ML2C = 9,
     parameter int MFL2R = 8,
@@ -29,33 +38,36 @@ module tile_engines
     parameter int CQ_DEPTH = 16384,           // entries of each engine's coefficient store (coef_rd)
     parameter int EVQ_DEPTH = 4096,           // events of each engine's deep store (ev_store)
     parameter int BRQ_DEPTH = 512,            // block records of each engine's deep store
-    parameter int NBQ = 4                     // block records the reconstruction stage holds (rec_fifo NBQ, K60-208)
+    parameter int NBQ = 4,                    // block records the reconstruction stage holds (rec_fifo NBQ, K60-208)
+    localparam int NL = TE * TPE,             // lanes: tile columns of a tile row at once
+    localparam int LW = $clog2(NL > 1 ? NL : 2)
 ) (
     input  logic              clk,
     input  logic              rst,
     input  hdr_t              hdr,            // the frame header with the tile ROW's mi_row_start / end
     input  ihdr_t             ihdr,
-    // per-engine tile geometry and byte feed
-    input  logic [TE-1:0]     eng_mask,       // engines taking part in this tile row (0: engine 0 with hdr's own columns)
+    // per-lane tile geometry and byte feed
+    input  logic [NL-1:0]     eng_mask,       // lanes taking part in this tile row (0: lane 0 with hdr's own columns); lane 2e + 1 only with lane 2e
+    input  logic [NL*LW-1:0]  lane_order,     // the lanes from left to right: position p's at [LW * p +: LW], lanes that take no part passed over (0: as numbered)
     // the previous frame's tables as bands (docs/motion-field-band.md, docs/segment-map-band.md): the bands every table
     // of this frame has so far, and the band up to which the next may be filled
     input  logic              band_en,        // this frame has a table that arrives band by band (else nothing waits)
     input  logic [MIW-5:0]    bands_ready,    // bands 0 .. bands_ready - 1 are in, in every such table
     input  logic              bands_all,      // every such table has its last band (the fillers alone know how many the frame has)
     output logic [MIW-4:0]    band_lim,       // a table may fill band k while k < band_lim
-    input  logic [TE*MIW-1:0] col_start,      // MiColStart per engine
-    input  logic [TE*MIW-1:0] col_end,        // MiColEnd per engine
-    input  logic [TE*8-1:0]   in_data,
-    input  logic [TE-1:0]     in_valid,
-    output logic [TE-1:0]     in_ready,
-    input  logic [TE-1:0]     in_eos,
-    // CDF defaults (broadcast) and read-back (one engine)
+    input  logic [NL*MIW-1:0] col_start,      // MiColStart per lane
+    input  logic [NL*MIW-1:0] col_end,        // MiColEnd per lane
+    input  logic [NL*8-1:0]   in_data,
+    input  logic [NL-1:0]     in_valid,
+    output logic [NL-1:0]     in_ready,
+    input  logic [NL-1:0]     in_eos,
+    // CDF defaults (broadcast) and read-back (one lane)
     input  logic              def_we,
     input  logic [CDF_AW-1:0] def_addr,
     input  logic [245:0]      def_data,
     input  logic              rb_en,
     input  logic [CDF_AW-1:0] rb_addr,
-    input  logic [$clog2(TE > 1 ? TE : 2)-1:0] rb_sel,
+    input  logic [LW-1:0]     rb_sel,
     output logic [245:0]      rb_data,
     // the previous frame's bands (broadcast)
     input  logic [6:0]        mf_we,               // one per reference: the host writes one, the projection engine all seven
@@ -90,7 +102,7 @@ module tile_engines
     input  logic              nb_sb_ack,
     output logic              ev_sb_early,
     input  logic              rc_busy,        // reconstruction busy: engines are switched only between blocks
-    output logic [MIW-1:0]    rc_col_start, rc_col_end,   // tile column bounds of the engine feeding reconstruction (its is_inside / superblock clip)
+    output logic [MIW-1:0]    rc_col_start, rc_col_end,   // tile column bounds of the lane feeding reconstruction (its is_inside / superblock clip)
     // reconstruction's reads into the current engine
     input  logic              cq_pop,         // the oldest entry of the current engine's coefficient store: on cq_data in the next clock
     output logic [30:0]       cq_data,
@@ -109,9 +121,13 @@ module tile_engines
     output logic              tx_ack
 );
     localparam int EW = $clog2(TE > 1 ? TE : 2);
+    // a lane's engine (TPE is 1 or 2; the low bit of a lane is then its tile there)
+    function automatic logic [EW-1:0] eng_of(input logic [LW-1:0] l);
+        return (TPE > 1) ? EW'(l >> 1) : EW'(l);
+    endfunction
     // ---------------------------------------------------------------- the engines and their queues
     hdr_t        hdr_e [TE];
-    logic [TE-1:0] e_busy, e_done, e_unsup, e_in_ready, e_blk_done, e_tx_done, e_tx_ack, e_pal_hold, e_blk_ack, e_lr_done;
+    logic [TE-1:0] e_busy, e_done, e_unsup, e_blk_done, e_tx_done, e_tx_ack, e_pal_hold, e_blk_ack, e_lr_done;
     logic [TE-1:0] e_sb_start, e_blk_info;
     logic [MIW-1:0] e_sb_r [TE], e_sb_c [TE];
     logic [TE-1:0] e_sb_hold;
@@ -145,8 +161,11 @@ module tile_engines
     logic [TE-1:0] h_taken, h_nb_valid, h_nb_at_head, h_nb_pop, h_nb_sb, h_nb_sb_ack, h_sb_early;
     logic [MIW-1:0] h_nb_sb_r [TE], h_nb_sb_c [TE];
     blk_rec_t    h_nb_blk [TE];
-    logic [TE-1:0] mask;                                      // the engines of this tile row (eng_mask, or engine 0)
-    assign mask = (TE == 1 || eng_mask == '0) ? TE'(1) : eng_mask;
+    logic [NL-1:0] mask;                                      // the lanes of this tile row (eng_mask, or lane 0)
+    logic [TE-1:0] mask_e;                                    // the engines with one
+    assign mask = (NL == 1 || eng_mask == '0) ? NL'(1) : eng_mask;
+    always_comb for (int e = 0; e < TE; e++) mask_e[e] = |mask[TPE * e +: TPE];
+    logic [MIW-1:0] l_cs [NL], l_ce [NL];                     // each lane's columns
     // Bands of the motion field and the segment map: band k = MI rows 16k .. 16k+15 (64 pixels). An engine starts a
     // superblock row when the band of that row (128-pixel superblocks: the two bands) is in. The stores keep four bands,
     // band k in the slot of band k - 4: the next band may be filled while it is less than four above the lowest band a busy engine of
@@ -162,7 +181,7 @@ module tile_engines
             logic [MIW-4:0] b;
             b = (MIW-3)'(e_sb_r[e] >> 4);
             e_sb_hold[e] = band_en && ((MIW-3)'(bands_ready) < b + (hdr.sb128 ? (MIW-3)'(2) : (MIW-3)'(1))) && !bands_all;
-            if (e_busy[e] && mask[e]) begin mf_any = 1'b1; if (b < mf_low_c) mf_low_c = b; end
+            if (e_busy[e] && mask_e[e]) begin mf_any = 1'b1; if (b < mf_low_c) mf_low_c = b; end
         end
     end
     always_ff @(posedge clk) begin
@@ -179,24 +198,41 @@ module tile_engines
         // aw), so the tile start that follows them comes at least two clocks after the last one, and a one-clock copy
         // has the new value before any engine starts. KEEP: one copy per engine, placed by its engine.
         (* KEEP = "true" *) logic           use_cols_q;
-        logic [MIW-1:0] col_start_q, col_end_q;
+        logic [TPE*MIW-1:0] col_start_q, col_end_q;
         always_ff @(posedge clk) begin
-            use_cols_q  <= (TE > 1) && (eng_mask != '0);
-            col_start_q <= col_start[e * MIW +: MIW];
-            col_end_q   <= col_end[e * MIW +: MIW];
+            use_cols_q  <= (NL > 1) && (eng_mask != '0);
+            col_start_q <= col_start[e * TPE * MIW +: TPE * MIW];
+            col_end_q   <= col_end[e * TPE * MIW +: TPE * MIW];
         end
         always_comb begin
             hdr_e[e] = hdr;
             if (use_cols_q) begin
-                hdr_e[e].mi_col_start = col_start_q;
-                hdr_e[e].mi_col_end   = col_end_q;
+                hdr_e[e].mi_col_start = col_start_q[0 +: MIW];
+                hdr_e[e].mi_col_end   = col_end_q[0 +: MIW];
             end
         end
-        assign e_start[e] = tile_start && mask[e];
-        tile_syntax #(.ML2R(ML2R), .ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH)) u_ts (
+        assign l_cs[TPE * e] = hdr_e[e].mi_col_start;
+        assign l_ce[TPE * e] = hdr_e[e].mi_col_end;
+        // the engine's second tile (TPE = 2): there is one, its columns, and whether the event the deep store offers is a
+        // superblock start of it (its columns lie to the right of the first tile's)
+        logic           two;
+        logic [MIW-1:0] cs_b, ce_b;
+        logic           s_tile;
+        if (TPE > 1) begin : g_b
+            always_ff @(posedge clk) two <= mask[TPE * e + TPE - 1];         // with the columns' registers: settled before any tile start
+            assign cs_b = col_start_q[(TPE - 1) * MIW +: MIW];
+            assign ce_b = col_end_q[(TPE - 1) * MIW +: MIW];
+            assign s_tile = two && (s_sb_c[e] >= cs_b);
+            assign l_cs[TPE * e + TPE - 1] = cs_b;
+            assign l_ce[TPE * e + TPE - 1] = ce_b;
+        end else begin : g_a
+            assign two = 1'b0; assign cs_b = '0; assign ce_b = '0; assign s_tile = 1'b0;
+        end
+        assign e_start[e] = tile_start && mask_e[e];
+        tile_syntax #(.ML2R(ML2R), .ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH), .TPE(TPE)) u_ts (
             .clk, .rst, .hdr(hdr_e[e]), .ihdr,
-            .two(1'b0), .col_start_b('0), .col_end_b('0), .in_data(in_data[e * 8 +: 8]), .in_valid(in_valid[e]), .in_ready(e_in_ready[e]), .in_eos(in_eos[e]),
-            .def_we, .def_addr, .def_data, .rb_en(rb_en && (EW'(e) == rb_sel)), .rb_addr, .rb_tile(1'b0), .rb_data(e_rb_data[e]),
+            .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
+            .def_we, .def_addr, .def_data, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
             .mf_we, .mf_wy8, .mf_wx8, .mf_wvalid, .mf_wrow, .mf_wcol, .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .unsupported(e_unsup[e]),
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_rec(e_blk_rec[e]),
@@ -209,59 +245,73 @@ module tile_engines
                       .out_valid(s_valid[e]), .out_kind(s_kind[e]), .out_sb_r(s_sb_r[e]), .out_sb_c(s_sb_c[e]), .out_blk(s_blk[e]), .out_tx(s_tx[e]),
                       .out_ready(s_ready[e]), .any(s_any[e]), .ev_count(s_ev_count[e]), .br_count(s_br_count[e]));
         assign q_any[e] = h_valid[e] || s_any[e];
-        rec_fifo #(.NBQ(NBQ)) u_q (.clk, .rst, .flush(e_start[e]), .in_valid(s_valid[e]), .in_kind(s_kind[e]), .in_sb_r(s_sb_r[e]), .in_sb_c(s_sb_c[e]),
+        rec_fifo #(.NBQ(NBQ)) u_q (.clk, .rst, .flush(e_start[e]), .in_valid(s_valid[e]), .in_kind(s_kind[e]), .in_tile(s_tile), .in_sb_r(s_sb_r[e]), .in_sb_c(s_sb_c[e]),
                       .in_blk(s_blk[e]), .in_tx(s_tx[e]), .in_ready(s_ready[e]),
                       .ev_valid(h_valid[e]), .ev_kind(h_kind[e]), .ev_sb_r(h_sb_r[e]), .ev_sb_c(h_sb_c[e]), .ev_blk(h_blk[e]), .ev_tx(h_tx[e]),
                       .ev_pop(h_pop[e]), .ev_slot(h_slot[e]), .ev_taken(h_taken[e]),
                       .nb_valid(h_nb_valid[e]), .nb_blk(h_nb_blk[e]), .nb_slot(h_nb_slot[e]), .nb_at_head(h_nb_at_head[e]), .nb_pop(h_nb_pop[e]),
                       .nb_sb(h_nb_sb[e]), .nb_sb_r(h_nb_sb_r[e]), .nb_sb_c(h_nb_sb_c[e]), .nb_sb_ack(h_nb_sb_ack[e]), .ev_sb_early(h_sb_early[e]));
     end
-    assign in_ready = e_in_ready;
-    assign rb_data  = e_rb_data[rb_sel];
+    assign rb_data  = e_rb_data[eng_of(rb_sel)];
 
     // ---------------------------------------------------------------- the arbiter: raster order per superblock row
-    logic [EW-1:0]  cur;                                      // the engine whose queue feeds reconstruction
+    logic [LW-1:0]  cur;                                      // the lane that feeds reconstruction
+    logic [LW-1:0]  pos;                                      // its place from the left (lane_order)
+    logic [EW-1:0]  cur_e;                                    // its engine, whose queue is read
+    assign cur_e = eng_of(cur);
     logic [TE-1:0]  done_lvl;                                 // engine finished its tile (its queue may still hold events)
     logic [TE-1:0]  exhausted;                                // finished and drained (its store and its queue)
     logic           row_valid;
     logic [MIW-1:0] cur_row;                                  // superblock row (in MI rows, superblock aligned) being reconstructed
     logic [4:0]     sb_shift;
-    logic           new_row, advance, all_done;
-    logic [EW-1:0]  nxt;
+    logic           new_row, new_col, advance, all_done;
+    logic [LW-1:0]  nxt, nxt_pos;
+    logic [NL*LW-1:0] order_q;                                // lane_order through a register, as the columns (g_e): static while a tile row runs
+    logic [NL*LW-1:0] order_id;
+    always_comb for (int p = 0; p < NL; p++) order_id[LW * p +: LW] = LW'(p);
+    always_ff @(posedge clk) order_q <= (lane_order == '0) ? order_id : lane_order;
     logic           wrap;
     assign sb_shift = hdr.sb128 ? 5'd5 : 5'd4;
     assign exhausted = done_lvl & ~q_any;
-    assign all_done = &(exhausted | ~mask);
+    assign all_done = &(exhausted | ~mask_e);
     // the head of the current queue: a superblock start for a later row ends this engine's share of the row
-    assign new_row = h_valid[cur] && (h_kind[cur] == 2'd2) && row_valid && ((h_sb_r[cur] >> sb_shift) != (cur_row >> sb_shift));
-    // the next engine of the mask after cur that still has work (wrapping past the last engine = a new row begins;
-    // the only engine left finds itself again, with wrap set)
+    assign new_row = h_valid[cur_e] && (h_kind[cur_e] == 2'd2) && row_valid && ((h_sb_r[cur_e] >> sb_shift) != (cur_row >> sb_shift));
+    // ... and so does one of the same row past the lane's last column (TPE = 2): the engine's other tile, whose turn comes
+    // when every lane between the two has had its row. Without this rule a pair of columns that are not neighbours would be
+    // taken in one go; and at the last row it is the only end the lower tile has, the engine being exhausted after both.
+    // (rc_col_end is cur's: the register below. An engine's second tile is followed only by the next row's first.)
+    assign new_col = (TPE > 1) && h_valid[cur_e] && (h_kind[cur_e] == 2'd2) && row_valid && (h_sb_c[cur_e] >= rc_col_end);
+    // the next lane from the left whose engine still has work (wrapping past the last lane = a new row begins; the only
+    // lane left finds itself again, with wrap set). Exhausted is the engine's: the tiles of a tile row all have the same rows,
+    // so when an engine has drained, both its lanes have had their last row.
     logic found;
     always_comb begin
-        nxt = cur; wrap = 1'b0; found = 1'b0;
-        for (int k = 1; k <= TE; k++) begin
-            int c;
-            c = (int'(cur) + k) % TE;
-            if (!found && mask[c] && !exhausted[c]) begin found = 1'b1; nxt = EW'(c); wrap = (c <= int'(cur)); end
+        nxt = cur; nxt_pos = pos; wrap = 1'b0; found = 1'b0;
+        for (int k = 1; k <= NL; k++) begin
+            int p; logic [LW-1:0] l;
+            p = (int'(pos) + k) % NL;
+            l = order_q[LW * p +: LW];
+            if (!found && mask[l] && !exhausted[eng_of(l)]) begin found = 1'b1; nxt = l; nxt_pos = LW'(p); wrap = (p <= int'(pos)); end
         end
     end
     logic pop_q;                                              // a pop last cycle: reconstruction's busy may follow it a cycle later
     always_ff @(posedge clk) pop_q <= !rst && ev_valid && ev_pop;
     // (reconstruction idle, and no pop last cycle: no transform block is in progress, so no block's entries are half
     // popped from the current engine's coefficient store when the read port moves to another engine)
-    assign advance = (TE > 1) && (new_row || (exhausted[cur] && !all_done)) && !rc_busy && !pop_q && found;
+    assign advance = (NL > 1) && (new_row || new_col || (exhausted[cur_e] && !all_done)) && !rc_busy && !pop_q && found;
     // cur's next value (also the column bounds' register below)
-    logic [EW-1:0]  cur_nx;
+    logic [LW-1:0]  cur_nx, pos_nx;
     always_comb begin
-        cur_nx = cur;
-        if (rst) cur_nx = '0;
+        cur_nx = cur; pos_nx = pos;
+        if (rst) begin cur_nx = '0; pos_nx = '0; end
         else if (tile_start) begin
-            cur_nx = '0;
-            for (int c = TE - 1; c >= 0; c--) if (mask[c]) cur_nx = EW'(c);    // the lowest engine of the mask
-        end else if (advance) cur_nx = nxt;
+            cur_nx = '0; pos_nx = '0;
+            for (int p = NL - 1; p >= 0; p--)                                     // the leftmost lane of the mask
+                if (mask[order_q[LW * p +: LW]]) begin cur_nx = order_q[LW * p +: LW]; pos_nx = LW'(p); end
+        end else if (advance) begin cur_nx = nxt; pos_nx = nxt_pos; end
     end
     always_ff @(posedge clk) begin
-        cur <= cur_nx;
+        cur <= cur_nx; pos <= pos_nx;
         if (rst) begin done_lvl <= '0; row_valid <= 1'b0; cur_row <= '0; end
         else begin
             if (tile_start) begin
@@ -284,8 +334,8 @@ module tile_engines
     initial te_stats = $test$plusargs("te_stats") != 0;
     initial te_fd = $fopen("te_trace.txt", "w");
     always_ff @(posedge clk) begin
-        if (tile_start) begin $fdisplay(te_fd, "t=%0t tile_start mask %b hdr rows %0d..%0d cols %0d..%0d | engine cols %0d..%0d / %0d..%0d", $time, mask, hdr.mi_row_start, hdr.mi_row_end, hdr.mi_col_start, hdr.mi_col_end, col_start[0 +: MIW], col_end[0 +: MIW], col_start[(TE > 1 ? MIW : 0) +: MIW], col_end[(TE > 1 ? MIW : 0) +: MIW]); $fflush(te_fd); end
-        if (advance) begin $fdisplay(te_fd, "t=%0t advance cur %0d -> %0d wrap %0d (new_row %0d exhausted %b h_valid %b done_lvl %b)", $time, cur, nxt, wrap, new_row, exhausted, h_valid, done_lvl); $fflush(te_fd); end
+        if (tile_start) begin $fdisplay(te_fd, "t=%0t tile_start mask %b hdr rows %0d..%0d cols %0d..%0d | lane 0 / 1 cols %0d..%0d / %0d..%0d", $time, mask, hdr.mi_row_start, hdr.mi_row_end, hdr.mi_col_start, hdr.mi_col_end, col_start[0 +: MIW], col_end[0 +: MIW], col_start[(NL > 1 ? MIW : 0) +: MIW], col_end[(NL > 1 ? MIW : 0) +: MIW]); $fflush(te_fd); end
+        if (advance) begin $fdisplay(te_fd, "t=%0t advance cur %0d -> %0d wrap %0d (new_row %0d new_col %0d exhausted %b h_valid %b done_lvl %b)", $time, cur, nxt, wrap, new_row, new_col, exhausted, h_valid, done_lvl); $fflush(te_fd); end
         for (int e = 0; e < TE; e++) if (e_done[e]) begin $fdisplay(te_fd, "t=%0t engine %0d done (queue valid %0d)", $time, e, h_valid[e]); $fflush(te_fd); end
         if (tile_done) begin $fdisplay(te_fd, "t=%0t tile_done", $time); $fflush(te_fd); end
         // per engine and tile row: clocks on a palette block (pal_hold), each store's largest fill and depth, clocks
@@ -306,20 +356,79 @@ module tile_engines
                 l = $sformatf("t=%0t e%0d tile row: pal_hold %0d clocks, most held: events %0d of %0d, block records %0d of %0d, coefficients %0d of %0d; clocks full: events %0d, block records %0d; transform record waiting for the store %0d clocks",
                               $time, e, ph_clk[e], ev_max[e], EVQ_DEPTH, br_max[e], BRQ_DEPTH, cq_max[e], CQ_DEPTH, ev_full[e], br_full[e], tx_wait[e]);
                 $fdisplay(te_fd, "%s", l); $fflush(te_fd);
-                if (te_stats && mask[e]) $display("[te] %s", l);
+                if (te_stats && mask_e[e]) $display("[te] %s", l);
             end
         end
-        if (ev_valid && ev_pop && ev_kind == 2'd2) begin $fdisplay(te_fd, "t=%0t pop SB row %0d col %0d from engine %0d", $time, ev_sb_r, ev_sb_c, cur); $fflush(te_fd); end
+        if (ev_valid && ev_pop && ev_kind == 2'd2) begin $fdisplay(te_fd, "t=%0t pop SB row %0d col %0d from lane %0d", $time, ev_sb_r, ev_sb_c, cur); $fflush(te_fd); end
     end
+    // The hand-off wait (K60-179): the arbiter leaves a lane when it sees what follows the lane's row in the queue. A
+    // clock counts when reconstruction is still and the current engine has nothing for it, in the run of such clocks that
+    // ends with the hand-off itself (a pop or a busy clock starts the run anew, so gaps inside a row are not in it).
+    // ho_ready: those of the clocks in which the lane the arbiter went to had an event waiting, the only ones a mark at the
+    // end of the row could win.
+    int ho_run, ho_run_rdy [NL];
+    int ho_n, ho_wait, ho_max, ho_ready, ho_ready_max;        // this tile row's hand-offs, their waits, those with the next lane ready
+    always_ff @(posedge clk) begin
+        if (rst || tile_start || advance || rc_busy || pop_q || (ev_valid && ev_pop)) begin ho_run <= 0; for (int l = 0; l < NL; l++) ho_run_rdy[l] <= 0; end
+        else if (!h_valid[cur_e] && !exhausted[cur_e]) begin
+            ho_run <= ho_run + 1;
+            for (int l = 0; l < NL; l++) if (h_valid[eng_of(LW'(l))]) ho_run_rdy[l] <= ho_run_rdy[l] + 1;
+        end
+        if (rst || tile_start) begin ho_n <= 0; ho_wait <= 0; ho_max <= 0; ho_ready <= 0; ho_ready_max <= 0; end
+        else if (advance) begin
+            ho_n <= ho_n + 1; ho_wait <= ho_wait + ho_run; ho_ready <= ho_ready + ho_run_rdy[nxt];
+            if (ho_run > ho_max) ho_max <= ho_run;
+            if (ho_run_rdy[nxt] > ho_ready_max) ho_ready_max <= ho_run_rdy[nxt];
+        end
+        if (tile_done) begin
+            string l;
+            l = $sformatf("t=%0t hand-offs %0d: waited %0d clocks (longest %0d), %0d of them with the next lane's event ready (longest %0d)", $time, ho_n, ho_wait, ho_max, ho_ready, ho_ready_max);
+            $fdisplay(te_fd, "%s", l); $fflush(te_fd);
+            if (te_stats) $display("[te] %s", l);
+        end
+    end
+    // what the arbiter rests on: the host's order goes from left to right and has every lane, a second tile comes with a
+    // first one to its left; and every superblock reconstruction gets is the current lane's
+    logic ck_v; logic [MIW-1:0] ck_r, ck_c;
+    always_ff @(posedge clk) if (!rst) begin
+        if (NL > 1 && tile_start && eng_mask != '0) begin
+            logic [NL-1:0] seen; int last;
+            seen = '0; last = -1;
+            for (int p = 0; p < NL; p++) begin
+                logic [LW-1:0] l;
+                l = order_q[LW * p +: LW];
+                if (mask[l]) begin
+                    if (seen[l] || int'(l_cs[l]) <= last) $fatal(1, "tile_engines: lane_order %h position %0d: lane %0d, column %0d, twice or not to the right of the one before", order_q, p, l, l_cs[l]);
+                    seen[l] = 1'b1; last = int'(l_cs[l]);
+                end
+            end
+            if (seen != mask) $fatal(1, "tile_engines: lane_order %h leaves out a lane of %b", order_q, mask);
+            for (int e = 0; e < TE; e++) if (TPE > 1 && mask[TPE * e + TPE - 1] && (!mask[TPE * e] || l_cs[TPE * e] >= l_cs[TPE * e + TPE - 1]))
+                $fatal(1, "tile_engines: engine %0d has a second tile without a first one to its left", e);
+        end
+        if (ev_valid && ev_pop && ev_kind == 2'd2 && (ev_sb_c < rc_col_start || ev_sb_c >= rc_col_end))
+            $fatal(1, "tile_engines: superblock column %0d popped from lane %0d, columns %0d..%0d", ev_sb_c, cur, rc_col_start, rc_col_end);
+        // and so is every block taken early (rec_fifo's look-ahead stops at a change of tile)
+        if (nb_valid && nb_pop && (nb_blk.c < rc_col_start || nb_blk.c >= rc_col_end))
+            $fatal(1, "tile_engines: block column %0d taken early from lane %0d, columns %0d..%0d", nb_blk.c, cur, rc_col_start, rc_col_end);
+        // raster order in the superblock row. The pictures do not show a wrong one (tiles do not see each other before the
+        // filters, which wait for the whole row: a build that walked the lanes as numbered passed, 2026-12-24)
+        if (tile_start) ck_v <= 1'b0;
+        else if (ev_valid && ev_pop && ev_kind == 2'd2) begin
+            ck_v <= 1'b1; ck_r <= ev_sb_r; ck_c <= ev_sb_c;
+            if (ck_v && !(ev_sb_r > ck_r || (ev_sb_r == ck_r && ev_sb_c > ck_c))) $fatal(1, "tile_engines: superblock (%0d, %0d) popped after (%0d, %0d)", ev_sb_r, ev_sb_c, ck_r, ck_c);
+        end
+    end
+    initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_engines: TPE %0d: 1 or 2", TPE);
     // heartbeat every 2^18 cycles while a tile row is in progress: the arbiter's view, for a twin that stalls silently
     int te_hb; logic te_active;                               // active: tile_start seen, tile_done not yet (engines may be idle with queued events)
     always_ff @(posedge clk) begin
         te_hb <= (rst || tile_start) ? 0 : te_hb + 1;
         if (rst || tile_done) te_active <= 1'b0; else if (tile_start) te_active <= 1'b1;
         if (te_active && te_hb[17:0] == 18'd0) begin
-            $fdisplay(te_fd, "t=%0t hb: cur %0d mask %b h_valid %b head kind %0d sb_r %0d sb_c %0d | cur_row %0d row_valid %0d new_row %0d exhausted %b done_lvl %b | rc_busy %0d cq %0d pop_q %0d found %0d nxt %0d wrap %0d advance %0d | ev_valid %0d ev_pop %0d e_busy %b in_ready %b in_valid %b",
-                      $time, cur, mask, h_valid, h_kind[cur], h_sb_r[cur], h_sb_c[cur], cur_row, row_valid, new_row, exhausted, done_lvl,
-                      rc_busy, e_cq_count[cur], pop_q, found, nxt, wrap, advance, ev_valid, ev_pop, e_busy, in_ready, in_valid);
+            $fdisplay(te_fd, "t=%0t hb: cur %0d mask %b h_valid %b head kind %0d sb_r %0d sb_c %0d | cur_row %0d row_valid %0d new_row %0d new_col %0d exhausted %b done_lvl %b | rc_busy %0d cq %0d pop_q %0d found %0d nxt %0d wrap %0d advance %0d | ev_valid %0d ev_pop %0d e_busy %b in_ready %b in_valid %b",
+                      $time, cur, mask, h_valid, h_kind[cur_e], h_sb_r[cur_e], h_sb_c[cur_e], cur_row, row_valid, new_row, new_col, exhausted, done_lvl,
+                      rc_busy, e_cq_count[cur_e], pop_q, found, nxt, wrap, advance, ev_valid, ev_pop, e_busy, in_ready, in_valid);
             $fflush(te_fd);
         end
     end
@@ -329,8 +438,8 @@ module tile_engines
     for (genvar e = 0; e < TE; e++) begin : g_ehb
         always_ff @(posedge clk)
             if (te_active && te_hb[17:0] == 18'd0) begin
-                $fdisplay(te_fd, "t=%0t e%0d: ts_st %0d blk_st %0d q_count %0d store %0d ev %0d blk busy %0d in_ready %0d in_valid %0d in_eos %0d done %0d pal_hold %0d",
-                          $time, e, g_e[e].u_ts.st, g_e[e].u_ts.u_blk.st, g_e[e].u_q.count, s_ev_count[e], s_br_count[e], e_busy[e], e_in_ready[e], in_valid[e], in_eos[e], e_done[e], e_pal_hold[e]);
+                $fdisplay(te_fd, "t=%0t e%0d: ts_st %0d blk_st %0d q_count %0d store %0d ev %0d blk busy %0d in_ready %b in_valid %b in_eos %b done %0d pal_hold %0d",
+                          $time, e, g_e[e].u_ts.st, g_e[e].u_ts.u_blk.st, g_e[e].u_q.count, s_ev_count[e], s_br_count[e], e_busy[e], in_ready[e * TPE +: TPE], in_valid[e * TPE +: TPE], in_eos[e * TPE +: TPE], e_done[e], e_pal_hold[e]);
                 $fflush(te_fd);
             end
     end
@@ -347,38 +456,38 @@ module tile_engines
 `else
     assign slow = 1'b0;
 `endif
-    assign ev_valid = h_valid[cur] && !(TE > 1 && (new_row || exhausted[cur])) && !slow;
-    assign ev_kind  = h_kind[cur];
-    assign ev_sb_r  = h_sb_r[cur];
-    assign ev_sb_c  = h_sb_c[cur];
-    assign ev_blk   = h_blk[cur];
-    assign ev_tx    = h_tx[cur];
-    assign ev_slot  = h_slot[cur];
-    assign ev_taken = h_taken[cur];
-    assign nb_valid = h_nb_valid[cur] && !(TE > 1 && (new_row || exhausted[cur])) && !slow;
-    assign nb_blk   = h_nb_blk[cur];
-    assign nb_slot  = h_nb_slot[cur];
-    assign nb_at_head = h_nb_at_head[cur];
-    assign nb_sb = h_nb_sb[cur] && nb_valid;
-    assign nb_sb_r = h_nb_sb_r[cur];
-    assign nb_sb_c = h_nb_sb_c[cur];
-    assign ev_sb_early = h_sb_early[cur];
+    assign ev_valid = h_valid[cur_e] && !(NL > 1 && (new_row || new_col || exhausted[cur_e])) && !slow;
+    assign ev_kind  = h_kind[cur_e];
+    assign ev_sb_r  = h_sb_r[cur_e];
+    assign ev_sb_c  = h_sb_c[cur_e];
+    assign ev_blk   = h_blk[cur_e];
+    assign ev_tx    = h_tx[cur_e];
+    assign ev_slot  = h_slot[cur_e];
+    assign ev_taken = h_taken[cur_e];
+    assign nb_valid = h_nb_valid[cur_e] && !(NL > 1 && (new_row || new_col || exhausted[cur_e])) && !slow;
+    assign nb_blk   = h_nb_blk[cur_e];
+    assign nb_slot  = h_nb_slot[cur_e];
+    assign nb_at_head = h_nb_at_head[cur_e];
+    assign nb_sb = h_nb_sb[cur_e] && nb_valid;
+    assign nb_sb_r = h_nb_sb_r[cur_e];
+    assign nb_sb_c = h_nb_sb_c[cur_e];
+    assign ev_sb_early = h_sb_early[cur_e];
     always_comb begin
-        h_pop = '0; h_pop[cur] = ev_pop && ev_valid;
-        h_nb_pop = '0; h_nb_pop[cur] = nb_pop && nb_valid;
-        h_nb_sb_ack = '0; h_nb_sb_ack[cur] = nb_sb_ack && nb_sb;
-        e_cq_pop = '0; e_cq_pop[cur] = cq_pop;
+        h_pop = '0; h_pop[cur_e] = ev_pop && ev_valid;
+        h_nb_pop = '0; h_nb_pop[cur_e] = nb_pop && nb_valid;
+        h_nb_sb_ack = '0; h_nb_sb_ack[cur_e] = nb_sb_ack && nb_sb;
+        e_cq_pop = '0; e_cq_pop[cur_e] = cq_pop;
     end
-    assign cq_data  = e_cq_data[cur];
-    assign cq_wait  = e_cq_wait[cur];
-    // The column bounds of the engine feeding reconstruction, registered from cur's next value (timing, K60-163,
+    assign cq_data  = e_cq_data[cur_e];
+    assign cq_wait  = e_cq_wait[cur_e];
+    // The column bounds of the lane feeding reconstruction, registered from cur's next value (timing, K60-163,
     // 2026-12-03): cur (fan-out 194) -> the 4:1 select of hdr_e -> recon_top's is_inside -> fb_x -> u_rs wx_r was
     // 13 to 14 levels with a 4.1 ns wire, -0.055 ns in u200-sfp100-a2b2789 and 0.090 in sfp90. Equal to
-    // hdr_e[cur] in every cycle in which cur changes; after a host write of the header or of the engine columns it
+    // l_cs / l_ce[cur] in every cycle in which cur changes; after a host write of the header or of the engine columns it
     // follows one clock later, and the tile start comes at least three clocks after such a write (see g_e above).
     always_ff @(posedge clk) begin
-        rc_col_start <= hdr_e[cur_nx].mi_col_start;
-        rc_col_end   <= hdr_e[cur_nx].mi_col_end;
+        rc_col_start <= l_cs[cur_nx];
+        rc_col_end   <= l_ce[cur_nx];
     end
     // Colour-map slots (K60-213): pal_syntax keeps the maps of an engine's last four palette blocks, written in turn. Per
     // engine: pm_made = palette block records pushed, pm_seen = palette block records popped at the head, pm_rel = slots
@@ -411,14 +520,14 @@ module tile_engines
     always_ff @(posedge clk) if (!rst) for (int e = 0; e < TE; e++)
         if (3'(pm_made[e] - pm_rel[e]) > 3'd4) $fatal(1, "tile_engines: engine %0d has %0d colour maps in use, four slots", e, 3'(pm_made[e] - pm_rel[e]));
 `endif
-    assign pm_idx   = e_pm_idx[cur];
-    assign blk_done = e_blk_done[cur];
-    assign blk_rec  = e_blk_rec[cur];
-    assign tx_done  = e_tx_done[cur];
-    assign tx_rec   = e_tx_rec[cur];
-    assign tx_ack   = e_tx_ack[cur];
-    assign tile_busy = |(e_busy & mask);
-    assign unsupported = |(e_unsup & mask);
+    assign pm_idx   = e_pm_idx[cur_e];
+    assign blk_done = e_blk_done[cur_e];
+    assign blk_rec  = e_blk_rec[cur_e];
+    assign tx_done  = e_tx_done[cur_e];
+    assign tx_rec   = e_tx_rec[cur_e];
+    assign tx_ack   = e_tx_ack[cur_e];
+    assign tile_busy = |(e_busy & mask_e);
+    assign unsupported = |(e_unsup & mask_e);
     // tile_done: one pulse when the last engine finishes and every queue has drained (dec_top then waits for
     // reconstruction to drain as before)
     logic done_sent;

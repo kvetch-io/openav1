@@ -1,7 +1,9 @@
 # Eight tile columns: eight engines, or four that take two tiles each (K60-179)
 
-Status 2026-12-23: design (b) was chosen. The engine takes two tiles (`tile_syntax` with `TPE = 2`), proven alone,
-sections 10 to 12; the decoder still builds `TPE = 1` and still refuses more than four columns; what is left is section 13.
+Status 2026-12-24: design (b) was chosen and is built, in simulation. Four engines take two tiles each
+(`tile_syntax`, `tile_engines`, `dec_top`, `dec_host` with `TPE = 2`), the host pairs the columns by coded size, and the
+first 8-column 2160p frame is bit-exact through `dec_host` (section 13). Not done: a card image (the wrapper and the
+build scripts of `fpga/u200` do not pass `TPE`), the gate-level replay, a run on the card.
 Sections 1 to 9 are the pricing of 2026-12-18, before anything was built; where the build proved them wrong they say so.
 
 ## 1. The question
@@ -440,7 +442,7 @@ to see how far the flow wanders by itself. Figures in `logs/chipv.txt` and `~/ch
 - The longest path always ends in the decoded symbol (`c_sym`), a register the switch does not write.
 - All are above the 370 MHz the decoder is held to. The whole decoder was not synthesised; that is the figure to read before a merge.
 
-## 13. What is left: the integration
+## 13. The integration: steps 1 to 7 done, image and card are left
 
 Index everything outside the engine by **lane**: lane 2e + t is tile t of engine e, eight lanes for TE = 4 and TPE = 2.
 Byte FIFOs and columns belong to lanes. The host chooses which column goes to which lane (that is the pairing), under one rule: lane
@@ -448,18 +450,110 @@ Byte FIFOs and columns belong to lanes. The host chooses which column goes to wh
 
 | step | files | what | size |
 |---|---|---|---|
-| 1 | `tile_engines.sv` | `TPE` parameter; lane-wide ports for bytes, columns and CDF read-back; `two`, `col_*_b`, `rb_tile` to each engine | small, wiring |
-| 2 | `tile_engines.sv` | the arbiter walks lanes in column order, not engines: `cur` is a position in the order table. It moves on when the head is a superblock start of a later row (today's rule) OR one outside the lane's columns, since the next column may be in the same queue. `rc_col_start` / `rc_col_end` from the lane. An engine's last column of the last row ends with `exhausted`; its lower column there ends only by the new rule | the real change |
-| 3 | `rec_fifo.sv` | the look-ahead passes one superblock start of the same row (`sc_r`, `nb_sb`). With two tiles that can be the other tile's first superblock: it must stop at a change of tile | small, easy to miss |
-| 4 | a TE = 2, TPE = 2 bench of `dec_top` on 4 columns | every pairing; palette blocks in both tiles of a pair (slot counters across a switch); loop restoration. With TPE = 1 the clocks must equal today's | bench |
-| 5 | `dec_host.sv` | eight byte FIFOs with `eos` each; lane select in CTRL[26:24] (the header reserves [27:24]); lane columns and FIFO status at new addresses, eight words each, because 0x060 + 4e runs into 0x070 at the fifth (no register is decoded at 0x300 to 0x3FC today); one register for the order; `SV_ENG` and the read-back select a lane; TPE in CFG's free bits | medium, registers |
-| 6 | `dec_top.sv` | port widths; `win_unsup` refuses more than TE x TPE columns instead of TE | small |
-| 7 | `tb/host_regs.py`, `tb/dec_host_tb.py` | up to TE columns: as today, on lanes 2e. More: sorted by coded size, heaviest with lightest, lower column to lane 2e; the push loop over lanes; the context tile's lane for the CDF save | medium |
-| 8 | suites, chip check, card | `dec_host` with TE = 2, TPE = 2 on 4 columns, then TE = 4, TPE = 2 on the 8-column excerpts (`~/k179/streams`); the whole-decoder synthesis; the image's block RAM for four more CDF sets and FIFOs is not checked | runs |
+| 1, done 2026-12-24 | `tile_engines.sv` | `TPE` parameter; lane-wide ports for bytes, columns and CDF read-back; `two`, `col_*_b`, `rb_tile` to each engine | small, wiring |
+| 2, done 2026-12-24 | `tile_engines.sv` | the arbiter walks lanes in column order, not engines: `cur` is a position in the order table. It moves on when the head is a superblock start of a later row (today's rule) OR one outside the lane's columns, since the next column may be in the same queue. `rc_col_start` / `rc_col_end` from the lane. An engine's last column of the last row ends with `exhausted`; its lower column there ends only by the new rule | the real change |
+| 3, done 2026-12-24 | `rec_fifo.sv` | the look-ahead passes one superblock start of the same row (`sc_r`, `nb_sb`). With two tiles that can be the other tile's first superblock: it must stop at a change of tile | small, easy to miss |
+| 4, done 2026-12-24 | a TE = 2, TPE = 2 bench of `dec_top` on 4 columns | every pairing; palette blocks in both tiles of a pair (slot counters across a switch); loop restoration. With TPE = 1 the clocks must equal today's | bench |
+| 5, done 2026-12-24 | `dec_host.sv` | eight byte FIFOs with `eos` each; lane select in CTRL[26:24] (the header reserves [27:24]); lane columns and FIFO status at new addresses, eight words each, because 0x060 + 4e runs into 0x070 at the fifth (no register is decoded at 0x300 to 0x3FC today); one register for the order; `SV_ENG` and the read-back select a lane; TPE in CFG's free bits | medium, registers |
+| 6, done 2026-12-24 | `dec_top.sv` | port widths; `win_unsup` refuses more than TE x TPE columns instead of TE | small |
+| 7, done 2026-12-24 | `tb/host_regs.py`, `tb/dec_host_tb.py` | up to TE columns: as today, on lanes 2e. More: sorted by coded size, heaviest with lightest, lower column to lane 2e; the push loop over lanes; the context tile's lane for the CDF save | medium |
+| 8, in part | suites, chip check, card | `dec_host` with TE = 2, TPE = 2 on 4 columns, then TE = 4, TPE = 2 on the 8-column excerpts (`~/k179/streams`); the whole-decoder synthesis; the image's block RAM for four more CDF sets and FIFOs is not checked | runs |
 
-To watch in step 2: the arbiter leaves a column only when it SEES the next head. The engine shows it only after decoding on
-into its other tile, and until then reconstruction stands still although another engine's column may be ready. If the clocks show it, an
-end-of-row mark in the queue removes the wait.
+### Steps 1 to 4 and 6 as built (2026-12-24)
 
-To measure in step 8: the clocks of an 8-column frame; whether the row store must be doubled (section 6: 0.2 to 5 % of the
+**The arbiter's rule** (`tile_engines.sv`). `lane_order` lists the lanes from left to right; 0 means as numbered, which is
+what `TPE = 1` and an unconnected port give. Reconstruction leaves a lane when the head of its engine's queue is
+
+- a superblock start of a later row, or
+- (`TPE = 2` only) a superblock start of the same row at or beyond the lane's end column, or
+- gone for good (the engine is done and its queue empty),
+
+and goes to the next lane in the table that is in use and whose engine still has something. It waits, as before, until the
+superblock in hand is finished.
+
+**The look-ahead** (`rec_fifo.sv`) passes a superblock start only if it is of the same row AND the same tile.
+
+**The order needs its own check.** A build that ignored the table and walked the lanes as numbered gave right pictures:
+tiles do not see each other before the filters, and those wait for the whole row. So the simulation stops on a superblock
+out of raster order, on one outside the lane's columns, on a block taken early from outside them, and on a table that is
+not left to right or complete.
+
+**The wait for the next head is next to nothing.** 3,393 hand-offs in 579 tile rows (37,245,722 clocks) waited 1,210 clocks
+in total; 18 rows waited at all, the longest wait was 114 clocks (test98, frame 0). These are small pictures (up to 1000
+pixels wide); at 2160p there was no wait at all in the tile rows measured (steps 5 and 7 below).
+Reason, from the code: an engine puts the start of a superblock into the queue before it decodes it. Why a few rows still
+wait was not traced. In every wait the next lane had an event ready, so a mark would save them, all of 0.003 %.
+The end-of-row mark was not built.
+
+**The bench** (`tb/test_dec_pairs.py`) decodes each tile row once for each pairing and compares the picture and each lane's
+CDFs with the model. It fails, on the pictures alone, without the new-column rule and without the look-ahead's stop.
+Suites: `dec_top_pairs_screen`, `_inter`, `_tall`, `_limit`.
+
+**With `TPE = 1`** the simulated time of every log line equals that of 17b163d on all fourteen
+runs compared: ten of `dec_top` and `dec_host` with one, two and four engines on the existing benches, four of the new
+bench with one column a lane.
+
+Not covered: the gate-level replay.
+
+### Steps 5 and 7 as built (2026-12-24)
+
+**Registers with `TPE = 2`** (`rtl/dec_host.sv`'s header has the full list). With `TPE = 1` the map, CFG and the clocks are as before.
+
+| register | with `TPE = 2` |
+|---|---|
+| CFG[31:28] | `TPE` - 1 |
+| CTRL[26:24] | the lane that bytes, end of stream and the CDF read-back go to |
+| 0x038 TILE_ENG | a bit a lane |
+| 0x300 + 4l | lane l's columns, as 0x060 with one tile an engine (0x060 and 0x070 read 0) |
+| 0x320 + 4l | lane l's byte FIFO, as 0x070 |
+| 0x340 LANE_ORDER | the lanes from left to right, a nibble a place; 0: as numbered |
+| 0x720 SV_ENG | a lane |
+
+Columns, order and mask must stand still from the clock before the start until the tile row is done. The simulation stops
+on a write to them in between.
+
+**Pairing** (`lanes_of` in `tb/host_regs.py`). Up to `TE` columns: column c on lane `TPE` * c, one tile an
+engine, as before. More: sorted by coded size, the heaviest with the lightest, and the lower column of a pair on lane 2e.
+`tools/host/test_lanes.py` checks it on 12,000 random rows of 1 to 8 columns against the best of all pairings, and the
+register traffic of 440 tile rows. `tools/host/hostlib.c` pushes into the lane CTRL selects and has no loop over lanes: no change.
+
+**The first 8-column 2160p frame**: A2NO7BWFt8M frame 0 (key frame, 212,202 tile bytes, 8 x 4 tiles, 8 bit), `dec_host`
+with `TE = 4`, `TPE = 2` and the chip's options: identical. It has neither CDEF nor loop restoration, and the memory model was
+gentle (latency 32, no stalls).
+
+| tile row | superblock rows | clocks from start to done |
+|---|---:|---:|
+| 0 | 5 | 1,224,898 |
+| 1 | 5 | 1,117,314 |
+| 2 | 5 | 691,660 |
+| 3 | 2 | 233,453 |
+
+First start to last done: 3,294,245 clocks. 132 hand-offs between lanes waited 0 clocks.
+
+The first 8-column inter frame, frame 4 of the same clip (34,451 tile bytes, 6,039 inter blocks), is identical too: 811,496,
+795,666, 739,493 and 212,935 clocks, 2,586,665 from first start to last done, again no wait at a hand-off.
+
+**The model is slow at 2160p**: 3.5 minutes for this frame, and a run that asks for frame n has the model decode every
+frame before it. Two earlier runs asked for frames 4 and 5 of a 500-frame file and were stopped before their first tile row.
+
+**Planted faults.** Order register ignored, order written during a row, columns written during a row: the simulation stops.
+The CDF save from a wrong lane passed two one-frame pictures and fails on te4_tall frame 0 (saved CDFs differ). End of
+stream given to every lane at once passed three pictures with the 1024-word byte FIFOs, because the host keeps them
+filled; with two-word FIFOs (`FIFO_LW=1`) the tile row never ends. The nightly suites `dec_host_lanes_gen` (two-word
+FIFOs) and `dec_host_lanes` (te4_tall) are the two that see these; `host_lanes_unit` is the pairing.
+
+**Chip synthesis** (nangate45, before placement, against 17b163d):
+
+| module | needed ns | k NAND2-eq | flip-flops |
+|---|---:|---:|---:|
+| `rec_fifo` 17b163d / now | 1.368 / 1.427 | 16 / 16 | 1,110 / 1,111 |
+| `tile_engines` TE = 4, 17b163d | 2.207 | 2,002 | 102,725 |
+| `tile_engines` TE = 4, `TPE = 1` | 2.165 | 2,003 | 102,739 |
+| `tile_engines` TE = 4, `TPE = 2` | 2.140 | 2,018 | 104,125 |
+
+The worst path stays inside the engines. The arbiter's own logic, with the walk through the lane table, needs 1.314 ns at 17b163d,
+1.386 with `TPE = 1` and 1.561 with `TPE = 2`. `TPE = 2` adds 1.48 Mbit of memory.
+The whole decoder with `TPE = 1` and 2 is being synthesised.
+
+Still to measure: 8-column frames on the card; whether the row store must be doubled (section 6: 0.2 to 5 % of the
 rows of two neighbours do not fit); pairing by size against neighbours.

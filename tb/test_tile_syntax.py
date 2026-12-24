@@ -27,7 +27,7 @@ from types import SimpleNamespace
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer, ValueChange
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -389,7 +389,9 @@ async def feed_lanes(dut, lanes):
         if e == (1 << len(lanes)) - 1:
             return
         await ReadOnly()
-        took = v & int(dut.in_ready.value)
+        while not (took := v & int(dut.in_ready.value)) and v | e == (1 << len(lanes)) - 1:
+            await ValueChange(dut.in_ready)      # no lane is in a gap, so nothing can move before it changes: no need to look every clock
+            await ReadOnly()
         await RisingEdge(dut.clk)
         for i in range(len(lanes)):
             if took >> i & 1:

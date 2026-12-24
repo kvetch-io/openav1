@@ -24,6 +24,7 @@ module rec_fifo
     // producer (ev_store): its oldest event, taken when in_valid && in_ready
     input  logic        in_valid,
     input  logic [1:0]  in_kind,              // 0 transform block, 1 block record, 2 superblock start
+    input  logic        in_tile,              // superblock start: of the engine's second tile (tile_engines TPE = 2; else 0)
     input  logic [MIW-1:0] in_sb_r, in_sb_c,
     input  blk_rec_t    in_blk,
     input  tx_rec_t     in_tx,
@@ -65,12 +66,14 @@ module rec_fifo
     (* ram_style = "registers" *) logic taken_q [0:DEPTH-1];   // block record taken early
     // two write ports (push clears, the early take sets): flip-flops by intent, not a RAM that failed to infer
     (* ram_style = "registers" *) logic sbdone_q [0:DEPTH-1];  // superblock start: its cdef_idx clear was done early
-    // superblock start: same row as the start pushed before it. The scan below reaches a start only when every start
+    // superblock start: same row and same tile as the start pushed before it (the tile, K60-179: with two tiles in the queue
+    // the start behind a tile's last superblock can be the other tile's first of the same row. A record behind it is not
+    // reconstruction's yet: another engine's columns may come first, and the column bounds are still the first tile's). The scan below reaches a start only when every start
     // pushed before it has been popped, so "the start before it" is the last one popped and this bit says "a start of
-    // the row being decoded" without comparing every queued row against the current one (32 comparators of MIW bits,
+    // the row and tile being decoded" without comparing every queued row against the current one (32 comparators of MIW bits,
     // and sbr_q in 416 flip-flops: Synth 8-4767 on the first version, 2026-11-22).
     (* ram_style = "registers" *) logic srow_q [0:DEPTH-1];
-    logic [MIW-1:0] last_sbr; logic last_sbv;              // the row of the last superblock start pushed
+    logic [MIW-1:0] last_sbr; logic last_sbv, last_tile;   // the row of the last superblock start pushed, and its tile
     logic [SW-1:0] pslot, pslot_nx;                        // slot of the block being pushed, and of the next block
     assign pslot_nx = (pslot == SW'(NBQ - 1)) ? '0 : pslot + 1'b1;
     logic [AW-1:0] wr, rd;
@@ -100,7 +103,7 @@ module rec_fifo
     // events before it belong to the block whose slot the next record would reuse (bq[slot]), so that record may be
     // taken only once the head has passed them (one block ahead of event consumption at most). One superblock start
     // may be passed: not the head itself (reconstruction takes that one the usual way), and only a start of the row
-    // being decoded, so every hold that acts on a superblock row (the frame window, the row store, the engine
+    // and tile being decoded, so every hold that acts on a superblock row (the frame window, the row store, the engine
     // arbiter's row order) has already let this row through. A stream of one 64x64 block per superblock had every
     // record behind a start: the block FSM idled 27 % of each block (2026-11-21).
     // Queue order from the head: slots rd .. DEPTH-1, then 0 .. rd-1 (first_from: the lowest set bit at or above rd,
@@ -168,13 +171,13 @@ module rec_fifo
     assign ev_sb_c = sbc_q[rd];
     always_ff @(posedge clk) begin
         if (rst || flush) begin
-            wr <= '0; rd <= '0; count <= '0; pslot <= '0; last_sbv <= 1'b0; last_sbr <= '0;
+            wr <= '0; rd <= '0; count <= '0; pslot <= '0; last_sbv <= 1'b0; last_sbr <= '0; last_tile <= 1'b0;
         end else begin
             if (push) begin
                 kind_q[wr] <= push_kind;
                 if (push_kind == 2'd2) begin
                     sbr_q[wr] <= in_sb_r; sbc_q[wr] <= in_sb_c; sbdone_q[wr] <= 1'b0;
-                    srow_q[wr] <= last_sbv && (in_sb_r == last_sbr); last_sbr <= in_sb_r; last_sbv <= 1'b1;
+                    srow_q[wr] <= last_sbv && (in_sb_r == last_sbr) && (in_tile == last_tile); last_sbr <= in_sb_r; last_sbv <= 1'b1; last_tile <= in_tile;
                 end
                 if (push_kind == 2'd1) begin pslot <= pslot_nx; slot_q[wr] <= pslot_nx; taken_q[wr] <= 1'b0; end
                 else slot_q[wr] <= pslot;
