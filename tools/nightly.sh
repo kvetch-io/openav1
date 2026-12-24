@@ -295,6 +295,15 @@ if [ -d "$ARGON" ]; then
   PIVFS="$ARGON/test1350_10519_8249.obu@0-1,$ARGON/test10111.obu@3,$ARGON/test10299.obu@4"
   run tile_pair          TPE=2 TS_PAIR=ends TS_TWIN=1 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
   run tile_pair_scrub    TPE=2 TS_PAIR=ends TS_SCRUB=1 TS_FEED_GAP=1,60 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+  # the same inside the decoder: dec_top with two engines of two tiles on tile rows of two to four columns, every way the
+  # host could pair them, each picture and each lane's CDFs against the model (tb/test_dec_pairs.py; docs/eight-columns.md
+  # section 13). _screen: palettes in both tiles of a pair and loop restoration, two superblocks a column; _inter and _tall:
+  # inter frames (test98: two tile rows; te4_tall: twelve superblock rows, one pairing for its
+  # length); _limit: the window build refuses a fifth column
+  run dec_top_pairs_screen SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_SEEDS=6 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" TS_NEED=palpairs=6,lrunits=1 python tb/runner.py dec_top test_dec_pairs
+  run dec_top_pairs_inter  SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_NEED=inter=1 TS_IVF="$ARGON/test98.obu" TS_FRAMES=1 python tb/runner.py dec_top test_dec_pairs
+  run dec_top_pairs_tall   SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_NEED=inter=1 TS_PAIRS=0+3/1+2 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" TS_FRAMES=1 python tb/runner.py dec_top test_dec_pairs
+  run dec_top_pairs_limit  TS_LIMIT_ONLY=1 TE=2 TPE=2 FBX=10 FBY=10 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 python tb/runner.py dec_top test_dec_pairs
   # inter frames through the whole decoder (stage 2a: translational MC, average / distance compound), references =
   # the model's pictures in the AXI memory model (tb/test_dec_inter.py); test10046 is the stage-2a-clean Argon stream
   run lf_edge_argon      TS_IVF="$ARGON/test10963.obu,$ARGON/test1057_6368.obu,$ARGON/test10446_512_421.obu" python tb/runner.py lf_edge   # frame 0s where the level fallback to the neighbour changes the picture (delta LF / segment features)
@@ -349,6 +358,16 @@ runsh dec_host_band_te1  FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAM
 SEGS=$PWD/streams/inter
 runsh dec_host_segband    FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TS_IVF="$SEGS/seg_tall_8bit.ivf@0-3,$SEGS/seg_tall_8bit.ivf@3-,$SEGS/seg_tall128_8bit.ivf@0-1,$SEGS/seg_tall128_8bit.ivf@1-3,$SEGS/seg_tall128_8bit.ivf@3-5,$SEGS/seg_tall128_8bit.ivf@5-" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_segband_slow FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_SEG_SLOW=4000 TS_IVF="$SEGS/seg_tall_nomf_8bit.ivf@0-2,$SEGS/seg_tall_nomf_8bit.ivf@2-4,$SEGS/seg_tall_nomf_8bit.ivf@4-6,$SEGS/seg_tall_nomf_8bit.ivf@6-" python tb/runner.py dec_host test_dec_host_inter
+# Two tile engines of two tile columns each (K60-226, K60-227, 2026-12-24): four columns on the lanes the host's
+# pairing by size gives them; bytes, columns, order and the saved CDFs a lane each.
+# _gen: 12-bit, palettes and loop restoration, with two-word byte FIFOs (FIFO_LW=1) so that the engines run dry: an end
+# of stream given to a wrong lane shows only then (with 1024 words the planted fault passed). The tile row then stands
+# still: TS_IDLE_MAX (loops of 64 clocks without a freed FIFO word) and TS_DONE_MAX (status reads of 256 clocks after the
+# last byte) name it within minutes, where the defaults (6.4 M and 512 M clocks) outlast the step's time (K60-228).
+# te4_tall: inter frames whose context tile is not on the lane of its column number.
+run host_lanes_unit    python3 tools/host/test_lanes.py
+run dec_host_lanes_gen TS_IDLE_MAX=1000 TS_DONE_MAX=1000 FIFO_LW=1 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_SEEDS=6,8 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" python tb/runner.py dec_host test_dec_host_inter
+runsh dec_host_lanes   SHARDS=2 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_IVF="$SEGS/te4_tall_8bit.ivf@0-1,$SEGS/te4_tall_8bit.ivf@1-3,$SEGS/te4_tall_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 # Four tile engines (2026-11-20; nothing above runs more than two): the 256 x 768 picture in four tile columns of one
 # 64-pixel superblock (aomenc --tile-columns=2 --aq-mode=3: a motion field and a segment map, both as bands).
 # The last entry is the whole clip in one process: a shard starts from the model's state, so every frame before it is

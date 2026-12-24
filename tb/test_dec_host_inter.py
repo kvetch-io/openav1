@@ -504,7 +504,7 @@ async def dec_host_inter_vs_model(dut):
             dut._log.info(f"{tag}: {th0.FrameWidth}x{th0.FrameHeight} (upscaled {th0.UpscaledWidth}) bd{th0.BitDepth} {'intra' if ph.FrameIsIntra else 'inter'}, "
                           f"refs {list(ph.ref_frame_idx) if not ph.FrameIsIntra else []}, refresh 0x{ph.refresh_frame_flags:02x}, cdef {HR.cdef_on(th0)} sr {th0.use_superres} "
                           f"lr {[t for t in th0.FrameRestorationType[:th0.NumPlanes]]}")
-            model_only = (frames_sel and fi not in frames_sel) or not HostDecoder.window_ok(th0, n_tile_cols, sb128=bool(int(os.environ.get("SB128", "0"))), fbx=int(os.environ.get("FBX", "9")), fby=int(os.environ.get("FBY", "9")), te=int(os.environ.get("TE", "1")))
+            model_only = (frames_sel and fi not in frames_sel) or not HostDecoder.window_ok(th0, n_tile_cols, sb128=bool(int(os.environ.get("SB128", "0"))), fbx=int(os.environ.get("FBX", "9")), fby=int(os.environ.get("FBY", "9")), te=int(os.environ.get("TE", "1")), tpe=int(os.environ.get("TPE") or 1))
             if model_only and not frames_sel:
                 dut._log.info(f"{tag}: outside the window build's limits (sb128 / non-4:2:0 / tile columns): model only")
             # ---- the model decodes the frame (the RTL follows tile by tile unless model_only)
@@ -606,7 +606,7 @@ async def dec_host_inter_vs_model(dut):
                 syn0 = syn_read(dut) if (PERF_CSV and PERF_SYN) else None
                 snap = cocotb.start_soon(syn_snapshots(dut, ax.clk, tag_, syn0)) if (syn0 is not None and PERF_SYN_EVERY > 0) else None
                 try:
-                    await TH.run_tile_row(ax, rows_, tag_, stats, rows=rows)
+                    lanes = await TH.run_tile_row(ax, rows_, tag_, stats, rows=rows)
                 finally:
                     if snap is not None:
                         snap.cancel()
@@ -614,6 +614,7 @@ async def dec_host_inter_vs_model(dut):
                     perf_rows.append(await perf_note(ax, tag_, sum(len(dd_) for _, _, dd_ in rows_), int((get_sim_time("ns") - t_row) / CLK_NS)))
                     if syn0 is not None:
                         syn_write(tag_, syn0, syn_read(dut))
+                return lanes
             for k, ti in enumerate(tile_idx):
                 th, data = d.tiles[ti]
                 dec = TD.RecFrame(th, data, frame, ctx=ctx)
@@ -622,17 +623,17 @@ async def dec_host_inter_vs_model(dut):
                 summaries.append(sm.TileSummary(dec, keep_cdf=(k == ph.context_update_tile_id)))
                 if not model_only:
                     if pending and th.MiRowStart != pending[0][0].MiRowStart:
-                        await tile_row(pending, f"{tag} tile row {pending[0][0].MiRowStart}")
+                        lanes = await tile_row(pending, f"{tag} tile row {pending[0][0].MiRowStart}")
                         if ph.context_update_tile_id in pending_k and not getattr(ph, "disable_frame_end_update_cdf", 0):
-                            await cdf_save(ax, dut, cdf_area, pending_k.index(ph.context_update_tile_id), tag, stats)
+                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats)
                         pending, pending_k = [], []
                     pending.append((th, dec, data)); pending_k.append(k)
                     if k == len(tile_idx) - 1:
-                        await tile_row(pending, f"{tag} tile row {pending[0][0].MiRowStart}")
+                        lanes = await tile_row(pending, f"{tag} tile row {pending[0][0].MiRowStart}")
                         if os.environ.get("TS_RB") == "1" and len(pending) == 1 and stats.get("rb_checks", 0) < 2 and not th.disable_cdf_update:
                             await TH.check_cdf_readback(ax, dec, f"{tag} tile {k}", stats)      # the working store through DEF_ADDR bit 31
                         if ph.context_update_tile_id in pending_k and not getattr(ph, "disable_frame_end_update_cdf", 0):
-                            await cdf_save(ax, dut, cdf_area, pending_k.index(ph.context_update_tile_id), tag, stats)
+                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats)
                         pending, pending_k = [], []
             # ---- the in-loop filters: the sequencer runs them, the model follows (LF in place: frame["planes"] = deblocked)
             pre = [[row[:] for row in p_] for p_ in frame["planes"]] if not model_only else None

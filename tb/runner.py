@@ -56,8 +56,8 @@ if top == "tile_syntax":
         # whole-frame bands for any Argon frame (up to 8192 x 8192): the RTL defaults are board-sized (2026-10-19:
         # test10147, 4352 px tall, aliased its previous segmentation map in a 512-row band)
         params = {"MFL2R": 10, "MFL2C": 10, "SPL2R": 11, "SPL2W": 7}
-# TPE=2: a tile engine that can take two tiles of a tile row in turn (docs/eight-columns.md, K60-179)
-if top == "tile_syntax" and os.environ.get("TPE"):
+# TPE=2: a tile engine that can take two tiles of a tile row in turn (docs/eight-columns.md, K60-179); dec_top, dec_host: TE x TPE lanes
+if top in ("tile_syntax", "dec_top", "dec_host") and os.environ.get("TPE"):
     params["TPE"] = int(os.environ["TPE"])
 # ITX_LANES=2 builds the K26 configuration (two transform engines); vectors for a 2-lane netlist replay must be
 # recorded from this build, since the lane count changes the cycle cadence (2026-10-12: a 4-lane recording

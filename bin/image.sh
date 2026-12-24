@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # image.sh <worktree> <tag> [build.sh options]: one Alveo image (U200, or --card u250) of the worktree's commit (fpga/u200/build.sh: the one
-# decoder configuration; --te, --mhz, --ring, --strategy choose the rest, defaults = the standing image's), through
+# decoder configuration; --te, --tpe, --mhz, --ring, --strategy choose the rest, defaults = the standing image's), through
 # ramq (kind u200-image, protected: waits for its memory, first in the queue, own ceiling), with its ticket on the
 # Builds board and the usual line in ~/logs/u200-builds.log (the one build log of every card). Image name:
 # <card>-<tag>-<commit>, so a line names its card; --design memtest builds the card's test image the same way.

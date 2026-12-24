@@ -130,26 +130,28 @@ async def run_tile(ax, th, dec, data, tag, stats, rows=None):
 
 async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
     """The tiles of one tile row ([(th, dec, data), ...] in column order) through the tile engines at once
-    (rtl/tile_engines.sv, HostDecoder.run_tile_row): headers once, each engine's columns and the engine mask, the
-    CDF rows broadcast, one start, the bytes round-robin in chunks so no engine starves, end of stream, tile done."""
+    (rtl/tile_engines.sv, HostDecoder.run_tile_row): headers once, the lanes' columns, order and mask (HR.lanes_of), the
+    CDF rows broadcast, one start, the bytes round-robin in chunks so no engine starves, end of stream, tile done. Returns each tile's lane."""
     if len(tiles) == 1:
         th, dec, data = tiles[0]
         await run_tile(ax, th, dec, data, tag, stats, rows=rows)
-        return
+        return [0]
+    te, tpe = (int(os.environ.get(k) or 1) for k in ("TE", "TPE"))    # the build's, as tb/runner.py passes them on (a host reads CFG)
+    lanes = HR.lanes_of([len(d) for _, _, d in tiles], te, tpe)
+    fifo = HR.R_LANE_FIFO if tpe > 1 else HR.R_TILE_FIFO
     th0, dec0, _ = tiles[0]
     await write_wide(ax, R_HDR, TT.pack(TT.HDR_FIELDS, TT.hdr_vals(th0, dec0, 0)), HDR_WORDS)
     await write_wide(ax, R_RH, TT.pack(TD.REC_FIELDS, TD.rec_vals(th0)), RH_WORDS)
     await write_wide(ax, HR.R_IH, TT.pack(HR.IHDR_FIELDS, HR.ihdr_vals(th0)), HR.IH_WORDS)
-    for e, (th, _, _) in enumerate(tiles):
-        await ax.write(HR.R_TILE_COL + 4 * e, (th.MiColEnd << 16) | th.MiColStart)
-    await ax.write(HR.R_TILE_ENG, (1 << len(tiles)) - 1)
+    for a, v in HR.lane_regs([(th.MiColStart, th.MiColEnd) for th, _, _ in tiles], lanes, te, tpe):
+        await ax.write(a, v)
     for i, row in enumerate([] if rows is False else (M.default_rows(th0.base_q_idx) if rows is None else rows)):   # False: the loader wrote them (stage B)
         await write_wide(ax, R_DEF, row, 8)
         await ax.write(R_DEF_ADDR, i)
     ctrl0 = (await ax.read(R_CTRL)) & ~(HR.CTRL_ENG_MASK | CTRL_EOS)   # the previous tile row's EOS must not ride along
     await ax.write(R_CTRL, ctrl0)
     await ax.write(R_START, START_TILE)
-    cocotb.log.info(f"{tag}: {len(tiles)} engines started, cols {[(th.MiColStart, th.MiColEnd) for th, _, _ in tiles]}, bytes {[len(d) for _, _, d in tiles]}, ctrl 0x{ctrl0:x}")
+    cocotb.log.info(f"{tag}: {len(tiles)} tiles started on lanes {lanes}, cols {[(th.MiColStart, th.MiColEnd) for th, _, _ in tiles]}, bytes {[len(d) for _, _, d in tiles]}, ctrl 0x{ctrl0:x}")
     pos = [0] * len(tiles)
     # idle counts loops in a row where no engine took a word: a hang watchdog, reset by any progress. Until 2026-11-30
     # it was never reset, so it summed every full-FIFO wait of the tile row: the 4K key frames G6aI1-vYHxM frame 0 and
@@ -166,14 +168,14 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
             if pos[e] >= len(data):
                 continue
             if loops <= 3:
-                cocotb.log.info(f"{tag}: loop {loops} reading engine {e}'s FIFO status")
-            fst = await ax.read(HR.R_TILE_FIFO + 4 * e)
+                cocotb.log.info(f"{tag}: loop {loops} reading tile {e}'s FIFO status")
+            fst = await ax.read(fifo + 4 * lanes[e])
             free = fst >> 16
             if loops <= 3 or loops % 200 == 0:
-                cocotb.log.info(f"{tag}: loop {loops} engine {e} fifo 0x{fst:08x} pos {pos} status 0x{await ax.read(R_STATUS):08x}")
+                cocotb.log.info(f"{tag}: loop {loops} tile {e} fifo 0x{fst:08x} pos {pos} status 0x{await ax.read(R_STATUS):08x}")
             if free == 0:
                 continue
-            await ax.write(R_CTRL, ctrl0 | (e << HR.CTRL_ENG_SHIFT))
+            await ax.write(R_CTRL, ctrl0 | (lanes[e] << HR.CTRL_ENG_SHIFT))
             # every push is one FIFO word, a tail byte included: the budget counts pushes, not bytes (the single-engine
             # loop's 2026-10-15 lesson; this loop budgeted free * 4 bytes, and test5413 frame 0's 3-byte tail into one
             # free word overflowed engine 0's FIFO, 2026-10-28)
@@ -189,18 +191,19 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
             pos[e] = q
             progressed = True
             if q >= len(data):                                       # this engine's stream ends now (EOS per engine, CFG bit 2)
-                await ax.write(R_CTRL, ctrl0 | (e << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
+                await ax.write(R_CTRL, ctrl0 | (lanes[e] << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
         if progressed:
             idle = 0
         else:
             idle += 1
-            assert idle < idle_max, f"{tag}: no engine FIFO freed a word in {idle} loops of 64 clocks in a row"
+            assert idle < idle_max, f"{tag}: no engine FIFO freed a word in {idle} loops of 64 clocks in a row: lanes {lanes}, bytes pushed {pos} of {[len(d) for _, _, d in tiles]}"
             await ClockCycles(ax.clk, 64)
     for e in range(len(tiles)):                                      # (every engine's EOS went out with its last bytes; an empty tile's here)
-        await ax.write(R_CTRL, ctrl0 | (e << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
+        await ax.write(R_CTRL, ctrl0 | (lanes[e] << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
     cocotb.log.info(f"{tag}: all bytes pushed ({loops} loops), EOS set, status 0x{await ax.read(R_STATUS):08x}")
     # the done poll with a running log of STATUS (debugging the two-engine rows: the plain poll never returned)
     reads = 0
+    done_max = int(os.environ.get("TS_DONE_MAX", "2000000"))
     while True:
         st = await ax.read(R_STATUS)
         reads += 1
@@ -208,7 +211,8 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
             cocotb.log.info(f"{tag}: done poll read {reads}: status 0x{st:08x}")
         if st & (ST_TILE_DONE | ST_UNSUP):
             break
-        assert reads < 2_000_000, f"{tag}: no tile done after {reads} status reads (last 0x{st:08x})"   # ~5 s of simulated time: LR-heavy tall frames take > 8 ms after the last byte
+        # ~5 s of simulated time: LR-heavy tall frames take > 8 ms after the last byte. TS_DONE_MAX lowers it (K60-228)
+        assert reads < done_max, f"{tag}: no tile done after {reads} status reads (last 0x{st:08x}): lanes {lanes}, every byte pushed"
         await ClockCycles(ax.clk, 256)
     cocotb.log.info(f"{tag}: done poll finished after {reads} reads: status 0x{st:08x}")
     await ax.write(HR.R_TILE_ENG, 0)
@@ -216,6 +220,7 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
     assert not (st & (1 << 14)), f"{tag}: a tile FIFO dropped a push (overflow or a split write)"
     stats["tiles"] += len(tiles)
     stats["bytes"] += sum(len(d) for _, _, d in tiles)
+    return lanes
 
 
 async def check_cdf_readback(ax, dec, tag, stats, rows=None):
