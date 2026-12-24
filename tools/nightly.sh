@@ -295,6 +295,15 @@ if [ -d "$ARGON" ]; then
   PIVFS="$ARGON/test1350_10519_8249.obu@0-1,$ARGON/test10111.obu@3,$ARGON/test10299.obu@4"
   run tile_pair          TPE=2 TS_PAIR=ends TS_TWIN=1 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
   run tile_pair_scrub    TPE=2 TS_PAIR=ends TS_SCRUB=1 TS_FEED_GAP=1,60 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+  # the same inside the decoder: dec_top with two engines of two tiles on tile rows of two to four columns, every way the
+  # host could pair them, each picture and each lane's CDFs against the model (tb/test_dec_pairs.py; docs/eight-columns.md
+  # section 13). _screen: palettes in both tiles of a pair and loop restoration, two superblocks a column; _inter and _tall:
+  # inter frames (test98: two tile rows; te4_tall: twelve superblock rows, one pairing for its
+  # length); _limit: the window build refuses a fifth column
+  run dec_top_pairs_screen SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_SEEDS=6 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" TS_NEED=palpairs=6,lrunits=1 python tb/runner.py dec_top test_dec_pairs
+  run dec_top_pairs_inter  SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_NEED=inter=1 TS_IVF="$ARGON/test98.obu" TS_FRAMES=1 python tb/runner.py dec_top test_dec_pairs
+  run dec_top_pairs_tall   SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_NEED=inter=1 TS_PAIRS=0+3/1+2 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" TS_FRAMES=1 python tb/runner.py dec_top test_dec_pairs
+  run dec_top_pairs_limit  TS_LIMIT_ONLY=1 TE=2 TPE=2 FBX=10 FBY=10 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 python tb/runner.py dec_top test_dec_pairs
   # inter frames through the whole decoder (stage 2a: translational MC, average / distance compound), references =
   # the model's pictures in the AXI memory model (tb/test_dec_inter.py); test10046 is the stage-2a-clean Argon stream
   run lf_edge_argon      TS_IVF="$ARGON/test10963.obu,$ARGON/test1057_6368.obu,$ARGON/test10446_512_421.obu" python tb/runner.py lf_edge   # frame 0s where the level fallback to the neighbour changes the picture (delta LF / segment features)
