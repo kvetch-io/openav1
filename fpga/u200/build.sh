@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build an Alveo bitstream (U200, or --card u250) of the decoder behind the AXI-Lite host interface, with the host side over PCIe
 # (XDMA): dec_host, its register map and host protocol (tb/host_regs.py).
-#   fpga/u200/build.sh <tag> [--card u200|u250] [--design decoder|memtest] [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1] [--rch2 0|1] [--pk10 0|1] [--itxu 0|1] [--ipl 4|8] [--nbq N] [--strategy NAME] [--threads N] [--board-repo DIR]
+#   fpga/u200/build.sh <tag> [--card u200|u250] [--design decoder|memtest] [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1|2] [--rch2 0|1] [--pk10 0|1] [--itxu 0|1] [--ipl 4|8] [--nbq N] [--strategy NAME] [--threads N] [--board-repo DIR]
 #   fpga/u200/build.sh --print [options]        the configuration line and nothing else
 #   fpga/u200/build.sh --sources                the decoder's source files, one a line, and nothing else (bin/chip_synth.sh)
 # There is one decoder configuration but for its picture size: the frame memory a window of 5 superblock rows, the
@@ -20,7 +20,7 @@
 #   --mhz 100       decoder clock (the frame memory runs at 2x); the MMCM dividers are computed from the DDR4
 #                   controller's 100 MHz user clock, so 50 / 80 / 100 / 125 / 160 / 200 work directly
 #   --ring 16       ref_fetch line buffers (reference rows in flight)
-#   --hw8 0         1: reference patches eight words a clock (dec_host HW8, K60-153); the configuration line names it only when set
+#   --hw8 0         1: reference patches eight words a clock (dec_host HW8, K60-153); 2: eight in, four groups a read (K60-94); the configuration line names it only when set
 #   --rch2 0        1: a read channel per reference fetcher (dec_host and rf_ddr_bridge RCH2, K60-162); named like --hw8
 #   --pk10 0        1: 10-bit pictures packed in DDR, 51 samples a beat (dec_host PK10, docs/packed-ref.md, K60-164; the
 #                   host reads CFG bit 3); named like --hw8
@@ -55,13 +55,13 @@ boards=$(grep "^$card " "$here/cards.txt" | awk '{print $3}')
 case "$size" in 1080p) fb=11;; 4k) fb=12;; *) echo "build.sh: --size is 1080p or 4k, not $size" >&2; exit 2;; esac
 # a strategy Vivado does not know fails two minutes into the build (2026-11-25: "Explore" for Performance_Explore, both images of a pair)
 case "$strategy" in default|Performance_*|Area_*|Congestion_*|Flow_*|Power_*) ;; *) echo "build.sh: unknown strategy $strategy (Performance_Explore, Performance_ExtraTimingOpt, ..., or default)" >&2; exit 2;; esac
-case "$hw8" in 0|1) ;; *) echo "build.sh: --hw8 is 0 or 1, not $hw8" >&2; exit 2;; esac
+case "$hw8" in 0|1|2) ;; *) echo "build.sh: --hw8 is 0, 1 or 2, not $hw8" >&2; exit 2;; esac
 case "$rch2" in 0|1) ;; *) echo "build.sh: --rch2 is 0 or 1, not $rch2" >&2; exit 2;; esac
 case "$pk10" in 0|1) ;; *) echo "build.sh: --pk10 is 0 or 1, not $pk10" >&2; exit 2;; esac
 case "$itxu" in 0|1) ;; *) echo "build.sh: --itxu is 0 or 1, not $itxu" >&2; exit 2;; esac
 case "$ipl" in 4|8) ;; *) echo "build.sh: --ipl is 4 or 8, not $ipl" >&2; exit 2;; esac
 case "$nbq" in [2-8]) ;; *) echo "build.sh: --nbq is 2 to 8, not $nbq" >&2; exit 2;; esac
-h8=""; if [ "$hw8" = 1 ]; then h8=" HW8=1"; fi
+h8=""; if [ "$hw8" != 0 ]; then h8=" HW8=$hw8"; fi
 if [ "$rch2" = 1 ]; then h8="$h8 RCH2=1"; fi
 if [ "$pk10" = 1 ]; then h8="$h8 PK10=1"; fi
 if [ "$itxu" = 1 ]; then h8="$h8 ITX_UNROLL=1"; fi
@@ -83,7 +83,7 @@ sources="$sources $here/dec_host_v.v $here/phase_gen_v.v"
 sources="$sources $here/rf_ddr_bridge.sv $here/rf_ddr_bridge_v.v"
 if [ $print = 1 ]; then echo "$config"; exit 0; fi
 if [ $sources_only = 1 ]; then for f in $sources; do echo "$f"; done; exit 0; fi
-[ -n "$tag" ] || { echo "usage: build.sh <tag> [--card u200|u250] [--design decoder|memtest] [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1] [--rch2 0|1] [--pk10 0|1] [--itxu 0|1] [--ipl 4|8] [--nbq N] [--strategy NAME] [--threads N] [--board-repo DIR] [--bd-only] | --print [options] | --sources" >&2; exit 2; }
+[ -n "$tag" ] || { echo "usage: build.sh <tag> [--card u200|u250] [--design decoder|memtest] [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1|2] [--rch2 0|1] [--pk10 0|1] [--itxu 0|1] [--ipl 4|8] [--nbq N] [--strategy NAME] [--threads N] [--board-repo DIR] [--bd-only] | --print [options] | --sources" >&2; exit 2; }
 out=$HOME/openav1-synth/$card-$tag
 # build.tcl's inputs, every one set here
 unset U200_TWIN U200_BD_ONLY

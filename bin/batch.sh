@@ -29,7 +29,7 @@ set -uo pipefail
 R=$HOME/openav1; N=$HOME/openav1-wt-next; here=$(cd "$(dirname "$0")" && pwd)
 # the standing image's options: the one copy. bin/gate.sh reads them (batch.sh standing) and builds its decoder with the
 # same feature parameters (build.sh --print names them), so the gate replays what the card runs (WF-45)
-STANDING="--size 4k --te 4 --ring 16 --rch2 1 --pk10 1 --itxu 1 --strategy Performance_Explore"      # u200-k4b790-5de5f28 (2026-12-04)
+STANDING="--size 4k --te 4 --ring 16 --hw8 2 --rch2 1 --pk10 1 --itxu 1 --strategy Performance_Explore"      # u200-k4b790-5de5f28 (2026-12-04)
 h() { git -C "$N" rev-parse --short HEAD; }
 nlog() { echo "$N/logs/nightly-next-$(h).txt"; }
 running() { pgrep -u "$USER" -f "tools/nightly.sh next-" > /dev/null; }

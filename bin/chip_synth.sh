@@ -121,7 +121,7 @@ srcs=; for f in $("$root/fpga/u200/build.sh" --sources); do case "$f" in */fpga/
 srcs="$srcs $root/synth/chip/URAM288.sv $root/synth/chip/sanity.sv"
 if [ "$target" = decoder ]; then
   top=dec_host
-  params=(FBX=12 FBY=12 ITX_LANES=2 ITX_UNROLL=1 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 SB128=1 TE=4 REF_RING=16 HW8=0 RCH2=1 PK10=1)
+  params=(FBX=12 FBY=12 ITX_LANES=2 ITX_UNROLL=1 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 SB128=1 TE=4 REF_RING=16 HW8=2 RCH2=1 PK10=1)
 else
   top=$target; params=()
 fi

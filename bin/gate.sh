@@ -42,7 +42,7 @@ source env.sh
 python3 tools/check_decl_order.py rtl/*.sv >> $L 2>&1 || { echo "ABORT: identifiers used before their declaration" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "decl order clean" >> $L
 # the decoder's feature parameters: the standing image's (see above). Every one must be a parameter of dec_host here.
-GOPTS=$($BIN/batch.sh standing) && FEAT=$(fpga/u200/build.sh --print $GOPTS | grep -oE "\b(HW8|RCH2|PK10|ITX_UNROLL)=1\b" | tr "\n" " " | sed "s/ $//") \
+GOPTS=$($BIN/batch.sh standing) && FEAT=$(fpga/u200/build.sh --print $GOPTS | grep -oE "\b(HW8=[12]|(RCH2|PK10|ITX_UNROLL)=1)\b" | tr "\n" " " | sed "s/ $//") \
   || { echo "ABORT: cannot read the standing options (bin/batch.sh standing, fpga/u200/build.sh --print)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 GSYN=""; GPAR=""
 for kv in $FEAT; do
