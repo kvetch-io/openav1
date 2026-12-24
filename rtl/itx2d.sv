@@ -18,8 +18,8 @@
 // the blocks with a residual have 16 coefficients or fewer, docs/tx-census.md, docs/recon-whatif.md candidate C.)
 //
 // Dequant and the row pass's results share one transpose memory (below; the Residual did too until v10): 32 x 64 elements
-// in 32 banks of 32 words with a registered read, skewed so that a pass reads the 32 elements of a row or column that can be non-zero, and writes all 64 of one,
-// in one access. Flips (FLIPADST) are applied by the reconstruction stage, not here.
+// in 32 banks of 32 words with a registered read, skewed so that a pass reads the 32 elements of a row or column that can
+// be non-zero, and the row pass writes all 64 of a row, in one access. Flips (FLIPADST) are applied by the reconstruction stage, not here.
 //
 // v2 (throughput): NLANES 1D engines run NLANES rows (then NLANES columns) at once. A group of rows is
 // loaded into the lanes one row per cycle, transformed (DCT4 5 cycles .. DCT64 65), and stored one row per
@@ -37,7 +37,7 @@
 // address, distributed RAM, 6-stage rotator) lands in rd_r and everything after it (valid-bit mask, rectangular
 // x2896 pre-scale, the engine's pk_in shift, the stream unit, the residual port) reads the register; the write
 // side (slot select, Round2, clamp, or the coefficient port) lands in wr_*_r and the rotator + bank write follow
-// from there. The residual port therefore answers one cycle after res_addr. Routed at 100 MHz the unregistered
+// from there. The residual port therefore answers one cycle after its address. Routed at 100 MHz the unregistered
 // paths were 21-25 logic levels (-0.5 .. -0.66 ns): dequant DSP -> clamp -> rotator -> bank, bank -> rotator ->
 // x2896 DSP -> pk_in, bank -> rotator -> recon add.
 //
@@ -65,7 +65,8 @@
 // levels, the store's register) against s_0 + 3 + (m - 1) max(G, levels) + levels + s_last. A valid bit and the
 // vector's index travel beside the data (st_v / st_i, then g_uq's shift register); pk_in, pk_out, the loader / engine /
 // store controllers and itx_lvl are not built. S_DC, S_FLAT, the memory and the ports are unchanged, and so is
-// ITX_UNROLL = 0. Cost rule: tools/recon_candidates/itx/f1_rtl_itx2d_unroll.json, held by tb/test_itx2d.py.
+// ITX_UNROLL = 0. Cost rule: tools/recon_candidates/itx/f1_rtl_itx2d_unroll.json; since v9 f2_rtl_itx2d_short.json, held by
+// tb/test_itx2d.py.
 //
 // v8 (chip gates, 2026-12-22, K60-135): the transpose memory was 64 banks of 64 x TW read asynchronously, rotated and
 // then registered (rd_r): on a chip 90,112 flip-flops and their read multiplexers, half of this block. It is now 32

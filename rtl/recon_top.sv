@@ -1858,7 +1858,7 @@ module recon_top
     assign aro0 = 8'sd0 - $signed({4'b0000, t.x[3:0]});
     // dequant visits the block's non-zero coefficients only (K60-201): its xt.nnz entries of the engine's coefficient
     // store, popped one a clock (registered read) -> position -> quantiser-matrix read -> dequant -> itx coefficient
-    // write at that position. The transform engine's array is cleared per block (itx_clr in X_CLR), so positions
+    // write at that position. The transform engine's array is cleared per block (itx_clr, beside its first pop), so positions
     // never written are zero. (Until then: the scan index 0 .. eob - 1 through a scan ROM here, each position read
     // from coef_rd's positional slots, a clock for every zero.)
     logic [10:0] dq_n;                                     // entries popped so far
