@@ -100,13 +100,13 @@ module ipred #(
     // (rp_addr, below); each consumer takes its values from its own ports. Reading the banks through a function
     // from many sites let Vivado merge the reads onto shared ports, and the netlist read zeros (LESSONS 2026-10-11).
     localparam int NRP = 2 * NL;
-    logic signed [9:0] rpA_a [NRP], rpL_a [NRP];        // edge index -2 .. 257
-    logic [9:0]        rp_eA [NRP], rp_eL [NRP];        // + EOFF: bank = [1:0], bank address = [8:2]
+    // The addresses are edge indices (-2 .. 257) + EOFF: bank = [1:0], bank address = [8:2]. Whoever forms an address adds
+    // EOFF to it, ahead of its lookahead register (K60-221: the addition stood here, between the state's select and the
+    // banks' read multiplexers, at the head of the block's slowest paths, into fi_m_r and s_prep).
+    logic [9:0]        rp_eA [NRP], rp_eL [NRP];
     logic [PW-1:0]     rpA_d [NRP], rpL_d [NRP];
     always_comb begin
         for (int q = 0; q < NRP; q++) begin
-            rp_eA[q] = 10'(rpA_a[q] + 10'sd2);
-            rp_eL[q] = 10'(rpL_a[q] + 10'sd2);
             case (rp_eA[q][1:0])
                 2'd0: rpA_d[q] = A0[rp_eA[q][8:2]];
                 2'd1: rpA_d[q] = A1[rp_eA[q][8:2]];
@@ -385,7 +385,7 @@ module ipred #(
     // the pass size with clamps; computed in front of the LUT-RAM address every cycle, the state decode, the clamp
     // compares, the RAM read, the filter arithmetic and the write-request mux formed one path (26 levels, -0.56 ns at
     // 80 MHz, 2026-10-17). The six indices the next cycle reads (ports 0..5, both sides) are computed where the
-    // sequencer sets the next k / pass size / state, into this register: 6 x signed 10-bit edge indices.
+    // sequencer sets the next k / pass size / state, into this register: 6 x 10-bit edge indices + EOFF.
     logic [59:0]   la_v;
     // the pass sizes (spec: numPx + 1 for the filter, numPx for the upsampler), from values latched at start
     logic [8:0]    ef_sz_a, ef_sz_l, up_n_a, up_n_l;
@@ -401,8 +401,8 @@ module ipred #(
         m0 = kk - 2; m1 = kk - 1; m3 = kk + 1; m4 = kk + 2;
         if (m0 < 0) m0 = 0; if (m1 < 0) m1 = 0;
         if (m3 > sz - 1) m3 = sz - 1; if (m4 > sz - 1) m4 = sz - 1;
-        r[0*10 +: 10] = 10'(m0 - 1); r[1*10 +: 10] = 10'(m1 - 1); r[2*10 +: 10] = 10'(kk - 1);
-        r[3*10 +: 10] = 10'(m3 - 1); r[4*10 +: 10] = 10'(m4 - 1); r[5*10 +: 10] = 10'(kk - 1);
+        r[0*10 +: 10] = 10'(m0 - 1 + EOFF); r[1*10 +: 10] = 10'(m1 - 1 + EOFF); r[2*10 +: 10] = 10'(kk - 1 + EOFF);
+        r[3*10 +: 10] = 10'(m3 - 1 + EOFF); r[4*10 +: 10] = 10'(m4 - 1 + EOFF); r[5*10 +: 10] = 10'(kk - 1 + EOFF);
         return r;
     endfunction
     // S_UP_* step kk (i = kk - 1) of numPx n: buf[i-2] (clamped to -1), buf[i-1], buf[i], buf[i+1] (clamped to n-1)
@@ -413,8 +413,8 @@ module ipred #(
         i = kk - 1;
         i0 = (i - 2 < -1) ? -1 : i - 2;
         i3 = (i + 1 > n - 1) ? n - 1 : i + 1;
-        r[0*10 +: 10] = 10'(i0); r[1*10 +: 10] = 10'(i - 1); r[2*10 +: 10] = 10'(i); r[3*10 +: 10] = 10'(i3);
-        r[4*10 +: 10] = 10'(-1); r[5*10 +: 10] = 10'(1);
+        r[0*10 +: 10] = 10'(i0 + EOFF); r[1*10 +: 10] = 10'(i - 1 + EOFF); r[2*10 +: 10] = 10'(i + EOFF); r[3*10 +: 10] = 10'(i3 + EOFF);
+        r[4*10 +: 10] = 10'(EOFF - 1); r[5*10 +: 10] = 10'(EOFF + 1);
         return r;
     endfunction
 
@@ -575,7 +575,7 @@ module ipred #(
             base  = (idx >> (6 - int'(up_l))) + (i << int'(up_l));
             l0 = base; l1 = base + 1;
         end
-        return {10'(a0), 10'(a1), 10'(l0), 10'(l1)};
+        return {10'(a0 + EOFF), 10'(a1 + EOFF), 10'(l0 + EOFF), 10'(l1 + EOFF)};
     endfunction
     // The lookahead sees every block constant live: the Z1 limit combinationally (maxb_r lags a cycle, which the
     // S_PIX read tolerated), and in S_SETUP the position / index values being loaded, since S_SETUP may enter
@@ -809,23 +809,19 @@ module ipred #(
         up_d2 = d2;
     end
 
-    // ---- read-port addresses by state (ports not named read address 0, harmlessly)
+    // ---- read-port addresses by state (+ EOFF). A port a state does not name reads S_PIX's lookahead address, harmlessly, so
+    // S_PIX itself needs no decoding; filter-intra goes by the block's flag (its only state that reads edges is S_FI)
     always_comb begin
-        for (int q = 0; q < NRP; q++) begin rpA_a[q] = '0; rpL_a[q] = '0; end
-        case (state)
-            S_FI: begin                                             // filter-intra taps from the edges
-                for (int t = 0; t < 5; t++) rpA_a[t] = 10'((j4 << 2) + t - 1);
-                for (int t = 0; t < 3; t++) rpL_a[t] = 10'((i2 << 1) - 1 + t);
-            end
-            S_PIX: begin
-                for (int l = 0; l < NL; l++)
-                    {rpA_a[2 * l], rpA_a[2 * l + 1], rpL_a[2 * l], rpL_a[2 * l + 1]} = {la_a0[l], la_a1[l], la_l0[l], la_l1[l]};
-            end
-            S_EF, S_UP_A, S_UP_L:                                       // the lookahead (ef_la / up_la), set with k
-                for (int q = 0; q < 6; q++) begin rpA_a[q] = la_v[q * 10 +: 10]; rpL_a[q] = la_v[q * 10 +: 10]; end
-            S_CORNER: begin rpL_a[0] = 10'sd0; rpA_a[0] = -10'sd1; rpA_a[1] = 10'sd0; end   // L[0], A[-1], A[0]
-            default: ;
-        endcase
+        for (int l = 0; l < NL; l++)
+            {rp_eA[2 * l], rp_eA[2 * l + 1], rp_eL[2 * l], rp_eL[2 * l + 1]} = {la_a0[l], la_a1[l], la_l0[l], la_l1[l]};
+        if (l_fi) begin                                             // filter-intra taps from the edges
+            for (int t = 0; t < 5; t++) rp_eA[t] = 10'((j4 << 2) + t - 1 + EOFF);
+            for (int t = 0; t < 3; t++) rp_eL[t] = 10'((i2 << 1) - 1 + t + EOFF);
+        end else if (state == S_EF || state == S_UP_A || state == S_UP_L) begin   // the lookahead (ef_la / up_la), set with k
+            for (int q = 0; q < 6; q++) begin rp_eA[q] = la_v[q * 10 +: 10]; rp_eL[q] = la_v[q * 10 +: 10]; end
+        end else if (state == S_CORNER) begin                       // L[0], A[-1], A[0]
+            rp_eL[0] = 10'(EOFF); rp_eA[0] = 10'(EOFF - 1); rp_eA[1] = 10'(EOFF);
+        end
     end
 
     // ------------------------------------------------------------------ sequencer
