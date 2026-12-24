@@ -1885,4 +1885,31 @@ module blk_syntax
             endcase
         end
     end
+`ifndef SYNTHESIS
+    // the find_mv_stack call taken apart (K60-41): [0] calls that a mode symbol follows, [1] their clocks from the last
+    // scanned entry (when the mode contexts are known) to done, [2] the clocks from done to the first state that needs
+    // the sorted stack, [3] what of the first could pass under the second, were the mode symbols asked for two clocks
+    // after the last entry: min(tail - 2, symbols)
+    logic [31:0] prof_mvs [0:3];
+    logic [7:0]  pm_tail, pm_tail_q, pm_syms;
+    logic        pm_in, pm_run;
+    always_ff @(posedge clk) begin
+        if (rst) begin prof_mvs <= '{default: 32'd0}; pm_in <= 1'b0; pm_run <= 1'b0; pm_tail <= 8'd0; end
+        else begin
+            if (u_mvs.st == u_mvs.M_SCAN) begin pm_in <= 1'b1; pm_tail <= 8'd1; end
+            else if (pm_in && pm_tail != 8'hFF) pm_tail <= pm_tail + 8'd1;
+            if (mvs_done) pm_in <= 1'b0;
+            if (st == S_MVS_W && mvs_done && mode_rd) begin
+                pm_run <= 1'b1; pm_syms <= 8'd0; pm_tail_q <= pm_tail;
+                prof_mvs[0] <= prof_mvs[0] + 32'd1; prof_mvs[1] <= prof_mvs[1] + 32'(pm_tail);
+            end else if (pm_run) begin
+                if (st == S_NEWMV_W || st == S_ZEROMV_W || st == S_REFMV_W || st == S_CMODE_W) pm_syms <= pm_syms + 8'd1;
+                else begin
+                    pm_run <= 1'b0; prof_mvs[2] <= prof_mvs[2] + 32'(pm_syms);
+                    prof_mvs[3] <= prof_mvs[3] + ((pm_tail_q < 8'd2) ? 32'd0 : (pm_tail_q - 8'd2 < pm_syms) ? 32'(pm_tail_q - 8'd2) : 32'(pm_syms));
+                end
+            end
+        end
+    end
+`endif
 endmodule

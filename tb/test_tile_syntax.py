@@ -54,7 +54,7 @@ ACK_DELAY = int(os.environ.get("TS_ACK_DELAY", "0"))
 # engine column is the tile's index in its frame. The bench reads every coefficient of a transform block before it
 # acknowledges it, so the clocks waiting for reconstruction here (prof_clk wait_recon) are the bench's, not a decoder's.
 PROF = os.environ.get("TS_PROF", "")
-PROF_FSMS = (("tile", "tile_syntax.sv", "t_t"), ("blk", "blk_syntax.sv", "st_t"), ("coef", "coef_rd.sv", "st_t"))
+PROF_FSMS = (("tile", "tile_syntax.sv", "t_t"), ("blk", "blk_syntax.sv", "st_t"), ("coef", "coef_rd.sv", "st_t"), ("mvs", "mv_stack.sv", "st_t"))
 PROF_CLK = ["wait_recon", "cdf_copy", "sb_hold", "symbol", "stage2_next_read", "stage2_no_read", "req_waits_msac", "row_read_coef",
             "row_read_ctl", "tile_end", "coef_no_symbol", "ctl_no_symbol"]
 PROF_KIND = ["all_zero", "eob_pt", "eob_extra", "eob_bit", "base_eob", "base", "range", "dc_sign", "sign", "golomb_len", "golomb_data",
@@ -74,9 +74,13 @@ def prof_enum(fname, tname):
 def prof_read(dut):
     out = {}
     for fsm, fname, tname in PROF_FSMS:
-        inst = dut if fsm == "tile" else (dut.u_blk if fsm == "blk" else dut.u_coef)
+        inst = {"tile": dut, "blk": dut.u_blk, "coef": dut.u_coef, "mvs": dut.u_blk.u_mvs}[fsm]
         for i, n_ in enumerate(prof_enum(fname, tname)):
             out[(fsm, n_)] = int(inst.perf_st[i].value)
+            if fsm == "blk":
+                out[("blk_sym", n_)] = int(inst.perf_sym[i].value)
+    for i, n_ in enumerate(("calls", "tail", "syms", "hidden")):
+        out[("prof_mvs", n_)] = int(dut.u_blk.prof_mvs[i].value)
     for i, n_ in enumerate(PROF_CLK):
         out[("prof_clk", n_)] = int(dut.prof_clk[i].value)
     for i, n_ in enumerate(PROF_KIND):
