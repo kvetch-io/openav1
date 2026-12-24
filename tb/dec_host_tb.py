@@ -196,13 +196,14 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
             idle = 0
         else:
             idle += 1
-            assert idle < idle_max, f"{tag}: no engine FIFO freed a word in {idle} loops of 64 clocks in a row"
+            assert idle < idle_max, f"{tag}: no engine FIFO freed a word in {idle} loops of 64 clocks in a row: lanes {lanes}, bytes pushed {pos} of {[len(d) for _, _, d in tiles]}"
             await ClockCycles(ax.clk, 64)
     for e in range(len(tiles)):                                      # (every engine's EOS went out with its last bytes; an empty tile's here)
         await ax.write(R_CTRL, ctrl0 | (lanes[e] << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
     cocotb.log.info(f"{tag}: all bytes pushed ({loops} loops), EOS set, status 0x{await ax.read(R_STATUS):08x}")
     # the done poll with a running log of STATUS (debugging the two-engine rows: the plain poll never returned)
     reads = 0
+    done_max = int(os.environ.get("TS_DONE_MAX", "2000000"))
     while True:
         st = await ax.read(R_STATUS)
         reads += 1
@@ -210,7 +211,8 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
             cocotb.log.info(f"{tag}: done poll read {reads}: status 0x{st:08x}")
         if st & (ST_TILE_DONE | ST_UNSUP):
             break
-        assert reads < 2_000_000, f"{tag}: no tile done after {reads} status reads (last 0x{st:08x})"   # ~5 s of simulated time: LR-heavy tall frames take > 8 ms after the last byte
+        # ~5 s of simulated time: LR-heavy tall frames take > 8 ms after the last byte. TS_DONE_MAX lowers it (K60-228)
+        assert reads < done_max, f"{tag}: no tile done after {reads} status reads (last 0x{st:08x}): lanes {lanes}, every byte pushed"
         await ClockCycles(ax.clk, 256)
     cocotb.log.info(f"{tag}: done poll finished after {reads} reads: status 0x{st:08x}")
     await ax.write(HR.R_TILE_ENG, 0)
