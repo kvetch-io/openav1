@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # gate.sh (2026-11-18; before: pf_gate_chain.sh and seven per-branch copies of it): the gate rung of a change. The whole
 # decoder (dec_host: FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, and the standing image's feature parameters,
-# SB128 and part) is synthesised out of context, its funcsim netlist is built under Verilator (vgate), and six recorded shards of up to
+# SB128 and part) is synthesised out of context, its funcsim netlist is built under Verilator (vgate), and six recorded shards (eight with TPE=2) of up to
 # 450k cycles are replayed against it: every
 # output of every cycle must equal what the RTL gave. The shards run as the card does: segment map, CDF rows and the
 # motion-field projection read from the areas in DDR.
 #   PFW=<detached worktree at the commit> PFTAG=<name> [PFM=<synth tag>] [CHG=CHG-n] nohup setsid bin/gate.sh &
+# A decoder that is not the standing image's: PFOPTS="<build.sh options>" after the standing ones, e.g. PFOPTS="--tpe 2" (K60-228:
+# one engine that takes two tile columns; two more shards with rows of two columns), with directories of its own so that
+# the standing decoder's recordings, netlist and Verilator build stay:
+#   PFOPTS="--tpe 2" PFM=tpe2 PFG=~/gate/dec_host9tpe2 BLK=dec_host9tpe2 PFW=... PFTAG=... nohup setsid bin/gate.sh &
 # Verdict and steps in ~/measure1080/pf_gate<PFTAG>.txt (last line PF_GATE_DONE or PF_GATE_ABORT); a ticket on the Builds
 # board, closed however the script ends. How:
 #   - the feature parameters (HW8 / RCH2 / PK10 / ITX_UNROLL) are the standing image's: bin/batch.sh holds its options
@@ -42,9 +46,10 @@ source env.sh
 python3 tools/check_decl_order.py rtl/*.sv >> $L 2>&1 || { echo "ABORT: identifiers used before their declaration" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "decl order clean" >> $L
 # the decoder's feature parameters: the standing image's (see above). Every one must be a parameter of dec_host here.
-GOPTS=$($BIN/batch.sh standing) && FEAT=$(fpga/u200/build.sh --print $GOPTS | grep -oE "\b(HW8=[12]|(RCH2|PK10|ITX_UNROLL)=1)\b" | tr "\n" " " | sed "s/ $//") \
+GOPTS=$($BIN/batch.sh standing)${PFOPTS:+ $PFOPTS} && FEAT=$(fpga/u200/build.sh --print $GOPTS | grep -oE "\b(HW8=[12]|(RCH2|PK10|ITX_UNROLL)=1|TPE=2)\b" | tr "\n" " " | sed "s/ $//") \
   || { echo "ABORT: cannot read the standing options (bin/batch.sh standing, fpga/u200/build.sh --print)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 GSYN=""; GPAR=""
+NSH=6; case " $FEAT " in *" TPE=2 "*) NSH=8;; esac   # recorded shards (SPECS below)
 for kv in $FEAT; do
   grep -qE "parameter int ${kv%=*}\b" rtl/dec_host.sv || { echo "ABORT: standing option $kv is not a parameter of rtl/dec_host.sv at this commit" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
   GSYN="$GSYN -g $kv"; GPAR="$GPAR --param $kv"
@@ -55,8 +60,8 @@ GSB=$(sed -nE "s/.*\bset sb128 ([01])\b.*/\1/p" fpga/u200/build.tcl | head -1); 
 [ -n "$GSB" ] && [ -n "$GPART" ] || { echo "ABORT: cannot read sb128 from fpga/u200/build.tcl or the part from fpga/u200/cards.txt" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "image build: SB128=$GSB part $GPART" >> $L
 # its ticket on the Builds board, closed when the script ends, however it ends (CHG=CHG-n links the change under test)
-BLD=$($BIN/vk build-open gate "gate $PFTAG $(git rev-parse --short HEAD)" --commit "$(git rev-parse --short HEAD)" --config "FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, SB128 $GSB, $GPART, ${FEAT:-no feature parameters}; 6 shards x up to 450000 cycles" --output "atium $L" --changes "${CHG:-}")
-gate_close() { [ -n "$BLD" ] || return 0; if [ "$(tail -1 $L)" = PF_GATE_DONE ]; then st=Passed; else st=Failed; fi; $BIN/vk build-close "$BLD" $st "$(grep -cE "0 mismatches -> PASS" $L) of 6 shards PASS; last lines: $(tail -3 $L | tr "\n" ";" | cut -c1-300)" > /dev/null; }
+BLD=$($BIN/vk build-open gate "gate $PFTAG $(git rev-parse --short HEAD)" --commit "$(git rev-parse --short HEAD)" --config "FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, SB128 $GSB, $GPART, ${FEAT:-no feature parameters}; $NSH shards x up to 450000 cycles" --output "atium $L" --changes "${CHG:-}")
+gate_close() { [ -n "$BLD" ] || return 0; if [ "$(tail -1 $L)" = PF_GATE_DONE ]; then st=Passed; else st=Failed; fi; $BIN/vk build-close "$BLD" $st "$(grep -cE "0 mismatches -> PASS" $L) of $NSH shards PASS; last lines: $(tail -3 $L | tr "\n" ";" | cut -c1-300)" > /dev/null; }
 trap gate_close EXIT
 # the synth directory and the recorded shards belong to ONE commit (2026-11-09: a relaunch after a fix kept the killed
 # synth of the previous commit and waited on it forever, and reused two of its recordings)
@@ -102,6 +107,8 @@ RT=gate_$PFTAG
 env $P TS_BUILD_TAG=$RT TS_BUILD_ONLY=1 python tb/runner.py dec_host test_dec_host_inter > $G/rec_build.log 2>&1 || { echo "ABORT: RTL build for the recordings failed: $(tail -2 $G/rec_build.log | tr '\n' ' ' | cut -c1-200)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "RTL build for the recordings done $(date -u +%H:%M)" >> $L
 SPECS=("${SP}a::$W/streams/inter/mf_small_8bit.ivf" "${SP}b::$W/streams/inter/inter2a_8bit.ivf" "${SP}c::$W/streams/inter/inter_obmc_8bit.ivf" "${SP}d::$A/test47.obu" "${SP}e::$A/test7588_6663.obu" "${SP}f::$W/streams/inter/inter_10bit.ivf")   # f: 10-bit inter (PK10's packed reads)
+# an engine of two tile columns (K60-228): pictures of one and of two columns, intra and inter, 8 and 10 bit; without TPE=2 their two-column frames are the model's only
+case " $FEAT " in *" TPE=2 "*) SPECS+=("${SP}g::$A/test8776_5417_882.obu" "${SP}h::$A/test2514.obu");; esac
 for spec in "${SPECS[@]}"; do IVF=${spec#*:}; IVF=${IVF#*:}; [ -f "$IVF" ] || { echo "ABORT: stream $IVF missing for ${spec%%:*}" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }; done   # before any launch
 shards=""; recs=""
 for spec in "${SPECS[@]}"; do
@@ -126,6 +133,8 @@ RF2=$(cs 's/.*rf2 AR ([0-9]+) .*/\1/'); PKR=$(( $(cs 's/.*rf AR [0-9]+ \(packed 
 echo "options in the recordings: rf2 AR handshakes $RF2, packed reference reads $PKR" >> $L
 for kv in $FEAT; do case $kv in
   RCH2=1) [ "$RF2" -gt 0 ] || { echo "ABORT: RCH2 is on and no recording reads on m_rf2_axi" >> $L; echo PF_GATE_ABORT >> $L; exit 1; };;
+  TPE=2) LN2=$(cs 's/.*lane 1 tile rows ([0-9]+).*/\1/;t;s/.*/0/'); echo "tile rows with a second lane: $LN2" >> $L
+         [ "$LN2" -gt 0 ] || { echo "ABORT: TPE is 2 and no recording starts a tile row on lane 1" >> $L; echo PF_GATE_ABORT >> $L; exit 1; };;
   PK10=1) [ "$PKR" -gt 0 ] || { echo "ABORT: PK10 is on and no recording reads a packed reference picture" >> $L; echo PF_GATE_ABORT >> $L; exit 1; };;
 esac; done
 # D. the synth, the funcsim netlist, one Verilator build, the shards in parallel

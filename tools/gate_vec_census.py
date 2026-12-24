@@ -8,18 +8,20 @@ option it sees in use, and a stream's name says nothing about what the decoder d
 its output cut to the replayed length (inputs and outputs, each concatenated MSB-first in list order). Prints one line:
 
   census <shard>: rf AR <n> (packed <n>), rf2 AR <n> (packed <n>), rf2 R beats <n>, REF_CFG writes <n> (PK10 bit <n>),
-  DMA_CFG PK10 writes <n>, cycles <n>
+  DMA_CFG PK10 writes <n>, cycles <n>[, lane 1 tile rows <n>]
 
 - rf / rf2 AR: read-address handshakes on m_rf_axi / m_rf2_axi (arvalid and arready in the same cycle); rf2 is the
   chroma lane's own channel, used only in an RCH2 build.
 - packed: those handshakes issued while the last REF_CFG write (0x604) had bit 1 set (REF_CFG_PK10, tb/host_regs.py):
   reference reads of packed 10-bit pictures, which only a PK10 build is told to make.
+- lane 1 tile rows: TILE_ENG writes (0x038) with bit 1 set, one before each such tile row; printed when there are any (a
+  one-engine decoder has a lane 1 only with TPE = 2, K60-228).
 - the host writes are the AXI-Lite write handshakes, address and data paired in order (dec_host takes them so).
 """
 import sys, argparse
 from collections import deque
 
-R_REF_CFG, R_DMA_CFG = 0x604, 0x180          # tb/host_regs.py
+R_REF_CFG, R_DMA_CFG, R_TILE_ENG = 0x604, 0x180, 0x038          # tb/host_regs.py
 REF_CFG_PK10, DMA_CFG_PK10 = 1 << 1, 1 << 1
 
 ap = argparse.ArgumentParser()
@@ -52,7 +54,7 @@ for n in need_i:
 for n in need_o:
     if n not in fo: sys.exit(f'gate_vec_census: output {n} is not recorded')
 
-rf = rf_p = rf2 = rf2_p = rf2_r = refw = refw_p = dmaw_p = cyc = 0
+rf = rf_p = rf2 = rf2_p = rf2_r = refw = refw_p = dmaw_p = ln1 = cyc = 0
 aw, wd = deque(), deque()
 packed = False
 with open(a.vin) as fin, open(a.vout) as fout:
@@ -72,5 +74,7 @@ with open(a.vin) as fin, open(a.vout) as fout:
                 refw += 1; packed = bool(d & REF_CFG_PK10); refw_p += packed
             elif ad == R_DMA_CFG and d & DMA_CFG_PK10:
                 dmaw_p += 1
+            elif ad == R_TILE_ENG and d & 2:
+                ln1 += 1
 print(f'census {a.shard}: rf AR {rf} (packed {rf_p}), rf2 AR {rf2} (packed {rf2_p}), rf2 R beats {rf2_r}, '
-      f'REF_CFG writes {refw} (PK10 bit {refw_p}), DMA_CFG PK10 writes {dmaw_p}, cycles {cyc}')
+      f'REF_CFG writes {refw} (PK10 bit {refw_p}), DMA_CFG PK10 writes {dmaw_p}, cycles {cyc}' + (f', lane 1 tile rows {ln1}' if ln1 else ''))
