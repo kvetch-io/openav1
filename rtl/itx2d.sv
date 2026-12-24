@@ -17,8 +17,8 @@
 // (2026-11-30: until then every row below 32 got a transform, whatever it held; over the five 4K clips 73-78 % of
 // the blocks with a residual have 16 coefficients or fewer, docs/tx-census.md, docs/recon-whatif.md candidate C.)
 //
-// Dequant and Residual share one transpose memory (below): 64 x 64 elements in 32 banks of 32 words with a registered
-// read, skewed so that a pass reads the 32 elements of a row or column that can be non-zero, and writes all 64 of one,
+// Dequant and the row pass's results share one transpose memory (below; the Residual did too until v10): 32 x 64 elements
+// in 32 banks of 32 words with a registered read, skewed so that a pass reads the 32 elements of a row or column that can be non-zero, and writes all 64 of one,
 // in one access. Flips (FLIPADST) are applied by the reconstruction stage, not here.
 //
 // v2 (throughput): NLANES 1D engines run NLANES rows (then NLANES columns) at once. A group of rows is
@@ -78,6 +78,13 @@
 // the clock after the last row is stored instead of finding the pipeline empty first; and `done` comes three clocks
 // before the residual may be read, the clocks the residual add takes from seeing it to its first address.
 //
+// v10 (throughput, 2026-12-24, K60-218): the residual has a store of its own, so the next block is loaded and transformed
+// while the last residual waits for its prediction and is added. The column pass writes there, not back into the transpose
+// memory, which holds coefficients and intermediates only (no rows below 32: 38 bits a word instead of 68). The store is
+// 16 banks of 64 words, a word four elements of one column 16 rows apart: a column is one write, any 16 consecutive
+// samples of a row are one read. A block of up to 32 columns takes half of it, block after block by turns (coef_buf,
+// res_buf); one of 64 columns takes all of it, unless its only coefficient is (0, 0).
+//
 // v3 (mappable): the transpose memory replaces the two register arrays (coef[32][32], res[64][64]) whose
 // random multi-row reads were a 64:1 mux per element and synthesised to several hundred thousand LUTs.
 // (v3 to v7) element (i, j) lived in bank (i + j) mod 64 at address i, so row i was "all banks, address i" and column j
@@ -99,6 +106,11 @@ module itx2d #(
     input  logic [9:0]    coef_addr,
     input  logic [TW-1:0] coef_data,
 
+    // the half of the residual store the block started now is written to, and the half the residual port reads. A block 64
+    // wide with more than (0, 0) needs both: it may start only when the residual before it has been read
+    input  logic          coef_buf = 1'b0,
+    input  logic          res_buf = 1'b0,
+
     // control
     input  logic          start,
     input  logic [4:0]    tx_sz,          // TX_4X4 .. TX_64X16 (spec order)
@@ -108,15 +120,13 @@ module itx2d #(
     output logic          busy,
     output logic          done,
 
-    // residual read port: addr = i*64 + j, from the THIRD clock after the one done is high in (K60-218: the last column is
-    // stored in the clock after done, and lands in the one after that); the data answer one cycle after the address
-    input  logic [11:0]   res_addr,
-    output logic [TW-1:0] res_data,
-    output logic [4*TW-1:0] res_data4,      // the aligned group of 4 columns containing res_addr
-    // A run of 16 columns of row res_addr[11:6] (K60-139), for a residual add that walks the picture in aligned runs of
+    // residual read port: a row, from the THIRD clock after the one done is high in (K60-218: the last column is stored in the
+    // clock after done, and lands in the one after that)
+    input  logic [5:0]    res_row,
+    // A run of 16 columns of row res_row (K60-139), for a residual add that walks the picture in aligned runs of
     // 16 samples: lane m is column c = res_off + m of the block (res_off: the run's first sample minus the block's,
     // -12 .. res_tw - 4 in steps of 4), or column res_tw - 1 - c with res_flip (the horizontally flipped transforms);
-    // res_be16[m] says that c lies inside the block (0 .. res_tw - 1). Answered the cycle after, like res_data.
+    // res_be16[m] says that c lies inside the block (0 .. res_tw - 1). Answered the cycle after.
     input  logic signed [7:0] res_off = '0,
     input  logic          res_flip = 1'b0,
     input  logic [6:0]    res_tw = 7'd4,
@@ -175,25 +185,18 @@ module itx2d #(
     endfunction
 
     // ---------------------------------------------------------------- transpose memory
-    // Element (i, j) is in bank (i + j) mod 32 at address i mod 32, in the part of the word its quadrant names:
-    //   A  i < 32,  j < 32    coefficients, intermediates, residuals
-    //   B  i < 32,  j >= 32   intermediates and residuals (blocks 64 wide)
-    //   C  i >= 32, j < 32    residuals (blocks 64 high)
-    //   D  i >= 32, j >= 32   residuals (64x64)
-    // Elements j and j + 32 of a row lie in one word (A, B), and so do elements i and i + 32 of a column (A, C or B, D):
-    // a row or column of 64 is one write to every bank. A pass reads 32 elements a clock, one part of every word: rows
-    // hold coefficients left of column 32 only, columns hold intermediates above row 32 only.
+    // Element (i, j), i < 32, is in bank (i + j) mod 32 at address i, in the part of the word its half of the row names:
+    //   A  j < 32    coefficients, intermediates
+    //   B  j >= 32   intermediates (blocks 64 wide)
+    // A row of 64 is one write to every bank. A pass reads 32 elements a clock, one part of every word: rows hold coefficients left of column 32 only, columns hold intermediates above row 32 only.
     // Widths, from what is stored, for every bit depth up to 12 (checked at the write port in simulation): a coefficient
-    // has BitDepth + 8 = 20 bits (the caller clamps it); an intermediate is clamped to max(BitDepth + 6, 16) = 18 bits; a
-    // column's element of 32 or more is the output of the 64-point DCT, clamped to 18 bits by its last level, then
-    // Round2 by 4: 15 bits.
+    // has BitDepth + 8 = 20 bits (the caller clamps it); an intermediate is clamped to max(BitDepth + 6, 16) = 18 bits.
     localparam int MA = (TW < 20) ? TW : 20;
     localparam int MB = (TW < 18) ? TW : 18;
-    localparam int MC = (TW < 15) ? TW : 15;
-    localparam int MWD = MA + MB + 2 * MC;                 // a word: {D, C, B, A}
+    localparam int MWD = MA + MB;                          // a word: {B, A}
     typedef logic [MA-1:0] vec_t [32];
-    logic [31:0]    tm_we_a, tm_we_b, tm_we_c, tm_we_d;
-    logic [4:0]     tm_waddr [32], tm_raddr [32];
+    logic [31:0]    tm_we_a, tm_we_b;
+    logic [4:0]     tm_waddr, tm_raddr [32];             // only rows are written: one address
     logic [MWD-1:0] tm_wdata [32], tm_q [32];
     genvar gb;
     generate
@@ -202,13 +205,13 @@ module itx2d #(
             logic [MWD-1:0] q;
             assign tm_q[gb] = q;
             // A write enable a bit, spelled out. Written as four part writes (mem[a][lo +: width] <= ..) Vivado 2025.2.1 took
-            // them for byte writes of ONE width, the first part's 20: bits 38, 39 got B's enable and 53 .. 59 C's, so 64-wide
-            // and 64-high blocks came out wrong (Synth 8-7032 is its only word on it). No RTL suite can see that: the netlist
+            // them for byte writes of ONE width, the first part's 20 (there were four parts then): bits got the wrong part's
+            // enable, and 64-wide and 64-high blocks came out wrong (Synth 8-7032 is its only word on it). No RTL suite can see that: the netlist
             // replay did, 2026-12-22.
             logic [MWD-1:0] bwe;
-            assign bwe = {{MC{tm_we_d[gb]}}, {MC{tm_we_c[gb]}}, {MB{tm_we_b[gb]}}, {MA{tm_we_a[gb]}}};
+            assign bwe = {{MB{tm_we_b[gb]}}, {MA{tm_we_a[gb]}}};
             always_ff @(posedge clk) begin
-                for (int k = 0; k < MWD; k++) if (bwe[k]) mem[tm_waddr[gb]][k] <= tm_wdata[gb][k];
+                for (int k = 0; k < MWD; k++) if (bwe[k]) mem[tm_waddr][k] <= tm_wdata[gb][k];
                 q <= mem[tm_raddr[gb]];
             end
         end
@@ -235,46 +238,27 @@ module itx2d #(
         end
         return t;
     endfunction
-    // read side: mode/index chosen by the sequencer (loading a vector) or the residual port (otherwise). The answer
-    // is a window of 32 consecutive elements, rd_vec[k] = element k of the row / column loaded, or column rd_c0 + k of
-    // the residual row (the port's 16 columns are k = 0 .. 15).
-    logic        rd_pass;               // a pass reads (the residual port otherwise)
+    // read side: rd_vec[k] = element k of row / column rd_s
     logic        rd_col;                // 0: row s, 1: column s
     logic [5:0]  rd_s;
-    logic [5:0]  rd_c0;                 // the residual window's first column (modulo 64: -12 .. -1 are masked by res_be16)
-    logic [31:0] rd_hi;                 // the bank's element lies in column 32 or beyond (B, D)
-    logic [31:0] rd_lt;
-    logic [31:0] rd_hi_r;
-    logic        rd_low_r;              // ... in row 32 or below (C, D)
+    logic        rd_hi_r;               // the column lies in B
     logic [4:0]  rd_rot_r;
     vec_t        rd_vec;
-    always_comb begin
-        for (int b = 0; b < 32; b++) tm_raddr[b] = rd_col ? 5'(b - 32'(rd_s[4:0])) : rd_s[4:0];
-        // window columns are c0 .. c0 + 31: the one that is j modulo 32 lies past the next multiple of 32 if j < c0 mod 32;
-        // bank b holds the column that is b - s modulo 32, so the flags of the columns are rotated by the row
-        for (int j = 0; j < 32; j++) rd_lt[j] = (5'(j) < rd_c0[4:0]) ^ rd_c0[5];
-        rd_hi = rd_pass ? {32{rd_col & rd_s[5]}} : 32'(({rd_lt, rd_lt} << rd_s[4:0]) >> 32);
-    end
+    always_comb for (int b = 0; b < 32; b++) tm_raddr[b] = rd_col ? 5'(b - 32'(rd_s[4:0])) : rd_s[4:0];
     always_ff @(posedge clk) begin
-        rd_hi_r  <= rd_hi;
-        rd_low_r <= !rd_pass && rd_s[5];
-        rd_rot_r <= rd_pass ? rd_s[4:0] : rd_s[4:0] + rd_c0[4:0];
+        rd_hi_r  <= rd_col && rd_s[5];
+        rd_rot_r <= rd_s[4:0];
     end
-    logic signed [MA-1:0] rd_l [32], rd_h [32];     // each bank's element of the row half: left of column 32, right of it
     always_comb begin
         vec_t sel;
-        for (int b = 0; b < 32; b++) begin
-            rd_l[b] = rd_low_r ? MA'($signed(tm_q[b][MA + MB +: MC]))      : tm_q[b][0 +: MA];
-            rd_h[b] = rd_low_r ? MA'($signed(tm_q[b][MA + MB + MC +: MC])) : MA'($signed(tm_q[b][MA +: MB]));
-            sel[b]  = rd_hi_r[b] ? rd_h[b] : rd_l[b];
-        end
+        for (int b = 0; b < 32; b++) sel[b] = rd_hi_r ? MA'($signed(tm_q[b][MA +: MB])) : tm_q[b][0 +: MA];
         rd_vec = rot_left(sel, rd_rot_r);
     end
-    // write side: a whole vector (row or column s, wr_all) from the store states, or one element of row s from the
-    // coefficient port (wr_one: its value stands in every lane, its bank is wr_b), registered before the rotators and
-    // the bank write. Nothing reads a row / column in the cycle its write lands: the passes read other rows / columns
-    // than they store, S_GSZ separates the row pass from the column pass and S_DONE separates the last store from the
-    // residual reads.
+    // write side: a whole vector (row s here, column s into the residual store: wr_all) from the store states, or one element
+    // of row s from the coefficient port (wr_one: its value stands in every lane, its bank is wr_b), registered before the rotators and
+    // the bank write. Nothing reads a row in the cycle its write lands: the row pass reads other rows than it stores, and
+    // the column pass begins the clock after the last row's write.
+    logic                 wr_flat, wr_flat_r;       // row 0 of a residual whose rows are all alike, into the residual store
     logic                 wr_col, wr_col_r, wr_all, wr_all_r, wr_one, wr_one_r;
     logic [5:0]           wr_s, wr_s_r;
     logic [4:0]           wr_b, wr_b_r;
@@ -282,6 +266,7 @@ module itx2d #(
     vec_t                 wr_lo_r, wr_hi_r;         // elements 0 .. 31, 32 .. 63 (MB bits, sign-extended: the top bits are copies)
     always_ff @(posedge clk) begin
         wr_col_r <= wr_col;
+        wr_flat_r <= wr_flat && !rst;
         wr_s_r   <= wr_s;
         wr_b_r   <= wr_b;
         wr_all_r <= wr_all && !rst;
@@ -295,14 +280,105 @@ module itx2d #(
         vec_t wlo, whi;
         wlo = rot_right(wr_lo_r, wr_s_r[4:0]);                              // element b - s lands in bank b
         whi = rot_right(wr_hi_r, wr_s_r[4:0]);
+        tm_waddr = wr_s_r[4:0];
         for (int b = 0; b < 32; b++) begin
-            tm_waddr[b] = wr_col_r ? 5'(b - 32'(wr_s_r[4:0])) : wr_s_r[4:0];
-            tm_we_a[b]  = (wr_all_r && !(wr_col_r && wr_s_r[5])) || (wr_one_r && wr_b_r == 5'(b));
-            tm_we_b[b]  = wr_all_r && (!wr_col_r || wr_s_r[5]);
-            tm_we_c[b]  = wr_all_r && wr_col_r && !wr_s_r[5];
-            tm_we_d[b]  = wr_all_r && wr_col_r && wr_s_r[5];
-            tm_wdata[b] = {MC'(whi[b]), MC'(whi[b]), wr_col_r ? MB'(wlo[b]) : MB'(whi[b]), wlo[b]};
+            tm_we_a[b]  = (wr_all_r && !wr_col_r && !wr_flat_r) || (wr_one_r && wr_b_r == 5'(b));
+            tm_we_b[b]  = wr_all_r && !wr_col_r && !wr_flat_r;
+            tm_wdata[b] = {MB'(whi[b]), wlo[b]};
         end
+    end
+
+    // ---------------------------------------------------------------- residual store (K60-218)
+    // Element (i, j) is in bank (i + j) mod 16 at address j (its top bit is the block's half unless the block is 64 wide and
+    // not flat), in part i / 16 of the word. A flat block keeps row 0 only: columns 0 .. 15 in part 0, 16 .. 31 in part 1 of
+    // the first 16 words, and a flat block 64 wide has one value everywhere (S_DC), so column bit 5 does not matter.
+    // Widths, checked at the write port in simulation: a residual has at most 18 bits, but in a lossless 4x4 block, whose
+    // columns are not rounded down, up to 20 (part 0); rows from 32 on come from the 64-point DCT, clamped to 18 bits by its
+    // last level, then Round2 by 4: 15 bits.
+    localparam int MC = (TW < 15) ? TW : 15;
+    localparam int RWD = MA + MB + 2 * MC;                 // a word: rows {48.., 32.., 16.., 0..}
+    logic           l_buf;              // the running block's half
+    logic [1:0]     vflat;              // of the block in either half: every row of the residual equals row 0 (S_FLAT, S_DC)
+    logic           l_wide;             // the running block is 64 wide
+    logic [5:0]     rs_c0;              // the window's first column (modulo 64: -12 .. -1 are masked by res_be16)
+    logic [3:0]     rs_row4;            // the row, modulo 16 (0 if flat)
+    logic           rs_flat, rs_flat_r;
+    logic [1:0]     rs_part_r;
+    logic [3:0]     rs_rot_r;
+    logic [15:0]    rs_c4_r;            // each bank's column, bit 4 (a flat block's part)
+    logic [5:0]     rs_raddr [16], rs_waddr [16];
+    logic [RWD-1:0] rs_wdata [16], rs_q [16];
+    generate
+        for (gb = 0; gb < 16; gb++) begin : g_res
+            (* ram_style = "distributed" *) logic [RWD-1:0] mem [0:63];
+            logic [RWD-1:0] q;
+            assign rs_q[gb] = q;
+            always_ff @(posedge clk) begin
+                if (wr_all_r && (wr_col_r || wr_flat_r)) mem[rs_waddr[gb]] <= rs_wdata[gb];
+                q <= mem[rs_raddr[gb]];
+            end
+        end
+    endgenerate
+    typedef logic [RWD-1:0] rword_t [16];
+    typedef logic signed [MA-1:0] rvec_t [16];
+    function automatic rword_t rot16_right(input rword_t v, input logic [3:0] s);   // out[b] = in[(b - s) mod 16]
+        rword_t t;
+        t = v;
+        for (int st = 0; st < 4; st++) if (s[st]) begin
+            rword_t u;
+            for (int k = 0; k < 16; k++) u[k] = t[(k + 16 - (1 << st)) % 16];
+            t = u;
+        end
+        return t;
+    endfunction
+    function automatic rvec_t rot16_left(input rvec_t v, input logic [3:0] s);      // out[k] = in[(k + s) mod 16]
+        rvec_t t;
+        t = v;
+        for (int st = 0; st < 4; st++) if (s[st]) begin
+            rvec_t u;
+            for (int k = 0; k < 16; k++) u[k] = t[(k + (1 << st)) % 16];
+            t = u;
+        end
+        return t;
+    endfunction
+    always_comb begin                   // write: the four parts turn together, by the column
+        rword_t v;
+        for (int k = 0; k < 16; k++) v[k] = {MC'(wr_hi_r[16 + k]), MC'(wr_hi_r[k]), MB'(wr_lo_r[16 + k]), wr_lo_r[k]};
+        rs_wdata = rot16_right(v, wr_s_r[3:0]);                     // (a flat block's row 0 comes with wr_s = 0)
+        for (int b = 0; b < 16; b++) begin
+            rs_waddr[b] = wr_flat_r ? {l_buf, 1'b0, 4'(b)} : {l_wide ? wr_s_r[5] : l_buf, wr_s_r[4:0]};
+        end
+    end
+    always_comb begin                   // read: every bank's column of the window
+        rs_flat = vflat[res_buf];
+        rs_row4 = rs_flat ? 4'd0 : res_row[3:0];
+        // the window: columns res_off .. res_off + 15, or their mirror images in ascending order
+        rs_c0 = res_flip ? 6'(res_tw) - 6'd16 - 6'(res_off) : 6'(res_off);
+    end
+    logic [5:0] rs_col [16];
+    always_comb for (int b = 0; b < 16; b++) begin
+        logic [3:0] lo;
+        lo = 4'(b) - rs_row4;
+        rs_col[b]   = {rs_c0[5:4] + 2'(lo < rs_c0[3:0]), lo};
+        rs_raddr[b] = {(res_tw[6] && !rs_flat) ? rs_col[b][5] : res_buf, rs_col[b][4] && !rs_flat, lo};
+    end
+    always_ff @(posedge clk) begin
+        rs_flat_r <= rs_flat;
+        rs_part_r <= res_row[5:4];
+        rs_rot_r  <= rs_row4 + rs_c0[3:0];
+        for (int b = 0; b < 16; b++) rs_c4_r[b] <= rs_col[b][4];
+    end
+    rvec_t rs_vec;
+    always_comb begin
+        rvec_t v;
+        for (int b = 0; b < 16; b++)
+            case (rs_flat_r ? {1'b0, rs_c4_r[b]} : rs_part_r)
+                2'd0:    v[b] = rs_q[b][0 +: MA];
+                2'd1:    v[b] = MA'($signed(rs_q[b][MA +: MB]));
+                2'd2:    v[b] = MA'($signed(rs_q[b][MA + MB +: MC]));
+                default: v[b] = MA'($signed(rs_q[b][MA + MB + MC +: MC]));
+            endcase
+        rs_vec = rot16_left(v, rs_rot_r);
     end
 
     // coefficient valid bitmap (the array is never cleared; a row read masks with its valid bits)
@@ -391,7 +467,6 @@ module itx2d #(
     assign st_cur = s_idx + 6'(s_gsz) - 6'd1 - 6'(s_g);
     // the shortcuts
     logic [2:0] fcnt;                   // step of S_FLAT / S_DC
-    logic       vflat;                  // every row of the Residual equals row 0 (set by S_FLAT / S_DC, until the next start)
     logic       fl;                     // the read port and the pre-scale multipliers serve S_FLAT
     assign fl = (state == S_FLAT);
 
@@ -497,8 +572,6 @@ module itx2d #(
     assign ld_idx = (state == S_STRM) ? ri : fl ? 7'd0 : l_idx;
     logic [6:0]  rd_idx_r;
     logic [31:0] cv_row_r;
-    logic [5:0]  res_lo_r;
-    logic [4:0]  res_row_r;
     logic signed [7:0] res_off_r;
     logic        res_flip_r;
     logic [6:0]  res_tw_r;
@@ -506,7 +579,6 @@ module itx2d #(
         res_off_r <= res_off; res_flip_r <= res_flip; res_tw_r <= res_tw;
         rd_idx_r <= ld_idx;
         cv_row_r <= cv[ld_idx[4:0]];
-        res_lo_r <= res_addr[5:0]; res_row_r <= rd_s[4:0];
     end
     // loaded vector for the row / column just read: a coefficient row (valid bits, size, rectangular pre-scale), a
     // residual column (rows below h), or in S_FLAT row 0 of the row pass's output times 2896 (the column pass of a
@@ -532,32 +604,18 @@ module itx2d #(
             ld_vec_f[k*TW +: TW] = TW'(ld_vec[k]);
         end
     end
-    // read port select: the sequencer during a pass (in S_ENG always the next vector to load: a read has no effect
-    // until ldp_v shifts it in), the residual port otherwise (row 0 for every row when the block is flat)
+    // read port select (in S_ENG always the next vector to load: a read has no effect until ldp_v shifts it in)
     always_comb begin
-        rd_pass = 1'b1;
-        if (state == S_ENG) begin rd_col = col; rd_s = l_idx[5:0]; end
-        else if (state == S_STRM) begin rd_col = col; rd_s = ri[5:0]; end
+        rd_col = col; rd_s = ri[5:0];
+        if (state == S_ENG) rd_s = l_idx[5:0];
         else if (fl) begin rd_col = 1'b0; rd_s = 6'd0; end
-        else begin rd_pass = 1'b0; rd_col = 1'b0; rd_s = vflat ? 6'd0 : res_addr[11:6]; end
-        // the window of the residual port: columns res_off .. res_off + 15, or their mirror images in ascending order
-        rd_c0 = res_flip ? 6'(res_tw) - 6'd16 - 6'(res_off) : 6'(res_off);
-    end
-    // the aligned group of four at res_addr, its own selection from the banks (the decoder reads res_data16 only)
-    always_comb begin
-        for (int l = 0; l < 4; l++) begin
-            logic [4:0] b;
-            b = {res_lo_r[4:2], 2'(l)} + res_row_r;
-            res_data4[l*TW +: TW] = TW'(res_lo_r[5] ? rd_h[b] : rd_l[b]);
-        end
-        res_data = res_data4[32'(res_lo_r[1:0])*TW +: TW];
     end
     always_comb begin
         for (int m = 0; m < 16; m++) begin
             logic signed [8:0] c;
             c  = 9'(res_off_r) + 9'(m);
             res_be16[m] = (c >= 0) && (c < $signed({2'b00, res_tw_r}));
-            res_data16[m*TW +: TW] = res_be16[m] ? TW'($signed(res_flip_r ? rd_vec[15 - m] : rd_vec[m])) : '0;
+            res_data16[m*TW +: TW] = res_be16[m] ? TW'($signed(res_flip_r ? rs_vec[15 - m] : rs_vec[m])) : '0;
         end
     end
 
@@ -627,7 +685,8 @@ module itx2d #(
         logic [2:0] st_sh;
         wr_col = col; wr_s = (state == S_STRM || UNR) ? sto_i : st_cur; wr_all = 1'b0; wr_one = 1'b0;
         wr_b = coef_addr[9:5] + coef_addr[4:0];
-        if (fl || state == S_DC) begin wr_col = 1'b0; wr_s = 6'd0; end
+        wr_flat = fl || (state == S_DC);
+        if (wr_flat) begin wr_col = 1'b0; wr_s = 6'd0; end
         st_sh  = col ? (l_lossless ? 3'd0 : 3'd4) : 3'(l_rowshift);
         for (int k = 0; k < 64; k++) begin
             logic signed [TW-1:0] v;
@@ -669,7 +728,7 @@ module itx2d #(
             in_full <= 1'b0;
             e_per   <= '0;
             s_on    <= 1'b0;
-            vflat   <= 1'b0;
+            vflat   <= '0;
             fcnt    <= '0;
         end else begin
             case (state)
@@ -685,7 +744,9 @@ module itx2d #(
                     col_cls_l  <= col_cls;
                     col        <= 1'b0;
                     busy       <= 1'b1;
-                    vflat      <= 1'b0;
+                    vflat[coef_buf] <= 1'b0;
+                    l_buf      <= coef_buf;
+                    l_wide     <= (log2w == 3'd6);
                     fcnt       <= (dc_ok && !rect_c) ? 3'd1 : 3'd0;
                     dc_v       <= dc_x;
                     state      <= dc_ok ? S_DC : UNR ? S_STRM : S_GSZ;
@@ -785,7 +846,7 @@ module itx2d #(
                     fcnt <= fcnt + 3'd1;
                     if (fcnt == 3'd1) ld_row <= ld_vec;
                     done <= UNR && (fcnt == 3'd0);
-                    if (fcnt == 3'd2) begin vflat <= 1'b1; busy <= !UNR; state <= UNR ? S_IDLE : S_DONE; end
+                    if (fcnt == 3'd2) begin vflat[l_buf] <= 1'b1; busy <= !UNR; state <= UNR ? S_IDLE : S_DONE; end
                 end
                 // ---- the block of one coefficient (the chain above)
                 S_DC: begin
@@ -793,7 +854,7 @@ module itx2d #(
                     if (fcnt == 3'd0 || fcnt == 3'd1 || fcnt == 3'd3) dc_v <= dc_r12;
                     if (fcnt == 3'd2) dc_v <= dc_row;
                     done <= UNR && (fcnt == 3'd2);
-                    if (fcnt == 3'd4) begin vflat <= 1'b1; busy <= !UNR; state <= UNR ? S_IDLE : S_DONE; end
+                    if (fcnt == 3'd4) begin vflat[l_buf] <= 1'b1; busy <= !UNR; state <= UNR ? S_IDLE : S_DONE; end
                 end
                 S_DONE: begin
                     done  <= 1'b1;
@@ -820,13 +881,13 @@ module itx2d #(
     always_ff @(posedge clk) if (!rst) begin
         if (wr_one && TW'($signed(MA'(wr_vec[0]))) != wr_vec[0]) $fatal(1, "itx2d: coefficient %0d does not fit %0d bits", wr_vec[0], MA);
         if (wr_all) for (int k = 0; k < 32; k++) begin
-            if (TW'($signed(MA'(wr_vec[k]))) != wr_vec[k] || (wr_col && wr_s[5] && TW'($signed(MB'(wr_vec[k]))) != wr_vec[k])
+            if (TW'($signed(MA'(wr_vec[k]))) != wr_vec[k] || (wr_col && k >= 16 && TW'($signed(MB'(wr_vec[k]))) != wr_vec[k])
                 || TW'($signed(MB'(wr_vec[32 + k]))) != wr_vec[32 + k] || (wr_col && TW'($signed(MC'(wr_vec[32 + k]))) != wr_vec[32 + k]))
                 $fatal(1, "itx2d: element %0d or %0d of the vector stored (%0d, %0d) does not fit its part of the word", k, 32 + k, wr_vec[k], wr_vec[32 + k]);
         end
         if ((state == S_STRM && ri < real_cnt) || (state == S_ENG && (l_on || go)) || fl)
             for (int b = 0; b < 32; b++)
-                if ((tm_we_a[b] || tm_we_b[b] || tm_we_c[b] || tm_we_d[b]) && tm_waddr[b] == tm_raddr[b] && !(fl && fcnt != 3'd0))
+                if ((tm_we_a[b] || tm_we_b[b]) && tm_waddr == tm_raddr[b] && !(fl && fcnt != 3'd0))
                     $fatal(1, "itx2d: bank %0d address %0d read by a pass and written in one clock", b, tm_raddr[b]);
     end
     // ITX_UNROLL: there is no engine pass, and a streamed pass never stores a vector it has not read (the store is
