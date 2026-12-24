@@ -115,7 +115,12 @@ module tile_syntax
             in_ready = '0; in_ready[tile] = m_ready;
         end
     end else begin : g_one
-        assign ht = hdr;
+        // The bounds through a register here as well (K60-221): tile_engines picks them with a multiplexer, and that -> the
+        // block's availability -> its CDF's address -> the store's forwarding compare was the engine's slowest path. They
+        // belong to the tile and are first read in T_SB, over a thousand clocks (T_INIT's CDF copy) after the start.
+        logic [MIW-1:0] cs_q, ce_q;
+        always_ff @(posedge clk) begin cs_q <= hdr.mi_col_start; ce_q <= hdr.mi_col_end; end
+        always_comb begin ht = hdr; ht.mi_col_start = cs_q; ht.mi_col_end = ce_q; end
         assign m_data = in_data; assign m_valid = in_valid; assign m_eos = in_eos; assign in_ready = m_ready;
         logic unused; assign unused = ^{1'b0, col_end_b};
     end
@@ -590,6 +595,13 @@ module tile_syntax
                 pgap <= 32'd0;
             end else if (p_own) pgap <= pgap_now;
         end
+    end
+`endif
+`ifndef SYNTHESIS
+    if (TPE == 1) begin : g_bounds
+        always_ff @(posedge clk)
+            if (!rst && st != T_IDLE && st != T_INIT && (ht.mi_col_start != hdr.mi_col_start || ht.mi_col_end != hdr.mi_col_end))
+                $fatal(1, "tile_syntax: the tile's columns changed while it is decoded");
     end
 `endif
 endmodule
