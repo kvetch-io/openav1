@@ -532,6 +532,7 @@ First start to last done: 3,294,245 clocks. 132 hand-offs between lanes waited 0
 
 The first 8-column inter frame, frame 4 of the same clip (34,451 tile bytes, 6,039 inter blocks), is identical too: 811,496,
 795,666, 739,493 and 212,935 clocks, 2,586,665 from first start to last done, again no wait at a hand-off.
+
 **The model is slow at 2160p**: 3.5 minutes for this frame, and a run that asks for frame n has the model decode every
 frame before it. Two earlier runs asked for frames 4 and 5 of a 500-frame file and were stopped before their first tile row.
 
@@ -553,5 +554,6 @@ FIFOs) and `dec_host_lanes` (te4_tall) are the two that see these; `host_lanes_u
 The worst path stays inside the engines. The arbiter's own logic, with the walk through the lane table, needs 1.314 ns at 17b163d,
 1.386 with `TPE = 1` and 1.561 with `TPE = 2`. `TPE = 2` adds 1.48 Mbit of memory.
 The whole decoder with `TPE = 1` and 2 is being synthesised.
+
 Still to measure: 8-column frames on the card; whether the row store must be doubled (section 6: 0.2 to 5 % of the
 rows of two neighbours do not fit); pairing by size against neighbours.
