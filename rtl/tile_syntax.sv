@@ -536,7 +536,7 @@ module tile_syntax
 `ifndef SYNTHESIS
     // Entropy profile (simulation only, K60-186, docs/entropy-floor.md; read through the hierarchy by
     // tb/test_tile_syntax.py with TS_PROF). Nothing here is read by the design.
-    //   prof_clk   every clock of a tile in one class: 0 the block waits for reconstruction (S_TX_EMIT, S_HOLD), 1 the
+    //   prof_clk   every clock of a tile in one class: 0 the block waits for reconstruction (blk_syntax prof_wait), 1 the
     //              CDF copy at the tile's start, 2 a superblock start held (sb_hold), 3 msac takes a request (a symbol
     //              is decoded), 4 msac's second stage with the next symbol's row read in the same clock (back to back),
     //              5 msac's second stage and no new row read, 6 a request waits for msac (stream bits), 7 / 8 a row read

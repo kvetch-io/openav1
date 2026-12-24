@@ -452,7 +452,7 @@ async def tile_vs_model(dut):
     if SCRUB:
         import tile_state
         cocotb.start_soon(tile_state.scrub(dut, int(SCRUB)))
-    stats = dict(tiles=0, blocks=0, txblocks=0, coefs=0, lrunits=0, palblocks=0, palpix=0)
+    stats = dict(tiles=0, blocks=0, txblocks=0, coefs=0, lrunits=0, palblocks=0, palpix=0, own_clocks=0)
     symlog = []
     debug = bool(os.environ.get("TS_DEBUG"))
     nblog = []
@@ -678,6 +678,9 @@ async def tile_vs_model(dut):
                 del dec, decs
             seq.end_frame(h, decoders, frame_cdfs=ctx.cdfs)
     assert not PAIR or stats.get("pairs"), "TS_PAIR: no tile row with two tiles in these streams"
+    # the engine's own clocks (not waiting for this bench's acknowledgements) against the suite's budget (tools/nightly.sh)
+    if os.environ.get("TS_CLK_MAX"):
+        assert stats["own_clocks"] <= int(os.environ["TS_CLK_MAX"]), f"{stats['own_clocks']} own clocks, budget {os.environ['TS_CLK_MAX']}"
     dut._log.info(f"OK: {stats}")
 
 
@@ -756,6 +759,10 @@ def as_raw(kind, bits):
     return bits
 
 
+def own_clocks(dut):
+    return sum(int(dut.prof_clk[i].value) for i in range(3, len(PROF_CLK)) if i != 9)     # as tile_syntax's p_own: no wait, no tile start or end
+
+
 async def collect(dut, dec, tag0, stats, raw=None):
             tile_of = (lambda: int(dut.tile.value)) if hasattr(dut, "tile") else (lambda: 0)
             pal_slot = 0                           # colour-map slots are used in turn from the tile start (K60-213)
@@ -763,6 +770,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
             tx_i = 0
             lr_i = 0
             cq_popped = 0
+            own0 = own_clocks(dut)
             cycles = 0
             idle = 0
             acked = False                          # the clock that took an acknowledgement is looked at too: the engine goes
@@ -955,5 +963,6 @@ async def collect(dut, dec, tag0, stats, raw=None):
             assert tx_i == len(dec.tx_recs), f"{tag0}: RTL emitted {tx_i} tx blocks, model {len(dec.tx_recs)}"
             assert lr_i == len(dec.lr_recs), f"{tag0}: RTL emitted {lr_i} LR units, model {len(dec.lr_recs)}"
             stats["tiles"] += 1
+            stats["own_clocks"] = stats.get("own_clocks", 0) + own_clocks(dut) - own0
             dut._log.info(f"{tag0}: OK {len(dec.blocks)} blocks, {len(dec.tx_recs)} tx blocks, {len(dec.lr_recs)} LR units, {cycles} cycles")
             return cycles

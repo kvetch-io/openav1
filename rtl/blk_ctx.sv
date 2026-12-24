@@ -242,20 +242,26 @@ module blk_ctx
     assign wbusy = (wst != W_IDLE) || blk_we || sbrow_end || sbrow_pend;
     assign w_idle = (wst == W_IDLE) && !blk_we && !sbrow_end && !sbrow_pend;
 
+    // A block's entries in a 16-entry word. The block is aligned to its size and n (1, 2, 4, 8, 16) is a power of two, so
+    // entry k belongs to it when the bits above n's are c0's, and is the block's entry k mod n: no adder, no compare
+    // of sizes (K60-41: these merges were the module's longest path). Checked in simulation below.
+    function automatic logic [3:0] low_mask(input logic [5:0] n);
+        low_mask = {n[4], |n[4:3], |n[4:2], |n[4:1]};              // n - 1
+    endfunction
     function automatic logic [47:0] merge_seg(input logic [47:0] old, input logic [3:0] c0, input logic [5:0] n, input logic [2:0] v);
         // set entries c0 .. c0+n-1 (n<=16, c0+n<=16) to v
         merge_seg = old;
         for (int k = 0; k < 16; k++)
-            if (k >= int'(c0) && k < int'(c0) + int'(n)) merge_seg[3*k +: 3] = v;
+            if (((4'(k) ^ c0) & ~low_mask(n)) == 4'd0) merge_seg[3*k +: 3] = v;
     endfunction
     function automatic logic [16*REC_W-1:0] merge_rec(input logic [16*REC_W-1:0] old, input logic [3:0] c0, input logic [5:0] n, input logic [REC_W-1:0] v,
-                                                      input logic vartx, input logic [159:0] txs, input logic [4:0] j0);
-        // entries c0 .. c0+n-1 := v; with vartx the tx size of entry k comes from txs[j0 + k - c0]
+                                                      input logic vartx, input logic [159:0] txs, input logic hi);
+        // entries c0 .. c0+n-1 := v; with vartx the tx size of entry k comes from txs[(hi ? 16 : 0) + k - c0]
         merge_rec = old;
         for (int k = 0; k < 16; k++)
-            if (k >= int'(c0) && k < int'(c0) + int'(n)) begin
+            if (((4'(k) ^ c0) & ~low_mask(n)) == 4'd0) begin
                 merge_rec[REC_W*k +: REC_W] = v;
-                if (vartx) merge_rec[REC_W*k + 10 +: 5] = txs[5 * (int'(j0) + k - int'(c0)) +: 5];
+                if (vartx) merge_rec[REC_W*k + 10 +: 5] = txs[5 * int'({hi, 4'(k) & low_mask(n)}) +: 5];
             end
     endfunction
 
@@ -310,7 +316,7 @@ module blk_ctx
                 ar2_v <= ar1_v; a2j <= aj;
                 if (ar1_v) begin if (wide && !aj) aj <= 1'b1; else ar1_v <= 1'b0; end
                 if (lr_v) begin
-                    left_rec[wr_r[4] ^ lj] <= merge_rec(left_rec[wr_r[4] ^ lj], lj ? 4'd0 : wr_r[3:0], n_rows_word, wrec, wvartx, wtx_row, lj ? 5'd16 : 5'd0);
+                    left_rec[wr_r[4] ^ lj] <= merge_rec(left_rec[wr_r[4] ^ lj], lj ? 4'd0 : wr_r[3:0], n_rows_word, wrec, wvartx, wtx_row, lj);
                     if (tall && !lj) lj <= 1'b1; else lr_v <= 1'b0;
                 end
                 if (pl_v) begin
@@ -334,7 +340,7 @@ module blk_ctx
     // ---- segment strip and above record RAM ports: the write FSM owns them while busy, queries otherwise
     always_comb begin
         sg_we = 1'b0; sg_waddr = {s2row[4:0] & sbm, wr_c[CAW+3:4] + CAW'(s2j)}; sg_wdata = merge_seg(sg_rdata, s2j ? 4'd0 : wr_c[3:0], n_cols_word, wseg);
-        ar_we = 1'b0; ar_waddr = wr_c[CAW+3:4] + CAW'(a2j); ar_wdata = merge_rec(ar_rdata, a2j ? 4'd0 : wr_c[3:0], n_cols_word, wrec, wvartx, wtx_col, a2j ? 5'd16 : 5'd0);
+        ar_we = 1'b0; ar_waddr = wr_c[CAW+3:4] + CAW'(a2j); ar_wdata = merge_rec(ar_rdata, a2j ? 4'd0 : wr_c[3:0], n_cols_word, wrec, wvartx, wtx_col, a2j);
         sg_raddr = {s1row & sbm, wr_c[CAW+3:4] + CAW'(sj)}; ar_raddr = wr_c[CAW+3:4] + CAW'(aj);
         case (wst)
             W_RUN: begin sg_we = sg2_v && (s2row < mi_rows); ar_we = ar2_v; end
@@ -542,6 +548,8 @@ module blk_ctx
         if (tx_req && ((tst != T_IDLE && tst != T_LW) || t_pend || t_we_pend || tx_we)) $fatal(1, "blk_ctx: a context request in state %0d", tst);
         if (tx_req && tst == T_LW && (rstt != R_IDLE || rbc_we)) $fatal(1, "blk_ctx: a context request with the reset engine at work");
         if (tx_we && (tst != T_IDLE || t_pend || t_we_pend)) $fatal(1, "blk_ctx: a level write in state %0d", tst);
+        if (blk_we && ((q_r[5:0] & (q_bh4 - 6'd1)) != 6'd0 || (q_c[5:0] & (q_bw4 - 6'd1)) != 6'd0))
+            $fatal(1, "blk_ctx: a %0d x %0d block (4x4 units) at %0d, %0d is not aligned to its size", q_bw4, q_bh4, q_r, q_c);
         if (rbc_we && (rstt != R_IDLE || rbc_pend)) $fatal(1, "blk_ctx: a skipped block's reset while the one before is in state %0d", rstt);
     end
 `endif

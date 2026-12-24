@@ -306,4 +306,8 @@ async def mv_stack_vs_model(dut):
     lens = {16 * k: int(dut.u_mvs.perf_len[k].value) for k in range(32) if int(dut.u_mvs.perf_len[k].value)}
     stats["calls"] = sum(lens.values()); stats["clocks_per_call"] = round(busy / max(1, stats["calls"]), 1)
     dut._log.info(f"calls by length (16-clock classes): {lens}")
+    # the clock budget (K60-41): 27.7 a call over 60 seeds; 37.6 when the scan waited for the global motion vectors and the
+    # sort exchanged one pair in two clocks
+    if max_blocks == 0 and stats["calls"] >= 1000:
+        assert stats["clocks_per_call"] <= 29.0, f"find_mv_stack takes {stats['clocks_per_call']} clocks a call, budget 29.0"
     dut._log.info(f"OK: {stats}")
