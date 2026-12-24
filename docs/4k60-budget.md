@@ -19,66 +19,68 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
 
 One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
 
-## Where it stands (main 33712dc, image u200-b2490-33712dc, Nangate45; read 2026-12-23)
+## Where it stands (main 17b163d, image u200-b2690-17b163d, Nangate45; read 2026-12-24)
 
 | | k = 0 | k = 2 | k = 4 | k = 8 | mean frame | worst frame |
 |---|---:|---:|---:|---:|---:|---:|
-| 4thTTlsnjFo needs, MHz | 395 | 177 | 146 | 142 | 2.29 M clocks | 6.18 M |
-| taras-YGehldC-PA needs, MHz | 288 | 171 | 156 | 153 | 2.52 M | 4.60 M |
+| 4thTTlsnjFo needs, MHz | 395 | 168 | 128 | 125 | 2.02 M clocks | 6.18 M |
+| taras-YGehldC-PA needs, MHz | 288 | 164 | 139 | 137 | 2.25 M | 4.59 M |
 
-(`docs/checkpoints/chip.csv`, row 33712dc; both clips identical to the reference on the card, 240 and 250 pictures.
-The row before it, 8ec4b67, read 474 / 215 / 164 / 160 and 323 / 193 / 174 / 171. Between the two are palette colour
-indices at a higher rate (K60-211), four colour maps an engine (K60-213), the reconstruction stage taking a transform
-block while the one before is still adding and filter-intra by anti-diagonals (K60-212), and the gate work of K60-29
-and K60-135. This image runs at 90 MHz, the one before at 80: under 1 % of a clip's clocks was found to depend on
-that.)
+(`docs/checkpoints/chip.csv`, row 17b163d; both clips identical to the reference on the card, 240 and 250 pictures.
+The row before it, 33712dc, read 395 / 177 / 146 / 142 and 288 / 171 / 156 / 153. Between the two are block syntax
+in fewer clocks (K60-211, `docs/block-syntax-clocks.md`), reference patches taken eight words a clock and read by the
+filters four groups at a time (HW8 = 2, K60-94, `docs/mc-floor.md`), a tile engine that can take two tiles in turn, not yet connected
+(K60-179), and the gate and clock work of batch 25. Both images run at 90 MHz. The opening frames, which set k = 0,
+have not moved.)
 
-- Reach, before layout: **370 MHz**, still a path into the tile engine's restoration syntax
-  (`u_dec/u_ts/g_e[*].u_ts/u_lr`, K60-219); then the symbol decoder at 381, reconstruction (`u_dec/u_rc`) at 389 (377)
-  and the filter chain at 392; 257 endpoints miss 400 MHz; clk2x worst path 2.553 ns. Margin at k = 4 on these two
-  clips: **2.379** (2.134).
-- Size: **8.524 M NAND2-eq (10.710), 407,147 flip-flops (532,888)**, SRAM 274.3 Mbit (273.9). Reconstruction went from
-  4.068 M to 2.604 M (`itx2d` 1.815 to 0.513 M, its coefficient store now in memory macros), the filter chain from
-  3.705 M to 2.974 M. The area of the memories is in neither figure.
+- Reach, before layout: **392 MHz** (370), set by `u_dec/u_rc/g_ws.u_ws` (warp parameters); then the filter chain's
+  self-guided boxes at 394 and 395 and reconstruction at 401; 201 endpoints miss 400 MHz; clk2x worst path 2.236 ns.
+  The slowest tile engine is at 425. Margin at k = 4 on these two clips: **2.818** (2.379).
+- Size: **7.858 M NAND2-eq (8.524), 381,146 flip-flops (407,147)**, SRAM 274.3 Mbit (the same). The filter chain went
+  from 2.974 M to 2.393 M, reconstruction from 2.604 M to 2.465 M, the four tile engines from 1.939 M to 1.994 M. The
+  area of the memories is in neither figure.
 - **The AOM test set's 4K class** (AV1-17: 48 streams of 130 frames, each identical to dav1d on the card): worst at
-  k = 4 **244 MHz**, NocturneDance at libaom random access with one tile (246 on 8ec4b67); then NocturneDance at
-  45 Mbit/s 228 (277), FoodMarket2 at 39 Mbit/s 220 (258), FoodMarket2 at libaom's low-delay setting 218 (220),
-  TimeLapse at 41 Mbit/s 214 (245). Margin on the worst stream: **1.52** (1.34). Tables: atium
-  `~/ctc/need-130-b2490.txt`, `~/ctc/need-a1-b2490.txt`.
-- **The screen-content class sets the chip's need** (60 frames, 77 streams): worst **360 MHz** (385), MINECRAFT with
-  libaom's screen tools at 39.8 Mbit/s, so the margin there is **1.03**. Table: atium `~/ctc/need-b1-b2490.txt`. Up to
-  the frame that sets it: waits for the syntax engine 36 %, prediction wait 35 %, reconstruction's own work 14 %
-  (`~/ctc/setter.py`).
-- All the waiting for a residual (`R_RESID`) is 6.5 % of the clocks of the 130-frame set (10.8 on 8ec4b67) and 6.9 % of
-  the 60-frame set (10.4): the most a second transform result buffer could give (K60-218).
+  k = 4 **206 MHz**, FoodMarket2 at 39 Mbit/s (220 on 33712dc); then NocturneDance at 45 Mbit/s 202 (228), NocturneDance
+  at libaom random access with one tile 199 (244, the worst then), TimeLapse at 41 Mbit/s 198 (214), FoodMarket2 at
+  libaom's low-delay setting 183 (218). Margin on the worst stream: **1.90** (1.52). Tables: atium
+  `~/ctc/need-130-b2690.txt`, `~/ctc/need-a1-b2690.txt`.
+- **The screen-content class sets the chip's need** (60 frames, 77 streams): worst **283 MHz** (360), MINECRAFT with
+  libaom's screen tools at 39.8 Mbit/s, so the margin there is **1.39** (1.03). Table: atium `~/ctc/need-b1-b2690.txt`.
+  Up to the frame that sets it: prediction wait 38 %, waits for the syntax engine 27 % (36), reconstruction's own work
+  18 % (`~/ctc/setter.py`). Prediction is now its largest part.
+- All clocks of the 60-frame set fell 11.1 % and of the 130-frame set 10.4 %; no stream's total grew by more than 0.5 %.
+  The heaviest single frame of the test set is still 17.6 M clocks (17.9; PierSeaSide at 64 x 64 superblocks), and a
+  few streams have a slightly heavier worst frame (MINECRAFT at real-time low delay +5.6 %, FoodMarket2 +2.1 %).
+- All the waiting for a residual (`R_RESID`) is 7.2 % of the clocks of the 130-frame set and 7.5 % of the 60-frame set:
+  the most a second transform result buffer could give (K60-218).
 - Not in any figure: the 16 test-set streams with 8 x 4 tiles (refused by four tile engines; K60-179,
   `docs/eight-columns.md`), intra block copy, and layout.
 
 ## What sets the need
 
-`tools/chip_budget.py --image u200-b2490-33712dc` (output kept in atium `~/logs/chip-budget-b2490-33712dc.txt`). It
+`tools/chip_budget.py --image u200-b2690-17b163d` (output kept in atium `~/logs/chip-budget-b2690-17b163d.txt`). It
 splits every frame's clocks into the buckets of `tools/host/perf_budget.py` and gives the need with one bucket
 removed from every frame. These are bounds: they assume no other wait grows in the bucket's place. (The two YouTube
 clips; what sets the test-set streams is in the section above.)
 
 | need at k = 4 / k = 8, MHz | 4thTTlsnjFo | taras-YGehldC-PA | share of the clip's clocks |
 |---|---|---|---|
-| today | 146 / 142 | 156 / 153 | |
-| reconstruction's own work gone | 97 / 94 | 79 / 76 | 39.2 % / 56.4 % |
-| waits for inter prediction gone | 109 / 71 | 121 / 99 | 49.8 % / 35.5 % |
-| waits for the syntax engines gone | 145 / 142 | 155 / 153 | 0.3 % / 0.2 % |
-| idle clocks no counter names gone | 140 / 137 | 151 / 148 | 4.0 % / 3.2 % |
-| mode-info writer, outside holds, tail (each) | 141 to 143 | 153 to 154 | 2.9 % or less each |
+| today | 128 / 125 | 139 / 137 | |
+| reconstruction's own work gone | 82 / 78 | 61 / 59 | 44.1 % / 62.4 % |
+| waits for inter prediction gone | 106 / 68 | 118 / 95 | 46.0 % / 31.3 % |
+| waits for the syntax engines gone | 127 / 125 | 139 / 137 | 0.3 % / 0.3 % |
+| idle clocks no counter names gone | 127 / 125 | 138 / 136 | 0.6 % / 0.4 % |
+| mode-info writer, outside holds, tail (each) | 121 to 125 | 134 to 137 | 3.3 % or less each |
 
 Which frames set it (the frame where cum clocks / ((i + 1 + k) T) is largest):
 
-- **4thTT at k = 4 is the average of its first 152 frames** (work 38 %, prediction waits 51 %), at k = 8 of the whole
+- **4thTT at k = 4 is the average of its first 152 frames** (work 43 %, prediction waits 48 %), at k = 8 of the whole
   clip. Its opening frames set only k = 0 and k = 2 (frame 0 alone 6.2 M clocks, work 97 %).
-- **taras at k = 4 and k = 8 is the average of nearly the whole clip** (258 frames: work 57 %, prediction waits
-  35 %).
+- **taras at k = 4 and k = 8 is the average of nearly the whole clip** (254 frames: work 63 %, prediction waits
+  31 %).
 
 The text from here to the end of this section was written on earlier images (7654384, b75c15e) and has not been
-redone on 33712dc.
+redone since.
 
 So there are two different things to shorten:
 
