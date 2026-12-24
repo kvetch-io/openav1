@@ -2,6 +2,7 @@
 module lr_wiener_h
   import lr_wiener_pkg::*;
 #(
+    parameter int LUMA = 1,                  // 0: a chroma plane's build, whose c0 is always 0 (lr_wiener_pkg)
     parameter int N = 8
 ) (
     input  logic                  clk,
@@ -21,7 +22,7 @@ module lr_wiener_h
         hi = (bd == 4'd8) ? 20'sd6143 : 20'sd24575;
     end
     logic signed [4:0] c0; logic signed [5:0] c1; logic signed [6:0] c2;
-    assign c0 = coef[4:0]; assign c1 = coef[12:7]; assign c2 = coef[20:14];
+    assign c0 = (LUMA != 0) ? coef[4:0] : 5'sd0; assign c1 = coef[12:7]; assign c2 = coef[20:14];
     logic v1;
     logic signed [20:0] pa [N], pb [N];
     always_ff @(posedge clk) begin
@@ -38,6 +39,6 @@ module lr_wiener_h
         end
     end
 `ifndef SYNTHESIS
-    always_ff @(posedge clk) if (v_in && !rst && !coef_ok(coef)) $fatal(1, "lr_wiener_h: coefficients %h outside read_lr_unit's ranges", coef);
+    always_ff @(posedge clk) if (v_in && !rst && !(coef_ok(coef) && (LUMA != 0 || coef[6:0] == 7'd0))) $fatal(1, "lr_wiener_h: coefficients %h outside read_lr_unit's ranges", coef);
 `endif
 endmodule

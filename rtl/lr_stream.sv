@@ -38,6 +38,7 @@ module lr_stream
   import syn_pkg::*;
   import lr_pkg::*;
 #(
+    parameter int LUMA = 1,                  // 0: a chroma plane's build: its Wiener filters have no outermost tap
     parameter int CW = 10                    // log2 of the most 4x4 columns of the (luma) plane
 ) (
     input  logic            clk,
@@ -363,7 +364,7 @@ module lr_stream
 
     // ---------------------------------------------------------------- horizontal pass, the last lines, vertical pass
     logic [127:0] h_out;
-    lr_wiener_h #(.N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
+    lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
 
     // ---------------------------------------------------------------- self-guided: the engine
     logic [167:0]  wl [6];                   // the last six lines (0 the newest), 14 samples each
@@ -492,7 +493,7 @@ module lr_stream
     } otag_t;
     logic            v_v;
     logic [95:0]     v_out;
-    lr_wiener_v #(.N(8)) u_v (.clk, .rst, .v_in(fire), .bd(bit_depth), .coef(p4.vc), .hv, .v_out(v_v), .out(v_out));
+    lr_wiener_v #(.LUMA(LUMA), .N(8)) u_v (.clk, .rst, .v_in(fire), .bd(bit_depth), .coef(p4.vc), .hv, .v_out(v_v), .out(v_out));
     // self-guided: the line three above the engine's newest, from the rows of a2 / b2 above, of and below it. lr_sgr_f
     // takes it in four beats after fire_s; what it reads is held for them (the rows and the parity from fire_s's own clock
     // on, since it reads those a clock ahead): the rows above, the line's place and source

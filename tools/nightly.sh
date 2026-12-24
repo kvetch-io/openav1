@@ -185,6 +185,7 @@ run fc_top_odd         TS_SEEDS=41,42,43,44,45,46,47,48 TS_W=133 TS_H=99 python 
 run fc_top_real        TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf,$PWD/streams/synth/natural_lf_only_8bit.ivf" python tb/runner.py fc_top_tb_top test_fc_top
 run lr_wiener_unit     python tb/runner.py lr_wiener_tb_top test_lr_wiener   # the Wiener line modules (8 lanes) of the streaming chain vs lr_model
 run lr_wiener_4        LW_N=4 python tb/runner.py lr_wiener_tb_top test_lr_wiener
+run lr_wiener_chroma   LW_CHROMA=1 python tb/runner.py lr_wiener_tb_top test_lr_wiener   # the chroma planes' build: no outermost tap
 run lr_sgr_ab_unit     python tb/runner.py lr_sgr_ab        # a2 / b2 of a self-guided box position vs lr_model (20,000 fuzzed boxes)
 run lr_stage_unit      LS_ITERS=40 LS_SEED=3 python tb/runner.py lr_stage_tb_top test_lr_stream   # the same stage with its boundary line store (lr_bstore) fed the deblock stage's blocks
 run lr_stream_unit     LS_ITERS=40 python tb/runner.py lr_stream   # the streaming restoration stage (Wiener, self-guided and no-restoration units) vs lr_model on made-up pictures: stripes, units, borders, bands

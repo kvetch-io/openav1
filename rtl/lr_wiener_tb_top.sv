@@ -2,6 +2,7 @@
 module lr_wiener_tb_top
   import lr_wiener_pkg::*;
 #(
+    parameter int LUMA = 1,
     parameter int N = 8
 ) (
     input  logic                  clk,
@@ -16,11 +17,11 @@ module lr_wiener_tb_top
     logic [6:0] hv_v;
     logic [7*N*WIW-1:0] hv;
     generate for (genvar r = 0; r < 7; r++) begin : g_h
-        lr_wiener_h #(.N(N)) u_h (.clk, .rst, .v_in, .bd, .coef(hcoef), .px(px[r * (N + 6) * 12 +: (N + 6) * 12]),
+        lr_wiener_h #(.LUMA(LUMA), .N(N)) u_h (.clk, .rst, .v_in, .bd, .coef(hcoef), .px(px[r * (N + 6) * 12 +: (N + 6) * 12]),
                                   .v_out(hv_v[r]), .out(hv[r * N * WIW +: N * WIW]));
     end endgenerate
     // the vertical coefficients travel with the line through the horizontal pass (two clocks)
     logic [20:0] vc1, vc2;
     always_ff @(posedge clk) begin vc1 <= vcoef; vc2 <= vc1; end
-    lr_wiener_v #(.N(N)) u_v (.clk, .rst, .v_in(hv_v[0]), .bd, .coef(vc2), .hv, .v_out, .out);
+    lr_wiener_v #(.LUMA(LUMA), .N(N)) u_v (.clk, .rst, .v_in(hv_v[0]), .bd, .coef(vc2), .hv, .v_out, .out);
 endmodule

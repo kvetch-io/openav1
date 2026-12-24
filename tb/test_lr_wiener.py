@@ -4,7 +4,8 @@ ranges the bitstream allows and a random 4-line block; the model restores the bl
 8-lane build) and the module is given, for each of the block's lines, the seven source lines of N + 6 samples the
 model's source rule (7.17.6: plane clamp, stripe rule) returns. So the arithmetic is checked here, with real border
 and stripe cases in the samples; the rule itself belongs to the stage.
-Env: LW_ITERS (blocks, default 1500), LW_SEED, LW_N (lanes of the build: 8 default, 4)."""
+Env: LW_ITERS (blocks, default 1500), LW_SEED, LW_N (lanes of the build: 8 default, 4),
+LW_CHROMA (1: the chroma planes' build, c0 = 0)."""
 import os
 import random
 import types
@@ -15,6 +16,7 @@ from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 import lr_model as lrm
 
 N = int(os.environ.get("LW_N", "8"))
+CHROMA = os.environ.get("LW_CHROMA", "0") == "1"
 
 
 @cocotb.test()
@@ -50,8 +52,12 @@ async def lr_wiener_vs_model(dut):
         vc = [rng.randint(-5, 10), rng.randint(-23, 8), rng.randint(-17, 46)]
         hc = [rng.randint(-5, 10), rng.randint(-23, 8), rng.randint(-17, 46)]
         row = rng.randrange(H // 4); col = rng.randrange(0, W // 4, N // 4)
+        if CHROMA:
+            vc[0] = hc[0] = 0
         if rng.random() < 0.2:                               # the largest sums: taps at the ends of their ranges and, for one
             vc, hc = ([rng.choice(e) for e in ((-5, 10), (-23, 8), (-17, 46))] for _ in range(2))
+            if CHROMA:
+                vc[0] = hc[0] = 0
             taps = lambda c: c + [128 - 2 * sum(c)] + c[::-1]    # position, every sample at the end that adds to them
             hi = rng.random() < 0.5; xs = col * 4 + rng.randrange(N); ys = row * 4 + rng.randrange(4)
             def far(y, x):

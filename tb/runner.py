@@ -80,6 +80,8 @@ if top in ("lf_filt", "lf_stream") and os.environ.get("LF_CHROMA_ONLY") == "1": 
     params["LUMA"] = 0
 if top == "lr_wiener_tb_top" and os.environ.get("LW_N"):       # lanes of the Wiener line modules
     params["N"] = int(os.environ["LW_N"])
+if top == "lr_wiener_tb_top" and os.environ.get("LW_CHROMA") == "1":   # the chroma planes' build: no outermost tap
+    params["LUMA"] = 0
 if top == "cdef_row" and os.environ.get("CR_N"):                # lanes of the CDEF line filter
     params["N"] = int(os.environ["CR_N"])
 if top == "sr_stream" and os.environ.get("SR_NL"):                # samples the upscaler filters a clock (8, 4, 2)

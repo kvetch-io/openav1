@@ -67,6 +67,8 @@ def with_superres(hdr, state, rng):
                 k = (p, ur, uc)
                 lr_type[k] = rng.choice([0, 1, 1, 1, 2, 2]) if h.FrameRestorationType[p] else 0
                 wien[k] = [[rng.randint(-5, 10), rng.randint(-23, 8), rng.randint(-17, 46)] for _ in range(2)]
+                if p:
+                    wien[k][0][0] = wien[k][1][0] = 0      # read_lr_unit: chroma codes no c0
                 st = rng.randrange(16)
                 if T.Sgr_Params[st][0] == 0:
                     w0 = 0; w1 = rng.randint(-32, 95)
