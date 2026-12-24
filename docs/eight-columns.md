@@ -596,6 +596,7 @@ It fits both. The U200 is the tighter one: its three dies hold 69, 74 and 80 % o
 
 **Gate-level replay.** `PFOPTS="--tpe 2"` makes `bin/gate.sh` build the decoder with one engine of two columns, and adds two Argon
 streams with rows of two columns (test8776_5417_882, 8 bit; test2514, 10 bit). It stops if no recording starts a row on lane 1.
+A run on 6f72da8 is queued (`~/measure1080/pf_gateb27tpe2.txt`); nothing has been replayed with `TPE = 2` yet.
 
 **A tile row that stands still** now fails with its name: the bench's two watchdogs give the lanes and the bytes pushed, and
 `dec_host_lanes_gen` sets them to 64,000 clocks without a freed FIFO word (`TS_IDLE_MAX`) and 256,000 clocks after the last byte (`TS_DONE_MAX`). The planted
