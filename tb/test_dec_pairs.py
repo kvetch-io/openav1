@@ -176,7 +176,7 @@ async def rows_on_lanes(dut):
     await start(dut)
     cocotb.start_soon(mem.run_read())
     cocotb.start_soon(mem.reader("m_rf_axi_").run_read())
-    stats = dict(frames=0, pictures=0, tiles=0, cycles=0, cdfs=0, row_step=ROWSTEP, palpairs=0, lrunits=0, inter=0, inter_frames=0, ref_loads=0, stage=TD.STAGE)
+    stats = dict(frames=0, pictures=0, pixels=0, tiles=0, cycles=0, cdfs=0, row_step=ROWSTEP, palpairs=0, lrunits=0, inter=0, inter_frames=0, ref_loads=0, stage=TD.STAGE)
     per = {}                                                 # pairing -> [tile rows, clocks]
     want = os.environ.get("TS_PAIRS", "all")
     sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}

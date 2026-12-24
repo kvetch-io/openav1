@@ -389,6 +389,7 @@ module tile_engines
     end
     // what the arbiter rests on: the host's order goes from left to right and has every lane, a second tile comes with a
     // first one to its left; and every superblock reconstruction gets is the current lane's
+    logic ck_v; logic [MIW-1:0] ck_r, ck_c;
     always_ff @(posedge clk) if (!rst) begin
         if (NL > 1 && tile_start && eng_mask != '0) begin
             logic [NL-1:0] seen; int last;
@@ -407,6 +408,16 @@ module tile_engines
         end
         if (ev_valid && ev_pop && ev_kind == 2'd2 && (ev_sb_c < rc_col_start || ev_sb_c >= rc_col_end))
             $fatal(1, "tile_engines: superblock column %0d popped from lane %0d, columns %0d..%0d", ev_sb_c, cur, rc_col_start, rc_col_end);
+        // and so is every block taken early (rec_fifo's look-ahead stops at a change of tile)
+        if (nb_valid && nb_pop && (nb_blk.c < rc_col_start || nb_blk.c >= rc_col_end))
+            $fatal(1, "tile_engines: block column %0d taken early from lane %0d, columns %0d..%0d", nb_blk.c, cur, rc_col_start, rc_col_end);
+        // raster order in the superblock row. The pictures do not show a wrong one (tiles do not see each other before the
+        // filters, which wait for the whole row: a build that walked the lanes as numbered passed, 2026-12-24)
+        if (tile_start) ck_v <= 1'b0;
+        else if (ev_valid && ev_pop && ev_kind == 2'd2) begin
+            ck_v <= 1'b1; ck_r <= ev_sb_r; ck_c <= ev_sb_c;
+            if (ck_v && !(ev_sb_r > ck_r || (ev_sb_r == ck_r && ev_sb_c > ck_c))) $fatal(1, "tile_engines: superblock (%0d, %0d) popped after (%0d, %0d)", ev_sb_r, ev_sb_c, ck_r, ck_c);
+        end
     end
     initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_engines: TPE %0d: 1 or 2", TPE);
     // heartbeat every 2^18 cycles while a tile row is in progress: the arbiter's view, for a twin that stalls silently
