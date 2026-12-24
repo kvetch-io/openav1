@@ -242,35 +242,35 @@ module blk_ctx
     assign wbusy = (wst != W_IDLE) || blk_we || sbrow_end || sbrow_pend;
     assign w_idle = (wst == W_IDLE) && !blk_we && !sbrow_end && !sbrow_pend;
 
-    // A block's entries in a 16-entry word. The block is aligned to its size and n (1, 2, 4, 8, 16) is a power of two, so
-    // entry k belongs to it when the bits above n's are c0's, and is the block's entry k mod n: no adder, no compare
-    // of sizes (K60-41: these merges were the module's longest path). Checked in simulation below.
-    function automatic logic [3:0] low_mask(input logic [5:0] n);
-        low_mask = {n[4], |n[4:3], |n[4:2], |n[4:1]};              // n - 1
+    // A block's entries in a 16-entry word. The block is aligned to its size, a power of two, so with m = its entries in the
+    // word less one, entry k belongs to it when k and c0 agree above m, and is the block's entry k & m: no adder, no
+    // compare of sizes (K60-41: these merges were the module's longest path). Checked in simulation below.
+    function automatic logic [3:0] len_mask(input logic [5:1] n);     // min(n, 16) - 1, for n = 1, 2, 4, .. 32
+        len_mask = {|n[5:4], |n[5:3], |n[5:2], |n[5:1]};
     endfunction
-    function automatic logic [47:0] merge_seg(input logic [47:0] old, input logic [3:0] c0, input logic [5:0] n, input logic [2:0] v);
-        // set entries c0 .. c0+n-1 (n<=16, c0+n<=16) to v
+    function automatic logic [47:0] merge_seg(input logic [47:0] old, input logic [3:0] c0, input logic [3:0] m, input logic [2:0] v);
+        // set entries c0 .. c0+m to v
         merge_seg = old;
         for (int k = 0; k < 16; k++)
-            if (((4'(k) ^ c0) & ~low_mask(n)) == 4'd0) merge_seg[3*k +: 3] = v;
+            if (((4'(k) ^ c0) & ~m) == 4'd0) merge_seg[3*k +: 3] = v;
     endfunction
-    function automatic logic [16*REC_W-1:0] merge_rec(input logic [16*REC_W-1:0] old, input logic [3:0] c0, input logic [5:0] n, input logic [REC_W-1:0] v,
+    function automatic logic [16*REC_W-1:0] merge_rec(input logic [16*REC_W-1:0] old, input logic [3:0] c0, input logic [3:0] m, input logic [REC_W-1:0] v,
                                                       input logic vartx, input logic [159:0] txs, input logic hi);
-        // entries c0 .. c0+n-1 := v; with vartx the tx size of entry k comes from txs[(hi ? 16 : 0) + k - c0]
+        // entries c0 .. c0+m := v; with vartx the tx size of entry k comes from txs[(hi ? 16 : 0) + k - c0]
         merge_rec = old;
         for (int k = 0; k < 16; k++)
-            if (((4'(k) ^ c0) & ~low_mask(n)) == 4'd0) begin
+            if (((4'(k) ^ c0) & ~m) == 4'd0) begin
                 merge_rec[REC_W*k +: REC_W] = v;
-                if (vartx) merge_rec[REC_W*k + 10 +: 5] = txs[5 * int'({hi, 4'(k) & low_mask(n)}) +: 5];
+                if (vartx) merge_rec[REC_W*k + 10 +: 5] = txs[5 * int'({hi, 4'(k) & m}) +: 5];
             end
     endfunction
 
     // per-word geometry: a block is aligned to its size; for width 32 it covers two whole words
     logic [MIW-1:0] wr_r, wr_c;
     logic [5:0]  wr_bw4, wr_bh4;
-    logic [5:0] n_cols_word, n_rows_word;
-    assign n_cols_word = wr_bw4 > 6'd16 ? 6'd16 : wr_bw4;
-    assign n_rows_word = wr_bh4 > 6'd16 ? 6'd16 : wr_bh4;
+    logic [3:0] m_cols_word, m_rows_word;
+    assign m_cols_word = len_mask(wr_bw4[5:1]);
+    assign m_rows_word = len_mask(wr_bh4[5:1]);
     logic wide, tall;                           // two words of columns / rows
     assign wide = wr_bw4 > 6'd16; assign tall = wr_bh4 > 6'd16;
     logic [MIW-1:0] s2row;
@@ -316,7 +316,7 @@ module blk_ctx
                 ar2_v <= ar1_v; a2j <= aj;
                 if (ar1_v) begin if (wide && !aj) aj <= 1'b1; else ar1_v <= 1'b0; end
                 if (lr_v) begin
-                    left_rec[wr_r[4] ^ lj] <= merge_rec(left_rec[wr_r[4] ^ lj], lj ? 4'd0 : wr_r[3:0], n_rows_word, wrec, wvartx, wtx_row, lj);
+                    left_rec[wr_r[4] ^ lj] <= merge_rec(left_rec[wr_r[4] ^ lj], lj ? 4'd0 : wr_r[3:0], m_rows_word, wrec, wvartx, wtx_row, lj);
                     if (tall && !lj) lj <= 1'b1; else lr_v <= 1'b0;
                 end
                 if (pl_v) begin
@@ -339,8 +339,8 @@ module blk_ctx
 
     // ---- segment strip and above record RAM ports: the write FSM owns them while busy, queries otherwise
     always_comb begin
-        sg_we = 1'b0; sg_waddr = {s2row[4:0] & sbm, wr_c[CAW+3:4] + CAW'(s2j)}; sg_wdata = merge_seg(sg_rdata, s2j ? 4'd0 : wr_c[3:0], n_cols_word, wseg);
-        ar_we = 1'b0; ar_waddr = wr_c[CAW+3:4] + CAW'(a2j); ar_wdata = merge_rec(ar_rdata, a2j ? 4'd0 : wr_c[3:0], n_cols_word, wrec, wvartx, wtx_col, a2j);
+        sg_we = 1'b0; sg_waddr = {s2row[4:0] & sbm, wr_c[CAW+3:4] + CAW'(s2j)}; sg_wdata = merge_seg(sg_rdata, s2j ? 4'd0 : wr_c[3:0], m_cols_word, wseg);
+        ar_we = 1'b0; ar_waddr = wr_c[CAW+3:4] + CAW'(a2j); ar_wdata = merge_rec(ar_rdata, a2j ? 4'd0 : wr_c[3:0], m_cols_word, wrec, wvartx, wtx_col, a2j);
         sg_raddr = {s1row & sbm, wr_c[CAW+3:4] + CAW'(sj)}; ar_raddr = wr_c[CAW+3:4] + CAW'(aj);
         case (wst)
             W_RUN: begin sg_we = sg2_v && (s2row < mi_rows); ar_we = ar2_v; end
