@@ -8,8 +8,9 @@
 //   stands in as the source sample (a bitstream codes w0 = 0 with en0 = 0, so only en1 changes a legal unit's output).
 // The engine in front (lr_stream) needs over 20 clocks a line, so the line is taken in N / L beats (K60-29: with all
 // eight samples in one clock this was 112 k NAND2-equivalents a plane that worked one clock in 26).
-//   v_in  : a line starts. The beats are the N / L clocks after v_in: every other input must hold through them, and a
-//           new line may start in the last one's clock.
+//   v_in  : a line starts. The beats are the N / L clocks after v_in: every other input must hold through them. The rows
+//           ab* and odd are read a clock ahead of their beat (K60-221), so they must stand in v_in's clock already, and the
+//           next line starts after the last beat at the earliest.
 //   last  : the last beat, after which the inputs may change.
 //   v_out : N / L + 3 clocks after v_in, with the whole line.
 module lr_sgr_f #(
@@ -43,7 +44,9 @@ module lr_sgr_f #(
         v2 <= v1 && !rst; b2 <= b1;
         v_out <= v2 && !rst && (b2 == BW'(NB - 1));
     end
-    // ---- the beat's L + 2 positions of every row and its L samples
+    logic [BW-1:0]      bn;                          // the beat of the next clock: the rows are read for it
+    assign bn = v_in ? '0 : b0 + BW'(1);
+    // ---- the L + 2 positions of every row for the next beat, and the beat's L samples
     typedef logic [(L+2)*31-1:0] pos_t;
     function automatic pos_t beat_of(input logic [(N+2)*31-1:0] row, input logic [BW-1:0] b);
         beat_of = row[0 +: (L+2)*31];
@@ -58,37 +61,59 @@ module lr_sgr_f #(
     pos_t               m0, c0, p0, m1, c1, p1;
     logic [L*12-1:0]    pix0;
     always_comb begin
-        m0 = beat_of(ab0_m, b0); c0 = beat_of(ab0_c, b0); p0 = beat_of(ab0_p, b0);
-        m1 = beat_of(ab1_m, b0); c1 = beat_of(ab1_c, b0); p1 = beat_of(ab1_p, b0);
+        m0 = beat_of(ab0_m, bn); c0 = beat_of(ab0_c, bn); p0 = beat_of(ab0_p, bn);
+        m1 = beat_of(ab1_m, bn); c1 = beat_of(ab1_c, bn); p1 = beat_of(ab1_p, bn);
         pix0 = pix[0 +: L*12];
         for (int i = 1; i < NB; i++) if (b0 == BW'(i)) pix0 = pix[i * L * 12 +: L*12];
     end
     logic [15:0]        fa [2][L];
     logic [28:0]        fb [2][L];
-    logic [L*12-1:0]    pix1, pix2;
-    logic               odd1, en0_1, en1_1, en0_2, en1_2;
-    logic signed [7:0]  w0_1, w1_1, w0_2, w1_2;
-    logic signed [9:0]  w2_2;                        // the source sample's weight, 128 - w0 - w1, formed ahead of the products
+    logic [L*12-1:0]    pix1;
+    logic               odd1;
+    // The weights of the source sample, of pass 0's value and of pass 1's (w1, w0, 128 - w0 - w1). An unused pass stands in
+    // as the source sample: its weight goes to the source sample's and its own is 0, ahead of the products (K60-221; a
+    // multiplexer in front of the multipliers was the head of this module's slowest path). The source sample needs no
+    // filtering, so its product (and the blend's rounding with it) is formed a clock before the other two: pu.
+    logic signed [9:0]  wu_1, w2_1, w2_2;
+    logic signed [7:0]  w0_1, w0_2;
+    logic signed [26:0] pu [L];
     logic [23:0]        f [2][L];
-    logic [15:0]        r0a [L+2], q1a [L+2];        // per position: pass 0's row (c, or m + p), pass 1's m + p
-    logic [28:0]        r0b [L+2], q1b [L+2];
-    always_comb
+    // Per position of the beat: pass 0's row (c, or m + p), pass 1's m + p and its row c. Registers, loaded for the beat in
+    // the clock before it (K60-221): the beat number selecting 744 bits, these sums and the weighted sums were one clock.
+    logic [9:0]         r0a [L+2], q1a [L+2];
+    logic [22:0]        r0b [L+2], q1b [L+2];
+    logic [8:0]         c1a [L+2];
+    logic [21:0]        c1b [L+2];
+    always_ff @(posedge clk)
         for (int k = 0; k < L + 2; k++) begin
-            r0a[k] = odd ? a_of(c0, k) : a_of(m0, k) + a_of(p0, k);
-            r0b[k] = odd ? b_of(c0, k) : b_of(m0, k) + b_of(p0, k);
-            q1a[k] = a_of(m1, k) + a_of(p1, k);
-            q1b[k] = b_of(m1, k) + b_of(p1, k);
+            r0a[k] <= odd ? 10'(a_of(c0, k)) : 10'(a_of(m0, k) + a_of(p0, k));
+            r0b[k] <= odd ? 23'(b_of(c0, k)) : 23'(b_of(m0, k) + b_of(p0, k));
+            q1a[k] <= 10'(a_of(m1, k) + a_of(p1, k));
+            q1b[k] <= 23'(b_of(m1, k) + b_of(p1, k));
+            c1a[k] <= 9'(a_of(c1, k)); c1b[k] <= 22'(b_of(c1, k));
         end
+    // the largest sample, and which bits over it say that a value is above it: the bit depth is the frame's
+    logic               bd8, bd12;
+    logic [11:0]        mx;
+    always_ff @(posedge clk) begin bd8 <= bd == 4'd8; bd12 <= bd == 4'd12; mx <= 12'((13'd1 << bd) - 13'd1); end
     always_ff @(posedge clk) begin
         // the weighted sums of a2 and b2, from per-position sums shared by the lanes (K60-146 run 17): pass 0 weighs
         // row c (odd line) or rows m + p (even line) 5 6 5; pass 1 weighs m + p 3 4 3 and row c 4 4 4
         for (int l = 0; l < L; l++) begin
-            fa[0][l] <= 16'd5 * (r0a[l] + r0a[l + 2]) + 16'd6 * r0a[l + 1];
-            fb[0][l] <= 29'd5 * (r0b[l] + r0b[l + 2]) + 29'd6 * r0b[l + 1];
-            fa[1][l] <= 16'd3 * (q1a[l] + q1a[l + 2]) + 16'd4 * (q1a[l + 1] + a_of(c1, l) + a_of(c1, l + 1) + a_of(c1, l + 2));
-            fb[1][l] <= 29'd3 * (q1b[l] + q1b[l + 2]) + 29'd4 * (q1b[l + 1] + b_of(c1, l) + b_of(c1, l + 1) + b_of(c1, l + 2));
+            fa[0][l] <= 16'd5 * (16'(r0a[l]) + 16'(r0a[l + 2])) + 16'd6 * 16'(r0a[l + 1]);
+            fb[0][l] <= 29'd5 * (29'(r0b[l]) + 29'(r0b[l + 2])) + 29'd6 * 29'(r0b[l + 1]);
+            fa[1][l] <= 16'd3 * (16'(q1a[l]) + 16'(q1a[l + 2])) + 16'd4 * (16'(q1a[l + 1]) + 16'(c1a[l]) + 16'(c1a[l + 1]) + 16'(c1a[l + 2]));
+            fb[1][l] <= 29'd3 * (29'(q1b[l]) + 29'(q1b[l + 2])) + 29'd4 * (29'(q1b[l + 1]) + 29'(c1b[l]) + 29'(c1b[l + 1]) + 29'(c1b[l + 2]));
         end
-        pix1 <= pix0; odd1 <= odd; en0_1 <= en0; en1_1 <= en1; w0_1 <= w0; w1_1 <= w1;
+        pix1 <= pix0; odd1 <= odd;
+        w0_1 <= en0 ? w0 : 8'sd0;
+        w2_1 <= en1 ? 10'sd128 - 10'(w0) - 10'(w1) : 10'sd0;
+        case ({en0, en1})
+            2'b11:   wu_1 <= 10'(w1);
+            2'b01:   wu_1 <= 10'(w1) + 10'(w0);
+            2'b10:   wu_1 <= 10'sd128 - 10'(w0);
+            default: wu_1 <= 10'sd128;
+        endcase
         // the filtered values: (a * sample + b) rounded by 9 bits, by 8 for pass 0 on an odd line
         for (int l = 0; l < L; l++) begin
             logic [40:0] va, vb;
@@ -97,23 +122,24 @@ module lr_sgr_f #(
             f[0][l] <= odd1 ? 24'((va + 41'd128) >> 8) : 24'((va + 41'd256) >> 9);
             f[1][l] <= 24'((vb + 41'd256) >> 9);
         end
-        pix2 <= pix1; en0_2 <= en0_1; en1_2 <= en1_1; w0_2 <= w0_1; w1_2 <= w1_1;
-        w2_2 <= 10'sd128 - 10'(w0_1) - 10'(w1_1);
+        w0_2 <= w0_1; w2_2 <= w2_1;
+        for (int l = 0; l < L; l++) pu[l] <= ((27'(wu_1) * 27'(signed'({1'b0, pix1[l * 12 +: 12]}))) <<< 4) + 27'sd1024;
         // the blend, into the beat's place in the line
         for (int l = 0; l < L; l++) begin
-            logic signed [35:0] v, sv; logic [16:0] u; logic [11:0] o;
-            u = 17'(pix2[l * 12 +: 12]) << 4;
-            v = 36'(w1_2) * 36'(signed'({19'b0, u}));
-            v = v + 36'(w0_2) * (en0_2 ? 36'(signed'({12'b0, f[0][l]})) : 36'(signed'({19'b0, u})));
-            v = v + 36'(w2_2) * (en1_2 ? 36'(signed'({12'b0, f[1][l]})) : 36'(signed'({19'b0, u})));
-            sv = (v + 36'sd1024) >>> 11;
-            o = (sv < 0) ? 12'd0 : (sv > 36'(signed'({24'b0, 12'((13'd1 << bd) - 13'd1)}))) ? 12'((13'd1 << bd) - 13'd1) : 12'(sv);
+            logic signed [35:0] v, sv; logic [11:0] o;
+            v = 36'(pu[l]) + 36'(w0_2) * 36'(signed'({12'b0, f[0][l]}));
+            v = v + 36'(w2_2) * 36'(signed'({12'b0, f[1][l]}));
+            sv = v >>> 11;
+            // above mx: a bit at or over the bit depth is set
+            o = sv[35] ? 12'd0 : (sv[34:12] != 23'd0 || (!bd12 && sv[11:10] != 2'd0) || (bd8 && sv[9:8] != 2'd0)) ? mx : sv[11:0];
             for (int i = 0; i < NB; i++) if (v2 && b2 == BW'(i)) out[(i * L + l) * 12 +: 12] <= o;
         end
     end
 `ifndef SYNTHESIS
     initial if (N % L != 0 || NB < 2) $fatal(1, "lr_sgr_f: L must be a divisor of N below N");
     always_ff @(posedge clk)
-        if (!rst && v_in && v0 && !last) $fatal(1, "lr_sgr_f: a line started inside the one before");
+        if (!rst && v_in && v0) $fatal(1, "lr_sgr_f: a line started inside the one before");
+    always_ff @(posedge clk)
+        if (!rst && v2 && (bd8 != (bd == 4'd8) || bd12 != (bd == 4'd12))) $fatal(1, "lr_sgr_f: the bit depth changed under a line");
 `endif
 endmodule

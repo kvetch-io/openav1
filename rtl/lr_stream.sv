@@ -460,7 +460,9 @@ module lr_stream
         rs_b = ev.load ? cy_q[PXL +: RSW] : rs;
         sr_n = {sr_b[SRW-129:0], h_out};
         rs_n = {rs_b[RSW-97:0], ev_raw};
-        for (int r = 0; r < 6; r++) hv[r * 128 +: 128] = sr_b[(5 - r) * 128 +: 128];
+        // the vertical pass only fires for a line of the horizontal pass (ev = p4): its lines are selected by p4's own load
+        // bit, not by ev's, which waits for sg_done and drives twice the bits (K60-221: the head of lr_wiener_v's slowest path)
+        for (int r = 0; r < 6; r++) hv[r * 128 +: 128] = p4.load ? cy_q[(5 - r) * 128 +: 128] : sr[(5 - r) * 128 +: 128];
         hv[6 * 128 +: 128] = h_out;
         fill_b = ev.load ? 3'd6 : fill;
         fill_n = ev.seed ? 3'd1 : (fill_b == 3'd7) ? 3'd7 : fill_b + 3'd1;
@@ -492,7 +494,8 @@ module lr_stream
     logic [95:0]     v_out;
     lr_wiener_v #(.N(8)) u_v (.clk, .rst, .v_in(fire), .bd(bit_depth), .coef(p4.vc), .hv, .v_out(v_v), .out(v_out));
     // self-guided: the line three above the engine's newest, from the rows of a2 / b2 above, of and below it. lr_sgr_f
-    // takes it in four beats after fire_s; what it reads is held for them: the rows above, the line's place and source
+    // takes it in four beats after fire_s; what it reads is held for them (the rows and the parity from fire_s's own clock
+    // on, since it reads those a clock ahead): the rows above, the line's place and source
     // samples (qs) and its parameters (the sequencer may be reading the next stripe's unit by then)
     logic            f_v;
     logic [95:0]     f_out;
@@ -503,7 +506,7 @@ module lr_stream
         qs <= '{wien: 1'b1, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 96 +: 96]};
         s_odd <= !sgt.par; s_en0 <= sg_sp[15:14] != 2'd0; s_en1 <= sg_sp[6:5] != 2'd0; s_xqd <= g_xqd;
     end
-    lr_sgr_f #(.N(8)) u_f (.clk, .rst, .v_in(fire_s), .bd(bit_depth), .odd(s_odd), .en0(s_en0), .en1(s_en1),
+    lr_sgr_f #(.N(8)) u_f (.clk, .rst, .v_in(fire_s), .bd(bit_depth), .odd(fire_s ? !sgt.par : s_odd), .en0(s_en0), .en1(s_en1),
                            .w0(s_xqd[7:0]), .w1(s_xqd[15:8]),
                            .ab0_m(abr[0][1]), .ab0_c(abr[0][0]), .ab0_p(abn[0]), .ab1_m(abr[1][1]), .ab1_c(abr[1][0]), .ab1_p(abn[1]),
                            .pix(qs.raw), .last(f_last), .v_out(f_v), .out(f_out));
