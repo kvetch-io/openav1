@@ -84,7 +84,6 @@ module blk_syntax
     output logic [5:0]  w_cul,
     output logic [1:0]  w_dccat,
     output logic        rbc_we,
-    input  logic        ctx_tbusy,
     // coef_rd
     output logic [4:0]  cf_tx,
     output logic        cf_ptype,
@@ -134,12 +133,12 @@ module blk_syntax
         S_YMODE, S_YMODE_W, S_ANGY, S_ANGY_GO, S_ANGY_W, S_UV, S_UV_W, S_CFLS, S_CFLS_W, S_CFLU, S_CFLU_GO, S_CFLU_W,
         S_CFLV, S_CFLV_GO, S_CFLV_W, S_ANGUV, S_ANGUV_GO, S_ANGUV_W, S_FI, S_FI_GO, S_FI_W, S_FIM, S_FIM_W,
         S_TXD, S_TXD_GO, S_TXD_W, S_RBC0, S_RBC, S_CMV, S_CMV_W, S_CMV_W2, S_CMV_P,
-        S_RES_PLANE, S_RES_TX, S_TX_CTX_W, S_TX_A, S_TX_A_W, S_TXTYPE, S_TXTYPE_W, S_TX_B, S_TX_B_W, S_TX_UPD, S_TX_EMIT,
-        S_RES_NEXT, S_END, S_END_W, S_DONE,
+        S_RES_PLANE, S_RES_TX, S_TX_CTX_W, S_TX_A, S_TX_A_W, S_TXTYPE, S_TXTYPE_W, S_TX_B, S_TX_B_W, S_TX_EMIT,
+        S_END, S_END_W, S_DONE,
         S_PAL, S_PAL_W, S_PTOK, S_PTOK_W, S_HOLD, S_IBC, S_IBC_GO, S_IBC_W,
         S_MVS, S_MVS_W, S_MVJ, S_MVJ_W, S_MVSGN_W, S_MVCLS_W, S_MVC0B_W,
         S_MVBIT_W, S_MVMAG, S_MVEND,
-        S_VTX_INIT, S_VTX_NODE, S_VTX_GO, S_VTX_W, S_VTX_LEAF, S_VTX_POP, S_RES_LEAF, S_RES_PLANE_END, S_TX_UVT,
+        S_VTX_INIT, S_VTX_NODE, S_VTX_GO, S_VTX_W, S_VTX_LEAF, S_VTX_POP, S_RES_LEAF, S_TX_UVT,
         S_LIT, S_LIT_W, S_SEG_A0,
         S_MVFR_W, S_MVHP, S_MVHP_W,   // shared with the intra block copy path (kept out of the inter group below)
         // inter frames (5.11.7 inter_frame_mode_info and 5.11.23 .. 5.11.33)
@@ -167,13 +166,6 @@ module blk_syntax
         if (rst) perf_sym <= '{default: 32'd0};
         else if (sq_done) perf_sym[st] <= perf_sym[st] + 32'd1;
     end
-`ifndef SYNTHESIS
-    // the block waits for reconstruction (a transform record not yet taken, no room in the coefficient store for the
-    // next transform block, a palette block held): simulation
-    // profiling, read through the hierarchy by tile_syntax's entropy profile (K60-186)
-    logic prof_wait;
-    assign prof_wait = (st == S_TX_EMIT) || (st == S_TX_B) || (st == S_HOLD);
-`endif
 
     // ---------------------------------------------------------------- block registers
     logic [MIW-1:0] br, bc;
@@ -239,6 +231,18 @@ module blk_syntax
     logic [3:0]  p_txtype;
     logic [10:0] t_nnz;
     assign cf_wait = (st == S_TX_B);
+    // The residual loop without idle clocks (K60-41, docs/tile-engine-loop.md). A transform record is posted: it is
+    // loaded in the clock the transform block is finished (tb_post) if the one before has been taken (tx_free), and the
+    // loop goes on in that clock (tb_adv: to the next transform block, or res_pe: to the next plane, chunk or the
+    // block's end) while tx_done holds the record until tx_ack. The block's end waits for its last record, so records,
+    // block records and superblock starts leave the engine in decode order.
+    // The contexts are asked for in S_RES_TX itself, and coef_rd starts in the clock they arrive.
+    logic        tx_free, tb_out;             // tb_out: the transform block lies outside the frame
+    assign tx_free = !tx_done || tx_ack;
+    assign tb_out = (start_x >= max_x) || (start_y >= max_y);
+    assign tx_req = (st == S_RES_TX) && !tb_out && !skip;
+    assign cf_start_a = (st == S_TX_CTX_W) && tx_valid;
+    assign tx_we = (st == S_TX_EMIT) && tx_free && !skip;       // the block's level context, with w_cul / w_dccat
     logic        all_zero;
     logic [4:0]  chunk_bs;
     // intra block copy
@@ -986,8 +990,10 @@ module blk_syntax
 
     // ---------------------------------------------------------------- main FSM
     always_ff @(posedge clk) begin
-        blk_done <= 1'b0; nb_req <= 1'b0; ctx_we <= 1'b0; tx_req <= 1'b0; tx_we <= 1'b0; rbc_we <= 1'b0;
-        cf_start_a <= 1'b0; cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
+        logic tb_post, tb_adv, res_pe;                          // the residual loop's step in this clock (below the case)
+        tb_post = 1'b0; tb_adv = 1'b0; res_pe = 1'b0;
+        blk_done <= 1'b0; nb_req <= 1'b0; ctx_we <= 1'b0; rbc_we <= 1'b0;
+        cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
         mvs_start <= 1'b0; mvm_we <= 1'b0;
         // the warp sample registered by S_WS_P in the clock before: its seven terms into the least-squares sums
         ls_go <= 1'b0;
@@ -1775,7 +1781,7 @@ module blk_syntax
                     st <= S_RES_PLANE;
                 end
                 // ---- residual: per (chunk, plane) setup
-                S_RES_PLANE: if (!ctx_tbusy) begin
+                S_RES_PLANE: begin
                     p_txsz <= lossless ? TX_4X4 : (plane == 2'd0 ? txsz : uv_tx(bs, hdr.ssx, hdr.ssy));
                     begin
                         logic [4:0] psz;
@@ -1794,19 +1800,20 @@ module blk_syntax
                 S_RES_LEAF: begin
                     if (leaf_rd < n_leaves && 2'(leaf_r[leaf_rd[5:0]] >> 4) == {1'b0, chunk_y} && 2'(leaf_c[leaf_rd[5:0]] >> 4) == {1'b0, chunk_x}) begin
                         p_txsz <= leaf_tx[leaf_rd[5:0]]; st <= S_RES_TX;
-                    end else st <= S_RES_PLANE_END;
+                    end else res_pe = 1'b1;
                 end
                 // ---- one transform block
                 S_RES_TX: begin
                     all_zero <= 1'b1; p_txtype <= 4'd0; t_nnz <= 11'd0;
-                    if (start_x >= max_x || start_y >= max_y) st <= S_RES_NEXT;
-                    else if (skip) st <= S_TX_EMIT;
-                    else begin tx_req <= 1'b1; st <= S_TX_CTX_W; end
+                    if (tb_out) tb_adv = 1'b1;
+                    else if (!skip) st <= S_TX_CTX_W;                          // tx_req
+                    else if (tx_free) begin tb_post = 1'b1; tb_adv = 1'b1; end
+                    else st <= S_TX_EMIT;
                 end
-                S_TX_CTX_W: if (tx_valid) begin cf_start_a <= 1'b1; st <= S_TX_A_W; end
+                S_TX_CTX_W: if (tx_valid) st <= S_TX_A_W;        // cf_start_a
                 S_TX_A_W: if (cf_done_a) begin
                     all_zero <= cf_all_zero;
-                    if (cf_all_zero) st <= S_TX_UPD;
+                    if (cf_all_zero) st <= S_TX_EMIT;
                     else if (plane == 2'd0 && cur_set_eff != 2'd0 && cur_qidx_seg != 8'd0 && !lossless) st <= S_TXTYPE;
                     else if (plane != 2'd0 && inter_any && !lossless && tx_sqr_up(p_txsz) <= 3'd3) begin uvt_k <= 7'd0; st <= S_TX_UVT; end
                     else begin
@@ -1835,39 +1842,13 @@ module blk_syntax
                 // themselves; without, the block waits here for reconstruction to pop (the wait counted as waiting on
                 // reconstruction: prof_wait, cf_wait).
                 S_TX_B: if (cf_room) begin cf_start_b <= 1'b1; st <= S_TX_B_W; end
-                S_TX_B_W: if (cf_done_b) begin t_nnz <= cf_nnz; st <= S_TX_UPD; end
-                S_TX_UPD: begin
-                    tx_we <= 1'b1; st <= S_TX_EMIT;
+                S_TX_B_W: if (cf_done_b) begin t_nnz <= cf_nnz; st <= S_TX_EMIT; end
+                S_TX_EMIT: if (tx_free) begin
+                    tb_post = 1'b1; tb_adv = 1'b1;
                     if (leaf_mode) leaf_tt[leaf_rd[5:0]] <= all_zero ? 4'd0 : p_txtype;       // TxTypes of the leaf
                 end
-                S_TX_EMIT: begin
-                    if (!tx_done) begin
-                        tx_done <= 1'b1;
-                        tx_rec.plane <= plane; tx_rec.x <= start_x; tx_rec.y <= start_y; tx_rec.txsz <= p_txsz;
-                        tx_rec.txtype <= p_txtype; tx_rec.skip <= skip; tx_rec.lossless <= lossless;
-                        tx_rec.nnz <= t_nnz;
-                    end else if (tx_ack) begin
-                        tx_done <= 1'b0; st <= S_RES_NEXT;
-                    end
-                end
-                S_RES_NEXT: begin
-                    if (leaf_mode) begin leaf_rd <= leaf_rd + 7'd1; st <= S_RES_LEAF; end
-                    else if (rx + step_x < n4w) begin rx <= rx + step_x; st <= S_RES_TX; end
-                    else if (ry + step_y < n4h) begin rx <= 6'd0; ry <= ry + step_y; st <= S_RES_TX; end
-                    else st <= S_RES_PLANE_END;
-                end
-                S_RES_PLANE_END: begin
-                    rx <= 6'd0; ry <= 6'd0; leaf_mode <= 1'b0;
-                    if (plane < (hc ? 2'd2 : 2'd0)) begin plane <= plane + 2'd1; st <= S_RES_PLANE; end
-                    else begin
-                        plane <= 2'd0;
-                        if (wchunks2 && !chunk_x) begin chunk_x <= 1'b1; st <= S_RES_PLANE; end
-                        else if (hchunks2 && !chunk_y) begin chunk_x <= 1'b0; chunk_y <= 1'b1; st <= S_RES_PLANE; end
-                        else st <= S_END;
-                    end
-                end
                 // ---- block end
-                S_END: if (!ctx_wbusy) begin ctx_we <= 1'b1; st <= S_END_W; end
+                S_END: if (!ctx_wbusy && tx_free) begin ctx_we <= 1'b1; st <= S_END_W; end
                 S_END_W: st <= has_pal ? S_HOLD : S_DONE;
                 S_HOLD: if (blk_ack) st <= S_DONE;          // waits for a free colour-map slot (tile_engines)
                 S_DONE: begin blk_done <= 1'b1; st <= S_IDLE; end
@@ -1883,6 +1864,34 @@ module blk_syntax
                 end
                 default: st <= S_IDLE;
             endcase
+            // ---- the residual loop's step
+            if (tb_post) begin
+                tx_done <= 1'b1;
+                tx_rec.plane <= plane; tx_rec.x <= start_x; tx_rec.y <= start_y; tx_rec.txsz <= p_txsz;
+                tx_rec.txtype <= skip ? 4'd0 : p_txtype; tx_rec.skip <= skip; tx_rec.lossless <= lossless;
+                tx_rec.nnz <= skip ? 11'd0 : t_nnz;
+            end else if (tx_ack) tx_done <= 1'b0;
+            if (tb_adv) begin                                   // the next transform block of the plane
+                st <= S_RES_TX;
+                if (leaf_mode) begin
+                    leaf_rd <= leaf_rd + 7'd1;
+                    if (leaf_rd + 7'd1 < n_leaves) st <= S_RES_LEAF; else res_pe = 1'b1;
+                end
+                else if (rx + step_x < n4w) rx <= rx + step_x;
+                else if (ry + step_y < n4h) begin rx <= 6'd0; ry <= ry + step_y; end
+                else res_pe = 1'b1;
+            end
+            if (res_pe) begin                                   // the plane is done: the next plane, the next 64x64 chunk, the end
+                rx <= 6'd0; ry <= 6'd0; leaf_mode <= 1'b0; plane <= 2'd0;
+                st <= S_RES_PLANE;
+                if (plane < (hc ? 2'd2 : 2'd0)) begin
+                    plane <= plane + 2'd1;
+                    if (plane == 2'd1) st <= S_RES_TX;          // V: U's sizes, steps and base
+                end
+                else if (wchunks2 && !chunk_x) chunk_x <= 1'b1;
+                else if (hchunks2 && !chunk_y) begin chunk_x <= 1'b0; chunk_y <= 1'b1; end
+                else st <= S_END;
+            end
         end
     end
 `ifndef SYNTHESIS
@@ -1911,5 +1920,12 @@ module blk_syntax
             end
         end
     end
+`endif
+`ifndef SYNTHESIS
+    // the block waits for reconstruction (a transform record not yet taken, no room in the coefficient store for the
+    // next transform block, a palette block held): simulation
+    // profiling, read through the hierarchy by tile_syntax's entropy profile (K60-186)
+    logic prof_wait;
+    assign prof_wait = ((st == S_TX_EMIT) && !tx_free) || (st == S_TX_B) || (st == S_HOLD) || ((st == S_END) && !tx_free);
 `endif
 endmodule

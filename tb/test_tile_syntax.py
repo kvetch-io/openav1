@@ -764,6 +764,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
             blk_i = 0
             tx_i = 0
             lr_i = 0
+            cq_popped = 0
             cycles = 0
             idle = 0
             while True:
@@ -930,7 +931,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
                             raw[tile_of()].append(("cq", tuple(ent)))
                         err = dec.coef_store_check(ent, q, m["txsz"], m["txtype"], m["eob"])
                         assert err is None, f"{tag0} tx block {tx_i}: coefficient store: {err}"
-                        assert int(dut.cq_count.value) == 0, f"{tag0} tx block {tx_i}: {int(dut.cq_count.value)} entries left in the coefficient store"
+                        cq_popped += got["nnz"]                 # (the engine is already pushing the next block's: K60-41)
                         stats["coefs"] += sum(1 for v in q if v)
                     else:
                         assert got["nnz"] == 0, f"{tag0} tx block {tx_i}: a block without coefficients with {got['nnz']} entries"
@@ -946,6 +947,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
                     stats["txblocks"] += 1
                 if done:
                     break
+            assert int(dut.cq_count.value) == 0, f"{tag0}: {int(dut.cq_count.value)} entries left in the coefficient store after {cq_popped}"
             assert blk_i == len(dec.blocks), f"{tag0}: RTL emitted {blk_i} blocks, model {len(dec.blocks)}"
             assert tx_i == len(dec.tx_recs), f"{tag0}: RTL emitted {tx_i} tx blocks, model {len(dec.tx_recs)}"
             assert lr_i == len(dec.lr_recs), f"{tag0}: RTL emitted {lr_i} LR units, model {len(dec.lr_recs)}"

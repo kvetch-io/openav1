@@ -203,7 +203,7 @@ module tile_syntax
     logic [95:0] a_col_y, l_col_y, a_col_u, l_col_u;
     logic ctx_we, ctx_wbusy; logic [3:0] w_ymode; logic w_skip; logic [2:0] w_seg; logic [4:0] w_txsz;
     logic [3:0] w_pal_y, w_pal_uv; logic [95:0] w_col_y, w_col_u;
-    logic tx_req, tx_valid, tx_we, rbc_we, ctx_tbusy; logic [1:0] tx_plane; logic [MIW-1:0] tx_x4, tx_y4; logic [4:0] tx_sz, tx_bsize;
+    logic tx_req, tx_valid, tx_we, rbc_we; logic [1:0] tx_plane; logic [MIW-1:0] tx_x4, tx_y4; logic [4:0] tx_sz, tx_bsize;
     logic [3:0] az_ctx; logic [1:0] dcs_ctx; logic [5:0] w_cul; logic [1:0] w_dccat;
     // block position for the ctx query: partition FSM (node) or blk_syntax (block)
     logic blk_active;
@@ -226,7 +226,6 @@ module tile_syntax
                    .blk_we(ctx_we), .w_ymode, .w_skip, .w_seg, .w_txsz, .w_is_inter, .w_vartx, .w_txsz_col, .w_txsz_row, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u, .wbusy(ctx_wbusy),
                    .tx_req, .tx_plane, .tx_x4, .tx_y4, .tx_sz, .tx_bsize, .tx_valid, .az_ctx, .dcs_ctx,
                    .tx_we, .w_cul, .w_dccat, .rbc_we);
-    assign ctx_tbusy = 1'b0;   // blk_ctx's tx path is single-request; blk_syntax serialises its own use
 
     // ------------------------------------------------------------------ blk_syntax
     logic b_start, b_unsup, sb_start;
@@ -258,7 +257,7 @@ module tile_syntax
                       .nb_req(nb_req_b), .nb_valid, .avail_u, .avail_l, .has_chroma, .a_ymode, .l_ymode, .a_skip, .l_skip, .a_txsz, .l_txsz,
                       .a_misize, .l_misize, .a_is_inter, .l_is_inter, .a_recs, .l_recs,
                       .seg_ul, .seg_u, .seg_l, .ctx_we, .w_ymode, .w_skip, .w_seg, .w_txsz, .w_is_inter, .w_vartx, .w_txsz_col, .w_txsz_row, .ctx_wbusy,
-                      .tx_req, .tx_plane, .tx_x4, .tx_y4, .tx_sz_o(tx_sz), .tx_bsize, .tx_valid, .az_ctx, .dcs_ctx, .tx_we, .w_cul, .w_dccat, .rbc_we, .ctx_tbusy,
+                      .tx_req, .tx_plane, .tx_x4, .tx_y4, .tx_sz_o(tx_sz), .tx_bsize, .tx_valid, .az_ctx, .dcs_ctx, .tx_we, .w_cul, .w_dccat, .rbc_we,
                       .cf_tx, .cf_ptype, .cf_start_a, .cf_az_ctx, .cf_done_a, .cf_all_zero, .cf_start_b, .cf_tx_type, .cf_dcs_ctx, .cf_done_b, .cf_nnz, .cf_room, .cf_wait(cq_wait), .cf_cul, .cf_dccat,
                       .mvm_we, .mvm_r, .mvm_c, .mvm_bw4, .mvm_bh4, .mvm_data, .mvm_busy, .mvr_row, .mvr_col, .mvr_ent, .mvr_written,
                       .mf_re, .mf_ref, .mf_y8, .mf_x8, .mf_valid, .mf_row, .mf_col, .sp_row, .sp_wc, .sp_data);

@@ -484,7 +484,14 @@ module blk_ctx
                     if (rstt == R_IDLE && !rbc_we) begin t_we_pend <= 1'b0; tst <= T_LW; end
                     else t_we_pend <= 1'b1;                // the reset engine owns the level RAM: write afterwards
                 end
-                T_LW: tst <= T_IDLE;
+                T_LW: begin                                // the next transform block's request may come in this clock (K60-41):
+                    tst <= T_IDLE;                         // its read follows the write
+                    if (tx_req) begin
+                        t_plane <= tx_plane; t_x4 <= tx_x4; t_y4 <= tx_y4; t_sz <= tx_sz; t_bs <= tx_bsize;
+                        t_w4 <= 6'(tx_width(tx_sz) >> 2); t_h4 <= 6'(tx_height(tx_sz) >> 2);
+                        tst <= T_RD;
+                    end
+                end
                 T_RD: begin                                // above word read this clock, lands in T_RD2
                     t_lw <= l_lvl[t_plane][t_y4[4]];
                     a_msk <= a_msk_c; l_msk <= l_msk_c;
@@ -528,4 +535,14 @@ module blk_ctx
             endcase
         end
     end
+`ifndef SYNTHESIS
+    // what the requests rest on: none is made that nobody would see, and the reset engine is through with a skipped block
+    // before the next block's coefficients (a level write never waits for it with a request behind)
+    always_ff @(posedge clk) if (!rst) begin
+        if (tx_req && ((tst != T_IDLE && tst != T_LW) || t_pend || t_we_pend || tx_we)) $fatal(1, "blk_ctx: a context request in state %0d", tst);
+        if (tx_req && tst == T_LW && (rstt != R_IDLE || rbc_we)) $fatal(1, "blk_ctx: a context request with the reset engine at work");
+        if (tx_we && (tst != T_IDLE || t_pend || t_we_pend)) $fatal(1, "blk_ctx: a level write in state %0d", tst);
+        if (rbc_we && (rstt != R_IDLE || rbc_pend)) $fatal(1, "blk_ctx: a skipped block's reset while the one before is in state %0d", rstt);
+    end
+`endif
 endmodule
