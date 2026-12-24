@@ -765,8 +765,11 @@ async def collect(dut, dec, tag0, stats, raw=None):
             cq_popped = 0
             cycles = 0
             idle = 0
-            while True:
-                await RisingEdge(dut.clk)
+            acked = False                          # the clock that took an acknowledgement is looked at too: the engine goes
+            while True:                            # on in it, and a block may end there (blk_done is one clock long, K60-41)
+                if not acked:
+                    await RisingEdge(dut.clk)
+                acked = False
                 await ReadOnly()
                 cycles += 1
                 idle += 1
@@ -821,6 +824,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
                     await RisingEdge(dut.clk)
                     await Timer(1, "ns")
                     dut.blk_ack.value = 0
+                    acked = True
                     continue
                 if int(dut.blk_done.value):
                     idle = 0
@@ -941,6 +945,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
                     await RisingEdge(dut.clk)
                     await Timer(1, "ns")
                     dut.tx_ack.value = 0
+                    acked = True
                     tx_i += 1
                     stats["txblocks"] += 1
                 if done:

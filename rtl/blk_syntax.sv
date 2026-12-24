@@ -132,13 +132,13 @@ module blk_syntax
         S_DLF, S_DLF_GO, S_DLF_W, S_DLF_REM_W, S_DLF_ABS_W, S_DLF_SIGN, S_DLF_SIGN_W, S_DLF_NEXT,
         S_YMODE, S_YMODE_W, S_ANGY, S_ANGY_GO, S_ANGY_W, S_UV, S_UV_W, S_CFLS, S_CFLS_W, S_CFLU, S_CFLU_GO, S_CFLU_W,
         S_CFLV, S_CFLV_GO, S_CFLV_W, S_ANGUV, S_ANGUV_GO, S_ANGUV_W, S_FI, S_FI_GO, S_FI_W, S_FIM, S_FIM_W,
-        S_TXD, S_TXD_GO, S_TXD_W, S_RBC0, S_RBC, S_CMV, S_CMV_W, S_CMV_W2, S_CMV_P,
+        S_TXD, S_TXD_GO, S_TXD_W, S_RBC, S_CMV, S_CMV_W, S_CMV_W2, S_CMV_P,
         S_RES_PLANE, S_RES_TX, S_TX_CTX_W, S_TX_A, S_TX_A_W, S_TXTYPE, S_TXTYPE_W, S_TX_B, S_TX_B_W, S_TX_EMIT,
-        S_END, S_END_W, S_DONE,
+        S_END,
         S_PAL, S_PAL_W, S_PTOK, S_PTOK_W, S_HOLD, S_IBC, S_IBC_GO, S_IBC_W,
         S_MVS, S_MVS_W, S_MVJ, S_MVJ_W, S_MVSGN_W, S_MVCLS_W, S_MVC0B_W,
         S_MVBIT_W, S_MVMAG, S_MVEND,
-        S_VTX_INIT, S_VTX_NODE, S_VTX_GO, S_VTX_W, S_VTX_LEAF, S_VTX_POP, S_RES_LEAF, S_TX_UVT,
+        S_VTX_NODE, S_VTX_GO, S_VTX_W, S_VTX_LEAF, S_VTX_POP, S_RES_LEAF, S_TX_UVT,
         S_LIT, S_LIT_W, S_SEG_A0,
         S_MVFR_W, S_MVHP, S_MVHP_W,   // shared with the intra block copy path (kept out of the inter group below)
         // inter frames (5.11.7 inter_frame_mode_info and 5.11.23 .. 5.11.33)
@@ -994,13 +994,17 @@ module blk_syntax
     // where assign_mv goes on: the second list, interintra, or the motion mode; where the motion mode goes on: a block with
     // one reference and no interintra has no compound type to read (it keeps S_IDLE's: COMPOUND_AVERAGE)
     st_t after_mv, after_mm;
+    // before the block record: the chroma motion of a sub-8x8 inter block is collected (S_CMV), nothing otherwise
+    st_t to_rbc;
+    assign to_rbc = (is_inter_b && !use_ibc && hc && ((bw4 == 6'd1 && hdr.ssx) || (bh4 == 6'd1 && hdr.ssy))) ? S_CMV : S_RBC;
     assign after_mv = (is_comp && !mv_list) ? S_AMV : ii_rd ? S_II_GO : S_MM;
     assign after_mm = (is_comp || interintra) ? S_CT : S_IF;
 
     // ---------------------------------------------------------------- main FSM
     always_ff @(posedge clk) begin
         logic tb_post, tb_adv, res_pe;                          // the residual loop's step in this clock (below the case)
-        tb_post = 1'b0; tb_adv = 1'b0; res_pe = 1'b0;
+        logic vt_leaf, vt_unit;                                 // the transform-size walk's: a leaf is listed; on to the next max-tx unit
+        tb_post = 1'b0; tb_adv = 1'b0; res_pe = 1'b0; vt_leaf = 1'b0; vt_unit = 1'b0;
         blk_done <= 1'b0; nb_req <= 1'b0; ctx_we <= 1'b0; rbc_we <= 1'b0;
         cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
         mvm_we <= 1'b0;
@@ -1405,7 +1409,7 @@ module blk_syntax
                     if (nb_k[3]) l_ent <= nbr_ent;
                     if (nb_valid) begin
                         hc <= has_chroma; seg_pre <= 1'b1;
-                        if (inter_frm) st <= S_ISEG;
+                        if (inter_frm) st <= hdr.seg_enabled ? S_ISEG : S_SKM;                // (S_IDLE has set segment 0)
                         else st <= (hdr.seg_preskip && hdr.seg_enabled) ? S_SEG_A0 : S_SKIP;
                     end
                 end
@@ -1646,25 +1650,32 @@ module blk_syntax
                 S_PTOK_W: if (pal_done_tok) st <= S_TXD;
                 // ---- tx size
                 S_TXD: begin
-                    if (lossless) begin txsz <= TX_4X4; st <= S_RBC0; end
+                    // chroma of a sub-8x8 luma block (compute_prediction): what S_CMV starts from, a scan of the covered
+                    // luma 4x4s for someUseIntra and the motion of each chroma prediction unit (model chroma_mv_units)
+                    logic [4:0] psz;
+                    cmv_intra <= 1'b0; cmv <= '0;
+                    psz = subsampled_size(bs, hdr.ssx, hdr.ssy);
+                    cm_nr <= 3'(num4x4h(psz) << hdr.ssy); cm_nc <= 3'(num4x4w(psz) << hdr.ssx);
+                    cm_ur <= (bh4 == 6'd1 && hdr.ssy) ? 3'd2 : 3'd1; cm_uc <= (bw4 == 6'd1 && hdr.ssx) ? 3'd2 : 3'd1;
+                    cm_row0 <= (br >> hdr.ssy) << hdr.ssy; cm_col0 <= (bc >> hdr.ssx) << hdr.ssx;
+                    cm_r <= 3'd0; cm_c <= 3'd0;
+                    // the inter blocks' walk (below) starts at the first max-tx unit
+                    vt_read <= (hdr.tx_mode == 2'd2) && (bs > BLOCK_4X4) && !skip;
+                    vt_ur <= 6'd0; vt_uc <= 6'd0; vt_uw4 <= 6'(tx_width(max_rect) >> 2); vt_uh4 <= 6'(tx_height(max_rect) >> 2);
+                    nd_r[0] <= 6'd0; nd_c[0] <= 6'd0; nd_tx[0] <= max_rect; vt_d <= 2'd0;
+                    if (lossless) begin txsz <= TX_4X4; st <= to_rbc; end
                     else begin
                         txsz <= max_rect;
-                        if (inter_any) st <= S_VTX_INIT;
+                        if (inter_any) st <= S_VTX_NODE;
                         else if (bs > BLOCK_4X4 && hdr.tx_mode == 2'd2) st <= S_TXD_GO;
-                        else st <= S_RBC0;
+                        else st <= to_rbc;
                     end
                 end
                 // ---- read_block_tx_size for inter blocks: a walk over the max-tx units; with TX_MODE_SELECT and
                 // coefficients the transform-size tree is read (read_var_tx_size), otherwise every unit is one leaf
-                S_VTX_INIT: begin
-                    vt_read <= (hdr.tx_mode == 2'd2) && (bs > BLOCK_4X4) && !skip;
-                    vt_ur <= 6'd0; vt_uc <= 6'd0; vt_uw4 <= 6'(tx_width(max_rect) >> 2); vt_uh4 <= 6'(tx_height(max_rect) >> 2);
-                    nd_r[0] <= 6'd0; nd_c[0] <= 6'd0; nd_tx[0] <= max_rect; vt_d <= 2'd0;
-                    st <= S_VTX_NODE;
-                end
                 S_VTX_NODE: begin
                     if (MIW'(br + MIW'(vt_r)) >= hdr.mi_rows || MIW'(bc + MIW'(vt_c)) >= hdr.mi_cols) st <= S_VTX_POP;   // outside the frame
-                    else if (!vt_read || vt_tx == TX_4X4 || vt_d == 2'd2) st <= S_VTX_LEAF;           // depth == MAX_VARTX_DEPTH
+                    else if (!vt_read || vt_tx == TX_4X4 || vt_d == 2'd2) vt_leaf = 1'b1;                     // depth == MAX_VARTX_DEPTH: a leaf, listed in this clock
                     else st <= S_VTX_GO;
                 end
                 S_VTX_GO: st <= S_VTX_W;
@@ -1678,22 +1689,10 @@ module blk_syntax
                         vt_d <= vt_d + 2'd1; st <= S_VTX_NODE;
                     end else st <= S_VTX_LEAF;
                 end
-                S_VTX_LEAF: begin
-                    leaf_r[n_leaves[5:0]] <= vt_r; leaf_c[n_leaves[5:0]] <= vt_c; leaf_tx[n_leaves[5:0]] <= vt_tx; leaf_tt[n_leaves[5:0]] <= 4'd0;
-                    n_leaves <= n_leaves + 7'd1; txsz <= vt_tx;
-                    for (int k = 0; k < 32; k++) begin
-                        if (6'(k) >= vt_c && 7'(k) < 7'(vt_c) + 7'(tx_width(vt_tx) >> 2)) top_edge[k] <= vt_tx;
-                        if (6'(k) >= vt_r && 7'(k) < 7'(vt_r) + 7'(tx_height(vt_tx) >> 2)) left_edge[k] <= vt_tx;
-                    end
-                    st <= S_VTX_POP;
-                end
+                S_VTX_LEAF: vt_leaf = 1'b1;                                   // after its symbol
                 S_VTX_POP: begin
-                    if (vt_d == 2'd0) begin                                   // next max-tx unit, raster order
-                        if (vt_uc + vt_uw4 < bw4) begin vt_uc <= vt_uc + vt_uw4; nd_c[0] <= vt_uc + vt_uw4; st <= S_VTX_NODE; end
-                        else if (vt_ur + vt_uh4 < bh4) begin vt_uc <= 6'd0; nd_c[0] <= 6'd0; vt_ur <= vt_ur + vt_uh4; nd_r[0] <= vt_ur + vt_uh4; st <= S_VTX_NODE; end
-                        else st <= S_RBC0;
-                        nd_tx[0] <= max_rect;
-                    end else begin                                             // next child of the parent, raster order
+                    if (vt_d == 2'd0) vt_unit = 1'b1;
+                    else begin                                                 // next child of the parent, raster order
                         logic [1:0] pd;
                         logic [2:0] k, nch;
                         logic [4:0] sub;
@@ -1716,19 +1715,7 @@ module blk_syntax
                 S_TXD_GO: st <= S_TXD_W;
                 S_TXD_W: if (sq_done) begin
                     txsz <= (sq_sym == 4'd0) ? max_rect : (sq_sym == 4'd1) ? split_tx_size(max_rect) : split_tx_size(split_tx_size(max_rect));
-                    st <= S_RBC0;
-                end
-                S_RBC0: begin
-                    // chroma of a sub-8x8 luma block (compute_prediction): scan the covered luma 4x4s for someUseIntra and
-                    // the motion of each chroma prediction unit (model chroma_mv_units) before the record is published
-                    logic [4:0] psz;
-                    cmv_intra <= 1'b0; cmv <= '0;
-                    psz = subsampled_size(bs, hdr.ssx, hdr.ssy);
-                    cm_nr <= 3'(num4x4h(psz) << hdr.ssy); cm_nc <= 3'(num4x4w(psz) << hdr.ssx);
-                    cm_ur <= (bh4 == 6'd1 && hdr.ssy) ? 3'd2 : 3'd1; cm_uc <= (bw4 == 6'd1 && hdr.ssx) ? 3'd2 : 3'd1;
-                    cm_row0 <= (br >> hdr.ssy) << hdr.ssy; cm_col0 <= (bc >> hdr.ssx) << hdr.ssx;
-                    cm_r <= 3'd0; cm_c <= 3'd0;
-                    st <= (is_inter_b && !use_ibc && hc && ((bw4 == 6'd1 && hdr.ssx) || (bh4 == 6'd1 && hdr.ssy))) ? S_CMV : S_RBC;
+                    st <= to_rbc;
                 end
                 S_CMV: begin
                     logic [MIW-1:0] rr, cc;
@@ -1858,10 +1845,11 @@ module blk_syntax
                     if (leaf_mode) leaf_tt[leaf_rd[5:0]] <= all_zero ? 4'd0 : p_txtype;       // TxTypes of the leaf
                 end
                 // ---- block end
-                S_END: if (!ctx_wbusy && tx_free) begin ctx_we <= 1'b1; st <= S_END_W; end
-                S_END_W: st <= has_pal ? S_HOLD : S_DONE;
-                S_HOLD: if (blk_ack) st <= S_DONE;          // waits for a free colour-map slot (tile_engines)
-                S_DONE: begin blk_done <= 1'b1; st <= S_IDLE; end
+                S_END: if (!ctx_wbusy && tx_free) begin
+                    ctx_we <= 1'b1;
+                    if (has_pal) st <= S_HOLD; else begin blk_done <= 1'b1; st <= S_IDLE; end
+                end
+                S_HOLD: if (blk_ack) begin blk_done <= 1'b1; st <= S_IDLE; end      // waits for a free colour-map slot (tile_engines)
                 // ---- literal reader: lit_n equiprobable bools, MSB first
                 S_LIT: begin
                     if (lit_n == 4'd0) st <= lit_ret;
@@ -1874,6 +1862,22 @@ module blk_syntax
                 end
                 default: st <= S_IDLE;
             endcase
+            // ---- the transform-size walk's step (S_VTX_*): the leaf, and the unit after it where the leaf is a whole unit
+            if (vt_leaf) begin
+                leaf_r[n_leaves[5:0]] <= vt_r; leaf_c[n_leaves[5:0]] <= vt_c; leaf_tx[n_leaves[5:0]] <= vt_tx; leaf_tt[n_leaves[5:0]] <= 4'd0;
+                n_leaves <= n_leaves + 7'd1; txsz <= vt_tx;
+                for (int k = 0; k < 32; k++) begin
+                    if (6'(k) >= vt_c && 7'(k) < 7'(vt_c) + 7'(tx_width(vt_tx) >> 2)) top_edge[k] <= vt_tx;
+                    if (6'(k) >= vt_r && 7'(k) < 7'(vt_r) + 7'(tx_height(vt_tx) >> 2)) left_edge[k] <= vt_tx;
+                end
+                if (vt_d == 2'd0) vt_unit = 1'b1; else st <= S_VTX_POP;
+            end
+            if (vt_unit) begin                                  // the next max-tx unit, raster order
+                if (vt_uc + vt_uw4 < bw4) begin vt_uc <= vt_uc + vt_uw4; nd_c[0] <= vt_uc + vt_uw4; st <= S_VTX_NODE; end
+                else if (vt_ur + vt_uh4 < bh4) begin vt_uc <= 6'd0; nd_c[0] <= 6'd0; vt_ur <= vt_ur + vt_uh4; nd_r[0] <= vt_ur + vt_uh4; st <= S_VTX_NODE; end
+                else st <= to_rbc;
+                nd_tx[0] <= max_rect;
+            end
             // ---- the residual loop's step
             if (tb_post) begin
                 tx_done <= 1'b1;
