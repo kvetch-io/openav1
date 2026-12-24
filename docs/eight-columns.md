@@ -1,7 +1,9 @@
 # Eight tile columns: eight engines, or four that take two tiles each (K60-179)
 
-Status 2026-12-23: design (b) was chosen. The engine takes two tiles (`tile_syntax` with `TPE = 2`), proven alone,
-sections 10 to 12; the decoder still builds `TPE = 1` and still refuses more than four columns; what is left is section 13.
+Status 2026-12-24: design (b) was chosen. The engine takes two tiles (`tile_syntax` with `TPE = 2`), proven alone
+(sections 10 to 12) and inside the decoder: `dec_top` with `TPE = 2` decodes every pairing of up to four columns on two
+engines bit-exact, and one 8-column picture on four (section 13, steps 1 to 4). The host side is not built: `dec_host`
+has no `TPE`, the card and the chip still refuse more than four columns.
 Sections 1 to 9 are the pricing of 2026-12-18, before anything was built; where the build proved them wrong they say so.
 
 ## 1. The question
@@ -440,7 +442,7 @@ to see how far the flow wanders by itself. Figures in `logs/chipv.txt` and `~/ch
 - The longest path always ends in the decoded symbol (`c_sym`), a register the switch does not write.
 - All are above the 370 MHz the decoder is held to. The whole decoder was not synthesised; that is the figure to read before a merge.
 
-## 13. What is left: the integration
+## 13. The integration: steps 1 to 4 and 6 done, the host is left
 
 Index everything outside the engine by **lane**: lane 2e + t is tile t of engine e, eight lanes for TE = 4 and TPE = 2.
 Byte FIFOs and columns belong to lanes. The host chooses which column goes to which lane (that is the pairing), under one rule: lane
@@ -448,18 +450,55 @@ Byte FIFOs and columns belong to lanes. The host chooses which column goes to wh
 
 | step | files | what | size |
 |---|---|---|---|
-| 1 | `tile_engines.sv` | `TPE` parameter; lane-wide ports for bytes, columns and CDF read-back; `two`, `col_*_b`, `rb_tile` to each engine | small, wiring |
-| 2 | `tile_engines.sv` | the arbiter walks lanes in column order, not engines: `cur` is a position in the order table. It moves on when the head is a superblock start of a later row (today's rule) OR one outside the lane's columns, since the next column may be in the same queue. `rc_col_start` / `rc_col_end` from the lane. An engine's last column of the last row ends with `exhausted`; its lower column there ends only by the new rule | the real change |
-| 3 | `rec_fifo.sv` | the look-ahead passes one superblock start of the same row (`sc_r`, `nb_sb`). With two tiles that can be the other tile's first superblock: it must stop at a change of tile | small, easy to miss |
-| 4 | a TE = 2, TPE = 2 bench of `dec_top` on 4 columns | every pairing; palette blocks in both tiles of a pair (slot counters across a switch); loop restoration. With TPE = 1 the clocks must equal today's | bench |
+| 1, done 2026-12-24 | `tile_engines.sv` | `TPE` parameter; lane-wide ports for bytes, columns and CDF read-back; `two`, `col_*_b`, `rb_tile` to each engine | small, wiring |
+| 2, done 2026-12-24 | `tile_engines.sv` | the arbiter walks lanes in column order, not engines: `cur` is a position in the order table. It moves on when the head is a superblock start of a later row (today's rule) OR one outside the lane's columns, since the next column may be in the same queue. `rc_col_start` / `rc_col_end` from the lane. An engine's last column of the last row ends with `exhausted`; its lower column there ends only by the new rule | the real change |
+| 3, done 2026-12-24 | `rec_fifo.sv` | the look-ahead passes one superblock start of the same row (`sc_r`, `nb_sb`). With two tiles that can be the other tile's first superblock: it must stop at a change of tile | small, easy to miss |
+| 4, done 2026-12-24 | a TE = 2, TPE = 2 bench of `dec_top` on 4 columns | every pairing; palette blocks in both tiles of a pair (slot counters across a switch); loop restoration. With TPE = 1 the clocks must equal today's | bench |
 | 5 | `dec_host.sv` | eight byte FIFOs with `eos` each; lane select in CTRL[26:24] (the header reserves [27:24]); lane columns and FIFO status at new addresses, eight words each, because 0x060 + 4e runs into 0x070 at the fifth (no register is decoded at 0x300 to 0x3FC today); one register for the order; `SV_ENG` and the read-back select a lane; TPE in CFG's free bits | medium, registers |
-| 6 | `dec_top.sv` | port widths; `win_unsup` refuses more than TE x TPE columns instead of TE | small |
+| 6, done 2026-12-24 | `dec_top.sv` | port widths; `win_unsup` refuses more than TE x TPE columns instead of TE | small |
 | 7 | `tb/host_regs.py`, `tb/dec_host_tb.py` | up to TE columns: as today, on lanes 2e. More: sorted by coded size, heaviest with lightest, lower column to lane 2e; the push loop over lanes; the context tile's lane for the CDF save | medium |
 | 8 | suites, chip check, card | `dec_host` with TE = 2, TPE = 2 on 4 columns, then TE = 4, TPE = 2 on the 8-column excerpts (`~/k179/streams`); the whole-decoder synthesis; the image's block RAM for four more CDF sets and FIFOs is not checked | runs |
 
-To watch in step 2: the arbiter leaves a column only when it SEES the next head. The engine shows it only after decoding on
-into its other tile, and until then reconstruction stands still although another engine's column may be ready. If the clocks show it, an
-end-of-row mark in the queue removes the wait.
+### Steps 1 to 4 and 6 as built (2026-12-24)
+
+**The arbiter's rule** (`tile_engines.sv`). `lane_order` lists the lanes from left to right; 0 means as numbered, which is
+what `TPE = 1` and an unconnected port give. Reconstruction leaves a lane when the head of its engine's queue is
+
+- a superblock start of a later row, or
+- (`TPE = 2` only) a superblock start of the same row at or beyond the lane's end column, or
+- gone for good (the engine is done and its queue empty),
+
+and goes to the next lane in the table that is in use and whose engine still has something. It waits, as before, until the
+superblock in hand is finished.
+
+**The look-ahead** (`rec_fifo.sv`) passes a superblock start only if it is of the same row AND the same tile.
+
+**The order needs its own check.** A build that ignored the table and walked the lanes as numbered gave right pictures:
+tiles do not see each other before the filters, and those wait for the whole row. So the simulation stops on a superblock
+out of raster order, on one outside the lane's columns, on a block taken early from outside them, and on a table that is
+not left to right or complete.
+
+**The wait for the next head is next to nothing.** 3,393 hand-offs in 579 tile rows (37,245,722 clocks) waited 1,210 clocks
+in total; 18 rows waited at all, the longest wait was 114 clocks (test98, frame 0). These are small pictures (up to 1000
+pixels wide); no 2160p stream was measured: two runs on the 8-column excerpts were stopped after 45 minutes of CPU time
+without reaching a first tile row.
+Reason, from the code: an engine puts the start of a superblock into the queue before it decodes it. Why a few rows still
+wait was not traced. In every wait the next lane had an event ready, so a mark would save them, all of 0.003 %.
+The end-of-row mark was not built.
+
+**The bench** (`tb/test_dec_pairs.py`) decodes each tile row once for each pairing and compares the picture and each lane's
+CDFs with the model. It fails, on the pictures alone, without the new-column rule and without the look-ahead's stop.
+Suites: `dec_top_pairs_screen`, `_inter`, `_tall`, `_limit`.
+
+**With `TPE = 1`** the simulated time of every log line equals that of 17b163d on all fourteen
+runs compared: ten of `dec_top` and `dec_host` with one, two and four engines on the existing benches, four of the new
+bench with one column a lane.
+
+Not covered: decoding with `TPE = 2` in the window build (`FRAME_WIN`; only its column limit was run), synthesis, and the
+gate-level replay.
+
+For step 5: `lane_order` becomes a register beside the columns, and both must stand still from a few clocks before
+`tile_start` (they are registered once inside). `eng_mask` and `rb_sel` are lane-wide; lane 2e + 1 may be used only with 2e.
 
 To measure in step 8: the clocks of an 8-column frame; whether the row store must be doubled (section 6: 0.2 to 5 % of the
 rows of two neighbours do not fit); pairing by size against neighbours.
