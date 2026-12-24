@@ -102,7 +102,7 @@ else echo "IN LIST differs from tools/gate_in_list.txt: abort, not a note" >> $L
 # TS_BUILD_ONLY), then bin/gate_record.sh per shard through ramq (kind sim), each in a test directory of its own
 A=$W/streams/argon/profile0_core/streams
 P="REF_RING=8 TE=1 SB128=$GSB FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 WAVES=1 WAVE_FMT=vcd WAVE_DEPTH=1 TS_AXI_LAT=48 TS_AXI_OUT=16 $FEAT"
-rm -rf $W/build/dec_host_fb9x9*
+rm -rf $W/build/dec_host_fb9x9*_gate_* $W/build/dec_host_fb9x9_rec_*   # this script's own only: a nightly of the same worktree has its dec_host_fb9x9* builds beside them
 RT=gate_$PFTAG
 env $P TS_BUILD_TAG=$RT TS_BUILD_ONLY=1 python tb/runner.py dec_host test_dec_host_inter > $G/rec_build.log 2>&1 || { echo "ABORT: RTL build for the recordings failed: $(tail -2 $G/rec_build.log | tr '\n' ' ' | cut -c1-200)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "RTL build for the recordings done $(date -u +%H:%M)" >> $L
@@ -114,7 +114,7 @@ shards=""; recs=""
 for spec in "${SPECS[@]}"; do
   T=${spec%%:*}; rest=${spec#*:}; EXTRA=${rest%%:*}; IVF=${rest#*:}
   shards="$shards $T"
-  if [ -f $G/${T}_vec.hex ] && [ "$(wc -l < $G/${T}_vec.hex)" -ge 100000 ]; then echo "shard $T already recorded ($(wc -l < $G/${T}_vec.hex) vectors)" >> $L; grep "^census" $G/rec_$T.status >> $L 2>/dev/null; continue; fi
+  if [ -f $G/${T}_vec.hex ] && [ "$(tail -1 $G/rec_$T.status 2>/dev/null)" = REC_OK ]; then echo "shard $T already recorded ($(wc -l < $G/${T}_vec.hex) vectors)" >> $L; grep "^census" $G/rec_$T.status >> $L 2>/dev/null; continue; fi
   $HOME/ramq/bin/ramq run sim --max-width 1 --detach --name rec-$PFTAG-$T --log $G/rec_$T.launch.log -- $BIN/gate_record.sh $W $G $RT $T "$IN" "$OUT" $P $EXTRA TS_IVF=$IVF >> $L 2>&1
   recs="$recs $T"
 done

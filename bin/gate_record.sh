@@ -9,6 +9,7 @@
 set -u
 W=$1; G=$2; RT=$3; T=$4; IN=$5; OUT=$6; shift 6
 S=$G/rec_$T.status; : > $S
+here=$(cd "$(dirname "$0")" && pwd)   # the worktree of this script, which may not be <worktree>
 fail() { echo "REC_FAIL $*" >> $S; exit 1; }
 cd "$W" || fail "no worktree $W"
 source env.sh
@@ -23,8 +24,12 @@ python tools/vcd2vec.py $V TOP.dec_host clk --in $IN --out $OUT > $G/${T}_raw.he
 cut -d" " -f1 $G/${T}_raw.hex | head -n 450000 > $G/${T}_vec.hex; cut -d" " -f2 $G/${T}_raw.hex | head -n 450000 > $G/${T}_vec.hex.out
 NV=$(wc -l < $G/${T}_vec.hex); NR=$(wc -l < $G/${T}_raw.hex)
 echo "vectors $T: $NV of $NR recorded cycles ($(tail -1 $G/${T}_vec.err | cut -c1-80))" >> $S
-[ "$TRC" = 0 ] && grep -q "OK: {" $G/rec_$T.log && ! grep -q "AssertionError" $G/rec_$T.log && [ "$NV" -ge 100000 ] \
-  || fail "twin $T rc=$TRC, $NV cycles recorded (need rc 0, an OK line, no AssertionError, >= 100000)"
+# the whole run must be in the recording: its length is the simulation's own (cocotb's summary line, a 10 ns clock, + 1),
+# to the cycle. Until 2026-12-23 this was "at least 100000 cycles", which a decoder that got faster fell below (98,330 of
+# 98,330 cycles recorded of inter2a_8bit) and which a long recording cut short would have passed.
+NS=$(python $here/../tools/gate_rec_len.py $G/rec_$T.log)
+[ "$TRC" = 0 ] && grep -q "OK: {" $G/rec_$T.log && ! grep -q "AssertionError" $G/rec_$T.log && [ -n "$NS" ] && [ "$NR" = "$NS" ] && [ "$NV" -ge 10000 ] \
+  || fail "twin $T rc=$TRC, $NR cycles recorded, the simulation ran ${NS:-?} (need rc 0, an OK line, no AssertionError, the same count, >= 10000)"
 # what the replayed vectors exercise, read from the ports (RCH2: the second channel's reads; PK10: reads of packed
 # pictures): gate.sh requires every option the decoder is built with to show here in at least one shard (WF-45)
 C=$(python tools/gate_vec_census.py $T $G/${T}_vec.err $G/${T}_vec.hex $G/${T}_vec.hex.out --in $IN --out $OUT 2>&1) || fail "census: $C"
