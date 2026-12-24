@@ -100,7 +100,19 @@ def check_row(sizes, te, tpe, rng):
         assert sorted(order) == list(range(te * tpe)) and [l for l in order if l in lanes] == lanes, (order, lanes)
 
 
+def check_cfg():
+    """identify() and window_ok by CFG alone: an image of four engines takes four columns with CFG[31:28] = 0, eight with 1."""
+    hdr = SimpleNamespace(use_128x128_superblock=1, NumPlanes=3, subsampling_x=1, subsampling_y=1, allow_intrabc=0,
+                          FrameWidth=3840, UpscaledWidth=3840, FrameHeight=2160)
+    for cfg, most in ((0x040C0C2F, 4), (0x140C0C2F, 8)):         # as rtl/dec_host.sv gives them: TE 4, FBX = FBY = 12, sb128
+        h = HR.HostDecoder(SimpleNamespace(rd=lambda a: {HR.R_ID: HR.ID_VALUE, HR.R_CFG: cfg}[a], wr=None))
+        g = {k: v for k, v in h.identify().items() if k in ("fbx", "fby", "sb128", "te", "tpe")}
+        took = [n for n in range(1, 17) if h.window_ok(hdr, n, **g)]
+        assert took == list(range(1, most + 1)), (hex(cfg), took)
+
+
 def main():
+    check_cfg()
     rng = random.Random(227)
     # the header words are not the subject: run_tile_row packs them from the tile's header, here from nothing
     for f in ("hdr_vals", "rec_vals", "ihdr_vals"):

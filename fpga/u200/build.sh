@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build an Alveo bitstream (U200, or --card u250) of the decoder behind the AXI-Lite host interface, with the host side over PCIe
 # (XDMA): dec_host, its register map and host protocol (tb/host_regs.py).
-#   fpga/u200/build.sh <tag> [--card u200|u250] [--design decoder|memtest] [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1|2] [--rch2 0|1] [--pk10 0|1] [--itxu 0|1] [--ipl 4|8] [--nbq N] [--strategy NAME] [--threads N] [--board-repo DIR]
+#   fpga/u200/build.sh <tag> [--card u200|u250] [--design decoder|memtest] [--size 1080p|4k] [--te N] [--tpe 1|2] [--mhz N] [--ring N] [--hw8 0|1|2] [--rch2 0|1] [--pk10 0|1] [--itxu 0|1] [--ipl 4|8] [--nbq N] [--strategy NAME] [--threads N] [--board-repo DIR]
 #   fpga/u200/build.sh --print [options]        the configuration line and nothing else
 #   fpga/u200/build.sh --sources                the decoder's source files, one a line, and nothing else (bin/chip_synth.sh)
 # There is one decoder configuration but for its picture size: the frame memory a window of 5 superblock rows, the
@@ -17,6 +17,8 @@
 #                   below it takes --strategy, --threads, --board-repo, --bd-only, and its own --cms 0|1 (default 1)
 #   --size 1080p    the largest picture: 1080p (frame buffers 2048 x 2048: FBX = FBY = 11) or 4k (4096 x 4096: 12)
 #   --te 2          tile engines: the tile columns of a tile row decoded at once (rtl/tile_engines.sv)
+#   --tpe 1         tile columns each engine takes in turn (dec_host TPE, docs/eight-columns.md, K60-228): 2 decodes tile rows of
+#                   up to 2 x TE columns; the host reads it from CFG[31:28]; named like --hw8 (only when it is 2)
 #   --mhz 100       decoder clock (the frame memory runs at 2x); the MMCM dividers are computed from the DDR4
 #                   controller's 100 MHz user clock, so 50 / 80 / 100 / 125 / 160 / 200 work directly
 #   --ring 16       ref_fetch line buffers (reference rows in flight)
@@ -38,11 +40,11 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-card=u200; design=decoder; cms=1; size=1080p; te=2; mhz=100; ring=16; hw8=0; rch2=0; pk10=0; itxu=0; ipl=4; nbq=4; strategy=Performance_ExtraTimingOpt; threads=8; board_repo=$HOME/vivado-dl/boards; tag=; print=0; sources_only=0; bdonly=0
+card=u200; design=decoder; cms=1; size=1080p; te=2; tpe=1; mhz=100; ring=16; hw8=0; rch2=0; pk10=0; itxu=0; ipl=4; nbq=4; strategy=Performance_ExtraTimingOpt; threads=8; board_repo=$HOME/vivado-dl/boards; tag=; print=0; sources_only=0; bdonly=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --card) card=$2; shift 2;; --design) design=$2; shift 2;; --cms) cms=$2; shift 2;;
-    --size) size=$2; shift 2;; --te) te=$2; shift 2;; --mhz) mhz=$2; shift 2;; --ring) ring=$2; shift 2;; --hw8) hw8=$2; shift 2;; --rch2) rch2=$2; shift 2;; --pk10) pk10=$2; shift 2;; --itxu) itxu=$2; shift 2;; --ipl) ipl=$2; shift 2;; --nbq) nbq=$2; shift 2;; --strategy) strategy=$2; shift 2;;
+    --size) size=$2; shift 2;; --te) te=$2; shift 2;; --tpe) tpe=$2; shift 2;; --mhz) mhz=$2; shift 2;; --ring) ring=$2; shift 2;; --hw8) hw8=$2; shift 2;; --rch2) rch2=$2; shift 2;; --pk10) pk10=$2; shift 2;; --itxu) itxu=$2; shift 2;; --ipl) ipl=$2; shift 2;; --nbq) nbq=$2; shift 2;; --strategy) strategy=$2; shift 2;;
     --threads) threads=$2; shift 2;; --board-repo) board_repo=$2; shift 2;; --print) print=1; shift;; --sources) sources_only=1; shift;; --bd-only) bdonly=1; shift;;
     -*) echo "build.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$tag" ] || { echo "build.sh: one tag, got '$tag' and '$1'" >&2; exit 2; }; tag=$1; shift;;
@@ -55,6 +57,7 @@ boards=$(grep "^$card " "$here/cards.txt" | awk '{print $3}')
 case "$size" in 1080p) fb=11;; 4k) fb=12;; *) echo "build.sh: --size is 1080p or 4k, not $size" >&2; exit 2;; esac
 # a strategy Vivado does not know fails two minutes into the build (2026-11-25: "Explore" for Performance_Explore, both images of a pair)
 case "$strategy" in default|Performance_*|Area_*|Congestion_*|Flow_*|Power_*) ;; *) echo "build.sh: unknown strategy $strategy (Performance_Explore, Performance_ExtraTimingOpt, ..., or default)" >&2; exit 2;; esac
+case "$tpe" in 1|2) ;; *) echo "build.sh: --tpe is 1 or 2, not $tpe" >&2; exit 2;; esac
 case "$hw8" in 0|1|2) ;; *) echo "build.sh: --hw8 is 0, 1 or 2, not $hw8" >&2; exit 2;; esac
 case "$rch2" in 0|1) ;; *) echo "build.sh: --rch2 is 0 or 1, not $rch2" >&2; exit 2;; esac
 case "$pk10" in 0|1) ;; *) echo "build.sh: --pk10 is 0 or 1, not $pk10" >&2; exit 2;; esac
@@ -67,6 +70,7 @@ if [ "$pk10" = 1 ]; then h8="$h8 PK10=1"; fi
 if [ "$itxu" = 1 ]; then h8="$h8 ITX_UNROLL=1"; fi
 if [ "$ipl" != 4 ]; then h8="$h8 IP_LANES=$ipl"; fi
 if [ "$nbq" != 4 ]; then h8="$h8 NBQ=$nbq"; fi
+if [ "$tpe" != 1 ]; then h8="$h8 TPE=$tpe"; fi
 config="$size TE=$te RING=$ring$h8 $mhz MHz $strategy"
 [ $design = memtest ] && config="memtest DDR4x4 CMS=$cms $strategy"
 [ $card = u200 ] || config="$card $config"
@@ -83,12 +87,12 @@ sources="$sources $here/dec_host_v.v $here/phase_gen_v.v"
 sources="$sources $here/rf_ddr_bridge.sv $here/rf_ddr_bridge_v.v"
 if [ $print = 1 ]; then echo "$config"; exit 0; fi
 if [ $sources_only = 1 ]; then for f in $sources; do echo "$f"; done; exit 0; fi
-[ -n "$tag" ] || { echo "usage: build.sh <tag> [--card u200|u250] [--design decoder|memtest] [--size 1080p|4k] [--te N] [--mhz N] [--ring N] [--hw8 0|1|2] [--rch2 0|1] [--pk10 0|1] [--itxu 0|1] [--ipl 4|8] [--nbq N] [--strategy NAME] [--threads N] [--board-repo DIR] [--bd-only] | --print [options] | --sources" >&2; exit 2; }
+[ -n "$tag" ] || { echo "usage: build.sh <tag> [--card u200|u250] [--design decoder|memtest] [--size 1080p|4k] [--te N] [--tpe 1|2] [--mhz N] [--ring N] [--hw8 0|1|2] [--rch2 0|1] [--pk10 0|1] [--itxu 0|1] [--ipl 4|8] [--nbq N] [--strategy NAME] [--threads N] [--board-repo DIR] [--bd-only] | --print [options] | --sources" >&2; exit 2; }
 out=$HOME/openav1-synth/$card-$tag
 # build.tcl's inputs, every one set here
 unset U200_TWIN U200_BD_ONLY
 [ $bdonly = 1 ] && export U200_BD_ONLY=1
-export U200_ROOT=$root U200_CARD=$card U200_CMS=$cms U200_OUT=$out U200_MHZ=$mhz U200_FB=$fb U200_TE=$te U200_REF_RING=$ring U200_HW8=$hw8 U200_RCH2=$rch2 U200_PK10=$pk10 U200_ITXU=$itxu U200_IPL=$ipl U200_NBQ=$nbq U200_THREADS=$threads U200_BOARD_REPO=$board_repo
+export U200_ROOT=$root U200_CARD=$card U200_CMS=$cms U200_OUT=$out U200_MHZ=$mhz U200_FB=$fb U200_TE=$te U200_TPE=$tpe U200_REF_RING=$ring U200_HW8=$hw8 U200_RCH2=$rch2 U200_PK10=$pk10 U200_ITXU=$itxu U200_IPL=$ipl U200_NBQ=$nbq U200_THREADS=$threads U200_BOARD_REPO=$board_repo
 [ "$strategy" = default ] && export U200_STRATEGY= || export U200_STRATEGY=$strategy
 [ -d "$U200_BOARD_REPO/$boards" ] || { echo "no board files at $U200_BOARD_REPO/$boards (unpack ${boards}_board_files_*.zip there)" >&2; exit 1; }
 mkdir -p "$out/work"
