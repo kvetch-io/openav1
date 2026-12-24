@@ -25,17 +25,22 @@ module lr_sgr_ab
     logic [28:0] q2_z;
     logic [8:0]  q3_a2;
     logic [26:0] q3_m1;
-    logic [4:0]  sh2;
-    logic [3:0]  sh1;
-    assign sh1 = bd - 4'd8;
-    assign sh2 = {sh1, 1'b0};
+    // The bit depth belongs to the frame: it is stable long before the first position, so its decoding is registered here
+    // (K60-221; decoded in the clock of the products it was 0.3 to 0.5 ns of the filters' slowest path in Nangate45).
+    logic        bd10, bd12;
+    always_ff @(posedge clk) begin bd10 <= bd == 4'd10; bd12 <= bd == 4'd12; end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst && v_in && {bd10, bd12} != {bd == 4'd10, bd == 4'd12})
+        $fatal(1, "lr_sgr_ab: the bit depth changed in the clock before a position");
+`endif
     always_ff @(posedge clk) begin
         v1 <= v_in && !rst; v2 <= v1 && !rst; v3 <= v2 && !rst; v_out <= v3 && !rst;
         // p = max(0, a * n - d * d) of the sums rounded to 8 bits
         begin
             logic [29:0] a_r; logic [17:0] d_r; logic [35:0] an, dd;
-            a_r = (bd == 4'd8) ? box_a : 30'((box_a + ((30'd1 << sh2) >> 1)) >> sh2);
-            d_r = (bd == 4'd8) ? box_b : 18'((box_b + ((18'd1 << sh1) >> 1)) >> sh1);
+            // Round2 by 4 / 2 (10 bit), 8 / 4 (12 bit)
+            a_r = bd12 ? 30'(31'(box_a) + 31'd128 >> 8) : bd10 ? 30'(31'(box_a) + 31'd8 >> 4) : box_a;
+            d_r = bd12 ? 18'(19'(box_b) + 19'd8 >> 4) : bd10 ? 18'(19'(box_b) + 19'd2 >> 2) : box_b;
             an = 36'(a_r) * (r1 ? 36'd9 : 36'd25);
             dd = 36'(d_r) * 36'(d_r);
             q1_p <= (an > dd) ? 37'(an - dd) : 37'd0;

@@ -49,6 +49,20 @@ module warp_setup
         t = 65'(v) + 65'(signed'({1'b0, 64'd1 << (s - 6'd1)})) - 65'(signed'({1'b0, v[63]}));
         return 64'(t >>> s);
     endfunction
+    // The same rounding with the shift's constant ready made (K60-221): h - 1 = 2^(s-1) - 1 comes from a register (dmask,
+    // loaded with dsh), and v + h - (v < 0) is then v + (h - 1) + (v >= 0): one addition with a carry in, where
+    // r2s has the decoder of s and a three-operand addition in front of the shift. s = 0: the mask is 0 and the
+    // carry is held off, so v comes back unchanged.
+    function automatic logic signed [63:0] r2s_m(input logic signed [63:0] v, input logic [5:0] s, input logic [61:0] m);
+        logic signed [64:0] t;
+        t = 65'(v) + 65'(signed'({1'b0, m})) + 65'(signed'({1'b0, !v[63] && s != 6'd0}));
+        return 64'(t >>> s);
+    endfunction
+    function automatic logic [61:0] round_mask(input logic [5:0] s);      // 2^(s-1) - 1; 0 for s = 0 and 1
+        logic [61:0] m;
+        for (int i = 0; i < 62; i++) m[i] = 6'(i + 1) < s;
+        return m;
+    endfunction
     function automatic logic signed [15:0] clip16(input logic signed [63:0] v);
         if (v < -64'sd32768) return -16'sd32768;
         if (v > 64'sd32767) return 16'sd32767;
@@ -102,6 +116,7 @@ module warp_setup
     logic signed [63:0] num2, num3, num4, num5;           // local numerators
     logic signed [63:0] det;
     logic [5:0]  dsh;                                     // divShift
+    logic [61:0] dmask;                                   // round_mask(dsh), always loaded with it
     logic signed [31:0] dfac;                             // divFactor (after the left shift of the local case)
     logic signed [23:0] q [0:5];                          // the parameters being built
     logic signed [15:0] a0, b0, g0, d0;
@@ -143,8 +158,8 @@ module warp_setup
             rd = resolve_fin(dv_a, dv_n, dv_neg);
             sh = rd[21:16];
             // divShift -= WARPEDMODEL_PREC_BITS; a negative shift becomes a left shift of the factor
-            if (sh >= 6'd16) begin dsh <= sh - 6'd16; dfac <= 32'(signed'(rd[15:0])); end
-            else begin dsh <= 6'd0; dfac <= 32'(signed'(rd[15:0])) <<< (6'd16 - sh); end
+            if (sh >= 6'd16) begin dsh <= sh - 6'd16; dmask <= round_mask(sh - 6'd16); dfac <= 32'(signed'(rd[15:0])); end
+            else begin dsh <= 6'd0; dmask <= '0; dfac <= 32'(signed'(rd[15:0])) <<< (6'd16 - sh); end
 `ifndef SYNTHESIS
             if (!(st == W_N2 && !pw && !rst)) $fatal(1, "warp_setup: the divisor's second half outside W_N2's product wait");
 `endif
@@ -184,10 +199,10 @@ module warp_setup
             W_M4: begin num5 <= prod; m_a <= 64'(ls_a01); m_b <= ls_by0; st <= W_M5; end
             W_M5: begin num5 <= num5 - prod; m_a <= num2; m_b <= dfac; st <= W_Q2; end
             // the four parameters: numerator * divFactor, rounded by divShift, clamped (diag / nondiag)
-            W_Q2: begin q[2] <= clip24(r2s(prod, dsh), 24'sd57345, 24'sd73727); m_a <= num3; m_b <= dfac; st <= W_Q3; end
-            W_Q3: begin q[3] <= clip24(r2s(prod, dsh), -24'sd8191, 24'sd8191); m_a <= num4; m_b <= dfac; st <= W_Q4; end
-            W_Q4: begin q[4] <= clip24(r2s(prod, dsh), -24'sd8191, 24'sd8191); m_a <= num5; m_b <= dfac; st <= W_Q5; end
-            W_Q5: begin q[5] <= clip24(r2s(prod, dsh), 24'sd57345, 24'sd73727); st <= W_T; end
+            W_Q2: begin q[2] <= clip24(r2s_m(prod, dsh, dmask), 24'sd57345, 24'sd73727); m_a <= num3; m_b <= dfac; st <= W_Q3; end
+            W_Q3: begin q[3] <= clip24(r2s_m(prod, dsh, dmask), -24'sd8191, 24'sd8191); m_a <= num4; m_b <= dfac; st <= W_Q4; end
+            W_Q4: begin q[4] <= clip24(r2s_m(prod, dsh, dmask), -24'sd8191, 24'sd8191); m_a <= num5; m_b <= dfac; st <= W_Q5; end
+            W_Q5: begin q[5] <= clip24(r2s_m(prod, dsh, dmask), 24'sd57345, 24'sd73727); st <= W_T; end
             // p0 / p1 from Mv[0] and the block centre: the four products this cycle, the sums and clamps the next. From the
             // registered q[5] (timing rung 5): the product register through the rounding shift and the clamp straight into
             // t_yb's multiplier was 32 logic levels, 26 failing endpoints of the ring-16 image of f9bfa6e and 91 of ring 12.
@@ -213,12 +228,12 @@ module warp_setup
                 a0 <= clip16(64'(q[2]) - 64'sd65536);
                 b0 <= clip16(64'(q[3]));
                 rd = resolve_fin(64'(sh_a), sh_n, sh_neg);
-                dsh <= rd[21:16]; dfac <= 32'(signed'(rd[15:0]));
+                dsh <= rd[21:16]; dmask <= round_mask(rd[21:16]); dfac <= 32'(signed'(rd[15:0]));
                 m_a <= 64'(q[4]) <<< 16; m_b <= 32'(signed'(rd[15:0])); st <= W_SG;
             end
-            W_SG: begin g0 <= clip16(r2s(prod, dsh)); m_a <= 64'(q[3]); m_b <= 32'(q[4]); st <= W_SD1; end
+            W_SG: begin g0 <= clip16(r2s_m(prod, dsh, dmask)); m_a <= 64'(q[3]); m_b <= 32'(q[4]); st <= W_SD1; end
             W_SD1: begin m_a <= prod; m_b <= dfac; st <= W_SD2; end
-            W_SD2: begin d_r <= clip26(r2s(prod, dsh)); st <= W_FIN; end
+            W_SD2: begin d_r <= clip26(r2s_m(prod, dsh, dmask)); st <= W_FIN; end
             W_FIN: begin
                 logic signed [17:0] al, be, ga, de;
                 logic [19:0] s1, s2;

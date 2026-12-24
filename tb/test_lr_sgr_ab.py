@@ -41,6 +41,8 @@ async def lr_sgr_ab_vs_model(dut):
             dut.v_in.value = 0
             await ClockCycles(dut.clk, 6); await Timer(1, "ns")
             bd = rng.choice([8, 10, 12])
+            dut.bd.value = bd                                # the frame header is there before the first position
+            await RisingEdge(dut.clk); await Timer(1, "ns")
         mx = (1 << bd) - 1
         st = rng.randrange(16); pss = rng.randrange(2)
         r = T.Sgr_Params[st][pss * 2]; eps = T.Sgr_Params[st][pss * 2 + 1]
