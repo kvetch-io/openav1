@@ -617,11 +617,13 @@ module recon_top
                 if (blk_last_started[p] && pred_done[p] && !(blk_take && (SW'(p) == nb_slot))) blk_ready_q[p] <= 1'b1;
         end
     end
-    logic [67:0] mb_a_p1;                                    // the A group's second predictions
-    logic signed [17:0] mb_a_d [4];                          // and first - second of each lane, formed with the A register
+    logic signed [17:0] mb_a_d [4];                          // the A group's first - second prediction, formed with the A register
+    logic signed [17:0] mb_a_k [4];                          // its second prediction p1 with the blend's rounding in: (64 p1 + 2^(post + 5)) / 64
+    logic        mb_a_diff, mb_a_p4;                         // the A group's mask is the DIFFWTD one of mb_a_dm; its InterPostRound is 4 (else 2)
     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
     logic [3:0]  mb_a_be, mb_b_be;
-    logic [47:0] mb_b_pix;
+    logic [47:0] mb_b_lo, mb_b_pix;                          // the B group's blend before the clamp, and after it
+    logic [3:0]  mb_b_neg, mb_b_ovf;                         // the lanes whose blend is below zero / above pix_max
     logic [3:0]  mc_post;                                    // InterPostRound of the block's compound prediction
     // One array per bank, each in its own generate scope (K60-184): as one two-dimensional array written and read in a
     // loop, the chip flow's front end took the eight banks for a 2 x 57,344-bit array read without a register
@@ -1423,6 +1425,7 @@ module recon_top
         end
     end
     logic [6:0]  mb_a_dm [4];
+    logic        bd8_q;                                      // 8 bits a sample, registered
     always_ff @(posedge clk) begin
         mb_a_v <= 1'b0; mb_b_v <= 1'b0;
         if (!rst) begin
@@ -1430,8 +1433,11 @@ module recon_top
                 mb_a_sub <= (r_pl != 2'd0) && (r_sx || r_sy); mb_a_sy <= r_sy; mb_a_p <= mb_by[0];
             end
             if (mc_out_valid && r_mb_active) begin
-                mb_a_v <= 1'b1; mb_a_p1 <= mc_out_pair[135:68];
-                for (int l = 0; l < 4; l++) mb_a_d[l] <= 18'(signed'(mc_out_pair[17*l +: 17])) - 18'(signed'(mc_out_pair[68 + 17*l +: 17]));
+                mb_a_v <= 1'b1; mb_a_diff <= (r_pl == 2'd0) && r_mb_diff; mb_a_p4 <= r_post == 4'd4;
+                for (int l = 0; l < 4; l++) begin
+                    mb_a_d[l] <= 18'(signed'(mc_out_pair[17*l +: 17])) - 18'(signed'(mc_out_pair[68 + 17*l +: 17]));
+                    mb_a_k[l] <= 18'(signed'(mc_out_pair[68 + 17*l +: 17])) + ((r_post == 4'd4) ? 18'sd8 : 18'sd2);
+                end
                 mb_a_x <= {mc_ox[PXW-1:2], 2'b00}; mb_a_y <= r_py + PXW'(mc_out_y); mb_a_be <= mc_out_mask << mc_osh;
                 mb_a_sub <= (r_pl != 2'd0) && (r_sx || r_sy); mb_a_sy <= r_sy; mb_a_p <= mb_by[0];
                 mb_a_dm <= mb_dm;
@@ -1440,24 +1446,39 @@ module recon_top
                 mb_b_v <= 1'b1; mb_b_x <= mb_a_x; mb_b_y <= mb_a_y; mb_b_be <= mb_a_be;
                 for (int l = 0; l < 4; l++) begin
                     logic [6:0] m;
-                    logic signed [23:0] v, s;
-                    logic signed [16:0] p1;
-                    m = (r_pl == 2'd0 && r_mb_diff) ? mb_a_dm[l] : mb_wm[l];
-                    p1 = signed'(mb_a_p1[17*l +: 17]);
+                    logic signed [23:0] s;
+                    m = mb_a_diff ? mb_a_dm[l] : mb_wm[l];
                     // m p0 + (64 - m) p1 is m (p0 - p1) + 64 p1 (K60-183; modulo 2^24, in which the sum fits). The mask
                     // value m is the late operand (the mask banks' read data and the 4:2:0 average behind it); the
                     // difference is formed a clock earlier, with the A register (mb_a_d), and the product is written as
                     // its seven rows, one for each bit of m, so that they, 64 p1 and the rounding are one carry-save
                     // sum behind a single AND with the late bit. (The same sum written with `*` measured 0.35 ns
                     // longer, 2.41 ns against 2.06 for the path alone in Nangate45.)
-                    s = (24'(p1) <<< 6) + (24'sd1 <<< (r_post + 4'd5));
+                    // K60-221: this was still recon_top's slowest path in the whole decoder (2.50 ns). The rounding
+                    // constant is a multiple of 64, so it is added to p1 a clock earlier (mb_a_k); the shift has two
+                    // values (InterPostRound of a compound block: 4, or 2 at 12 bits); and only the clamp's two
+                    // conditions are formed here, from the sum's top bits, while the clamp itself follows the register.
+                    s = 24'(mb_a_k[l]) <<< 6;
                     for (int k = 0; k < 7; k++) s = s + ((24'(mb_a_d[l]) <<< k) & {24{m[k]}});
-                    v = s >>> (r_post + 4'd6);
-                    mb_b_pix[l*12 +: 12] <= (v < 24'sd0) ? 12'd0 : (v > 24'(pix_max)) ? pix_max : 12'(v);
+                    mb_b_lo[l*12 +: 12] <= mb_a_p4 ? s[21:10] : s[19:8];
+                    // above pix_max: a bit at or over the bit depth is set in s >> 10 (8, 10 bits) or s >> 8 (12 bits)
+                    mb_b_neg[l] <= s[23];
+                    mb_b_ovf[l] <= (s[22:20] != 3'd0) || (bd8_q && s[19:18] != 2'd0);
                 end
             end
         end
     end
+
+    always_comb
+        for (int l = 0; l < 4; l++) mb_b_pix[l*12 +: 12] = mb_b_neg[l] ? 12'd0 : mb_b_ovf[l] ? pix_max : mb_b_lo[l*12 +: 12];
+    // the bit depth is the frame header's: it stands long before the first block, so its decoding is a register
+    always_ff @(posedge clk) bd8_q <= hdr.bit_depth == 4'd8;
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) begin
+        if (!rst && mc_out_valid && r_mb_active && r_post != ((hdr.bit_depth == 4'd12) ? 4'd2 : 4'd4)) $fatal(1, "recon_top: InterPostRound %0d of a masked compound run", r_post);
+        if (!rst && mb_a_v && (bd8_q != (hdr.bit_depth == 4'd8) || mb_a_diff != ((r_pl == 2'd0) && r_mb_diff))) $fatal(1, "recon_top: the blend's record or bit depth moved under it");
+    end
+`endif
 
     // ================================================================ BlockDecoded flags + MaxLuma
     // [plane][y+1] is a 34-bit row, bit x+1, for y,x in -1..32. Rows, not bits, are the unit of update: a
@@ -1552,7 +1573,7 @@ module recon_top
                                                            // record is loaded at R_SETUP, R_EDGE comes cycles later): the
                                                            // availability compares into the frame memory's address was 19 levels
     always_ff @(posedge clk) begin have_l_r <= have_l; have_a_r <= have_a; end
-    logic [PXW-1:0] above_lim, left_lim;
+    logic [PXW-1:0] above_lim, left_lim, lim_a1, lim_a2, lim_l1, lim_l2;
     // The limits are constant over a transform block (geometry, the flag rows, the picture edge) and are only used
     // by the edge gather: registered in R_SETUP, so the per-cycle read coordinate is an add and a compare on
     // registers. Computed in front of the frame memory's address every cycle, the chain transform-size register ->
@@ -1575,10 +1596,16 @@ module recon_top
     always_comb begin
         have_ar = bdf_row_a[sb_col_p + 6'(step_x) + 6'd1];     // read port A shows row sb_row_p while fin_on is low (R_SETUP)
         have_bl = bdf_row_bl[sb_col_p];
-        above_lim = t.x + (have_ar ? PXW'(tw_px) * 2 : PXW'(tw_px)) - PXW'(1);
-        if (above_lim > max_x) above_lim = max_x;
-        left_lim = t.y + (have_bl ? PXW'(th_px) * 2 : PXW'(th_px)) - PXW'(1);
-        if (left_lim > max_y) left_lim = max_y;
+        // the flags are the late operands (t.x / t.y -> flag row -> bit): both limits are formed and clipped beside them
+        // and the flag only picks one (K60-221: 2.37 ns with the addition and the compare behind the flag)
+        lim_a1 = t.x + PXW'(tw_px) - PXW'(1);     lim_l1 = t.y + PXW'(th_px) - PXW'(1);
+        lim_a2 = t.x + PXW'(tw_px) * 2 - PXW'(1); lim_l2 = t.y + PXW'(th_px) * 2 - PXW'(1);
+        if (lim_a1 > max_x) lim_a1 = max_x;
+        if (lim_a2 > max_x) lim_a2 = max_x;
+        if (lim_l1 > max_y) lim_l1 = max_y;
+        if (lim_l2 > max_y) lim_l2 = max_y;
+        above_lim = have_ar ? lim_a2 : lim_a1;
+        left_lim = have_bl ? lim_l2 : lim_l1;
     end
     logic [6:0]  above_px, left_px;
     logic [95:0] pal_cols;
