@@ -4,7 +4,7 @@ transform types the spec allows for each. Env: ITX2D_ITERS per size (default 6),
 Every block's clocks from start to done are compared with the cost rule of tools/recon_whatif.py (itx_block, the
 function the whole-clip what-if uses) under the rules of ITX2D_RULES (a candidate file; default
 tools/recon_candidates/itx/c2_rtl_itx2d.json, the design in rtl/itx2d.sv, or with ITX_UNROLL=1 in the environment, which
-builds the block with its unrolled engine, f1_rtl_itx2d_unroll.json): R_ITX_W of the transform FSM is these clocks
+builds the block with its unrolled engine, f2_rtl_itx2d_short.json): R_ITX_W of the transform FSM is these clocks
 plus two. A change to the block's timing must change that file in the same commit.
 """
 import os
@@ -26,7 +26,7 @@ TW = int(os.environ.get("ITX_TW", "20"))
 MASK = (1 << TW) - 1
 UNROLL = int(os.environ.get("ITX_UNROLL", "0"))
 RULES_FILE = os.environ.get("ITX2D_RULES") or str(Path(__file__).resolve().parent.parent / "tools/recon_candidates/itx"
-                                                  / ("f1_rtl_itx2d_unroll.json" if UNROLL else "c2_rtl_itx2d.json"))
+                                                  / ("f2_rtl_itx2d_short.json" if UNROLL else "c2_rtl_itx2d.json"))
 RULES = rw.load_candidate(RULES_FILE)["rules"]
 
 
@@ -190,6 +190,8 @@ async def fuzz_vs_model(dut):
                     break
                 await Timer(1, "ns")
                 assert ncyc < 20000, f"tx_sz {tx_sz}: no done after {ncyc} cycles"
+            # the residual port may be addressed from the third clock after the one done is high in (K60-218)
+            for _ in range(3): await RisingEdge(dut.clk)
             await Timer(1, "ns")
             got = [[0] * w for _ in range(h)]
             for i in range(h):

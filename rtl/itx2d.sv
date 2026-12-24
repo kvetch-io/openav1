@@ -73,6 +73,11 @@
 // register: what a compiled SRAM does. The rotator (32 elements wide, not 64) and the residual port's select follow
 // the register instead of preceding it, so every answer comes in the clock it came in before.
 //
+// v9 (latency, 2026-12-24, K60-218, ITX_UNROLL = 1 only): six clocks fewer from start to done, three for a block of one
+// coefficient. A start goes straight to the row pass (S_GSZ only counted for the level engine); the column pass begins
+// the clock after the last row is stored instead of finding the pipeline empty first; and `done` comes three clocks
+// before the residual may be read, the clocks the residual add takes from seeing it to its first address.
+//
 // v3 (mappable): the transpose memory replaces the two register arrays (coef[32][32], res[64][64]) whose
 // random multi-row reads were a 64:1 mux per element and synthesised to several hundred thousand LUTs.
 // (v3 to v7) element (i, j) lived in bank (i + j) mod 64 at address i, so row i was "all banks, address i" and column j
@@ -103,7 +108,8 @@ module itx2d #(
     output logic          busy,
     output logic          done,
 
-    // residual read port (valid after done): addr = i*64 + j; the data answer one cycle after the address
+    // residual read port: addr = i*64 + j, from the THIRD clock after the one done is high in (K60-218: the last column is
+    // stored in the clock after done, and lands in the one after that); the data answer one cycle after the address
     input  logic [11:0]   res_addr,
     output logic [TW-1:0] res_data,
     output logic [4*TW-1:0] res_data4,      // the aligned group of 4 columns containing res_addr
@@ -305,7 +311,8 @@ module itx2d #(
     logic signed [TW-1:0] dc_x;        // coefficient (0, 0) as written since the last clear (0 if it was not)
     logic        dc_multi;             // a coefficient other than (0, 0) was written since the last clear
     always_ff @(posedge clk) begin
-        if (coef_clr && !busy) begin for (int i = 0; i < 32; i++) cv[i] <= '0; nzr <= '0; dc_x <= '0; dc_multi <= 1'b0; end
+        // (the clear may meet the end of the column pass of the block before, K60-218: the bitmap and nzr serve the row pass)
+        if (coef_clr) begin for (int i = 0; i < 32; i++) cv[i] <= '0; nzr <= '0; dc_x <= '0; dc_multi <= 1'b0; end
         else if (coef_we && !busy) begin
             cv[coef_addr[9:5]][coef_addr[4:0]] <= 1'b1;
             if ({1'b0, coef_addr[9:5]} >= nzr) nzr <= {1'b0, coef_addr[9:5]} + 6'd1;
@@ -444,6 +451,22 @@ module itx2d #(
         assign sto_v   = st_v;
         assign sto_i   = st_i[5:0];
         assign uq_busy = 1'b0;
+    end
+    // ITX_UNROLL: the end of a pass, counted from the read of its last vector (clock c) instead of found in an empty
+    // pipeline: fin1 is high in the clock before that vector is stored (c + 2 through itx_row, c + 1 + lv through the engine),
+    // fin0 in the clock of its store. In the column pass `done` rises with fin1.
+    logic       last_rd, fin1, fin0;    // last_rd: the last vector was read the clock before
+    logic       fin_nx;                 // fin1 of the next clock
+    logic [3:0] fin_n;
+    assign fin_nx = UNR && (state == S_STRM) && ((last_rd && !netp) || (fin_n == 4'd1));
+    always_ff @(posedge clk) begin
+        if (rst || state != S_STRM) begin last_rd <= 1'b0; fin1 <= 1'b0; fin0 <= 1'b0; fin_n <= 4'd0; end
+        else begin
+            last_rd <= (ri + 7'd1 == real_cnt);
+            fin_n   <= (last_rd && netp) ? lv - 4'd1 : (fin_n != 4'd0) ? fin_n - 4'd1 : 4'd0;
+            fin1    <= fin_nx;
+            fin0    <= fin1;
+        end
     end
     itx_row #(.TW(TW)) u_row (.kind(rk), .n(n_l), .wht_shift(col ? 2'd0 : 2'd2), .in_vec(ld_row_x), .out_vec(rw_out));
 
@@ -665,7 +688,8 @@ module itx2d #(
                     vflat      <= 1'b0;
                     fcnt       <= (dc_ok && !rect_c) ? 3'd1 : 3'd0;
                     dc_v       <= dc_x;
-                    state      <= dc_ok ? S_DC : S_GSZ;
+                    state      <= dc_ok ? S_DC : UNR ? S_STRM : S_GSZ;
+                    ri <= '0; rd_v <= 1'b0; ld_v <= 1'b0; st_v <= 1'b0;
                 end
                 S_GSZ: begin                       // a pass begins: its counts from the latched parameters (one cycle)
                     r_cnt   <= real_cnt;
@@ -692,7 +716,13 @@ module itx2d #(
                     st_row  <= rw_out;
                     st_v    <= ld_v;
                     st_i    <= ld_i;
-                    if (ri >= real_cnt && !rd_v && !ld_v && !st_v && !uq_busy) begin   // all rows read, pipeline drained
+                    if (UNR) begin
+                        done <= col && fin_nx;
+                        if (fin0) begin
+                            if (col) begin busy <= 1'b0; state <= S_IDLE; end
+                            else begin col <= 1'b1; state <= S_GSZ; end
+                        end
+                    end else if (ri >= real_cnt && !rd_v && !ld_v && !st_v && !uq_busy) begin   // all rows read, pipeline drained
                         if (col) state <= S_DONE;
                         else begin col <= 1'b1; state <= S_GSZ; end
                     end
@@ -754,14 +784,16 @@ module itx2d #(
                 S_FLAT: begin
                     fcnt <= fcnt + 3'd1;
                     if (fcnt == 3'd1) ld_row <= ld_vec;
-                    if (fcnt == 3'd2) begin vflat <= 1'b1; state <= S_DONE; end
+                    done <= UNR && (fcnt == 3'd0);
+                    if (fcnt == 3'd2) begin vflat <= 1'b1; busy <= !UNR; state <= UNR ? S_IDLE : S_DONE; end
                 end
                 // ---- the block of one coefficient (the chain above)
                 S_DC: begin
                     fcnt <= fcnt + 3'd1;
                     if (fcnt == 3'd0 || fcnt == 3'd1 || fcnt == 3'd3) dc_v <= dc_r12;
                     if (fcnt == 3'd2) dc_v <= dc_row;
-                    if (fcnt == 3'd4) begin vflat <= 1'b1; state <= S_DONE; end
+                    done <= UNR && (fcnt == 3'd2);
+                    if (fcnt == 3'd4) begin vflat <= 1'b1; busy <= !UNR; state <= UNR ? S_IDLE : S_DONE; end
                 end
                 S_DONE: begin
                     done  <= 1'b1;
@@ -773,6 +805,13 @@ module itx2d #(
         end
     end
 `ifndef SYNTHESIS
+    // K60-218: a pass ends in the clock its last vector is stored, and a clear meets no row pass
+    always_ff @(posedge clk) if (!rst) begin
+        if (UNR && state == S_STRM && fin0 != (sto_v && 7'(sto_i) + 7'd1 == real_cnt))
+            $fatal(1, "itx2d: pass end %b, but vector %0d of %0d is stored (%b)", fin0, sto_i, real_cnt, sto_v);
+        if (coef_clr && busy && !col && state != S_DC) $fatal(1, "itx2d: coefficients cleared under the row pass");
+        if (coef_we && busy) $fatal(1, "itx2d: a coefficient written while a transform runs");
+    end
     always_ff @(posedge clk)
         if (!rst && state == S_ENG && e_done && s_on && s_g + 5'd1 != s_gsz)
             $fatal(1, "itx2d: a group left the engine while vector %0d of %0d of the one before was being stored", s_g, s_gsz);

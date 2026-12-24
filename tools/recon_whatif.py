@@ -94,6 +94,8 @@ are applied first, then the rules (later ones override). Rules, each optional (d
                  (default: as itx_dc)
   "itx_row_hidden": true: the row pass costs nothing (a bound for a design with a second engine and transpose memory
                  that runs block n + 1's dequantisation and row pass under block n's column pass and add)
+  "itx_pass_fixed": clocks of an unrolled pass besides its vectors and the levels (4 until K60-218); a streamed pass
+                 takes one more
   "itx_fixed":   clocks of R_ITX_W outside the two passes (3 today: start seen, S_DONE, done seen)
   "dq_tail":     how many of the one-clock states R_DQ_LAST2 and R_ITX_START remain (2 today)
   "edge_scale":  factor on R_EDGE
@@ -170,7 +172,7 @@ def load_candidate(path, seen=None):
     rules.update(c.get("rules", {}))
     known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
              "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
-             "itx_dc", "itx_dc_rect", "itx_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fi_diag", "ip_fixed", "ip_dc_setup", "cfl_el", "edge_need"}
+             "itx_dc", "itx_dc_rect", "itx_fixed", "itx_pass_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fi_diag", "ip_fixed", "ip_dc_setup", "cfl_el", "edge_need"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -211,9 +213,9 @@ def itx_pass(n_pts, cls, count, real, scale, overlap=None, rules=None, parts=Fal
         d = -(-lv // int(un.get("stage", 1)))
         m = ~stream & ((cls == 0) | bool(un.get("adst"))) & (n_pts <= int(un.get("maxn", 64)))
         p_load = np.where(m, real, p_load); p_store = np.where(m, 0, p_store)
-        p_lvl = np.where(m, d, p_lvl); p_fix = np.where(m, 4 + zcost, p_fix)
+        p_lvl = np.where(m, d, p_lvl); p_fix = np.where(m, int(rules.get("itx_pass_fixed", 4)) + zcost, p_fix)
     p_load = np.where(stream, count, p_load); p_lvl = np.where(stream, 0, p_lvl)
-    p_store = np.where(stream, 0, p_store); p_fix = np.where(stream, 5, p_fix)
+    p_store = np.where(stream, 0, p_store); p_fix = np.where(stream, int(rules.get("itx_pass_fixed", 4)) + 1, p_fix)
     f = np.ones(len(n_pts))
     if scale:
         for n, x in scale.items():
