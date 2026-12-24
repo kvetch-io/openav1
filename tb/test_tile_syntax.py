@@ -79,8 +79,6 @@ def prof_read(dut):
             out[(fsm, n_)] = int(inst.perf_st[i].value)
             if fsm == "blk":
                 out[("blk_sym", n_)] = int(inst.perf_sym[i].value)
-    for i, n_ in enumerate(("calls", "tail", "syms", "hidden")):
-        out[("prof_mvs", n_)] = int(dut.u_blk.prof_mvs[i].value)
     for i, n_ in enumerate(PROF_CLK):
         out[("prof_clk", n_)] = int(dut.prof_clk[i].value)
     for i, n_ in enumerate(PROF_KIND):

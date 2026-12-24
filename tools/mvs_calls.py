@@ -5,10 +5,10 @@ What a find_mv_stack call costs and where, from a simulation's TS_PERF_SYN file 
 mvs_rd, mvs_len: mv_stack's perf_st / perf_rd / perf_len). Row-end lines only (snapshot tags "... @<clocks>" are
 skipped), summed over every row in the files.
 
-calls = M_DONE clocks (M_DONE lasts one clock a call). Printed: clocks per call; the states grouped (spatial read,
+calls = M_CLAMP clocks (one a call). Printed: clocks per call; the states grouped (spatial read,
 temporal, phase setup, sort, extra search, fixed); the states largest first; mv_mem reads per scan phase; the calls by
-length in 16-clock classes with the running share. blk_syntax waits two clocks more per call than mv_stack is busy
-(S_MVS_W: the start pulse and the done pulse are registered).
+length in 16-clock classes with the running share. blk_syntax waits less than mv_stack is busy: it
+goes on with the mode symbols once the contexts are there (ctx_ok, K60-41).
 """
 import argparse
 import collections
@@ -34,9 +34,9 @@ def main():
             if " @" in r["tag"] or (a.engine is not None and int(r["engine"]) != a.engine) or r["fsm"] not in by:
                 continue
             by[r["fsm"]][r["state"]] += int(r["clocks"])
-    calls = st["M_DONE"]
+    calls = st["M_CLAMP"]
     if not calls:
-        raise SystemExit("mvs_calls: no M_DONE clocks (no inter block, or a file written before mv_stack had perf_st)")
+        raise SystemExit("mvs_calls: no M_CLAMP clocks (no inter block, or a file written before mv_stack had perf_st)")
     busy = sum(v for k, v in st.items() if k != "M_IDLE")
     known = {s for _, ss in GROUPS for s in ss}
     other = tuple(sorted(k for k in st if k not in known and k != "M_IDLE"))

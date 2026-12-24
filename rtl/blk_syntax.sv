@@ -250,6 +250,15 @@ module blk_syntax
     logic signed [17:0] mv_row, mv_col, diff_row, diff_col;
     logic signed [17:0] pred_row, pred_col;
     logic        mvs_start, mvs_busy, mvs_done;
+    // The first mode symbol is asked for when the stack's mode contexts are there (mvs_ctx), while it still sorts (K60-41).
+    // Its entries, their number and the drl contexts are read once it is done: mvs_ok, from mvs_done to the next start.
+    logic        mvs_ctx, mvs_ok, mvs_ok_q, nx_mvs;         // nx_mvs: mvs_ok as the prepared request (nx_v) saw it
+    assign mvs_start = (st == S_MVS) && !mvs_busy;
+    assign mvs_ok = mvs_done || mvs_ok_q;
+    always_ff @(posedge clk) begin
+        if (rst || mvs_start) mvs_ok_q <= 1'b0; else if (mvs_done) mvs_ok_q <= 1'b1;
+        nx_mvs <= mvs_ok;
+    end
     logic        mvj;                                       // mv_joint[0]: a column difference
     logic [1:0]  mv_comp;
     logic        mv_sgn, mv_c0b;
@@ -465,7 +474,7 @@ module blk_syntax
     logic [3:0] mvs_n; logic signed [17:0] mvs_st0_row [4], mvs_st0_col [4], mvs_st1_row [4], mvs_st1_col [4], mvs_gmv_row [2], mvs_gmv_col [2];
     logic [2:0] mvs_new_ctx, mvs_ref_ctx; logic mvs_zero_ctx; logic [1:0] mvs_drl [3];
     mv_stack u_mvs (.clk, .rst, .hdr, .ihdr, .start(mvs_start), .r(br), .c(bc), .bs, .ref0(rf0), .ref1(rf1), .is_comp,
-                    .busy(mvs_busy), .done(mvs_done), .pred_row, .pred_col, .n_found(mvs_n),
+                    .busy(mvs_busy), .done(mvs_done), .ctx_ok(mvs_ctx), .pred_row, .pred_col, .n_found(mvs_n),
                     .st0_row(mvs_st0_row), .st0_col(mvs_st0_col), .st1_row(mvs_st1_row), .st1_col(mvs_st1_col), .gmv_row(mvs_gmv_row), .gmv_col(mvs_gmv_col),
                     .new_mv_ctx(mvs_new_ctx), .ref_mv_ctx(mvs_ref_ctx), .zero_mv_ctx(mvs_zero_ctx), .drl_ctx(mvs_drl),
                     .rd_row(mvs_rd_row), .rd_col(mvs_rd_col), .rd_ent(nbr_ent), .rd_written(nbr_written),
@@ -839,9 +848,9 @@ module blk_syntax
             S_SKIP_W:   begin nx_vc = isi_plain; nx_a0c = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); nx_a1c = nx_a0c; end
             S_ISI_W:    begin nx_vc = {!hdr.seg_enabled, 1'b0}; nx_a1c = rfs_row(rf_first); end
             S_RFS_W:    begin nx_vc = {rf_n1 != 4'd0, rf_n0 != 4'd0}; nx_a0c = rfs_row(rf_n0); nx_a1c = rfs_row(rf_n1); end
-            S_NEWMV_W:  begin nx_vc = {1'b1, mvs_n > 4'd1}; nx_a0c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[0])); nx_a1c = CDF_AW'(CDF_ZERO_MV + int'(mvs_zero_ctx)); end
+            S_NEWMV_W:  begin nx_vc = {1'b1, mvs_ok && mvs_n > 4'd1}; nx_a0c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[0])); nx_a1c = CDF_AW'(CDF_ZERO_MV + int'(mvs_zero_ctx)); end
             S_ZEROMV_W: begin nx_vc = 2'b10; nx_a1c = CDF_AW'(CDF_REF_MV + int'(mvs_ref_ctx)); end
-            S_REFMV_W:  begin nx_vc = {mvs_n > 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[1])); end
+            S_REFMV_W:  begin nx_vc = {mvs_ok && mvs_n > 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[1])); end
             S_DRL_W:    begin nx_vc = {drl_i + 2'd1 < drl_end && mvs_n > 4'(drl_i) + 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i[0] ? 2'd2 : 2'd1])); end
             // MV coding: MvCtx = MV_INTRABC_CONTEXT (1) for intra block copy, 0 for inter blocks
             S_MVJ_W:    begin nx_vc = 2'b11; nx_a1c = CDF_AW'(CDF_MV_SIGN + (use_ibc ? CDF_MV_SIGN_S0 : 0)); nx_a0c = nx_a1c + CDF_AW'(1); end   // joint 2, 3: the row first; 1: the column
@@ -890,8 +899,8 @@ module blk_syntax
                 S_SKM:     begin rq_go = skm_rd; sq_addr = CDF_AW'(CDF_SKIP_MODE + int'(ctx_skm)); sq_n = 4'd1; end
                 S_ISI:     begin rq_go = isi_rd; sq_addr = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); sq_n = 4'd1; end
                 S_RFS_GO:  begin rq_go = 1'b1; sq_addr = rfs_row(rf_step); sq_n = 4'd1; end
-                S_DRL_IT:  begin rq_go = drl_rd; sq_addr = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i])); sq_n = 4'd1; end
-                S_AMV:     begin rq_go = (amode == NEWMV); sq_addr = CDF_AW'(CDF_MV_JOINT); sq_n = 4'd3; end
+                S_DRL_IT:  begin rq_go = mvs_ok && drl_rd; sq_addr = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i])); sq_n = 4'd1; end
+                S_AMV:     begin rq_go = mvs_ok && (amode == NEWMV); sq_addr = CDF_AW'(CDF_MV_JOINT); sq_n = 4'd3; end
                 S_II_GO:   begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTER_INTRA + int'(size_group(bs)) - 1); sq_n = 4'd1; end
                 S_IIM_GO:  begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTER_INTRA_MODE + int'(size_group(bs)) - 1); sq_n = 4'd3; end
                 S_WII_GO:  begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_WEDGE_INTER_INTRA + int'(bs)); sq_n = 4'd1; end
@@ -937,8 +946,8 @@ module blk_syntax
             S_MVJ:   begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_MV_JOINT + (use_ibc ? 1 : 0)); sq_n = 4'd3; end
             S_MVMAG: begin rq_go = mv_two; sq_addr = CDF_AW'(CDF_MV_SIGN + (use_ibc ? CDF_MV_SIGN_S0 : 0) + 1); sq_n = 4'd1; end   // the column's sign
             S_MVHP:  begin rq_go = mv_hp_en; sq_addr = mvhp_addr; sq_n = 4'd1; end
-            // find_mv_stack is done: the first mode symbol, new_mv or compound_mode
-            S_MVS_W: begin rq_go = mvs_done && mode_rd;
+            // find_mv_stack has the contexts: the first mode symbol, new_mv or compound_mode
+            S_MVS_W: begin rq_go = mvs_ctx && mode_rd;
                            sq_addr = is_comp ? CDF_AW'(CDF_COMPOUND_MODE + int'(ctx_cmode)) : CDF_AW'(CDF_NEW_MV + int'(mvs_new_ctx)); sq_n = is_comp ? 4'd7 : 4'd1; end
             S_TXTYPE: begin rq_go = 1'b1; sq_addr = txt_addr_q; sq_n = txt_n_q; end   // computed a cycle ahead (above)
             S_LIT:   if (lit_n != 4'd0) begin rq_go = 1'b1; sq_kind = 2'd2; end
@@ -994,7 +1003,7 @@ module blk_syntax
         tb_post = 1'b0; tb_adv = 1'b0; res_pe = 1'b0;
         blk_done <= 1'b0; nb_req <= 1'b0; ctx_we <= 1'b0; rbc_we <= 1'b0;
         cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
-        mvs_start <= 1'b0; mvm_we <= 1'b0;
+        mvm_we <= 1'b0;
         // the warp sample registered by S_WS_P in the clock before: its seven terms into the least-squares sums
         ls_go <= 1'b0;
         if (ls_go) begin
@@ -1115,11 +1124,12 @@ module blk_syntax
                         endcase
                     end
                     // ---- the mode (5.11.23 after find_mv_stack)
-                    // (new_mv and compound_mode are asked for in S_MVS_W, in the clock find_mv_stack is done)
+                    // (new_mv and compound_mode are asked for in S_MVS_W, in the clock find_mv_stack has their contexts; what
+                    // follows them waits for its end where it reads the stack: S_DRL_IT, S_AMV)
                     S_MODE: begin imode <= skip_mode ? NEAREST_NEARESTMV : GLOBALMV; st <= S_DRL; end
                     S_CMODE_W: if (sq_done) begin imode <= NEAREST_NEARESTMV + 5'(sq_sym); st <= S_DRL; end
                     S_NEWMV_W: if (sq_done) begin
-                        if (sq_sym[0] == 1'b0) begin imode <= NEWMV; ref_mv_idx <= 2'd0; drl_i <= 2'd0; drl_end <= 2'd2; mv_list <= 1'b0; st <= nx_go ? S_DRL_W : S_AMV; end
+                        if (sq_sym[0] == 1'b0) begin imode <= NEWMV; ref_mv_idx <= 2'd0; drl_i <= 2'd0; drl_end <= 2'd2; mv_list <= 1'b0; st <= nx_go ? S_DRL_W : nx_mvs ? S_AMV : S_DRL_IT; end
                         else st <= S_ZEROMV_W;
                     end
                     S_ZEROMV_W: if (sq_done) begin
@@ -1128,7 +1138,7 @@ module blk_syntax
                     end
                     S_REFMV_W: if (sq_done) begin
                         imode <= sq_sym[0] ? NEARMV : NEARESTMV; ref_mv_idx <= 2'(sq_sym[0]); drl_i <= 2'd1; drl_end <= 2'd3; mv_list <= 1'b0;
-                        st <= nx_go ? S_DRL_W : S_AMV;
+                        st <= nx_go ? S_DRL_W : (nx_mvs || !sq_sym[0]) ? S_AMV : S_DRL_IT;
                     end
                     // ---- drl_mode
                     S_DRL: begin
@@ -1137,7 +1147,7 @@ module blk_syntax
                         else if (has_nearmv(imode)) begin ref_mv_idx <= 2'd1; drl_i <= 2'd1; drl_end <= 2'd3; st <= S_DRL_IT; end
                         else begin mv_list <= 1'b0; st <= S_AMV; end
                     end
-                    S_DRL_IT: begin                                        // NumMvFound does not grow: no later index has one either
+                    S_DRL_IT: if (mvs_ok) begin                            // NumMvFound does not grow: no later index has one either
                         mv_list <= 1'b0; st <= drl_rd ? S_DRL_W : S_AMV;
                     end
                     S_DRL_W: if (sq_done) begin
@@ -1145,7 +1155,7 @@ module blk_syntax
                         if (!nx_go) st <= S_AMV;
                     end
                     // ---- assign_mv (5.11.26) for list mv_list: NEWMV reads a difference on the predicted MV (mv_joint asked for here)
-                    S_AMV: begin
+                    S_AMV: if (mvs_ok) begin
                         pr_r <= amv_r; pr_c <= amv_c;
                         if (amode == NEWMV) st <= S_MVJ_W;
                         else begin
@@ -1528,8 +1538,8 @@ module blk_syntax
                     else st <= S_YMODE;
                 end
                 // ---- intra block copy: find_mv_stack -> assign_mv / read_mv (MvCtx = 1; fr = 3, hp = 1 in intra frames)
-                S_MVS: if (!mvs_busy) begin mvs_start <= 1'b1; st <= S_MVS_W; end
-                S_MVS_W: if (mvs_done) st <= use_ibc ? S_MVJ : !mode_rd ? S_MODE : is_comp ? S_CMODE_W : S_NEWMV_W;
+                S_MVS: if (!mvs_busy) st <= S_MVS_W;                         // mvs_start
+                S_MVS_W: if (use_ibc ? mvs_done : mvs_ctx) st <= use_ibc ? S_MVJ : !mode_rd ? S_MODE : is_comp ? S_CMODE_W : S_NEWMV_W;
                 S_MVJ: st <= S_MVJ_W;
                 // component 0 (row) if mv_joint is HZVNZ / HNZVNZ (2, 3), 1 (col) if HNZVZ / HNZVNZ (1, 3)
                 S_MVJ_W: if (sq_done) begin mvj <= sq_sym[0]; mv_comp <= {1'b0, !sq_sym[1]}; diff_row <= 18'sd0; diff_col <= 18'sd0; st <= nx_go ? S_MVSGN_W : S_MVEND; end
@@ -1894,33 +1904,6 @@ module blk_syntax
             end
         end
     end
-`ifndef SYNTHESIS
-    // the find_mv_stack call taken apart (K60-41): [0] calls that a mode symbol follows, [1] their clocks from the last
-    // scanned entry (when the mode contexts are known) to done, [2] the clocks from done to the first state that needs
-    // the sorted stack, [3] what of the first could pass under the second, were the mode symbols asked for two clocks
-    // after the last entry: min(tail - 2, symbols)
-    logic [31:0] prof_mvs [0:3];
-    logic [7:0]  pm_tail, pm_tail_q, pm_syms;
-    logic        pm_in, pm_run;
-    always_ff @(posedge clk) begin
-        if (rst) begin prof_mvs <= '{default: 32'd0}; pm_in <= 1'b0; pm_run <= 1'b0; pm_tail <= 8'd0; end
-        else begin
-            if (u_mvs.st == u_mvs.M_SCAN) begin pm_in <= 1'b1; pm_tail <= 8'd1; end
-            else if (pm_in && pm_tail != 8'hFF) pm_tail <= pm_tail + 8'd1;
-            if (mvs_done) pm_in <= 1'b0;
-            if (st == S_MVS_W && mvs_done && mode_rd) begin
-                pm_run <= 1'b1; pm_syms <= 8'd0; pm_tail_q <= pm_tail;
-                prof_mvs[0] <= prof_mvs[0] + 32'd1; prof_mvs[1] <= prof_mvs[1] + 32'(pm_tail);
-            end else if (pm_run) begin
-                if (st == S_NEWMV_W || st == S_ZEROMV_W || st == S_REFMV_W || st == S_CMODE_W) pm_syms <= pm_syms + 8'd1;
-                else begin
-                    pm_run <= 1'b0; prof_mvs[2] <= prof_mvs[2] + 32'(pm_syms);
-                    prof_mvs[3] <= prof_mvs[3] + ((pm_tail_q < 8'd2) ? 32'd0 : (pm_tail_q - 8'd2 < pm_syms) ? 32'(pm_tail_q - 8'd2) : 32'(pm_syms));
-                end
-            end
-        end
-    end
-`endif
 `ifndef SYNTHESIS
     // the block waits for reconstruction (a transform record not yet taken, no room in the coefficient store for the
     // next transform block, a palette block held): simulation
