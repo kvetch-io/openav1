@@ -142,18 +142,21 @@ module tile_syntax
     logic [CDF_AW-1:0] c_rd_addr, k_rd_addr, c_wb_addr, k_wb_addr, c_wb_pre_addr, k_wb_pre_addr;
     logic [245:0] c_wb_data, k_wb_data;
     logic [1:0] c_req_kind, k_req_kind; logic [3:0] c_req_n, k_req_n; logic [239:0] c_req_cdf, k_req_cdf; logic [5:0] c_req_cnt, k_req_cnt;
-    logic sel_k;
-    assign sel_k = k_busy || k_go;            // control never issues while coef_rd has a symbol in flight
+    logic sel_k, c_busy;
+    assign sel_k = k_busy || k_go;            // the CDF read, which goes out with the go. Control never issues while coef_rd has a symbol in flight (checked below)
+    // msac's side is chosen by k_busy alone (K60-221): control's sequencer asks msac only from S_REQ, where it is busy, and
+    // coef_rd's has nothing in flight at a control go. With k_go in it every path into a go went on into msac: the chip's
+    // slowest path (376 MHz, d4ed796)
 
-    sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(), .done(c_done), .sym(c_sym),
+    sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
                     .cdf_rd_en(c_rd_en), .cdf_rd_addr(c_rd_addr), .cdf_rd_data(rd_data),
                     .cdf_wb_we(c_wb_we), .cdf_wb_addr(c_wb_addr), .cdf_wb_data(c_wb_data), .cdf_wb_pre(c_wb_pre), .cdf_wb_pre_addr(c_wb_pre_addr),
-                    .req_valid(c_req_valid), .req_ready(req_ready && !sel_k), .req_kind(c_req_kind), .req_n(c_req_n), .req_cdf(c_req_cdf), .req_cnt(c_req_cnt),
-                    .resp_valid(resp_valid && !sel_k), .resp_sym, .resp_cdf, .resp_cnt);
+                    .req_valid(c_req_valid), .req_ready(req_ready && !k_busy), .req_kind(c_req_kind), .req_n(c_req_n), .req_cdf(c_req_cdf), .req_cnt(c_req_cnt),
+                    .resp_valid(resp_valid && !k_busy), .resp_sym, .resp_cdf, .resp_cnt);
     sym_seq u_sq_k (.clk, .rst, .go(k_go), .addr(k_addr), .n(k_n), .kind(k_kind), .f_in(k_f), .row_out(k_row), .busy(k_busy), .done(k_done), .sym(k_sym),
                     .cdf_rd_en(k_rd_en), .cdf_rd_addr(k_rd_addr), .cdf_rd_data(rd_data),
                     .cdf_wb_we(k_wb_we), .cdf_wb_addr(k_wb_addr), .cdf_wb_data(k_wb_data), .cdf_wb_pre(k_wb_pre), .cdf_wb_pre_addr(k_wb_pre_addr),
-                    .req_valid(k_req_valid), .req_ready(req_ready && sel_k), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt),
+                    .req_valid(k_req_valid), .req_ready(req_ready && k_busy), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt),
                     // k_busy, not sel_k: the sequencer looks at resp_valid only with a symbol in flight (S_RESP), where
                     // the two are the same; with sel_k its done would depend on its own go, and a requester that asks
                     // for the next symbol in the clock of a done (pal_syntax pix_fast, K60-211) closes that into a loop
@@ -169,11 +172,11 @@ module tile_syntax
         wb_data = k_wb_we ? k_wb_data : c_wb_data;
         wb_pre  = k_wb_pre | c_wb_pre;
         wb_pre_addr = k_wb_pre ? k_wb_pre_addr : c_wb_pre_addr;
-        req_valid = sel_k ? k_req_valid : c_req_valid;
-        req_kind  = sel_k ? k_req_kind  : c_req_kind;
-        req_n     = sel_k ? k_req_n     : c_req_n;
-        req_cdf   = sel_k ? k_req_cdf   : c_req_cdf;
-        req_cnt   = sel_k ? k_req_cnt   : c_req_cnt;
+        req_valid = k_busy ? k_req_valid : c_req_valid;
+        req_kind  = k_busy ? k_req_kind  : c_req_kind;
+        req_n     = k_busy ? k_req_n     : c_req_n;
+        req_cdf   = k_busy ? k_req_cdf   : c_req_cdf;
+        req_cnt   = k_busy ? k_req_cnt   : c_req_cnt;
     end
 
     // ------------------------------------------------------------------ coef_rd
@@ -419,6 +422,9 @@ module tile_syntax
     // coding); checked on every block.
     always_ff @(posedge clk)
         if (!rst && cf_done_b && ((cf_eob == 11'd0) != (cf_nnz == 11'd0))) $fatal(1, "tile_syntax %m: eob %0d with %0d non-zero coefficients", cf_eob, cf_nnz);
+    // msac's side of the sequencer choice rests on this (k_busy, above)
+    always_ff @(posedge clk)
+        if (!rst && k_go && !k_busy && c_busy && !c_done) $fatal(1, "tile_syntax %m: a control symbol while coef_rd has one in flight");
     // a switch finds no symbol, write-back or block under way (what cdf_store and msac rest on)
     always_ff @(posedge clk)
         if (!rst && tile_swap && (k_busy || k_go || c_go || req_valid || wb_pre || wb_we || blk_active || lr_active))
