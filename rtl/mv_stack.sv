@@ -215,7 +215,10 @@ module mv_stack
     function automatic logic signed [MIS-1:0] scan_c(input scan_t s, input logic [5:0] k);
         scan_c = MIS'(signed'({2'b0, c})) + s.d_col + (s.is_row ? MIS'(signed'({7'b0, k})) : MIS'(0));
     endfunction
-    scan_t       cs, gs;                      // the scan of the entry in ent_a, the scan being read
+    /* verilator lint_off UNUSEDSIGNAL */     // its entry is here: the offsets it was read at are not looked at again
+    scan_t       cs;                      // the scan of the entry in ent_a
+    /* verilator lint_on UNUSEDSIGNAL */
+    scan_t       gs;                      // the scan being read
     // The reader (K60-209, K60-231). A slot is one position of one scan: ROW1, COL1, TR, TL, ROW3, COL3, ROW5, COL5, each
     // scan's first position, one address a clock from pre on. A slot the block does not have, or outside the tile, is
     // passed in a clock without a read (sg_real). v1 / v2 / qa follow a slot through mv_mem's two clocks into ent_a, with its
@@ -275,8 +278,8 @@ module mv_stack
     logic        use_g;                  // spatial single-reference candidate: GLOBALMV substitution
     assign e_mv0r = 18'(signed'(ent_a.mv_row));  assign e_mv0c = 18'(signed'(ent_a.mv_col));
     assign e_mv1r = 18'(signed'(ent_a.mv1_row)); assign e_mv1c = 18'(signed'(ent_a.mv1_col));
-    function automatic logic ref_match(input cand_t e);          // a candidate for the block's reference(s)
-        ref_match = comp ? (e.ref0 == ref0_q && e.ref1 == ref1_q) : (e.ref0 == ref0_q || e.ref1 == ref0_q);
+    function automatic logic ref_match(input logic [3:0] r0, input logic [3:0] r1);          // a candidate for the block's reference(s)
+        ref_match = comp ? (r0 == ref0_q && r1 == ref1_q) : (r0 == ref0_q || r1 == ref0_q);
     endfunction
 
     always_comb begin
@@ -326,9 +329,11 @@ module mv_stack
         // the mode contexts' five questions
         xna = fna; xnl = fnl; xa = fa; xl = fl; xnew = fnew;
         for (int k = 0; k <= NQ; k++) begin
+            /* verilator lint_off UNUSEDSIGNAL */     // the contexts read an entry's references and kind, not its motion
             logic m; cand_t e;
+            /* verilator lint_on UNUSEDSIGNAL */
             e = (k == NQ) ? ent_q : fq[k % NQ];
-            m = ((k == NQ) ? qv : fq_v[k % NQ]) && ref_match(e);
+            m = ((k == NQ) ? qv : fq_v[k % NQ]) && ref_match(e.ref0, e.ref1);
             xna |= m && e.nearest && !e.left; xnl |= m && e.nearest && e.left;
             xa |= m && !e.left; xl |= m && e.left; xnew |= m && e.nearest && e.newmv_fam;
         end
@@ -343,7 +348,7 @@ module mv_stack
         cand_w = 16'(ent_q.len) * 16'd2;
         // spatial candidate (add_ref_mv_candidate 7.10.2.7 -> search_stack 7.10.2.8 / compound_search_stack 7.10.2.9)
         sp_cl = (ent_q.ref0 != ref0_q);
-        sp_ok = ref_match(ent_q);
+        sp_ok = ref_match(ent_q.ref0, ent_q.ref1);
         use_g = ent_q.globalmv_fam && gbig0_q && ent_q.big;
         // (GlobalMvs are of lowered precision already, and lowering twice changes nothing)
         if (!comp) begin
