@@ -243,15 +243,24 @@ module cdef_stream
     logic [5*NC-1:0]    nbok;
     logic signed [MIW+3:0] y_top;            // the block's first line in the picture
     assign y_top = ((MIW+4)'($signed({2'b0, row0})) + (MIW+4)'(p_r)) <<< 2;
+    // window lines 2 .. 13 of the line's columns, then the five from p_l + 2 on by three shifts (4, 2, 1 lines)
+    logic [NC*12-1:0] wn [12], w4 [8], w2 [6];
+    always_comb begin
+        for (int y = 0; y < 12; y++)
+            for (int cc = 0; cc < NC; cc++)
+                wn[y][cc * 12 +: 12] = (NL == 4 && p_h) ? win[(y + 2) / 4][((cc + 6) / 4) % 4][(((y + 2) % 4) * 4 + (cc + 6) % 4) * 12 +: 12]
+                                                        : win[(y + 2) / 4][(cc + 2) / 4][(((y + 2) % 4) * 4 + (cc + 2) % 4) * 12 +: 12];
+        for (int y = 0; y < 8; y++) w4[y] = p_l[2] ? wn[y + 4] : wn[y];
+        for (int y = 0; y < 6; y++) w2[y] = p_l[1] ? w4[y + 2] : w4[y];
+        for (int y = 0; y < 5; y++) nb[y * NC * 12 +: NC * 12] = p_l[0] ? w2[y + 1] : w2[y];
+    end
     always_comb begin
         for (int rr = 0; rr < 5; rr++)
             for (int cc = 0; cc < NC; cc++) begin
-                int wl, wc;
+                logic [3:0] wc;
                 logic signed [MIW+3:0] ya;
                 logic signed [CW+4:0]  xa;
-                wl = int'(p_l) + rr + 2;                 // window line (0 .. 15)
-                wc = cc + 2 + ((NL == 4 && p_h) ? 4 : 0);  // window sample column (0 .. 15)
-                nb[(rr * NC + cc) * 12 +: 12] = win[wl / 4][wc / 4][((wl % 4) * 4 + (wc % 4)) * 12 +: 12];
+                wc = 4'(cc + 2) + ((NL == 4 && p_h) ? 4'd4 : 4'd0);  // window sample column (0 .. 15)
                 ya = y_top + (MIW+4)'(p_l) + (MIW+4)'(rr) - (MIW+4)'(2);
                 xa = ($signed({4'b0, p_c2}) <<< 2) + (CW+5)'(wc) - (CW+5)'(4);
                 nbok[rr * NC + cc] = (ya >= 0) && (ya < ($signed({4'b0, pic_rows}) <<< 2)) && (xa >= 0) && (xa < ($signed({4'b0, n_col}) <<< 2));
@@ -339,7 +348,8 @@ module cdef_stream
                 P_IDLE: if (p_can && !col_hold) begin
                     if (p_c2 == '0) begin k_cnt <= 2'd0; ctx_a <= CW'(p_c2 - (CW+1)'(1)); end
                     else begin
-                        for (int k = 0; k < 4; k++) if (k + int'(bw4) < 4) ctxw[k] <= ctxw[k + int'(bw4)];
+                        if (bw4 == 2'd2) begin ctxw[0] <= ctxw[2]; ctxw[1] <= ctxw[3]; end        // bw4 is 1 or 2
+                        else begin ctxw[0] <= ctxw[1]; ctxw[1] <= ctxw[2]; ctxw[2] <= ctxw[3]; end
                         k_cnt <= 2'd0 - bw4;                       // 4 - bw4: the first new column of the window
                         ctx_a <= CW'(p_c2 + (CW+1)'(3) - (CW+1)'(bw4));     // column 2C - 1 + (4 - bw4)
                     end
