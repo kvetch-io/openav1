@@ -624,6 +624,7 @@ module mc_filt
 `ifndef SYNTHESIS
             if (start && !(hst == H_IDLE && (!pend || v_take))) $fatal(1, "mc_filt: start while not h_ready");
             if (v5_l && v4_v) $fatal(1, "mc_filt: a word in the done marker's clock");
+            if (v1_v && v_warp && v1_g != 5'd0) $fatal(1, "mc_filt: a warp run's vertical pass in group %0d: wider than 8", v1_g);
             if (start && alive == 3'd4 && !done) $fatal(1, "mc_filt: a fifth run started while four are alive");
             if (start && (trim != 2'b00) && (warp || (x_step != 12'd1024) || (y_step != 12'd1024))) $fatal(1, "mc_filt: a trimmed run that is warp or scaled");
             if (start && ((trim[0] && (x_frac0[9:6] != 4'd0)) || (trim[1] && (y_frac0[9:6] != 4'd0)))) $fatal(1, "mc_filt: trimmed in a direction whose phase is not 0");
