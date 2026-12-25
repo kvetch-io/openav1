@@ -22,7 +22,8 @@ reconstruction, the tile's start and its end. `tile_syntax` alone, FBX 12, FBY 1
 
 The whole decoder in the card's configuration (`bin/whatif_frame.sh --card k198_mine 5 ... --image u200-b2690-17b163d`,
 base 5b45ff1 against 2e7fcef, which has the clock changes; the path cuts after it leave the table above unchanged but
-for frames with a global warp): **MINECRAFT frame 5, 4,083,234 -> 3,260,866 frame clocks, -20.1 %**. One frame, not the clip.
+for frames with a global warp): **MINECRAFT frame 5, 4,083,234 -> 3,260,866 frame clocks, -20.1 %**,
+and **frame 36, 6,442,510 -> 5,277,241, -18.1 %**. Two frames, not the clip.
 
 ## Where the clocks were
 
