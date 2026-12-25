@@ -30,7 +30,7 @@ IDLE = {
     "u_msac": "s1_v resp_valid resp_wb_valid",
     "u_cdf": "cp_run cp_wr fwd_next",
     "u_sq_c": "st wb_pend first_req", "u_sq_k": "st wb_pend first_req",
-    "u_coef": "st done_b nonconformant",
+    "u_coef": "st nonconformant",
     "u_ctx": "qst wst tst rstt nb_valid tx_valid t_pend t_we_pend rbc_pend sbrow_pend "
              "sg1_v sg2_v ar1_v ar2_v lr_v pl_v",                  # the block-end writes, side by side (K60-211)
     "u_mvm": "c_busy w_busy",

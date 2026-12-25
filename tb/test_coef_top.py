@@ -326,6 +326,8 @@ async def coef_vs_model(dut):
                 dut.tb_go.value = 0
                 await wait_pulse(dut, dut.tb_done, tag + " tb_done")
                 got = int(dut.tb_sym.value)
+                await RisingEdge(dut.clk)                  # start_b asks for its symbol at once: not in the clock of tb_done
+                await Timer(1, "ns")
                 assert got == ev[k][2], f"{tag}: intra_tx_type {got} vs {ev[k][2]}"
                 stats["txtype"] += 1
                 k += 1
@@ -346,6 +348,8 @@ async def coef_vs_model(dut):
             await Timer(1, "ns")
             dut.start_b.value = 0
             await wait_pulse(dut, dut.done_b, tag + " done_b")
+            await RisingEdge(dut.clk)                      # cul_level and dc_category are there a clock after done_b
+            await Timer(1, "ns")
             nnz = int(dut.nnz_o.value)
             eob = int(dut.eob_o.value)
             cul = int(dut.cul_level.value)
