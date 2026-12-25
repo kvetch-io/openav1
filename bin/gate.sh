@@ -45,6 +45,10 @@ source env.sh
 # no identifier used before its declaration (Vivado: implicit 1-bit net, Synth 8-6901; 2026-11-09 v_hold tied to 0)
 python3 tools/check_decl_order.py rtl/*.sv >> $L 2>&1 || { echo "ABORT: identifiers used before their declaration" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "decl order clean" >> $L
+# the Verilator of the netlist build (vgate_build.sh picks it the same way) has the libexec/verilator its block processes are
+# started with. The suite of 2026-12-20 has none: gate b27tpe2b found out 70 minutes in, after the synth and the recordings
+VLX=$(dirname "$(readlink -f "${VERILATOR:-$HOME/openav1/toolchain/oss-cad-suite/bin/verilator}")")/../libexec/verilator
+[ -x "$VLX" ] || { echo "ABORT: no $VLX for the netlist build: set VERILATOR to a suite that has it (~/toolchains/tc-20260927/oss-cad-suite/bin/verilator)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 # the decoder's feature parameters: the standing image's (see above). Every one must be a parameter of dec_host here.
 GOPTS=$($BIN/batch.sh standing)${PFOPTS:+ $PFOPTS} && FEAT=$(fpga/u200/build.sh --print $GOPTS | grep -oE "\b(HW8=[12]|(RCH2|PK10|ITX_UNROLL)=1|TPE=2)\b" | tr "\n" " " | sed "s/ $//") \
   || { echo "ABORT: cannot read the standing options (bin/batch.sh standing, fpga/u200/build.sh --print)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }

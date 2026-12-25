@@ -601,7 +601,7 @@ It fits both. The U200 is the tighter one: its three dies hold 69, 74 and 80 % o
 streams with rows of two columns (test8776_5417_882, 8 and 10 bit; test2514, 10 bit). It stops if no recording starts a row on lane 1.
 The rerun b27tpe2b (de361b0: 6f72da8 with the bench's fix) has all
 eight recordings, 13 tile rows with a second lane and the once-failing frame 6 among them; the netlist replay is still
-to come (`~/measure1080/pf_gateb27tpe2b.txt`): nothing has been replayed with `TPE = 2` yet.
+to come (`~/measure1080/pf_gateb27tpe2c.txt`, the same commit, synth and recordings with the older Verilator suite: the new one cannot build the netlist): nothing has been replayed with `TPE = 2` yet.
 
 **What the first full gate found (BUG-72): a fault of the bench.** Gate b27tpe2 on 6f72da8 stopped in the recording of test8776: frame 6
 differed from the model in 18,709 samples. It is not the pairing: `TE = 2, TPE = 1` on main (17b163d) gives the same samples.
