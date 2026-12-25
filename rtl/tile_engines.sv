@@ -559,6 +559,12 @@ module tile_engines
         assign lr_done = e_lr_done[0];
         assign lr_rec  = e_lr_rec[0];
     end else begin : g_lrn
+        // Never more than one record waits in a queue, for every stream: an engine's records come at least 4 clocks apart
+        // (lr_syntax: S_EMIT, S_NEXT, S_UNIT, S_TYPE_W; one lr_syntax an engine, also with TPE = 2), so up to four engines give
+        // no more than the one record a clock that leaves. Proved for 2 and 4 engines by tb/formal/lr_queue.py.
+        if (TE > 4) begin : g_lq_te
+            $error("tile_engines: the restoration record queues are proved for at most 4 engines");
+        end
         localparam int LQ = 8;
         localparam int LRW = $bits(lr_rec_t);
         logic [$clog2(LQ):0] lq_w [TE], lq_r [TE];
@@ -589,7 +595,7 @@ module tile_engines
             end
         end
 `ifndef SYNTHESIS
-        // nothing holds an engine when its queue is full (the first engine's records go out first): no record may be lost
+        // no record is lost, though nothing holds an engine whose queue is full (tb/formal/lr_queue.py proves it)
         int lq_max [TE];                                      // the most records each queue has held
         initial for (int e = 0; e < TE; e++) lq_max[e] = 0;
         always_ff @(posedge clk) if (!rst)
