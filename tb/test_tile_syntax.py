@@ -685,6 +685,7 @@ async def tile_vs_model(dut):
     # the engine's own clocks (not waiting for this bench's acknowledgements) against the suite's budget (tools/nightly.sh)
     if os.environ.get("TS_CLK_MAX"):
         assert stats["own_clocks"] <= int(os.environ["TS_CLK_MAX"]), f"{stats['own_clocks']} own clocks, budget {os.environ['TS_CLK_MAX']}"
+    assert stats["tiles"] > 0, "no tile was decoded by the RTL (TS_IVF, TS_FRAMES, TS_SEEDS): not a pass"
     dut._log.info(f"OK: {stats}")
 
 

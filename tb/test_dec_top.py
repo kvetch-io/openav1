@@ -636,6 +636,7 @@ async def dec_vs_model(dut):
         # model-free: the RTL runs every stage on its own and the output picture is compared with dav1d's decoded
         # frames (refout/<stream>.yuv, or TS_REF_DIR), so this scales to the conformance sets
         await rtl_only(dut, ivfs, stats)
+        assert stats["frames"] > 0, "no frame was decoded by the RTL (TS_IVF, TS_FRAMES, TS_SEEDS): not a pass"
         dut._log.info(f"OK: {stats}")
         return
     if ivfs:
@@ -686,6 +687,7 @@ async def dec_vs_model(dut):
                     dut._log.info(f"{Path(path).name} frame {fi}: tx blocks {sum(h.values())} by (chroma, size, type, no-residual): " +
                                   ", ".join(f"{'uv' if c else 'y'} {names_sz[sz]} {names_ty[ty]}{' skip' if sk else ''} {n}" for (c, sz, ty, sk), n in top))
                 dut._log.info(f"{Path(path).name} frame {fi}: identical ({len(tile_idx)} tiles, {hdr0.MiCols * 4}x{hdr0.MiRows * 4} MI area, bd{hdr0.BitDepth})")
+        assert stats["frames"] > 0, "no frame was decoded by the RTL (TS_IVF, TS_FRAMES, TS_SEEDS): not a pass"
         dut._log.info(f"OK: {stats}")
         return
     for seed in seeds:
@@ -717,4 +719,5 @@ async def dec_vs_model(dut):
         await compare_frame(dut, hdr0, planes_cmp, f"seed {seed} {fmt} bd{args['bd']}", stats, events, blocks_all)
         stats["frames"] += 1
         dut._log.info(f"seed {seed} {fmt} bd{args['bd']} {W}x{H}: frame identical ({len(d.tiles)} tiles)")
+    assert stats["frames"] > 0, "no frame was decoded by the RTL (TS_IVF, TS_FRAMES, TS_SEEDS): not a pass"
     dut._log.info(f"OK: {stats}")

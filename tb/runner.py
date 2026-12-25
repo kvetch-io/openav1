@@ -1,9 +1,11 @@
 """cocotb 2.x runner: python tb/runner.py [top] [test_module]  (defaults: smoke / test_smoke)
+Exits 0 only when at least one test ran and none failed.
 Set WAVES=1 to record an FST trace in the build dir (slow and large for long replays); WAVE_FMT=vcd for a VCD; WAVE_DEPTH=1 traces only the top's ports (small, fast).
 TS_BUILD_ONLY=1 builds and exits; TS_TEST_DIR=<dir> runs the test there instead of the build dir, so several
 runs can share one build (keep it two levels below the repo, like build/<x>/, for the relative paths)."""
 import os, sys
 from pathlib import Path
+from xml.etree import ElementTree
 from cocotb_tools.runner import get_runner
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -179,4 +181,16 @@ if os.environ.get("TS_XINIT"):
     plusargs += ["+verilator+rand+reset+2", f"+verilator+seed+{int(os.environ['TS_XINIT'])}"]   # decode-progress trace (docs/vis-trace.md)
 # TS_PLUSARGS="+a +b": extra plusargs for the simulation (e.g. +fm_poison: frame_mem_uram's idle read ports return random data)
 plusargs += os.environ.get("TS_PLUSARGS", "").split()
-r.test(hdl_toplevel=top, test_module=mod, build_dir=build_dir, test_dir=test_dir, waves=waves, plusargs=plusargs)
+results = r.test(hdl_toplevel=top, test_module=mod, build_dir=build_dir, test_dir=test_dir, waves=waves, plusargs=plusargs)
+# The exit status is the tests' (WF-95): cocotb's runner checks its results file only under pytest and returns normally after
+# a failed test, so until 2026-12-25 a bench that failed, or never ran, ended with status 0. A bench whose streams gave it
+# nothing to compare says so itself (the assertions on frames and tiles before each OK line).
+suites = ElementTree.parse(results).getroot().iter("testsuite") if results.is_file() else []
+n = {k: 0 for k in ("tests", "failures", "errors", "skipped")}
+for s in suites:
+    for k in n:
+        n[k] += int(s.get(k, 0))
+if n["failures"] + n["errors"]:
+    sys.exit(f"tb/runner.py: {n['failures'] + n['errors']} of {n['tests']} tests failed ({top}, {mod})")
+if n["tests"] - n["skipped"] <= 0:
+    sys.exit(f"%Error: tb/runner.py: no test ran ({top}, {mod}): {'every test was skipped' if n['tests'] else 'none in ' + str(results)}")

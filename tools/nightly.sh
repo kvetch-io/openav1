@@ -133,6 +133,7 @@ runsh_one() {
 # v_hold was tied to 0 in three netlists while every suite and gate rung passed)
 run decl_order         bash -c 'python3 tools/check_decl_order.py rtl/*.sv && echo "OK: {decl_order: clean}" || { echo "%Error: identifiers used before their declaration"; exit 1; }'
 run nightly_inputs     bash -c 'tools/nightly_inputs_test.sh || { echo "%Error: tools/nightly_inputs.sh"; exit 1; }'
+run runner_rc          bash -c 'tools/runner_rc_test.sh || { echo "%Error: tb/runner.py: exit status"; exit 1; }'
 run perf_names         bash -c 'python3 tools/check_perf_names.py && echo "OK: {perf_names: match}" || { echo "%Error: host_regs state names differ from recon_top enums"; exit 1; }'
 # the intra predictor vs tb/intra_model.py: every mode, size, angle, 8/10 bit, edge filter / upsampling, groups placed in
 # the run of 16 samples, each block held to the R_IP_W rule of tools/recon_candidates/ip/built_ip<lanes>.json (K60-172;

@@ -8,4 +8,5 @@ source env.sh >/dev/null 2>&1; mkdir -p logs
 export FBX=$fbx FBY=$fby TS_NOMODEL=1 TS_STAGE=lr TS_IVF=$ivf TS_REF_DIR=$ref SIM_FAST=1 SIM_THREADS=8 TS_BUILD_TAG=stream_$tag
 echo "launch $(date -Is) $(basename $ivf) FBX $fbx FBY $fby, $(git log --oneline -1 | cut -c1-50)" > logs/stream_$tag.log
 timeout 86400 python tb/runner.py dec_top >> logs/stream_$tag.log 2>&1
-echo "stream_sim rc=$?" >> logs/stream_$tag.log
+rc=$?; echo "stream_sim rc=$rc" >> logs/stream_$tag.log
+exit $rc

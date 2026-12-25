@@ -16,8 +16,8 @@
 #     (2026-11-28: a crop frame gave 9.4 %, the card 0.7 %). Output: logs/whatif-<tag>.log, the comparison at its end.
 #
 #     Before the simulation: the clip, the card's file with a row for <frame>, the image's build log and a writable
-#     output directory, or it stops at once. After it: the test's verdict from cocotb's results.xml (the runner exits 0
-#     on a failed test: 2026-11-30, two 3.2 h runs ended "simulation rc=0" on a failed assertion), the failure message
+#     output directory, or it stops at once. After it: the test's verdict from cocotb's results.xml (2026-11-30: two
+#     3.2 h runs ended "simulation rc=0" on a failed assertion; tb/runner.py exits non-zero since 2026-12-25), the failure message
 #     printed, and whatever the run left (TS_PERF_SYN snapshots in syntax.csv) named. TS_WALL=<s> bounds the wall time
 #     (default 86400); a run stopped by it still leaves its snapshots.
 #

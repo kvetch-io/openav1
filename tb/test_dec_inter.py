@@ -400,4 +400,5 @@ async def dec_inter_vs_model(dut):
                     store[i] = dict(planes=planes_ref, upscaled_width=ph.UpscaledWidth, frame_height=ph.FrameHeight, hdr=th0, gen=fi)
             del decs
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
+    assert stats["frames"] > 0, "no frame was decoded by the RTL (TS_IVF, TS_FRAMES): not a pass"
     dut._log.info(f"OK: {stats}")
