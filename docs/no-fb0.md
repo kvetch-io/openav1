@@ -157,8 +157,8 @@ older ones from DRAM, and no superblock row starts before the row 2 (or 4) above
 
 - **The hold is real at 128-pixel superblocks**: about a quarter of the clocks of these frames, and 9.2 % on a frame that
   allows block copy and never uses it. At 64 pixels it never acted here.
-- **The frames still got faster where blocks are copied**, because `fb_fetch` is slow: four samples a clock, and a third of its reads are the unused
-  margin. DRAM rows come faster through `ref_fetch`. The row store can answer 16 samples a clock, so the loader can be widened in step 3.
+- **The frames that copy blocks still got faster.** The likely reason is that `fb_fetch` is slow: four samples a clock, and a third of its reads are the unused
+  margin. With the rule, far fewer reads go through it. The row store can answer 16 samples a clock, so the loader can be widened in step 3.
 - **The chain's pause is small**: at most one clock for each meeting in the last column.
 - These streams were made for this test (repeated textures, almost only block copies). They exercise the reader; they do not
   represent screen content. The DRAM was the testbench's default model, not the card's, and the hold depends on it.
@@ -173,7 +173,7 @@ Each step leaves a decoder that passes everything. fb0 stays alive as the refere
 
 | step | change | proof |
 |---|---|---|
-| 1 | Merge the simulation-only shadow of this branch | It runs in every `dec_top` and `dec_host` suite. A read by an unlisted reader is fatal |
+| 1 | Merge the simulation-only shadow of this branch (run one nightly with it first: only the runs of section 4 have seen it) | It runs in every `dec_top` and `dec_host` suite. A read by an unlisted reader is fatal |
 | 2 | Real second read port on `fc_rstore`, four banks a plane. Its data goes nowhere but the comparison. **Chip check here** | Shadow comparison. New `$fatal`: chain and reconstruction in one bank, outside block-copy frames |
 | 3 | Block copy: skip the patch margin; old rows from DRAM by the store's depth (2 or 4 rows), with the hold; pause the chain (`lf_feed`'s `issue`) on a bank conflict | Still shadow-compared, because fb0 still has the rows. Pictures against the model |
 | 4 | Reconstruction takes the row store's data. fb0 becomes a simulation-only memory, still compared | All suites. Clocks of frames without block copy must be **equal**, not close |
@@ -208,7 +208,8 @@ proven only by the `dec_host` suites**, and they need the streams below.
   preparation. Not measured. Ways out: a small store for the current superblock, or a third read clock, which would cost
   clocks in the add, the edges and the blend.
 - **Block copy at 128-pixel superblocks.** Reconstruction waits at each row start until the row two above is in DRAM
-  (section 4). A third row in the store would remove most of that and costs 9.4 Mbit (7.9 at 10 bits). I would not buy it.
+  (section 4). A third row in the store would move the wait to
+  three rows above. It costs 9.4 Mbit (7.9 at 10 bits), and its effect was not measured. I would not buy it now.
 - **The later redesign by superblock columns** (step 7 of docs/chip-memory-size.md). There the chain works a few
   superblocks behind reconstruction *in the same row*, so banks by row no longer separate them. The banks would then have to
   go by columns. That is a change to one address function, but the proof of "never in one bank" must be redone.
@@ -220,5 +221,6 @@ proven only by the `dec_host` suites**, and they need the streams below.
 - **Read from the RTL:** the reader and writer lists, the hold conditions, the bandwidths, the ordering argument of section 2.
 - **Computed:** all sizes except the "as built" column.
 - **Measured in simulation:** section 4, on small frames through `dec_host` with the standing options at `FBX=10 FBY=10
-  REF_RING=8`. No 4K frame was run. Logs: atium `~/runs/k245/`.
+  REF_RING=8`. No 4K frame was run. The whole-picture harness (`dec_top`, four generated
+  frames, one of them 4:4:4) builds with the checks and passes; block copy was not run in it. Logs: atium `~/runs/k245/`.
 - **Not measured:** the clock, the area of banked macros, a real screen-content clip with block copy.
