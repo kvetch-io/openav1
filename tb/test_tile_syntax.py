@@ -17,6 +17,14 @@ their superblock rows alternating, and both working CDF sets as the two tiles al
 TS_PAIR): at every switch the engine is held (sb_hold) until it is still, and every register that tb/tile_state.py does
 not list as kept is overwritten with random bits: what the list leaves out must not matter. TS_TWIN=1 or syms (with
 TS_PAIR): after a pair each of its tiles alone, their records (and symbols) compared bit for bit with the pair's.
+
+TS_BP=<seed>[,ack=<%>][,sb=<n>][,feed=<%>][,pal=<n>] (K60-231): the engine runs against a reconstruction side like tile_engines' instead
+of this bench's one record at a time: a record is taken in the clock it is offered (ev_store), its coefficients are popped
+and its palette maps read behind it. ack: in how many of a hundred clocks tx_ack is given, in random runs (100, the default:
+always); sb: a superblock start is held 0 .. n clocks (sb_hold); feed: behind so many of a hundred bytes there is a gap of
+1 .. 40 clocks; pal: a palette block's end waits up to n clocks more. Without it every record with coefficients stops the
+engine for as long as this bench pops them, which hides what happens at the engine's own pace.
+TS_FAST_START=1: a tile starts in the clock after the tile before is done, where the starting CDFs are the same (no read-back).
 """
 import ast
 import os
@@ -351,6 +359,22 @@ async def monitor_nb(dut, log):
                             lword=hex(int(c.l_word.value)), aword=hex(int(c.a_word.value))))
 
 
+BP = None                                       # TS_BP: see the module's text
+if os.environ.get("TS_BP"):
+    _s, *_kv = os.environ["TS_BP"].split(",")
+    BP = SimpleNamespace(seed=int(_s), ack=100, sb=0, feed=0, pal=0)
+    for _k, _v in (x.split("=") for x in _kv):
+        assert hasattr(BP, _k), f"TS_BP: {_k}?"
+        setattr(BP, _k, int(_v))
+    BP.rng = random.Random(BP.seed)              # the acknowledgements, holds and palettes
+    BP.frng = random.Random(BP.seed + 1)         # the bytes
+FAST_START = os.environ.get("TS_FAST_START") == "1"
+
+
+def bp_gap():
+    return BP.frng.randint(1, 40) if BP and BP.frng.randrange(100) < BP.feed else 0
+
+
 FEED_GAP = [int(x) for x in os.environ.get("TS_FEED_GAP", "0,0").split(",")]   # every N bytes, no bytes for M cycles (starvation)
 
 
@@ -360,6 +384,10 @@ async def feed_bytes(dut, data):
         if FEED_GAP[0] and i and i % FEED_GAP[0] == 0:
             dut.in_valid.value = 0
             await ClockCycles(dut.clk, FEED_GAP[1])
+            await Timer(1, "ns")
+        if BP and (n := bp_gap()):
+            dut.in_valid.value = 0
+            await ClockCycles(dut.clk, n)
             await Timer(1, "ns")
         dut.in_data.value = b
         dut.in_valid.value = 1
@@ -400,6 +428,8 @@ async def feed_lanes(dut, lanes):
                 pos[i] += 1
                 if FEED_GAP[0] and pos[i] % FEED_GAP[0] == 0:
                     gap[i] = FEED_GAP[1]
+                if BP:
+                    gap[i] += bp_gap()
         await Timer(1, "ns")
 
 
@@ -577,6 +607,7 @@ async def tile_vs_model(dut):
                     dec.decode_tile()
                 seq.end_frame(h, [sm.TileSummary(dec, keep_cdf=(k == h.context_update_tile_id)) for k, dec in enumerate(decs)], frame_cdfs=ctx.cdfs)
                 continue
+            loaded = [False]
             rows = M.rows_of(ctx.cdfs) if ctx.cdfs is not None else M.default_rows(h.base_q_idx)
             await load_frame_state(dut, h, ctx)
             decoders = [None] * len(tl)
@@ -593,12 +624,13 @@ async def tile_vs_model(dut):
                     # without a second tile its columns are noise: nothing may read them
                     dut.col_start_b.value, dut.col_end_b.value = ((lambda t: (t.MiColStart, t.MiColEnd))(d.tiles[tl[grp[1]]][0]) if two else (5, 9))
                 # the frame's starting CDFs (the defaults for base_q_idx, or the primary reference's saved ones)
-                for i, row in enumerate(rows):
+                for i, row in enumerate([] if FAST_START and loaded[0] else rows):
                     dut.def_we.value = 1
                     dut.def_addr.value = i
                     dut.def_data.value = row
                     await RisingEdge(dut.clk)
                 dut.def_we.value = 0
+                loaded[0] = True
                 symlog.clear()
                 nblog.clear()
                 pbase = prof_read(dut) if PROF else None
@@ -618,7 +650,7 @@ async def tile_vs_model(dut):
                     if not two:
                         dump(dec)
                     raise
-                await ClockCycles(dut.clk, 4)
+                await (Timer(1, "ns") if FAST_START else ClockCycles(dut.clk, 4))
                 if mon is not None:
                     mon.cancel()
                 if PROF:
@@ -656,7 +688,7 @@ async def tile_vs_model(dut):
                 for t, j in enumerate(grp):
                     # the frame's saved CDFs: the working store after this tile, read back as the host will (rb port); of a
                     # pair always both
-                    if (two or j == h.context_update_tile_id) and os.environ.get("TS_RB", "1") == "1" and hasattr(dut, "rb_en"):
+                    if (two or j == h.context_update_tile_id) and not FAST_START and os.environ.get("TS_RB", "1") == "1" and hasattr(dut, "rb_en"):
                         await check_cdf_readback(dut, decs[t], tag0, stats, t)
                     decoders[j] = sm.TileSummary(decs[t], keep_cdf=(j == h.context_update_tile_id))
                 if two and TWIN:
@@ -776,7 +808,133 @@ async def watch_blocks(dut, tile_of, seen):
             seen.append((tile_of(), int(dut.blk_rec.value)))
 
 
+async def bp_drive(dut):
+    """TS_BP: tx_ack and sb_hold."""
+    dut.sb_hold.value = 0
+    ack = n = hold = 0
+    was_sb = False
+    while True:
+        if n == 0:
+            ack, n = int(BP.rng.randrange(100) < BP.ack), BP.rng.randint(1, 12)
+        n -= 1
+        dut.tx_ack.value = ack
+        if BP.sb and not SCRUB:
+            sb = int(dut.st.value) == 2                                      # T_SB
+            if sb and not was_sb:
+                hold = BP.rng.randint(0, BP.sb)
+            elif hold:
+                hold -= 1
+            was_sb = sb
+            dut.sb_hold.value = int(hold > 0)
+        await RisingEdge(dut.clk)
+        await Timer(1, "ns")
+
+
+async def bp_take(dut, tile_of, q):
+    """TS_BP: the records taken, each a tx_done with tx_ack."""
+    while True:
+        await RisingEdge(dut.clk)
+        await Timer(2, "ns")
+        if int(dut.tx_done.value) and int(dut.tx_ack.value):
+            q.append((tile_of(), int(dut.tx_rec.value)))
+
+
+async def bp_pop(dut, q, out):
+    """TS_BP: the coefficients of the records in q, popped behind them -> out."""
+    while True:
+        while not q:
+            await RisingEdge(dut.clk)
+            await Timer(3, "ns")
+        t, bits = q[0]
+        ent = []
+        for _ in range(unpack(TX_FIELDS, bits)["nnz"]):
+            dut.cq_pop.value = 1
+            await RisingEdge(dut.clk)
+            await Timer(1, "ns")
+            dut.cq_pop.value = 0
+            d = int(dut.cq_data.value)
+            ent.append((d >> 21, to_signed(d & 0x1FFFFF, 21)))
+        out.append((t, bits, ent))
+        q.pop(0)
+
+
+async def bp_pal(dut, dec, tag0, stats, maps):
+    """TS_BP: palette blocks let go while a slot is free for the next (tile_engines), their maps read behind them. maps[0]:
+    those not read yet."""
+    todo, made, read = [], 0, 0                                              # model blocks whose map waits to be read
+
+    async def let_go():
+        nonlocal made
+        blocks = iter([b for b in dec.blocks if b["pal"][0] or b["pal"][1]])
+        while True:
+            await RisingEdge(dut.clk)
+            await Timer(1, "ns")
+            if int(dut.pal_hold.value):
+                m = next(blocks, None)
+                assert m is not None, f"{tag0}: RTL holds a palette block beyond the model's last"
+                if n := BP.rng.randint(0, BP.pal):
+                    await ClockCycles(dut.clk, n)
+                while made + 1 - read > 3:                                   # the slot for the next one is still being read
+                    await RisingEdge(dut.clk)
+                await Timer(1, "ns")
+                todo.append(m)
+                made += 1
+                maps[0] += 1
+                dut.blk_ack.value = 1
+                await RisingEdge(dut.clk)
+                await Timer(1, "ns")
+                dut.blk_ack.value = 0
+    lg = cocotb.start_soon(let_go())
+    try:
+        while True:
+            await RisingEdge(dut.clk)
+            await Timer(2, "ns")
+            if not todo:
+                continue
+            m = todo.pop(0)
+            dut.pm_slot.value = read % 4
+            for plane, cm in ((0, m["cmap_y"]), (1, m["cmap_uv"])):
+                if not m["pal"][plane]:
+                    continue
+                osw, osh = m["os"]
+                if plane:
+                    osw >>= dec.h.subsampling_x
+                    osh >>= dec.h.subsampling_y
+                    osw += 2 if (T.Block_Width[m["size"]] >> dec.h.subsampling_x) < 4 else 0
+                    osh += 2 if (T.Block_Height[m["size"]] >> dec.h.subsampling_y) < 4 else 0
+                for y in range(osh):
+                    for x in range(osw):
+                        dut.pm_plane.value, dut.pm_x.value, dut.pm_y.value = plane, x, y
+                        await RisingEdge(dut.clk)
+                        await Timer(2, "ns")
+                        v = int(dut.pm_idx.value)
+                        assert v == cm[y][x], f"{tag0} palette block at ({m['r']},{m['c']}) plane {plane}: map ({y},{x}) {v}, model {cm[y][x]}"
+                stats["palpix"] += osw * osh
+            stats["palblocks"] += 1
+            read += 1
+            maps[0] -= 1
+    finally:
+        lg.cancel()
+
+
 async def collect(dut, dec, tag0, stats, raw=None):
+    if BP is None:
+        return await collect_(dut, dec, tag0, stats, raw)
+    tile_of = (lambda: int(dut.tile.value)) if hasattr(dut, "tile") else (lambda: 0)
+    q, out, maps = [], [], [0]
+    tasks = [cocotb.start_soon(c) for c in (bp_drive(dut), bp_take(dut, tile_of, q), bp_pop(dut, q, out), bp_pal(dut, dec, tag0, stats, maps))]
+    try:
+        cycles = await collect_(dut, dec, tag0, stats, raw, (q, out, maps))
+    finally:
+        for t in tasks:
+            t.cancel()
+    await Timer(1, "ns")
+    for s in ("tx_ack", "blk_ack", "cq_pop", "sb_hold"):
+        getattr(dut, s).value = 0
+    return cycles
+
+
+async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
             tile_of = (lambda: int(dut.tile.value)) if hasattr(dut, "tile") else (lambda: 0)
             pal_slot = 0                           # colour-map slots are used in turn from the tile start (K60-213)
             blk_i = 0
@@ -790,6 +948,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
             # blk_done, one clock long, has its own watcher
             seen = []
             watcher = cocotb.start_soon(watch_blocks(dut, tile_of, seen))
+            tile_end = False                       # TS_BP: tile_done has been, records are still being read
             acked = False                          # the clock that took an acknowledgement is looked at too: the engine goes on in it
             while True:
                 if not acked:
@@ -808,7 +967,10 @@ async def collect(dut, dec, tag0, stats, raw=None):
                 if int(dut.unsupported.value):
                     raise AssertionError(f"{tag0}: RTL flagged unsupported syntax")
                 done = int(dut.tile_done.value)
-                if int(dut.pal_hold.value):
+                if bp:
+                    tile_end = tile_end or done
+                    done = tile_end and not (bp[0] or bp[1] or bp[2][0])
+                elif int(dut.pal_hold.value):
                     # palette block held: read the onscreen colour index map(s) through pm_*, compare, release
                     idle = 0
                     got = unpack(BLK_FIELDS, int(dut.blk_rec.value))
@@ -931,6 +1093,31 @@ async def collect(dut, dec, tag0, stats, raw=None):
                         dut._log.info(f"DBG al_we at tx_i {tx_i}: waddr {int(c.al_waddr.value):x} wdata {int(c.al_wdata.value):032x} rdata {int(c.al_rdata.value):032x} tst {int(c.tst.value)} rstt {int(c.rstt.value)}")
                     if int(c.tx_valid.value):
                         dut._log.info(f"DBG tx_valid at tx_i {tx_i}: plane {int(c.t_plane.value)} x4 {int(c.t_x4.value)} y4 {int(c.t_y4.value)} dcs_ctx {int(c.dcs_ctx.value)} dcs +{int(c.dcs_p_r.value)} -{int(c.dcs_m_r.value)} a_msk {int(c.a_msk.value):04x} l_msk {int(c.l_msk.value):04x} t_aw {int(c.t_aw.value):032x} t_lw {int(c.t_lw.value):032x}")
+                if bp:
+                    while bp[1]:                    # taken by bp_take, their coefficients popped by bp_pop
+                        idle = 0
+                        t_, bits, ent = bp[1].pop(0)
+                        got = unpack(TX_FIELDS, bits)
+                        assert tx_i < len(dec.tx_recs), f"{tag0}: RTL produced extra tx block {got}"
+                        m = dec.tx_recs[tx_i]
+                        bad = {k: (got[k], m[k]) for k in ("plane", "x", "y", "txsz", "txtype", "skip", "lossless") if got[k] != m[k]}
+                        assert not bad, f"{tag0} tx block {tx_i}: mismatches (rtl, model) {bad}"
+                        if raw is not None:
+                            raw[t_].append(("tx", bits))
+                        if not m["skip"] and m["eob"] > 0:
+                            if raw is not None:
+                                raw[t_].append(("cq", tuple(ent)))
+                            err = dec.coef_store_check(ent, m["quant"], m["txsz"], m["txtype"], m["eob"])
+                            assert err is None, f"{tag0} tx block {tx_i}: coefficient store: {err}"
+                            cq_popped += got["nnz"]
+                            stats["coefs"] += sum(1 for v in m["quant"] if v)
+                        else:
+                            assert got["nnz"] == 0, f"{tag0} tx block {tx_i}: a block without coefficients with {got['nnz']} entries"
+                        tx_i += 1
+                        stats["txblocks"] += 1
+                    if done and not (bp[0] or bp[1]):
+                        break
+                    continue
                 if int(dut.tx_done.value):
                     idle = 0
                     got = unpack(TX_FIELDS, int(dut.tx_rec.value))
