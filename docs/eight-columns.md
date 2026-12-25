@@ -3,7 +3,7 @@
 Status 2026-12-24: design (b) was chosen and is built, in simulation. Four engines take two tiles each
 (`tile_syntax`, `tile_engines`, `dec_top`, `dec_host` with `TPE = 2`), the host pairs the columns by coded size, and the
 first 8-column 2160p frames are bit-exact through `dec_host` (section 13). An image is built with `build.sh --tpe 2`.
-Not done yet: the gate-level replay with `TPE = 2` and a run on the card.
+Not done yet: the gate-level replay with `TPE = 2` (recorded, running; its first try found a fault of the bench, BUG-72) and a run on the card.
 Sections 1 to 9 are the pricing of 2026-12-18, before anything was built; where the build proved them wrong they say so.
 
 ## 1. The question
@@ -340,6 +340,9 @@ the control registers are at rest, and overwrites every register NOT listed as k
 scrubbed until somebody lists it. Not covered: the read pipelines of the two band memories, and `coef_rd`'s stack
 memory (`u_stk`, which the simulator does not expose).
 
+Checked again on 6f72da8 (batch 27, with K60-211 and K60-221 in these modules): the scrub bench finds 517 registers
+(36,306 bits), 87 checked at rest, and passes on its three streams.
+
 ## 11. Proof
 
 `tb/test_tile_syntax.py` on `tile_syntax` alone with `TPE=2`. Every record and coefficient of a pair is compared with the
@@ -595,8 +598,17 @@ Added to the routed images of 17b163d:
 It fits both. The U200 is the tighter one: its three dies hold 69, 74 and 80 % of their block RAM today. Timing is not predicted by this.
 
 **Gate-level replay.** `PFOPTS="--tpe 2"` makes `bin/gate.sh` build the decoder with one engine of two columns, and adds two Argon
-streams with rows of two columns (test8776_5417_882, 8 bit; test2514, 10 bit). It stops if no recording starts a row on lane 1.
-A run on 6f72da8 is queued (`~/measure1080/pf_gateb27tpe2.txt`); nothing has been replayed with `TPE = 2` yet.
+streams with rows of two columns (test8776_5417_882, 8 and 10 bit; test2514, 10 bit). It stops if no recording starts a row on lane 1.
+The rerun b27tpe2b (de361b0: 6f72da8 with the bench's fix) has all
+eight recordings, 13 tile rows with a second lane and the once-failing frame 6 among them; the netlist replay is still
+to come (`~/measure1080/pf_gateb27tpe2b.txt`): nothing has been replayed with `TPE = 2` yet.
+
+**What the first full gate found (BUG-72): a fault of the bench.** Gate b27tpe2 on 6f72da8 stopped in the recording of test8776: frame 6
+differed from the model in 18,709 samples. It is not the pairing: `TE = 2, TPE = 1` on main (17b163d) gives the same samples.
+Frame 5 is a super-res picture (91 -> 181) and frame 6 reads it. `test_dec_host_inter` upscaled it a second time before the model used
+it as a reference; the RTL reads its own flushed picture, which is right. With the bench mended, the model's 18 shown frames are all in
+dav1d's output; before, 7 were not. No suite and no gate stream had an inter frame that reads a flushed super-res picture;
+`dec_host_superres_ref` and `dec_host_superres_ref8` do.
 
 **A tile row that stands still** now fails with its name: the bench's two watchdogs give the lanes and the bytes pushed, and
 `dec_host_lanes_gen` sets them to 64,000 clocks without a freed FIFO word (`TS_IDLE_MAX`) and 256,000 clocks after the last byte (`TS_DONE_MAX`). The planted
