@@ -134,7 +134,7 @@ module blk_syntax
         S_YMODE, S_YMODE_W, S_ANGY, S_ANGY_GO, S_ANGY_W, S_UV, S_UV_W, S_CFLS, S_CFLS_W, S_CFLU, S_CFLU_GO, S_CFLU_W,
         S_CFLV, S_CFLV_GO, S_CFLV_W, S_ANGUV, S_ANGUV_GO, S_ANGUV_W, S_FI, S_FI_GO, S_FI_W, S_FIM, S_FIM_W,
         S_TXD, S_TXD_GO, S_TXD_W, S_RBC, S_CMV, S_CMV_W, S_CMV_W2, S_CMV_P,
-        S_RES_PLANE, S_RES_TX, S_TX_CTX_W, S_TX_A, S_TX_A_W, S_TXTYPE, S_TXTYPE_W, S_TX_B, S_TX_B_W, S_TX_EMIT,
+        S_RES_PLANE, S_RES_TX, S_TX_CTX_W, S_TX_A, S_TX_A_W, S_TXTYPE_W, S_TX_B, S_TX_B_W, S_TX_EMIT,
         S_END,
         S_PAL, S_PAL_W, S_PTOK, S_PTOK_W, S_HOLD, S_IBC, S_IBC_GO, S_IBC_W,
         S_MVS, S_MVS_W, S_MVJ, S_MVJ_W, S_MVSGN_W, S_MVCLS_W, S_MVC0B_W,
@@ -151,7 +151,7 @@ module blk_syntax
         S_MM, S_OV, S_OV_W, S_OV_W2, S_OV_P, S_WS, S_WS_W, S_WS_W2, S_WS_R, S_WS_P, S_MM2, S_OBMC_GO, S_OBMC_W, S_MMS_GO, S_MMS_W,
         S_OB_A, S_OB_A_W, S_OB_A_W2, S_OB_A_P, S_OB_L, S_OB_L_W, S_OB_L_W2, S_OB_L_P,
         S_CT, S_CGI_GO, S_CGI_W, S_CT2, S_CIDX_GO, S_CIDX_W, S_CTYPE_GO, S_CTYPE_W, S_CT3, S_WIDX2_GO, S_WIDX2_W, S_WSGN_W, S_MASK_W,
-        S_IF, S_IF_D, S_IF_GO, S_IF_W, S_IF_END
+        S_IF_D, S_IF_GO, S_IF_W
     } st_t;
     st_t st, lit_ret;
     // cycle counter per state (simulation profiling; read through the hierarchy by the testbench)
@@ -243,7 +243,9 @@ module blk_syntax
     assign tb_out = (start_x >= max_x) || (start_y >= max_y);
     assign tx_req = (st == S_RES_TX) && !tb_out && !skip;
     assign cf_start_a = (st == S_TX_CTX_W) && tx_valid;
-    assign tx_we = (st == S_TX_EMIT) && tx_free && !skip;       // the block's level context, with w_cul / w_dccat
+    logic        az_c, txt_rd, txt_rd_q;      // the symbol all_zero = 1 arrives; a transform type is read after all_zero = 0
+    assign az_c = (st == S_TX_A_W) && cf_done_a && cf_all_zero;
+    assign tx_we = ((st == S_TX_EMIT) || az_c) && tx_free && !skip;       // the block's level context, with w_cul / w_dccat
     logic        all_zero;
     logic [4:0]  chunk_bs;
     // intra block copy
@@ -397,7 +399,7 @@ module blk_syntax
         cur_qidx_seg = hdr.seg_enabled ? hdr.seg_qidx[8*seg +: 8] : hdr.base_q_idx;
         intra_dir = use_fi ? filter_intra_mode_to_intra_dir(fi_mode) : ymode;
     end
-    // The tx-type CDF row address, a cycle ahead: p_txsz is set at least one state before S_TXTYPE (S_RES_TX sits
+    // The tx-type CDF row address, a cycle ahead: p_txsz is set at least one state before S_TX_A_W (S_RES_TX sits
     // between) and intra_dir / inter_any are block-level, so the set selection, Tx_Size_Sqr and the row arithmetic come
     // from registers here instead of being computed in the request cycle (25 logic levels into cdf_store's forwarding
     // compare, -4.8 ns at 100 MHz in the U200 inter build, 2026-10-24).
@@ -888,8 +890,12 @@ module blk_syntax
     // sq_done is msac's answer and sq_go reaches msac's request multiplexer in the same clock (tile_syntax's sel_k), so
     // it comes in at the last gate: rq_go is what the state asks for by itself, nx_ok / pq_nx what it asks for if a
     // symbol arrives (never both: the block FSM is in S_PTOK_W while pal_syntax reads indices).
-    logic        rq_go;
-    assign sq_go = rq_go || (sq_done && (nx_ok || pq_nx));
+    // The transform type is asked for in the clock all_zero = 0 arrives from the coefficient reader's sequencer (K60-231).
+    logic        rq_go, txt_go;
+    assign txt_rd = (plane == 2'd0) && (cur_set_eff != 2'd0) && (cur_qidx_seg != 8'd0) && !lossless;
+    always_ff @(posedge clk) txt_rd_q <= txt_rd;              // (p_txsz and plane are set before S_RES_TX)
+    assign txt_go = (st == S_TX_A_W) && txt_rd_q && cf_done_a && !cf_all_zero;
+    assign sq_go = rq_go || txt_go || (sq_done && (nx_ok || pq_nx));
     always_comb begin
         rq_go = 1'b0; sq_addr = '0; sq_n = 4'd1; sq_kind = 2'd0;
         if (int'(st) >= int'(S_ISEG)) begin
@@ -897,7 +903,7 @@ module blk_syntax
             case (st)
                 // inter frames
                 S_SEGP_GO: begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_SEGMENT_ID_PREDICTED + int'(ctx_segp)); sq_n = 4'd1; end
-                S_SKM:     begin rq_go = skm_rd; sq_addr = CDF_AW'(CDF_SKIP_MODE + int'(ctx_skm)); sq_n = 4'd1; end
+                S_SKM:     begin rq_go = skm_rd || skip_rd; sq_addr = skm_rd ? CDF_AW'(CDF_SKIP_MODE + int'(ctx_skm)) : skip_addr; sq_n = 4'd1; end
                 S_ISI:     begin rq_go = isi_rd; sq_addr = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); sq_n = 4'd1; end
                 S_RFS_GO:  begin rq_go = 1'b1; sq_addr = rfs_row(rf_step); sq_n = 4'd1; end
                 S_DRL_IT:  begin rq_go = mvs_ok && drl_rd; sq_addr = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i])); sq_n = 4'd1; end
@@ -950,7 +956,7 @@ module blk_syntax
             // find_mv_stack has the contexts: the first mode symbol, new_mv or compound_mode
             S_MVS_W: begin rq_go = mvs_ctx && mode_rd;
                            sq_addr = is_comp ? CDF_AW'(CDF_COMPOUND_MODE + int'(ctx_cmode)) : CDF_AW'(CDF_NEW_MV + int'(mvs_new_ctx)); sq_n = is_comp ? 4'd7 : 4'd1; end
-            S_TXTYPE: begin rq_go = 1'b1; sq_addr = txt_addr_q; sq_n = txt_n_q; end   // computed a cycle ahead (above)
+            S_TX_A_W: begin sq_addr = txt_addr_q; sq_n = txt_n_q; end   // computed a cycle ahead (above); the request: txt_go
             S_LIT:   if (lit_n != 4'd0) begin rq_go = 1'b1; sq_kind = 2'd2; end
             S_PAL_W, S_PTOK_W: begin rq_go = pq_go; sq_addr = pq_addr; sq_n = pq_n; sq_kind = pq_kind; end
             default: ;
@@ -974,8 +980,8 @@ module blk_syntax
     assign w_is_inter = inter_any;
     assign w_vartx = inter_any && !lossless;
     always_comb for (int k = 0; k < 32; k++) begin w_txsz_col[5 * k +: 5] = top_edge[k]; w_txsz_row[5 * k +: 5] = left_edge[k]; end
-    assign w_cul = all_zero ? 6'd0 : cf_cul;
-    assign w_dccat = all_zero ? 2'd0 : cf_dccat;
+    assign w_cul = (all_zero || az_c) ? 6'd0 : cf_cul;
+    assign w_dccat = (all_zero || az_c) ? 2'd0 : cf_dccat;
 
     // residual geometry
     always_comb begin
@@ -992,22 +998,33 @@ module blk_syntax
         end
     end
 
-    // where assign_mv goes on: the second list, interintra, or the motion mode; where the motion mode goes on: a block with
-    // one reference and no interintra has no compound type to read (it keeps S_IDLE's: COMPOUND_AVERAGE)
-    st_t after_mv, after_mm;
     st_t after_nb;                                          // with the neighbours there (S_IDLE has set segment 0)
     assign after_nb = inter_frm ? (hdr.seg_enabled ? S_ISEG : S_SKM) : (hdr.seg_preskip && hdr.seg_enabled) ? S_SEG_A0 : S_SKIP;
     // before the block record: the chroma motion of a sub-8x8 inter block is collected (S_CMV), nothing otherwise
     st_t to_rbc;
     assign to_rbc = (is_inter_b && !use_ibc && hc && ((bw4 == 6'd1 && hdr.ssx) || (bh4 == 6'd1 && hdr.ssy))) ? S_CMV : S_RBC;
-    assign after_mv = (is_comp && !mv_list) ? S_AMV : ii_rd ? S_II_GO : S_MM;
-    assign after_mm = (is_comp || interintra) ? S_CT : S_IF;
+    st_t inter_tx;                                          // an inter block's transform sizes, after its interpolation filter
+    assign inter_tx = lossless ? to_rbc : S_VTX_NODE;
+    // has_overlappable_candidates looks at the odd columns above and the odd rows to the left: the neighbour at the block's
+    // corner covers the first of them unless it is one 4x4 wide (high), and says yes for most blocks (K60-231)
+    logic ov_near;
+    assign ov_near = (avail_u && a_ent.ref0 >= R_LAST && a_ent.ref0 <= R_ALTREF && num4x4w(a_ent.bsize) != 6'd1) ||
+                     (avail_l && l_ent.ref0 >= R_LAST && l_ent.ref0 <= R_ALTREF && num4x4h(l_ent.bsize) != 6'd1);
+
+    // the residual's setup without a state of its own: the first chunk's luma (S_RBC) and every U plane (res_pe)
+    logic [4:0] chunk0_bs, rb_tx, u_tx, u_bs;
+    assign chunk0_bs = (bwp > 8'd64 || bhp > 8'd64) ? BLOCK_64X64 : bs;
+    assign rb_tx = lossless ? TX_4X4 : inter_any ? leaf_tx[0] : txsz;
+    assign u_tx = lossless ? TX_4X4 : uv_tx(bs, hdr.ssx, hdr.ssy);
+    assign u_bs = subsampled_size(chunk_bs, hdr.ssx, hdr.ssy);
 
     // ---------------------------------------------------------------- main FSM
     always_ff @(posedge clk) begin
         logic tb_post, tb_adv, res_pe;                          // the residual loop's step in this clock (below the case)
+        logic mv_end, mm_go, ov_hit, mm_none, if_go, tx_prep;   // an inter block's decisions, in this order (below the case)
         logic vt_leaf, vt_unit;                                 // the transform-size walk's: a leaf is listed; on to the next max-tx unit
         tb_post = 1'b0; tb_adv = 1'b0; res_pe = 1'b0; vt_leaf = 1'b0; vt_unit = 1'b0;
+        mv_end = 1'b0; mm_go = 1'b0; ov_hit = 1'b0; mm_none = 1'b0; if_go = 1'b0; tx_prep = 1'b0;
         blk_done <= 1'b0; ctx_we <= 1'b0; hc_ld <= 1'b0; rbc_we <= 1'b0;
         cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
         mvm_we <= 1'b0;
@@ -1086,7 +1103,8 @@ module blk_syntax
                         else begin seg_ret <= seg_pre ? S_SKM : S_CDEF; st <= S_SEG_B; end
                     end
                     // read_skip_mode (5.11.10)
-                    S_SKM: if (skm_rd) st <= S_SKM_W; else begin skip_mode <= 1'b0; st <= S_SKIP; end
+                    S_SKM: if (skm_rd) st <= S_SKM_W;
+                           else begin skip_mode <= 1'b0; lossless <= hdr.lossless[seg]; st <= skip_rd ? S_SKIP_W : S_SKIP; end   // no skip_mode to read: skip asked for
                     S_SKM_W: if (sq_done) begin
                         skip_mode <= sq_sym[0];
                         if (sq_sym[0]) begin
@@ -1174,10 +1192,10 @@ module blk_syntax
                         if (amode == NEWMV) st <= S_MVJ_W;
                         else begin
                             if (!mv_list) begin mv_row <= amv_r; mv_col <= amv_c; end else begin mv1_row <= amv_r; mv1_col <= amv_c; end
-                            mv_list <= is_comp; st <= after_mv;
+                            mv_list <= is_comp; mv_end = 1'b1;
                         end
                     end
-                    // ---- read_interintra_mode (5.11.28): only with ii_rd (after_mv)
+                    // ---- read_interintra_mode (5.11.28): only with ii_rd (mv_end)
                     S_II_GO: st <= S_II_W;
                     S_II_W: if (sq_done) begin interintra <= sq_sym[0]; st <= sq_sym[0] ? S_IIM_GO : S_MM; end
                     S_IIM_GO: st <= S_IIM_W;
@@ -1187,28 +1205,21 @@ module blk_syntax
                     S_WIDX_GO: st <= S_WIDX_W;
                     S_WIDX_W: if (sq_done) begin wedge_idx <= sq_sym; wedge_sign <= 1'b0; st <= S_MM; end
                     // ---- read_motion_mode (5.11.27): overlappable neighbours, warp samples, then the symbol
-                    S_MM: begin
-                        motion_mode <= 2'd0;
-                        if (skip_mode || !ihdr.motion_mode_switchable || bwp < 8'd8 || bhp < 8'd8 ||
-                            (!ihdr.force_integer_mv && globalmv_fam && gmt2(rf0) > 2'd1) || is_comp || rf1 == R_INTRA) st <= after_mm;
-                        else begin ov_above <= avail_u; ov_x <= bc; ov_y <= br; st <= S_OV; end
-                    end
+                    S_MM: mm_go = 1'b1;                                          // (below the case, for S_AMV and S_MVEND too)
                     S_OV: begin         // has_overlappable_candidates (7.10.3): above row at odd columns, then left column at odd rows
                         if (ov_above) begin
                             if (ov_x < hdr.mi_cols && ov_x < bc + MIW'(bw4)) begin nb_row <= br - MIW'(1); nb_col <= ov_x | MIW'(1); st <= S_OV_W; end
                             else ov_above <= 1'b0;
                         end else begin
                             if (avail_l && ov_y < hdr.mi_rows && ov_y < br + MIW'(bh4)) begin nb_row <= ov_y | MIW'(1); nb_col <= bc - MIW'(1); st <= S_OV_W; end
-                            else st <= after_mm;                                                // none: SIMPLE
+                            else mm_none = 1'b1;                                                // none: SIMPLE
                         end
                     end
                     S_OV_W: st <= S_OV_W2;
                     S_OV_W2: st <= S_OV_P;
                     S_OV_P: begin
                         if (nbr_written && nbr_ent.ref0 >= R_LAST && nbr_ent.ref0 <= R_ALTREF) begin
-                            ws_found <= 1'b0; do_tl <= 1'b1; do_tr <= 1'b1; ws_i <= 6'd0;
-                            ws_n <= 4'd0; ws_nv <= 4'd0; for (int i = 0; i < 7; i++) begin ls_v[i] <= 32'sd0; ls_1[i] <= 32'sd0; end
-                            ws_ph <= avail_u ? 3'd0 : (avail_l ? 3'd2 : 3'd4); st <= warp_ok ? S_WS : S_OBMC_GO;
+                            ov_hit = 1'b1;
                         end
                         else begin if (ov_above) ov_x <= ov_x + MIW'(2); else ov_y <= ov_y + MIW'(2); st <= S_OV; end
                     end
@@ -1298,13 +1309,13 @@ module blk_syntax
                     S_OBMC_W: if (sq_done) begin
                         motion_mode <= sq_sym[0] ? 2'd1 : 2'd0;
                         obmc <= '0; ob_x <= bc; ob_n <= 3'd0; ob_lim <= ob_limit(bw4); ob_i <= 3'd0;
-                        st <= sq_sym[0] ? S_OB_A : after_mm;
+                        if (sq_sym[0]) st <= S_OB_A; else mm_none = 1'b1;
                     end
                     S_MMS_GO: st <= S_MMS_W;
                     S_MMS_W: if (sq_done) begin
                         motion_mode <= sq_sym[1:0];
                         obmc <= '0; ob_x <= bc; ob_n <= 3'd0; ob_lim <= ob_limit(bw4); ob_i <= 3'd0;
-                        st <= (sq_sym[1:0] == 2'd1) ? S_OB_A : after_mm;
+                        if (sq_sym[1:0] == 2'd1) st <= S_OB_A; else mm_none = 1'b1;
                     end
                     // ---- OBMC overlap neighbours (7.11.3.10, model obmc_neighbours): above row, then left column
                     S_OB_A: begin
@@ -1329,7 +1340,7 @@ module blk_syntax
                     S_OB_L: begin
                         if (avail_l && ob_n < ob_lim && ob_x < hdr.mi_rows && ob_x < br + MIW'(bh4)) begin
                             nb_row <= ob_x | MIW'(1); nb_col <= bc - MIW'(1); st <= S_OB_L_W;
-                        end else st <= after_mm;
+                        end else mm_none = 1'b1;
                     end
                     S_OB_L_W: st <= S_OB_L_W2;
                     S_OB_L_W2: st <= S_OB_L_P;
@@ -1346,23 +1357,23 @@ module blk_syntax
                     // ---- read_compound_type (5.11.29)
                     S_CT: begin
                         comp_group_idx <= 1'b0; compound_idx <= 1'b1;
-                        if (skip_mode) begin compound_type <= 3'd2; st <= S_IF; end
+                        if (skip_mode) begin compound_type <= 3'd2; if_go = 1'b1; end
                         else if (is_comp) st <= ihdr.enable_masked_compound ? S_CGI_GO : S_CT2;
-                        else begin compound_type <= interintra ? (wedge_ii ? 3'd0 : 3'd3) : 3'd2; st <= S_IF; end
+                        else begin compound_type <= interintra ? (wedge_ii ? 3'd0 : 3'd3) : 3'd2; if_go = 1'b1; end
                     end
                     S_CGI_GO: st <= S_CGI_W;
                     S_CGI_W: if (sq_done) begin comp_group_idx <= sq_sym[0]; st <= S_CT2; end
                     S_CT2: begin
                         if (!comp_group_idx) begin
                             if (ihdr.enable_jnt_comp) st <= S_CIDX_GO;
-                            else begin compound_type <= 3'd2; st <= S_IF; end
+                            else begin compound_type <= 3'd2; if_go = 1'b1; end
                         end else begin
                             if (wedge_bits(bs) == 3'd0) begin compound_type <= 3'd1; st <= S_CT3; end
                             else st <= S_CTYPE_GO;
                         end
                     end
                     S_CIDX_GO: st <= S_CIDX_W;
-                    S_CIDX_W: if (sq_done) begin compound_idx <= sq_sym[0]; compound_type <= sq_sym[0] ? 3'd2 : 3'd4; st <= S_IF; end
+                    S_CIDX_W: if (sq_done) begin compound_idx <= sq_sym[0]; compound_type <= sq_sym[0] ? 3'd2 : 3'd4; if_go = 1'b1; end
                     S_CTYPE_GO: st <= S_CTYPE_W;
                     S_CTYPE_W: if (sq_done) begin compound_type <= {2'd0, sq_sym[0]}; st <= S_CT3; end
                     S_CT3: begin
@@ -1371,28 +1382,23 @@ module blk_syntax
                     end
                     S_WIDX2_GO: st <= S_WIDX2_W;
                     S_WIDX2_W: if (sq_done) begin wedge_idx <= sq_sym; lit_n <= 4'd1; lit_val <= '0; lit_ret <= S_WSGN_W; st <= S_LIT; end
-                    S_WSGN_W: begin wedge_sign <= lit_val[0]; st <= S_IF; end
-                    S_MASK_W: begin mask_type <= lit_val[0]; st <= S_IF; end
+                    S_WSGN_W: begin wedge_sign <= lit_val[0]; if_go = 1'b1; end
+                    S_MASK_W: begin mask_type <= lit_val[0]; if_go = 1'b1; end
                     // ---- interp_filter (5.11.23 tail)
-                    S_IF: begin
-                        if (ihdr.interp_filter == 3'd4) begin interp_d <= 1'b0; st <= S_IF_D; end
-                        else begin interp[0] <= ihdr.interp_filter[1:0]; interp[1] <= ihdr.interp_filter[1:0]; st <= S_TXD; end
-                    end
+                    // (its start is if_go, below the case)
                     S_IF_D: begin
                         if (needs_if) st <= S_IF_GO;
                         else begin
                             interp[interp_d] <= 2'd0;
-                            if (ihdr.enable_dual_filter && !interp_d) interp_d <= 1'b1; else st <= S_IF_END;
+                            if (ihdr.enable_dual_filter && !interp_d) interp_d <= 1'b1;
+                            else begin if (!ihdr.enable_dual_filter) interp[1] <= 2'd0; st <= inter_tx; end
                         end
                     end
                     S_IF_GO: st <= S_IF_W;
                     S_IF_W: if (sq_done) begin
                         interp[interp_d] <= sq_sym[1:0];
-                        if (ihdr.enable_dual_filter && !interp_d) begin interp_d <= 1'b1; st <= S_IF_D; end else st <= S_IF_END;
-                    end
-                    S_IF_END: begin
-                        if (!ihdr.enable_dual_filter) interp[1] <= interp[0];
-                        st <= S_TXD;
+                        if (ihdr.enable_dual_filter && !interp_d) begin interp_d <= 1'b1; st <= S_IF_D; end
+                        else begin if (!ihdr.enable_dual_filter) interp[1] <= sq_sym[1:0]; st <= inter_tx; end
                     end
                     default: st <= S_IDLE;
                 endcase
@@ -1583,7 +1589,7 @@ module blk_syntax
                     end else begin
                         if (!mv_list) begin mv_row <= pr_r + diff_row; mv_col <= pr_c + diff_col; end
                         else begin mv1_row <= pr_r + diff_row; mv1_col <= pr_c + diff_col; end
-                        mv_list <= is_comp; st <= after_mv;
+                        mv_list <= is_comp; mv_end = 1'b1;
                     end
                 end
                 // ---- modes  (ReadDeltas cleared here: after delta syntax, before anything else)
@@ -1656,22 +1662,9 @@ module blk_syntax
                 S_PTOK_W: if (pal_done_tok) st <= S_TXD;
                 // ---- tx size
                 S_TXD: begin
-                    // chroma of a sub-8x8 luma block (compute_prediction): what S_CMV starts from, a scan of the covered
-                    // luma 4x4s for someUseIntra and the motion of each chroma prediction unit (model chroma_mv_units)
-                    logic [4:0] psz;
-                    cmv_intra <= 1'b0; cmv <= '0;
-                    psz = subsampled_size(bs, hdr.ssx, hdr.ssy);
-                    cm_nr <= 3'(num4x4h(psz) << hdr.ssy); cm_nc <= 3'(num4x4w(psz) << hdr.ssx);
-                    cm_ur <= (bh4 == 6'd1 && hdr.ssy) ? 3'd2 : 3'd1; cm_uc <= (bw4 == 6'd1 && hdr.ssx) ? 3'd2 : 3'd1;
-                    cm_row0 <= (br >> hdr.ssy) << hdr.ssy; cm_col0 <= (bc >> hdr.ssx) << hdr.ssx;
-                    cm_r <= 3'd0; cm_c <= 3'd0;
-                    // the inter blocks' walk (below) starts at the first max-tx unit
-                    vt_read <= (hdr.tx_mode == 2'd2) && (bs > BLOCK_4X4) && !skip;
-                    vt_ur <= 6'd0; vt_uc <= 6'd0; vt_uw4 <= 6'(tx_width(max_rect) >> 2); vt_uh4 <= 6'(tx_height(max_rect) >> 2);
-                    nd_r[0] <= 6'd0; nd_c[0] <= 6'd0; nd_tx[0] <= max_rect; vt_d <= 2'd0;
-                    if (lossless) begin txsz <= TX_4X4; st <= to_rbc; end
+                    tx_prep = 1'b1;
+                    if (lossless) st <= to_rbc;
                     else begin
-                        txsz <= max_rect;
                         if (inter_any) st <= S_VTX_NODE;
                         else if (bs > BLOCK_4X4 && hdr.tx_mode == 2'd2) st <= S_TXD_GO;
                         else st <= to_rbc;
@@ -1780,25 +1773,25 @@ module blk_syntax
                     if (skip) rbc_we <= 1'b1;
                     // residual init
                     wchunks2 <= (bwp > 8'd64); hchunks2 <= (bhp > 8'd64);
-                    chunk_bs <= (bwp > 8'd64 || bhp > 8'd64) ? BLOCK_64X64 : bs;
+                    chunk_bs <= chunk0_bs;
                     chunk_x <= 1'b0; chunk_y <= 1'b0; plane <= 2'd0;
-                    st <= S_RES_PLANE;
-                end
-                // ---- residual: per (chunk, plane) setup
-                S_RES_PLANE: begin
-                    p_txsz <= lossless ? TX_4X4 : (plane == 2'd0 ? txsz : uv_tx(bs, hdr.ssx, hdr.ssy));
-                    begin
-                        logic [4:0] psz;
-                        logic [4:0] ptx;
-                        ptx = lossless ? TX_4X4 : (plane == 2'd0 ? txsz : uv_tx(bs, hdr.ssx, hdr.ssy));
-                        psz = subsampled_size(chunk_bs, sub_x, sub_y);
-                        step_x <= 6'(tx_width(ptx) >> 2); step_y <= 6'(tx_height(ptx) >> 2);
-                        n4w <= num4x4w(psz); n4h <= num4x4h(psz);
-                    end
-                    base_x <= (PXW'(bc) >> sub_x) << 2; base_y <= (PXW'(br) >> sub_y) << 2;
+                    // the luma of the first chunk is set up here (S_RES_PLANE's work); an inter block's first leaf is at its corner
+                    p_txsz <= rb_tx;
+                    step_x <= 6'(tx_width(rb_tx) >> 2); step_y <= 6'(tx_height(rb_tx) >> 2);
+                    n4w <= num4x4w(chunk0_bs); n4h <= num4x4h(chunk0_bs);
+                    base_x <= PXW'(bc) << 2; base_y <= PXW'(br) << 2;
                     rx <= 6'd0; ry <= 6'd0;
-                    leaf_mode <= (plane == 2'd0) && inter_any && !lossless;
-                    st <= ((plane == 2'd0) && inter_any && !lossless) ? S_RES_LEAF : S_RES_TX;
+                    leaf_mode <= inter_any && !lossless;
+                    st <= S_RES_TX;
+                end
+                // ---- residual: the luma of a chunk after the first (S_RBC and res_pe have the others)
+                S_RES_PLANE: begin
+                    p_txsz <= lossless ? TX_4X4 : txsz;
+                    step_x <= 6'(tx_width(lossless ? TX_4X4 : txsz) >> 2); step_y <= 6'(tx_height(lossless ? TX_4X4 : txsz) >> 2);
+                    n4w <= num4x4w(chunk_bs); n4h <= num4x4h(chunk_bs);
+                    base_x <= PXW'(bc) << 2; base_y <= PXW'(br) << 2;
+                    leaf_mode <= inter_any && !lossless;
+                    st <= (inter_any && !lossless) ? S_RES_LEAF : S_RES_TX;
                 end
                 // ---- inter luma: transform_tree = the leaves of this chunk in order
                 S_RES_LEAF: begin
@@ -1817,8 +1810,11 @@ module blk_syntax
                 S_TX_CTX_W: if (tx_valid) st <= S_TX_A_W;        // cf_start_a
                 S_TX_A_W: if (cf_done_a) begin
                     all_zero <= cf_all_zero;
-                    if (cf_all_zero) st <= S_TX_EMIT;
-                    else if (plane == 2'd0 && cur_set_eff != 2'd0 && cur_qidx_seg != 8'd0 && !lossless) st <= S_TXTYPE;
+                    if (cf_all_zero) begin
+                        if (tx_free) begin tb_post = 1'b1; tb_adv = 1'b1; if (leaf_mode) leaf_tt[leaf_rd[5:0]] <= 4'd0; end
+                        else st <= S_TX_EMIT;
+                    end
+                    else if (txt_rd_q) st <= S_TXTYPE_W;                    // asked for in this clock (sq_go)
                     else if (plane != 2'd0 && inter_any && !lossless && tx_sqr_up(p_txsz) <= 3'd3) begin uvt_k <= 7'd0; st <= S_TX_UVT; end
                     else begin
                         // compute_tx_type without a read: luma -> DCT_DCT; chroma -> Mode_To_Txfm[UVMode] if in set
@@ -1827,7 +1823,6 @@ module blk_syntax
                         if (cf_room) begin cf_start_b <= 1'b1; st <= S_TX_B_W; end else st <= S_TX_B;
                     end
                 end
-                S_TXTYPE: st <= S_TXTYPE_W;
                 S_TXTYPE_W: if (sq_done) begin
                     if (inter_any) p_txtype <= (cur_set_i == 2'd1) ? tx_type_inter_inv_set1(sq_sym) : (cur_set_i == 2'd2) ? tx_type_inter_inv_set2(sq_sym) : tx_type_inter_inv_set3(sq_sym[0]);
                     else p_txtype <= (cur_set == 2'd1) ? tx_type_intra_inv_set1(sq_sym[2:0]) : tx_type_intra_inv_set2(sq_sym[2:0]);
@@ -1868,6 +1863,47 @@ module blk_syntax
                 end
                 default: st <= S_IDLE;
             endcase
+            // ---- an inter block between its symbols (K60-231): what one of these decides, the next goes on with in the same clock
+            if (mv_end) begin                                   // a list's vector is there: the second list, interintra, or the motion mode
+                if (is_comp && !mv_list) st <= S_AMV; else if (ii_rd) st <= S_II_GO; else mm_go = 1'b1;
+            end
+            if (mm_go) begin                                    // read_motion_mode (5.11.27)
+                tx_prep = 1'b1;
+                motion_mode <= 2'd0;
+                if (skip_mode || !ihdr.motion_mode_switchable || bwp < 8'd8 || bhp < 8'd8 ||
+                    (!ihdr.force_integer_mv && globalmv_fam && gmt2(rf0) > 2'd1) || is_comp || rf1 == R_INTRA) mm_none = 1'b1;
+                else if (ov_near) ov_hit = 1'b1;
+                else begin ov_above <= avail_u; ov_x <= bc; ov_y <= br; st <= S_OV; end
+            end
+            if (ov_hit) begin                                   // an overlappable neighbour: the warp samples, if they can matter, or the symbol
+                ws_found <= 1'b0; do_tl <= 1'b1; do_tr <= 1'b1; ws_i <= 6'd0;
+                ws_n <= 4'd0; ws_nv <= 4'd0; for (int i = 0; i < 7; i++) begin ls_v[i] <= 32'sd0; ls_1[i] <= 32'sd0; end
+                ws_ph <= avail_u ? 3'd0 : (avail_l ? 3'd2 : 3'd4); st <= warp_ok ? S_WS : S_OBMC_GO;
+            end
+            if (mm_none) begin                                  // the motion mode is known. Without a second reference or interintra there is no
+                if (is_comp || interintra) st <= S_CT; else if_go = 1'b1;      // compound type to read (it keeps S_IDLE's: COMPOUND_AVERAGE)
+            end
+            if (if_go) begin                                    // interp_filter (5.11.23 tail)
+                interp_d <= 1'b0;
+                if (ihdr.interp_filter == 3'd4) st <= S_IF_D;
+                else begin interp[0] <= ihdr.interp_filter[1:0]; interp[1] <= ihdr.interp_filter[1:0]; st <= inter_tx; end
+            end
+            if (tx_prep) begin                                  // what the transform sizes and S_CMV start from: S_TXD, an inter block in mm_go
+                // chroma of a sub-8x8 luma block (compute_prediction): what S_CMV starts from, a scan of the covered
+                // luma 4x4s for someUseIntra and the motion of each chroma prediction unit (model chroma_mv_units)
+                logic [4:0] psz;
+                cmv_intra <= 1'b0; cmv <= '0;
+                psz = subsampled_size(bs, hdr.ssx, hdr.ssy);
+                cm_nr <= 3'(num4x4h(psz) << hdr.ssy); cm_nc <= 3'(num4x4w(psz) << hdr.ssx);
+                cm_ur <= (bh4 == 6'd1 && hdr.ssy) ? 3'd2 : 3'd1; cm_uc <= (bw4 == 6'd1 && hdr.ssx) ? 3'd2 : 3'd1;
+                cm_row0 <= (br >> hdr.ssy) << hdr.ssy; cm_col0 <= (bc >> hdr.ssx) << hdr.ssx;
+                cm_r <= 3'd0; cm_c <= 3'd0;
+                // the inter blocks' walk (below) starts at the first max-tx unit
+                vt_read <= (hdr.tx_mode == 2'd2) && (bs > BLOCK_4X4) && !skip;
+                vt_ur <= 6'd0; vt_uc <= 6'd0; vt_uw4 <= 6'(tx_width(max_rect) >> 2); vt_uh4 <= 6'(tx_height(max_rect) >> 2);
+                nd_r[0] <= 6'd0; nd_c[0] <= 6'd0; nd_tx[0] <= max_rect; vt_d <= 2'd0;
+                txsz <= lossless ? TX_4X4 : max_rect;
+            end
             // ---- the transform-size walk's step (S_VTX_*): the leaf, and the unit after it where the leaf is a whole unit
             if (vt_leaf) begin
                 leaf_r[n_leaves[5:0]] <= vt_r; leaf_c[n_leaves[5:0]] <= vt_c; leaf_tx[n_leaves[5:0]] <= vt_tx; leaf_tt[n_leaves[5:0]] <= 4'd0;
@@ -1906,7 +1942,12 @@ module blk_syntax
                 st <= S_RES_PLANE;
                 if (plane < (hc ? 2'd2 : 2'd0)) begin
                     plane <= plane + 2'd1;
-                    if (plane == 2'd1) st <= S_RES_TX;          // V: U's sizes, steps and base
+                    st <= S_RES_TX;                             // V: U's sizes, steps and base
+                    if (plane == 2'd0) begin
+                        p_txsz <= u_tx; step_x <= 6'(tx_width(u_tx) >> 2); step_y <= 6'(tx_height(u_tx) >> 2);
+                        n4w <= num4x4w(u_bs); n4h <= num4x4h(u_bs);
+                        base_x <= (PXW'(bc) >> hdr.ssx) << 2; base_y <= (PXW'(br) >> hdr.ssy) << 2;
+                    end
                 end
                 else if (wchunks2 && !chunk_x) chunk_x <= 1'b1;
                 else if (hchunks2 && !chunk_y) begin chunk_x <= 1'b0; chunk_y <= 1'b1; end
