@@ -638,6 +638,11 @@ async def tile_vs_model(dut):
                 await RisingEdge(dut.clk)
                 await Timer(1, "ns")
                 dut.tile_start.value = 0
+                if FAST_START:                          # msac still asks for the tile before's bytes in the clock of its init
+                    dut.in_valid.value = 0
+                    dut.in_eos.value = 0
+                    await RisingEdge(dut.clk)
+                    await Timer(1, "ns")
                 if tpe2:
                     start_feed(dut, feed_lanes(dut, [d.tiles[tl[j]][1] for j in grp]))
                 else:
