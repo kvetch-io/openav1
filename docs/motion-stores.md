@@ -1,6 +1,6 @@
 # The tile engines' motion stores: how small they can be (K60-246)
 
-Design note, 2026-12-25, on commit 32dbc94. No product RTL is changed. Two stores in each tile engine are looked at:
+Design note, 2026-12-25, on commit 32dbc94. Steps 1 to 3 were built the same day (section 7). Two stores in each tile engine are looked at:
 
 - `mv_mem`: the motion information of the frame being decoded, read by the prediction of motion vectors.
 - `mf_band`: the motion field, that is the vectors of earlier frames projected onto this one.
@@ -129,6 +129,9 @@ narrower.
   store of 64 entries in each engine need 0.52 Mbit instead of 2.03. It needs a loader and an arbiter.
 
 ## 4. Checked in simulation
+
+This section is the proof made before the RTL existed (dd7fff2). The check then kept the proposed stores beside the old `mv_mem`. Since
+the change it is the other way round (section 7). The plusargs of that time are gone.
 
 `tb/mv_win_check.sv` keeps the proposed `mv_mem` stores beside the real one. It is simulation only, and `MVW=1` in `tb/runner.py` switches
 it on. It stops the run with `$fatal` when a used read
@@ -274,3 +277,79 @@ that saves was not measured. Four projectors add about 30.
 It removes 16.8 Mbit for 1.1 % more tile-engine
 clocks on the one frame measured. Leave the shared band and the separate left store until the larger
 stores of `docs/chip-memory-size.md` are done.
+
+## 7. What was built (steps 1 to 3, K60-251 and K60-252)
+
+`rtl/mv_mem.sv` now holds three memories, each with one write and one registered read:
+
+| memory | words x bits | holds |
+|---|---:|---|
+| `m_sb` | 2048 x 84 | the superblock and the one to its left |
+| `m_l1` | 2048 x 84 | row -1, two copies |
+| `m_lf` | 1024 x 75 | rows -3 and -5, odd columns, in one memory: the fill never writes both in one clock |
+
+- **Row counts.** `dep` is 32 x 6 flip-flops. It takes the whole block one clock after `we` and is cleared at every superblock's start. No
+  tag is needed: a superblock starts only after its predecessor's last block was handed over. An `$error` in the module watches this.
+- **Where a read lies** is decided behind the address registers, from the superblock's position. Nothing was added in front of the
+  memories but the choice of address bits.
+- **Parameters.** `ML2R` is gone from `mv_mem`, `tile_syntax` and `tile_engines`. `ML2C` stays: it is the length of the line stores.
+- **`is_intrabc`** left `mv_ent_t`.
+- **The pause at a superblock row's start stays.** The old module cleared 16 or 32 rows of bits there and the fill stood still. The new
+  one has nothing to clear, but it stands still for the same time, so that the clocks stay equal. Without it the inter suite takes 224 clocks fewer
+  (of 1,901,475), the pair suite 207 (of 1,681,438) and the 4K frame's parser 194 (of 1,867,608). Taking it out is a simplification of its own.
+
+### The check today
+
+`MVW=1` runs the old store beside the new one (`tb/mv_mem_full.sv`, module `mv_ref_check` in `tb/mv_win_check.sv`). It stops when a used read
+gets another entry or another "written" answer, when `busy` differs in any clock, or when a used read takes a word in the clock it is
+written. The nightly has it on the inter, pair and `mv_stack` suites. `tb/test_mv_mem.py` is new: it compares `mv_mem` with a map of the frame.
+Its directed walks end a superblock with its largest block and split the next one into the smallest, also over the end of a
+superblock row and over a change of tile.
+
+### What ran
+
+All against 32dbc94's RTL. "Equal" means every "OK ... cycles" line of the log is the same, not only the sum.
+
+| run | own clocks | against 32dbc94 | answers compared | not written | while a fill ran |
+|---|---:|---|---:|---:|---:|
+| `tile_syntax_plain` | 45,459 | equal | - | - | - |
+| `tile_syntax_screen` | 308,399 | equal | 284 | 0 | 231 |
+| `tile_syntax_inter` | 1,901,475 | equal | 108,572 | 5,120 | 18,527 |
+| `tile_syntax_inter`, registers and memories random at the start (`TS_XINIT=7`) | 1,901,475 | equal | 108,572 | 5,120 | 18,527 |
+| `mf_tall128` frames 1-2 | 613,728 | equal | 32,431 | 1,560 | 4,729 |
+| `tile_pair` (TPE=2) | 1,681,438 | equal | 38,277 | 1,302 | 16,909 |
+| `tile_pair_scrub` (TPE=2) | 3,614,618 | sum equal | 20,794 | 674 | 7,980 |
+| `tile_pair_rowend` (TPE=2) | 328,326 | equal | 15,852 | 641 | 2,075 |
+| Argon, superblock 128, tall tiles | 3,574,428 | equal | 236,737 | 9,519 | 17,518 |
+| Argon, superblock 128, wide tiles | 4,896,047 | equal | 158,549 | 7,479 | 29,169 |
+| Argon `test10572` frame 6, 4096 wide | 4,573,691 | equal | 82,975 | 3,172 | 31,738 |
+| NocturneDance 4K frame 5, tile engine alone | 1,867,608 | equal | 128,555 | 7,624 | 53,425 |
+| `mv_stack` alone, 200 seeds | 23.5 a call | equal | 55,180 | 2,374 | 466 |
+
+`tile_pair_scrub` now also overwrites `m_sb` and the row counts with random bits at every change of tile.
+
+In a copy of the RTL every read outside the tile was answered with random bits. The inter and pair suites passed with the same clocks. So
+nobody takes such an answer.
+
+**Made wrong on purpose**, in copies of the RTL:
+
+| fault | `mv_mem` alone (`test_mv_mem`) | parser with `MVW=1` |
+|---|---|---|
+| row -5 not stored | fails | inter: row scan -5 at (27, 1) |
+| one copy of row -1 | fails | inter: top-left at (31, 31) |
+| the counts follow the fill instead of taking the block at once | fails | inter, pair and rowend: a top-right read is "written" too early |
+| the counts are not cleared at a superblock's start | fails | inter: top-right at (1, 8) |
+
+**The check costs almost no time.** Processor seconds with / without: inter 375 / 381, pair 347 / 345, scrub 968 / 909, rowend 67 / 64.
+
+**Lint** (`tools/lint_all.sh`, and `dec_host` in the standing 4K configuration with TPE=1 and TPE=2): the same number of warnings of every kind in
+all four.
+
+**Macro area**, with the assumed 0.6 um2 a bit plus 1,000 um2 a macro of docs/chip-layout.md (a guess, no memory compiler), four engines:
+
+| | macros | bits | area |
+|---|---:|---:|---:|
+| before | 12 | 23,855,104 | 14.33 mm2 |
+| after | 12 | 1,683,456 | 1.02 mm2 |
+
+Small macros cost more a bit. The new ones would have to cost 14 times as much a bit before the change lost area.
