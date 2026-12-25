@@ -273,6 +273,9 @@ module msac #(
     end
 
 `ifndef SYNTHESIS
+    // a tile that ends with bytes left keeps asking for them: one given in the clock of init (the clock after tile_syntax's
+    // tile_start) is taken and lost. dec_host empties its queues at the start and gets the new bytes later (K60-231)
+    always_ff @(posedge clk) if (!rst && init && in_valid && in_ready) $fatal(1, "msac %m: a byte of the new tile taken in the clock of init: lost");
     always_ff @(posedge clk) if (!rst && (TPE > 1) && swap && (s1_v || accept || state != S_READY)) $fatal(1, "msac %m: swap with a symbol under way or before the tile's start");
 `endif
 endmodule
