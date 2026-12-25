@@ -759,6 +759,38 @@ module dec_top
         if (mi_tx_we && mi_last_t >= mi_live + (32'd1 << MI_ML2R)) $fatal(1, "[mi_store] transform rows ..%0d over live row %0d (ring of %0d)", mi_last_t, mi_live, 1 << MI_ML2R);
         if ((mi_cd_clr || mi_cd_we) && mi_last_c >= (mi_live & ~32'd15) + (32'd1 << MI_ML2R)) $fatal(1, "[mi_store] cdef_idx rows ..%0d over live row %0d (ring of %0d)", mi_last_c, mi_live, 1 << MI_ML2R);
     end
+    // The same from the reader's side, without the rule above: the row last written into each place of the ring, and no read
+    // of a band in the chain finds a later row there. At the end of a frame, how much of the ring it needed: the most rows
+    // from the first live one to the last written, and from a row as it was read to the last written.
+    int mi_tag [1 << MI_ML2R];
+    int mi_top, mi_deep_w, mi_deep_r;
+    task automatic mi_wrote(input int first, input int last);
+        for (int r = first; r <= last; r++) mi_tag[r % (1 << MI_ML2R)] <= r;
+        if (last > mi_top) mi_top <= last;
+        if (last - int'(mi_live) + 1 > mi_deep_w) mi_deep_w <= last - int'(mi_live) + 1;
+    endtask
+    task automatic mi_reads(input int r);
+        if (r < int'(hdr.mi_rows)) begin
+            if (mi_tag[r % (1 << MI_ML2R)] > r) $fatal(1, "[mi_store] row %0d read, its place holds row %0d (ring of %0d)", r, mi_tag[r % (1 << MI_ML2R)], 1 << MI_ML2R);
+            if (mi_top - r + 1 > mi_deep_r) mi_deep_r <= mi_top - r + 1;
+        end
+    endtask
+    always_ff @(posedge clk) begin
+        if (rst || frame_start) begin
+            for (int r = 0; r < (1 << MI_ML2R); r++) mi_tag[r] <= -1;
+            mi_top <= -1; mi_deep_w <= 0; mi_deep_r <= 0;
+        end else if (seq_active) begin
+            if (mi_blk_we) mi_wrote(int'(mi_blk_r), int'(mi_last_b));
+            if (fcb_busy) begin
+                for (int p = 0; p < (hdr.mono ? 1 : 3); p++) begin
+                    mi_reads(int'(fc_rd_row[p]));
+                    mi_reads(int'(fc_txr_row[p]) << ((p != 0 && hdr.ssy) ? 1 : 0));
+                end
+                mi_reads(int'(fc_rd2_row[0]));
+            end
+        end
+        if (frame_done) $display("[mi_store] t=%0t frame: %0d rows needed from the first live row, %0d behind the last written row read, ring of %0d", $time, mi_deep_w, mi_deep_r, 1 << MI_ML2R);
+    end
     always_ff @(posedge clk) if (!rst && lr_done && (32'(lr_rec.unit_row) >> MI_LRR) != 32'd0) $fatal(1, "[mi_store] restoration unit row %0d outside the store", lr_rec.unit_row);
     time trace_last_rc_w;                                                           // window trace (simulation only)
     always_ff @(posedge clk) if (w_rc_we) trace_last_rc_w <= $time;
