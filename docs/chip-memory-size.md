@@ -17,7 +17,7 @@ exist.
 3. **The largest single item is waste.** `mi_store` is built three times. Of its 77.1 Mbit, 21.5 are never read by
    anything, 7.9 are other planes' copies, and it covers 256 rows of which at most 72 are live.
 4. **The final-picture ring must stay at three rows as long as it is flushed row by row.** Two rows would cost 8 %
-   over 35 simulated frames, and up to 90 % on a flat one (model).
+   over 35 frames (model), and 91 % on a flat one (simulated).
 5. **About 29 Mbit looks reachable** if the filter chain and the flush follow reconstruction by superblock columns
    and not by whole rows. The model says this also saves about 1 % of the clocks. It is a redesign of the chain's
    sequencing, and its figure is a guess until it is designed.
@@ -110,7 +110,8 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
     two rows ahead of the chain instead of four. The model puts that at +0.01 % over all frames and +0.22 % on the worst.
   - Simulated, 4K frame UEQSkaqrMZA:3 (64-pixel superblocks, flat): 1,635,125 clocks with five rows and with three, picture
     identical in both. This frame is limited by the filter chain, so it hides a tighter window.
-  - Simulated, 4K frame k230_n42:5 (128-pixel superblocks): running at the time of writing.
+  - Simulated, 4K frame k230_n42:5 (128-pixel superblocks): **not finished when this was written**, log
+    `logs/whatif-k240-w33-k230_n42-f5.log`. With five rows it takes 3,054,763 clocks (`whatif-k230-base-n42.log`).
 - **None (step 5).** `fc_rstore` receives every write `fb0` receives. Reconstruction touches only its own superblock
   row, and the chain only finished rows, so banking the store by row slot gives each its own port. Intra-block-copy
   frames would have to wait until the row two above is in DRAM. Their cost was not measured.
@@ -121,6 +122,8 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
 - **Live:** band r writes the end of row r - 1 and most of row r, while row r - 2 is being flushed. That is three rows.
 - **Two rows:** the chain would wait for each flush. Model, 35 frames: +8.05 % clocks over all of them, +90 % on the
   worst (a flat 64-pixel-superblock frame). **Not recommended.**
+- That model is confirmed on one frame. UEQSkaqrMZA:3 simulated with two rows takes 3,122,368 clocks against 1,635,125
+  (+91.0 %; the model says +90.9 %), picture identical.
 - **10 bits (step 6):** four samples in 40 bits instead of 72 gives 23.6 Mbit.
 - **Leaving in strips:** see step 7.
 
