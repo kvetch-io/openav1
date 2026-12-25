@@ -180,5 +180,16 @@ if {$::env(PL_ROUTE) eq "1"} {
     estimate_parasitics -global_routing
     stage route "global route, after repair_timing" [areas]
 }
+if {[info exists ::env(PL_HARDEN)] && $::env(PL_HARDEN) eq "1"} {
+    # The finished block for a run one level up (K60-196): its outline with pins and blockages, its timing model with
+    # the clock tree inside, and the netlist and placement it stands for. The port paths come back into the analysis
+    # first, or the model would have no arcs from and to the pins.
+    if {$::env(PL_RETARGET) ne "0"} { unset_path_exceptions -from $ins; unset_path_exceptions -to [all_outputs] }
+    write_abstract_lef -bloat_occupied_layers $out/block.lef
+    write_timing_model -library_name $::env(RP_TOP) $out/block.lib
+    write_verilog $out/block.v
+    write_def $out/block.def
+    puts $f "hardened: block.lef block.lib block.v block.def"
+}
 close $f
 close $rf
