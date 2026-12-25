@@ -535,10 +535,11 @@ module tile_engines
     // when a transform record or a palette block is not taken, or its coefficient store is full. It is out of bytes when
     // msac asks for one and the lane has none, before the end of the stream: msac asks from 24 bits in its window down and
     // stops at 14, so the count begins a symbol or two before the engine stands still. A band of the frame-state tables not yet in
-    // (sb_hold) counts as the engine's own time.
+    // (sb_hold) counts as waiting for room: the window moves with the slowest engine, and that one may stand before a full
+    // store (NocturneDance frame 42, four engines: 0.29 M clocks counted as an engine's own work before).
     logic [TE-1:0] pc_full, pc_hungry;
     always_comb for (int e = 0; e < TE; e++) begin
-        pc_full[e]   = (e_tx_done[e] && !e_tx_ack[e]) || e_cq_wait[e] || (e_pal_hold[e] && !e_blk_ack[e]);
+        pc_full[e]   = (e_tx_done[e] && !e_tx_ack[e]) || e_cq_wait[e] || (e_pal_hold[e] && !e_blk_ack[e]) || e_sb_hold[e];
         pc_hungry[e] = |(in_ready[TPE * e +: TPE] & ~in_valid[TPE * e +: TPE] & ~in_eos[TPE * e +: TPE]);
     end
     pace_cnt #(.TE(TE)) u_pace (.clk, .rst, .start(tile_start), .busy(e_busy & mask_e), .full(pc_full), .hungry(pc_hungry), .cur(cur_e),
