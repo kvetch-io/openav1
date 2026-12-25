@@ -31,7 +31,7 @@ module mv_stack
     input  logic        is_comp,              // RefFrame[1] > INTRA_FRAME
     output logic        busy,
     output logic        done,                 // 1-cycle pulse; every output valid from then until the next start
-    output logic        ctx_ok,               // 1-cycle pulse, before done or with it: new_mv_ctx, ref_mv_ctx, zero_mv_ctx valid from then (K60-41)
+    output logic        ctx_ok,               // 1-cycle pulse, before done or with it: new_mv_ctx, ref_mv_ctx valid from then (K60-41; zero_mv_ctx: zero_ok)
     output logic signed [17:0] pred_row, pred_col,          // intra block copy: assign_mv's PredMv
     output logic [3:0]  n_found,              // NumMvFound
     output logic signed [17:0] st0_row [4], st0_col [4],    // RefStackMv[0..3][0] (clamped)

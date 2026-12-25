@@ -154,10 +154,17 @@ def rand_mv(rnd, h):
 
 
 async def wait_busy_low(dut, sig, tag):
+    """Until sig falls. Returns the contexts as they were in the first clock they were announced in (ctx_ok, zero_ok):
+    blk_syntax reads them there, long before the stack is done (K60-231)."""
+    first = {}
     for _ in range(100000):
         await RisingEdge(dut.clk)
+        if int(dut.ctx_ok.value) and "new" not in first:
+            first["new"], first["ref"] = int(dut.new_mv_ctx.value), int(dut.ref_mv_ctx.value)
+        if int(dut.zero_ok.value) and "zero" not in first:
+            first["zero"] = int(dut.zero_mv_ctx.value)
         if int(sig.value) == 0:
-            return
+            return first
     raise AssertionError(f"{tag}: timeout")
 
 
@@ -245,7 +252,7 @@ async def mv_stack_vs_model(dut):
                         await RisingEdge(dut.clk)
                         dut.start.value = 0
                         await RisingEdge(dut.clk)
-                        await wait_busy_low(dut, dut.busy, f"seed {seed} block ({r},{c}) bs {bs}")
+                        first = await wait_busy_low(dut, dut.busy, f"seed {seed} block ({r},{c}) bs {bs}")
                         await ReadOnly()
                         tag = f"seed {seed} block ({r},{c}) bs {bs} refs {ref0},{ref1}"
                         n = int(dut.n_found.value)
@@ -265,6 +272,8 @@ async def mv_stack_vs_model(dut):
                         assert int(dut.new_mv_ctx.value) == m.NewMvContext, f"{tag}: NewMvContext RTL {int(dut.new_mv_ctx.value)} model {m.NewMvContext}"
                         assert int(dut.ref_mv_ctx.value) == m.RefMvContext, f"{tag}: RefMvContext RTL {int(dut.ref_mv_ctx.value)} model {m.RefMvContext}"
                         assert int(dut.zero_mv_ctx.value) == m.ZeroMvContext, f"{tag}: ZeroMvContext RTL {int(dut.zero_mv_ctx.value)} model {m.ZeroMvContext}"
+                        want = {"new": m.NewMvContext, "ref": m.RefMvContext, "zero": m.ZeroMvContext}
+                        assert first == want, f"{tag}: contexts when announced: RTL {first} model {want}"
                         drl = int(dut.drl_ctx_f.value)
                         for k in range(min(3, n)):
                             assert (drl >> (2 * k)) & 3 == m.DrlCtxStack[k], f"{tag}: DrlCtxStack[{k}] RTL {(drl >> (2 * k)) & 3} model {m.DrlCtxStack[k]}"
@@ -320,5 +329,5 @@ async def mv_stack_vs_model(dut):
     # the clock budget (K60-41): 27.7 a call over 60 seeds; 37.6 when the scan waited for the global motion vectors and the
     # sort exchanged one pair in two clocks
     if max_blocks == 0 and stats["calls"] >= 1000:
-        assert stats["clocks_per_call"] <= 29.0, f"find_mv_stack takes {stats['clocks_per_call']} clocks a call, budget 29.0"
+        assert stats["clocks_per_call"] <= 24.5, f"find_mv_stack takes {stats['clocks_per_call']} clocks a call, budget 24.5"
     dut._log.info(f"OK: {stats}")
