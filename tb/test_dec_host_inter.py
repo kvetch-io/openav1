@@ -746,7 +746,8 @@ async def dec_host_inter_vs_model(dut):
                     dut._log.info(f"{tag}: perf " + ", ".join(f"{n} {v}" for n, v in pf.items() if v and n[:2] in ("M_", "W_", "T_")) + f", B_MC_FETCH {pf['B_MC_FETCH']}, B_IDLE {pf['B_IDLE']}")
             del decs
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
-    assert not os.environ.get("TS_PUSH_GAP") or stats.get("late_clocks", 1) > 0, "gaps in the tile bytes (TS_PUSH_GAP), and the pace counters saw none"
+    # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
+    assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build
     # reported OK with frames 0, model_only 9)
     assert stats["frames"] > 0, f"no frame was decoded by the RTL ({stats['model_only']} model only): the build does not take these streams"

@@ -100,6 +100,9 @@ class PushGap:
             self.next = pushed + PUSH_GAP[0]; self.n += 1
             await ClockCycles(ax.clk, PUSH_GAP[1])
 
+    def words(self, free, pushed):    # a burst ends where the next gap is due (it could fill the FIFO past a whole small tile)
+        return free if self.next is None else max(1, min(free, (self.next - pushed + 3) // 4))
+
 
 async def run_tile(ax, th, dec, data, tag, stats, rows=None):
     """One tile through the register map. rows: the CDF rows to load (default: the defaults for the tile's base_q_idx;
@@ -128,7 +131,7 @@ async def run_tile(ax, th, dec, data, tag, stats, rows=None):
         idle = 0
         # every push is one FIFO word, a single tail byte included: the budget counts pushes, not bytes (2026-10-15:
         # a 3-byte tail budgeted as one word overflowed a nearly full FIFO and the last byte of the tile was lost)
-        for _ in range(free):
+        for _ in range(gap.words(free, pos)):
             if pos >= len(data):
                 break
             chunk = data[pos:pos + 4]

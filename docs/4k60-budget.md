@@ -46,8 +46,11 @@ have not moved.)
   `~/ctc/need-130-b2690.txt`, `~/ctc/need-a1-b2690.txt`.
 - **The screen-content class sets the chip's need** (60 frames, 77 streams): worst **283 MHz** (360), MINECRAFT with
   libaom's screen tools at 39.8 Mbit/s, so the margin there is **1.39** (1.03). Table: atium `~/ctc/need-b1-b2690.txt`.
-  Up to the frame that sets it: prediction wait 38 %, waits for the syntax engine 27 % (36), reconstruction's own work
-  18 % (`~/ctc/setter.py`). Prediction is now its largest part.
+  Its need is **the tile engine's**. Up to the frame that sets it `~/ctc/setter.py` reads: prediction wait 38 %, waits for
+  the syntax engine 27 % (36), reconstruction's own work 18 %. Until 2026-12-25 this line went on "Prediction is now
+  its largest part"; that was wrong. The counter runs while the engine is busy with the next records, and with every prediction
+  wait gone the clip would save **at most 0.26 %** (737,244 of 278.7 M clocks over 59 frames, K60-198). The pace counters say
+  the same of frame 5 in simulation (`docs/pace-counters.md`, K60-230). Only faster engines lower this need.
 - All clocks of the 60-frame set fell 11.1 % and of the 130-frame set 10.4 %; no stream's total grew by more than 0.5 %.
   The heaviest single frame of the test set is still 17.6 M clocks (17.9; PierSeaSide at 64 x 64 superblocks), and a
   few streams have a slightly heavier worst frame (MINECRAFT at real-time low delay +5.6 %, FoodMarket2 +2.1 %).
@@ -61,7 +64,9 @@ have not moved.)
 `tools/chip_budget.py --image u200-b2690-17b163d` (output kept in atium `~/logs/chip-budget-b2690-17b163d.txt`). It
 splits every frame's clocks into the buckets of `tools/host/perf_budget.py` and gives the need with one bucket
 removed from every frame. These are bounds: they assume no other wait grows in the bucket's place. (The two YouTube
-clips; what sets the test-set streams is in the section above.)
+clips; what sets the test-set streams is in the section above.) How loose such a bound can be, MINECRAFT shows: 38 % by
+its bucket, 0.26 % in truth. Whether the prediction rows below are near the truth is not known; on an image with the
+pace counters `tools/host/pace.py` bounds everything behind the engines together (`docs/pace-counters.md`).
 
 | need at k = 4 / k = 8, MHz | 4thTTlsnjFo | taras-YGehldC-PA | share of the clip's clocks |
 |---|---|---|---|
