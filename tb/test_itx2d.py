@@ -4,8 +4,12 @@ transform types the spec allows for each. Env: ITX2D_ITERS per size (default 6),
 Every block's clocks from start to done are compared with the cost rule of tools/recon_whatif.py (itx_block, the
 function the whole-clip what-if uses) under the rules of ITX2D_RULES (a candidate file; default
 tools/recon_candidates/itx/c2_rtl_itx2d.json, the design in rtl/itx2d.sv, or with ITX_UNROLL=1 in the environment, which
-builds the block with its unrolled engine, f1_rtl_itx2d_unroll.json): R_ITX_W of the transform FSM is these clocks
+builds the block with its unrolled engine, f2_rtl_itx2d_short.json): R_ITX_W of the transform FSM is these clocks
 plus two. A change to the block's timing must change that file in the same commit.
+
+The residual store holds two blocks (K60-218): each block's residual is read and checked while the next one is loaded and
+transformed, as the decoder does it. A block that takes the whole store (needs_both) starts only when the one before has
+been read, and the one after it only when it has been read itself.
 """
 import os
 import random
@@ -26,7 +30,7 @@ TW = int(os.environ.get("ITX_TW", "20"))
 MASK = (1 << TW) - 1
 UNROLL = int(os.environ.get("ITX_UNROLL", "0"))
 RULES_FILE = os.environ.get("ITX2D_RULES") or str(Path(__file__).resolve().parent.parent / "tools/recon_candidates/itx"
-                                                  / ("f1_rtl_itx2d_unroll.json" if UNROLL else "c2_rtl_itx2d.json"))
+                                                  / ("f2_rtl_itx2d_short.json" if UNROLL else "c2_rtl_itx2d.json"))
 RULES = rw.load_candidate(RULES_FILE)["rules"]
 
 
@@ -83,6 +87,12 @@ def directed(tx_sz):
             yield t, 10, d
 
 
+def needs_both(tx_sz, tx_type, deq):
+    """64 wide, unless (0, 0) is the only coefficient written and the transform DCT both ways"""
+    big = m.TX_WIDTH_LOG2[tx_sz] == 6
+    return big and (tx_type != 0 or any(v for i, row in enumerate(deq) for j, v in enumerate(row) if (i, j) != (0, 0)))
+
+
 def to_signed(x):
     return x - (1 << TW) if x >> (TW - 1) else x
 
@@ -97,9 +107,11 @@ async def fuzz_vs_model(dut):
     dut.coef_we.value = 0
     dut.coef_addr.value = 0
     dut.coef_data.value = 0
-    dut.res_addr.value = 0
+    dut.res_row.value = 0
+    dut.coef_buf.value = 0; dut.res_buf.value = 0
     dut.res_off.value = 0; dut.res_flip.value = 0; dut.res_tw.value = 4
-    runs16 = 0
+    runs16 = [0]
+    reader, both, buf, overlapped = None, False, 0, 0
     dut.tx_sz.value = 0
     dut.tx_type.value = 0
     dut.bit_depth.value = 8
@@ -107,6 +119,43 @@ async def fuzz_vs_model(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
+
+    async def read_back(buf, tx_sz, tx_type, bd, lossless, exp, rnd):
+        """the whole residual of the block in half buf"""
+        w, h = 1 << m.TX_WIDTH_LOG2[tx_sz], 1 << m.TX_HEIGHT_LOG2[tx_sz]
+        dut.res_buf.value = buf
+        # the residual port may be addressed from the third clock after the one done is high in (K60-218)
+        for _ in range(3): await RisingEdge(dut.clk)
+        await Timer(1, "ns")
+        got = [[0] * w for _ in range(h)]
+        for i in range(h):
+            for j in range(0, w, 16):
+                dut.res_row.value = i; dut.res_off.value = j; dut.res_flip.value = 0; dut.res_tw.value = w
+                await RisingEdge(dut.clk)                 # the port answers the cycle after the address
+                await Timer(1, "ns")
+                d16 = int(dut.res_data16.value)
+                for c in range(j, min(w, j + 16)): got[i][c] = to_signed((d16 >> ((c - j) * TW)) & MASK)
+        if got != exp:
+            bad = [(i, j, got[i][j], exp[i][j]) for i in range(h) for j in range(w) if got[i][j] != exp[i][j]]
+            rows_h = sorted({i for (i, j, e, g) in bad}); cols_h = sorted({j for (i, j, e, g) in bad})
+            dut._log.error(f"mismatch rows {rows_h[:40]}{'...' if len(rows_h) > 40 else ''} cols {cols_h[:40]}{'...' if len(cols_h) > 40 else ''}")
+            raise AssertionError(f"tx_sz {tx_sz} ({w}x{h}) type {tx_type} bd {bd} lossless {lossless}: "
+                                 f"{len(bad)} mismatches, first {bad[:6]}")
+        # the run of 16 columns (K60-139): every offset the residual add can ask for, plain and mirrored, on two rows
+        for i in sorted({0, rnd.randrange(h)}):
+            for off in range(-12, w, 4):
+                for flip in (0, 1):
+                    dut.res_row.value = i; dut.res_off.value = off & 0xFF; dut.res_flip.value = flip; dut.res_tw.value = w
+                    await RisingEdge(dut.clk)
+                    await Timer(1, "ns")
+                    d16 = int(dut.res_data16.value); be = int(dut.res_be16.value)
+                    for ln in range(16):
+                        c = off + ln; inside = 0 <= c < w
+                        assert (be >> ln) & 1 == int(inside), f"tx_sz {tx_sz} row {i} off {off} flip {flip}: be16[{ln}] = {(be >> ln) & 1}"
+                        if inside:
+                            g = to_signed((d16 >> (ln * TW)) & ((1 << TW) - 1)); e = exp[i][w - 1 - c if flip else c]
+                            assert g == e, f"tx_sz {tx_sz} ({w}x{h}) row {i} off {off} flip {flip} lane {ln}: {g}, expected {e}"
+                    runs16[0] += 1
 
     checked = 0
     ndirected = 0
@@ -159,6 +208,9 @@ async def fuzz_vs_model(dut):
 
             # load coefficients as the decoder does: clear, then only the non-zero ones (the valid bitmap is
             # sparse per row; 2026-10-13: a dense load hid a wrong-row valid-bit index in the streamed path)
+            await RisingEdge(dut.clk)
+            await Timer(1, "ns")
+            dut.coef_buf.value = buf
             dut.coef_clr.value = 1
             await RisingEdge(dut.clk)
             await Timer(1, "ns")
@@ -173,6 +225,8 @@ async def fuzz_vs_model(dut):
                     await RisingEdge(dut.clk)
             dut.coef_we.value = 0
             await Timer(1, "ns")
+            if (both or needs_both(tx_sz, tx_type, deq)) and reader is not None: await reader; await Timer(1, "ns")
+            overlapped += reader is not None and not reader.done()
             dut.tx_sz.value = tx_sz
             dut.tx_type.value = tx_type
             dut.bit_depth.value = bd
@@ -190,35 +244,12 @@ async def fuzz_vs_model(dut):
                     break
                 await Timer(1, "ns")
                 assert ncyc < 20000, f"tx_sz {tx_sz}: no done after {ncyc} cycles"
+            if reader is not None: await reader              # the port is the last block's until it has been read
+            else: await RisingEdge(dut.clk)
             await Timer(1, "ns")
-            got = [[0] * w for _ in range(h)]
-            for i in range(h):
-                for j in range(w):
-                    dut.res_addr.value = i * 64 + j
-                    await RisingEdge(dut.clk)                 # the port answers the cycle after the address
-                    await Timer(1, "ns")
-                    got[i][j] = to_signed(int(dut.res_data.value))
-            if got != exp:
-                bad = [(i, j, got[i][j], exp[i][j]) for i in range(h) for j in range(w) if got[i][j] != exp[i][j]]
-                rows_h = sorted({i for (i, j, e, g) in bad}); cols_h = sorted({j for (i, j, e, g) in bad})
-                dut._log.error(f"mismatch rows {rows_h[:40]}{'...' if len(rows_h) > 40 else ''} cols {cols_h[:40]}{'...' if len(cols_h) > 40 else ''}")
-                raise AssertionError(f"tx_sz {tx_sz} ({w}x{h}) type {tx_type} bd {bd} lossless {lossless}: "
-                                     f"{len(bad)} mismatches, first {bad[:6]}")
-            # the run of 16 columns (K60-139): every offset the residual add can ask for, plain and mirrored, on two rows
-            for i in sorted({0, rng.randrange(h)}):
-                for off in range(-12, w, 4):
-                    for flip in (0, 1):
-                        dut.res_addr.value = i * 64; dut.res_off.value = off & 0xFF; dut.res_flip.value = flip; dut.res_tw.value = w
-                        await RisingEdge(dut.clk)
-                        await Timer(1, "ns")
-                        d16 = int(dut.res_data16.value); be = int(dut.res_be16.value)
-                        for ln in range(16):
-                            c = off + ln; inside = 0 <= c < w
-                            assert (be >> ln) & 1 == int(inside), f"tx_sz {tx_sz} row {i} off {off} flip {flip}: be16[{ln}] = {(be >> ln) & 1}"
-                            if inside:
-                                g = to_signed((d16 >> (ln * TW)) & ((1 << TW) - 1)); e = exp[i][w - 1 - c if flip else c]
-                                assert g == e, f"tx_sz {tx_sz} ({w}x{h}) row {i} off {off} flip {flip} lane {ln}: {g}, expected {e}"
-                        runs16 += 1
+            both = needs_both(tx_sz, tx_type, deq)
+            reader = cocotb.start_soon(read_back(buf, tx_sz, tx_type, bd, lossless, exp, random.Random(rng.random())))
+            buf ^= 1
             want = rule_clocks(tx_sz, tx_type, lossless, deq)
             nzrows = [i for i in range(h) if any(deq[i])]
             row_dct, col_dct = tx_type in m.ROW_DCT, tx_type in m.COL_DCT
@@ -237,6 +268,8 @@ async def fuzz_vs_model(dut):
             checked += 1
             clocks += ncyc
             dut._log.info(f"tx_sz {tx_sz:2d} {w:2d}x{h:2d} type {tx_type:2d} bd {bd} ll {int(lossless)} ok in {ncyc} cycles")
+    if reader is not None: await reader
+    assert only_types or 2 * overlapped > checked, f"only {overlapped} of {checked} transforms ran beside a read"
     assert only_types or ndirected >= 3 * len(sizes), f"only {ndirected} directed blocks were conformant"
     dut._log.info(f"OK: {checked} blocks ({ndirected} directed) across 19 sizes match the spec model and the cost rule of {Path(RULES_FILE).name} "
-                  f"({clocks} clocks); {runs16} runs of 16 columns read; paths {paths}")
+                  f"({clocks} clocks); {runs16[0]} runs of 16 columns read; {overlapped} started while the block before was being read; paths {paths}")
