@@ -136,9 +136,9 @@ module tile_syntax
 
     logic cdf_tile;
     assign cdf_tile = (rb_en && !tile_busy) ? rb_tile : tile;
-    logic rd_en, wb_we, wb_pre, cdf_init, cdf_busy; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, wb_data;
+    logic rd_en, wb_we, wb_pre, cdf_init, cdf_busy; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, rd_raw, rd_alt, wb_data; logic rd_hit;
     cdf_store #(.TPE(TPE)) u_cdf (.clk, .rst, .def_we, .def_addr, .def_data, .init(cdf_init), .two, .busy(cdf_busy), .tile(cdf_tile),
-                     .rd_en, .rd_addr, .rd_data, .wb_we, .wb_addr, .wb_data, .wb_pre, .wb_pre_addr);
+                     .rd_en, .rd_addr, .rd_data, .rd_raw, .rd_alt, .rd_hit, .wb_we, .wb_addr, .wb_data, .wb_pre, .wb_pre_addr);
 
     // two sequencer masters: 'c' = coef_rd, 'k' = control (partition FSM + blk_syntax)
     logic c_go, c_done, k_go, k_done, k_busy; logic [CDF_AW-1:0] c_addr, k_addr; logic [3:0] c_n, k_n, c_sym, k_sym; logic [1:0] c_kind, k_kind;
@@ -147,21 +147,21 @@ module tile_syntax
     logic [CDF_AW-1:0] c_rd_addr, k_rd_addr, c_wb_addr, k_wb_addr, c_wb_pre_addr, k_wb_pre_addr;
     logic [245:0] c_wb_data, k_wb_data;
     logic [1:0] c_req_kind, k_req_kind; logic [3:0] c_req_n, k_req_n; logic [239:0] c_req_cdf, k_req_cdf; logic [5:0] c_req_cnt, k_req_cnt;
-    logic sel_k, c_busy;
+    logic sel_k, c_busy, c_req_raw, k_req_raw, req_raw;
     assign sel_k = k_busy || k_go;            // the CDF read, which goes out with the go. Control never issues while coef_rd has a symbol in flight (checked below)
     // msac's side is chosen by k_busy alone (K60-221): control's sequencer asks msac only from S_REQ, where it is busy, and
     // coef_rd's has nothing in flight at a control go. With k_go in it every path into a go went on into msac: the chip's
     // slowest path (376 MHz, d4ed796)
 
     sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
-                    .cdf_rd_en(c_rd_en), .cdf_rd_addr(c_rd_addr), .cdf_rd_data(rd_data),
+                    .cdf_rd_en(c_rd_en), .cdf_rd_addr(c_rd_addr), .cdf_rd_data(rd_data), .cdf_rd_alt(rd_alt), .cdf_rd_hit(rd_hit),
                     .cdf_wb_we(c_wb_we), .cdf_wb_addr(c_wb_addr), .cdf_wb_data(c_wb_data), .cdf_wb_pre(c_wb_pre), .cdf_wb_pre_addr(c_wb_pre_addr),
-                    .req_valid(c_req_valid), .req_ready(req_ready && !k_busy), .req_kind(c_req_kind), .req_n(c_req_n), .req_cdf(c_req_cdf), .req_cnt(c_req_cnt),
+                    .req_valid(c_req_valid), .req_ready(req_ready && !k_busy), .req_kind(c_req_kind), .req_n(c_req_n), .req_cdf(c_req_cdf), .req_cnt(c_req_cnt), .req_raw(c_req_raw),
                     .resp_valid(resp_valid && !k_busy), .resp_sym, .resp_cdf, .resp_cnt);
     sym_seq u_sq_k (.clk, .rst, .go(k_go), .addr(k_addr), .n(k_n), .kind(k_kind), .f_in(k_f), .row_out(k_row), .busy(k_busy), .done(k_done), .sym(k_sym),
-                    .cdf_rd_en(k_rd_en), .cdf_rd_addr(k_rd_addr), .cdf_rd_data(rd_data),
+                    .cdf_rd_en(k_rd_en), .cdf_rd_addr(k_rd_addr), .cdf_rd_data(rd_data), .cdf_rd_alt(rd_alt), .cdf_rd_hit(rd_hit),
                     .cdf_wb_we(k_wb_we), .cdf_wb_addr(k_wb_addr), .cdf_wb_data(k_wb_data), .cdf_wb_pre(k_wb_pre), .cdf_wb_pre_addr(k_wb_pre_addr),
-                    .req_valid(k_req_valid), .req_ready(req_ready && k_busy), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt),
+                    .req_valid(k_req_valid), .req_ready(req_ready && k_busy), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt), .req_raw(k_req_raw),
                     // k_busy, not sel_k: the sequencer looks at resp_valid only with a symbol in flight (S_RESP), where
                     // the two are the same; with sel_k its done would depend on its own go, and a requester that asks
                     // for the next symbol in the clock of a done (pal_syntax pix_fast, K60-211) closes that into a loop
@@ -180,8 +180,9 @@ module tile_syntax
         req_valid = k_busy ? k_req_valid : c_req_valid;
         req_kind  = k_busy ? k_req_kind  : c_req_kind;
         req_n     = k_busy ? k_req_n     : c_req_n;
-        req_cdf   = k_busy ? k_req_cdf   : c_req_cdf;
-        req_cnt   = k_busy ? k_req_cnt   : c_req_cnt;
+        // the memory's word comes last of all, straight into msac's compare: the chip's longest path starts there
+        req_raw   = k_busy ? k_req_raw   : c_req_raw;
+        {req_cnt, req_cdf} = req_raw ? rd_raw : k_busy ? {k_req_cnt, k_req_cdf} : {c_req_cnt, c_req_cdf};
     end
 
     // ------------------------------------------------------------------ coef_rd

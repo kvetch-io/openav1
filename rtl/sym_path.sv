@@ -30,15 +30,17 @@ module sym_path
     logic req_valid, req_ready, resp_valid;
     logic [1:0] req_kind; logic [3:0] req_n; logic [239:0] req_cdf; logic [5:0] req_cnt;
     logic [3:0] resp_sym; logic [15:0] resp_rng; logic [239:0] resp_cdf; logic [5:0] resp_cnt;
-    logic rd_en, wb_we, wb_pre; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, wb_data;
+    logic rd_en, wb_we, wb_pre; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, rd_raw, rd_alt, wb_data; logic rd_hit;
     msac u_msac (.clk, .rst, .in_data, .in_valid, .in_ready, .in_eos, .init, .swap(1'b0), .cdf_update_en,
                  .req_valid, .req_ready, .req_kind, .req_n, .req_cdf, .req_cnt,
                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng, .resp_cdf, .resp_cnt);
     cdf_store u_cdf (.clk, .rst, .def_we, .def_addr, .def_data, .init(cdf_init), .two(1'b0), .busy(cdf_busy), .tile(1'b0),
-                     .rd_en, .rd_addr, .rd_data, .wb_we, .wb_addr, .wb_data, .wb_pre, .wb_pre_addr);
+                     .rd_en, .rd_addr, .rd_data, .rd_raw, .rd_alt, .rd_hit, .wb_we, .wb_addr, .wb_data, .wb_pre, .wb_pre_addr);
+    logic [239:0] sq_cdf; logic [5:0] sq_cnt; logic sq_raw;
+    assign {req_cnt, req_cdf} = sq_raw ? rd_raw : {sq_cnt, sq_cdf};
     sym_seq u_sq (.clk, .rst, .go, .addr, .n, .kind, .f_in, .busy, .done, .sym, .row_out,
-                  .cdf_rd_en(rd_en), .cdf_rd_addr(rd_addr), .cdf_rd_data(rd_data),
+                  .cdf_rd_en(rd_en), .cdf_rd_addr(rd_addr), .cdf_rd_data(rd_data), .cdf_rd_alt(rd_alt), .cdf_rd_hit(rd_hit),
                   .cdf_wb_we(wb_we), .cdf_wb_addr(wb_addr), .cdf_wb_data(wb_data), .cdf_wb_pre(wb_pre), .cdf_wb_pre_addr(wb_pre_addr),
-                  .req_valid, .req_ready, .req_kind, .req_n, .req_cdf, .req_cnt,
+                  .req_valid, .req_ready, .req_kind, .req_n, .req_cdf(sq_cdf), .req_cnt(sq_cnt), .req_raw(sq_raw),
                   .resp_valid, .resp_sym, .resp_cdf, .resp_cnt);
 endmodule

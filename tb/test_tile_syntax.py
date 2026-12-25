@@ -452,7 +452,7 @@ async def tile_vs_model(dut):
     if SCRUB:
         import tile_state
         cocotb.start_soon(tile_state.scrub(dut, int(SCRUB)))
-    stats = dict(tiles=0, blocks=0, txblocks=0, coefs=0, lrunits=0, palblocks=0, palpix=0, own_clocks=0)
+    stats = dict(tiles=0, blocks=0, txblocks=0, coefs=0, lrunits=0, palblocks=0, palpix=0, own_clocks=0, wide_inter=0)
     symlog = []
     debug = bool(os.environ.get("TS_DEBUG"))
     nblog = []
@@ -886,6 +886,9 @@ async def collect(dut, dec, tag0, stats, raw=None):
                         raw[tile_of()].append(("blk", as_raw("blk", int(dut.blk_rec.value))))
                     blk_i += 1
                     stats["blocks"] += 1
+                    # inter blocks over 64 samples with a residual: the only ones with several max-tx units in the transform-size walk
+                    if m.get("inter") and not m["skip"] and max(T.Block_Width[m["size"]], T.Block_Height[m["size"]]) > 64:
+                        stats["wide_inter"] = stats.get("wide_inter", 0) + 1
                 if int(dut.lr_done.value):
                     idle = 0
                     got = unpack(LR_FIELDS, int(dut.lr_rec.value))
