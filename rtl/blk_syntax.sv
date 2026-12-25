@@ -23,6 +23,9 @@ module blk_syntax
     input  logic        tile_swap,            // TPE = 2, between two superblocks: the other tile's CurrentQIndex and DeltaLF in, this one's kept
     input  logic        tile_first,           // with tile_swap: the other tile starts (as tile_start, for these two alone)
     input  logic        start,
+    input  logic        same,                 // with start: blk_ctx holds this position's neighbours already, and a_ent / l_ent are its
+    input  logic        nq,                   // between blocks: the partition tree asks blk_ctx about (nq_r, nq_c); its two motion entries are read
+    input  logic [MIW-1:0] nq_r, nq_c,
     input  logic [MIW-1:0] r, c,
     input  logic [4:0]  bsize,
     output logic        busy,
@@ -53,8 +56,7 @@ module blk_syntax
     input  logic              sq_done,
     input  logic [3:0]        sq_sym,
     // blk_ctx
-    output logic        nb_req,
-    input  logic        nb_valid,
+    input  logic        nb_valid,             // the answer to the query that goes out with start (tile_syntax)
     input  logic        avail_u, avail_l, has_chroma,
     input  logic [3:0]  a_ymode, l_ymode,
     input  logic        a_skip, l_skip,
@@ -71,7 +73,6 @@ module blk_syntax
     output logic        w_is_inter,
     output logic        w_vartx,
     output logic [159:0] w_txsz_col, w_txsz_row,
-    input  logic        ctx_wbusy,
     output logic        tx_req,
     output logic [1:0]  tx_plane,
     output logic [MIW-1:0] tx_x4, tx_y4,
@@ -284,7 +285,9 @@ module blk_syntax
     logic        mv_hp, mv_int, mv_hp_en;
     st_t         seg_ret;
     mv_ent_t     a_ent, l_ent;                              // neighbours (r - 1, c) and (r, c - 1)
-    logic [3:0]  nb_k;                                      // S_NB's clocks: 0 address of (r - 1, c), 1 of (r, c - 1), 2 / 3 their entries
+    logic [3:0]  nb_k;                                      // the clocks after a query: 0 address of (r - 1, c), 1 of (r, c - 1), 2 / 3 their entries
+    logic [MIW-1:0] en_r, en_c;                             // its position
+    logic        nb_got, hc_ld;                             // S_NB: blk_ctx has answered; has_chroma follows a start with same by a clock
     logic        nb_rd;                                     // blk_syntax owns the mv_mem read port (else the stack)
     logic [MIW-1:0] nb_row, nb_col, mvs_rd_row, mvs_rd_col;
     mv_ent_t     nbr_ent;                                   // mv_mem's answer, or the last written block's entry (below)
@@ -494,10 +497,8 @@ module blk_syntax
     assign nb_rd = ((st == S_OV_W) || (st == S_OV_W2) || (st == S_OV_P) || (st == S_WS_W) || (st == S_WS_W2) || (st == S_WS_R) || (st == S_WS_P) || (st == S_CMV_W) || (st == S_CMV_W2) || (st == S_CMV_P)
                  || (st == S_OB_A_W) || (st == S_OB_A_W2) || (st == S_OB_A_P) || (st == S_OB_L_W) || (st == S_OB_L_W2) || (st == S_OB_L_P));
     always_comb begin
-        if (st == S_NB) begin                                 // the two neighbours, one clock each
-            if (nb_k[0]) begin mvr_row = br - MIW'(1); mvr_col = bc; end
-            else begin mvr_row = br; mvr_col = bc - MIW'(1); end
-        end
+        if (nb_k[0]) begin mvr_row = en_r - MIW'(1); mvr_col = en_c; end                // the two neighbours, one clock each
+        else if (nb_k[1]) begin mvr_row = en_r; mvr_col = en_c - MIW'(1); end
         else if (nb_rd) begin mvr_row = nb_row; mvr_col = nb_col; end
         else begin mvr_row = mvs_rd_row; mvr_col = mvs_rd_col; end
     end
@@ -994,6 +995,8 @@ module blk_syntax
     // where assign_mv goes on: the second list, interintra, or the motion mode; where the motion mode goes on: a block with
     // one reference and no interintra has no compound type to read (it keeps S_IDLE's: COMPOUND_AVERAGE)
     st_t after_mv, after_mm;
+    st_t after_nb;                                          // with the neighbours there (S_IDLE has set segment 0)
+    assign after_nb = inter_frm ? (hdr.seg_enabled ? S_ISEG : S_SKM) : (hdr.seg_preskip && hdr.seg_enabled) ? S_SEG_A0 : S_SKIP;
     // before the block record: the chroma motion of a sub-8x8 inter block is collected (S_CMV), nothing otherwise
     st_t to_rbc;
     assign to_rbc = (is_inter_b && !use_ibc && hc && ((bw4 == 6'd1 && hdr.ssx) || (bh4 == 6'd1 && hdr.ssy))) ? S_CMV : S_RBC;
@@ -1005,7 +1008,7 @@ module blk_syntax
         logic tb_post, tb_adv, res_pe;                          // the residual loop's step in this clock (below the case)
         logic vt_leaf, vt_unit;                                 // the transform-size walk's: a leaf is listed; on to the next max-tx unit
         tb_post = 1'b0; tb_adv = 1'b0; res_pe = 1'b0; vt_leaf = 1'b0; vt_unit = 1'b0;
-        blk_done <= 1'b0; nb_req <= 1'b0; ctx_we <= 1'b0; rbc_we <= 1'b0;
+        blk_done <= 1'b0; ctx_we <= 1'b0; hc_ld <= 1'b0; rbc_we <= 1'b0;
         cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
         mvm_we <= 1'b0;
         // the warp sample registered by S_WS_P in the clock before: its seven terms into the least-squares sums
@@ -1021,7 +1024,14 @@ module blk_syntax
             if (ls_first) for (int i = 0; i < 7; i++) ls_1[i] <= t[i];
             if (ls_ok) for (int i = 0; i < 7; i++) ls_v[i] <= ls_v[i] + t[i];
         end
+        // the entries above and to the left of the position blk_ctx is asked about
+        nb_k <= {nb_k[2:0], nq || (start && !same)};
+        if (nq) begin en_r <= nq_r; en_c <= nq_c; end else if (start) begin en_r <= r; en_c <= c; end
+        if (nb_k[2]) a_ent <= nbr_ent;
+        if (nb_k[3]) l_ent <= nbr_ent;
+        if (hc_ld) hc <= has_chroma;
         if (rst) begin
+            nb_k <= 4'd0;
             st <= S_IDLE; unsupported <= 1'b0; tx_done <= 1'b0; read_deltas <= 1'b0; cdef_flags <= '0;
             blk_rec <= '0;                     // defined until the first record (the netlist stores some fields inverted: gate replay 2026-10-19)
         end else begin
@@ -1399,19 +1409,15 @@ module blk_syntax
                     interintra <= 1'b0; ii_mode <= 2'd0; wedge_ii <= 1'b0; wedge_idx <= 4'd0; wedge_sign <= 1'b0; mask_type <= 1'b0;
                     comp_group_idx <= 1'b0; compound_idx <= 1'b1; interp[0] <= 2'd0; interp[1] <= 2'd0; seg_pred_sym <= 1'b0; seg_pre <= 1'b1;
                     pal_clr <= 1'b1;
-                    nb_req <= 1'b1; nb_k <= 4'b0001; st <= S_NB;
+                    nb_got <= 1'b0; hc_ld <= same;
+                    st <= same ? after_nb : S_NB;
                 end
-                // blk_ctx's answer (requested in S_IDLE; 4 clocks at least) and, beside it, the two neighbours' motion info
-                // for the inter contexts: the entry of (r, c - 1) lands in the fourth clock
+                // blk_ctx's answer (the query goes out with start; 3 clocks at least) and, beside it, the two neighbours' motion
+                // info for the inter contexts: the entry of (r, c - 1) lands in the fourth clock
                 S_NB: begin
-                    nb_k <= {nb_k[2:0], 1'b0};
-                    if (nb_k[2]) a_ent <= nbr_ent;
-                    if (nb_k[3]) l_ent <= nbr_ent;
-                    if (nb_valid) begin
-                        hc <= has_chroma; seg_pre <= 1'b1;
-                        if (inter_frm) st <= hdr.seg_enabled ? S_ISEG : S_SKM;                // (S_IDLE has set segment 0)
-                        else st <= (hdr.seg_preskip && hdr.seg_enabled) ? S_SEG_A0 : S_SKIP;
-                    end
+                    nb_got <= nb_got || nb_valid;
+                    if (nb_valid) hc <= has_chroma;
+                    if ((nb_valid || nb_got) && nb_k[2:0] == 3'd0) st <= after_nb;
                 end
                 S_SEG_A0: st <= S_SEG_A;                       // blk_ctx's left segment id lands
                 // ---- segment id before skip (SegIdPreSkip)
@@ -1770,6 +1776,7 @@ module blk_syntax
                     blk_rec.cdef_valid <= cdef_valid; blk_rec.cdef_idx <= cdef_val; blk_rec.cdef_units <= cdef_units;
                     blk_rec.pal_y <= pal_y; blk_rec.pal_uv <= pal_uv;
                     blk_info <= 1'b1;
+                    ctx_we <= 1'b1;                            // the block's contexts are known too: written beside the residual (K60-231)
                     if (skip) rbc_we <= 1'b1;
                     // residual init
                     wchunks2 <= (bwp > 8'd64); hchunks2 <= (bhp > 8'd64);
@@ -1845,8 +1852,7 @@ module blk_syntax
                     if (leaf_mode) leaf_tt[leaf_rd[5:0]] <= all_zero ? 4'd0 : p_txtype;       // TxTypes of the leaf
                 end
                 // ---- block end
-                S_END: if (!ctx_wbusy && tx_free) begin
-                    ctx_we <= 1'b1;
+                S_END: if (tx_free) begin
                     if (has_pal) st <= S_HOLD; else begin blk_done <= 1'b1; st <= S_IDLE; end
                 end
                 S_HOLD: if (blk_ack) begin blk_done <= 1'b1; st <= S_IDLE; end      // waits for a free colour-map slot (tile_engines)

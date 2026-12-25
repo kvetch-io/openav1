@@ -25,8 +25,8 @@ INST = {"": "tile_syntax", "u_msac": "msac", "u_cdf": "cdf_store", "u_sq_c": "sy
 # their read / write pipeline registers, which this test leaves alone
 NOT_WALKED = {"g_bands.u_mf": "mf_band", "g_bands.u_sp": "seg_band"}
 IDLE = {
-    "": "tile_done msac_init cdf_init clear_above clear_left sbrow_end mvm_clr sb_start nb_req_p p_go_sym p_go_peek p_go_bool "
-        "b_start lr_start swap_r first_r blk_active lr_active",
+    "": "tile_done msac_init cdf_init clear_above clear_left sbrow_end mvm_clr sb_start p_go_bool "
+        "lr_start swap_r first_r blk_active lr_active",
     "u_msac": "s1_v resp_valid resp_wb_valid",
     "u_cdf": "cp_run cp_wr fwd_next",
     "u_sq_c": "st wb_pend first_req", "u_sq_k": "st wb_pend first_req",
@@ -34,7 +34,7 @@ IDLE = {
     "u_ctx": "qst wst tst rstt nb_valid tx_valid t_pend t_we_pend rbc_pend sbrow_pend "
              "sg1_v sg2_v ar1_v ar2_v lr_v pl_v",                  # the block-end writes, side by side (K60-211)
     "u_mvm": "c_busy w_busy",
-    "u_blk": "st blk_done nb_req ctx_we rbc_we cf_start_b pal_clr pal_start_mi pal_start_tok blk_info "
+    "u_blk": "st blk_done nb_k ctx_we rbc_we cf_start_b pal_clr pal_start_mi pal_start_tok blk_info "
              "mvm_we ls_go tx_done unsupported nx_v",
     "u_blk.u_mvs": "st gv done ctx_due ctx_ok sg_v v1 v2 qv tg_v x1_v x2_v x3_v", "u_blk.u_pal": "st done_mi done_tok", "u_lr": "st done lr_done",
 }

@@ -29,8 +29,10 @@ module blk_ctx
     input  logic        clear_above,          // tile start: coefficient contexts above := 0
     input  logic        clear_left,           // superblock row start: coefficient contexts left := 0
     input  logic        sbrow_end,            // superblock row end: seg_prev := last strip row
+    input  logic        seg_en,               // the frame has segments: without, nobody reads their ids and none are written
     // ---- block neighbour query -------------------------------------------------------------------
     input  logic        blk_req,
+    input  logic        blk_same,             // with blk_req: the position asked for last, whose answer stands; only the size is taken
     input  logic [MIW-1:0] blk_r, blk_c,
     input  logic [4:0]  blk_bsize,
     output logic        nb_valid,
@@ -138,7 +140,7 @@ module blk_ctx
     q_t qst;
     logic q_top;                               // the block sits on the superblock's top row: row r-1 is in seg_prev
     assign q_top = ((q_r[4:0] & sbm) == 5'd0);
-    logic w_idle;                              // no block-end write in flight (declared below)
+    logic w_idle, w_ends;                      // no block-end write in flight; it is in its last clock (both formed below)
     logic [16*REC_W-1:0] a_word, l_word, a_word1, l_word1;
     logic [47:0] seg_w_u, seg_w_ul, seg_w_l;
     logic [95:0] ap_y, ap_u, lp_y, lp_u;
@@ -150,9 +152,9 @@ module blk_ctx
                 // a query must see the previous block's (multi-cycle) context write: wait for it
                 q_r <= blk_r; q_c <= blk_c; q_bs <= blk_bsize;
                 q_bw4 <= num4x4w(blk_bsize); q_bh4 <= num4x4h(blk_bsize);
-                qst <= w_idle ? Q_RD : Q_WAIT;
+                if (!blk_same) qst <= w_idle ? Q_RD : Q_WAIT;
             end
-            Q_WAIT: if (w_idle) qst <= Q_RD;
+            Q_WAIT: if (w_idle || w_ends) qst <= Q_RD;      // the write's last clock: the reads follow it
             // RAM reads one word per clock (addresses in the port mux below), landing the clock after:
             //   Q_RD: strip(u), above(c)     Q_RD1: strip(ul), above(c+1)     Q_RD2: strip(l)     Q_RD3: last lands
             // The answer is given as soon as the records of the block's own row and column are there (K60-211): with
@@ -176,6 +178,7 @@ module blk_ctx
 
 `ifndef SYNTHESIS
     // the answer comes before the query's last reads: the next query must not come before they are done
+    always_ff @(posedge clk) if (!rst && blk_req && blk_same && (blk_r != q_r || blk_c != q_c)) $fatal(1, "blk_ctx: not the position asked for last");
     always_ff @(posedge clk) if (!rst && blk_req && qst != Q_IDLE) $fatal(1, "blk_ctx: a query while the one before is in state %0d", qst);
 `endif
     // availability (spec is_inside on the tile bounds)
@@ -240,9 +243,10 @@ module blk_ctx
     logic [2:0]  wseg;
     logic [95:0] wcol_y, wcol_u;
     logic [CAW-1:0] cp_i;
-    logic sbrow_pend;                          // sbrow_end arrived while a block write was in flight
-    assign wbusy = (wst != W_IDLE) || blk_we || sbrow_end || sbrow_pend;
-    assign w_idle = (wst == W_IDLE) && !blk_we && !sbrow_end && !sbrow_pend;
+    logic sbrow_go, sbrow_pend;                // the strip's last row is to be kept; asked for while a block write was in flight
+    assign sbrow_go = sbrow_end && seg_en;
+    assign wbusy = (wst != W_IDLE) || blk_we || sbrow_go || sbrow_pend;
+    assign w_idle = (wst == W_IDLE) && !blk_we && !sbrow_go && !sbrow_pend;
 
     // A block's entries in a 16-entry word. The block is aligned to its size, a power of two, so with m = its entries in the
     // word less one, entry k belongs to it when k and c0 agree above m, and is the block's entry k & m: no adder, no
@@ -280,6 +284,7 @@ module blk_ctx
     assign s1row = wr_r[4:0] + 5'(si); assign s2row = wr_r + MIW'(s2i);
     assign pcol4 = wr_c[4:0] + 5'(pi); assign prow4 = wr_r[4:0] + 5'(pi);
     assign w_last = !sg1_v && !ar1_v && !(lr_v && tall && !lj) && !(pl_v && (pi + 6'd1 < wr_bw4 || pi + 6'd1 < wr_bh4));
+    assign w_ends = (wst == W_RUN) && w_last && !sbrow_go && !sbrow_pend;
     // palette blocks are <= 64 px: bw4, bh4 <= 16
     always_ff @(posedge clk) if (pl_v && pi < wr_bw4) begin a_pal_y_m[pcol4] <= wcol_y; a_pal_u_m[pcol4] <= wcol_u; end
     always_ff @(posedge clk) if (pl_v && pi < wr_bh4) begin l_pal_y_m[prow4] <= wcol_y; l_pal_u_m[prow4] <= wcol_u; end
@@ -290,7 +295,7 @@ module blk_ctx
             sg1_v <= 1'b0; sg2_v <= 1'b0; ar1_v <= 1'b0; ar2_v <= 1'b0; lr_v <= 1'b0; pl_v <= 1'b0;
         end else case (wst)
             W_IDLE: begin
-                if (sbrow_end) sbrow_pend <= 1'b1;
+                if (sbrow_go) sbrow_pend <= 1'b1;
                 if (blk_we) begin
                     // latch everything the multi-cycle write needs: the block FSM moves on to the next block
                     // (and clears its palette state) while this write is still in flight
@@ -298,18 +303,18 @@ module blk_ctx
                     wvartx <= w_vartx; wtx_col <= w_txsz_col; wtx_row <= w_txsz_row;
                     wcol_y <= w_col_y; wcol_u <= w_col_u;
                     wr_r <= q_r; wr_c <= q_c; wr_bw4 <= q_bw4; wr_bh4 <= q_bh4; wseg <= w_seg;
-                    sg1_v <= 1'b1; si <= 6'd0; sj <= 1'b0;
+                    sg1_v <= seg_en; si <= 6'd0; sj <= 1'b0;
                     ar1_v <= 1'b1; aj <= 1'b0;
                     lr_v <= 1'b1; lj <= 1'b0;
                     pl_v <= (w_pal_y != 4'd0) || (w_pal_uv != 4'd0); pi <= 6'd0;
                     wst <= W_RUN;
-                end else if ((sbrow_end || sbrow_pend) && (qst == Q_IDLE || qst == Q_WAIT)) begin
+                end else if ((sbrow_go || sbrow_pend) && (qst == Q_IDLE || qst == Q_WAIT)) begin
                     sbrow_pend <= 1'b0;                    // (a query's reads share the strip RAM port: let them finish)
                     cp_i <= '0; wst <= W_SBROW;
                 end
             end
             W_RUN: begin
-                if (sbrow_end) sbrow_pend <= 1'b1;
+                if (sbrow_go) sbrow_pend <= 1'b1;
                 sg2_v <= sg1_v; s2i <= si; s2j <= sj;
                 if (sg1_v) begin
                     if (wide && !sj) sj <= 1'b1;
@@ -541,6 +546,7 @@ module blk_ctx
         if (tx_req && ((tst != T_IDLE && tst != T_LW) || t_pend || t_we_pend || tx_we)) $fatal(1, "blk_ctx: a context request in state %0d", tst);
         if (tx_req && tst == T_LW && (rstt != R_IDLE || rbc_we)) $fatal(1, "blk_ctx: a context request with the reset engine at work");
         if (tx_we && (tst != T_IDLE || t_pend || t_we_pend)) $fatal(1, "blk_ctx: a level write in state %0d", tst);
+        if (blk_we && (wst != W_IDLE || sbrow_pend || qst != Q_IDLE)) $fatal(1, "blk_ctx: a block's write in state %0d, query %0d", wst, qst);
         if (blk_we && ((q_r[5:0] & (q_bh4 - 6'd1)) != 6'd0 || (q_c[5:0] & (q_bw4 - 6'd1)) != 6'd0))
             $fatal(1, "blk_ctx: a %0d x %0d block (4x4 units) at %0d, %0d is not aligned to its size", q_bw4, q_bh4, q_r, q_c);
         if (rbc_we && (rstt != R_IDLE || rbc_pend)) $fatal(1, "blk_ctx: a skipped block's reset while the one before is in state %0d", rstt);

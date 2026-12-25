@@ -196,7 +196,7 @@ module tile_syntax
 
     // ------------------------------------------------------------------ blk_ctx
     logic clear_above, clear_left, sbrow_end;
-    logic nb_req_b, nb_req_p, nb_req, nb_valid;
+    logic nb_req_p, nb_req, nb_valid;
     logic [MIW-1:0] nb_r, nb_c; logic [4:0] nb_bs;
     logic avail_u, avail_l, has_chroma;
     logic [3:0] a_ymode, l_ymode; logic a_skip, l_skip; logic [4:0] a_misize, l_misize, a_txsz, l_txsz;
@@ -206,21 +206,23 @@ module tile_syntax
     logic [3:0] w_pal_y, w_pal_uv; logic [95:0] w_col_y, w_col_u;
     logic tx_req, tx_valid, tx_we, rbc_we; logic [1:0] tx_plane; logic [MIW-1:0] tx_x4, tx_y4; logic [4:0] tx_sz, tx_bsize;
     logic [3:0] az_ctx; logic [1:0] dcs_ctx; logic [5:0] w_cul; logic [1:0] w_dccat;
-    // block position for the ctx query: partition FSM (node) or blk_syntax (block)
-    logic blk_active;
+    // The ctx query: a partition node's (nb_req_p) or a block's, in the clock of its start. A block at the position asked for
+    // last (b_same: the first block of a node, or of its first quarter) finds that answer: only its size goes to blk_ctx.
+    logic blk_active, blk_free;                 // a block is being decoded; none from this clock on
+    logic b_start, b_same;
     logic [MIW-1:0] p_r, p_c; logic [4:0] p_bs;
     logic [MIW-1:0] b_r, b_c; logic [4:0] b_bs;
-    assign nb_req = blk_active ? nb_req_b : nb_req_p;
-    assign nb_r = blk_active ? b_r : p_r;
-    assign nb_c = blk_active ? b_c : p_c;
-    assign nb_bs = blk_active ? b_bs : p_bs;
+    assign nb_req = nb_req_p | b_start;
+    assign nb_r = nb_req_p ? p_r : b_r;
+    assign nb_c = nb_req_p ? p_c : b_c;
+    assign nb_bs = nb_req_p ? p_bs : b_bs;
 
     logic a_is_inter, l_is_inter, w_is_inter, w_vartx; logic [16*24*2-1:0] a_recs, l_recs; logic [159:0] w_txsz_col, w_txsz_row;
     blk_ctx u_ctx (.clk, .rst, .mi_cols(hdr.mi_cols), .mi_rows(hdr.mi_rows),
                    .mi_col_start(ht.mi_col_start), .mi_col_end(ht.mi_col_end), .mi_row_start(hdr.mi_row_start), .mi_row_end(hdr.mi_row_end),
                    .ssx(hdr.ssx), .ssy(hdr.ssy), .mono(hdr.mono), .sb128(hdr.sb128),
-                   .clear_above, .clear_left, .sbrow_end,
-                   .blk_req(nb_req), .blk_r(nb_r), .blk_c(nb_c), .blk_bsize(nb_bs), .nb_valid,
+                   .clear_above, .clear_left, .sbrow_end, .seg_en(hdr.seg_enabled),
+                   .blk_req(nb_req), .blk_same(b_start && b_same), .blk_r(nb_r), .blk_c(nb_c), .blk_bsize(nb_bs), .nb_valid,
                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
                    .a_ymode, .l_ymode, .a_skip, .l_skip, .a_misize, .l_misize, .a_txsz, .l_txsz, .a_is_inter, .l_is_inter, .a_recs, .l_recs,
                    .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .seg_ul, .seg_u, .seg_l, .a_col_y, .l_col_y, .a_col_u, .l_col_u,
@@ -229,7 +231,7 @@ module tile_syntax
                    .tx_we, .w_cul, .w_dccat, .rbc_we);
 
     // ------------------------------------------------------------------ blk_syntax
-    logic b_start, b_unsup, sb_start;
+    logic b_unsup, sb_start;
     logic bq_go; logic [CDF_AW-1:0] bq_addr; logic [3:0] bq_n; logic [1:0] bq_kind;
     // motion info of the frame (intra block copy)
     logic mvm_we, mvm_busy, mvm_clr, mvr_written; logic [MIW-1:0] mvm_r, mvm_c, mvr_row, mvr_col; logic [5:0] mvm_bw4, mvm_bh4; mv_ent_t mvm_data, mvr_ent;
@@ -250,14 +252,14 @@ module tile_syntax
     end else begin : g_nobands
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
-    blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .busy(),
+    blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .same(b_same), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_req_p), .nq_r(p_r), .nq_c(p_c), .busy(),
                       .blk_info, .blk_done, .blk_rec, .unsupported(b_unsup), .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
                       .pm_plane, .pm_x, .pm_y, .pm_idx,
                       .sq_go(bq_go), .sq_addr(bq_addr), .sq_n(bq_n), .sq_kind(bq_kind), .sq_done(k_done), .sq_sym(k_sym),
-                      .nb_req(nb_req_b), .nb_valid, .avail_u, .avail_l, .has_chroma, .a_ymode, .l_ymode, .a_skip, .l_skip, .a_txsz, .l_txsz,
+                      .nb_valid, .avail_u, .avail_l, .has_chroma, .a_ymode, .l_ymode, .a_skip, .l_skip, .a_txsz, .l_txsz,
                       .a_misize, .l_misize, .a_is_inter, .l_is_inter, .a_recs, .l_recs,
-                      .seg_ul, .seg_u, .seg_l, .ctx_we, .w_ymode, .w_skip, .w_seg, .w_txsz, .w_is_inter, .w_vartx, .w_txsz_col, .w_txsz_row, .ctx_wbusy,
+                      .seg_ul, .seg_u, .seg_l, .ctx_we, .w_ymode, .w_skip, .w_seg, .w_txsz, .w_is_inter, .w_vartx, .w_txsz_col, .w_txsz_row,
                       .tx_req, .tx_plane, .tx_x4, .tx_y4, .tx_sz_o(tx_sz), .tx_bsize, .tx_valid, .az_ctx, .dcs_ctx, .tx_we, .w_cul, .w_dccat, .rbc_we,
                       .cf_tx, .cf_ptype, .cf_start_a, .cf_az_ctx, .cf_done_a, .cf_all_zero, .cf_start_b, .cf_tx_type, .cf_dcs_ctx, .cf_done_b, .cf_nnz, .cf_room, .cf_wait(cq_wait), .cf_cul, .cf_dccat,
                       .mvm_we, .mvm_r, .mvm_c, .mvm_bw4, .mvm_bh4, .mvm_data, .mvm_busy, .mvr_row, .mvr_col, .mvr_ent, .mvr_written,
@@ -283,17 +285,18 @@ module tile_syntax
 
     typedef enum logic [4:0] {T_IDLE, T_INIT, T_SB, T_LR_W, T_SB_ROW_END, T_PUSH_ROOT, T_NODE, T_NB_W, T_PART_W, T_PEEK_W, T_BOOL_W, T_CHILD, T_BLK_W, T_DONE} t_t;
     t_t st;
-    // cycle counter per state (simulation profiling; read through the hierarchy by the testbench)
+    // cycle counter per state (simulation profiling; read through the hierarchy by the testbench). T_BLK_W is no state any more:
+    // it counts the clocks in which a block is decoded, whatever the tree's walk does beside it (K60-231)
     logic [31:0] perf_st [0:31];
     always_ff @(posedge clk) begin
         if (rst) perf_st <= '{default: 32'd0};
-        else perf_st[st] <= perf_st[st] + 32'd1;
+        else perf_st[blk_active ? T_BLK_W : st] <= perf_st[blk_active ? T_BLK_W : st] + 32'd1;
     end
     // symbols per state (K60-211): the mode sequencer's done seen in that state; T_BLK_W is every symbol of blk_syntax, the palette and the loop-restoration reader
     logic [31:0] perf_sym [0:31];
     always_ff @(posedge clk) begin
         if (rst) perf_sym <= '{default: 32'd0};
-        else if (k_done) perf_sym[st] <= perf_sym[st] + 32'd1;
+        else if (k_done) perf_sym[blk_active ? T_BLK_W : st] <= perf_sym[blk_active ? T_BLK_W : st] + 32'd1;
     end
     assign sb4 = hdr.sb128 ? 6'd32 : 6'd16;
     logic [5:0] half4, quarter4;
@@ -347,8 +350,11 @@ module tile_syntax
         k_kind = blk_active ? bq_kind : lr_active ? lq_kind : pq_kind;
         k_f = want_horz ? psum_h : psum_v;
     end
-    // partition requests are issued from the FSM via registered strobes
-    logic p_go_sym, p_go_peek, p_go_bool;
+    // The partition symbol (or the look at its row) is asked for in the clock the neighbours are there, the bool a clock after
+    // the look. nb_here: blk_ctx holds the answer for the position of the node on top (K60-231).
+    logic p_go_sym, p_go_peek, p_go_bool, nb_here;
+    assign p_go_sym  = (st == T_NB_W) && (nb_valid || nb_here) && top.has_rows && top.has_cols;
+    assign p_go_peek = (st == T_NB_W) && (nb_valid || nb_here) && (top.has_rows != top.has_cols);
     assign pq_go = p_go_sym | p_go_peek | p_go_bool;
     assign pq_kind = p_go_peek ? 2'd3 : p_go_bool ? 2'd1 : 2'd0;
     assign pq_addr = part_addr;
@@ -438,10 +444,33 @@ module tile_syntax
 `endif
     assign p_r = top.r; assign p_c = top.c; assign p_bs = top.bs;
 
+    // ------------------------------------------------------------------ the walk over the partition tree
+    // It runs ahead of the block being decoded (K60-231, docs/tile-engine-loop.md): finished nodes are popped and quarters
+    // pushed beside it, so when the block is done its successor is known, and the next node's neighbours are asked for, or
+    // the next block starts, in the clock of blk_done. The first block of a node starts in the clock its partition arrives.
+    logic       part_in, part_blk;               // a partition arrives; it starts a block (anything but a split)
+    logic [3:0] part_new;
+    always_comb begin
+        blk_free = !blk_active || blk_done;
+        part_in  = ((st == T_PART_W) || (st == T_BOOL_W)) && k_done;
+        part_new = (st == T_PART_W) ? k_sym : k_sym[0] ? P_SPLIT : want_horz ? P_HORZ : P_VERT;
+        part_blk = part_in && (part_new != P_SPLIT);
+        b_start  = part_blk || ((st == T_CHILD) && child_valid && child_is_blk && blk_free);
+        b_same   = nb_here;
+        b_r = ch_r; b_c = ch_c; b_bs = ch_bs;
+        if (st != T_CHILD) begin
+            b_r = top.r; b_c = top.c;
+            b_bs = (part_new == P_HORZ_A || part_new == P_VERT_A) ? split_size : partition_subsize(part_new, top.bs);
+        end
+        nb_req_p = (st == T_NODE) && (top.r < hdr.mi_rows) && (top.c < hdr.mi_cols) && (top.bs >= BLOCK_8X8) && !nb_here && blk_free;
+    end
+
     always_ff @(posedge clk) begin
         tile_done <= 1'b0; msac_init <= 1'b0; cdf_init <= 1'b0; clear_above <= 1'b0; clear_left <= 1'b0; sbrow_end <= 1'b0; mvm_clr <= 1'b0;
         swap_r <= 1'b0; first_r <= 1'b0;
-        sb_start <= 1'b0; nb_req_p <= 1'b0; p_go_sym <= 1'b0; p_go_peek <= 1'b0; p_go_bool <= 1'b0; b_start <= 1'b0; lr_start <= 1'b0;
+        sb_start <= 1'b0; p_go_bool <= 1'b0; lr_start <= 1'b0;
+        if (b_start) begin blk_active <= 1'b1; nb_here <= 1'b0; end
+        else if (blk_done) blk_active <= 1'b0;
         if (rst) begin
             st <= T_IDLE; sp <= 4'd0; blk_active <= 1'b0; lr_active <= 1'b0; tile_r <= 1'b0; two_r <= 1'b0;
         end else case (st)
@@ -460,7 +489,7 @@ module tile_syntax
                 if (sb_c == hdr.mi_col_start && !((TPE > 1) && tile)) mvm_clr <= 1'b1;
                 sp <= 4'd1;
                 qstack[0].r <= sb_r; qstack[0].c <= sb_c; qstack[0].bs <= sb_size_bsize(hdr.sb128); qstack[0].child <= 3'd0;
-                lr_start <= 1'b1; lr_active <= 1'b1;
+                lr_start <= 1'b1; lr_active <= 1'b1; nb_here <= 1'b0;
                 st <= T_LR_W;
             end
             T_LR_W: if (lr_fin) begin lr_active <= 1'b0; st <= T_NODE; end
@@ -476,36 +505,36 @@ module tile_syntax
                     qstack[spi].has_cols <= (top.c + MIW'(half4)) < hdr.mi_cols;
                     qstack[spi].child <= 3'd0;
                     if (top.bs < BLOCK_8X8) begin qstack[spi].part <= P_NONE; st <= T_CHILD; end
-                    else begin nb_req_p <= 1'b1; st <= T_NB_W; end
+                    else if (nb_here || blk_free) st <= T_NB_W;                       // nb_req_p, unless they are here
                 end
             end
-            T_NB_W: if (nb_valid) begin
-                if (top.has_rows && top.has_cols) begin p_go_sym <= 1'b1; st <= T_PART_W; end
-                else if (top.has_cols) begin want_horz <= 1'b1; p_go_peek <= 1'b1; st <= T_PEEK_W; end
-                else if (top.has_rows) begin want_horz <= 1'b0; p_go_peek <= 1'b1; st <= T_PEEK_W; end
+            T_NB_W: if (nb_valid || nb_here) begin
+                nb_here <= 1'b1; want_horz <= top.has_cols;
+                if (top.has_rows && top.has_cols) st <= T_PART_W;
+                else if (top.has_cols || top.has_rows) st <= T_PEEK_W;
                 else begin qstack[spi].part <= P_SPLIT; st <= T_CHILD; end
             end
-            T_PART_W: if (k_done) begin qstack[spi].part <= k_sym; st <= T_CHILD; end
             T_PEEK_W: if (k_done) begin p_go_bool <= 1'b1; st <= T_BOOL_W; end    // k_row holds the row; k_f = psum
-            T_BOOL_W: if (k_done) begin
-                qstack[spi].part <= k_sym[0] ? P_SPLIT : (want_horz ? P_HORZ : P_VERT);
-                st <= T_CHILD;
+            T_PART_W, T_BOOL_W: if (k_done) begin                                 // part_in
+                qstack[spi].part <= part_new;
+                if (part_blk) begin qstack[spi].child <= 3'd1; st <= T_CHILD; end // its first block starts in this clock
+                else begin                                                        // its first quarter
+                    qstack[sp[2:0]].r <= top.r; qstack[sp[2:0]].c <= top.c; qstack[sp[2:0]].bs <= split_size; qstack[sp[2:0]].child <= 3'd0;
+                    sp <= sp + 4'd1; st <= T_NODE;
+                end
             end
             // ---- next child of top
             T_CHILD: begin
                 if (!child_valid) begin
                     // node finished: pop; parent advances
-                    if (sp == 4'd1) st <= T_SB_ROW_END;
+                    if (sp == 4'd1) begin if (blk_free) st <= T_SB_ROW_END; end
                     else begin
                         sp <= sp - 4'd1;
                         qstack[spp].child <= qstack[spp].child + 3'd1;
                         st <= T_CHILD;
                     end
                 end else if (child_is_blk) begin
-                    b_r <= ch_r; b_c <= ch_c; b_bs <= ch_bs;
-                    blk_active <= 1'b1; b_start <= 1'b1;
-                    qstack[spi].child <= top.child + 3'd1;
-                    st <= T_BLK_W;
+                    if (blk_free) qstack[spi].child <= top.child + 3'd1;          // b_start
                 end else begin
                     // push sub-partition (parent's child index advances when the child pops)
                     qstack[sp[2:0]].r <= ch_r; qstack[sp[2:0]].c <= ch_c; qstack[sp[2:0]].bs <= ch_bs; qstack[sp[2:0]].child <= 3'd0;
@@ -513,7 +542,6 @@ module tile_syntax
                     st <= T_NODE;
                 end
             end
-            T_BLK_W: if (blk_done) begin blk_active <= 1'b0; st <= T_CHILD; end
             // ---- next superblock
             T_SB_ROW_END: begin
                 if (sb_c + MIW'(sb4) < ht.mi_col_end) begin sb_c <= sb_c + MIW'(sb4); st <= T_SB; end
