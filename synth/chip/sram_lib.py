@@ -140,7 +140,7 @@ def main():
         bits = {r[1]: int(r[6]) for r in rows if r[0] in ('SRAM', 'ROM')}
         o = open(lef, 'w')
         o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
-        for name, ps, _, _, _ in cells:
+        for name, ps, _, _, area in cells:
             pins = []
             for kind, i, ab, db in ps:
                 if kind == 's':
@@ -149,8 +149,8 @@ def main():
                     pins += [(f'R{i}_A', ab, 'INPUT'), (f'R{i}_Q', db, 'OUTPUT')]
                 else:
                     pins += [(f'W{i}_CLK', 1, 'INPUT'), (f'W{i}_EN', db, 'INPUT'), (f'W{i}_A', ab, 'INPUT'), (f'W{i}_D', db, 'INPUT')]
-            if um2 > 0:
-                sized(o, name, pins, um2 * bits[name] + 1000.0)
+            if um2 > 0 or area > 0:               # by shape: the model's own area
+                sized(o, name, pins, area if area > 0 else um2 * bits[name] + 1000.0)
                 continue
             o.write(f'MACRO {name}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n  SIZE 10 BY 10 ;\n')
             for pn, w, d in pins:
@@ -162,21 +162,24 @@ def main():
 
 
 def sized(o, name, pins, area):
-    """a macro abstract of <area> um2 (Nangate45 grid: 0.19 um sites, 1.4 um rows, metal4 pitch 0.28)"""
-    names = [(pn if w == 1 else f'{pn}[{b}]', d) for pn, w, d in pins for b in range(w)]
-    per_edge = (len(names) + 1) // 2
-    width = max(area ** 0.5, per_edge * 0.56 + 4.0)             # a pin every second metal4 track, on two edges
+    """a macro abstract of <area> um2 (Nangate45 grid: 0.19 um sites, 1.4 um rows, metal4 pitch 0.28). Every pin is on
+    the top edge, one a metal4 track, so that place.tcl can turn that edge to the logic; the bit enables lie under
+    their data pins on metal2 (a compiled memory would have a few enables, not one a bit)."""
+    names = [(pn if w == 1 else f'{pn}[{b}]', d) for pn, w, d in pins if not re.fullmatch(r'W\d+_EN', pn) for b in range(w)]
+    width = max(area ** 0.5, len(names) * 0.28 + 4.0)
     width = round(width / 0.19 + 0.5) * 0.19
     height = max(round(area / width / 1.4 + 0.5), 4) * 1.4
     o.write(f'MACRO {name}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n  SIZE {width:.3f} BY {height:.3f} ;\n  SYMMETRY X Y ;\n')
-    step = (width - 4.0) / per_edge
-    for i, (n, d) in enumerate(names):
-        x = 2.0 + (i // 2) * step
-        y0, y1 = (0.0, 0.5) if i % 2 == 0 else (height - 0.5, height)
-        o.write(f'  PIN {n}\n    DIRECTION {d} ;\n    USE SIGNAL ;\n    PORT\n      LAYER metal4 ;\n        RECT {x:.3f} {y0:.3f} {x + 0.14:.3f} {y1:.3f} ;\n    END\n  END {n}\n')
+    step = (width - 4.0) / len(names)
+    at = {n: 2.0 + i * step for i, (n, _) in enumerate(names)}
+    todo = [(n, d, at[n], 'metal4') for n, d in names]
+    todo += [(f'{pn}[{b}]' if w > 1 else pn, d, at[(f'{pn}[{b}]' if w > 1 else pn).replace('_EN', '_D')], 'metal2')
+             for pn, w, d in pins if re.fullmatch(r'W\d+_EN', pn) for b in range(w)]
+    for n, d, x, layer in todo:
+        o.write(f'  PIN {n}\n    DIRECTION {d} ;\n    USE SIGNAL ;\n    PORT\n      LAYER {layer} ;\n        RECT {x:.3f} {height - 0.5:.3f} {x + 0.14:.3f} {height:.3f} ;\n    END\n  END {n}\n')
     o.write('  OBS\n')
     for layer in ('metal1', 'metal2', 'metal3', 'metal4'):
-        o.write(f'    LAYER {layer} ;\n      RECT 0.5 1.0 {width - 0.5:.3f} {height - 1.0:.3f} ;\n')
+        o.write(f'    LAYER {layer} ;\n      RECT 0.5 0.5 {width - 0.5:.3f} {height - 1.0:.3f} ;\n')
     o.write(f'  END\nEND {name}\n')
 
 
