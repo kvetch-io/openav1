@@ -588,5 +588,18 @@ module tile_engines
                 if (lany) begin lr_done <= 1'b1; lr_rec <= lq_head[lsel]; lq_r[lsel] <= lq_r[lsel] + 1'b1; end
             end
         end
+`ifndef SYNTHESIS
+        // nothing holds an engine when its queue is full (the first engine's records go out first): no record may be lost
+        int lq_max [TE];                                      // the most records each queue has held
+        initial for (int e = 0; e < TE; e++) lq_max[e] = 0;
+        always_ff @(posedge clk) if (!rst)
+            for (int e = 0; e < TE; e++) begin
+                logic [$clog2(LQ):0] fill;
+                fill = lq_w[e] - lq_r[e];
+                if (int'(fill) > LQ) $fatal(1, "tile_engines: engine %0d's restoration record queue holds %0d of %0d", e, fill, LQ);
+                if (int'(fill) > lq_max[e]) lq_max[e] <= int'(fill);
+            end
+        final for (int e = 0; e < TE; e++) $display("[lrq] engine %0d: at most %0d restoration records waiting, of %0d", e, lq_max[e], LQ);
+`endif
     end
 endmodule
