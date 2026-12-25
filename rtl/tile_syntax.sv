@@ -527,7 +527,7 @@ module tile_syntax
             T_CHILD: begin
                 if (!child_valid) begin
                     // node finished: pop; parent advances
-                    if (sp == 4'd1) begin if (blk_free) st <= T_SB_ROW_END; end
+                    if (sp == 4'd1) begin if (blk_free && !tx_done) st <= T_SB_ROW_END; end      // the last transform block's record is taken too
                     else begin
                         sp <= sp - 4'd1;
                         qstack[spp].child <= qstack[spp].child + 3'd1;

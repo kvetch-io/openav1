@@ -1717,36 +1717,35 @@ module blk_syntax
                     txsz <= (sq_sym == 4'd0) ? max_rect : (sq_sym == 4'd1) ? split_tx_size(max_rect) : split_tx_size(split_tx_size(max_rect));
                     st <= to_rbc;
                 end
-                S_CMV: begin
+                S_CMV, S_CMV_P: begin                                    // a covered 4x4: of this block, of the neighbour above or to the left (no read), or read
                     logic [MIW-1:0] rr, cc;
+                    logic own, take, wr;                                 // take: its entry is at hand
+                    mv_ent_t e;
                     rr = cm_row0 + MIW'(cm_r); cc = cm_col0 + MIW'(cm_c);
-                    if (rr >= hdr.mi_rows || cc >= hdr.mi_cols) begin
-                        // outside the frame: nothing to read (RefFrames None)
-                        if (cm_c + 3'd1 < cm_nc) cm_c <= cm_c + 3'd1;
-                        else begin cm_c <= 3'd0; if (cm_r + 3'd1 < cm_nr) cm_r <= cm_r + 3'd1; else st <= S_RBC; end
-                    end else if (rr >= br && rr < br + MIW'(bh4) && cc >= bc && cc < bc + MIW'(bw4)) begin
-                        // the block's own 4x4s (not in mv_mem yet): its own motion, never intra here
-                        if (cm_r < cm_ur && cm_c < cm_uc)
-                            cmv[76 * cm_u +: 76] <= {interp[1], interp[0], 16'(mv1_col), 16'(mv1_row), 16'(mv_col), 16'(mv_row), rf1, rf0};
-                        if (cm_c + 3'd1 < cm_nc) cm_c <= cm_c + 3'd1;
-                        else begin cm_c <= 3'd0; if (cm_r + 3'd1 < cm_nr) cm_r <= cm_r + 3'd1; else st <= S_RBC; end
-                    end else begin
-                        nb_row <= rr; nb_col <= cc; st <= S_CMV_W;
+                    own = (rr >= br && rr < br + MIW'(bh4) && cc >= bc && cc < bc + MIW'(bw4));     // not in mv_mem yet; never intra here
+                    e = nbr_ent; wr = nbr_written; take = (st == S_CMV_P);
+                    if (st == S_CMV) begin
+                        if (rr >= hdr.mi_rows || cc >= hdr.mi_cols) begin take = 1'b1; wr = 1'b0; end      // outside the frame (RefFrames None)
+                        else if (own) begin
+                            take = 1'b1; wr = 1'b1;
+                            e.interp1 = interp[1]; e.interp0 = interp[0]; e.mv1_col = 16'(mv1_col); e.mv1_row = 16'(mv1_row);
+                            e.mv_col = 16'(mv_col); e.mv_row = 16'(mv_row); e.ref1 = rf1; e.ref0 = rf0;
+                        end
+                        else if (avail_u && rr == br - MIW'(1) && cc == bc) begin take = 1'b1; wr = 1'b1; e = a_ent; end
+                        else if (avail_l && rr == br && cc == bc - MIW'(1)) begin take = 1'b1; wr = 1'b1; e = l_ent; end
                     end
+                    if (take) begin
+                        st <= S_CMV;
+                        if (wr && !own && e.ref0 == R_INTRA) cmv_intra <= 1'b1;
+                        if (wr && cm_r < cm_ur && cm_c < cm_uc)
+                            cmv[76 * cm_u +: 76] <= {e.interp1, e.interp0, e.mv1_col, e.mv1_row, e.mv_col, e.mv_row, e.ref1, e.ref0};
+                        if (cm_c + 3'd1 < cm_nc) cm_c <= cm_c + 3'd1;
+                        else begin cm_c <= 3'd0; if (cm_r + 3'd1 < cm_nr) cm_r <= cm_r + 3'd1; else st <= S_RBC; end
+                    end else begin nb_row <= rr; nb_col <= cc; st <= S_CMV_W; end
                 end
                 S_CMV_W: st <= S_CMV_W2;
                 S_CMV_W2: st <= S_CMV_P;
-                S_CMV_P: begin
-                    if (nbr_written) begin
-                        if (nbr_ent.ref0 == R_INTRA) cmv_intra <= 1'b1;
-                        if (cm_r < cm_ur && cm_c < cm_uc)
-                            cmv[76 * cm_u +: 76] <= {nbr_ent.interp1, nbr_ent.interp0, nbr_ent.mv1_col, nbr_ent.mv1_row,
-                                                                                nbr_ent.mv_col, nbr_ent.mv_row, nbr_ent.ref1, nbr_ent.ref0};
-                    end
-                    if (cm_c + 3'd1 < cm_nc) begin cm_c <= cm_c + 3'd1; st <= S_CMV; end
-                    else begin cm_c <= 3'd0; if (cm_r + 3'd1 < cm_nr) begin cm_r <= cm_r + 3'd1; st <= S_CMV; end else st <= S_RBC; end
-                end
-                S_RBC: if (!mvm_busy) begin
+                S_RBC: if (!mvm_busy && tx_free) begin             // tx_free: the block before may have ended with its last transform block waiting
                     // the block record is complete here (everything but the residual): publish it for the
                     // reconstruction stage before the transform blocks stream out; the motion info goes to mv_mem
                     mvm_we <= 1'b1;
@@ -1847,10 +1846,8 @@ module blk_syntax
                     tb_post = 1'b1; tb_adv = 1'b1;
                     if (leaf_mode) leaf_tt[leaf_rd[5:0]] <= all_zero ? 4'd0 : p_txtype;       // TxTypes of the leaf
                 end
-                // ---- block end
-                S_END: if (tx_free) begin
-                    if (has_pal) st <= S_HOLD; else begin blk_done <= 1'b1; st <= S_IDLE; end
-                end
+                // ---- a palette block's end (any other: res_pe)
+                S_END: if (tx_free) st <= S_HOLD;
                 S_HOLD: if (blk_ack) begin blk_done <= 1'b1; st <= S_IDLE; end      // waits for a free colour-map slot (tile_engines)
                 // ---- literal reader: lit_n equiprobable bools, MSB first
                 S_LIT: begin
@@ -1956,7 +1953,8 @@ module blk_syntax
                 end
                 else if (wchunks2 && !chunk_x) chunk_x <= 1'b1;
                 else if (hchunks2 && !chunk_y) begin chunk_x <= 1'b0; chunk_y <= 1'b1; end
-                else st <= S_END;
+                else if (has_pal) st <= S_END;
+                else begin blk_done <= 1'b1; st <= S_IDLE; end      // the last transform block has been posted; tile_syntax waits for it at a superblock's end
             end
         end
     end
@@ -1965,6 +1963,6 @@ module blk_syntax
     // next transform block, a palette block held): simulation
     // profiling, read through the hierarchy by tile_syntax's entropy profile (K60-186)
     logic prof_wait;
-    assign prof_wait = ((st == S_TX_EMIT) && !tx_free) || (st == S_TX_B) || (st == S_HOLD) || ((st == S_END) && !tx_free);
+    assign prof_wait = ((st == S_TX_EMIT) && !tx_free) || (st == S_TX_B) || (st == S_HOLD) || (((st == S_END) || (st == S_RBC && !mvm_busy)) && !tx_free);
 `endif
 endmodule

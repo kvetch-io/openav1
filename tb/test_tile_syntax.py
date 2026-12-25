@@ -666,6 +666,10 @@ async def tile_vs_model(dut):
                     for t, j in enumerate(grp):
                         r1, s1 = [[], []], ([[], []] if TWIN_SYMS else None)
                         alone.append(await run_tiles([j], [decs[t]], decs[t], f"{tag0}: tile {tl[j]} alone", r1, s1))
+                        # compared kind by kind: where a block's end falls among its transform blocks' records depends on
+                        # when those are taken (K60-231)
+                        for x in (raw[t], r1[0]):
+                            x.sort(key=lambda e: e[0])
                         assert not r1[1] and len(r1[0]) == len(raw[t]), f"{tag0}: {len(raw[t])} records of tile {tl[j]} in the pair, {len(r1[0])} alone"
                         bad = next((i for i, (x, y) in enumerate(zip(raw[t], r1[0])) if x != y), None)
                         assert bad is None, f"{tag0}: record {bad} of tile {tl[j]}: in the pair {raw[t][bad]}, alone {r1[0][bad]}"
@@ -763,6 +767,14 @@ def own_clocks(dut):
     return sum(int(dut.prof_clk[i].value) for i in range(3, len(PROF_CLK)) if i != 9)     # as tile_syntax's p_own: no wait, no tile start or end
 
 
+async def watch_blocks(dut, tile_of, seen):
+    while True:
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        if int(dut.blk_done.value):
+            seen.append((tile_of(), int(dut.blk_rec.value)))
+
+
 async def collect(dut, dec, tag0, stats, raw=None):
             tile_of = (lambda: int(dut.tile.value)) if hasattr(dut, "tile") else (lambda: 0)
             pal_slot = 0                           # colour-map slots are used in turn from the tile start (K60-213)
@@ -773,8 +785,12 @@ async def collect(dut, dec, tag0, stats, raw=None):
             own0 = own_clocks(dut)
             cycles = 0
             idle = 0
-            acked = False                          # the clock that took an acknowledgement is looked at too: the engine goes
-            while True:                            # on in it, and a block may end there (blk_done is one clock long, K60-41)
+            # a block may end while its last transform block's record waits, or its coefficients are popped below (K60-231):
+            # blk_done, one clock long, has its own watcher
+            seen = []
+            watcher = cocotb.start_soon(watch_blocks(dut, tile_of, seen))
+            acked = False                          # the clock that took an acknowledgement is looked at too: the engine goes on in it
+            while True:
                 if not acked:
                     await RisingEdge(dut.clk)
                 acked = False
@@ -834,9 +850,10 @@ async def collect(dut, dec, tag0, stats, raw=None):
                     dut.blk_ack.value = 0
                     acked = True
                     continue
-                if int(dut.blk_done.value):
+                while seen:
                     idle = 0
-                    got = blk_views(unpack(BLK_FIELDS, int(dut.blk_rec.value)))
+                    blk_tile, blk_bits = seen.pop(0)
+                    got = blk_views(unpack(BLK_FIELDS, blk_bits))
                     assert blk_i < len(dec.blocks), f"{tag0}: RTL produced extra block {got}"
                     m = dec.blocks[blk_i]
                     exp = dict(r=m["r"], c=m["c"], bsize=m["size"], skip=m["skip"], seg=m["seg"], lossless=m["lossless"],
@@ -883,7 +900,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
                     bad = {k: (gsigned[k], exp[k]) for k in exp if gsigned[k] != exp[k]}
                     assert not bad, f"{tag0} block {blk_i} at ({m['r']},{m['c']}) size {m['size']}: mismatches (rtl, model) {bad}"
                     if raw is not None:
-                        raw[tile_of()].append(("blk", as_raw("blk", int(dut.blk_rec.value))))
+                        raw[blk_tile].append(("blk", as_raw("blk", blk_bits)))
                     blk_i += 1
                     stats["blocks"] += 1
                     # inter blocks over 64 samples with a residual: the only ones with several max-tx units in the transform-size walk
@@ -961,6 +978,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
                     stats["txblocks"] += 1
                 if done:
                     break
+            watcher.cancel()
             assert int(dut.cq_count.value) == 0, f"{tag0}: {int(dut.cq_count.value)} entries left in the coefficient store after {cq_popped}"
             assert blk_i == len(dec.blocks), f"{tag0}: RTL emitted {blk_i} blocks, model {len(dec.blocks)}"
             assert tx_i == len(dec.tx_recs), f"{tag0}: RTL emitted {tx_i} tx blocks, model {len(dec.tx_recs)}"
