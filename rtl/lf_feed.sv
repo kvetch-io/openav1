@@ -33,7 +33,6 @@ module lf_feed
     // mode info (mi_store, registered reads)
     output logic [MIW-1:0]  rd_row, rd_col,
     input  mi_lf_t          rd_info,
-    output logic [1:0]      txr_plane,
     output logic [MIW-1:0]  txr_row, txr_col,
     input  logic [4:0]      txr_sz,
     // row store: block (row, col) of the band, data the next clock
@@ -67,7 +66,6 @@ module lf_feed
     assign bk_re = issue; assign bk_row = i_row; assign bk_col = CW'(i_col);
     assign rd_row = (row0 + (MIW'(i_row) << sub_y)) | MIW'(sub_y);
     assign rd_col = (MIW'(i_col) << sub_x) | MIW'(sub_x);
-    assign txr_plane = plane;
     assign txr_row = (row0 >> sub_y) + MIW'(i_row);
     assign txr_col = MIW'(i_col);
     // ---------------------------------------------------------------- queue of blocks with their mode info

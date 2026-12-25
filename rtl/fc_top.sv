@@ -37,7 +37,6 @@ module fc_top
     // per plane: mode info for the deblock stage
     output logic [2:0][MIW-1:0]   rd_row, rd_col,
     input  mi_lf_t [2:0]          rd_info,
-    output logic [2:0][1:0]       txr_plane,
     output logic [2:0][MIW-1:0]   txr_row, txr_col,
     input  logic [2:0][4:0]       txr_sz,
     // per plane: mode info for the CDEF stage
@@ -46,7 +45,6 @@ module fc_top
     output logic [2:0][SBW-1:0]   cdr_row64, cdr_col64,
     input  logic [2:0][3:0]       cdr_val,
     // per plane: restoration unit records
-    output logic [2:0][1:0]       lrr_plane,
     output logic [2:0][SBW-1:0]   lrr_row, lrr_col,
     input  lr_rec_t [2:0]         lrr_rec,
     // per plane: the final line segments (out_hold: see fc_plane)
@@ -86,12 +84,12 @@ module fc_top
             .band_start_i(band_start && p_act[p]), .row0_i(row0), .n_blk_i(p == 0 ? n_blk : n_blk_c), .n_col_i(p == 0 ? n_col_y : n_col_c),
             .first_band_i(first_band), .last_band_i(last_band), .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
             .bk_re(bk_re[p]), .bk_row(bk_row[p]), .bk_col(bk_col[p]), .bk_data(bk_data[p]),
-            .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_info(rd_info[p]), .txr_plane(txr_plane[p]), .txr_row(txr_row[p]), .txr_col(txr_col[p]),
+            .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_info(rd_info[p]), .txr_row(txr_row[p]), .txr_col(txr_col[p]),
             .txr_sz(txr_sz[p]), .rd2_row(rd2_row[p]), .rd2_col(rd2_col[p]), .rd2_skip(rd2_skip[p]),
             .cdr_row64(cdr_row64[p]), .cdr_col64(cdr_col64[p]), .cdr_val(cdr_val[p]),
             .yd_row(yd_row[p]), .yd_col(yd_col[p]), .yd(yd[p]), .dw_we(dw_we[p]), .dw_row(dw_row[p]), .dw_col(dw_col[p]), .dw_info(dw_info[p]),
             .cd_col(cd_col[p]), .cd_hold(cd_hold[p]),
-            .lrr_plane(lrr_plane[p]), .lrr_row(lrr_row[p]), .lrr_col(lrr_col[p]), .lrr_rec(lrr_rec[p]),
+            .lrr_row(lrr_row[p]), .lrr_col(lrr_col[p]), .lrr_rec(lrr_rec[p]),
             .out_hold(out_hold[p]), .out_valid(out_valid[p]), .out_line(out_line[p]), .out_n4(out_n4[p]), .out_col(out_col[p]), .out_y(out_y[p]));
     end endgenerate
 
