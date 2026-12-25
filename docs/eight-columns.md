@@ -2,8 +2,8 @@
 
 Status 2026-12-24: design (b) was chosen and is built, in simulation. Four engines take two tiles each
 (`tile_syntax`, `tile_engines`, `dec_top`, `dec_host` with `TPE = 2`), the host pairs the columns by coded size, and the
-first 8-column 2160p frame is bit-exact through `dec_host` (section 13). Not done: a card image (the wrapper and the
-build scripts of `fpga/u200` do not pass `TPE`), the gate-level replay, a run on the card.
+first 8-column 2160p frames are bit-exact through `dec_host` (section 13). An image is built with `build.sh --tpe 2`.
+Not done yet: the gate-level replay with `TPE = 2` (recorded, running; its first try found a fault of the bench, BUG-72) and a run on the card.
 Sections 1 to 9 are the pricing of 2026-12-18, before anything was built; where the build proved them wrong they say so.
 
 ## 1. The question
@@ -340,6 +340,9 @@ the control registers are at rest, and overwrites every register NOT listed as k
 scrubbed until somebody lists it. Not covered: the read pipelines of the two band memories, and `coef_rd`'s stack
 memory (`u_stk`, which the simulator does not expose).
 
+Checked again on 6f72da8 (batch 27, with K60-211 and K60-221 in these modules): the scrub bench finds 517 registers
+(36,306 bits), 87 checked at rest, and passes on its three streams.
+
 ## 11. Proof
 
 `tb/test_tile_syntax.py` on `tile_syntax` alone with `TPE=2`. Every record and coefficient of a pair is compared with the
@@ -442,7 +445,7 @@ to see how far the flow wanders by itself. Figures in `logs/chipv.txt` and `~/ch
 - The longest path always ends in the decoded symbol (`c_sym`), a register the switch does not write.
 - All are above the 370 MHz the decoder is held to. The whole decoder was not synthesised; that is the figure to read before a merge.
 
-## 13. The integration: steps 1 to 7 done, image and card are left
+## 13. The integration: steps 1 to 7 done, card and gate replay are left
 
 Index everything outside the engine by **lane**: lane 2e + t is tile t of engine e, eight lanes for TE = 4 and TPE = 2.
 Byte FIFOs and columns belong to lanes. The host chooses which column goes to which lane (that is the pairing), under one rule: lane
@@ -493,8 +496,6 @@ Suites: `dec_top_pairs_screen`, `_inter`, `_tall`, `_limit`.
 runs compared: ten of `dec_top` and `dec_host` with one, two and four engines on the existing benches, four of the new
 bench with one column a lane.
 
-Not covered: the gate-level replay.
-
 ### Steps 5 and 7 as built (2026-12-24)
 
 **Registers with `TPE = 2`** (`rtl/dec_host.sv`'s header has the full list). With `TPE = 1` the map, CFG and the clocks are as before.
@@ -539,7 +540,7 @@ frame before it. Two earlier runs asked for frames 4 and 5 of a 500-frame file a
 **Planted faults.** Order register ignored, order written during a row, columns written during a row: the simulation stops.
 The CDF save from a wrong lane passed two one-frame pictures and fails on te4_tall frame 0 (saved CDFs differ). End of
 stream given to every lane at once passed three pictures with the 1024-word byte FIFOs, because the host keeps them
-filled; with two-word FIFOs (`FIFO_LW=1`) the tile row never ends. The nightly suites `dec_host_lanes_gen` (two-word
+filled; with two-word FIFOs (`FIFO_LW=1`) the tile row stands still. The nightly suites `dec_host_lanes_gen` (two-word
 FIFOs) and `dec_host_lanes` (te4_tall) are the two that see these; `host_lanes_unit` is the pairing.
 
 **Chip synthesis** (nangate45, before placement, against 17b163d):
@@ -553,7 +554,67 @@ FIFOs) and `dec_host_lanes` (te4_tall) are the two that see these; `host_lanes_u
 
 The worst path stays inside the engines. The arbiter's own logic, with the walk through the lane table, needs 1.314 ns at 17b163d,
 1.386 with `TPE = 1` and 1.561 with `TPE = 2`. `TPE = 2` adds 1.48 Mbit of memory.
-The whole decoder with `TPE = 1` and 2 is being synthesised.
+
+The whole decoder (`bin/chip_synth.sh decoder --no-repair-timing`; path group clk, `tools/chip_ends.py`, as the scoreboard reads it):
+
+| | 17b163d | `TPE = 1` | `TPE = 2` |
+|---|---:|---:|---:|
+| worst path, ns (MHz) | 2.553 (392) | 2.553 (392) | 2.560 (391) |
+| where it ends | `u_rc` `u_ws` (warp setup) | the same path | `u_lr` `u_ab1` (loop restoration) |
+| `u_ts` own logic (arbiter, lane table), ns | 1.799 | 1.791 | 1.705 |
+| `dec_host` own logic, ns | 1.423 | 1.505 | 1.423 |
+| NAND2-equivalents, M | 7.858 | 7.862 | 7.885 |
+| flip-flops | 381,146 | 381,160 | 382,795 |
+| memory macros, Mbit | 274.30 | 274.30 | 275.91 |
+
+Neither of the two worst paths is in logic this work touched; the 0.007 ns between them says nothing about `TPE`.
+`sta_summary.txt` gives -1.736 ns for 17b163d. That is a path of the double clock against half the period (it needs 2.236 ns); adding
+the full period to it, 2.736 ns, is wrong.
+
+### Step 8: image, memories, gate (2026-12-24)
+
+**Image.** `fpga/u200/build.sh --tpe 2` (default 1), for both cards. `TPE` is named in the configuration line and the `decoder:` line
+only when it is 2. With the default, the command and all inputs of `build.tcl` equal those of 17b163d but for one new variable,
+`U200_TPE=1`; the block design differs by the new parameter of `dec_host_v`, at 1. `--bd-only` passes for the U200 at 1 and 2 and the
+U250 at 2. The host needs nothing more: `identify()` reads `TPE` from CFG and `window_ok` then takes eight columns.
+
+**Memories** (Vivado out of context, xcu200, `TE = 4`, the image's options):
+
+| | `TPE = 1` | `TPE = 2` | more |
+|---|---:|---:|---:|
+| `tile_engines` block RAM tiles | 312 | 366 | 54 (13.5 an engine, the second CDF set) |
+| `dec_host` byte FIFOs, block RAM tiles | 4 | 8 | 4 |
+| URAM | 192 | 192 | 0 |
+| LUTs, both together | 188,933 | 203,069 | 14,136 |
+| LUTs as memory | 18,296 | 18,296 | 0 |
+
+Added to the routed images of 17b163d:
+
+| card | block RAM | URAM | LUTs |
+|---|---|---|---|
+| U200 | 1605.5 -> 1663.5 of 2160 (74.3 -> 77.0 %) | 86.7 %, unchanged | 53.5 -> 54.7 % |
+| U250 | 1605.5 -> 1663.5 of 2688 (59.7 -> 61.9 %) | 65.0 %, unchanged | 36.6 -> 37.4 % |
+
+It fits both. The U200 is the tighter one: its three dies hold 69, 74 and 80 % of their block RAM today. Timing is not predicted by this.
+
+**Gate-level replay.** `PFOPTS="--tpe 2"` makes `bin/gate.sh` build the decoder with one engine of two columns, and adds two Argon
+streams with rows of two columns (test8776_5417_882, 8 and 10 bit; test2514, 10 bit). It stops if no recording starts a row on lane 1.
+The rerun b27tpe2b (de361b0: 6f72da8 with the bench's fix) has all
+eight recordings, 13 tile rows with a second lane and the once-failing frame 6 among them; the netlist replay is still
+to come (`~/measure1080/pf_gateb27tpe2c.txt`, the same commit, synth and recordings with the older Verilator suite: the new one cannot build the netlist): nothing has been replayed with `TPE = 2` yet.
+
+**What the first full gate found (BUG-72): a fault of the bench.** Gate b27tpe2 on 6f72da8 stopped in the recording of test8776: frame 6
+differed from the model in 18,709 samples. It is not the pairing: `TE = 2, TPE = 1` on main (17b163d) gives the same samples.
+Frame 5 is a super-res picture (91 -> 181) and frame 6 reads it. `test_dec_host_inter` upscaled it a second time before the model used
+it as a reference; the RTL reads its own flushed picture, which is right. With the bench mended, the model's 18 shown frames are all in
+dav1d's output; before, 7 were not. No suite and no gate stream had an inter frame that reads a flushed super-res picture;
+`dec_host_superres_ref` and `dec_host_superres_ref8` do.
+
+**A tile row that stands still** now fails with its name: the bench's two watchdogs give the lanes and the bytes pushed, and
+`dec_host_lanes_gen` sets them to 64,000 clocks without a freed FIFO word (`TS_IDLE_MAX`) and 256,000 clocks after the last byte (`TS_DONE_MAX`). The planted
+end-of-stream fault fails in two minutes. (The default, 6.4 M clocks, would also have named it, after hours.)
+
+**Card run.** `bin/ctc_card.sh --card u250`: the 16 streams of the AOM test set that a four-column image refuses.
 
 Still to measure: 8-column frames on the card; whether the row store must be doubled (section 6: 0.2 to 5 % of the
 rows of two neighbours do not fit); pairing by size against neighbours.

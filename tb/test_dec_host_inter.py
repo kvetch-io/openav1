@@ -690,7 +690,10 @@ async def dec_host_inter_vs_model(dut):
                     i = badrows[0] if badrows else 0
                     assert not badrows, (f"{tag}: saved CDF area: {len(badrows)} of {M.ROWS} rows differ from the model's saved rows; first row {i}: "
                                          f"card {int.from_bytes(c_cdf[32 * i: 32 * i + 32], 'little'):062x} model {int.from_bytes(m_cdf[32 * i: 32 * i + 32], 'little'):062x}")
-            planes_ref = TI.ref_planes_of(th0, planes)
+            # the final picture is the reference, as the flush left it: planes comes from model_filters, already upscaled (7.16).
+            # Until 2026-12-24 it went through TI.ref_planes_of, which upscales unless TS_STAGE=lr; nobody sets that here, so the
+            # model predicted from a super-res picture upscaled twice and the RTL, which was right, failed (BUG-72, test8776)
+            planes_ref = planes
             entry = store_entry(th0, ph, planes_ref, None if os.environ.get("TS_REFS_FROM_MODEL") == "1" else layout, fi)
             if not model_only:
                 # the slot's areas for later frames (7.20): the map is this frame's unless it kept the previous one verbatim;
