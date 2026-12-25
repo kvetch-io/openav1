@@ -340,7 +340,7 @@ module dec_top
     // the chroma lane's two write streams (recon_top / mc_lane, K60-105): the second is the next group of the first's line
     logic fb4c_we, fb4d_we; logic [1:0] fb4c_plane; logic [FBX-1:0] fb4c_x, fb4d_x; logic [FBY-1:0] fb4c_y; logic [47:0] fb4c_wdata, fb4d_wdata; logic [3:0] fb4c_be;
     logic fb4b_we; logic [1:0] fb4b_plane; logic [FBX-1:0] fb4b_x; logic [FBY-1:0] fb4b_y; logic [47:0] fb4b_wdata;   // reconstruction's second 4-wide write of a cycle
-    logic fb_edge, el_sel; logic [11:0] el_rdata; logic [47:0] el_rdata4;   // intra edge reads from the unfiltered last-line copy (edge_line)
+    logic fb_edge, el_sel, el_sel1; logic [11:0] el_rdata; logic [47:0] el_rdata4;   // intra edge reads from the unfiltered last-line copy (edge_line)
     logic mi_blk_we, mi_blk_busy, mi_tx_we, mi_tx_busy; logic [MIW-1:0] mi_blk_r, mi_blk_c, mi_tx_row, mi_tx_col; logic [5:0] mi_blk_bw4, mi_blk_bh4;
     mi_lf_t mi_blk_data; logic [1:0] mi_tx_plane; logic [4:0] mi_tx_w4, mi_tx_h4, mi_tx_sz;
     logic mi_cd_clr, mi_cd_we; logic [SBW-1:0] mi_cd_row64, mi_cd_col64; logic [3:0] mi_cd_mask; logic [2:0] mi_cd_idx;
@@ -409,7 +409,7 @@ module dec_top
                                             .we_c(fb4c_we), .be_c(fb4c_be), .wplane_c(fb4c_plane), .wx_c(fb4c_x), .wy_c(fb4c_y), .wdata_c(fb4c_wdata), .we_d(fb4d_we), .wx_d(fb4d_x), .wdata_d(fb4d_wdata),
                                             .we16(fb16_we), .be16(fb16_be), .wplane16(fb16_plane), .wx16(fb16_x), .wy16(fb16_y), .wdata16(fb16_wdata),
                                             .re(fb_re && fb_edge), .rplane(fb_plane), .rx(fb_x), .ry(fb_y),
-                                            .sel(el_sel), .rdata(el_rdata), .rdata4(el_rdata4));
+                                            .sel_early(el_sel1), .sel(el_sel), .rdata(el_rdata), .rdata4(el_rdata4));
 `ifndef SYNTHESIS
     // sim only: how many intra edge reads the copy answered in the frame, and how many of those differ from what the
     // frame memory returned for the same request (= reads of a sample reconstruction has since overwritten)
@@ -681,30 +681,41 @@ module dec_top
     logic [MIW-1:0] rs_row0; logic rs_ssy;
     always_ff @(posedge clk) begin rs_row0 <= fc_row_first; rs_ssy <= hdr.ssy; end
 `ifndef SYNTHESIS
-    logic [191:0] sh_data; logic [15:0] sh_stale; logic sh_conf, sh_coll, sh_late;  // K60-245 shadow, below
+    logic [15:0] sh_stale; logic sh_lost, sh_coll, sh_late;                          // the comparison below
 `endif
+    // reconstruction's reads, answered by the row store too (K60-254); in this step the data goes to the comparison only
+    logic rs_kill;
+`ifdef SYNTHESIS
+    assign rs_kill = el_sel1;
+`else
+    assign rs_kill = el_sel1 && (u_rs.sh_fault != 3);
+`endif
+    logic [11:0] rs_rdata; logic [47:0] rs_rdata4; logic [191:0] rs_rdata16;
     fc_rstore #(.FBX(FBX), .FBY(FBY), .CW(FCW), .CWC(FRAME_WIN > 0 ? FCW - 1 : FCW), .RBY(6), .RBC(FRAME_WIN > 0 ? 5 : 6)) u_rs (.clk, .ssy(rs_ssy),
         .we(w_rc_we), .be(w_rc_be), .wplane(w_rc_pl), .wx(w_rc_x), .wy(w_rc_y), .wdata(w_rc_d),
         .we_b(fb4b_we), .wplane_b(fb4b_plane), .wx_b(fb4b_x), .wy_b(fb4b_y), .wdata_b(fb4b_wdata),
         .we_c(fb4c_we), .be_c(fb4c_be), .wplane_c(fb4c_plane), .wx_c(fb4c_x), .wy_c(fb4c_y), .wdata_c(fb4c_wdata), .we_d(fb4d_we), .wx_d(fb4d_x), .wdata_d(fb4d_wdata),
         .we16(fb16_we), .be16(fb16_be), .wplane16(fb16_plane), .wx16(fb16_x), .wy16(fb16_y), .wdata16(fb16_wdata),
         .row0(rs_row0), .bk_re, .bk_row, .bk_col, .bk_data
+        , .rc_re(fb_re), .rc_r16(fb_r16), .rc_plane(fb_plane), .rc_x(fb_x), .rc_y(fb_y), .rc_kill(rs_kill), .rc_rdata(rs_rdata), .rc_rdata4(rs_rdata4), .rc_rdata16(rs_rdata16)
 `ifndef SYNTHESIS
-        , .sh_clr(rst || frame_start), .sh_sb128(hdr.sb128), .sh_re(fb_re), .sh_be(u_rc.sh_be), .sh_plane(fb_plane), .sh_x(fb_x), .sh_y(fb_y), .sh_stale, .sh_data, .sh_conf, .sh_coll, .sh_late
+        , .sh_clr(rst || frame_start), .sh_sb128(hdr.sb128), .sh_be(u_rc.sh_be), .rc_lost(sh_lost), .sh_stale, .sh_coll, .sh_late
 `endif
         );
 `ifndef SYNTHESIS
     // K60-245 shadow (simulation only): every read of fb0 answered by the row store too and compared, sample by sample of
     // those the reader uses; and the counts the design note needs. Readers: recon_top sh_kind; 1 = an edge read edge_line answers.
     localparam string SHN [6] = '{"edge", "edge_line", "cfl", "add", "ibc", "blend"};
+    logic         sh2_lost;                          // the chain had the bank: no data
     logic         sh1_v, sh2_v, sh1_r16, sh2_r16; logic [2:0] sh1_k, sh2_k; logic [15:0] sh1_be, sh2_be; logic [1:0] sh1_xp, sh2_xp;
     logic [SBW-1:0] sh1_row, sh2_row, sh_cur, sh1_cur, sh2_cur; logic [1:0] sh1_pl; logic [FBX-1:0] sh1_x, sh2_x; logic [FBY-1:0] sh1_y, sh2_y;
-    logic [191:0] sh_ref; int sh_back;
+    logic [191:0] sh_ref, sh_data; int sh_back;
     int sh_nou [6], sh_n [6], sh_smp [6], sh_b1 [6], sh_b2 [6], sh_bo [6], sh_bad [6], sh_cf [6], sh_cl [6], sh_ahead, sh_nlate, sh_nbk, sh_hibc, sh_clk;
     assign sh_back = 32'(sh2_cur) - 32'(sh2_row);
     int sh_lim; assign sh_lim = (u_rs.sh_fault == 2) ? 1000 : 32'(rs_rows);   // +sh_fault=2: rows the store no longer has are checked too (must fire)
     always_comb begin
         sh_ref = sh2_r16 ? fb_rdata16 : (192'(fb_rdata4) << (48 * sh2_xp));
+        sh_data = sh2_r16 ? rs_rdata16 : (192'(rs_rdata4) << (48 * sh2_xp));
     end
     always_ff @(posedge clk) begin
         if (rst || frame_start) begin
@@ -716,11 +727,14 @@ module dec_top
             if (ev_valid_rc && ev_pop && ev_kind == 2'd2) sh_cur <= sb_pop_row;
             sh1_v <= fb_re; sh1_k <= (u_rc.sh_kind == 3'd0 && fb_edge && u_el.is_last(fb_plane, fb_y)) ? 3'd1 : u_rc.sh_kind; sh1_be <= u_rc.sh_be; sh1_r16 <= fb_r16; sh1_xp <= fb_x[3:2]; sh1_pl <= fb_plane;
             sh1_row <= SBW'(fb_y >> ((hdr.sb128 ? 7 : 6) - 32'((fb_plane != 2'd0) && hdr.ssy))); sh1_cur <= sh_cur; sh1_x <= fb_x; sh1_y <= fb_y;
-            sh2_v <= sh1_v; sh2_k <= sh1_k; sh2_be <= sh1_be; sh2_r16 <= sh1_r16; sh2_xp <= sh1_xp; sh2_row <= sh1_row; sh2_cur <= sh1_cur; sh2_x <= sh1_x; sh2_y <= sh1_y;
+            sh2_v <= sh1_v; sh2_lost <= sh_lost; sh2_k <= sh1_k; sh2_be <= sh1_be; sh2_r16 <= sh1_r16; sh2_xp <= sh1_xp; sh2_row <= sh1_row; sh2_cur <= sh1_cur; sh2_x <= sh1_x; sh2_y <= sh1_y;
             if (sh1_v) begin
                 if (sh1_k > 3'd5) $fatal(1, "[nofb0] a read of the frame memory by nobody on the list (x %0d y %0d)", sh1_x, sh1_y);
                 if (sh1_be == '0) sh_nou[sh1_k] <= sh_nou[sh1_k] + 1;
-                if (sh_conf && sh1_be != '0) sh_cf[sh1_k] <= sh_cf[sh1_k] + 1;
+                if (sh_lost && sh1_be != '0) sh_cf[sh1_k] <= sh_cf[sh1_k] + 1;
+                // the two readers never want one bank of a plane in the same clock; a block copy may, until the chain waits
+                // for it (docs/no-fb0.md, step 3)
+                if (sh_lost && sh1_k != 3'd4) $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d plane %0d (row %0d): the filter chain reads the same bank of the row store", $time, SHN[sh1_k], sh1_x, sh1_y, sh1_pl, sh1_row);
                 if (sh_coll) sh_cl[sh1_k] <= sh_cl[sh1_k] + 1;
             end
             if (sh2_v && !frame_start) begin
@@ -734,7 +748,9 @@ module dec_top
                 // the check that needs no second store: every sample used was written in this frame, at this line
                 if (sh2_k != 3'd1 && sh_back < sh_lim && |(sh2_be & sh_stale))
                     $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d (row %0d, reconstruction in row %0d): samples %h of %h overwritten or not yet written", $time, SHN[sh2_k], sh2_x, sh2_y, sh2_row, sh2_cur, sh2_be & sh_stale, sh2_be);
-                if (sh2_k != 3'd1 && sh_back < sh_lim)
+                if (sh2_k != 3'd1 && sh_back < sh_lim && !sh2_lost && !sh2_r16 && rs_rdata !== rs_rdata4[12 * sh2_x[1:0] +: 12])
+                    $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d: the row store's one sample is not the group's", $time, SHN[sh2_k], sh2_x, sh2_y);
+                if (sh2_k != 3'd1 && sh_back < sh_lim && !sh2_lost)
                     for (int l = 0; l < 16; l++) if (sh2_be[l] && sh_ref[12 * l +: 12] !== sh_data[12 * l +: 12]) begin
                         sh_bad[sh2_k] <= sh_bad[sh2_k] + 1;
                         if (!$test$plusargs("sh_nofatal"))

@@ -5,6 +5,9 @@ order inside the row and for all planes; after each row random blocks of that ro
 holds are read back through the band interface (row0 + bk_row) and compared, all planes at once and one at a time.
 After a row's groups, writes of an aligned run of 16 samples with one enable a sample (we16, K60-139) go over parts
 of it, alone or beside a chroma-lane write when the run is luma.
+Reconstruction's own read port (rc_*, K60-254) is read all along: while the row is written (the answer two clocks
+after the request, with every write of an earlier clock and none of a later one) and while the chain reads blocks of
+other rows in other banks, single samples, groups of four and runs of 16; killed requests must leave the chain alone.
 Env: RS_SEED, RS_ROWS (superblock rows, default 9: more than the ring), RS_W (luma width, default 144)."""
 import os
 import random
@@ -18,16 +21,42 @@ async def fc_rstore_vs_picture(dut):
     rng = random.Random(int(os.environ.get("RS_SEED", "1")))
     n_sb = int(os.environ.get("RS_ROWS", "9")); W = int(os.environ.get("RS_W", "144"))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_b", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16"):
+    for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_b", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16", "rc_re", "rc_r16", "rc_plane", "rc_x", "rc_y", "rc_kill"):
         getattr(dut, s).value = 0
     await ClockCycles(dut.clk, 2); await Timer(1, "ns")
-    stats = dict(wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0)
+    stats = dict(wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, rc_after_write=0)
     for ssy, sb in ((1, 64), (0, 64), (1, 128)):
         dut.ssy.value = ssy
         ssx = 1                                               # the store does not care about the chroma width
         pw = [W, W >> ssx, W >> ssx]; sbh = [sb, sb >> ssy, sb >> ssy]
         ring = [64 * 4, 32 * 4, 32 * 4]                       # lines the ring holds (RBY = 6, RBC = 5)
         pic = [dict() for _ in range(3)]                      # (y, x) -> sample
+        rcq = []                                              # reconstruction's reads in flight: [clocks to go, plane, x, y, r16, expected]
+
+        def rc_ask(p, x, y, r16, kill=False):
+            """A read request with the writes now on the ports; what the picture holds after them is NOT yet visible
+            to it, so the caller asks before it books the clock's writes."""
+            dut.rc_re.value = 1; dut.rc_r16.value = int(r16); dut.rc_plane.value = p; dut.rc_x.value = x; dut.rc_y.value = y
+            n, x0 = (16, x & ~15) if r16 else (4, x & ~3)
+            rcq.append([2, p, x, y, r16, None if kill else [pic[p].get((y, x0 + i)) for i in range(n)]])
+
+        async def clk():
+            """A clock; then the answers due."""
+            await RisingEdge(dut.clk); await Timer(1, "ns")
+            dut.rc_re.value = 0
+            dut.rc_kill.value = int(any(q[0] == 2 and q[5] is None for q in rcq))
+            await Timer(1, "ns")
+            for q in rcq:
+                q[0] -= 1
+            while rcq and rcq[0][0] == 0:
+                (_, p, x, y, r16, e) = rcq.pop(0)
+                if e is None:
+                    continue
+                v = int(dut.rc_rdata16.value) if r16 else int(dut.rc_rdata4.value)
+                for i, w in enumerate(e):
+                    assert w is None or (v >> (12 * i)) & 0xFFF == w, f"sb{sb} ssy{ssy} reconstruction's read, plane {p} x {x} y {y} r16 {r16}: sample {i} = {(v >> (12 * i)) & 0xFFF}, written {w}"
+                if not r16 and e[x & 3] is not None:
+                    assert int(dut.rc_rdata.value) == e[x & 3], f"rc_rdata plane {p} x {x} y {y}"
         for r in range(n_sb):
             todo = []
             for p in range(3):
@@ -76,21 +105,32 @@ async def fc_rstore_vs_picture(dut):
 
             A = ("we", "be", "wplane", "wx", "wy", "wdata"); B = ("we_b", "wplane_b", "wx_b", "wy_b", "wdata_b")
             C = ("we_c", "be_c", "wplane_c", "wx_c", "wy_c", "wdata_c"); D = ("we_d", None, "wx_d", None, "wdata_d")
+            last = None
             while lum or chr_:
                 for sig in ("we", "we_b", "we_c", "we_d"):
                     getattr(dut, sig).value = 0
+                # reconstruction reads something of the row it is writing (what is there before this clock's writes);
+                # often near the last write, to meet it in the write register
+                if rng.random() < 0.6:
+                    if last and rng.random() < 0.5:
+                        (p, y, g) = last; stats["rc_after_write"] += 1
+                    else:
+                        p = rng.randrange(3); y = rng.randrange(r * sbh[p], (r + 1) * sbh[p]); g = rng.randrange(pw[p] // 4)
+                    kill = rng.random() < 0.1
+                    rc_ask(p, 4 * g + rng.randrange(4), y, rng.random() < 0.4, kill); stats["rc_writing"] += 1; stats["rc_killed"] += kill
+                last = (lum or chr_)[0][:3]
                 if chr_ and (not lum or rng.random() < 0.5):
                     drive(chr_.pop(0), C, D); stats["lane"] += 1
                     if lum and rng.random() < 0.7:
                         drive(lum.pop(0), A, B); stats["lane_with_luma"] += 1
                 else:
                     drive((lum or chr_).pop(0), A, B)
-                await RisingEdge(dut.clk); await Timer(1, "ns")
+                await clk()
                 if rng.random() < 0.1:
                     for sig in ("we", "we_b", "we_c", "we_d"):
                         getattr(dut, sig).value = 0
                     dut.wdata.value = rng.getrandbits(48)
-                    await RisingEdge(dut.clk); await Timer(1, "ns")
+                    await clk()
             dut.we_c.value = 0; dut.we_d.value = 0
             dut.we.value = 0; dut.we_b.value = 0
             # writes 16 samples wide over parts of the row: any plane alone, or luma beside a chroma-lane write
@@ -109,11 +149,11 @@ async def fc_rstore_vs_picture(dut):
                     pc = rng.randrange(1, 3)
                     drive((pc, rng.randrange(r * sbh[pc], (r + 1) * sbh[pc]), rng.randrange(pw[pc] // 4), rng.randrange(1, 16)), C, D)
                     stats["wide_with_lane"] += 1
-                await RisingEdge(dut.clk); await Timer(1, "ns")
+                await clk()
             dut.we16.value = 0; dut.we_c.value = 0; dut.we_d.value = 0
             # one clock for the write register to empty: the chain reads a band only after its reconstruction is over, and
             # the store stops the simulation on a read of a word still in that register
-            await RisingEdge(dut.clk); await Timer(1, "ns")
+            await clk()
             # read back: bands = this row and older rows that are still inside every plane's ring
             for back in range(0, 4):
                 rr = r - back
@@ -123,17 +163,24 @@ async def fc_rstore_vs_picture(dut):
                 for _ in range(40):
                     which = rng.choice([[0], [1], [2], [0, 1, 2], [0, 1, 2]])
                     req = {}
+                    # a read of the row reconstruction is in, beside or right before the chain's in an older one; and one that
+                    # is killed, of the chain's own rows
+                    if back and rng.random() < 0.6:
+                        p = rng.randrange(3); y = rng.randrange(r * sbh[p], (r + 1) * sbh[p])
+                        rc_ask(p, rng.randrange(pw[p]), y, rng.random() < 0.5); stats["rc_chain"] += 1
+                    elif rng.random() < 0.3:
+                        p = rng.randrange(3); rc_ask(p, rng.randrange(pw[p]), rng.randrange(rr * sbh[p], (rr + 1) * sbh[p]), rng.random() < 0.5, True); stats["rc_killed"] += 1
                     for p in which:
                         req[p] = (rng.randrange(sbh[p] // 4), rng.randrange(pw[p] // 4))
                     dut.bk_re.value = sum(1 << p for p in which)
                     dut.bk_row.value = sum(req[p][0] << (6 * p) for p in which)
                     cw = len(dut.bk_col) // 3
                     dut.bk_col.value = sum(req[p][1] << (cw * p) for p in which)
-                    await RisingEdge(dut.clk); await Timer(1, "ns")
+                    await clk()
                     dut.bk_re.value = 0
                     if rng.random() < 0.3:                     # the data is held while no read is asked, whatever the address
                         dut.bk_row.value = rng.getrandbits(18); dut.bk_col.value = rng.getrandbits(cw * 3)
-                        await RisingEdge(dut.clk); await Timer(1, "ns")
+                        await clk()
                     got = int(dut.bk_data.value)
                     for p in which:
                         br, bc = req[p]
@@ -146,5 +193,5 @@ async def fc_rstore_vs_picture(dut):
                                 assert g == e, f"sb{sb} ssy{ssy} plane {p} superblock row {rr} (read after row {r}): sample ({y0 + l}, {4 * bc + c}) = {g}, written {e}"
                         stats["blocks"] += 1
                     stats["old_rows"] += back > 0; stats["together"] += len(which) == 3
-    assert stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000, stats
+    assert stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["rc_killed"] > 500, stats
     dut._log.info(f"OK: {stats}")
