@@ -65,7 +65,7 @@ WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
 # That is yosys. OpenROAD and OpenSTA run after it in containers ramq does not count, and stay below it: recon_top 6.6
 # against 11.7 to 14.4, fc_plane 2.4 against 17.7, tile_syntax 1.3 against 2.6 (anonymous memory, sampled every 3 s).
 # Until then recon_top reserved 50, itx2d 30 and the small blocks 8, and a batch's checks held the image and the gate back.
-GB = {'fc_plane': 22, 'cdef_stream': 20, 'recon_top': 18, 'itx2d': 8, 'mc_lane': 5, 'itx_unr': 5, 'tile_syntax': 5,
+GB = {'fc_top': 35, 'fc_plane': 22, 'cdef_stream': 20, 'recon_top': 18, 'itx2d': 8, 'mc_lane': 5, 'itx_unr': 5, 'tile_syntax': 5,
       'mc_filt': 4, 'lr_stream': 3}
 GB.update(dict.fromkeys("""ipred lf_stream blk_syntax mv_mem blk_ctx lr_sgr_f lr_sgr_ab lr_wiener_v lr_wiener_h sr_stream
     warp_setup cfl mv_stack itx_row coef_rd msac sym_path sym_seq rec_fifo ev_store pace_cnt pal_syntax lr_syntax lf_edge lf_feed
