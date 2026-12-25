@@ -3,7 +3,8 @@
 //
 // The decoder is two stages with a deep store between them: the tile engines, and reconstruction with all that is
 // behind it (prediction, transforms, the filter chain, the flush). The counters, all since the decoder's reset:
-//   own[e]   clocks engine e worked on its tile for itself: busy, not waiting for room behind it (stores, a colour-map slot) and
+//   own[e]   clocks engine e worked on its tile for itself: busy, not waiting for room behind it (stores, a colour-map slot,
+//            a band of the frame-state tables) and
 //            not out of bytes. The most of the lanes of a tile row is the time that row takes however fast everything behind the
 //            engines is; T_tile_busy less that (and less late_r) is the most a faster reconstruction could save.
 //   late[e]  how many clocks earlier engine e would be where it is, had its bytes always been there. A clock without
