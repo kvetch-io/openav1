@@ -165,7 +165,7 @@ async def wait_busy_low(dut, sig, tag):
 async def mv_stack_vs_model(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("rst", "mvm_we", "mvm_r", "mvm_c", "mvm_bw4", "mvm_bh4", "mvm_data", "mvm_clr", "clr_row", "clr_n", "mf_we",
-              "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "start", "r", "c", "bs", "ref0", "ref1", "is_comp", "hdr", "ihdr"):
+              "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "idle", "pre", "start", "r", "c", "bs", "ref0", "ref1", "is_comp", "hdr", "ihdr"):
         getattr(dut, s).value = 0
     dut.rst.value = 1
     await ClockCycles(dut.clk, 4)
@@ -178,6 +178,7 @@ async def mv_stack_vs_model(dut):
     stats = dict(blocks=0, compound=0, found=0, tmv=0, n0=0, n1=0, comp_n2=0, sb128=0, subtile=0)
     for seed in seeds:
         rnd = random.Random(seed)
+        rnd2 = random.Random(seed + 77777)                       # the read-ahead's lead (the blocks stay what they were)
         h = rand_header(rnd, seed)
         m = StackModel(h)
         dut.hdr.value = hdr_words(h)
@@ -224,12 +225,19 @@ async def mv_stack_vs_model(dut):
                         ref1 = rnd.choice([x for x in range(1, 8) if x != ref0]) if comp else tm.NONE
                     else:
                         ref0, ref1, comp = tm.INTRA_FRAME, tm.NONE, False
+                    # the read-ahead begins with the block, 1 .. 24 clocks before its references are known; a block that
+                    # turns out intra leaves it where it is
+                    dut.r.value, dut.c.value, dut.bs.value = r, c, bs
+                    dut.pre.value = 1
+                    await RisingEdge(dut.clk)
+                    dut.pre.value = 0
+                    for _ in range(rnd2.choice((0, 0, 1, 2, 3, 5, 8, 11, 14, 14, 14, 23))):
+                        await RisingEdge(dut.clk)
                     # ---- the stack, both sides
                     if is_inter:
                         m.MiRow, m.MiCol, m.MiSize = r, c, bs
                         m.RefFrame = [ref0, ref1]
                         m.find_mv_stack(int(comp))
-                        dut.r.value, dut.c.value, dut.bs.value = r, c, bs
                         dut.ref0.value = ref0
                         dut.ref1.value = ref1 if comp else NONE_RTL
                         dut.is_comp.value = int(comp)
@@ -272,6 +280,9 @@ async def mv_stack_vs_model(dut):
                         if debug:
                             dut._log.info(f"{tag}: n {n} stack0 {m.RefStackMv[0]} ctx {m.NewMvContext}/{m.RefMvContext}/{m.ZeroMvContext}")
                         await RisingEdge(dut.clk)
+                    dut.idle.value = 1
+                    await RisingEdge(dut.clk)
+                    dut.idle.value = 0
                     # ---- "decode" the block: random mode / MVs, written to both sides
                     if is_inter:
                         mode = rnd.choice(COMP_MODES if comp else SINGLE_MODES)

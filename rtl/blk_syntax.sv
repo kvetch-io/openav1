@@ -145,7 +145,7 @@ module blk_syntax
         // inter frames (5.11.7 inter_frame_mode_info and 5.11.23 .. 5.11.33)
         S_ISEG, S_SP_RD, S_SP_W, S_SP_W1, S_SP_W2, S_SP_END, S_SEGP_GO, S_SEGP_W,
         S_SKM, S_SKM_W, S_ISI, S_ISI_W, S_RF, S_RFS_GO, S_RFS_W,
-        S_MODE, S_CMODE_W, S_NEWMV_W, S_ZEROMV_W, S_REFMV_W,
+        S_MODE, S_CMODE_W, S_NEWMV_W, S_ZEROMV, S_ZEROMV_W, S_REFMV_W,
         S_DRL, S_DRL_IT, S_DRL_W, S_AMV,
         S_II_GO, S_II_W, S_IIM_GO, S_IIM_W, S_WII_GO, S_WII_W, S_WIDX_GO, S_WIDX_W,
         S_MM, S_OV, S_OV_W, S_OV_W2, S_OV_P, S_WS, S_WS_W, S_WS_W2, S_WS_R, S_WS_P, S_MM2, S_OBMC_GO, S_OBMC_W, S_MMS_GO, S_MMS_W,
@@ -253,7 +253,7 @@ module blk_syntax
     logic signed [17:0] mv_row, mv_col, diff_row, diff_col;
     logic signed [17:0] pred_row, pred_col;
     logic        mvs_start, mvs_busy, mvs_done;
-    // The first mode symbol is asked for when the stack's mode contexts are there (mvs_ctx), while it still sorts (K60-41).
+    // The first mode symbol is asked for when the stack's mode contexts are there (mvs_ctx), while it is still built (K60-41).
     // Its entries, their number and the drl contexts are read once it is done: mvs_ok, from mvs_done to the next start.
     logic        mvs_ctx, mvs_ok, mvs_ok_q, nx_mvs;         // nx_mvs: mvs_ok as the prepared request (nx_v) saw it
     assign mvs_start = (st == S_MVS) && !mvs_busy;
@@ -290,6 +290,10 @@ module blk_syntax
     logic [3:0]  nb_k;                                      // the clocks after a query: 0 address of (r - 1, c), 1 of (r, c - 1), 2 / 3 their entries
     logic [MIW-1:0] en_r, en_c;                             // its position
     logic        nb_got, hc_ld;                             // S_NB: blk_ctx has answered; has_chroma follows a start with same by a clock
+    // mv_stack's reads of the neighbours begin with the block (K60-231), when the port is free of the reads for a_ent / l_ent.
+    logic        mvs_pre, mvs_due;
+    assign mvs_pre = mvs_due && st != S_IDLE && nb_k[1:0] == 2'd0;
+    always_ff @(posedge clk) if (rst || mvs_pre) mvs_due <= 1'b0; else if (st == S_IDLE) mvs_due <= start && (ihdr.is_inter || hdr.allow_intrabc);
     logic        nb_rd;                                     // blk_syntax owns the mv_mem read port (else the stack)
     logic [MIW-1:0] nb_row, nb_col, mvs_rd_row, mvs_rd_col;
     mv_ent_t     nbr_ent;                                   // mv_mem's answer, or the last written block's entry (below)
@@ -477,11 +481,11 @@ module blk_syntax
     // ---------------------------------------------------------------- MV stack (7.10.2) for intra block copy
     // stack outputs of inter blocks (stage 1: the inter chain reads them; intra block copy uses pred_*)
     logic [3:0] mvs_n; logic signed [17:0] mvs_st0_row [4], mvs_st0_col [4], mvs_st1_row [4], mvs_st1_col [4], mvs_gmv_row [2], mvs_gmv_col [2];
-    logic [2:0] mvs_new_ctx, mvs_ref_ctx; logic mvs_zero_ctx; logic [1:0] mvs_drl [3];
-    mv_stack u_mvs (.clk, .rst, .hdr, .ihdr, .start(mvs_start), .r(br), .c(bc), .bs, .ref0(rf0), .ref1(rf1), .is_comp,
+    logic [2:0] mvs_new_ctx, mvs_ref_ctx; logic mvs_zero_ctx, mvs_zero_ok; logic [1:0] mvs_drl [3];
+    mv_stack u_mvs (.clk, .rst, .hdr, .ihdr, .idle(st == S_IDLE), .pre(mvs_pre), .start(mvs_start), .r(br), .c(bc), .bs, .ref0(rf0), .ref1(rf1), .is_comp,
                     .busy(mvs_busy), .done(mvs_done), .ctx_ok(mvs_ctx), .pred_row, .pred_col, .n_found(mvs_n),
                     .st0_row(mvs_st0_row), .st0_col(mvs_st0_col), .st1_row(mvs_st1_row), .st1_col(mvs_st1_col), .gmv_row(mvs_gmv_row), .gmv_col(mvs_gmv_col),
-                    .new_mv_ctx(mvs_new_ctx), .ref_mv_ctx(mvs_ref_ctx), .zero_mv_ctx(mvs_zero_ctx), .drl_ctx(mvs_drl),
+                    .new_mv_ctx(mvs_new_ctx), .ref_mv_ctx(mvs_ref_ctx), .zero_mv_ctx(mvs_zero_ctx), .zero_ok(mvs_zero_ok), .drl_ctx(mvs_drl),
                     .rd_row(mvs_rd_row), .rd_col(mvs_rd_col), .rd_ent(nbr_ent), .rd_written(nbr_written),
                     .mf_re, .mf_ref, .mf_y8, .mf_x8, .mf_valid, .mf_row, .mf_col);
     function automatic logic [2:0] ob_limit(input logic [5:0] n4);   // min(4, log2(n4)) for n4 in 1 .. 32
@@ -851,7 +855,7 @@ module blk_syntax
             S_SKIP_W:   begin nx_vc = isi_plain; nx_a0c = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); nx_a1c = nx_a0c; end
             S_ISI_W:    begin nx_vc = {!hdr.seg_enabled, 1'b0}; nx_a1c = rfs_row(rf_first); end
             S_RFS_W:    begin nx_vc = {rf_n1 != 4'd0, rf_n0 != 4'd0}; nx_a0c = rfs_row(rf_n0); nx_a1c = rfs_row(rf_n1); end
-            S_NEWMV_W:  begin nx_vc = {1'b1, mvs_ok && mvs_n > 4'd1}; nx_a0c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[0])); nx_a1c = CDF_AW'(CDF_ZERO_MV + int'(mvs_zero_ctx)); end
+            S_NEWMV_W:  begin nx_vc = {mvs_zero_ok, mvs_ok && mvs_n > 4'd1}; nx_a0c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[0])); nx_a1c = CDF_AW'(CDF_ZERO_MV + int'(mvs_zero_ctx)); end
             S_ZEROMV_W: begin nx_vc = 2'b10; nx_a1c = CDF_AW'(CDF_REF_MV + int'(mvs_ref_ctx)); end
             S_REFMV_W:  begin nx_vc = {mvs_ok && mvs_n > 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[1])); end
             S_DRL_W:    begin nx_vc = {drl_i + 2'd1 < drl_end && mvs_n > 4'(drl_i) + 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i[0] ? 2'd2 : 2'd1])); end
@@ -906,6 +910,7 @@ module blk_syntax
                 S_SKM:     begin rq_go = skm_rd || skip_rd; sq_addr = skm_rd ? CDF_AW'(CDF_SKIP_MODE + int'(ctx_skm)) : skip_addr; sq_n = 4'd1; end
                 S_ISI:     begin rq_go = isi_rd; sq_addr = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); sq_n = 4'd1; end
                 S_RFS_GO:  begin rq_go = 1'b1; sq_addr = rfs_row(rf_step); sq_n = 4'd1; end
+                S_ZEROMV:  begin rq_go = mvs_zero_ok; sq_addr = CDF_AW'(CDF_ZERO_MV + int'(mvs_zero_ctx)); sq_n = 4'd1; end
                 S_DRL_IT:  begin rq_go = mvs_ok && drl_rd; sq_addr = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i])); sq_n = 4'd1; end
                 S_AMV:     begin rq_go = mvs_ok && (amode == NEWMV); sq_addr = CDF_AW'(CDF_MV_JOINT); sq_n = 4'd3; end
                 S_II_GO:   begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTER_INTRA + int'(size_group(bs)) - 1); sq_n = 4'd1; end
@@ -1162,8 +1167,9 @@ module blk_syntax
                     S_CMODE_W: if (sq_done) begin imode <= NEAREST_NEARESTMV + 5'(sq_sym); st <= S_DRL; end
                     S_NEWMV_W: if (sq_done) begin
                         if (sq_sym[0] == 1'b0) begin imode <= NEWMV; ref_mv_idx <= 2'd0; drl_i <= 2'd0; drl_end <= 2'd2; mv_list <= 1'b0; st <= nx_go ? S_DRL_W : nx_mvs ? S_AMV : S_DRL_IT; end
-                        else st <= S_ZEROMV_W;
+                        else st <= nx_go ? S_ZEROMV_W : S_ZEROMV;      // (the first temporal candidate decides zero_mv's context)
                     end
+                    S_ZEROMV: if (mvs_zero_ok) st <= S_ZEROMV_W;
                     S_ZEROMV_W: if (sq_done) begin
                         if (sq_sym[0] == 1'b0) begin imode <= GLOBALMV; ref_mv_idx <= 2'd0; mv_list <= 1'b0; st <= S_AMV; end
                         else st <= S_REFMV_W;

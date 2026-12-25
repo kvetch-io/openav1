@@ -27,7 +27,7 @@ module mv_stack_tb
     input  logic        mf_wvalid,
     input  logic [111:0] mf_wrow, mf_wcol,       // per reference at [16r +: 16]
     // the stack
-    input  logic        start,
+    input  logic        idle, pre, start,
     input  logic [MIW-1:0] r, c,
     input  logic [4:0]  bs,
     input  logic [3:0]  ref0, ref1,
@@ -38,7 +38,7 @@ module mv_stack_tb
     output logic [71:0] st0_row_f, st0_col_f, st1_row_f, st1_col_f,     // entry k at [18k +: 18]
     output logic [35:0] gmv_row_f, gmv_col_f,
     output logic [2:0]  new_mv_ctx, ref_mv_ctx,
-    output logic        zero_mv_ctx,
+    output logic        zero_mv_ctx, zero_ok,
     output logic [5:0]  drl_ctx_f
 );
     logic [MIW-1:0] rd_row, rd_col; mv_ent_t rd_ent; logic rd_written;
@@ -51,8 +51,8 @@ module mv_stack_tb
                                                   .rd_valid(mf_valid), .rd_row(mf_row), .rd_col(mf_col));
     logic signed [17:0] st0_row [4], st0_col [4], st1_row [4], st1_col [4], gmv_row [2], gmv_col [2];
     logic [1:0] drl_ctx [3];
-    mv_stack u_mvs (.clk, .rst, .hdr, .ihdr, .start, .r, .c, .bs, .ref0, .ref1, .is_comp, .busy, .done, .ctx_ok, .pred_row, .pred_col,
-                    .n_found, .st0_row, .st0_col, .st1_row, .st1_col, .gmv_row, .gmv_col, .new_mv_ctx, .ref_mv_ctx, .zero_mv_ctx, .drl_ctx,
+    mv_stack u_mvs (.clk, .rst, .hdr, .ihdr, .idle, .pre, .start, .r, .c, .bs, .ref0, .ref1, .is_comp, .busy, .done, .ctx_ok, .pred_row, .pred_col,
+                    .n_found, .st0_row, .st0_col, .st1_row, .st1_col, .gmv_row, .gmv_col, .new_mv_ctx, .ref_mv_ctx, .zero_mv_ctx, .zero_ok, .drl_ctx,
                     .rd_row, .rd_col, .rd_ent, .rd_written, .mf_re, .mf_ref, .mf_y8, .mf_x8, .mf_valid, .mf_row, .mf_col);
     always_comb begin
         for (int k = 0; k < 4; k++) begin

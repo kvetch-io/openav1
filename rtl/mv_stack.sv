@@ -8,8 +8,11 @@
 // (NewMvContext / RefMvContext / ZeroMvContext / DrlCtxStack) and the clamping (7.10.2.14). PredMv for intra block
 // copy (assign_mv's stack[0] | stack[1] | fallback) is delivered as before.
 // Neighbour data comes from mv_mem (mv_ent_t) and the motion field from mf_band, both read ahead (K60-209): the
-// addresses of the scans' first positions go out one a clock without waiting for the answers, and the entries are used
-// in the spec's order as they arrive, one a clock; the temporal positions likewise, one a clock and list.
+// addresses of the scans' first positions go out one a clock without waiting for the answers; the temporal positions
+// likewise, one a clock and list. Which entries the scans read follows from the block's place and size alone, so
+// that reading begins with the block (`pre`), while its skip, is_inter and reference symbols are decoded, into a store
+// of eight (K60-231). `start` comes with the references: the mode contexts are formed from the whole store at once, and
+// the stack takes an entry a clock, in the spec's order.
 // docs/mv-stack-clocks.md has the measurement and the timing. tb/tile_model.find_mv_stack is the reference.
 module mv_stack
   import syn_pkg::*;
@@ -19,7 +22,9 @@ module mv_stack
     input  logic        rst,
     input  hdr_t        hdr,
     input  ihdr_t       ihdr,
-    input  logic        start,
+    input  logic        idle,                 // no block: the read-ahead stops and its store is emptied
+    input  logic        pre,                  // read ahead for the block at r, c of size bs, which hold from here to done; mv_mem's port is this module's
+    input  logic        start,                // its references are there: a clock after pre at the earliest
     input  logic [MIW-1:0] r, c,                 // MiRow, MiCol
     input  logic [4:0]  bs,                   // MiSize
     input  logic [3:0]  ref0, ref1,           // RefFrame[0..1]: 0 INTRA_FRAME, 1 .. 7 LAST .. ALTREF, 15 NONE
@@ -34,6 +39,7 @@ module mv_stack
     output logic signed [17:0] gmv_row [2], gmv_col [2],    // GlobalMvs
     output logic [2:0]  new_mv_ctx, ref_mv_ctx,
     output logic        zero_mv_ctx,
+    output logic        zero_ok,              // zero_mv_ctx is final (from then until the next start)
     output logic [1:0]  drl_ctx [3],          // DrlCtxStack[0..2]
     // mv_mem read port (entry and its written-this-frame bit valid the cycle after the address)
     output logic [MIW-1:0] rd_row, rd_col,
@@ -111,11 +117,9 @@ module mv_stack
     logic signed [17:0] st_row0 [8], st_col0 [8], st_row1 [8], st_col1 [8];
     logic [15:0] weight [8];
     logic [3:0]  n_nearest;
-    logic [5:0]  newmv_count, num_new;
-    logic        found_above, found_left, fm;        // fm: FoundMatch of the scan in progress
-    logic [1:0]  close_matches;
     logic signed [17:0] g_row [2], g_col [2];        // GlobalMvs
     logic        zero_ctx;
+    logic        near_done;                          // the nearest scans are in (M_NEAR has been)
     logic [1:0]  drl [3];
     logic [2:0]  nctx, rctx;
     always_comb begin
@@ -127,7 +131,6 @@ module mv_stack
 
     // ---------------------------------------------------------------- control
     typedef enum logic [3:0] {P_ROW1, P_COL1, P_TR, P_TPL, P_TL, P_ROW3, P_COL3, P_ROW5, P_COL5, P_END} phase_t;
-    phase_t ph;                               // the scan whose entry is used next (never P_TPL / P_END)
     typedef enum logic [5:0] {M_IDLE, M_SCAN, M_NEAR, M_TPL,
                               M_SORT, M_EXTRA, M_EX_ISSUE, M_EX_WAIT, M_EX_WAIT2, M_EX_P0, M_EX_P1, M_EX_COMB, M_FILL,
                               M_CLAMP, M_SEL} st_t;
@@ -138,19 +141,32 @@ module mv_stack
     logic [1:0]  g_typ_d;                     // the sums' GmType
     logic signed [43:0] g_xc, g_yc;           // the sums (a TRANSLATION's parameters)
     logic gbig_now, gbig_q;                   // a list's candidates may be replaced: the scan waits for the vectors
-    logic scan_now;                           // the first slot goes out with start
-    logic ctx_due;                            // the first clock after the last scanned entry: the mode contexts are formed
-    // The scanned entry is registered before the candidate logic (timing rung 2b, 2026-11-10): mv_mem's data leaves its
-    // UltraRAM cascade 3.7 ns after the clock (fan-out 106) and the candidate compare / weight update behind it was the
-    // largest family left in the syntax stage at 100 MHz (st_row0, st_col0, weight: ~300 endpoints in the image of
-    // 86c2847). An address is answered two clocks later and used the clock after that (ent_q); M_EX_WAIT2 captures the
-    // extra search's.
-    mv_ent_t     ent_q;
-    logic signed [17:0] lp_r0, lp_c0, lp_r1, lp_c1;      // its two MVs through lower_prec, registered with it (K60-41)
-    logic        wr_q;
-    logic [5:0]  i;                           // offset along the scan of the entry used next
+    // The entries' way into the stack: mv_mem's data is registered (ent_a, timing rung 2b, 2026-11-10: it leaves its
+    // UltraRAM cascade 3.7 ns after the clock), pushed into the store if it is a candidate for some reference, and popped
+    // into ent_q, its MVs lowered on the way (K60-41). M_EX_WAIT2 captures the extra search's entries in ent_a.
+    mv_ent_t     ent_a;
+    logic        wr_a, qa;                    // ent_a's written bit; it is a scanned entry
+    typedef struct packed {
+        logic        nearest;                 // of the nearest scans (row -1, col -1, top right)
+        logic        left;                    // of a column scan
+        logic [5:0]  len;                     // half its weight
+        logic        big, globalmv_fam, newmv_fam;    // big: 8x8 at least
+        logic [3:0]  ref0, ref1;
+        logic signed [15:0] mv_row, mv_col, mv1_row, mv1_col;
+    } cand_t;
+    localparam int NQ = 8;
+    cand_t       fq [NQ];
+    logic [NQ-1:0] fq_v;
+    logic [2:0]  fq_wp, fq_rp;
+    logic [3:0]  fq_n;                        // entries in the store
+    cand_t       push_d, ent_q, fq_head;
+    logic        push, pop, use_q, qv;        // qv: ent_q waits to be used; use_q: it is, in this clock
+    logic signed [17:0] lp_r0, lp_c0, lp_r1, lp_c1;      // ent_q's two MVs through lower_prec
+    logic [3:0]  near_n;                      // nearest entries in the store and ent_q
+    logic        near_open, all_open;         // the reader may still bring a nearest entry / any entry
+    logic        near_more, more;             // one is left after this clock's
     // A scan's geometry follows from its phase and the block alone (after the odd-position adjustment; away: |delta| > 1;
-    // skip: the block has no such scan). Two readers: the scan in use (ph) and the scan being read ahead (sg_ph).
+    // skip: the block has no such scan). Two readers: the scan of the entry that arrived (ph_a) and the scan being read (sg_ph).
     typedef struct packed {
         logic is_row, is_point, away, step16, skip;
         logic signed [MIS-1:0] d_row, d_col;
@@ -199,33 +215,36 @@ module mv_stack
     function automatic logic signed [MIS-1:0] scan_c(input scan_t s, input logic [5:0] k);
         scan_c = MIS'(signed'({2'b0, c})) + s.d_col + (s.is_row ? MIS'(signed'({7'b0, k})) : MIS'(0));
     endfunction
-    scan_t       cs, gs;                      // the scan in use, the scan being read ahead
-    logic signed [MIS-1:0] mv_r, mv_c;           // position of the entry used next
-    logic        cs_real;                     // it is a position of the tile and the block has the scan: an entry was read
-    // Read-ahead of the scans (K60-209). A slot is one position of one scan: ROW1, COL1, TR, then (once the temporal
-    // positions have all gone out: tg_done) TL, ROW3, COL3, ROW5, COL5, each scan's first position, one address a
-    // clock. A slot is issued for every scan, also one the block does not have or whose position is outside the tile
-    // (cs_real = 0 when it is used: nothing was read that counts). v1 / v2 / qv follow a slot through mv_mem's two
-    // clocks into ent_q; M_SCAN uses the slot in ent_q (ph, i) the clock it arrives, so what arrives is always what ph
-    // and i expect. A scan that goes on past the position just used (i + cand_len < end4) drops the slots behind it
-    // and the reader starts again at that scan's next position.
-    logic        sg_v, sg_issue;              // a slot to issue; it goes out this clock
-    phase_t      sg_ph;
-    logic [5:0]  sg_i;
-    logic        v1, v1_tr, v2, qv;           // slot in mv_mem (v1_tr: it is the top-right one), at mv_mem's output, in ent_q
-    // Temporal read-ahead: the positions go out one a clock (and list) from the clock the top-right slot is in mv_mem,
-    // which puts the first candidate's add in the clock after M_NEAR; x1 (the band's answer) / x2 (mfq_*: project) /
+    scan_t       cs, gs;                      // the scan of the entry in ent_a, the scan being read
+    // The reader (K60-209, K60-231). A slot is one position of one scan: ROW1, COL1, TR, TL, ROW3, COL3, ROW5, COL5, each
+    // scan's first position, one address a clock from pre on. A slot the block does not have, or outside the tile, is
+    // passed in a clock without a read (sg_real). v1 / v2 / qa follow a slot through mv_mem's two clocks into ent_a, with its
+    // scan and offset (ph_* / i_*). A scan that goes on past the position that arrived (i_a + cand_len < end4) drops the
+    // slots behind it, and the reader starts again at that scan's next position. No slot goes out without room for it.
+    logic        sg_v, sg_go, sg_issue, sg_real, sg_room;   // a slot is due (sg_go: or it is pre's); it is read this clock
+    phase_t      sg_ph, sg_ph_now, ph_1, ph_2, ph_a;
+    logic [5:0]  sg_i, sg_i_now, i_1, i_2, i_a;
+    logic        v1, v2;                      // slot in mv_mem, at its output
+    logic signed [MIS-1:0] sg_r, sg_c;
+    logic        a_cont;                      // ent_a's scan goes on
+    // the mode contexts: what the entries used so far have found, and with those still in the store
+    logic        fna, fnl, fa, fl, fnew;      // a match in the nearest scans above / left, in all scans above / left, a NEWMV one in the nearest
+    logic        xna, xnl, xa, xl, xnew;
+    logic        ctx_done;
+    // Temporal read-ahead: the positions go out one a clock (and list) once at most three nearest entries are left to use
+    // (tg_go), which puts the first candidate's add behind M_NEAR and the global vectors; x1 (the band's answer) / x2 (mfq_*: project) /
     // x3 (tc_*: add) follow each read. tg_done: every position has gone out (or the frame has no motion field).
-    logic        tg_v, tg_l, tg_done;         // tg_l: the second list's read of the position (compound)
+    logic        tg_go, tg_on, tg_v, tg_l, tg_done;   // tg_on: they have begun; tg_l: the second list's read of the position (compound)
     logic        x1_v, x1_l, x1_zero, x2_v, x2_l, x2_zero, x3_v, x3_zero, h_v0;   // *_zero: the (0, 0) position; h_v0: list 0 was valid
     logic        tpl_fin;                     // no temporal candidate is still to be projected
+    logic        z0, z1, z2, z3;              // the (0, 0) position on that way: zero_ctx is final after z3
     logic [5:0]  cand_len;
     logic [15:0] cand_w;
     logic [7:0]  hit;                         // stack match (idx < n_found)
     // candidate of the current step (spatial: from ent_q; temporal: tc*; extra: ex*)
     logic signed [17:0] cand_r0, cand_c0, cand_r1, cand_c1;
     logic        sp_ok;                       // spatial: the neighbour is a candidate
-    logic [1:0]  sp_cl;                       // single: which of the neighbour's lists matches (2 = none)
+    logic        sp_cl;                       // single: which of the neighbour's lists matches
     // sorting
     logic [6:0]  s_inv;                       // entries k, k + 1 are of one part (nearest, the rest) and in the wrong order
     logic [6:0]  s_swap;                      // the pairs exchanged in this clock: no two share an entry
@@ -244,6 +263,7 @@ module mv_stack
     logic signed [15:0] mfq_row, mfq_col;
     // extra search
     logic        ex_pass;
+    logic signed [17:0] e_mv0r, e_mv0c, e_mv1r, e_mv1c;      // ent_a's MVs, sign-extended
     logic [5:0]  ex_idx, ex_num;
     logic signed [MIS-1:0] ex_row, ex_col;
     logic [1:0]  id_cnt [2], diff_cnt [2];
@@ -252,14 +272,16 @@ module mv_stack
     logic signed [17:0] ex_mr, ex_mc;         // the neighbour's MV of the list being processed
     logic signed [17:0] ex_r0, ex_c0;         // single: the (sign-flipped) candidate
 
-    logic        use_g, big;                  // spatial single-reference candidate: GLOBALMV substitution
-    logic signed [17:0] e_mv0r, e_mv0c, e_mv1r, e_mv1c;      // ent_q MVs sign-extended
-    assign e_mv0r = 18'(signed'(ent_q.mv_row));  assign e_mv0c = 18'(signed'(ent_q.mv_col));
-    assign e_mv1r = 18'(signed'(ent_q.mv1_row)); assign e_mv1c = 18'(signed'(ent_q.mv1_col));
+    logic        use_g;                  // spatial single-reference candidate: GLOBALMV substitution
+    assign e_mv0r = 18'(signed'(ent_a.mv_row));  assign e_mv0c = 18'(signed'(ent_a.mv_col));
+    assign e_mv1r = 18'(signed'(ent_a.mv1_row)); assign e_mv1c = 18'(signed'(ent_a.mv1_col));
+    function automatic logic ref_match(input cand_t e);          // a candidate for the block's reference(s)
+        ref_match = comp ? (e.ref0 == ref0_q && e.ref1 == ref1_q) : (e.ref0 == ref0_q || e.ref1 == ref0_q);
+    endfunction
 
     always_comb begin
         // extra search: the neighbour's reference / MV of the list being processed, sign-flipped for a single reference
-        ex_ref = (st == M_EX_P1) ? ent_q.ref1 : ent_q.ref0;
+        ex_ref = (st == M_EX_P1) ? ent_a.ref1 : ent_a.ref0;
         ex_mr  = (st == M_EX_P1) ? e_mv1r : e_mv0r;
         ex_mc  = (st == M_EX_P1) ? e_mv1c : e_mv0c;
         if (sbias(ex_ref) != sbias(ref0_q)) begin ex_r0 = -ex_mr; ex_c0 = -ex_mc; end else begin ex_r0 = ex_mr; ex_c0 = ex_mc; end
@@ -267,14 +289,49 @@ module mv_stack
         mf_ref = 3'((tg_l ? ref1_q : ref0_q) - 4'd1);
         mf_y8  = (MIW-1)'(t_row >>> 1);
         mf_x8  = (MIW-1)'(t_col >>> 1);
-        // the scan in use and its position; the slot going out
-        cs = scan_of(ph); gs = scan_of((st == M_IDLE) ? P_ROW1 : sg_ph);     // (idle: the slot that goes out with start)
-        mv_r = scan_r(cs, i); mv_c = scan_c(cs, i);
-        cs_real = !cs.skip && is_inside(mv_r, mv_c);
         gbig_now = (gmt(ref0) > TRANSLATION) || (is_comp && gmt(ref1) > TRANSLATION);
-        scan_now = (st == M_IDLE) && start && !gbig_now;
-        sg_issue = sg_v && (sg_ph == P_ROW1 || sg_ph == P_COL1 || sg_ph == P_TR || tg_done);
+        // the entry that arrived
+        cs = scan_of(ph_a);
+        if (cs.is_point) cand_len = 6'd0;
+        else if (cs.is_row) cand_len = (bw4 < num4x4w(ent_a.bsize)) ? bw4 : num4x4w(ent_a.bsize);
+        else cand_len = (bh4 < num4x4h(ent_a.bsize)) ? bh4 : num4x4h(ent_a.bsize);
+        if (!cs.is_point && cs.away && cand_len < 6'd2) cand_len = 6'd2;
+        if (!cs.is_point && cs.step16 && cand_len < 6'd4) cand_len = 6'd4;
+        a_cont = qa && !cs.is_point && (i_a + cand_len < cs.end4);
+        push = qa && wr_a && ent_a.is_inter;
+        push_d.nearest = (ph_a <= P_TR); push_d.left = !cs.is_row && !cs.is_point;
+        push_d.len = cs.is_point ? 6'd2 : cand_len;
+        push_d.big = (blk_w(ent_a.bsize) >= 8'd8) && (blk_h(ent_a.bsize) >= 8'd8);
+        push_d.globalmv_fam = ent_a.globalmv_fam; push_d.newmv_fam = ent_a.newmv_fam;
+        push_d.ref0 = ent_a.ref0; push_d.ref1 = ent_a.ref1;
+        push_d.mv_row = ent_a.mv_row; push_d.mv_col = ent_a.mv_col; push_d.mv1_row = ent_a.mv1_row; push_d.mv1_col = ent_a.mv1_col;
+        // the slot going out
+        sg_ph_now = pre ? P_ROW1 : sg_ph; sg_i_now = pre ? 6'd0 : sg_i;
+        gs = scan_of(sg_ph_now);
+        sg_r = scan_r(gs, sg_i_now); sg_c = scan_c(gs, sg_i_now);
+        sg_real = !gs.skip && is_inside(sg_r, sg_c);
+        sg_room = fq_n + 4'(v1) + 4'(v2) + 4'(qa) < 4'(NQ);
+        sg_go = pre || (sg_v && !a_cont && (sg_room || !sg_real));
+        sg_issue = sg_go && sg_real;
+        fq_head = fq[fq_rp];
+        near_open = (sg_v && sg_ph <= P_TR) || (v1 && ph_1 <= P_TR) || (v2 && ph_2 <= P_TR) || (qa && ph_a <= P_TR);
+        all_open = sg_v || v1 || v2 || qa;
+        // the entry in ent_q is used: not before the global vectors that may replace it
+        use_q = (st == M_SCAN) && qv && (!gbig_q || gv == 4'd0);
+        pop = (fq_n != 4'd0) && (use_q || !qv) && !idle;
+        near_more = near_open || (near_n > 4'(use_q && ent_q.nearest));
+        more = all_open || (fq_n != 4'd0) || (qv && !use_q);
         tpl_fin = tg_done && !x1_v && !x2_v;
+        tg_go = (st != M_IDLE) && !tg_on && !near_open && (near_n + 4'(!qv) <= 4'd3) && (!gbig_q || gv == 4'd0) && !(comp && gv[0] && !gl[0]);
+        // the mode contexts' five questions
+        xna = fna; xnl = fnl; xa = fa; xl = fl; xnew = fnew;
+        for (int k = 0; k <= NQ; k++) begin
+            logic m; cand_t e;
+            e = (k == NQ) ? ent_q : fq[k % NQ];
+            m = ((k == NQ) ? qv : fq_v[k % NQ]) && ref_match(e);
+            xna |= m && e.nearest && !e.left; xnl |= m && e.nearest && e.left;
+            xa |= m && !e.left; xl |= m && e.left; xnew |= m && e.nearest && e.newmv_fam;
+        end
         // the sort's pairs: the even ones that are in the wrong order, or else the odd ones
         for (int k = 0; k < 7; k++)
             s_inv[k] = (weight[k] < weight[k + 1]) && (4'(k) + 4'd1 < n_found) && (4'(k) + 4'd1 != n_nearest);
@@ -282,26 +339,18 @@ module mv_stack
         // mv_mem address: the extra search holds its own
         if (st == M_EX_ISSUE || st == M_EX_WAIT || st == M_EX_WAIT2 || st == M_EX_P0 || st == M_EX_P1) begin
             rd_row = MIW'(ex_row); rd_col = MIW'(ex_col);
-        end else begin rd_row = MIW'(scan_r(gs, (st == M_IDLE) ? 6'd0 : sg_i)); rd_col = MIW'(scan_c(gs, (st == M_IDLE) ? 6'd0 : sg_i)); end
-        // step length from the entry in ent_q
-        if (cs.is_point) cand_len = 6'd0;
-        else if (cs.is_row) cand_len = (bw4 < num4x4w(ent_q.bsize)) ? bw4 : num4x4w(ent_q.bsize);
-        else cand_len = (bh4 < num4x4h(ent_q.bsize)) ? bh4 : num4x4h(ent_q.bsize);
-        if (!cs.is_point && cs.away && cand_len < 6'd2) cand_len = 6'd2;
-        if (!cs.is_point && cs.step16 && cand_len < 6'd4) cand_len = 6'd4;
-        cand_w = cs.is_point ? 16'd4 : 16'(cand_len) * 16'd2;
+        end else begin rd_row = MIW'(sg_r); rd_col = MIW'(sg_c); end
+        cand_w = 16'(ent_q.len) * 16'd2;
         // spatial candidate (add_ref_mv_candidate 7.10.2.7 -> search_stack 7.10.2.8 / compound_search_stack 7.10.2.9)
-        sp_cl = (ent_q.ref0 == ref0_q) ? 2'd0 : (ent_q.ref1 == ref0_q) ? 2'd1 : 2'd2;
-        big = (blk_w(ent_q.bsize) >= 8'd8) && (blk_h(ent_q.bsize) >= 8'd8);
-        use_g = ent_q.globalmv_fam && gbig0_q && big;
+        sp_cl = (ent_q.ref0 != ref0_q);
+        sp_ok = ref_match(ent_q);
+        use_g = ent_q.globalmv_fam && gbig0_q && ent_q.big;
         // (GlobalMvs are of lowered precision already, and lowering twice changes nothing)
         if (!comp) begin
-            sp_ok = wr_q && ent_q.is_inter && (sp_cl != 2'd2);
-            cand_r0 = use_g ? g_row[0] : (sp_cl == 2'd1) ? lp_r1 : lp_r0;
-            cand_c0 = use_g ? g_col[0] : (sp_cl == 2'd1) ? lp_c1 : lp_c0;
+            cand_r0 = use_g ? g_row[0] : sp_cl ? lp_r1 : lp_r0;
+            cand_c0 = use_g ? g_col[0] : sp_cl ? lp_c1 : lp_c0;
             cand_r1 = 18'sd0; cand_c1 = 18'sd0;
         end else begin
-            sp_ok = wr_q && ent_q.is_inter && (ent_q.ref0 == ref0_q) && (ent_q.ref1 == ref1_q);
             cand_r0 = (ent_q.globalmv_fam && gbig0_q) ? g_row[0] : lp_r0;
             cand_c0 = (ent_q.globalmv_fam && gbig0_q) ? g_col[0] : lp_c0;
             cand_r1 = (ent_q.globalmv_fam && gbig1_q) ? g_row[1] : lp_r1;
@@ -381,6 +430,7 @@ module mv_stack
     logic allow_ext;
     assign allow_ext = (bh4 >= 6'd2) && (bh4 < 6'd16) && (bw4 >= 6'd2) && (bw4 < 6'd16);
     assign mf_re = tg_v && t_pos_ok;
+    assign z0 = tg_v && (t_ext == 2'd0) && (t_dr == 6'd0) && (t_dc == 7'sd0) && !(comp && !tg_l && t_pos_ok);
 
     always_ff @(posedge clk)
         if (st == M_IDLE && start) begin
@@ -401,32 +451,42 @@ module mv_stack
     always_ff @(posedge clk) begin
         done <= 1'b0;
         if (rst) begin
-            st <= M_IDLE; gv <= 4'd0; ctx_due <= 1'b0; ctx_ok <= 1'b0;
-            sg_v <= 1'b0; v1 <= 1'b0; v1_tr <= 1'b0; v2 <= 1'b0; qv <= 1'b0;
-            tg_v <= 1'b0; tg_done <= 1'b0; x1_v <= 1'b0; x2_v <= 1'b0; x3_v <= 1'b0;
+            st <= M_IDLE; gv <= 4'd0; ctx_ok <= 1'b0;
+            sg_v <= 1'b0; v1 <= 1'b0; v2 <= 1'b0; qa <= 1'b0; qv <= 1'b0; fq_v <= '0; fq_n <= 4'd0; near_n <= 4'd0; fq_wp <= 3'd0; fq_rp <= 3'd0;
+            tg_v <= 1'b0; tg_done <= 1'b0; z1 <= 1'b0; z2 <= 1'b0; z3 <= 1'b0; x1_v <= 1'b0; x2_v <= 1'b0; x3_v <= 1'b0;
         end else begin
-            // ---- read-ahead of the scans: a slot's address this clock, its entry in ent_q three clocks on
-            v1 <= sg_issue || scan_now; v1_tr <= sg_issue && (sg_ph == P_TR);
-            v2 <= v1; qv <= v2;
-            if (v2) begin
-                ent_q <= rd_ent; wr_q <= rd_written;
-                lp_r0 <= lower_prec(18'(signed'(rd_ent.mv_row)));  lp_c0 <= lower_prec(18'(signed'(rd_ent.mv_col)));
-                lp_r1 <= lower_prec(18'(signed'(rd_ent.mv1_row))); lp_c1 <= lower_prec(18'(signed'(rd_ent.mv1_col)));
+            // ---- read-ahead of the scans: a slot's address this clock, its entry in ent_a three clocks on
+            v1 <= sg_issue; v2 <= v1 && !a_cont && !pre; qa <= v2 && !a_cont && !pre;
+            ph_1 <= sg_ph_now; ph_2 <= ph_1; ph_a <= ph_2;
+            i_1 <= sg_i_now; i_2 <= i_1; i_a <= i_2;
+            if (v2 || st == M_EX_WAIT2) begin ent_a <= rd_ent; wr_a <= rd_written; end
+            if (sg_go) begin
+                sg_i <= 6'd0; sg_v <= (sg_ph_now != P_COL5);
+                sg_ph <= (sg_ph_now == P_TR) ? P_TL : phase_t'(sg_ph_now + 4'd1);
             end
-            if (sg_issue) begin
-                sg_i <= 6'd0;
-                if (sg_ph == P_COL5) sg_v <= 1'b0;
-                else sg_ph <= (sg_ph == P_TR) ? P_TL : phase_t'(sg_ph + 4'd1);
+            if (a_cont && !pre) begin sg_v <= 1'b1; sg_ph <= ph_a; sg_i <= i_a + cand_len; end
+            // ---- the store
+            if (push) begin fq[fq_wp] <= push_d; fq_v[fq_wp] <= 1'b1; fq_wp <= fq_wp + 3'd1; end
+            if (pop) begin
+                ent_q <= fq_head; fq_v[fq_rp] <= 1'b0; fq_rp <= fq_rp + 3'd1;
+                lp_r0 <= lower_prec(18'(fq_head.mv_row));  lp_c0 <= lower_prec(18'(fq_head.mv_col));
+                lp_r1 <= lower_prec(18'(fq_head.mv1_row)); lp_c1 <= lower_prec(18'(fq_head.mv1_col));
             end
+            fq_n <= fq_n + 4'(push) - 4'(pop);
+            near_n <= near_n + 4'(push && push_d.nearest) - 4'(use_q && ent_q.nearest);
+            qv <= pop || (qv && !use_q);
+            if (idle || pre) begin
+                qa <= 1'b0; v2 <= 1'b0; qv <= 1'b0; fq_v <= '0; fq_n <= 4'd0; fq_wp <= 3'd0; fq_rp <= 3'd0; near_n <= 4'd0;
+            end
+            if (idle) begin sg_v <= 1'b0; v1 <= 1'b0; end
             // ---- temporal candidates (7.10.2.5 / 7.10.2.6), read ahead: positions stepping over the block, then the
             // three extension positions; a position outside (t_pos_ok) is passed in one clock without a read
-            if (v1 && v1_tr) begin
-                if (ihdr.use_ref_frame_mvs) begin        // never in an intra frame
-                    tg_v <= 1'b1; tg_l <= 1'b0;
-                    t_dr <= 6'd0; t_dc <= 7'sd0; t_ext <= 2'd0;
-                    t_maxr <= (bh4 < 6'd16) ? bh4 : 6'd16; t_maxc <= (bw4 < 6'd16) ? bw4 : 6'd16;
-                    t_stepr <= (bh4 >= 6'd16) ? 6'd4 : 6'd2; t_stepc <= (bw4 >= 6'd16) ? 6'd4 : 6'd2;
-                end else tg_done <= 1'b1;
+            if (tg_go) begin
+                tg_on <= 1'b1;
+                tg_v <= !tg_done; tg_l <= 1'b0;
+                t_dr <= 6'd0; t_dc <= 7'sd0; t_ext <= 2'd0;
+                t_maxr <= (bh4 < 6'd16) ? bh4 : 6'd16; t_maxc <= (bw4 < 6'd16) ? bw4 : 6'd16;
+                t_stepr <= (bh4 >= 6'd16) ? 6'd4 : 6'd2; t_stepc <= (bw4 >= 6'd16) ? 6'd4 : 6'd2;
             end
             if (tg_v) begin
                 if (comp && !tg_l && t_pos_ok) tg_l <= 1'b1;            // the same position's second list next
@@ -448,6 +508,8 @@ module mv_stack
             // through the projection and lower_prec into tc_r* / tc_c* was 17-18 logic levels, among the last failing
             // endpoints of the ring-16 100 MHz images of f9bfa6e and 9e125e3.
             if (x1_v) begin mfq_valid <= mf_valid; mfq_row <= mf_row; mfq_col <= mf_col; end
+            z1 <= z0; z2 <= z1; z3 <= z2;
+            if (z3) zero_ok <= 1'b1;
             x3_v <= 1'b0;
             if (x2_v) begin
                 if (x2_zero && !x2_l) zero_ctx <= 1'b1;                 // the (0, 0) position is in the tile
@@ -473,15 +535,16 @@ module mv_stack
                     n_found <= n_found + 4'd1;
                 end
             end
-            // ---- NewMvContext, RefMvContext (7.10.2.14), the clock after the last scanned entry: they read nothing the sort
-            // or the extra search changes, so the first mode symbol is asked for while those run (blk_syntax)
-            ctx_due <= 1'b0; ctx_ok <= ctx_due;
-            if (ctx_due) begin
+            // ---- NewMvContext, RefMvContext (7.10.2.14), as soon as the references and every entry are there: from what the
+            // stack has taken (f*) and what waits in the store, so the mode symbols are read while the stack is built
+            ctx_ok <= 1'b0;
+            if (st != M_IDLE && !ctx_done && !all_open) begin
                 logic [1:0] total;
-                total = 2'(found_above) + 2'(found_left);
-                if (close_matches == 2'd0) begin nctx <= 3'((total < 2'd1) ? total : 2'd1); rctx <= 3'(total); end
-                else if (close_matches == 2'd1) begin nctx <= 3'd3 - 3'(num_new != 6'd0); rctx <= 3'd2 + 3'(total); end
-                else begin nctx <= 3'd5 - 3'(num_new != 6'd0); rctx <= 3'd5; end
+                total = 2'(xa) + 2'(xl);
+                ctx_done <= 1'b1; ctx_ok <= 1'b1;
+                if (!xna && !xnl) begin nctx <= 3'((total < 2'd1) ? total : 2'd1); rctx <= 3'(total); end
+                else if (!(xna && xnl)) begin nctx <= 3'd3 - 3'(xnew); rctx <= 3'd2 + 3'(total); end
+                else begin nctx <= 3'd5 - 3'(xnew); rctx <= 3'd5; end
             end
             // ---- setup_global_mv (7.10.2.1), four stages; the second list enters when the first is in the third
             gv <= {gv[2:0], gv[1] && !gl[1] && comp}; gl <= {gl[2:0], 1'b1};
@@ -492,7 +555,6 @@ module mv_stack
                 for (int j = 0; j < 6; j++) gp[j] <= gmp(rf, j);              // (0 outside 1 .. 7, as before)
                 g_x <= 17'(signed'({2'b0, c, 2'b0})) + 17'(signed'({10'b0, blk_w(bs) >> 1})) - 17'sd1;   // MiCol * 4 + bw / 2 - 1
                 g_y <= 17'(signed'({2'b0, r, 2'b0})) + 17'(signed'({10'b0, blk_h(bs) >> 1})) - 17'sd1;
-                if (gbig_q && (gl[0] || !comp)) sg_v <= 1'b1;               // the scan's first slot goes out in the next clock
             end
             if (gv[1]) begin
                 g_p1 <= 44'(gp[2] - 24'sd65536) * 44'(g_x);
@@ -515,27 +577,23 @@ module mv_stack
             end
             case (st)
             M_IDLE: if (start) begin
-                n_found <= 4'd0; n_nearest <= 4'd0; newmv_count <= 6'd0; num_new <= 6'd0;
-                found_above <= 1'b0; found_left <= 1'b0; fm <= 1'b0; close_matches <= 2'd0; zero_ctx <= 1'b0;
+                n_found <= 4'd0; n_nearest <= 4'd0; zero_ctx <= 1'b0;
+                fna <= 1'b0; fnl <= 1'b0; fa <= 1'b0; fl <= 1'b0; fnew <= 1'b0; ctx_done <= 1'b0;
                 for (int k = 0; k < 8; k++) begin
                     weight[k] <= 16'd0; st_row0[k] <= 18'sd0; st_col0[k] <= 18'sd0; st_row1[k] <= 18'sd0; st_col1[k] <= 18'sd0;
                 end
                 g_row[0] <= 18'sd0; g_col[0] <= 18'sd0; g_row[1] <= 18'sd0; g_col[1] <= 18'sd0;
-                gv <= 4'd1; gl <= 4'd0; st <= M_SCAN;
-                // the first slot goes out with start; if a candidate may need a global vector, in the last list's
-                // second stage, so that its entry is in ent_q the clock after the fourth
-                ph <= P_ROW1; i <= 6'd0;
-                sg_v <= !gbig_now; sg_ph <= gbig_now ? P_ROW1 : P_COL1; sg_i <= 6'd0;
-                tg_v <= 1'b0; tg_done <= 1'b0;
+                gv <= 4'd1; gl <= 4'd0; st <= near_more ? M_SCAN : M_NEAR;
+                near_done <= 1'b0;
+                // the motion field: never in an intra frame
+                tg_v <= 1'b0; tg_on <= 1'b0; tg_done <= !ihdr.use_ref_frame_mvs; zero_ok <= !ihdr.use_ref_frame_mvs;
             end
-            // ---- one slot of a scan: the entry in ent_q into the stack (add_ref_mv_candidate); the scan's FoundMatch is
-            // folded when its last slot is used
-            M_SCAN: if (qv) begin
-                logic cand, last;
-                cand = cs_real && sp_ok;
-                last = !cs_real || cs.is_point || (i + cand_len >= cs.end4);
-                if (cand) begin
-                    if (ent_q.newmv_fam) newmv_count <= newmv_count + 6'd1;
+            // ---- one entry of a scan, in ent_q, into the stack (add_ref_mv_candidate)
+            M_SCAN: begin
+                if (use_q && sp_ok) begin
+                    if (ent_q.left) begin fl <= 1'b1; fnl <= fnl || ent_q.nearest; end
+                    else begin fa <= 1'b1; fna <= fna || ent_q.nearest; end
+                    if (ent_q.nearest && ent_q.newmv_fam) fnew <= 1'b1;
                     if (|hit) begin
                         for (int k = 0; k < 8; k++) if (hit[k]) weight[k] <= weight[k] + cand_w;
                     end else if (n_found < 4'd8) begin
@@ -545,40 +603,21 @@ module mv_stack
                         n_found <= n_found + 4'd1;
                     end
                 end
-                if (last) begin
-                    if (fm || cand) begin
-                        if (ph == P_COL1 || ph == P_COL3 || ph == P_COL5) found_left <= 1'b1;
-                        else found_above <= 1'b1;
-                    end
-                    fm <= 1'b0; i <= 6'd0;
-                    if (ph == P_TR) begin ph <= P_TL; st <= M_NEAR; end
-                    else if (ph == P_COL5) begin ctx_due <= 1'b1; st <= M_SORT; end
-                    else ph <= phase_t'(ph + 4'd1);
-                end else begin
-                    // the scan goes on: what was read ahead is dropped and the reader restarts at the scan's next position.
-                    // In the nearest scans no temporal candidate has been added yet, so those start again with it.
-                    if (cand) fm <= 1'b1;
-                    i <= i + cand_len;
-                    v1 <= 1'b0; v1_tr <= 1'b0; v2 <= 1'b0; qv <= 1'b0;
-                    sg_v <= 1'b1; sg_ph <= ph; sg_i <= i + cand_len;
-                    if (ph == P_ROW1 || ph == P_COL1) begin
-                        tg_v <= 1'b0; tg_done <= 1'b0; x1_v <= 1'b0; x2_v <= 1'b0; x3_v <= 1'b0;
-                    end
-                end
+                if (!near_done) begin if (!near_more) st <= M_NEAR; end
+                else if (!more) st <= M_SORT;
             end
-            // ---- after the three nearest scans: CloseMatches, numNearest, numNew, REF_CAT_LEVEL bonus
+            // ---- after the three nearest scans: numNearest, REF_CAT_LEVEL bonus
             M_NEAR: begin
-                close_matches <= 2'(found_above) + 2'(found_left);
-                n_nearest <= n_found; num_new <= newmv_count;
+                n_nearest <= n_found; near_done <= 1'b1;
                 for (int k = 0; k < 8; k++) if (4'(k) < n_found) weight[k] <= weight[k] + 16'(REF_CAT_LEVEL);
-                st <= tpl_fin ? M_SCAN : M_TPL;
+                st <= !tpl_fin ? M_TPL : more ? M_SCAN : M_SORT;
             end
-            // ---- the temporal candidates are being added (the pipeline above); the top-left slot's entry arrives the
-            // clock after the last add
-            M_TPL: if (tpl_fin) st <= M_SCAN;
+            // ---- the temporal candidates are being added (the pipeline above); the last add is in the clock that leaves
+            M_TPL: if (tpl_fin) st <= more ? M_SCAN : M_SORT;
             // ---- sorting process (7.10.2.11) of the nearest entries and of the rest. The spec's loop exchanges neighbours that
             // are in the wrong order until none is, and equal weights keep their order; any order of such exchanges ends
-            // in the same list. Here both parts at once, every other pair in a clock; the clock that finds none goes on.
+            // in the same list. Here both parts at once, every other pair in a clock; the clock that finds none goes on
+            // (once the global vectors are there: a block without neighbours is here before them).
             M_SORT: begin
                 for (int k = 0; k < 7; k++) if (s_swap[k]) begin
                     weight[k]  <= weight[k + 1];  weight[k + 1]  <= weight[k];
@@ -587,7 +626,7 @@ module mv_stack
                     st_row1[k] <= st_row1[k + 1]; st_row1[k + 1] <= st_row1[k];
                     st_col1[k] <= st_col1[k + 1]; st_col1[k + 1] <= st_col1[k];
                 end
-                if (s_inv == 7'd0) st <= (n_found < 4'd2) ? M_EXTRA : M_CLAMP;
+                if (s_inv == 7'd0 && gv == 4'd0) st <= (n_found < 4'd2) ? M_EXTRA : M_CLAMP;
             end
             // ---- extra search (7.10.2.12): row -1 then col -1 neighbours while fewer than two candidates
             M_EXTRA: begin
@@ -609,7 +648,7 @@ module mv_stack
                 end else st <= M_EX_WAIT;
             end
             M_EX_WAIT: st <= M_EX_WAIT2;
-            M_EX_WAIT2: begin ent_q <= rd_ent; wr_q <= rd_written; st <= M_EX_P0; end
+            M_EX_WAIT2: st <= M_EX_P0;                       // the entry into ent_a
             M_EX_P0, M_EX_P1: begin
                 if (ex_ref >= 4'd1 && ex_ref <= 4'd7) begin
                     if (!comp) begin
@@ -635,8 +674,8 @@ module mv_stack
                 if (st == M_EX_P0) st <= M_EX_P1;
                 else begin                                  // the next neighbour
                     st <= M_EX_ISSUE;
-                    if (!ex_pass) begin ex_idx <= ex_idx + num4x4w(ent_q.bsize); ex_col <= ex_col + MIS'(signed'({9'b0, num4x4w(ent_q.bsize)})); end
-                    else begin ex_idx <= ex_idx + num4x4h(ent_q.bsize); ex_row <= ex_row + MIS'(signed'({9'b0, num4x4h(ent_q.bsize)})); end
+                    if (!ex_pass) begin ex_idx <= ex_idx + num4x4w(ent_a.bsize); ex_col <= ex_col + MIS'(signed'({9'b0, num4x4w(ent_a.bsize)})); end
+                    else begin ex_idx <= ex_idx + num4x4h(ent_a.bsize); ex_row <= ex_row + MIS'(signed'({9'b0, num4x4h(ent_a.bsize)})); end
                 end
             end
             M_EX_COMB: begin
@@ -695,17 +734,22 @@ module mv_stack
         end
     end
 `ifndef SYNTHESIS
-    // the timing the read-ahead rests on: an entry arrives only when M_SCAN is there to use it, a temporal candidate
-    // is added only between M_NEAR and the top-left slot
+    // the timing the read-ahead rests on: the store never overflows, and a temporal candidate is added only between M_NEAR
+    // and the first entry of the scans behind it
+    logic pre_seen;
+    always_ff @(posedge clk) if (rst || idle) pre_seen <= 1'b0; else if (pre) pre_seen <= 1'b1;
     always_ff @(posedge clk) if (!rst) begin
-        if (qv && st != M_SCAN) $fatal(1, "mv_stack: a scanned entry arrived in state %0d (phase %0d)", st, ph);
-        if (gv != 4'd0 && ((qv && gbig_q) || x3_v || (st != M_SCAN && st != M_NEAR && st != M_TPL)))
+        if (push && !pop && fq_n == 4'(NQ)) $fatal(1, "mv_stack: the store overflows");
+        if (start && (st != M_IDLE || !pre_seen)) $fatal(1, "mv_stack: a start in state %0d, read-ahead %0d", st, pre_seen);
+        if (pre && st != M_IDLE) $fatal(1, "mv_stack: read-ahead asked for in state %0d", st);
+        if (use_q && near_done == ent_q.nearest) $fatal(1, "mv_stack: an entry of the wrong scan used");
+        if (gv != 4'd0 && ((use_q && gbig_q) || x3_v || (st != M_SCAN && st != M_NEAR && st != M_TPL && st != M_SORT)))
             $fatal(1, "mv_stack: a global motion vector is read in state %0d before it is there", st);
-        if (x3_v && st != M_TPL) $fatal(1, "mv_stack: a temporal candidate to add in state %0d (phase %0d)", st, ph);
+        if (x3_v && st != M_TPL) $fatal(1, "mv_stack: a temporal candidate to add in state %0d", st);
     end
     // simulation profiling, read through the hierarchy by the testbenches (K60-209; tools/mvs_calls.py): perf_st[state]
-    // = clocks in the state, as blk_syntax's; perf_rd[phase] = mv_mem entries the spatial scans used, by phase (how
-    // many positions a scan reads); perf_len[n] = calls that took 16 n .. 16 n + 15 clocks from start to done (31: 496
+    // = clocks in the state, as blk_syntax's; perf_rd[phase] = mv_mem entries the spatial scans read, by phase (how
+    // many positions a scan reads; read-ahead for blocks that turn out intra is in it); perf_len[n] = calls that took 16 n .. 16 n + 15 clocks from start to done (31: 496
     // and more)
     logic [31:0] perf_st [0:63], perf_rd [0:15], perf_len [0:31];
     logic [15:0] perf_n;
@@ -713,7 +757,7 @@ module mv_stack
         if (rst) begin perf_st <= '{default: 32'd0}; perf_rd <= '{default: 32'd0}; perf_len <= '{default: 32'd0}; perf_n <= 16'd0; end
         else begin
             perf_st[st] <= perf_st[st] + 32'd1;
-            if (st == M_SCAN && qv && cs_real) perf_rd[ph] <= perf_rd[ph] + 32'd1;
+            if (qa) perf_rd[ph_a] <= perf_rd[ph_a] + 32'd1;
             if (st == M_IDLE) perf_n <= 16'd0; else perf_n <= perf_n + 16'd1;
             if (st == M_CLAMP) perf_len[(perf_n[15:4] > 12'd31) ? 5'd31 : perf_n[8:4]] <= perf_len[(perf_n[15:4] > 12'd31) ? 5'd31 : perf_n[8:4]] + 32'd1;
         end

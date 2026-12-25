@@ -35,8 +35,8 @@ IDLE = {
              "sg1_v sg2_v ar1_v ar2_v lr_v pl_v",                  # the block-end writes, side by side (K60-211)
     "u_mvm": "c_busy w_busy",
     "u_blk": "st blk_done nb_k ctx_we rbc_we cf_start_b pal_clr pal_start_mi pal_start_tok blk_info "
-             "mvm_we ls_go tx_done unsupported nx_v",
-    "u_blk.u_mvs": "st gv done ctx_due ctx_ok sg_v v1 v2 qv tg_v x1_v x2_v x3_v", "u_blk.u_pal": "st done_mi done_tok", "u_lr": "st done lr_done",
+             "mvm_we mvs_due ls_go tx_done unsupported nx_v",
+    "u_blk.u_mvs": "st gv done ctx_ok sg_v v1 v2 qa qv fq_v fq_n near_n tg_v x1_v x2_v x3_v z1 z2 z3", "u_blk.u_pal": "st done_mi done_tok", "u_lr": "st done lr_done",
 }
 KEPT = {
     # which tile, and where in it (its column bounds, g_two.cs_q / ce_q, are reloaded in every clock)
