@@ -444,6 +444,38 @@ module tile_syntax
     always_ff @(posedge clk)
         if (!rst && tile_swap && (k_busy || k_go || c_go || req_valid || wb_pre || wb_we || blk_active || lr_active))
             $fatal(1, "tile_syntax %m: a tile switch with a symbol or a block under way");
+    // Work that goes on in the background and what must not meet it (K60-231: the walk, the queries and a block's end overlap
+    // what used to be behind them). Each line is an order that the code rests on without waiting for it, or a wait that a
+    // later change could lose; BUG-78 was one that nobody had written down.
+    always_ff @(posedge clk) if (!rst) begin
+        // the tile's start: what the tile before left running (T_DONE waits for the block write and the strip copy only)
+        if (clear_above && (u_ctx.rstt != 0 || u_ctx.rbc_pend || u_ctx.rbc_we || u_ctx.lw_v || u_ctx.t_we_pend || u_ctx.tx_we))
+            $fatal(1, "tile_syntax %m: the above contexts are cleared while the reset engine (state %0d) or a level write is at work", u_ctx.rstt);
+        if (st == T_INIT && !cdf_busy && !cdf_init && mvm_busy) $fatal(1, "tile_syntax %m: the tile before still writes its motion at the first superblock");
+        // the superblock row's
+        if (clear_left && (u_ctx.tx_we || u_ctx.t_we_pend || u_ctx.lw_v || u_ctx.tx_req || u_ctx.t_pend || u_ctx.tst != 0))
+            $fatal(1, "tile_syntax %m: the left contexts are cleared with a level write or a context look-up under way");
+        if (mvm_clr && u_mvm.c_busy) $fatal(1, "tile_syntax %m: a row clear of the motion memory is lost");
+        if (mvm_we && mvm_busy) $fatal(1, "tile_syntax %m: a block's motion is lost");
+        if (sb_start && (tx_done || blk_active || u_blk.nb_k != 4'd0)) $fatal(1, "tile_syntax %m: a superblock starts before the one before has ended");
+        // the queries' column bounds are a register behind the tile's number
+        if (u_ctx.qst == 2 && (ht.mi_col_start != ((TPE > 1) && tile ? col_start_b : hdr.mi_col_start) || ht.mi_col_end != ((TPE > 1) && tile ? col_end_b : hdr.mi_col_end)))
+            $fatal(1, "tile_syntax %m: a neighbour query with the other tile's columns");
+        // the two sequencers: a request that is not heard, a row read or written over the other's
+        if (c_go && sel_k) $fatal(1, "tile_syntax %m: a coefficient symbol asked for while control has the CDF port");
+        if ((c_go && c_busy && !c_done) || (k_go && k_busy && !k_done)) $fatal(1, "tile_syntax %m: a symbol asked for with one in flight");
+        if (c_wb_we && k_wb_we) $fatal(1, "tile_syntax %m: two rows written back in a clock");
+        if (u_blk.ck_late && !u_blk.sent && (u_ctx.qst != 0 || u_ctx.nb_valid)) $fatal(1, "tile_syntax %m: segment ids or the second word of the records read before they are in");
+        if (lr_active && blk_active) $fatal(1, "tile_syntax %m: a block beside the loop-restoration units");
+        if (rbc_we && (u_ctx.tx_we || u_ctx.t_we_pend || u_ctx.lw_v)) $fatal(1, "tile_syntax %m: a skipped block's reset has to wait: a context request would overtake it");
+    end
+    // records stand while they wait to be taken, the block's as well (its transform blocks are read with it)
+    logic ck_w; tx_rec_t ck_tx; blk_rec_t ck_blk;
+    always_ff @(posedge clk) begin
+        ck_w <= !rst && tx_done && !tx_ack; ck_tx <= tx_rec; ck_blk <= blk_rec;
+        if (ck_w && !rst && (!tx_done || tx_rec != ck_tx || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a record changed before it was taken");
+        if (!rst && blk_info && tx_done) $fatal(1, "tile_syntax %m: a block record beside the transform record of the block before");
+    end
     initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_syntax: TPE %0d: 1 or 2", TPE);
 `endif
 

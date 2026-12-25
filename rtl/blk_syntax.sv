@@ -1979,6 +1979,21 @@ module blk_syntax
         end
     end
 `ifndef SYNTHESIS
+    // the engines beside the block and what reads them (K60-231)
+    logic ck_late;                             // a state that reads what blk_ctx's answer brings after nb_valid: the segment ids, the records' second word
+    assign ck_late = (st == S_SEG_A) || (st == S_SEG_A_W) || (st == S_SEG_B) || (st == S_SEG_B_GO) || (st == S_SEG_B_W) || (st == S_VTX_NODE) || (st == S_VTX_GO);
+    always_ff @(posedge clk) if (!rst) begin
+        // up to S_RBC the neighbours' answer is this block's; from there on the next query may change it and nothing reads it
+        if (st != S_IDLE && !hc_ld && !sent && !ctx_we && (en_r != br || en_c != bc)) $fatal(1, "blk_syntax: the neighbours of (%0d, %0d) are gone in state %0d", br, bc, st);
+        if (st != S_IDLE && nq && !nq_ok) $fatal(1, "blk_syntax: the next block's query in state %0d", st);
+        if (mvm_we && nb_k != 4'd0) $fatal(1, "blk_syntax: a block's motion is written while a neighbour's is read");
+        // mv_mem's one read port, and the stack at the block's end
+        if (mvs_busy && (nb_rd || nb_k[1:0] != 2'd0)) $fatal(1, "blk_syntax: the motion memory's port taken from the MV stack in state %0d", st);
+        if (mvs_busy && (st == S_IDLE || st == S_RBC)) $fatal(1, "blk_syntax: the MV stack still at work in state %0d", st);
+        if (start && (st != S_IDLE || nb_k[2:0] != 3'd0 || tx_rdy || tx_la_v || ls_go)) $fatal(1, "blk_syntax: a start in state %0d with something of the block before left", st);
+        if (st == S_RBC && (ls_go || u_pal.st != 0)) $fatal(1, "blk_syntax: a block record before its warp sums or its palette");
+        if (ls_go && (st == S_OV || st == S_MM)) $fatal(1, "blk_syntax: warp sums cleared under a sample");
+    end
     // the block waits for reconstruction (a transform record not yet taken, no room in the coefficient store for the
     // next transform block, a palette block held): simulation
     // profiling, read through the hierarchy by tile_syntax's entropy profile (K60-186)
