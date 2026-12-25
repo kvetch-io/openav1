@@ -96,6 +96,22 @@ With restoration, `natural_lf_cdef_lr_10bit` frame 0 takes the same clocks as th
 If luma's CDEF ever goes to two lines a clock (K60-31), deblocking with every edge filtered becomes the slower of the
 two, and luma needs its second set of filters back.
 
+## Done on branch k60-216-chroma (K60-216, 2026-12-24, from e33f6ac)
+
+**The chroma planes' Wiener filters, two products a sample.** `read_lr_unit` codes no c0 for a chroma unit, so the outermost
+tap is always 0 there and its product and pre-adder did nothing in two of the three planes. `LUMA` = 0 now reaches `lr_stream`
+and both passes. One chroma plane, Nangate45, 1 ns target:
+
+| block | k NAND2, before -> after | needed ns |
+|---|---|---|
+| `lr_stream` | 239.0 -> 210.5 | 2.070 -> 2.056 |
+| `lr_wiener_v` in it, alone | 49.2 -> 34.4 | 1.662 -> 1.616 |
+| `lr_wiener_h` in it, alone | 36.7 -> 24.6 | 1.581 -> 1.544 |
+
+That is 28.4 k a plane, 57 k for the two; the whole decoder has not been synthesised with it. The clocks are the same.
+Of what is left in a luma pass the three products are 57 % (`lr_wiener_h`) and 60 % (`lr_wiener_v`), measured by putting
+sums in their place.
+
 ## What is left, largest first
 
 ### 1. One datapath for both chroma planes (for review, not built)
