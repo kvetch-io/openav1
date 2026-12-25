@@ -213,8 +213,9 @@ run ev_store_unit      python tb/runner.py ev_store         # the deep event / b
 run coef_top_unit      python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run mv_mem_unit        python tb/runner.py mv_mem           # the motion-info memory vs a clock-by-clock model: the written bitmap's registered reads (K60-184), lookups beside writes, clears beside fills, resets
 run mv_stack_unit      MVS_SEEDS=200 python tb/runner.py mv_stack_tb test_mv_stack   # find_mv_stack vs tb/tile_model.py on synthetic frames, 5,854 calls; prints clocks a call (the bench was in no suite until K60-209)
-run tile_syntax_plain  TS_SCREEN=0 TS_SEEDS=12 python tb/runner.py tile_syntax
-run tile_syntax_screen TS_SCREEN=1 TS_SEEDS=24 python tb/runner.py tile_syntax
+# TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-41: 53,884, 348,723 and, inter, 2,460,038; before: 64,610, 364,178, 2,828,767)
+run tile_syntax_plain  TS_CLK_MAX=56000 TS_SCREEN=0 TS_SEEDS=12 python tb/runner.py tile_syntax
+run tile_syntax_screen TS_CLK_MAX=355000 TS_SCREEN=1 TS_SEEDS=24 python tb/runner.py tile_syntax
 # the whole decoder: every frame under the frame sequencer, the streaming filter chain behind the tiles (docs/filter-chain.md)
 run dec_top_small      TS_SEEDS=12 python tb/runner.py dec_top
 run dec_top_large      TS_SEEDS=101,102,103,104,105,106 TS_W=256 TS_H=160 python tb/runner.py dec_top
@@ -290,8 +291,10 @@ if [ -d "$ARGON" ]; then
   # inter frames through the RTL tile syntax vs the model (the frame sequence: inherited CDFs, segmentation map, motion field)
   # test8854: the one suite stream with a far warp sample (blk_syntax ls_z; tools/warp_census.py, K60-192): the record's
   # least-squares sums show a wrong ls_z here, the pictures of dec_inter do not. inter_wedge: ls_first and ls_ok.
-  IIVFS=$(for s in 10046 10001 10041 8854; do echo -n "$ARGON/test$s.obu,"; done; echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf")
-  run tile_syntax_inter  TS_IVF="$IIVFS" python tb/runner.py tile_syntax
+  # inter_mask2: inter blocks over 64 samples with a residual (wide_inter in the OK line, 11; the others here have none), the
+  # only ones whose transform-size walk has several max-tx units
+  IIVFS=$(for s in 10046 10001 10041 8854; do echo -n "$ARGON/test$s.obu,"; done; echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf,$PWD/streams/inter/inter_mask2_8bit.ivf")
+  run tile_syntax_inter  TS_CLK_MAX=2560000 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
   # one engine takes two tiles in turn (TPE = 2, docs/eight-columns.md, K60-179): each pair against its tiles alone, record
   # by record; then with a starved byte feed and every register that is not listed as kept overwritten at each switch
   PIVFS="$ARGON/test1350_10519_8249.obu@0-1,$ARGON/test10111.obu@3,$ARGON/test10299.obu@4"

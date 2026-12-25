@@ -54,7 +54,7 @@ ACK_DELAY = int(os.environ.get("TS_ACK_DELAY", "0"))
 # engine column is the tile's index in its frame. The bench reads every coefficient of a transform block before it
 # acknowledges it, so the clocks waiting for reconstruction here (prof_clk wait_recon) are the bench's, not a decoder's.
 PROF = os.environ.get("TS_PROF", "")
-PROF_FSMS = (("tile", "tile_syntax.sv", "t_t"), ("blk", "blk_syntax.sv", "st_t"), ("coef", "coef_rd.sv", "st_t"))
+PROF_FSMS = (("tile", "tile_syntax.sv", "t_t"), ("blk", "blk_syntax.sv", "st_t"), ("coef", "coef_rd.sv", "st_t"), ("mvs", "mv_stack.sv", "st_t"))
 PROF_CLK = ["wait_recon", "cdf_copy", "sb_hold", "symbol", "stage2_next_read", "stage2_no_read", "req_waits_msac", "row_read_coef",
             "row_read_ctl", "tile_end", "coef_no_symbol", "ctl_no_symbol"]
 PROF_KIND = ["all_zero", "eob_pt", "eob_extra", "eob_bit", "base_eob", "base", "range", "dc_sign", "sign", "golomb_len", "golomb_data",
@@ -74,9 +74,11 @@ def prof_enum(fname, tname):
 def prof_read(dut):
     out = {}
     for fsm, fname, tname in PROF_FSMS:
-        inst = dut if fsm == "tile" else (dut.u_blk if fsm == "blk" else dut.u_coef)
+        inst = {"tile": dut, "blk": dut.u_blk, "coef": dut.u_coef, "mvs": dut.u_blk.u_mvs}[fsm]
         for i, n_ in enumerate(prof_enum(fname, tname)):
             out[(fsm, n_)] = int(inst.perf_st[i].value)
+            if fsm == "blk":
+                out[("blk_sym", n_)] = int(inst.perf_sym[i].value)
     for i, n_ in enumerate(PROF_CLK):
         out[("prof_clk", n_)] = int(dut.prof_clk[i].value)
     for i, n_ in enumerate(PROF_KIND):
@@ -450,7 +452,7 @@ async def tile_vs_model(dut):
     if SCRUB:
         import tile_state
         cocotb.start_soon(tile_state.scrub(dut, int(SCRUB)))
-    stats = dict(tiles=0, blocks=0, txblocks=0, coefs=0, lrunits=0, palblocks=0, palpix=0)
+    stats = dict(tiles=0, blocks=0, txblocks=0, coefs=0, lrunits=0, palblocks=0, palpix=0, own_clocks=0, wide_inter=0)
     symlog = []
     debug = bool(os.environ.get("TS_DEBUG"))
     nblog = []
@@ -676,6 +678,9 @@ async def tile_vs_model(dut):
                 del dec, decs
             seq.end_frame(h, decoders, frame_cdfs=ctx.cdfs)
     assert not PAIR or stats.get("pairs"), "TS_PAIR: no tile row with two tiles in these streams"
+    # the engine's own clocks (not waiting for this bench's acknowledgements) against the suite's budget (tools/nightly.sh)
+    if os.environ.get("TS_CLK_MAX"):
+        assert stats["own_clocks"] <= int(os.environ["TS_CLK_MAX"]), f"{stats['own_clocks']} own clocks, budget {os.environ['TS_CLK_MAX']}"
     dut._log.info(f"OK: {stats}")
 
 
@@ -754,16 +759,25 @@ def as_raw(kind, bits):
     return bits
 
 
+def own_clocks(dut):
+    return sum(int(dut.prof_clk[i].value) for i in range(3, len(PROF_CLK)) if i != 9)     # as tile_syntax's p_own: no wait, no tile start or end
+
+
 async def collect(dut, dec, tag0, stats, raw=None):
             tile_of = (lambda: int(dut.tile.value)) if hasattr(dut, "tile") else (lambda: 0)
             pal_slot = 0                           # colour-map slots are used in turn from the tile start (K60-213)
             blk_i = 0
             tx_i = 0
             lr_i = 0
+            cq_popped = 0
+            own0 = own_clocks(dut)
             cycles = 0
             idle = 0
-            while True:
-                await RisingEdge(dut.clk)
+            acked = False                          # the clock that took an acknowledgement is looked at too: the engine goes
+            while True:                            # on in it, and a block may end there (blk_done is one clock long, K60-41)
+                if not acked:
+                    await RisingEdge(dut.clk)
+                acked = False
                 await ReadOnly()
                 cycles += 1
                 idle += 1
@@ -818,6 +832,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
                     await RisingEdge(dut.clk)
                     await Timer(1, "ns")
                     dut.blk_ack.value = 0
+                    acked = True
                     continue
                 if int(dut.blk_done.value):
                     idle = 0
@@ -871,6 +886,9 @@ async def collect(dut, dec, tag0, stats, raw=None):
                         raw[tile_of()].append(("blk", as_raw("blk", int(dut.blk_rec.value))))
                     blk_i += 1
                     stats["blocks"] += 1
+                    # inter blocks over 64 samples with a residual: the only ones with several max-tx units in the transform-size walk
+                    if m.get("inter") and not m["skip"] and max(T.Block_Width[m["size"]], T.Block_Height[m["size"]]) > 64:
+                        stats["wide_inter"] = stats.get("wide_inter", 0) + 1
                 if int(dut.lr_done.value):
                     idle = 0
                     got = unpack(LR_FIELDS, int(dut.lr_rec.value))
@@ -894,7 +912,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
                     if int(c.al_we.value):
                         dut._log.info(f"DBG al_we at tx_i {tx_i}: waddr {int(c.al_waddr.value):x} wdata {int(c.al_wdata.value):032x} rdata {int(c.al_rdata.value):032x} tst {int(c.tst.value)} rstt {int(c.rstt.value)}")
                     if int(c.tx_valid.value):
-                        dut._log.info(f"DBG tx_valid at tx_i {tx_i}: plane {int(c.t_plane.value)} x4 {int(c.t_x4.value)} y4 {int(c.t_y4.value)} dcs_ctx {int(c.dcs_ctx.value)} dcs_wide_r {int(c.dcs_wide_r.value)} a_msk {int(c.a_msk.value):04x} l_msk {int(c.l_msk.value):04x} t_aw {int(c.t_aw.value):032x} t_lw {int(c.t_lw.value):032x}")
+                        dut._log.info(f"DBG tx_valid at tx_i {tx_i}: plane {int(c.t_plane.value)} x4 {int(c.t_x4.value)} y4 {int(c.t_y4.value)} dcs_ctx {int(c.dcs_ctx.value)} dcs +{int(c.dcs_p_r.value)} -{int(c.dcs_m_r.value)} a_msk {int(c.a_msk.value):04x} l_msk {int(c.l_msk.value):04x} t_aw {int(c.t_aw.value):032x} t_lw {int(c.t_lw.value):032x}")
                 if int(dut.tx_done.value):
                     idle = 0
                     got = unpack(TX_FIELDS, int(dut.tx_rec.value))
@@ -926,7 +944,7 @@ async def collect(dut, dec, tag0, stats, raw=None):
                             raw[tile_of()].append(("cq", tuple(ent)))
                         err = dec.coef_store_check(ent, q, m["txsz"], m["txtype"], m["eob"])
                         assert err is None, f"{tag0} tx block {tx_i}: coefficient store: {err}"
-                        assert int(dut.cq_count.value) == 0, f"{tag0} tx block {tx_i}: {int(dut.cq_count.value)} entries left in the coefficient store"
+                        cq_popped += got["nnz"]                 # (the engine is already pushing the next block's: K60-41)
                         stats["coefs"] += sum(1 for v in q if v)
                     else:
                         assert got["nnz"] == 0, f"{tag0} tx block {tx_i}: a block without coefficients with {got['nnz']} entries"
@@ -938,13 +956,16 @@ async def collect(dut, dec, tag0, stats, raw=None):
                     await RisingEdge(dut.clk)
                     await Timer(1, "ns")
                     dut.tx_ack.value = 0
+                    acked = True
                     tx_i += 1
                     stats["txblocks"] += 1
                 if done:
                     break
+            assert int(dut.cq_count.value) == 0, f"{tag0}: {int(dut.cq_count.value)} entries left in the coefficient store after {cq_popped}"
             assert blk_i == len(dec.blocks), f"{tag0}: RTL emitted {blk_i} blocks, model {len(dec.blocks)}"
             assert tx_i == len(dec.tx_recs), f"{tag0}: RTL emitted {tx_i} tx blocks, model {len(dec.tx_recs)}"
             assert lr_i == len(dec.lr_recs), f"{tag0}: RTL emitted {lr_i} LR units, model {len(dec.lr_recs)}"
             stats["tiles"] += 1
+            stats["own_clocks"] = stats.get("own_clocks", 0) + own_clocks(dut) - own0
             dut._log.info(f"{tag0}: OK {len(dec.blocks)} blocks, {len(dec.tx_recs)} tx blocks, {len(dec.lr_recs)} LR units, {cycles} cycles")
             return cycles

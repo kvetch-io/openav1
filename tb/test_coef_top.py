@@ -308,6 +308,8 @@ async def coef_vs_model(dut):
             await wait_pulse(dut, dut.done_a, tag + " done_a")
             az = int(dut.all_zero.value)
             assert az == ev[0][2], f"{tag}: all_zero {az} vs {ev[0][2]}"
+            await RisingEdge(dut.clk)                       # done_a comes with the symbol (K60-41): the next start a clock later
+            await Timer(1, "ns")
             stats["blocks"] += 1
             if az:
                 stats["all_zero"] += 1

@@ -84,7 +84,6 @@ module blk_syntax
     output logic [5:0]  w_cul,
     output logic [1:0]  w_dccat,
     output logic        rbc_we,
-    input  logic        ctx_tbusy,
     // coef_rd
     output logic [4:0]  cf_tx,
     output logic        cf_ptype,
@@ -133,13 +132,13 @@ module blk_syntax
         S_DLF, S_DLF_GO, S_DLF_W, S_DLF_REM_W, S_DLF_ABS_W, S_DLF_SIGN, S_DLF_SIGN_W, S_DLF_NEXT,
         S_YMODE, S_YMODE_W, S_ANGY, S_ANGY_GO, S_ANGY_W, S_UV, S_UV_W, S_CFLS, S_CFLS_W, S_CFLU, S_CFLU_GO, S_CFLU_W,
         S_CFLV, S_CFLV_GO, S_CFLV_W, S_ANGUV, S_ANGUV_GO, S_ANGUV_W, S_FI, S_FI_GO, S_FI_W, S_FIM, S_FIM_W,
-        S_TXD, S_TXD_GO, S_TXD_W, S_RBC0, S_RBC, S_CMV, S_CMV_W, S_CMV_W2, S_CMV_P,
-        S_RES_PLANE, S_RES_TX, S_TX_CTX_W, S_TX_A, S_TX_A_W, S_TXTYPE, S_TXTYPE_W, S_TX_B, S_TX_B_W, S_TX_UPD, S_TX_EMIT,
-        S_RES_NEXT, S_END, S_END_W, S_DONE,
+        S_TXD, S_TXD_GO, S_TXD_W, S_RBC, S_CMV, S_CMV_W, S_CMV_W2, S_CMV_P,
+        S_RES_PLANE, S_RES_TX, S_TX_CTX_W, S_TX_A, S_TX_A_W, S_TXTYPE, S_TXTYPE_W, S_TX_B, S_TX_B_W, S_TX_EMIT,
+        S_END,
         S_PAL, S_PAL_W, S_PTOK, S_PTOK_W, S_HOLD, S_IBC, S_IBC_GO, S_IBC_W,
         S_MVS, S_MVS_W, S_MVJ, S_MVJ_W, S_MVSGN_W, S_MVCLS_W, S_MVC0B_W,
         S_MVBIT_W, S_MVMAG, S_MVEND,
-        S_VTX_INIT, S_VTX_NODE, S_VTX_GO, S_VTX_W, S_VTX_LEAF, S_VTX_POP, S_RES_LEAF, S_RES_PLANE_END, S_TX_UVT,
+        S_VTX_NODE, S_VTX_GO, S_VTX_W, S_VTX_LEAF, S_VTX_POP, S_RES_LEAF, S_TX_UVT,
         S_LIT, S_LIT_W, S_SEG_A0,
         S_MVFR_W, S_MVHP, S_MVHP_W,   // shared with the intra block copy path (kept out of the inter group below)
         // inter frames (5.11.7 inter_frame_mode_info and 5.11.23 .. 5.11.33)
@@ -167,13 +166,6 @@ module blk_syntax
         if (rst) perf_sym <= '{default: 32'd0};
         else if (sq_done) perf_sym[st] <= perf_sym[st] + 32'd1;
     end
-`ifndef SYNTHESIS
-    // the block waits for reconstruction (a transform record not yet taken, no room in the coefficient store for the
-    // next transform block, a palette block held): simulation
-    // profiling, read through the hierarchy by tile_syntax's entropy profile (K60-186)
-    logic prof_wait;
-    assign prof_wait = (st == S_TX_EMIT) || (st == S_TX_B) || (st == S_HOLD);
-`endif
 
     // ---------------------------------------------------------------- block registers
     logic [MIW-1:0] br, bc;
@@ -239,6 +231,18 @@ module blk_syntax
     logic [3:0]  p_txtype;
     logic [10:0] t_nnz;
     assign cf_wait = (st == S_TX_B);
+    // The residual loop without idle clocks (K60-41, docs/tile-engine-loop.md). A transform record is posted: it is
+    // loaded in the clock the transform block is finished (tb_post) if the one before has been taken (tx_free), and the
+    // loop goes on in that clock (tb_adv: to the next transform block, or res_pe: to the next plane, chunk or the
+    // block's end) while tx_done holds the record until tx_ack. The block's end waits for its last record, so records,
+    // block records and superblock starts leave the engine in decode order.
+    // The contexts are asked for in S_RES_TX itself, and coef_rd starts in the clock they arrive.
+    logic        tx_free, tb_out;             // tb_out: the transform block lies outside the frame
+    assign tx_free = !tx_done || tx_ack;
+    assign tb_out = (start_x >= max_x) || (start_y >= max_y);
+    assign tx_req = (st == S_RES_TX) && !tb_out && !skip;
+    assign cf_start_a = (st == S_TX_CTX_W) && tx_valid;
+    assign tx_we = (st == S_TX_EMIT) && tx_free && !skip;       // the block's level context, with w_cul / w_dccat
     logic        all_zero;
     logic [4:0]  chunk_bs;
     // intra block copy
@@ -246,6 +250,15 @@ module blk_syntax
     logic signed [17:0] mv_row, mv_col, diff_row, diff_col;
     logic signed [17:0] pred_row, pred_col;
     logic        mvs_start, mvs_busy, mvs_done;
+    // The first mode symbol is asked for when the stack's mode contexts are there (mvs_ctx), while it still sorts (K60-41).
+    // Its entries, their number and the drl contexts are read once it is done: mvs_ok, from mvs_done to the next start.
+    logic        mvs_ctx, mvs_ok, mvs_ok_q, nx_mvs;         // nx_mvs: mvs_ok as the prepared request (nx_v) saw it
+    assign mvs_start = (st == S_MVS) && !mvs_busy;
+    assign mvs_ok = mvs_done || mvs_ok_q;
+    always_ff @(posedge clk) begin
+        if (rst || mvs_start) mvs_ok_q <= 1'b0; else if (mvs_done) mvs_ok_q <= 1'b1;
+        nx_mvs <= mvs_ok;
+    end
     logic        mvj;                                       // mv_joint[0]: a column difference
     logic [1:0]  mv_comp;
     logic        mv_sgn, mv_c0b;
@@ -461,7 +474,7 @@ module blk_syntax
     logic [3:0] mvs_n; logic signed [17:0] mvs_st0_row [4], mvs_st0_col [4], mvs_st1_row [4], mvs_st1_col [4], mvs_gmv_row [2], mvs_gmv_col [2];
     logic [2:0] mvs_new_ctx, mvs_ref_ctx; logic mvs_zero_ctx; logic [1:0] mvs_drl [3];
     mv_stack u_mvs (.clk, .rst, .hdr, .ihdr, .start(mvs_start), .r(br), .c(bc), .bs, .ref0(rf0), .ref1(rf1), .is_comp,
-                    .busy(mvs_busy), .done(mvs_done), .pred_row, .pred_col, .n_found(mvs_n),
+                    .busy(mvs_busy), .done(mvs_done), .ctx_ok(mvs_ctx), .pred_row, .pred_col, .n_found(mvs_n),
                     .st0_row(mvs_st0_row), .st0_col(mvs_st0_col), .st1_row(mvs_st1_row), .st1_col(mvs_st1_col), .gmv_row(mvs_gmv_row), .gmv_col(mvs_gmv_col),
                     .new_mv_ctx(mvs_new_ctx), .ref_mv_ctx(mvs_ref_ctx), .zero_mv_ctx(mvs_zero_ctx), .drl_ctx(mvs_drl),
                     .rd_row(mvs_rd_row), .rd_col(mvs_rd_col), .rd_ent(nbr_ent), .rd_written(nbr_written),
@@ -835,9 +848,9 @@ module blk_syntax
             S_SKIP_W:   begin nx_vc = isi_plain; nx_a0c = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); nx_a1c = nx_a0c; end
             S_ISI_W:    begin nx_vc = {!hdr.seg_enabled, 1'b0}; nx_a1c = rfs_row(rf_first); end
             S_RFS_W:    begin nx_vc = {rf_n1 != 4'd0, rf_n0 != 4'd0}; nx_a0c = rfs_row(rf_n0); nx_a1c = rfs_row(rf_n1); end
-            S_NEWMV_W:  begin nx_vc = {1'b1, mvs_n > 4'd1}; nx_a0c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[0])); nx_a1c = CDF_AW'(CDF_ZERO_MV + int'(mvs_zero_ctx)); end
+            S_NEWMV_W:  begin nx_vc = {1'b1, mvs_ok && mvs_n > 4'd1}; nx_a0c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[0])); nx_a1c = CDF_AW'(CDF_ZERO_MV + int'(mvs_zero_ctx)); end
             S_ZEROMV_W: begin nx_vc = 2'b10; nx_a1c = CDF_AW'(CDF_REF_MV + int'(mvs_ref_ctx)); end
-            S_REFMV_W:  begin nx_vc = {mvs_n > 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[1])); end
+            S_REFMV_W:  begin nx_vc = {mvs_ok && mvs_n > 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[1])); end
             S_DRL_W:    begin nx_vc = {drl_i + 2'd1 < drl_end && mvs_n > 4'(drl_i) + 4'd2, 1'b0}; nx_a1c = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i[0] ? 2'd2 : 2'd1])); end
             // MV coding: MvCtx = MV_INTRABC_CONTEXT (1) for intra block copy, 0 for inter blocks
             S_MVJ_W:    begin nx_vc = 2'b11; nx_a1c = CDF_AW'(CDF_MV_SIGN + (use_ibc ? CDF_MV_SIGN_S0 : 0)); nx_a0c = nx_a1c + CDF_AW'(1); end   // joint 2, 3: the row first; 1: the column
@@ -886,8 +899,8 @@ module blk_syntax
                 S_SKM:     begin rq_go = skm_rd; sq_addr = CDF_AW'(CDF_SKIP_MODE + int'(ctx_skm)); sq_n = 4'd1; end
                 S_ISI:     begin rq_go = isi_rd; sq_addr = CDF_AW'(CDF_IS_INTER + int'(ctx_is_inter)); sq_n = 4'd1; end
                 S_RFS_GO:  begin rq_go = 1'b1; sq_addr = rfs_row(rf_step); sq_n = 4'd1; end
-                S_DRL_IT:  begin rq_go = drl_rd; sq_addr = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i])); sq_n = 4'd1; end
-                S_AMV:     begin rq_go = (amode == NEWMV); sq_addr = CDF_AW'(CDF_MV_JOINT); sq_n = 4'd3; end
+                S_DRL_IT:  begin rq_go = mvs_ok && drl_rd; sq_addr = CDF_AW'(CDF_DRL_MODE + int'(mvs_drl[drl_i])); sq_n = 4'd1; end
+                S_AMV:     begin rq_go = mvs_ok && (amode == NEWMV); sq_addr = CDF_AW'(CDF_MV_JOINT); sq_n = 4'd3; end
                 S_II_GO:   begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTER_INTRA + int'(size_group(bs)) - 1); sq_n = 4'd1; end
                 S_IIM_GO:  begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_INTER_INTRA_MODE + int'(size_group(bs)) - 1); sq_n = 4'd3; end
                 S_WII_GO:  begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_WEDGE_INTER_INTRA + int'(bs)); sq_n = 4'd1; end
@@ -933,8 +946,8 @@ module blk_syntax
             S_MVJ:   begin rq_go = 1'b1; sq_addr = CDF_AW'(CDF_MV_JOINT + (use_ibc ? 1 : 0)); sq_n = 4'd3; end
             S_MVMAG: begin rq_go = mv_two; sq_addr = CDF_AW'(CDF_MV_SIGN + (use_ibc ? CDF_MV_SIGN_S0 : 0) + 1); sq_n = 4'd1; end   // the column's sign
             S_MVHP:  begin rq_go = mv_hp_en; sq_addr = mvhp_addr; sq_n = 4'd1; end
-            // find_mv_stack is done: the first mode symbol, new_mv or compound_mode
-            S_MVS_W: begin rq_go = mvs_done && mode_rd;
+            // find_mv_stack has the contexts: the first mode symbol, new_mv or compound_mode
+            S_MVS_W: begin rq_go = mvs_ctx && mode_rd;
                            sq_addr = is_comp ? CDF_AW'(CDF_COMPOUND_MODE + int'(ctx_cmode)) : CDF_AW'(CDF_NEW_MV + int'(mvs_new_ctx)); sq_n = is_comp ? 4'd7 : 4'd1; end
             S_TXTYPE: begin rq_go = 1'b1; sq_addr = txt_addr_q; sq_n = txt_n_q; end   // computed a cycle ahead (above)
             S_LIT:   if (lit_n != 4'd0) begin rq_go = 1'b1; sq_kind = 2'd2; end
@@ -981,14 +994,20 @@ module blk_syntax
     // where assign_mv goes on: the second list, interintra, or the motion mode; where the motion mode goes on: a block with
     // one reference and no interintra has no compound type to read (it keeps S_IDLE's: COMPOUND_AVERAGE)
     st_t after_mv, after_mm;
+    // before the block record: the chroma motion of a sub-8x8 inter block is collected (S_CMV), nothing otherwise
+    st_t to_rbc;
+    assign to_rbc = (is_inter_b && !use_ibc && hc && ((bw4 == 6'd1 && hdr.ssx) || (bh4 == 6'd1 && hdr.ssy))) ? S_CMV : S_RBC;
     assign after_mv = (is_comp && !mv_list) ? S_AMV : ii_rd ? S_II_GO : S_MM;
     assign after_mm = (is_comp || interintra) ? S_CT : S_IF;
 
     // ---------------------------------------------------------------- main FSM
     always_ff @(posedge clk) begin
-        blk_done <= 1'b0; nb_req <= 1'b0; ctx_we <= 1'b0; tx_req <= 1'b0; tx_we <= 1'b0; rbc_we <= 1'b0;
-        cf_start_a <= 1'b0; cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
-        mvs_start <= 1'b0; mvm_we <= 1'b0;
+        logic tb_post, tb_adv, res_pe;                          // the residual loop's step in this clock (below the case)
+        logic vt_leaf, vt_unit;                                 // the transform-size walk's: a leaf is listed; on to the next max-tx unit
+        tb_post = 1'b0; tb_adv = 1'b0; res_pe = 1'b0; vt_leaf = 1'b0; vt_unit = 1'b0;
+        blk_done <= 1'b0; nb_req <= 1'b0; ctx_we <= 1'b0; rbc_we <= 1'b0;
+        cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
+        mvm_we <= 1'b0;
         // the warp sample registered by S_WS_P in the clock before: its seven terms into the least-squares sums
         ls_go <= 1'b0;
         if (ls_go) begin
@@ -1109,11 +1128,12 @@ module blk_syntax
                         endcase
                     end
                     // ---- the mode (5.11.23 after find_mv_stack)
-                    // (new_mv and compound_mode are asked for in S_MVS_W, in the clock find_mv_stack is done)
+                    // (new_mv and compound_mode are asked for in S_MVS_W, in the clock find_mv_stack has their contexts; what
+                    // follows them waits for its end where it reads the stack: S_DRL_IT, S_AMV)
                     S_MODE: begin imode <= skip_mode ? NEAREST_NEARESTMV : GLOBALMV; st <= S_DRL; end
                     S_CMODE_W: if (sq_done) begin imode <= NEAREST_NEARESTMV + 5'(sq_sym); st <= S_DRL; end
                     S_NEWMV_W: if (sq_done) begin
-                        if (sq_sym[0] == 1'b0) begin imode <= NEWMV; ref_mv_idx <= 2'd0; drl_i <= 2'd0; drl_end <= 2'd2; mv_list <= 1'b0; st <= nx_go ? S_DRL_W : S_AMV; end
+                        if (sq_sym[0] == 1'b0) begin imode <= NEWMV; ref_mv_idx <= 2'd0; drl_i <= 2'd0; drl_end <= 2'd2; mv_list <= 1'b0; st <= nx_go ? S_DRL_W : nx_mvs ? S_AMV : S_DRL_IT; end
                         else st <= S_ZEROMV_W;
                     end
                     S_ZEROMV_W: if (sq_done) begin
@@ -1122,7 +1142,7 @@ module blk_syntax
                     end
                     S_REFMV_W: if (sq_done) begin
                         imode <= sq_sym[0] ? NEARMV : NEARESTMV; ref_mv_idx <= 2'(sq_sym[0]); drl_i <= 2'd1; drl_end <= 2'd3; mv_list <= 1'b0;
-                        st <= nx_go ? S_DRL_W : S_AMV;
+                        st <= nx_go ? S_DRL_W : (nx_mvs || !sq_sym[0]) ? S_AMV : S_DRL_IT;
                     end
                     // ---- drl_mode
                     S_DRL: begin
@@ -1131,7 +1151,7 @@ module blk_syntax
                         else if (has_nearmv(imode)) begin ref_mv_idx <= 2'd1; drl_i <= 2'd1; drl_end <= 2'd3; st <= S_DRL_IT; end
                         else begin mv_list <= 1'b0; st <= S_AMV; end
                     end
-                    S_DRL_IT: begin                                        // NumMvFound does not grow: no later index has one either
+                    S_DRL_IT: if (mvs_ok) begin                            // NumMvFound does not grow: no later index has one either
                         mv_list <= 1'b0; st <= drl_rd ? S_DRL_W : S_AMV;
                     end
                     S_DRL_W: if (sq_done) begin
@@ -1139,7 +1159,7 @@ module blk_syntax
                         if (!nx_go) st <= S_AMV;
                     end
                     // ---- assign_mv (5.11.26) for list mv_list: NEWMV reads a difference on the predicted MV (mv_joint asked for here)
-                    S_AMV: begin
+                    S_AMV: if (mvs_ok) begin
                         pr_r <= amv_r; pr_c <= amv_c;
                         if (amode == NEWMV) st <= S_MVJ_W;
                         else begin
@@ -1389,7 +1409,7 @@ module blk_syntax
                     if (nb_k[3]) l_ent <= nbr_ent;
                     if (nb_valid) begin
                         hc <= has_chroma; seg_pre <= 1'b1;
-                        if (inter_frm) st <= S_ISEG;
+                        if (inter_frm) st <= hdr.seg_enabled ? S_ISEG : S_SKM;                // (S_IDLE has set segment 0)
                         else st <= (hdr.seg_preskip && hdr.seg_enabled) ? S_SEG_A0 : S_SKIP;
                     end
                 end
@@ -1522,8 +1542,8 @@ module blk_syntax
                     else st <= S_YMODE;
                 end
                 // ---- intra block copy: find_mv_stack -> assign_mv / read_mv (MvCtx = 1; fr = 3, hp = 1 in intra frames)
-                S_MVS: if (!mvs_busy) begin mvs_start <= 1'b1; st <= S_MVS_W; end
-                S_MVS_W: if (mvs_done) st <= use_ibc ? S_MVJ : !mode_rd ? S_MODE : is_comp ? S_CMODE_W : S_NEWMV_W;
+                S_MVS: if (!mvs_busy) st <= S_MVS_W;                         // mvs_start
+                S_MVS_W: if (use_ibc ? mvs_done : mvs_ctx) st <= use_ibc ? S_MVJ : !mode_rd ? S_MODE : is_comp ? S_CMODE_W : S_NEWMV_W;
                 S_MVJ: st <= S_MVJ_W;
                 // component 0 (row) if mv_joint is HZVNZ / HNZVNZ (2, 3), 1 (col) if HNZVZ / HNZVNZ (1, 3)
                 S_MVJ_W: if (sq_done) begin mvj <= sq_sym[0]; mv_comp <= {1'b0, !sq_sym[1]}; diff_row <= 18'sd0; diff_col <= 18'sd0; st <= nx_go ? S_MVSGN_W : S_MVEND; end
@@ -1630,25 +1650,32 @@ module blk_syntax
                 S_PTOK_W: if (pal_done_tok) st <= S_TXD;
                 // ---- tx size
                 S_TXD: begin
-                    if (lossless) begin txsz <= TX_4X4; st <= S_RBC0; end
+                    // chroma of a sub-8x8 luma block (compute_prediction): what S_CMV starts from, a scan of the covered
+                    // luma 4x4s for someUseIntra and the motion of each chroma prediction unit (model chroma_mv_units)
+                    logic [4:0] psz;
+                    cmv_intra <= 1'b0; cmv <= '0;
+                    psz = subsampled_size(bs, hdr.ssx, hdr.ssy);
+                    cm_nr <= 3'(num4x4h(psz) << hdr.ssy); cm_nc <= 3'(num4x4w(psz) << hdr.ssx);
+                    cm_ur <= (bh4 == 6'd1 && hdr.ssy) ? 3'd2 : 3'd1; cm_uc <= (bw4 == 6'd1 && hdr.ssx) ? 3'd2 : 3'd1;
+                    cm_row0 <= (br >> hdr.ssy) << hdr.ssy; cm_col0 <= (bc >> hdr.ssx) << hdr.ssx;
+                    cm_r <= 3'd0; cm_c <= 3'd0;
+                    // the inter blocks' walk (below) starts at the first max-tx unit
+                    vt_read <= (hdr.tx_mode == 2'd2) && (bs > BLOCK_4X4) && !skip;
+                    vt_ur <= 6'd0; vt_uc <= 6'd0; vt_uw4 <= 6'(tx_width(max_rect) >> 2); vt_uh4 <= 6'(tx_height(max_rect) >> 2);
+                    nd_r[0] <= 6'd0; nd_c[0] <= 6'd0; nd_tx[0] <= max_rect; vt_d <= 2'd0;
+                    if (lossless) begin txsz <= TX_4X4; st <= to_rbc; end
                     else begin
                         txsz <= max_rect;
-                        if (inter_any) st <= S_VTX_INIT;
+                        if (inter_any) st <= S_VTX_NODE;
                         else if (bs > BLOCK_4X4 && hdr.tx_mode == 2'd2) st <= S_TXD_GO;
-                        else st <= S_RBC0;
+                        else st <= to_rbc;
                     end
                 end
                 // ---- read_block_tx_size for inter blocks: a walk over the max-tx units; with TX_MODE_SELECT and
                 // coefficients the transform-size tree is read (read_var_tx_size), otherwise every unit is one leaf
-                S_VTX_INIT: begin
-                    vt_read <= (hdr.tx_mode == 2'd2) && (bs > BLOCK_4X4) && !skip;
-                    vt_ur <= 6'd0; vt_uc <= 6'd0; vt_uw4 <= 6'(tx_width(max_rect) >> 2); vt_uh4 <= 6'(tx_height(max_rect) >> 2);
-                    nd_r[0] <= 6'd0; nd_c[0] <= 6'd0; nd_tx[0] <= max_rect; vt_d <= 2'd0;
-                    st <= S_VTX_NODE;
-                end
                 S_VTX_NODE: begin
                     if (MIW'(br + MIW'(vt_r)) >= hdr.mi_rows || MIW'(bc + MIW'(vt_c)) >= hdr.mi_cols) st <= S_VTX_POP;   // outside the frame
-                    else if (!vt_read || vt_tx == TX_4X4 || vt_d == 2'd2) st <= S_VTX_LEAF;           // depth == MAX_VARTX_DEPTH
+                    else if (!vt_read || vt_tx == TX_4X4 || vt_d == 2'd2) vt_leaf = 1'b1;                     // depth == MAX_VARTX_DEPTH: a leaf, listed in this clock
                     else st <= S_VTX_GO;
                 end
                 S_VTX_GO: st <= S_VTX_W;
@@ -1662,22 +1689,10 @@ module blk_syntax
                         vt_d <= vt_d + 2'd1; st <= S_VTX_NODE;
                     end else st <= S_VTX_LEAF;
                 end
-                S_VTX_LEAF: begin
-                    leaf_r[n_leaves[5:0]] <= vt_r; leaf_c[n_leaves[5:0]] <= vt_c; leaf_tx[n_leaves[5:0]] <= vt_tx; leaf_tt[n_leaves[5:0]] <= 4'd0;
-                    n_leaves <= n_leaves + 7'd1; txsz <= vt_tx;
-                    for (int k = 0; k < 32; k++) begin
-                        if (6'(k) >= vt_c && 7'(k) < 7'(vt_c) + 7'(tx_width(vt_tx) >> 2)) top_edge[k] <= vt_tx;
-                        if (6'(k) >= vt_r && 7'(k) < 7'(vt_r) + 7'(tx_height(vt_tx) >> 2)) left_edge[k] <= vt_tx;
-                    end
-                    st <= S_VTX_POP;
-                end
+                S_VTX_LEAF: vt_leaf = 1'b1;                                   // after its symbol
                 S_VTX_POP: begin
-                    if (vt_d == 2'd0) begin                                   // next max-tx unit, raster order
-                        if (vt_uc + vt_uw4 < bw4) begin vt_uc <= vt_uc + vt_uw4; nd_c[0] <= vt_uc + vt_uw4; st <= S_VTX_NODE; end
-                        else if (vt_ur + vt_uh4 < bh4) begin vt_uc <= 6'd0; nd_c[0] <= 6'd0; vt_ur <= vt_ur + vt_uh4; nd_r[0] <= vt_ur + vt_uh4; st <= S_VTX_NODE; end
-                        else st <= S_RBC0;
-                        nd_tx[0] <= max_rect;
-                    end else begin                                             // next child of the parent, raster order
+                    if (vt_d == 2'd0) vt_unit = 1'b1;
+                    else begin                                                 // next child of the parent, raster order
                         logic [1:0] pd;
                         logic [2:0] k, nch;
                         logic [4:0] sub;
@@ -1700,19 +1715,7 @@ module blk_syntax
                 S_TXD_GO: st <= S_TXD_W;
                 S_TXD_W: if (sq_done) begin
                     txsz <= (sq_sym == 4'd0) ? max_rect : (sq_sym == 4'd1) ? split_tx_size(max_rect) : split_tx_size(split_tx_size(max_rect));
-                    st <= S_RBC0;
-                end
-                S_RBC0: begin
-                    // chroma of a sub-8x8 luma block (compute_prediction): scan the covered luma 4x4s for someUseIntra and
-                    // the motion of each chroma prediction unit (model chroma_mv_units) before the record is published
-                    logic [4:0] psz;
-                    cmv_intra <= 1'b0; cmv <= '0;
-                    psz = subsampled_size(bs, hdr.ssx, hdr.ssy);
-                    cm_nr <= 3'(num4x4h(psz) << hdr.ssy); cm_nc <= 3'(num4x4w(psz) << hdr.ssx);
-                    cm_ur <= (bh4 == 6'd1 && hdr.ssy) ? 3'd2 : 3'd1; cm_uc <= (bw4 == 6'd1 && hdr.ssx) ? 3'd2 : 3'd1;
-                    cm_row0 <= (br >> hdr.ssy) << hdr.ssy; cm_col0 <= (bc >> hdr.ssx) << hdr.ssx;
-                    cm_r <= 3'd0; cm_c <= 3'd0;
-                    st <= (is_inter_b && !use_ibc && hc && ((bw4 == 6'd1 && hdr.ssx) || (bh4 == 6'd1 && hdr.ssy))) ? S_CMV : S_RBC;
+                    st <= to_rbc;
                 end
                 S_CMV: begin
                     logic [MIW-1:0] rr, cc;
@@ -1775,7 +1778,7 @@ module blk_syntax
                     st <= S_RES_PLANE;
                 end
                 // ---- residual: per (chunk, plane) setup
-                S_RES_PLANE: if (!ctx_tbusy) begin
+                S_RES_PLANE: begin
                     p_txsz <= lossless ? TX_4X4 : (plane == 2'd0 ? txsz : uv_tx(bs, hdr.ssx, hdr.ssy));
                     begin
                         logic [4:0] psz;
@@ -1794,19 +1797,20 @@ module blk_syntax
                 S_RES_LEAF: begin
                     if (leaf_rd < n_leaves && 2'(leaf_r[leaf_rd[5:0]] >> 4) == {1'b0, chunk_y} && 2'(leaf_c[leaf_rd[5:0]] >> 4) == {1'b0, chunk_x}) begin
                         p_txsz <= leaf_tx[leaf_rd[5:0]]; st <= S_RES_TX;
-                    end else st <= S_RES_PLANE_END;
+                    end else res_pe = 1'b1;
                 end
                 // ---- one transform block
                 S_RES_TX: begin
                     all_zero <= 1'b1; p_txtype <= 4'd0; t_nnz <= 11'd0;
-                    if (start_x >= max_x || start_y >= max_y) st <= S_RES_NEXT;
-                    else if (skip) st <= S_TX_EMIT;
-                    else begin tx_req <= 1'b1; st <= S_TX_CTX_W; end
+                    if (tb_out) tb_adv = 1'b1;
+                    else if (!skip) st <= S_TX_CTX_W;                          // tx_req
+                    else if (tx_free) begin tb_post = 1'b1; tb_adv = 1'b1; end
+                    else st <= S_TX_EMIT;
                 end
-                S_TX_CTX_W: if (tx_valid) begin cf_start_a <= 1'b1; st <= S_TX_A_W; end
+                S_TX_CTX_W: if (tx_valid) st <= S_TX_A_W;        // cf_start_a
                 S_TX_A_W: if (cf_done_a) begin
                     all_zero <= cf_all_zero;
-                    if (cf_all_zero) st <= S_TX_UPD;
+                    if (cf_all_zero) st <= S_TX_EMIT;
                     else if (plane == 2'd0 && cur_set_eff != 2'd0 && cur_qidx_seg != 8'd0 && !lossless) st <= S_TXTYPE;
                     else if (plane != 2'd0 && inter_any && !lossless && tx_sqr_up(p_txsz) <= 3'd3) begin uvt_k <= 7'd0; st <= S_TX_UVT; end
                     else begin
@@ -1835,42 +1839,17 @@ module blk_syntax
                 // themselves; without, the block waits here for reconstruction to pop (the wait counted as waiting on
                 // reconstruction: prof_wait, cf_wait).
                 S_TX_B: if (cf_room) begin cf_start_b <= 1'b1; st <= S_TX_B_W; end
-                S_TX_B_W: if (cf_done_b) begin t_nnz <= cf_nnz; st <= S_TX_UPD; end
-                S_TX_UPD: begin
-                    tx_we <= 1'b1; st <= S_TX_EMIT;
+                S_TX_B_W: if (cf_done_b) begin t_nnz <= cf_nnz; st <= S_TX_EMIT; end
+                S_TX_EMIT: if (tx_free) begin
+                    tb_post = 1'b1; tb_adv = 1'b1;
                     if (leaf_mode) leaf_tt[leaf_rd[5:0]] <= all_zero ? 4'd0 : p_txtype;       // TxTypes of the leaf
                 end
-                S_TX_EMIT: begin
-                    if (!tx_done) begin
-                        tx_done <= 1'b1;
-                        tx_rec.plane <= plane; tx_rec.x <= start_x; tx_rec.y <= start_y; tx_rec.txsz <= p_txsz;
-                        tx_rec.txtype <= p_txtype; tx_rec.skip <= skip; tx_rec.lossless <= lossless;
-                        tx_rec.nnz <= t_nnz;
-                    end else if (tx_ack) begin
-                        tx_done <= 1'b0; st <= S_RES_NEXT;
-                    end
-                end
-                S_RES_NEXT: begin
-                    if (leaf_mode) begin leaf_rd <= leaf_rd + 7'd1; st <= S_RES_LEAF; end
-                    else if (rx + step_x < n4w) begin rx <= rx + step_x; st <= S_RES_TX; end
-                    else if (ry + step_y < n4h) begin rx <= 6'd0; ry <= ry + step_y; st <= S_RES_TX; end
-                    else st <= S_RES_PLANE_END;
-                end
-                S_RES_PLANE_END: begin
-                    rx <= 6'd0; ry <= 6'd0; leaf_mode <= 1'b0;
-                    if (plane < (hc ? 2'd2 : 2'd0)) begin plane <= plane + 2'd1; st <= S_RES_PLANE; end
-                    else begin
-                        plane <= 2'd0;
-                        if (wchunks2 && !chunk_x) begin chunk_x <= 1'b1; st <= S_RES_PLANE; end
-                        else if (hchunks2 && !chunk_y) begin chunk_x <= 1'b0; chunk_y <= 1'b1; st <= S_RES_PLANE; end
-                        else st <= S_END;
-                    end
-                end
                 // ---- block end
-                S_END: if (!ctx_wbusy) begin ctx_we <= 1'b1; st <= S_END_W; end
-                S_END_W: st <= has_pal ? S_HOLD : S_DONE;
-                S_HOLD: if (blk_ack) st <= S_DONE;          // waits for a free colour-map slot (tile_engines)
-                S_DONE: begin blk_done <= 1'b1; st <= S_IDLE; end
+                S_END: if (!ctx_wbusy && tx_free) begin
+                    ctx_we <= 1'b1;
+                    if (has_pal) st <= S_HOLD; else begin blk_done <= 1'b1; st <= S_IDLE; end
+                end
+                S_HOLD: if (blk_ack) begin blk_done <= 1'b1; st <= S_IDLE; end      // waits for a free colour-map slot (tile_engines)
                 // ---- literal reader: lit_n equiprobable bools, MSB first
                 S_LIT: begin
                     if (lit_n == 4'd0) st <= lit_ret;
@@ -1883,6 +1862,57 @@ module blk_syntax
                 end
                 default: st <= S_IDLE;
             endcase
+            // ---- the transform-size walk's step (S_VTX_*): the leaf, and the unit after it where the leaf is a whole unit
+            if (vt_leaf) begin
+                leaf_r[n_leaves[5:0]] <= vt_r; leaf_c[n_leaves[5:0]] <= vt_c; leaf_tx[n_leaves[5:0]] <= vt_tx; leaf_tt[n_leaves[5:0]] <= 4'd0;
+                n_leaves <= n_leaves + 7'd1; txsz <= vt_tx;
+                for (int k = 0; k < 32; k++) begin
+                    if (6'(k) >= vt_c && 7'(k) < 7'(vt_c) + 7'(tx_width(vt_tx) >> 2)) top_edge[k] <= vt_tx;
+                    if (6'(k) >= vt_r && 7'(k) < 7'(vt_r) + 7'(tx_height(vt_tx) >> 2)) left_edge[k] <= vt_tx;
+                end
+                if (vt_d == 2'd0) vt_unit = 1'b1; else st <= S_VTX_POP;
+            end
+            if (vt_unit) begin                                  // the next max-tx unit, raster order
+                if (vt_uc + vt_uw4 < bw4) begin vt_uc <= vt_uc + vt_uw4; nd_c[0] <= vt_uc + vt_uw4; st <= S_VTX_NODE; end
+                else if (vt_ur + vt_uh4 < bh4) begin vt_uc <= 6'd0; nd_c[0] <= 6'd0; vt_ur <= vt_ur + vt_uh4; nd_r[0] <= vt_ur + vt_uh4; st <= S_VTX_NODE; end
+                else st <= to_rbc;
+                nd_tx[0] <= max_rect;
+            end
+            // ---- the residual loop's step
+            if (tb_post) begin
+                tx_done <= 1'b1;
+                tx_rec.plane <= plane; tx_rec.x <= start_x; tx_rec.y <= start_y; tx_rec.txsz <= p_txsz;
+                tx_rec.txtype <= skip ? 4'd0 : p_txtype; tx_rec.skip <= skip; tx_rec.lossless <= lossless;
+                tx_rec.nnz <= skip ? 11'd0 : t_nnz;
+            end else if (tx_ack) tx_done <= 1'b0;
+            if (tb_adv) begin                                   // the next transform block of the plane
+                st <= S_RES_TX;
+                if (leaf_mode) begin
+                    leaf_rd <= leaf_rd + 7'd1;
+                    if (leaf_rd + 7'd1 < n_leaves) st <= S_RES_LEAF; else res_pe = 1'b1;
+                end
+                else if (rx + step_x < n4w) rx <= rx + step_x;
+                else if (ry + step_y < n4h) begin rx <= 6'd0; ry <= ry + step_y; end
+                else res_pe = 1'b1;
+            end
+            if (res_pe) begin                                   // the plane is done: the next plane, the next 64x64 chunk, the end
+                rx <= 6'd0; ry <= 6'd0; leaf_mode <= 1'b0; plane <= 2'd0;
+                st <= S_RES_PLANE;
+                if (plane < (hc ? 2'd2 : 2'd0)) begin
+                    plane <= plane + 2'd1;
+                    if (plane == 2'd1) st <= S_RES_TX;          // V: U's sizes, steps and base
+                end
+                else if (wchunks2 && !chunk_x) chunk_x <= 1'b1;
+                else if (hchunks2 && !chunk_y) begin chunk_x <= 1'b0; chunk_y <= 1'b1; end
+                else st <= S_END;
+            end
         end
     end
+`ifndef SYNTHESIS
+    // the block waits for reconstruction (a transform record not yet taken, no room in the coefficient store for the
+    // next transform block, a palette block held): simulation
+    // profiling, read through the hierarchy by tile_syntax's entropy profile (K60-186)
+    logic prof_wait;
+    assign prof_wait = ((st == S_TX_EMIT) && !tx_free) || (st == S_TX_B) || (st == S_HOLD) || ((st == S_END) && !tx_free);
+`endif
 endmodule

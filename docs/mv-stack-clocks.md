@@ -135,6 +135,9 @@ clocks a call from the same counters on the same streams and on the Nocturne fra
 
 ## Result (as built, `c71dc10`)
 
+(Since K60-41 `M_SORT_END`, `M_EX_NEXT`, `M_CTX`, `M_DONE` and the `M_GM_*` states are gone and a call takes 28 clocks:
+docs/tile-engine-loop.md.)
+
 One state uses the scans' entries (`M_SCAN`), one covers the temporal adds (`M_TPL`); `M_PH`, `M_ISSUE`, `M_WAIT`,
 `M_WAIT2`, `M_PROC` and the nine `M_TPL_*` states are gone. A slot goes out for every scan, also one the block does not
 have or whose position is outside the tile (one clock, nothing used). The simulation stops if an entry arrives outside

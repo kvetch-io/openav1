@@ -26,6 +26,8 @@ module sym_seq
     output logic              cdf_rd_en,
     output logic [CDF_AW-1:0] cdf_rd_addr,
     input  logic [245:0]      cdf_rd_data,
+    input  logic [245:0]      cdf_rd_alt,    // cdf_store's rd_alt / rd_hit
+    input  logic              cdf_rd_hit,
     output logic              cdf_wb_we,
     output logic [CDF_AW-1:0] cdf_wb_addr,
     output logic [245:0]      cdf_wb_data,
@@ -38,6 +40,8 @@ module sym_seq
     output logic [3:0]        req_n,
     output logic [239:0]      req_cdf,
     output logic [5:0]        req_cnt,
+    output logic              req_raw,       // the row is the memory's word as it comes out (cdf_store rd_raw): the owner of
+                                             // msac's port puts it there in place of req_cdf / req_cnt, as its last choice
     input  logic              resp_valid,
     input  logic [3:0]        resp_sym,
     input  logic [239:0]      resp_cdf,      // valid the cycle after resp_valid
@@ -83,20 +87,20 @@ module sym_seq
         wb_pend <= !rst && done && (l_kind == 2'd0);
         wb_addr_r <= l_addr;
     end
-    // request: in S_REQ the row read issued at `go` is on cdf_rd_data (first S_REQ cycle); hold a copy. A row
-    // re-read in the done cycle of the previous symbol gets that symbol's write-back instead of the memory word.
+    // request: in S_REQ the row read issued at `go` is on cdf_rd_data (first S_REQ cycle); hold a copy. A row re-read in
+    // the done cycle of the previous symbol gets that symbol's write-back from cdf_store (wb_pre -> fwd_next).
     logic first_req;
     always_ff @(posedge clk) first_req <= accept_go;
-    wire [245:0] row_rd = (wb_pend && wb_addr_r == l_addr) ? {resp_cnt, resp_cdf} : cdf_rd_data;
-    always_ff @(posedge clk) if (first_req) row <= row_rd;
-    wire [245:0] row_now = first_req ? row_rd : row;
+    always_ff @(posedge clk) if (first_req) row <= cdf_rd_data;
+    wire [245:0] row_now = first_req ? cdf_rd_alt : row;      // where req_raw does not hold
+    assign req_raw   = first_req && !cdf_rd_hit && (l_kind != 2'd1);
 
     assign req_valid = (st == S_REQ) && (l_kind != 2'd3);
     assign req_kind  = l_kind;
     assign req_n     = l_n;
     assign req_cdf   = (l_kind == 2'd1) ? {224'd0, l_f} : row_now[239:0];
     assign req_cnt   = row_now[245:240];
-    assign row_out   = row_now;
+    assign row_out   = first_req ? cdf_rd_data : row;
 
     assign busy = (st != S_IDLE);
     assign done = ((st == S_RESP) && resp_valid) || ((st == S_REQ) && l_kind == 2'd3);
@@ -107,4 +111,9 @@ module sym_seq
     assign cdf_wb_we   = wb_pend;
     assign cdf_wb_addr = wb_addr_r;
     assign cdf_wb_data = {resp_cnt, resp_cdf};
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)
+        if (!rst && first_req && l_kind == 2'd0 && wb_pend && wb_addr_r == l_addr && cdf_rd_data != {resp_cnt, resp_cdf})
+            $fatal(1, "sym_seq %m: row %0d read without the write-back of the symbol before", l_addr);
+`endif
 endmodule

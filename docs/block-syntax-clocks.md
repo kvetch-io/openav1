@@ -91,7 +91,8 @@ Eleven wrong variants of the new logic, one at a time, `tile_syntax` on four Arg
 
 ## Not built
 
-Estimates, from the states' clocks on the two frames; none was simulated.
+Estimates, from the states' clocks on the two frames; none was simulated. The first two were built later, and more than
+that: docs/tile-engine-loop.md (K60-41).
 
 - `mv_stack`'s tail: a parallel sort and `done` with `M_CLAMP`, 9 to 10 clocks a call, about 280 k of frame 27.
 - The residual loop's `RES_NEXT` / `RES_PLANE_END` merged and the transform record posted: about 300 k.

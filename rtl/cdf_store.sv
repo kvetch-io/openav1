@@ -30,6 +30,9 @@ module cdf_store
     input  logic                rd_en,
     input  logic [CDF_AW-1:0]   rd_addr,
     output logic [245:0]        rd_data,
+    output logic [245:0]      rd_raw,        // the parts of rd_data = rd_hit ? rd_alt : rd_raw: the memory's own word,
+    output logic [245:0]      rd_alt,        // the forwarded one, and which of the two (from registers): a reader with
+    output logic              rd_hit,        // more to choose from puts the memory's late word last (K60-41)
     // requester write-back (adapted row)
     input  logic                wb_we,
     input  logic [CDF_AW-1:0]   wb_addr,
@@ -93,7 +96,7 @@ module cdf_store
 
     // Read: the memory's own output register (plain synchronous read, so it maps to the RAM's port register),
     // plus a forwarding register for a same-cycle write-back of the row being read. Both hold until the next rd_en.
-    logic [245:0] rd_raw, fwd_d;
+    logic [245:0] fwd_d;
     logic         fwd_v, fwd_next;
     always_ff @(posedge clk)
         if (rd_en) rd_raw <= mem[ra_m];
@@ -104,5 +107,7 @@ module cdf_store
         end
         fwd_next <= rd_en && wb_pre && wb_pre_addr == rd_addr;   // one cycle: the write-back is on wb_data then
     end
-    assign rd_data = fwd_next ? wb_data : fwd_v ? fwd_d : rd_raw;
+    assign rd_hit  = fwd_next || fwd_v;
+    assign rd_alt  = fwd_next ? wb_data : fwd_d;
+    assign rd_data = rd_hit ? rd_alt : rd_raw;
 endmodule

@@ -179,14 +179,16 @@ module blk_ctx
     always_ff @(posedge clk) if (!rst && blk_req && qst != Q_IDLE) $fatal(1, "blk_ctx: a query while the one before is in state %0d", qst);
 `endif
     // availability (spec is_inside on the tile bounds)
-    logic au, al, hc, auc, alc;
+    // au, al: registered in Q_RD, so they are there with nb_valid and no context starts at the position's comparisons (K60-41)
+    logic au_c, al_c, au, al, hc, auc, alc;
+    always_ff @(posedge clk) if (qst == Q_RD) begin au <= au_c; al <= al_c; end
     always_comb begin
-        au = is_inside(rm1, q_c, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
-        al = is_inside(q_r, cm1, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
+        au_c = is_inside(rm1, q_c, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
+        al_c = is_inside(q_r, cm1, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
         if (q_bh4 == 6'd1 && ssy && q_r[0] == 1'b0) hc = 1'b0;
         else if (q_bw4 == 6'd1 && ssx && q_c[0] == 1'b0) hc = 1'b0;
         else hc = !mono;
-        auc = au; alc = al;
+        auc = au_c; alc = al_c;
         if (hc) begin
             if (ssy && q_bh4 == 6'd1) auc = is_inside(q_r - MIW'(2), q_c, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
             if (ssx && q_bw4 == 6'd1) alc = is_inside(q_r, q_c - MIW'(2), mi_col_start, mi_col_end, mi_row_start, mi_row_end);
@@ -242,29 +244,35 @@ module blk_ctx
     assign wbusy = (wst != W_IDLE) || blk_we || sbrow_end || sbrow_pend;
     assign w_idle = (wst == W_IDLE) && !blk_we && !sbrow_end && !sbrow_pend;
 
-    function automatic logic [47:0] merge_seg(input logic [47:0] old, input logic [3:0] c0, input logic [5:0] n, input logic [2:0] v);
-        // set entries c0 .. c0+n-1 (n<=16, c0+n<=16) to v
+    // A block's entries in a 16-entry word. The block is aligned to its size, a power of two, so with m = its entries in the
+    // word less one, entry k belongs to it when k and c0 agree above m, and is the block's entry k & m: no adder, no
+    // compare of sizes (K60-41: these merges were the module's longest path). Checked in simulation below.
+    function automatic logic [3:0] len_mask(input logic [5:1] n);     // min(n, 16) - 1, for n = 1, 2, 4, .. 32
+        len_mask = {|n[5:4], |n[5:3], |n[5:2], |n[5:1]};
+    endfunction
+    function automatic logic [47:0] merge_seg(input logic [47:0] old, input logic [3:0] c0, input logic [3:0] m, input logic [2:0] v);
+        // set entries c0 .. c0+m to v
         merge_seg = old;
         for (int k = 0; k < 16; k++)
-            if (k >= int'(c0) && k < int'(c0) + int'(n)) merge_seg[3*k +: 3] = v;
+            if (((4'(k) ^ c0) & ~m) == 4'd0) merge_seg[3*k +: 3] = v;
     endfunction
-    function automatic logic [16*REC_W-1:0] merge_rec(input logic [16*REC_W-1:0] old, input logic [3:0] c0, input logic [5:0] n, input logic [REC_W-1:0] v,
-                                                      input logic vartx, input logic [159:0] txs, input logic [4:0] j0);
-        // entries c0 .. c0+n-1 := v; with vartx the tx size of entry k comes from txs[j0 + k - c0]
+    function automatic logic [16*REC_W-1:0] merge_rec(input logic [16*REC_W-1:0] old, input logic [3:0] c0, input logic [3:0] m, input logic [REC_W-1:0] v,
+                                                      input logic vartx, input logic [159:0] txs, input logic hi);
+        // entries c0 .. c0+m := v; with vartx the tx size of entry k comes from txs[(hi ? 16 : 0) + k - c0]
         merge_rec = old;
         for (int k = 0; k < 16; k++)
-            if (k >= int'(c0) && k < int'(c0) + int'(n)) begin
+            if (((4'(k) ^ c0) & ~m) == 4'd0) begin
                 merge_rec[REC_W*k +: REC_W] = v;
-                if (vartx) merge_rec[REC_W*k + 10 +: 5] = txs[5 * (int'(j0) + k - int'(c0)) +: 5];
+                if (vartx) merge_rec[REC_W*k + 10 +: 5] = txs[5 * int'({hi, 4'(k) & m}) +: 5];
             end
     endfunction
 
     // per-word geometry: a block is aligned to its size; for width 32 it covers two whole words
     logic [MIW-1:0] wr_r, wr_c;
     logic [5:0]  wr_bw4, wr_bh4;
-    logic [5:0] n_cols_word, n_rows_word;
-    assign n_cols_word = wr_bw4 > 6'd16 ? 6'd16 : wr_bw4;
-    assign n_rows_word = wr_bh4 > 6'd16 ? 6'd16 : wr_bh4;
+    logic [3:0] m_cols_word, m_rows_word;
+    assign m_cols_word = len_mask(wr_bw4[5:1]);
+    assign m_rows_word = len_mask(wr_bh4[5:1]);
     logic wide, tall;                           // two words of columns / rows
     assign wide = wr_bw4 > 6'd16; assign tall = wr_bh4 > 6'd16;
     logic [MIW-1:0] s2row;
@@ -310,7 +318,7 @@ module blk_ctx
                 ar2_v <= ar1_v; a2j <= aj;
                 if (ar1_v) begin if (wide && !aj) aj <= 1'b1; else ar1_v <= 1'b0; end
                 if (lr_v) begin
-                    left_rec[wr_r[4] ^ lj] <= merge_rec(left_rec[wr_r[4] ^ lj], lj ? 4'd0 : wr_r[3:0], n_rows_word, wrec, wvartx, wtx_row, lj ? 5'd16 : 5'd0);
+                    left_rec[wr_r[4] ^ lj] <= merge_rec(left_rec[wr_r[4] ^ lj], lj ? 4'd0 : wr_r[3:0], m_rows_word, wrec, wvartx, wtx_row, lj);
                     if (tall && !lj) lj <= 1'b1; else lr_v <= 1'b0;
                 end
                 if (pl_v) begin
@@ -333,8 +341,8 @@ module blk_ctx
 
     // ---- segment strip and above record RAM ports: the write FSM owns them while busy, queries otherwise
     always_comb begin
-        sg_we = 1'b0; sg_waddr = {s2row[4:0] & sbm, wr_c[CAW+3:4] + CAW'(s2j)}; sg_wdata = merge_seg(sg_rdata, s2j ? 4'd0 : wr_c[3:0], n_cols_word, wseg);
-        ar_we = 1'b0; ar_waddr = wr_c[CAW+3:4] + CAW'(a2j); ar_wdata = merge_rec(ar_rdata, a2j ? 4'd0 : wr_c[3:0], n_cols_word, wrec, wvartx, wtx_col, a2j ? 5'd16 : 5'd0);
+        sg_we = 1'b0; sg_waddr = {s2row[4:0] & sbm, wr_c[CAW+3:4] + CAW'(s2j)}; sg_wdata = merge_seg(sg_rdata, s2j ? 4'd0 : wr_c[3:0], m_cols_word, wseg);
+        ar_we = 1'b0; ar_waddr = wr_c[CAW+3:4] + CAW'(a2j); ar_wdata = merge_rec(ar_rdata, a2j ? 4'd0 : wr_c[3:0], m_cols_word, wrec, wvartx, wtx_col, a2j);
         sg_raddr = {s1row & sbm, wr_c[CAW+3:4] + CAW'(sj)}; ar_raddr = wr_c[CAW+3:4] + CAW'(aj);
         case (wst)
             W_RUN: begin sg_we = sg2_v && (s2row < mi_rows); ar_we = ar2_v; end
@@ -368,11 +376,11 @@ module blk_ctx
     // computed from the above word as it lands from the RAM (al_rdata, T_RD2) and the already-read left word,
     // and registered; T_OUT derives the contexts from the registers. (Computed in T_OUT from a registered copy of the above word, the
     // 16-entry max trees plus the context compare chain were tile_syntax's worst path, 44 LUT levels.)
-    logic [7:0] top_max, left_max;
+    logic       top_nz, left_nzl, top_gt3, left_gt3;   // the largest level of a side: not zero, above 3 (all the contexts ask)
     logic       above_nz, left_nz;
     logic [7:0] bw, bh;
     logic [6:0] tw, th;
-    logic [7:0] top_max_r, left_max_r;
+    logic       top_nz_r, left_nzl_r, top_gt3_r, left_gt3_r;
     logic       above_nz_r, left_nz_r;
     // Which entries of the above and left words belong to the block: the range masks depend only on the request,
     // so they are formed in T_RD, the cycle before the above word lands.
@@ -381,23 +389,11 @@ module blk_ctx
         a_msk_c[k] = (k >= int'(t_x4[3:0])) && (k < int'(t_x4[3:0]) + int'(t_w4)) && ((t_x4 & ~MIW'(15)) + MIW'(k) < max_x4);
         l_msk_c[k] = (k >= int'(t_y4[3:0])) && (k < int'(t_y4[3:0]) + int'(t_h4)) && ((t_y4 & ~MIW'(15)) + MIW'(k) < max_y4);
     end
-    // The aggregates as balanced trees over the masked entries. (As a loop carrying a running maximum they were a
-    // 16-deep compare chain behind the RAM output, 38 LUT levels: tile_syntax's worst path.)
-    function automatic logic [5:0] mx(input logic [5:0] a, input logic [5:0] b);
-        mx = (a > b) ? a : b;
-    endfunction
-    function automatic logic [5:0] max16(input logic [95:0] v);       // sixteen 6-bit entries
-        logic [5:0] m8 [8];
-        logic [5:0] m4 [4];
-        logic [5:0] m2 [2];
-        for (int k = 0; k < 8; k++) m8[k] = mx(v[12 * k +: 6], v[12 * k + 6 +: 6]);
-        for (int k = 0; k < 4; k++) m4[k] = mx(m8[2 * k], m8[2 * k + 1]);
-        for (int k = 0; k < 2; k++) m2[k] = mx(m4[2 * k], m4[2 * k + 1]);
-        max16 = mx(m2[0], m2[1]);
-    endfunction
+    // The largest level of a side is only compared with 0 and 3, so two ORs over the masked entries say it (K60-41; a tree
+    // of 6-bit maxima before that, a 16-deep compare chain before that).
     logic [95:0] a_lv, l_lv;                    // the entries' levels, zero outside the block
     logic [15:0] a_nzb, l_nzb, a_plus, a_minus, l_plus, l_minus;
-    logic signed [7:0] dcs_wide, dcs_wide_r;    // dc-sign sum over the block's entries (+1 code 2, -1 code 1)
+    logic [5:0]  dcs_p, dcs_m, dcs_p_r, dcs_m_r; // the block's entries with a dc sign: codes 2 (+1) and 1 (-1); the context is their sum's sign
     always_comb begin
         for (int k = 0; k < 16; k++) begin
             logic [7:0] ae, le;
@@ -407,19 +403,22 @@ module blk_ctx
             a_plus[k]  = a_msk[k] && (ae[7:6] == 2'd2);    l_plus[k]  = l_msk[k] && (le[7:6] == 2'd2);
             a_minus[k] = a_msk[k] && (ae[7:6] == 2'd1);    l_minus[k] = l_msk[k] && (le[7:6] == 2'd1);
         end
-        top_max = 8'(max16(a_lv)); left_max = 8'(max16(l_lv));
+        top_nz = |a_lv; left_nzl = |l_lv; top_gt3 = 1'b0; left_gt3 = 1'b0;
+        for (int k = 0; k < 16; k++) begin
+            top_gt3 = top_gt3 || (a_lv[6*k + 2 +: 4] != 4'd0); left_gt3 = left_gt3 || (l_lv[6*k + 2 +: 4] != 4'd0);
+        end
         above_nz = |a_nzb; left_nz = |l_nzb;
-        dcs_wide = 8'($countones({a_plus, l_plus})) - 8'($countones({a_minus, l_minus}));
+        dcs_p = 6'($countones({a_plus, l_plus})); dcs_m = 6'($countones({a_minus, l_minus}));
         bw = blk_w(t_bs); bh = blk_h(t_bs); tw = tx_width(t_sz); th = tx_height(t_sz);
     end
     logic [3:0] az_now;
     always_comb begin
         if (t_plane == 2'd0) begin
             if (bw == 8'(tw) && bh == 8'(th)) az_now = 4'd0;
-            else if (top_max_r == 0 && left_max_r == 0) az_now = 4'd1;
-            else if (top_max_r == 0 || left_max_r == 0) az_now = 4'd2 + 4'((top_max_r > left_max_r ? top_max_r : left_max_r) > 8'd3);
-            else if ((top_max_r > left_max_r ? top_max_r : left_max_r) <= 8'd3) az_now = 4'd4;
-            else if ((top_max_r < left_max_r ? top_max_r : left_max_r) <= 8'd3) az_now = 4'd5;
+            else if (!top_nz_r && !left_nzl_r) az_now = 4'd1;
+            else if (!top_nz_r || !left_nzl_r) az_now = (top_gt3_r || left_gt3_r) ? 4'd3 : 4'd2;
+            else if (!top_gt3_r && !left_gt3_r) az_now = 4'd4;
+            else if (!top_gt3_r || !left_gt3_r) az_now = 4'd5;
             else az_now = 4'd6;
         end else begin
             az_now = 4'd7 + 4'(above_nz_r) + 4'(left_nz_r) + ((16'(bw) * 16'(bh) > 16'(tw) * 16'(th)) ? 4'd3 : 4'd0);
@@ -484,7 +483,14 @@ module blk_ctx
                     if (rstt == R_IDLE && !rbc_we) begin t_we_pend <= 1'b0; tst <= T_LW; end
                     else t_we_pend <= 1'b1;                // the reset engine owns the level RAM: write afterwards
                 end
-                T_LW: tst <= T_IDLE;
+                T_LW: begin                                // the next transform block's request may come in this clock (K60-41):
+                    tst <= T_IDLE;                         // its read follows the write
+                    if (tx_req) begin
+                        t_plane <= tx_plane; t_x4 <= tx_x4; t_y4 <= tx_y4; t_sz <= tx_sz; t_bs <= tx_bsize;
+                        t_w4 <= 6'(tx_width(tx_sz) >> 2); t_h4 <= 6'(tx_height(tx_sz) >> 2);
+                        tst <= T_RD;
+                    end
+                end
                 T_RD: begin                                // above word read this clock, lands in T_RD2
                     t_lw <= l_lvl[t_plane][t_y4[4]];
                     a_msk <= a_msk_c; l_msk <= l_msk_c;
@@ -492,12 +498,12 @@ module blk_ctx
                 end
                 T_RD2: begin
                     tst <= T_OUT;
-                    top_max_r <= top_max; left_max_r <= left_max; above_nz_r <= above_nz; left_nz_r <= left_nz;
-                    dcs_wide_r <= dcs_wide;
+                    top_nz_r <= top_nz; left_nzl_r <= left_nzl; top_gt3_r <= top_gt3; left_gt3_r <= left_gt3; above_nz_r <= above_nz; left_nz_r <= left_nz;
+                    dcs_p_r <= dcs_p; dcs_m_r <= dcs_m;
                 end
                 T_OUT: begin
                     az_ctx <= az_now;
-                    dcs_ctx <= (dcs_wide_r < 0) ? 2'd1 : (dcs_wide_r > 0) ? 2'd2 : 2'd0;
+                    dcs_ctx <= (dcs_p_r < dcs_m_r) ? 2'd1 : (dcs_p_r > dcs_m_r) ? 2'd2 : 2'd0;
                     tx_valid <= 1'b1;
                     tst <= T_IDLE;
                 end
@@ -528,4 +534,16 @@ module blk_ctx
             endcase
         end
     end
+`ifndef SYNTHESIS
+    // what the requests rest on: none is made that nobody would see, and the reset engine is through with a skipped block
+    // before the next block's coefficients (a level write never waits for it with a request behind)
+    always_ff @(posedge clk) if (!rst) begin
+        if (tx_req && ((tst != T_IDLE && tst != T_LW) || t_pend || t_we_pend || tx_we)) $fatal(1, "blk_ctx: a context request in state %0d", tst);
+        if (tx_req && tst == T_LW && (rstt != R_IDLE || rbc_we)) $fatal(1, "blk_ctx: a context request with the reset engine at work");
+        if (tx_we && (tst != T_IDLE || t_pend || t_we_pend)) $fatal(1, "blk_ctx: a level write in state %0d", tst);
+        if (blk_we && ((q_r[5:0] & (q_bh4 - 6'd1)) != 6'd0 || (q_c[5:0] & (q_bw4 - 6'd1)) != 6'd0))
+            $fatal(1, "blk_ctx: a %0d x %0d block (4x4 units) at %0d, %0d is not aligned to its size", q_bw4, q_bh4, q_r, q_c);
+        if (rbc_we && (rstt != R_IDLE || rbc_pend)) $fatal(1, "blk_ctx: a skipped block's reset while the one before is in state %0d", rstt);
+    end
+`endif
 endmodule

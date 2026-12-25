@@ -58,7 +58,7 @@ Bit positions are of the packed struct, MSB first (`syn_pkg.sv:146-208`, the ord
 
 - Palette colours (`col_y/u/v`): a palette is read only for an intra block that is not block copy (5.11.46
   palette_mode_info is reached from intra_frame_mode_info / intra_block_mode_info only, and not with use_intrabc).
-- `cmv`: an inter block that is not block copy (`blk_syntax.sv` S_RBC0, the condition into S_CMV:
+- `cmv`: an inter block that is not block copy (`blk_syntax.sv` to_rbc, the condition into S_CMV:
   `is_inter_b && !use_ibc && hc && ((bw4 == 1 && ssx) || (bh4 == 1 && ssy))`), so a block 4 samples wide or high.
 - `obmc` and `ls`: `motion_mode` OBMC and LOCALWARP; read_motion_mode (5.11.27) allows either only when
   Min(Block_Width, Block_Height) >= 8, so never together with `cmv`; one `motion_mode` value, so never together.

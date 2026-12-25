@@ -419,11 +419,13 @@ module coef_rd
     always_comb val20 = (lv == 4'd15) ? 20'(gx + 32'd14) : 20'(lv);
     logic [6:0] cul_sum;
     always_comb cul_sum = 7'(cul) + 7'(val20 > 20'd63 ? 20'd63 : val20);
+    assign done_a = (st == A_W) && sq_done;  // in the clock the symbol arrives (K60-41)
+    assign all_zero = sq_sym[0];             // valid with done_a
     logic sign_w;                            // the sign of the coefficient being stored
     always_comb sign_w = fin ? sq_sym[0] : sign;
 
     always_ff @(posedge clk) begin
-        done_a <= 1'b0; done_b <= 1'b0;
+        done_b <= 1'b0;
         if (rst) begin
             st <= S_IDLE; nonconformant <= 1'b0;
         end else begin
@@ -439,7 +441,7 @@ module coef_rd
                     end
                 end
                 A_W: if (sq_done) begin
-                    all_zero <= sq_sym[0]; done_a <= 1'b1; st <= S_IDLE;
+                    st <= S_IDLE;                         // done_a, all_zero
                 end
                 // ---- eob
                 B_EOBPT: st <= B_EOBPT_W;
@@ -577,6 +579,7 @@ module coef_rd
     always_ff @(posedge clk) if (!rst) begin
         if (cq_we && cq_count == (CQ_AW + 1)'(CQ_DEPTH)) $fatal(1, "coef_rd %m: push into a full coefficient store");
         if (cq_pop && cq_count == '0) $fatal(1, "coef_rd %m: pop from an empty coefficient store");
+        if ((start_a || start_b) && st != S_IDLE) $fatal(1, "coef_rd %m: a start in state %0d (done_a comes in phase A's last clock)", st);
         if (st == S_IDLE && start_b && !cq_room) $fatal(1, "coef_rd %m: phase B started without room in the coefficient store (%0d held)", cq_count);
         if (st == S_IDLE && start_b) cq_blk <= 11'd0; else if (cq_we) cq_blk <= cq_blk + 11'd1;
         if (st == S_DONE && cq_blk != sp) $fatal(1, "coef_rd %m: %0d pushes for a block of %0d non-zero coefficients", cq_blk, sp);

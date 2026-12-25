@@ -32,7 +32,7 @@ module mv_stack_tb
     input  logic [4:0]  bs,
     input  logic [3:0]  ref0, ref1,
     input  logic        is_comp,
-    output logic        busy, done,
+    output logic        busy, done, ctx_ok,
     output logic signed [17:0] pred_row, pred_col,
     output logic [3:0]  n_found,
     output logic [71:0] st0_row_f, st0_col_f, st1_row_f, st1_col_f,     // entry k at [18k +: 18]
@@ -51,7 +51,7 @@ module mv_stack_tb
                                                   .rd_valid(mf_valid), .rd_row(mf_row), .rd_col(mf_col));
     logic signed [17:0] st0_row [4], st0_col [4], st1_row [4], st1_col [4], gmv_row [2], gmv_col [2];
     logic [1:0] drl_ctx [3];
-    mv_stack u_mvs (.clk, .rst, .hdr, .ihdr, .start, .r, .c, .bs, .ref0, .ref1, .is_comp, .busy, .done, .pred_row, .pred_col,
+    mv_stack u_mvs (.clk, .rst, .hdr, .ihdr, .start, .r, .c, .bs, .ref0, .ref1, .is_comp, .busy, .done, .ctx_ok, .pred_row, .pred_col,
                     .n_found, .st0_row, .st0_col, .st1_row, .st1_col, .gmv_row, .gmv_col, .new_mv_ctx, .ref_mv_ctx, .zero_mv_ctx, .drl_ctx,
                     .rd_row, .rd_col, .rd_ent, .rd_written, .mf_re, .mf_ref, .mf_y8, .mf_x8, .mf_valid, .mf_row, .mf_col);
     always_comb begin

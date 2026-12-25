@@ -10,7 +10,9 @@ Per engine, the tile FSM's states partition the row's clocks:
   sb        = T_SB (a superblock start, including sb_hold: its band of the motion field / segment map not in);
   blk       = T_BLK_W (the block FSM runs a block), split by the block FSM's states into
       emit  = S_TX_EMIT (a transform block's record offered, waiting for reconstruction's tx_ack) + S_TX_B (a
-              transform block waiting for room in the coefficient store): the engine waiting for reconstruction,
+              transform block waiting for room in the coefficient store): the engine waiting for reconstruction.
+              Since K60-41 one clock of S_TX_EMIT for every coded transform block is the engine's own (the record
+              is formed there), and the block's last record is waited for in S_END, which counts as work,
       hold  = S_HOLD (a palette block waiting for blk_ack),
       work  = every other block state (symbol decoding through msac, contexts, neighbour reads; the byte FIFO running
               dry would also show here, inside the symbol waits);
