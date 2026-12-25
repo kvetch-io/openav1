@@ -219,8 +219,8 @@ run pal_ctx_unit       python tb/runner.py pal_ctx          # the palette colour
 run ev_store_unit      python tb/runner.py ev_store         # the deep event / block-record store: filled, wrapped, every event out in order (K60-202)
 run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters against a model: every rule, and the clocks a two-stage decoder loses to late bytes (K60-230 / K60-232)
 run coef_top_unit      python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
-run mv_mem_unit        python tb/runner.py mv_mem           # the motion-info memory vs a clock-by-clock model: the written bitmap's registered reads (K60-184), lookups beside writes, clears beside fills, resets
-run mv_stack_unit      MVS_SEEDS=200 python tb/runner.py mv_stack_tb test_mv_stack   # find_mv_stack vs tb/tile_model.py on synthetic frames, 5,854 calls; prints clocks a call (the bench was in no suite until K60-209)
+run mv_mem_unit        python tb/runner.py mv_mem           # the motion stores vs a map of the frame: random and directed walks, the fill of a superblock's last block running into the next superblock, tile and row (K60-252)
+run mv_stack_unit      MVW=1 MVS_SEEDS=200 python tb/runner.py mv_stack_tb test_mv_stack   # find_mv_stack vs tb/tile_model.py on synthetic frames, 5,854 calls; prints clocks a call (the bench was in no suite until K60-209)
 # TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-231: 45,459, 308,399 and, inter, 1,901,475; K60-41: 53,884, 348,723, 2,460,038)
 run tile_syntax_plain  TS_CLK_MAX=47000 TS_SCREEN=0 TS_SEEDS=12 python tb/runner.py tile_syntax
 run tile_syntax_screen TS_CLK_MAX=316000 TS_SCREEN=1 TS_SEEDS=24 python tb/runner.py tile_syntax
@@ -302,19 +302,21 @@ runsh argon_features   SHARDS=8 TS_NOMODEL=1 FBX=12 FBY=9 TS_IVF="$AIVFS" python
 # inter_mask2: inter blocks over 64 samples with a residual (wide_inter in the OK line, 11; the others here have none), the
 # only ones whose transform-size walk has several max-tx units
 IIVFS=$(for s in 10046 10001 10041 8854; do echo -n "$ARGON/test$s.obu,"; done; echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf,$PWD/streams/inter/inter_mask2_8bit.ivf")
-run tile_syntax_inter  TS_CLK_MAX=1960000 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
+# MVW=1: every read of the motion stores against their window and against the full-size store of before K60-252
+# (tb/mv_win_check.sv, docs/motion-stores.md); no measurable time (inter 375 s of processor time with it, 381 without)
+run tile_syntax_inter  MVW=1 TS_CLK_MAX=1960000 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
 # one engine takes two tiles in turn (TPE = 2, docs/eight-columns.md, K60-179): each pair against its tiles alone, record
 # by record; then with a starved byte feed and every register that is not listed as kept overwritten at each switch
 PIVFS="$ARGON/test1350_10519_8249.obu@0-1,$ARGON/test10111.obu@3,$ARGON/test10299.obu@4"
-run tile_pair          TPE=2 TS_PAIR=ends TS_TWIN=1 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
-run tile_pair_scrub    TPE=2 TS_PAIR=ends TS_SCRUB=1 TS_FEED_GAP=1,60 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+run tile_pair          MVW=1 TPE=2 TS_PAIR=ends TS_TWIN=1 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+run tile_pair_scrub    MVW=1 TPE=2 TS_PAIR=ends TS_SCRUB=1 TS_FEED_GAP=1,60 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
 # a superblock row that ends with a skipped block, whose context reset still writes when the next row's clear comes (BUG-78);
 # without added feed gaps, which hide it
-run tile_pair_rowend   TPE=2 TS_PAIR=ends TS_FRAMES=4 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" python tb/runner.py tile_syntax
+run tile_pair_rowend   MVW=1 TPE=2 TS_PAIR=ends TS_FRAMES=4 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" python tb/runner.py tile_syntax
 # the parser against a reconstruction side that takes records at once, or late, with gaps in the bytes, and tiles started in
 # the clock after the one before (K60-231: the simulation checks of what runs beside the walk are only near their limits then)
-run tile_syntax_bp     TS_FAST_START=1 TS_BP=104,ack=95,sb=5,feed=30,pal=40 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
-run tile_pair_bp       TPE=2 TS_PAIR=ends TS_FAST_START=1 TS_BP=103,ack=30,sb=60,feed=5 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+run tile_syntax_bp     MVW=1 TS_FAST_START=1 TS_BP=104,ack=95,sb=5,feed=30,pal=40 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
+run tile_pair_bp       MVW=1 TPE=2 TS_PAIR=ends TS_FAST_START=1 TS_BP=103,ack=30,sb=60,feed=5 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
 # the same inside the decoder: dec_top with two engines of two tiles on tile rows of two to four columns, every way the
 # host could pair them, each picture and each lane's CDFs against the model (tb/test_dec_pairs.py; docs/eight-columns.md
 # section 13). _screen: palettes in both tiles of a pair and loop restoration, two superblocks a column; _inter and _tall:
