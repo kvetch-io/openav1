@@ -4,7 +4,8 @@
 # the nightly's environment (NIGHTLY_ONLY=..., NIGHTLY_PAR=..., ...). CHG=CHG-n in the environment links the change under test.
 set -u
 W=$1; tag=$2; shift 2
-cd "$W" || exit 1
+here=$(cd "$(dirname "$0")" && pwd); cd "$W" || exit 1
+"$here/wt_links.sh" "$PWD" || exit 1     # before the ticket is opened: a worktree that cannot run a suite opens none
 h=$(git rev-parse --short HEAD); mkdir -p logs
 BLD=$($(dirname "$0")/vk build-open nightly "nightly $tag" --commit "$h" --config "${*:-all suites} NIGHTLY_PAR=${NIGHTLY_PAR:-12}" --output "atium $W/logs/nightly-$tag.txt" --changes "${CHG:-}")
 [ -n "$BLD" ] && echo "$BLD" > "logs/nightly-$tag.bld"     # for bin/batch.sh stop-nightly

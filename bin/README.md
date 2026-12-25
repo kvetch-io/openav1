@@ -23,6 +23,7 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 | `card_arrival.sh <card> [jtag\|load-memtest\|pcie\|board\|ddr4\|decoder\|soak\|watch ...]` | is a card that was just put in sound: JTAG identity and FPGA monitor, the test image (`--design memtest`), PCIe link, board health, all four DDR4 banks, the decoder bit-exact, a two-hour soak; log `~/logs/arrival-<card>-<date>.txt` (`docs/u250-arrival.md`) |
 | `dec.sh <stream>` | a stream through the card with every picture on the panel |
 | `wt_setup.sh <dir> <ref>` | a worktree with everything the suites need that is not in git |
+| `wt_links.sh <dir>` | the links alone; `nightly_run.sh` calls it before every run, so a bare worktree is set up and one that cannot be is refused |
 | `vk ...` | the ticket hook the scripts above call |
 
 ## The batch workflow (WF-37, since 2026-11-30)
