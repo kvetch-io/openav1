@@ -2,7 +2,7 @@
 # The decoder (or one module of it) synthesised for a chip standard-cell library with open-source tools, for gate
 # counts, memories and a pre-layout clock estimate (K60-178, docs/chip-figures.md):
 #   bin/chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR]
-#                     [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]]
+#                     [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]]
 #                     [-G NAME=VALUE ...]
 #   decoder     dec_host (dec_top and the register shell) with the standing image's options (FBX/FBY 12, TE 4,
 #               FRAME_URAM 1, FRAME_WIN 5 / 3, SB128 1, REF_RING 16, RCH2 1, PK10 1, ITX_UNROLL 1, ITX_LANES 2: the
@@ -14,6 +14,8 @@
 #   --async-macros       arrays read asynchronously (the FPGA's LUT RAM) become macros too, as if the RTL read them
 #               synchronously; without it they are flip-flops and read muxes (the RTL as written)
 #   --out       default ~/chip/<target>-<lib>-<commit>[-am]
+#   --autoidx N  yosys numbers its cells from N on. The logic is the same, the mapping is not: the cells' names order them,
+#               and the needed ns of one block moves by several percent (K60-221; tools/chip_check.py runs two numberings)
 #   --from      start at a later stage of an earlier run in the same --out: repair (OpenROAD), sta (OpenSTA) or
 #               place (the placement alone, on that run's repaired netlist)
 #   --no-repair-timing   buffering and slew repair only (repair_design), no setup repair (repair_timing)
@@ -62,17 +64,18 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; retarget=0; macroum2=; td=1; tdopts=; keep=; gparams=()
+target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; retarget=0; macroum2=; autoidx=; td=1; tdopts=; keep=; gparams=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --out) out=$2; shift 2;;
-    --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
+    --autoidx) autoidx=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
   esac
 done
-[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]] [-G NAME=VALUE ...]" >&2; exit 2; }
+[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]] [-G NAME=VALUE ...]" >&2; exit 2; }
 case "$rtlimit" in ''|*[!0-9]*) echo "chip_synth.sh: --repair-timing-limit is whole minutes (0: no limit), not '$rtlimit'" >&2; exit 2;; esac
+case "$autoidx" in *[!0-9]*) echo "chip_synth.sh: --autoidx is a whole number, not '$autoidx'" >&2; exit 2;; esac
 case "$from" in synth|repair|sta) ;; place) place=1;; *) echo "chip_synth.sh: --from is synth, repair, sta or place, not $from" >&2; exit 2;; esac
 # The front end is pinned apart from the simulators' suite: every chip figure (docs/chip-figures.md, the ledger's reach,
 # chip_check's before / after) is baselined on this yosys. ~/toolchains/tc-chip is that suite where there is one (atium,
@@ -216,6 +219,7 @@ if [ "$from" = synth ]; then
   {
     echo "target $target top $top commit $sha lib $lib clock_ps $clock min_bits $minbits async_macros ${am:-no} nand2 $nand wlm ${wlm:--}"
     echo "params ${params[*]:-(defaults)}"
+    echo "autoidx ${autoidx:-(yosys default)}"
     echo "liberty $libs"
     echo "lef $techlef $sclef"
     echo "dont_use $dontuse"
@@ -226,7 +230,7 @@ if [ "$from" = synth ]; then
   echo "chip_synth $target ($top) on $lib at $clock ps -> $out"
   # qm_rom loads rtl/qm_rom.hex by the path ../../rtl/ (a simulation build directory's): run where that resolves
   mkdir -p "$out/run/d"; ln -sfn "$root/rtl" "$out/rtl"
-  (cd "$out/run/d" && "$tc/yosys" -l "$out/yosys.log" -q "$out/flow.ys" > /dev/null)
+  (cd "$out/run/d" && "$tc/yosys" ${autoidx:+--autoidx "$autoidx"} -l "$out/yosys.log" -q "$out/flow.ys" > /dev/null)
   from=repair
 fi
 if [ "$from" = repair ]; then

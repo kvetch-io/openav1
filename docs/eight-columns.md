@@ -440,7 +440,7 @@ to see how far the flow wanders by itself. Figures in `logs/chipv.txt` and `~/ch
 - With one tile the RTL as committed has, before mapping, the same number of every kind of cell as `next` (`~/k179/pre-nx`,
   `~/k179/pre-mg-gen`). 066a8eb had four small cells more.
 - The two rows with two tiles are the same function and are 0.23 ns apart. So a difference of that size in this table is the flow, not the design,
-  and `tools/chip_check.py`'s 1 % limit cannot judge this module from one run.
+  and `tools/chip_check.py`'s 1 % limit cannot judge this module from one run (since K60-221 it is 4 % on the worse of two).
 - Every tree with this work came out slower than both runs of `next`, though. A small real cost with one tile is not excluded.
 - The longest path always ends in the decoded symbol (`c_sym`), a register the switch does not write.
 - All are above the 370 MHz the decoder is held to. The whole decoder was not synthesised; that is the figure to read before a merge.
