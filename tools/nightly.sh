@@ -311,6 +311,10 @@ run tile_pair_scrub    TPE=2 TS_PAIR=ends TS_SCRUB=1 TS_FEED_GAP=1,60 TS_IVF="$P
 # a superblock row that ends with a skipped block, whose context reset still writes when the next row's clear comes (BUG-78);
 # without added feed gaps, which hide it
 run tile_pair_rowend   TPE=2 TS_PAIR=ends TS_FRAMES=4 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" python tb/runner.py tile_syntax
+# the parser against a reconstruction side that takes records at once, or late, with gaps in the bytes, and tiles started in
+# the clock after the one before (K60-231: the simulation checks of what runs beside the walk are only near their limits then)
+run tile_syntax_bp     TS_FAST_START=1 TS_BP=104,ack=95,sb=5,feed=30,pal=40 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
+run tile_pair_bp       TPE=2 TS_PAIR=ends TS_FAST_START=1 TS_BP=103,ack=30,sb=60,feed=5 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
 # the same inside the decoder: dec_top with two engines of two tiles on tile rows of two to four columns, every way the
 # host could pair them, each picture and each lane's CDFs against the model (tb/test_dec_pairs.py; docs/eight-columns.md
 # section 13). _screen: palettes in both tiles of a pair and loop restoration, two superblocks a column; _inter and _tall:
