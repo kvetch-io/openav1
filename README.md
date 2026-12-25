@@ -54,7 +54,7 @@ Verified against test videos on an FPGA:
 Next:
 
 Basically, all that's missing is 4K support and then speed optimization to get up to 60fps.
-4:4:4 / 4:2:2 / 12-bit will be added after that.
+4:4:4 / 4:2:2 (8/10-bit) will be added after that.
 
 Out of scope:
 
@@ -64,6 +64,9 @@ These seem like things for extreme specialty use.
  - large-scale tile mode
  - more than 8 tile columns
  - scalability layers beyond operating point 0
+ - 12-bit video: not supported (2026-12-25). Only AV1's Professional profile has it, for studio use; streaming is
+   8 and 10 bits. Leaving it out saves about 22 Mbit of on-chip memory (computed). Parts of the RTL still carry
+   12-bit samples until that step is done; do not rely on it.
 
 
 
