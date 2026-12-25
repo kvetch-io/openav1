@@ -29,7 +29,6 @@ module tile_engines
 #(
     parameter int TE = 1,                     // tile engines
     parameter int TPE = 1,                    // tile columns an engine takes in turn (tile_syntax TPE, 1 or 2)
-    parameter int ML2R = 9,
     parameter int ML2C = 9,
     parameter int MFL2R = 8,
     parameter int MFL2C = 8,
@@ -232,7 +231,7 @@ module tile_engines
             assign two = 1'b0; assign cs_b = '0; assign ce_b = '0; assign s_tile = 1'b0;
         end
         assign e_start[e] = tile_start && mask_e[e];
-        tile_syntax #(.ML2R(ML2R), .ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH), .TPE(TPE)) u_ts (
+        tile_syntax #(.ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH), .TPE(TPE)) u_ts (
             .clk, .rst, .hdr(hdr_e[e]), .ihdr,
             .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
             .def_we, .def_addr, .def_data, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),

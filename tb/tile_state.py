@@ -19,7 +19,7 @@ RTL = Path(__file__).resolve().parent.parent / "rtl"
 # instance path below tile_syntax -> module
 INST = {"": "tile_syntax", "u_msac": "msac", "u_cdf": "cdf_store", "u_sq_c": "sym_seq", "u_sq_k": "sym_seq", "u_coef": "coef_rd",
         "u_coef.u_cq": "sram_1r1w", "u_coef.u_stk": "sram_1r1w", "u_coef.u_scan": "scan_rom", "u_ctx": "blk_ctx", "u_mvm": "mv_mem",
-        "u_mvm.u_wl": "sram_1r1w", "u_mvm.u_wm": "sram_1r1w", "u_blk": "blk_syntax", "u_blk.u_mvs": "mv_stack", "u_blk.u_pal": "pal_syntax",
+        "u_blk": "blk_syntax", "u_blk.u_mvs": "mv_stack", "u_blk.u_pal": "pal_syntax",
         "u_lr": "lr_syntax"}
 # the bands of the previous frame (mf_band, seg_band): frame-wide data written from outside, one set for every tile, and
 # their read / write pipeline registers, which this test leaves alone
@@ -33,7 +33,7 @@ IDLE = {
     "u_coef": "st nonconformant",
     "u_ctx": "qst wst tst rstt nb_valid tx_valid t_pend t_we_pend lw_v rbc_pend sbrow_pend "
              "sg1_v sg2_v ar1_v ar2_v lr_v pl_v",                  # the block-end writes, side by side (K60-211)
-    "u_mvm": "c_busy w_busy",
+    "u_mvm": "c_busy w_busy b_new",
     "u_blk": "st blk_done nb_k ctx_we rbc_we cf_start_b pal_clr pal_start_mi pal_start_tok blk_info "
              "mvm_we mvs_due ls_go tx_done unsupported nx_v tx_rdy tx_la_v",
     "u_blk.u_mvs": "st gv done ctx_ok sg_v v1 v2 qa qv fq_v fq_n near_n tg_v x1_v x2_v x3_v z1 z2 z3", "u_blk.u_pal": "st done_mi done_tok", "u_lr": "st done lr_done",
@@ -48,7 +48,7 @@ KEPT = {
              "last_v last_ent last_r last_c last_bw4 last_bh4",  # the last block written into mv_mem, by its position in the frame (K60-211)
     "u_lr": "ref_w ref_x ref_w_w ref_x_w",                      # RefLrWiener, RefSgrXqd
     "u_ctx": "al_ok a_lvl above_rec seg_prev seg_strip l_lvl",  # by the column in the frame; l_lvl: cleared as the row starts
-    "u_mvm": "mem", "u_mvm.u_wl": "mem", "u_mvm.u_wm": "mem",   # by the position in the frame
+    "u_mvm": "m_l1 m_lf",                                       # the rows above, by the column in the frame; m_sb and dep are left over
     "u_coef": "cq_wp cq_rp cq_free", "u_coef.u_cq": "mem",      # the coefficient queue, in record order
     "u_blk.u_pal": "mslot cmap",                                # the colour-map slots, used in turn by both tiles
 }

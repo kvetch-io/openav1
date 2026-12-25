@@ -20,7 +20,8 @@ out=${OPENAV1_SYNTH_OUT:-$HOME/openav1-synth}/$top-$tag
 # generics the block takes, in the convention of tb/runner.py: FBX/FBY = log2 pixels, ML2R/ML2C = log2 4x4 units
 generics=""
 grep -q "parameter int FBX" "$root/rtl/$top.sv" && generics="$generics -generic FBX=$fbx -generic FBY=$fby"
-grep -q "parameter int ML2R" "$root/rtl/$top.sv" && generics="$generics -generic ML2R=$((fby - 2)) -generic ML2C=$((fbx - 2))"
+grep -q "parameter int ML2R" "$root/rtl/$top.sv" && generics="$generics -generic ML2R=$((fby - 2))"
+grep -q "parameter int ML2C" "$root/rtl/$top.sv" && generics="$generics -generic ML2C=$((fbx - 2))"
 generics="$generics$extra"
 mkdir -p "$out"
 # rtl in dependency order; keep in step with the dec_top entry of tb/runner.py (packages first, leaves before users)

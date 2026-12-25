@@ -20,8 +20,7 @@ module tile_syntax
   import blk_tables_pkg::*;
   import syn_pkg::*;
 #(
-    parameter int ML2R = 9,                  // log2 of the motion-info memory rows / columns (4x4 units)
-    parameter int ML2C = 10,
+    parameter int ML2C = 10,                 // log2 of the frame's width in 4x4 units (mv_mem's line stores)
     parameter int MFL2R = 8,                 // log2 rows / columns of the motion field band (8x8 units; dec_top sizes the board's)
     parameter int MFL2C = 9,
     parameter int SPL2R = 9,                 // log2 rows / 16-column words of the segmentation map band
@@ -240,8 +239,8 @@ module tile_syntax
     // declared ahead of their first use: Vivado makes an implicit 1-bit net of an identifier used before its declaration
     logic [MIW-1:0] sb_r, sb_c;
     logic [5:0]  sb4;                          // 16 or 32
-    mv_mem #(.ML2R(ML2R), .ML2C(ML2C)) u_mvm (.clk, .rst, .we(mvm_we), .w_r(mvm_r), .w_c(mvm_c), .w_bw4(mvm_bw4), .w_bh4(mvm_bh4),
-                                              .w_data(mvm_data), .busy(mvm_busy), .clr(mvm_clr), .clr_row(sb_r), .clr_n(sb4),
+    mv_mem #(.ML2C(ML2C)) u_mvm (.clk, .rst, .sb128(hdr.sb128), .sb_new(sb_start), .sb_r, .sb_c, .we(mvm_we), .w_r(mvm_r), .w_c(mvm_c), .w_bw4(mvm_bw4), .w_bh4(mvm_bh4),
+                                              .w_data(mvm_data), .busy(mvm_busy), .clr(mvm_clr),
                                               .rd_row(mvr_row), .rd_col(mvr_col), .rd_ent(mvr_ent), .rd_written(mvr_written));
     logic mf_re; logic [2:0] mf_ref; logic [MIW-2:0] mf_y8, mf_x8; logic mf_valid; logic signed [15:0] mf_row, mf_col;
     logic [MIW-1:0] sp_row; logic [MIW-5:0] sp_wc; logic [47:0] sp_data;
@@ -457,11 +456,6 @@ module tile_syntax
         // the superblock row's
         if (clear_left && (u_ctx.tx_we || u_ctx.t_we_pend || u_ctx.lw_v || u_ctx.tx_req || u_ctx.t_pend || u_ctx.tst != 0))
             $fatal(1, "tile_syntax %m: the left contexts are cleared with a level write or a context look-up under way");
-        if (mvm_clr && u_mvm.c_busy) $fatal(1, "tile_syntax %m: a row clear of the motion memory is lost");
-        // blk_syntax does not wait for that clear: what it reads meanwhile is outside the tile, or in the block itself
-        if ((mvm_clr || u_mvm.c_busy) && (u_blk.nb_rd || u_blk.u_mvs.sg_issue) && !u_blk.last_hit && mvr_col >= ht.mi_col_start && mvr_col < ht.mi_col_end
-            && mvr_row - (mvm_clr ? sb_r : u_mvm.c_row) < (mvm_clr ? MIW'(sb4) : MIW'(u_mvm.c_n)))
-            $fatal(1, "tile_syntax %m: (%0d, %0d) is looked up before the row's written bits are cleared", mvr_row, mvr_col);
         if (mvm_we && mvm_busy) $fatal(1, "tile_syntax %m: a block's motion is lost");
         if (sb_start && (tx_done || blk_active || u_blk.nb_k != 4'd0)) $fatal(1, "tile_syntax %m: a superblock starts before the one before has ended");
         // the queries' column bounds are a register behind the tile's number
@@ -531,8 +525,7 @@ module tile_syntax
             T_SB: if (!sb_hold) begin
                 // superblock start: ReadDeltas, cdef flags (blk_syntax), read_lr, then decode_partition
                 sb_start <= 1'b1;
-                // new superblock row: its motion-info rows are unwritten, over the whole width. The second tile's row
-                // comes after the first one's, whose bits its next row still needs: the one clear is for both
+                // new superblock row (once for both tiles): mv_mem's fill stands still for a while (mv_mem.sv, c_busy)
                 if (sb_c == hdr.mi_col_start && !((TPE > 1) && tile)) mvm_clr <= 1'b1;
                 sp <= 4'd1;
                 qstack[0].r <= sb_r; qstack[0].c <= sb_c; qstack[0].bs <= sb_size_bsize(hdr.sb128); qstack[0].child <= 3'd0;
