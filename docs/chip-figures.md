@@ -65,6 +65,18 @@ synchronous.
   Measured since on eighteen blocks (docs/chip-layout.md, K60-185): the 6-15 % was taken with a wire capacitance
   half of ORFS's and a placement that ignores timing. With both corrected the blocks keep their pre-layout clock
   within -5 % to +9 % after placement; the decoder's top level and its memories are still not measured.
+- **One whole-decoder run scatters by about 0.1 ns.** The mapping depends on the order of the cells' names, so RTL
+  that did not change gets another figure when something else in the decoder did (K60-221, 2026-12-24):
+  - Between consecutive decoder runs with the same options (14 pairs, fad07b1 to cf19e1f), 437 comparisons of a
+    block's worst needed ns where the block's own file did not change: half moved by 0.002 ns or less, 10 % by more
+    than 0.08, 5 % by more than 0.10, the most by 0.33. A few of these paths start in a neighbour that did change.
+  - The last pair: `lf_filt` read 2.220 ns at e33f6ac and 2.342 at cf19e1f, `itx2d` 2.340 and 2.247, `cfl` 1.829 and
+    1.996, all with unchanged files.
+  - Within one run, copies of the same block differ too: the four `cdf_store` of cf19e1f read 2.304 to 2.393 ns, the
+    twelve `lf_filt` 2.110 to 2.342. The decoder's figure is the worst copy of the worst block.
+
+  So a difference under about 0.1 ns between two decoder runs, or a change of the block that comes first, is no
+  finding. Judge a change to one block with `tools/chip_check.py`, which maps it under two numberings of the cells.
 - **Memories are counted, not built.** Every array of 1 kbit or more with registered reads is a macro, counted in
   bits and ports. Its area, its timing, and whether an SRAM at that clock exists come from a memory compiler, and
   none is open for these libraries. The macros carry placeholder timing so that paths through them exist.
