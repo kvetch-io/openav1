@@ -481,7 +481,6 @@ module blk_ctx
         if (rst) begin
             tst <= T_IDLE; lw_v <= 1'b0; rstt <= R_IDLE; t_pend <= 1'b0; t_we_pend <= 1'b0; rbc_pend <= 1'b0;
         end else begin
-            if (clear_left)  for (int p = 0; p < 3; p++) begin l_lvl[p][0] <= '0; l_lvl[p][1] <= '0; end
             case (tst)
                 T_IDLE: if (tx_req || t_pend) begin
                     if (tx_req) begin
@@ -540,9 +539,17 @@ module blk_ctx
                 end
                 default: rstt <= R_IDLE;
             endcase
+            // last, so that it wins over the words written above: a superblock row that ends with a skipped block is cleared
+            // while that block's reset still writes (BUG-78)
+            if (clear_left)  for (int p = 0; p < 3; p++) begin l_lvl[p][0] <= '0; l_lvl[p][1] <= '0; end
         end
     end
 `ifndef SYNTHESIS
+    logic ck_clr;                              // a clear leaves nothing behind (BUG-78)
+    always_ff @(posedge clk) begin
+        ck_clr <= clear_left && !rst;
+        if (ck_clr) for (int p = 0; p < 3; p++) if ({l_lvl[p][1], l_lvl[p][0]} != '0) $fatal(1, "blk_ctx: plane %0d has left levels after their clear", p);
+    end
     // what the requests rest on: none is made that nobody would see, and the reset engine is through with a skipped block
     // before the next block's coefficients (a level write never waits for it with a request behind)
     always_ff @(posedge clk) if (!rst) begin
