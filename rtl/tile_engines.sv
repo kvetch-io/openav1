@@ -536,7 +536,7 @@ module tile_engines
     // msac asks for one and the lane has none, before the end of the stream: msac asks from 24 bits in its window down and
     // stops at 14, so the count begins a symbol or two before the engine stands still. A band of the frame-state tables not yet in
     // (sb_hold) counts as waiting for room: the window moves with the slowest engine, and that one may stand before a full
-    // store (NocturneDance frame 42, four engines: 0.29 M clocks counted as an engine's own work before).
+    // store (NocturneDance-aom-ra-4x2 frame 5, four engines: 0.29 M clocks counted as an engine's own work before).
     logic [TE-1:0] pc_full, pc_hungry;
     always_comb for (int e = 0; e < TE; e++) begin
         pc_full[e]   = (e_tx_done[e] && !e_tx_ack[e]) || e_cq_wait[e] || (e_pal_hold[e] && !e_blk_ack[e]) || e_sb_hold[e];

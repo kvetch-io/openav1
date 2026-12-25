@@ -50,10 +50,10 @@ given beside the tile's.
 |---|---:|---:|---:|---:|
 | MINECRAFT-aom-screen-noibc 5 (one engine) | 3,231,966 | 3,230,820 | 3,230,827 | 3,230,829 |
 | NocturneDance-aom-ra-1t 5 (one engine) | 3,769,681 | 2,534,859 | 2,534,848 | 2,772,262 |
-| NocturneDance-aom-ra-1t 42 (four engines, two tile rows) | 2,930,874 | 785,564 | 869,396 | 1,481,540 |
+| NocturneDance-aom-ra-4x2 5 (four engines, two tile rows) | 2,930,874 | 785,564 | 869,396 | 1,481,540 |
 
 - MINECRAFT 5: everything behind the engine can save 1,140 clocks (0.04 %), while `W_tx_waits_prediction` reads 1,861,008.
-- NocturneDance 42: `P_engines` reads 785,697 in the free run, so the counter does not depend on what is behind the engines. The
+- NocturneDance-4x2 5: `P_engines` reads 785,697 in the free run, so the counter does not depend on what is behind the engines. The
   engines end 83,699 later than that: they wait for bands of the frame-state tables, which the counter leaves out. `behind` says at most
   2,145,297 (73.2 %); 2,061,478 is what everything free would save. Counting band waits as an engine's own work, as the first
   version did, gave 1,106,820 and an "at most" that was too low: the bands move with the slowest engine, and
@@ -67,7 +67,7 @@ given beside the tile's.
 |---|---:|---:|---:|---:|
 | MINECRAFT 5 (timing only: colour maps are overwritten) | 3,231,966 | 1,730,132 | 1,501,834 (46.5 %) | 899,212 |
 | NocturneDance 5 (bit-exact) | 3,769,681 | 2,999,825 | 769,856 (20.4 %) | 470,408 |
-| NocturneDance 42 (bit-exact) | 2,930,874 | 2,900,586 | 30,288 (1.0 %) | 121,684 |
+| NocturneDance-4x2 5 (bit-exact) | 2,930,874 | 2,900,586 | 30,288 (1.0 %) | 121,684 |
 
 **Is `P_late` the clocks lost?** The bench stops feeding for a while each time so many bytes are in (`TS_PUSH_GAP`).
 
@@ -76,7 +76,7 @@ given beside the tile's.
 | MINECRAFT 5 | 60,000 clocks every 9,000 bytes (the FIFO covers them) | 0 | 0 | 0 |
 | MINECRAFT 5 | 400,000 every 14,000 | 468,511 | 468,679 | 0.04 % |
 | NocturneDance 5 | the same | 948,940 | 949,036 | 0.01 % |
-| NocturneDance 42 (four engines) | 300,000 every 8,000 | 512,726 | 504,296 | 1.6 % |
+| NocturneDance-4x2 5 (four engines) | 300,000 every 8,000 | 512,726 | 504,296 | 1.6 % |
 | inter_obmc 0 (small, engine-paced) | 20,000 every 300 | 532,928 | 534,052 | 0.2 % |
 | inter2a 0 (small) | the same | 32,020 | 31,488 | 1.7 % |
 | inter_obmc 7 (small) | the same | 4,440 | 4,322 | 2.7 % |
@@ -97,7 +97,7 @@ engine has become faster since (`docs/tile-engine-loop.md`).
 
 - `behind` is one number for prediction, transforms, filter chain, flush and reference memory. Which of them it is, the `R_`, `W_`,
   `H_` and `M_` counters suggest and only a what-if run shows. On a light 4K frame it is mostly the filter chain's floor of about
-  1.5 M clocks (`docs/4k60-budget.md`): NocturneDance 42 above.
+  1.5 M clocks (`docs/4k60-budget.md`): NocturneDance-4x2 5 above.
 - With several engines and full stores an engine can wait for another engine's turn, not for reconstruction. That wait is
   taken for one behind the engines, so `behind` stays an upper bound, and is no longer exact.
 - What faster engines would save (above).
