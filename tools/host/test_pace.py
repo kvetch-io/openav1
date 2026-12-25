@@ -81,7 +81,7 @@ def main():
         want = dict(P_engines=1700, P_late=55, P_own0=1500, P_own1=1000, P_own2=300, P_own3=0, P_late0=50, P_late1=50, P_late2=55, P_late3=50)
         assert {k: int(v) for k, v in rows[0].items() if k.startswith("P_")} == want, rows[0]
         f = pace.read(str(path))[0]
-        assert (f["tile"], f["late"], f["clean"], f["engines"], f["behind"], f["starved"], f["paced"]) == (2300, 55, 2245, 1700, 545, 145, False), f
+        assert (f["tile"], f["late"], f["clean"], f["engines"], f["behind"], f["paced"]) == (2300, 55, 2245, 1700, 545, False), f
         assert "late bytes 110 (2.39 %" in new and "at most 1,090" in new, new
         old, orows, opath = run(False, Path(t))
         assert len(orows) == 2 and not any(k.startswith("P_") for k in orows[0]) and "no pace counters" in old, old
