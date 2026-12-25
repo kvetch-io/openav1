@@ -179,14 +179,16 @@ module blk_ctx
     always_ff @(posedge clk) if (!rst && blk_req && qst != Q_IDLE) $fatal(1, "blk_ctx: a query while the one before is in state %0d", qst);
 `endif
     // availability (spec is_inside on the tile bounds)
-    logic au, al, hc, auc, alc;
+    // au, al: registered in Q_RD, so they are there with nb_valid and no context starts at the position's comparisons (K60-41)
+    logic au_c, al_c, au, al, hc, auc, alc;
+    always_ff @(posedge clk) if (qst == Q_RD) begin au <= au_c; al <= al_c; end
     always_comb begin
-        au = is_inside(rm1, q_c, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
-        al = is_inside(q_r, cm1, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
+        au_c = is_inside(rm1, q_c, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
+        al_c = is_inside(q_r, cm1, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
         if (q_bh4 == 6'd1 && ssy && q_r[0] == 1'b0) hc = 1'b0;
         else if (q_bw4 == 6'd1 && ssx && q_c[0] == 1'b0) hc = 1'b0;
         else hc = !mono;
-        auc = au; alc = al;
+        auc = au_c; alc = al_c;
         if (hc) begin
             if (ssy && q_bh4 == 6'd1) auc = is_inside(q_r - MIW'(2), q_c, mi_col_start, mi_col_end, mi_row_start, mi_row_end);
             if (ssx && q_bw4 == 6'd1) alc = is_inside(q_r, q_c - MIW'(2), mi_col_start, mi_col_end, mi_row_start, mi_row_end);
