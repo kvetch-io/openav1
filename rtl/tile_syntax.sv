@@ -450,7 +450,8 @@ module tile_syntax
     logic ck_clra;                             // from the above contexts' clear to the first superblock
     always_ff @(posedge clk) ck_clra <= !rst && (clear_above || (ck_clra && st == T_INIT));
     always_ff @(posedge clk) if (!rst) begin
-        // the tile's start: what the tile before left running (T_DONE waits for the block write and the strip copy only)
+        // the tile's start: what the tile before left running (T_DONE waits for blk_ctx's block write, strip copy and reset, not for mv_mem's fill)
+        if (clear_above && u_ctx.wbusy) $fatal(1, "tile_syntax %m: a tile starts with the contexts of the one before still being written (reset engine in state %0d)", u_ctx.rstt);
         if (ck_clra && (u_ctx.al_we || u_ctx.lw_go || u_ctx.tst != 0)) $fatal(1, "tile_syntax %m: an above context written or read by the tile before, behind the clear of the new one (reset engine in state %0d)", u_ctx.rstt);
         if (st == T_INIT && !cdf_busy && !cdf_init && mvm_busy) $fatal(1, "tile_syntax %m: the tile before still writes its motion at the first superblock");
         // the superblock row's

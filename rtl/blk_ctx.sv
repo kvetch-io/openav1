@@ -247,7 +247,10 @@ module blk_ctx
     logic [CAW-1:0] cp_i;
     logic sbrow_go, sbrow_pend;                // the strip's last row is to be kept; asked for while a block write was in flight
     assign sbrow_go = sbrow_end && seg_en;
-    assign wbusy = (wst != W_IDLE) || blk_we || sbrow_go || sbrow_pend;
+    logic rst_busy;                            // the reset engine is at work, or about to
+    // with the reset engine (K60-231): a tile may end one clock before its last above word is written, and the next one's
+    // clear_above came in the very clock of that write, if it was started at once
+    assign wbusy = (wst != W_IDLE) || blk_we || sbrow_go || sbrow_pend || rst_busy;
     assign w_idle = (wst == W_IDLE) && !blk_we && !sbrow_go && !sbrow_pend;
 
     // A block's entries in a 16-entry word. The block is aligned to its size, a power of two, so with m = its entries in the
@@ -461,6 +464,7 @@ module blk_ctx
         rn_c = (rp != 0 && ssx) ? 6'(((rb_c + MIW'(rb_bw4)) >> 1) - (rb_c >> 1)) : rb_bw4;
         rn_r = (rp != 0 && ssy) ? 6'(((rb_r + MIW'(rb_bh4)) >> 1) - (rb_r >> 1)) : rb_bh4;
     end
+    assign rst_busy = (rstt != R_IDLE) || rbc_pend || rbc_we;
     assign lw_go = (tx_we || t_we_pend) && rstt == R_IDLE && !rbc_we;     // the reset engine owns the level RAM: write afterwards
     logic [7:0] t_wd;                          // {dc category, cul level} being written (lw_v)
     // ---- above level context RAM port: the reset engine, the level write, the context read
