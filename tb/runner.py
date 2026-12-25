@@ -161,6 +161,12 @@ if os.environ.get("TS_BUILD_TAG"):
 if os.environ.get("PRED_PROBE") == "1":
     sources.append(ROOT / "tb" / "pred_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# MVW=1: tb/mv_win_check.sv bound in (docs/motion-stores.md, K60-246): every read of the motion stores against the small
+# stores proposed for them, the stores' contents compared; TS_PLUSARGS="+mvw_rows=4" etc. make the window smaller
+if os.environ.get("MVW") == "1":
+    sources.append(ROOT / "tb" / "mv_win_check.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ", "-Wno-lint"] + (["-DMVW_STACK_TB"] if top == "mv_stack_tb" else []) + (["-DMVW_DEC"] if top in ("dec_top", "dec_host") else [])
+    build_dir = build_dir.parent / (build_dir.name + "_mvw")
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":
