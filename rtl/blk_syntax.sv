@@ -148,7 +148,7 @@ module blk_syntax
         S_MODE, S_CMODE_W, S_NEWMV_W, S_ZEROMV, S_ZEROMV_W, S_REFMV_W,
         S_DRL, S_DRL_IT, S_DRL_W, S_AMV,
         S_II_GO, S_II_W, S_IIM_GO, S_IIM_W, S_WII_GO, S_WII_W, S_WIDX_GO, S_WIDX_W,
-        S_MM, S_OV, S_OV_W, S_OV_W2, S_OV_P, S_WS, S_WS_W, S_WS_W2, S_WS_R, S_WS_P, S_MM2, S_OBMC_GO, S_OBMC_W, S_MMS_GO, S_MMS_W,
+        S_MM, S_OV, S_OV_W, S_OV_W2, S_OV_P, S_WS, S_WS_W, S_WS_W2, S_WS_R, S_WS_P, S_OBMC_GO, S_OBMC_W, S_MMS_GO, S_MMS_W,
         S_OB_A, S_OB_A_W, S_OB_A_W2, S_OB_A_P, S_OB_L, S_OB_L_W, S_OB_L_W2, S_OB_L_P,
         S_CT, S_CGI_GO, S_CGI_W, S_CT2, S_CIDX_GO, S_CIDX_W, S_CTYPE_GO, S_CTYPE_W, S_CT3, S_WIDX2_GO, S_WIDX2_W, S_WSGN_W, S_MASK_W,
         S_IF_D, S_IF_GO, S_IF_W
@@ -316,7 +316,7 @@ module blk_syntax
     // The sample's terms take two clocks (K60-183): S_WS_P registers the sample's (sx, sy, dx, dy) and what is to be
     // done with its terms (ls_go: add them; ls_first: it is the first scanned sample; ls_ok: it is a valid one; ls_z:
     // its terms are zero), and the seven products and the additions follow in the next clock, whatever state that
-    // is. The next sample's S_WS_P is at least four clocks later (S_WS, S_WS_W, S_WS_W2, S_WS_R) and the sums are
+    // is. The next sample's S_WS_P may be in that clock already, and the sums are
     // read into the block record long after the scan, so the block spends no clock more. (From the registered entry
     // through the centre and difference adders, a 16 x 16 product and the accumulator in one clock was the longest
     // path left in the block: 2.57 ns in Nangate45, 2.89 ns in the decoder.)
@@ -1026,10 +1026,10 @@ module blk_syntax
     // ---------------------------------------------------------------- main FSM
     always_ff @(posedge clk) begin
         logic tb_post, tb_adv, res_pe;                          // the residual loop's step in this clock (below the case)
-        logic mv_end, mm_go, ov_hit, mm_none, if_go, tx_prep;   // an inter block's decisions, in this order (below the case)
+        logic mv_end, mm_go, ov_hit, ws_l, mm_none, if_go, tx_prep;   // an inter block's decisions, in this order (below the case)
         logic vt_leaf, vt_unit;                                 // the transform-size walk's: a leaf is listed; on to the next max-tx unit
         tb_post = 1'b0; tb_adv = 1'b0; res_pe = 1'b0; vt_leaf = 1'b0; vt_unit = 1'b0;
-        mv_end = 1'b0; mm_go = 1'b0; ov_hit = 1'b0; mm_none = 1'b0; if_go = 1'b0; tx_prep = 1'b0;
+        mv_end = 1'b0; mm_go = 1'b0; ov_hit = 1'b0; ws_l = 1'b0; mm_none = 1'b0; if_go = 1'b0; tx_prep = 1'b0;
         blk_done <= 1'b0; ctx_we <= 1'b0; hc_ld <= 1'b0; rbc_we <= 1'b0;
         cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
         mvm_we <= 1'b0;
@@ -1230,18 +1230,15 @@ module blk_syntax
                         else begin if (ov_above) ov_x <= ov_x + MIW'(2); else ov_y <= ov_y + MIW'(2); st <= S_OV; end
                     end
                     // find_warp_samples (7.10.4): NumSamples == 0 iff no scanned neighbour has RefFrame[0] alone
+                    // The first position above and the first to the left are a_ent and l_ent: no read, a clock each (K60-231).
                     S_WS: begin
-                        case (ws_ph)
-                            3'd0: begin nb_row <= br - MIW'(1); nb_col <= bc; st <= S_WS_W; end
-                            3'd1: if (ws_i < bw4 && MIW'(ws_i) < hdr.mi_cols - bc) begin nb_row <= br - MIW'(1); nb_col <= bc + MIW'(ws_i); st <= S_WS_W; end
-                                  else begin ws_ph <= avail_l ? 3'd2 : 3'd4; ws_i <= 6'd0; end
-                            3'd2: begin nb_row <= br; nb_col <= bc - MIW'(1); st <= S_WS_W; end
-                            3'd3: if (ws_i < bh4 && MIW'(ws_i) < hdr.mi_rows - br) begin nb_row <= br + MIW'(ws_i); nb_col <= bc - MIW'(1); st <= S_WS_W; end
-                                  else ws_ph <= 3'd4;
-                            3'd4: if (do_tl) begin nb_row <= br - MIW'(1); nb_col <= bc - MIW'(1); st <= S_WS_W; end else ws_ph <= 3'd5;
-                            3'd5: if (do_tr && bw4 <= 6'd16 && bh4 <= 6'd16) begin nb_row <= br - MIW'(1); nb_col <= bc + MIW'(bw4); st <= S_WS_W; end else st <= S_MM2;
-                            default: st <= S_MM2;
-                        endcase
+                        st <= S_WS_W;
+                        if (ws_ph == 3'd1 && ws_i < bw4 && MIW'(ws_i) < hdr.mi_cols - bc) begin nb_row <= br - MIW'(1); nb_col <= bc + MIW'(ws_i); end
+                        else if (ws_ph == 3'd1 && avail_l) begin ws_i <= 6'd0; ws_l = 1'b1; end
+                        else if (ws_ph == 3'd3 && ws_i < bh4 && MIW'(ws_i) < hdr.mi_rows - br) begin nb_row <= br + MIW'(ws_i); nb_col <= bc - MIW'(1); end
+                        else if (ws_ph != 3'd5 && do_tl) begin ws_ph <= 3'd4; nb_row <= br - MIW'(1); nb_col <= bc - MIW'(1); end
+                        else if (do_tr && bw4 <= 6'd16 && bh4 <= 6'd16) begin ws_ph <= 3'd5; nb_row <= br - MIW'(1); nb_col <= bc + MIW'(bw4); end
+                        else st <= ws_found ? S_MMS_GO : S_OBMC_GO;    // (the scan runs only with warp_ok)
                     end
                     S_WS_W: st <= S_WS_W2;
                     S_WS_W2: st <= S_WS_R;
@@ -1251,7 +1248,8 @@ module blk_syntax
                     S_WS_R: begin ws_ent <= nbr_ent; ws_wr <= nbr_written; st <= S_WS_P; end
                     S_WS_P: begin
                         logic [5:0] srcw, srch;
-                        logic in_tile;
+                        logic in_tile, ws_f;                     // ws_f: a sample was found, this one included
+                        ws_f = ws_found;
                         srcw = num4x4w(ws_ent.bsize); srch = num4x4h(ws_ent.bsize);
                         // is_inside (a row / column above or left of 0 wraps to a large unsigned value and fails the end test)
                         in_tile = (nb_row >= hdr.mi_row_start) && (nb_row < hdr.mi_row_end) && (nb_col >= hdr.mi_col_start) && (nb_col < hdr.mi_col_end);
@@ -1265,7 +1263,7 @@ module blk_syntax
                             logic [7:0] thr;
                             logic [15:0] mvd, ws_bw, ws_bh;
                             logic valid;
-                            ws_found <= 1'b1;
+                            ws_found <= 1'b1; ws_f = 1'b1;
                             crow = nb_row & ~MIW'(srch - 6'd1); ccol = nb_col & ~MIW'(srcw - 6'd1);
                             cmy = (20'(signed'({1'b0, crow})) * 20'sd4 + 20'(signed'({1'b0, srch})) * 20'sd2 - 20'sd1) * 20'sd8;
                             cmx = (20'(signed'({1'b0, ccol})) * 20'sd4 + 20'(signed'({1'b0, srcw})) * 20'sd2 - 20'sd1) * 20'sd8;
@@ -1287,29 +1285,26 @@ module blk_syntax
                             ws_n <= ws_n + 4'd1;
                             if (valid) ws_nv <= ws_nv + 4'd1;
                         end
+                        st <= S_WS;
                         case (ws_ph)
                             3'd0: begin
                                 if (bw4 <= srcw) begin
                                     if ((bc & MIW'(srcw - 6'd1)) != MIW'(0)) do_tl <= 1'b0;
                                     if (7'(srcw) - 7'(bc & MIW'(srcw - 6'd1)) > 7'(bw4)) do_tr <= 1'b0;
-                                    ws_ph <= avail_l ? 3'd2 : 3'd4; ws_i <= 6'd0;
-                                end else begin ws_i <= (bw4 < srcw) ? bw4 : srcw; ws_ph <= 3'd1; end
+                                    if (avail_l) ws_l = 1'b1; else ws_ph <= 3'd4;
+                                end else begin ws_i <= srcw; ws_ph <= 3'd1; end
                             end
                             3'd1: ws_i <= ws_i + ((bw4 < srcw) ? bw4 : srcw);
                             3'd2: begin
                                 if (bh4 <= srch) begin
                                     if ((br & MIW'(srch - 6'd1)) != MIW'(0)) do_tl <= 1'b0;
                                     ws_ph <= 3'd4;
-                                end else begin ws_i <= (bh4 < srch) ? bh4 : srch; ws_ph <= 3'd3; end
+                                end else begin ws_i <= srch; ws_ph <= 3'd3; end
                             end
                             3'd3: ws_i <= ws_i + ((bh4 < srch) ? bh4 : srch);
                             3'd4: ws_ph <= 3'd5;
-                            default: ws_ph <= 3'd6;
+                            default: st <= ws_f ? S_MMS_GO : S_OBMC_GO;
                         endcase
-                        st <= S_WS;
-                    end
-                    S_MM2: begin
-                        st <= ws_found ? S_MMS_GO : S_OBMC_GO;         // (the scan runs only with warp_ok)
                     end
                     S_OBMC_GO: st <= S_OBMC_W;
                     S_OBMC_W: if (sq_done) begin
@@ -1884,8 +1879,12 @@ module blk_syntax
             if (ov_hit) begin                                   // an overlappable neighbour: the warp samples, if they can matter, or the symbol
                 ws_found <= 1'b0; do_tl <= 1'b1; do_tr <= 1'b1; ws_i <= 6'd0;
                 ws_n <= 4'd0; ws_nv <= 4'd0; for (int i = 0; i < 7; i++) begin ls_v[i] <= 32'sd0; ls_1[i] <= 32'sd0; end
-                ws_ph <= avail_u ? 3'd0 : (avail_l ? 3'd2 : 3'd4); st <= warp_ok ? S_WS : S_OBMC_GO;
+                ws_ph <= 3'd4; st <= S_WS;
+                if (!warp_ok) st <= S_OBMC_GO;
+                else if (avail_u) begin ws_ph <= 3'd0; ws_ent <= a_ent; ws_wr <= 1'b1; nb_row <= br - MIW'(1); nb_col <= bc; st <= S_WS_P; end
+                else if (avail_l) ws_l = 1'b1;
             end
+            if (ws_l) begin ws_ph <= 3'd2; ws_ent <= l_ent; ws_wr <= 1'b1; nb_row <= br; nb_col <= bc - MIW'(1); st <= S_WS_P; end    // the scan goes on to the left
             if (mm_none) begin                                  // the motion mode is known. Without a second reference or interintra there is no
                 if (is_comp || interintra) st <= S_CT; else if_go = 1'b1;      // compound type to read (it keeps S_IDLE's: COMPOUND_AVERAGE)
             end
