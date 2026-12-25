@@ -456,6 +456,10 @@ module tile_syntax
         if (clear_left && (u_ctx.tx_we || u_ctx.t_we_pend || u_ctx.lw_v || u_ctx.tx_req || u_ctx.t_pend || u_ctx.tst != 0))
             $fatal(1, "tile_syntax %m: the left contexts are cleared with a level write or a context look-up under way");
         if (mvm_clr && u_mvm.c_busy) $fatal(1, "tile_syntax %m: a row clear of the motion memory is lost");
+        // blk_syntax does not wait for that clear: what it reads meanwhile is outside the tile, or in the block itself
+        if ((mvm_clr || u_mvm.c_busy) && (u_blk.nb_rd || u_blk.u_mvs.sg_issue) && !u_blk.last_hit && mvr_col >= ht.mi_col_start && mvr_col < ht.mi_col_end
+            && mvr_row - (mvm_clr ? sb_r : u_mvm.c_row) < (mvm_clr ? MIW'(sb4) : MIW'(u_mvm.c_n)))
+            $fatal(1, "tile_syntax %m: (%0d, %0d) is looked up before the row's written bits are cleared", mvr_row, mvr_col);
         if (mvm_we && mvm_busy) $fatal(1, "tile_syntax %m: a block's motion is lost");
         if (sb_start && (tx_done || blk_active || u_blk.nb_k != 4'd0)) $fatal(1, "tile_syntax %m: a superblock starts before the one before has ended");
         // the queries' column bounds are a register behind the tile's number
