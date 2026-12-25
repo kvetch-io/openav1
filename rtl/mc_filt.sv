@@ -851,7 +851,9 @@ module mc_filt
                 for (int l = 0; l < 4; l++)
                     for (int t = 0; t < 8; t++) begin
                         vsamp[j][l][t] <= signed'((t < 7) ? vwin[j][t][l*16 +: 16] : v1_q ? sl_q1[j][l*16 +: 16] : srd_q1[l*16 +: 16]);
-                        vtap[j][l][t]  <= v_warp ? 9'(warp_tap(warp_offs(v_wrow, v_wg, v1_g + 5'(j), l), 3'(t)))
+                        // a warp run is 8 wide: one strip quad a row, its two groups lane sets 0, 1, whatever HW8 (the vertical
+                        // pass reads quads in every build). Lane sets 2, 3 must not look: their offset runs past the table
+                        vtap[j][l][t]  <= (v_warp && (j < 2)) ? 9'(warp_tap(warp_offs(v_wrow, v_wg, 5'(j), l), 3'(t)))
                                         : v_scaled ? subpel_tap(v_fidy, v1_ph, 3'(t)) : vty[t];
                     end
             end
