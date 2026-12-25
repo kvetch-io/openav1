@@ -764,6 +764,7 @@ module dec_top
     // from the first live one to the last written, and from a row as it was read to the last written.
     int mi_tag [1 << MI_ML2R];
     int mi_top, mi_deep_w, mi_deep_r;
+    int mi_ctag [1 << (MI_ML2R - 4)];                                               // the same for the cdef_idx units, rows of 16
     task automatic mi_wrote(input int first, input int last);
         for (int r = first; r <= last; r++) mi_tag[r % (1 << MI_ML2R)] <= r;
         if (last > mi_top) mi_top <= last;
@@ -778,10 +779,17 @@ module dec_top
     always_ff @(posedge clk) begin
         if (rst || frame_start) begin
             for (int r = 0; r < (1 << MI_ML2R); r++) mi_tag[r] <= -1;
+            for (int u = 0; u < (1 << (MI_ML2R - 4)); u++) mi_ctag[u] <= -1;
             mi_top <= -1; mi_deep_w <= 0; mi_deep_r <= 0;
         end else if (seq_active) begin
             if (mi_blk_we) mi_wrote(int'(mi_blk_r), int'(mi_last_b));
+            if (mi_cd_clr || mi_cd_we) begin
+                for (int u = int'(mi_cd_row64); u <= int'(mi_cd_row64) + int'(hdr.sb128); u++) mi_ctag[u % (1 << (MI_ML2R - 4))] <= u;
+                if (int'(mi_last_c) - int'(mi_live) + 1 > mi_deep_w) mi_deep_w <= int'(mi_last_c) - int'(mi_live) + 1;
+            end
             if (fcb_busy) begin
+                if ((int'(fc_cdr_row64[0]) << 4) < int'(hdr.mi_rows) && mi_ctag[int'(fc_cdr_row64[0]) % (1 << (MI_ML2R - 4))] > int'(fc_cdr_row64[0]))
+                    $fatal(1, "[mi_store] cdef_idx unit row %0d read, its place holds unit row %0d (ring of %0d rows)", fc_cdr_row64[0], mi_ctag[int'(fc_cdr_row64[0]) % (1 << (MI_ML2R - 4))], 1 << MI_ML2R);
                 for (int p = 0; p < (hdr.mono ? 1 : 3); p++) begin
                     mi_reads(int'(fc_rd_row[p]));
                     mi_reads(int'(fc_txr_row[p]) << ((p != 0 && hdr.ssy) ? 1 : 0));
