@@ -405,6 +405,27 @@ layout, OpenSTA with pin loads:
 - Not in these figures: the wires between a memory and its logic, which is what the floorplan (K60-236) decides.
 - Runs: atium `~/chip/k196/sta-shape-0.15`, `-0.30`, by `~/chip/k196/run_sta.sh`.
 
+## Blocks hardened for the decoder's layout (K60-238, 2026-12-25)
+
+Each block is cut out of the decoder's netlist of 6009c0a with the decoder's parameters, placed with its clock tree and
+written out as a LEF and a Liberty file for the top (`bin/chip_harden.sh`). Nangate45, worst setup path, register to
+register, no global routing. "By shape": the memories have the outline and the access time of their shape (0.30 ns/mm).
+
+| block | ns | MHz | hold slack ns | cell and memory area mm2 | utilisation | memories | run (`~/chip/k196/hb-*`) |
+|---|---:|---:|---:|---:|---:|---|---|
+| cfl | 1.565 | 639 | 0.070 | 0.020 | 0.55 | none | `hb_cfl` |
+| itx2d | 2.071 | 483 | 0.027 | 0.590 | 0.52 | by shape | `hb_itxs` |
+| mc_filt (luma) | 2.079 | 481 | 0.086 | 1.210 | 0.50 | by shape | `hb_mcs` |
+| ipred | 2.080 | 481 | 0.075 | 0.377 | 0.51 | none | `hb_ip` |
+| luma deblocking | 2.147 | 466 | 0.097 | 0.507 | 0.53 | by shape | `hb_lf0` |
+| chroma motion lane (`u_lb`) | 2.166 | 462 | 0.083 | 1.348 | 0.50 | by shape | `hb_lb` |
+| luma loop restoration | 2.486 | 402 | 0.047 | 0.827 | 0.51 | by shape | `hb_lr0t` |
+
+The slowest is loop restoration: its path starts at a register beside the memory of the carried lines and ends in the
+vertical filter. K60-241 (batch 30) takes that memory out of the path; the block has not been placed again since. With its
+memories as points the same block read 2.108 ns, so a figure without memory outlines is not to be used here. Not hardened
+yet: CDEF, the tile engine's parser, the chroma planes of the filters (they change in batch 30 and the memory steps).
+
 ## The decoder's clock after placement: a range
 
 What is measured, in the order it bounds the decoder:
