@@ -68,7 +68,7 @@ WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
 GB = {'fc_plane': 22, 'cdef_stream': 20, 'recon_top': 18, 'itx2d': 8, 'mc_lane': 5, 'itx_unr': 5, 'tile_syntax': 5,
       'mc_filt': 4, 'lr_stream': 3}
 GB.update(dict.fromkeys("""ipred lf_stream blk_syntax mv_mem blk_ctx lr_sgr_f lr_sgr_ab lr_wiener_v lr_wiener_h sr_stream
-    warp_setup cfl mv_stack itx_row coef_rd msac sym_path sym_seq rec_fifo ev_store pal_syntax lr_syntax lf_edge lf_feed
+    warp_setup cfl mv_stack itx_row coef_rd msac sym_path sym_seq rec_fifo ev_store pace_cnt pal_syntax lr_syntax lf_edge lf_feed
     lf_filt cdf_store""".split(), 2))
 GB_UNKNOWN = 8          # a block without a measured peak
 out_lines = []

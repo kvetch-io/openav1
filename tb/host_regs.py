@@ -201,6 +201,37 @@ RECON_MC = ("M_strip_waits_run_queue M_strip_waits_fetch_engine M_run_waits_patc
             "M_rf_reads M_rf_beats M_patch_writes M_patch_multi_writes M_filt_out_clocks "
             "M_idle_pipeline_busy M_idle_pipeline_empty M_fetch_and_filter M_fetch_only M_filter_only "
             "M_lb_strip_waits M_lb_h_busy M_lb_v_busy M_lb_run_held").split()      # the chroma lane (rtl/mc_lane.sv)
+# the pace counters (rtl/pace_cnt.sv, docs/pace-counters.md, K60-230 / K60-232), PERF_SEL 96 + index of the module: which
+# side sets the pace, and the clocks lost to late tile bytes. Index 0 tells an image that has them: older ones show a
+# motion-compensation count there (PERF_SEL 64 + ..), which cannot reach PACE_ID << 16 (2.9 G clocks) within a frame.
+PACE_SEL, PACE_ID = 96, 0xACE5
+PACE_LATE, PACE_OWN, PACE_ENG_LATE = 1, 8, 16
+
+
+def pace_sels(ident):
+    """[(PERF_SEL, name)] of an image whose PERF_SEL 96 reads `ident`; [] for one without the counters."""
+    if ident >> 16 != PACE_ID:
+        return []
+    te = ident & 0xFFFF
+    return ([(PACE_SEL + PACE_LATE, "P_late")] + [(PACE_SEL + PACE_OWN + e, f"P_own{e}") for e in range(te)]
+            + [(PACE_SEL + PACE_ENG_LATE + e, f"P_late{e}") for e in range(te)])
+
+
+def pace_frame(rows):
+    """The columns a frame gets from its tile rows' readings (dicts of the counters, cumulative within the frame, in
+    order): P_engines = the sum over its tile rows of the busiest engine's own clocks, then P_late and the last reading
+    of each engine's counters. {} for an image without them."""
+    last = rows[-1]
+    own = [n for n in last if n.startswith("P_own")]
+    if not own:
+        return {}
+    tot, prev = 0, dict.fromkeys(own, 0)
+    for r in rows:
+        tot += max(r[n] - prev[n] for n in own)
+        prev = r
+    return {"P_engines": tot, **{n: v for n, v in last.items() if n.startswith("P_")}}
+
+
 R_TILE_ENG, R_TILE_COL, R_TILE_FIFO = 0x038, 0x060, 0x070      # tile engines: mask, columns per engine (+4e), FIFO status per engine (+4e)
 R_LANE_COL, R_LANE_FIFO, R_LANE_ORDER = 0x300, 0x320, 0x340    # the same per lane where an engine takes two columns (CFG[31:28] = 1), and the lanes' order
 CTRL_ENG_SHIFT, CTRL_ENG_MASK = 24, 7 << 24                     # CTRL[26:24]: the lane DATA1 / DATA4 push to (an engine where each takes one column)
@@ -819,7 +850,7 @@ class HostDecoder:
 
     def read_recon_hist(self):
         """{state name: clocks since the decoder's last reset} for both of reconstruction's FSMs (PERF_SEL / PERF_VAL).
-        An image without the registers reads zeros."""
+        An image without the registers reads zeros; one without the pace counters gives no P_ names."""
         out = {}
         for base, names in ((0, RECON_RS), (32, RECON_BST)):
             for i, n in enumerate(names):
@@ -832,6 +863,12 @@ class HostDecoder:
             out[n] = self.rd(R_PERF_VAL)
         for i, n in enumerate(RECON_MC):
             self.wr(R_PERF_SEL, 64 + i)
+            self.rd(R_PERF_VAL); self.rd(R_PERF_VAL)
+            out[n] = self.rd(R_PERF_VAL)
+        self.wr(R_PERF_SEL, PACE_SEL)
+        self.rd(R_PERF_VAL); self.rd(R_PERF_VAL)
+        for i, n in pace_sels(self.rd(R_PERF_VAL)):      # none on an image without the pace counters
+            self.wr(R_PERF_SEL, i)
             self.rd(R_PERF_VAL); self.rd(R_PERF_VAL)
             out[n] = self.rd(R_PERF_VAL)
         return out

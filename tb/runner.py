@@ -27,7 +27,7 @@ EXTRA = {"fc_lfifo": [], "frame_mem_uram_pc": ["frame_mem_uram.sv"], "frame_mem_
          "dec_top": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "q_tables_pkg.sv", "syn_pkg.sv", "scan_rom.sv", "cdf_store.sv", "msac.sv",
                      "sym_seq.sv", "coef_rd.sv", "blk_ctx.sv", "pal_ctx.sv", "pal_syntax.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "seg_band.sv", "mv_stack.sv", "blk_syntax.sv", "lr_syntax.sv", "tile_syntax.sv",
                      "itx_pair.sv", "itx_lvl.sv", "itx_unr.sv", "itx_row.sv", "itx2d.sv", "ipred.sv", "cfl.sv", "qm_rom.sv", "mc_tables_pkg.sv", "mc_filt.sv", "fb_fetch.sv", "ref_fetch.sv", "rf_axi_mux.sv", "mc_lane.sv", "warp_setup.sv", "frame_mem.sv", "frame_mem_w.sv", "edge_line.sv", "frame_mem_uram.sv", "frame_mem_uram_pc.sv", "frame_mem_uram_w.sv", "recon_top.sv",
-                     "cdef_pkg.sv", "lr_pkg.sv", "mi_store.sv", "frame_state_w.sv", "fs_load.sv", "mf_project.sv", "ev_store.sv", "rec_fifo.sv", "tile_engines.sv",
+                     "cdef_pkg.sv", "lr_pkg.sv", "mi_store.sv", "frame_state_w.sv", "fs_load.sv", "mf_project.sv", "ev_store.sv", "pace_cnt.sv", "rec_fifo.sv", "tile_engines.sv",
                      # the streaming filter chain
                      "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv", "cdef_stream.sv",
                      "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv",
@@ -128,6 +128,8 @@ for _p in ("CQ_DEPTH", "EVQ_DEPTH", "BRQ_DEPTH"):
         params[_p] = int(os.environ[_p])
 if top == "ev_store":                                            # the unit bench: small, so that it fills and wraps
     params = {"EVQ_DEPTH": int(os.environ.get("ES_EVQ", "16")), "BRQ_DEPTH": int(os.environ.get("ES_BRQ", "4"))}
+if top == "pace_cnt":                                            # the unit bench: as many engines as the bench drives
+    params = {"TE": int(os.environ.get("TE") or "4")}
 if top in ("dec_top", "dec_host") and os.environ.get("SB128"):
     params["SB128"] = int(os.environ["SB128"])
 # FRAME_WIN2=N (with FRAME_URAM=1): fb2 (the final picture) as an UltraRAM ring of N superblock rows (docs/picture-memory.md)

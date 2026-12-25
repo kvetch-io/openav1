@@ -312,6 +312,7 @@ module dec_top
     logic [$clog2(NBQ)-1:0] ev_slot, nb_slot; logic ev_taken, nb_valid, nb_at_head, nb_pop; blk_rec_t nb_blk;   // early block take (rec_fifo)
     logic nb_sb, nb_sb_ack, ev_sb_early; logic [MIW-1:0] nb_sb_r, nb_sb_c;            // ... across a superblock start
     logic rc_busy;
+    logic [31:0] pace_val;                          // pace_cnt's counters (PERF_SEL 96 + ..)
     logic [MIW-1:0] rc_col_start, rc_col_end;
     tile_engines #(.TE(TE), .TPE(TPE), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
@@ -324,7 +325,7 @@ module dec_top
                    .ev_valid, .ev_kind, .ev_sb_r, .ev_sb_c, .ev_blk, .ev_tx, .ev_pop, .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                    .rc_busy, .rc_col_start, .rc_col_end,
                    .cq_pop, .cq_data, .cq_wait, .pm_plane, .pm_x, .pm_y, .pm_idx,
-                   .lr_done, .lr_rec, .blk_done, .blk_rec, .tx_done, .tx_rec, .tx_ack);
+                   .lr_done, .lr_rec, .blk_done, .blk_rec, .tx_done, .tx_rec, .tx_ack, .pace_sel(perf_sel[4:0]), .pace_val);
     // deep store and event queue (inside tile_engines, one each per engine): the syntax decoder runs ahead of
     // reconstruction, past palette blocks too while a colour-map slot is free (tile_engines, K60-213)
     logic [31:0] rc_perf_val;
@@ -548,7 +549,7 @@ module dec_top
                     hold_rc && !hold_rs};                            // 55: held by fb0's window (rows not yet flushed)
         if (rst) for (int i = 0; i < 9; i++) perf_top[i] <= 32'd0;
         else for (int i = 0; i < 9; i++) if (perf_tc[i]) perf_top[i] <= perf_top[i] + 32'd1;
-        perf_val <= (perf_sel[6:5] == 2'b01 && perf_sel[4:0] >= 5'd23) ? perf_top[4'(perf_sel[4:0] - 5'd23)] : rc_perf_val;
+        perf_val <= (perf_sel[6:5] == 2'b11) ? pace_val : (perf_sel[6:5] == 2'b01 && perf_sel[4:0] >= 5'd23) ? perf_top[4'(perf_sel[4:0] - 5'd23)] : rc_perf_val;
     end
     // the frame-state sideband writer taps the popped block events (docs/frame-state.md)
     if (FRAME_WIN > 0) begin : g_fsw

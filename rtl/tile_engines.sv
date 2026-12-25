@@ -118,7 +118,10 @@ module tile_engines
     output blk_rec_t          blk_rec,
     output logic              tx_done,
     output tx_rec_t           tx_rec,
-    output logic              tx_ack
+    output logic              tx_ack,
+    // counters for measuring (pace_cnt)
+    input  logic [4:0]        pace_sel,
+    output logic [31:0]       pace_val
 );
     localparam int EW = $clog2(TE > 1 ? TE : 2);
     // a lane's engine (TPE is 1 or 2; the low bit of a lane is then its tile there)
@@ -528,6 +531,18 @@ module tile_engines
     assign tx_ack   = e_tx_ack[cur_e];
     assign tile_busy = |(e_busy & mask_e);
     assign unsupported = |(e_unsup & mask_e);
+    // Which side sets the pace, and what late bytes cost (pace_cnt, K60-230 / K60-232). An engine waits for room behind it
+    // when a transform record or a palette block is not taken, or its coefficient store is full. It is out of bytes when
+    // msac asks for one and the lane has none, before the end of the stream: msac asks from 24 bits in its window down and
+    // stops at 14, so the count begins a symbol or two before the engine stands still. A band of the frame-state tables not yet in
+    // (sb_hold) counts as the engine's own time.
+    logic [TE-1:0] pc_full, pc_hungry;
+    always_comb for (int e = 0; e < TE; e++) begin
+        pc_full[e]   = (e_tx_done[e] && !e_tx_ack[e]) || e_cq_wait[e] || (e_pal_hold[e] && !e_blk_ack[e]);
+        pc_hungry[e] = |(in_ready[TPE * e +: TPE] & ~in_valid[TPE * e +: TPE] & ~in_eos[TPE * e +: TPE]);
+    end
+    pace_cnt #(.TE(TE)) u_pace (.clk, .rst, .start(tile_start), .busy(e_busy & mask_e), .full(pc_full), .hungry(pc_hungry), .cur(cur_e),
+                                .idle(!ev_valid && !rc_busy && !exhausted[cur_e]), .sel(pace_sel), .val(pace_val));
     // tile_done: one pulse when the last engine finishes and every queue has drained (dec_top then waits for
     // reconstruction to drain as before)
     logic done_sent;

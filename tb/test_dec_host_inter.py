@@ -261,6 +261,14 @@ async def read_perf(ax):
         await ax.write(HR.R_PERF_SEL, i)
         await ax.read(HR.R_PERF_VAL); await ax.read(HR.R_PERF_VAL)
         out[n] = await ax.read(HR.R_PERF_VAL)
+    await ax.write(HR.R_PERF_SEL, HR.PACE_SEL)
+    await ax.read(HR.R_PERF_VAL); await ax.read(HR.R_PERF_VAL)
+    pace = HR.pace_sels(await ax.read(HR.R_PERF_VAL))
+    assert len(pace) == 1 + 2 * int(os.environ.get("TE") or 1), f"the pace counters: {pace}"
+    for i, n in pace:
+        await ax.write(HR.R_PERF_SEL, i)
+        await ax.read(HR.R_PERF_VAL); await ax.read(HR.R_PERF_VAL)
+        out[n] = await ax.read(HR.R_PERF_VAL)
     return out
 
 
@@ -274,6 +282,9 @@ def check_perf(p, tag):
     assert p["M_fetch_and_filter"] + p["M_fetch_only"] + p["M_rf_engine_idle"] in range(clocks - slack, clocks + slack), f"{tag}: fetch engine busy + idle != clocks"
     assert p["M_fetch_and_filter"] + p["M_filter_only"] + p["M_filt_idle"] in range(clocks - slack, clocks + slack), f"{tag}: filter busy + idle != clocks"
     assert p["M_filt_h_and_v"] <= min(p["M_filt_h_busy"], p["M_filt_v_busy"]), f"{tag}: both sides busy more than either"
+    own = [v for n, v in p.items() if n.startswith("P_own")]
+    assert 0 < max(own) and max(own) + p["P_late"] <= p["T_tile_busy"] + 16, f"{tag}: engines' own clocks {own} and {p['P_late']} late in {p['T_tile_busy']} of the tile rows"
+    assert p["P_late"] <= max(v for n, v in p.items() if n.startswith("P_late") and n != "P_late"), f"{tag}: later than every engine"
     assert p["M_patch_multi_writes"] <= p["M_patch_writes"], f"{tag}: more writes of several words than writes"
     if p["B_MC_STRIP2"]:
         assert p["M_rf_reads"] and p["M_rf_beats"] >= p["M_rf_reads"] and p["M_patch_writes"] and p["M_filt_h_busy"] and p["M_filt_v_busy"] and p["M_filt_out_clocks"], \
@@ -285,7 +296,8 @@ def check_perf(p, tag):
 # bytes, clocks from the row's start to tile done, PERF_SYN, PERF_REC) and <prefix>recon.csv (one line a frame: the
 # reconstruction counters read after its last tile row, as HostDecoder.perf_note reads them on the card)
 PERF_CSV = os.environ.get("TS_PERF_CSV", "")
-PERF_COLS = list(HR.RECON_RS) + list(HR.RECON_BST) + list(HR.RECON_WHY.values()) + list(HR.RECON_MC)   # decode.py's column order
+PERF_COLS = list(HR.RECON_RS) + list(HR.RECON_BST) + list(HR.RECON_WHY.values()) + list(HR.RECON_MC)   # decode.py's column order,
+PERF_COLS += ["P_engines"] + [n for _, n in HR.pace_sels(HR.PACE_ID << 16 | int(os.environ.get("TE") or 1))]            # the pace counters last
 
 
 # TS_PERF_SYN=1 (with TS_PERF_CSV): each tile engine's syntax FSMs (tile_syntax, blk_syntax, coef_rd perf_st, the
@@ -385,7 +397,8 @@ def perf_write(frame_tag, rows_):
     with open(pr, "a") as fh:
         if new:
             fh.write("frame," + ",".join(PERF_COLS) + "\n")
-        fh.write(frame_tag + "," + ",".join(str(rows_[-1]["recon"][n_]) for n_ in PERF_COLS) + "\n")
+        rec = {**rows_[-1]["recon"], **HR.pace_frame([r_["recon"] for r_ in rows_])}
+        fh.write(frame_tag + "," + ",".join(str(rec[n_]) for n_ in PERF_COLS) + "\n")
     cocotb.log.info(f"{frame_tag}: perf {rows_[-1]['clocks']} clocks to the last tile done, "
                     f"{sum(v for n_, v in rows_[-1]['recon'].items() if n_.startswith('B_'))} block-FSM clocks -> {pr}")
 
@@ -727,11 +740,13 @@ async def dec_host_inter_vs_model(dut):
                 pf = await read_perf(ax)
                 check_perf(pf, tag)
                 stats["perf_frames"] = stats.get("perf_frames", 0) + 1
+                stats["late_clocks"] = stats.get("late_clocks", 0) + pf["P_late"]
                 stats["perf_mc_frames"] = stats.get("perf_mc_frames", 0) + (1 if pf["B_MC_STRIP2"] else 0)
                 if debug or os.environ.get("TS_PERF_PRINT") == "1":
                     dut._log.info(f"{tag}: perf " + ", ".join(f"{n} {v}" for n, v in pf.items() if v and n[:2] in ("M_", "W_", "T_")) + f", B_MC_FETCH {pf['B_MC_FETCH']}, B_IDLE {pf['B_IDLE']}")
             del decs
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
+    assert not os.environ.get("TS_PUSH_GAP") or stats.get("late_clocks", 1) > 0, "gaps in the tile bytes (TS_PUSH_GAP), and the pace counters saw none"
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build
     # reported OK with frames 0, model_only 9)
     assert stats["frames"] > 0, f"no frame was decoded by the RTL ({stats['model_only']} model only): the build does not take these streams"

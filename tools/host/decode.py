@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tb"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import obu_parser as op                                     # noqa: E402
-from host_regs import HostDecoder, HostError, plane_size    # noqa: E402
+from host_regs import HostDecoder, HostError, pace_frame, plane_size    # noqa: E402
+import pace                                                 # noqa: E402
 
 
 def frame_bytes(hdr):
@@ -279,9 +280,10 @@ def main():
               f"{sum(r['rec_idle'] for r in pt) / n:,.0f} cycles; {sum(r['bytes'] for r in pt) / n:,.0f} bytes a tile -> {args.perf_tiles}")
     if args.perf_recon and host.perf_tiles:
         # a frame's histogram is its last tile row's reading (the counters run from the frame's reset)
-        last = {}
+        rows = {}
         for r in host.perf_tiles:
-            last[r["tag"].rsplit(" tile row", 1)[0]] = r["recon"]
+            rows.setdefault(r["tag"].rsplit(" tile row", 1)[0], []).append(r["recon"])
+        last = {k: {**v[-1], **pace_frame(v)} for k, v in rows.items()}      # P_ columns only on an image with the pace counters
         names = list(next(iter(last.values())))
         with open(args.perf_recon, "w") as f:
             f.write("frame," + ",".join(names) + "\n")
@@ -297,6 +299,7 @@ def main():
             all_ = sum(t.values()) or 1
             top = sorted(t.items(), key=lambda kv: -kv[1])[:8]
             print(f"reconstruction {fsm}, {len(last)} frames, {all_:,} clocks: " + ", ".join(f"{n} {100 * v / all_:.1f} %" for n, v in top) + f" -> {args.perf_recon}")
+        print(pace.summary([pace.split(k, h) for k, h in last.items()]) if "P_engines" in names else "pace: this image has no pace counters")
     sys.exit(1 if n_bad_frames else 0)
 
 

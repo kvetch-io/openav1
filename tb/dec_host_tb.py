@@ -85,6 +85,22 @@ async def write_wide(ax, base, v, nwords):
         await ax.write(base + 4 * i, w)
 
 
+# TS_PUSH_GAP=<bytes>,<clocks>[,<first>]: the host goes away for <clocks> each time <bytes> more of a tile (row) are in, from
+# byte <first> on: a busy host computer (K60-232). Every lane starves together, as on the card.
+PUSH_GAP = [int(v) for v in os.environ.get("TS_PUSH_GAP", "").split(",") if v]
+
+
+class PushGap:
+    def __init__(self):
+        self.next = (PUSH_GAP + PUSH_GAP[:1])[2] if PUSH_GAP else None
+        self.n = 0
+
+    async def at(self, ax, pushed):
+        if self.next is not None and pushed >= self.next:
+            self.next = pushed + PUSH_GAP[0]; self.n += 1
+            await ClockCycles(ax.clk, PUSH_GAP[1])
+
+
 async def run_tile(ax, th, dec, data, tag, stats, rows=None):
     """One tile through the register map. rows: the CDF rows to load (default: the defaults for the tile's base_q_idx;
     inter streams pass the inherited frame CDFs, tb/seq_model.py)."""
@@ -98,7 +114,9 @@ async def run_tile(ax, th, dec, data, tag, stats, rows=None):
     data = data + bytes(int(os.environ.get("TS_PAD", "0")))    # TS_PAD=N: N explicit zero bytes after the tile (padding experiment)
     # the bytes: whole words, the FIFO's free count read before each burst
     pos = 0; idle = 0
+    gap = PushGap()
     while pos < len(data):
+        await gap.at(ax, pos)
         st = await ax.read(R_STATUS)
         free = st >> 16
         if free == 0:
@@ -161,7 +179,9 @@ async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
     idle_max = int(os.environ.get("TS_IDLE_MAX", "100000"))
     idle = 0
     loops = 0
+    gap = PushGap()
     while any(pos[e] < len(d) for e, (_, _, d) in enumerate(tiles)):
+        await gap.at(ax, sum(pos))
         progressed = False
         loops += 1
         for e, (_, _, data) in enumerate(tiles):
