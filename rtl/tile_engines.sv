@@ -143,6 +143,10 @@ module tile_engines
     logic [2:0]  e_pm_idx [TE];
     logic [1:0]  pm_slot [TE];                                // the colour-map slot reconstruction reads, per engine
     logic [245:0] e_rb_data [TE];
+    logic [TE-1:0]     def_rq;               // the frame's default CDFs, one copy for the engines
+    logic [CDF_AW-1:0] def_row;
+    logic [245:0]      def_q;
+    cdf_def u_def (.clk, .rst, .def_we, .def_addr, .def_data, .rq(|def_rq), .row(def_row), .q(def_q));
     logic        e_start [TE];
     // each engine's deep store (ev_store) and what it offers its queue
     logic [TE-1:0] s_valid, s_ready, s_any;
@@ -235,7 +239,7 @@ module tile_engines
         tile_syntax #(.ML2R(ML2R), .ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH), .TPE(TPE)) u_ts (
             .clk, .rst, .hdr(hdr_e[e]), .ihdr,
             .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
-            .def_we, .def_addr, .def_data, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
+            .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
             .mf_we, .mf_wy8, .mf_wx8, .mf_wvalid, .mf_wrow, .mf_wcol, .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .unsupported(e_unsup[e]),
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_rec(e_blk_rec[e]),

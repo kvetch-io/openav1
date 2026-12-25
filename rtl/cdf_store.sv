@@ -1,6 +1,5 @@
-// CDF store: one 246-bit row per adaptive CDF (address map: cdf_map_pkg, generated). Holds the tile's
-// working copy (mem) and the frame's defaults (def_mem, written by the host once per frame with the
-// base_q_idx-dependent coefficient tables). `init` copies def_mem -> mem (CDF_ROWS cycles, `busy` high).
+// CDF store: one 246-bit row per adaptive CDF (address map: cdf_map_pkg, generated): the tile's working copy (mem).
+// `init` fills it with the frame's defaults from cdf_def (CDF_ROWS cycles, `busy` high).
 //
 // Read port: rd_en/rd_addr -> rd_data one cycle later. Write-back port for the adapted row. A write-back
 // in the same cycle as a read of the same row is forwarded, and so is one announced for the next cycle
@@ -17,10 +16,10 @@ module cdf_store
 ) (
     input  logic                clk,
     input  logic                rst,
-    // host: load defaults
-    input  logic                def_we,
-    input  logic [CDF_AW-1:0]   def_addr,
-    input  logic [245:0]        def_data,
+    // the frame's defaults (cdf_def): asked for, the row read in this clock, and its data in the next
+    output logic                def_rq,
+    input  logic [CDF_AW-1:0]   def_row,
+    input  logic [245:0]        def_q,
     // tile start: copy defaults into the working store
     input  logic                init,
     input  logic                two,           // with init: fill both working copies
@@ -40,42 +39,39 @@ module cdf_store
     input  logic                wb_pre,
     input  logic [CDF_AW-1:0]   wb_pre_addr
 );
-    // 1269 x 246 bits each. Block RAM (14 BRAM36 apiece on the K26): the working store's read is the start of
+    // 1269 x 246 bits a copy. Block RAM (14 BRAM36 apiece on the K26): the working store's read is the start of
     // the symbol loop and a BRAM's clock-to-out is a third of an UltraRAM's with its cascade (the auto choice
     // was LUT RAM, 5.6k LUTs; UltraRAM was used until 2026-10-14).
     localparam int TB = (TPE > 1) ? 1 : 0;     // the tile's bits on the working store's address
     localparam int MAW = CDF_AW + TB;
     (* ram_style = "block" *) logic [245:0] mem     [0:TPE*CDF_ROWS-1];
-    (* ram_style = "block" *) logic [245:0] def_mem [0:CDF_ROWS-1];
 
-    always_ff @(posedge clk)
-        if (def_we) def_mem[def_addr] <= def_data;
-
-    // init copy engine: read def_mem[i] this cycle, write mem[i] next cycle
-    logic [CDF_AW-1:0] cp_i;
+    // init copy engine: the defaults' row def_row is read this cycle, written next cycle; with two working copies the rows
+    // go round twice
+    logic [CDF_AW-1:0] cp_i;                   // rows copied so far
     logic              cp_run, cp_wr;
     logic              cp_two, cp_t, cp_wr_t;  // both copies wanted; the copy being filled, and a clock later
     logic [CDF_AW-1:0] cp_wr_addr;
-    logic [245:0]      cp_rd;
     always_ff @(posedge clk) begin
         if (rst) begin
             cp_run <= 1'b0; cp_wr <= 1'b0; cp_i <= '0; cp_two <= 1'b0; cp_t <= 1'b0;
         end else begin
             cp_wr <= cp_run;
-            cp_wr_addr <= cp_i; cp_wr_t <= cp_t;
-            cp_rd <= def_mem[cp_i];
+            cp_wr_addr <= def_row; cp_wr_t <= cp_t;
             if (init) begin
                 cp_run <= 1'b1; cp_i <= '0; cp_two <= (TPE > 1) && two; cp_t <= 1'b0;
-            end else if (cp_run && cp_two && !cp_t) begin
-                cp_t <= 1'b1;                      // the same row into the second copy
             end else if (cp_run) begin
-                cp_t <= 1'b0;
-                if (cp_i == CDF_AW'(CDF_ROWS - 1)) cp_run <= 1'b0;
                 cp_i <= cp_i + 1'b1;
+                if (cp_i == CDF_AW'(CDF_ROWS - 1)) begin
+                    cp_i <= '0;
+                    if (cp_two && !cp_t) cp_t <= 1'b1;   // once more, into the second copy
+                    else cp_run <= 1'b0;
+                end
             end
         end
     end
     assign busy = cp_run | cp_wr | init;
+    assign def_rq = cp_run;
 
     // working store: one write port (copy engine has priority; requesters never write while busy)
     logic              we;
@@ -87,7 +83,7 @@ module cdf_store
         we = cp_wr | wb_we;
         wa = cp_wr ? cp_wr_addr : wb_addr;
         wt = cp_wr ? cp_wr_t : tile;
-        wd = cp_wr ? cp_rd : wb_data;
+        wd = cp_wr ? def_q : wb_data;
     end
     assign wa_m = MAW'({wa, wt} >> (1 - TB));
     assign ra_m = MAW'({rd_addr, tile} >> (1 - TB));

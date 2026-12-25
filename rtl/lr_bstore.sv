@@ -10,13 +10,14 @@
 // deblock stage of the same band writes into k, k + 1 and k + 2 (the two lines above k + 2 are final by then), so
 // three are alive at once; the deblock stage must not be a band ahead of restoration's reads.
 // Lines that were never written (outside the picture) read as whatever the memory holds: lr_stream does not use them.
-// Memory: four memories (one a line) of 96 bits by {boundary, segment column}. A plane has at most 1 << (CW - 1)
+// Memory: four memories (one a line) of 96 bits (48 with SUB) by {boundary, segment column}. A plane has at most 1 << (CW - 1)
 // segment columns: CW is log2 of the most 4x4 columns of a plane (fc_top, dec_top FCW = FBX - 2) and a segment is two
 // of them, or one of a plane half as wide (ssx); the upscaled picture of super-resolution fits the same frame memory.
 module lr_bstore
   import syn_pkg::*;
 #(
-    parameter int CW = 10                    // log2 of the most 4x4 columns of the (luma) plane
+    parameter int CW = 10,                   // log2 of the most 4x4 columns of the (luma) plane
+    parameter int SUB = 0                    // 1: the plane is always subsampled (ssx = 1): a segment is 4 samples, 48 bits a line
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -30,6 +31,8 @@ module lr_bstore
     input  logic [CW-1:0]   bl_col,
     output logic [383:0]    bl_rd
 );
+    localparam int LW = (SUB != 0) ? 48 : 96;
+    if (SUB != 0) begin : g_sub logic unused_hi; assign unused_hi = ^wr_line[95:48]; end
     logic [CW-1:0] w_seg;
     logic [CW-2:0] r_seg;
     assign r_seg = ssx ? bl_col[CW-2:0] : bl_col[CW-1:1];
@@ -38,15 +41,16 @@ module lr_bstore
         else if (wr_valid && wr_last) w_seg <= w_seg + CW'(1);
     end
     generate for (genvar l = 0; l < 4; l++) begin : g_l
-        (* ram_style = "block" *) logic [95:0] mem [1 << (CW + 1)];
-        logic [95:0] q;
+        (* ram_style = "block" *) logic [LW-1:0] mem [1 << (CW + 1)];
+        logic [LW-1:0] q;
         always_ff @(posedge clk) begin
-            if (wr_valid && wr_tag[1:0] == 2'(l)) mem[{wr_tag[3:2], w_seg[CW-2:0]}] <= wr_line;
+            if (wr_valid && wr_tag[1:0] == 2'(l)) mem[{wr_tag[3:2], w_seg[CW-2:0]}] <= wr_line[LW-1:0];
             q <= mem[{bl_k[1:0], r_seg}];
         end
-        assign bl_rd[96 * l +: 96] = q;
+        assign bl_rd[96 * l +: 96] = 96'(q);
     end endgenerate
 `ifndef SYNTHESIS
+    always_ff @(posedge clk) if (SUB != 0 && !rst && wr_valid && !ssx) $fatal(1, "lr_bstore: an 8-sample segment in a store of 4");
     always_ff @(posedge clk)
         if (!rst && !band_start && wr_valid && w_seg >= CW'(1 << (CW - 1)))
             $fatal(1, "lr_bstore: segment column %0d written, the store holds %0d", w_seg, 1 << (CW - 1));

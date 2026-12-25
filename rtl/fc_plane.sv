@@ -18,6 +18,7 @@ module fc_plane
     parameter int LUMA = 1,                  // 0: a chroma plane's build: chroma-only deblock stage, 4-lane CDEF line filter
     parameter int NBMAX = 32,
     parameter int CW = 10,                   // log2 of the most 4x4 columns
+    parameter int SUB = 0,                   // 1: a chroma plane that is always 4:2:0: half the columns, line stores to match
     parameter int OUT_SLACK = 16             // lines that may still come out after out_hold rises (the tests measure it)
 ) (
     input  logic            clk,
@@ -104,6 +105,10 @@ module fc_plane
         ur = (fh_p + (PXW'(1) << (u_log2 - 4'd1))) >> u_log2; if (ur == '0) ur = PXW'(1);
         uc = (fw_p + (PXW'(1) << (u_log2 - 4'd1))) >> u_log2; if (uc == '0) uc = PXW'(1);
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (SUB != 0 && !rst && band_start && (!ssx || n_col > (CW+1)'(1 << (CW - 1))))
+        $fatal(1, "fc_plane: plane %0d, ssx %0d, %0d columns: the line stores hold %0d of a 4:2:0 chroma plane", plane, ssx, n_col, 1 << (CW - 1));
+`endif
 
     // ---------------------------------------------------------------- deblock
     logic         f_busy, s_busy, c_busy, r_busy;
@@ -119,7 +124,7 @@ module fc_plane
     lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .busy(f_busy),
         .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz,
         .bk_re, .bk_row, .bk_col, .bk_data, .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk), .in_vpar(fi_vpar), .in_hpar(fi_hpar));
-    lf_stream #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0), .sharpness(lh.sharpness),
+    lf_stream #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW), .SUB(SUB)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0), .sharpness(lh.sharpness),
         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done(),
         .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk),
         .in_vpar(lf_on ? fi_vpar : 8'd0), .in_hpar(lf_on ? fi_hpar : 8'd0),
@@ -132,7 +137,7 @@ module fc_plane
     logic signed [8:0] co_y;
     logic [FAW:0] ff_free;
     logic         ff_in_ready;
-    cdef_stream #(.NBMAX(NBMAX), .CW(CW), .NL((LUMA != 0) ? 8 : 4)) u_cdef (.clk, .rst, .bit_depth(hdr.bit_depth), .ch, .luma(plane == 2'd0), .ssx, .ssy,
+    cdef_stream #(.NBMAX(NBMAX), .CW(CW), .SUB(SUB), .NL((LUMA != 0) ? 8 : 4)) u_cdef (.clk, .rst, .bit_depth(hdr.bit_depth), .ch, .luma(plane == 2'd0), .ssx, .ssy,
         .mi_rows(hdr.mi_rows), .mi_cols(hdr.mi_cols), .band_start, .row0(prow0), .pic_rows, .n_blk, .n_col, .first_band, .last_band,
         .busy(c_busy), .band_done(), .in_valid(lo_valid && bc_ready), .in_ready(cd_ready), .in_blk(lo_blk),
         .rd_row(rd2_row), .rd_col(rd2_col), .rd_skip(rd2_skip), .cdr_row64, .cdr_col64, .cdr_val(cdef_on ? cdr_val : 4'd0),
@@ -183,9 +188,9 @@ module fc_plane
         .band_start, .n_seg_in(n_seg), .n_seg_out(), .busy(sb_busy),
         .in_valid(bc_v), .in_ready(bc_rdy), .in_line(bc_line), .in_tag(bc_tag), .in_last(bc_last),
         .out_valid(bu_v), .out_ready(1'b1), .out_line(bu_line), .out_tag(bu_tag), .out_last(bu_last));
-    lr_bstore #(.CW(CW)) u_bs (.clk, .rst, .ssx, .band_start, .wr_valid(bu_v), .wr_line(bu_line), .wr_tag(bu_tag), .wr_last(bu_last),
+    lr_bstore #(.CW(CW), .SUB(SUB)) u_bs (.clk, .rst, .ssx, .band_start, .wr_valid(bu_v), .wr_line(bu_line), .wr_tag(bu_tag), .wr_last(bu_last),
         .bl_k, .bl_col, .bl_rd);
-    lr_stream #(.LUMA(LUMA), .CW(CW)) u_lr (.clk, .rst, .bit_depth(hdr.bit_depth), .en(hdr.lr_type[2 * plane +: 2] != 2'd0), .plane, .ssx, .ssy,
+    lr_stream #(.LUMA(LUMA), .CW(CW), .SUB(SUB)) u_lr (.clk, .rst, .bit_depth(hdr.bit_depth), .en(hdr.lr_type[2 * plane +: 2] != 2'd0), .plane, .ssx, .ssy,
         .pl_w((MIW+2)'(fw_p)), .pl_h((MIW+2)'(fh_p)), .u_log2, .u_rows(SBW'(ur)), .u_cols(SBW'(uc)),
         .band_start, .row0(prow0), .pic_rows, .n_blk, .n_col(n_col_lr), .first_band, .last_band, .busy(r_busy), .band_done(r_done),
         .in_valid(su_valid), .in_ready(su_ready), .in_line(su_line), .in_y(su_tag), .out_hold,

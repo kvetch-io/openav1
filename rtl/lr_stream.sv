@@ -39,7 +39,8 @@ module lr_stream
   import lr_pkg::*;
 #(
     parameter int LUMA = 1,                  // 0: a chroma plane's build: its Wiener filters have no outermost tap
-    parameter int CW = 10                    // log2 of the most 4x4 columns of the (luma) plane
+    parameter int CW = 10,                   // log2 of the most 4x4 columns of the (luma) plane
+    parameter int SUB = 0                    // 1: the plane is always subsampled (ssx = 1): the carried lines are those of 4-sample segments
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -326,8 +327,18 @@ module lr_stream
     assign busy = act;
 
     // ---------------------------------------------------------------- the line's samples with the picture's side borders
-    localparam int SRW = 6 * 128, RSW = 3 * 96, PXL = 6 * 168;
-    logic [PXL+RSW-1:0] cy_q;                // the column's carried lines, read at the column's start
+    localparam int SRW = 6 * 128, RSW = 3 * 96;
+    // a carried line: 14 samples of a self-guided column (10 of a 4-sample segment: 3 on each side), 8 (4) intermediate
+    // values of a Wiener column, 8 (4) source samples
+    localparam int CPW = (SUB != 0) ? 120 : 168, CIW = (SUB != 0) ? 64 : 128, CRW = (SUB != 0) ? 48 : 96;
+    localparam int CYP = 6 * CPW, CYW = CYP + 3 * CRW;
+    logic [CYW-1:0]     cy_q;                // the column's carried lines, read at the column's start
+    logic [SRW-1:0]     cy_sr;               // cy_q's Wiener lines and source lines at their registers' places
+    logic [RSW-1:0]     cy_rs;
+    always_comb begin
+        for (int j = 0; j < 6; j++) cy_sr[j * 128 +: 128] = 128'(cy_q[j * CIW +: CIW]);
+        for (int j = 0; j < 3; j++) cy_rs[j * 96 +: 96] = 96'(cy_q[CYP + j * CRW +: CRW]);
+    end
     logic [20:0]  p1_hc, p2_hc;
     logic [1:0]   p1_slot;
     logic [2:0]   p1_rc;
@@ -356,7 +367,7 @@ module lr_stream
     always_ff @(posedge clk) begin
         p1 <= is; p1_hc <= g_hc; p1_slot <= g_col[1:0]; p1_rc <= g_rc;
         p1_c0 <= g_col == '0; p1_last <= g_col == c_w; p1_nxl <= g_col + (CW+1)'(1) == c_w;
-        p2 <= p1; p2_hc <= p1_hc; px2 <= p1.rpl ? cy_q[32'(3'd5 - p1_rc) * 168 +: 168] : px_c; raw2 <= w_m;
+        p2 <= p1; p2_hc <= p1_hc; px2 <= p1.rpl ? 168'(cy_q[32'(3'd5 - p1_rc) * CPW +: CPW]) : px_c; raw2 <= w_m;
         p3 <= p2; raw3 <= raw2;
         p4 <= p3; raw4 <= raw3;
         if (rst) begin p1.v <= 1'b0; p2.v <= 1'b0; p3.v <= 1'b0; p4.v <= 1'b0; end
@@ -440,8 +451,8 @@ module lr_stream
     // 1 << (CW - 1) segment columns: a segment is two 4x4 columns, or one of a plane half as wide (ssx), and CW is log2
     // of the most 4x4 columns of the (luma) plane (fc_top, dec_top FCW = FBX - 2; the upscaled picture of
     // super-resolution fits the same frame memory)
-    (* ram_style = "block" *) logic [PXL+RSW-1:0] cy_mem [1 << (CW - 1)];
-    logic [PXL+RSW-1:0] cy_wd;
+    (* ram_style = "block" *) logic [CYW-1:0] cy_mem [1 << (CW - 1)];
+    logic [CYW-1:0]     cy_wd;
     tag_t               ev;                  // the line that enters the count: from the horizontal pass or the engine
     logic               ev_v, sg_ev;
     logic [95:0]        ev_raw;
@@ -458,7 +469,7 @@ module lr_stream
         ev = sg_ev ? sgt : p4;
         ev_v = sg_ev || (p4.v && !p4.sgr);
         ev_raw = sg_ev ? sg_raw : raw4;
-        rs_b = ev.load ? cy_q[PXL +: RSW] : rs;
+        rs_b = ev.load ? cy_rs : rs;
         sr_n = {sr[SRW-129:0], h_out};
         rs_n = {rs_b[RSW-97:0], ev_raw};
         // the carried lines go into sr a clock before the column's first line is there (K60-241): the line in p4 is then the
@@ -474,16 +485,21 @@ module lr_stream
         fire_s = sg_ev && (fill_n == 3'd7);
         oy_b = ev.first ? (first_band ? YW'(0) : ya - YW'(3)) : oy;
         cy_we = ev_v && ev.save;
-        cy_wd = sg_ev ? {rs_n, wl[5], wl[4], wl[3], wl[2], wl[1], wl[0]} : {rs_n, (PXL-SRW)'(0), sr_n};
+        cy_wd = '0;
+        for (int j = 0; j < 3; j++) cy_wd[CYP + j * CRW +: CRW] = rs_n[j * 96 +: CRW];
+        for (int j = 0; j < 6; j++)
+            if (sg_ev) cy_wd[j * CPW +: CPW] = wl[j][CPW-1:0];
+            else cy_wd[j * CIW +: CIW] = sr_n[j * 128 +: CIW];
     end
     always_ff @(posedge clk) begin
         if (cy_we) cy_mem[ev.col[CW-2:0]] <= cy_wd;
         if (gst == G_UNIT && g_new) cy_q <= cy_mem[g_col[CW-2:0]];
-        if (sr_ld) sr <= cy_q[SRW-1:0]; else if (ev_v) sr <= sr_n;
+        if (sr_ld) sr <= cy_sr; else if (ev_v) sr <= sr_n;
         if (ev_v) begin rs <= rs_n; fill <= fill_n; oy <= oy_b + YW'(fire || fire_s); end
         if (rst) fill <= 3'd0;
     end
 `ifndef SYNTHESIS
+    always_ff @(posedge clk) if (SUB != 0 && !rst && band_start && !ssx) $fatal(1, "lr_stream: a plane of 8-sample segments, built for 4");
     always_ff @(posedge clk)
         if (!rst && band_start && n_seg > (CW+1)'(1 << (CW - 1)))
             $fatal(1, "lr_stream: %0d segment columns, the carried lines hold %0d", n_seg, 1 << (CW - 1));

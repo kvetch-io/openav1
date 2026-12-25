@@ -12,7 +12,8 @@ module fc_top
   import lr_pkg::*;
 #(
     parameter int NBMAX = 32,
-    parameter int CW = 10                    // log2 of the most 4x4 columns of a plane
+    parameter int CW = 10,                   // log2 of the most 4x4 columns of a plane
+    parameter int SUB = 0                    // 1: chroma is always 4:2:0 (window builds)
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -80,7 +81,7 @@ module fc_top
             cd_hold[p] = (CW+2)'(cd_col[0]) < (((CW+2)'(cd_col[p]) << hq.ssx) + (CW+2)'(2)) && (cd_col[0] < n_col_y);
     end
     generate for (genvar p = 0; p < 3; p++) begin : g_p
-        fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh), .ch_i(ch), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
+        fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW), .SUB(p == 0 ? 0 : SUB)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh), .ch_i(ch), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
             .band_start_i(band_start && p_act[p]), .row0_i(row0), .n_blk_i(p == 0 ? n_blk : n_blk_c), .n_col_i(p == 0 ? n_col_y : n_col_c),
             .first_band_i(first_band), .last_band_i(last_band), .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
             .bk_re(bk_re[p]), .bk_row(bk_row[p]), .bk_col(bk_col[p]), .bk_data(bk_data[p]),
@@ -93,17 +94,20 @@ module fc_top
             .out_hold(out_hold[p]), .out_valid(out_valid[p]), .out_line(out_line[p]), .out_n4(out_n4[p]), .out_col(out_col[p]), .out_y(out_y[p]));
     end endgenerate
 
-    // luma's directions per 8x8 block: 64 block rows (a band of 128 lines is 16, and chroma reads back into the band
-    // above) by the picture's block columns; one copy for each chroma plane's reads
-    localparam int DAW = 6 + CW - 1;
+    // luma's directions per 8x8 block: 32 block rows by the picture's block columns; one copy for each chroma plane's reads.
+    // Luma writes them and chroma reads them in the same band, and the next band starts when all planes are done with this
+    // one. A band is at most 16 block rows (128 lines), and a chroma plane starts three block rows above it (cdef_stream's
+    // p_first: they waited for the lines below them), so 19 rows are live: 32 hold them, 16 do not.
+    localparam int DRW = 5;
+    localparam int DAW = DRW + CW - 1;
     logic [6:0] dmem1 [1 << DAW];
     logic [6:0] dmem2 [1 << DAW];
     logic [DAW-1:0] d_wa, d_ra1, d_ra2;
     logic [6:0]     d_q1, d_q2;
     always_comb begin
-        d_wa  = {dw_row[0][6:1], dw_col[0][CW-1:1]};
-        d_ra1 = {yd_row[1][6:1], yd_col[1][CW-1:1]};
-        d_ra2 = {yd_row[2][6:1], yd_col[2][CW-1:1]};
+        d_wa  = {dw_row[0][DRW:1], dw_col[0][CW-1:1]};
+        d_ra1 = {yd_row[1][DRW:1], yd_col[1][CW-1:1]};
+        d_ra2 = {yd_row[2][DRW:1], yd_col[2][CW-1:1]};
     end
     always_ff @(posedge clk) begin
         if (dw_we[0]) begin dmem1[d_wa] <= dw_info[0]; dmem2[d_wa] <= dw_info[0]; end
@@ -126,4 +130,16 @@ module fc_top
             if (|p_ovf) err_ovf <= 1'b1;
         end
     end
+`ifndef SYNTHESIS
+    // no chroma read finds the direction of a later block row in its place
+    int d_tag [1 << DAW];
+    always_ff @(posedge clk) begin
+        if (rst || (band_start && first_band)) for (int k = 0; k < (1 << DAW); k++) d_tag[k] <= -1;
+        else begin
+            if (dw_we[0]) d_tag[d_wa] <= int'(dw_row[0] >> 1);
+            if (act && !hq.mono && !done_l[1] && d_tag[d_ra1] > int'(yd_row[1] >> 1)) $fatal(1, "fc_top: direction of block row %0d read, its place holds row %0d", yd_row[1] >> 1, d_tag[d_ra1]);
+            if (act && !hq.mono && !done_l[2] && d_tag[d_ra2] > int'(yd_row[2] >> 1)) $fatal(1, "fc_top: direction of block row %0d read, its place holds row %0d", yd_row[2] >> 1, d_tag[d_ra2]);
+        end
+    end
+`endif
 endmodule
