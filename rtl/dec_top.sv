@@ -681,7 +681,7 @@ module dec_top
     logic [MIW-1:0] rs_row0; logic rs_ssy;
     always_ff @(posedge clk) begin rs_row0 <= fc_row_first; rs_ssy <= hdr.ssy; end
 `ifndef SYNTHESIS
-    logic [191:0] sh_data; logic sh_conf, sh_coll, sh_late;  // K60-245 shadow, below
+    logic [191:0] sh_data; logic [15:0] sh_stale; logic sh_conf, sh_coll, sh_late;  // K60-245 shadow, below
 `endif
     fc_rstore #(.FBX(FBX), .FBY(FBY), .CW(FCW), .CWC(FRAME_WIN > 0 ? FCW - 1 : FCW), .RBY(6), .RBC(FRAME_WIN > 0 ? 5 : 6)) u_rs (.clk, .ssy(rs_ssy),
         .we(w_rc_we), .be(w_rc_be), .wplane(w_rc_pl), .wx(w_rc_x), .wy(w_rc_y), .wdata(w_rc_d),
@@ -690,7 +690,7 @@ module dec_top
         .we16(fb16_we), .be16(fb16_be), .wplane16(fb16_plane), .wx16(fb16_x), .wy16(fb16_y), .wdata16(fb16_wdata),
         .row0(rs_row0), .bk_re, .bk_row, .bk_col, .bk_data
 `ifndef SYNTHESIS
-        , .sh_clr(rst || frame_start), .sh_sb128(hdr.sb128), .sh_re(fb_re), .sh_plane(fb_plane), .sh_x(fb_x), .sh_y(fb_y), .sh_data, .sh_conf, .sh_coll, .sh_late
+        , .sh_clr(rst || frame_start), .sh_sb128(hdr.sb128), .sh_re(fb_re), .sh_be(u_rc.sh_be), .sh_plane(fb_plane), .sh_x(fb_x), .sh_y(fb_y), .sh_stale, .sh_data, .sh_conf, .sh_coll, .sh_late
 `endif
         );
 `ifndef SYNTHESIS
@@ -700,14 +700,15 @@ module dec_top
     logic         sh1_v, sh2_v, sh1_r16, sh2_r16; logic [2:0] sh1_k, sh2_k; logic [15:0] sh1_be, sh2_be; logic [1:0] sh1_xp, sh2_xp;
     logic [SBW-1:0] sh1_row, sh2_row, sh_cur, sh1_cur, sh2_cur; logic [1:0] sh1_pl; logic [FBX-1:0] sh1_x, sh2_x; logic [FBY-1:0] sh1_y, sh2_y;
     logic [191:0] sh_ref; int sh_back;
-    int sh_n [6], sh_smp [6], sh_b1 [6], sh_b2 [6], sh_bo [6], sh_bad [6], sh_cf [6], sh_cl [6], sh_ahead, sh_nlate, sh_nbk, sh_hibc, sh_clk;
+    int sh_nou [6], sh_n [6], sh_smp [6], sh_b1 [6], sh_b2 [6], sh_bo [6], sh_bad [6], sh_cf [6], sh_cl [6], sh_ahead, sh_nlate, sh_nbk, sh_hibc, sh_clk;
     assign sh_back = 32'(sh2_cur) - 32'(sh2_row);
+    int sh_lim; assign sh_lim = (u_rs.sh_fault == 2) ? 1000 : 32'(rs_rows);   // +sh_fault=2: rows the store no longer has are checked too (must fire)
     always_comb begin
         sh_ref = sh2_r16 ? fb_rdata16 : (192'(fb_rdata4) << (48 * sh2_xp));
     end
     always_ff @(posedge clk) begin
         if (rst || frame_start) begin
-            sh_n <= '{default: 0}; sh_smp <= '{default: 0}; sh_b1 <= '{default: 0}; sh_b2 <= '{default: 0}; sh_bo <= '{default: 0}; sh_bad <= '{default: 0};
+            sh_nou <= '{default: 0}; sh_n <= '{default: 0}; sh_smp <= '{default: 0}; sh_b1 <= '{default: 0}; sh_b2 <= '{default: 0}; sh_bo <= '{default: 0}; sh_bad <= '{default: 0};
             sh_cf <= '{default: 0}; sh_cl <= '{default: 0}; sh_ahead <= 0; sh_nlate <= 0; sh_nbk <= 0; sh_hibc <= 0; sh_cur <= '0; sh_clk <= 0;
         end else sh_clk <= sh_clk + 1;
         if (rst) begin sh1_v <= 1'b0; sh2_v <= 1'b0; end
@@ -718,16 +719,22 @@ module dec_top
             sh2_v <= sh1_v; sh2_k <= sh1_k; sh2_be <= sh1_be; sh2_r16 <= sh1_r16; sh2_xp <= sh1_xp; sh2_row <= sh1_row; sh2_cur <= sh1_cur; sh2_x <= sh1_x; sh2_y <= sh1_y;
             if (sh1_v) begin
                 if (sh1_k > 3'd5) $fatal(1, "[nofb0] a read of the frame memory by nobody on the list (x %0d y %0d)", sh1_x, sh1_y);
-                if (sh_conf) sh_cf[sh1_k] <= sh_cf[sh1_k] + 1;
+                if (sh1_be == '0) sh_nou[sh1_k] <= sh_nou[sh1_k] + 1;
+                if (sh_conf && sh1_be != '0) sh_cf[sh1_k] <= sh_cf[sh1_k] + 1;
                 if (sh_coll) sh_cl[sh1_k] <= sh_cl[sh1_k] + 1;
             end
             if (sh2_v && !frame_start) begin
                 sh_n[sh2_k] <= sh_n[sh2_k] + 1; sh_smp[sh2_k] <= sh_smp[sh2_k] + $countones(sh2_be);
+                if (sh2_be != '0) begin
                 if (sh_back < 0) sh_ahead <= sh_ahead + 1;
                 if (sh_back == 1) sh_b1[sh2_k] <= sh_b1[sh2_k] + 1;
                 if (sh_back >= 2 && sh_back < 32'(rs_rows)) sh_b2[sh2_k] <= sh_b2[sh2_k] + 1;
                 if (sh_back >= 32'(rs_rows)) sh_bo[sh2_k] <= sh_bo[sh2_k] + 1;
-                if (sh2_k != 3'd1 && sh_back < 32'(rs_rows))
+                end
+                // the check that needs no second store: every sample used was written in this frame, at this line
+                if (sh2_k != 3'd1 && sh_back < sh_lim && |(sh2_be & sh_stale))
+                    $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d (row %0d, reconstruction in row %0d): samples %h of %h overwritten or not yet written", $time, SHN[sh2_k], sh2_x, sh2_y, sh2_row, sh2_cur, sh2_be & sh_stale, sh2_be);
+                if (sh2_k != 3'd1 && sh_back < sh_lim)
                     for (int l = 0; l < 16; l++) if (sh2_be[l] && sh_ref[12 * l +: 12] !== sh_data[12 * l +: 12]) begin
                         sh_bad[sh2_k] <= sh_bad[sh2_k] + 1;
                         if (!$test$plusargs("sh_nofatal"))
@@ -742,8 +749,8 @@ module dec_top
             $display("[nofb0] frame: sb128 %0d ibc %0d %0dx%0d, %0d clocks; chain reads in %0d clocks; writes behind the chain %0d; reads ahead of the row %0d; held for the block copy's flush %0d",
                      hdr.sb128, hdr.allow_intrabc, 32'(hdr.mi_cols) * 4, 32'(hdr.mi_rows) * 4, sh_clk, sh_nbk, sh_nlate, sh_ahead, sh_hibc);
             for (int k = 0; k < 6; k++) if (sh_n[k] != 0)
-                $display("[nofb0]   %s: %0d reads, %0d samples used; from the row above %0d, 2 or 3 above %0d, older than the row store %0d; differ %0d; chain in the same bank %0d; write at the same address %0d",
-                         SHN[k], sh_n[k], sh_smp[k], sh_b1[k], sh_b2[k], sh_bo[k], sh_bad[k], sh_cf[k], sh_cl[k]);
+                $display("[nofb0]   %s: %0d reads (%0d of nothing used), %0d samples used; from the row above %0d, 2 or 3 above %0d, older than the row store %0d; differ %0d; chain in the same bank %0d; write at the same address %0d",
+                         SHN[k], sh_n[k], sh_nou[k], sh_smp[k], sh_b1[k], sh_b2[k], sh_bo[k], sh_bad[k], sh_cf[k], sh_cl[k]);
         end
     end
 `endif
