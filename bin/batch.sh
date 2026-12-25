@@ -13,7 +13,8 @@
 #   batch.sh nightly [CHG-n,CHG-m]     the batch's nightly on next's commit (bin/nightly_run.sh: its ticket on the Builds
 #                                      board, linked to the changes named); refuses while a nightly of next is running
 #   batch.sh stop-nightly "<why>"      stop the running nightly of next and close its build ticket as Void (to restart a
-#                                      batch that grew; the reason goes on the ticket)
+#                                      batch that grew; the reason goes on the ticket). Ends the nightly's own processes
+#                                      only: images, the gate and syntheses of the same worktree run on
 #   batch.sh images <tag> [CHG-n,..] [--mhz N]
 #                                      the image u200-<tag>90-<commit> with the standing image's options (STANDING
 #                                      below), through bin/image.sh; not held for the nightly. One image, at 90 MHz:
@@ -32,7 +33,21 @@ R=$HOME/openav1; N=$HOME/openav1-wt-next; here=$(cd "$(dirname "$0")" && pwd)
 STANDING="--size 4k --te 4 --ring 16 --hw8 2 --rch2 1 --pk10 1 --itxu 1 --strategy Performance_Explore"      # u200-k4b790-5de5f28 (2026-12-04)
 h() { git -C "$N" rev-parse --short HEAD; }
 nlog() { echo "$N/logs/nightly-next-$(h).txt"; }
-running() { pgrep -u "$USER" -f "tools/nightly.sh next-" > /dev/null; }
+# the shells of the nightly of next: nightly_run.sh on next's worktree, and tools/nightly.sh next-* running in it. Judged by
+# their argument words and working directory: a text match also finds the shell that typed the pattern, and the watchers
+nightly_shells() {
+  local x a
+  for x in $(pgrep -u "$USER" -f "nightly(_run)?\.sh "); do
+    mapfile -d '' -t a < "/proc/$x/cmdline" 2>/dev/null || continue
+    case "${a[1]:-}" in
+      *nightly_run.sh) [ "${a[2]:-}" = "$N" ] && [[ "${a[3]:-}" == next-* ]] && echo "$x";;
+      *tools/nightly.sh) [[ "${a[2]:-}" == next-* ]] && [ "$(readlink "/proc/$x/cwd")" = "$N" ] && echo "$x";;
+    esac
+  done
+  return 0
+}
+running() { [ -n "$(nightly_shells)" ]; }
+tree() { local c; echo "$1"; for c in $(pgrep -P "$1"); do tree "$c"; done; }      # a process and all below it
 verb=${1:-}; [ $# -gt 0 ] && shift
 case "$verb" in
   status)
@@ -78,19 +93,25 @@ case "$verb" in
   stop-nightly)
     why=${1:?the reason, for the build ticket}
     running || { echo "batch.sh: no nightly of next is running" >&2; exit 1; }
-    tag=$(pgrep -u "$USER" -af "tools/nightly.sh next-" | head -1 | sed -E 's/.*nightly\.sh (next-[0-9a-f]+).*/\1/')
+    tops=$(nightly_shells)
+    tag=$(for x in $tops; do tr '\0' ' ' < /proc/$x/cmdline 2>/dev/null; echo; done | grep -oE -m1 'next-[0-9a-f]+')
     p=$(grep -c ^PASS "$N/logs/nightly-$tag.txt" 2>/dev/null); f=$(grep -c ^FAIL "$N/logs/nightly-$tag.txt" 2>/dev/null)
-    for x in $(pgrep -u "$USER" -f "nightly_run.sh $N"); do kill -TERM "$x" 2>/dev/null; done
-    tops=$(pgrep -u "$USER" -f "tools/nightly.sh $tag"); kids=""
-    for x in $tops; do kids="$kids $(pgrep -P "$x")"; done
-    for x in $tops; do kill -TERM "$x" 2>/dev/null; done
-    sleep 1
-    for x in $kids; do for y in $(pgrep -P "$x") "$x"; do kill -TERM "$y" 2>/dev/null; done; done
-    sleep 3
-    # whatever still has the worktree as its working directory is a simulator of that nightly (matched by cwd, never by
-    # command line: a pattern on the command line also matches the shell that typed it)
-    for x in $(pgrep -u "$USER"); do [ "$(readlink /proc/$x/cwd 2>/dev/null)" = "$N" ] && [ "$x" != "$$" ] && kill -TERM "$x" 2>/dev/null; done
-    echo "stopped nightly $tag at ${p:-0} PASS ${f:-0} FAIL; shells left: $(pgrep -u "$USER" -f "tools/nightly.sh $tag" | wc -l)"
+    # only the nightly's own processes (WF-96: until 2026-12-25 this ended every process whose working directory is next's
+    # worktree, and with the nightly an image build, the gate and a synthesis). 'batch.sh nightly' starts it with setsid,
+    # so all it starts is in the session its shell leads, also what has lost its parent; the session is noted before
+    # anything is ended. A nightly started some other way shares its caller's session: then its process tree, and no more.
+    own=$(ps -o sid= -p $$ | tr -d ' '); sids="" victims=""
+    for x in $tops; do s=$(ps -o sid= -p "$x" | tr -d ' ')
+      case " $(echo $tops) " in *" $s "*) [ "$s" != "$own" ] && { case " $sids " in *" $s "*) ;; *) sids="$sids $s";; esac; continue; };; esac
+      victims="$victims $(tree "$x")"; done
+    members() { local l; l=$( (echo $victims; for s in $sids; do ps -o pid= -s "$s"; done) | xargs | tr ' ' ',')
+                [ -z "$l" ] || ps -o pid=,stat= -p "$l" | awk '$2 !~ /^Z/ {print $1}'; }      # those still alive
+    echo "ending $(members | wc -l) process(es) of nightly $tag: $([ -n "$sids" ] && echo "session$sids" || echo "the tree below its shells")"
+    for x in $tops; do kill -TERM "$x" 2>/dev/null; done             # the shells first: they start no further suite
+    sleep 1; for x in $(members); do kill -TERM "$x" 2>/dev/null; done
+    for i in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(members)" ] || break; sleep 1; done
+    for x in $(members); do kill -KILL "$x" 2>/dev/null; done; sleep 1
+    echo "stopped nightly $tag at ${p:-0} PASS ${f:-0} FAIL; processes left: $(members | wc -l)"
     b=$(cat "$N/logs/nightly-$tag.bld" 2>/dev/null || true)          # written by bin/nightly_run.sh when it opens the ticket
     if [ -n "$b" ]; then "$here/vk" build-close "$b" Void "stopped at ${p:-0} PASS ${f:-0} FAIL: $why" && echo "$b closed as Void"
     else echo "batch.sh: could not find the build ticket 'nightly $tag': close it as Void by hand ($why)"; fi;;
