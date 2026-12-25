@@ -135,7 +135,8 @@ clocks a call from the same counters on the same streams and on the Nocturne fra
 
 ## Result (as built, `c71dc10`)
 
-(Since K60-41 `M_SORT_END`, `M_EX_NEXT`, `M_CTX`, `M_DONE` and the `M_GM_*` states are gone and a call takes 28 clocks:
+(Since K60-41 `M_SORT_END`, `M_EX_NEXT`, `M_CTX`, `M_DONE` and the `M_GM_*` states are gone and a call takes 28 clocks;
+since K60-231 the spatial reads begin with the block, before `start`, into a store of eight entries, and it takes 23.3:
 docs/tile-engine-loop.md.)
 
 One state uses the scans' entries (`M_SCAN`), one covers the temporal adds (`M_TPL`); `M_PH`, `M_ISSUE`, `M_WAIT`,

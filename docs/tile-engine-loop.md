@@ -1,4 +1,6 @@
-# The tile engine's idle clocks (K60-41)
+# The tile engine's idle clocks (K60-41, K60-231)
+
+Two rounds. K60-41 is the first part; the second round, on the same clip, is under "Round two" at the end.
 
 Why: MINECRAFT screen content sets the chip's required clock (4.64 M clocks a frame on the card), and there the frame
 takes as long as its tile engine. On frame 5 the whole decoder counted 4,048,789 clocks and the engine alone needs
@@ -101,6 +103,100 @@ figures are over both.
 
 ## Not built
 
-- Palette diagonal ends (`pal_syntax` T_DIAG, T_PIX): 2.2 % over the clip, 6.2 % on frame 26.
+- Palette diagonal ends (`pal_syntax` T_DIAG, T_PIX): 2.2 % over the clip, 6.2 % on frame 26. (Built in K60-231.)
 - The wait for the MV stack that is left, 18 clocks a call: the scans themselves, one entry a clock.
 - The warp scan pipelined, for frames that need it (docs/block-syntax-clocks.md).
+
+# Round two (K60-231)
+
+The clip still needed 231 MHz at a four-frame buffer (6009c0a; frame 57 is where the need is largest). Base: 6009c0a.
+Own clocks, `tile_syntax` alone, FBX 12, FBY 12, one tile, every record compared with the model:
+
+| MINECRAFT-aom-screen-noibc frame | blocks | symbols | before | after | | clocks a symbol |
+|---|---:|---:|---:|---:|---:|---:|
+| 5 | 24,336 | 719,851 | 3,224,369 | 2,308,436 | -28.4 % | 4.48 -> 3.21 |
+| 26 | 18,361 | 1,874,390 | 5,684,533 | 4,615,434 | -18.8 % | 3.03 -> 2.46 |
+| 34 | 21,553 | 1,843,135 | 5,913,515 | 4,704,392 | -20.4 % | 3.21 -> 2.55 |
+| 36 | 33,604 | 1,450,821 | 5,235,880 | 3,949,670 | -24.6 % | 3.61 -> 2.72 |
+| 57 | 30,678 | 1,125,268 | 4,309,250 | 3,223,938 | -25.2 % | 3.83 -> 2.87 |
+
+The whole decoder (`bin/whatif_frame.sh --card MINECRAFT-aom-screen-noibc <frame> ... --image u200-b2690-17b163d`, pictures
+compared): **frame 5, 3,239,091 -> 2,322,893 frame clocks, -28.3 %; frame 36, 5,255,414 -> 3,970,494, -24.4 %**. Two frames, not
+the clip. The engine still sets the pace: its own clocks are 99.4 and 99.5 % of the frame's.
+
+## Where the clocks were, and are
+
+Thousands of clocks by state of the block FSM, 6009c0a -> now. The bench holds palette blocks (S_HOLD); that is no own clock.
+
+| | 5 | 36 | 26 |
+|---|---|---|---|
+| coefficients (S_TX_B_W) | 586 -> 538 | 1497 -> 1382 | 1424 -> 1303 |
+| palette indices (S_PTOK_W) | 238 -> 211 | 648 -> 567 | 2190 -> 1897 |
+| palette colours | 26 -> 21 | 86 -> 70 | 285 -> 237 |
+| all_zero, its context, tx type | 121 -> 95 | 288 -> 224 | 258 -> 198 |
+| residual loop | 140 -> 57 | 216 -> 93 | 159 -> 91 |
+| waiting for the MV stack | 492 -> 323 | 628 -> 395 | 227 -> 157 |
+| reference symbols (S_RFS) | 163 -> 163 | 208 -> 208 | 61 -> 61 |
+| overlap and warp samples | 305 -> 137 | 89 -> 6 | 139 -> 63 |
+| motion of sub-8x8 chroma | 46 -> 27 | 63 -> 37 | 25 -> 17 |
+| the neighbours' query (S_NB) | 99 -> 0 | 137 -> 0 | 75 -> 0 |
+| block start and end | 87 -> 61 | 120 -> 71 | 72 -> 45 |
+| partition (S_IDLE) | 312 -> 133 | 420 -> 161 | 247 -> 85 |
+| other mode symbols and MVs | 621 -> 553 | 867 -> 768 | 568 -> 515 |
+
+## What was built
+
+Frame 36, own clocks after each step: 5,235,880, then
+
+1. **Palette indices** (`pal_syntax`) and **the partition walk** (`tile_syntax`): 4,810,048. The colour-index wavefront
+   keeps three positions, so an index takes two clocks across a diagonal's end too (three more until then). The tree is
+   walked beside the block being decoded, and the first block of a node uses the answer `blk_ctx` gave for the node.
+   A block's contexts are written at `S_RBC`, beside its residual.
+2. **Decisions between symbols** (`blk_syntax`): 4,522,957. What reads nothing takes no clock: motion mode, overlappable
+   search, filter, transform type, an all-zero block's record.
+3. **The end-of-block level** (`coef_rd`): 4,407,691. Its symbol is asked for beside its position's look-up.
+4. **The MV stack** (`mv_stack`): 4,174,681. The scans begin with the block, not with its references; the mode contexts
+   are there two clocks after `start`. 28.0 -> 23.3 clocks a call in the unit bench.
+5. **Neighbours at hand and the block's end**: 4,116,024. Warp samples and sub-8x8 chroma take the two corner entries the
+   block already has; a block without a palette ends with its last transform record.
+6. **Two look-aheads**: 3,949,670. The next block's neighbours are asked for beside the residual (`S_NB` is gone), and the
+   all_zero contexts of a block's and a plane's first transform block are asked for early (`tx_la`, `tx_first`).
+
+Registers that outlive a block are listed in tb/tile_state.py (`mv_stack`'s store, `tx_rdy`, `tx_la_v`): zero at a tile
+switch, which `tile_pair_scrub` checks.
+
+## Gates and clock
+
+`tools/chip_check.py` (Nangate45, before the repair, the worse of two numberings), 6009c0a -> now, 0 slower:
+
+| module | needed ns | kNAND2 | flip-flops |
+|---|---|---|---|
+| blk_ctx | 1.292 -> 1.295 | 81 -> 82 | 6,693 -> 6,720 |
+| blk_syntax | 2.207 -> 2.253 | 166 -> 177 | 7,979 -> 8,947 |
+| coef_rd | 1.834 -> 1.776 | 111 -> 110 | 5,421 -> 5,418 |
+| mv_stack | 1.924 -> 1.894 | 55 -> 64 | 1,950 -> 2,672 |
+| pal_syntax | 2.223 -> 2.186 | 21 -> 21 | 1,311 -> 1,354 |
+| tile_syntax (all of them and the rest of the engine) | 2.221 -> 2.233 | 459 -> 470 | 24,414 -> 25,374 |
+
+## Wrong on purpose
+
+Twenty wrong variants, all caught: three of the palette wavefront, one of the coefficient contexts, three of the MV
+stack, the overlap test without the width, a warp sample from the wrong neighbour, six of the query ahead and the block's
+end (a stale query, the wrong size, a start before the answer, a query before the contexts are written, a superblock's
+end or a next block without waiting for the last record), and five of the transform context look-ahead. Two showed gaps:
+`zero_ok` set at `start` passed the MV stack's unit bench, which read `zero_mv_ctx` only when the stack was done; it now
+compares each context in the first clock it is announced. The look-ahead in a block's later 64x64 chunks is seen by
+`inter_mask2_8bit` only (tile_syntax_inter), the one stream there with residual blocks over 64 samples.
+
+## Not built, with their bounds (own clocks of frames 5 / 36 / 26)
+
+- **The arithmetic decoder's two clocks a symbol** are what is left of coefficients, palette indices and most mode
+  symbols; `S_RFS_W` is at that floor. Only a second symbol a clock pair (docs/entropy-floor.md) goes below it.
+- The wait for the MV stack that is left (S_MVS, S_MVS_W, S_DRL_IT, S_AMV): 13 / 9 / 3 %, of which part
+  is the scans and the sort.
+- `S_SKM` and `S_VTX_NODE`, a clock a block (`S_VTX_NODE`: a maximal transform unit): 1 / 0.8 / 0.3 % each.
+- `S_MVMAG` and `S_MVEND`, a clock a vector component each: 1.1 / 0.8 / 0.4 % together.
+- The other transform blocks' context (`S_RES_TX`, `S_TX_CTX_W`): 3.6 / 3.6 / 2.3 %. The next block's context depends on the
+  levels of the one being decoded, so it needs a bypass in `blk_ctx`.
+- Reads of the warp scan beyond the first samples (four clocks each), frames 5 and 26 only: 5.8 / 0 / 1.2 % with the
+  scan's own clocks.
