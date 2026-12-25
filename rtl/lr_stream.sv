@@ -446,7 +446,8 @@ module lr_stream
     logic               ev_v, sg_ev;
     logic [95:0]        ev_raw;
     logic               cy_we;
-    logic [SRW-1:0]     sr, sr_b, sr_n;      // line j (0 the newest) at bits j * 128
+    logic [SRW-1:0]     sr, sr_n;            // line j (0 the newest) at bits j * 128
+    logic               sr_ld;               // the next line starts a column: its carried lines go into sr a clock ahead
     logic [RSW-1:0]     rs, rs_b, rs_n;
     logic [7*128-1:0]   hv;
     logic [2:0]         fill, fill_b, fill_n;
@@ -457,13 +458,15 @@ module lr_stream
         ev = sg_ev ? sgt : p4;
         ev_v = sg_ev || (p4.v && !p4.sgr);
         ev_raw = sg_ev ? sg_raw : raw4;
-        sr_b = ev.load ? cy_q[SRW-1:0] : sr;
         rs_b = ev.load ? cy_q[PXL +: RSW] : rs;
-        sr_n = {sr_b[SRW-129:0], h_out};
+        sr_n = {sr[SRW-129:0], h_out};
         rs_n = {rs_b[RSW-97:0], ev_raw};
-        // the vertical pass only fires for a line of the horizontal pass (ev = p4): its lines are selected by p4's own load
-        // bit, not by ev's, which waits for sg_done and drives twice the bits (K60-221: the head of lr_wiener_v's slowest path)
-        for (int r = 0; r < 6; r++) hv[r * 128 +: 128] = p4.load ? cy_q[(5 - r) * 128 +: 128] : sr[(5 - r) * 128 +: 128];
+        // the carried lines go into sr a clock before the column's first line is there (K60-241): the line in p4 is then the
+        // column before's last, which reads sr in this clock and whose own sr_n nobody would see. So lr_wiener_v reads
+        // registers, never the memory. (sr is the horizontal pass's alone: a self-guided column carries wl, its lines' rs
+        // comes with ev.)
+        sr_ld = p3.load && !p3.sgr;
+        for (int r = 0; r < 6; r++) hv[r * 128 +: 128] = sr[(5 - r) * 128 +: 128];
         hv[6 * 128 +: 128] = h_out;
         fill_b = ev.load ? 3'd6 : fill;
         fill_n = ev.seed ? 3'd1 : (fill_b == 3'd7) ? 3'd7 : fill_b + 3'd1;
@@ -476,13 +479,16 @@ module lr_stream
     always_ff @(posedge clk) begin
         if (cy_we) cy_mem[ev.col[CW-2:0]] <= cy_wd;
         if (gst == G_UNIT && g_new) cy_q <= cy_mem[g_col[CW-2:0]];
-        if (ev_v) begin sr <= sr_n; rs <= rs_n; fill <= fill_n; oy <= oy_b + YW'(fire || fire_s); end
+        if (sr_ld) sr <= cy_q[SRW-1:0]; else if (ev_v) sr <= sr_n;
+        if (ev_v) begin rs <= rs_n; fill <= fill_n; oy <= oy_b + YW'(fire || fire_s); end
         if (rst) fill <= 3'd0;
     end
 `ifndef SYNTHESIS
     always_ff @(posedge clk)
         if (!rst && band_start && n_seg > (CW+1)'(1 << (CW - 1)))
             $fatal(1, "lr_stream: %0d segment columns, the carried lines hold %0d", n_seg, 1 << (CW - 1));
+    always_ff @(posedge clk)
+        if (!rst && sr_ld && p4.v && p4.col == p3.col) $fatal(1, "lr_stream: a column's carried lines come after its first line");
 `endif
     typedef struct packed {
         logic          wien;
