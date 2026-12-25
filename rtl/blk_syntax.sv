@@ -241,8 +241,12 @@ module blk_syntax
     logic        tx_free, tb_out;             // tb_out: the transform block lies outside the frame
     assign tx_free = !tx_done || tx_ack;
     assign tb_out = (start_x >= max_x) || (start_y >= max_y);
-    assign tx_req = (st == S_RES_TX) && !tb_out && !skip;
-    assign cf_start_a = (st == S_TX_CTX_W) && tx_valid;
+    // The contexts of a transform block are asked for in S_RES_TX, those of a block's first in S_RBC, and those of the
+    // first of a chroma plane while the last of the plane before is decoded (tx_la): they do not depend on its levels, so
+    // three to five clocks of the four-clock look-up are hidden (K60-231). tx_rdy: an answer waits; tx_la_v: that one was
+    // asked for ahead. (Only in a block's first 64x64 chunk: its chroma planes begin inside the frame.)
+    logic        tx_la, tx_la_v, tx_rdy, tx_first, plane_last;
+    logic [1:0]  dcs_q;                       // the block's dc sign context: blk_ctx may have the next one's
     logic        az_c, txt_rd, txt_rd_q;      // the symbol all_zero = 1 arrives; a transform type is read after all_zero = 0
     assign az_c = (st == S_TX_A_W) && cf_done_a && cf_all_zero;
     assign tx_we = ((st == S_TX_EMIT) || az_c) && tx_free && !skip;       // the block's level context, with w_cul / w_dccat
@@ -978,13 +982,8 @@ module blk_syntax
     assign cf_tx = p_txsz;
     assign cf_ptype = (plane != 2'd0);
     assign cf_az_ctx = az_ctx;
-    assign cf_dcs_ctx = dcs_ctx;
+    assign cf_dcs_ctx = dcs_q;
     assign cf_tx_type = p_txtype;
-    assign tx_plane = plane;
-    assign tx_x4 = MIW'(start_x >> 2);
-    assign tx_y4 = MIW'(start_y >> 2);
-    assign tx_sz_o = p_txsz;
-    assign tx_bsize = subsampled_size(bs, sub_x, sub_y);
     assign w_ymode = ymode; assign w_skip = skip; assign w_seg = seg; assign w_txsz = txsz;
     assign w_is_inter = inter_any;
     assign w_vartx = inter_any && !lossless;
@@ -1026,6 +1025,27 @@ module blk_syntax
     assign rb_tx = lossless ? TX_4X4 : inter_any ? leaf_tx[0] : txsz;
     assign u_tx = lossless ? TX_4X4 : uv_tx(bs, hdr.ssx, hdr.ssy);
     assign u_bs = subsampled_size(chunk_bs, hdr.ssx, hdr.ssy);
+
+    // the transform blocks' context requests (tx_la above)
+    assign cf_start_a = (st == S_TX_CTX_W) && (tx_valid || tx_rdy);
+    assign plane_last = leaf_mode ? (leaf_rd + 7'd1 >= n_leaves) : (rx + step_x >= n4w && ry + step_y >= n4h);
+    assign tx_la = cf_start_a && plane_last && plane != 2'd2 && hc && !chunk_x && !chunk_y;
+    assign tx_first = (st == S_RBC) && !mvm_busy && tx_free && !skip;
+    assign tx_req = ((st == S_RES_TX) && !tb_out && !skip) || tx_la || tx_first;
+    always_ff @(posedge clk) begin
+        if (rst) begin tx_rdy <= 1'b0; tx_la_v <= 1'b0; end
+        else begin
+            tx_rdy <= (tx_valid || tx_rdy) && !cf_start_a;
+            if (tx_la) tx_la_v <= 1'b1; else if (cf_start_a) tx_la_v <= 1'b0;
+        end
+        if (cf_start_a) dcs_q <= dcs_ctx;
+    end
+    always_comb begin                          // tx_first, tx_la: the plane's first block; tx_la: U or, behind U, V, alike
+        tx_plane = plane; tx_x4 = MIW'(start_x >> 2); tx_y4 = MIW'(start_y >> 2); tx_sz_o = p_txsz;
+        if (tx_first) begin tx_plane = 2'd0; tx_x4 = bc; tx_y4 = br; tx_sz_o = rb_tx; end
+        else if (tx_la) begin tx_plane = plane + 2'd1; tx_x4 = bc >> hdr.ssx; tx_y4 = br >> hdr.ssy; tx_sz_o = u_tx; end
+        tx_bsize = tx_first ? bs : (tx_la || plane != 2'd0) ? subsampled_size(bs, hdr.ssx, hdr.ssy) : bs;
+    end
 
     // ---------------------------------------------------------------- main FSM
     always_ff @(posedge clk) begin
@@ -1717,7 +1737,9 @@ module blk_syntax
                 S_CMV, S_CMV_P: begin                                    // a covered 4x4: of this block, of the neighbour above or to the left (no read), or read
                     logic [MIW-1:0] rr, cc;
                     logic own, take, wr;                                 // take: its entry is at hand
+                    /* verilator lint_off UNUSEDSIGNAL */                // the motion of an entry is taken, not the rest
                     mv_ent_t e;
+                    /* verilator lint_on UNUSEDSIGNAL */
                     rr = cm_row0 + MIW'(cm_r); cc = cm_col0 + MIW'(cm_c);
                     own = (rr >= br && rr < br + MIW'(bh4) && cc >= bc && cc < bc + MIW'(bw4));     // not in mv_mem yet; never intra here
                     e = nbr_ent; wr = nbr_written; take = (st == S_CMV_P);
@@ -1779,7 +1801,8 @@ module blk_syntax
                     base_x <= PXW'(bc) << 2; base_y <= PXW'(br) << 2;
                     rx <= 6'd0; ry <= 6'd0;
                     leaf_mode <= inter_any && !lossless;
-                    st <= S_RES_TX;
+                    all_zero <= 1'b1; p_txtype <= 4'd0; t_nnz <= 11'd0;
+                    st <= skip ? S_RES_TX : S_TX_CTX_W;        // tx_first
                 end
                 // ---- residual: the luma of a chunk after the first (S_RBC and res_pe have the others)
                 S_RES_PLANE: begin
@@ -1798,13 +1821,12 @@ module blk_syntax
                 end
                 // ---- one transform block
                 S_RES_TX: begin
-                    all_zero <= 1'b1; p_txtype <= 4'd0; t_nnz <= 11'd0;
                     if (tb_out) tb_adv = 1'b1;
                     else if (!skip) st <= S_TX_CTX_W;                          // tx_req
                     else if (tx_free) begin tb_post = 1'b1; tb_adv = 1'b1; end
                     else st <= S_TX_EMIT;
                 end
-                S_TX_CTX_W: if (tx_valid) st <= S_TX_A_W;        // cf_start_a
+                S_TX_CTX_W: if (cf_start_a) st <= S_TX_A_W;
                 S_TX_A_W: if (cf_done_a) begin
                     all_zero <= cf_all_zero;
                     if (cf_all_zero) begin
@@ -1927,6 +1949,7 @@ module blk_syntax
                 tx_rec.nnz <= skip ? 11'd0 : t_nnz;
             end else if (tx_ack) tx_done <= 1'b0;
             if (tb_adv) begin                                   // the next transform block of the plane
+                all_zero <= 1'b1; p_txtype <= 4'd0; t_nnz <= 11'd0;
                 st <= S_RES_TX;
                 if (leaf_mode) begin
                     leaf_rd <= leaf_rd + 7'd1;
@@ -1941,7 +1964,7 @@ module blk_syntax
                 st <= S_RES_PLANE;
                 if (plane < (hc ? 2'd2 : 2'd0)) begin
                     plane <= plane + 2'd1;
-                    st <= S_RES_TX;                             // V: U's sizes, steps and base
+                    st <= tx_la_v ? S_TX_CTX_W : S_RES_TX;      // V: U's sizes, steps and base
                     if (plane == 2'd0) begin
                         p_txsz <= u_tx; step_x <= 6'(tx_width(u_tx) >> 2); step_y <= 6'(tx_height(u_tx) >> 2);
                         n4w <= num4x4w(u_bs); n4h <= num4x4h(u_bs);

@@ -64,10 +64,12 @@ module blk_ctx
     input  logic [MIW-1:0] tx_x4, tx_y4,          // plane units
     input  logic [4:0]  tx_sz,
     input  logic [4:0]  tx_bsize,              // get_plane_residual_size(MiSize, plane)
-    output logic        tx_valid,
+    output logic        tx_valid,              // az_ctx, dcs_ctx hold from here to the next tx_valid
     output logic [3:0]  az_ctx,
     output logic [1:0]  dcs_ctx,
-    input  logic        tx_we,                 // after coeffs(): write culLevel/dcCategory for the tx block
+    input  logic        tx_take,               // the block asked for last is decoded now: tx_we means it. The next may be asked for
+                                               // from this clock on (K60-231), one whose contexts do not depend on this one's levels
+    input  logic        tx_we,                 // after coeffs(): write culLevel/dcCategory for the tx block taken last
     input  logic [5:0]  w_cul,
     input  logic [1:0]  w_dccat,
     input  logic        rbc_we                 // reset_block_context (skip blocks): zero the block's ctx entries
@@ -369,8 +371,14 @@ module blk_ctx
     logic [MIW-1:0] t_x4, t_y4;
     logic [5:0]  t_w4, t_h4;
     logic [4:0]  t_sz, t_bs;
+    // the block being decoded (tx_take), whose levels tx_we writes: t_* may be the next one's by then
+    logic [1:0]  u_plane;
+    logic [CAW+3:0] u_x4;
+    logic [4:0]  u_y4;
+    logic [5:0]  u_w4, u_h4;
+    logic        lw_go, lw_v;                  // level write: its above word is read (lw_go), merged and written the clock after (lw_v)
     logic [127:0] t_lw;
-    typedef enum logic [2:0] {T_IDLE, T_RD, T_RD2, T_OUT, T_LW} t_t;   // T_LW: level write, word read the clock before
+    typedef enum logic [2:0] {T_IDLE, T_RD, T_RD2, T_OUT} t_t;
     t_t tst;
     logic t_pend, t_we_pend, rbc_pend;
     logic [MIW-1:0] max_x4, max_y4;
@@ -453,23 +461,25 @@ module blk_ctx
         rn_c = (rp != 0 && ssx) ? 6'(((rb_c + MIW'(rb_bw4)) >> 1) - (rb_c >> 1)) : rb_bw4;
         rn_r = (rp != 0 && ssy) ? 6'(((rb_r + MIW'(rb_bh4)) >> 1) - (rb_r >> 1)) : rb_bh4;
     end
-    logic [7:0] t_wd;                          // {dc category, cul level} being written in T_LW
+    assign lw_go = (tx_we || t_we_pend) && rstt == R_IDLE && !rbc_we;     // the reset engine owns the level RAM: write afterwards
+    logic [7:0] t_wd;                          // {dc category, cul level} being written (lw_v)
     // ---- above level context RAM port: the reset engine, the level write, the context read
     always_comb begin
-        al_we = 1'b0; al_waddr = {t_plane, t_x4[CAW+3:4]}; al_raddr = {t_plane, t_x4[CAW+3:4]};
-        al_wdata = merge_lvl(al_rdata, t_x4[3:0], 6'(t_w4), t_wd);
+        al_we = 1'b0; al_waddr = {u_plane, u_x4[CAW+3:4]};
+        al_raddr = lw_go ? {u_plane, u_x4[CAW+3:4]} : {t_plane, t_x4[CAW+3:4]};
+        al_wdata = merge_lvl(al_rdata, u_x4[3:0], 6'(u_w4), t_wd);
         case (rstt)
             R_A:   al_raddr = {rp, rc0[CAW+3:4] + CAW'(rj)};
             R_A_W: begin al_we = 1'b1; al_waddr = {rp, rc0[CAW+3:4] + CAW'(rj)};
                          al_wdata = merge_lvl(al_rdata, rj ? 4'd0 : rc0[3:0], rn_c > 6'd16 ? 6'd16 : rn_c, 8'd0); end
-            default: if (tst == T_LW) al_we = 1'b1;
+            default: if (lw_v) al_we = 1'b1;
         endcase
     end
 
     always_ff @(posedge clk) begin
         tx_valid <= 1'b0;
         if (rst) begin
-            tst <= T_IDLE; rstt <= R_IDLE; t_pend <= 1'b0; t_we_pend <= 1'b0; rbc_pend <= 1'b0;
+            tst <= T_IDLE; lw_v <= 1'b0; rstt <= R_IDLE; t_pend <= 1'b0; t_we_pend <= 1'b0; rbc_pend <= 1'b0;
         end else begin
             if (clear_left)  for (int p = 0; p < 3; p++) begin l_lvl[p][0] <= '0; l_lvl[p][1] <= '0; end
             case (tst)
@@ -478,23 +488,8 @@ module blk_ctx
                         t_plane <= tx_plane; t_x4 <= tx_x4; t_y4 <= tx_y4; t_sz <= tx_sz; t_bs <= tx_bsize;
                         t_w4 <= 6'(tx_width(tx_sz) >> 2); t_h4 <= 6'(tx_height(tx_sz) >> 2);
                     end
-                    if (rstt == R_IDLE && !rbc_we) begin t_pend <= 1'b0; tst <= T_RD; end
+                    if (rstt == R_IDLE && !rbc_we && !t_we_pend) begin t_pend <= 1'b0; tst <= T_RD; end
                     else t_pend <= 1'b1;
-                end else if (tx_we || t_we_pend) begin     // the above word is read this clock (address below), merged and
-                    if (tx_we) begin
-                        l_lvl[t_plane][t_y4[4]] <= merge_lvl(l_lvl[t_plane][t_y4[4]], t_y4[3:0], 6'(t_h4), {w_dccat, w_cul});
-                        t_wd <= {w_dccat, w_cul};          // written in T_LW
-                    end
-                    if (rstt == R_IDLE && !rbc_we) begin t_we_pend <= 1'b0; tst <= T_LW; end
-                    else t_we_pend <= 1'b1;                // the reset engine owns the level RAM: write afterwards
-                end
-                T_LW: begin                                // the next transform block's request may come in this clock (K60-41):
-                    tst <= T_IDLE;                         // its read follows the write
-                    if (tx_req) begin
-                        t_plane <= tx_plane; t_x4 <= tx_x4; t_y4 <= tx_y4; t_sz <= tx_sz; t_bs <= tx_bsize;
-                        t_w4 <= 6'(tx_width(tx_sz) >> 2); t_h4 <= 6'(tx_height(tx_sz) >> 2);
-                        tst <= T_RD;
-                    end
                 end
                 T_RD: begin                                // above word read this clock, lands in T_RD2
                     t_lw <= l_lvl[t_plane][t_y4[4]];
@@ -514,11 +509,19 @@ module blk_ctx
                 end
                 default: tst <= T_IDLE;
             endcase
+            // the block taken, and its levels' write: the left word at once, the above word read in this clock. The next
+            // request may come in the clock of lw_v (K60-41): its read follows the write
+            if (tx_take) begin u_plane <= t_plane; u_x4 <= t_x4[CAW+3:0]; u_y4 <= t_y4[4:0]; u_w4 <= t_w4; u_h4 <= t_h4; end
+            if (tx_we) begin
+                l_lvl[u_plane][u_y4[4]] <= merge_lvl(l_lvl[u_plane][u_y4[4]], u_y4[3:0], 6'(u_h4), {w_dccat, w_cul});
+                t_wd <= {w_dccat, w_cul};
+            end
+            lw_v <= lw_go; t_we_pend <= (tx_we || t_we_pend) && !lw_go;
             // reset_block_context
             case (rstt)
                 R_IDLE: begin
                     if (rbc_we) begin rb_r <= q_r; rb_c <= q_c; rb_bw4 <= q_bw4; rb_bh4 <= q_bh4; rb_hc <= hc; end
-                    if ((rbc_we || rbc_pend) && tst != T_LW && !t_we_pend) begin rbc_pend <= 1'b0; rp <= 2'd0; rj <= 1'b0; rstt <= R_A; end
+                    if ((rbc_we || rbc_pend) && !tx_we && !t_we_pend && !lw_v) begin rbc_pend <= 1'b0; rp <= 2'd0; rj <= 1'b0; rstt <= R_A; end
                     else if (rbc_we) rbc_pend <= 1'b1;     // a level write is using the RAM: start afterwards
                 end
                 R_A: rstt <= R_A_W;                        // above: columns rc0 .. rc0+rn_c-1 (aligned; up to 2 words):
@@ -543,9 +546,11 @@ module blk_ctx
     // what the requests rest on: none is made that nobody would see, and the reset engine is through with a skipped block
     // before the next block's coefficients (a level write never waits for it with a request behind)
     always_ff @(posedge clk) if (!rst) begin
-        if (tx_req && ((tst != T_IDLE && tst != T_LW) || t_pend || t_we_pend || tx_we)) $fatal(1, "blk_ctx: a context request in state %0d", tst);
-        if (tx_req && tst == T_LW && (rstt != R_IDLE || rbc_we)) $fatal(1, "blk_ctx: a context request with the reset engine at work");
-        if (tx_we && (tst != T_IDLE || t_pend || t_we_pend)) $fatal(1, "blk_ctx: a level write in state %0d", tst);
+        if (tx_req && (tst != T_IDLE || t_pend || tx_we)) $fatal(1, "blk_ctx: a context request in state %0d", tst);
+        if (lw_go && tst == T_RD) $fatal(1, "blk_ctx: two reads of the level contexts in a clock");
+        if (lw_v && rstt != R_IDLE) $fatal(1, "blk_ctx: a level write with the reset engine at work");
+        if (tx_take && (tst != T_IDLE || t_pend)) $fatal(1, "blk_ctx: a transform block taken before its contexts are there");
+        if (tx_we && t_we_pend) $fatal(1, "blk_ctx: a level write in state %0d", tst);
         if (blk_we && (wst != W_IDLE || sbrow_pend || qst != Q_IDLE)) $fatal(1, "blk_ctx: a block's write in state %0d, query %0d", wst, qst);
         if (blk_we && ((q_r[5:0] & (q_bh4 - 6'd1)) != 6'd0 || (q_c[5:0] & (q_bw4 - 6'd1)) != 6'd0))
             $fatal(1, "blk_ctx: a %0d x %0d block (4x4 units) at %0d, %0d is not aligned to its size", q_bw4, q_bh4, q_r, q_c);

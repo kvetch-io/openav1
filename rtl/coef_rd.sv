@@ -141,8 +141,8 @@ module coef_rd
     // being worked on the ROM is addressed with c - 1, so that position is at the ROM output when c is finished and
     // the next coefficient starts without the two lookup cycles. Only the first coefficient of the pass goes through
     // L_SCAN (address eob - 1), L_POS and L_POS2, its symbol's two clocks: the row of coeff_base_eob needs no position,
-    // so it is asked for in L_POS and arrives when the next coefficient is ready to follow it (K60-231). sidx_q is the index the ROM output belongs to (the arithmetic Mrow / Mcol scans
-    // are computed from it).
+    // so it is asked for in L_POS and arrives when the next coefficient is ready to follow it (K60-231).
+    // sidx_q is the index the ROM output belongs to (the arithmetic Mrow / Mcol scans are computed from it).
     //
     // Level pass (K60-186): a coefficient whose base symbol ends it (level 0..2) takes two clocks, the next base
     // symbol being requested in the clock this one arrives (fast). The context of a coefficient is therefore worked
