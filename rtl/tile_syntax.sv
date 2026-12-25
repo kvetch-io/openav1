@@ -196,7 +196,7 @@ module tile_syntax
 
     // ------------------------------------------------------------------ blk_ctx
     logic clear_above, clear_left, sbrow_end;
-    logic nb_req_p, nb_req, nb_valid;
+    logic nb_req, nb_valid;
     logic [MIW-1:0] nb_r, nb_c; logic [4:0] nb_bs;
     logic avail_u, avail_l, has_chroma;
     logic [3:0] a_ymode, l_ymode; logic a_skip, l_skip; logic [4:0] a_misize, l_misize, a_txsz, l_txsz;
@@ -206,23 +206,25 @@ module tile_syntax
     logic [3:0] w_pal_y, w_pal_uv; logic [95:0] w_col_y, w_col_u;
     logic tx_req, tx_valid, tx_we, rbc_we; logic [1:0] tx_plane; logic [MIW-1:0] tx_x4, tx_y4; logic [4:0] tx_sz, tx_bsize;
     logic [3:0] az_ctx; logic [1:0] dcs_ctx; logic [5:0] w_cul; logic [1:0] w_dccat;
-    // The ctx query: a partition node's (nb_req_p) or a block's, in the clock of its start. A block at the position asked for
-    // last (b_same: the first block of a node, or of its first quarter) finds that answer: only its size goes to blk_ctx.
+    // The ctx query (nb_go): a partition node's or a block's position. It goes out as soon as the block before has written
+    // its contexts (nq_ok), beside that block's residual (K60-231), and no block starts before its answer is there. The first
+    // block of a node finds the node's answer: only its size goes to blk_ctx with the start (nb_node).
     logic blk_active, blk_free;                 // a block is being decoded; none from this clock on
-    logic b_start, b_same;
+    logic b_start, nb_go, nq_ok, ent_ok;
+    logic nb_here, nb_rdy, nb_ans, nb_node;     // the last query was for the position wanted next; answered (nb_ans: or in this clock); it was a node's
     logic [MIW-1:0] p_r, p_c; logic [4:0] p_bs;
     logic [MIW-1:0] b_r, b_c; logic [4:0] b_bs;
-    assign nb_req = nb_req_p | b_start;
-    assign nb_r = nb_req_p ? p_r : b_r;
-    assign nb_c = nb_req_p ? p_c : b_c;
-    assign nb_bs = nb_req_p ? p_bs : b_bs;
+    assign nb_req = nb_go | (b_start && nb_node);
+    assign nb_r = b_start ? b_r : p_r;
+    assign nb_c = b_start ? b_c : p_c;
+    assign nb_bs = b_start ? b_bs : p_bs;
 
     logic a_is_inter, l_is_inter, w_is_inter, w_vartx; logic [16*24*2-1:0] a_recs, l_recs; logic [159:0] w_txsz_col, w_txsz_row;
     blk_ctx u_ctx (.clk, .rst, .mi_cols(hdr.mi_cols), .mi_rows(hdr.mi_rows),
                    .mi_col_start(ht.mi_col_start), .mi_col_end(ht.mi_col_end), .mi_row_start(hdr.mi_row_start), .mi_row_end(hdr.mi_row_end),
                    .ssx(hdr.ssx), .ssy(hdr.ssy), .mono(hdr.mono), .sb128(hdr.sb128),
                    .clear_above, .clear_left, .sbrow_end, .seg_en(hdr.seg_enabled),
-                   .blk_req(nb_req), .blk_same(b_start && b_same), .blk_r(nb_r), .blk_c(nb_c), .blk_bsize(nb_bs), .nb_valid,
+                   .blk_req(nb_req), .blk_same(b_start), .blk_r(nb_r), .blk_c(nb_c), .blk_bsize(nb_bs), .nb_valid,
                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
                    .a_ymode, .l_ymode, .a_skip, .l_skip, .a_misize, .l_misize, .a_txsz, .l_txsz, .a_is_inter, .l_is_inter, .a_recs, .l_recs,
                    .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .seg_ul, .seg_u, .seg_l, .a_col_y, .l_col_y, .a_col_u, .l_col_u,
@@ -252,12 +254,12 @@ module tile_syntax
     end else begin : g_nobands
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
-    blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .same(b_same), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_req_p), .nq_r(p_r), .nq_c(p_c), .busy(),
+    blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
                       .blk_info, .blk_done, .blk_rec, .unsupported(b_unsup), .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
                       .pm_plane, .pm_x, .pm_y, .pm_idx,
                       .sq_go(bq_go), .sq_addr(bq_addr), .sq_n(bq_n), .sq_kind(bq_kind), .sq_done(k_done), .sq_sym(k_sym),
-                      .nb_valid, .avail_u, .avail_l, .has_chroma, .a_ymode, .l_ymode, .a_skip, .l_skip, .a_txsz, .l_txsz,
+                      .avail_u, .avail_l, .has_chroma, .a_ymode, .l_ymode, .a_skip, .l_skip, .a_txsz, .l_txsz,
                       .a_misize, .l_misize, .a_is_inter, .l_is_inter, .a_recs, .l_recs,
                       .seg_ul, .seg_u, .seg_l, .ctx_we, .w_ymode, .w_skip, .w_seg, .w_txsz, .w_is_inter, .w_vartx, .w_txsz_col, .w_txsz_row,
                       .tx_req, .tx_plane, .tx_x4, .tx_y4, .tx_sz_o(tx_sz), .tx_bsize, .tx_valid, .az_ctx, .dcs_ctx, .tx_we, .w_cul, .w_dccat, .rbc_we,
@@ -344,17 +346,19 @@ module tile_syntax
     // control sequencer mux: blk_syntax when a block is active, lr_syntax at superblock start, else the partition FSM
     logic pq_go; logic [CDF_AW-1:0] pq_addr; logic [3:0] pq_n; logic [1:0] pq_kind;
     always_comb begin
-        k_go = blk_active ? bq_go : lr_active ? lq_go : pq_go;
-        k_addr = blk_active ? bq_addr : lr_active ? lq_addr : pq_addr;
-        k_n = blk_active ? bq_n : lr_active ? lq_n : pq_n;
-        k_kind = blk_active ? bq_kind : lr_active ? lq_kind : pq_kind;
+        k_go = (blk_active && !blk_done) ? bq_go : lr_active ? lq_go : pq_go;
+        k_addr = (blk_active && !blk_done) ? bq_addr : lr_active ? lq_addr : pq_addr;
+        k_n = (blk_active && !blk_done) ? bq_n : lr_active ? lq_n : pq_n;
+        k_kind = (blk_active && !blk_done) ? bq_kind : lr_active ? lq_kind : pq_kind;
         k_f = want_horz ? psum_h : psum_v;
     end
     // The partition symbol (or the look at its row) is asked for in the clock the neighbours are there, the bool a clock after
-    // the look. nb_here: blk_ctx holds the answer for the position of the node on top (K60-231).
-    logic p_go_sym, p_go_peek, p_go_bool, nb_here;
-    assign p_go_sym  = (st == T_NB_W) && (nb_valid || nb_here) && top.has_rows && top.has_cols;
-    assign p_go_peek = (st == T_NB_W) && (nb_valid || nb_here) && (top.has_rows != top.has_cols);
+    // the look.
+    logic p_go_sym, p_go_peek, p_go_bool, nb_take;
+    assign nb_ans = nb_rdy || nb_valid;
+    assign nb_take = (st == T_NB_W) && nb_ans && blk_free;
+    assign p_go_sym  = nb_take && top.has_rows && top.has_cols;
+    assign p_go_peek = nb_take && (top.has_rows != top.has_cols);
     assign pq_go = p_go_sym | p_go_peek | p_go_bool;
     assign pq_kind = p_go_peek ? 2'd3 : p_go_bool ? 2'd1 : 2'd0;
     assign pq_addr = part_addr;
@@ -442,11 +446,10 @@ module tile_syntax
             $fatal(1, "tile_syntax %m: a tile switch with a symbol or a block under way");
     initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_syntax: TPE %0d: 1 or 2", TPE);
 `endif
-    assign p_r = top.r; assign p_c = top.c; assign p_bs = top.bs;
 
     // ------------------------------------------------------------------ the walk over the partition tree
-    // It runs ahead of the block being decoded (K60-231, docs/tile-engine-loop.md): finished nodes are popped and quarters
-    // pushed beside it, so when the block is done its successor is known, and the next node's neighbours are asked for, or
+    // It runs ahead of the block being decoded (K60-231, docs/tile-engine-loop.md): finished nodes are popped, quarters pushed
+    // and the next position's neighbours asked for beside its residual, so that the next partition symbol is asked for, or
     // the next block starts, in the clock of blk_done. The first block of a node starts in the clock its partition arrives.
     logic       part_in, part_blk;               // a partition arrives; it starts a block (anything but a split)
     logic [3:0] part_new;
@@ -455,14 +458,18 @@ module tile_syntax
         part_in  = ((st == T_PART_W) || (st == T_BOOL_W)) && k_done;
         part_new = (st == T_PART_W) ? k_sym : k_sym[0] ? P_SPLIT : want_horz ? P_HORZ : P_VERT;
         part_blk = part_in && (part_new != P_SPLIT);
-        b_start  = part_blk || ((st == T_CHILD) && child_valid && child_is_blk && blk_free);
-        b_same   = nb_here;
+        b_start  = part_blk || ((st == T_CHILD) && child_valid && child_is_blk && blk_free && nb_here && nb_ans && ent_ok);
         b_r = ch_r; b_c = ch_c; b_bs = ch_bs;
         if (st != T_CHILD) begin
             b_r = top.r; b_c = top.c;
             b_bs = (part_new == P_HORZ_A || part_new == P_VERT_A) ? split_size : partition_subsize(part_new, top.bs);
         end
-        nb_req_p = (st == T_NODE) && (top.r < hdr.mi_rows) && (top.c < hdr.mi_cols) && (top.bs >= BLOCK_8X8) && !nb_here && blk_free;
+        // the query
+        p_r = top.r; p_c = top.c; p_bs = top.bs;
+        if (st == T_CHILD) begin p_r = ch_r; p_c = ch_c; p_bs = ch_bs; end
+        nb_go = !nb_here && (blk_free || nq_ok) &&
+                (((st == T_NODE) && (top.r < hdr.mi_rows) && (top.c < hdr.mi_cols) && (top.bs >= BLOCK_8X8)) ||
+                 ((st == T_CHILD) && child_valid && child_is_blk));
     end
 
     always_ff @(posedge clk) begin
@@ -471,6 +478,8 @@ module tile_syntax
         sb_start <= 1'b0; p_go_bool <= 1'b0; lr_start <= 1'b0;
         if (b_start) begin blk_active <= 1'b1; nb_here <= 1'b0; end
         else if (blk_done) blk_active <= 1'b0;
+        if (nb_go) begin nb_here <= 1'b1; nb_rdy <= 1'b0; nb_node <= (st == T_NODE); end
+        else if (nb_valid) nb_rdy <= 1'b1;
         if (rst) begin
             st <= T_IDLE; sp <= 4'd0; blk_active <= 1'b0; lr_active <= 1'b0; tile_r <= 1'b0; two_r <= 1'b0;
         end else case (st)
@@ -505,11 +514,11 @@ module tile_syntax
                     qstack[spi].has_cols <= (top.c + MIW'(half4)) < hdr.mi_cols;
                     qstack[spi].child <= 3'd0;
                     if (top.bs < BLOCK_8X8) begin qstack[spi].part <= P_NONE; st <= T_CHILD; end
-                    else if (nb_here || blk_free) st <= T_NB_W;                       // nb_req_p, unless they are here
+                    else if (nb_here || nb_go) st <= T_NB_W;
                 end
             end
-            T_NB_W: if (nb_valid || nb_here) begin
-                nb_here <= 1'b1; want_horz <= top.has_cols;
+            T_NB_W: if (nb_take) begin
+                want_horz <= top.has_cols;
                 if (top.has_rows && top.has_cols) st <= T_PART_W;
                 else if (top.has_cols || top.has_rows) st <= T_PEEK_W;
                 else begin qstack[spi].part <= P_SPLIT; st <= T_CHILD; end
@@ -534,7 +543,7 @@ module tile_syntax
                         st <= T_CHILD;
                     end
                 end else if (child_is_blk) begin
-                    if (blk_free) qstack[spi].child <= top.child + 3'd1;          // b_start
+                    if (b_start) qstack[spi].child <= top.child + 3'd1;
                 end else begin
                     // push sub-partition (parent's child index advances when the child pops)
                     qstack[sp[2:0]].r <= ch_r; qstack[sp[2:0]].c <= ch_c; qstack[sp[2:0]].bs <= ch_bs; qstack[sp[2:0]].child <= 3'd0;

@@ -23,9 +23,10 @@ module blk_syntax
     input  logic        tile_swap,            // TPE = 2, between two superblocks: the other tile's CurrentQIndex and DeltaLF in, this one's kept
     input  logic        tile_first,           // with tile_swap: the other tile starts (as tile_start, for these two alone)
     input  logic        start,
-    input  logic        same,                 // with start: blk_ctx holds this position's neighbours already, and a_ent / l_ent are its
-    input  logic        nq,                   // between blocks: the partition tree asks blk_ctx about (nq_r, nq_c); its two motion entries are read
+    input  logic        nq,                   // blk_ctx is asked about (nq_r, nq_c), where the next block starts: its two motion entries are read
     input  logic [MIW-1:0] nq_r, nq_c,
+    output logic        nq_ok,                // the block's contexts and motion are written (or on their way: blk_ctx and last_ent see to it): nq may come
+    output logic        ent_ok,               // the two entries are there by the first clock of a block started now
     input  logic [MIW-1:0] r, c,
     input  logic [4:0]  bsize,
     output logic        busy,
@@ -56,7 +57,6 @@ module blk_syntax
     input  logic              sq_done,
     input  logic [3:0]        sq_sym,
     // blk_ctx
-    input  logic        nb_valid,             // the answer to the query that goes out with start (tile_syntax)
     input  logic        avail_u, avail_l, has_chroma,
     input  logic [3:0]  a_ymode, l_ymode,
     input  logic        a_skip, l_skip,
@@ -126,7 +126,7 @@ module blk_syntax
     localparam logic [4:0] TX_4X4 = 5'd0, TX_16X16 = 5'd2, TX_32X32 = 5'd3, TX_64X64 = 5'd4, TX_16X32 = 5'd9, TX_32X16 = 5'd10;
 
     typedef enum logic [7:0] {
-        S_IDLE, S_NB,
+        S_IDLE,
         S_SEG_A, S_SEG_A_W, S_SKIP, S_SKIP_W, S_SEG_B, S_SEG_B_GO, S_SEG_B_W,
         S_CDEF, S_CDEF_W,
         S_DQ, S_DQ_GO, S_DQ_W, S_DQ_REM_W, S_DQ_ABS_W, S_DQ_SIGN, S_DQ_SIGN_W,
@@ -289,7 +289,11 @@ module blk_syntax
     mv_ent_t     a_ent, l_ent;                              // neighbours (r - 1, c) and (r, c - 1)
     logic [3:0]  nb_k;                                      // the clocks after a query: 0 address of (r - 1, c), 1 of (r, c - 1), 2 / 3 their entries
     logic [MIW-1:0] en_r, en_c;                             // its position
-    logic        nb_got, hc_ld;                             // S_NB: blk_ctx has answered; has_chroma follows a start with same by a clock
+    logic        hc_ld;                                     // has_chroma follows start by a clock
+    logic        sent;                                      // S_RBC is behind this block
+    assign nq_ok = ctx_we || sent;
+    assign ent_ok = (nb_k[2:0] == 3'd0);
+    always_ff @(posedge clk) if (rst || start) sent <= 1'b0; else if (ctx_we) sent <= 1'b1;
     // mv_stack's reads of the neighbours begin with the block (K60-231), when the port is free of the reads for a_ent / l_ent.
     logic        mvs_pre, mvs_due;
     assign mvs_pre = mvs_due && st != S_IDLE && nb_k[1:0] == 2'd0;
@@ -1047,8 +1051,8 @@ module blk_syntax
             if (ls_ok) for (int i = 0; i < 7; i++) ls_v[i] <= ls_v[i] + t[i];
         end
         // the entries above and to the left of the position blk_ctx is asked about
-        nb_k <= {nb_k[2:0], nq || (start && !same)};
-        if (nq) begin en_r <= nq_r; en_c <= nq_c; end else if (start) begin en_r <= r; en_c <= c; end
+        nb_k <= {nb_k[2:0], nq};
+        if (nq) begin en_r <= nq_r; en_c <= nq_c; end
         if (nb_k[2]) a_ent <= nbr_ent;
         if (nb_k[3]) l_ent <= nbr_ent;
         if (hc_ld) hc <= has_chroma;
@@ -1416,15 +1420,8 @@ module blk_syntax
                     interintra <= 1'b0; ii_mode <= 2'd0; wedge_ii <= 1'b0; wedge_idx <= 4'd0; wedge_sign <= 1'b0; mask_type <= 1'b0;
                     comp_group_idx <= 1'b0; compound_idx <= 1'b1; interp[0] <= 2'd0; interp[1] <= 2'd0; seg_pred_sym <= 1'b0; seg_pre <= 1'b1;
                     pal_clr <= 1'b1;
-                    nb_got <= 1'b0; hc_ld <= same;
-                    st <= same ? after_nb : S_NB;
-                end
-                // blk_ctx's answer (the query goes out with start; 3 clocks at least) and, beside it, the two neighbours' motion
-                // info for the inter contexts: the entry of (r, c - 1) lands in the fourth clock
-                S_NB: begin
-                    nb_got <= nb_got || nb_valid;
-                    if (nb_valid) hc <= has_chroma;
-                    if ((nb_valid || nb_got) && nb_k[2:0] == 3'd0) st <= after_nb;
+                    hc_ld <= 1'b1;
+                    st <= after_nb;                        // blk_ctx has the block's neighbours, a_ent / l_ent are there
                 end
                 S_SEG_A0: st <= S_SEG_A;                       // blk_ctx's left segment id lands
                 // ---- segment id before skip (SegIdPreSkip)
