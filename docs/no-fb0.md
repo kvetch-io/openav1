@@ -179,6 +179,30 @@ Each step leaves a decoder that passes everything. fb0 stays alive as the refere
 | 4 | Reconstruction takes the row store's data. fb0 becomes a simulation-only memory, still compared | All suites. Clocks of frames without block copy must be **equal**, not close |
 | 5 | Delete fb0 from synthesis, with `frame_mem_uram_w`, `frame_mem_uram_pc`, the window hold and its counter (`H_fb0_window`). `FRAME_WIN` becomes a yes/no | Nightly, netlist replay (gate), the new memory list |
 
+**Step 2 as built, and its first clock figure (K60-254, 2026-12-25).** `fc_rstore` has four banks a plane and the read
+port; the data goes to `dec_top`'s comparison only. For the clock, a throw-away branch (`k60-254-path`) has a small top,
+`rs_path_top`: the store, `edge_line`, `ipred` and `cfl` as they are, recon_top's edge and blend logic copied, registers
+at both ends. Nangate45, before layout, no timing repair, the same in both cell numberings:
+
+| path | needs |
+|---|---:|
+| bank select register `o_bk[0]` -> blend result register | 2.100 ns |
+| memory output -> blend result register | 1.927 ns |
+| `o_bk[0]` -> ipred's edge register `edge_data4_q` | 1.381 ns |
+| memory output -> `edge_data4_q` | 1.208 ns |
+| `o_bk[0]` -> the add's and CfL's registers | 0.858 ns |
+| **today's slowest path in the decoder** (32dbc94, inside `itx2d`) | **2.454 ns** |
+
+Not in these figures: wires, and a memory's size (every macro answers in 0.305 ns, whatever its depth). The run with the
+whole of recon_top (`rc_rs_top`, same branch) is to confirm them.
+
+Macro area at the assumption of docs/chip-layout.md (0.6 um2 a bit, 1,000 um2 a macro), bits unchanged at 18.87 Mbit:
+
+| | macros before / after | mm2 before / after |
+|---|---:|---:|
+| one macro a sample lane, as the RTL is written | 192 / 768 | 11.52 / 12.09 |
+| four lanes in one 48-bit macro with lane write enables | 48 / 192 | 11.37 / 11.52 |
+
 **Yes, steps 2 to 4 can be proven by a shadow comparison**: both stores alive, `$fatal` on the first sample that differs.
 
 **The check that outlives fb0.** On this branch every sample in the row store carries a tag in simulation: the frame and
