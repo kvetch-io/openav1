@@ -447,10 +447,11 @@ module tile_syntax
     // Work that goes on in the background and what must not meet it (K60-231: the walk, the queries and a block's end overlap
     // what used to be behind them). Each line is an order that the code rests on without waiting for it, or a wait that a
     // later change could lose; BUG-78 was one that nobody had written down.
+    logic ck_clra;                             // from the above contexts' clear to the first superblock
+    always_ff @(posedge clk) ck_clra <= !rst && (clear_above || (ck_clra && st == T_INIT));
     always_ff @(posedge clk) if (!rst) begin
         // the tile's start: what the tile before left running (T_DONE waits for the block write and the strip copy only)
-        if (clear_above && (u_ctx.rstt != 0 || u_ctx.rbc_pend || u_ctx.rbc_we || u_ctx.lw_v || u_ctx.t_we_pend || u_ctx.tx_we))
-            $fatal(1, "tile_syntax %m: the above contexts are cleared while the reset engine (state %0d) or a level write is at work", u_ctx.rstt);
+        if (ck_clra && (u_ctx.al_we || u_ctx.lw_go || u_ctx.tst != 0)) $fatal(1, "tile_syntax %m: an above context written or read by the tile before, behind the clear of the new one (reset engine in state %0d)", u_ctx.rstt);
         if (st == T_INIT && !cdf_busy && !cdf_init && mvm_busy) $fatal(1, "tile_syntax %m: the tile before still writes its motion at the first superblock");
         // the superblock row's
         if (clear_left && (u_ctx.tx_we || u_ctx.t_we_pend || u_ctx.lw_v || u_ctx.tx_req || u_ctx.t_pend || u_ctx.tst != 0))
