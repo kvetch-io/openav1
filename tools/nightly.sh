@@ -330,6 +330,9 @@ run dec_host_inter_argon_unroll ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URA
 # 2 (84 -> 105, 8 bit) to 4: one tile column. Both fail without the change; the whole of test8899 and test8153 passed once (an hour each)
 run dec_host_superres_ref FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_FRAMES=5,6 TS_IVF="$ARGON/test8776_5417_882.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_superres_ref8 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_FRAMES=2,3,4 TS_IVF="$ARGON/test8899.obu" python tb/runner.py dec_host test_dec_host_inter
+# loop-restoration records of a picture taller than 16 units of 64 lines, parsed far ahead of the filter (BUG-76: 195 samples
+# differed with 16 rows of records): 64x1088, one tile, whole 64x64 blocks without coefficients
+run dec_host_lr_rows FBX=9 FBY=11 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/tb/vectors/lr64x1088.ivf" python tb/runner.py dec_host test_dec_host_inter
 # stage B (docs/frame-state.md: the card loads / saves the frame state itself) with the host's 10-buffer pool and recycling rule
 # (TS_POOL): test5439 is the stream whose state areas aliased on the card (2026-11-01), test47 the multi-tile-row one
 run dec_host_cardload  FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_PERF_RECON=1 TS_IVF="$ARGON/test5439.obu,$ARGON/test47.obu" python tb/runner.py dec_host test_dec_host_inter

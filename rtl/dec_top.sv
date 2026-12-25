@@ -374,12 +374,15 @@ module dec_top
     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
     logic                fc_busy, fc_done;             // the chain as the sequencer's per-row stage
     logic [1:0]          fo_we; logic [1:0][1:0] fo_plane; logic [1:0][FBX-1:0] fo_x; logic [1:0][FBY-1:0] fo_y; logic [1:0][47:0] fo_d;   // its two writes into fb2
+    // the stores' rows (log2): per-4x4 rows of the picture window; loop-restoration unit rows (64 lines) of the tallest picture
+    localparam int MI_ML2R = FRAME_WIN > 0 ? $clog2(FRAME_WIN * (SB128 != 0 ? 32 : 16)) : FBY - 2;
+    localparam int MI_LRR = (FBY - 6 > MI_ML2R - 4) ? FBY - 6 : MI_ML2R - 4;
     // per-4x4 state, read by the chain: its luma plane reads this store, its chroma planes two more (written alike, below)
     mi_lf_t rd_info; logic [4:0] txr_sz; lr_rec_t lrr_rec;
-    // the per-4x4 filter state (and CDEF indices, LR units) is a ring of 2^ML2R MI rows: every row the fb0 ring can hold
+    // the per-4x4 filter state (and the CDEF indices) is a ring of 2^ML2R MI rows: every row the fb0 ring can hold
     // live (FRAME_WIN superblock rows of 16: recon(r) down to the band the chain is filtering) must fit, or recon overwrites the row LR
     // is reading (2026-10-24: 64 MI rows with a 5-row ring lost row 0's LR units to row 4)
-    mi_store #(.ML2R(FRAME_WIN > 0 ? $clog2(FRAME_WIN * (SB128 != 0 ? 32 : 16)) : FBY - 2), .ML2C(FBX - 2)) u_mi (.clk, .rst, .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(mi_blk_busy),
+    mi_store #(.ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst, .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(mi_blk_busy),
                    .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(mi_tx_busy),
                    .rd_row(fc_rd_row[0]), .rd_col(fc_rd_col[0]), .rd_info, .rd2_row(fc_rd2_row[0]), .rd2_col(fc_rd2_col[0]), .rd2_info(cd_rd_info),
                    .txr_plane(fc_txr_plane[0]), .txr_row(fc_txr_row[0]), .txr_col(fc_txr_col[0]), .txr_sz,
@@ -656,7 +659,7 @@ module dec_top
     assign fc_cdr_val[0] = cdr_val; assign fc_lrr_rec[0] = lrr_rec;
     for (genvar p = 1; p < 3; p++) begin : g_mi
         // (the busy flags, the second read and the CDEF index of these two stores are plane 0's: left open)
-        mi_store #(.ML2R(FRAME_WIN > 0 ? $clog2(FRAME_WIN * (SB128 != 0 ? 32 : 16)) : FBY - 2), .ML2C(FBX - 2)) u_mi (.clk, .rst,
+        mi_store #(.ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst,
             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
             .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_info(),

@@ -9,6 +9,7 @@ module mi_store
   import syn_pkg::*;
 #(
     parameter int ML2R = 8,
+    parameter int LRR  = ML2R - 4,          // loop-restoration unit rows (log2): of the whole picture, see lr_units below
     parameter int ML2C = 8
 ) (
     input  logic        clk,
@@ -191,9 +192,12 @@ module mi_store
         assign cd_q[gb] = mem[baddr(cdr_u)];
     end
 
-    // ---- loop-restoration units: [plane][unitRow][unitCol], 2^(ML2R-4) x 2^(ML2C-4) units per plane (64-px units over the per-4x4 capacity)
-    // units are at least 64 px, so the per-4x4 capacity (ML2R/ML2C) bounds the unit grid at 2^(ML2-4) per axis
-    localparam int LUR = ML2R - 4, LUC = ML2C - 4;
+    // ---- loop-restoration units: [plane][unitRow][unitCol], 2^LRR x 2^(ML2C-4) units per plane
+    // Units are at least 64 px. The columns are bounded by ML2C; the rows by LRR, not by ML2R: the records come from the tile
+    // engines as they parse, and nothing holds a tile engine to the rows the per-4x4 arrays keep (recon writes those and is held
+    // by the picture window). With 2^(ML2R-4) = 16 rows a light picture's records were overwritten before the filter
+    // read them (BUG-76: 64x1088, 64-px units), so dec_top gives the unit rows of the tallest picture.
+    localparam int LUR = LRR, LUC = ML2C - 4;
     // block RAM by attribute: Vivado chose block RAM in the card image and two UltraRAMs per store in a whole-decoder OOC
     // (K60-146); OOC (xcu200, ML2R 8 ML2C 10): block 7.5 tiles, ultra 2 URAM, LUTs within 6 of each other
     (* ram_style = "block" *) logic [LW-1:0] lr_units [0:3 * (1 << (LUR + LUC)) - 1];
