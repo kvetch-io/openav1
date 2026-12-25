@@ -2,9 +2,10 @@
 """Liberty cells for the memory macros chip_mems made (bin/chip_synth.sh), so that OpenSTA times the paths into and
 out of each memory instead of cutting them at a black box.
 
-    sram_lib.py <mems.tsv> <out.lib> <clk_to_q_ns> <setup_ns> [<out.lef> <site layer> [<um2 per bit>]]
+    sram_lib.py <mems.tsv> <out.lib> <clk_to_q_ns | shape:ns_per_mm> <setup_ns> [<out.lef> <site layer> [<um2 per bit>]]
 
-Every macro gets one timing model, whatever its size: a synchronous read port's R<i>_Q changes <clk_to_q> after the
+With shape:<ns_per_mm> each macro gets its own access time, setup and area (shape_model below). Otherwise
+every macro gets one timing model, whatever its size: a synchronous read port's R<i>_Q changes <clk_to_q> after the
 rising edge of R<i>_CLK, every input of a clocked port needs <setup> before that port's clock, and an asynchronous
 read port is a combinational arc R<i>_A -> R<i>_Q of <clk_to_q>. The figures are the placeholder macros of
 OpenROAD-flow-scripts (fakeram45: 0.305 ns, fakeram7: 0.218 ns; setup 0.050), not a memory compiler's: they make
@@ -15,6 +16,7 @@ the placement experiments of docs/chip-layout.md) the abstract has a size instea
 unless its pins need a longer edge, the pins on metal4 along the bottom and top edges, metal1 to metal4 blocked
 inside. The size is an assumption (no memory compiler), there to put distance between a memory's pins and to make
 the block as large as its memories would."""
+import math
 import os
 import re
 import sys
@@ -52,8 +54,26 @@ def thresholds():
     return ''.join(f'  {k} : {x};\n' for k, x in v.items())
 
 
+def shape_model(width, depth, detail, ns_per_mm):
+    """(clk to q, setup, um2) of a memory by its shape, for Nangate45: K60-235.
+    One array holds up to 2,048 words of up to 128 bits. Its access time and area are least-squares fits to the 26
+    fakeram45 macros of OpenROAD-flow-scripts (2026-12-25: access within 0.026 ns of every one, area within 8 % at the
+    median, 60 % at worst). A larger memory is a grid of such arrays. ASSUMED, not from any macro: 0.04 ns per doubling
+    of the depth for the multiplexer behind the arrays; <ns_per_mm> for the buffered wire across the grid, half its
+    perimeter, once on the way in (in the setup) and once on the way out; the area of a second port, x 1.3 for one read
+    and one write port, x 2 for two of each (fakeram45 has one port for both)."""
+    nd, nw = -(-depth // 2048), -(-width // 128)
+    d, w = -(-depth // nd), -(-width // nw)
+    access = 0.1412 + 0.0854 * math.sqrt(d * w) / 100 + 0.0024 * math.log2(max(d, 2))
+    area = max(0.451 * d * w + 24.04 * w + 4.89 * d - 392, 0.6 * d * w)
+    np = detail.count('W') + detail.count('R')
+    area *= nd * nw * (1.0 if np < 2 else 1.3 if np == 2 else 2.0)
+    wire = 0.0 if nd * nw == 1 else math.sqrt(area) / 1000 * ns_per_mm
+    return access + 0.04 * math.ceil(math.log2(nd)) + wire, 0.05 + wire, area
+
+
 def main():
-    tsv, out, c2q, setup = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
+    tsv, out, model, setup_flat = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
     rows = [l.rstrip('\n').split('\t') for l in open(tsv)][1:]
     widths = set()
     cells = []
@@ -64,7 +84,11 @@ def main():
         ps = ports(detail)
         for p in ps:
             widths.update([p[2], p[3]])
-        cells.append((name, ps))
+        if model.startswith('shape:'):
+            c2q, setup, area = shape_model(int(r[4]), int(r[5]), detail, float(model[6:]))
+        else:
+            c2q, setup, area = float(model), setup_flat, 0
+        cells.append((name, ps, round(c2q, 4), round(setup, 4), round(area)))
     o = open(out, 'w')
     o.write('library (chip_macros) {\n  delay_model : table_lookup;\n  time_unit : "1ns";\n  voltage_unit : "1V";\n'
             '  current_unit : "1mA";\n  capacitive_load_unit (1, pf);\n  pulling_resistance_unit : "1kohm";\n'
@@ -78,18 +102,18 @@ def main():
             return f'    pin ({name}) {{ direction : {direction}; capacitance : 0.002; {body} }}\n'
         return f'    bus ({name}) {{ bus_type : b{w}; direction : {direction}; capacitance : 0.002; {body} }}\n'
 
-    def setup_arc(clk):
+    def setup_arc(clk, setup):
         return (f'timing () {{ related_pin : "{clk}"; timing_type : setup_rising; rise_constraint (scalar) {{ values ("{setup}"); }} '
                 f'fall_constraint (scalar) {{ values ("{setup}"); }} }}')
 
-    for name, ps in cells:
-        o.write(f'  cell ({name}) {{\n    area : 0;\n    dont_use : true;\n')
+    for name, ps, c2q, setup, area in cells:
+        o.write(f'  cell ({name}) {{\n    area : {area};\n    dont_use : true;\n')
         for kind, i, ab, db in ps:
             if kind == 's':
                 clk = f'R{i}_CLK'
                 o.write(f'    pin ({clk}) {{ direction : input; clock : true; capacitance : 0.002; }}\n')
-                o.write(pin(f'R{i}_EN', 1, 'input', setup_arc(clk)))
-                o.write(pin(f'R{i}_A', ab, 'input', setup_arc(clk)))
+                o.write(pin(f'R{i}_EN', 1, 'input', setup_arc(clk, setup)))
+                o.write(pin(f'R{i}_A', ab, 'input', setup_arc(clk, setup)))
                 o.write(pin(f'R{i}_Q', db, 'output',
                             f'timing () {{ related_pin : "{clk}"; timing_type : rising_edge; cell_rise (scalar) {{ values ("{c2q}"); }} '
                             f'cell_fall (scalar) {{ values ("{c2q}"); }} rise_transition (scalar) {{ values ("0.05"); }} fall_transition (scalar) {{ values ("0.05"); }} }}'))
@@ -101,19 +125,22 @@ def main():
             else:
                 clk = f'W{i}_CLK'
                 o.write(f'    pin ({clk}) {{ direction : input; clock : true; capacitance : 0.002; }}\n')
-                o.write(pin(f'W{i}_EN', db, 'input', setup_arc(clk)))
-                o.write(pin(f'W{i}_A', ab, 'input', setup_arc(clk)))
-                o.write(pin(f'W{i}_D', db, 'input', setup_arc(clk)))
+                o.write(pin(f'W{i}_EN', db, 'input', setup_arc(clk, setup)))
+                o.write(pin(f'W{i}_A', ab, 'input', setup_arc(clk, setup)))
+                o.write(pin(f'W{i}_D', db, 'input', setup_arc(clk, setup)))
         o.write('  }\n')
     o.write('}\n')
     print(f'sram_lib.py: {len(cells)} macro cells -> {out}')
+    if model.startswith('shape:'):
+        slow = max(cells, key=lambda c: c[2])
+        print(f'sram_lib.py: by shape: {sum(c[4] for c in cells) / 1e6:.1f} mm2 in all; slowest {slow[0]} clk to q {slow[2]} ns, setup {slow[3]} ns')
     if len(sys.argv) > 5:
         lef, layer = sys.argv[5], sys.argv[6]
         um2 = float(sys.argv[7]) if len(sys.argv) > 7 else 0.0
         bits = {r[1]: int(r[6]) for r in rows if r[0] in ('SRAM', 'ROM')}
         o = open(lef, 'w')
         o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
-        for name, ps in cells:
+        for name, ps, _, _, _ in cells:
             pins = []
             for kind, i, ab, db in ps:
                 if kind == 's':

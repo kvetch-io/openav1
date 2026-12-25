@@ -384,6 +384,27 @@ working macro placer (memories in a ring or a block, logic in a compact region, 
 logic), and a memory model with real access times. That is step 1 of the hierarchical flow below, and it is
 **not done**. Every figure in the table is therefore **logic placed as if the memories had no area**.
 
+## Memories timed by their shape (K60-235, 2026-12-25, commit 6009c0a)
+
+Every figure above gives each memory the same 0.305 ns access. `synth/chip/sram_lib.py` can now give each one an access
+time, a setup and an area by its shape (`shape:<ns per mm>` in place of the access time; the fit and the assumptions
+are in `shape_model`). The whole decoder, same netlist (`netlist_rd.v` of `~/chip/decoder-nangate45-6009c0a`), before
+layout, OpenSTA with pin loads:
+
+| memory model | slowest memory, clk to q | decoder clock (`clk` group) | worst block |
+|---|---:|---:|---|
+| flat 0.305 ns | 0.305 ns | 2.454 ns, 407 MHz | `u_itx` |
+| by shape, wire 0.15 ns/mm | 1.129 ns | 2.454 ns, 407 MHz | `u_itx` |
+| by shape, wire 0.30 ns/mm | 1.564 ns | 2.523 ns, 396 MHz | `lr_stream` `u_v` (4 endpoints over 2.5 ns) |
+
+- The memories do not set the clock before layout. The frame memory's `clk2x` memories need 0.72 to 0.81 ns of a
+  half period, which a 2.454 ns clock gives (1.227 ns).
+- **Their area does set the die: 291 mm2 as built**, against 6.1 mm2 of cells. The array density is fakeram45's; the
+  factors for second ports (1.3 and 2.0) are assumed, and without them the figure is about half. K60-240 looks at
+  what can shrink.
+- Not in these figures: the wires between a memory and its logic, which is what the floorplan (K60-236) decides.
+- Runs: atium `~/chip/k196/sta-shape-0.15`, `-0.30`, by `~/chip/k196/run_sta.sh`.
+
 ## The decoder's clock after placement: a range
 
 What is measured, in the order it bounds the decoder:
