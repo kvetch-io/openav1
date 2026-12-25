@@ -69,7 +69,33 @@ module fc_rstore
     input  logic [2:0][5:0]     bk_row,
     input  logic [2:0][CW-1:0]  bk_col,
     output logic [2:0][191:0]   bk_data
+`ifndef SYNTHESIS
+    // K60-245 shadow (simulation only): reconstruction's read of the frame memory answered from these memories, two
+    // clocks after the request as the frame memory answers: the request through a register, like the writes, so that a
+    // write of clock t is seen by a read of clock t + 1 and not by one of clock t
+    ,
+    input  logic                sh_clr = 1'b0,   // a new frame
+    input  logic                sh_sb128 = 1'b0,
+    input  logic                sh_re = 1'b0,
+    input  logic [1:0]          sh_plane = '0,
+    input  logic [FBX-1:0]      sh_x = '0,
+    input  logic [FBY-1:0]      sh_y = '0,
+    output logic [191:0]        sh_data,     // the aligned run of 16 samples containing sh_x
+    output logic                sh_conf,     // the clock after the request: the chain reads the same bank (64 luma lines) of the plane
+    output logic                sh_coll,     // ... and: a write lands at the very address read
+    output logic                sh_late      // a write landed in a block the chain has read already in its present band, or in an older one
+`endif
 );
+`ifndef SYNTHESIS
+    logic            sh_re_r; logic [1:0] sh_pl_r, sh_pl_q, sh_l_q; logic [FBX-1:0] sh_x_r; logic [FBY-1:0] sh_y_r;
+    logic [2:0]      cf_p, lt_p; logic [47:0] cl_p;
+    logic [2:0][3:0][191:0] sh_all;
+    always_ff @(posedge clk) begin
+        sh_re_r <= sh_re; sh_pl_r <= sh_plane; sh_x_r <= sh_x; sh_y_r <= sh_y; sh_pl_q <= sh_pl_r; sh_l_q <= sh_y_r[1:0];
+    end
+    assign sh_data = sh_all[sh_pl_q][sh_l_q];
+    assign sh_conf = |cf_p; assign sh_coll = |cl_p; assign sh_late = |lt_p;
+`endif
     logic            we_r, we_b_r;
     logic [3:0]      be_r;
     logic [1:0]      wplane_r, wplane_b_r;
@@ -117,6 +143,23 @@ module fc_rstore
             ra = {RB'(rrow), (CWP-2)'(bk_col[p] >> 2)};
         end
         always_ff @(posedge clk) if (bk_re[p]) rpar_q <= bk_col[p][1:0];
+`ifndef SYNTHESIS
+        logic [AW-1:0] sh_ra;
+        assign sh_ra = {RB'(sh_y_r >> 2), (CWP-2)'(sh_x_r >> 4)};
+        assign cf_p[p] = sh_re_r && sh_pl_r == 2'(p) && bk_re[p] && (sh_ra[AW-1 -: 2] == ra[AW-1 -: 2]);
+        // the last block the chain has read in its present band, and any write at or before it (column order)
+        logic           ch_on; logic [MIW-1:0] ch_r0, ch_row; logic [CW-1:0] ch_col;
+        always_ff @(posedge clk) if (sh_clr) ch_on <= 1'b0; else if (bk_re[p]) begin ch_on <= 1'b1; ch_r0 <= row0; ch_row <= rrow; ch_col <= bk_col[p]; end
+                                 else if (ch_r0 != row0) ch_on <= 1'b0;
+        function automatic logic late(input logic we_i, input logic [1:0] pl, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
+            logic [MIW-1:0] r, b0, n; logic [CW-1:0] c;
+            r = MIW'(y >> 2); c = CW'(x >> 2); b0 = (p != 0 && ssy) ? (row0 >> 1) : row0;
+            n = MIW'(sh_sb128 ? 32 : 16) >> ((p != 0 && ssy) ? 1 : 0);
+            late = we_i && pl == 2'(p) && ch_on && (ch_r0 == row0) && (r < b0 || (r < b0 + n && (c < ch_col || (c == ch_col && r <= ch_row))));
+        endfunction
+        assign lt_p[p] = late(we_r, wplane_r, wx_r, wy_r) || late(we_b_r, wplane_b_r, wx_b_r, wy_b_r) || late(we_c_r, wplane_c_r, wx_c_r, wy_c_r)
+                         || late(we_d_r, wplane_c_r, wx_d_r, wy_c_r) || late(we16_r, wplane16_r, wx16_r, wy16_r);
+`endif
         for (genvar l = 0; l < 4; l++) begin : g_l
             logic [11:0] q [0:3][0:3];                       // [column phase][lane]
             // one memory per column phase: the two 4-wide writes of a cycle are neighbouring groups of one line, so each
@@ -144,6 +187,12 @@ module fc_rstore
                     end
                 end
 `ifndef SYNTHESIS
+                for (genvar i = 0; i < 4; i++) begin : g_sh
+                    logic [11:0] sq;
+                    always_ff @(posedge clk) if (sh_re_r && sh_pl_r == 2'(p) && sh_y_r[1:0] == 2'(l)) sq <= g_s[i].mem[sh_ra];
+                    assign sh_all[p][l][(4 * c + i) * 12 +: 12] = sq;
+                end
+                assign cl_p[16 * p + 4 * l + c] = sh_re_r && sh_pl_r == 2'(p) && sh_y_r[1:0] == 2'(l) && (hit_a || hit_b || hit_c || hit_d || hit_w) && (wa == sh_ra);
                 always_ff @(posedge clk) begin
                     if (32'(hit_a) + 32'(hit_b) + 32'(hit_c) + 32'(hit_d) + 32'(hit_w) > 1) $fatal(1, "fc_rstore: plane %0d line %0d: two writes of a cycle in column phase %0d", p, l, c);
                     // the write register is unseen only if no read asks for a word whose write is still in it
