@@ -17,7 +17,7 @@ module mv_stack_tb
     input  logic [5:0]  mvm_bw4, mvm_bh4,
     input  mv_ent_t     mvm_data,
     output logic        mvm_busy,
-    input  logic        mvm_clr,
+    input  logic        sbrow_start,             // a superblock row starts (r, c already in it)
     // motion field writes
     input  logic [6:0]  mf_we,                   // one per reference
     input  logic [MIW-2:0] mf_wy8, mf_wx8,
@@ -44,9 +44,9 @@ module mv_stack_tb
     logic [MIW-1:0] sb_r, sb_c, sb_rq, sb_cq; logic sb_new, sb_v;
     assign sb_r = r & ~(hdr.sb128 ? MIW'(31) : MIW'(15)); assign sb_c = c & ~(hdr.sb128 ? MIW'(31) : MIW'(15));
     assign sb_new = !sb_v || sb_r != sb_rq || sb_c != sb_cq;
-    always_ff @(posedge clk) begin sb_v <= !rst && !mvm_clr; sb_rq <= sb_r; sb_cq <= sb_c; end
+    always_ff @(posedge clk) begin sb_v <= !rst && !sbrow_start; sb_rq <= sb_r; sb_cq <= sb_c; end
     mv_mem #(.ML2C(ML2C)) u_mvm (.clk, .rst, .sb128(hdr.sb128), .sb_new, .sb_r, .sb_c, .we(mvm_we), .w_r(mvm_r), .w_c(mvm_c), .w_bw4(mvm_bw4), .w_bh4(mvm_bh4),
-                                              .w_data(mvm_data), .busy(mvm_busy), .clr(mvm_clr),
+                                              .w_data(mvm_data), .busy(mvm_busy),
                                               .rd_row, .rd_col, .rd_ent, .rd_written);
     mf_band #(.MFL2R(MFL2R), .MFL2C(MFL2C)) u_mf (.clk, .we(mf_we), .w_y8(mf_wy8), .w_x8(mf_wx8), .w_valid(mf_wvalid),
                                                   .w_row(mf_wrow), .w_col(mf_wcol), .rd_en(mf_re), .rd_ref(mf_ref), .rd_y8(mf_y8), .rd_x8(mf_x8),

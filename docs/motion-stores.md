@@ -294,21 +294,20 @@ stores of `docs/chip-memory-size.md` are done.
   memories but the choice of address bits.
 - **Parameters.** `ML2R` is gone from `mv_mem`, `tile_syntax` and `tile_engines`. `ML2C` stays: it is the length of the line stores.
 - **`is_intrabc`** left `mv_ent_t`.
-- **The pause at a superblock row's start stays.** The old module cleared 16 or 32 rows of bits there and the fill stood still. The new
-  one has nothing to clear, but it stands still for the same time, so that the clocks stay equal. Without it the inter suite takes 224 clocks fewer
-  (of 1,901,475), the pair suite 207 (of 1,681,438) and the 4K frame's parser 194 (of 1,867,608). Taking it out is a simplification of its own.
+- **The pause at a superblock row's start is gone**, in a commit of its own. The old module emptied 16 or 32 rows of its bitmap there and
+  the fill stood still. The first commit kept those clocks, so that it could be judged on equal clocks.
 
 ### The check today
 
 `MVW=1` runs the old store beside the new one (`tb/mv_mem_full.sv`, module `mv_ref_check` in `tb/mv_win_check.sv`). It stops when a used read
-gets another entry or another "written" answer, when `busy` differs in any clock, or when a used read takes a word in the clock it is
+gets another entry or another "written" answer, when `busy` is not the fill's length, or when a used read takes a word in the clock it is
 written. The nightly has it on the inter, pair and `mv_stack` suites. `tb/test_mv_mem.py` is new: it compares `mv_mem` with a map of the frame.
 Its directed walks end a superblock with its largest block and split the next one into the smallest, also over the end of a
 superblock row and over a change of tile.
 
 ### What ran
 
-All against 32dbc94's RTL. "Equal" means every "OK ... cycles" line of the log is the same, not only the sum.
+The first commit, with the pause still in, all against 32dbc94's RTL. "Equal" means every "OK ... cycles" line of the log is the same, not only the sum.
 
 | run | own clocks | against 32dbc94 | answers compared | not written | while a fill ran |
 |---|---:|---|---:|---:|---:|
@@ -331,7 +330,18 @@ All against 32dbc94's RTL. "Equal" means every "OK ... cycles" line of the log i
 In a copy of the RTL every read outside the tile was answered with random bits. The inter and pair suites passed with the same clocks. So
 nobody takes such an answer.
 
-**Made wrong on purpose**, in copies of the RTL:
+**Without the pause**, against the first commit: the records are the same, 322 tiles in all, none slower.
+
+| run | tiles faster / all | clocks saved | of |
+|---|---:|---:|---:|
+| plain, screen | 5 / 54 | 48 | 432,903 |
+| inter | 7 / 82 | 224 | 1,974,279 |
+| pair, scrub, rowend (TPE=2) | 9 / 108 | 223 | 5,836,896 |
+| `mf_tall128` | 2 / 4 | 41 | 596,638 |
+| Argon tall, wide, 4096 wide | 42 / 73 | 2,602 | 12,919,766 |
+| NocturneDance 4K frame 5, tile engine alone | 1 / 1 | 194 | 1,822,455 |
+
+**Made wrong on purpose**, in copies of the RTL (the parser column was run again without the pause: the same stops):
 
 | fault | `mv_mem` alone (`test_mv_mem`) | parser with `MVW=1` |
 |---|---|---|

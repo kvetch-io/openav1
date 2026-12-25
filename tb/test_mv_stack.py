@@ -171,7 +171,7 @@ async def wait_busy_low(dut, sig, tag):
 @cocotb.test()
 async def mv_stack_vs_model(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    for s in ("rst", "mvm_we", "mvm_r", "mvm_c", "mvm_bw4", "mvm_bh4", "mvm_data", "mvm_clr", "mf_we",
+    for s in ("rst", "mvm_we", "mvm_r", "mvm_c", "mvm_bw4", "mvm_bh4", "mvm_data", "sbrow_start", "mf_we",
               "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "idle", "pre", "start", "r", "c", "bs", "ref0", "ref1", "is_comp", "hdr", "ihdr"):
         getattr(dut, s).value = 0
     dut.rst.value = 1
@@ -211,9 +211,9 @@ async def mv_stack_vs_model(dut):
         for sr in range(h.MiRowStart, h.MiRowEnd, sb4):
             # new superblock row: its motion-info rows are unwritten
             dut.r.value, dut.c.value = sr, h.MiColStart        # mv_stack_tb takes the superblock's place from the block's
-            dut.mvm_clr.value = 1
+            dut.sbrow_start.value = 1
             await RisingEdge(dut.clk)
-            dut.mvm_clr.value = 0
+            dut.sbrow_start.value = 0
             await RisingEdge(dut.clk)
             await wait_busy_low(dut, dut.mvm_busy, "clr")
             for sc in range(h.MiColStart, h.MiColEnd, sb4):

@@ -6,7 +6,7 @@
 //                 segment-map read leaves the block. "MVWIN reach ..." is printed at each new maximum.
 //   mv_ref_check  in tile_syntax and mv_stack_tb: beside mv_mem runs the store it replaced, whole superblock rows over the whole
 //                 width (tb/mv_mem_full.sv), fed by the same writes. $fatal when a used read gets another "written" answer or
-//                 another entry from it, when `busy` differs in any clock, or when a used read takes the word that is written
+//                 another entry from it, when `busy` is not the fill's length (a clock a unit), or when a used read takes the word that is written
 //                 in the same clock (the memories may return anything then).
 module mv_win_check
   import syn_pkg::*;
@@ -93,34 +93,33 @@ module mv_ref_check
     input logic used, far, last,                             // beside them: it is used; by a scan of a far row or column; blk_syntax takes the last block's entry instead
     input logic [4:0] id, input logic [MIW-1:0] row, col     // whose read, and where
 );
-    mv_ent_t f_ent; logic f_written, f_busy;
-    mv_mem_full #(.ML2R(6), .ML2C(10)) u_full (.clk, .rst, .we, .w_r, .w_c, .w_bw4, .w_bh4, .w_data, .busy(f_busy), .clr, .clr_row, .clr_n(sb128 ? 6'd32 : 6'd16),
-                                               .rd_row, .rd_col, .rd_ent(f_ent), .rd_written(f_written));
+    mv_ent_t f_ent; logic f_written, f_we; logic [MIW-1:0] f_r, f_c;
+    mv_mem_full u_full (.clk, .rst, .we, .w_r, .w_c, .w_bw4, .w_bh4, .w_data, .clr, .clr_row, .clr_n(sb128 ? 6'd32 : 6'd16),
+                                               .rd_row, .rd_col, .rd_ent(f_ent), .rd_written(f_written), .m_we(f_we), .w_rr(f_r), .w_cc(f_c));
     // what the scans of the far rows and columns take of an entry
     function automatic mv_ent_t farf(input mv_ent_t e);
         farf = e; farf.newmv_fam = 1'b0; farf.skip_mode = 1'b0; farf.comp_group_idx = 1'b0; farf.compound_idx = 1'b0; farf.interp0 = 2'd0; farf.interp1 = 2'd0; farf.seg_pred = 1'b0;
     endfunction
     // the unit written in the clock a read is issued, in the store that answers it
     logic hit, hit1, hit2, same_sb;
-    assign same_sb = sb128 ? (u_full.w_rr[MIW-1:5] == rd_row[MIW-1:5]) : (u_full.w_rr[MIW-1:4] == rd_row[MIW-1:4]);
-    assign hit = u_full.m_we && u_full.w_rr[4:0] == rd_row[4:0]
-              && ((rd_row < sb_r) ? (same_sb && u_full.w_cc[9:0] == rd_col[9:0]) : u_full.w_cc[5:0] == rd_col[5:0]);
-    int n, n_unw, n_fill, n_wait;
-    initial begin n = 0; n_unw = 0; n_fill = 0; n_wait = 0; end
+    assign same_sb = sb128 ? (f_r[MIW-1:5] == rd_row[MIW-1:5]) : (f_r[MIW-1:4] == rd_row[MIW-1:4]);
+    assign hit = f_we && f_r[4:0] == rd_row[4:0]
+              && ((rd_row < sb_r) ? (same_sb && f_c[9:0] == rd_col[9:0]) : f_c[5:0] == rd_col[5:0]);
+    int n, n_unw, n_fill;
+    initial begin n = 0; n_unw = 0; n_fill = 0; end
     always @(posedge clk) begin
         hit1 <= hit; hit2 <= hit1;
         if (!rst) begin
-            if (busy != f_busy) $fatal(1, "MVREF %m: busy %0d, the full store's %0d", busy, f_busy);
-            if (u_full.c_busy && u_full.w_busy) n_wait++;
+            if (busy != f_we) $fatal(1, "MVREF %m: busy %0d, the fill of the block %0d", busy, f_we);
             if (used && !last) begin
-                n++; n_unw += int'(!f_written); n_fill += int'(f_busy);
+                n++; n_unw += int'(!f_written); n_fill += int'(f_we);
                 if (hit2) $fatal(1, "MVREF %m: reader %0d at (%0d, %0d) reads the word written in the same clock", id, row, col);
                 if (written != f_written) $fatal(1, "MVREF %m: reader %0d at (%0d, %0d): written %0d, in the full store %0d", id, row, col, written, f_written);
                 if (written && (far ? farf(ent) != farf(f_ent) : ent != f_ent)) $fatal(1, "MVREF %m: reader %0d at (%0d, %0d): entry %x, in the full store %x", id, row, col, ent, f_ent);
             end
         end
     end
-    final $display("MVREF final %m: %0d answers equal, %0d of them not written, %0d while a block was being stored; the fill stood still %0d clocks", n, n_unw, n_fill, n_wait);
+    final $display("MVREF final %m: %0d answers equal, %0d of them not written, %0d while a block was being stored", n, n_unw, n_fill);
 endmodule
 
 `ifdef MVW_MFN
@@ -131,7 +130,7 @@ bind mv_stack_tb mv_win_check u_mvw (.clk, .rst, .hdr,
     .id(6'(u_mvs.st) == 6'd6 ? (u_mvs.ex_pass ? 5'd20 : 5'd19) : 5'd10 + 5'(u_mvs.sg_ph_now)),
     .row(rd_row), .col(rd_col), .b_r(r), .b_c(c), .b_w(u_mvs.bw4), .b_h(u_mvs.bh4),
     .mf_re, .mf_y8, .mf_x8, .sp_re(1'b0), .sp_row('0), .sp_wc('0));
-bind mv_stack_tb mv_ref_check u_mvr (.clk, .rst, .sb128(hdr.sb128), .clr(mvm_clr), .clr_row(sb_r), .we(mvm_we), .w_r(mvm_r), .w_c(mvm_c), .w_bw4(mvm_bw4), .w_bh4(mvm_bh4), .w_data(mvm_data),
+bind mv_stack_tb mv_ref_check u_mvr (.clk, .rst, .sb128(hdr.sb128), .clr(sbrow_start), .clr_row(sb_r), .we(mvm_we), .w_r(mvm_r), .w_c(mvm_c), .w_bw4(mvm_bw4), .w_bh4(mvm_bh4), .w_data(mvm_data),
     .rd_row, .rd_col, .sb_r, .ent(rd_ent), .written(rd_written), .busy(mvm_busy), .used(u_mvw.use2), .far(u_mvw.far2), .last(1'b0), .id(u_mvw.id2), .row(u_mvw.r2), .col(u_mvw.c2));
 `else
 // readers: 0 / 1 the context neighbours above / left, 2 / 3 has_overlappable above / left, 4 / 5 / 6 / 7 warp samples above / left /
@@ -146,7 +145,7 @@ bind blk_syntax mv_win_check u_mvw (.clk, .rst, .hdr,
         : (6'(u_mvs.st) == 6'd6) ? (u_mvs.ex_pass ? 5'd20 : 5'd19) : 5'd10 + 5'(u_mvs.sg_ph_now)),
     .row(mvr_row), .col(mvr_col), .b_r(nb_k[1:0] != 2'd0 ? en_r : br), .b_c(nb_k[1:0] != 2'd0 ? en_c : bc), .b_w(nb_k[1:0] != 2'd0 ? 6'd1 : bw4), .b_h(nb_k[1:0] != 2'd0 ? 6'd1 : bh4),
     .mf_re, .mf_y8, .mf_x8, .sp_re(st == S_SP_RD), .sp_row, .sp_wc);
-bind tile_syntax mv_ref_check u_mvr (.clk, .rst, .sb128(hdr.sb128), .clr(mvm_clr), .clr_row(sb_r), .we(mvm_we), .w_r(mvm_r), .w_c(mvm_c), .w_bw4(mvm_bw4), .w_bh4(mvm_bh4), .w_data(mvm_data),
+bind tile_syntax mv_ref_check u_mvr (.clk, .rst, .sb128(hdr.sb128), .clr(sb_start && sb_c == hdr.mi_col_start && !tile), .clr_row(sb_r), .we(mvm_we), .w_r(mvm_r), .w_c(mvm_c), .w_bw4(mvm_bw4), .w_bh4(mvm_bh4), .w_data(mvm_data),
     .rd_row(mvr_row), .rd_col(mvr_col), .sb_r, .ent(mvr_ent), .written(mvr_written), .busy(mvm_busy), .used(u_blk.u_mvw.use2), .far(u_blk.u_mvw.far2), .last(u_blk.last_hit2),
     .id(u_blk.u_mvw.id2), .row(u_blk.u_mvw.r2), .col(u_blk.u_mvw.c2));
 `endif

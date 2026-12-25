@@ -81,27 +81,22 @@ async def mv_mem_vs_frame(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     ev = {k: 0 for k in ("blocks", "reads", "far reads", "unwritten", "reads while a fill runs", "fill of a superblock's last block runs into the next",
                          "the same over a change of tile", "the same over the end of a superblock row", "top-left at a superblock's left edge",
-                         "unwritten top-right after such a fill", "fill stands still")}
-    for s in ("rst", "sb_new", "we", "clr", "sb128", "sb_r", "sb_c", "w_r", "w_c", "w_bw4", "w_bh4", "w_data", "rd_row", "rd_col"):
+                         "unwritten top-right after such a fill")}
+    for s in ("rst", "sb_new", "we", "sb128", "sb_r", "sb_c", "w_r", "w_c", "w_bw4", "w_bh4", "w_data", "rd_row", "rd_col"):
         getattr(dut, s).value = 0
-    st = dict(left=0, hold=0)                                    # the fill's and the stand-still's clocks to go
+    st = dict(left=0)                                            # the fill's clocks to go
     pipe = []                                                    # answers due: None or (row, col, far, entry or None, text)
 
-    async def clock(we=None, clr=0, sb_new=0, sb=0, rd=None):
-        dut.we.value = int(we is not None); dut.clr.value = clr; dut.sb_new.value = sb_new
+    async def clock(we=None, sb_new=0, rd=None):
+        dut.we.value = int(we is not None); dut.sb_new.value = sb_new
         if we is not None:
             dut.w_r.value, dut.w_c.value, dut.w_bw4.value, dut.w_bh4.value, dut.w_data.value = we
         dut.rd_row.value, dut.rd_col.value = rd[:2] if rd else (rng.randrange(0, 256), rng.randrange(0, 1 << ML2C))
         pipe.append(rd)
-        if st["hold"] and st["left"]:
-            ev["fill stands still"] += 1
-        run = st["left"] and not st["hold"]
-        hold = st["hold"] - 1 if st["hold"] else (sb if clr else 0)
-        st["left"] = st["left"] - 1 if run else (we[2] * we[3] if we is not None else st["left"])
-        st["hold"] = hold
+        st["left"] = st["left"] - 1 if st["left"] else (we[2] * we[3] if we is not None else st["left"])
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
-        assert int(dut.busy.value) == int(st["left"] > 0 or st["hold"] > 0), f"busy {int(dut.busy.value)}, fill {st}"
+        assert int(dut.busy.value) == int(st["left"] > 0), f"busy {int(dut.busy.value)}, fill {st}"
         if len(pipe) == 2:
             x = pipe.pop(0)
             if x:
@@ -119,7 +114,7 @@ async def mv_mem_vs_frame(dut):
         sb = sb or rng.choice((16, 32)); tpe = tpe or rng.choice((1, 2))
         # leftovers of the walk before stay in every store: no reset in half of the walks
         if seed % 2 == 0:
-            dut.rst.value = 1; st.update(left=0, hold=0)
+            dut.rst.value = 1; st.update(left=0)
             await RisingEdge(dut.clk); await Timer(1, "ns"); pipe.clear()
             dut.rst.value = 0
         frame = {}
@@ -141,7 +136,7 @@ async def mv_mem_vs_frame(dut):
                         ev["the same over a change of tile"] += int(tpe == 2 and sc == c0)
                         ev["the same over the end of a superblock row"] += int(sc == c0 and ti == 0)
                     dut.sb_r.value, dut.sb_c.value = sr, sc
-                    await clock(clr=int(sc == c0 and ti == 0), sb_new=1, sb=sb)
+                    await clock(sb_new=1)
                     after = late
                     for (r, c, bw, bh) in blocks_of(rng, sr, sc, sb, big, k):
                         ev["blocks"] += 1
@@ -159,7 +154,7 @@ async def mv_mem_vs_frame(dut):
                             ev["top-left at a superblock's left edge"] += int((y, x) == (r - 1, c - 1) and c == sc and r == sr)
                             ev["unwritten top-right after such a fill"] += int(after and e is None)
                             await clock(rd=(y, x, far, e, text))
-                        while st["left"] or st["hold"]:
+                        while st["left"]:
                             await clock()
                         ent = rand_ent(rng)
                         await clock(we=(r, c, bw, bh, ent))

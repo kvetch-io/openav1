@@ -31,7 +31,6 @@ module mv_mem
     input  logic [5:0]  w_bw4, w_bh4,
     input  mv_ent_t     w_data,
     output logic        busy,
-    input  logic        clr,                      // a superblock row starts: see c_busy
     input  logic [MIW-1:0] rd_row, rd_col,
     output mv_ent_t     rd_ent,
     output logic        rd_written
@@ -66,25 +65,13 @@ module mv_mem
     localparam int NW = $bits(mv_near_t), FW = $bits(mv_far_t);
 
     // ---------------------------------------------------------------- the area fill
-    // At a superblock row's start the fill stands still for as many clocks as the superblock has rows. Until K60-252 they
-    // cleared the row's written bits; nothing needs them now. They are kept so that this change moves no clock.
-    logic        c_busy, w_busy, b_new;           // b_new: the clock after a block was taken
-    logic [5:0]  c_n;
+    logic        w_busy, b_new;                   // b_new: the clock after a block was taken
     logic [5:0]  wi, wj;
     logic [MIW-1:0] b_r, b_c;
     logic [5:0]  b_w, b_h;
     mv_near_t    b_d;
     logic [MIW-1:0] w_rr, w_cc;                   // the unit stored in this clock
-    assign busy = c_busy || w_busy;
-    always_ff @(posedge clk) begin
-        if (rst) c_busy <= 1'b0;
-        else if (!c_busy) begin
-            if (clr) begin c_busy <= 1'b1; c_n <= sb128 ? 6'd32 : 6'd16; end
-        end else begin
-            if (c_n == 6'd1) c_busy <= 1'b0;
-            c_n <= c_n - 6'd1;
-        end
-    end
+    assign busy = w_busy;
     always_ff @(posedge clk) begin
         b_new <= we && !w_busy && !rst;
         if (rst) w_busy <= 1'b0;
@@ -92,7 +79,7 @@ module mv_mem
             if (we) begin
                 w_busy <= 1'b1; b_r <= w_r; b_c <= w_c; b_w <= w_bw4; b_h <= w_bh4; b_d <= pack(w_data); wi <= 6'd0; wj <= 6'd0;
             end
-        end else if (!c_busy) begin
+        end else begin
             if (wj + 6'd1 < b_w) wj <= wj + 6'd1;
             else begin
                 wj <= 6'd0;
@@ -106,7 +93,7 @@ module mv_mem
     // ---------------------------------------------------------------- the stores (each: one write, one registered read)
     // the low four bits of a row in its superblock's lower half: 15 the last row, 13 and 11 the far ones (bit 2 tells them apart)
     logic        fill, w_low, w_l1, w_lf;
-    assign fill  = w_busy && !c_busy && !rst;
+    assign fill  = w_busy && !rst;
     assign w_low = w_rr[4] || !sb128;             // the last 16 rows of the superblock
     assign w_l1  = fill && w_low && w_rr[3:0] == 4'd15;
     assign w_lf  = fill && w_low && (w_rr[3:0] == 4'd13 || w_rr[3:0] == 4'd11) && w_cc[0];

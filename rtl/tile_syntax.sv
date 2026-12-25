@@ -235,12 +235,12 @@ module tile_syntax
     logic b_unsup, sb_start;
     logic bq_go; logic [CDF_AW-1:0] bq_addr; logic [3:0] bq_n; logic [1:0] bq_kind;
     // motion info of the frame (intra block copy)
-    logic mvm_we, mvm_busy, mvm_clr, mvr_written; logic [MIW-1:0] mvm_r, mvm_c, mvr_row, mvr_col; logic [5:0] mvm_bw4, mvm_bh4; mv_ent_t mvm_data, mvr_ent;
+    logic mvm_we, mvm_busy, mvr_written; logic [MIW-1:0] mvm_r, mvm_c, mvr_row, mvr_col; logic [5:0] mvm_bw4, mvm_bh4; mv_ent_t mvm_data, mvr_ent;
     // declared ahead of their first use: Vivado makes an implicit 1-bit net of an identifier used before its declaration
     logic [MIW-1:0] sb_r, sb_c;
     logic [5:0]  sb4;                          // 16 or 32
     mv_mem #(.ML2C(ML2C)) u_mvm (.clk, .rst, .sb128(hdr.sb128), .sb_new(sb_start), .sb_r, .sb_c, .we(mvm_we), .w_r(mvm_r), .w_c(mvm_c), .w_bw4(mvm_bw4), .w_bh4(mvm_bh4),
-                                              .w_data(mvm_data), .busy(mvm_busy), .clr(mvm_clr),
+                                              .w_data(mvm_data), .busy(mvm_busy),
                                               .rd_row(mvr_row), .rd_col(mvr_col), .rd_ent(mvr_ent), .rd_written(mvr_written));
     logic mf_re; logic [2:0] mf_ref; logic [MIW-2:0] mf_y8, mf_x8; logic mf_valid; logic signed [15:0] mf_row, mf_col;
     logic [MIW-1:0] sp_row; logic [MIW-5:0] sp_wc; logic [47:0] sp_data;
@@ -505,7 +505,7 @@ module tile_syntax
     end
 
     always_ff @(posedge clk) begin
-        tile_done <= 1'b0; msac_init <= 1'b0; cdf_init <= 1'b0; clear_above <= 1'b0; clear_left <= 1'b0; sbrow_end <= 1'b0; mvm_clr <= 1'b0;
+        tile_done <= 1'b0; msac_init <= 1'b0; cdf_init <= 1'b0; clear_above <= 1'b0; clear_left <= 1'b0; sbrow_end <= 1'b0;
         swap_r <= 1'b0; first_r <= 1'b0;
         sb_start <= 1'b0; p_go_bool <= 1'b0; lr_start <= 1'b0;
         if (b_start) begin blk_active <= 1'b1; nb_here <= 1'b0; end
@@ -525,8 +525,6 @@ module tile_syntax
             T_SB: if (!sb_hold) begin
                 // superblock start: ReadDeltas, cdef flags (blk_syntax), read_lr, then decode_partition
                 sb_start <= 1'b1;
-                // new superblock row (once for both tiles): mv_mem's fill stands still for a while (mv_mem.sv, c_busy)
-                if (sb_c == hdr.mi_col_start && !((TPE > 1) && tile)) mvm_clr <= 1'b1;
                 sp <= 4'd1;
                 qstack[0].r <= sb_r; qstack[0].c <= sb_c; qstack[0].bs <= sb_size_bsize(hdr.sb128); qstack[0].child <= 3'd0;
                 lr_start <= 1'b1; lr_active <= 1'b1; nb_here <= 1'b0;
