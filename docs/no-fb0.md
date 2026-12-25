@@ -1,0 +1,224 @@
+# Removing fb0: reconstruction reads the filter chain's row store (K60-245)
+
+_Design note, 2026-12-25, on commit 32dbc94, branch `k60-245-note`. The product's RTL is unchanged; the branch adds
+simulation-only checks._
+
+fb0 is the on-chip picture memory that reconstruction writes and reads back. `fc_rstore`, the filter chain's row store,
+receives the same writes. This note says who reads fb0, whether the row store can answer each of them, and how to get there.
+
+## Recommendation
+
+**Do it, in the five steps below, with block copy (`allow_intrabc`) as a step of its own.**
+
+- **It saves 42.5 Mbit** if it follows the three-row step (K60-243), 70.8 Mbit against the decoder as built. The row store
+  does not grow.
+- **Every reader except block copy reads only the superblock row being reconstructed.** In every simulated frame the row
+  store gave the same samples in the same clock, and the chain was never in the same quarter of it. No stall is needed.
+- **Block copy is the riskiest reader.** It reads older rows and it meets the chain. It needs a rule for old rows (from
+  DRAM), a hold at the start of a superblock row, and a one-clock pause of the chain when both want the same bank.
+- **One thing is not known: the clock.** The read path ends in a wider selection than fb0's and there is no spare clock in
+  it. Run the chip check on step 2 before going on.
+
+## 1. Who reads and writes fb0
+
+Taken from the ports: `u_fb` in `rtl/dec_top.sv` has two read ports, one host port and four write ports.
+
+- Read port 1 is tied to zero.
+- The host port is dead in the product: `dec_host` ties `h_buf` to 1 (fb2). Only the `dec_top` testbenches use it.
+- Read port 0 is `recon_top`'s `fb_re`. It has five sources, and they never collide (a `$fatal` checks this).
+
+There is one reconstruction stage. The tile engines' events are merged into one stream in raster order before it, so
+**the load on these ports does not grow with the number of engines**, and tile edges add no reader.
+
+### Readers
+
+| reader | state | samples | a clock | where |
+|---|---|---|---:|---|
+| Intra edges (also CfL's DC and the intra half of inter-intra) | `R_EDGE` | row above, up to w + h; left column, up to h + w; corner. All planes | 4 above, 1 left | the line above and the column left of the block |
+| CfL luma | `R_CFL_L` | the luma under the chroma block, up to 32 x 32 | 16 | the same block |
+| Residual add | `R_ADD` | the block's own prediction, all planes | 16 | the same block |
+| OBMC and inter-intra blend | `ob_rd_v` | the block's own first prediction, all planes | 4 | the same block |
+| Intra block copy | `fb_fetch` | (w + 7) x (h + 7) around the source, all planes | 4 | same row at least 256 samples left, or any row above in the tile |
+
+Every read is answered two clocks after its request. A write of clock t is seen by a read of clock t + 1.
+
+### Things on the ticket's list that do not read fb0
+
+- **Palette** only writes, one sample a clock.
+- **Compound masks and wedge** blend from their own buffers. The wedge form of inter-intra uses the blend read above.
+- **OBMC's neighbour predictions** come from reference pictures in DRAM, not from the neighbours' samples.
+- **The picture window** (`FRAME_WIN`) is not a reader. It is the rule that a row's slot may be reused.
+- **The line above a superblock row** already comes from `edge_line`. fb0 is read too, and its answer is dropped.
+- **The chain** reads `fc_rstore`; **the flush** and later pictures use fb2 and DRAM.
+
+### Writers
+
+All go to fb0, `fc_rstore` and `edge_line` alike, in the same clock.
+
+| writer | samples a clock |
+|---|---:|
+| Motion compensation | 4 or 8, or up to 16 in wide runs |
+| Chroma lane | 4 or 8, chroma, beside the others |
+| Intra prediction, CfL, residual add | up to 16 |
+| OBMC, inter-intra and mask blends | 4 |
+| Palette | 1 |
+
+### A read nobody had listed
+
+`fb_fetch` always fills the whole patch of the eight-tap filter: three lines above the source and four below, and the same
+to the sides. A block copy needs none of that margin in luma, and one line or column of it at most in chroma. So it reads
+**lines that are not reconstructed yet**, even in the row below the current one. Today this is harmless, because the
+filter ignores them. With a row store in banks, those reads would touch the bank the chain is filtering.
+The loader must skip the margin, as `ref_fetch` already does (`mc_trim`).
+
+## 2. What each reader would read instead
+
+| reader | source | still there, unfiltered? |
+|---|---|---|
+| Line above, at the top of a superblock row | `edge_line`, as today | yes, by design |
+| All other edges, CfL, add, blend | `fc_rstore`, the current row's bank | yes: the chain never writes there |
+| Block copy, rows still in the store | `fc_rstore`; the chain may be reading the same bank | yes |
+| Block copy, older rows | DRAM through `ref_fetch`, as today for rows that left the window | yes, once flushed. Filters are off in these frames, so the flushed picture is the reconstruction |
+
+**Deblocking cannot spoil a sample.** The chain reads the row store and writes only its own buffers and fb2.
+
+**What the store keeps.** 256 luma lines: two superblock rows of 128 or four of 64. `hold_rs` already stops
+reconstruction before it overwrites a row the chain still needs.
+
+**The port.**
+
+- Each plane has one write and one read port today. The read port is the chain's: one 4x4 block a clock.
+- Reconstruction needs a second read. Splitting each plane into **four banks of 64 luma lines** gives it one without a
+  second read port on any memory. Reconstruction works in one row and the chain in earlier ones, so their banks differ.
+- The layout fits. A line's 16 aligned samples sit at one address of the four column phases, which is what CfL and the add ask for.
+- The timing fits too. The store registers its writes for one clock. If the read request is registered as well, the answer
+  comes two clocks after the request, and write-then-read order is the same as fb0's. **No bypass is needed.**
+
+**Why not a small superblock store.** It would need a left column, a line store and its own copy of the current block,
+about 0.25 Mbit for a 128 x 128 superblock at 10 bits. Block copy would still need the row store's port. It adds a memory
+and removes no work. It becomes interesting if the read path is too slow (section 6).
+
+**Why `edge_line` stays.** It costs 0.2 Mbit. The line above a row lies in a bank the chain may be reading, and the
+simulations show those meetings (table in section 4).
+
+## 3. Bits
+
+The standing 4K configuration: `FBX=12 FBY=12 FRAME_WIN=5 FRAME_WIN2=3 SB128=1 TE=4`, 4:2:0. Mbit = 1,000,000 bits. The
+first column is the synthesis memory list of 6009c0a (`mems.tsv`); the others are computed from the parameters.
+
+| store | as built | after K60-243 (3 rows) | after K60-245 | and 10-bit words (K60-247) |
+|---|---:|---:|---:|---:|
+| fb0 | 70.78 | 42.47 | **0** | 0 |
+| `fc_rstore` | 18.87 | 18.87 | 18.87 | 15.73 |
+| `edge_line` | 0.20 | 0.20 | 0.20 | 0.16 |
+| total | 89.85 | 61.54 | **19.07** | 15.89 |
+
+- fb0, a row: 128 lines x 4096 x 1.5 / 4 = 196,608 words of 72 bits = 14.16 Mbit. Only 48 of the 72 bits are used.
+- If 10-bit words came first, fb0 would be 23.6 Mbit at three rows, and this ticket would save that instead.
+- `fc_rstore`: 256 lines x 4096 x 1.5 samples x 12 bits. Banking splits it (luma: 16 memories a bank of 4096 x 48) and adds
+  no bits. More, smaller macros cost more area a bit; that was not estimated.
+- On the card fb0 is 240 UltraRAMs.
+- fb0 also runs at twice the decoder's clock to get its ports. The banked row store does not. fb2 still does.
+
+## 4. Clocks
+
+Measured with the simulation-only checks of this branch, through `dec_host` with the standing options and four tile engines.
+Every read of fb0 was also answered from the row store's own arrays, with the timing of section 2, and compared.
+
+**Frames without block copy: no stall appears.**
+
+- No sample differed, in any frame. No read fell outside the current superblock row, except those `edge_line` answers.
+- The chain was in the same bank as reconstruction in **0 clocks**, again except for the `edge_line` reads.
+- No write arrived in a block the chain had already read.
+- So nothing in the schedule changes, and the clocks should be equal. Step 4 has to show that.
+
+| frame | superblock | clocks | reads: edge / CfL / add / blend | `edge_line` reads that met the chain |
+|---|---:|---:|---|---:|
+| `inter_obmc_8bit` f0 (intra) | 64 | 322,168 | 26,087 / 0 / 11,800 / 0 | 57 of 1,780 |
+| `inter_obmc_8bit` f1 (inter) | 64 | 32,055 | 19 / 0 / 2,332 / 664 | 0 |
+| `inter_ii_8bit` f4 (inter) | 64 | 25,555 | 64 / 0 / 456 / 192 | 5 of 22 |
+| `te4_tall_8bit` f0 (four tiles, intra) | 64 | 486,193 | 72,334 / 22,592 / 49,780 / 0 | 223 of 4,612 |
+| `te4_tall_8bit` f1 (four tiles, inter) | 64 | 390,914 | 833 / 80 / 9,620 / 0 | 0 of 66 |
+| `inter_wedge_8bit` f1 (inter) | 128 | 101,883 | 2,627 / 32 / 2,324 / 2,160 | 7 of 47 |
+| `s128` (two tiles, intra) | 128 | 540,744 | 31,863 / 176 / 2,104 / 0 | 40 of 1,767 |
+
+Also clean: Argon test7588_6663 and test8854 (all frames), `screen_8bit` f0 (palette). Two runs were cut short and count only for
+their finished frames: `inter_obmc_8bit` (four frames; my run gave the test too few picture buffers) and `inter_ii_8bit` (five; I stopped it).
+
+**Block-copy frames: two costs, and one gain.** `+ibc_rs` applies step 3's rule: rows still in the row store from the chip,
+older ones from DRAM, and no superblock row starts before the row 2 (or 4) above is flushed. The pictures stay identical.
+
+| frame | superblock | clocks today | with the rule | held for the flush | block-copy reads that met the chain |
+|---|---:|---:|---:|---:|---:|
+| `b64` 512 x 768 | 64 | 413,461 | 366,896 | 0 | 313 |
+| `b128` 512 x 768 | 128 | 553,761 | 434,265 | 108,185 | 366 |
+| `b128_t4` 1024 x 1024, four tiles | 128 | 1,520,229 | 1,218,012 | 309,733 | 129 |
+| Argon test2602 f0, 348 x 423, allowed but no block uses it | 128 | 202,395 | 221,025 | 25,665 | 0 |
+
+- **The hold is real at 128-pixel superblocks**: about a quarter of the clocks of these frames, and 9.2 % on a frame that
+  allows block copy and never uses it. At 64 pixels it never acted here.
+- **The frames still got faster where blocks are copied**, because `fb_fetch` is slow: four samples a clock, and a third of its reads are the unused
+  margin. DRAM rows come faster through `ref_fetch`. The row store can answer 16 samples a clock, so the loader can be widened in step 3.
+- **The chain's pause is small**: at most one clock for each meeting in the last column.
+- These streams were made for this test (repeated textures, almost only block copies). They exercise the reader; they do not
+  represent screen content. The DRAM was the testbench's default model, not the card's, and the hold depends on it.
+
+**The checks were tested too.** `+sh_fault=1` reads the store one clock early: it stops on a wrong left-edge sample in
+`inter_obmc_8bit`. `b64` does *not* notice that fault, so block-copy streams alone are not enough. `+sh_fault=2` also checks rows
+the store no longer has: it stops on overwritten samples in `b128`.
+
+## 5. Steps
+
+Each step leaves a decoder that passes everything. fb0 stays alive as the reference until step 4.
+
+| step | change | proof |
+|---|---|---|
+| 1 | Merge the simulation-only shadow of this branch | It runs in every `dec_top` and `dec_host` suite. A read by an unlisted reader is fatal |
+| 2 | Real second read port on `fc_rstore`, four banks a plane. Its data goes nowhere but the comparison. **Chip check here** | Shadow comparison. New `$fatal`: chain and reconstruction in one bank, outside block-copy frames |
+| 3 | Block copy: skip the patch margin; old rows from DRAM by the store's depth (2 or 4 rows), with the hold; pause the chain (`lf_feed`'s `issue`) on a bank conflict | Still shadow-compared, because fb0 still has the rows. Pictures against the model |
+| 4 | Reconstruction takes the row store's data. fb0 becomes a simulation-only memory, still compared | All suites. Clocks of frames without block copy must be **equal**, not close |
+| 5 | Delete fb0 from synthesis, with `frame_mem_uram_w`, `frame_mem_uram_pc`, the window hold and its counter (`H_fb0_window`). `FRAME_WIN` becomes a yes/no | Nightly, netlist replay (gate), the new memory list |
+
+**Yes, steps 2 to 4 can be proven by a shadow comparison**: both stores alive, `$fatal` on the first sample that differs.
+
+**The check that outlives fb0.** On this branch every sample in the row store carries a tag in simulation: the frame and
+the line it was written for. A read of a sample with the wrong tag is fatal. It catches a sample that was overwritten and
+one that is not yet written, without a second store. It does not catch a prediction read where the sum was due (same
+tag); the comparison with fb0 does, and later the pictures.
+
+**The tests that depend on fb0.** `TS_STAGE=recon` is the default of `tb/test_dec_top.py` and compares the *unfiltered*
+picture, read from fb0 through the host port. Most `dec_top` suites and `dec_inter` use it. So a simulation-only
+whole-picture memory has to stay in the harness (`FRAME_URAM=0`), or those suites lose their target. The harness also has
+no flush to DRAM, so there block copy must keep reading old rows from that memory. **This means block copy's DRAM path is
+proven only by the `dec_host` suites**, and they need the streams below.
+
+**Suites that exercise each reader** (`tools/nightly.sh`)
+
+| reader | suites |
+|---|---|
+| Edges, CfL, add, palette | `dec_top_small`, `dec_top_large`, `dec_host_gen`, `dec_host_gen_tall`, `dec_host_palslots`, `argon_features` |
+| OBMC, inter-intra, wedge | `dec_host_inter`, `dec_inter` |
+| Superblock 128, several engines | `dec_host_te4`, `dec_host_lanes`, `dec_host_band`, `dec_host_census15` |
+| Block copy | `dec_host_inter_argon` (test47: pictures 52 wide, 180 high). **Too small.** Add `tb/vectors/ibc_b64.ivf` and `ibc_b128.ivf` of this study (512 x 768) and the tall Argon frames K60-243 runs |
+
+## 6. What could make it a bad idea
+
+- **The read path's timing.** fb0 answers from an output register in the middle of the clock. The row store answers from a
+  memory's output through a selection of 48 (4 banks, 4 lines, 3 planes) into the blend's multiplier and the edge
+  preparation. Not measured. Ways out: a small store for the current superblock, or a third read clock, which would cost
+  clocks in the add, the edges and the blend.
+- **Block copy at 128-pixel superblocks.** Reconstruction waits at each row start until the row two above is in DRAM
+  (section 4). A third row in the store would remove most of that and costs 9.4 Mbit (7.9 at 10 bits). I would not buy it.
+- **The later redesign by superblock columns** (step 7 of docs/chip-memory-size.md). There the chain works a few
+  superblocks behind reconstruction *in the same row*, so banks by row no longer separate them. The banks would then have to
+  go by columns. That is a change to one address function, but the proof of "never in one bank" must be redone.
+- **The FPGA.** The card gets back 240 UltraRAMs, but the row store's block RAMs are cut into four, and chroma's small
+  banks round up. Not built.
+
+## What was read and what was measured
+
+- **Read from the RTL:** the reader and writer lists, the hold conditions, the bandwidths, the ordering argument of section 2.
+- **Computed:** all sizes except the "as built" column.
+- **Measured in simulation:** section 4, on small frames through `dec_host` with the standing options at `FBX=10 FBY=10
+  REF_RING=8`. No 4K frame was run. Logs: atium `~/runs/k245/`.
+- **Not measured:** the clock, the area of banked macros, a real screen-content clip with block copy.
