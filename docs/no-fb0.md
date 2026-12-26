@@ -258,14 +258,17 @@ in DRAM (up to 8 bursts are on their way), and copies would then meet other wait
 before the end of the row. In `ibc_b64` the wait is 640 clocks, 494 of them on the fifth line.
 
 **Real content has it too.** Frame 0 of `try-allintra4-ibc1.ivf` (3840 x 2160 desktop, 128 x 128 superblocks, 23,331 copies), the
-standing 4K configuration, card-like memory, picture identical, no sample differs:
+standing 4K configuration, pictures identical, no sample differs:
 
-| | clocks |
-|---|---:|
-| before K60-255, five rows of fb0 | 15,853,479 |
-| before K60-255, three rows of fb0 | 14,110,902 |
-| **with step 3** | **8,529,835** |
-| of these, a copy waits for an old row | 2,748,771 (32 %) |
+| | clocks, card-like memory | clocks, slow memory (`TS_AXI_LAT=200 TS_AXI_RATE=0.5`) |
+|---|---:|---:|
+| before K60-255, five rows of fb0 | 15,853,479 | 18,523,254 |
+| before K60-255, three rows of fb0 | 14,110,902 | 19,475,162 |
+| **with step 3** | **8,529,835** | **11,793,482** |
+| of these, a copy waits for an old row | 2,748,771 (32 %) | 2,674,210 (23 %) |
+| of these, a copy waits for the block before it | 2,120,079 (25 %) | 4,352,506 (37 %) |
+
+The split of the wait for old rows, card-like memory:
 
 | the copy waits because | clocks | share |
 |---|---:|---:|
