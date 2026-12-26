@@ -269,6 +269,11 @@ three other 4K frames, since these have no 4K run yet. The spread is over those 
   Ten units in V alone put a natural key frame over the limit. Luma maps alone hide this.
 - **Measured by K60-32** (`tb/test_lr_rate.py`, `lr_stream` alone, superblocks of 128, all lines counted): 27.5 in luma, 30.9 in chroma; with superblocks of 64 28.6 and 33.2. The engine takes
   24 in both planes; most of the rest is the extra lines of a stripe. This section first used 30.8 for both, an average over the three planes. **Not modelled:** waits of chroma for luma's CDEF directions, and what a Wiener unit costs (1.2 to 1.4 clocks a line, taken as hidden behind the other filters).
+- **What limits slow frames on the card** (measured with the counters of image u250-b31-537943f, 165 clips, 9,980 frames, 2026-12-26). 100 frames took more than 5.5 M clocks in reconstruction. Of these, 18 are over
+  by the busiest tile engine alone, 47 by the transform side's work alone (prediction from the picture itself, residuals, adding), 7 of them by both, and 42 by neither of these two. Of the 42, 17 are inter frames of one clip
+  (PierSeaSide with film grain) limited by warped prediction: 0.57 clocks a warped luma sample against 0.07 for an ordinary one (fit over 32 frames).
+- **The two drawn frames are limited by their single tile engine,** which works for 95 % of the frame. **In the natural key frame measured** (`waterfall` q36 frame 0, 2 tiles, 8.9 M clocks) reconstruction limits
+  first, mostly intra prediction and its edges, but its busier engine alone (7.15 M) would also miss 1/60 s. No order of the filters and no faster filter changes that.
 - Step B is tried on three of these: split q50 frame 0, mixed q50 frame 0, natural q36 frame 1. The natural clip is `waterfall` from the SVT Open Content Video Test Suite 2022
   (CC BY 4.0) and is not in the repository. The drawn pictures come from `tools/gen_y4m_scene.py`.
 
