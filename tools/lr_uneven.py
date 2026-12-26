@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""lr_uneven.py <lr_census output> <col_probe.txt> ... (K60-257, docs/column-chain.md section 5): what real maps of restoration units do to the
+schedule by columns. The maps of a 4K 4:2:0 frame (tools/lr_census.py) are laid over the reconstruction and chain times measured in another 4K
+frame with superblocks of 128 (probe files of tb/col_probe.sv): the times are BORROWED, only the unit maps are the frame's own.
+A line of one segment (8 luma samples, 4 chroma samples) takes SG clocks in a self-guided unit: 30.8 measured on lr_stream alone with 8-sample
+segments; that a chroma line costs the same is ASSUMED (the engine walks the segment and its margins either way). A chroma superblock has half the
+lines, so half luma's cost. The strips' read cost (24,400 clocks a frame, section 5) is charged. The planes run side by side: a superblock is read when its slowest plane has read it. --luma: chroma left out."""
+import argparse, copy, re
+import chain_model as cm
+p = argparse.ArgumentParser(); p.add_argument("census"); p.add_argument("probe", nargs="+"); p.add_argument("--sg", default="30.8,8,4"); p.add_argument("--luma", action="store_true"); a = p.parse_args()
+maps = []; name = fr = None
+for ln in open(a.census):
+    if ln.startswith("== "): w = ln.split(); name = w[1] + ("_" + w[2] if w[2:3] and w[2][0] == "q" else "")
+    m = re.match(r"frame (\d+)", ln)
+    if m: fr = m.group(1); maps.append((name + ":" + fr, [None] * 3))
+    m = re.match(r"\s+plane (\d): \S+ units, W \d+ S \d+ none \d+: (.*)", ln)
+    if m and maps: maps[-1][1][int(m.group(1))] = m.group(2).split()
+probes = [f for fn in a.probe for f in cm.parse_probe(fn) if f["sb"] == 128]
+print("self-guided units Y/U/V, clocks a segment line | rows M | columns M | change, over %d frames' borrowed times" % len(probes))
+for n, mp in maps:
+    ns = [sum(r.count("S") for r in m) if m else 0 for m in mp]
+    if not sum(ns): continue
+    for sg in (float(x) for x in a.sg.split(",")):
+        O, Q, C = [], [], []
+        for f in probes:
+            g = copy.deepcopy(f); nc, nr = f["nc"], f["nr"]; nb = []
+            for r in range(nr):
+                lines = min(128, f["h"] - 128 * r); cum = [0.0] * 3; t = 0.0
+                for c in range(nc):
+                    for q in range(1 if a.luma else 3):
+                        d = 128 if q == 0 else 64; m = mp[q]; base = f["b"][r * nc + c]
+                        s = m and m[min(r * d // 256, len(m) - 1)][min(c * d // 256, len(m[0]) - 1)] == "S"
+                        cum[q] = cum[q] + (max(base, lines * (1 if q == 0 else 0.5) * 16 * sg) if s else base)
+                    nb.append(max(cum) - t); t = max(cum)
+            g["band"] = [f["band"][r] + sum(nb[r * nc:(r + 1) * nc]) - sum(f["b"][r * nc:(r + 1) * nc]) for r in range(nr)]; g["b"] = nb
+            o = cm.today(g, 0); q = cm.columns(g, 10, 11, 512, 0.9, lastK=256, extra=24400); O.append(o / 1e6); Q.append(q / 1e6); C.append(100 * (q / o - 1))
+        print(f"{n:20s} {ns[0]:3d}/{ns[1]:2d}/{ns[2]:2d} {sg:5.1f} | {min(O):5.2f} to {max(O):5.2f} | {min(Q):5.2f} to {max(Q):5.2f} | {min(C):+.1f} to {max(C):+.1f} %")
