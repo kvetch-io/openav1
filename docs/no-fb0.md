@@ -38,7 +38,7 @@ There is one reconstruction stage. The tile engines' events are merged into one 
 | CfL luma | `R_CFL_L` | the luma under the chroma block, up to 32 x 32 | 16 | the same block |
 | Residual add | `R_ADD` | the block's own prediction, all planes | 16 | the same block |
 | OBMC and inter-intra blend | `ob_rd_v` | the block's own first prediction, all planes | 4 | the same block |
-| Intra block copy | `fb_fetch` | (w + 7) x (h + 7) around the source, all planes | 4 | same row at least 256 samples left, or any row above in the tile |
+| Intra block copy | `fb_fetch` (until K60-255) | (w + 7) x (h + 7) around the source, all planes | 4 | same row at least 256 samples left, or any row above in the tile |
 
 Every read is answered two clocks after its request. A write of clock t is seen by a read of clock t + 1.
 
@@ -211,6 +211,48 @@ Macro area at the assumption of docs/chip-layout.md (0.6 um2 a bit, 1,000 um2 a 
 |---|---:|---:|
 | one macro a sample lane, as the RTL is written | 192 / 768 | 11.52 / 12.09 |
 | four lanes in one 48-bit macro with lane write enables | 48 / 192 | 11.37 / 11.52 |
+
+**Step 3 as built (K60-255, 2026-12-26).** `ibc_fetch` replaces `fb_fetch`. fb0 still answers, and every read is compared.
+
+- The loader reads 16 aligned samples a clock, no margin, a row while the row before is written. Reading any four
+  neighbouring groups (point 2 below) is not built: a row that starts off a multiple of 16 can take one read more.
+- `ibc_here` alone knows how deep the store is: from the superblock size and the block's row it gives the first line
+  still on the chip. A store that follows reconstruction by columns changes that module.
+- Rows older than that come from DRAM through `ref_fetch`, on the path inter blocks use, so a copy's planes can follow each
+  other without waiting. A copy with rows from both takes the DRAM part first.
+- **Only the copy that reads an old row waits for it** (`rows_out` in `recon_top`), not the whole superblock row as in
+  section 4's rule.
+- The chain pauses for a clock when the loader wants its bank (`bk_hold`).
+
+Measured in simulation, card-like memory (`TS_AXI_LAT=32 TS_AXI_RATE=1.16`), pictures identical, no sample differs:
+
+| frame | clocks before | with step 3 | in `B_MC_FETCH`, before / after | waiting for an old row to reach DRAM |
+|---|---:|---:|---:|---:|
+| `ibc_b64` | 406,363 | **170,004** | 285,581 / 30,813 | 640 |
+| `ibc_b128` | 553,571 | **278,570** | 419,234 / 119,009 | 94,297 |
+
+With the whole superblock row held, `ibc_b128` took 292,623 clocks, 108,188 of them held. The wait that is left is a third
+of that frame.
+
+**Next open point: waiting for old rows.** What the 94,297 clocks of `ibc_b128` are made of (243 requests waited; one reason
+a clock, counted in simulation, `[ibcwait]` in `dec_host`):
+
+| the copy waits because | clocks | share |
+|---|---:|---:|
+| the chain is still working on the band that holds its lines | 12,910 | 14 % |
+| its lines are in fb2, but the superblock row is not released to the flush yet | 24,784 | 26 % |
+| the row is released, the flush has not begun | 16 | 0 % |
+| the flush runs and has not sent its last line yet | 15,908 | 17 % |
+| its last line is sent, the flush goes on with the rest of the row | 40,428 | 43 % |
+| the last clocks of the wait | 251 | 0 % |
+
+So 69 % (the second and fifth lines) comes from the size of the pieces: the picture is released and counted by whole superblock
+rows, while a copy needs only the lines down to its own last one. That is an upper bound for what smaller pieces could save: a line sent is not yet a line
+in DRAM (up to 8 bursts are on their way), and copies would then meet other waits. "In fb2" is taken as 24 luma lines or more
+before the end of the row. In `ibc_b64` the wait is 640 clocks, 494 of them on the fifth line.
+
+Nothing is built for this. `ibc_b128` is a small, made-up picture; the 4K desktop frame has to say first how much of this
+wait real content has.
 
 ### Step 3's block copy path: many small copies (K60-258)
 
