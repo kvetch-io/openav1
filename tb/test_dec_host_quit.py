@@ -162,6 +162,7 @@ async def quit_anywhere(dut):
         dut.dma_err.value = 0; dut.fs_err.value = 0
         if job.startswith("row"):
             dut.fq_w.value = (int(dut.fq_r.value) + 1) % (1 << len(dut.fq_r))
+            dut.u_dec.rel_next.value = int(dut.u_dec.flushed_cnt.value) + 1   # the sequencer's count of released rows (dec_top checks the flush against it)
         elif job == "side":
             dut.fs_row.value = 0; dut.fs_pend.value = 1
         else:
