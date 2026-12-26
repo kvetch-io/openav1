@@ -48,7 +48,8 @@ reconstruction in raster order.
 
 - **`msac.sv`** (281 lines) is the arithmetic decoder of specification section 8.2. It has two stages, so it gives one
   symbol every two clocks at most.
-- **`cdf_store.sv`** (113) holds the adaptive probabilities, 246 bits a row. **`sym_seq.sv`** (119) does one symbol from
+- **`cdf_store.sv`** (104) holds the adaptive probabilities. Its rows lie in three memories by width, for up to 2, 4 and 16
+  symbols (**`cdf_rows.sv`**, 66); the row's number says which. **`sym_seq.sv`** (123) does one symbol from
   start to end: read the row, ask `msac`, write the adapted row back.
 - **`blk_syntax.sv`** (2,003 lines, about 178 k) is the state machine for a block: modes, references, motion vectors,
   transform sizes and types.

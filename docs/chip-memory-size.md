@@ -307,12 +307,25 @@ at 63e8785, of which 5.96 and 4.72). The other two belong to the picture.
 | 2 | the filter chain's line stores at 10 bits | 0.85 | **0.85** | none | goes with K60-247 |
 | 3 | restoration records numbered one after the other | 0.37 | **0.37** | none expected | an address that depends on the picture's width |
 
-All computed. None is built or simulated.
+All computed when this was written. Number 1 is built since (K60-267), see below; 2 and 3 are not.
 
 1. **CDF rows.** Every row is 246 bits wide, enough for 16 symbols. Of the 1,501 rows, 466 have two symbols and 765 have three or
    four. Three memories of 466 x 22, 765 x 54 and 270 x 246 bits hold the same tables in 0.118 Mbit a copy and not 0.369. With
    nine copies: 3.32 to 1.06 Mbit. The memory to read follows from the row's number. `cdf_store` alone needs 0.52 ns, so there is
    room in it; the path through the symbol decoder is the one to check.
+
+   **Built (K60-267, `rtl/cdf_rows.sv`), and it holds.** The nine copies take 1.06 Mbit. In area the saving is the same: 2.59 to
+   0.84 mm2 with the macro model of docs/chip-floorplan.md (computed, not measured; the model is least certain for small macros).
+   - *How a row finds its memory.* The RTL has row numbers of its own: 0.. for up to four symbols, 1024.. for two, 1536.. for up to
+     sixteen. The top two bits name the memory. The saved CDF areas and the host keep the old order; `cdf_row_of` translates it.
+   - *Chip clock* (`tools/chip_check.py`, decoder's parameters, two numberings, 537943f against 4c18a9a): `tile_syntax` 2.192 to
+     2.205 ns, `coef_rd` 1.776 to 1.801, `sym_path` (defaults) 2.082 to 2.074. All count as the same. Slower, but far from the
+     limit: `cdf_store` 0.515 to 0.541, `cdf_def` 0.370 to 0.490, `fs_load` 1.069 to 1.223. The check gives every memory the
+     same delay, so it does not see that the small ones are faster.
+   - *Logic*: `tile_syntax` 440 to 442 kNAND2.
+   - *FPGA* (`tile_syntax` alone, U200, after synthesis): the working copies take 11 BRAM36 and not 21.5; 34,470 LUTs and not
+     34,253; worst slack 4.32 and not 4.35 ns.
+   - *Clocks and pictures*: the same as 537943f in nine parser suites and 13 of the whole decoder, saved and loaded tables among them.
 2. **Line stores at 10 bits.** The four stores as wide as the picture (`lf_stream`, `cdef_stream`, `lr_stream`, `lr_bstore`) are
    5.10 Mbit at 12 bits and about 4.25 at 10.
 3. **Restoration records.** Each plane has 64 x 64 places of 64 bits. A picture of level 5.1 has at most 8,912,896 luma samples, so
