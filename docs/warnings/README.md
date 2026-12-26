@@ -280,5 +280,11 @@ module and signal, for the bits this image printed; another field, bit range or 
 
 **Removed as unused in every configuration:** `itx2d` `count`, `recon_top` `pcj` and `lb_rf_pf`, `frame_mem_uram_pc` `m_h_ok`, `frame_mem_uram_w` `b_h_ok`.
 
-**The lint's "image" is not the image we build:** `tools/lint_all.sh` lints it with TE=2 and FBX=11 and without HW8, TPE, PK10, RCH2 and
-ITX_UNROLL. A run with the real parameters gave no other kind of warning, but its list of unused signals differs.
+**The lint's "image" is now the image we build.** `tools/lint_all.sh` had linted it with TE=2 and FBX=11 and without HW8, TPE, PK10, RCH2 and
+ITX_UNROLL. It reads the parameters from the standing image's record in `bin/chip_synth.sh` (through `tools/chip_params.py`); they are those
+of the `decoder:` line of batch 31's image. `dec_host-image` has 305 unused signals with them (152 before), of the same kinds. Two
+signals are unused in both configurations, `rq_sel` and `m_axi_rlast`, both read before (2026-11-20). The eight that left the list
+belong to the second read channel (RCH2 = 1).
+
+**Two older waivers removed:** Synth 8-13161 and 8-5730 on `g_mi[1..2].u_mi` were about a second copy of `lf_info`. `mi_store` has one copy
+now, so the same message would mean that a memory in use was lost.

@@ -32,8 +32,6 @@ decoder  Synth 8-3917   ^design (blk_ctx|blk_syntax|mv_stack|recon_top|cdef_stre
 decoder  Synth 8-3917   ^design mv_stack__\w+ has port cand_w\[[07]\] driven by constant 0$   # twice a 5-bit length: even, below 64
 decoder  Synth 8-3917   ^design blk_ctx__\w+ has port u_[wh]4\[5\] driven by constant 0$   # a transform side in 4-sample units is at most 16
 decoder  Synth 8-3917   ^design blk_ctx__\w+ has port [al]_msk2\[6\] driven by constant 0$   # synthesis' name for the sum in a_msk_c / l_msk_c (at most 15 + 16), not a mask bit: all 128 mask registers of the netlist have a live input
-decoder  Synth 8-13161  ^RAM \(\\g_mi\[[12]\]\.u_mi(i_\d+ | /i_\d+)\) is optimized away because it doesn't have any load   # the chroma stores' second copy of lf_info: only luma's second read port is used (dec_top)
-decoder  Synth 8-5730   ^RAM \\g_mi\[[12]\]\.u_mi(i_\d+ | /i_\d+) +got removed due to cross hierarchy optimization   # the same two memories
 decoder  REQP-1860      sys_i/host/inst/u/u_dec/(g_fb0_uram\.u_fb/|g_fb2_uram\.u_fb2/|u_ts/g_e\[\d+\]\.u_ts/g_bands\.u_mf/)   # OREG_CE is ignored with USE_EXT_CE = FALSE; the output register follows the reads, which happen at the mid-cycle edge only (README)
 decoder  REQP-1861      sys_i/host/inst/u/u_dec/(g_fb0_uram\.u_fb/|g_fb2_uram\.u_fb2/|u_ts/g_e\[\d+\]\.u_ts/g_bands\.u_mf/)   # the ECC output register is not used
 

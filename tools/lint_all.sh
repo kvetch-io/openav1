@@ -7,7 +7,11 @@ set -u
 O=${1:-docs/warnings/lint}; mkdir -p $O
 F=$(grep -A3 "^files=" fpga/u200/build.sh | tr -d '"' | sed "s/files=//" | tr "\n" " "); L=""
 for f in $F; do [ -f rtl/$f.sv ] && L="$L rtl/$f.sv"; done
-IMG="-GFBX=11 -GFBY=11 -GFRAME_URAM=1 -GFRAME_WIN=5 -GFRAME_WIN2=3 -GSB128=1 -GREF_RING=16 -GITX_LANES=2 -GTE=2"
+# the image's parameters: the record of the standing image in bin/chip_synth.sh (target decoder) with TPE=2, read by
+# tools/chip_params.py as tools/chip_check.py does. An image itself gets them from bin/image.sh's command line.
+IMG=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import chip_params; print(' '.join('-G' + p for p in chip_params.config()))")
+[ -n "$IMG" ] || { echo "lint_all.sh: no parameters from tools/chip_params.py" >&2; exit 1; }
+echo "image: $IMG"
 V=toolchain/oss-cad-suite/bin/verilator; [ -x $V ] || V=verilator      # the suite's first, as tb/runner.py
 run() { $V --lint-only -Wall -Wno-fatal --top-module dec_host $2 -Irtl $L > $O/$1.txt 2>&1; echo "$1 rc=$? $(grep -oE "^%(Warning|Error)-?[A-Z_]*" $O/$1.txt | sort | uniq -c | tr -s " " | tr "\n" ";")"; }
 run dec_host-image "$IMG" &
