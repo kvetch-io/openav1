@@ -102,7 +102,8 @@ after. The same in three small frames. That is a finding, not a guarantee: the R
 **How evenly does the chain spread its clocks?** This was the model's weakest assumption.
 **Measured in the same four 4K frames:** evenly. The dearest superblock took 1.02 to 1.03 times its row's average, and the model gives the same result with an even share (within
 0.04 %). **But none of the four uses restoration, and two have CDEF off.** YouTube's 4K streams never use restoration; other encoders do at 4K, some in every frame
-(docs/4k60-budget.md). A line of a segment (8 luma or 4 chroma samples) takes 30.8 clocks in a self-guided unit and 1.37 in a Wiener unit (docs/filter-chain.md), so such rows can be very uneven. How much would
+(docs/4k60-budget.md). A line of a segment (8 luma or 4 chroma samples) takes 27 to 29 clocks in luma and 31 to 33 in chroma in a self-guided unit (docs/sgr-rate.md, K60-32)
+and 1.2 to 1.4 in a Wiener unit, so such rows can be very uneven. How much would
 that hurt? Modelled, with each row's clocks shared out differently, against the new flush:
 
 | a row's clocks | 4 frames, all / worst | 35 logs, all / worst |
@@ -238,34 +239,34 @@ decides, not the order. Faster self-guided units (K60-32) come before steps C to
 **Modelled** (`tools/lr_uneven.py`): real unit maps of clips encoded with aomenc (`tools/lr_census.py`), laid over the reconstruction and chain times of
 three other 4K frames, since these have no 4K run yet. The spread is over those three. Baseline: rows with the new flush. "S" = self-guided units.
 
-| frame | S in Y / U / V | clocks a line | rows, M | columns, M | change |
+| frame | S in Y / U / V | clocks a line, luma / chroma | rows, M | columns, M | change |
 |---|---:|---:|---:|---:|---:|
-| split picture, q50, frame 0 | 10 / 0 / 0 | **30.8, today** | 4.55 to 4.76 | 4.56 to 4.90 | +0.2 to +4.9 % |
+| split picture, q50, frame 0 | 10 / 0 / 0 | **today: 27.5 / 30.9** | 4.27 to 4.51 | 4.28 to 4.61 | +0.2 to +4.9 % |
 | | | 8 | 2.78 to 3.24 | 2.72 to 3.17 | -2.3 to -1.8 % |
-| | | 4 | 2.69 to 3.21 | 2.63 to 3.14 | -2.7 to -2.1 % |
-| mixed picture, q50, frame 0 | 17 / 5 / 0 | **30.8** | 6.11 to 6.28 | 6.18 to 6.39 | -0.4 to +3.4 % |
+| | | planned: 4.7 / 6.5 | 2.70 to 3.21 | 2.64 to 3.14 | -2.7 to -2.1 % |
+| mixed picture, q50, frame 0 | 17 / 5 / 0 | **today: 27.5 / 30.9** | 5.69 to 5.87 | 5.73 to 5.94 | -0.9 to +3.0 % |
 | | | 8 | 2.96 to 3.43 | 2.94 to 3.39 | -3.9 to -0.4 % |
-| | | 4 | 2.75 to 3.25 | 2.69 to 3.17 | -3.9 to -2.1 % |
-| natural clip, q36, frame 1 | 4 / 0 / 0 | **30.8** | 3.27 to 3.64 | 3.35 to 3.69 | -1.1 to +3.2 % |
+| | | planned: 4.7 / 6.5 | 2.77 to 3.27 | 2.72 to 3.20 | -4.1 to -2.0 % |
+| natural clip, q36, frame 1 | 4 / 0 / 0 | **today: 27.5 / 30.9** | 3.15 to 3.55 | 3.23 to 3.57 | -1.9 to +2.3 % |
 | | | 8 | 2.74 to 3.24 | 2.68 to 3.17 | -3.5 to -2.0 % |
-| | | 4 | 2.69 to 3.21 | 2.63 to 3.14 | -3.1 to -2.1 % |
-| the same clip, frame 0 | 0 / 0 / 10 | **30.8** | 6.38 to 6.83 | 6.34 to 6.77 | -1.0 to +0.4 % |
+| | | planned: 4.7 / 6.5 | 2.70 to 3.21 | 2.64 to 3.15 | -3.2 to -2.0 % |
+| the same clip, frame 0 | 0 / 0 / 10 | **today: 27.5 / 30.9** | 6.40 to 6.85 | 6.36 to 6.78 | -1.0 to +0.4 % |
 | | | 8 | 2.81 to 3.36 | 2.76 to 3.25 | -3.4 to -2.0 % |
-| | | 4 | 2.68 to 3.20 | 2.62 to 3.13 | -3.0 to -2.1 % |
-| mixed picture, q20, frame 0 | 0 / 29 / 26 | **30.8** | 14.99 to 15.07 | 14.86 to 14.87 | -1.4 to -0.8 % |
+| | | planned: 4.7 / 6.5 | 2.72 to 3.21 | 2.66 to 3.14 | -3.9 to -2.1 % |
+| mixed picture, q20, frame 0 | 0 / 29 / 26 | **today: 27.5 / 30.9** | 15.04 to 15.11 | 14.90 to 14.92 | -1.4 to -0.8 % |
 | | | 8 | 4.10 to 4.44 | 3.99 to 4.28 | -5.4 to -2.9 % |
-| | | 4 | 2.75 to 3.23 | 2.67 to 3.15 | -2.9 to -2.7 % |
-| mixed picture, q35, frame 1 | 83 / 0 / 0 | **30.8** | 22.79 to 22.87 | 22.67 to 22.69 | -0.9 to -0.5 % |
+| | | planned: 4.7 / 6.5 | 3.41 to 3.86 | 3.27 to 3.72 | -4.1 to -3.6 % |
+| mixed picture, q35, frame 1 | 83 / 0 / 0 | **today: 27.5 / 30.9** | 20.40 to 20.47 | 20.28 to 20.29 | -1.0 to -0.5 % |
 | | | 8 | 6.39 to 6.47 | 6.27 to 6.29 | -3.0 to -1.7 % |
-| | | 4 | 3.55 to 3.95 | 3.41 to 3.82 | -4.0 to -3.3 % |
+| | | planned: 4.7 / 6.5 | 4.02 to 4.36 | 3.91 to 4.23 | -5.2 to -2.6 % |
 
-- **The +24 % of section 2 does not come up with these maps.** The worst of the 14 frames with self-guided units was +7.8 %: a natural frame with two self-guided units, both in U.
-- **At 8 clocks a line** every frame gets faster by columns, but the one with 83 units still needs 6.3 M. **At 4 all fit**, and all are faster.
+- **The +24 % of section 2 does not come up with these maps.** The worst of the 14 frames with self-guided units was +7.9 %: a natural frame with two self-guided units, both in U.
+- **At 8 clocks a line** every frame gets faster by columns, but the one with 83 units still needs 6.3 M. **At K60-32's planned speed all 14 fit**, the slowest at 4.4 M, and all are faster by columns.
 - **Chroma counts, and one plane holds up the others.** The model takes all three planes: they run side by side, and a superblock is read when its slowest plane has read it.
-  A clock figure is for one line of a segment, 8 samples in luma and **4 in chroma**. So a 256 x 256 chroma unit costs twice a luma unit: 0.50 M clocks against 0.25 M.
+  A clock figure is for one line of a segment, 8 samples in luma and **4 in chroma**. So a 256 x 256 chroma unit costs more than twice a luma unit: 0.51 M clocks against 0.23 M.
   Ten units in V alone put a natural key frame over the limit. Luma maps alone hide this.
-- **Measured:** 30.8, on `lr_stream` alone with 8-sample segments. **Assumed:** the same for a chroma segment. The engine walks 14 columns a line in both cases (read in
-  `rtl/lr_stream.sv`), so it should hold. **Not modelled:** waits of chroma for luma's CDEF directions, and what a Wiener unit costs (1.37 clocks a line, taken as hidden behind the other filters).
+- **Measured by K60-32** (`tb/test_lr_rate.py`, `lr_stream` alone, superblocks of 128, all lines counted): 27.5 in luma, 30.9 in chroma; with superblocks of 64 28.6 and 33.2. The engine takes
+  24 in both planes; most of the rest is the extra lines of a stripe. This section first used 30.8 for both, an average over the three planes. **Not modelled:** waits of chroma for luma's CDEF directions, and what a Wiener unit costs (1.2 to 1.4 clocks a line, taken as hidden behind the other filters).
 - Step B is tried on three of these: split q50 frame 0, mixed q50 frame 0, natural q36 frame 1. The natural clip is `waterfall` from the SVT Open Content Video Test Suite 2022
   (CC BY 4.0) and is not in the repository. The drawn pictures come from `tools/gen_y4m_scene.py`.
 
