@@ -1016,4 +1016,33 @@ module dec_host
     end
     initial if (NL > 8) $fatal(1, "dec_host: %0d lanes, the register map has room for 8", NL);
 `endif
+`ifndef SYNTHESIS
+    // Why a block copy waits for a row to reach DRAM (recon_top's ibc_wait), one reason a clock: simulation only, K60-255.
+    // The awaited superblock row r is final when the chain has done band r + 1, whose output ends some 24 lines before its end.
+    // 0 the chain has not done band r yet; 1 it is at band r + 1, which has the lines the copy reads; 2 it is at band r + 1, but
+    // the lines are in fb2 already; 3 r is final, its flush has not begun; 4 its flush runs, the copy's last line is not sent;
+    // 5 that line is sent, the flush goes on; 6 all counted, the wait ends. iw_idle: the clocks of 0 .. 2 without the chain at work
+    int iw [7]; int iw_idle, iw_line, iw_r, iw_n; logic iw_q;
+    assign iw_r = int'(u_dec.u_rc.ibc_row);
+    assign iw_line = int'(u_dec.u_rc.rf_y0[15:0]) + int'(u_dec.u_rc.rf_r_hi) - 4;           // in the plane's own lines
+    always_ff @(posedge clk) begin
+        iw_q <= u_dec.u_rc.rf_req_valid && u_dec.u_rc.ibc_wait;
+        if (!aresetn) begin iw <= '{default: 0}; iw_idle <= 0; iw_n <= 0; end
+        else if (u_dec.u_rc.rf_req_valid && u_dec.u_rc.ibc_wait) begin
+            if (!iw_q) iw_n <= iw_n + 1;
+            if (int'(u_dec.fc_next) < iw_r + 2) begin
+                if (int'(u_dec.fc_next) <= iw_r) iw[0] <= iw[0] + 1;
+                else if ((iw_line << u_dec.u_rc.mc_sy) + 24 >= (iw_r + 1) * (u_dec.hdr.sb128 ? 128 : 64)) iw[1] <= iw[1] + 1;
+                else iw[2] <= iw[2] + 1;
+                if (!u_dec.fc_busy) iw_idle <= iw_idle + 1;
+            end else if (int'(fl_rows) > iw_r) iw[6] <= iw[6] + 1;
+            else if (int'(fl_rows) < iw_r || !dma_busy) iw[3] <= iw[3] + 1;
+            else if (int'(d_plane) < int'(u_dec.u_rc.mc_pl) || (int'(d_plane) == int'(u_dec.u_rc.mc_pl) && int'(d_y) <= iw_line)) iw[4] <= iw[4] + 1;
+            else iw[5] <= iw[5] + 1;
+        end
+        if (u_dec.frame_done && u_dec.hdr.allow_intrabc)
+            $display("[ibcwait] since the reset: %0d requests waited; chain before the row's own band %0d, at the next band: that band has the lines %0d, they are in fb2 already %0d (of these three, chain not at work %0d); final, flush not begun %0d, flush before the line %0d, line sent, flush goes on %0d, end %0d",
+                     iw_n, iw[0], iw[1], iw[2], iw_idle, iw[3], iw[4], iw[5], iw[6]);
+    end
+`endif
 endmodule
