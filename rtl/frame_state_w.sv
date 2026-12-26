@@ -83,10 +83,13 @@ module frame_state_w
     localparam int QD = 8;
     qent_t          q [QD];
     logic [3:0]     q_w, q_r;
-    logic           q_empty, q_full;
+    logic           q_empty;
     assign q_empty = (q_w == q_r);
-    assign q_full  = (q_w[2:0] == q_r[2:0]) && (q_w[3] != q_r[3]);
-    assign fs_hold = q_full || (q_w[2:0] + 3'd1 == q_r[2:0] && q_w[3] != q_r[3]);   // one entry spare for the marker
+    // A pop is taken with at most 5 entries in: a block that opens a superblock row goes in with the marker of the row
+    // before (7), and tile_done's marker, which no hold can stop, may follow it (8). (Until 2026-12-25 this compared the
+    // indices and their top bits, which missed 7 entries whenever q_r[2:0] was 0, and left no entry for tile_done: the
+    // oldest entries were overwritten, AV1-22; tb/test_frame_state_w.py.)
+    assign fs_hold = 4'(q_w - q_r) >= 4'd6;
 
     logic [4:0]     sb_shift;
     assign sb_shift = (SB128 != 0 && hdr.sb128) ? 5'd5 : 5'd4;
