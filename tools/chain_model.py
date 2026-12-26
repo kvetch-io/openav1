@@ -128,9 +128,9 @@ def load(fns):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(); p.add_argument("files", nargs="+"); p.add_argument("-D", type=int, default=10); p.add_argument("-F", type=int, default=11); p.add_argument("-K", type=int, default=512)
-    p.add_argument("--loss", type=float, default=0.9); p.add_argument("-x", type=float, default=24400); p.add_argument("--even", action="store_true"); p.add_argument("--tail", action="store_true"); p.add_argument("--ibc", type=float); p.add_argument("--lastK", type=int); p.add_argument("--nocarry", action="store_true"); p.add_argument("-q", action="store_true")
+    p.add_argument("--loss", type=float, default=0.9); p.add_argument("--rowloss", type=float, default=7.05, help="clocks a line lost by the flush of whole rows: 7.05 before K60-263, 0 with it"); p.add_argument("-x", type=float, default=24400); p.add_argument("--even", action="store_true"); p.add_argument("--tail", action="store_true"); p.add_argument("--ibc", type=float); p.add_argument("--lastK", type=int); p.add_argument("--nocarry", action="store_true"); p.add_argument("-q", action="store_true")
     a = p.parse_args(); fs = load(a.files); A = B = 0; w = (-99, "")
     for n, f in fs:
-        o = today(f, tail=a.tail); st = {}; c = columns(f, a.D, a.F, a.K, a.loss, a.x, a.even, a.ibc, a.tail, st, a.lastK, not a.nocarry); A += o; B += c; d = 100 * (c / o - 1); w = max(w, (d, n))
+        o = today(f, a.rowloss, tail=a.tail); st = {}; c = columns(f, a.D, a.F, a.K, a.loss, a.x, a.even, a.ibc, a.tail, st, a.lastK, not a.nocarry); A += o; B += c; d = 100 * (c / o - 1); w = max(w, (d, n))
         if not a.q: print(f"{n:34s} sb {f['sb']:3d} measured {f['end']:9d} today's replay {o:9.0f} columns {c:9.0f} {d:+6.2f} %  held {st['held']:8.0f} chain waits {st['wait']:9.0f} for room {st['room']:7.0f}")
-    print(f"D {a.D} F {a.F} K {a.K} loss {a.loss} extra {a.x:.0f}{' even' if a.even else ''}{' ibc' if a.ibc is not None else ''}{' last band ' + str(a.lastK) if a.lastK else ''}{' whole beats' if a.nocarry else ''}: {len(fs)} frames, all {100 * (B / A - 1):+.2f} %, worst {w[0]:+.2f} % ({w[1]})")
+    print(f"D {a.D} F {a.F} K {a.K} loss {a.loss} extra {a.x:.0f}{' even' if a.even else ''}{' against rows with loss %g' % a.rowloss if a.rowloss != 7.05 else ''}{' ibc' if a.ibc is not None else ''}{' last band ' + str(a.lastK) if a.lastK else ''}{' whole beats' if a.nocarry else ''}: {len(fs)} frames, all {100 * (B / A - 1):+.2f} %, worst {w[0]:+.2f} % ({w[1]})")
