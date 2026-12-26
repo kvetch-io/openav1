@@ -47,6 +47,7 @@ module fc_plane
     output logic [5:0]      bk_row,
     output logic [CW-1:0]   bk_col,
     input  logic [191:0]    bk_data,
+    input  logic            bk_hold = 1'b0,  // no request in this clock
     // mode info for the deblock stage (mi_store, registered reads)
     output logic [MIW-1:0]  rd_row, rd_col,
     input  mi_lf_t          rd_info,
@@ -123,7 +124,7 @@ module fc_plane
     logic signed [6:0] lo_row;
     lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .busy(f_busy),
         .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz,
-        .bk_re, .bk_row, .bk_col, .bk_data, .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk), .in_vpar(fi_vpar), .in_hpar(fi_hpar));
+        .bk_re, .bk_row, .bk_col, .bk_data, .bk_hold, .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk), .in_vpar(fi_vpar), .in_hpar(fi_hpar));
     lf_stream #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW), .SUB(SUB)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0), .sharpness(lh.sharpness),
         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done(),
         .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk),
