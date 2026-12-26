@@ -185,17 +185,25 @@ the whole of recon_top at the decoder's parameters, the store and `edge_line` (`
 timing repair, the worse of two cell numberings. Beside it the same end points in the whole decoder of 32dbc94, where
 the data comes from fb0:
 
-| path | row store | fb0 today |
-|---|---:|---:|
-| bank select register `o_bk[0]` -> blend result `ob_b_pix` | **2.270 ns** | 2.122 ns |
-| `o_bk[0]` -> ipred's edge register `edge_data4_q` | 1.488 ns | 1.388 ns |
-| `o_bk[0]` -> the add's and CfL's registers | 0.827 ns | 0.698 ns |
+| path, from the store's memory or select register | row store, as built (4ce5f99) | first version (d880894) | fb0 today |
+|---|---:|---:|---:|
+| -> blend result `ob_b_pix` | **1.974 ns** (1.926 / 1.974) | 2.270 ns | 2.122 ns |
+| -> ipred's edge register `edge_data4_q` | 1.213 ns | 1.488 ns | 1.388 ns |
+| -> the add's and CfL's registers | 0.635 ns | 0.827 ns | 0.698 ns |
+
+1.974 ns is the worst path out of the store to anything; into the store the worst is 1.485 ns. In the first version one
+select register drove every lane, and its buffers took about 0.55 ns. Now the selects are one-hot and registered with
+the request, a copy a sample lane (768 flip-flops of 12 loads for the group of 4, 192 of 48 loads for the run of 16), and
+the path starts in the memory. The copies are not logically identical (some inverted, some gated), because yosys merges identical
+registers even with `keep`.
 
 The slowest path of the whole decoder today is 2.454 ns, inside `itx2d`; the same path reads 2.307 ns in `rc_rs_top`, so a
-figure of this top may grow by some 6 % in the decoder: 2.270 ns leaves next to nothing. (A smaller top of the store and
-copies of recon_top's logic had given 2.100 ns first: too low, its select register had a lighter load.) About 0.55 ns of
-the path are the buffers behind the one select register. Not in these figures: wires, and a memory's size (every macro
-answers in 0.305 ns, whatever its depth).
+figure of this top may grow by some 6 % in the decoder: 1.974 becomes about 2.10 ns. `recon_top` alone at 32dbc94 needs
+2.295 ns, with the store around it 2.257 / 2.267 (2.307 in the first version). Not in these figures: wires, and a memory's size
+(every macro answers in 0.305 ns, whatever its depth). The synthesis of the whole decoder is still to come.
+
+By itself `fc_rstore` goes from 0.693 to 0.745 ns (the write enables' decode, now with the bank) and from 34 to 80 kNAND2-eq
+of logic, 508 to 1,493 flip-flops (chip check of 4ce5f99 against 32dbc94).
 
 Macro area at the assumption of docs/chip-layout.md (0.6 um2 a bit, 1,000 um2 a macro), bits unchanged at 18.87 Mbit:
 
