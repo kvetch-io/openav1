@@ -55,6 +55,7 @@ module edge_line #(
     input  logic [1:0]      rplane,
     input  logic [FBX-1:0]  rx,
     input  logic [FBY-1:0]  ry,
+    output logic            sel_early,        // sel a clock before the data: the row store need not read (fc_rstore rc_kill)
     output logic            sel,
     output logic [PW-1:0]   rdata,
     output logic [4*PW-1:0] rdata4
@@ -127,6 +128,7 @@ module edge_line #(
         s1 <= re && is_last(rplane, ry); sel <= s1;
         l1 <= rx[1:0]; l2 <= l1;
     end
+    assign sel_early = s1;
     assign rdata4 = q2;
     assign rdata  = q2[l2 * PW +: PW];
 endmodule
