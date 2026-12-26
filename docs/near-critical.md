@@ -1,5 +1,7 @@
 # Near-critical paths across the U200 images (K60-163, 2026-12-03)
 
+> **History (2026-12-25).** Paths of the U200 images of early December. The clock that counts now is the chip's: [4k60-budget.md](4k60-budget.md).
+
 Every decoder-clock endpoint (path groups o0 = clk, o1 = clk2x) within 0.1 ns of failing, or failing, at each image's
 own clock, from the routed checkpoints opened read-only: `tools/timing/near_crit.tcl <dcp> <out> 0.10`, grouped by
 `tools/timing/nc_families.py` (start register -> destination module / cell type / pin, engine, plane, UltraRAM and bit

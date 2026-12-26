@@ -1,5 +1,7 @@
 # Tables for docs/itx-fast.md (K60-135)
 
+> **History (2026-12-25).** Raw tables of 2026-12-02 behind [itx-fast.md](itx-fast.md).
+
 The whole output of `tools/itx_breakdown.py` on 4thTTlsnjFo, taras-YGehldC-PA and SwSsKM61Bi4 (2026-12-02; the command
 is in docs/itx-fast.md, section 1). Card = `~/measure4k/recon_<clip>_u200-k4b490-5e4978b.csv`; everything else is the
 cost model of `tools/recon_whatif.py` over the per-block census.

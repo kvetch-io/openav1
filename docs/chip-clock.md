@@ -1,5 +1,7 @@
 # Chip clock: the three long paths (K60-183)
 
+> **Record of 2026-12.** These three paths are done. The figures that count now are the last row of [checkpoints/chip.csv](checkpoints/chip.csv): 407 MHz, 7.734 million NAND2 equivalents, 386,601 flip-flops, 276.7 Mbit (Nangate45, before layout, commit 32dbc94).
+
 docs/chip-figures.md found that the decoder RTL closes at 143 MHz in Nangate45 (208 MHz in ASAP7) where 4K60 needs
 300-320 MHz, and that only 199 of about 1.5 million endpoints miss 300 MHz, in three blocks: palette syntax, the
 CDEF direction search, and block syntax. This file records what each long path was, what replaced it, and what was

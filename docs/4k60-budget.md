@@ -1,4 +1,4 @@
-# 4K60 budget: the clock the clips need against the clock the RTL reaches (2026-12-07; standing figures and the need table of 2026-12-15, image u200-bcc90-b75c15e)
+# 4K60 budget: the clock the clips need against the clock the RTL reaches (standing figures of 2026-12-25, image u250-k8b29m90-32dbc94)
 
 The goal is 4K at 60 pictures a second on the chip this RTL describes (2026-12-04). The FPGA card is the test bench:
 it runs whole clips bit-exact and counts the clocks every frame takes. This document says what the budget is, where
@@ -34,8 +34,12 @@ other work on the host, see the last point.)
 
 - Reach, before layout: **407 MHz** (392), set by `u_dec/u_rc/u_itx` (inverse transform); then luma deblocking at 427, 433 and 440. No
   endpoint misses 400 MHz (201 did); clk2x worst path 2.156 ns. Margin at k = 4 on these two clips: **3.005** (2.818).
+- **The two halves of the margin are not quite the same decoder.** The card image takes two tile columns an engine (`TPE = 2`); the
+  synthesis takes one (`TPE = 1`, `config.txt` of the run names no `TPE`, and `bin/chip_synth.sh` never sets it). At
+  the commit where both were synthesised the difference was small: 391 against 392 MHz, +0.3 % logic, +1.6 Mbit
+  (`docs/eight-columns.md`). It has not been measured at 32dbc94.
 - Size: **7.734 M NAND2-eq (7.858), 386,601 flip-flops (381,146)**, SRAM 276.7 Mbit (274.3). The area of the memories is in
-  neither figure; `docs/chip-memory-size.md` is the plan for them.
+  neither figure; `docs/chip-memory-size.md` (K60-240, not on main yet) is the plan for them; its steps are in `docs/datasheet.md`.
 - **The AOM test set, 60 frames a stream, 165 streams with the 8 x 4 tilings among them, every one identical to dav1d on the card.** Worst
   need at k = 4 inside the target's 40 Mbit/s: **177 MHz** (231 on 6009c0a, 283 on 17b163d), MINECRAFT with libaom's screen
   tools; margin **2.30**. Next inside it: Tango at 36 Mbit/s 174, FoodMarket2 with 8 x 4 tiles 172. Over all: 204 MHz, FoodMarket2 at
@@ -49,7 +53,7 @@ other work on the host, see the last point.)
   below the worst. Whether that is the decoder or the host is not known (K60-232).
 - **The card's clocks depend on the host.** In this set 24 streams, run in the same four minutes, read up to 87 % slow; they are
   replaced by a second pass. It began 30 s after 12 suites started to compile at once. A higher priority for the host software changes nothing.
-- Not in any figure: layout.
+- Not in any figure: layout. Single blocks were placed at 9a5a3ff (`docs/chip-layout.md`), the decoder was not.
 
 ## What sets the need
 
@@ -96,28 +100,31 @@ So there are two different things to shorten:
    edge preparation 6.1 %, residual add 5.3 % of the clocks; over taras's first five, intra prediction 24.5 %,
    inverse transform 17.0 %, edge 12.4 %, add 11.2 %.
 
-## The levers, in the order the table gives
+## The levers
 
-| lever | what it shortens | state |
-|---|---|---|
-| sign pass over the non-zero coefficients (K60-195) | syntax: 4thTT frame 1 15.05 M -> 12.98 M clocks in the whole decoder, simulation, bit-exact | on `next`, not yet on the card |
-| the vertical sides not held while the transform side works (K60-194) | prediction waits: the model said 172 k / 176 k clocks a frame; measured 13 k / 11 k (0.4 %) on two whole frames | built on a branch, not merged: not worth it |
-| per-block overhead off the block's path | prediction waits: 100 k / 59 k a frame by the same model, unconfirmed | needs a whole-frame simulation before it is believed |
-| three or four blocks in flight | prediction waits: 252 k to 308 k a frame by the same model, unconfirmed | a redesign of the block and transform FSMs; needs a measured bound first |
-| the filter chain's pace: luma CDEF, 11.5 clocks an 8x8 block as built (K60-31, K60-120) | the 1.50 M floor: the need of light streams, 15 to 18 frames of the two heavy clips | measured, no design |
-| engines side by side (K60-176) | syntax on the heavy frames: the four engines take turns today | sized (`docs/entropy-floor.md`, D), not designed |
-| block syntax: the MV stack wait, the clocks around `all_zero` (entropy-floor F) | syntax | measured states, no design |
-| dequantisation, inverse transform, intra prediction (K60-43, K60-135) | work on the heavy frames | candidates priced in `docs/batch8-ranking.md` in the old terms |
+The table of 2026-12-07 that stood here is in git at 8695cce. What became of its rows:
 
-Reach has its own list: the tile engine's `u_lr` and `u_msac` (370, 386 MHz), `u_rc` (389), the filter planes'
-`u_ab0` (392): K60-193.
+| lever | state on 32dbc94 |
+|---|---|
+| sign pass over the non-zero coefficients (K60-195) | in the RTL (`coef_rd`) |
+| engines side by side (K60-176) | built as a deep store behind each engine (`rtl/ev_store.sv`, K60-202) |
+| more than two blocks in flight | built: `NBQ = 4` (`docs/prediction-lookahead.md`) |
+| block syntax: the MV stack wait, the clocks around `all_zero` | two rounds built (`docs/block-syntax-clocks.md`, `docs/tile-engine-loop.md`) |
+| dequantisation, inverse transform, intra prediction | the unrolled transform (`docs/itx-fast.md`), faster intra (`docs/intra-throughput.md`) and the residual beside the prediction (`docs/recon-two-paths.md`) are in; they are still the largest share of the clocks (table above) |
+| vertical sides not held while the transform side works (K60-194) | built on a branch, 0.4 %, not merged |
+| the filter chain's pace, luma CDEF (K60-31, K60-120) | not checked for this revision |
 
-## Memory traffic (arithmetic; carries over from the old budget)
+Reach: the slowest block is the inverse transform at 407 MHz, then luma deblocking at 427 (`chip.csv`). The tile
+engine's paths that led this list on 2026-12-07 (370 and 386 MHz) are gone from it.
+
+## Memory traffic
 
 4K60 4:2:0 is 746.5 M samples a second (3840 x 2160 x 1.5 x 60). The picture is written once: 0.75 GB a second at
 8 bits, 0.94 GB a second as packed 10-bit (51 samples in 64 bytes, `docs/packed-ref.md`). Reference reads are 2 to
 3.4 times the samples written (the filters' margins and compound prediction): 1.5 to 2.5 GB a second at 8 bits, 1.9
-to 3.2 GB a second packed 10-bit. This does not depend on the decoder's clock; it sizes the DRAM interface.
+to 3.2 GB a second packed 10-bit. That is arithmetic. **Measured** on the standing image, as a lower bound: 3.39 GB a second
+for 4thTTlsnjFo and 3.15 for a-KVphGrfgQ (both packed 10-bit), 2.26 for taras-YGehldC-PA (8-bit), at 60 shown pictures a second; the
+other clips and the source are in `docs/datasheet.md`. So the arithmetic range is too low at its top. The traffic does not depend on the decoder's clock; it sizes the DRAM interface.
 
 ## What the need figure leaves out
 
@@ -126,7 +133,7 @@ to 3.2 GB a second packed 10-bit. This does not depend on the decoder's clock; i
   floor of a light frame, above).
 - The clocks are the card's, at 90 MHz with its DDR4 controller. A chip's memory has its own latency in clocks,
   which grows with the chip clock (`docs/chip-figures.md`).
-- Two clips. The other four 4K clips run on the card bit-exact but are not in the ledger's need columns.
+- The ledger `chip.csv` has two clips. The other four YouTube clips are bit-exact too, and the test set's need is in its own table.
 - The Annex E decoder model (K60-181) would state k properly; k = 4 is a working assumption.
 
 ## What real 4K streams look like (measured, small sample)

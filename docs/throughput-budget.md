@@ -1,5 +1,7 @@
 # Throughput budget (first census, 2026-10-23)
 
+> **History (2026-12-25).** Superseded by [4k60-budget.md](4k60-budget.md).
+
 > **2026-11-18.** The frame-wide filter stages (`lf_top`, `cdef_top`, `sr_top`, `lr_top`) and the buffers that existed for
 > them (fb1, the fb0 mirror fb0m, super-resolution's fb0s; `FRAME_WIN1`) were removed when the streaming filter chain
 > became the only filter path (`docs/filter-chain.md`, last section). Today: fb0 = the reconstruction, fb2 = the final

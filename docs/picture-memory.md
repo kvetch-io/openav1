@@ -1,5 +1,7 @@
 # Picture memory for the full decoder (design, 2026-10-23)
 
+> **History (2026-12-25).** The rings it leads to are described in [code-tour.md](code-tour.md), sections 4 to 6.
+
 > **2026-11-18.** The frame-wide filter stages (`lf_top`, `cdef_top`, `sr_top`, `lr_top`) and the buffers that existed for
 > them (fb1, the fb0 mirror fb0m, super-resolution's fb0s; `FRAME_WIN1`) were removed when the streaming filter chain
 > became the only filter path (`docs/filter-chain.md`, last section). Today: fb0 = the reconstruction, fb2 = the final

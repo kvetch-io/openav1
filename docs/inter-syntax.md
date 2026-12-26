@@ -1,5 +1,7 @@
 # Inter frame syntax in RTL (stage 1 of inter prediction)
 
+> **History (2026-12-25).** Stage 2 is long built: pictures of inter frames decode. Superseded by [code-tour.md](code-tour.md) for how it works now.
+
 Status 2026-10-19: `tile_syntax` decodes the block syntax of inter frames (spec 5.11.7 inter_frame_mode_info and
 5.11.23 .. 5.11.33) and emits block records with the inter fields; Argon profile-0 inter streams decode record- and
 symbol-exactly against `tb/tile_model.py` (`tb/test_tile_syntax.py` with the frame sequence). Reconstruction of inter

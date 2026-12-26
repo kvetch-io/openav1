@@ -1,5 +1,7 @@
 # Streamline census: what serves the chip goal (WF-49, Ossipago run 27, 2026-12-07)
 
+> **History (2026-12-25).** Superseded by [README.md](README.md), which lists the documents as they are now.
+
 The goal since 2026-12-04: **4K60 on the delivered chip RTL, 45 nm first**; the FPGA card is the test bench. The
 scoreboard is two numbers and a size: the clock the clips **need** (`tools/chip_buffer.py` on the card's per-frame clock
 counters, k = 4 pictures of head start), the clock the RTL **reaches** (`bin/chip_synth.sh` + `tools/chip_figures.py`,

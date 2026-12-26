@@ -1,5 +1,7 @@
 # What the 4K clips ask of the inverse transform and intra prediction (K60-135)
 
+> **History (2026-12-25).** Counts behind [itx-fast.md](itx-fast.md); the clocks are those of 2026-12-02.
+
 Measurement for K60-132 (make the reconstruction stage small and fast enough to repeat four times). The inverse
 transform (`rtl/itx2d.sv` + `rtl/itx_lvl.sv`) and the intra predictor (`rtl/ipred.sv`) are built around 64x64. This
 census says which transform sizes, types and eob counts, and which prediction sizes and modes, the five 4K clips in

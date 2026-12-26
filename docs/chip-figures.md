@@ -1,5 +1,7 @@
 # Chip figures: the decoder RTL as a standard-cell chip (K60-178)
 
+> **Figures are history (commit fad07b1, 2026-12-05); the method is current.** The figures that count now are the last row of [checkpoints/chip.csv](checkpoints/chip.csv): 407 MHz, 7.734 million NAND2 equivalents, 386,601 flip-flops, 276.7 Mbit (Nangate45, before layout, commit 32dbc94). The flow is on main. The to-do list at the end is of that date. The 28 nm figures were interpolated, never synthesised.
+
 This is the first measurement of openav1's RTL as silicon rather than as an FPGA image: gate count, memory,
 flip-flops and pre-layout clock, using open-source tools and open libraries. The design is `main` at fad07b1 in the
 configuration of the standing card image u200-k4b790-5de5f28:
