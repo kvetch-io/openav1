@@ -46,7 +46,6 @@ The block's figure is at its default parameters, which differ from the decoder's
 lists them): good for before / after, not for the decoder's clock."""
 import argparse
 import datetime
-import fcntl
 import os
 import re
 import shutil
@@ -71,7 +70,9 @@ GB.update(dict.fromkeys("""ipred lf_stream blk_syntax mv_mem blk_ctx lr_sgr_f lr
     warp_setup cfl mv_stack itx_row coef_rd msac sym_path sym_seq rec_fifo ev_store pace_cnt pal_syntax lr_syntax lf_edge lf_feed
     lf_filt cdf_store""".split(), 2))
 GB_UNKNOWN = 8          # a block without a measured peak
+TAG = f'p{os.getpid()}'       # this check's own checkouts, ramq names and run directories
 out_lines = []
+checkouts = []
 
 
 def say(s):
@@ -84,6 +85,8 @@ def git(*a, cwd=ROOT):
 
 
 def abort(why):
+    if checkouts:             # jobs of this check may still be using them
+        say(f"checkouts left behind, for 'git worktree remove': {' '.join(checkouts)}")
     say(f"CHIP_CHECK_ABORT {why}")
     finish(1)
 
@@ -150,9 +153,11 @@ def worse(runs):
 def checkout(commit):
     """a detached checkout of <commit> with THIS checkout's flow (bin/chip_synth.sh, synth/chip/) laid over it, so
     that both sides are synthesised by the same flow; the side's own fpga/u200/build.sh --sources lists its files"""
-    wt = os.path.join(CHK, f'wt-{commit}')
-    if not os.path.exists(os.path.join(wt, '.git')):
-        git('worktree', 'add', '-q', '--detach', wt, commit)
+    wt = os.path.join(CHK, f'wt-{commit}-{TAG}')
+    if wt in checkouts:
+        return wt
+    git('worktree', 'add', '-q', '--detach', wt, commit)
+    checkouts.append(wt)
     if '--sources' not in open(os.path.join(wt, 'fpga', 'u200', 'build.sh')).read():
         abort(f"{commit}: its fpga/u200/build.sh has no --sources (older than 53f3035): bin/chip_synth.sh cannot list its files")
     shutil.copy2(os.path.join(ROOT, 'bin', 'chip_synth.sh'), os.path.join(wt, 'bin', 'chip_synth.sh'))
@@ -176,10 +181,8 @@ def main():
         abort(f"cannot resolve {a.ref} / {a.base or 'merge-base with main'}: {e.stderr.strip()}")
     a.out = a.out or os.path.join(CHK, f'{sha}.txt')
     os.makedirs(CHK, exist_ok=True)
-    # one check at a time: two checks share the base checkout (wt-<base>, removed at the end) and the ramq job names
-    # of the base side, so `batch.sh add a b` would have the first to finish pull the checkout from under the other
-    lock = open(os.path.join(CHK, ".lock"), "w")
-    fcntl.flock(lock, fcntl.LOCK_EX)
+    # checks run side by side: each has its own checkouts, job names and run directories (TAG). Until 2026-12-25 one lock
+    # covered a whole check, and four small ones waited 4.5 h without a word behind one that waited for memory (WF-97).
     say(f"chip check of {a.ref} ({sha}) against {base}, {a.lib}, {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}")
     files = [f for f in git('diff', '--name-only', base, sha, '--', 'rtl').split() if f.endswith(('.sv', '.v'))]
     srcs = {os.path.basename(x) for x in subprocess.run([os.path.join(ROOT, 'fpga', 'u200', 'build.sh'), '--sources'],
@@ -220,8 +223,8 @@ def main():
             wt = checkout(side)
             runs = []
             for i, start in enumerate(NUMBERINGS, 1):
-                run = os.path.join(CHK, f'{m}-{a.lib}-{side}-n{i}')
-                name = f'{a.name_prefix}{m}-{side}-n{i}'
+                run = os.path.join(CHK, f'{m}-{a.lib}-{side}-{TAG}-n{i}')
+                name = f'{a.name_prefix}{m}-{side}-{TAG}-n{i}'
                 cmd = [ramq, 'run', '-', '--base-gb', str(GB.get(m, GB_UNKNOWN)), '--per-worker-gb', '0', '--max-width', '1',
                        '--label', 'chip-synth', '--name', name, '--detach', '--log', run + '.log', '--',
                        os.path.join(wt, 'bin', 'chip_synth.sh'), m, '--lib', a.lib, '--no-repair-timing', '--out', run]
@@ -251,7 +254,7 @@ def main():
         except (OSError, ValueError, KeyError) as e:
             abort(f"{m} at {side}: {e}")
         r = {'module': m, 'rtl_tree': trees[side], 'commit': side, 'lib': a.lib, **fig,
-             'run': os.path.join(CHK, f'{m}-{a.lib}-{side}-n*'),
+             'run': os.path.join(CHK, f'{m}-{a.lib}-{side}-{TAG}-n*'),
              'written': f'{datetime.datetime.now().astimezone():%Y-%m-%d %H:%M}'}
         new = not os.path.exists(REC)
         with open(REC, 'a') as f:
@@ -282,10 +285,8 @@ def main():
             f"{b['nand2_k']} / {n['nand2_k']} | {b['ff']} / {n['ff']} | {v} |")
     say('')
     say(f"CHIP_CHECK {sha}: {len(mods)} modules, {len(slower)} slower" + (': ' + '; '.join(slower) if slower else ''))
-    for side in (base, sha):
-        wt = os.path.join(CHK, f'wt-{side}')
-        if os.path.exists(wt):
-            subprocess.run(['git', 'worktree', 'remove', '--force', wt], cwd=ROOT, capture_output=True)
+    for wt in checkouts:
+        subprocess.run(['git', 'worktree', 'remove', '--force', wt], cwd=ROOT, capture_output=True)
     finish(3 if slower else 0)
 
 
