@@ -180,21 +180,22 @@ Each step leaves a decoder that passes everything. fb0 stays alive as the refere
 | 5 | Delete fb0 from synthesis, with `frame_mem_uram_w`, `frame_mem_uram_pc`, the window hold and its counter (`H_fb0_window`). `FRAME_WIN` becomes a yes/no | Nightly, netlist replay (gate), the new memory list |
 
 **Step 2 as built, and its first clock figure (K60-254, 2026-12-25).** `fc_rstore` has four banks a plane and the read
-port; the data goes to `dec_top`'s comparison only. For the clock, a throw-away branch (`k60-254-path`) has a small top,
-`rs_path_top`: the store, `edge_line`, `ipred` and `cfl` as they are, recon_top's edge and blend logic copied, registers
-at both ends. Nangate45, before layout, no timing repair, the same in both cell numberings:
+port; the data goes to `dec_top`'s comparison only. For the clock, a throw-away branch (`k60-254-path`) has a top with
+the whole of recon_top at the decoder's parameters, the store and `edge_line` (`rc_rs_top`). Nangate45, before layout, no
+timing repair, the worse of two cell numberings. Beside it the same end points in the whole decoder of 32dbc94, where
+the data comes from fb0:
 
-| path | needs |
-|---|---:|
-| bank select register `o_bk[0]` -> blend result register | 2.100 ns |
-| memory output -> blend result register | 1.927 ns |
-| `o_bk[0]` -> ipred's edge register `edge_data4_q` | 1.381 ns |
-| memory output -> `edge_data4_q` | 1.208 ns |
-| `o_bk[0]` -> the add's and CfL's registers | 0.858 ns |
-| **today's slowest path in the decoder** (32dbc94, inside `itx2d`) | **2.454 ns** |
+| path | row store | fb0 today |
+|---|---:|---:|
+| bank select register `o_bk[0]` -> blend result `ob_b_pix` | **2.270 ns** | 2.122 ns |
+| `o_bk[0]` -> ipred's edge register `edge_data4_q` | 1.488 ns | 1.388 ns |
+| `o_bk[0]` -> the add's and CfL's registers | 0.827 ns | 0.698 ns |
 
-Not in these figures: wires, and a memory's size (every macro answers in 0.305 ns, whatever its depth). The run with the
-whole of recon_top (`rc_rs_top`, same branch) is to confirm them.
+The slowest path of the whole decoder today is 2.454 ns, inside `itx2d`; the same path reads 2.307 ns in `rc_rs_top`, so a
+figure of this top may grow by some 6 % in the decoder: 2.270 ns leaves next to nothing. (A smaller top of the store and
+copies of recon_top's logic had given 2.100 ns first: too low, its select register had a lighter load.) About 0.55 ns of
+the path are the buffers behind the one select register. Not in these figures: wires, and a memory's size (every macro
+answers in 0.305 ns, whatever its depth).
 
 Macro area at the assumption of docs/chip-layout.md (0.6 um2 a bit, 1,000 um2 a macro), bits unchanged at 18.87 Mbit:
 
