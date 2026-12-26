@@ -1,5 +1,7 @@
 # Reconstruction-stage what-if over whole clips (K60-136)
 
+> **History (2026-12-25).** A model of designs that were since built or dropped; see [recon-two-paths.md](recon-two-paths.md) and [itx-fast.md](itx-fast.md).
+
 Measurement for K60-132 / K60-136: which design of the reconstruction stage (inverse transform `rtl/itx2d.sv` +
 `rtl/itx_lvl.sv`, intra predictor `rtl/ipred.sv`, FSM `rtl/recon_top.sv`) saves the most clocks, ranked over every
 frame of the five 4K clips, not one frame. Today's design = the standing image u200-k4rb80-3bc7c9a.

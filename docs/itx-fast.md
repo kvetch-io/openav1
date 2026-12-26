@@ -46,7 +46,8 @@ context. Nothing here was run on the card and nothing predicts fps.
 - Cost rules: the header of `tools/recon_whatif.py`. `--base tools/recon_candidates/T_landed.json` is the design of
   the image whose counters are read. New rules for this ticket: `itx_pipe`, `itx_dc` / `itx_dc_rect`, `itx_col_flat`,
   `itx_fixed`, `dq_tail`, `itx_engines`, `itx_load_k` / `itx_store_k`, `itx_unrolled`, `itx_row_hidden`.
-- `tools/itx_breakdown.py` prints everything below; its whole output is `docs/itx-fast-tables.md`.
+- `tools/itx_breakdown.py` prints everything below; its whole output of 2026-12-02 was
+  `docs/itx-fast-tables.md` (removed: `git show 32dbc94:docs/itx-fast-tables.md`).
 
       python3 tools/itx_breakdown.py ~/fork/run15/4thTTlsnjFo ~/itx/taras-YGehldC-PA ~/fork/run15/SwSsKM61Bi4 \
         --recon-csv-dir ~/measure4k --image u200-k4b490-5e4978b --base tools/recon_candidates/T_landed.json \

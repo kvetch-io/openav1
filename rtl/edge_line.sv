@@ -1,7 +1,7 @@
 // Unfiltered copy of each superblock row's last line (2026-11-13). Intra prediction of superblock row r+1 reads its
 // above row from row r's last line as reconstructed; the deblocking filter's vertical edges change that line in
 // place. With this copy the edge reads no longer need the frame memory's version, so deblocking of row r can start
-// as soon as row r is decoded instead of waiting for row r+1 (dec_top's frame sequencer, lf_ok).
+// as soon as row r is decoded instead of waiting for row r+1 (dec_top's frame sequencer, fc_ok).
 // Every reconstruction write to a last line (y + 1 a multiple of the plane's superblock height) is mirrored here;
 // two copies, by the parity of the superblock row, so that row r+1 writing its own last line never replaces a
 // sample of row r that a later block of row r+1 still reads (a 32x64 block's top-left neighbour lies under the

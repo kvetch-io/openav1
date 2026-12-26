@@ -1,12 +1,37 @@
-# Streaming filter chain: a proposal (2026-11-13)
+# The streaming filter chain
 
-Status: **built, and since 2026-11-18 the decoder's only filter path** (the last section; the text between is the
-proposal and the build log as written at the time). It follows from `docs/4k60-budget.md`: the three in-loop filters are
-frame-wide, 4 to 8 times short of 4K60, and built on a frame-memory port that cannot pass 4 samples a clock.
+Status: **built, and since 2026-11-18 the decoder's only filter path.** The first section says how it is now. From "The proposal" on,
+this is the proposal of 2026-11-13 and the build log, as written at the time: "not built", "not in the decoder" and the
+FPGA figures there are of those days.
+
+## As it is now (2026-12-25, commit 32dbc94)
+
+```
+reconstruction -> fb0 (ring of 5 superblock rows; only reconstruction reads it)
+              \-> fc_rstore (mirror of the same writes)
+                    -> fc_top: one fc_plane for each of Y, U, V
+                         deblocking (lf_feed, lf_stream) -> CDEF (cdef_stream) -> super-resolution (sr_stream)
+                         -> loop restoration (lr_stream; stripe borders in lr_bconv, sr_stream, lr_bstore)
+                    -> fc_out -> fb2 (ring of 3 superblock rows) -> flush to DRAM
+```
+
+- `dec_top.sv` starts the chain for a superblock row when every tile column has reconstructed it. The next row need not
+  be ready: `edge_line.sv` keeps the unfiltered last line that its prediction reads.
+- Each plane has its own copy of the block information (`mi_store.sv`).
+- All stages always run. A filter that is switched off passes the samples through.
+- Every stage finishes a row shifted up by the lines it still needs from below, and keeps those lines until the next row.
+- Logic: 2,348 k NAND2 equivalents for `fc_top`, 30 % of the decoder; luma 1,001 k, each chroma plane 672 k (Nangate45, before
+  layout, `tools/chip_figures.py`). It was 3,705 k before the work in [filter-chain-gates.md](filter-chain-gates.md).
+- On light frames the chain set the floor: about 1.50 M clocks a 2160p frame, paced by luma CDEF (read on an image
+  of 2026-12-07, not repeated).
+- What the plan below hoped for and did not get: fb0 was not replaced by the row store, and fb2 is still there. Removing
+  fb0 is part of the memory plan ([datasheet.md](datasheet.md)).
+
+# The proposal (2026-11-13) and the build log
 
 ## What changes
 
-Today:
+Today (2026-11-13):
 
 ```
 tile engines -> fb0 (window, 5 superblock rows) <-> deblock (in place)

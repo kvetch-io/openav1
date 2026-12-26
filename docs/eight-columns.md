@@ -1,5 +1,7 @@
 # Eight tile columns: eight engines, or four that take two tiles each (K60-179)
 
+> **2026-12-25.** The two items under "Not done yet" are done: the netlist replay with `TPE = 2` gave 0 mismatches in all eight recordings (`pf_gateb27tpe2c.txt`), and eight-column streams decode bit-exact on the card ([4k60-budget.md](4k60-budget.md)).
+
 Status 2026-12-24: design (b) was chosen and is built, in simulation. Four engines take two tiles each
 (`tile_syntax`, `tile_engines`, `dec_top`, `dec_host` with `TPE = 2`), the host pairs the columns by coded size, and the
 first 8-column 2160p frames are bit-exact through `dec_host` (section 13). An image is built with `build.sh --tpe 2`.

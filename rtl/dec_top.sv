@@ -24,7 +24,7 @@ module dec_top
     parameter int TE = 1,                     // tile engines: the tile columns of a tile row decoded at once (rtl/tile_engines.sv)
     parameter int TPE = 1,                   // tile columns an engine takes in turn, 1 or 2 (tile_engines TPE, K60-179): TE x TPE lanes
     parameter int REF_RING = 16,             // ref_fetch line buffers (recon_top REF_RING; the U200 build's U200_REF_RING)
-    parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (recon_top HW8, K60-153)
+    parameter int HW8 = 0,                   // 0: reference patches four words a cycle; 1, 2: eight (recon_top HW8: 1 filters eight too, 2 four groups)
     parameter int PK10 = 0,                  // 1: the reference fetches read packed 10-bit pictures too (recon_top PK10, docs/packed-ref.md, K60-164)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (recon_top RCH2, K60-162)
     parameter int CQ_DEPTH = 16384,          // per tile engine: entries of the coefficient store (coef_rd, K60-201)
@@ -121,7 +121,7 @@ module dec_top
     input  logic [TE*TPE*MIW-1:0] col_start,       // MiColStart / MiColEnd per lane
     input  logic [TE*TPE*MIW-1:0] col_end,
     input  logic [TE*TPE*$clog2(TE * TPE > 1 ? TE * TPE : 2)-1:0] lane_order = '0,   // the lanes from left to right (tile_engines); 0: as
-                                                   //    numbered, right for one tile an engine (dec_host has no register for it yet)
+                                                   //    numbered, right for one tile an engine (dec_host LANE_ORDER, 0x340)
     output logic              tile_busy,
     output logic              tile_done,           // syntax finished and every block reconstructed (1-cycle pulse)
     output logic              tile_done_lvl,       // same, held until the next tile_start (for slow pollers)
@@ -575,7 +575,7 @@ module dec_top
     if (FRAME_URAM != 0 && FRAME_WIN > 0 && FRAME_WIN < 3) begin : g_win_depth
         $error("dec_top: FRAME_WIN must be 0 (the whole picture) or at least 3 superblock rows");
     end
-    assign unsupported = ts_unsup || win_unsup || mc_unsup || mem_err || pj_err || fsl_err;   // mc_unsup: an inter feature beyond stage 2a; mem_err: a failed reference read
+    assign unsupported = ts_unsup || win_unsup || mc_unsup || mem_err || pj_err || fsl_err;   // mc_unsup: two references with compound type INTRA (recon_top); mem_err: a failed reference read
     always_ff @(posedge clk) begin
         row_final <= 1'b0;
         if (rst || frame_start) begin

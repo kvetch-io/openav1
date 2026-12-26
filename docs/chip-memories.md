@@ -1,5 +1,7 @@
 # Chip memories: the arrays the RTL reads asynchronously (K60-184)
 
+> **Record of 2026-12.** Branch `k60-mem` is merged, and the whole decoder has been synthesised since. The figures that count now are the last row of [checkpoints/chip.csv](checkpoints/chip.csv): 407 MHz, 7.734 million NAND2 equivalents, 386,601 flip-flops, 276.7 Mbit (Nangate45, before layout, commit 32dbc94).
+
 docs/chip-figures.md measured the decoder at 21.86 M NAND2-equivalents and 1,518,692 flip-flops as written
 (Nangate45), and at 8.37 M and 269,050 if every array that is read asynchronously were a memory macro. On the FPGA
 such an array is LUT RAM; in a standard-cell chip it is flip-flops and read multiplexers, because a compiled SRAM

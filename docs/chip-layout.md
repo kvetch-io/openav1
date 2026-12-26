@@ -1,5 +1,7 @@
 # Chip figures after layout: the blocks placed (K60-185)
 
+> **Record of commit 9a5a3ff.** Still the only layout figures there are. The figures that count now are the last row of [checkpoints/chip.csv](checkpoints/chip.csv): 407 MHz, 7.734 million NAND2 equivalents, 386,601 flip-flops, 276.7 Mbit (Nangate45, before layout, commit 32dbc94).
+
 docs/chip-figures.md gives the decoder's clock **before layout**: 370 MHz in Nangate45 at commit 9a5a3ff (2.703 ns,
 synthesis and OpenSTA with pin loads only: no wires, no clock tree). This file measures what placement, a clock tree
 and global routing take from that, block by block, on the same commit. It does not contain a placed decoder (see

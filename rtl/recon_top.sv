@@ -1,11 +1,12 @@
-// Intra reconstruction stage: consumes the syntax decoder's block records (blk_info / blk_rec), transform-block
+// Reconstruction stage, intra and inter: consumes the syntax decoder's block records (blk_info / blk_rec), transform-block
 // records (tx_rec, with the block's non-zero coefficients popped from the engine's coefficient store: cq_pop /
 // cq_data) and palette colour maps
 // (pm_*), and produces the pre-loop-filter picture in the frame buffer (fb_*), following spec 7.11 / 7.12:
 //   per transform block, in order:  prediction  ->  dequant -> inverse transform -> add  ->  BlockDecoded update
 //     prediction = palette (7.11.4) | edge preparation (7.11.2.1, reads the frame buffer) + ipred (7.11.2)
 //                  [+ CfL (7.11.5): load the reconstructed luma region and the DC prediction, run cfl]
-// Slow-and-correct first version: one pixel (or one coefficient) per cycle or two, no overlap between stages.
+// An inter block is predicted (7.11.3) before its transform blocks are added. The stages overlap: a block's
+// transform runs while the one before is predicted or added (K60-212, K60-218: see xt below).
 // Events arrive through rec_fifo in decode order (superblock start, block record, transform blocks); a
 // transform block's record is popped when it is taken, and its coefficients are popped as they are dequantised.
 //
@@ -31,8 +32,8 @@ module recon_top
                                              //    block copy source row still in the ring is read from fb0, an older one from DDR
     parameter int REF_RING = 16,             // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
                                              //    speed on one engine; 8 closes two engines at 100 MHz on the U200, 2026-11-08)
-    parameter int HW8 = 0,                   // 1: the reference patches are written and filtered horizontally eight words a
-                                             //    cycle (ref_fetch / mc_filt / mc_lane HW8, K60-153); 0: four
+    parameter int HW8 = 0,                   // reference patches (ref_fetch / mc_filt / mc_lane HW8): 0: four words a cycle; 1: eight, written and
+                                             //    filtered horizontally (K60-153); 2: eight written, the filter still makes four groups a cycle (K60-94)
     parameter int PK10 = 0,                  // 1: both reference fetches read packed 10-bit pictures too (ref_pk10 / cur_pk10,
                                              //    ref_fetch PK10, docs/packed-ref.md, K60-164); 0: the two inputs are ignored
     parameter int RCH2 = 0,                  // 1: a read channel per fetcher (K60-162): this module's reference fetch on m_axi_*,
@@ -142,7 +143,7 @@ module recon_top
     output logic        fb4d_we,
     output logic [FBX-1:0] fb4d_x,
     output logic [47:0] fb4d_wdata,
-    // ---- inter prediction (stage 2a, docs/inter-syntax.md / the design note §8): the inter header, the reference
+    // ---- inter prediction (stage 2a, docs/code-tour.md section 4 / the design note §8): the inter header, the reference
     //      slot table (software: REF_SLOT, the slots' plane bases / strides / sizes) and the AXI read master of ref_fetch
     input  ihdr_t       ihdr,
     input  logic [20:0] ref_slot,             // slot of LAST_FRAME + i at [3i +: 3]
@@ -154,7 +155,7 @@ module recon_top
     input  logic [215:0] cur_planes,          // the current picture's flush layout, plane p: {stride[31:0], base[39:0]} at [72p +: 72]
     input  logic        cur_fmt16,            //    (intra block copy sources the window has already flushed)
     input  logic        cur_pk10,             //    and whether its flush is packed (PK10 builds)
-    output logic        mc_unsup,             // sticky: an inter block used a feature beyond stage 2a (masks, OBMC, warp, scaled references)
+    output logic        mc_unsup,             // sticky: a block with two references came with compound type INTRA (3), which no legal stream has. Masks, OBMC, warp and scaled references are built
     output logic          mem_err,              // sticky: a reference read answered with an AXI error (ref_fetch err); the picture is not trustworthy
     input  logic [6:0]    perf_sel,             // the cycle counter to read: [6] = 1 a motion-compensation counter [4:0]; else [5] = 1 a block-FSM state, 0 a transform-FSM state; [4:0] the state
     output logic [31:0]   perf_val,             // its count since the last reset (registered; valid two clocks after perf_sel settles)

@@ -1,7 +1,7 @@
 // Host interface for the FPGA builds: an AXI4-Lite register file around dec_top, so that software on the PS
-// (or a JTAG master) drives the decoder the way tb/test_dec_top.py does: headers and CDF defaults written
-// into registers, tile bytes pushed into a FIFO, stage starts pulsed, done bits polled, the picture read back
-// one sample at a time through the frame memory's host port. Everything runs on clk (the AXI clock is the
+// (or a JTAG master) drives the decoder the way tb/test_dec_host_inter.py does: headers and CDF defaults written
+// into registers, tile bytes pushed into a FIFO, the frame and its tiles started, done bits polled. The picture
+// leaves by the row flush alone, into external memory. Everything runs on clk (the AXI clock is the
 // decoder clock; the PS side's own clock domain crossing is in its interconnect). Register map (byte offsets,
 // 32-bit words; the words of a wide field are little-endian: word 0 = bits 31:0):
 //   0x000 ID        R   32'hA71D_0001
@@ -113,7 +113,7 @@ module dec_host
     parameter int SB128 = 0,                 // 1: the window build takes 128x128 superblocks (dec_top SB128; CFG bit 1)
     parameter int TE = 1,                     // tile engines (dec_top TE; CFG[27:24]): the tile columns of a tile row decoded at once
     parameter int REF_RING = 16,             // ref_fetch line buffers (dec_top REF_RING)
-    parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (dec_top HW8, K60-153)
+    parameter int HW8 = 0,                   // 0: reference patches four words a cycle; 1, 2: eight (dec_top HW8)
     parameter int TPE = 1,                   // tile columns an engine can take in turn, 1 or 2 (dec_top TPE; CFG[31:28] + 1)
     parameter int PK10 = 0,                  // 1: packed 10-bit reference pictures (dec_top PK10, docs/packed-ref.md, K60-164; CFG bit 3)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)

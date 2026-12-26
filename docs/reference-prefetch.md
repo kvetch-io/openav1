@@ -9,7 +9,7 @@ not bandwidth: `ref_fetch` reads a prediction unit's patch one row at a time wit
 card's AXI interconnect and the DDR4 controller, serially. This note measures that and lays out the fix in steps
 that keep the decoder bit-exact at every commit. The TE=2 census of the same day (301 of 764 Argon profile-0 streams
 fully on the card, 0 differ) does not change any of it: the fetch path is shared by both engines. Companion notes: `docs/picture-memory.md` (the memory plan;
-its §4 is the bandwidth half of this), `docs/throughput-budget.md`, the inter note §7.
+its §4 is the bandwidth half of this), `docs/4k60-budget.md`, the inter note §7.
 
 ## 1. What the fetch engine does today (rtl/ref_fetch.sv, recon_top B_MC_FETCH)
 

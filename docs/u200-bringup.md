@@ -1,5 +1,7 @@
 # Alveo U200 bring-up: the decoder behind PCIe
 
+> **History (2026-12-25).** Written before the card came. Superseded by [bin/README.md](../bin/README.md) and the scripts in `fpga/u200/`.
+
 Status (2026-10-23): **flow works, first bitstream built, no card yet** (arrives the week of 2026-10-26 with the
 P620's RAM). Build 1 (`u200a-4fd1001`, 100 MHz, 1080p window, intra core): synthesis 8 min, implementation 65 min
 on atium, routed with no errors, 186.7k LUT in all (decoder 106.8k, 54 URAM, 286 DSP; XDMA, DDR4 controller and
