@@ -171,10 +171,10 @@ if os.environ.get("FB2_PROBE") == "1":
     sources.append(ROOT / "tb" / "fb2_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
 # REG_PROBE=1: tb/reg_tap_chk.sv bound into dec_host: a tap with each block's groups beside the decoder, compared with dec_host's own
-# registers at every start (docs/chip-registers.md, K60-236). 2: with a fault that must end the run
-if os.environ.get("REG_PROBE") in ("1", "2"):
+# registers at every start (docs/chip-registers.md, K60-236). 2, 3: with a fault that must end the run
+if os.environ.get("REG_PROBE") in ("1", "2", "3"):
     sources += [ROOT / "rtl" / "reg_bus_pkg.sv", ROOT / "rtl" / "reg_tap.sv", ROOT / "tb" / "reg_tap_chk.sv"]
-    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + (["-DREG_PROBE_FAULT=1"] if os.environ["REG_PROBE"] == "2" else [])
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + [f"-DREG_PROBE_FAULT={int(os.environ['REG_PROBE']) - 1}"]
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":

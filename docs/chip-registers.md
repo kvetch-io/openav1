@@ -102,7 +102,8 @@ synthesised on its own. Not tried yet.
 - `tb/reg_tap_chk.sv`, one beside each tap: the start and reset pulses in every clock, the whole copy at every start, against what `dec_host` had when it gave that start. `$fatal` at the first difference.
   The start pulse has to be compared too: a tap that is one clock late has all its registers in time, because two writes are two clocks apart.
 - **Before the wiring** (`REG_PROBE=1` in `tb/runner.py`): six taps with the blocks' groups run beside a decoding `dec_host` and are compared with the registers it works from. Suite `dec_host_regprobe`.
-  `dec_host_regprobe_fault` puts one more register into the bus of one tap, and passes only if the check ends the run.
+  First run, on two clips: 10 frames bit-exact, each tap equal at all 40 starts. `dec_host_regprobe_late` puts one more register into the bus of one tap, `dec_host_regprobe_bit` turns one bit of
+  one of its registers over; each passes only if the check ends the run.
 - **After it** `dec_host` keeps today's registers for simulation only, as the other side of the comparison.
 - `tb/test_reg_tap.py`, the module alone against a second model written from the register map, every bit in every clock: random writes to all 1,024 addresses with all byte
   enables, resets of both kinds; two frames with a soft reset between, the second without the registers the host leaves alone; a bus with one more register, which must fail.

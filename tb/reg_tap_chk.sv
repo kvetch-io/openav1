@@ -3,7 +3,8 @@
 // it gave that start. $fatal at the first difference. It is to stay when the taps are wired in, one beside each tap.
 // reg_tap_probe (REG_PROBE=1 in tb/runner.py) is the rehearsal before the wiring: bound into dec_host it builds the bus from
 // dec_host's writes and a tap with each block's groups beside the decoder, which goes on using its own registers.
-// REG_PROBE=2 puts one more register into the bus of one tap (uch): the check must end the run.
+// Two faults, each in one tap (uch), and the check must end the run: REG_PROBE=2 puts one more register into its bus (seen by the
+// reset, the first thing a host writes), REG_PROBE=3 turns one bit of one register of its LH window over (seen at the next start).
 module reg_tap_chk
     import reg_bus_pkg::*;
 #(
@@ -49,10 +50,14 @@ module reg_tap_probe
     input logic clk, input logic aresetn, input logic do_write, input logic [9:0] wi, input logic [31:0] w_d, input logic [3:0] w_s,
     input logic srst, input logic [7:0] start, input reg_vals_t r
 );
-    reg_bus_t bus, bus_late;
+    reg_bus_t bus, bus_late, bus_f;
     always_ff @(posedge clk) begin
         bus <= '{rstn: aresetn, v: do_write, a: wi, be: w_s, d: w_d};
         bus_late <= bus;
+    end
+    always_comb begin
+        bus_f = (FAULT == 1) ? bus_late : bus;
+        if (FAULT == 2 && bus.a == 10'h040) bus_f.d[0] = !bus.d[0];
     end
     // the blocks of docs/chip-registers.md's table that have a tap
     localparam int N = 6;
@@ -65,7 +70,7 @@ module reg_tap_probe
     localparam string NM [N] = '{"ts", "rcg", "yg", "uch", "pj", "teg"};
     for (genvar i = 0; i < N; i++) begin : g
         logic [7:0] t_start; logic t_rst; reg_vals_t v;
-        reg_tap #(.KEEP(KP[i]), .NL(NL), .TPE(TPE)) u_tap (.clk, .bus((FAULT != 0 && i == 3) ? bus_late : bus), .v, .start(t_start), .rst(t_rst));
+        reg_tap #(.KEEP(KP[i]), .NL(NL), .TPE(TPE)) u_tap (.clk, .bus((i == 3) ? bus_f : bus), .v, .start(t_start), .rst(t_rst));
         reg_tap_chk #(.NAME(NM[i]), .KEEP(KP[i])) u_chk (.clk, .aresetn, .srst, .start, .r, .t_start, .t_rst, .v);
     end
 endmodule
