@@ -1,124 +1,124 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1090" font-family="sans-serif"><rect width="1000" height="1090" fill="#fff"/>
 <rect x="0.5" y="0.5" width="999" height="999" fill="#eee" stroke="#222"/>
-<rect x="7.4" y="829.3" width="228.0" height="163.3" fill="#c9dcc4" stroke="#345"><title>ts0: tile engine 0</title></rect>
-<text x="121.4" y="892.5" font-size="24.0" text-anchor="middle" fill="#111">ts0</text>
-<text x="121.4" y="918.9" font-size="16.8" text-anchor="middle" fill="#111">3.35 mm2</text>
-<text x="121.4" y="945.3" font-size="16.8" text-anchor="middle" fill="#111">2.3 Mbit</text>
-<rect x="7.4" y="663.9" width="228.0" height="163.3" fill="#c9dcc4" stroke="#345"><title>ts1: tile engine 1</title></rect>
-<text x="121.4" y="727.0" font-size="24.0" text-anchor="middle" fill="#111">ts1</text>
-<text x="121.4" y="753.4" font-size="16.8" text-anchor="middle" fill="#111">3.35 mm2</text>
-<text x="121.4" y="779.8" font-size="16.8" text-anchor="middle" fill="#111">2.3 Mbit</text>
-<rect x="7.4" y="498.5" width="228.0" height="163.3" fill="#c9dcc4" stroke="#345"><title>ts2: tile engine 2</title></rect>
-<text x="121.4" y="561.7" font-size="24.0" text-anchor="middle" fill="#111">ts2</text>
-<text x="121.4" y="588.1" font-size="16.8" text-anchor="middle" fill="#111">3.35 mm2</text>
-<text x="121.4" y="614.5" font-size="16.8" text-anchor="middle" fill="#111">2.3 Mbit</text>
-<rect x="7.4" y="333.1" width="228.0" height="163.3" fill="#c9dcc4" stroke="#345"><title>ts3: tile engine 3</title></rect>
-<text x="121.4" y="396.2" font-size="24.0" text-anchor="middle" fill="#111">ts3</text>
-<text x="121.4" y="422.6" font-size="16.8" text-anchor="middle" fill="#111">3.35 mm2</text>
-<text x="121.4" y="449.0" font-size="16.8" text-anchor="middle" fill="#111">2.3 Mbit</text>
-<rect x="373.3" y="771.8" width="88.9" height="129.1" fill="#bcd4ea" stroke="#345"><title>itx: inverse transform</title></rect>
-<text x="417.8" y="820.1" font-size="21.2" text-anchor="middle" fill="#111">itx</text>
-<text x="417.8" y="843.4" font-size="14.8" text-anchor="middle" fill="#111">1.05 mm2</text>
-<text x="417.8" y="866.7" font-size="14.8" text-anchor="middle" fill="#111">0.1 Mbit</text>
-<rect x="373.3" y="903.0" width="88.9" height="89.6" fill="#bcd4ea" stroke="#345"><title>ip: intra prediction</title></rect>
-<text x="417.8" y="931.5" font-size="21.2" text-anchor="middle" fill="#111">ip</text>
-<text x="417.8" y="954.8" font-size="14.8" text-anchor="middle" fill="#111">0.73 mm2</text>
-<text x="417.8" y="978.1" font-size="14.8" text-anchor="middle" fill="#111">214 k cells</text>
-<rect x="464.4" y="771.8" width="92.9" height="220.8" fill="#bcd4ea" stroke="#345"><title>mc: luma motion compensation filter</title></rect>
-<text x="510.8" y="865.2" font-size="22.1" text-anchor="middle" fill="#111">mc</text>
-<text x="510.8" y="889.5" font-size="15.5" text-anchor="middle" fill="#111">1.86 mm2</text>
-<text x="510.8" y="913.8" font-size="15.5" text-anchor="middle" fill="#111">0.9 Mbit</text>
-<rect x="237.5" y="820.8" width="133.7" height="171.8" fill="#bcd4ea" stroke="#345"><title>lb: chroma motion lane, its filter and reference fetch</title></rect>
-<text x="304.3" y="888.2" font-size="24.0" text-anchor="middle" fill="#111">lb</text>
-<text x="304.3" y="914.6" font-size="16.8" text-anchor="middle" fill="#111">2.08 mm2</text>
-<text x="304.3" y="941.0" font-size="16.8" text-anchor="middle" fill="#111">0.9 Mbit</text>
-<rect x="237.5" y="354.7" width="133.7" height="122.0" fill="#bcd4ea" stroke="#345"><title>ycdef: luma CDEF</title></rect>
-<text x="304.3" y="397.2" font-size="24.0" text-anchor="middle" fill="#111">ycdef</text>
-<text x="304.3" y="423.6" font-size="16.8" text-anchor="middle" fill="#111">1.48 mm2</text>
-<text x="304.3" y="450.0" font-size="16.8" text-anchor="middle" fill="#111">0.7 Mbit</text>
-<rect x="490.2" y="354.5" width="67.0" height="111.6" fill="#bcd4ea" stroke="#345"><title>ylf: luma deblocking</title></rect>
-<text x="523.7" y="398.1" font-size="15.9" text-anchor="middle" fill="#111">ylf</text>
-<text x="523.7" y="415.6" font-size="11.2" text-anchor="middle" fill="#111">0.69 mm2</text>
-<text x="523.7" y="433.1" font-size="11.2" text-anchor="middle" fill="#111">0.4 Mbit</text>
-<rect x="373.3" y="354.5" width="114.8" height="111.6" fill="#bcd4ea" stroke="#345"><title>ylr: luma loop restoration</title></rect>
-<text x="430.7" y="391.9" font-size="24.0" text-anchor="middle" fill="#111">ylr</text>
-<text x="430.7" y="418.3" font-size="16.8" text-anchor="middle" fill="#111">1.17 mm2</text>
-<text x="430.7" y="444.7" font-size="16.8" text-anchor="middle" fill="#111">0.8 Mbit</text>
-<rect x="373.3" y="468.2" width="40.3" height="85.9" fill="#bcd4ea" stroke="#345"><title>ysr: luma super-resolution, picture lines</title></rect>
-<text x="393.4" y="503.8" font-size="9.6" text-anchor="middle" fill="#111">ysr</text>
-<text x="393.4" y="514.4" font-size="6.7" text-anchor="middle" fill="#111">0.33 mm2</text>
-<text x="393.4" y="524.9" font-size="6.7" text-anchor="middle" fill="#111">0.1 Mbit</text>
-<rect x="559.3" y="473.7" width="294.6" height="117.0" fill="#bcd4ea" stroke="#345"><title>uch: U filter chain, whole</title></rect>
-<text x="706.6" y="513.7" font-size="24.0" text-anchor="middle" fill="#111">uch</text>
-<text x="706.6" y="540.1" font-size="16.8" text-anchor="middle" fill="#111">3.11 mm2</text>
-<text x="706.6" y="566.5" font-size="16.8" text-anchor="middle" fill="#111">1.9 Mbit</text>
-<rect x="559.3" y="354.5" width="294.6" height="117.0" fill="#bcd4ea" stroke="#345"><title>vch: V filter chain, whole</title></rect>
-<text x="706.6" y="394.5" font-size="24.0" text-anchor="middle" fill="#111">vch</text>
-<text x="706.6" y="420.9" font-size="16.8" text-anchor="middle" fill="#111">3.11 mm2</text>
-<text x="706.6" y="447.3" font-size="16.8" text-anchor="middle" fill="#111">1.9 Mbit</text>
-<rect x="373.3" y="556.4" width="40.3" height="33.6" fill="#bcd4ea" stroke="#345"><title>pj: motion field projection</title></rect>
-<text x="393.4" y="565.8" font-size="9.6" text-anchor="middle" fill="#111">pj</text>
-<text x="393.4" y="576.3" font-size="6.7" text-anchor="middle" fill="#111">0.13 mm2</text>
-<text x="393.4" y="586.9" font-size="6.7" text-anchor="middle" fill="#111">40 k cells</text>
-<rect x="559.3" y="592.7" width="433.3" height="399.9" fill="#c9dcc4" stroke="#345"><title>rs: row store</title></rect>
-<text x="776.0" y="774.2" font-size="24.0" text-anchor="middle" fill="#111">rs</text>
-<text x="776.0" y="800.6" font-size="16.8" text-anchor="middle" fill="#111">15.40 mm2</text>
-<text x="776.0" y="827.0" font-size="16.8" text-anchor="middle" fill="#111">15.7 Mbit</text>
-<rect x="237.5" y="7.4" width="755.1" height="345.0" fill="#c9dcc4" stroke="#345"><title>fb2: final-picture ring</title></rect>
-<text x="615.1" y="161.5" font-size="24.0" text-anchor="middle" fill="#111">fb2</text>
-<text x="615.1" y="187.9" font-size="16.8" text-anchor="middle" fill="#111">23.13 mm2</text>
-<text x="615.1" y="214.3" font-size="16.8" text-anchor="middle" fill="#111">23.6 Mbit</text>
-<rect x="7.4" y="7.3" width="228.0" height="323.6" fill="#c9dcc4" stroke="#345"><title>miy: block information, luma</title></rect>
-<text x="121.4" y="150.6" font-size="24.0" text-anchor="middle" fill="#111">miy</text>
-<text x="121.4" y="177.0" font-size="16.8" text-anchor="middle" fill="#111">6.59 mm2</text>
-<text x="121.4" y="203.4" font-size="16.8" text-anchor="middle" fill="#111">4.6 Mbit</text>
-<rect x="856.0" y="473.7" width="136.6" height="117.0" fill="#c9dcc4" stroke="#345"><title>miu: block information, U</title></rect>
-<text x="924.3" y="513.7" font-size="24.0" text-anchor="middle" fill="#111">miu</text>
-<text x="924.3" y="540.1" font-size="16.8" text-anchor="middle" fill="#111">1.45 mm2</text>
-<text x="924.3" y="566.5" font-size="16.8" text-anchor="middle" fill="#111">1.1 Mbit</text>
-<rect x="856.0" y="354.5" width="136.6" height="117.0" fill="#c9dcc4" stroke="#345"><title>miv: block information, V</title></rect>
-<text x="924.3" y="394.5" font-size="24.0" text-anchor="middle" fill="#111">miv</text>
-<text x="924.3" y="420.9" font-size="16.8" text-anchor="middle" fill="#111">1.45 mm2</text>
-<text x="924.3" y="447.3" font-size="16.8" text-anchor="middle" fill="#111">1.1 Mbit</text>
-<rect x="373.3" y="591.9" width="183.9" height="177.7" fill="#f2e3b3" stroke="#345" stroke-dasharray="6 4"><title>rcg: reconstruction: glue, small units, line above a row</title></rect>
-<text x="465.2" y="662.3" font-size="24.0" text-anchor="middle" fill="#111">rcg</text>
-<text x="465.2" y="688.7" font-size="16.8" text-anchor="middle" fill="#111">2.94 mm2</text>
-<text x="465.2" y="715.1" font-size="16.8" text-anchor="middle" fill="#111">1.7 Mbit</text>
-<rect x="415.7" y="468.4" width="141.5" height="121.6" fill="#f2e3b3" stroke="#345" stroke-dasharray="6 4"><title>yg: luma chain: feed, boundary lines, output; what the planes share</title></rect>
-<text x="486.5" y="510.7" font-size="24.0" text-anchor="middle" fill="#111">yg</text>
-<text x="486.5" y="537.1" font-size="16.8" text-anchor="middle" fill="#111">1.56 mm2</text>
-<text x="486.5" y="563.5" font-size="16.8" text-anchor="middle" fill="#111">1.2 Mbit</text>
-<rect x="237.5" y="570.7" width="133.7" height="248.0" fill="#f2e3b3" stroke="#345" stroke-dasharray="6 4"><title>teg: merge of the tile engines, their event stores and queues</title></rect>
-<text x="304.3" y="676.2" font-size="24.0" text-anchor="middle" fill="#111">teg</text>
-<text x="304.3" y="702.6" font-size="16.8" text-anchor="middle" fill="#111">2.99 mm2</text>
-<text x="304.3" y="729.0" font-size="16.8" text-anchor="middle" fill="#111">2.7 Mbit</text>
-<rect x="237.5" y="478.7" width="133.7" height="89.9" fill="#f2e3b3" stroke="#345" stroke-dasharray="6 4"><title>hst: registers, stream and DRAM ports, frame state, sequencer</title></rect>
+<rect x="11.2" y="833.4" width="220.0" height="155.3" fill="#c9dcc4" stroke="#345"><title>ts0: tile engine 0</title></rect>
+<text x="121.2" y="892.6" font-size="24.0" text-anchor="middle" fill="#111">ts0</text>
+<text x="121.2" y="919.0" font-size="16.8" text-anchor="middle" fill="#111">3.35 mm2</text>
+<text x="121.2" y="945.4" font-size="16.8" text-anchor="middle" fill="#111">2.3 Mbit</text>
+<rect x="11.2" y="667.9" width="220.0" height="155.3" fill="#c9dcc4" stroke="#345"><title>ts1: tile engine 1</title></rect>
+<text x="121.2" y="727.1" font-size="24.0" text-anchor="middle" fill="#111">ts1</text>
+<text x="121.2" y="753.5" font-size="16.8" text-anchor="middle" fill="#111">3.35 mm2</text>
+<text x="121.2" y="779.9" font-size="16.8" text-anchor="middle" fill="#111">2.3 Mbit</text>
+<rect x="11.2" y="502.4" width="220.0" height="155.3" fill="#c9dcc4" stroke="#345"><title>ts2: tile engine 2</title></rect>
+<text x="121.2" y="561.6" font-size="24.0" text-anchor="middle" fill="#111">ts2</text>
+<text x="121.2" y="588.0" font-size="16.8" text-anchor="middle" fill="#111">3.35 mm2</text>
+<text x="121.2" y="614.4" font-size="16.8" text-anchor="middle" fill="#111">2.3 Mbit</text>
+<rect x="11.2" y="337.0" width="220.0" height="155.3" fill="#c9dcc4" stroke="#345"><title>ts3: tile engine 3</title></rect>
+<text x="121.2" y="396.2" font-size="24.0" text-anchor="middle" fill="#111">ts3</text>
+<text x="121.2" y="422.6" font-size="16.8" text-anchor="middle" fill="#111">3.35 mm2</text>
+<text x="121.2" y="449.0" font-size="16.8" text-anchor="middle" fill="#111">2.3 Mbit</text>
+<rect x="377.3" y="776.0" width="80.9" height="121.1" fill="#bcd4ea" stroke="#345"><title>itx: inverse transform</title></rect>
+<text x="417.7" y="821.7" font-size="19.3" text-anchor="middle" fill="#111">itx</text>
+<text x="417.7" y="842.9" font-size="13.5" text-anchor="middle" fill="#111">1.05 mm2</text>
+<text x="417.7" y="864.1" font-size="13.5" text-anchor="middle" fill="#111">0.1 Mbit</text>
+<rect x="377.3" y="907.2" width="80.9" height="81.5" fill="#bcd4ea" stroke="#345"><title>ip: intra prediction</title></rect>
+<text x="417.7" y="933.1" font-size="19.3" text-anchor="middle" fill="#111">ip</text>
+<text x="417.7" y="954.3" font-size="13.5" text-anchor="middle" fill="#111">0.73 mm2</text>
+<text x="417.7" y="975.5" font-size="13.5" text-anchor="middle" fill="#111">214 k cells</text>
+<rect x="468.4" y="775.8" width="84.8" height="212.9" fill="#bcd4ea" stroke="#345"><title>mc: luma motion compensation filter</title></rect>
+<text x="510.8" y="866.7" font-size="20.2" text-anchor="middle" fill="#111">mc</text>
+<text x="510.8" y="889.0" font-size="14.1" text-anchor="middle" fill="#111">1.86 mm2</text>
+<text x="510.8" y="911.2" font-size="14.1" text-anchor="middle" fill="#111">0.9 Mbit</text>
+<rect x="241.4" y="825.0" width="125.7" height="163.8" fill="#bcd4ea" stroke="#345"><title>lb: chroma motion lane, its filter and reference fetch</title></rect>
+<text x="304.3" y="888.4" font-size="24.0" text-anchor="middle" fill="#111">lb</text>
+<text x="304.3" y="914.8" font-size="16.8" text-anchor="middle" fill="#111">2.08 mm2</text>
+<text x="304.3" y="941.2" font-size="16.8" text-anchor="middle" fill="#111">0.9 Mbit</text>
+<rect x="241.4" y="358.5" width="125.7" height="114.1" fill="#bcd4ea" stroke="#345"><title>ycdef: luma CDEF</title></rect>
+<text x="304.3" y="397.1" font-size="24.0" text-anchor="middle" fill="#111">ycdef</text>
+<text x="304.3" y="423.5" font-size="16.8" text-anchor="middle" fill="#111">1.48 mm2</text>
+<text x="304.3" y="449.9" font-size="16.8" text-anchor="middle" fill="#111">0.7 Mbit</text>
+<rect x="494.3" y="358.5" width="58.9" height="103.5" fill="#bcd4ea" stroke="#345"><title>ylf: luma deblocking</title></rect>
+<text x="523.7" y="399.5" font-size="14.0" text-anchor="middle" fill="#111">ylf</text>
+<text x="523.7" y="414.9" font-size="9.8" text-anchor="middle" fill="#111">0.69 mm2</text>
+<text x="523.7" y="430.3" font-size="9.8" text-anchor="middle" fill="#111">0.4 Mbit</text>
+<rect x="377.3" y="358.5" width="106.8" height="103.5" fill="#bcd4ea" stroke="#345"><title>ylr: luma loop restoration</title></rect>
+<text x="430.7" y="391.8" font-size="24.0" text-anchor="middle" fill="#111">ylr</text>
+<text x="430.7" y="418.2" font-size="16.8" text-anchor="middle" fill="#111">1.17 mm2</text>
+<text x="430.7" y="444.6" font-size="16.8" text-anchor="middle" fill="#111">0.8 Mbit</text>
+<rect x="377.3" y="472.2" width="32.2" height="78.0" fill="#bcd4ea" stroke="#345"><title>ysr: luma super-resolution, picture lines</title></rect>
+<text x="393.4" y="504.2" font-size="9.0" text-anchor="middle" fill="#111">ysr</text>
+<text x="393.4" y="514.1" font-size="6.3" text-anchor="middle" fill="#111">0.33 mm2</text>
+<text x="393.4" y="524.0" font-size="6.3" text-anchor="middle" fill="#111">0.1 Mbit</text>
+<rect x="563.4" y="477.7" width="286.6" height="108.9" fill="#bcd4ea" stroke="#345"><title>uch: U filter chain, whole</title></rect>
+<text x="706.7" y="513.7" font-size="24.0" text-anchor="middle" fill="#111">uch</text>
+<text x="706.7" y="540.1" font-size="16.8" text-anchor="middle" fill="#111">3.11 mm2</text>
+<text x="706.7" y="566.5" font-size="16.8" text-anchor="middle" fill="#111">1.9 Mbit</text>
+<rect x="563.4" y="358.5" width="286.6" height="108.9" fill="#bcd4ea" stroke="#345"><title>vch: V filter chain, whole</title></rect>
+<text x="706.7" y="394.5" font-size="24.0" text-anchor="middle" fill="#111">vch</text>
+<text x="706.7" y="420.9" font-size="16.8" text-anchor="middle" fill="#111">3.11 mm2</text>
+<text x="706.7" y="447.3" font-size="16.8" text-anchor="middle" fill="#111">1.9 Mbit</text>
+<rect x="377.3" y="560.3" width="32.2" height="25.6" fill="#bcd4ea" stroke="#345"><title>pj: motion field projection</title></rect>
+<text x="393.4" y="566.1" font-size="9.0" text-anchor="middle" fill="#111">pj</text>
+<text x="393.4" y="576.0" font-size="6.3" text-anchor="middle" fill="#111">0.13 mm2</text>
+<text x="393.4" y="585.9" font-size="6.3" text-anchor="middle" fill="#111">40 k cells</text>
+<rect x="563.4" y="596.8" width="425.4" height="391.9" fill="#c9dcc4" stroke="#345"><title>rs: row store</title></rect>
+<text x="776.1" y="774.3" font-size="24.0" text-anchor="middle" fill="#111">rs</text>
+<text x="776.1" y="800.7" font-size="16.8" text-anchor="middle" fill="#111">15.40 mm2</text>
+<text x="776.1" y="827.1" font-size="16.8" text-anchor="middle" fill="#111">15.7 Mbit</text>
+<rect x="241.4" y="11.3" width="747.4" height="337.1" fill="#c9dcc4" stroke="#345"><title>fb2: final-picture ring</title></rect>
+<text x="615.1" y="161.4" font-size="24.0" text-anchor="middle" fill="#111">fb2</text>
+<text x="615.1" y="187.8" font-size="16.8" text-anchor="middle" fill="#111">23.13 mm2</text>
+<text x="615.1" y="214.2" font-size="16.8" text-anchor="middle" fill="#111">23.6 Mbit</text>
+<rect x="11.2" y="11.3" width="220.0" height="315.5" fill="#c9dcc4" stroke="#345"><title>miy: block information, luma</title></rect>
+<text x="121.2" y="150.6" font-size="24.0" text-anchor="middle" fill="#111">miy</text>
+<text x="121.2" y="177.0" font-size="16.8" text-anchor="middle" fill="#111">6.59 mm2</text>
+<text x="121.2" y="203.4" font-size="16.8" text-anchor="middle" fill="#111">4.6 Mbit</text>
+<rect x="860.2" y="477.7" width="128.6" height="108.9" fill="#c9dcc4" stroke="#345"><title>miu: block information, U</title></rect>
+<text x="924.5" y="513.7" font-size="24.0" text-anchor="middle" fill="#111">miu</text>
+<text x="924.5" y="540.1" font-size="16.8" text-anchor="middle" fill="#111">1.45 mm2</text>
+<text x="924.5" y="566.5" font-size="16.8" text-anchor="middle" fill="#111">1.1 Mbit</text>
+<rect x="860.2" y="358.5" width="128.6" height="108.9" fill="#c9dcc4" stroke="#345"><title>miv: block information, V</title></rect>
+<text x="924.5" y="394.5" font-size="24.0" text-anchor="middle" fill="#111">miv</text>
+<text x="924.5" y="420.9" font-size="16.8" text-anchor="middle" fill="#111">1.45 mm2</text>
+<text x="924.5" y="447.3" font-size="16.8" text-anchor="middle" fill="#111">1.1 Mbit</text>
+<rect x="377.3" y="596.1" width="175.9" height="169.6" fill="#f2e3b3" stroke="#345" stroke-dasharray="6 4"><title>rcg: reconstruction: glue, small units, line above a row</title></rect>
+<text x="465.2" y="662.4" font-size="24.0" text-anchor="middle" fill="#111">rcg</text>
+<text x="465.2" y="688.8" font-size="16.8" text-anchor="middle" fill="#111">2.94 mm2</text>
+<text x="465.2" y="715.2" font-size="16.8" text-anchor="middle" fill="#111">1.7 Mbit</text>
+<rect x="419.7" y="472.2" width="133.5" height="113.6" fill="#f2e3b3" stroke="#345" stroke-dasharray="6 4"><title>yg: luma chain: feed, boundary lines, output; what the planes share</title></rect>
+<text x="486.4" y="510.5" font-size="24.0" text-anchor="middle" fill="#111">yg</text>
+<text x="486.4" y="536.9" font-size="16.8" text-anchor="middle" fill="#111">1.56 mm2</text>
+<text x="486.4" y="563.3" font-size="16.8" text-anchor="middle" fill="#111">1.2 Mbit</text>
+<rect x="241.4" y="574.8" width="125.7" height="240.0" fill="#f2e3b3" stroke="#345" stroke-dasharray="6 4"><title>teg: merge of the tile engines, their event stores and queues</title></rect>
+<text x="304.3" y="676.3" font-size="24.0" text-anchor="middle" fill="#111">teg</text>
+<text x="304.3" y="702.7" font-size="16.8" text-anchor="middle" fill="#111">2.99 mm2</text>
+<text x="304.3" y="729.1" font-size="16.8" text-anchor="middle" fill="#111">2.7 Mbit</text>
+<rect x="241.4" y="482.7" width="125.7" height="81.8" fill="#f2e3b3" stroke="#345" stroke-dasharray="6 4"><title>hst: registers, stream and DRAM ports, frame state, sequencer</title></rect>
 <text x="304.3" y="505.2" font-size="24.0" text-anchor="middle" fill="#111">hst</text>
 <text x="304.3" y="531.6" font-size="16.8" text-anchor="middle" fill="#111">1.10 mm2</text>
 <text x="304.3" y="558.0" font-size="16.8" text-anchor="middle" fill="#111">0.8 Mbit</text>
-<line x1="121.4" y1="414.7" x2="304.3" y2="694.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="6.1"/>
-<line x1="121.4" y1="580.2" x2="304.3" y2="694.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="6.1"/>
-<line x1="121.4" y1="745.5" x2="304.3" y2="694.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="6.1"/>
-<line x1="121.4" y1="911.0" x2="304.3" y2="694.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="6.1"/>
-<line x1="304.3" y1="694.7" x2="465.2" y2="680.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="4.4"/>
-<line x1="465.2" y1="680.7" x2="510.8" y2="882.2" stroke="#b03020" stroke-opacity="0.45" stroke-width="3.3"/>
-<line x1="486.5" y1="529.2" x2="430.7" y2="410.3" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.7"/>
-<line x1="510.8" y1="882.2" x2="465.2" y2="680.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.6"/>
-<line x1="465.2" y1="680.7" x2="776.0" y2="792.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.2"/>
-<line x1="304.3" y1="694.7" x2="304.3" y2="523.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.2"/>
-<line x1="465.2" y1="680.7" x2="304.3" y2="906.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.0"/>
-<line x1="417.8" y1="836.4" x2="465.2" y2="680.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.9"/>
-<line x1="393.4" y1="573.2" x2="304.3" y2="523.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.7"/>
-<line x1="486.5" y1="529.2" x2="706.6" y2="413.0" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.5"/>
-<line x1="486.5" y1="529.2" x2="706.6" y2="532.2" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.5"/>
-<line x1="776.0" y1="792.7" x2="465.2" y2="680.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.4"/>
-<line x1="486.5" y1="529.2" x2="523.7" y2="410.3" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.3"/>
-<line x1="417.8" y1="947.8" x2="465.2" y2="680.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.3"/>
-<line x1="523.7" y1="410.3" x2="486.5" y2="529.2" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
-<line x1="523.7" y1="410.3" x2="304.3" y2="415.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
-<line x1="776.0" y1="792.7" x2="486.5" y2="529.2" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
-<line x1="776.0" y1="792.7" x2="706.6" y2="413.0" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
-<line x1="776.0" y1="792.7" x2="706.6" y2="532.2" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
-<line x1="486.5" y1="529.2" x2="304.3" y2="415.7" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.0"/>
+<line x1="121.2" y1="414.6" x2="304.3" y2="694.8" stroke="#b03020" stroke-opacity="0.45" stroke-width="6.1"/>
+<line x1="121.2" y1="580.1" x2="304.3" y2="694.8" stroke="#b03020" stroke-opacity="0.45" stroke-width="6.1"/>
+<line x1="121.2" y1="745.6" x2="304.3" y2="694.8" stroke="#b03020" stroke-opacity="0.45" stroke-width="6.1"/>
+<line x1="121.2" y1="911.1" x2="304.3" y2="694.8" stroke="#b03020" stroke-opacity="0.45" stroke-width="6.1"/>
+<line x1="304.3" y1="694.8" x2="465.2" y2="680.9" stroke="#b03020" stroke-opacity="0.45" stroke-width="4.4"/>
+<line x1="465.2" y1="680.9" x2="510.8" y2="882.3" stroke="#b03020" stroke-opacity="0.45" stroke-width="3.3"/>
+<line x1="486.4" y1="529.0" x2="430.7" y2="410.3" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.7"/>
+<line x1="510.8" y1="882.3" x2="465.2" y2="680.9" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.6"/>
+<line x1="465.2" y1="680.9" x2="776.1" y2="792.8" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.2"/>
+<line x1="304.3" y1="694.8" x2="304.3" y2="523.6" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.2"/>
+<line x1="465.2" y1="680.9" x2="304.3" y2="906.8" stroke="#b03020" stroke-opacity="0.45" stroke-width="2.0"/>
+<line x1="417.7" y1="836.5" x2="465.2" y2="680.9" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.9"/>
+<line x1="393.4" y1="573.0" x2="304.3" y2="523.6" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.7"/>
+<line x1="486.4" y1="529.0" x2="706.7" y2="413.0" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.5"/>
+<line x1="486.4" y1="529.0" x2="706.7" y2="532.2" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.5"/>
+<line x1="776.1" y1="792.8" x2="465.2" y2="680.9" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.4"/>
+<line x1="486.4" y1="529.0" x2="523.7" y2="410.3" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.3"/>
+<line x1="417.7" y1="948.0" x2="465.2" y2="680.9" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.3"/>
+<line x1="523.7" y1="410.3" x2="486.4" y2="529.0" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
+<line x1="523.7" y1="410.3" x2="304.3" y2="415.6" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
+<line x1="776.1" y1="792.8" x2="486.4" y2="529.0" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
+<line x1="776.1" y1="792.8" x2="706.7" y2="413.0" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
+<line x1="776.1" y1="792.8" x2="706.7" y2="532.2" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.1"/>
+<line x1="486.4" y1="529.0" x2="304.3" y2="415.6" stroke="#b03020" stroke-opacity="0.45" stroke-width="1.0"/>
 <path d="M 500 999 l -9 -16 h 18 z" fill="#111"/><text x="514" y="994" font-size="14">clk</text>
-<text x="10" y="1030" font-size="18">state s70: die 9.47 mm square. Blue: laid out by itself; green: mostly memory; yellow, dashed: cells of the top.</text><text x="10" y="1056" font-size="18">Red: the 24 widest bundles between parts, without the registers' (hst). Assumptions: synth/chip/floor/params.tsv.</text></svg>
+<text x="10" y="1030" font-size="18">state s70: die 9.81 mm square. Blue: laid out by itself; green: mostly memory; yellow, dashed: cells of the top.</text><text x="10" y="1056" font-size="18">Red: the 24 widest bundles between parts, without the registers' (hst). Assumptions: synth/chip/floor/params.tsv.</text></svg>

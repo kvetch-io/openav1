@@ -1,7 +1,7 @@
 """The empty floorplan as something OpenROAD can route (tools/chip_floor.py trial <dir>, K60-236): every part of the plan a black
 box of its size, every signal between parts a net with a pin on each part's edge where the plan wants it. No cells, no
 buffers, no clock, no power grid. It answers: do the outlines and pins fit, does the global router find room, how long do the
-wires get. Written to <dir>: trial.lef, trial.v, trial.tcl, nets.tsv (net, driver, receivers).
+wires get. It also prints an estimate of its own of where wires crowd (crowd). Written to <dir>: trial.lef, trial.v, trial.tcl, nets.tsv (net, driver, receivers).
 
 Pins: copies of one layout all have theirs on one side. On metal5 (left and right edges) and metal6 (top and bottom), one every PITCH um, each as near as the others leave it to
 the point of the edge closest to the net's other ends. A loose part's are spread over its area instead. A hardened part blocks metal1 to metal6 (its own wiring; metal7 and
@@ -62,6 +62,73 @@ def spots(box, die, nets, loose, copies):
             for p, (at, n) in zip(pos, v):
                 out[n][e] = {'L': (x, p), 'R': (x + w, p), 'B': (p, y), 'T': (p, y + h)}[k] + (k,)
     return out
+
+
+CELL = 100.0                                                  # um: grid of the crowding estimate
+
+
+def crowd(f, box, die, nets, at, rounds=6):
+    """Where the top's wires do not fit, in seconds and not hours: every net as a chain of its pins, every link one bend or two on
+    a 100 um grid, moved off full cells for some rounds. Tracks: metal7 / metal8 everywhere, metal5 / metal6 where no hardened
+    part blocks them, times the shares of params.tsv. Prints the full cells by the part they lie in, returns use / tracks"""
+    import numpy as np
+    n = int(die / CELL) + 1; P = f.par
+    free = np.ones((n, n))
+    for q, (x, y, w, h) in box.items():
+        if f.parts[q].kind == 'hard':                         # the share of the cell's edge that the part leaves open
+            for i in range(int(x / CELL), min(n, int((x + w) / CELL) + 1)):
+                for j in range(int(y / CELL), min(n, int((y + h) / CELL) + 1)):
+                    ox = min(x + w, (i + 1) * CELL) - max(x, i * CELL); oy = min(y + h, (j + 1) * CELL) - max(y, j * CELL)
+                    free[i, j] -= (1 - P['m56_over_macros'] * f.parts[q].macro_um2 / f.parts[q].area) * max(0, ox) * max(0, oy) / CELL ** 2
+    mm = CELL / 1000
+    cap = [mm * (P['tracks_m7'] * P['share_m78'] + P['tracks_m5'] * P['share_m56'] * free), mm * (P['tracks_m8'] * P['share_m78'] + P['tracks_m6'] * P['share_m56'] * free)]
+    links = collections.Counter()
+    for name, e in at.items():
+        pts = [(int(p[0] / CELL), int(p[1] / CELL)) for p in e.values()]
+        done, todo = [pts[0]], pts[1:]
+        while todo:
+            a, b = min(((a, b) for a in done for b in todo), key=lambda t: abs(t[0][0] - t[1][0]) + abs(t[0][1] - t[1][1]))
+            todo.remove(b); done.append(b)
+            if a != b:
+                links[a, b] += 1
+    use = [np.zeros((n, n)), np.zeros((n, n))]; old = [np.zeros((n, n)), np.zeros((n, n))]; way = {}
+    seg = lambda a, b: slice(min(a, b), max(a, b) + 1)
+
+    def lay(path, k):
+        for hv, c, a, b in path:
+            if hv == 0:
+                use[0][seg(a, b), c] += k
+            else:
+                use[1][c, seg(a, b)] += k
+    for r in range(rounds):
+        for l, k in links.items():
+            if l in way:
+                if not any((use[0][seg(a, b), c] > cap[0][seg(a, b), c]).any() if hv == 0 else (use[1][c, seg(a, b)] > cap[1][c, seg(a, b)]).any() for hv, c, a, b in way[l]):
+                    continue
+                lay(way[l], -k)
+            (x, y), (u, v) = l
+            cost = lambda path: sum((1 + old[hv][s] + 20 * np.maximum(0, (use[hv][s] + k) / cap[hv][s] - 0.9)).sum() for hv, s in ((hv, (seg(a, b), c) if hv == 0 else (c, seg(a, b))) for hv, c, a, b in path))
+            cand = []
+            reach = 8 + 6 * r                                 # how far outside the straight box a detour may go, in cells
+            for c in sorted(set(int(q) for q in np.linspace(max(0, min(x, u) - reach), min(n - 1, max(x, u) + reach), 10)) | {x, u}):
+                cand.append([(0, y, x, c), (1, c, y, v), (0, v, c, u)])
+            for c in sorted(set(int(q) for q in np.linspace(max(0, min(y, v) - reach), min(n - 1, max(y, v) + reach), 10)) | {y, v}):
+                cand.append([(1, x, y, c), (0, c, x, u), (1, u, c, v)])
+            cand = [[p for p in q if p[2] != p[3]] for q in cand]
+            way[l] = min(cand, key=cost); lay(way[l], k)
+        full = [use[i] / cap[i] for i in (0, 1)]
+        for i in (0, 1):
+            old[i] += 2 * np.maximum(0, full[i] - 1)
+        print(f'round {r + 1}: {sum(int((q > 1).sum()) for q in full)} cell directions of {2 * n * n} over their tracks, worst {max(q.max() for q in full):.2f}, wire {sum(u.sum() for u in use) * CELL / 1e6:.1f} m', flush=True)
+    where = collections.Counter()
+    for i in (0, 1):
+        for a, b in zip(*np.nonzero(full[i] > 1)):
+            cx, cy = (a + 0.5) * CELL, (b + 0.5) * CELL
+            q = next((q for q, (x, y, w, h) in box.items() if x <= cx <= x + w and y <= cy <= y + h), 'channel')
+            where[q, 'across' if i == 0 else 'up'] += 1
+    for (q, d), k in where.most_common(12):
+        print(f'  over in {q}, {d}: {k} cells')
+    return full
 
 
 def trial(f, d):
@@ -137,3 +204,4 @@ write_def /w/trial.def
 note done
 ''')
     print(f'{d}: {len(box)} parts, {len(nets)} nets, die {die:.0f} um')
+    crowd(f, box, die, nets, at)
