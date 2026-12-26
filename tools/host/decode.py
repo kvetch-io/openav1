@@ -8,8 +8,8 @@ the simulation test does. One path: the inter decoder with the frame-to-frame st
     python tools/host/decode.py clip.ivf --show                     # on the host's screen (bin/dec.sh)
 Output is planar, visible size, 8-bit as bytes and >8-bit as 16-bit little-endian (dav1d's `-o x.yuv` layout), shown
 frames in output order; --ref compares every sample against such a file and reports the mismatches. Exit status 0
-when every frame decoded and (with --ref) matched; 1 also when frames are lost
-to a damaged unit (named first).
+when every frame decoded and (with --ref) matched; 1 also when frames are lost: those of a damaged
+unit (named first) and those the decoder gave up (every wait has the limit --poll-timeout).
 """
 import argparse
 import struct
@@ -140,6 +140,7 @@ def main():
     if args.perf_tiles:
         host.perf_tiles = []
         host.perf_recon = bool(args.perf_recon)
+    host.recover = True                          # a frame that fails is lost, not the stream
     host.raw_planes = True                       # pictures as bytes / array rows: compare() and write_planes() take them as they are
     host.overlap_read = bool(args.overlap)
     stage = XdmaStage(args.card)
@@ -159,6 +160,7 @@ def main():
     print(f"decoder at {regs.path} (libhostregs.so traffic): FBX {cfg['fbx']} FBY {cfg['fby']} lanes {cfg['lanes']} uram {cfg['uram']} sb128 {int(cfg['sb128'])} pk10 {int(cfg['pk10'])}; "
           f"{len(d.frames)} coded frames, {len(shown)} shown")
     n_bad_frames = 0
+    lost = set()                                 # coded frames the decoder gave up
     t_all = time.monotonic()
 
     def frames():
@@ -180,7 +182,9 @@ def main():
             k = shown[ev_next]
             hdr_k, planes_k = pending[k]
             line = f"  shown #{ev_next} = coded frame {k}"
-            if screen is not None:
+            if planes_k is None and k in lost:
+                line += ": lost"
+            elif screen is not None:
                 screen.show(hdr_k, planes_k)
             if ref is not None and planes_k is not None:
                 lo, hi = ref_events[ev_next]
@@ -236,6 +240,9 @@ def main():
                 break
             W, H = plane_size(hdr, 0)
             fmt = "mono" if hdr.NumPlanes == 1 else ("444" if not hdr.subsampling_x else ("420" if hdr.subsampling_y else "422"))
+            if t.get("error"):
+                lost.add(fi)
+                print(f"frame {fi}: lost: {t['error']}", flush=True)
             line = (f"frame {fi}: {W}x{H} {fmt} bd{hdr.BitDepth}, {len(d.frames[fi])} tile(s): "
                     f"tiles {t['tiles']:.2f}s, lf {t['lf']:.2f}s, read-back {t['read']:.2f}s")
             for k in ("tiles", "finish", "lf", "read"):
@@ -305,7 +312,9 @@ def main():
             top = sorted(t.items(), key=lambda kv: -kv[1])[:8]
             print(f"reconstruction {fsm}, {len(last)} frames, {all_:,} clocks: " + ", ".join(f"{n} {100 * v / all_:.1f} %" for n, v in top) + f" -> {args.perf_recon}")
         print(pace.summary([pace.split(k, h) for k, h in last.items()]) if "P_engines" in names else "pace: this image has no pace counters")
-    sys.exit(1 if n_bad_frames or d.errors else 0)
+    if lost:
+        print(f"{len(lost)} frame(s) lost: {sorted(lost)}")
+    sys.exit(1 if n_bad_frames or d.errors or lost else 0)
 
 
 if __name__ == "__main__":
