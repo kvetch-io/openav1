@@ -329,7 +329,7 @@ module dec_top
     // deep store and event queue (inside tile_engines, one each per engine): the syntax decoder runs ahead of
     // reconstruction, past palette blocks too while a colour-map slot is free (tile_engines, K60-213)
     logic [31:0] rc_perf_val;
-    logic [3:0] cdr_val; mi_lf_t cd_rd_info;
+    logic [3:0] cdr_val; logic cd_rd_skip;
 
     logic fb_re; logic [1:0] fb_plane; logic [FBX-1:0] fb_x; logic [FBY-1:0] fb_y; logic [11:0] fb_rdata;
     logic fb2_we; logic [1:0] fb2_plane; logic [FBX-1:0] fb2_x; logic [FBY-1:0] fb2_y; logic [11:0] fb2_wdata;
@@ -350,7 +350,7 @@ module dec_top
     // engines only while reconstruction is idle
     hdr_t hdr_rc;
     always_comb begin hdr_rc = hdr; hdr_rc.mi_col_start = rc_col_start; hdr_rc.mi_col_end = rc_col_end; end
-    recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 6 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh,
+    recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh,
                                             .ev_valid(ev_valid_rc), .ev_kind, .ev_sb_r, .ev_sb_c, .ev_tx, .ev_pop,
                                             .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                                             .cq_pop, .cq_data, .pm_plane, .pm_x, .pm_y, .pm_idx, .busy(rc_busy), .perf_sel, .perf_val(rc_perf_val),
@@ -371,25 +371,27 @@ module dec_top
     // ---- the streaming filter chain's side of the shared stores (the chain itself is instantiated after the frame sequencer)
     localparam int FCW = FBX - 2;
     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
-    logic [2:0][1:0]     fc_txr_plane, fc_lrr_plane;
     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
     logic                fc_busy, fc_done;             // the chain as the sequencer's per-row stage
     logic [1:0]          fo_we; logic [1:0][1:0] fo_plane; logic [1:0][FBX-1:0] fo_x; logic [1:0][FBY-1:0] fo_y; logic [1:0][47:0] fo_d;   // its two writes into fb2
-    // the stores' rows (log2): per-4x4 rows of the picture window; loop-restoration unit rows (64 lines) of the tallest picture
-    localparam int MI_ML2R = FRAME_WIN > 0 ? $clog2(FRAME_WIN * (SB128 != 0 ? 32 : 16)) : FBY - 2;
-    localparam int MI_LRR = (FBY - 6 > MI_ML2R - 4) ? FBY - 6 : MI_ML2R - 4;
-    // per-4x4 state, read by the chain: its luma plane reads this store, its chroma planes two more (written alike, below)
+    // The mode-info stores (mi_store, one a plane) are rings of 2^MI_ML2R 4x4 luma rows. The block FSM writes them, and it is
+    // held like every write of reconstruction: hold_rs lets superblock row R start only when the chain has finished band
+    // R - 2 (128-pixel superblocks) or R - 4 (64). The chain reads its band's rows and, for CDEF's skip flags, four rows above
+    // them. So 32 + 32 + 4 or 4 x 16 + 4 = 68 rows are live whatever FRAME_WIN is, and 128 is the power of two that holds them
+    // (checked in simulation below). A whole-picture build keeps the picture.
+    // The loop-restoration records are written by the tile engines, which nothing holds to a row: unit rows (64 lines) of the
+    // tallest picture (BUG-76).
+    localparam int MI_ML2R = FRAME_WIN > 0 ? 7 : FBY - 2;
+    localparam int MI_LRR = FBY - 6;
+    // per-4x4 state, read by the chain: its luma plane reads this store, its chroma planes two more (below)
     mi_lf_t rd_info; logic [4:0] txr_sz; lr_rec_t lrr_rec;
-    // the per-4x4 filter state (and the CDEF indices) is a ring of 2^ML2R MI rows: every row the fb0 ring can hold
-    // live (FRAME_WIN superblock rows of 16: recon(r) down to the band the chain is filtering) must fit, or recon overwrites the row LR
-    // is reading (2026-10-24: 64 MI rows with a 5-row ring lost row 0's LR units to row 4)
-    mi_store #(.ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst, .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(mi_blk_busy),
+    mi_store #(.PL(0), .ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst, .dlf_multi(lh.delta_lf_multi), .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(mi_blk_busy),
                    .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(mi_tx_busy),
-                   .rd_row(fc_rd_row[0]), .rd_col(fc_rd_col[0]), .rd_info, .rd2_row(fc_rd2_row[0]), .rd2_col(fc_rd2_col[0]), .rd2_info(cd_rd_info),
-                   .txr_plane(fc_txr_plane[0]), .txr_row(fc_txr_row[0]), .txr_col(fc_txr_col[0]), .txr_sz,
+                   .rd_row(fc_rd_row[0]), .rd_col(fc_rd_col[0]), .rd_info, .rd2_row(fc_rd2_row[0]), .rd2_col(fc_rd2_col[0]), .rd2_skip(cd_rd_skip),
+                   .txr_row(fc_txr_row[0]), .txr_col(fc_txr_col[0]), .txr_sz,
                    .cd_clr(mi_cd_clr), .cd_we(mi_cd_we), .cd_row64(mi_cd_row64), .cd_col64(mi_cd_col64), .cd_sb128(hdr.sb128), .cd_mask(mi_cd_mask), .cd_idx(mi_cd_idx),
                    .cdr_row64(fc_cdr_row64[0]), .cdr_col64(fc_cdr_col64[0]), .cdr_val,
-                   .lr_we(lr_done), .lr_rec, .lrr_plane(fc_lrr_plane[0]), .lrr_row(fc_lrr_row[0]), .lrr_col(fc_lrr_col[0]), .lrr_rec);
+                   .lr_we(lr_done), .lr_rec, .lrr_row(fc_lrr_row[0]), .lrr_col(fc_lrr_col[0]), .lrr_rec);
     // the chain's band (superblock row) under the frame sequencer
     logic [MIW-1:0] fc_row_first, fc_row_last;
     logic           fc_go;
@@ -662,19 +664,19 @@ module dec_top
         fc_y0[1] = FBY'({fc_row_first >> hdr.ssy, 2'b00});
         fc_y0[2] = fc_y0[1];
     end
-    // plane 0 reads the decoder's own store (u_mi); planes 1 and 2 two more, written alike
-    assign fc_rd_info[0] = rd_info; assign fc_txr_sz[0] = txr_sz; assign rd2_skip[0] = cd_rd_info.skip;
+    // plane 0 reads the store u_mi above; planes 1 and 2 have one each, written by the same requests
+    assign fc_rd_info[0] = rd_info; assign fc_txr_sz[0] = txr_sz; assign rd2_skip[0] = cd_rd_skip;
     assign fc_cdr_val[0] = cdr_val; assign fc_lrr_rec[0] = lrr_rec;
     for (genvar p = 1; p < 3; p++) begin : g_mi
         // (the busy flags, the second read and the CDEF index of these two stores are plane 0's: left open)
-        mi_store #(.ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst,
+        mi_store #(.PL(p), .SUB(FRAME_WIN > 0 ? 1 : 0), .ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst, .dlf_multi(lh.delta_lf_multi),
             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
-            .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_info(),
-            .txr_plane(fc_txr_plane[p]), .txr_row(fc_txr_row[p]), .txr_col(fc_txr_col[p]), .txr_sz(fc_txr_sz[p]),
+            .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_skip(),
+            .txr_row(fc_txr_row[p]), .txr_col(fc_txr_col[p]), .txr_sz(fc_txr_sz[p]),
             .cd_clr(1'b0), .cd_we(1'b0), .cd_row64(SBW'(0)), .cd_col64(SBW'(0)), .cd_sb128(1'b0), .cd_mask(4'd0), .cd_idx(3'd0),
             .cdr_row64(SBW'(0)), .cdr_col64(SBW'(0)), .cdr_val(),
-            .lr_we(lr_done), .lr_rec, .lrr_plane(fc_lrr_plane[p]), .lrr_row(fc_lrr_row[p]), .lrr_col(fc_lrr_col[p]), .lrr_rec(fc_lrr_rec[p]));
+            .lr_we(lr_done), .lr_rec, .lrr_row(fc_lrr_row[p]), .lrr_col(fc_lrr_col[p]), .lrr_rec(fc_lrr_rec[p]));
         assign rd2_skip[p] = 1'b0; assign fc_cdr_val[p] = 4'd0;           // a chroma plane's CDEF takes luma's record, not the store
     end
     // (the window build is 4:2:0 only: its chroma planes need half the rows and half the columns)
@@ -771,13 +773,13 @@ module dec_top
         end
     end
 `endif
-    fc_top #(.NBMAX(32), .CW(FCW)) u_fc (.clk, .rst, .hdr, .lh, .ch, .lf_on(fc_lf_on), .cdef_on(fc_cdef_on),
+    fc_top #(.NBMAX(32), .CW(FCW), .SUB(FRAME_WIN > 0 ? 1 : 0)) u_fc (.clk, .rst, .hdr, .lh, .ch, .lf_on(fc_lf_on), .cdef_on(fc_cdef_on),
         .band_start(fc_go), .row0(fc_row_first), .n_blk(fc_n_blk), .first_band(fc_next == SBW'(0)), .last_band(fc_next + SBW'(1) >= n_rows),
         .busy(fcb_busy), .band_done(fcb_done), .err_ovf(fc_ovf),
         .bk_re, .bk_row, .bk_col, .bk_data,
-        .rd_row(fc_rd_row), .rd_col(fc_rd_col), .rd_info(fc_rd_info), .txr_plane(fc_txr_plane), .txr_row(fc_txr_row), .txr_col(fc_txr_col), .txr_sz(fc_txr_sz),
+        .rd_row(fc_rd_row), .rd_col(fc_rd_col), .rd_info(fc_rd_info), .txr_row(fc_txr_row), .txr_col(fc_txr_col), .txr_sz(fc_txr_sz),
         .rd2_row(fc_rd2_row), .rd2_col(fc_rd2_col), .rd2_skip, .cdr_row64(fc_cdr_row64), .cdr_col64(fc_cdr_col64), .cdr_val(fc_cdr_val),
-        .lrr_plane(fc_lrr_plane), .lrr_row(fc_lrr_row), .lrr_col(fc_lrr_col), .lrr_rec(fc_lrr_rec),
+        .lrr_row(fc_lrr_row), .lrr_col(fc_lrr_col), .lrr_rec(fc_lrr_rec),
         .out_hold(fc_out_hold), .out_valid(fc_out_valid), .out_line(fc_out_line), .out_n4(fc_out_n4), .out_col(fc_out_col), .out_y(fc_out_y));
     fc_out #(.FBX(FBX), .FBY(FBY), .CW(FCW)) u_fo (.clk, .rst, .y0(fc_y0), .in_valid(fc_out_valid), .in_line(fc_out_line), .in_n4(fc_out_n4),
         .in_col(fc_out_col), .in_y(fc_out_y), .out_hold(fc_out_hold), .busy(fo_busy), .err_ovf(fo_ovf),
@@ -832,6 +834,63 @@ module dec_top
     end
 `endif
 `ifndef SYNTHESIS
+    // Nothing the chain has still to read is overwritten in the mode-info stores (mi_store): the rows a write covers stay less
+    // than the ring's depth above the first live row, four above the band being filtered or filtered next (CDEF's reach; the
+    // cdef_idx units are rows of 16). And a restoration record's unit row is inside the store.
+    logic [31:0] mi_live, mi_last_b, mi_last_t, mi_last_c;
+    always_comb begin
+        mi_live = 32'(fc_next) << sb_shift;
+        mi_live = (mi_live >= 32'd4) ? mi_live - 32'd4 : 32'd0;
+        mi_last_b = 32'(mi_blk_r) + 32'(mi_blk_bh4) - 32'd1;
+        mi_last_t = ((32'(mi_tx_row) + 32'(mi_tx_h4)) << ((mi_tx_plane != 2'd0) && hdr.ssy)) - 32'd1;
+        mi_last_c = ((32'(mi_cd_row64) + 32'(hdr.sb128)) << 4) + 32'd15;
+    end
+    always_ff @(posedge clk) if (!rst && seq_active && fc_next < n_rows) begin
+        if (mi_blk_we && mi_last_b >= mi_live + (32'd1 << MI_ML2R)) $fatal(1, "[mi_store] block rows %0d..%0d over live row %0d (ring of %0d)", mi_blk_r, mi_last_b, mi_live, 1 << MI_ML2R);
+        if (mi_tx_we && mi_last_t >= mi_live + (32'd1 << MI_ML2R)) $fatal(1, "[mi_store] transform rows ..%0d over live row %0d (ring of %0d)", mi_last_t, mi_live, 1 << MI_ML2R);
+        if ((mi_cd_clr || mi_cd_we) && mi_last_c >= (mi_live & ~32'd15) + (32'd1 << MI_ML2R)) $fatal(1, "[mi_store] cdef_idx rows ..%0d over live row %0d (ring of %0d)", mi_last_c, mi_live, 1 << MI_ML2R);
+    end
+    // The same from the reader's side, without the rule above: the row last written into each place of the ring, and no read
+    // of a band in the chain finds a later row there. At the end of a frame, how much of the ring it needed: the most rows
+    // from the first live one to the last written, and from a row as it was read to the last written.
+    int mi_tag [1 << MI_ML2R];
+    int mi_top, mi_deep_w, mi_deep_r;
+    int mi_ctag [1 << (MI_ML2R - 4)];                                               // the same for the cdef_idx units, rows of 16
+    task automatic mi_wrote(input int first, input int last);
+        for (int r = first; r <= last; r++) mi_tag[r % (1 << MI_ML2R)] <= r;
+        if (last > mi_top) mi_top <= last;
+        if (last - int'(mi_live) + 1 > mi_deep_w) mi_deep_w <= last - int'(mi_live) + 1;
+    endtask
+    task automatic mi_reads(input int r);
+        if (r < int'(hdr.mi_rows)) begin
+            if (mi_tag[r % (1 << MI_ML2R)] > r) $fatal(1, "[mi_store] row %0d read, its place holds row %0d (ring of %0d)", r, mi_tag[r % (1 << MI_ML2R)], 1 << MI_ML2R);
+            if (mi_top - r + 1 > mi_deep_r) mi_deep_r <= mi_top - r + 1;
+        end
+    endtask
+    always_ff @(posedge clk) begin
+        if (rst || frame_start) begin
+            for (int r = 0; r < (1 << MI_ML2R); r++) mi_tag[r] <= -1;
+            for (int u = 0; u < (1 << (MI_ML2R - 4)); u++) mi_ctag[u] <= -1;
+            mi_top <= -1; mi_deep_w <= 0; mi_deep_r <= 0;
+        end else if (seq_active) begin
+            if (mi_blk_we) mi_wrote(int'(mi_blk_r), int'(mi_last_b));
+            if (mi_cd_clr || mi_cd_we) begin
+                for (int u = int'(mi_cd_row64); u <= int'(mi_cd_row64) + int'(hdr.sb128); u++) mi_ctag[u % (1 << (MI_ML2R - 4))] <= u;
+                if (int'(mi_last_c) - int'(mi_live) + 1 > mi_deep_w) mi_deep_w <= int'(mi_last_c) - int'(mi_live) + 1;
+            end
+            if (fcb_busy) begin
+                if ((int'(fc_cdr_row64[0]) << 4) < int'(hdr.mi_rows) && mi_ctag[int'(fc_cdr_row64[0]) % (1 << (MI_ML2R - 4))] > int'(fc_cdr_row64[0]))
+                    $fatal(1, "[mi_store] cdef_idx unit row %0d read, its place holds unit row %0d (ring of %0d rows)", fc_cdr_row64[0], mi_ctag[int'(fc_cdr_row64[0]) % (1 << (MI_ML2R - 4))], 1 << MI_ML2R);
+                for (int p = 0; p < (hdr.mono ? 1 : 3); p++) begin
+                    mi_reads(int'(fc_rd_row[p]));
+                    mi_reads(int'(fc_txr_row[p]) << ((p != 0 && hdr.ssy) ? 1 : 0));
+                end
+                mi_reads(int'(fc_rd2_row[0]));
+            end
+        end
+        if (frame_done) $display("[mi_store] t=%0t frame: %0d rows needed from the first live row, %0d behind the last written row read, ring of %0d", $time, mi_deep_w, mi_deep_r, 1 << MI_ML2R);
+    end
+    always_ff @(posedge clk) if (!rst && lr_done && (32'(lr_rec.unit_row) >> MI_LRR) != 32'd0) $fatal(1, "[mi_store] restoration unit row %0d outside the store", lr_rec.unit_row);
     time trace_last_rc_w;                                                           // window trace (simulation only)
     always_ff @(posedge clk) if (w_rc_we) trace_last_rc_w <= $time;
     always_ff @(posedge clk) if (FRAME_WIN > 0 && !rst) begin                      // window trace (simulation only)

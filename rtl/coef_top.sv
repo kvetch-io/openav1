@@ -59,7 +59,9 @@ module coef_top
 
     // cdf store
     logic rd_en, wb_we, wb_pre; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, rd_raw, rd_alt, wb_data; logic rd_hit;
-    cdf_store u_cdf (.clk, .rst, .def_we, .def_addr, .def_data, .init(cdf_init), .two(1'b0), .busy(cdf_busy), .tile(1'b0),
+    logic def_rq; logic [CDF_AW-1:0] def_row; logic [245:0] def_q;
+    cdf_def u_def (.clk, .rst, .def_we, .def_addr, .def_data, .rq(def_rq), .row(def_row), .q(def_q));
+    cdf_store u_cdf (.clk, .rst, .def_rq, .def_row, .def_q, .init(cdf_init), .two(1'b0), .busy(cdf_busy), .tile(1'b0),
                      .rd_en, .rd_addr, .rd_data, .rd_raw, .rd_alt, .rd_hit, .wb_we, .wb_addr, .wb_data, .wb_pre, .wb_pre_addr);
 
     // two sequencers

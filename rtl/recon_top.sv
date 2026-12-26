@@ -25,7 +25,8 @@ module recon_top
     parameter int ITX_UNROLL = 0,            // 1: the inverse transform's unrolled engine, one vector a clock (itx2d ITX_UNROLL, K60-165)
     parameter int IP_LANES = 4,              // the intra predictor's pixel lanes, 4 or 8 (ipred NL; docs/intra-throughput.md, K60-172)
     parameter int FBY = 9,
-    parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols)
+    parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols). Read: the superblock's own rows and
+                                             // up to two above it (a block's above and left neighbours), so twice the superblock's rows do
     parameter int ML2C = 8,
     parameter int FRAME_WIN = 0,              // window build: superblock rows of the fb0 ring (0 = the whole picture); an intra
                                              //    block copy source row still in the ring is read from fb0, an older one from DDR
@@ -857,6 +858,19 @@ module recon_top
         endcase
     end
 
+`ifndef SYNTHESIS
+    // no neighbour's mode is read from a row that a later one has replaced
+    int mm_tag [0:MWORDS-1];                               // the row each word was last written for
+    int mm_wrow, mm_rrow, mm_rtag;
+    always_ff @(posedge clk) begin
+        if (bst == B_WR) mm_wrow <= int'(b.r) + int'(wr_i);
+        if (mm_we) mm_tag[mm_waddr] <= mm_wrow;
+        mm_rtag <= mm_tag[mm_addr];
+        mm_rrow <= (bst == B_FT0) ? int'(b.r) - 1 : (bst == B_FT1) ? int'(b.r) : (bst == B_FT2) ? int'(a_r_uv) : int'(l_r_uv);
+        if (!rst && mm_rtag != mm_rrow && ((bst == B_FT1 && av_u) || (bst == B_FT2 && av_l) || (bst == B_FT3 && av_uc) || (bst == B_FT4 && av_lc)))
+            $fatal(1, "recon_top: mode of row %0d read for the block at (%0d,%0d), its word holds row %0d", mm_rrow, b.r, b.c, mm_rtag);
+    end
+`endif
     assign mi_blk_r = b.r; assign mi_blk_c = b.c; assign mi_blk_bw4 = bw4; assign mi_blk_bh4 = bh4;
     // cdef_idx bookkeeping: clear on sb_start (uses sb_r/sb_c), set with the block record (superblock-relative units)
     logic [MIW-1:0] sb_mask;

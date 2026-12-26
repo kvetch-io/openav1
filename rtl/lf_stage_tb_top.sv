@@ -43,13 +43,19 @@ module lf_stage_tb_top
     input  logic [4:0]  tx_sz,
     output logic        tx_busy
 );
-    logic [MIW-1:0] rd_row, rd_col, txr_row, txr_col; mi_lf_t rd_info; logic [1:0] txr_plane; logic [4:0] txr_sz;
-    mi_store u_mi (.clk, .rst, .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_info(), .blk_we, .blk_r, .blk_c, .blk_bw4, .blk_bh4, .blk_data, .blk_busy,
-                   .tx_we, .tx_plane, .tx_row, .tx_col, .tx_w4, .tx_h4, .tx_sz, .tx_busy,
-                   .rd_row, .rd_col, .rd_info, .txr_plane, .txr_row, .txr_col, .txr_sz,
+    logic [MIW-1:0] rd_row, rd_col, txr_row, txr_col; mi_lf_t rd_info; logic [4:0] txr_sz;
+    // the three planes' stores, written alike; the plane under test reads its own
+    mi_lf_t [2:0] m_info; logic [2:0] m_bb, m_tb, m_sk; logic [2:0][4:0] m_tx; logic [2:0][3:0] m_cd; lr_rec_t [2:0] m_lr;
+    for (genvar p = 0; p < 3; p++) begin : g_mi
+        mi_store #(.PL(p)) u_mi (.clk, .rst, .dlf_multi(lh.delta_lf_multi), .blk_we, .blk_r, .blk_c, .blk_bw4, .blk_bh4, .blk_data, .blk_busy(m_bb[p]),
+                   .tx_we, .tx_plane, .tx_row, .tx_col, .tx_w4, .tx_h4, .tx_sz, .tx_busy(m_tb[p]),
+                   .rd_row, .rd_col, .rd_info(m_info[p]), .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_skip(m_sk[p]),
+                   .txr_row, .txr_col, .txr_sz(m_tx[p]),
                    .cd_clr(1'b0), .cd_we(1'b0), .cd_row64(SBW'(0)), .cd_col64(SBW'(0)), .cd_sb128(1'b0), .cd_mask(4'd0), .cd_idx(3'd0),
-                   .cdr_row64(SBW'(0)), .cdr_col64(SBW'(0)), .cdr_val(),
-                   .lr_we(1'b0), .lr_rec('0), .lrr_plane(2'd0), .lrr_row(SBW'(0)), .lrr_col(SBW'(0)), .lrr_rec());
+                   .cdr_row64(SBW'(0)), .cdr_col64(SBW'(0)), .cdr_val(m_cd[p]),
+                   .lr_we(1'b0), .lr_rec('0), .lrr_row(SBW'(0)), .lrr_col(SBW'(0)), .lrr_rec(m_lr[p]));
+    end
+    assign blk_busy = m_bb[0]; assign tx_busy = m_tb[0]; assign rd_info = m_info[plane]; assign txr_sz = m_tx[plane];
     localparam int RW = $clog2(NBMAX);
     logic [191:0] bmem [1 << (CW + RW)];
     logic         bk_re; logic [5:0] bk_row; logic [CW-1:0] bk_col; logic [191:0] bk_data;
@@ -59,7 +65,7 @@ module lf_stage_tb_top
     end
     logic         in_valid, in_ready, f_busy, s_busy; logic [191:0] in_blk; logic [7:0] in_vpar, in_hpar;
     lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .busy(f_busy),
-        .rd_row, .rd_col, .rd_info, .txr_plane, .txr_row, .txr_col, .txr_sz,
+        .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz,
         .bk_re, .bk_row, .bk_col, .bk_data, .in_valid, .in_ready, .in_blk, .in_vpar, .in_hpar);
     lf_stream #(.NBMAX(NBMAX), .CW(CW)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0), .sharpness(lh.sharpness),
         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done,
