@@ -210,8 +210,10 @@ and 288 lines divide by both.
 - **Single port may be possible**: the flush reads rows that are final and the chain writes later ones, so one memory should never be read and written in the same clock, if rows are released in
   whole memories (4 lines luma, 8 chroma). A ring released by what a band wrote ends 19 lines above the row and would have to round. **In the 4K frame it holds:** in 1,446,977 clocks
   the flush read while the chain wrote, in none of them the same memory of 2,048 words. With K60-263's flush engine, which reads
-  in almost every clock (1,555,167 of 1,555,200 reads right behind the one before): **again none, in 1,462,881 clocks** with both. The writes were 12 to 43 memories ahead in luma and 3 to 10 in chroma, in a ring of 96 and 48,
-  so neither end came near. One frame, DRAM with 32 clocks of latency and no stalls: a slow DRAM lets the flush fall behind, and then the full ring's end decides. There the rule must be built in (rows released in whole memories), not hoped for.
+  in almost every clock (1,555,167 of 1,555,200 reads right behind the one before): **again none, in 1,462,881 clocks** with both. The writes were 12 to 43 memories ahead in luma and 3 to 10 in chroma. This stream
+  has rows of 64 lines, so the ring in use is 192 lines, 48 and 12 memories: it came within 5 and 2 of its end. The count compares picture lines and would not see a clash across that end; there was none, the distance never reached it.
+  **Today's rules exclude a clash, with a slow DRAM too** (read in `dec_top`, no run with a full ring): a row is released to the flush when no band writes it any more, and `hold_fc` lets the chain start band r only when row r - `FRAME_WIN2`,
+  the last user of its slot, is flushed. A slot is 64 or 128 lines of luma and 32 or 64 of chroma, always whole memories. A ring released by lines (288 lines) loses this unless it rounds to whole memories.
 
 **What changes at 29 Mbit** (`plan-s29.svg`). `fb2` goes from 23.1 to 2.0 mm2, the row store from 15.4 to 2.1, luma's `mi_store` from
 6.6 to 1.1. The memory arrays stop shaping the floorplan: the tile engines (13.4 mm2) become the largest group. The row store is 2.5 mm
@@ -505,6 +507,6 @@ cell growth in repair. The clock each crossing needs without wires: OpenSTA on t
 a memory array (a quarter and half of its half perimeter); power and clock distribution; that a hardened block needs no extra time from its pins inwards;
 all shapes of s29.
 
-**Still open**: `fb2` with a full ring (slow DRAM).
+**Not run**: `fb2` with a full ring (slow DRAM); section 3 says why it should hold.
 
 **Not looked at**: slow and fast corners, hold at the crossings, voltage drop, test logic, pads and the DRAM interface's own macro.

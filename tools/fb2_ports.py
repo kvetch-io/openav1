@@ -6,7 +6,8 @@ by clock. fb2 is taken as two banks, the even and the odd groups of four samples
   as dealt    today's fc_out unchanged: clocks in which both writes, or both reads, meet in one bank; also with V's banks swapped
   bank deal   a fc_out that gives each bank the first plane, in turns, that has a group for it: how full its FIFOs get,
               against the 40 entries that raise out_hold today (64 deep, hold below 24 free), and the clocks a segment waits
-  one port    clocks in which one memory of 2,048 words is read and written: 0 means that single-port memories would do"""
+  one port    clocks in which one memory of 2,048 words is read and written: 0 means that single-port memories would do.
+              By picture lines: two lines a whole ring apart share a memory and are not counted"""
 import collections
 import gzip
 import sys
