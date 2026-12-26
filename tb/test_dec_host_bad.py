@@ -42,6 +42,12 @@ TE, TPE = (int(os.environ.get(k) or 1) for k in ("TE", "TPE"))
 LIMIT = int(os.environ.get("BAD_LIMIT", "150000"))          # clocks without an end = a hang
 
 
+async def err_up(err):
+    """Until any bit of dec_top's err is up."""
+    while not int(err.value):
+        await err.value_change
+
+
 class Guard(dict):
     """The memory's bytes, with the ranges the host allows the decoder to touch."""
     def __init__(self):
@@ -319,7 +325,7 @@ class Host:
             clocks = self.now() - getattr(self, "t0", 0)
             if damaged or end != "ended" or self.g.stray_w or self.g.stray_r:
                 self.dut._log.info(f"BAD {self.name} {tag}: {end}, {clocks} clocks, host saw STATUS bits 0x{self.note['status'] & 0x4004:x}, ERR 0x{self.note['err']:x}, "
-                                   f"`unsupported` high {self.uns} clocks, bytes left {self.note['left']}, stray writes {runs(self.g.stray_w)} reads {runs(self.g.stray_r)}")
+                                   f"`err` up {self.uns} clocks, bytes left {self.note['left']}, stray writes {runs(self.g.stray_w)} reads {runs(self.g.stray_r)}")
             late = set(self.g.stray_w)                       # a host that does not wait: the beat that was on the channel at the reset
             if late and not self.g.stray_r and len(late) <= 64 and all(old[0] <= a < old[1] for a in late):
                 self.dut._log.info(f"{tag}: {len(late)} bytes offered before the reset went to the buffer given up")
@@ -401,8 +407,8 @@ async def bad_then_good(dut):
 
     async def watch():
         while True:
-            await RisingEdge(dut.u_dec.unsupported)
-            while int(dut.u_dec.unsupported.value):
+            await err_up(dut.u_dec.err)
+            while int(dut.u_dec.err.value):
                 host.uns += 1
                 await RisingEdge(dut.clk)
     cocotb.start_soon(watch())
@@ -433,7 +439,7 @@ async def bad_then_good(dut):
         host.name = name
         if model not in (True, False):                       # a stream with one long Golomb length: right, or an error the host sees
             pic = (await host.play(d, 0, err=int(model > 19)))[0]
-            dut._log.info(f"BAD {name}: STATUS bits 0x{host.note['status'] & 0x4004:x}, ERR 0x{host.note['err']:x}, `unsupported` high {host.uns} clocks")
+            dut._log.info(f"BAD {name}: STATUS bits 0x{host.note['status'] & 0x4004:x}, ERR 0x{host.note['err']:x}, `err` up {host.uns} clocks")
             assert pic is not None, f"{name}: no end"
             if model > 19:
                 continue

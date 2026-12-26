@@ -156,8 +156,9 @@ module recon_top
     input  logic [215:0] cur_planes,          // the current picture's flush layout, plane p: {stride[31:0], base[39:0]} at [72p +: 72]
     input  logic        cur_fmt16,            //    (intra block copy sources the window has already flushed)
     input  logic        cur_pk10,             //    and whether its flush is packed (PK10 builds)
-    output logic        mc_unsup,             // sticky: a block with two references came with compound type INTRA (3), which no legal stream has. Masks, OBMC, warp and scaled references are built
-    output logic          mem_err,              // sticky: a reference read answered with an AXI error (ref_fetch err); the picture is not trustworthy
+    input  logic        frame_start,          // one clock: the errors of the frame before go (mc_unsup, mem_err)
+    output logic        mc_unsup,             // held until the next frame_start: a block with two references came with compound type INTRA (3), which no legal stream has. Masks, OBMC, warp and scaled references are built
+    output logic          mem_err,              // held until the next frame_start: a reference read answered with an AXI error (ref_fetch err); the picture is not trustworthy
     input  logic [6:0]    perf_sel,             // the cycle counter to read: [6] = 1 a motion-compensation counter [4:0]; else [5] = 1 a block-FSM state, 0 a transform-FSM state; [4:0] the state
     output logic [31:0]   perf_val,             // its count since the last reset (registered; valid two clocks after perf_sel settles)
     output logic [39:0] m_axi_araddr,
@@ -438,7 +439,7 @@ module recon_top
     // ref_fetch request / mc_filt run
     logic        rf_req_valid, rf_req_ready, rf_done, rf_err, rf_lst;
     logic        lb_err;                                     // the chroma lane's (below): a failed reference read
-    always_ff @(posedge clk) if (rst) mem_err <= 1'b0; else if (rf_err || lb_err) mem_err <= 1'b1;   // 2026-10-30 audit: a failed reference read was collected as pixels and never reported
+    always_ff @(posedge clk) if (rst || frame_start) mem_err <= 1'b0; else if (rf_err || lb_err) mem_err <= 1'b1;   // 2026-10-30 audit: a failed reference read was collected as pixels and never reported
     logic        blk_inter;
     assign blk_inter = b.is_inter;
     logic [39:0] rf_base; logic [31:0] rf_stride; logic [15:0] rf_lastx, rf_lasty; logic signed [16:0] rf_x0, rf_y0;
@@ -920,8 +921,9 @@ module recon_top
             if (pq_last[pq_h[0]]) begin blk_last_run_q <= 1'b1; blk_last_slot_q <= pq_slot[pq_h[0]]; end
             pq_h <= pq_h + 2'd1;
         end
+        if (rst || frame_start) mc_unsup <= 1'b0;             // (a block of the new frame is still to come)
         if (rst) begin
-            bst <= B_IDLE; mc_unsup <= 1'b0; rf_req_valid <= 1'b0; run_v <= 1'b0; pbuf <= 1'b0; srun <= 2'd0; mc_tag <= 2'd0; cur_slot <= '0;
+            bst <= B_IDLE; rf_req_valid <= 1'b0; run_v <= 1'b0; pbuf <= 1'b0; srun <= 2'd0; mc_tag <= 2'd0; cur_slot <= '0;
             ff_req_valid <= 1'b0; ff_pend <= 1'b0; rf_wait <= 1'b0; ff_wait <= 1'b0; mc_ibc <= 1'b0; mc_ibad <= 1'b0;
             acc_cnt <= 3'd0; done_cnt <= 3'd0; pq_h <= 2'd0; pq_t <= 2'd0; ibc_acc <= 1'b0; ibc_has_rf <= 1'b0; pq_last <= '{default: 1'b0};
             lb_req_valid <= 1'b0; ach_n <= 3'd0;

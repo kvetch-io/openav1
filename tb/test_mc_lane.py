@@ -36,6 +36,13 @@ OUT_PORTS = ["req_acc", "start", "start_slot", "done", "done_slot", "pend", "v_a
 PK10 = os.environ.get("PK10", "0") == "1"       # the build reads packed 10-bit pictures (mc_lane / ref_fetch PK10): every 10-bit plane is one
 
 
+async def count_err(dut, seen):
+    """err is up for one clock a failed read: every clock is looked at (seen[0] counts)."""
+    while True:
+        await RisingEdge(dut.clk)
+        seen[0] += int(dut.err.value) != 0
+
+
 def load_picture(rng, mem, bd):
     """A random plane in memory, one byte a sample at 8 bits and 16-bit little-endian samples above (PK10=1: a 10-bit
     plane packed, 51 samples a 64-byte beat, docs/packed-ref.md)."""
@@ -237,6 +244,7 @@ async def mc_lane_vs_model(dut):
     warp_share = float(os.environ.get("ML_WARP", "0.2"))
     scaled_share = float(os.environ.get("ML_SCALED", "0.2"))
     cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
+    err_seen = [0]; cocotb.start_soon(count_err(dut, err_seen))
     mem = AxiMem(dut, dut.clk, seed=seed, stall=0.3)
     cocotb.start_soon(mem.run_read())
     dut.rst.value = 1
@@ -291,7 +299,7 @@ async def mc_lane_vs_model(dut):
             assert waited < 400000, f"group {g}: {issued - col.dones} strips never finished"
         await Timer(1, "ns")
         assert not mem.errors, f"group {g}: AXI errors {mem.errors[:3]}"
-        assert int(dut.err.value) == 0, f"group {g}: err set"
+        assert err_seen[0] == 0, f"group {g}: err set"
         stats["groups"] += 1; stats[f"bd{bd}"] += 1
     assert not col.failures, col.failures[0]
     stats["strips"] = issued

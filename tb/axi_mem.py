@@ -89,6 +89,7 @@ class AxiMem:
         self.holds = 0
         self.bad_write = None               # an address: the write burst that covers it is answered SLVERR
         self.bad_writes = 0
+        self.bad_reads = False              # every read beat is answered SLVERR, with the right data
         for part in filter(None, os.environ.get("TS_AXI_HOLD", "").split(";")):
             port, _, chans = part.partition(":")
             if port == prefix:
@@ -320,7 +321,7 @@ class AxiMem:
                     data |= self._get(a + b) << (8 * b)
                 s("rvalid").value = 1
                 s("rdata").value = data
-                s("rresp").value = 0
+                s("rresp").value = 2 if self.bad_reads else 0
                 s("rlast").value = 1 if i == length - 1 else 0
                 while True:
                     await ReadOnly()

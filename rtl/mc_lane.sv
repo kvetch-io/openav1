@@ -71,7 +71,7 @@ module mc_lane #(
     output logic [NBQ-1:0] pend,                             // per slot: a queued run that has not started
     input  logic          v_hold,
     output logic          v_active,
-    output logic          err,                               // sticky: a reference read answered with an error
+    output logic          err,                               // one clock for each: a reference read answered with an error
     output logic [3:0]    mc_pf,                             // the filter's and the fetch's flags for the counters
     output logic [5:0]    rf_pf,
     // ---- the two write streams (4 samples each; the second is the next group of the row) ----

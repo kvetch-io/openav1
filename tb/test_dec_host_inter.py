@@ -10,6 +10,8 @@ field through the band registers, slot table and ref_frame_idx through 0x400 / 0
 cannot take (sb128, 4:4:4 / 4:2:2, several tile columns, intra block copy) and frames outside TS_FRAMES are
 decoded by the model only; a reference the RTL did not produce is loaded into the AXI memory at a slot address.
 TS_FS_POLL / TS_FS_POLLS: clocks between two reads of FS_STATUS at the frame's end (50) and how many of them (2000).
+TS_RD_BERR=n[,m]: every reference read of these frames (counted as decoded here) is answered SLVERR, with the right data, and
+there is no soft reset after them: ERR bit 4 must be up at the end of each of them and 0 at the end of the frame behind (AV1-21).
 TS_SV_BERR=n: the last write of the n-th frame's CDF save is answered SLVERR; ERR bit 9 must be up at that frame's end and
 until the next start, 0 right after it and at the next frame's end (AV1-21).
 TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
@@ -100,6 +102,9 @@ async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None):
     stats["sv_frames"] = stats.get("sv_frames", 0) + 1
 
 
+RD_BERR = [int(v) for v in os.environ.get("TS_RD_BERR", "").split(",") if v]
+
+
 async def err_seq(ax, stats, when, err=None):
     """TS_SV_BERR: ERR from the end of the frame with the failed save to the end of the next one, looked at as a whole."""
     err = await ax.read(HR.R_ERR) if err is None else err
@@ -119,6 +124,13 @@ async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, debloc
     assert not (st & DMA_ERR), f"{tag}: DMA error flag (DMA_STATUS 0x{st:08x})"
     err = await ax.read(HR.R_ERR)                            # the frame's held error bits: a valid stream has none (AV1-21)
     err &= ~(1 << 8 if "TS_FS_BERR" in os.environ else 0)       # that run's own bad write: looked at when the sideband is done
+    if RD_BERR:
+        want = 0x10 if stats["frames"] in RD_BERR else 0
+        stats.setdefault("rd_err", []).append(hex(err))
+        fst, sta = await ax.read(HR.R_FS_STATUS), await ax.read(HR.R_STATUS)
+        ax.dut._log.info(f"{tag}: ERR 0x{err:x} (due 0x{want:x}), STATUS bit 2 {sta >> 2 & 1}, FS_STATUS bit 8 {fst >> 8 & 1}")
+        stats["rd_wrong"] = stats.get("rd_wrong", 0) + (err != want)
+        err &= ~0x10                                         # judged when the frames are through, to see them all
     if "TS_SV_BERR" in os.environ:
         await err_seq(ax, stats, "end", err)
         err &= ~(1 << 9)                                     # judged in the sequence
@@ -583,9 +595,12 @@ async def dec_host_inter_vs_model(dut):
             loaded_cdf = False
             cdf_area = None
             if not model_only:
-                await ax.write(R_CTRL, CTRL_RST)
-                await ClockCycles(dut.clk, 4)
-                await ax.write(R_CTRL, 0)
+                if stats["frames"] - 1 not in RD_BERR:       # (after a frame with failed reads: none, TS_RD_BERR)
+                    await ax.write(R_CTRL, CTRL_RST)
+                    await ClockCycles(dut.clk, 4)
+                    await ax.write(R_CTRL, 0)
+                for r_ in RF_READERS:
+                    r_.bad_reads = stats["frames"] in RD_BERR
                 fmt16 = th0.BitDepth > 8
                 # the card loads the frame's state itself (docs/frame-state.md): the loader reads the primary slot's areas (written by the card in earlier frames)
                 prim = slot_areas.get(ph.ref_frame_idx[ph.primary_ref_frame]) if ph.primary_ref_frame != sm.PRIMARY_REF_NONE else None
@@ -748,7 +763,7 @@ async def dec_host_inter_vs_model(dut):
                 assert bool(fst & HR.FS_WR_ERR) == fs_bad and mem.bad_writes - bad0 == fs_bad + sv_bad, \
                     f"{tag}: FS_STATUS 0x{fst:08x} after {mem.bad_writes - bad0} writes answered with an error (sideband {fs_bad}, CDF save {sv_bad})"
                 err = await ax.read(HR.R_ERR)
-                assert err & ~(1 << 9 if "TS_SV_BERR" in os.environ else 0) == fs_bad << 8, f"{tag}: ERR 0x{err:x}, bad sideband write: {fs_bad}"
+                assert err & ~((1 << 9 if "TS_SV_BERR" in os.environ else 0) | (0x10 if RD_BERR else 0)) == fs_bad << 8, f"{tag}: ERR 0x{err:x}, bad sideband write: {fs_bad}"
                 stats["fs_bad"] = stats.get("fs_bad", 0) + fs_bad
                 if FS_OFF:
                     n_wr = sum(1 for a_ in range(fsL["mv_base"], fs_last + 1) if a_ in mem.mem)
@@ -824,6 +839,7 @@ async def dec_host_inter_vs_model(dut):
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
     # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
     assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
+    assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
     assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"
     assert "TS_FS_BERR" not in os.environ or stats.get("fs_bad") == 1, "TS_FS_BERR: no frame of that number was decoded here"
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build

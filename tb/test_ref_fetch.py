@@ -36,6 +36,13 @@ OUT_PORTS = ["req_ready", "done", "err", "perf_flags", "m_axi_araddr", "m_axi_ar
              "patch_we", "patch_buf", "patch_list", "patch_seq", "patch_row", "patch_w4", "patch_n", "patch_dq"]
 
 
+async def count_err(dut, seen):
+    """err is up for one clock a failed read: every clock is looked at (seen[0] counts)."""
+    while True:
+        await RisingEdge(dut.clk)
+        seen[0] += int(dut.err.value) != 0
+
+
 def port_trace(dut):
     return PortTrace(dut, OUT_PORTS) if os.environ.get("RF_TRACE") else None
 
@@ -149,6 +156,7 @@ async def ref_fetch_regions(dut):
     seed = int(os.environ.get("RF_SEED", "1"))
     rng = random.Random(seed)
     cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
+    err_seen = [0]; cocotb.start_soon(count_err(dut, err_seen))
     mem = AxiMem(dut, dut.clk, seed=seed, stall=0.3)
     cocotb.start_soon(mem.run_read())
     await reset(dut)
@@ -195,7 +203,7 @@ async def ref_fetch_regions(dut):
             assert cycles < 200000, f"iter {it}: no done"
         await Timer(1, "ns")
         assert not mem.errors, f"iter {it}: AXI errors {mem.errors[:3]}"
-        assert int(dut.err.value) == 0, f"iter {it}: err set"
+        assert err_seen[0] == 0, f"iter {it}: err set"
         exp = expected_words(pic, W, H, x0, y0, w, h, lst, trim)
         missing = [k for k in exp if k not in got]
         extra = [k for k in got if k not in exp]
@@ -226,6 +234,7 @@ async def ref_fetch_pipelined(dut):
     seed = int(os.environ.get("RF_SEED", "1")) + 1000
     rng = random.Random(seed)
     cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
+    err_seen = [0]; cocotb.start_soon(count_err(dut, err_seen))
     mem = AxiMem(dut, dut.clk, seed=seed, stall=0.3)
     cocotb.start_soon(mem.run_read())
     await reset(dut)
@@ -313,7 +322,7 @@ async def ref_fetch_pipelined(dut):
         await Timer(1, "ns")
         assert state["accepted"] == n, f"group {stats['groups']}: {state['accepted']} of {n} requests accepted"
         assert not mem.errors, f"group {stats['groups']}: AXI errors {mem.errors[:3]}"
-        assert int(dut.err.value) == 0, f"group {stats['groups']}: err set"
+        assert err_seen[0] == 0, f"group {stats['groups']}: err set"
         for i, (w, h, x0, y0, lst, buf, trim) in enumerate(reqs):
             exp = expected_words(pic, W, H, x0, y0, w, h, lst, trim)
             missing = [kk for kk in exp if kk not in got[i]]

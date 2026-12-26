@@ -340,3 +340,139 @@ async def load_after_load(dut):
     assert not bad, f"{len(bad)} of {HR.M.ROWS} rows are not the last load's, first {bad[:4]}"
     assert over and st["late"], (over, st)
     dut._log.info(f"OK: {{dec_host_quit_load: {over} loads given up with bursts in flight, {st['late']} late beats}}")
+
+
+@cocotb.test()
+async def err_after_start(dut):
+    """ERR read by a host at every clock after START's frame bit. A load of this frame failed (bit 5 by an answer with an error,
+    bit 6 deposited) and a save of the frame before did (bit 9, deposited). From the second clock after the write is taken
+    on, the first two stand and the third is gone, with no clock in between that says otherwise: docs/chip-registers.md's
+    register pipe starts the frame two clocks later and lets reads wait for four, which is this second clock."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    ax = AxiLite(dut, dut.clk)
+    s = lambda n: getattr(dut, n)
+    for p in ("m_axi_", "m_rf_axi_", "m_rf2_axi_"):
+        for n in ("arready", "rvalid"):
+            s(p + n).value = 0
+    dut.aresetn.value = 0
+    await ClockCycles(dut.clk, 4)
+    dut.aresetn.value = 1
+    now, wrote, regs = [0], [], {}
+
+    async def watch():
+        while True:
+            await RisingEdge(dut.clk)                         # the values the flip-flops take at this edge
+            now[0] += 1
+            await ReadOnly()
+            if int(dut.do_write.value) and int(dut.aw_a.value) == HR.R_START and int(dut.w_d.value) == HR.START_FRAME:
+                wrote.append(now[0])
+            if int(dut.do_read.value) and int(dut.ar_a.value) == HR.R_ERR:
+                regs["read"] = now[0]
+    cocotb.start_soon(watch())
+
+    async def memory():                                       # the loader's reads, every answer an error
+        while True:
+            await RisingEdge(dut.clk); await Timer(1, "ns")
+            s("m_axi_arready").value = 1; s("m_axi_rvalid").value = 0
+            await ReadOnly()
+            if int(s("m_axi_arvalid").value):
+                n = int(s("m_axi_arlen").value) + 1
+                await RisingEdge(dut.clk); await Timer(1, "ns")
+                s("m_axi_arready").value = 0
+                for i in range(n):
+                    s("m_axi_rvalid").value = 1; s("m_axi_rresp").value = 2; s("m_axi_rdata").value = 0; s("m_axi_rlast").value = i == n - 1
+                    await RisingEdge(dut.clk); await Timer(1, "ns")
+                s("m_axi_rvalid").value = 0
+    cocotb.start_soon(memory())
+    for a, v in ((HR.R_LD_CFG, 2), (HR.R_LD_CDF_HI, 0), (HR.R_LD_CDF_LO, 0x1000_0000)):
+        await ax.write(a, v)
+    seen = {}
+    for k in range(10):
+        await ax.write(HR.R_START, HR.START_LOAD)
+        for _ in range(4000):
+            if await ax.read(HR.R_FS_STATUS) & HR.FS_LD_DONE:
+                break
+        else:
+            raise AssertionError("the load does not end")
+        dut.sv_err.value = 1; dut.u_dec.g_fsl.u_pj.mf_err.value = 1
+        await ClockCycles(dut.clk, 3)
+        assert await ax.read(HR.R_ERR) == 0x260, "before the start"
+
+        async def rd():
+            await ClockCycles(dut.clk, k); await Timer(1, "ns")
+            s("s_axi_araddr").value = HR.R_ERR; s("s_axi_arvalid").value = 1; s("s_axi_rready").value = 1
+            while True:
+                await ReadOnly(); ok = int(s("s_axi_arready").value)
+                await RisingEdge(dut.clk); await Timer(1, "ns")
+                if ok:
+                    break
+            s("s_axi_arvalid").value = 0
+            while True:
+                await ReadOnly()
+                if int(s("s_axi_rvalid").value):
+                    v = int(s("s_axi_rdata").value)
+                    await RisingEdge(dut.clk); await Timer(1, "ns")
+                    return v
+                await RisingEdge(dut.clk)
+        t = cocotb.start_soon(rd())
+        await ax.write(HR.R_START, HR.START_FRAME)
+        v = await t
+        seen[regs["read"] - wrote[-1]] = v
+        dut.ctrl.value = 1
+        await ClockCycles(dut.clk, 3); await Timer(2, "ns")
+        dut.ctrl.value = 0; dut.sv_err.value = 0
+        await ClockCycles(dut.clk, 200)
+    dut._log.info("ERR by clocks after the write of START: " + ", ".join(f"{c}: 0x{v:x}" for c, v in sorted(seen.items())))
+    assert {2, 3, 4, 5} <= set(seen), seen
+    assert all(v == (0x60 if c >= 2 else 0x260) for c, v in seen.items()), seen
+    dut._log.info(f"OK: {{err_after_start: {len(seen)} reads}}")
+
+
+@cocotb.test()
+async def err_twice(dut):
+    """The same error in two frames without a soft reset between: ERR shows it for each. An inter feature reconstruction does
+    not have (bit 3, its register deposited; no legal stream has one), a byte written with a partial strobe and a FIFO that
+    overflows (bit 10, through the bus). An access before the START belongs to the frame that starts, and to that one only."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    ax = AxiLite(dut, dut.clk)
+    for p in ("m_axi_", "m_rf_axi_", "m_rf2_axi_"):
+        for n in ("arready", "rvalid"):
+            getattr(dut, p + n).value = 0
+    got = []
+
+    async def fresh():
+        dut.aresetn.value = 0
+        await ClockCycles(dut.clk, 4)
+        dut.aresetn.value = 1
+        await ClockCycles(dut.clk, 4)
+
+    async def look(what, want):
+        await ClockCycles(dut.clk, 6)
+        e, st, fst = await ax.read(HR.R_ERR), await ax.read(HR.R_STATUS), await ax.read(HR.R_FS_STATUS)
+        got.append((what, e == want))
+        dut._log.info(f"{what}: ERR 0x{e:x}, due 0x{want:x}; STATUS bit 2 {st >> 2 & 1}, bit 14 {st >> 14 & 1}, FS_STATUS bit 8 {fst >> 8 & 1}")
+
+    async def feature():
+        dut.u_dec.u_rc.mc_unsup.value = 1
+
+    async def strobe():
+        await ax.write(HR.R_DATA4, 0x1234, strb=3)
+
+    async def overflow():
+        n = (await ax.read(HR.R_STATUS)) >> 16
+        for _ in range(n + 3):                                # (one more word may be on its way to the engine, which takes none)
+            await ax.write(HR.R_DATA4, 0)
+    start = lambda: ax.write(HR.R_START, HR.START_FRAME)
+    for name, bit, make in (("feature", 0x8, feature), ("strobe", 0x400, strobe), ("overflow", 0x400, overflow)):
+        await fresh()
+        for k in range(3):
+            await start(); await look(f"{name}, frame {k} started", 0)
+            if k < 2:
+                await make(); await look(f"{name}, frame {k} with it", bit)
+        if name != "feature":
+            await fresh()
+            await make(); await look(f"{name} before a start", bit)
+            await start(); await look(f"{name}, the frame then started", bit)
+            await start(); await look(f"{name}, the next one", 0)
+    assert all(ok for _, ok in got), f"ERR is not what is due: {[w for w, ok in got if not ok]}"
+    dut._log.info(f"OK: {{err_twice: {len(got)} readings}}")

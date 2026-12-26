@@ -125,7 +125,6 @@ module dec_top
     output logic              tile_busy,
     output logic              tile_done,           // syntax finished and every block reconstructed (1-cycle pulse)
     output logic              tile_done_lvl,       // same, held until the next tile_start (for slow pollers)
-    output logic              unsupported,         // any of err
     // what is wrong with the frame, by cause (AV1-21; dec_host holds the bits for ERR): [0] a Golomb length past the limit of
     // the specification, [1] an intra block copy vector it forbids, [2] a tile outside the window build's limits or outside a frame, [3] an inter feature
     // reconstruction does not have, [4] a reference read failed on the AXI bus, [5] a frame-state load did, [6] a motion
@@ -373,7 +372,7 @@ module dec_top
                                             .fb2_we, .fb2_plane, .fb2_x, .fb2_y, .fb2_wdata,
                                             .fb16_we, .fb16_plane, .fb16_x, .fb16_y, .fb16_wdata, .fb16_be, .fb4_we, .fb4_plane, .fb4_x, .fb4_y, .fb4_wdata, .fb4_be, .fb4b_we, .fb4b_plane, .fb4b_x, .fb4b_y, .fb4b_wdata,
                                             .fb4c_we, .fb4c_plane, .fb4c_x, .fb4c_y, .fb4c_wdata, .fb4c_be, .fb4d_we, .fb4d_x, .fb4d_wdata,
-                                            .ihdr, .ref_slot, .ref_planes, .ref_dims, .ref_scales, .ref_fmt16, .ref_pk10, .cur_planes, .cur_fmt16, .cur_pk10, .mc_unsup, .mem_err,
+                                            .ihdr, .ref_slot, .ref_planes, .ref_dims, .ref_scales, .ref_fmt16, .ref_pk10, .cur_planes, .cur_fmt16, .cur_pk10, .frame_start, .mc_unsup, .mem_err,
                                             .m_axi_araddr(m_rf_axi_araddr), .m_axi_arlen(m_rf_axi_arlen), .m_axi_arsize(m_rf_axi_arsize), .m_axi_arburst(m_rf_axi_arburst), .m_axi_arcache(m_rf_axi_arcache), .m_axi_arprot(m_rf_axi_arprot),
                                             .m_axi_arvalid(m_rf_axi_arvalid), .m_axi_arready(m_rf_axi_arready), .m_axi_rdata(m_rf_axi_rdata), .m_axi_rresp(m_rf_axi_rresp), .m_axi_rlast(m_rf_axi_rlast), .m_axi_rvalid(m_rf_axi_rvalid), .m_axi_rready(m_rf_axi_rready),
                                             .m_axi2_araddr(m_rf2_axi_araddr), .m_axi2_arlen(m_rf2_axi_arlen), .m_axi2_arsize(m_rf2_axi_arsize), .m_axi2_arburst(m_rf2_axi_arburst), .m_axi2_arcache(m_rf2_axi_arcache), .m_axi2_arprot(m_rf2_axi_arprot),
@@ -596,7 +595,6 @@ module dec_top
         $error("dec_top: FRAME_WIN must be 0 (the whole picture) or at least 3 superblock rows");
     end
     assign err = {pj_err, fsl_err, mem_err, mc_unsup, win_unsup, ts_ibc, ts_golomb};
-    assign unsupported = |err;
     always_ff @(posedge clk) begin
         row_final <= 1'b0;
         if (rst || frame_start) begin
@@ -969,12 +967,9 @@ module dec_top
 `ifndef SYNTHESIS
     // The sequencer's counts against what they stand for (AV1-22): a flush answers a released row, and a band is done
     // only with its last segments out of fc_out's FIFOs (busy there does not see an entry on its way through one)
-    // From a frame's start to the next reset only: a flush that a given-up frame left running ends after the reset, before the
-    // next start, which clears the counts (the host waits for it: docs/damaged-streams.md).
-    logic chk_frame;
-    always_ff @(posedge clk) chk_frame <= !rst && (frame_start || chk_frame);
+    // Between frames too: after a soft reset no flush answers (dec_host gives the row up, AV1-21; dec_host_bad_abort).
     always_ff @(posedge clk) if (!rst && !frame_start) begin
-        if (chk_frame && flush_done && flushed_cnt >= rel_next) $fatal(1, "dec_top: flush %0d done with %0d rows released", 32'(flushed_cnt) + 1, rel_next);
+        if (flush_done && flushed_cnt >= rel_next) $fatal(1, "dec_top: flush %0d done with %0d rows released", 32'(flushed_cnt) + 1, rel_next);
         if (fc_done && u_fo.waiting) $fatal(1, "dec_top: band %0d done with a segment still in fc_out", fc_next);
     end
 `endif

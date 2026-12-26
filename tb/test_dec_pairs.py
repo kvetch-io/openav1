@@ -37,6 +37,12 @@ NL = TE * TPE
 ROWSTEP = int(os.environ.get("TS_ROWSTEP", "1"))
 
 
+async def err_up(err):
+    """Until any bit of dec_top's err is up."""
+    while not int(err.value):
+        await err.value_change
+
+
 def pairings(n):
     """Every way to put n columns on TE engines, at most TPE each: a tuple of each engine's columns, ascending."""
     out = []
@@ -86,10 +92,10 @@ async def run_tile_row(dut, tiles, pairing, tag, stats, rows):
     TD.start_feed(dut, TT.feed_lanes(dut, lanes))
     t0 = get_sim_time("ns")
     limit = int(os.environ.get("TS_ROW_LIMIT", "4000000"))
-    await First(RisingEdge(dut.tile_done), RisingEdge(dut.unsupported), Timer(limit * 10, "ns"))
+    await First(RisingEdge(dut.tile_done), cocotb.start_soon(err_up(dut.err)), Timer(limit * 10, "ns"))
     cycles = round((get_sim_time("ns") - t0) / 10)
     await ReadOnly()
-    assert not int(dut.unsupported.value), f"{tag}: RTL flagged an unsupported feature after {cycles} clocks"
+    assert not int(dut.err.value), f"{tag}: err 0x{int(dut.err.value):x}: RTL flagged an unsupported feature after {cycles} clocks"
     if not int(dut.tile_done.value):
         t = dut.u_ts
         state = " ".join(f"{n}={getattr(t, n).value}" for n in ("cur", "pos", "row_valid", "cur_row", "h_valid", "done_lvl", "exhausted", "e_busy", "rc_busy", "new_row", "new_col") if hasattr(t, n))
@@ -277,6 +283,6 @@ async def columns_limit(dut):
         await Timer(1, "ns")
         dut.tile_start.value = 0
         await ClockCycles(dut.clk, 200)
-        assert int(dut.unsupported.value) == refused, f"{n} tile columns on {NL} lanes: unsupported = {dut.unsupported.value}"
+        assert bool(int(dut.err.value)) == refused, f"{n} tile columns on {NL} lanes: err = {dut.err.value}"
         dut._log.info(f"{n} tile columns on {NL} lanes: unsupported {refused}")
     dut._log.info(f"OK: {dict(lanes=NL)}")

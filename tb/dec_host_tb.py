@@ -77,6 +77,8 @@ import host_regs as HR                   # noqa: E402
 from host_regs import (R_CTRL, R_START, R_STATUS, R_DATA1, R_DATA4, R_DEF_ADDR, R_DEF, R_HDR, R_RH, R_LH,   # noqa: E402
                        ST_TILE_DONE, ST_UNSUP, START_TILE, CTRL_EOS, HDR_WORDS, RH_WORDS, LH_WORDS, words, dma_regs, R_DMA_STATUS,
                        START_FRAME, ST_FRAME_DONE, CTRL_PIPE, DMA_CFG_AUTO, R_DMA_CFG)
+if os.environ.get("TS_RD_BERR"):       # frames with failed reference reads: STATUS bit 2 comes up, by intention, and is judged at the end
+    ST_UNSUP = 0
 
 
 

@@ -237,7 +237,16 @@ AXI offer stands until it is taken has no exception for a soft reset any more, o
 ### Errors are held, with their cause (section 2)
 
 ERR (0x1E8) holds one bit a cause. START's frame bit clears it one register later, for good: a cause counts when it rises, so
-nothing of the frame before comes back. Bits 5 and 6 are the exception, since a frame's loads run before its start.
+nothing of the frame before comes back. The sources of bits 3 and 4 are cleared with it, so that the same error in the next
+frame rises again without a soft reset between them; FS_STATUS bit 8 (a failed reference read) falls at the start with them.
+
+Two kinds of error can come before the start of the frame they belong to, and stand through it. Bits 5 and 6: a frame's loads
+run before its start, which leaves these bits as the loads left them, without a clock at 0. Bit 10: a push with a partial
+strobe, or into a full FIFO, while no frame runs, is up at once, stays through the next start, and goes with the one after.
+STATUS bit 14 shows the same as before, until the soft reset or the tile start.
+
+Tests in `dec_host_quit`: `err_after_start` reads ERR at each clock after START, `err_twice` repeats bits 3 and 10 in two frames
+without a reset. `dec_host_rdberr`: failed reference reads (with the right data) in four frames of a stream, no reset after them.
 
 | bit | cause | | bit | cause |
 |---|---|---|---|---|
