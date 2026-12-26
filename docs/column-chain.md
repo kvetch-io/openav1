@@ -10,7 +10,7 @@ samples, 10 usable superblocks, no split beats, on the new flush engine (docs/co
 
 **Go, step by step: build A and B, measure B on whole 4K frames, then decide on the small stores.** The schedule costs no speed in any of the 39 frames
 modelled: -2.14 % clocks over four 4K frames with measured chain times (worst frame -0.94 %), -0.71 % over 35 older logs (worst -0.04 %). Both are against
-rows **with** the new flush engine. It takes 39.6 Mbit off the chip (computed). The gain is modelled, and too small to be the reason; the memory is.
+rows **with** the new flush engine. **None of the 39 uses restoration**, so step B needs a 4K frame that does. The schedule takes 39.6 Mbit off the chip (computed). The gain is modelled, and too small to be the reason; the memory is.
 
 1. **As the product runs it, reconstruction works in raster order over the whole picture width, whatever the tiles.** So the chain can follow it column by
    column and has nothing to wait for at a tile edge. Some of our own benches decode tile columns in turn; they must change first (section 2).
@@ -101,8 +101,19 @@ after. The same in three small frames. That is a finding, not a guarantee: the R
 
 **How evenly does the chain spread its clocks?** This was the model's weakest assumption.
 **Measured in the same four 4K frames:** evenly. The dearest superblock took 1.02 to 1.03 times its row's average, and the model gives the same result with an even share (within
-0.04 %). In a picture only four superblocks wide it is uneven: the first two are read fast while the stages fill. The four frames do not cover a 4K row in which
-expensive and cheap restoration units alternate.
+0.04 %). **But none of the four uses restoration, and two have CDEF off.** YouTube's 4K streams never use restoration; other encoders do at 4K, some in every frame
+(docs/4k60-budget.md). A self-guided unit takes 30.8 clocks a line, a Wiener unit 1.37 (docs/filter-chain.md), so such rows can be very uneven. How much would
+that hurt? Modelled, with each row's clocks shared out differently, against the new flush:
+
+| a row's clocks | 4 frames, all / worst | 35 logs, all / worst |
+|---|---:|---:|
+| even | -2.15 / -0.92 % | -0.71 / -0.04 % |
+| stretches of 256 samples in turn 0.3 and 1.7 times the average | -1.47 / -0.82 | -0.64 / -0.03 |
+| all in the left half | +0.32 / +1.63 | -0.02 / **+23.9** |
+| all in the right half | +0.61 / +1.74 | +0.12 / **+20.7** |
+
+Units that alternate do no harm. A row with all its work in one half does, where the frame has no time to spare: today's whole rows even that out, a store of
+10 superblocks cannot. The last two lines are limits, not real frames.
 
 ## 3. Special cases
 
@@ -245,7 +256,7 @@ Every step leaves a decoder that passes all suites bit for bit. Before: `fb0` go
 | step | change | what it proves |
 |---|---|---|
 | **A** | counters, the completion marker, the conditions of section 4: in simulation only | the marker is never early; the holds would never have stopped the decoder |
-| **B** | the chain starts a band with its first superblock (gate in `lf_feed`). Stores keep their size | **the clocks.** Most of the gain comes here. Go / no-go on 4K frames |
+| **B** | the chain starts a band with its first superblock (gate in `lf_feed`). Stores keep their size | **the clocks.** Most of the gain comes here. Go / no-go on 4K frames, **one of them with restoration units of all types** (rav1e writes them in every frame) |
 | **C** | strips from today's `fb2`: shifted, 512 wide, counted by strip; skip stage in the packer | memory bit for bit the same; strips on the card |
 | **D** | `fb2` becomes 11 slots; gate at restoration's output; two slots in the last band | -20.9 Mbit |
 | **E** | block copy: no shift, the hold on DRAM, sources from slots or DRAM | desktop clips bit for bit |
@@ -260,7 +271,7 @@ Every step leaves a decoder that passes all suites bit for bit. Before: `fb0` go
 ## What could make it wrong
 
 - The column schedule exists only as a model; step B is the first real test.
-- No 4K frame with super-resolution or block copy, and none known to alternate expensive and cheap restoration units, is among the 39.
+- None of the 39 frames has restoration, super-resolution or block copy. Section 2 shows how much an uneven row could cost.
 - Read costs of the strips are charged as an upper bound, with the card's controller. A chip's controller must group writes (docs/column-flush.md).
 - Self-guided restoration takes about 30 clocks a line today. Such frames are chain-limited now and stay so.
 - The bank conflict between chain and reconstruction in the row store has not been counted.
