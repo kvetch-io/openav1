@@ -519,8 +519,6 @@ module blk_syntax
     // The entry of the block before this one, kept until its fill of mv_mem is done and beyond (K60-211): a read inside
     // that block is answered from here, so no read waits for the fill, a clock for every 4x4 of the block. mv_mem holds the
     // same entry there once the fill has passed, so it does not matter whether it has. Only the next write waits (S_RBC).
-    // The clear of the superblock row's written bits needs no wait either: the first write waits for it, and until
-    // then every position of those rows is outside the tile or the block's own.
     mv_ent_t     last_ent;
     logic [MIW-1:0] last_r, last_c;
     logic [5:0]  last_bw4, last_bh4;
@@ -756,7 +754,7 @@ module blk_syntax
         endcase
     endfunction
     assign mvm_r = br; assign mvm_c = bc; assign mvm_bw4 = bw4; assign mvm_bh4 = bh4;
-    assign mvm_data = '{is_inter: inter_any, is_intrabc: use_ibc, ref0: is_inter_b ? rf0 : 4'd0, ref1: is_inter_b ? rf1 : 4'd15,
+    assign mvm_data = '{is_inter: inter_any, ref0: is_inter_b ? rf0 : 4'd0, ref1: is_inter_b ? rf1 : 4'd15,
                         mv_row: 16'(mv_row), mv_col: 16'(mv_col), mv1_row: 16'(mv1_row), mv1_col: 16'(mv1_col),
                         newmv_fam: is_inter_b && newmv_fam, globalmv_fam: is_inter_b && globalmv_fam, bsize: bs, skip_mode: skip_mode,
                         comp_group_idx: comp_group_idx, compound_idx: compound_idx, interp0: interp[0], interp1: interp[1], seg_pred: seg_pred_sym};

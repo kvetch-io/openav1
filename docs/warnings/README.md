@@ -233,3 +233,22 @@ With the three switched-off kinds enabled: 312 UNUSEDSIGNAL, 196 UNUSEDPARAM, 8 
   written and never read in `blk_ctx` (`t_aw`) and in `cdef_stream` (`filt`), an input of `recon_top` nothing used
   (`ev_blk`), and eight submodule outputs that are now explicitly open pins (`dec_top` `tx_inflight`, `fc_plane`
   `n_seg_up_b` / `su_last`, `fc_top` `p_busy`, `lr_stream` `h_v` / `ab_v1`, `tile_syntax` `resp_rng` / `c_busy`).
+
+### 2026-12-26
+
+`tile_syntax` alone for the U200 (`synth/vivado/run.sh`, TPE=2), before and after the motion stores of K60-252: a3b6b67 prints
+2,108 warnings, 522b3b0 2,101, none critical. Read and waived as benign in `waivers.txt`:
+
+- **Synth 8-6014, `perf_st_reg[..]` in `blk_syntax`** (256 lines on both sides): a counter of clocks per state, which only the testbench
+  reads. Entry 12 looked new in the first comparison. It was not: Vivado stopped after 100 messages of the kind, and the old build
+  had reached the limit just before it. `synth/vivado/synth.tcl` now lifts the limit, as the image build does.
+- **Synth 8-3917, constant-0 ports of `blk_syntax__GCB<n>`** (4 lines before, 3 after): Vivado cuts `blk_syntax` into pieces and some
+  wires between them are constant. Piece and port names change from build to build. The same kind is there before and after. Which
+  signals `P[2:0]` and `O<n>` stand for was not traced.
+- **Synth 8-7129, ports of `mv_mem`** (new with K60-252): `sb_r[3:0]` and `sb_c[3:0]`, because a superblock starts at a multiple of 16
+  units, and bit 15 of the four vector components, because a legal vector is below 1 << 14 and the stores keep 15 bits. Simulation
+  still uses the position bits, in the module's `$error`.
+
+Gone with K60-252: the under-pipelined UltraRAM of `u_mvm` (Synth 8-6013), the `is_intrabc` registers nobody read, and the unused upper
+bits of `mv_mem`'s read address. **Still cut off:** Synth 8-7129 stops at 100 in part of the run although the limit is lifted, so the
+comparison of that one kind is not complete. The other kinds are.

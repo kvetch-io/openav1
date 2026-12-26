@@ -113,3 +113,8 @@ vendor   CDC-15         ^dbg_hub/inst/\S*FIFO\S* -> dbg_hub/inst/\S*FIFO   # the
 vendor   CDC-15         ^sys_wrapper/sys/sys_jtag_0/<hidden>\S* -> sys_wrapper/sys/sys_jtag_0/<hidden>   # the JTAG master's FIFOs (AMD hides the names)
 vendor   CDC-15         ^sys_i/xdma/\S+_cpll_cal_\S+ -> sys_i/xdma/\S+_cpll_cal_   # the transceiver's clock measurement at start-up
 vendor   CDC-6          ^sys_i/jtag/inst/jtag_axi_engine_u/status_reg_datain_reg   # status bits of the JTAG master, read by hand
+
+# ---- mv_mem's small store (K60-252; README, 2026-12-26)
+decoder  Synth 8-6014  Unused sequential element perf_st_reg\[\d+\] was removed.*rtl/blk_syntax\.sv   # clocks per state, read by the testbench only; README.md, 2026-12-26
+decoder  Synth 8-3917  design blk_syntax__GCB\d+ has port (P\[[0-2]\]|rf\[3\]|O\d+\[\d\]) driven by constant 0   # constant bits between pieces Vivado cuts blk_syntax into; README.md, 2026-12-26
+decoder  Synth 8-7129  Port (sb_[rc]\[[0-3]\]|w_data\[mv1?_(row|col)\]\[15\]) in module mv_mem   # low bits of a superblock's position, top bit of a vector; README.md, 2026-12-26

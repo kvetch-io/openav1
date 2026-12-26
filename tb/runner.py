@@ -60,13 +60,13 @@ if top == "frame_mem":
 if top in ("dec_top", "dec_host") and os.environ.get("FBX"):
     params = {"FBX": int(os.environ["FBX"]), "FBY": int(os.environ.get("FBY", os.environ["FBX"]))}
 # tile_syntax alone: FBX/FBY size its motion-info memory and the inter bands like dec_top does for a frame of that size
-# mv_mem alone (test_mv_mem): a small entry store and a 32-column bitmap unless MVM_ML2R / MVM_ML2C say otherwise
+# mv_mem alone (test_mv_mem): line stores of 128 columns unless MVM_ML2C says otherwise
 if top == "mv_mem":
-    params = {"ML2R": int(os.environ.get("MVM_ML2R", "6")), "ML2C": int(os.environ.get("MVM_ML2C", "5"))}
+    params = {"ML2C": int(os.environ.get("MVM_ML2C", "7"))}
 if top == "tile_syntax":
     if os.environ.get("FBX"):
         fbx, fby = int(os.environ["FBX"]), int(os.environ.get("FBY", os.environ["FBX"]))
-        params = {"ML2R": fby - 2, "ML2C": fbx - 2, "MFL2R": fby - 3, "MFL2C": fbx - 3, "SPL2R": fby - 2, "SPL2W": fbx - 6}
+        params = {"ML2C": fbx - 2, "MFL2R": fby - 3, "MFL2C": fbx - 3, "SPL2R": fby - 2, "SPL2W": fbx - 6}
     else:
         # whole-frame bands for any Argon frame (up to 8192 x 8192): the RTL defaults are board-sized (2026-10-19:
         # test10147, 4352 px tall, aliased its previous segmentation map in a 512-row band)
@@ -174,6 +174,12 @@ if os.environ.get("TS_BUILD_TAG"):
 if os.environ.get("PRED_PROBE") == "1":
     sources.append(ROOT / "tb" / "pred_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# MVW=1: tb/mv_win_check.sv bound in (docs/motion-stores.md): every read of the motion stores against their window, and
+# mv_mem's answers against the full-size store it replaced (tb/mv_mem_full.sv)
+if os.environ.get("MVW") == "1":
+    sources += [ROOT / "tb" / "mv_mem_full.sv", ROOT / "tb" / "mv_win_check.sv"]
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ", "-Wno-lint"] + (["-DMVW_STACK_TB"] if top == "mv_stack_tb" else []) + (["-DMVW_DEC"] if top in ("dec_top", "dec_host") else [])
+    build_dir = build_dir.parent / (build_dir.name + "_mvw")
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":
