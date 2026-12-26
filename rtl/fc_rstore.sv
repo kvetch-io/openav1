@@ -102,35 +102,59 @@ module fc_rstore
     logic [FBX-1:0]  rq_x;
     logic [FBY-1:0]  rq_y;
     logic [2:0][1:0] rq_bk;                      // its bank, had it been a read of plane p
-    logic [1:0]      o_pl, o_bk, o_l;            // the answer: plane, bank, line of the block, sample
-    logic [3:0]      o_x;
+    logic [1:0]      o_x;                        // the answer: the sample of its group
+    // ... and which memories it comes from, one-hot, registered with the request's second clock: [plane][bank][line], for the
+    // group of 4 also the column phase. A copy for each 12 (the group of 4: the blend's multiplier and the edges follow in
+    // the same clock) or 48 bits (the run of 16) selected: one encoded select drove every output through 0.55 ns of buffers.
+    // The four copies are four different functions, or synthesis makes one of them again (yosys does, whatever the
+    // attribute): copies 1 and 3 are stored inverted, 2 and 3 are set only for a request (without one nobody takes the data)
+    logic [3:0][2:0][3:0][3:0][3:0] o_s4;     // [sample lane][plane][bank][line][phase]
+    logic [3:0][2:0][3:0][3:0]      o_s16;    // [phase][plane][bank][line]
+    logic [1:0]      n_l;                        // the line, for the select
+    logic [2:0][3:0][3:0]      n_s;
+    logic [2:0][3:0][3:0][3:0] n_s4;
     logic [2:0][3:0][3:0][191:0] rc_q;           // [plane][bank][line]
     logic [2:0]      lost_p;
     always_ff @(posedge clk) begin
         rq_v <= rc_re; rq_16 <= rc_r16; rq_pl <= rc_plane; rq_x <= rc_x; rq_y <= rc_y;
-        o_pl <= rq_pl; o_bk <= rq_bk[rq_pl]; o_x <= rq_x[3:0];
+        o_x <= rq_x[1:0];
+        for (int i = 0; i < 4; i++) begin
+            o_s4[i]  <= (n_s4 & {192{i < 2 || rq_v}}) ^ {192{i[0]}};
+            o_s16[i] <= (n_s & {48{i < 2 || rq_v}}) ^ {48{i[0]}};
+        end
     end
+    always_comb
+        for (int p = 0; p < 3; p++) for (int b = 0; b < 4; b++) for (int l = 0; l < 4; l++) begin
+            n_s[p][b][l] = rq_pl == 2'(p) && rq_bk[p] == 2'(b) && n_l == 2'(l);
+            for (int c = 0; c < 4; c++) n_s4[p][b][l][c] = n_s[p][b][l] && rq_x[3:2] == 2'(c);
+        end
 `ifdef SYNTHESIS
-    always_ff @(posedge clk) o_l <= rq_y[1:0];
+    assign n_l = rq_y[1:0];
 `else
     int sh_fault; initial if (!$value$plusargs("sh_fault=%d", sh_fault)) sh_fault = 0;   // dec_top lists them
-    always_ff @(posedge clk) o_l <= (sh_fault == 1) ? rc_y[1:0] : rq_y[1:0];
+    assign n_l = (sh_fault == 1) ? rc_y[1:0] : rq_y[1:0];
     logic [2:0]      cl_p, lt_p;
     logic [2:0][3:0][15:0] sh_st;                // [plane][line]
     logic [7:0]      sh_fr;                      // frames started: part of every sample's tag
     logic [15:0]     sh_be_r;
     logic [7:0]      sh_yq;
-    logic [1:0]      sh_lq;
+    logic [1:0]      sh_lq, sh_pq;
     always_ff @(posedge clk) begin
         if (sh_clr) sh_fr <= sh_fr + 8'd1;
-        sh_be_r <= sh_be; sh_yq <= 8'(rq_y >> 4); sh_lq <= rq_y[1:0];
+        sh_be_r <= sh_be; sh_yq <= 8'(rq_y >> 4); sh_lq <= rq_y[1:0]; sh_pq <= rq_pl;
     end
-    assign sh_stale = sh_st[o_pl][sh_lq];
+    assign sh_stale = sh_st[sh_pq][sh_lq];
     assign rc_lost = |lost_p; assign sh_coll = |cl_p; assign sh_late = |lt_p;
 `endif
-    assign rc_rdata16 = rc_q[o_pl][o_bk][o_l];
-    assign rc_rdata4  = rc_rdata16[48 * o_x[3:2] +: 48];
-    assign rc_rdata   = rc_rdata4[12 * o_x[1:0] +: 12];
+    always_comb begin
+        rc_rdata16 = '0; rc_rdata4 = '0;
+        for (int p = 0; p < 3; p++) for (int b = 0; b < 4; b++) for (int l = 0; l < 4; l++)
+            for (int c = 0; c < 4; c++) for (int i = 0; i < 4; i++) begin
+                rc_rdata16[12 * (4 * c + i) +: 12] |= rc_q[p][b][l][12 * (4 * c + i) +: 12] & {12{o_s16[c][p][b][l] ^ c[0]}};
+                rc_rdata4[12 * i +: 12]            |= rc_q[p][b][l][12 * (4 * c + i) +: 12] & {12{o_s4[i][p][b][l][c] ^ i[0]}};
+            end
+    end
+    assign rc_rdata = rc_rdata4[12 * o_x +: 12];
     logic            we_r, we_b_r;
     logic [3:0]      be_r;
     logic [1:0]      wplane_r, wplane_b_r;
@@ -167,16 +191,24 @@ module fc_rstore
         localparam int AW = RB + CWP - 2;                    // {4x4 row, 4x4 column quad}
         logic [AW-1:0]  wa_a, wa_b, wa_c, wa_d, wa_w, ra, rra;
         logic [MIW-1:0] rrow;
+        // a 4x4 row's place, its bank in the top two bits: 64 luma lines a bank. A chroma store of 64 block rows (the builds
+        // without a frame window) has room for 4:4:4, where that is the top two bits too; subsampled, 64 luma lines are 8 of
+        // its rows, and the bank is the next two bits (with the top two, two superblock rows of 64 shared one)
+        function automatic logic [RB-1:0] place(input logic [RB-1:0] r);
+            logic [5:0] w;
+            w = 6'(r);
+            place = (p != 0 && RB == 6 && ssy) ? RB'({w[4:3], w[5], w[2:0]}) : r;
+        endfunction
         logic [1:0]     rpar_q;                              // column phase of the block last read
         always_comb begin
-            wa_a = {RB'(wy_r >> 2), (CWP-2)'(wx_r >> 4)};
-            wa_b = {RB'(wy_b_r >> 2), (CWP-2)'(wx_b_r >> 4)};
-            wa_c = {RB'(wy_c_r >> 2), (CWP-2)'(wx_c_r >> 4)};
-            wa_d = {RB'(wy_c_r >> 2), (CWP-2)'(wx_d_r >> 4)};
-            wa_w = {RB'(wy16_r >> 2), (CWP-2)'(wx16_r >> 4)};
+            wa_a = {place(RB'(wy_r >> 2)), (CWP-2)'(wx_r >> 4)};
+            wa_b = {place(RB'(wy_b_r >> 2)), (CWP-2)'(wx_b_r >> 4)};
+            wa_c = {place(RB'(wy_c_r >> 2)), (CWP-2)'(wx_c_r >> 4)};
+            wa_d = {place(RB'(wy_c_r >> 2)), (CWP-2)'(wx_d_r >> 4)};
+            wa_w = {place(RB'(wy16_r >> 2)), (CWP-2)'(wx16_r >> 4)};
             rrow = ((p != 0 && ssy) ? (row0 >> 1) : row0) + MIW'(bk_row[p]);
-            ra = {RB'(rrow), (CWP-2)'(bk_col[p] >> 2)};
-            rra = {RB'(rq_y >> 2), (CWP-2)'(rq_x >> 4)};
+            ra = {place(RB'(rrow)), (CWP-2)'(bk_col[p] >> 2)};
+            rra = {place(RB'(rq_y >> 2)), (CWP-2)'(rq_x >> 4)};
         end
         logic [1:0] rbk_q;                                   // and its bank
         always_ff @(posedge clk) if (bk_re[p]) begin rpar_q <= bk_col[p][1:0]; rbk_q <= ra[AW-1 -: 2]; end
