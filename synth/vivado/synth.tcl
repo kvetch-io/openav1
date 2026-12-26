@@ -3,6 +3,7 @@
 # SYNTH_SOURCES (the rtl file list, same order as tb/runner.py's dec_top entry, frame_mem.sv replaced by the
 # black-box stub next to this script).
 set_param general.maxThreads 8
+set_param messaging.defaultLimit 1000000   ;# no cut-off of repeated messages: a capped log cannot be compared (docs/warnings/README.md)
 set root $::env(SYNTH_ROOT)
 set out $::env(SYNTH_OUT)
 file mkdir $out
