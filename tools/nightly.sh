@@ -386,7 +386,7 @@ BANDS=$PWD/streams/inter
 # MVW=1: every answer of the motion field against the projections formed when it was written (MFREF, K60-253); _tpe2: both columns by one engine
 runsh dec_host_band      MVW=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-3,$BANDS/mf_tall_8bit.ivf@3-,$BANDS/mf_tall128_8bit.ivf@0-1,$BANDS/mf_tall128_8bit.ivf@1-3,$BANDS/mf_tall128_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_band_slow FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_MF_SLOW=300 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-4,$BANDS/mf_tall_8bit.ivf@4-" python tb/runner.py dec_host test_dec_host_inter
-runsh dec_host_band_tpe2 MVW=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=1 TPE=2 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-3,$BANDS/mf_tall128_8bit.ivf@1-3" python tb/runner.py dec_host test_dec_host_inter
+runsh dec_host_band_tpe2 MVW=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=1 TPE=2 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-3,$BANDS/mf_tall_8bit.ivf@3-,$BANDS/mf_tall128_8bit.ivf@0-3,$BANDS/mf_tall128_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_band_te1  FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_MF_SLOW=300 TS_IVF="$BANDS/mf_tall1c_8bit.ivf@0-4,$BANDS/mf_tall1c_8bit.ivf@4-" python tb/runner.py dec_host test_dec_host_inter
 # The segment map as a band (docs/segment-map-band.md): the same tall pictures encoded with aomenc --aq-mode=3 (cyclic
 # refresh: segmentation with temporal update, six of eight frames read the previous frame's map; headers checked with
