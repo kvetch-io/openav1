@@ -19,7 +19,7 @@ names and plans are those of the time. What holds today: [the README](../README.
   831 DSP); 100 MHz needs 2-3 internal stages in the CDEF and loop-restoration datapaths (throughput phase).
 - **2026-10-23 — Alveo U200 host path.** XDMA + DDR4 block design around `dec_host`, host driver `--xdma` backend
   (`docs/u200-bringup.md`); the intra decoder closes at 100 MHz on the U200 (80 MHz with everything met). Throughput budget
-  from the Argon census: 3.69 cycles / pixel today with the stages back to back (`docs/throughput-budget.md`); 1080p60 at
+  from the Argon census: 3.69 cycles / pixel today with the stages back to back (first budget, since removed); 1080p60 at
   200 MHz needs 1.6 c/px per stage, 4K60 is a further 4x.
 - **2026-10-20/22 — inter through the whole pipeline.** Loop filter reference / mode deltas for inter blocks (7.14.4) and the
   skipped-inter edge rule (7.14.2) were the two gaps the first lr-stage Argon batch found; 300 / 329 recon-exact Argon inter
@@ -34,7 +34,7 @@ names and plans are those of the time. What holds today: [the README](../README.
   full MV candidate stack with global / temporal / compound candidates, DRL, MV differences, inter-intra, motion modes with the
   overlappable and warp-sample scans, compound types, switchable filters), with the inherited CDFs, segmentation map and
   motion field in host-written band memories. Argon profile-0 inter streams are record- and symbol-exact against the Python
-  model (docs/inter-syntax.md). Branch `inter`; motion compensation is stage 2.
+  model. Branch `inter`; motion compensation is stage 2.
 - **2026-10-14 — it runs on the board, at 80 MHz.** The core decoder (entropy decoding, tile syntax, prediction,
   transforms, reconstruction, deblocking) is a bitstream on the Kria KV260 with a 512 x 512 UltraRAM frame memory:
   102.5 k LUTs (87 % of the K26), timing met at 80 MHz. libaom-encoded intra streams decode **bit-exact with dav1d**
@@ -109,7 +109,7 @@ Every block is parameterised so throughput trades against area (butterfly slots,
 2. ~~Argon conformance: the intra-only subset through the RTL simulation.~~ Nightly; the inter subset (profile 0) is 300 / 329 bit-exact through every stage, profiles 1 and 2 running.
 3. ~~KV260 bring-up.~~ Intra decoder at 80 MHz, pictures on the board's display (2026-10-14/17).
 4. ~~Inter prediction.~~ In RTL and verified in simulation (2026-10-19 .. 25); on the U200 next (the full decoder is 1.3x the K26).
-5. Throughput: the filter datapaths pipelined for 100 MHz, then 4+ pixels per clock and the picture memory in DDR (`docs/picture-memory.md`, `docs/throughput-budget.md`): 1080p60 at 200 MHz, 4K60 after.
+5. Throughput: the filter datapaths pipelined for 100 MHz, then 4+ pixels per clock and the picture memory in DDR (`docs/picture-memory.md`): 1080p60 at 200 MHz, 4K60 after.
 6. A first piece of silicon: the arithmetic decoder (`rtl/msac.sv`) as a Tiny Tapeout submission once its FPGA twin with the same pin interface exists.
 7. What a product needs that a conformance decoder does not (asked for at the AOMedia symposium, 2026-11-04; the
    reasoning in `docs/FUTURE.md`): metadata OBUs passed through in a sideband next to the picture (HDR static metadata,

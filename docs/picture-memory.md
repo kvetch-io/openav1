@@ -12,7 +12,7 @@ Why now: the inter decoder is verified (gate rounds 7-10) but has no frame memor
 Jonah set the finish line at **4K60, in silicon if not on the FPGA** (2026-10-23). The memory system is the part
 of a decoder that is hardest to widen later, so it is designed against that target from the start, and built in
 steps that each keep the decoder bit-exact. Companion notes: `docs/frame-memory.md` (the on-chip and window
-versions, what exists), `docs/throughput-budget.md` (where the cycles go), the inter note §7 (reference fetch).
+versions, what exists), `docs/4k60-budget.md` (where the cycles go), the inter note §7 (reference fetch).
 
 ## 1. The budget
 
@@ -27,7 +27,7 @@ versions, what exists), `docs/throughput-budget.md` (where the cycles go), the i
 | motion field + segmentation map + CDF save/load | < 0.1 GB/s | |
 | one U200 DDR4 bank (72-bit DDR4-2400) | 19.2 GB/s peak, ~14 usable | |
 
-Cycle budget per stage at 200 MHz: 0.40 cycles per luma pixel (`docs/throughput-budget.md`), i.e. every stage
+Cycle budget per stage at 200 MHz: 0.40 cycles per luma pixel, i.e. every stage
 has to move **2.5 luma pixels (3.75 samples) per cycle on average**, so the datapaths and the memory ports are
 designed for **8 samples per cycle** (a 128-bit word of eight 16-bit lanes), twice the average, with the slack
 absorbing the stress streams. Today's word is 4 samples (72-bit URAM word, 4 x 18); today's stages move 1 to 4.
@@ -171,7 +171,7 @@ limit, enables intrabc through the fetch), stages that process a superblock and 
 measured in lines; the filter datapaths at 4-8 samples per cycle out of line buffers (the `lf_top` header has
 said so since 2026-09-28). This is the throughput phase's memory half and the silicon-sized configuration; the
 decoder-side datapath half (8-lane reconstruction, 4 transform lanes, parallel tile columns) is sequenced by
-the census in `docs/throughput-budget.md`.
+the first census (`git show 32dbc94:docs/throughput-budget.md`).
 
 **D. 8-sample words** when the datapaths widen: 128-bit lanes in the rings (two URAMs side by side on the
 FPGA), 128-bit `m_axi` bursts, the fetch engine's patch buffer two words wide.

@@ -38,7 +38,6 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [itx-fast.md](itx-fast.md) | the way to the unrolled transform (`itx_unr.sv`) | record |
 | [intra-throughput.md](intra-throughput.md) | faster intra prediction, edges and chroma from luma | record |
 | [reference-prefetch.md](reference-prefetch.md) | the reference fetch, from one read at a time to many | record; its first sections describe the old fetch |
-| [inter-syntax.md](inter-syntax.md) | inter block syntax, first stage | history; inter pictures decode since 2026-10-19 |
 | [spec-8.2-symbol-decoder.txt](spec-8.2-symbol-decoder.txt) | extract of the specification: the arithmetic decoder | reference |
 
 ## Where the clocks go
@@ -53,9 +52,6 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [mc-floor.md](mc-floor.md) | what bounds inter prediction | record of 2026-12-05, one section newer |
 | [batch8-ranking.md](batch8-ranking.md) | what limited two clips on 2026-12-04 | history; superseded by 4k60-budget.md |
 | [recon-whatif.md](recon-whatif.md) | which reconstruction design saves most, modelled | history; the designs were built or dropped |
-| [tx-census.md](tx-census.md) | transform and intra block counts of the 4K clips | history; input to itx-fast.md |
-| [itx-fast-tables.md](itx-fast-tables.md) | raw tables for itx-fast.md | history |
-| [throughput-budget.md](throughput-budget.md) | the first budget, October | history; superseded by 4k60-budget.md |
 
 ## The RTL as a chip
 
@@ -66,7 +62,6 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |
 | [chip-layout.md](chip-layout.md) | single blocks placed | record of 9a5a3ff; the only layout figures there are |
-| [streamline-census.md](streamline-census.md) | what in the repository served the chip goal on 2026-12-07 | history |
 
 ## Memory and the FPGA cards
 
@@ -78,7 +73,6 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [picture-memory.md](picture-memory.md) | design of the picture windows | history; the window idea is in use, its filter buffers are gone |
 | [frame-memory.md](frame-memory.md) | the on-chip picture memory for the FPGA | partly history; `frame_mem_uram.sv` still follows it |
 | [footprint.md](footprint.md) | FPGA resources a block, 2026-12-01 | history |
-| [near-critical.md](near-critical.md) | near-critical paths of the U200 images, 2026-12-03 | history |
 
 ## Tests and results
 
@@ -89,3 +83,16 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [vis-trace.md](vis-trace.md) | the trace format behind the decode films | current |
 | [results/argon-rtl-2026-09-27.md](results/argon-rtl-2026-09-27.md) | first Argon streams through the RTL, intra only | history |
 | [results/oracle-argon-2026-09-27.md](results/oracle-argon-2026-09-27.md) | dav1d against the Argon checksums | record; why dav1d is the judge |
+
+## Removed
+
+Six old notes were deleted on 2026-12-25. `git show 32dbc94:docs/<name>` prints one.
+
+| document | what it was | read instead |
+|---|---|---|
+| `inter-syntax.md` | inter block syntax, first stage (October) | [code-tour.md](code-tour.md) |
+| `throughput-budget.md` | the first budget (October) | [4k60-budget.md](4k60-budget.md) |
+| `tx-census.md` | transform and intra block counts of the 4K clips | [itx-fast.md](itx-fast.md); `tools/tx_census.py` makes it |
+| `itx-fast-tables.md` | raw tables for itx-fast.md | `tools/itx_breakdown.py` prints them |
+| `near-critical.md` | near-critical paths of the U200 images | [4k60-budget.md](4k60-budget.md) for the chip's clock |
+| `streamline-census.md` | what in the repository served the chip goal on 2026-12-07 | this page |

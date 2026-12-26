@@ -143,7 +143,7 @@ module recon_top
     output logic        fb4d_we,
     output logic [FBX-1:0] fb4d_x,
     output logic [47:0] fb4d_wdata,
-    // ---- inter prediction (stage 2a, docs/inter-syntax.md / the design note §8): the inter header, the reference
+    // ---- inter prediction (stage 2a, docs/code-tour.md section 4 / the design note §8): the inter header, the reference
     //      slot table (software: REF_SLOT, the slots' plane bases / strides / sizes) and the AXI read master of ref_fetch
     input  ihdr_t       ihdr,
     input  logic [20:0] ref_slot,             // slot of LAST_FRAME + i at [3i +: 3]
