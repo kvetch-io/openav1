@@ -9,6 +9,7 @@ The frame sequence follows tb/seq_model.py (inherited CDFs through the DEF windo
 field through the band registers, slot table and ref_frame_idx through 0x400 / 0x600). Frames the window build
 cannot take (sb128, 4:4:4 / 4:2:2, several tile columns, intra block copy) and frames outside TS_FRAMES are
 decoded by the model only; a reference the RTL did not produce is loaded into the AXI memory at a slot address.
+TS_FS_POLL / TS_FS_POLLS: clocks between two reads of FS_STATUS at the frame's end (50) and how many of them (2000).
 Env: TS_IVF=a.obu[,b.obu] and / or TS_SEEDS=n[,n] with TS_W, TS_H (generated one-frame streams), TS_FRAMES, TD_DEBUG.
 """
 import json
@@ -672,10 +673,10 @@ async def dec_host_inter_vs_model(dut):
                 seq.slots[i].slot_index = i
             if not model_only and ph.refresh_frame_flags:
                 # the card's frame-state sideband against the model's saved motion field and segmentation map (7.19 / 7.20)
-                for _ in range(2000):
+                for _ in range(int(os.environ.get("TS_FS_POLLS", "2000"))):
                     if not (await ax.read(HR.R_FS_STATUS)) & 1:
                         break
-                    await ClockCycles(dut.clk, 50)
+                    await ClockCycles(dut.clk, int(os.environ.get("TS_FS_POLL", "50")))
                 else:
                     raise AssertionError(f"{tag}: the frame-state sideband DMA never went idle")
                 saved = seq.slots[next(i for i in range(8) if (ph.refresh_frame_flags >> i) & 1)]
