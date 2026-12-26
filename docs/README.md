@@ -38,7 +38,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [itx-fast.md](itx-fast.md) | the way to the unrolled transform (`itx_unr.sv`) | record |
 | [intra-throughput.md](intra-throughput.md) | faster intra prediction, edges and chroma from luma | record |
 | [reference-prefetch.md](reference-prefetch.md) | the reference fetch, from one read at a time to many | record; its first sections describe the old fetch |
-| [spec-8.2-symbol-decoder.txt](spec-8.2-symbol-decoder.txt) | extract of the specification: the arithmetic decoder | reference |
+| [specification, section 8.2](https://aomediacodec.github.io/av1-spec/#parsing-process-for-symbol-decoder) | the arithmetic decoder, in the published AV1 specification | external |
 
 ## Where the clocks go
 
