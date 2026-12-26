@@ -60,8 +60,22 @@ Nothing in `tb/` or `tools/` reads those windows back (searched by register name
 
 STATUS 2 has one more source, a Golomb prefix past the limit (`coef_rd` `nonconformant`). No start clears it: it falls when the engine's next coefficient block begins, so a host that polls can miss it. AV1-21 has that.
 
-The held error bits with a cause that AV1-21 proposes (docs/damaged-streams.md on its branch, section 6; not in the RTL when this was written) belong in this table when they
-exist. **The rule for a new one: clear it from the start itself, not from a register behind it. Otherwise the wait has to grow by as many clocks.**
+**What AV1-21 changes in this table** (its branch `av1-21-b32`, `dec_host` "The errors of a frame, held"; not merged when this was written, and its treatment of bits 5 and 6 not yet committed or tested there). ERR (0x1E8)
+holds what went wrong since the last frame start, a bit a cause, and STATUS 2 becomes the OR of ERR 0 to 6:
+
+| write | what is new | where |
+|---|---|---|
+| START bit 0, tile | nothing: STATUS 2 leaves this row, no tile start clears an error | |
+| START bit 1, frame | clears ERR 0 to 4 and 7 to 10, and STATUS 2 with them unless ERR 5 or 6 stands | `dec_host` `err` |
+| the same, ERR 5 and 6 (state load, motion projection) | **not simply cleared**: the frame's loads run before its start, so each takes the level of its source at the start. The error of this frame's load stands through it, without a clock at 0; an old one goes if a load since then has cleared the source | `err_in & 11'h060` |
+| START bit 6, load | clears the sources (`ld_err`, `mf_err`, FS_STATUS 4), not ERR 5 and 6, so STATUS 2 leaves this row too | `fs_load`, `mf_project` |
+| CTRL bit 0 | clears all of ERR | `rst` |
+
+The timing is the table's, one register after the start. The Golomb prefix is then ERR 0 and stands to the next frame start; the polling gap above is closed.
+ERR 3, 4 and the partial-strobe part of 10 have sources that only CTRL bit 0 clears (`mc_unsup`, `mem_err`, `f_badw`), and ERR takes a source when it rises. After such an error the frame start clears ERR, and without a
+soft reset in between the same error in the next frame is not shown again (read in the RTL, not simulated; sent to AV1-21's author).
+
+**The rule for a new one: clear it from the start itself, not from a register behind it. Otherwise the wait has to grow by as many clocks.**
 
 **A host that does not wait for its write response** can read the state from before its write. This is so today: a read address that arrives with the write is
 answered in the clock the write is done. The pipe makes that window two clocks longer and closes it at the same place, the write response. When the taps are wired in, the
