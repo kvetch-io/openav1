@@ -23,16 +23,20 @@ behind a clean timing summary, and two images decoded wrongly for two days.
 | Tiny Tapeout flow (separate repository) | Yosys / OpenROAD / magic | to do | open |
 | Python and shell tooling | interpreter warnings | to do | open |
 
-Vivado stops printing a message kind after 100 instances per process. Until 2026-11-16 that made every count
-below a lower bound (45 kinds were cut off in the first census). Two things lift the limit:
+Vivado stops printing a message kind after 100 instances per process. That makes every count
+below a lower bound (45 kinds were cut off in the first census). The hook
+`fpga/u200/msg_limit.tcl` in every synthesis run and in `impl_1` lifts the limit. Two things had to be right (both 2026-12-25/26):
 
-- The hook `fpga/u200/msg_limit.tcl` in every synthesis run and in `impl_1`. Until 2026-12-25 it reached `synth_1` and `impl_1` only: the
-  out-of-context runs, the decoder's among them, did not exist yet when `build.tcl` set it. `create_ip_run` now makes them first (14
-  runs on the U250 design). It lifts the limit in a run's own process.
-- The user's `~/.Xilinx/Vivado/2025.2/Vivado_init.tcl` (`set_param messaging.defaultLimit 1000000`). Vivado splits the synthesis of a larger
-  module over child processes, and each starts again at 100; the children read this file, the hook's parameter does not reach
-  them. The PCIe block's synthesis: 19 kinds cut off without either, 13 with the hook, 0 with the file. Vivado 2025.2.1 reads the
-  directory `2025.2`, not `2025.2.1`, where the file lay unread from 2026-11-16 to 2026-12-25.
+- It must be set on the out-of-context runs, the decoder's among them. They did not exist yet when `build.tcl` set it, so only
+  `synth_1` and `impl_1` had it. `create_ip_run` now makes them first (14 runs on the U250 design).
+- It must reach the child processes over which Vivado splits the synthesis of a larger module. The parameter
+  `messaging.defaultLimit` does not; a limit by message ID does, if it differs from the parameter. The PCIe block's synthesis: 19
+  cut-offs without a hook, 13 with the parameter alone, 0 with both, and then 11,431 warnings instead of 98. No whole image has
+  been built with it yet.
+
+`~/.Xilinx/Vivado/2025.2/Vivado_init.tcl` on the build machine sets the parameter for every other Vivado run (child processes read
+it too); the image builds do not need it. Vivado 2025.2.1 reads the directory `2025.2`, not `2025.2.1`, where the file lay unread from
+2026-11-16 to 2026-12-25.
 
 The census reports any kind that was still cut off, and `--gate` fails on it.
 
