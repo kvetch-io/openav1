@@ -190,7 +190,7 @@ class RecDecoder(tm.TileDecoder):
 
             def walk(v, depth, idx):
                 if depth == len(e["dims"]):
-                    self.idmap[id(v)] = (M.addr(name, *idx), e["N"])
+                    self.idmap[id(v)] = (M.RTL_ROW[M.addr(name, *idx)], e["N"])
                 else:
                     for i, sub in enumerate(v):
                         walk(sub, depth + 1, idx + [i])
@@ -456,14 +456,14 @@ def_rows = []                              # the frame's default CDF rows
 async def serve_defaults(dut):
     """The bench's cdf_def: while the engine asks (def_rq), the rows go round, one a clock, each on def_q the clock after
     its number is on def_row. It starts at a row of its own, as an engine that joins another's round."""
-    row = 700
-    dut.def_row.value = row
+    row = 700                              # in the order of the map; any order that comes round to every row will do
+    dut.def_row.value = M.RTL_ROW[row]
     while True:
         await RisingEdge(dut.clk)
         if dut.def_rq.value.is_resolvable and int(dut.def_rq.value):
             dut.def_q.value = def_rows[row]
             row = (row + 1) % len(def_rows)
-            dut.def_row.value = row
+            dut.def_row.value = M.RTL_ROW[row]
 
 
 @cocotb.test()
@@ -568,7 +568,7 @@ async def tile_vs_model(dut):
             seen.add(mnorm[i][1])
             addr = mnorm[i][1]
             n = mnorm[i][2] + 1
-            rtl_def = M.unpack_row(def_rows[addr], n)
+            rtl_def = M.unpack_row(def_rows[M.MAP_ROW[addr]], n)
             same = "same" if list(mcdf.get(addr, [])) == list(rtl_def) else "DIFFERENT"
             dut._log.info(f"  CDF row {addr} ({mnorm[i][4]}): {same}; model first-use {mcdf.get(addr)}; the bench's default {rtl_def}")
     # real streams (TS_IVF=a.ivf,b.obu): every tile of every frame, records compared like the generated ones
@@ -747,7 +747,7 @@ async def check_cdf_readback(dut, dec, tag0, stats, tile=0):
         dut.rb_tile.value = tile
     for i in range(M.ROWS):
         dut.rb_en.value = 1
-        dut.rb_addr.value = i
+        dut.rb_addr.value = M.RTL_ROW[i]
         await RisingEdge(dut.clk)
         await ReadOnly()
         v = int(dut.rb_data.value) & ((1 << M.ROW_BITS) - 1)

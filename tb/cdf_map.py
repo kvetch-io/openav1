@@ -60,6 +60,31 @@ def build_map():
 
 
 MAP, ROWS = build_map()
+# The RTL's own row numbers (K60-267). A row of N symbols needs N-1 entries and the counter, so the rows lie in three
+# memories by width (rtl/cdf_rows.sv), and the number's top bits name the memory: 0xx.. up to 4 symbols, 10x.. up to 2,
+# 11x.. up to 16. Inside a class the tables keep their order, and a table stays in one piece. The order of MAP is that of
+# the CDF areas in DRAM and of the host's DEF_ADDR; the RTL translates it where such a number comes in (cdf_row_of).
+CLASSES = {4: (0, 1024), 2: (1024, 512), 16: (1536, 512)}       # most symbols: (first row number, room)
+
+
+def row_class(N):
+    return 2 if N <= 2 else 4 if N <= 4 else 16
+
+
+def _rtl_rows():
+    used, out = {c: 0 for c in CLASSES}, []
+    for name in TABLES:
+        e = MAP[name]
+        c = row_class(e["N"])
+        e["rtl_base"] = CLASSES[c][0] + used[c]
+        used[c] += e["rows"]
+        out += range(e["rtl_base"], e["rtl_base"] + e["rows"])
+    assert all(used[c] <= CLASSES[c][1] for c in CLASSES), used
+    return out, used
+
+
+RTL_ROW, CLASS_ROWS = _rtl_rows()                           # RTL_ROW[row of MAP] = the RTL's number
+MAP_ROW = {r: i for i, r in enumerate(RTL_ROW)}             # and back
 COEF_ROWS = sum(MAP[n]["rows"] for n in COEF_TABLES)
 INTRA_ROWS = sum(MAP[n]["rows"] for n in INTRA_TABLES)      # rows [0, INTRA_ROWS) are all an intra frame uses
 

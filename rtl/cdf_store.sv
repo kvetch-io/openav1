@@ -1,4 +1,4 @@
-// CDF store: one 246-bit row per adaptive CDF (address map: cdf_map_pkg, generated): the tile's working copy (mem).
+// CDF store: one row per adaptive CDF (row numbers: cdf_map_pkg, generated): the tile's working copy (u_mem, cdf_rows).
 // `init` fills it with the frame's defaults from cdf_def (CDF_ROWS cycles, `busy` high).
 //
 // Read port: rd_en/rd_addr -> rd_data one cycle later. Write-back port for the adapted row. A write-back
@@ -39,13 +39,6 @@ module cdf_store
     input  logic                wb_pre,
     input  logic [CDF_AW-1:0]   wb_pre_addr
 );
-    // 1269 x 246 bits a copy. Block RAM (14 BRAM36 apiece on the K26): the working store's read is the start of
-    // the symbol loop and a BRAM's clock-to-out is a third of an UltraRAM's with its cascade (the auto choice
-    // was LUT RAM, 5.6k LUTs; UltraRAM was used until 2026-10-14).
-    localparam int TB = (TPE > 1) ? 1 : 0;     // the tile's bits on the working store's address
-    localparam int MAW = CDF_AW + TB;
-    (* ram_style = "block" *) logic [245:0] mem     [0:TPE*CDF_ROWS-1];
-
     // init copy engine: the defaults' row def_row is read this cycle, written next cycle; with two working copies the rows
     // go round twice
     logic [CDF_AW-1:0] cp_i;                   // rows copied so far
@@ -77,7 +70,6 @@ module cdf_store
     logic              we;
     logic [CDF_AW-1:0] wa;
     logic              wt;
-    logic [MAW-1:0]    wa_m, ra_m;             // {row, tile}: the two copies' rows side by side, so no address is unused
     logic [245:0]      wd;
     always_comb begin
         we = cp_wr | wb_we;
@@ -85,17 +77,12 @@ module cdf_store
         wt = cp_wr ? cp_wr_t : tile;
         wd = cp_wr ? def_q : wb_data;
     end
-    assign wa_m = MAW'({wa, wt} >> (1 - TB));
-    assign ra_m = MAW'({rd_addr, tile} >> (1 - TB));
-    always_ff @(posedge clk)
-        if (we) mem[wa_m] <= wd;
+    cdf_rows #(.COPIES(TPE)) u_mem (.clk, .we, .wa, .wc(wt), .wd, .re(rd_en), .ra(rd_addr), .rc(tile), .q(rd_raw));
 
-    // Read: the memory's own output register (plain synchronous read, so it maps to the RAM's port register),
-    // plus a forwarding register for a same-cycle write-back of the row being read. Both hold until the next rd_en.
+    // Read: the memories' own output registers, plus a forwarding register for a same-cycle write-back of the row being
+    // read. Both hold until the next rd_en.
     logic [245:0] fwd_d;
     logic         fwd_v, fwd_next;
-    always_ff @(posedge clk)
-        if (rd_en) rd_raw <= mem[ra_m];
     always_ff @(posedge clk) begin
         if (rd_en) begin
             fwd_v <= we && wa == rd_addr;
@@ -106,4 +93,12 @@ module cdf_store
     assign rd_hit  = fwd_next || fwd_v;
     assign rd_alt  = fwd_next ? wb_data : fwd_d;
     assign rd_data = rd_hit ? rd_alt : rd_raw;
+`ifndef SYNTHESIS
+    // a write-back carries nothing in the entries its row has no room for (they would be lost, and forwarded once)
+    always_ff @(posedge clk)
+        if (!rst && wb_we && !wb_addr[CDF_AW-1] && wb_data[239:48] != '0)
+            $fatal(1, "cdf_store %m: row %0d holds 4 symbols, written with more", wb_addr);
+        else if (!rst && wb_we && wb_addr[CDF_AW-1:CDF_AW-2] == 2'b10 && wb_data[239:16] != '0)
+            $fatal(1, "cdf_store %m: row %0d holds 2 symbols, written with more", wb_addr);
+`endif
 endmodule

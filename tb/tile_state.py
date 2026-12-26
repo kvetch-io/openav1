@@ -17,7 +17,7 @@ from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 RTL = Path(__file__).resolve().parent.parent / "rtl"
 # instance path below tile_syntax -> module
-INST = {"": "tile_syntax", "u_msac": "msac", "u_cdf": "cdf_store", "u_sq_c": "sym_seq", "u_sq_k": "sym_seq", "u_coef": "coef_rd",
+INST = {"": "tile_syntax", "u_msac": "msac", "u_cdf": "cdf_store", "u_cdf.u_mem": "cdf_rows", "u_sq_c": "sym_seq", "u_sq_k": "sym_seq", "u_coef": "coef_rd",
         "u_coef.u_cq": "sram_1r1w", "u_coef.u_stk": "sram_1r1w", "u_coef.u_scan": "scan_rom", "u_ctx": "blk_ctx", "u_mvm": "mv_mem",
         "u_blk": "blk_syntax", "u_blk.u_mvs": "mv_stack", "u_blk.u_pal": "pal_syntax",
         "u_lr": "lr_syntax"}
@@ -43,7 +43,7 @@ KEPT = {
     "": "st tile_r two_r sb_r sb_c",
     # the arithmetic decoder: this tile's, and the waiting one's (_w)
     "u_msac": "state rng val win wcnt eos rng_w val_w win_w wcnt_w eos_w",
-    "u_cdf": "mem",                                             # two working sets
+    "u_cdf.u_mem": "mem4 mem2 mem16",                           # two working sets
     "u_blk": "cur_qidx dlf cur_qidx_w dlf_w "                   # CurrentQIndex, DeltaLF
              "last_v last_ent last_r last_c last_bw4 last_bh4",  # the last block written into mv_mem, by its position in the frame (K60-211)
     "u_lr": "ref_w ref_x ref_w_w ref_x_w",                      # RefLrWiener, RefSgrXqd

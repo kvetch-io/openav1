@@ -606,7 +606,7 @@ module dec_host
                 // port, one row read back a cycle, written as one 16-beat burst (split at 4 KB), up to 4 bursts in flight (2026-11-03:
                 // one row per round trip before, 1501 round trips a frame while the host waited between tile rows)
                 SV_RB: if (fs_quit) fss <= SV_DRAIN; else begin                                 // read back the group's rows, one a cycle
-                    sv_rb_en <= 1'b1; sv_rb_row <= sv_row; sv_slot <= g_rows[1:0]; sv_row <= sv_row + CDF_AW'(1); g_rows <= g_rows + 3'd1;
+                    sv_rb_en <= 1'b1; sv_rb_row <= cdf_row_of(sv_row); sv_slot <= g_rows[1:0]; sv_row <= sv_row + CDF_AW'(1); g_rows <= g_rows + 3'd1;
                     if (g_rows == 3'd3 || sv_row == CDF_AW'(CDF_ROWS - 1)) begin g_beats <= {g_rows + 3'd1, 2'b00}; sv_wc <= '0; fss <= SV_WAIT; end
                 end
                 SV_WAIT: if (fs_quit) fss <= SV_DRAIN; else begin sv_wc <= sv_wc + 2'd1; if (sv_wc == 2'd1) fss <= SV_LEN; end   // the last row lands two cycles after its read
@@ -711,7 +711,7 @@ module dec_host
                     // first board run) is dropped and flagged like an overflow
                     10'h007: begin if (w_s[0]) begin push <= 1'b1; push_d <= {2'd0, 24'd0, w_d[7:0]}; end else begin f_badw <= 1'b1; badw_ev <= 1'b1; end end
                     10'h008: begin if (w_s == 4'hF) begin push <= 1'b1; push_d <= {2'd3, w_d}; end else begin f_badw <= 1'b1; badw_ev <= 1'b1; end end
-                    10'h00B: begin def_addr_r <= w_d[CDF_AW-1:0]; if (w_d[31]) rb_en <= 1'b1; else def_we <= 1'b1; end
+                    10'h00B: begin def_addr_r <= cdf_row_of(w_d[CDF_AW-1:0]); if (w_d[31]) rb_en <= 1'b1; else def_we <= 1'b1; end
                     10'h00E: eng_mask_r <= w_d[NL-1:0];
                     default: ;
                 endcase

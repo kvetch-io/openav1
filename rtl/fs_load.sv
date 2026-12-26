@@ -187,7 +187,7 @@ module fs_load
                     row_acc[64 * row_q +: 64] <= m_axi_rdata;
                     row_q <= row_q + 2'd1;
                     if (row_q == 2'd3) begin
-                        def_we <= 1'b1; def_addr <= row;
+                        def_we <= 1'b1; def_addr <= cdf_row_of(row);
                         def_data <= {6'd0, m_axi_rdata[47:0], row_acc[191:0]};
                         row <= row + CDF_AW'(1);
                     end
