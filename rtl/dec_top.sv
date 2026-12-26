@@ -794,4 +794,15 @@ module dec_top
                      row_cnt[(FBY - 6)'(n_rows - SBW'(2))], row_cnt[(FBY - 6)'(n_rows - SBW'(1))]);
     end
 `endif
+`ifndef SYNTHESIS
+    // A finished frame leaves no row in the sideband writer when the next one's reset or start comes: the host has waited
+    // for FS_STATUS bit 0 (AV1-22). (A frame given up in the middle may.) The writer's own state, not fs_owed: it is the
+    // check of that bit too.
+    if (FRAME_WIN > 0) begin : g_fsw_chk
+        always_ff @(posedge clk)
+            if ((rst || frame_start) && frame_done_lvl && (!g_fsw.u_fsw.q_empty || g_fsw.u_fsw.cur_valid || g_fsw.u_fsw.fs != '0 || g_fsw.u_fsw.pend[0] || g_fsw.u_fsw.pend[1]))
+                $fatal(1, "dec_top: reset or frame start with superblock rows of the finished frame not written yet (block queue %0d, rows waiting %0d)",
+                       4'(g_fsw.u_fsw.q_w - g_fsw.u_fsw.q_r), 32'(g_fsw.u_fsw.pend[0]) + 32'(g_fsw.u_fsw.pend[1]));
+    end
+`endif
 endmodule
