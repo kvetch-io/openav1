@@ -71,6 +71,9 @@ source env.sh
 tools/demo.sh streams/demo/wyldcard_small.ivf
 ```
 
+Verilator 5.053 or newer (`./bootstrap.sh` fetches one into `toolchain/`); distribution packages such as Debian's 5.032
+simulate the decoder wrongly without an error, and `tb/runner.py` refuses them.
+
 `demo.sh` builds the decoder with Verilator, decodes the picture, and compares it with dav1d's. It prints the size of
 the picture, the simulated clocks, and whether the two are the same. The log and both pictures land in `build/demo/`.
 Without an argument it takes a larger photograph (640 x 360).

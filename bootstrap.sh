@@ -5,7 +5,8 @@
 #   0. system packages (apt.sh): compilers, meson/ninja/nasm, verilator, yosys, aomenc/aomdec, pdftotext
 #   1. python venv with cocotb 2.x (the testbenches), pytest, numpy
 #   2. OSS CAD Suite (YosysHQ nightly): yosys with the slang frontend, used for full-SystemVerilog synthesis
-#      estimates (`yosys -p "plugin -i slang; read_slang ..."`); simulation uses the apt verilator
+#      estimates (`yosys -p "plugin -i slang; read_slang ..."`), and the Verilator that tb/runner.py simulates
+#      with (5.053 in the release below; the apt one can be too old: 5.032 gives wrong samples without an error)
 #   3. dav1d (pinned) with the openav1 golden-trace hooks applied by tools/dav1d_trace_patch.py, built
 #      asm-free into prefix-trace/ (the trace hooks sit in the C paths; --threads 1 when tracing).
 #      Its output is byte-identical to an untraced build, so it also serves as the reference decoder.
