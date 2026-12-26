@@ -123,7 +123,7 @@ module mv_ref_check
 endmodule
 
 `ifdef MVW_MFN
-// tb/mf_narrow_tb.sv: neither blk_syntax nor tile_syntax is there
+// tb/mf_field_tb.sv: neither blk_syntax nor tile_syntax is there
 `elsif MVW_STACK_TB
 bind mv_stack_tb mv_win_check u_mvw (.clk, .rst, .hdr,
     .rd(u_mvs.sg_issue || (6'(u_mvs.st) == 6'd6 && u_mvs.ex_idx < u_mvs.ex_num && u_mvs.n_found < 4'd2)),

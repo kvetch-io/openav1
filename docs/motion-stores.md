@@ -1,6 +1,6 @@
 # The tile engines' motion stores: how small they can be (K60-246)
 
-Design note, 2026-12-25, on commit 32dbc94. Steps 1 to 3 were built the same day (section 7). Two stores in each tile engine are looked at:
+Design note, 2026-12-25, on commit 32dbc94. Steps 1 to 3 were built the same day (section 7), step 4 on 2026-12-26 (section 8). Two stores in each tile engine are looked at:
 
 - `mv_mem`: the motion information of the frame being decoded, read by the prediction of motion vectors.
 - `mf_band`: the motion field, that is the vectors of earlier frames projected onto this one.
@@ -211,12 +211,11 @@ reads lay at most 2 units right of the block and 2 below it, and never left its 
 
 ### The narrow motion-field entry
 
-`tb/mf_narrow_tb.sv` runs the real `mf_project` and `mf_band` on random vectors, distances (also outside 1 .. 31) and frame sizes. Every
+`tb/mf_field_tb.sv` runs the real `mf_project` and `mf_band` on random vectors, distances (also outside 1 .. 31) and frame sizes. Every
 position is read for every reference and formed again from the 31-bit entry. Result: 40 frames, 482,356 reads, 296,240 with a
 vector, largest distance 31, **no difference**. With one distance falsified (29 stored as 28) it stops.
 
-The same comparison inside the whole decoder on real streams (`MVW=1` on `dec_host`) is written but did not run for this note: its
-jobs were still waiting in the queue.
+The same comparison inside the whole decoder on real streams is a permanent check now; section 8 has its runs.
 
 ## 5. Steps to the RTL
 
@@ -227,7 +226,7 @@ Each step can be merged alone.
 | 1 | the check into the nightly (`MVW=1` on the inter and pair suites) | it is green today | none, simulation only |
 | 2 | the small stores behind `mv_mem`'s ports; same two-clock answer | `MVW=1` against the old `mv_mem`, kept as the reference in the testbench; suites with identical clocks | 0 by construction: one write a clock and one read address a clock, as now |
 | 3 | row counts instead of the bitmaps | the same check (it already compares both) | 0 on the read side |
-| 4 | the narrow motion-field entry, projected on read | `mf_narrow_tb`, then the suites | below |
+| 4 | the narrow motion-field entry, projected on read | `mf_field_tb`, then the suites | below |
 | 5 | delete the old stores, `mf_project`'s seven-way output and the parameters nobody uses | census, lint | none |
 
 Step 2 is a store change behind an unchanged interface. The clock count must therefore be *equal*, not just close.
@@ -363,3 +362,88 @@ all four.
 | after | 12 | 1,683,456 | 1.02 mm2 |
 
 Small macros cost more a bit. The new ones would have to cost 14 times as much a bit before the change lost area.
+
+### The whole decoder
+
+NocturneDance 4K frame 5, `dec_host`, four engines of two tiles, clocks to the frame's last tile; the pictures are right:
+
+| RTL | clocks |
+|---|---:|
+| 32dbc94 | 3,170,235 |
+| with the small stores (73e16d7) | 3,170,235 |
+| batch 30 (a3b6b67) | 3,170,235 |
+| small stores on batch 30, without the pause (522b3b0) | 3,170,214 |
+
+Vivado (`tile_syntax` alone, TPE=2, U200) builds the three memories from 12 RAMB36 and 1 RAMB18; 32 UltraRAMs are gone. Chip check of 522b3b0
+against batch 30, both without the decoder's parameters: `mv_mem` 0.817 -> 0.731 ns, `tile_syntax` 2.171 -> 2.174 ns.
+
+## 8. What was built (step 4, K60-253)
+
+- **The entry** (`mf_ent_t`, 31 bits): the saved vector, 13 + 13 bits, and its reference distance, 5 bits. Distance 0 means no vector.
+- **`mf_project`** writes one entry a position and no longer projects toward the seven references.
+- **`mf_band`** projects when it is read, in three clocks: the entry and the clipped distance of the asked reference; K = distance *
+  Div_Mult; the products. Rounding and clipping follow the products' register.
+- **`mv_stack`** takes the answer straight into the candidate register. It used to catch it in a register first, which was there for the
+  path out of the UltraRAM. So the answer path is one clock longer than before, not two.
+- **`mf_dst_dist`**, the seven distances, must stand still until the frame's last tile is done. `tile_syntax` stops the simulation if not.
+- **`dont_touch` on the registers behind the memory.** Without it Vivado moves the memory's read register into the multipliers and builds the
+  memory from LUTRAM (Synth 8-6849).
+
+### Clocks
+
+Whole 4K frames, `dec_host`, four engines of two tiles, clocks to the end of the slowest tile, before (522b3b0) and after:
+
+| frame | before | two clocks longer | one clock longer (built) |
+|---|---:|---:|---:|
+| NocturneDance, frame 5 (one tile) | 3,170,214 | 3,187,978 (+0.56 %) | 3,178,607 (+0.26 %) |
+| FoodMarket2 low-delay, frame 6 | 1,546,561 | not run | 1,546,561 (0; the other tile row +536) |
+| FoodMarket2 low-delay, frame 5 (the field is empty) | 1,493,987 | 1,494,505 (+0.03 %) | not run |
+| TimeLapse, frame 5 | 1,418,721 | 1,418,796 (+0.005 %) | not run |
+
+The limit was 0.5 % on any frame. In the parser suites the records are the same; the tile engine alone needs, summed over a suite:
+
+| suite | before | built | |
+|---|---:|---:|---:|
+| plain | 71,560 | 71,560 | 0 |
+| inter | 1,974,091 | 1,979,078 | +0.25 % |
+| pair (TPE=2) | 1,816,991 | 1,817,217 | +0.01 % |
+| rowend (TPE=2) | 326,453 | 328,145 | +0.52 % |
+| scrub (TPE=2) | 3,693,241 | 3,693,268 | 0.00 % (27 clocks) |
+| `mf_tall128` | 596,605 | 599,467 | +0.48 % |
+| Argon, tall tiles | 3,549,414 | 3,550,717 | +0.04 % |
+| NocturneDance 4K frame 5 | 1,822,261 | 1,831,921 | +0.53 % |
+
+### The check
+
+`MVW=1` forms the specification's seven projections when a position is written and compares every answer with them (`mf_ref_check` in
+`tb/mv_win_check.sv`); a difference stops the run. The nightly has it on the parser suites, `mv_stack_unit`, `mf_field_unit`, `dec_host_band` and
+`dec_host_band_tpe2`. No answer differed:
+
+| run | answers | with a vector | largest distance |
+|---|---:|---:|---:|
+| `mf_field_unit`, random | 482,356 | 296,240 | 31 |
+| `mf_tall` frames 1-3, superblock 64, TE=2 / TPE=2 | 8,774 each | 5,423 each | 6 |
+| `mf_tall128` frames 1-3, superblock 128, TE=2 / TPE=2 | 19,392 each | 12,081 each | 6 |
+| small and Argon frames, frame edges | 2,975 | 2,113 | 4 |
+| NocturneDance 4K frame 5 | 110,180 | 52,845 | 6 |
+| TimeLapse 4K frame 5 (two clocks longer) | 136,223 | 127,299 | 8 |
+| FoodMarket2 4K low-delay frame 6 | 209,913 | 184,944 | 5 |
+
+Made wrong on purpose, all caught. `mf_field_unit`: distance capped, clip missing, answer a clock early, row index too short, wrong rounding.
+`mv_stack_unit`: answer taken a clock early, zero context announced early, search ended early, `lower_prec` missing.
+
+### Memory, gates, clock
+
+- **Memory**, the bands of four engines at 4096 wide: 18.87 -> 2.03 Mbit. TPE does not change it.
+- **Chip check** against K60-252, Nangate45, the decoder's parameters, the worse of two numberings:
+
+| module | needed ns | kNAND2 |
+|---|---:|---:|
+| `mf_band` | 0.719 -> 1.496 | 4.0 -> 8.0 |
+| `mv_stack` | 1.769 -> 1.755 | 63.0 -> 63.0 |
+| `tile_syntax` | 2.182 -> 2.145 | 441 -> 443 |
+
+  `mf_project`, at its defaults: 73 -> 21 kNAND2.
+- **Multiplications in the whole decoder:** 24 before, all in `mf_project`; 15 now, three there and three in each of the four bands.
+- **Vivado**, `tile_syntax` alone, TPE=2, default band depth (eight times the decoder's): UltraRAM 128 -> 32, LUTs 36,149 -> 34,329, DSP 28 -> 35 (all
+  seven in `mf_band`), worst slack 4.864 -> 4.349 ns of 12, on the path from the CDF memory to the arithmetic decoder.
