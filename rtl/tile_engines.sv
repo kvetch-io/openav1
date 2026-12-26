@@ -113,11 +113,8 @@ module tile_engines
     // loop-restoration unit records (merged, one per cycle)
     output logic              lr_done,
     output lr_rec_t           lr_rec,
-    // observability (the current engine's)
-    output logic              blk_done,
-    output blk_rec_t          blk_rec,
+    // the current engine's transform record is offered, and taken (dec_top counts the clocks between)
     output logic              tx_done,
-    output tx_rec_t           tx_rec,
     output logic              tx_ack,
     // counters for measuring (pace_cnt)
     input  logic [4:0]        pace_sel,
@@ -524,10 +521,7 @@ module tile_engines
         if (3'(pm_made[e] - pm_rel[e]) > 3'd4) $fatal(1, "tile_engines: engine %0d has %0d colour maps in use, four slots", e, 3'(pm_made[e] - pm_rel[e]));
 `endif
     assign pm_idx   = e_pm_idx[cur_e];
-    assign blk_done = e_blk_done[cur_e];
-    assign blk_rec  = e_blk_rec[cur_e];
     assign tx_done  = e_tx_done[cur_e];
-    assign tx_rec   = e_tx_rec[cur_e];
     assign tx_ack   = e_tx_ack[cur_e];
     assign tile_busy = |(e_busy & mask_e);
     assign unsupported = |(e_unsup & mask_e);
