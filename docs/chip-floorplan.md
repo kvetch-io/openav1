@@ -276,7 +276,7 @@ that exists only for s70's distances would be waste at s29.** Shapes at s29 are 
   | engines two and two, left and right of `teg` and `hst` (`--pairs`, searched) | 3.3 % / 2.5 | **0.2 % / 1.5** |
 
   The best placement takes a sixth off; the copies take off nine tenths, in every plan. A register that all four engines read must pass all four, wherever they stand.
-  With the copies in, the last plan is the better one, half the crowding for the same clock (one pair over 3.03 ns with slow wires, none with fast). It is the one to start from when the parts' new sizes are known.
+  With the copies in, the last plan is the better one, half the crowding for the same clock (one pair over 3.03 ns with slow wires, none with fast). **It is the standing plan from the next numbers on.**
 - **Power**: ASSUMED, not designed. A ring of 60 um, straps on metal9 and metal10 over the whole die, down to each block's own metal4
   straps and across each memory. OpenROAD-flow-scripts' standard grid also takes metal7 inside blocks; here it must not, or the top loses
   that layer for its wires. No voltage-drop figure exists.
@@ -337,7 +337,7 @@ Nothing here is built. The branches of the helpers now changing `rtl/` were read
 
 | | request | why | cost in clocks | when |
 |---|---|---|---|---|
-| 1 | **Row store's answer to reconstruction**: nothing. The select copies of 4ce5f99 were enough | 1.97 ns + 0.84 + 0.10 = 2.91 ns, under 3.03. Wires on metal7 / metal8 are the reserve (2.43) | none | **closed**; look again when the whole decoder is synthesised (2.10 expected, then 3.04 with ordinary wires) |
+| 1 | **Row store's answer to reconstruction**: nothing. The select copies of 4ce5f99 were enough | 1.97 ns + 0.84 + 0.10 = 2.91 ns, under 3.03. Wires on metal7 / metal8 are the reserve (2.43) | none | **open until the next whole synthesis**, no RTL: `rs` is expected 6 % slower there (2.10), which makes 3.04 against 3.03 with ordinary wires. The plan puts this net on metal7 / metal8, where it has 0.5 ns to spare |
 | 2 | Row store as three modules, one a plane | **Weak.** With each plane in a block of its own the luma answer still needs 3.11 ns: luma alone is 2.6 x 4.0 mm. Chroma gets to 2.85 ns | none | **no** |
 | 3 | **`fb2` with one read and one write port at `clk`**, banks by even and odd groups. **The plan's area assumes this.** | two of each at `clk2x` today. Without it `fb2` is 28.3 mm2 of memory and not 18.4, and the chip has a second clock | to be counted: two planes' writes can meet in one bank (section 3) | before `fb2` is hardened, together with the ring of 288 lines |
 | 4 | `mi_store`: a register in front of the address arithmetic of `cd_clr` / `cd_we` (it sits behind it now), and for 400 MHz one at CDEF's `rd2_row`, `rd2_col` | 3.12 ns; 2.85 ns | none for the first if no reader looks one clock later (not checked); +1 clock a CDEF look-up for the second | **not now**; on the list for 400 MHz. At 330 MHz the four bits need a wire on metal7 / metal8 |

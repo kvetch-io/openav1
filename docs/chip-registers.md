@@ -1,6 +1,6 @@
-# Frame registers in every block: design on paper (K60-236, requests 5 and 6)
+# Frame registers in every block (K60-236, requests 5 and 6)
 
-**Nothing here is built.** RTL is read at a3b6b67, wires are counted in the netlist of 32dbc94 (four engines, one tile each).
+**Built: the module `rtl/reg_tap.sv` and its checks, standing alone. Not wired into `dec_host`**, which works as before. RTL is read at a3b6b67, wires are counted in the netlist of 32dbc94 (four engines, one tile each).
 Why: docs/chip-floorplan.md, sections 4 and 6. As wired today `dec_host` drives 1,974 signals to each tile engine and 3,864 to
 reconstruction, nearly all of them registers written before a frame, and the top does not route.
 
@@ -27,8 +27,8 @@ two clocks later than today, everywhere in the same clock. The order and the dis
 - With two tiles an engine (TPE = 2, batch 31) `teg` has eight lanes' columns and the lane order, about 130 bits more. The other rows do not change. To be counted again on the new netlist.
 
 **Flip-flops.** 11,935 for the copies, about 530 for the bus (48 at the source, 48 at each of ten blocks), 14 for the resets: **12,500 more**, 0.08 mm2 of 5.8.
-If the host gives up reading the header, reference and motion-field registers back, `dec_host` can drop about 5,000 of its own and it is **7,500 more**.
-Nothing in `tb/` or `tools/` reads those windows back (searched by register name). That is a decision: see the end.
+On the chip the header, reference and motion-field registers are not read back, `dec_host` drops about 5,000 of its own, and it is **7,500 more**.
+Nothing in `tb/` or `tools/` reads those windows back (searched by register name).
 
 ## The bus
 
@@ -48,8 +48,38 @@ Nothing in `tb/` or `tools/` reads those windows back (searched by register name
   and go on. The same holds for "load done" and "save done", which `host_regs.py` polls right after their starts, and for the FIFO's free space after a push.
   So `do_read` waits until four clocks have passed since the last `do_write` (a four-bit shift register). Writes do not wait.
 
-In the RTL: one module, `reg_tap`, with the bus in and `hdr`, `ihdr`, `rh`, `lh`, `ch`, starts and `rst` out, a parameter for each window it keeps. `ts`, `uch` and so
-on get a thin wrapper of tap and block; the wrapper is what is hardened. The blocks' own ports and benches do not change.
+**Which status bits a start clears.** Each falls one register after the start: at t+2 today, at t+4 with the pipe. The four-clock wait covers all of them:
+
+| write | bits it clears | where |
+|---|---|---|
+| START bit 0, tile | STATUS 1 tile done; 14 FIFO overflow (not the partial-strobe part); 2 unsupported, the block syntax's share (nothing sets it at present); 15 and [31:16], the FIFOs start empty; PERF_SYN, PERF_REC; CTRL bit 8 and the lanes' end of stream | `dec_top` `tile_done_lvl`; `dec_host` `f_ovf_e`, `eos_e`; `blk_syntax` |
+| START bit 1, frame | STATUS 4 frame done; 2 unsupported, the window's share; DMA_STATUS 2 error, [23:16] rows; DMA_BEATS; FS_STATUS 1 error, [23:16] rows | `dec_top` `frame_done_lvl`, `win_unsup`; `dec_host` `dma_err`, `fl_rows`, `fs_err`, `fs_rows` |
+| START bit 6, load | FS_STATUS 3 load done, 4 load error; STATUS 2 unsupported, the loader's and the projection's share | `dec_host` `ld_done_s`; `fs_load` `ld_err`; `mf_project` `mf_err` |
+| START bit 7, save | FS_STATUS 6 save done, 7 save error. Bit 0 *rises*, for a save that waits (AV1-22, a1d9f69) | `dec_host` `sv_done_s`, `sv_err`, `sv_pend` |
+| CTRL bit 0 | STATUS as above, PERF_SYN, PERF_REC, FS_STATUS 4; not the other bits of FS_STATUS, DMA_STATUS, DMA_BEATS or the end of stream, whose registers only `aresetn` and their starts clear. Also STATUS 14's partial-strobe part and FS_STATUS 8, failed reference read, which no start clears | `rst` |
+
+STATUS 2 has one more source, a Golomb prefix past the limit (`coef_rd` `nonconformant`). No start clears it: it falls when the engine's next coefficient block begins, so a host that polls can miss it. AV1-21 has that.
+
+The held error bits with a cause that AV1-21 proposes (docs/damaged-streams.md on its branch, section 6; not in the RTL when this was written) belong in this table when they
+exist. **The rule for a new one: clear it from the start itself, not from a register behind it. Otherwise the wait has to grow by as many clocks.**
+
+**A host that does not wait for its write response** can read the state from before its write. This is so today: a read address that arrives with the write is
+answered in the clock the write is done. The pipe makes that window two clocks longer and closes it at the same place, the write response. When the taps are wired in, the
+register description at the top of `dec_host.sv` gets this line: *wait for the write response before a read that depends on the write; a read after the response sees the write's effect.*
+
+**Soft reset.** The copies are cleared by `aresetn` only, never by CTRL bit 0, exactly as `dec_host`'s registers are. The host relies on it: after the reset of each frame it
+writes the CDEF header only if CDEF is on, and the reference table only for an inter frame (`tb/host_regs.py`).
+
+## The module
+
+`rtl/reg_bus_pkg.sv` has the bus (`reg_bus_t`, 48 wires), the groups and one struct for all registers (`reg_vals_t`). `rtl/reg_tap.sv` takes the bus and gives the struct, the starts and `rst`.
+`KEEP` names the groups a block keeps; the others read 0 and are not built. Inside a group every bit is there: what a block does not read goes when the block is synthesised with its
+tap. The groups are `hdr`, `ihdr`, `rh`, `lh`, `ch`, reference table, current picture, motion field, lanes. PERF_SEL (7 bits, for measuring) stays a wire to `rcg`.
+`rst` follows `aresetn` one clock later than it follows CTRL bit 0. That is harmless: all taps do the same, and no write can come that early.
+
+`ts`, `uch` and so on get a thin wrapper of tap and block; the wrapper is what is hardened. The blocks' own ports and benches do not change.
+Several taps in one flat synthesis hold the same values: a tool that merges equal registers undoes the copies. On the card that is welcome; for the chip each block is
+synthesised on its own. Not tried yet.
 
 ## No frame starts before the last copy has landed
 
@@ -67,8 +97,15 @@ on get a thin wrapper of tap and block; the wrapper is what is hardened. The blo
 5. **Combinations that must move together.** Tile bytes start their FIFOs again at `start[0]`, the flush its addresses at `start[1]`. Both are in `dec_host`, and
    therefore take the start from the end of the pipe, like every block. If they took it early, bytes could reach an engine that has not started.
 
-**How it will be shown when built.** In simulation `dec_host` keeps today's registers beside the pipe, and at every start each block's copy is compared with them, `$fatal` if one
-differs. Fault to inject: one more register in one block's bus; the check must fire. All suites bit-exact, and clocks as today plus two for each start.
+**How it is shown.** The comparison with `dec_host`'s own registers is the heart of it, and it stays for good:
+
+- `tb/reg_tap_chk.sv`, one beside each tap: the start and reset pulses in every clock, the whole copy at every start, against what `dec_host` had when it gave that start. `$fatal` at the first difference.
+  The start pulse has to be compared too: a tap that is one clock late has all its registers in time, because two writes are two clocks apart.
+- **Before the wiring** (`REG_PROBE=1` in `tb/runner.py`): six taps with the blocks' groups run beside a decoding `dec_host` and are compared with the registers it works from. Suite `dec_host_regprobe`.
+  `dec_host_regprobe_fault` puts one more register into the bus of one tap, and passes only if the check ends the run.
+- **After it** `dec_host` keeps today's registers for simulation only, as the other side of the comparison.
+- `tb/test_reg_tap.py`, the module alone against a second model written from the register map, every bit in every clock: random writes to all 1,024 addresses with all byte
+  enables, resets of both kinds; two frames with a soft reset between, the second without the registers the host leaves alone; a bus with one more register, which must fail.
 
 **Cost in clocks:** two for each start: load, frame, each tile row, save. About eight for a frame with one tile row, of 1.5 million and more. A read waits at most four.
 
@@ -94,11 +131,13 @@ At 330 MHz a 60 Hz frame has 5.5 M clocks, so the tail is 2.4 % of it, 8 % in th
   header until their last band. These are 731 + 2 x 486 bits and what `dec_host` keeps for the flush: about 2,000 more flip-flops, not 12,000. It also needs the end of today's
   reset between frames, stores that hold two frames' rows at once, and references that are complete before they are read. A project of its own; not proposed now.
 
-## To decide before the RTL
+## Decided, and what is left
 
-1. **Reading registers back**: drop it for the header, reference and motion-field windows (5,000 flip-flops less)? My proposal is yes for the chip, by a parameter, so
-   that the card keeps it for debugging. CTRL, status and the address registers used in `dec_host` stay readable.
-2. **When**: after batch 31, which changes `dec_host` and `tile_engines`. Before `ts` is hardened, because its pins change.
+1. **Reading back** the header, reference and motion-field windows: dropped for the chip by a parameter of `dec_host`, kept on the card. The default keeps it, so that nothing changes silently;
+   `bin/chip_synth.sh` sets the chip's value. CTRL, status and the address registers stay readable everywhere. The parameter comes with the wiring: until then `dec_host` works from these registers.
+2. **Wiring** after batch 31 is on main and after the RTL for damaged streams (AV1-21, on top of AV1-22), which changes the same lines of `dec_host`: batch 33 or one of its own. Before `ts` is hardened.
+3. In that step: the pipe and the taps, the read wait, the parameter, the line in the register description, the checker beside every tap; and the table above again, from the RTL as it is then.
 
+**Clock and area of `reg_tap` alone** (Nangate45, two numberings; groups of `ts`, `rcg`, `teg`, and all of them): in the queue, no figure yet.
 **Not checked:** the host software's writes other than `tb/host_regs.py` and the simulation bench's use of the same functions; a master that reads without waiting for the write response
-(it is not safe today either); clock and area of `reg_tap`, which was not synthesised.
+(read in `dec_host`, not simulated); wrappers of tap and block, and a synthesis of several taps together.
