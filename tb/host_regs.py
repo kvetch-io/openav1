@@ -655,6 +655,7 @@ class HostDecoder:
         self.poll_timeout = poll_timeout
         self.log = log or (lambda s: None)
         self.stats = dict(frames=0, tiles=0, bytes=0, pixels=0, writes=0, reads=0)
+        self.recover = False                         # decode_frames_inter: a frame that fails is lost, the stream goes on (docs/damaged-streams.md)
         self.raw_planes = False                      # yield pictures as raw rows (unpack_dma raw=True): the board / card hosts set it
         self._def_seq = {}                      # base_q_idx -> the CDF default rows as a write sequence
 
@@ -781,6 +782,11 @@ class HostDecoder:
         self.wr(R_CTRL, CTRL_RST)
         self.rd(R_CTRL)                 # a read behind the posted write: the reset is held a few cycles at least
         self.wr(R_CTRL, 0)
+        # The reset does not stop the two engines that write to DRAM (rtl/dec_host.sv: the picture flush, the frame-state and
+        # CDF writer). After a frame that was given up they may still run, and would write the next frame's rows into the old
+        # buffer (docs/damaged-streams.md, AV1-21): nothing of the next frame is set up before both are idle.
+        self.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, "reset: the picture flush of the frame before does not end (no answer on the write channel?)")
+        self.poll(R_FS_STATUS, 1, 0, "reset: the frame-state writer of the frame before does not end (no answer on the write channel?)")
 
     # -- stages
     def run_tile(self, th, data, tag, dec=None, rows=None):
@@ -1008,7 +1014,8 @@ class HostDecoder:
         context tile's CDF rows beside them, loads the next frame's segment map and CDF rows from the primary slot's
         areas and projects the motion field (rtl/fs_load.sv, rtl/mf_project.sv); the host keeps the slot table and
         where each slot's areas are. Every frame must fit the image. Yields (fi, hdr, planes, timings); planes is the
-        flushed picture (None with want_planes=False).
+        flushed picture (None with want_planes=False). With self.recover a frame that fails (every wait has the limit
+        poll_timeout) is yielded without planes and with timings = dict(error=why), and the stream goes on.
         A frame that starts from the default CDFs gets them from the loader too: the top of the region holds one CDF
         area per default class, written through `write` the first time a clip needs it. (Until 2026-11-30 the host
         wrote the defaults through the register file: 13,509 writes, 12 ms of every key frame on the card, K60-131.)
@@ -1022,20 +1029,12 @@ class HostDecoder:
         stride = (def_off // pool) & ~0xFFF
         seq = sm.CardSequenceState()
         store = {}                                       # slot -> dict(upscaled_width, frame_height, mem=[(base, stride)...])
-        hdr_iter = iter(dec.frame_headers)
-        for fi, tile_idx in enumerate(dec.frames):
-            tag = f"{name} frame {fi}"
-            ph = None
-            for ph in hdr_iter:
-                if ph.show_existing_frame:
-                    seq.show_existing(ph)
-                    if ph.frame_type == 0 and ph.frame_to_show_map_idx in store:
-                        for i in range(8):
-                            store[i] = store[ph.frame_to_show_map_idx]
-                    continue
-                break
-            if ph is None or ph.show_existing_frame:
-                raise HostError(f"{tag}: no parsed frame header")
+
+        def one_frame(fi, tag, ph, tile_idx):
+            if not ph.FrameIsIntra:
+                missing = [s_ for s_ in ph.ref_frame_idx if s_ not in store]
+                if missing:
+                    raise HostError(f"{tag}: reference slot {missing[0]} holds no picture")
             ld = seq.start_frame_load(ph)                # the slot areas the card loads from
             hdr0 = dec.tiles[tile_idx[0]][0]
             cdf_ld = ld["cdf"]
@@ -1052,10 +1051,6 @@ class HostDecoder:
             # the twin (tb/test_dec_host_inter.py) lets the model stand in for a frame the build cannot take; here there is no model
             if not self.window_ok(hdr0, n_tile_cols, **{k: v for k, v in getattr(self, "geom", {}).items() if k in ("fbx", "fby", "sb128", "te", "tpe")}):
                 raise HostError(f"{tag}: outside the image's limits (sb128 / non-4:2:0 / tile columns / intrabc / wider than 1 << FBX or taller than 1 << FBY)")
-            if not ph.FrameIsIntra:
-                missing = [ph.ref_frame_idx[i] for i in range(7) if ph.ref_frame_idx[i] not in store]
-                if missing:
-                    raise HostError(f"{tag}: reference slot {missing[0]} holds no picture")
             t = {}
             t0 = time.monotonic()
             # the flush target: a frame buffer no live reference slot holds a picture or state areas in; a picture
@@ -1141,4 +1136,33 @@ class HostDecoder:
                 if (ph.refresh_frame_flags >> i) & 1:
                     store[i] = entry
             self.stats["frames"] += 1
-            yield fi, hdr0, planes, t
+            return fi, hdr0, planes, t
+
+        hdr_iter = iter(dec.frame_headers)
+        for fi, tile_idx in enumerate(dec.frames):
+            tag = f"{name} frame {fi}"
+            ph = None
+            for ph in hdr_iter:
+                if ph.show_existing_frame:
+                    seq.show_existing(ph)
+                    if ph.frame_type == 0:
+                        e = store.get(ph.frame_to_show_map_idx)          # None: that frame was lost, and now every slot is
+                        store = {i: e for i in range(8)} if e else {}
+                    continue
+                break
+            if ph is None or ph.show_existing_frame:
+                raise HostError(f"{tag}: no parsed frame header")
+            try:
+                item = one_frame(fi, tag, ph, tile_idx)
+            except HostError as e:
+                if not self.recover:
+                    raise
+                # The frame is lost. The reset ends what still runs; if it fails too, the decoder is gone and that error goes
+                # up. The slots the frame would have refreshed hold nothing, so the frames that need them are lost by name.
+                self.reset()
+                for i in range(8):
+                    if (ph.refresh_frame_flags >> i) & 1:
+                        store.pop(i, None)
+                        seq.slots[i] = sm.Slot()
+                item = fi, dec.tiles[tile_idx[0]][0], None, dict(error=str(e))
+            yield item

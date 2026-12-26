@@ -17,4 +17,13 @@ t() {  # <0 or 1: want success or failure> <top> <module>
 }
 t 0 pal_ctx rc_pass; t 1 pal_ctx rc_assert; t 1 pal_ctx rc_nofile; t 1 pal_ctx rc_skipped; t 1 pal_ctx rc_empty
 t 1 pal_ctx rc_no_such_module; t 1 no_such_top rc_pass
-[[ $bad -eq 0 ]] && echo "OK: {runner_rc: 7 cases}" || exit 1
+# an old Verilator is refused by name, a tree without the toolchain/ link being the case where one is found
+mkdir -p "$d/tree/tb" "$d/bin"; cp tb/runner.py "$d/tree/tb/"
+v() {  # <0: taken, 1: refused> <version line>
+  printf '#!/bin/sh\necho "%s"\n' "$2" > "$d/bin/verilator"; chmod +x "$d/bin/verilator"
+  PATH="$d/bin:$PATH" python "$d/tree/tb/runner.py" no_such_top > "$d/log" 2>&1
+  local got=0; grep -q "needs Verilator 5.053 or newer, the one on the PATH is $2" "$d/log" && got=1
+  if [[ $got -eq $1 ]]; then echo "ok    $2: refused=$got"; else echo "WRONG $2: refused=$got"; tail -3 "$d/log"; bad=1; fi
+}
+v 1 "Verilator 5.032 2025-01-01 rev (Debian 5.032-1+b2)"; v 1 "Verilator 4.228 2022-10-01"; v 0 "Verilator 5.053 devel"; v 0 "Verilator 6.000 2027-01-01"
+[[ $bad -eq 0 ]] && echo "OK: {runner_rc: 11 cases}" || exit 1

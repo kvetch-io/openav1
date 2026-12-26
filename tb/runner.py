@@ -3,7 +3,7 @@ Exits 0 only when at least one test ran and none failed.
 Set WAVES=1 to record an FST trace in the build dir (slow and large for long replays); WAVE_FMT=vcd for a VCD; WAVE_DEPTH=1 traces only the top's ports (small, fast).
 TS_BUILD_ONLY=1 builds and exits; TS_TEST_DIR=<dir> runs the test there instead of the build dir, so several
 runs can share one build (keep it two levels below the repo, like build/<x>/, for the relative paths)."""
-import os, sys
+import os, re, subprocess, sys
 from pathlib import Path
 from xml.etree import ElementTree
 from cocotb_tools.runner import get_runner
@@ -16,6 +16,19 @@ ROOT = Path(__file__).resolve().parent.parent
 _tc = ROOT / "toolchain" / "oss-cad-suite" / "bin"
 if (_tc / "verilator").exists():
     os.environ["PATH"] = str(_tc) + os.pathsep + os.environ.get("PATH", "")
+# An older one is refused (AV1-21): 5.032 (Debian's package) gives wrong samples without a word. The smallest case is the first
+# block of `python tb/runner.py ipred` (8x4, 126 degrees: 20 of 32 samples wrong; right with -fno-reorder, and with 5.053).
+# 5.053 is the oldest version seen right on the whole decoder. TS_ANY_VERILATOR=1 goes on with another, to test that one.
+VERILATOR_MIN = (5, 53)
+try:
+    _v = subprocess.run(["verilator", "--version"], capture_output=True, text=True).stdout
+except FileNotFoundError:
+    _v = ""
+_m = re.match(r"Verilator (\d+)\.(\d+)", _v)
+if (not _m or (int(_m[1]), int(_m[2])) < VERILATOR_MIN) and os.environ.get("TS_ANY_VERILATOR") != "1":
+    sys.exit(f"tb/runner.py: this needs Verilator {VERILATOR_MIN[0]}.{VERILATOR_MIN[1]:03d} or newer, the one on the PATH is "
+             f"{_v.strip() or 'missing'}. Older ones simulate this decoder wrongly (5.032: wrong pixels, no error). ./bootstrap.sh "
+             "fetches the OSS CAD Suite with a good one into toolchain/. TS_ANY_VERILATOR=1 runs it all the same.")
 top = sys.argv[1] if len(sys.argv) > 1 else "smoke"
 mod = sys.argv[2] if len(sys.argv) > 2 else f"test_{top}"
 waves = os.environ.get("WAVES", "0") == "1"
