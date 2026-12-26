@@ -114,7 +114,7 @@ def columns(f, D, F, Kpx, loss, extra=0, even=False, ibc=None, tail=False, stat=
             assert fr[j] is not None, "deadlock: %d slots behind the filters, strips of %d" % (need, K)
             roomw += max(0, fr[j] - st); st = max(st, fr[j])
         cp = rd[i] = st + b[i]
-        if c == nc - 1: cp += f["tail"][r]; of[i] = max(cp, of[i - 1] if c else 0); leave(i)
+        if c == nc - 1: cp += 0 if even else f["tail"][r]; of[i] = max(cp, of[i - 1] if c else 0); leave(i)
     if stat is not None: stat.update(held=held, wait=wait, room=roomw)
     return max(fp, cp) if tail else cp
 
