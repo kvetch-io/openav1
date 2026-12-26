@@ -198,9 +198,11 @@ and 288 lines divide by both.
 
 - **Reads: one a bank, always.** The flush asks for `fl_x` and `fl_x + 4` (`dec_top`), and it starts every line at 0 and steps by 8 (`dec_host`).
 - **Writes: not always.** `fc_out` deals two groups a clock to two ports without looking at x. Both groups of one segment are neighbours and go to different banks. Groups of two
-  planes may meet in one. Then one waits in `fc_out`'s FIFO, or the deal is made by bank. **How often, and what it costs, is being counted** (`tb/fb2_probe.sv`, `tools/fb2_ports.py`): no figure yet.
+  planes may meet in one. Then one waits in `fc_out`'s FIFO, or the deal is made by bank. **How often, and what it costs, is being counted** (`tb/fb2_probe.sv`, `tools/fb2_ports.py`). On two small clips
+  (10 bit with every filter; super-resolution) one clock in three with writes has both in one bank, one in six with V's banks swapped. Dealt by bank, `fc_out`'s FIFOs get 47 deep of 64. The 4K frame is still
+  running; the cost in clocks for a frame comes from it.
 - **Single port may be possible**: the flush reads rows that are final and the chain writes later ones, so one memory should never be read and written in the same clock, if rows are released in
-  whole memories (4 lines luma, 8 chroma). A ring released by what a band wrote ends 19 lines above the row and would have to round. The same count will show it.
+  whole memories (4 lines luma, 8 chroma). A ring released by what a band wrote ends 19 lines above the row and would have to round. The same count will show it at 4K: in the two small clips the flush never read while the chain wrote, so they say nothing about it.
 
 **What changes at 29 Mbit** (`plan-s29.svg`). `fb2` goes from 23.1 to 2.0 mm2, the row store from 15.4 to 2.1, luma's `mi_store` from
 6.6 to 1.1. The memory arrays stop shaping the floorplan: the tile engines (13.4 mm2) become the largest group. The row store is 2.5 mm
@@ -375,8 +377,11 @@ Order:
 
 1. **The empty floorplan**: black boxes, pins, real nets, global routing. Tried twice with channels of 20 um and metal5 / 6 blocked over
    every hardened part. It loads (1 s, 0.16 GB). The global router takes 12 GB. As wired today it ended in an error, 1,305 wires through one grid
-   cell (GRT-0229, limit 1,300; section 4 says whose); with request 5 it was stopped after 29 minutes in its second round of removing overflow. **Third try: queued, no result yet**: request 5 in,
-   channels of 100 um, metal5 / 6 open over memories. In its LEF a hardened part's own share of metal5 / 6 is one piece in its middle.
+   cell (GRT-0229, limit 1,300; section 4 says whose); with request 5 it was stopped after 29 minutes in its second round of removing overflow. **Third try: it routes, not yet without overflow.** Request 5 in,
+   channels of 100 um, metal5 / 6 open over memories. 15,541 nets, 33.9 m of wire, 20 minutes, 13 GB. After its three rounds of removing overflow 100,265 wires too many are left, summed
+   over the grid cells: 0.85 % of what the wires use (9 % of the tracks). 89 % of it is on metal5 and 6. At the worst spots 10 wires want 7 tracks of a cell of 2.85 um. They lie beside `teg`, where
+   the wires between it and `ts0` and `ts3` and the ones from `hst` to the engines share the channel, and round `uch`, `vch` and their `mi_store`s (the report lists 20,000 places,
+   not all). As it stands, detailed routing would leave shorts there. The plan in pairs, which the estimate gives half the crowding, was not routed yet. In its LEF a hardened part's own share of metal5 / 6 is one piece in its middle.
 2. **Synthesis of the decoder after the memory work** (80 GB, one job; hours). Everything below needs it, or it hardens memories that are
    about to go. Until then steps 3 and 4 can be rehearsed on blocks that do not change.
 3. **`rs` and `miu`**: small in cells, mostly macros. They test the macro array flow, which nothing has tested yet.
@@ -411,6 +416,6 @@ cell growth in repair. The clock each crossing needs without wires: OpenSTA on t
 a memory array (a quarter and half of its half perimeter); power and clock distribution; that a hardened block needs no extra time from its pins inwards;
 all shapes of s29.
 
-**Waiting in the queue**: the router on the empty floorplan with request 5; the count of `fb2`'s accesses; the suites for request 7.
+**Still running**: the count of `fb2`'s accesses in a 4K frame; the suites for request 7.
 
 **Not looked at**: slow and fast corners, hold at the crossings, voltage drop, test logic, pads and the DRAM interface's own macro.

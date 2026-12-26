@@ -26,7 +26,7 @@ two clocks later than today, everywhere in the same clock. The order and the dis
 - `fc_top` already registers the header once for itself (`hq`). That register becomes the copy, not one more behind it.
 - With two tiles an engine (TPE = 2, batch 31) `teg` has eight lanes' columns and the lane order, about 130 bits more. The other rows do not change. To be counted again on the new netlist.
 
-**Flip-flops.** 11,935 for the copies, about 530 for the bus (48 at the source, 48 at each of ten blocks), 14 for the resets: **12,500 more**, 0.08 mm2 of 5.8.
+**Flip-flops.** 11,935 for the copies, about 530 for the bus (48 at the source, 48 at each of ten blocks), 14 for the resets: **12,500 more**, about 0.10 mm2 of 5.8.
 On the chip the header, reference and motion-field registers are not read back, `dec_host` drops about 5,000 of its own, and it is **7,500 more**.
 Nothing in `tb/` or `tools/` reads those windows back (searched by register name).
 
@@ -139,6 +139,16 @@ At 330 MHz a 60 Hz frame has 5.5 M clocks, so the tail is 2.4 % of it, 8 % in th
 2. **Wiring** after batch 31 is on main and after the RTL for damaged streams (AV1-21, on top of AV1-22), which changes the same lines of `dec_host`: batch 33 or one of its own. Before `ts` is hardened.
 3. In that step: the pipe and the taps, the read wait, the parameter, the line in the register description, the checker beside every tap; and the table above again, from the RTL as it is then.
 
-**Clock and area of `reg_tap` alone** (Nangate45, two numberings; groups of `ts`, `rcg`, `teg`, and all of them): in the queue, no figure yet.
+**Clock and area of `reg_tap` alone** (6d5d8b4, Nangate45, before layout and before timing repair; both numberings give the same figures). It needs 0.60 ns at most, so it does not touch the clock:
+
+| groups of | needed ns | flip-flops | mm2 | k NAND2-eq |
+|---|---:|---:|---:|---:|
+| `ts` | 0.54 | 1,478 | 0.012 | 15 |
+| `rcg` | 0.56 | 4,172 | 0.033 | 42 |
+| `teg`, eight lanes | 0.49 | 557 | 0.004 | 5 |
+| all of them | 0.60 | 5,576 | 0.044 | 55 |
+
+A tap has more flip-flops than the first table says, because it keeps whole groups here; the rest goes with the block around it. With its enables and buffers a tap takes
+7.9 um2 a flip-flop, so the 12,500 are about **0.10 mm2** of 5.8 (computed).
 **Not checked:** the host software's writes other than `tb/host_regs.py` and the simulation bench's use of the same functions; a master that reads without waiting for the write response
 (read in `dec_host`, not simulated); wrappers of tap and block, and a synthesis of several taps together.
