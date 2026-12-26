@@ -13,12 +13,20 @@ module ibc_here
     output logic [15:0]    first               // the first luma line on the chip; 0: nothing has left it
 );
     logic [15:0] sbr;
+    logic deeper;                                                   // a planted fault, simulation only
+`ifdef SYNTHESIS
+    assign deeper = 1'b0;
+`else
+    // +sh_fault=4: the store is taken for one superblock row deeper than it is; dec_top's comparison must fire
+    int sh_fault; initial if (!$value$plusargs("sh_fault=%d", sh_fault)) sh_fault = 0;
+    assign deeper = (sh_fault == 4);
+`endif
     always_comb begin
         sbr = 16'(mi_row) >> (sb128 ? 5 : 4);
         first = 16'd0;
         if (FRAME_WIN != 0) begin
-            if (sb128 && sbr >= 16'd2) first = 16'((sbr - 16'd1) << 7);
-            if (!sb128 && sbr >= 16'd4) first = 16'((sbr - 16'd3) << 6);
+            if (sb128 && sbr >= 16'd2) first = 16'((sbr - 16'd1 - 16'(deeper)) << 7);
+            if (!sb128 && sbr >= 16'd4) first = 16'((sbr - 16'd3 - 16'(deeper)) << 6);
         end
     end
 endmodule

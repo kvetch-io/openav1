@@ -685,10 +685,11 @@ module dec_top
     // the block copy loader may read any row the store has, so also the bank the chain is in: the chain's reads of that plane
     // wait a clock (every other reader stays in the superblock row in reconstruction or the line above it: edge_line's)
     logic [2:0] bk_hold;
-    always_ff @(posedge clk) for (int p = 0; p < 3; p++) bk_hold[p] <= fb_ibc && (fb_plane == 2'(p));
 `ifdef SYNTHESIS
+    always_ff @(posedge clk) for (int p = 0; p < 3; p++) bk_hold[p] <= fb_ibc && (fb_plane == 2'(p));
     assign rs_kill = el_sel1;
 `else
+    always_ff @(posedge clk) for (int p = 0; p < 3; p++) bk_hold[p] <= fb_ibc && (fb_plane == 2'(p)) && (u_rs.sh_fault != 5);   // +sh_fault=5: the chain does not wait
     assign rs_kill = el_sel1 && (u_rs.sh_fault != 3);
 `endif
     logic [11:0] rs_rdata; logic [47:0] rs_rdata4; logic [191:0] rs_rdata16;
@@ -745,6 +746,9 @@ module dec_top
                 if (sh_back == 1) sh_b1[sh2_k] <= sh_b1[sh2_k] + 1;
                 if (sh_back >= 2 && sh_back < 32'(rs_rows)) sh_b2[sh2_k] <= sh_b2[sh2_k] + 1;
                 if (sh_back >= 32'(rs_rows)) sh_bo[sh2_k] <= sh_bo[sh2_k] + 1;
+                // with a frame window the older rows are the DRAM's (ibc_here); without one the whole picture is on the chip
+                if (FRAME_WIN > 0 && sh_back >= 32'(rs_rows))
+                    $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d (row %0d, reconstruction in row %0d): older than the row store keeps", $time, SHN[sh2_k], sh2_x, sh2_y, sh2_row, sh2_cur);
                 end
                 // the check that needs no second store: every sample used was written in this frame, at this line
                 if (sh2_k != 3'd1 && sh_back < sh_lim && |(sh2_be & sh_stale))

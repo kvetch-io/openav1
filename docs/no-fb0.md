@@ -234,6 +234,12 @@ Measured in simulation, card-like memory (`TS_AXI_LAT=32 TS_AXI_RATE=1.16`), pic
 With the whole superblock row held, `ibc_b128` took 292,623 clocks, 108,188 of them held. The wait that is left is a third
 of that frame.
 
+**What the comparison catches** (planted faults, `+sh_fault=n`): 1 the store read a clock early; 3 `edge_line`'s reads left in when
+the chain has their bank (fires in `inter_obmc_8bit`, not in `ibc_b128`, where they never meet); 4 the store taken for one
+superblock row deeper than it is; 5 the chain not waiting for the loader. All four stop the simulation. Fault 4 first went
+unnoticed: reads of rows the store has lost were only counted, and the picture came out right from fb0. Such a read is
+fatal now in every build with a frame window. Fault 2 has nothing left to find in such builds, since the loader asks for no lost row.
+
 **Next open point: waiting for old rows.** What the 94,297 clocks of `ibc_b128` are made of (243 requests waited; one reason
 a clock, counted in simulation, `[ibcwait]` in `dec_host`):
 
