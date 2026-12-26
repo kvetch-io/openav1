@@ -175,13 +175,6 @@ module dec_top
     input  logic [8:0]        fs_rd_beat,
     input  logic              fs_rd_buf,
     output logic [63:0]       fs_rd_data,
-    // observability (records as they stream between the stages)
-    output logic              blk_done,
-    output blk_rec_t          blk_rec,
-    output logic              tx_done,
-    output tx_rec_t           tx_rec,
-    output logic              lr_done,
-    output lr_rec_t           lr_rec,
     // frame buffer host read port (registered): h_buf 0 = fb0 (the reconstruction), 1 = fb2 (the final picture)
     input  logic              h_buf,
     input  logic [1:0]        h_plane,
@@ -315,6 +308,18 @@ module dec_top
     logic rc_busy;
     logic [31:0] pace_val;                          // pace_cnt's counters (PERF_SEL 96 + ..)
     logic [MIW-1:0] rc_col_start, rc_col_end;
+    logic tx_done;                                  // the current engine offers a transform record (tx_ack: it is taken)
+    logic lr_done; lr_rec_t lr_rec;                 // a loop-restoration unit's record for mi_store
+`ifndef SYNTHESIS
+    // the current engine's records as they stream to its queues: read by the benches and the +vis trace, and by nothing in
+    // the decoder. They were outputs of tile_engines, whose merge of 684 bits an engine stayed in the netlist (K60-236)
+    /* verilator lint_off UNUSEDSIGNAL */            // read from outside the RTL
+    logic blk_done; blk_rec_t blk_rec; tx_rec_t tx_rec;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign blk_done = u_ts.e_blk_done[u_ts.cur_e];
+    assign blk_rec  = u_ts.e_blk_rec[u_ts.cur_e];
+    assign tx_rec   = u_ts.e_tx_rec[u_ts.cur_e];
+`endif
     tile_engines #(.TE(TE), .TPE(TPE), .NBQ(NBQ), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
                    .clk, .rst, .hdr, .ihdr, .eng_mask, .lane_order, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
@@ -326,7 +331,7 @@ module dec_top
                    .ev_valid, .ev_kind, .ev_sb_r, .ev_sb_c, .ev_blk, .ev_tx, .ev_pop, .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                    .rc_busy, .rc_col_start, .rc_col_end,
                    .cq_pop, .cq_data, .cq_wait, .pm_plane, .pm_x, .pm_y, .pm_idx,
-                   .lr_done, .lr_rec, .blk_done, .blk_rec, .tx_done, .tx_rec, .tx_ack, .pace_sel(perf_sel[4:0]), .pace_val);
+                   .lr_done, .lr_rec, .tx_done, .tx_ack, .pace_sel(perf_sel[4:0]), .pace_val);
     // deep store and event queue (inside tile_engines, one each per engine): the syntax decoder runs ahead of
     // reconstruction, past palette blocks too while a colour-map slot is free (tile_engines, K60-213)
     logic [31:0] rc_perf_val;
