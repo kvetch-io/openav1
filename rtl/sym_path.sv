@@ -34,7 +34,9 @@ module sym_path
     msac u_msac (.clk, .rst, .in_data, .in_valid, .in_ready, .in_eos, .init, .swap(1'b0), .cdf_update_en,
                  .req_valid, .req_ready, .req_kind, .req_n, .req_cdf, .req_cnt,
                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng, .resp_cdf, .resp_cnt);
-    cdf_store u_cdf (.clk, .rst, .def_we, .def_addr, .def_data, .init(cdf_init), .two(1'b0), .busy(cdf_busy), .tile(1'b0),
+    logic def_rq; logic [CDF_AW-1:0] def_row; logic [245:0] def_q;
+    cdf_def u_def (.clk, .rst, .def_we, .def_addr, .def_data, .rq(def_rq), .row(def_row), .q(def_q));
+    cdf_store u_cdf (.clk, .rst, .def_rq, .def_row, .def_q, .init(cdf_init), .two(1'b0), .busy(cdf_busy), .tile(1'b0),
                      .rd_en, .rd_addr, .rd_data, .rd_raw, .rd_alt, .rd_hit, .wb_we, .wb_addr, .wb_data, .wb_pre, .wb_pre_addr);
     logic [239:0] sq_cdf; logic [5:0] sq_cnt; logic sq_raw;
     assign {req_cnt, req_cdf} = sq_raw ? rd_raw : {sq_cnt, sq_cdf};

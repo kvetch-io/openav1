@@ -136,6 +136,8 @@ run nightly_inputs     bash -c 'tools/nightly_inputs_test.sh || { echo "%Error: 
 run runner_rc          bash -c 'tools/runner_rc_test.sh || { echo "%Error: tb/runner.py: exit status"; exit 1; }'
 run batch_stop         bash -c 'tools/batch_stop_test.sh || { echo "%Error: bin/batch.sh stop-nightly"; exit 1; }'
 run perf_names         bash -c 'python3 tools/check_perf_names.py && echo "OK: {perf_names: match}" || { echo "%Error: host_regs state names differ from recon_top enums"; exit 1; }'
+# the loop-restoration record queues of the tile engines never overflow: a proof on the RTL text, and a stress bench (K60-242)
+run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
 # the intra predictor vs tb/intra_model.py: every mode, size, angle, 8/10 bit, edge filter / upsampling, groups placed in
 # the run of 16 samples, each block held to the R_IP_W rule of tools/recon_candidates/ip/built_ip<lanes>.json (K60-172;
 # the bench was in no suite until 2026-12-05). _ip8: the eight-lane build (IP_LANES = 8)
@@ -334,6 +336,9 @@ run dec_inter_lr       FBX=12 FBY=12 TS_STAGE=lr TS_IVF="$ARGON/test47.obu,$ARGO
 # Argon inter streams through dec_host's RING build: test47 multi-tile rows, test6641 / test8854 CDEF + LR (test11 is sb128: model
 # only there). None of the three has a super-res frame (read from their headers 2026-12-24; this line said they had until then)
 run dec_host_inter_argon FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu" python tb/runner.py dec_host test_dec_host_inter
+# intra block copy (K60-254): one 512x768 frame each with 64x64 and with 128x128 superblocks, tall enough that the copies
+# reach rows the filter chain is reading or the row store no longer has (the Argon streams above are a few rows tall)
+runsh dec_host_ibc     SHARDS=2 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_IVF="$PWD/tb/vectors/ibc_b64.ivf,$PWD/tb/vectors/ibc_b128.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_argon_unroll ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu" python tb/runner.py dec_host test_dec_host_inter
 # inter frames that read flushed super-res pictures: no suite had one until 2026-12-24 (BUG-72: the bench's model upscaled such a
 # reference twice). test8776 frames 5 (91 -> 181, 10 bit packed) and 6 (two tile columns); test8899 frames

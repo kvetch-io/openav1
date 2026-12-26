@@ -451,6 +451,22 @@ def gen(seed, w, h, fmt):
     return d, args
 
 
+def_rows = []                              # the frame's default CDF rows
+
+
+async def serve_defaults(dut):
+    """The bench's cdf_def: while the engine asks (def_rq), the rows go round, one a clock, each on def_q the clock after
+    its number is on def_row. It starts at a row of its own, as an engine that joins another's round."""
+    row = 700
+    dut.def_row.value = row
+    while True:
+        await RisingEdge(dut.clk)
+        if dut.def_rq.value.is_resolvable and int(dut.def_rq.value):
+            dut.def_q.value = def_rows[row]
+            row = (row + 1) % len(def_rows)
+            dut.def_row.value = row
+
+
 @cocotb.test()
 async def tile_vs_model(dut):
     seeds_env = os.environ.get("TS_SEEDS", "1,2,3")
@@ -469,13 +485,14 @@ async def tile_vs_model(dut):
                 dut.phase.value = 0
         dut.phase.value = 0
         cocotb.start_soon(phase_gen())
-    for s in ("in_valid", "in_eos", "def_we", "rb_en", "rb_addr", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_slot", "pm_plane", "pm_x", "pm_y",
+    for s in ("in_valid", "in_eos", "def_row", "def_q", "rb_en", "rb_addr", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_slot", "pm_plane", "pm_x", "pm_y",
               "mf_we", "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "sp_we", "sp_wrow", "sp_wwc", "sp_wdata", "sb_hold", "two", "col_start_b", "col_end_b", "rb_tile"):
         if hasattr(dut, s):
             getattr(dut, s).value = 0
     dut.rst.value = 1
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
+    cocotb.start_soon(serve_defaults(dut))
     await RisingEdge(dut.clk)
     tpe2 = hasattr(dut, "in_ready") and len(dut.in_ready) == 2  # the build takes two tiles (TPE = 2)
     assert tpe2 or not (PAIR or SCRUB), "TS_PAIR / TS_SCRUB need the TPE=2 build"
@@ -552,9 +569,9 @@ async def tile_vs_model(dut):
             seen.add(mnorm[i][1])
             addr = mnorm[i][1]
             n = mnorm[i][2] + 1
-            rtl_def = M.unpack_row(int(dut.u_cdf.def_mem[addr].value), n)
+            rtl_def = M.unpack_row(def_rows[addr], n)
             same = "same" if list(mcdf.get(addr, [])) == list(rtl_def) else "DIFFERENT"
-            dut._log.info(f"  CDF row {addr} ({mnorm[i][4]}): {same}; model first-use {mcdf.get(addr)}; RTL def_mem {rtl_def}")
+            dut._log.info(f"  CDF row {addr} ({mnorm[i][4]}): {same}; model first-use {mcdf.get(addr)}; the bench's default {rtl_def}")
     # real streams (TS_IVF=a.ivf,b.obu): every tile of every frame, records compared like the generated ones
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     jobs = []
@@ -624,12 +641,9 @@ async def tile_vs_model(dut):
                     # without a second tile its columns are noise: nothing may read them
                     dut.col_start_b.value, dut.col_end_b.value = ((lambda t: (t.MiColStart, t.MiColEnd))(d.tiles[tl[grp[1]]][0]) if two else (5, 9))
                 # the frame's starting CDFs (the defaults for base_q_idx, or the primary reference's saved ones)
-                for i, row in enumerate([] if FAST_START and loaded[0] else rows):
-                    dut.def_we.value = 1
-                    dut.def_addr.value = i
-                    dut.def_data.value = row
+                if not (FAST_START and loaded[0]):
+                    def_rows[:] = rows
                     await RisingEdge(dut.clk)
-                dut.def_we.value = 0
                 loaded[0] = True
                 symlog.clear()
                 nblog.clear()

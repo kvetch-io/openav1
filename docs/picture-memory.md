@@ -5,7 +5,9 @@
 > **2026-11-18.** The frame-wide filter stages (`lf_top`, `cdef_top`, `sr_top`, `lr_top`) and the buffers that existed for
 > them (fb1, the fb0 mirror fb0m, super-resolution's fb0s; `FRAME_WIN1`) were removed when the streaming filter chain
 > became the only filter path (`docs/filter-chain.md`, last section). Today: fb0 = the reconstruction, fb2 = the final
-> picture, both UltraRAM rings. The text below is the design as written at its date.
+> picture, both UltraRAM rings. The text below is the design as written at its date. In particular its depth rule for fb0,
+> "3 + CDEF + LR", counted rows those stages read; the chain reads its own row store (`fc_rstore`), and reconstruction is
+> fb0's only user. What each ring must hold today: `docs/chip-memory-size.md`.
 
 Why now: the inter decoder is verified (gate rounds 7-10) but has no frame memory it can run on hardware with
 (`FRAME_URAM = 0` is the simulation model, a black box in synthesis), the Alveo U200 arrives 2026-10-28, and

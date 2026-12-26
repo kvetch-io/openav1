@@ -26,7 +26,8 @@ module recon_top
     parameter int ITX_UNROLL = 0,            // 1: the inverse transform's unrolled engine, one vector a clock (itx2d ITX_UNROLL, K60-165)
     parameter int IP_LANES = 4,              // the intra predictor's pixel lanes, 4 or 8 (ipred NL; docs/intra-throughput.md, K60-172)
     parameter int FBY = 9,
-    parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols)
+    parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols). Read: the superblock's own rows and
+                                             // up to two above it (a block's above and left neighbours), so twice the superblock's rows do
     parameter int ML2C = 8,
     parameter int FRAME_WIN = 0,              // window build: superblock rows of the fb0 ring (0 = the whole picture); an intra
                                              //    block copy source row still in the ring is read from fb0, an older one from DDR
@@ -402,6 +403,12 @@ module recon_top
     assign mc_scl = frame_scl && !mc_ibc;
     // the ring loader (fb_fetch) and the split of an intra block copy patch between it and ref_fetch
     logic        ff_req_valid, ff_req_ready, ff_done, ff_pend, rf_wait, ff_wait;
+`ifndef SYNTHESIS
+    // K60-245 what-if, +ibc_rs (simulation only): an intra block copy reads from the chip only the superblock rows the
+    // chain's row store keeps (2 of 128 lines, 4 of 64); the rows above come from DRAM (dec_top holds the row's start until
+    // they are there)
+    int ibc_rs; initial ibc_rs = $test$plusargs("ibc_rs") ? 1 : 0;
+`endif
     logic [6:0]  rf_r_lo, rf_r_hi, ff_r_lo, ff_r_hi;
     logic        ff_fb_re; logic [1:0] ff_fb_plane; logic [FBX-1:0] ff_fb_x; logic [FBY-1:0] ff_fb_y;
     logic [6:0]  rf_w, rf_h;                                 // ref_fetch request: unit size in reference samples (strip size unscaled)
@@ -852,6 +859,19 @@ module recon_top
         endcase
     end
 
+`ifndef SYNTHESIS
+    // no neighbour's mode is read from a row that a later one has replaced
+    int mm_tag [0:MWORDS-1];                               // the row each word was last written for
+    int mm_wrow, mm_rrow, mm_rtag;
+    always_ff @(posedge clk) begin
+        if (bst == B_WR) mm_wrow <= int'(b.r) + int'(wr_i);
+        if (mm_we) mm_tag[mm_waddr] <= mm_wrow;
+        mm_rtag <= mm_tag[mm_addr];
+        mm_rrow <= (bst == B_FT0) ? int'(b.r) - 1 : (bst == B_FT1) ? int'(b.r) : (bst == B_FT2) ? int'(a_r_uv) : int'(l_r_uv);
+        if (!rst && mm_rtag != mm_rrow && ((bst == B_FT1 && av_u) || (bst == B_FT2 && av_l) || (bst == B_FT3 && av_uc) || (bst == B_FT4 && av_lc)))
+            $fatal(1, "recon_top: mode of row %0d read for the block at (%0d,%0d), its word holds row %0d", mm_rrow, b.r, b.c, mm_rtag);
+    end
+`endif
     assign mi_blk_r = b.r; assign mi_blk_c = b.c; assign mi_blk_bw4 = bw4; assign mi_blk_bh4 = bh4;
     // cdef_idx bookkeeping: clear on sb_start (uses sb_r/sb_c), set with the block record (superblock-relative units)
     logic [MIW-1:0] sb_mask;
@@ -1091,6 +1111,10 @@ module recon_top
                             sbr = 16'(b.r) >> (hdr.sb128 ? 5 : 4);                                 // this block's superblock row
                             yb = (FRAME_WIN == 0 || sbr + 16'd1 <= 16'(FRAME_WIN)) ? 16'd0
                                : 16'((sbr + 16'd1 - 16'(FRAME_WIN)) << (hdr.sb128 ? 7 : 6)) >> mc_sy;  // first line still in the ring
+`ifndef SYNTHESIS
+                            if (ibc_rs != 0 && FRAME_WIN != 0) yb = (sbr + 16'd1 <= (hdr.sb128 ? 16'd2 : 16'd4)) ? 16'd0
+                                                                  : 16'((sbr + 16'd1 - (hdr.sb128 ? 16'd2 : 16'd4)) << (hdr.sb128 ? 7 : 6)) >> mc_sy;
+`endif
                             y0m3 = 18'(signed'({1'b0, py})) + 18'(mvy2 >>> 4) - 18'sd3;
                             nrow = sh + 7'd7;
                             kk = 18'(signed'({2'b0, yb})) - y0m3;
@@ -2174,6 +2198,34 @@ module recon_top
         if (ob_wr_v) begin fb4_we = 1'b1; fb4_plane = r_pl; fb4_x = FBX'(ob_b_x); fb4_y = FBY'(ob_b_y); fb4_wdata = ob_b_pix; fb4_be = ob_b_be; end
         if (mb_b_v) begin fb4_we = 1'b1; fb4_plane = r_pl; fb4_x = FBX'(mb_b_x); fb4_y = FBY'(mb_b_y); fb4_wdata = mb_b_pix; fb4_be = mb_b_be; end
     end
+`ifndef SYNTHESIS
+    // K60-245 (simulation only): the reader behind fb_re and the samples of the aligned run of 16 it uses.
+    // 0 edge, 2 CfL luma, 3 residual add, 4 intra block copy, 5 overlapped / inter-intra blend (1: edge_line's, dec_top)
+    logic [2:0] sh_kind; logic [15:0] sh_be;
+    always_comb begin
+        sh_kind = 3'd7; sh_be = '0;
+        if (ob_rd_v) begin sh_kind = 3'd5; sh_be = 16'(ob_a_be) << {ob_a_x[3:2], 2'b00}; end
+        else if (ff_fb_re) begin
+            sh_kind = 3'd4;
+            // the loader fills the eight-tap filter's whole patch, (w + 7) x (h + 7); a block copy's vector is whole or, in chroma,
+            // half samples (two taps), so the filter uses w or w + 1 columns and h or h + 1 rows of it
+            for (int l = 0; l < 4; l++) sh_be[{ff_fb_x[3:2], 2'(l)}] = (g_inter.u_ff.r >= 7'd3) && (g_inter.u_ff.r < 7'd3 + rf_h + 7'(mc_yf0[9:6] != 4'd0))
+                && ($signed(17'({1'b0, ff_fb_x[FBX-1:2], 2'(l)})) >= rf_x0) && ($signed(17'({1'b0, ff_fb_x[FBX-1:2], 2'(l)})) < rf_x0 + 17'(rf_w) + 17'(mc_xf0[9:6] != 4'd0));
+        end else if (rs == R_EDGE && fb_re) begin
+            sh_kind = 3'd0;
+            if (ek < n_above && have_a_r) begin
+                for (int l = 0; l < 4; l++) sh_be[{fb_x[3:2], 2'(l)}] = (PXW'({fb_x[FBX-1:2], 2'(l)}) <= above_lim_r);
+            end else sh_be[fb_x[3:0]] = 1'b1;
+        end else if (rs == R_CFL_L && fb_re) begin
+            sh_kind = 3'd2;
+            for (int l = 0; l < 16; l++) sh_be[l] = (PXW'({fb_x[FBX-1:4], 4'(l)}) >= lx0) && (PXW'({fb_x[FBX-1:4], 4'(l)}) < lx0 + PXW'(l_av_w))
+                                                    && (PXW'({fb_x[FBX-1:4], 4'(l)}) < lx0 + PXW'(tw_px << sub_x));
+        end else if (rs == R_ADD) begin
+            sh_kind = 3'd3;
+            for (int l = 0; l < 16; l++) sh_be[l] = (PXW'({fb_x[FBX-1:4], 4'(l)}) >= t.x) && (PXW'({fb_x[FBX-1:4], 4'(l)}) < t.x + PXW'(tw_px));
+        end
+    end
+`endif
     assign busy = (rs != R_IDLE) || (xs != X_IDLE) || (x_done_n != 2'd0) || (bst != B_IDLE) || !all_ready || mi_blk_busy || mi_tx_busy;
 `ifndef SYNTHESIS
     // a second word comes only with a first one that is written directly, at an aligned group

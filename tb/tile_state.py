@@ -43,7 +43,7 @@ KEPT = {
     "": "st tile_r two_r sb_r sb_c",
     # the arithmetic decoder: this tile's, and the waiting one's (_w)
     "u_msac": "state rng val win wcnt eos rng_w val_w win_w wcnt_w eos_w",
-    "u_cdf": "mem def_mem",                                     # two working sets, and the frame's defaults
+    "u_cdf": "mem",                                             # two working sets
     "u_blk": "cur_qidx dlf cur_qidx_w dlf_w "                   # CurrentQIndex, DeltaLF
              "last_v last_ent last_r last_c last_bw4 last_bh4",  # the last block written into mv_mem, by its position in the frame (K60-211)
     "u_lr": "ref_w ref_x ref_w_w ref_x_w",                      # RefLrWiener, RefSgrXqd

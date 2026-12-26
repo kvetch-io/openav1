@@ -41,10 +41,10 @@ module tile_syntax
     input  logic [TPE-1:0]    in_valid,
     output logic [TPE-1:0]    in_ready,
     input  logic [TPE-1:0]    in_eos,
-    // cdf defaults (host)
-    input  logic              def_we,
-    input  logic [CDF_AW-1:0] def_addr,
-    input  logic [245:0]      def_data,
+    // the frame's default CDFs (cdf_def, outside): cdf_store's request and the rows going round
+    output logic              def_rq,
+    input  logic [CDF_AW-1:0] def_row,
+    input  logic [245:0]      def_q,
     // cdf read-back (host, between tiles): rb_en/rb_addr -> rb_data one cycle later, the adapted working row
     input  logic              rb_en,
     input  logic [CDF_AW-1:0] rb_addr,
@@ -137,7 +137,7 @@ module tile_syntax
     logic cdf_tile;
     assign cdf_tile = (rb_en && !tile_busy) ? rb_tile : tile;
     logic rd_en, wb_we, wb_pre, cdf_init, cdf_busy; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, rd_raw, rd_alt, wb_data; logic rd_hit;
-    cdf_store #(.TPE(TPE)) u_cdf (.clk, .rst, .def_we, .def_addr, .def_data, .init(cdf_init), .two, .busy(cdf_busy), .tile(cdf_tile),
+    cdf_store #(.TPE(TPE)) u_cdf (.clk, .rst, .def_rq, .def_row, .def_q, .init(cdf_init), .two, .busy(cdf_busy), .tile(cdf_tile),
                      .rd_en, .rd_addr, .rd_data, .rd_raw, .rd_alt, .rd_hit, .wb_we, .wb_addr, .wb_data, .wb_pre, .wb_pre_addr);
 
     // two sequencer masters: 'c' = coef_rd, 'k' = control (partition FSM + blk_syntax)

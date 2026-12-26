@@ -27,6 +27,7 @@ import test_dec_top as TD                                    # noqa: E402
 import test_dec_inter as TI                                  # noqa: E402
 import test_tile_syntax as TT                                # noqa: E402
 import seq_model as sm                                       # noqa: E402
+from tile_model import T                                     # noqa: E402
 import cdf_map as M                                          # noqa: E402
 import obu_parser as op                                      # noqa: E402
 import host_regs as HR                                       # noqa: E402
@@ -272,8 +273,30 @@ async def read_perf(ax):
     return out
 
 
-def check_perf(p, tag):
-    """What must hold between the counters whatever the stream: a wrong index or name on either side breaks one of these."""
+def copies_from_memory(decs):
+    """How many of these tiles' intra block copies read a source line that has left the fb0 ring (recon_top, B_MC_PL): above
+    the first line of the FRAME_WIN superblock rows that end with the block's own. Those lines come from memory; a frame
+    whose copies all reach lines still in the ring reads nothing (test10198_2305 with five rows, 2026-12-25)."""
+    win, n = int(os.environ.get("FRAME_WIN", "0") or 0), 0
+    for d in decs:
+        h = d.h
+        sb = 7 if h.use_128x128_superblock else 6
+        for b in d.blocks:
+            top = ((b["r"] * 4 >> sb) + 1 - win) << sb                       # first luma line still in the ring
+            if not b["intrabc"] or win == 0 or top <= 0:
+                continue
+            # the 8-tap patch starts three lines above the source; a 4:2:0 chroma source line is half the luma one
+            src = [b["r"] * 4 + (b["mv"][0] >> 3) - 3 < top]
+            chroma = (b["r"] & 1 or T.Num_4x4_Blocks_High[b["size"]] > 1) and (b["c"] & 1 or T.Num_4x4_Blocks_Wide[b["size"]] > 1)
+            if h.NumPlanes > 1 and h.subsampling_y and chroma:               # this block carries the chroma of its 8x8
+                src.append((b["r"] >> 1) * 4 + (b["mv"][0] >> 4) - 3 < top >> 1)
+            n += any(src)
+    return n
+
+
+def check_perf(p, tag, decs):
+    """What must hold between the counters whatever the stream: a wrong index or name on either side breaks one of these.
+    decs: the model's tiles decoded so far in this frame."""
     clocks = sum(v for n, v in p.items() if n.startswith("B_"))
     slack = 20000                                    # the counters keep running while they are read one by one
     assert clocks > 0 and abs(clocks - sum(v for n, v in p.items() if n.startswith("R_"))) <= slack, f"{tag}: the two FSM histograms differ in total"
@@ -287,7 +310,12 @@ def check_perf(p, tag):
     assert p["P_late"] <= max(v for n, v in p.items() if n.startswith("P_late") and n != "P_late"), f"{tag}: later than every engine"
     assert p["M_patch_multi_writes"] <= p["M_patch_writes"], f"{tag}: more writes of several words than writes"
     if p["B_MC_STRIP2"]:
-        assert p["M_rf_reads"] and p["M_rf_beats"] >= p["M_rf_reads"] and p["M_patch_writes"] and p["M_filt_h_busy"] and p["M_filt_v_busy"] and p["M_filt_out_clocks"], \
+        if any(d.h.allow_intrabc for d in decs):                # no other prediction from a picture in such a frame
+            n = copies_from_memory(decs)
+            assert (p["M_rf_reads"] > 0) == (n > 0), f"{tag}: {p['M_rf_reads']} memory reads, but {n} block copies reach above the fb0 ring"
+        else:
+            assert p["M_rf_reads"], f"{tag}: an inter frame without a memory read"
+        assert p["M_rf_beats"] >= p["M_rf_reads"] and p["M_patch_writes"] and p["M_filt_h_busy"] and p["M_filt_v_busy"] and p["M_filt_out_clocks"], \
             f"{tag}: an inter frame with idle motion-compensation counters: { {n: v for n, v in p.items() if n.startswith('M_')} }"
 
 
@@ -376,11 +404,11 @@ async def syn_snapshots(dut, clk, tag, base):
         syn_write(f"{tag} @{n * PERF_SYN_EVERY}", base, syn_read(dut), log=False)
 
 
-async def perf_note(ax, tag, nbytes, clocks):
+async def perf_note(ax, tag, nbytes, clocks, decs):
     """What the card reads after a tile row (HostDecoder.perf_note): PERF_SYN, PERF_REC, then the counters."""
     rec = dict(tag=tag, bytes=nbytes, clocks=clocks, syn=await ax.read(HR.R_PERF_SYN), rec=await ax.read(HR.R_PERF_REC))
     rec["recon"] = await read_perf(ax)
-    check_perf(rec["recon"], tag)
+    check_perf(rec["recon"], tag, decs)
     return rec
 
 
@@ -624,7 +652,8 @@ async def dec_host_inter_vs_model(dut):
                     if snap is not None:
                         snap.cancel()
                 if PERF_CSV:
-                    perf_rows.append(await perf_note(ax, tag_, sum(len(dd_) for _, _, dd_ in rows_), int((get_sim_time("ns") - t_row) / CLK_NS)))
+                    perf_rows.append(await perf_note(ax, tag_, sum(len(dd_) for _, _, dd_ in rows_), int((get_sim_time("ns") - t_row) / CLK_NS),
+                                                     [dd_ for dd_ in decs if dd_.h.MiRowStart <= rows_[0][0].MiRowStart]))
                     if syn0 is not None:
                         syn_write(tag_, syn0, syn_read(dut))
                 return lanes
@@ -738,7 +767,7 @@ async def dec_host_inter_vs_model(dut):
                               f"{' at ' + hex(layout[0][0]) if layout else ' (model only)'}")
             if os.environ.get("TS_PERF_RECON") == "1" and not model_only:
                 pf = await read_perf(ax)
-                check_perf(pf, tag)
+                check_perf(pf, tag, decs)
                 stats["perf_frames"] = stats.get("perf_frames", 0) + 1
                 stats["late_clocks"] = stats.get("late_clocks", 0) + pf["P_late"]
                 stats["perf_mc_frames"] = stats.get("perf_mc_frames", 0) + (1 if pf["B_MC_STRIP2"] else 0)
