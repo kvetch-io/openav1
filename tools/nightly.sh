@@ -218,6 +218,11 @@ run mc_lane_hw8_lat    HW8=2 TS_AXI_LAT=32 TS_AXI_OUT=16 python tb/runner.py mc_
 run pal_ctx_unit       python tb/runner.py pal_ctx          # the palette colour context (a case analysis since K60-183) vs the specification's procedure, all 2048 inputs
 run ev_store_unit      python tb/runner.py ev_store         # the deep event / block-record store: filled, wrapped, every event out in order (K60-202)
 run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters against a model: every rule, and the clocks a two-stage decoder loses to late bytes (K60-230 / K60-232)
+# a block's copy of the frame registers vs a model of dec_host's (docs/chip-registers.md, K60-236), with two tiles an engine and with one;
+# dec_host_regprobe: a tap with each block's groups beside a decoding dec_host, compared with its own registers at every start; _fault: one more
+# register in the bus of one tap must end the run with the check's message
+run reg_tap_unit       python tb/runner.py reg_tap
+run reg_tap_unit_tpe1  NL=4 TPE=1 python tb/runner.py reg_tap
 run coef_top_unit      python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run mv_mem_unit        python tb/runner.py mv_mem           # the motion-info memory vs a clock-by-clock model: the written bitmap's registered reads (K60-184), lookups beside writes, clears beside fills, resets
 run mv_stack_unit      MVS_SEEDS=200 python tb/runner.py mv_stack_tb test_mv_stack   # find_mv_stack vs tb/tile_model.py on synthetic frames, 5,854 calls; prints clocks a call (the bench was in no suite until K60-209)
@@ -245,6 +250,8 @@ run dec_host_gen_tall  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WI
 # reconstruction slowed down (+te_slow) so that the engine runs far ahead and waits for a free colour-map slot (K60-213)
 run dec_host_palslots  TS_PLUSARGS="+te_slow=600" FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/synth/screen_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter     FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_regprobe  REG_PROBE=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TPE=2 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf,$PWD/streams/inter/inter2a_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_regprobe_fault REG_PROBE=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TPE=2 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" bash -c 'python tb/runner.py dec_host test_dec_host_inter > logs/regprobe-fault.txt 2>&1; grep -q "reg_tap_chk uch: start" logs/regprobe-fault.txt && echo "OK: {regprobe_fault: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
 run dec_host_inter_hw8 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # ITX_UNROLL = 1 (K60-165): the card's form with the unrolled transform engine, on the generated one-frame streams, the
 # two inter streams and (below) the 10-bit stream and three Argon streams

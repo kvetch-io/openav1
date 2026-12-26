@@ -34,6 +34,7 @@ EXTRA = {"fc_lfifo": [], "frame_mem_uram_pc": ["frame_mem_uram.sv"], "frame_mem_
                      "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv", "cdef_stream.sv",
                      "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv",
                      "sr_stream.sv", "fc_lfifo.sv", "fc_plane.sv", "fc_top.sv", "fc_rstore.sv", "fc_out.sv"],
+         "reg_tap": ["blk_tables_pkg.sv", "syn_pkg.sv", "reg_bus_pkg.sv"],
          "ev_store": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"],
          "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
 EXTRA["dec_host"] = EXTRA["dec_top"] + ["dec_top.sv"]          # the AXI-Lite host interface around the decoder
@@ -132,6 +133,9 @@ if top == "ev_store":                                            # the unit benc
     params = {"EVQ_DEPTH": int(os.environ.get("ES_EVQ", "16")), "BRQ_DEPTH": int(os.environ.get("ES_BRQ", "4"))}
 if top == "pace_cnt":                                            # the unit bench: as many engines as the bench drives
     params = {"TE": int(os.environ.get("TE") or "4")}
+# reg_tap, the unit bench (K60-236): RT_KEEP the groups it keeps (hex), NL lanes, TPE tile columns an engine
+if top == "reg_tap":
+    params = {"KEEP": int(os.environ.get("RT_KEEP") or "1FF", 16), "NL": int(os.environ.get("NL") or 8), "TPE": int(os.environ.get("TPE") or 2)}
 if top in ("dec_top", "dec_host") and os.environ.get("SB128"):
     params["SB128"] = int(os.environ["SB128"])
 # FRAME_WIN2=N (with FRAME_URAM=1): fb2 (the final picture) as an UltraRAM ring of N superblock rows (docs/picture-memory.md)
@@ -166,6 +170,11 @@ if os.environ.get("PRED_PROBE") == "1":
 if os.environ.get("FB2_PROBE") == "1":
     sources.append(ROOT / "tb" / "fb2_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# REG_PROBE=1: tb/reg_tap_chk.sv bound into dec_host: a tap with each block's groups beside the decoder, compared with dec_host's own
+# registers at every start (docs/chip-registers.md, K60-236). 2: with a fault that must end the run
+if os.environ.get("REG_PROBE") in ("1", "2"):
+    sources += [ROOT / "rtl" / "reg_bus_pkg.sv", ROOT / "rtl" / "reg_tap.sv", ROOT / "tb" / "reg_tap_chk.sv"]
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + (["-DREG_PROBE_FAULT=1"] if os.environ["REG_PROBE"] == "2" else [])
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":
