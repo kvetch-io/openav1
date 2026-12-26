@@ -1,2 +1,5 @@
 # tools/warn_census.py waivers: <owner|*>  <ID>  <regex on the message, or *>  # reason + section of docs/warnings/README.md
-# (none yet: every kind is read first, see README.md)
+# Every kind is read first (README.md); a kind with no line here is still open.
+decoder  Synth 8-6014  Unused sequential element perf_st_reg\[\d+\] was removed.*rtl/blk_syntax\.sv   # clocks per state, read by the testbench only; README.md, 2026-12-26
+decoder  Synth 8-3917  design blk_syntax__GCB\d+ has port (P\[[0-2]\]|rf\[3\]|O\d+\[\d\]) driven by constant 0   # constant bits between pieces Vivado cuts blk_syntax into; README.md, 2026-12-26
+decoder  Synth 8-7129  Port (sb_[rc]\[[0-3]\]|w_data\[mv1?_(row|col)\]\[15\]) in module mv_mem   # low bits of a superblock's position, top bit of a vector; README.md, 2026-12-26
