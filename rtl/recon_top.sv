@@ -29,8 +29,8 @@ module recon_top
     parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols). Read: the superblock's own rows and
                                              // up to two above it (a block's above and left neighbours), so twice the superblock's rows do
     parameter int ML2C = 8,
-    parameter int FRAME_WIN = 0,              // window build: superblock rows of the fb0 ring (0 = the whole picture); an intra
-                                             //    block copy source row still in the ring is read from fb0, an older one from DDR
+    parameter int FRAME_WIN = 0,              // not 0: a window build (dec_top FRAME_WIN); an intra
+                                             //    block copy source row still in the row store is read there, an older one from DRAM
     parameter int REF_RING = 16,             // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
                                              //    speed on one engine; 8 closes two engines at 100 MHz on the U200, 2026-11-08)
     parameter int HW8 = 0,                   // reference patches (ref_fetch / mc_filt / mc_lane HW8): 0: four words a cycle; 1: eight, written and
@@ -1807,7 +1807,7 @@ module recon_top
     // through R_FIN, R_MIW and two clocks of R_IDLE). A block without coefficients ends in R_RESID, its last sample
     // written the clock before; one with coefficients ends at the earliest in R_ADD_LAST3: its last run is written the
     // clock after (R_ADD_LAST4's), which is the next block's R_SETUP, and that block's first read of the frame memory
-    // comes in the clock after that and sees it (frame_mem_uram: a write of clock t is seen by the reads of t + 1).
+    // comes in the clock after that and sees it (fc_rstore: a write of clock t is seen by the reads of t + 1).
     // Only a transform event is taken this way: everything else that waits for R_IDLE finds all samples written.
     logic tx_open, tx_none;
     assign tx_none = t.skip || (t.nnz == 11'd0);

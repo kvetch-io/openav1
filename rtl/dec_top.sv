@@ -17,7 +17,9 @@ module dec_top
                                              // purpose (2026-11-22): the big correctness suites (corpus_full_rtl, argon_features, dec_inter*)
                                              // run on it because it simulates fast. No card image builds it: the card is FRAME_URAM = 1 with
                                              // the windows, which the dec_host suites, the gate's netlist replay and the card runs cover.
-    parameter int FRAME_WIN = 0,             // >0 with FRAME_URAM: fb0 holds this many superblock rows (window, docs/frame-memory.md)
+    parameter int FRAME_WIN = 0,             // not 0, with FRAME_URAM: a window build, whose picture lives in DRAM and leaves row by row
+                                             //    (docs/picture-memory.md). Since K60-256 there is no ring of reconstruction's behind the number:
+                                             //    the chain's row store serves it (docs/no-fb0.md), and every value but 0 builds the same decoder
     parameter int FRAME_WIN2 = 0,            // with FRAME_URAM: fb2 (the final picture) as a ring of this many superblock rows, each flushed
                                              //    to DDR before its slot is reused (docs/picture-memory.md); 0: the whole picture
     parameter int SB128 = 0,                 // 1: the window build takes 128x128 superblocks too (128-line window rows, deeper mode-info rings)
@@ -497,22 +499,14 @@ module dec_top
     assign sb_pop = ev_valid && (ev_kind == 2'd2) && (ev_pop || (hold_rc && !rc_busy));
     assign sb_pop_row = SBW'(ev_sb_r >> sb_shift);
     // ---- window frame memories (docs/picture-memory.md): rows of fb2 released for the flush as they become final, and
-    // a hold on slot reuse per ring (flushed_cnt counts flush_done pulses this frame: rows 0 .. flushed_cnt-1 are in DDR).
-    // Band r done makes row r - 1 final in fb2 (the band's output ends 19 lines above the band's end). Reconstruction
-    // may not start superblock row R before row R - FRAME_WIN of fb0 (the previous occupant of its slot) is free; the
-    // chain may not start band r before fb2's row r - FRAME_WIN2 is flushed.
+    // a hold on slot reuse in its ring (flushed_cnt counts flush_done pulses this frame: rows 0 .. flushed_cnt-1 are in DDR).
+    // Band r done makes row r - 1 final in fb2 (the band's output ends 19 lines above the band's end). The chain
+    // may not start band r before fb2's row r - FRAME_WIN2 is flushed.
     logic [SBW-1:0] rel_upto, rel_next, flushed_cnt;
-    logic [SBW-1:0] fb0_free;                                               // registered, like fb2_free (used a cycle late, below)
-    logic [SBW-1:0] fb0_free_c, rel_upto_c;
-    function automatic logic [SBW-1:0] minr(input logic [SBW-1:0] a, input logic [SBW-1:0] b); return (a < b) ? a : b; endfunction
+    logic [SBW-1:0] rel_upto_c;
     function automatic logic [SBW-1:0] dec1(input logic [SBW-1:0] a); return (a == SBW'(0)) ? SBW'(0) : a - SBW'(1); endfunction
-    always_comb begin
-        // "the chain past q+1" with next = q+2 is a count of q+1 final rows: next-1; a finished frame frees every row
-        rel_upto_c = (fc_next >= n_rows) ? n_rows : dec1(fc_next);
-        fb0_free_c = rel_upto_c;
-        // intra block copy reads the rows that left fb0 from DDR, so they must be flushed first
-        if (hdr.allow_intrabc) fb0_free_c = minr(fb0_free_c, flushed_cnt);
-    end
+    // "the chain past q+1" with next = q+2 is a count of q+1 final rows: next-1; a finished frame releases every row
+    assign rel_upto_c = (fc_next >= n_rows) ? n_rows : dec1(fc_next);
     // The counts are used a cycle late. Every input only grows within a frame (the stage cursors, the flushed count), so
     // a stale count is at most one row short: a hold lasts a cycle longer, a release comes a cycle later, nothing is
     // released or started early. At 100 MHz routed the header's mi_rows through n_rows, the minimum, the
@@ -521,18 +515,18 @@ module dec_top
     // frame-done test below uses the live rel_upto_c (with the registered one, rel_next matched it a cycle before the last
     // rows were released: the 2026-10-26 nightly flushed 49,152 of 61,440 bytes).
     always_ff @(posedge clk) begin
-        if (rst || frame_start) begin fb0_free <= '0; fb2_free <= '0; rel_upto <= '0; end
-        else begin fb0_free <= fb0_free_c; fb2_free <= flushed_cnt; rel_upto <= rel_upto_c; end
+        if (rst || frame_start) begin fb2_free <= '0; rel_upto <= '0; end
+        else begin fb2_free <= flushed_cnt; rel_upto <= rel_upto_c; end
     end
     // the chain's row store keeps 64 luma 4x4 rows (4 superblock rows of 64 lines, 2 of 128): reconstruction may not
-    // start row R before the chain has read row R - 4 (R - 2), i.e. finished that band; and the chain may not start band
+    // start row R before the chain has read row R - 4 (R - 2), i.e. finished that band (an intra block copy waits by itself for
+    // the older rows it reads from DRAM: recon_top, rows_out); and the chain may not start band
     // r (which writes rows r - 1 and r of fb2) before fb2's row r - FRAME_WIN2 is flushed
     logic [31:0] rs_rows;
     assign rs_rows = hdr.sb128 ? 32'd2 : 32'd4;
     assign hold_rs = ev_valid && (ev_kind == 2'd2) && (32'(sb_pop_row) >= rs_rows) && (32'(sb_pop_row) - rs_rows >= 32'(fc_next));
     assign hold_fc = (FRAME_URAM != 0) && (FRAME_WIN2 > 0) && (32'(fc_next) >= FRAME_WIN2) && (32'(fc_next) - FRAME_WIN2 >= 32'(fb2_free));
-    assign hold_rc = ((FRAME_WIN > 0) && ev_valid && (ev_kind == 2'd2) && (32'(sb_pop_row) >= FRAME_WIN)
-                      && (32'(sb_pop_row) - FRAME_WIN >= 32'(fb0_free))) || hold_rs;
+    assign hold_rc = hold_rs;
     logic fs_hold;
     assign ev_valid_rc = ev_valid && !hold_rc && !fs_hold;
     // what holds reconstruction from outside, and the read channel's traffic: counters behind the block FSM's unused
@@ -549,7 +543,7 @@ module dec_top
                     hold_fc,                                         // 58: the chain held by fb2's ring (the flush behind)
                     ev_valid && fs_hold,                             // 57: held by the frame-state sideband writer
                     hold_rs,                                         // 56: held by the chain's row store
-                    hold_rc && !hold_rs};                            // 55: held by fb0's window (rows not yet flushed)
+                    1'b0};                                           // 55: reads 0 since K60-256 (was: held by fb0's window); the indices are the host's
         if (rst) for (int i = 0; i < 9; i++) perf_top[i] <= 32'd0;
         else for (int i = 0; i < 9; i++) if (perf_tc[i]) perf_top[i] <= perf_top[i] + 32'd1;
         perf_val <= (perf_sel[6:5] == 2'b11) ? pace_val : (perf_sel[6:5] == 2'b01 && perf_sel[4:0] >= 5'd23) ? perf_top[4'(perf_sel[4:0] - 5'd23)] : rc_perf_val;
@@ -574,10 +568,12 @@ module dec_top
                                                   || 32'(n_tile_cols) > TE * TPE)) win_unsup <= 1'b1;   // more tile columns than lanes
         else if (tile_busy && !seq_active) win_unsup <= 1'b1;
     end
-    // the fb0 ring holds the row in reconstruction, the band in the chain and the hold slot: a shallower one would deadlock
-    if (FRAME_URAM != 0 && FRAME_WIN > 0 && FRAME_WIN < 3) begin : g_win_depth
-        $error("dec_top: FRAME_WIN must be 0 (the whole picture) or at least 3 superblock rows");
+`ifdef SYNTHESIS
+    // the build without a window is a simulation harness: its older block copy rows come from the reference picture (rd_old)
+    if (FRAME_WIN == 0) begin : g_no_window
+        $error("dec_top: FRAME_WIN = 0 is a simulation build only (docs/no-fb0.md)");
     end
+`endif
     assign err = {pj_err, fsl_err, mem_err, mc_unsup, win_unsup, ts_ibc, ts_golomb};
     always_ff @(posedge clk) begin
         row_final <= 1'b0;
@@ -916,21 +912,20 @@ module dec_top
                             fc_row_first, fc_row_last, hdr.mi_rows, tile_busy, rc_busy, row_cnt[0], row_cnt[1], row_cnt[2], trace_last_rc_w);
         if (tile_done) $display("[win] t=%0t tile_done (rc_busy %0d, last recon fb0 write t=%0t)", $time, rc_busy, trace_last_rc_w);
         if (sb_pop) $display("[win] t=%0t sb_pop row %0d (prev %0d valid %0d)", $time, sb_pop_row, tile_row_prev, tile_row_valid);
-        if (hold_rc && !rc_busy && ev_pop) $display("[win] t=%0t hold row %0d (fb0 free %0d, flushed %0d)", $time, sb_pop_row, fb0_free, flushed_cnt);
+        if (hold_rc && !rc_busy && ev_pop) $display("[win] t=%0t hold row %0d (flushed %0d)", $time, sb_pop_row, flushed_cnt);
         if (hold_fc && !fc_pend && !fc_busy) $display("[win] t=%0t hold band %0d (fb2 free %0d)", $time, fc_next, fb2_free);
     end
     // the chain's pace inside the decoder (simulation only): the clocks of every band, and at frame_done how long the
     // chain worked, waited for a decoded row or for a slot in fb2, and how long reconstruction stood held, by cause
-    int rate_band_t, rate_busy, rate_bands, rate_hold_rs, rate_hold_win, rate_hold_fc, rate_wait_row, rate_frame;
+    int rate_band_t, rate_busy, rate_bands, rate_hold_rs, rate_hold_fc, rate_wait_row, rate_frame;
     always_ff @(posedge clk) begin
         if (rst || frame_start) begin
-            rate_busy <= 0; rate_bands <= 0; rate_hold_rs <= 0; rate_hold_win <= 0; rate_hold_fc <= 0; rate_wait_row <= 0; rate_frame <= 0; rate_band_t <= 0;
+            rate_busy <= 0; rate_bands <= 0; rate_hold_rs <= 0; rate_hold_fc <= 0; rate_wait_row <= 0; rate_frame <= 0; rate_band_t <= 0;
         end else if (seq_active) begin
             rate_frame <= rate_frame + 1;
             rate_band_t <= fc_go ? 0 : rate_band_t + 1;
             if (fc_pend) rate_busy <= rate_busy + 1;
             if (hold_rs) rate_hold_rs <= rate_hold_rs + 1;
-            else if (hold_rc) rate_hold_win <= rate_hold_win + 1;
             if (!fc_pend && !fc_busy && (fc_next < n_rows)) begin
                 if (!row_dec(fc_next)) rate_wait_row <= rate_wait_row + 1;
                 else if (hold_fc) rate_hold_fc <= rate_hold_fc + 1;
@@ -941,8 +936,8 @@ module dec_top
                          32'(hdr.mi_cols) * 4, (32'(fc_row_last) - 32'(fc_row_first) + 1) * 4);
             end
         end
-        if (frame_done) $display("[rate] t=%0t frame: %0d clocks; chain busy %0d in %0d bands, waiting for a decoded row %0d, held by fb2 %0d; reconstruction held by the row store %0d, by the fb0 window %0d",
-                                 $time, rate_frame, rate_busy, rate_bands, rate_wait_row, rate_hold_fc, rate_hold_rs, rate_hold_win);
+        if (frame_done) $display("[rate] t=%0t frame: %0d clocks; chain busy %0d in %0d bands, waiting for a decoded row %0d, held by fb2 %0d; reconstruction held by the row store %0d",
+                                 $time, rate_frame, rate_busy, rate_bands, rate_wait_row, rate_hold_fc, rate_hold_rs);
     end
     // heartbeat (simulation only): the sequencer's state every 2^18 cycles while a frame is active, so a stalled twin
     // shows which stage is waiting for what (and whether simulated time still advances at all)
@@ -950,9 +945,9 @@ module dec_top
     always_ff @(posedge clk) if (FRAME_WIN > 0 && !rst) begin
         trace_hb <= frame_start ? 0 : trace_hb + 1;
         if (seq_active && trace_hb[17:0] == 18'd0)
-            $display("[win] t=%0t hb: tile_busy %0d rc_busy %0d ev valid/kind/pop %0d/%0d/%0d sb_r %0d hold rc/fc/rs %0d%0d%0d | band %0d pend %0d busy %0d | rel %0d/%0d flushed %0d free fb0/2 %0d/%0d | row_cnt[n-2] %0d [n-1] %0d",
+            $display("[win] t=%0t hb: tile_busy %0d rc_busy %0d ev valid/kind/pop %0d/%0d/%0d sb_r %0d hold rc/fc/rs %0d%0d%0d | band %0d pend %0d busy %0d | rel %0d/%0d flushed %0d free fb2 %0d | row_cnt[n-2] %0d [n-1] %0d",
                      $time, tile_busy, rc_busy, ev_valid, ev_kind, ev_pop, sb_pop_row, hold_rc, hold_fc, hold_rs,
-                     fc_next, fc_pend, fc_busy, rel_next, rel_upto, flushed_cnt, fb0_free, fb2_free,
+                     fc_next, fc_pend, fc_busy, rel_next, rel_upto, flushed_cnt, fb2_free,
                      row_cnt[(FBY - 6)'(n_rows - SBW'(2))], row_cnt[(FBY - 6)'(n_rows - SBW'(1))]);
     end
 `endif
