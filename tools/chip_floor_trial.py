@@ -1,0 +1,139 @@
+"""The empty floorplan as something OpenROAD can route (tools/chip_floor.py trial <dir>, K60-236): every part of the plan a black
+box of its size, every signal between parts a net with a pin on each part's edge where the plan wants it. No cells, no
+buffers, no clock, no power grid. It answers: do the outlines and pins fit, does the global router find room, how long do the
+wires get. Written to <dir>: trial.lef, trial.v, trial.tcl, nets.tsv (net, driver, receivers).
+
+Pins: copies of one layout all have theirs on one side. On metal5 (left and right edges) and metal6 (top and bottom), one every PITCH um, each as near as the others leave it to
+the point of the edge closest to the net's other ends. A loose part's are spread over its area instead. A hardened part blocks metal1 to metal6 (its own wiring; metal7 and
+metal8 pass over it, metal9 and metal10 are kept for power); a loose part blocks nothing above metal4."""
+import collections
+import math
+import os
+
+PITCH = 0.56
+
+
+def spots(box, die, nets, loose, copies):
+    """net -> {part: (x, y, edge)}: box: part -> (x, y, w, h)"""
+    want = collections.defaultdict(list)
+    for n, ends in nets.items():
+        for e in ends:
+            o = [q for q in ends if q != e and q != 'die'] or [e]
+            tx = sum(box[q][0] + box[q][2] / 2 for q in o) / len(o); ty = sum(box[q][1] + box[q][3] / 2 for q in o) / len(o)
+            x, y, w, h = box[e] if e != 'die' else (0, 0, die, die)
+            px, py = min(max(tx, x), x + w), min(max(ty, y), y + h)
+            d = {'L': px - x, 'R': x + w - px, 'B': py - y, 'T': y + h - py}
+            if e == 'die':
+                edge = min(d, key=d.get)
+            else:                                             # the side that faces the other end: the largest overshoot, else the nearest
+                over = {'L': x - tx, 'R': tx - x - w, 'B': y - ty, 'T': ty - y - h}
+                edge = copies.get(e) or max(over, key=over.get)
+            want[e].append((edge, py if edge in 'LR' else px, n))
+    out = collections.defaultdict(dict)
+    for e in loose:                                           # cells of the top: their ends lie all over the part's area
+        x, y, w, h = box[e]; l = want.pop(e, [])
+        m = max(1, math.ceil(math.sqrt(len(l) * w / h))); r = math.ceil(len(l) / m)
+        aim = {n: [sum(box[q][k] + box[q][k + 2] / 2 for q in nets[n] if q not in (e, 'die')) / max(1, len([q for q in nets[n] if q not in (e, 'die')])) for k in (0, 1)] for _, _, n in l}
+        order = sorted((n for _, _, n in l), key=lambda n: aim[n][0])
+        for i in range(m):
+            for j, n in enumerate(sorted(order[i * r:(i + 1) * r], key=lambda n: aim[n][1])):
+                out[n][e] = (x + (i + 0.5) * w / m, y + (j + 0.5) * h / r, 'A')
+    for e, l in want.items():
+        x, y, w, h = box[e] if e != 'die' else (0, 0, die, die)
+        by = collections.defaultdict(list)
+        for edge, at, n in l:
+            by[edge].append((at, n))
+        room = {k: int(((h if k in 'LR' else w) - 4) / PITCH) for k in 'LRBT'}
+        for k in 'LRBT':                                      # more pins than an edge holds: the outermost go round the corner
+            by[k].sort()
+            while len(by[k]) > room[k]:
+                at, n = by[k].pop()
+                j = max('LRBT', key=lambda q: room[q] - len(by[q]))
+                if room[j] - len(by[j]) <= 0:
+                    raise SystemExit(f'{e}: {len(l)} pins do not fit on its edges')
+                by[j].append((at, n))
+        for k, v in by.items():
+            v.sort(); a0 = (y if k in 'LR' else x) + 2; m = len(v); pos = []
+            for i, (at, n) in enumerate(v):                   # left to right as near as possible, then back from the far end
+                pos.append(max(at, pos[-1] + PITCH if pos else a0))
+            hi = a0 + room[k] * PITCH
+            for i in range(m - 1, -1, -1):
+                pos[i] = min(pos[i], hi); hi = pos[i] - PITCH
+            for p, (at, n) in zip(pos, v):
+                out[n][e] = {'L': (x, p), 'R': (x + w, p), 'B': (p, y), 'T': (p, y + h)}[k] + (k,)
+    return out
+
+
+def trial(f, d):
+    os.makedirs(d, exist_ok=True)
+    plan = [l.rstrip('\n').split('\t') for l in open(os.path.join(f.dir, f'plan-{f.name}.tsv'))][1:]
+    box = {r[0]: tuple(map(float, r[2:6])) for r in plan}
+    edge = f.par['edge_um']
+    die = max(max(b[0] + b[2], b[1] + b[3]) for b in box.values()) + edge + f.par['channel_um'] / 2
+    nets, i = {}, 0
+    for n, a, reg, to in f.bundles:
+        for _ in range(n):
+            nets[f'n{i}'] = [a] + to; i += 1
+    sides = {}                                                # copies of one layout have one pin side: the one towards the die's middle
+    for v in f.arrays.values():
+        if len(v) > 1:
+            dx, dy = (sum(box[q][k] + box[q][k + 2] / 2 for q in v) / len(v) - die / 2 for k in (0, 1))
+            tall = len({box[q][0] for q in v}) == 1           # stacked: a side that no copy hides from another
+            sides.update({q: ('L' if dx > 0 else 'R') if tall else ('B' if dy > 0 else 'T') for q in v})
+    at = spots(box, die, nets, [q for q in box if f.parts[q].kind == 'loose'], sides)
+    g = lambda v, p: round(round(v / p) * p, 3)
+    pins = collections.defaultdict(list)
+    for n, e in at.items():
+        for q, (x, y, k) in e.items():
+            pins[q].append((n, x, y, k))
+    with open(os.path.join(d, 'trial.lef'), 'w') as o:
+        o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
+        for q, (x, y, w, h) in box.items():
+            o.write(f'MACRO b_{q}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n  SIZE {w:.3f} BY {h:.3f} ;\n  SYMMETRY X Y ;\n')
+            for n, px, py, k in pins[q]:
+                px, py = g(min(max(px - x, 0.5), w - 0.5), 0.005), g(min(max(py - y, 0.5), h - 0.5), 0.005)
+                r = (px - 0.5, py - 0.07, px + 0.5, py + 0.07) if k in 'LRA' else (px - 0.07, py - 0.5, px + 0.07, py + 0.5)
+                way = 'OUTPUT' if nets[n][0] == q else 'INPUT'
+                o.write(f'  PIN {n}\n    DIRECTION {way} ;\n    USE SIGNAL ;\n    PORT\n      LAYER metal{5 if k in "LRA" else 6} ;\n        RECT {r[0]:.3f} {r[1]:.3f} {r[2]:.3f} {r[3]:.3f} ;\n    END\n  END {n}\n')
+            o.write('  OBS\n')
+            for m in range(1, 7 if f.parts[q].kind == 'hard' else 5):
+                o.write(f'    LAYER metal{m} ;\n      RECT 1.5 1.5 {w - 1.5:.3f} {h - 1.5:.3f} ;\n')
+            o.write(f'  END\nEND b_{q}\n')
+        o.write('END LIBRARY\n')
+    with open(os.path.join(d, 'trial.v'), 'w') as o:
+        io = [(n, 'input' if e[0] == 'die' else 'output') for n, e in nets.items() if 'die' in e]
+        o.write('module trial (' + ', '.join(n for n, _ in io) + ');\n' + ''.join(f'  {w} {n};\n' for n, w in io))
+        o.write(''.join(f'  wire {n};\n' for n, e in nets.items() if 'die' not in e))
+        for q in box:
+            o.write(f'  b_{q} {q} (' + ', '.join(f'.{n}({n})' for n, *_ in pins[q]) + ');\n')
+        o.write('endmodule\n')
+    with open(os.path.join(d, 'nets.tsv'), 'w') as o:
+        for n, e in nets.items():
+            o.write(f'{n}\t{e[0]}\t{",".join(e[1:])}\n')
+    with open(os.path.join(d, 'trial.tcl'), 'w') as o:
+        o.write(f'''# written by tools/chip_floor.py trial --state {f.state}: the empty floorplan, routed (K60-236)
+read_lef $::env(TR_TECH_LEF)
+read_lef /w/trial.lef
+read_verilog /w/trial.v
+link_design trial
+set t0 [clock seconds]
+proc note {{what}} {{ set hwm ?; set s [open /proc/self/status]; regexp {{VmHWM:\\s+(\\d+)}} [read $s] -> hwm; close $s; puts "TRIAL $what: [expr {{[clock seconds] - $::t0}}] s, peak $hwm kB" }}
+initialize_floorplan -die_area {{0 0 {g(die, 0.19)} {g(die, 1.4)}}} -core_area {{{edge} {edge} {die - edge:.3f} {die - edge:.3f}}} -site FreePDK45_38x28_10R_NP_162NW_34O
+make_tracks
+proc put {{n x y}} {{ set i [[ord::get_db_block] findInst $n]; $i setLocation [ord::microns_to_dbu $x] [ord::microns_to_dbu $y]; $i setPlacementStatus FIRM }}
+''')
+        for q, (x, y, w, h) in box.items():
+            o.write(f'put {q} {x} {y}\n')
+        for n, x, y, k in pins['die']:
+            o.write(f'place_pin -pin_name {n} -layer metal{5 if k in "LR" else 6} -location {{{g(x, 0.005)} {g(y, 0.005)}}} -force_to_die_boundary\n')
+        o.write('''note floorplan
+set_routing_layers -signal metal5-metal8
+set_global_routing_layer_adjustment metal5-metal6 0.5
+set_global_routing_layer_adjustment metal7-metal8 0.4
+global_route -verbose -allow_congestion -congestion_iterations 3 -congestion_report_file /w/congestion.rpt
+note routed
+report_wire_length -net * -global_route -file /w/wirelength.csv
+write_def /w/trial.def
+note done
+''')
+    print(f'{d}: {len(box)} parts, {len(nets)} nets, die {die:.0f} um')

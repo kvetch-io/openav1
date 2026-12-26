@@ -1,0 +1,357 @@
+# The whole decoder as a chip: cut list and top floorplan (K60-236)
+
+Step 2 of 5 towards a laid-out decoder; step 1, single blocks, is docs/chip-layout.md. Nangate45, typical corner. Decoder:
+commit 32dbc94, 4K configuration with four tile engines. **On paper**: areas, positions and wire delays here are computed from
+tables, not laid out. What is measured and what is assumed is listed at the end.
+
+![floorplan](../synth/chip/floor/plan-s70.svg)
+
+## In short
+
+- **24 parts: 20 hardened blocks from 15 layouts, and four groups of cells left loose at the top.** No part has more than
+  361 k cells. The parts add up to the netlist exactly: 3,952,580 cells, 1,186 macros, 277.93 Mbit.
+- **The die is 9.5 mm square (90 mm2) with the memories at 69 Mbit, and 6.8 mm square (47 mm2) at 29.** As built today
+  (277 Mbit) the parts alone need 380 mm2. Cells are 5.8 mm2 of it in every case.
+- **One crossing decides: reconstruction reading the row store.** 48 signals need 2.27 ns before any wire, and 4.8 mm of wire
+  follows. That is 3.18 ns with ordinary wires, over the 3.03 ns of the 330 MHz bar, and 2.72 ns with wires on the thick
+  upper metals. Every other crossing of weight fits 3.03 ns in this plan, because the plan was searched with these figures.
+- **At 2.50 ns (400 MHz) 22 pairs of parts are over with slow wires, six with fast ones.** Those six are at 2.26 to 2.64 ns without any wire.
+- **The area is only as good as the memory model.** Nearly every memory has one read and one write port, and what that costs
+  over a single-port memory (x 1.3) is assumed. At x 2.0 the 90 mm2 become about 128.
+
+## The tables and the tool
+
+Everything is computed by `tools/chip_floor.py` from `synth/chip/floor/`. When a number changes, change it there and run
+`plan` again; the drawing and the OpenROAD coordinates follow.
+
+| file | what |
+|---|---|
+| `units.tsv` | the 46 units the netlist is cut into (input of `tools/chip_cut_wires.py`) |
+| `measured/units.tsv`, `macros.tsv`, `bundles.tsv` | that tool's output: cells, memories, signals between units |
+| `measured/hard.tsv` | the hardening runs of step 1 |
+| `cut.tsv` | which units make a part; hard or loose |
+| `changes.tsv`, `logic.tsv` | memories and cells after the memory work, each line with its source. State `s70`: steps 1 to 6 of docs/chip-memory-size.md. State `s29`: step 7, sizes guessed |
+| `needs.tsv` | crossings whose logic changes with the memory work, from the helpers' own measurements |
+| `measured/cross.tsv.gz` | the slack of every signal between units (`bin/chip_cross.sh`) |
+| `params.tsv` | utilisation, wire delay, targets, each with its source |
+| `tree-<state>.txt` | the floorplan: which parts share a side. Sizes follow from the areas |
+| `plan-<state>.svg`, `.tcl`, `.tsv` | results: drawing, OpenROAD coordinates, positions |
+
+    python3 tools/chip_floor.py cut --state now      # sums against the netlist, fails if they differ
+    python3 tools/chip_floor.py plan --state s70     # positions, crossings, drawing, coordinates
+    python3 tools/chip_floor.py search --state s70   # look for a better tree (minutes)
+
+## 1. The cut list (state s70)
+
+| part | kind | module | cells | cell area mm2 | macros | Mbit | macro area mm2 | outline mm2 | what |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| ts0 | hard | tile_syntax | 221,278 | 0.361 | 18 | 2.31 | 2.04 | 3.35 | tile engine 0 |
+| ts1 | hard | tile_syntax | 219,383 | 0.362 | 18 | 2.31 | 2.04 | 3.35 | tile engine 1 |
+| ts2 | hard | tile_syntax | 219,383 | 0.362 | 18 | 2.31 | 2.04 | 3.35 | tile engine 2 |
+| ts3 | hard | tile_syntax | 219,725 | 0.362 | 18 | 2.31 | 2.04 | 3.35 | tile engine 3 |
+| itx | hard | itx2d | 288,084 | 0.404 | 49 | 0.11 | 0.13 | 1.05 | inverse transform |
+| ip | hard | ipred | 214,139 | 0.332 | 0 | 0.00 | 0.00 | 0.73 | intra prediction |
+| mc | hard | mc_filt | 304,464 | 0.434 | 33 | 0.89 | 0.72 | 1.86 | luma motion compensation filter |
+| lb | hard | mc_lane | 335,947 | 0.488 | 37 | 0.92 | 0.80 | 2.08 | chroma motion lane, its filter and reference fetch |
+| ycdef | hard | cdef_stream (luma) | 249,565 | 0.350 | 8 | 0.67 | 0.57 | 1.48 | luma CDEF |
+| ylf | hard | lf_stream (luma) | 88,817 | 0.113 | 6 | 0.43 | 0.35 | 0.69 | luma deblocking |
+| ylr | hard | lr_stream (luma) | 130,386 | 0.190 | 7 | 0.77 | 0.60 | 1.17 | luma loop restoration |
+| ysr | hard | sr_stream (luma) | 57,380 | 0.082 | 7 | 0.15 | 0.12 | 0.33 | luma super-resolution, picture lines |
+| uch | hard | fc_plane (chroma) | 359,711 | 0.536 | 41 | 1.87 | 1.54 | 3.11 | U filter chain, whole |
+| vch | hard | fc_plane (chroma) | 361,310 | 0.537 | 41 | 1.87 | 1.54 | 3.11 | V filter chain, whole |
+| pj | hard | mf_project | 40,577 | 0.058 | 1 | 0.00 | 0.00 | 0.13 | motion field projection |
+| rs | hard | fc_rstore | 16,495 | 0.028 | 192 | 15.73 | 12.27 | 15.40 | row store |
+| fb2 | hard | frame_mem_uram | 24,128 | 0.056 | 144 | 23.59 | 18.40 | 23.13 | final-picture ring |
+| miy | hard | mi_store (luma) | 17,855 | 0.037 | 19 | 4.59 | 5.21 | 6.59 | block information, luma |
+| miu | hard | mi_store (chroma) | 17,855 | 0.037 | 18 | 1.08 | 1.10 | 1.45 | block information, U |
+| miv | hard | mi_store (chroma) | 17,855 | 0.037 | 18 | 1.08 | 1.10 | 1.45 | block information, V |
+| rcg | loose | - | 195,488 | 0.301 | 50 | 1.68 | 1.82 | 2.94 | reconstruction: glue, small units, line above a row |
+| yg | loose | - | 41,769 | 0.071 | 18 | 1.22 | 1.13 | 1.56 | luma chain: feed, boundary lines, output; what the planes share |
+| teg | loose | - | 52,465 | 0.094 | 17 | 2.68 | 2.22 | 2.99 | merge of the tile engines, their event stores and queues |
+| hst | loose | - | 81,779 | 0.137 | 7 | 0.81 | 0.64 | 1.10 | registers, stream and DRAM ports, frame state, sequencer |
+| **sum** | | | 3,775,838 | 5.768 | 785 | 69.38 | 58.40 | 85.76 | |
+
+- **One layout serves the four tile engines, one the two chroma chains, one the two chroma `mi_store`s.** `tile_syntax` has no
+  parameter that differs between engines, and the filter chain takes its plane as an input. The netlist's cell counts differ
+  by under 1 % because the synthesis ran on each copy separately.
+- The luma chain is cut into its filters, because whole it is 565 k cells. A chroma chain is 361 k and stays whole.
+- `rs`, `fb2`, `miy`, `miu` are memory arrays with little logic.
+- The 371 k loose cells are glue between blocks. They are one placement job, of the size of the largest block.
+- `fb0` (130 k cells, 70.8 Mbit) is in state `now` only.
+
+## 2. The wires
+
+20,894 signals join the parts once `fb0` is gone (27,519 between the netlist's 46 units, before grouping and with `fb0`). The table lists pairs with 150 signals or more. "Out of logic" means the
+driver is not a flip-flop, so part of the clock is gone before the wire starts.
+
+| from | to | signals | out of logic | need, worst ns | need, median ns |
+|---|---|---:|---:|---:|---:|
+| hst | rcg | 3864 | 4 | 2.640 | 0.347 |
+| hst | ts0 | 1974 | 586 | 1.818 | 0.314 |
+| hst | ts1 | 1974 | 586 | 1.796 | 0.315 |
+| hst | ts2 | 1974 | 586 | 1.767 | 0.315 |
+| hst | ts3 | 1974 | 586 | 1.919 | 0.315 |
+| ts0 | teg | 1091 | 250 | 2.128 | 0.329 |
+| ts1 | teg | 1091 | 250 | 2.129 | 0.329 |
+| ts2 | teg | 1091 | 250 | 2.128 | 0.329 |
+| ts3 | teg | 1091 | 250 | 2.128 | 0.329 |
+| hst | die | 829 | 199 | - | - |
+| teg | rcg | 790 | 764 | 2.453 | 0.709 |
+| hst | yg | 759 | 27 | 1.117 | 0.161 |
+| hst | pj | 694 | 5 | 1.231 | 0.543 |
+| rcg | mc | 589 | 404 | 1.618 | 1.169 |
+| die | rcg | 518 | 518 | - | - |
+| die | lb | 516 | 516 | - | - |
+| hst | uch | 500 | 14 | 0.836 | 0.161 |
+| hst | vch | 500 | 14 | 0.836 | 0.161 |
+| yg | ylr | 489 | 92 | 2.152 | 0.816 |
+| mc | rcg | 463 | 9 | 2.521 | 1.000 |
+| rcg | rs | 401 | 401 | 1.497 | 1.059 |
+| teg | hst | 390 | 386 | 1.919 | 0.928 |
+| rcg | lb | 362 | 66 | 1.109 | 0.207 |
+| itx | rcg | 337 | 336 | 1.810 | 1.390 |
+| pj | hst | 310 | 6 | 1.160 | 0.184 |
+| yg | uch | 272 | 20 | 1.117 | 0.131 |
+| yg | vch | 272 | 20 | 1.117 | 0.131 |
+| rs | rcg | 252 | 252 | 2.270 | 0.690 |
+| yg | ylf | 238 | 18 | 2.339 | 0.168 |
+| ip | rcg | 234 | 0 | 2.070 | 0.876 |
+| ylf | yg | 203 | 2 | 1.036 | 0.307 |
+| rs | uch | 192 | 192 | 0.624 | 0.624 |
+| rs | vch | 192 | 192 | 0.624 | 0.624 |
+| rs | yg | 192 | 192 | 0.774 | 0.774 |
+| ylf | ycdef | 192 | 0 | 0.220 | 0.218 |
+| yg | ycdef | 184 | 35 | 2.256 | 1.492 |
+| yg | ysr | 168 | 56 | 2.152 | 0.324 |
+| hst | teg | 151 | 15 | 1.502 | 0.131 |
+| lb | rcg | 150 | 96 | 1.238 | 0.868 |
+
+What this says about places:
+
+- **The tile engines sit round `teg`** (their merge and queues), 1,091 signals each.
+- **`hst` drives the most wires, 1,974 to an engine and 3,864 to reconstruction, but nearly all are registers written before
+  a frame.** They count for tracks and not for the clock, if they are treated as such (request 5).
+- **`mc`, `itx` and `ip` sit at `rcg`.** `itx`'s answer comes straight out of a memory and its select logic.
+- **The row store is wanted by everybody**: reconstruction and all three chains read it, none of it from a register.
+- **`mi_store` has few wires, but some are late**: the luma filters send it addresses that need up to 2.26 ns. The first plans put it far away and
+  missed 3.03 ns there by 0.44 ns. Now it is 2.8 mm from CDEF.
+- `fb2` can be far away.
+
+## 3. The memories
+
+**How they are modelled.** `synth/chip/sram_lib.py` gives a memory's area, height and access time from its width and depth. The
+formula is fitted to the 26 `fakeram45` macros that OpenROAD-flow-scripts ships for Nangate45. Those are themselves estimates
+of a generator, not silicon. Arrays are cut at 2048 words and 128 bits. One read and one write port: x 1.3 area, ASSUMED.
+
+**Is it believable?**
+
+| | um2 a bit | source |
+|---|---:|---|
+| this model, large single-port array | 0.45 to 0.60 | fit; `fakeram45_2048x39`: 206.9 x 219.8 um = 0.57 |
+| a 6T cell at 45 nm, alone | 0.346 | Intel's 45 nm announcement (153 Mbit test chip) |
+| a 6T cell at 45 nm, alone | 0.242 | a 45 nm bulk foundry process, from a paper's abstract |
+| a whole 45 nm two-port macro (8T) | 1.5 | 667 kbit/mm2, 45 nm SOI, ISSCC 2010; read in a search summary, not in the paper |
+| **this plan, all memories, s70** | **0.84** | 58.4 mm2 / 69.4 Mbit |
+
+- Single port: yes. 0.45 to 0.60 is a cell of 0.25 to 0.35 filling 55 to 75 % of a macro.
+- **Two ports: uncertain, and that is nearly all of ours.** A real 8T macro may be anywhere from 0.8 to 1.5.
+- Narrow memories cost far more a bit: the 48 memories of 5 bits in the three `mi_store`s hold 0.98 of their 6.75 Mbit and take 1.79 of their 7.40 mm2.
+
+| factor for one read and one write port | memories mm2 | die mm2 |
+|---|---:|---:|
+| 1.0 (single port, or time-shared) | 45.4 | 73 |
+| **1.3 (assumed)** | 58.4 | 90 |
+| 2.0 | 88.9 | 128 |
+
+(die: parts scaled at 80 % macro utilisation, plus the same 3.9 mm2 of channels and ring.)
+
+**The states.**
+
+| state | Mbit | macros | memories mm2 | parts mm2 | die mm |
+|---|---:|---:|---:|---:|---:|
+| as built, 32dbc94 | 277.9 | 1,186 | 293.2 | 380.2 | - |
+| s70 | 69.4 | 785 | 58.4 | 85.8 | 9.47 |
+| s29 | 28.8 | 737 | 24.9 | 43.9 | 6.84 |
+
+The 69.4 and 28.8 Mbit are summed here from single arrays; docs/chip-memory-size.md arrives at 69.5 and about 29 its own way.
+Of s70's changes, the motion-field band and the four-lane macros of the row store are designs, not built.
+
+**What changes at 29 Mbit** (`plan-s29.svg`). `fb2` goes from 23.1 to 2.0 mm2, the row store from 15.4 to 2.1, luma's `mi_store` from
+6.6 to 1.1. The memory arrays stop shaping the floorplan: the tile engines (13.4 mm2) become the largest group. The row store is 2.4 mm
+from reconstruction and not 4.8, and its answer arrives at 2.77 ns with slow wires. **A register
+that exists only for s70's distances would be waste at s29.** Shapes at s29 are made up; only the sums come from the plan.
+
+## 4. The floorplan (state s70)
+
+| part | x, y mm | w x h mm | shape |
+|---|---|---|---:|
+| ts0 | 0.07, 0.07 | 2.16 x 1.55 | 1.4 |
+| ts1 | 0.07, 1.64 | 2.16 x 1.55 | 1.4 |
+| ts2 | 0.07, 3.20 | 2.16 x 1.55 | 1.4 |
+| ts3 | 0.07, 4.77 | 2.16 x 1.55 | 1.4 |
+| itx | 3.53, 0.94 | 0.84 x 1.22 | 1.5 |
+| ip | 3.53, 0.07 | 0.84 x 0.85 | 1.0 |
+| mc | 4.40, 0.07 | 0.88 x 2.09 | 2.4 |
+| lb | 2.25, 0.07 | 1.27 x 1.63 | 1.3 |
+| ycdef | 2.25, 4.95 | 1.27 x 1.16 | 1.1 |
+| ylf | 4.64, 5.05 | 0.63 x 1.06 | 1.7 |
+| ylr | 3.53, 5.05 | 1.09 x 1.06 | 1.0 |
+| ysr | 3.53, 4.22 | 0.38 x 0.81 | 2.1 |
+| uch | 5.30, 3.88 | 2.79 x 1.11 | 2.5 |
+| vch | 5.30, 5.00 | 2.79 x 1.11 | 2.5 |
+| pj | 3.53, 3.88 | 0.38 x 0.32 | 1.2 |
+| rs | 5.30, 0.07 | 4.10 x 3.79 | 1.1 |
+| fb2 | 2.25, 6.13 | 7.15 x 3.27 | 2.2 |
+| miy | 0.07, 6.33 | 2.16 x 3.06 | 1.4 |
+| miu | 8.10, 3.88 | 1.29 x 1.11 | 1.2 |
+| miv | 8.10, 5.00 | 1.29 x 1.11 | 1.2 |
+| rcg | 3.53, 2.18 | 1.74 x 1.68 | 1.0 |
+| yg | 3.94, 3.88 | 1.34 x 1.15 | 1.2 |
+| teg | 2.25, 1.72 | 1.27 x 2.35 | 1.9 |
+| hst | 2.25, 4.08 | 1.27 x 0.85 | 1.5 |
+
+- **Method.** A slicing tree: the die is cut in two again and again, each side as large as its parts. Simulated annealing looks for
+  the tree with the least wire, a signal out of logic counting six times, a frame register 0.15, and a crossing over 3.03 ns
+  counting heavily. Three searches of 0.9 M moves ended at 135, 135 and 148 m of weighted wire, with different plans. **This is a good plan, not the best.**
+- **Part area** = memories / 0.80 + cells x 1.106 / 0.50. 1.106 is measured (what `repair_design` adds to the decoder), 0.50 is what
+  step 1 closed with, 0.80 is assumed. Step 1's blocks with memories came out 29 to 40 % larger than this (`mc` 2.40 mm2 against 1.86,
+  `ylr` 1.62 against 1.17), because its packer filled only half of the area with cells and memories together.
+- **Pins** go on the side that faces the block at the other end, on metal5 (left, right) and metal6 (top, bottom), 0.56 um apart.
+  `tools/chip_floor.py trial` writes them with positions. **Copies of one layout have all their pins on one side**, for the engines the right one.
+  With each pin on its own best side the lowest engine sent 3,113 signals up through the 20 um gap to the next engine, and the router could not resolve it.
+- **Metals.** Blocks use metal1 to metal6. Metal7 and metal8 belong to the top and pass over blocks. Metal9 and metal10 carry power.
+  Nangate45's pitches: 0.28 um on metal5 and 6, 0.8 um on 7 and 8.
+- **In total there is wire enough**: the top needs 75 m, metal7 and metal8 have 224 m of tracks over the die. **Locally there is not**: see the trial in section 7.
+- **Power**: ASSUMED, not designed. A ring of 60 um, straps on metal9 and metal10 over the whole die, down to each block's own metal4
+  straps and across each memory. OpenROAD-flow-scripts' standard grid also takes metal7 inside blocks; here it must not, or the top loses
+  that layer for its wires. No voltage-drop figure exists.
+- **Clock**: enters at the middle of the south edge, runs on metal7 and metal8 to the middle of the die and from there as an H-tree
+  to the clock pin of each block. Every block has its own tree behind that pin. The delay inside a block's tree differs from block to block,
+  so the top tree must balance against it. ASSUMED: 0.10 ns for skew and jitter together. `clk2x` leaves the chip with request 3.
+
+### Wire delay
+
+`tools/chip_wire.py` computes it: a wire with a buffer every so often, Nangate45's own delay tables for the buffers, OpenROAD-flow-scripts'
+resistance and capacitance for the wire, the spacing chosen for the least delay.
+
+| layer | ns a mm | used for |
+|---|---:|---|
+| metal3 | 0.21 | the flow's default for signals: **wrong for the top** |
+| metal5, metal6 | 0.14 | "slow": wires in the channels between blocks |
+| metal7, metal8 | 0.05 to 0.06, buffer every 3 to 4 mm | "fast": wires over the blocks |
+
+Times 1.2 for detours (assumed). Fast wires still need places for their buffers: at 3 to 4 mm the channels are enough.
+
+## 5. Crossings and the clock
+
+Two targets: 3.03 ns (330 MHz, the bar of docs/chip-clock.md) and 2.50 ns (400 MHz, about where the decoder stands before layout).
+
+The table lists the pairs that miss a target, out of `plan`. Signals over a target are counted twice: with the slow wire, and after the slash with the fast one.
+"Need" is the longest path of the pair before any wire, from flip-flop or memory through both parts to flip-flop or memory.
+
+| from | to | signals | out of logic | mm | wire ns, slow / fast | need without wires ns | with the slow wire ns | over 1st target | over 2nd target | |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| hst | rcg | 3864 | 4 | 1.61 | 0.27 / 0.12 | 2.64 | 3.01 | 0 / 0 | 28 / 20 | for the 2nd target |
+| hst | ts0 | 1974 | 586 | 4.86 | 0.82 / 0.35 | 1.82 | 2.73 | 0 / 0 | 33 / 0 | for the 2nd target, or over the blocks |
+| ts0 | teg | 1091 | 250 | 2.87 | 0.48 / 0.21 | 2.13 | 2.71 | 0 / 0 | 10 / 0 | for the 2nd target, or over the blocks |
+| ts1 | teg | 1091 | 250 | 2.79 | 0.47 / 0.20 | 2.13 | 2.70 | 0 / 0 | 10 / 0 | for the 2nd target, or over the blocks |
+| ts2 | teg | 1091 | 250 | 2.79 | 0.47 / 0.20 | 2.13 | 2.70 | 0 / 0 | 10 / 0 | for the 2nd target, or over the blocks |
+| ts3 | teg | 1091 | 250 | 3.47 | 0.58 / 0.25 | 2.13 | 2.81 | 0 / 0 | 10 / 0 | for the 2nd target, or over the blocks |
+| teg | rcg | 790 | 764 | 1.78 | 0.30 / 0.13 | 2.45 | 2.85 | 0 / 0 | 32 / 12 | for the 2nd target |
+| mc | rcg | 463 | 9 | 0.87 | 0.15 / 0.06 | 2.52 | 2.77 | 0 / 0 | 2 / 2 | for the 2nd target |
+| rs | rcg | 252 | 252 | 4.83 | 0.81 / 0.35 | 2.27 | 3.18 | 48 / 0 | 48 / 48 | register, or over the blocks |
+| yg | ylf | 238 | 18 | 0.63 | 0.11 / 0.05 | 2.34 | 2.55 | 0 / 0 | 4 / 0 | for the 2nd target, or over the blocks |
+| ip | rcg | 234 | 0 | 2.11 | 0.35 / 0.15 | 2.07 | 2.52 | 0 / 0 | 1 / 0 | for the 2nd target, or over the blocks |
+| yg | ycdef | 184 | 35 | 1.03 | 0.17 / 0.07 | 2.26 | 2.53 | 0 / 0 | 4 / 0 | for the 2nd target, or over the blocks |
+| rcg | miy | 127 | 16 | 7.23 | 1.22 / 0.52 | 1.76 | 3.07 | 4 / 0 | 11 / 0 | register, or over the blocks |
+| rcg | hst | 93 | 58 | 1.61 | 0.27 / 0.12 | 2.52 | 2.89 | 0 / 0 | 18 / 12 | for the 2nd target |
+| ycdef | miy | 28 | 28 | 2.83 | 0.48 / 0.20 | 2.26 | 2.83 | 0 / 0 | 18 / 8 | for the 2nd target |
+
+- **330 MHz: two pairs miss it with slow wires, none with fast ones.** One is the row store's answer; the other is four address bits to luma's `mi_store`, by 0.04 ns.
+- **400 MHz: 22 pairs miss it with slow wires, 6 with fast ones.** Those six need shorter logic, not better wires: they stand at 2.26 to 2.64 ns with none.
+- The longest crossings are 7.2 mm (reconstruction to luma's `mi_store`) and 6.9 mm (`fb2` to the luma chain and to the host side): 1.2 ns slow, 0.5 ns fast.
+- The row store's distance cannot be planned away. Of its 4.8 mm, 3.96 are inside the array, to its farthest memory. The 2.27 ns start at the bank selection's register and
+  were measured with every memory answering in 0.305 ns. A path from a memory itself, with its access time by size, was not timed for the new store.
+- The clock needed by a path between two parts was measured with everything at the netlist's own drive strengths. A layout re-sizes; step 1 saw 0.95 to 1.09 times.
+- **`fb0`'s own input paths are left out**: they are the slowest of today's netlist (up to 2.66 ns at its doubled clock) and go with it. The row store registers its writes,
+  which need 0.9 to 1.2 ns. Its read request is taken to need what `edge_line`'s takes now, 1.50 ns.
+
+## 6. RTL requests
+
+Nothing here is built. The branches of the helpers now changing `rtl/` were read for the row store (`k60-254-rsport`); the others only by name.
+
+| | request | why | cost in clocks | when |
+|---|---|---|---|---|
+| 1 | **Row store's answer to reconstruction**: route it on metal7 / metal8 first. If that fails or for 400 MHz: a register after the bank selection | 2.27 ns + 0.81 + 0.10 = 3.18 ns | none for the routing; the register makes every read three clocks instead of two: +1 clock for each run of reads that waits for its answer. Not counted per frame | decide before `rs` is hardened |
+| 1b | Instead of the register: a store of the current superblock (0.25 Mbit) inside `rcg` | takes the far read away | none; a new memory of about 0.3 mm2 to verify, and block copy still needs the far port | only if +1 clock hurts |
+| 2 | Row store as three modules, one a plane | **Weak.** With each plane in a block of its own the luma answer still needs 3.08 ns: luma alone is 2.6 x 4.0 mm. Chroma gets to 2.83 ns | none | not worth a change by itself |
+| 3 | **`fb2` with one read and one write port at `clk`**, banks by even and odd groups. **The plan's area assumes this.** | two of each at `clk2x` today. Without it `fb2` is 28.3 mm2 of memory and not 18.4, and the chip has a second clock | none expected: `fc_out` writes one segment or two planes in a clock, the flush reads two neighbouring groups. Read in the RTL, not simulated | before `fb2` is hardened |
+| 4 | `mi_store`: a register in front of the address arithmetic of `cd_clr` / `cd_we` (it sits behind it now), and for 400 MHz one at CDEF's `rd2_row`, `rd2_col` | 3.07 ns; 2.83 ns | none for the first if no reader looks one clock later (not checked); +1 clock a CDEF look-up for the second | first: with K60-242's store |
+| 5 | **Frame registers: each part keeps its own copy** and all are written over one bus of about 47 wires | 1,388 of `hst`'s 1,974 signals to each engine and 3,860 of its 3,864 to reconstruction are such registers. The copies take them off the top: 49 m of wire instead of 75. They also end the 2.64 ns path of 28 `hdr` bits | none, if a frame starts a few clocks after the last register write (not checked). About 12,300 more flip-flops with their write enables, 0.08 mm2 of cells. The column bounds from `teg` in the same bundle change within a frame and stay wires | before `ts` is hardened: it changes its pins |
+| 6 | `rst`: a register in each block | one net over the whole die | none | any time |
+| 7 | Remove the test outputs `blk_rec`, `tx_rec` of `tile_engines` and the unread fields of `ev_blk` | 684 of the 1,073 signals from each engine to the merge, and 547 of the 1,396 from each queue, end in logic that nothing reads (`dec_host` leaves those ports open) | none | any time |
+
+For 330 MHz only 1 is about the clock, and it may turn out to be routing alone. 3 is about area, 5 about wires.
+
+## 7. The run plan
+
+Heavy jobs wait for a go. Times and memory come from step 1's seven runs (`python3 tools/chip_floor.py jobs`): at most 19 s
+and 12.7 kB a thousand and a cell to the clock tree, 20 kB an instance with global routing.
+
+| layout | copies | cells | macros | hours to the clock tree | peak GB, clock tree | peak GB, global route | measured |
+|---|---:|---:|---:|---:|---:|---:|---|
+| ts | 4 | 221,278 | 18 | 1.2 | 3.8 | 6.1 | from the line above |
+| itx | 1 | 288,084 | 49 | 0.9 | 3.9 | 7.7 | yes |
+| ip | 1 | 214,139 | 0 | 0.8 | 3.3 | 6.0 | yes |
+| mc | 1 | 304,464 | 33 | 0.7 | 4.0 | 8.0 | yes |
+| lb | 1 | 335,947 | 37 | 1.0 | 4.3 | 8.8 | yes |
+| ycdef | 1 | 249,565 | 8 | 1.3 | 4.2 | 6.8 | from the line above |
+| ylf | 1 | 88,817 | 6 | 0.5 | 2.1 | 3.1 | yes |
+| ylr | 1 | 130,386 | 7 | 0.4 | 2.5 | 4.0 | yes |
+| ysr | 1 | 57,380 | 7 | 0.3 | 1.7 | 2.3 | from the line above |
+| uch | 2 | 359,711 | 41 | 1.9 | 5.6 | 9.3 | from the line above |
+| pj | 1 | 40,577 | 1 | 0.2 | 1.5 | 1.9 | from the line above |
+| rs | 1 | 16,495 | 192 | 0.1 | 1.2 | 1.4 | from the line above |
+| fb2 | 1 | 24,128 | 144 | 0.1 | 1.3 | 1.6 | from the line above |
+| miy | 1 | 17,855 | 19 | 0.1 | 1.2 | 1.4 | from the line above |
+| miu | 2 | 17,855 | 18 | 0.1 | 1.2 | 1.4 | from the line above |
+| top | 1 | 371,501 | 92 + 20 blocks | 2.0 | 5.7 | 9.6 | from the line above; the wires across the die are not in it |
+
+Order:
+
+1. **The empty floorplan**: black boxes, pins, real nets, global routing. Queued twice (as wired today, and with request 5); results follow.
+2. **Synthesis of the decoder after the memory work** (80 GB, one job; hours). Everything below needs it, or it hardens memories that are
+   about to go. Until then steps 3 and 4 can be rehearsed on blocks that do not change.
+3. **`rs` and `miu`**: small in cells, mostly macros. They test the macro array flow, which nothing has tested yet.
+4. **`itx`, `ip`, `mc`, `lb`, `ylf`, `ylr`** again, now with this plan's outlines and pin positions. Measured before without them.
+5. **`ts`, `uch`, `ycdef`, `ysr`, `pj`, `miy`, `fb2`**. `ts` counts four times, so it comes first.
+6. **Abstracts and timing models** of all blocks. Step 1's runs write them (`block.lef`, `block.lib`); nothing has read them back yet.
+7. **The top**: 371 k cells, 92 memories, 20 blocks. Place, clock tree, repair, global route.
+
+The top's global routing needs more than its line says: the router took 12 GB for the empty die of 90 mm2 alone, so reserve 24 GB.
+Two block jobs side by side fit in 20 GB; the block layouts are about 9 h of work in a row, so 5 h in pairs.
+
+### What can go wrong
+
+- **`repair_timing` does not finish.** It did not at 900 k cells. The top's 371 k are under the 376 k that worked, but its nets are ten times longer.
+- **OpenROAD's own errors.** RSZ-2007 and RSZ-2008 on nets at macros, worked round by `--keep-nets @macros`; `rtl_macro_placer` crashes
+  on our flat netlists, so macros need our own packer.
+- **`place.tcl` estimates every signal on metal3** (`set_wire_rc`). At the top that is four times too slow, and the repair would add thousands of buffers. It needs a layer by length.
+- **Congestion** at 50 % utilisation: `ipred` and `cfl` overflowed when placed for wire length only. The routed figure of a block with
+  real memory pins does not exist.
+- **The timing models of blocks with memories** carry the memory model's access time, which is as uncertain as its area.
+- **Four engines from one layout**: the pins sit in one place for all four. They stand in a row here for that reason; mirroring them in pairs is possible.
+
+## What is measured, what is assumed
+
+**Measured** (netlist or runs): cells, macros, bits; signals between parts and whether a register drives them; step 1's run times, memory, utilisation;
+cell growth in repair. The clock each crossing needs without wires: OpenSTA on the decoder's repaired netlist, memories timed by shape
+(`bin/chip_cross.sh`, 36,572 of 41,804 signal ends timed; the rest lead nowhere or to unconstrained ports). One figure in `needs.tsv` comes from docs/no-fb0.md.
+
+**Computed by a model**: memory area and access time; wire delay.
+
+**Assumed**: the factor for two ports; 80 % macro utilisation; detour 1.2; skew 0.10 ns; channel and ring widths; how far a wire runs inside a loose part or
+a memory array (a quarter and half of its half perimeter); power and clock distribution; that a hardened block needs no extra time from its pins inwards;
+all shapes of s29.
+
+**Not looked at**: slow and fast corners, hold at the crossings, voltage drop, test logic, pads and the DRAM interface's own macro.

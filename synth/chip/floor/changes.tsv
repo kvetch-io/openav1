@@ -1,0 +1,35 @@
+# Memories and cells after the memory work, on top of what the netlist has (macros.tsv, units.tsv). A state is applied over the one before it.
+# state	unit	matches module:array:width x depth (regular expression; + adds)	width	depth	count (0: gone)	ports (2: one read, one write; 4: two of each)	source
+s70	fb0	.*	0	0	0	0	docs/no-fb0.md step 5 (K60-245): reconstruction reads the row store. Design, step 2 of 5 built
+s70	fb2	.*	40	4096	144	2	10-bit samples (K60-247, decided). Ports: ASSUMED one read and one write at clk, see request R3; as built it is two and two at clk2x
+s70	mi_y	mi_store:lf_info_a:.*	27	131072	1	2	built, ~/chip/k242/mi-after-pl0-0/mems.tsv (K60-242)
+s70	mi_y	mi_store:lf_info_b:.*	1	131072	1	2	the same (g_luma.sk)
+s70	mi_y	mi_store:g_txp.*	5	8192	16	2	the same
+s70	mi_y	mi_store:lr_units:.*	64	4096	1	2	the same
+s70	mi_u,mi_v	mi_store:lf_info_a:.*	20	32768	1	2	built, ~/chip/k242/mi-after-pl1-0/mems.tsv (K60-242)
+s70	mi_u,mi_v	mi_store:lf_info_b:.*	0	0	0	0	the same
+s70	mi_u,mi_v	mi_store:g_txp.*	5	2048	16	2	the same
+s70	mi_u,mi_v	mi_store:lr_units:.*	64	4096	1	2	the same
+s70	rs	fc_rstore:.*:12x16384	40	4096	64	2	four banks (built, K60-254), 10 bits (K60-247), four lanes in one macro (docs/no-fb0.md's table, not built)
+s70	rs	fc_rstore:.*:12x4096	40	1024	128	2	the same, chroma
+s70	el	.*	10	512	32	2	10 bits (docs/no-fb0.md section 3)
+s70	ts0,ts1,ts2,ts3	mv_mem:mem:.*	84	2048	2	2	built, rtl/mv_mem.sv of aab1260 (K60-252): m_sb, m_l1
+s70	ts0,ts1,ts2,ts3	mv_mem:mem:.*	75	1024	1	2	the same: m_lf
+s70	ts0,ts1,ts2,ts3	sram_1r1w:g_d.mem:1024x64	0	0	0	0	the same: bitmaps gone
+s70	ts0,ts1,ts2,ts3	URAM288:mem:72x4096	31	16384	1	2	docs/motion-stores.md section 2 (K60-246). Design, not built
+s70	ts0,ts1,ts2,ts3	cdf_store:def_mem:.*	0	0	0	0	built, bacc954 (K60-244): one copy
+s70	te	+	246	1501	1	2	the same: cdf_def
+s70	fc	fc_top:dmem.*	7	16384	2	2	built, bacc954 (K60-244)
+s70	uchain,vchain	lr_bstore:.*	48	2048	4	2	the same
+s70	uchain,vchain	lr_stream:cy_mem:.*	864	512	1	2	the same (CYW = 6 x 120 + 3 x 48)
+s70	uchain,vchain	cdef_stream:ctx_mem:.*	576	512	1	2	the same
+s70	uchain,vchain	lf_stream:ctx_mem:.*	384	512	1	2	the same
+s70	rc	recon_top:mi_map:.*	128	4096	1	2	the same
+s29	fb2	.*	40	512	96	2	GUESS: 2 Mbit (docs/chip-memory-size.md step 7: strips), shape made up
+s29	rs	fc_rstore:.*:40x4096	40	512	64	2	GUESS: 2 Mbit for 8 superblocks of 128 (the same), shape made up
+s29	rs	fc_rstore:.*:40x1024	40	128	128	2	the same
+s29	mi_y	mi_store:lf_info_a:.*	27	16384	1	2	GUESS: 1.4 Mbit for the three stores (the same), shape made up
+s29	mi_y	mi_store:lf_info_b:.*	1	16384	1	2	the same
+s29	mi_y	mi_store:g_txp.*	5	1024	16	2	the same
+s29	mi_u,mi_v	mi_store:lf_info_a:.*	20	4096	1	2	the same
+s29	mi_u,mi_v	mi_store:g_txp.*	5	256	16	2	the same
