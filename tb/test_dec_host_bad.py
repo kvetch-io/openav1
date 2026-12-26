@@ -11,7 +11,8 @@ with the Python model, a file's is the reference (its bit-exactness is the dec_h
 with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture compared with the first pass.
 BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" gives the frame up n clocks after
 its first byte; "abortdma" gives it up as soon as a row flush is seen running. "lateeos" is noeos with the end sent when the wait runs out;
-"leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
+"leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
+DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma fails then). BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
 import os
 import random
 import sys
@@ -255,7 +256,7 @@ class Host:
             dseq, layout, total = HR.dma_regs(th0, base, visible=not th0.allow_intrabc)
             fseq, L = HR.fs_regs(th0, base + 0x80_0000)
             await ax.write(HR.R_CTRL, HR.CTRL_RST); await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
-            if clean:                                        # the recovery the document asks of the host: the writers idle first
+            if clean:                                        # as HostDecoder.reset: both writers idle before anything else
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, "flush idle")
                 await self.wait(HR.R_FS_STATUS, 1, 0, "sideband idle")
             self.g.wr = [(base, base + total), (L["mv_base"], L["mv_base"] + L["mv_bytes"]), (L["seg_base"], L["seg_base"] + L["seg_bytes"]),
@@ -408,7 +409,7 @@ async def bad_then_good(dut):
     assert clips, "BAD_SEEDS, BAD_IVF or BAD_GOLOMB"
     last, badf = int(os.environ.get("BAD_LAST", "0")), int(os.environ.get("BAD_FRAME", "0"))
     cases = [c for c in os.environ.get("BAD_CASES", "").split(",") if c] or CASES
-    clean = os.environ.get("BAD_CLEAN") == "1"
+    clean = os.environ.get("BAD_CLEAN", "1") == "1"
     good = 0
     for name, d, model in clips:
         host.name = name
@@ -462,3 +463,4 @@ async def bad_then_good(dut):
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
+    dut._log.info(f"OK: {{dec_host_bad: {good} good frames after damaged ones}}")

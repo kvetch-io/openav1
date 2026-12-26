@@ -774,6 +774,11 @@ class HostDecoder:
         self.wr(R_CTRL, CTRL_RST)
         self.rd(R_CTRL)                 # a read behind the posted write: the reset is held a few cycles at least
         self.wr(R_CTRL, 0)
+        # The reset does not stop the two engines that write to DRAM (rtl/dec_host.sv: the picture flush, the frame-state and
+        # CDF writer). After a frame that was given up they may still run, and would write the next frame's rows into the old
+        # buffer (docs/damaged-streams.md, AV1-21): nothing of the next frame is set up before both are idle.
+        self.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, "reset: the picture flush of the frame before does not end (no answer on the write channel?)")
+        self.poll(R_FS_STATUS, 1, 0, "reset: the frame-state writer of the frame before does not end (no answer on the write channel?)")
 
     # -- stages
     def run_tile(self, th, data, tag, dec=None, rows=None):
