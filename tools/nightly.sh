@@ -78,7 +78,7 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
 # decoded by the model only, so a long stream is cut into frame ranges (2026-11-20, WF-18: dec_inter's and dec_host_band's
 # longest streams were each over an hour in one process). The model-compare tests take TS_FRAMES (test_dec_inter,
 # test_dec_host_inter), and test_dec_top's model-free mode for streams of intra frames only; the ranges of a stream must start at 0, each start at the frame where the one before it ends
-# (they overlap by one frame) and end open: checked before the build. The overlap (2026-11-26, WF-18): the first RTL frame
+# (they overlap by one frame) and end open: checked before the build. "path@n" runs frame n alone, for a suite that wants that frame only. The overlap (2026-11-26, WF-18): the first RTL frame
 # of a process runs on what the model left (reference pictures and the motion-field / segment-map / CDF areas packed by
 # the testbench, a decoder fresh from reset), not on what the RTL's previous frame left, so the hand-over k-1 -> k is
 # exercised only where frame k-1 runs on the RTL in the same process; with the overlap every consecutive pair does.
@@ -93,6 +93,7 @@ runsh_one() {
   for e in "${all[@]}"; do
     if [[ "$e" == *@* ]]; then
       p=${e%@*}; r=${e##*@}; a=${r%-*}; b=${r#*-}
+      [[ "$r" =~ ^[0-9]+$ ]] && continue                            # path@n: that one frame, chosen on purpose
       [[ "$r" =~ ^[0-9]+-[0-9]*$ && "${nextf[$p]:-0}" == "$a" && ( -z "$b" || "$b" -gt "$a" || "$a" -eq 0 ) ]] || bad="$bad $e"
       [[ -n "$b" ]] && nextf[$p]=$b || nextf[$p]=open
     fi
@@ -371,12 +372,12 @@ run dec_inter_lr       FBX=12 FBY=12 TS_STAGE=lr TS_IVF="$ARGON/test47.obu,$ARGO
 run dec_host_inter_argon FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu" python tb/runner.py dec_host test_dec_host_inter
 # intra block copy (K60-254): one 512x768 frame each with 64x64 and with 128x128 superblocks, tall enough that the copies
 # reach rows the filter chain is reading or the row store no longer has (the Argon streams above are a few rows tall)
-# Argon since 2026-12-26: test10202 (mono, many copies), test4592 and test1583 (half-sample chroma, sources on the chip and in DRAM),
-# test5843_56 (from chroma columns 0 and 1, where ibc_fetch starts left of the picture). The streams and what each must bring are
+# Argon since 2026-12-26: test8010 (mono, many copies), test4592 and test1583 (half-sample chroma, sources on the chip and in DRAM),
+# frame 5 of test5843_56, its only one with block copy (from chroma columns 0 and 1, where ibc_fetch starts left of the picture). The streams and what each must bring are
 # one list: a stream without its copies fails, so a run with none cannot pass (dec_host_inter_ibc, until then, had not one copy).
 # ERR is read as 0 behind every frame, so these copies are also the proof that ibc_valid refuses no valid one (AV1-21)
-IBC_NEED="$PWD/tb/vectors/ibc_b64.ivf:copies,$PWD/tb/vectors/ibc_b128.ivf:copies,$ARGON/test10202.obu:copies,$ARGON/test4592.obu:half,$ARGON/test1583.obu:half+x0,$ARGON/test5843_56.obu:half+x0+x1"
-runsh dec_host_ibc     SHARDS=4 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_NEED_IBC="$IBC_NEED" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
+IBC_NEED="$PWD/tb/vectors/ibc_b64.ivf:copies,$PWD/tb/vectors/ibc_b128.ivf:copies,$ARGON/test8010.obu:copies,$ARGON/test4592.obu:half,$ARGON/test1583.obu:half+x0,$ARGON/test5843_56.obu@5:half+x0+x1"
+runsh dec_host_ibc     SHARDS=4 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_NEED_IBC="$(sed -E 's|[^,]*/||g' <<< "$IBC_NEED")" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_argon_unroll ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu" python tb/runner.py dec_host test_dec_host_inter
 # inter frames that read flushed super-res pictures: no suite had one until 2026-12-24 (BUG-72: the bench's model upscaled such a
 # reference twice). test8776 frames 5 (91 -> 181, 10 bit packed) and 6 (two tile columns); test8899 frames

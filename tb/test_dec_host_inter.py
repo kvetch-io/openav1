@@ -352,8 +352,9 @@ def ibc_needs():
     needs = {}
     for e in filter(None, os.environ.get("TS_NEED_IBC", "").split(",")):
         name, _, marks = e.partition(":")
-        needs[Path(name).name] = marks.split("+")
-        assert set(needs[Path(name).name]) <= set(IBC_MARKS), f"TS_NEED_IBC: {e}: the marks are {IBC_MARKS}"
+        name = Path(name).name.partition("@")[0]             # less the nightly's frame range
+        needs[name] = marks.split("+")
+        assert set(needs[name]) <= set(IBC_MARKS), f"TS_NEED_IBC: {e}: the marks are {IBC_MARKS}"
     if needs:
         asked = {m for v in needs.values() for m in v}
         assert asked >= {"half", "x0", "x1"}, f"TS_NEED_IBC: no stream of the suite is asked for {sorted({'half', 'x0', 'x1'} - asked)}"
@@ -628,6 +629,8 @@ async def dec_host_inter_vs_model(dut):
                     if ph.frame_type == 0 and ph.frame_to_show_map_idx in store:
                         for i in range(8):
                             store[i] = store[ph.frame_to_show_map_idx]
+                            if ph.frame_to_show_map_idx in slot_areas:      # its motion field, segment map and CDFs too, as the host does
+                                slot_areas[i] = slot_areas[ph.frame_to_show_map_idx]
                     continue
                 break
             assert ph is not None and not ph.show_existing_frame, f"{name}: frame {fi} has no parsed header"
