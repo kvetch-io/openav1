@@ -82,5 +82,9 @@ module fc_top_tb_top
             if (bk_re[p]) bk_data[p] <= bmem[{bk_col[p], bk_row[p][RW-1:0]}];
         end
     end endgenerate
+    // +bk_rand: the block copy loader's bank conflicts at random, a third of the clocks a plane: no request may come in them
+    logic [2:0] bk_hold; int bk_rand; initial if (!$value$plusargs("bk_rand=%d", bk_rand)) bk_rand = 0;
+    always_ff @(posedge clk) for (int p = 0; p < 3; p++) bk_hold[p] <= !rst && (bk_rand != 0) && ($urandom_range(2) == 0);
+    always_ff @(posedge clk) if (!rst && |(bk_re & bk_hold)) $fatal(1, "fc_top: a read of the row store while bk_hold says no (%b %b)", bk_re, bk_hold);
     fc_top #(.NBMAX(NBMAX), .CW(CW)) u_fc (.*, .lim_all(1'b1), .lim_col('0));
 endmodule

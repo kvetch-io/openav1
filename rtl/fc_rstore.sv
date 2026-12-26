@@ -73,7 +73,8 @@ module fc_rstore
     input  logic [2:0]          bk_re,
     input  logic [2:0][5:0]     bk_row,
     input  logic [2:0][CW-1:0]  bk_col,
-    output logic [2:0][191:0]   bk_data
+    output logic [2:0][191:0]   bk_data,
+    output logic [2:0]          bk_hold          // reconstruction reads the bank of the block asked for: ask again the next clock (K60-257)
     // reconstruction's read. rc_kill comes the clock after the request: edge_line answers it, no bank is read
     ,
     input  logic                rc_re = 1'b0,
@@ -213,6 +214,7 @@ module fc_rstore
         logic [1:0] rbk_q;                                   // and its bank
         always_ff @(posedge clk) if (bk_re[p]) begin rpar_q <= bk_col[p][1:0]; rbk_q <= ra[AW-1 -: 2]; end
         assign rq_bk[p] = rra[AW-1 -: 2];
+        assign bk_hold[p] = rq_v && !rc_kill && rq_pl == 2'(p) && rra[AW-1 -: 2] == ra[AW-1 -: 2];
         // who reads bank b: the chain, or reconstruction
         logic [3:0] ch_en, rc_en;
         always_comb for (int b = 0; b < 4; b++) begin

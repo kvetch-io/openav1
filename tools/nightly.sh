@@ -186,6 +186,7 @@ run sr_stream_unit     SR_BANDS=200 python tb/runner.py sr_stream   # super-reso
 run sr_stream_nl2      SR_NL=2 SR_BANDS=200 SR_SEED=3 python tb/runner.py sr_stream   # the upscaler of the boundary lines: two samples a clock
 run fc_plane_sr        FC_SR=1 TS_SEEDS=3,5,7,9,11,13,41,42 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain on frames taken as super-resolution frames (a denominator and fresh restoration units drawn per frame)
 run fc_top_sr          FC_SR=1 TS_SEEDS=2,3,4,5,6,7,8,9 python tb/runner.py fc_top_tb_top test_fc_top
+run fc_top_hold        TS_PLUSARGS=+bk_rand=1 TS_SEEDS=2,3,4,5,6,7,8,9,10,11,12,13 python tb/runner.py fc_top_tb_top test_fc_top   # the same with the chain's reads paused at random, as the block copy loader does (K60-255)
 run fc_top_sr_odd      FC_SR=1 TS_SEEDS=41,42,43,44,45,46 TS_W=133 TS_H=99 python tb/runner.py fc_top_tb_top test_fc_top
 run fc_plane_unit      TS_SEEDS=3,5,7,9,11,13 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain (deblock -> CDEF -> restoration, mi_store + block memory) vs the three models, and with deblocking and CDEF switched off
 run fc_plane_odd       TS_SEEDS=41,42,43,44,45,46,47,48 TS_W=133 TS_H=99 python tb/runner.py fc_plane_tb_top test_fc_plane   # odd picture sizes: plane and unit rounding, 4:2:0 chroma restoration

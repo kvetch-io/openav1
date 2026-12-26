@@ -44,6 +44,7 @@ module lf_feed
     output logic [5:0]      bk_row,
     output logic [CW-1:0]   bk_col,
     input  logic [191:0]    bk_data,
+    input  logic            bk_hold = 1'b0,  // no request in this clock
     // to lf_stream
     output logic            in_valid,
     input  logic            in_ready,
@@ -69,7 +70,9 @@ module lf_feed
     logic            i_ok;                          // the column's superblock is complete
     logic [CW:0]     n_i_col;
     assign n_i_col = (band_start && !busy) ? '0 : (issue && i_row == n_blk - 6'd1) ? i_col + 1'b1 : i_col;
-    assign issue = i_act && i_ok && (2'(q_n) + 2'(rq_v) < 2'd2);
+    logic            want;
+    assign want  = i_act && i_ok && (2'(q_n) + 2'(rq_v) < 2'd2);
+    assign issue = want && !bk_hold;
     assign bk_re = issue; assign bk_row = i_row; assign bk_col = CW'(i_col);
     assign rd_row = (row0 + (MIW'(i_row) << sub_y)) | MIW'(sub_y);
     assign rd_col = (MIW'(i_col) << sub_x) | MIW'(sub_x);

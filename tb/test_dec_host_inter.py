@@ -874,4 +874,6 @@ async def dec_host_inter_vs_model(dut):
     # for the controller's rate (TS_AXI_RATE; 0 with one channel and a rate of 1 or more)
     dut._log.info("[rch] " + "; ".join(f"{r_.p} reads {r_.read_bursts} beats {r_.read_beats} rate_waits {r_.rate_waits}" for r_ in RF_READERS)
                   + f"; TS_AXI_RATE {os.environ.get('TS_AXI_RATE', 'none')} RCH2 {os.environ.get('RCH2', '0')} PK10 {os.environ.get('PK10', '0')}")
+    if hasattr(dut.u_dec, "bk_waits"):                       # K60-257 B: chain and reconstruction in one bank of the row store
+        stats["chain_gave_way"] = int(dut.u_dec.bk_waits.value)
     dut._log.info(f"OK: {stats}")
