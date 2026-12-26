@@ -191,6 +191,7 @@ run fc_plane_unit      TS_SEEDS=3,5,7,9,11,13 python tb/runner.py fc_plane_tb_to
 run fc_plane_odd       TS_SEEDS=41,42,43,44,45,46,47,48 TS_W=133 TS_H=99 python tb/runner.py fc_plane_tb_top test_fc_plane   # odd picture sizes: plane and unit rounding, 4:2:0 chroma restoration
 run fc_plane_real      TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf" python tb/runner.py fc_plane_tb_top test_fc_plane
 run fc_top_unit        TS_SEEDS=2,3,4,5,6,7,8,9,10,11,12,13 python tb/runner.py fc_top_tb_top test_fc_top   # the chain for all planes at once (luma's CDEF directions handed to chroma inside) vs the three models
+run fc_top_hold        TS_PLUSARGS=+bk_rand=1 TS_SEEDS=2,3,4,5,6,7,8,9,10,11,12,13 python tb/runner.py fc_top_tb_top test_fc_top   # the same with the chain's reads paused at random, as the block copy loader does (K60-255)
 run fc_top_odd         TS_SEEDS=41,42,43,44,45,46,47,48 TS_W=133 TS_H=99 python tb/runner.py fc_top_tb_top test_fc_top
 run fc_top_real        TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf,$PWD/streams/synth/natural_lf_only_8bit.ivf" python tb/runner.py fc_top_tb_top test_fc_top
 run lr_wiener_unit     python tb/runner.py lr_wiener_tb_top test_lr_wiener   # the Wiener line modules (8 lanes) of the streaming chain vs lr_model
@@ -203,6 +204,7 @@ run lf_filt_unit       python tb/runner.py lf_filt          # the deblocking sam
 run lf_filt_pipe       LFF_PIPE=1 python tb/runner.py lf_filt   # the same filter in its two-stage form (PIPE = 1): outputs from the stage registers alone
 run lf_stream_unit     TS_SEEDS=2,3,7,8,9,10,20,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_stream   # the streaming deblock stage vs lf_model, band by band (seeds 7, 20, 47, 70: samples that depend on the last column's vertical edge)
 run edge_line_unit     python tb/runner.py edge_line        # the unfiltered last-line copy (intra edge reads; LF a row earlier) vs a model
+run ibc_fetch_unit     python tb/runner.py ibc_fetch        # the block copy loader vs a plain picture: words, columns, reads a row, requests back to back (K60-255)
 run ref_fetch_unit     python tb/runner.py ref_fetch        # the reference fetch engine vs the model: requests, rows, patch words (in no suite until 2026-11-28)
 run mc_filt_unit       python tb/runner.py mc_filt          # the motion-compensation filter vs the model: fuzz + back-to-back (overlapped) runs
 # a prediction lane (its own fetch + filter, strip FIFO, run queue, writer) vs the model with the picture in the AXI memory:

@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""ibc_fetch_model.py <prefix of tools/mc_census.py output> <log2 superblock size>: MODEL clocks to fetch the intra block
-copies of frame 0, today and from the row store + DRAM (docs/no-fb0.md, step 3; K60-258). Run from the repository root."""
+"""ibc_fetch_model.py <prefix of tools/mc_census.py output> <log2 superblock size> [latency]: MODEL clocks to fetch the intra block
+copies of frame 0, today and from the row store + DRAM (docs/no-fb0.md, step 3; K60-258). Run from the repository root.
+latency = clocks from a fetch's request to its first row, 37 by default: simulated 2026-12-26 with the card-like memory
+(TS_AXI_LAT=32, K60-243) on test10202, 2,337 plane fetches of 12.9 rows, 1 + 36 clocks, then 21.1 for the other rows;
+the 2 clocks a further row used here give 60.7 clocks a fetch against 58.1 (test10198_2305: 68.0 against 66.2)."""
 import sys,json,numpy as np
 sys.path.insert(0,'tb'); from tile_model import T
 from collections import Counter
-p,sb=sys.argv[1],int(sys.argv[2]); L=48
+p,sb=sys.argv[1],int(sys.argv[2]); L=int(sys.argv[3]) if len(sys.argv)>3 else 37
 j=json.loads(open(p+'.jsonl').readline()); a=np.fromfile(p+'.bin',np.int16).reshape(-1,14)[:j['n']]
 a=[x for x in a if x[3]&128]; keep=2 if sb==7 else 4
-def ddr_rows(rows,w): c1=3 if w>32 else 2; return c1*min(rows,16)+3*max(0,rows-16)
+def cr(w): return 3 if w>32 else 2                                         # clocks a row
+def ddr_rows(rows,w): return cr(w)*(min(rows,16)-1)+max(cr(w),L/16)*max(0,rows-16)      # after the first row; 16 on the way
 def split(y,rows,top): return max(0,min(rows,top-y))                        # rows above the line `top`
 def runs(x,w): return (((x&3)+w+3)//4+3)//4
 tot=Counter(); n=Counter()
@@ -31,11 +35,11 @@ for x in a:
             # the row store, no margin
             rows=hh+hy; k=split(yy,rows,tops>>ss) if tops else 0
             if rows-k: st+=(rows-k)*runs(xx&3,ww+hx)+5; reach_all=False
-            if k: ser+=L+ddr_rows(k,ww); drows+=k; dclk+=(3 if ww>32 else 2)*k; reach=True
+            if k: ser+=L+ddr_rows(k,ww); drows+=k; dclk+=cr(ww)*k; reach=True
     tot['today']+=today; tot['store']+=st; tot['ser']+=ser
     n['copies']+=1; n['ddr']+=reach; n['whole']+=reach_all; n['w%d'%bw]+=1
     if reach:
-        f=dclk if drows<=16 else max(dclk,2*16+3*(drows-16))
-        tot['three']+=L+f; tot['queue']+=max(dclk,3*drows)                    # queued: 16 rows on the way in 48 clocks
+        f=max(dclk,2*16+L/16*(drows-16))-2
+        tot['three']+=L+f; tot['queue']+=max(dclk,L/16*drows)               # queued: 16 rows on the way in one latency
 print(p.split('/')[-1],'sb',1<<sb,dict(n)); print({k:round(v/1e6,3) for k,v in tot.items()})
 for k in('ser','three','queue'): print(k,round((tot['store']+tot[k])/1e6,3),'M')

@@ -118,7 +118,7 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
 - **Holds:** five rows of 128 lines x 4096 samples, 4:2:0, in 72-bit words of four samples.
 - **Why this size:** docs/picture-memory.md gives "3 + CDEF + LR". It was sized for the frame-wide filter stages, which
   read this ring. They are gone; the chain now reads its own row store. **Reconstruction is the only user left.**
-- **Live:** the row in progress. The line above it comes from `edge_line`. Intra block copy (`fb_fetch`) also reads
+- **Live:** the row in progress. The line above it comes from `edge_line`. Intra block copy (`ibc_fetch` since K60-255) also reads
   older rows that are not yet in DRAM.
 - **Never the limit on the card:** the window held reconstruction for at most 28 clocks a frame in every clip measured.
 - **Three rows (step 2).**

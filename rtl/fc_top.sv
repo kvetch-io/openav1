@@ -35,6 +35,7 @@ module fc_top
     output logic [2:0][5:0]       bk_row,
     output logic [2:0][CW-1:0]    bk_col,
     input  logic [2:0][191:0]     bk_data,
+    input  logic [2:0]           bk_hold = '0,   // no request of the plane in this clock
     // per plane: mode info for the deblock stage
     output logic [2:0][MIW-1:0]   rd_row, rd_col,
     input  mi_lf_t [2:0]          rd_info,
@@ -84,7 +85,7 @@ module fc_top
         fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW), .SUB(p == 0 ? 0 : SUB)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh), .ch_i(ch), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
             .band_start_i(band_start && p_act[p]), .row0_i(row0), .n_blk_i(p == 0 ? n_blk : n_blk_c), .n_col_i(p == 0 ? n_col_y : n_col_c),
             .first_band_i(first_band), .last_band_i(last_band), .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
-            .bk_re(bk_re[p]), .bk_row(bk_row[p]), .bk_col(bk_col[p]), .bk_data(bk_data[p]),
+            .bk_re(bk_re[p]), .bk_row(bk_row[p]), .bk_col(bk_col[p]), .bk_data(bk_data[p]), .bk_hold(bk_hold[p]),
             .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_info(rd_info[p]), .txr_row(txr_row[p]), .txr_col(txr_col[p]),
             .txr_sz(txr_sz[p]), .rd2_row(rd2_row[p]), .rd2_col(rd2_col[p]), .rd2_skip(rd2_skip[p]),
             .cdr_row64(cdr_row64[p]), .cdr_col64(cdr_col64[p]), .cdr_val(cdr_val[p]),

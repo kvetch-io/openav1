@@ -38,7 +38,7 @@ There is one reconstruction stage. The tile engines' events are merged into one 
 | CfL luma | `R_CFL_L` | the luma under the chroma block, up to 32 x 32 | 16 | the same block |
 | Residual add | `R_ADD` | the block's own prediction, all planes | 16 | the same block |
 | OBMC and inter-intra blend | `ob_rd_v` | the block's own first prediction, all planes | 4 | the same block |
-| Intra block copy | `fb_fetch` | (w + 7) x (h + 7) around the source, all planes | 4 | same row at least 256 samples left, or any row above in the tile |
+| Intra block copy | `fb_fetch` (until K60-255) | (w + 7) x (h + 7) around the source, all planes | 4 | same row at least 256 samples left, or any row above in the tile |
 
 Every read is answered two clocks after its request. A write of clock t is seen by a read of clock t + 1.
 
@@ -185,17 +185,25 @@ the whole of recon_top at the decoder's parameters, the store and `edge_line` (`
 timing repair, the worse of two cell numberings. Beside it the same end points in the whole decoder of 32dbc94, where
 the data comes from fb0:
 
-| path | row store | fb0 today |
-|---|---:|---:|
-| bank select register `o_bk[0]` -> blend result `ob_b_pix` | **2.270 ns** | 2.122 ns |
-| `o_bk[0]` -> ipred's edge register `edge_data4_q` | 1.488 ns | 1.388 ns |
-| `o_bk[0]` -> the add's and CfL's registers | 0.827 ns | 0.698 ns |
+| path, from the store's memory or select register | row store, as built (4ce5f99) | first version (d880894) | fb0 today |
+|---|---:|---:|---:|
+| -> blend result `ob_b_pix` | **1.974 ns** (1.926 / 1.974) | 2.270 ns | 2.122 ns |
+| -> ipred's edge register `edge_data4_q` | 1.213 ns | 1.488 ns | 1.388 ns |
+| -> the add's and CfL's registers | 0.635 ns | 0.827 ns | 0.698 ns |
+
+1.974 ns is the worst path out of the store to anything; into the store the worst is 1.485 ns. In the first version one
+select register drove every lane, and its buffers took about 0.55 ns. Now the selects are one-hot and registered with
+the request, a copy a sample lane (768 flip-flops of 12 loads for the group of 4, 192 of 48 loads for the run of 16), and
+the path starts in the memory. The copies are not logically identical (some inverted, some gated), because yosys merges identical
+registers even with `keep`.
 
 The slowest path of the whole decoder today is 2.454 ns, inside `itx2d`; the same path reads 2.307 ns in `rc_rs_top`, so a
-figure of this top may grow by some 6 % in the decoder: 2.270 ns leaves next to nothing. (A smaller top of the store and
-copies of recon_top's logic had given 2.100 ns first: too low, its select register had a lighter load.) About 0.55 ns of
-the path are the buffers behind the one select register. Not in these figures: wires, and a memory's size (every macro
-answers in 0.305 ns, whatever its depth).
+figure of this top may grow by some 6 % in the decoder: 1.974 becomes about 2.10 ns. `recon_top` alone at 32dbc94 needs
+2.295 ns, with the store around it 2.257 / 2.267 (2.307 in the first version). Not in these figures: wires, and a memory's size
+(every macro answers in 0.305 ns, whatever its depth). The synthesis of the whole decoder is still to come.
+
+By itself `fc_rstore` goes from 0.693 to 0.745 ns (the write enables' decode, now with the bank) and from 34 to 80 kNAND2-eq
+of logic, 508 to 1,493 flip-flops (chip check of 4ce5f99 against 32dbc94).
 
 Macro area at the assumption of docs/chip-layout.md (0.6 um2 a bit, 1,000 um2 a macro), bits unchanged at 18.87 Mbit:
 
@@ -203,6 +211,115 @@ Macro area at the assumption of docs/chip-layout.md (0.6 um2 a bit, 1,000 um2 a 
 |---|---:|---:|
 | one macro a sample lane, as the RTL is written | 192 / 768 | 11.52 / 12.09 |
 | four lanes in one 48-bit macro with lane write enables | 48 / 192 | 11.37 / 11.52 |
+
+**Step 3 as built (K60-255, 2026-12-26).** `ibc_fetch` replaces `fb_fetch`. fb0 still answers, and every read is compared.
+
+- The loader reads 16 aligned samples a clock, no margin, a row while the row before is written. Reading any four
+  neighbouring groups (point 2 below) is not built: a row that starts off a multiple of 16 can take one read more.
+- `ibc_here` alone knows how deep the store is: from the superblock size and the block's row it gives the first line
+  still on the chip. A store that follows reconstruction by columns changes that module.
+- Rows older than that come from DRAM through `ref_fetch`, on the path inter blocks use, so a copy's planes can follow each
+  other without waiting. A copy with rows from both takes the DRAM part first.
+- **Only the copy that reads an old row waits for it** (`rows_out` in `recon_top`), not the whole superblock row as in
+  section 4's rule.
+- The chain pauses for a clock when the loader wants its bank (`bk_hold`).
+
+Measured in simulation, card-like memory (`TS_AXI_LAT=32 TS_AXI_RATE=1.16`), pictures identical, no sample differs:
+
+| frame | clocks before | with step 3 | in `B_MC_FETCH`, before / after | waiting for an old row to reach DRAM |
+|---|---:|---:|---:|---:|
+| `ibc_b64` | 406,363 | **170,004** | 285,581 / 30,813 | 640 |
+| `ibc_b128` | 553,571 | **278,570** | 419,234 / 119,009 | 94,297 |
+
+With the whole superblock row held, `ibc_b128` took 292,623 clocks, 108,188 of them held. The wait that is left is a third
+of that frame.
+
+**What the comparison catches** (planted faults, `+sh_fault=n`): 1 the store read a clock early; 3 `edge_line`'s reads left in when
+the chain has their bank (fires in `inter_obmc_8bit`, not in `ibc_b128`, where they never meet); 4 the store taken for one
+superblock row deeper than it is; 5 the chain not waiting for the loader. All four stop the simulation. Fault 4 first went
+unnoticed: reads of rows the store has lost were only counted, and the picture came out right from fb0. Such a read is
+fatal now in every build with a frame window. Fault 2 has nothing left to find in such builds, since the loader asks for no lost row.
+
+**Next open point: waiting for old rows.** What the 94,297 clocks of `ibc_b128` are made of (243 requests waited; one reason
+a clock, counted in simulation, `[ibcwait]` in `dec_host`):
+
+| the copy waits because | clocks | share |
+|---|---:|---:|
+| the chain is still working on the band that holds its lines | 12,910 | 14 % |
+| its lines are in fb2, but the superblock row is not released to the flush yet | 24,784 | 26 % |
+| the row is released, the flush has not begun | 16 | 0 % |
+| the flush runs and has not sent its last line yet | 15,908 | 17 % |
+| its last line is sent, the flush goes on with the rest of the row | 40,428 | 43 % |
+| the last clocks of the wait | 251 | 0 % |
+
+So 69 % (the second and fifth lines) comes from the size of the pieces: the picture is released and counted by whole superblock
+rows, while a copy needs only the lines down to its own last one. That is an upper bound for what smaller pieces could save: a line sent is not yet a line
+in DRAM (up to 8 bursts are on their way), and copies would then meet other waits. "In fb2" is taken as 24 luma lines or more
+before the end of the row. In `ibc_b64` the wait is 640 clocks, 494 of them on the fifth line.
+
+**Real content has it too.** Frame 0 of `try-allintra4-ibc1.ivf` (3840 x 2160 desktop, 128 x 128 superblocks, 23,331 copies), the
+standing 4K configuration, pictures identical, no sample differs:
+
+| | clocks, card-like memory | clocks, slow memory (`TS_AXI_LAT=200 TS_AXI_RATE=0.5`) |
+|---|---:|---:|
+| before K60-255, five rows of fb0 | 15,853,479 | 18,523,254 |
+| before K60-255, three rows of fb0 | 14,110,902 | 19,475,162 |
+| **with step 3** | **8,529,835** | **11,793,482** |
+| of these, a copy waits for an old row | 2,748,771 (32 %) | 2,674,210 (23 %) |
+| of these, a copy waits for the block before it | 2,120,079 (25 %) | 4,352,506 (37 %) |
+
+The split of the wait for old rows, card-like memory:
+
+| the copy waits because | clocks | share |
+|---|---:|---:|
+| the chain is still working on the band that holds its lines | 776,587 | 28 % |
+| its lines are in fb2, but the superblock row is not released to the flush yet | 523,148 | 19 % |
+| the flush runs and has not sent its last line yet | 651,621 | 24 % |
+| its last line is sent, the flush goes on with the rest of the row | 757,719 | 28 % |
+| flush not begun, and the last clocks of the wait | 39,696 | 1 % |
+
+The size of the pieces is 47 % of it here, 1.28 M clocks or 15 % of the frame, again an upper bound. Nothing is built for it.
+
+**The gap between copies.** A copy waits until every block before it is finished. One reason a clock, the first ten of the
+frame's 17 superblock rows, 16,978 copies, card-like memory (simulation-only counters on d70171f):
+
+| the copy waits for | clocks | share | a copy |
+|---|---:|---:|---:|
+| transform blocks of the blocks before it | 842,981 | 57 % | 50 |
+| their filter run and write-out | 393,148 | 27 % | 23 |
+| their DRAM fetch (no row yet 71,766, rows coming 150,898) | 222,664 | 15 % | 13 |
+| hand-over, loader | 20,267 | 1 % | 1 |
+| together | 1,479,060 | | 87 |
+
+That is 28 % of the 5.33 M clocks of these rows. A copy's own part is 40 clocks more, without its wait for old rows.
+
+*What the run queue would save.* Copies would be issued as inter blocks are: the next one's set-up, fetch and filter run while the
+one before is still in its filter or transform. The transform work itself stays, and the filter's words wait while the transform
+stage writes (`mc_o_hold`). If everything else overlapped perfectly, a copy would cost its slowest stage, some 50 clocks for the
+transform instead of 127. **That bounds the saving at about 1.3 M clocks in these ten rows, 25 %; it is a bound, not an estimate.** Part of it would
+come back as waiting for old rows (1,535,453 clocks here already): a faster reconstruction reaches those copies earlier, while
+the chain and the flush do not get faster. How much was not measured; the column schedule changes that part.
+
+*What it would touch*, all in `recon_top` unless named:
+
+1. `B_MC_INIT`: a block copy no longer waits for `prev_done`, the transform stage and `tx_pending_other`. It still has to when a block
+   in flight is larger than 64 x 64: a source is at least five 64 x 64 blocks back (`ibc_valid`), so three smaller blocks never
+   hold it, but the second or third 128 x 128 block back can.
+2. The read port. The loader, the edges, the residual add and the blends share one, and today they never meet because the copy
+   waits. The loader would have to give way, clock by clock.
+3. `mc_ibad`, which greys the patch of a refused copy, is one flag for the block in hand. It would go with each patch.
+4. Intra blocks keep waiting for everything before them, as today.
+5. The proof exists: a source read before it is written is fatal in the comparison with fb0, by its tag. A planted fault for rule 1
+   and a stream with 128 x 128 blocks before copies would be new. The arbiter sits before the row store's registered request; its
+   effect on the clock is to be checked.
+
+**Is it 16 samples a clock?** One read a clock, yes, but the blocks are mostly 8 wide, so a read brings 7.7 samples (2,417,072 in
+314,092 reads). The block machine waits only 93,527 clocks for the loader.
+
+**Does the start of a fetch dominate?** Not inside a copy any more: for `ref_fetch` to take a request it waits 136,644 clocks over
+39,606 requests, 3.5 each, because the planes follow each other. But a copy still waits until the block before it is finished:
+2,120,079 clocks, 91 a copy. The latency of that block's last fetch is in there, with its filter run and everything else it
+still has to do; the counters do not separate them. Copies through the run queue (above) would work on this part.
 
 ### Step 3's block copy path: many small copies (K60-258)
 
@@ -231,23 +348,34 @@ all start columns; whole-sample chroma (half-sample chroma adds 2, 2 and 22 cloc
 
 | luma size | today's loader | row store, aligned runs only | row store, any four groups | DRAM, one plane at a time | DRAM, three planes in flight |
 |---|---:|---:|---:|---:|---:|
-| 8 x 8 | 428 | 36 | **31** | 176 | 80 |
-| 16 x 16 | 768 | 69 | **59** | 208 | 128 |
-| 64 x 64 | 4,824 | 519 | **495** | 496 | 432 |
+| 8 x 8 | 428 | 36 | **31** | 137 | 67 |
+| 16 x 16 | 768 | 69 | **59** | 169 | 104 |
+| 64 x 64 | 4,824 | 519 | **495** | 434 | 355 |
 
 - Today: (h + 7) rows of 4 + groups + words clocks. Checked against the card below.
 - Row store: rows x reads a row, plus 5 clocks a plane to start and drain.
-- DRAM: 48 clocks of latency (measured on the U200, 2026-11-02; a chip's is not known), plus 2 clocks a row, 3 for rows 64
-  wide and for every row past the 16th (16 rows on the way in 48 clocks). The wait until an old row is flushed (`hold_ibc`) is not in it.
+- DRAM: 37 clocks from a fetch's request to its first row, then 2 clocks a further row, 3 for rows 64 wide; with more than 16
+  rows no faster than 16 rows a latency. The wait until an old row is flushed (`hold_ibc`) is not in it.
+  **Checked in simulation** (K60-243, 2026-12-26; today's decoder, one plane at a time, the card-like memory
+  `TS_AXI_LAT=32 TS_AXI_RATE=1.16`):
+
+  | stream | plane fetches | rows each | request + latency | other rows | together | model |
+  |---|---:|---:|---:|---:|---:|---:|
+  | test10202 | 2,337 | 12.9 | 1 + 36 | 21.1 | 58.1 | 60.7 |
+  | test10198_2305 | 42 | 16.5 | 1 + 35 | 30.0 | 66.2 | 68.0 |
+
+  The latency is a setting of that memory model, taken from the memory twin (30.6 to 41.3 clocks a read,
+  `bin/whatif_frame.sh`), not a result. Until this check the table used 48, the U200's figure of 2026-11-02, from before its
+  DDR bridge. A chip's is not known.
 - Not in any column: the filter run after the fetch, the other states of the block machine, and waits for the port or bank.
 
 **Several DRAM copies in flight: the engine can, the block machine does not.** `ref_fetch` accepts a request as soon as its
 address side is idle and has up to 16 rows on the way; every further 8 x 8 copy would add
-some 48 clocks (its 16 rows), not 80. But
+some 37 clocks (its 16 rows), not 67. But
 `recon_top` hands block copies over one at a time and waits in `B_MC_FETCH` for each plane. `B_MC_INIT` also waits
 until the block before is finished. Inter blocks go through a run queue instead; block copies should too. AV1 allows it: a source
 lies at least 256 luma samples behind the current superblock (docs/intrabc-window.md) or in an earlier superblock row, so
-the last few blocks are never a source. What limits it then are the two patch buffers and the 16 rows.
+the last few blocks are never a source, unless one of them is larger than 64 x 64 (below). What limits it then are the two patch buffers and the 16 rows.
 
 **A whole frame** (`tools/ibc_fetch_model.py`; frame 0 of `~/ctc/ivf-desk/try-allintra4-ibc1.ivf`, 3840 x 2160, 128 x 128
 superblocks; the copies are counted by the syntax model, `tools/mc_census.py`, the clocks are the MODEL above with each
@@ -256,17 +384,18 @@ all of them (12,971) with every row.
 
 | | from the store | from DRAM | together, M clocks |
 |---|---:|---:|---:|
-| today's loader (five rows of fb0), model | | | 11.26 |
+| today's loader (five rows of fb0), model | | | 11.07 |
 | ... measured on the card | | | 11.2 |
-| row store; DRAM one plane at a time, as today | 0.42 | 2.43 | **2.85** |
-| row store; a copy's three planes in flight | 0.42 | 1.20 | **1.62** |
-| row store; copies queued one behind the other | 0.42 | 0.78 | **1.20** |
+| row store; DRAM one plane at a time, as today | 0.42 | 1.92 | **2.33** |
+| row store; a copy's three planes in flight | 0.42 | 1.00 | **1.42** |
+| row store; copies queued one behind the other | 0.42 | 0.61 | **1.02** |
 
-The model meets the measured figure for today's loader; the other lines have no such check. **DRAM is now the larger part, so
+The first line is within 2 % of the card's figure. Of the others only the DRAM time of one plane fetch is checked (above). **DRAM is now the larger part, so
 three planes in flight belong in step 3. Copies through the run queue can be a later step**: they save another 0.4 M here.
-Two things could change that order: a DRAM latency above 48 clocks, which weighs on the first two DRAM lines once per
-plane or copy, and the wait for an old row's flush (`hold_ibc`), which is in no line and which this clip will meet often.
-Both can be measured in simulation with step 3.
+With a latency of 48, 64 and 100 clocks the three row store lines are 2.77 / 1.60 / 1.20, 3.42 / 1.86 / 1.46 and
+4.87 / 2.45 / 2.04 M: the queue saves 0.4 M at each, three planes in flight 0.9 M at 37 and 2.4 M at 100.
+What could still change that order is the wait for an old row's flush (`hold_ibc`), which is in no line and which this clip will meet often.
+It can be measured in simulation with step 3.
 
 **Yes, steps 2 to 4 can be proven by a shadow comparison**: both stores alive, `$fatal` on the first sample that differs.
 

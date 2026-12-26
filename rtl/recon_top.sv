@@ -98,6 +98,8 @@ module recon_top
     input  logic [11:0] fb_rdata,
     input  logic [47:0] fb_rdata4,            // aligned group of 4 samples containing fb_x (with fb_re)
     output logic        fb_r16,               // the read also asks for the aligned run of 16 samples containing fb_x (K60-139)
+    output logic          fb_ibc,               // the read is the block copy loader's: the filter chain leaves the row store's plane alone in the next clock
+    input  logic [SBW-1:0] rows_out,            // the picture's superblock rows that are in DRAM (from the top): an intra block copy waits for its source's
     input  logic [191:0] fb_rdata16,
     // intra edge reads: fb_edge marks one; a read of a superblock row's last line is answered from the unfiltered
     // copy (edge_line: el_sel with the data, two cycles after the request like fb_rdata), 2026-11-13
@@ -406,14 +408,14 @@ module recon_top
                                              // is its reference: unscaled, BILINEAR, single list, no OBMC / masks / warps)
     logic        mc_scl;                                     // scaled-reference handling applies (never to an intra block copy)
     assign mc_scl = frame_scl && !mc_ibc;
-    // the ring loader (fb_fetch) and the split of an intra block copy patch between it and ref_fetch
-    logic        ff_req_valid, ff_req_ready, ff_done, ff_pend, rf_wait, ff_wait;
-`ifndef SYNTHESIS
-    // K60-245 what-if, +ibc_rs (simulation only): an intra block copy reads from the chip only the superblock rows the
-    // chain's row store keeps (2 of 128 lines, 4 of 64); the rows above come from DRAM (dec_top holds the row's start until
-    // they are there)
-    int ibc_rs; initial ibc_rs = $test$plusargs("ibc_rs") ? 1 : 0;
-`endif
+    // The block copy loader (ibc_fetch: rows still on the chip) and the split of a copy's rows between it and ref_fetch.
+    // They share mc_filt's patch write port: a request of one waits until the other has written everything it was asked for.
+    logic        ff_req_valid, ff_req_ready, ff_done, rf_take, ff_take, rf_idle, ff_idle;
+    logic [2:0]  ff_acc_cnt, ff_done_cnt;                    // as acc_cnt / done_cnt
+    logic        ibc_mixed;                                  // the strip's rows come from both: ref_fetch first, the loader's run takes the patch
+    logic [SBW-1:0] ibc_row; logic ibc_wait;                 // the last superblock row the strip reads from DRAM; it is not there yet
+    logic [15:0] ibc_first;                                  // the first luma line still on the chip (ibc_here)
+    ibc_here #(.FRAME_WIN(FRAME_WIN)) u_here (.sb128(hdr.sb128), .mi_row(b.r), .first(ibc_first));
     logic [6:0]  rf_r_lo, rf_r_hi, ff_r_lo, ff_r_hi;
     logic        ff_fb_re; logic [1:0] ff_fb_plane; logic [FBX-1:0] ff_fb_x; logic [FBY-1:0] ff_fb_y;
     logic [6:0]  rf_w, rf_h;                                 // ref_fetch request: unit size in reference samples (strip size unscaled)
@@ -469,16 +471,16 @@ module recon_top
     // the FSM's always block, every state) starts the oldest queued run once its patch is in (ref_fetch done, counted by
     // request sequence: acc_cnt at the accept, done_cnt at the done pulse, at most three apart) and the filter's horizontal
     // side is free. Patch buffers alternate per accepted request (pbuf). A queued run counts as not landed for the block's
-    // readiness (pq_pend in pred_done) and for the inter-intra request (pq_empty). The intra block copy keeps the serial
-    // handoff (ref_fetch, then the ring loader on the shared patch write port, then the run is queued).
+    // readiness (pq_pend in pred_done) and for the inter-intra request (pq_empty). An intra block
+    // copy's strips are queued the same way (K60-255), with the loader's own counters when its rows are on the chip.
     logic [2:0]  acc_cnt, done_cnt;
     logic [1:0]  pq_h, pq_t;                                 // queue head / tail (mod 4; the entry is bit 0)
     logic [1:0]  pq_n;
     logic [2:0]  pq_seq [0:1]; logic pq_has_rf [0:1], pq_last [0:1], pq_buf [0:1]; logic [SW-1:0] pq_slot [0:1];
-    logic        pq_chase [0:1];                             // the run may start with its request: its horizontal pass follows the patch writer (K60-94; unscaled and warp runs, not the intra block copy)
+    logic        pq_chase [0:1];                             // the run may start with its request: its horizontal pass follows the patch writer (K60-94; unscaled and warp runs of ref_fetch requests)
     // Trimmed strips (K60-175, docs/mc-floor.md): an unscaled strip whose motion vector is a whole sample in x (in y)
     // is fetched and filtered without the filter's margin in that direction: [0] x, [1] y (mc_filt trim, ref_fetch
-    // req_trim_x and the row range [3, h + 3)). Not the intra block copy (its rows come from two loaders), not warp.
+    // req_trim_x and the row range [3, h + 3)). Not warp.
     logic [1:0]  mc_trim, st_trim; logic [1:0] pq_trim [0:1];
     logic        st_chase; logic [2:0] st_seq; logic mc_h_chase; logic [2:0] mc_h_seq, rf_pw_seq;
     logic        pq_l [0:1], pq_warp [0:1], pq_sx [0:1], pq_sy [0:1];
@@ -500,7 +502,6 @@ module recon_top
     logic        pq_empty, pq_full, qh_ready, run_go;
     logic [2:0]  qh_d;
     logic        pq_pend [0:NBQ-1];                          // a queued (not started) run of that block slot
-    logic        ibc_buf, ibc_has_rf, ibc_acc; logic [2:0] ibc_seq;   // the intra block copy's strip: buffer, DDR part, its accept and sequence
     logic        blk_last_run_q; logic [SW-1:0] blk_last_slot_q;   // the run thread started a block's last run (with its slot)
     // The chroma lane (K60-105, rtl/mc_lane.sv): the strips of a chroma plane go to a second fetch + filter with its own
     // run queue and write streams when the block has no overlapped-block pass, no inter-intra and no mask (those
@@ -519,8 +520,11 @@ module recon_top
     logic        ach_head;                                   // the head of this lane's queue is a chroma run
     assign pq_n = pq_t - pq_h;
     assign pq_empty = (pq_n == 2'd0); assign pq_full = (pq_n == 2'd2);
-    assign qh_d = done_cnt - pq_seq[pq_h[0]];
-    assign qh_ready = !pq_has_rf[pq_h[0]] || pq_chase[pq_h[0]] || (qh_d == 3'd1) || (qh_d == 3'd2);
+    assign qh_d = (pq_has_rf[pq_h[0]] ? done_cnt : ff_done_cnt) - pq_seq[pq_h[0]];
+    assign rf_idle = (acc_cnt == done_cnt); assign ff_idle = (ff_acc_cnt == ff_done_cnt);
+    assign rf_take = rf_req_valid && rf_req_ready && !pq_full && ff_idle && !ibc_wait;
+    assign ff_take = ff_req_valid && ff_req_ready && !pq_full && rf_idle;
+    assign qh_ready = pq_chase[pq_h[0]] || (qh_d == 3'd1) || (qh_d == 3'd2);
     // A run record is reused by the run after next (the one-bit tag), and the blend pipelines (OBMC, inter-intra, masked)
     // read the record of their words for a few cycles after the run's last word and its done. mc_filt's done comes one
     // cycle after the last word since the output FIFO (rung B), so a start right behind it took the record while those
@@ -746,15 +750,16 @@ module recon_top
         .w_we(fb4c_we), .w_plane(fb4c_plane), .w_x(fb4c_x), .w_y(fb4c_y), .w_data(fb4c_wdata), .w_be(fb4c_be), .wb_we(fb4d_we), .wb_x(fb4d_x), .wb_data(fb4d_wdata),
         .m_axi_araddr(la_araddr[1]), .m_axi_arlen(la_arlen[1]), .m_axi_arsize(lb_arsize), .m_axi_arburst(lb_arburst), .m_axi_arcache(lb_arcache), .m_axi_arprot(lb_arprot),
         .m_axi_arvalid(la_arvalid[1]), .m_axi_arready(la_arready[1]), .m_axi_rdata(lb_rdata), .m_axi_rresp(lb_rresp), .m_axi_rlast(lb_rlast), .m_axi_rvalid(la_rvalid[1]), .m_axi_rready(lb_rready));
-    logic rf_pw_we, ff_pw_we, rf_pw_list, ff_pw_list; logic [6:0] rf_pw_row, ff_pw_row; logic [4:0] rf_pw_w4, ff_pw_w4; logic [47:0] ff_pw_d4;
-    logic rf_pw_buf; logic [1:0] mc_buf_busy;
+    logic rf_pw_we, ff_pw_we, rf_pw_list; logic [6:0] rf_pw_row, ff_pw_row; logic [4:0] rf_pw_w4, ff_pw_w4; logic [16*12-1:0] ff_pw_dq;
+    logic [$bits(pw_n)-1:0] ff_pw_n;
+    logic rf_pw_buf, ff_pw_buf; logic [1:0] mc_buf_busy;
     assign pw_we = rf_pw_we || ff_pw_we;
-    assign pw_buf = ff_pw_we ? ibc_buf : rf_pw_buf;                 // ref_fetch names its buffer per request; the ring loader writes the copy's
-    assign pw_list = ff_pw_we ? ff_pw_list : rf_pw_list; assign pw_row = ff_pw_we ? ff_pw_row : rf_pw_row;
-    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = mc_ibad ? {((HW8 != 0) ? 32 : 16){12'd1 << (hdr.bit_depth - 4'd1)}} : ff_pw_we ? (((HW8 != 0) ? 32 : 16)*12)'(ff_pw_d4) : rf_pw_dq;
-    assign pw_n = ff_pw_we ? '0 : rf_pw_n;
+    assign pw_buf = ff_pw_we ? ff_pw_buf : rf_pw_buf;               // both loaders name the buffer per request
+    assign pw_list = !ff_pw_we && rf_pw_list; assign pw_row = ff_pw_we ? ff_pw_row : rf_pw_row;
+    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = mc_ibad ? {((HW8 != 0) ? 32 : 16){12'd1 << (hdr.bit_depth - 4'd1)}} : ff_pw_we ? (((HW8 != 0) ? 32 : 16)*12)'(ff_pw_dq) : rf_pw_dq;
+    assign pw_n = ff_pw_we ? ff_pw_n : rf_pw_n;
     ref_fetch #(.PW(12), .RING(REF_RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
-        .req_valid(rf_req_valid && !pq_full), .req_ready(rf_req_ready), .req_lst(rf_lst), .req_fmt16(mc_ibc ? cur_fmt16 : ref_fmt16),
+        .req_valid(rf_req_valid && !pq_full && ff_idle && !ibc_wait), .req_ready(rf_req_ready), .req_lst(rf_lst), .req_fmt16(mc_ibc ? cur_fmt16 : ref_fmt16),
         .req_pk10(mc_ibc ? cur_pk10 : ref_pk10), .req_base(rf_base),
         .req_stride(rf_stride), .req_lastx(rf_lastx), .req_lasty(rf_lasty), .req_x0(rf_x0), .req_y0(rf_y0),
         .req_w(rf_w), .req_h(rf_h), .req_r_lo(rf_r_lo), .req_r_hi(rf_r_hi), .req_trim_x(mc_trim[0]), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(mc_h_chase), .chase_seq(mc_h_seq),
@@ -762,11 +767,11 @@ module recon_top
         .m_axi_araddr(la_araddr[0]), .m_axi_arlen(la_arlen[0]), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid(la_arvalid[0]), .m_axi_arready(la_arready[0]),
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(la_rvalid[0]), .m_axi_rready,
         .patch_we(rf_pw_we), .patch_buf(rf_pw_buf), .patch_list(rf_pw_list), .patch_seq(rf_pw_seq), .patch_row(rf_pw_row), .patch_w4(rf_pw_w4), .patch_n(rf_pw_n), .patch_dq(rf_pw_dq));
-    fb_fetch #(.PW(12), .FBX(FBX), .FBY(FBY)) u_ff (.clk, .rst,
-        .req_valid(ff_req_valid), .req_ready(ff_req_ready), .req_lst(rf_lst), .req_plane(mc_pl), .req_lastx(rf_lastx), .req_lasty(rf_lasty),
-        .req_x0(rf_x0), .req_y0(rf_y0), .req_w(rf_w), .req_r_lo(ff_r_lo), .req_r_hi(ff_r_hi), .done(ff_done),
-        .fb_re(ff_fb_re), .fb_plane(ff_fb_plane), .fb_x(ff_fb_x), .fb_y(ff_fb_y), .fb_rdata4,
-        .patch_we(ff_pw_we), .patch_list(ff_pw_list), .patch_row(ff_pw_row), .patch_w4(ff_pw_w4), .patch_d4(ff_pw_d4));
+    ibc_fetch #(.PW(12), .FBX(FBX), .FBY(FBY), .NW($bits(pw_n))) u_ff (.clk, .rst,
+        .req_valid(ff_req_valid && !pq_full && rf_idle), .req_ready(ff_req_ready), .req_plane(mc_pl), .req_x0(rf_x0[15:0]), .req_y0(rf_y0[15:0]),
+        .req_w(rf_w), .req_hx(!mc_trim[0]), .req_r_lo(ff_r_lo), .req_r_hi(ff_r_hi), .req_buf(pbuf), .buf_busy(mc_buf_busy), .done(ff_done),
+        .fb_re(ff_fb_re), .fb_plane(ff_fb_plane), .fb_x(ff_fb_x), .fb_y(ff_fb_y), .fb_rdata16,
+        .patch_we(ff_pw_we), .patch_buf(ff_pw_buf), .patch_row(ff_pw_row), .patch_w4(ff_pw_w4), .patch_n(ff_pw_n), .patch_dq(ff_pw_dq));
     mc_filt #(.PW(12), .HW8(HW8)) u_mc (.clk, .rst,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(rf_pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq),
         .start(mc_start), .run_tag(mc_tag), .lst(st_l), .rbuf(run_buf), .chase(st_chase), .run_seq(st_seq), .trim(st_trim), .h_chase(mc_h_chase), .h_seq(mc_h_seq),
@@ -898,6 +903,7 @@ module recon_top
         mm_we <= 1'b0; mi_blk_we <= 1'b0; mi_cd_we <= 1'b0; mc_start <= 1'b0; ii_req <= 1'b0; blk_last_run <= 1'b0; blk_ready_set <= 1'b0; blk_last_run_q <= 1'b0;
         if (mc_busy) run_v <= 1'b0;
         if (rf_done) done_cnt <= done_cnt + 3'd1;
+        if (ff_done) ff_done_cnt <= ff_done_cnt + 3'd1;
         ach_n <= ach_n + 3'(run_go && ach_head) - 3'(mc_done && (rq_pl[mc_done_tag] != 2'd0));
         if (!rst && run_go) begin
             // the run thread: the oldest queued run's patch is in and the horizontal side is free; mc_filt samples st_* with
@@ -924,8 +930,8 @@ module recon_top
         if (rst || frame_start) mc_unsup <= 1'b0;             // (a block of the new frame is still to come)
         if (rst) begin
             bst <= B_IDLE; rf_req_valid <= 1'b0; run_v <= 1'b0; pbuf <= 1'b0; srun <= 2'd0; mc_tag <= 2'd0; cur_slot <= '0;
-            ff_req_valid <= 1'b0; ff_pend <= 1'b0; rf_wait <= 1'b0; ff_wait <= 1'b0; mc_ibc <= 1'b0; mc_ibad <= 1'b0;
-            acc_cnt <= 3'd0; done_cnt <= 3'd0; pq_h <= 2'd0; pq_t <= 2'd0; ibc_acc <= 1'b0; ibc_has_rf <= 1'b0; pq_last <= '{default: 1'b0};
+            ff_req_valid <= 1'b0; ff_acc_cnt <= 3'd0; ff_done_cnt <= 3'd0; ibc_mixed <= 1'b0; ibc_wait <= 1'b0; mc_ibc <= 1'b0; mc_ibad <= 1'b0;
+            acc_cnt <= 3'd0; done_cnt <= 3'd0; pq_h <= 2'd0; pq_t <= 2'd0; pq_last <= '{default: 1'b0};
             lb_req_valid <= 1'b0; ach_n <= 3'd0;
             ws_start <= 1'b0;                                // a reset between the start and its clear left warp_setup a stale start (2026-10-30 audit)
         end else if (int'(bst) >= int'(B_MC_INIT)) begin
@@ -1103,42 +1109,27 @@ module recon_top
                         sc_xs <= 12'd1024; sc_ys <= 12'd1024; mc_xf0 <= 10'd32; mc_yf0 <= 10'd32;
                         rf_w <= 7'd8; rf_h <= 7'd8;
                     end else if (!mc_scl) begin
+                        // a whole-sample vector part: no margin in that direction (phase 0 copies the centre sample);
+                        // in y the unit's own rows 3 .. h + 2 of the patch, else all rows
+                        mc_trim <= {mvy2[3:0] == 4'd0, mvx2[3:0] == 4'd0};
                         mc_xf0 <= {mvx2[3:0], 6'b100000}; mc_yf0 <= {mvy2[3:0], 6'b100000}; sc_xs <= 12'd1024; sc_ys <= 12'd1024;
                         rf_x0 <= 17'(signed'({2'b0, px})) + 17'(mvx2 >>> 4);
                         rf_y0 <= 17'(signed'({2'b0, py})) + 17'(mvy2 >>> 4);
                         rf_w <= sw; rf_h <= sh;
                         if (mc_ibc) begin
-                            // the patch rows [0, k) lie above the fb0 ring (flushed: DDR through ref_fetch), [k, h + 7) are still
-                            // in it (the ring loader). Row q of the ring is reused only once flushed, so every row is in one of
-                            // the two; the spec's 256-sample delay keeps the ring rows already reconstructed.
-                            logic [15:0] sbr, yb;
-                            logic signed [17:0] y0m3, kk;
+                            // Its rows are the unit's own h, one more with a half sample in y (subsampled chroma: two taps), in the
+                            // patch from row 3 on: the first k are gone from the chip (ref_fetch), the others are the loader's. A
+                            // half-sample run filters h + 7 rows; the rows nobody writes meet taps of 0.
+                            logic [15:0] yb;
+                            logic signed [17:0] kk;
                             logic [6:0] nrow;
-                            sbr = 16'(b.r) >> (hdr.sb128 ? 5 : 4);                                 // this block's superblock row
-                            yb = (FRAME_WIN == 0 || sbr + 16'd1 <= 16'(FRAME_WIN)) ? 16'd0
-                               : 16'((sbr + 16'd1 - 16'(FRAME_WIN)) << (hdr.sb128 ? 7 : 6)) >> mc_sy;  // first line still in the ring
-`ifndef SYNTHESIS
-                            if (ibc_rs != 0 && FRAME_WIN != 0) yb = (sbr + 16'd1 <= (hdr.sb128 ? 16'd2 : 16'd4)) ? 16'd0
-                                                                  : 16'((sbr + 16'd1 - (hdr.sb128 ? 16'd2 : 16'd4)) << (hdr.sb128 ? 7 : 6)) >> mc_sy;
-`endif
-                            y0m3 = 18'(signed'({1'b0, py})) + 18'(mvy2 >>> 4) - 18'sd3;
-                            nrow = sh + 7'd7;
-                            kk = 18'(signed'({2'b0, yb})) - y0m3;
-                            if (kk < 18'sd0) kk = 18'sd0;
+                            yb = ibc_first >> mc_sy;
+                            nrow = sh + 7'(mvy2[3:0] != 4'd0);
+                            kk = 18'(signed'({2'b0, yb})) - 18'(signed'({1'b0, py})) - 18'(mvy2 >>> 4);
+                            if (kk < 18'sd0 || yb == 16'd0) kk = 18'sd0;
                             if (kk > 18'(signed'({11'd0, nrow}))) kk = 18'(signed'({11'd0, nrow}));
-                            // Nothing flushed yet (yb == 0: the whole-picture build, or the first FRAME_WIN superblock rows): every
-                            // patch row is in fb0, including the rows above the picture, which clamp to line 0 and line 0 is in
-                            // the ring. The difference alone gave kk = -y0m3 > 0 for a source at the top edge and sent ref_fetch
-                            // to DDR for rows the picture has not flushed (2026-10-31: test4592, a 969x128 intrabc frame, hung the
-                            // nightly's whole-picture harness, which has no AXI slave, 10.5 h in B_MC_FETCH; the inter harness
-                            // passed because the copy never reads the 3 margin rows). With rows flushed (yb > 0) line 0 is in DDR
-                            // and the difference counts the clamped rows correctly.
-                            if (yb == 16'd0) kk = 18'sd0;
-                            rf_r_lo <= 7'd0; rf_r_hi <= 7'(kk); ff_r_lo <= 7'(kk); ff_r_hi <= nrow;
+                            rf_r_lo <= 7'd3; rf_r_hi <= 7'd3 + 7'(kk); ff_r_lo <= 7'd3 + 7'(kk); ff_r_hi <= 7'd3 + nrow;
                         end else begin
-                            // a whole-sample vector part: no margin in that direction (phase 0 copies the centre sample);
-                            // in y the unit's own rows 3 .. h + 2 of the patch, else all rows
-                            mc_trim <= {mvy2[3:0] == 4'd0, mvx2[3:0] == 4'd0};
                             rf_r_lo <= (mvy2[3:0] == 4'd0) ? 7'd3 : 7'd0; rf_r_hi <= (mvy2[3:0] == 4'd0) ? sh + 7'd3 : 7'd0;
                         end
                     end else begin
@@ -1179,62 +1170,43 @@ module recon_top
                         cw = 19'(sc_sw - 7'd1) * 19'(sc_xs) + 19'd1023; ch = 19'(sc_sh - 7'd1) * 19'(sc_ys) + 19'd1023;
                         rf_w <= 7'(cw[18:10] + 9'd1); rf_h <= 7'(ch[18:10] + 9'd1);
                     end
-                    rf_req_valid <= !lb_ok && (!mc_ibc || (rf_r_hi != 7'd0));
-                    rf_wait <= !lb_ok && (!mc_ibc || (rf_r_hi != 7'd0));
+                    rf_req_valid <= !lb_ok && (!mc_ibc || (rf_r_hi != rf_r_lo));
                     lb_req_valid <= lb_ok;
-                    ff_pend <= mc_ibc && (ff_r_lo != ff_r_hi); ff_wait <= mc_ibc && (ff_r_lo != ff_r_hi);
-                    ibc_buf <= pbuf; ibc_has_rf <= (rf_r_hi != 7'd0); ibc_acc <= 1'b0;
+                    ff_req_valid <= mc_ibc && (rf_r_hi == rf_r_lo);
+                    // the source's last row in DRAM, as a superblock row; the request waits for it (row R of the picture may start
+                    // before row R - 4 (R - 2) is out: only the copies that read there wait, K60-255)
+                    ibc_row <= SBW'(((rf_y0[15:0] + 16'(rf_r_hi) - 16'd4) << mc_sy) >> (hdr.sb128 ? 7 : 6)); ibc_wait <= mc_ibc && (rf_r_hi != rf_r_lo);
+                    ibc_mixed <= mc_ibc && (rf_r_hi != rf_r_lo) && (ff_r_hi != ff_r_lo);
                     bst <= B_MC_FETCH;
                 end
                 B_MC_FETCH: begin
                     // Issue thread (step C2): the engine accepts the request once its address side is idle and the run queue has
                     // room; the run is queued (the run thread starts it when its patch is in) and the strip iteration moves on.
-                    // The intra block copy keeps the serial handoff: ref_fetch first, the ring loader after it (they share
-                    // mc_filt's patch write port), the run queued once both are in.
+                    // A block copy's rows on the chip come through the loader instead (ff_take); with rows from both, ref_fetch goes
+                    // first and the loader's request takes the patch and queues the run.
                     if (lb_acc) begin lb_req_valid <= 1'b0; bst <= B_MC_NEXT; end      // the chroma lane has the strip and its run
-                    if (rf_req_valid && rf_req_ready && !pq_full) begin
-                        rf_req_valid <= 1'b0; rf_wait <= 1'b0; acc_cnt <= acc_cnt + 3'd1; pbuf <= !pbuf;
-                        if (mc_ibc) begin ibc_acc <= 1'b1; ibc_seq <= acc_cnt; end
-                        else begin
-                            pq_has_rf[pq_t[0]] <= 1'b1; pq_seq[pq_t[0]] <= acc_cnt; pq_buf[pq_t[0]] <= pbuf; pq_last[pq_t[0]] <= 1'b0; pq_slot[pq_t[0]] <= cur_slot;
-                            pq_chase[pq_t[0]] <= mc_warp || ((sc_xs == 12'd1024) && (sc_ys == 12'd1024)); pq_trim[pq_t[0]] <= mc_trim;
-                            pq_l[pq_t[0]] <= mc_l; pq_warp[pq_t[0]] <= mc_warp; pq_sw[pq_t[0]] <= mc_sw; pq_sh[pq_t[0]] <= mc_sh;
-                            pq_i0[pq_t[0]] <= u_i0; pq_i1[pq_t[0]] <= u_i1; pq_xf0[pq_t[0]] <= mc_xf0; pq_yf0[pq_t[0]] <= mc_yf0; pq_xs[pq_t[0]] <= sc_xs; pq_ys[pq_t[0]] <= sc_ys;
-                            pq_wa[pq_t[0]] <= w_al[mc_l]; pq_wb[pq_t[0]] <= w_be[mc_l]; pq_wg[pq_t[0]] <= w_ga[mc_l]; pq_wd[pq_t[0]] <= w_de[mc_l]; pq_wsx[pq_t[0]] <= mc_wsx; pq_wsy[pq_t[0]] <= mc_wsy;
-                            pq_mode[pq_t[0]] <= mc_mode; pq_wt0[pq_t[0]] <= mc_wt0; pq_wt1[pq_t[0]] <= mc_wt1;
-                            pq_px[pq_t[0]] <= mc_px; pq_py[pq_t[0]] <= mc_py; pq_bx[pq_t[0]] <= mc_bx; pq_by[pq_t[0]] <= mc_by; pq_pl[pq_t[0]] <= mc_pl;
-                            pq_sx[pq_t[0]] <= mc_sx; pq_sy[pq_t[0]] <= mc_sy;
-                            pq_ob_active[pq_t[0]] <= ob_active; pq_ob_pass[pq_t[0]] <= ob_pass; pq_ob_mlen[pq_t[0]] <= ob_mlen;
-                            pq_ii_active[pq_t[0]] <= ii_active; pq_ii_wedge[pq_t[0]] <= ii_wedge; pq_ii_mode[pq_t[0]] <= ii_mode; pq_ii_lsh[pq_t[0]] <= ii_lsh;
-                            pq_mb_active[pq_t[0]] <= mb_active; pq_mb_diff[pq_t[0]] <= mb_diff; pq_post[pq_t[0]] <= mc_post; pq_mask_type[pq_t[0]] <= b.mask_type;
-                            pq_t <= pq_t + 2'd1;
-                            bst <= B_MC_NEXT;
-                        end
+                    if (rows_out > ibc_row) ibc_wait <= 1'b0;
+                    if (rf_take) begin
+                        rf_req_valid <= 1'b0; acc_cnt <= acc_cnt + 3'd1;
+                        ff_req_valid <= ibc_mixed;
                     end
-                    if (mc_ibc) begin
-                        logic rf_in;
-                        logic [2:0] d;
-                        d = done_cnt - ibc_seq;
-                        rf_in = !ibc_has_rf || (ibc_acc && (d == 3'd1 || d == 3'd2));       // the DDR rows are written (the writer is idle)
-                        if (ff_done) ff_wait <= 1'b0;
-                        if (ff_req_valid && ff_req_ready) ff_req_valid <= 1'b0;
-                        if (ff_pend && rf_in) begin ff_req_valid <= 1'b1; ff_pend <= 1'b0; end
-                        if (rf_in && !ff_pend && !ff_req_valid && !(ff_wait && !ff_done) && !pq_full) begin
-                            pq_has_rf[pq_t[0]] <= ibc_has_rf; pq_seq[pq_t[0]] <= ibc_seq; pq_buf[pq_t[0]] <= ibc_buf; pq_last[pq_t[0]] <= 1'b0; pq_slot[pq_t[0]] <= cur_slot;
-                            pq_chase[pq_t[0]] <= 1'b0; pq_trim[pq_t[0]] <= 2'b00;
-                            pq_l[pq_t[0]] <= mc_l; pq_warp[pq_t[0]] <= mc_warp; pq_sw[pq_t[0]] <= mc_sw; pq_sh[pq_t[0]] <= mc_sh;
-                            pq_i0[pq_t[0]] <= u_i0; pq_i1[pq_t[0]] <= u_i1; pq_xf0[pq_t[0]] <= mc_xf0; pq_yf0[pq_t[0]] <= mc_yf0; pq_xs[pq_t[0]] <= sc_xs; pq_ys[pq_t[0]] <= sc_ys;
-                            pq_wa[pq_t[0]] <= w_al[mc_l]; pq_wb[pq_t[0]] <= w_be[mc_l]; pq_wg[pq_t[0]] <= w_ga[mc_l]; pq_wd[pq_t[0]] <= w_de[mc_l]; pq_wsx[pq_t[0]] <= mc_wsx; pq_wsy[pq_t[0]] <= mc_wsy;
-                            pq_mode[pq_t[0]] <= mc_mode; pq_wt0[pq_t[0]] <= mc_wt0; pq_wt1[pq_t[0]] <= mc_wt1;
-                            pq_px[pq_t[0]] <= mc_px; pq_py[pq_t[0]] <= mc_py; pq_bx[pq_t[0]] <= mc_bx; pq_by[pq_t[0]] <= mc_by; pq_pl[pq_t[0]] <= mc_pl;
-                            pq_sx[pq_t[0]] <= mc_sx; pq_sy[pq_t[0]] <= mc_sy;
-                            pq_ob_active[pq_t[0]] <= ob_active; pq_ob_pass[pq_t[0]] <= ob_pass; pq_ob_mlen[pq_t[0]] <= ob_mlen;
-                            pq_ii_active[pq_t[0]] <= ii_active; pq_ii_wedge[pq_t[0]] <= ii_wedge; pq_ii_mode[pq_t[0]] <= ii_mode; pq_ii_lsh[pq_t[0]] <= ii_lsh;
-                            pq_mb_active[pq_t[0]] <= mb_active; pq_mb_diff[pq_t[0]] <= mb_diff; pq_post[pq_t[0]] <= mc_post; pq_mask_type[pq_t[0]] <= b.mask_type;
-                            pq_t <= pq_t + 2'd1;
-                            if (!ibc_has_rf) pbuf <= !pbuf;
-                            bst <= B_MC_NEXT;
-                        end
+                    if (ff_take) begin ff_req_valid <= 1'b0; ff_acc_cnt <= ff_acc_cnt + 3'd1; end
+                    if ((rf_take && !ibc_mixed) || ff_take) begin
+                        pbuf <= !pbuf;
+                        pq_has_rf[pq_t[0]] <= rf_take; pq_seq[pq_t[0]] <= rf_take ? acc_cnt : ff_acc_cnt; pq_buf[pq_t[0]] <= pbuf; pq_last[pq_t[0]] <= 1'b0; pq_slot[pq_t[0]] <= cur_slot;
+                        // (a block copy with a half sample in y has rows nobody writes: its run cannot follow the writer)
+                        pq_chase[pq_t[0]] <= rf_take && (mc_warp || ((sc_xs == 12'd1024) && (sc_ys == 12'd1024))) && !(mc_ibc && !mc_trim[1]); pq_trim[pq_t[0]] <= mc_trim;
+                        pq_l[pq_t[0]] <= mc_l; pq_warp[pq_t[0]] <= mc_warp; pq_sw[pq_t[0]] <= mc_sw; pq_sh[pq_t[0]] <= mc_sh;
+                        pq_i0[pq_t[0]] <= u_i0; pq_i1[pq_t[0]] <= u_i1; pq_xf0[pq_t[0]] <= mc_xf0; pq_yf0[pq_t[0]] <= mc_yf0; pq_xs[pq_t[0]] <= sc_xs; pq_ys[pq_t[0]] <= sc_ys;
+                        pq_wa[pq_t[0]] <= w_al[mc_l]; pq_wb[pq_t[0]] <= w_be[mc_l]; pq_wg[pq_t[0]] <= w_ga[mc_l]; pq_wd[pq_t[0]] <= w_de[mc_l]; pq_wsx[pq_t[0]] <= mc_wsx; pq_wsy[pq_t[0]] <= mc_wsy;
+                        pq_mode[pq_t[0]] <= mc_mode; pq_wt0[pq_t[0]] <= mc_wt0; pq_wt1[pq_t[0]] <= mc_wt1;
+                        pq_px[pq_t[0]] <= mc_px; pq_py[pq_t[0]] <= mc_py; pq_bx[pq_t[0]] <= mc_bx; pq_by[pq_t[0]] <= mc_by; pq_pl[pq_t[0]] <= mc_pl;
+                        pq_sx[pq_t[0]] <= mc_sx; pq_sy[pq_t[0]] <= mc_sy;
+                        pq_ob_active[pq_t[0]] <= ob_active; pq_ob_pass[pq_t[0]] <= ob_pass; pq_ob_mlen[pq_t[0]] <= ob_mlen;
+                        pq_ii_active[pq_t[0]] <= ii_active; pq_ii_wedge[pq_t[0]] <= ii_wedge; pq_ii_mode[pq_t[0]] <= ii_mode; pq_ii_lsh[pq_t[0]] <= ii_lsh;
+                        pq_mb_active[pq_t[0]] <= mb_active; pq_mb_diff[pq_t[0]] <= mb_diff; pq_post[pq_t[0]] <= mc_post; pq_mask_type[pq_t[0]] <= b.mask_type;
+                        pq_t <= pq_t + 2'd1;
+                        bst <= B_MC_NEXT;
                     end
                 end
                 B_MC_NEXT: begin
@@ -2180,8 +2152,8 @@ module recon_top
         endcase
         // (outside the case: a block's last run is written in R_ADD_LAST4, or in the next block's R_SETUP)
         if (a_valid) begin fb16_we = 1'b1; fb16_plane = aadd_pl_r; fb16_x = aadd_x_r; fb16_y = aadd_y_r; fb16_wdata = add_r; fb16_be = abe_r; end
-        // intra block copy: the ring loader's reads on the MC path own the read port while the transform FSM is idle
-        if (ff_fb_re) begin fb_edge = 1'b0; fb_re = 1'b1; fb_r16 = 1'b0; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
+        // intra block copy: the loader's reads on the MC path own the read port while the transform FSM is idle
+        if (ff_fb_re) begin fb_edge = 1'b0; fb_re = 1'b1; fb_r16 = 1'b1; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
         // motion compensation output: 4 samples at (strip origin + out_x, + out_y); a 2-wide unit at an x offset of 2
         // within its 4-group is lane-shifted (the frame memory's 4-wide port is aligned)
         mc_ox = r_px + PXW'(mc_out_x);
@@ -2213,11 +2185,9 @@ module recon_top
         if (ob_rd_v) begin sh_kind = 3'd5; sh_be = 16'(ob_a_be) << {ob_a_x[3:2], 2'b00}; end
         else if (ff_fb_re) begin
             sh_kind = 3'd4;
-            // the loader fills the eight-tap filter's whole patch, (w + 7) x (h + 7); a block copy's vector is whole or, in chroma,
-            // half samples (two taps), so the filter uses w or w + 1 columns and h or h + 1 rows of it
             // none of it when the vector is not allowed: the patch is grey (mc_ibad)
-            for (int l = 0; l < 4; l++) sh_be[{ff_fb_x[3:2], 2'(l)}] = !mc_ibad && (g_inter.u_ff.r >= 7'd3) && (g_inter.u_ff.r < 7'd3 + rf_h + 7'(mc_yf0[9:6] != 4'd0))
-                && ($signed(17'({1'b0, ff_fb_x[FBX-1:2], 2'(l)})) >= rf_x0) && ($signed(17'({1'b0, ff_fb_x[FBX-1:2], 2'(l)})) < rf_x0 + 17'(rf_w) + 17'(mc_xf0[9:6] != 4'd0));
+            for (int l = 0; l < 16; l++) sh_be[l] = !mc_ibad && (17'({ff_fb_x[FBX-1:4], 4'(l)}) >= 17'(FBX'(g_inter.u_ff.sh_x0)))
+                                                    && (17'({ff_fb_x[FBX-1:4], 4'(l)}) < 17'(FBX'(g_inter.u_ff.sh_x0)) + 17'(g_inter.u_ff.sh_n));
         end else if (rs == R_EDGE && fb_re) begin
             sh_kind = 3'd0;
             if (ek < n_above && have_a_r) begin
@@ -2230,6 +2200,34 @@ module recon_top
         end else if (rs == R_ADD) begin
             sh_kind = 3'd3;
             for (int l = 0; l < 16; l++) sh_be[l] = (PXW'({fb_x[FBX-1:4], 4'(l)}) >= t.x) && (PXW'({fb_x[FBX-1:4], 4'(l)}) < t.x + PXW'(tw_px));
+        end
+    end
+`endif
+    assign fb_ibc = ff_fb_re;
+`ifndef SYNTHESIS
+    // where the block copies' clocks go (simulation only; dec_top prints it with its frame line)
+    int ib_n [3]; int ib_smp, ib_rd, ib_blk, ib_st [9], ib_all; bst_t ib_bst;
+    // 0 waits for the blocks before it, 1 set-up of the strips, 2 a request waits for ref_fetch, 3 .. for the loader, 4 .. for the
+    // other of the two to finish, 5 .. for room in the queue or a patch buffer, 6 the block's last runs, 7 a request taken, 8 waits for a row to reach DRAM
+    always_ff @(posedge clk) begin
+        ib_bst <= bst;
+        if (rst) begin ib_n <= '{default: 0}; ib_st <= '{default: 0}; ib_smp <= 0; ib_rd <= 0; ib_blk <= 0; ib_all <= 0; end
+        else begin
+            if (ff_fb_re) ib_rd <= ib_rd + 1;
+            if (ff_take) begin ib_n[ibc_mixed ? 2 : 0] <= ib_n[ibc_mixed ? 2 : 0] + 1; ib_smp <= ib_smp + int'(rf_w) * int'(ff_r_hi - ff_r_lo); end
+            if (rf_take && mc_ibc && !ibc_mixed) ib_n[1] <= ib_n[1] + 1;
+            if (bst == B_MC_INIT && ib_bst != B_MC_INIT && b.intrabc) ib_blk <= ib_blk + 1;
+            if (int'(bst) >= int'(B_MC_INIT) && ((bst == B_MC_INIT) ? b.intrabc : mc_ibc)) begin
+                ib_all <= ib_all + 1;
+                if (bst == B_MC_INIT) ib_st[0] <= ib_st[0] + 1;
+                else if (bst == B_MC_DRAIN) ib_st[6] <= ib_st[6] + 1;
+                else if (bst != B_MC_FETCH) ib_st[1] <= ib_st[1] + 1;
+                else if (rf_take || ff_take) ib_st[7] <= ib_st[7] + 1;
+                else if (rf_req_valid && ibc_wait) ib_st[8] <= ib_st[8] + 1;
+                else if (pq_full || (ff_req_valid && rf_idle && g_inter.mc_buf_busy[pbuf])) ib_st[5] <= ib_st[5] + 1;
+                else if (rf_req_valid) ib_st[ff_idle ? 2 : 4] <= ib_st[ff_idle ? 2 : 4] + 1;
+                else ib_st[rf_idle ? 3 : 4] <= ib_st[rf_idle ? 3 : 4] + 1;
+            end
         end
     end
 `endif
@@ -2283,9 +2281,9 @@ module recon_top
     generate if (1) begin : g_hb_mc
         always_ff @(posedge clk)
             if (busy && rc_hb[17:0] == 18'd0 && bst == B_MC_FETCH)
-                $display("[rc]   mc_fetch: ibc %0d | rf req_valid %0d ready %0d wait %0d done %0d st %0d rows [%0d,%0d) x0 %0d y0 %0d w %0d h %0d | ff req_valid %0d ready %0d pend %0d wait %0d done %0d st %0d rows [%0d,%0d)",
-                         mc_ibc, rf_req_valid, rf_req_ready, rf_wait, rf_done, g_inter.u_rf.st, rf_r_lo, rf_r_hi, rf_x0, rf_y0, rf_w, rf_h,
-                         ff_req_valid, ff_req_ready, ff_pend, ff_wait, ff_done, g_inter.u_ff.st, ff_r_lo, ff_r_hi);
+                $display("[rc]   mc_fetch: ibc %0d | rf req_valid %0d ready %0d asked %0d done %0d st %0d rows [%0d,%0d) x0 %0d y0 %0d w %0d h %0d | loader req_valid %0d ready %0d asked %0d done %0d reads %0d rows [%0d,%0d)",
+                         mc_ibc, rf_req_valid, rf_req_ready, acc_cnt, done_cnt, g_inter.u_rf.st, rf_r_lo, rf_r_hi, rf_x0, rf_y0, rf_w, rf_h,
+                         ff_req_valid, ff_req_ready, ff_acc_cnt, ff_done_cnt, g_inter.u_ff.act, ff_r_lo, ff_r_hi);
     end endgenerate
 `endif
     assign mi_tx_plane = t.plane; assign mi_tx_sz = t.txsz;
