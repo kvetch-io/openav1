@@ -201,6 +201,10 @@ and 288 lines divide by both.
   planes may meet in one. Then one waits in `fc_out`'s FIFO, or the deal is made by bank. **How often, and what it costs, is being counted** (`tb/fb2_probe.sv`, `tools/fb2_ports.py`). On two small clips
   (10 bit with every filter; super-resolution) one clock in three with writes has both in one bank, one in six with V's banks swapped. Dealt by bank, `fc_out`'s FIFOs get 47 deep of 64. The 4K frame is still
   running; the cost in clocks for a frame comes from it.
+- **V's banks swapped (bank = x / 4, inverted for V): take it, it is free on the read side.** U and V come at the same column, so written together they always meet in one bank (all 9,434 such clocks of the two clips); swapped, never.
+  Luma still meets a chroma plane in half the cases (6,002 of 11,970 clocks in the one, 2,788 of 6,042 in the other). The flush reads one plane at a time, the groups at x and x + 4 with x a multiple of 8: one from each bank,
+  swapped or not. The two halves of V's data change places. Each memory holds one plane, so that is a crossing of wires at V's memories, no gate (read, not synthesised). K60-263's new flush engine keeps the rule: agreed with its author,
+  and its bench checks x. Its reads come denser, so the count has to be made again with it.
 - **Single port may be possible**: the flush reads rows that are final and the chain writes later ones, so one memory should never be read and written in the same clock, if rows are released in
   whole memories (4 lines luma, 8 chroma). A ring released by what a band wrote ends 19 lines above the row and would have to round. The same count will show it at 4K: in the two small clips the flush never read while the chain wrote, so they say nothing about it.
 
@@ -278,7 +282,7 @@ that exists only for s70's distances would be waste at s29.** Shapes at s29 are 
   | engines two and two, left and right of `teg` and `hst` (`--pairs`, searched) | 3.3 % / 2.5 | **0.2 % / 1.5** |
 
   The best placement takes a sixth off; the copies take off nine tenths, in every plan. A register that all four engines read must pass all four, wherever they stand.
-  With the copies in, the last plan is the better one, half the crowding for the same clock (one pair over 3.03 ns with slow wires, none with fast). **It is the standing plan from the next numbers on.**
+  With the copies in, the last plan is the better one, half the crowding for the same clock (one pair over 3.03 ns with slow wires, none with fast). **The router says the opposite** (section 7, item 1): three times this plan's overflow. The estimate spreads wires over whole channels and does not see the pins; do not choose a placement by it alone.
 - **Power**: ASSUMED, not designed. A ring of 60 um, straps on metal9 and metal10 over the whole die, down to each block's own metal4
   straps and across each memory. OpenROAD-flow-scripts' standard grid also takes metal7 inside blocks; here it must not, or the top loses
   that layer for its wires. No voltage-drop figure exists.
@@ -381,7 +385,41 @@ Order:
    channels of 100 um, metal5 / 6 open over memories. 15,541 nets, 33.9 m of wire, 20 minutes, 13 GB. After its three rounds of removing overflow 100,265 wires too many are left, summed
    over the grid cells: 0.85 % of what the wires use (9 % of the tracks). 89 % of it is on metal5 and 6. At the worst spots 10 wires want 7 tracks of a cell of 2.85 um. They lie beside `teg`, where
    the wires between it and `ts0` and `ts3` and the ones from `hst` to the engines share the channel, and round `uch`, `vch` and their `mi_store`s (the report lists 20,000 places,
-   not all). As it stands, detailed routing would leave shorts there. The plan in pairs, which the estimate gives half the crowding, was not routed yet. In its LEF a hardened part's own share of metal5 / 6 is one piece in its middle.
+   not all). As it stands, detailed routing would leave shorts there. 
+   **Fourth try, the engines in pairs (`--pairs`): worse.** The same nets, tracks and three rounds:
+
+   | | this plan | in pairs |
+   |---|---:|---:|
+   | overflow left, wires summed over grid cells | **100,265** | 290,915 |
+   | of what the wires use | 0.85 % | 2.3 % |
+   | on metal5 / 6 / 7 / 8, thousands | 33 / 56 / 5 / 6 | 6 / 253 / 10 / 22 |
+   | wire | 33.9 m | 36.5 m |
+
+   Placement alone does not clear metal5 and 6. In pairs, all that `hst` exchanges with the south edge (829 wires to the DRAM and host pins) and with two of the engines runs up and down through `teg`, on metal6.
+
+   **Where this plan's overflow is, and what would relieve it** (`tools/chip_floor_overflow.py`; shares of the 20,000 places the report lists, so not of everything; the last column is reasoned, not routed):
+
+   | place | share | wires | relief |
+   |---|---:|---|---|
+   | over `uch` and `vch` | 37 % | their own to and from `miu`, `miv` | **pins moved.** The tool puts all pins of a copied block on one side, the left one; the `mi_store`s are on the right. The side only has to be the same in both copies, wire by wire: pins to `miu` / `miv` on the right |
+   | `lb`'s left part and the channel to `ts0` | 14 % | `ts0` to `teg` | `teg` begins above `ts0`: fewer wires (below), or `teg` as a narrow strip along all four engines, with `lb` to its right |
+   | `ycdef` | 8 % | `ts3` to `teg` | the same at the other end |
+   | `teg` | 11 % | all four engines to `teg` | fewer wires |
+   | the channel beside the engines | about 15 % | `hst` to all four engines, 576 | a wider channel (100 um has about 250 tracks up and down for them on metal6 and 8), or fewer wires |
+   | `itx` | 6 % | `ip` to and from reconstruction | `ip` beside `rcg` |
+
+   **The 1,091 wires from each engine to `teg`**, by name in the netlist of 32dbc94:
+
+   | | wires | does each engine need its own? |
+   |---|---:|---|
+   | block record `blk_rec` | 637 | yes, all four write at once. But one record a block: sent in two clocks it is 319. The least distance between two records, and the order with the transform record behind it, are not checked |
+   | CDF rows read back `rb_data` | 246 | **no.** One engine is read at a time, between tiles, and the row leaves for DRAM 64 bits a clock. 62 wires in four clocks, or one bus passed from engine to engine |
+   | restoration unit `lr_rec` | 84 | yes, but rarely used: could take two clocks |
+   | transform record, coefficients | 85 | yes, every clock |
+   | the rest | 39 | |
+
+   Read-back in four clocks and the block record in two make 1,091 about 590. In the bundle to all four engines, 246 of the 576 are CDF rows for the load (`def_data`), which arrive from DRAM 64 bits a clock:
+   62 wires would do there too. The motion field's 224 are needed as they are. In its LEF a hardened part's own share of metal5 / 6 is one piece in its middle.
 2. **Synthesis of the decoder after the memory work** (80 GB, one job; hours). Everything below needs it, or it hardens memories that are
    about to go. Until then steps 3 and 4 can be rehearsed on blocks that do not change.
 3. **`rs` and `miu`**: small in cells, mostly macros. They test the macro array flow, which nothing has tested yet.
