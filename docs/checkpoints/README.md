@@ -29,6 +29,9 @@ It reads what main Claw's card run and one whole-decoder chip run left behind, a
 - **size**: NAND2-equivalents of logic, flip-flops, SRAM and ROM macro bits (`tools/chip_figures.py`'s total).
 - **margin_k4**: reach / the larger need at k = 4. Above 1 the RTL before layout is fast enough for both clips with
   four pictures of buffer; the target Claw proposed to Jonah (not confirmed by him) is 30 % to spare after layout.
+- **tpe** (last column): the tile columns an engine takes in turn in the *chip run*. All rows up to 32dbc94 are 1. The
+  card images were 1 as well, except the one of 32dbc94, which is 2: that row's need was counted with two and its reach
+  and size were made with one. `bin/chip_synth.sh decoder` has `TPE=2` since 2026-12-25.
 
 The two figures come from different places on purpose: the need is clocks per frame, which the card measures at any
 clock, and the reach is the chip netlist's. What the need ignores (DRAM latency in chip clocks, the host's byte

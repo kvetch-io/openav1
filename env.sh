@@ -6,7 +6,8 @@ case "$(uname -m)" in
   aarch64) _openav1_lib=aarch64-linux-gnu ;;
   *)       _openav1_lib=. ;;
 esac
-# system verilator/yosys (apt) win; the OSS CAD Suite (yosys + slang, used for synthesis) is appended
+# The OSS CAD Suite (Verilator; yosys + slang, used for synthesis) is appended, so a system yosys (apt) wins on the PATH.
+# apt.sh installs no Verilator; tb/runner.py and tools/lint_all.sh take the suite's first even where one is installed
 # bin/: the launchers of the build machine (gate rung, card image, nightly: bin/README.md)
 export PATH="$OPENAV1_ROOT/bin:$OPENAV1_ROOT/prefix-trace/bin:$PATH:$OPENAV1_ROOT/toolchain/oss-cad-suite/bin"
 export LD_LIBRARY_PATH="$OPENAV1_ROOT/prefix-trace/lib/$_openav1_lib:$OPENAV1_ROOT/prefix-trace/lib:${LD_LIBRARY_PATH:-}"

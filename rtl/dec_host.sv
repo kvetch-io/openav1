@@ -1,7 +1,7 @@
 // Host interface for the FPGA builds: an AXI4-Lite register file around dec_top, so that software on the PS
-// (or a JTAG master) drives the decoder the way tb/test_dec_top.py does: headers and CDF defaults written
-// into registers, tile bytes pushed into a FIFO, stage starts pulsed, done bits polled, the picture read back
-// one sample at a time through the frame memory's host port. Everything runs on clk (the AXI clock is the
+// (or a JTAG master) drives the decoder the way tb/test_dec_host_inter.py does: headers and CDF defaults written
+// into registers, tile bytes pushed into a FIFO, the frame and its tiles started, done bits polled. The picture
+// leaves by the row flush alone, into external memory. Everything runs on clk (the AXI clock is the
 // decoder clock; the PS side's own clock domain crossing is in its interconnect). Register map (byte offsets,
 // 32-bit words; the words of a wide field are little-endian: word 0 = bits 31:0):
 //   0x000 ID        R   32'hA71D_0001
@@ -35,7 +35,9 @@
 //                       format, tile columns) or outside a frame, 3 an inter feature reconstruction does not have. The bus:
 //                       4 a reference read, 5 a frame-state load, 6 a motion-projection read, 7 a picture row's write,
 //                       8 a sideband write, 9 a CDF save's write. The host: 10 the tile FIFO overflowed or took a push with
-//                       a partial strobe. Bits 0 - 6 are also STATUS bit 2
+//                       a partial strobe. Bits 0 - 6 are also STATUS bit 2. START bit 1 clears them all but 5 and 6, which take
+//                       what the loads before it left, and 10, which stands for the frame that starts if the access came
+//                       while no frame ran. No soft reset is needed between two frames for the second one's errors to show
 //   0x1E4 PERF_VAL  R   clocks reconstruction spent in that state since the decoder's last reset
 //   0x01C DATA1     W   push one tile byte [7:0]        0x020 DATA4  W  push four bytes, [7:0] first (into the FIFO of
 //                       lane CTRL[26:24]; STATUS bits 13 / 14 and [31:16] describe that lane's FIFO; CDF read-back too)
@@ -84,8 +86,8 @@
 //   0x1C4 FS_MV_LO / 0x1C8 FS_MV_HI    RW  MV area base (40-bit); 0x1CC FS_MV_ROWB  RW  bytes per 8x8 line (multiple of 8)
 //   0x1D0 FS_SEG_LO / 0x1D4 FS_SEG_HI  RW  segment-id area base;  0x1D8 FS_SEG_ROWB RW  bytes per 4x4 line (multiple of 8)
 //   0x1DC FS_STATUS  R   bit 0 sideband or CDF save busy (after frame done: until the frame's last row is written), 1 sideband error (BRESP), 2 load busy, 3 load done (sticky), 4 load error,
-//                       5 save busy, 6 save done (sticky), 7 save error, 8 a reference read failed on the AXI bus (sticky, also
-//                       ERR bit 4), [23:16] sideband rows written since the frame start
+//                       5 save busy, 6 save done (sticky), 7 save error, 8 a reference read failed on the AXI bus (until the next
+//                       frame start or reset, also ERR bit 4), [23:16] sideband rows written since the frame start
 //   Frame-state loader / CDF save (rtl/fs_load.sv, stage B): START bit 6 loads the segment map and / or the CDF rows from
 //   the reference slot's areas (before the frame's first tile); START bit 7 saves lane SV_ENG's CDF rows to SV_CDF
 //   (after the context tile's row, before the next tile row starts):
@@ -121,7 +123,7 @@ module dec_host
     parameter int SB128 = 0,                 // 1: the window build takes 128x128 superblocks (dec_top SB128; CFG bit 1)
     parameter int TE = 1,                     // tile engines (dec_top TE; CFG[27:24]): the tile columns of a tile row decoded at once
     parameter int REF_RING = 16,             // ref_fetch line buffers (dec_top REF_RING)
-    parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (dec_top HW8, K60-153)
+    parameter int HW8 = 0,                   // 0: reference patches four words a cycle; 1, 2: eight (dec_top HW8)
     parameter int TPE = 1,                   // tile columns an engine can take in turn, 1 or 2 (dec_top TPE; CFG[31:28] + 1)
     parameter int FL_RDSTALL = 0,            // simulation only: the row flush's reads of the final picture are refused in n of 16 clocks, as a memory with
                                              // one port for both sides would (nothing in the decoder refuses one today; K60-263)
@@ -368,11 +370,10 @@ module dec_host
         .m_rf_axi_rdata, .m_rf_axi_rresp, .m_rf_axi_rlast, .m_rf_axi_rvalid(rf_rvalid), .m_rf_axi_rready,
         .m_rf2_axi_araddr(rf2_araddr), .m_rf2_axi_arlen(rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid(rf2_arvalid), .m_rf2_axi_arready(rf2_arready),
         .m_rf2_axi_rdata, .m_rf2_axi_rresp, .m_rf2_axi_rlast, .m_rf2_axi_rvalid(rf2_rvalid), .m_rf2_axi_rready,
-        .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .unsupported(), .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
+        .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
         .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
-        .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
         .fl_re(frd_re), .fl_plane(frd_plane), .fl_x(frd_x), .fl_y(frd_y), .fl_rdata8(frd_data8),
         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
     );
@@ -387,6 +388,8 @@ module dec_host
     localparam int FD = 1 << FIFO_LW;
     logic               push;
     logic [33:0]        push_d;
+    logic               badw_ev;                             // f_badw's cause, one clock
+    logic [NL-1:0]      ovf_e;                               // a word pushed into a full FIFO, now
     logic               f_ovf, f_badw;                       // overflow (any engine) / partial-strobe push: both STATUS bit 14
     logic [NL-1:0]      f_ovf_e, f_empty_e;
     logic [NL-1:0]      eos_e;                               // end of stream per lane: set by a CTRL write with bit 8 for the
@@ -409,6 +412,7 @@ module dec_host
         logic [1:0]         ow_n, ow_i;
         logic               take, ow_done, fetch, push_e;
         assign push_e  = push && (lane_sel == LW'(e));
+        assign ovf_e[e] = push_e && f_full;
         assign f_empty = (wptr == rptr);
         assign f_full  = (wptr[FIFO_LW-1:0] == rptr[FIFO_LW-1:0]) && (wptr[FIFO_LW] != rptr[FIFO_LW]);
         assign f_free_e[e] = (FIFO_LW + 1)'(FD) - (wptr - rptr);
@@ -631,13 +635,21 @@ module dec_host
 
     // The errors of a frame, held: a cause may be up for a few clocks only, and the host looks once, at the frame's end. A
     // cause that is itself held somewhere counts when it rises: the start clears ERR in the clock after START, and nothing of
-    // the frame before comes back. Bits 5 and 6 are the exception: the frame's own loads run before its start, and each
-    // load clears its error itself.
-    logic [10:0] err_in, err_was;
-    assign err_in = {f_ovf || f_badw, sv_err, fs_err, dma_err, dec_err};
+    // the frame before comes back. Bits 5 and 6 are the exception: the frame's own loads run before its start, so the start
+    // leaves a load's error standing (without a clock at 0: a host that reads right after START must not miss it), and
+    // each load clears its error itself.
+    // Bit 10 is an access of the host's, which can come between two frames as well: it counts as an event (STATUS
+    // bit 14 stays up as it did), and one that comes while no frame runs also goes to the frame that starts next.
+    logic [9:0]  err_in, err_was;
+    logic        err10_next;                                  // an access between two frames was wrong: the next frame's error
+    logic        ovf_ev;
+    assign err_in = {sv_err, fs_err, dma_err, dec_err};
+    assign ovf_ev = |ovf_e && !start[0];
     always_ff @(posedge clk) begin
-        err_was <= rst ? '0 : err_in;
-        err     <= (rst || start[1]) ? '0 : err | (err_in & ~(err_was & ~11'h060));
+        err_was    <= rst ? '0 : err_in;
+        err[9:0]   <= rst ? '0 : start[1] ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060));
+        err[10]    <= !rst && (badw_ev || ovf_ev || (start[1] ? err10_next : err[10]));
+        err10_next <= !rst && !start[1] && (err10_next || ((badw_ev || ovf_ev) && !frame_busy));
     end
 
     // ---------------------------------------------------------------- AXI4-Lite slave
@@ -672,7 +684,7 @@ module dec_host
             for (int i = 0; i < 8; i++) def_w[i] <= '0;
             for (int i = 0; i < 16; i++) begin hdr_w[i] <= '0; rh_w[i] <= '0; lh_w[i] <= '0; ch_w[i] <= '0; end
             for (int i = 0; i < 64; i++) ih_w[i] <= '0;
-            start <= '0; push <= 1'b0; def_we <= 1'b0; f_badw <= 1'b0; rb_en <= 1'b0; rb_l1 <= 1'b0;
+            start <= '0; push <= 1'b0; def_we <= 1'b0; f_badw <= 1'b0; badw_ev <= 1'b0; rb_en <= 1'b0; rb_l1 <= 1'b0;
             dma_cfg <= '0;
             fs_cfg <= '0; fs_mv_base <= '0; fs_seg_base <= '0; fs_mv_rowb <= '0; fs_seg_rowb <= '0; perf_sel <= 7'd0;
             ld_cfg_r <= '0; ld_seg_base <= '0; ld_seg_rowb <= '0; ld_cdf_base <= '0; sv_cdf_base <= '0; sv_eng <= '0;
@@ -681,7 +693,7 @@ module dec_host
             for (int sl = 0; sl < 8; sl++) begin rs_w[sl] <= '0; rs_h[sl] <= '0; rs_xs[sl] <= 16'd16384; rs_ys[sl] <= 16'd16384; for (int pl = 0; pl < 3; pl++) begin rs_base[sl][pl] <= '0; rs_stride[sl][pl] <= '0; end end
             ref_slot_r <= '0; ref_cfg_r <= '0;
         end else begin
-            start <= '0; push <= 1'b0; def_we <= 1'b0;
+            start <= '0; push <= 1'b0; def_we <= 1'b0; badw_ev <= 1'b0;
             rb_en <= 1'b0; rb_l1 <= rb_en;
             if (rb_l1) begin for (int i = 0; i < 7; i++) def_w[i] <= rb_data[32*i +: 32]; def_w[7] <= 32'(rb_data[245:224]); end
             if (ctrl[0]) f_badw <= 1'b0;
@@ -698,8 +710,8 @@ module dec_host
                     10'h003: start <= w_d[7:0];
                     // a push must be one whole transfer: a narrow or split write (a byte-wise memcpy on the PS,
                     // first board run) is dropped and flagged like an overflow
-                    10'h007: begin if (w_s[0]) begin push <= 1'b1; push_d <= {2'd0, 24'd0, w_d[7:0]}; end else f_badw <= 1'b1; end
-                    10'h008: begin if (w_s == 4'hF) begin push <= 1'b1; push_d <= {2'd3, w_d}; end else f_badw <= 1'b1; end
+                    10'h007: begin if (w_s[0]) begin push <= 1'b1; push_d <= {2'd0, 24'd0, w_d[7:0]}; end else begin f_badw <= 1'b1; badw_ev <= 1'b1; end end
+                    10'h008: begin if (w_s == 4'hF) begin push <= 1'b1; push_d <= {2'd3, w_d}; end else begin f_badw <= 1'b1; badw_ev <= 1'b1; end end
                     10'h00B: begin def_addr_r <= w_d[CDF_AW-1:0]; if (w_d[31]) rb_en <= 1'b1; else def_we <= 1'b1; end
                     10'h00E: eng_mask_r <= w_d[NL-1:0];
                     default: ;

@@ -1,5 +1,7 @@
 # Prediction lookahead: more than two blocks in flight (K60-208, under K60-94)
 
+> **Built since (2026-12-25).** On main, and the default is `NBQ = 4`; the status below is of 2026-12-19.
+
 Status 2026-12-19: steps 1 to 4 of "The change" are built on branch `k60-208` behind the parameter `NBQ` (default 2:
 the decoder as it was, clock for clock); see "As built" at the end. Step 5, the marker test, the chip check and the
 card are open. The figures of the first sections are measurements of main a9ccca1 (and of the two candidates tried

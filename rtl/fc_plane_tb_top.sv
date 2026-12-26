@@ -65,17 +65,24 @@ module fc_plane_tb_top
     input  lr_rec_t     lr_rec
 );
     logic [MIW-1:0] rd_row, rd_col, rd2_row, rd2_col, txr_row, txr_col;
-    mi_lf_t         rd_info, rd2_info;
-    logic [1:0]     txr_plane, lrr_plane;
+    mi_lf_t         rd_info;
+    logic           rd2_skip;
     logic [4:0]     txr_sz;
     logic [SBW-1:0] cdr_row64, cdr_col64, lrr_row, lrr_col;
     logic [3:0]     cdr_val;
     lr_rec_t        lrr_rec;
-    mi_store u_mi (.clk, .rst, .blk_we, .blk_r, .blk_c, .blk_bw4, .blk_bh4, .blk_data, .blk_busy,
-                   .tx_we, .tx_plane, .tx_row, .tx_col, .tx_w4, .tx_h4, .tx_sz, .tx_busy,
-                   .rd_row, .rd_col, .rd_info, .rd2_row, .rd2_col, .rd2_info, .txr_plane, .txr_row, .txr_col, .txr_sz,
-                   .cd_clr, .cd_we, .cd_row64, .cd_col64, .cd_sb128, .cd_mask, .cd_idx, .cdr_row64, .cdr_col64, .cdr_val,
-                   .lr_we, .lr_rec, .lrr_plane, .lrr_row, .lrr_col, .lrr_rec);
+    // the three planes' stores, written alike; the plane under test reads its own
+    mi_lf_t [2:0] m_info; logic [2:0] m_bb, m_tb, m_sk; logic [2:0][4:0] m_tx; logic [2:0][3:0] m_cd; lr_rec_t [2:0] m_lr;
+    for (genvar p = 0; p < 3; p++) begin : g_mi
+        mi_store #(.PL(p)) u_mi (.clk, .rst, .dlf_multi(lh.delta_lf_multi), .blk_we, .blk_r, .blk_c, .blk_bw4, .blk_bh4, .blk_data, .blk_busy(m_bb[p]),
+                   .tx_we, .tx_plane, .tx_row, .tx_col, .tx_w4, .tx_h4, .tx_sz, .tx_busy(m_tb[p]),
+                   .rd_row, .rd_col, .rd_info(m_info[p]), .rd2_row, .rd2_col, .rd2_skip(m_sk[p]),
+                   .txr_row, .txr_col, .txr_sz(m_tx[p]),
+                   .cd_clr, .cd_we, .cd_row64, .cd_col64, .cd_sb128, .cd_mask, .cd_idx, .cdr_row64, .cdr_col64, .cdr_val(m_cd[p]),
+                   .lr_we, .lr_rec, .lrr_row, .lrr_col, .lrr_rec(m_lr[p]));
+    end
+    assign blk_busy = m_bb[0]; assign tx_busy = m_tb[0]; assign rd_info = m_info[plane]; assign txr_sz = m_tx[plane];
+    assign rd2_skip = m_sk[0]; assign cdr_val = m_cd[0]; assign lrr_rec = m_lr[plane];     // (a chroma plane's CDEF asks for neither)
     localparam int RW = $clog2(NBMAX);
     logic [191:0] bmem [1 << (CW + RW)];
     logic         bk_re; logic [5:0] bk_row; logic [CW-1:0] bk_col; logic [191:0] bk_data;
@@ -85,8 +92,8 @@ module fc_plane_tb_top
     end
     fc_plane #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW)) u_fc (.clk, .rst, .hdr_i(hdr), .lh_i(lh), .ch_i(ch), .plane, .lf_on_i(lf_on), .cdef_on_i(cdef_on),
         .band_start_i(band_start), .row0_i(row0), .n_blk_i(n_blk), .n_col_i(n_col), .first_band_i(first_band), .last_band_i(last_band), .busy, .band_done, .err_ovf,
-        .bk_re, .bk_row, .bk_col, .bk_data, .rd_row, .rd_col, .rd_info, .txr_plane, .txr_row, .txr_col, .txr_sz,
-        .rd2_row, .rd2_col, .rd2_skip(rd2_info.skip), .cdr_row64, .cdr_col64, .cdr_val,
-        .yd_row, .yd_col, .yd, .dw_we, .dw_row, .dw_col, .dw_info, .cd_col(), .cd_hold(1'b0), .lrr_plane, .lrr_row, .lrr_col, .lrr_rec,
+        .bk_re, .bk_row, .bk_col, .bk_data, .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz,
+        .rd2_row, .rd2_col, .rd2_skip, .cdr_row64, .cdr_col64, .cdr_val,
+        .yd_row, .yd_col, .yd, .dw_we, .dw_row, .dw_col, .dw_info, .cd_col(), .cd_hold(1'b0), .lrr_row, .lrr_col, .lrr_rec,
         .out_hold, .out_valid, .out_line, .out_n4, .out_col, .out_y);
 endmodule

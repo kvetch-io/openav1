@@ -1,5 +1,7 @@
 # Decoder footprint on the U200 (K60-146, 2026-12-01)
 
+> **History (2026-12-25).** The FPGA image of 2026-12-01. Gates a block as of today: [code-tour.md](code-tour.md).
+
 Image `u200-k4bx80-3a22c6e` (80 MHz, MET), routed: 748,232 LUT (63.29 %), CLB 129,384 (87.55 %), 297,630 FF,
 block RAM 1,833 tiles (84.86 %), URAM 832 (86.67 %), DSP 2,175 (31.80 %) (`impl_util.rpt`). The decoder `u_dec`:
 658,359 LUT, 195,130 FF; CLB sites holding one of its cells 110,936 of 147,780 (75.07 %). Largest blocks:

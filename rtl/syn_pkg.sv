@@ -231,13 +231,12 @@ package syn_pkg;
     } blk_rec_t;
 
     // Per-4x4 motion information of the current frame (spec IsInters / RefFrames / Mvs / MiSizes as the MV
-    // stack needs them); "written this frame" is a separate bitmap in mv_mem, cleared per superblock row
+    // stack needs them); mv_mem keeps the part that is read again
     // Motion info of one 4x4 unit of the current frame (mv_mem): what the MV stack, the warp-sample and OBMC scans and
     // the inter neighbour contexts read back (spec IsInters / RefFrames / Mvs / YModes (two bits of it) / MiSizes /
-    // SkipModes / CompGroupIdxs / CompoundIdxs / InterpFilters / Above|LeftSegPredContext). 85 bits.
+    // SkipModes / CompGroupIdxs / CompoundIdxs / InterpFilters / Above|LeftSegPredContext). 88 bits; mv_mem stores 84 or 75 of them.
     typedef struct packed {
         logic        is_inter;                 // IsInters (intra block copy included)
-        logic        is_intrabc;
         logic [3:0]  ref0;                     // RefFrames[0]: 0 INTRA_FRAME, 1 .. 7 LAST_FRAME .. ALTREF_FRAME
         logic [3:0]  ref1;                     // RefFrames[1]: 15 = NONE
         logic signed [15:0] mv_row;            // Mvs[0] (|mv| < 1 << 14 by conformance; 16 bits hold it)

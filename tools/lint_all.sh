@@ -8,7 +8,8 @@ O=${1:-docs/warnings/lint}; mkdir -p $O
 F=$(grep -A3 "^files=" fpga/u200/build.sh | tr -d '"' | sed "s/files=//" | tr "\n" " "); L=""
 for f in $F; do [ -f rtl/$f.sv ] && L="$L rtl/$f.sv"; done
 IMG="-GFBX=11 -GFBY=11 -GFRAME_URAM=1 -GFRAME_WIN=5 -GFRAME_WIN2=3 -GSB128=1 -GREF_RING=16 -GITX_LANES=2 -GTE=2"
-run() { verilator --lint-only -Wall -Wno-fatal --top-module dec_host $2 -Irtl $L > $O/$1.txt 2>&1; echo "$1 rc=$? $(grep -oE "^%(Warning|Error)-?[A-Z_]*" $O/$1.txt | sort | uniq -c | tr -s " " | tr "\n" ";")"; }
+V=toolchain/oss-cad-suite/bin/verilator; [ -x $V ] || V=verilator      # the suite's first, as tb/runner.py
+run() { $V --lint-only -Wall -Wno-fatal --top-module dec_host $2 -Irtl $L > $O/$1.txt 2>&1; echo "$1 rc=$? $(grep -oE "^%(Warning|Error)-?[A-Z_]*" $O/$1.txt | sort | uniq -c | tr -s " " | tr "\n" ";")"; }
 run dec_host-image "$IMG" &
 run dec_host-defaults "" &
 wait

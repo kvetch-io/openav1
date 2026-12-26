@@ -57,8 +57,7 @@ module fc_top_tb_top
     input  lr_rec_t     lr_rec
 );
     logic [2:0][MIW-1:0] rd_row, rd_col, rd2_row, rd2_col, txr_row, txr_col;
-    mi_lf_t [2:0]        rd_info, rd2_info;
-    logic [2:0][1:0]     txr_plane, lrr_plane;
+    mi_lf_t [2:0]        rd_info;
     logic [2:0][4:0]     txr_sz;
     logic [2:0][SBW-1:0] cdr_row64, cdr_col64, lrr_row, lrr_col;
     logic [2:0][3:0]     cdr_val;
@@ -70,14 +69,13 @@ module fc_top_tb_top
     localparam int RW = $clog2(NBMAX);
     assign blk_busy = b_busy[0]; assign tx_busy = t_busy[0];
     generate for (genvar p = 0; p < 3; p++) begin : g_p
-        mi_store u_mi (.clk, .rst, .blk_we, .blk_r, .blk_c, .blk_bw4, .blk_bh4, .blk_data, .blk_busy(b_busy[p]),
+        mi_store #(.PL(p)) u_mi (.clk, .rst, .dlf_multi(lh.delta_lf_multi), .blk_we, .blk_r, .blk_c, .blk_bw4, .blk_bh4, .blk_data, .blk_busy(b_busy[p]),
                        .tx_we, .tx_plane, .tx_row, .tx_col, .tx_w4, .tx_h4, .tx_sz, .tx_busy(t_busy[p]),
-                       .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_info(rd_info[p]), .rd2_row(rd2_row[p]), .rd2_col(rd2_col[p]), .rd2_info(rd2_info[p]),
-                       .txr_plane(txr_plane[p]), .txr_row(txr_row[p]), .txr_col(txr_col[p]), .txr_sz(txr_sz[p]),
+                       .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_info(rd_info[p]), .rd2_row(rd2_row[p]), .rd2_col(rd2_col[p]), .rd2_skip(rd2_skip[p]),
+                       .txr_row(txr_row[p]), .txr_col(txr_col[p]), .txr_sz(txr_sz[p]),
                        .cd_clr, .cd_we, .cd_row64, .cd_col64, .cd_sb128, .cd_mask, .cd_idx,
                        .cdr_row64(cdr_row64[p]), .cdr_col64(cdr_col64[p]), .cdr_val(cdr_val[p]),
-                       .lr_we, .lr_rec, .lrr_plane(lrr_plane[p]), .lrr_row(lrr_row[p]), .lrr_col(lrr_col[p]), .lrr_rec(lrr_rec[p]));
-        assign rd2_skip[p] = rd2_info[p].skip;
+                       .lr_we, .lr_rec, .lrr_row(lrr_row[p]), .lrr_col(lrr_col[p]), .lrr_rec(lrr_rec[p]));
         logic [191:0] bmem [1 << (CW + RW)];
         always_ff @(posedge clk) begin
             if (bm_we && bm_plane == 2'(p)) bmem[{bm_col, bm_row[RW-1:0]}] <= bm_data;

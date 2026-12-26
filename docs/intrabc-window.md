@@ -1,5 +1,7 @@
 # Intra block copy on the window build
 
+> **Built since (2026-12-25).** `rtl/fb_fetch.sv` and `rtl/ref_fetch.sv` do this; the status below is of 2026-10-28.
+
 _Design note, 2026-10-28. Status: planned; the next coverage item after the two tile engines landed in main (fc12bee)._
 
 ## What it is

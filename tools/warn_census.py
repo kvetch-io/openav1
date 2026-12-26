@@ -7,43 +7,63 @@
 (impl_methodology.rpt, written by fpga/u200/build.tcl) and the routed DRC report of impl_1.
 
 Owner of a message = the run that printed it:
-    decoder  sys_host_0_synth_1, sys_pg_0_synth_1, sys_clkgen_0_synth_1 (our RTL, synthesised out of context)
+    decoder  sys_host_0_synth_1, sys_rfb_0_synth_1, sys_pg_0_synth_1, sys_clkgen_0_synth_1 (our RTL, synthesised out of context)
     shell    synth_1, impl_1, the top-level vivado.log, methodology, DRC (our block design, constraints, flow)
     vendor   every other sys_*_synth_1 (AMD's XDMA, DDR4, SmartConnect, reset blocks: their RTL, not ours)
+Messages of the shell's runs are sorted by what they name: our RTL, our block design's own wiring and files (shell), or AMD's IP.
+
+A line "WARNING: ..." without a [message ID] is counted under the ID no-id. An ID in PROMOTE is counted for our own RTL when
+Vivado calls it INFO too: it does that to some kinds that can be a wrong circuit (a net without a driver).
 
 A waiver is one line of the waiver file:   <owner|*>  <ID>  <regex on the message, or *>  # reason, link into the report
+A CRITICAL WARNING or an ERROR is never waived, whatever the file says.
 With --gate the exit status is 1 when a warning has no waiver, or when Vivado cut a message kind off at its limit
 (then the census is not complete and proves nothing).
 """
 import argparse, collections, glob, os, re, sys
 
-OURS = {"sys_host_0_synth_1", "sys_pg_0_synth_1", "sys_clkgen_0_synth_1"}
+OURS = {"sys_host_0_synth_1", "sys_rfb_0_synth_1", "sys_pg_0_synth_1", "sys_clkgen_0_synth_1"}
 SHELL = {"synth_1", "impl_1"}
-MSG = re.compile(r"^(CRITICAL WARNING|WARNING|ERROR): \[([A-Za-z_]+ \d+-\d+)\] (.*)")
+MSG = re.compile(r"^(CRITICAL WARNING|WARNING|ERROR|INFO): (?:\[([^\]]+)\] )?(.*)")
+CDC = re.compile(r"^ *\d+ +(CDC-\d+) +(Warning|Critical) +\S.*?  +\d+  +(\S.*?)  +(\S+) +(\S+)")   # a row of report_cdc -details
+SKEW = re.compile(r"^Slack \((?!MET\))\w+\) *:.*")                                               # a bus skew constraint not met
+PIPE = re.compile(r"^RAM Pipeline Warning: (.*)")          # printed without severity or ID
+# undriven net, undriven pin tied to 0, used before its declaration, index out of range
+PROMOTE = {"Synth 8-3848", "Synth 8-3295", "Synth 8-6901", "Synth 8-324"}
 LIMIT = re.compile(r"Message '([A-Za-z_]+ \d+-\d+)' appears (\d+) times and further instances")
 METH = re.compile(r"^([A-Z]+-\d+)#\d+ (Warning|Critical Warning|Advisory|Error)")
 DRCL = re.compile(r"^([A-Z]+-\d+)#\d+ (Warning|Critical Warning|Advisory|Error)")
 
 
 VENDOR_TEXT = re.compile(r"sys_i/(ddr|xdma|sc_\w+|jtag|rst_\w+|refbuf)\b|dbg_hub|ddr4_|xdma|smartconnect|xpm_|microblaze|bd_[0-9a-f]{4}|/opt/Xilinx|sys_(ddr|xdma|sc_\w+|jtag|refbuf|rst_\w+)_0|gtwizard|pcie|axidma|lmb_|MIG|DCIRESET")
-OURS_TEXT = re.compile(r"sys_i/(host|pg|clkgen)/|\[rtl/|(^|[ /\[])rtl/\w+\.sv")
+SHELL_TEXT = re.compile(r"\bfpga/u200/\w+\.(xdc|tcl)|\bsynth/sys\.v:|^Instance '/")       # our constraints and flow, the block design's top level
+OURS_TEXT = re.compile(r"sys_i/(host|rfb|pg|clkgen)/|\[rtl/|(^|[ /\[])rtl/\w+\.sv")
 
 
 def owner_of(run, text=""):
     """The run decides; messages of the top-level runs and reports are sorted by what they talk about."""
-    if run in OURS: return "decoder"
-    if run in SHELL or run in ("top", "methodology", "drc"):
+    if run == "cdc" and " -> " in text:                       # by the two ends: one of ours, between two blocks of the block design, inside one IP
         if OURS_TEXT.search(text): return "decoder"
+        a, b = (e.strip().split("/")[:2] for e in text.split(" -> "))
+        return "vendor" if a == b else "shell"
+    if run in OURS: return "decoder"
+    if run in SHELL or run in ("top", "methodology", "drc", "cdc", "bus-skew"):
+        if OURS_TEXT.search(text): return "decoder"
+        if SHELL_TEXT.search(text): return "shell"
         if VENDOR_TEXT.search(text): return "vendor"
         return "shell"
     return "vendor"
 
 
-def squash(msg):
-    """The message with paths, numbers and instance names flattened, for showing one sample per kind."""
+def flat(msg):
+    """The message with directories removed."""
     msg = re.sub(r"\[/[^\]]*/(rtl|fpga|synth)/", r"[\1/", msg)
-    msg = re.sub(r"/home/\S+/", "", msg)
-    return msg[:200]
+    return re.sub(r"/home/\S+/", "", msg)
+
+
+def squash(msg):
+    """The same, cut to a table cell: one sample per kind."""
+    return flat(msg)[:200]
 
 
 def read(build):
@@ -56,7 +76,10 @@ def read(build):
         if not os.path.exists(path): continue
         for line in open(path, errors="replace"):
             m = MSG.match(line)
-            if m: out.append((run, m.group(1), m.group(2), m.group(3).rstrip())); continue
+            if m and (m.group(1) != "INFO" or (run in OURS and m.group(2) in PROMOTE)):
+                out.append((run, m.group(1).replace("INFO", "WARNING"), m.group(2) or "no-id", m.group(3).rstrip())); continue
+            m = PIPE.match(line)
+            if m: out.append((run, "WARNING", "no-id", "RAM pipeline: " + m.group(1).rstrip())); continue
             m = LIMIT.search(line)
             if m: cut[(run, m.group(1))] = int(m.group(2))
     seen = {(sev, mid, text) for run, sev, mid, text in out if run != "top"}
@@ -72,6 +95,18 @@ def read(build):
             if m:
                 text = " ".join(l.strip() for l in lines[i + 1:i + 3])
                 out.append((run, m.group(2).upper(), m.group(1), text))
+    # the clock domain crossings and the bus skew constraints (fpga/u200/reports.tcl). Critical is report_cdc's own word for
+    # a row to look at, not a critical warning: such a row can have a waiver
+    for run, name in (("cdc", "impl_cdc.rpt"), ("bus-skew", "impl_bus_skew.rpt")):
+        path = os.path.join(build, name)
+        text = open(path, errors="replace").read() if os.path.exists(path) else ""
+        if {"cdc": "CDC Report", "bus-skew": "Bus Skew Report"}[run] not in text:
+            out.append((run, "MISSING", "report-missing", "no %s report in the build directory" % run)); continue
+        for line in text.split("\n"):
+            if run == "cdc":
+                m = CDC.match(line)
+                if m: out.append((run, "CDC " + m.group(2).upper(), m.group(1), "%s -> %s (%s)" % (m.group(4), m.group(5), m.group(3))))
+            elif SKEW.match(line): out.append((run, "ERROR", "BUS-SKEW", line.strip()))
     return out, cut
 
 
@@ -83,7 +118,7 @@ def load_waivers(path):
         f = body.split(None, 2)
         if len(f) < 2: continue
         # the ID is two words for Vivado messages ("Synth 8-6014"), one for report checks ("TIMING-16")
-        m = re.match(r"(\S+)\s+((?:[A-Za-z_]+ \d+-\d+)|(?:[A-Z]+-\d+)|report-missing)\s*(.*)", body.strip())
+        m = re.match(r"(\S+)\s+((?:[A-Za-z_]+ \d+-\d+)|(?:[A-Z]+-\d+)|report-missing|no-id)\s*(.*)", body.strip())
         if not m: sys.exit("%s:%d: cannot read waiver line" % (path, n))
         rx = m.group(3).strip() or "*"
         if not reason.strip(): sys.exit("%s:%d: a waiver needs a reason after #" % (path, n))
@@ -100,16 +135,16 @@ def main():
     used = collections.Counter()
     kinds = collections.OrderedDict()   # (owner, severity, id) -> [count, waived, samples, runs, reasons]
     for run, sev, mid, text in msgs:
-        own = owner_of(run, squash(text))
+        own = owner_of(run, flat(text))
         k = (own, sev, mid)
         e = kinds.setdefault(k, [0, 0, [], set(), set()])
         e[0] += 1; e[3].add(run)
-        w = next((w for w in waivers if w[0] in ("*", own) and w[1] == mid and (w[2] is None or w[2].search(text))), None)
+        w = None if sev.startswith("CRITICAL") or sev == "ERROR" else next((w for w in waivers if w[0] in ("*", own) and w[1] == mid and (w[2] is None or w[2].search(text))), None)
         if w: e[1] += 1; e[4].add(w[3]); used[w[4]] += 1
         elif len(e[2]) < 3:
             s = squash(text)
             if s not in e[2]: e[2].append(s)
-    rank = {"ERROR": 0, "CRITICAL WARNING": 1, "MISSING": 1, "WARNING": 2, "ADVISORY": 3}
+    rank = {"ERROR": 0, "CRITICAL WARNING": 1, "MISSING": 1, "WARNING": 2, "CDC CRITICAL": 2, "CDC WARNING": 2, "ADVISORY": 3}
     order = sorted(kinds, key=lambda k: (["decoder", "shell", "vendor"].index(k[0]), rank.get(k[1], 9), -kinds[k][0]))
     tot = collections.Counter(); open_ = collections.Counter()
     lines = ["# Warning census: %s" % os.path.basename(os.path.normpath(a.build)), ""]

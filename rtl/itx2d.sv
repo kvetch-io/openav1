@@ -1,4 +1,4 @@
-// openav1 — 2D inverse transform block (AV1 spec 7.13.3) around the itx1d engine.
+// openav1 — 2D inverse transform block (AV1 spec 7.13.3) around a 1-D engine: itx_lvl, or itx_unr with ITX_UNROLL.
 //
 // Load the dequantized coefficients through the write port (only the top-left 32x32 can be
 // non-zero, per spec), pulse start with the transform size / type / bit depth / lossless flag,
@@ -15,7 +15,7 @@
 // the last one that was written a coefficient (nzr, counted at the write port): the row pass runs rows 0 .. nzr-1
 // only, nothing is stored for the others, and the column pass reads them as zero (its load masks rows >= nzr).
 // (2026-11-30: until then every row below 32 got a transform, whatever it held; over the five 4K clips 73-78 % of
-// the blocks with a residual have 16 coefficients or fewer, docs/tx-census.md, docs/recon-whatif.md candidate C.)
+// the blocks with a residual have 16 coefficients or fewer, tools/tx_census.py, docs/recon-whatif.md candidate C.)
 //
 // Dequant and the row pass's results share one transpose memory (below; the Residual did too until v10): 32 x 64 elements
 // in 32 banks of 32 words with a registered read, skewed so that a pass reads the 32 elements of a row or column that can

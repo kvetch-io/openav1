@@ -2,10 +2,11 @@
 # openav1 bootstrap: idempotent setup of the simulation / verification environment on Debian or Ubuntu,
 # x86_64 or arm64 (developed on a Raspberry Pi 5 and an Ubuntu 22.04 desktop). Re-run freely.
 #
-#   0. system packages (apt.sh): compilers, meson/ninja/nasm, verilator, yosys, aomenc/aomdec, pdftotext
+#   0. system packages (apt.sh): compilers, meson/ninja/nasm, yosys, aomenc/aomdec, pdftotext
 #   1. python venv with cocotb 2.x (the testbenches), pytest, numpy
 #   2. OSS CAD Suite (YosysHQ nightly): yosys with the slang frontend, used for full-SystemVerilog synthesis
-#      estimates (`yosys -p "plugin -i slang; read_slang ..."`); simulation uses the apt verilator
+#      estimates (`yosys -p "plugin -i slang; read_slang ..."`), and the Verilator that tb/runner.py simulates
+#      with (5.053 in the release below; a packaged one can be too old: 5.032 gives wrong samples without an error)
 #   3. dav1d (pinned) with the openav1 golden-trace hooks applied by tools/dav1d_trace_patch.py, built
 #      asm-free into prefix-trace/ (the trace hooks sit in the C paths; --threads 1 when tracing).
 #      Its output is byte-identical to an untraced build, so it also serves as the reference decoder.
@@ -33,7 +34,7 @@ DAV1D_REV="bf5a879"                         # tools/dav1d_trace_patch.py is writ
 if ! grep -q APT_DONE logs/apt.log 2>/dev/null; then
   ./apt.sh > logs/apt.log 2>&1 || { echo "apt.sh failed, see logs/apt.log"; exit 1; }
 fi
-echo "--- apt ok; verilator $(verilator --version | awk '{print $2}'); yosys $(yosys -V | awk '{print $2}'); aomenc $(aomenc --help 2>&1 | grep -oE 'v[0-9.]+' | head -1)"
+echo "--- apt ok; yosys $(yosys -V | awk '{print $2}'); aomenc $(aomenc --help 2>&1 | grep -oE 'v[0-9.]+' | head -1)"
 
 # 1. python venv + cocotb
 [ -x venv/bin/python ] || python3 -m venv venv
@@ -41,7 +42,7 @@ venv/bin/pip install -q --upgrade pip
 venv/bin/pip install -q "cocotb>=2.0" pytest numpy
 echo "--- cocotb $(venv/bin/python -c 'import cocotb; print(cocotb.__version__)')"
 
-# 2. OSS CAD Suite (yosys + slang for synthesis)
+# 2. OSS CAD Suite (yosys + slang for synthesis, Verilator for simulation)
 if [ ! -x toolchain/oss-cad-suite/bin/yosys ]; then
   url="https://github.com/YosysHQ/oss-cad-suite-build/releases/download/${OSS_DATE}/oss-cad-suite-linux-${OSS_ARCH}-${OSS_DATE//-/}.tgz"
   echo "--- fetching $url"
@@ -49,7 +50,7 @@ if [ ! -x toolchain/oss-cad-suite/bin/yosys ]; then
   tar -xzf toolchain/oss-cad-suite.tgz -C toolchain
   rm -f toolchain/oss-cad-suite.tgz
 fi
-echo "--- oss-cad-suite yosys: $(toolchain/oss-cad-suite/bin/yosys -V)"
+echo "--- oss-cad-suite yosys: $(toolchain/oss-cad-suite/bin/yosys -V); verilator: $(toolchain/oss-cad-suite/bin/verilator --version)"
 
 # 3. dav1d with the trace hooks, asm-free, into prefix-trace/
 if [ ! -d third_party/dav1d ]; then

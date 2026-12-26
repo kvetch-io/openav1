@@ -5,8 +5,8 @@
 #                     [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]]
 #                     [-G NAME=VALUE ...]
 #   decoder     dec_host (dec_top and the register shell) with the standing image's options (FBX/FBY 12, TE 4,
-#               FRAME_URAM 1, FRAME_WIN 5 / 3, SB128 1, REF_RING 16, RCH2 1, PK10 1, ITX_UNROLL 1, ITX_LANES 2: the
-#               mapping of fpga/u200/build.sh's options in fpga/u200/build.tcl); -G overrides one
+#               TPE 2, FRAME_URAM 1, FRAME_WIN 5 / 3, SB128 1, REF_RING 16, HW8 2, RCH2 1, PK10 1, ITX_UNROLL 1,
+#               ITX_LANES 2: the mapping of fpga/u200/build.sh's options in fpga/u200/build.tcl); -G overrides one
 #   <module>    that module as its own top, at its default parameters unless -G
 #   --lib       nangate45 (default; FreePDK45 Open Cell Library, typical corner), asap7 (RVT, TT), sky130 (hd, tt 25C 1.8V)
 #   --clock-ps  the clock the mapper (ABC -D) and the repair aim at (default: 1000 nangate45, 400 asap7, 4000 sky130)
@@ -124,7 +124,9 @@ srcs=; for f in $("$root/fpga/u200/build.sh" --sources); do case "$f" in */fpga/
 srcs="$srcs $root/synth/chip/URAM288.sv $root/synth/chip/sanity.sv"
 if [ "$target" = decoder ]; then
   top=dec_host
-  params=(FBX=12 FBY=12 ITX_LANES=2 ITX_UNROLL=1 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 SB128=1 TE=4 REF_RING=16 HW8=2 RCH2=1 PK10=1)
+  # TPE=2 since 2026-12-25, as the card image since u250-k8b29m90-32dbc94; the runs before it have no TPE here and are
+  # TPE = 1 (chip.csv's last column)
+  params=(FBX=12 FBY=12 ITX_LANES=2 ITX_UNROLL=1 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 SB128=1 TE=4 TPE=2 REF_RING=16 HW8=2 RCH2=1 PK10=1)
 else
   top=$target; params=()
 fi

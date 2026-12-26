@@ -1,5 +1,7 @@
 # KV260 bring-up: the core decoder as a bitstream
 
+> **History (2026-12-25).** This board is no longer used and its build flow is gone. Superseded by `fpga/u200/`.
+
 > **2026-11-18.** The "core build" this note brings up (CDEF and loop restoration as null stubs, deblocking started by
 > the host) no longer exists in the RTL: the streaming filter chain is the only filter path and every frame runs under
 > the frame sequencer. The board is out of service and its build flow (`fpga/kv260/`, `tools/host/load.sh`) was removed the same day; the last

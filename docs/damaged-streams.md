@@ -2,6 +2,7 @@
 
 Every stream the decoder had been tested with before this was valid. This is what a damaged one does, read from the
 code at a3b6b67 and, where it says **simulated**, run. "Read" means read only: nobody has made it happen.
+Sections 1 to 5 describe a3b6b67 and quote its lines. What has been changed since is in section 6.
 
 The bench is `tb/test_dec_host_bad.py`: the whole decoder behind its register map, one frame with damaged tile data, then
 an undamaged frame that must be bit-exact. Every wait has a limit (a hang is a line in the log, not a stuck run), and
@@ -37,8 +38,8 @@ the next frame; a 4K row is 5,760 beats against about 6,000 for the CDF load, an
 
     source env.sh
     FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 TS_BUILD_TAG=bad \
-      BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 \
-      python tb/runner.py dec_host test_dec_host_bad          # fails; with BAD_CLEAN=1 it passes
+      BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 BAD_CLEAN=0 \
+      python tb/runner.py dec_host test_dec_host_bad          # fails; without BAD_CLEAN=0 the bench waits, as the host now does
 
 Without the slowed memory it has not been made to happen, and it has not been tried on a card. The state writer has the
 same fault by reading; the failing runs did not show it separately.
@@ -161,38 +162,153 @@ so one exception loses all of it. Any HostError ends the program (`tools/host/de
 No table read outside its range was found. The indices that come from the bits are symbols of a bounded alphabet or are
 cut to the table's width. The RTL's `$fatal` checks (about 150) stayed silent in every damaged run.
 
-## 6. Proposal
+## 6. What was done about it
 
-Gates are NAND2 equivalents, estimated by hand (a flip-flop as 6), not synthesised.
+### The host waits for both writers (section 1)
 
-1. **Host, now, no gates:** after the soft reset, wait until DMA_STATUS bit 3 and FS_STATUS bit 0 are 0, before
-   anything else. Two reads a frame. Simulated: it cures section 1.
-   FS_STATUS bit 0 leaves out a CDF save that waits behind a row (`sv_pend`): between the two it reads 0 for one clock
-   (read). `sv_pend` belongs in the bit; AV1-22 changes the same line (`fs_owed`).
-2. **Soft reset stops the writers** (`dec_host`): empty the queue of rows, finish the burst under way, take its answers,
-   go idle without `flush_done`; the same for the state writer. About 150 gates. Control states only; no critical path.
-   A chip block should have this: its driver will not know rule 1.
-3. **Held error bits with a cause** (Golomb, failed read, format, intra block copy vector): set by the event, cleared at
-   frame start, readable; Golomb limit 20. About 15 gates a cause and engine. The set input comes from a register: no
-   critical path. The host polls for done OR error.
-4. **Recovery for each frame:** the host has a limit of time for each frame. At the limit it sends end of stream to every
-   lane: by (a) every tile then ends by itself. If frame done still does not come: soft reset with rule 1, the slot
-   marked as holding no picture, on to the next frame. No watchdog is needed in the decoder for this; one that raises
-   the error bit by itself is a counter and a compare, about 350 gates, no critical path.
-5. **Intra block copy vectors:** the specification's validity test in `blk_syntax` when the vector is complete, over two
-   clocks from registers: about 600 gates, no critical path if it is registered. A bad vector sets the error bit and is
-   replaced by one that is allowed. A host cannot cure this one: the on-chip memory cannot be cleared from outside.
-6. **Parser:** refuse, frame by frame, what section 5 (b) lists, and parse one temporal unit at a time.
+`HostDecoder.reset` polls DMA_STATUS bit 3 and then FS_STATUS bit 0 to zero after the soft reset, before anything else: two
+reads a frame. Each poll has the limit `poll_timeout`; a writer that never ends (a dead write channel) is a HostError that
+says so, not an endless wait. Tests: `tools/host/test_reset.py` (a register file whose writers end after 0 to n reads, or
+never) and the nightly's `dec_host_bad_abort` (section 1's failing run, now passing).
 
-1, 3 and 6 are the smallest set with which a host can trust what it gets; 2 and 5 before the block goes to anybody else.
+### The parser refuses what the decoder cannot survive (section 5 b)
+
+`tb/obu_parser.py` raises a `StreamError` that names the rule. New checks:
+
+- a reference slot must hold a picture, of this sequence's bit depth, planes and subsampling (6.8.2);
+- a reference at most 2x larger and 16x smaller in each direction (6.8.6); the frame within the sequence's size (6.8.4);
+- tile counts, `context_update_tile_id`, tile groups in order and complete, tile sizes inside the OBU, OBUs inside the
+  temporal unit; the forbidden bit, leb128 beyond 32 bits, a reserved profile.
+
+`Decoder(recover=True)`, which `tools/host/decode.py` uses, goes on after one: the unit's frame is lost and listed with its
+reason, the slots it would have refreshed hold nothing, and a later frame that needs one of them is lost by name in turn.
+`decode.py` prints each loss and ends with status 1. Without `recover` the first error is raised, as the tests want it.
+
+A valid stream gives what it gave. The old parser and the new one, over 2,809 files (28,948 frames, 493,799 tiles): the same
+headers, tile bytes and frame lists, with `recover` and without. The old host and the new one, over the 934 files of
+profile 0, against a register file in software: the same register writes and the same bytes to memory. 784 of them ran to
+their end (8,456 frames in all); the other 150 stop where the image's limits refuse them, with both hosts alike.
+
+`tools/host/test_parser.py`: 3,600 single bit flips in small clips, 592 refused, 872 frames lost, no other exception, and the
+undamaged clip behind each damaged one parsed as if alone. (Before: 169 Python exceptions in 1,600 flips.)
+
+Two limits. If the header itself is lost, nobody knows which slots it would have refreshed, and they keep what they had, as
+dav1d does it. In an Annex B file a wrong length loses the rest of the file: there is no mark to find the next unit by.
+
+### A frame that never ends is lost, not the stream (section 5 a)
+
+Every wait of `HostDecoder` has the limit `poll_timeout` (`decode.py --poll-timeout`, 30 s by default). With
+`HostDecoder.recover`, which `decode.py` sets, a frame that runs into it is given up: soft reset, the two waits above, its
+slots emptied, the next frame. The host always sends end of stream to every lane, so there is nothing more to send at the
+limit. If the reset does not end either, the program stops: that decoder needs a hardware reset.
+`tools/host/test_recover.py`: a fault in each frame of a clip, of each kind, and 400 bit flips in headers.
+
+**For integrators: a watchdog in hardware is possible and not built.** The decoder raises no error by itself when it waits for
+ever (missing bytes without end of stream, a missing tile). A driver must have the time limit above. A chip without one
+could count clocks since the last superblock and set an error bit: a counter and a compare, about 350 gates by hand.
+
+### A soft reset ends the DRAM writers (section 1)
+
+CTRL bit 0 now reaches the picture flush and the sideband / CDF writer in `dec_host`. What has been promised is kept: a burst
+whose address is on the channel gets all its beats and its answer. The rest is dropped: rows in the queue, the lines and
+bursts still to come. The flush's remaining beats carry no byte enables, so they write nothing; only a beat already
+offered goes out as it stands. DMA_STATUS bit 3 and FS_STATUS bit 0 stay up until the last answer and fall within 20 clocks of
+it. No row and no save is reported done, and an answer with an error in that time is nobody's error.
+
+The picture's plane registers may be written at once after the reset: since K60-263 (`rtl/pic_flush.sv`) a beat carries its own
+strobes and addresses. Until then the beat on the channel took its strobes from those registers, and a host had to wait for
+DMA_STATUS bit 3 first. `HostDecoder.reset` still waits for both bits, for two reasons: it also serves images built from the
+older RTL, and the sideband / CDF writer (FS_STATUS bit 0) has not changed. The buffer given up must not be reused before
+bit 3 is 0.
+
+Tests: `tb/test_dec_host_quit.py` starts each writer alone and resets it at every clock of its work (or every nth), against a fast
+memory, one with a slow write channel and one with late answers, one case in three twice. It checks the handshake rules, that
+no new address appears, when the busy bits fall, and that the next job writes each of its bytes once and nothing else.
+In section 1's run with a host that does not wait (`BAD_CLEAN=0`) the good frame is bit-exact; the 64 bytes that were
+on the channel at the reset still land in the buffer given up.
+
+### Reads across a soft reset (section 5 c)
+
+`rtl/axi_rd_guard.sv` stands at each of the three read ports. An address on offer at the reset stays until it is taken; the
+answers still owed are thrown away; the next address of the engines goes out only when nothing is owed. Outside a reset it is
+wires. The host has nothing to wait for: a load or a frame started at once waits by itself.
+
+Tests: `tb/test_axi_rd_guard.py` (4,000 resets, some while the one before still drains) and `load_after_load` in
+`dec_host_quit` (loads given up with bursts in flight, then one whose every row must be its own). `dec_host`'s check that an
+AXI offer stands until it is taken has no exception for a soft reset any more, on all seven channels.
+
+### Errors are held, with their cause (section 2)
+
+ERR (0x1E8) holds one bit a cause. START's frame bit clears it one register later, for good: a cause counts when it rises, so
+nothing of the frame before comes back. The sources of bits 3 and 4 are cleared with it, so that the same error in the next
+frame rises again without a soft reset between them; FS_STATUS bit 8 (a failed reference read) falls at the start with them.
+
+Two kinds of error can come before the start of the frame they belong to, and stand through it. Bits 5 and 6: a frame's loads
+run before its start, which leaves these bits as the loads left them, without a clock at 0. Bit 10: a push with a partial
+strobe, or into a full FIFO, while no frame runs, is up at once, stays through the next start, and goes with the one after.
+STATUS bit 14 shows the same as before, until the soft reset or the tile start.
+
+Tests in `dec_host_quit`: `err_after_start` reads ERR at each clock after START, `err_twice` repeats bits 3 and 10 in two frames
+without a reset. `dec_host_rdberr`: failed reference reads (with the right data) in four frames of a stream, no reset after them.
+
+| bit | cause | | bit | cause |
+|---|---|---|---|---|
+| 0 | a Golomb length past the limit | | 6 | a motion-projection read failed |
+| 1 | a forbidden intra block copy vector | | 7 | a picture row's write failed |
+| 2 | a tile outside the build's limits, or outside a frame | | 8 | a sideband write failed |
+| 3 | an inter feature reconstruction does not have | | 9 | a CDF save failed |
+| 4 | a reference read failed | | 10 | the tile FIFO overflowed or took a partial write |
+| 5 | a frame-state load failed | | | |
+
+Test: `dec_host_svberr`, a coded clip whose first frame's CDF save is answered with an error: bit 9 is up at that frame's end,
+0 right after the next start and at the next frame's end. With the causes taken as levels it is up at all four readings.
+
+STATUS bit 2 is the OR of bits 0 to 6. `HostDecoder` reads ERR when a frame's rows are written; any bit loses that frame, by
+name. The sideband may still be writing then: its error is taken from FS_STATUS bit 1 when it is idle, as before. It no longer waits for "done and no error", which could only end in the time limit. An image from before has 0 there.
+
+The Golomb limit is the specification's. 6.10.34: "If length is equal to 20, it is a requirement of bitstream conformance that
+golomb_length_bit is equal to 1." At a twentieth zero the length ends, bit 0 is set and the level is 15. dav1d
+(`recon_tmpl.c`, `read_golomb`) reads up to 32 zeros and as many bits after the one, reports nothing, and keeps the low 20
+bits. So a stream with lengths of 21 to 32 gives another picture here than there, and here an error with it. No valid
+stream has one. Test: `dec_host_bad` with `BAD_GOLOMB`: length 20 decodes as the model does, 21 and 34 are errors.
+
+### A forbidden block copy vector copies nothing (section 3)
+
+`rtl/ibc_valid.sv` is `is_mv_valid` of 6.10.25 for a block copy: the source inside the tile, at least four 64x64 blocks behind,
+and behind the wavefront. It sits beside the vector in `blk_syntax`. A vector that breaks the rule sets ERR bit 1; the block
+record carries the vector 0, 0, itself always forbidden, as the sign. Reconstruction then copies the block's own place (rows
+that are always on the chip, so nothing can wait) and every sample on the way into the patch is replaced by mid-grey.
+`fb_fetch` and the row stores are not involved. The vectors stored for later blocks stay as they were read.
+
+Tests: `tb/test_ibc_valid.py` against the text of the specification (60,000 vectors, most of them near a limit); the runs of
+section 3 now give the same picture twice; Argon streams with valid block copies stay bit-exact with ERR 0.
+
+### On the chip
+
+Block-level synthesis (tools/chip_check.py, Nangate45, the worse of two numberings; before any timing repair), before and after:
+
+| module | needed ns | kNAND2 |
+|---|---|---|
+| blk_syntax | 2.253 -> 2.187 | 177 -> 180 |
+| tile_syntax | 2.171 -> 2.147 | 469 -> 473 |
+| coef_rd | 1.776 -> 1.855 | 110 -> 110 |
+| recon_top | 2.693 -> 2.693 | 2,732 -> 2,728 |
+| ibc_valid | new: 1.052 | in blk_syntax |
+| axi_rd_guard | new: 0.61 (slack 0.39 at 1 ns) | 0.7, three of them |
+
+coef_rd's longest path, before and after, ends in the coefficient level reads (r_mag3), not in the Golomb counter; it stays far
+below recon_top's. dec_host, dec_top and tile_engines are too large for this check: their paths, the guard's
+multiplexers in front of the bus among them, wait for the next whole-decoder run.
 
 ## 7. Not checked
 
-- No card run, no netlist run, no synthesis of the proposals.
-- The leak from DRAM (section 3 shows the one from on-chip memory), the reference scale and format cases and the reads in
-  flight are read, not simulated. The state writer's part of section 1 likewise.
+- No card run, no netlist run.
+- The reference scale and format cases of section 5 b are read, not simulated on the RTL.
+- Reads in flight at a reset: simulated for the CDF load and for the guard alone, not for a reference fetch in the decoder.
 - `sr_stream`, `warp_setup`, `itx2d` and the filter chain were not read for this; damaged runs went through most of them.
 - 128x128 superblocks, two tiles an engine (TPE 2), packed 10-bit references and super-resolution with damaged data.
 - Damaged headers through the RTL: only tile data was damaged there.
-- Verilator 5.032 (a distribution's package) simulates this decoder wrongly: a valid 64x256 clip comes out with 1,148 wrong
-  samples, and right with 5.053 and 5.055. Nothing here rests on 5.032.
+- Verilator 5.032 (Debian's package) simulates this decoder wrongly and says nothing: a valid 64x256 clip comes out with 1,148
+  wrong samples. Nothing here rests on it. The smallest case: the first block of `python tb/runner.py ipred` (8x4, 10-bit,
+  D135 with delta -3) has 20 of 32 samples wrong; right with `-fno-reorder`, with `-O0`, and with 5.053. `tb/runner.py`
+  refuses a Verilator before 5.053, the oldest one seen right on the whole decoder; those between were not tried.

@@ -33,7 +33,8 @@
 module lf_stream #(
     parameter int LUMA = 1,                  // 0: a chroma-only stage (lf_filt without the 8- and 14-tap filters)
     parameter int NBMAX = 32,                // most block rows in a band (128-line superblock)
-    parameter int CW = 10                    // log2 of the most block columns (4096 / 4)
+    parameter int CW = 10,                   // log2 of the most block columns (4096 / 4)
+    parameter int SUB = 0                    // 1: the plane always has half of them (chroma of 4:2:0): its line store too
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -82,10 +83,11 @@ module lf_stream #(
         sram_1r1w #(.DW(200), .AW(RW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa[k]), .wd(cb_wd[k]), .re(cb_re[k]), .ra(cb_ra[k]), .rd(cb_q[k]));
     end endgenerate
     lf_cbuf #(.DW(8), .AW(RW)) u_v (.clk, .we(vb_we), .wa(a_row), .wd(in_vpar), .ra(a_row), .rd(vp_rd));   // left-edge strengths of the column before
-    logic [383:0]    ctx_mem [1 << CW];      // per block column: the last two blocks of the band above
+    localparam int AC = CW - SUB;            // log2 of the plane's own most block columns
+    logic [383:0]    ctx_mem [1 << AC];      // per block column: the last two blocks of the band above
     logic [383:0]    ctx_q;
     logic            ctx_we;
-    logic [CW-1:0]   ctx_wa;
+    logic [AC-1:0]   ctx_wa;
     logic [383:0]    ctx_wd;
     always_ff @(posedge clk) if (ctx_we) ctx_mem[ctx_wa] <= ctx_wd;
 
@@ -276,7 +278,7 @@ module lf_stream #(
                 B_IDLE: if (b_pend && !(slow && (v1 || v2))) begin
                     b_pend <= 1'b0;
                     b_col <= CW'(b_pend_col); b_slot <= b_pend_slot; b_r <= 6'd0;
-                    ctx_q <= ctx_mem[CW'(b_pend_col)];
+                    ctx_q <= ctx_mem[AC'(b_pend_col)];
                     bst <= B_P0;
                 end
                 // the column's first block is read in B_P0 and is on the buffer's output in B_P1, where w2 takes it; the
@@ -297,7 +299,7 @@ module lf_stream #(
                     if (b_r == n_blk - 6'd1) begin
                         // the band's last two blocks: the next band's context, or out in the picture's last band
                         bst <= last_band ? B_T0 : B_IDLE;
-                        ctx_we <= !last_band; ctx_wa <= b_col; ctx_wd <= {w2a, w1a};
+                        ctx_we <= !last_band; ctx_wa <= AC'(b_col); ctx_wd <= {w2a, w1a};
                     end
                 end
                 B_T0: if (o_free) begin

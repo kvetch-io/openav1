@@ -382,7 +382,7 @@ async def dec_inter_vs_model(dut):
                         stats[kind] = stats.get(kind, 0) + 1
                 await TD.run_tile(dut, th, dec, data, ttag, stats, debug, fi, rows=rows)
                 await ClockCycles(dut.clk, 4)
-                assert not int(dut.unsupported.value), f"{ttag}: RTL flagged an unsupported feature (inter beyond stage 2a?)"
+                assert not int(dut.err.value), f"{ttag}: err 0x{int(dut.err.value):x}: RTL flagged an unsupported feature (inter beyond stage 2a?)"
             planes_cmp, buf = await TD.finish_frame(dut, th0, decs, frame["planes"], tag, stats)
             dut.h_buf.value = buf
             await TD.compare_frame(dut, th0, planes_cmp, tag, stats, events, blocks_all)

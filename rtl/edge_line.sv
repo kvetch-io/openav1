@@ -1,7 +1,7 @@
 // Unfiltered copy of each superblock row's last line (2026-11-13). Intra prediction of superblock row r+1 reads its
 // above row from row r's last line as reconstructed; the deblocking filter's vertical edges change that line in
 // place. With this copy the edge reads no longer need the frame memory's version, so deblocking of row r can start
-// as soon as row r is decoded instead of waiting for row r+1 (dec_top's frame sequencer, lf_ok).
+// as soon as row r is decoded instead of waiting for row r+1 (dec_top's frame sequencer, fc_ok).
 // Every reconstruction write to a last line (y + 1 a multiple of the plane's superblock height) is mirrored here;
 // two copies, by the parity of the superblock row, so that row r+1 writing its own last line never replaces a
 // sample of row r that a later block of row r+1 still reads (a 32x64 block's top-left neighbour lies under the
@@ -55,6 +55,7 @@ module edge_line #(
     input  logic [1:0]      rplane,
     input  logic [FBX-1:0]  rx,
     input  logic [FBY-1:0]  ry,
+    output logic            sel_early,        // sel a clock before the data: the row store need not read (fc_rstore rc_kill)
     output logic            sel,
     output logic [PW-1:0]   rdata,
     output logic [4*PW-1:0] rdata4
@@ -127,6 +128,7 @@ module edge_line #(
         s1 <= re && is_last(rplane, ry); sel <= s1;
         l1 <= rx[1:0]; l2 <= l1;
     end
+    assign sel_early = s1;
     assign rdata4 = q2;
     assign rdata  = q2[l2 * PW +: PW];
 endmodule

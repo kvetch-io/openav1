@@ -1,5 +1,7 @@
 # The level-folded inverse transform engine (`rtl/itx_lvl.sv`)
 
+> **2026-12-25.** The card and chip builds use the unrolled engine `rtl/itx_unr.sv` instead (`ITX_UNROLL = 1`, [itx-fast.md](itx-fast.md)); this one is the default in simulation.
+
 Written 2026-10-13, when this engine replaced the microcoded `itx1d` lanes inside `itx2d`.
 
 ## Why

@@ -98,7 +98,7 @@ module ref_fetch #(
     input  logic [2:0]    chase_seq,            //   may be written into the buffer it reads (K60-94); any other row waits for the buffer as before
     input  logic [1:0]    buf_busy,             // per patch buffer: being read (mc_filt h_buf_busy); the writer waits for it
     output logic          done,                 // 1-cycle pulse: the patch is complete (one per request, in order)
-    output logic          err,                  // sticky: a read response other than OKAY
+    output logic          err,                  // one clock for each: a read response other than OKAY (recon_top holds it for the frame)
     output logic [5:0]    perf_flags,           // for recon_top's counters: {engine idle, writer waits for its patch buffer, waiting for data, writer busy, ring full, address side idle}
     // ---- AXI4 read master ----
     output logic [39:0]   m_axi_araddr,
@@ -388,11 +388,11 @@ module ref_fetch #(
     assign patch_w4 = w4;
     assign patch_we = wr_busy;
 
-    // done: an empty request (no rows to produce) or the last word of the last row; err: sticky on a bad response
+    // done: an empty request (no rows to produce) or the last word of the last row; err: one clock after a bad response
     logic empty_req;
     assign empty_req = accept && req_empty;
     always_ff @(posedge clk) done <= !rst && (empty_req || (wr_last && w_last));
-    always_ff @(posedge clk) if (rst) err <= 1'b0; else if (rx_beat && m_axi_rresp != 2'b00) err <= 1'b1;
+    always_ff @(posedge clk) err <= !rst && rx_beat && (m_axi_rresp != 2'b00);
 
     // ---- address side ----
     always_ff @(posedge clk) begin

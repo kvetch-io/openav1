@@ -36,6 +36,7 @@ module cdef_stream
 #(
     parameter int NBMAX = 32,                // most 4x4 block rows in a band
     parameter int CW = 10,                   // log2 of the most 4x4 block columns
+    parameter int SUB = 0,                   // 1: the plane always has half of them (chroma of 4:2:0): its line store too
     parameter int NL = 8                     // lanes of the line filter: 8, or 4 for a chroma plane (see "Lanes")
 ) (
     input  logic            clk,
@@ -97,10 +98,11 @@ module cdef_stream
     generate for (genvar k = 0; k < 6; k++) begin : g_cb
         sram_1r1w #(.DW(192), .AW(AW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa), .wd(in_blk), .re(cb_re[k]), .ra(cb_ra), .rd(cb_rd[k]));
     end endgenerate
-    logic [575:0]    ctx_mem [1 << CW];      // per 4x4 column: rows -5, -4, -3 of the band above ({row -3, row -4, row -5})
+    localparam int AC = CW - SUB;            // log2 of the plane's own most 4x4 columns
+    logic [575:0]    ctx_mem [1 << AC];      // per 4x4 column: rows -5, -4, -3 of the band above ({row -3, row -4, row -5})
     logic [575:0]    ctx_q;
     logic            ctx_we;
-    logic [CW-1:0]   ctx_a;
+    logic [AC-1:0]   ctx_a;
     logic [575:0]    ctx_wd;
     always_ff @(posedge clk) begin
         if (ctx_we) ctx_mem[ctx_a] <= ctx_wd;
@@ -346,12 +348,12 @@ module cdef_stream
                 // column saves the columns that leave the window). The band's first block column reads all four.
                 // (K60-31: 8 clocks a block column became 4 in luma, 2 in a horizontally subsampled plane.)
                 P_IDLE: if (p_can && !col_hold) begin
-                    if (p_c2 == '0) begin k_cnt <= 2'd0; ctx_a <= CW'(p_c2 - (CW+1)'(1)); end
+                    if (p_c2 == '0) begin k_cnt <= 2'd0; ctx_a <= AC'(p_c2 - (CW+1)'(1)); end
                     else begin
                         if (bw4 == 2'd2) begin ctxw[0] <= ctxw[2]; ctxw[1] <= ctxw[3]; end        // bw4 is 1 or 2
                         else begin ctxw[0] <= ctxw[1]; ctxw[1] <= ctxw[2]; ctxw[2] <= ctxw[3]; end
                         k_cnt <= 2'd0 - bw4;                       // 4 - bw4: the first new column of the window
-                        ctx_a <= CW'(p_c2 + (CW+1)'(3) - (CW+1)'(bw4));     // column 2C - 1 + (4 - bw4)
+                        ctx_a <= AC'(p_c2 + (CW+1)'(3) - (CW+1)'(bw4));     // column 2C - 1 + (4 - bw4)
                     end
                     pst <= P_CTX;
                 end
@@ -360,7 +362,7 @@ module cdef_stream
                 P_CTXW: begin
                     ctxw[k_cnt] <= ctx_q;
                     k_cnt <= k_cnt + 2'd1;
-                    ctx_a <= CW'(p_c2 + (CW+1)'(k_cnt));        // column 2C - 1 + (k_cnt + 1)
+                    ctx_a <= AC'(p_c2 + (CW+1)'(k_cnt));        // column 2C - 1 + (k_cnt + 1)
                     if (k_cnt == 2'd3) begin
                         p_r <= p_first; ld_n <= 3'd4; k_cnt <= 2'd0;
                         if (p_first > p_last) pst <= P_SAVE_RD;                 // a band too short to hold an 8x8 row of its own
@@ -459,7 +461,7 @@ module cdef_stream
                     end
                 end
                 P_SAVE_WR: begin
-                    if (col_ok(k_cnt)) begin ctx_we <= 1'b1; ctx_a <= CW'(p_c2 + (CW+1)'(k_cnt) - (CW+1)'(1)); ctx_wd <= sv[k_cnt]; end
+                    if (col_ok(k_cnt)) begin ctx_we <= 1'b1; ctx_a <= AC'(p_c2 + (CW+1)'(k_cnt) - (CW+1)'(1)); ctx_wd <= sv[k_cnt]; end
                     k_cnt <= k_cnt + 2'd1;
                     if ((k_cnt == bw4 - 2'd1 && (p_c2 + (CW+1)'(bw4) < n_col)) || k_cnt == 2'd3) pst <= P_DONE;
                 end
