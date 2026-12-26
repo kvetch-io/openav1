@@ -170,6 +170,10 @@ if os.environ.get("PRED_PROBE") == "1":
 if os.environ.get("FB2_PROBE") == "1":
     sources.append(ROOT / "tb" / "fb2_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# CUT_PROBE=1: tb/cut_probe.sv bound into tile_syntax and dec_host: spacing of block records, length of CDF saves and loads (K60-236)
+if os.environ.get("CUT_PROBE") == "1":
+    sources.append(ROOT / "tb" / "cut_probe.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + (["-DCUT_PROBE_HOST"] if top == "dec_host" else [])
 # REG_PROBE=1: tb/reg_tap_chk.sv bound into dec_host: a tap with each block's groups beside the decoder, compared with dec_host's own
 # registers at every start (docs/chip-registers.md, K60-236). 2, 3: with a fault that must end the run
 if os.environ.get("REG_PROBE") in ("1", "2", "3"):

@@ -49,7 +49,7 @@ class Part:
 
 
 class Floor:
-    def __init__(f, d, state, split=False, copies=False, pairs=False):
+    def __init__(f, d, state, split=False, copies=False, pairs=False, fewer=0):
         f.dir, f.state, f.name = d, state, state + ('-split' if split else '') + ('-pairs' if pairs else '')   # the names of tree and plan
         f.par = {r[0]: float(r[1]) for r in rows(os.path.join(d, 'params.tsv'))}
         on = STATES[:STATES.index(state) + 1]
@@ -125,6 +125,15 @@ class Floor:
 
         if split:
             f.split_rs()
+        # fewer wires (docs/chip-floorplan.md, section 7): 1 = a CDF row, 246 bits, in four clocks of 62, to the engines and back; 2 = and the
+        # block record, 637, in two of 319. Bundles are counts without names: the wires leave the bundles they are known to be in
+        cut = [('hst', 'ts0,ts1,ts2,ts3', 184), ('teg', 'hst', 184)] + [(f'ts{e}', 'teg', 184 + (318 if fewer > 1 else 0)) for e in range(4)] if fewer else []
+        for a, to, k in cut:
+            for i, (n, d_, reg, t) in enumerate(f.bundles):
+                if k and d_ == a and ','.join(t) == to:
+                    m = min(k, n); k -= m; f.bundles[i] = (n - m, d_, reg, t)
+            if k:
+                sys.exit(f'--fewer: {k} wires of {a} to {to} not found')
         if copies:                                           # written over one bus: 32 bits of data, 4 enables, 10 of address, 1
             f.bundles.append((47, 'hst', 1, sorted(bus)))
         master = collections.defaultdict(list)               # and one size: the largest copy's
@@ -510,10 +519,11 @@ def main():
     ap.add_argument('--split-rs', action='store_true', help='the row store as a block a plane')
     ap.add_argument('--pairs', action='store_true', help='the tile engines in two stacks of two')
     ap.add_argument('--copies', action='store_true', help='trial: the frame registers copied into each part, over one bus (request 5)')
+    ap.add_argument('--fewer', type=int, default=0, choices=[0, 1, 2], help='trial: 1 CDF rows over 62 wires, 2 also the block record over 319')
     ap.add_argument('--least', type=int, default=30, help='pairs with fewer signals are left out of the tables')
     ap.add_argument('--moves', type=int, default=60000); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--starts', type=int, default=4)
     a = ap.parse_args()
-    f = Floor(a.floor, a.state, a.split_rs, a.copies, a.pairs)
+    f = Floor(a.floor, a.state, a.split_rs, a.copies, a.pairs, a.fewer)
     if a.cmd == 'trial':
         from chip_floor_trial import trial
         cmd = lambda f, a: trial(f, a.dir)

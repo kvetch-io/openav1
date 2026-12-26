@@ -45,6 +45,7 @@ Everything is computed by `tools/chip_floor.py` from `synth/chip/floor/`. When a
     python3 tools/chip_floor.py plan --state s70     # positions, crossings, drawing, coordinates
     python3 tools/chip_floor.py search --state s70   # look for a better tree (minutes)
     python3 tools/chip_floor.py trial /tmp/t --copies   # crowding, and the files for the router
+    python3 tools/chip_floor.py trial /tmp/t --copies --fewer 1   # CDF rows over 62 wires; 2: also the block record over 319
 
 ## 1. The cut list (state s70)
 
@@ -198,15 +199,17 @@ and 288 lines divide by both.
 
 - **Reads: one a bank, always.** The flush asks for `fl_x` and `fl_x + 4` (`dec_top`), and it starts every line at 0 and steps by 8 (`dec_host`).
 - **Writes: not always.** `fc_out` deals two groups a clock to two ports without looking at x. Both groups of one segment are neighbours and go to different banks. Groups of two
-  planes may meet in one. Then one waits in `fc_out`'s FIFO, or the deal is made by bank. **How often, and what it costs, is being counted** (`tb/fb2_probe.sv`, `tools/fb2_ports.py`). On two small clips
-  (10 bit with every filter; super-resolution) one clock in three with writes has both in one bank, one in six with V's banks swapped. Dealt by bank, `fc_out`'s FIFOs get 47 deep of 64. The 4K frame is still
-  running; the cost in clocks for a frame comes from it.
-- **V's banks swapped (bank = x / 4, inverted for V): take it, it is free on the read side.** U and V come at the same column, so written together they always meet in one bank (all 9,434 such clocks of the two clips); swapped, never.
+  planes may meet in one. Then one waits in `fc_out`'s FIFO, or the deal is made by bank. **Counted** (`tb/fb2_probe.sv`, `tools/fb2_ports.py`): on two small clips
+  (10 bit with every filter; super-resolution) one clock in three with writes has both in one bank, one in six with V's banks swapped. Dealt by bank, `fc_out`'s FIFOs get 47 deep of 64.
+  **A whole 4K frame says the same** (UEQSkaqrMZA frame 3, 10 bit, the card's configuration): 1,555,200 clocks with writes, each with two; 518,400 of them (one in three) in one bank, 252,032 (one in six) with V's banks
+  swapped. Dealt by bank the FIFOs get 47, 16 and 15 deep (Y, U, V), a segment waits at most 107 clocks and nothing overflows: **the deal by bank costs no clock**, with the segments arriving as they did.
+- **V's banks swapped (bank = x / 4, inverted for V): take it, it is free on the read side.** U and V come at the same column, so written together they always meet in one bank (all 9,434 such clocks of the two clips, all 266,363 of the 4K frame); swapped, never.
   Luma still meets a chroma plane in half the cases (6,002 of 11,970 clocks in the one, 2,788 of 6,042 in the other). The flush reads one plane at a time, the groups at x and x + 4 with x a multiple of 8: one from each bank,
   swapped or not. The two halves of V's data change places. Each memory holds one plane, so that is a crossing of wires at V's memories, no gate (read, not synthesised). K60-263's new flush engine keeps the rule: agreed with its author,
   and its bench checks x. Its reads come denser, so the count has to be made again with it.
 - **Single port may be possible**: the flush reads rows that are final and the chain writes later ones, so one memory should never be read and written in the same clock, if rows are released in
-  whole memories (4 lines luma, 8 chroma). A ring released by what a band wrote ends 19 lines above the row and would have to round. The same count will show it at 4K: in the two small clips the flush never read while the chain wrote, so they say nothing about it.
+  whole memories (4 lines luma, 8 chroma). A ring released by what a band wrote ends 19 lines above the row and would have to round. **In the 4K frame it holds:** in 1,446,977 clocks
+  the flush read while the chain wrote, in none of them the same memory of 2,048 words. One frame, with today's flush engine; K60-263's reads more densely, so this count too must be made again before anything is built on it.
 
 **What changes at 29 Mbit** (`plan-s29.svg`). `fb2` goes from 23.1 to 2.0 mm2, the row store from 15.4 to 2.1, luma's `mi_store` from
 6.6 to 1.1. The memory arrays stop shaping the floorplan: the tile engines (13.4 mm2) become the largest group. The row store is 2.5 mm
@@ -282,7 +285,7 @@ that exists only for s70's distances would be waste at s29.** Shapes at s29 are 
   | engines two and two, left and right of `teg` and `hst` (`--pairs`, searched) | 3.3 % / 2.5 | **0.2 % / 1.5** |
 
   The best placement takes a sixth off; the copies take off nine tenths, in every plan. A register that all four engines read must pass all four, wherever they stand.
-  With the copies in, the last plan is the better one, half the crowding for the same clock (one pair over 3.03 ns with slow wires, none with fast). **The router says the opposite** (section 7, item 1): three times this plan's overflow. The estimate spreads wires over whole channels and does not see the pins; do not choose a placement by it alone.
+  With the copies in, the last plan is the better one, half the crowding for the same clock (one pair over 3.03 ns with slow wires, none with fast). **The router says the opposite** (section 7, item 1): three times this plan's overflow. What it lacks: its cells of 100 um each average over some 35 of the router's, so wires bunched at a part's pins or in one strip (the metal6 wires up through `teg`) count as spread out. **Do not choose a placement by it**; the tool says so too.
 - **Power**: ASSUMED, not designed. A ring of 60 um, straps on metal9 and metal10 over the whole die, down to each block's own metal4
   straps and across each memory. OpenROAD-flow-scripts' standard grid also takes metal7 inside blocks; here it must not, or the top loses
   that layer for its wires. No voltage-drop figure exists.
@@ -412,7 +415,7 @@ Order:
 
    | | wires | does each engine need its own? |
    |---|---:|---|
-   | block record `blk_rec` | 637 | yes, all four write at once. But one record a block: sent in two clocks it is 319. The least distance between two records, and the order with the transform record behind it, are not checked |
+   | block record `blk_rec` | 637 | yes, all four write at once. But one record a block: sent in two clocks it is 319. Checked below: it costs nothing |
    | CDF rows read back `rb_data` | 246 | **no.** One engine is read at a time, between tiles, and the row leaves for DRAM 64 bits a clock. 62 wires in four clocks, or one bus passed from engine to engine |
    | restoration unit `lr_rec` | 84 | yes, but rarely used: could take two clocks |
    | transform record, coefficients | 85 | yes, every clock |
@@ -420,6 +423,37 @@ Order:
 
    Read-back in four clocks and the block record in two make 1,091 about 590. In the bundle to all four engines, 246 of the 576 are CDF rows for the load (`def_data`), which arrive from DRAM 64 bits a clock:
    62 wires would do there too. The motion field's 224 are needed as they are. In its LEF a hardened part's own share of metal5 / 6 is one piece in its middle.
+
+   **What fewer wires cost in clocks** (measured with `CUT_PROBE=1`, `tb/cut_probe.sv`; no RTL changed):
+
+   *CDF rows, 1,501 a frame.* Better 64 wires than 62: DRAM's beats are 64 bits, four a row, and 62 would need every row cut anew.
+
+   | | today | over 64 wires |
+   |---|---:|---:|
+   | load, before a frame's first tile | 6,041 clocks; no two rows closer than 4 clocks | the same and one or two: the beats pass as they come |
+   | save, after the context tile's row | 9,012 clocks: 24 a group of four rows, 4 of them reading, 16 writing | 13,500 if the reading (then 16) still comes first; about today's or less if the group is written while it is read, both at 64 bits a clock |
+   | copy at a tile's start | inside `cdf_store`, 1,501 clocks or twice that | the same, no wire of the top is in it |
+
+   Clocks from `mf_small_8bit`, 8 frames, all equal, DRAM model with 32 clocks of latency and no stalls. The number of rows does not depend on the picture's size: the card's counter
+   reads the same 6,004 beats for a 4K frame. The worst case, 4,500 clocks more a frame, is 0.3 % of a usual 4K frame (1.46 M clocks with a tile busy) and 0.08 % of the worst one of the six clips (5.33 M).
+   The host waits for a save between tile rows, so this time is lost, not hidden; written while read, nothing is lost.
+   *One shared bus for the read-back:* yes. `tile_engines` selects one engine (`rb_sel`), a save reads one engine, a tile is not running there, and `cdf_store` holds the row until the next read,
+   so an engine needs a selection of 64 out of 246 and no register. The bus can pass from engine to engine, gated by the engine's number, with a register in each; the row's delay (`SV_WAIT`) grows by those clocks.
+   The load needs the row together before it is written: 192 flip-flops in each engine, or a `def_mem` of four memories of 64 bits.
+
+   *Block record in two halves.* 22,429 records of `tile_syntax_inter` (six streams, Argon among them), `_plain` and `_screen`:
+
+   | from a record to | least clocks |
+   |---|---:|
+   | the next record of the same engine | **20** |
+   | the first transform record behind it | 1, in 47 % of the blocks |
+   | the next superblock start | 5 |
+
+   So **no queue is needed**, a queue of one would stay empty: the record stands still in the engine's register until the next one (never seen to change), and the second half follows a clock after the first.
+   What must be right is the order, because the transform record comes in that same clock. The event ("a block record") is pushed with the first half, as today; the record's memory is written a clock later.
+   The reader already waits for the record (`out_valid` needs `b_ov`). Two counts are then needed: `tx_ack`'s reservation counts the record from its first half, the reader's fetch from its second.
+   `pal_y` and `pal_uv` go in the first half, `tile_engines` counts colour maps by them. Cost: one clock when the store is empty and reconstruction waits, else none.
+   Not checked: streams of 4K size; the shortest path in `blk_syntax` was not derived from the code, 20 is what these streams show.
 2. **Synthesis of the decoder after the memory work** (80 GB, one job; hours). Everything below needs it, or it hardens memories that are
    about to go. Until then steps 3 and 4 can be rehearsed on blocks that do not change.
 3. **`rs` and `miu`**: small in cells, mostly macros. They test the macro array flow, which nothing has tested yet.
@@ -454,6 +488,6 @@ cell growth in repair. The clock each crossing needs without wires: OpenSTA on t
 a memory array (a quarter and half of its half perimeter); power and clock distribution; that a hardened block needs no extra time from its pins inwards;
 all shapes of s29.
 
-**Still running**: the count of `fb2`'s accesses in a 4K frame; the suites for request 7.
+**Still open**: the same two counts of `fb2` with K60-263's flush engine; the suites for request 7.
 
 **Not looked at**: slow and fast corners, hold at the crossings, voltage drop, test logic, pads and the DRAM interface's own macro.

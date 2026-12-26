@@ -1,9 +1,9 @@
 """The empty floorplan as something OpenROAD can route (tools/chip_floor.py trial <dir>, K60-236): every part of the plan a black
 box of its size, every signal between parts a net with a pin on each part's edge where the plan wants it. No cells, no
 buffers, no clock, no power grid. It answers: do the outlines and pins fit, does the global router find room, how long do the
-wires get. It also prints an estimate of its own of where wires crowd (crowd). Written to <dir>: trial.lef, trial.v, trial.tcl, nets.tsv (net, driver, receivers).
+wires get. It also prints an estimate of its own of where wires crowd (crowd), which must not decide between placements: see there. Written to <dir>: trial.lef, trial.v, trial.tcl, nets.tsv (net, driver, receivers).
 
-Pins: copies of one layout all have theirs on one side. On metal5 (left and right edges) and metal6 (top and bottom), one every PITCH um, each as near as the others leave it to
+Pins: copies of one layout all have theirs on one side, except the wires to a neighbour that every copy has on the same side. On metal5 (left and right edges) and metal6 (top and bottom), one every PITCH um, each as near as the others leave it to
 the point of the edge closest to the net's other ends. A loose part's are spread over its area instead. A hardened part blocks metal1 to metal4, and metal5 and metal6 over
 its cells (params.tsv: m56_over_macros), drawn as one piece in its middle. Metal7 and metal8 pass over it, metal9 and metal10 are kept for power. A loose part blocks nothing above metal4."""
 import collections
@@ -13,7 +13,7 @@ import os
 PITCH = 0.56
 
 
-def spots(box, die, nets, loose, copies):
+def spots(box, die, nets, loose, copies, own):
     """net -> {part: (x, y, edge)}: box: part -> (x, y, w, h)"""
     want = collections.defaultdict(list)
     for n, ends in nets.items():
@@ -27,7 +27,7 @@ def spots(box, die, nets, loose, copies):
                 edge = min(d, key=d.get)
             else:                                             # the side that faces the other end: the largest overshoot, else the nearest
                 over = {'L': x - tx, 'R': tx - x - w, 'B': y - ty, 'T': ty - y - h}
-                edge = copies.get(e) or max(over, key=over.get)
+                edge = own(e, ends) or copies.get(e) or max(over, key=over.get)
             want[e].append((edge, py if edge in 'LR' else px, n))
     out = collections.defaultdict(dict)
     for e in loose:                                           # cells of the top: their ends lie all over the part's area
@@ -69,7 +69,9 @@ CELL = 100.0                                                  # um: grid of the 
 
 def crowd(f, box, die, nets, at, rounds=6):
     """Where the top's wires do not fit, in seconds and not hours: every net as a chain of its pins, every link one bend or two on
-    a 100 um grid, moved off full cells for some rounds. Tracks: metal7 / metal8 everywhere, metal5 / metal6 where no hardened
+    a 100 um grid, moved off full cells for some rounds. IT DOES NOT RANK PLACEMENTS: it called the engines in pairs half as crowded as in one
+    stack, and the router left three times the overflow (K60-236). A cell of 100 um averages over about 35 of the router's: it does not see wires bunched
+    at a part's pins or in a strip of a channel (the metal6 wires through teg), nor the piece of metal5 / 6 a hardened part keeps as a block. Tracks: metal7 / metal8 everywhere, metal5 / metal6 where no hardened
     part blocks them, times the shares of params.tsv. Prints the full cells by the part they lie in, returns use / tracks"""
     import numpy as np
     n = int(die / CELL) + 1; P = f.par
@@ -152,7 +154,35 @@ def trial(f, d):
             dx, dy = (sum(c * (box[q][k] + box[q][k + 2] / 2) for q, c in far.items()) / n - sum(box[q][k] + box[q][k + 2] / 2 for q in v) / len(v) for k in (0, 1))
             tall = len({box[q][0] for q in v}) == 1           # stacked: a side that no copy hides from another
             sides.update({q: ('L' if dx < 0 else 'R') if tall else ('B' if dy < 0 else 'T') for q in v})
-    at = spots(box, die, nets, [q for q in box if f.parts[q].kind == 'loose'], sides)
+    # ... but the wires to one neighbour go on the side that faces it when that is the same side in every copy (uch and vch have their
+    # mi_store on the right and all else on the left): the layout is still one
+    group = {q: v for v in f.arrays.values() if len(v) > 1 for q in v}
+    alias = {q: (k, i) if len(v) > 1 and len(v) == 2 else q for k, v in f.arrays.items() for i, q in enumerate(v)}
+    seen = collections.defaultdict(lambda: collections.defaultdict(set))
+
+    def role(e, ends):                                        # the net's other ends as every copy sees them: its own twin of a pair by the pair's name
+        i = group[e].index(e)
+        return tuple(sorted({(alias[q][0] if isinstance(alias[q], tuple) and alias[q][1] == i else q) for q in ends if q != 'die' and q not in group[e]}))
+
+    def face(e, ends):
+        o = [q for q in ends if q != e and q != 'die' and q not in group[e]]
+        if not o:
+            return None
+        tx = sum(box[q][0] + box[q][2] / 2 for q in o) / len(o); ty = sum(box[q][1] + box[q][3] / 2 for q in o) / len(o); x, y, w, h = box[e]
+        over = {'L': x - tx, 'R': tx - x - w, 'B': y - ty, 'T': ty - y - h}
+        k = max(over, key=over.get)                           # a side another copy stands before is no use: the wires would cross that copy
+        return k if k in ('LR' if len({box[q][0] for q in group[e]}) == 1 else 'BT') else None
+    for ends in nets.values():
+        for e in ends:
+            if e in group:
+                seen[tuple(group[e])][role(e, ends)].add((e, face(e, ends)))
+
+    def own(e, ends):
+        if e not in group:
+            return None
+        s = seen[tuple(group[e])][role(e, ends)]
+        return next(iter(s))[1] if len({q for q, _ in s}) == len(group[e]) and len({k for _, k in s}) == 1 else None
+    at = spots(box, die, nets, [q for q in box if f.parts[q].kind == 'loose'], sides, own)
     g = lambda v, p: round(round(v / p) * p, 3)
     pins = collections.defaultdict(list)
     for n, e in at.items():
