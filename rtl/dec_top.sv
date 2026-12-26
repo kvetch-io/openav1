@@ -340,7 +340,10 @@ module dec_top
     logic fb2_we; logic [1:0] fb2_plane; logic [FBX-1:0] fb2_x; logic [FBY-1:0] fb2_y; logic [11:0] fb2_wdata;
     logic fb4_we; logic [1:0] fb4_plane; logic [FBX-1:0] fb4_x; logic [FBY-1:0] fb4_y; logic [47:0] fb4_wdata, fb_rdata4;
     // the residual add's reads and writes of an aligned run of 16 samples (K60-139)
-    logic fb_ibc; logic fb_r16; logic [191:0] fb_rdata16;
+    logic fb_ibc; logic fb_r16; logic [191:0] fb_rdata16;                   // fb_rdata*: the row store's answers (fc_rstore, below)
+`ifndef SYNTHESIS
+    logic [11:0] fb0_rdata; logic [47:0] fb0_rdata4; logic [191:0] fb0_rdata16;   // the same reads answered by the reference
+`endif
     logic [SBW-1:0] fb2_free;                                               // superblock rows of the picture that are in DRAM (assigned with the window holds, below)
     logic fb16_we; logic [1:0] fb16_plane; logic [FBX-1:0] fb16_x; logic [FBY-1:0] fb16_y; logic [191:0] fb16_wdata; logic [15:0] fb16_be;
     logic [3:0] fb4_be; logic mc_unsup;
@@ -427,33 +430,21 @@ module dec_top
         if (rst || frame_start) begin el_n <= 0; el_diff <= 0; end
         else if (el_sel) begin
             el_n <= el_n + 1;
-            if (el_rdata !== fb_rdata) begin
+            if (el_rdata !== fb0_rdata) begin
                 el_diff <= el_diff + 1;
-                if (el_diff < 3) $display("[el] t=%0t edge read: copy %h, frame memory %h", $time, el_rdata, fb_rdata);
+                if (el_diff < 3) $display("[el] t=%0t edge read: copy %h, frame memory %h", $time, el_rdata, fb0_rdata);
             end
         end
         if (frame_done && el_n != 0) $display("[el] t=%0t frame: %0d last-line edge reads, %0d differ from the frame memory", $time, el_n, el_diff);
     end
 `endif
-    generate if (FRAME_URAM != 0) begin : g_fb0_uram
-        // the on-chip memory is double-pumped (two read and two write slots a cycle) and there is one per plane class
-        // (frame_mem_uram_pc, K60-103): reconstruction uses the first read port, its two write streams (the second for
-        // the second motion-compensation word of a cycle) and the chroma lane's two, which take the chroma memory's slots.
-        // Since K60-139 it is that memory in four column-phase banks (frame_mem_uram_w), whose ports can read and write
-        // an aligned run of 16 samples: the residual add reads its prediction through read port 0 with r16 and writes
-        // the sum through write port 0 with w16 (fb16_*; in such a cycle the 4-wide stream w_rc_* is idle).
-        logic [11:0] unused_rd; logic [47:0] unused_rd4; logic [16*12-1:0] unused_rd16;
-        frame_mem_uram_w #(.FBX(FBX), .FBY(FBY), .PW(12), .FRAME_WIN(FRAME_WIN), .SB128(SB128)) u_fb (.clk, .clk2x, .phase, .sb128(hdr.sb128),
-            .re({1'b0, fb_re}), .r16({1'b0, fb_r16}), .r_plane({2'd0, fb_plane}), .r_x({FBX'(0), fb_x}), .r_y({FBY'(0), fb_y}),
-            .rdata({unused_rd, fb_rdata}), .rdata4({unused_rd4, fb_rdata4}), .rdata16({unused_rd16, fb_rdata16}),
-            .w16({3'b000, fb16_we}), .w_be16({48'd0, fb16_be}), .w_data16({576'd0, fb16_wdata}),
-            .we({fb4d_we, fb4c_we, fb4b_we, w_rc_we || fb16_we}), .w_be({4'hF, fb4c_be, 4'hF, w_rc_be}), .w_plane({fb4c_plane, fb4c_plane, fb4b_plane, fb16_we ? fb16_plane : w_rc_pl}), .w_x({fb4d_x, fb4c_x, fb4b_x, fb16_we ? fb16_x : w_rc_x}), .w_y({fb4c_y, fb4c_y, fb4b_y, fb16_we ? fb16_y : w_rc_y}), .w_data({fb4d_wdata, fb4c_wdata, fb4b_wdata, w_rc_d}),
-            .h_plane, .h_x, .h_y, .h_rdata(h_rdata0), .h_rdata4(h_rdata40), .h_ok(h_ok0));
-    end else begin : g_fb0_model
-        frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(1), .NWR(4)) u_fb (.clk, .re(fb_re), .r_plane(fb_plane), .r_x(fb_x), .r_y(fb_y), .rdata(fb_rdata), .r16(fb_r16), .rdata16(fb_rdata16), .w16({3'b000, fb16_we}), .w_be16({48'd0, fb16_be}), .w_data16({576'd0, fb16_wdata}), .rdata4(fb_rdata4),
+`ifndef SYNTHESIS
+    // fb0, simulation only since K60-256 (docs/no-fb0.md): the whole reconstructed picture, written and read as the frame memory
+    // was. Every read answered by the row store is compared with it, and the benches read the reconstruction from it (h_buf 0)
+    frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(1), .NWR(4)) u_fb (.clk, .re(fb_re), .r_plane(fb_plane), .r_x(fb_x), .r_y(fb_y), .rdata(fb0_rdata), .r16(fb_r16), .rdata16(fb0_rdata16), .w16({3'b000, fb16_we}), .w_be16({48'd0, fb16_be}), .w_data16({576'd0, fb16_wdata}), .rdata4(fb0_rdata4),
                                                                            .we({fb4d_we, fb4c_we, fb4b_we, w_rc_we || fb16_we}), .w_be({4'hF, fb4c_be, 4'hF, w_rc_be}), .w_plane({fb4c_plane, fb4c_plane, fb4b_plane, fb16_we ? fb16_plane : w_rc_pl}), .w_x({fb4d_x, fb4c_x, fb4b_x, fb16_we ? fb16_x : w_rc_x}), .w_y({fb4c_y, fb4c_y, fb4b_y, fb16_we ? fb16_y : w_rc_y}), .w_data({fb4d_wdata, fb4c_wdata, fb4b_wdata, w_rc_d}),
                                                                            .h_plane, .h_x, .h_y, .h_rdata(h_rdata0), .h_rdata4(h_rdata40), .h_ok(h_ok0));
-    end endgenerate
+`endif
     // fb2 = the final picture: the chain's two write ports (fc_out); its two read ports are the row flush's (two groups
     // a clock, K60-37), and the host port is served whenever the flush does not read
     generate if (FRAME_URAM != 0) begin : g_fb2_uram
@@ -467,9 +458,13 @@ module dec_top
                                                                             .w_y({fo_y[1], fo_y[0]}), .w_data({fo_d[1], fo_d[0]}),
                                                                             .h_plane, .h_x, .h_y, .h_rdata(h_rdata2), .h_rdata4(h_rdata42), .h_ok(h_ok2));
     end endgenerate
+`ifdef SYNTHESIS
+    assign h_ok = h_ok2; assign h_rdata = h_rdata2; assign h_rdata4 = h_rdata42;                 // fb2 alone
+`else
     assign h_ok     = h_buf ? h_ok2     : h_ok0;
     assign h_rdata  = h_buf ? h_rdata2  : h_rdata0;
     assign h_rdata4 = h_buf ? h_rdata42 : h_rdata40;
+`endif
 
     // ================================================================ frame sequencer: the chain's bands per superblock row
     // Row r of the frame is decoded once every tile column has reconstructed past it (row_cnt[r] >= n_tile_cols): a pass of
@@ -709,25 +704,33 @@ module dec_top
         , .sh_clr(rst || frame_start), .sh_sb128(hdr.sb128), .sh_be(u_rc.sh_be), .rc_lost(sh_lost), .sh_stale, .sh_coll, .sh_late
 `endif
         );
-`ifndef SYNTHESIS
-    // K60-245 shadow (simulation only): every read of fb0 answered by the row store too and compared, sample by sample of
+`ifdef SYNTHESIS
+    assign fb_rdata = rs_rdata; assign fb_rdata4 = rs_rdata4; assign fb_rdata16 = rs_rdata16;
+`else
+    // K60-245 shadow (simulation only): every read of the row store answered by the reference fb0 too and compared, sample by sample of
     // those the reader uses; and the counts the design note needs. Readers: recon_top sh_kind; 1 = an edge read edge_line answers.
     localparam string SHN [6] = '{"edge", "edge_line", "cfl", "add", "ibc", "blend"};
     logic         sh2_lost;                          // the chain had the bank: no data
     logic         sh1_v, sh2_v, sh1_r16, sh2_r16; logic [2:0] sh1_k, sh2_k; logic [15:0] sh1_be, sh2_be; logic [1:0] sh1_xp, sh2_xp;
     logic [SBW-1:0] sh1_row, sh2_row, sh_cur, sh1_cur, sh2_cur; logic [1:0] sh1_pl; logic [FBX-1:0] sh1_x, sh2_x; logic [FBY-1:0] sh1_y, sh2_y;
     logic [191:0] sh_ref, sh_data; int sh_back;
+    int sh_oldrd;                                    // block copy reads the reference answered (rd_old)
     int sh_nou [6], sh_n [6], sh_smp [6], sh_b1 [6], sh_b2 [6], sh_bo [6], sh_bad [6], sh_cf [6], sh_cl [6], sh_ahead, sh_nlate, sh_nbk, sh_clk;
     assign sh_back = 32'(sh2_cur) - 32'(sh2_row);
+    // The one read the reference answers, only without a frame window: a block copy from a row the store has lost. That build (the
+    // dec_top benches) has no DRAM for it. Counted in sh_oldrd; with a window such a read is fatal (below)
+    logic rd_old;
+    assign rd_old = (FRAME_WIN == 0) && sh2_v && (sh2_k == 3'd4) && (sh_back >= 32'(rs_rows));
+    assign fb_rdata = rs_rdata; assign fb_rdata4 = rs_rdata4; assign fb_rdata16 = rd_old ? fb0_rdata16 : rs_rdata16;
     int sh_lim; assign sh_lim = (u_rs.sh_fault == 2) ? 1000 : 32'(rs_rows);   // +sh_fault=2: rows the store no longer has are checked too (must fire)
     always_comb begin
-        sh_ref = sh2_r16 ? fb_rdata16 : (192'(fb_rdata4) << (48 * sh2_xp));
+        sh_ref = sh2_r16 ? fb0_rdata16 : (192'(fb0_rdata4) << (48 * sh2_xp));
         sh_data = sh2_r16 ? rs_rdata16 : (192'(rs_rdata4) << (48 * sh2_xp));
     end
     always_ff @(posedge clk) begin
         if (rst || frame_start) begin
             sh_nou <= '{default: 0}; sh_n <= '{default: 0}; sh_smp <= '{default: 0}; sh_b1 <= '{default: 0}; sh_b2 <= '{default: 0}; sh_bo <= '{default: 0}; sh_bad <= '{default: 0};
-            sh_cf <= '{default: 0}; sh_cl <= '{default: 0}; sh_ahead <= 0; sh_nlate <= 0; sh_nbk <= 0; sh_cur <= '0; sh_clk <= 0;
+            sh_cf <= '{default: 0}; sh_cl <= '{default: 0}; sh_ahead <= 0; sh_nlate <= 0; sh_nbk <= 0; sh_cur <= '0; sh_clk <= 0; sh_oldrd <= 0;
         end else sh_clk <= sh_clk + 1;
         if (rst) begin sh1_v <= 1'b0; sh2_v <= 1'b0; end
         else begin
@@ -744,6 +747,7 @@ module dec_top
                 if (sh_lost) $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d plane %0d (row %0d): the filter chain reads the same bank of the row store", $time, SHN[sh1_k], sh1_x, sh1_y, sh1_pl, sh1_row);
                 if (sh_coll) sh_cl[sh1_k] <= sh_cl[sh1_k] + 1;
             end
+            if (rd_old && sh2_be != '0) sh_oldrd <= sh_oldrd + 1;
             if (sh2_v && !frame_start) begin
                 sh_n[sh2_k] <= sh_n[sh2_k] + 1; sh_smp[sh2_k] <= sh_smp[sh2_k] + $countones(sh2_be);
                 if (sh2_be != '0) begin
@@ -771,8 +775,8 @@ module dec_top
             if (|bk_re) sh_nbk <= sh_nbk + 1;
         end
         if (frame_done) begin
-            $display("[nofb0] frame: sb128 %0d ibc %0d %0dx%0d, %0d clocks; chain reads in %0d clocks; writes behind the chain %0d; reads ahead of the row %0d",
-                     hdr.sb128, hdr.allow_intrabc, 32'(hdr.mi_cols) * 4, 32'(hdr.mi_rows) * 4, sh_clk, sh_nbk, sh_nlate, sh_ahead);
+            $display("[nofb0] frame: sb128 %0d ibc %0d %0dx%0d, %0d clocks; chain reads in %0d clocks; writes behind the chain %0d; reads ahead of the row %0d; block copy reads answered by the reference %0d",
+                     hdr.sb128, hdr.allow_intrabc, 32'(hdr.mi_cols) * 4, 32'(hdr.mi_rows) * 4, sh_clk, sh_nbk, sh_nlate, sh_ahead, sh_oldrd);
             if (hdr.allow_intrabc)
                 $display("[ibc] since the reset: %0d copies, plane fetches %0d on the chip, %0d DRAM, %0d both; loader: %0d samples in %0d reads; copies' clocks %0d: before it %0d, set-up %0d, waits for ref_fetch %0d, loader %0d, the other one %0d, queue or buffer %0d, last runs %0d, taken %0d, a row not in DRAM yet %0d",
                          u_rc.ib_blk, u_rc.ib_n[0], u_rc.ib_n[1], u_rc.ib_n[2], u_rc.ib_smp, u_rc.ib_rd, u_rc.ib_all, u_rc.ib_st[0], u_rc.ib_st[1], u_rc.ib_st[2], u_rc.ib_st[3], u_rc.ib_st[4], u_rc.ib_st[5], u_rc.ib_st[6], u_rc.ib_st[7], u_rc.ib_st[8]);
