@@ -213,7 +213,7 @@ async def quit_anywhere(dut):
                 port.clear(); port.rng = random.Random(1000 + k); d0 = dict(done)
                 await begin(job, b)
                 await ClockCycles(dut.clk, k + 1); await Timer(2, "ns")
-                while job == "save" and k == length - 60 and int(st.value) != 15:   # its last state is one clock long: go there
+                while job == "save" and k == length - 60 and int(dut.fss.value) != 15:   # its last state is one clock long: go there
                     await RisingEdge(dut.clk); await Timer(2, "ns")
                 was = busy(job)
                 at = (job, state(), int(port.s("awvalid").value), int(port.s("wvalid").value), bool(port.answers))
