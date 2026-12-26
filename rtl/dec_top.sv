@@ -805,4 +805,12 @@ module dec_top
                        4'(g_fsw.u_fsw.q_w - g_fsw.u_fsw.q_r), 32'(g_fsw.u_fsw.pend[0]) + 32'(g_fsw.u_fsw.pend[1]));
     end
 `endif
+`ifndef SYNTHESIS
+    // The sequencer's counts against what they stand for (AV1-22): a flush answers a released row, and a band is done
+    // only with its last segments out of fc_out's FIFOs (busy there does not see an entry on its way through one)
+    always_ff @(posedge clk) if (!rst && !frame_start) begin
+        if (flush_done && flushed_cnt >= rel_next) $fatal(1, "dec_top: flush %0d done with %0d rows released", 32'(flushed_cnt) + 1, rel_next);
+        if (fc_done && u_fo.waiting) $fatal(1, "dec_top: band %0d done with a segment still in fc_out", fc_next);
+    end
+`endif
 endmodule
