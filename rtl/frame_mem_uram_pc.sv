@@ -69,17 +69,16 @@ module frame_mem_uram_pc #(
     logic [2*4*PW-1:0] m_rdata4 [2];
     logic [PW-1:0]     m_h_rdata [2];
     logic [4*PW-1:0]   m_h_rdata4 [2];
-    logic              m_h_ok [2];                           // unused: h_ok is formed here from the shared read port
     // each memory sees only its class's requests; a plane number of the other class is replaced by one of its own, so
     // that the address it forms for a request it does not perform stays inside the memory
     frame_mem_uram #(.FBX(FBX), .FBY(FBY), .PW(PW), .FRAME_WIN(FRAME_WIN), .SB128(SB128), .PCLASS(1)) u_l (.clk, .clk2x, .phase, .sb128,
         .re({re[1] && !r_c[1], re[0] && !r_c[0]}), .r_plane(4'd0), .r_x, .r_y, .rdata(m_rdata[0]), .rdata4(m_rdata4[0]),
         .we({we[1] && !w_c[1], we[0] && !w_c[0]}), .w_be(w_be[7:0]), .w_plane(4'd0), .w_x(w_x[2*FBX-1:0]), .w_y(w_y[2*FBY-1:0]), .w_data(w_data[2*4*PW-1:0]),
-        .h_plane(2'd0), .h_x, .h_y, .h_rdata(m_h_rdata[0]), .h_rdata4(m_h_rdata4[0]), .h_ok(m_h_ok[0]));
+        .h_plane(2'd0), .h_x, .h_y, .h_rdata(m_h_rdata[0]), .h_rdata4(m_h_rdata4[0]), .h_ok());
     frame_mem_uram #(.FBX(FBX), .FBY(FBY), .PW(PW), .FRAME_WIN(FRAME_WIN), .SB128(SB128), .PCLASS(2)) u_c (.clk, .clk2x, .phase, .sb128,
         .re({re[1] && r_c[1], re[0] && r_c[0]}), .r_plane({r_c[1] ? r_plane[3:2] : 2'd1, r_c[0] ? r_plane[1:0] : 2'd1}), .r_x, .r_y, .rdata(m_rdata[1]), .rdata4(m_rdata4[1]),
         .we(cw_we), .w_be(cw_be), .w_plane(cw_plane), .w_x(cw_x), .w_y(cw_y), .w_data(cw_data),
-        .h_plane(h_c ? h_plane : 2'd1), .h_x, .h_y, .h_rdata(m_h_rdata[1]), .h_rdata4(m_h_rdata4[1]), .h_ok(m_h_ok[1]));
+        .h_plane(h_c ? h_plane : 2'd1), .h_x, .h_y, .h_rdata(m_h_rdata[1]), .h_rdata4(m_h_rdata4[1]), .h_ok());
     // the data comes two cycles after the request, from the memory of the request's class
     logic [1:0] r_c1, r_c2;
     logic       h_c1, h_c2, h_ok1;

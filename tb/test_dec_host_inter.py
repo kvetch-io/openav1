@@ -201,7 +201,7 @@ ILA_PROBES = [
     "u_dec/u_rc/a_valid", "u_dec/u_rc/aadd_x_r", "u_dec/u_rc/aadd_y_r", "u_dec/u_rc/add_r", "u_dec/u_rc/ci", "u_dec/u_rc/cj",
     "u_dec/u_rc/dq_ci2", "u_dec/u_rc/dq_cj2", "u_dec/u_rc/dq_out", "u_dec/u_rc/dq_v2", "u_dec/u_rc/fb4_q", "u_dec/u_rc/itx_addr",
     "u_dec/u_rc/itx_clr", "u_dec/u_rc/itx_data", "u_dec/u_rc/itx_done", "u_dec/u_rc/itx_start", "u_dec/u_rc/itx_we", "u_dec/u_rc/p_valid",
-    "u_dec/u_rc/pci", "u_dec/u_rc/pcj", "u_dec/u_rc/q_valid", "u_dec/u_rc/res_addr", "u_dec/u_rc/res_data4", "u_dec/u_rc/rs",
+    "u_dec/u_rc/pci", "u_dec/u_rc/q_valid", "u_dec/u_rc/res_addr", "u_dec/u_rc/res_data4", "u_dec/u_rc/rs",
     "u_dec/u_rc/dq_n", "u_dec/u_rc/sd_valid", "u_dec/u_rc/t",
     "u_dec/u_ts/u_coef/c", "u_dec/u_ts/u_coef/cul", "u_dec/u_ts/u_coef/eob", "u_dec/u_ts/u_coef/glen", "u_dec/u_ts/u_coef/gx",
     "u_dec/u_ts/u_coef/level", "u_dec/u_ts/u_coef/cq_we", "u_dec/u_ts/u_coef/pos", "u_dec/u_ts/u_coef/cq_count",

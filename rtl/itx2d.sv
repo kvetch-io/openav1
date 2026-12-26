@@ -419,13 +419,11 @@ module itx2d #(
     logic [1:0] cls_l;                  // 0 DCT, 1 ADST, 2 identity
     logic       stream;                 // rows go through itx_row (ADST4 / identity / WHT), not the engine
     logic [6:0] gmax;                   // 64 >> n_l
-    logic [6:0] count;                  // vectors in this pass: h (rows) or w (columns)
     logic [6:0] real_cnt;               // vectors that get a transform: the rows that hold a coefficient (columns: all)
     assign n_l      = col ? l_log2h : l_log2w;
     assign cls_l    = col ? col_cls_l : row_cls_l;
     assign stream   = l_lossless || cls_l == 2'd2 || (cls_l == 2'd1 && n_l == 3'd2);
     assign gmax     = stream ? 7'd1 : (7'd64 >> n_l);
-    assign count    = col ? w : h;
     assign real_cnt = col ? w : rrows;
 
     typedef enum logic [2:0] { S_IDLE, S_GSZ, S_ENG, S_STRM, S_FLAT, S_DC, S_DONE } state_t;

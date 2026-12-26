@@ -509,7 +509,7 @@ module recon_top
     logic        lb_ok, lb_req_valid, lb_acc, lb_start, lb_done, lb_v_active, lb_v_hold;
     logic [SW-1:0] lb_start_slot, lb_done_slot;
     logic [NBQ-1:0] lb_pend;
-    logic [3:0]  lb_mc_pf; logic [5:0] lb_rf_pf;
+    logic [3:0]  lb_mc_pf;
     // The chroma write streams have one user at a time. This lane writes a chroma plane with a chroma run of its own
     // (ach_n: such runs started and not finished; their blend pipelines: out_drained) and with the transform FSM on a
     // chroma block: no word leaves the chroma lane then (lb_v_hold). A chroma run waiting at the head of this lane's queue
@@ -742,7 +742,7 @@ module recon_top
         .q_xf0(mc_xf0), .q_yf0(mc_yf0), .q_xs(sc_xs), .q_ys(sc_ys), .q_wa(w_al[mc_l]), .q_wb(w_be[mc_l]), .q_wg(w_ga[mc_l]), .q_wd(w_de[mc_l]), .q_wsx(mc_wsx), .q_wsy(mc_wsy),
         .q_mode(mc_mode), .q_wt0(mc_wt0), .q_wt1(mc_wt1), .q_px(mc_px), .q_py(mc_py), .q_pl(mc_pl), .q_slot(cur_slot),
         .start(lb_start), .start_slot(lb_start_slot), .done(lb_done), .done_slot(lb_done_slot), .pend(lb_pend), .v_hold(lb_v_hold), .v_active(lb_v_active), .err(lb_err),
-        .mc_pf(lb_mc_pf), .rf_pf(lb_rf_pf),
+        .mc_pf(lb_mc_pf), .rf_pf(),
         .w_we(fb4c_we), .w_plane(fb4c_plane), .w_x(fb4c_x), .w_y(fb4c_y), .w_data(fb4c_wdata), .w_be(fb4c_be), .wb_we(fb4d_we), .wb_x(fb4d_x), .wb_data(fb4d_wdata),
         .m_axi_araddr(la_araddr[1]), .m_axi_arlen(la_arlen[1]), .m_axi_arsize(lb_arsize), .m_axi_arburst(lb_arburst), .m_axi_arcache(lb_arcache), .m_axi_arprot(lb_arprot),
         .m_axi_arvalid(la_arvalid[1]), .m_axi_arready(la_arready[1]), .m_axi_rdata(lb_rdata), .m_axi_rresp(lb_rresp), .m_axi_rlast(lb_rlast), .m_axi_rvalid(la_rvalid[1]), .m_axi_rready(lb_rready));
@@ -786,7 +786,7 @@ module recon_top
         assign m_axi2_arcache = '0; assign m_axi2_arprot = '0; assign m_axi2_arvalid = 1'b0; assign m_axi2_rready = 1'b0;
         assign pw_we = 1'b0; assign pw_buf = 1'b0; assign pw_list = 1'b0; assign pw_row = '0; assign pw_w4 = '0; assign pw_n = '0; assign pw_dq = '0;
         assign lb_acc = 1'b0; assign lb_start = 1'b0; assign lb_start_slot = '0; assign lb_done = 1'b0; assign lb_done_slot = '0; assign lb_v_active = 1'b0; assign lb_err = 1'b0;
-        assign lb_pend = '0; assign lb_mc_pf = '0; assign lb_rf_pf = '0; assign fb4c_we = 1'b0; assign fb4c_plane = '0; assign fb4c_x = '0; assign fb4c_y = '0; assign fb4c_wdata = '0; assign fb4c_be = '0;
+        assign lb_pend = '0; assign lb_mc_pf = '0; assign fb4c_we = 1'b0; assign fb4c_plane = '0; assign fb4c_x = '0; assign fb4c_y = '0; assign fb4c_wdata = '0; assign fb4c_be = '0;
         assign fb4d_we = 1'b0; assign fb4d_x = '0; assign fb4d_wdata = '0;
         assign mc_busy = 1'b0; assign mc_h_ready = 1'b1; assign mc_done = 1'b0; assign mc_done_tag = 2'd0; assign mc_v_active = 1'b0; assign mc_out_valid = 1'b0; assign mc_out_valid_b = 1'b0; assign mc_out_pix4_b = '0; assign mc_out_wide = 1'b0; assign mc_out_n = '0; assign mc_out_pix16 = '0; assign mc_out_tag = 2'd0; assign mc_out_x = '0; assign mc_out_y = '0;
         assign mc_out_pix4 = '0; assign mc_out_mask = '0; assign mc_out_pair = '0; assign mc_pf = '0; assign rf_pf = '0;
@@ -1905,7 +1905,7 @@ module recon_top
     logic        px_valid;                                 // generic 1-deep read pipeline
     logic [6:0]  px_i, px_j;
     logic        p_valid;                                  // dequant / add pipelines: previous position issued
-    logic [6:0]  pci, pcj;
+    logic [6:0]  pci;
     logic        d_valid;                                  // dequant pipeline of the residual FSM: previous position issued
     logic [6:0]  dci, dcj;
     logic        p2_valid; logic [6:0] p2ci;               // the add pipeline's extra stage (two-cycle read)
@@ -1922,7 +1922,7 @@ module recon_top
     logic [10:0] dq_n;                                     // entries popped so far
     logic        sd_valid;                                 // an entry was popped last cycle (it is on cq_data now)
     logic [6:0]  sc_ci, sc_cj;                             // its coefficient row / column
-    logic signed [20:0] pq;                                // its value, beside (pci, pcj)
+    logic signed [20:0] pq;                                // its value, beside pci
     assign cq_pop = (xs == X_DQ) && (dq_n < xt.nnz);
     always_comb begin
         sc_ci = 7'(cq_data[30:21] >> xw_cl2);
@@ -2027,7 +2027,7 @@ module recon_top
     // row ci and the run at offset aro are being read, (pci, p_ro) is the run being added and written; a horizontally
     // flipped transform is mirrored inside itx2d's residual port (res_flip), so the picture is walked left to right
     logic [6:0]  add_yy;
-    // The written group's picture position, registered with (pci, pcj): the flip arithmetic and the block offset
+    // The written group's picture position, registered with pci: the flip arithmetic and the block offset
     // then sit a cycle ahead of the frame memory's write address (31 logic levels from the transform-size register
     // to the UltraRAM address pin was the core build's worst clock-crossing path at 100 MHz).
     logic [FBX-1:0] padd_x_r;
