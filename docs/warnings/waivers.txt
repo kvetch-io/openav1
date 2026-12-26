@@ -71,6 +71,11 @@ shell    Vivado 12-7122    ^Auto Incremental Compile:: No reference checkpoint  
 shell    Vivado 12-25895   for pblock pb_pcie has been changed to false   # what pcie_pblock*.xdc wants: an exclusive box
 shell    Power 33-332   *   # accuracy of the power estimate
 
+shell    TIMING-9       *   # one line for the whole design; every crossing behind it is a CDC line below, waived or open by itself
+shell    Timing 38-436  *   # asks for report_bus_skew: reports.tcl writes it since 2026-12-25, and a miss is an error of the census
+shell    CDC-11         ^sys_i/xdma/inst/pcie4_ip_i/inst/user_reset_reg/C -> sys_i/rst_dec/U0/EXT_LPF/ACTIVE_LOW_EXT\.ACT_LO_EXT/syncstages_ff_reg\[0\]/D   # the PCIe reset has a synchroniser of its own in the decoder's reset block and in each SmartConnect (README)
+decoder  CDC-15         ^(sys_i/rfb/inst/u/\S+)/gnuram_async_fifo\.xpm_fifo_base_inst/gen_sdpram\.xpm_memory_base_inst/\S+ -> \1/gnuram_async_fifo\.xpm_fifo_base_inst/gen_sdpram\.xpm_memory_base_inst/   # rf_ddr_bridge's XPM FIFOs: the data waits in the memory until the synchronised pointer has passed
+
 # ---- vendor: AMD's IP, one reading a kind (README, "Vendor")
 vendor   Synth 8-6014   *   # registers the chosen configuration of the IP does not use
 vendor   Synth 8-3332   *   # the same, found later
@@ -103,3 +108,8 @@ vendor   PDCN-1569      of cell (dbg_hub/|sys_i/jtag/inst/)   # an unused LUT in
 vendor   RTSTAT-10      sys_i/ddr/inst/   # nets of the DDR4 controller without a load
 vendor   TIMING-18      (pcie_perstn|ddr4_sdram_c1_reset_n)   # two asynchronous reset pins
 vendor   Constraints 18-401  ^set_max_delay: 'sys_i/sc_mem/.*doutb_reg\[\d+\]_i_\d+' is not a valid endpoint   # AMD's name pattern for the XPM's output registers also finds the LUT in front of one
+vendor   CDC-15         ^(sys_i/sc_mem/inst/\S+)/xpm_memory_base_inst/\S+ -> \1/xpm_memory_base_inst/   # the SmartConnect's XPM FIFOs, as rf_ddr_bridge's
+vendor   CDC-15         ^dbg_hub/inst/\S*FIFO\S* -> dbg_hub/inst/\S*FIFO   # the debug hub's FIFO
+vendor   CDC-15         ^sys_wrapper/sys/sys_jtag_0/<hidden>\S* -> sys_wrapper/sys/sys_jtag_0/<hidden>   # the JTAG master's FIFOs (AMD hides the names)
+vendor   CDC-15         ^sys_i/xdma/\S+_cpll_cal_\S+ -> sys_i/xdma/\S+_cpll_cal_   # the transceiver's clock measurement at start-up
+vendor   CDC-6          ^sys_i/jtag/inst/jtag_axi_engine_u/status_reg_datain_reg   # status bits of the JTAG master, read by hand

@@ -104,8 +104,18 @@ RTGT-1: about 6 LUTs.
 - **IP_Flow, BD, filemgmt, Vivado 12-7122, Vivado 12-25895, Power 33-332**: packaging and tool settings; reasons in the file.
 - **Vivado 12-1815, 12-1023**: caused by our own scripts (the I/O standard of transceiver pins; an empty answer to "which nets are
   unrouted"). Fixed 2026-12-25 in `reports.tcl` and `skewfix.tcl`, gone with the next image, so not waived.
-- **TIMING-9, Timing 38-436**: OPEN, not waived. The crossings behind TIMING-9 (`report_cdc`) and the bus skew constraints
-  (`report_bus_skew`) are to be read on the routed design.
+- **TIMING-9** says only that some crossing has no double register. `report_cdc` on this image's routed design (read 2026-12-25)
+  lists 3,347 rows; 410 have a synchroniser (CDC-3, CDC-9), no row starts or ends in the decoder (`sys_i/host`). The others:
+  - CDC-15, 2,935 rows: the data side of FIFOs between two clocks (`sc_mem` 2,483, `rf_ddr_bridge` 128, JTAG 32, debug hub 4), read only
+    after the pointer has crossed through its synchroniser; and 288 in the PCIe transceiver's clock measurement.
+  - CDC-11, 1 row, "Critical": the PCIe reset goes to several synchronisers in the decoder's clock, one in the reset block `rst_dec` and
+    one in each SmartConnect. They can let go a few clocks apart. That does no harm: the decoder does nothing before the host
+    writes its registers, long after both.
+  - CDC-6, 1 row: status bits in the JTAG master.
+- **Timing 38-436**: `report_bus_skew` on the same design: 62 constraints, all met, the smallest slack 2.605 ns.
+
+Since 2026-12-25 every build writes both reports (`impl_cdc.rpt`, `impl_bus_skew.rpt`) and the census reads them: a crossing without a waiver is
+open, a bus skew miss is an error that cannot be waived. The TIMING-9 waiver rests on that.
 
 ### Vendor
 

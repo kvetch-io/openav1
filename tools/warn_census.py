@@ -25,6 +25,8 @@ import argparse, collections, glob, os, re, sys
 OURS = {"sys_host_0_synth_1", "sys_rfb_0_synth_1", "sys_pg_0_synth_1", "sys_clkgen_0_synth_1"}
 SHELL = {"synth_1", "impl_1"}
 MSG = re.compile(r"^(CRITICAL WARNING|WARNING|ERROR|INFO): (?:\[([^\]]+)\] )?(.*)")
+CDC = re.compile(r"^ *\d+ +(CDC-\d+) +(Warning|Critical) +\S.*?  +\d+  +(\S.*?)  +(\S+) +(\S+)")   # a row of report_cdc -details
+SKEW = re.compile(r"^Slack \((?!MET\))\w+\) *:.*")                                               # a bus skew constraint not met
 PIPE = re.compile(r"^RAM Pipeline Warning: (.*)")          # printed without severity or ID
 # undriven net, undriven pin tied to 0, used before its declaration, index out of range
 PROMOTE = {"Synth 8-3848", "Synth 8-3295", "Synth 8-6901", "Synth 8-324"}
@@ -40,6 +42,10 @@ OURS_TEXT = re.compile(r"sys_i/(host|rfb|pg|clkgen)/|\[rtl/|(^|[ /\[])rtl/\w+\.s
 
 def owner_of(run, text=""):
     """The run decides; messages of the top-level runs and reports are sorted by what they talk about."""
+    if run == "cdc" and " -> " in text:                       # by the two ends: one of ours, between two blocks of the block design, inside one IP
+        if OURS_TEXT.search(text): return "decoder"
+        a, b = (e.strip().split("/")[:2] for e in text.split(" -> "))
+        return "vendor" if a == b else "shell"
     if run in OURS: return "decoder"
     if run in SHELL or run in ("top", "methodology", "drc"):
         if OURS_TEXT.search(text): return "decoder"
@@ -89,6 +95,18 @@ def read(build):
             if m:
                 text = " ".join(l.strip() for l in lines[i + 1:i + 3])
                 out.append((run, m.group(2).upper(), m.group(1), text))
+    # the clock domain crossings and the bus skew constraints (fpga/u200/reports.tcl). Critical is report_cdc's own word for
+    # a row to look at, not a critical warning: such a row can have a waiver
+    for run, name in (("cdc", "impl_cdc.rpt"), ("bus-skew", "impl_bus_skew.rpt")):
+        path = os.path.join(build, name)
+        text = open(path, errors="replace").read() if os.path.exists(path) else ""
+        if {"cdc": "CDC Report", "bus-skew": "Bus Skew Report"}[run] not in text:
+            out.append((run, "MISSING", "report-missing", "no %s report in the build directory" % run)); continue
+        for line in text.split("\n"):
+            if run == "cdc":
+                m = CDC.match(line)
+                if m: out.append((run, "CDC " + m.group(2).upper(), m.group(1), "%s -> %s (%s)" % (m.group(4), m.group(5), m.group(3))))
+            elif SKEW.match(line): out.append((run, "ERROR", "BUS-SKEW", line.strip()))
     return out, cut
 
 
@@ -126,7 +144,7 @@ def main():
         elif len(e[2]) < 3:
             s = squash(text)
             if s not in e[2]: e[2].append(s)
-    rank = {"ERROR": 0, "CRITICAL WARNING": 1, "MISSING": 1, "WARNING": 2, "ADVISORY": 3}
+    rank = {"ERROR": 0, "CRITICAL WARNING": 1, "MISSING": 1, "WARNING": 2, "CDC CRITICAL": 2, "CDC WARNING": 2, "ADVISORY": 3}
     order = sorted(kinds, key=lambda k: (["decoder", "shell", "vendor"].index(k[0]), rank.get(k[1], 9), -kinds[k][0]))
     tot = collections.Counter(); open_ = collections.Counter()
     lines = ["# Warning census: %s" % os.path.basename(os.path.normpath(a.build)), ""]
