@@ -21,6 +21,8 @@ until the next start, 0 right after it and at the next frame's end (AV1-21).
 TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
 it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_CFG[0] = 0; streams of one frame, or
 TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
+TS_NEED_IBC=stream:mark[+mark..],..: the block copies each stream must bring on frames that ran on the RTL (copies, half: chroma with a
+half sample in x, x0 / x1: of those, from chroma column 0 / 1); every stream of the run must be in the list.
 Env: TS_IVF=a.obu[,b.obu] and / or TS_SEEDS=n[,n] with TS_W, TS_H (generated one-frame streams), TS_FRAMES, TD_DEBUG.
 """
 import json
@@ -341,6 +343,42 @@ def copies_from_memory(decs):
     return n
 
 
+IBC_MARKS = ("copies", "half", "x0", "x1")
+
+
+def ibc_needs():
+    """TS_NEED_IBC=stream:mark[+mark..][,..]: what each stream must bring, {file name: marks}. The list is the whole suite's (every
+    shard gets it), and as a whole it must ask for a half-sample chroma copy and for sources at chroma columns 0 and 1."""
+    needs = {}
+    for e in filter(None, os.environ.get("TS_NEED_IBC", "").split(",")):
+        name, _, marks = e.partition(":")
+        needs[Path(name).name] = marks.split("+")
+        assert set(needs[Path(name).name]) <= set(IBC_MARKS), f"TS_NEED_IBC: {e}: the marks are {IBC_MARKS}"
+    if needs:
+        asked = {m for v in needs.values() for m in v}
+        assert asked >= {"half", "x0", "x1"}, f"TS_NEED_IBC: no stream of the suite is asked for {sorted({'half', 'x0', 'x1'} - asked)}"
+    return needs
+
+
+def ibc_census(decs, n):
+    """Adds these tiles' intra block copies to n: all of them, those whose chroma has a half sample in x, and of those the
+    ones whose source starts at the picture's chroma column 0 or 1 (ibc_fetch's patch then starts left of the picture)."""
+    for d in decs:
+        h = d.h
+        for b in d.blocks:
+            if not b["intrabc"]:
+                continue
+            n["copies"] += 1
+            w4, h4 = T.Num_4x4_Blocks_Wide[b["size"]], T.Num_4x4_Blocks_High[b["size"]]
+            chroma = (b["r"] & 1 or h4 > 1) and (b["c"] & 1 or w4 > 1)          # 4:2:0: this block carries the chroma of its 8x8
+            if h.NumPlanes == 1 or not h.subsampling_x or not chroma or not b["mv"][1] & 15:
+                continue
+            n["half"] += 1
+            x = (b["c"] >> 1) * 4 + (b["mv"][1] >> 4)
+            if x in (0, 1):
+                n[f"x{x}"] += 1
+
+
 def check_perf(p, tag, decs):
     """What must hold between the counters whatever the stream: a wrong index or name on either side breaks one of these.
     decs: the model's tiles decoded so far in this frame."""
@@ -556,6 +594,7 @@ async def dec_host_inter_vs_model(dut):
         ivfs.append(gname)
     assert ivfs, "TS_IVF=<stream.obu>[,...] or TS_SEEDS=<n>[,...] is required"
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
+    needs = ibc_needs()
     fi_global = 0                                            # flush regions are per decoded frame across streams
     for path in ivfs:
         if path in gen_raw:
@@ -569,6 +608,8 @@ async def dec_host_inter_vs_model(dut):
             else:
                 d.feed_ivf(raw)
         name = Path(path).name
+        ibc = dict.fromkeys(IBC_MARKS, 0)                    # the block copies of this stream's frames that ran on the RTL
+        assert not needs or name in needs, f"TS_NEED_IBC says nothing about {name}"
         seq = sm.SequenceState()
         store = {}                                           # slot -> store_entry
         ts_pool = int(os.environ.get("TS_POOL", "0"))         # N: pictures in a pool of N frame buffers with the host's recycling rule
@@ -762,6 +803,7 @@ async def dec_host_inter_vs_model(dut):
                     stats["slow_frames"] = stats.get("slow_frames", 0) + 1
                 fi_global += 1
                 stats["frames"] += 1
+                ibc_census(decs, ibc)                        # flush_compare has read ERR as 0 behind them
                 if PERF_CSV:
                     perf_write(tag, perf_rows)
                 dut._log.info(f"{tag}: identical ({len(tile_idx)} tiles, {th0.UpscaledWidth}x{th0.FrameHeight} bd{th0.BitDepth}, "
@@ -858,6 +900,12 @@ async def dec_host_inter_vs_model(dut):
                 if debug or os.environ.get("TS_PERF_PRINT") == "1":
                     dut._log.info(f"{tag}: perf " + ", ".join(f"{n} {v}" for n, v in pf.items() if v and n[:2] in ("M_", "W_", "T_")) + f", B_MC_FETCH {pf['B_MC_FETCH']}, B_IDLE {pf['B_IDLE']}")
             del decs
+        for m, v in ibc.items():
+            stats[f"ibc_{m}"] = stats.get(f"ibc_{m}", 0) + v
+        if needs:
+            dut._log.info(f"{name}: block copies on the RTL {ibc}, needed {needs[name]}")
+            missing = [m for m in needs[name] if not ibc[m]]
+            assert not missing, f"TS_NEED_IBC: {name} brought no block copy of the kind {missing}: {ibc}"
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
     # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
     assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"

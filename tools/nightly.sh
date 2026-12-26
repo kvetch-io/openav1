@@ -371,7 +371,12 @@ run dec_inter_lr       FBX=12 FBY=12 TS_STAGE=lr TS_IVF="$ARGON/test47.obu,$ARGO
 run dec_host_inter_argon FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu" python tb/runner.py dec_host test_dec_host_inter
 # intra block copy (K60-254): one 512x768 frame each with 64x64 and with 128x128 superblocks, tall enough that the copies
 # reach rows the filter chain is reading or the row store no longer has (the Argon streams above are a few rows tall)
-runsh dec_host_ibc     SHARDS=2 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_IVF="$PWD/tb/vectors/ibc_b64.ivf,$PWD/tb/vectors/ibc_b128.ivf" python tb/runner.py dec_host test_dec_host_inter
+# Argon since 2026-12-26: test10202 (mono, many copies), test4592 and test1583 (half-sample chroma, sources on the chip and in DRAM),
+# test5843_56 (from chroma columns 0 and 1, where ibc_fetch starts left of the picture). The streams and what each must bring are
+# one list: a stream without its copies fails, so a run with none cannot pass (dec_host_inter_ibc, until then, had not one copy).
+# ERR is read as 0 behind every frame, so these copies are also the proof that ibc_valid refuses no valid one (AV1-21)
+IBC_NEED="$PWD/tb/vectors/ibc_b64.ivf:copies,$PWD/tb/vectors/ibc_b128.ivf:copies,$ARGON/test10202.obu:copies,$ARGON/test4592.obu:half,$ARGON/test1583.obu:half+x0,$ARGON/test5843_56.obu:half+x0+x1"
+runsh dec_host_ibc     SHARDS=4 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_NEED_IBC="$IBC_NEED" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_argon_unroll ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu" python tb/runner.py dec_host test_dec_host_inter
 # inter frames that read flushed super-res pictures: no suite had one until 2026-12-24 (BUG-72: the bench's model upscaled such a
 # reference twice). test8776 frames 5 (91 -> 181, 10 bit packed) and 6 (two tile columns); test8899 frames
@@ -440,7 +445,6 @@ run dec_host_quit      QUIT_STEP=4 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 F
 run dec_host_bad_golomb FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_GOLOMB=3 BAD_NEED_ERR=1 BAD_W=64 BAD_H=64 BAD_CASES=random:1 python tb/runner.py dec_host test_dec_host_bad   # a length of 20 bits decodes, one of 21 is an error the host reads at the frame's end
 run dec_host_bad_copy  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$ARGON/test4596.obu" BAD_CASES=leak:1,leak:9,leak:23 BAD_NEED_ERR=2 python tb/runner.py dec_host test_dec_host_bad   # a forbidden block copy vector shows nothing of the frame before
 run dec_host_bad_copymix FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$PWD/tb/vectors/ibc_b64.ivf" BAD_CASES=tail:3 BAD_LIMIT=2000000 BAD_NEED_ERR=2 BAD_NEED_COPY=1 python tb/runner.py dec_host test_dec_host_bad   # refused and allowed block copies in one frame (2 and 5 in the model)
-run dec_host_inter_ibc SB128=1 TE=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$(for t in 9411 648 7589 1157 1105 4331_4344 1523_6742_5518 305_1904_8462; do echo -n "$ARGON/test$t.obu,"; done)" python tb/runner.py dec_host test_dec_host_inter   # valid block copies: bit-exact, and no error bit
 run dec_host_rdberr    TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # failed reference reads in frames one behind the other, no soft reset: ERR bit 4 for each, and only for them (AV1-21)
 run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)
 run host_recover_unit  python3 tools/host/test_recover.py # a frame the decoder gives up is lost, the next one is right (AV1-21)

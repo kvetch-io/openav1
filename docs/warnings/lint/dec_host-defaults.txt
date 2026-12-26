@@ -438,9 +438,9 @@
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
  1950 |     logic [6:0]  dq_ci3, dq_cj3;
       |                          ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ibc_fetch.sv:94:18: Bits of signal are not used: 'sh_x0'[15:9]
-                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_ff'
-   94 |     logic [15:0] sh_x0; logic [6:0] sh_n;
+%Warning-UNUSEDSIGNAL: rtl/ibc_fetch.sv:103:18: Bits of signal are not used: 'sh_x0'[15:9]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_ff'
+  103 |     logic [15:0] sh_x0; logic [6:0] sh_n;
       |                  ^~~~~
 %Warning-UNUSEDSIGNAL: rtl/mi_store.sv:58:28: Bits of signal are not used: 'lrr_row'[8:3]
                                             : ... note: In instance 'dec_host.u_dec.u_mi'
@@ -524,10 +524,6 @@
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
   864 |     task automatic post(input int slot, input logic side, input int idx, input logic [PW-1:0] d);
       |                                                                     ^~~
-%Warning-UNUSEDSIGNAL: rtl/ibc_fetch.sv:67:19: Bits of signal are not used: 'c_xs'[16]
-                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_ff'
-   67 |     logic [16:0]  c_xs;
-      |                   ^~~~
 %Warning-UNUSEDPARAM: rtl/tile_syntax.sv:96:79: Parameter is not used: 'P_VERT_4'
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts'
    96 |                            P_VERT_A = 4'd6, P_VERT_B = 4'd7, P_HORZ_4 = 4'd8, P_VERT_4 = 4'd9;
@@ -1565,5 +1561,5 @@
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
-- Verilator: Built from 92.706 MB sources in 88 modules, into 53.815 MB in 46 C++ files needing 0.000 MB
-- Verilator: Walltime 14.581 s (elab=1.494, cvt=11.678, bld=0.000); cpu 14.574 s on 1 threads; allocated 488.820 MB
+- Verilator: Built from 93.864 MB sources in 90 modules, into 53.817 MB in 46 C++ files needing 0.000 MB
+- Verilator: Walltime 13.837 s (elab=1.400, cvt=11.019, bld=0.000); cpu 13.836 s on 1 threads; allocated 489.152 MB
