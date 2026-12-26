@@ -241,6 +241,16 @@ module dec_host
     logic [31:0] ih_w [64];
     logic        rst;                                        // decoder + FIFO reset
     assign rst = !aresetn || ctrl[0];
+    // the read ports stand between two resets: the engines' side of each (axi_rd_guard.sv)
+    logic [39:0] ls_araddr; logic [7:0] ls_arlen; logic ls_arvalid, ls_arready, ls_rvalid;
+    logic [39:0] rf_araddr; logic [7:0] rf_arlen; logic rf_arvalid, rf_arready, rf_rvalid;
+    logic [39:0] rf2_araddr; logic [7:0] rf2_arlen; logic rf2_arvalid, rf2_arready, rf2_rvalid;
+    axi_rd_guard u_rg_ls (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(ls_araddr), .e_arlen(ls_arlen), .e_arvalid(ls_arvalid), .e_arready(ls_arready), .e_rvalid(ls_rvalid),
+        .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid));
+    axi_rd_guard u_rg_rf (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(rf_araddr), .e_arlen(rf_arlen), .e_arvalid(rf_arvalid), .e_arready(rf_arready), .e_rvalid(rf_rvalid),
+        .m_araddr(m_rf_axi_araddr), .m_arlen(m_rf_axi_arlen), .m_arvalid(m_rf_axi_arvalid), .m_arready(m_rf_axi_arready), .m_rlast(m_rf_axi_rlast), .m_rvalid(m_rf_axi_rvalid));
+    axi_rd_guard u_rg_rf2 (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(rf2_araddr), .e_arlen(rf2_arlen), .e_arvalid(rf2_arvalid), .e_arready(rf2_arready), .e_rvalid(rf2_rvalid),
+        .m_araddr(m_rf2_axi_araddr), .m_arlen(m_rf2_axi_arlen), .m_arvalid(m_rf2_axi_arvalid), .m_arready(m_rf2_axi_arready), .m_rlast(m_rf2_axi_rlast), .m_rvalid(m_rf2_axi_rvalid));
 
     // ---------------------------------------------------------------- the decoder
     hdr_t      hdr;
@@ -350,12 +360,12 @@ module dec_host
         .mf_we(7'd0), .mf_wy8('0), .mf_wx8('0), .mf_wvalid(1'b0), .mf_wrow('0), .mf_wcol('0),
         .sp_we(1'b0), .sp_wrow('0), .sp_wwc('0), .sp_wdata('0),
         .ref_slot(ref_slot_r), .ref_planes, .ref_dims, .ref_scales, .ref_fmt16(ref_cfg_r[0]), .ref_pk10(ref_cfg_r[1]), .cur_planes, .cur_fmt16(fmt16), .cur_pk10(pk10),
-        .m_axi_araddr, .m_axi_arlen, .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid, .m_axi_arready,
-        .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid, .m_axi_rready,
-        .m_rf_axi_araddr, .m_rf_axi_arlen, .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid, .m_rf_axi_arready,
-        .m_rf_axi_rdata, .m_rf_axi_rresp, .m_rf_axi_rlast, .m_rf_axi_rvalid, .m_rf_axi_rready,
-        .m_rf2_axi_araddr, .m_rf2_axi_arlen, .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid, .m_rf2_axi_arready,
-        .m_rf2_axi_rdata, .m_rf2_axi_rresp, .m_rf2_axi_rlast, .m_rf2_axi_rvalid, .m_rf2_axi_rready,
+        .m_axi_araddr(ls_araddr), .m_axi_arlen(ls_arlen), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid(ls_arvalid), .m_axi_arready(ls_arready),
+        .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(ls_rvalid), .m_axi_rready,
+        .m_rf_axi_araddr(rf_araddr), .m_rf_axi_arlen(rf_arlen), .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid(rf_arvalid), .m_rf_axi_arready(rf_arready),
+        .m_rf_axi_rdata, .m_rf_axi_rresp, .m_rf_axi_rlast, .m_rf_axi_rvalid(rf_rvalid), .m_rf_axi_rready,
+        .m_rf2_axi_araddr(rf2_araddr), .m_rf2_axi_arlen(rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid(rf2_arvalid), .m_rf2_axi_arready(rf2_arready),
+        .m_rf2_axi_rdata, .m_rf2_axi_rresp, .m_rf2_axi_rlast, .m_rf2_axi_rvalid(rf2_rvalid), .m_rf2_axi_rready,
         .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .unsupported(), .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
@@ -827,10 +837,15 @@ module dec_host
     end
 
     // The errors of a frame, held: a cause may be up for a few clocks only, and the host looks once, at the frame's end. A
-    // cause that is itself a held bit (a load's, before the frame start) comes back the clock after the start clears this.
-    always_ff @(posedge clk)
-        if (rst || start[1]) err <= '0;
-        else err <= err | {f_ovf || f_badw, sv_err, fs_err, dma_err, dec_err};
+    // cause that is itself held somewhere counts when it rises: the start clears ERR in the clock after START, and nothing of
+    // the frame before comes back. Bits 5 and 6 are the exception: the frame's own loads run before its start, and each
+    // load clears its error itself.
+    logic [10:0] err_in, err_was;
+    assign err_in = {f_ovf || f_badw, sv_err, fs_err, dma_err, dec_err};
+    always_ff @(posedge clk) begin
+        err_was <= rst ? '0 : err_in;
+        err     <= (rst || start[1]) ? '0 : err | (err_in & ~(err_was & ~11'h060));
+    end
 
     // ---------------------------------------------------------------- AXI4-Lite slave
     logic        aw_v, w_v, ar_v;
@@ -1062,12 +1077,11 @@ module dec_host
     end
     initial if (NL > 8) $fatal(1, "dec_host: %0d lanes, the register map has room for 8", NL);
     // The AXI masters' rules (AV1-22): what is offered stays, unchanged, until it is taken, and no burst crosses 4 KB.
-    // Channels: 0-2 m_axi aw, w, ar; 3-5 m_rf_axi aw, w, ar; 6 m_rf2_axi ar. A soft reset (CTRL bit 0) withdraws a read
-    // address, so the read channels are looked at outside it; the write masters do not see it.
+    // Channels: 0-2 m_axi aw, w, ar; 3-5 m_rf_axi aw, w, ar; 6 m_rf2_axi ar. A soft reset (CTRL bit 0) is
+    // no exception: the writers and axi_rd_guard keep an offer through it (AV1-21).
     logic [6:0]        ax_v, ax_r, ax_vq;                     // valid, ready; offered and not taken a clock ago
     logic [6:0][576:0] ax_p, ax_pq;                           // what the channel offers
     logic [4:0]        ax_4k;                                 // an address channel's burst crosses 4 KB: aw, ar of m_axi, aw, ar of m_rf_axi, ar of m_rf2_axi
-    logic              ax_rq;
     function automatic logic over4k(input logic [11:0] a, input logic [7:0] len, input logic [2:0] size);
         return 32'(a) + ((32'(len) + 32'd1) << size) > 32'd4096;
     endfunction
@@ -1079,10 +1093,10 @@ module dec_host
                     m_rf_axi_awvalid && over4k(m_rf_axi_awaddr[11:0], m_rf_axi_awlen, m_rf_axi_awsize), m_axi_arvalid && over4k(m_axi_araddr[11:0], m_axi_arlen, m_axi_arsize),
                     m_axi_awvalid && over4k(m_axi_awaddr[11:0], m_axi_awlen, m_axi_awsize)};
     always_ff @(posedge clk) begin
-        ax_vq <= aresetn ? ax_v & ~ax_r : '0; ax_pq <= ax_p; ax_rq <= rst;
+        ax_vq <= aresetn ? ax_v & ~ax_r : '0; ax_pq <= ax_p;
         if (aresetn) begin
             for (int c = 0; c < 7; c++)
-                if (ax_vq[c] && !((c == 2 || c >= 5) && (rst || ax_rq)) && (!ax_v[c] || ax_p[c] != ax_pq[c]))
+                if (ax_vq[c] && (!ax_v[c] || ax_p[c] != ax_pq[c]))
                     $fatal(1, "dec_host: AXI channel %0d (0-2 m_axi aw w ar, 3-5 m_rf_axi aw w ar, 6 m_rf2_axi ar) %s before it was taken", c, ax_v[c] ? "changed" : "withdrawn");
             if (!rst && ax_4k != '0) $fatal(1, "dec_host: a burst crosses 4 KB (aw, ar of m_axi, aw, ar of m_rf_axi, ar of m_rf2_axi: %b)", ax_4k);
         end

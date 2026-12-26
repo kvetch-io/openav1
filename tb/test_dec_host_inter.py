@@ -99,6 +99,7 @@ async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, debloc
     st = await ax.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, 40_000_000, tag)
     assert not (st & DMA_ERR), f"{tag}: DMA error flag (DMA_STATUS 0x{st:08x})"
     err = await ax.read(HR.R_ERR)                            # the frame's held error bits: a valid stream has none (AV1-21)
+    err &= ~(1 << 8 if "TS_FS_BERR" in os.environ else 0)       # that run's own bad write: looked at when the sideband is done
     assert not err, f"{tag}: ERR 0x{err:x}: {[t for b, t in HR.ERR_NAMES.items() if err >> b & 1]}"
     assert not mem.errors, f"{tag}: AXI protocol errors: {mem.errors[:4]}"
     got = unpack_dma(hdr, mem.read(base, total), layout)
@@ -691,6 +692,8 @@ async def dec_host_inter_vs_model(dut):
                     raise AssertionError(f"{tag}: the frame-state sideband DMA never went idle")
                 assert bool(fst & HR.FS_WR_ERR) == fs_bad and mem.bad_writes - bad0 == fs_bad, \
                     f"{tag}: FS_STATUS 0x{fst:08x} after {mem.bad_writes - bad0} sideband writes answered with an error"
+                err = await ax.read(HR.R_ERR)
+                assert err == fs_bad << 8, f"{tag}: ERR 0x{err:x}, bad sideband write: {fs_bad}"
                 stats["fs_bad"] = stats.get("fs_bad", 0) + fs_bad
                 if FS_OFF:
                     n_wr = sum(1 for a_ in range(fsL["mv_base"], fs_last + 1) if a_ in mem.mem)

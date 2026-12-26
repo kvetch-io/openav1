@@ -259,3 +259,82 @@ async def quit_anywhere(dut):
             continue
         assert want <= set(states[j]), f"{j}: no reset in states {want - set(states[j])}"
     dut._log.info(f"OK: {{dec_host_quit: {total} resets in {len(seen)} situations}}")
+
+
+@cocotb.test()
+async def load_after_load(dut):
+    """The CDF load given up by a soft reset with bursts in flight, and the next one started before their answers come: it
+    must hold its own rows, not the late beats of the first. QUIT_LOADS=n resets."""
+    n_resets = int(os.environ.get("QUIT_LOADS", "6"))
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    ax = AxiLite(dut, dut.clk)
+    s = lambda n: getattr(dut, "m_axi_" + n)
+    for p in ("m_axi_", "m_rf_axi_", "m_rf2_axi_"):
+        for n in ("arready", "rvalid"):
+            getattr(dut, p + n).value = 0
+    dut.aresetn.value = 0
+    await ClockCycles(dut.clk, 4)
+    dut.aresetn.value = 1
+    word = lambda a: (a * 0x9E3779B97F4A7C15 ^ a >> 7) & (1 << 64) - 1   # what memory holds at an address
+    rng, st = random.Random(9), dict(owed=0, late=0, old=0)
+
+    async def memory():
+        q, t = [], 0                                          # bursts: [address, beats left, first clock]
+        while True:
+            await RisingEdge(dut.clk)
+            await Timer(1, "ns")
+            t += 1
+            ar = rng.random() < 0.3
+            r = bool(q) and q[0][2] <= t and rng.random() < 0.9
+            s("arready").value = ar; s("rvalid").value = r; s("rresp").value = 0
+            if r:
+                s("rdata").value = word(q[0][0]); s("rlast").value = q[0][1] == 0
+            await ReadOnly()
+            if r:
+                st["late"] += st["old"] > 0
+                q[0][0] += 8; q[0][1] -= 1
+                if q[0][1] < 0:
+                    q.pop(0); st["old"] = max(0, st["old"] - 1)
+            if ar and int(s("arvalid").value):
+                q.append([int(s("araddr").value), int(s("arlen").value), t + st["lat"]])
+            st["owed"] = len(q)
+    st["lat"] = 40
+    cocotb.start_soon(memory())
+    rows = {}                                                # what the loader writes: row -> bits
+
+    async def loader():
+        while True:
+            await RisingEdge(dut.clk)
+            await ReadOnly()
+            if int(dut.u_dec.def_we_i.value):
+                rows[int(dut.u_dec.def_addr_i.value)] = int(dut.u_dec.def_data_i.value)
+    cocotb.start_soon(loader())
+    for a, v in ((HR.R_LD_CFG, 2), (HR.R_LD_CDF_HI, 0)):
+        await ax.write(a, v)
+    over = 0
+    for k in range(n_resets + 1):
+        base = 0x1000_0000 * (k + 1)
+        await ax.write(HR.R_LD_CDF_LO, base)
+        rows.clear()
+        await ax.write(HR.R_START, HR.START_LOAD)
+        if k < n_resets:
+            st["lat"] = 1500                                  # longer than the host needs to start the next load
+            await ClockCycles(dut.clk, rng.randint(20, 400))
+            over += st["owed"] > 0
+            dut.ctrl.value = 1
+            await ClockCycles(dut.clk, rng.choice((1, 3))); await Timer(2, "ns")
+            dut.ctrl.value = 0; st["old"] = st["owed"]
+            if k % 2 == 0 or k == n_resets - 1:
+                st["lat"] = 40
+    for _ in range(4000):
+        if await ax.read(HR.R_FS_STATUS) & HR.FS_LD_DONE:
+            break
+        await ClockCycles(dut.clk, 20)
+    else:
+        raise AssertionError("the load after the resets does not end")
+    await ClockCycles(dut.clk, 4)
+    mask = (1 << 240) - 1                                    # (the counter field above is zeroed by the loader)
+    bad = [r for r in range(HR.M.ROWS) if rows.get(r, 0) != sum(word(base + 32 * r + 8 * i) << 64 * i for i in range(4)) & mask]
+    assert not bad, f"{len(bad)} of {HR.M.ROWS} rows are not the last load's, first {bad[:4]}"
+    assert over and st["late"], (over, st)
+    dut._log.info(f"OK: {{dec_host_quit_load: {over} loads given up with bursts in flight, {st['late']} late beats}}")
