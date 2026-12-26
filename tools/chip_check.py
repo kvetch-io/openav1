@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--out FILE]
+"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--out FILE]
 
 The chip clock as a merge check (K60-189, WF-49; rule of 2026-12-05: every changed module gets a block-level
 Nangate45 synthesis before it goes on `next`). For the RTL modules <ref> changes against --base (default: the merge
@@ -21,6 +21,9 @@ base of main and <ref>):
      flip-flops; of the two numberings the worse of each;
   4. the verdict per module on that worse needed ns: SLOWER when it grew by more than --tol (default 4 %), FASTER when
      it fell by more, SAME otherwise; BIGGER when the NAND2-eq grew by more than 5 %.
+--second if-worse: one numbering a side for every module first, the second one only where the first says more than 1 %
+slower or bigger. About half the runs on a full machine. It misses a loss that the first numbering hides (its figures are
+marked "one numbering"); the record keeps how many a side has, and a later check with `always` runs the missing one.
 Why before the repair, twice, and 4 % (K60-221, 2026-12-24):
   - Until then the figure was the one after OpenROAD's repair_timing, which the whole decoder does not get. The worst
     path of warp_setup at e33f6ac read 2.036 ns here (FASTER than 17b163d's 2.198) and was 2.627 ns in the decoder
@@ -72,6 +75,7 @@ FIELDS = ['module', 'rtl_tree', 'commit', 'lib', 'needed_ns', 'needed_each', 'r2
 # where yosys starts numbering its cells (bin/chip_synth.sh --autoidx; None: its default), one synthesis each
 NUMBERINGS = (None, 10000000)
 TOL = 0.04
+WORSE = 0.01            # --second if-worse: the first numbering's loss, in ns or gates, that asks for the second
 WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
 # ramq reservations (GB): the highest peak of the block in ramq's ledger up to 2026-12-24 plus a quarter, 2 at least.
 # That is yosys. OpenROAD and OpenSTA run after it in containers ramq does not count, and stay below it: recon_top 6.6
@@ -228,6 +232,7 @@ def main():
     ap.add_argument('ref'); ap.add_argument('--base'); ap.add_argument('--modules')
     ap.add_argument('--name-prefix', default='cc-', help='ramq job names start with this (a fork uses its own)')
     ap.add_argument('--tol', type=float, default=TOL); ap.add_argument('--out')
+    ap.add_argument('--second', choices=('always', 'if-worse'), default='always', help='when to run the second numbering')
     ap.add_argument('--lib', default='nangate45')
     ARGS = a = ap.parse_args()
     try:
@@ -304,23 +309,26 @@ def main():
             say(f"  {row}{where}: " + (q if p == q else f"{base}: {p} | {sha}: {q}") + (f"   <== {NOT_AT}" if bad else ''))
     rec = record()
     ramq = shutil.which('ramq') or os.path.expanduser('~/ramq/bin/ramq')
-    jobs = {}
-    count = {}
-    for side in (base, sha):
-        for row, m, use, _ in plan:
-            q = use.get(side)
-            if q is None or (m, trees[side], a.lib, q) in rec or (m, side, q) in jobs:
+    names = {}
+
+    def runs_of(key):
+        return rec[key]['run'].split() if key in rec else []
+
+    def ensure(todo, k):
+        """numberings 1 .. k of every (module, side, parameters) in todo: launch what the record lacks, wait, record"""
+        jobs = {}
+        for m, side, q in dict.fromkeys(todo):
+            done = runs_of((m, trees[side], a.lib, q))
+            if len(done) >= k:
                 continue
-            if a.modules is None and m not in have[side]:
-                continue                     # the module does not exist on this side (new or deleted)
             wt = checkout(side)
-            runs = []
-            k = count[(m, side)] = count.get((m, side), 0) + 1
-            v = f'{m}-v{k}' if k > 1 else m
+            v = names.setdefault((m, side, q), f"{m}-v{n}" if (n := 1 + sum(x[:2] == (m, side) for x in names)) > 1 else m)
             gs = [] if q in (DEFAULTS, '(none)') else [x for g in q.split() for x in ('-G', g)]
-            for i, start in enumerate(NUMBERINGS, 1):
+            new = []
+            for i in range(len(done) + 1, k + 1):
                 run = os.path.join(CHK, f'{v}-{a.lib}-{side}-{TAG}-n{i}')
                 name = f'{a.name_prefix}{v}-{side}-{TAG}-n{i}'
+                start = NUMBERINGS[i - 1]
                 cmd = [ramq, 'run', '-', '--base-gb', str(GB.get(m, GB_UNKNOWN)), '--per-worker-gb', '0', '--max-width', '1',
                        '--label', 'chip-synth', '--name', name, '--detach', '--log', run + '.log', '--',
                        os.path.join(wt, 'bin', 'chip_synth.sh'), m, '--lib', a.lib, '--no-repair-timing', '--out', run, *gs]
@@ -328,42 +336,56 @@ def main():
                 p = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
                 if p.returncode:
                     abort(f"ramq refused {name}: {p.stderr.strip()[-200:]}")
-                runs.append((name, run))
+                new.append((name, run))
                 say(f"launched {name} -> {run}")
-            jobs[(m, side, q)] = runs
-    for (m, side, q), runs in jobs.items():
-        for name, run in runs:
-            p = subprocess.run([ramq, 'wait', name], capture_output=True, text=True)
-            line = (p.stdout.strip().splitlines() or ['?'])[-1]
-            say(f"  {line}")
-            if p.returncode:
-                # the job's own reason, where bin/chip_synth.sh gave one (a tool's failure)
-                why = ''
-                try:
-                    with open(run + '.log') as f:
-                        why = ([l.strip() for l in f if l.startswith('chip_synth.sh: ')] or [''])[0]
-                except OSError:
-                    pass
-                abort(f"{name} failed (rc {p.returncode}): {why[:300] + ': ' if why else ''}see {run}.log")
-        try:
-            fig = worse([run for _, run in runs])
-        except (OSError, ValueError, KeyError) as e:
-            abort(f"{m} at {side}: {e}")
-        r = {'module': m, 'rtl_tree': trees[side], 'commit': side, 'lib': a.lib, **fig,
-             'run': runs[0][1][:-1] + '*', 'params': q,
-             'written': f'{datetime.datetime.now().astimezone():%Y-%m-%d %H:%M}'}
-        new = not os.path.exists(REC)
-        with open(REC, 'a') as f:
-            if new:
-                f.write('\t'.join(FIELDS) + '\n')
-            f.write('\t'.join(r[x] for x in FIELDS) + '\n')
-        rec[(m, trees[side], a.lib, q)] = r
+            jobs[(m, side, q)] = (done, new)
+        for (m, side, q), (done, new) in jobs.items():
+            for name, run in new:
+                p = subprocess.run([ramq, 'wait', name], capture_output=True, text=True)
+                line = (p.stdout.strip().splitlines() or ['?'])[-1]
+                say(f"  {line}")
+                if p.returncode:
+                    # the job's own reason, where bin/chip_synth.sh gave one (a tool's failure)
+                    why = ''
+                    try:
+                        with open(run + '.log') as f:
+                            why = ([l.strip() for l in f if l.startswith('chip_synth.sh: ')] or [''])[0]
+                    except OSError:
+                        pass
+                    abort(f"{name} failed (rc {p.returncode}): {why[:300] + ': ' if why else ''}see {run}.log")
+            runs = done + [run for _, run in new]
+            try:
+                fig = worse(runs)
+            except (OSError, ValueError, KeyError) as e:
+                abort(f"{m} at {side}: {e}")
+            r = {'module': m, 'rtl_tree': trees[side], 'commit': side, 'lib': a.lib, **fig, 'run': ' '.join(runs),
+                 'written': f'{datetime.datetime.now().astimezone():%Y-%m-%d %H:%M}', 'params': q}
+            head = not os.path.exists(REC)
+            with open(REC, 'a') as f:
+                if head:
+                    f.write('\t'.join(FIELDS) + '\n')
+                f.write('\t'.join(r[x] for x in FIELDS) + '\n')
+            rec[(m, trees[side], a.lib, q)] = r
+
+    todo = [(m, side, use[side]) for side in (base, sha) for _, m, use, _ in plan
+            if side in use and (a.modules or m in have[side])]       # a new or deleted module is on one side only
+    ensure(todo, 1 if a.second == 'if-worse' else len(NUMBERINGS))
+    if a.second == 'if-worse':
+        again = []
+        for row, m, use, _ in plan:
+            b, n = (rec.get((m, trees[x], a.lib, use.get(x))) for x in (base, sha))
+            if b and n:
+                bn, nn = (float(x['needed_each'].split('/')[0]) for x in (b, n))
+                if nn > bn * (1 + WORSE) or float(n['nand2_k']) > float(b['nand2_k']) * (1 + WORSE):
+                    say(f"{row}: {bn:.3f} -> {nn:.3f} ns, {b['nand2_k']} -> {n['nand2_k']} kNAND2 with one numbering: the second one too")
+                    again += [(m, base, use[base]), (m, sha, use[sha])]
+        ensure(again, len(NUMBERINGS))
     say('')
-    say(f"needed ns: the worse of {len(NUMBERINGS)} numberings (each in brackets), before any timing repair, as the whole decoder's")
+    say(f"needed ns: the worse of the numberings run ({len(NUMBERINGS)} unless marked; each in brackets), before any timing repair, as the whole decoder's")
     say(f"| module | needed ns {base} | needed ns {sha} | MHz before / after | reg2reg ns before / after | "
         f"kNAND2-eq before / after | flip-flops before / after | verdict |")
     say('|---|---:|---:|---|---|---|---|---|')
-    ns = lambda x: f"{x['needed_ns']} ({x['needed_each'].replace('/', ' / ')})"
+    ns = lambda x: f"{x['needed_ns']} " + (f"({x['needed_each'].replace('/', ' / ')})" if '/' in x['needed_each'] else '(one numbering)')
     slower = []
     for m, mod, use, bad in plan:
         b, n = (rec.get((mod, trees[s], a.lib, use.get(s))) for s in (base, sha))
@@ -371,7 +393,8 @@ def main():
             say(f"| {m} | {ns(b) if b else 'none'} | {ns(n) if n else 'none'} | | | | | "
                 f"{'NEW' if not b else 'GONE'}{', ' + NOT_AT if bad else ''} |")
             continue
-        bn, nn = float(b['needed_ns']), float(n['needed_ns'])
+        k = min(len(x['needed_each'].split('/')) for x in (b, n))        # like with like: the numberings both sides have
+        bn, nn = (max(float(y) for y in x['needed_each'].split('/')[:k]) for x in (b, n))
         v = 'SLOWER' if nn > bn * (1 + a.tol) else 'FASTER' if nn < bn * (1 - a.tol) else 'SAME'
         if float(n['nand2_k']) > float(b['nand2_k']) * 1.05:
             v += ', BIGGER'
