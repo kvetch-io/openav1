@@ -379,6 +379,9 @@ engine is at 351 MHz before layout.
 | `dec_top_small` | the whole decoder on the generated frames | "OK: {'frames': 12, 'tiles': 18, 'blocks': 119, 'txblocks': 4565, 'pixels': 221184, 'cycles': 366350, 'stage': 'recon', 'palblocks': 40, 'pipe_tail_cycles': 105024}" (366,350 cycles, as before the three changes) |
 | dec_host on `seg_tall_8bit.ivf`, frames 3 and 5 on the RTL (two tile engines, the parameters of `dec_host_segband`; the other frames by the model) | the whole decoder with the host interface on frames that load the previous segmentation map | "OK: {'frames': 2, 'inter_frames': 2, 'model_only': 4, 'tiles': 4, 'bytes': 9672, 'pixels': 270336, 'ref_loads': 4, 'stage': 'lr', 'model_state_frames': 4, 'seg_ld_frames': 2, 'ld_cycles': 17515, 'ld_frames': 2, 'mf_frames': 2, 'mf_srcs': 3, 'mf_srcs_fwd': 0, 'sv_frames': 2, 'fs_frames': 2, 'cdf_area_frames': 2}" |
 
+The lines above were read on the `seg_tall` streams of that time. Generated pictures replaced them on 2026-12-26
+(`tools/gen_foliage_streams.sh`), so a run of today prints other counts.
+
 Not run: the nightly's full `dec_host_segband`, `dec_host_segband_slow` and `dec_host_te4` (hours each), and no
 nightly as a whole on any of the three commits.
 

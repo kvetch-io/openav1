@@ -330,6 +330,7 @@ kind in any run.
   Found out since (K60-191, 2026-12-14, `tools/mask_census.py`): `inter_mask_8bit` holds one masked block (an 8x8
   DIFFWTD in frame 3) and `inter_mask2_8bit` nine wedge blocks, in frames 5 and 7, so the frames 0 to 3 of the table
   above hold none; `inter_ii_8bit` has eight inter-intra blocks. The difference-weighted masks are reached by the
-  `mf_tall` streams of `dec_host_band` (494 to 1,574 blocks each). For wedge and inter-intra there is now
+  `mf_tall` streams of `dec_host_band` (880 to 2,281 blocks each since 2026-12-26, when generated pictures replaced
+  the first ones; 494 to 1,574 before). For wedge and inter-intra there is now
   `inter_wedge_8bit` (108 wedge, 532 inter-intra blocks) in `dec_inter`, and the nightly's `mask_census` step fails
   if a mask stream loses its blocks.
