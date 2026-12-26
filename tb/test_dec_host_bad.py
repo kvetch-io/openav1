@@ -12,7 +12,9 @@ with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture
 BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" gives the frame up n clocks after
 its first byte; "abortdma" gives it up as soon as a row flush is seen running. "lateeos" is noeos with the end sent when the wait runs out;
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
-DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma fails then). BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
+DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
+then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
+BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown. BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
 import os
 import random
 import sys
@@ -148,6 +150,7 @@ class Host:
         self.defs = {}
         self.nbuf = 0
         self.quit_dma = False
+        self.seen_err = 0
 
     def now(self):
         return int(get_sim_time("ns") / 10)
@@ -248,6 +251,7 @@ class Host:
             self.note = dict(status=0, left=0, err=0)
             th0 = d.tiles[idx[0]][0]
             base = REGION + (self.nbuf % POOL) * STRIDE; self.nbuf += 1
+            old = getattr(self, "area", (0, 0))
             ld = cs.start_frame_load(ph)
             cdf = ld["cdf"]
             if cdf is None or isinstance(cdf, tuple):
@@ -257,6 +261,7 @@ class Host:
                     self.g.on = False; self.mem.load(cdf, HR.fs_pack_cdf(M.default_rows(q))); self.defs[cdf] = 1; self.g.on = True
             mf = HR.mf_table(ph, cs.slots, lambda s: getattr(s, "areas", {}).get("mv"), lambda a, b: sm.SequenceState.relative_dist(ph, a, b))
             dseq, layout, total = HR.dma_regs(th0, base, visible=not th0.allow_intrabc)
+            self.area = (base, base + total)
             fseq, L = HR.fs_regs(th0, base + 0x80_0000)
             await ax.write(HR.R_CTRL, HR.CTRL_RST); await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
             if clean:                                        # as HostDecoder.reset: both writers idle before anything else
@@ -299,7 +304,7 @@ class Host:
                 self.note["status"] |= await self.wait(HR.R_STATUS, HR.ST_FRAME_DONE, HR.ST_FRAME_DONE, f"{tag}: frame done")
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, f"{tag}: flush")
                 await self.wait(HR.R_FS_STATUS, 1, 0, f"{tag}: sideband")
-                self.note["err"] = await ax.read(HR.R_ERR)
+                self.note["err"] = await ax.read(HR.R_ERR); self.seen_err |= self.note["err"]
                 if not damaged and self.note["err"] != err:
                     self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}, not 0x{err:x}"))
                 if bool(self.note["err"] & 0x7F) != bool(await ax.read(HR.R_STATUS) & HR.ST_UNSUP):
@@ -315,7 +320,11 @@ class Host:
             if damaged or end != "ended" or self.g.stray_w or self.g.stray_r:
                 self.dut._log.info(f"BAD {self.name} {tag}: {end}, {clocks} clocks, host saw STATUS bits 0x{self.note['status'] & 0x4004:x}, ERR 0x{self.note['err']:x}, "
                                    f"`unsupported` high {self.uns} clocks, bytes left {self.note['left']}, stray writes {runs(self.g.stray_w)} reads {runs(self.g.stray_r)}")
-            self.found += [("stray", self.name, tag)] if self.g.stray_w or self.g.stray_r else []
+            late = set(self.g.stray_w)                       # a host that does not wait: the beat that was on the channel at the reset
+            if late and not self.g.stray_r and len(late) <= 64 and all(old[0] <= a < old[1] for a in late):
+                self.dut._log.info(f"{tag}: {len(late)} bytes offered before the reset went to the buffer given up")
+            else:
+                self.found += [("stray", self.name, tag)] if self.g.stray_w or self.g.stray_r else []
             self.found += [("hang", self.name, tag)] if end.startswith("HANG") else []
             self.g.stray_w, self.g.stray_r = [], []
             if end != "ended":
@@ -472,6 +481,8 @@ async def bad_then_good(dut):
     for f in host.found:
         dut._log.info(f"FOUND {f}")
     assert not mem.errors, f"AXI protocol errors: {mem.errors[:4]}"
+    need = int(os.environ.get("BAD_NEED_ERR", "0"), 0)
+    assert host.seen_err & need == need, f"ERR bits 0x{need:x} should have been seen, 0x{host.seen_err:x} were: the damage did not do what the case is for"
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
