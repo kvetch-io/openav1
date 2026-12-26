@@ -34,6 +34,7 @@ report_utilization -slr -file $out/impl_util_slr.rpt
 report_route_status -file $out/impl_route_status.rpt
 # the board pins the IP constraints chose, for checking against the board file / UG1289
 foreach p [get_ports -filter {NAME =~ *refclk* || NAME =~ *perstn* || NAME =~ *300mhz* || NAME =~ *ddr4*_act_n || NAME =~ *ddr4*_reset_n || NAME =~ satellite*}] {
-    puts "PIN $p [get_property PACKAGE_PIN $p] [get_property IOSTANDARD $p]"
+    # a transceiver pin has no IOSTANDARD, and asking for it is a warning (Vivado 12-1815)
+    puts "PIN $p [get_property PACKAGE_PIN $p] [expr {[string match *refclk* $p] ? "GT" : [get_property IOSTANDARD $p]}]"
 }
 puts "PCIE block: [get_property LOC [get_cells -hier -filter {REF_NAME =~ PCIE40E4* || REF_NAME =~ PCIE4CE4*}]]"
