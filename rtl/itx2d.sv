@@ -1,4 +1,4 @@
-// openav1 — 2D inverse transform block (AV1 spec 7.13.3) around the itx1d engine.
+// openav1 — 2D inverse transform block (AV1 spec 7.13.3) around a 1-D engine: itx_lvl, or itx_unr with ITX_UNROLL.
 //
 // Load the dequantized coefficients through the write port (only the top-left 32x32 can be
 // non-zero, per spec), pulse start with the transform size / type / bit depth / lossless flag,
