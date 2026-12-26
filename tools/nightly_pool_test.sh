@@ -2,7 +2,7 @@
 # tools/nightly_pool_test.sh: checks tools/nightly_pool.sh without simulators (2026-11-27, WF-18). About 20 s.
 # Two tokens; two holders take them; then waiters ask in a known order with known expected seconds (one of them dies
 # while waiting). Checks: never more than two at once; tokens go longest expected first (unknown = first), ties in ask
-# order; a dead waiter does not block the pool; expect / expect_build read the newest times file; PAR=1 hands out at once.
+# order; a dead waiter does not block the pool; expect / expect_build read the newest times file; with PAR=1 one at a time.
 # Keys (2026-11-28, WF-31): a shard's expected time follows what it runs, not its index: an entry inserted in the middle
 # of a suite's list leaves every other process's expected time as it was, and the new one is unknown (= first); a newer
 # partial times file changes only its own keys; a failed process records nothing; old index-keyed lines are skipped.
@@ -72,6 +72,8 @@ check "a failed process is not recorded" "$(grep -c '^w1 ' logs/nightly-test-tim
 record killed - 30 137; record failed - 30 1
 check "killed / failed record nothing" "$(grep -c '^killed \|^failed ' logs/nightly-test-times.txt)" 0
 check "no waiter left" "$(ls "$pool" | grep -c '^w\.')" 0
-pool_par=1; t0=$(date +%s%N); tok_get 5; tok_put
-check "PAR=1 does not wait" "$(( ($(date +%s%N) - t0) / 1000000000 ))" 0
+rm -rf "$pool"; pool_init 1 logs/nightly-one-times.txt; trap 'rm -rf "$d" "$pool"' EXIT
+: > events; job a 1 1 & job b 1 1 & job c 1 1 & wait
+max=$(sort -k3,3n events | awk '$1 == "get" {n++} $1 == "put" {n--} n > m {m = n} END {print m}')
+check "PAR=1: one at a time" "$max $(grep -c '^get' events) $(cat "$pool/free")" "1 3 1"
 [[ $fail -eq 0 ]] && echo "nightly_pool_test: PASS" || { echo "nightly_pool_test: FAIL"; exit 1; }

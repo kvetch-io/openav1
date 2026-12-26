@@ -14,7 +14,7 @@ out="logs/nightly-$tag.txt"
 mkdir -p logs
 : > "$out"
 rc=0
-# NIGHTLY_PAR=<n> (default 1: one suite after another, as before): up to n suites at the same time, each with its own
+# NIGHTLY_PAR=<n> (default 1: one simulator at a time, one suite after another): up to n suites at the same time, each with its own
 # build directory (TS_BUILD_TAG = the suite's name). The lines of the result file then come in the order the suites
 # finish; rc is counted from the FAIL lines at the end. The suites were sequential from habit and from the days the
 # CPU ran hot; 22 of them took 3.4 h on a 64-thread machine (2026-11-11).
@@ -24,7 +24,8 @@ slot() { [[ $PAR -gt 1 ]] || return 0; while (( $(jobs -rp | wc -l) >= PAR )); d
 # shard inside its one suite slot (dec_inter: 17), so with only the suites counted a run could hold many more processes
 # than NIGHTLY_PAR and than the width ramq gave it. Each process (a run suite, a runsh build, a runsh shard) takes a token
 # from a pool of NIGHTLY_PAR before it starts and puts it back when it ends. A process never holds more than one token,
-# so the pool cannot deadlock. (A build still runs make -j4.) Since 2026-11-27 the waiter expecting the longest run takes
+# so the pool cannot deadlock. Without NIGHTLY_PAR, or with 1, the shards of a sharded suite run one after another, so the suite
+# takes the sum of their times (dec_inter: hours); until 2026-12-26 they all started at once. (A build still runs make -j4.) Since 2026-11-27 the waiter expecting the longest run takes
 # the next token (tools/nightly_pool.sh), from the process times of earlier runs, which every run records in
 # logs/nightly-<tag>-times.txt (passed processes only, keyed by what they run: 2026-11-28, WF-31).
 source tools/nightly_pool.sh

@@ -1,5 +1,6 @@
 # tools/nightly_pool.sh: the nightly's pool of simulator processes, sourced by tools/nightly.sh (2026-11-27, WF-18).
 # A pool of PAR tokens; a process takes one before it starts and puts it back when it ends, so at most PAR run at once.
+# PAR = 1 too (2026-12-26, AV1-27): until then a run with the default started all shards of a sharded suite together.
 # A waiting process with the longest expected run goes first, ties in the order they asked: the night ends with its
 # last long process. Until 2026-11-27 the pool was a pipe of PAR bytes, which hands tokens out in the order processes
 # ask (file order), and the cron night of dacf14a (2026-11-27) spent 7,738 s where the same process times, replayed
@@ -39,7 +40,6 @@ pool_init() {
       for e in "${es[@]}"; do pool_share["$s $e"]=$(( sec / ${#es[@]} )); done
     done < "$f"
   done
-  [[ $pool_par -gt 1 ]] || return 0
   pool=$(mktemp -d "${TMPDIR:-/tmp}/nightly-pool.XXXXXX")
   echo "$pool_par" > "$pool/free"
   trap 'rm -rf "$pool"' EXIT     # the main shell only: a ( ) subshell does not keep the trap
@@ -81,7 +81,6 @@ expect_build() {  # SUITE KEY...: a build is expected to take its own time plus 
 }
 record() { [[ "$4" == 0 ]] && echo "$1 $2 $3" >> "$pool_times"; return 0; }   # SUITE KEY SECONDS RC: a passed process only; one short line, appended in one write
 tok_get() {  # SECONDS expected: wait for a token; the waiter expecting the most seconds takes the next one
-  [[ $pool_par -gt 1 ]] || return 0
   local p=$1; (( p > POOL_UNKNOWN )) && p=$POOL_UNKNOWN
   local me; me=$(printf 'w.%07d.%s' $(( POOL_UNKNOWN - p )) "$(date +%s%N)").$BASHPID   # this process's pid: outside $( )
   : > "$pool/$me"
@@ -102,6 +101,5 @@ tok_get() {  # SECONDS expected: wait for a token; the waiter expecting the most
   done
 }
 tok_put() {
-  [[ $pool_par -gt 1 ]] || return 0
   { flock 8; echo $(( $(< "$pool/free") + 1 )) > "$pool/free"; } 8> "$pool/lock"
 }
