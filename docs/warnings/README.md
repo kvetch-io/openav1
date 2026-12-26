@@ -15,7 +15,7 @@ behind a clean timing summary, and two images decoded wrongly for two days.
 |---|---|---|---|
 | Verilator simulation builds (`tb/runner.py`) | `-Wall`, warnings are errors | three kinds switched off globally: UNUSEDSIGNAL, UNUSEDPARAM, PINCONNECTEMPTY | to do: switch them on, see "Simulator" |
 | declaration order | `tools/check_decl_order.py` | hard gate in the nightly and the gate script since 2026-11-09 | clean |
-| Vivado synthesis, every run | `WARNING: [Synth 8-...]` in each `runme.log` | `tools/warn_census.py --waivers docs/warnings/waivers.txt --gate` | waivers written 2026-12-25; not run by the build yet |
+| Vivado synthesis, every run | `WARNING: [Synth 8-...]` in each `runme.log` | `tools/warn_census.py --waivers docs/warnings/waivers.txt --gate` | `bin/image.sh` runs it after every image (`bin/build_warnings.sh`) and reports in the log and on the build ticket; it does not stop a build yet |
 | Vivado implementation | opt / place / route messages, `impl_1/runme.log` | same | same |
 | methodology (`report_methodology`) | TIMING-*, CLKC-*, LUTAR-* ... | same; TIMING-29 and a non-zero clk <-> clk2x hold requirement stop the build by themselves (`HOLD_ANCHOR` in `fpga/u200/build.tcl`) | same |
 | routed DRC | DPIP-*, DPOP-*, REQP-* ... | same | same |
@@ -61,22 +61,26 @@ The rest is read on the first build without the cut-off; the waivers are by sign
 - **Synth 8-3936**, register trimmed: each signal's uses were read against the bits kept; the reason is on its waiver line. Two needed more:
   - `rec_fifo` `sc_t` 32 -> 31 bits looks like a lost queue slot. The count it feeds (`nb_found`) was extracted from the netlist and
     compared with the RTL's rule on 262,144 random vectors, every slot forced in turn: 0 differences.
-  - `recon_top` `base_x` / `base_y` 15 -> 6 bits while `have_l` / `have_a` compare the whole value. The compare was not traced in the
-    netlist; what speaks for it is the bit-exact card run (a wrong neighbour flag changes every intra picture).
+  - `recon_top` `base_x` / `base_y` 15 -> 6 bits while `have_l` / `have_a` compare the whole value. In the netlist both flags are
+    built from the block record directly, with all 15 bits of `t.x` / `t.y`. Compared with the RTL's rule on 262,144 vectors (four
+    seeds, single-bit differences in every position included): 0 differences. With a 6-bit compare about 18 % would differ.
 - **Synth 8-3332**: bits 17 to 47 of the lower DSP block of a wide product (`ref_fetch`, `warp_setup`), which go to the upper block
   through the cascade; and one register synthesis made itself for `mi_store`'s cascaded block RAM.
 - **Synth 8-3917**, port driven by a constant: the AXI constants `ref_fetch` assigns, a rounding of 3 or 5, a reference number up to 7.
   The remaining ones carry names synthesis invents where it splits a module (`P[3]`, `O1101[2]`, `p_0_out[6]`), different in every
   build. Two older images (k8b2990-4aa4490, k8b2890-6009c0a) name some of them: `mv_stack` `cand_w[0]` and `[7]` (twice a 5-bit length),
   `blk_ctx` `u_h4[5]` (a transform side is at most 16 units) and `a_msk2[6]` (the sum inside the neighbour mask; no mask register
-  in the netlist has a constant input). For `cdef_stream` and `recon_top` the RTL signals were **not found**; the waiver takes only
-  such invented names, so a port of the RTL that turns constant stays open.
+  in the netlist has a constant input). For `cdef_stream` and `recon_top`: **not identified, rests on the bit-exact card
+  runs**. What is known: the `cdef_stream` ones are 4-bit values that are multiples of 4, the `recon_top` ones low bits that are 0
+  and one constant 16; no RTL name leads there. The waiver takes only such invented names, so a port of the RTL that turns
+  constant stays open.
 - **Synth 8-13161 / 8-5730**, memory without a load: the second copy of `lf_info` in the two chroma `mi_store`s. Only luma's second read
   port is connected in `dec_top`. The luma store has its copy: 128 UltraRAMs against 64 in each chroma store.
 - **REQP-1860 / 1861**, `OREG_CE` not tied high with `USE_EXT_CE = FALSE`: `frame_mem_uram` and `mf_band`. By AMD's simulation model
   the pin is ignored in this mode and the output register loads after a read access only. Reads happen at the mid-cycle edge, so
   the register changes there and nowhere else, which is what the multicycle exception assumes. `mf_band` has the output register
-  off. The comments in both files still describe the pin as the mechanism: to correct with the pin tied to 1.
+  off. The comments in both files still describe the pin as the mechanism. Not changed: these memories are about to be removed or
+  rebuilt (K60-253 to K60-256), and the two waivers go when they do.
 
 ### Decoder: advice
 

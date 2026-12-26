@@ -18,7 +18,7 @@ decoder  Synth 8-3936   'v_reg' and it is trimmed from '4' to '3' bits.*rtl/pal_
 decoder  Synth 8-3936   'uvt_[xy]4_reg' and it is trimmed from '13' to '6' bits.*rtl/blk_syntax\.sv   # used as an offset in the block
 decoder  Synth 8-3936   'sc_t_reg' and it is trimmed from '32' to '31' bits.*rtl/rec_fifo\.sv   # all 32 slots count in the netlist: 262,144 vectors, 0 differences (README)
 decoder  Synth 8-3936   '[al]_r_uv_reg' and it is trimmed from '13' to '7' bits.*rtl/recon_top\.sv   # the mode map holds 128 rows
-decoder  Synth 8-3936   'base_[xy]_reg' and it is trimmed from '15' to '6' bits.*rtl/recon_top\.sv   # the palette's offset in the block uses 6 bits; have_l / have_a compare the whole value on their own (README)
+decoder  Synth 8-3936   'base_[xy]_reg' and it is trimmed from '15' to '6' bits.*rtl/recon_top\.sv   # the palette's offset in the block uses 6 bits; have_l / have_a are built with all 15: 262,144 vectors, 0 differences (README)
 decoder  Synth 8-3936   'e_r[xy]_reg' and it is trimmed from '15' to '12' bits.*rtl/recon_top\.sv   # used as FBX / FBY = 12 bits
 decoder  Synth 8-3936   'dc_q[35]_reg' and it is trimmed from '32' to '12' bits.*rtl/ipred\.sv   # a mean of 12-bit samples
 decoder  Synth 8-3936   '(rp_e[AL]|rq_e)_reg\[\d+\]' and it is trimmed from '10' to '9' bits.*rtl/ipred\.sv   # edge index + 2 is 0 .. 259; the banks are addressed by [8:2] and [1:0]
@@ -29,7 +29,7 @@ decoder  Synth 8-3332   ^Sequential element \(lr_units_reg_mux_sel_b_pos_0\) is 
 decoder  Synth 8-3917   ^design ref_fetch has port m_axi_(arburst\[0\] driven by constant 1|arburst\[1\] driven by constant 0|arcache\[[01]\] driven by constant 1|arcache\[[23]\] driven by constant 0|arprot\[[012]\] driven by constant 0|arsize\[0\] driven by constant 0|arsize\[[12]\] driven by constant 1|rready driven by constant 1)$   # the AXI constants ref_fetch.sv assigns: INCR, 64-byte beats, always ready
 decoder  Synth 8-3917   ^design mc_filt__\w+ has port h3_r0\[3\] driven by constant 0$   # InterRound0 is 3 or 5
 decoder  Synth 8-3917   ^design blk_syntax__\w+ has port rf\[3\] driven by constant 0$   # a reference frame number is at most 7
-decoder  Synth 8-3917   ^design (blk_ctx|blk_syntax|mv_stack|recon_top|cdef_stream)__\w+ has port (P|O\d+|p_\d+_out)\[\d+\] driven by constant [01]$   # nets synthesis made and named at its own partition borders; a port of the RTL that turns constant is not covered (README)
+decoder  Synth 8-3917   ^design (blk_ctx|blk_syntax|mv_stack|recon_top|cdef_stream)__\w+ has port (P|O\d+|p_\d+_out)\[\d+\] driven by constant [01]$   # nets synthesis named at its own partition borders; cdef_stream and recon_top not identified, rests on the bit-exact card runs (README)
 decoder  Synth 8-3917   ^design mv_stack__\w+ has port cand_w\[[07]\] driven by constant 0$   # twice a 5-bit length: even, below 64
 decoder  Synth 8-3917   ^design blk_ctx__\w+ has port u_[wh]4\[5\] driven by constant 0$   # a transform side in 4-sample units is at most 16
 decoder  Synth 8-3917   ^design blk_ctx__\w+ has port [al]_msk2\[6\] driven by constant 0$   # synthesis' name for the sum in a_msk_c / l_msk_c (at most 15 + 16), not a mask bit: all 128 mask registers of the netlist have a live input
