@@ -125,6 +125,8 @@ module dec_host
     parameter int REF_RING = 16,             // ref_fetch line buffers (dec_top REF_RING)
     parameter int HW8 = 0,                   // 0: reference patches four words a cycle; 1, 2: eight (dec_top HW8)
     parameter int TPE = 1,                   // tile columns an engine can take in turn, 1 or 2 (dec_top TPE; CFG[31:28] + 1)
+    parameter int FL_RDSTALL = 0,            // simulation only: the row flush's reads of the final picture are refused in n of 16 clocks, as a memory with
+                                             // one port for both sides would (nothing in the decoder refuses one today; K60-263)
     parameter int PK10 = 0,                  // 1: packed 10-bit reference pictures (dec_top PK10, docs/packed-ref.md, K60-164; CFG bit 3)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)
     parameter int CQ_DEPTH = 16384,          // per tile engine: coefficient store entries (dec_top CQ_DEPTH)
@@ -443,18 +445,6 @@ module dec_host
 
     // ---------------------------------------------------------------- picture DMA engine (AXI4 write master)
     logic [31:0]    dma_cfg;
-    // auto-flush (window builds): released rows are counted here (fq_w / fq_r, up to 8 outstanding; rows flush in order,
-    // so the row number is not kept); a run then covers that row's lines of every plane, from per-plane row cursors
-    // that advance as rows are flushed (no multiply)
-    logic [3:0]     fq_w, fq_r;
-    logic           fq_empty, fq_full;
-    assign fq_empty = (fq_w == fq_r);
-    assign fq_full  = (fq_w[2:0] == fq_r[2:0]) && (fq_w[3] != fq_r[3]);
-    logic [39:0]    fl_addr [3];                             // next row's first address per plane
-    logic [15:0]    fl_y [3];                                // next row's first line per plane
-    logic [7:0]     fl_rows;                                 // rows flushed since the last frame start
-    logic           fl_auto;
-    assign fl_auto = dma_cfg[8];
     always_comb begin
         for (int sl = 0; sl < 8; sl++) begin
             for (int pl = 0; pl < 3; pl++) ref_planes[72 * (3 * sl + pl) +: 72] = {rs_stride[sl][pl], rs_base[sl][pl]};
@@ -467,112 +457,39 @@ module dec_host
     always_comb for (int p = 0; p < 3; p++) cur_planes[72 * p +: 72] = {dma_stride[p], dma_base[p]};   // the picture being decoded: intra block copy
     logic [15:0]    dma_w [3], dma_h [3];
     logic [31:0]    dma_beats;
-    // Streamed since 2026-11-13, eight samples a clock since 2026-11-24 (K60-37): the read side asks the final-picture
-    // memory for two sample groups a cycle on its two read ports (the answer lands two cycles later, always served) and
-    // puts the pair in a small FIFO; the write side gathers pairs into a 64-byte beat (eight pairs of 8-bit samples,
-    // four of 16-bit ones; a line's last beat may be short and is strobed) and sends it on m_rf_axi's write channel,
-    // a burst's beats as they come, without waiting for a burst's response before the next address (b_out counts the
-    // responses owed; the run ends in D_DRAIN when all are in). Bursts are up to 64 beats (one 4 KB page). Until
-    // 2026-12-01 a pair went out as one 8-byte beat (8-bit) or two (16-bit) on m_axi: 16-bit pictures left at four
-    // samples a clock, 102,939 clocks a superblock row of a 3840-wide 10-bit picture, and the frame-state rows
-    // waited for the same channel (K60-101, K60-120). At one group a clock through the host port a 3840x2160
-    // picture took at least 3.11 M clocks to leave: about 24 pictures a second at 80 MHz, whatever the decoder did.
-    typedef enum logic [3:0] {D_IDLE, D_PLANE, D_ROW, D_BURST, D_AW, D_W, D_DRAIN, D_NEXT, D_QUIT} dstate_t;
-    dstate_t        ds;
-    // A soft reset (CTRL bit 0) while a row is being written (AV1-21): the decoder behind it is reset at once, but a burst
-    // whose address has gone out is still owed its beats and its answer. The burst in hand is finished with no byte
-    // enabled, nothing new is asked for, the answers are collected in D_QUIT, and only then does DMA_STATUS say idle. The
-    // rows still queued are dropped.
-    logic           d_quit, d_quit_q, d_blank;               // giving up: now, since an earlier clock; the beats left of the burst write nothing
-    assign d_quit = ctrl[0] || d_quit_q;
-    logic [1:0]     d_plane;
-    logic [15:0]    row_lines;                               // lines of plane d_plane in one released superblock row
-    assign row_lines = (d_plane == 2'd0) ? ((SB128 != 0 && hdr.sb128) ? 16'd128 : 16'd64) : ((SB128 != 0 && hdr.sb128) ? 16'd64 : 16'd32);
-    logic [FBY-1:0] d_y;
-    logic [FBX-1:0] d_x;                                     // first sample of the beat being built
-    logic [39:0]    d_row_addr, d_addr;                      // this row's first byte; the next beat's address
-    logic [15:0]    d_row_beats;                             // beats still to write in this row
-    logic [7:0]     d_len, d_cnt;                            // burst beats, beats done in it
-    logic [511:0]   asm, asm_ins, wq;                        // the beat being gathered, the same with the FIFO's head pair in place, the beat on the write channel
-    logic [3:0]     asm_n;                                   // pairs in asm
-    logic [15:0]    a_left;                                  // pairs of the line not yet gathered
-    logic           wq_v;                                    // wq holds a beat not yet written
-    logic           asm_take, asm_last;                      // the head pair is taken this cycle; it completes its beat
-    logic [47:0]    h_g0, h_g1;                              // the FIFO's head pair
-    logic [63:0]    pair8;                                   // the head pair as 8 bytes / as 8 little-endian 16-bit samples
-    logic [127:0]   pair16;
-    // read side of a line
-    logic [FBX-1:0] r_x;                                     // the next pair of groups to ask for
-    logic [15:0]    r_issue_left;                            // pairs of the line still to ask for
-    logic           r_v1, r_v2;                              // a request one / two cycles old (r_v2: its answer is on frd_data8 now)
-    localparam int BFA = 4;                                  // pair FIFO: 16 pairs of 4-sample groups
-    logic [95:0]    bf_mem [1 << BFA];
-    logic [BFA:0]   bf_w, bf_r, bf_cnt;
-    assign bf_cnt = bf_w - bf_r;
-    logic           r_issue, w_fire;
-    logic [15:0]    line_beats, line_pairs;
-    logic [4:0]     b_out;                                   // write responses owed
-    logic [1:0]     n_planes;
+    // The flush itself is rtl/pic_flush.sv (K60-263): it reads the final-picture memory eight samples a clock and writes 64-byte beats
+    // on m_rf_axi's write channel. DMA_CFG bit 8 lets the rows out as the sequencer releases them.
+    logic [7:0]     fl_rows;                                 // rows flushed since the last frame start
+    logic           dma_pend;                                // a row in hand or queued, or answers owed
     assign fmt16 = dma_cfg[0];
     assign pk10 = (PK10 != 0) && dma_cfg[1] && dma_cfg[0];
-    assign n_planes = dma_cfg[5:4];
-    logic [15:0]    d_y1;                                    // the run's last line + 1 in this plane
-    logic [15:0]    row_bytes;                               // W * bytes per sample
-    assign row_bytes = fmt16 ? {dma_w[d_plane][14:0], 1'b0} : dma_w[d_plane];
-    logic [15:0]    rem_bytes;                               // bytes of the row not yet written
-    assign rem_bytes = row_bytes - 16'(d_x) * (fmt16 ? 16'd2 : 16'd1);
-    logic [9:0]     to4k;                                    // beats before the next 4 KB boundary (>= 1: 64-aligned)
-    assign to4k = 10'((13'd4096 - 13'(d_addr[11:0])) >> 6);
-    logic [7:0]     burst_len;
-    always_comb begin
-        burst_len = 8'd64;
-        if (d_row_beats < 16'(burst_len)) burst_len = 8'(d_row_beats);
-        if (to4k < 10'(burst_len)) burst_len = 8'(to4k);
-    end
-    logic [63:0]    beat_strb;
-    always_comb beat_strb = (pk10 || rem_bytes >= 16'd64) ? '1 : 64'((65'd1 << rem_bytes[5:0]) - 65'd1);   // packed: whole beats
-    assign frd_plane = d_plane;
-    assign frd_y     = d_y;
-    assign frd_x     = r_x;
-    assign frd_re    = r_issue;
-    // 64-byte beats of a line; packed: ceil(W / 51) = floor((W + 50) x 41,121 / 2^21), exact below 2^16 (ref_fetch's divide)
-    assign line_beats = pk10 ? 16'(((32'(dma_w[d_plane]) + 32'd50) * 32'd41121) >> 21) : (row_bytes + 16'd63) >> 6;
-    assign line_pairs = (dma_w[d_plane] + 16'd7) >> 3;       // pairs of 4-sample groups of a line
-    // a request goes out while the FIFO has room for everything in flight (two requests and this one)
-    assign r_issue  = dma_busy && !d_quit && (r_issue_left != 16'd0) && (bf_cnt <= (BFA+1)'((1 << BFA) - 4));
-    assign w_fire   = m_rf_axi_wvalid && m_rf_axi_wready;
-    assign {h_g1, h_g0} = bf_mem[bf_r[BFA-1:0]];
-    assign pair8  = {h_g1[43:36], h_g1[31:24], h_g1[19:12], h_g1[7:0], h_g0[43:36], h_g0[31:24], h_g0[19:12], h_g0[7:0]};
-    assign pair16 = {4'd0, h_g1[47:36], 4'd0, h_g1[35:24], 4'd0, h_g1[23:12], 4'd0, h_g1[11:0],
-                     4'd0, h_g0[47:36], 4'd0, h_g0[35:24], 4'd0, h_g0[23:12], 4'd0, h_g0[11:0]};
-    always_comb begin
-        asm_ins = asm;
-        if (fmt16) asm_ins[128 * asm_n[1:0] +: 128] = pair16;
-        else       asm_ins[64 * asm_n[2:0] +: 64] = pair8;
-    end
-    // Packed (pk10, docs/packed-ref.md section 4): asm holds pk_n samples of 10 bits from bit 0 (0 .. 50; the bits above
-    // them are zero) and the head pair's eight go in behind them. With 51 or more the first 51 are a beat and the rest
-    // (0 .. 7) stay as the next beat's first samples; the line's last pair always ends a beat, and what it leaves over
-    // goes out as one more beat (pk_tail) when the line has a beat left to fill (pk_beats: the samples left over are
-    // then inside the width). Samples of the last pair past the width are written as zeros.
-    logic [5:0]     pk_n;
-    logic           pk_tail;
-    logic [15:0]    pk_beats;                                // packed: beats of the line not yet gathered
-    logic [3:0]     pk_nv;                                   // samples of the line's last pair inside the width: 1 .. 8
-    logic [79:0]    pair10;
-    logic [589:0]   pk_ext;                                  // asm's samples and the pair's behind them: up to 58
-    logic           pk_full;
-    assign pk_nv = 4'({1'b0, dma_w[d_plane][2:0] - 3'd1}) + 4'd1;
-    always_comb begin
-        for (int s = 0; s < 8; s++)
-            pair10[10 * s +: 10] = (a_left == 16'd1 && 4'(s) >= pk_nv) ? 10'd0 : (s < 4) ? h_g0[12 * s +: 10] : h_g1[12 * (s - 4) +: 10];
-        pk_ext = 590'(asm[509:0]) | (590'(pair10) << (10 * 32'(pk_n)));
-    end
-    assign pk_full = (pk_n >= 6'd43);
-    // a beat is complete with its eighth (16-bit: fourth) pair or with the line's last one; the pair that completes
-    // it waits while the write register still holds the beat before
-    assign asm_last = pk10 ? (pk_full || a_left == 16'd1) : (asm_n + 4'd1 == (fmt16 ? 4'd4 : 4'd8)) || (a_left == 16'd1);
-    assign asm_take = (bf_cnt != '0) && !(asm_last && wq_v && !w_fire) && !pk_tail && !d_quit;   // d_quit: the beat on the channel stands still
+    logic           frd_req, frd_rdy;
+    assign frd_re = frd_req && frd_rdy;
+    generate if (FL_RDSTALL == 0) begin : g_rdy
+        assign frd_rdy = 1'b1;
+    end else begin : g_rdstall
+`ifdef SYNTHESIS
+        $error("dec_host: FL_RDSTALL is for simulation");
+`endif
+        logic [15:0] lf;
+        always_ff @(posedge clk) lf <= !aresetn ? 16'hACE1 : {lf[14:0], lf[15] ^ lf[13] ^ lf[12] ^ lf[10]};
+        assign frd_rdy = 32'(lf[3:0]) >= FL_RDSTALL;
+    end endgenerate
+    pic_flush #(.FBX(FBX), .FBY(FBY), .SB128(SB128), .PK10(PK10)) u_flush (
+        .clk, .aresetn, .quit(ctrl[0]), .frame_start(start[1]), .row_final,
+        .en(dma_cfg[8]), .sb128(hdr.sb128), .fmt16, .pk10, .plane_n(dma_cfg[5:4]),
+        .base({dma_base[2], dma_base[1], dma_base[0]}), .stride({dma_stride[2], dma_stride[1], dma_stride[0]}),
+        .width({dma_w[2], dma_w[1], dma_w[0]}), .height({dma_h[2], dma_h[1], dma_h[0]}),
+        .busy(dma_busy), .pending(dma_pend), .done(flush_done), .err(dma_err), .beats(dma_beats), .rows(fl_rows),
+        .rd_re(frd_req), .rd_rdy(frd_rdy), .rd_plane(frd_plane), .rd_x(frd_x), .rd_y(frd_y), .rd_data(frd_data8),
+        .awvalid(m_rf_axi_awvalid), .awready(m_rf_axi_awready), .awaddr(m_rf_axi_awaddr), .awlen(m_rf_axi_awlen),
+        .wvalid(m_rf_axi_wvalid), .wready(m_rf_axi_wready), .wdata(m_rf_axi_wdata), .wstrb(m_rf_axi_wstrb), .wlast(m_rf_axi_wlast),
+        .bvalid(m_rf_axi_bvalid), .bready(m_rf_axi_bready), .berr(m_rf_axi_bresp[1])
+    );
+    assign m_rf_axi_awsize  = 3'b110;                        // 64 bytes
+    assign m_rf_axi_awburst = 2'b01;                         // INCR
+    assign m_rf_axi_awcache = 4'b0011;                       // normal, non-cacheable, bufferable
+    assign m_rf_axi_awprot  = 3'b000;
     // the 64-bit master's write channel: the frame-state sideband and the CDF save alone
     assign m_axi_awaddr  = fs_addr;
     assign m_axi_awlen   = 8'(fs_len - 5'd1);
@@ -586,132 +503,8 @@ module dec_host
     assign m_axi_wlast   = fs_wlast;
     assign m_axi_wvalid  = fs_wvalid;
     assign m_axi_bready  = fs_bready;
-    // the 512-bit master's write channel: the picture flush alone
-    assign m_rf_axi_awaddr  = d_addr;
-    assign m_rf_axi_awlen   = d_len - 8'd1;
-    assign m_rf_axi_awsize  = 3'b110;                        // 64 bytes
-    assign m_rf_axi_awburst = 2'b01;                         // INCR
-    assign m_rf_axi_awcache = 4'b0011;                       // normal, non-cacheable, bufferable
-    assign m_rf_axi_awprot  = 3'b000;
-    assign m_rf_axi_awvalid = (ds == D_AW) && (b_out < 5'd8);   // at most 8 bursts in flight
-    assign m_rf_axi_wdata   = wq;
-    assign m_rf_axi_wstrb   = d_blank ? '0 : beat_strb;
-    assign m_rf_axi_wlast   = (d_cnt == d_len - 8'd1);
-    assign m_rf_axi_wvalid  = (ds == D_W) && (wq_v || d_blank);
-    assign m_rf_axi_bready  = (b_out != 5'd0);
     logic           fs_go, fs_pend, fs_sel;
     // the read channels belong to ref_fetch (dec_top)
-
-    always_ff @(posedge clk) begin
-        flush_done <= 1'b0;
-        if (!aresetn) begin
-            ds <= D_IDLE; dma_busy <= 1'b0; dma_err <= 1'b0; dma_beats <= '0;
-            d_plane <= '0; d_y <= '0; d_x <= '0; d_row_addr <= '0; d_addr <= '0; d_row_beats <= '0; d_len <= '0; d_cnt <= '0;
-            asm <= '0; wq <= '0; asm_n <= '0; a_left <= '0; wq_v <= 1'b0; d_y1 <= '0;
-            pk_n <= '0; pk_tail <= 1'b0; pk_beats <= '0;
-            r_x <= '0; r_issue_left <= '0; r_v1 <= 1'b0; r_v2 <= 1'b0;
-            bf_w <= '0; bf_r <= '0; b_out <= '0;
-            fq_w <= '0; fq_r <= '0; fl_rows <= '0; d_quit_q <= 1'b0; d_blank <= 1'b0;
-            for (int p = 0; p < 3; p++) begin fl_addr[p] <= '0; fl_y[p] <= '0; end
-        end else begin
-            // released rows into the queue; a frame start rewinds the cursors to the plane bases
-            if (row_final && !fq_full) begin fq_w <= fq_w + 1'b1; end
-            if (start[1]) begin
-                for (int p = 0; p < 3; p++) begin fl_addr[p] <= dma_base[p]; fl_y[p] <= '0; end
-                fl_rows <= '0; dma_err <= 1'b0; dma_beats <= '0;   // the error bit covers the whole frame's flushes (2026-10-30 audit)
-            end
-            case (ds)
-                D_IDLE: if (fl_auto && !fq_empty && !d_quit) begin      // a released superblock row: its lines of every plane
-                    dma_busy <= 1'b1; d_plane <= 2'd0; fq_r <= fq_r + 1'b1; ds <= D_PLANE;   // dma_err stays: sticky over the frame's flushes
-                end
-                D_PLANE: if (d_quit) ds <= D_QUIT; else begin   // first line of plane d_plane in this run
-                    d_row_addr <= fl_addr[d_plane];
-                    d_y <= FBY'(fl_y[d_plane]);
-                    // a released superblock row is 64 luma / 32 chroma lines, 128 / 64 for an sb128 stream (SB128 builds; the
-                    // 64-line flush of a 128-line row left half of every row unflushed and the sequencer waiting: 2026-10-27)
-                    d_y1 <= (fl_y[d_plane] + row_lines < dma_h[d_plane]) ? fl_y[d_plane] + row_lines : dma_h[d_plane];
-                    ds <= (fl_y[d_plane] >= dma_h[d_plane]) ? D_NEXT : D_ROW;   // nothing left in this plane
-                end
-                D_ROW: if (d_quit) ds <= D_QUIT; else begin  // a row: its beats and first address
-                    d_addr <= d_row_addr; d_x <= '0; d_row_beats <= line_beats; ds <= D_BURST;
-                    // the read side starts on the line now (the pair FIFO and the request pipe are empty between lines)
-                    r_x <= '0; asm_n <= '0;
-                    r_issue_left <= line_pairs; a_left <= line_pairs;
-                    if (pk10) begin asm <= '0; pk_n <= '0; pk_beats <= line_beats; end   // (pk_tail is clear: the line before wrote all its beats)
-                end
-                D_BURST: begin
-                    if (d_quit) ds <= D_QUIT;
-                    else if (d_row_beats == 16'd0) ds <= D_NEXT;
-                    else begin d_len <= burst_len; d_cnt <= 8'd0; ds <= D_AW; end
-                end
-                D_AW: if (m_rf_axi_awvalid && m_rf_axi_awready) ds <= D_W;
-                      else if (d_quit && !m_rf_axi_awvalid) ds <= D_QUIT;   // eight bursts out: this address was not on the channel yet
-                D_W: if (w_fire) begin
-                    dma_beats <= dma_beats + 1'b1;
-                    d_addr <= d_addr + 40'd64;
-                    d_x <= d_x + (fmt16 ? FBX'(32) : FBX'(64));
-                    d_row_beats <= d_row_beats - 1'b1;
-                    d_cnt <= d_cnt + 1'b1;
-                    if (m_rf_axi_wlast) ds <= D_BURST;       // the response is counted in b_out, not waited for
-                end
-                D_DRAIN: if (d_quit) ds <= D_QUIT; else if (b_out == 5'd0) begin   // every burst of the run answered: the data is in DDR
-                    dma_busy <= 1'b0; ds <= D_IDLE;
-                    flush_done <= 1'b1; fl_rows <= fl_rows + 8'd1;
-                end
-                D_NEXT: if (d_quit) ds <= D_QUIT; else begin // line done
-                    if (16'(d_y) + 16'd1 >= d_y1 || fl_y[d_plane] >= dma_h[d_plane]) begin
-                        fl_addr[d_plane] <= d_row_addr + 40'(dma_stride[d_plane]);   // the plane's cursor past this row
-                        fl_y[d_plane] <= d_y1;
-                        if (d_plane == n_planes) ds <= D_DRAIN;
-                        else begin d_plane <= d_plane + 1'b1; ds <= D_PLANE; end
-                    end else begin
-                        d_y <= d_y + 1'b1; d_row_addr <= d_row_addr + 40'(dma_stride[d_plane]); ds <= D_ROW;
-                    end
-                end
-                D_QUIT: if (b_out == 5'd0 && !r_v1 && !r_v2) begin   // given up: every burst answered, no read on its way
-                    dma_busy <= 1'b0; ds <= D_IDLE;
-                    r_issue_left <= '0; bf_w <= '0; bf_r <= '0; wq_v <= 1'b0; pk_tail <= 1'b0;   // asm_n, pk_n, a_left: a line sets them
-                end
-                default: ds <= D_IDLE;
-            endcase
-            // ---- read side: a request for a pair of groups a cycle, the answer two cycles later (the memory's two read
-            // ports are the flush's own: every request is served)
-            r_v1 <= r_issue; r_v2 <= r_v1;
-            if (r_issue) begin r_x <= r_x + FBX'(8); r_issue_left <= r_issue_left - 16'd1; end
-            if (r_v2) begin bf_mem[bf_w[BFA-1:0]] <= frd_data8; bf_w <= bf_w + 1'b1; end
-            // ---- pair FIFO into the beat being gathered; a complete beat into the write channel's register
-            if (w_fire) wq_v <= 1'b0;
-            if (asm_take) begin
-                bf_r <= bf_r + 1'b1; a_left <= a_left - 16'd1;
-                if (pk10) begin
-                    if (asm_last) begin
-                        wq <= {2'b00, pk_ext[509:0]}; wq_v <= 1'b1; pk_beats <= pk_beats - 16'd1;
-                        if (pk_full && !(a_left == 16'd1 && pk_beats == 16'd1)) begin
-                            // the samples past the beat start the next one; after the line's last pair they are its last beat
-                            asm <= 512'(pk_ext[589:510]); pk_n <= pk_n - 6'd43; pk_tail <= (a_left == 16'd1);
-                        end else begin asm <= '0; pk_n <= '0; end
-                    end else begin asm <= {2'b00, pk_ext[509:0]}; pk_n <= pk_n + 6'd8; end
-                end
-                else if (asm_last) begin wq <= asm_ins; wq_v <= 1'b1; asm_n <= '0; end
-                else begin asm <= asm_ins; asm_n <= asm_n + 4'd1; end
-            end
-            // packed: the line's last beat, held in asm since the last pair, as soon as the write register is free
-            if (pk_tail && !(wq_v && !w_fire) && !d_quit) begin
-                wq <= asm; wq_v <= 1'b1; pk_tail <= 1'b0; asm <= '0; pk_n <= '0; pk_beats <= pk_beats - 16'd1;
-            end
-            // ---- write responses
-            case ({m_rf_axi_awvalid && m_rf_axi_awready, m_rf_axi_bvalid && m_rf_axi_bready})
-                2'b10: b_out <= b_out + 5'd1;
-                2'b01: b_out <= b_out - 5'd1;
-                default: ;
-            endcase
-            if (m_rf_axi_bvalid && m_rf_axi_bready && m_rf_axi_bresp[1] && !d_quit) dma_err <= 1'b1;
-            // ---- the soft reset: the queue is dropped; a row in hand ends in D_QUIT, the beat on the channel as it stands
-            if (ctrl[0]) begin fq_w <= '0; fq_r <= '0; end
-            d_quit_q <= d_quit && (ds != D_IDLE) && !(ds == D_QUIT && b_out == 5'd0 && !r_v1 && !r_v2);
-            d_blank  <= d_quit && (d_blank || !m_rf_axi_wvalid || m_rf_axi_wready);
-        end
-    end
 
     // ---------------------------------------------------------------- frame-state sideband DMA
     // A finished superblock row (fs_row_ready from frame_state_w) is written as its 8x8 lines (MV words) then its 4x4
@@ -1027,7 +820,7 @@ module dec_host
                     10'h005: s_axi_rdata <= perf_syn_stall;
                     10'h006: s_axi_rdata <= perf_rec_idle;
                     10'h060: s_axi_rdata <= dma_cfg;
-                    10'h062: s_axi_rdata <= {8'd0, fl_rows, 12'd0, dma_busy || !fq_empty, dma_err, 1'b0, dma_busy};
+                    10'h062: s_axi_rdata <= {8'd0, fl_rows, 12'd0, dma_pend, dma_err, 1'b0, dma_busy};
                     10'h063: s_axi_rdata <= dma_beats;
                     10'h078: s_axi_rdata <= {25'd0, perf_sel};
                     10'h079: s_axi_rdata <= perf_val;
@@ -1075,6 +868,8 @@ module dec_host
         end
     end
 `ifndef SYNTHESIS
+    int fl_rd_stalls;                                        // clocks a read of the row flush was refused, this frame (TS_FLUSH_SLOW)
+    always_ff @(posedge clk) fl_rd_stalls <= (!aresetn || start[1]) ? 0 : fl_rd_stalls + 32'(frd_req && !frd_rdy);
     // The lanes, their columns and their order stand still from the tile start to the tile row's end (tile_engines takes them
     // through one register and reads them all the time), and a start comes two clocks after the last of them (K60-226)
     logic lanes_wr, lanes_wr_q;                               // a write to TILE_ENG, a lane's columns or LANE_ORDER, now and a clock ago
@@ -1111,9 +906,6 @@ module dec_host
                     $fatal(1, "dec_host: AXI channel %0d (0-2 m_axi aw w ar, 3-5 m_rf_axi aw w ar, 6 m_rf2_axi ar) %s before it was taken", c, ax_v[c] ? "changed" : "withdrawn");
             if (!rst && ax_4k != '0) $fatal(1, "dec_host: a burst crosses 4 KB (aw, ar of m_axi, aw, ar of m_rf_axi, ar of m_rf2_axi: %b)", ax_4k);
         end
-    end
-    always_ff @(posedge clk) if (aresetn) begin
-        if (row_final && fq_full) $fatal(1, "dec_host: a released row found the flush queue full and is lost");
     end
     // FS_STATUS bit 0 stays up from a CDF save's START until bit 6 says it is done (AV1-22)
     logic sv_asked;

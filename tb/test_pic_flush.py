@@ -1,0 +1,232 @@
+"""pic_flush between a picture memory and an AXI write slave (K60-263): every byte of random pictures against a packing written from
+docs/packed-ref.md; widths, heights, formats, plane counts and bases near 4 KB pages; memories that take addresses and beats late and answer
+late; the picture memory refusing reads; writes answered with an error; soft resets at any clock. PF_N pictures, PF_RESETS resets.
+On the bus an offer stands still until taken; a burst keeps to its 4 KB page and gets the beats it was promised, `last` on the last.
+PF_RATE=<width>: no checks of content; clocks of a 64-line row of that width in every memory of RATES (one line each)."""
+import os
+import random
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import ReadOnly, RisingEdge, Timer
+
+E = os.environ
+RLAT, OUTN = int(E.get("PF_RLAT", "2")), 1 << int(E.get("PF_OUTA", "4"))
+# P(awready), P(wready), clocks to an answer (from, to), a stop of all of it every .. clocks for .. clocks
+FAST = (1.0, 1.0, 1, 3, 0, 0)
+SPEEDS = [FAST, (0.7, 0.12, 1, 20, 0, 0), (0.9, 0.8, 30, 90, 0, 0), (0.05, 0.9, 5, 10, 0, 0), (1.0, 1.0, 200, 200, 0, 0), (0.5, 0.5, 1, 300, 400, 60)]
+
+
+def sample(p, y, x):
+    return ((x * 0x9E37 + y * 0x79B9 + p * 0x1F123) * 0x5851F42D >> 11) & 0xFFF
+
+
+class Bench:
+    def __init__(s, dut, seed):
+        s.dut, s.rng = dut, random.Random(seed)
+        s.speed, s.p_rd, s.n = FAST, 1.0, 0
+        s.pipe, s.aws, s.beat, s.answers, s.mem, s.log = [None] * RLAT, [], 0, [], {}, []
+        s.held_aw = s.held_w = s.held_rd = None
+        s.n_aw = s.done = s.most = s.p_err = s.errs = s.late = 0
+        s.check = True; s.row = None; s.quiet = None
+
+    async def start(s):
+        d = s.dut
+        for n in ("aresetn quit frame_start row_final en sb128 fmt16 pk10 plane_n base stride width height rd_rdy rd_data awready wready bvalid berr").split():
+            getattr(d, n).value = 0
+        cocotb.start_soon(Clock(d.clk, 10, unit="ns").start())
+        for _ in range(3): await RisingEdge(d.clk)
+        await Timer(1, "ns"); d.aresetn.value = 1
+        cocotb.start_soon(s.run())
+
+    async def run(s):
+        d, rng = s.dut, s.rng
+        while True:
+            await RisingEdge(d.clk); await Timer(1, "ns")
+            s.n += 1
+            pa, pw, b0, b1, every, length = s.speed
+            stopped = every and s.n % every < length
+            ar, wr = not stopped and rng.random() < pa, not stopped and rng.random() < pw
+            b = bool(s.answers) and s.answers[0][0] <= s.n and not stopped
+            bad = b and s.answers[0][1]
+            rr = rng.random() < s.p_rd
+            d.awready.value = ar; d.wready.value = wr; d.bvalid.value = b; d.berr.value = bad; d.rd_rdy.value = rr
+            q = s.pipe.pop(0)
+            if q is None: d.rd_data.value = rng.getrandbits(96)
+            else:
+                p, y, x = q; v = s.line(p, y)
+                d.rd_data.value = (v >> 12 * x) & (1 << 96) - 1
+            await ReadOnly()
+            s.done += int(d.done.value)
+            rd = (int(d.rd_plane.value), int(d.rd_y.value), int(d.rd_x.value)) if int(d.rd_re.value) else None
+            assert s.held_rd is None or rd == s.held_rd or s.quiet is not None, f"the read {s.held_rd} became {rd} before it was taken"   # (a soft reset withdraws it)
+            s.held_rd = rd if rd and not rr else None
+            if rd and rr:
+                x = int(d.rd_x.value); assert x % 8 == 0
+                s.pipe.append((int(d.rd_plane.value), int(d.rd_y.value), x))
+            else: s.pipe.append(None)
+            aw = (int(d.awaddr.value), int(d.awlen.value)) if int(d.awvalid.value) else None
+            assert s.held_aw is None or aw == s.held_aw, f"address {s.held_aw} became {aw} before it was taken"
+            s.held_aw = aw if aw and not ar else None
+            if aw and ar:
+                assert (aw[0] & 0xFFF) + 64 * (aw[1] + 1) <= 0x1000 and aw[0] % 64 == 0, f"burst {aw} leaves its page"
+                s.aws.append(aw); s.n_aw += 1
+                s.most = max(s.most, len(s.aws) + len(s.answers)); assert len(s.aws) + len(s.answers) <= OUTN
+            w = None
+            if int(d.wvalid.value):
+                w = (int(d.wdata.value) if s.check else 0, int(d.wstrb.value), int(d.wlast.value))
+            assert s.held_w is None or w == s.held_w, "a beat changed before it was taken"
+            s.held_w = w if w and not wr else None
+            if w and wr:
+                assert s.aws, "a beat without an address"
+                a, n = s.aws[0]
+                assert w[2] == (s.beat == n), f"wlast {w[2]} on beat {s.beat} of {n + 1}"
+                if s.check and w[1]:
+                    raw = w[0].to_bytes(64, "little"); a += 64 * s.beat
+                    for i in range(64):
+                        if w[1] >> i & 1:
+                            assert a + i not in s.mem, f"byte {a + i:x} written twice"
+                            s.mem[a + i] = raw[i]
+                    if s.quiet is not None and s.n > s.quiet: s.late += 1
+                s.beat += 1
+                if s.beat == n + 1:
+                    s.aws.pop(0); s.beat = 0
+                    e = rng.random() < s.p_err; s.errs += e
+                    s.answers.append((max([s.n + rng.randint(b0, b1)] + [x[0] for x in s.answers[-1:]]), e))
+            if b:
+                assert int(d.bready.value), "an answer not taken"
+                s.answers.pop(0)
+
+    lines = {}
+    def line(s, p, y):
+        k = (p, y)
+        if k not in s.lines:
+            if len(s.lines) > 400: s.lines.clear()
+            v = 0
+            for x in reversed(range(s.w[p] + 15 & ~7)): v = v << 12 | sample(p, y, x)
+            s.lines[k] = v
+        return s.lines[k]
+
+    async def tick(s, n=1):
+        for _ in range(n): await RisingEdge(s.dut.clk)
+        await Timer(2, "ns")
+
+    async def picture(s, w, h, fmt, planes, sb, base, stride):
+        d = s.dut; s.w, s.h, s.fmt, s.planes, s.sb, s.base, s.stride = w, h, fmt, planes, sb, base, stride
+        s.lines.clear(); s.mem.clear(); s.done = 0
+        flat = lambda v, n: sum(x << n * i for i, x in enumerate(v))
+        d.base.value = flat(base, 40); d.stride.value = flat(stride, 32); d.width.value = flat(w, 16); d.height.value = flat(h, 16)
+        d.fmt16.value = fmt != "8"; d.pk10.value = fmt == "10"; d.plane_n.value = planes - 1; d.sb128.value = sb == 128; d.en.value = 1
+        d.frame_start.value = 1; await s.tick(); d.frame_start.value = 0
+
+    async def release(s):
+        s.dut.row_final.value = 1; await s.tick(); s.dut.row_final.value = 0
+
+    async def rows(s, n, gaps):
+        out = 0
+        while s.done < n or int(s.dut.pending.value):
+            if out < n and out - s.done < 8 and s.rng.random() < gaps: await s.release(); out += 1
+            else: await s.tick()
+            t = s.n if not hasattr(s, "_t") or s._t[0] != s.done else s._t[1]; s._t = (s.done, t)
+            assert s.n - t < 400000, f"stuck: {s.done} of {n} rows done, {out} released"
+
+    def expect(s, rows=None):
+        """address -> byte of the first `rows` superblock rows"""
+        out = {}
+        for p in range(s.planes):
+            n = min(s.h[p], (s.sb >> (p > 0)) * rows) if rows is not None else s.h[p]
+            for y in range(n):
+                v = [sample(p, y, x) for x in range(s.w[p])]; a = s.base[p] + y * s.stride[p]
+                if s.fmt == "8": b = bytes(x & 255 for x in v)
+                elif s.fmt == "16": b = b"".join(x.to_bytes(2, "little") for x in v)
+                else: b = b"".join(sum((x & 1023) << 10 * i for i, x in enumerate(v[k:k + 51])).to_bytes(64, "little") for k in range(0, len(v), 51))
+                out.update(enumerate(b, a))
+        return out
+
+    def compare(s, want, what):
+        if s.mem != want:
+            miss = [a for a in want if a not in s.mem]; more = [a for a in s.mem if a not in want]; diff = [a for a in want if a in s.mem and s.mem[a] != want[a]]
+            raise AssertionError(f"{what}: {len(miss)} bytes missing, {len(more)} elsewhere, {len(diff)} wrong; first {[hex(x[0]) for x in (miss, more, diff) if x]}")
+
+    def shape(s, k, fmts):
+        r = s.rng; fmt = fmts[k % len(fmts)]; planes = 1 if r.random() < 0.15 else 3; sb = 128 if int(E.get("PF_SB128", "0")) and r.random() < 0.5 else 64
+        W = r.choice([r.randint(1, 40), r.randint(1, 420), 51 * r.randint(1, 8) + r.randint(-2, 2), 64 * r.randint(1, 6) + r.randint(-1, 1)]); H = r.randint(1, 150)
+        ss = r.random() < 0.85                                # 4:2:0, or three full planes with chroma's lines half as many a row
+        w = [W] + [(W + 1) // 2 if ss else W] * 2; h = [H] + [(H + 1) // 2] * 2
+        st = [-(-(x if fmt == "8" else 2 * x if fmt == "16" else 64 * -(-x // 51)) // 64) * 64 + 64 * r.randint(0, 5) for x in w]
+        base = [0x1000_0000 * (p + 1) + 64 * r.randint(0, 63) + (r.randint(0, 200) << 32) for p in range(3)]
+        return (w, h, fmt, planes, sb, base, st), -(-H // sb)
+
+
+def formats(dut):
+    return ["8", "16"] + (["10", "10"] if int(dut.PK10.value) else [])
+
+
+@cocotb.test(skip=bool(E.get("PF_RATE")))
+async def pictures(dut):
+    s = Bench(dut, 1); await s.start(); F = formats(dut); n = int(E.get("PF_N", "300")); by = 0
+    for k in range(n):
+        s.speed = SPEEDS[k % len(SPEEDS)]; s.p_rd = s.rng.choice([1.0, 1.0, 0.5])
+        s.p_err = 0.02 if k % 7 == 3 else 0.0; s.errs = 0
+        a, rows = s.shape(k, F); await s.picture(*a)
+        extra = 1 if k % 11 == 5 else 0                       # one row released past the picture's end: done at once, nothing written
+        await s.rows(rows + extra, s.rng.choice([1.0, 0.01]))
+        await s.tick(3)
+        assert s.done == rows + extra and int(dut.rows.value) == rows + extra and not int(dut.busy.value) and not s.aws and not s.answers
+        s.compare(s.expect(), f"picture {k} {a}, memory {s.speed}")
+        assert int(dut.err.value) == (s.errs > 0), f"picture {k}: err {int(dut.err.value)} after {s.errs} bad answers"
+        by += len(s.mem)
+    dut._log.info(f"OK: {{pic_flush: {n} pictures, {by} bytes, at most {s.most} bursts unanswered}}")
+
+
+@cocotb.test(skip=bool(E.get("PF_RATE")))
+async def resets(dut):
+    s = Bench(dut, 2); await s.start(); F = formats(dut); n = int(E.get("PF_RESETS", "1500")); caught = late = 0
+    for k in range(n):
+        s.speed = SPEEDS[k % len(SPEEDS)]; s.p_rd = s.rng.choice([1.0, 0.5])
+        a, rows = s.shape(k, F); a[1][0] = min(a[1][0], 70); a[1][1] = a[1][2] = (a[1][0] + 1) // 2; rows = -(-a[1][0] // a[4])
+        await s.picture(*a)
+        for _ in range(rows): await s.release()
+        await s.tick(s.rng.choice([s.rng.randint(0, 30), s.rng.randint(0, 600)]))
+        was, d0 = int(dut.pending.value), s.done
+        dut.quit.value = 1; await ReadOnly()
+        naw = s.n_aw - (1 if int(dut.awvalid.value) and int(dut.awready.value) else 0) + int(dut.awvalid.value); s.quiet = s.n; s.late = 0
+        await s.tick(s.rng.choice([1, 1, 3, 20])); dut.quit.value = 0
+        dut.width.value = s.rng.getrandbits(48); dut.stride.value = s.rng.getrandbits(96); dut.fmt16.value = s.rng.random() < 0.5   # a host that does not wait
+        i = 0
+        while int(dut.pending.value):
+            owed = s.aws or s.answers or s.held_aw            # an address on the channel and not taken yet is still to be served
+            assert owed or i < 12, f"reset {k}: busy with nothing owed"
+            i = 0 if owed else i + 1; await s.tick()
+        assert not s.aws and not s.answers and not s.held_aw and not s.held_w, f"reset {k}: idle with bursts owed"
+        assert s.n_aw <= naw, f"reset {k}: a new address after the reset"
+        assert s.late <= 1, f"reset {k}: {s.late} beats with bytes after the reset"
+        assert s.done - d0 <= 1
+        caught += was; late += s.late; s.quiet = None
+        want = s.expect(); assert all(want.get(x) == v for x, v in s.mem.items()), f"reset {k}: a wrong byte before it"
+        if k % 2 == 0:                                        # the next picture, at once
+            a, rows = s.shape(k + 1, F); a[1][0] = min(a[1][0], 70); a[1][1] = a[1][2] = (a[1][0] + 1) // 2; rows = -(-a[1][0] // a[4])
+            await s.picture(*a); await s.rows(rows, 1.0); await s.tick(2); s.compare(s.expect(), f"after reset {k}")
+            assert s.done == rows and not int(dut.err.value)
+    assert caught > n // 3 and late
+    dut._log.info(f"OK: {{pic_flush_resets: {n} resets, {caught} with rows in hand, {late} beats already offered}}")
+
+
+@cocotb.test(skip=not E.get("PF_RATE"))
+async def rate(dut):
+    s = Bench(dut, 3); await s.start(); s.check = False
+    s.line = lambda p, y: 0
+    W = int(E["PF_RATE"]); w = [W, (W + 1) // 2, (W + 1) // 2]
+    RATES = dict(ideal=FAST, answer60=(1.0, 1.0, 60, 60, 0, 0), answer200=(1.0, 1.0, 200, 200, 0, 0), answer400=(1.0, 1.0, 400, 400, 0, 0), wready50=(1.0, 0.5, 30, 60, 0, 0),
+                 aw_late=(0.1, 1.0, 60, 60, 0, 0), refresh=(1.0, 1.0, 60, 60, 700, 32), stop100=(1.0, 1.0, 200, 200, 1000, 100))
+    for fmt in formats(dut)[:3]:
+        out = []
+        for nm, sp in RATES.items():
+            s.speed = sp; s.lines.clear()
+            st = [64 * -(-x // 51) if fmt == "10" else -(-x * (1 if fmt == "8" else 2) // 64) * 64 for x in w]; st = [x + (64 - x) % 256 for x in st]
+            await s.picture(w, [192, 96, 96], fmt, 3, 64, [0x1000_0000, 0x2000_0000, 0x3000_0000], st)
+            for _ in range(3): await s.release()
+            while s.done < 1: await s.tick()
+            t = s.n
+            while s.done < 3: await s.tick()
+            out.append(f"{nm} {(s.n - t) / 2:.0f} ({((s.n - t) / 2 - (w[0] * 64 + 2 * w[1] * 32) / 8) / 128:+.2f})"); await s.tick(3)
+        dut._log.info(f"RATE {W} {fmt} buf {E.get('PF_BUFN', '2')} group {E.get('PF_GROUP', '1')} out {OUTN}: clocks a row (lost a line): " + ", ".join(out))

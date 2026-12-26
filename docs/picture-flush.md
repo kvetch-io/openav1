@@ -1,0 +1,92 @@
+# The picture flush (rtl/pic_flush.sv, K60-263)
+
+A released superblock row of the finished picture is read from `fb2` and written to DRAM. Until 2026-12-26 one state machine in
+`dec_host` did this and lost 7 clocks at every line: the next line's first read waited for this line's last beat. Now four parts
+work at once, with queues between them.
+
+| part | does | held |
+|---|---|---|
+| walker | one entry a line: plane, line, pairs of groups; address and beats | 2 lines for the reader, 4 for the sender |
+| reader | two 4-sample groups a clock, the next line right behind this one | 4 pairs |
+| packer | 64-byte beats: 64 8-bit samples, 32 16-bit, 51 packed 10-bit | 1 beat, and up to 7 samples |
+| sender | bursts of up to 64 beats inside a 4 KB page | 4 beats, 16 bursts unanswered |
+
+What is written, and where, is the same as before.
+
+## Clocks (block bench, simulation)
+
+| 3840 x 64, 4:2:0 | before | now |
+|---|---:|---:|
+| 8 bit | 46,982 | 46,080 |
+| packed 10-bit | 46,984 | 46,080 |
+
+46,080 is the samples divided by eight. "Before" was measured in the whole decoder.
+
+Whole 4K frames, before (2ac5016) and after (f9e234a), simulated with the card's options; every picture identical:
+
+| frame | before | after | |
+|---|---:|---:|---:|
+| UEQSkaqrMZA 27 | 1,626,043 | 1,607,936 | -18,107 (-1.11 %) |
+| 4thTTlsnjFo 41 | 1,795,377 | 1,792,452 | -2,925 (-0.16 %) |
+
+- **The gain is what `fb2` held the chain for:** 18,084 and 4,482 clocks before, 0 in both after. The second frame waits more for decoded rows (220,444 clocks), so little of it is on
+  the critical path.
+- **The tail,** from the frame's end to the last answer of the memory, is not in these figures: 82,339 clocks before, 80,709 after, in both frames.
+- `fb2` is read once a clock at most and never in two banks at once; in no clock is one of its memories read and written (counted on the first frame).
+
+## How much has to be held
+
+Clocks lost a line, width 3840, 8 bit / 16 bit / packed. "Stop" means that the memory takes neither address nor data.
+
+| memory | 1 beat | 2 | **4** | 8 | 16 |
+|---|---:|---:|---:|---:|---:|
+| answers after 3, 60, 200 or 400 clocks | 0 / 0 / 0.02 | 0 | 0 | 0 | 0 |
+| takes a beat every other clock | 0 / 1.9 / 0 | 0.1 / 0.2 / 0 | 0.1 / 0.1 / 0 | 0 | 0 |
+| a stop of 32 clocks every 700 (a refresh) | 7.5 / 13.1 / 10.0 | 2.8 / 10.7 / 6.5 | 0.05 / 6.5 / 0.5 | 0 / 0.05 / 0.07 | 0 |
+| takes an address after 10 clocks on average | 11.4 / 21.9 / 13.6 | 3.9 / 15.1 / 7.4 | 0.5 / 6.1 / 2.1 | 0 / 1.0 / 0.2 | 0 |
+| a stop of 100 clocks every 1,000 | 32 / 37 / 34 | 29 / 35 / 31 | 22 / 31 / 26 | 15 / 25 / 16 | 0.1 / 15 / 0 |
+
+- **Late answers need no beats, only bursts in flight.** With 16 nothing is lost at 400 clocks, also at width 512. With 8, width 512 loses
+  11 to 18 clocks a line at 400, and at most 0.1 at 200.
+- **Beats are held only for the times the memory takes nothing.** The engine makes a beat in 6.4 to 8 clocks (4 for 16-bit samples), so
+  4 beats bridge about 26 to 32.
+- **Chosen: 4 beats, 2 kbit** (`BUFN`), 16 bursts (`OUTA = 4`). All queues together hold about 3.5 kbit.
+- **Four pairs between reader and packer** (`PFA = 2`): 2 halve the speed, 8 gain nothing. A read latency of 4 needs 8.
+
+**What this leaves to the memory controller.** A burst's address goes out with its first beat, and the rest follow at the engine's pace. Writes in
+groups, which save read/write turnarounds, are then the controller's job, from its own write queue. The other way is `GROUP = 64` with
+`BUFN = 64` (32 kbit): an address goes out when its whole burst is held. It is tested in the block bench and also loses nothing.
+
+## The read port of fb2
+
+| | |
+|---|---|
+| a clock | 2 groups of 4 samples: those at `rd_x` and `rd_x + 4`, `rd_x` a multiple of 8, one plane, one line |
+| banks | one group each from the even and the odd groups, always; so one read port a bank at `clk` is enough |
+| latency | `RLAT` clocks from the read taken to its samples, fixed; 2 today, 4 tested |
+| stall | `rd_rdy = 0`: the read stands still until taken. Only a soft reset withdraws it. `dec_host` ties it to 1 |
+| load | 46,080 reads in a row of 3840 x 64, with no gaps between lines any more |
+
+## On the chip
+
+Synthesis with Nangate 45 (d71d6a4, packed 10-bit build, two numberings, the worse one): the slowest path needs **1.41 ns**. `recon_top`
+needs 2.31 with the decoder's parameters (537943f) and is not changed here. The module is 35,000 NAND2 equivalents, 2,497 of its cells are flip-flops. No memory of its own.
+
+## Rules kept
+
+- **Soft reset:** as in AV1-21 (`rtl/pic_flush.sv`, head). New: the beat on the channel carries its strobes, so the plane registers may change
+  as soon as the reset is given.
+- **A row is done** when the last burst's answer is in. The next row starts without waiting for it; two rows at most are open.
+- **An error answer** sets `dma_err` until the next frame start. The row is still written and counted.
+
+## Strips later
+
+A strip of superblock columns is another first pair, count and address in the walker's entries. Packed pictures also need samples skipped
+in a line's first pair, since a beat begins at a multiple of 51. Neither is built. See `docs/column-flush.md`.
+
+## Tests
+
+- `tb/test_pic_flush.py`: every byte of random pictures, six memories, refused reads, error answers, soft resets at any clock.
+  Suites `pic_flush_unit` and `pic_flush_8bit`.
+- `dec_host_quit`: a reset at every clock, now on this module's parts. `dec_host_picberr`: a picture write answered with an error, seen in ERR bit 7.
+- `dec_host_flushslow` and `dec_host_flushslow_pk10`: DRAM that is slow to take writes, and `fb2` refusing reads; the suite fails if either did not really happen.
