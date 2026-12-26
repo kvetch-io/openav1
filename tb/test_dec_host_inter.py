@@ -274,22 +274,22 @@ async def read_perf(ax):
 
 
 def copies_from_memory(decs):
-    """How many of these tiles' intra block copies read a source line that has left the fb0 ring (recon_top, B_MC_PL): above
-    the first line of the FRAME_WIN superblock rows that end with the block's own. Those lines come from memory; a frame
-    whose copies all reach lines still in the ring reads nothing (test10198_2305 with five rows, 2026-12-25)."""
-    win, n = int(os.environ.get("FRAME_WIN", "0") or 0), 0
+    """How many of these tiles' intra block copies read a source line that has left the chip (rtl/ibc_here.sv): above the
+    first line of the row store, which keeps the block's own superblock row and one of 128 lines or three of 64 above it.
+    Those lines come from memory; a frame whose copies all reach lines still on the chip reads nothing."""
+    host, n = int(os.environ.get("FRAME_WIN", "0") or 0), 0
     for d in decs:
         h = d.h
-        sb = 7 if h.use_128x128_superblock else 6
+        sb, win = (7, 2) if h.use_128x128_superblock else (6, 4)
         for b in d.blocks:
-            top = ((b["r"] * 4 >> sb) + 1 - win) << sb                       # first luma line still in the ring
-            if not b["intrabc"] or win == 0 or top <= 0:
+            top = ((b["r"] * 4 >> sb) + 1 - win) << sb                       # first luma line still on the chip
+            if not b["intrabc"] or host == 0 or top <= 0:
                 continue
-            # the 8-tap patch starts three lines above the source; a 4:2:0 chroma source line is half the luma one
-            src = [b["r"] * 4 + (b["mv"][0] >> 3) - 3 < top]
+            # the source's own lines, no filter margin; a 4:2:0 chroma source line is half the luma one
+            src = [b["r"] * 4 + (b["mv"][0] >> 3) < top]
             chroma = (b["r"] & 1 or T.Num_4x4_Blocks_High[b["size"]] > 1) and (b["c"] & 1 or T.Num_4x4_Blocks_Wide[b["size"]] > 1)
             if h.NumPlanes > 1 and h.subsampling_y and chroma:               # this block carries the chroma of its 8x8
-                src.append((b["r"] >> 1) * 4 + (b["mv"][0] >> 4) - 3 < top >> 1)
+                src.append((b["r"] >> 1) * 4 + (b["mv"][0] >> 4) < top >> 1)
             n += any(src)
     return n
 
@@ -312,7 +312,7 @@ def check_perf(p, tag, decs):
     if p["B_MC_STRIP2"]:
         if any(d.h.allow_intrabc for d in decs):                # no other prediction from a picture in such a frame
             n = copies_from_memory(decs)
-            assert (p["M_rf_reads"] > 0) == (n > 0), f"{tag}: {p['M_rf_reads']} memory reads, but {n} block copies reach above the fb0 ring"
+            assert (p["M_rf_reads"] > 0) == (n > 0), f"{tag}: {p['M_rf_reads']} memory reads, but {n} block copies reach above the row store"
         else:
             assert p["M_rf_reads"], f"{tag}: an inter frame without a memory read"
         assert p["M_rf_beats"] >= p["M_rf_reads"] and p["M_patch_writes"] and p["M_filt_h_busy"] and p["M_filt_v_busy"] and p["M_filt_out_clocks"], \

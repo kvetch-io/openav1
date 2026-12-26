@@ -1,7 +1,7 @@
 // Which rows of the picture an intra block copy still finds on the chip (K60-255): what the block copy path knows about
-// the row store's depth is here and in dec_top's hold (hold_ibc), nowhere else. The store keeps 64 luma 4x4 rows, the
-// superblock row in reconstruction and those above it: 4 rows of 64 lines or 2 of 128. Rows before `first` are in DRAM:
-// dec_top starts a superblock row of a block-copy picture only when they are.
+// the row store's depth is here and nowhere else. The store keeps 64 luma 4x4 rows, the
+// superblock row in reconstruction and those above it: 4 rows of 64 lines or 2 of 128. Rows before `first` are read from DRAM,
+// as soon as they are there (recon_top, rows_out).
 // FRAME_WIN = 0 (the builds with a whole picture in the frame memory, without a DRAM port): every row is on the chip.
 module ibc_here
   import syn_pkg::*;

@@ -98,6 +98,7 @@ module recon_top
     input  logic [47:0] fb_rdata4,            // aligned group of 4 samples containing fb_x (with fb_re)
     output logic        fb_r16,               // the read also asks for the aligned run of 16 samples containing fb_x (K60-139)
     output logic          fb_ibc,               // the read is the block copy loader's: the filter chain leaves the row store's plane alone in the next clock
+    input  logic [SBW-1:0] rows_out,            // the picture's superblock rows that are in DRAM (from the top): an intra block copy waits for its source's
     input  logic [191:0] fb_rdata16,
     // intra edge reads: fb_edge marks one; a read of a superblock row's last line is answered from the unfiltered
     // copy (edge_line: el_sel with the data, two cycles after the request like fb_rdata), 2026-11-13
@@ -406,6 +407,7 @@ module recon_top
     logic        ff_req_valid, ff_req_ready, ff_done, rf_take, ff_take, rf_idle, ff_idle;
     logic [2:0]  ff_acc_cnt, ff_done_cnt;                    // as acc_cnt / done_cnt
     logic        ibc_mixed;                                  // the strip's rows come from both: ref_fetch first, the loader's run takes the patch
+    logic [SBW-1:0] ibc_row; logic ibc_wait;                 // the last superblock row the strip reads from DRAM; it is not there yet
     logic [15:0] ibc_first;                                  // the first luma line still on the chip (ibc_here)
     ibc_here #(.FRAME_WIN(FRAME_WIN)) u_here (.sb128(hdr.sb128), .mi_row(b.r), .first(ibc_first));
     logic [6:0]  rf_r_lo, rf_r_hi, ff_r_lo, ff_r_hi;
@@ -514,7 +516,7 @@ module recon_top
     assign pq_empty = (pq_n == 2'd0); assign pq_full = (pq_n == 2'd2);
     assign qh_d = (pq_has_rf[pq_h[0]] ? done_cnt : ff_done_cnt) - pq_seq[pq_h[0]];
     assign rf_idle = (acc_cnt == done_cnt); assign ff_idle = (ff_acc_cnt == ff_done_cnt);
-    assign rf_take = rf_req_valid && rf_req_ready && !pq_full && ff_idle;
+    assign rf_take = rf_req_valid && rf_req_ready && !pq_full && ff_idle && !ibc_wait;
     assign ff_take = ff_req_valid && ff_req_ready && !pq_full && rf_idle;
     assign qh_ready = pq_chase[pq_h[0]] || (qh_d == 3'd1) || (qh_d == 3'd2);
     // A run record is reused by the run after next (the one-bit tag), and the blend pipelines (OBMC, inter-intra, masked)
@@ -751,7 +753,7 @@ module recon_top
     assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = ff_pw_we ? (((HW8 != 0) ? 32 : 16)*12)'(ff_pw_dq) : rf_pw_dq;
     assign pw_n = ff_pw_we ? ff_pw_n : rf_pw_n;
     ref_fetch #(.PW(12), .RING(REF_RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
-        .req_valid(rf_req_valid && !pq_full && ff_idle), .req_ready(rf_req_ready), .req_lst(rf_lst), .req_fmt16(mc_ibc ? cur_fmt16 : ref_fmt16),
+        .req_valid(rf_req_valid && !pq_full && ff_idle && !ibc_wait), .req_ready(rf_req_ready), .req_lst(rf_lst), .req_fmt16(mc_ibc ? cur_fmt16 : ref_fmt16),
         .req_pk10(mc_ibc ? cur_pk10 : ref_pk10), .req_base(rf_base),
         .req_stride(rf_stride), .req_lastx(rf_lastx), .req_lasty(rf_lasty), .req_x0(rf_x0), .req_y0(rf_y0),
         .req_w(rf_w), .req_h(rf_h), .req_r_lo(rf_r_lo), .req_r_hi(rf_r_hi), .req_trim_x(mc_trim[0]), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(mc_h_chase), .chase_seq(mc_h_seq),
@@ -921,7 +923,7 @@ module recon_top
         end
         if (rst) begin
             bst <= B_IDLE; mc_unsup <= 1'b0; rf_req_valid <= 1'b0; run_v <= 1'b0; pbuf <= 1'b0; srun <= 2'd0; mc_tag <= 2'd0; cur_slot <= '0;
-            ff_req_valid <= 1'b0; ff_acc_cnt <= 3'd0; ff_done_cnt <= 3'd0; ibc_mixed <= 1'b0; mc_ibc <= 1'b0;
+            ff_req_valid <= 1'b0; ff_acc_cnt <= 3'd0; ff_done_cnt <= 3'd0; ibc_mixed <= 1'b0; ibc_wait <= 1'b0; mc_ibc <= 1'b0;
             acc_cnt <= 3'd0; done_cnt <= 3'd0; pq_h <= 2'd0; pq_t <= 2'd0; pq_last <= '{default: 1'b0};
             lb_req_valid <= 1'b0; ach_n <= 3'd0;
             ws_start <= 1'b0;                                // a reset between the start and its clear left warp_setup a stale start (2026-10-30 audit)
@@ -1164,6 +1166,9 @@ module recon_top
                     rf_req_valid <= !lb_ok && (!mc_ibc || (rf_r_hi != rf_r_lo));
                     lb_req_valid <= lb_ok;
                     ff_req_valid <= mc_ibc && (rf_r_hi == rf_r_lo);
+                    // the source's last row in DRAM, as a superblock row; the request waits for it (row R of the picture may start
+                    // before row R - 4 (R - 2) is out: only the copies that read there wait, K60-255)
+                    ibc_row <= SBW'(((rf_y0[15:0] + 16'(rf_r_hi) - 16'd4) << mc_sy) >> (hdr.sb128 ? 7 : 6)); ibc_wait <= mc_ibc && (rf_r_hi != rf_r_lo);
                     ibc_mixed <= mc_ibc && (rf_r_hi != rf_r_lo) && (ff_r_hi != ff_r_lo);
                     bst <= B_MC_FETCH;
                 end
@@ -1173,6 +1178,7 @@ module recon_top
                     // A block copy's rows on the chip come through the loader instead (ff_take); with rows from both, ref_fetch goes
                     // first and the loader's request takes the patch and queues the run.
                     if (lb_acc) begin lb_req_valid <= 1'b0; bst <= B_MC_NEXT; end      // the chroma lane has the strip and its run
+                    if (rows_out > ibc_row) ibc_wait <= 1'b0;
                     if (rf_take) begin
                         rf_req_valid <= 1'b0; acc_cnt <= acc_cnt + 3'd1;
                         ff_req_valid <= ibc_mixed;
@@ -2192,9 +2198,9 @@ module recon_top
     assign fb_ibc = ff_fb_re;
 `ifndef SYNTHESIS
     // where the block copies' clocks go (simulation only; dec_top prints it with its frame line)
-    int ib_n [3]; int ib_smp, ib_rd, ib_blk, ib_st [8], ib_all; bst_t ib_bst;
+    int ib_n [3]; int ib_smp, ib_rd, ib_blk, ib_st [9], ib_all; bst_t ib_bst;
     // 0 waits for the blocks before it, 1 set-up of the strips, 2 a request waits for ref_fetch, 3 .. for the loader, 4 .. for the
-    // other of the two to finish, 5 .. for room in the queue or a patch buffer, 6 the block's last runs, 7 a request taken
+    // other of the two to finish, 5 .. for room in the queue or a patch buffer, 6 the block's last runs, 7 a request taken, 8 waits for a row to reach DRAM
     always_ff @(posedge clk) begin
         ib_bst <= bst;
         if (rst) begin ib_n <= '{default: 0}; ib_st <= '{default: 0}; ib_smp <= 0; ib_rd <= 0; ib_blk <= 0; ib_all <= 0; end
@@ -2209,6 +2215,7 @@ module recon_top
                 else if (bst == B_MC_DRAIN) ib_st[6] <= ib_st[6] + 1;
                 else if (bst != B_MC_FETCH) ib_st[1] <= ib_st[1] + 1;
                 else if (rf_take || ff_take) ib_st[7] <= ib_st[7] + 1;
+                else if (rf_req_valid && ibc_wait) ib_st[8] <= ib_st[8] + 1;
                 else if (pq_full || (ff_req_valid && rf_idle && g_inter.mc_buf_busy[pbuf])) ib_st[5] <= ib_st[5] + 1;
                 else if (rf_req_valid) ib_st[ff_idle ? 2 : 4] <= ib_st[ff_idle ? 2 : 4] + 1;
                 else ib_st[rf_idle ? 3 : 4] <= ib_st[rf_idle ? 3 : 4] + 1;
