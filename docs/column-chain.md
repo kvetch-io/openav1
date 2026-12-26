@@ -302,6 +302,10 @@ Every step leaves a decoder that passes all suites bit for bit. Before: `fb0` go
 | **F** | row store of 10 slots, `mi_store` of 11, the early take's hold, copy of the left column | -18.5 Mbit |
 
 - E comes before F: from F on, a copy's old rows are no longer on the chip.
+- **What E has to beat:** with K60-255 (branch `k60-255-ibc`, d70171f) copies wait **2,748,771 of 8,529,835 clocks** in a 4K desktop frame (23,331 copies, superblocks of 128;
+  measured in simulation by that branch's author, table in its `docs/no-fb0.md`). 28 % of the wait is for the chain, 19 % for rows not released yet, 24 % for the flush before it sent the line
+  and 28 % after. Strips should shorten the last three. But more copies will read DRAM than today (now 38,946 of 70,089 plane fetches read only DRAM), so the whole frame's
+  clocks are to be compared, not the wait alone. `rtl/ibc_here.sv` decides there which rows are on the chip; it would need the column.
 - **Suites to move before F:** `argon_features`, `corpus_full_rtl`, `dec_inter_lr` (section 2). Without them F would lose coverage or hang.
 - **New streams needed:** heights where the last band is 1 to 19 lines over a slot; widths of 1 to 5 superblocks with super-resolution; 8 columns of which seven are one
   superblock wide; block copy from the last lines of the superblock 256 samples to the left.
