@@ -15,7 +15,7 @@ behind a clean timing summary, and two images decoded wrongly for two days.
 |---|---|---|---|
 | Verilator simulation builds (`tb/runner.py`) | `-Wall`, warnings are errors | three kinds switched off globally: UNUSEDSIGNAL, UNUSEDPARAM, PINCONNECTEMPTY | to do: switch them on, see "Simulator" |
 | declaration order | `tools/check_decl_order.py` | hard gate in the nightly and the gate script since 2026-11-09 | clean |
-| Vivado synthesis, every run | `WARNING: [Synth 8-...]` in each `runme.log` | `tools/warn_census.py --gate` | census below, no waivers yet |
+| Vivado synthesis, every run | `WARNING: [Synth 8-...]` in each `runme.log` | `tools/warn_census.py --waivers docs/warnings/waivers.txt --gate` | `bin/image.sh` runs it after every image (`bin/build_warnings.sh`) and reports in the log and on the build ticket; it does not stop a build yet |
 | Vivado implementation | opt / place / route messages, `impl_1/runme.log` | same | same |
 | methodology (`report_methodology`) | TIMING-*, CLKC-*, LUTAR-* ... | same; TIMING-29 and a non-zero clk <-> clk2x hold requirement stop the build by themselves (`HOLD_ANCHOR` in `fpga/u200/build.tcl`) | same |
 | routed DRC | DPIP-*, DPOP-*, REQP-* ... | same | same |
@@ -23,20 +23,109 @@ behind a clean timing summary, and two images decoded wrongly for two days.
 | Tiny Tapeout flow (separate repository) | Yosys / OpenROAD / magic | to do | open |
 | Python and shell tooling | interpreter warnings | to do | open |
 
-Vivado stops printing a message kind after 100 instances per process. Until 2026-11-16 that made every count
-below a lower bound (45 kinds were cut off in the first census). The limit is lifted for every Vivado process on the
-build machine by `~/.Xilinx/Vivado/2025.2.1/Vivado_init.tcl` (`set_param messaging.defaultLimit 1000000`); a hook
-set from `build.tcl` reaches `synth_1` and `impl_1` only, because the out-of-context runs do not exist yet when it
-is set. The census reports any kind that was still cut off, and `--gate` fails on it.
+Vivado stops printing a message kind after 100 instances per process. That makes every count
+below a lower bound (45 kinds were cut off in the first census). The hook
+`fpga/u200/msg_limit.tcl` in every synthesis run and in `impl_1` lifts the limit. Two things had to be right (both 2026-12-25/26):
+
+- It must be set on the out-of-context runs, the decoder's among them. They did not exist yet when `build.tcl` set it, so only
+  `synth_1` and `impl_1` had it. `create_ip_run` now makes them first (14 runs on the U250 design).
+- It must reach the child processes over which Vivado splits the synthesis of a larger module. The parameter
+  `messaging.defaultLimit` does not; a limit by message ID does, if it differs from the parameter. The PCIe block's synthesis: 19
+  cut-offs without a hook, 13 with the parameter alone, 0 with both, and then 11,431 warnings instead of 98. No whole image has
+  been built with it yet.
+
+`~/.Xilinx/Vivado/2025.2/Vivado_init.tcl` on the build machine sets the parameter for every other Vivado run (child processes read
+it too); the image builds do not need it. Vivado 2025.2.1 reads the directory `2025.2`, not `2025.2.1`, where the file lay unread from
+2026-11-16 to 2026-12-25.
+
+The census reports any kind that was still cut off, and `--gate` fails on it.
 
 ## Owners
 
 `tools/warn_census.py` sorts every message by who can fix it:
 
-- **decoder**: our RTL (the `sys_host_0`, `sys_pg_0`, `sys_clkgen_0` runs, and report lines that name `sys_i/host/`).
-- **shell**: our block design, constraints and flow (`synth_1`, `impl_1`, the reports).
+- **decoder**: our RTL (the `sys_host_0`, `sys_rfb_0`, `sys_pg_0`, `sys_clkgen_0` runs, and report lines that name one of them).
+- **shell**: our block design, constraints and flow (`synth_1`, `impl_1`, the reports), its top-level wiring included.
 - **vendor**: AMD's XDMA, DDR4 controller, SmartConnect, reset and debug blocks. Their RTL is not ours to change;
   these are waived by kind after one reading each, never fixed.
+
+A CRITICAL WARNING or an ERROR is never waived. Lines without a message ID count under the ID `no-id`. Vivado prints some kinds that
+can be a wrong circuit as INFO (undriven net 8-3848, undriven pin 8-3295, use before declaration 8-6901, index out of range 8-324):
+for our own RTL the census counts them whatever their severity.
+
+## The waivers: u250-k8b29m90-32dbc94 (read 2026-12-25)
+
+The backstop for every reading here: this image decodes 165 of 165 clips bit-exact on the card. It is no proof that a warning is
+harmless, only that nothing these clips use is broken. 40 kinds were still cut off at 100 in this build (see "Stages"), so the
+lists of the decoder's 8-6014, 8-3936 and 8-3917 are not complete: sys_host_0's own summary counts 1063 warnings, its log prints 396.
+The rest is read on the first build without the cut-off; the waivers are by signal, so what is new there shows as open.
+
+### Decoder: the kinds that can hide a fault
+
+- **Synth 8-7032**, byte-write pattern on a 38-bit memory (32): `itx2d` `g_bank[b].mem`, two halves with a write enable each. This
+  kind was a wrong circuit once (WF-83), and the repaired memory draws the same line. So the waiver rests on the netlist, not on the
+  message: `tools/ram_we_check.py <build dir>` reads the write enable of every bit (32 banks, 0 wrong on this image; it fails on a
+  netlist with one enable changed).
+- **Synth 8-6014**, unused register removed: profiling counters only test benches read (`perf_st`, `perf_sym`), variables local to a
+  clocked block, fields of a stored record that this reader does not use. `msac` `resp_valid` is removed because `s1_v` is the same
+  register: all four engines in the netlist drive the port from `s1_v_reg`.
+- **Synth 8-3936**, register trimmed: each signal's uses were read against the bits kept; the reason is on its waiver line. Two needed more:
+  - `rec_fifo` `sc_t` 32 -> 31 bits looks like a lost queue slot. The count it feeds (`nb_found`) was extracted from the netlist and
+    compared with the RTL's rule on 262,144 random vectors, every slot forced in turn: 0 differences.
+  - `recon_top` `base_x` / `base_y` 15 -> 6 bits while `have_l` / `have_a` compare the whole value. In the netlist both flags are
+    built from the block record directly, with all 15 bits of `t.x` / `t.y`. Compared with the RTL's rule on 262,144 vectors (four
+    seeds, single-bit differences in every position included): 0 differences. With a 6-bit compare about 18 % would differ.
+- **Synth 8-3332**: bits 17 to 47 of the lower DSP block of a wide product (`ref_fetch`, `warp_setup`), which go to the upper block
+  through the cascade; and one register synthesis made itself for `mi_store`'s cascaded block RAM.
+- **Synth 8-3917**, port driven by a constant: the AXI constants `ref_fetch` assigns, a rounding of 3 or 5, a reference number up to 7.
+  The remaining ones carry names synthesis invents where it splits a module (`P[3]`, `O1101[2]`, `p_0_out[6]`), different in every
+  build. Two older images (k8b2990-4aa4490, k8b2890-6009c0a) name some of them: `mv_stack` `cand_w[0]` and `[7]` (twice a 5-bit length),
+  `blk_ctx` `u_h4[5]` (a transform side is at most 16 units) and `a_msk2[6]` (the sum inside the neighbour mask; no mask register
+  in the netlist has a constant input). For `cdef_stream` and `recon_top`: **not identified, rests on the bit-exact card
+  runs**. What is known: the `cdef_stream` ones are 4-bit values, all but one wholly constant and a multiple of 4, the `recon_top` ones low bits that are 0
+  and one constant 16; no RTL name leads there. The waiver takes only such invented names, so a port of the RTL that turns
+  constant stays open.
+- **Synth 8-13161 / 8-5730**, memory without a load: the second copy of `lf_info` in the two chroma `mi_store`s. Only luma's second read
+  port is connected in `dec_top`. The luma store has its copy: 128 UltraRAMs against 64 in each chroma store.
+- **REQP-1860 / 1861**, `OREG_CE` not tied high with `USE_EXT_CE = FALSE`: `frame_mem_uram` and `mf_band`. By AMD's simulation model
+  the pin is ignored in this mode and the output register loads after a read access only. Reads happen at the mid-cycle edge, so
+  the register changes there and nowhere else, which is what the multicycle exception assumes. `mf_band` has the output register
+  off. The comments in both files still describe the pin as the mechanism. Not changed: these memories are about to be removed or
+  rebuilt (K60-253 to K60-256), and the two waivers go when they do.
+
+### Decoder: advice
+
+DPIP-2, DPOP-3 and DPOP-4 (DSP registers), 8-6057 and 8-6013 (UltraRAM registers) and the RAM pipeline lines say a path could be
+faster; the timing report judges that. 8-4767: two small memories in flip-flops (64 x 4 bits, 80 samples); the waivers name them,
+so a new one stops the census. 8-6841: `mv_mem` is deeper than 4,096 words, one enable a RAM. CLKC-30 / 56: the decoder's MMCM is fed
+by the DDR4 controller's clock buffer; clk and clk2x are aligned with each other, and every crossing to another clock is asynchronous.
+RTGT-1: about 6 LUTs.
+
+### Shell
+
+- **8-7071 / 8-7023**, open ports of the block design's instances: all 30 are outputs nothing here uses, waived by port name. The
+  8-7023 waivers contain the counts, so one more open port shows twice.
+- **IP_Flow, BD, filemgmt, Vivado 12-7122, Vivado 12-25895, Power 33-332**: packaging and tool settings; reasons in the file.
+- **Vivado 12-1815, 12-1023**: caused by our own scripts (the I/O standard of transceiver pins; an empty answer to "which nets are
+  unrouted"). Fixed 2026-12-25 in `reports.tcl` and `skewfix.tcl`, gone with the next image, so not waived.
+- **TIMING-9** says only that some crossing has no double register. `report_cdc` on this image's routed design (read 2026-12-25)
+  lists 3,347 rows; 410 have a synchroniser (CDC-3, CDC-9), no row starts or ends in the decoder (`sys_i/host`). The others:
+  - CDC-15, 2,935 rows: the data side of FIFOs between two clocks (`sc_mem` 2,483, `rf_ddr_bridge` 128, JTAG 32, debug hub 4), read only
+    after the pointer has crossed through its synchroniser; and 288 in the PCIe transceiver's clock measurement.
+  - CDC-11, 1 row, "Critical": the PCIe reset goes to several synchronisers in the decoder's clock, one in the reset block `rst_dec` and
+    one in each SmartConnect. They can let go a few clocks apart. That does no harm: the decoder does nothing before the host
+    writes its registers, long after both.
+  - CDC-6, 1 row: status bits in the JTAG master.
+- **Timing 38-436**: `report_bus_skew` on the same design: 62 constraints, all met, the smallest slack 2.605 ns.
+
+Since 2026-12-25 every build writes both reports (`impl_cdc.rpt`, `impl_bus_skew.rpt`) and the census reads them: a crossing without a waiver is
+open, a bus skew miss is an error that cannot be waived. The TIMING-9 waiver rests on that.
+
+### Vendor
+
+One reading a kind. Most lines say that an option of the IP is off: registers, bits, ports and memories it does not need. The others are the IP's
+own constraint and waiver files naming objects that are gone or many, and advice on I/O and reset cells inside the IP. Kinds that name
+a fixed object are waived for that object only.
 
 ## First census: u200-fc3rf16te2e100p-c86eb7f (2026-11-16, lower bounds, no waivers)
 

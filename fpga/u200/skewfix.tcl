@@ -54,4 +54,4 @@ proc skewfix {} {
     return $left
 }
 set skewfix_left [skewfix]
-puts "SKEWFIX end: $skewfix_left failing, unrouted nets [llength [get_nets -hierarchical -filter {ROUTE_STATUS == UNROUTED}]]"
+puts "SKEWFIX end: $skewfix_left failing, unrouted nets [llength [get_nets -quiet -hierarchical -filter {ROUTE_STATUS == UNROUTED}]]"
