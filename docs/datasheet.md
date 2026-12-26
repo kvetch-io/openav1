@@ -31,7 +31,7 @@ There is no figure here for any process but Nangate45. An older commit was also 
 Not supported:
 
 - 4:2:2 and 4:4:4. The decoder flags them.
-- 12 bits. Decided 2026-12-25. The RTL does not refuse such a stream yet.
+- 12 bits: not supported, will be refused once removed (decided 2026-12-25). The RTL still decodes it today.
 - Film grain. The output is the picture before grain.
 - Metadata and `render_size`. Skipped or ignored by the host software.
 - Layers outside operating point 0; large-scale tile mode; more than 8 tile columns.

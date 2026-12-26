@@ -53,7 +53,7 @@ of the suite.
 ## What does not
 
 - **4:2:2 and 4:4:4**: not in the card or chip configuration, which flags them as unsupported. They decode in the simulation build that holds whole pictures.
-- **12 bits**: not supported (decided 2026-12-25). Only the Professional profile has it. Parts of the RTL still carry 12-bit samples until that is removed, and nothing refuses such a stream yet. Do not rely on it.
+- **12 bits**: not supported, will be refused once removed (decided 2026-12-25). Only the Professional profile has it. The RTL still decodes it today.
 - **Pictures wider or higher than 4096**: level 5.1 allows 8192 x 4352, this configuration does not.
 - **Film grain**: left to software after the decoder.
 - **Metadata and `render_size`**: read past, not passed on.
@@ -141,7 +141,7 @@ docs/       see docs/README.md
 - A layout of the whole decoder.
 - What a product needs beyond decoding: metadata passed through, `render_size`, film grain, a secure video path
   ([docs/FUTURE.md](docs/FUTURE.md)).
-- The arithmetic decoder alone went to a Tiny Tapeout shuttle (tinytapeout-sky-26e, merged 2026-11-12), as a first piece of silicon.
+- The arithmetic decoder alone was submitted to a Tiny Tapeout shuttle in SkyWater 130 nm: [tinytapeout-sky-26e, pull request 14](https://github.com/TinyTapeout/tinytapeout-sky-26e/pull/14), 8x2 tiles, merged 2026-11-12.
 
 The progress log of September and October 2026 is in [docs/history-2026-10.md](docs/history-2026-10.md).
 
