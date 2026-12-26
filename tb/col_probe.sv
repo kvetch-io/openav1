@@ -9,6 +9,7 @@
 //   R <t> row final / D <t> flush done / X <t> frame done
 //   A <t> <count>                 writes to a superblock after the start of the superblock AFTER the next one (none expected)
 // Times are clocks since the frame's start. Bound into dec_top.
+/* verilator lint_off BLKSEQ */
 module col_probe #(parameter int FBX = 12, parameter int FBY = 12) (
     input logic clk, rst, frame_start, sb128, mono, cdef_on, input logic [5:0] lr_type,
     input logic [15:0] mi_rows, mi_cols, up_w,
@@ -42,7 +43,7 @@ module col_probe #(parameter int FBX = 12, parameter int FBY = 12) (
             if (sb_take) begin
                 if (!hdr_done) begin hdr_done = 1; $fdisplay(fd, "F %0d %0d %0d %0d %0d %0d %0d", t, mi_rows, mi_cols, sb128, up_w, cdef_on, lr_type); end
                 $fdisplay(fd, "S %0d %0d %0d %0d", t_off, t, sb_r, sb_c); off = 0;
-                nsb++; seq[sb_r >> sh][sb_c >> sh] = nsb;
+                nsb++; seq[6'(sb_r >> sh)][6'(sb_c >> sh)] = nsb;
             end
             for (int i = 0; i < 5; i++) if (we[i]) wr(int'(wy[i]) >> (sh + 2 - (wp[i] != 0 ? 1 : 0)), int'(wx[i]) >> (sh + 2 - ((wp[i] != 0 && ssx) ? 1 : 0)), int'(wp[i]));
             if (bi_we) wr(int'(bi_r) >> sh, int'(bi_c) >> sh, 3);
@@ -50,7 +51,7 @@ module col_probe #(parameter int FBX = 12, parameter int FBY = 12) (
             if (go) begin
                 $fdisplay(fd, "B %0d %0d", t, band);
                 for (int c = 0; c < ((int'(mi_cols) + (1 << sh) - 1) >> sh) && c < 64; c++)
-                    $fdisplay(fd, "W %0d %0d %0d %0d %0d %0d %0d %0d", band, c, tf[band][c], tl[band][c][0], tl[band][c][1], tl[band][c][2], tl[band][c][3], tl[band][c][4]);
+                    $fdisplay(fd, "W %0d %0d %0d %0d %0d %0d %0d %0d", band, c, tf[6'(band)][c], tl[6'(band)][c][0], tl[6'(band)][c][1], tl[6'(band)][c][2], tl[6'(band)][c][3], tl[6'(band)][c][4]);
                 for (int p = 0; p < 3; p++) begin lag[p] = 0; rdc[p] = 0; for (int c = 0; c < 64; c++) begin cr0[p][c] = -1; cr1[p][c] = -1; co[p][c] = -1; end end
             end
             for (int p = 0; p < 3; p++) begin
