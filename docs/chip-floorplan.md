@@ -206,10 +206,12 @@ and 288 lines divide by both.
 - **V's banks swapped (bank = x / 4, inverted for V): take it, it is free on the read side.** U and V come at the same column, so written together they always meet in one bank (all 9,434 such clocks of the two clips, all 266,363 of the 4K frame); swapped, never.
   Luma still meets a chroma plane in half the cases (6,002 of 11,970 clocks in the one, 2,788 of 6,042 in the other). The flush reads one plane at a time, the groups at x and x + 4 with x a multiple of 8: one from each bank,
   swapped or not. The two halves of V's data change places. Each memory holds one plane, so that is a crossing of wires at V's memories, no gate (read, not synthesised). K60-263's new flush engine keeps the rule: agreed with its author,
-  and its bench checks x. Its reads come denser, so the count has to be made again with it.
+  and its bench checks x. Counted again with it (f9e234a, the same three runs, pictures bit-exact): every one of 1,610,986 reads is such a pair, none has both groups in one bank; the writes are the same to the clock.
 - **Single port may be possible**: the flush reads rows that are final and the chain writes later ones, so one memory should never be read and written in the same clock, if rows are released in
   whole memories (4 lines luma, 8 chroma). A ring released by what a band wrote ends 19 lines above the row and would have to round. **In the 4K frame it holds:** in 1,446,977 clocks
-  the flush read while the chain wrote, in none of them the same memory of 2,048 words. One frame, with today's flush engine; K60-263's reads more densely, so this count too must be made again before anything is built on it.
+  the flush read while the chain wrote, in none of them the same memory of 2,048 words. With K60-263's flush engine, which reads
+  in almost every clock (1,555,167 of 1,555,200 reads right behind the one before): **again none, in 1,462,881 clocks** with both. The writes were 12 to 43 memories ahead in luma and 3 to 10 in chroma, in a ring of 96 and 48,
+  so neither end came near. One frame, DRAM with 32 clocks of latency and no stalls: a slow DRAM lets the flush fall behind, and then the full ring's end decides. There the rule must be built in (rows released in whole memories), not hoped for.
 
 **What changes at 29 Mbit** (`plan-s29.svg`). `fb2` goes from 23.1 to 2.0 mm2, the row store from 15.4 to 2.1, luma's `mi_store` from
 6.6 to 1.1. The memory arrays stop shaping the floorplan: the tile engines (13.4 mm2) become the largest group. The row store is 2.5 mm
@@ -503,6 +505,6 @@ cell growth in repair. The clock each crossing needs without wires: OpenSTA on t
 a memory array (a quarter and half of its half perimeter); power and clock distribution; that a hardened block needs no extra time from its pins inwards;
 all shapes of s29.
 
-**Still open**: the same two counts of `fb2` with K60-263's flush engine; the suites for request 7.
+**Still open**: `fb2` with a full ring (slow DRAM).
 
 **Not looked at**: slow and fast corners, hold at the crossings, voltage drop, test logic, pads and the DRAM interface's own macro.
