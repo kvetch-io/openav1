@@ -207,11 +207,13 @@ async def quit_anywhere(dut):
             ks = range(0, length + 3) if job != "save" else [*range(180), *(range(length - 60, length + 3) if speed == "fast" else ())]   # the save: 1,501 rows of the same
             b = 0
             ks = list(ks)
-            for k in sorted({*ks[list(SPEEDS).index(speed)::STEP], *ks[-12:]}):   # the last states, one clock each, always
+            for k in sorted({*ks[list(SPEEDS).index(speed)::STEP], *ks[-12:], *([length - 60] if job == "save" and speed == "fast" else ())}):   # the last states, one clock each, always
                 what = f"{job}, {speed} memory, reset after {k} clocks"
                 port.clear(); port.rng = random.Random(1000 + k); d0 = dict(done)
                 await begin(job, b)
                 await ClockCycles(dut.clk, k + 1); await Timer(2, "ns")
+                while job == "save" and k == length - 60 and int(st.value) != 15:   # its last state is one clock long: go there
+                    await RisingEdge(dut.clk); await Timer(2, "ns")
                 was = busy(job)
                 at = (job, int(st.value), int(port.s("awvalid").value), int(port.s("wvalid").value), bool(port.answers))
                 seen[at] = seen.get(at, 0) + 1
