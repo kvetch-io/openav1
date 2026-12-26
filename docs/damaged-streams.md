@@ -281,7 +281,8 @@ that are always on the chip, so nothing can wait) and every sample on the way in
 `fb_fetch` and the row stores are not involved. The vectors stored for later blocks stay as they were read.
 
 Tests: `tb/test_ibc_valid.py` against the text of the specification (60,000 vectors, most of them near a limit); the runs of
-section 3 now give the same picture twice; Argon streams with valid block copies stay bit-exact with ERR 0.
+section 3 now give the same picture twice. Valid copies stay bit-exact with ERR 0: `dec_host_ibc`, whose streams must each bring
+copies (`TS_NEED_IBC`). Until 2026-12-26 this rested on a suite of eight Argon streams that had not one block copy.
 
 `dec_host_bad_copymix` has refused and allowed copies in one frame (`ibc_b64`, the second half of the tile random). The simulation's
 comparison with the row store (`[nofb0]`, dec_top) leaves the refused ones out, whose samples nobody uses, and compared 1,704

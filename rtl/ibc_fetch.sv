@@ -48,7 +48,10 @@ module ibc_fetch #(
     logic [1:0]   q_plane;
     logic         q_buf, q_two;                 // q_two: a write takes its samples from two runs
     logic [3:0]   q_s;                          // the patch row's first sample in its run
-    logic [11:0]  q_run;                        // the run it lies in (x / 16; -1 for a half-sample copy at the edge: not used)
+    logic [11:0]  q_run;                        // the run it lies in (x / 16). A half-sample copy from column 0, 1 or 2 starts at -3, -2 or -1: its
+                                                // first run is 0xFFF, whose samples are nothing and land in patch columns 0 .. 2. They meet taps 0 .. 2
+                                                // of the filter's window, and a block copy's filter is BILINEAR (recon_top: u_i0, u_i1 = 3): only taps 3
+                                                // and 4 are not 0 (mc_tables_pkg). The next run is 0xFFF + 1 = 0. The suite dec_host_ibc has such copies
     logic [2:0]   q_nr, q_nq;                   // reads and writes a row, minus 1
     logic [1:0]   q_nl;                         // words of a row's last write, minus 1
     logic [15:0]  q_y;
@@ -63,13 +66,19 @@ module ibc_fetch #(
     assign fb_x     = FBX'({q_run + 12'(j), 4'd0});
     assign fb_y     = FBY'(q_y);
 
+`ifndef SYNTHESIS
+    int sh_fault; initial if (!$value$plusargs("sh_fault=%d", sh_fault)) sh_fault = 0;
+`endif
     // a request's row geometry
-    logic [16:0]  c_xs;
+    logic [15:0]  c_xs;                         // modulo 2^16: see q_run
     logic [4:0]   c_nw;                         // words a row
     logic [2:0]   c_nq;
     logic         c_one;                        // every sample used lies in the row's first run
     always_comb begin
-        c_xs  = {1'b0, req_x0} - (req_hx ? 17'd3 : 17'd0);
+        c_xs  = req_x0 - (req_hx ? 16'd3 : 16'd0);
+`ifndef SYNTHESIS
+        if (sh_fault == 8 && req_hx && req_x0 < 16'd3) c_xs = 16'd0;   // a planted fault: the start clamped to the picture
+`endif
         c_nw  = 5'((req_w + 7'd3) >> 2) + (req_hx ? 5'd2 : 5'd0);
         c_nq  = 3'((c_nw - 5'd1) >> 2);
         c_one = (8'(c_xs[3:0]) + 8'(req_w) + (req_hx ? 8'd4 : 8'd0)) <= 8'd16;

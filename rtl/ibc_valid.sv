@@ -40,6 +40,9 @@ module ibc_valid
         far   <= (mv_row >= 18'sd16384) || (mv_row <= -18'sd16384) || (mv_col >= 18'sd16384) || (mv_col <= -18'sd16384);
         m     <= (sb64s >= MIW'(grad)) ? grad : 3'(sb64s) + 3'd1;
     end
+`ifndef SYNTHESIS
+    int sh_fault; initial if (!$value$plusargs("sh_fault=%d", sh_fault)) sh_fault = 0;
+`endif
     logic               outside;
     logic signed [11:0] dr, dc;                // in superblock rows and 64-sample columns
     logic signed [14:0] lim;
@@ -50,5 +53,8 @@ module ibc_valid
         dc  = 12'(right >>> 6) - 12'(c >> 4) + 12'sd4;
         lim = (m[0] ? 15'(dr) : 15'sd0) + (m[1] ? 15'(dr) <<< 1 : 15'sd0) + (m[2] ? 15'(dr) <<< 2 : 15'sd0);
         bad = far || outside || dr < 12'sd0 || 15'(dc) >= lim;
+`ifndef SYNTHESIS
+        if (sh_fault == 7 && left >= PW'(0) && left < PW'(4)) bad = 1'b1;   // a planted fault: a source at chroma column 0 or 1 is refused
+`endif
     end
 endmodule
