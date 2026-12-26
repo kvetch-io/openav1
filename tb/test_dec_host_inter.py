@@ -10,6 +10,9 @@ field through the band registers, slot table and ref_frame_idx through 0x400 / 0
 cannot take (sb128, 4:4:4 / 4:2:2, several tile columns, intra block copy) and frames outside TS_FRAMES are
 decoded by the model only; a reference the RTL did not produce is loaded into the AXI memory at a slot address.
 TS_FS_POLL / TS_FS_POLLS: clocks between two reads of FS_STATUS at the frame's end (50) and how many of them (2000).
+TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
+it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_CFG[0] = 0; streams of one frame, or
+TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
 Env: TS_IVF=a.obu[,b.obu] and / or TS_SEEDS=n[,n] with TS_W, TS_H (generated one-frame streams), TS_FRAMES, TD_DEBUG.
 """
 import json
@@ -21,6 +24,7 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, Timer
 from cocotb.utils import get_sim_time
+FS_OFF = os.environ.get("TS_FS_OFF") == "1"
 CLK_NS = 10                                                  # Clock(dut.clk, 10, unit="ns") below
 
 import dec_host_tb as TH                                     # noqa: E402
@@ -606,7 +610,10 @@ async def dec_host_inter_vs_model(dut):
                 else:
                     flush_base = FLUSH_BASE + fi_global * FLUSH_STRIDE
                 # the frame-state sideband areas (docs/frame-state.md) in the frame's own region, past any picture
-                fs_seq, fsL = HR.fs_regs(th0, flush_base + 0x1800_0000)
+                fs_seq, fsL = HR.fs_regs(th0, flush_base + 0x1800_0000, enable=not FS_OFF)
+                fs_last = fsL["seg_base"] + fsL["seg_rowb"] * th0.MiRows - 1      # the last byte of the last segment-id line
+                fs_bad = os.environ.get("TS_FS_BERR") == str(stats["frames"])
+                mem.bad_write, bad0 = (fs_last if fs_bad else None), mem.bad_writes
                 await write_seq(ax, fs_seq)
                 await TH.pipe_start(ax, th0, n_tile_cols, flush_base, mem, clear=False, visible=not th0.allow_intrabc)
             rows = False if loaded_cdf else (M.rows_of(ctx.cdfs) if ctx.cdfs is not None else None)   # False: the loader wrote them
@@ -674,15 +681,23 @@ async def dec_host_inter_vs_model(dut):
             if not model_only and ph.refresh_frame_flags:
                 # the card's frame-state sideband against the model's saved motion field and segmentation map (7.19 / 7.20)
                 for _ in range(int(os.environ.get("TS_FS_POLLS", "2000"))):
-                    if not (await ax.read(HR.R_FS_STATUS)) & 1:
+                    fst = await ax.read(HR.R_FS_STATUS)
+                    if not fst & HR.FS_BUSY:
                         break
                     await ClockCycles(dut.clk, int(os.environ.get("TS_FS_POLL", "50")))
                 else:
                     raise AssertionError(f"{tag}: the frame-state sideband DMA never went idle")
+                assert bool(fst & HR.FS_WR_ERR) == fs_bad and mem.bad_writes - bad0 == fs_bad, \
+                    f"{tag}: FS_STATUS 0x{fst:08x} after {mem.bad_writes - bad0} sideband writes answered with an error"
+                stats["fs_bad"] = stats.get("fs_bad", 0) + fs_bad
+                if FS_OFF:
+                    n_wr = sum(1 for a_ in range(fsL["mv_base"], fs_last + 1) if a_ in mem.mem)
+                    assert n_wr == 0 and fst >> 16 & 0xFF == 0, f"{tag}: sideband disabled, {n_wr} bytes written, FS_STATUS 0x{fst:08x}"
+                    stats["fs_off"] = stats.get("fs_off", 0) + 1
                 saved = seq.slots[next(i for i in range(8) if (ph.refresh_frame_flags >> i) & 1)]
                 c_refs, c_mvs = HR.fs_unpack_mv(th0, mem.read(fsL["mv_base"], fsL["mv_bytes"]), fsL["mv_rowb"])
                 bad = []
-                for y8 in range(th0.MiRows >> 1):
+                for y8 in range(0 if FS_OFF else th0.MiRows >> 1):
                     for x8 in range(th0.MiCols >> 1):
                         mr = saved.ref_frames[2 * y8 + 1][2 * x8 + 1]
                         mm = saved.mvs[2 * y8 + 1][2 * x8 + 1] if mr > 0 else (0, 0)
@@ -690,7 +705,7 @@ async def dec_host_inter_vs_model(dut):
                         if (cr != (mr if mr > 0 else 0)) or (cr and tuple(cm) != tuple(mm)):
                             bad.append((y8, x8, (cr, cm), (mr, mm)))
                 assert not bad, f"{tag}: {len(bad)} MV sideband cells differ (y8, x8, card, model): {bad[:6]}"
-                if not (getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)):
+                if not FS_OFF and not (getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)):
                     c_seg = HR.fs_unpack_seg(th0, mem.read(fsL["seg_base"], fsL["seg_bytes"]), fsL["seg_rowb"])
                     badseg = [(r, c, c_seg[r][c], saved.segment_ids[r][c]) for r in range(th0.MiRows) for c in range(th0.MiCols)
                               if c_seg[r][c] != saved.segment_ids[r][c]]
@@ -749,6 +764,7 @@ async def dec_host_inter_vs_model(dut):
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
     # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
     assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
+    assert "TS_FS_BERR" not in os.environ or stats.get("fs_bad") == 1, "TS_FS_BERR: no frame of that number was decoded here"
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build
     # reported OK with frames 0, model_only 9)
     assert stats["frames"] > 0, f"no frame was decoded by the RTL ({stats['model_only']} model only): the build does not take these streams"

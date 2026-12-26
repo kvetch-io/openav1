@@ -87,6 +87,8 @@ class AxiMem:
         self.read_bursts = 0
         self.hold = {}                      # TS_AXI_HOLD: channel -> (chance, clocks) for this port
         self.holds = 0
+        self.bad_write = None               # an address: the write burst that covers it is answered SLVERR
+        self.bad_writes = 0
         for part in filter(None, os.environ.get("TS_AXI_HOLD", "").split(";")):
             port, _, chans = part.partition(":")
             if port == prefix:
@@ -142,7 +144,7 @@ class AxiMem:
             await Timer(1, "ns")
             self.mem.update(q[0][1])
             s("bvalid").value = 1
-            s("bresp").value = 0
+            s("bresp").value = q[0][2]
             while True:
                 await ReadOnly()
                 if int(s("bready").value) == 1:
@@ -221,15 +223,17 @@ class AxiMem:
                 a += nb
                 self.beats += 1
             # response
+            resp = 2 if self.bad_write is not None and addr <= self.bad_write < a else 0
+            self.bad_writes += resp >> 1
             if wout > 1:
-                q.append((self.wcycle + wlat, into))
+                q.append((self.wcycle + wlat, into, resp))
                 self.wout_max = max(self.wout_max, len(q))
                 continue
             await self.held("b")
             while self.rng.random() < self.stall:
                 await RisingEdge(self.clk)
             s("bvalid").value = 1
-            s("bresp").value = 0
+            s("bresp").value = resp
             while True:
                 await ReadOnly()
                 if int(s("bready").value) == 1:
