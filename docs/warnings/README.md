@@ -66,8 +66,11 @@ The rest is read on the first build without the cut-off; the waivers are by sign
 - **Synth 8-3332**: bits 17 to 47 of the lower DSP block of a wide product (`ref_fetch`, `warp_setup`), which go to the upper block
   through the cascade; and one register synthesis made itself for `mi_store`'s cascaded block RAM.
 - **Synth 8-3917**, port driven by a constant: the AXI constants `ref_fetch` assigns, a rounding of 3 or 5, a reference number up to 7.
-  The remaining ones carry names synthesis invents where it splits a module (`P[3]`, `O1101[2]`, `p_0_out[6]`). Which RTL signals
-  they are was **not found**; the waiver takes only such names, so a port of the RTL that turns constant stays open.
+  The remaining ones carry names synthesis invents where it splits a module (`P[3]`, `O1101[2]`, `p_0_out[6]`), different in every
+  build. Two older images (k8b2990-4aa4490, k8b2890-6009c0a) name some of them: `mv_stack` `cand_w[0]` and `[7]` (twice a 5-bit length),
+  `blk_ctx` `u_h4[5]` (a transform side is at most 16 units) and `a_msk2[6]` (the sum inside the neighbour mask; no mask register
+  in the netlist has a constant input). For `cdef_stream` and `recon_top` the RTL signals were **not found**; the waiver takes only
+  such invented names, so a port of the RTL that turns constant stays open.
 - **Synth 8-13161 / 8-5730**, memory without a load: the second copy of `lf_info` in the two chroma `mi_store`s. Only luma's second read
   port is connected in `dec_top`. The luma store has its copy: 128 UltraRAMs against 64 in each chroma store.
 - **REQP-1860 / 1861**, `OREG_CE` not tied high with `USE_EXT_CE = FALSE`: `frame_mem_uram` and `mf_band`. By AMD's simulation model

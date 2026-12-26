@@ -5,7 +5,7 @@
 # ---- decoder: kinds that can hide a wrong circuit (README, "Decoder: the kinds that can hide a fault")
 decoder  Synth 8-7032   ^RAM "g_bank\[\d+\]\.mem_reg" have possible Byte Write pattern, however the data width \(38\)   # itx2d's transpose memory: a write enable a bit since 2026-12-22; tools/ram_we_check.py proves the netlist's enables
 decoder  Synth 8-6014   ^Unused sequential element perf_(st|sym)_reg\[\d+\] was removed.*rtl/(coef_rd|blk_syntax)\.sv   # simulation profiling counters, read by the test benches only
-decoder  Synth 8-6014   ^Unused sequential element ent_a_reg\[(is_intrabc|skip_mode|comp_group_idx|compound_idx|interp0|interp1|seg_pred)\] was removed.*rtl/mv_stack\.sv   # fields of the stored block record the MV search does not use
+decoder  Synth 8-6014   ^Unused sequential element ent_[aq]_reg\[(is_intrabc|skip_mode|comp_group_idx|compound_idx|interp0|interp1|seg_pred)\] was removed.*rtl/mv_stack\.sv   # fields of the stored block record the MV search does not use
 decoder  Synth 8-6014   ^Unused sequential element ent_q_reg\[mv1?_(row|col)\] was removed.*rtl/mv_stack\.sv   # the MVs go on as lp_r0 .. lp_c1, lowered in the same clock
 decoder  Synth 8-6014   ^Unused sequential element (total|rf|mr|mc|w4|h4|rem|same)_reg was removed.*rtl/mv_stack\.sv   # variables local to a clocked block, no registers
 decoder  Synth 8-6014   ^Unused sequential element (half|v|packed_wc)_reg was removed.*rtl/pal_syntax\.sv   # variables local to a clocked block, no registers
@@ -29,9 +29,12 @@ decoder  Synth 8-3332   ^Sequential element \(lr_units_reg_mux_sel_b_pos_0\) is 
 decoder  Synth 8-3917   ^design ref_fetch has port m_axi_(arburst\[0\] driven by constant 1|arburst\[1\] driven by constant 0|arcache\[[01]\] driven by constant 1|arcache\[[23]\] driven by constant 0|arprot\[[012]\] driven by constant 0|arsize\[0\] driven by constant 0|arsize\[[12]\] driven by constant 1|rready driven by constant 1)$   # the AXI constants ref_fetch.sv assigns: INCR, 64-byte beats, always ready
 decoder  Synth 8-3917   ^design mc_filt__\w+ has port h3_r0\[3\] driven by constant 0$   # InterRound0 is 3 or 5
 decoder  Synth 8-3917   ^design blk_syntax__\w+ has port rf\[3\] driven by constant 0$   # a reference frame number is at most 7
-decoder  Synth 8-3917   ^design (blk_ctx|mv_stack|recon_top|cdef_stream)__\w+ has port (P|O\d+|p_\d+_out)\[\d+\] driven by constant [01]$   # nets synthesis made and named at its own partition borders; a port of the RTL that turns constant is not covered (README)
-decoder  Synth 8-13161  ^RAM \(\\g_mi\[[12]\]\.u_mii_\d+ \) is optimized away because it doesn't have any load   # the chroma stores' second copy of lf_info: only luma's second read port is used (dec_top)
-decoder  Synth 8-5730   ^RAM \\g_mi\[[12]\]\.u_mii_\d+  got removed due to cross hierarchy optimization   # the same two memories
+decoder  Synth 8-3917   ^design (blk_ctx|blk_syntax|mv_stack|recon_top|cdef_stream)__\w+ has port (P|O\d+|p_\d+_out)\[\d+\] driven by constant [01]$   # nets synthesis made and named at its own partition borders; a port of the RTL that turns constant is not covered (README)
+decoder  Synth 8-3917   ^design mv_stack__\w+ has port cand_w\[[07]\] driven by constant 0$   # twice a 5-bit length: even, below 64
+decoder  Synth 8-3917   ^design blk_ctx__\w+ has port u_[wh]4\[5\] driven by constant 0$   # a transform side in 4-sample units is at most 16
+decoder  Synth 8-3917   ^design blk_ctx__\w+ has port [al]_msk2\[6\] driven by constant 0$   # synthesis' name for the sum in a_msk_c / l_msk_c (at most 15 + 16), not a mask bit: all 128 mask registers of the netlist have a live input
+decoder  Synth 8-13161  ^RAM \(\\g_mi\[[12]\]\.u_mi(i_\d+ | /i_\d+)\) is optimized away because it doesn't have any load   # the chroma stores' second copy of lf_info: only luma's second read port is used (dec_top)
+decoder  Synth 8-5730   ^RAM \\g_mi\[[12]\]\.u_mi(i_\d+ | /i_\d+) +got removed due to cross hierarchy optimization   # the same two memories
 decoder  REQP-1860      sys_i/host/inst/u/u_dec/(g_fb0_uram\.u_fb/|g_fb2_uram\.u_fb2/|u_ts/g_e\[\d+\]\.u_ts/g_bands\.u_mf/)   # OREG_CE is ignored with USE_EXT_CE = FALSE; the output register follows the reads, which happen at the mid-cycle edge only (README)
 decoder  REQP-1861      sys_i/host/inst/u/u_dec/(g_fb0_uram\.u_fb/|g_fb2_uram\.u_fb2/|u_ts/g_e\[\d+\]\.u_ts/g_bands\.u_mf/)   # the ECC output register is not used
 
