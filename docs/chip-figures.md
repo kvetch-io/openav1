@@ -77,9 +77,27 @@ synchronous.
 
   So a difference under about 0.1 ns between two decoder runs, or a change of the block that comes first, is no
   finding. Judge a change to one block with `tools/chip_check.py`, which maps it under two numberings of the cells.
+- **A block on its own is built at the decoder's parameters only since 2026-12-26 (WF-100).** Before, `chip_check.py` took
+  the defaults of the block's file. `recon_top`, `mc_lane` and `mc_filt` then had other logic than in the decoder, and
+  `tile_syntax` eight times its rows (87.6 Mbit of memory; an engine of the decoder has 12.4). Comparisons were fair, because both sides had the same
+  defaults, but they could miss a change that acts only at the decoder's parameters. Block figures in docs/ from before that
+  date are at the defaults unless the text gives parameters. `tools/chip_params.py <commit> [module]` prints what the
+  decoder uses.
 - **Memories are counted, not built.** Every array of 1 kbit or more with registered reads is a macro, counted in
   bits and ports. Its area, its timing, and whether an SRAM at that clock exists come from a memory compiler, and
   none is open for these libraries. The macros carry placeholder timing so that paths through them exist.
+- **Every memory is as fast as every other: 0.305 ns out, 0.050 ns setup, whatever its size.** So no figure here shows what
+  a larger or smaller memory does to the clock, only its address and bank logic. A model by size would need five things:
+  (1) an access time and a setup for each macro from its width and depth. The floorplan work has one (`shape_model` in
+  `synth/chip/sram_lib.py` on branch k60-236-floor, `bin/chip_synth.sh --macro-shape` there), fitted to the 26 `fakeram45` macros, which are estimates themselves.
+  Before wires it gives 0.54 ns for 4096 x 72, 0.57 for the CDF store's 3002 x 246 and 0.73 for `mv_mem`'s 65536 x 89, so
+  paths that start in large memories would get about 0.2 to 0.4 ns longer. Small ones (32 x 38: 0.18 ns) would get shorter.
+  (2) A rule for memories larger than one array: how they are cut, the select behind them, the wire across. All three are assumed there.
+  (3) A term for the number of ports; that fit has one port for reading and writing.
+  (4) The same for asap7 and sky130, which have no fit.
+  (5) New baselines: every block and decoder figure moves, so the record, the ledger's reach and the tables here
+  start again, and old and new must not be compared. Until a memory compiler's data exists, it should be a second
+  figure beside the flat one, not its replacement.
 - **No open 28 nm library exists.** The 28 nm figures are an **interpolation** between Nangate45 and ASAP7, with the
   points and the rule shown below. The two libraries are not one family: Nangate45 is an academic library and ASAP7
   a predictive one. sky130 does not sit on the same line (see Timing). Treat 28 nm as a guess with that spread.

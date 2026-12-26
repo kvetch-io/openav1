@@ -26,7 +26,7 @@ tile engine (Nangate45). No clock was added anywhere: every cycle count compared
 ## How it was measured
 
 - **Chip figures**: `bin/chip_synth.sh <module> --lib nangate45|asap7` (docs/chip-figures.md, "Method"), one module
-  as its own top at its default parameters, through ramq. A module run includes OpenROAD's `repair_timing`; the
+  as its own top at its default parameters (not the decoder's: docs/chip-figures.md, WF-100), through ramq. A module run includes OpenROAD's `repair_timing`; the
   whole-decoder run of chip-figures.md did not, so a module's figure is a little better than the same path's in the
   decoder table. Inputs arrive at the clock edge, so a path that starts in another module's register is seen only
   from the port inwards. For the palette path, which starts in block syntax and passes through the symbol

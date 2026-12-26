@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--out FILE]
+"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--gb m=N,..] [--out FILE]
 
 The chip clock as a merge check (K60-189, WF-49; rule of 2026-12-05: every changed module gets a block-level
 Nangate45 synthesis before it goes on `next`). For the RTL modules <ref> changes against --base (default: the merge
@@ -9,16 +9,21 @@ base of main and <ref>):
      (`fpga/u200/build.sh --sources`: a bench top such as coef_top) is listed, not synthesised: bin/chip_synth.sh
      reads that list and cannot elaborate it (K60-201: the check of a change to coef_top.sv aborted on it). dec_top / dec_host / tile_engines are the whole decoder's
      business (one whole-decoder run a batch: tools/chip_scoreboard.py) and are listed, not run;
-  2. each module on both sides, as its own top at its default parameters, twice: `bin/chip_synth.sh <module> --lib
+     A module whose file did not change but which the decoder now builds with other parameters is added (dec_top can
+     halve a memory by a parameter alone);
+  2. each module on both sides, as its own top AT THE DECODER'S PARAMETERS, twice: `bin/chip_synth.sh <module> --lib
      nangate45 --no-repair-timing` (1 ns target; the whole decoder's flow, so buffers and slews are repaired and the
      timing is not) with each of two numberings of yosys's cells (NUMBERINGS), in a detached checkout of that side,
      through ramq (label chip-synth), all side by side. A side whose rtl/ tree was synthesised before is read from the
-     record (~/chip/check/numberings.tsv: module, the git tree id of rtl/, figures) instead of run again;
+     record (~/chip/check/decoder-params.tsv: module, the git tree id of rtl/, parameters, figures) instead of run again;
   3. the figures: needed ns = 1 ns less the worst setup slack (every endpoint, ports included: as docs/chip-memories.md
      reads a block), the register-to-register needed ns, NAND2-equivalents (tools/chip_figures.py's total) and
      flip-flops; of the two numberings the worse of each;
   4. the verdict per module on that worse needed ns: SLOWER when it grew by more than --tol (default 4 %), FASTER when
      it fell by more, SAME otherwise; BIGGER when the NAND2-eq grew by more than 5 %.
+--second if-worse: one numbering a side for every module first, the second one only where the first says more than 1 %
+slower or bigger. About half the runs on a full machine. It misses a loss that the first numbering hides (its figures are
+marked "one numbering"); the record keeps how many a side has, and a later check with `always` runs the missing one.
 Why before the repair, twice, and 4 % (K60-221, 2026-12-24):
   - Until then the figure was the one after OpenROAD's repair_timing, which the whole decoder does not get. The worst
     path of warp_setup at e33f6ac read 2.036 ns here (FASTER than 17b163d's 2.198) and was 2.627 ns in the decoder
@@ -39,39 +44,54 @@ Why before the repair, twice, and 4 % (K60-221, 2026-12-24):
     were 10 % apart (2.271 and 2.498 ns, one numbering, after the repair: docs/eight-columns.md).
   - What it does not see: a loss below 4 % (several in a row add up: compare with main, not with the last batch), and
     paths that cross the block's ports (msac: 1.73 ns alone, 2.24 in the decoder of 17b163d).
-Figures in the record of the tool before (~/chip/check/blocks.tsv, and in docs/) are after the repair: not comparable.
+The parameters (WF-100, 2026-12-26): tools/chip_params.py elaborates dec_host at the chip configuration with TPE=2, once a
+commit and for each side by itself, since a change may add a parameter or pass another value. The report prints them.
+A module with several sets of parameters in the decoder (fc_plane: luma, chroma) is run once for every pair of sets, base
+and ref, that the same instance has on the two sides. A module the decoder does not contain, or whose parameters cannot
+be read, runs at its defaults and is marked NOT AT THE DECODER'S PARAMETERS in its row and in the last line.
+Until then every block ran at its defaults: recon_top, mc_lane and mc_filt without the decoder's options, tile_syntax with
+eight times its rows. That record (~/chip/check/numberings.tsv) and the figures in docs/ from before are not comparable.
+Figures in the record before that (~/chip/check/blocks.tsv) are after the repair: not comparable either.
 Prints a table and, last, `CHIP_CHECK <ref sha>: N modules, K slower[: names]` (or `CHIP_CHECK_ABORT <why>`), also
 written to --out (default ~/chip/check/<sha>.txt). Exit 0 when nothing is slower, 3 when something is, 1 on an abort.
-The block's figure is at its default parameters, which differ from the decoder's for some blocks (docs/chip-layout.md
-lists them): good for before / after, not for the decoder's clock."""
+Every memory macro is modelled with the same delay, whatever its size (bin/chip_synth.sh): a memory's size shows in the
+bits and in the address and bank logic only."""
 import argparse
 import datetime
-import fcntl
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chip_params      # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHK = os.path.expanduser('~/chip/check')
-REC = os.path.join(CHK, 'numberings.tsv')
-FIELDS = ['module', 'rtl_tree', 'commit', 'lib', 'needed_ns', 'needed_each', 'r2r_ns', 'nand2_k', 'ff', 'run', 'written']
+REC = os.path.join(CHK, 'decoder-params.tsv')
+FIELDS = ['module', 'rtl_tree', 'commit', 'lib', 'needed_ns', 'needed_each', 'r2r_ns', 'nand2_k', 'ff', 'run', 'written', 'params']
 # where yosys starts numbering its cells (bin/chip_synth.sh --autoidx; None: its default), one synthesis each
 NUMBERINGS = (None, 10000000)
 TOL = 0.04
+WORSE = 0.01            # --second if-worse: the first numbering's loss, in ns or gates, that asks for the second
 WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
-# ramq reservations (GB): the highest peak of the block in ramq's ledger up to 2026-12-24 plus a quarter, 2 at least.
-# That is yosys. OpenROAD and OpenSTA run after it in containers ramq does not count, and stay below it: recon_top 6.6
-# against 11.7 to 14.4, fc_plane 2.4 against 17.7, tile_syntax 1.3 against 2.6 (anonymous memory, sampled every 3 s).
-# Until then recon_top reserved 50, itx2d 30 and the small blocks 8, and a batch's checks held the image and the gate back.
-GB = {'fc_top': 35, 'fc_plane': 22, 'cdef_stream': 20, 'recon_top': 18, 'itx2d': 8, 'mc_lane': 5, 'itx_unr': 5, 'tile_syntax': 5,
-      'mc_filt': 4, 'lr_stream': 3}
-GB.update(dict.fromkeys("""ipred lf_stream blk_syntax mv_mem blk_ctx lr_sgr_f lr_sgr_ab lr_wiener_v lr_wiener_h sr_stream
-    warp_setup cfl mv_stack itx_row coef_rd msac sym_path sym_seq rec_fifo ev_store pace_cnt pal_syntax lr_syntax lf_edge lf_feed
-    lf_filt cdf_store""".split(), 2))
-GB_UNKNOWN = 8          # a block without a measured peak
+# ramq reservations (GB): the block's peak in ramq's ledger x 1.4, 1 at least (2026-12-26). That is yosys; OpenROAD and
+# OpenSTA run after it in containers ramq does not count, and stay below it (recon_top 6.6 against 11.7 to 14.4).
+# The peaks are those of the RTL since a3b6b67. Before it (K60-234) CDEF took far more: fc_top 25.9 (now 8.4), fc_plane 17.7
+# (4.2), cdef_stream 15.7 (2.2). A check against an older commit gives them by hand: --gb fc_top=35,fc_plane=22,cdef_stream=20.
+# A job killed at its ceiling (1.25 x the reservation) is queued once more by ramq itself, with 1.5 x the reservation.
+GB = {'cdef_row': 18, 'recon_top': 13, 'fc_top': 12, 'fc_plane': 6, 'itx2d': 6, 'itx_unr': 5, 'mc_filt': 4, 'mc_lane': 4,
+      'cdef_stream': 3, 'ipred': 3, 'tile_syntax': 3, 'blk_syntax': 2, 'blk_ctx': 2, 'lf_stream': 2, 'lr_stream': 2}
+GB.update(dict.fromkeys("""cdf_store cfl coef_rd edge_line ev_store fc_rstore frame_state_w lf_edge lf_feed lr_bstore lr_sgr_ab
+    lr_syntax lr_wiener_h lr_wiener_v msac mv_mem mv_stack pace_cnt pal_syntax rec_fifo sym_path sym_seq warp_setup""".split(), 1))
+GB_UNKNOWN = 4          # a block without a measured peak
+DEFAULTS = '(defaults)'
+NOT_AT = "NOT AT THE DECODER'S PARAMETERS"
+TAG = f'p{os.getpid()}'       # this check's own checkouts, ramq names and run directories
 out_lines = []
+checkouts = []
 
 
 def say(s):
@@ -84,8 +104,15 @@ def git(*a, cwd=ROOT):
 
 
 def abort(why):
+    if checkouts:             # jobs of this check may still be using them
+        say(f"checkouts left behind, for 'git worktree remove': {' '.join(checkouts)}")
     say(f"CHIP_CHECK_ABORT {why}")
     finish(1)
+
+
+def clean():
+    for wt in checkouts:
+        subprocess.run(['git', 'worktree', 'remove', '--force', wt], cwd=ROOT, capture_output=True)
 
 
 def finish(rc):
@@ -104,6 +131,18 @@ def modules_in(commit, path):
     return re.findall(r'^\s*module\s+(?:automatic\s+)?(\w+)', src, re.M), re.findall(r'^\s*package\s+(\w+)', src, re.M)
 
 
+def sources(commit):
+    """the names of the decoder's source files at a commit: its own fpga/u200/build.sh --sources (a file the change adds is
+    in the list of its own commit only)"""
+    with tempfile.TemporaryDirectory(dir=CHK) as d:
+        tar = subprocess.run(['git', 'archive', commit, 'fpga/u200'], cwd=ROOT, check=True, capture_output=True).stdout
+        subprocess.run(['tar', '-x', '-C', d], input=tar, check=True)
+        p = subprocess.run([os.path.join(d, 'fpga', 'u200', 'build.sh'), '--sources'], capture_output=True, text=True)
+        if p.returncode or not p.stdout.strip():
+            abort(f"{commit}: fpga/u200/build.sh --sources gives no list: {p.stderr.strip()[-200:]}")
+        return {os.path.basename(x) for x in p.stdout.split()}
+
+
 def record():
     rec = {}
     if os.path.exists(REC):
@@ -112,7 +151,7 @@ def record():
             if p[0] == 'module' or len(p) != len(FIELDS):
                 continue
             r = dict(zip(FIELDS, p))
-            rec[(r['module'], r['rtl_tree'], r['lib'])] = r
+            rec[(r['module'], r['rtl_tree'], r['lib'], r['params'])] = r
     return rec
 
 
@@ -150,14 +189,41 @@ def worse(runs):
 def checkout(commit):
     """a detached checkout of <commit> with THIS checkout's flow (bin/chip_synth.sh, synth/chip/) laid over it, so
     that both sides are synthesised by the same flow; the side's own fpga/u200/build.sh --sources lists its files"""
-    wt = os.path.join(CHK, f'wt-{commit}')
-    if not os.path.exists(os.path.join(wt, '.git')):
-        git('worktree', 'add', '-q', '--detach', wt, commit)
+    wt = os.path.join(CHK, f'wt-{commit}-{TAG}')
+    if wt in checkouts:
+        return wt
+    git('worktree', 'add', '-q', '--detach', wt, commit)
+    checkouts.append(wt)
     if '--sources' not in open(os.path.join(wt, 'fpga', 'u200', 'build.sh')).read():
         abort(f"{commit}: its fpga/u200/build.sh has no --sources (older than 53f3035): bin/chip_synth.sh cannot list its files")
     shutil.copy2(os.path.join(ROOT, 'bin', 'chip_synth.sh'), os.path.join(wt, 'bin', 'chip_synth.sh'))
     shutil.copytree(os.path.join(ROOT, 'synth', 'chip'), os.path.join(wt, 'synth', 'chip'), dirs_exist_ok=True)
     return wt
+
+
+def parameters(side, tree):
+    """the decoder's instances at one side ({} and the reason where it does not elaborate)"""
+    try:
+        return chip_params.elaborate(checkout(side), tree), ''
+    except (ValueError, OSError, StopIteration, subprocess.CalledProcessError) as e:
+        return {}, str(e)
+
+
+def variants(m, old, new):
+    """what to run for module m: [(parameters at base, parameters at ref, instances)], one for each pair of parameter sets
+    that an instance has on the two sides; None on a side where no instance could be matched"""
+    side = lambda d: {p: chip_params.text(q) for p, (n, q) in d.items() if n == m}
+    a, b = side(old), side(new)
+    pairs = {}
+    for path in [*b, *[p for p in a if p not in b]]:
+        pairs.setdefault((a.get(path), b.get(path)), []).append(path)
+    # an instance that was moved or renamed: with one set of parameters on the other side there is no doubt which
+    fix = {}
+    for (x, y), paths in pairs.items():
+        x = next(iter(set(a.values()))) if x is None and len(set(a.values())) == 1 else x
+        y = next(iter(set(b.values()))) if y is None and len(set(b.values())) == 1 else y
+        fix.setdefault((x, y), []).extend(paths)
+    return [(x, y, paths) for (x, y), paths in fix.items()]
 
 
 def main():
@@ -166,8 +232,11 @@ def main():
     ap.add_argument('ref'); ap.add_argument('--base'); ap.add_argument('--modules')
     ap.add_argument('--name-prefix', default='cc-', help='ramq job names start with this (a fork uses its own)')
     ap.add_argument('--tol', type=float, default=TOL); ap.add_argument('--out')
+    ap.add_argument('--second', choices=('always', 'if-worse'), default='always', help='when to run the second numbering')
+    ap.add_argument('--gb', default='', help='memory reservations in place of the table: fc_top=35,fc_plane=22')
     ap.add_argument('--lib', default='nangate45')
     ARGS = a = ap.parse_args()
+    GB.update((x.split('=')[0], float(x.split('=')[1])) for x in a.gb.split(',') if x)
     try:
         sha = git('rev-parse', '--short=7', a.ref + '^{commit}')
         base = git('rev-parse', '--short=7', (a.base or git('merge-base', 'main', a.ref)) + '^{commit}')
@@ -176,14 +245,11 @@ def main():
         abort(f"cannot resolve {a.ref} / {a.base or 'merge-base with main'}: {e.stderr.strip()}")
     a.out = a.out or os.path.join(CHK, f'{sha}.txt')
     os.makedirs(CHK, exist_ok=True)
-    # one check at a time: two checks share the base checkout (wt-<base>, removed at the end) and the ramq job names
-    # of the base side, so `batch.sh add a b` would have the first to finish pull the checkout from under the other
-    lock = open(os.path.join(CHK, ".lock"), "w")
-    fcntl.flock(lock, fcntl.LOCK_EX)
+    # checks run side by side: each has its own checkouts, job names and run directories (TAG). Until 2026-12-25 one lock
+    # covered a whole check, and four small ones waited 4.5 h without a word behind one that waited for memory (WF-97).
     say(f"chip check of {a.ref} ({sha}) against {base}, {a.lib}, {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}")
     files = [f for f in git('diff', '--name-only', base, sha, '--', 'rtl').split() if f.endswith(('.sv', '.v'))]
-    srcs = {os.path.basename(x) for x in subprocess.run([os.path.join(ROOT, 'fpga', 'u200', 'build.sh'), '--sources'],
-                                                         check=True, capture_output=True, text=True).stdout.split()}
+    srcs = sources(base) | sources(sha)
     bench = [f for f in files if os.path.basename(f) not in srcs]
     mods, pkgs, have = [], [], {base: set(), sha: set()}
     for f in files:
@@ -203,89 +269,147 @@ def main():
     whole = [m for m in mods if m in WHOLE]
     if whole:
         say(f"whole-decoder modules, not run here (one whole-decoder run a batch, tools/chip_scoreboard.py): {' '.join(whole)}")
+    trees = {s: git('rev-parse', f'{s}:rtl') for s in (base, sha)}
+    old, why_old = parameters(base, trees[base])
+    new, why_new = parameters(sha, trees[sha])
+    if not a.modules and old and new:       # the parameters both sides have, with other values
+        moved = sorted({n[0] for p, n in new.items() if p in old and old[p][0] == n[0] and n[0] not in mods
+                        and any(k in old[p][1] and old[p][1][k] != v for k, v in n[1].items())} - WHOLE)
+        if moved:
+            say(f"file unchanged, other parameters in the decoder: {' '.join(moved)}")
+            mods += moved
+            for side in (base, sha):
+                have[side].update(moved)
     mods = [m for m in mods if m not in WHOLE]
     if not mods:
+        clean()
         say(f"CHIP_CHECK {sha}: 0 modules, 0 slower")
         finish(0)
+    say(f"parameters: dec_host at {' '.join(chip_params.config())}, elaborated on each side (tools/chip_params.py)")
+    for side, why in ((base, why_old), (sha, why_new)):
+        if why:
+            say(f"!! {side}: {why}")
+    plan, notat = [], []                     # (row name, module, {side: parameters})
+    for m in mods:
+        vs = variants(m, old, new)
+        for i, (x, y, paths) in enumerate(vs or [(None, None, [])], 1):
+            row = m if len(vs) < 2 else f'{m} #{i}'
+            use = {}
+            for side, q, d in ((base, x, old), (sha, y, new)):
+                if a.modules is None and m not in have[side]:
+                    continue                 # a new or deleted module
+                if q is not None and '=?' not in q:
+                    use[side] = q
+                elif q is not None or not any(n == m for n, _ in d.values()):       # unreadable, or not in the decoder
+                    use[side] = DEFAULTS
+            bad = [s for s in use if use[s] == DEFAULTS and (a.modules or m in have[s])]
+            if bad:
+                notat.append(row)
+            plan.append((row, m, use, bool(bad)))
+            p, q = use.get(base, 'none'), use.get(sha, 'none')
+            where = f" [{len(paths)} x, {paths[0]}]" if paths else ''
+            say(f"  {row}{where}: " + (q if p == q else f"{base}: {p} | {sha}: {q}") + (f"   <== {NOT_AT}" if bad else ''))
     rec = record()
-    trees = {s: git('rev-parse', f'{s}:rtl') for s in (base, sha)}
     ramq = shutil.which('ramq') or os.path.expanduser('~/ramq/bin/ramq')
-    jobs = {}
-    for side in (base, sha):
-        for m in mods:
-            if (m, trees[side], a.lib) in rec:
+    names = {}
+
+    def runs_of(key):
+        return rec[key]['run'].split() if key in rec else []
+
+    def ensure(todo, k):
+        """numberings 1 .. k of every (module, side, parameters) in todo: launch what the record lacks, wait, record"""
+        jobs = {}
+        for m, side, q in dict.fromkeys(todo):
+            done = runs_of((m, trees[side], a.lib, q))
+            if len(done) >= k:
                 continue
-            if a.modules is None and m not in have[side]:
-                continue                     # the module does not exist on this side (new or deleted)
             wt = checkout(side)
-            runs = []
-            for i, start in enumerate(NUMBERINGS, 1):
-                run = os.path.join(CHK, f'{m}-{a.lib}-{side}-n{i}')
-                name = f'{a.name_prefix}{m}-{side}-n{i}'
+            v = names.setdefault((m, side, q), f"{m}-v{n}" if (n := 1 + sum(x[:2] == (m, side) for x in names)) > 1 else m)
+            gs = [] if q in (DEFAULTS, '(none)') else [x for g in q.split() for x in ('-G', g)]
+            new = []
+            for i in range(len(done) + 1, k + 1):
+                run = os.path.join(CHK, f'{v}-{a.lib}-{side}-{TAG}-n{i}')
+                name = f'{a.name_prefix}{v}-{side}-{TAG}-n{i}'
+                start = NUMBERINGS[i - 1]
                 cmd = [ramq, 'run', '-', '--base-gb', str(GB.get(m, GB_UNKNOWN)), '--per-worker-gb', '0', '--max-width', '1',
                        '--label', 'chip-synth', '--name', name, '--detach', '--log', run + '.log', '--',
-                       os.path.join(wt, 'bin', 'chip_synth.sh'), m, '--lib', a.lib, '--no-repair-timing', '--out', run]
+                       os.path.join(wt, 'bin', 'chip_synth.sh'), m, '--lib', a.lib, '--no-repair-timing', '--out', run, *gs]
                 cmd += ['--autoidx', str(start)] if start else []
                 p = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
                 if p.returncode:
                     abort(f"ramq refused {name}: {p.stderr.strip()[-200:]}")
-                runs.append((name, run))
+                new.append((name, run))
                 say(f"launched {name} -> {run}")
-            jobs[(m, side)] = runs
-    for (m, side), runs in jobs.items():
-        for name, run in runs:
-            p = subprocess.run([ramq, 'wait', name], capture_output=True, text=True)
-            line = (p.stdout.strip().splitlines() or ['?'])[-1]
-            say(f"  {line}")
-            if p.returncode:
-                # the job's own reason, where bin/chip_synth.sh gave one (a tool's failure)
-                why = ''
-                try:
-                    with open(run + '.log') as f:
-                        why = ([l.strip() for l in f if l.startswith('chip_synth.sh: ')] or [''])[0]
-                except OSError:
-                    pass
-                abort(f"{name} failed (rc {p.returncode}): {why[:300] + ': ' if why else ''}see {run}.log")
-        try:
-            fig = worse([run for _, run in runs])
-        except (OSError, ValueError, KeyError) as e:
-            abort(f"{m} at {side}: {e}")
-        r = {'module': m, 'rtl_tree': trees[side], 'commit': side, 'lib': a.lib, **fig,
-             'run': os.path.join(CHK, f'{m}-{a.lib}-{side}-n*'),
-             'written': f'{datetime.datetime.now().astimezone():%Y-%m-%d %H:%M}'}
-        new = not os.path.exists(REC)
-        with open(REC, 'a') as f:
-            if new:
-                f.write('\t'.join(FIELDS) + '\n')
-            f.write('\t'.join(r[x] for x in FIELDS) + '\n')
-        rec[(m, trees[side], a.lib)] = r
+            jobs[(m, side, q)] = (done, new)
+        for (m, side, q), (done, new) in jobs.items():
+            for name, run in new:
+                p = subprocess.run([ramq, 'wait', name], capture_output=True, text=True)
+                line = (p.stdout.strip().splitlines() or ['?'])[-1]
+                say(f"  {line}")
+                if p.returncode:
+                    # the job's own reason, where bin/chip_synth.sh gave one (a tool's failure)
+                    why = ''
+                    try:
+                        with open(run + '.log') as f:
+                            why = ([l.strip() for l in f if l.startswith('chip_synth.sh: ')] or [''])[0]
+                    except OSError:
+                        pass
+                    abort(f"{name} failed (rc {p.returncode}): {why[:300] + ': ' if why else ''}see {run}.log")
+            runs = done + [run for _, run in new]
+            try:
+                fig = worse(runs)
+            except (OSError, ValueError, KeyError) as e:
+                abort(f"{m} at {side}: {e}")
+            r = {'module': m, 'rtl_tree': trees[side], 'commit': side, 'lib': a.lib, **fig, 'run': ' '.join(runs),
+                 'written': f'{datetime.datetime.now().astimezone():%Y-%m-%d %H:%M}', 'params': q}
+            head = not os.path.exists(REC)
+            with open(REC, 'a') as f:
+                if head:
+                    f.write('\t'.join(FIELDS) + '\n')
+                f.write('\t'.join(r[x] for x in FIELDS) + '\n')
+            rec[(m, trees[side], a.lib, q)] = r
+
+    todo = [(m, side, use[side]) for side in (base, sha) for _, m, use, _ in plan
+            if side in use and (a.modules or m in have[side])]       # a new or deleted module is on one side only
+    ensure(todo, 1 if a.second == 'if-worse' else len(NUMBERINGS))
+    if a.second == 'if-worse':
+        again = []
+        for row, m, use, _ in plan:
+            b, n = (rec.get((m, trees[x], a.lib, use.get(x))) for x in (base, sha))
+            if b and n:
+                bn, nn = (float(x['needed_each'].split('/')[0]) for x in (b, n))
+                if nn > bn * (1 + WORSE) or float(n['nand2_k']) > float(b['nand2_k']) * (1 + WORSE):
+                    say(f"{row}: {bn:.3f} -> {nn:.3f} ns, {b['nand2_k']} -> {n['nand2_k']} kNAND2 with one numbering: the second one too")
+                    again += [(m, base, use[base]), (m, sha, use[sha])]
+        ensure(again, len(NUMBERINGS))
     say('')
-    say(f"needed ns: the worse of {len(NUMBERINGS)} numberings (each in brackets), before any timing repair, as the whole decoder's")
+    say(f"needed ns: the worse of the numberings run ({len(NUMBERINGS)} unless marked; each in brackets), before any timing repair, as the whole decoder's")
     say(f"| module | needed ns {base} | needed ns {sha} | MHz before / after | reg2reg ns before / after | "
         f"kNAND2-eq before / after | flip-flops before / after | verdict |")
     say('|---|---:|---:|---|---|---|---|---|')
-    ns = lambda x: f"{x['needed_ns']} ({x['needed_each'].replace('/', ' / ')})"
+    ns = lambda x: f"{x['needed_ns']} " + (f"({x['needed_each'].replace('/', ' / ')})" if '/' in x['needed_each'] else '(one numbering)')
     slower = []
-    for m in mods:
-        b, n = rec.get((m, trees[base], a.lib)), rec.get((m, trees[sha], a.lib))
+    for m, mod, use, bad in plan:
+        b, n = (rec.get((mod, trees[s], a.lib, use.get(s))) for s in (base, sha))
         if not b or not n:
             say(f"| {m} | {ns(b) if b else 'none'} | {ns(n) if n else 'none'} | | | | | "
-                f"{'NEW' if not b else 'GONE'} |")
+                f"{'NEW' if not b else 'GONE'}{', ' + NOT_AT if bad else ''} |")
             continue
-        bn, nn = float(b['needed_ns']), float(n['needed_ns'])
+        k = min(len(x['needed_each'].split('/')) for x in (b, n))        # like with like: the numberings both sides have
+        bn, nn = (max(float(y) for y in x['needed_each'].split('/')[:k]) for x in (b, n))
         v = 'SLOWER' if nn > bn * (1 + a.tol) else 'FASTER' if nn < bn * (1 - a.tol) else 'SAME'
         if float(n['nand2_k']) > float(b['nand2_k']) * 1.05:
             v += ', BIGGER'
+        if bad:
+            v += ', ' + NOT_AT
         if v.startswith('SLOWER'):
             slower.append(f"{m} {bn:.3f} -> {nn:.3f} ns ({1000 / bn:.0f} -> {1000 / nn:.0f} MHz)")
         say(f"| {m} | {ns(b)} | {ns(n)} | {1000 / bn:.0f} / {1000 / nn:.0f} | {b['r2r_ns']} / {n['r2r_ns']} | "
             f"{b['nand2_k']} / {n['nand2_k']} | {b['ff']} / {n['ff']} | {v} |")
     say('')
-    say(f"CHIP_CHECK {sha}: {len(mods)} modules, {len(slower)} slower" + (': ' + '; '.join(slower) if slower else ''))
-    for side in (base, sha):
-        wt = os.path.join(CHK, f'wt-{side}')
-        if os.path.exists(wt):
-            subprocess.run(['git', 'worktree', 'remove', '--force', wt], cwd=ROOT, capture_output=True)
+    say(f"CHIP_CHECK {sha}: {len(plan)} modules, {len(slower)} slower" + (': ' + '; '.join(slower) if slower else '')
+        + (f"; {NOT_AT}: {', '.join(notat)}" if notat else ''))
+    clean()
     finish(3 if slower else 0)
 
 
