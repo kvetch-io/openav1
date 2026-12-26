@@ -14,7 +14,8 @@ samples, 10 usable superblocks, no split beats, on the new flush engine (docs/co
    column and has nothing to wait for at a tile edge. Some of our own benches decode tile columns in turn; they must change first (section 2).
 2. **The chain needs little change.** Its stages already take a band column by column with valid / ready between them. New are: a gate at its
    input, a gate at its output, and superblock counters in place of row counters.
-3. **Memory: 30.0 Mbit instead of the guessed 29** (computed). 5.1 of it are line stores as wide as the picture.
+3. **Memory: 31.4 Mbit instead of the guessed 29**, from 71.0 (computed, two tiles an engine; the 29 counted one, which is 1.6 of the difference). 5.3 of it
+   are line stores as wide as the picture.
 4. **Four things the short plan had missed**, each with an answer below: the strips are shifted up by 19 lines; the picture's last band is higher than a slot;
    block-copy frames would deadlock on that shift; reconstruction may start a block of the next superblock before any hold sees it.
 
@@ -51,11 +52,11 @@ is read**, for 64-pixel superblocks too. The rules in section 4 count columns th
 |---|---|---:|---:|
 | deblocking `ctx_mem`, and the upper edge's 8 bits | 8 / 8 | 0.80 | 0.67 |
 | CDEF `ctx_mem` | 12 / 12 | 1.18 | 0.98 |
-| restoration `cy_mem` (6 lines of history, 3 of samples) | 9 / 9 | 1.33 | 1.11 |
+| restoration `cy_mem` (6 lines of history, 3 of samples; the history is 14 samples wide for 8 of luma, 10 for 4 of chroma) | 9 / 9 | 1.55 | 1.29 |
 | restoration, 4 stripe boundaries of 4 lines | 16 / 16 | 1.57 | 1.31 |
 | `edge_line`, for intra prediction | 1 / 1 | 0.20 | 0.16 |
-| **new:** skip flags of 4 rows, `cdef_idx` and luma's directions of one row | | 0.01 | 0.01 |
-| **sum** | | **5.09** | **4.24** |
+| **new:** skip flags of 4 rows, `cdef_idx` of one row (luma's directions are kept already, in `fc_top`) | | 0.01 | 0.01 |
+| **sum** | | **5.31** | **4.42** |
 
 The new line is needed because CDEF filters the last 8 lines of the band above, whose block information has then left the store.
 
@@ -179,17 +180,24 @@ it out of the chain's banks.
 
 @NUMBERS
 
-**Memory** (chip configuration after steps 1 to 6: 69.4 Mbit, docs/chip-floorplan.md)
+**Memory** (chip configuration after steps 1 to 6: 69.4 Mbit in docs/chip-floorplan.md, which counts one tile an engine)
 
 | | now | step 7 | |
 |---|---:|---:|---|
 | before the filters | 15.73 | 2.46 | 10 slots of 245,760 bits |
 | after the filters | 23.59 | 2.70 | 11 slots; one holds the packed samples waiting for the next strip |
-| `mi_store` | 6.75 | 1.52 | 11 superblocks 0.49, restoration records for the whole height 1.03 |
+| `mi_store` | 6.75 | 1.30 | 11 superblocks 0.51, restoration records for the whole height 0.79 |
+| second tile an engine (`TPE` = 2, in the decoder since batch 31) | 1.62 | 1.62 | a second working copy of the CDFs 1.48, input queues 0.14 |
 | line stores, tile engines, everything else | 23.31 | 23.32 | |
-| **sum** | **69.4** | **30.0** | **39.4 less** (computed) |
+| **sum** | **71.0** | **31.4** | **39.6 less** (computed) |
 
-The records are the next thing to look at. They are kept for the whole height because syntax runs ahead without a limit (BUG-76).
+**Widths are mixed in this sum:** the two big stores and `edge_line` at 10 bits, the chain's line stores at 12, as built. At 10 bits they save 0.9 more, not
+counted here.
+
+Could shrink later (computed, not designed): the records, kept for the whole height because syntax runs ahead without a limit (BUG-76). Level 5.1 allows 2,176
+units of 64 x 64 in a picture and the store has 4,096 entries a plane: 0.42 instead of 0.79 if the units are numbered one after the other.
+
+_Memory table checked against the floorplan helper's list of memories, 2026-12-26; its corrections are in._
 
 ## 6. In which order to build it
 
