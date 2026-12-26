@@ -78,7 +78,7 @@ config="$size TE=$te RING=$ring$h8 $mhz MHz $strategy"
 files="cdf_map_pkg tx_tables_pkg blk_tables_pkg q_tables_pkg syn_pkg scan_rom cdf_store msac sym_seq sym_path coef_rd blk_ctx
        pal_ctx pal_syntax mv_mem mf_band seg_band mv_stack ibc_valid blk_syntax lr_syntax tile_syntax itx_pair itx_lvl itx_unr itx_row itx2d ipred cfl qm_rom
        mc_tables_pkg mc_filt fb_fetch ref_fetch rf_axi_mux mc_lane warp_setup frame_mem_w edge_line frame_mem_uram frame_mem_uram_pc frame_mem_uram_w recon_top cdef_pkg lr_pkg mi_store frame_state_w fs_load mf_project ev_store pace_cnt rec_fifo tile_engines sram_1r1w lf_cbuf lf_filt lf_edge lf_feed lf_stream cdef_row cdef_dir cdef_str cdef_stream lr_wiener_pkg lr_wiener_h lr_wiener_v lr_sgr_ab lr_sgr_f lr_stream lr_bconv lr_bstore sr_stream fc_lfifo fc_plane fc_top fc_rstore fc_out dec_top
-       axi_rd_guard dec_host phase_gen"
+       axi_rd_guard pic_flush dec_host phase_gen"
 sources="$root/synth/vivado/frame_mem_pr.sv"
 for f in $files; do sources="$sources $root/rtl/$f.sv"; done
 # the Verilog shells (the module-reference flow wants a Verilog top)
