@@ -75,7 +75,7 @@ async def run_tile_row(dut, tiles, pairing, tag, stats, rows):
         dut.lane_order.value = order
     for i, row in enumerate(rows):
         dut.def_we.value = 1
-        dut.def_addr.value = i
+        dut.def_addr.value = M.RTL_ROW[i]
         dut.def_data.value = row
         await RisingEdge(dut.clk)
     dut.def_we.value = 0
@@ -104,7 +104,7 @@ async def run_tile_row(dut, tiles, pairing, tag, stats, rows):
         dut.rb_en.value = 1
         bad = []
         for i in range(M.ROWS):
-            dut.rb_addr.value = i
+            dut.rb_addr.value = M.RTL_ROW[i]
             await RisingEdge(dut.clk)
             await ReadOnly()
             if int(dut.rb_data.value) != dec.want_cdf[i]:

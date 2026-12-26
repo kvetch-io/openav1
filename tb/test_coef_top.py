@@ -77,7 +77,7 @@ def id_to_addr(dec):
 
         def walk(v, depth, idx):
             if depth == len(e["dims"]):
-                m[id(v)] = (M.addr(name, *idx), e["N"])
+                m[id(v)] = (M.RTL_ROW[M.addr(name, *idx)], e["N"])
             else:
                 for i, sub in enumerate(v):
                     walk(sub, depth + 1, idx + [i])
@@ -274,7 +274,7 @@ async def coef_vs_model(dut):
         # defaults for this frame's base_q_idx
         for i, row in enumerate(M.default_rows(th.base_q_idx)):
             dut.def_we.value = 1
-            dut.def_addr.value = i
+            dut.def_addr.value = M.RTL_ROW[i]
             dut.def_data.value = row
             await RisingEdge(dut.clk)
         dut.def_we.value = 0

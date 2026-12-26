@@ -112,6 +112,10 @@ module sym_seq
     assign cdf_wb_addr = wb_addr_r;
     assign cdf_wb_data = {resp_cnt, resp_cdf};
 `ifndef SYNTHESIS
+    // the row has room for the symbol: cdf_map_pkg puts tables of up to 4, 2 and 16 symbols at numbers 0.., 10.., 11..
+    always_ff @(posedge clk)
+        if (!rst && accept_go && kind == 2'd0 && n > (!addr[CDF_AW-1] ? 4'd3 : !addr[CDF_AW-2] ? 4'd1 : 4'd15))
+            $fatal(1, "sym_seq %m: row %0d asked for with %0d symbols", addr, n + 1);
     always_ff @(posedge clk)
         if (!rst && first_req && l_kind == 2'd0 && wb_pend && wb_addr_r == l_addr && cdf_rd_data != {resp_cnt, resp_cdf})
             $fatal(1, "sym_seq %m: row %0d read without the write-back of the symbol before", l_addr);

@@ -139,7 +139,7 @@ async def run_tile(dut, th, dec, data, tag, stats, debug, frame_parity=0, rows=N
     dut.rh.value = TT.pack(REC_FIELDS, rec_vals(th))
     for i, row in enumerate(rows if rows is not None else M.default_rows(th.base_q_idx)):
         dut.def_we.value = 1
-        dut.def_addr.value = i
+        dut.def_addr.value = M.RTL_ROW[i]
         dut.def_data.value = row
         await RisingEdge(dut.clk)
     dut.def_we.value = 0
