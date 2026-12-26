@@ -241,4 +241,13 @@ module frame_state_w
         else if (fs_row_ready) dma_busy_q <= 1'b1;
         else if (fs_done) begin dma_busy_q <= 1'b0; dma_buf <= ~dma_buf; end
     end
+`ifndef SYNTHESIS
+    // the queue's true occupancy (the indices alone read 9 entries as 1): never more than it has
+    int occ, occ_n;
+    assign occ_n = occ + 32'(push_end) + 32'(push_blk) - 32'((fs == F_IDLE) && !q_empty);
+    always_ff @(posedge clk) begin
+        occ <= (rst || frame_start) ? 0 : occ_n;
+        if (!rst && !frame_start && occ_n > QD) $fatal(1, "frame_state_w: %0d entries in a block queue of %0d", occ_n, QD);
+    end
+`endif
 endmodule
