@@ -190,8 +190,8 @@ Built so far (branch `filter-chain`, simulation only, not in the decoder):
   first seed list and the real frames, where no sample depends on that edge: seeds where samples do were added.
 - `rtl/lf_edge.sv`: the edge decision (filtered or not, size, strength) for one position and pass, combinational,
   lf_top's logic lifted out. Checked against `lf_model` on every position of generated frames, of three Argon frames
-  where the level falls back to the neighbour's, and of six inter frames dumped from the `dec_inter_lr` suite
-  (`tb/lf_edge_vec.py`, `tb/vectors/lf_edge_inter`); five deliberate faults each fail in one of the three suites.
+  where the level falls back to the neighbour's, and of six inter frames of our own streams
+  (`tools/gen_filter_vectors.py`, `tb/lf_edge_vec.py`, `tb/vectors/lf_edge_inter`); five deliberate faults each fail in one of the three suites.
 - `rtl/lf_feed.sv`: walks a band's blocks, reads mode info and transform sizes from `mi_store` and the block from
   the row store one clock ahead, keeps the left and top neighbours, and hands `lf_stream` the block with both
   strengths. With it the stage needs nothing but what the decoder has. `rtl/lf_stage_tb_top.sv` + `tb/test_lf_stage.py`
@@ -231,8 +231,8 @@ that fail:
 - `rtl/cdef_stream.sv`: the stage for the luma plane, first cut (the plan below, with the block's steps in sequence:
   about 18 clocks an 8x8 block). Its test (`tb/test_cdef_stream.py`) feeds the deblocked picture in `lf_stream`'s
   order, answers the skip and cdef_idx reads, and requires every luma sample once and equal to `cdef_model`: frame 0
-  of four real streams (suite `cdef_stream_unit`) and six inter frames dumped by `dec_inter_lr` (`tb/cdef_vec.py`,
-  `tb/vectors/cdef_stream_inter`, suite `cdef_stream_inter`: 837 skipped blocks, blocks without a cdef_idx, blocks
+  of four real streams (suite `cdef_stream_unit`) and six inter frames of our own streams (`tools/gen_filter_vectors.py`, `tb/cdef_vec.py`,
+  `tb/vectors/cdef_stream_inter`, suite `cdef_stream_inter`: 1,825 skipped blocks since 2026-12-26 (837 before), blocks without a cdef_idx, blocks
   where the fourth skip flag decides). Five deliberate faults fail; the two about unfiltered blocks only on the inter
   frames.
 - The same module takes a chroma plane (`luma = 0`): its CDEF block is one 4x4 block wide and / or high by the
@@ -243,7 +243,7 @@ that fail:
   38,647 LUTs (direction search 10,218, line filter 16,951).
 - Look-ahead: inside a block column the next block's rows, direction search, skip flags and parameters are
   prepared during the current block's eight lines, so luma blocks follow each other every eight clocks. Measured
-  on the six inter frames with the input never held back: 10.6 clocks an 8x8 block including each column's start
+  on the six inter frames of then with the input never held back: 10.6 clocks an 8x8 block including each column's start
   (the first block in sequence, the carried rows read and saved): about 6 luma samples a clock on these small
   pictures, where a band is only 8 or 16 blocks high. `cdef_stream_fmt` adds 4:4:4 and 4:2:2 frames.
 - A test bug worth remembering: the test's stand-in for `mi_store` answered in the same clock instead of the next.
