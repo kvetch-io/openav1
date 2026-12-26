@@ -24,10 +24,17 @@ behind a clean timing summary, and two images decoded wrongly for two days.
 | Python and shell tooling | interpreter warnings | to do | open |
 
 Vivado stops printing a message kind after 100 instances per process. Until 2026-11-16 that made every count
-below a lower bound (45 kinds were cut off in the first census). The limit is lifted for every Vivado process on the
-build machine by `~/.Xilinx/Vivado/2025.2.1/Vivado_init.tcl` (`set_param messaging.defaultLimit 1000000`); a hook
-set from `build.tcl` reaches `synth_1` and `impl_1` only, because the out-of-context runs do not exist yet when it
-is set. The census reports any kind that was still cut off, and `--gate` fails on it.
+below a lower bound (45 kinds were cut off in the first census). The limit is lifted by a
+hook in every synthesis run and in `impl_1` (`fpga/u200/msg_limit.tcl`). Until 2026-12-25 it reached `synth_1` and `impl_1` only:
+the out-of-context runs, the decoder's among them, did not exist yet when `build.tcl` set it. `create_ip_run` now makes them first.
+Shown on a small block design with one generated test module: before, two kinds cut off at 100 in the module's run; with it none, 160 and 256
+lines. No image has been built with it yet.
+
+The build machine's `~/.Xilinx/Vivado/2025.2.1/Vivado_init.tcl`, written for the same purpose in November, was never read: Vivado
+2025.2.1 looks in `~/.Xilinx/Vivado/2025.2/` and in `~/.Xilinx/Vivado/` (tested with a file in each of the three places). A Vivado
+script outside this flow therefore needs its own `set_param messaging.defaultLimit 1000000`.
+
+The census reports any kind that was still cut off, and `--gate` fails on it.
 
 ## Owners
 
@@ -71,7 +78,7 @@ The rest is read on the first build without the cut-off; the waivers are by sign
   build. Two older images (k8b2990-4aa4490, k8b2890-6009c0a) name some of them: `mv_stack` `cand_w[0]` and `[7]` (twice a 5-bit length),
   `blk_ctx` `u_h4[5]` (a transform side is at most 16 units) and `a_msk2[6]` (the sum inside the neighbour mask; no mask register
   in the netlist has a constant input). For `cdef_stream` and `recon_top`: **not identified, rests on the bit-exact card
-  runs**. What is known: the `cdef_stream` ones are 4-bit values that are multiples of 4, the `recon_top` ones low bits that are 0
+  runs**. What is known: the `cdef_stream` ones are 4-bit values, all but one wholly constant and a multiple of 4, the `recon_top` ones low bits that are 0
   and one constant 16; no RTL name leads there. The waiver takes only such invented names, so a port of the RTL that turns
   constant stays open.
 - **Synth 8-13161 / 8-5730**, memory without a load: the second copy of `lf_info` in the two chroma `mi_store`s. Only luma's second read
