@@ -205,7 +205,7 @@ package syn_pkg;
         logic [3:0]  pal_uv;                   // (colours: sh.pal)
         logic        is_inter;                 // inter block or intra block copy (use_intrabc)
         logic        intrabc;                  // use_intrabc
-        logic signed [17:0] mv_row;            // Mv[0] in 1/8 luma samples (integer for intrabc)
+        logic signed [17:0] mv_row;            // Mv[0] in 1/8 luma samples (integer for intrabc; 0, 0 there: the vector is not allowed, the block has no source)
         logic signed [17:0] mv_col;
         // inter blocks (5.11.23 .. 5.11.33); zero otherwise
         logic        skip_mode;

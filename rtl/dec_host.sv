@@ -31,7 +31,7 @@
 //                       {16'hACE5, TE} (an image without them: a count), 97 clocks lost to late bytes, 104 + e engine e's own, 112 + e its lateness
 //   0x1E8 ERR       R   what went wrong since the last frame start (or reset), one sticky bit a cause; the host reads it when
 //                       the frame has ended and its rows are written (AV1-21, docs/damaged-streams.md). The stream: 0 a Golomb
-//                       length past the specification's 20, 2 a tile outside the build's limits (superblock size, chroma
+//                       length past the specification's 20, 1 an intra block copy vector it forbids, 2 a tile outside the build's limits (superblock size, chroma
 //                       format, tile columns) or outside a frame, 3 an inter feature reconstruction does not have. The bus:
 //                       4 a reference read, 5 a frame-state load, 6 a motion-projection read, 7 a picture row's write,
 //                       8 a sideband write, 9 a CDF save's write. The host: 10 the tile FIFO overflowed or took a push with

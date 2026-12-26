@@ -6,7 +6,7 @@ an address, a beat and its strobes stand still until taken; each burst gets the 
 one, and one answer; no address appears after the reset. Then: the status is busy until the last answer and idle within
 IDLE clocks of it, no row or save is reported done, no byte is written by a flush after the reset but the beat already on
 the channel, and the next job, started at once, writes every byte of its lines once, nothing else, and is reported done once.
-QUIT_STEP=n: every nth clock only; QUIT_JOBS=row,side ..: these jobs."""
+QUIT_STEP=n: every nth clock only, from another one for each speed; QUIT_JOBS=row,side ..: these jobs."""
 import os
 import random
 import cocotb
@@ -205,7 +205,8 @@ async def quit_anywhere(dut):
             length = await whole(job, 0, pk, port, f"{job} {speed}: alone")
             ks = range(0, length + 3) if job != "save" else [*range(180), *(range(length - 60, length + 3) if speed == "fast" else ())]   # the save: 1,501 rows of the same
             b = 0
-            for k in ks[::STEP]:
+            ks = list(ks)
+            for k in sorted({*ks[list(SPEEDS).index(speed)::STEP], *ks[-12:]}):   # the last states, one clock each, always
                 what = f"{job}, {speed} memory, reset after {k} clocks"
                 port.clear(); port.rng = random.Random(1000 + k); d0 = dict(done)
                 await begin(job, b)

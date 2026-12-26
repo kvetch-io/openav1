@@ -969,8 +969,8 @@ async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
                              f"k_busy={int(dut.k_busy.value)} sel_k={int(dut.sel_k.value)} tx_done={int(dut.tx_done.value)} "
                              f"sp={int(dut.sp.value)} blk_active={int(dut.blk_active.value)}")
                     raise AssertionError(f"{tag0}: hang after {blk_i} blocks / {tx_i} tx blocks (model: {len(dec.blocks)} / {len(dec.tx_recs)}); {state}")
-                if int(dut.err_golomb.value):
-                    raise AssertionError(f"{tag0}: RTL flagged unsupported syntax")
+                if int(dut.err_golomb.value) or int(dut.err_ibc.value):
+                    raise AssertionError(f"{tag0}: RTL reports an error in the stream")
                 done = int(dut.tile_done.value)
                 if bp:
                     tile_end = tile_end or done
