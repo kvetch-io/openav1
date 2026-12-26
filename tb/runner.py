@@ -190,6 +190,11 @@ if os.environ.get("MVW") == "1":
     sources += [ROOT / "tb" / "mv_mem_full.sv", ROOT / "tb" / "mv_win_check.sv"]
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ", "-Wno-lint"] + (["-DMVW_STACK_TB"] if top == "mv_stack_tb" else []) + (["-DMVW_DEC"] if top in ("dec_top", "dec_host") else [])
     build_dir = build_dir.parent / (build_dir.name + "_mvw")
+# COL_PROBE=1: tb/col_probe.sv bound into dec_top: when each superblock is complete and how the filter chain crosses a band's columns,
+# col_probe.txt in the run directory, read by tools/chain_model.py (K60-257)
+if os.environ.get("COL_PROBE") == "1":
+    sources.append(ROOT / "tb" / "col_probe.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":
