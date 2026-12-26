@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--out FILE]
+"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--gb m=N,..] [--out FILE]
 
 The chip clock as a merge check (K60-189, WF-49; rule of 2026-12-05: every changed module gets a block-level
 Nangate45 synthesis before it goes on `next`). For the RTL modules <ref> changes against --base (default: the merge
@@ -77,18 +77,18 @@ NUMBERINGS = (None, 10000000)
 TOL = 0.04
 WORSE = 0.01            # --second if-worse: the first numbering's loss, in ns or gates, that asks for the second
 WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
-# ramq reservations (GB): the highest peak of the block in ramq's ledger up to 2026-12-24 plus a quarter, 2 at least.
-# That is yosys. OpenROAD and OpenSTA run after it in containers ramq does not count, and stay below it: recon_top 6.6
-# against 11.7 to 14.4, fc_plane 2.4 against 17.7, tile_syntax 1.3 against 2.6 (anonymous memory, sampled every 3 s).
-# Until then recon_top reserved 50, itx2d 30 and the small blocks 8, and a batch's checks held the image and the gate back.
-GB = {'fc_top': 35, 'fc_plane': 22, 'cdef_stream': 20, 'recon_top': 24, 'cdef_row': 18, 'itx2d': 8, 'mc_lane': 8, 'itx_unr': 5, 'tile_syntax': 5,
-      'mc_filt': 6, 'lr_stream': 3}
-GB.update(dict.fromkeys("""ipred lf_stream blk_syntax mv_mem blk_ctx lr_sgr_f lr_sgr_ab lr_wiener_v lr_wiener_h sr_stream
-    warp_setup cfl mv_stack itx_row coef_rd msac sym_path sym_seq rec_fifo ev_store pace_cnt pal_syntax lr_syntax lf_edge lf_feed
-    lf_filt cdf_store""".split(), 2))
+# ramq reservations (GB): the block's peak in ramq's ledger x 1.4, 1 at least (2026-12-26). That is yosys; OpenROAD and
+# OpenSTA run after it in containers ramq does not count, and stay below it (recon_top 6.6 against 11.7 to 14.4).
+# The peaks are those of the RTL since a3b6b67. Before it (K60-234) CDEF took far more: fc_top 25.9 (now 8.4), fc_plane 17.7
+# (4.2), cdef_stream 15.7 (2.2). A check against an older commit gives them by hand: --gb fc_top=35,fc_plane=22,cdef_stream=20.
+# A job killed at its ceiling (1.25 x the reservation) is queued once more by ramq itself, with 1.5 x the reservation.
+GB = {'cdef_row': 18, 'recon_top': 13, 'fc_top': 12, 'fc_plane': 6, 'itx2d': 6, 'itx_unr': 5, 'mc_filt': 4, 'mc_lane': 4,
+      'cdef_stream': 3, 'ipred': 3, 'tile_syntax': 3, 'blk_syntax': 2, 'blk_ctx': 2, 'lf_stream': 2, 'lr_stream': 2}
+GB.update(dict.fromkeys("""cdf_store cfl coef_rd edge_line ev_store fc_rstore frame_state_w lf_edge lf_feed lr_bstore lr_sgr_ab
+    lr_syntax lr_wiener_h lr_wiener_v msac mv_mem mv_stack pace_cnt pal_syntax rec_fifo sym_path sym_seq warp_setup""".split(), 1))
+GB_UNKNOWN = 4          # a block without a measured peak
 DEFAULTS = '(defaults)'
 NOT_AT = "NOT AT THE DECODER'S PARAMETERS"
-GB_UNKNOWN = 8          # a block without a measured peak
 TAG = f'p{os.getpid()}'       # this check's own checkouts, ramq names and run directories
 out_lines = []
 checkouts = []
@@ -233,8 +233,10 @@ def main():
     ap.add_argument('--name-prefix', default='cc-', help='ramq job names start with this (a fork uses its own)')
     ap.add_argument('--tol', type=float, default=TOL); ap.add_argument('--out')
     ap.add_argument('--second', choices=('always', 'if-worse'), default='always', help='when to run the second numbering')
+    ap.add_argument('--gb', default='', help='memory reservations in place of the table: fc_top=35,fc_plane=22')
     ap.add_argument('--lib', default='nangate45')
     ARGS = a = ap.parse_args()
+    GB.update((x.split('=')[0], float(x.split('=')[1])) for x in a.gb.split(',') if x)
     try:
         sha = git('rev-parse', '--short=7', a.ref + '^{commit}')
         base = git('rev-parse', '--short=7', (a.base or git('merge-base', 'main', a.ref)) + '^{commit}')
