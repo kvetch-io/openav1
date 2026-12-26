@@ -232,26 +232,41 @@ all start columns; whole-sample chroma (half-sample chroma adds 2, 2 and 22 cloc
 | luma size | today's loader | row store, aligned runs only | row store, any four groups | DRAM, one plane at a time | DRAM, three planes in flight |
 |---|---:|---:|---:|---:|---:|
 | 8 x 8 | 428 | 36 | **31** | 176 | 80 |
-| 16 x 16 | 768 | 69 | **59** | 208 | 112 |
-| 64 x 64 | 4,824 | 519 | **495** | 464 | 368 |
+| 16 x 16 | 768 | 69 | **59** | 208 | 128 |
+| 64 x 64 | 4,824 | 519 | **495** | 496 | 432 |
 
-- Today: (h + 7) rows of 4 + groups + words clocks. The 428 for 8 x 8 beside the measured mean of 480 over all sizes is the
-  only check the model has.
+- Today: (h + 7) rows of 4 + groups + words clocks. Checked against the card below.
 - Row store: rows x reads a row, plus 5 clocks a plane to start and drain.
 - DRAM: 48 clocks of latency (measured on the U200, 2026-11-02; a chip's is not known), plus 2 clocks a row, 3 for rows 64
-  wide. The wait until an old row is flushed (`hold_ibc`) is not in it.
+  wide and for every row past the 16th (16 rows on the way in 48 clocks). The wait until an old row is flushed (`hold_ibc`) is not in it.
 - Not in any column: the filter run after the fetch, the other states of the block machine, and waits for the port or bank.
 
 **Several DRAM copies in flight: the engine can, the block machine does not.** `ref_fetch` accepts a request as soon as its
-address side is idle and has up to 16 rows on the way; every further 8 x 8 copy would add some 32 clocks, not 80. But
+address side is idle and has up to 16 rows on the way; every further 8 x 8 copy would add
+some 48 clocks (its 16 rows), not 80. But
 `recon_top` hands block copies over one at a time and waits in `B_MC_FETCH` for each plane. `B_MC_INIT` also waits
 until the block before is finished. Inter blocks go through a run queue instead; block copies should too. AV1 allows it: a source
 lies at least 256 luma samples behind the current superblock (docs/intrabc-window.md) or in an earlier superblock row, so
 the last few blocks are never a source. What limits it then are the two patch buffers and the 16 rows.
 
-**To measure before building:** how many of the 23,300 copies reach rows older than the store. The shadow counts such reads
-already (`older than the row store`). Test streams on atium: `~/ctc/ivf-desk/try-allintra4-ibc1.ivf` for simulation,
-`Desktop-aom-ibc-intra.ivf` there for the card.
+**A whole frame** (`tools/ibc_fetch_model.py`; frame 0 of `~/ctc/ivf-desk/try-allintra4-ibc1.ivf`, 3840 x 2160, 128 x 128
+superblocks; the copies are counted by the syntax model, `tools/mc_census.py`, the clocks are the MODEL above with each
+copy's own position). The store holds two superblock rows here. Of 23,331 copies **13,191 (57 %) reach older rows**, nearly
+all of them (12,971) with every row.
+
+| | from the store | from DRAM | together, M clocks |
+|---|---:|---:|---:|
+| today's loader (five rows of fb0), model | | | 11.26 |
+| ... measured on the card | | | 11.2 |
+| row store; DRAM one plane at a time, as today | 0.42 | 2.43 | **2.85** |
+| row store; a copy's three planes in flight | 0.42 | 1.20 | **1.62** |
+| row store; copies queued one behind the other | 0.42 | 0.78 | **1.20** |
+
+The model meets the measured figure for today's loader; the other lines have no such check. **DRAM is now the larger part, so
+three planes in flight belong in step 3. Copies through the run queue can be a later step**: they save another 0.4 M here.
+Two things could change that order: a DRAM latency above 48 clocks, which weighs on the first two DRAM lines once per
+plane or copy, and the wait for an old row's flush (`hold_ibc`), which is in no line and which this clip will meet often.
+Both can be measured in simulation with step 3.
 
 **Yes, steps 2 to 4 can be proven by a shadow comparison**: both stores alive, `$fatal` on the first sample that differs.
 
