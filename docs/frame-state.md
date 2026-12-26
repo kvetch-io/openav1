@@ -177,6 +177,24 @@ faster than that once a write takes some tens of clocks to be answered. Two faul
   end to the next one's start. The host polls it once for 0 and resets for the next frame, and the reset empties
   `frame_state_w`. Now it includes `fs_owed`, the rows still in there.
 
+Both end in a wrong picture, in simulation (`tb/axi_mem.py` `TS_AXI_HOLD="m_axi_:b=1/200"`, each write response 1 to 200
+clocks late; the same clip, delays and seed with the change are identical in every frame compared):
+
+| Fault | Clip | What is lost | Then |
+|---|---|---|---|
+| queue overflow | 128x640, flat with small moving squares (`dec_host_statelate`) | 64 to 192 motion-field cells of frame 1 | frame 3: 8,226 to 11,350 samples wrong |
+| idle between rows, host polling every clock | the same kind, 64x640 | 128 to 192 cells of frames 1 and 2 | frame 3: 543 to 1,081 samples wrong |
+
+How near a real frame comes (1920 and 3840 wide, 320 lines, one tile, `FBX = 12`): with write responses of about 49 to 144
+clocks the last row is written 63,000 clocks or more before the picture's last flush ends. With 49 to 348 the second frame
+at 1920 had one row left at that point and wrote it 24,500 to 26,000 clocks later; one row alone kept the old bit up, two
+would not have. The lower threshold cost nothing on the 1920-wide clips (two frames each, responses at once and 1 to 48
+clocks late: the same clock at the end). The write channel itself does cost once it is slow: between the two settings the
+3840-wide inter frame went from 355,000 to 373,000 clocks, one burst at a time, each waiting for its answer.
+
+`FS_STATUS` bit 0 also covers a CDF save from its START on (`sv_pend`); before, it was 0 for a clock when the save began.
+Bit 1 (a write answered with an error) is read by the host since the same day, where it waits for bit 0.
+
 The bits the host waits for, and what each covers (read for the same kind of gap; none found in the others):
 
 | Bit | Set / clear | Between two pieces of work |
