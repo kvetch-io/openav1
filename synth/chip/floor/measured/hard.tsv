@@ -1,0 +1,8 @@
+# part	netlist cells	instances after layout	s to clock tree	peak GB	core um2	utilisation	needed ns with clock tree	run (atium ~/chip/k196, commit of docs/chip-layout.md)
+cfl	11120	13700	144	1.20	36538	0.549	1.565	hb_cfl
+ip	214139	244000	2736	3.26	742535	0.507	2.080	hb_ipred
+itx	288084	333000	3214	3.87	1139534	0.518	2.071	hb_itxs
+mc	304464	342000	2545	3.99	2399168	0.504	2.079	hb_mcs
+lb	335947	376000	3495	4.31	2676266	0.504	2.166	hb_lb
+ylf	88817	119000	1688	2.13	962282	0.527	2.147	hb_lf0
+ylr	130386	157000	1350	2.52	1620987	0.510	2.486	hb_lr0t

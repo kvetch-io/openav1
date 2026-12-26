@@ -101,8 +101,8 @@ initialize_floorplan -utilization 50 -aspect_ratio 1 -core_space 2 -site $::env(
 make_tracks
 place_pins -hor_layers metal3 -ver_layers metal2
 if {$::env(PL_MACROS) eq "1" && [llength $mck] > 0} {
-    # Sized memory abstracts (bin/chip_synth.sh --macro-um2): packed in rows from the bottom of the core, tallest
-    # first, 4 um apart, and fixed there; the cells go in what is left (above them). A floorplan of the simplest
+    # Sized memory abstracts (bin/chip_synth.sh --macro-um2): packed in rows from the bottom and the top of the core,
+    # tallest first, 4 um apart, and fixed there; the cells go in what is left (between them). A floorplan of the simplest
     # kind, not a tuned one: OpenROAD's macro placer (rtl_macro_placer) ends with signal 11 on these flat netlists
     # (coef_rd, 2026-12-06).
     set block [ord::get_db_block]
@@ -111,17 +111,25 @@ if {$::env(PL_MACROS) eq "1" && [llength $mck] > 0} {
     foreach inst [$block getInsts] { set m [$inst getMaster]; if {[$m isBlock]} { lappend ms [list [$m getHeight] [$m getWidth] $inst] } }
     set ms [lsort -decreasing -integer -index 0 $ms]
     set site 380; set row 2800; set gap [expr {21 * $site}]
-    set x [$core xMin]; set y [$core yMin]; set rowh 0
+    # shelves in turn from the bottom and from the top of the core, the memories' pin edge (their top) turned to the
+    # logic between them
+    set side 0; set x [$core xMin]; set rowh 0
+    set lo [$core yMin]; set hi [$core yMax]
     foreach e $ms {
         lassign $e h w inst
-        if {$x + $w > [$core xMax] && $x > [$core xMin]} { set x [$core xMin]; set y [expr {$y + (($rowh + 4000 + $row - 1) / $row) * $row}]; set rowh 0 }
-        $inst setLocation $x $y
+        if {$x + $w > [$core xMax] && $x > [$core xMin]} {
+            set step [expr {(($rowh + 4000 + $row - 1) / $row) * $row}]
+            if {$side == 0} { set lo [expr {$lo + $step}] } else { set hi [expr {$hi - $step}] }
+            set side [expr {1 - $side}]; set x [$core xMin]; set rowh 0
+        }
+        if {$side == 0} { $inst setLocation $x $lo } else { $inst setLocationOrient MX; $inst setLocation $x [expr {$hi - $h}] }
         $inst setPlacementStatus FIRM
         set x [expr {$x + (($w + $gap + $site - 1) / $site) * $site}]
         if {$h > $rowh} { set rowh $h }
     }
-    puts "place.tcl: [llength $ms] macros fixed, up to y [ord::dbu_to_microns [expr {$y + $rowh}]] um of core [ord::dbu_to_microns [$core yMin]] .. [ord::dbu_to_microns [$core yMax]] um"
-    if {$y + $rowh > [$core yMax]} { error "place.tcl: the macros do not fit in the core" }
+    if {$side == 0} { set lo [expr {$lo + $rowh}] } else { set hi [expr {$hi - $rowh}] }
+    puts "place.tcl: [llength $ms] macros fixed, up to [ord::dbu_to_microns $lo] um from the bottom and from [ord::dbu_to_microns $hi] um to the top of core [ord::dbu_to_microns [$core yMin]] .. [ord::dbu_to_microns [$core yMax]] um"
+    if {$lo > $hi} { error "place.tcl: the macros do not fit in the core" }
     # no cell rows under a macro or within 4 um of one: cells left in the channels between macros could not be
     # legalised (tile_syntax, 2026-12-06: DPL-0036)
     cut_rows -halo_width_x 4 -halo_width_y 4
@@ -179,6 +187,17 @@ if {$::env(PL_ROUTE) eq "1"} {
     global_route -end_incremental -verbose -allow_congestion -congestion_iterations 10 -congestion_report_file $out/place_congestion.rpt
     estimate_parasitics -global_routing
     stage route "global route, after repair_timing" [areas]
+}
+if {[info exists ::env(PL_HARDEN)] && $::env(PL_HARDEN) eq "1"} {
+    # The finished block for a run one level up (K60-196): its outline with pins and blockages, its timing model with
+    # the clock tree inside, and the netlist and placement it stands for. The port paths come back into the analysis
+    # first, or the model would have no arcs from and to the pins.
+    if {$::env(PL_RETARGET) ne "0"} { unset_path_exceptions -from $ins; unset_path_exceptions -to [all_outputs] }
+    write_abstract_lef -bloat_occupied_layers $out/block.lef
+    write_timing_model -library_name $::env(RP_TOP) $out/block.lib
+    write_verilog $out/block.v
+    write_def $out/block.def
+    puts $f "hardened: block.lef block.lib block.v block.def"
 }
 close $f
 close $rf

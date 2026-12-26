@@ -386,6 +386,48 @@ working macro placer (memories in a ring or a block, logic in a compact region, 
 logic), and a memory model with real access times. That is step 1 of the hierarchical flow below, and it is
 **not done**. Every figure in the table is therefore **logic placed as if the memories had no area**.
 
+## Memories timed by their shape (K60-235, 2026-12-25, commit 6009c0a)
+
+Every figure above gives each memory the same 0.305 ns access. `synth/chip/sram_lib.py` can now give each one an access
+time, a setup and an area by its shape (`shape:<ns per mm>` in place of the access time; the fit and the assumptions
+are in `shape_model`). The whole decoder, same netlist (`netlist_rd.v` of `~/chip/decoder-nangate45-6009c0a`), before
+layout, OpenSTA with pin loads:
+
+| memory model | slowest memory, clk to q | decoder clock (`clk` group) | worst block |
+|---|---:|---:|---|
+| flat 0.305 ns | 0.305 ns | 2.454 ns, 407 MHz | `u_itx` |
+| by shape, wire 0.15 ns/mm | 1.129 ns | 2.454 ns, 407 MHz | `u_itx` |
+| by shape, wire 0.30 ns/mm | 1.564 ns | 2.523 ns, 396 MHz | `lr_stream` `u_v` (4 endpoints over 2.5 ns) |
+
+- The memories do not set the clock before layout. The frame memory's `clk2x` memories need 0.72 to 0.81 ns of a
+  half period, which a 2.454 ns clock gives (1.227 ns).
+- **Their area does set the die: 291 mm2 as built**, against 6.1 mm2 of cells. The array density is fakeram45's; the
+  factors for second ports (1.3 and 2.0) are assumed, and without them the figure is about half. K60-240 looks at
+  what can shrink.
+- Not in these figures: the wires between a memory and its logic, which is what the floorplan (K60-236) decides.
+- Runs: atium `~/chip/k196/sta-shape-0.15`, `-0.30`, by `~/chip/k196/run_sta.sh`.
+
+## Blocks hardened for the decoder's layout (K60-238, 2026-12-25)
+
+Each block is cut out of the decoder's netlist of 6009c0a with the decoder's parameters, placed with its clock tree and
+written out as a LEF and a Liberty file for the top (`bin/chip_harden.sh`). Nangate45, worst setup path, register to
+register, no global routing. "By shape": the memories have the outline and the access time of their shape (0.30 ns/mm).
+
+| block | ns | MHz | hold slack ns | cell and memory area mm2 | utilisation | memories | run (`~/chip/k196/hb-*`) |
+|---|---:|---:|---:|---:|---:|---|---|
+| cfl | 1.565 | 639 | 0.070 | 0.020 | 0.55 | none | `hb_cfl` |
+| itx2d | 2.071 | 483 | 0.027 | 0.590 | 0.52 | by shape | `hb_itxs` |
+| mc_filt (luma) | 2.079 | 481 | 0.086 | 1.210 | 0.50 | by shape | `hb_mcs` |
+| ipred | 2.080 | 481 | 0.075 | 0.377 | 0.51 | none | `hb_ip` |
+| luma deblocking | 2.147 | 466 | 0.097 | 0.507 | 0.53 | by shape | `hb_lf0` |
+| chroma motion lane (`u_lb`) | 2.166 | 462 | 0.083 | 1.348 | 0.50 | by shape | `hb_lb` |
+| luma loop restoration | 2.486 | 402 | 0.047 | 0.827 | 0.51 | by shape | `hb_lr0t` |
+
+The slowest is loop restoration: its path starts at a register beside the memory of the carried lines and ends in the
+vertical filter. K60-241 (batch 30) takes that memory out of the path; the block has not been placed again since. With its
+memories as points the same block read 2.108 ns, so a figure without memory outlines is not to be used here. Not hardened
+yet: CDEF, the tile engine's parser, the chroma planes of the filters (they change in batch 30 and the memory steps).
+
 ## The decoder's clock after placement: a range
 
 What is measured, in the order it bounds the decoder:

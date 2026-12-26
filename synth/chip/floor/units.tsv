@@ -1,0 +1,47 @@
+# unit	instances (path under dec_host; the longest path that holds a cell or macro owns it)	what
+host	.	register shell, stream FIFOs
+top	u_dec	dec_top: glue between the parts
+fb0	u_dec.g_fb0_uram.u_fb	picture ring reconstruction writes and reads
+fb2	u_dec.g_fb2_uram.u_fb2	final-picture ring
+mi_y	u_dec.u_mi	block information for luma's filters
+mi_u	u_dec.g_mi[1].u_mi	the same, U
+mi_v	u_dec.g_mi[2].u_mi	the same, V
+rs	u_dec.u_rs	the filter chain's row store
+el	u_dec.u_el	line above a superblock row
+fo	u_dec.u_fo	filter chain output to the final-picture ring
+fsl	u_dec.g_fsl.u_fsl	frame state loader
+pj	u_dec.g_fsl.u_pj	motion field projection
+fsw	u_dec.g_fsw.u_fsw	frame state writer
+wrc	u_dec.u_w_rc	write strobe register
+fc	u_dec.u_fc	filter chain: shared part
+yglue	u_dec.u_fc.g_p[0].u_pl	luma chain: glue
+yfeed	u_dec.u_fc.g_p[0].u_pl.u_feed	luma chain: block feed
+ybc	u_dec.u_fc.g_p[0].u_pl.u_bc	luma chain: restoration converter
+ybs	u_dec.u_fc.g_p[0].u_pl.u_bs	luma chain: restoration boundary store
+yff	u_dec.u_fc.g_p[0].u_pl.u_ff	luma chain: line FIFO
+ylf	u_dec.u_fc.g_p[0].u_pl.u_lf	luma deblocking
+ycdef	u_dec.u_fc.g_p[0].u_pl.u_cdef	luma CDEF
+ylr	u_dec.u_fc.g_p[0].u_pl.u_lr	luma loop restoration
+ysra	u_dec.u_fc.g_p[0].u_pl.u_sra	luma super-resolution, picture lines
+ysrb	u_dec.u_fc.g_p[0].u_pl.u_srb	luma super-resolution, boundary lines
+uchain	u_dec.u_fc.g_p[1].u_pl	U chain, whole
+vchain	u_dec.u_fc.g_p[2].u_pl	V chain, whole
+rc	u_dec.u_rc	reconstruction: glue, its FSM and blends
+itx	u_dec.u_rc.u_itx	inverse transform
+ip	u_dec.u_rc.u_ip	intra prediction
+cfl	u_dec.u_rc.u_cfl	chroma from luma
+ws	u_dec.u_rc.g_ws.u_ws	warp setup
+qm	u_dec.u_rc.u_qm	quantiser matrices (ROM)
+mc	u_dec.u_rc.g_inter.u_mc	luma motion compensation filter
+rf	u_dec.u_rc.g_inter.u_rf	luma reference fetch
+ff	u_dec.u_rc.g_inter.u_ff	intra block copy fetch
+lb	u_dec.u_rc.g_inter.u_lb	chroma motion lane (filter and fetch)
+te	u_dec.u_ts	tile engines: glue, merge of the engines
+ts0	u_dec.u_ts.g_e[0].u_ts	tile engine 0
+ts1	u_dec.u_ts.g_e[1].u_ts	tile engine 1
+ts2	u_dec.u_ts.g_e[2].u_ts	tile engine 2
+ts3	u_dec.u_ts.g_e[3].u_ts	tile engine 3
+eq0	u_dec.u_ts.g_e[0]	event store and record queue 0
+eq1	u_dec.u_ts.g_e[1]	event store and record queue 1
+eq2	u_dec.u_ts.g_e[2]	event store and record queue 2
+eq3	u_dec.u_ts.g_e[3]	event store and record queue 3

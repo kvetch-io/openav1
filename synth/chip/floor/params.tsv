@@ -1,0 +1,29 @@
+# name	value	source
+cell_growth	1.106	measured: cell area after repair_design / as synthesised, decoder 32dbc94 (repair_summary.txt, macros' 100 um2 each taken out)
+cell_util	0.50	step 1: every block hardened at 0.50 to 0.55 closed with it (docs/chip-layout.md); not tried higher
+macro_util	0.80	ASSUMED: share of an area full of macros that is macro (channels, pin rows). Step 1's packer reached 0.5 with cells beside it
+array_ns_per_mm	0.30	only for the access time of a large memory; the area does not depend on it (sram_lib.py)
+channel_um	100	CHOICE: free strip between two parts, for the wires that cannot pass over a block. With 20 the estimate of `trial` had 0.7 % of the grid over its tracks, with 100 it has 0.4 %
+edge_um	60	ASSUMED: ring for power and pins
+inside_loose	0.25	ASSUMED: a wire ends a quarter of the half perimeter inside a loose part, that is halfway to its middle
+inside_array	0.50	a memory array's farthest macro, from the middle of the side it is reached from: half its half perimeter
+inside_hard	0.0	the way inside a hardened block is in the block's own timing once its pins sit where the plan puts them
+aspect_max	2.5	ASSUMED
+static_weight	0.15	ASSUMED, search only: registers written before a frame (hst) may take a clock more, so their wires count less
+comb_weight	5	CHOICE, search only: a signal that comes out of logic counts this many times more, it has less of the clock left
+late_weight	2e7	CHOICE, search only: um of wire that a crossing 1 ns over the first target counts as
+ns_per_mm	0.140	model: tools/chip_wire.py, metal5 / metal6, BUF_X8 every 1.0 mm: wires that go around the hardened blocks
+ns_per_mm_top	0.060	the same model, metal7 / metal8, one BUF_X16 every 3 to 4 mm: wires that pass over them
+detour	1.2	ASSUMED: routed length over Manhattan distance
+skew_ns	0.10	ASSUMED: skew between two blocks and jitter (step 1's trees: 0.01 to 0.08 inside a block)
+clock_ns	3.03	the bar of docs/chip-clock.md (330 MHz, typical corner)
+clock2_ns	2.50	400 MHz: about the decoder's reach before layout (407 MHz)
+tracks_m5	3571	tracks a mm of width, pitch 0.28 um (tech LEF)
+tracks_m6	3571	the same
+tracks_m7	1250	pitch 0.8 um (tech LEF)
+tracks_m8	1250	the same
+clock_pin_at	0.5	where on the south edge the clock comes in, share of the width: ASSUMED
+route_kb	20	step 1: 17 to 20 kB an instance with global routing (docs/chip-layout.md), the upper end
+share_m56	0.50	ASSUMED: share of metal5 / metal6 tracks the top gets where no hardened part is
+share_m78	0.60	ASSUMED: the same of metal7 / metal8, everywhere (the rest: repeaters' vias, clock, power's way down)
+m56_over_macros	1	REQUIRED of the blocks: share of a hardened part's memory area over which metal5 / metal6 are left to the top. fakeram45's own wiring ends at metal4; no block with memories has been routed yet

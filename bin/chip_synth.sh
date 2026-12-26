@@ -2,7 +2,7 @@
 # The decoder (or one module of it) synthesised for a chip standard-cell library with open-source tools, for gate
 # counts, memories and a pre-layout clock estimate (K60-178, docs/chip-figures.md):
 #   bin/chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR]
-#                     [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]]
+#                     [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]]
 #                     [-G NAME=VALUE ...]
 #   decoder     dec_host (dec_top and the register shell) with the standing image's options (FBX/FBY 12, TE 4,
 #               TPE 2, FRAME_URAM 1, FRAME_WIN 5 / 3, SB128 1, REF_RING 16, HW8 2, RCH2 1, PK10 1, ITX_UNROLL 1,
@@ -42,6 +42,10 @@
 #   --keep-nets 'NET ...'  nets OpenROAD's resizer must not touch (set_dont_touch); @macros: every net on a memory
 #               input, during the global placement only: the way round "[CRITICAL RSZ-2008] buffering pin ...: wire
 #               step options empty" with the point macros
+#   --harden    with --place: a clock tree, then the block written for a run one level up: block.lef (outline, pins),
+#               block.lib (timing model), block.v, block.def (K60-196)
+#   --macro-shape N  the memory macros get access time, setup and size by their shape (sram_lib.py shape_model, nangate45;
+#               N ns per mm of wire inside a large memory), in the repair, the timing and the placement (K60-235)
 #   --macro-um2 A  with --place: the memory macros get a size for the placement, A um2 a bit + 1000 um2 (an
 #               assumption, there is no memory compiler: synth/chip/sram_lib.py), and are placed before the cells;
 #               without it each is a 10 x 10 um point
@@ -68,12 +72,12 @@ target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; rtlim
 while [ $# -gt 0 ]; do
   case "$1" in
     --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --out) out=$2; shift 2;;
-    --autoidx) autoidx=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
+    --autoidx) autoidx=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
   esac
 done
-[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--retarget F] [--wire-length] [--macro-um2 A]] [-G NAME=VALUE ...]" >&2; exit 2; }
+[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]] [--macro-shape NS_PER_MM] [-G NAME=VALUE ...]" >&2; exit 2; }
 case "$rtlimit" in ''|*[!0-9]*) echo "chip_synth.sh: --repair-timing-limit is whole minutes (0: no limit), not '$rtlimit'" >&2; exit 2;; esac
 case "$autoidx" in *[!0-9]*) echo "chip_synth.sh: --autoidx is a whole number, not '$autoidx'" >&2; exit 2;; esac
 case "$from" in synth|repair|sta) ;; place) place=1;; *) echo "chip_synth.sh: --from is synth, repair, sta or place, not $from" >&2; exit 2;; esac
@@ -117,6 +121,11 @@ esac
 for f in $libs $techlef $sclef; do [ -f "$f" ] || { echo "chip_synth.sh: no $f (see docs/chip-figures.md, 'Libraries')" >&2; exit 1; }; done
 sha=$(git -C "$root" rev-parse --short HEAD)$(git -C "$root" diff --quiet HEAD -- rtl || echo -dirty)
 : "${out:=$HOME/chip/$target-$lib-$sha$am}"
+if [ -n "${mshape:-}" ]; then
+  [ "$lib" = nangate45 ] || { echo "chip_synth.sh: --macro-shape is fitted for nangate45 only" >&2; exit 2; }
+  [ -z "$macroum2" ] || { echo "chip_synth.sh: --macro-shape or --macro-um2, not both" >&2; exit 2; }
+  c2q=shape:$mshape
+fi
 mkdir -p "$out"
 # the decoder's sources: the U200 build's list (fpga/u200/build.sh --sources) less the FPGA shell (fpga/u200/*: the
 # Verilog wrappers and the XPM-FIFO DDR bridge), plus the URAM288 stand-in and the sanity circuits (synth/chip/sanity.sv)
@@ -289,7 +298,7 @@ if [ $place = 1 ]; then
   echo "place (OpenROAD) on $nl at $period ns, clock tree $cts, global route $route, retarget $retarget, macros ${macroum2:-points}, timing-driven $td"
   dock -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/$mlef" -e RP_LIBS="$clibs /w/macros.lib" \
     -e PL_NETLIST=/w/$nl -e RP_TOP="$top" -e RP_PERIOD="$period" -e RP_CLK_SLEW=$clkslew -e RP_DONT_USE="$dontuse" -e RP_OUT=/w \
-    -e PL_SITE=FreePDK45_38x28_10R_NP_162NW_34O -e PL_CTS=$cts -e PL_ROUTE=$route -e PL_RETARGET=$retarget -e PL_MACROS=${macroum2:+1} -e PL_TD=$td -e "PL_TDOPTS=$tdopts" -e "PL_KEEP=$keep" $image openroad -no_init -exit /s/place.tcl > "$out/place.log" 2>&1 \
+    -e PL_SITE=FreePDK45_38x28_10R_NP_162NW_34O -e PL_CTS=$cts -e PL_HARDEN=${harden:-0} -e PL_ROUTE=$route -e PL_RETARGET=$retarget -e PL_MACROS=$([ -n "$macroum2${mshape:-}" ] && echo 1) -e PL_TD=$td -e "PL_TDOPTS=$tdopts" -e "PL_KEEP=$keep" $image openroad -no_init -exit /s/place.tcl > "$out/place.log" 2>&1 \
     || { echo "chip_synth.sh: placement failed, see $out/place.log" >&2; exit 1; }
   cat "$out/place_summary.txt"
 fi

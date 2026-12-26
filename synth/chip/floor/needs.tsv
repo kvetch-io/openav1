@@ -1,0 +1,2 @@
+# Crossings whose logic changes with the memory work: the clock they need without wires. state	from	to	signals	ns	source
+s70	rs	rcg	48	1.974	docs/no-fb0.md at 1371102, row store of 4ce5f99 (K60-254): from the memory through one-hot bank selects to the blend result, before layout, small top. The same text expects some 6 % more in the whole decoder: 2.10

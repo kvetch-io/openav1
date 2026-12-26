@@ -1,0 +1,1 @@
+(V (H (H tsr:1 (H (V teg hst) tsl:1)) (H (V miu:1 (H (V pj ysr) ylf)) miy)) (H (H fb2 (V rcg (V mc lb))) (V (H (V (H ycdef ylr) (H (V ip itx) yg)) uch:2) rs)))
