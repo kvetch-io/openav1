@@ -16,7 +16,9 @@ B="FBX=10 FBY=10"; I=$PWD/streams/inter; V=$PWD/tb/vectors; N="$B TS_FRAMES=0,1,
 one tall64    ok "+cs_ds=4 +cs_fs=4 +cs_k=64 +cs_kl=64" $B TS_FRAMES=0,1 TS_IVF=$I/mf_tall_8bit.ivf
 one nat10     ok "$F" $N
 one nat10slow ok "$F +cs_slow=3" $N
-one tall128   ok "+cs_ds=3 +cs_fs=3 +cs_k=128 +cs_kl=128" $B TS_FRAMES=0,1 TS_IVF=$I/mf_tall128_8bit.ivf
+# tall128: two superblocks wide, its last band higher than a slot, so two slots each there: 4 slots, and 3 must stand still
+one tall128   ok "+cs_ds=3 +cs_fs=4 +cs_k=128 +cs_kl=128" $B TS_FRAMES=0,1 TS_IVF=$I/mf_tall128_8bit.ivf
+one tall128_three "STANDSTILL" "+cs_ds=3 +cs_fs=3 +cs_k=128 +cs_kl=128" $B TS_FRAMES=0,1 TS_IVF=$I/mf_tall128_8bit.ivf
 one ibc128    ok "+cs_slow=1" $B TS_IVF=$V/ibc_b128.ivf
 one ibc64     ok "+cs_slow=1" $B TS_IVF=$V/ibc_b64.ivf
 one marker_early     "MARKER EARLY"      "$F +cs_slow=3 +cs_fault=1" $N
