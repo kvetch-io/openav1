@@ -35,6 +35,8 @@
 #   --board-repo ~/vivado-dl/boards         directory holding au200/<ver>/ (AMD's au200_board_files zip, unpacked)
 #   --bd-only       stop after the block design is made and validated (minutes): the smoke of a change to the shell's
 #                   wiring or address map before an image is launched
+# When the standing image's options change, change the target decoder in bin/chip_synth.sh too (TPE: tools/chip_params.py):
+# the chip figures, tools/chip_check.py and the lint of the image (tools/lint_all.sh) take their parameters from there.
 # Output in ~/openav1-synth/<card>-<tag>/: the Vivado project (proj/), impl_*.rpt, and sys_wrapper.bit for JTAG
 # programming (fpga/u200/program.sh).
 set -euo pipefail

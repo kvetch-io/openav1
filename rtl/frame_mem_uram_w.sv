@@ -56,7 +56,6 @@ module frame_mem_uram_w #(
     logic [2*4*PW-1:0] b_rdata4 [4];
     logic [PW-1:0]     b_h_rdata [4];
     logic [4*PW-1:0]   b_h_rdata4 [4];
-    logic              b_h_ok [4];
     for (genvar b = 0; b < 4; b++) begin : g_bank
         logic [1:0]        b_re;
         logic [2*BX-1:0]   b_rx;
@@ -89,7 +88,7 @@ module frame_mem_uram_w #(
         frame_mem_uram_pc #(.FBX(BX), .FBY(FBY), .PW(PW), .FRAME_WIN(FRAME_WIN), .SB128(SB128)) u_m (.clk, .clk2x, .phase, .sb128,
             .re(b_re), .r_plane, .r_x(b_rx), .r_y, .rdata(b_rdata[b]), .rdata4(b_rdata4[b]),
             .we(b_we), .w_be(b_be), .w_plane, .w_x(b_wx), .w_y, .w_data(b_wd),
-            .h_plane, .h_x(bx(h_x)), .h_y, .h_rdata(b_h_rdata[b]), .h_rdata4(b_h_rdata4[b]), .h_ok(b_h_ok[b]));
+            .h_plane, .h_x(bx(h_x)), .h_y, .h_rdata(b_h_rdata[b]), .h_rdata4(b_h_rdata4[b]), .h_ok());
     end
 
     // the data comes two cycles after the request, from the bank of the request's column phase
