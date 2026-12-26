@@ -49,8 +49,8 @@ class Part:
 
 
 class Floor:
-    def __init__(f, d, state, split=False, copies=False):
-        f.dir, f.state, f.name = d, state, state + ('-split' if split else '')   # the names of tree and plan
+    def __init__(f, d, state, split=False, copies=False, pairs=False):
+        f.dir, f.state, f.name = d, state, state + ('-split' if split else '') + ('-pairs' if pairs else '')   # the names of tree and plan
         f.par = {r[0]: float(r[1]) for r in rows(os.path.join(d, 'params.tsv'))}
         on = STATES[:STATES.index(state) + 1]
         m = os.path.join(d, 'measured')
@@ -103,6 +103,8 @@ class Floor:
         for p in f.parts.values():
             f.arrays[p.master if p.master != '-' and p.kind == 'hard' else p.name].append(p.name)
         f.arrays = {v[0].rstrip('0123456789') if len(v) > 1 else v[0]: v for v in f.arrays.values()}
+        if pairs:                                            # the tile engines as two stacks of two, which the tree may put apart
+            v = f.arrays.pop('ts'); f.arrays.update({'tsl': v[:2], 'tsr': v[2:]})
         f.bundles = []
         bus = set()
         for n, a, reg, to in rows(os.path.join(m, 'bundles.tsv'))[1:]:
@@ -125,7 +127,10 @@ class Floor:
             f.split_rs()
         if copies:                                           # written over one bus: 32 bits of data, 4 enables, 10 of address, 1
             f.bundles.append((47, 'hst', 1, sorted(bus)))
-        for v in f.arrays.values():                          # and one size: the largest copy's
+        master = collections.defaultdict(list)               # and one size: the largest copy's
+        for v in f.arrays.values():
+            master[f.parts[v[0]].master if f.parts[v[0]].kind == 'hard' else v[0]] += v
+        for v in master.values():
             m = max(f.parts[n].area for n in v)
             for n in v:
                 f.parts[n].area = m
@@ -503,11 +508,12 @@ def main():
     ap.add_argument('--state', choices=STATES, default='s70'); ap.add_argument('--floor', default=os.path.join(ROOT, 'synth', 'chip', 'floor'))
     ap.add_argument('--near', action='store_true', help='search: start from the tree there is')
     ap.add_argument('--split-rs', action='store_true', help='the row store as a block a plane')
+    ap.add_argument('--pairs', action='store_true', help='the tile engines in two stacks of two')
     ap.add_argument('--copies', action='store_true', help='trial: the frame registers copied into each part, over one bus (request 5)')
     ap.add_argument('--least', type=int, default=30, help='pairs with fewer signals are left out of the tables')
     ap.add_argument('--moves', type=int, default=60000); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--starts', type=int, default=4)
     a = ap.parse_args()
-    f = Floor(a.floor, a.state, a.split_rs, a.copies)
+    f = Floor(a.floor, a.state, a.split_rs, a.copies, a.pairs)
     if a.cmd == 'trial':
         from chip_floor_trial import trial
         cmd = lambda f, a: trial(f, a.dir)

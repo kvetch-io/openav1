@@ -4,8 +4,8 @@ buffers, no clock, no power grid. It answers: do the outlines and pins fit, does
 wires get. It also prints an estimate of its own of where wires crowd (crowd). Written to <dir>: trial.lef, trial.v, trial.tcl, nets.tsv (net, driver, receivers).
 
 Pins: copies of one layout all have theirs on one side. On metal5 (left and right edges) and metal6 (top and bottom), one every PITCH um, each as near as the others leave it to
-the point of the edge closest to the net's other ends. A loose part's are spread over its area instead. A hardened part blocks metal1 to metal6 (its own wiring; metal7 and
-metal8 pass over it, metal9 and metal10 are kept for power); a loose part blocks nothing above metal4."""
+the point of the edge closest to the net's other ends. A loose part's are spread over its area instead. A hardened part blocks metal1 to metal4, and metal5 and metal6 over
+its cells (params.tsv: m56_over_macros), drawn as one piece in its middle. Metal7 and metal8 pass over it, metal9 and metal10 are kept for power. A loose part blocks nothing above metal4."""
 import collections
 import math
 import os
@@ -141,12 +141,17 @@ def trial(f, d):
     for n, a, reg, to in f.bundles:
         for _ in range(n):
             nets[f'n{i}'] = [a] + to; i += 1
-    sides = {}                                                # copies of one layout have one pin side: the one towards the die's middle
+    sides = {}                                                # copies of one layout have one pin side: the one towards most of their wires
     for v in f.arrays.values():
         if len(v) > 1:
-            dx, dy = (sum(box[q][k] + box[q][k + 2] / 2 for q in v) / len(v) - die / 2 for k in (0, 1))
+            far = collections.Counter()
+            for e in nets.values():
+                if any(q in v for q in e):
+                    far.update(q for q in e if q not in v and q != 'die')
+            n = sum(far.values()) or 1
+            dx, dy = (sum(c * (box[q][k] + box[q][k + 2] / 2) for q, c in far.items()) / n - sum(box[q][k] + box[q][k + 2] / 2 for q in v) / len(v) for k in (0, 1))
             tall = len({box[q][0] for q in v}) == 1           # stacked: a side that no copy hides from another
-            sides.update({q: ('L' if dx > 0 else 'R') if tall else ('B' if dy > 0 else 'T') for q in v})
+            sides.update({q: ('L' if dx < 0 else 'R') if tall else ('B' if dy < 0 else 'T') for q in v})
     at = spots(box, die, nets, [q for q in box if f.parts[q].kind == 'loose'], sides)
     g = lambda v, p: round(round(v / p) * p, 3)
     pins = collections.defaultdict(list)
@@ -163,8 +168,12 @@ def trial(f, d):
                 way = 'OUTPUT' if nets[n][0] == q else 'INPUT'
                 o.write(f'  PIN {n}\n    DIRECTION {way} ;\n    USE SIGNAL ;\n    PORT\n      LAYER metal{5 if k in "LRA" else 6} ;\n        RECT {r[0]:.3f} {r[1]:.3f} {r[2]:.3f} {r[3]:.3f} ;\n    END\n  END {n}\n')
             o.write('  OBS\n')
-            for m in range(1, 7 if f.parts[q].kind == 'hard' else 5):
+            for m in range(1, 5):
                 o.write(f'    LAYER metal{m} ;\n      RECT 1.5 1.5 {w - 1.5:.3f} {h - 1.5:.3f} ;\n')
+            if f.parts[q].kind == 'hard':                     # metal5 and metal6 are the part's own over its cells: a middle piece of the size of its memories' rest
+                k = math.sqrt(1 - f.par['m56_over_macros'] * f.parts[q].macro_um2 / f.parts[q].area)
+                for m in (5, 6):
+                    o.write(f'    LAYER metal{m} ;\n      RECT {max(1.5, w * (1 - k) / 2):.3f} {max(1.5, h * (1 - k) / 2):.3f} {min(w - 1.5, w * (1 + k) / 2):.3f} {min(h - 1.5, h * (1 + k) / 2):.3f} ;\n')
             o.write(f'  END\nEND b_{q}\n')
         o.write('END LIBRARY\n')
     with open(os.path.join(d, 'trial.v'), 'w') as o:
