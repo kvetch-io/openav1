@@ -314,7 +314,7 @@ async def load_after_load(dut):
             await RisingEdge(dut.clk)
             await ReadOnly()
             if int(dut.u_dec.def_we_i.value):
-                rows[int(dut.u_dec.def_addr_i.value)] = int(dut.u_dec.def_data_i.value)
+                rows[HR.M.MAP_ROW[int(dut.u_dec.def_addr_i.value)]] = int(dut.u_dec.def_data_i.value)
     cocotb.start_soon(loader())
     for a, v in ((HR.R_LD_CFG, 2), (HR.R_LD_CDF_HI, 0)):
         await ax.write(a, v)
