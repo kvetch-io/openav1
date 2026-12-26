@@ -20,16 +20,17 @@ out=${OPENAV1_SYNTH_OUT:-$HOME/openav1-synth}/$top-$tag
 # generics the block takes, in the convention of tb/runner.py: FBX/FBY = log2 pixels, ML2R/ML2C = log2 4x4 units
 generics=""
 grep -q "parameter int FBX" "$root/rtl/$top.sv" && generics="$generics -generic FBX=$fbx -generic FBY=$fby"
-grep -q "parameter int ML2R" "$root/rtl/$top.sv" && generics="$generics -generic ML2R=$((fby - 2)) -generic ML2C=$((fbx - 2))"
+grep -q "parameter int ML2R" "$root/rtl/$top.sv" && generics="$generics -generic ML2R=$((fby - 2))"
+grep -q "parameter int ML2C" "$root/rtl/$top.sv" && generics="$generics -generic ML2C=$((fbx - 2))"
 generics="$generics$extra"
 mkdir -p "$out"
 # rtl in dependency order; keep in step with the dec_top entry of tb/runner.py (packages first, leaves before users)
 files="cdf_map_pkg tx_tables_pkg blk_tables_pkg q_tables_pkg syn_pkg scan_rom cdf_def cdf_store msac sym_seq sym_path coef_rd blk_ctx
-       pal_ctx pal_syntax mv_mem mf_band seg_band mv_stack blk_syntax lr_syntax tile_syntax itx_pair itx_lvl itx_unr itx_row itx2d ipred cfl qm_rom
+       pal_ctx pal_syntax mv_mem mf_band seg_band mv_stack ibc_valid blk_syntax lr_syntax tile_syntax itx_pair itx_lvl itx_unr itx_row itx2d ipred cfl qm_rom
        mc_tables_pkg mc_filt ibc_here ibc_fetch ref_fetch rf_axi_mux mc_lane warp_setup frame_mem_w edge_line frame_mem_uram frame_mem_uram_pc frame_mem_uram_w recon_top cdef_pkg lr_pkg mi_store frame_state_w fs_load mf_project ev_store pace_cnt rec_fifo tile_engines sram_1r1w lf_cbuf lf_filt lf_edge lf_feed lf_stream lf_stage_tb_top cdef_row cdef_dir cdef_str cdef_stream lr_wiener_pkg lr_wiener_h lr_wiener_v lr_sgr_ab lr_sgr_f lr_stream lr_bconv lr_bstore lr_stage_tb_top sr_stream fc_lfifo fc_plane fc_top fc_rstore fc_out dec_top"
 # -t dec_host: the AXI-Lite register file + DMA engine around dec_top (its sources plus itself), e.g. for a
 # whole-decoder netlist replay of a window configuration, where only dec_host's engine can drive flush_done.
-[ "$top" = dec_host ] && files="$files dec_host"
+[ "$top" = dec_host ] && files="$files axi_rd_guard dec_host"
 sources="$here/frame_mem_$fm.sv"                                   # bb: black box (default); pr: place-and-route stand-in
 mkdir -p "$out/stubs"
 for f in $files; do

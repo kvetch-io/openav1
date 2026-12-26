@@ -223,8 +223,12 @@ run pal_ctx_unit       python tb/runner.py pal_ctx          # the palette colour
 run ev_store_unit      python tb/runner.py ev_store         # the deep event / block-record store: filled, wrapped, every event out in order (K60-202)
 run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters against a model: every rule, and the clocks a two-stage decoder loses to late bytes (K60-230 / K60-232)
 run coef_top_unit      python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
-run mv_mem_unit        python tb/runner.py mv_mem           # the motion-info memory vs a clock-by-clock model: the written bitmap's registered reads (K60-184), lookups beside writes, clears beside fills, resets
-run mv_stack_unit      MVS_SEEDS=200 python tb/runner.py mv_stack_tb test_mv_stack   # find_mv_stack vs tb/tile_model.py on synthetic frames, 5,854 calls; prints clocks a call (the bench was in no suite until K60-209)
+run mv_mem_unit        python tb/runner.py mv_mem           # the motion stores vs a map of the frame: random and directed walks, the fill of a superblock's last block running into the next superblock, tile and row (K60-252)
+run mv_stack_unit      MVW=1 MVS_SEEDS=200 python tb/runner.py mv_stack_tb test_mv_stack   # find_mv_stack vs tb/tile_model.py on synthetic frames, 5,854 calls; prints clocks a call (the bench was in no suite until K60-209)
+run frame_state_w_unit    FSW_SEED=1 python tb/runner.py frame_state_w           # the motion-field / segment-id sideband writer behind a slow DMA: words, rows, the block queue's bound (AV1-22)
+run frame_state_w_unit128 SB128=1 FSW_SEED=2 python tb/runner.py frame_state_w
+run axi_rd_guard_unit  python tb/runner.py axi_rd_guard test_axi_rd_guard   # reads offered or in flight at a soft reset (AV1-21)
+run ibc_valid_unit     python tb/runner.py ibc_valid test_ibc_valid   # the block copy vector's rule against the specification's text (AV1-21)
 # TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-231: 45,459, 308,399 and, inter, 1,901,475; K60-41: 53,884, 348,723, 2,460,038)
 run tile_syntax_plain  TS_CLK_MAX=47000 TS_SCREEN=0 TS_SEEDS=12 python tb/runner.py tile_syntax
 run tile_syntax_screen TS_CLK_MAX=316000 TS_SCREEN=1 TS_SEEDS=24 python tb/runner.py tile_syntax
@@ -244,7 +248,15 @@ run dec_top_small_ip8  IP_LANES=8 TS_SEEDS=12 python tb/runner.py dec_top
 # rings; TS_RB: the working CDF store read back through the registers after the tile
 run dec_host_gen       FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,17,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
 run dec_host_gen_ip8   IP_LANES=8 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,17,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
+# the frame-state sideband (AV1-22): switched off, bit 0 of FS_STATUS must still fall; its last write of a frame answered with an error, bit 1 must show it
+run dec_host_fsoff     TS_FS_OFF=1 TS_FRAMES=0 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/state_late_8bit.ivf,$PWD/streams/inter/inter2a_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_fsberr    TS_FS_BERR=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_SEEDS=7,20,8 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_svberr    TS_SV_BERR=0 TS_FRAMES=0,1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter   # a failed CDF save: ERR bit 9 goes with the next frame start and stays away (AV1-21)
+# the sideband far behind reconstruction (BUG-83): 128x640, large flat blocks and a few small moving ones, write responses 1 to 200
+# clocks late, the card's fetchers and transform engine; with the block queue's old threshold it stops at 9 entries of 8 in frame 1
+run dec_host_statelate TS_AXI_HOLD=m_axi_:b=1/200 TS_FRAMES=0,1 TS_AXI_STALL=0 ITX_UNROLL=1 REF_RING=16 HW8=2 RCH2=1 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/state_late_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_gen_tall  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_SEEDS=28,32 TS_W=128 TS_H=320 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gen_holds FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_SEEDS=28 TS_W=128 TS_H=448 TS_PERF_RECON=1 TS_NEED_HOLD=1 python tb/runner.py dec_host test_dec_host_inter   # superblocks held for 27,706 clocks: the counter of their events reads 14, not 27,439 (AV1-25)
 # inter streams through dec_host (registers, sequencer, flush; references = the flushed pictures, as on the board): tb/test_dec_host_inter.py
 # reconstruction slowed down (+te_slow) so that the engine runs far ahead and waits for a free colour-map slot (K60-213)
 run dec_host_palslots  TS_PLUSARGS="+te_slow=600" FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/synth/screen_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
@@ -306,19 +318,21 @@ runsh argon_features   SHARDS=8 TS_NOMODEL=1 FBX=12 FBY=9 TS_IVF="$AIVFS" python
 # inter_mask2: inter blocks over 64 samples with a residual (wide_inter in the OK line, 11; the others here have none), the
 # only ones whose transform-size walk has several max-tx units
 IIVFS=$(for s in 10046 10001 10041 8854; do echo -n "$ARGON/test$s.obu,"; done; echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf,$PWD/streams/inter/inter_mask2_8bit.ivf")
-run tile_syntax_inter  TS_CLK_MAX=1960000 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
+# MVW=1: every read of the motion stores against their window and against the full-size store of before K60-252
+# (tb/mv_win_check.sv, docs/motion-stores.md); no measurable time (inter 375 s of processor time with it, 381 without)
+run tile_syntax_inter  MVW=1 TS_CLK_MAX=1960000 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
 # one engine takes two tiles in turn (TPE = 2, docs/eight-columns.md, K60-179): each pair against its tiles alone, record
 # by record; then with a starved byte feed and every register that is not listed as kept overwritten at each switch
 PIVFS="$ARGON/test1350_10519_8249.obu@0-1,$ARGON/test10111.obu@3,$ARGON/test10299.obu@4"
-run tile_pair          TPE=2 TS_PAIR=ends TS_TWIN=1 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
-run tile_pair_scrub    TPE=2 TS_PAIR=ends TS_SCRUB=1 TS_FEED_GAP=1,60 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+run tile_pair          MVW=1 TPE=2 TS_PAIR=ends TS_TWIN=1 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+run tile_pair_scrub    MVW=1 TPE=2 TS_PAIR=ends TS_SCRUB=1 TS_FEED_GAP=1,60 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
 # a superblock row that ends with a skipped block, whose context reset still writes when the next row's clear comes (BUG-78);
 # without added feed gaps, which hide it
-run tile_pair_rowend   TPE=2 TS_PAIR=ends TS_FRAMES=4 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" python tb/runner.py tile_syntax
+run tile_pair_rowend   MVW=1 TPE=2 TS_PAIR=ends TS_FRAMES=4 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" python tb/runner.py tile_syntax
 # the parser against a reconstruction side that takes records at once, or late, with gaps in the bytes, and tiles started in
 # the clock after the one before (K60-231: the simulation checks of what runs beside the walk are only near their limits then)
-run tile_syntax_bp     TS_FAST_START=1 TS_BP=104,ack=95,sb=5,feed=30,pal=40 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
-run tile_pair_bp       TPE=2 TS_PAIR=ends TS_FAST_START=1 TS_BP=103,ack=30,sb=60,feed=5 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+run tile_syntax_bp     MVW=1 TS_FAST_START=1 TS_BP=104,ack=95,sb=5,feed=30,pal=40 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
+run tile_pair_bp       MVW=1 TPE=2 TS_PAIR=ends TS_FAST_START=1 TS_BP=103,ack=30,sb=60,feed=5 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
 # the same inside the decoder: dec_top with two engines of two tiles on tile rows of two to four columns, every way the
 # host could pair them, each picture and each lane's CDFs against the model (tb/test_dec_pairs.py; docs/eight-columns.md
 # section 13). _screen: palettes in both tiles of a pair and loop restoration, two superblocks a column; _inter and _tall:
@@ -348,7 +362,7 @@ run dec_host_inter_argon_unroll ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URA
 run dec_host_superres_ref FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_FRAMES=5,6 TS_IVF="$ARGON/test8776_5417_882.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_superres_ref8 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_FRAMES=2,3,4 TS_IVF="$ARGON/test8899.obu" python tb/runner.py dec_host test_dec_host_inter
 # loop-restoration records of a picture taller than 16 units of 64 lines, parsed far ahead of the filter (BUG-76: 195 samples
-# differed with 16 rows of records): 64x1088, one tile, whole 64x64 blocks without coefficients
+# differed with 16 rows of records): 64x1088, one tile, whole 64x64 blocks without coefficients; made by tools/gen_lr_tall.py
 run dec_host_lr_rows FBX=9 FBY=11 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/tb/vectors/lr64x1088.ivf" python tb/runner.py dec_host test_dec_host_inter
 # stage B (docs/frame-state.md: the card loads / saves the frame state itself) with the host's 10-buffer pool and recycling rule
 # (TS_POOL): test5439 is the stream whose state areas aliased on the card (2026-11-01), test47 the multi-tile-row one
@@ -399,6 +413,18 @@ runsh dec_host_segband_slow FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 F
 # last byte) name it within minutes, where the defaults (6.4 M and 512 M clocks) outlast the step's time (K60-228).
 # te4_tall: inter frames whose context tile is not on the lane of its column number.
 run host_lanes_unit    python3 tools/host/test_lanes.py
+# a frame given up while a row is flushed, then a good one (docs/damaged-streams.md, AV1-21): the wait after the soft reset, alone and in dec_host
+run host_reset_unit    python3 tools/host/test_reset.py
+run dec_host_bad_abort FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad
+run dec_host_bad_nowait FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_CLEAN=0 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad   # the same with a host that does not wait
+run dec_host_quit      QUIT_STEP=4 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 python tb/runner.py dec_host test_dec_host_quit   # a soft reset at every phase of the writers' bursts
+run dec_host_bad_golomb FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_GOLOMB=3 BAD_NEED_ERR=1 BAD_W=64 BAD_H=64 BAD_CASES=random:1 python tb/runner.py dec_host test_dec_host_bad   # a length of 20 bits decodes, one of 21 is an error the host reads at the frame's end
+run dec_host_bad_copy  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$ARGON/test4596.obu" BAD_CASES=leak:1,leak:9,leak:23 BAD_NEED_ERR=2 python tb/runner.py dec_host test_dec_host_bad   # a forbidden block copy vector shows nothing of the frame before
+run dec_host_bad_copymix FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$PWD/tb/vectors/ibc_b64.ivf" BAD_CASES=tail:3 BAD_LIMIT=2000000 BAD_NEED_ERR=2 BAD_NEED_COPY=1 python tb/runner.py dec_host test_dec_host_bad   # refused and allowed block copies in one frame (2 and 5 in the model)
+run dec_host_inter_ibc SB128=1 TE=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$(for t in 9411 648 7589 1157 1105 4331_4344 1523_6742_5518 305_1904_8462; do echo -n "$ARGON/test$t.obu,"; done)" python tb/runner.py dec_host test_dec_host_inter   # valid block copies: bit-exact, and no error bit
+run dec_host_rdberr    TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # failed reference reads in frames one behind the other, no soft reset: ERR bit 4 for each, and only for them (AV1-21)
+run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)
+run host_recover_unit  python3 tools/host/test_recover.py # a frame the decoder gives up is lost, the next one is right (AV1-21)
 run host_pace_unit     python3 tools/host/test_pace.py    # decode.py --perf-recon over an image with the pace counters and one without (K60-230)
 run dec_host_lanes_gen TS_IDLE_MAX=1000 TS_DONE_MAX=1000 FIFO_LW=1 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_SEEDS=6,8 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_lanes   SHARDS=2 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_IVF="$SEGS/te4_tall_8bit.ivf@0-1,$SEGS/te4_tall_8bit.ivf@1-3,$SEGS/te4_tall_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter

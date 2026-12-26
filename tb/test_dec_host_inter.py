@@ -9,6 +9,14 @@ The frame sequence follows tb/seq_model.py (inherited CDFs through the DEF windo
 field through the band registers, slot table and ref_frame_idx through 0x400 / 0x600). Frames the window build
 cannot take (sb128, 4:4:4 / 4:2:2, several tile columns, intra block copy) and frames outside TS_FRAMES are
 decoded by the model only; a reference the RTL did not produce is loaded into the AXI memory at a slot address.
+TS_FS_POLL / TS_FS_POLLS: clocks between two reads of FS_STATUS at the frame's end (50) and how many of them (2000).
+TS_RD_BERR=n[,m]: every reference read of these frames (counted as decoded here) is answered SLVERR, with the right data, and
+there is no soft reset after them: ERR bit 4 must be up at the end of each of them and 0 at the end of the frame behind (AV1-21).
+TS_SV_BERR=n: the last write of the n-th frame's CDF save is answered SLVERR; ERR bit 9 must be up at that frame's end and
+until the next start, 0 right after it and at the next frame's end (AV1-21).
+TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
+it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_CFG[0] = 0; streams of one frame, or
+TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
 Env: TS_IVF=a.obu[,b.obu] and / or TS_SEEDS=n[,n] with TS_W, TS_H (generated one-frame streams), TS_FRAMES, TD_DEBUG.
 """
 import json
@@ -20,6 +28,7 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, Timer
 from cocotb.utils import get_sim_time
+FS_OFF = os.environ.get("TS_FS_OFF") == "1"
 CLK_NS = 10                                                  # Clock(dut.clk, 10, unit="ns") below
 
 import dec_host_tb as TH                                     # noqa: E402
@@ -73,9 +82,11 @@ def block_at(blocks, hdr, plane, x, y):
     return "no block"
 
 
-async def cdf_save(ax, dut, cdf_area, engine, tag, stats):
+async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None):
     """Stage B: engine `engine`'s CDF rows to cdf_area (START_SAVE), right after the context tile's row."""
     await write_seq(ax, HR.sv_regs(cdf_area, engine))
+    if mem is not None:                                      # TS_SV_BERR: this save's last write is answered with an error
+        mem.bad_write = cdf_area + HR.CDF_AREA_BYTES - 1
     await ax.write(R_START, HR.START_SAVE)
     for _ in range(20000):
         stv = await ax.read(HR.R_FS_STATUS)
@@ -84,8 +95,25 @@ async def cdf_save(ax, dut, cdf_area, engine, tag, stats):
         await ClockCycles(dut.clk, 20)
     else:
         raise AssertionError(f"{tag}: the CDF save never finished (FS_STATUS 0x{stv:08x})")
-    assert not (stv & HR.FS_SV_ERR), f"{tag}: the CDF save reported a write error"
+    assert bool(stv & HR.FS_SV_ERR) == (mem is not None), f"{tag}: CDF save: FS_STATUS 0x{stv:08x}, write answered with an error: {mem is not None}"
+    if mem is not None:
+        mem.bad_write = None
+        stats["sv_bad"] = stats.get("sv_bad", 0) + 1
     stats["sv_frames"] = stats.get("sv_frames", 0) + 1
+
+
+RD_BERR = [int(v) for v in os.environ.get("TS_RD_BERR", "").split(",") if v]
+
+
+async def err_seq(ax, stats, when, err=None):
+    """TS_SV_BERR: ERR from the end of the frame with the failed save to the end of the next one, looked at as a whole."""
+    err = await ax.read(HR.R_ERR) if err is None else err
+    seq, k = stats.setdefault("err_seq", []), int(os.environ["TS_SV_BERR"])
+    if stats["frames"] in (k, k + 1) and (seq or when == "end"):
+        seq.append((when, hex(err)))
+    if len(seq) == 4 and when == "end":
+        want = [("end", "0x200"), ("before start", "0x200"), ("after start", "0x0"), ("end", "0x0")]
+        assert seq == want, f"ERR around the frame start after a failed CDF save: {seq}, not {want}"
 
 
 async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, deblocked=None, blocks=None, visible=True):
@@ -94,6 +122,19 @@ async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, debloc
     seq, layout, total = dma_regs(hdr, base, visible=visible)
     st = await ax.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, 40_000_000, tag)
     assert not (st & DMA_ERR), f"{tag}: DMA error flag (DMA_STATUS 0x{st:08x})"
+    err = await ax.read(HR.R_ERR)                            # the frame's held error bits: a valid stream has none (AV1-21)
+    err &= ~(1 << 8 if "TS_FS_BERR" in os.environ else 0)       # that run's own bad write: looked at when the sideband is done
+    if RD_BERR:
+        want = 0x10 if stats["frames"] in RD_BERR else 0
+        stats.setdefault("rd_err", []).append(hex(err))
+        fst, sta = await ax.read(HR.R_FS_STATUS), await ax.read(HR.R_STATUS)
+        ax.dut._log.info(f"{tag}: ERR 0x{err:x} (due 0x{want:x}), STATUS bit 2 {sta >> 2 & 1}, FS_STATUS bit 8 {fst >> 8 & 1}")
+        stats["rd_wrong"] = stats.get("rd_wrong", 0) + (err != want)
+        err &= ~0x10                                         # judged when the frames are through, to see them all
+    if "TS_SV_BERR" in os.environ:
+        await err_seq(ax, stats, "end", err)
+        err &= ~(1 << 9)                                     # judged in the sequence
+    assert not err, f"{tag}: ERR 0x{err:x}: {[t for b, t in HR.ERR_NAMES.items() if err >> b & 1]}"
     assert not mem.errors, f"{tag}: AXI protocol errors: {mem.errors[:4]}"
     got = unpack_dma(hdr, mem.read(base, total), layout)
     bad = []
@@ -305,6 +346,11 @@ def check_perf(p, tag, decs):
     assert p["M_fetch_and_filter"] + p["M_fetch_only"] + p["M_rf_engine_idle"] in range(clocks - slack, clocks + slack), f"{tag}: fetch engine busy + idle != clocks"
     assert p["M_fetch_and_filter"] + p["M_filter_only"] + p["M_filt_idle"] in range(clocks - slack, clocks + slack), f"{tag}: filter busy + idle != clocks"
     assert p["M_filt_h_and_v"] <= min(p["M_filt_h_busy"], p["M_filt_v_busy"]), f"{tag}: both sides busy more than either"
+    n_sb = 0
+    for d in decs:
+        k = 5 if d.h.use_128x128_superblock else 4
+        n_sb += -(-(d.h.MiRowEnd - d.h.MiRowStart) >> k) * -(-(d.h.MiColEnd - d.h.MiColStart) >> k)
+    assert p["T_sb_events"] == n_sb, f"{tag}: {p['T_sb_events']} superblock events counted, the frame has {n_sb} superblocks (held by the window {p['H_fb0_window']} clocks, by the row store {p['H_row_store']})"
     own = [v for n, v in p.items() if n.startswith("P_own")]
     assert 0 < max(own) and max(own) + p["P_late"] <= p["T_tile_busy"] + 16, f"{tag}: engines' own clocks {own} and {p['P_late']} late in {p['T_tile_busy']} of the tile rows"
     assert p["P_late"] <= max(v for n, v in p.items() if n.startswith("P_late") and n != "P_late"), f"{tag}: later than every engine"
@@ -554,9 +600,12 @@ async def dec_host_inter_vs_model(dut):
             loaded_cdf = False
             cdf_area = None
             if not model_only:
-                await ax.write(R_CTRL, CTRL_RST)
-                await ClockCycles(dut.clk, 4)
-                await ax.write(R_CTRL, 0)
+                if stats["frames"] - 1 not in RD_BERR:       # (after a frame with failed reads: none, TS_RD_BERR)
+                    await ax.write(R_CTRL, CTRL_RST)
+                    await ClockCycles(dut.clk, 4)
+                    await ax.write(R_CTRL, 0)
+                for r_ in RF_READERS:
+                    r_.bad_reads = stats["frames"] in RD_BERR
                 fmt16 = th0.BitDepth > 8
                 # the card loads the frame's state itself (docs/frame-state.md): the loader reads the primary slot's areas (written by the card in earlier frames)
                 prim = slot_areas.get(ph.ref_frame_idx[ph.primary_ref_frame]) if ph.primary_ref_frame != sm.PRIMARY_REF_NONE else None
@@ -633,9 +682,17 @@ async def dec_host_inter_vs_model(dut):
                 else:
                     flush_base = FLUSH_BASE + fi_global * FLUSH_STRIDE
                 # the frame-state sideband areas (docs/frame-state.md) in the frame's own region, past any picture
-                fs_seq, fsL = HR.fs_regs(th0, flush_base + 0x1800_0000)
+                fs_seq, fsL = HR.fs_regs(th0, flush_base + 0x1800_0000, enable=not FS_OFF)
+                fs_last = fsL["seg_base"] + fsL["seg_rowb"] * th0.MiRows - 1      # the last byte of the last segment-id line
+                fs_bad = os.environ.get("TS_FS_BERR") == str(stats["frames"])
+                mem.bad_write, bad0 = (fs_last if fs_bad else None), mem.bad_writes
+                sv_bad = os.environ.get("TS_SV_BERR") == str(stats["frames"])
                 await write_seq(ax, fs_seq)
+                if "TS_SV_BERR" in os.environ:
+                    await err_seq(ax, stats, "before start")
                 await TH.pipe_start(ax, th0, n_tile_cols, flush_base, mem, clear=False, visible=not th0.allow_intrabc)
+                if "TS_SV_BERR" in os.environ:
+                    await err_seq(ax, stats, "after start")
             rows = False if loaded_cdf else (M.rows_of(ctx.cdfs) if ctx.cdfs is not None else None)   # False: the loader wrote them
             cdf_area = flush_base + 0x1C00_0000 if not model_only else None      # this frame's saved CDF rows
             pending_k = []
@@ -667,7 +724,7 @@ async def dec_host_inter_vs_model(dut):
                     if pending and th.MiRowStart != pending[0][0].MiRowStart:
                         lanes = await tile_row(pending, f"{tag} tile row {pending[0][0].MiRowStart}")
                         if ph.context_update_tile_id in pending_k and not getattr(ph, "disable_frame_end_update_cdf", 0):
-                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats)
+                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats, mem=mem if sv_bad else None)
                         pending, pending_k = [], []
                     pending.append((th, dec, data)); pending_k.append(k)
                     if k == len(tile_idx) - 1:
@@ -675,7 +732,7 @@ async def dec_host_inter_vs_model(dut):
                         if os.environ.get("TS_RB") == "1" and len(pending) == 1 and stats.get("rb_checks", 0) < 2 and not th.disable_cdf_update:
                             await TH.check_cdf_readback(ax, dec, f"{tag} tile {k}", stats)      # the working store through DEF_ADDR bit 31
                         if ph.context_update_tile_id in pending_k and not getattr(ph, "disable_frame_end_update_cdf", 0):
-                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats)
+                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats, mem=mem if sv_bad else None)
                         pending, pending_k = [], []
             # ---- the in-loop filters: the sequencer runs them, the model follows (LF in place: frame["planes"] = deblocked)
             pre = [[row[:] for row in p_] for p_ in frame["planes"]] if not model_only else None
@@ -701,16 +758,26 @@ async def dec_host_inter_vs_model(dut):
                 seq.slots[i].slot_index = i
             if not model_only and ph.refresh_frame_flags:
                 # the card's frame-state sideband against the model's saved motion field and segmentation map (7.19 / 7.20)
-                for _ in range(2000):
-                    if not (await ax.read(HR.R_FS_STATUS)) & 1:
+                for _ in range(int(os.environ.get("TS_FS_POLLS", "2000"))):
+                    fst = await ax.read(HR.R_FS_STATUS)
+                    if not fst & HR.FS_BUSY:
                         break
-                    await ClockCycles(dut.clk, 50)
+                    await ClockCycles(dut.clk, int(os.environ.get("TS_FS_POLL", "50")))
                 else:
                     raise AssertionError(f"{tag}: the frame-state sideband DMA never went idle")
+                assert bool(fst & HR.FS_WR_ERR) == fs_bad and mem.bad_writes - bad0 == fs_bad + sv_bad, \
+                    f"{tag}: FS_STATUS 0x{fst:08x} after {mem.bad_writes - bad0} writes answered with an error (sideband {fs_bad}, CDF save {sv_bad})"
+                err = await ax.read(HR.R_ERR)
+                assert err & ~((1 << 9 if "TS_SV_BERR" in os.environ else 0) | (0x10 if RD_BERR else 0)) == fs_bad << 8, f"{tag}: ERR 0x{err:x}, bad sideband write: {fs_bad}"
+                stats["fs_bad"] = stats.get("fs_bad", 0) + fs_bad
+                if FS_OFF:
+                    n_wr = sum(1 for a_ in range(fsL["mv_base"], fs_last + 1) if a_ in mem.mem)
+                    assert n_wr == 0 and fst >> 16 & 0xFF == 0, f"{tag}: sideband disabled, {n_wr} bytes written, FS_STATUS 0x{fst:08x}"
+                    stats["fs_off"] = stats.get("fs_off", 0) + 1
                 saved = seq.slots[next(i for i in range(8) if (ph.refresh_frame_flags >> i) & 1)]
                 c_refs, c_mvs = HR.fs_unpack_mv(th0, mem.read(fsL["mv_base"], fsL["mv_bytes"]), fsL["mv_rowb"])
                 bad = []
-                for y8 in range(th0.MiRows >> 1):
+                for y8 in range(0 if FS_OFF else th0.MiRows >> 1):
                     for x8 in range(th0.MiCols >> 1):
                         mr = saved.ref_frames[2 * y8 + 1][2 * x8 + 1]
                         mm = saved.mvs[2 * y8 + 1][2 * x8 + 1] if mr > 0 else (0, 0)
@@ -718,7 +785,7 @@ async def dec_host_inter_vs_model(dut):
                         if (cr != (mr if mr > 0 else 0)) or (cr and tuple(cm) != tuple(mm)):
                             bad.append((y8, x8, (cr, cm), (mr, mm)))
                 assert not bad, f"{tag}: {len(bad)} MV sideband cells differ (y8, x8, card, model): {bad[:6]}"
-                if not (getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)):
+                if not FS_OFF and not (getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)):
                     c_seg = HR.fs_unpack_seg(th0, mem.read(fsL["seg_base"], fsL["seg_bytes"]), fsL["seg_rowb"])
                     badseg = [(r, c, c_seg[r][c], saved.segment_ids[r][c]) for r in range(th0.MiRows) for c in range(th0.MiCols)
                               if c_seg[r][c] != saved.segment_ids[r][c]]
@@ -769,6 +836,7 @@ async def dec_host_inter_vs_model(dut):
                 pf = await read_perf(ax)
                 check_perf(pf, tag, decs)
                 stats["perf_frames"] = stats.get("perf_frames", 0) + 1
+                stats["hold_clocks"] = stats.get("hold_clocks", 0) + pf["H_fb0_window"] + pf["H_row_store"]
                 stats["late_clocks"] = stats.get("late_clocks", 0) + pf["P_late"]
                 stats["perf_mc_frames"] = stats.get("perf_mc_frames", 0) + (1 if pf["B_MC_STRIP2"] else 0)
                 if debug or os.environ.get("TS_PERF_PRINT") == "1":
@@ -777,6 +845,10 @@ async def dec_host_inter_vs_model(dut):
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
     # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
     assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
+    assert os.environ.get("TS_NEED_HOLD") != "1" or stats.get("hold_clocks"), "TS_NEED_HOLD: no superblock was held by the window, the count of their events shows nothing"
+    assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
+    assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"
+    assert "TS_FS_BERR" not in os.environ or stats.get("fs_bad") == 1, "TS_FS_BERR: no frame of that number was decoded here"
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build
     # reported OK with frames 0, model_only 9)
     assert stats["frames"] > 0, f"no frame was decoded by the RTL ({stats['model_only']} model only): the build does not take these streams"

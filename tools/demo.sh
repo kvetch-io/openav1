@@ -33,14 +33,14 @@ TS_NOMODEL=1 TS_STAGE=lr SIM_FAST=1 TS_REF_DIR="$REF" TS_DUMP="$OUT" TS_IVF="$ST
   python tb/runner.py dec_top > "$LOG" 2>&1 &
 pid=$!
 # progress: the testbench logs each tile and each frame; echo those lines as they appear
-tail -n0 -F "$LOG" 2>/dev/null | grep --line-buffered -oE "$name[^:]*: (tile done in ~[0-9]+ cycles|pipelined filters finished ~[0-9]+ cycles after the last tile|identical to dav1d .*\]\))|FAIL .*" &
+tail -n0 -F "$LOG" 2>/dev/null | grep --line-buffered -oE "$name[^:]*: (tile done in ~[0-9]+ cycles|the filter chain finished ~[0-9]+ cycles after the last tile|identical to dav1d .*\]\))|FAIL .*" &
 tp=$!
 wait $pid || { kill $tp 2>/dev/null; echo; echo "decode FAILED, see $LOG"; exit 1; }
 sleep 0.5; kill $tp 2>/dev/null; wait $tp 2>/dev/null || true
 t1=$(date +%s)
 echo
 tile=$(grep -oE "tile done in ~[0-9]+" "$LOG" | grep -oE "[0-9]+$" | paste -sd+ | bc)
-tail_c=$(grep -oE "pipelined filters finished ~[0-9]+" "$LOG" | grep -oE "[0-9]+$" | paste -sd+ | bc)
+tail_c=$(grep -oE "filter chain finished ~[0-9]+" "$LOG" | grep -oE "[0-9]+$" | paste -sd+ | bc)
 size=$(grep -oE "identical to dav1d \([0-9]+x[0-9]+ bd[0-9]+" "$LOG" | head -1 | grep -oE "[0-9]+x[0-9]+ bd[0-9]+")
 W=${size%%x*}; H=${size#*x}; H=${H%% *}; BD=${size##*bd}
 px=$((W * H)); total=$((tile + tail_c))

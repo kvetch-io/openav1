@@ -1,4 +1,4 @@
-# 4K60 budget: the clock the clips need against the clock the RTL reaches (2026-12-07; standing figures and the need table of 2026-12-15, image u200-bcc90-b75c15e)
+# 4K60 budget: the clock the clips need against the clock the RTL reaches (standing figures of 2026-12-25, image u250-k8b29m90-32dbc94)
 
 The goal is 4K at 60 pictures a second on the chip this RTL describes (2026-12-04). The FPGA card is the test bench:
 it runs whole clips bit-exact and counts the clocks every frame takes. This document says what the budget is, where
@@ -19,49 +19,45 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
 
 One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
 
-## Where it stands (main 17b163d, image u200-b2690-17b163d, Nangate45; read 2026-12-24)
+## Where it stands (main 32dbc94, image u250-k8b29m90-32dbc94, Nangate45; read 2026-12-25)
 
 | | k = 0 | k = 2 | k = 4 | k = 8 | mean frame | worst frame |
 |---|---:|---:|---:|---:|---:|---:|
-| 4thTTlsnjFo needs, MHz | 395 | 168 | 128 | 125 | 2.02 M clocks | 6.18 M |
-| taras-YGehldC-PA needs, MHz | 288 | 164 | 139 | 137 | 2.25 M | 4.59 M |
+| 4thTTlsnjFo needs, MHz | 386 | 180 | 128 | 126 | 2.03 M clocks | 6.04 M |
+| taras-YGehldC-PA needs, MHz | 285 | 159 | 136 | 134 | 2.19 M | 4.55 M |
 
-(`docs/checkpoints/chip.csv`, row 17b163d; both clips identical to the reference on the card, 240 and 250 pictures.
-The row before it, 33712dc, read 395 / 177 / 146 / 142 and 288 / 171 / 156 / 153. Between the two are block syntax
-in fewer clocks (K60-211, `docs/block-syntax-clocks.md`), reference patches taken eight words a clock and read by the
-filters four groups at a time (HW8 = 2, K60-94, `docs/mc-floor.md`), a tile engine that can take two tiles in turn, not yet connected
-(K60-179), and the gate and clock work of batch 25. Both images run at 90 MHz. The opening frames, which set k = 0,
-have not moved.)
+(`docs/checkpoints/chip.csv`, row 32dbc94; both clips identical to the reference on the card, 240 and 250 pictures. The row
+before it, 17b163d, read 395 / 168 / 128 / 125 and 288 / 164 / 139 / 137. Between the two: eight tile columns on four
+engines (TPE = 2, K60-179, `docs/eight-columns.md`) and the tile engine's loop in fewer clocks (K60-231, `docs/tile-engine-loop.md`), which
+these two clips hardly feel. The image runs at 90 MHz. The clocks were read a second time: in the first pass 4thTT was disturbed by
+other work on the host, see the last point.)
 
-- Reach, before layout: **392 MHz** (370), set by `u_dec/u_rc/g_ws.u_ws` (warp parameters); then the filter chain's
-  self-guided boxes at 394 and 395 and reconstruction at 401; 201 endpoints miss 400 MHz; clk2x worst path 2.236 ns.
-  The slowest tile engine is at 425. Margin at k = 4 on these two clips: **2.818** (2.379).
-- Size: **7.858 M NAND2-eq (8.524), 381,146 flip-flops (407,147)**, SRAM 274.3 Mbit (the same). The filter chain went
-  from 2.974 M to 2.393 M, reconstruction from 2.604 M to 2.465 M, the four tile engines from 1.939 M to 1.994 M. The
-  area of the memories is in neither figure.
-- **The AOM test set's 4K class** (AV1-17: 48 streams of 130 frames, each identical to dav1d on the card): worst at
-  k = 4 **206 MHz**, FoodMarket2 at 39 Mbit/s (220 on 33712dc); then NocturneDance at 45 Mbit/s 202 (228), NocturneDance
-  at libaom random access with one tile 199 (244, the worst then), TimeLapse at 41 Mbit/s 198 (214), FoodMarket2 at
-  libaom's low-delay setting 183 (218). Margin on the worst stream: **1.90** (1.52). Tables: atium
-  `~/ctc/need-130-b2690.txt`, `~/ctc/need-a1-b2690.txt`.
-- **The screen-content class sets the chip's need** (60 frames, 77 streams): worst **283 MHz** (360), MINECRAFT with
-  libaom's screen tools at 39.8 Mbit/s, so the margin there is **1.39** (1.03). Table: atium `~/ctc/need-b1-b2690.txt`.
-  Its need is **the tile engine's**. Up to the frame that sets it `~/ctc/setter.py` reads: prediction wait 38 %, waits for
-  the syntax engine 27 % (36), reconstruction's own work 18 %. Until 2026-12-25 this line went on "Prediction is now
-  its largest part"; that was wrong. The counter runs while the engine is busy with the next records, and with every prediction
-  wait gone the clip would save **at most 0.26 %** (737,244 of 278.7 M clocks over 59 frames, K60-198). The pace counters say
-  the same of frame 5 in simulation (`docs/pace-counters.md`, K60-230). Only faster engines lower this need.
-- All clocks of the 60-frame set fell 11.1 % and of the 130-frame set 10.4 %; no stream's total grew by more than 0.5 %.
-  The heaviest single frame of the test set is still 17.6 M clocks (17.9; PierSeaSide at 64 x 64 superblocks), and a
-  few streams have a slightly heavier worst frame (MINECRAFT at real-time low delay +5.6 %, FoodMarket2 +2.1 %).
-- All the waiting for a residual (`R_RESID`) is 7.2 % of the clocks of the 130-frame set and 7.5 % of the 60-frame set:
-  the most a second transform result buffer could give (K60-218).
-- Not in any figure: the 16 test-set streams with 8 x 4 tiles (refused by four tile engines; K60-179,
-  `docs/eight-columns.md`), intra block copy, and layout.
+- Reach, before layout: **407 MHz** (392), set by `u_dec/u_rc/u_itx` (inverse transform); then luma deblocking at 427, 433 and 440. No
+  endpoint misses 400 MHz (201 did); clk2x worst path 2.156 ns. Margin at k = 4 on these two clips: **3.005** (2.818).
+- **The two halves of the margin are not quite the same decoder.** The card image takes two tile columns an engine (`TPE = 2`); the
+  synthesis takes one (`TPE = 1`, `config.txt` of the run names no `TPE`; `bin/chip_synth.sh decoder` sets 2 since 2026-12-25, and chip.csv's last column says which a row is). At
+  the commit where both were synthesised the difference was small: 391 against 392 MHz, +0.3 % logic, +1.6 Mbit
+  (`docs/eight-columns.md`). It has not been measured at 32dbc94.
+- Size: **7.734 M NAND2-eq (7.858), 386,601 flip-flops (381,146)**, SRAM 276.7 Mbit (274.3). The area of the memories is in
+  neither figure; `docs/chip-memory-size.md` (K60-240, not on main yet) is the plan for them; its steps are in `docs/datasheet.md`.
+- **The AOM test set, 60 frames a stream, 165 streams with the 8 x 4 tilings among them, every one identical to dav1d on the card.** Worst
+  need at k = 4 inside the target's 40 Mbit/s: **177 MHz** (231 on 6009c0a, 283 on 17b163d), MINECRAFT with libaom's screen
+  tools; margin **2.30**. Next inside it: Tango at 36 Mbit/s 174, FoodMarket2 with 8 x 4 tiles 172. Over all: 204 MHz, FoodMarket2 at
+  40.5 Mbit/s, margin 2.00. Table: atium `~/ctc/all-u250-k8b29m90-32dbc94-merged/need.txt`.
+- **Screen content no longer sets the need by a distance**: MINECRAFT takes 2.88 M clocks a frame (3.78), EuroTruck 2.19 M (2.75).
+- **Outside the set, heavy intra block copy is slow** (K60-258): a synthetic 4K desktop with every frame intra takes 15.5 M clocks a
+  frame, 11.2 M of them waiting for the copies' fetch, against 6.9 M for the same pictures coded without it. That clip would need
+  about 819 MHz at k = 4; with copies on key frames only, 168 MHz. None of the streams above uses block copy much: libaom switches it
+  off at `--cpu-used=5`, the setting they were made with (K60-250).
+- Low-delay streams of light frames read up to 16 % more clocks than on 6009c0a (0.88 -> 1.02 M a frame at most in the mean); their need is far
+  below the worst. Whether that is the decoder or the host is not known (K60-232).
+- **The card's clocks depend on the host.** In this set 24 streams, run in the same four minutes, read up to 87 % slow; they are
+  replaced by a second pass. It began 30 s after 12 suites started to compile at once. A higher priority for the host software changes nothing.
+- Not in any figure: layout. Single blocks were placed at 9a5a3ff (`docs/chip-layout.md`), the decoder was not.
 
 ## What sets the need
 
-`tools/chip_budget.py --image u200-b2690-17b163d` (output kept in atium `~/logs/chip-budget-b2690-17b163d.txt`). It
+`tools/chip_budget.py --image u250-k8b29m90-32dbc94` (output kept in atium `~/logs/chip-budget-k8b29m90-32dbc94.txt`). It
 splits every frame's clocks into the buckets of `tools/host/perf_budget.py` and gives the need with one bucket
 removed from every frame. These are bounds: they assume no other wait grows in the bucket's place. (The two YouTube
 clips; what sets the test-set streams is in the section above.) How loose such a bound can be, MINECRAFT shows: 38 % by
@@ -70,19 +66,19 @@ pace counters `tools/host/pace.py` bounds everything behind the engines together
 
 | need at k = 4 / k = 8, MHz | 4thTTlsnjFo | taras-YGehldC-PA | share of the clip's clocks |
 |---|---|---|---|
-| today | 128 / 125 | 139 / 137 | |
-| reconstruction's own work gone | 82 / 78 | 61 / 59 | 44.1 % / 62.4 % |
-| waits for inter prediction gone | 106 / 68 | 118 / 95 | 46.0 % / 31.3 % |
-| waits for the syntax engines gone | 127 / 125 | 139 / 137 | 0.3 % / 0.3 % |
-| idle clocks no counter names gone | 127 / 125 | 138 / 136 | 0.6 % / 0.4 % |
-| mode-info writer, outside holds, tail (each) | 121 to 125 | 134 to 137 | 3.3 % or less each |
+| today | 128 / 126 | 136 / 134 | |
+| reconstruction's own work gone | 88 / 84 | 64 / 62 | 40.6 % / 59.5 % |
+| waits for inter prediction gone | 114 / 69 | 115 / 90 | 46.7 % / 32.9 % |
+| waits for the syntax engines gone | 126 / 124 | 135 / 133 | 1.2 % / 0.4 % |
+| idle clocks no counter names gone | 127 / 125 | 135 / 133 | 0.7 % / 0.4 % |
+| mode-info writer, outside holds, tail (each) | 121 to 125 | 129 to 133 | 4.2 % or less each |
 
 Which frames set it (the frame where cum clocks / ((i + 1 + k) T) is largest):
 
-- **4thTT at k = 4 is the average of its first 152 frames** (work 43 %, prediction waits 48 %), at k = 8 of the whole
-  clip. Its opening frames set only k = 0 and k = 2 (frame 0 alone 6.2 M clocks, work 97 %).
-- **taras at k = 4 and k = 8 is the average of nearly the whole clip** (254 frames: work 63 %, prediction waits
-  31 %).
+- **4thTT at k = 4 is the average of its first 152 frames** (work 39 %, prediction waits 48 %), at k = 8 of the whole
+  clip. Its opening frames set only k = 0 and k = 2 (frame 0 alone 6.0 M clocks, work 96 %).
+- **taras at k = 4 and k = 8 is the average of nearly the whole clip** (254 frames: work 60 %, prediction waits
+  32 %).
 
 The text from here to the end of this section was written on earlier images (7654384, b75c15e) and has not been
 redone since.
@@ -104,28 +100,31 @@ So there are two different things to shorten:
    edge preparation 6.1 %, residual add 5.3 % of the clocks; over taras's first five, intra prediction 24.5 %,
    inverse transform 17.0 %, edge 12.4 %, add 11.2 %.
 
-## The levers, in the order the table gives
+## The levers
 
-| lever | what it shortens | state |
-|---|---|---|
-| sign pass over the non-zero coefficients (K60-195) | syntax: 4thTT frame 1 15.05 M -> 12.98 M clocks in the whole decoder, simulation, bit-exact | on `next`, not yet on the card |
-| the vertical sides not held while the transform side works (K60-194) | prediction waits: the model said 172 k / 176 k clocks a frame; measured 13 k / 11 k (0.4 %) on two whole frames | built on a branch, not merged: not worth it |
-| per-block overhead off the block's path | prediction waits: 100 k / 59 k a frame by the same model, unconfirmed | needs a whole-frame simulation before it is believed |
-| three or four blocks in flight | prediction waits: 252 k to 308 k a frame by the same model, unconfirmed | a redesign of the block and transform FSMs; needs a measured bound first |
-| the filter chain's pace: luma CDEF, 11.5 clocks an 8x8 block as built (K60-31, K60-120) | the 1.50 M floor: the need of light streams, 15 to 18 frames of the two heavy clips | measured, no design |
-| engines side by side (K60-176) | syntax on the heavy frames: the four engines take turns today | sized (`docs/entropy-floor.md`, D), not designed |
-| block syntax: the MV stack wait, the clocks around `all_zero` (entropy-floor F) | syntax | measured states, no design |
-| dequantisation, inverse transform, intra prediction (K60-43, K60-135) | work on the heavy frames | candidates priced in `docs/batch8-ranking.md` in the old terms |
+The table of 2026-12-07 that stood here is in git at 8695cce. What became of its rows:
 
-Reach has its own list: the tile engine's `u_lr` and `u_msac` (370, 386 MHz), `u_rc` (389), the filter planes'
-`u_ab0` (392): K60-193.
+| lever | state on 32dbc94 |
+|---|---|
+| sign pass over the non-zero coefficients (K60-195) | in the RTL (`coef_rd`) |
+| engines side by side (K60-176) | built as a deep store behind each engine (`rtl/ev_store.sv`, K60-202) |
+| more than two blocks in flight | built: `NBQ = 4` (`docs/prediction-lookahead.md`) |
+| block syntax: the MV stack wait, the clocks around `all_zero` | two rounds built (`docs/block-syntax-clocks.md`, `docs/tile-engine-loop.md`) |
+| dequantisation, inverse transform, intra prediction | the unrolled transform (`docs/itx-fast.md`), faster intra (`docs/intra-throughput.md`) and the residual beside the prediction (`docs/recon-two-paths.md`) are in; they are still the largest share of the clocks (table above) |
+| vertical sides not held while the transform side works (K60-194) | built on a branch, 0.4 %, not merged |
+| the filter chain's pace, luma CDEF (K60-31, K60-120) | not checked for this revision |
 
-## Memory traffic (arithmetic; carries over from the old budget)
+Reach: the slowest block is the inverse transform at 407 MHz, then luma deblocking at 427 (`chip.csv`). The tile
+engine's paths that led this list on 2026-12-07 (370 and 386 MHz) are gone from it.
+
+## Memory traffic
 
 4K60 4:2:0 is 746.5 M samples a second (3840 x 2160 x 1.5 x 60). The picture is written once: 0.75 GB a second at
 8 bits, 0.94 GB a second as packed 10-bit (51 samples in 64 bytes, `docs/packed-ref.md`). Reference reads are 2 to
 3.4 times the samples written (the filters' margins and compound prediction): 1.5 to 2.5 GB a second at 8 bits, 1.9
-to 3.2 GB a second packed 10-bit. This does not depend on the decoder's clock; it sizes the DRAM interface.
+to 3.2 GB a second packed 10-bit. That is arithmetic. **Measured** on the standing image, as a lower bound: 3.39 GB a second
+for 4thTTlsnjFo and 3.15 for a-KVphGrfgQ (both packed 10-bit), 2.26 for taras-YGehldC-PA (8-bit), at 60 shown pictures a second; the
+other clips and the source are in `docs/datasheet.md`. So the arithmetic range is too low at its top. The traffic does not depend on the decoder's clock; it sizes the DRAM interface.
 
 ## What the need figure leaves out
 
@@ -134,7 +133,7 @@ to 3.2 GB a second packed 10-bit. This does not depend on the decoder's clock; i
   floor of a light frame, above).
 - The clocks are the card's, at 90 MHz with its DDR4 controller. A chip's memory has its own latency in clocks,
   which grows with the chip clock (`docs/chip-figures.md`).
-- Two clips. The other four 4K clips run on the card bit-exact but are not in the ledger's need columns.
+- The ledger `chip.csv` has two clips. The other four YouTube clips are bit-exact too, and the test set's need is in its own table.
 - The Annex E decoder model (K60-181) would state k properly; k = 4 is a working assumption.
 
 ## What real 4K streams look like (measured, small sample)

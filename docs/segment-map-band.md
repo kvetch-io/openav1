@@ -1,5 +1,7 @@
 # The segment map as a band (design, 2026-11-19)
 
+> **Built since (2026-12-25).** `rtl/seg_band.sv` and `rtl/fs_load.sv` are in the decoder; the status below is of 2026-11-20.
+
 Status: **RTL on branch seg-band, in test (2026-11-20).** Tickets under K60-39. It follows `docs/motion-field-band.md`: the segment map is the
 last whole-frame table in the tile engines.
 

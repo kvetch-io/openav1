@@ -1,6 +1,7 @@
 # How the on-chip memory gets smaller for a chip (K60-240)
 
-_Study note, 2026-12-25, on commit dc81a54. "Now" and "today" mean that commit. Step 1 has been built since (K60-242)._
+_Study note, 2026-12-25, on commit dc81a54. "Now" and "today" mean that commit. Steps 1 and 3 have been built since (K60-242, K60-244). What is left after them, with
+two tiles an engine, and what comes next: last section, "What is left"._
 
 The chip configuration of the decoder (`bin/chip_synth.sh dec_host`: `FRAME_WIN=5 FRAME_WIN2=3 SB128=1 TE=4 TPE=1`,
 pictures up to 4096 x 4096) has 274.3 Mbit of memory. (1 Mbit is 1,000,000 bits here.) Those options are the FPGA
@@ -100,8 +101,9 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
 | restoration records for the whole picture height (64 unit rows) | 7.00 | fixes the bug described below |
 
 - FPGA synthesis already removes the first 21.5 Mbit. The chip flow keeps the hierarchy, so it does not.
-- **Built (K60-242), measured with `tools/chip_check.py` against 59082b0:** the SRAM of the three stores goes from 79.38 to
-  6.75 Mbit. (79.38 and not 77.06, because BUG-76's fix had made the record ring deeper.) At Nangate45 the luma store's
+- **Built (K60-242), against 59082b0:** the SRAM of the three stores goes from 79.38 to 6.75 Mbit, measured with
+  `bin/chip_synth.sh mi_store -G ...` at each plane's parameters in the decoder (`~/chip/k242/mi-*/mems.tsv`), not with
+  `tools/chip_check.py`, which built blocks at their default sizes then. (79.38 and not 77.06, because BUG-76's fix had made the record ring deeper.) At Nangate45 the luma store's
   clock goes from 1.095 to 1.105 ns and its logic from 46 to 24 thousand NAND2 equivalents; each chroma store from 1.095
   to 1.161 ns and from 46 to 2 thousand.
 - **The filter chain that reads them keeps its clock:** `fc_top` needs 2.263 ns after the step and 2.260 before, 2,351 and
@@ -179,6 +181,11 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
 | `recon_top.mi_map` | 1.05 | 0.52 | 64 rows instead of 128 |
 | CDEF direction store in `fc_top` (`dmem1`, `dmem2`) | 0.46 | 0.23 | 32 block rows instead of 64 |
 
+**Built (K60-244).** Measured: the filter chain (`fc_top`) goes from 9.38 to 6.94 Mbit at the decoder's parameters, 2.248 to
+2.247 ns, 2,229 to 2,214 thousand NAND2 equivalents (63e8785 against 7b33c7d, one numbering a side). That holds the first and
+the last row of the table. Computed from the depths: the default CDFs save 1.11 and `mi_map` 0.52 Mbit. Together 4.07. What it
+saves in block RAM on the FPGA was not measured.
+
 These may stay as they are:
 
 - The coefficient queues (2.03 Mbit) and the event and block-record stores (2.22 Mbit). K60-201 and K60-202 made them deep
@@ -243,3 +250,90 @@ Measured on this commit through `dec_host` with the card's rings, without any ar
 3. Then step 5 before step 4: it saves more and removes a store altogether.
 4. Decide on 10 bits (step 6) before anyone generates macros.
 5. Measure short DRAM bursts before designing step 7.
+
+## What is left (2026-12-26)
+
+Memory of the chip configuration with **two tiles an engine (`TPE=2`)**, which is what gets built. Mbit, SRAM only. The ROMs
+are 1.27 more, and docs/chip-floorplan.md and docs/column-chain.md count them: their 71.0 and 31.4 are 69.7 and 30.1 here.
+
+- **A** = steps 1 and 3, both built, and `fb0` gone (step 5, being built: K60-255, K60-256).
+- **B** = A with steps 4 and 6: `mv_mem` as built (K60-252), the motion field as designed (docs/motion-stores.md), 10-bit
+  samples in `fb2`, the row store and `edge_line` (K60-247).
+- **C** = B with step 7 as drafted (docs/column-chain.md, branch k60-257-chain). A design, not built.
+
+| block | A | B | C |
+|---|---:|---:|---:|
+| final-picture store `fb2` | 42.47 | 23.59 | 2.70 |
+| `mv_mem`, four engines | 23.86 | 1.68 | 1.68 |
+| motion field, four engines | 18.87 | 2.03 | 2.03 |
+| row store `fc_rstore` | 18.87 | 15.73 | 2.46 |
+| filter chain, line stores and column buffers (12 bits) | 6.96 | 6.96 | 6.96 |
+| `mi_store`, three planes | 6.75 | 6.75 | 1.30 |
+| CDF tables: eight working copies and one default | 3.32 | 3.32 | 3.32 |
+| coefficient queues | 2.03 | 2.03 | 2.03 |
+| rest of reconstruction | 1.79 | 1.79 | 1.79 |
+| block-record queues | 1.31 | 1.31 | 1.31 |
+| event queues | 0.92 | 0.92 | 0.92 |
+| segment maps | 0.79 | 0.79 | 0.79 |
+| frame state writer | 0.67 | 0.67 | 0.67 |
+| block contexts | 0.64 | 0.64 | 0.64 |
+| `mi_map` | 0.52 | 0.52 | 0.52 |
+| host, stream queues, `edge_line` | 0.48 | 0.45 | 0.45 |
+| palette maps | 0.39 | 0.39 | 0.39 |
+| rest of the tile engines | 0.15 | 0.15 | 0.15 |
+| **sum** | **130.8** | **69.7** | **30.1** |
+
+Where the figures come from: the memory list of the whole decoder at 32dbc94 (`~/chip/decoder-nangate45-32dbc94/mems.tsv`),
+with the built blocks replaced by their own measured lists and the designed ones by the sizes in their documents. No
+list of a whole decoder in state A, B or C exists.
+The designs are not on `main` yet: docs/motion-stores.md is on branch k60-252-mvstore, docs/chip-floorplan.md on k60-236-floor.
+
+**What two tiles an engine change.** Only two memories grow:
+
+| | one tile | two tiles |
+|---|---:|---:|
+| working CDF tables | 1.48 | 2.95 |
+| the host's stream queues (`g_fifo`) | 0.14 | 0.28 |
+| `fb2`, row store, `mv_mem`, motion field | | the same |
+
+`mv_mem` and the motion field exist once an engine, whatever the tiles (measured: `tile_syntax` with `TPE=2`, 12.77 Mbit
+at 63e8785, of which 5.96 and 4.72). The other two belong to the picture.
+
+### The next three, ranked by what they still save after step 7
+
+| # | change | saves in B | saves in C | clocks a frame | what it costs |
+|---:|---|---:|---:|---|---|
+| 1 | CDF rows packed by their number of symbols | 2.26 | **2.26** | none expected | one more select in the read path; needs a chip check |
+| 2 | the filter chain's line stores at 10 bits | 0.85 | **0.85** | none | goes with K60-247 |
+| 3 | restoration records numbered one after the other | 0.37 | **0.37** | none expected | an address that depends on the picture's width |
+
+All computed. None is built or simulated.
+
+1. **CDF rows.** Every row is 246 bits wide, enough for 16 symbols. Of the 1,501 rows, 466 have two symbols and 765 have three or
+   four. Three memories of 466 x 22, 765 x 54 and 270 x 246 bits hold the same tables in 0.118 Mbit a copy and not 0.369. With
+   nine copies: 3.32 to 1.06 Mbit. The memory to read follows from the row's number. `cdf_store` alone needs 0.52 ns, so there is
+   room in it; the path through the symbol decoder is the one to check.
+2. **Line stores at 10 bits.** The four stores as wide as the picture (`lf_stream`, `cdef_stream`, `lr_stream`, `lr_bstore`) are
+   5.10 Mbit at 12 bits and about 4.25 at 10.
+3. **Restoration records.** Each plane has 64 x 64 places of 64 bits. A picture of level 5.1 has at most 8,912,896 luma samples, so
+   2,176 units of 64 x 64. Numbered one after the other they need 0.42 and not 0.79 Mbit.
+
+**Looked at, and not worth building if step 7 comes:**
+
+- **`mi_store` with filter levels.** Store the finished filter level and one flag, and not the values it is computed from: 18
+  and not 27 bits for luma, 12 and not 20 for chroma. With 64 rows as well it saves about 3.7 Mbit in B, but 0.15 in C. 64 rows look
+  possible because deblocking reads no block information above its band, only CDEF does, four rows (seen in simulation on two flat
+  frames, not proven).
+
+### If step 7 is dropped: `fb2` as a ring of 288 lines
+
+The fallback. Nothing of it is built.
+
+- **Why it works:** `fb2` has three slots of 128 lines, but a band ends 19 luma lines (15 chroma) above the row's end. If the ring
+  holds the bands' own lines, it needs 128 + 19 + 128 = 275 luma lines, so 288, and 143 chroma lines, so 144.
+- **Saves:** 10.6 Mbit in A, 5.9 in B. In C nothing: the store is already 2.7.
+- **Clocks:** none. Model over 35 frames: the chain ends at the same time, and the last sample leaves 2.2 % earlier with 128-pixel
+  superblocks and 0.7 % with 64 (`~/runs/k240/paper/band_ring.txt`).
+- **Not smaller:** 256 lines would cost 0.85 % over the seven 128-pixel frames and 3.5 % on the worst, because the last band waits.
+- **Work:** the flush must take a band's lines and not a superblock row's. Block copy waits for flushed rows (K60-255), so that hold
+  would have to count the same lines.

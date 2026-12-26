@@ -1,5 +1,7 @@
 # Batch 8 ranking: what limits 4thTTlsnjFo and taras-YGehldC-PA on u200-k4b790-5de5f28 (task 622, K60-166)
 
+> **History (2026-12-25).** Superseded by [4k60-budget.md](4k60-budget.md): the RTL and its clocks have changed since.
+
 Written 2026-12-04/05 by a sub-instance of Claw, from the card's own per-frame counters of the standing image
 (`~/measure4k/{perf,recon}_<clip>_u200-k4b790-5de5f28.csv`, the run in `~/measure4k/clips4k_u200-k4b790-5de5f28.txt`)
 and from simulations of single frames in the card's configuration. Every clock figure is at **90 MHz** (the image's

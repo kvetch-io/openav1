@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Transform-block and intra-prediction census of a stream, from the syntax model (tb/tile_model.py), for sizing the
-reconstruction stage (K60-135, docs/tx-census.md).
+reconstruction stage (K60-135, docs/itx-fast.md).
 
 The model walks the spec's residual() exactly as the tile engines do: one record per transform_block() call that
 passes the frame-edge check, in every plane. That is the unit the card's reconstruction FSM takes one at a time

@@ -1,11 +1,12 @@
-// Intra reconstruction stage: consumes the syntax decoder's block records (blk_info / blk_rec), transform-block
+// Reconstruction stage, intra and inter: consumes the syntax decoder's block records (blk_info / blk_rec), transform-block
 // records (tx_rec, with the block's non-zero coefficients popped from the engine's coefficient store: cq_pop /
 // cq_data) and palette colour maps
 // (pm_*), and produces the pre-loop-filter picture in the frame buffer (fb_*), following spec 7.11 / 7.12:
 //   per transform block, in order:  prediction  ->  dequant -> inverse transform -> add  ->  BlockDecoded update
 //     prediction = palette (7.11.4) | edge preparation (7.11.2.1, reads the frame buffer) + ipred (7.11.2)
 //                  [+ CfL (7.11.5): load the reconstructed luma region and the DC prediction, run cfl]
-// Slow-and-correct first version: one pixel (or one coefficient) per cycle or two, no overlap between stages.
+// An inter block is predicted (7.11.3) before its transform blocks are added. The stages overlap: a block's
+// transform runs while the one before is predicted or added (K60-212, K60-218: see xt below).
 // Events arrive through rec_fifo in decode order (superblock start, block record, transform blocks); a
 // transform block's record is popped when it is taken, and its coefficients are popped as they are dequantised.
 //
@@ -32,8 +33,8 @@ module recon_top
                                              //    block copy source row still in the ring is read from fb0, an older one from DDR
     parameter int REF_RING = 16,             // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
                                              //    speed on one engine; 8 closes two engines at 100 MHz on the U200, 2026-11-08)
-    parameter int HW8 = 0,                   // 1: the reference patches are written and filtered horizontally eight words a
-                                             //    cycle (ref_fetch / mc_filt / mc_lane HW8, K60-153); 0: four
+    parameter int HW8 = 0,                   // reference patches (ref_fetch / mc_filt / mc_lane HW8): 0: four words a cycle; 1: eight, written and
+                                             //    filtered horizontally (K60-153); 2: eight written, the filter still makes four groups a cycle (K60-94)
     parameter int PK10 = 0,                  // 1: both reference fetches read packed 10-bit pictures too (ref_pk10 / cur_pk10,
                                              //    ref_fetch PK10, docs/packed-ref.md, K60-164); 0: the two inputs are ignored
     parameter int RCH2 = 0,                  // 1: a read channel per fetcher (K60-162): this module's reference fetch on m_axi_*,
@@ -145,7 +146,7 @@ module recon_top
     output logic        fb4d_we,
     output logic [FBX-1:0] fb4d_x,
     output logic [47:0] fb4d_wdata,
-    // ---- inter prediction (stage 2a, docs/inter-syntax.md / the design note §8): the inter header, the reference
+    // ---- inter prediction (stage 2a, docs/code-tour.md section 4 / the design note §8): the inter header, the reference
     //      slot table (software: REF_SLOT, the slots' plane bases / strides / sizes) and the AXI read master of ref_fetch
     input  ihdr_t       ihdr,
     input  logic [20:0] ref_slot,             // slot of LAST_FRAME + i at [3i +: 3]
@@ -157,8 +158,9 @@ module recon_top
     input  logic [215:0] cur_planes,          // the current picture's flush layout, plane p: {stride[31:0], base[39:0]} at [72p +: 72]
     input  logic        cur_fmt16,            //    (intra block copy sources the window has already flushed)
     input  logic        cur_pk10,             //    and whether its flush is packed (PK10 builds)
-    output logic        mc_unsup,             // sticky: an inter block used a feature beyond stage 2a (masks, OBMC, warp, scaled references)
-    output logic          mem_err,              // sticky: a reference read answered with an AXI error (ref_fetch err); the picture is not trustworthy
+    input  logic        frame_start,          // one clock: the errors of the frame before go (mc_unsup, mem_err)
+    output logic        mc_unsup,             // held until the next frame_start: a block with two references came with compound type INTRA (3), which no legal stream has. Masks, OBMC, warp and scaled references are built
+    output logic          mem_err,              // held until the next frame_start: a reference read answered with an AXI error (ref_fetch err); the picture is not trustworthy
     input  logic [6:0]    perf_sel,             // the cycle counter to read: [6] = 1 a motion-compensation counter [4:0]; else [5] = 1 a block-FSM state, 0 a transform-FSM state; [4:0] the state
     output logic [31:0]   perf_val,             // its count since the last reset (registered; valid two clocks after perf_sel settles)
     output logic [39:0] m_axi_araddr,
@@ -398,6 +400,10 @@ module recon_top
     logic [15:0] mc_wsx, mc_wsy;                             // sx4 / sy4 of the strip
     logic        frame_scl;                                  // the frame references a scaled picture: 32 x 32 strips, 7.11.3.3 positions
     assign frame_scl = |ihdr.ref_scaled;
+    // A block copy whose vector is not allowed (blk_syntax hands over 0, 0, which never is) has no source: it runs as a copy of
+    // its own place, rows that are always on the chip, and every sample on the way into the patch becomes mid-grey.
+    // Without this it showed what the frame before had left there (AV1-21)
+    logic        mc_ibad;
     logic        mc_ibc;                                     // the block in the MC path is an intra block copy (the current picture
                                              // is its reference: unscaled, BILINEAR, single list, no OBMC / masks / warps)
     logic        mc_scl;                                     // scaled-reference handling applies (never to an intra block copy)
@@ -435,7 +441,7 @@ module recon_top
     // ref_fetch request / mc_filt run
     logic        rf_req_valid, rf_req_ready, rf_done, rf_err, rf_lst;
     logic        lb_err;                                     // the chroma lane's (below): a failed reference read
-    always_ff @(posedge clk) if (rst) mem_err <= 1'b0; else if (rf_err || lb_err) mem_err <= 1'b1;   // 2026-10-30 audit: a failed reference read was collected as pixels and never reported
+    always_ff @(posedge clk) if (rst || frame_start) mem_err <= 1'b0; else if (rf_err || lb_err) mem_err <= 1'b1;   // 2026-10-30 audit: a failed reference read was collected as pixels and never reported
     logic        blk_inter;
     assign blk_inter = b.is_inter;
     logic [39:0] rf_base; logic [31:0] rf_stride; logic [15:0] rf_lastx, rf_lasty; logic signed [16:0] rf_x0, rf_y0;
@@ -750,7 +756,7 @@ module recon_top
     assign pw_we = rf_pw_we || ff_pw_we;
     assign pw_buf = ff_pw_we ? ff_pw_buf : rf_pw_buf;               // both loaders name the buffer per request
     assign pw_list = !ff_pw_we && rf_pw_list; assign pw_row = ff_pw_we ? ff_pw_row : rf_pw_row;
-    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = ff_pw_we ? (((HW8 != 0) ? 32 : 16)*12)'(ff_pw_dq) : rf_pw_dq;
+    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = mc_ibad ? {((HW8 != 0) ? 32 : 16){12'd1 << (hdr.bit_depth - 4'd1)}} : ff_pw_we ? (((HW8 != 0) ? 32 : 16)*12)'(ff_pw_dq) : rf_pw_dq;
     assign pw_n = ff_pw_we ? ff_pw_n : rf_pw_n;
     ref_fetch #(.PW(12), .RING(REF_RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
         .req_valid(rf_req_valid && !pq_full && ff_idle && !ibc_wait), .req_ready(rf_req_ready), .req_lst(rf_lst), .req_fmt16(mc_ibc ? cur_fmt16 : ref_fmt16),
@@ -921,9 +927,10 @@ module recon_top
             if (pq_last[pq_h[0]]) begin blk_last_run_q <= 1'b1; blk_last_slot_q <= pq_slot[pq_h[0]]; end
             pq_h <= pq_h + 2'd1;
         end
+        if (rst || frame_start) mc_unsup <= 1'b0;             // (a block of the new frame is still to come)
         if (rst) begin
-            bst <= B_IDLE; mc_unsup <= 1'b0; rf_req_valid <= 1'b0; run_v <= 1'b0; pbuf <= 1'b0; srun <= 2'd0; mc_tag <= 2'd0; cur_slot <= '0;
-            ff_req_valid <= 1'b0; ff_acc_cnt <= 3'd0; ff_done_cnt <= 3'd0; ibc_mixed <= 1'b0; ibc_wait <= 1'b0; mc_ibc <= 1'b0;
+            bst <= B_IDLE; rf_req_valid <= 1'b0; run_v <= 1'b0; pbuf <= 1'b0; srun <= 2'd0; mc_tag <= 2'd0; cur_slot <= '0;
+            ff_req_valid <= 1'b0; ff_acc_cnt <= 3'd0; ff_done_cnt <= 3'd0; ibc_mixed <= 1'b0; ibc_wait <= 1'b0; mc_ibc <= 1'b0; mc_ibad <= 1'b0;
             acc_cnt <= 3'd0; done_cnt <= 3'd0; pq_h <= 2'd0; pq_t <= 2'd0; pq_last <= '{default: 1'b0};
             lb_req_valid <= 1'b0; ach_n <= 3'd0;
             ws_start <= 1'b0;                                // a reset between the start and its clear left warp_setup a stale start (2026-10-30 audit)
@@ -934,7 +941,7 @@ module recon_top
                 B_MC_INIT: if (!b.intrabc || (rs == R_IDLE && prev_done && !tx_pending_other)) begin   // a block copy reads the current frame
                     logic comp;
                     comp = !b.intrabc && (b.ref1 >= 4'd1) && (b.ref1 <= 4'd7);
-                    mc_comp <= comp; mc_ibc <= b.intrabc;
+                    mc_comp <= comp; mc_ibc <= b.intrabc; mc_ibad <= b.intrabc && (b.mv_row == 18'sd0) && (b.mv_col == 18'sd0);
                     mc_bmode <= (b.compound_type == 3'd4) ? 2'd3 : 2'd2;
                     dw_d0 <= dist_abs(ihdr, b.ref0); dw_d1 <= dist_abs(ihdr, b.ref1);   // mc_wt0 / mc_wt1 follow a cycle later
                     if (comp && b.compound_type == 3'd3) mc_unsup <= 1'b1;
@@ -2178,7 +2185,8 @@ module recon_top
         if (ob_rd_v) begin sh_kind = 3'd5; sh_be = 16'(ob_a_be) << {ob_a_x[3:2], 2'b00}; end
         else if (ff_fb_re) begin
             sh_kind = 3'd4;
-            for (int l = 0; l < 16; l++) sh_be[l] = (17'({ff_fb_x[FBX-1:4], 4'(l)}) >= 17'(FBX'(g_inter.u_ff.sh_x0)))
+            // none of it when the vector is not allowed: the patch is grey (mc_ibad)
+            for (int l = 0; l < 16; l++) sh_be[l] = !mc_ibad && (17'({ff_fb_x[FBX-1:4], 4'(l)}) >= 17'(FBX'(g_inter.u_ff.sh_x0)))
                                                     && (17'({ff_fb_x[FBX-1:4], 4'(l)}) < 17'(FBX'(g_inter.u_ff.sh_x0)) + 17'(g_inter.u_ff.sh_n));
         end else if (rs == R_EDGE && fb_re) begin
             sh_kind = 3'd0;

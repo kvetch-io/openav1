@@ -24,7 +24,7 @@ module dec_top
     parameter int TE = 1,                     // tile engines: the tile columns of a tile row decoded at once (rtl/tile_engines.sv)
     parameter int TPE = 1,                   // tile columns an engine takes in turn, 1 or 2 (tile_engines TPE, K60-179): TE x TPE lanes
     parameter int REF_RING = 16,             // ref_fetch line buffers (recon_top REF_RING; the U200 build's U200_REF_RING)
-    parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (recon_top HW8, K60-153)
+    parameter int HW8 = 0,                   // 0: reference patches four words a cycle; 1, 2: eight (recon_top HW8: 1 filters eight too, 2 four groups)
     parameter int PK10 = 0,                  // 1: the reference fetches read packed 10-bit pictures too (recon_top PK10, docs/packed-ref.md, K60-164)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (recon_top RCH2, K60-162)
     parameter int CQ_DEPTH = 16384,          // per tile engine: entries of the coefficient store (coef_rd, K60-201)
@@ -121,11 +121,15 @@ module dec_top
     input  logic [TE*TPE*MIW-1:0] col_start,       // MiColStart / MiColEnd per lane
     input  logic [TE*TPE*MIW-1:0] col_end,
     input  logic [TE*TPE*$clog2(TE * TPE > 1 ? TE * TPE : 2)-1:0] lane_order = '0,   // the lanes from left to right (tile_engines); 0: as
-                                                   //    numbered, right for one tile an engine (dec_host has no register for it yet)
+                                                   //    numbered, right for one tile an engine (dec_host LANE_ORDER, 0x340)
     output logic              tile_busy,
     output logic              tile_done,           // syntax finished and every block reconstructed (1-cycle pulse)
     output logic              tile_done_lvl,       // same, held until the next tile_start (for slow pollers)
-    output logic              unsupported,
+    // what is wrong with the frame, by cause (AV1-21; dec_host holds the bits for ERR): [0] a Golomb length past the limit of
+    // the specification, [1] an intra block copy vector it forbids, [2] a tile outside the window build's limits or outside a frame, [3] an inter feature
+    // reconstruction does not have, [4] a reference read failed on the AXI bus, [5] a frame-state load did, [6] a motion
+    // projection's read did. [0] and [1] may last a clock or a few, the others hold
+    output logic [6:0]        err,
     output logic              mem_err,             // a reference read failed on the AXI bus (recon_top): the frame is not trustworthy
     output logic [31:0]       perf_syn_stall,      // tile cycles the syntax decoder held a transform block waiting for reconstruction
     output logic [31:0]       perf_rec_idle,       // tile cycles reconstruction had nothing to do (syntax-bound)
@@ -169,18 +173,12 @@ module dec_top
     output logic              fs_row_ready,
     output logic [SBW-1:0]    fs_row_idx,
     input  logic              fs_done,
+    output logic              fs_owed,             // rows of the frame not written yet
     input  logic              fs_rd_sel,
     input  logic [4:0]        fs_rd_line,
     input  logic [8:0]        fs_rd_beat,
     input  logic              fs_rd_buf,
     output logic [63:0]       fs_rd_data,
-    // observability (records as they stream between the stages)
-    output logic              blk_done,
-    output blk_rec_t          blk_rec,
-    output logic              tx_done,
-    output tx_rec_t           tx_rec,
-    output logic              lr_done,
-    output lr_rec_t           lr_rec,
     // frame buffer host read port (registered): h_buf 0 = fb0 (the reconstruction), 1 = fb2 (the final picture)
     input  logic              h_buf,
     input  logic [1:0]        h_plane,
@@ -193,7 +191,7 @@ module dec_top
     logic ts_done, tx_ack, pm_plane;
     logic tile_row;     // a tile row in progress: tile_start until tile_done (reconstruction has taken the last event)
     logic cq_pop, cq_wait; logic [30:0] cq_data; logic [5:0] pm_x, pm_y; logic [2:0] pm_idx;
-    logic ts_unsup;                                 // tile_syntax's; the window build adds its own limits below
+    logic ts_golomb, ts_ibc;
     // Window builds narrow the per-4x4 stores to the rows in play: motion info 32 rows (the MV stack looks one
     // superblock row up), the filters' info and reconstruction's mode map 64 rows (the four superblock rows live
     // between reconstruction and the flush); their row index is simply truncated, i.e. a ring.
@@ -314,18 +312,30 @@ module dec_top
     logic rc_busy;
     logic [31:0] pace_val;                          // pace_cnt's counters (PERF_SEL 96 + ..)
     logic [MIW-1:0] rc_col_start, rc_col_end;
-    tile_engines #(.TE(TE), .TPE(TPE), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
+    logic tx_done;                                  // the current engine offers a transform record (tx_ack: it is taken)
+    logic lr_done; lr_rec_t lr_rec;                 // a loop-restoration unit's record for mi_store
+`ifndef SYNTHESIS
+    // the current engine's records as they stream to its queues: read by the benches and the +vis trace, and by nothing in
+    // the decoder. They were outputs of tile_engines, whose merge of 684 bits an engine stayed in the netlist (K60-236)
+    /* verilator lint_off UNUSEDSIGNAL */            // read from outside the RTL
+    logic blk_done; blk_rec_t blk_rec; tx_rec_t tx_rec;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign blk_done = u_ts.e_blk_done[u_ts.cur_e];
+    assign blk_rec  = u_ts.e_blk_rec[u_ts.cur_e];
+    assign tx_rec   = u_ts.e_tx_rec[u_ts.cur_e];
+`endif
+    tile_engines #(.TE(TE), .TPE(TPE), .NBQ(NBQ), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
                    .clk, .rst, .hdr, .ihdr, .eng_mask, .lane_order, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
                    .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_sel, .rb_data,
                    .mf_we(mf_we | pj_we), .mf_wy8(pj_we != 7'd0 ? pj_wy8 : mf_wy8), .mf_wx8(pj_we != 7'd0 ? pj_wx8 : mf_wx8),
                    .mf_wvalid(pj_we != 7'd0 ? pj_wvalid : mf_wvalid), .mf_wrow(pj_we != 7'd0 ? pj_wrow : mf_wrow), .mf_wcol(pj_we != 7'd0 ? pj_wcol : mf_wcol),
                    .sp_we(sp_we_i), .sp_wrow(sp_wrow_i), .sp_wwc(sp_wwc_i), .sp_wdata(sp_wdata_i),
-                   .tile_start, .tile_busy, .tile_done(ts_done), .unsupported(ts_unsup),
+                   .tile_start, .tile_busy, .tile_done(ts_done), .err_golomb(ts_golomb), .err_ibc(ts_ibc),
                    .ev_valid, .ev_kind, .ev_sb_r, .ev_sb_c, .ev_blk, .ev_tx, .ev_pop, .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                    .rc_busy, .rc_col_start, .rc_col_end,
                    .cq_pop, .cq_data, .cq_wait, .pm_plane, .pm_x, .pm_y, .pm_idx,
-                   .lr_done, .lr_rec, .blk_done, .blk_rec, .tx_done, .tx_rec, .tx_ack, .pace_sel(perf_sel[4:0]), .pace_val);
+                   .lr_done, .lr_rec, .tx_done, .tx_ack, .pace_sel(perf_sel[4:0]), .pace_val);
     // deep store and event queue (inside tile_engines, one each per engine): the syntax decoder runs ahead of
     // reconstruction, past palette blocks too while a colour-map slot is free (tile_engines, K60-213)
     logic [31:0] rc_perf_val;
@@ -363,7 +373,7 @@ module dec_top
                                             .fb2_we, .fb2_plane, .fb2_x, .fb2_y, .fb2_wdata,
                                             .fb16_we, .fb16_plane, .fb16_x, .fb16_y, .fb16_wdata, .fb16_be, .fb4_we, .fb4_plane, .fb4_x, .fb4_y, .fb4_wdata, .fb4_be, .fb4b_we, .fb4b_plane, .fb4b_x, .fb4b_y, .fb4b_wdata,
                                             .fb4c_we, .fb4c_plane, .fb4c_x, .fb4c_y, .fb4c_wdata, .fb4c_be, .fb4d_we, .fb4d_x, .fb4d_wdata,
-                                            .ihdr, .ref_slot, .ref_planes, .ref_dims, .ref_scales, .ref_fmt16, .ref_pk10, .cur_planes, .cur_fmt16, .cur_pk10, .mc_unsup, .mem_err,
+                                            .ihdr, .ref_slot, .ref_planes, .ref_dims, .ref_scales, .ref_fmt16, .ref_pk10, .cur_planes, .cur_fmt16, .cur_pk10, .frame_start, .mc_unsup, .mem_err,
                                             .m_axi_araddr(m_rf_axi_araddr), .m_axi_arlen(m_rf_axi_arlen), .m_axi_arsize(m_rf_axi_arsize), .m_axi_arburst(m_rf_axi_arburst), .m_axi_arcache(m_rf_axi_arcache), .m_axi_arprot(m_rf_axi_arprot),
                                             .m_axi_arvalid(m_rf_axi_arvalid), .m_axi_arready(m_rf_axi_arready), .m_axi_rdata(m_rf_axi_rdata), .m_axi_rresp(m_rf_axi_rresp), .m_axi_rlast(m_rf_axi_rlast), .m_axi_rvalid(m_rf_axi_rvalid), .m_axi_rready(m_rf_axi_rready),
                                             .m_axi2_araddr(m_rf2_axi_araddr), .m_axi2_arlen(m_rf2_axi_arlen), .m_axi2_arsize(m_rf2_axi_arsize), .m_axi2_arburst(m_rf2_axi_arburst), .m_axi2_arcache(m_rf2_axi_arcache), .m_axi2_arprot(m_rf2_axi_arprot),
@@ -540,7 +550,7 @@ module dec_top
     logic [31:0] perf_top [0:8];
     logic [8:0]  perf_tc;
     always_ff @(posedge clk) begin
-        perf_tc <= {sb_pop,                                          // 63: superblock events popped
+        perf_tc <= {ev_valid_rc && ev_pop && ev_kind == 2'd2,             // 63: superblock events popped, each once (sb_pop is up for every clock of a window hold)
                     (m_rf_axi_arvalid && !m_rf_axi_arready) || (m_rf2_axi_arvalid && !m_rf2_axi_arready),   // 62: reference fetch's read address waits for the memory (RCH2: on either channel)
                     m_axi_rvalid && m_axi_rready,                    // 61: the loaders' read beats (8 bytes each; reference fetch's 64-byte beats: PERF_SEL 64 + .., M_rf_beats)
                     m_axi_arvalid && !m_axi_arready,                 // 60: the loaders' read address waits for the memory
@@ -558,9 +568,9 @@ module dec_top
     if (FRAME_WIN > 0) begin : g_fsw
         frame_state_w #(.FBX(FBX), .SB128(SB128)) u_fsw (.clk, .rst, .hdr, .ihdr, .frame_start, .tile_done,
             .ev_pop(ev_valid_rc && ev_pop), .ev_kind, .ev_blk, .fs_hold,
-            .fs_row_ready, .fs_row_idx, .fs_done, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data);
+            .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data);
     end else begin : g_nofsw
-        assign fs_hold = 1'b0; assign fs_row_ready = 1'b0; assign fs_row_idx = '0; assign fs_rd_data = '0;
+        assign fs_hold = 1'b0; assign fs_row_ready = 1'b0; assign fs_row_idx = '0; assign fs_owed = 1'b0; assign fs_rd_data = '0;
     end
     // the window build's limits (docs/frame-memory.md): 64-pixel superblocks (128 with SB128), 4:2:0 or mono, at most
     // TE x TPE tile columns (a tile column spans every row, so a window of the full width could never release one unless every
@@ -578,7 +588,7 @@ module dec_top
     if (FRAME_URAM != 0 && FRAME_WIN > 0 && FRAME_WIN < 3) begin : g_win_depth
         $error("dec_top: FRAME_WIN must be 0 (the whole picture) or at least 3 superblock rows");
     end
-    assign unsupported = ts_unsup || win_unsup || mc_unsup || mem_err || pj_err || fsl_err;   // mc_unsup: an inter feature beyond stage 2a; mem_err: a failed reference read
+    assign err = {pj_err, fsl_err, mem_err, mc_unsup, win_unsup, ts_ibc, ts_golomb};
     always_ff @(posedge clk) begin
         row_final <= 1'b0;
         if (rst || frame_start) begin
@@ -945,6 +955,26 @@ module dec_top
                      $time, tile_busy, rc_busy, ev_valid, ev_kind, ev_pop, sb_pop_row, hold_rc, hold_fc, hold_rs,
                      fc_next, fc_pend, fc_busy, rel_next, rel_upto, flushed_cnt, fb0_free, fb2_free,
                      row_cnt[(FBY - 6)'(n_rows - SBW'(2))], row_cnt[(FBY - 6)'(n_rows - SBW'(1))]);
+    end
+`endif
+`ifndef SYNTHESIS
+    // A finished frame leaves no row in the sideband writer when the next one's reset or start comes: the host has waited
+    // for FS_STATUS bit 0 (AV1-22). (A frame given up in the middle may.) The writer's own state, not fs_owed: it is the
+    // check of that bit too.
+    if (FRAME_WIN > 0) begin : g_fsw_chk
+        always_ff @(posedge clk)
+            if ((rst || frame_start) && frame_done_lvl && (!g_fsw.u_fsw.q_empty || g_fsw.u_fsw.cur_valid || g_fsw.u_fsw.fs != '0 || g_fsw.u_fsw.pend[0] || g_fsw.u_fsw.pend[1]))
+                $fatal(1, "dec_top: reset or frame start with superblock rows of the finished frame not written yet (block queue %0d, rows waiting %0d)",
+                       4'(g_fsw.u_fsw.q_w - g_fsw.u_fsw.q_r), 32'(g_fsw.u_fsw.pend[0]) + 32'(g_fsw.u_fsw.pend[1]));
+    end
+`endif
+`ifndef SYNTHESIS
+    // The sequencer's counts against what they stand for (AV1-22): a flush answers a released row, and a band is done
+    // only with its last segments out of fc_out's FIFOs (busy there does not see an entry on its way through one)
+    // Between frames too: after a soft reset no flush answers (dec_host gives the row up, AV1-21; dec_host_bad_abort).
+    always_ff @(posedge clk) if (!rst && !frame_start) begin
+        if (flush_done && flushed_cnt >= rel_next) $fatal(1, "dec_top: flush %0d done with %0d rows released", 32'(flushed_cnt) + 1, rel_next);
+        if (fc_done && u_fo.waiting) $fatal(1, "dec_top: band %0d done with a segment still in fc_out", fc_next);
     end
 `endif
 endmodule

@@ -35,6 +35,7 @@ module frame_state_w
     output logic          fs_row_ready,
     output logic [SBW-1:0] fs_row_idx,
     input  logic          fs_done,
+    output logic          fs_owed,            // rows of the frame not written yet (FS_STATUS bit 0): from its first block to the last fs_done
     // read port for the DMA (registered, 1 cycle): sel 0 = MV (8x8 lines, one 64-bit word per beat), 1 = segment ids
     // (4x4 lines, two beats per 128-bit word); line within the row's buffer, beat within the line
     input  logic          fs_rd_sel,
@@ -83,10 +84,13 @@ module frame_state_w
     localparam int QD = 8;
     qent_t          q [QD];
     logic [3:0]     q_w, q_r;
-    logic           q_empty, q_full;
+    logic           q_empty;
     assign q_empty = (q_w == q_r);
-    assign q_full  = (q_w[2:0] == q_r[2:0]) && (q_w[3] != q_r[3]);
-    assign fs_hold = q_full || (q_w[2:0] + 3'd1 == q_r[2:0] && q_w[3] != q_r[3]);   // one entry spare for the marker
+    // A pop is taken with at most 5 entries in: a block that opens a superblock row goes in with the marker of the row
+    // before (7), and tile_done's marker, which no hold can stop, may follow it (8). (Until 2026-12-25 this compared the
+    // indices and their top bits, which missed 7 entries whenever q_r[2:0] was 0, and left no entry for tile_done: the
+    // oldest entries were overwritten, AV1-22; tb/test_frame_state_w.py.)
+    assign fs_hold = 4'(q_w - q_r) >= 4'd6;
 
     logic [4:0]     sb_shift;
     assign sb_shift = (SB128 != 0 && hdr.sb128) ? 5'd5 : 5'd4;
@@ -185,6 +189,14 @@ module frame_state_w
     logic [MIW-1:0] mv_r0, mv_c0;                            // the block's first odd row / column
     assign mv_r0 = cur.r | MIW'(1);
     assign mv_c0 = cur.c | MIW'(1);
+    // What the frame still owes the DMA. Each stage takes the work over in the clock the one before it lets go: a block's
+    // push sets cur_valid with the queue's count, a row's end clears it with the marker in the queue, the last entry's pop
+    // starts the fill machine, F_END sets pend as it goes idle, and pend holds until fs_done, over the row's hand-over to
+    // dec_host and its writes. So the OR has no gap, nor has it a clock later: it falls one clock after the last fs_done.
+    // It is low between two tile rows if everything is written, so it speaks for the frame only after frame_done.
+    // (Until 2026-12-25 FS_STATUS had dec_host's side alone, which is idle for three clocks between two rows: the host
+    // took that for the end, and its reset for the next frame dropped the rows still in here, AV1-22.)
+    always_ff @(posedge clk) fs_owed <= !(rst || frame_start) && (cur_valid || !q_empty || fs != F_IDLE || pend[0] || pend[1]);
     // the DMA's busy, tracked here from ready / done
     logic dma_busy_q;
     always_ff @(posedge clk) begin
@@ -238,4 +250,13 @@ module frame_state_w
         else if (fs_row_ready) dma_busy_q <= 1'b1;
         else if (fs_done) begin dma_busy_q <= 1'b0; dma_buf <= ~dma_buf; end
     end
+`ifndef SYNTHESIS
+    // the queue's true occupancy (the indices alone read 9 entries as 1): never more than it has
+    int occ, occ_n;
+    assign occ_n = occ + 32'(push_end) + 32'(push_blk) - 32'((fs == F_IDLE) && !q_empty);
+    always_ff @(posedge clk) begin
+        occ <= (rst || frame_start) ? 0 : occ_n;
+        if (!rst && !frame_start && occ_n > QD) $fatal(1, "frame_state_w: %0d entries in a block queue of %0d", occ_n, QD);
+    end
+`endif
 endmodule

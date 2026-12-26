@@ -159,7 +159,7 @@ async def run_tile(dut, th, dec, data, tag, stats, debug, frame_parity=0, rows=N
             await ReadOnly()
             if int(dut.tile_done_lvl.value):
                 break
-            assert not int(dut.unsupported.value), f"{tag}: RTL flagged unsupported syntax"
+            assert not int(dut.err.value), f"{tag}: RTL flagged unsupported syntax"
             assert cycles < 400_000_000, f"{tag}: tile did not finish"
         await Timer(1, "ns")
         stats["tiles"] += 1
@@ -199,7 +199,7 @@ async def run_tile(dut, th, dec, data, tag, stats, debug, frame_parity=0, rows=N
                     if (m_fty is not None and m_fty != rtl_fty) or (m_ftuv is not None and m_ftuv != rtl_ftuv):
                         dut._log.info(f"FT MISMATCH block ({bb['r']},{bb['c']}) size {bb['bsize']} ymode {bb['ymode']} uvmode {bb['uvmode']}: "
                                       f"rtl y/uv {rtl_fty}/{rtl_ftuv} model {m_fty}/{m_ftuv}")
-        if int(dut.unsupported.value):
+        if int(dut.err.value):
             raise AssertionError(f"{tag}: RTL flagged unsupported syntax")
         if idle > int(os.environ.get("TD_IDLE_LIMIT", "2000000")):   # a 128x128 compound scaled 4:4:4 block predicts for ~500k cycles (test20017 frame 35)
             # What stands where, read by name: a signal that no longer exists prints as '?'. (Until 2026-11-26 this was

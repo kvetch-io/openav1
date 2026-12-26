@@ -1,5 +1,7 @@
 # Tile engines a superblock row ahead: the store they need (design note, K60-176)
 
+> **Built since (2026-12-25).** The store is `rtl/ev_store.sv`; the status below is of 2026-12-16.
+
 Status 2026-12-16: measured as a what-if and sized from the streams; no RTL of the real store yet. The what-if
 (branch `k60-sbs`, `-DSBS_WHATIF`) is simulation only: it makes the existing event queue 2,048 deep and gives every
 engine 1,024 positional coefficient slots, 22 Mbit an engine.

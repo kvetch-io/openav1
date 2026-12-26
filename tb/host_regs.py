@@ -26,7 +26,7 @@ REC_FIELDS = [  # syn_pkg::rec_hdr_t order (MSB first)
     ("enable_intra_edge_filter", 1), ("dq_ydc", 7), ("dq_udc", 7), ("dq_uac", 7), ("dq_vdc", 7), ("dq_vac", 7),
     ("seg_altq_en", 8), ("seg_altq", 72), ("using_qmatrix", 1), ("qm_level", 96)]
 ENT_FIELDS = [  # syn_pkg::mv_ent_t order (MSB first): one 4x4 unit's motion info in mv_mem
-    ("is_inter", 1), ("is_intrabc", 1), ("ref0", 4), ("ref1", 4), ("mv_row", 16), ("mv_col", 16), ("mv1_row", 16), ("mv1_col", 16),
+    ("is_inter", 1), ("ref0", 4), ("ref1", 4), ("mv_row", 16), ("mv_col", 16), ("mv1_row", 16), ("mv1_col", 16),
     ("newmv_fam", 1), ("globalmv_fam", 1), ("bsize", 5), ("skip_mode", 1), ("comp_group_idx", 1), ("compound_idx", 1),
     ("interp0", 2), ("interp1", 2), ("seg_pred", 1)]
 IHDR_FIELDS = [  # syn_pkg::ihdr_t order (MSB first)
@@ -181,6 +181,12 @@ def lf_vals(th):
 
 # ---------------------------------------------------------------- register map (rtl/dec_host.sv)
 R_ID, R_CFG, R_CTRL, R_START, R_STATUS, R_PERF_SYN, R_PERF_REC = 0x000, 0x004, 0x008, 0x00C, 0x010, 0x014, 0x018
+R_ERR = 0x1E8                              # what went wrong since the frame start, a sticky bit a cause (0 on images before 2026-12-26)
+ERR_NAMES = {0: "a Golomb length past the specification's limit", 1: "an intra block copy vector the specification forbids",
+             2: "a tile outside this build's limits (superblock size, chroma format, tile columns) or outside a frame",
+             3: "an inter feature the decoder does not have", 4: "a reference read failed on the bus", 5: "a frame-state load failed on the bus",
+             6: "a motion-projection read failed on the bus", 7: "a picture row's write failed on the bus", 8: "a frame-state write failed on the bus",
+             9: "a CDF save failed on the bus", 10: "the tile FIFO overflowed or took a partial write"}
 R_PERF_SEL, R_PERF_VAL = 0x1E0, 0x1E4                        # reconstruction's per-state cycle counters, one at a time
 # the states, in the order of rtl/recon_top.sv's enums (tools/check_perf_names.py holds the two together)
 RECON_RS = ("R_IDLE R_SETUP R_PAL R_PAL_LAST R_EDGE R_IP_START R_IP_W R_CFL_L R_CFL_D R_CFL_D2 R_CFL_START R_CFL_W R_RESID R_DQ "
@@ -248,6 +254,7 @@ R_LD_CFG, R_LD_SEG_LO, R_LD_SEG_HI, R_LD_SEG_ROWB, R_LD_CDF_LO, R_LD_CDF_HI = 0x
 R_SV_CDF_LO, R_SV_CDF_HI, R_SV_ENG = 0x718, 0x71C, 0x720
 R_MF_NSRC, R_MF_DST0, R_MF_DST1, R_MF_SRC = 0x724, 0x728, 0x72C, 0x740     # the projection engine's table (0x20 per source)
 START_LOAD, START_SAVE = 1 << 6, 1 << 7
+FS_BUSY, FS_WR_ERR = 1 << 0, 1 << 1                           # the sideband writes; the error is cleared by START_FRAME
 FS_LD_BUSY, FS_LD_DONE, FS_LD_ERR, FS_SV_BUSY, FS_SV_DONE, FS_SV_ERR = 1 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 6, 1 << 7
 CDF_AREA_BYTES = M.ROWS * 32
 DEF_AREA_BYTES = (CDF_AREA_BYTES + 4095) & ~4095              # a default-rows area: one per M.default_class, in CDF area form
@@ -654,6 +661,7 @@ class HostDecoder:
         self.poll_timeout = poll_timeout
         self.log = log or (lambda s: None)
         self.stats = dict(frames=0, tiles=0, bytes=0, pixels=0, writes=0, reads=0)
+        self.recover = False                         # decode_frames_inter: a frame that fails is lost, the stream goes on (docs/damaged-streams.md)
         self.raw_planes = False                      # yield pictures as raw rows (unpack_dma raw=True): the board / card hosts set it
         self._def_seq = {}                      # base_q_idx -> the CDF default rows as a write sequence
 
@@ -715,6 +723,12 @@ class HostDecoder:
             raise HostError(f"{tag}: the CDF save reported a write error (FS_STATUS 0x{st:08x})")
         self.stats["sv_frames"] = self.stats.get("sv_frames", 0) + 1
 
+    def frame_state_wait(self, tag):
+        """The frame's last sideband row (motion field, segment ids) is on the card, and every write of it was answered well."""
+        st = self.poll(R_FS_STATUS, FS_BUSY, 0, f"{tag}: frame-state sideband DMA idle")
+        if st & FS_WR_ERR:
+            raise HostError(f"{tag}: the frame-state sideband reported a write error (FS_STATUS 0x{st:08x})")
+
     def write_seq(self, pairs):
         """(address, value) pairs in order, or a prebuilt (addrs, vals) pair of arrays for the fast backend."""
         if self.fast is not None:
@@ -774,6 +788,11 @@ class HostDecoder:
         self.wr(R_CTRL, CTRL_RST)
         self.rd(R_CTRL)                 # a read behind the posted write: the reset is held a few cycles at least
         self.wr(R_CTRL, 0)
+        # The reset does not stop the two engines that write to DRAM (rtl/dec_host.sv: the picture flush, the frame-state and
+        # CDF writer). After a frame that was given up they may still run, and would write the next frame's rows into the old
+        # buffer (docs/damaged-streams.md, AV1-21): nothing of the next frame is set up before both are idle.
+        self.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, "reset: the picture flush of the frame before does not end (no answer on the write channel?)")
+        self.poll(R_FS_STATUS, 1, 0, "reset: the frame-state writer of the frame before does not end (no answer on the write channel?)")
 
     # -- stages
     def run_tile(self, th, data, tag, dec=None, rows=None):
@@ -821,10 +840,10 @@ class HostDecoder:
                     pos += 1
         t_pushed = time.monotonic()
         self.wr(R_CTRL, self.rd(R_CTRL) | CTRL_EOS)
-        st = self.poll(R_STATUS, ST_TILE_DONE | ST_UNSUP, ST_TILE_DONE, f"{tag}: tile done")
+        st = self.poll(R_STATUS, ST_TILE_DONE, ST_TILE_DONE, f"{tag}: tile done")
         self.perf_note(tag, len(data), t0, t_pushed)
         if st & ST_UNSUP:
-            raise HostError(f"{tag}: the decoder flagged unsupported syntax")
+            raise HostError(f"{tag}: {self.error_text()}")
         if st & ST_FIFO_BAD:
             raise HostError(f"{tag}: FIFO overflow or a split register write (STATUS bit 14)")
         self.stats["tiles"] += 1
@@ -951,11 +970,11 @@ class HostDecoder:
         else:
             self.wr(R_CTRL, ctrl0 | CTRL_EOS)                             # older images: one global end of stream
         t_pushed = time.monotonic()
-        st = self.poll(R_STATUS, ST_TILE_DONE | ST_UNSUP, ST_TILE_DONE, f"{tag}: tile row done")
+        st = self.poll(R_STATUS, ST_TILE_DONE, ST_TILE_DONE, f"{tag}: tile row done")
         self.perf_note(tag, sum(len(d) for _, d in tiles), t0, t_pushed)
         self.wr(R_TILE_ENG, 0)
         if st & ST_UNSUP:
-            raise HostError(f"{tag}: the decoder flagged unsupported syntax")
+            raise HostError(f"{tag}: {self.error_text()}")
         if st & ST_FIFO_BAD:
             raise HostError(f"{tag}: FIFO overflow or a split register write (STATUS bit 14)")
         self.stats["tiles"] += len(tiles)
@@ -980,6 +999,16 @@ class HostDecoder:
         self.wr(R_CTRL, CTRL_PIPE | (n_tile_cols << 16))
         self.wr(R_START, START_FRAME)
 
+    def error_text(self):
+        """ERR in words."""
+        v = self.rd(R_ERR)
+        return "; ".join(t for b, t in ERR_NAMES.items() if v >> b & 1) or "the decoder reports an error (STATUS bit 2)"
+
+    def error_check(self, tag):
+        """At a frame's end, its rows written: any cause in ERR loses the frame."""
+        if self.rd(R_ERR):
+            raise HostError(f"{tag}: {self.error_text()}")
+
     def frame_pipe_finish(self, tag):
         self.poll(R_STATUS, ST_FRAME_DONE, ST_FRAME_DONE, f"{tag}: pipelined frame done")
         self.wr(R_CTRL, 0)
@@ -1001,7 +1030,8 @@ class HostDecoder:
         context tile's CDF rows beside them, loads the next frame's segment map and CDF rows from the primary slot's
         areas and projects the motion field (rtl/fs_load.sv, rtl/mf_project.sv); the host keeps the slot table and
         where each slot's areas are. Every frame must fit the image. Yields (fi, hdr, planes, timings); planes is the
-        flushed picture (None with want_planes=False).
+        flushed picture (None with want_planes=False). With self.recover a frame that fails (every wait has the limit
+        poll_timeout) is yielded without planes and with timings = dict(error=why), and the stream goes on.
         A frame that starts from the default CDFs gets them from the loader too: the top of the region holds one CDF
         area per default class, written through `write` the first time a clip needs it. (Until 2026-11-30 the host
         wrote the defaults through the register file: 13,509 writes, 12 ms of every key frame on the card, K60-131.)
@@ -1015,20 +1045,12 @@ class HostDecoder:
         stride = (def_off // pool) & ~0xFFF
         seq = sm.CardSequenceState()
         store = {}                                       # slot -> dict(upscaled_width, frame_height, mem=[(base, stride)...])
-        hdr_iter = iter(dec.frame_headers)
-        for fi, tile_idx in enumerate(dec.frames):
-            tag = f"{name} frame {fi}"
-            ph = None
-            for ph in hdr_iter:
-                if ph.show_existing_frame:
-                    seq.show_existing(ph)
-                    if ph.frame_type == 0 and ph.frame_to_show_map_idx in store:
-                        for i in range(8):
-                            store[i] = store[ph.frame_to_show_map_idx]
-                    continue
-                break
-            if ph is None or ph.show_existing_frame:
-                raise HostError(f"{tag}: no parsed frame header")
+
+        def one_frame(fi, tag, ph, tile_idx):
+            if not ph.FrameIsIntra:
+                missing = [s_ for s_ in ph.ref_frame_idx if s_ not in store]
+                if missing:
+                    raise HostError(f"{tag}: reference slot {missing[0]} holds no picture")
             ld = seq.start_frame_load(ph)                # the slot areas the card loads from
             hdr0 = dec.tiles[tile_idx[0]][0]
             cdf_ld = ld["cdf"]
@@ -1045,10 +1067,6 @@ class HostDecoder:
             # the twin (tb/test_dec_host_inter.py) lets the model stand in for a frame the build cannot take; here there is no model
             if not self.window_ok(hdr0, n_tile_cols, **{k: v for k, v in getattr(self, "geom", {}).items() if k in ("fbx", "fby", "sb128", "te", "tpe")}):
                 raise HostError(f"{tag}: outside the image's limits (sb128 / non-4:2:0 / tile columns / intrabc / wider than 1 << FBX or taller than 1 << FBY)")
-            if not ph.FrameIsIntra:
-                missing = [ph.ref_frame_idx[i] for i in range(7) if ph.ref_frame_idx[i] not in store]
-                if missing:
-                    raise HostError(f"{tag}: reference slot {missing[0]} holds no picture")
             t = {}
             t0 = time.monotonic()
             # the flush target: a frame buffer no live reference slot holds a picture or state areas in; a picture
@@ -1098,6 +1116,7 @@ class HostDecoder:
             self.frame_pipe_finish(tag)
             t["finish"] = time.monotonic() - t0                  # the trailing filter rows after the last tile
             self.flush_wait(tag)
+            self.error_check(tag)
             t["filters"] = time.monotonic() - t0                     # finish + the DDR flush of the released rows
             t0 = time.monotonic()
             if want_planes and getattr(self, "overlap_read", False):
@@ -1116,7 +1135,7 @@ class HostDecoder:
             # the state stays on the card; the slot table records where (7.20's rules: a frame that kept the previous
             # segment map verbatim or disabled the frame-end CDF update passes its primary slot's area on)
             t_fs = time.monotonic()
-            self.poll(R_FS_STATUS, 1, 0, f"{tag}: frame-state sideband DMA idle")
+            self.frame_state_wait(tag)
             verbatim = getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)
             prim = ld["prim"]
             # a map kept verbatim is the primary slot's only when that slot's frame has this frame's dimensions
@@ -1134,4 +1153,33 @@ class HostDecoder:
                 if (ph.refresh_frame_flags >> i) & 1:
                     store[i] = entry
             self.stats["frames"] += 1
-            yield fi, hdr0, planes, t
+            return fi, hdr0, planes, t
+
+        hdr_iter = iter(dec.frame_headers)
+        for fi, tile_idx in enumerate(dec.frames):
+            tag = f"{name} frame {fi}"
+            ph = None
+            for ph in hdr_iter:
+                if ph.show_existing_frame:
+                    seq.show_existing(ph)
+                    if ph.frame_type == 0:
+                        e = store.get(ph.frame_to_show_map_idx)          # None: that frame was lost, and now every slot is
+                        store = {i: e for i in range(8)} if e else {}
+                    continue
+                break
+            if ph is None or ph.show_existing_frame:
+                raise HostError(f"{tag}: no parsed frame header")
+            try:
+                item = one_frame(fi, tag, ph, tile_idx)
+            except HostError as e:
+                if not self.recover:
+                    raise
+                # The frame is lost. The reset ends what still runs; if it fails too, the decoder is gone and that error goes
+                # up. The slots the frame would have refreshed hold nothing, so the frames that need them are lost by name.
+                self.reset()
+                for i in range(8):
+                    if (ph.refresh_frame_flags >> i) & 1:
+                        store.pop(i, None)
+                        seq.slots[i] = sm.Slot()
+                item = fi, dec.tiles[tile_idx[0]][0], None, dict(error=str(e))
+            yield item

@@ -1,5 +1,7 @@
 # The motion field as a band (design, 2026-11-18)
 
+> **Built since (2026-12-25).** `rtl/mf_band.sv` and `rtl/mf_project.sv` are in the decoder; the status below is of 2026-11-18.
+
 Status: **design, no RTL yet.** Ticket K60-54. It follows from the memory count of 2026-11-18 (K60-50 / K60-40).
 
 ## The count

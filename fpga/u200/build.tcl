@@ -255,6 +255,9 @@ set_property STEPS.ROUTE_DESIGN.TCL.POST $root/fpga/u200/skewfix.tcl [get_runs i
 # Every run prints every warning (2026-11-16): Vivado stops a message kind after 100 instances per run, which makes
 # a warning census a lower bound (45 kinds were cut off in u200-fc3rf16te2e100p-c86eb7f). The limit is a parameter of
 # the run's own Vivado process, so it is set in a hook of each run.
+# The out-of-context runs normally appear at launch_runs, too late for the hook (until 2026-12-25 only synth_1 had it and 40
+# kinds were still cut off): create_ip_run makes them now.
+create_ip_run $bd
 set nlim 0
 foreach r [get_runs -filter {IS_SYNTHESIS}] { set_property STEPS.SYNTH_DESIGN.TCL.PRE $root/fpga/u200/msg_limit.tcl $r; incr nlim }
 set_property STEPS.INIT_DESIGN.TCL.PRE $root/fpga/u200/msg_limit.tcl [get_runs impl_1]
