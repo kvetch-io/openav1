@@ -213,7 +213,7 @@ and 288 lines divide by both.
   in almost every clock (1,555,167 of 1,555,200 reads right behind the one before): **again none, in 1,462,881 clocks** with both. The writes were 12 to 43 memories ahead in luma and 3 to 10 in chroma. This stream
   has rows of 64 lines, so the ring in use is 192 lines, 48 and 12 memories: it came within 5 and 2 of its end. The count compares picture lines and would not see a clash across that end; there was none, the distance never reached it.
   **Today's rules exclude a clash, with a slow DRAM too** (read in `dec_top`, no run with a full ring): a row is released to the flush when no band writes it any more, and `hold_fc` lets the chain start band r only when row r - `FRAME_WIN2`,
-  the last user of its slot, is flushed. A slot is 64 or 128 lines of luma and 32 or 64 of chroma, always whole memories. A ring released by lines (288 lines) loses this unless it rounds to whole memories.
+  the last user of its slot, is flushed. K60-263's engine reports a row flushed only at the write answer to its last burst, so after its last read (its author, from the code of f9e234a); a suite with a full ring is planned there. A slot is 64 or 128 lines of luma and 32 or 64 of chroma, always whole memories. A ring released by lines (288 lines) loses this unless it rounds to whole memories.
 
 **What changes at 29 Mbit** (`plan-s29.svg`). `fb2` goes from 23.1 to 2.0 mm2, the row store from 15.4 to 2.1, luma's `mi_store` from
 6.6 to 1.1. The memory arrays stop shaping the floorplan: the tile engines (13.4 mm2) become the largest group. The row store is 2.5 mm
