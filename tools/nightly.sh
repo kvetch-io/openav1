@@ -249,6 +249,8 @@ run dec_host_gen_ip8   IP_LANES=8 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN
 # the frame-state sideband (AV1-22): switched off, bit 0 of FS_STATUS must still fall; its last write of a frame answered with an error, bit 1 must show it
 run dec_host_fsoff     TS_FS_OFF=1 TS_FRAMES=0 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/state_late_8bit.ivf,$PWD/streams/inter/inter2a_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_picberr   TS_PIC_BERR=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_SEEDS=7,20,8 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter   # a picture write answered with an error (K60-263)
+# DRAM slower than reconstruction: the ring of fb2 fills, the chain waits for a row, and the flush's reads are refused in 5 of 16 clocks; the counters must show both (K60-263)
+run dec_host_flushslow TS_FLUSH_SLOW=1 FL_RDSTALL=5 TS_AXI_HOLD="m_rf_axi_:w=0.5/400" FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_IVF="$PWD/streams/inter/mf_tall_8bit.ivf" TS_FRAMES=0,1 python tb/runner.py dec_host test_dec_host_inter
 run dec_host_fsberr    TS_FS_BERR=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_SEEDS=7,20,8 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
 # the sideband far behind reconstruction (BUG-83): 128x640, large flat blocks and a few small moving ones, write responses 1 to 200
 # clocks late, the card's fetchers and transform engine; with the block queue's old threshold it stops at 9 entries of 8 in frame 1

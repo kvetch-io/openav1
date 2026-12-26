@@ -123,6 +123,8 @@ module dec_host
     parameter int REF_RING = 16,             // ref_fetch line buffers (dec_top REF_RING)
     parameter int HW8 = 0,                   // 1: reference patches eight words a cycle (dec_top HW8, K60-153)
     parameter int TPE = 1,                   // tile columns an engine can take in turn, 1 or 2 (dec_top TPE; CFG[31:28] + 1)
+    parameter int FL_RDSTALL = 0,            // simulation only: the row flush's reads of the final picture are refused in n of 16 clocks, as a memory with
+                                             // one port for both sides would (nothing in the decoder refuses one today; K60-263)
     parameter int PK10 = 0,                  // 1: packed 10-bit reference pictures (dec_top PK10, docs/packed-ref.md, K60-164; CFG bit 3)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)
     parameter int CQ_DEPTH = 16384,          // per tile engine: coefficient store entries (dec_top CQ_DEPTH)
@@ -458,13 +460,25 @@ module dec_host
     logic           dma_pend;                                // a row in hand or queued, or answers owed
     assign fmt16 = dma_cfg[0];
     assign pk10 = (PK10 != 0) && dma_cfg[1] && dma_cfg[0];
+    logic           frd_req, frd_rdy;
+    assign frd_re = frd_req && frd_rdy;
+    generate if (FL_RDSTALL == 0) begin : g_rdy
+        assign frd_rdy = 1'b1;
+    end else begin : g_rdstall
+`ifdef SYNTHESIS
+        $error("dec_host: FL_RDSTALL is for simulation");
+`endif
+        logic [15:0] lf;
+        always_ff @(posedge clk) lf <= !aresetn ? 16'hACE1 : {lf[14:0], lf[15] ^ lf[13] ^ lf[12] ^ lf[10]};
+        assign frd_rdy = 32'(lf[3:0]) >= FL_RDSTALL;
+    end endgenerate
     pic_flush #(.FBX(FBX), .FBY(FBY), .SB128(SB128), .PK10(PK10)) u_flush (
         .clk, .aresetn, .quit(ctrl[0]), .frame_start(start[1]), .row_final,
         .en(dma_cfg[8]), .sb128(hdr.sb128), .fmt16, .pk10, .plane_n(dma_cfg[5:4]),
         .base({dma_base[2], dma_base[1], dma_base[0]}), .stride({dma_stride[2], dma_stride[1], dma_stride[0]}),
         .width({dma_w[2], dma_w[1], dma_w[0]}), .height({dma_h[2], dma_h[1], dma_h[0]}),
         .busy(dma_busy), .pending(dma_pend), .done(flush_done), .err(dma_err), .beats(dma_beats), .rows(fl_rows),
-        .rd_re(frd_re), .rd_rdy(1'b1), .rd_plane(frd_plane), .rd_x(frd_x), .rd_y(frd_y), .rd_data(frd_data8),
+        .rd_re(frd_req), .rd_rdy(frd_rdy), .rd_plane(frd_plane), .rd_x(frd_x), .rd_y(frd_y), .rd_data(frd_data8),
         .awvalid(m_rf_axi_awvalid), .awready(m_rf_axi_awready), .awaddr(m_rf_axi_awaddr), .awlen(m_rf_axi_awlen),
         .wvalid(m_rf_axi_wvalid), .wready(m_rf_axi_wready), .wdata(m_rf_axi_wdata), .wstrb(m_rf_axi_wstrb), .wlast(m_rf_axi_wlast),
         .bvalid(m_rf_axi_bvalid), .bready(m_rf_axi_bready), .berr(m_rf_axi_bresp[1])
@@ -843,6 +857,8 @@ module dec_host
         end
     end
 `ifndef SYNTHESIS
+    int fl_rd_stalls;                                        // clocks a read of the row flush was refused, this frame (TS_FLUSH_SLOW)
+    always_ff @(posedge clk) fl_rd_stalls <= (!aresetn || start[1]) ? 0 : fl_rd_stalls + 32'(frd_req && !frd_rdy);
     // The lanes, their columns and their order stand still from the tile start to the tile row's end (tile_engines takes them
     // through one register and reads them all the time), and a start comes two clocks after the last of them (K60-226)
     logic lanes_wr, lanes_wr_q;                               // a write to TILE_ENG, a lane's columns or LANE_ORDER, now and a clock ago
