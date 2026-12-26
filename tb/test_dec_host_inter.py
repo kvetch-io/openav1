@@ -12,7 +12,7 @@ decoded by the model only; a reference the RTL did not produce is loaded into th
 TS_FS_POLL / TS_FS_POLLS: clocks between two reads of FS_STATUS at the frame's end (50) and how many of them (2000).
 TS_PIC_BERR=n: the first burst of the picture flush of the n-th frame decoded here is answered SLVERR; the frame's status and ERR bit 7 must show
 it, the picture must be whole all the same (the slave took the bytes), and the next frame must show nothing.
-TS_FLUSH_SLOW=1: a run with a slow picture write channel (TS_AXI_HOLD=m_rf_axi_:w=..) and refused reads (FL_RDSTALL); it fails unless the
+TS_FLUSH_SLOW=1: a run with a slow picture write channel (TS_AXI_HOLD=m_rf_axi_:w=..) and refused reads (FL_RDSTALL); it fails unless in every frame the
 filter chain waited for a row of fb2's ring and reads of the flush were refused, by the RTL's own counters.
 TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
 it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_CFG[0] = 0; streams of one frame, or
@@ -680,8 +680,11 @@ async def dec_host_inter_vs_model(dut):
                 layout = await flush_compare(ax, mem, th0, flush_base, planes, tag, stats, pic_bad=pic_bad, pre=pre, deblocked=frame["planes"],
                                              blocks=[b for dd in decs for b in dd.blocks], visible=not th0.allow_intrabc)
                 if "TS_FLUSH_SLOW" in os.environ:
-                    stats["chain_held"] = stats.get("chain_held", 0) + hold_fc
-                    stats["rd_refused"] = stats.get("rd_refused", 0) + int(dut.fl_rd_stalls.value)
+                    refused, held = int(dut.fl_rd_stalls.value), flush_w.holds - stats.get("w_held", 0)
+                    stats["w_held"] = flush_w.holds
+                    print(f"TS_FLUSH_SLOW: {tag} bd{th0.BitDepth}: chain held by fb2's ring {hold_fc} clocks, reads of the flush refused {refused} clocks, write beats held {held} times", flush=True)
+                    assert hold_fc > 1000 and refused > 1000 and held > 100, f"TS_FLUSH_SLOW: {tag}: the ring was never full, or no read was refused"
+                    stats["slow_frames"] = stats.get("slow_frames", 0) + 1
                 fi_global += 1
                 stats["frames"] += 1
                 if PERF_CSV:
@@ -783,10 +786,7 @@ async def dec_host_inter_vs_model(dut):
     # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
     assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
     assert "TS_PIC_BERR" not in os.environ or (stats.get("pic_bad") == 1 and flush_w.bad_writes == 1), "TS_PIC_BERR: no picture write was answered with an error"
-    if "TS_FLUSH_SLOW" in os.environ:
-        print(f"TS_FLUSH_SLOW: chain held by fb2's ring {stats.get('chain_held', 0)} clocks, reads of the flush refused {stats.get('rd_refused', 0)} clocks, "
-              f"write beats held {flush_w.holds} times", flush=True)
-        assert stats.get("chain_held", 0) > 1000 and stats.get("rd_refused", 0) > 1000 and flush_w.holds > 100, "TS_FLUSH_SLOW: the ring was never full, or no read was refused"
+    assert "TS_FLUSH_SLOW" not in os.environ or stats.get("slow_frames"), "TS_FLUSH_SLOW: no frame was decoded here"
     assert "TS_FS_BERR" not in os.environ or stats.get("fs_bad") == 1, "TS_FS_BERR: no frame of that number was decoded here"
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build
     # reported OK with frames 0, model_only 9)
