@@ -82,8 +82,8 @@ module col_shadow #(parameter int NBQ = 2) (
             pre_own[s] = i; if (i - Rd + 1 > maxpre) maxpre = i - Rd + 1;
         end
     endtask
-    always @(posedge clk) begin
-        automatic logic any = 0; automatic int rmin;
+    task automatic step(); logic any; int rmin;                // one clock of the shadow
+        any = 0;
         t = t + 1;
         if (rst || frame_start) begin
             act = frame_start && !rst; hdr_ok = 0; t = 0; npop = 0; Rn = 0; row_end = 0; m1 = 0; m2 = 0; band = 0; Rd = 0; tl = 0; Fl = 0; Dn = 0; s_a = 0; s_r = 0; fl_busy = 0; carry = 0; qw = 0; qr = 0; moved = 0;
@@ -204,12 +204,21 @@ module col_shadow #(parameter int NBQ = 2) (
             if (any || sb_take || blk_take || (|we)) moved = t;
             if (hdr_ok && t - moved > 300000 && (npop < n || band < nr || s_r < nr) && (hold_sb || npop >= n)) $fatal(1,
                 "col_shadow: STANDSTILL at %0d: starts %0d complete %0d read %0d (Y %0d U %0d V %0d of band %0d, sent %0d %0d %0d), strip row %0d from %0d, flushed %0d, answered %0d, of %0d superblocks", t, npop, Rn, Rd, got[0], got[1], got[2], band, put[0], put[1], put[2], s_r, s_a, Fl, Dn, n);
-            if (frame_done && hdr_ok) begin
-                $display("[cols] frame %0d: %0d superblocks of %0d, %0d columns out of %0d, last band %0s; complete %0d read %0d; most slots before %0d of %0d, behind %0d of %0d; starts held %0d clocks, early blocks held %0d (%0d early starts); chain waits: input %0d, room %0d",
-                    frames, n, sbw, nc, nU, twos ? "two slots each" : "one slot each", Rn, Rd, maxpre, D, maxpost, F, held_sb, held_nb, n_early, wait_in, wait_room);
-                $display("[cols] banks: reconstruction reads %0d (left column %0d), chain reads %0d; in one bank: 2 banks %0d + left %0d, 4 banks %0d + left %0d; %0d clocks", nrc, rcl, nch, m2b[0], m2b[1], m4b[0], m4b[1], t);
-                frames++;
-            end
+        end
+    endtask
+    function automatic logic undone(); return Rd < n || s_r < nr; endfunction
+    int late;                                                // clocks the shadow still needed after the decoder's own chain had ended the frame
+    always @(posedge clk) begin
+        step();
+        if (!rst && !frame_start && act && frame_done && hdr_ok) begin
+            // the decoder's own chain ends the frame whether the shadow is through or not: let it finish here, in no time; one that has stopped is a standstill
+            late = t; while (undone() && t - moved <= 5000) step(); late = t - late;
+            if (undone()) $fatal(1, "col_shadow: STANDSTILL, seen at the frame's end: read %0d of %0d superblocks (Y %0d U %0d V %0d of band %0d, sent %0d %0d %0d), strip row %0d from %0d, flushed %0d",
+                Rd, n, got[0], got[1], got[2], band, put[0], put[1], put[2], s_r, s_a, Fl);
+            $display("[cols] frame %0d: %0d superblocks of %0d, %0d columns out of %0d, last band %0s; complete %0d read %0d, strip rows flushed %0d of %0d; most slots before %0d of %0d, behind %0d of %0d; starts held %0d clocks, early blocks held %0d (%0d early starts); chain waits: input %0d, room %0d",
+                frames, n, sbw, nc, nU, twos ? "two slots each" : "one slot each", Rn, Rd, s_r, nr, maxpre, D, maxpost, F, held_sb, held_nb, n_early, wait_in, wait_room);
+            $display("[cols] banks: reconstruction reads %0d (left column %0d), chain reads %0d; in one bank: 2 banks %0d + left %0d, 4 banks %0d + left %0d; %0d clocks, %0d of them after the decoder's frame end", nrc, rcl, nch, m2b[0], m2b[1], m4b[0], m4b[1], t, late);
+            frames++;
         end
     end
     always_comb begin
