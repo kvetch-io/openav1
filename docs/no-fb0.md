@@ -280,6 +280,39 @@ The split of the wait for old rows, card-like memory:
 
 The size of the pieces is 47 % of it here, 1.28 M clocks or 15 % of the frame, again an upper bound. Nothing is built for it.
 
+**The gap between copies.** A copy waits until every block before it is finished. One reason a clock, the first ten of the
+frame's 17 superblock rows, 16,978 copies, card-like memory (simulation-only counters on d70171f):
+
+| the copy waits for | clocks | share | a copy |
+|---|---:|---:|---:|
+| transform blocks of the blocks before it | 842,981 | 57 % | 50 |
+| their filter run and write-out | 393,148 | 27 % | 23 |
+| their DRAM fetch (no row yet 71,766, rows coming 150,898) | 222,664 | 15 % | 13 |
+| hand-over, loader | 20,267 | 1 % | 1 |
+| together | 1,479,060 | | 87 |
+
+That is 28 % of the 5.33 M clocks of these rows. A copy's own part is 40 clocks more, without its wait for old rows.
+
+*What the run queue would save.* Copies would be issued as inter blocks are: the next one's set-up, fetch and filter run while the
+one before is still in its filter or transform. The transform work itself stays, and the filter's words wait while the transform
+stage writes (`mc_o_hold`). If everything else overlapped perfectly, a copy would cost its slowest stage, some 50 clocks for the
+transform instead of 127. **That bounds the saving at about 1.3 M clocks in these ten rows, 25 %; it is a bound, not an estimate.** Part of it would
+come back as waiting for old rows (1,535,453 clocks here already): a faster reconstruction reaches those copies earlier, while
+the chain and the flush do not get faster. How much was not measured; the column schedule changes that part.
+
+*What it would touch*, all in `recon_top` unless named:
+
+1. `B_MC_INIT`: a block copy no longer waits for `prev_done`, the transform stage and `tx_pending_other`. It still has to when a block
+   in flight is larger than 64 x 64: a source is at least five 64 x 64 blocks back (`ibc_valid`), so three smaller blocks never
+   hold it, but the second or third 128 x 128 block back can.
+2. The read port. The loader, the edges, the residual add and the blends share one, and today they never meet because the copy
+   waits. The loader would have to give way, clock by clock.
+3. `mc_ibad`, which greys the patch of a refused copy, is one flag for the block in hand. It would go with each patch.
+4. Intra blocks keep waiting for everything before them, as today.
+5. The proof exists: a source read before it is written is fatal in the comparison with fb0, by its tag. A planted fault for rule 1
+   and a stream with 128 x 128 blocks before copies would be new. The arbiter sits before the row store's registered request; its
+   effect on the clock is to be checked.
+
 **Is it 16 samples a clock?** One read a clock, yes, but the blocks are mostly 8 wide, so a read brings 7.7 samples (2,417,072 in
 314,092 reads). The block machine waits only 93,527 clocks for the loader.
 
@@ -342,7 +375,7 @@ some 37 clocks (its 16 rows), not 67. But
 `recon_top` hands block copies over one at a time and waits in `B_MC_FETCH` for each plane. `B_MC_INIT` also waits
 until the block before is finished. Inter blocks go through a run queue instead; block copies should too. AV1 allows it: a source
 lies at least 256 luma samples behind the current superblock (docs/intrabc-window.md) or in an earlier superblock row, so
-the last few blocks are never a source. What limits it then are the two patch buffers and the 16 rows.
+the last few blocks are never a source, unless one of them is larger than 64 x 64 (below). What limits it then are the two patch buffers and the 16 rows.
 
 **A whole frame** (`tools/ibc_fetch_model.py`; frame 0 of `~/ctc/ivf-desk/try-allintra4-ibc1.ivf`, 3840 x 2160, 128 x 128
 superblocks; the copies are counted by the syntax model, `tools/mc_census.py`, the clocks are the MODEL above with each
