@@ -125,7 +125,12 @@ module dec_top
     output logic              tile_busy,
     output logic              tile_done,           // syntax finished and every block reconstructed (1-cycle pulse)
     output logic              tile_done_lvl,       // same, held until the next tile_start (for slow pollers)
-    output logic              unsupported,
+    output logic              unsupported,         // any of err
+    // what is wrong with the frame, by cause (AV1-21; dec_host holds the bits for ERR): [0] a Golomb length past the limit of
+    // the specification, [1] an intra block copy vector it forbids, [2] a tile outside the window build's limits or outside a frame, [3] an inter feature
+    // reconstruction does not have, [4] a reference read failed on the AXI bus, [5] a frame-state load did, [6] a motion
+    // projection's read did. [0] and [1] may last a clock or a few, the others hold
+    output logic [6:0]        err,
     output logic              mem_err,             // a reference read failed on the AXI bus (recon_top): the frame is not trustworthy
     output logic [31:0]       perf_syn_stall,      // tile cycles the syntax decoder held a transform block waiting for reconstruction
     output logic [31:0]       perf_rec_idle,       // tile cycles reconstruction had nothing to do (syntax-bound)
@@ -187,7 +192,7 @@ module dec_top
     logic ts_done, tx_ack, pm_plane;
     logic tile_row;     // a tile row in progress: tile_start until tile_done (reconstruction has taken the last event)
     logic cq_pop, cq_wait; logic [30:0] cq_data; logic [5:0] pm_x, pm_y; logic [2:0] pm_idx;
-    logic ts_unsup;                                 // tile_syntax's; the window build adds its own limits below
+    logic ts_golomb, ts_ibc;
     // Window builds narrow the per-4x4 stores to the rows in play: motion info 32 rows (the MV stack looks one
     // superblock row up), the filters' info and reconstruction's mode map 64 rows (the four superblock rows live
     // between reconstruction and the flush); their row index is simply truncated, i.e. a ring.
@@ -327,7 +332,7 @@ module dec_top
                    .mf_we(mf_we | pj_we), .mf_wy8(pj_we != 7'd0 ? pj_wy8 : mf_wy8), .mf_wx8(pj_we != 7'd0 ? pj_wx8 : mf_wx8),
                    .mf_wvalid(pj_we != 7'd0 ? pj_wvalid : mf_wvalid), .mf_wrow(pj_we != 7'd0 ? pj_wrow : mf_wrow), .mf_wcol(pj_we != 7'd0 ? pj_wcol : mf_wcol),
                    .sp_we(sp_we_i), .sp_wrow(sp_wrow_i), .sp_wwc(sp_wwc_i), .sp_wdata(sp_wdata_i),
-                   .tile_start, .tile_busy, .tile_done(ts_done), .unsupported(ts_unsup),
+                   .tile_start, .tile_busy, .tile_done(ts_done), .err_golomb(ts_golomb), .err_ibc(ts_ibc),
                    .ev_valid, .ev_kind, .ev_sb_r, .ev_sb_c, .ev_blk, .ev_tx, .ev_pop, .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                    .rc_busy, .rc_col_start, .rc_col_end,
                    .cq_pop, .cq_data, .cq_wait, .pm_plane, .pm_x, .pm_y, .pm_idx,
@@ -590,7 +595,8 @@ module dec_top
     if (FRAME_URAM != 0 && FRAME_WIN > 0 && FRAME_WIN < 3) begin : g_win_depth
         $error("dec_top: FRAME_WIN must be 0 (the whole picture) or at least 3 superblock rows");
     end
-    assign unsupported = ts_unsup || win_unsup || mc_unsup || mem_err || pj_err || fsl_err;   // mc_unsup: two references with compound type INTRA (recon_top); mem_err: a failed reference read
+    assign err = {pj_err, fsl_err, mem_err, mc_unsup, win_unsup, ts_ibc, ts_golomb};
+    assign unsupported = |err;
     always_ff @(posedge clk) begin
         row_final <= 1'b0;
         if (rst || frame_start) begin

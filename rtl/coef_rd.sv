@@ -35,7 +35,7 @@ module coef_rd
     output logic [10:0]       eob_o,
     output logic [5:0]        cul_level,     // cul_level, dc_category: from the clock after done_b
     output logic [1:0]        dc_category,
-    output logic              nonconformant, // Golomb length overflow (sticky until next start)
+    output logic              nonconformant, // a Golomb length of 20 without its last bit set, which 6.10.34 forbids (held until the next start)
     output logic [10:0]       nnz_o,         // the block's non-zero coefficients = its entries in the store (valid with done_b, until the next start_b)
     // the coefficient store
     input  logic              flush,         // tile start: the store is emptied
@@ -116,9 +116,13 @@ module coef_rd
     logic [4:0]  ctx_br;                     // 0..20
     logic [1:0]  br_i;
     logic        sign;
-    logic [5:0]  glen;
-    logic [31:0] gx;
-    logic [5:0]  gi;
+    // An escape's length ends at 20 at the latest (6.10.34, coefficients semantics: "If length is equal to 20, it is a
+    // requirement of bitstream conformance that golomb_length_bit is equal to 1"), so x has at most 20 bits. A longer one is an
+    // error: no data bits are read and the level is 15. (32 until 2026-12-26. dav1d reads up to 32 and says nothing.)
+    localparam logic [4:0] GLEN_MAX = 5'd20;
+    logic [4:0]  glen;
+    logic [19:0] gx;
+    logic [4:0]  gi;
     logic [5:0]  cul;
     logic [1:0]  dccat;
 
@@ -403,8 +407,8 @@ module coef_rd
             B_EXTRA_W: if (eob_pt - 4'd2 > 4'd1) begin sq_go = 1'b1; sq_kind = 2'd2; end
             B_XBIT_W:  if (xbit_i + 4'd1 < eob_pt - 4'd2) begin sq_go = 1'b1; sq_kind = 2'd2; end
             P_SIGN_W:  if (lv == 4'd15 || !p_last) begin sq_go = 1'b1; sq_kind = 2'd2; end
-            P_GLEN_W:  if (sq_sym[0] ? (glen >= 6'd2) : (glen < 6'd32)) begin sq_go = 1'b1; sq_kind = 2'd2; end
-            P_GDATA_W: if (gi != 6'd0) begin sq_go = 1'b1; sq_kind = 2'd2; end
+            P_GLEN_W:  if (sq_sym[0] ? (glen >= 5'd2) : (glen < GLEN_MAX)) begin sq_go = 1'b1; sq_kind = 2'd2; end
+            P_GDATA_W: if (gi != 5'd0) begin sq_go = 1'b1; sq_kind = 2'd2; end
             default: ;
         endcase
         // eob_extra: issued from B_EOBPT_W on the response (see FSM); modelled as its own request cycle below
@@ -421,7 +425,7 @@ module coef_rd
         eob_from_pt = (4'(sq_sym) + 4'd1) < 4'd2 ? 11'(4'(sq_sym) + 4'd1) : (11'd1 << (4'(sq_sym) + 4'd1 - 4'd2)) + 11'd1;
     end
     logic [19:0] val20;
-    always_comb val20 = (lv == 4'd15) ? 20'(gx + 32'd14) : 20'(lv);
+    always_comb val20 = (lv == 4'd15) ? gx + 20'd14 : 20'(lv);
     logic [6:0] cul_sum;
     always_comb cul_sum = 7'(cul) + 7'(val20 > 20'd63 ? 20'd63 : val20);
     assign done_b = !rst && (st == P_STORE || fin) && p_last;
@@ -495,28 +499,28 @@ module coef_rd
                 end
                 // ---- sign / escape pass over the stack: the non-zero coefficients in scan order
                 P_SCAN, P_CHK: begin                               // the request of a visit's sign that is not behind another; P_SCAN: the first, of tos
-                    sign <= 1'b0; gx <= 32'd1; glen <= 6'd0;
+                    sign <= 1'b0; gx <= 20'd1; glen <= 5'd0;
                     st <= P_SIGN_W;
                 end
                 P_SIGN_W: if (sq_done) begin
                     sign <= sq_sym[0];
-                    if (lv == 4'd15) begin glen <= 6'd1; st <= P_GLEN_W; end     // the first length bit requested this cycle (glen is 0 here)
+                    if (lv == 4'd15) begin glen <= 5'd1; st <= P_GLEN_W; end     // the first length bit requested this cycle (glen is 0 here)
                     else if (p_last) st <= S_IDLE;                               // fin: stored below, done_b
                     // else the next sign is requested this cycle and the state stays
                 end
                 P_GLEN_W: if (sq_done) begin                       // glen: the length bits read, this one included
                     if (sq_sym[0]) begin
                         // length-1 data bits follow (i = length-2 .. 0), the first requested this cycle
-                        if (glen >= 6'd2) begin gi <= glen - 6'd2; st <= P_GDATA_W; end
+                        if (glen >= 5'd2) begin gi <= glen - 5'd2; st <= P_GDATA_W; end
                         else st <= P_STORE;
-                    end else if (glen >= 6'd32) begin
+                    end else if (glen >= GLEN_MAX) begin
                         nonconformant <= 1'b1; st <= P_STORE;
-                    end else glen <= glen + 6'd1;                  // the next length bit requested this cycle
+                    end else glen <= glen + 5'd1;                  // the next length bit requested this cycle
                 end
                 P_GDATA_W: if (sq_done) begin
-                    gx <= (gx << 1) | 32'(sq_sym[0]);
-                    if (gi == 6'd0) st <= P_STORE;
-                    else gi <= gi - 6'd1;                          // the next data bit requested this cycle
+                    gx <= {gx[18:0], sq_sym[0]};
+                    if (gi == 5'd0) st <= P_STORE;
+                    else gi <= gi - 5'd1;                          // the next data bit requested this cycle
                 end
                 P_STORE: begin                                     // a coefficient with a Golomb part: stored below
                     if (p_last) st <= S_IDLE;                      // done_b

@@ -181,6 +181,12 @@ def lf_vals(th):
 
 # ---------------------------------------------------------------- register map (rtl/dec_host.sv)
 R_ID, R_CFG, R_CTRL, R_START, R_STATUS, R_PERF_SYN, R_PERF_REC = 0x000, 0x004, 0x008, 0x00C, 0x010, 0x014, 0x018
+R_ERR = 0x1E8                              # what went wrong since the frame start, a sticky bit a cause (0 on images before 2026-12-26)
+ERR_NAMES = {0: "a Golomb length past the specification's limit", 1: "an intra block copy vector the specification forbids",
+             2: "a tile outside this build's limits (superblock size, chroma format, tile columns) or outside a frame",
+             3: "an inter feature the decoder does not have", 4: "a reference read failed on the bus", 5: "a frame-state load failed on the bus",
+             6: "a motion-projection read failed on the bus", 7: "a picture row's write failed on the bus", 8: "a frame-state write failed on the bus",
+             9: "a CDF save failed on the bus", 10: "the tile FIFO overflowed or took a partial write"}
 R_PERF_SEL, R_PERF_VAL = 0x1E0, 0x1E4                        # reconstruction's per-state cycle counters, one at a time
 # the states, in the order of rtl/recon_top.sv's enums (tools/check_perf_names.py holds the two together)
 RECON_RS = ("R_IDLE R_SETUP R_PAL R_PAL_LAST R_EDGE R_IP_START R_IP_W R_CFL_L R_CFL_D R_CFL_D2 R_CFL_START R_CFL_W R_RESID R_DQ "
@@ -834,10 +840,10 @@ class HostDecoder:
                     pos += 1
         t_pushed = time.monotonic()
         self.wr(R_CTRL, self.rd(R_CTRL) | CTRL_EOS)
-        st = self.poll(R_STATUS, ST_TILE_DONE | ST_UNSUP, ST_TILE_DONE, f"{tag}: tile done")
+        st = self.poll(R_STATUS, ST_TILE_DONE, ST_TILE_DONE, f"{tag}: tile done")
         self.perf_note(tag, len(data), t0, t_pushed)
         if st & ST_UNSUP:
-            raise HostError(f"{tag}: the decoder flagged unsupported syntax")
+            raise HostError(f"{tag}: {self.error_text()}")
         if st & ST_FIFO_BAD:
             raise HostError(f"{tag}: FIFO overflow or a split register write (STATUS bit 14)")
         self.stats["tiles"] += 1
@@ -964,11 +970,11 @@ class HostDecoder:
         else:
             self.wr(R_CTRL, ctrl0 | CTRL_EOS)                             # older images: one global end of stream
         t_pushed = time.monotonic()
-        st = self.poll(R_STATUS, ST_TILE_DONE | ST_UNSUP, ST_TILE_DONE, f"{tag}: tile row done")
+        st = self.poll(R_STATUS, ST_TILE_DONE, ST_TILE_DONE, f"{tag}: tile row done")
         self.perf_note(tag, sum(len(d) for _, d in tiles), t0, t_pushed)
         self.wr(R_TILE_ENG, 0)
         if st & ST_UNSUP:
-            raise HostError(f"{tag}: the decoder flagged unsupported syntax")
+            raise HostError(f"{tag}: {self.error_text()}")
         if st & ST_FIFO_BAD:
             raise HostError(f"{tag}: FIFO overflow or a split register write (STATUS bit 14)")
         self.stats["tiles"] += len(tiles)
@@ -992,6 +998,16 @@ class HostDecoder:
             self.write_wide(R_CH, pack(CDEF_FIELDS, cdef_vals(hdr)), CH_WORDS)
         self.wr(R_CTRL, CTRL_PIPE | (n_tile_cols << 16))
         self.wr(R_START, START_FRAME)
+
+    def error_text(self):
+        """ERR in words."""
+        v = self.rd(R_ERR)
+        return "; ".join(t for b, t in ERR_NAMES.items() if v >> b & 1) or "the decoder reports an error (STATUS bit 2)"
+
+    def error_check(self, tag):
+        """At a frame's end, its rows written: any cause in ERR loses the frame."""
+        if self.rd(R_ERR):
+            raise HostError(f"{tag}: {self.error_text()}")
 
     def frame_pipe_finish(self, tag):
         self.poll(R_STATUS, ST_FRAME_DONE, ST_FRAME_DONE, f"{tag}: pipelined frame done")
@@ -1100,6 +1116,7 @@ class HostDecoder:
             self.frame_pipe_finish(tag)
             t["finish"] = time.monotonic() - t0                  # the trailing filter rows after the last tile
             self.flush_wait(tag)
+            self.error_check(tag)
             t["filters"] = time.monotonic() - t0                     # finish + the DDR flush of the released rows
             t0 = time.monotonic()
             if want_planes and getattr(self, "overlap_read", False):

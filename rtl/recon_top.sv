@@ -397,6 +397,10 @@ module recon_top
     logic [15:0] mc_wsx, mc_wsy;                             // sx4 / sy4 of the strip
     logic        frame_scl;                                  // the frame references a scaled picture: 32 x 32 strips, 7.11.3.3 positions
     assign frame_scl = |ihdr.ref_scaled;
+    // A block copy whose vector is not allowed (blk_syntax hands over 0, 0, which never is) has no source: it runs as a copy of
+    // its own place, rows that are always on the chip, and every sample on the way into the patch becomes mid-grey.
+    // Without this it showed what the frame before had left there (AV1-21)
+    logic        mc_ibad;
     logic        mc_ibc;                                     // the block in the MC path is an intra block copy (the current picture
                                              // is its reference: unscaled, BILINEAR, single list, no OBMC / masks / warps)
     logic        mc_scl;                                     // scaled-reference handling applies (never to an intra block copy)
@@ -746,7 +750,7 @@ module recon_top
     assign pw_we = rf_pw_we || ff_pw_we;
     assign pw_buf = ff_pw_we ? ibc_buf : rf_pw_buf;                 // ref_fetch names its buffer per request; the ring loader writes the copy's
     assign pw_list = ff_pw_we ? ff_pw_list : rf_pw_list; assign pw_row = ff_pw_we ? ff_pw_row : rf_pw_row;
-    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = ff_pw_we ? (((HW8 != 0) ? 32 : 16)*12)'(ff_pw_d4) : rf_pw_dq;
+    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = mc_ibad ? {((HW8 != 0) ? 32 : 16){12'd1 << (hdr.bit_depth - 4'd1)}} : ff_pw_we ? (((HW8 != 0) ? 32 : 16)*12)'(ff_pw_d4) : rf_pw_dq;
     assign pw_n = ff_pw_we ? '0 : rf_pw_n;
     ref_fetch #(.PW(12), .RING(REF_RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
         .req_valid(rf_req_valid && !pq_full), .req_ready(rf_req_ready), .req_lst(rf_lst), .req_fmt16(mc_ibc ? cur_fmt16 : ref_fmt16),
@@ -918,7 +922,7 @@ module recon_top
         end
         if (rst) begin
             bst <= B_IDLE; mc_unsup <= 1'b0; rf_req_valid <= 1'b0; run_v <= 1'b0; pbuf <= 1'b0; srun <= 2'd0; mc_tag <= 2'd0; cur_slot <= '0;
-            ff_req_valid <= 1'b0; ff_pend <= 1'b0; rf_wait <= 1'b0; ff_wait <= 1'b0; mc_ibc <= 1'b0;
+            ff_req_valid <= 1'b0; ff_pend <= 1'b0; rf_wait <= 1'b0; ff_wait <= 1'b0; mc_ibc <= 1'b0; mc_ibad <= 1'b0;
             acc_cnt <= 3'd0; done_cnt <= 3'd0; pq_h <= 2'd0; pq_t <= 2'd0; ibc_acc <= 1'b0; ibc_has_rf <= 1'b0; pq_last <= '{default: 1'b0};
             lb_req_valid <= 1'b0; ach_n <= 3'd0;
             ws_start <= 1'b0;                                // a reset between the start and its clear left warp_setup a stale start (2026-10-30 audit)
@@ -929,7 +933,7 @@ module recon_top
                 B_MC_INIT: if (!b.intrabc || (rs == R_IDLE && prev_done && !tx_pending_other)) begin   // a block copy reads the current frame
                     logic comp;
                     comp = !b.intrabc && (b.ref1 >= 4'd1) && (b.ref1 <= 4'd7);
-                    mc_comp <= comp; mc_ibc <= b.intrabc;
+                    mc_comp <= comp; mc_ibc <= b.intrabc; mc_ibad <= b.intrabc && (b.mv_row == 18'sd0) && (b.mv_col == 18'sd0);
                     mc_bmode <= (b.compound_type == 3'd4) ? 2'd3 : 2'd2;
                     dw_d0 <= dist_abs(ihdr, b.ref0); dw_d1 <= dist_abs(ihdr, b.ref1);   // mc_wt0 / mc_wt1 follow a cycle later
                     if (comp && b.compound_type == 3'd3) mc_unsup <= 1'b1;

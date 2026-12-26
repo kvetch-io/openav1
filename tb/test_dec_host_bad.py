@@ -12,7 +12,9 @@ with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture
 BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" gives the frame up n clocks after
 its first byte; "abortdma" gives it up as soon as a row flush is seen running. "lateeos" is noeos with the end sent when the wait runs out;
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
-DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma fails then). BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
+DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
+then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
+BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown. BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
 import os
 import random
 import sys
@@ -63,8 +65,9 @@ def runs(addrs):
     return [f"0x{a:x}+{b - a}" for a, b in out[:6]] + ([f"... {len(out)} runs"] if len(out) > 6 else [])
 
 
-def golomb32(seed, w, h):
-    """A generated stream in which one escape's Golomb length runs to 32 zero bits (the spec allows 20)."""
+def golomb(seed, w, h, zeros):
+    """A generated stream in which one escape's Golomb length has this many zero bits, 19 or more, before its one (19 is
+    the most the specification allows: 6.10.34, length 20)."""
     mk, enc = G.make_pick, G.me.encode_events
     state = dict(n=0, used=False)
 
@@ -74,10 +77,12 @@ def golomb32(seed, w, h):
         def pick(cdf, N, name):
             if name == "golomb_length_bit" and not state["used"]:
                 state["n"] += 1
-                if state["n"] == 31:                         # the model asserts at 32: stop one short, the encoder adds the last
+                if state["n"] == 20:                         # the model takes no more: the encoder adds the rest
                     state["used"] = True
                     return 1
                 return 0
+            if not state["used"] and name == "sign_bit":
+                return 1                                     # a one before the length's zeros, so that they can be counted
             if not state["used"] and name.startswith(("coeff_base", "coeff_br")):
                 return N - 1                                 # the largest level: an escape follows
             return inner(cdf, N, name)
@@ -87,8 +92,8 @@ def golomb32(seed, w, h):
         z = 0
         ev = list(ev)
         for i, (kind, _, v, _) in enumerate(ev):
-            if kind == "B" and v == 1 and z >= 30:
-                ev[i:i] = [("B", None, 0, 1)] * (32 - z)     # the one comes after 32 zeros
+            if kind == "B" and v == 1 and z >= 19:
+                ev[i:i] = [("B", None, 0, 1)] * (zeros - z)
                 break
             z = z + 1 if kind == "B" and v == 0 else 0
         else:
@@ -145,6 +150,7 @@ class Host:
         self.defs = {}
         self.nbuf = 0
         self.quit_dma = False
+        self.seen_err = 0
 
     def now(self):
         return int(get_sim_time("ns") / 10)
@@ -228,7 +234,7 @@ class Host:
         self.note["status"] |= st
         return lanes
 
-    async def play(self, d, last, bad=None, case=None, abort=0, clean=False):
+    async def play(self, d, last, bad=None, case=None, abort=0, clean=False, err=0):
         """Frames 0 .. last. Returns the pictures; a frame that did not end is None and the play stops there."""
         ax = self.ax
         cs = sm.CardSequenceState()
@@ -242,9 +248,10 @@ class Host:
             tag = f"{case or 'good'} f{fi}"
             damaged = bad == fi
             self.quit_dma = False
-            self.note = dict(status=0, left=0)
+            self.note = dict(status=0, left=0, err=0)
             th0 = d.tiles[idx[0]][0]
             base = REGION + (self.nbuf % POOL) * STRIDE; self.nbuf += 1
+            old = getattr(self, "area", (0, 0))
             ld = cs.start_frame_load(ph)
             cdf = ld["cdf"]
             if cdf is None or isinstance(cdf, tuple):
@@ -254,6 +261,7 @@ class Host:
                     self.g.on = False; self.mem.load(cdf, HR.fs_pack_cdf(M.default_rows(q))); self.defs[cdf] = 1; self.g.on = True
             mf = HR.mf_table(ph, cs.slots, lambda s: getattr(s, "areas", {}).get("mv"), lambda a, b: sm.SequenceState.relative_dist(ph, a, b))
             dseq, layout, total = HR.dma_regs(th0, base, visible=not th0.allow_intrabc)
+            self.area = (base, base + total)
             fseq, L = HR.fs_regs(th0, base + 0x80_0000)
             await ax.write(HR.R_CTRL, HR.CTRL_RST); await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
             if clean:                                        # as HostDecoder.reset: both writers idle before anything else
@@ -296,6 +304,11 @@ class Host:
                 self.note["status"] |= await self.wait(HR.R_STATUS, HR.ST_FRAME_DONE, HR.ST_FRAME_DONE, f"{tag}: frame done")
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, f"{tag}: flush")
                 await self.wait(HR.R_FS_STATUS, 1, 0, f"{tag}: sideband")
+                self.note["err"] = await ax.read(HR.R_ERR); self.seen_err |= self.note["err"]
+                if not damaged and self.note["err"] != err:
+                    self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}, not 0x{err:x}"))
+                if bool(self.note["err"] & 0x7F) != bool(await ax.read(HR.R_STATUS) & HR.ST_UNSUP):
+                    self.found.append(("STATUS bit 2 is not ERR's", self.name, tag))
                 await ax.write(HR.R_CTRL, 0)
                 end = "ended"
             except TimeoutError as e:
@@ -305,9 +318,13 @@ class Host:
                 end = f"given up at DMA_STATUS 0x{await ax.read(HR.R_DMA_STATUS):08x} FS_STATUS 0x{await ax.read(HR.R_FS_STATUS):08x}"
             clocks = self.now() - getattr(self, "t0", 0)
             if damaged or end != "ended" or self.g.stray_w or self.g.stray_r:
-                self.dut._log.info(f"BAD {self.name} {tag}: {end}, {clocks} clocks, host saw STATUS bits 0x{self.note['status'] & 0x4004:x}, "
+                self.dut._log.info(f"BAD {self.name} {tag}: {end}, {clocks} clocks, host saw STATUS bits 0x{self.note['status'] & 0x4004:x}, ERR 0x{self.note['err']:x}, "
                                    f"`unsupported` high {self.uns} clocks, bytes left {self.note['left']}, stray writes {runs(self.g.stray_w)} reads {runs(self.g.stray_r)}")
-            self.found += [("stray", self.name, tag)] if self.g.stray_w or self.g.stray_r else []
+            late = set(self.g.stray_w)                       # a host that does not wait: the beat that was on the channel at the reset
+            if late and not self.g.stray_r and len(late) <= 64 and all(old[0] <= a < old[1] for a in late):
+                self.dut._log.info(f"{tag}: {len(late)} bytes offered before the reset went to the buffer given up")
+            else:
+                self.found += [("stray", self.name, tag)] if self.g.stray_w or self.g.stray_r else []
             self.found += [("hang", self.name, tag)] if end.startswith("HANG") else []
             self.g.stray_w, self.g.stray_r = [], []
             if end != "ended":
@@ -384,8 +401,8 @@ async def bad_then_good(dut):
 
     async def watch():
         while True:
-            await RisingEdge(dut.unsupported)
-            while int(dut.unsupported.value):
+            await RisingEdge(dut.u_dec.unsupported)
+            while int(dut.u_dec.unsupported.value):
                 host.uns += 1
                 await RisingEdge(dut.clk)
     cocotb.start_soon(watch())
@@ -405,7 +422,8 @@ async def bad_then_good(dut):
     for p in [x for x in os.environ.get("BAD_IVF", "").split(",") if x]:
         clips.append((Path(p).name, op.parse_file(p), False))
     if os.environ.get("BAD_GOLOMB"):
-        clips.append((f"golomb{os.environ['BAD_GOLOMB']}", golomb32(int(os.environ["BAD_GOLOMB"]), W, H), None))
+        for zeros in (19, 20, 33):
+            clips.append((f"golomb{os.environ['BAD_GOLOMB']} with {zeros} zeros", golomb(int(os.environ["BAD_GOLOMB"]), W, H, zeros), zeros))
     assert clips, "BAD_SEEDS, BAD_IVF or BAD_GOLOMB"
     last, badf = int(os.environ.get("BAD_LAST", "0")), int(os.environ.get("BAD_FRAME", "0"))
     cases = [c for c in os.environ.get("BAD_CASES", "").split(",") if c] or CASES
@@ -413,10 +431,13 @@ async def bad_then_good(dut):
     good = 0
     for name, d, model in clips:
         host.name = name
-        if model is None:                                    # a stream with an over-long Golomb: what does the host see?
-            await host.play(d, 0)
-            dut._log.info(f"BAD {name}: host saw STATUS bits 0x{host.note['status'] & 0x4004:x}, `unsupported` high {host.uns} clocks")
-            continue
+        if model not in (True, False):                       # a stream with one long Golomb length: right, or an error the host sees
+            pic = (await host.play(d, 0, err=int(model > 19)))[0]
+            dut._log.info(f"BAD {name}: STATUS bits 0x{host.note['status'] & 0x4004:x}, ERR 0x{host.note['err']:x}, `unsupported` high {host.uns} clocks")
+            assert pic is not None, f"{name}: no end"
+            if model > 19:
+                continue
+            model = True
         ref = await host.play(d, last)
         assert all(p is not None for p in ref), f"{name}: the undamaged clip did not end"
         if model:
@@ -460,6 +481,8 @@ async def bad_then_good(dut):
     for f in host.found:
         dut._log.info(f"FOUND {f}")
     assert not mem.errors, f"AXI protocol errors: {mem.errors[:4]}"
+    need = int(os.environ.get("BAD_NEED_ERR", "0"), 0)
+    assert host.seen_err & need == need, f"ERR bits 0x{need:x} should have been seen, 0x{host.seen_err:x} were: the damage did not do what the case is for"
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"

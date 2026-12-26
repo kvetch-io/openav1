@@ -30,10 +30,10 @@ module blk_syntax
     input  logic [MIW-1:0] r, c,
     input  logic [4:0]  bsize,
     output logic        busy,
+    output logic        err_ibc,              // one clock: an intra block copy's vector is not allowed (6.10.25); its record says so with the vector 0, 0
     output logic        blk_info,             // blk_rec valid: pulsed before the block's transform blocks
     output logic        blk_done,
     output blk_rec_t    blk_rec,
-    output logic        unsupported,          // (sticky; nothing sets it at present)
     // transform block records
     output logic        tx_done,              // held until tx_ack
     output tx_rec_t     tx_rec,
@@ -536,6 +536,11 @@ module blk_syntax
     assign nbr_ent = last_hit2 ? last_ent : mvr_ent;
     assign nbr_written = last_hit2 | mvr_written;
     assign inter_frm = ihdr.is_inter;
+    // The block copy's vector against the rule for it, in a module beside it: its inputs stand from S_TXD on, S_RBC takes the
+    // answer. Nothing else here changes: the vector goes into the motion store as it was read.
+    logic ibc_bad;
+    ibc_valid u_ibcv (.clk, .mi_row_start(hdr.mi_row_start), .mi_row_end(hdr.mi_row_end), .mi_col_start(hdr.mi_col_start), .mi_col_end(hdr.mi_col_end),
+                      .sb128(hdr.sb128), .ssx(hdr.ssx), .ssy(hdr.ssy), .r(br), .c(bc), .bw4, .bh4, .has_chroma(hc), .mv_row, .mv_col, .bad(ibc_bad));
     assign inter_any = use_ibc | is_inter_b;
     assign mv_int = use_ibc | ihdr.force_integer_mv;              // intra frames read whole-sample MVs (fr = 3, hp = 1)
     assign mv_hp_en = !use_ibc && ihdr.allow_hp_mv;
@@ -1053,7 +1058,7 @@ module blk_syntax
         tb_post = 1'b0; tb_adv = 1'b0; res_pe = 1'b0; vt_leaf = 1'b0; vt_unit = 1'b0;
         mv_end = 1'b0; mm_go = 1'b0; ov_hit = 1'b0; ws_l = 1'b0; mm_none = 1'b0; if_go = 1'b0; tx_prep = 1'b0;
         blk_done <= 1'b0; ctx_we <= 1'b0; hc_ld <= 1'b0; rbc_we <= 1'b0;
-        cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0;
+        cf_start_b <= 1'b0; pal_clr <= 1'b0; pal_start_mi <= 1'b0; pal_start_tok <= 1'b0; blk_info <= 1'b0; err_ibc <= 1'b0;
         mvm_we <= 1'b0;
         // the warp sample registered by S_WS_P in the clock before: its seven terms into the least-squares sums
         ls_go <= 1'b0;
@@ -1076,13 +1081,12 @@ module blk_syntax
         if (hc_ld) hc <= has_chroma;
         if (rst) begin
             nb_k <= 4'd0;
-            st <= S_IDLE; unsupported <= 1'b0; tx_done <= 1'b0; read_deltas <= 1'b0; cdef_flags <= '0;
+            st <= S_IDLE; tx_done <= 1'b0; read_deltas <= 1'b0; cdef_flags <= '0;
             blk_rec <= '0;                     // defined until the first record (the netlist stores some fields inverted: gate replay 2026-10-19)
         end else begin
             if (tile_start) begin
                 cur_qidx <= hdr.base_q_idx;
                 for (int i = 0; i < 4; i++) dlf[i] <= 7'sd0;
-                unsupported <= 1'b0;
             end
             if ((TPE > 1) && tile_swap) begin
                 cur_qidx <= tile_first ? hdr.base_q_idx : cur_qidx_w;
@@ -1766,7 +1770,9 @@ module blk_syntax
                     // the block record is complete here (everything but the residual): publish it for the
                     // reconstruction stage before the transform blocks stream out; the motion info goes to mv_mem
                     mvm_we <= 1'b1;
-                    blk_rec.is_inter <= inter_any; blk_rec.intrabc <= use_ibc; blk_rec.mv_row <= mv_row; blk_rec.mv_col <= mv_col;
+                    blk_rec.is_inter <= inter_any; blk_rec.intrabc <= use_ibc;
+                    blk_rec.mv_row <= (use_ibc && ibc_bad) ? 18'sd0 : mv_row; blk_rec.mv_col <= (use_ibc && ibc_bad) ? 18'sd0 : mv_col;   // 0, 0 is never allowed: reconstruction reads it as "no source"
+                    err_ibc <= use_ibc && ibc_bad;
                     blk_rec.skip_mode <= skip_mode; blk_rec.ref0 <= is_inter_b ? rf0 : R_INTRA; blk_rec.ref1 <= is_inter_b ? rf1 : R_NONE;
                     blk_rec.mv1_row <= mv1_row; blk_rec.mv1_col <= mv1_col; blk_rec.motion_mode <= motion_mode; blk_rec.compound_type <= compound_type;
                     blk_rec.interintra <= interintra; blk_rec.interintra_mode <= ii_mode; blk_rec.wedge_interintra <= wedge_ii; blk_rec.wedge_index <= wedge_idx;

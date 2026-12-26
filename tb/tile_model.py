@@ -2753,7 +2753,7 @@ class TileDecoder:
                         length += 1
                         if self.L(1, "golomb_length_bit"):
                             break
-                        assert length < 32
+                        assert length < 20, "golomb_length_bit: 20 without a one (6.10.34)"
                     x = 1
                     for i in range(length - 2, -1, -1):
                         x = (x << 1) | self.L(1, "golomb_data_bit")
