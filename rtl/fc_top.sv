@@ -136,9 +136,9 @@ module fc_top
     always_ff @(posedge clk) begin
         if (rst || (band_start && first_band)) for (int k = 0; k < (1 << DAW); k++) d_tag[k] <= -1;
         else begin
-            if (dw_we[0]) d_tag[d_wa] <= int'(dw_row[0] >> 1);
-            if (act && !hq.mono && !done_l[1] && d_tag[d_ra1] > int'(yd_row[1] >> 1)) $fatal(1, "fc_top: direction of block row %0d read, its place holds row %0d", yd_row[1] >> 1, d_tag[d_ra1]);
-            if (act && !hq.mono && !done_l[2] && d_tag[d_ra2] > int'(yd_row[2] >> 1)) $fatal(1, "fc_top: direction of block row %0d read, its place holds row %0d", yd_row[2] >> 1, d_tag[d_ra2]);
+            if (dw_we[0]) d_tag[d_wa] <= int'(dw_row[0]) >> 1;
+            if (act && !hq.mono && !done_l[1] && d_tag[d_ra1] > (int'(yd_row[1]) >> 1)) $fatal(1, "fc_top: direction of block row %0d read, its place holds row %0d", yd_row[1] >> 1, d_tag[d_ra1]);
+            if (act && !hq.mono && !done_l[2] && d_tag[d_ra2] > (int'(yd_row[2]) >> 1)) $fatal(1, "fc_top: direction of block row %0d read, its place holds row %0d", yd_row[2] >> 1, d_tag[d_ra2]);
         end
     end
 `endif
