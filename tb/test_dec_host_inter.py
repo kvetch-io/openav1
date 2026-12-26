@@ -346,6 +346,11 @@ def check_perf(p, tag, decs):
     assert p["M_fetch_and_filter"] + p["M_fetch_only"] + p["M_rf_engine_idle"] in range(clocks - slack, clocks + slack), f"{tag}: fetch engine busy + idle != clocks"
     assert p["M_fetch_and_filter"] + p["M_filter_only"] + p["M_filt_idle"] in range(clocks - slack, clocks + slack), f"{tag}: filter busy + idle != clocks"
     assert p["M_filt_h_and_v"] <= min(p["M_filt_h_busy"], p["M_filt_v_busy"]), f"{tag}: both sides busy more than either"
+    n_sb = 0
+    for d in decs:
+        k = 5 if d.h.use_128x128_superblock else 4
+        n_sb += -(-(d.h.MiRowEnd - d.h.MiRowStart) >> k) * -(-(d.h.MiColEnd - d.h.MiColStart) >> k)
+    assert p["T_sb_events"] == n_sb, f"{tag}: {p['T_sb_events']} superblock events counted, the frame has {n_sb} superblocks (held by the window {p['H_fb0_window']} clocks, by the row store {p['H_row_store']})"
     own = [v for n, v in p.items() if n.startswith("P_own")]
     assert 0 < max(own) and max(own) + p["P_late"] <= p["T_tile_busy"] + 16, f"{tag}: engines' own clocks {own} and {p['P_late']} late in {p['T_tile_busy']} of the tile rows"
     assert p["P_late"] <= max(v for n, v in p.items() if n.startswith("P_late") and n != "P_late"), f"{tag}: later than every engine"
@@ -831,6 +836,7 @@ async def dec_host_inter_vs_model(dut):
                 pf = await read_perf(ax)
                 check_perf(pf, tag, decs)
                 stats["perf_frames"] = stats.get("perf_frames", 0) + 1
+                stats["hold_clocks"] = stats.get("hold_clocks", 0) + pf["H_fb0_window"] + pf["H_row_store"]
                 stats["late_clocks"] = stats.get("late_clocks", 0) + pf["P_late"]
                 stats["perf_mc_frames"] = stats.get("perf_mc_frames", 0) + (1 if pf["B_MC_STRIP2"] else 0)
                 if debug or os.environ.get("TS_PERF_PRINT") == "1":
@@ -839,6 +845,7 @@ async def dec_host_inter_vs_model(dut):
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
     # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
     assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
+    assert os.environ.get("TS_NEED_HOLD") != "1" or stats.get("hold_clocks"), "TS_NEED_HOLD: no superblock was held by the window, the count of their events shows nothing"
     assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
     assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"
     assert "TS_FS_BERR" not in os.environ or stats.get("fs_bad") == 1, "TS_FS_BERR: no frame of that number was decoded here"

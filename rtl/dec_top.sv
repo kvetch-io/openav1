@@ -556,7 +556,7 @@ module dec_top
     logic [31:0] perf_top [0:8];
     logic [8:0]  perf_tc;
     always_ff @(posedge clk) begin
-        perf_tc <= {sb_pop,                                          // 63: superblock events popped
+        perf_tc <= {ev_valid_rc && ev_pop && ev_kind == 2'd2,             // 63: superblock events popped, each once (sb_pop is up for every clock of a window hold)
                     (m_rf_axi_arvalid && !m_rf_axi_arready) || (m_rf2_axi_arvalid && !m_rf2_axi_arready),   // 62: reference fetch's read address waits for the memory (RCH2: on either channel)
                     m_axi_rvalid && m_axi_rready,                    // 61: the loaders' read beats (8 bytes each; reference fetch's 64-byte beats: PERF_SEL 64 + .., M_rf_beats)
                     m_axi_arvalid && !m_axi_arready,                 // 60: the loaders' read address waits for the memory
