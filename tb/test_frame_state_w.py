@@ -6,6 +6,8 @@ What the decoder's suites do not create: a DMA that is hundreds or thousands of 
 fills, with superblock rows of a few blocks (the row marker and a block go in together), and frames of several tile
 rows, each ended by a tile_done as soon as two clocks after its last block (a marker that no hold can stop). The queue
 must never hold more than its 8 entries, and must reach 8 over the run, or the bench has not tested the bound.
+fs_owed (FS_STATUS bit 0, what the host waits for before it resets for the next frame) must be high in every clock from
+the last tile_done to the last row's fs_done, the clocks between two rows included, and low two clocks after it.
 Env: FSW_ITERS frames (default 60), FSW_SEED, FSW_WAIT=n: the DMA's longest wait before a row (default 6000)."""
 import os
 import random
@@ -172,15 +174,22 @@ async def fsw_vs_picture(dut):
             stats["blocks"] += 1
         await tile_end()
         tag = f"frame {fr}: {cols * 4}x{rows * 4} sb{sb * 4}, {len(blocks)} blocks, {len(cuts) + 1} tile rows, wait {wait_max}, gap {gap}"
-        for _ in range(100000 + n_rows * WAIT):
+        idle = []                         # clocks after the last tile_done that read "nothing owed" with rows to come
+        for clk in range(100000 + n_rows * WAIT):
             if task.done():
                 break
+            if len(got_rows) < n_rows and not int(dut.fs_owed.value):
+                idle.append((clk, len(got_rows)))
             await RisingEdge(dut.clk)
         else:
             raise AssertionError(f"{tag}: {len(got_rows)} of {n_rows} rows reached the DMA: {got_rows}")
         assert stats["q_max"] <= 8, f"{tag}: the block queue held {stats['q_max']} entries of 8"
         assert got_rows == list(range(n_rows)), f"{tag}: rows {got_rows}"
         assert not bad, f"{tag}: {len(bad)} words differ, first (area, row, line, unit, got, expected) {bad[:4]}"
+        assert not idle, f"{tag}: fs_owed low in {len(idle)} clocks with rows still to be written, first (clock after the last tile_done, rows written) {idle[:4]}"
+        for k in range(12):
+            await tick()
+            assert k < 1 or not int(dut.fs_owed.value), f"{tag}: fs_owed high {k + 1} clocks after the last row was written"
         stats["frames"] += 1; stats["rows"] += n_rows
     assert stats["held"] > 0 and stats["q_max"] == 8, f"the block queue never filled: {stats}"
     dut._log.info(f"frame_state_w OK: seed {seed} {stats}")

@@ -75,7 +75,7 @@
 //   0x1C0 FS_CFG     RW  bit 0 enable (rows are dropped when clear)
 //   0x1C4 FS_MV_LO / 0x1C8 FS_MV_HI    RW  MV area base (40-bit); 0x1CC FS_MV_ROWB  RW  bytes per 8x8 line (multiple of 8)
 //   0x1D0 FS_SEG_LO / 0x1D4 FS_SEG_HI  RW  segment-id area base;  0x1D8 FS_SEG_ROWB RW  bytes per 4x4 line (multiple of 8)
-//   0x1DC FS_STATUS  R   bit 0 sideband busy, 1 sideband error (BRESP), 2 load busy, 3 load done (sticky), 4 load error,
+//   0x1DC FS_STATUS  R   bit 0 sideband busy (after frame done: until the frame's last row is written), 1 sideband error (BRESP), 2 load busy, 3 load done (sticky), 4 load error,
 //                       5 save busy, 6 save done (sticky), 7 save error, 8 a reference read failed on the AXI bus (sticky, also
 //                       STATUS bit 2 unsupported), [23:16] sideband rows written since the frame start
 //   Frame-state loader / CDF save (rtl/fs_load.sv, stage B): START bit 6 loads the segment map and / or the CDF rows from
@@ -290,7 +290,7 @@ module dec_host
     logic [20:0]    ref_slot_r;
     logic [31:0]    ref_cfg_r;
     // frame-state sideband DMA (declared ahead of the dec_top instance)
-    logic           fs_row_ready, fs_done, fs_rd_sel, fs_rd_buf;
+    logic           fs_row_ready, fs_done, fs_owed, fs_rd_sel, fs_rd_buf;
     logic [SBW-1:0] fs_row_idx;
     logic [4:0]     fs_rd_line;
     logic [8:0]     fs_rd_beat;
@@ -349,7 +349,7 @@ module dec_host
         .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .unsupported, .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
-        .fs_row_ready, .fs_row_idx, .fs_done, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
+        .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
         .fl_re(frd_re), .fl_plane(frd_plane), .fl_x(frd_x), .fl_y(frd_y), .fl_rdata8(frd_data8),
         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
@@ -967,7 +967,7 @@ module dec_host
                     10'h074: s_axi_rdata <= fs_seg_base[31:0];
                     10'h075: s_axi_rdata <= {24'd0, fs_seg_base[39:32]};
                     10'h076: s_axi_rdata <= {16'd0, fs_seg_rowb};
-                    10'h077: s_axi_rdata <= {8'd0, fs_rows, 7'd0, mem_err, sv_err, sv_done_s, sv_busy, ld_err, ld_done_s, ld_busy, fs_err, fs_active || fs_pend};
+                    10'h077: s_axi_rdata <= {8'd0, fs_rows, 7'd0, mem_err, sv_err, sv_done_s, sv_busy, ld_err, ld_done_s, ld_busy, fs_err, fs_owed || fs_active || fs_pend};
                     10'h1C0: s_axi_rdata <= ld_cfg_r;
                     10'h1C1: s_axi_rdata <= ld_seg_base[31:0];
                     10'h1C2: s_axi_rdata <= {24'd0, ld_seg_base[39:32]};
