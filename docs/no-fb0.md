@@ -204,6 +204,55 @@ Macro area at the assumption of docs/chip-layout.md (0.6 um2 a bit, 1,000 um2 a 
 | one macro a sample lane, as the RTL is written | 192 / 768 | 11.52 / 12.09 |
 | four lanes in one 48-bit macro with lane write enables | 48 / 192 | 11.37 / 11.52 |
 
+### Step 3's block copy path: many small copies (K60-258)
+
+Measured on the card, 2026-12-25 (main Claw): a 4K all-intra desktop clip with block copy takes 15.48 M clocks a frame,
+against 6.93 M for the same pictures coded without it. 11.23 M of them are spent in `B_MC_FETCH`, on about 23,300 copies
+a frame, 82 % of them 8 wide: **about 480 clocks a copy**, all planes. Step 3 replaces that loader, so it has to be
+designed for this case.
+
+**Where the 480 go** (read in `fb_fetch` and `recon_top`). A row of the patch costs 4 + groups read + words written,
+one after the other, and a patch has h + 7 rows of w + 7 samples whatever the vector. The three planes go one by one.
+
+**The design**
+
+1. *No margin.* A whole-sample vector needs the block's own w x h samples (`mc_filt` has `trim` for it, used by inter
+   blocks today). In subsampled chroma an odd luma vector gives half samples: then (w + 1) x (h + 1).
+2. *16 samples a clock from the store*, and any four neighbouring groups, not only the aligned run: the four column
+   phases are separate memories, so the phases left of the start take the next address. That is one increment on the
+   registered request. An 8-wide row is then always one read. Its effect on the clock is to be measured.
+3. *Overlap.* A row is read while the row before is written to the patch, up to 32 samples a clock (`HW8`'s write port).
+4. *Small copies start fast.* Chroma's reads follow luma's without waiting for the luma patch to finish. `mc_filt` has
+   two patch buffers, so two patches can be under way.
+5. *The chain waits on a bank conflict* (`lf_feed`'s `issue`); reconstruction's reads go first.
+
+**Clocks to fetch one copy, luma and both 4:2:0 chroma planes. MODEL figures, nothing here is simulated.** The mean over
+all start columns; whole-sample chroma (half-sample chroma adds 2, 2 and 22 clocks).
+
+| luma size | today's loader | row store, aligned runs only | row store, any four groups | DRAM, one plane at a time | DRAM, three planes in flight |
+|---|---:|---:|---:|---:|---:|
+| 8 x 8 | 428 | 36 | **31** | 176 | 80 |
+| 16 x 16 | 768 | 69 | **59** | 208 | 112 |
+| 64 x 64 | 4,824 | 519 | **495** | 464 | 368 |
+
+- Today: (h + 7) rows of 4 + groups + words clocks. The 428 for 8 x 8 beside the measured mean of 480 over all sizes is the
+  only check the model has.
+- Row store: rows x reads a row, plus 5 clocks a plane to start and drain.
+- DRAM: 48 clocks of latency (measured on the U200, 2026-11-02; a chip's is not known), plus 2 clocks a row, 3 for rows 64
+  wide. The wait until an old row is flushed (`hold_ibc`) is not in it.
+- Not in any column: the filter run after the fetch, the other states of the block machine, and waits for the port or bank.
+
+**Several DRAM copies in flight: the engine can, the block machine does not.** `ref_fetch` accepts a request as soon as its
+address side is idle and has up to 16 rows on the way; every further 8 x 8 copy would add some 32 clocks, not 80. But
+`recon_top` hands block copies over one at a time and waits in `B_MC_FETCH` for each plane. `B_MC_INIT` also waits
+until the block before is finished. Inter blocks go through a run queue instead; block copies should too. AV1 allows it: a source
+lies at least 256 luma samples behind the current superblock (docs/intrabc-window.md) or in an earlier superblock row, so
+the last few blocks are never a source. What limits it then are the two patch buffers and the 16 rows.
+
+**To measure before building:** how many of the 23,300 copies reach rows older than the store. The shadow counts such reads
+already (`older than the row store`). Test streams on atium: `~/ctc/ivf-desk/try-allintra4-ibc1.ivf` for simulation,
+`Desktop-aom-ibc-intra.ivf` there for the card.
+
 **Yes, steps 2 to 4 can be proven by a shadow comparison**: both stores alive, `$fatal` on the first sample that differs.
 
 **The check that outlives fb0.** On this branch every sample in the row store carries a tag in simulation: the frame and
