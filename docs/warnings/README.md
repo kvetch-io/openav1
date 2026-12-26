@@ -24,15 +24,15 @@ behind a clean timing summary, and two images decoded wrongly for two days.
 | Python and shell tooling | interpreter warnings | to do | open |
 
 Vivado stops printing a message kind after 100 instances per process. Until 2026-11-16 that made every count
-below a lower bound (45 kinds were cut off in the first census). The limit is lifted by a
-hook in every synthesis run and in `impl_1` (`fpga/u200/msg_limit.tcl`). Until 2026-12-25 it reached `synth_1` and `impl_1` only:
-the out-of-context runs, the decoder's among them, did not exist yet when `build.tcl` set it. `create_ip_run` now makes them first.
-Shown on a small block design with one generated test module: before, two kinds cut off at 100 in the module's run; with it none, 160 and 256
-lines. No image has been built with it yet.
+below a lower bound (45 kinds were cut off in the first census). Two things lift the limit:
 
-The build machine's `~/.Xilinx/Vivado/2025.2.1/Vivado_init.tcl`, written for the same purpose in November, was never read: Vivado
-2025.2.1 looks in `~/.Xilinx/Vivado/2025.2/` and in `~/.Xilinx/Vivado/` (tested with a file in each of the three places). A Vivado
-script outside this flow therefore needs its own `set_param messaging.defaultLimit 1000000`.
+- The hook `fpga/u200/msg_limit.tcl` in every synthesis run and in `impl_1`. Until 2026-12-25 it reached `synth_1` and `impl_1` only: the
+  out-of-context runs, the decoder's among them, did not exist yet when `build.tcl` set it. `create_ip_run` now makes them first (14
+  runs on the U250 design). It lifts the limit in a run's own process.
+- The user's `~/.Xilinx/Vivado/2025.2/Vivado_init.tcl` (`set_param messaging.defaultLimit 1000000`). Vivado splits the synthesis of a larger
+  module over child processes, and each starts again at 100; the children read this file, the hook's parameter does not reach
+  them. The PCIe block's synthesis: 19 kinds cut off without either, 13 with the hook, 0 with the file. Vivado 2025.2.1 reads the
+  directory `2025.2`, not `2025.2.1`, where the file lay unread from 2026-11-16 to 2026-12-25.
 
 The census reports any kind that was still cut off, and `--gate` fails on it.
 

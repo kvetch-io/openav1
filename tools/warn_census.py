@@ -47,7 +47,7 @@ def owner_of(run, text=""):
         a, b = (e.strip().split("/")[:2] for e in text.split(" -> "))
         return "vendor" if a == b else "shell"
     if run in OURS: return "decoder"
-    if run in SHELL or run in ("top", "methodology", "drc"):
+    if run in SHELL or run in ("top", "methodology", "drc", "cdc", "bus-skew"):
         if OURS_TEXT.search(text): return "decoder"
         if SHELL_TEXT.search(text): return "shell"
         if VENDOR_TEXT.search(text): return "vendor"
