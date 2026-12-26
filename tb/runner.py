@@ -161,6 +161,11 @@ if os.environ.get("TS_BUILD_TAG"):
 if os.environ.get("PRED_PROBE") == "1":
     sources.append(ROOT / "tb" / "pred_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# FB2_PROBE=1: tb/fb2_probe.sv bound into dec_top: the final-picture memory's accesses and the chain's segments, fb2_probe.txt
+# in the run directory, read by tools/fb2_ports.py (K60-236)
+if os.environ.get("FB2_PROBE") == "1":
+    sources.append(ROOT / "tb" / "fb2_probe.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":
