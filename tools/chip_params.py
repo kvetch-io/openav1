@@ -69,7 +69,7 @@ def elaborate(wt, tree):
     src.append(os.path.join(ROOT, 'synth', 'chip', 'URAM288.sv'))           # as bin/chip_synth.sh
     tmpd = tempfile.mkdtemp(prefix='elab-', dir=CACHE); raw = os.path.join(tmpd, 'dec_host.json')
     cmd = ['verilator', '--json-only', '--json-only-output', raw, '--Mdir', tmpd, '-Wno-fatal', '-Wno-lint',
-           '-DSYNTHESIS', f'-I{wt}/rtl', '--top-module', 'dec_host', *['-G' + p for p in cfg], *src]
+           '-DSYNTHESIS', '-UVERILATOR', f'-I{wt}/rtl', '--top-module', 'dec_host', *['-G' + p for p in cfg], *src]
     try:
         p = subprocess.run(['bash', '-c', 'source "$0/env.sh" > /dev/null; cd "$0"; exec "$@"', ROOT, *cmd],
                            capture_output=True, text=True)
