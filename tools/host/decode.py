@@ -8,7 +8,8 @@ the simulation test does. One path: the inter decoder with the frame-to-frame st
     python tools/host/decode.py clip.ivf --show                     # on the host's screen (bin/dec.sh)
 Output is planar, visible size, 8-bit as bytes and >8-bit as 16-bit little-endian (dav1d's `-o x.yuv` layout), shown
 frames in output order; --ref compares every sample against such a file and reports the mismatches. Exit status 0
-when every frame decoded and (with --ref) matched.
+when every frame decoded and (with --ref) matched; 1 also when frames are lost
+to a damaged unit (named first).
 """
 import argparse
 import struct
@@ -95,7 +96,7 @@ def main():
     if not (Path(__file__).resolve().parent / "libhostregs.so").exists():
         sys.exit("tools/host/libhostregs.so is missing: run tools/host/build_hostlib.sh")
 
-    d = op.Decoder()
+    d = op.Decoder(recover=True)                 # a damaged unit loses its frame, not the file
     data = Path(args.stream).read_bytes()
     if args.stream.endswith(".ivf"):
         d.feed_ivf(data)
@@ -103,6 +104,10 @@ def main():
         d.feed_annexb(data)
     else:
         d.feed_temporal_unit(data)
+    for unit, why in d.errors:
+        print(f"damaged stream: temporal unit {unit}: {why}")
+    if not d.frames:
+        sys.exit("error: no frame in this stream can be decoded")
     shown = d.shown_frames()                     # coded-frame index of each output picture, in output order (a coded frame
     import collections                           # shown twice, or shown later through show_existing_frame, appears where it is displayed)
     owed = collections.Counter(shown)            # displays still owed per coded frame
@@ -300,7 +305,7 @@ def main():
             top = sorted(t.items(), key=lambda kv: -kv[1])[:8]
             print(f"reconstruction {fsm}, {len(last)} frames, {all_:,} clocks: " + ", ".join(f"{n} {100 * v / all_:.1f} %" for n, v in top) + f" -> {args.perf_recon}")
         print(pace.summary([pace.split(k, h) for k, h in last.items()]) if "P_engines" in names else "pace: this image has no pace counters")
-    sys.exit(1 if n_bad_frames else 0)
+    sys.exit(1 if n_bad_frames or d.errors else 0)
 
 
 if __name__ == "__main__":

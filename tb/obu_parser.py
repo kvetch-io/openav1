@@ -5,6 +5,10 @@ names as tile_model.FrameHeader, so TileDecoder / FrameRecon / the post filters 
 Supports: low-overhead OBU streams (IVF container or raw .obu), Annex B (length delimited,
 as used by the Argon streams). Inter-frame-only header fields are parsed (so the bit position
 stays right) but reference-frame state is not tracked beyond what intra decoding needs.
+
+A damaged stream (docs/damaged-streams.md, AV1-21): what the specification forbids and the decoder cannot survive is a
+StreamError that says so. Decoder(recover=True) notes it in .errors instead and loses the frame, not the file: a frame is in
+.frames and .frame_headers whole or not at all, and a frame that refers to a lost one is lost too.
 """
 import sys
 from pathlib import Path
@@ -40,6 +44,15 @@ SEGMENTATION_FEATURE_MAX = [255, 63, 63, 63, 63, 7, 0, 0]
 CP_BT_709, TC_SRGB, MC_IDENTITY = 1, 13, 0
 
 
+class StreamError(ValueError):
+    """The stream is damaged, or breaks a rule of the specification the decoder relies on."""
+
+
+def need(ok, what):
+    if not ok:
+        raise StreamError(what)
+
+
 def clip3(lo, hi, x):
     return lo if x < lo else hi if x > hi else x
 
@@ -50,6 +63,8 @@ class BitReader:
         self.pos = pos * 8      # bit position
 
     def f(self, n):
+        if self.pos + n > 8 * len(self.data):
+            raise StreamError("the unit ends in the middle of its syntax")
         v = 0
         for _ in range(n):
             byte = self.data[self.pos >> 3]
@@ -82,8 +97,8 @@ class BitReader:
             b = self.f(8)
             value |= (b & 0x7F) << (i * 7)
             if not (b & 0x80):
-                break
-        return value
+                return value
+        raise StreamError("a leb128 number of more than eight bytes")
 
     def uvlc(self):
         leading = 0
@@ -115,7 +130,13 @@ class ParsedFrameHeader:
 class Decoder:
     """Parses OBUs; yields (frame_header_object, tile_row, tile_col, tile_bytes) per tile via .tiles."""
 
-    def __init__(self):
+    def __init__(self, recover=False):
+        self.recover = recover
+        self.errors = []           # recover: (temporal unit, what was wrong) for every loss
+        self.unit = -1             # the temporal unit being read
+        self.skipping = False      # recover: the frame header was lost, its tile groups follow
+        self.held = [False] * 8    # the slot holds a frame that was parsed whole
+        self.before = None         # lengths of (tiles, frames, frame_headers) before the frame being read
         self.seq = None
         self.SeenFrameHeader = 0
         self.tiles = []            # list of (hdr, tile_bytes)
@@ -142,48 +163,93 @@ class Decoder:
         self.SavedFeatureData = [[[0] * SEG_LVL_MAX for _ in range(MAX_SEGMENTS)] for _ in range(8)]
         self.SavedBitDepth = [0] * 8
         self.SavedSubsampling = [(0, 0)] * 8
+        self.SavedNumPlanes = [0] * 8
+
+    # ---- damage ------------------------------------------------------------------------------------
+    def lose(self, why):
+        """Something in this unit is broken: an exception, or (recover) a note and the loss of the frame being read. The slots
+        it would have refreshed hold nothing from then on. With the header itself lost nobody knows which slots those are,
+        and they keep what they had (as in dav1d)."""
+        if not self.recover:
+            raise StreamError(why)
+        self.errors.append((self.unit, why))
+        if self.SeenFrameHeader and self.before is not None:
+            for i in range(NUM_REF_FRAMES):
+                if (self.cur.refresh_frame_flags >> i) & 1:
+                    self.held[i] = False
+            for l, n in zip((self.tiles, self.frames, self.frame_headers), self.before):
+                del l[n:]
+        self.before = None
+        self.SeenFrameHeader = 0
+        self.skipping = True
+
+    def end_unit(self):
+        """A temporal unit ends: so must its last frame."""
+        if self.SeenFrameHeader:
+            self.lose("the temporal unit ends before the frame's last tile")
+        self.skipping = False
 
     # ---- containers --------------------------------------------------------------------------------
     def feed_ivf(self, data):
-        assert data[:4] == b"DKIF", "not an IVF file"
+        need(data[:4] == b"DKIF", "not an IVF file")
         hdr_size = int.from_bytes(data[6:8], "little")
         off = hdr_size
-        while off + 12 <= len(data):
+        while off < len(data):
+            if off + 12 > len(data):
+                self.lose("the file ends inside an IVF frame header")
+                break
             sz = int.from_bytes(data[off:off + 4], "little")
             off += 12
             self.feed_temporal_unit(data[off:off + sz])
             off += sz
 
     def feed_annexb(self, data):
-        off = 0
-        while off < len(data):
-            br = BitReader(data, off)
-            tu_size = br.leb128()
-            off = br.byte_pos()
-            end = off + tu_size
-            while off < end:
+        def part(off, end, what):
+            """The length at off: where that part starts and ends. One that leaves its container ends at the container's end."""
+            try:
                 br = BitReader(data, off)
-                fu_size = br.leb128()
-                off = br.byte_pos()
-                fend = off + fu_size
-                while off < fend:
-                    br = BitReader(data, off)
-                    obu_len = br.leb128()
-                    off = br.byte_pos()
-                    self.parse_obu(data[off:off + obu_len], sized=False)
-                    off += obu_len
-            off = end
-
-    def feed_temporal_unit(self, data):
+                n = br.leb128()
+                start = br.byte_pos()
+                need(start + n <= end, f"{what} is longer than what holds it")
+                return start, start + n
+            except StreamError as e:
+                self.lose(str(e))
+                return end, end
         off = 0
         while off < len(data):
-            n = self.parse_obu(data[off:], sized=True)
-            off += n
+            self.unit += 1
+            off, end = part(off, len(data), "a temporal unit")
+            while off < end:
+                off, fend = part(off, end, "a frame unit")
+                while off < fend:
+                    off, oend = part(off, fend, "an OBU")
+                    if off < oend:
+                        try:
+                            self.parse_obu(data[off:oend], sized=False)
+                        except StreamError as e:
+                            self.lose(str(e))
+                    off = oend
+            self.end_unit()
+
+    def feed_temporal_unit(self, data, headers_only=False):
+        """headers_only: the caller wants the headers parsed; the frame's tiles do not come."""
+        self.unit += 1
+        off = 0
+        while off < len(data):
+            try:
+                off += self.parse_obu(data[off:], sized=True)
+            except StreamError as e:                  # its length is not to be trusted: the rest of the unit goes with it
+                self.lose(str(e))
+                break
+        if not headers_only:
+            self.end_unit()
 
     # ---- 5.3 OBU --------------------------------------------------------------------------------------
     def parse_obu(self, data, sized):
+        """One OBU; returns its length. A StreamError from here means that the length is unknown; damage inside the OBU goes
+        to lose()."""
         br = BitReader(data)
-        br.f(1)                                   # obu_forbidden_bit
+        need(not br.f(1), "obu_forbidden_bit is set")
         obu_type = br.f(4)
         ext = br.f(1)
         has_size = br.f(1)
@@ -203,33 +269,46 @@ class Decoder:
                     obu_size = br.leb128()
                 else:
                     obu_size = len(data) - 1 - ext
+                need(br.byte_pos() + obu_size <= len(data), "an OBU is longer than its temporal unit")
                 return br.byte_pos() + obu_size
         if has_size:
             obu_size = br.leb128()
         else:
             obu_size = len(data) - 1 - ext
         start = br.byte_pos()
-        payload = data[start:start + obu_size]
+        need(start + obu_size <= len(data), "an OBU is longer than its temporal unit")
+        try:
+            self.obu_payload(obu_type, data[start:start + obu_size])
+        except StreamError as e:
+            self.lose(str(e))
+        # metadata / padding / tile list: ignored
+        return start + obu_size
+
+    def obu_payload(self, obu_type, payload):
+        if obu_type in (OBU_FRAME_HEADER, OBU_FRAME) and self.SeenFrameHeader:
+            self.lose("a new frame starts before the last tile of the one before")
         if obu_type == OBU_SEQUENCE_HEADER:
             self.sequence_header(BitReader(payload))
         elif obu_type == OBU_TEMPORAL_DELIMITER:
-            self.SeenFrameHeader = 0
+            self.end_unit()
         elif obu_type in (OBU_FRAME_HEADER, OBU_REDUNDANT_FRAME_HEADER):
             self.frame_header_obu(BitReader(payload), payload)
         elif obu_type == OBU_TILE_GROUP:
-            self.tile_group_obu(BitReader(payload), payload)
+            if not self.skipping:
+                need(self.SeenFrameHeader, "a tile group without a frame header")
+                self.tile_group_obu(BitReader(payload), payload)
         elif obu_type == OBU_FRAME:
             br2 = BitReader(payload)
             self.frame_header_obu(br2, payload)
+            need(self.SeenFrameHeader, "show_existing_frame in a frame OBU")
             br2.byte_alignment()
             self.tile_group_obu(br2, payload)
-        # metadata / padding / tile list: ignored
-        return start + obu_size
 
     # ---- 5.5 sequence header -----------------------------------------------------------------------------
     def sequence_header(self, br):
         s = SequenceHeader()
         s.seq_profile = br.f(3)
+        need(s.seq_profile <= 2, f"seq_profile {s.seq_profile} is reserved")
         s.still_picture = br.f(1)
         s.reduced_still_picture_header = br.f(1)
         s.decoder_model_info_present_flag = 0
@@ -386,9 +465,17 @@ class Decoder:
     def frame_header_obu(self, br, payload):
         if self.SeenFrameHeader:
             return                                # frame_header_copy: identical; nothing to do
-        self.SeenFrameHeader = 1
-        self.uncompressed_header(br)
+        need(self.seq is not None, "a frame before the first sequence header")
+        self.before = None
+        marks = list(self.RefValid), list(self.RefOrderHint)
+        try:
+            self.uncompressed_header(br)
+        except StreamError:
+            self.RefValid, self.RefOrderHint = marks      # a shown key frame clears them first
+            raise
         h = self.cur
+        self.skipping = False
+        self.before = len(self.tiles), len(self.frames), len(self.frame_headers)
         self.frame_headers.append(h)
         if h.show_existing_frame:
             self.SeenFrameHeader = 0
@@ -418,6 +505,7 @@ class Decoder:
                     br.f(s.frame_presentation_time_length_minus_1 + 1)
                 if s.frame_id_numbers_present_flag:
                     br.f(idLen)                               # display_frame_id
+                need(self.held[h.frame_to_show_map_idx], f"show_existing_frame of slot {h.frame_to_show_map_idx}, which holds no frame")
                 h.frame_type = self.RefFrameType[h.frame_to_show_map_idx]
                 h.refresh_frame_flags = allFrames if h.frame_type == KEY_FRAME else 0
                 # (load_grain_params: film grain is not modelled)
@@ -519,11 +607,19 @@ class Decoder:
                     h.ref_frame_idx[i] = br.f(3)
                 if s.frame_id_numbers_present_flag:
                     br.f(s.delta_frame_id_length_minus_2 + 2)     # delta_frame_id_minus_1 (expectedFrameId: not checked)
+            for slot in h.ref_frame_idx:                      # 6.8.2, ref_frame_idx: in every slot a frame of this one's format
+                need(self.held[slot], f"reference slot {slot} holds no frame")
+                need((self.SavedBitDepth[slot], self.SavedNumPlanes[slot], self.SavedSubsampling[slot])
+                     == (s.BitDepth, s.NumPlanes, (s.subsampling_x, s.subsampling_y)), f"reference slot {slot} has another bit depth or chroma format")
             if h.frame_size_override_flag and not h.error_resilient_mode:
                 self.frame_size_with_refs(br, h)
             else:
                 self.frame_size(br, h)
                 self.render_size(br, h)
+            for slot in h.ref_frame_idx:                      # 6.8.6
+                rw, rh = self.RefUpscaledWidth[slot], self.RefFrameHeight[slot]
+                need(2 * h.FrameWidth >= rw and 2 * h.FrameHeight >= rh and h.FrameWidth <= 16 * rw and h.FrameHeight <= 16 * rh,
+                     f"reference slot {slot} ({rw}x{rh}) is more than twice or less than a sixteenth of the frame ({h.FrameWidth}x{h.FrameHeight})")
             h.allow_high_precision_mv = 0 if h.force_integer_mv else br.f(1)
             # read_interpolation_filter
             if br.f(1):                                       # is_filter_switchable
@@ -631,6 +727,8 @@ class Decoder:
         if h.frame_size_override_flag:
             h.FrameWidth = br.f(s.frame_width_bits_minus_1 + 1) + 1
             h.FrameHeight = br.f(s.frame_height_bits_minus_1 + 1) + 1
+            need(h.FrameWidth <= s.max_frame_width_minus_1 + 1 and h.FrameHeight <= s.max_frame_height_minus_1 + 1,     # 6.8.4
+                 f"a frame of {h.FrameWidth}x{h.FrameHeight}, larger than the sequence header allows")
         else:
             h.FrameWidth = s.max_frame_width_minus_1 + 1
             h.FrameHeight = s.max_frame_height_minus_1 + 1
@@ -851,6 +949,7 @@ class Decoder:
         for i in range(NUM_REF_FRAMES):
             if (h.refresh_frame_flags >> i) & 1:
                 self.RefValid[i] = 1
+                self.held[i] = True
                 self.RefFrameId[i] = h.current_frame_id
                 self.RefUpscaledWidth[i] = h.UpscaledWidth
                 self.RefFrameWidth[i] = h.FrameWidth
@@ -863,6 +962,7 @@ class Decoder:
                 self.RefShowableFrame[i] = h.showable_frame
                 self.SavedBitDepth[i] = s.BitDepth
                 self.SavedSubsampling[i] = (s.subsampling_x, s.subsampling_y)
+                self.SavedNumPlanes[i] = s.NumPlanes
                 self.RefOrderHint[i] = h.order_hint
                 self.SavedOrderHints[i] = list(h.OrderHints)
                 self.SavedGmParams[i] = [list(g) for g in h.gm_params]
@@ -962,9 +1062,11 @@ class Decoder:
             h.MiRowStarts.append(h.MiRows)
             h.TileRows = len(h.MiRowStarts) - 1
             TileRowsLog2 = self.tile_log2(1, h.TileRows)
+        need(h.TileCols <= MAX_TILE_COLS and h.TileRows <= MAX_TILE_ROWS, f"{h.TileCols}x{h.TileRows} tiles")
         h.TileColsLog2, h.TileRowsLog2 = TileColsLog2, TileRowsLog2
         if TileColsLog2 > 0 or TileRowsLog2 > 0:
             h.context_update_tile_id = br.f(TileRowsLog2 + TileColsLog2)
+            need(h.context_update_tile_id < h.TileCols * h.TileRows, "context_update_tile_id names no tile")
             h.TileSizeBytes = br.f(2) + 1
         else:
             h.context_update_tile_id = 0
@@ -1191,6 +1293,9 @@ class Decoder:
         br.byte_alignment()
         pos = br.byte_pos()
         sz = len(payload) - pos
+        need(tg_start == self.TileNum and tg_start <= tg_end < NumTiles,
+             f"a tile group of tiles {tg_start} to {tg_end} where tile {self.TileNum} of {NumTiles} is next")
+        self.TileNum = tg_end + 1
         if tg_start == 0:
             self.frames.append([])
         for TileNum in range(tg_start, tg_end + 1):
@@ -1203,6 +1308,7 @@ class Decoder:
                 tileSize = BitReader(payload, pos).le(h.TileSizeBytes) + 1
                 pos += h.TileSizeBytes
                 sz -= tileSize + h.TileSizeBytes
+            need(tileSize > 0 and sz >= 0, f"tile {TileNum}'s data ends behind the tile group's")
             th = self.tile_header(h, tileRow, tileCol)
             self.tiles.append((th, payload[pos:pos + tileSize]))
             self.frames[-1].append(len(self.tiles) - 1)
