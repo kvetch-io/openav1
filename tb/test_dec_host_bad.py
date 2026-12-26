@@ -1,0 +1,464 @@
+"""Damaged streams through dec_host (docs/damaged-streams.md): a bad frame, then a GOOD one that must still be bit-exact.
+
+The host here is a recovering one: it never raises on a bad frame, it notes what the decoder said, soft-resets as the real
+host does before every frame (CTRL bit 0, HostDecoder.reset) and goes on. Every wait has a limit in clocks: a wait that
+runs out is a HANG. All AXI traffic is watched, byte by byte: a write outside the areas the host programmed for the
+frame, or a read outside those and the live references, is a stray access.
+
+Clips: BAD_SEEDS=n[,n] (tools/gen_stream.py, BAD_W x BAD_H, 8-bit 4:2:0, even seeds have tiles) and BAD_IVF=a[,b]
+(.ivf or .obu), of which frames 0 .. BAD_LAST are played. The first pass of a clip is undamaged: a generated clip's is compared
+with the Python model, a file's is the reference (its bit-exactness is the dec_host_inter suites' business). Then for every case: the clip
+with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture compared with the first pass.
+BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" gives the frame up n clocks after
+its first byte; "abortdma" gives it up as soon as a row flush is seen running. "lateeos" is noeos with the end sent when the wait runs out;
+"leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
+import os
+import random
+import sys
+from pathlib import Path
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import ClockCycles, RisingEdge, Timer
+from cocotb.utils import get_sim_time
+
+import dec_host_tb as TH
+import test_dec_top as TD
+import test_tile_syntax as TT
+import seq_model as sm
+import cdf_map as M
+import obu_parser as op
+import host_regs as HR
+from axil import AxiLite
+from axi_mem import AxiMem
+import gen_stream as G
+
+REGION, STRIDE = 0x80_0000_0000, 0x0100_0000                 # frame buffers: picture, then the state areas at + 0x80_0000
+POOL = 12
+DEF_BASE = 0x7F_F000_0000
+TE, TPE = (int(os.environ.get(k) or 1) for k in ("TE", "TPE"))
+LIMIT = int(os.environ.get("BAD_LIMIT", "150000"))          # clocks without an end = a hang
+
+
+class Guard(dict):
+    """The memory's bytes, with the ranges the host allows the decoder to touch."""
+    def __init__(self):
+        super().__init__()
+        self.wr, self.rd, self.on = [], [], False
+        self.stray_w, self.stray_r = [], []
+
+    def __setitem__(self, a, v):
+        if self.on and not any(lo <= a < hi for lo, hi in self.wr):
+            self.stray_w.append(a)
+        super().__setitem__(a, v)
+
+
+def runs(addrs):
+    out = []
+    for a in sorted(set(addrs)):
+        if out and a == out[-1][1]:
+            out[-1][1] = a + 1
+        else:
+            out.append([a, a + 1])
+    return [f"0x{a:x}+{b - a}" for a, b in out[:6]] + ([f"... {len(out)} runs"] if len(out) > 6 else [])
+
+
+def golomb32(seed, w, h):
+    """A generated stream in which one escape's Golomb length runs to 32 zero bits (the spec allows 20)."""
+    mk, enc = G.make_pick, G.me.encode_events
+    state = dict(n=0, used=False)
+
+    def make(rng, holder):
+        inner = mk(rng, holder)
+
+        def pick(cdf, N, name):
+            if name == "golomb_length_bit" and not state["used"]:
+                state["n"] += 1
+                if state["n"] == 31:                         # the model asserts at 32: stop one short, the encoder adds the last
+                    state["used"] = True
+                    return 1
+                return 0
+            if not state["used"] and name.startswith(("coeff_base", "coeff_br")):
+                return N - 1                                 # the largest level: an escape follows
+            return inner(cdf, N, name)
+        return pick
+
+    def encode(ev):
+        z = 0
+        ev = list(ev)
+        for i, (kind, _, v, _) in enumerate(ev):
+            if kind == "B" and v == 1 and z >= 30:
+                ev[i:i] = [("B", None, 0, 1)] * (32 - z)     # the one comes after 32 zeros
+                break
+            z = z + 1 if kind == "B" and v == 0 else 0
+        else:
+            raise AssertionError("the stream has no escape")
+        return enc(ev)
+    G.make_pick, G.me.encode_events = make, encode
+    try:
+        data, _ = G.generate(seed, dict(fmt="420", bd=8, w=w, h=h, sb128=False, tiles=False, screen=False, lossless=False, frames=1))
+    finally:
+        G.make_pick, G.me.encode_events = mk, enc
+    assert state["used"], "the stream has no escape"
+    d = op.Decoder(); d.feed_ivf(data)
+    return d
+
+
+def damage(case, tiles, rng):
+    """[bytes per tile] -> [bytes per tile], [end of stream sent per tile]."""
+    t = [bytearray(x) for x in tiles]
+    eos = [True] * len(t)
+    k = max(range(len(t)), key=lambda i: len(t[i]))          # the largest tile takes the damage
+    kind, _, n = case.partition(":")
+    n = int(n or 0)
+    if kind == "trunc":                                      # n per cent of the tile's bytes arrive
+        t[k] = t[k][:len(t[k]) * n // 100]
+    elif kind == "random":
+        r = random.Random(n); t[k] = bytearray(r.randrange(256) for _ in t[k])
+    elif kind == "fill":
+        t[k] = bytearray([n]) * len(t[k])
+    elif kind == "flip":                                     # one bit, in the first quarter
+        r = random.Random(n); i = r.randrange(max(1, len(t[k]) // 4)); t[k][i] ^= 1 << r.randrange(8)
+    elif kind == "long":                                     # the size field took in n bytes too many
+        r = random.Random(n); t[k] += bytearray(r.randrange(256) for _ in range(n))
+    elif kind == "swap":                                     # wrong size fields: every tile starts where another's bytes are
+        joined = b"".join(t); r = random.Random(n)
+        cuts = sorted(r.randrange(len(joined) + 1) for _ in range(len(t) - 1))
+        t = [bytearray(joined[a:b]) for a, b in zip([0] + cuts, cuts + [len(joined)])]
+    elif kind == "lateeos":                                  # as noeos; the host sends the end when its time is up
+        t[k] = t[k][:len(t[k]) // 2]; eos[k] = False
+    elif kind == "noeos":                                    # half the bytes and nobody says it is the end
+        t[k] = t[k][:len(t[k]) // 2]; eos[k] = False
+    elif kind in ("abort", "abortdma", "missing"):
+        pass
+    else:
+        raise ValueError(case)
+    return [bytes(x) for x in t], eos
+
+
+CASES = ["trunc:0", "trunc:50", "random:1", "random:2", "fill:0", "fill:255", "flip:1", "flip:2", "flip:3", "long:4000", "swap:1", "missing", "noeos"]
+
+
+class Host:
+    def __init__(self, dut, ax, guard, mem):
+        self.dut, self.ax, self.g, self.mem = dut, ax, guard, mem
+        self.defs = {}
+        self.nbuf = 0
+        self.quit_dma = False
+
+    def now(self):
+        return int(get_sim_time("ns") / 10)
+
+    async def wait(self, reg, mask, value, what, limit=LIMIT):
+        t0 = self.now()
+        while True:
+            v = await self.ax.read(reg)
+            if self.quit_dma and int(self.dut.dma_busy.value):
+                raise InterruptedError("given up")
+            if (v & mask) == value:
+                return v
+            if self.now() - t0 > limit:
+                raise TimeoutError(f"{what}: 0x{v:08x} after {limit} clocks")
+            await ClockCycles(self.dut.clk, 32)
+
+    async def seq(self, s):
+        for a, v in s:
+            await self.ax.write(a, v)
+
+    async def push(self, tiles, tag, eos, abort=0):
+        """One tile row: headers, start, bytes, end of stream, tile done."""
+        ax = self.ax
+        th0 = tiles[0][0]
+        lanes = HR.lanes_of([len(d) for _, d in tiles], TE, TPE) if len(tiles) > 1 else [0]
+        fifo = HR.R_LANE_FIFO if TPE > 1 else HR.R_TILE_FIFO
+        await TH.write_wide(ax, HR.R_HDR, TT.pack(TT.HDR_FIELDS, TT.hdr_vals(th0, None, 0)), HR.HDR_WORDS)
+        await TH.write_wide(ax, HR.R_RH, TT.pack(TD.REC_FIELDS, TD.rec_vals(th0)), HR.RH_WORDS)
+        await TH.write_wide(ax, HR.R_IH, TT.pack(HR.IHDR_FIELDS, HR.ihdr_vals(th0)), HR.IH_WORDS)
+        if len(tiles) > 1:
+            await self.seq(HR.lane_regs([(th.MiColStart, th.MiColEnd) for th, _ in tiles], lanes, TE, TPE))
+        ctrl0 = (await ax.read(HR.R_CTRL)) & ~(HR.CTRL_ENG_MASK | HR.CTRL_EOS)
+        await ax.write(HR.R_CTRL, ctrl0)
+        if len(tiles) == 1:
+            await ax.write(HR.R_TILE_ENG, 0)
+        await ax.write(HR.R_START, HR.START_TILE)
+        t0 = last = self.now()
+        pos = [0] * len(tiles)
+        ended = [False] * len(tiles)
+        while not all(ended[i] or not eos[i] for i in range(len(tiles))) or any(pos[i] < len(d) for i, (_, d) in enumerate(tiles)):
+            for i, (_, d) in enumerate(tiles):
+                if ended[i] or (pos[i] >= len(d) and not eos[i]):
+                    continue
+                if pos[i] < len(d):
+                    # one lane build: STATUS has the count
+                    free = (await ax.read(fifo + 4 * lanes[i] if TE * TPE > 1 else HR.R_STATUS)) >> 16
+                    if free:
+                        last = self.now()
+                        await ax.write(HR.R_CTRL, ctrl0 | (lanes[i] << HR.CTRL_ENG_SHIFT))
+                    for _ in range(min(free, 64)):
+                        c = d[pos[i]:pos[i] + 4]
+                        if not c:
+                            break
+                        if len(c) == 4:
+                            await ax.write(HR.R_DATA4, int.from_bytes(c, "little")); pos[i] += 4
+                        else:
+                            await ax.write(HR.R_DATA1, c[0]); pos[i] += 1
+                if pos[i] >= len(d) and eos[i]:
+                    await ax.write(HR.R_CTRL, ctrl0 | (lanes[i] << HR.CTRL_ENG_SHIFT) | HR.CTRL_EOS); ended[i] = True
+            st = await ax.read(HR.R_STATUS)
+            if st & HR.ST_TILE_DONE:                         # done with bytes left over: nobody will take them
+                self.note["left"] = sum(len(d) for _, d in tiles) - sum(pos)
+                break
+            if (abort and self.now() - t0 > abort) or (self.quit_dma and int(self.dut.dma_busy.value)):
+                raise InterruptedError("given up")
+            if self.now() - last > LIMIT:
+                raise TimeoutError(f"{tag}: no FIFO space, status 0x{st:08x}")
+        while abort:
+            if self.now() - t0 > abort:
+                raise InterruptedError("given up")
+            await ClockCycles(self.dut.clk, 8)
+        try:
+            st = await self.wait(HR.R_STATUS, HR.ST_TILE_DONE, HR.ST_TILE_DONE, f"{tag}: tile done")
+        except TimeoutError as e:
+            if not tag.startswith("lateeos"):
+                raise
+            self.dut._log.info(f"BAD {self.name} {e}: end of stream to every lane now")
+            for ln in lanes:
+                await ax.write(HR.R_CTRL, ctrl0 | (ln << HR.CTRL_ENG_SHIFT) | HR.CTRL_EOS)
+            st = await self.wait(HR.R_STATUS, HR.ST_TILE_DONE, HR.ST_TILE_DONE, f"{tag}: tile done after the late end")
+        self.note["status"] |= st
+        return lanes
+
+    async def play(self, d, last, bad=None, case=None, abort=0, clean=False):
+        """Frames 0 .. last. Returns the pictures; a frame that did not end is None and the play stops there."""
+        ax = self.ax
+        cs = sm.CardSequenceState()
+        store, pics = {}, []
+        hdrs = iter(d.frame_headers)
+        for fi, idx in enumerate(d.frames[:last + 1]):
+            for ph in hdrs:
+                if not ph.show_existing_frame:
+                    break
+                cs.show_existing(ph)
+            tag = f"{case or 'good'} f{fi}"
+            damaged = bad == fi
+            self.quit_dma = False
+            self.note = dict(status=0, left=0)
+            th0 = d.tiles[idx[0]][0]
+            base = REGION + (self.nbuf % POOL) * STRIDE; self.nbuf += 1
+            ld = cs.start_frame_load(ph)
+            cdf = ld["cdf"]
+            if cdf is None or isinstance(cdf, tuple):
+                q = th0.base_q_idx if cdf is None else cdf[1]
+                cdf = DEF_BASE + M.default_class(q) * HR.DEF_AREA_BYTES
+                if cdf not in self.defs:
+                    self.g.on = False; self.mem.load(cdf, HR.fs_pack_cdf(M.default_rows(q))); self.defs[cdf] = 1; self.g.on = True
+            mf = HR.mf_table(ph, cs.slots, lambda s: getattr(s, "areas", {}).get("mv"), lambda a, b: sm.SequenceState.relative_dist(ph, a, b))
+            dseq, layout, total = HR.dma_regs(th0, base, visible=not th0.allow_intrabc)
+            fseq, L = HR.fs_regs(th0, base + 0x80_0000)
+            await ax.write(HR.R_CTRL, HR.CTRL_RST); await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
+            if clean:                                        # the recovery the document asks of the host: the writers idle first
+                await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, "flush idle")
+                await self.wait(HR.R_FS_STATUS, 1, 0, "sideband idle")
+            self.g.wr = [(base, base + total), (L["mv_base"], L["mv_base"] + L["mv_bytes"]), (L["seg_base"], L["seg_base"] + L["seg_bytes"]),
+                         (L["cdf_base"], L["cdf_base"] + HR.CDF_AREA_BYTES)]
+            mine = list(self.g.wr)
+            self.g.rd = mine + [(cdf, cdf + HR.CDF_AREA_BYTES)] + [r for e in store.values() for r in e["ranges"]]
+            self.g.on = True
+            await self.seq(HR.load_seq(th0, seg=ld["seg"], cdf_base=cdf, zero_seg=(ld["seg"] is None and not ph.FrameIsIntra), mf=mf))
+            try:
+                await self.wait(HR.R_FS_STATUS, HR.FS_LD_DONE, HR.FS_LD_DONE, f"{tag}: load")
+                if not ph.FrameIsIntra:
+                    await self.seq(HR.ref_seq(ph, store, th0.BitDepth > 8, pk10=HR.packed(th0)))
+                await self.seq(fseq)
+                cols = len({d.tiles[t][0].MiColStart for t in idx})
+                self.dut._log.info(f"{tag}: before the frame: DMA_STATUS 0x{await ax.read(HR.R_DMA_STATUS):08x} FS_STATUS 0x{await ax.read(HR.R_FS_STATUS):08x}")
+                await self.seq([(a, v | HR.DMA_CFG_AUTO if a == HR.R_DMA_CFG else v) for a, v in dseq])
+                await TH.write_wide(ax, HR.R_LH, TT.pack(HR.LF_FIELDS, HR.lf_vals(th0)), HR.LH_WORDS)
+                if HR.cdef_on(th0):
+                    await TH.write_wide(ax, HR.R_CH, TT.pack(HR.CDEF_FIELDS, HR.cdef_vals(th0)), HR.CH_WORDS)
+                await ax.write(HR.R_CTRL, HR.CTRL_PIPE | (cols << 16))
+                await ax.write(HR.R_START, HR.START_FRAME)
+                self.t0 = self.now(); self.uns = 0
+                datas, eos = [d.tiles[t][1] for t in idx], [True] * len(idx)
+                if damaged:
+                    datas, eos = damage(case, datas, None)
+                rows = sorted({d.tiles[t][0].MiRowStart for t in idx})
+                self.quit_dma = damaged and case == "abortdma"
+                if damaged and case == "missing":            # the last tile row never comes (a tile group lost)
+                    rows = rows[:-1] if len(rows) > 1 else rows
+                for r in rows:
+                    ks = [k for k, t in enumerate(idx) if d.tiles[t][0].MiRowStart == r]
+                    lanes = await self.push([(d.tiles[idx[k]][0], datas[k]) for k in ks], tag, [eos[k] for k in ks], abort if damaged else 0)
+                    if ph.context_update_tile_id in ks and not ph.disable_frame_end_update_cdf:
+                        await self.seq(HR.sv_regs(L["cdf_base"], lanes[ks.index(ph.context_update_tile_id)]))
+                        await ax.write(HR.R_START, HR.START_SAVE)
+                        await self.wait(HR.R_FS_STATUS, HR.FS_SV_DONE, HR.FS_SV_DONE, f"{tag}: CDF save")
+                self.note["status"] |= await self.wait(HR.R_STATUS, HR.ST_FRAME_DONE, HR.ST_FRAME_DONE, f"{tag}: frame done")
+                await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, f"{tag}: flush")
+                await self.wait(HR.R_FS_STATUS, 1, 0, f"{tag}: sideband")
+                await ax.write(HR.R_CTRL, 0)
+                end = "ended"
+            except TimeoutError as e:
+                end = f"HANG ({e}) [{self.where()}]"
+            except InterruptedError:
+                self.quit_dma = False
+                end = f"given up at DMA_STATUS 0x{await ax.read(HR.R_DMA_STATUS):08x} FS_STATUS 0x{await ax.read(HR.R_FS_STATUS):08x}"
+            clocks = self.now() - getattr(self, "t0", 0)
+            if damaged or end != "ended" or self.g.stray_w or self.g.stray_r:
+                self.dut._log.info(f"BAD {self.name} {tag}: {end}, {clocks} clocks, host saw STATUS bits 0x{self.note['status'] & 0x4004:x}, "
+                                   f"`unsupported` high {self.uns} clocks, bytes left {self.note['left']}, stray writes {runs(self.g.stray_w)} reads {runs(self.g.stray_r)}")
+            self.found += [("stray", self.name, tag)] if self.g.stray_w or self.g.stray_r else []
+            self.found += [("hang", self.name, tag)] if end.startswith("HANG") else []
+            self.g.stray_w, self.g.stray_r = [], []
+            if end != "ended":
+                pics.append(None)
+                break
+            pics.append(HR.unpack_dma(th0, self.mem.read(base, total), layout))
+            verb = ph.segmentation_enabled and not ph.segmentation_update_map
+            prim = ld["prim"]
+            seg_a = prim["seg"] if (verb and prim and ld["seg"] is not None) else (L["seg_base"], L["seg_rowb"])
+            cdf_a = (prim["cdf"] if prim else ("defaults", th0.base_q_idx)) if ph.disable_frame_end_update_cdf else L["cdf_base"]
+            cs.end_frame_load(ph, dict(seg=seg_a, cdf=cdf_a, mv=(L["mv_base"], L["mv_rowb"])))
+            ent = dict(planes=[(b, s) for b, s, _, _ in layout], upscaled_width=ph.UpscaledWidth, frame_height=ph.FrameHeight, ranges=mine)
+            for i in range(8):
+                if ph.refresh_frame_flags >> i & 1:
+                    store[i] = ent
+        return pics
+
+    def where(self):
+        out = []
+        for n in ("tile_busy", "frame_busy", "seq_active", "fc_next", "rel_next", "n_rows"):
+            try:
+                out.append(f"{n} {int(getattr(self.dut.u_dec, n).value)}")
+            except Exception:
+                pass
+        return ", ".join(out)
+
+
+def differ(a, b, hdr):
+    out = []
+    for p in range(hdr.NumPlanes):
+        W, H = HR.plane_size(hdr, p, True)
+        n = sum(1 for y in range(H) for x in range(W) if a[p][y][x] != b[p][y][x])
+        if n:
+            ys = [y for y in range(H) if list(a[p][y][:W]) != list(b[p][y][:W])]
+            out.append(f"plane {p}: {n} of {W * H} samples, lines {ys[0]}..{ys[-1]}")
+    return out
+
+
+@cocotb.test()
+async def bad_then_good(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    if hasattr(dut, "clk2x"):
+        cocotb.start_soon(Clock(dut.clk2x, 5, unit="ns").start())
+
+        async def phase_gen():
+            while True:
+                await RisingEdge(dut.clk)
+                await Timer(2.5, "ns"); dut.phase.value = 1
+                await Timer(5, "ns"); dut.phase.value = 0
+        dut.phase.value = 0
+        cocotb.start_soon(phase_gen())
+    ax = AxiLite(dut, dut.clk)
+    mem = AxiMem(dut, dut.clk, seed=1, stall=0.1)
+    g = Guard(); mem.mem = g
+    rf = mem.reader("m_rf_axi_")
+    fw = mem.writer("m_rf_axi_")
+
+    def checked(self):
+        def get(a):
+            if g.on and not any(lo & ~63 <= a < (hi + 63 & ~63) for lo, hi in g.rd):
+                g.stray_r.append(a)
+            return dict.get(g, a, self.fill)
+        return get
+    for r in (mem, rf):
+        r._get = checked(r)
+    for c in (mem.run(), mem.run_read(), rf.run_read(), fw.run()):
+        cocotb.start_soon(c)
+    dut.aresetn.value = 0
+    await ClockCycles(dut.clk, 4)
+    dut.aresetn.value = 1
+    await ClockCycles(dut.clk, 2)
+    host = Host(dut, ax, g, mem)
+    host.uns, host.found, host.name = 0, [], ""
+
+    async def watch():
+        while True:
+            await RisingEdge(dut.unsupported)
+            while int(dut.unsupported.value):
+                host.uns += 1
+                await RisingEdge(dut.clk)
+    cocotb.start_soon(watch())
+
+    async def beat():
+        while True:
+            await ClockCycles(dut.clk, 20000)
+            dut._log.info(f"clock {host.now()}: {host.where()}")
+    if os.environ.get("BAD_BEAT"):
+        cocotb.start_soon(beat())
+    clips = []
+    W, H = int(os.environ.get("BAD_W", "192")), int(os.environ.get("BAD_H", "128"))
+    for s in [int(x) for x in os.environ.get("BAD_SEEDS", "").split(",") if x]:
+        data, _ = G.generate(s, dict(fmt="420", bd=8, w=W, h=H, sb128=False, tiles=s % 2 == 0, screen=s % 3 == 0, lossless=False, frames=1))
+        d = op.Decoder(); d.feed_ivf(data)
+        clips.append((f"seed{s}", d, True))
+    for p in [x for x in os.environ.get("BAD_IVF", "").split(",") if x]:
+        clips.append((Path(p).name, op.parse_file(p), False))
+    if os.environ.get("BAD_GOLOMB"):
+        clips.append((f"golomb{os.environ['BAD_GOLOMB']}", golomb32(int(os.environ["BAD_GOLOMB"]), W, H), None))
+    assert clips, "BAD_SEEDS, BAD_IVF or BAD_GOLOMB"
+    last, badf = int(os.environ.get("BAD_LAST", "0")), int(os.environ.get("BAD_FRAME", "0"))
+    cases = [c for c in os.environ.get("BAD_CASES", "").split(",") if c] or CASES
+    clean = os.environ.get("BAD_CLEAN") == "1"
+    good = 0
+    for name, d, model in clips:
+        host.name = name
+        if model is None:                                    # a stream with an over-long Golomb: what does the host see?
+            await host.play(d, 0)
+            dut._log.info(f"BAD {name}: host saw STATUS bits 0x{host.note['status'] & 0x4004:x}, `unsupported` high {host.uns} clocks")
+            continue
+        ref = await host.play(d, last)
+        assert all(p is not None for p in ref), f"{name}: the undamaged clip did not end"
+        if model:
+            frame, decs = {"refs": {}}, []
+            for t in d.frames[0]:
+                th, data = d.tiles[t]
+                dec = TD.RecFrame(th, data, frame); dec.decode_tile(); decs.append(dec)
+            want = TH.model_filters(d.tiles[d.frames[0][0]][0], decs, frame["planes"])
+            bad = differ(ref[0], want, d.tiles[d.frames[0][0]][0])
+            assert not bad, f"{name}: the undamaged frame differs from the model: {bad}"
+            dut._log.info(f"{name}: undamaged picture identical to the model")
+        for case in cases:
+            if case.startswith("leak"):                      # the same damaged frame after two different ones: what is it made of?
+                n = int(case.partition(":")[2] or 1)
+                one = (await host.play(d, badf, bad=badf, case=f"random:{n}"))[-1]
+                await host.play(d, badf, bad=badf, case=f"random:{n + 100}")
+                two = (await host.play(d, badf, bad=badf, case=f"random:{n}"))[-1]
+                diff = differ(one, two, d.tiles[d.frames[badf][0]][0]) if one and two else ["did not end"]
+                dut._log.info(f"BAD {name} {case}: the damaged frame after a good one and after another damaged one: {diff or 'the same'}")
+                if diff:
+                    host.found.append(("picture depends on the frame before", name, f"{case}: {diff}"))
+                continue
+            if case.startswith("swap") and len(d.frames[badf]) < 2:
+                continue
+            if case == "missing" and len({d.tiles[t][0].MiRowStart for t in d.frames[badf]}) < 2:
+                continue
+            fw.stall = float(os.environ.get("BAD_WSTALL", "0.1"))
+            hurt = await host.play(d, last, bad=badf, case=case, abort=int(os.environ.get("BAD_ABORT", "3000")) if case == "abort" else 0)
+            if len(hurt) > badf and hurt[badf] is not None:  # the damage must show, or the case proves nothing
+                dut._log.info(f"BAD {name} {case}: the damaged frame against the good one: {differ(hurt[badf], ref[badf], d.tiles[d.frames[badf][0]][0]) or 'NO DIFFERENCE'}")
+            again = await host.play(d, last, clean=clean)
+            fw.stall = 0.1
+            for fi, (a, b) in enumerate(zip(again, ref)):
+                bad = ["did not end"] if a is None else differ(a, b, d.tiles[d.frames[fi][0]][0])
+                if bad:
+                    host.found.append(("next good frame", name, f"{case} f{fi}: {bad}"))
+                    dut._log.info(f"BAD {name} {case}: the good frame {fi} after it is WRONG: {bad}")
+                else:
+                    good += 1
+            dut._log.info(f"{name} {case}: good frames after it compared")
+    for f in host.found:
+        dut._log.info(f"FOUND {f}")
+    assert not mem.errors, f"AXI protocol errors: {mem.errors[:4]}"
+    dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
+    if os.environ.get("BAD_EXPECT", "none") == "none":
+        assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
