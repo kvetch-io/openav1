@@ -177,16 +177,18 @@ read. Strips are at most 4 slots wide and the store has 11.
    for every column of s and one superblock more. That contradicts 1.
 5. Block copy: superblock i waits for the strip of i - 10. That strip ends at i - 7 at the latest and is final when i - 6 is read (at 64: i - 33 and i - 31). All of these are complete before i.
 
-The conditions behind it, in superblocks:
+The conditions behind it, in superblocks. "Enough" is an upper bound: it counts the chain's whole lag, rounded up to superblocks:
 
-| | needed, 128 | there | needed, 64 | there |
+| | enough, 128 | there | enough, 64 | there |
 |---|---:|---:|---:|---:|
 | store after the filters: strip + lag + 1 | 6 (7 with super-resolution) | 11 | 11 (12) | 44 |
 | the same in the last band (two slots each, strips of 256) | 4 (5) | 5 | 7 (8) | 22 |
 | store before the filters | 3 | 10 | 4 | 40 |
 | the same, block copy: strip + lag + 1 | 6 | 10 | 11 | 40 |
 
-The last band has no slot to spare with super-resolution at 128; step A's checks must cover exactly that case. The frame-state writer and the reference reads wait for nothing in this
+**In the shadow of step A the last band needs less** (simulated, `bin/col_shadow.sh`). With super-resolution by two at 128, 8 slots (4 superblocks) go through and 7 stand still: luma has to be less than
+one superblock ahead of chroma, not two. In a picture two superblocks wide 4 slots go through and 3 stand still. The real chain's lag can differ from the shadow's, so the 11 slots stay.
+The frame-state writer and the reference reads wait for nothing in this
 list. **The proof is on paper; step A below puts the counters and these conditions into every simulation.**
 
 ### What step 7 makes unnecessary
