@@ -75,7 +75,7 @@
 //   0x1C0 FS_CFG     RW  bit 0 enable (rows are dropped when clear)
 //   0x1C4 FS_MV_LO / 0x1C8 FS_MV_HI    RW  MV area base (40-bit); 0x1CC FS_MV_ROWB  RW  bytes per 8x8 line (multiple of 8)
 //   0x1D0 FS_SEG_LO / 0x1D4 FS_SEG_HI  RW  segment-id area base;  0x1D8 FS_SEG_ROWB RW  bytes per 4x4 line (multiple of 8)
-//   0x1DC FS_STATUS  R   bit 0 sideband busy (after frame done: until the frame's last row is written), 1 sideband error (BRESP), 2 load busy, 3 load done (sticky), 4 load error,
+//   0x1DC FS_STATUS  R   bit 0 sideband or CDF save busy (after frame done: until the frame's last row is written), 1 sideband error (BRESP), 2 load busy, 3 load done (sticky), 4 load error,
 //                       5 save busy, 6 save done (sticky), 7 save error, 8 a reference read failed on the AXI bus (sticky, also
 //                       STATUS bit 2 unsupported), [23:16] sideband rows written since the frame start
 //   Frame-state loader / CDF save (rtl/fs_load.sv, stage B): START bit 6 loads the segment map and / or the CDF rows from
@@ -693,6 +693,10 @@ module dec_host
     logic [9:0]     fs_to4k;
     assign fs_to4k = 10'((13'd4096 - 13'(fs_addr[11:0])) >> 3);
     logic           sv_pend;
+    // FS_STATUS bit 0: a row on its way or still in frame_state_w, or a CDF save from its START on (sv_pend: the save asked
+    // for and not begun, one clock with nothing else to show for it)
+    logic           fs_busy;
+    assign fs_busy = fs_owed || fs_active || fs_pend || sv_pend;
     assign fs_go = (fss == FS_IDLE) && (fs_pend || sv_pend) && (fs_cfg[0] || sv_pend);
     assign fs_rows_total = fs_sel ? 16'(hdr.mi_rows) : 16'(hdr.mi_rows >> 1);
     assign fs_row_lines  = fs_sel ? ((SB128 != 0 && hdr.sb128) ? 16'd32 : 16'd16) : ((SB128 != 0 && hdr.sb128) ? 16'd16 : 16'd8);
@@ -967,7 +971,7 @@ module dec_host
                     10'h074: s_axi_rdata <= fs_seg_base[31:0];
                     10'h075: s_axi_rdata <= {24'd0, fs_seg_base[39:32]};
                     10'h076: s_axi_rdata <= {16'd0, fs_seg_rowb};
-                    10'h077: s_axi_rdata <= {8'd0, fs_rows, 7'd0, mem_err, sv_err, sv_done_s, sv_busy, ld_err, ld_done_s, ld_busy, fs_err, fs_owed || fs_active || fs_pend};
+                    10'h077: s_axi_rdata <= {8'd0, fs_rows, 7'd0, mem_err, sv_err, sv_done_s, sv_busy, ld_err, ld_done_s, ld_busy, fs_err, fs_busy};
                     10'h1C0: s_axi_rdata <= ld_cfg_r;
                     10'h1C1: s_axi_rdata <= ld_seg_base[31:0];
                     10'h1C2: s_axi_rdata <= {24'd0, ld_seg_base[39:32]};
