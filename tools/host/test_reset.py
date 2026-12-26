@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""HostDecoder.reset (tb/host_regs.py) against a register file whose DRAM writers outlast the soft reset (AV1-21): nothing is
+written before both are idle, and a writer that never ends is a HostError after the time limit. No simulator:
+python3 tools/host/test_reset.py"""
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tb"))
+import host_regs as HR     # noqa: E402
+
+
+class Regs:
+    """dma, fs: how many reads of DMA_STATUS / FS_STATUS still find the writer busy (None: for ever)."""
+    def __init__(self, dma, fs):
+        self.left = {HR.R_DMA_STATUS: dma, HR.R_FS_STATUS: fs}
+        self.bit = {HR.R_DMA_STATUS: HR.DMA_FLUSH_BUSY, HR.R_FS_STATUS: 1}
+        self.log = []
+
+    def wr(self, a, v):
+        self.log.append(("w", a, v))
+
+    def rd(self, a):
+        self.log.append(("r", a))
+        n = self.left.get(a, 0)
+        if n is None:
+            return self.bit[a]
+        if a in self.left:
+            self.left[a] = max(0, n - 1)
+        return self.bit[a] if n else 0
+
+    def poll(self, a, mask, value, timeout):             # the bulk backend's (tools/host/hostlib.py): None at the limit
+        t0 = time.monotonic()
+        while time.monotonic() - t0 <= timeout:
+            v = self.rd(a)
+            if v & mask == value:
+                return v
+        return None
+
+
+def main():
+    for fast in (False, True):
+        for dma, fs in ((0, 0), (5, 0), (0, 5), (3, 7)):
+            r = Regs(dma, fs)
+            HR.HostDecoder(r, poll_timeout=5, fast=SimpleNamespace(poll=r.poll) if fast else None).reset()
+            assert [e for e in r.log if e[0] == "w"] == [("w", HR.R_CTRL, HR.CTRL_RST), ("w", HR.R_CTRL, 0)], r.log
+            done = r.log.index(("w", HR.R_CTRL, 0))
+            assert r.left == {HR.R_DMA_STATUS: 0, HR.R_FS_STATUS: 0}, "went on with a writer busy"
+            assert {e[1] for e in r.log[done + 1:]} == {HR.R_DMA_STATUS, HR.R_FS_STATUS}, r.log
+        for dma, fs, what in ((None, 0, "picture flush"), (0, None, "frame-state writer")):
+            r = Regs(dma, fs)
+            t0 = time.monotonic()
+            try:
+                HR.HostDecoder(r, poll_timeout=0.2, fast=SimpleNamespace(poll=r.poll) if fast else None).reset()
+            except HR.HostError as e:
+                assert what in str(e) and "timeout" in str(e), e
+            else:
+                raise AssertionError(f"{what}: no error")
+            assert 0.2 <= time.monotonic() - t0 < 2, "the time limit"
+    print("OK: {test_reset: 12 resets}")
+
+
+if __name__ == "__main__":
+    main()

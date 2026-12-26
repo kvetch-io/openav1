@@ -164,7 +164,7 @@ def make_pick(rng, holder):
 def parse_headers(seq, q):
     """Round the sequence + frame header through obu_parser; returns (Decoder, frame header object)."""
     d = op.Decoder()
-    d.feed_temporal_unit(ow.temporal_delimiter() + ow.obu(1, ow.sequence_header(seq)) + ow.frame_header_obu(seq, q))
+    d.feed_temporal_unit(ow.temporal_delimiter() + ow.obu(1, ow.sequence_header(seq)) + ow.frame_header_obu(seq, q), headers_only=True)
     return d, d.cur
 
 
