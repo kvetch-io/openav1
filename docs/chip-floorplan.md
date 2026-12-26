@@ -424,6 +424,21 @@ Order:
    Read-back in four clocks and the block record in two make 1,091 about 590. In the bundle to all four engines, 246 of the 576 are CDF rows for the load (`def_data`), which arrive from DRAM 64 bits a clock:
    62 wires would do there too. The motion field's 224 are needed as they are. In its LEF a hardened part's own share of metal5 / 6 is one piece in its middle.
 
+   **Fifth try, this plan with two of the reliefs: better than half gone, still not clean.** Pins of `uch` and `vch` to their `mi_store` on the right side (149 each, the same in both copies), CDF rows over 62 wires to the
+   engines and back (`--copies --fewer 1`; 14,437 nets, 21 minutes, 13 GB):
+
+   | overflow left | total | metal5 | metal6 | metal7 | metal8 | of what the wires use | wire |
+   |---|---:|---:|---:|---:|---:|---:|---:|
+   | third try | 100,265 | 32,640 | 56,279 | 5,005 | 6,341 | 0.85 % | 33.9 m |
+   | **this one** | **42,740** | 2,717 | 27,615 | 5,745 | 6,663 | 0.42 % | 29.7 m |
+
+   Over `uch` and `vch` nothing is left. The report now lists every place (16,509, under its limit). `lb` has 42 % of it (four fifths `ts0` to `teg`), `ycdef` 13 % (nine tenths `ts3` to `teg`),
+   `teg` 14 %, `ts0` and `ts1` near their right edge 13 % (the bundle from `hst` to all engines and `ts0` to `teg`), `itx` 6 % (DRAM to `rcg`, `ip` to and from `rcg`). By wires, two thirds are engine to `teg`.
+   So the end engines' wires to `teg` are what is left: `teg` spans `ts1` and `ts2` but only the edges of `ts0` and `ts3`, and `lb` and `ycdef` stand in the way with one or two free tracks a cell. Next: the block record over 319 wires (`--fewer 2`,
+   files made, not routed), and `teg` as a strip along all four engines if that is not enough.
+   *`ip` beside `rcg` was left out.* `ip` and `itx` stand in one column under `rcg` with `itx` on top, and `itx` has more wires to it (452 against 392): changing places moves the crowding and does not remove it. Side by side they would fit
+   under `rcg` in width (1,690 of 1,725 um) only if `mc` goes elsewhere, which is a new tree and not a change of coordinates.
+
    **What fewer wires cost in clocks** (measured with `CUT_PROBE=1`, `tb/cut_probe.sv`; no RTL changed):
 
    *CDF rows, 1,501 a frame.* Better 64 wires than 62: DRAM's beats are 64 bits, four a row, and 62 would need every row cut anew.
