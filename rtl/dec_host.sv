@@ -20,7 +20,7 @@
 //                       the picture leaves the card by the row flush alone)
 //   0x00C START     W   one-cycle pulses: bit 0 tile_start (also empties the tile FIFO: push the bytes after it),
 //                       1 frame_start (before the first tile of every frame), 6 state load, 7 CDF save; 2-5 do nothing
-//   0x010 STATUS    R   bit 0 tile_busy, 1 tile_done_lvl, 2 unsupported, 3 frame_busy, 4 frame_done_lvl,
+//   0x010 STATUS    R   bit 0 tile_busy, 1 tile_done_lvl, 2 error (a decoder bit of ERR, 0x1E8, is set), 3 frame_busy, 4 frame_done_lvl,
 //                       5-12 read 0, 13 in_ready, 14 fifo overflow or a
 //                       push with a partial write strobe (sticky until rst), 15 fifo empty (and no byte pending),
 //                       [31:16] free FIFO words
@@ -29,6 +29,13 @@
 //                       0 a transform-FSM state, [4:0] the state (rtl/recon_top.sv bst_t / rst_t; tb/host_regs.py has the names);
 //                       [6:5] = 2 inside motion compensation, 3 the pace counters (rtl/pace_cnt.sv, docs/pace-counters.md): 96 reads
 //                       {16'hACE5, TE} (an image without them: a count), 97 clocks lost to late bytes, 104 + e engine e's own, 112 + e its lateness
+//   0x1E8 ERR       R   what went wrong since the last frame start (or reset), one sticky bit a cause; the host reads it when
+//                       the frame has ended and its rows are written (AV1-21, docs/damaged-streams.md). The stream: 0 a Golomb
+//                       length past the specification's 20, 2 a tile outside the build's limits (superblock size, chroma
+//                       format, tile columns) or outside a frame, 3 an inter feature reconstruction does not have. The bus:
+//                       4 a reference read, 5 a frame-state load, 6 a motion-projection read, 7 a picture row's write,
+//                       8 a sideband write, 9 a CDF save's write. The host: 10 the tile FIFO overflowed or took a push with
+//                       a partial strobe. Bits 0 - 6 are also STATUS bit 2
 //   0x1E4 PERF_VAL  R   clocks reconstruction spent in that state since the decoder's last reset
 //   0x01C DATA1     W   push one tile byte [7:0]        0x020 DATA4  W  push four bytes, [7:0] first (into the FIFO of
 //                       lane CTRL[26:24]; STATUS bits 13 / 14 and [31:16] describe that lane's FIFO; CDF read-back too)
@@ -78,7 +85,7 @@
 //   0x1D0 FS_SEG_LO / 0x1D4 FS_SEG_HI  RW  segment-id area base;  0x1D8 FS_SEG_ROWB RW  bytes per 4x4 line (multiple of 8)
 //   0x1DC FS_STATUS  R   bit 0 sideband or CDF save busy (after frame done: until the frame's last row is written), 1 sideband error (BRESP), 2 load busy, 3 load done (sticky), 4 load error,
 //                       5 save busy, 6 save done (sticky), 7 save error, 8 a reference read failed on the AXI bus (sticky, also
-//                       STATUS bit 2 unsupported), [23:16] sideband rows written since the frame start
+//                       ERR bit 4), [23:16] sideband rows written since the frame start
 //   Frame-state loader / CDF save (rtl/fs_load.sv, stage B): START bit 6 loads the segment map and / or the CDF rows from
 //   the reference slot's areas (before the frame's first tile); START bit 7 saves lane SV_ENG's CDF rows to SV_CDF
 //   (after the context tile's row, before the next tile row starts):
@@ -273,7 +280,9 @@ module dec_host
     logic [245:0]      rb_data;
     logic [245:0]      def_data;
     logic [7:0]        start;                                // tile, frame, (2-5 unused), state load, cdf save
-    logic              tile_busy, tile_done_lvl, unsupported;
+    logic              tile_busy, tile_done_lvl;
+    logic [6:0]        dec_err;                              // dec_top's causes as they are
+    logic [10:0]       err;                                  // ERR: held from the frame start on
     logic [31:0]       perf_syn_stall, perf_rec_idle, perf_val;
     logic [6:0]        perf_sel;
     logic              frame_busy, frame_done_lvl;
@@ -317,7 +326,7 @@ module dec_host
     logic [2:0]     g_rows;                                  // rows read back into the group
     logic [4:0]     g_beats, g_done;                         // beats of the group, beats written
     logic [3:0]     sv_out;                                  // write bursts issued whose B has not arrived
-    logic           mem_err;                                 // recon_top: a reference read failed (also raises STATUS unsupported)
+    logic           mem_err;                                 // recon_top: a reference read failed (also ERR bit 4)
     // the projection engine's table (rtl/mf_project.sv): 5 sources x (base, rowb, sign + refToCur, 7 refOffsets), 7 refToDst
     logic [31:0]    mf_nsrc_r;
     logic [199:0]   mf_src_base;
@@ -347,7 +356,7 @@ module dec_host
         .m_rf_axi_rdata, .m_rf_axi_rresp, .m_rf_axi_rlast, .m_rf_axi_rvalid, .m_rf_axi_rready,
         .m_rf2_axi_araddr, .m_rf2_axi_arlen, .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid, .m_rf2_axi_arready,
         .m_rf2_axi_rdata, .m_rf2_axi_rresp, .m_rf2_axi_rlast, .m_rf2_axi_rvalid, .m_rf2_axi_rready,
-        .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .unsupported, .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
+        .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .unsupported(), .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
         .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
@@ -817,6 +826,12 @@ module dec_host
         end
     end
 
+    // The errors of a frame, held: a cause may be up for a few clocks only, and the host looks once, at the frame's end. A
+    // cause that is itself a held bit (a load's, before the frame start) comes back the clock after the start clears this.
+    always_ff @(posedge clk)
+        if (rst || start[1]) err <= '0;
+        else err <= err | {f_ovf || f_badw, sv_err, fs_err, dma_err, dec_err};
+
     // ---------------------------------------------------------------- AXI4-Lite slave
     logic        aw_v, w_v, ar_v;
     logic [11:0] aw_a, ar_a;
@@ -982,7 +997,7 @@ module dec_host
                     10'h001: s_axi_rdata <= {4'(TPE - 1), 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 2: EOS per engine; bit 3: packed 10-bit references
                     10'h002: s_axi_rdata <= ctrl;
                     10'h004: s_axi_rdata <= {16'(f_free), f_empty_sel, f_ovf || f_badw, in_ready_sel, 8'd0,
-                                             frame_done_lvl, frame_busy, unsupported, tile_done_lvl, tile_busy};
+                                             frame_done_lvl, frame_busy, |err[6:0], tile_done_lvl, tile_busy};
                     10'h005: s_axi_rdata <= perf_syn_stall;
                     10'h006: s_axi_rdata <= perf_rec_idle;
                     10'h060: s_axi_rdata <= dma_cfg;
@@ -990,6 +1005,7 @@ module dec_host
                     10'h063: s_axi_rdata <= dma_beats;
                     10'h078: s_axi_rdata <= {25'd0, perf_sel};
                     10'h079: s_axi_rdata <= perf_val;
+                    10'h07A: s_axi_rdata <= 32'(err);
                     10'h070: s_axi_rdata <= fs_cfg;
                     10'h071: s_axi_rdata <= fs_mv_base[31:0];
                     10'h072: s_axi_rdata <= {24'd0, fs_mv_base[39:32]};

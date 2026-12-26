@@ -64,7 +64,7 @@ module tile_syntax
     input  logic              tile_start,
     output logic              tile_busy,
     output logic              tile_done,
-    output logic              unsupported,
+    output logic              err_golomb,          // a Golomb length past the limit (coef_rd): held for a few clocks at least
     // records
     input  logic              sb_hold,         // the superblock at sb_r_o may not start yet (its band of the motion field or segment map is not in)
     output logic              sb_start_o,      // superblock start (for the reconstruction stage's BlockDecoded flags)
@@ -233,7 +233,7 @@ module tile_syntax
                    .tx_we, .w_cul, .w_dccat, .rbc_we);
 
     // ------------------------------------------------------------------ blk_syntax
-    logic b_unsup, sb_start;
+    logic sb_start;
     logic bq_go; logic [CDF_AW-1:0] bq_addr; logic [3:0] bq_n; logic [1:0] bq_kind;
     // motion info of the frame (intra block copy)
     logic mvm_we, mvm_busy, mvm_clr, mvr_written; logic [MIW-1:0] mvm_r, mvm_c, mvr_row, mvr_col; logic [5:0] mvm_bw4, mvm_bh4; mv_ent_t mvm_data, mvr_ent;
@@ -255,7 +255,7 @@ module tile_syntax
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
-                      .blk_info, .blk_done, .blk_rec, .unsupported(b_unsup), .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
+                      .blk_info, .blk_done, .blk_rec, .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
                       .pm_plane, .pm_x, .pm_y, .pm_idx,
                       .sq_go(bq_go), .sq_addr(bq_addr), .sq_n(bq_n), .sq_kind(bq_kind), .sq_done(k_done), .sq_sym(k_sym),
@@ -429,7 +429,7 @@ module tile_syntax
     end
 
     assign tile_busy = (st != T_IDLE);
-    assign unsupported = b_unsup | cf_nonconf;   // a Golomb prefix past the limit (coef_rd) is a malformed stream: say so, do not decode on (2026-10-30 audit)
+    assign err_golomb = cf_nonconf;
     assign sb_start_o = sb_start; assign sb_r_o = sb_r; assign sb_c_o = sb_c;
 `ifndef SYNTHESIS
     // The transform record carries the block's non-zero count and no eob (K60-202): reconstruction's "no coefficients"

@@ -46,7 +46,8 @@ def main():
     good, r0 = play(data)
     assert good == [None] * 2 * n and play(data, recover=False)[1].log == r0.log
     hang = {"tile done": (HR.R_STATUS, HR.ST_TILE_DONE, 0), "frame done": (HR.R_STATUS, HR.ST_FRAME_DONE, 0),
-            "CDF save": (HR.R_FS_STATUS, HR.FS_SV_DONE, 0), "write error": (HR.R_DMA_STATUS, HR.DMA_ERR, HR.DMA_ERR)}
+            "CDF save": (HR.R_FS_STATUS, HR.FS_SV_DONE, 0), "write error": (HR.R_DMA_STATUS, HR.DMA_ERR, HR.DMA_ERR),
+            "Golomb length": (HR.R_ERR, 1, 1), "vector the specification forbids; a reference read failed": (HR.R_ERR, 0x12, 0x12)}
     for k in range(n):
         for what, (reg, mask, val) in hang.items():
             out, _ = play(data, lambda f, a, v: v & ~mask | val if f == k and a == reg else v)

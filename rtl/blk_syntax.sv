@@ -33,7 +33,6 @@ module blk_syntax
     output logic        blk_info,             // blk_rec valid: pulsed before the block's transform blocks
     output logic        blk_done,
     output blk_rec_t    blk_rec,
-    output logic        unsupported,          // (sticky; nothing sets it at present)
     // transform block records
     output logic        tx_done,              // held until tx_ack
     output tx_rec_t     tx_rec,
@@ -1078,13 +1077,12 @@ module blk_syntax
         if (hc_ld) hc <= has_chroma;
         if (rst) begin
             nb_k <= 4'd0;
-            st <= S_IDLE; unsupported <= 1'b0; tx_done <= 1'b0; read_deltas <= 1'b0; cdef_flags <= '0;
+            st <= S_IDLE; tx_done <= 1'b0; read_deltas <= 1'b0; cdef_flags <= '0;
             blk_rec <= '0;                     // defined until the first record (the netlist stores some fields inverted: gate replay 2026-10-19)
         end else begin
             if (tile_start) begin
                 cur_qidx <= hdr.base_q_idx;
                 for (int i = 0; i < 4; i++) dlf[i] <= 7'sd0;
-                unsupported <= 1'b0;
             end
             if ((TPE > 1) && tile_swap) begin
                 cur_qidx <= tile_first ? hdr.base_q_idx : cur_qidx_w;

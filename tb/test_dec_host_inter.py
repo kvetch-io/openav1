@@ -98,6 +98,8 @@ async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, debloc
     seq, layout, total = dma_regs(hdr, base, visible=visible)
     st = await ax.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, 40_000_000, tag)
     assert not (st & DMA_ERR), f"{tag}: DMA error flag (DMA_STATUS 0x{st:08x})"
+    err = await ax.read(HR.R_ERR)                            # the frame's held error bits: a valid stream has none (AV1-21)
+    assert not err, f"{tag}: ERR 0x{err:x}: {[t for b, t in HR.ERR_NAMES.items() if err >> b & 1]}"
     assert not mem.errors, f"{tag}: AXI protocol errors: {mem.errors[:4]}"
     got = unpack_dma(hdr, mem.read(base, total), layout)
     bad = []
