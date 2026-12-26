@@ -233,4 +233,11 @@ module mi_store
     assign t_gwaddr = gidx(t_r + MIW'(ti), t_cc);
     assign t_wdata = t_sz;
     assign t_graddr = gidx(txr_row, txr_col);
+`ifndef SYNTHESIS
+    // a block or a transform block given while its writer is busy would be lost (AV1-22)
+    always_ff @(posedge clk) if (!rst) begin
+        if (blk_we && blk_busy) $fatal(1, "mi_store: a block at row %0d column %0d while the writer is busy", blk_r, blk_c);
+        if (tx_we && tx_busy) $fatal(1, "mi_store: a transform block at row %0d column %0d while the writer is busy", tx_row, tx_col);
+    end
+`endif
 endmodule

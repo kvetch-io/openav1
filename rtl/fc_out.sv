@@ -120,4 +120,8 @@ module fc_out #(
             if (|(in_valid & ~f_in_ready)) err_ovf <= 1'b1;
         end
     end
+`ifndef SYNTHESIS
+    logic waiting;                           // a segment anywhere in here, a FIFO's memory and read register included
+    assign waiting = busy || f_free != {3{(FAW+1)'(1 << FAW)}} || g_f[0].u_f.m_v || g_f[1].u_f.m_v || g_f[2].u_f.m_v;
+`endif
 endmodule

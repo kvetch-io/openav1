@@ -1061,5 +1061,34 @@ module dec_host
         if (!rst && start[0] && lanes_wr_q) $fatal(1, "dec_host: tile start one clock after a write to the lanes' registers");
     end
     initial if (NL > 8) $fatal(1, "dec_host: %0d lanes, the register map has room for 8", NL);
+    // The AXI masters' rules (AV1-22): what is offered stays, unchanged, until it is taken, and no burst crosses 4 KB.
+    // Channels: 0-2 m_axi aw, w, ar; 3-5 m_rf_axi aw, w, ar; 6 m_rf2_axi ar. A soft reset (CTRL bit 0) withdraws a read
+    // address, so the read channels are looked at outside it; the write masters do not see it.
+    logic [6:0]        ax_v, ax_r, ax_vq;                     // valid, ready; offered and not taken a clock ago
+    logic [6:0][576:0] ax_p, ax_pq;                           // what the channel offers
+    logic [4:0]        ax_4k;                                 // an address channel's burst crosses 4 KB: aw, ar of m_axi, aw, ar of m_rf_axi, ar of m_rf2_axi
+    logic              ax_rq;
+    function automatic logic over4k(input logic [11:0] a, input logic [7:0] len, input logic [2:0] size);
+        return 32'(a) + ((32'(len) + 32'd1) << size) > 32'd4096;
+    endfunction
+    assign ax_v = {m_rf2_axi_arvalid, m_rf_axi_arvalid, m_rf_axi_wvalid, m_rf_axi_awvalid, m_axi_arvalid, m_axi_wvalid, m_axi_awvalid};
+    assign ax_r = {m_rf2_axi_arready, m_rf_axi_arready, m_rf_axi_wready, m_rf_axi_awready, m_axi_arready, m_axi_wready, m_axi_awready};
+    assign ax_p = {577'({m_rf2_axi_arlen, m_rf2_axi_araddr}), 577'({m_rf_axi_arlen, m_rf_axi_araddr}), {m_rf_axi_wlast, m_rf_axi_wstrb, m_rf_axi_wdata},
+                   577'({m_rf_axi_awlen, m_rf_axi_awaddr}), 577'({m_axi_arlen, m_axi_araddr}), 577'({m_axi_wlast, m_axi_wdata}), 577'({m_axi_awlen, m_axi_awaddr})};
+    assign ax_4k = {m_rf2_axi_arvalid && over4k(m_rf2_axi_araddr[11:0], m_rf2_axi_arlen, m_rf2_axi_arsize), m_rf_axi_arvalid && over4k(m_rf_axi_araddr[11:0], m_rf_axi_arlen, m_rf_axi_arsize),
+                    m_rf_axi_awvalid && over4k(m_rf_axi_awaddr[11:0], m_rf_axi_awlen, m_rf_axi_awsize), m_axi_arvalid && over4k(m_axi_araddr[11:0], m_axi_arlen, m_axi_arsize),
+                    m_axi_awvalid && over4k(m_axi_awaddr[11:0], m_axi_awlen, m_axi_awsize)};
+    always_ff @(posedge clk) begin
+        ax_vq <= aresetn ? ax_v & ~ax_r : '0; ax_pq <= ax_p; ax_rq <= rst;
+        if (aresetn) begin
+            for (int c = 0; c < 7; c++)
+                if (ax_vq[c] && !((c == 2 || c >= 5) && (rst || ax_rq)) && (!ax_v[c] || ax_p[c] != ax_pq[c]))
+                    $fatal(1, "dec_host: AXI channel %0d (0-2 m_axi aw w ar, 3-5 m_rf_axi aw w ar, 6 m_rf2_axi ar) %s before it was taken", c, ax_v[c] ? "changed" : "withdrawn");
+            if (!rst && ax_4k != '0) $fatal(1, "dec_host: a burst crosses 4 KB (aw, ar of m_axi, aw, ar of m_rf_axi, ar of m_rf2_axi: %b)", ax_4k);
+        end
+    end
+    always_ff @(posedge clk) if (aresetn) begin
+        if (row_final && fq_full) $fatal(1, "dec_host: a released row found the flush queue full and is lost");
+    end
 `endif
 endmodule
