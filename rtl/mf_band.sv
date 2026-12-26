@@ -46,7 +46,9 @@ module mf_band
     mf_ent_t            e1;
     logic signed [5:0]  num1;
     logic               none1, v2, v3;
-    logic signed [12:0] r2, c2;
+    // dont_touch: without it Vivado moves m_q into the multipliers' input registers, the memory loses its registered
+    // read and is built from LUTRAM instead of UltraRAM (Synth 8-6849)
+    (* dont_touch = "yes" *) logic signed [12:0] r2, c2;
     logic signed [20:0] k2;
     logic signed [33:0] xr3, xc3;                 // 13 x 21 bits
     assign e1 = mf_ent_t'(m_q);
