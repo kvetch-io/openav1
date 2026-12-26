@@ -82,5 +82,5 @@ module fc_top_tb_top
             if (bk_re[p]) bk_data[p] <= bmem[{bk_col[p], bk_row[p][RW-1:0]}];
         end
     end endgenerate
-    fc_top #(.NBMAX(NBMAX), .CW(CW)) u_fc (.*);
+    fc_top #(.NBMAX(NBMAX), .CW(CW)) u_fc (.*, .lim_all(1'b1), .lim_col('0));
 endmodule

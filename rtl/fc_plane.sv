@@ -39,6 +39,8 @@ module fc_plane
     input  logic [CW:0]     n_col_i,         // the plane's 4x4 block columns
     input  logic            first_band_i,
     input  logic            last_band_i,
+    input  logic            lim_all,         // how far the band is reconstructed (lf_feed); moves during the band
+    input  logic [MIW-1:0]  lim_col,
     output logic            busy,
     output logic            band_done,
     output logic            err_ovf,         // a CDEF line found the FIFO full (never, if col_hold's arithmetic holds); stays set
@@ -121,7 +123,7 @@ module fc_plane
     logic [191:0] lo_blk;
     logic [CW-1:0] lo_col;
     logic signed [6:0] lo_row;
-    lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .busy(f_busy),
+    lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .lim_all, .lim_col, .busy(f_busy),
         .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz,
         .bk_re, .bk_row, .bk_col, .bk_data, .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk), .in_vpar(fi_vpar), .in_hpar(fi_hpar));
     lf_stream #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW), .SUB(SUB)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0), .sharpness(lh.sharpness),

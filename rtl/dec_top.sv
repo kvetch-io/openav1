@@ -308,6 +308,7 @@ module dec_top
     logic ev_valid_rc;                              // ev_valid as the reconstruction stage sees it (held by the window)
     logic ev_valid, ev_pop; logic [1:0] ev_kind; logic [MIW-1:0] ev_sb_r, ev_sb_c; blk_rec_t ev_blk; tx_rec_t ev_tx;
     logic [$clog2(NBQ)-1:0] ev_slot, nb_slot; logic ev_taken, nb_valid, nb_at_head, nb_pop; blk_rec_t nb_blk;   // early block take (rec_fifo)
+    logic u_rc_blk_take; logic u_rc_ready [0:NBQ-1];         // for the completion marker
     logic nb_sb, nb_sb_ack, ev_sb_early; logic [MIW-1:0] nb_sb_r, nb_sb_c;            // ... across a superblock start
     logic rc_busy;
     logic [31:0] pace_val;                          // pace_cnt's counters (PERF_SEL 96 + ..)
@@ -364,7 +365,7 @@ module dec_top
                                             .ev_valid(ev_valid_rc), .ev_kind, .ev_sb_r, .ev_sb_c, .ev_tx, .ev_pop,
                                             .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                                             .cq_pop, .cq_data, .pm_plane, .pm_x, .pm_y, .pm_idx, .busy(rc_busy), .perf_sel, .perf_val(rc_perf_val),
-                                            .mi_blk_we, .mi_blk_r, .mi_blk_c, .mi_blk_bw4, .mi_blk_bh4, .mi_blk_data, .mi_blk_busy,
+                                            .mi_blk_we, .mi_blk_r, .mi_blk_c, .mi_blk_bw4, .mi_blk_bh4, .mi_blk_data, .mi_blk_busy, .o_blk_take(u_rc_blk_take), .o_blk_ready(u_rc_ready),
                                             .mi_tx_we, .mi_tx_plane, .mi_tx_row, .mi_tx_col, .mi_tx_w4, .mi_tx_h4, .mi_tx_sz, .mi_tx_busy,
                                             .mi_cd_clr, .mi_cd_we, .mi_cd_row64, .mi_cd_col64, .mi_cd_mask, .mi_cd_idx,
                                             .fb_re, .fb_plane, .fb_x, .fb_y, .fb_rdata, .fb_rdata4, .fb_r16, .fb_rdata16,
@@ -610,11 +611,19 @@ module dec_top
         row_dec = (r >= n_rows) || (row_cnt[(FBY - 6)'(r)] >= 8'(n_tile_cols));
     endfunction
     // the band's mode-info rows, and whether it can start: its row decoded, the stores' writes settled, a free slot in fb2
+    logic [SBW-1:0] sbm_row; logic [MIW-1:0] sbm_col;        // reconstructed so far (rtl/sb_marker.sv)
+    logic fc_lim_all; logic [MIW-1:0] fc_lim_col;            // of the chain's band
+    sb_marker #(.NBQ(NBQ)) u_sbm (.clk, .rst(rst || frame_start), .hdr, .sb_start(ev_valid_rc && ev_pop && ev_kind == 2'd2), .sb_r(MIW'(ev_sb_r)), .sb_c(MIW'(ev_sb_c)),
+        .rows_end(tile_done), .blk_take(u_rc_blk_take), .blk_slot(nb_slot), .blk_c(MIW'(nb_blk.c)), .ready(u_rc_ready), .mi_busy(mi_blk_busy || mi_tx_busy), .done_row(sbm_row), .done_col(sbm_col));
+    always_ff @(posedge clk) begin fc_lim_all <= (FRAME_WIN == 0) || (sbm_row > fc_next); fc_lim_col <= (sbm_row == fc_next) ? sbm_col : '0; end
     logic fc_ok, fc_pend;                                    // (fc_pend: start issued, done not yet seen)
     always_comb begin
         fc_row_first = MIW'(fc_next) << sb_shift; fc_row_last = (MIW'(fc_next + SBW'(1)) << sb_shift) - MIW'(1);
         if (fc_row_last >= hdr.mi_rows) fc_row_last = hdr.mi_rows - MIW'(1);
-        fc_ok = (fc_next < n_rows) && row_dec(fc_next) && !mi_blk_busy && !mi_tx_busy && !hold_fc;
+        // (window builds: with its first superblock, and lf_feed waits for the others; whole-picture builds may decode tile
+        // columns one after the other, so there a band waits for all of its row)
+        fc_ok = (fc_next < n_rows) && !hold_fc && ((FRAME_WIN > 0) ? (sbm_row > fc_next || (sbm_row == fc_next && sbm_col != '0))
+                                                                   : (row_dec(fc_next) && !mi_blk_busy && !mi_tx_busy));
     end
     always_ff @(posedge clk) begin
         fc_go <= 1'b0; frame_done <= 1'b0;
@@ -747,7 +756,9 @@ module dec_top
                 if (sh_lost && sh1_be != '0) sh_cf[sh1_k] <= sh_cf[sh1_k] + 1;
                 // the two readers never want one bank of a plane in the same clock; a block copy may, until the chain waits
                 // for it (docs/no-fb0.md, step 3)
-                if (sh_lost && sh1_k != 3'd4) $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d plane %0d (row %0d): the filter chain reads the same bank of the row store", $time, SHN[sh1_k], sh1_x, sh1_y, sh1_pl, sh1_row);
+                // from K60-257 step B on the chain works in reconstruction's own row, so they do meet: counted below (sh_cf), not an error
+                // until the row store has its banks by superblock column (step F)
+                if (sh_lost && sh1_k != 3'd4 && $test$plusargs("sh_bankfatal")) $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d plane %0d (row %0d): the filter chain reads the same bank of the row store", $time, SHN[sh1_k], sh1_x, sh1_y, sh1_pl, sh1_row);
                 if (sh_coll) sh_cl[sh1_k] <= sh_cl[sh1_k] + 1;
             end
             if (sh2_v && !frame_start) begin
@@ -784,7 +795,7 @@ module dec_top
     end
 `endif
     fc_top #(.NBMAX(32), .CW(FCW), .SUB(FRAME_WIN > 0 ? 1 : 0)) u_fc (.clk, .rst, .hdr, .lh, .ch, .lf_on(fc_lf_on), .cdef_on(fc_cdef_on),
-        .band_start(fc_go), .row0(fc_row_first), .n_blk(fc_n_blk), .first_band(fc_next == SBW'(0)), .last_band(fc_next + SBW'(1) >= n_rows),
+        .band_start(fc_go), .row0(fc_row_first), .n_blk(fc_n_blk), .first_band(fc_next == SBW'(0)), .last_band(fc_next + SBW'(1) >= n_rows), .lim_all(fc_lim_all), .lim_col(fc_lim_col),
         .busy(fcb_busy), .band_done(fcb_done), .err_ovf(fc_ovf),
         .bk_re, .bk_row, .bk_col, .bk_data,
         .rd_row(fc_rd_row), .rd_col(fc_rd_col), .rd_info(fc_rd_info), .txr_row(fc_txr_row), .txr_col(fc_txr_col), .txr_sz(fc_txr_sz),

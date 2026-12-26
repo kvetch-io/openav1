@@ -64,6 +64,8 @@ module recon_top
     output logic        nb_pop,
     input  logic        nb_sb,                // the record offered is behind a superblock start (same row) whose cdef_idx clear is owed
     input  logic [MIW-1:0] nb_sb_r, nb_sb_c,
+    output logic        o_blk_take,           // a block enters slot nb_slot; o_blk_ready: the slots whose prediction is in (rtl/sb_marker.sv)
+    output logic        o_blk_ready [0:NBQ-1],
     output logic        nb_sb_ack,            // the clear is done in this cycle; the take follows
     input  logic        ev_sb_early,          // the head superblock start had its clear done early
     // the current engine's coefficient store (coef_rd): a transform block's ev_tx.nnz entries, popped in R_DQ
@@ -1854,6 +1856,7 @@ module recon_top
     assign blk_take_ok = ev_valid && nb_valid && (bst == B_IDLE) && blk_ready_q[nb_slot] && !((rs != R_IDLE) && (tx_slot == nb_slot));
     assign nb_sb_ack = blk_take_ok && nb_sb;
     assign blk_take = blk_take_ok && !nb_sb;
+    assign o_blk_take = blk_take; assign o_blk_ready = blk_ready_q;
     assign nb_pop = blk_take && !nb_at_head;
     assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && blk_ready_q[ev_slot] && (tx_nowr ||
                      (out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((ev_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)))));
