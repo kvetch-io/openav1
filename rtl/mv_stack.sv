@@ -236,14 +236,14 @@ module mv_stack
     logic        xna, xnl, xa, xl, xnew;
     logic        ctx_done;
     // Temporal read-ahead: the positions go out one a clock (and list) once at most three nearest entries are left to use
-    // (tg_go), which puts the first candidate's add behind M_NEAR and the global vectors; xw (in the band; [MF_LAT]: its answer) / x2 (mfq_*) /
-    // x3 (tc_*: add) follow each read. tg_done: every position has gone out (or the frame has no motion field).
+    // (tg_go), which puts the first candidate's add behind M_NEAR and the global vectors; xw (in the band; [MF_LAT]: its answer) / x3
+    // (tc_*: add) follow each read. tg_done: every position has gone out (or the frame has no motion field).
     logic        tg_go, tg_on, tg_v, tg_l, tg_done;   // tg_on: they have begun; tg_l: the second list's read of the position (compound)
     logic [MF_LAT:1] xw_v, xw_l, xw_zero;
-    logic        x2_v, x2_l, x2_zero, x3_v, x3_zero, h_v0;   // *_zero: the (0, 0) position; h_v0: list 0 was valid
+    logic        x3_v, x3_zero, h_v0;   // *_zero: the (0, 0) position; h_v0: list 0 was valid
     logic        tpl_fin;                     // no temporal candidate is still to be projected
     logic        z0;                          // the (0, 0) position goes out (or is outside the tile)
-    logic [MF_LAT+2:1] zw;                    // ... on that way: zero_ctx is final after the last
+    logic [MF_LAT+1:1] zw;                    // ... on that way: zero_ctx is final after the last
     logic [5:0]  cand_len;
     logic [15:0] cand_w;
     logic [7:0]  hit;                         // stack match (idx < n_found)
@@ -265,8 +265,6 @@ module mv_stack
     logic [1:0]  t_ext;                       // 0 grid, 1 .. 3 extension positions
     logic signed [MIS-1:0] t_row, t_col;
     logic signed [17:0] tc_r0, tc_c0, tc_r1, tc_c1;
-    logic        mfq_valid;                              // the motion field's answer, captured
-    logic signed [15:0] mfq_row, mfq_col;
     // extra search
     logic        ex_pass;
     logic signed [17:0] e_mv0r, e_mv0c, e_mv1r, e_mv1c;      // ent_a's MVs, sign-extended
@@ -327,7 +325,7 @@ module mv_stack
         pop = (fq_n != 4'd0) && (use_q || !qv) && !idle;
         near_more = near_open || (near_n > 4'(use_q && ent_q.nearest));
         more = all_open || (fq_n != 4'd0) || (qv && !use_q);
-        tpl_fin = tg_done && xw_v == '0 && !x2_v;
+        tpl_fin = tg_done && xw_v == '0;
         tg_go = (st != M_IDLE) && !tg_on && !near_open && (near_n + 4'(!qv) <= 4'd3) && (!gbig_q || gv == 4'd0) && !(comp && gv[0] && !gl[0]);
         // the mode contexts' five questions
         xna = fna; xnl = fnl; xa = fa; xl = fl; xnew = fnew;
@@ -461,7 +459,7 @@ module mv_stack
         if (rst) begin
             st <= M_IDLE; gv <= 4'd0; ctx_ok <= 1'b0;
             sg_v <= 1'b0; v1 <= 1'b0; v2 <= 1'b0; qa <= 1'b0; qv <= 1'b0; fq_v <= '0; fq_n <= 4'd0; near_n <= 4'd0; fq_wp <= 3'd0; fq_rp <= 3'd0;
-            tg_v <= 1'b0; tg_done <= 1'b0; zw <= '0; xw_v <= '0; x2_v <= 1'b0; x3_v <= 1'b0;
+            tg_v <= 1'b0; tg_done <= 1'b0; zw <= '0; xw_v <= '0; x3_v <= 1'b0;
         end else begin
             // ---- read-ahead of the scans: a slot's address this clock, its entry in ent_a three clocks on
             v1 <= sg_issue; v2 <= v1 && !a_cont && !pre; qa <= v2 && !a_cont && !pre;
@@ -511,24 +509,20 @@ module mv_stack
                 end
             end
             xw_v <= {xw_v[MF_LAT-1:1], tg_v && t_pos_ok}; xw_l <= {xw_l[MF_LAT-1:1], tg_l}; xw_zero <= {xw_zero[MF_LAT-1:1], (t_dr == 6'd0) && (t_dc == 7'sd0)};
-            x2_v <= xw_v[MF_LAT]; x2_l <= xw_l[MF_LAT]; x2_zero <= xw_zero[MF_LAT];
-            // The projected motion vector is captured before it is used (timing rung 7): the motion field band's output
-            // through the projection and lower_prec into tc_r* / tc_c* was 17-18 logic levels, among the last failing
-            // endpoints of the ring-16 100 MHz images of f9bfa6e and 9e125e3.
-            if (xw_v[MF_LAT]) begin mfq_valid <= mf_valid; mfq_row <= mf_row; mfq_col <= mf_col; end
-            zw <= {zw[MF_LAT+1:1], z0 && t_pos_ok};
-            if (zw[MF_LAT+2] || (z0 && !t_pos_ok)) zero_ok <= 1'b1;      // outside the tile nothing is read: the context stays 0
+            zw <= {zw[MF_LAT:1], z0 && t_pos_ok};
+            if (zw[MF_LAT+1] || (z0 && !t_pos_ok)) zero_ok <= 1'b1;      // outside the tile nothing is read: the context stays 0
             x3_v <= 1'b0;
-            if (x2_v) begin
-                if (x2_zero && !x2_l) zero_ctx <= 1'b1;                 // the (0, 0) position is in the tile
-                if (!x2_l) begin
-                    tc_r0 <= lower_prec(18'(signed'(mfq_row))); tc_c0 <= lower_prec(18'(signed'(mfq_col)));
+            // The answer comes from the band's product register: its rounding and clip, then lower_prec, into tc_*
+            if (xw_v[MF_LAT]) begin
+                if (xw_zero[MF_LAT] && !xw_l[MF_LAT]) zero_ctx <= 1'b1;                 // the (0, 0) position is in the tile
+                if (!xw_l[MF_LAT]) begin
+                    tc_r0 <= lower_prec(18'(signed'(mf_row))); tc_c0 <= lower_prec(18'(signed'(mf_col)));
                     tc_r1 <= 18'sd0; tc_c1 <= 18'sd0;
-                    h_v0 <= mfq_valid;
-                    if (!comp) begin x3_v <= mfq_valid; x3_zero <= x2_zero; end
+                    h_v0 <= mf_valid;
+                    if (!comp) begin x3_v <= mf_valid; x3_zero <= xw_zero[MF_LAT]; end
                 end else begin
-                    tc_r1 <= lower_prec(18'(signed'(mfq_row))); tc_c1 <= lower_prec(18'(signed'(mfq_col)));
-                    x3_v <= h_v0 && mfq_valid; x3_zero <= x2_zero;
+                    tc_r1 <= lower_prec(18'(signed'(mf_row))); tc_c1 <= lower_prec(18'(signed'(mf_col)));
+                    x3_v <= h_v0 && mf_valid; x3_zero <= xw_zero[MF_LAT];
                 end
             end
             if (x3_v) begin                                             // add (in M_TPL: after M_NEAR, before the top-left slot)
