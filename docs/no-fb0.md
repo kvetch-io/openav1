@@ -257,8 +257,30 @@ rows, while a copy needs only the lines down to its own last one. That is an upp
 in DRAM (up to 8 bursts are on their way), and copies would then meet other waits. "In fb2" is taken as 24 luma lines or more
 before the end of the row. In `ibc_b64` the wait is 640 clocks, 494 of them on the fifth line.
 
-Nothing is built for this. `ibc_b128` is a small, made-up picture; the 4K desktop frame has to say first how much of this
-wait real content has.
+**Real content has it too.** Frame 0 of `try-allintra4-ibc1.ivf` (3840 x 2160 desktop, 128 x 128 superblocks, 23,331 copies), the
+standing 4K configuration, card-like memory, picture identical, no sample differs:
+
+| | clocks |
+|---|---:|
+| before K60-255, five rows of fb0 | 15,853,479 |
+| before K60-255, three rows of fb0 | 14,110,902 |
+| **with step 3** | **8,529,835** |
+| of these, a copy waits for an old row | 2,748,771 (32 %) |
+
+| the copy waits because | clocks | share |
+|---|---:|---:|
+| the chain is still working on the band that holds its lines | 776,587 | 28 % |
+| its lines are in fb2, but the superblock row is not released to the flush yet | 523,148 | 19 % |
+| the flush runs and has not sent its last line yet | 651,621 | 24 % |
+| its last line is sent, the flush goes on with the rest of the row | 757,719 | 28 % |
+| flush not begun, and the last clocks of the wait | 39,696 | 1 % |
+
+The size of the pieces is 47 % of it here, 1.28 M clocks or 15 % of the frame, again an upper bound. Nothing is built for it.
+
+**Is it 16 samples a clock, or does the start of a fetch dominate?** Neither, on this frame. The loader makes one read a clock, but
+the blocks are mostly 8 wide, so a read brings 7.7 samples (2,417,072 in 314,092 reads). The block machine waits 93,527 clocks for
+it. For `ref_fetch` it waits 136,644 clocks over 39,606 requests, 3.5 each: a copy's planes follow each other without waiting for
+the first one's data. Without the wait for old rows and the wait for the blocks before it, a copy takes 41 clocks.
 
 ### Step 3's block copy path: many small copies (K60-258)
 
