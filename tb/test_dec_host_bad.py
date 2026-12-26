@@ -14,7 +14,8 @@ its first byte; "abortdma" gives it up as soon as a row flush is seen running. "
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
 DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
 then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
-BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown. BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
+BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown. BAD_NEED_COPY=1: some frame with a refused block copy (ERR
+bit 1) must also have used samples of allowed ones, so that dec_top's comparison with the row store ([nofb0]) has watched them. BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
 import os
 import random
 import sys
@@ -40,6 +41,7 @@ POOL = 12
 DEF_BASE = 0x7F_F000_0000
 TE, TPE = (int(os.environ.get(k) or 1) for k in ("TE", "TPE"))
 LIMIT = int(os.environ.get("BAD_LIMIT", "150000"))          # clocks without an end = a hang
+NEED_COPY = os.environ.get("BAD_NEED_COPY", "0") == "1"
 
 
 async def err_up(err):
@@ -126,6 +128,8 @@ def damage(case, tiles, rng):
         t[k] = t[k][:len(t[k]) * n // 100]
     elif kind == "random":
         r = random.Random(n); t[k] = bytearray(r.randrange(256) for _ in t[k])
+    elif kind == "tail":                                     # the first half is good, the rest random
+        r = random.Random(n); h = len(t[k]) // 2; t[k][h:] = bytes(r.randrange(256) for _ in t[k][h:])
     elif kind == "fill":
         t[k] = bytearray([n]) * len(t[k])
     elif kind == "flip":                                     # one bit, in the first quarter
@@ -156,7 +160,7 @@ class Host:
         self.defs = {}
         self.nbuf = 0
         self.quit_dma = False
-        self.seen_err = 0
+        self.copied = 0; self.seen_err = 0
 
     def now(self):
         return int(get_sim_time("ns") / 10)
@@ -311,6 +315,8 @@ class Host:
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, f"{tag}: flush")
                 await self.wait(HR.R_FS_STATUS, 1, 0, f"{tag}: sideband")
                 self.note["err"] = await ax.read(HR.R_ERR); self.seen_err |= self.note["err"]
+                if NEED_COPY and self.note["err"] & 2:
+                    self.copied = max(self.copied, int(self.dut.u_dec.sh_smp[4].value))
                 if not damaged and self.note["err"] != err:
                     self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}, not 0x{err:x}"))
                 if bool(self.note["err"] & 0x7F) != bool(await ax.read(HR.R_STATUS) & HR.ST_UNSUP):
@@ -489,6 +495,9 @@ async def bad_then_good(dut):
     assert not mem.errors, f"AXI protocol errors: {mem.errors[:4]}"
     need = int(os.environ.get("BAD_NEED_ERR", "0"), 0)
     assert host.seen_err & need == need, f"ERR bits 0x{need:x} should have been seen, 0x{host.seen_err:x} were: the damage did not do what the case is for"
+    if NEED_COPY:
+        dut._log.info(f"a frame with a refused block copy used {host.copied} samples of allowed ones")
+        assert host.copied, "no frame had both a refused and an allowed block copy: the comparison watched nothing"
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"

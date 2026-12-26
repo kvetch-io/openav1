@@ -280,6 +280,11 @@ that are always on the chip, so nothing can wait) and every sample on the way in
 Tests: `tb/test_ibc_valid.py` against the text of the specification (60,000 vectors, most of them near a limit); the runs of
 section 3 now give the same picture twice; Argon streams with valid block copies stay bit-exact with ERR 0.
 
+`dec_host_bad_copymix` has refused and allowed copies in one frame (`ibc_b64`, the second half of the tile random). The simulation's
+comparison with the row store (`[nofb0]`, dec_top) leaves the refused ones out, whose samples nobody uses, and compared 1,704
+samples of the allowed ones there; a fault planted in that comparison, only for frames with a refused copy, stops the run. With the
+grey patch switched off `dec_host_bad_copy` fails: the picture then depends on the frame before.
+
 ### On the chip
 
 Block-level synthesis (tools/chip_check.py, Nangate45, the worse of two numberings; before any timing repair), before and after:

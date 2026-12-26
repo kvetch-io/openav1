@@ -2215,7 +2215,8 @@ module recon_top
             sh_kind = 3'd4;
             // the loader fills the eight-tap filter's whole patch, (w + 7) x (h + 7); a block copy's vector is whole or, in chroma,
             // half samples (two taps), so the filter uses w or w + 1 columns and h or h + 1 rows of it
-            for (int l = 0; l < 4; l++) sh_be[{ff_fb_x[3:2], 2'(l)}] = (g_inter.u_ff.r >= 7'd3) && (g_inter.u_ff.r < 7'd3 + rf_h + 7'(mc_yf0[9:6] != 4'd0))
+            // none of it when the vector is not allowed: the patch is grey (mc_ibad)
+            for (int l = 0; l < 4; l++) sh_be[{ff_fb_x[3:2], 2'(l)}] = !mc_ibad && (g_inter.u_ff.r >= 7'd3) && (g_inter.u_ff.r < 7'd3 + rf_h + 7'(mc_yf0[9:6] != 4'd0))
                 && ($signed(17'({1'b0, ff_fb_x[FBX-1:2], 2'(l)})) >= rf_x0) && ($signed(17'({1'b0, ff_fb_x[FBX-1:2], 2'(l)})) < rf_x0 + 17'(rf_w) + 17'(mc_xf0[9:6] != 4'd0));
         end else if (rs == R_EDGE && fb_re) begin
             sh_kind = 3'd0;
