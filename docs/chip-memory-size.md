@@ -1,6 +1,6 @@
 # How the on-chip memory gets smaller for a chip (K60-240)
 
-_Study note, 2026-12-25, on commit dc81a54. No RTL has been changed._
+_Study note, 2026-12-25, on commit dc81a54. "Now" and "today" mean that commit. Step 1 has been built since (K60-242)._
 
 The chip configuration of the decoder (`bin/chip_synth.sh dec_host`: `FRAME_WIN=5 FRAME_WIN2=3 SB128=1 TE=4 TPE=1`,
 pictures up to 4096 x 4096) has 274.3 Mbit of memory. (1 Mbit is 1,000,000 bits here.) Those options are the FPGA
@@ -15,7 +15,7 @@ exist.
    (steps 1 to 3 in the table), 80.2 is medium-sized work (steps 4 and 5), and 22.0 needs a yes on "10 bits only"
    (step 6).
 3. **The largest single item is waste.** `mi_store` is built three times. Of its 77.1 Mbit, 21.5 are never read by
-   anything, 7.9 are other planes' copies, and it covers 256 rows of which at most 72 are live.
+   anything, 7.9 are other planes' copies, and it covers 256 rows of which at most 68 are live.
 4. **The final-picture ring must stay at three rows as long as it is flushed row by row.** Two rows would cost 8 %
    over 35 frames (model), and 91 % on a flat one (simulated).
 5. **About 29 Mbit looks reachable** if the filter chain and the flush follow reconstruction by superblock columns
@@ -79,8 +79,14 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
   Each has 256 rows x 1024 columns, two copies of the 41-bit entry and the transform sizes of all three planes.
 - **Why this size:** the ring depth is `$clog2(FRAME_WIN * 32)`, written when `FRAME_WIN` was the only limit on how far
   reconstruction could run ahead. The hold on the row store (`hold_rs`) came later and is tighter.
-- **Live:** at most 72 rows for either superblock size: the row being reconstructed, the rows the chain may still
-  read, and up to 8 rows above the band. For 128-pixel superblocks that is 32 + 32 + 8, for 64-pixel ones 4 x 16 + 8.
+- **Live:** at most 68 rows for either superblock size, in every stream:
+  - Only reconstruction writes the block information, and it takes a superblock row's blocks only after that row's start.
+    `hold_rs` keeps row R from starting until the chain has finished band R - 2 (128-pixel superblocks) or R - 4 (64).
+    Blocks taken ahead of their turn come from the same superblock row (`srow_q` in `rtl/rec_fifo.sv`).
+  - The chain reads its band's rows and, for CDEF's skip flags, four rows above them (`p_first` in
+    `rtl/cdef_stream.sv`).
+  - So 32 + 32 + 4 rows for 128-pixel superblocks, 4 x 16 + 4 for 64-pixel ones. A ring's depth is a power of two: 64 is
+    too small, 128 is enough. How far syntax runs ahead does not matter, because syntax writes none of this.
 - **Ports needed:** one write, one read a plane, and one more 1-bit read in luma (CDEF's skip flag).
 
 | step | Mbit after | why it is safe |
@@ -89,11 +95,20 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
 | drop the second copy in the chroma stores, other planes' transform sizes and records | 47.18 | nothing reads them (`rd2_info` is left open) |
 | second luma copy keeps only the skip flag | 36.70 | CDEF reads only `.skip` |
 | chroma stores keep a quarter of the positions | 18.61 | 4:2:0 deblocking reads only odd rows and columns |
-| 128 rows, restoration records left at 16 rows | 9.43 | 72 are live |
+| 128 rows, restoration records left at 16 rows | 9.43 | 68 are live |
 | only the plane's own filter deltas (27 bits luma, 20 chroma) | 6.22 | the other deltas are not used by that plane |
 | restoration records for the whole picture height (64 unit rows) | 7.00 | fixes the bug described below |
 
 - FPGA synthesis already removes the first 21.5 Mbit. The chip flow keeps the hierarchy, so it does not.
+- **Built (K60-242), measured with `tools/chip_check.py` against 59082b0:** the SRAM of the three stores goes from 79.38 to
+  6.75 Mbit. (79.38 and not 77.06, because BUG-76's fix had made the record ring deeper.) At Nangate45 the luma store's
+  clock goes from 1.095 to 1.105 ns and its logic from 46 to 24 thousand NAND2 equivalents; each chroma store from 1.095
+  to 1.161 ns and from 46 to 2 thousand.
+- **The filter chain that reads them keeps its clock:** `fc_top` needs 2.263 ns after the step and 2.260 before, 2,351 and
+  2,353 thousand NAND2 equivalents (`chip_check.py --modules fc_top`, 9aa5a93 against 4aa4490: SAME).
+- **No clocks:** 4K frame UEQSkaqrMZA:3 takes 1,635,125 clocks before and after, picture identical.
+- **The depth is checked in every simulation** (`rtl/dec_top.sv`, "[mi_store]"): a write over a live row, or a read whose place has been written again, stops the run.
+  With 64 rows it fires on 1024 x 768 flat frames of both superblock sizes; with 128 the deepest use seen is 68 rows.
 - **4096 x 2304 and eight tile columns:** the store is already 4096 wide, and tile columns do not change it.
 
 ### 2 and 5. `fb0`: the picture reconstruction writes and reads, 70.8 Mbit
@@ -110,8 +125,9 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
     two rows ahead of the chain instead of four. The model puts that at +0.01 % over all frames and +0.22 % on the worst.
   - Simulated, 4K frame UEQSkaqrMZA:3 (64-pixel superblocks, flat): 1,635,125 clocks with five rows and with three, picture
     identical in both. This frame is limited by the filter chain, so it hides a tighter window.
-  - Simulated, 4K frame k230_n42:5 (128-pixel superblocks): **not finished when this was written**, log
-    `logs/whatif-k240-w33-k230_n42-f5.log`. With five rows it takes 3,054,763 clocks (`whatif-k230-base-n42.log`).
+  - Simulated, 4K frame k230_n42:5 (128-pixel superblocks, heavy): 3,054,759 clocks with three rows
+    (`logs/whatif-k240-w33-k230_n42-f5.log`), picture identical. The run with five rows (3,054,763,
+    `whatif-k230-base-n42.log`) was built from another branch, so four clocks between them say nothing.
 - **None (step 5).** `fc_rstore` receives every write `fb0` receives. Reconstruction touches only its own superblock
   row, and the chain only finished rows, so banking the store by row slot gives each its own port. Intra-block-copy
   frames would have to wait until the row two above is in DRAM. Their cost was not measured.
@@ -186,7 +202,9 @@ Model, 35 frames, change in clocks against today, by depth of the store in super
   flush 10 % slower: -0.43 % and +11.1 %. **So the DRAM efficiency of short bursts decides this step.** It was not measured.
 - The ~29 Mbit total assumes 2 Mbit each for the two sample stores and 1.4 for `mi_store`. Those are guesses.
 
-## A bug: restoration records overwritten
+## A bug: restoration records overwritten (fixed: BUG-76, 59082b0)
+
+What follows is dc81a54. The records now have a place for every unit row of the tallest picture.
 
 `mi_store` also keeps the loop-restoration records, in a ring of `2^(ML2R - 4)` unit rows: 16 today. They are written when
 the **syntax** stage reads them, not when reconstruction reaches them. The holds above stop reconstruction, not syntax.
