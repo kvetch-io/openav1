@@ -231,19 +231,30 @@ all start columns; whole-sample chroma (half-sample chroma adds 2, 2 and 22 cloc
 
 | luma size | today's loader | row store, aligned runs only | row store, any four groups | DRAM, one plane at a time | DRAM, three planes in flight |
 |---|---:|---:|---:|---:|---:|
-| 8 x 8 | 428 | 36 | **31** | 176 | 80 |
-| 16 x 16 | 768 | 69 | **59** | 208 | 128 |
-| 64 x 64 | 4,824 | 519 | **495** | 496 | 432 |
+| 8 x 8 | 428 | 36 | **31** | 137 | 67 |
+| 16 x 16 | 768 | 69 | **59** | 169 | 104 |
+| 64 x 64 | 4,824 | 519 | **495** | 434 | 355 |
 
 - Today: (h + 7) rows of 4 + groups + words clocks. Checked against the card below.
 - Row store: rows x reads a row, plus 5 clocks a plane to start and drain.
-- DRAM: 48 clocks of latency (measured on the U200, 2026-11-02; a chip's is not known), plus 2 clocks a row, 3 for rows 64
-  wide and for every row past the 16th (16 rows on the way in 48 clocks). The wait until an old row is flushed (`hold_ibc`) is not in it.
+- DRAM: 37 clocks from a fetch's request to its first row, then 2 clocks a further row, 3 for rows 64 wide; with more than 16
+  rows no faster than 16 rows a latency. The wait until an old row is flushed (`hold_ibc`) is not in it.
+  **Checked in simulation** (K60-243, 2026-12-26; today's decoder, one plane at a time, the card-like memory
+  `TS_AXI_LAT=32 TS_AXI_RATE=1.16`):
+
+  | stream | plane fetches | rows each | request + latency | other rows | together | model |
+  |---|---:|---:|---:|---:|---:|---:|
+  | test10202 | 2,337 | 12.9 | 1 + 36 | 21.1 | 58.1 | 60.7 |
+  | test10198_2305 | 42 | 16.5 | 1 + 35 | 30.0 | 66.2 | 68.0 |
+
+  The latency is a setting of that memory model, taken from the memory twin (30.6 to 41.3 clocks a read,
+  `bin/whatif_frame.sh`), not a result. Until this check the table used 48, the U200's figure of 2026-11-02, from before its
+  DDR bridge. A chip's is not known.
 - Not in any column: the filter run after the fetch, the other states of the block machine, and waits for the port or bank.
 
 **Several DRAM copies in flight: the engine can, the block machine does not.** `ref_fetch` accepts a request as soon as its
 address side is idle and has up to 16 rows on the way; every further 8 x 8 copy would add
-some 48 clocks (its 16 rows), not 80. But
+some 37 clocks (its 16 rows), not 67. But
 `recon_top` hands block copies over one at a time and waits in `B_MC_FETCH` for each plane. `B_MC_INIT` also waits
 until the block before is finished. Inter blocks go through a run queue instead; block copies should too. AV1 allows it: a source
 lies at least 256 luma samples behind the current superblock (docs/intrabc-window.md) or in an earlier superblock row, so
@@ -256,17 +267,18 @@ all of them (12,971) with every row.
 
 | | from the store | from DRAM | together, M clocks |
 |---|---:|---:|---:|
-| today's loader (five rows of fb0), model | | | 11.26 |
+| today's loader (five rows of fb0), model | | | 11.07 |
 | ... measured on the card | | | 11.2 |
-| row store; DRAM one plane at a time, as today | 0.42 | 2.43 | **2.85** |
-| row store; a copy's three planes in flight | 0.42 | 1.20 | **1.62** |
-| row store; copies queued one behind the other | 0.42 | 0.78 | **1.20** |
+| row store; DRAM one plane at a time, as today | 0.42 | 1.92 | **2.33** |
+| row store; a copy's three planes in flight | 0.42 | 1.00 | **1.42** |
+| row store; copies queued one behind the other | 0.42 | 0.61 | **1.02** |
 
-The model meets the measured figure for today's loader; the other lines have no such check. **DRAM is now the larger part, so
+The first line is within 2 % of the card's figure. Of the others only the DRAM time of one plane fetch is checked (above). **DRAM is now the larger part, so
 three planes in flight belong in step 3. Copies through the run queue can be a later step**: they save another 0.4 M here.
-Two things could change that order: a DRAM latency above 48 clocks, which weighs on the first two DRAM lines once per
-plane or copy, and the wait for an old row's flush (`hold_ibc`), which is in no line and which this clip will meet often.
-Both can be measured in simulation with step 3.
+With a latency of 48, 64 and 100 clocks the three row store lines are 2.77 / 1.60 / 1.20, 3.42 / 1.86 / 1.46 and
+4.87 / 2.45 / 2.04 M: the queue saves 0.4 M at each, three planes in flight 0.9 M at 37 and 2.4 M at 100.
+What could still change that order is the wait for an old row's flush (`hold_ibc`), which is in no line and which this clip will meet often.
+It can be measured in simulation with step 3.
 
 **Yes, steps 2 to 4 can be proven by a shadow comparison**: both stores alive, `$fatal` on the first sample that differs.
 
