@@ -277,10 +277,13 @@ standing 4K configuration, card-like memory, picture identical, no sample differ
 
 The size of the pieces is 47 % of it here, 1.28 M clocks or 15 % of the frame, again an upper bound. Nothing is built for it.
 
-**Is it 16 samples a clock, or does the start of a fetch dominate?** Neither, on this frame. The loader makes one read a clock, but
-the blocks are mostly 8 wide, so a read brings 7.7 samples (2,417,072 in 314,092 reads). The block machine waits 93,527 clocks for
-it. For `ref_fetch` it waits 136,644 clocks over 39,606 requests, 3.5 each: a copy's planes follow each other without waiting for
-the first one's data. Without the wait for old rows and the wait for the blocks before it, a copy takes 41 clocks.
+**Is it 16 samples a clock?** One read a clock, yes, but the blocks are mostly 8 wide, so a read brings 7.7 samples (2,417,072 in
+314,092 reads). The block machine waits only 93,527 clocks for the loader.
+
+**Does the start of a fetch dominate?** Not inside a copy any more: for `ref_fetch` to take a request it waits 136,644 clocks over
+39,606 requests, 3.5 each, because the planes follow each other. But a copy still waits until the block before it is finished:
+2,120,079 clocks, 91 a copy. The latency of that block's last fetch is in there, with its filter run and everything else it
+still has to do; the counters do not separate them. Copies through the run queue (above) would work on this part.
 
 ### Step 3's block copy path: many small copies (K60-258)
 
