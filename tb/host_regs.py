@@ -248,6 +248,7 @@ R_LD_CFG, R_LD_SEG_LO, R_LD_SEG_HI, R_LD_SEG_ROWB, R_LD_CDF_LO, R_LD_CDF_HI = 0x
 R_SV_CDF_LO, R_SV_CDF_HI, R_SV_ENG = 0x718, 0x71C, 0x720
 R_MF_NSRC, R_MF_DST0, R_MF_DST1, R_MF_SRC = 0x724, 0x728, 0x72C, 0x740     # the projection engine's table (0x20 per source)
 START_LOAD, START_SAVE = 1 << 6, 1 << 7
+FS_BUSY, FS_WR_ERR = 1 << 0, 1 << 1                           # the sideband writes; the error is cleared by START_FRAME
 FS_LD_BUSY, FS_LD_DONE, FS_LD_ERR, FS_SV_BUSY, FS_SV_DONE, FS_SV_ERR = 1 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 6, 1 << 7
 CDF_AREA_BYTES = M.ROWS * 32
 DEF_AREA_BYTES = (CDF_AREA_BYTES + 4095) & ~4095              # a default-rows area: one per M.default_class, in CDF area form
@@ -716,6 +717,12 @@ class HostDecoder:
             raise HostError(f"{tag}: the CDF save reported a write error (FS_STATUS 0x{st:08x})")
         self.stats["sv_frames"] = self.stats.get("sv_frames", 0) + 1
 
+    def frame_state_wait(self, tag):
+        """The frame's last sideband row (motion field, segment ids) is on the card, and every write of it was answered well."""
+        st = self.poll(R_FS_STATUS, FS_BUSY, 0, f"{tag}: frame-state sideband DMA idle")
+        if st & FS_WR_ERR:
+            raise HostError(f"{tag}: the frame-state sideband reported a write error (FS_STATUS 0x{st:08x})")
+
     def write_seq(self, pairs):
         """(address, value) pairs in order, or a prebuilt (addrs, vals) pair of arrays for the fast backend."""
         if self.fast is not None:
@@ -1111,7 +1118,7 @@ class HostDecoder:
             # the state stays on the card; the slot table records where (7.20's rules: a frame that kept the previous
             # segment map verbatim or disabled the frame-end CDF update passes its primary slot's area on)
             t_fs = time.monotonic()
-            self.poll(R_FS_STATUS, 1, 0, f"{tag}: frame-state sideband DMA idle")
+            self.frame_state_wait(tag)
             verbatim = getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)
             prim = ld["prim"]
             # a map kept verbatim is the primary slot's only when that slot's frame has this frame's dimensions

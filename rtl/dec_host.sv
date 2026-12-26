@@ -75,7 +75,7 @@
 //   0x1C0 FS_CFG     RW  bit 0 enable (rows are dropped when clear)
 //   0x1C4 FS_MV_LO / 0x1C8 FS_MV_HI    RW  MV area base (40-bit); 0x1CC FS_MV_ROWB  RW  bytes per 8x8 line (multiple of 8)
 //   0x1D0 FS_SEG_LO / 0x1D4 FS_SEG_HI  RW  segment-id area base;  0x1D8 FS_SEG_ROWB RW  bytes per 4x4 line (multiple of 8)
-//   0x1DC FS_STATUS  R   bit 0 sideband busy, 1 sideband error (BRESP), 2 load busy, 3 load done (sticky), 4 load error,
+//   0x1DC FS_STATUS  R   bit 0 sideband or CDF save busy (after frame done: until the frame's last row is written), 1 sideband error (BRESP), 2 load busy, 3 load done (sticky), 4 load error,
 //                       5 save busy, 6 save done (sticky), 7 save error, 8 a reference read failed on the AXI bus (sticky, also
 //                       STATUS bit 2 unsupported), [23:16] sideband rows written since the frame start
 //   Frame-state loader / CDF save (rtl/fs_load.sv, stage B): START bit 6 loads the segment map and / or the CDF rows from
@@ -290,7 +290,7 @@ module dec_host
     logic [20:0]    ref_slot_r;
     logic [31:0]    ref_cfg_r;
     // frame-state sideband DMA (declared ahead of the dec_top instance)
-    logic           fs_row_ready, fs_done, fs_rd_sel, fs_rd_buf;
+    logic           fs_row_ready, fs_done, fs_owed, fs_rd_sel, fs_rd_buf;
     logic [SBW-1:0] fs_row_idx;
     logic [4:0]     fs_rd_line;
     logic [8:0]     fs_rd_beat;
@@ -349,7 +349,7 @@ module dec_host
         .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .unsupported, .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
-        .fs_row_ready, .fs_row_idx, .fs_done, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
+        .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
         .blk_done(), .blk_rec(), .tx_done(), .tx_rec(), .lr_done(), .lr_rec(),
         .fl_re(frd_re), .fl_plane(frd_plane), .fl_x(frd_x), .fl_y(frd_y), .fl_rdata8(frd_data8),
         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
@@ -693,6 +693,10 @@ module dec_host
     logic [9:0]     fs_to4k;
     assign fs_to4k = 10'((13'd4096 - 13'(fs_addr[11:0])) >> 3);
     logic           sv_pend;
+    // FS_STATUS bit 0: a row on its way or still in frame_state_w, or a CDF save from its START on (sv_pend: the save asked
+    // for and not begun, one clock with nothing else to show for it)
+    logic           fs_busy;
+    assign fs_busy = fs_owed || fs_active || fs_pend || sv_pend;
     assign fs_go = (fss == FS_IDLE) && (fs_pend || sv_pend) && (fs_cfg[0] || sv_pend);
     assign fs_rows_total = fs_sel ? 16'(hdr.mi_rows) : 16'(hdr.mi_rows >> 1);
     assign fs_row_lines  = fs_sel ? ((SB128 != 0 && hdr.sb128) ? 16'd32 : 16'd16) : ((SB128 != 0 && hdr.sb128) ? 16'd16 : 16'd8);
@@ -967,7 +971,7 @@ module dec_host
                     10'h074: s_axi_rdata <= fs_seg_base[31:0];
                     10'h075: s_axi_rdata <= {24'd0, fs_seg_base[39:32]};
                     10'h076: s_axi_rdata <= {16'd0, fs_seg_rowb};
-                    10'h077: s_axi_rdata <= {8'd0, fs_rows, 7'd0, mem_err, sv_err, sv_done_s, sv_busy, ld_err, ld_done_s, ld_busy, fs_err, fs_active || fs_pend};
+                    10'h077: s_axi_rdata <= {8'd0, fs_rows, 7'd0, mem_err, sv_err, sv_done_s, sv_busy, ld_err, ld_done_s, ld_busy, fs_err, fs_busy};
                     10'h1C0: s_axi_rdata <= ld_cfg_r;
                     10'h1C1: s_axi_rdata <= ld_seg_base[31:0];
                     10'h1C2: s_axi_rdata <= {24'd0, ld_seg_base[39:32]};
@@ -1015,5 +1019,42 @@ module dec_host
         if (!rst && start[0] && lanes_wr_q) $fatal(1, "dec_host: tile start one clock after a write to the lanes' registers");
     end
     initial if (NL > 8) $fatal(1, "dec_host: %0d lanes, the register map has room for 8", NL);
+    // The AXI masters' rules (AV1-22): what is offered stays, unchanged, until it is taken, and no burst crosses 4 KB.
+    // Channels: 0-2 m_axi aw, w, ar; 3-5 m_rf_axi aw, w, ar; 6 m_rf2_axi ar. A soft reset (CTRL bit 0) withdraws a read
+    // address, so the read channels are looked at outside it; the write masters do not see it.
+    logic [6:0]        ax_v, ax_r, ax_vq;                     // valid, ready; offered and not taken a clock ago
+    logic [6:0][576:0] ax_p, ax_pq;                           // what the channel offers
+    logic [4:0]        ax_4k;                                 // an address channel's burst crosses 4 KB: aw, ar of m_axi, aw, ar of m_rf_axi, ar of m_rf2_axi
+    logic              ax_rq;
+    function automatic logic over4k(input logic [11:0] a, input logic [7:0] len, input logic [2:0] size);
+        return 32'(a) + ((32'(len) + 32'd1) << size) > 32'd4096;
+    endfunction
+    assign ax_v = {m_rf2_axi_arvalid, m_rf_axi_arvalid, m_rf_axi_wvalid, m_rf_axi_awvalid, m_axi_arvalid, m_axi_wvalid, m_axi_awvalid};
+    assign ax_r = {m_rf2_axi_arready, m_rf_axi_arready, m_rf_axi_wready, m_rf_axi_awready, m_axi_arready, m_axi_wready, m_axi_awready};
+    assign ax_p = {577'({m_rf2_axi_arlen, m_rf2_axi_araddr}), 577'({m_rf_axi_arlen, m_rf_axi_araddr}), {m_rf_axi_wlast, m_rf_axi_wstrb, m_rf_axi_wdata},
+                   577'({m_rf_axi_awlen, m_rf_axi_awaddr}), 577'({m_axi_arlen, m_axi_araddr}), 577'({m_axi_wlast, m_axi_wdata}), 577'({m_axi_awlen, m_axi_awaddr})};
+    assign ax_4k = {m_rf2_axi_arvalid && over4k(m_rf2_axi_araddr[11:0], m_rf2_axi_arlen, m_rf2_axi_arsize), m_rf_axi_arvalid && over4k(m_rf_axi_araddr[11:0], m_rf_axi_arlen, m_rf_axi_arsize),
+                    m_rf_axi_awvalid && over4k(m_rf_axi_awaddr[11:0], m_rf_axi_awlen, m_rf_axi_awsize), m_axi_arvalid && over4k(m_axi_araddr[11:0], m_axi_arlen, m_axi_arsize),
+                    m_axi_awvalid && over4k(m_axi_awaddr[11:0], m_axi_awlen, m_axi_awsize)};
+    always_ff @(posedge clk) begin
+        ax_vq <= aresetn ? ax_v & ~ax_r : '0; ax_pq <= ax_p; ax_rq <= rst;
+        if (aresetn) begin
+            for (int c = 0; c < 7; c++)
+                if (ax_vq[c] && !((c == 2 || c >= 5) && (rst || ax_rq)) && (!ax_v[c] || ax_p[c] != ax_pq[c]))
+                    $fatal(1, "dec_host: AXI channel %0d (0-2 m_axi aw w ar, 3-5 m_rf_axi aw w ar, 6 m_rf2_axi ar) %s before it was taken", c, ax_v[c] ? "changed" : "withdrawn");
+            if (!rst && ax_4k != '0) $fatal(1, "dec_host: a burst crosses 4 KB (aw, ar of m_axi, aw, ar of m_rf_axi, ar of m_rf2_axi: %b)", ax_4k);
+        end
+    end
+    always_ff @(posedge clk) if (aresetn) begin
+        if (row_final && fq_full) $fatal(1, "dec_host: a released row found the flush queue full and is lost");
+    end
+    // FS_STATUS bit 0 stays up from a CDF save's START until bit 6 says it is done (AV1-22)
+    logic sv_asked;
+    always_ff @(posedge clk)
+        if (!aresetn) sv_asked <= 1'b0;
+        else begin
+            if (start[7]) sv_asked <= 1'b1;
+            if (sv_asked && !sv_done_s && !fs_busy) $fatal(1, "dec_host: FS_STATUS shows an idle sideband with a CDF save under way");
+        end
 `endif
 endmodule

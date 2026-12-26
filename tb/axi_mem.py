@@ -4,7 +4,14 @@ a dict of bytes keyed by address, the read channels (run_read: INCR bursts of wh
 8 bytes on the 64-bit master, 64 on reference fetch's; reader() makes the second channel), and a read side for the testbench. Independent handshakes with random ready / valid gaps so
 the masters' back-pressure handling is exercised; one write burst at a time, reads up to TS_AXI_OUT ahead with
 TS_AXI_LAT cycles of latency (defaults 1 and 0). ReadRate (TS_AXI_RATE) models the memory controller behind one or
-two 64-byte read channels as a shared rate of beats a clock (K60-162)."""
+two 64-byte read channels as a shared rate of beats a clock (K60-162).
+Two knobs for what this memory never did by itself (AV1-22), both off by default:
+TS_AXI_HOLD="<prefix>:<ch>=<chance>/<clocks>[,<ch>=..][;<prefix>:..]": before an address or a beat is accepted, or a
+response or a read beat given, channel ch (aw, w, b, ar, r) of the port with that prefix (m_axi_, m_rf_axi_, m_rf2_axi_)
+stands still for 1 .. clocks clocks, with that chance: ready low for hundreds of clocks, responses in clumps.
+TS_AXI_WOUT=n[,<clocks>]: up to n write bursts are taken before the first is answered (default 1: the next address waits
+for the response); each is answered in order, at least that many clocks after its last beat, and its bytes are in memory
+only from its response on, so a read that overtakes a write sees what was there before."""
 import collections
 import os
 import random
@@ -78,6 +85,18 @@ class AxiMem:
         self.issued = 0                     # read beats the controller has served this channel (ReadRate)
         self.read_beats = 0
         self.read_bursts = 0
+        self.hold = {}                      # TS_AXI_HOLD: channel -> (chance, clocks) for this port
+        self.holds = 0
+        self.bad_write = None               # an address: the write burst that covers it is answered SLVERR
+        self.bad_writes = 0
+        for part in filter(None, os.environ.get("TS_AXI_HOLD", "").split(";")):
+            port, _, chans = part.partition(":")
+            if port == prefix:
+                for c in chans.split(","):
+                    ch, _, v = c.partition("=")
+                    assert ch in ("aw", "w", "b", "ar", "r"), f"TS_AXI_HOLD: no channel {ch}"
+                    self.hold[ch] = (float(v.split("/")[0]), int(v.split("/")[1]))
+        self.hrng = random.Random(1000 * seed + int(os.environ.get("TS_AXI_HOLD_SEED", "0")))   # its own: the stalls above stay as they were
         self.rate_waits = 0                 # clocks a beat waited for the controller's rate (ReadRate)
         # a master may have only the write or only the read channels (ref_fetch: read only)
         for name in ("awready", "wready", "bvalid", "bresp", "arready", "rvalid", "rdata", "rresp", "rlast"):
@@ -106,14 +125,58 @@ class AxiMem:
     def sig(self, name):
         return getattr(self.dut, self.p + name)
 
+    async def held(self, ch):
+        """TS_AXI_HOLD: the pause of channel ch, if this one is held."""
+        if ch in self.hold and self.hrng.random() < self.hold[ch][0]:
+            self.holds += 1
+            for _ in range(self.hrng.randint(1, self.hold[ch][1])):
+                await RisingEdge(self.clk)
+
+    async def answer(self, q):
+        """The write responses of TS_AXI_WOUT > 1: in order, each burst's bytes into memory with its response."""
+        s = self.sig
+        while True:
+            while not q or self.wcycle < q[0][0]:
+                await RisingEdge(self.clk)
+            while self.rng.random() < self.stall:
+                await RisingEdge(self.clk)
+            await self.held("b")
+            await Timer(1, "ns")
+            self.mem.update(q[0][1])
+            s("bvalid").value = 1
+            s("bresp").value = q[0][2]
+            while True:
+                await ReadOnly()
+                if int(s("bready").value) == 1:
+                    break
+                await RisingEdge(self.clk)
+            await RisingEdge(self.clk)
+            await Timer(1, "ns")
+            s("bvalid").value = 0
+            q.popleft()
+            self.bursts += 1
+
     async def run(self):
         s = self.sig
+        wout, _, wlat = os.environ.get("TS_AXI_WOUT", "1").partition(",")
+        wout, wlat = int(wout), int(wlat or 0)
+        q = collections.deque()             # TS_AXI_WOUT: [cycle of the earliest response, bytes]
+        self.wcycle = 0
+        self.wout_max = 0
+        if wout > 1:
+            async def ticks():
+                while True:
+                    await RisingEdge(self.clk)
+                    self.wcycle += 1
+            cocotb.start_soon(ticks())
+            cocotb.start_soon(self.answer(q))
         nb = len(s("wdata")) // 8            # bytes a beat = the write data bus
         wsize = nb.bit_length() - 1
         while True:
             # address
-            while self.rng.random() < self.stall:
+            while self.rng.random() < self.stall or len(q) >= wout:
                 await RisingEdge(self.clk)
+            await self.held("aw")
             s("awready").value = 1
             while True:
                 await ReadOnly()
@@ -135,9 +198,11 @@ class AxiMem:
                 self.errors.append(f"burst at 0x{addr:x} of {length} beats crosses 4 KB")
             # data
             a = addr & ~(nb - 1)
+            into = self.mem if wout == 1 else {}
             for i in range(length):
                 while self.rng.random() < self.stall:
                     await RisingEdge(self.clk)
+                await self.held("w")
                 s("wready").value = 1
                 while True:
                     await ReadOnly()
@@ -154,14 +219,21 @@ class AxiMem:
                     self.errors.append(f"burst at 0x{addr:x}: wlast on beat {i} of {length}")
                 for b in range(nb):
                     if strb >> b & 1:
-                        self.mem[a + b] = (data >> (8 * b)) & 0xFF
+                        into[a + b] = (data >> (8 * b)) & 0xFF
                 a += nb
                 self.beats += 1
             # response
+            resp = 2 if self.bad_write is not None and addr <= self.bad_write < a else 0
+            self.bad_writes += resp >> 1
+            if wout > 1:
+                q.append((self.wcycle + wlat, into, resp))
+                self.wout_max = max(self.wout_max, len(q))
+                continue
+            await self.held("b")
             while self.rng.random() < self.stall:
                 await RisingEdge(self.clk)
             s("bvalid").value = 1
-            s("bresp").value = 0
+            s("bresp").value = resp
             while True:
                 await ReadOnly()
                 if int(s("bready").value) == 1:
@@ -201,6 +273,7 @@ class AxiMem:
             while True:
                 while len(q) + self.in_flight >= out or self.cycle < last_ar + argap - 1 or self.rng.random() < self.stall:
                     await RisingEdge(self.clk)
+                await self.held("ar")
                 s("arready").value = 1
                 while True:
                     await ReadOnly()
@@ -241,6 +314,7 @@ class AxiMem:
                     await RisingEdge(self.clk)
                 while self.rng.random() < self.stall:
                     await RisingEdge(self.clk)
+                await self.held("r")
                 data = 0
                 for b in range(nb):
                     data |= self._get(a + b) << (8 * b)

@@ -169,6 +169,7 @@ module dec_top
     output logic              fs_row_ready,
     output logic [SBW-1:0]    fs_row_idx,
     input  logic              fs_done,
+    output logic              fs_owed,             // rows of the frame not written yet
     input  logic              fs_rd_sel,
     input  logic [4:0]        fs_rd_line,
     input  logic [8:0]        fs_rd_beat,
@@ -564,9 +565,9 @@ module dec_top
     if (FRAME_WIN > 0) begin : g_fsw
         frame_state_w #(.FBX(FBX), .SB128(SB128)) u_fsw (.clk, .rst, .hdr, .ihdr, .frame_start, .tile_done,
             .ev_pop(ev_valid_rc && ev_pop), .ev_kind, .ev_blk, .fs_hold,
-            .fs_row_ready, .fs_row_idx, .fs_done, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data);
+            .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data);
     end else begin : g_nofsw
-        assign fs_hold = 1'b0; assign fs_row_ready = 1'b0; assign fs_row_idx = '0; assign fs_rd_data = '0;
+        assign fs_hold = 1'b0; assign fs_row_ready = 1'b0; assign fs_row_idx = '0; assign fs_owed = 1'b0; assign fs_rd_data = '0;
     end
     // the window build's limits (docs/frame-memory.md): 64-pixel superblocks (128 with SB128), 4:2:0 or mono, at most
     // TE x TPE tile columns (a tile column spans every row, so a window of the full width could never release one unless every
@@ -941,6 +942,25 @@ module dec_top
                      $time, tile_busy, rc_busy, ev_valid, ev_kind, ev_pop, sb_pop_row, hold_rc, hold_fc, hold_rs,
                      fc_next, fc_pend, fc_busy, rel_next, rel_upto, flushed_cnt, fb0_free, fb2_free,
                      row_cnt[(FBY - 6)'(n_rows - SBW'(2))], row_cnt[(FBY - 6)'(n_rows - SBW'(1))]);
+    end
+`endif
+`ifndef SYNTHESIS
+    // A finished frame leaves no row in the sideband writer when the next one's reset or start comes: the host has waited
+    // for FS_STATUS bit 0 (AV1-22). (A frame given up in the middle may.) The writer's own state, not fs_owed: it is the
+    // check of that bit too.
+    if (FRAME_WIN > 0) begin : g_fsw_chk
+        always_ff @(posedge clk)
+            if ((rst || frame_start) && frame_done_lvl && (!g_fsw.u_fsw.q_empty || g_fsw.u_fsw.cur_valid || g_fsw.u_fsw.fs != '0 || g_fsw.u_fsw.pend[0] || g_fsw.u_fsw.pend[1]))
+                $fatal(1, "dec_top: reset or frame start with superblock rows of the finished frame not written yet (block queue %0d, rows waiting %0d)",
+                       4'(g_fsw.u_fsw.q_w - g_fsw.u_fsw.q_r), 32'(g_fsw.u_fsw.pend[0]) + 32'(g_fsw.u_fsw.pend[1]));
+    end
+`endif
+`ifndef SYNTHESIS
+    // The sequencer's counts against what they stand for (AV1-22): a flush answers a released row, and a band is done
+    // only with its last segments out of fc_out's FIFOs (busy there does not see an entry on its way through one)
+    always_ff @(posedge clk) if (!rst && !frame_start) begin
+        if (flush_done && flushed_cnt >= rel_next) $fatal(1, "dec_top: flush %0d done with %0d rows released", 32'(flushed_cnt) + 1, rel_next);
+        if (fc_done && u_fo.waiting) $fatal(1, "dec_top: band %0d done with a segment still in fc_out", fc_next);
     end
 `endif
 endmodule

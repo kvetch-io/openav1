@@ -111,8 +111,22 @@ def check_cfg():
         assert took == list(range(1, most + 1)), (hex(cfg), took)
 
 
+def check_state_wait():
+    """frame_state_wait: busy, then idle; an error bit beside the idle one is a HostError, before it is not looked at."""
+    for reads, bad in (((1, 1, 0), False), ((1, 3, 2), True), ((0x00080000,), False), ((0x00080002,), True)):
+        left = list(reads)
+        h = HR.HostDecoder(SimpleNamespace(rd=lambda a: left.pop(0) if a == HR.R_FS_STATUS else 0, wr=None))
+        try:
+            h.frame_state_wait("frame")
+            assert not bad, ("a sideband write error went unnoticed", reads)
+        except HR.HostError as e:
+            assert bad and "write error" in str(e), (reads, e)
+        assert not left, reads
+
+
 def main():
     check_cfg()
+    check_state_wait()
     rng = random.Random(227)
     # the header words are not the subject: run_tile_row packs them from the tile's header, here from nothing
     for f in ("hdr_vals", "rec_vals", "ihdr_vals"):

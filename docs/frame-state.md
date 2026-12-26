@@ -105,7 +105,8 @@ update and started from defaults). Per frame:
    pipelined frame start as in stage A; the tile rows run with `rows=False` (no CDF writes).
 3. After the context tile's row: `frame_state_save` (SV registers, START bit 7, poll bit 6) into the frame's own CDF
    area (`fs_layout` puts it behind the segment ids), unless `disable_frame_end_update_cdf`.
-4. Frame end: wait for the sideband DMA, `end_frame_load` records the areas for the refreshed slots with 7.20's two
+4. Frame end: wait for the sideband DMA (`FS_STATUS` bit 0 = 0, polled after frame done; it covers the rows still in
+   `frame_state_w` since 2026-12-25, see section 8), `end_frame_load` records the areas for the refreshed slots with 7.20's two
    rules (a verbatim-kept segment map and a disabled CDF update both pass the primary slot's area on).
    Because areas are passed on, a slot can name areas inside another frame's buffer: the flush target is a buffer
    no live slot holds *either the picture or the state areas of* (2026-11-01: test5439 frame 8 took frame 0's buffer and
@@ -161,3 +162,45 @@ registers. With that the two older ways of handing a frame its state are gone, i
 
 What the card can no longer do as a result: decode a stream in which some frame is outside the image's limits by
 letting the host model stand in for that frame. The twin still can.
+
+## 8. The end of the sideband (2026-12-25, AV1-22)
+
+What a later frame needs is complete when the frame's last superblock row has been written, and that can be after the
+picture: the sideband has its own write channel, one burst at a time, and a row costs it 24 bursts up to 256 pixels of
+width (8 lines of MV words, 16 of segment ids), whatever the width. A narrow picture with large blocks is reconstructed
+faster than that once a write takes some tens of clocks to be answered. Two faults came with being behind:
+
+- **The block queue overflowed.** `fs_hold` was an index compare plus a compare of the top bits, which is not a count: it
+  missed 7 entries of 8 whenever the read index was 0, and it left no entry for `tile_done`'s marker. Now it is the
+  difference of the pointers, from 6 on; at most 5 + marker + block + marker = 8.
+- **`FS_STATUS` bit 0 read idle between two rows.** It was `dec_host`'s side only, idle for three clocks from one row's
+  end to the next one's start. The host polls it once for 0 and resets for the next frame, and the reset empties
+  `frame_state_w`. Now it includes `fs_owed`, the rows still in there.
+
+Both end in a wrong picture, in simulation (`tb/axi_mem.py` `TS_AXI_HOLD="m_axi_:b=1/200"`, each write response 1 to 200
+clocks late; the same clip, delays and seed with the change are identical in every frame compared):
+
+| Fault | Clip | What is lost | Then |
+|---|---|---|---|
+| queue overflow | 128x640, flat with small moving squares (`dec_host_statelate`) | 64 to 192 motion-field cells of frame 1 | frame 3: 8,226 to 11,350 samples wrong |
+| idle between rows, host polling every clock | the same kind, 64x640 | 128 to 192 cells of frames 1 and 2 | frame 3: 543 to 1,081 samples wrong |
+
+How near a real frame comes (1920 and 3840 wide, 320 lines, one tile, `FBX = 12`): with write responses of about 49 to 144
+clocks the last row is written 63,000 clocks or more before the picture's last flush ends. With 49 to 348 the second frame
+at 1920 had one row left at that point and wrote it 24,500 to 26,000 clocks later; one row alone kept the old bit up, two
+would not have. The lower threshold cost nothing on the 1920-wide clips (two frames each, responses at once and 1 to 48
+clocks late: the same clock at the end). The write channel itself does cost once it is slow: between the two settings the
+3840-wide inter frame went from 355,000 to 373,000 clocks, one burst at a time, each waiting for its answer.
+
+`FS_STATUS` bit 0 also covers a CDF save from its START on (`sv_pend`); before, it was 0 for a clock when the save began.
+Bit 1 (a write answered with an error) is read by the host since the same day, where it waits for bit 0.
+
+The bits the host waits for, and what each covers (read for the same kind of gap; none found in the others):
+
+| Bit | Set / clear | Between two pieces of work |
+|---|---|---|
+| `DMA_STATUS` 3 (flush) | `dma_busy` or a row in the queue | the pop of a row sets `dma_busy` in its clock; the last row is in the queue in the clock `STATUS` shows frame done. `DMA_STATUS` 2 (error) is set with the response, before `D_DRAIN` ends |
+| `FS_STATUS` 6 (save done) | cleared by START bit 7, set by `SV_DONE` | one bit for the whole save; `SV_DRAIN` waits for every response, the error bit is set with it |
+| `FS_STATUS` 3 (load done) | cleared by START bit 6, set by `fs_load` | says only that the CDF rows are in, as its register text says: the segment map and the motion field follow band by band, and a tile waits for its bands. Their read errors come later than this bit, in `STATUS` bit 2 |
+| `STATUS` tile done | `ts_done` with reconstruction idle and no event waiting | `ts_done` itself comes only with every engine's queue empty |
+| `STATUS` 2 / `FS_STATUS` 8 (read error) | sticky to the next reset | the host reads it with tile done, and a tile is not done before its reads are answered |
