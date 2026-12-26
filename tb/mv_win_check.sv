@@ -150,63 +150,76 @@ bind tile_syntax mv_ref_check u_mvr (.clk, .rst, .sb128(hdr.sb128), .clr(sb_star
     .id(u_blk.u_mvw.id2), .row(u_blk.u_mvw.r2), .col(u_blk.u_mvw.c2));
 `endif
 
-// The narrow motion-field entry: {mv (2 x 13 bits), reference distance (5 bits, 0: no vector)}, projected toward the reference
-// when it is read. Beside the projection engine's writes a store of such entries is filled (mf_tap); every read of every
-// engine's band is formed again from it and compared with the band's answer (mf_narrow_check).
+// The motion field as the specification has it (7.9.2: seven projected vectors a position) beside mf_band's 31-bit entries, which are
+// projected when they are read (K60-253). mf_tap forms the seven vectors in plain integer arithmetic when the projection engine writes
+// a position, with the distances of that moment; mf_ref_check compares every answer of every engine's band with them, and with that
+// also shows that the distances still are the frame's when a block reads. $fatal at the first difference.
 `ifdef MVW_DEC
 package mvw_pkg;
-    logic [30:0] sh [16384];                                 // 32 rows x 512 columns
-    logic [55:0] dst;
+    typedef struct packed { logic v; logic [4:0] den; logic [6:0][15:0] row, col; } wide_t;
+    logic [55:0] dst;                                        // refToDst (no port of mf_project's: mf_dst_tap)
+    wide_t sh [16384];                                       // 32 rows x 512 columns
+    localparam int DM [32] = '{0, 16384, 8192, 5461, 4096, 3276, 2730, 2340, 2048, 1820, 1638, 1489, 1365, 1260, 1170, 1092, 1024, 963, 910, 862, 819, 780, 744, 712, 682, 655, 630, 606, 585, 564, 546, 528};
+    function automatic int proj(input int mv, input int num, input int den);
+        longint p; int k, x;
+        k = (num > 31) ? 31 : (num < -31) ? -31 : num;
+        p = longint'(mv) * longint'(k) * longint'(DM[den]);
+        x = (p >= 0) ? int'((p + 8192) >>> 14) : -int'((-p + 8192) >>> 14);
+        proj = (x > 16383) ? 16383 : (x < -16383) ? -16383 : x;
+    endfunction
 endpackage
 module mf_tap
   import syn_pkg::*;
 (
-    input logic clk, input logic signed [13:0] mvr, mvc, input logic signed [7:0] off, input logic [55:0] dst_dist,
-    input logic [6:0] we, input logic [MIW-2:0] wy8, wx8, input logic wvalid
+    input logic clk, input logic [31:0] w0, input logic signed [7:0] off0,   // the saved word and its distance, a stage before c1
+    input logic we, input logic [MIW-2:0] wy8, wx8, input logic wvalid
 );
-    logic [4:0] off1; logic [30:0] q2, q3, q4, q5, q6;       // beside c1 .. p5 and the write register
+    logic [33:0] q [6];                                      // {distance, word}: beside c1 .. p5 and the write register
     always @(posedge clk) begin
-        off1 <= off[4:0]; q2 <= {mvr[12:0], mvc[12:0], off1}; q3 <= q2; q4 <= q3; q5 <= q4; q6 <= q5;
-        mvw_pkg::dst <= dst_dist;
-        if (we != 7'd0) mvw_pkg::sh[{wy8[4:0], wx8[8:0]}] <= wvalid ? q6 : 31'd0;
-        if (we != 7'd0 && wvalid && (q6[4:0] == 5'd0)) $fatal(1, "MFNARROW %m: a vector with distance 0");
+        q[0] <= {off0[4:0], w0[28:0]}; for (int i = 1; i < 6; i++) q[i] <= q[i-1];
+        if (we) begin
+            automatic mvw_pkg::wide_t e = '0;
+            if (wvalid) begin
+                e.v = 1'b1; e.den = q[5][33:29];
+                if (e.den == 5'd0) $fatal(1, "MFREF %m: a vector with distance 0");
+                for (int d = 0; d < 7; d++) begin
+                    e.row[d] = 16'(mvw_pkg::proj(int'(signed'(q[5][28:16])), int'(signed'(mvw_pkg::dst[8 * d +: 8])), int'(e.den)));
+                    e.col[d] = 16'(mvw_pkg::proj(int'(signed'(q[5][15:3])), int'(signed'(mvw_pkg::dst[8 * d +: 8])), int'(e.den)));
+                end
+            end
+            mvw_pkg::sh[{wy8[4:0], wx8[8:0]}] <= e;
+        end
     end
 endmodule
-module mf_narrow_check
+module mf_dst_tap (input logic [55:0] d);
+    always_comb mvw_pkg::dst = d;
+endmodule
+module mf_ref_check
   import syn_pkg::*;
-(
+#(parameter int LAT = 3) (                                   // mf_band: clocks from the address to the answer
     input logic clk, rst, input logic re, input logic [2:0] rf, input logic [MIW-2:0] y8, x8,
     input logic rvalid, input logic signed [15:0] rrow, rcol
 );
-    int n, nv, nbad, md;
-    initial begin n = 0; nv = 0; nbad = 0; md = 0; end
-    int dm [32];
-    initial dm = '{0, 16384, 8192, 5461, 4096, 3276, 2730, 2340, 2048, 1820, 1638, 1489, 1365, 1260, 1170, 1092, 1024, 963, 910, 862, 819, 780, 744, 712, 682, 655, 630, 606, 585, 564, 546, 528};
-    function automatic int proj(input int mv, input int num, input int den);
-        longint p; int k, x;
-        k = (num > 31) ? 31 : (num < -31) ? -31 : num;
-        p = longint'(mv) * longint'(k) * longint'(dm[den]);
-        x = (p >= 0) ? int'((p + 8192) >>> 14) : -int'((-p + 8192) >>> 14);
-        proj = (x > 16383) ? 16383 : (x < -16383) ? -16383 : x;
-    endfunction
-    logic re_q; logic [30:0] e_q; logic [2:0] rf_q;
+    int n, nv, md;
+    initial begin n = 0; nv = 0; md = 0; end
+    logic re_q [LAT]; logic [2:0] rf_q [LAT]; mvw_pkg::wide_t e_q [LAT];
     always @(posedge clk) begin
-        re_q <= re && !rst; e_q <= mvw_pkg::sh[{y8[4:0], x8[8:0]}]; rf_q <= rf;
-        if (re_q) begin
-            automatic int d = int'(signed'(mvw_pkg::dst[8 * rf_q +: 8])), den = int'(e_q[4:0]);
-            automatic int pr = proj(int'(signed'(e_q[30:18])), d, den), pc = proj(int'(signed'(e_q[17:5])), d, den);
+        re_q[0] <= re && !rst; rf_q[0] <= rf; e_q[0] <= mvw_pkg::sh[{y8[4:0], x8[8:0]}];
+        for (int i = 1; i < LAT; i++) begin re_q[i] <= re_q[i-1]; rf_q[i] <= rf_q[i-1]; e_q[i] <= e_q[i-1]; end
+        if (re_q[LAT-1]) begin
+            automatic mvw_pkg::wide_t e = e_q[LAT-1]; automatic logic [2:0] f = rf_q[LAT-1];
+            automatic logic v = e.v && f != 3'd7;
             n++;
-            if (rvalid) begin nv++; if (den > md) md = den; end
-            if (rvalid != (den != 0) || (rvalid && (pr != int'(rrow) || pc != int'(rcol)))) begin
-                nbad++;
-                $fatal(1, "MFNARROW %m: ref %0d: band %0d (%0d, %0d), from the narrow entry %0d (%0d, %0d)", rf_q, rvalid, rrow, rcol, den, pr, pc);
-            end
+            if (rvalid) begin nv++; if (int'(e.den) > md) md = int'(e.den); end
+            if (rvalid != v || (v && (rrow != signed'(e.row[f]) || rcol != signed'(e.col[f]))))
+                $fatal(1, "MFREF %m: reference %0d: the band answers %0d (%0d, %0d), the projection gives %0d (%0d, %0d)", f + 1, rvalid, rrow, rcol, v, signed'(e.row[f]), signed'(e.col[f]));
         end
     end
-    final $display("MFNARROW final %m: %0d reads, %0d valid, largest distance %0d, %0d differ", n, nv, md, nbad);
+    final $display("MFREF final %m: %0d answers equal, %0d with a vector, largest distance %0d", n, nv, md);
 endmodule
-bind mf_project mf_tap u_tap (.clk, .mvr(c1_mvr), .mvc(c1_mvc), .off(c0_off), .dst_dist, .we(mf_we), .wy8(mf_wy8), .wx8(mf_wx8), .wvalid(mf_wvalid));
+bind mf_project mf_tap u_tap (.clk, .w0(c0_w), .off0(c0_off), .we(mf_we), .wy8(mf_wy8), .wx8(mf_wx8), .wvalid(mf_went.den != 5'd0));
 `ifndef MVW_MFN
-bind tile_syntax mf_narrow_check u_mfn (.clk, .rst, .re(mf_re), .rf(mf_ref), .y8(mf_y8), .x8(mf_x8), .rvalid(mf_valid), .rrow(mf_row), .rcol(mf_col));
+bind tile_engines mf_dst_tap u_mfd (.d(mf_dst_dist));
+bind tile_syntax mf_ref_check u_mfr (.clk, .rst, .re(mf_re), .rf(mf_ref), .y8(mf_y8), .x8(mf_x8), .rvalid(mf_valid), .rrow(mf_row), .rcol(mf_col));
 `endif
 `endif

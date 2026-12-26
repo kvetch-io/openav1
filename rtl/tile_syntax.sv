@@ -49,11 +49,11 @@ module tile_syntax
     input  logic [CDF_AW-1:0] rb_addr,
     input  logic              rb_tile,         // whose working store (TPE = 2: 1 is the second tile's; else 0)
     output logic [245:0]      rb_data,
-    // motion field band (spec 7.9 MotionFieldMvs): written by the host / projection engine, read by the MV stacks
-    input  logic [6:0]        mf_we,               // one per reference: the host writes one, the projection engine all seven
+    // motion field band (spec 7.9 MotionFieldMvs): written by the projection engine, read by the MV stacks
+    input  logic              mf_we,
     input  logic [MIW-2:0]    mf_wy8, mf_wx8,
-    input  logic              mf_wvalid,
-    input  logic [111:0]      mf_wrow, mf_wcol,    // per reference at [16r +: 16]
+    input  mf_ent_t           mf_went,
+    input  logic [55:0]       mf_dst_dist,         // refToDst of the frame: stands still while a tile is decoded
     // segmentation map band (PrevSegmentIds): 16 ids per 48-bit word, written by the host / reference engine
     input  logic              sp_we,
     input  logic [MIW-1:0]    sp_wrow,
@@ -246,8 +246,8 @@ module tile_syntax
     logic [MIW-1:0] sp_row; logic [MIW-5:0] sp_wc; logic [47:0] sp_data;
     // the motion field (temporal MV candidates) and the previous segment ids (inter frames)
     generate if (1) begin : g_bands
-        mf_band #(.MFL2R(MFL2R), .MFL2C(MFL2C)) u_mf (.clk, .we(mf_we), .w_y8(mf_wy8), .w_x8(mf_wx8), .w_valid(mf_wvalid),
-                                                      .w_row(mf_wrow), .w_col(mf_wcol), .rd_en(mf_re), .rd_ref(mf_ref), .rd_y8(mf_y8), .rd_x8(mf_x8),
+        mf_band #(.MFL2R(MFL2R), .MFL2C(MFL2C)) u_mf (.clk, .we(mf_we), .w_y8(mf_wy8), .w_x8(mf_wx8), .w_ent(mf_went), .dst_dist(mf_dst_dist),
+                                                      .rd_en(mf_re), .rd_ref(mf_ref), .rd_y8(mf_y8), .rd_x8(mf_x8),
                                                       .rd_valid(mf_valid), .rd_row(mf_row), .rd_col(mf_col));
         seg_band #(.SPL2R(SPL2R), .SPL2W(SPL2W)) u_sp (.clk, .we(sp_we), .w_row(sp_wrow), .w_wc(sp_wwc), .w_data(sp_wdata), .rd_row(sp_row), .rd_wc(sp_wc), .rd_data(sp_data));
     end else begin : g_nobands
@@ -446,6 +446,8 @@ module tile_syntax
     // Work that goes on in the background and what must not meet it (K60-231: the walk, the queries and a block's end overlap
     // what used to be behind them). Each line is an order that the code rests on without waiting for it, or a wait that a
     // later change could lose; BUG-78 was one that nobody had written down.
+    logic [55:0] ck_dst;                       // mf_dst_dist a clock ago
+    always_ff @(posedge clk) ck_dst <= mf_dst_dist;
     logic ck_clra;                             // from the above contexts' clear to the first superblock
     always_ff @(posedge clk) ck_clra <= !rst && (clear_above || (ck_clra && st == T_INIT));
     always_ff @(posedge clk) if (!rst) begin
@@ -457,6 +459,8 @@ module tile_syntax
         if (clear_left && (u_ctx.tx_we || u_ctx.t_we_pend || u_ctx.lw_v || u_ctx.tx_req || u_ctx.t_pend || u_ctx.tst != 0))
             $fatal(1, "tile_syntax %m: the left contexts are cleared with a level write or a context look-up under way");
         if (mvm_we && mvm_busy) $fatal(1, "tile_syntax %m: a block's motion is lost");
+        // the motion field is projected when it is read (mf_band)
+        if (tile_busy && mf_dst_dist != ck_dst) $fatal(1, "tile_syntax %m: the distances to the references change inside a tile");
         if (sb_start && (tx_done || blk_active || u_blk.nb_k != 4'd0)) $fatal(1, "tile_syntax %m: a superblock starts before the one before has ended");
         // the queries' column bounds are a register behind the tile's number
         if (u_ctx.qst == 2 && (ht.mi_col_start != ((TPE > 1) && tile ? col_start_b : hdr.mi_col_start) || ht.mi_col_end != ((TPE > 1) && tile ? col_end_b : hdr.mi_col_end)))

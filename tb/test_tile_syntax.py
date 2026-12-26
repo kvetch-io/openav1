@@ -109,7 +109,7 @@ def prof_write(tag, k, base, cur):
                 fh.write(f"{tag},{k},{fsm},{n_},{v - base.get((fsm, n_), 0)}\n")
 DBG_TX = int(os.environ["TS_DBG_TX"]) if os.environ.get("TS_DBG_TX") else None
 # coordinate widths: must match syn_pkg::MIW / SBW / PXW (4x4-unit, 64x64-superblock and pixel positions / counts)
-from host_regs import MIW, SBW, PXW, HDR_FIELDS, IHDR_FIELDS, pack, unpack, hdr_vals, ihdr_vals   # noqa: E402,F401  (cocotb-free: the board driver shares them)
+from host_regs import MIW, SBW, PXW, HDR_FIELDS, IHDR_FIELDS, pack, unpack, hdr_vals, ihdr_vals, mf_ent, mf_dst_word   # noqa: E402,F401  (cocotb-free: the board driver shares them)
 BLK_FIELDS = [
     ("r", MIW), ("c", MIW), ("bsize", 5), ("skip", 1), ("seg", 3), ("lossless", 1), ("has_chroma", 1), ("ymode", 5), ("uvmode", 4),
     ("angle_y", 3), ("angle_uv", 3), ("cfl_u", 6), ("cfl_v", 6), ("use_fi", 1), ("fi_mode", 3), ("txsz", 5), ("qidx", 8),
@@ -133,7 +133,6 @@ def blk_views(d):
     return d
 
 
-rep7 = lambda v: sum(v << (16 * i) for i in range(7))     # mf_band: the same vector for every reference's memory
 
 def pack_cmv(cmv):
     """blk_rec_t.cmv from the model's chroma_mv_units: unit k at [76k +: 76]."""
@@ -486,7 +485,7 @@ async def tile_vs_model(dut):
         dut.phase.value = 0
         cocotb.start_soon(phase_gen())
     for s in ("in_valid", "in_eos", "def_row", "def_q", "rb_en", "rb_addr", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_slot", "pm_plane", "pm_x", "pm_y",
-              "mf_we", "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "sp_we", "sp_wrow", "sp_wwc", "sp_wdata", "sb_hold", "two", "col_start_b", "col_end_b", "rb_tile"):
+              "mf_we", "mf_wy8", "mf_wx8", "mf_went", "mf_dst_dist", "sp_we", "sp_wrow", "sp_wwc", "sp_wdata", "sb_hold", "two", "col_start_b", "col_end_b", "rb_tile"):
         if hasattr(dut, s):
             getattr(dut, s).value = 0
     dut.rst.value = 1
@@ -784,20 +783,17 @@ async def load_frame_state(dut, h, ctx):
             dut.sp_wdata.value = w
             await RisingEdge(dut.clk)
     dut.sp_we.value = 0
-    mf = ctx.motion_field
+    mf = ctx.mf_saved
     if not h.FrameIsIntra:
-        for ref in range(1, 8):
-            for y8 in range(rows >> 1):             # the field is (MiRows >> 1) x (MiCols >> 1); one more row or column
-                for x8 in range(cols >> 1):         # aliases onto row / column 0 of an exactly-sized band (test1861 frame 7)
-                    mv = mf[ref][y8][x8] if (mf is not None and y8 < len(mf[ref]) and x8 < len(mf[ref][y8])) else [tm.MV_INVALID, tm.MV_INVALID]
-                    valid = mv[0] != tm.MV_INVALID
-                    dut.mf_we.value = 1 << (ref - 1)                 # one memory per reference
-                    dut.mf_wy8.value = y8
-                    dut.mf_wx8.value = x8
-                    dut.mf_wvalid.value = int(valid)
-                    dut.mf_wrow.value = rep7((mv[0] & 0xFFFF)) if valid else 0
-                    dut.mf_wcol.value = rep7((mv[1] & 0xFFFF)) if valid else 0
-                    await RisingEdge(dut.clk)
+        dut.mf_dst_dist.value = mf_dst_word(ctx.mf_dst) if mf is not None else 0
+        for y8 in range(rows >> 1):                 # the field is (MiRows >> 1) x (MiCols >> 1); one more row or column
+            for x8 in range(cols >> 1):             # aliases onto row / column 0 of an exactly-sized band (test1861 frame 7)
+                e = mf[y8][x8] if (mf is not None and y8 < len(mf) and x8 < len(mf[y8])) else None
+                dut.mf_we.value = 1
+                dut.mf_wy8.value = y8
+                dut.mf_wx8.value = x8
+                dut.mf_went.value = mf_ent(*e) if e else 0
+                await RisingEdge(dut.clk)
         dut.mf_we.value = 0
 
 

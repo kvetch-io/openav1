@@ -55,11 +55,7 @@ module dec_top
     input  logic [CDF_AW-1:0] rb_addr,
     input  logic [$clog2(TE * TPE > 1 ? TE * TPE : 2)-1:0] rb_sel,   // the lane read back
     output logic [245:0]      rb_data,
-    // inter frames: the motion field band and the previous segmentation map band (host-written in stage 1)
-    input  logic [6:0]        mf_we,               // one per reference: the host writes one, the projection engine all seven
-    input  logic [MIW-2:0]    mf_wy8, mf_wx8,
-    input  logic              mf_wvalid,
-    input  logic [111:0]      mf_wrow, mf_wcol,    // per reference at [16r +: 16]
+    // inter frames: the previous segmentation map band (host-written in builds without the loader)
     input  logic              sp_we,
     input  logic [MIW-1:0]    sp_wrow,
     input  logic [MIW-5:0]    sp_wwc,
@@ -208,17 +204,17 @@ module dec_top
     logic           mf_band_en, mf_band_go, mf_bands_all; logic [MIW-5:0] mf_bands_done;   // the field band by band (docs/motion-field-band.md)
     logic [39:0]    pj_araddr; logic [7:0] pj_arlen;
     logic           pj_arvalid, pj_arready, pj_rvalid, pj_rready;
-    logic [6:0]     pj_we; logic [MIW-2:0] pj_wy8, pj_wx8; logic pj_wvalid; logic [111:0] pj_wrow, pj_wcol;
+    logic           pj_we; logic [MIW-2:0] pj_wy8, pj_wx8; mf_ent_t pj_went;
     if (FRAME_WIN > 0) begin : g_fsl
         fs_load u_fsl (.clk, .rst, .hdr, .ld_start, .ld_cfg(ld_cfg[2:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy(fsl_busy), .ld_done(fsl_done), .ld_err(fsl_err), .band_go(sg_band_go), .band_en(sg_band_en), .bands_done(fsl_bands_done), .bands_all(fsl_bands_all), .rd_req(ld_rd_req), .rd_grant(rd_own_ld), .rd_busy(ld_rd_busy),
             .m_axi_araddr(ld_araddr), .m_axi_arlen(ld_arlen),   // (the burst attributes are ref_fetch's: every reader uses the same)
             .m_axi_arvalid(ld_arvalid), .m_axi_arready(ld_arready), .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(ld_rvalid), .m_axi_rready(ld_rready),
             .sp_we(ld_sp_we), .sp_wrow(ld_sp_wrow), .sp_wwc(ld_sp_wwc), .sp_wdata(ld_sp_wdata), .def_we(ld_def_we), .def_addr(ld_def_addr), .def_data(ld_def_data));
         mf_project u_pj (.clk, .rst, .hdr, .mf_start(pj_start), .src_go(rd_own_pj), .rd_req(pj_rd_req), .rd_busy(pj_rd_busy), .band_go(mf_band_go), .bands_done(mf_bands_done), .bands_all(mf_bands_all), .mf_nsrc, .src_base(mf_src_base), .src_rowb(mf_src_rowb), .src_sign(mf_src_sign),
-            .src_tocur(mf_src_tocur), .src_off(mf_src_off), .dst_dist(mf_dst_dist), .mf_err(pj_err),
+            .src_tocur(mf_src_tocur), .src_off(mf_src_off), .mf_err(pj_err),
             .m_axi_araddr(pj_araddr), .m_axi_arlen(pj_arlen),   // (the burst attributes are ref_fetch's: every reader uses the same)
             .m_axi_arvalid(pj_arvalid), .m_axi_arready(pj_arready), .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(pj_rvalid), .m_axi_rready(pj_rready),
-            .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_wvalid(pj_wvalid), .mf_wrow(pj_wrow), .mf_wcol(pj_wcol));
+            .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_went(pj_went));
         assign pj_start = ld_start && ld_cfg[3];
         // the host waits for fs_load's CDF rows alone: the segment map and the projection go on behind, band by band ahead
         // of the tile engines, which wait at a superblock row for its band (tile_engines). A read error of either flags the frame.
@@ -250,7 +246,7 @@ module dec_top
         assign pj_araddr = '0; assign pj_arlen = '0;
         assign pj_arvalid = 1'b0; assign pj_rready = 1'b0;
         assign ld_sp_we = 1'b0; assign ld_sp_wrow = '0; assign ld_sp_wwc = '0; assign ld_sp_wdata = '0; assign ld_def_we = 1'b0; assign ld_def_addr = '0; assign ld_def_data = '0;
-        assign pj_we = '0; assign pj_wy8 = '0; assign pj_wx8 = '0; assign pj_wvalid = 1'b0; assign pj_wrow = '0; assign pj_wcol = '0;
+        assign pj_we = 1'b0; assign pj_wy8 = '0; assign pj_wx8 = '0; assign pj_went = '0;
     end
     // the 64-bit read channel: the frame-state loader or the projection engine, whichever owns it (rd_own_ld /
     // rd_own_pj above: one at a time, released only with no beat in flight). Both read during the decode, band by band
@@ -324,8 +320,7 @@ module dec_top
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
                    .clk, .rst, .hdr, .ihdr, .eng_mask, .lane_order, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
                    .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_sel, .rb_data,
-                   .mf_we(mf_we | pj_we), .mf_wy8(pj_we != 7'd0 ? pj_wy8 : mf_wy8), .mf_wx8(pj_we != 7'd0 ? pj_wx8 : mf_wx8),
-                   .mf_wvalid(pj_we != 7'd0 ? pj_wvalid : mf_wvalid), .mf_wrow(pj_we != 7'd0 ? pj_wrow : mf_wrow), .mf_wcol(pj_we != 7'd0 ? pj_wcol : mf_wcol),
+                   .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_went(pj_went), .mf_dst_dist,
                    .sp_we(sp_we_i), .sp_wrow(sp_wrow_i), .sp_wwc(sp_wwc_i), .sp_wdata(sp_wdata_i),
                    .tile_start, .tile_busy, .tile_done(ts_done), .unsupported(ts_unsup),
                    .ev_valid, .ev_kind, .ev_sb_r, .ev_sb_c, .ev_blk, .ev_tx, .ev_pop, .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,

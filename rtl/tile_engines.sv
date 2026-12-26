@@ -69,10 +69,10 @@ module tile_engines
     input  logic [LW-1:0]     rb_sel,
     output logic [245:0]      rb_data,
     // the previous frame's bands (broadcast)
-    input  logic [6:0]        mf_we,               // one per reference: the host writes one, the projection engine all seven
+    input  logic              mf_we,
     input  logic [MIW-2:0]    mf_wy8, mf_wx8,
-    input  logic              mf_wvalid,
-    input  logic [111:0]      mf_wrow, mf_wcol,    // per reference at [16r +: 16]
+    input  mf_ent_t           mf_went,
+    input  logic [55:0]       mf_dst_dist,         // refToDst of the frame: stands still while a tile is decoded
     input  logic              sp_we,
     input  logic [MIW-1:0]    sp_wrow,
     input  logic [MIW-5:0]    sp_wwc,
@@ -236,7 +236,7 @@ module tile_engines
             .clk, .rst, .hdr(hdr_e[e]), .ihdr,
             .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
             .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
-            .mf_we, .mf_wy8, .mf_wx8, .mf_wvalid, .mf_wrow, .mf_wcol, .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
+            .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist, .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .unsupported(e_unsup[e]),
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_rec(e_blk_rec[e]),
             .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_done(e_lr_done[e]), .lr_rec(e_lr_rec[e]),

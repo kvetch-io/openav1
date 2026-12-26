@@ -20,8 +20,9 @@ from cocotb.triggers import ClockCycles, RisingEdge, ReadOnly
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import av1_tables as T          # noqa: E402
+import seq_model as sm          # noqa: E402
 import tile_model as tm         # noqa: E402
-from host_regs import MIW, HDR_FIELDS, IHDR_FIELDS, ENT_FIELDS, pack   # noqa: E402
+from host_regs import MIW, HDR_FIELDS, IHDR_FIELDS, ENT_FIELDS, pack, mf_ent, mf_dst_word   # noqa: E402
 
 NONE_RTL = 15
 SINGLE_MODES = [tm.NEARESTMV, tm.NEARMV, tm.GLOBALMV, tm.NEWMV]
@@ -29,7 +30,6 @@ COMP_MODES = [tm.NEAREST_NEARESTMV, tm.NEAR_NEARMV, tm.NEAREST_NEWMV, tm.NEW_NEA
               tm.GLOBAL_GLOBALMV, tm.NEW_NEWMV]
 
 
-rep7 = lambda v: sum(v << (16 * i) for i in range(7))     # mf_band: the same vector for every reference's memory
 
 def to_signed(v, bits):
     return v - (1 << bits) if v >> (bits - 1) else v
@@ -172,7 +172,7 @@ async def wait_busy_low(dut, sig, tag):
 async def mv_stack_vs_model(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("rst", "mvm_we", "mvm_r", "mvm_c", "mvm_bw4", "mvm_bh4", "mvm_data", "sbrow_start", "mf_we",
-              "mf_wy8", "mf_wx8", "mf_wvalid", "mf_wrow", "mf_wcol", "idle", "pre", "start", "r", "c", "bs", "ref0", "ref1", "is_comp", "hdr", "ihdr"):
+              "mf_wy8", "mf_wx8", "mf_went", "mf_dst_dist", "idle", "pre", "start", "r", "c", "bs", "ref0", "ref1", "is_comp", "hdr", "ihdr"):
         getattr(dut, s).value = 0
     dut.rst.value = 1
     await ClockCycles(dut.clk, 4)
@@ -190,20 +190,23 @@ async def mv_stack_vs_model(dut):
         m = StackModel(h)
         dut.hdr.value = hdr_words(h)
         dut.ihdr.value = ihdr_words(h)
-        # the motion field: random vectors with holes
-        for ref in range(1, 8):
-            for y8 in range(h.MiRows >> 1):
-                for x8 in range(h.MiCols >> 1):
-                    valid = rnd.random() < 0.7
-                    mv = [rand_mv(rnd, h), rand_mv(rnd, h)] if valid else [tm.MV_INVALID, tm.MV_INVALID]
-                    m.MotionFieldMvs[ref][y8][x8] = mv
-                    dut.mf_we.value = 1 << (ref - 1)                 # one memory per reference
-                    dut.mf_wy8.value = y8
-                    dut.mf_wx8.value = x8
-                    dut.mf_wvalid.value = int(valid)
-                    dut.mf_wrow.value = rep7(mv[0] & 0xFFFF) if valid else 0
-                    dut.mf_wcol.value = rep7(mv[1] & 0xFFFF) if valid else 0
-                    await RisingEdge(dut.clk)
+        # the motion field: random saved vectors and distances with holes, projected toward every reference by seq_model; the
+        # distances to the references also lie outside +-31, where the projection clips them
+        rnd3 = random.Random(seed + 55555)
+        dst = [rnd3.choice([rnd3.randint(-4, 4), rnd3.randint(-31, 31), rnd3.randint(-128, 127)]) for _ in range(7)]
+        dut.mf_dst_dist.value = mf_dst_word(dst)
+        for y8 in range(h.MiRows >> 1):
+            for x8 in range(h.MiCols >> 1):
+                den = rnd3.choice([rnd3.randint(1, 6), rnd3.randint(1, 31)]) if rnd3.random() < 0.7 else 0
+                lim = rnd3.choice([8, 300, 4095])
+                mv = [rnd3.randint(-lim, lim), rnd3.randint(-lim, lim)]
+                for ref in range(1, 8):
+                    m.MotionFieldMvs[ref][y8][x8] = sm.SequenceState.mv_projection(mv, dst[ref - 1], den) if den else [tm.MV_INVALID, tm.MV_INVALID]
+                dut.mf_we.value = 1
+                dut.mf_wy8.value = y8
+                dut.mf_wx8.value = x8
+                dut.mf_went.value = mf_ent(mv, den)
+                await RisingEdge(dut.clk)
         dut.mf_we.value = 0
         sb4 = 32 if h.use_128x128_superblock else 16
         sb_bs = 15 if h.use_128x128_superblock else 12

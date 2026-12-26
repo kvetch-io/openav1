@@ -266,4 +266,33 @@ package syn_pkg;
         logic        lossless;
         logic [10:0] nnz;                      // the block's entries in the coefficient store (0..1024)
     } tx_rec_t;
+    // ---- the motion field (K60-253): one entry per 8x8 unit, the saved vector and its reference distance (spec 7.9.2 refOffset). The
+    // vector toward a reference is formed when it is read (rtl/mf_band.sv), not when it is stored.
+    typedef struct packed {
+        logic signed [12:0] row, col;             // |component| <= REFMVS_LIMIT = 4095, larger ones are not saved (spec 7.19)
+        logic [4:0]         den;                  // 1 .. MAX_FRAME_DISTANCE = 31; 0: no vector (the spec's MV_INVALID)
+    } mf_ent_t;                                   // 31 bits
+    // mv_projection (spec 7.9.3) in three steps: K = mf_clip31(numerator) * mf_divm(denominator), x = component * K, mf_rnd14(x)
+    // Div_Mult[1..31] (av1_tables); index 1 = 16384 is the only one past 14 bits, so the ROM is 15 bits wide
+    function automatic logic [14:0] mf_divm(input logic [4:0] d);
+        case (d)
+            5'd1: mf_divm = 15'd16384; 5'd2: mf_divm = 15'd8192; 5'd3: mf_divm = 15'd5461; 5'd4: mf_divm = 15'd4096; 5'd5: mf_divm = 15'd3276;
+            5'd6: mf_divm = 15'd2730; 5'd7: mf_divm = 15'd2340; 5'd8: mf_divm = 15'd2048; 5'd9: mf_divm = 15'd1820; 5'd10: mf_divm = 15'd1638;
+            5'd11: mf_divm = 15'd1489; 5'd12: mf_divm = 15'd1365; 5'd13: mf_divm = 15'd1260; 5'd14: mf_divm = 15'd1170; 5'd15: mf_divm = 15'd1092;
+            5'd16: mf_divm = 15'd1024; 5'd17: mf_divm = 15'd963; 5'd18: mf_divm = 15'd910; 5'd19: mf_divm = 15'd862; 5'd20: mf_divm = 15'd819;
+            5'd21: mf_divm = 15'd780; 5'd22: mf_divm = 15'd744; 5'd23: mf_divm = 15'd712; 5'd24: mf_divm = 15'd682; 5'd25: mf_divm = 15'd655;
+            5'd26: mf_divm = 15'd630; 5'd27: mf_divm = 15'd606; 5'd28: mf_divm = 15'd585; 5'd29: mf_divm = 15'd564; 5'd30: mf_divm = 15'd546;
+            5'd31: mf_divm = 15'd528; default: mf_divm = 15'd0;
+        endcase
+    endfunction
+    // clip3(-31, 31, num) as a 6-bit signed value
+    function automatic logic signed [5:0] mf_clip31(input logic signed [7:0] num);
+        mf_clip31 = (num > 8'sd31) ? 6'sd31 : (num < -8'sd31) ? -6'sd31 : 6'(num);
+    endfunction
+    // round2signed(x, 14) clipped to +-16383
+    function automatic logic signed [15:0] mf_rnd14(input logic signed [34:0] x);
+        logic signed [34:0] r;
+        r = (x >= 0) ? ((x + 35'sd8192) >>> 14) : -((-x + 35'sd8192) >>> 14);
+        mf_rnd14 = (r > 35'sd16383) ? 16'sd16383 : (r < -35'sd16383) ? -16'sd16383 : 16'(r);
+    endfunction
 endpackage
