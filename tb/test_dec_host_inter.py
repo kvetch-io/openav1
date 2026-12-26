@@ -21,6 +21,8 @@ until the next start, 0 right after it and at the next frame's end (AV1-21).
 TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
 it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_CFG[0] = 0; streams of one frame, or
 TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
+TS_DRAM=<profile>[,key=value ..]: one DRAM in the chip's clocks behind all ports (tb/dram_model.py); [dram] lines at the end of a
+frame's state load, of the frame, and of its flush.
 TS_NEED_IBC=stream:mark[+mark..],..: the block copies each stream must bring on frames that ran on the RTL (copies, half: chroma with a
 half sample in x, x0 / x1: of those, from chroma column 0 / 1); every stream of the run must be in the list.
 Env: TS_IVF=a.obu[,b.obu] and / or TS_SEEDS=n[,n] with TS_W, TS_H (generated one-frame streams), TS_FRAMES, TD_DEBUG.
@@ -91,6 +93,7 @@ def block_at(blocks, hdr, plane, x, y):
 async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None):
     """Stage B: engine `engine`'s CDF rows to cdf_area (START_SAVE), right after the context tile's row."""
     await write_seq(ax, HR.sv_regs(cdf_area, engine))
+    t_sv = get_sim_time("ns")
     if mem is not None:                                      # TS_SV_BERR: this save's last write is answered with an error
         mem.bad_write = cdf_area + HR.CDF_AREA_BYTES - 1
     await ax.write(R_START, HR.START_SAVE)
@@ -106,6 +109,7 @@ async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None):
         mem.bad_write = None
         stats["sv_bad"] = stats.get("sv_bad", 0) + 1
     stats["sv_frames"] = stats.get("sv_frames", 0) + 1
+    stats["sv_cycles"] = stats.get("sv_cycles", 0) + int((get_sim_time("ns") - t_sv) / CLK_NS)
 
 
 RD_BERR = [int(v) for v in os.environ.get("TS_RD_BERR", "").split(",") if v]
@@ -127,6 +131,8 @@ async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, debloc
     picture; an intrabc frame's flush holds the whole decoded MI area, its own copy source, visible=False)."""
     seq, layout, total = dma_regs(hdr, base, visible=visible)
     st = await ax.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, 40_000_000, tag)
+    if mem.dram:
+        mem.dram.report(f"{tag} until flushed")
     assert bool(st & DMA_ERR) == pic_bad, f"{tag}: DMA error flag (DMA_STATUS 0x{st:08x}), bad picture write: {pic_bad}"
     err = await ax.read(HR.R_ERR)                            # the frame's held error bits: a valid stream has none (AV1-21)
     err &= ~(1 << 8 if "TS_FS_BERR" in os.environ else 0)       # that run's own bad write: looked at when the sideband is done
@@ -561,16 +567,17 @@ async def dec_host_inter_vs_model(dut):
                 n = max(n, SEG_SLOW)
             return n
         mem.slow = slow
-    cocotb.start_soon(mem.run())
-    cocotb.start_soon(mem.run_read())
     # reference fetch's channel; with RCH2=1 (K60-162) the chroma lane's fetch has its own, and TS_AXI_RATE=<beats a
     # clock> puts the controller's rate behind them (tb/axi_mem.py ReadRate)
     global RF_READERS
     RF_READERS = [mem.reader("m_rf_axi_")] + ([mem.reader("m_rf2_axi_", seed=4)] if int(os.environ.get("RCH2", "0")) else [])
     ReadRate.share(RF_READERS)
+    flush_w = mem.writer("m_rf_axi_")                        # the picture flush's 64-byte write channel (K60-101)
+    dram = AxiMem.dram_behind([mem, flush_w] + RF_READERS, dut._log.info)      # TS_DRAM: one DRAM behind them all (K60-272)
+    cocotb.start_soon(mem.run())
+    cocotb.start_soon(mem.run_read())
     for r_ in RF_READERS:
         cocotb.start_soon(r_.run_read())
-    flush_w = mem.writer("m_rf_axi_")                        # the picture flush's 64-byte write channel (K60-101)
     cocotb.start_soon(flush_w.run())
     dut.aresetn.value = 0
     await ClockCycles(dut.clk, 4)
@@ -681,6 +688,8 @@ async def dec_host_inter_vs_model(dut):
                 k_seg = "seg_ld_frames" if seg_ld is not None else ("seg_zero_frames" if not ph.FrameIsIntra else "seg_none_frames")
                 stats[k_seg] = stats.get(k_seg, 0) + 1
                 await write_seq(ax, seq_ld[:-1])
+                if dram:
+                    dram.start()
                 t_ld = get_sim_time("ns")
                 await ax.write(*seq_ld[-1])
                 for _ in range(400000):          # a 1080p frame: zero map + CDF rows + motion-field projection ran past 460k cycles (2026-11-02)
@@ -692,6 +701,8 @@ async def dec_host_inter_vs_model(dut):
                     raise AssertionError(f"{tag}: the frame-state loader never finished (FS_STATUS 0x{stv:08x})")
                 stats["ld_cycles"] = stats.get("ld_cycles", 0) + int((get_sim_time("ns") - t_ld) / CLK_NS)   # the loader group's wait, polled every ~20 cycles
                 assert not (stv & HR.FS_LD_ERR), f"{tag}: the frame-state loader reported a read error"
+                if dram:
+                    dram.report(f"{tag} state load")
                 loaded_cdf = cdf_ld is not None
                 stats["ld_frames"] = stats.get("ld_frames", 0) + 1
                 if not ph.FrameIsIntra:
@@ -740,6 +751,8 @@ async def dec_host_inter_vs_model(dut):
                 await write_seq(ax, fs_seq)
                 if "TS_SV_BERR" in os.environ:
                     await err_seq(ax, stats, "before start")
+                if dram:
+                    dram.start()
                 await TH.pipe_start(ax, th0, n_tile_cols, flush_base, mem, clear=False, visible=not th0.allow_intrabc)
                 if "TS_SV_BERR" in os.environ:
                     await err_seq(ax, stats, "after start")
@@ -792,6 +805,8 @@ async def dec_host_inter_vs_model(dut):
             layout = None
             if not model_only:
                 await TH.pipe_finish(ax, tag)
+                if dram:
+                    dram.report(f"{tag} frame")
                 hold_fc = int(dut.u_dec.rate_hold_fc.value)              # before the next frame start clears it
                 layout = await flush_compare(ax, mem, th0, flush_base, planes, tag, stats, pic_bad=pic_bad, pre=pre, deblocked=frame["planes"],
                                              blocks=[b for dd in decs for b in dd.blocks], visible=not th0.allow_intrabc)

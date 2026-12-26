@@ -11,12 +11,15 @@ response or a read beat given, channel ch (aw, w, b, ar, r) of the port with tha
 stands still for 1 .. clocks clocks, with that chance: ready low for hundreds of clocks, responses in clumps.
 TS_AXI_WOUT=n[,<clocks>]: up to n write bursts are taken before the first is answered (default 1: the next address waits
 for the response); each is answered in order, at least that many clocks after its last beat, and its bytes are in memory
-only from its response on, so a read that overtakes a write sees what was there before."""
+only from its response on, so a read that overtakes a write sees what was there before.
+TS_DRAM=<profile>[,key=value ..] (tb/dram_model.py, K60-272): one DRAM behind all ports in place of TS_AXI_LAT and TS_AXI_RATE, in
+clocks of a chip at a given MHz; TS_AXI_OUT then defaults to 64 (the decoder's own limits count) and TS_AXI_WOUT to 16."""
 import collections
 import os
 import random
 import cocotb
 from cocotb.triggers import ReadOnly, RisingEdge, Timer
+import dram_model
 
 
 class ReadRate:
@@ -98,6 +101,7 @@ class AxiMem:
                     assert ch in ("aw", "w", "b", "ar", "r"), f"TS_AXI_HOLD: no channel {ch}"
                     self.hold[ch] = (float(v.split("/")[0]), int(v.split("/")[1]))
         self.hrng = random.Random(1000 * seed + int(os.environ.get("TS_AXI_HOLD_SEED", "0")))   # its own: the stalls above stay as they were
+        self.dram = None                    # dram_model.Dram shared by the ports (TS_DRAM)
         self.rate_waits = 0                 # clocks a beat waited for the controller's rate (ReadRate)
         # a master may have only the write or only the read channels (ref_fetch: read only)
         for name in ("awready", "wready", "bvalid", "bresp", "arready", "rvalid", "rdata", "rresp", "rlast"):
@@ -105,6 +109,23 @@ class AxiMem:
                 self.sig(name).value = 0
             except AttributeError:
                 pass
+
+    @staticmethod
+    def dram_behind(ports, log):
+        """With TS_DRAM set: one DRAM for these ports (before their run() / run_read()); returns it, or None without the variable."""
+        d = dram_model.from_env(log)
+        if d is None:
+            return None
+        assert not os.environ.get("TS_AXI_RATE") and not int(os.environ.get("TS_AXI_LAT", "0")), "TS_DRAM has the latency and the rate: no TS_AXI_LAT or TS_AXI_RATE beside it"
+        for m in ports:
+            m.dram = d
+
+        async def ticks():
+            while True:
+                await RisingEdge(ports[0].clk)
+                d.tick()
+        cocotb.start_soon(ticks())
+        return d
 
     def reader(self, prefix, seed=2):
         """A second read channel on the same memory (reference fetch's 64-byte one beside the 64-bit master): its own
@@ -159,8 +180,10 @@ class AxiMem:
 
     async def run(self):
         s = self.sig
-        wout, _, wlat = os.environ.get("TS_AXI_WOUT", "1").partition(",")
+        wout, _, wlat = os.environ.get("TS_AXI_WOUT", "16" if self.dram else "1").partition(",")
         wout, wlat = int(wout), int(wlat or 0)
+        if self.dram:
+            wlat = int(self.dram.p["fix"] / self.dram.tck)   # the controller answers when it has the burst
         q = collections.deque()             # TS_AXI_WOUT: [cycle of the earliest response, bytes]
         self.wcycle = 0
         self.wout_max = 0
@@ -204,6 +227,9 @@ class AxiMem:
                 while self.rng.random() < self.stall:
                     await RisingEdge(self.clk)
                 await self.held("w")
+                while self.dram and not self.dram.write_room():
+                    self.dram.port(self.p + "w")["wwait"] += 1
+                    await RisingEdge(self.clk)
                 s("wready").value = 1
                 while True:
                     await ReadOnly()
@@ -223,6 +249,9 @@ class AxiMem:
                         into[a + b] = (data >> (8 * b)) & 0xFF
                 a += nb
                 self.beats += 1
+                if self.dram and (a % dram_model.G == 0 or i == length - 1):
+                    a0 = max((a - 1) // dram_model.G * dram_model.G, addr & ~(nb - 1))
+                    self.dram.write(self.p + "w", a0, a - a0)
             # response
             resp = 2 if self.bad_write is not None and addr <= self.bad_write < a else 0
             self.bad_writes += resp >> 1
@@ -254,13 +283,14 @@ class AxiMem:
         is the U200's XDMA / DDR4 path as measured on 2026-11-02 (docs/reference-prefetch.md): the configuration that
         shows what the pipelined ref_fetch buys; the default keeps the quick answers the suites always had."""
         lat = int(os.environ.get("TS_AXI_LAT", "0"))
-        out = max(1, int(os.environ.get("TS_AXI_OUT", "1")))
+        out = max(1, int(os.environ.get("TS_AXI_OUT", "64" if self.dram else "1")))
         s = self.sig
         nb = len(s("rdata")) // 8            # bytes a beat = the read data bus (8: the 64-bit master; 64: reference fetch's)
         argap = int(os.environ.get("TS_AXI_ARGAP", "0")) if nb == 64 else 0
         last_ar = -argap
         self.rsize = nb.bit_length() - 1
         q = collections.deque()
+        toks = collections.deque()           # TS_DRAM: the bursts' tokens, as q
         self.cycle = 0
         self.in_flight = 0
 
@@ -295,6 +325,8 @@ class AxiMem:
                 if (addr & 0xFFF) + nb * length > 0x1000:
                     self.errors.append(f"read burst at 0x{addr:x} of {length} beats crosses 4 KB")
                 q.append((addr & ~(nb - 1), length, self.cycle))
+                if self.dram:
+                    toks.append(self.dram.read(self.p + "r", addr & ~(nb - 1), length, nb))
                 last_ar = self.cycle
                 if self.ctl:
                     self.ctl.accept(self, length)
@@ -310,6 +342,9 @@ class AxiMem:
             while self.cycle < t0 + lat + (slow(a) if slow else 0):
                 await RisingEdge(self.clk)
             for i in range(length):
+                while self.dram and not self.dram.ready(toks[0], i):
+                    self.rate_waits += 1
+                    await RisingEdge(self.clk)
                 while self.ctl and self.issued <= self.read_beats:   # the controller has not served this beat yet
                     self.rate_waits += 1
                     await RisingEdge(self.clk)
@@ -334,6 +369,8 @@ class AxiMem:
                 s("rlast").value = 0
                 a += nb
                 self.read_beats += 1
+            if self.dram:
+                self.dram.finish(self.p + "r", toks.popleft())
             self.in_flight = 0
             self.read_bursts += 1
 
