@@ -390,8 +390,9 @@ class FrameCtx:
     """What a tile of an inter frame needs from the frames before it (tb/seq_model.py builds one per frame):
     the frame's CDFs (None: the defaults for base_q_idx), PrevSegmentIds (None: zeros) and the motion field
     MotionFieldMvs[ref][y8][x8] (None: use_ref_frame_mvs off)."""
-    def __init__(self, cdfs=None, prev_segment_ids=None, motion_field=None):
+    def __init__(self, cdfs=None, prev_segment_ids=None, motion_field=None, mf_saved=None, mf_dst=None):
         self.cdfs, self.prev_segment_ids, self.motion_field = cdfs, prev_segment_ids, motion_field
+        self.mf_saved, self.mf_dst = mf_saved, mf_dst          # the field as (saved vector, distance), and refToDst[1..7]: the RTL's form
 
 
 class TileDecoder:

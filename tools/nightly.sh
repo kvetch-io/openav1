@@ -222,6 +222,9 @@ run ev_store_unit      python tb/runner.py ev_store         # the deep event / b
 run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters against a model: every rule, and the clocks a two-stage decoder loses to late bytes (K60-230 / K60-232)
 run coef_top_unit      python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run mv_mem_unit        python tb/runner.py mv_mem           # the motion stores vs a map of the frame: random and directed walks, the fill of a superblock's last block running into the next superblock, tile and row (K60-252)
+# the motion field (K60-253): random saved vectors, distances and frame sizes through mf_project and mf_band, every position read
+# for every reference and compared with the specification's seven projections (tb/mf_field_tb.sv, 482,356 reads)
+run mf_field_unit      bash -c 'mkdir -p build && verilator --binary --timing -Wno-lint -Wno-fatal -Wno-MULTITOP -DMVW_DEC -DMVW_MFN --top-module mf_field_tb -Mdir build/mf_field rtl/{cdf_map_pkg,tx_tables_pkg,blk_tables_pkg,syn_pkg}.sv tb/mv_win_check.sv rtl/mf_project.sv rtl/mf_band.sv tb/mf_field_tb.sv > /dev/null && build/mf_field/Vmf_field_tb'
 run mv_stack_unit      MVW=1 MVS_SEEDS=200 python tb/runner.py mv_stack_tb test_mv_stack   # find_mv_stack vs tb/tile_model.py on synthetic frames, 5,854 calls; prints clocks a call (the bench was in no suite until K60-209)
 run frame_state_w_unit    FSW_SEED=1 python tb/runner.py frame_state_w           # the motion-field / segment-id sideband writer behind a slow DMA: words, rows, the block queue's bound (AV1-22)
 run frame_state_w_unit128 SB128=1 FSW_SEED=2 python tb/runner.py frame_state_w
@@ -384,8 +387,10 @@ runsh dec_host_gatecfg  HW8=2 REF_RING=8 TE=1 SB128=0 FBX=9 FBY=9 ITX_LANES=2 FR
 # the other two 4,484 / 4,132 s (2026-11-19). The ranges of _slow and _te1 start with frames 0-4 in one process, the frame
 # at which a decoder without the hold fails. Consecutive ranges share a frame (see runsh): 0-3 / 3-, 0-1 / 1-3 / 3-.
 BANDS=$PWD/streams/inter
-runsh dec_host_band      FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-3,$BANDS/mf_tall_8bit.ivf@3-,$BANDS/mf_tall128_8bit.ivf@0-1,$BANDS/mf_tall128_8bit.ivf@1-3,$BANDS/mf_tall128_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
+# MVW=1: every answer of the motion field against the projections formed when it was written (MFREF, K60-253); _tpe2: both columns by one engine
+runsh dec_host_band      MVW=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-3,$BANDS/mf_tall_8bit.ivf@3-,$BANDS/mf_tall128_8bit.ivf@0-1,$BANDS/mf_tall128_8bit.ivf@1-3,$BANDS/mf_tall128_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_band_slow FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_MF_SLOW=300 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-4,$BANDS/mf_tall_8bit.ivf@4-" python tb/runner.py dec_host test_dec_host_inter
+runsh dec_host_band_tpe2 MVW=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=1 TPE=2 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-3,$BANDS/mf_tall_8bit.ivf@3-,$BANDS/mf_tall128_8bit.ivf@0-3,$BANDS/mf_tall128_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_band_te1  FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_MF_SLOW=300 TS_IVF="$BANDS/mf_tall1c_8bit.ivf@0-4,$BANDS/mf_tall1c_8bit.ivf@4-" python tb/runner.py dec_host test_dec_host_inter
 # The segment map as a band (docs/segment-map-band.md): the same tall pictures encoded with aomenc --aq-mode=3 (cyclic
 # refresh: segmentation with temporal update, six of eight frames read the previous frame's map; headers checked with

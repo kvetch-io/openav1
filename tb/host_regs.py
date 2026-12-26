@@ -1183,3 +1183,13 @@ class HostDecoder:
                         seq.slots[i] = sm.Slot()
                 item = fi, dec.tiles[tile_idx[0]][0], None, dict(error=str(e))
             yield item
+
+
+def mf_ent(mv, den):
+    """mf_ent_t (rtl/syn_pkg.sv): the saved vector and its reference distance; den 0: no vector."""
+    return ((mv[0] & 0x1FFF) << 18) | ((mv[1] & 0x1FFF) << 5) | den if den else 0
+
+
+def mf_dst_word(dst):
+    """refToDst[1..7], signed 8 bits each (MF_DST)."""
+    return sum((max(-128, min(127, d)) & 0xFF) << (8 * i) for i, d in enumerate(dst))

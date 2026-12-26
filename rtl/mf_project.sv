@@ -3,10 +3,11 @@
 // (rtl/frame_state_w.sv's sideband, one {ref, mv} per 8x8 unit) instead of the host writing every entry.
 // The host supplies what the spec derives from the order hints alone: which sources project and in which order
 // (LAST, BWDREF, ALTREF2, ALTREF, LAST2 with the refStamp rule), each source's dstSign and refToCur, its refOffset for
-// each saved reference 1..7, and refToDst for each destination 1..7. The engine does 7.9.2 per cell:
+// each saved reference 1..7. The engine does 7.9.2 per cell:
 //   posValid: refOffset > 0 and |refToCur|, |refOffset| <= MAX_FRAME_DISTANCE (31);
 //   projMv = mv_projection(mv, refToCur * dstSign, refOffset); (PosY8, PosX8) by block_position (rows stay in the
-//   64-pixel band, columns within 8 units); then for dst = 1..7: mf[dst][PosY8][PosX8] = mv_projection(mv, refToDst, refOffset)
+//   64-pixel band, columns within 8 units); there the band gets {mv, refOffset}. The spec's next step, MotionFieldMvs[dst] =
+//   mv_projection(mv, refToDst, refOffset) for dst = 1..7, is done by the band when a block reads (rtl/mf_band.sv, K60-253).
 // mv_projection(mv, num, den): round2signed(mv * clip3(-31, 31, num) * Div_Mult[min(31, den)], 14) clipped to +-16383.
 // Cells go in raster order per source, sources in the host's order, so a later write wins at a shared target, as the
 // model does.
@@ -18,12 +19,12 @@
 // invalid), then its eight lines of every source are read and projected. bands_done counts the finished bands (the engine
 // is idle again after the last). Each source keeps the address of its next line between bands.
 //
-// Throughput (2026-11-03): the clear writes all seven references of a position in one cycle (w8 cycles a row; the
+// Throughput (2026-11-03): the clear writes one position a cycle (w8 cycles a row; the
 // first band's starts with mf_start, which the loader group raises together with the segment-map / CDF loader, so it
 // overlaps that loader's reads: src_go says when the read channel is free); the reads run up to OUT bursts ahead into a beat FIFO
 // whose room is reserved at issue (rready never drops); the cells flow through a pipeline at one cell a cycle: the
-// source's constants and posValid (S1), the per-destination multipliers K = clip(num) * Div_Mult[den] (S2), the
-// sixteen products mv * K (S3), round2signed and the clip (S4), block_position (S5), the seven-reference write (S6).
+// source's constants and posValid (S1), K = clip(num) * Div_Mult[den] (S2), the two products mv * K (S3), round2signed and the
+// clip (S4), block_position (S5), the write (S6).
 // The first version took 11 cycles a cell and 7 x w8 x h8 cycles for the clear: 1080p ran past 460k cycles a frame.
 module mf_project
   import syn_pkg::*;
@@ -46,7 +47,6 @@ module mf_project
     input  logic [4:0]    src_sign,            // 1: dstSign = +1, 0: -1
     input  logic [39:0]   src_tocur,           // refToCur, signed 8 at [8s +: 8]
     input  logic [279:0]  src_off,             // refOffset of saved reference r (1..7) of source s: signed 8 at [8 (7s + r - 1) +: 8]
-    input  logic [55:0]   dst_dist,            // refToDst for destination d (1..7): signed 8 at [8 (d - 1) +: 8]
     output logic          mf_err,
     // AXI4 read master
     output logic [39:0]   m_axi_araddr,
@@ -58,42 +58,14 @@ module mf_project
     input  logic          m_axi_rlast,
     input  logic          m_axi_rvalid,
     output logic          m_axi_rready,
-    // the band (mf_band: ref 0 = LAST_FRAME; one write enable and one vector per reference)
-    output logic [6:0]    mf_we,
+    // the band (mf_band)
+    output logic          mf_we,
     output logic [MIW-2:0] mf_wy8, mf_wx8,
-    output logic          mf_wvalid,
-    output logic [111:0]  mf_wrow, mf_wcol
+    output mf_ent_t       mf_went
 );
-    // Div_Mult[1..31] (av1_tables); index 1 = 16384 is the only one past 14 bits, so the ROM is 15 bits wide
-    function automatic logic [14:0] divm(input logic [4:0] d);
-        case (d)
-            5'd1: divm = 15'd16384; 5'd2: divm = 15'd8192; 5'd3: divm = 15'd5461; 5'd4: divm = 15'd4096; 5'd5: divm = 15'd3276;
-            5'd6: divm = 15'd2730; 5'd7: divm = 15'd2340; 5'd8: divm = 15'd2048; 5'd9: divm = 15'd1820; 5'd10: divm = 15'd1638;
-            5'd11: divm = 15'd1489; 5'd12: divm = 15'd1365; 5'd13: divm = 15'd1260; 5'd14: divm = 15'd1170; 5'd15: divm = 15'd1092;
-            5'd16: divm = 15'd1024; 5'd17: divm = 15'd963; 5'd18: divm = 15'd910; 5'd19: divm = 15'd862; 5'd20: divm = 15'd819;
-            5'd21: divm = 15'd780; 5'd22: divm = 15'd744; 5'd23: divm = 15'd712; 5'd24: divm = 15'd682; 5'd25: divm = 15'd655;
-            5'd26: divm = 15'd630; 5'd27: divm = 15'd606; 5'd28: divm = 15'd585; 5'd29: divm = 15'd564; 5'd30: divm = 15'd546;
-            5'd31: divm = 15'd528; default: divm = 15'd0;
-        endcase
-    endfunction
-    // clip3(-31, 31, num) as a 6-bit signed value
-    function automatic logic signed [5:0] clip31(input logic signed [7:0] num);
-        clip31 = (num > 8'sd31) ? 6'sd31 : (num < -8'sd31) ? -6'sd31 : 6'(num);
-    endfunction
-    // round2signed(x, 14) clipped to +-16383: the tail of mv_projection, x = mv * clippedNum * Div_Mult (35 bits)
-    function automatic logic signed [15:0] rnd14(input logic signed [34:0] x);
-        logic signed [34:0] r;
-        r = (x >= 0) ? ((x + 35'sd8192) >>> 14) : -((-x + 35'sd8192) >>> 14);
-        rnd14 = (r > 35'sd16383) ? 16'sd16383 : (r < -35'sd16383) ? -16'sd16383 : 16'(r);
-    endfunction
-
     logic [MIW-2:0] w8, h8;
     assign w8 = (MIW-1)'(hdr.mi_cols >> 1);
     assign h8 = (MIW-1)'(hdr.mi_rows >> 1);
-    logic signed [5:0] n_dst [7];                            // clip3(-31, 31, refToDst[d]) for d = 1..7
-    for (genvar d = 0; d < 7; d++) begin : g_nd
-        assign n_dst[d] = clip31(signed'(dst_dist[8 * d +: 8]));
-    end
 
     // ---------------------------------------------------------------- the address side
     localparam int OW = $clog2(OUT);
@@ -155,7 +127,7 @@ module mf_project
                     if (b_y0 >= h8) as <= A_DONE;
                     else if (band_go) as <= A_CLEAR;
                 end
-                A_CLEAR: begin                               // every entry of the band invalid: one position (all references) a cycle
+                A_CLEAR: begin                               // every entry of the band invalid: one position a cycle
                     if (c_x + 1 < w8) c_x <= c_x + 1;
                     else begin
                         c_x <= '0;
@@ -240,8 +212,8 @@ module mf_project
     end
     // S1: the source's constants, posValid
     logic           v1;
-    logic signed [13:0] c1_mvr, c1_mvc; logic [MIW-2:0] c1_y, c1_x;
-    logic signed [5:0]  c1_ncur; logic [14:0] c1_dm; logic c1_sign;
+    mf_ent_t        c1_e; logic [MIW-2:0] c1_y, c1_x;      // the cell's vector and distance, as the band stores them
+    logic signed [5:0]  c1_ncur; logic c1_sign;
     logic [2:0]     c0_ref; logic signed [7:0] c0_off, c0_tocur; logic c0_sign;
     assign c0_ref   = c0_w[2:0];
     logic [5:0]     c0_oi;                                   // 7 src + ref - 1 (0 for ref 0: the value is unused)
@@ -252,46 +224,38 @@ module mf_project
     always_ff @(posedge clk) begin
         if (rst) v1 <= 1'b0;
         else v1 <= v0 && c0_ref != 3'd0 && c0_x < w8 && c0_off > 8'sd0 && c0_off <= 8'sd31 && c0_tocur <= 8'sd31 && c0_tocur >= -8'sd31;
-        c1_mvc  <= 14'(signed'(c0_w[15:3]));
-        c1_mvr  <= 14'(signed'(c0_w[28:16]));
+        c1_e    <= '{row: c0_w[28:16], col: c0_w[15:3], den: 5'(c0_off)};
         c1_y    <= c0_y; c1_x <= c0_x;
         c1_ncur <= c0_sign ? 6'(c0_tocur) : -6'(c0_tocur);
-        c1_dm   <= divm(5'(c0_off));
         c1_sign <= c0_sign;
     end
-    // S2: K = clip(num) * Div_Mult[den] toward the current frame and each destination (signed 21 bits)
+    // S2: K = clip(num) * Div_Mult[den] toward the current frame (signed 21 bits)
     logic           v2;
-    logic signed [13:0] c2_mvr, c2_mvc; logic [MIW-2:0] c2_y, c2_x; logic c2_sign;
-    logic signed [20:0] k2_cur, k2_dst [7];
+    mf_ent_t        c2_e; logic [MIW-2:0] c2_y, c2_x; logic c2_sign;
+    logic signed [20:0] k2;
     always_ff @(posedge clk) begin
         if (rst) v2 <= 1'b0; else v2 <= v1;
-        c2_mvr <= c1_mvr; c2_mvc <= c1_mvc; c2_y <= c1_y; c2_x <= c1_x; c2_sign <= c1_sign;
-        k2_cur <= 21'(c1_ncur) * 21'(signed'({6'd0, c1_dm}));
-        for (int d = 0; d < 7; d++) k2_dst[d] <= 21'(n_dst[d]) * 21'(signed'({6'd0, c1_dm}));
+        c2_e <= c1_e; c2_y <= c1_y; c2_x <= c1_x; c2_sign <= c1_sign;
+        k2 <= 21'(c1_ncur) * 21'(signed'({6'd0, mf_divm(c1_e.den)}));
     end
-    // S3: the sixteen products mv * K (signed 35 bits)
+    // S3: the two products mv * K
     logic           v3;
-    logic [MIW-2:0] c3_y, c3_x; logic c3_sign;
-    logic signed [34:0] x3_r, x3_c, x3_dr [7], x3_dc [7];
+    mf_ent_t        c3_e; logic [MIW-2:0] c3_y, c3_x; logic c3_sign;
+    logic signed [33:0] x3_r, x3_c;
     always_ff @(posedge clk) begin
         if (rst) v3 <= 1'b0; else v3 <= v2;
-        c3_y <= c2_y; c3_x <= c2_x; c3_sign <= c2_sign;
-        x3_r <= 35'(c2_mvr) * 35'(k2_cur);
-        x3_c <= 35'(c2_mvc) * 35'(k2_cur);
-        for (int d = 0; d < 7; d++) begin
-            x3_dr[d] <= 35'(c2_mvr) * 35'(k2_dst[d]);
-            x3_dc[d] <= 35'(c2_mvc) * 35'(k2_dst[d]);
-        end
+        c3_e <= c2_e; c3_y <= c2_y; c3_x <= c2_x; c3_sign <= c2_sign;
+        x3_r <= 34'(c2_e.row) * 34'(k2);
+        x3_c <= 34'(c2_e.col) * 34'(k2);
     end
     // S4: round2signed(., 14) and the clip
     logic           v4;
-    logic [MIW-2:0] c4_y, c4_x; logic c4_sign;
-    logic signed [15:0] p4_r, p4_c, p4_dr [7], p4_dc [7];
+    mf_ent_t        c4_e; logic [MIW-2:0] c4_y, c4_x; logic c4_sign;
+    logic signed [15:0] p4_r, p4_c;
     always_ff @(posedge clk) begin
         if (rst) v4 <= 1'b0; else v4 <= v3;
-        c4_y <= c3_y; c4_x <= c3_x; c4_sign <= c3_sign;
-        p4_r <= rnd14(x3_r); p4_c <= rnd14(x3_c);
-        for (int d = 0; d < 7; d++) begin p4_dr[d] <= rnd14(x3_dr[d]); p4_dc[d] <= rnd14(x3_dc[d]); end
+        c4_e <= c3_e; c4_y <= c3_y; c4_x <= c3_x; c4_sign <= c3_sign;
+        p4_r <= mf_rnd14(35'(x3_r)); p4_c <= mf_rnd14(35'(x3_c));
     end
     // S5: block_position for one axis: v8 + dstSign * offset8, within the 8-unit block (+- margin) and the frame
     function automatic logic [MIW:0] bpos(input logic [MIW-2:0] v8, input logic signed [15:0] delta, input logic sign, input logic [MIW-2:0] max8, input int maxoff8);
@@ -310,21 +274,17 @@ module mf_project
     end
     logic           v5;
     logic [MIW-2:0] p5_y, p5_x;
-    logic signed [15:0] p5_dr [7], p5_dc [7];
+    mf_ent_t        p5_e;
     always_ff @(posedge clk) begin
         if (rst) v5 <= 1'b0; else v5 <= v4 && !by[MIW] && !bx[MIW];
-        p5_y <= by[MIW-2:0]; p5_x <= bx[MIW-2:0];
-        for (int d = 0; d < 7; d++) begin p5_dr[d] <= p4_dr[d]; p5_dc[d] <= p4_dc[d]; end
+        p5_y <= by[MIW-2:0]; p5_x <= bx[MIW-2:0]; p5_e <= c4_e;
     end
     assign pipe_v = v0 | v1 | v2 | v3 | v4 | v5;
     // S6: the write (the clear pass uses the same register from the address side's counters)
     always_ff @(posedge clk) begin
-        mf_we <= 7'd0;
-        if (rst) begin mf_wy8 <= '0; mf_wx8 <= '0; mf_wvalid <= 1'b0; mf_wrow <= '0; mf_wcol <= '0; end
-        else if (as == A_CLEAR) begin mf_we <= 7'h7f; mf_wy8 <= c_y; mf_wx8 <= c_x; mf_wvalid <= 1'b0; mf_wrow <= '0; mf_wcol <= '0; end
-        else if (v5) begin
-            mf_we <= 7'h7f; mf_wy8 <= p5_y; mf_wx8 <= p5_x; mf_wvalid <= 1'b1;
-            for (int d = 0; d < 7; d++) begin mf_wrow[16 * d +: 16] <= p5_dr[d]; mf_wcol[16 * d +: 16] <= p5_dc[d]; end
-        end
+        mf_we <= 1'b0;
+        if (rst) begin mf_wy8 <= '0; mf_wx8 <= '0; mf_went <= '0; end
+        else if (as == A_CLEAR) begin mf_we <= 1'b1; mf_wy8 <= c_y; mf_wx8 <= c_x; mf_went <= '0; end
+        else if (v5) begin mf_we <= 1'b1; mf_wy8 <= p5_y; mf_wx8 <= p5_x; mf_went <= p5_e; end
     end
 endmodule
