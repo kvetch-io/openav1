@@ -1,6 +1,11 @@
-Frames for `rtl/cdef_stream.sv` from inter frames (`tb/cdef_vec.py`): the deblocked luma plane, skip flags, cdef_idx,
-CDEF parameters and `cdef_model`'s luma plane, written by the `dec_inter_lr` suite run with `TS_CDEF_VEC_OUT=<dir>`
-on 2026-11-13 (branch filter-chain 67ddd4c). Six frames of Argon test6491 and test47 chosen for their unfiltered
-blocks: whole 8x8 blocks skipped, 64x64 units without a cdef_idx, and blocks where the fourth skip flag decides.
-Replayed by the `cdef_stream_inter` suite. To regenerate:
-`TS_CDEF_VEC_OUT=/tmp/v NIGHTLY_ONLY='^dec_inter_lr$' tools/nightly.sh x`, then pick.
+Six inter frames for `rtl/cdef_stream.sv` (`tb/cdef_vec.py`): the deblocked luma plane, skip flags, cdef_idx, CDEF
+parameters and `cdef_model`'s luma plane, replayed by the `cdef_stream_inter` suite. `tools/gen_filter_vectors.py
+tb/vectors` writes them, the same bytes every run, from our own streams in `streams/inter`. They replaced six frames of
+Argon streams on 2026-12-26.
+
+In all: 8,402 blocks of 8x8, 1,825 of them skipped, 2,162 in 64x64 units without a cdef_idx, 82 where the fourth skip flag
+decides. Two frames have their stream's own CDEF parameters. In the other four the strengths, the damping, the cdef_idx
+and the skip flags of one block in ten are drawn from a fixed seed; for those no other decoder has checked `cdef_model`.
+
+Deliberate faults that fail here: the fourth skip flag ignored; a unit without a cdef_idx filtered; the top bit of
+cdef_idx lost; skipped blocks filtered.

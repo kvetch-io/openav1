@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gen_y4m_foliage.py <out.y4m> --w W --h H [--frames 8 --seed 1 --leaf 5 --cover 1.2 --speed 1.0 --pan 0.7 --noise 1.5
 --contrast 1.0 --blur 0 --twigs 0 --sky 0 --flat ...]: a picture as busy as leaves against a sky, generated, for encoder
-test streams (AV1-23). 4:2:0, 8 bit. tools/gen_foliage_streams.sh has the options of the streams in streams/inter.
+test streams (AV1-23). 4:2:0, 8 bit (--ten: 10). tools/gen_foliage_streams.sh has the options of the streams in streams/inter.
 
 Thousands of small shaded ellipses at three depths lie over a smooth sky. Each depth pans at its own rate, each ellipse
 sways on its own, and every frame gets new noise. So an encoder finds small blocks, many motion vectors, compound
@@ -21,6 +21,7 @@ ap.add_argument("--noise", type=float, default=1.5); ap.add_argument("--contrast
 ap.add_argument("--blur", type=float, default=0.0, help="softness of the lens, 0 to 1: weight of a 3x3 mean"); ap.add_argument("--twigs", type=int, default=0, help="straight dark lines, on the nearest depth")
 ap.add_argument("--sky", type=float, default=0.0, help="0 to 1: how much thinner the leaves are at the top than at the bottom")
 ap.add_argument("--flat", action="append", default=[], metavar="X0,Y0,X1,Y1,GLOW,GRAIN", help="a rectangle without leaves and without new noise: a smooth sky whose brightness and colour drift by GLOW a frame, with a fixed grain of GRAIN (a wall)")
+ap.add_argument("--ten", action="store_true", help="write 10-bit samples: the 8-bit picture times four")
 a = ap.parse_args()
 rng = np.random.default_rng(a.seed)
 W, H, M = a.w, a.h, 24                                       # M: margin around the picture that leaves may come in from
@@ -35,7 +36,7 @@ T = [(rng.uniform(-M, W + M), rng.uniform(0, H), rng.uniform(0, np.pi), rng.unif
 yy, xx = np.mgrid[0:H, 0:W].astype(float)
 sky = 205 - 40 * yy / H + 6 * np.sin(xx / 37.0 + 1) * np.cos(yy / 53.0)
 with open(a.out, "wb") as f:
-    f.write(f"YUV4MPEG2 W{W} H{H} F50:1 Ip A1:1 C420jpeg\n".encode())
+    f.write(f"YUV4MPEG2 W{W} H{H} F50:1 Ip A1:1 {'C420p10 XYSCSS=420P10' if a.ten else 'C420jpeg'}\n".encode())
     for t in range(a.frames):
         y = sky.copy(); u = np.full((H, W), 131.0); v = np.full((H, W), 126.0)
         cx = L["x"] + a.pan * rate * t + L["am"] * np.sin(L["ph"] + L["w"] * t)
@@ -65,4 +66,4 @@ with open(a.out, "wb") as f:
         sub = lambda z: (z[0::2, 0::2] + z[1::2, 0::2] + z[0::2, 1::2] + z[1::2, 1::2]) / 4
         f.write(b"FRAME\n")
         for z in (y, sub(u), sub(v)):
-            f.write(np.clip(np.rint(z), 0, 255).astype(np.uint8).tobytes())
+            z = np.clip(np.rint(z), 0, 255).astype(np.uint8); f.write((z.astype("<u2") * 4 if a.ten else z).tobytes())

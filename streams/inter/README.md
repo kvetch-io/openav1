@@ -4,15 +4,17 @@ All pictures are generated. None comes from a camera or a film.
 
 - `inter_*` and `inter2*`: smooth coloured noise (`streams/synth/natural_8bit.y4m`, which is not a photograph despite its
   name), moved by `tools/gen_y4m_motion.py` or `gen_y4m_warp.py`; and textured diamonds (`tools/gen_y4m_diamonds.py`).
-- `mf_*`, `seg_*`, `te4_*`: leaves against a sky (`tools/gen_y4m_foliage.py`). `tools/gen_foliage_streams.sh <dir>` makes all
-  nine and compares each with the file here. It needs aomenc of libaom 3.3.0; another version writes other bytes.
+- `mf_*`, `seg_*`, `te4_*`, `inter_walls_10bit`: leaves against a sky (`tools/gen_y4m_foliage.py`). `tools/gen_foliage_streams.sh <dir>` makes all
+  ten and compares each with the file here. It needs aomenc of libaom 3.3.0; another version writes other bytes.
 
 **`mf_tall` and `mf_tall128` have header fields set afterwards: they are not an encoder's output.** For these pictures the
 encoder turned the deblocking filter off in most frames. `tools/set_filter_hdr.py` wrote other levels into the frame
 headers. The tile data is as encoded. The model and dav1d agree on every shown picture of both
 (`tools/xcheck_inter.py`).
 
-## What each of the nine is for
+`inter_walls_10bit` gives block state to the filters' unit tests (`tools/gen_filter_vectors.py`); no suite decodes it whole.
+
+## What each of the other nine is for
 
 Each deliberate fault below was put into the decoder, and the clip failed with it (2026-12-26). The unchanged decoder passes
 all nine.
