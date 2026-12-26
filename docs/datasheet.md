@@ -78,7 +78,8 @@ Synthesis, Nangate45, typical corner, before layout. Source: `docs/checkpoints/c
 - **This synthesis has one tile column an engine (`TPE = 1`). The clocks above were counted with two.** The whole decoder
   has been synthesised both ways once, on a version one day older (from 17b163d): with `TPE = 2` it reached 391 MHz instead of 392,
   with 0.3 % more logic (7.885 against 7.862 million) and 1.6 Mbit more memory ([eight-columns.md](eight-columns.md)).
-  A run of 32dbc94 with `TPE = 2` has not been made.
+  A run of 32dbc94 with `TPE = 2` has not been made. `bin/chip_synth.sh decoder` uses `TPE = 2` since 2026-12-25, so later
+  figures will be of the measured configuration.
 - The area of the memories is in none of these figures.
 - **After layout: not known.** Single blocks placed on an older commit took 0.95 to 1.09 times their period before layout
   ([chip-layout.md](chip-layout.md)). The two largest did not close, and the whole decoder has not been placed.

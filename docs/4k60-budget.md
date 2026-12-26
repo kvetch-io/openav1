@@ -35,7 +35,7 @@ other work on the host, see the last point.)
 - Reach, before layout: **407 MHz** (392), set by `u_dec/u_rc/u_itx` (inverse transform); then luma deblocking at 427, 433 and 440. No
   endpoint misses 400 MHz (201 did); clk2x worst path 2.156 ns. Margin at k = 4 on these two clips: **3.005** (2.818).
 - **The two halves of the margin are not quite the same decoder.** The card image takes two tile columns an engine (`TPE = 2`); the
-  synthesis takes one (`TPE = 1`, `config.txt` of the run names no `TPE`, and `bin/chip_synth.sh` never sets it). At
+  synthesis takes one (`TPE = 1`, `config.txt` of the run names no `TPE`; `bin/chip_synth.sh decoder` sets 2 since 2026-12-25, and chip.csv's last column says which a row is). At
   the commit where both were synthesised the difference was small: 391 against 392 MHz, +0.3 % logic, +1.6 Mbit
   (`docs/eight-columns.md`). It has not been measured at 32dbc94.
 - Size: **7.734 M NAND2-eq (7.858), 386,601 flip-flops (381,146)**, SRAM 276.7 Mbit (274.3). The area of the memories is in
