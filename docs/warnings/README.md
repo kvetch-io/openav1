@@ -252,3 +252,33 @@ With the three switched-off kinds enabled: 312 UNUSEDSIGNAL, 196 UNUSEDPARAM, 8 
 Gone with K60-252: the under-pipelined UltraRAM of `u_mvm` (Synth 8-6013), the `is_intrabc` registers nobody read, and the unused upper
 bits of `mv_mem`'s read address. **Still cut off:** Synth 8-7129 stops at 100 in part of the run although the limit is lifted, so the
 comparison of that one kind is not complete. The other kinds are.
+
+#### Batch 31's image
+
+`u250-b31-537943f` is the first image in which Vivado printed every warning (no message limit). On our code 4,256 of 8,846 had no waiver,
+in AMD's 875 of 52,995. They were grouped by kind, module and signal, every group was read in the RTL of 537943f, and the
+doubtful ones were followed in the synthesised netlist. **No mistake was found.** The waivers are in the last block of `waivers.txt`, by
+module and signal, for the bits this image printed; another field, bit range or module stays open.
+
+- **Synth 8-7129, ports without a load (3,531):** 15 modules. Most are `hdr`, `ihdr` and `ev_blk`, passed whole to modules that read a few
+  fields. The waivers list the unread fields, so a field that is read and loses its load stays open. The rest are position bits
+  above a ring's size or above a 4096-wide picture, ports that only luma uses, and sign copies.
+- **Synth 8-6014, registers removed (436):** variables local to a clocked block, record fields that this reader does not need, the level
+  engine of `itx2d` (`ITX_UNROLL = 1` never enters it), and duplicates that synthesis merged.
+- **Synth 8-3936, registers trimmed (265):** upper bits nobody reads. Three groups did not fit that, because the RTL reads all lanes:
+  `ob_a_pix` / `ob_a2_pix` (`recon_top`), `pix1` (`lr_sgr_f`) and `vwin[j][0]` (`mc_filt`). In the netlist the missing lanes are the
+  input registers of the DSPs that multiply them, each with its own data (`mc_filt` followed in the luma lane; the chroma lane has the
+  same number of cells). `lf_filt` `pix_s` is trimmed in the chroma instances only.
+- **Synth 8-3917 (16):** constant bits of the indices that place 64 or 128 bits in `dec_host`'s assembly register. That `O1145[0]` is the low
+  bit of a shift by 10 is assumed from the RTL, not traced.
+- **Synth 8-6057 (8):** UltraRAM without pipeline registers. The routed image meets all constraints (WNS +0.029 ns).
+- **Vendor:** 871 undriven nets inside `sys_xdma_0_core_top` (none reaches a pin we connect), three placement notes on the PCIe core's own
+  clocks, one on a reset synchroniser inside the SmartConnect.
+
+**Tied to 12-bit support, to be read again when it goes:** `itx_row` `in_vec`, `ipred` `dc_q3` / `dc_q5`, `recon_top` `ob_a3_e`. The widths in the
+12-bit-a-sample stores (`lf_filt`, `lr_stream`, `lr_sgr_f`, `ob_a_pix`) will print other numbers then.
+
+**Removed as unused in every configuration:** `itx2d` `count`, `recon_top` `pcj` and `lb_rf_pf`, `frame_mem_uram_pc` `m_h_ok`, `frame_mem_uram_w` `b_h_ok`.
+
+**The lint's "image" is not the image we build:** `tools/lint_all.sh` lints it with TE=2 and FBX=11 and without HW8, TPE, PK10, RCH2 and
+ITX_UNROLL. A run with the real parameters gave no other kind of warning, but its list of unused signals differs.
