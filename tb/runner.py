@@ -49,10 +49,10 @@ EXTRA = {"fc_lfifo": [], "frame_mem_uram_pc": ["frame_mem_uram.sv"], "frame_mem_
                      "sr_stream.sv", "fc_lfifo.sv", "fc_plane.sv", "fc_top.sv", "fc_rstore.sv", "fc_out.sv"],
          "frame_state_w": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "ev_store": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"],
-         "axi_rd_guard": [],
+         "axi_rd_guard": [], "pic_flush": [],
          "ibc_valid": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
-EXTRA["dec_host"] = EXTRA["dec_top"] + ["dec_top.sv", "axi_rd_guard.sv"]          # the AXI-Lite host interface around the decoder
+EXTRA["dec_host"] = EXTRA["dec_top"] + ["dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv"]          # the AXI-Lite host interface around the decoder
 sources = [ROOT / "rtl" / f for f in EXTRA.get(top, [])] + [ROOT / "rtl" / f"{top}.sv"]
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
@@ -119,6 +119,9 @@ if top in ("dec_top", "dec_host", "recon_top", "mc_filt", "ref_fetch", "mc_lane"
 # PK10=1: the reference fetches read packed 10-bit pictures (ref_fetch PK10, docs/packed-ref.md; K60-164)
 if top in ("dec_top", "dec_host", "recon_top", "ref_fetch", "mc_lane") and os.environ.get("PK10"):
     params["PK10"] = int(os.environ["PK10"])
+# FL_RDSTALL=n: the row flush's reads refused in n of 16 clocks (dec_host, simulation only; K60-263)
+if top == "dec_host" and int(os.environ.get("FL_RDSTALL", "0")):
+    params["FL_RDSTALL"] = int(os.environ["FL_RDSTALL"])
 # RCH2=1: a read channel per reference fetcher (recon_top without rf_axi_mux; K60-162)
 if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("RCH2"):
     params["RCH2"] = int(os.environ["RCH2"])
@@ -148,6 +151,8 @@ if top == "ev_store":                                            # the unit benc
     params = {"EVQ_DEPTH": int(os.environ.get("ES_EVQ", "16")), "BRQ_DEPTH": int(os.environ.get("ES_BRQ", "4"))}
 if top == "frame_state_w":                                       # the unit bench (test_frame_state_w): pictures up to 1024 wide
     params = {"FBX": 10, "SB128": int(os.environ.get("SB128") or 0)}
+if top == "pic_flush":                                           # the unit bench: PF_<parameter> in the environment
+    params = {k: int(os.environ.get("PF_" + k, d)) for k, d in dict(PK10=1, SB128=0, RLAT=2, PFA=2, BUFN=4, GROUP=1, OUTA=4).items()}
 if top == "pace_cnt":                                            # the unit bench: as many engines as the bench drives
     params = {"TE": int(os.environ.get("TE") or "4")}
 if top in ("dec_top", "dec_host") and os.environ.get("SB128"):
@@ -168,7 +173,7 @@ build_dir = ROOT / "build" / (top + (f"_fb{params['FBX']}x{params['FBY']}" if "F
                               + (f"_l{params['ITX_LANES']}" if "ITX_LANES" in params else "")
                               + (f"_w{params['FRAME_WIN']}" if "FRAME_WIN" in params else "")
                               + (f"_q{params['FIFO_LW']}" if "FIFO_LW" in params else "")
-                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nbq{params['NBQ']}" if "NBQ" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_el{params['EL']}" if "EL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else "") + (f"_tpe{params['TPE']}" if "TPE" in params else ""))
+                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_rs{params['FL_RDSTALL']}" if params.get("FL_RDSTALL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nbq{params['NBQ']}" if "NBQ" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_el{params['EL']}" if "EL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else "") + (f"_tpe{params['TPE']}" if "TPE" in params else ""))
 # TS_BUILD_TAG: a build directory of its own (build/<the usual name>_<tag>), so suites that run at the same time never
 # share one: the usual name leaves out TE, REF_RING, SB128 ..., and two builds in one directory collide
 # (tools/nightly.sh with NIGHTLY_PAR sets it to the suite's name)

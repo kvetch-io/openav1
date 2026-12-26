@@ -116,6 +116,7 @@ async def quit_anywhere(dut):
     th = d.tiles[d.frames[0][0]][0]
     await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, HR.hdr_vals(th)), HR.HDR_WORDS)
     await ax.write(HR.R_CTRL, 0)
+    fl = dut.u_flush
     done = dict(row=0, side=0)
 
     async def count():
@@ -157,11 +158,11 @@ async def quit_anywhere(dut):
     async def begin(job, b):
         """The frame start's rewinding of the cursors and one request, by deposit."""
         for p, (base, _) in enumerate(planes(b)):
-            dut.fl_addr[p].value = base; dut.fl_y[p].value = 0
+            fl.fl_addr[p].value = base; fl.fl_y[p].value = 0
         dut.fs_mv_cur.value = 0x4000_0000 * (b + 1) + 0xFC0; dut.fs_seg_cur.value = 0x4100_0000 * (b + 1) + 0xFC0
-        dut.dma_err.value = 0; dut.fs_err.value = 0
+        fl.err.value = 0; dut.fs_err.value = 0
         if job.startswith("row"):
-            dut.fq_w.value = (int(dut.fq_r.value) + 1) % (1 << len(dut.fq_r))
+            fl.fq_w.value = (int(fl.fq_r.value) + 1) % (1 << len(fl.fq_r))
             dut.u_dec.rel_next.value = int(dut.u_dec.flushed_cnt.value) + 1   # the sequencer's count of released rows (dec_top checks the flush against it)
         elif job == "side":
             dut.fs_row.value = 0; dut.fs_pend.value = 1
@@ -169,7 +170,7 @@ async def quit_anywhere(dut):
             dut.sv_pend.value = 1; dut.sv_done_s.value = 0
 
     def busy(job):
-        return int(dut.dma_busy.value) or int(dut.fq_w.value) != int(dut.fq_r.value) if job.startswith("row") else int(dut.fs_busy.value)
+        return int(fl.pending.value) if job.startswith("row") else int(dut.fs_busy.value)
 
     async def whole(job, b, pk, port, what):
         """A job that is let alone."""
@@ -180,7 +181,7 @@ async def quit_anywhere(dut):
         while busy(job):
             await RisingEdge(dut.clk); await Timer(2, "ns")
             n += 1
-            assert n < 60000, f"{what}: the next job does not end (ds {int(dut.ds.value)}, fss {int(dut.fss.value)})"
+            assert n < 60000, f"{what}: the next job does not end (walker {int(fl.ws.value)}, fss {int(dut.fss.value)})"
         await ClockCycles(dut.clk, 3); await Timer(2, "ns")
         got, want = port.bytes(), expect(job, b, pk)
         assert sorted(got) == sorted(want), (f"{what}: the next job wrote {len(got)} bytes, not {len(want)}; "
@@ -197,7 +198,7 @@ async def quit_anywhere(dut):
         if job == "row_pk" and not pk:
             continue
         port = pic if job.startswith("row") else side
-        st = dut.ds if job.startswith("row") else dut.fss
+        state = (lambda: sum(int(x.value != 0) << i for i, x in enumerate((fl.ws, fl.r_act, fl.s_act, fl.w_act, fl.bready)))) if job.startswith("row") else (lambda: int(dut.fss.value))
         await program(0, pk)
         port.on = True
         cocotb.start_soon(port.run())
@@ -212,10 +213,10 @@ async def quit_anywhere(dut):
                 port.clear(); port.rng = random.Random(1000 + k); d0 = dict(done)
                 await begin(job, b)
                 await ClockCycles(dut.clk, k + 1); await Timer(2, "ns")
-                while job == "save" and k == length - 60 and int(st.value) != 15:   # its last state is one clock long: go there
+                while job == "save" and k == length - 60 and int(dut.fss.value) != 15:   # its last state is one clock long: go there
                     await RisingEdge(dut.clk); await Timer(2, "ns")
                 was = busy(job)
-                at = (job, int(st.value), int(port.s("awvalid").value), int(port.s("wvalid").value), bool(port.answers))
+                at = (job, state(), int(port.s("awvalid").value), int(port.s("wvalid").value), bool(port.answers))
                 seen[at] = seen.get(at, 0) + 1
                 dut.ctrl.value = 1
                 t0, hold = port.n, rng.choice((1, 2, 7))
@@ -234,7 +235,7 @@ async def quit_anywhere(dut):
                     await RisingEdge(dut.clk); await Timer(2, "ns")
                     n += 1
                     dut.ctrl.value = 1 if again and again <= n < again + 2 else 0
-                    assert n < 8000, f"{what}: never idle (state {int(st.value)}, {port.owed()} bursts owed)"
+                    assert n < 8000, f"{what}: never idle (state {state()}, {port.owed()} bursts owed)"
                 assert not port.owed() and not port.err, f"{what}: idle with {port.owed()} bursts owed; {port.err[:3]}"
                 assert port.n_aw <= naw + shown, f"{what}: {port.n_aw - naw - shown} new bursts after the reset"
                 assert port.n - max(port.last_b, t0) <= IDLE + hold, f"{what}: idle only {port.n - port.last_b} clocks after the last answer"
@@ -255,7 +256,11 @@ async def quit_anywhere(dut):
         await ClockCycles(dut.clk, 3)
     states = {j: sorted({s for jj, s, *_ in seen if jj == j}) for j in {x[0] for x in seen}}
     dut._log.info(f"states seen at a reset: {states}")
-    need = dict(row=set(range(8)), side=set(range(9)), save={0} | set(range(9, 16)))
+    # rows: which of the flush's parts were at work, a bit each (walker, reader, sender's addresses, its beats, answers owed): every part
+    # caught at work and idle with something else going on, and the answers alone
+    parts = {s for j, s, *_ in seen if j == "row"}
+    assert "row" not in JOBS or (16 in parts and all({bool(s >> i & 1) for s in parts if s} == {False, True} for i in range(5))), f"row: parts seen at a reset {sorted(parts)}"
+    need = dict(side=set(range(9)), save={0} | set(range(9, 16)))
     for j, want in need.items():
         if j not in JOBS:
             continue

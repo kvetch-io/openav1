@@ -215,8 +215,11 @@ bursts still to come. The flush's remaining beats carry no byte enables, so they
 offered goes out as it stands. DMA_STATUS bit 3 and FS_STATUS bit 0 stay up until the last answer and fall within 20 clocks of
 it. No row and no save is reported done, and an answer with an error in that time is nobody's error.
 
-The host must still wait for the two bits before it writes the next frame's plane registers: the beat on the channel takes
-its strobes from them.
+The picture's plane registers may be written at once after the reset: since K60-263 (`rtl/pic_flush.sv`) a beat carries its own
+strobes and addresses. Until then the beat on the channel took its strobes from those registers, and a host had to wait for
+DMA_STATUS bit 3 first. `HostDecoder.reset` still waits for both bits, for two reasons: it also serves images built from the
+older RTL, and the sideband / CDF writer (FS_STATUS bit 0) has not changed. The buffer given up must not be reused before
+bit 3 is 0.
 
 Tests: `tb/test_dec_host_quit.py` starts each writer alone and resets it at every clock of its work (or every nth), against a fast
 memory, one with a slow write channel and one with late answers, one case in three twice. It checks the handshake rules, that

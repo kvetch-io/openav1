@@ -10,6 +10,10 @@ field through the band registers, slot table and ref_frame_idx through 0x400 / 0
 cannot take (sb128, 4:4:4 / 4:2:2, several tile columns, intra block copy) and frames outside TS_FRAMES are
 decoded by the model only; a reference the RTL did not produce is loaded into the AXI memory at a slot address.
 TS_FS_POLL / TS_FS_POLLS: clocks between two reads of FS_STATUS at the frame's end (50) and how many of them (2000).
+TS_PIC_BERR=n: the first burst of the picture flush of the n-th frame decoded here is answered SLVERR; the frame's status and ERR bit 7 must show
+it, the picture must be whole all the same (the slave took the bytes), and the next frame must show nothing.
+TS_FLUSH_SLOW=1: a run with a slow picture write channel (TS_AXI_HOLD=m_rf_axi_:w=..) and refused reads (FL_RDSTALL); it fails unless in every frame the
+filter chain waited for a row of fb2's ring and reads of the flush were refused, by the RTL's own counters.
 TS_RD_BERR=n[,m]: every reference read of these frames (counted as decoded here) is answered SLVERR, with the right data, and
 there is no soft reset after them: ERR bit 4 must be up at the end of each of them and 0 at the end of the frame behind (AV1-21).
 TS_SV_BERR=n: the last write of the n-th frame's CDF save is answered SLVERR; ERR bit 9 must be up at that frame's end and
@@ -116,14 +120,16 @@ async def err_seq(ax, stats, when, err=None):
         assert seq == want, f"ERR around the frame start after a failed CDF save: {seq}, not {want}"
 
 
-async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, deblocked=None, blocks=None, visible=True):
+async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, deblocked=None, blocks=None, visible=True, pic_bad=False):
     """After frame_done: wait for the row flush, then the memory image against the model's final picture (the visible
     picture; an intrabc frame's flush holds the whole decoded MI area, its own copy source, visible=False)."""
     seq, layout, total = dma_regs(hdr, base, visible=visible)
     st = await ax.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, 40_000_000, tag)
-    assert not (st & DMA_ERR), f"{tag}: DMA error flag (DMA_STATUS 0x{st:08x})"
+    assert bool(st & DMA_ERR) == pic_bad, f"{tag}: DMA error flag (DMA_STATUS 0x{st:08x}), bad picture write: {pic_bad}"
     err = await ax.read(HR.R_ERR)                            # the frame's held error bits: a valid stream has none (AV1-21)
     err &= ~(1 << 8 if "TS_FS_BERR" in os.environ else 0)       # that run's own bad write: looked at when the sideband is done
+    assert bool(err >> 7 & 1) == pic_bad, f"{tag}: ERR 0x{err:x}, bad picture write: {pic_bad}"
+    err &= ~(1 << 7)
     if RD_BERR:
         want = 0x10 if stats["frames"] in RD_BERR else 0
         stats.setdefault("rd_err", []).append(hex(err))
@@ -685,6 +691,9 @@ async def dec_host_inter_vs_model(dut):
                 fs_seq, fsL = HR.fs_regs(th0, flush_base + 0x1800_0000, enable=not FS_OFF)
                 fs_last = fsL["seg_base"] + fsL["seg_rowb"] * th0.MiRows - 1      # the last byte of the last segment-id line
                 fs_bad = os.environ.get("TS_FS_BERR") == str(stats["frames"])
+                pic_bad = os.environ.get("TS_PIC_BERR") == str(stats["frames"])
+                flush_w.bad_write = flush_base if pic_bad else None
+                stats["pic_bad"] = stats.get("pic_bad", 0) + pic_bad
                 mem.bad_write, bad0 = (fs_last if fs_bad else None), mem.bad_writes
                 sv_bad = os.environ.get("TS_SV_BERR") == str(stats["frames"])
                 await write_seq(ax, fs_seq)
@@ -742,8 +751,15 @@ async def dec_host_inter_vs_model(dut):
             layout = None
             if not model_only:
                 await TH.pipe_finish(ax, tag)
-                layout = await flush_compare(ax, mem, th0, flush_base, planes, tag, stats, pre=pre, deblocked=frame["planes"],
+                hold_fc = int(dut.u_dec.rate_hold_fc.value)              # before the next frame start clears it
+                layout = await flush_compare(ax, mem, th0, flush_base, planes, tag, stats, pic_bad=pic_bad, pre=pre, deblocked=frame["planes"],
                                              blocks=[b for dd in decs for b in dd.blocks], visible=not th0.allow_intrabc)
+                if "TS_FLUSH_SLOW" in os.environ:
+                    refused, held = int(dut.fl_rd_stalls.value), flush_w.holds - stats.get("w_held", 0)
+                    stats["w_held"] = flush_w.holds
+                    print(f"TS_FLUSH_SLOW: {tag} bd{th0.BitDepth}: chain held by fb2's ring {hold_fc} clocks, reads of the flush refused {refused} clocks, write beats held {held} times", flush=True)
+                    assert hold_fc > 1000 and refused > 1000 and held > 100, f"TS_FLUSH_SLOW: {tag}: the ring was never full, or no read was refused"
+                    stats["slow_frames"] = stats.get("slow_frames", 0) + 1
                 fi_global += 1
                 stats["frames"] += 1
                 if PERF_CSV:
@@ -768,7 +784,7 @@ async def dec_host_inter_vs_model(dut):
                 assert bool(fst & HR.FS_WR_ERR) == fs_bad and mem.bad_writes - bad0 == fs_bad + sv_bad, \
                     f"{tag}: FS_STATUS 0x{fst:08x} after {mem.bad_writes - bad0} writes answered with an error (sideband {fs_bad}, CDF save {sv_bad})"
                 err = await ax.read(HR.R_ERR)
-                assert err & ~((1 << 9 if "TS_SV_BERR" in os.environ else 0) | (0x10 if RD_BERR else 0)) == fs_bad << 8, f"{tag}: ERR 0x{err:x}, bad sideband write: {fs_bad}"
+                assert err & ~((1 << 9 if "TS_SV_BERR" in os.environ else 0) | (0x10 if RD_BERR else 0)) == (fs_bad << 8 | pic_bad << 7), f"{tag}: ERR 0x{err:x}, bad sideband write: {fs_bad}, picture write: {pic_bad}"
                 stats["fs_bad"] = stats.get("fs_bad", 0) + fs_bad
                 if FS_OFF:
                     n_wr = sum(1 for a_ in range(fsL["mv_base"], fs_last + 1) if a_ in mem.mem)
@@ -845,6 +861,8 @@ async def dec_host_inter_vs_model(dut):
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
     # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
     assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
+    assert "TS_PIC_BERR" not in os.environ or (stats.get("pic_bad") == 1 and flush_w.bad_writes == 1), "TS_PIC_BERR: no picture write was answered with an error"
+    assert "TS_FLUSH_SLOW" not in os.environ or stats.get("slow_frames"), "TS_FLUSH_SLOW: no frame was decoded here"
     assert os.environ.get("TS_NEED_HOLD") != "1" or stats.get("hold_clocks"), "TS_NEED_HOLD: no superblock was held by the window, the count of their events shows nothing"
     assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
     assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"

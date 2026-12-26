@@ -165,7 +165,7 @@ def sources():
 async def start(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("in_valid", "in_eos", "in_data", "def_we", "rb_en", "rb_addr", "rb_sel", "tile_start", "hdr", "ihdr", "rh", "lh", "ch", "eng_mask", "col_start", "col_end", "lane_order",
-              "frame_start", "n_tile_cols", "h_buf", "fl_re", "h_plane", "h_x", "h_y", "mf_we", "sp_we", "flush_done", "ld_start",
+              "frame_start", "n_tile_cols", "h_buf", "fl_re", "h_plane", "h_x", "h_y", "sp_we", "flush_done", "ld_start",
               "ref_slot", "ref_planes", "ref_dims", "ref_scales", "ref_fmt16", "ref_pk10", "cur_pk10"):
         if hasattr(dut, s):
             getattr(dut, s).value = 0

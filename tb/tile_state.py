@@ -36,7 +36,7 @@ IDLE = {
     "u_mvm": "w_busy b_new",
     "u_blk": "st blk_done nb_k ctx_we rbc_we cf_start_b pal_clr pal_start_mi pal_start_tok blk_info "
              "mvm_we mvs_due ls_go tx_done nx_v tx_rdy tx_la_v",
-    "u_blk.u_mvs": "st gv done ctx_ok sg_v v1 v2 qa qv fq_v fq_n near_n tg_v x1_v x2_v x3_v z1 z2 z3", "u_blk.u_pal": "st done_mi done_tok", "u_lr": "st done lr_done",
+    "u_blk.u_mvs": "st gv done ctx_ok sg_v v1 v2 qa qv fq_v fq_n near_n tg_v xw_v x3_v zw", "u_blk.u_pal": "st done_mi done_tok", "u_lr": "st done lr_done",
 }
 KEPT = {
     # which tile, and where in it (its column bounds, g_two.cs_q / ce_q, are reloaded in every clock)

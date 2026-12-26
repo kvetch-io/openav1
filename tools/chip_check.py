@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--gb m=N,..] [--out FILE]
+"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--gb m=N,..] [--at-defaults] [--out FILE]
 
 The chip clock as a merge check (K60-189, WF-49; rule of 2026-12-05: every changed module gets a block-level
 Nangate45 synthesis before it goes on `next`). For the RTL modules <ref> changes against --base (default: the merge
@@ -47,8 +47,11 @@ Why before the repair, twice, and 4 % (K60-221, 2026-12-24):
 The parameters (WF-100, 2026-12-26): tools/chip_params.py elaborates dec_host at the chip configuration with TPE=2, once a
 commit and for each side by itself, since a change may add a parameter or pass another value. The report prints them.
 A module with several sets of parameters in the decoder (fc_plane: luma, chroma) is run once for every pair of sets, base
-and ref, that the same instance has on the two sides. A module the decoder does not contain, or whose parameters cannot
-be read, runs at its defaults and is marked NOT AT THE DECODER'S PARAMETERS in its row and in the last line.
+and ref, that the same instance has on the two sides. A module the decoder does not contain, or whose parameters are not
+numbers, runs at its defaults and is marked NOT AT THE DECODER'S PARAMETERS in its row and in the last line.
+When dec_host does not elaborate on a side the check aborts without a verdict (2026-12-26: 6138e7d broke the elaboration, and
+blocks were judged at their defaults, with that mark only). --at-defaults goes on all the same, marks and all: for a commit
+that cannot be elaborated.
 Until then every block ran at its defaults: recon_top, mc_lane and mc_filt without the decoder's options, tile_syntax with
 eight times its rows. That record (~/chip/check/numberings.tsv) and the figures in docs/ from before are not comparable.
 Figures in the record before that (~/chip/check/blocks.tsv) are after the repair: not comparable either.
@@ -80,12 +83,14 @@ WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
 # ramq reservations (GB): the block's peak in ramq's ledger x 1.4, 1 at least (2026-12-26). That is yosys; OpenROAD and
 # OpenSTA run after it in containers ramq does not count, and stay below it (recon_top 6.6 against 11.7 to 14.4).
 # The peaks are those of the RTL since a3b6b67. Before it (K60-234) CDEF took far more: fc_top 25.9 (now 8.4), fc_plane 17.7
-# (4.2), cdef_stream 15.7 (2.2). A check against an older commit gives them by hand: --gb fc_top=35,fc_plane=22,cdef_stream=20.
+# (4.2), cdef_stream 15.7 (2.2), cdef_row 14.4 (0.6). A check against an older commit gives them by hand:
+# --gb fc_top=35,fc_plane=22,cdef_stream=20,cdef_row=18.
 # A job killed at its ceiling (1.25 x the reservation) is queued once more by ramq itself, with 1.5 x the reservation.
-GB = {'cdef_row': 18, 'recon_top': 13, 'fc_top': 12, 'fc_plane': 6, 'itx2d': 6, 'itx_unr': 5, 'mc_filt': 4, 'mc_lane': 4,
-      'cdef_stream': 3, 'ipred': 3, 'tile_syntax': 3, 'blk_syntax': 2, 'blk_ctx': 2, 'lf_stream': 2, 'lr_stream': 2}
-GB.update(dict.fromkeys("""cdf_store cfl coef_rd edge_line ev_store fc_rstore frame_state_w lf_edge lf_feed lr_bstore lr_sgr_ab
-    lr_syntax lr_wiener_h lr_wiener_v msac mv_mem mv_stack pace_cnt pal_syntax rec_fifo sym_path sym_seq warp_setup""".split(), 1))
+GB = {'recon_top': 13, 'fc_top': 12, 'fc_plane': 6, 'mc_filt': 4, 'mc_lane': 4, 'cdef_stream': 3, 'ipred': 3, 'itx2d': 3,
+      'tile_syntax': 3, 'blk_syntax': 2, 'itx_unr': 2, 'lr_stream': 2}
+GB.update(dict.fromkeys("""blk_ctx cdef_row cdf_store cfl coef_rd edge_line ev_store fc_out fc_rstore frame_state_w lf_edge lf_feed
+    lf_filt lf_stream lr_bstore lr_sgr_ab lr_sgr_f lr_syntax lr_wiener_h lr_wiener_v mf_band mf_project mi_store msac mv_mem
+    mv_stack pace_cnt pal_syntax rec_fifo ref_fetch sr_stream sym_path sym_seq warp_setup""".split(), 1))
 GB_UNKNOWN = 4          # a block without a measured peak
 DEFAULTS = '(defaults)'
 NOT_AT = "NOT AT THE DECODER'S PARAMETERS"
@@ -235,6 +240,7 @@ def main():
     ap.add_argument('--second', choices=('always', 'if-worse'), default='always', help='when to run the second numbering')
     ap.add_argument('--gb', default='', help='memory reservations in place of the table: fc_top=35,fc_plane=22')
     ap.add_argument('--lib', default='nangate45')
+    ap.add_argument('--at-defaults', action='store_true', help='where dec_host does not elaborate, run the blocks at their default parameters')
     ARGS = a = ap.parse_args()
     GB.update((x.split('=')[0], float(x.split('=')[1])) for x in a.gb.split(',') if x)
     try:
@@ -272,6 +278,10 @@ def main():
     trees = {s: git('rev-parse', f'{s}:rtl') for s in (base, sha)}
     old, why_old = parameters(base, trees[base])
     new, why_new = parameters(sha, trees[sha])
+    failed = [f'{side}: {why}' for side, why in dict([(base, why_old), (sha, why_new)]).items() if why]
+    if failed and not a.at_defaults:
+        clean(); checkouts.clear()          # nothing has been started in them
+        abort('no parameters to run the blocks at (--at-defaults runs them at their defaults): ' + ' | '.join(failed))
     if not a.modules and old and new:       # the parameters both sides have, with other values
         moved = sorted({n[0] for p, n in new.items() if p in old and old[p][0] == n[0] and n[0] not in mods
                         and any(k in old[p][1] and old[p][1][k] != v for k, v in n[1].items())} - WHOLE)
@@ -286,9 +296,8 @@ def main():
         say(f"CHIP_CHECK {sha}: 0 modules, 0 slower")
         finish(0)
     say(f"parameters: dec_host at {' '.join(chip_params.config())}, elaborated on each side (tools/chip_params.py)")
-    for side, why in ((base, why_old), (sha, why_new)):
-        if why:
-            say(f"!! {side}: {why}")
+    for why in failed:
+        say(f"!! {why}")
     plan, notat = [], []                     # (row name, module, {side: parameters})
     for m in mods:
         vs = variants(m, old, new)

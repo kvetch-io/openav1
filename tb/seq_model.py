@@ -95,13 +95,16 @@ class SequenceState:
             if h.segmentation_enabled and slot.mi_rows == h.MiRows and slot.mi_cols == h.MiCols and slot.segment_ids is not None:
                 prev_seg = slot.segment_ids
         motion_field = self.motion_field_estimation(h) if (not h.FrameIsIntra and h.use_ref_frame_mvs) else None
-        return tm.FrameCtx(cdfs=cdfs, prev_segment_ids=prev_seg, motion_field=motion_field)
+        return tm.FrameCtx(cdfs=cdfs, prev_segment_ids=prev_seg, motion_field=motion_field,
+                           mf_saved=self.mf_saved if motion_field is not None else None,
+                           mf_dst=[self.relative_dist(h, h.order_hint, h.OrderHints[d]) for d in range(LAST_FRAME, ALTREF_FRAME + 1)] if motion_field is not None else None)
 
     # ---- 7.9 motion field estimation
     def motion_field_estimation(self, h):
         w8, h8 = h.MiCols >> 1, h.MiRows >> 1
         # the holes share one tuple (a 16K x 16K frame has 16M cells x 8 references; per-cell lists took 1 GB+ here)
         mf = [[[MF_HOLE] * w8 for _ in range(h8)] for _ in range(8)]
+        self.mf_saved = [[None] * w8 for _ in range(h8)]       # the same field as the RTL stores it: (saved mv, refOffset) or None
         lastIdx = h.ref_frame_idx[0]
         curGoldOrderHint = h.OrderHints[GOLDEN_FRAME]
         lastAltOrderHint = self.slots[lastIdx].saved_order_hints[ALTREF_FRAME]
@@ -147,6 +150,7 @@ class SequenceState:
                         projMv = self.mv_projection(mv, refToCur * dstSign, refOffset)
                         posValid, PosY8, PosX8 = self.block_position(h, x8, y8, dstSign, projMv)
                         if posValid:
+                            self.mf_saved[PosY8][PosX8] = (mv, refOffset)
                             for dst in range(LAST_FRAME, ALTREF_FRAME + 1):
                                 refToDst = self.relative_dist(h, h.order_hint, h.OrderHints[dst])
                                 mf[dst][PosY8][PosX8] = self.mv_projection(mv, refToDst, refOffset)
