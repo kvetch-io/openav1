@@ -1,6 +1,7 @@
 // Test wrapper: lr_stream with its boundary line store and the converter in front of it. The test sends the deblock
 // stage's blocks (wr_*) instead of answering the boundary port.
 module lr_stage_tb_top
+  import px_pkg::*;
   import syn_pkg::*;
   import lr_pkg::*;
 #(
@@ -26,7 +27,7 @@ module lr_stage_tb_top
     output logic            band_done,
     input  logic            in_valid,
     output logic            in_ready,
-    input  logic [95:0]     in_line,
+    input  logic [8*PW-1:0]     in_line,
     input  logic signed [8:0] in_y,
     output logic [1:0]      lrr_plane,
     output logic [SBW-1:0]  lrr_row, lrr_col,
@@ -38,21 +39,21 @@ module lr_stage_tb_top
     input  logic            wr_last_band,
     input  logic            wr_valid,
     output logic            wr_ready,
-    input  logic [191:0]    wr_blk,
+    input  logic [16*PW-1:0]    wr_blk,
     input  logic [CW-1:0]   wr_col,
     input  logic signed [6:0] wr_row,
     input  logic            out_hold,
     output logic            out_valid,
-    output logic [95:0]     out_line,
+    output logic [8*PW-1:0]     out_line,
     output logic [1:0]      out_n4,
     output logic [CW-1:0]   out_col,
     output logic signed [8:0] out_y
 );
     logic [SBW:0]   bl_k;
     logic [CW-1:0]  bl_col;
-    logic [383:0]   bl_rd;
+    logic [32*PW-1:0]   bl_rd;
     logic           bc_v, bc_last;
-    logic [95:0]    bc_line;
+    logic [8*PW-1:0]    bc_line;
     logic [8:0]     bc_tag;
     lr_stream #(.CW(CW)) u_lr (.*);
     lr_bconv #(.CW(CW)) u_bc (.clk, .rst, .ssx, .ssy, .band_start(wr_start), .row0(wr_row0), .n_blk(wr_n_blk), .last_band(wr_last_band),
