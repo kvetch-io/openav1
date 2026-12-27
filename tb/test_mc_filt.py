@@ -684,6 +684,8 @@ async def mc_filt_chase(dut):
         lead = rng.randint(1, 40) if run_first else 0
         wait = 0 if run_first else rng.choice([0, 1, 2, 3, rng.randint(4, 500)])
         gap = rng.choice([0.0, 0.0, 0.2, 0.6])
+        if warp and rng.random() < 0.4:
+            gap = 0.9            # a row takes the writer longer than an 8 x 8 takes the run: one across column 32 finds only the row's first octet written
         wtask = cocotb.start_soon(write_patch_chased(dut, pb, 0, seq, ref, refW, refH, x0, y0, ws["rw"] if warp else w, ws["rh"] if warp else h, rng, lead, gap, trim))
         for _ in range(wait):
             await RisingEdge(dut.clk)
