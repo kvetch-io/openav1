@@ -182,7 +182,7 @@ def solver_model(a, out):
     yosys("read_rtlil mut.il\nread_verilog -sv chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_nordff; async2sync\n"
           "setundef -undriven -zero; opt -fast; dffunmap; splitcells t:$dff; opt_clean -purge\nwrite_smt2 -wires chk.smt2\n", out / "smt.log")
     # Yosys' text has a function of the state for every signal; Query below writes them out a state at a time
-    decl, defs, nxt = {}, {}, {}
+    decl, defs, nxt, rom = {}, {}, {}, collections.defaultdict(list)
     for l in (out / "chk.smt2").read_text().splitlines():
         m = re.match(r"\((declare|define)-fun (\|[^|]*\|) \((?:\(state \|chk_s\|\)|\|chk_s\|)\) (.*)", l)
         n = re.match(r"  \(= (.*) \((\|chk#[^|]*\|) next_state\)\)", l)
@@ -197,8 +197,12 @@ def solver_model(a, out):
                 decl[m[2]] = t
         elif n:
             nxt[n[2]] = n[1]
+        elif c := re.match(r"  (\(= (?:\(bvand )?\(select )\((\|chk#\d+#0\|) state\)(.*?\))(?: ; .*)?$", l):
+            rom[c[2]].append((c[1], c[3]))                  # a memory's contents at the start
+    rom = {k: v for k, v in rom.items() if k[:-2] + "1|" not in defs}      # those nobody writes are tables: no part of the state
+    nxt = {k: v for k, v in nxt.items() if k not in rom}
     assert "|chk_n ok|" in defs and (nxt or not any(k in RESETS or k == "clk" for k in ins)), "the solver's model was not understood"
-    return dict(decl=decl, defs=defs, nxt=nxt, ins=ins, outs=outs, regs=sorted(nxt), sel=re.fullmatch(r"\((\|.*\|) state\)", defs["|chk_n mutsel|"][1])[1])
+    return dict(rom=rom, decl=decl, defs=defs, nxt=nxt, ins=ins, outs=outs, regs=sorted(nxt), sel=re.fullmatch(r"\((\|.*\|) state\)", defs["|chk_n mutsel|"][1])[1])
 
 
 class State:
@@ -211,7 +215,7 @@ class Query:
     """What a question needs and no more, each signal of each state a symbol of its own. Registers the copies share are ONE symbol and the
     fault's number is a constant, so what the fault does not touch is the same term twice and the solver has nothing to do for it."""
     def __init__(s, M):
-        s.M, s.lines, s.sym, s.asserts = M, [], {}, []
+        s.M, s.lines, s.sym, s.asserts, s.roms = M, [], {}, [], set()
 
     def direct(s, n, st):
         """(symbol, its type and text or None, the signals the text names)"""
@@ -220,6 +224,11 @@ class Query:
             t, body = M["defs"][n]; where = st
         else:
             t = M["decl"][n]
+            if n in M["rom"]:                               # one symbol for all clocks and both copies, and what it holds
+                y = f"{n[:-1]}@rom|"
+                if y not in s.roms:
+                    s.roms.add(y); s.lines.append(f"(declare-const {y} {t})"); s.asserts += [f"(assert {a}{y}{b})" for a, b in M["rom"][n]]
+                return y, None, []
             if n == M["sel"]:
                 return y, f"(define-fun {y} () {t} #b{st.fault:016b})", []
             if n in M["nxt"] and st.prev:
@@ -245,7 +254,7 @@ class Query:
             elif isinstance(text, tuple):
                 at = need[0][1].name if need else ""
                 s.lines.append(f"(define-fun {y} () {text[0]} " + re.sub(r"\((\|[^|]*\|) state\)", lambda m: s.sym[m[1], at], text[1]) + ")")
-            else:
+            elif text:
                 s.lines.append(text)
             s.sym[n, q.name] = y; todo.pop()
         return s.sym[name, st.name]

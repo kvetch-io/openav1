@@ -40,7 +40,7 @@ async def against_the_text(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     rng = random.Random(5)
     n = int(os.environ.get("IBC_N", "60000"))
-    count = {False: 0, True: 0}; longest = 0
+    count = {False: 0, True: 0}; longest = right = 0
     for i in range(n):
         if i % 40 == 0:
             sb128 = rng.randint(0, 1); sb = 32 if sb128 else 16
@@ -67,6 +67,8 @@ async def against_the_text(dut):
                 d = -abs(mv[k]) if room < 2048 or rng.random() < 0.6 else -8 * rng.randint(2048, room)
                 mv = [0, d] if k else [d, 0]
                 r, c = (r0, c1 - 1) if k else (r1 - 1, c0)
+                if k and r1 - r0 > 9 * sb + 32 and c1 - c0 > 640 and rng.random() < 0.8:      # to the right: nine superblock rows up the wavefront is that far on
+                    right += 1; r, c = r1 - 1, c0; mv = [-9 * sb * 32, rng.choice([16384, 16376, 16384 + (8 << rng.randint(0, 7))])]
         hc = rng.randint(0, 1)
         dut.r.value, dut.c.value, dut.bw4.value, dut.bh4.value, dut.has_chroma.value = r, c, bw4, bh4, hc
         dut.mv_row.value, dut.mv_col.value = mv[0], mv[1]
@@ -76,5 +78,5 @@ async def against_the_text(dut):
         got = not int(dut.bad.value)
         assert got == want, f"vector {i}: {mv} of a {bw4 * 4}x{bh4 * 4} block at mi {r}, {c}, tile {r0, r1, c0, c1}, sb128 {sb128}, ss {ssx}{ssy}, chroma {hc}: {'allowed' if got else 'refused'}, the text says {want}"
         count[want] += 1; longest = max(longest, *(abs(v) for v in mv)) if want else longest
-    assert min(count.values()) > n // 20 and longest == 16376, (count, longest)
-    dut._log.info(f"OK: {{ibc_valid: {n} vectors, {count[True]} allowed}}")
+    assert min(count.values()) > n // 20 and longest == 16376 and right, (count, longest, right)
+    dut._log.info(f"OK: {{ibc_valid: {n} vectors, {count[True]} allowed, {right} far to the right}}")
