@@ -19,29 +19,34 @@ rc=0
 # finish; rc is counted from the FAIL lines at the end. The suites were sequential from habit and from the days the
 # CPU ran hot; 22 of them took 3.4 h on a 64-thread machine (2026-11-11).
 PAR=${NIGHTLY_PAR:-1}
-slot() { [[ $PAR -gt 1 ]] || return 0; while (( $(jobs -rp | wc -l) >= PAR )); do sleep 2; done; }
+# Every suite asks the pool of tokens (below) at once, and the one with the longest process starts first (2026-12-27, WF-104).
+# Until then only PAR suites could be open at a time, in file order: in the night of 537943f the whole te4 clip (9,395 s) waited
+# 5,970 s for its turn and ran the last half hour alone.
 # NIGHTLY_PAR is also the number of simulator processes at a time (2026-11-26, WF-18 / WF-28). runsh starts a process per
 # shard inside its one suite slot (dec_inter: 17), so with only the suites counted a run could hold many more processes
 # than NIGHTLY_PAR and than the width ramq gave it. Each process (a run suite, a runsh build, a runsh shard) takes a token
 # from a pool of NIGHTLY_PAR before it starts and puts it back when it ends. A process never holds more than one token,
 # so the pool cannot deadlock. Without NIGHTLY_PAR, or with 1, the shards of a sharded suite run one after another, so the suite
-# takes the sum of their times (dec_inter: hours); until 2026-12-26 they all started at once. (A build still runs make -j4.) Since 2026-11-27 the waiter expecting the longest run takes
+# takes the sum of their times (dec_inter: hours); until 2026-12-26 they all started at once. Since 2026-11-27 the waiter expecting the longest run takes
 # the next token (tools/nightly_pool.sh), from the process times of earlier runs, which every run records in
 # logs/nightly-<tag>-times.txt (passed processes only, keyed by what they run: 2026-11-28, WF-31).
 source tools/nightly_pool.sh
 pool_init "$PAR" "logs/nightly-$tag-times.txt"
+te4="dec_host_te4 streams/inter/te4_tall_8bit.ivf"; : "${pool_expect["$te4"]:=9400}"      # one process, first also without a record
+[[ $PAR -gt 1 ]] && pool_hold
+[[ $PAR -gt 1 ]] && export TS_MAKE_JOBS=1          # a build under its token is one compiler, not four (tb/runner.py)
 source tools/nightly_inputs.sh        # a suite with a missing stream is a FAIL line naming it
 suites=()                             # every suite's name, run or not (only_ok)
 run() {
   suites+=("$1")
   [[ -n "${NIGHTLY_ONLY:-}" && ! "$1" =~ ${NIGHTLY_ONLY} ]] && return 0
-  if [[ $PAR -gt 1 ]]; then slot; local n="$1"; shift; ( if [[ "$1" == OK_NEED=* ]]; then k="$1"; shift; run_one "$n" "$k" TS_BUILD_TAG="$n" "$@"; else run_one "$n" TS_BUILD_TAG="$n" "$@"; fi ) & sleep 1
+  if [[ $PAR -gt 1 ]]; then local n="$1"; shift; ( if [[ "$1" == OK_NEED=* ]]; then k="$1"; shift; run_one "$n" "$k" TS_BUILD_TAG="$n" "$@"; else run_one "$n" TS_BUILD_TAG="$n" "$@"; fi ) &
   else run_one "$@"; fi
 }
 runsh() {
   suites+=("$1")
   [[ -n "${NIGHTLY_ONLY:-}" && ! "$1" =~ ${NIGHTLY_ONLY} ]] && return 0
-  if [[ $PAR -gt 1 ]]; then slot; local n="$1"; shift; ( runsh_one "$n" TS_BUILD_TAG="$n" "$@" ) & sleep 1
+  if [[ $PAR -gt 1 ]]; then local n="$1"; shift; ( runsh_one "$n" TS_BUILD_TAG="$n" "$@" ) &
   else runsh_one "$@"; fi
 }
 run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the suites whose name matches: reruns after a fix)
@@ -62,14 +67,15 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
   # OK_NEED=counter:n,.. (first word after the name): what the bench's own OK line must count (tb/features.py, AV1-27)
   if [[ $step_rc -eq 0 && -n "$okneed" ]]; then python3 tb/features.py --ok "$okneed" "$log" > "$log.need" 2>&1 || { step_rc=1; cat "$log.need" >> "$log"; }; rm -f "$log.need"; fi
   local rec_rc=$step_rc; grep -q "OK:" "$log" || rec_rc=1
+  local how="ran $(( $(date +%s) - t1 ))s, waited $(( t1 - t0 ))s"
   tok_put; record "$name" - $(( $(date +%s) - t1 )) $rec_rc
   if [[ $step_rc -eq 0 ]] && grep -q "OK:" "$log"; then
-    printf "PASS %-22s %5ss  %s\n" "$name" "$(( $(date +%s) - t0 ))" "$(grep -o 'OK: {.*}' "$log" | tail -1 | cut -c1-140)" >> "$out"
+    printf "PASS %-22s %5ss  %s  %s\n" "$name" "$(( $(date +%s) - t0 ))" "$how" "$(grep -o 'OK: {.*}' "$log" | tail -1 | cut -c1-140)" >> "$out"
   else
     local why
     if [[ $step_rc -eq 124 || $step_rc -eq 137 ]]; then why="TIMEOUT after ${NIGHTLY_STEP_TIMEOUT:-14400}s: $(grep -E '^\[rc\]' "$log" | tail -1 | cut -c1-120)"
     else why=$(grep -m1 'AssertionError\|%Error' "$log" | cut -c1-160); [[ -n "$why" ]] || why=$(grep -oE 'TESTS=[0-9]+ PASS=[0-9]+ FAIL=[1-9][0-9]*' "$log" | tail -1); fi
-    printf "FAIL %-22s %5ss  %s\n" "$name" "$(( $(date +%s) - t0 ))" "$why" >> "$out"
+    printf "FAIL %-22s %5ss  %s  %s\n" "$name" "$(( $(date +%s) - t0 ))" "$how" "$why" >> "$out"
     rc=1
   fi
 }
@@ -110,6 +116,7 @@ runsh_one() {
   local log="logs/nightly-$tag-$name.log" step_rc=0 first="${all[0]%@*}" t1
   tok_get "$(expect_build "$name" "${plan_key[@]}")"; t1=$(date +%s)
   env "${envs[@]}" TS_IVF="$first" TS_BUILD_ONLY=1 "${cmd[@]}" > "$log" 2>&1 || step_rc=$?
+  local waited=$(( t1 - t0 )); echo $(( $(date +%s) - t1 )) > "$pool/ran.$name"
   tok_put; record "$name" b $(( $(date +%s) - t1 )) $step_rc
   if [[ $step_rc -ne 0 ]]; then printf "FAIL %-22s %5ss  build: %s\n" "$name" "$(( $(date +%s) - t0 ))" "$(grep -m1 '%Error' "$log" | cut -c1-140)" >> "$out"; rc=1; return; fi
   local i pids=()
@@ -119,10 +126,11 @@ runsh_one() {
     ( tok_get "$(expect "$name" "${plan_key[i]}")"; t1=$(date +%s)
       timeout --signal=INT --kill-after=60 "${NIGHTLY_STEP_TIMEOUT:-14400}" env "${envs[@]}" TS_IVF="${plan_ivf[i]}" ${plan_frames[i]:+TS_FRAMES=${plan_frames[i]}} TS_TEST_DIR="$PWD/logs/shards/$tag-$name-$i" "${cmd[@]}" > "$log.$i" 2>&1; r=$?
       rec_rc=$r; grep -q "OK:" "$log.$i" || rec_rc=1
+      echo $(( $(date +%s) - t1 )) >> "$pool/ran.$name"
       tok_put; record "$name" "${plan_key[i]}" $(( $(date +%s) - t1 )) $rec_rc; exit $r ) &
     pids+=($!); sleep 2
   done
-  local fails=0 oks="" nf total=0 bad failed=""
+  local fails=0 how oks="" nf total=0 bad failed=""
   for ((i = 0; i < n; i++)); do
     bad=0
     wait "${pids[i]}" || bad=1
@@ -133,10 +141,11 @@ runsh_one() {
     [[ $bad -eq 1 ]] && failed="$failed,$i${plan_frames[i]:+@${plan_frames[i]%%,*}-${plan_frames[i]##*,}}"
     oks="$oks $i:${nf:-FAIL}"; total=$((total + ${nf:-0}))
   done
+  how=$(awk -v w="$waited" '{s += $1; if ($1 > m) m = $1} END {printf "ran %ds in %d processes, longest %ds, waited %ds", s, NR, m, w}' "$pool/ran.$name")
   local short=""
   if [[ $fails -eq 0 && -n "$need" ]]; then short=$(python3 tb/features.py "$need" $(for ((i = 0; i < n; i++)); do echo "$log.$i"; done) 2>&1) || { fails=1; failed="the sum"; [[ -n "$short" ]] || short="tb/features.py failed"; echo "$short" >> "$log"; }; fi
-  if [[ $fails -eq 0 ]]; then printf "PASS %-22s %5ss  OK: %d shards, frames per shard:%s (%d frames)\n" "$name" "$(( $(date +%s) - t0 ))" "$n" "$oks" "$total" >> "$out"
-  else local why; why=$(grep -h -m1 'AssertionError\|%Error\|fatal' "$log".[0-9]* | head -1 | cut -c1-150); [[ -z "$short" ]] || why=$(tail -1 <<< "$short" | cut -c1-300); printf "FAIL %-22s %5ss  %d of %d shards failed (%s): %s\n" "$name" "$(( $(date +%s) - t0 ))" "$fails" "$n" "${failed#,}" "$why" >> "$out"; rc=1; fi
+  if [[ $fails -eq 0 ]]; then printf "PASS %-22s %5ss  %s  OK: %d shards, frames per shard:%s (%d frames)\n" "$name" "$(( $(date +%s) - t0 ))" "$how" "$n" "$oks" "$total" >> "$out"
+  else local why; why=$(grep -h -m1 'AssertionError\|%Error\|fatal' "$log".[0-9]* | head -1 | cut -c1-150); [[ -z "$short" ]] || why=$(tail -1 <<< "$short" | cut -c1-300); printf "FAIL %-22s %5ss  %s  %d of %d shards failed (%s): %s\n" "$name" "$(( $(date +%s) - t0 ))" "$how" "$fails" "$n" "${failed#,}" "$why" >> "$out"; rc=1; fi
 }
 ARGON=$PWD/streams/argon/profile0_core/streams
 # identifiers used before their declaration: Verilator accepts them, Vivado makes implicit 1-bit nets (2026-11-09: mc_filt's
@@ -504,6 +513,7 @@ GIVFS=$(for s in inter2a_8bit inter_scaled_8bit inter_scaled2_8bit; do echo -n "
 # dec_host_band carry the difference-weighted ones). A re-encoded stream that lost them fails here, not silently.
 run mask_census        bash -c 'python3 tools/mask_census.py --min wedge=100,ii_smooth=200,ii_wedge=200 streams/inter/inter_wedge_8bit.ivf && python3 tools/mask_census.py --min wedge=30,diff0=4,diff1=5,ii_smooth=25,ii_wedge=20,obmc=130 streams/inter/inter_masks_10bit.ivf && python3 tools/mask_census.py --min diff0=200,diff1=150 streams/inter/mf_tall_8bit.ivf streams/inter/mf_tall128_8bit.ivf streams/inter/mf_tall1c_8bit.ivf && echo "OK: {mask_census: the mask streams hold their blocks}" || { echo "%Error: a mask stream has too few masked blocks"; exit 1; }'
 runsh dec_inter          TS_NEED=scaled:200,wedge:95,diffwtd:6,ii_smooth:170,ii_wedge:170,obmc:120,distance:45,local_warp:600,global_warp:30,bd10:3 SHARDS=3 TS_STAGE=recon TS_IVF="$GIVFS" python tb/runner.py dec_top test_dec_inter
+[[ $PAR -gt 1 ]] && pool_open
 wait
 only_ok "${suites[@]}"
 [[ $PAR -gt 1 ]] && rc=$(( $(grep -c '^FAIL' "$out") > 0 ? 1 : 0 ))

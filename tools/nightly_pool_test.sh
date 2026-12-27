@@ -76,4 +76,16 @@ rm -rf "$pool"; pool_init 1 logs/nightly-one-times.txt; trap 'rm -rf "$d" "$pool
 : > events; job a 1 1 & job b 1 1 & job c 1 1 & wait
 max=$(sort -k3,3n events | awk '$1 == "get" {n++} $1 == "put" {n--} n > m {m = n} END {print m}')
 check "PAR=1: one at a time" "$max $(grep -c '^get' events) $(cat "$pool/free")" "1 3 1"
+# WF-104: a held pool gives nothing until every waiter is there, then the longest goes first though it asked last
+: > events; pool_hold; job short 5 0 & sleep 0.3; job mid 7000 0 & sleep 0.3; job new "$(expect nosuch -)" 0 & ( sleep 3; job long 9400 0 ) &
+sleep 1.5; check "held: nobody runs" "$(grep -c . events)" 0
+pool_open; wait
+check "opened: longest first, unknown before the known shorter ones" "$(awk '$1 == "get" {print $2}' events | tr '\n' ' ')" "long new mid short "
+# NIGHTLY_TIMES: files read before the ones in logs/; a missing one is no error
+mkdir far; printf 'faronly - 33\nw50 - 7\n' > far/t.txt
+check "NIGHTLY_TIMES: older than logs/" "$(rm -rf "$pool"; NIGHTLY_TIMES="far/t.txt far/none.txt" pool_init 1 logs/nightly-far-times.txt; echo "$(expect faronly -) $(expect w50 -)"; rm -rf "$pool")" "33 1"
+# the main shell is killed: what waits for a token ends by itself
+( bash -c 'source "$0"; pool_init 1 logs/nightly-dead-times.txt; pool_hold; for i in 1 2 3; do ( echo $BASHPID >> waiters; tok_get 5; echo got >> waiters ) & done; sleep 1.5; echo "$pool" > deadpool; kill -KILL $$' "$pool_sh" ) 2> /dev/null
+sleep 2.5; n=0; for x in $(cat waiters); do kill -0 "$x" 2>/dev/null && n=$((n + 1)); done
+check "main shell killed: waiters left, of 3" "$n $(grep -c '^[0-9]' waiters) $(grep -c got waiters)" "0 3 0"; rm -rf "$(cat deadpool)"
 [[ $fail -eq 0 ]] && echo "nightly_pool_test: PASS" || { echo "nightly_pool_test: FAIL"; exit 1; }
