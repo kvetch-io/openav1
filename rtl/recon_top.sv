@@ -310,14 +310,8 @@ module recon_top
     logic [5:0]  bw4, bh4;
     logic        av_u, av_l, av_uc, av_lc;
     logic        ftq_y [0:NBQ-1], ftq_uv [0:NBQ-1];         // intra filter type per plane class, per block slot (step 1)
-    logic        ft_y, ft_uv;                              // the transform FSM's view: its block's
-    assign ft_y = ftq_y[tx_slot]; assign ft_uv = ftq_uv[tx_slot];
-    // the transform FSM's neighbour availability, from its block (the block FSM may already hold the next block)
-    // Computed for every slot's record and selected by tx_slot last (timing, K60-163 run 23): bt = bq[tx_slot] at the
-    // front put the select bit (tx_slot, fan-out 349) at the head of a 22-level path cur_slot -> is_inside -> have_l /
-    // have_a -> the frame memory's request address, within 0.1 ns at 90 MHz in u200-sfq90-9b791f3 (0.079 ns). The
-    // same values: tav_* of bq[p] for every slot p, then the tx_slot select.
-    logic        tav_u, tav_l, tav_uc, tav_lc;
+    // The neighbour availability of every slot's record; the edge loader selects its block's by ld_slot last (timing, K60-163
+    // run 23: the select at the front of is_inside headed a 22-level path to the frame memory's request address).
     logic        tavp_u [0:NBQ-1], tavp_l [0:NBQ-1], tavp_uc [0:NBQ-1], tavp_lc [0:NBQ-1];
     always_comb begin
         for (int p = 0; p < NBQ; p++) begin
@@ -332,7 +326,6 @@ module recon_top
                 if (hdr.ssx && w4 == 6'd1) tavp_lc[p] = is_inside(bq[p].r, bq[p].c - MIW'(2));
             end
         end
-        tav_u = tavp_u[tx_slot]; tav_l = tavp_l[tx_slot]; tav_uc = tavp_uc[tx_slot]; tav_lc = tavp_lc[tx_slot];
     end
     always_comb begin
         bw4 = num4x4w(b.bsize); bh4 = num4x4h(b.bsize);
