@@ -438,7 +438,14 @@ proven only by the `dec_host` suites**, and they need the streams below.
 
 **Clocks** (measured, `dec_host` as the chip but for `FBX=10 FBY=10 TPE=1`, card-like memory). Before is 7922405; step 4 is 200e226; step 5 is a80e6cc.
 
-@@CLOCKS@@
+| stream | frames | before → after step 4, 5 and the blend split |
+|---|---:|---|
+| `ibc_b64`, `ibc_b128` (block copy) | 2 | 168,123 and 271,422: the same |
+| OBMC, wedge, inter-intra, 10-bit masks | 12 | the same in every frame |
+| warp, 128-line segments, Argon test8854 | 10 | the same in every frame |
+| `te4_tall` (four tile engines) | 2 | the same in every frame |
+
+All 26 pictures are identical. The window's hold had cost 7 clocks in one frame of `te4_tall`; without it the other holds take them.
 
 **FPGA** (measured, 4K, U250 part; before: the decoder's synthesis in image b32, ca21e6b; after: out of context, a80e6cc)
 
@@ -449,7 +456,20 @@ proven only by the `dec_host` suites**, and they need the streams below.
 
 The store is block RAM (256 RAMB36 and 768 RAMB18). Its timing is met after synthesis; it has not been placed.
 
-@@MEM@@
+**Memory and gates of the whole decoder** (Nangate45 synthesis, 4K; before is c484875, after is 75362db)
+
+| SRAM, Mbit | before | after | |
+|---|---:|---:|---|
+| fb0 | 70.78 | 0 | this ticket |
+| fb2, the filtered picture's window | 42.47 | 42.47 | |
+| `fc_rstore` | 18.87 | 18.87 | |
+| tile engines | 30.11 | 11.00 | other tickets between the two commits |
+| the rest | 17.18 | 17.18 | |
+| **total** | **179.40** | **89.52** | |
+
+Logic went from 7.466 to 7.059 M NAND2 and from 370,171 to 333,153 flip-flops, other tickets included. fb0's own logic was about 364 kNAND2 and
+36,384 flip-flops (its eight memories synthesised alone). The slowest path of the decoder needs 2.368 ns, 2.319 before. It is in the inverse transform,
+whose RTL is the same; probably the mapping.
 
 ### The crossing from the row store to reconstruction (K60-256)
 
@@ -479,7 +499,31 @@ store's own array. The whole decoder was expected to need about 0.13 ns more tha
   8,657 NAND2, 272 and 400 flip-flops.
 - Registering the product instead leaves 1.14 ns in the read clock and costs 780 NAND2.
 
-@@SPLIT@@
+**Measured with the split** (the same block synthesis, memory delay by size, no wires, two cell numberings)
+
+| | before | after |
+|---|---:|---:|
+| store's memories to the blend | 1.99 / 2.06 ns | 1.23 / 1.23 ns |
+| with 0.94 ns for the crossing and the 0.13 ns above (computed) | 3.13 ns | 2.30 ns |
+| `recon_top` alone, needed (`chip_check`) | 2.25 / 2.30 ns | 2.29 / 2.29 ns |
+| `recon_top`, kNAND2 / flip-flops | 2,409 / 97,443 | 2,408 / 97,523 |
+
+The intra edges now need the most of all readers, 1.27 ns, or 2.34 ns with the same two additions.
+
+**In the whole decoder** (75362db, these paths timed alone, no wires): the store's memories to reconstruction need 1.24 ns with memory delay by size (1.13 with
+every memory the same), against 1.23 (1.13) in the block. So the 0.13 ns added above for the whole decoder does not appear, and with the crossing it is
+2.18 ns. The writes from reconstruction reach the store after 1.34 ns.
+
+**Pictures and clocks of the split** (75362db against a80e6cc): 42 frames of eight streams, the same in every frame. Groups of four samples
+blended in the seven that have such blends:
+
+| | OBMC above | OBMC left | inter-intra DC | V | H | smooth | wedge |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 8 bit | 608 | 752 | 24 | 336 | 504 | 168 | 1,416 |
+| 10 bit | 7,264 | 10,376 | 456 | 528 | 816 | 192 | 2,136 |
+
+**Planted fault** (`+sh_fault=9`, the carry dropped): the comparison in `recon_top` stops the run at the first blend. With that comparison off, the
+picture comparison catches it in the OBMC, the inter-intra and the 10-bit masks stream.
 
 **What it was compared with**
 
