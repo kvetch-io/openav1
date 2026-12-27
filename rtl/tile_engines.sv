@@ -262,11 +262,11 @@ module tile_engines
 `ifndef SYNTHESIS
         assign e_blk_rec[e] = u_ts.blk_rec;
         // what the event store holds of the last record is the engine's record
-        logic ck_h, ck_v;
+        logic ck_r1, ck_r2;
         always_ff @(posedge clk) begin
-            ck_h <= !rst && !e_start[e] && e_blk_info[e]; ck_v <= !rst && !e_start[e] && ck_h;
+            ck_r1 <= !rst && !e_start[e] && e_blk_info[e]; ck_r2 <= !rst && !e_start[e] && ck_r1;
             if (!rst && e_blk_info[e] && e_pal[e] != (e_blk_rec[e].pal_y != 4'd0 || e_blk_rec[e].pal_uv != 4'd0)) $fatal(1, "tile_engines: engine %0d: palette sizes not in the block record's first half", e);
-            if (!rst && ck_v && {u_es.u_br0.g_b.mem[u_es.bwp - 1'b1], u_es.u_br1.g_b.mem[u_es.bwp - 1'b1]} != e_blk_rec[e]) $fatal(1, "tile_engines: engine %0d: the stored block record is not the engine's", e);
+            if (!rst && ck_r2 && {u_es.u_br0.g_b.mem[u_es.bwp - 1'b1], u_es.u_br1.g_b.mem[u_es.bwp - 1'b1]} != e_blk_rec[e]) $fatal(1, "tile_engines: engine %0d: the stored block record is not the engine's", e);
         end
 `endif
         assign q_any[e] = h_valid[e] || s_any[e];
