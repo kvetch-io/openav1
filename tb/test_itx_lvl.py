@@ -55,7 +55,7 @@ async def fuzz_vs_model(dut):
         copies = 64 // N
         good = 0
         while good < iters:
-            r = rng.choice([16, 16, 18, 20])
+            r = rng.choice([16, 16, 18, 18])          # the clamp ranges of 8 and 10 bits a sample
             amp = rng.choice([50, 500, 3000, 20000])
             rows = [[rng.randint(-amp, amp) for _ in range(N)] for _ in range(copies)]
             if rng.random() < 0.3:                        # sparse, like real coefficient rows

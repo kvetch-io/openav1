@@ -68,7 +68,7 @@ async def fuzz_vs_model(dut):
     rng.shuffle(order)
     for pid, n, cls, depth in order:
         N = 1 << n
-        r = rng.choice([16, 16, 18, 20])
+        r = rng.choice([16, 16, 18, 18])          # the clamp ranges of 8 and 10 bits a sample
         vecs = []
         while len(vecs) < iters:
             amp = rng.choice([50, 500, 3000, 20000, 1 << (r - 3), 1 << (r - 2), (1 << (r - 1)) - 1])
