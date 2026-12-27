@@ -81,7 +81,7 @@ TOL = 0.04
 WORSE = 0.01            # --second if-worse: the first numbering's loss, in ns or gates, that asks for the second
 WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
 # ramq reservations (GB): the block's peak in ramq's ledger x 1.4, 1 at least (2026-12-26). That is yosys; OpenROAD and
-# OpenSTA run after it in containers ramq does not count, and stay below it (recon_top 6.6 against 11.7 to 14.4).
+# OpenSTA run after it in containers, whose memory ramq counts too since WF-86, and stay below it (recon_top 6.6 against 11.7 to 14.4).
 # The peaks are those of the RTL since a3b6b67. Before it (K60-234) CDEF took far more: fc_top 25.9 (now 8.4), fc_plane 17.7
 # (4.2), cdef_stream 15.7 (2.2), cdef_row 14.4 (0.6). A check against an older commit gives them by hand:
 # --gb fc_top=35,fc_plane=22,cdef_stream=20,cdef_row=18.
