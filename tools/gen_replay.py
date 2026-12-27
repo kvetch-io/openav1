@@ -87,7 +87,7 @@ port_dims = {}
 kind = width = None; signed = False
 stype = None
 for decl in strip(ports).split(','):
-    d = decl.strip()
+    d = re.sub(r'(?<![=!<>])=(?!=).*$', '', decl, flags=re.S).strip()        # a port's default value is not part of its shape (WF-83)
     if not d: continue
     # packed dimensions may be several ([2:0][5:0]: the filter chain's per-plane ports); the harness holds them as one
     # vector, the funcsim netlist has one port per element of the outer dimensions (\\bk_row[2] , width of the last one)

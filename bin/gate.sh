@@ -18,6 +18,8 @@
 #     Each recording's ports are counted (tools/gate_vec_census.py): an option that is on must show in at least one
 #     shard (RCH2: reads on m_rf2_axi; PK10: reference reads under a packed REF_CFG), ITX_UNROLL by its module in the
 #     netlist, else abort;
+#   - Synth 8-7032 (part writes of unequal width, which Vivado can wire to the wrong enables): abort, but for itx2d's memory,
+#     whose write enables are read in the netlist (tools/ram_we_check.py);
 #   - SB128 and the part are the image's too (WF-45, run 26): fpga/u200/build.tcl's 'set sb128' and 'set part' are read
 #     here, so the gate synthesises for the U200 (until then the K26, synth.tcl's default) with SB128 as the image has it;
 #   - the recordings run against the card-like memory (TS_AXI_LAT=48 TS_AXI_OUT=16): up to 16 reads in flight, which only the
@@ -162,11 +164,15 @@ esac; done
 # answers from the ledger, or 3 for a synth ramq never ran, and SYNTH_DONE in the log decides.
 $HOME/ramq/bin/ramq wait gate-synth-$PFM >> $L 2>&1; SRC=$?
 grep -q SYNTH_DONE $S/vivado.log 2>/dev/null || { echo "synth ended (ramq wait rc=$SRC) without SYNTH_DONE: $(grep -m1 -iE '^ERROR' $S/vivado.log 2>/dev/null | cut -c1-200) $(grep -E '^ramq: ' ~/openav1-synth/launch-$PFM.log | tail -1 | cut -c1-200)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
+# a memory whose part writes Vivado may have wired to the wrong enables (WF-83: 32 such warnings stood unread in gate b23's log, and
+# the netlist was wrong): stop before the netlist build; itx2d's own are checked in the netlist below
+$BIN/../tools/ram_we_check.py --log $S/vivado.log >> $L 2>&1 || { echo "ABORT: Synth 8-7032 on a memory whose write enables no check reads (tools/ram_we_check.py)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "synth pfm done $(date -u +%H:%M): $(grep -E '^\| CLB LUTs' $S/util.rpt | awk -F'|' '{print $3}' | tr -d ' ') LUT, URAM $(grep -E '^\| URAM' $S/util.rpt | awk -F'|' '{print $3}' | tr -d ' '); synth 8-6014/6901/8895/4767: $(grep -cE "Synth 8-(6014|6901|8895|4767)" $S/vivado.log)" >> $L
 cd $G
 printf "open_checkpoint %s\nwrite_verilog -force -mode funcsim %s/$BLK.v\nexit\n" "$S/post_synth.dcp" "$G" > fs_pf.tcl
 vivado -mode batch -nojournal -nolog -source fs_pf.tcl > fs_pf.log 2>&1 || { echo "funcsim failed" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "funcsim $(wc -l < $BLK.v) lines $(date -u +%H:%M)" >> $L
+$BIN/../tools/ram_we_check.py $BLK.v >> $L 2>&1 || { echo "ABORT: itx2d's transpose memory has wrong write enables in the netlist" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 NUNR=$(grep -cE "^module itx_unr(__\w+)?\b" $BLK.v)
 case " $FEAT " in *" ITX_UNROLL=1 "*) [ "$NUNR" -gt 0 ] || { echo "ABORT: ITX_UNROLL is on and the netlist has no itx_unr module" >> $L; echo PF_GATE_ABORT >> $L; exit 1; };;
   *) [ "$NUNR" = 0 ] || { echo "ABORT: ITX_UNROLL is off and the netlist has an itx_unr module" >> $L; echo PF_GATE_ABORT >> $L; exit 1; };; esac
@@ -176,7 +182,7 @@ echo "netlist: v_hold driven; constant-tied input pins of u_mc: $(awk '/^  mc_fi
 OPT=$VOPT J=$VJ ~/vgate/vgate_build.sh $BLK $G/$BLK.v $G/replay_dec_host9fc.sv $VTHR > $G/vg_build.out 2>&1
 grep -q BUILD_RC=0 ~/vgate/$BLK/build.log || { echo "verilator build failed: $(grep -m1 '%Error' ~/vgate/$BLK/build.log | cut -c1-160)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "verilator build done $(date -u +%H:%M): $(grep -E '^real' ~/vgate/$BLK/build.log | tr '\n' ' ')" >> $L
-for T in $shards; do ( $HOME/ramq/bin/ramq run vreplay --name vr-$T -- ~/vgate/vgate_run.sh $BLK $G ${T}_vec.hex +fminit=zero > run_$T.log 2>&1 ) & sleep 2; done
+for T in $shards; do ( $HOME/ramq/bin/ramq run vreplay --name vr-$T -- bash -c 'set -o pipefail; ~/vgate/vgate_run.sh "$@" | tee /dev/stderr | grep -c ", 0 mismatches -> PASS" > /dev/null' _ $BLK $G ${T}_vec.hex +fminit=zero > run_$T.log 2>&1 ) & sleep 2; done
 wait
 echo "replays done $(date -u +%H:%M)" >> $L
 for T in $shards; do echo "$T: $(grep -E '^REPLAY|^wall' run_$T.log | tr '\n' ' ' | cut -c1-200)" >> $L; done

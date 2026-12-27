@@ -36,8 +36,11 @@ rm -f $B/dump.vcd $G/raw.hex
 S=~/openav1-synth/$blk-bg; rm -f $S/vivado.log $S/post_synth.dcp      # an earlier run's would be replayed after a failed synthesis
 SYNTH_PART=xcu200-fsgd2104-2-e synth/vivado/run.sh -t $blk 11 11 bg > $G/synth.log 2>&1; rc=$?
 [ $rc = 0 ] && grep -q SYNTH_DONE $S/vivado.log && [ -f $S/post_synth.dcp ] || abort "synth rc=$rc: $(grep -hm1 -iE '^ERROR' $S/vivado.log $G/synth.log 2>/dev/null | cut -c1-200)"
+$BIN/../tools/ram_we_check.py --log $S/vivado.log >> $L 2>&1 || abort "Synth 8-7032 on a memory whose write enables no check reads (tools/ram_we_check.py)"
 echo "synth rc=$rc $(grep -E '^\| CLB LUTs' $S/util.rpt | awk -F'|' '{print $3}' | tr -d ' ') LUT; 8-4767: $(grep -c 'Synth 8-4767' $S/vivado.log); 8-6901: $(grep -c 'Synth 8-6901' $S/vivado.log)" >> $L
 [ -n "${BLK_RTL:-}" ] || echo "RTL control: none (BLK_RTL not given)" >> $L
 $BIN/../tools/gate_block.sh $blk bg $S/post_synth.dcp vec.hex $(for f in ${BLK_RTL:-}; do echo -n "$W/rtl/$f.sv "; done) >> $L 2>&1 || abort "gate_block.sh failed"
+# itx2d's own (WF-83)
+if grep -q "Synth 8-7032" $S/vivado.log; then $BIN/../tools/ram_we_check.py $G/${blk}_bg.v >> $L 2>&1 || abort "itx2d's transpose memory has wrong write enables in the netlist"; fi
 want=1; [ -n "${BLK_RTL:-}" ] && want=2
 if [ "$(grep -cE "^(RTL control|netlist)( \(verilator\))?: REPLAY .* 0 mismatches -> PASS" $L)" = $want ]; then echo BLK_GATE_DONE >> $L; else echo BLK_GATE_FAILED >> $L; exit 1; fi

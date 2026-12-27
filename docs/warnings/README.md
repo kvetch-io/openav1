@@ -62,10 +62,11 @@ The rest is read on the first build without the cut-off; the waivers are by sign
 
 ### Decoder: the kinds that can hide a fault
 
-- **Synth 8-7032**, byte-write pattern on a 38-bit memory (32): `itx2d` `g_bank[b].mem`, two halves with a write enable each. This
+- **Synth 8-7032**, byte-write pattern on a 34-bit memory (32; 38 bits in this image, before 10-bit samples only): `itx2d` `g_bank[b].mem`, two parts with a write enable each. This
   kind was a wrong circuit once (WF-83), and the repaired memory draws the same line. So the waiver rests on the netlist, not on the
   message: `tools/ram_we_check.py <build dir>` reads the write enable of every bit (32 banks, 0 wrong on this image; it fails on a
-  netlist with one enable changed).
+  netlist with one enable changed). The gate and the block gate stop at this warning on any other memory (`--log`), and on wrong
+  enables of this one.
 - **Synth 8-6014**, unused register removed: profiling counters only test benches read (`perf_st`, `perf_sym`), variables local to a
   clocked block, fields of a stored record that this reader does not use. `msac` `resp_valid` is removed because `s1_v` is the same
   register: all four engines in the netlist drive the port from `s1_v_reg`.

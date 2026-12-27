@@ -3,7 +3,7 @@
 # an ERROR is never waived. Read 2026-12-25 on u250-k8b29m90-32dbc94 (165 of 165 clips bit-exact on the card).
 
 # ---- decoder: kinds that can hide a wrong circuit (README, "Decoder: the kinds that can hide a fault")
-decoder  Synth 8-7032   ^RAM "g_bank\[\d+\]\.mem_reg" have possible Byte Write pattern, however the data width \(38\)   # itx2d's transpose memory: a write enable a bit since 2026-12-22; tools/ram_we_check.py proves the netlist's enables
+decoder  Synth 8-7032   ^RAM "g_bank\[\d+\]\.mem_reg" have possible Byte Write pattern, however the data width \(34\)   # itx2d's transpose memory: a write enable a bit since 2026-12-22; tools/ram_we_check.py proves the netlist's enables
 decoder  Synth 8-6014   ^Unused sequential element perf_(st|sym)_reg\[\d+\] was removed.*rtl/(coef_rd|blk_syntax)\.sv   # simulation profiling counters, read by the test benches only
 decoder  Synth 8-6014   ^Unused sequential element ent_[aq]_reg\[(is_intrabc|skip_mode|comp_group_idx|compound_idx|interp0|interp1|seg_pred)\] was removed.*rtl/mv_stack\.sv   # fields of the stored block record the MV search does not use
 decoder  Synth 8-6014   ^Unused sequential element ent_q_reg\[mv1?_(row|col)\] was removed.*rtl/mv_stack\.sv   # the MVs go on as lp_r0 .. lp_c1, lowered in the same clock
