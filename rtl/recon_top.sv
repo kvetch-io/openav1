@@ -1791,7 +1791,8 @@ module recon_top
     // registers, so the counters hang off nothing that is timing-critical.
     // an intra block's residual is added on the way out of the predictor or CfL (K60-274; the assignments are below)
     logic t_dir;                                           // t is one: set in R_SETUP
-    logic dir_ov, dir_last, dir_ok, dir_wait;              // a run of it leaves; the last one, whose residual is read now
+    logic t_rb;                                            // t is an intra block that is read back after all (chosen as its prediction starts)
+    logic dir_ov, dir_last, dir_ok, dir_go, dir_wait;              // a run of it leaves; the last one, whose residual is read now
     logic [31:0] perf_rs [0:31];
     logic [31:0] perf_bst [0:31];
     logic [4:0]  perf_rs_q, perf_bst_q;
@@ -1917,13 +1918,43 @@ module recon_top
     // the oldest finished residual is t's: blocks finish in the order they are added
     assign x_rdy   = (x_done_n != 2'd0) || itx_done;
     // Intra blocks (K60-274): the residual is added to the prediction as it leaves the predictor or CfL, so the block is
-    // written once and not read back. The prediction starts when the residual is there (dir_ok). Blocks predicted into the
-    // picture (motion compensation, block copy, palette) are still read back by R_ADD: straight from R_SETUP when their
-    // residual is there. (In these states x_rdy is t's own residual: a block with coefficients is started at its take at
-    // the latest, a palette block's when its colour map has been read.)
+    // written once and not read back (t_dir). That needs the residual to be there as the predictor or CfL starts (dir_ok).
+    // If it is late, two ways are left: wait for it, or predict beside the transform, write the prediction as it is and have
+    // R_ADD read it back (t_rb). Waiting costs what is left of the residual's time, reading back the add's clocks: a block
+    // waits if the residual comes sooner (x_soon). A small block that meets an idle reconstruction is read back (its
+    // residual was started at its take; waiting would cost up to 72 clocks), a large one waits (an add of 64x64: 256 clocks).
+    // Blocks predicted into the picture otherwise (motion compensation, block copy, palette) always go through R_ADD:
+    // straight from R_SETUP when their residual is there. (In these states x_rdy is t's own residual: a block with
+    // coefficients is started at its take at the latest, a palette block's when its colour map has been read.)
     assign dir_ov   = (rs == R_IP_W && ip_ov) || (rs == R_CFL_W && cl_ov);
     assign dir_last = t_dir && !tx_none && ((rs == R_IP_W && ip_done && !is_cfl) || (rs == R_CFL_W && cl_done));
     assign dir_ok   = tx_none || x_rdy;
+    // What is left of the residual's time. From its start to itx_done a block takes at most
+    //   its coefficients (one popped a clock) + 5 (xs: two clocks until the last one is through, X_DQ_LAST, X_DQ_LAST2, the start register)
+    //   + min(height, 32) + levels + 2 (itx2d's row pass: a row a clock, the engine's levels, the end of the pass)
+    //   + 1 (S_GSZ) + width + levels + 1 (the column pass; done rises in the clock before its last store),
+    // levels as in itx_unr: 2, 5, 7, 8, 10 at most for 4, 8, 16, 32, 64 (DCT 2, 4, 6, 8, 10, ADST8 5, ADST16 7; itx_row counts as
+    // one). Fewer rows with coefficients and the two shortcuts only make it shorter. x_left counts down from the coefficients,
+    // the rest is in the block's threshold. It decides about clocks only: a block that waits waits until x_rdy.
+    logic signed [11:0] x_left, t_thr;
+    logic        x_soon;
+    function automatic logic signed [11:0] itx_k(input logic [4:0] z);       // the bound without the coefficients
+        logic [6:0] zw, zh;
+        zw = tx_width(z); zh = tx_height(z);
+        itx_k = 12'sd9 + $signed(12'(zw)) + $signed(12'(zh[6] ? 7'd32 : zh)) + itx_lv(zw) + itx_lv(zh);
+    endfunction
+    function automatic logic signed [11:0] itx_lv(input logic [6:0] n);
+        itx_lv = n[6] ? 12'sd10 : n[5] ? 12'sd8 : n[4] ? 12'sd7 : n[3] ? 12'sd5 : 12'sd2;
+    endfunction
+    function automatic logic signed [11:0] rb_thr(input logic [4:0] z);      // the add's clocks + 3, less that bound
+        logic [6:0] zw, zh;
+        zw = tx_width(z); zh = tx_height(z);
+        rb_thr = $signed(12'(zw[6] ? {zh, 2'b00} : zw[5] ? {1'b0, zh, 1'b0} : {2'b00, zh})) + 12'sd3 - itx_k(z);
+    endfunction
+    logic        x_stall;                                    // the transform waits until the residual before it has been read (it or that one fills the store): the time stands
+    assign x_stall = (xs == X_DQ_LAST2) && (x_both || x_both_q) && (x_done_nx != 2'd0);
+    assign x_soon = (x_left <= t_thr);
+    assign dir_go = dir_ok || !x_soon;
     rst_t rs_add;
     assign rs_add = (!tx_none && x_rdy) ? R_ADD : R_RESID;
     logic [8:0]  ek, n_edges;                              // edge entry counter: 0 .. n_edges (the corner)
@@ -1941,7 +1972,7 @@ module recon_top
     logic [1:0]  ep_side; logic [7:0] ep_idx; logic [11:0] ep_val;
     logic        ep2_valid, ep2_const, ep2_grp, ep2_rep;   // the edge pipeline's second stage: the read lands two cycles after
     logic [PXW-1:0] ep2_xb; logic [1:0] ep2_side; logic [7:0] ep2_idx; logic [11:0] ep2_val;   // its issue (2026-10-31)
-    assign dir_wait = !dir_ok && ((rs == R_EDGE && ek > n_edges && !ep_valid && !ep2_valid && !is_cfl) || (rs == R_CFL_L && cl_end && !cq_v && !cq2_v));
+    assign dir_wait = !dir_go && ((rs == R_EDGE && ek > n_edges && !ep_valid && !ep2_valid && !is_cfl) || (rs == R_CFL_L && cl_end && !cq_v && !cq2_v));   // counted as R_RESID
     logic        px_valid;                                 // generic 1-deep read pipeline
     logic [6:0]  px_i, px_j;
     logic        p_valid;                                  // dequant / add pipelines: previous position issued
@@ -2118,7 +2149,7 @@ module recon_top
         p2add_x_r <= padd_x_r; p2add_y_r <= padd_y_r; p2ci <= pci; p2_ro <= p_ro;   // issue (2026-10-31): one more stage, res_row from p2
         q_valid <= (p2_valid || dir_ov) && !rst;   // for the residual (itx2d answers a cycle
         fb16_q <= fb_rdata16; qadd_x_r <= p2add_x_r; qadd_y_r <= p2add_y_r;   // after res_row since 2026-10-26)
-        q_dir <= dir_ov; q_zero <= dir_ov && tx_none; q_be <= (rs == R_CFL_W) ? cl_be16 : ip_be16; qadd_pl_r <= t.plane;
+        q_dir <= dir_ov; q_zero <= dir_ov && !(t_dir && !tx_none); q_be <= (rs == R_CFL_W) ? cl_be16 : ip_be16; qadd_pl_r <= t.plane;
         if (dir_ov) begin
             fb16_q <= (rs == R_CFL_W) ? cl_pix16 : ip_pix16;
             qadd_x_r <= FBX'({dir_x[PXW-1:4], 4'd0}); qadd_y_r <= FBY'(t.y + PXW'(dir_y));
@@ -2145,20 +2176,53 @@ module recon_top
             $fatal(1, "recon_top: intra group at x %0d (block x %0d, w %0d) does not fit its run of 16: be %h", ip_wx, t.x, tw_px, ip_be16);
 `endif
 `ifndef SYNTHESIS
+    // K60-274: which way the intra blocks with a residual go, by prediction kind, and in which clock the residual came
+    // (dec_top's and dec_host's logs; the suites must have seen both ways of every kind that has them)
+    int ch_n [2][8][2]; int ch_at [2][5]; logic x_dn_q, x_dn_qq;
+    always_ff @(posedge clk) begin
+        x_dn_q <= itx_done && !rst; x_dn_qq <= x_dn_q && !rst;
+        if (rst) begin ch_n <= '{default: 0}; ch_at <= '{default: 0}; end
+        else begin
+            if (((ip_start && !is_cfl) || cl_start) && !ii_run && !tx_none) begin      // the clock after the decision
+                automatic int k = is_cfl ? 6 : (t.plane == 2'd0 && bt.use_fi) ? 7 : (mode == 4'd0) ? 0 : (mode == 4'd1 || mode == 4'd2) ? ((((t.plane == 2'd0) ? bt.angle_y : bt.angle_uv) == 3'sd0) ? 1 : 2)
+                                  : (mode <= 4'd8) ? 3 : (mode <= 4'd11) ? 4 : 5;
+                ch_n[hdr.bit_depth != 4'd8][k][t_rb] <= ch_n[hdr.bit_depth != 4'd8][k][t_rb] + 1;
+                // the residual: there two clocks or more before the decision, one before, in its clock, one after, later
+                ch_at[t_rb][t_rb ? (itx_done ? 3 : 4) : x_dn_q ? 2 : (x_dn_qq ? 1 : 0)] <= ch_at[t_rb][t_rb ? (itx_done ? 3 : 4) : x_dn_q ? 2 : (x_dn_qq ? 1 : 0)] + 1;
+                if (t_dir == t_rb) $fatal(1, "recon_top: an intra block with a residual goes both ways or none (added on the way %b, read back %b)", t_dir, t_rb);
+            end
+            if (rs == R_ADD && !p_valid && t_dir) $fatal(1, "recon_top: a block is read back whose residual is added on the way");
+        end
+    end
+    final begin
+        for (int d = 0; d < 2; d++) if (ch_n[d][0][0] + ch_n[d][1][0] + ch_n[d][2][0] + ch_n[d][3][0] + ch_n[d][4][0] + ch_n[d][5][0] + ch_n[d][2][1] + ch_n[d][3][1] + ch_n[d][4][1] + ch_n[d][5][1] + ch_n[d][0][1] + ch_n[d][1][1] + ch_n[d][6][0] + ch_n[d][6][1] != 0)
+            $display("[rc] residual added on the way / read back, %s bit: dc %0d/%0d vh %0d/%0d vh+angle %0d/%0d dir %0d/%0d smooth %0d/%0d paeth %0d/%0d fi %0d/%0d cfl %0d/%0d", (d == 0) ? "8" : "10-12",
+                     ch_n[d][0][0], ch_n[d][0][1], ch_n[d][1][0], ch_n[d][1][1], ch_n[d][2][0], ch_n[d][2][1], ch_n[d][3][0], ch_n[d][3][1], ch_n[d][4][0], ch_n[d][4][1], ch_n[d][5][0], ch_n[d][5][1], ch_n[d][7][0], ch_n[d][7][1], ch_n[d][6][0], ch_n[d][6][1]);
+        if (ch_at[0][0] + ch_at[0][1] + ch_at[0][2] + ch_at[1][3] + ch_at[1][4] != 0)
+            $display("[rc] predictions by their residual's clock against the decision: before %0d, -1 %0d, 0 %0d, +1 %0d, later %0d", ch_at[0][0], ch_at[0][1], ch_at[0][2], ch_at[1][3], ch_at[1][4]);
+    end
     // K60-212: a block leaves with its bookkeeping done and the add pipeline at its last stage, and its residual read
     always_ff @(posedge clk) if (!rst && tx_take) begin
         if (mi_pend || (fin_on && !fin_last)) $fatal(1, "recon_top: a transform block taken over the bookkeeping of the one before (fin %b row %0d, mi %b)", fin_on, fy, mi_pend);
         if (ev_coded && !x_ahead && !x_go_ev && !ev_pal) $fatal(1, "recon_top: a transform block with coefficients taken and its residual not started (xs %0d)", xs);
         if (p_valid || p2_valid) $fatal(1, "recon_top: a transform block taken with a run of the one before still unread");
     end
+    // K60-274, clocks only: a residual comes within its bound
+    int ch_wt, ch_wn;                                        // clocks blocks waited for a late residual, and blocks
+    always_ff @(posedge clk) if (rst) begin ch_wt <= 0; ch_wn <= 0; end else begin
+        if (ITX_UNROLL != 0 && itx_done && (x_left + itx_k(xt.txsz) < 12'sd0))
+            $fatal(1, "recon_top: performance check, the picture is not at risk: the residual of a block (size %0d, type %0d, %0d coefficients) took %0d clocks more than its bound", xt.txsz, xt.txtype, xt.nnz, -(x_left + itx_k(xt.txsz)));
+        ch_wt <= ch_wt + int'(dir_wait); ch_wn <= ch_wn + int'(dir_wait && perf_rs_q != 5'(R_RESID));
+    end
+    final if (ch_wn != 0) $display("[rc] waited for a late residual: %0d blocks, %0d clocks", ch_wn, ch_wt);
     // ... and an add runs on its own block's residual, finished and in a half no transform is writing
     tx_rec_t x_tag [2];                                      // the block whose residual a half holds or gets
     always_ff @(posedge clk) if (!rst) begin
         if (x_go_ev) x_tag[!x_buf] <= ev_tx; else if (x_go_t) x_tag[!x_buf] <= t;
         if (rs == R_ADD && ci == 7'd0 && !p_valid && (x_tag[a_buf] != t || x_done_n == 2'd0)) $fatal(1, "recon_top: the add starts on another block's residual (half %b, finished %0d)", a_buf, x_done_n);
         if (rs == R_ADD && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the add reads (half %b, whole store %b)", x_buf, x_both_q);
-        if (dir_ov && !tx_none && (x_tag[a_buf] != t || x_done_n == 2'd0)) $fatal(1, "recon_top: a prediction meets another block's residual (half %b, finished %0d)", a_buf, x_done_n);
-        if (dir_ov && !tx_none && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the prediction meets (half %b, whole store %b)", x_buf, x_both_q);
+        if (dir_ov && !tx_none && t_dir && (x_tag[a_buf] != t || x_done_n == 2'd0)) $fatal(1, "recon_top: a prediction meets another block's residual (half %b, finished %0d)", a_buf, x_done_n);
+        if (dir_ov && !tx_none && t_dir && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the prediction meets (half %b, whole store %b)", x_buf, x_both_q);
         if (dir_ov && (p_valid || p2_valid)) $fatal(1, "recon_top: a predicted run meets a run read back in the adder");
         if (itx_start && !x_both_q && (xt.txsz == 5'd4 || xt.txsz == 5'd12 || xt.txsz == 5'd18) && !u_itx.dc_ok)
             $fatal(1, "recon_top: a transform 64 wide started in half of the residual store");
@@ -2379,7 +2443,7 @@ module recon_top
         ep2_xb <= ep_xb; ep2_side <= ep_side; ep2_idx <= ep_idx; ep2_val <= ep_val;
         cq2_v <= cq_v && !rst; cq2_i <= cq_i; cq2_k <= cq_k; cq2_dy <= cq_dy;
         if (rst) begin
-            rs <= R_IDLE; xs <= X_IDLE; x_first <= 1'b0; x_buf <= 1'b1; a_buf <= 1'b0; x_done_n <= '0; x_both_q <= 1'b0; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; t_dir <= 1'b0; tx_quiet <= 1'b0; cq_v <= 1'b0; x_ahead <= 1'b0; x_owed <= 1'b0;
+            rs <= R_IDLE; xs <= X_IDLE; x_first <= 1'b0; x_buf <= 1'b1; a_buf <= 1'b0; x_done_n <= '0; x_both_q <= 1'b0; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; t_dir <= 1'b0; t_rb <= 1'b0; x_left <= '0; t_thr <= '0; tx_quiet <= 1'b0; cq_v <= 1'b0; x_ahead <= 1'b0; x_owed <= 1'b0;
             bdf_wr <= '0; fin_on <= 1'b0; mi_pend <= 1'b0; fy <= '0; l_sb_r <= '0; l_sb_c <= '0;
         end else begin
             // 5.11.3 clear_block_decoded_flags at each superblock start
@@ -2410,7 +2474,7 @@ module recon_top
                     n_above <= 9'(tw_px) + (need_ar ? 9'(th_px) : 9'd0);
                     n_edges <= 9'(tw_px) + 9'(th_px) + (need_ar ? 9'(th_px) : 9'd0) + (need_bl ? 9'(tw_px) : 9'd0);
                     above_lim_r <= above_lim; left_lim_r <= left_lim;
-                    t_dir <= !ii_run && !bt.intrabc && !bt.is_inter && !is_pal;
+                    t_dir <= !ii_run && !bt.intrabc && !bt.is_inter && !is_pal; t_rb <= 1'b0; t_thr <= rb_thr(t.txsz);
                     if (ii_run) rs <= R_EDGE;                           // inter-intra: the intra prediction of the block
                     else if (bt.intrabc || bt.is_inter) rs <= rs_add;  // predicted whole by the block copy / motion compensation (this event's block)
                     else if (is_pal) rs <= R_PAL;
@@ -2440,12 +2504,15 @@ module recon_top
                         ek <= ek + 9'd1;
                     end else begin
                         ep_valid <= 1'b0;
-                        if (!ep_valid && !ep2_valid && (is_cfl || dir_ok)) begin ip_start <= 1'b1; rs <= R_IP_W; end   // the last edge write has landed
+                        if (!ep_valid && !ep2_valid && (is_cfl || dir_go)) begin
+                            ip_start <= 1'b1; rs <= R_IP_W;
+                            if (!is_cfl && !dir_ok) begin t_dir <= 1'b0; t_rb <= 1'b1; end
+                        end   // the last edge write has landed
                     end
                 end
                 R_IP_W: if (ip_done) begin
                     ci <= 7'd0; cj <= 7'd0; px_valid <= 1'b0;
-                    rs <= is_cfl ? R_CFL_L : R_RESID;
+                    rs <= is_cfl ? R_CFL_L : t_dir ? R_RESID : rs_add;
                 end
                 // ---- CfL: load the luma region, then the DC prediction, run, write back
                 // (R_CFL_D / R_CFL_D2, the DC prediction read back a sample a clock, are not entered since K60-174; the
@@ -2463,11 +2530,12 @@ module recon_top
                                 else cl_end <= 1'b1;
                             end
                         end
-                    end else if (!cq_v && !cq2_v && dir_ok) begin        // the last run has been handed over
+                    end else if (!cq_v && !cq2_v && dir_go) begin        // the last run has been handed over
                         cl_start <= 1'b1; cl_end <= 1'b0; ci <= 7'd0; rs <= R_CFL_W;
+                        if (!dir_ok) begin t_dir <= 1'b0; t_rb <= 1'b1; end
                     end
                 end
-                R_CFL_W: if (cl_done) begin ci <= 7'd0; cj <= 7'd0; rs <= R_RESID; end
+                R_CFL_W: if (cl_done) begin ci <= 7'd0; cj <= 7'd0; rs <= t_dir ? R_RESID : rs_add; end
                 // ---- residual: dequantised and transformed by the residual FSM xs beside the prediction states (K60-206);
                 // here the block waits for it (R_DQ .. R_ITX_W are no longer entered: the names stay because the host
                 // reads the state counters by index)
@@ -2501,6 +2569,7 @@ module recon_top
             // add has read it. It reads nothing of the picture or the prediction.
             x_first <= 1'b0;
             x_done_n <= x_done_nx;
+            if (x_go_ev || x_go_t) x_left <= $signed({1'b0, x_go_ev ? ev_tx.nnz : t.nnz}); else if (x_left != -12'sd128 && !x_stall) x_left <= x_left - 12'sd1;
             if (rs == R_ADD_LAST3 || dir_last) a_buf <= !a_buf;              // t's last run was read the clock before
             case (xs)
                 X_IDLE: ;
