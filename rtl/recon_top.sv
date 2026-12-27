@@ -1593,6 +1593,19 @@ module recon_top
 
     // ================================================================ transform-block state
     tx_rec_t     t;
+    // The edge loader (K60-274): it reads the edges of transform block lt into one of the predictor's two sets. lt is the
+    // block just taken (t), or, while an intra block t is predicted, the event at the head of the queue (ld_ahead: up to
+    // 16x16, predicted from its edges, its superblock begun, and nothing of an earlier inter block on its way). A sample
+    // that t itself has not written yet is waited for (ld_dep). The predictor's parameters are lt's: lt stands until they
+    // are taken (L_K1, L_K2: the clocks of ip_start and of the predictor's start register).
+    typedef enum logic [2:0] {L_IDLE, L_SETUP, L_RUN, L_K1, L_K2} lst_t;
+    lst_t        lst;
+    tx_rec_t     lt;
+    logic [SW-1:0] ld_slot;
+    blk_rec_t    lbt;                                      // its block's record
+    logic        ld_ii, ld_ahead, ld_set;                  // an inter-intra prediction's edges; not taken yet; the predictor's set
+    logic        ld_free, ld_can, ld_done, ld_go, ld_rd, ld_dep, ld_port, p_start, t_intra;
+    assign lbt = bq[ld_slot];
     logic        sub_x, sub_y;
     logic [6:0]  tw_px, th_px;                             // transform width / height in pixels
     logic [2:0]  l2w, l2h;
@@ -1625,6 +1638,12 @@ module recon_top
     logic [5:0]  sb_row_p, sb_col_p;                       // (row & sbMask) >> sub, plane units
     logic [33:0] fin_mask;                                 // the transform block's columns as bdf bits (x+1): one shifter
     assign fin_mask = ((34'd1 << step_x) - 34'd1) << (sb_col_p + 6'd1);
+    // the loader's view of lt
+    logic        ld_sx, ld_sy, ld_cfl;
+    logic [6:0]  ld_w, ld_h;
+    logic [5:0]  ld_row_p, ld_col_p;
+    logic [MIW-1:0] ld_mr, ld_mc;
+    logic [PXW-1:0] ld_bx, ld_by;
     logic [PXW-1:0] max_x, max_y;                             // last valid pixel index in the plane
     logic [PXW-1:0] base_x, base_y;                           // block origin in plane pixels
     logic        is_pal, is_cfl;
@@ -1646,12 +1665,12 @@ module recon_top
     // path (-1.03 ns, 2026-10-17).
     logic [PXW-1:0] above_lim_r, left_lim_r;
     always_comb begin
-        bdf_y_rd  = fin_on ? 6'(sb_row_p + 6'd1 + 6'(fy)) : sb_row_p;
-        bdf_a_rd  = 7'(t.plane) * 7'd34 + 7'(bdf_y_rd);
-        bdf_a_bl  = 7'(t.plane) * 7'd34 + 7'(sb_row_p) + 7'(step_y) + 7'd1;
+        bdf_y_rd  = fin_on ? 6'(sb_row_p + 6'd1 + 6'(fy)) : ld_row_p;
+        bdf_a_rd  = 7'(fin_on ? t.plane : lt.plane) * 7'd34 + 7'(bdf_y_rd);
+        bdf_a_bl  = 7'(lt.plane) * 7'd34 + 7'(ld_row_p) + 7'(ld_h >> 2) + 7'd1;
         bdf_a_fin = bdf_a_rd;
-        bdf_row_a  = bdf_wr[bdf_a_rd] ? bdf_m[bdf_a_rd] : bdf_init_row(t.plane, bdf_y_rd);
-        bdf_row_bl = bdf_wr[bdf_a_bl] ? bdf_m[bdf_a_bl] : bdf_init_row(t.plane, 6'(sb_row_p + 6'(step_y) + 6'd1));
+        bdf_row_a  = bdf_wr[bdf_a_rd] ? bdf_m[bdf_a_rd] : bdf_init_row(fin_on ? t.plane : lt.plane, bdf_y_rd);
+        bdf_row_bl = bdf_wr[bdf_a_bl] ? bdf_m[bdf_a_bl] : bdf_init_row(lt.plane, 6'(ld_row_p + 6'(ld_h >> 2) + 6'd1));
     end
     always_ff @(posedge clk) if (fin_on) bdf_m[bdf_a_fin] <= bdf_row_a | fin_mask;
     assign fin_last = (fy + 5'd1 >= step_y);
@@ -1659,12 +1678,12 @@ module recon_top
     // availability beyond the block (above-right, below-left) from the flags, and the sample limits
     // (its own block: geometry -> flag rows -> availability, no scheduling cycle)
     always_comb begin
-        have_ar = bdf_row_a[sb_col_p + 6'(step_x) + 6'd1];     // read port A shows row sb_row_p while fin_on is low (R_SETUP)
-        have_bl = bdf_row_bl[sb_col_p];
+        have_ar = bdf_row_a[ld_col_p + 6'(ld_w >> 2) + 6'd1];  // read port A shows row ld_row_p while fin_on is low (L_SETUP)
+        have_bl = bdf_row_bl[ld_col_p];
         // the flags are the late operands (t.x / t.y -> flag row -> bit): both limits are formed and clipped beside them
         // and the flag only picks one (K60-221: 2.37 ns with the addition and the compare behind the flag)
-        lim_a1 = t.x + PXW'(tw_px) - PXW'(1);     lim_l1 = t.y + PXW'(th_px) - PXW'(1);
-        lim_a2 = t.x + PXW'(tw_px) * 2 - PXW'(1); lim_l2 = t.y + PXW'(th_px) * 2 - PXW'(1);
+        lim_a1 = lt.x + PXW'(ld_w) - PXW'(1);     lim_l1 = lt.y + PXW'(ld_h) - PXW'(1);
+        lim_a2 = lt.x + PXW'(ld_w) * 2 - PXW'(1); lim_l2 = lt.y + PXW'(ld_h) * 2 - PXW'(1);
         if (lim_a1 > max_x) lim_a1 = max_x;
         if (lim_a2 > max_x) lim_a2 = max_x;
         if (lim_l1 > max_y) lim_l1 = max_y;
@@ -1684,25 +1703,36 @@ module recon_top
         mi_row = MIW'((t.y << sub_y) >> 2); mi_col = MIW'((t.x << sub_x) >> 2);
         sb_row_p = 6'((mi_row & MIW'(hdr.sb128 ? 31 : 15)) >> sub_y);
         sb_col_p = 6'((mi_col & MIW'(hdr.sb128 ? 31 : 15)) >> sub_x);
-        max_x = PXW'(((PXW'(hdr.mi_cols) << 2) >> sub_x) - PXW'(1));
-        max_y = PXW'(((PXW'(hdr.mi_rows) << 2) >> sub_y) - PXW'(1));
         base_x = PXW'((PXW'(bt.c) >> sub_x) << 2); base_y = PXW'((PXW'(bt.r) >> sub_y) << 2);
         is_pal = !ii_run && ((t.plane == 2'd0) ? (bt.pal_y != 4'd0) : (bt.pal_uv != 4'd0));
         is_cfl = !ii_run && (t.plane != 2'd0) && (bt.uvmode == UV_CFL_PRED);
-        mode = ii_run ? ii_mode : (t.plane == 2'd0) ? bt.ymode[3:0] : (is_cfl ? DC_PRED : bt.uvmode);
+        pal_cols = (t.plane == 2'd0) ? bt.sh.pal.col_y : (t.plane == 2'd1) ? bt.sh.pal.col_u : bt.sh.pal.col_v;
+    end
+
+    // the same for the loader's block: what its prediction reads, and the predictor's parameters
+    always_comb begin
+        ld_sx = (lt.plane != 2'd0) && hdr.ssx; ld_sy = (lt.plane != 2'd0) && hdr.ssy;
+        ld_w = tx_width(lt.txsz); ld_h = tx_height(lt.txsz);
+        ld_mr = MIW'((lt.y << ld_sy) >> 2); ld_mc = MIW'((lt.x << ld_sx) >> 2);
+        ld_row_p = 6'((ld_mr & MIW'(hdr.sb128 ? 31 : 15)) >> ld_sy);
+        ld_col_p = 6'((ld_mc & MIW'(hdr.sb128 ? 31 : 15)) >> ld_sx);
+        max_x = PXW'(((PXW'(hdr.mi_cols) << 2) >> ld_sx) - PXW'(1));
+        max_y = PXW'(((PXW'(hdr.mi_rows) << 2) >> ld_sy) - PXW'(1));
+        ld_bx = PXW'((PXW'(lbt.c) >> ld_sx) << 2); ld_by = PXW'((PXW'(lbt.r) >> ld_sy) << 2);
+        ld_cfl = !ld_ii && (lt.plane != 2'd0) && (lbt.uvmode == UV_CFL_PRED);
+        mode = ld_ii ? ii_mode : (lt.plane == 2'd0) ? lbt.ymode[3:0] : (ld_cfl ? DC_PRED : lbt.uvmode);
         begin
             logic signed [2:0] ad;
             logic dirm;
-            ad = ii_run ? 3'sd0 : (t.plane == 2'd0) ? bt.angle_y : bt.angle_uv;
-            dirm = is_dir(mode) && !(!ii_run && (t.plane == 2'd0) && bt.use_fi);
+            ad = ld_ii ? 3'sd0 : (lt.plane == 2'd0) ? lbt.angle_y : lbt.angle_uv;
+            dirm = is_dir(mode) && !(!ld_ii && (lt.plane == 2'd0) && lbt.use_fi);
             need_ar = dirm && (mode == 4'd3 || mode == 4'd8 || (mode == 4'd1 && ad < 3'sd0));     // D45, D67, V - n
             need_bl = dirm && (mode == 4'd7 || (mode == 4'd2 && ad > 3'sd0));                     // D203, H + n
         end
-        have_l = ((t.plane == 2'd0) ? tav_l : tav_lc) || (t.x > base_x);
-        have_a = ((t.plane == 2'd0) ? tav_u : tav_uc) || (t.y > base_y);
-        above_px = (PXW'(tw_px) < max_x - t.x + PXW'(1)) ? tw_px : 7'(max_x - t.x + PXW'(1));
-        left_px  = (PXW'(th_px) < max_y - t.y + PXW'(1)) ? th_px : 7'(max_y - t.y + PXW'(1));
-        pal_cols = (t.plane == 2'd0) ? bt.sh.pal.col_y : (t.plane == 2'd1) ? bt.sh.pal.col_u : bt.sh.pal.col_v;
+        have_l = ((lt.plane == 2'd0) ? tavp_l[ld_slot] : tavp_lc[ld_slot]) || (lt.x > ld_bx);
+        have_a = ((lt.plane == 2'd0) ? tavp_u[ld_slot] : tavp_uc[ld_slot]) || (lt.y > ld_by);
+        above_px = (PXW'(ld_w) < max_x - lt.x + PXW'(1)) ? ld_w : 7'(max_x - lt.x + PXW'(1));
+        left_px  = (PXW'(ld_h) < max_y - lt.y + PXW'(1)) ? ld_h : 7'(max_y - lt.y + PXW'(1));
     end
 
     // ---------------------------------------------------------------- dequant parameters (per tx block: the residual path's, xt)
@@ -1755,10 +1785,10 @@ module recon_top
     // ipred
     logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [11:0] edge_data; logic [47:0] edge_data4; logic [191:0] ip_pix16; logic [15:0] ip_be16; logic [5:0] ip_ox, ip_oy; logic [11:0] ip_dc;
     logic ft_sel;
-    assign ft_sel = (is_dir(mode) && !((t.plane == 2'd0) && bt.use_fi)) ? ((t.plane == 2'd0) ? ft_y : ft_uv) : 1'b0;
+    assign ft_sel = (is_dir(mode) && !((lt.plane == 2'd0) && lbt.use_fi)) ? ((lt.plane == 2'd0) ? ftq_y[ld_slot] : ftq_uv[ld_slot]) : 1'b0;
     ipred #(.PW(12), .NL(IP_LANES)) u_ip (.clk, .rst, .edge_we, .edge_side, .edge_idx, .edge_data, .edge_we4, .edge_data4,
-                           .start(ip_start), .mode, .dc_only(is_cfl), .use_filter_intra(!ii_run && (t.plane == 2'd0) && bt.use_fi), .filter_intra_mode(bt.fi_mode),
-                           .angle_delta(ii_run ? 3'sd0 : (t.plane == 2'd0) ? bt.angle_y : bt.angle_uv), .log2w(l2w), .log2h(l2h), .run_off(t.x[3:2]), .bit_depth(hdr.bit_depth),
+                           .start(ip_start), .mode, .dc_only(ld_cfl), .use_filter_intra(!ld_ii && (lt.plane == 2'd0) && lbt.use_fi), .filter_intra_mode(lbt.fi_mode),
+                           .angle_delta(ld_ii ? 3'sd0 : (lt.plane == 2'd0) ? lbt.angle_y : lbt.angle_uv), .log2w(tx_w_log2(lt.txsz)), .log2h(tx_h_log2(lt.txsz)), .edge_set(ld_set), .run_off(lt.x[3:2]), .bit_depth(hdr.bit_depth),
                            .have_left(have_l), .have_above(have_a), .filter_type(ft_sel), .edge_filter_en(rh.enable_intra_edge_filter),
                            .above_px, .left_px, .busy(), .done(ip_done), .dc_out(ip_dc),
                            .out_valid(ip_ov), .out_x(ip_ox), .out_y(ip_oy), .out_pix16(ip_pix16), .out_be16(ip_be16));
@@ -1790,6 +1820,10 @@ module recon_top
     // perf_val (dec_host PERF_SEL / PERF_VAL, 2026-11-20: at the 4K size four engines wait on reconstruction for 91 %
     // of a frame, and which state that is could only be seen in simulation). The states are counted a clock late, from
     // registers, so the counters hang off nothing that is timing-critical.
+    // an intra block's residual is added on the way out of the predictor or CfL (K60-274; the assignments are below)
+    logic t_dir;                                           // t is one: set in R_SETUP
+    logic t_rb;                                            // t is an intra block that is read back after all (chosen as its prediction starts)
+    logic dir_ov, dir_last, dir_ok, dir_go, dir_wait;              // a run of it leaves; the last one, whose residual is read now
     logic [31:0] perf_rs [0:31];
     logic [31:0] perf_bst [0:31];
     logic [4:0]  perf_rs_q, perf_bst_q;
@@ -1798,7 +1832,7 @@ module recon_top
     logic [7:1]  perf_c;
     logic        perf_run;
     always_ff @(posedge clk) begin
-        perf_rs_q <= 5'(rs); perf_bst_q <= 5'(bst); perf_run <= !rst;
+        perf_rs_q <= dir_wait ? 5'(R_RESID) : 5'(rs); perf_bst_q <= 5'(bst); perf_run <= !rst;
         if (rst) begin
             for (int i = 0; i < 32; i++) perf_rs[i] <= 32'd0;
             for (int i = 0; i < 32; i++) perf_bst[i] <= 32'd0;
@@ -1866,10 +1900,12 @@ module recon_top
     // written the clock before; one with coefficients ends at the earliest in R_ADD_LAST3: its last run is written the
     // clock after (R_ADD_LAST4's), which is the next block's R_SETUP, and that block's first read of the frame memory
     // comes in the clock after that and sees it (fc_rstore: a write of clock t is seen by the reads of t + 1).
+    // An intra block's residual is added on the way (t_dir, K60-274): it ends in R_RESID too, the clock its last run is in
+    // the adder, and that run is written in the next block's R_SETUP as well.
     // Only a transform event is taken this way: everything else that waits for R_IDLE finds all samples written.
     logic tx_open, tx_none;
     assign tx_none = t.skip || (t.nnz == 11'd0);
-    assign tx_open = (rs == R_IDLE) || (bk_ok && ((rs == R_RESID && tx_none) || rs == R_ADD_LAST3 || rs == R_ADD_LAST4 || rs == R_MIW));
+    assign tx_open = (rs == R_IDLE) || (bk_ok && ((rs == R_RESID && (tx_none || t_dir) && !ii_run) || rs == R_ADD_LAST3 || rs == R_ADD_LAST4 || rs == R_MIW));
     assign sb_start = ev_valid && (ev_kind == 2'd2) && (rs == R_IDLE) && ((bst == B_IDLE) || ev_sb_early);
     assign sb_r = ev_sb_r; assign sb_c = ev_sb_c;
     // the block FSM takes the next untaken block record, past the transform events still queued for the current block
@@ -1886,8 +1922,9 @@ module recon_top
     assign blk_take = blk_take_ok && !nb_sb;
     assign o_blk_take = blk_take; assign o_blk_ready = blk_ready_q;
     assign nb_pop = blk_take && !nb_at_head;
-    assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && blk_ready_q[ev_slot] && (tx_nowr ||
-                     (out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((ev_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)))));
+    logic tx_drained, ev_intra;                              // nothing of motion compensation is on its way that the event at the head could meet
+    assign tx_drained = out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((ev_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)));
+    assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && blk_ready_q[ev_slot] && (tx_nowr || tx_drained);
     assign tx_ch = (t.plane != 2'd0);
     always_ff @(posedge clk) begin
         tx_want    <= !rst && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_slot] && !tx_nowr && !tx_take;
@@ -1905,17 +1942,69 @@ module recon_top
     logic ev_coded, ev_pal;
     assign ev_coded = ev_valid && (ev_kind == 2'd0) && !(ev_tx.skip || (ev_tx.nnz == 11'd0));
     assign ev_pal = !(bq[ev_slot].is_inter || bq[ev_slot].intrabc) && ((ev_tx.plane == 2'd0) ? (bq[ev_slot].pal_y != 4'd0) : (bq[ev_slot].pal_uv != 4'd0));
+    // The loader takes the event at the head ahead of its take (K60-274) while an intra block is predicted, once that block's
+    // own area is marked in the decoded flags. Across a superblock's start it cannot: that event is then the head.
+    assign ev_intra = !(bq[ev_slot].is_inter || bq[ev_slot].intrabc) && !ev_pal;
+    logic ld_small;                                         // the block to be loaded fits the predictor's set 1
+    always_comb begin
+        logic [4:0] z;
+        z = (rs == R_IDLE && ii_req && !tx_take) ? ii_txsz : ev_tx.txsz;
+        ld_small = (tx_width(z) <= 7'd16) && (tx_height(z) <= 7'd16);
+    end
+    assign ld_free = (lst == L_IDLE) || (lst == L_K2);
+    assign ld_can = ld_free && ((t_dir && (rs == R_IP_W || rs == R_CFL_L || rs == R_CFL_W || rs == R_RESID))
+                                || (t_rb && (rs == R_IP_W || rs == R_CFL_W || rs == R_RESID || rs == R_ADD || rs == R_ADD_LAST || rs == R_ADD_LAST2))) && (!fin_on || fin_last)
+                    && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_slot] && ev_intra && tx_drained && !tx_take
+                    && ld_small;
     assign x_free  = (xs == X_IDLE) || ((xs == X_W) && itx_done);
     assign x_go_ev = x_free && ev_coded && !ev_pal && !x_owed && !x_ahead;
     assign x_go_t  = x_owed && (rs == R_PAL_LAST);
-    assign x_done_nx = x_done_n + 2'(itx_done) - 2'(rs == R_ADD_LAST);
+    assign x_done_nx = x_done_n + 2'(itx_done) - 2'(rs == R_ADD_LAST || dir_last);
     assign x_both  = (xt.txsz == 5'd4 || xt.txsz == 5'd12 || xt.txsz == 5'd18)        // TX_64X64, 64X32, 64X16
                      && !((xt.nnz == 11'd1) && x_pos0 && (xt.txtype == 4'd0));
     // the oldest finished residual is t's: blocks finish in the order they are added
     assign x_rdy   = (x_done_n != 2'd0) || itx_done;
-    // A block whose residual is there when its prediction ends goes straight to the add, without a clock of R_RESID (K60-218):
-    // the add's first read comes the clock after the prediction's last write and sees it. (In these states x_rdy is t's own
-    // residual: a block with coefficients is started at its take at the latest, a palette block does not pass here.)
+    // Intra blocks (K60-274): the residual is added to the prediction as it leaves the predictor or CfL, so the block is
+    // written once and not read back (t_dir). That needs the residual to be there as the predictor or CfL starts (dir_ok).
+    // If it is late, two ways are left: wait for it, or predict beside the transform, write the prediction as it is and have
+    // R_ADD read it back (t_rb). Waiting costs what is left of the residual's time, reading back the add's clocks: a block
+    // waits if the residual comes sooner (x_soon). A small block that meets an idle reconstruction is read back (its
+    // residual was started at its take; waiting would cost up to 72 clocks), a large one waits (an add of 64x64: 256 clocks).
+    // Blocks predicted into the picture otherwise (motion compensation, block copy, palette) always go through R_ADD:
+    // straight from R_SETUP when their residual is there. (In these states x_rdy is t's own residual: a block with
+    // coefficients is started at its take at the latest, a palette block's when its colour map has been read.)
+    assign dir_ov   = (rs == R_IP_W && ip_ov) || (rs == R_CFL_W && cl_ov);
+    assign dir_last = t_dir && !tx_none && ((rs == R_IP_W && ip_done && !is_cfl) || (rs == R_CFL_W && cl_done));
+    assign dir_ok   = tx_none || x_rdy;
+    // What is left of the residual's time. From its start to itx_done a block takes at most
+    //   its coefficients (one popped a clock) + 5 (xs: two clocks until the last one is through, X_DQ_LAST, X_DQ_LAST2, the start register)
+    //   + min(height, 32) + levels + 2 (itx2d's row pass: a row a clock, the engine's levels, the end of the pass)
+    //   + 1 (S_GSZ) + width + levels + 1 (the column pass; done rises in the clock before its last store),
+    // levels as in itx_unr: 2, 5, 7, 8, 10 at most for 4, 8, 16, 32, 64 (DCT 2, 4, 6, 8, 10, ADST8 5, ADST16 7; itx_row counts as
+    // one). Fewer rows with coefficients and the two shortcuts only make it shorter. x_left counts down from the coefficients,
+    // the rest is in the block's threshold. It decides about clocks only: a block that waits waits until x_rdy.
+    logic signed [11:0] x_left, t_thr;
+    logic        x_soon;
+    function automatic logic signed [11:0] itx_k(input logic [4:0] z);       // the bound without the coefficients
+        logic [6:0] zw, zh;
+        zw = tx_width(z); zh = tx_height(z);
+        itx_k = 12'sd9 + $signed(12'(zw)) + $signed(12'(zh[6] ? 7'd32 : zh)) + itx_lv(zw) + itx_lv(zh);
+    endfunction
+    function automatic logic signed [11:0] itx_lv(input logic [6:0] n);
+        itx_lv = n[6] ? 12'sd10 : n[5] ? 12'sd8 : n[4] ? 12'sd7 : n[3] ? 12'sd5 : 12'sd2;
+    endfunction
+    function automatic logic signed [11:0] rb_thr(input logic [4:0] z);      // the add's clocks + 3, less that bound
+        logic [6:0] zw, zh;
+        zw = tx_width(z); zh = tx_height(z);
+        rb_thr = $signed(12'(zw[6] ? {zh, 2'b00} : zw[5] ? {1'b0, zh, 1'b0} : {2'b00, zh})) + 12'sd3 - itx_k(z);
+    endfunction
+    logic        x_stall;                                    // the transform waits until the residual before it has been read (it or that one fills the store): the time stands
+    assign x_stall = (xs == X_DQ_LAST2) && (x_both || x_both_q) && (x_done_nx != 2'd0);
+    assign x_soon = (x_left <= t_thr);
+    assign dir_go = dir_ok || !x_soon;                       // CfL's start: t's threshold
+    logic signed [11:0] l_thr;                               // the predictor's start: the threshold of the block in the loader (t by then)
+    logic        dir_go_l;
+    assign dir_go_l = dir_ok || !(x_left <= l_thr);
     rst_t rs_add;
     assign rs_add = (!tx_none && x_rdy) ? R_ADD : R_RESID;
     logic [8:0]  ek, n_edges;                              // edge entry counter: 0 .. n_edges (the corner)
@@ -1933,6 +2022,7 @@ module recon_top
     logic [1:0]  ep_side; logic [7:0] ep_idx; logic [11:0] ep_val;
     logic        ep2_valid, ep2_const, ep2_grp, ep2_rep;   // the edge pipeline's second stage: the read lands two cycles after
     logic [PXW-1:0] ep2_xb; logic [1:0] ep2_side; logic [7:0] ep2_idx; logic [11:0] ep2_val;   // its issue (2026-10-31)
+    assign dir_wait = (!dir_go_l && rs == R_EDGE && ld_done && !ld_ahead && !is_cfl) || (!dir_go && rs == R_CFL_L && cl_end && !cq_v && !cq2_v);   // counted as R_RESID
     logic        px_valid;                                 // generic 1-deep read pipeline
     logic [6:0]  px_i, px_j;
     logic        p_valid;                                  // dequant / add pipelines: previous position issued
@@ -1972,29 +2062,53 @@ module recon_top
     logic [11:0] e_val;
     logic [PXW-1:0] e_rx, e_ry;
     always_comb begin
-        e_const = 1'b0; e_side = 2'd0; e_idx = 8'd0; e_val = 12'd0; e_rx = t.x; e_ry = t.y;
+        e_const = 1'b0; e_side = 2'd0; e_idx = 8'd0; e_val = 12'd0; e_rx = lt.x; e_ry = lt.y;
         if (ek < n_above) begin
             e_side = 2'd0; e_idx = 8'(ek);
             if (have_a) begin
-                e_rx = (t.x + PXW'(ek) > above_lim_r) ? above_lim_r : t.x + PXW'(ek); e_ry = t.y - PXW'(1);
+                e_rx = (lt.x + PXW'(ek) > above_lim_r) ? above_lim_r : lt.x + PXW'(ek); e_ry = lt.y - PXW'(1);
             end else if (have_l) begin
-                e_rx = t.x - PXW'(1); e_ry = t.y;
+                e_rx = lt.x - PXW'(1); e_ry = lt.y;
             end else begin e_const = 1'b1; e_val = mid_m1; end
         end else if (ek < n_edges) begin
             e_side = 2'd1; e_idx = 8'(ek - n_above);
             if (have_l) begin
-                e_rx = t.x - PXW'(1); e_ry = (t.y + PXW'(e_idx) > left_lim_r) ? left_lim_r : t.y + PXW'(e_idx);
+                e_rx = lt.x - PXW'(1); e_ry = (lt.y + PXW'(e_idx) > left_lim_r) ? left_lim_r : lt.y + PXW'(e_idx);
             end else if (have_a) begin
-                e_rx = t.x; e_ry = t.y - PXW'(1);
+                e_rx = lt.x; e_ry = lt.y - PXW'(1);
             end else begin e_const = 1'b1; e_val = mid_p1; end
         end else begin
             e_side = 2'd2; e_idx = 8'd0;
-            if (have_a && have_l) begin e_rx = t.x - PXW'(1); e_ry = t.y - PXW'(1); end
-            else if (have_a) begin e_rx = t.x; e_ry = t.y - PXW'(1); end
-            else if (have_l) begin e_rx = t.x - PXW'(1); e_ry = t.y; end
+            if (have_a && have_l) begin e_rx = lt.x - PXW'(1); e_ry = lt.y - PXW'(1); end
+            else if (have_a) begin e_rx = lt.x; e_ry = lt.y - PXW'(1); end
+            else if (have_l) begin e_rx = lt.x - PXW'(1); e_ry = lt.y; end
             else begin e_const = 1'b1; e_val = mid; end
         end
     end
+    // the read of entry ek, and whether it needs a sample of the block being written (d_*: t when the loader took lt ahead
+    // of it) in a row that has not been written: land counts its rows written, a row of clock w being read from w + 1 on
+    logic [PXW-1:0] ld_rx, ld_ry, d_x, d_y;
+    logic [6:0]  d_w, d_h, land;
+    logic [1:0]  d_pl;
+    logic        d_on;
+    logic [PXW-1:0] dep_x, dep_y;
+    always_comb begin
+        ld_rd = 1'b0; ld_rx = e_rx; ld_ry = e_ry;
+        if (lst == L_RUN) begin
+            if (ek < n_above) begin                          // above row: one aligned group of 4 a read
+                ld_rd = have_a_r || have_l_r;
+                ld_rx = have_a_r ? lt.x + PXW'(ek) : lt.x - PXW'(1); ld_ry = have_a_r ? lt.y - PXW'(1) : lt.y;
+            end else ld_rd = (ek <= n_edges) && !e_const;
+        end
+        dep_x = {2'b00, ld_rx[PXW-1:2]} - {2'b00, d_x[PXW-1:2]}; dep_y = ld_ry - d_y;
+        ld_dep = d_on && ld_rd && (lt.plane == d_pl) && (dep_x < PXW'(d_w[6:2])) && (dep_y < PXW'(d_h)) && (dep_y >= PXW'(land));
+    end
+    // another reader has the port: CfL's luma, a block copy, a blend
+    assign ld_port = (rs == R_CFL_L && !cl_end) || (rs == R_ADD) || ff_fb_re || ob_rd_v;
+    assign ld_go   = (lst == L_RUN) && (ek <= n_edges) && !ld_port && !ld_dep;
+    assign ld_done = (lst == L_RUN) && (ek > n_edges) && !ep_valid && !ep2_valid;      // the last edge write has landed
+    assign t_intra = ii_run || (!bt.intrabc && !bt.is_inter && !is_pal);
+    assign p_start = ld_done && !ld_ahead && ((rs == R_SETUP && t_intra) || rs == R_EDGE) && (is_cfl || dir_go_l);
 
     // dequant datapath, two stages behind the qm read: pq (the entry's value, registered beside its position) and
     // qm_data are valid for the position issued the cycle before; stage 1 forms the effective quantiser (qm multiply)
@@ -2080,6 +2194,23 @@ module recon_top
     logic [15:0]    abe_r;
     logic [FBX-1:0] aadd_x_r;
     logic [FBY-1:0] aadd_y_r;
+    logic [PXW-1:0] ip_wx, cl_wx;                             // the picture x of the predictor's group, of CfL's
+    assign ip_wx = t.x + PXW'(ip_ox);
+    assign cl_wx = t.x + PXW'(cl_ox);
+    // K60-274: a run of an intra block enters at q beside its residual: dir_ov -> res_row / res_off out, q: the prediction in
+    // fb16_q, residual in, sum -> a: written. q_be are its samples; without coefficients the residual is masked (q_zero).
+    logic           q_dir, q_zero;
+    logic           q_eol, q_end, a_eol, a_end;              // the run ends a row, the block (for the loader: K60-274)
+    logic [3:0]     dir_lp;                                  // the lane of a row's last sample in its last run
+    logic           add_eol;                                 // the run read back is the last of its row
+    assign add_eol = (p2_ro + 8'sd16 >= $signed({1'b0, tw_px}));
+    assign dir_lp = (tw_px >= 7'd16) ? 4'd15 : 4'(t.x[3:0] + 4'(tw_px) - 4'd1);
+    logic [15:0]    q_be;
+    logic [1:0]     qadd_pl_r;
+    logic [5:0]     dir_y;                                   // the run's row in the block
+    logic [PXW-1:0] dir_x;                                   // the picture x of its first sample
+    assign dir_y = (rs == R_CFL_W) ? 6'(cl_oy) : ip_oy;
+    assign dir_x = (rs == R_CFL_W) ? cl_wx : ip_wx;
     logic [1:0]     aadd_pl_r;                              // the last run is written when t may hold the next block
     assign add_yy = flip_ud ? 7'(th_px - 7'd1 - ci) : ci;
     logic [191:0] add_out16;
@@ -2087,7 +2218,7 @@ module recon_top
         for (int m = 0; m < 16; m++) begin
             logic signed [TW:0] sum;
             logic [TW-1:0] r;
-            r = res_data16[m * TW +: TW];
+            r = res_data16[m * TW +: TW] & {TW{!q_zero}};
             sum = $signed({1'b0, (TW - 12)'(0), fb16_q[m*12 +: 12]}) + $signed({r[TW-1], r});
             add_out16[m*12 +: 12] = (sum < 0) ? 12'd0 : (sum > $signed({1'b0, (TW - 12)'(0), pix_max})) ? pix_max : 12'(sum);
         end
@@ -2095,12 +2226,20 @@ module recon_top
     always_ff @(posedge clk) begin                            // residual stage: the prediction group read last cycle waits
         p2_valid <= p_valid && !rst;  // the prediction read lands two cycles after the
         p2add_x_r <= padd_x_r; p2add_y_r <= padd_y_r; p2ci <= pci; p2_ro <= p_ro;   // issue (2026-10-31): one more stage, res_row from p2
-        q_valid <= p2_valid && !rst;   // for the residual (itx2d answers a cycle
+        q_valid <= (p2_valid || dir_ov) && !rst;   // for the residual (itx2d answers a cycle
         fb16_q <= fb_rdata16; qadd_x_r <= p2add_x_r; qadd_y_r <= p2add_y_r;   // after res_row since 2026-10-26)
+        q_eol <= (dir_ov && t_dir && ((rs == R_CFL_W) ? cl_be16[dir_lp] && 3'(cl_ox[4]) == 3'((tw_px - 7'd1) >> 4) : ip_be16[dir_lp] && 3'(ip_ox[5:4]) == 3'((tw_px - 7'd1) >> 4)))
+                 || (p2_valid && t_rb && !flip_ud && add_eol);   // a row of t is written for good: with its residual (from below upwards: only the end counts)
+        q_end <= (dir_ov && t_dir && ((rs == R_CFL_W) ? cl_done : ip_done)) || (p2_valid && t_rb && add_eol && (p2ci == th_px - 7'd1));
+        q_dir <= dir_ov; q_zero <= dir_ov && !(t_dir && !tx_none); q_be <= (rs == R_CFL_W) ? cl_be16 : ip_be16; qadd_pl_r <= t.plane;
+        if (dir_ov) begin
+            fb16_q <= (rs == R_CFL_W) ? cl_pix16 : ip_pix16;
+            qadd_x_r <= FBX'({dir_x[PXW-1:4], 4'd0}); qadd_y_r <= FBY'(t.y + PXW'(dir_y));
+        end
     end
     always_ff @(posedge clk) begin                            // add stage: the sum, written the cycle after
-        a_valid <= q_valid && !rst;
-        add_r <= add_out16; abe_r <= res_be16; aadd_x_r <= qadd_x_r; aadd_y_r <= qadd_y_r; aadd_pl_r <= t.plane;
+        a_valid <= q_valid && !rst; a_eol <= q_eol && !rst; a_end <= q_end && !rst;
+        add_r <= add_out16; abe_r <= q_dir ? q_be : res_be16; aadd_x_r <= qadd_x_r; aadd_y_r <= qadd_y_r; aadd_pl_r <= qadd_pl_r;
     end
 
     // the luma row of chroma row ci: the last available row (pair) again below the available luma (the spec's
@@ -2111,9 +2250,6 @@ module recon_top
         cl_ly = 7'(ci << sub_y);
         if (cl_ly > cl_ly_lim) cl_ly = cl_ly_lim;
     end
-    logic [PXW-1:0] ip_wx, cl_wx;                             // the picture x of the predictor's group, of CfL's
-    assign ip_wx = t.x + PXW'(ip_ox);
-    assign cl_wx = t.x + PXW'(cl_ox);
 `ifndef SYNTHESIS
     // the predictor's group lies in one run of 16: a block narrower than 16 sits at a multiple of its width
     always_ff @(posedge clk)
@@ -2122,18 +2258,54 @@ module recon_top
             $fatal(1, "recon_top: intra group at x %0d (block x %0d, w %0d) does not fit its run of 16: be %h", ip_wx, t.x, tw_px, ip_be16);
 `endif
 `ifndef SYNTHESIS
+    // K60-274: which way the intra blocks with a residual go, by prediction kind, and in which clock the residual came
+    // (dec_top's and dec_host's logs; the suites must have seen both ways of every kind that has them)
+    int ch_n [2][8][2]; int ch_at [2][5]; logic x_dn_q, x_dn_qq;
+    always_ff @(posedge clk) begin
+        x_dn_q <= itx_done && !rst; x_dn_qq <= x_dn_q && !rst;
+        if (rst) begin ch_n <= '{default: 0}; ch_at <= '{default: 0}; end
+        else begin
+            if (((ip_start && !is_cfl) || cl_start) && !ii_run && !tx_none) begin      // the clock after the decision
+                automatic int k = is_cfl ? 6 : (t.plane == 2'd0 && bt.use_fi) ? 7 : (mode == 4'd0) ? 0 : (mode == 4'd1 || mode == 4'd2) ? ((((t.plane == 2'd0) ? bt.angle_y : bt.angle_uv) == 3'sd0) ? 1 : 2)
+                                  : (mode <= 4'd8) ? 3 : (mode <= 4'd11) ? 4 : 5;
+                ch_n[hdr.bit_depth != 4'd8][k][t_rb] <= ch_n[hdr.bit_depth != 4'd8][k][t_rb] + 1;
+                // the residual: there two clocks or more before the decision, one before, in its clock, one after, later
+                ch_at[t_rb][t_rb ? (itx_done ? 3 : 4) : x_dn_q ? 2 : (x_dn_qq ? 1 : 0)] <= ch_at[t_rb][t_rb ? (itx_done ? 3 : 4) : x_dn_q ? 2 : (x_dn_qq ? 1 : 0)] + 1;
+                if (t_dir == t_rb) $fatal(1, "recon_top: an intra block with a residual goes both ways or none (added on the way %b, read back %b)", t_dir, t_rb);
+            end
+            if (rs == R_ADD && !p_valid && t_dir) $fatal(1, "recon_top: a block is read back whose residual is added on the way");
+        end
+    end
+    final begin
+        for (int d = 0; d < 2; d++) if (ch_n[d][0][0] + ch_n[d][1][0] + ch_n[d][2][0] + ch_n[d][3][0] + ch_n[d][4][0] + ch_n[d][5][0] + ch_n[d][2][1] + ch_n[d][3][1] + ch_n[d][4][1] + ch_n[d][5][1] + ch_n[d][0][1] + ch_n[d][1][1] + ch_n[d][6][0] + ch_n[d][6][1] != 0)
+            $display("[rc] residual added on the way / read back, %s bit: dc %0d/%0d vh %0d/%0d vh+angle %0d/%0d dir %0d/%0d smooth %0d/%0d paeth %0d/%0d fi %0d/%0d cfl %0d/%0d", (d == 0) ? "8" : "10-12",
+                     ch_n[d][0][0], ch_n[d][0][1], ch_n[d][1][0], ch_n[d][1][1], ch_n[d][2][0], ch_n[d][2][1], ch_n[d][3][0], ch_n[d][3][1], ch_n[d][4][0], ch_n[d][4][1], ch_n[d][5][0], ch_n[d][5][1], ch_n[d][7][0], ch_n[d][7][1], ch_n[d][6][0], ch_n[d][6][1]);
+        if (ch_at[0][0] + ch_at[0][1] + ch_at[0][2] + ch_at[1][3] + ch_at[1][4] != 0)
+            $display("[rc] predictions by their residual's clock against the decision: before %0d, -1 %0d, 0 %0d, +1 %0d, later %0d", ch_at[0][0], ch_at[0][1], ch_at[0][2], ch_at[1][3], ch_at[1][4]);
+    end
     // K60-212: a block leaves with its bookkeeping done and the add pipeline at its last stage, and its residual read
     always_ff @(posedge clk) if (!rst && tx_take) begin
         if (mi_pend || (fin_on && !fin_last)) $fatal(1, "recon_top: a transform block taken over the bookkeeping of the one before (fin %b row %0d, mi %b)", fin_on, fy, mi_pend);
         if (ev_coded && !x_ahead && !x_go_ev && !ev_pal) $fatal(1, "recon_top: a transform block with coefficients taken and its residual not started (xs %0d)", xs);
         if (p_valid || p2_valid) $fatal(1, "recon_top: a transform block taken with a run of the one before still unread");
     end
+    // K60-274, clocks only: a residual comes within its bound
+    int ch_wt, ch_wn;                                        // clocks blocks waited for a late residual, and blocks
+    always_ff @(posedge clk) if (rst) begin ch_wt <= 0; ch_wn <= 0; end else begin
+        if (ITX_UNROLL != 0 && itx_done && (x_left + itx_k(xt.txsz) < 12'sd0))
+            $fatal(1, "recon_top: performance check, the picture is not at risk: the residual of a block (size %0d, type %0d, %0d coefficients) took %0d clocks more than its bound", xt.txsz, xt.txtype, xt.nnz, -(x_left + itx_k(xt.txsz)));
+        ch_wt <= ch_wt + int'(dir_wait); ch_wn <= ch_wn + int'(dir_wait && perf_rs_q != 5'(R_RESID));
+    end
+    final if (ch_wn != 0) $display("[rc] waited for a late residual: %0d blocks, %0d clocks", ch_wn, ch_wt);
     // ... and an add runs on its own block's residual, finished and in a half no transform is writing
     tx_rec_t x_tag [2];                                      // the block whose residual a half holds or gets
     always_ff @(posedge clk) if (!rst) begin
         if (x_go_ev) x_tag[!x_buf] <= ev_tx; else if (x_go_t) x_tag[!x_buf] <= t;
         if (rs == R_ADD && ci == 7'd0 && !p_valid && (x_tag[a_buf] != t || x_done_n == 2'd0)) $fatal(1, "recon_top: the add starts on another block's residual (half %b, finished %0d)", a_buf, x_done_n);
         if (rs == R_ADD && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the add reads (half %b, whole store %b)", x_buf, x_both_q);
+        if (dir_ov && !tx_none && t_dir && (x_tag[a_buf] != t || x_done_n == 2'd0)) $fatal(1, "recon_top: a prediction meets another block's residual (half %b, finished %0d)", a_buf, x_done_n);
+        if (dir_ov && !tx_none && t_dir && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the prediction meets (half %b, whole store %b)", x_buf, x_both_q);
+        if (dir_ov && (p_valid || p2_valid)) $fatal(1, "recon_top: a predicted run meets a run read back in the adder");
         if (itx_start && !x_both_q && (xt.txsz == 5'd4 || xt.txsz == 5'd12 || xt.txsz == 5'd18) && !u_itx.dc_ok)
             $fatal(1, "recon_top: a transform 64 wide started in half of the residual store");
         if (x_go_t && !x_free) $fatal(1, "recon_top: a palette block's residual started over another (xs %0d)", xs);
@@ -2169,11 +2341,21 @@ module recon_top
         itx_we = 1'b0; itx_addr = 10'd0; itx_data = '0;
         cl_lwe = cq2_v;                                   // a CfL luma run lands two cycles after its read
         res_row = p2ci[5:0]; res_off = p2_ro;   // residual of the run whose prediction lands this cycle (two-cycle read)
+        if (dir_ov) begin                       // or of the run that leaves the predictor or CfL
+            res_row = flip_ud ? 6'(7'(th_px - 7'd1) - 7'(dir_y)) : dir_y;
+            res_off = aro0 + $signed({2'b00, (rs == R_CFL_W) ? {1'b0, cl_ox[4]} : ip_ox[5:4], 4'd0});
+        end
         pm_plane = (t.plane != 2'd0); pm_x = 6'(t.x - base_x + PXW'(cj)); pm_y = 6'(t.y - base_y + PXW'(ci));
         qm_addr = qm_lvl_base(qm_lvl) + ((xt.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(xt.txsz)) + (17'(sc_ci) << xw_cl2) + 17'(sc_cj);
         itx_clr = x_first;
         // dequant: one non-zero coefficient per clock, by the residual FSM (K60-206)
         if (dq_v3 && (xs == X_DQ || xs == X_DQ_LAST || xs == X_DQ_LAST2)) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
+        // the edge loader's read; whoever else reads takes the port, and the loader waits (ld_port). An entry not to be read
+        // yet (ld_dep) is not asked for: a read in vain would keep the filter chain off the row store's bank. Only the request
+        // and the loader's step hang on that, not the address.
+        if (ld_rd) begin fb_re = !ld_dep; fb_edge = 1'b1; fb_plane = lt.plane; fb_x = FBX'(ld_rx); fb_y = FBY'(ld_ry); end
+        if (ep2_valid && !ep2_grp) edge_we = 1'b1;
+        if (ep2_valid && ep2_grp) edge_we4 = 1'b1;
         case (rs)
             R_PAL, R_PAL_LAST: begin
                 // pm_idx holds the index for (px_i, px_j) issued last cycle
@@ -2182,34 +2364,18 @@ module recon_top
                     fb2_wdata = 12'(pal_cols[px_pkg::PW * pm_idx +: px_pkg::PW]);
                 end
             end
-            R_EDGE: begin
-                if (ek < n_above) begin                                      // above row: one aligned group of 4 per read
-                    if (have_a_r) begin fb_re = 1'b1; fb_x = FBX'(t.x + PXW'(ek)); fb_y = FBY'(t.y - PXW'(1)); end
-                    else if (have_l_r) begin fb_re = 1'b1; fb_x = FBX'(t.x - PXW'(1)); fb_y = FBY'(t.y); end
-                end else if (ek <= n_edges && !e_const) begin fb_re = 1'b1; fb_x = FBX'(e_rx); fb_y = FBY'(e_ry); end
-                fb_edge = fb_re;
-                if (ep2_valid && !ep2_grp) edge_we = 1'b1;
-                if (ep2_valid && ep2_grp) edge_we4 = 1'b1;
-            end
-            // the intra prediction: a group of a row in its aligned run of 16 samples, as the predictor positions it
-            // (K60-172; until then four samples a clock through fb4)
-            R_IP_W: if (ip_ov) begin
-                fb16_we = 1'b1; fb16_x = FBX'({ip_wx[PXW-1:4], 4'd0}); fb16_y = FBY'(t.y + PXW'(ip_oy)); fb16_wdata = ip_pix16; fb16_be = ip_be16;
-            end
             R_CFL_L: if (!cl_end) begin
                 // the luma (plane 0) under chroma row ci: run cl_k of the region, the upper or the lower row of the pair
-                fb_plane = 2'd0; fb_re = 1'b1; fb_r16 = 1'b1;
+                fb_edge = 1'b0; fb_plane = 2'd0; fb_re = 1'b1; fb_r16 = 1'b1;
                 fb_x = FBX'({lx0[PXW-1:4], 4'd0}) + FBX'({cl_k, 4'd0}); fb_y = FBY'(ly0 + PXW'(cl_ly) + PXW'(cl_dy));
-            end
-            R_CFL_W: if (cl_ov) begin
-                fb16_we = 1'b1; fb16_x = FBX'({cl_wx[PXW-1:4], 4'd0}); fb16_y = FBY'(t.y + PXW'(cl_oy)); fb16_wdata = cl_pix16; fb16_be = cl_be16;
             end
             // dequant: one non-zero coefficient per clock
             // residual add: read the run of 16 at (row ci, offset aro), write the run added three cycles before
-            R_ADD: begin fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
+            R_ADD: begin fb_edge = 1'b0; fb_plane = t.plane; fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
             default: ;
         endcase
-        // (outside the case: a block's last run is written in R_ADD_LAST4, or in the next block's R_SETUP)
+        // the adder's runs: an intra block's prediction with its residual, and the residual add of the others (outside the
+        // case: a block's last run is written in R_ADD_LAST4, or in the next block's R_SETUP)
         if (a_valid) begin fb16_we = 1'b1; fb16_plane = aadd_pl_r; fb16_x = aadd_x_r; fb16_y = aadd_y_r; fb16_wdata = add_r; fb16_be = abe_r; end
         // intra block copy: the loader's reads on the MC path own the read port while the transform FSM is idle
         if (ff_fb_re) begin fb_edge = 1'b0; fb_re = 1'b1; fb_r16 = 1'b1; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
@@ -2247,9 +2413,10 @@ module recon_top
             // none of it when the vector is not allowed: the patch is grey (mc_ibad)
             for (int l = 0; l < 16; l++) sh_be[l] = !mc_ibad && (17'({ff_fb_x[FBX-1:4], 4'(l)}) >= 17'(FBX'(g_inter.u_ff.sh_x0)))
                                                     && (17'({ff_fb_x[FBX-1:4], 4'(l)}) < 17'(FBX'(g_inter.u_ff.sh_x0)) + 17'(g_inter.u_ff.sh_n));
-        end else if (rs == R_EDGE && fb_re) begin
+        end else if (ld_rd && !ld_port) begin
             sh_kind = 3'd0;
-            if (ek < n_above && have_a_r) begin
+            if (ld_dep) sh_be = '0;                          // not asked for
+            else if (ek < n_above && have_a_r) begin
                 for (int l = 0; l < 4; l++) sh_be[{fb_x[3:2], 2'(l)}] = (PXW'({fb_x[FBX-1:2], 2'(l)}) <= above_lim_r);
             end else sh_be[fb_x[3:0]] = 1'b1;
         end else if (rs == R_CFL_L && fb_re) begin
@@ -2261,6 +2428,39 @@ module recon_top
             for (int l = 0; l < 16; l++) sh_be[l] = (PXW'({fb_x[FBX-1:4], 4'(l)}) >= t.x) && (PXW'({fb_x[FBX-1:4], 4'(l)}) < t.x + PXW'(tw_px));
         end
     end
+    // K60-274: every sample the loader has read for a block is still what a read in front of the prediction would give: no
+    // write reaches one of them from the clock of its read on until the block's prediction starts. (Its own list: dec_top's
+    // comparison reads a second memory with the same writes in the same clocks, and would be wrong together with it.)
+    typedef struct packed {logic [1:0] pl; logic [FBX-5:0] r; logic [FBY-1:0] y; logic [15:0] be;} lr_t;
+    lr_t lr_l [160]; int lr_n; logic [FBY-1:0] lr_y0;       // lr_y0: the predicted block's first line
+    int ld_n, ld_na, ld_nd, ld_np;                           // blocks loaded, ahead; clocks a sample was waited for, the port was
+    function automatic logic lr_hit1(input lr_t e, input logic we, input logic [1:0] pl, input logic [FBX-1:0] x, input logic [FBY-1:0] y, input logic [15:0] be);
+        lr_hit1 = we && e.pl == pl && e.y == y && e.r == x[FBX-1:4] && |(e.be & be);
+    endfunction
+    logic lr_v; lr_t lr_new;                                 // the read of this clock, whose own clock's writes count too
+    assign lr_v = ld_go && ld_rd;
+    assign lr_new = '{pl: fb_plane, r: fb_x[FBX-1:4], y: fb_y, be: sh_be};
+    always_ff @(posedge clk) if (rst) begin lr_n <= 0; ld_n <= 0; ld_na <= 0; ld_nd <= 0; ld_np <= 0; end else begin
+        if (lr_v) lr_l[lr_n] <= lr_new;
+        for (int i = 0; i <= lr_n; i++) if (i < lr_n || lr_v) begin
+            automatic lr_t e = (i < lr_n) ? lr_l[i] : lr_new;
+            if (lr_hit1(e, fb16_we, fb16_plane, fb16_x, fb16_y, fb16_be) || lr_hit1(e, fb4_we, fb4_plane, fb4_x, fb4_y, 16'(fb4_be) << {fb4_x[3:2], 2'b00})
+                || lr_hit1(e, fb4b_we, fb4b_plane, fb4b_x, fb4b_y, 16'hF << {fb4b_x[3:2], 2'b00}) || lr_hit1(e, fb2_we, fb2_plane, fb2_x, fb2_y, 16'd1 << fb2_x[3:0])
+                || lr_hit1(e, fb4c_we, fb4c_plane, fb4c_x, fb4c_y, 16'(fb4c_be) << {fb4c_x[3:2], 2'b00}) || lr_hit1(e, fb4d_we, fb4c_plane, fb4d_x, fb4c_y, 16'hF << {fb4d_x[3:2], 2'b00}))
+                $fatal(1, "recon_top: an edge sample of the block at (%0d,%0d) plane %0d was read before it was written: run %0d line %0d be %h", lt.x, lt.y, lt.plane, e.r, e.y, e.be);
+        end
+        lr_n <= (p_start || lst == L_SETUP) ? 0 : lr_n + int'(lr_v);
+        if (lst == L_SETUP) begin ld_n <= ld_n + 1; if (ld_ahead) ld_na <= ld_na + 1; end
+        if (lst == L_RUN && ld_dep && !ld_port) ld_nd <= ld_nd + 1;
+        if (ld_rd && ld_port) ld_np <= ld_np + 1;
+        if (lst == L_SETUP && fin_on) $fatal(1, "recon_top: the loader looks at the decoded flags while they are being written");
+        if (ld_ahead && !(ev_valid && ev_kind == 2'd0 && ev_tx == lt && ev_slot == ld_slot)) $fatal(1, "recon_top: the event whose edges are loaded ahead left the head");
+        if ((tx_take && ev_intra && !ld_ahead && !ld_free) || (rs == R_IDLE && ii_req && !tx_take && !ld_free)) $fatal(1, "recon_top: a block taken while the loader holds another (state %0d, ahead %b)", lst, ld_ahead);
+        if (p_start && lt != t) $fatal(1, "recon_top: a prediction starts on another block's edges");
+        if (a_valid && a_eol && aadd_y_r != FBY'(lr_y0 + FBY'(land))) $fatal(1, "recon_top: the rows of a prediction are not written in order");
+        if (p_start) lr_y0 <= FBY'(t.y);
+    end
+    final if (ld_n != 0) $display("[rc] edge loader: %0d blocks, %0d of them ahead; %0d clocks waiting for a sample, %0d for the port", ld_n, ld_na, ld_nd, ld_np);
 `endif
 `ifndef SYNTHESIS
     // where the block copies' clocks go (simulation only; dec_top prints it with its frame line)
@@ -2289,7 +2489,7 @@ module recon_top
         end
     end
 `endif
-    assign busy = (rs != R_IDLE) || (xs != X_IDLE) || (x_done_n != 2'd0) || (bst != B_IDLE) || !all_ready || mi_blk_busy || mi_tx_busy;
+    assign busy = (rs != R_IDLE) || (xs != X_IDLE) || (x_done_n != 2'd0) || (bst != B_IDLE) || !all_ready || a_valid || mi_blk_busy || mi_tx_busy;
 `ifndef SYNTHESIS
     // a second word comes only with a first one that is written directly, at an aligned group
     always_ff @(posedge clk)
@@ -2308,12 +2508,12 @@ module recon_top
     // way (fixed in B_MC_PL). Fatal, so a twin or the nightly fails on the first collision whatever the pixels do.
     logic [4:0] pc_fb4; logic [1:0] pc_fb2; logic [5:0] pc_fb;
     always_comb begin
-        pc_fb4 = {((rs == R_IP_W) && ip_ov) || ((rs == R_CFL_W) && cl_ov),
+        pc_fb4 = {1'b0,
                   a_valid,
                   mc_out_valid && !r_ob_active && !r_ii_active && !(r_mb_active && r_l),
                   ob_wr_v, mb_b_v};
         pc_fb2 = {(rs == R_PAL || rs == R_PAL_LAST) && px_valid, 1'b0};
-        pc_fb  = {(rs == R_EDGE) && ((ek < n_above) ? (have_a_r || have_l_r) : (ek <= n_edges && !e_const)),
+        pc_fb  = {ld_rd && !ld_port,
                   (rs == R_CFL_L) && !cl_end, 1'b0, rs == R_ADD,
                   ff_fb_re, ob_rd_v};
     end
@@ -2355,7 +2555,8 @@ module recon_top
         ep2_xb <= ep_xb; ep2_side <= ep_side; ep2_idx <= ep_idx; ep2_val <= ep_val;
         cq2_v <= cq_v && !rst; cq2_i <= cq_i; cq2_k <= cq_k; cq2_dy <= cq_dy;
         if (rst) begin
-            rs <= R_IDLE; xs <= X_IDLE; x_first <= 1'b0; x_buf <= 1'b1; a_buf <= 1'b0; x_done_n <= '0; x_both_q <= 1'b0; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; tx_quiet <= 1'b0; cq_v <= 1'b0; x_ahead <= 1'b0; x_owed <= 1'b0;
+            lst <= L_IDLE; ld_ahead <= 1'b0; ld_ii <= 1'b0; ld_set <= 1'b0; d_on <= 1'b0; land <= '0;
+            rs <= R_IDLE; xs <= X_IDLE; x_first <= 1'b0; x_buf <= 1'b1; a_buf <= 1'b0; x_done_n <= '0; x_both_q <= 1'b0; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; t_dir <= 1'b0; t_rb <= 1'b0; x_left <= '0; t_thr <= '0; l_thr <= '0; tx_quiet <= 1'b0; cq_v <= 1'b0; x_ahead <= 1'b0; x_owed <= 1'b0;
             bdf_wr <= '0; fin_on <= 1'b0; mi_pend <= 1'b0; fy <= '0; l_sb_r <= '0; l_sb_c <= '0;
         end else begin
             // 5.11.3 clear_block_decoded_flags at each superblock start
@@ -2375,21 +2576,20 @@ module recon_top
                     // inter-intra: the intra prediction of the plane block through the edge / ipred flow
                     t <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz, txtype: 4'd0, skip: 1'b1, lossless: 1'b0, nnz: 11'd0};
                     ii_run <= 1'b1; rs <= R_SETUP;
+                    ld_ii <= 1'b1; ld_slot <= cur_slot;
                 end
                 R_SETUP: begin
                     if (!ii_run) begin
                         fin_on <= 1'b1; mi_pend <= 1'b1;
                         if (t.plane == 2'd0) begin max_luma_w <= t.x + PXW'(tw_px); max_luma_h <= t.y + PXW'(th_px); end
                     end
-                    ci <= 7'd0; cj <= 7'd0; px_valid <= 1'b0; ek <= 9'd0; ep_valid <= 1'b0;
+                    ci <= 7'd0; cj <= 7'd0; px_valid <= 1'b0;
                     cl_k <= 2'd0; cl_dy <= 1'b0; cl_end <= 1'b0;
-                    n_above <= 9'(tw_px) + (need_ar ? 9'(th_px) : 9'd0);
-                    n_edges <= 9'(tw_px) + 9'(th_px) + (need_ar ? 9'(th_px) : 9'd0) + (need_bl ? 9'(tw_px) : 9'd0);
-                    above_lim_r <= above_lim; left_lim_r <= left_lim;
-                    if (ii_run) rs <= R_EDGE;                           // inter-intra: the intra prediction of the block
+                    t_dir <= !ii_run && !bt.intrabc && !bt.is_inter && !is_pal; t_rb <= 1'b0;
+                    if (ii_run) rs <= p_start ? R_IP_W : R_EDGE;        // inter-intra: the intra prediction of the block
                     else if (bt.intrabc || bt.is_inter) rs <= rs_add;  // predicted whole by the block copy / motion compensation (this event's block)
                     else if (is_pal) rs <= R_PAL;
-                    else rs <= R_EDGE;
+                    else rs <= p_start ? R_IP_W : R_EDGE;               // its edges may be there already
                 end
                 // ---- palette prediction: issue map read for (ci, cj), write the previous pixel
                 R_PAL: begin
@@ -2403,25 +2603,10 @@ module recon_top
                 end
                 R_PAL_LAST: begin px_valid <= 1'b0; ci <= 7'd0; cj <= 7'd0; rs <= R_RESID; end
                 // ---- edge preparation (7.11.2.1), pipelined: issue entry ek, write entry ek-1
-                R_EDGE: begin
-                    if (ep2_valid && ep2_grp && !ep2_const && !ep2_rep && above_lim_r >= ep2_xb && above_lim_r <= ep2_xb + PXW'(3))
-                        last_above <= e_rd4[(above_lim_r - ep2_xb) * 12 +: 12];
-                    if (ek < n_above) begin                                  // above row, groups of 4
-                        ep_valid <= 1'b1; ep_grp <= 1'b1; ep_side <= 2'd0; ep_idx <= 8'(ek); ep_xb <= t.x + PXW'(ek);
-                        ep_const <= !have_a && !have_l; ep_val <= mid_m1; ep_rep <= !have_a && have_l;
-                        ek <= ek + 9'd4;
-                    end else if (ek <= n_edges) begin
-                        ep_valid <= 1'b1; ep_grp <= 1'b0; ep_side <= e_side; ep_idx <= e_idx; ep_const <= e_const; ep_val <= e_val;
-                        ek <= ek + 9'd1;
-                    end else begin
-                        ep_valid <= 1'b0;
-                        if (!ep_valid && !ep2_valid) begin ip_start <= 1'b1; rs <= R_IP_W; end   // the last edge write has landed
-                    end
-                end
+                R_EDGE: if (p_start) rs <= R_IP_W;             // the loader (below) reads them
                 R_IP_W: if (ip_done) begin
                     ci <= 7'd0; cj <= 7'd0; px_valid <= 1'b0;
-                    if (ii_run) begin ii_run <= 1'b0; ii_done <= 1'b1; rs <= R_IDLE; end
-                    else rs <= is_cfl ? R_CFL_L : rs_add;
+                    rs <= is_cfl ? R_CFL_L : t_dir ? R_RESID : rs_add;
                 end
                 // ---- CfL: load the luma region, then the DC prediction, run, write back
                 // (R_CFL_D / R_CFL_D2, the DC prediction read back a sample a clock, are not entered since K60-174; the
@@ -2439,17 +2624,19 @@ module recon_top
                                 else cl_end <= 1'b1;
                             end
                         end
-                    end else if (!cq_v && !cq2_v) begin                  // the last run has been handed over
+                    end else if (!cq_v && !cq2_v && dir_go) begin        // the last run has been handed over
                         cl_start <= 1'b1; cl_end <= 1'b0; ci <= 7'd0; rs <= R_CFL_W;
+                        if (!dir_ok) begin t_dir <= 1'b0; t_rb <= 1'b1; end
                     end
                 end
-                R_CFL_W: if (cl_done) begin ci <= 7'd0; cj <= 7'd0; rs <= rs_add; end
+                R_CFL_W: if (cl_done) begin ci <= 7'd0; cj <= 7'd0; rs <= t_dir ? R_RESID : rs_add; end
                 // ---- residual: dequantised and transformed by the residual FSM xs beside the prediction states (K60-206);
                 // here the block waits for it (R_DQ .. R_ITX_W are no longer entered: the names stay because the host
                 // reads the state counters by index)
                 R_RESID: begin
                     ci <= 7'd0; cj <= 7'd0; p_valid <= 1'b0;
-                    if (tx_none) rs <= bk_ok ? R_IDLE : R_MIW;
+                    if (ii_run) begin ii_run <= 1'b0; ii_done <= 1'b1; rs <= R_IDLE; end   // its last run is written in the next clock
+                    else if (tx_none || t_dir) rs <= bk_ok ? R_IDLE : R_MIW;
                     else if (x_rdy) rs <= R_ADD;
                 end
                 R_ADD: begin                             // read the run at (row ci, offset aro); an earlier run is added and written this cycle
@@ -2471,12 +2658,55 @@ module recon_top
             endcase
             // a transform event is taken, from R_IDLE or in the last clock of the block before (tx_open)
             if (tx_take) begin t <= ev_tx; t_slot <= ev_slot; rs <= R_SETUP; tx_quiet <= tx_nowr; end
+            // ---- the edge loader (7.11.2.1), pipelined: issue entry ek, write entry ek-2
+            ep_valid <= 1'b0;
+            if (ep2_valid && ep2_grp && !ep2_const && !ep2_rep && above_lim_r >= ep2_xb && above_lim_r <= ep2_xb + PXW'(3))
+                last_above <= e_rd4[(above_lim_r - ep2_xb) * 12 +: 12];
+            case (lst)
+                L_SETUP: begin
+                    ek <= 9'd0; lst <= L_RUN; l_thr <= rb_thr(lt.txsz);
+                    n_above <= 9'(ld_w) + (need_ar ? 9'(ld_h) : 9'd0);
+                    n_edges <= 9'(ld_w) + 9'(ld_h) + (need_ar ? 9'(ld_h) : 9'd0) + (need_bl ? 9'(ld_w) : 9'd0);
+                    above_lim_r <= above_lim; left_lim_r <= left_lim;
+                end
+                L_RUN: begin
+                    if (ld_go) begin
+                        ep_valid <= 1'b1;
+                        if (ek < n_above) begin                              // above row, groups of 4
+                            ep_grp <= 1'b1; ep_side <= 2'd0; ep_idx <= 8'(ek); ep_xb <= lt.x + PXW'(ek);
+                            ep_const <= !have_a_r && !have_l_r; ep_val <= mid_m1; ep_rep <= !have_a_r && have_l_r;
+                            ek <= ek + 9'd4;
+                        end else begin
+                            ep_grp <= 1'b0; ep_side <= e_side; ep_idx <= e_idx; ep_const <= e_const; ep_val <= e_val;
+                            ek <= ek + 9'd1;
+                        end
+                    end
+                    if (p_start) begin
+                        ip_start <= 1'b1; lst <= L_K1; t_thr <= l_thr;
+                        if (!is_cfl && !dir_ok) begin t_dir <= 1'b0; t_rb <= 1'b1; end
+                    end
+                end
+                L_K1: lst <= L_K2;
+                default: lst <= L_IDLE;
+            endcase
+            if (ld_can || (tx_take && ev_intra && !ld_ahead) || (rs == R_IDLE && ii_req && !tx_take)) begin
+                lst <= L_SETUP; ld_ahead <= ld_can;
+                if (rs == R_IDLE && ii_req && !tx_take) lt <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz, txtype: 4'd0, skip: 1'b1, lossless: 1'b0, nnz: 11'd0};
+                else begin lt <= ev_tx; ld_slot <= ev_slot; ld_ii <= 1'b0; end
+                // the other set than the block before, if it fits set 1; a larger block starts after that one is done
+                ld_set <= !ld_set && ld_small;
+            end else if (tx_take) ld_ahead <= 1'b0;
+            // the rows of the block being predicted that have been written
+            if (p_start) land <= 7'd0; else if (a_valid && a_eol) land <= land + 7'd1;
+            if (a_valid && a_end) d_on <= 1'b0;
+            if (ld_can) begin d_on <= 1'b1; d_pl <= t.plane; d_x <= t.x; d_y <= t.y; d_w <= tw_px; d_h <= th_px; end
             // ---- the residual path of the transform block in xt, beside the block FSM (K60-206): clear the transform's
             // array, pop and dequantise the block's non-zero coefficients, run the transform, hold the result until the
             // add has read it. It reads nothing of the picture or the prediction.
             x_first <= 1'b0;
             x_done_n <= x_done_nx;
-            if (rs == R_ADD_LAST3) a_buf <= !a_buf;              // t's last run was read the clock before
+            if (x_go_ev || x_go_t) x_left <= $signed({1'b0, x_go_ev ? ev_tx.nnz : t.nnz}); else if (x_left != -12'sd128 && !x_stall) x_left <= x_left - 12'sd1;
+            if (rs == R_ADD_LAST3 || dir_last) a_buf <= !a_buf;              // t's last run was read the clock before
             case (xs)
                 X_IDLE: ;
                 X_DQ: begin                              // pop an entry (cq_pop); the entry popped before is on cq_data: its position reads qm; the one before that is dequantised

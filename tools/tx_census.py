@@ -31,7 +31,10 @@ eob bins: 0 (none), 1 (DC only), 4 (2..4), 16 (5..16), 64 (17..64), 1024 (more).
           (tw = min(32, w) wide) that scan positions 0..eob-1 touch, nzr/nzc = the same over non-zero coefficients
           only; mode = the ipred mode the RTL runs (0..12, CfL runs DC, -1: no intra prediction), cfl / pal / fi flags,
           pang = prediction angle (mode angle + 3 x angle delta, directional modes), ha / hl = have above / left
-          (recon_top have_a / have_l), ft = intra filter type (directional modes), apx / lpx = above_px / left_px.
+          (recon_top have_a / have_l), ft = intra filter type (directional modes), apx / lpx = above_px / left_px;
+          K60-274 (tools/key_frames.py): x / y = the block's first sample in its plane, bf = 1 on a block's first transform
+          block, har / hbl = samples above right / below left exist (recon_top have_ar / have_bl), nnz = coefficients popped.
+          Who wrote a neighbour follows from x, y and the order of the records.
 """
 import argparse, json, sys, time
 from collections import Counter, defaultdict
@@ -146,7 +149,8 @@ def cmd_count(a):
 
 # ---------------------------------------------------------------------------------------------------------- blocks
 BLK_FIELDS = ["plane", "txsz", "kind", "resid", "txtype", "eob", "rext", "cext", "nzr", "nzc",
-              "mode", "cfl", "pal", "fi", "pang", "ha", "hl", "ft", "apx", "lpx"]
+              "mode", "cfl", "pal", "fi", "pang", "ha", "hl", "ft", "apx", "lpx",
+              "x", "y", "bf", "har", "hbl", "nnz"]
 MODE_ANGLE = {1: 90, 2: 180, 3: 45, 4: 135, 5: 113, 6: 157, 7: 203, 8: 67}
 
 
@@ -160,6 +164,9 @@ def cmd_blocks(a):
         ii = 0
         get_filter_type = rm.FrameRecon.get_filter_type      # spec 7.11.2.8 (reads YModes / UVModes of the neighbours)
         is_smooth = rm.FrameRecon.is_smooth
+        clear_block_decoded_flags = rm.FrameRecon.clear_block_decoded_flags      # spec 5.11.3 (BlockDecoded)
+        mark_decoded = rm.FrameRecon.after_transform_block
+        where = None                                         # the block of the last record: a new one sets bf
 
         def compute_prediction(self):
             if self.is_inter and getattr(self, "interintra", 0):
@@ -169,7 +176,13 @@ def cmd_blocks(a):
             self._tx = txSz
             self._eob = 0
             self._ext = (0, 0, 0, 0)
+            self._nnz = 0
             self._p = (-1, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            bd = self.BlockDecoded[plane]
+            here = (self.MiRow, self.MiCol)
+            self._q = (startX, startY, int(here != self.where), bd.get(((sbMiRow >> subY) - 1, (sbMiCol >> subX) + stepX), 0),
+                       bd.get(((sbMiRow >> subY) + stepY, (sbMiCol >> subX) - 1), 0))
+            self.where = here
             if self.use_intrabc or self.is_inter:
                 return
             h = self.h
@@ -205,6 +218,7 @@ def cmd_blocks(a):
                         if i >= nr: nr = i + 1
                         if j >= nc: nc = j + 1
                 self._ext = (rx, cx, nr, nc)
+                self._nnz = sum(1 for c in range(e) if Q[scan[c]])
             return e
 
         def reconstruct_dequant(self, plane, x, y, txSz, eob):
@@ -215,7 +229,8 @@ def cmd_blocks(a):
             res = int((not self.skip) and self._eob > 0)
             tt = (16 if self.Lossless else self.PlaneTxType) if res else -1
             ext = self._ext if res else (0, 0, 0, 0)
-            Blocks.rec.extend((plane, self._tx, kind, res, tt, self._eob if res else 0) + ext + self._p)
+            Blocks.rec.extend((plane, self._tx, kind, res, tt, self._eob if res else 0) + ext + self._p + self._q + (self._nnz,))
+            self.mark_decoded(plane, row, col, subX, subY, stepX, stepY, sbMiRow, sbMiCol)
 
     d = op.parse_file(a.stream)
     seq = sm.SequenceState()

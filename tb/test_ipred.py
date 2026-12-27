@@ -8,6 +8,11 @@ Every block is also held to its clocks: the R_IP_W rule of tools/recon_whatif.py
 tools/recon_candidates/ip/built_ip<NL>_fi.json, and every group to its place in the run of 16 samples (out_be16 exactly
 the group's samples from 4 run_off + (x & 15)). The above row is written in groups of four (edge_we4, as recon_top
 does) for about half the blocks and one sample a clock for the rest.
+
+fuzz_ahead (K60-274): the next block's edges are loaded while a block is predicted, into the other set (blocks up to
+16x16; a larger one waits for its predecessor and takes set 0), from the third clock after the start on or later, with
+gaps, and the block is started as soon as both are through. Same pixels, same clocks. It counts the loads that ran
+beside an edge filter or upsampling pass of the block before.
 """
 import json
 import sys
@@ -180,3 +185,78 @@ async def fuzz_vs_model(dut):
                                     f"apx{c['apx']} lpx{c['lpx']}: {cycles} clocks from start register to done, the rule says {rule} - 2")
         seen[tag] += 1
     dut._log.info(f"OK: {iters} blocks match the model, each in the clocks of the rule (NL {NL}, R_IP_W {clocks} in all); kinds: {dict(seen)}")
+
+
+def expected(c):
+    return im.predict_intra(c["above"], c["left"], c["tl"], c["mode"], c["log2w"], c["log2h"], c["bd"],
+                            have_left=c["have_left"], have_above=c["have_above"], angle_delta=c["delta"],
+                            enable_intra_edge_filter=c["efe"], filter_type=c["ft"], use_filter_intra=c["use_fi"],
+                            filter_intra_mode=c["fimode"], above_px=c["apx"], left_px=c["lpx"])
+
+
+def rule_clocks(c):
+    pang = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) else 0
+    return int(rw.ip_w_clocks(c["w"], c["h"], c["mode"], bool(c["use_fi"]), bool(c["have_above"]), bool(c["have_left"]), pang,
+                              c["ft"], c["apx"], c["lpx"], bool(c["efe"]), RULES, dc_only=bool(c["dc_only"]))[0])
+
+
+@cocotb.test()
+async def fuzz_ahead(dut):
+    iters = int(os.environ.get("IPRED_ITERS", "300"))
+    rng = random.Random(1000 + int(os.environ.get("IPRED_SEED", "1")))
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    dut.rst.value = 1; dut.start.value = 0; dut.edge_we.value = 0; dut.edge_we4.value = 0
+    await ClockCycles(dut.clk, 3)
+    dut.rst.value = 0
+    await RisingEdge(dut.clk)
+    n_ahead = n_pass = n_big = 0
+
+    async def load(c, set_, wait):
+        nonlocal n_pass
+        for _ in range(wait):
+            await RisingEdge(dut.clk)
+        for k, v in dict(mode=c["mode"], use_filter_intra=int(c["use_fi"]), filter_intra_mode=c["fimode"], angle_delta=c["delta"] & 7,
+                         log2w=c["log2w"], log2h=c["log2h"], bit_depth=c["bd"], have_left=c["have_left"], have_above=c["have_above"],
+                         filter_type=c["ft"], edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"],
+                         dc_only=c["dc_only"], edge_set=set_).items():
+            getattr(dut, k).value = v
+        pa = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) and not c["use_fi"] else 90
+        above = c["above"][:c["w"] + (c["h"] if pa < 90 else 0)]; left = c["left"][:c["h"] + (c["w"] if pa > 180 else 0)]
+        beside = False
+        todo = [(4, i, sum(v << (12 * l) for l, v in enumerate(above[i:i + 4]))) for i in range(0, len(above), 4)]
+        todo += [(1, i, v) for i, v in enumerate(left)] + [(2, 0, c["tl"])]
+        while todo:
+            if rng.random() < 0.2:                       # a clock without a landing (the read port taken, a sample not written yet)
+                dut.edge_we.value = 0; dut.edge_we4.value = 0
+            else:
+                side, idx, v = todo.pop(0)
+                dut.edge_we4.value = int(side == 4); dut.edge_we.value = int(side != 4); dut.edge_idx.value = idx
+                if side == 4: dut.edge_data4.value = v
+                else: dut.edge_side.value = side; dut.edge_data.value = v
+            await RisingEdge(dut.clk)
+            beside |= 2 <= int(dut.state.value) <= 7     # S_CORNER .. S_UP_DONE
+        dut.edge_we.value = 0; dut.edge_we4.value = 0
+        n_pass += beside
+
+    c = gen_case(rng); st = 0
+    await load(c, 0, 0)
+    for it in range(iters):
+        nx = gen_case(rng)
+        small = nx["w"] <= 16 and nx["h"] <= 16
+        exp, rule = expected(c), rule_clocks(c)
+        nst = (1 - st) if small else 0
+        await Timer(1, "ns")
+        ld = cocotb.start_soon(load(nx, nst, rng.choice([3, 3, 4, 7, 15, 40]))) if small else None
+        got, cycles = await run_block(dut, c["w"], c["h"], c["roff"], c["dc_only"])
+        what = f"case {it} mode {c['mode']}/{c['delta']} fi{int(c['use_fi'])} {c['w']}x{c['h']} set {st}, next {nx['w']}x{nx['h']}"
+        if got != exp:
+            bad = [(i, j, got[i][j], exp[i][j]) for i in range(c["h"]) for j in range(c["w"]) if got[i][j] != exp[i][j]]
+            raise AssertionError(f"{what}: {len(bad)} bad, first {bad[:8]}")
+        assert cycles == rule - 2, f"{what}: {cycles} clocks, the rule says {rule} - 2"
+        if ld is not None:
+            await ld; n_ahead += 1
+        else:
+            await load(nx, nst, 0); n_big += 1
+        c, st = nx, nst
+    assert n_ahead > iters // 4 and n_pass > iters // 40, f"too few loads ahead ({n_ahead}) or beside an edge pass ({n_pass})"
+    dut._log.info(f"OK: {iters} blocks with the next one's edges loaded ahead: {n_ahead} ahead, {n_pass} of them beside an edge pass, {n_big} not")
