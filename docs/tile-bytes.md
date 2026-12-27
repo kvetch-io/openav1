@@ -25,31 +25,35 @@ one frame time.
 | batch 32, the same six clips | 0.27 to 9.71 % a clip | 16 | 2 |
 
 The worst frames of the set lose 46 to 50 % (first frames of three `svt-ld` clips, 1.8 to 2.3 M clocks). In the last run 14 of
-16 frames were over the limit only because bytes came late. Why the host was so much later in it was not looked into.
+16 frames were over the limit only because bytes came late: the machine was at load 56 to 120 during that run.
 
 **How fast an engine takes bytes** (simulated: `tile_syntax` alone, bytes always there, reconstruction never in its way, so this is
 the engine's own pace and more than it does in the decoder). `BYTE_PROBE=1` and `tools/tile_bytes.py`; the most bytes in any window:
 
-| window, clocks | EuroTruckSimulator2-aom-rt-ld 0 | PierSeaSide-aom-hi-sb64 0 | natural_lossless_8bit 0 |
-|---:|---:|---:|---:|
-| 16 | 5 | 5 | 5 |
-| 128 | 17 | 15 | 13 |
-| 1,024 | 88 | 76 | 77 |
-| 16,384 | 1,176 | 1,018 | 1,140 |
-| mean, bytes a clock | 0.067 | 0.048 | 0.066 |
+| window, clocks | EuroTruckSimulator2-aom-rt-ld 0 | MINECRAFT-svt-scm 1 | PierSeaSide-aom-hi-sb64 0, a part | natural_lossless_8bit 0 |
+|---:|---:|---:|---:|---:|
+| 16 | 5 | 5 | 5 | 5 |
+| 128 | 17 | 18 | 15 | 13 |
+| 1,024 | 106 | 112 | 76 | 77 |
+| 16,384 | 1,230 | 1,348 | 1,018 | 1,140 |
+| mean, bytes a clock | 0.068 | 0.065 | 0.048 | 0.066 |
 
-The first two are 4K key frames of 750 KB (the highest mean rate of the set's frames over 50 KB) and 1.33 MB (the largest frame). **Both runs
-were stopped early**, after 152,000 and 48,000 bytes, in the second tile. The third is small and ran to its end. No inter frame was traced; on the
-card no frame over 50 KB has a mean above 0.068 bytes a clock of engine work. The 5 bytes in 16 clocks are the window's fill at a tile's start.
+- EuroTruckSimulator2 0: the whole 4K key frame, 750,395 bytes in 8 tiles; the highest mean rate of the set's frames over 50 KB.
+- MINECRAFT 1: a whole 4K inter frame, 342,034 bytes, but only 471 of its 8,678 blocks are inter: many bytes mean many coefficients.
+- PierSeaSide 0: the set's largest frame, 1.33 MB; stopped after 48,000 bytes, in the second tile. The lossless one is small, and whole.
+- On the card no frame over 50 KB has a mean above 0.068 bytes a clock of engine work. The 5 bytes in 16 clocks are the window's fill at a tile's start.
 
 **Buffer against latency** (modelled: a replay of these traces; 64-byte bursts, asked for when the buffer has room; a late byte moves
-everything behind it). Clocks lost after the first byte, worst of the three traces:
+everything behind it). Clocks lost after the first byte, worst of the four traces:
 
 | latency, clocks | 128 bytes | 192 bytes | 256 bytes | 512 bytes |
 |---:|---:|---:|---:|---:|
 | 480 and less | 0 | 0 | 0 | 0 |
-| 1,000 | 3.4 % | 0 | 0 | 0 |
-| 2,000 | 54 % | 4.4 % | 0 | 0 |
+| 1,000 | 4.6 % | 0 | 0 | 0 |
+| 2,000 | 55 % | 5.8 % | 0.02 % | 0 |
+
+The replay counts whole lines from the tile's first byte. The hardware's lines start where the memory's do, and it asks when 8 words are
+free, so it has between 25 and 32 words asked for, not always 32.
 
 1,000 clocks are 3 µs at 330 MHz. K60-272's slow case is 360 ns, about 120 clocks. The loader can be ahead in the queue with
 8 bursts of 16 beats, 128 clocks more. So 256 bytes leave a reserve of about eight, and still cover an engine twice as fast.
@@ -151,13 +155,14 @@ K60-249 (pushing from C) is then not needed.
 - **Card:** at most the lateness above: 1.0 % of the set's clocks, 8 of its 100 frames over 5.5 M. What stays is one latency a tile row, and the DMA of
   the bytes if it is not done while the frame before decodes. How long that DMA takes was not measured.
 - **Chip:** no clocks against today's figures; the simulations feed the bytes in time already. It removes work the chip's CPU could not do.
-- **Gates** (estimated, not synthesised): 5,000 to 15,000 NAND2 more, 0.1 to 0.2 % of the decoder's 7.9 million. About 1,200 flip-flops for the lanes'
-  addresses, lengths and output words, against about 490 in today's FIFOs.
+- **Gates:** `tile_fetch` for eight lanes is 19,000 NAND2 with 1,463 flip-flops (synthesised alone, Nangate45, e8bcb71), more than the 5,000 to 15,000
+  this note first estimated for everything. The host's registers add 576 flip-flops, and today's FIFOs go (about 490); neither is synthesised. About
+  0.3 % of the decoder's 7.9 million.
+- **The chip's clock:** `tile_fetch` alone needs 1.26 ns (the same run, before repair), against 2.30 for the decoder.
 - **SRAM:** 262 kbit less (arithmetic).
 
 ## Open
 
 - The pause between tile rows without counter reads (decides on C).
 - The time of the DMA write, on the card.
-- An inter frame's trace, and the two key frames to their end.
-- The chip's clock: the mux adds a level before the guard, not measured.
+- `chip_check` of the mux in front of the guard, with step 3.
