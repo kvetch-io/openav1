@@ -2,7 +2,8 @@
 random segments for three planes (two groups for luma, one or two for chroma, lines above the band's first line),
 sent as the chain sends them (a plane stops within OUT_SLACK = 16 segments of its out_hold rising, here a random
 number of them); every group must be written exactly once, to the right plane, place and with the right samples,
-and the hold must keep every FIFO from overflowing. The hold is compared with the segments sent and not yet written, `busy`
+and the hold must keep every FIFO from overflowing. With segments of two planes waiting both ports are
+in use, and no plane that has some waits longer than three clocks. The hold is compared with the segments sent and not yet written, `busy`
 with the writes, and at the end each plane in turn is driven past its hold: err_ovf must be 0 until its FIFO is full, then 1.
 Env: FO_SEED, FO_BANDS (default 30)."""
 import os
@@ -25,7 +26,8 @@ async def fc_out_vs_picture(dut):
     await RisingEdge(dut.clk); await Timer(1, "ns")
     cw = len(dut.in_col) // 3; fby = len(dut.y0) // 3; fbx = len(dut.wx) // 2
     expect = {}                                               # (plane, y, x4) -> 48-bit group, to be written once
-    stats = dict(segments=0, groups=0, both_ports=0, hold_clocks=0)
+    late = [0, 0, 0]; busy3 = [0, 0, 0]                       # clocks a plane with a backlog was not served; clocks it has had one
+    stats = dict(two_backlogs=0, segments=0, groups=0, both_ports=0, hold_clocks=0)
     written = [0]
     sent = [0, 0, 0]; left = [0, 0, 0]                        # segments sent, and groups of them written, in this band
     two = [2, 2, 2]; over = [None]                            # groups a segment; the plane that ignores its hold
@@ -50,10 +52,16 @@ async def fc_out_vs_picture(dut):
             if over[0] is None:
                 assert int(dut.err_ovf.value) == 0, "a segment was dropped at a FIFO"
             # behind the FIFO's memory stand its read and its output register, both full while there is a backlog
+            served = {(int(dut.wplane.value) >> (2 * k)) & 3 for k in range(2) if (w >> k) & 1}
             for p in range(3):
                 wait = sent[p] - left[p] // two[p] - 2
+                late[p] = 0 if wait < 3 or p in served else late[p] + 1; busy3[p] = 0 if wait < 3 else busy3[p] + 1
+                assert late[p] <= 3, f"plane {p} has a backlog and waits for the fourth clock"
                 if wait >= 8 and over[0] is None:
                     assert (int(dut.out_hold.value) >> p) & 1 == ((1 << faw) - wait < hold_at), f"plane {p}: {wait} segments in the FIFO, hold {int(dut.out_hold.value):03b}"
+            if sum(b > 3 for b in busy3) >= 2:
+                stats["two_backlogs"] += 1
+                assert w == 3, f"two planes have a backlog and the ports are used {w:02b}"
     cocotb.start_soon(monitor())
     for b in range(bands):
         ssx = rng.random() < 0.6
@@ -106,7 +114,7 @@ async def fc_out_vs_picture(dut):
             assert n < 20000, f"{len(expect)} groups never written"
         await Timer(1, "ns")
         assert int(dut.busy.value) == 0
-    assert written[0] == stats["groups"] and stats["both_ports"] > 1000 and stats["hold_clocks"] > 100, stats
+    assert written[0] == stats["groups"] and stats["both_ports"] > 1000 and stats["two_backlogs"] > 1000 and stats["hold_clocks"] > 100, stats
     # each plane in turn goes on through its hold: every segment that finds room is written, the first that finds none is reported
     for q in range(3):
         over[0] = q

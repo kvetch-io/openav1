@@ -51,6 +51,8 @@ EXTRA = {"fc_lfifo": [], "frame_mem_uram_pc": ["frame_mem_uram.sv"], "frame_mem_
          "reg_tap": ["blk_tables_pkg.sv", "syn_pkg.sv", "reg_bus_pkg.sv"],
          "ev_store": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"],
          "axi_rd_guard": [], "pic_flush": [],
+         "mf_band": ["blk_tables_pkg.sv", "syn_pkg.sv"],
+         "cdf_store": ["cdf_map_pkg.sv", "cdf_rows.sv"], "ibc_here": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "ibc_valid": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
 EXTRA["dec_host"] = EXTRA["dec_top"] + ["dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv"]          # the AXI-Lite host interface around the decoder
@@ -158,6 +160,10 @@ if top == "ibc_fetch":                                           # the unit benc
     params = {"FBX": 12, "FBY": 12}
 if top == "msac" and os.environ.get("TPE"):                      # the tiles whose state it keeps (test_msac_fuzz: two in turn)
     params["TPE"] = int(os.environ["TPE"])
+if top == "cdf_store":                                           # the unit bench: a copy of the rows a tile
+    params = {"TPE": int(os.environ.get("TPE") or 2)}
+if top == "ibc_here":
+    params = {"FRAME_WIN": int(os.environ.get("IH_FRAME_WIN") or 5)}
 if top == "pace_cnt":                                            # the unit bench: as many engines as the bench drives
     params = {"TE": int(os.environ.get("TE") or "4")}
 # reg_tap, the unit bench (K60-236): RT_KEEP the groups it keeps (hex), NL lanes, TPE tile columns an engine

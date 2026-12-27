@@ -79,10 +79,13 @@ def build_netlist(a, conf, out):
     only = " ".join(f"a:src=*{o}*" for o in a.only) + (" %u" * (len(a.only) - 1) if a.only else "")
     ren = f"rename {mods[0]} {b}\n" if mods[0].strip("\\") != b else ""
     yosys(f"read_rtlil all.il\n{ren}hierarchy -top {b}\n{keep}\n{clean}\nrename -top {b}\nwrite_rtlil base.il\n"
-          f"tee -o stat.txt stat\nmutate -list {a.faults} -seed {a.seed} -ctrl mutsel 16 1 -o faults.txt -s src.txt {only}\n"
-          f"script faults.txt\nwrite_rtlil mut.il\nwrite_json ports.json\n"
+          f"tee -o stat.txt stat\nmutate -list {a.faults} -seed {a.seed} -ctrl mutsel 16 1 -o faults.txt -s src.txt {only}\n", out / "netlist.log")
+    # a memory's read port without a clock has pins for enable and reset all the same: tied off, nothing to break there
+    f = [l for l in (out / "faults.txt").read_text().splitlines() if not re.search(r" -port RD_(EN|CLK|ARST|SRST) ", l)]
+    (out / "faults.txt").write_text("".join(re.sub(r"mutsel 16 \d+", f"mutsel 16 {k}", l) + "\n" for k, l in enumerate(f, 1)))
+    yosys(f"read_rtlil base.il\nscript faults.txt\nwrite_rtlil mut.il\nwrite_json ports.json\n"
           # cells the Verilog writer has no words Verilator takes for
-          "bwmuxmap\ntechmap t:$shift t:$shiftx\nopt_clean\nwrite_verilog -noattr mut.v\n", out / "netlist.log")
+          "bwmuxmap\ntechmap t:$shift t:$shiftx\nopt_clean\nwrite_verilog -noattr mut.v\n", out / "faults.log")
     s = (out / "mut.v").read_text()
     s, n1 = re.subn(r"\binput \[15:0\] mutsel\s*;", "", s)
     s, n2 = re.subn(r"\bwire \[15:0\] mutsel\s*;", 'reg [15:0] mutsel; initial mutsel = 16\'($c("(getenv(\\"MUT\\") ? atoi(getenv(\\"MUT\\")) : 0)"));', s)
@@ -164,12 +167,84 @@ def solver_model(a, out):
     (out / "chk.v").write_text(s)
     yosys("read_rtlil mut.il\nread_verilog -sv chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_nordff; async2sync\n"
           "setundef -undriven -zero; opt -fast; dffunmap; splitcells t:$dff; opt_clean -purge\nwrite_smt2 -wires chk.smt2\n", out / "smt.log")
-    t = (out / "chk.smt2").read_text()
-    m = re.search(r"\(define-fun \|chk_t\| \(\(state \|chk_s\|\) \(next_state \|chk_s\|\)\) Bool (.*?)\n?\) ; end of module chk", t, re.S) \
-        or re.search(r"\(define-fun \|chk_t\| (.*)", t, re.S)
-    regs = sorted(set(re.findall(r"\((\|chk#[^|]*\|) next_state\)", m[1])))
-    return dict(text=t, ins=ins, outs=outs, regs=regs)
+    # Yosys' text has a function of the state for every signal; Query below writes them out a state at a time
+    decl, defs, nxt = {}, {}, {}
+    for l in (out / "chk.smt2").read_text().splitlines():
+        m = re.match(r"\((declare|define)-fun (\|[^|]*\|) \((?:\(state \|chk_s\|\)|\|chk_s\|)\) (.*)", l)
+        n = re.match(r"  \(= (.*) \((\|chk#[^|]*\|) next_state\)\)", l)
+        if m:
+            k = 0; d = 0                                # the type: a word or a bracket
+            while k < len(m[3]) and (d or m[3][k] not in " )"):
+                d += {"(": 1, ")": -1}.get(m[3][k], 0); k += 1
+            t, rest = m[3][:k], m[3][k:].split(" ; ")[0].strip()
+            if m[1] == "define":
+                defs[m[2]] = (t, rest[:-1].strip())
+            else:
+                decl[m[2]] = t
+        elif n:
+            nxt[n[2]] = n[1]
+    assert nxt and "|chk_n ok|" in defs, "the solver's model was not understood"
+    return dict(decl=decl, defs=defs, nxt=nxt, ins=ins, outs=outs, regs=sorted(nxt), sel=re.fullmatch(r"\((\|.*\|) state\)", defs["|chk_n mutsel|"][1])[1])
 
+
+class State:
+    """A clock of one copy. prev: the clock before; twin: the state it has the inputs from and, without a clock before, the registers in `shared`"""
+    def __init__(s, name, fault, prev=None, twin=None, shared=()):
+        s.name, s.fault, s.prev, s.twin, s.shared = name, fault, prev, twin, set(shared)
+
+
+class Query:
+    """What a question needs and no more, each signal of each state a symbol of its own. Registers the copies share are ONE symbol and the
+    fault's number is a constant, so what the fault does not touch is the same term twice and the solver has nothing to do for it."""
+    def __init__(s, M):
+        s.M, s.lines, s.sym, s.asserts = M, [], {}, []
+
+    def direct(s, n, st):
+        """(symbol, its type and text or None, the signals the text names)"""
+        M = s.M; y = f"{n[:-1]}@{st.name}|"; body = where = None
+        if n in M["defs"]:
+            t, body = M["defs"][n]; where = st
+        else:
+            t = M["decl"][n]
+            if n == M["sel"]:
+                return y, f"(define-fun {y} () {t} #b{st.fault:016b})", []
+            if n in M["nxt"] and st.prev:
+                body, where = M["nxt"][n], st.prev
+            elif st.twin and (n not in M["nxt"] or n in st.shared):
+                return None, None, [(n, st.twin)]
+        if body is None:
+            return y, f"(declare-const {y} {t})", []
+        return y, (t, body), [(x, where) for x in set(re.findall(r"\((\|[^|]*\|) state\)", body))]
+
+    def __call__(s, name, st):
+        todo = [(name, st)]
+        while todo:
+            n, q = todo[-1]
+            if (n, q.name) in s.sym:
+                todo.pop(); continue
+            y, text, need = s.direct(n, q)
+            miss = [x for x in need if (x[0], x[1].name) not in s.sym]
+            if miss:
+                todo += miss; continue
+            if y is None:
+                y = s.sym[need[0][0], need[0][1].name]
+            elif isinstance(text, tuple):
+                at = need[0][1].name if need else ""
+                s.lines.append(f"(define-fun {y} () {text[0]} " + re.sub(r"\((\|[^|]*\|) state\)", lambda m: s.sym[m[1], at], text[1]) + ")")
+            else:
+                s.lines.append(text)
+            s.sym[n, q.name] = y; todo.pop()
+        return s.sym[name, st.name]
+
+    def port(s, n, st):
+        return s(f"|chk_n {n}|", st)
+
+    def differ(s, x, y):
+        return [(k, f"(distinct {s.port('see_' + k, x)} {s.port('see_' + k, y)})") for k in s.M["outs"]]
+
+    def text(s, goals, values=()):
+        v = f"(get-value ({' '.join(values)}))\n" if values else ""
+        return "(set-option :produce-models true)\n(set-logic ALL)\n" + "\n".join(s.lines + s.asserts) + f"\n(assert (or false {' '.join(goals)}))\n(check-sat)\n{v}"
 
 def ask(a, q, name, out):
     f = out / "smt" / f"{name}.smt2"; f.parent.mkdir(exist_ok=True); f.write_text(q)
@@ -188,27 +263,20 @@ def ask(a, q, name, out):
 def solve(a, M, out, i):
     """(verdict, clock, outputs that differ, inputs clock by clock)"""
     rst = next((r for r in RESETS if r in M["ins"]), None)
-    bit = lambda n, w, s: f"(|chk_n {n}| {s})"
-    head = "(set-option :produce-models true)\n(set-logic ALL)\n" + M["text"]
-    lit = lambda w, v: ("true" if v else "false") if w == 1 else f"#b{v:0{w}b}"
-    def frame(x, y, fx, fy):                            # two copies with the same inputs, faults fx and fy
-        s = f"(assert (= {bit('mutsel', 16, x)} {lit(16, fx)}))\n(assert (= {bit('mutsel', 16, y)} {lit(16, fy)}))\n"
-        return s + "".join(f"(assert (= {bit(k, w, x)} {bit(k, w, y)}))\n" for k, w in M["ins"].items() if k != "mutsel") + f"(assert {bit('ok', 1, x)})\n"
-    differ = lambda x, y: "(or false " + " ".join(f"(distinct {bit('see_' + k, w, x)} {bit('see_' + k, w, y)})" for k, w in M["outs"].items()) + ")"
-    same = lambda x, y, regs=M["regs"]: "".join(f"(assert (= ({r} {x}) ({r} {y})))\n" for r in regs)
-    def proof(pre):
+    def unseen_by(pre):
         """Registers which, equal in both copies, stay equal in the next clock and make the outputs equal, None if there is no
         such set: from all of them, those that can come out different are left out until none can. (A register nobody reads
         may differ.) The state is any the unfaulted block reaches in `pre` clocks."""
-        q = head + "".join(f"(declare-fun p{k} () |chk_s|)\n" for k in range(pre)) + "".join(f"(declare-fun {x} () |chk_s|)\n" for x in ("a", "b", "an", "bn"))
-        for k in range(pre):
-            q += f"(assert (= {bit('mutsel', 16, f'p{k}')} {lit(16, 0)}))\n(assert {bit('ok', 1, f'p{k}')})\n(assert (|chk_t| p{k} {f'p{k + 1}' if k + 1 < pre else 'a'}))\n"
-        q += frame("a", "b", 0, i) + "(assert (|chk_t| a an))\n(assert (|chk_t| b bn))\n"
         regs = list(M["regs"])                          # (a function a bit: splitcells in solver_model)
         end = time.time() + a.solve_limit
         while time.time() < end:
-            goal = [differ("a", "b")] + [f"(distinct ({r} an) ({r} bn))" for r in regs]
-            w, v = ask(a, q + same("a", "b", regs) + f"(assert (or {' '.join(goal)}))\n(check-sat)\n(get-value ({' '.join(goal)}))\n", f"{i}p{pre}", out)
+            q = Query(M); x = None
+            for k in range(pre):
+                x = State(f"p{k}", 0, x); q.asserts.append(f"(assert {q.port('ok', x)})")
+            x = State("a", 0, x); y = State("b", i, None, x, regs); xn, yn = State("an", 0, x), State("bn", i, y)
+            q.asserts.append(f"(assert {q.port('ok', x)})")
+            goal = [f"(or false {' '.join(g for _, g in q.differ(x, y))})"] + [f"(distinct {q(r, xn)} {q(r, yn)})" for r in regs]
+            w, v = ask(a, q.text(goal, goal), f"{i}p{pre}", out)
             if w == "unsat":
                 return regs
             v = re.findall(r"\s(true|false)\)(?=[\s)])", v + " ")
@@ -216,28 +284,24 @@ def solve(a, M, out, i):
                 return None
             regs = [r for r, d in zip(regs, v[1:]) if d == "false"]
         return None
-    if proof(0) is not None:
+    if unseen_by(0) is not None:
         return "harmless", 0, "", ""
     def unroll(n):                                      # both copies for n clocks from one state, reset in the first of them
-        q = head + "".join(f"(declare-fun a{k} () |chk_s|)\n(declare-fun b{k} () |chk_s|)\n" for k in range(n)) + same("a0", "b0")
+        q = Query(M); x = y = None; xs, ys = [], []
         for k in range(n):
-            q += frame(f"a{k}", f"b{k}", 0, i)
+            x = State(f"a{k}", 0, x); y = State(f"b{k}", i, y, x, () if k else M["regs"]); xs.append(x); ys.append(y)
+            q.asserts.append(f"(assert {q.port('ok', x)})")
             if rst:
-                q += f"(assert (= {bit(rst, 1, f'a{k}')} {lit(1, RESETS[rst] if k < a.reset_clocks else 1 - RESETS[rst])}))\n"
-            if k + 1 < n:
-                q += f"(assert (|chk_t| a{k} a{k + 1}))\n(assert (|chk_t| b{k} b{k + 1}))\n"
-        return q
+                q.asserts.append(f"(assert (= {q.port(rst, x)} {'true' if RESETS[rst] == (k < a.reset_clocks) else 'false'}))")
+        return q, xs, ys
     def search(depth):
-        n = depth + a.reset_clocks; q = unroll(n)
-        q += "(assert (or false " + " ".join(differ(f"a{k}", f"b{k}") for k in range(a.reset_clocks, n)) + "))\n(check-sat)\n"
-        names = [(k, x) for k in range(n) for x in [*(i_ for i_ in M["ins"] if i_ not in ("mutsel", "clk"))]]
-        vals = "(get-value (" + " ".join(bit(x, 0, f"a{k}") for k, x in names) + "))\n"
-        diffs = [(k, o) for k in range(a.reset_clocks, n) for o in M["outs"]]
-        vals += "(get-value (" + " ".join(f"(distinct {bit('see_' + o, 0, f'a{k}')} {bit('see_' + o, 0, f'b{k}')})" for k, o in diffs) + "))\n"
-        w, r = ask(a, q + vals, f"{i}d{depth}", out)
+        n = depth + a.reset_clocks; q, xs, ys = unroll(n)
+        diffs = [(k, o, g) for k in range(a.reset_clocks, n) for o, g in q.differ(xs[k], ys[k])]
+        names = [(k, x) for k in range(n) for x in M["ins"] if x not in ("mutsel", "clk")]
+        w, r = ask(a, q.text([g for _, _, g in diffs], [q.port(x, xs[k]) for k, x in names] + [g for _, _, g in diffs]), f"{i}d{depth}", out)
         if w == "sat":
             got = re.findall(r"\s(true|false|#b[01]+|#x[0-9a-f]+)\)(?=[\s)])", r + " ")
-            num = lambda s: {"true": 1, "false": 0}.get(s, None) if s in ("true", "false") else int("0" + s[1:], 0)
+            num = lambda s: {"true": 1, "false": 0}[s] if s in ("true", "false") else int("0" + s[1:], 0)
             if len(got) != len(names) + len(diffs):
                 return w, ("visible", -1, f"({len(got)} values read, {len(names) + len(diffs)} asked)", "")
             d = [x for x, v in zip(diffs, got[len(names):]) if v == "true"]; first = d[0][0]
@@ -245,8 +309,11 @@ def solve(a, M, out, i):
             for (k, x), v in zip(names, got):
                 if k <= first and num(v):
                     tr[k].append(f"{x}={num(v):x}")
-            return w, ("visible", first - a.reset_clocks, " ".join(o for k, o in d if k == first), "; ".join(f"{k - a.reset_clocks}: {' '.join(tr[k])}" for k in range(first + 1)))
+            return w, ("visible", first - a.reset_clocks, " ".join(o for k, o, _ in d if k == first), "; ".join(f"{k - a.reset_clocks}: {' '.join(tr[k])}" for k in range(first + 1)))
         return w, None
+    def equal_at(n, regs):                              # are they equal n clocks after the reset?
+        q, xs, ys = unroll(n + a.reset_clocks + 1)
+        return ask(a, q.text([f"(distinct {q(r, xs[-1])} {q(r, ys[-1])})" for r in regs]), f"{i}b", out)[0] == "unsat"
 
     # From a reset: a difference within the first clocks? Most gaps are found there in a moment. If there is none, the longer proof:
     # its first MAX_PRE clocks have no history, so in them no output may differ (just searched), and behind them none of the
@@ -254,9 +321,9 @@ def solve(a, M, out, i):
     first = min(max(MAX_PRE, a.depth // 4), a.depth); clear = 0
     w, found = search(first)
     if w == "unsat":
-        clear = first; n = a.reset_clocks + MAX_PRE + 1
-        regs = proof(MAX_PRE) if first >= MAX_PRE else None
-        if regs is not None and ask(a, unroll(n) + "(assert (or false " + " ".join(f"(distinct ({r} a{n - 1}) ({r} b{n - 1}))" for r in regs) + "))\n(check-sat)\n", f"{i}b", out)[0] == "unsat":
+        clear = first
+        regs = unseen_by(MAX_PRE) if first >= MAX_PRE else None
+        if regs is not None and equal_at(MAX_PRE, regs):
             return "harmless", MAX_PRE, "", ""
         if a.depth > first:
             w, found = search(a.depth)

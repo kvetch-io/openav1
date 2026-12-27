@@ -1,13 +1,14 @@
 # The fault runs of tools/fault_run.py --changed (docs/fault-runs.md): <files of rtl/ it covers>: <arguments>
 fc_out.sv fc_lfifo.sv: fc_out
-pic_flush.sv: pic_flush test_pic_flush -- PF_N=60 PF_RESETS=160
+pic_flush.sv: pic_flush test_pic_flush -n 150 -- PF_N=60 PF_RESETS=160
 ibc_fetch.sv: ibc_fetch
 ibc_valid.sv: ibc_valid -n 300 --depth 4
 axi_rd_guard.sv: axi_rd_guard -n 300
 reg_tap.sv reg_bus_pkg.sv: reg_tap -n 300 --depth 6
 msac.sv: msac test_msac_fuzz --depth 12 -- TPE=2
-cdf_rows.sv cdf_store.sv: coef_top --block cdf_store -n 300 --depth 8
+cdf_rows.sv cdf_store.sv: cdf_store --depth 8 -- TPE=2
+ibc_here.sv: ibc_here -n 200 --depth 2
 coef_rd.sv scan_rom.sv: coef_top --block coef_rd --keep cq_count --keep cq_we --depth 12
 fc_rstore.sv: fc_rstore -n 300 --depth 8
 mv_mem.sv: mv_mem -n 300 --depth 12
-mf_band.sv: mv_stack_tb test_mv_stack --block mf_band -n 200 --depth 8 -- MVS_SEEDS=60
+mf_band.sv: mf_band --depth 8
