@@ -8,9 +8,13 @@ samples, 10 usable superblocks, no split beats, on the new flush engine (docs/co
 
 ## Result
 
-**Go, step by step: build A and B, measure B on whole 4K frames, then decide on the small stores.** The schedule costs no speed in any of the 39 frames
+**Steps A and B are built, and B is a go** (2026-12-26). In whole 4K frames B takes 1.5 to 3.7 % fewer clocks than rows, pictures identical, also in three frames with restoration
+(simulated, section 7). It costs about 3 kNAND2 and no memory. **K60-32's faster restoration should come before steps C to F**: until then the small stores make a frame with
+self-guided units slower (section 5).
+
+What follows was modelled before B was built. The full schedule, with the small stores, costs no speed in any of the 39 frames
 modelled: -2.14 % clocks over four 4K frames with measured chain times (worst frame -0.94 %), -0.71 % over 35 older logs (worst -0.04 %). Both are against
-rows **with** the new flush engine. **None of the 39 uses restoration**, so step B needs a 4K frame that does. The schedule takes 39.6 Mbit off the chip (computed). The gain is modelled, and too small to be the reason; the memory is.
+rows **with** the new flush engine. None of the 39 uses restoration; section 5 has three that do. The schedule takes 39.6 Mbit off the chip (computed). The gain is modelled, and too small to be the reason; the memory is.
 
 1. **As the product runs it, reconstruction works in raster order over the whole picture width, whatever the tiles.** So the chain can follow it column by
    column and has nothing to wait for at a tile edge. Some of our own benches decode tile columns in turn; they must change first (section 2).
@@ -102,7 +106,8 @@ after. The same in three small frames. That is a finding, not a guarantee: the R
 **How evenly does the chain spread its clocks?** This was the model's weakest assumption.
 **Measured in the same four 4K frames:** evenly. The dearest superblock took 1.02 to 1.03 times its row's average, and the model gives the same result with an even share (within
 0.04 %). **But none of the four uses restoration, and two have CDEF off.** YouTube's 4K streams never use restoration; other encoders do at 4K, some in every frame
-(docs/4k60-budget.md). A self-guided unit takes 30.8 clocks a line, a Wiener unit 1.37 (docs/filter-chain.md), so such rows can be very uneven. How much would
+(docs/4k60-budget.md). A line of a segment (8 luma or 4 chroma samples) takes 27 to 29 clocks in luma and 31 to 33 in chroma in a self-guided unit (docs/sgr-rate.md, K60-32)
+and 1.2 to 1.4 in a Wiener unit, so such rows can be very uneven. How much would
 that hurt? Modelled, with each row's clocks shared out differently, against the new flush:
 
 | a row's clocks | 4 frames, all / worst | 35 logs, all / worst |
@@ -176,16 +181,18 @@ read. Strips are at most 4 slots wide and the store has 11.
    for every column of s and one superblock more. That contradicts 1.
 5. Block copy: superblock i waits for the strip of i - 10. That strip ends at i - 7 at the latest and is final when i - 6 is read (at 64: i - 33 and i - 31). All of these are complete before i.
 
-The conditions behind it, in superblocks:
+The conditions behind it, in superblocks. "Enough" is an upper bound: it counts the chain's whole lag, rounded up to superblocks:
 
-| | needed, 128 | there | needed, 64 | there |
+| | enough, 128 | there | enough, 64 | there |
 |---|---:|---:|---:|---:|
 | store after the filters: strip + lag + 1 | 6 (7 with super-resolution) | 11 | 11 (12) | 44 |
 | the same in the last band (two slots each, strips of 256) | 4 (5) | 5 | 7 (8) | 22 |
 | store before the filters | 3 | 10 | 4 | 40 |
 | the same, block copy: strip + lag + 1 | 6 | 10 | 11 | 40 |
 
-The last band has no slot to spare with super-resolution at 128; step A's checks must cover exactly that case. The frame-state writer and the reference reads wait for nothing in this
+**In the shadow of step A the last band needs less** (simulated, `bin/col_shadow.sh`). With super-resolution by two at 128, 8 slots (4 superblocks) go through and 7 stand still: luma has to be less than
+one superblock ahead of chroma, not two. In a picture two superblocks wide 4 slots go through and 3 stand still. The real chain's lag can differ from the shadow's, so the 11 slots stay.
+The frame-state writer and the reference reads wait for nothing in this
 list. **The proof is on paper; step A below puts the counters and these conditions into every simulation.**
 
 ### What step 7 makes unnecessary
@@ -230,6 +237,55 @@ delay; baseline: whole rows with the new flush engine)
 - **The clocks lost a line matter most.** At 2.0 the chain-limited frame gets slower. So the packer's skip stage must not cost a clock a line.
 - The replay of today is 0.1 to 1.3 % below the measurement, most in the frames with four tile rows. The percentages compare model with model.
 
+### Frames with restoration
+
+**Restoration at K60-32's planned speed takes these frames out of the chain's hands, and then columns beat rows by 1 to 2 %.** At today's speed the small stores of steps C to F can cost
+a natural frame about 4 %. Whether a frame makes 1/60 s (5.5 M clocks at 330 MHz) is decided by reconstruction and the tile engines in all three frames below, not by the order of the filters.
+
+**Frames with a 4K run of their own.** M clocks, rows / columns with the small stores. Reconstruction and chain times are the frame's own, measured in simulation; no frame can end before its
+busiest tile engine does (`tools/lr_uneven.py --own --engine`). The replay of the measured rows is within 0.3 to 0.7 %.
+
+| frame | S in Y / U / V | clocks a line, luma / chroma | rows | columns | change |
+|---|---:|---:|---:|---:|---:|
+| split picture, q50, frame 0 | 10 / 0 / 0 | today: 27.5 / 30.9 | 5.50 | 5.38 | -2.2 % |
+| | | 8 / 8 | 5.41 | 5.29 | -2.2 % |
+| | | planned: 4.7 / 6.5 | 5.40 | 5.29 | -2.0 % |
+| mixed picture, q50, frame 0 | 17 / 5 / 0 | today: 27.5 / 30.9 | 10.84 | 10.78 | -0.6 % |
+| | | 8 / 8 | 10.63 | 10.47 | -1.5 % |
+| | | planned: 4.7 / 6.5 | 10.60 | 10.47 | -1.2 % |
+| natural clip, q36, frame 1 | 4 / 0 / 0 | today: 27.5 / 30.9 | 4.47 | 4.64 | **+3.9 %** |
+| | | 8 / 8 | 4.40 | 4.31 | -2.0 % |
+| | | planned: 4.7 / 6.5 | 4.38 | 4.31 | -1.8 % |
+
+"S" = self-guided units. All figures modelled; the measured ones are in section 7.
+
+- **Step B alone does not lose on the natural frame** (-3.3 % measured): its stores still hold whole rows. The +3.9 % comes with the small ones.
+- **The drawn frames end when their single tile engine does** (5.29 and 10.47 M). No order of the filters and no faster filter gets below that.
+
+**Frames without a run of their own: too low, for the order of size only.** Unit maps are real (`tools/lr_census.py`), times are borrowed from three other 4K frames. Where both exist,
+**borrowed times gave totals too low by 22 to 29 % (split), by about half (mixed) and by 26 to 43 % (natural)**. The change from rows to columns can have the wrong sign.
+
+| frame, **times borrowed** | S in Y / U / V | clocks a line | rows, M | columns, M |
+|---|---:|---:|---:|---:|
+| natural clip, q36, frame 0 | 0 / 0 / 10 | today | 6.40 to 6.85 | 6.36 to 6.78 |
+| | | planned | 2.72 to 3.21 | 2.66 to 3.14 |
+| mixed picture, q20, frame 0 | 0 / 29 / 26 | today | 15.04 to 15.11 | 14.90 to 14.92 |
+| | | planned | 3.41 to 3.86 | 3.27 to 3.72 |
+| mixed picture, q35, frame 1 | 83 / 0 / 0 | today | 20.40 to 20.47 | 20.28 to 20.29 |
+| | | planned | 4.02 to 4.36 | 3.91 to 4.23 |
+
+- **Withdrawn:** "at the planned speed all 14 frames with self-guided units fit in 1/60 s". That rested on borrowed times; the mixed frame needs 10.47 M whatever the filter does.
+- **Chroma counts, and one plane holds up the others.** The three planes run side by side, and a superblock is read when its slowest plane has read it.
+  A clock figure is for one line of a segment, 8 samples in luma and **4 in chroma**. So a 256 x 256 chroma unit costs more than twice a luma unit: 0.51 M clocks against 0.23 M today.
+- **Measured by K60-32** (`tb/test_lr_rate.py`, `lr_stream` alone, superblocks of 128, all lines counted): 27.5 in luma, 30.9 in chroma; with superblocks of 64 28.6 and 33.2. The engine takes
+  24 in both planes; most of the rest is the extra lines of a stripe. **Not modelled:** waits of chroma for luma's CDEF directions, and what a Wiener unit costs (1.2 to 1.4 clocks a line, taken as hidden behind the other filters).
+- **What limits slow frames on the card** (measured with the counters of image u250-b31-537943f, 165 clips, 9,980 frames, 2026-12-26). 100 frames took more than 5.5 M clocks in reconstruction. Of these, 18 are over
+  by the busiest tile engine alone, 47 by the transform side's work alone (prediction from the picture itself, residuals, adding), 7 of them by both, and 42 by neither of these two. Of the 42, 17 are inter frames of one clip
+  (PierSeaSide with film grain) limited by warped prediction: 0.57 clocks a warped luma sample against 0.07 for an ordinary one (fit over 32 frames).
+- **The two drawn frames are limited by their single tile engine,** which works for 95 % of the frame. **In the natural key frame measured** (`waterfall` q36 frame 0, 2 tiles, 8.9 M clocks) reconstruction limits
+  first, mostly intra prediction and its edges, but its busier engine alone (7.15 M) would also miss 1/60 s. No order of the filters and no faster filter changes that.
+- The natural clip is `waterfall` from the SVT Open Content Video Test Suite 2022 (CC BY 4.0) and is not in the repository. The drawn pictures come from `tools/gen_y4m_scene.py`.
+
 **Memory** (chip configuration after steps 1 to 6: 69.4 Mbit in docs/chip-floorplan.md, which counts one tile an engine)
 
 | | now | step 7 | |
@@ -255,23 +311,53 @@ Every step leaves a decoder that passes all suites bit for bit. Before: `fb0` go
 
 | step | change | what it proves |
 |---|---|---|
-| **A** | counters, the completion marker, the conditions of section 4: in simulation only | the marker is never early; the holds would never have stopped the decoder |
-| **B** | the chain starts a band with its first superblock (gate in `lf_feed`). Stores keep their size | **the clocks.** Most of the gain comes here. Go / no-go on 4K frames, **one of them with restoration units of all types** (rav1e writes them in every frame) |
+| **A** (built) | counters, the completion marker, the conditions of section 4: in simulation only | the marker is never early; the holds would never have stopped the decoder |
+| **B** (built) | the chain starts a band with its first superblock (gate in `lf_feed`). Stores keep their size | **the clocks.** Go, section 7 |
 | **C** | strips from today's `fb2`: shifted, 512 wide, counted by strip; skip stage in the packer | memory bit for bit the same; strips on the card |
 | **D** | `fb2` becomes 11 slots; gate at restoration's output; two slots in the last band | -20.9 Mbit |
 | **E** | block copy: no shift, the hold on DRAM, sources from slots or DRAM | desktop clips bit for bit |
 | **F** | row store of 10 slots, `mi_store` of 11, the early take's hold, copy of the left column | -18.5 Mbit |
 
 - E comes before F: from F on, a copy's old rows are no longer on the chip.
-- **Suites to move before F:** `argon_features`, `corpus_full_rtl`, `dec_inter_lr` (section 2). Without them F would lose coverage or hang.
+- **What E has to beat:** with K60-255 (branch `k60-255-ibc`, d70171f) copies wait **2,748,771 of 8,529,835 clocks** in a 4K desktop frame (23,331 copies, superblocks of 128;
+  measured in simulation by that branch's author, table in its `docs/no-fb0.md`). 28 % of the wait is for the chain, 19 % for rows not released yet, 24 % for the flush before it sent the line
+  and 28 % after. Strips should shorten the last three. But more copies will read DRAM than today (now 38,946 of 70,089 plane fetches read only DRAM), so the whole frame's
+  clocks are to be compared, not the wait alone. `rtl/ibc_here.sv` decides there which rows are on the chip; it would need the column.
+- **Suites:** the streams with several tile columns of `argon_features`, `corpus_full_rtl` and `dec_inter_lr` run in `dec_host_tilecols` and `dec_host_ibc` now, with all engines side by side and
+  their pictures also compared with dav1d's or the Argon md5. The other 26 streams of the three suites move at the start of step D. The refusal of several tile columns with `eng_mask` = 0 comes in F, with a test.
 - **New streams needed:** heights where the last band is 1 to 19 lines over a slot; widths of 1 to 5 superblocks with super-resolution; 8 columns of which seven are one
   superblock wide; block copy from the last lines of the superblock 256 samples to the left.
 - **Chip check** at B, C, D and F. The packer's skip stage is synthesised in C before the design is called final.
 
+## 7. Step B as built
+
+The chain starts a band with its first complete superblock (`sb_marker`, the gate in `lf_feed`). The stores keep their size.
+
+**When both want one bank of the row store, reconstruction gets it** and the chain asks again the next clock (`bk_hold`). The store sets no limit to that wait; it lasts while reconstruction reads that bank.
+The bank compare must sit at the edge of the store beside the chains: feed register to compare and back is 1.31 ns of gates (synthesised, Nangate45), 1.69 to 1.84 with two crossings
+of the s70 plan (computed); beside the farthest memory V would need 3.19 of 3.03 ns.
+
+**Clocks of whole 4K frames, simulated on the chip's configuration, all pictures identical**
+
+| frame | rows | step B | change | clocks a bank was given away | worth at most |
+|---|---:|---:|---:|---:|---:|
+| UEQSkaqrMZA 27 | 1,607,936 | 1,584,168 | -1.48 % | 0 | 0 |
+| 4thTTlsnjFo 41 | 1,792,452 | 1,750,680 | -2.33 % | 48,124 | 1.4 % |
+| split picture, q50, frame 0 | 5,495,772 | 5,310,193 | -3.38 % | 75,505 | 0.5 % |
+| natural clip, q36, frame 1 | 4,494,192 | 4,344,581 | -3.33 % | 183,942 | 1.3 % |
+| mixed picture, q50, frame 0 | 10,958,570 | 10,556,329 | -3.67 % | 115,268 | 0.8 % |
+
+Measured before batch 32 and the end of `fb0` were merged in. On the merged RTL 4thTTlsnjFo 41 takes 1,750,695 clocks, 15 more, with the same 48,124 given away; one luma request waited 256 clocks there, the longest.
+
+"Worth at most": no order beats the slowest of tile engine, reconstruction and filter chain, each alone. **Banks by slot instead of by row could win back no more than that, so they are decided in step F**, where the slots come.
+
+**Chip check** (Nangate45, against batch 32 with `fb0` out): `fc_rstore` 0.742 to 0.691 ns, `lf_feed` 1.845 to 1.847, `fc_plane` luma 2.237 to 2.228 and chroma 2.208 to 2.241; none counts as slower. `sb_marker` 0.637 ns, 1.0 kNAND2.
+`dec_top` and `recon_top` were not synthesised for it.
+
 ## What could make it wrong
 
-- The column schedule exists only as a model; step B is the first real test.
-- None of the 39 frames has restoration, super-resolution or block copy. Section 2 shows how much an uneven row could cost.
+- The small stores (steps C to F) exist only as a model. B's own forecast was wrong once: -12 % for the split frame, because waits for the tile engine were counted as work that can overlap.
+- None of the 39 frames has restoration, super-resolution or block copy. Section 5 has three frames with restoration on their own times; the rest there is on borrowed ones, far too low.
 - Read costs of the strips are charged as an upper bound, with the card's controller. A chip's controller must group writes (docs/column-flush.md).
-- Self-guided restoration takes about 30 clocks a line today. Such frames are chain-limited now and stay so.
-- The bank conflict between chain and reconstruction in the row store has not been counted.
+- Self-guided restoration takes about 30 clocks a line of a segment today. Such frames are chain-limited now and stay so until K60-32.
+- With the small stores chain and reconstruction are closer together; the bank conflicts counted in section 7 are those of whole rows.

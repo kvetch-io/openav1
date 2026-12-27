@@ -213,6 +213,12 @@ if os.environ.get("REG_PROBE") in ("1", "2", "3"):
 if os.environ.get("COL_PROBE") == "1":
     sources.append(ROOT / "tb" / "col_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# COL_SHADOW=1: tb/col_shadow.sv, the filter chain by superblock columns as a shadow whose holds stop reconstruction (step A of
+# docs/column-chain.md, K60-257)
+if os.environ.get("COL_SHADOW") == "1":
+    sources.append(ROOT / "tb" / "col_shadow.sv")
+    build_args += ["-DCOL_SHADOW", "-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+    build_dir = build_dir.parent / (build_dir.name + "_cols")
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":
