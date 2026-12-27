@@ -29,8 +29,8 @@ module recon_top
     parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols). Read: the superblock's own rows and
                                              // up to two above it (a block's above and left neighbours), so twice the superblock's rows do
     parameter int ML2C = 8,
-    parameter int FRAME_WIN = 0,              // window build: superblock rows of the fb0 ring (0 = the whole picture); an intra
-                                             //    block copy source row still in the ring is read from fb0, an older one from DDR
+    parameter int FRAME_WIN = 0,              // not 0: a window build (dec_top FRAME_WIN); an intra
+                                             //    block copy source row still in the row store is read there, an older one from DRAM
     parameter int REF_RING = 16,             // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
                                              //    speed on one engine; 8 closes two engines at 100 MHz on the U200, 2026-11-08)
     parameter int HW8 = 0,                   // reference patches (ref_fetch / mc_filt / mc_lane HW8): 0: four words a cycle; 1: eight, written and
@@ -575,6 +575,7 @@ module recon_top
     logic [PXW-1:0] ob_a3_x, ob_a3_y; logic [3:0] ob_a3_be; logic [6:0] ob_a3_m [4];
     logic [19:0] ob_a3_e [4];                                // (64 - m) a + 32 of the A3 group, formed a clock before the blend
     logic [47:0] ob_a_pix, ob_b_pix;
+    logic [19:0] ob_b_s [4], ob_b_c [4];                     // the blended group before its last addition: sum and carry (K60-256)
     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
     logic [3:0]  ob_a_be, ob_b_be;
     logic [6:0]  ob_a_m [4];                                 // per-lane mask values
@@ -1324,6 +1325,25 @@ module recon_top
         assign ws_alpha = '0; assign ws_beta = '0; assign ws_gamma = '0; assign ws_delta = '0;
     end endgenerate
 
+`ifndef SYNTHESIS
+    int sh_fault; initial if (!$value$plusargs("sh_fault=%d", sh_fault)) sh_fault = 0;   // the planted faults (dec_top, fc_rstore, ibc_*)
+`endif
+    // the A3 clock's part: m f as seven rows, with (64 - m) a + 32 as the eighth, through four levels of carry-save adders.
+    // All of it modulo 2^20; the true sum is at most 64 x 4095 + 32
+    function automatic logic [39:0] ob_fa(input logic [19:0] x, input logic [19:0] y, input logic [19:0] z);
+        return {((x & y) | (x & z) | (y & z)) << 1, x ^ y ^ z};                  // {carry, sum}
+    endfunction
+    logic [39:0] ob_csa [4];
+    always_comb for (int l = 0; l < 4; l++) begin
+        logic [19:0] r [8];
+        logic [39:0] t0, t1, t2, t3, t4;
+        for (int i = 0; i < 7; i++) r[i] = ob_a3_m[l][i] ? (20'(fb_rdata4[l*12 +: 12]) << i) : 20'd0;
+        r[7] = ob_a3_e[l];
+        t0 = ob_fa(r[0], r[1], r[2]);            t1 = ob_fa(r[3], r[4], r[5]);
+        t2 = ob_fa(t0[19:0], t0[39:20], t1[19:0]); t3 = ob_fa(t1[39:20], r[6], r[7]);
+        t4 = ob_fa(t2[19:0], t2[39:20], t3[19:0]);
+        ob_csa[l] = ob_fa(t4[19:0], t4[39:20], t3[39:20]);
+    end
     // OBMC read-modify-write pipeline: A = the prediction group and its mask values (the frame memory read is issued
     // from these registers), B = the blended group to write. One group per cycle.
     logic [PXW-1:0] mb_bx, mb_by;                            // block-relative position of the output group (plane samples)
@@ -1361,15 +1381,52 @@ module recon_top
             // (64 - m) a + 32 needs only the group and its mask, which are registered a clock earlier: it is formed in
             // the A2 clock (K60-183), and the A3 clock has one product with the late operand and one addition. (It was
             // both products, their sum and the rounding behind the read data: 2.59 ns in the decoder's Nangate45 run.)
+            // Since K60-256 the A3 clock only adds the product's rows and that term up to a sum and a carry; the one carry-propagating
+            // addition is in the B clock, on the way to the write port. The read data crosses the die from the row store's memories
+            // (docs/no-fb0.md), the write clock had 0.3 ns of logic. The two registers load and hold exactly as the result's did.
             for (int l = 0; l < 4; l++) ob_a3_e[l] <= (20'd64 - 20'(ob_a2_m[l])) * 20'(ob_a2_pix[l*12 +: 12]) + 20'd32;
             if (ob_rd3_v) begin
                 ob_wr_v <= 1'b1; ob_b_x <= ob_a3_x; ob_b_y <= ob_a3_y; ob_b_be <= ob_a3_be;
                 for (int l = 0; l < 4; l++) begin
-                    ob_b_pix[l*12 +: 12] <= 12'((20'(ob_a3_m[l]) * 20'(fb_rdata4[l*12 +: 12]) + ob_a3_e[l]) >> 6);
+                    ob_b_s[l] <= ob_csa[l][19:0];
+`ifdef SYNTHESIS
+                    ob_b_c[l] <= ob_csa[l][39:20];
+`else
+                    ob_b_c[l] <= (sh_fault == 9) ? 20'd0 : ob_csa[l][39:20];      // +sh_fault=9: the carry is dropped
+`endif
                 end
             end
         end
     end
+
+    // the B clock's part: the addition and the rounding shift, straight to the write port
+    always_comb for (int l = 0; l < 4; l++) ob_b_pix[l*12 +: 12] = 12'((ob_b_s[l] + ob_b_c[l]) >> 6);
+`ifndef SYNTHESIS
+    // What the one register of the result held until K60-256, loaded under the same condition, against the pair, in every clock:
+    // also those without a write, so a hold that differs shows. And what was blended, by kind and bit depth.
+    logic ob_nofatal; initial ob_nofatal = $test$plusargs("ob_nofatal");                 // leave it to the picture comparison
+    logic [47:0] ob_ref; logic ob_ref_v;
+    int ob_n [2][8], ob_held;                                // [8 bit, 10 bit][OBMC above, left; inter-intra DC, V, H, smooth, wedge; -]
+    logic [2:0] ob_kind;
+    always_comb
+        if (r_ob_active) ob_kind = r_ob_pass ? 3'd1 : 3'd0;
+        else if (r_ii_wedge) ob_kind = 3'd6;
+        else case (r_ii_mode) 4'd1: ob_kind = 3'd3; 4'd2: ob_kind = 3'd4; 4'd9: ob_kind = 3'd5; default: ob_kind = 3'd2; endcase
+    always_ff @(posedge clk) begin
+        if (rst) ob_ref_v <= 1'b0;
+        else if (ob_rd3_v) begin
+            ob_ref_v <= 1'b1;
+            for (int l = 0; l < 4; l++) ob_ref[l*12 +: 12] <= 12'((20'(ob_a3_m[l]) * 20'(fb_rdata4[l*12 +: 12]) + ob_a3_e[l]) >> 6);
+        end
+        if (ob_ref_v && !ob_rd3_v) ob_held <= ob_held + 1;
+        if (ob_ref_v && ob_b_pix !== ob_ref && !ob_nofatal)
+            $fatal(1, "recon_top: the blend's sum and carry give %h, one register gave %h (write %b)", ob_b_pix, ob_ref, ob_wr_v);
+        if (!rst && mc_out_valid && (r_ob_active || r_ii_active)) ob_n[hdr.bit_depth != 4'd8][ob_kind] <= ob_n[hdr.bit_depth != 4'd8][ob_kind] + 1;
+    end
+    final if (ob_held != 0) for (int d = 0; d < 2; d++)
+        $display("[blend] %0d bit: groups OBMC above %0d, left %0d; inter-intra DC %0d, V %0d, H %0d, smooth %0d, wedge %0d; clocks held %0d",
+                 d == 0 ? 8 : 10, ob_n[d][0], ob_n[d][1], ob_n[d][2], ob_n[d][3], ob_n[d][4], ob_n[d][5], ob_n[d][6], ob_held);
+`endif
 
     // mask bank ports: the wedge fill (B_MC_MASK) writes four luma samples a cycle; a masked block's pair output reads
     // the mask of its group in the same cycle (luma: one value per lane; 4:2:0 chroma: the four luma values of each
@@ -1807,7 +1864,7 @@ module recon_top
     // through R_FIN, R_MIW and two clocks of R_IDLE). A block without coefficients ends in R_RESID, its last sample
     // written the clock before; one with coefficients ends at the earliest in R_ADD_LAST3: its last run is written the
     // clock after (R_ADD_LAST4's), which is the next block's R_SETUP, and that block's first read of the frame memory
-    // comes in the clock after that and sees it (frame_mem_uram: a write of clock t is seen by the reads of t + 1).
+    // comes in the clock after that and sees it (fc_rstore: a write of clock t is seen by the reads of t + 1).
     // Only a transform event is taken this way: everything else that waits for R_IDLE finds all samples written.
     logic tx_open, tx_none;
     assign tx_none = t.skip || (t.nnz == 11'd0);

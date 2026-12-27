@@ -131,7 +131,7 @@ if {$twin} {
     puts "tiny tapeout twin: tt_twin_v and its GPIO on clk_out1 ($mhz MHz), BAR0 offset 0"
 } else {
     set host [create_bd_cell -type module -reference dec_host_v host]
-    # the one configuration: fb0 a window of 5 superblock rows, fb2 a ring of 3, both superblock sizes; the picture size
+    # the one configuration: a window build (win: any number but 0 since K60-256), fb2 a ring of 3 superblock rows, both superblock sizes; the picture size
     # (U200_FB: 11 = 1080p, 12 = 4K) is build.sh's --size
     set fbx $::env(U200_FB); set fby $fbx; set win 5; set win2 3; set sb128 1
     set te $::env(U200_TE); set tpe $::env(U200_TPE); set ring $::env(U200_REF_RING); set hw8 $::env(U200_HW8); set rch2 $::env(U200_RCH2); set pk10 $::env(U200_PK10); set itxu $::env(U200_ITXU); set ipl $::env(U200_IPL); set nbq $::env(U200_NBQ)

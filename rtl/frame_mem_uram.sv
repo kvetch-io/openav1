@@ -1,5 +1,5 @@
 // On-chip frame memory for the FPGA builds (docs/frame-memory.md): the same ports as the frame_mem simulation
-// model for NRD = NWR = 2 (the core build's fb0), one UltraRAM copy of the picture, double-pumped. The RAM runs on
+// model for NRD = NWR = 2 (the picture ring fb2), one UltraRAM copy of the picture, double-pumped. The RAM runs on
 // clk2x (2x clk, phase-aligned from the same MMCM). Two-cycle read (2026-10-31): a request presented in cycle k is
 // captured into clk2x registers at the clk-aligned edge E_b(k); the UltraRAMs read at the mid-cycle edge E_a(k+1)
 // (a half cycle of pure routing from replicable registers to the RAM enables), their own output registers capture
@@ -17,8 +17,7 @@ module frame_mem_uram #(
     parameter int FBY = 9,
     parameter int PW = 12,
     parameter int FRAME_WIN = 0,                            // 0: the whole picture; N: a window of N superblock rows
-    parameter int SB128 = 0,                                // 1: the window's slots hold 128-line superblock rows (sb128 streams; twice the words)
-    parameter int PCLASS = 0                                // 0: all three planes; 1: the luma plane alone; 2: the two chroma planes alone (frame_mem_uram_pc)
+    parameter int SB128 = 0                                 // 1: the window's slots hold 128-line superblock rows (sb128 streams; twice the words)
 ) (
     input  logic                clk,
     input  logic                clk2x,
@@ -54,8 +53,8 @@ module frame_mem_uram #(
     localparam int NW0   = WPR * WLINES;                     // luma words
     localparam int NW1   = NW0 >> 2;                         // chroma plane words (4:2:0)
     // a memory of one plane class holds only that class's words: requests for the other class must not be made
-    localparam int BASE1 = (PCLASS == 2) ? 0 : NW0;         // where plane 1 starts (plane 2 follows it)
-    localparam int NWORD = (PCLASS == 1) ? NW0 : BASE1 + 2 * NW1;
+    localparam int BASE1 = NW0;         // where plane 1 starts (plane 2 follows it)
+    localparam int NWORD = BASE1 + 2 * NW1;
     localparam int AW    = $clog2(NWORD);
 
     // The window line of picture line y: luma superblock rows are 64 lines, chroma (4:2:0) 32, slot = row mod FRAME_WIN,

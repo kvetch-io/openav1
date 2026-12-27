@@ -3,7 +3,7 @@ and writes on both port pairs every clock, host reads when read port 1 is idle. 
 one-cycle read latency, the sample and its aligned group, lane write enables, a read in the same cycle as a
 write to the same word sees the old data. Env: FM_ITERS (default 4000), FM_SEED.
 The same fuzz runs on the simulation model rtl/frame_mem.sv (python tb/runner.py frame_mem test_frame_mem_uram, NRD 2
-NWR 4): it has no second clock, and its 16-sample ports (K60-139) are checked like those of frame_mem_uram_w.
+NWR 4): it has no second clock, and its 16-sample ports (K60-139) are checked too (dec_top's simulation reference of the reconstruction).
 """
 import os
 import random
@@ -63,8 +63,8 @@ async def fuzz_vs_model(dut):
     pending = None          # expectations for the reads issued last cycle: [(port, plane, x, y, exp_sample, exp_group)]
     host_pending = None
     checked = 0
-    NWR = len(dut.we)                                       # 2: frame_mem_uram; 4: frame_mem_uram_pc, frame_mem_uram_w
-    WIDE = hasattr(dut, "w16")                              # frame_mem_uram_w: ports that take an aligned run of 16 samples
+    NWR = len(dut.we)                                       # 2: frame_mem_uram; 4: frame_mem
+    WIDE = hasattr(dut, "w16")                              # frame_mem: ports that take an aligned run of 16 samples
     wide_reads = wide_writes = 0
     if WIDE:
         dut.r16.value = 0; dut.w16.value = 0; dut.w_be16.value = 0; dut.w_data16.value = 0
@@ -77,7 +77,7 @@ async def fuzz_vs_model(dut):
         we = [rng.random() < 0.4, rng.random() < 0.4]
         hp = rng.randrange(3); hx, hy = rnd_pos(hp)
         wr = []
-        # frame_mem_uram_pc has four write ports: 2 and 3 are the chroma lane's (chroma planes only), and in a cycle
+        # frame_mem has four write ports here: 2 and 3 are the chroma lane's (chroma planes only), and in a cycle
         # in which they write, ports 0 and 1 write luma or nothing
         lane = NWR == 4 and rng.random() < 0.4
         we += [lane and rng.random() < 0.8, lane and rng.random() < 0.8] if NWR == 4 else []

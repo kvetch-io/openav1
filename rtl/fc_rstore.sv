@@ -1,12 +1,12 @@
 // Row store of the streaming filter chain (docs/filter-chain.md): the pre-filter samples of the superblock rows being
-// reconstructed, organised so that the chain reads a whole 4x4 block in a clock. It is a mirror: every write of the
-// reconstruction stage to the frame memory (frame_mem_w's output: an aligned group of four samples with lane
-// enables) is repeated here, as edge_line repeats the last lines. The frame memory stays what reconstruction reads.
+// reconstructed, organised so that the chain reads a whole 4x4 block in a clock. It takes every write of the
+// reconstruction stage (frame_mem_w's output: an aligned group of four samples with lane
+// enables), as edge_line repeats the last lines. Since K60-256 it is the only memory of the reconstructed picture.
 // Per plane four memories, one per line of a block (y mod 4), each addressed by {4x4 row, 4x4 column}: a group write
 // goes to one of them, a block read takes the same address from all four.
 // The 4x4 rows are a ring: a plane keeps its last 1 << RBY (luma) or 1 << RBC (chroma) block rows. A row must be read
 // by the chain before reconstruction comes round to its place again (the decoder's sequencer holds reconstruction
-// back as it does for the frame memory's ring).
+// back: dec_top hold_rs).
 // Read: block (row0 of the band + bk_row, bk_col) of plane p, 192 bits the clock after bk_re, held until the next
 // read of either reader in that bank; sample (line l, column c) at bits (4 l + c) * 12, as lf_feed takes it.
 // Each of those memories is four block RAMs of 12-bit words, one per sample lane, each with its lane's write enable
@@ -19,7 +19,7 @@
 // Since K60-139 a reconstruction write may be an aligned run of 16 samples (we16): a line's memories are four by
 // column phase x[3:2] (address {4x4 row, 4x4 column quad}), as the frame memory's banks are, so the run's four
 // groups go to one word of each. Until then they were two by x[2]; the block RAM count is the same.
-// Second reader (K60-254, docs/no-fb0.md): reconstruction reads back what it wrote, through a port like the frame
+// Second reader (K60-254, docs/no-fb0.md): reconstruction reads back what it wrote, through a port like a frame
 // memory's (rc_*: the answer two clocks after the request; a write of clock t is seen by a read of clock t + 1). Every
 // memory is four banks by the top two bits of the row, 64 luma lines each, one write and one read port a bank. The
 // chain filters superblock rows that reconstruction has left, so the two readers are in different banks; where they are
