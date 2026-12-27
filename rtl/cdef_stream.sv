@@ -100,11 +100,11 @@ module cdef_stream
         sram_1r1w #(.DW(16*PW), .AW(AW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa), .wd(in_blk), .re(cb_re[k]), .ra(cb_ra), .rd(cb_rd[k]));
     end endgenerate
     localparam int AC = CW - SUB;            // log2 of the plane's own most 4x4 columns
-    logic [575:0]    ctx_mem [1 << AC];      // per 4x4 column: rows -5, -4, -3 of the band above ({row -3, row -4, row -5})
-    logic [575:0]    ctx_q;
+    logic [48*PW-1:0] ctx_mem [1 << AC];      // per 4x4 column: rows -5, -4, -3 of the band above ({row -3, row -4, row -5})
+    logic [48*PW-1:0] ctx_q;
     logic            ctx_we;
     logic [AC-1:0]   ctx_a;
-    logic [575:0]    ctx_wd;
+    logic [48*PW-1:0] ctx_wd;
     always_ff @(posedge clk) begin
         if (ctx_we) ctx_mem[ctx_a] <= ctx_wd;
         ctx_q <= ctx_mem[ctx_a];
@@ -134,8 +134,8 @@ module cdef_stream
     pst_t            pst;
     logic [2:0]      p_base;                 // buffer of column 2C - 1; the window's column k is in buffer (p_base + k) mod 6
     logic [1:0]      k_cnt;                  // window column being loaded / saved
-    logic [575:0]    ctxw [4];               // the window columns' carried rows
-    logic [575:0]    sv [4];                 // the rows the window columns carry to the next band, on their way to ctx_mem
+    logic [48*PW-1:0] ctxw [4];               // the window columns' carried rows
+    logic [48*PW-1:0] sv [4];                 // the rows the window columns carry to the next band, on their way to ctx_mem
     logic signed [6:0] p_r;                  // first 4x4 row of the 8x8 block (even)
     logic signed [6:0] p_first, p_last;      // first and last 8x8 row (as its first 4x4 row)
     // a block row needs two lines of the row below it: a band's own block rows end three 4x4 rows before its last

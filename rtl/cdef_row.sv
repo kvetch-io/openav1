@@ -2,7 +2,7 @@
 // count as a parameter, for the streaming CDEF stage (docs/filter-chain.md): eight
 // lanes filter one line of an 8x8 luma block a clock, four a line of a 4:2:0 chroma block.
 //   nb   : the line's neighbourhood, 5 lines x (N + 4) columns of deblocked samples, PW bits each: sample (line rr,
-//          column cc) at bits (rr * (N + 4) + cc) * 12; output sample l is the one at line 2, column l + 2
+//          column cc) at bits (rr * (N + 4) + cc) * PW; output sample l is the one at line 2, column l + 2
 //   nbok : the same positions: the sample exists (inside the picture's coded area, CdefAvailable)
 //   dr, pri, sec, adjp, adjs, priodd : the block's direction, strengths, the two constrain() shifts
 //          (max(0, damping - FloorLog2(strength))) and (priStr >> coeffShift) & 1
