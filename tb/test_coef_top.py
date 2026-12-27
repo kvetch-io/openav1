@@ -51,7 +51,7 @@ class Rec(me.RecordingDecoder):
 
 
 def make_pick(rng):
-    st = {"glen": 0, "end": 0, "bad": False}            # bad: a Golomb length without an end (gen_tile)
+    st = {"type": rng.randrange(16), "glen": 0, "end": 0, "bad": False}            # bad: a Golomb length without an end (gen_tile)
 
     def pick(cdf, N, name):
         if name in ("coeff_base", "coeff_base_eob"):
@@ -69,7 +69,8 @@ def make_pick(rng):
         if name.startswith("eob_pt") and rng.random() < 0.3:
             return N - 1 - rng.randint(0, 1)            # blocks that are full, or nearly
         if name == "inter_tx_type" and N == 16:
-            return rng.choice([v for v in range(16) if T.Tx_Type_Inter_Inv_Set1[v] >= 10] + [rng.randrange(16)] * 3)
+            st["type"] += 1                                 # every type in turn, the 1-D ADST ones twice
+            return (st["type"] * 5 + 3) % 16 if st["type"] % 3 else rng.choice([v for v in range(16) if T.Tx_Type_Inter_Inv_Set1[v] >= 12])
         if name == "all_zero":
             return rng.choice([0, 0, 0, 1])
         return rng.randint(0, N - 1)
