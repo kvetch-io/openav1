@@ -2451,7 +2451,26 @@ module recon_top
         if (a_valid && a_eol && aadd_y_r != FBY'(lr_y0 + FBY'(land))) $fatal(1, "recon_top: the rows of a prediction are not written in order");
         if (p_start) lr_y0 <= FBY'(t.y);
     end
-    final if (ld_n != 0) $display("[rc] edge loader: %0d blocks, %0d of them ahead; %0d clocks waiting for a sample, %0d for the port", ld_n, ld_na, ld_nd, ld_np);
+    // What tx_drained guards in ld_can: no load may start while the prediction of a block taken earlier has not landed. No suite
+    // brings the case tx_drained holds back (counted: ld_dr), so the rule is checked here, whatever the stream (K60-274).
+    // ld_iw: intra blocks held for 3 clocks or more by an inter block in the same plane that waits for its residual; a shorter
+    // wait does no harm without the rule (the residual's addition then holds the read port).
+    longint ld_seq, ld_sq [0:NBQ-1]; logic ld_early, ld_hold; int ld_dr, ld_iw, ld_iwn;
+    always_comb begin
+        ld_early = 1'b0;
+        for (int p = 0; p < NBQ; p++) if (ld_sq[p] < ld_sq[ev_slot] && !pred_done[p]) ld_early = 1'b1;
+        ld_hold = ld_free && (!fin_on || fin_last) && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_slot] && ev_intra && !tx_take && ld_small;
+    end
+    always_ff @(posedge clk) if (rst) begin ld_seq <= 1; ld_sq <= '{default: 0}; ld_dr <= 0; ld_iw <= 0; ld_iwn <= 0; end else begin
+        if (blk_take) begin ld_seq <= ld_seq + 1; ld_sq[nb_slot] <= ld_seq; end
+        if ((ld_can || (tx_take && ev_intra && !ld_ahead)) && ld_early)
+            $fatal(1, "recon_top: a load starts for the block at (%0d,%0d) plane %0d while an earlier block's prediction is on its way", ev_tx.x, ev_tx.y, ev_tx.plane);
+        if (ld_hold && !tx_drained && (t_dir || t_rb) && rs != R_IDLE && rs != R_SETUP && rs != R_EDGE) ld_dr <= ld_dr + 1;
+        ld_iwn <= (ld_hold && tx_drained && rs == R_RESID && !t_dir && !t_rb && ev_tx.plane == t.plane) ? ld_iwn + 1 : 0;
+        if (ld_iwn == 2 && ld_hold && tx_drained && rs == R_RESID && !t_dir && !t_rb && ev_tx.plane == t.plane) ld_iw <= ld_iw + 1;
+    end
+    final if (ld_n != 0) $display("[rc] edge loader: %0d blocks, %0d of them ahead; %0d clocks waiting for a sample, %0d for the port; %0d held behind an inter block's residual, %0d clocks for motion compensation",
+                                  ld_n, ld_na, ld_nd, ld_np, ld_iw, ld_dr);
 `endif
 `ifndef SYNTHESIS
     // where the block copies' clocks go (simulation only; dec_top prints it with its frame line)
