@@ -328,9 +328,9 @@ module lr_stream
 
     // ---------------------------------------------------------------- the line's samples with the picture's side borders
     localparam int SRW = 6 * 128, RSW = 3 * 96;
-    // a carried line: 14 samples of a self-guided column (10 of a 4-sample segment: 3 on each side), 8 (4) intermediate
+    // a carried line: 14 samples of 10 bits of a self-guided column (10 of a 4-sample segment: 3 on each side), 8 (4) intermediate
     // values of a Wiener column, 8 (4) source samples
-    localparam int CPW = (SUB != 0) ? 120 : 168, CIW = (SUB != 0) ? 64 : 128, CRW = (SUB != 0) ? 48 : 96;
+    localparam int CPW = (SUB != 0) ? 100 : 140, CIW = (SUB != 0) ? 64 : 128, CRW = (SUB != 0) ? 48 : 96;
     localparam int CYP = 6 * CPW, CYW = CYP + 3 * CRW;
     logic [CYW-1:0]     cy_q;                // the column's carried lines, read at the column's start
     logic [SRW-1:0]     cy_sr;               // cy_q's Wiener lines and source lines at their registers' places
@@ -347,6 +347,13 @@ module lr_stream
     logic [1:0]   sl_l, sl_r;
     logic [3:0]   nvr;
     logic [167:0] px_c, px2;
+    // the self-guided engine keeps 10 bits a sample
+    function automatic logic [139:0] px10(input logic [167:0] p);
+        for (int i = 0; i < 14; i++) px10[i * 10 +: 10] = p[i * 12 +: 10];
+    endfunction
+    function automatic logic [167:0] px12(input logic [139:0] p);
+        for (int i = 0; i < 14; i++) px12[i * 12 +: 12] = 12'(p[i * 10 +: 10]);
+    endfunction
     logic [95:0]  raw2, raw3, raw4;
     function automatic logic [11:0] smp(input logic [95:0] s, input logic [2:0] i);
         smp = s[i * 12 +: 12];
@@ -367,7 +374,7 @@ module lr_stream
     always_ff @(posedge clk) begin
         p1 <= is; p1_hc <= g_hc; p1_slot <= g_col[1:0]; p1_rc <= g_rc;
         p1_c0 <= g_col == '0; p1_last <= g_col == c_w; p1_nxl <= g_col + (CW+1)'(1) == c_w;
-        p2 <= p1; p2_hc <= p1_hc; px2 <= p1.rpl ? 168'(cy_q[32'(3'd5 - p1_rc) * CPW +: CPW]) : px_c; raw2 <= w_m;
+        p2 <= p1; p2_hc <= p1_hc; px2 <= p1.rpl ? px12(140'(cy_q[32'(3'd5 - p1_rc) * CPW +: CPW])) : px_c; raw2 <= w_m;
         p3 <= p2; raw3 <= raw2;
         p4 <= p3; raw4 <= raw3;
         if (rst) begin p1.v <= 1'b0; p2.v <= 1'b0; p3.v <= 1'b0; p4.v <= 1'b0; end
@@ -378,40 +385,41 @@ module lr_stream
     lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
 
     // ---------------------------------------------------------------- self-guided: the engine
-    logic [167:0]  wl [6];                   // the last six lines (0 the newest), 14 samples each
+    // 8 and 10 bits only: a self-guided unit in a 12-bit picture is fatal (12 bits leave the product, K60-247)
+    logic [139:0]  wl [6];                   // the last six lines (0 the newest), 14 samples each
     tag_t          sgt;                      // the line in the engine
     logic [95:0]   sg_raw;
     logic          sg_col;                   // walking the columns
     logic [3:0]    sg_i;
-    logic [14:0]   c5b, c3b;
-    logic [26:0]   c5a, c3a;
-    logic [14:0]   h5b [5], h3b [4];         // the last column sums (0 the newest)
-    logic [26:0]   h5a [5], h3a [4];
+    logic [12:0]   c5b, c3b;
+    logic [22:0]   c5a, c3a;
+    logic [12:0]   h5b [5], h3b [4];         // the last column sums (0 the newest)
+    logic [22:0]   h5a [5], h3a [4];
     logic          h_pv, bx_v;               // a box position is complete in the column sums / in the box sums
-    logic [29:0]   bx5a, bx3a;
-    logic [17:0]   bx5b, bx3b;
+    logic [24:0]   bx5a, bx3a;
+    logic [14:0]   bx5b, bx3b;
     logic [15:0]   sg_sp;
     logic          ab_v;
     logic [8:0]    ab_a0, ab_a1;
-    logic [21:0]   ab_b0, ab_b1;
+    logic [17:0]   ab_b0, ab_b1;
     logic [3:0]    ab_k;
-    logic [309:0]  abn [2];                  // the row being formed: [pass], position k at bits k * 31
-    logic [309:0]  abr [2][2];               // [pass][0 = the row before it, 1 = the one before that]
+    logic [269:0]  abn [2];                  // the row being formed: [pass], position k at bits k * 27
+    logic [269:0]  abr [2][2];               // [pass][0 = the row before it, 1 = the one before that]
     logic          fire_s, f_last;           // the engine's line gives one out; lr_sgr_f reads that one's last samples
     assign sg_sp = sgr_params(g_set);
     always_comb begin
         c5b = '0; c5a = '0; c3b = '0; c3a = '0;
         for (int r = 0; r < 5; r++) begin
-            logic [11:0] c; logic [23:0] q;
-            c = wl[r][sg_i * 12 +: 12]; q = 24'(c) * 24'(c);
-            c5b = c5b + 15'(c); c5a = c5a + 27'(q);
-            if (r >= 1 && r <= 3) begin c3b = c3b + 15'(c); c3a = c3a + 27'(q); end
+            logic [9:0] c; logic [19:0] q;
+            c = wl[r][sg_i * 10 +: 10]; q = 20'(c) * 20'(c);
+            c5b = c5b + 13'(c); c5a = c5a + 23'(q);
+            if (r >= 1 && r <= 3) begin c3b = c3b + 13'(c); c3a = c3a + 23'(q); end
         end
     end
     always_ff @(posedge clk) begin
         sg_done <= 1'b0;
         if (p2.v && p2.sgr) begin                                  // a line arrives
-            wl[0] <= px2; for (int r = 1; r < 6; r++) wl[r] <= wl[r - 1];
+            wl[0] <= n4 == 2'd1 ? 140'(100'(px10(px2))) : px10(px2); for (int r = 1; r < 6; r++) wl[r] <= wl[r - 1];
             sgt <= p2; sg_raw <= raw2;
             sg_col <= 1'b1; sg_i <= 4'd0; ab_k <= 4'd0;
         end
@@ -425,13 +433,13 @@ module lr_stream
             if (sg_i == 4'd13) sg_col <= 1'b0;
         end
         bx_v <= h_pv;
-        bx5b <= 18'(h5b[0]) + 18'(h5b[1]) + 18'(h5b[2]) + 18'(h5b[3]) + 18'(h5b[4]);
-        bx5a <= 30'(h5a[0]) + 30'(h5a[1]) + 30'(h5a[2]) + 30'(h5a[3]) + 30'(h5a[4]);
-        bx3b <= 18'(h3b[1]) + 18'(h3b[2]) + 18'(h3b[3]);           // radius 1: the three columns around the position
-        bx3a <= 30'(h3a[1]) + 30'(h3a[2]) + 30'(h3a[3]);
+        bx5b <= 15'(h5b[0]) + 15'(h5b[1]) + 15'(h5b[2]) + 15'(h5b[3]) + 15'(h5b[4]);
+        bx5a <= 25'(h5a[0]) + 25'(h5a[1]) + 25'(h5a[2]) + 25'(h5a[3]) + 25'(h5a[4]);
+        bx3b <= 15'(h3b[1]) + 15'(h3b[2]) + 15'(h3b[3]);           // radius 1: the three columns around the position
+        bx3a <= 25'(h3a[1]) + 25'(h3a[2]) + 25'(h3a[3]);
         if (ab_v) begin
-            abn[0][ab_k * 31 +: 31] <= {ab_a0, ab_b0};
-            abn[1][ab_k * 31 +: 31] <= {ab_a1, ab_b1};
+            abn[0][ab_k * 27 +: 27] <= {ab_a0, ab_b0};
+            abn[1][ab_k * 27 +: 27] <= {ab_a1, ab_b1};
             ab_k <= ab_k + 4'd1;
             if (ab_k == 4'd9) sg_done <= 1'b1;
         end
@@ -521,7 +529,8 @@ module lr_stream
     // on, since it reads those a clock ahead): the rows above, the line's place and source
     // samples (qs) and its parameters (the sequencer may be reading the next stripe's unit by then)
     logic            f_v;
-    logic [95:0]     f_out;
+    logic [79:0]     f_out, qs_px;
+    always_comb for (int i = 0; i < 8; i++) qs_px[i * 10 +: 10] = qs.raw[i * 12 +: 10];
     otag_t           qs;
     logic            s_odd, s_en0, s_en1;
     logic [15:0]     s_xqd;
@@ -532,7 +541,7 @@ module lr_stream
     lr_sgr_f #(.N(8)) u_f (.clk, .rst, .v_in(fire_s), .bd(bit_depth), .odd(fire_s ? !sgt.par : s_odd), .en0(s_en0), .en1(s_en1),
                            .w0(s_xqd[7:0]), .w1(s_xqd[15:8]),
                            .ab0_m(abr[0][1]), .ab0_c(abr[0][0]), .ab0_p(abn[0]), .ab1_m(abr[1][1]), .ab1_c(abr[1][0]), .ab1_p(abn[1]),
-                           .pix(qs.raw), .last(f_last), .v_out(f_v), .out(f_out));
+                           .pix(qs_px), .last(f_last), .v_out(f_v), .out(f_out));
 
     // ---------------------------------------------------------------- out: the filtered samples inside the plane of a Wiener unit, else the source
     otag_t q5, q6, qo;
@@ -544,7 +553,7 @@ module lr_stream
         out_valid = v_v || f_v;
         qo = f_v ? qs : q6;                  // a self-guided line leaves seven clocks after fire_s, before any line pushed after it
         for (int l = 0; l < 8; l++)
-            out_line[l * 12 +: 12] = !(qo.wien && 4'(l) < qo.nv) ? qo.raw[l * 12 +: 12] : f_v ? f_out[l * 12 +: 12] : v_out[l * 12 +: 12];
+            out_line[l * 12 +: 12] = !(qo.wien && 4'(l) < qo.nv) ? qo.raw[l * 12 +: 12] : f_v ? 12'(f_out[l * 10 +: 10]) : v_out[l * 12 +: 12];
         out_n4 = n4;
         out_col = ssx ? qo.col : CW'(qo.col << 1);
         out_y = 9'(qo.y - y0);
@@ -553,6 +562,9 @@ module lr_stream
     always_ff @(posedge clk) if (!rst) begin
         if (v_v && f_v) $fatal(1, "lr_stream: a Wiener and a self-guided line leave in the same clock");
         if (f_v && !act) $fatal(1, "lr_stream: a self-guided line leaves after the band's end");
+        if (is.v && is.sgr && bit_depth != 4'd8 && bit_depth != 4'd10)
+            $fatal(1, "lr_stream: a self-guided unit in a %0d-bit picture: plane %0d, unit row %0d column %0d; the filter is built for 8 and 10 bits (K60-247)",
+                   bit_depth, plane, lrr_row, lrr_col);
     end
 `endif
 endmodule

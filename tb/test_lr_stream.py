@@ -7,7 +7,8 @@ and every line segment the stage sends must equal the model's picture: every sam
 The arithmetic is fuzzed in test_lr_wiener; this test is about the stage's structure (stripes, units, picture
 borders, bands, the column window).
 Env: LS_ITERS (pictures, default 10), LS_SEED, LS_W / LS_H (fix the picture's size), LS_FMT, LS_TYPES (unit types
-drawn from, default "nwwwss": n none, w Wiener, s self-guided)."""
+drawn from, default "nwwwss": n none, w Wiener, s self-guided),
+LS_EDGE=1 (extreme pictures, every self-guided parameter set in turn, weights at the ends of their ranges)."""
 import os
 import random
 import types
@@ -21,6 +22,8 @@ import av1_tables as T
 import lr_model as lrm
 
 SBW = 9
+EDGE = os.environ.get("LS_EDGE") == "1"
+EDGE_N = [0, 0]                                              # planes and units drawn so far
 
 
 def make_picture(rng):
@@ -46,12 +49,18 @@ def make_picture(rng):
         psx = sx if p else 0; psy = sy if p else 0
         cw = (mi_cols * 4) >> psx; ch = (mi_rows * 4) >> psy
         base = rng.randint(0, mx); nz = rng.choice([4, 20, 80, 300]) << (bd - 8)
-        if rng.random() < 0.1:
+        if EDGE:                                             # LS_EDGE=1: black, white, checkerboards, halves, in turn
+            k = EDGE_N[0] % 8; EDGE_N[0] += 1
+            c = [[(0, mx, mx * ((x + y) & 1), mx * ((x >> 1) + (y >> 1) & 1), mx * ((x // 5) & 1), mx * ((y // 5) & 1), mx * ((x // 3 + y // 3) & 1),
+                   mx * (rng.random() < 0.5))[k] for x in range(cw)] for y in range(ch)]
+        elif rng.random() < 0.1:
             c = [[rng.choice([0, mx]) for _ in range(cw)] for _ in range(ch)]
         else:
             c = [[max(0, min(mx, base + rng.randint(-nz, nz))) for _ in range(cw)] for _ in range(ch)]
         dz = rng.choice([1, 8, 60]) << (bd - 8)
         d = [[max(0, min(mx, v + rng.randint(-dz, dz))) for v in row] for row in c]
+        if EDGE:
+            d = [[v if rng.random() < 0.9 else mx - v for v in row] for row in c] if rng.random() < 0.5 else [row[:] for row in c]
         cdef.append(c); dbl.append(d)
         usz = hdr.LoopRestorationSize[p]
         urows = lrm.count_units_in_frame(usz, lrm.round2(H, psy)); ucols = lrm.count_units_in_frame(usz, lrm.round2(W, psx))
@@ -59,16 +68,23 @@ def make_picture(rng):
             for uc in range(ucols):
                 k = (p, ur, uc)
                 lr_type[k] = "nws".index(rng.choice(types_))
+                if bd == 12 and lr_type[k] == 2:            # the self-guided filter is built for 8 and 10 bits (K60-32, K60-247)
+                    lr_type[k] = 0
                 wien[k] = [[rng.randint(-5, 10), rng.randint(-23, 8), rng.randint(-17, 46)] for _ in range(2)]
                 if p:
                     wien[k][0][0] = wien[k][1][0] = 0      # read_lr_unit: chroma codes no c0
                 st = rng.randrange(16)
+                if EDGE:                                     # every set in turn
+                    st = EDGE_N[1] % 16; EDGE_N[1] += 1
                 if T.Sgr_Params[st][0] == 0:                # read_lr_unit: the weight of an unused pass is not coded
                     w0 = 0; w1 = rng.randint(-32, 95)
                 elif T.Sgr_Params[st][2] == 0:
                     w0 = rng.randint(-96, 31); w1 = max(-32, min(95, 128 - w0))
                 else:
                     w0 = rng.randint(-96, 31); w1 = rng.randint(-32, 95)
+                if EDGE and rng.random() < 0.7:              # the ends of the weights' ranges
+                    w0 = 0 if T.Sgr_Params[st][0] == 0 else rng.choice([-96, 31])
+                    w1 = max(-32, min(95, 128 - w0)) if T.Sgr_Params[st][2] == 0 else rng.choice([-32, 95])
                 sgr_set[k] = st; sgr_xqd[k] = (w0, w1)
     state = types.SimpleNamespace(LrType=lr_type, LrWiener=wien, LrSgrSet=sgr_set, LrSgrXqd=sgr_xqd)
     return hdr, state, dbl, cdef, fmt

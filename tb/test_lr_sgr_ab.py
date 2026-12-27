@@ -1,5 +1,5 @@
 """Fuzz rtl/lr_sgr_ab.sv (a2 / b2 of a self-guided box position, four clocks) against lr_model.LoopRestoration.sgr_ab:
-boxes of 25 or 9 random samples (flat, noisy, extreme: all the ranges of z), every parameter set's s, 8 / 10 / 12 bit,
+boxes of 25 or 9 random samples (flat, noisy, extreme: all the ranges of z), every parameter set's s, 8 / 10 bit,
 positions back to back and with gaps.
 Env: SA_ITERS (default 20000), SA_SEED."""
 import os
@@ -36,11 +36,29 @@ async def lr_sgr_ab_vs_model(dut):
                 seen[0] += 1
     cocotb.start_soon(monitor())
     bd = 8
-    for it in range(iters):
-        if it % 500 == 0:                                    # the bit depth belongs to the frame
+    # first the extremes, every parameter set and radius at both bit depths: black, white, half black and half white (the
+    # largest p there is), one sample apart, checkerboard
+    edges = []
+    for b in (8, 10):
+        for st in range(16):
+            for pss in range(2):
+                n = (2 * T.Sgr_Params[st][pss * 2] + 1) ** 2; m = (1 << b) - 1
+                if n > 1:
+                    edges += [(b, st, pss, c) for c in ([0] * n, [m] * n, [0] * (n // 2) + [m] * (n - n // 2), [m] * (n // 2) + [0] * (n - n // 2), [m] * (n - 1) + [0],
+                                                        [0] * (n - 1) + [m], [m - 1] * (n // 2) + [m] * (n - n // 2), [m * (i & 1) for i in range(n)])]
+    stats["edges"] = len(edges)
+    for it in range(-len(edges), iters):
+        if it < 0:
+            edge = edges[it + len(edges)]
+            if edge[0] != bd or it == -len(edges):
+                dut.v_in.value = 0
+                await ClockCycles(dut.clk, 6); await Timer(1, "ns")
+                bd = edge[0]; dut.bd.value = bd
+                await RisingEdge(dut.clk); await Timer(1, "ns")
+        elif it % 500 == 0:                                    # the bit depth belongs to the frame
             dut.v_in.value = 0
             await ClockCycles(dut.clk, 6); await Timer(1, "ns")
-            bd = rng.choice([8, 10, 12])
+            bd = rng.choice([8, 10])
             dut.bd.value = bd                                # the frame header is there before the first position
             await RisingEdge(dut.clk); await Timer(1, "ns")
         mx = (1 << bd) - 1
@@ -55,6 +73,8 @@ async def lr_sgr_ab_vs_model(dut):
             c = [rng.choice([0, mx]) for _ in range(n)]
         else:
             c = [max(0, min(mx, base + rng.randint(-nz, nz))) for _ in range(n)]
+        if it < 0:
+            _, st, pss, c = edge; r = T.Sgr_Params[st][pss * 2]; eps = T.Sgr_Params[st][pss * 2 + 1]; n = (2 * r + 1) ** 2
         a = sum(v * v for v in c); b = sum(c)
         n2e = n * n * eps
         s = ((1 << 20) + n2e // 2) // n2e

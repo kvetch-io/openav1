@@ -24,7 +24,7 @@ import test_tile_syntax as TT           # noqa: E402
 import xcheck_frame as xf               # noqa: E402
 from host_regs import LF_FIELDS, lf_vals, CDEF_FIELDS, cdef_vals   # noqa: E402
 from test_lf_stage import blk_of, load_mi   # noqa: E402
-from test_fc_plane import load_units, models, with_superres    # noqa: E402
+from test_fc_plane import load_units, models, sgr_12bit, with_superres    # noqa: E402
 import zlib                             # noqa: E402
 
 
@@ -145,6 +145,9 @@ async def one_frame(dut, tiles, tag, stats):
         hdr = with_superres(hdr, state, random.Random(zlib.crc32(tag.encode())))
         stats["sr_frames"] += 1
         tag += f" (super-res {hdr.FrameWidth} -> {hdr.UpscaledWidth}, denom {hdr.SuperresDenom})"
+    if sgr_12bit(hdr, state):
+        dut._log.info(f"{tag}: 12 bits with self-guided units, skipped"); stats["skipped_12bit_sgr"] += 1
+        return
     dbl, cdef, post, cd = models(hdr, state, pre)
     cdef_on = cd is not None
     lr_on = not all(t == 0 for t in hdr.FrameRestorationType[:hdr.NumPlanes])
@@ -189,7 +192,7 @@ async def fc_top_vs_models(dut):
     dut.rst.value = 0
     await RisingEdge(dut.clk)
     stats = dict(frames=0, cdef_frames=0, lr_frames=0, mono=0, sr_frames=0, chroma_lf_off_frames=0, chroma_lf_off_differs=0, lines=0, by_lf=0, by_cdef=0, chroma_by_cdef=0, by_lr=0, in_samples=0, cycles=0,
-                 skipped=0, skipped_superres=0)
+                 skipped=0, skipped_superres=0, skipped_12bit_sgr=0)
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     if ivfs:
         import obu_parser as op

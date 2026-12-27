@@ -81,6 +81,11 @@ def with_superres(hdr, state, rng):
     return h
 
 
+def sgr_12bit(hdr, state):
+    """a 12-bit frame with a self-guided unit in use: the filter is built for 8 and 10 bits (K60-32; 12 bits leave the product, K60-247)"""
+    return hdr.BitDepth == 12 and any(t == 2 and hdr.FrameRestorationType[k[0]] for k, t in state.LrType.items() if k[0] < hdr.NumPlanes)
+
+
 def models(hdr, state, pre, lf=True, cdef=True):
     """The frame-at-once models in a row: (deblocked, CDEF picture, final picture, the Cdef object or None). lf / cdef
     False leave that filter out, as the chain's switches do. With super-resolution the deblocked and CDEF pictures
@@ -247,6 +252,9 @@ async def one_frame(dut, tiles, tag, stats):
         hdr = with_superres(hdr, state, random.Random(zlib.crc32(tag.encode())))
         stats["sr_frames"] += 1; stats["sr_denoms"].add(hdr.SuperresDenom)
         tag += f" (super-res {hdr.FrameWidth} -> {hdr.UpscaledWidth}, denom {hdr.SuperresDenom})"
+    if sgr_12bit(hdr, state):
+        dut._log.info(f"{tag}: 12 bits with self-guided units, skipped"); stats["skipped_12bit_sgr"] += 1
+        return
     dbl, cdef, post, cd = models(hdr, state, pre)
     cdef_on = cd is not None
     lr_on = not all(t == 0 for t in hdr.FrameRestorationType[:hdr.NumPlanes])
@@ -300,7 +308,7 @@ async def fc_plane_vs_models(dut):
     dut.rst.value = 0
     await RisingEdge(dut.clk)
     stats = dict(frames=0, cdef_frames=0, lr_frames=0, planes=0, lf_off_planes=0, lr_off_planes=0, forced_off_planes=0, forced_off_differs=0, hold_clocks=0, hold_lines_max=0, sr_frames=0, sr_denoms=set(), lines=0, by_lf=0, by_cdef=0, by_lr=0, units_n=0, units_w=0, units_s=0,
-                 in_blocks=0, cycles=0, skipped=0, skipped_superres=0)
+                 in_blocks=0, cycles=0, skipped=0, skipped_superres=0, skipped_12bit_sgr=0)
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     if ivfs:
         import obu_parser as op
