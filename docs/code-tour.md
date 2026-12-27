@@ -82,7 +82,8 @@ Inter blocks:
 - **`ref_fetch.sv`** (524) reads the reference samples from DRAM, 64 bytes a beat, and repeats the edge samples outside
   the picture. For intra block copy, `fb_fetch.sv` (144) takes what is still on the chip.
 - **`mc_filt.sv`** (937 lines, 544 k) is the 8-tap filter in two passes. It also blends the two predictions of a compound
-  block and does warped blocks. `warp_setup.sv` (297) computes the warp's parameters.
+  block and does warped blocks. `warp_setup.sv` (297) computes the warp's parameters, `warp_strip.sv` (75)
+  the reference patch of a warped strip and whether 64 x 64 fits.
 - **`mc_lane.sv`** (266 lines, 611 k) is a second fetch and filter, for chroma, so that luma and chroma run side by side.
 
 Residual:
