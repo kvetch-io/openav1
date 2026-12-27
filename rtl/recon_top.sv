@@ -400,17 +400,11 @@ module recon_top
     logic        unit_warp;                                  // some list of the unit warps: the strip size is the warp's
     bst_t        after_wset;                                 // where B_MC_INIT continues after the warp setup
     logic        mc_warp;                                    // the strip being run is a warp (this list)
-    // A warped strip and the patch (K60-275). Its 8 x 8s lie at ix4, iy4 of 7.11.3.5, linear in their column and row but for the
-    // rounding down, and each needs 15 x 15 samples from ix4 - 7, iy4 - 7. So a strip of n x n 8 x 8s needs
-    // floor(e) + 15 or + 16 columns, e = 8 (n - 1) (|m2| + |m3|) / 65536 (rows: m5 and m4), and the 72 of the patch hold it
-    // for every position exactly when e < 57. n = 8: 56 (|m2| + |m3|) < 57 x 65536, i.e. m2 - 65536 + |m3| <= 1170 (w_fit).
-    // n = 4: |m2|, |m5| <= 73,728 and |m3|, |m4| <= 8,192 (5.9.25 and the clips of 7.11.3.8) give e <= 30: 32 x 32
-    // always fits, and nothing smaller is needed. Both lists of a unit take the same strips (the parked words).
+    // the patch of a warped strip and the strip sizes it allows (rtl/warp_strip.sv, K60-275)
     logic [1:0]  w_fit;                                      // per list: a 64 x 64 strip of this plane fits
-    logic [21:0] mc_wx, mc_wy;                               // the strip's first 8x8 in its patch (mc_filt w_x, w_y)
-    logic signed [15:0] mc_dxr;  logic signed [16:0] mc_dyc; // the matrix's steps across the diagonal in this plane (mc_filt w_dxr, w_dyc)
-    logic signed [22:0] sk_x, sk_y;                          // from the first 8x8 to the leftmost / topmost one, 1/65536 sample (<= 0)
-    logic [22:0] ex_x, ex_y;                                 // from there to the rightmost / lowest one
+    logic signed [16:0] wp_x0, wp_y0;  logic [6:0] wp_w, wp_h;
+    logic [21:0] wp_wx, wp_wy, mc_wx, mc_wy;                 // the strip's first 8x8 in its patch (mc_filt w_x, w_y)
+    logic signed [14:0] wp_dxc, wp_dyr;  logic signed [15:0] wp_dxr;  logic signed [16:0] wp_dyc;
     logic        frame_scl;                                  // the frame references a scaled picture: 32 x 32 strips, 7.11.3.3 positions
     assign frame_scl = |ihdr.ref_scaled;
     // A block copy whose vector is not allowed (blk_syntax hands over 0, 0, which never is) has no source: it runs as a copy of
@@ -444,15 +438,8 @@ module recon_top
     logic [PXW-1:0] mc_px, mc_py;                            // strip origin
     logic [6:0]  mc_sw, mc_sh;                               // strip size
     logic        mc_l, mc_comp;
-    assign mc_dxr = 16'((mc_sx && !mc_sy) ? w_p[mc_l][3] : (w_p[mc_l][3] <<< 1));
-    assign mc_dyc = 17'((mc_sx && !mc_sy) ? (w_p[mc_l][4] <<< 2) : (w_p[mc_l][4] <<< 1));
-    for (genvar gw = 0; gw < 2; gw++) begin : g_wfit          // (4:2:2: a chroma column is two luma columns, a row is one)
-        logic signed [18:0] m3, m4, s2, s5;
-        assign m3 = 19'(w_p[gw][3][23] ? -w_p[gw][3] : w_p[gw][3]); assign m4 = 19'(w_p[gw][4][23] ? -w_p[gw][4] : w_p[gw][4]);
-        assign s2 = 19'(w_p[gw][2]) - 19'sd65536 + ((mc_sx && !mc_sy) ? (m3 + 19'sd1) >>> 1 : m3);
-        assign s5 = 19'(w_p[gw][5]) - 19'sd65536 + ((mc_sx && !mc_sy) ? m4 <<< 1 : m4);
-        assign w_fit[gw] = (s2 <= 19'sd1170) && (s5 <= 19'sd1170);
-    end
+    warp_strip u_wstrip (.clk, .sx(mc_sx), .sy(mc_sy), .m(w_p), .fit(w_fit), .l(mc_l), .sw(mc_sw[6:3]), .sh(mc_sh[6:3]), .bx(sc_bx), .by(sc_by),
+        .x0(wp_x0), .y0(wp_y0), .w(wp_w), .h(wp_h), .wx(wp_wx), .wy(wp_wy), .dxc(wp_dxc), .dyr(wp_dyr), .dxr(wp_dxr), .dyc(wp_dyc));
     logic [1:0]  mc_bmode;                                   // list-1 blend mode: 2 average, 3 distance
     logic [4:0]  mc_wt0, mc_wt1;
     logic [4:0]  dw_d0, dw_d1;                               // the two references' distances, the cycle before the weights
@@ -765,7 +752,7 @@ module recon_top
         .req_valid(lb_req_valid), .req_acc(lb_acc), .req_lst(rf_lst), .req_fmt16(ref_fmt16), .req_pk10(ref_pk10), .req_base(rf_base), .req_stride(rf_stride), .req_lastx(rf_lastx), .req_lasty(rf_lasty),
         .req_x0(rf_x0), .req_y0(rf_y0), .req_w(rf_w), .req_h(rf_h), .req_r_lo(rf_r_lo), .req_r_hi(rf_r_hi),
         .q_chase(mc_warp || ((sc_xs == 12'd1024) && (sc_ys == 12'd1024))), .q_trim(mc_trim), .q_warp(mc_warp), .q_sw(mc_sw), .q_sh(mc_sh), .q_i0(u_i0), .q_i1(u_i1),
-        .q_xf0(mc_xf0), .q_yf0(mc_yf0), .q_xs(sc_xs), .q_ys(sc_ys), .q_wa(w_al[mc_l]), .q_wb(w_be[mc_l]), .q_wg(w_ga[mc_l]), .q_wd(w_de[mc_l]), .q_wx(mc_wx), .q_wy(mc_wy), .q_dxc(15'(w_p[mc_l][2] - 24'sd65536)), .q_dyr(15'(w_p[mc_l][5] - 24'sd65536)), .q_dxr(mc_dxr), .q_dyc(mc_dyc),
+        .q_xf0(mc_xf0), .q_yf0(mc_yf0), .q_xs(sc_xs), .q_ys(sc_ys), .q_wa(w_al[mc_l]), .q_wb(w_be[mc_l]), .q_wg(w_ga[mc_l]), .q_wd(w_de[mc_l]), .q_wx(mc_wx), .q_wy(mc_wy), .q_dxc(wp_dxc), .q_dyr(wp_dyr), .q_dxr(wp_dxr), .q_dyc(wp_dyc),
         .q_mode(mc_mode), .q_wt0(mc_wt0), .q_wt1(mc_wt1), .q_px(mc_px), .q_py(mc_py), .q_pl(mc_pl), .q_slot(cur_slot),
         .start(lb_start), .start_slot(lb_start_slot), .done(lb_done), .done_slot(lb_done_slot), .pend(lb_pend), .v_hold(lb_v_hold), .v_active(lb_v_active), .err(lb_err),
         .mc_pf(lb_mc_pf), .rf_pf(),
@@ -1169,31 +1156,13 @@ module recon_top
                 B_MC_STRIPM: begin
                     sc_bx <= 39'(sc_ma0) * 39'(sc_n0) + 39'(sc_ma1) * 39'(sc_n1) + sc_cx;
                     sc_by <= 39'(sc_mb0) * 39'(sc_n0) + 39'(sc_mb1) * 39'(sc_n1) + sc_cy;
-                    begin                                                            // a warped strip: how far its 8x8s spread
-                        logic [2:0] nc, nr;                                          // its last column and row of 8x8s
-                        logic signed [22:0] xc, xr, yc, yr;
-                        nc = 3'(mc_sw[6:3] - 4'd1); nr = 3'(mc_sh[6:3] - 4'd1);
-                        xc = 23'(signed'({1'b0, nc})) * 23'(w_p[mc_l][2]) * 23'sd8;
-                        yr = 23'(signed'({1'b0, nr})) * 23'(w_p[mc_l][5]) * 23'sd8;
-                        xr = 23'(signed'({1'b0, nr})) * 23'(mc_dxr) * 23'sd4;
-                        yc = 23'(signed'({1'b0, nc})) * 23'(mc_dyc) * 23'sd4;
-                        sk_x <= mc_dxr[15] ? xr : 23'sd0; sk_y <= mc_dyc[16] ? yc : 23'sd0;
-                        ex_x <= xc + (mc_dxr[15] ? -xr : xr); ex_y <= yr + (mc_dyc[16] ? -yc : yc);
-                    end
                     bst <= B_MC_STRIP2;
                 end
                 B_MC_STRIP2: begin
                     if (mc_warp) begin
-                        logic signed [38:0] x4, y4, xm, ym;
-                        logic [6:0] dx, dy;                                          // the last 8x8's column / row in the patch
-                        x4 = sc_bx >>> mc_sx; y4 = sc_by >>> mc_sy;
-                        xm = x4 + 39'(sk_x); ym = y4 + 39'(sk_y);
-                        rf_x0 <= 17'(xm >>> 16) - 17'sd4; rf_y0 <= 17'(ym >>> 16) - 17'sd4;    // the patch starts at the least ix4 - 7, iy4 - 7
-                        mc_wx <= {x4[21:16] - xm[21:16], x4[15:0]}; mc_wy <= {y4[21:16] - ym[21:16], y4[15:0]};
-                        dx = 7'((24'(xm[15:0]) + 24'(ex_x)) >> 16); dy = 7'((24'(ym[15:0]) + 24'(ex_y)) >> 16);
-                        rf_w <= dx + 7'd7; rf_h <= dy + 7'd8;                        // dx + 15 columns, dy + 15 rows (ref_fetch: 4 ceil(w / 4) + 8, h + 7)
+                        rf_x0 <= wp_x0; rf_y0 <= wp_y0; rf_w <= wp_w; rf_h <= wp_h; mc_wx <= wp_wx; mc_wy <= wp_wy;
 `ifndef SYNTHESIS
-                        if (dx > 7'd57 || dy > 7'd57) $fatal(1, "recon_top: a warped strip of %0d x %0d needs %0d x %0d reference samples: more than the patch holds", mc_sw, mc_sh, 8'(dx) + 8'd15, 8'(dy) + 8'd15);
+                        if (wp_w > 7'd64 || wp_h > 7'd65) $fatal(1, "recon_top: a warped strip of %0d x %0d needs %0d x %0d reference samples: more than the patch holds", mc_sw, mc_sh, 8'(wp_w) + 8'd8, 8'(wp_h) + 8'd7);
 `endif
                     end else if (mc_scl) begin
                         // startX = Round2Signed(baseX, 8) + 32, then the strip's offset in steps; the patch covers
@@ -1239,7 +1208,7 @@ module recon_top
                         pq_l[pq_t[0]] <= mc_l; pq_warp[pq_t[0]] <= mc_warp; pq_sw[pq_t[0]] <= mc_sw; pq_sh[pq_t[0]] <= mc_sh;
                         pq_i0[pq_t[0]] <= u_i0; pq_i1[pq_t[0]] <= u_i1; pq_xf0[pq_t[0]] <= mc_xf0; pq_yf0[pq_t[0]] <= mc_yf0; pq_xs[pq_t[0]] <= sc_xs; pq_ys[pq_t[0]] <= sc_ys;
                         pq_wa[pq_t[0]] <= w_al[mc_l]; pq_wb[pq_t[0]] <= w_be[mc_l]; pq_wg[pq_t[0]] <= w_ga[mc_l]; pq_wd[pq_t[0]] <= w_de[mc_l]; pq_wx[pq_t[0]] <= mc_wx; pq_wy[pq_t[0]] <= mc_wy;
-                        pq_dxc[pq_t[0]] <= 15'(w_p[mc_l][2] - 24'sd65536); pq_dyr[pq_t[0]] <= 15'(w_p[mc_l][5] - 24'sd65536); pq_dxr[pq_t[0]] <= mc_dxr; pq_dyc[pq_t[0]] <= mc_dyc;
+                        pq_dxc[pq_t[0]] <= wp_dxc; pq_dyr[pq_t[0]] <= wp_dyr; pq_dxr[pq_t[0]] <= wp_dxr; pq_dyc[pq_t[0]] <= wp_dyc;
                         pq_mode[pq_t[0]] <= mc_mode; pq_wt0[pq_t[0]] <= mc_wt0; pq_wt1[pq_t[0]] <= mc_wt1;
                         pq_px[pq_t[0]] <= mc_px; pq_py[pq_t[0]] <= mc_py; pq_bx[pq_t[0]] <= mc_bx; pq_by[pq_t[0]] <= mc_by; pq_pl[pq_t[0]] <= mc_pl;
                         pq_sx[pq_t[0]] <= mc_sx; pq_sy[pq_t[0]] <= mc_sy;

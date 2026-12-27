@@ -261,8 +261,8 @@ module mc_filt
     logic        w_brow;                                 // it is the last of its row
     assign w_brow  = (p_bx == p_nbx);
     assign p_lastb = !p_warp || (w_brow && (p_by == p_nby));
-    assign n_wx = w_brow ? p_wx0 + 22'({p_dxr, 2'b00}) : p_wx + 22'd524288 + 22'({p_dxc, 3'b000});
-    assign n_wy = w_brow ? p_wy0 + 22'd524288 + 22'({p_dyr, 3'b000}) : p_wy + 22'({p_dyc, 2'b00});
+    assign n_wx = w_brow ? p_wx0 + (22'(p_dxr) <<< 2) : p_wx + 22'd524288 + (22'(p_dxc) <<< 3);
+    assign n_wy = w_brow ? p_wy0 + 22'd524288 + (22'(p_dyr) <<< 3) : p_wy + (22'(p_dyc) <<< 2);
     logic [4:0]  p_ngrp;                                 // ceil(w / 4)
     logic [6:0]  p_h;
     logic [6:0]  p_nrow;                                 // patch / strip rows to filter
@@ -546,7 +546,7 @@ module mc_filt
     logic signed [PW+8:0] hp [0:NS-1][0:3][0:7];
     logic        h4_v, h4_q;  logic [NS-1:0] h4_gv;  logic [6:0] h4_r;  logic [4:0] h4_k, h4_g;
     logic signed [15:0] hs [0:NS-1][0:3];
-    logic        h0_f;  logic [15:0] h0_sx;  logic [4:0] h0_x, h1_x;     // the 8 x 8's first row, its sx4; its first sample in the octet read
+    logic        h0_f;  logic [15:0] h0_sx;      // the 8 x 8's first row, its sx4
     logic        h0_b, h1_b, h2_b, h3_b, h4_b;           // the strip buffer the word goes to (hb is the next run's once the run is handed over)
     logic        h1_tx, h2_tx, h3_tx, h4_tx;             // the run's p_tx beside its words
 
@@ -566,6 +566,8 @@ module mc_filt
     logic [15*PW-1:0] wsmp;
     if (HW8 == 2) begin : g_wsmp
         logic [5*4*PW-1:0] wwd;
+        logic [4:0] h0_x, h1_x;                          // (beside h0_v, h1_v)
+        always_ff @(posedge clk) begin h0_x <= p_wx[20:16]; h1_x <= h0_x; end
         always_comb begin
             for (int k = 0; k < 5; k++) wwd[k*4*PW +: 4*PW] = prl_q1[LSP'(h1_x[4:2] + 3'(k))];
             for (int i = 0; i < 15; i++) wsmp[i*PW +: PW] = wwd[(i + 32'(h1_x[1:0]))*PW +: PW];
@@ -726,7 +728,7 @@ module mc_filt
                 end
                 H_RUN4: if (h_go) begin                    // unscaled and warp: one word quad per cycle, groups 4 hk - 2 .. 4 hk + 1 emitted at quad hk (a chasing run: once the writer has passed it); HW8: an octet, groups 8 hk - 2 .. 8 hk + 5
                     h0_v <= 1'b1; h0_rd <= 1'b1; h0_q <= 1'b1; h0_em <= 1'b1; h0_r <= p_warp ? 7'(hwr) : hr; h0_k <= hk;
-                    h0_f <= (hwr == 4'd0); h0_sx <= p_wx[15:0]; h0_x <= p_wx[20:16];
+                    h0_f <= (hwr == 4'd0); h0_sx <= p_wx[15:0];
                     hwr <= hwr + 4'd1;
                     // trimmed in x: lane sets 2 .. NS - 1 are the groups of the read's first words as ever, lane sets 0, 1 the
                     // groups of its last two words (untrimmed they are the last two groups of the read before)
@@ -830,7 +832,6 @@ module mc_filt
             // ---------------- horizontal pipeline
             h1_tx <= p_tx; h2_tx <= h1_tx; h3_tx <= h2_tx; h4_tx <= h3_tx;   // (used behind the products, when a start may have changed them)
             h0_b <= hb; h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b; h4_b <= h3_b;
-            h1_x <= h0_x;
             h1_v <= h0_v; h1_rd <= h0_rd; h1_em <= h0_em; h1_r <= h0_r; h1_k <= h0_k; h1_g <= h0_g; h1_q <= h0_q; h1_gv <= h0_gv;
             if (h1_v && h1_rd) begin
                 if (h1_q) begin
