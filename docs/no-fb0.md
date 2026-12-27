@@ -460,19 +460,19 @@ from other changes between the two commits (probably the flush; not traced).
 
 The store is block RAM (256 RAMB36 and 768 RAMB18). Its timing is met after synthesis; it has not been placed.
 
-**Memory and gates of the whole decoder** (Nangate45 synthesis, 4K; before is c484875, after is 75362db)
+**Memory and gates of the whole decoder** (Nangate45 synthesis, 4K; before is ca21e6b, batch 32's image; after is 75362db)
 
 | SRAM, Mbit | before | after | |
 |---|---:|---:|---|
 | fb0 | 70.78 | 0 | this ticket |
 | fb2, the filtered picture's window | 42.47 | 42.47 | |
 | `fc_rstore` | 18.87 | 18.87 | |
-| tile engines | 30.11 | 11.00 | other tickets between the two commits |
+| tile engines | 11.00 | 11.00 | |
 | the rest | 17.18 | 17.18 | |
-| **total** | **179.40** | **89.52** | |
+| **total** | **160.30** | **89.52** | |
 
-Logic went from 7.466 to 7.059 M NAND2 and from 370,171 to 333,153 flip-flops, other tickets included. fb0's own logic was about 364 kNAND2 and
-36,384 flip-flops (its eight memories synthesised alone). The slowest path of the decoder needs 2.368 ns, 2.319 before. It is in the inverse transform,
+Logic went from 7.429 to 7.059 M NAND2 and from 369,545 to 333,153 flip-flops. fb0's own logic was about 364 kNAND2 and
+36,384 flip-flops (its eight memories synthesised alone). The slowest path of the decoder needs 2.368 ns, 2.301 before. It is in the inverse transform,
 whose RTL is the same; probably the mapping.
 
 ### The crossing from the row store to reconstruction (K60-256)
