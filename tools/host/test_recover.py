@@ -61,6 +61,10 @@ def main():
         assert "reset" in str(e), e
     else:
         raise AssertionError("a writer that never ends was taken for a lost frame")
+    deep = units((ROOT / "streams/synth2/c420_12bit.ivf").read_bytes()); m = len(deep)   # 12 bits in the middle of a stream (K60-247)
+    out, r = play(ivf(clip + deep + clip))
+    assert out[:n] == out[n + m:] == [None] * n and all("12-bit video is not supported" in e or "holds no picture" in e for e in out[n:n + m]), out
+    assert "12-bit" in out[n] and r.frame == 2 * n - 1, "a 12-bit frame reached the decoder"
     flips = lost = 0
     for k in range(400):                                 # damaged headers the parser lets through: an error a frame at most
         rng = random.Random(k)
@@ -69,7 +73,7 @@ def main():
         out, _ = play(ivf([bytes(x) for x in t] + clip))
         assert out[-n:] == [None] * n, (k, out)
         flips += 1; lost += sum(e is not None for e in out)
-    print(f"OK: {{test_recover: {n * len(hang)} faults in a clip of {2 * n} frames, {flips} bit flips: {lost} frames given up}}")
+    print(f"OK: {{test_recover: {n * len(hang)} faults in a clip of {2 * n} frames, {flips} bit flips: {lost} frames given up, {m} 12-bit frames refused}}")
 
 
 if __name__ == "__main__":

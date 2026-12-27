@@ -68,6 +68,7 @@ and STATUS 2 becomes the OR of ERR 0 to 6:
 | START bit 0, tile | nothing: STATUS 2 leaves this row, no tile start clears an error | |
 | START bit 1, frame | clears ERR 0 to 4 and 7 to 9, and the sources of 3 and 4 with them, so FS_STATUS 8 (failed reference read) falls here too. STATUS 2 falls unless ERR 5 or 6 stands | `dec_host` `err`; `recon_top` `mc_unsup`, `mem_err` |
 | the same, ERR 5 and 6 (state load, motion projection) | **each takes the level of its source at the start**: the frame's loads run before it. The error of this frame's load stands through the start, without a clock at 0; an old one goes if a load since then has cleared the source | `err_in & 10'h060` |
+| START bit 0, 1 or 7 with a bit depth other than 8 and 10 in the header | nothing starts. ERR 2 goes up in the clock after the start (bit 1 clears the others as above), STATUS 1 and 4 read done; a save ends with FS_STATUS 6 and 7. The first two last to the next start of a tile or frame | `dec_host` `fmt_bad`, `refused` |
 | the same, ERR 10 (tile FIFO overflow, partial strobe) | cleared, unless the bad access came while no frame ran: then it stands through this start and goes with the next. STATUS 14 as before | `err10_next` |
 | START bit 6, load | clears the sources (`ld_err`, `mf_err`, FS_STATUS 4), not ERR 5 and 6, so STATUS 2 leaves this row too | `fs_load`, `mf_project` |
 | CTRL bit 0 | clears all of ERR | `rst` |

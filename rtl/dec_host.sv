@@ -32,7 +32,7 @@
 //   0x1E8 ERR       R   what went wrong since the last frame start (or reset), one sticky bit a cause; the host reads it when
 //                       the frame has ended and its rows are written (AV1-21, docs/damaged-streams.md). The stream: 0 a Golomb
 //                       length past the specification's 20, 1 an intra block copy vector it forbids, 2 a tile outside the build's limits (superblock size, chroma
-//                       format, tile columns) or outside a frame, 3 an inter feature reconstruction does not have. The bus:
+//                       format, tile columns) or outside a frame, or a start with a bit depth other than 8 and 10 in the header (nothing is started then: below), 3 an inter feature reconstruction does not have. The bus:
 //                       4 a reference read, 5 a frame-state load, 6 a motion-projection read, 7 a picture row's write,
 //                       8 a sideband write, 9 a CDF save's write. The host: 10 the tile FIFO overflowed or took a push with
 //                       a partial strobe. Bits 0 - 6 are also STATUS bit 2. START bit 1 clears them all but 5 and 6, which take
@@ -294,6 +294,18 @@ module dec_host
     logic [245:0]      rb_data;
     logic [245:0]      def_data;
     logic [7:0]        start;                                // tile, frame, (2-5 unused), state load, cdf save
+    // The decoder has samples of 8 and 10 bits. With any other bit depth in the header a tile, a frame and a CDF save do not start:
+    // no memory is written, ERR bit 2 goes up with the start, and STATUS shows the tile and the frame as done, so that no host waits
+    // (docs/damaged-streams.md, K60-247). The state load only reads and does not look at the depth
+    logic              fmt_bad, refused;
+    logic              go_tile, go_frame, go_save;
+    always_ff @(posedge clk) begin
+        fmt_bad <= (hdr.bit_depth != 4'd8) && (hdr.bit_depth != 4'd10);
+        if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= fmt_bad;
+    end
+    assign go_tile = start[0] && !fmt_bad;
+    assign go_frame = start[1] && !fmt_bad;
+    assign go_save = start[7] && !fmt_bad;
     logic              tile_busy, tile_done_lvl;
     logic [6:0]        dec_err;                              // dec_top's causes as they are
     logic [10:0]       err;                                  // ERR: held from the frame start on
@@ -369,8 +381,8 @@ module dec_host
         .m_rf_axi_rdata, .m_rf_axi_rresp, .m_rf_axi_rlast, .m_rf_axi_rvalid(rf_rvalid), .m_rf_axi_rready,
         .m_rf2_axi_araddr(rf2_araddr), .m_rf2_axi_arlen(rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid(rf2_arvalid), .m_rf2_axi_arready(rf2_arready),
         .m_rf2_axi_rdata, .m_rf2_axi_rresp, .m_rf2_axi_rlast, .m_rf2_axi_rvalid(rf2_rvalid), .m_rf2_axi_rready,
-        .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
-        .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
+        .tile_start(go_tile), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
+        .frame_start(go_frame), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
         .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
         .fl_re(frd_re), .fl_plane(frd_plane), .fl_x(frd_x), .fl_y(frd_y), .fl_rdata8(frd_data8),
@@ -476,7 +488,7 @@ module dec_host
         assign frd_rdy = 32'(lf[3:0]) >= FL_RDSTALL;
     end endgenerate
     pic_flush #(.FBX(FBX), .FBY(FBY), .SB128(SB128), .PK10(PK10)) u_flush (
-        .clk, .aresetn, .quit(ctrl[0]), .frame_start(start[1]), .row_final,
+        .clk, .aresetn, .quit(ctrl[0]), .frame_start(go_frame), .row_final,
         .en(dma_cfg[8]), .sb128(hdr.sb128), .fmt16, .pk10, .plane_n(dma_cfg[5:4]),
         .base({dma_base[2], dma_base[1], dma_base[0]}), .stride({dma_stride[2], dma_stride[1], dma_stride[0]}),
         .width({dma_w[2], dma_w[1], dma_w[0]}), .height({dma_h[2], dma_h[1], dma_h[0]}),
@@ -556,10 +568,10 @@ module dec_host
             if (sv_rb_l1) sv_buf[sv_slot_d1] <= {10'd0, rb_data};   // the row read back two cycles ago lands in its slot
             if (sv_busy && m_axi_bvalid && m_axi_bresp[1] && !fs_quit) sv_err <= 1'b1;
             sv_out <= sv_out + 4'((fss == SV_W) && m_axi_wready && fs_wlast) - 4'(sv_busy && m_axi_bvalid);
-            if (start[7]) begin sv_pend <= 1'b1; sv_done_s <= 1'b0; sv_err <= 1'b0; end
+            if (start[7]) begin sv_pend <= go_save; sv_done_s <= !go_save; sv_err <= !go_save; end   // refused: over at once, with its error
             if (start[6]) ld_done_s <= 1'b0; else if (ld_done) ld_done_s <= 1'b1;
             if (fs_row_ready) begin fs_pend <= 1'b1; fs_row <= fs_row_idx; end
-            if (start[1]) begin fs_mv_cur <= fs_mv_base; fs_seg_cur <= fs_seg_base; fs_rows <= '0; fs_err <= 1'b0; end
+            if (go_frame) begin fs_mv_cur <= fs_mv_base; fs_seg_cur <= fs_seg_base; fs_rows <= '0; fs_err <= 1'b0; end
             case (fss)
                 FS_IDLE: if (fs_quit) ;                                // in reset: nothing starts
                          else if (fs_pend && !fs_cfg[0]) begin fs_pend <= 1'b0; fs_done <= 1'b1; end   // disabled: drop the row
@@ -646,7 +658,8 @@ module dec_host
     assign ovf_ev = |ovf_e && !start[0];
     always_ff @(posedge clk) begin
         err_was    <= rst ? '0 : err_in;
-        err[9:0]   <= rst ? '0 : start[1] ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060));
+        err[9:0]   <= rst ? '0 : (start[1] ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060)))
+                                 | {7'd0, (start[0] || start[1]) && fmt_bad, 2'd0};
         err[10]    <= !rst && (badw_ev || ovf_ev || (start[1] ? err10_next : err[10]));
         err10_next <= !rst && !start[1] && (err10_next || ((badw_ev || ovf_ev) && !frame_busy));
     end
@@ -816,7 +829,7 @@ module dec_host
                     10'h001: s_axi_rdata <= {4'(TPE - 1), 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 2: EOS per engine; bit 3: packed 10-bit references
                     10'h002: s_axi_rdata <= ctrl;
                     10'h004: s_axi_rdata <= {16'(f_free), f_empty_sel, f_ovf || f_badw, in_ready_sel, 8'd0,
-                                             frame_done_lvl, frame_busy, |err[6:0], tile_done_lvl, tile_busy};
+                                             frame_done_lvl || refused, frame_busy, |err[6:0], tile_done_lvl || refused, tile_busy};
                     10'h005: s_axi_rdata <= perf_syn_stall;
                     10'h006: s_axi_rdata <= perf_rec_idle;
                     10'h060: s_axi_rdata <= dma_cfg;
@@ -869,7 +882,7 @@ module dec_host
     end
 `ifndef SYNTHESIS
     int fl_rd_stalls;                                        // clocks a read of the row flush was refused, this frame (TS_FLUSH_SLOW)
-    always_ff @(posedge clk) fl_rd_stalls <= (!aresetn || start[1]) ? 0 : fl_rd_stalls + 32'(frd_req && !frd_rdy);
+    always_ff @(posedge clk) fl_rd_stalls <= (!aresetn || go_frame) ? 0 : fl_rd_stalls + 32'(frd_req && !frd_rdy);
     // The lanes, their columns and their order stand still from the tile start to the tile row's end (tile_engines takes them
     // through one register and reads them all the time), and a start comes two clocks after the last of them (K60-226)
     logic lanes_wr, lanes_wr_q;                               // a write to TILE_ENG, a lane's columns or LANE_ORDER, now and a clock ago
@@ -877,7 +890,7 @@ module dec_host
     assign lanes_wr = do_write && (wi == 10'h00E || (NL > 1 && int'(wi) >= COL_W && int'(wi) < COL_W + NL) || (TPE > 1 && wi == 10'h0D0));
     always_ff @(posedge clk) begin
         lanes_wr_q <= lanes_wr;
-        row_run <= !rst && (start[0] || (row_run && !tile_done_lvl));
+        row_run <= !rst && (go_tile || (row_run && !tile_done_lvl));
         if (!rst && lanes_wr && (row_run || start[0])) $fatal(1, "dec_host: write to 0x%03h (%08h) while a tile row runs", {wi, 2'b00}, w_d);
         if (!rst && start[0] && lanes_wr_q) $fatal(1, "dec_host: tile start one clock after a write to the lanes' registers");
     end
@@ -912,7 +925,7 @@ module dec_host
     always_ff @(posedge clk)
         if (!aresetn) sv_asked <= 1'b0;
         else begin
-            if (start[7]) sv_asked <= 1'b1;
+            if (go_save) sv_asked <= 1'b1;
             if (sv_asked && !sv_done_s && !fs_busy) $fatal(1, "dec_host: FS_STATUS shows an idle sideband with a CDF save under way");
         end
 `endif
@@ -925,7 +938,7 @@ module dec_host
     // Where the flush is: the row, plane and line pic_flush's reader is on (it may have two rows in hand), -1 before the first
     int iw_fr, iw_fp, iw_fy;
     always_ff @(posedge clk)
-        if (!aresetn || start[1]) begin iw_fr <= -1; iw_fp <= 0; iw_fy <= 0; end
+        if (!aresetn || go_frame) begin iw_fr <= -1; iw_fp <= 0; iw_fy <= 0; end
         else if (u_flush.r_take) begin
             iw_fp <= int'(frd_plane); iw_fy <= int'(frd_y);
             iw_fr <= int'(frd_y) / ((u_dec.hdr.sb128 ? 128 : 64) >> int'(frd_plane != 2'd0));

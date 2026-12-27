@@ -183,7 +183,7 @@ def lf_vals(th):
 R_ID, R_CFG, R_CTRL, R_START, R_STATUS, R_PERF_SYN, R_PERF_REC = 0x000, 0x004, 0x008, 0x00C, 0x010, 0x014, 0x018
 R_ERR = 0x1E8                              # what went wrong since the frame start, a sticky bit a cause (0 on images before 2026-12-26)
 ERR_NAMES = {0: "a Golomb length past the specification's limit", 1: "an intra block copy vector the specification forbids",
-             2: "a tile outside this build's limits (superblock size, chroma format, tile columns) or outside a frame",
+             2: "a tile outside this build's limits (bit depth, superblock size, chroma format, tile columns) or outside a frame",
              3: "an inter feature the decoder does not have", 4: "a reference read failed on the bus", 5: "a frame-state load failed on the bus",
              6: "a motion-projection read failed on the bus", 7: "a picture row's write failed on the bus", 8: "a frame-state write failed on the bus",
              9: "a CDF save failed on the bus", 10: "the tile FIFO overflowed or took a partial write"}
@@ -985,9 +985,9 @@ class HostDecoder:
     # -- a whole stream
     @staticmethod
     def window_ok(hdr, n_tile_cols=1, fbx=None, fby=None, sb128=False, te=1, tpe=1):
-        """Whether a window build takes the frame: sb64, 4:2:0 or mono, at most TE x TPE tile columns, and (when
+        """Whether a window build takes the frame: 8 or 10 bits, sb64, 4:2:0 or mono, at most TE x TPE tile columns, and (when
         the image's geometry is known: identify()) a picture no wider than 1 << FBX and no taller than 1 << FBY; sb128 builds (CFG bit 1) take 128x128 superblocks."""
-        return (sb128 or not hdr.use_128x128_superblock) and (hdr.NumPlanes == 1 or (hdr.subsampling_x and hdr.subsampling_y)) \
+        return hdr.BitDepth in (8, 10) and (sb128 or not hdr.use_128x128_superblock) and (hdr.NumPlanes == 1 or (hdr.subsampling_x and hdr.subsampling_y)) \
             and n_tile_cols <= max(1, te * tpe) \
             and (fbx is None or hdr.UpscaledWidth <= (1 << fbx)) and (fby is None or hdr.FrameHeight <= (1 << fby))
 
@@ -1065,6 +1065,8 @@ class HostDecoder:
                 cdf_ld = def_at[k]
             mf_tab = mf_table(ph, seq.slots, lambda sl: getattr(sl, "areas", {}).get("mv"), lambda a, b: sm.SequenceState.relative_dist(ph, a, b))
             n_tile_cols = len({dec.tiles[ti][0].MiColStart for ti in tile_idx})
+            if hdr0.BitDepth not in (8, 10):
+                raise HostError(f"{tag}: {hdr0.BitDepth}-bit video is not supported (8 and 10 are)")
             # the twin (tb/test_dec_host_inter.py) lets the model stand in for a frame the build cannot take; here there is no model
             if not self.window_ok(hdr0, n_tile_cols, **{k: v for k, v in getattr(self, "geom", {}).items() if k in ("fbx", "fby", "sb128", "te", "tpe")}):
                 raise HostError(f"{tag}: outside the image's limits (sb128 / non-4:2:0 / tile columns / intrabc / wider than 1 << FBX or taller than 1 << FBY)")

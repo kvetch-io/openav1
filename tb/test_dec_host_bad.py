@@ -15,7 +15,9 @@ its first byte; "abortdma" gives it up as soon as a row flush is seen running. "
 DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
 then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
 BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown, and each leak case. BAD_NEED_COPY=1: some frame with a refused block copy (ERR
-bit 1) must also have used samples of allowed ones, so that dec_top's comparison with the row store ([nofb0]) has watched them. BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
+bit 1) must also have used samples of allowed ones, so that dec_top's comparison with the row store ([nofb0]) has watched them. BAD_REFUSE=1: the files of BAD_IVF are one stream, all of it played twice
+by a host that starts its 12-bit frames all the same: each must end at once with ERR bit 2 and no byte written, the others match dav1d's
+pictures (refout/); the second time there is no soft reset behind a refused frame (K60-247). BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
 import os
 import random
 import sys
@@ -32,6 +34,7 @@ import seq_model as sm
 import cdf_map as M
 import obu_parser as op
 import host_regs as HR
+import ref_pics
 from axil import AxiLite
 from axi_mem import AxiMem, Pages
 import gen_stream as G
@@ -165,9 +168,10 @@ class Host:
     def __init__(self, dut, ax, guard, mem):
         self.dut, self.ax, self.g, self.mem = dut, ax, guard, mem
         self.defs = {}
-        self.nbuf = 0
+        self.nbuf = 0; self.behind = False
         self.quit_dma = False
         self.copied = 0; self.seen_err = 0
+        self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
     def now(self):
         return int(get_sim_time("ns") / 10)
@@ -280,7 +284,9 @@ class Host:
             dseq, layout, total = HR.dma_regs(th0, base, visible=not th0.allow_intrabc)
             self.area = (base, base + total)
             fseq, L = HR.fs_regs(th0, base + 0x80_0000)
-            await ax.write(HR.R_CTRL, HR.CTRL_RST); await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
+            if not (self.no_rst and self.behind):
+                await ax.write(HR.R_CTRL, HR.CTRL_RST); await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
+            self.behind = refuse = th0.BitDepth not in (8, 10)
             if clean:                                        # as HostDecoder.reset: both writers idle before anything else
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, "flush idle")
                 await self.wait(HR.R_FS_STATUS, 1, 0, "sideband idle")
@@ -288,6 +294,8 @@ class Host:
                          (L["cdf_base"], L["cdf_base"] + HR.CDF_AREA_BYTES)]
             mine = list(self.g.wr)
             self.g.rd = mine + [(cdf, cdf + HR.CDF_AREA_BYTES)] + [r for e in store.values() for r in e["ranges"]]
+            if refuse:
+                self.g.wr = []                               # any write is a stray one
             self.g.on = True
             await self.seq(HR.load_seq(th0, seg=ld["seg"], cdf_base=cdf, zero_seg=(ld["seg"] is None and not ph.FrameIsIntra), mf=mf))
             try:
@@ -303,7 +311,11 @@ class Host:
                     await TH.write_wide(ax, HR.R_CH, TT.pack(HR.CDEF_FIELDS, HR.cdef_vals(th0)), HR.CH_WORDS)
                 await ax.write(HR.R_CTRL, HR.CTRL_PIPE | (cols << 16))
                 await ax.write(HR.R_START, HR.START_FRAME)
-                self.t0 = self.now(); self.uns = 0
+                self.t0 = self.now(); self.uns = 0; saved = False
+                if refuse:
+                    st, e = await ax.read(HR.R_STATUS), await ax.read(HR.R_ERR)
+                    if st & 0x1F != HR.ST_UNSUP | HR.ST_TILE_DONE | HR.ST_FRAME_DONE or e != 4:
+                        self.found.append(("not refused at the start", self.name, f"{tag}: STATUS 0x{st:x} ERR 0x{e:x}"))
                 datas, eos = [d.tiles[t][1] for t in idx], [True] * len(idx)
                 if damaged:
                     datas, eos = damage(case, datas, None)
@@ -316,7 +328,7 @@ class Host:
                     lanes = await self.push([(d.tiles[idx[k]][0], datas[k]) for k in ks], tag, [eos[k] for k in ks], abort if damaged else 0)
                     if ph.context_update_tile_id in ks and not ph.disable_frame_end_update_cdf:
                         await self.seq(HR.sv_regs(L["cdf_base"], lanes[ks.index(ph.context_update_tile_id)]))
-                        await ax.write(HR.R_START, HR.START_SAVE)
+                        await ax.write(HR.R_START, HR.START_SAVE); saved = True
                         await self.wait(HR.R_FS_STATUS, HR.FS_SV_DONE, HR.FS_SV_DONE, f"{tag}: CDF save")
                 self.note["status"] |= await self.wait(HR.R_STATUS, HR.ST_FRAME_DONE, HR.ST_FRAME_DONE, f"{tag}: frame done")
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, f"{tag}: flush")
@@ -324,6 +336,10 @@ class Host:
                 self.note["err"] = await ax.read(HR.R_ERR); self.seen_err |= self.note["err"]
                 if NEED_COPY and self.note["err"] & 2:
                     self.copied = max(self.copied, int(self.dut.u_dec.sh_smp[4].value))
+                if refuse:                                   # a refused save is a failed one: bit 9
+                    err = 4 | saved << 9; self.refused += 1
+                    if self.now() - self.t0 > 20000:
+                        self.found.append(("slow refusal", self.name, f"{tag}: {self.now() - self.t0} clocks"))
                 if not damaged and self.note["err"] != err:
                     self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}, not 0x{err:x}"))
                 if bool(self.note["err"] & 0x7F) != bool(await ax.read(HR.R_STATUS) & HR.ST_UNSUP):
@@ -349,7 +365,7 @@ class Host:
             if end != "ended":
                 pics.append(None)
                 break
-            pics.append(HR.unpack_dma(th0, self.mem.read(base, total), layout))
+            pics.append(None if refuse else HR.unpack_dma(th0, self.mem.read(base, total), layout)); err = 0 if refuse else err
             verb = ph.segmentation_enabled and not ph.segmentation_update_map
             prim = ld["prim"]
             seg_a = prim["seg"] if (verb and prim and ld["seg"] is not None) else (L["seg_base"], L["seg_rowb"])
@@ -380,6 +396,37 @@ def differ(a, b, hdr):
             ys = [y for y in range(H) if list(a[p][y][:W]) != list(b[p][y][:W])]
             out.append(f"plane {p}: {n} of {W * H} samples, lines {ys[0]}..{ys[-1]}")
     return out
+
+
+async def refuse_12bit(dut, host, mem, files):
+    """The files one after the other as one stream (BAD_REFUSE)."""
+    data, want = b"", []
+    for f in files:                                          # what follows a file's IVF header is its frames: they go one behind the other
+        raw = Path(f).read_bytes(); data += raw if not data else raw[32:]
+        one = op.parse_file(f); n = len(one.frames)
+        assert one.shown_frames() == list(range(n)), f"{f}: every frame is to be shown once, in order"
+        yuv = (Path(__file__).resolve().parent.parent / "refout" / (Path(f).stem + ".yuv")).read_bytes()
+        hdrs = [one.tiles[i[0]][0] for i in one.frames]; at = 0
+        for h in hdrs:
+            size = sum(w * v for w, v in (HR.plane_size(h, p, True) for p in range(h.NumPlanes))) * (1 if h.BitDepth == 8 else 2)
+            want.append((h, yuv[at:at + size])); at += size
+        assert at == len(yuv), f"{f}: {at} bytes of pictures, dav1d has {len(yuv)}"
+    d = op.Decoder(); d.feed_ivf(data)
+    depth = [h.BitDepth for h, _ in want]
+    assert len(d.frames) == len(want) and set(depth) == {8, 10, 12} and depth[0] != 12 != depth[-1], f"bit depths {depth}"
+    good = 0
+    for host.no_rst in (False, True):
+        pics = await host.play(d, len(want) - 1)
+        assert len(pics) == len(want), f"{len(pics)} of {len(want)} frames: {host.found}"
+        for fi, (p, (h, w)) in enumerate(zip(pics, want)):
+            assert (p is None) == (h.BitDepth == 12), f"frame {fi}: {h.BitDepth} bits, picture {'none' if p is None else 'there'}"
+            if p is not None:
+                got = ref_pics.packed(h, p)
+                assert got == w, f"no_rst {host.no_rst} frame {fi}: {sum(a != b for a, b in zip(got, w))} of {len(w)} bytes differ from dav1d's"
+                good += 1
+    assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
+    assert not mem.errors, f"AXI protocol errors: {mem.errors[:4]}"
+    dut._log.info(f"OK: {{'refused': {host.refused}, 'good': {good}, 'depths': {len(set(depth))}}}")
 
 
 @cocotb.test()
@@ -438,7 +485,10 @@ async def bad_then_good(dut):
         data, _ = G.generate(s, dict(fmt="420", bd=8, w=W, h=H, sb128=False, tiles=s % 2 == 0, screen=s % 3 == 0, lossless=False, frames=1))
         d = op.Decoder(); d.feed_ivf(data)
         clips.append((f"seed{s}", d, True))
-    for p in [x for x in os.environ.get("BAD_IVF", "").split(",") if x]:
+    files = [x for x in os.environ.get("BAD_IVF", "").split(",") if x]
+    if os.environ.get("BAD_REFUSE") == "1":
+        return await refuse_12bit(dut, host, mem, files)
+    for p in files:
         clips.append((Path(p).name, op.parse_file(p), False))
     if os.environ.get("BAD_GOLOMB"):
         for zeros in (19, 20, 33):

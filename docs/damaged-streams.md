@@ -255,13 +255,20 @@ without a reset. `dec_host_rdberr`: failed reference reads (with the right data)
 |---|---|---|---|---|
 | 0 | a Golomb length past the limit | | 6 | a motion-projection read failed |
 | 1 | a forbidden intra block copy vector | | 7 | a picture row's write failed |
-| 2 | a tile outside the build's limits, or outside a frame | | 8 | a sideband write failed |
+| 2 | a tile outside the build's limits, or outside a frame; a bit depth other than 8 and 10 | | 8 | a sideband write failed |
 | 3 | an inter feature reconstruction does not have | | 9 | a CDF save failed |
 | 4 | a reference read failed | | 10 | the tile FIFO overflowed or took a partial write |
 | 5 | a frame-state load failed | | | |
 
 Test: `dec_host_svberr`, a coded clip whose first frame's CDF save is answered with an error: bit 9 is up at that frame's end,
 0 right after the next start and at the next frame's end. With the causes taken as levels it is up at all four readings.
+
+**A bit depth the decoder has not (K60-247).** Samples have 8 or 10 bits. With another depth in the header registers, START's bits for a tile, a frame and a CDF
+save start nothing: no byte is written, ERR bit 2 is up one register after START, and STATUS shows tile and frame done with it, so a host that waits for either
+does not wait for ever. A refused save ends as a failed one (FS_STATUS bits 6 and 7, ERR bit 9). DMA_STATUS keeps the rows of the frame before, whose flush may still
+run and is not disturbed. The next START with 8 or 10 bits works as always, with or without a soft reset between. The software host does not come that far: it loses the frame with
+"12-bit video is not supported" before it writes a register. Tests: `dec_host_bad_12bit` (a stream of 10, 12, 8, 12 and 8 bits, played by a host that starts the 12-bit frames
+all the same, with and without a soft reset behind them), `host_recover_unit`.
 
 STATUS bit 2 is the OR of bits 0 to 6. `HostDecoder` reads ERR when a frame's rows are written; any bit loses that frame, by
 name. The sideband may still be writing then: its error is taken from FS_STATUS bit 1 when it is idle, as before. It no longer waits for "done and no error", which could only end in the time limit. An image from before has 0 there.

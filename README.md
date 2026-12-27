@@ -53,7 +53,7 @@ of the suite.
 ## What does not
 
 - **4:2:2 and 4:4:4**: not in the card or chip configuration, which flags them as unsupported. They decode in the simulation build that holds whole pictures.
-- **12 bits**: not supported, will be refused once removed (decided 2026-12-25). Only the Professional profile has it. The RTL still decodes it today.
+- **12 bits**: not supported. Only the Professional profile has it. Such a frame is refused: an error the host can read, nothing written, and the next 8- or 10-bit frame decodes.
 - **Pictures wider or higher than 4096**: level 5.1 allows 8192 x 4352, this configuration does not.
 - **Film grain**: left to software after the decoder.
 - **Metadata and `render_size`**: read past, not passed on.
