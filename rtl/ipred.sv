@@ -124,21 +124,24 @@ module ipred
     // The addresses are edge indices (-2 .. 257) + EOFF: bank = [1:0], bank address = [8:2]. Whoever forms an address adds
     // EOFF to it, ahead of its lookahead register (K60-221: the addition stood here, between the state's select and the
     // banks' read multiplexers, at the head of the block's slowest paths, into fi_m_r and s_prep).
-    logic [9:0]        rp_eA [NRP], rp_eL [NRP];
+    // Every bank has its own copy of the addresses, formed with its own copy of the select (rsel, below): an address bit drives a
+    // read multiplexer level of all the banks of its side, 1,369 loads, and the chain of buffers behind it was the slowest path of
+    // recon_top (state to fi_m_r, 2.50 ns in Nangate45; K60-247). The bank select [1:0] is copy 0's.
+    logic [9:0]        rp_eA [4][NRP], rp_eL [4][NRP];      // [bank][port]
     logic [PW-1:0]     rpA_d [NRP], rpL_d [NRP];
     always_comb begin
         for (int q = 0; q < NRP; q++) begin
-            case (rp_eA[q][1:0])
-                2'd0: rpA_d[q] = pset ? sA0[rp_eA[q][5:2]] : A0[rp_eA[q][8:2]];
-                2'd1: rpA_d[q] = pset ? sA1[rp_eA[q][5:2]] : A1[rp_eA[q][8:2]];
-                2'd2: rpA_d[q] = pset ? sA2[rp_eA[q][5:2]] : A2[rp_eA[q][8:2]];
-                default: rpA_d[q] = pset ? sA3[rp_eA[q][5:2]] : A3[rp_eA[q][8:2]];
+            case (rp_eA[0][q][1:0])
+                2'd0: rpA_d[q] = pset ? sA0[rp_eA[0][q][5:2]] : A0[rp_eA[0][q][8:2]];
+                2'd1: rpA_d[q] = pset ? sA1[rp_eA[1][q][5:2]] : A1[rp_eA[1][q][8:2]];
+                2'd2: rpA_d[q] = pset ? sA2[rp_eA[2][q][5:2]] : A2[rp_eA[2][q][8:2]];
+                default: rpA_d[q] = pset ? sA3[rp_eA[3][q][5:2]] : A3[rp_eA[3][q][8:2]];
             endcase
-            case (rp_eL[q][1:0])
-                2'd0: rpL_d[q] = pset ? sL0[rp_eL[q][5:2]] : L0[rp_eL[q][8:2]];
-                2'd1: rpL_d[q] = pset ? sL1[rp_eL[q][5:2]] : L1[rp_eL[q][8:2]];
-                2'd2: rpL_d[q] = pset ? sL2[rp_eL[q][5:2]] : L2[rp_eL[q][8:2]];
-                default: rpL_d[q] = pset ? sL3[rp_eL[q][5:2]] : L3[rp_eL[q][8:2]];
+            case (rp_eL[0][q][1:0])
+                2'd0: rpL_d[q] = pset ? sL0[rp_eL[0][q][5:2]] : L0[rp_eL[0][q][8:2]];
+                2'd1: rpL_d[q] = pset ? sL1[rp_eL[1][q][5:2]] : L1[rp_eL[1][q][8:2]];
+                2'd2: rpL_d[q] = pset ? sL2[rp_eL[2][q][5:2]] : L2[rp_eL[2][q][8:2]];
+                default: rpL_d[q] = pset ? sL3[rp_eL[3][q][5:2]] : L3[rp_eL[3][q][8:2]];
             endcase
         end
     end
@@ -402,7 +405,7 @@ module ipred
     typedef enum logic [3:0] {
         S_IDLE, S_SETUP, S_CORNER, S_EF_PRE, S_EF, S_UP_A, S_UP_L, S_UP_DONE, S_DC, S_PIX, S_FI, S_DRAIN
     } state_t;
-    state_t state;
+    state_t state, state_n;
 
     logic [8:0]    k;                 // pass counter
     logic          ef_side;           // 0 above, 1 left (edge filter pass)
@@ -840,18 +843,31 @@ module ipred
 
     // ---- read-port addresses by state (+ EOFF). A port a state does not name reads S_PIX's lookahead address, harmlessly, so
     // S_PIX itself needs no decoding; filter-intra goes by the block's flag (its only state that reads edges is S_FI)
+    // The select {filter-intra, the lookahead, the corner} is registered, a copy a bank, each formed from what the state and l_fi
+    // become (state_n, l_fi_n). The copies are instances of a module: a synthesis tool merges equal registers, not instances.
+    logic          l_fi_n;
+    assign l_fi_n = (!rst && state == S_IDLE && start_q) ? use_filter_intra : l_fi;
+    logic [2:0]    rsel_n, rsel [4];
+    assign rsel_n = {l_fi_n, state_n == S_EF || state_n == S_UP_A || state_n == S_UP_L, state_n == S_CORNER};
+    generate for (genvar b = 0; b < 4; b++) begin : g_rsel ipred_sel u_sel (.clk, .d(rsel_n), .q(rsel[b])); end endgenerate
     always_comb begin
-        for (int l = 0; l < NL; l++)
-            {rp_eA[2 * l], rp_eA[2 * l + 1], rp_eL[2 * l], rp_eL[2 * l + 1]} = {la_a0[l], la_a1[l], la_l0[l], la_l1[l]};
-        if (l_fi) begin                                             // filter-intra taps from the edges
-            for (int t = 0; t < 5; t++) rp_eA[t] = 10'((j4 << 2) + t - 1 + EOFF);
-            for (int t = 0; t < 3; t++) rp_eL[t] = 10'((i2 << 1) - 1 + t + EOFF);
-        end else if (state == S_EF || state == S_UP_A || state == S_UP_L) begin   // the lookahead (ef_la / up_la), set with k
-            for (int q = 0; q < 6; q++) begin rp_eA[q] = la_v[q * 10 +: 10]; rp_eL[q] = la_v[q * 10 +: 10]; end
-        end else if (state == S_CORNER) begin                       // L[0], A[-1], A[0]
-            rp_eL[0] = 10'(EOFF); rp_eA[0] = 10'(EOFF - 1); rp_eA[1] = 10'(EOFF);
+        for (int b = 0; b < 4; b++) begin
+            for (int l = 0; l < NL; l++)
+                {rp_eA[b][2 * l], rp_eA[b][2 * l + 1], rp_eL[b][2 * l], rp_eL[b][2 * l + 1]} = {la_a0[l], la_a1[l], la_l0[l], la_l1[l]};
+            if (rsel[b][2]) begin                                       // filter-intra taps from the edges
+                for (int t = 0; t < 5; t++) rp_eA[b][t] = 10'((j4 << 2) + t - 1 + EOFF);
+                for (int t = 0; t < 3; t++) rp_eL[b][t] = 10'((i2 << 1) - 1 + t + EOFF);
+            end else if (rsel[b][1]) begin                              // S_EF, S_UP_A, S_UP_L: the lookahead (ef_la / up_la), set with k
+                for (int q = 0; q < 6; q++) begin rp_eA[b][q] = la_v[q * 10 +: 10]; rp_eL[b][q] = la_v[q * 10 +: 10]; end
+            end else if (rsel[b][0]) begin                              // S_CORNER: L[0], A[-1], A[0]
+                rp_eL[b][0] = 10'(EOFF); rp_eA[b][0] = 10'(EOFF - 1); rp_eA[b][1] = 10'(EOFF);
+            end
         end
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst) for (int b = 0; b < 4; b++)
+        if (rsel[b] != {l_fi, state == S_EF || state == S_UP_A || state == S_UP_L, state == S_CORNER}) $fatal(1, "ipred: copy %0d of the read select is %b in state %0d (filter-intra %b)", b, rsel[b], state, l_fi);
+`endif
 
     // ------------------------------------------------------------------ sequencer
     // ------------------------------------------------------------------ edge-write requests (one slot per site)
@@ -922,13 +938,36 @@ module ipred
         for (int i1 = 0; i1 < 2; i1++)
             for (int j1 = 0; j1 < 4; j1++)
                 for (int t = 0; t < 7; t++) fi_m_r[i1][j1][t] <= (PW + 7)'(fi_m[i1][j1][t]);
+    // the next state, by itself: the copies of the read select are formed from it too (rsel, above)
+    always_comb begin
+        state_n = state;
+        case (state)
+        S_IDLE:    if (start_q) state_n = S_SETUP;
+        S_SETUP:   if (is_dir) state_n = (l_efe && p_angle != 90 && p_angle != 180) ? S_CORNER : S_PIX;
+                   else if (l_fi) state_n = S_FI;
+                   else if (l_mode == DC_PRED) state_n = (l_hl || l_ha) ? S_DC : l_dconly ? S_DRAIN : S_PIX;
+                   else state_n = S_PIX;
+        S_CORNER:  state_n = (l_ha || l_hl) ? S_EF_PRE : S_UP_A;    // the corner write lands during S_EF_PRE
+        S_EF_PRE:  state_n = S_EF;
+        S_EF:      if ((ef_str == 0 || k >= ef_sz) && (ef_side || !l_hl)) state_n = S_UP_A;
+        S_UP_A:    if ((k == 0) ? !(is_dir && l_efe && use_upsample(wh, l_ft, abs_diff(p_angle, 9'd90))) : (k == 9'd1)) state_n = S_UP_L;
+        S_UP_L:    if (k == 9'd1) state_n = S_UP_DONE;              // this step's writes land during S_UP_DONE
+                   else if (k == 0 && !(is_dir && l_efe && use_upsample(wh, l_ft, abs_diff(p_angle, 9'd180)))) state_n = S_PIX;
+        S_UP_DONE: state_n = S_PIX;
+        S_DC:      state_n = l_dconly ? S_DRAIN : S_PIX;
+        S_PIX:     if (nx_row_end && py + 7'd1 == h) state_n = S_DRAIN;
+        S_FI:      if (fe_last) state_n = S_IDLE;
+        default:   state_n = S_IDLE;                                // S_DRAIN, and the codes there are none of
+        endcase
+        if (rst) state_n = S_IDLE;
+    end
     always_ff @(posedge clk) begin
         done      <= 1'b0;
         s_valid   <= 1'b0;
         fq_v      <= 1'b0;
         if (edge_we_q && edge_side_q[1]) TL_in <= edge_data_q;
+        state <= state_n;
         if (rst) begin
-            state <= S_IDLE;
             busy  <= 1'b0;
         end else begin
             case (state)
@@ -948,7 +987,6 @@ module ipred
                           (pa_c > 180) ? dr_intra_derivative(9'd270 - pa_c) : 11'd0;
                     up_a <= 1'b0; up_l <= 1'b0;
                     busy  <= 1'b1;
-                    state <= S_SETUP;
                 end
             end
             S_SETUP: begin
@@ -957,12 +995,7 @@ module ipred
                 gl_r <= gl_c; vw_r <= vw_c; lm_r <= lm_c; gn_r <= gn_c;
                 idx_i_r <= 17'(dx);                                     // (0+1)*dx, (j+1)*dy for the first row
                 for (int l = 0; l < NL; l++) idx_j_r[l] <= 17'((lj(l, lm_c) + 1) * int'(dy));
-                if (is_dir) begin
-                    state <= (l_efe && p_angle != 90 && p_angle != 180) ? S_CORNER : S_PIX;
-                end else if (!l_fi && l_mode == DC_PRED) begin
-                    if (!l_hl && !l_ha) begin dc_val <= PW'(1 << (l_bd - 1)); state <= l_dconly ? S_DRAIN : S_PIX; end
-                    else state <= S_DC;
-                end else state <= l_fi ? S_FI : S_PIX;
+                if (!is_dir && !l_fi && l_mode == DC_PRED && !l_hl && !l_ha) dc_val <= PW'(1 << (l_bd - 1));
                 fi_r <= '0; fi_c <= '0; fi_sr <= '0; fi_sc <= '0; fi_iss <= 1'b1; fi_hold <= 1'b0; fi_done <= '0;
                 fe_r <= '0; fe_b <= 1'b0; fe_u <= 1'b0;
             end
@@ -978,10 +1011,8 @@ module ipred
                     ef_sz   <= ef_sz_l;
                 end
                 k <= (l_ha || l_hl) ? 9'd1 : 9'd0;      // S_UP_A expects k == 0 on entry
-                state <= (l_ha || l_hl) ? S_EF_PRE : S_UP_A;    // the corner write lands during S_EF_PRE
                 la_v <= (l_ha || l_hl) ? ef_la(1, l_ha ? int'(ef_sz_a) : int'(ef_sz_l)) : up_la(0, 1);
             end
-            S_EF_PRE: state <= S_EF;
             S_EF: begin
                 if (ef_str == 0 || k >= ef_sz) begin
                     if (!ef_side && l_hl) begin
@@ -991,7 +1022,7 @@ module ipred
                         k <= 9'd1;
                         la_v <= ef_la(1, int'(ef_sz_l));
                     end else begin
-                        state <= S_UP_A; k <= 0;
+                        k <= 0;
                         la_v <= up_la(0, 1);
                     end
                 end else begin
@@ -1011,12 +1042,11 @@ module ipred
                         up_save1 <= rpA_d[5];                      // A[1] on port 5
                         la_v <= up_la(int'(up_n_a), int'(up_n_a));
                     end else begin
-                        state <= S_UP_L;
                         la_v <= up_la(0, 1);
                     end
                 end else begin
                     if (k == 9'd1) begin
-                        state <= S_UP_L; k <= 0;
+                        k <= 0;
                         la_v <= up_la(0, 1);
                     end else begin
                         k <= k - 9'd1;
@@ -1032,25 +1062,19 @@ module ipred
                         k     <= up_n_l;
                         up_save1 <= rpL_d[5];
                         la_v <= up_la(int'(up_n_l), int'(up_n_l));
-                    end else begin
-                        state <= S_PIX;
                     end
                 end else begin
-                    if (k == 9'd1) begin
-                        state <= S_UP_DONE;                        // this step's writes land during S_UP_DONE
-                    end else begin
+                    if (k != 9'd1) begin
                         k <= k - 9'd1;
                         la_v <= up_la(int'(k) - 1, int'(ef_sz));
                     end
                 end
             end
-            S_UP_DONE: state <= S_PIX;
             S_DC: begin
                 // both edges: (sum + (w+h)/2) / (w+h), an exact integer division by one of 12 possible sizes
                 if (l_hl && l_ha) dc_val <= dc_both;
                 else if (l_hl)    dc_val <= PW'((dc_sum + (PW+7)'(h >> 1)) >> l_log2h);
                 else              dc_val <= PW'((dc_sum + (PW+7)'(w >> 1)) >> l_log2w);
-                state <= l_dconly ? S_DRAIN : S_PIX;
             end
             S_PIX: begin
                 for (int l = 0; l < NL; l++) s_prep[l] <= prep4[l];
@@ -1059,8 +1083,7 @@ module ipred
                 px <= nx_px; idx_i_r <= nx_idx_i;
                 for (int l = 0; l < NL; l++) idx_j_r[l] <= nx_idx_j[l];
                 if (nx_row_end) begin
-                    if (py + 7'd1 == h) state <= S_DRAIN;
-                    else py <= nx_py;
+                    if (py + 7'd1 != h) py <= nx_py;
                 end
             end
             S_FI: begin                                             // filter-intra, a patch a clock by anti-diagonals
@@ -1079,14 +1102,13 @@ module ipred
                         if (fe_b) fe_r <= fe_r + 4'd1;
                     end
                 end
-                if (fe_last) begin done <= 1'b1; busy <= 1'b0; state <= S_IDLE; end   // done is seen with the last row
+                if (fe_last) begin done <= 1'b1; busy <= 1'b0; end   // done is seen with the last row
             end
             S_DRAIN: begin                                          // the last group leaves stage 2 this cycle: done is
                 done  <= 1'b1;                                      // seen in the cycle its pixels are (until K60-172 a
                 busy  <= 1'b0;                                      // cycle later, through a state S_DONE)
-                state <= S_IDLE;
             end
-            default: state <= S_IDLE;
+            default: ;
             endcase
         end
     end
