@@ -241,3 +241,48 @@ The idle clocks will change when reconstruction is faster; by how much the model
     python3 tools/key_frames.py census <prefix> 0
     python3 tools/key_frames.py price  <prefix>:0 ... --card-dir <dir> --out all.json
     python3 tools/key_frames.py table  all.json ; python3 tools/key_frames.py over all.json --card-dir <dir>
+
+## Step t: the residual two blocks ahead (batch 34, case list before the RTL)
+
+Today the residual of the event at the head (H) starts once block t before it is taken. The edge loader takes H while t is
+predicted; from then on the residual path could work on the transform block after H (N). 67 % (FoodMarket2) and 57 %
+(NocturneDance) of the coded blocks of the two slow key frames are the first of their coding block, so N mostly lies behind a
+block record: a look-ahead that stops there is worth 0.01 M clocks (modelled), one that passes it 0.21 M and 0.18 M.
+
+**Start of N's residual:** H is in the loader (`ld_ahead`) and is no palette block; H's own residual is finished or H has none; N is the
+next transform event, with at most one block record between, and that record is taken (`bq[slot]` holds its qidx and segment);
+N has coefficients and is no palette block.
+
+**The two halves of the residual store.** Coded blocks take them in turn. A half belongs to its block from the transform's start
+until the block's last run is read (`dir_last` or `R_ADD_LAST3`); then the next but one may write it.
+
+| | half 0 | half 1 | N's dequantiser and row pass | N's transform start |
+|---|---|---|---|---|
+| t coded, H coded | t, being read | H, finished | free | waits for t's last run |
+| t coded, H without residual | t, being read | N | free | at once |
+| t without residual, H coded | H, finished | N | free | at once |
+| one of them 64 wide or high with more than the DC | all of it | all of it | free | waits until every finished residual is read |
+
+The row pass and the dequantiser use the coefficient memory, not this store; the hold is where it is today for the 64s, before the
+transform's start (`X_DQ_LAST2`). `x_done_n` stays at most 2: a third block cannot start.
+
+| case | what could go wrong | rule | check or fault |
+|---|---|---|---|
+| H skipped or without coefficients | N's residual taken for H's | `x_rdy` counts only for a block with coefficients; the tag beside each half | assertion on the tag; fault: tag of H |
+| N found, then t ends and H is taken | N's start is lost or done twice | "started" flags move with the queue: N's becomes H's | fault: flag not moved |
+| H is a palette block | its coefficients are popped after its colour map; N's would come out of the store first | no start past a palette block | fault: rule removed; needs a stream |
+| N is a palette block | the same | its residual stays owed, as today | the same stream |
+| H is a block copy or motion compensated | the loader never takes it | no look-ahead | inter suites |
+| N is a block copy or motion compensated | none: the residual reads nothing of the picture | allowed | inter suites, key frame with block copy |
+| block record between H and N not taken yet | old qidx or segment | wait for it | fault: record's flag ignored; stream with delta q |
+| superblock start, tile end between | another engine's coefficient store; context of the next tile | no look-ahead across either | two tile columns; fault |
+| lossless | the 4x4 Walsh-Hadamard goes the same way, the flag is the record's | none | lossless stream |
+| t is read back | its half is read later | the hold waits for `R_ADD_LAST3` | dec_host_cfl_late, fault: hold on `dir_last` only |
+| N finished before H is predicted | the bound counter `x_left` describes N, not H | `x_left` decides only while H's own residual is running; else it is there | assertion |
+| 64s: N takes the whole store, H is finished and not read | deadlock | H is read without N: no cycle; N holds before its start | stream with 64x64 beside coded 4x4 |
+| soft reset with t reading, H finished, N dequantising | a stale flag, tag or half; entries left in the coefficient store | flags, counts and halves reset; the engines' stores reset by the same signal | reset at 20 clocks spread over that state, then a clean frame |
+
+**Read-backs.** The first model had 45 k read-backs on FoodMarket2 where 71,794 were measured: it asked for the residual at the
+first predicted samples, the RTL asks at the predictor's start. With that rule and the clocks of a block trace (loader 2 clocks after
+the start before, 2 clocks between predictions, 5 clocks from the last coefficient to the transform's start): 72,100 read-backs and 7.74 M
+clocks (7.88 M measured).
