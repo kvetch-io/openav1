@@ -39,9 +39,11 @@ module lr_stream
 #(
     parameter int LUMA = 1,                  // 0: a chroma plane's build: its Wiener filters have no outermost tap
     parameter int CW = 10,                   // log2 of the most 4x4 columns of the (luma) plane
-    parameter int SG1 = 1,                   // the self-guided engine's columns a clock, radius 1
-    parameter int SG0 = 1,                   // the same, radius 2
-    parameter int SUB = 0                    // 1: the plane is always subsampled (ssx = 1): the carried lines are those of 4-sample segments
+    parameter int SUB = 0,                   // 1: the plane is always subsampled (ssx = 1): the carried lines are those of 4-sample segments
+    // the self-guided engine's columns a clock, radius 1 and 2 (docs/sgr-rate.md): 3 and 2 give 4 clocks a row of 8 samples,
+    // 2 and 1 give 5 a row of 4 samples (7 of 8)
+    parameter int SG1 = (LUMA != 0) ? 3 : 2,
+    parameter int SG0 = (LUMA != 0) ? 2 : 1
 ) (
     input  logic            clk,
     input  logic            rst,

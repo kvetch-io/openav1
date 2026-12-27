@@ -101,9 +101,9 @@ if top == "lr_wiener_tb_top" and os.environ.get("LW_N"):       # lanes of the Wi
     params["N"] = int(os.environ["LW_N"])
 if top == "lr_wiener_tb_top" and os.environ.get("LW_CHROMA") == "1":   # the chroma planes' build: no outermost tap
     params["LUMA"] = 0
-if top in ("lr_stream", "lr_stage_tb_top"):                       # the restoration stage: LR_CHROMA=1 the 4:2:0 chroma build, LR_SG=C1,C0 the self-guided engine's columns a clock
-    if os.environ.get("LR_CHROMA") == "1" and top == "lr_stream":
-        params["LUMA"] = 0; params["SUB"] = 1
+if top in ("lr_stream", "lr_stage_tb_top"):                       # the restoration stage: LR_CHROMA=1 the 4:2:0 chroma build, =2 chroma with any segment, LR_SG=C1,C0 the self-guided engine's columns a clock
+    if os.environ.get("LR_CHROMA") and top == "lr_stream":
+        params["LUMA"] = 0; params["SUB"] = int(os.environ["LR_CHROMA"] == "1")
     if os.environ.get("LR_SG") and top == "lr_stream":
         params["SG1"], params["SG0"] = (int(x) for x in os.environ["LR_SG"].split(","))
 if top == "cdef_row" and os.environ.get("CR_N"):                # lanes of the CDEF line filter

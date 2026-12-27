@@ -58,7 +58,7 @@ async def lr_rate(dut):
         state = types.SimpleNamespace(LrType=dict.fromkeys(keys, t), LrWiener={k: [[0 if k[0] else 3, -7, 15]] * 2 for k in keys},
                                       LrSgrSet=dict.fromkeys(keys, st), LrSgrXqd=dict.fromkeys(keys, (w0, w1)))
         post = lrm.LoopRestoration(hdr, state, dbl, cdef).apply()
-        for p in ((1,) if os.environ.get("LR_CHROMA") == "1" else (0, 1)):
+        for p in ((1,) if os.environ.get("LR_CHROMA") else (0, 1)):
             for sb in (64, 128):
                 stats = collections.Counter(); gaps.clear()
                 await ls.one_plane(dut, hdr, state, dbl, cdef, post, p, sb, rng, f"{kind} plane {p} sb{sb}", stats)

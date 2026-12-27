@@ -23,7 +23,7 @@ import lr_model as lrm
 
 SBW = 9
 EDGE = os.environ.get("LS_EDGE") == "1"
-PLANES = [1, 2] if os.environ.get("LR_CHROMA") == "1" else [0, 1, 2]     # the 4:2:0 chroma build of lr_stream has 4-sample segments only
+PLANES = [1, 2] if os.environ.get("LR_CHROMA") else [0, 1, 2]            # a chroma build of lr_stream (no outermost Wiener tap; =1: 4-sample segments only)
 HOLD = float(os.environ.get("LS_HOLD", "0"))                 # how often the taker raises out_hold
 EDGE_N = [0, 0]                                              # planes and units drawn so far
 
