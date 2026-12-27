@@ -26,4 +26,9 @@ module cdf_pick
                 default: q <= {10'd0, row[245:240], wide ? row[239:192] : row[47:0]};
             endcase
     end
+`ifndef SYNTHESIS
+    // exactly one branch of the case, always (two of them at once are what two faults of docs/chip-wires.md make)
+    always_ff @(posedge clk)
+        if (v && !$onehot({g == 2'd0, g == 2'd1, g == 2'd2, g == 2'd3})) $fatal(1, "cdf_pick %m: group %0d selects more or less than one word", g);
+`endif
 endmodule

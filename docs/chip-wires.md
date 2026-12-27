@@ -84,8 +84,20 @@ at once, are in the first half.
 - **Planted faults, 12 of 12 noticed:** halves swapped (by the check in `tile_engines`, and by `dec_top`'s own check of the edge samples with that one off), second half written to the next record's place (by the bench, and by
   the picture), record read before its second half, half a record left by an abort, a row's last group lost, a save's group overwritten, a save not started afresh, data landing after a stop, a write burst that does not wait, and one that
   waits for ever after a reset.
-- **`tools/fault_run.py`**, 200 or 300 random faults a block (docs/fault-runs.md). Two misses of `cdf_pick` are "visible": the select of group 0 also answers for another group, so two branches of one `case` are chosen at once. The netlist
-  under the bench then takes the right one and the solver the other. The 30 it calls unseen are the output's hold path, which nobody reads. Of `cdf_gather`, 19 unseen: not looked into one by one.
+- **`tools/fault_run.py`**, 200 or 300 random faults a block (docs/fault-runs.md). The misses that need a word:
+  - `cdf_gather`, 19 "unseen", each read in the netlist. **All harmless**, because a row's groups come in the order 0, 1, 2, 3 (checked in simulation in `cdf_gather`) and the row is used in the clock of group 3:
+
+    | faults | where | why it changes nothing |
+    |---|---|---|
+    | 21, 86, 93, 103, 183 | group 0's word, the path that keeps it while another group is written; a bit turned over by another bit of that word | used twice, for groups 1 and 2: the second turn undoes the first |
+    | 3, 85, 157 | group 1's word, its input, a bit inverted | used twice, for groups 1 and 2: undone |
+    | 108, 185 | the same input, a bit turned over by another bit of that word | the other bit is the same both times: undone |
+    | 89 | a bit of group 1's word turned over by a bit of group 0's, with every group | the same: turned at group 1, back at group 2 |
+    | 52, 81, 110, 152, 162, 187, 188, 192 | group 2's word, the path that keeps it | first used in the clock of group 3, whose row has already read the word |
+
+  - `cdf_pick`, two "visible": in the compare of the group number with 0, one bit reads 0 always, so group 1 (or 2) selects its own word and group 0's at once. **In the RTL that cannot be**: four constants are compared
+    with one 2-bit number, exactly one fits. An assertion in `cdf_pick` says so in simulation; it restates the `case` and is not evidence of its own. The bench misses the two because the netlist it runs takes one of the two branches, the right one.
+  - `cdf_pick`, 30 "unseen": the output outside the one clock in which it is read.
 
 **Gates and clock**, Nangate45, before layout and before timing repair: each block by itself, ebcdbdf against 233ce04 (the decoder's worst path was 2.368 ns).
 
