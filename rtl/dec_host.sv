@@ -568,7 +568,7 @@ module dec_host
     assign fs_rd_beat = fs_beat[8:0];
     assign fs_awvalid = (fss == FS_AW) || (fss == SV_AW);
     // a save's beat waits for its row; after a soft reset no row comes any more and the burst in hand ends with what is there
-    assign fs_wvalid  = (fss == FS_W) || ((fss == SV_W) && (sv_beat_v || fs_quit));
+    assign fs_wvalid  = (fss == FS_W) || ((fss == SV_W) && (sv_beat_v || fs_quit_q));
     assign sv_go      = fs_go && sv_pend && !fs_quit;
     assign fs_bready  = (fss == FS_B) || sv_busy;         // the save keeps up to 4 write bursts in flight
     assign fs_wlast   = (fs_cnt == fs_len - 5'd1);
