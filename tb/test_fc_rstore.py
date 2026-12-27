@@ -24,7 +24,7 @@ async def fc_rstore_vs_picture(dut):
     for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_b", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16", "rc_re", "rc_r16", "rc_plane", "rc_x", "rc_y", "rc_kill"):
         getattr(dut, s).value = 0
     await ClockCycles(dut.clk, 2); await Timer(1, "ns")
-    stats = dict(wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, held=0, beside=0, rc_after_write=0)
+    stats = dict(wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, held=0, beside=0, runs=0, longest=0, rc_after_write=0)
     for ssy, sb in ((1, 64), (0, 64), (1, 128)):
         dut.ssy.value = ssy
         ssx = 1                                               # the store does not care about the chroma width
@@ -207,6 +207,32 @@ async def fc_rstore_vs_picture(dut):
                                 e = pic[p][(y0 + l, 4 * bc + c)]
                                 assert g == e, f"sb{sb} ssy{ssy} plane {p} superblock row {rr} (read after row {r}): sample ({y0 + l}, {4 * bc + c}) = {g}, written {e}"
                         stats["blocks"] += 1
+                    # reconstruction in the chain's bank for many clocks in a row: the chain
+                    # asks all the while, is told no exactly as long as they last, and has its block in the first gap
+                    if rng.random() < 0.1:
+                        p = rng.randrange(3); bank = ring[p] // 4; br = rng.randrange(sbh[p] // 4); bc = rng.randrange(pw[p] // 4)
+                        line = rr * sbh[p] + 4 * br
+                        ys = [y for y in range(rr * sbh[p], (rr + 1) * sbh[p]) if y // bank == line // bank]
+                        n = rng.choice([rng.randrange(1, 12), rng.randrange(12, 60), 200])
+                        rc_ask(p, rng.randrange(pw[p]), rng.choice(ys), rng.random() < 0.5); await clk()
+                        dut.bk_re.value = 1 << p; dut.bk_row.value = br << (6 * p); dut.bk_col.value = bc << (cw * p)
+                        wait = 0
+                        while True:
+                            more = wait + 1 < n
+                            if more:
+                                rc_ask(p, rng.randrange(pw[p]), rng.choice(ys), rng.random() < 0.5)
+                            await Timer(1, "ns")
+                            no = (int(dut.bk_hold.value) >> p) & 1
+                            assert no == (wait < n), f"plane {p}: bk_hold {no} after {wait} clocks of {n}"
+                            await clk()
+                            if not no:
+                                break
+                            wait += 1
+                        dut.bk_re.value = 0
+                        v = (int(dut.bk_data.value) >> (192 * p)) & ((1 << 192) - 1)
+                        for i in range(16):
+                            assert (v >> (12 * i)) & 0xFFF == pic[p][(line + i // 4, 4 * bc + i % 4)], f"after a wait of {wait} clocks: plane {p} block ({br}, {bc}) sample {i}"
+                        stats["runs"] += 1; stats["longest"] = max(stats["longest"], wait)
                     stats["old_rows"] += back > 0; stats["together"] += len(which) == 3
-    assert stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["held"] > 200 and stats["beside"] > 200 and stats["rc_killed"] > 500, stats
+    assert stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["held"] > 200 and stats["beside"] > 200 and stats["runs"] > 50 and stats["longest"] >= 150 and stats["rc_killed"] > 500, stats
     dut._log.info(f"OK: {stats}")

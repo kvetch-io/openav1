@@ -733,15 +733,19 @@ module dec_top
     logic [SBW-1:0] sh1_row, sh2_row, sh_cur, sh1_cur, sh2_cur; logic [1:0] sh1_pl; logic [FBX-1:0] sh1_x, sh2_x; logic [FBY-1:0] sh1_y, sh2_y;
     logic [191:0] sh_ref, sh_data; int sh_back;
     // clocks in which the chain had a block to ask for and gave the bank to reconstruction: any plane, all frames (the bench prints it), and by plane in this frame
-    int bk_waits, bk_wf [4]; logic [2:0] bk_gave; initial bk_waits = 0;
+    int bk_waits, bk_wf [4], bk_run [3], bk_max [3]; logic [2:0] bk_gave; initial bk_waits = 0;
     for (genvar p = 0; p < 3; p++) begin : g_gave
         assign bk_gave[p] = bk_hold[p] && bk_re[p];
         always_ff @(posedge clk) if (rst || frame_start) bk_wf[p] <= 0; else if (bk_gave[p]) bk_wf[p] <= bk_wf[p] + 1;
+        always_ff @(posedge clk) begin                       // the longest wait of one request
+            bk_run[p] <= (rst || !bk_gave[p]) ? 0 : bk_run[p] + 1;
+            if (rst || frame_start) bk_max[p] <= 0; else if (bk_gave[p] && bk_run[p] + 1 > bk_max[p]) bk_max[p] <= bk_run[p] + 1;
+        end
     end
     always @(posedge clk) if (!rst && |bk_gave) bk_waits <= bk_waits + 1;
     always_ff @(posedge clk) begin
         if (rst || frame_start) bk_wf[3] <= 0; else if (|bk_gave) bk_wf[3] <= bk_wf[3] + 1;
-        if (frame_done) $display("[bank] frame: the chain gave the row store's bank to reconstruction in %0d clocks (Y %0d, U %0d, V %0d)", bk_wf[3], bk_wf[0], bk_wf[1], bk_wf[2]);
+        if (frame_done) $display("[bank] frame: the chain gave the row store's bank to reconstruction in %0d clocks (Y %0d, U %0d, V %0d), longest wait %0d %0d %0d", bk_wf[3], bk_wf[0], bk_wf[1], bk_wf[2], bk_max[0], bk_max[1], bk_max[2]);
     end
     int sh_oldrd;                                    // block copy reads the reference answered (rd_old)
     int sh_nou [6], sh_n [6], sh_smp [6], sh_b1 [6], sh_b2 [6], sh_bo [6], sh_bad [6], sh_cf [6], sh_cl [6], sh_ahead, sh_nlate, sh_nbk, sh_clk;
