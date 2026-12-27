@@ -42,6 +42,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "tools"))
 import av1_tables as T          # noqa: E402
 import cdf_map as M             # noqa: E402
+import features                 # noqa: E402
 import gen_stream as g          # noqa: E402
 import obu_parser as op         # noqa: E402
 import seq_model as sm          # noqa: E402
@@ -499,6 +500,7 @@ async def tile_vs_model(dut):
         import tile_state
         cocotb.start_soon(tile_state.scrub(dut, int(SCRUB)))
     stats = dict(tiles=0, blocks=0, txblocks=0, coefs=0, lrunits=0, palblocks=0, palpix=0, own_clocks=0, wide_inter=0)
+    need = features.Need("syntax")                              # TS_NEED: what the frames parsed here must bring
     symlog = []
     debug = bool(os.environ.get("TS_DEBUG"))
     nblog = []
@@ -627,6 +629,7 @@ async def tile_vs_model(dut):
             rows = M.rows_of(ctx.cdfs) if ctx.cdfs is not None else M.default_rows(h.base_q_idx)
             await load_frame_state(dut, h, ctx)
             decoders = [None] * len(tl)
+            ran = []
 
             async def run_tiles(grp, decs, dec, tag, raw=None, syms=None):
                 """The tiles at positions grp of tl through the engine: records against dec. Returns the clocks from the
@@ -695,6 +698,7 @@ async def tile_vs_model(dut):
                 decs = [RecDecoder(*d.tiles[tl[j]], frame=ctx) for j in grp]
                 for x in decs:
                     x.decode_tile()
+                ran += [SimpleNamespace(h=x.h, blocks=x.blocks, tx_count=x.tx_count, LrType=x.LrType, cdef_idx=x.cdef_idx) for x in decs]
                 dec = paired(*decs) if two else decs[0]
                 raw = [[], []] if two else None
                 syms = [[], []] if two and TWIN_SYMS else None
@@ -730,12 +734,14 @@ async def tile_vs_model(dut):
                     sw = 2 * (len(decs[0].row_marks) - 1) - 1
                     dut._log.info(f"{tag0}: TWIN pair {clocks} clocks, alone {alone[0]} + {alone[1]} = {sum(alone)}, difference {clocks - sum(alone)}, {sw} switches")
                 del dec, decs
+            need.add(label, ran[0].h, ran)
             seq.end_frame(h, decoders, frame_cdfs=ctx.cdfs)
     assert not PAIR or stats.get("pairs"), "TS_PAIR: no tile row with two tiles in these streams"
     # the engine's own clocks (not waiting for this bench's acknowledgements) against the suite's budget (tools/nightly.sh)
     if os.environ.get("TS_CLK_MAX"):
         assert stats["own_clocks"] <= int(os.environ["TS_CLK_MAX"]), f"{stats['own_clocks']} own clocks, budget {os.environ['TS_CLK_MAX']}"
     assert stats["tiles"] > 0, "no tile was decoded by the RTL (TS_IVF, TS_FRAMES, TS_SEEDS): not a pass"
+    need.close(dut._log.info)
     dut._log.info(f"OK: {stats}")
 
 

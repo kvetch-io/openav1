@@ -15,99 +15,25 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent)); sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tb"))
+import features as ft                                                   # noqa: E402
 import mask_census as mc                                                 # noqa: E402
 import obu_parser as op                                                  # noqa: E402
 import tile_model as tm                                                  # noqa: E402
 
-T = tm.T
-FT = ("key", "inter", "intra-only", "switch")
-LR = ("none", "Wiener", "self-guided", "switchable")
-UNIT = {tm.RESTORE_NONE: "none", tm.RESTORE_WIENER: "Wiener", tm.RESTORE_SGRPROJ: "self-guided"}
-MODES = ("DC", "V", "H", "D45", "D135", "D113", "D157", "D203", "D67", "SMOOTH", "SMOOTH_V", "SMOOTH_H", "PAETH", "CFL")
-
 
 class Census(tm.TileDecoder):
-    """The tile decoder with a count of transform blocks that have coefficients (their dequantised values are not needed)."""
+    """The tile decoder without the dequantised values: they are not needed here."""
     def reconstruct_dequant(self, plane, x, y, txSz, eob):
-        self.tx = getattr(self, "tx", collections.Counter())
-        self.tx[("Y" if plane == 0 else "UV", f"{T.Tx_Width[txSz]}x{T.Tx_Height[txSz]}", "WHT" if self.Lossless else self.PlaneTxType)] += 1
         return []
 
 
 def features(path):
     """({row: count}, {row: set of values}) of a stream."""
     n = collections.Counter(); s = collections.defaultdict(set)
-    d = op.parse_file(path)
-    n["frames shown again (show_existing_frame)"] = sum(1 for h in d.frame_headers if h.show_existing_frame)
-    for _, h, decs in mc.frames_of(path, Census):
-        n["frames"] += 1; n[f"frames: {FT[h.frame_type]}"] += 1; n["frames hidden"] += not h.show_frame
-        s["picture size"].add(f"{h.UpscaledWidth}x{h.FrameHeight}"); s["bit depth"].add(h.BitDepth); s["layout"].add(h.layout)
-        s["superblock"].add(128 if h.use_128x128_superblock else 64); s["tile columns x rows"].add(f"{h.TileCols}x{h.TileRows}")
-        s["context tile"].add(h.context_update_tile_id); s["interpolation filter (4: by block)"].add(getattr(h, "interpolation_filter", "-") if not h.FrameIsIntra else "-")
-        s["tx mode"].add(h.TxMode)
-        for name, v in (("super-resolution", h.use_superres), ("error resilient", h.error_resilient_mode), ("CDF update off", h.disable_cdf_update),
-                        ("frame-end CDF update off", h.disable_frame_end_update_cdf), ("reduced_tx_set", h.reduced_tx_set), ("quantiser matrices", h.using_qmatrix),
-                        ("delta q", h.delta_q_present), ("delta lf", h.delta_lf_present), ("delta lf multi", h.delta_lf_present and h.delta_lf_multi), ("lossless", h.CodedLossless),
-                        ("screen content tools", h.allow_screen_content_tools), ("segmentation", h.segmentation_enabled), ("segmentation map update", h.segmentation_enabled and h.segmentation_update_map),
-                        ("segmentation temporal update", h.segmentation_enabled and h.segmentation_temporal_update), ("motion field", getattr(h, "use_ref_frame_mvs", 0)),
-                        ("compound allowed", h.reference_select), ("skip mode", h.skip_mode_present), ("warp allowed", h.allow_warped_motion),
-                        ("high-precision vectors", getattr(h, "allow_high_precision_mv", 0)), ("integer vectors", getattr(h, "force_integer_mv", 0) and not h.FrameIsIntra),
-                        ("no primary reference", h.primary_ref_frame == 7), ("global motion", any(getattr(h, "GmType", [0])[1:]))):
-            n[f"frames: {name}"] += bool(v)
-        lv = h.loop_filter_level; on = bool(lv[0] or lv[1])
-        for name, v in (("Y vertical", lv[0]), ("Y horizontal", lv[1]), ("U", on and lv[2]), ("V", on and lv[3])):
-            n[f"deblocking frames, {name}"] += bool(v)
-            if v:
-                s[f"deblocking levels, {name}"].add(v)
-        if on:
-            s["deblocking sharpness"].add(h.loop_filter_sharpness)
-            if h.loop_filter_delta_enabled:
-                s["deblocking reference deltas"].add(tuple(h.loop_filter_ref_deltas)); s["deblocking mode deltas"].add(tuple(h.loop_filter_mode_deltas))
-        if h.enable_cdef and not h.CodedLossless and not h.allow_intrabc:
-            k = 1 << h.cdef_bits; ys, uv = h.cdef_y_strengths[:k], h.cdef_uv_strengths[:k]; y = any(ys); c = any(uv)
-            n["CDEF frames, Y"] += y; n["CDEF frames, UV"] += c
-            if y or c:
-                s["CDEF damping"].add(h.cdef_damping); s["CDEF strengths a frame"].add(k); s["CDEF Y strengths"].update(v for v in ys if v); s["CDEF UV strengths"].update(v for v in uv if v)
-                for dec in decs:
-                    for (r, col), v in dec.cdef_idx.items():
-                        if not (r & 15 or col & 15) and r < h.MiRows and col < h.MiCols:
-                            n["CDEF 64x64 units skipped" if v == -1 else "CDEF 64x64 units filtered"] += 1
-        for p, name in enumerate("YUV"):
-            n[f"restoration frames, {name}: {LR[h.FrameRestorationType[p]]}"] += h.FrameRestorationType[p] != 0
-        for q, a in zip(h.FeatureEnabled, range(8)):
-            if h.segmentation_enabled:
-                s["segmentation features"].update(i for i, e in enumerate(q) if e)
-        for dec in decs:
-            for (p, _, _), t in dec.LrType.items():
-                n[f"restoration units, {'YUV'[p]}: {UNIT.get(t, t)}"] += 1
-            for (pl, size, ty), k in getattr(dec, "tx", {}).items():
-                n[f"transform {pl} {size}"] += k; n[f"transform type {ty}"] += k
-            for b in dec.blocks:
-                block(n, s, b)
+    n["frames shown again (show_existing_frame)"] = sum(1 for h in op.parse_file(path).frame_headers if h.show_existing_frame)
+    for _, _, decs in mc.frames_of(path, Census):
+        ft.count(n, s, decs[0].h, decs)
     return n, s
-
-
-def block(n, s, b):
-    n["blocks"] += 1; n["blocks skipped"] += bool(b["skip"])
-    w, h = 4 * T.Num_4x4_Blocks_Wide[b["size"]], 4 * T.Num_4x4_Blocks_High[b["size"]]
-    n[f"block size {w}x{h}"] += 1; s["segments used"].add(b["seg"])
-    if b["intrabc"]:
-        n["blocks: intra block copy"] += 1; return
-    if not b["inter"]:
-        n["blocks: intra"] += 1; n[f"intra Y {MODES[b['ymode']]}"] += 1; n["intra: angle delta"] += bool(b["angle"][0])
-        n["intra: filter intra"] += bool(b["fi"]); n["intra: palette Y"] += bool(b["pal"][0]); n["intra: palette UV"] += bool(b["pal"][1])
-        if b["uvmode"] is not None and 0 <= b["uvmode"] < len(MODES):
-            n[f"intra UV {MODES[b['uvmode']]}"] += 1
-        return
-    n["blocks: inter"] += 1; n[f"inter: reference {b['ref'][0]} first"] += 1
-    if b["ref"][1] > 0:
-        n["inter: compound"] += 1; n[f"inter: compound with {b['ref'][1]}"] += 1
-        n[f"compound type {b['compound_type']}"] += 1
-    for k in tm.mask_kinds(b):
-        n[f"inter: {k}"] += 1
-    n["inter: local warp"] += b["ls"] is not None; n["inter: skip mode"] += bool(b["skip_mode"])
-    s["block filters (Y, X)"].add(tuple(b["interp"]))
-    n["inter: fractional vector"] += any(v & 7 for m in b["mvs"] for v in m)
 
 
 def show(v):

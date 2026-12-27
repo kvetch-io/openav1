@@ -132,7 +132,10 @@ More: [frame-state.md](frame-state.md).
 
 - One block against the model: `tb/test_<block>.py`, run with `python tb/runner.py <block>`.
 - Whole frames in simulation: `tb/test_dec_top.py`, `tb/test_dec_inter.py`, `tb/test_dec_host_inter.py`.
-- All suites: `tools/nightly.sh`.
+- All suites: `tools/nightly.sh`. A suite made for a feature says how much of it it must have: `TS_NEED=palette:100,obmc:5` for
+  the suites that decode streams, `OK_NEED=counter:n` for the unit benches. Only frames the RTL ran count, not those the
+  model decoded alone, and with less the suite fails. The names and the reason are in `tb/features.py`; what a stream
+  holds is printed by `tools/stream_features.py`. A new suite needs one of the two; set it at about half of what is there.
 - The netlist: `bin/gate.sh` replays recorded clocks through what Vivado made.
 - The card against dav1d: `fpga/u200/stream_to_video.sh`, or `tools/host/decode.py <stream> --ref <dav1d's .yuv>`.
 - Where the clocks go: the counters `PERF_SEL` / `PERF_VAL` (`tools/host/decode.py --perf-tiles`, `--perf-recon`), and

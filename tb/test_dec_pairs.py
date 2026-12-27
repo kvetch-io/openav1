@@ -9,9 +9,8 @@ pairing leads once. Runs with TPE = 1 too (one column an engine), to compare the
 Env: TS_IVF=<stream>[,...] and / or TS_SEEDS (+ TS_W, TS_H, TS_FMT, TS_BD, TS_SCREEN, TS_FORCE: generated one-frame
 streams, tb/test_tile_syntax.py gen; tile_cols_log2=2 in TS_FORCE for four columns), TS_FRAMES (decoded-frame indices; the
 model alone decodes the frames before), TS_STAGE (recon | lr), TS_PAIRS (all, or the pairings by name, "0+3/1+2,0+1/2+3"),
-TS_FEED_GAP=N,M (no byte on a lane for M clocks after every N), TS_ROWSTEP=N (compare every Nth line only, for 2160p frames), TS_NEED=<what>=<n>[,...]: the run fails unless its
-streams held that much: palpairs (engines whose two tiles of a tile row both had palette blocks), lrunits
-(restoration units with a filter), inter (inter blocks).
+TS_FEED_GAP=N,M (no byte on a lane for M clocks after every N), TS_ROWSTEP=N (compare every Nth line only, for 2160p frames), TS_NEED=<name>:<n>[,...]: the run fails unless the
+frames it ran held that much (tb/features.py).
 """
 import itertools
 import os
@@ -22,6 +21,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, First, ReadOnly, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 
+import features
 import test_dec_top as TD
 import test_dec_inter as DI
 import test_tile_syntax as TT
@@ -57,7 +57,7 @@ def name_of(pairing):
     return "/".join("+".join(map(str, e)) or "-" for e in pairing)
 
 
-async def run_tile_row(dut, tiles, pairing, tag, stats, rows):
+async def run_tile_row(dut, tiles, pairing, tag, stats, rows, need, name):
     """One tile row: tiles = [(header, dec, data)] from left to right, pairing[e] = the columns of engine e."""
     th0, dec0, _ = tiles[0]
     dut.hdr.value = TT.pack(TT.HDR_FIELDS, TT.hdr_vals(th0, dec0, 0))
@@ -127,7 +127,9 @@ async def run_tile_row(dut, tiles, pairing, tag, stats, rows):
     for k, v in ho.items():
         stats[k] = max(stats.get(k, 0), v) if k.endswith("max") else stats.get(k, 0) + v
     pal = [any(b["pal"] != (0, 0) for b in dec.blocks) for _, dec, _ in tiles]
-    stats["palpairs"] += sum(1 for e in pairing if len(e) == 2 and pal[e[0]] and pal[e[1]])
+    n = sum(1 for e in pairing if len(e) == 2 and pal[e[0]] and pal[e[1]])
+    stats["palpairs"] += n
+    need.note(name, "palpairs", n)
     return cycles
 
 
@@ -183,6 +185,7 @@ async def rows_on_lanes(dut):
     cocotb.start_soon(mem.run_read())
     cocotb.start_soon(mem.reader("m_rf_axi_").run_read())
     stats = dict(frames=0, pictures=0, pixels=0, tiles=0, cycles=0, cdfs=0, row_step=ROWSTEP, palpairs=0, lrunits=0, inter=0, inter_frames=0, ref_loads=0, stage=TD.STAGE)
+    need = features.Need(TD.STAGE)
     per = {}                                                 # pairing -> [tile rows, clocks]
     want = os.environ.get("TS_PAIRS", "all")
     sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
@@ -235,7 +238,7 @@ async def rows_on_lanes(dut):
                     clocks = 0
                     for r, tiles in enumerate(trows):
                         way = ways[(w + r) % len(ways)]
-                        c = await run_tile_row(dut, tiles, way, f"{tag} row {r}", stats, rows)
+                        c = await run_tile_row(dut, tiles, way, f"{tag} row {r}", stats, rows, need, name)
                         p = per.setdefault(name_of(way), [0, 0]); p[0] += 1; p[1] += c
                         clocks += c
                     if planes_cmp is None:
@@ -250,6 +253,7 @@ async def rows_on_lanes(dut):
                     dut._log.info(f"{tag}: identical with {name_of(ways[w])} first ({ncol} columns, {len(trows)} tile rows, {clocks} clocks)")
                 stats["frames"] += 1
                 stats["inter"] += sum(1 for b in blocks if b.get("inter"))
+                need.add(name, th0, decs)
                 stats["lrunits"] += sum(1 for dec in decs for t in dec.LrType.values() if t)
             seq.end_frame(ph, summaries, frame_cdfs=ctx.cdfs)
             ref = DI.ref_planes_of(th0, planes_cmp) if not (sel and fi not in sel) else planes_cmp
@@ -259,8 +263,7 @@ async def rows_on_lanes(dut):
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
     for n, (k, c) in sorted(per.items()):
         dut._log.info(f"pairing {n}: {k} tile rows, {c} clocks")
-    for need in [x.split("=") for x in os.environ.get("TS_NEED", "").split(",") if x]:
-        assert stats[need[0]] >= int(need[1]), f"the streams held {need[0]} = {stats[need[0]]}, the run needs {need[1]}"
+    need.close(dut._log.info)
     assert stats["pictures"], "no picture was compared"
     dut._log.info(f"OK: {stats}")
 

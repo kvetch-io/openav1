@@ -478,6 +478,7 @@ async def bad_then_good(dut):
                 continue
             fw.stall = float(os.environ.get("BAD_WSTALL", "0.1"))
             hurt = await host.play(d, last, bad=badf, case=case, abort=int(os.environ.get("BAD_ABORT", "3000")) if case == "abort" else 0)
+            assert not case.startswith("abort") or (len(hurt) > badf and hurt[badf] is None), f"{name} {case}: the frame ended before it could be given up"
             if len(hurt) > badf and hurt[badf] is not None:  # the damage must show, or the case proves nothing
                 dut._log.info(f"BAD {name} {case}: the damaged frame against the good one: {differ(hurt[badf], ref[badf], d.tiles[d.frames[badf][0]][0]) or 'NO DIFFERENCE'}")
             again = await host.play(d, last, clean=clean)

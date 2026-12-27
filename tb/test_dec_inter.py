@@ -13,6 +13,7 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
+import features
 import test_dec_top as TD
 import test_tile_syntax as TT
 import seq_model as sm
@@ -307,6 +308,7 @@ async def dec_inter_vs_model(dut):
     await RisingEdge(dut.clk)
     stats = dict(frames=0, inter_frames=0, tiles=0, blocks=0, txblocks=0, pixels=0, cycles=0,
                  stage=TD.STAGE, ref_loads=0)
+    need = features.Need(TD.STAGE)                          # TS_NEED: what these frames must bring
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     assert ivfs, "TS_IVF=<stream.obu>[,...] is required"
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
@@ -387,6 +389,7 @@ async def dec_inter_vs_model(dut):
             dut.h_buf.value = buf
             await TD.compare_frame(dut, th0, planes_cmp, tag, stats, events, blocks_all)
             stats["frames"] += 1
+            need.add(name, th0, decs)
             dut._log.info(f"{tag}: identical ({len(tile_idx)} tiles, {th0.MiCols * 4}x{th0.MiRows * 4} MI area, bd{th0.BitDepth}, "
                           f"{'inter' if not ph.FrameIsIntra else 'intra'}, {sum(1 for b in blocks_all if b.get('inter'))} inter blocks)")
             # ---- the frame becomes a reference (the stage's pictures: the RTL reads the same ones)
@@ -401,4 +404,5 @@ async def dec_inter_vs_model(dut):
             del decs
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
     assert stats["frames"] > 0, "no frame was decoded by the RTL (TS_IVF, TS_FRAMES): not a pass"
+    need.close(dut._log.info)
     dut._log.info(f"OK: {stats}")

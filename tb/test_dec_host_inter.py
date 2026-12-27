@@ -23,6 +23,7 @@ it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_C
 TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
 TS_NEED_IBC=stream:mark[+mark..],..: the block copies each stream must bring on frames that ran on the RTL (copies, half: chroma with a
 half sample in x, x0 / x1: of those, from chroma column 0 / 1); every stream of the run must be in the list.
+TS_NEED=[stream/]name:n[,..]: what the frames that ran on the RTL must bring, or the run fails (tb/features.py has the names and the reason).
 Env: TS_IVF=a.obu[,b.obu] and / or TS_SEEDS=n[,n] with TS_W, TS_H (generated one-frame streams), TS_FRAMES, TD_DEBUG.
 """
 import json
@@ -32,12 +33,13 @@ import time
 from pathlib import Path
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 FS_OFF = os.environ.get("TS_FS_OFF") == "1"
 CLK_NS = 10                                                  # Clock(dut.clk, 10, unit="ns") below
 
 import dec_host_tb as TH                                     # noqa: E402
+import features                                              # noqa: E402
 import test_dec_top as TD                                    # noqa: E402
 import test_dec_inter as TI                                  # noqa: E402
 import test_tile_syntax as TT                                # noqa: E402
@@ -59,6 +61,23 @@ SEG_SLOW = int(os.environ.get("TS_SEG_SLOW", "0"))           # extra cycles on e
                                                              # bands then fall behind the engines without the CDF load paying for it
 MODEL_FS_BASE = 0xC0_0000_0000                               # the state areas of frames only the model decoded: frame fi's at
 MODEL_FS_STRIDE = 0x0400_0000                                # MODEL_FS_BASE + fi * MODEL_FS_STRIDE (outside the picture pool)
+
+
+async def high_clocks(sig, total):
+    """total[0] += the clocks sig is up."""
+    while True:
+        await RisingEdge(sig)
+        t0 = get_sim_time("ns")
+        await FallingEdge(sig)
+        total[0] += round((get_sim_time("ns") - t0) / CLK_NS)
+
+
+def engine_waits(dut):
+    """(clocks in T_SB, clocks in S_HOLD) of all tile engines since the reset: a superblock's start and the end of a block with
+    a palette take one clock each there unless they wait, for a band of the frame state or for a free colour-map slot."""
+    engines = [dut.u_dec.u_ts.g_e[e].u_ts for e in range(int(os.environ.get("TE") or 1))]
+    t_sb, s_hold = syn_enum("tile_syntax.sv", "t_t").index("T_SB"), syn_enum("blk_syntax.sv", "st_t").index("S_HOLD")
+    return sum(int(e.perf_st[t_sb].value) for e in engines), sum(int(e.u_blk.perf_st[s_hold].value) for e in engines)
 
 
 async def write_seq(ax, seq):
@@ -596,6 +615,9 @@ async def dec_host_inter_vs_model(dut):
     assert ivfs, "TS_IVF=<stream.obu>[,...] or TS_SEEDS=<n>[,...] is required"
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
     needs = ibc_needs()
+    need = features.Need()
+    fs_held, fs_before = [0], 0
+    cocotb.start_soon(high_clocks(dut.u_dec.fs_hold, fs_held))
     fi_global = 0                                            # flush regions are per decoded frame across streams
     for path in ivfs:
         if path in gen_raw:
@@ -743,6 +765,7 @@ async def dec_host_inter_vs_model(dut):
                 await write_seq(ax, fs_seq)
                 if "TS_SV_BERR" in os.environ:
                     await err_seq(ax, stats, "before start")
+                waits0 = engine_waits(dut)
                 await TH.pipe_start(ax, th0, n_tile_cols, flush_base, mem, clear=False, visible=not th0.allow_intrabc)
                 if "TS_SV_BERR" in os.environ:
                     await err_seq(ax, stats, "after start")
@@ -806,6 +829,12 @@ async def dec_host_inter_vs_model(dut):
                     stats["slow_frames"] = stats.get("slow_frames", 0) + 1
                 fi_global += 1
                 stats["frames"] += 1
+                need.add(name, th0, decs)
+                sb4 = 32 if th0.use_128x128_superblock else 16
+                n_sb = sum(-(-(x.h.MiRowEnd - x.h.MiRowStart) // sb4) * -(-(x.h.MiColEnd - x.h.MiColStart) // sb4) for x in decs)
+                in_sb, in_hold = (a - b for a, b in zip(engine_waits(dut), waits0))
+                need.note(name, "wait_band", in_sb - n_sb); need.note(name, "wait_palslot", in_hold - sum(any(b["pal"]) for x in decs for b in x.blocks))
+                need.note(name, "wait_state", fs_held[0] - fs_before); fs_before = fs_held[0]
                 ibc_census(decs, ibc)                        # flush_compare has read ERR as 0 behind them
                 if PERF_CSV:
                     perf_write(tag, perf_rows)
@@ -899,6 +928,7 @@ async def dec_host_inter_vs_model(dut):
                 stats["perf_frames"] = stats.get("perf_frames", 0) + 1
                 stats["hold_clocks"] = stats.get("hold_clocks", 0) + pf["H_fb0_window"] + pf["H_row_store"]
                 stats["late_clocks"] = stats.get("late_clocks", 0) + pf["P_late"]
+                need.note(name, "late", pf["P_late"])
                 stats["perf_mc_frames"] = stats.get("perf_mc_frames", 0) + (1 if pf["B_MC_STRIP2"] else 0)
                 if debug or os.environ.get("TS_PERF_PRINT") == "1":
                     dut._log.info(f"{tag}: perf " + ", ".join(f"{n} {v}" for n, v in pf.items() if v and n[:2] in ("M_", "W_", "T_")) + f", B_MC_FETCH {pf['B_MC_FETCH']}, B_IDLE {pf['B_IDLE']}")
@@ -921,6 +951,7 @@ async def dec_host_inter_vs_model(dut):
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build
     # reported OK with frames 0, model_only 9)
     assert stats["frames"] > 0, f"no frame was decoded by the RTL ({stats['model_only']} model only): the build does not take these streams"
+    need.close(dut._log.info)
     # the 64-byte read channels as the memory model saw them (K60-162): beats and reads a channel, clocks a beat waited
     # for the controller's rate (TS_AXI_RATE; 0 with one channel and a rate of 1 or more)
     dut._log.info("[rch] " + "; ".join(f"{r_.p} reads {r_.read_bursts} beats {r_.read_beats} rate_waits {r_.rate_waits}" for r_ in RF_READERS)

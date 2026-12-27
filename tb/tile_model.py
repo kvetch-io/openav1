@@ -10,6 +10,7 @@ Every symbol read goes through SymbolDecoder, which has a hook so a harness can 
 with dav1d's S/U events. Not modelled: inter frames, intrabc, superres-dependent LR unit maths is
 modelled but untested.
 """
+import collections
 import copy
 import os
 import sys
@@ -463,6 +464,7 @@ class TileDecoder:
         self.LrSgrXqd = {}     # (plane, unitRow, unitCol) -> [w0, w1]
         self.events = []          # ("C", plane, x4, y4, txSz, txType, eob, dequant rows) etc.
         self.blocks = []          # decoded block infos (for inspection)
+        self.tx_count = collections.Counter()      # (chroma, size, type, with a quantiser matrix) -> transform blocks with coefficients (tb/features.py)
         self.Quant = [0] * 1024
         self.Dequant = None
         def lf_sizes():
@@ -2544,6 +2546,8 @@ class TileDecoder:
         if not self.skip:
             eob = self.coeffs(plane, startX, startY, txSz)
             if eob > 0:
+                self.tx_count[(plane > 0, txSz, "WHT" if self.Lossless else self.PlaneTxType,
+                               bool(h.using_qmatrix and self.PlaneTxType < IDTX and h.SegQMLevel[plane][self.segment_id] < 15))] += 1
                 rows = self.reconstruct_dequant(plane, startX, startY, txSz, eob)
                 self.reconstruct_block(plane, startX, startY, txSz, rows)
         lts = self.LoopfilterTxSizes[plane]

@@ -24,6 +24,7 @@ from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "tools"))
+import features                         # noqa: E402
 import cdf_map as M                     # noqa: E402
 import cdef_model as cdm                # noqa: E402
 import lf_model as lfm                  # noqa: E402
@@ -342,7 +343,7 @@ def ref_frame(path, hdr, fi, offset=None):
     return planes, sizes
 
 
-async def rtl_only(dut, ivfs, stats):
+async def rtl_only(dut, ivfs, stats, need):
     """Every stream is attempted; failures are collected and reported at the end (one bad stream must not hide
     the others' results in a conformance batch)."""
     failures = []
@@ -355,7 +356,7 @@ async def rtl_only(dut, ivfs, stats):
         dut.rst.value = 0
         await RisingEdge(dut.clk)
         try:
-            await rtl_only_stream(dut, path, stats)
+            await rtl_only_stream(dut, path, stats, need)
         except AssertionError as e:
             failures.append(str(e)[:300])
             stats["failed"] = stats.get("failed", 0) + 1
@@ -371,7 +372,7 @@ async def rtl_only(dut, ivfs, stats):
     assert not failures, f"{len(failures)} / {len(ivfs)} streams failed: " + " | ".join(failures)
 
 
-async def rtl_only_stream(dut, path, stats):
+async def rtl_only_stream(dut, path, stats, need):
     import obu_parser as op
     import tile_model as tm
     ref_dir = os.environ.get("TS_REF_DIR", str(HERE.parent / "refout"))
@@ -413,6 +414,7 @@ async def rtl_only_stream(dut, path, stats):
         # primary_ref_frame NONE, no references), each compared with dav1d's own picture (the md5 covers the whole stream)
         frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
         assert not (frames_sel and md5_ref is not None), f"{Path(path).name}: TS_FRAMES needs dav1d's pictures ({ref_path}), not the stream's md5"
+        ran = set()
         for fi, tile_idx in enumerate(d.frames):
             if frames_sel and fi > max(frames_sel):
                 dut._log.info(f"{Path(path).name}: frames after {max(frames_sel)} not run (TS_FRAMES)")
@@ -507,6 +509,7 @@ async def rtl_only_stream(dut, path, stats):
                     dut._log.info(f"{tag}: frame buffers dumped to {ddir}")
                 assert not bad, f"{tag} plane {plane}: {len(bad)} / {W * H} pixels differ from dav1d (y, x, rtl, dav1d), first {bad[:10]}"
             stats["frames"] += 1
+            ran.add(fi)
             if md5_ref is not None:
                 pictures[fi] = planes_rb
             shown_txt = f"shown as picture(s) {outs}" if outs else "hidden (never shown)"
@@ -525,6 +528,14 @@ async def rtl_only_stream(dut, path, stats):
             assert got == md5_ref, f"{Path(path).name}: md5 {got} != reference {md5_ref}"
             stats["md5_ok"] = stats.get("md5_ok", 0) + 1
             dut._log.info(f"{Path(path).name}: all {len(d.frames)} frames, md5 == reference")
+        need.note(Path(path).name, "reshown", sum(shown.count(fi) - bool(d.tiles[d.frames[fi][0]][0].show_frame) for fi in ran))
+        if need.needs:                                     # no model ran beside the RTL: the syntax model parses these frames now
+            import mask_census, stream_features
+            for fi, _, decs in mask_census.frames_of(path, stream_features.Census):
+                if fi in ran:
+                    need.add(Path(path).name, decs[0].h, decs)
+                if fi == max(ran):
+                    break
 
 
 async def compare_frame(dut, hdr, planes, tag, stats, decs_events=(), blocks_all=()):
@@ -631,12 +642,14 @@ async def dec_vs_model(dut):
     dut.rst.value = 0
     await RisingEdge(dut.clk)
     stats = dict(frames=0, tiles=0, blocks=0, txblocks=0, pixels=0, cycles=0, stage=STAGE)
+    need = features.Need("lr" if os.environ.get("TS_NOMODEL") else STAGE)     # TS_NEED: what the frames run here must bring
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     if ivfs and os.environ.get("TS_NOMODEL"):
         # model-free: the RTL runs every stage on its own and the output picture is compared with dav1d's decoded
         # frames (refout/<stream>.yuv, or TS_REF_DIR), so this scales to the conformance sets
-        await rtl_only(dut, ivfs, stats)
+        await rtl_only(dut, ivfs, stats, need)
         assert stats["frames"] > 0, "no frame was decoded by the RTL (TS_IVF, TS_FRAMES, TS_SEEDS): not a pass"
+        need.close(dut._log.info)
         dut._log.info(f"OK: {stats}")
         return
     if ivfs:
@@ -679,6 +692,7 @@ async def dec_vs_model(dut):
                 dut.h_buf.value = buf
                 await compare_frame(dut, hdr0, planes_cmp, f"{Path(path).name} frame {fi}", stats, events, blocks_all)
                 stats["frames"] += 1
+                need.add(Path(path).name, hdr0, decs)
                 if stats.get("tx_hist"):
                     names_sz = ["4x4","8x8","16x16","32x32","64x64","4x8","8x4","8x16","16x8","16x32","32x16","32x64","64x32","4x16","16x4","8x32","32x8","16x64","64x16"]
                     names_ty = ["DCT_DCT","ADST_DCT","DCT_ADST","ADST_ADST","FLIPADST_DCT","DCT_FLIPADST","FLIPADST_FLIPADST","ADST_FLIPADST","FLIPADST_ADST","IDTX","V_DCT","H_DCT","V_ADST","H_ADST","V_FLIPADST","H_FLIPADST"]
@@ -688,6 +702,7 @@ async def dec_vs_model(dut):
                                   ", ".join(f"{'uv' if c else 'y'} {names_sz[sz]} {names_ty[ty]}{' skip' if sk else ''} {n}" for (c, sz, ty, sk), n in top))
                 dut._log.info(f"{Path(path).name} frame {fi}: identical ({len(tile_idx)} tiles, {hdr0.MiCols * 4}x{hdr0.MiRows * 4} MI area, bd{hdr0.BitDepth})")
         assert stats["frames"] > 0, "no frame was decoded by the RTL (TS_IVF, TS_FRAMES, TS_SEEDS): not a pass"
+        need.close(dut._log.info)
         dut._log.info(f"OK: {stats}")
         return
     for seed in seeds:
@@ -718,6 +733,8 @@ async def dec_vs_model(dut):
         dut.h_buf.value = buf
         await compare_frame(dut, hdr0, planes_cmp, f"seed {seed} {fmt} bd{args['bd']}", stats, events, blocks_all)
         stats["frames"] += 1
+        need.add(f"seed{seed}", hdr0, decs)
         dut._log.info(f"seed {seed} {fmt} bd{args['bd']} {W}x{H}: frame identical ({len(d.tiles)} tiles)")
     assert stats["frames"] > 0, "no frame was decoded by the RTL (TS_IVF, TS_FRAMES, TS_SEEDS): not a pass"
+    need.close(dut._log.info)
     dut._log.info(f"OK: {stats}")
