@@ -54,7 +54,8 @@ blocks were judged at their defaults, with that mark only). --at-defaults goes o
 that cannot be elaborated.
 Until then every block ran at its defaults: recon_top, mc_lane and mc_filt without the decoder's options, tile_syntax with
 eight times its rows. That record (~/chip/check/numberings.tsv) and the figures in docs/ from before are not comparable.
-Figures in the record before that (~/chip/check/blocks.tsv) are after the repair: not comparable either.
+A module without a clock port (itx_row) is timed from its inputs to its outputs. A module whose synthesis fails is marked FAILED; the
+others get their rows, and the last line is CHIP_CHECK_ABORT.
 Prints a table and, last, `CHIP_CHECK <ref sha>: N modules, K slower[: names]` (or `CHIP_CHECK_ABORT <why>`), also
 written to --out (default ~/chip/check/<sha>.txt). Exit 0 when nothing is slower, 3 when something is, 1 on an abort.
 Every memory macro is modelled with the same delay, whatever its size (bin/chip_synth.sh): a memory's size shows in the
@@ -320,7 +321,7 @@ def main():
             say(f"  {row}{where}: " + (q if p == q else f"{base}: {p} | {sha}: {q}") + (f"   <== {NOT_AT}" if bad else ''))
     rec = record()
     ramq = shutil.which('ramq') or os.path.expanduser('~/ramq/bin/ramq')
-    names = {}
+    names, broken = {}, {}
 
     def runs_of(key):
         return rec[key]['run'].split() if key in rec else []
@@ -329,6 +330,8 @@ def main():
         """numberings 1 .. k of every (module, side, parameters) in todo: launch what the record lacks, wait, record"""
         jobs = {}
         for m, side, q in dict.fromkeys(todo):
+            if (m, side, q) in broken:
+                continue
             done = runs_of((m, trees[side], a.lib, q))
             if len(done) >= k:
                 continue
@@ -351,6 +354,7 @@ def main():
                 say(f"launched {name} -> {run}")
             jobs[(m, side, q)] = (done, new)
         for (m, side, q), (done, new) in jobs.items():
+            bad = ''
             for name, run in new:
                 p = subprocess.run([ramq, 'wait', name], capture_output=True, text=True)
                 line = (p.stdout.strip().splitlines() or ['?'])[-1]
@@ -363,12 +367,16 @@ def main():
                             why = ([l.strip() for l in f if l.startswith('chip_synth.sh: ')] or [''])[0]
                     except OSError:
                         pass
-                    abort(f"{name} failed (rc {p.returncode}): {why[:300] + ': ' if why else ''}see {run}.log")
+                    bad = bad or f"{name} failed (rc {p.returncode}): {why[:300] + ': ' if why else ''}see {run}.log"
             runs = done + [run for _, run in new]
             try:
-                fig = worse(runs)
+                fig = None if bad else worse(runs)
             except (OSError, ValueError, KeyError) as e:
-                abort(f"{m} at {side}: {e}")
+                bad = f"{m} at {side}: {e}"
+            if bad:         # the other modules get their figures; the check ends with CHIP_CHECK_ABORT all the same
+                broken[(m, side, q)] = bad
+                say(f"!! {bad}")
+                continue
             r = {'module': m, 'rtl_tree': trees[side], 'commit': side, 'lib': a.lib, **fig, 'run': ' '.join(runs),
                  'written': f'{datetime.datetime.now().astimezone():%Y-%m-%d %H:%M}', 'params': q}
             head = not os.path.exists(REC)
@@ -400,6 +408,9 @@ def main():
     slower = []
     for m, mod, use, bad in plan:
         b, n = (rec.get((mod, trees[s], a.lib, use.get(s))) for s in (base, sha))
+        if any((mod, s, use.get(s)) in broken for s in (base, sha)):
+            say(f"| {m} | {ns(b) if b else '?'} | {ns(n) if n else '?'} | | | | | FAILED, no verdict |")
+            continue
         if not b or not n:
             say(f"| {m} | {ns(b) if b else 'none'} | {ns(n) if n else 'none'} | | | | | "
                 f"{'NEW' if not b else 'GONE'}{', ' + NOT_AT if bad else ''} |")
@@ -416,6 +427,11 @@ def main():
         say(f"| {m} | {ns(b)} | {ns(n)} | {1000 / bn:.0f} / {1000 / nn:.0f} | {b['r2r_ns']} / {n['r2r_ns']} | "
             f"{b['nand2_k']} / {n['nand2_k']} | {b['ff']} / {n['ff']} | {v} |")
     say('')
+    if broken:
+        if slower:
+            say(f"slower among those that ran: {'; '.join(slower)}")
+        clean(); checkouts.clear()          # every job has ended
+        abort(f"{sha}: {len(broken)} synthesis run(s) failed: " + ' | '.join(broken.values()))
     say(f"CHIP_CHECK {sha}: {len(plan)} modules, {len(slower)} slower" + (': ' + '; '.join(slower) if slower else '')
         + (f"; {NOT_AT}: {', '.join(notat)}" if notat else ''))
     clean()
