@@ -110,6 +110,10 @@ rm -rf $W/build/dec_host_fb9x9*_gate_* $W/build/dec_host_fb9x9_rec_*   # this sc
 RT=gate_$PFTAG
 env $P TS_BUILD_TAG=$RT TS_BUILD_ONLY=1 python tb/runner.py dec_host test_dec_host_inter > $G/rec_build.log 2>&1 || { echo "ABORT: RTL build for the recordings failed: $(tail -2 $G/rec_build.log | tr '\n' ' ' | cut -c1-200)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "RTL build for the recordings done $(date -u +%H:%M)" >> $L
+# a synth that has already ended without SYNTH_DONE (a file it cannot read ends it within a minute) stops the gate here, before the
+# recordings' half hour (2026-12-27: batch 33's was dead after 38 s and the gate said so 28 minutes later)
+if ! $HOME/ramq/bin/ramq ps | grep -qE " (running|waiting) +gate-synth-$PFM " && ! grep -q SYNTH_DONE $S/vivado.log 2>/dev/null; then
+  echo "ABORT: the synth is dead: $(grep -m1 -iE '^ERROR' $S/vivado.log 2>/dev/null | cut -c1-200)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; fi
 SPECS=("${SP}a::$W/streams/inter/mf_small_8bit.ivf" "${SP}b::$W/streams/inter/inter2a_8bit.ivf" "${SP}c::$W/streams/inter/inter_obmc_8bit.ivf" "${SP}d::$A/test47.obu" "${SP}e::$A/test7588_6663.obu" "${SP}f::$W/streams/inter/inter_10bit.ivf")   # f: 10-bit inter (PK10's packed reads)
 # an engine of two tile columns (K60-228): pictures of one and of two columns, intra and inter, 8 and 10 bit; without TPE=2 their two-column frames are the model's only
 case " $FEAT " in *" TPE=2 "*) SPECS+=("${SP}g::$A/test8776_5417_882.obu" "${SP}h::$A/test2514.obu");; esac
