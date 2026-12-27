@@ -12,6 +12,8 @@ TS_DRAM=<profile>[,key=value ...], times in ns and rates in bytes a ns, turned i
 The model, per DRAM channel: a queue of 64-byte accesses, reads before writes with the writes drained in batches; of the first
 `win` accesses the oldest whose row is open goes first; a row is opened for the oldest access of its bank, in several banks at once, inside tRRD / tFAW / tRC; a refresh of all banks every tREFI stops the channel for tRFC. fix is the way there and back
 outside the DRAM (interconnect, clock crossings, controller, PHY), half before and half after the queue; jit adds 0 .. jit ns to a burst's.
+cache: a what-if, not RTL: that many KB of 64-byte lines (least recently used goes first) in front of each 64-byte read port; a line in it, or on its
+way, is not asked for again and is there chit ns after the request or with the line.
 grp, grps: the FPGA's controller only: it has one machine a bank group (address bits 7:6), which takes an access grp ns after the one
 before it, or grps when that one was the 64 bytes before in the group (a run of addresses).
 Not modelled: per-bank refresh, bank groups' longer CAS spacing on LPDDR5, command bus conflicts, low-power exits, ECC.
@@ -39,6 +41,7 @@ PROFILES = {
 }
 for _p in PROFILES.values():
     _p.setdefault("grps", _p["grp"])
+    _p["cache"], _p["chit"] = 0, 12                          # no cache; 4 clocks at 330 MHz
     _p["out"] = 64                                           # read bursts a port takes ahead (64: the decoder's own limits count)
 PROFILES["today"] = dict(PROFILES["ideal"], fix=97, out=16)  # the bench's card-like memory: 32 clocks, 16 reads in flight, no rate
 PROFILES["shared"] = dict(PROFILES["lp4x"], fix=105, jit=20, bg=5.1)
@@ -46,10 +49,11 @@ G = 64                                                       # bytes an access
 
 
 class Acc:
-    __slots__ = ("arr", "bank", "row", "wr", "tok", "i", "port", "at")
+    __slots__ = ("arr", "bank", "row", "wr", "tok", "i", "port", "at", "when", "also")
 
     def __init__(self, arr, bank, row, wr, tok, i, port, at=0):
         self.arr, self.bank, self.row, self.wr, self.tok, self.i, self.port, self.at = arr, bank, row, wr, tok, i, port, at
+        self.when, self.also = None, []                      # when the data is back; (token, index) of later reads of the same line
 
 
 class Tok:
@@ -154,12 +158,14 @@ class Dram:
         for s in kv:
             k, _, v = s.partition("=")
             assert k in self.p, f"TS_DRAM: no parameter {k}"
-            self.p[k] = int(v) if k in ("ch", "banks", "page", "win", "wbuf", "out") else float(v)
+            self.p[k] = int(v) if k in ("ch", "banks", "page", "win", "wbuf", "out", "cache") else float(v)
         self.tck = 1000.0 / self.p["mhz"]
         self.t = 0.0
         self.rng = random.Random(272)
         self.ch = [Chan(self.p, k) for k in range(self.p["ch"])]
         self.inq = collections.deque()                       # accesses on their way to the queues (in time order a port; one fix for all)
+        self.lines = {}                                      # port -> its cache: line -> the access that brought it
+        self.hits = self.looks = 0
         self.bg_owed = 0.0
         self.bg_out = 0
         self.wout = 0                                        # the ports' write accesses inside
@@ -172,6 +178,7 @@ class Dram:
         self.ports = {}                                      # name -> dict(reads, rbytes, wbytes, lat, occ, max, wwait)
         self.pend = {} if not hasattr(self, "pend") else self.pend
         self.bg_bytes = 0
+        self.hits = self.looks = 0
         for c in self.ch:
             c.busy, c.acc, c.acts_n, c.refs = 0.0, 0, 0, 0
 
@@ -197,7 +204,27 @@ class Dram:
             arr = self.inq[-1][0]                            # the way in keeps the order
         for i in range((addr % G + nbytes + G - 1) // G):
             k, b, r = self.place(addr + i * G)
-            self.inq.append((arr, k, Acc(arr, b, r, wr, tok, i, port, addr // G + i)))
+            a, line = Acc(arr, b, r, wr, tok, i, port, addr // G + i), addr // G + i
+            if self.p["cache"]:
+                if wr:
+                    for c in self.lines.values():
+                        c.pop(line, None)
+                elif tok.nb == G:
+                    c = self.lines.setdefault(port, collections.OrderedDict())
+                    self.looks += 1
+                    old = c.get(line)
+                    if old:
+                        self.hits += 1
+                        c.move_to_end(line)
+                        if old.when is None:
+                            old.also.append((tok, i))
+                        else:
+                            tok.done[i] = max(self.t + self.p["chit"], old.when)
+                        continue
+                    c[line] = a
+                    if len(c) > self.p["cache"] * 1024 // G:
+                        c.popitem(last=False)
+            self.inq.append((arr, k, a))
 
     def read(self, port, addr, beats, nb):
         n = (addr % G + beats * nb + G - 1) // G
@@ -240,7 +267,10 @@ class Dram:
         if a.port is None:
             self.bg_out -= 1
             return
-        a.tok.done[a.i] = end + self.p["rl"] + self.p["fix"] / 2
+        a.when = a.tok.done[a.i] = end + self.p["rl"] + self.p["fix"] / 2
+        for tok, i in a.also:
+            tok.done[i] = a.when
+        a.also = []
 
     def tick(self):
         """One decoder clock."""
@@ -277,6 +307,8 @@ class Dram:
         busy = sum(c.busy for c in self.ch) / len(self.ch) / (self.t - self.t_start or 1)
         self.log(f"[dram] {tag}: {self.name} {clk:.0f} clocks, decoder {tot} bytes = {tot / clk:.1f} a clock, others {self.bg_bytes / clk:.1f}; "
                  f"data buses busy {100 * busy:.1f} %, accesses an activate {sum(c.acc for c in self.ch) / max(1, sum(c.acts_n for c in self.ch)):.2f}, refreshes {sum(c.refs for c in self.ch)}")
+        if self.p["cache"]:
+            self.log(f"[dram] {tag}: cache {self.p['cache']} KB a port: {self.hits} of {self.looks} beats not asked for")
         for n in sorted(self.ports):
             q = self.ports[n]
             r = max(1, q["reads"])
