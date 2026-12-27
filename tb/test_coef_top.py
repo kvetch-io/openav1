@@ -13,7 +13,7 @@ in bursts and pauses, beside the pushes of the blocks decoded after, and each bl
 in pop order) must be the model's non-zero coefficients in scan order, positions and values. coef_top's store is
 2048 entries, so the run wraps its pointers and meets a store without room (both asserted at the end).
 
-Env: COEF_TRIALS (default 6), COEF_BLOCKS (default 40), COEF_SEED (default 1).
+Env: COEF_TRIALS (default 8), COEF_BLOCKS (default 40), COEF_SEED (default 1).
 """
 import os
 import random
@@ -68,6 +68,8 @@ def make_pick(rng):
             return 0
         if name.startswith("eob_pt") and rng.random() < 0.3:
             return N - 1 - rng.randint(0, 1)            # blocks that are full, or nearly
+        if name == "inter_tx_type" and N == 16:
+            return rng.choice([v for v in range(16) if T.Tx_Type_Inter_Inv_Set1[v] >= 10] + [rng.randrange(16)] * 3)
         if name == "all_zero":
             return rng.choice([0, 0, 0, 1])
         return rng.randint(0, N - 1)
@@ -115,15 +117,21 @@ def gen_tile(rng, nblocks, bad=False):
         cap["dcs"] = orig_dc(*a)
         return cap["dcs"]
     dec.all_zero_ctx, dec.dc_sign_ctx = az, dcs
-    blocks = []
+    blocks = []; kinds = random.Random(rng.getrandbits(32))
     while len(blocks) < nblocks or bad:
         assert len(blocks) < nblocks + 400, "no block with an escape"
         pick.st["bad"] = len(blocks) >= nblocks
         plane = rng.randrange(th.NumPlanes)
+        dec.is_inter = kinds.randint(0, 1)                  # the one-dimensional ADST types are read in inter blocks only,
+        one_d = dec.is_inter and kinds.random() < 0.5       # in luma, up to 16x16
+        if one_d:
+            plane = 0
         dec.segment_id = rng.randrange(8) if th.segmentation_enabled else 0
         dec.Lossless = th.LosslessArray[dec.segment_id]
         while True:
             txSz = rng.choice([rng.randrange(19)] * 4 + [tm.TX_32X32])
+            if one_d and max(T.Tx_Width[txSz], T.Tx_Height[txSz]) > 16:
+                continue
             if dec.Lossless:
                 txSz = tm.TX_4X4
             if plane > 0 and T.Tx_Size_Sqr_Up[txSz] == tm.TX_64X64:
@@ -140,6 +148,9 @@ def gen_tile(rng, nblocks, bad=False):
         w4, h4 = T.Tx_Width[txSz] >> 2, T.Tx_Height[txSz] >> 2
         x4 = rng.randrange(0, max(1, th.MiCols - w4 + 1))
         y4 = rng.randrange(0, max(1, th.MiRows - h4 + 1))
+        dec.MiRow = dec.MiCol = 0
+        if dec.is_inter and plane:                          # takes the type of the luma block over it
+            x4 >>= th.subsampling_x; y4 >>= th.subsampling_y
         for i in range(th.MiCols):
             dec.AboveLevelContext[plane][i] = rng.choice([0, 0, rng.randrange(64)])
             dec.AboveDcContext[plane][i] = rng.randrange(3)
@@ -163,9 +174,13 @@ def gen_tile(rng, nblocks, bad=False):
     return th, rec, idmap, blocks, data
 
 
-async def feed_bytes(dut, data):
+async def feed_bytes(dut, data, slow):
+    """slow: every byte waits up to that many clocks, so msac runs dry and a symbol takes any number of clocks"""
+    rng = random.Random(len(data))
     dut.in_eos.value = 0
     for b in data:
+        for _ in range(rng.randint(0, slow) if slow else 0):
+            await RisingEdge(dut.clk); await Timer(1, "ns")
         dut.in_data.value = b
         dut.in_valid.value = 1
         while True:
@@ -175,6 +190,8 @@ async def feed_bytes(dut, data):
             if ok:
                 break
         await Timer(1, "ns")
+        if slow:
+            dut.in_valid.value = 0
     dut.in_valid.value = 0
     dut.in_eos.value = 1
 
@@ -256,7 +273,7 @@ async def coef_vs_model(dut):
     symlog = []
     if os.environ.get("COEF_DEBUG"):
         cocotb.start_soon(monitor_syms(dut, symlog))
-    trials = int(os.environ.get("COEF_TRIALS", "6"))
+    trials = int(os.environ.get("COEF_TRIALS", "8"))
     nblocks = int(os.environ.get("COEF_BLOCKS", "40"))
     rng = random.Random(int(os.environ.get("COEF_SEED", "1")))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
@@ -309,7 +326,7 @@ async def coef_vs_model(dut):
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
         dut.init.value = 0
-        cocotb.start_soon(feed_bytes(dut, data))
+        cocotb.start_soon(feed_bytes(dut, data, 9 * (t % 2)))
         for bi, b in enumerate(blocks):
             tag = f"tile {t} block {bi} plane {b['plane']} txSz {b['txSz']} type {b['tx_type']}"
             ev = rec.events[b["ev0"]:b["ev1"]]
@@ -331,7 +348,7 @@ async def coef_vs_model(dut):
                 stats["all_zero"] += 1
                 continue
             k = 1
-            if meta[k][0] == "intra_tx_type":
+            if meta[k][0] in ("intra_tx_type", "inter_tx_type"):
                 addr, N = idmap[meta[k][1]]
                 dut.tb_addr.value = addr
                 dut.tb_n.value = N - 1
@@ -344,7 +361,7 @@ async def coef_vs_model(dut):
                 got = int(dut.tb_sym.value)
                 await RisingEdge(dut.clk)                  # start_b asks for its symbol at once: not in the clock of tb_done
                 await Timer(1, "ns")
-                assert got == ev[k][2], f"{tag}: intra_tx_type {got} vs {ev[k][2]}"
+                assert got == ev[k][2], f"{tag}: {meta[k][0]} {got} vs {ev[k][2]}"
                 stats["txtype"] += 1
                 k += 1
             assert meta[k][0].startswith("eob_pt"), f"{tag}: unexpected symbol order {meta[k][0]}"
