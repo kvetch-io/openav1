@@ -2351,8 +2351,9 @@ module recon_top
         // dequant: one non-zero coefficient per clock, by the residual FSM (K60-206)
         if (dq_v3 && (xs == X_DQ || xs == X_DQ_LAST || xs == X_DQ_LAST2)) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
         // the edge loader's read; whoever else reads takes the port, and the loader waits (ld_port). An entry not to be read
-        // yet (ld_dep) is read for nothing: only the loader's step hangs on that, not the address.
-        if (ld_rd) begin fb_re = 1'b1; fb_edge = 1'b1; fb_plane = lt.plane; fb_x = FBX'(ld_rx); fb_y = FBY'(ld_ry); end
+        // yet (ld_dep) is not asked for: a read in vain would keep the filter chain off the row store's bank. Only the request
+        // and the loader's step hang on that, not the address.
+        if (ld_rd) begin fb_re = !ld_dep; fb_edge = 1'b1; fb_plane = lt.plane; fb_x = FBX'(ld_rx); fb_y = FBY'(ld_ry); end
         if (ep2_valid && !ep2_grp) edge_we = 1'b1;
         if (ep2_valid && ep2_grp) edge_we4 = 1'b1;
         case (rs)
@@ -2414,7 +2415,7 @@ module recon_top
                                                     && (17'({ff_fb_x[FBX-1:4], 4'(l)}) < 17'(FBX'(g_inter.u_ff.sh_x0)) + 17'(g_inter.u_ff.sh_n));
         end else if (ld_rd && !ld_port) begin
             sh_kind = 3'd0;
-            if (ld_dep) sh_be = '0;                          // read for nothing
+            if (ld_dep) sh_be = '0;                          // not asked for
             else if (ek < n_above && have_a_r) begin
                 for (int l = 0; l < 4; l++) sh_be[{fb_x[3:2], 2'(l)}] = (PXW'({fb_x[FBX-1:2], 2'(l)}) <= above_lim_r);
             end else sh_be[fb_x[3:0]] = 1'b1;
