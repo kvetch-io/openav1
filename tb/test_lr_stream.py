@@ -28,7 +28,10 @@ HOLD = float(os.environ.get("LS_HOLD", "0"))                 # how often the tak
 EDGE_N = [0, 0]                                              # planes and units drawn so far
 
 
-def make_picture(rng, it):
+def make_picture(rng, rs=None, it=0):
+    """rng draws the shape (depth, format, size, units and their filters), rs the samples (None: no samples). Two generators, and new
+    ones for each picture, so that nothing the samples or the simulation draw changes which shapes a seed covers (K60-247).
+    it: the picture's number, for the heights that every run has."""
     bd = rng.choice([8, 10, 12]); mx = (1 << bd) - 1
     fmt = os.environ.get("LS_FMT") or rng.choice(["420", "420", "444", "422", "mono"])
     sx = 1 if fmt in ("420", "422") else 0
@@ -53,19 +56,21 @@ def make_picture(rng, it):
     for p in range(n):
         psx = sx if p else 0; psy = sy if p else 0
         cw = (mi_cols * 4) >> psx; ch = (mi_rows * 4) >> psy
-        base = rng.randint(0, mx); nz = rng.choice([4, 20, 80, 300]) << (bd - 8)
-        if EDGE:                                             # LS_EDGE=1: black, white, checkerboards, halves, in turn
+        base = rs.randint(0, mx) if rs else 0; nz = rs.choice([4, 20, 80, 300]) << (bd - 8) if rs else 0
+        if rs is None:
+            c = []
+        elif EDGE:                                             # LS_EDGE=1: black, white, checkerboards, halves, in turn
             k = EDGE_N[0] % 8; EDGE_N[0] += 1
             c = [[(0, mx, mx * ((x + y) & 1), mx * ((x >> 1) + (y >> 1) & 1), mx * ((x // 5) & 1), mx * ((y // 5) & 1), mx * ((x // 3 + y // 3) & 1),
-                   mx * (rng.random() < 0.5))[k] for x in range(cw)] for y in range(ch)]
-        elif rng.random() < 0.1:
-            c = [[rng.choice([0, mx]) for _ in range(cw)] for _ in range(ch)]
+                   mx * (rs.random() < 0.5))[k] for x in range(cw)] for y in range(ch)]
+        elif rs.random() < 0.1:
+            c = [[rs.choice([0, mx]) for _ in range(cw)] for _ in range(ch)]
         else:
-            c = [[max(0, min(mx, base + rng.randint(-nz, nz))) for _ in range(cw)] for _ in range(ch)]
-        dz = rng.choice([1, 8, 60]) << (bd - 8)
-        d = [[max(0, min(mx, v + rng.randint(-dz, dz))) for v in row] for row in c]
-        if EDGE:
-            d = [[v if rng.random() < 0.9 else mx - v for v in row] for row in c] if rng.random() < 0.5 else [row[:] for row in c]
+            c = [[max(0, min(mx, base + rs.randint(-nz, nz))) for _ in range(cw)] for _ in range(ch)]
+        dz = rs.choice([1, 8, 60]) << (bd - 8) if rs else 0
+        d = [[max(0, min(mx, v + rs.randint(-dz, dz))) for v in row] for row in c]
+        if EDGE and rs:
+            d = [[v if rs.random() < 0.9 else mx - v for v in row] for row in c] if rs.random() < 0.5 else [row[:] for row in c]
         cdef.append(c); dbl.append(d)
         usz = hdr.LoopRestorationSize[p]
         urows = lrm.count_units_in_frame(usz, lrm.round2(H, psy)); ucols = lrm.count_units_in_frame(usz, lrm.round2(W, psx))
@@ -101,6 +106,23 @@ def pack_line(row, x, n):
         if x + i < len(row):
             v |= row[x + i] << (12 * i)
     return v
+
+
+def count_plane(hdr, state, p, stats):
+    """what a plane's shape covers (from its header alone: seeds can be tried without a simulation)"""
+    sx = hdr.subsampling_x if p else 0; sy = hdr.subsampling_y if p else 0
+    cw = (hdr.MiCols * 4) >> sx; ch = (hdr.MiRows * 4) >> sy
+    pl_w = lrm.round2(hdr.UpscaledWidth, sx); pl_h = lrm.round2(hdr.FrameHeight, sy)
+    sh_stripe = 64 >> sy; so = 8 >> sy; en = hdr.FrameRestorationType[p] != 0
+    stats["planes"] += 1
+    stats["planes_off"] += not en
+    for (pp, _, _), t in state.LrType.items():
+        if pp == p and en:
+            stats["units_" + "nws"[t]] += 1
+    stats["stripes"] += (pl_h + so + sh_stripe - 1) // sh_stripe
+    stats["odd_w"] += pl_w != cw
+    stats["odd_h"] += pl_h != ch
+    stats["end_below_stripe"] += (pl_h + so) % sh_stripe == 2      # the plane's last line is a stripe's second: the line below it is clamped
 
 
 async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, stats):
@@ -274,21 +296,13 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
     missing = sum(1 for y in range(ch) for x in range(cw) if seen[y][x] != 1)
     assert missing == 0, f"{tag} plane {p} sb{sb_lines}: {missing} samples not sent out exactly once"
     stats["changed"] += sum(1 for y in range(ch) for x in range(cw) if post[p][y][x] != cdef[p][y][x])
-    stats["planes"] += 1
-    stats["planes_off"] += not en
-    for (pp, ur, uc), t in state.LrType.items():
-        if pp == p and en:
-            stats["units_" + "nws"[t]] += 1
-    stats["stripes"] += (pl_h + so + sh_stripe - 1) // sh_stripe
-    stats["odd_w"] += pl_w != cw
-    stats["odd_h"] += pl_h != ch
-    stats["end_below_stripe"] += (pl_h + so) % sh_stripe == 2      # the plane's last line is a stripe's second: the line below it is clamped
+    count_plane(hdr, state, p, stats)
 
 
 @cocotb.test()
 async def lr_stream_vs_model(dut):
     iters = int(os.environ.get("LS_ITERS", "10"))
-    rng = random.Random(int(os.environ.get("LS_SEED", "1")))
+    seed = os.environ.get("LS_SEED", "1"); rng = random.Random(int(seed))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("band_start", "in_valid", "in_line", "in_y", "row0", "pic_rows", "n_blk", "n_col", "first_band", "last_band", "bit_depth", "en", "plane",
               "ssx", "ssy", "pl_w", "pl_h", "u_log2", "u_rows", "u_cols", "lrr_rec", "out_hold"):
@@ -301,7 +315,7 @@ async def lr_stream_vs_model(dut):
     await RisingEdge(dut.clk)
     stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0, hold_clocks=0, hold_lines_max=0)
     for it in range(iters):
-        hdr, state, dbl, cdef, fmt = make_picture(rng, it)
+        hdr, state, dbl, cdef, fmt = make_picture(random.Random(f"shape {seed} {it}"), random.Random(f"samples {seed} {it}"), it)
         m = lrm.LoopRestoration(hdr, state, dbl, cdef)
         post = m.apply()
         tag = f"picture {it} {fmt} bd{hdr.BitDepth} {hdr.UpscaledWidth}x{hdr.FrameHeight} units {hdr.LoopRestorationSize}"

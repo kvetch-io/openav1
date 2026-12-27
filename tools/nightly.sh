@@ -198,12 +198,12 @@ run lr_wiener_unit     python tb/runner.py lr_wiener_tb_top test_lr_wiener   # t
 run lr_wiener_4        LW_N=4 python tb/runner.py lr_wiener_tb_top test_lr_wiener
 run lr_wiener_chroma   LW_CHROMA=1 python tb/runner.py lr_wiener_tb_top test_lr_wiener   # the chroma planes' build: no outermost tap
 run lr_sgr_ab_unit     python tb/runner.py lr_sgr_ab        # a2 / b2 of a self-guided box position vs lr_model (20,000 fuzzed boxes)
-run lr_stage_unit      LS_ITERS=40 LS_SEED=3 python tb/runner.py lr_stage_tb_top test_lr_stream   # the same stage with its boundary line store (lr_bstore) fed the deblock stage's blocks
-run lr_stream_unit     LS_ITERS=40 python tb/runner.py lr_stream   # the streaming restoration stage (Wiener, self-guided and no-restoration units) vs lr_model on made-up pictures: stripes, units, borders, bands
+run lr_stage_unit      LS_ITERS=46 LS_SEED=2364 python tb/runner.py lr_stage_tb_top test_lr_stream   # the same stage with its boundary line store (lr_bstore) fed the deblock stage's blocks
+run lr_stream_unit     LS_ITERS=40 LS_SEED=2266 python tb/runner.py lr_stream   # the streaming restoration stage (Wiener, self-guided and no-restoration units) vs lr_model on made-up pictures: stripes, units, borders, bands
 run lr_stream_edge     LS_EDGE=1 LS_TYPES=s LS_ITERS=40 LS_SEED=11 python tb/runner.py lr_stream   # self-guided units on black, white, checkerboards and halves: every parameter set, weights at the ends of their ranges
 run lr_stream_hold     LS_HOLD=0.02 LS_SEED=7 LS_ITERS=40 python tb/runner.py lr_stream   # the taker's out_hold at random: nothing lost, at most OUT_SLACK lines after it
 run lr_stream_chroma   LR_CHROMA=1 LS_FMT=420 LS_HOLD=0.01 LS_SEED=5 LS_ITERS=40 python tb/runner.py lr_stream   # the 4:2:0 chroma planes' build (SUB = 1: four samples a segment, 5 clocks a row)
-run lr_stream_c444     LR_CHROMA=2 LS_SEED=9 LS_ITERS=25 python tb/runner.py lr_stream   # the chroma build that takes every format (LUMA = 0, SUB = 0)
+run lr_stream_c444     LR_CHROMA=2 LS_SEED=9 LS_ITERS=40 python tb/runner.py lr_stream   # the chroma build that takes every format (LUMA = 0, SUB = 0)
 run lr_rate_luma       python tb/runner.py lr_stream test_lr_rate   # clocks a line by kind of unit, with limits (K60-32)
 run lr_rate_chroma     LR_CHROMA=1 python tb/runner.py lr_stream test_lr_rate
 run lf_filt_unit       python tb/runner.py lf_filt          # the deblocking sample filter of the streaming chain vs lf_model (one line across an edge)
