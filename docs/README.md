@@ -51,6 +51,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [entropy-floor.md](entropy-floor.md) | what bounds the syntax side | record of 2026-12-06; the bounds are still used, the clocks are old |
 | [mc-floor.md](mc-floor.md) | what bounds inter prediction | record of 2026-12-05, one section newer |
 | [batch8-ranking.md](batch8-ranking.md) | what limited two clips on 2026-12-04 | history; superseded by 4k60-budget.md |
+| [key-frames.md](key-frames.md) | why first frames are slow in reconstruction, and what each remedy saves | priced 2026-12-26, nothing built |
 | [recon-whatif.md](recon-whatif.md) | which reconstruction design saves most, modelled | history; the designs were built or dropped |
 
 ## The RTL as a chip

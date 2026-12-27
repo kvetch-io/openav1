@@ -1,0 +1,243 @@
+# Slow key frames: what reconstruction spends on them, and what would save it (K60-274)
+
+Status 2026-12-26: priced, nothing built. Base fba5ca2. Goal: every 4K frame within 5.5 M clocks (1/60 s at 330 MHz).
+
+## Result
+
+- On the card (image of 537943f, 165 clips) 100 of 9,980 frames take more than 5.5 M clocks. In 47 of them reconstruction's own work
+  alone is over.
+- **Six changes bring that work under the limit in all but one of them** (PierSeaSide-aom-hi-sb64 frame 0, 5.55 M). Together about
+  44 kNAND2-eq and 5.6 kbit, 1.6 % of recon_top's gates.
+- **39 of the 100 frames stay over** (36 at best). Reconstruction is not what holds those: in 19 the busiest tile engine alone needs
+  more, 17 are PierSeaSide-aom-grain frames in which reconstruction is almost idle, 3 wait.
+- **The largest single change is loading the next block's edges while the current one is predicted**: -39 % on the real-time clips.
+- **8 lanes in the predictor are the worst buy**: -3.6 %, for about 110 kNAND2-eq.
+- Once edges and add are out of the way, the **inverse transform's path** is the next limit on the high-rate clips.
+
+Recommended order: **e, c, s + k, r, edge filter, b** (letters below).
+
+## What was measured, modelled, assumed
+
+- **Measured:** the card's counters. The areas marked "synthesised" (yosys 0.52, Nangate45, small pieces on their own, 1 ns target).
+- **Modelled:** every clock saved. `tools/key_frames.py` runs the block FSM's timeline over a census of all transform blocks of a frame
+  (`tools/tx_census.py blocks`, which now also gives position, block starts, the availability flags and the coefficient count).
+- **Assumed:** the areas without the mark, and that events are always there in time.
+
+**The model against the card**, frame 0 of 65 clips: R_SETUP, R_EDGE, R_IP_W, the CfL states and R_ADD are equal, to the clock, in all 65.
+Only R_RESID differs, because the card also waits for coefficients from the tile engines there. The whole work is within 1 % in 46
+clips and within 3 % in 51; the rest (to -8.9 %) are mostly frames the engines hold up.
+
+| frame 0 | work, model | work, card | idle, card | busiest engine, card |
+|---|---:|---:|---:|---:|
+| FoodMarket2-aom-rt-ld | 11,590,703 | 11,591,020 | 180,384 | 2,298,780 |
+| TimeLapse-aom-rt-ld | 9,520,553 | 9,521,118 | 160,101 | 2,086,858 |
+| NocturneDance-aom-rt-ld | 9,306,265 | 9,306,545 | 155,718 | 1,923,256 |
+| PierSeaSide-aom-hi-sb64 | 9,104,124 | 9,523,918 | 4,939,758 | 7,177,181 |
+
+The timeline with loading ahead has no card to compare with. A second program that steps the same machine clock by clock agrees within
+1.5 % on 6,000 blocks each of three frames (candidate c alone; the timeline is the slower of the two).
+
+On inter frames only the savings of intra blocks are counted: when an inter block may start depends on motion compensation, which
+the model does not have.
+
+## Where the clocks go
+
+The real-time clips are almost only 8x8 blocks: one 8x8 luma and two 4x4 chroma transform blocks. A 4x4 takes 22 clocks for 16 samples, of
+which 4 write samples.
+
+### FoodMarket2-aom-rt-ld frame 0: 355,235 transform blocks, 355,235 predicted, 135,668 coded, blocks 118,411
+
+| mode | blocks % | samples % | edge: above / left / rest | predictor: fixed 5 / edge filter / pixels | CfL | add | all, clocks | % |
+|---|---:|---:|---|---|---:|---:|---:|---:|
+| dc | 63.6 | 36.5 | 241,002 / 963,976 / 903,760 | 1,129,700 / 225,919 / 965,864 | 0 | 327,994 | 4,758,215 | 43.2 |
+| v | 0.3 | 0.8 | 2,348 / 9,392 / 3,936 | 4,920 / 0 / 12,720 | 0 | 9,351 | 42,667 | 0.4 |
+| h | 4.8 | 9.7 | 35,116 / 140,464 / 67,684 | 84,605 / 0 / 140,944 | 0 | 161,121 | 629,934 | 5.7 |
+| dir <90 | 1.2 | 2.2 | 16,828 / 33,656 / 16,828 | 21,035 / 125,399 / 67,312 | 0 | 34,001 | 315,059 | 2.9 |
+| dir 90-180 | 4.6 | 8.3 | 32,358 / 129,432 / 64,716 | 80,895 / 365,712 / 258,864 | 0 | 132,660 | 1,064,637 | 9.7 |
+| dir >180 | 3.3 | 6.1 | 23,758 / 190,064 / 47,516 | 59,395 / 366,407 / 190,064 | 0 | 112,541 | 989,745 | 9.0 |
+| smooth | 0.3 | 2.2 | 3,888 / 15,552 / 3,676 | 4,595 / 0 / 68,992 | 0 | 17,363 | 114,066 | 1.0 |
+| paeth | 4.1 | 7.5 | 29,240 / 116,960 / 58,480 | 73,100 / 0 / 233,920 | 0 | 132,275 | 643,975 | 5.8 |
+| filter | 13.5 | 24.6 | 95,588 / 382,352 / 191,176 | 238,970 / 0 / 573,528 | 0 | 374,616 | 1,856,230 | 16.9 |
+| cfl | 4.4 | 2.0 | 15,792 / 63,168 / 63,168 | 78,960 / 15,792 / 0 | 315,840 | 48,650 | 601,370 | 5.5 |
+| all | 100.0 | 100.0 | 495,918 / 2,045,016 / 1,420,940 | 1,776,175 / 1,099,229 / 2,512,208 | 315,840 | 1,350,572 | 11,015,898 | 100.0 |
+
+| size | Y blocks % | C blocks % | clocks % | clocks a block |
+|---|---:|---:|---:|---:|
+| 4x4 | 0.0 | 64.9 | 45.4 | 22.4 |
+| 8x8 | 32.4 | 1.7 | 52.1 | 48.8 |
+| 16x16 | 0.9 | 0.1 | 2.2 | 76.0 |
+
+| newest writer of the samples read, % of predicted blocks | none | the transform block just before | this block, earlier | the block before | older |
+|---|---:|---:|---:|---:|---:|
+| left | 0.8 | 0.0 | 0.0 | 51.3 | 47.9 |
+| above | 0.8 | 0.0 | 0.0 | 0.4 | 98.9 |
+
+Blocks that read a sample of the transform block just before: 0.0 %; of the last two: 0.0 %.
+Tagged store, reads of 4: 79.6 % of the left reads hit.
+
+### PierSeaSide-aom-hi-sb64 frame 0: 187,167 transform blocks, 187,167 predicted, 181,742 coded, blocks 45,214
+
+| mode | blocks % | samples % | edge: above / left / rest | predictor: fixed 5 / edge filter / pixels | CfL | add | all, clocks | % |
+|---|---:|---:|---|---|---:|---:|---:|---:|
+| dc | 12.6 | 44.6 | 66,852 / 264,880 / 94,164 | 117,705 / 23,528 / 407,288 | 0 | 463,425 | 1,437,842 | 16.8 |
+| v | 4.9 | 2.1 | 11,024 / 46,376 / 36,444 | 45,555 / 0 / 47,504 | 0 | 73,561 | 260,464 | 3.0 |
+| h | 4.8 | 3.5 | 13,100 / 50,792 / 35,568 | 44,460 / 0 / 53,464 | 0 | 78,761 | 276,145 | 3.2 |
+| dir <90 | 4.6 | 2.1 | 21,994 / 44,728 / 34,292 | 42,865 / 179,418 / 66,856 | 0 | 70,166 | 460,319 | 5.4 |
+| dir 90-180 | 14.6 | 9.1 | 37,938 / 151,800 / 109,240 | 136,550 / 468,231 / 283,744 | 0 | 232,823 | 1,420,326 | 16.6 |
+| dir >180 | 4.5 | 3.9 | 13,696 / 108,560 / 33,972 | 42,465 / 215,156 / 120,568 | 0 | 79,133 | 613,550 | 7.2 |
+| smooth | 15.1 | 6.5 | 36,264 / 144,040 / 112,920 | 141,150 / 0 / 203,032 | 0 | 214,310 | 851,716 | 10.0 |
+| paeth | 3.6 | 1.6 | 8,232 / 33,192 / 27,324 | 34,155 / 0 / 48,712 | 0 | 52,970 | 204,585 | 2.4 |
+| filter | 21.4 | 16.6 | 62,814 / 250,104 / 160,096 | 200,120 / 0 / 393,681 | 0 | 368,244 | 1,435,059 | 16.8 |
+| cfl | 14.0 | 10.0 | 42,160 / 167,800 / 104,648 | 130,810 / 26,158 / 0 | 883,920 | 232,337 | 1,587,833 | 18.6 |
+| all | 100.0 | 100.0 | 314,074 / 1,262,272 / 748,668 | 935,835 / 912,491 / 1,624,849 | 883,920 | 1,865,730 | 8,547,839 | 100.0 |
+
+| size | Y blocks % | C blocks % | clocks % | clocks a block |
+|---|---:|---:|---:|---:|
+| 4x4 | 30.0 | 29.9 | 41.8 | 32.6 |
+| 8x8 | 14.0 | 12.9 | 31.0 | 53.8 |
+| 16x16 | 5.6 | 0.6 | 13.6 | 102.4 |
+| 32x32 | 0.4 | 0.6 | 4.1 | 190.2 |
+| 64x64 | 0.2 | 0.0 | 3.1 | 615.0 |
+| 4x8 | 0.0 | 2.1 | 2.2 | 48.8 |
+| 8x4 | 0.0 | 2.2 | 1.8 | 37.9 |
+| 8x16 | 0.6 | 0.0 | 1.1 | 79.9 |
+| 16x8 | 0.7 | 0.1 | 1.0 | 63.9 |
+
+| newest writer of the samples read, % of predicted blocks | none | the transform block just before | this block, earlier | the block before | older |
+|---|---:|---:|---:|---:|---:|
+| left | 0.9 | 18.2 | 0.0 | 42.7 | 38.3 |
+| above | 0.9 | 0.9 | 17.3 | 2.6 | 78.2 |
+
+Blocks that read a sample of the transform block just before: 19.1 %; of the last two: 27.5 %.
+Tagged store, reads of 4: 79.9 % of the left reads hit.
+
+"Edge filter" is the predictor's setup: the filter and upsampling passes, and one clock for a DC block's division.
+
+**Who wrote the neighbours.** In the real-time clips no block reads a sample of the transform block just before it: the planes alternate.
+So the next block's edges can be read while this one is worked on. In the high-rate clips 17 to 19 % do depend on it and wait.
+
+## The candidates
+
+| | what | gates, kNAND2-eq | memory |
+|---|---|---:|---|
+| a | the last written right column of every row, tagged; reads of 4, 8 or 16; the picture memory when the tag does not fit | 6 with a macro, 26 in flip-flops (assumed) | 3.2 kbit |
+| b | a column of 4 from the row store: its four line memories already answer together, only the selection is new. Needs K60-256 | 10 for the selection (synthesised), 1 for the write | 0 |
+| c | the next block's edges are loaded during prediction, CfL and add of this one. A read of a sample not written yet waits | 7 for a second set for blocks up to 16x16 and 9 for the wider read ports (synthesised), 3 for control | (flip-flops: 864 bits) |
+| d, filter | edge filter and upsampler 4 samples a clock | 6 for three more units (synthesised), 2 for routing | 0 |
+| d, Paeth 8 | | 4 (synthesised), 1 for routing | 0 |
+| d, smooth 8 | | 19 (synthesised) | 0 |
+| d, directional 8 | two more edge reads a lane | about 85 (assumed) | 0 |
+| e | the residual is added to the prediction as it leaves the predictor (and CfL); the block is written once and not read back | 2 (0.4 for the selection synthesised) | 0 |
+| s | the prediction starts 2 clocks sooner: the edge writes still in flight land before the first pixel reads them | 0 | 0 |
+| k | the V block takes the subsampled luma its U block has just loaded | 0.1 | 0 |
+| r | a block up to 16x16 is dequantised while the one before is transformed | 4 (assumed) | 5.6 kbit |
+
+For scale: the predictor is 421 kNAND2-eq, recon_top 2,775.
+
+"Add beside the next block's prediction" as first asked is not built today; only a block's take overlaps the end of the add (K60-212). e
+goes further, since the add takes no clocks of its own.
+
+### Alone
+
+Work of the frame in millions of clocks. "Over" = frames of the 100 still over if the card's idle clocks stay as they are, never
+less than the busiest engine; "at best" = the larger of work and the busiest engine.
+
+| | FoodMarket2 rt | TimeLapse rt | NocturneDance rt | PierSeaSide hi | TimeLapse hi | BoxingPractice 8x4, frames 1-8 | Sniper, frames 1-8 | work > 5.5 M | over | at best |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| today | 11.59 | 9.52 | 9.31 | 9.52 | 9.19 |  |  | 47 | 100 | 75 |
+| a: left store, reads of 4 | 10.15 (-12.4 %) | 8.27 (-13.1 %) | 8.05 (-13.5 %) | 8.95 (-6.1 %) | 8.54 (-7.1 %) | -4.6 % | -7.4 % | 28 | 78 | 58 |
+| a: reads of 8 | 10.03 (-13.5 %) | 8.16 (-14.3 %) | 7.92 (-14.9 %) | 8.88 (-6.8 %) | 8.48 (-7.7 %) | -5.4 % | -8.4 % | 27 | 73 | 57 |
+| a: reads of 16 | 10.02 (-13.6 %) | 8.15 (-14.4 %) | 7.91 (-15.0 %) | 8.86 (-6.9 %) | 8.47 (-7.9 %) | -5.6 % | -8.7 % | 27 | 73 | 57 |
+| a: reads of 4 beside the above row | 9.68 (-16.5 %) | 7.87 (-17.3 %) | 7.63 (-18.0 %) | 8.78 (-7.8 %) | 8.36 (-9.0 %) | -6.2 % | -9.7 % | 21 | 72 | 52 |
+| b: column of 4 from the row store | 10.06 (-13.2 %) | 8.23 (-13.6 %) | 8.03 (-13.7 %) | 8.90 (-6.6 %) | 8.46 (-7.9 %) | -6.6 % | -8.5 % | 27 | 74 | 57 |
+| s: start 2 clocks sooner | 10.88 (-6.1 %) | 8.94 (-6.1 %) | 8.73 (-6.2 %) | 9.30 (-2.4 %) | 8.89 (-3.2 %) | -1.4 % | -2.4 % | 42 | 94 | 70 |
+| d: edge filter 4 a clock | 11.06 (-4.6 %) | 9.20 (-3.4 %) | 9.18 (-1.4 %) | 9.13 (-4.1 %) | 8.69 (-5.4 %) | -4.0 % | -3.7 % | 39 | 88 | 67 |
+| d: Paeth 8 | 11.47 (-1.0 %) | 9.41 (-1.2 %) | 9.16 (-1.6 %) | 9.52 (-0.1 %) | 9.16 (-0.3 %) | -1.1 % | -0.5 % | 45 | 99 | 73 |
+| d: smooth 8 | 11.56 (-0.3 %) | 9.45 (-0.7 %) | 9.25 (-0.7 %) | 9.48 (-0.5 %) | 9.14 (-0.6 %) | -0.5 % | -0.3 % | 37 | 94 | 67 |
+| d: directional 8 | 11.33 (-2.2 %) | 9.37 (-1.6 %) | 9.25 (-0.6 %) | 9.39 (-1.4 %) | 8.96 (-2.5 %) | -3.3 % | -2.8 % | 39 | 87 | 67 |
+| d: 8 lanes for all | 11.18 (-3.6 %) | 9.18 (-3.6 %) | 9.02 (-3.0 %) | 9.34 (-2.0 %) | 8.88 (-3.4 %) | -5.0 % | -3.7 % | 28 | 81 | 59 |
+| e: residual added on the way out | 10.24 (-11.6 %) | 8.35 (-12.3 %) | 8.06 (-13.4 %) | 8.47 (-11.1 %) | 8.24 (-10.3 %) | -8.1 % | -9.6 % | 21 | 68 | 52 |
+| c: load ahead, any size | 7.05 (-39.1 %) | 5.74 (-39.7 %) | 5.53 (-40.5 %) | 8.14 (-14.6 %) | 7.39 (-19.6 %) | -14.2 % | -20.0 % | 12 | 52 | 45 |
+| c: load ahead, up to 16x16 | 7.06 (-39.1 %) | 5.77 (-39.4 %) | 5.54 (-40.4 %) | 8.23 (-13.6 %) | 7.46 (-18.8 %) | -13.0 % | -19.4 % | 12 | 53 | 45 |
+| k: V takes U's luma | 11.51 (-0.7 %) | 9.50 (-0.2 %) | 9.20 (-1.1 %) | 9.35 (-1.8 %) | 9.09 (-1.1 %) | -1.2 % | -1.2 % | 39 | 95 | 68 |
+| k: CfL 8 a clock | 11.59 (+0.0 %) | 9.52 (+0.0 %) | 9.31 (+0.0 %) | 9.40 (-1.3 %) | 9.11 (-0.8 %) | -1.1 % | -1.1 % | 40 | 95 | 68 |
+
+### Together, in order
+
+| | FoodMarket2 rt | TimeLapse rt | NocturneDance rt | PierSeaSide hi | TimeLapse hi | BoxingPractice 8x4, frames 1-8 | Sniper, frames 1-8 | work > 5.5 M | over | at best |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| today | 11.59 | 9.52 | 9.31 | 9.52 | 9.19 |  |  | 47 | 100 | 75 |
+| 1. c16 | 7.06 (-39.1 %) | 5.77 (-39.4 %) | 5.54 (-40.4 %) | 8.23 (-13.6 %) | 7.46 (-18.8 %) | -13.0 % | -19.4 % | 12 | 53 | 45 |
+| 2. + e | 6.38 (-45.0 %) | 5.34 (-44.0 %) | 4.99 (-46.4 %) | 7.78 (-18.3 %) | 7.18 (-21.9 %) | -19.0 % | -24.8 % | 7 | 48 | 40 |
+| 3. + s + k (V takes U's luma) | 5.99 (-48.3 %) | 5.12 (-46.2 %) | 4.68 (-49.7 %) | 7.68 (-19.4 %) | 7.06 (-23.1 %) | -20.9 % | -26.8 % | 6 | 47 | 39 |
+| 4. + r (next block dequantised, up to 16x16) | 5.97 (-48.5 %) | 5.10 (-46.4 %) | 4.59 (-50.6 %) | 5.90 (-38.0 %) | 5.90 (-35.8 %) | -21.4 % | -31.0 % | 3 | 44 | 37 |
+| 5. + edge filter 4 | 5.45 (-53.0 %) | 4.80 (-49.5 %) | 4.47 (-52.0 %) | 5.62 (-41.0 %) | 5.58 (-39.3 %) | -25.2 % | -34.3 % | 2 | 40 | 36 |
+| 6. + b | 5.08 (-56.1 %) | 4.57 (-52.0 %) | 4.23 (-54.5 %) | 5.55 (-41.8 %) | 5.49 (-40.2 %) | -26.4 % | -35.5 % | 1 | 39 | 36 |
+| 7. + Paeth 8 | 4.97 (-57.2 %) | 4.46 (-53.1 %) | 4.09 (-56.0 %) | 5.54 (-41.8 %) | 5.48 (-40.4 %) | -27.3 % | -35.9 % | 1 | 39 | 36 |
+| 8. + smooth 8 | 4.93 (-57.5 %) | 4.39 (-53.9 %) | 4.03 (-56.7 %) | 5.54 (-41.8 %) | 5.47 (-40.4 %) | -27.4 % | -36.0 % | 1 | 39 | 36 |
+| 9. + directional 8, V 16 | 4.67 (-59.7 %) | 4.23 (-55.6 %) | 3.96 (-57.5 %) | 5.41 (-43.1 %) | 5.27 (-42.7 %) | -30.6 % | -38.7 % | 0 | 38 | 36 |
+
+### Step 6 with one thing changed
+
+| | FoodMarket2 rt | TimeLapse rt | NocturneDance rt | PierSeaSide hi | TimeLapse hi | BoxingPractice 8x4, frames 1-8 | Sniper, frames 1-8 | work > 5.5 M | over | at best |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| today | 11.59 | 9.52 | 9.31 | 9.52 | 9.19 |  |  | 47 | 100 | 75 |
+| 6 without c | 7.71 (-33.5 %) | 6.62 (-30.5 %) | 6.35 (-31.8 %) | 7.86 (-17.5 %) | 7.40 (-19.4 %) | -19.4 % | -21.7 % | 12 | 53 | 45 |
+| 6 without e | 5.48 (-52.7 %) | 4.61 (-51.6 %) | 4.57 (-50.9 %) | 6.05 (-36.5 %) | 5.66 (-38.4 %) | -21.3 % | -31.3 % | 2 | 42 | 36 |
+| 6 without r | 5.11 (-55.9 %) | 4.60 (-51.7 %) | 4.33 (-53.5 %) | 7.59 (-20.4 %) | 6.87 (-25.2 %) | -25.7 % | -30.9 % | 4 | 44 | 37 |
+| 6 without the filter | 5.55 (-52.1 %) | 4.80 (-49.6 %) | 4.35 (-53.3 %) | 5.82 (-38.9 %) | 5.79 (-36.9 %) | -22.8 % | -32.4 % | 3 | 42 | 37 |
+| 6 with c for any size | 5.08 (-56.2 %) | 4.56 (-52.2 %) | 4.23 (-54.5 %) | 5.52 (-42.0 %) | 5.47 (-40.5 %) | -26.8 % | -35.7 % | 1 | 39 | 36 |
+| 6 with r for any size | 5.08 (-56.1 %) | 4.57 (-52.0 %) | 4.23 (-54.5 %) | 5.53 (-41.9 %) | 5.49 (-40.3 %) | -26.5 % | -35.6 % | 1 | 39 | 36 |
+| 6 with the left store instead of b | 5.14 (-55.6 %) | 4.59 (-51.8 %) | 4.24 (-54.5 %) | 5.55 (-41.7 %) | 5.50 (-40.1 %) | -26.2 % | -35.4 % | 2 | 39 | 36 |
+| 6 with forwarding | 5.08 (-56.1 %) | 4.57 (-52.0 %) | 4.23 (-54.5 %) | 5.54 (-41.9 %) | 5.48 (-40.4 %) | -26.5 % | -35.7 % | 1 | 39 | 36 |
+| 6, edge filter beside the pixels | 4.78 (-58.7 %) | 4.42 (-53.6 %) | 3.97 (-57.4 %) | 5.49 (-42.4 %) | 5.43 (-40.9 %) | -27.7 % | -36.9 % | 0 | 39 | 36 |
+| 6, residuals free (a bound) | 4.40 (-62.0 %) | 3.62 (-61.9 %) | 3.55 (-61.8 %) | 3.95 (-58.5 %) | 3.64 (-60.4 %) | -29.0 % | -45.0 % | 0 | 37 | 36 |
+
+What the last table says:
+
+- **c cannot be left out**: without it the frames take 1.5 to 2.6 M clocks more.
+- **r is worth nothing on the real-time clips and 1.4 to 2 M on the high-rate ones.** Without it they stop at the residual path (PierSeaSide 0:
+  6.9 M clocks one block after the other). K60-218 looked at it and did not need it: prediction was slower then.
+- **Reads of 8 or 16, loading ahead beyond 16x16, and catching samples from the write bus are not worth building.**
+- **a and b are equal in clocks.** b forgets nothing (a's tag fits in 74 to 95 % of the reads) and needs no fallback.
+
+## Order
+
+1. **e**, first because it is small, self-contained and takes the add off the picture memory's read port, which makes c simpler.
+2. **c**, the largest step. The block registers split in two: the block being loaded, the block being predicted.
+3. **s and k**, a few lines each.
+4. **r**.
+5. **Edge filter, 4 a clock.**
+6. **b**, once the row store is the source (K60-256).
+
+Stop and measure after 2: the card's counters then decide whether 4 or 5 comes next. Not recommended: a, smooth 8, directional 8. Paeth 8 is
+cheap and worth 1 % on the real-time clips; keep it in reserve.
+
+## Risks
+
+- **The clock.** b adds a selection behind the row store's outputs, which are close to the limit there (docs/no-fb0.md). c puts more words
+  behind the predictor's edge reads.
+- **c and state that follows the block:** the CfL limits (`max_luma_w/h`), the flags of decoded blocks, inter-intra, palette. Each must
+  move with the right one of the two blocks.
+- **e when the residual is late:** the prediction then waits for it, as R_RESID does today.
+- **Overlap with K60-256:** so far that branch changes dec_top only. e and c change recon_top's frame memory port.
+
+## Frames that stay over after step 6
+
+| frame | work | + today's idle | busiest engine |
+|---|---:|---:|---:|
+| PierSeaSide-aom-hi-sb64 0 | 5.55 M | 10.49 M | 7.18 M |
+| TimeLapse-aom-hi-sb64 0 | 5.49 M | 7.03 M | 5.99 M |
+| Crosswalk-aom-hi-sb64 0 | 4.89 M | 6.76 M | 5.44 M |
+| PierSeaSide-aom-hi-sb64 1 | 4.80 M | 7.30 M | 5.56 M |
+| TimeLapse-svt-p8-crf35 0 | 4.04 M | 8.05 M | 9.79 M |
+
+The idle clocks will change when reconstruction is faster; by how much the model cannot say.
+
+## Repeat it
+
+    python3 tools/tx_census.py blocks <clip.ivf> <prefix> --last 0
+    python3 tools/key_frames.py check  <prefix> 0 --card <recon csv>
+    python3 tools/key_frames.py census <prefix> 0
+    python3 tools/key_frames.py price  <prefix>:0 ... --card-dir <dir> --out all.json
+    python3 tools/key_frames.py table  all.json ; python3 tools/key_frames.py over all.json --card-dir <dir>
