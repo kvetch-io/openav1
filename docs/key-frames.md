@@ -381,4 +381,24 @@ B's own CfL or palette state, lossless blocks and segments need no rule: the loa
 To measure, not argue: how often the loader and the filter chain meet in one bank of the row store (78,411 reads on FoodMarket2 before l), and
 how often each of rules 5, 6, 8 and 11 holds the loader back (a counter each, printed; a suite that is named above fails if its count is 0).
 
-**Limits** for l and t together: recon_top 2.30 ns before wires (it stands at 2.280), +50 kNAND2 (it stands at 2,209).
+**Rule 13: two protections, and which of them holds with l.** Motion compensation of an earlier block cannot be under way when a load starts, for two
+reasons, each enough by itself today:
+
+1. the loader's own rule: `tx_drained` and the slot's `blk_ready_q` in `ld_can`;
+2. the queue's order: every inter block has transform events, they wait at the head until its prediction has landed, and an intra block
+   behind it becomes the head only after them.
+
+So the loader's rule is redundant today. Measured on 31fc4c4: without `tx_drained` in the loader and at the take, and with an intra block ready
+at once, dec_inter_lr and dec_host_inter pass with the same counts and the assertion is silent; with the wait of the transform events for
+`blk_ready_q` gone as well it fires in dec_inter_lr (block (8,128), plane 0).
+
+With l, B is not the head, so reason 2 does not speak of B itself. It still holds by way of A: A is loaded only as an intra block whose events before
+it have left the queue, so every block before A's has landed; A's block has no motion compensation, and between A and B lies at
+most B's own block record. That is an argument which leans on rules 3 and 11 (no search past a superblock start, none past an A that is
+not a plain intra block); break one of them and it falls. Reason 1 does not lean on them, therefore it stays, asked for B's slot. The assertion checks
+B's slot too.
+
+**Limits** for l and t together: +50 kNAND2 (recon_top stands at 2,209), the whole block SAME in tools/chip_check.py, and by part (worse of two
+numberings, before wires): recon_top's own logic and ipred each at most 2.25 ns, a path between two parts counted for both; a part more than 0.10 ns
+slower than on 34139cd is looked at even below that. On 34139cd: inside recon_top's own logic 2.023, from it into the warp set-up 2.165, ipred 2.139.
+The whole block's worst path (2.300) lies in the motion compensation filter.
