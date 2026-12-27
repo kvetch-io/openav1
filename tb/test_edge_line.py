@@ -42,7 +42,8 @@ async def edge_line_vs_model(dut):
     setting = 0
     for sb128 in (0, 1):
         for ssy in (0, 1):
-            g0 = 16 * setting; setting += 1                  # each setting its own groups: nothing stale from the last one
+            base = [32 * setting, 16 * setting, 16 * setting]; setting += 1   # each setting its own groups, nothing stale from the
+            # last one; over the settings both halves of the picture (chroma has half luma's groups)
             mem = {}                                         # (parity, plane, group) -> [4 lanes]
             last_par = {}                                    # (plane, group) -> parity written last
             pend = []                                        # (due edge, sel, group as read, lane)
@@ -72,7 +73,7 @@ async def edge_line_vs_model(dut):
                     continue
                 w = None; w2 = None; dut.we_b.value = 0
                 if rng.random() < 0.6:
-                    pl = rng.randrange(3); g = g0 + rng.randrange(XG); y = rand_line(pl)
+                    pl = rng.randrange(3); g = base[pl] + rng.randrange(XG); y = rand_line(pl)
                     if rng.random() < 0.3:
                         lane = rng.randrange(4); be = 1 << lane; x = 4 * g + lane        # a single-sample write
                     else:
@@ -92,7 +93,7 @@ async def edge_line_vs_model(dut):
                 # writes above are luma or absent: often on the same group parity as a luma write of the cycle
                 w3 = None; w4 = None; dut.we_c.value = 0; dut.we_d.value = 0
                 if (w is None or w[0] == 0) and rng.random() < 0.5:
-                    pl = rng.randrange(1, 3); g = (w[1] if w and rng.random() < 0.5 else g0 + rng.randrange(XG)); y = rand_line(pl)
+                    pl = rng.randrange(1, 3); g = base[pl] + (w[1] - base[0] if w and rng.random() < 0.5 else rng.randrange(XG)); y = rand_line(pl)
                     be = rng.randrange(1, 16)
                     data = [rng.randrange(1 << PW) for _ in range(4)]
                     dut.we_c.value = 1; dut.be_c.value = be; dut.wplane_c.value = pl; dut.wx_c.value = 4 * g; dut.wy_c.value = y
@@ -106,7 +107,7 @@ async def edge_line_vs_model(dut):
                 # chroma plane when the lane is idle; never with a 4-wide write to the same class
                 wide = []; dut.we16.value = 0
                 if w is None and rng.random() < 0.4:
-                    pl = 0 if w3 is not None else rng.randrange(3); gb = g0 + 4 * rng.randrange(XG // 4); y = rand_line(pl)
+                    pl = 0 if w3 is not None else rng.randrange(3); gb = base[pl] + 4 * rng.randrange(XG // 4); y = rand_line(pl)
                     be16 = rng.choice([0xFFFF, rng.randrange(1, 1 << 16), 0xF << (4 * rng.randrange(4)), 0x00FF, 0x0FF0])
                     d16 = [rng.randrange(1 << PW) for _ in range(16)]
                     dut.we16.value = 1; dut.be16.value = be16; dut.wplane16.value = pl; dut.wx16.value = 4 * gb + rng.randrange(16); dut.wy16.value = y
@@ -114,7 +115,7 @@ async def edge_line_vs_model(dut):
                     wide = [(pl, gb + q, y, (be16 >> (4 * q)) & 15, d16[4 * q:4 * q + 4]) for q in range(4)]
                     stats["wide"] += 1; stats["wide_kept"] += 1 if is_last(pl, y, sb128, ssy) else 0
                 if rng.random() < 0.7:
-                    pl = rng.randrange(3); g = g0 + rng.randrange(XG); y = rand_line(pl); lane = rng.randrange(4)
+                    pl = rng.randrange(3); g = base[pl] + rng.randrange(XG); y = rand_line(pl); lane = rng.randrange(4)
                     dut.re.value = 1; dut.rplane.value = pl; dut.rx.value = 4 * g + lane; dut.ry.value = y
                     sel = 1 if is_last(pl, y, sb128, ssy) else 0
                     key = (par(pl, y, sb128, ssy), pl, g)
