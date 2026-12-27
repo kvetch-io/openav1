@@ -5,12 +5,17 @@ Checked every clock against the ranges alone:
              nothing begun after the row is done; `owed` whenever something is under way, and not for long when nothing is
   a lane     its bytes, each once, in order, still until taken, none in the first 8 clocks, none after the row is done (which may be at once); end of stream after the last, not before
   turns      a lane with room for a line waits for no more than a burst of each other lane and one
-  errors     a read answered with an error ends the lane after the words before it; err_rd a clock later
+  asking     and once it has the bus, an offer comes within the clocks of a round of the lanes
+  errors     a lane that ended with an error asks for nothing more. A read answered with an error ends the lane after the words before it; err_rd a clock later
   registers  three writes a lane in any order, some twice; a lane that lacks one, a length or a range too large, and a write while a row
              runs, are refused, each with err_reg in its clock, and change nothing
   ends       a tile that takes only some of its bytes; a start with reads of the row before under way; soft resets (the memory then
              forgets its answers, as axi_rd_guard makes it look)
   reuse      as soon as the row is done and `owed` is low the bench fills the tiles' memory with junk: no later read may touch it
+  directed   (test `corners`) every length of one bit in every lane; a register written in the clock of a row_done while no row runs is
+             emptied with the rest; every lane alone: its bytes with a fixed gap between two words, and with an
+             error at once; a row done with the whole queue
+             unanswered; with TF_LONG=1 (test `long_tile`) tiles of 128 to 200 KB to their last read
   pace       a lane nobody takes bytes from fills its buffer to the last whole line
 Env: TF_ROWS (default 300), TF_SEED, TF_NL, TF_BUFW (the build's). TF_CHK=1: the bench does not look at where the reads go, so that a
 fault shows whether tb/tile_range_chk.sv does."""
@@ -23,6 +28,7 @@ from cocotb.triggers import ReadOnly, RisingEdge, Timer
 NL, BUFW = int(os.environ.get("TF_NL") or 8), int(os.environ.get("TF_BUFW") or 32)
 LOOK = os.environ.get("TF_CHK") != "1"
 TOP, LIMIT = 1 << 40, 1 << 26
+GAP = 1                                                        # clocks without a byte between two words of the buffer
 # P(arready), P(a beat), clocks to the answer
 MEMS = [(1, 1, 1), (0.5, 0.5, 5), (1, 1, 120), (0.05, 0.9, 10), (0.9, 0.08, 3), (1, 1, 600)]
 
@@ -38,7 +44,7 @@ class Tile:
         s.bad = n >= LIMIT or addr + n > TOP or lack is not None
         s.lo = addr & ~7
         s.hi = s.lo if s.bad or n == 0 else (addr + n + 7) & ~7
-        s.next, s.got, s.end, s.passed = s.lo, 0, 0 if s.bad else n, 0      # next: the beat not asked for yet; end: bytes that will come; passed: bursts of others while this one had room for one
+        s.next, s.got, s.end, s.passed, s.idle, s.dead = s.lo, 0, 0 if s.bad else n, 0, 0, None      # next: the beat not asked for yet; end: bytes that will come; passed: bursts of others while this one had room for one
 
 
 class Bench:
@@ -129,9 +135,16 @@ class Bench:
                 if y and y is not x and y.next < y.hi and y.end == y.n and (y.next - y.lo) // 8 - ((y.addr & 7) + y.got) // 8 <= BUFW - 8:
                     y.passed += 1
                     assert y.passed <= NL + 1, f"the lane at {y.lo:x} has room for a line, and {y.passed} bursts of others went first"
+            assert x.dead is None or s.t - x.dead <= 3, f"a read at {a:x} for a lane that ended with an error"
             x.next += 8 * n; x.passed = 0
             room = BUFW + ((x.addr & 7) + x.got) // 8 + 1                                       # a word leaves the buffer when its first byte is offered
             assert (x.next - x.lo) // 8 <= room, f"{(x.next - x.lo) // 8} words asked for, room for {room}"
+        if LOOK and not s.done and start is None:
+            for l, y in enumerate(s.tiles):
+                can = y and s.since > NL + 1 and not now and len(s.bus) < NL * BUFW // 8 - 1 and y.next < y.hi and y.end == y.n
+                y_room = can and (y.next - y.lo) // 8 - ((y.addr & 7) + y.got) // 8 - (s.hold[l] is not None) <= BUFW - 8     # the word on offer has left the buffer
+                if y: y.idle = y.idle + 1 if y_room else 0
+                assert not y or y.idle <= 3 * NL + 6, f"the lane at {y.lo:x} has had room for a line for {y.idle} clocks of a free bus"
         under = len(s.bus) + (now is not None)
         owed = int(d.owed.value)
         assert owed or not under, "reads under way and owed is low"
@@ -166,7 +179,7 @@ class Bench:
             if x is None: s.stat["late_beats"] += 1
             s.stat["beats"] += 1
             if bad and x is not None and x.end == x.n and start is None and not rst and not done and not s.done:
-                x.end = max(0, beat - x.addr); x.n = -1; s.bad_beat = True; s.stat["bus_errors"] += 1
+                x.end = max(0, beat - x.addr); x.n = -1; x.dead = s.t; s.bad_beat = True; s.stat["bus_errors"] += 1
             burst[1] += 8; burst[2] -= 1
             if burst[2] == 0: s.bus.pop(0)
         if now and s.offer is None: s.offer_row = s.stat["rows"]
@@ -246,7 +259,85 @@ async def rows(dut):
             if s.free and rng.random() < 0.1: break
     st = s.stat
     assert all(st[k] > n // 50 for k in ("refused", "writes_refused", "bus_errors", "late_beats", "starts_owed", "resets", "junked", "filled")), st
-    dut._log.info(f"OK: {st}")
+    ok(dut, st)
+
+
+COUNTS = {}
+
+
+def ok(dut, n):
+    """tb/features.py --ok reads the log's last OK line: it has the counts of the tests before it too."""
+    COUNTS.update(n); dut._log.info(f"OK: {COUNTS}")
+
+
+async def begin(dut):
+    s = Bench(dut, 1); s.p_take = [0] * NL; s.mem = MEMS[0]
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    dut.rst.value = 1; dut.start.value = dut.row_done.value = dut.w_en.value = dut.rvalid.value = 0      # the test before may have left a row running
+    for _ in range(3): await RisingEdge(dut.clk)
+    await Timer(1, "ns"); await s.clock(rst=True)
+    return s
+
+
+async def run(s, limit=20000):
+    """To the last byte of every tile of the row."""
+    t0 = s.t
+    while any(x and x.got < x.end for x in s.tiles):
+        await s.clock()
+        assert s.t - t0 < limit, "stuck"
+
+
+@cocotb.test(skip="TF_TRACE" in os.environ)
+async def corners(dut):
+    s = await begin(dut); n = dict(powers=0, emptied=0, alone=0, dead=0, queue=0)
+    for k in range(3, 26):                                                                      # a length of one bit: not taken for none before its first read
+        row = [Tile((l + 1) << 27, 1 << k, 0) for l in range(NL)]
+        await s.load(row); await s.clock(start=row)
+        for _ in range(4 * NL + 8): await s.clock()
+        await s.clock(done=True); n["powers"] += 1
+    for l in range(NL):                                                                         # written in the clock of a row_done: gone
+        for w in range(3):
+            x = Tile((l + 1) << 20, 40, 0); v = [x.addr & 0xFFFFFFFF, x.addr >> 32, x.n]
+            await s.clock(done=True, wr=(l, w, v[w]))
+            for q in range(3):
+                if q != w: await s.clock(wr=(l, q, v[q]))
+            x = Tile(x.addr, x.n, 0, w); row = [x if j == l else None for j in range(NL)]
+            await s.clock(start=row)
+            for _ in range(NL + 6): await s.clock()
+            await s.clock(done=True); n["emptied"] += 1
+    s.p_take = [1] * NL; gaps = set()
+    for l in range(NL):                                                                         # alone, taken at once: 8 bytes in 9 clocks
+        x = Tile((l + 1) << 20, 200, 1000); row = [x if j == l else None for j in range(NL)]
+        await s.load(row); await s.clock(start=row)
+        while x.got == 0: await s.clock()
+        t0 = s.t; await run(s); gaps.add(s.t - t0 - 199)
+        await s.clock(); await s.clock(done=True); n["alone"] += 1
+    assert gaps == {24 * GAP}, f"clocks lost between the 25 words of a tile, by lane: {gaps}"
+    for l in range(NL):                                                                         # its first beat is an error: no second line
+        row = [Tile((l + 1) << 20, 16 * BUFW, 1000) if j == l else None for j in range(NL)]
+        await s.load(row); s.p_bad = 1; await s.clock(start=row)
+        for _ in range(3 * BUFW + 2 * NL + 20): await s.clock()
+        s.p_bad = 0; await s.clock(done=True); n["dead"] += 1
+    s.p_take = [0] * NL; s.mem = (1, 1, 3000)                                                   # nothing answered, all asked for
+    row = [Tile((l + 1) << 20, 16 * BUFW, 0) for l in range(NL)]
+    await s.load(row); await s.clock(start=row)
+    for _ in range(4 * NL * BUFW // 8 + 2 * NL): await s.clock()
+    assert len(s.bus) == NL * BUFW // 8, f"{len(s.bus)} bursts under way"
+    await s.clock(done=True); s.mem = MEMS[0]; s.p_take = [1] * NL
+    row = [Tile(((l + 1) << 20) + 4096, 300, 1000) for l in range(NL)]
+    await s.load(row); await s.clock(start=row); await run(s); await s.clock(done=True); n["queue"] += 1
+    ok(dut, n)
+
+
+@cocotb.test(skip=os.environ.get("TF_LONG") != "1")
+async def long_tile(dut):
+    s = await begin(dut); s.p_take = [1] * NL
+    row = [Tile(((l + 1) << 24) + 5 * l, (1 << 17) + s.rng.randrange(70000), 1 << 20) for l in range(NL)]
+    await s.load(row); await s.clock(start=row); await run(s, 400000)
+    for _ in range(3): await s.clock()
+    assert all(x.next == x.hi for x in s.tiles)
+    await s.clock(done=True)
+    ok(dut, dict(long_bytes=sum(x.n for x in row)))
 
 
 @cocotb.test(skip="TF_TRACE" not in os.environ)

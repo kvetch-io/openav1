@@ -179,7 +179,8 @@ def solver_model(a, out):
     s += "".join(f"  assign see_{k} = {k};\n" for k in outs if not re.search(rf"assign\s+see_{k}\b", body))
     s += ("" if re.search(r"assign\s+ok\b", body) else "  assign ok = 1'b1;\n") + "endmodule\n"
     (out / "chk.v").write_text(s)
-    yosys("read_rtlil mut.il\nread_verilog -sv chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_nordff" + ("; memory_map" if a.map_mem else "") + "; async2sync\n"
+    # memory_collect: chk.v may have an array of its own, and setundef breaks a read port that is not collected (open-fpga-flow, cases/enx.v)
+    yosys("read_rtlil mut.il\nread_verilog -sv chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_collect; memory_nordff" + (f"; memory_map r:SIZE<={a.map_mem}" if a.map_mem else "") + "; async2sync\n"
           "setundef -undriven -zero; opt -fast; dffunmap; splitcells t:$dff; opt_clean -purge\nwrite_smt2 -wires chk.smt2\n", out / "smt.log")
     # Yosys' text has a function of the state for every signal; Query below writes them out a state at a time
     decl, defs, nxt, rom = {}, {}, {}, collections.defaultdict(list)
@@ -399,7 +400,7 @@ def main():
     p.add_argument("--limit", type=float, default=4, help="a run is hung after this many times the clean run's time, plus 10 s")
     p.add_argument("--depth", type=int, default=16); p.add_argument("--reset-clocks", type=int, default=2)
     p.add_argument("--solve-limit", type=float, default=60); p.add_argument("--keep-smt", action="store_true"); p.add_argument("--no-solve", action="store_true")
-    p.add_argument("--map-mem", action="store_true", help="the solver gets the memories as flip-flops (yosys' SMT2 writer stops with an assertion on some)")
+    p.add_argument("--map-mem", type=int, default=0, metavar="N", help="the solver gets memories of up to N words as flip-flops: for a block where yosys' SMT2 writer sees a loop through an array")
     p.add_argument("--again", action="store_true", help="same netlist and build, only the faults the bench missed last time")
     p.add_argument("--solve-only", action="store_true", help="no bench run: the solver on the faults missed last time")
     p.add_argument("--ids", help="only these faults, e.g. 3,17"); p.add_argument("--tag", default="")
