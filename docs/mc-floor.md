@@ -528,6 +528,7 @@ It does not trim the margin of whole-sample blocks, so its reads and beats are h
 |---|---|---|
 | mc_filt, HW8 = 2 | 2.308 ns, 525.0 kNAND2 | 2.195 ns, 532.0 kNAND2 |
 | mc_lane (its own mc_filt in it) | 2.278 ns, 593.0 kNAND2 | 2.238 ns, 606.0 kNAND2 |
+| recon_top (all of it, 73f1169 against 615ae42) | 2.301 ns, 2,407 kNAND2 | 2.254 ns, 2,445 kNAND2 |
 
 **Why 64 x 64 and not always 32 x 32.** No memory: the 72 x 72 patch is there for the ordinary 64 x 64 prediction, and the SRAM bits of
 `mc_filt` and `mc_lane` are the same before and after. Gates: an estimated 3 kNAND2 at most (the fit comparison and one more bit in
