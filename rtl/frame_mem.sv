@@ -13,10 +13,11 @@
 // by construction of the stage schedule (rows in flight are disjoint).
 // A real design puts this in DRAM behind a cache with the picture banked by x mod 4; this module is the
 // sim/FPGA-BRAM stand-in.
-module frame_mem #(
+module frame_mem
+  import px_pkg::*;
+#(
     parameter int FBX = 9,
     parameter int FBY = 9,
-    parameter int PW = 12,
     parameter int NRD = 1,
     parameter int NWR = 1
 ) (

@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, Timer
 
@@ -211,7 +212,7 @@ async def one_plane(dut, hdr, pre, post, plane, sb_lines, ydir, tag, stats, forc
             for k in range(4 * n4):
                 if 4 * c4 + k >= W:
                     continue
-                got = (v >> (12 * k)) & 0xFFF
+                got = (v >> (PW * k)) & PMASK
                 seen[y][4 * c4 + k] += 1
                 if sr and (4 * c4 + k >= up_w or y >= pl_h):  # outside the upscaled picture: nothing reads it, the model only pads it
                     continue

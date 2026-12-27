@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
@@ -30,7 +31,7 @@ def blk_of(plane_rows, y, x):
     for l in range(4):
         row = plane_rows[y + l]
         for c in range(4):
-            v |= row[x + c] << (12 * (4 * l + c))
+            v |= row[x + c] << (PW * (4 * l + c))
     return v
 
 
@@ -111,7 +112,7 @@ async def one_plane(dut, hdr, pre, post, plane, sb_lines, tag, stats):
             assert 0 <= y < H and 0 <= c < len(cols), f"{tag} plane {plane}: block ({c}, row {r}) of the band at line {y0} is outside the plane"
             for l in range(4):
                 for k in range(4):
-                    got = (v >> (12 * (4 * l + k))) & 0xFFF
+                    got = (v >> (PW * (4 * l + k))) & PMASK
                     exp = post[plane][y + l][4 * c + k]
                     assert got == exp, (f"{tag} plane {plane} sb{sb_lines}: sample ({y + l}, {4 * c + k}) = {got}, model {exp} "
                                         f"(pre-filter {pre[plane][y + l][4 * c + k]}; block column {c}, row {r} of the band at line {y0})")

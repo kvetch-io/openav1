@@ -1673,7 +1673,7 @@ module recon_top
         left_lim = have_bl ? lim_l2 : lim_l1;
     end
     logic [6:0]  above_px, left_px;
-    logic [95:0] pal_cols;
+    logic [8*px_pkg::PW-1:0] pal_cols;
     always_comb begin
         sub_x = (t.plane != 2'd0) && hdr.ssx;
         sub_y = (t.plane != 2'd0) && hdr.ssy;
@@ -2179,7 +2179,7 @@ module recon_top
                 // pm_idx holds the index for (px_i, px_j) issued last cycle
                 if (px_valid) begin
                     fb2_we = 1'b1; fb2_x = FBX'(t.x + PXW'(px_j)); fb2_y = FBY'(t.y + PXW'(px_i));
-                    fb2_wdata = pal_cols[12 * pm_idx +: 12];
+                    fb2_wdata = 12'(pal_cols[px_pkg::PW * pm_idx +: px_pkg::PW]);
                 end
             end
             R_EDGE: begin

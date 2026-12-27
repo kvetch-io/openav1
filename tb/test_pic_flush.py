@@ -6,6 +6,7 @@ PF_RATE=<width>: no checks of content; clocks of a 64-line row of that width in 
 import os
 import random
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ReadOnly, RisingEdge, Timer
 
@@ -17,7 +18,7 @@ SPEEDS = [FAST, (0.7, 0.12, 1, 20, 0, 0), (0.9, 0.8, 30, 90, 0, 0), (0.05, 0.9, 
 
 
 def sample(p, y, x):
-    return ((x * 0x9E37 + y * 0x79B9 + p * 0x1F123) * 0x5851F42D >> 11) & 0xFFF
+    return ((x * 0x9E37 + y * 0x79B9 + p * 0x1F123) * 0x5851F42D >> 11) & PMASK
 
 
 class Bench:
@@ -51,10 +52,10 @@ class Bench:
             rr = rng.random() < s.p_rd
             d.awready.value = ar; d.wready.value = wr; d.bvalid.value = b; d.berr.value = bad; d.rd_rdy.value = rr
             q = s.pipe.pop(0)
-            if q is None: d.rd_data.value = rng.getrandbits(96)
+            if q is None: d.rd_data.value = rng.getrandbits(8 * PW)
             else:
                 p, y, x = q; v = s.line(p, y)
-                d.rd_data.value = (v >> 12 * x) & (1 << 96) - 1
+                d.rd_data.value = (v >> PW * x) & (1 << 8 * PW) - 1
             await ReadOnly()
             s.done += int(d.done.value)
             rd = (int(d.rd_plane.value), int(d.rd_y.value), int(d.rd_x.value)) if int(d.rd_re.value) else None
@@ -102,7 +103,7 @@ class Bench:
         if k not in s.lines:
             if len(s.lines) > 400: s.lines.clear()
             v = 0
-            for x in reversed(range(s.w[p] + 15 & ~7)): v = v << 12 | sample(p, y, x)
+            for x in reversed(range(s.w[p] + 15 & ~7)): v = v << PW | sample(p, y, x)
             s.lines[k] = v
         return s.lines[k]
 

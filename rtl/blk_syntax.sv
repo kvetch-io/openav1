@@ -6,6 +6,7 @@
 // contexts from blk_ctx. A block with a palette is held (pal_hold) after its record is complete until
 // blk_ack, which says that a colour-map slot is free for the next one (pal_syntax keeps four, K60-213).
 module blk_syntax
+  import px_pkg::*;
   import cdf_map_pkg::*;
   import blk_tables_pkg::*;
   import tx_tables_pkg::*;
@@ -42,9 +43,9 @@ module blk_syntax
     output logic        pal_hold,
     // palette: neighbour palettes in, this block's palette out (to blk_ctx), colour map read port
     input  logic [3:0]  a_pal_y, l_pal_y, a_pal_uv, l_pal_uv,
-    input  logic [95:0] a_col_y, l_col_y, a_col_u, l_col_u,
+    input  logic [8*PW-1:0] a_col_y, l_col_y, a_col_u, l_col_u,
     output logic [3:0]  w_pal_y, w_pal_uv,
-    output logic [95:0] w_col_y, w_col_u,
+    output logic [8*PW-1:0] w_col_y, w_col_u,
     input  logic [1:0]  pm_slot,              // the colour-map slot read
     input  logic        pm_plane,
     input  logic [5:0]  pm_x, pm_y,
@@ -463,7 +464,7 @@ module blk_syntax
     // ---------------------------------------------------------------- palette sub-decoder
     logic        pal_clr, pal_start_mi, pal_start_tok, pal_done_mi, pal_done_tok;
     logic [3:0]  pal_y, pal_uv;
-    logic [95:0] col_y, col_u, col_v;
+    logic [8*PW-1:0] col_y, col_u, col_v;
     logic        pq_go, pq_nx; logic [CDF_AW-1:0] pq_addr; logic [3:0] pq_n; logic [1:0] pq_kind;
     logic [PXW-1:0] rem_w, rem_h;
     logic [7:0]  os_w, os_h;                     // onscreen block dims (luma pixels)
@@ -1783,7 +1784,7 @@ module blk_syntax
                     blk_rec.sh <= (is_inter_b && motion_mode == 2'd1) ? rec_sh_t'(obmc)
                                 : (is_inter_b && motion_mode == 2'd2) ? rec_sh_t'({184'd0, ls_rec})
                                 : is_inter_b ? rec_sh_t'({104'd0, cmv_intra ? 304'd0 : cmv})   // someUseIntra: one unit with the block's own motion
-                                : (pal_y != 4'd0 || pal_uv != 4'd0) ? rec_sh_t'({120'd0, col_y, col_u, col_v}) : '0;
+                                : (pal_y != 4'd0 || pal_uv != 4'd0) ? rec_sh_t'({(408-24*PW)'(0), col_y, col_u, col_v}) : '0;
                     blk_rec.r <= br; blk_rec.c <= bc; blk_rec.bsize <= bs; blk_rec.skip <= skip; blk_rec.seg <= seg;
                     blk_rec.lossless <= lossless; blk_rec.has_chroma <= hc; blk_rec.ymode <= is_inter_b ? imode : {1'b0, ymode}; blk_rec.uvmode <= uvmode;
                     blk_rec.angle_y <= ang_y; blk_rec.angle_uv <= ang_uv; blk_rec.cfl_u <= cfl_u; blk_rec.cfl_v <= cfl_v;

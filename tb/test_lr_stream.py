@@ -13,6 +13,7 @@ import random
 import types
 
 import cocotb
+from px import PMASK, PW
 import cocotb.utils
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, Timer
@@ -78,7 +79,7 @@ def pack_line(row, x, n):
     v = 0
     for i in range(n):
         if x + i < len(row):
-            v |= row[x + i] << (12 * i)
+            v |= row[x + i] << (PW * i)
     return v
 
 
@@ -129,9 +130,9 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
             for i in range(4):
                 yy = b - 2 + i
                 if 0 <= yy < ch:
-                    v |= pack_line(dbl[p][yy], c4 * 4, segw) << (96 * i)
+                    v |= pack_line(dbl[p][yy], c4 * 4, segw) << (8 * PW * i)
                 else:
-                    v |= rng.getrandbits(96) << (96 * i)       # never a line of the picture: must not be used
+                    v |= rng.getrandbits(8 * PW) << (8 * PW * i)       # never a line of the picture: must not be used
             dut.bl_rd.value = v
     mon = cocotb.start_soon(monitor()); st = cocotb.start_soon(stores())
     async def send_blocks(row0p, nb, last_b, first_b, blocks, wgap):
@@ -150,7 +151,7 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
                     if rdy:
                         break
                 if rng.random() < wgap:
-                    dut.wr_valid.value = 0; dut.wr_blk.value = rng.getrandbits(192)
+                    dut.wr_valid.value = 0; dut.wr_blk.value = rng.getrandbits(16 * PW)
                     await RisingEdge(dut.clk); await Timer(2, "ns")
         dut.wr_valid.value = 0
         await ClockCycles(dut.clk, 4); await Timer(2, "ns")
@@ -160,7 +161,7 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
         # short bands whose two rows are the rows around boundaries 1 .. 4
         per = 16 >> sy; off = 2 >> sy
         for k in range(1, 5):
-            await send_blocks(per * k - off - 1, 2, True, True, lambda c, r: rng.getrandbits(192), 0.0)
+            await send_blocks(per * k - off - 1, 2, True, True, lambda c, r: rng.getrandbits(16 * PW), 0.0)
     sh = 12 if sy else 16
     for row0 in range(0, hdr.MiRows, band):
         row1 = min(row0 + band, hdr.MiRows)
@@ -182,7 +183,7 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
             def blk(c, r, y0=y0):
                 v = 0
                 for l in range(4):
-                    v |= pack_line(dbl[p][y0 + 4 * r + l], c * 4, 4) << (48 * l)
+                    v |= pack_line(dbl[p][y0 + 4 * r + l], c * 4, 4) << (4 * PW * l)
                 return v
             await send_blocks(row0 >> sy, n_blk, last, first, blk, rng.choice([0.0, 0.2]))
             stats["store_blocks"] += cols * len(range(0 if first else -2, n_blk if last else n_blk - 2))
@@ -227,7 +228,7 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
             for k in range(4 * n4):
                 if 4 * c4 + k >= cw:
                     continue
-                got = (v >> (12 * k)) & 0xFFF
+                got = (v >> (PW * k)) & PMASK
                 exp = post[p][y][4 * c4 + k]
                 assert got == exp, (f"{tag} plane {p} sb{sb_lines}: sample ({y}, {4 * c4 + k}) = {got}, model {exp} (cdef {cdef[p][y][4 * c4 + k]}; "
                                     f"plane {pl_w}x{pl_h} of {cw}x{ch}, unit {usz}, band lines {ya}..{yb - 1})")

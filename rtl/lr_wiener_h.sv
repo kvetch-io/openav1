@@ -1,5 +1,6 @@
 // Wiener loop restoration, horizontal pass of one line (see rtl/lr_wiener_pkg.sv).
 module lr_wiener_h
+  import px_pkg::*;
   import lr_wiener_pkg::*;
 #(
     parameter int LUMA = 1,                  // 0: a chroma plane's build, whose c0 is always 0 (lr_wiener_pkg)
@@ -10,7 +11,7 @@ module lr_wiener_h
     input  logic                  v_in,
     input  logic [3:0]            bd,
     input  logic [20:0]           coef,        // the horizontal filter's c0, c1, c2
-    input  logic [(N+6)*12-1:0]   px,          // source samples x - 3 .. x + N + 2
+    input  logic [(N+6)*PW-1:0]   px,          // source samples x - 3 .. x + N + 2
     output logic                  v_out,
     output logic [N*WIW-1:0]      out          // N signed intermediates
 );
@@ -30,8 +31,8 @@ module lr_wiener_h
         for (int l = 0; l < N; l++) begin
             logic signed [13:0] d [0:2]; logic signed [21:0] s; logic signed [19:0] v;
             for (int t = 0; t < 3; t++)
-                d[t] = 14'(px[(l + t) * 12 +: 12]) + 14'(px[(l + 6 - t) * 12 +: 12]) - 14'({px[(l + 3) * 12 +: 12], 1'b0});
-            pa[l] <= 21'({px[(l + 3) * 12 +: 12], 7'd0}) + 21'(c0) * 21'(d[0]);
+                d[t] = 14'(px[(l + t) * PW +: PW]) + 14'(px[(l + 6 - t) * PW +: PW]) - 14'({px[(l + 3) * PW +: PW], 1'b0});
+            pa[l] <= 21'({px[(l + 3) * PW +: PW], 7'd0}) + 21'(c0) * 21'(d[0]);
             pb[l] <= 21'(c1) * 21'(d[1]) + 21'(c2) * 21'(d[2]);
             s = 22'(pa[l]) + 22'(pb[l]) + (bd12 ? 22'sd16 : 22'sd4);
             v = bd12 ? 20'(s >>> 5) : 20'(s >>> 3);

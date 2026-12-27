@@ -10,6 +10,7 @@
 // Stages: taps selected by direction; constrain() times the tap weight and the min / max over the present taps;
 // three partial sums; the sum, rounding and clamp.
 module cdef_row
+  import px_pkg::*;
   import cdef_pkg::*;
 #(
     parameter int N = 8
@@ -17,14 +18,14 @@ module cdef_row
     input  logic                    clk,
     input  logic                    rst,
     input  logic                    v_in,
-    input  logic [5*(N+4)*12-1:0]   nb,
+    input  logic [5*(N+4)*PW-1:0]   nb,
     input  logic [5*(N+4)-1:0]      nbok,
     input  logic [2:0]              dr,
     input  logic [11:0]             pri, sec,
     input  logic [4:0]              adjp, adjs,
     input  logic                    priodd,
     output logic                    v_out,
-    output logic [N*12-1:0]         out
+    output logic [N*PW-1:0]         out
 );
     localparam int NC = N + 4;
     // constrain() as a one's complement number: the value is constrain_s + (its sign bit); the adders of stage D take the
@@ -72,31 +73,31 @@ module cdef_row
     // left out; and the centre is in the min / max already, so it moves neither. One tap value serves the terms and
     // both trees (K60-146 run 18: no presence bits, no separate max / min tap banks).
     logic        vB;
-    logic [11:0] tB  [0:N-1][0:11];
-    logic [11:0] ctrB [0:N-1];
+    logic [PW-1:0] tB  [0:N-1][0:11];
+    logic [PW-1:0] ctrB [0:N-1];
     logic [11:0] priB, secB; logic [4:0] adjpB, adjsB; logic prioddB;
-    logic [11:0] tB_c  [0:N-1][0:11];
+    logic [PW-1:0] tB_c  [0:N-1][0:11];
     always_comb
         for (int l = 0; l < N; l++)
             for (int ti = 0; ti < 12; ti++) begin
-                logic [11:0] t; logic ok;
+                logic [PW-1:0] t; logic ok;
                 t = '0; ok = 1'b0;
                 case (dr)                                   // constant offsets in every arm: an 8-way mux per tap
-                    3'd0: begin t = nb[(int'(TAP[0][ti]) + l) * 12 +: 12]; ok = nbok[int'(TAP[0][ti]) + l]; end
-                    3'd1: begin t = nb[(int'(TAP[1][ti]) + l) * 12 +: 12]; ok = nbok[int'(TAP[1][ti]) + l]; end
-                    3'd2: begin t = nb[(int'(TAP[2][ti]) + l) * 12 +: 12]; ok = nbok[int'(TAP[2][ti]) + l]; end
-                    3'd3: begin t = nb[(int'(TAP[3][ti]) + l) * 12 +: 12]; ok = nbok[int'(TAP[3][ti]) + l]; end
-                    3'd4: begin t = nb[(int'(TAP[4][ti]) + l) * 12 +: 12]; ok = nbok[int'(TAP[4][ti]) + l]; end
-                    3'd5: begin t = nb[(int'(TAP[5][ti]) + l) * 12 +: 12]; ok = nbok[int'(TAP[5][ti]) + l]; end
-                    3'd6: begin t = nb[(int'(TAP[6][ti]) + l) * 12 +: 12]; ok = nbok[int'(TAP[6][ti]) + l]; end
-                    default: begin t = nb[(int'(TAP[7][ti]) + l) * 12 +: 12]; ok = nbok[int'(TAP[7][ti]) + l]; end
+                    3'd0: begin t = nb[(int'(TAP[0][ti]) + l) * PW +: PW]; ok = nbok[int'(TAP[0][ti]) + l]; end
+                    3'd1: begin t = nb[(int'(TAP[1][ti]) + l) * PW +: PW]; ok = nbok[int'(TAP[1][ti]) + l]; end
+                    3'd2: begin t = nb[(int'(TAP[2][ti]) + l) * PW +: PW]; ok = nbok[int'(TAP[2][ti]) + l]; end
+                    3'd3: begin t = nb[(int'(TAP[3][ti]) + l) * PW +: PW]; ok = nbok[int'(TAP[3][ti]) + l]; end
+                    3'd4: begin t = nb[(int'(TAP[4][ti]) + l) * PW +: PW]; ok = nbok[int'(TAP[4][ti]) + l]; end
+                    3'd5: begin t = nb[(int'(TAP[5][ti]) + l) * PW +: PW]; ok = nbok[int'(TAP[5][ti]) + l]; end
+                    3'd6: begin t = nb[(int'(TAP[6][ti]) + l) * PW +: PW]; ok = nbok[int'(TAP[6][ti]) + l]; end
+                    default: begin t = nb[(int'(TAP[7][ti]) + l) * PW +: PW]; ok = nbok[int'(TAP[7][ti]) + l]; end
                 endcase
-                tB_c[l][ti] = ok ? t : nb[(2 * NC + l + 2) * 12 +: 12];
+                tB_c[l][ti] = ok ? t : nb[(2 * NC + l + 2) * PW +: PW];
             end
     always_ff @(posedge clk) begin
         vB <= v_in && !rst;
         for (int l = 0; l < N; l++) begin
-            ctrB[l] <= nb[(2 * NC + l + 2) * 12 +: 12];
+            ctrB[l] <= nb[(2 * NC + l + 2) * PW +: PW];
             for (int ti = 0; ti < 12; ti++) tB[l][ti] <= tB_c[l][ti];
         end
         priB <= pri; secB <= sec; adjpB <= adjp; adjsB <= adjs; prioddB <= priodd;
@@ -106,19 +107,19 @@ module cdef_row
     // primary taps go on unweighted, stage D weights their sums); min / max
     logic        vC, prioddC;
     logic signed [12:0] termC [0:N-1][0:11];
-    logic [11:0] ctrC [0:N-1], mnC [0:N-1], mxC [0:N-1];
+    logic [PW-1:0] ctrC [0:N-1], mnC [0:N-1], mxC [0:N-1];
     logic signed [12:0] termC_c [0:N-1][0:11];
-    logic [11:0] mnC_c [0:N-1], mxC_c [0:N-1];
-    function automatic logic [11:0] max13(input logic [11:0] v [0:11], input logic [11:0] ctr);
-        logic [11:0] l1 [0:5]; logic [11:0] l2 [0:2]; logic [11:0] a, b;
+    logic [PW-1:0] mnC_c [0:N-1], mxC_c [0:N-1];
+    function automatic logic [PW-1:0] max13(input logic [PW-1:0] v [0:11], input logic [PW-1:0] ctr);
+        logic [PW-1:0] l1 [0:5]; logic [PW-1:0] l2 [0:2]; logic [PW-1:0] a, b;
         for (int k = 0; k < 6; k++) l1[k] = (v[2 * k] > v[2 * k + 1]) ? v[2 * k] : v[2 * k + 1];
         for (int k = 0; k < 3; k++) l2[k] = (l1[2 * k] > l1[2 * k + 1]) ? l1[2 * k] : l1[2 * k + 1];
         a = (l2[0] > l2[1]) ? l2[0] : l2[1];
         b = (l2[2] > ctr) ? l2[2] : ctr;
         max13 = (a > b) ? a : b;
     endfunction
-    function automatic logic [11:0] min13(input logic [11:0] v [0:11], input logic [11:0] ctr);
-        logic [11:0] l1 [0:5]; logic [11:0] l2 [0:2]; logic [11:0] a, b;
+    function automatic logic [PW-1:0] min13(input logic [PW-1:0] v [0:11], input logic [PW-1:0] ctr);
+        logic [PW-1:0] l1 [0:5]; logic [PW-1:0] l2 [0:2]; logic [PW-1:0] a, b;
         for (int k = 0; k < 6; k++) l1[k] = (v[2 * k] < v[2 * k + 1]) ? v[2 * k] : v[2 * k + 1];
         for (int k = 0; k < 3; k++) l2[k] = (l1[2 * k] < l1[2 * k + 1]) ? l1[2 * k] : l1[2 * k + 1];
         a = (l2[0] < l2[1]) ? l2[0] : l2[1];
@@ -148,7 +149,7 @@ module cdef_row
     // adders and the four per-tap weight muxes of stage C fewer, the same sum)
     logic        vD;
     logic signed [17:0] partD [0:N-1][0:2];
-    logic [11:0] ctrD [0:N-1], mnD [0:N-1], mxD [0:N-1];
+    logic [PW-1:0] ctrD [0:N-1], mnD [0:N-1], mxD [0:N-1];
     logic signed [17:0] priD_c [0:N-1];
     function automatic logic signed [17:0] pairsum(input logic signed [12:0] x, y);     // of two one's complement terms
         pairsum = 18'(x) + 18'(y) + 18'(signed'({1'b0, x[12]})) + 18'(signed'({1'b0, y[12]}));
@@ -172,17 +173,17 @@ module cdef_row
     end
 
     // ---- stage E: the sum, rounding and the clamp to the taps' range
-    function automatic logic [11:0] cdef_out(input int l);
+    function automatic logic [PW-1:0] cdef_out(input int l);
         logic signed [17:0] total;
         logic signed [18:0] v;
         total = partD[l][0] + partD[l][1] + partD[l][2];
         v = 19'(signed'({7'b0, ctrD[l]})) + ((19'sd8 + 19'(total) - (total < 0 ? 19'sd1 : 19'sd0)) >>> 4);
         if (v < 19'(signed'({7'b0, mnD[l]}))) cdef_out = mnD[l];
         else if (v > 19'(signed'({7'b0, mxD[l]}))) cdef_out = mxD[l];
-        else cdef_out = 12'(v);
+        else cdef_out = PW'(v);
     endfunction
     always_ff @(posedge clk) begin
         v_out <= vD && !rst;
-        for (int l = 0; l < N; l++) out[l * 12 +: 12] <= cdef_out(l);
+        for (int l = 0; l < N; l++) out[l * PW +: PW] <= cdef_out(l);
     end
 endmodule

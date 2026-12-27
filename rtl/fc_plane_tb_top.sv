@@ -3,6 +3,7 @@
 // the row store (loaded by the test, one band at a time) + fc_plane. The luma directions for a chroma plane's CDEF
 // are answered by the test. tb/test_fc_plane.py.
 module fc_plane_tb_top
+  import px_pkg::*;
   import syn_pkg::*;
   import lr_pkg::*;
 #(
@@ -34,7 +35,7 @@ module fc_plane_tb_top
     output logic [6:0]  dw_info,
     input  logic        out_hold,
     output logic        out_valid,
-    output logic [95:0] out_line,
+    output logic [8*PW-1:0] out_line,
     output logic [1:0]  out_n4,
     output logic [CW-1:0] out_col,
     output logic signed [8:0] out_y,
@@ -42,7 +43,7 @@ module fc_plane_tb_top
     input  logic        bm_we,
     input  logic [5:0]  bm_row,
     input  logic [CW-1:0] bm_col,
-    input  logic [191:0] bm_data,
+    input  logic [16*PW-1:0] bm_data,
     // mode info writes
     input  logic        blk_we,
     input  logic [MIW-1:0] blk_r, blk_c,
@@ -84,8 +85,8 @@ module fc_plane_tb_top
     assign blk_busy = m_bb[0]; assign tx_busy = m_tb[0]; assign rd_info = m_info[plane]; assign txr_sz = m_tx[plane];
     assign rd2_skip = m_sk[0]; assign cdr_val = m_cd[0]; assign lrr_rec = m_lr[plane];     // (a chroma plane's CDEF asks for neither)
     localparam int RW = $clog2(NBMAX);
-    logic [191:0] bmem [1 << (CW + RW)];
-    logic         bk_re; logic [5:0] bk_row; logic [CW-1:0] bk_col; logic [191:0] bk_data;
+    logic [16*PW-1:0] bmem [1 << (CW + RW)];
+    logic         bk_re; logic [5:0] bk_row; logic [CW-1:0] bk_col; logic [16*PW-1:0] bk_data;
     always_ff @(posedge clk) begin
         if (bm_we) bmem[{bm_col, bm_row[RW-1:0]}] <= bm_data;
         if (bk_re) bk_data <= bmem[{bk_col, bk_row[RW-1:0]}];

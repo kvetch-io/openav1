@@ -15,6 +15,7 @@
 // A column is read only when reconstruction has finished it (lim_all, lim_col: docs/column-chain.md): a band starts with its first superblock
 // and may wait at any superblock's edge.
 module lf_feed
+  import px_pkg::*;
   import blk_tables_pkg::*;
   import tx_tables_pkg::*;
   import syn_pkg::*;
@@ -43,12 +44,12 @@ module lf_feed
     output logic            bk_re,
     output logic [5:0]      bk_row,
     output logic [CW-1:0]   bk_col,
-    input  logic [191:0]    bk_data,
+    input  logic [16*PW-1:0]    bk_data,
     input  logic            bk_hold = 1'b0,  // the request of this clock is not taken: ask again
     // to lf_stream
     output logic            in_valid,
     input  logic            in_ready,
-    output logic [191:0]    in_blk,
+    output logic [16*PW-1:0]    in_blk,
     output logic [7:0]      in_vpar,         // {size class, level} of the left edge, level 0 = not filtered (rtl/lf_edge.sv)
     output logic [7:0]      in_hpar
 );
@@ -81,7 +82,7 @@ module lf_feed
     // ---------------------------------------------------------------- queue of blocks with their mode info
     logic [EW-1:0]   q_e [2];
     logic [7:0]      q_p [2];                       // the band above's entry of the block's column (read with the request)
-    logic [191:0]    q_b [2];
+    logic [16*PW-1:0]    q_b [2];
     logic [5:0]      q_r [2];
     logic [CW:0]     q_c [2];
     logic            q_h;                           // head index

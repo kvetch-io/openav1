@@ -12,10 +12,11 @@
 // Word = one aligned group of four samples, 4 x 16-bit lanes in a 72-bit URAM word (a sample in the low 12 bits
 // of its lane; the lane is two URAM bytes, so the lane write enables are byte-write enables; byte 8 unused). Address = plane base +
 // y * (W/4) + x/4 with W = 1 << FBX: plane 0 holds (1 << FBY) rows, planes 1 and 2 (4:2:0) a quarter each.
-module frame_mem_uram #(
+module frame_mem_uram
+  import px_pkg::*;
+#(
     parameter int FBX = 9,
     parameter int FBY = 9,
-    parameter int PW = 12,
     parameter int FRAME_WIN = 0,                            // 0: the whole picture; N: a window of N superblock rows
     parameter int SB128 = 0                                 // 1: the window's slots hold 128-line superblock rows (sb128 streams; twice the words)
 ) (
@@ -101,7 +102,7 @@ module frame_mem_uram #(
     // t+1 and is visible to the reads issued in t+1 (sampled at the end of t+1, performed mid t+2); a read issued
     // in the same cycle as a write to the same word sees the old data: the same ordering as the one-cycle version.
     // phase = 1 at E_a, 0 at E_b (from the clock generator).
-    // The RAM: 72-bit words, 9 bytes of 8 bits; lane l = bytes 2l, 2l+1 (bits 16l .. 16l+15, sample in the low 12),
+    // The RAM: 72-bit words, 9 bytes of 8 bits; lane l = bytes 2l, 2l+1 (bits 16l .. 16l+15, sample in the low PW),
     // byte 8 unused. Vivado's inference accepts UltraRAM only for full-word no-change writes (probed 2026-10-13:
     // read-first and per-byte enables are both "invalid write mode"), but the URAM288 primitive has byte-write
     // enables, so synthesis instantiates the primitives directly (below) and simulation uses the behavioural model;
@@ -220,6 +221,17 @@ module frame_mem_uram #(
             ka_en = g_grp[k / GS].pr_en[0] && (((NU > 1) ? SW'(g_grp[k / GS].pr_addr[0] >> 12) : '0) == SW'(k)); ka_addr = g_grp[k / GS].pr_addr[0][11:0];
             kb_en = g_grp[k / GS].pr_en[1] && (((NU > 1) ? SW'(g_grp[k / GS].pr_addr[1] >> 12) : '0) == SW'(k)); kb_addr = g_grp[k / GS].pr_addr[1][11:0];
         end
+`ifdef CHIP
+        // the chip flow: a word is the four samples and nothing else, 4 PW bits with an enable a sample (synth/chip/chip_ram_2rw.sv), the UltraRAM's timing
+        logic [4*PW-1:0] ca_q, cb_q;
+        chip_ram_2rw #(.PW(PW)) u (.clk(clk2x), .en_a(ka_en), .wr_a(g_grp[k / GS].pr_wr[0]), .addr_a(ka_addr), .be_a(g_grp[k / GS].pr_be[0]), .d_a(g_grp[k / GS].wq_d_g[0]), .oce_a(!ph2), .q_a(ca_q),
+                                   .en_b(kb_en), .wr_b(g_grp[k / GS].pr_wr[1]), .addr_b(kb_addr), .be_b(g_grp[k / GS].pr_be[1]), .d_b(g_grp[k / GS].wq_d_g[1]), .oce_b(!ph2), .q_b(cb_q));
+        always_comb begin
+            a_dout[k] = '0; b_dout[k] = '0;
+            for (int l = 0; l < 4; l++) begin a_dout[k][16*l +: 16] = 16'(ca_q[PW*l +: PW]); b_dout[k][16*l +: 16] = 16'(cb_q[PW*l +: PW]); end
+        end
+        logic unused_u; assign unused_u = ^{ka_bwe, kb_bwe, ka_d, kb_d};
+`else
         URAM288 #(
             .CASCADE_ORDER_A("NONE"), .CASCADE_ORDER_B("NONE"), .OREG_A("TRUE"), .OREG_B("TRUE"), .REG_CAS_A("FALSE"), .REG_CAS_B("FALSE"),
             .BWE_MODE_A("PARITY_INDEPENDENT"), .BWE_MODE_B("PARITY_INDEPENDENT"), .EN_AUTO_SLEEP_MODE("FALSE"),
@@ -238,6 +250,7 @@ module frame_mem_uram #(
             .CAS_OUT_RDACCESS_A(), .CAS_OUT_RDACCESS_B(), .CAS_OUT_RDB_WR_A(), .CAS_OUT_RDB_WR_B(), .CAS_OUT_SBITERR_A(), .CAS_OUT_SBITERR_B(),
             .DBITERR_A(), .DBITERR_B(), .SBITERR_A(), .SBITERR_B(), .RDACCESS_A(), .RDACCESS_B()
         );
+`endif
     end
 `else
     logic [71:0] mem [0:NWORD-1];

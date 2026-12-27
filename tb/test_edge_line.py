@@ -14,7 +14,7 @@ from cocotb.triggers import RisingEdge, ReadOnly, Timer
 
 FBX = int(os.environ.get("FBX", "9"))
 FBY = int(os.environ.get("FBY", "9"))
-PW = 12
+from px import PW
 
 
 def lg_h(plane, sb128, ssy):

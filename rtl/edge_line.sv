@@ -10,10 +10,11 @@
 // Since K60-139 a reconstruction write may be an aligned run of 16 samples (we16): the memories are four sets by
 // column phase x[3:2], as the frame memory's banks are, so the run's four groups go to one word of each set. Until
 // then there were two sets by x[2], enough for the two neighbouring groups a cycle could write.
-module edge_line #(
+module edge_line
+  import px_pkg::*;
+#(
     parameter int FBX = 9,
-    parameter int FBY = 9,
-    parameter int PW = 12
+    parameter int FBY = 9
 ) (
     input  logic            clk,
     input  logic            sb128,

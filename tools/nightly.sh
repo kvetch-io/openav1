@@ -179,6 +179,7 @@ run cdef_dir_unit      OK_NEED=blocks:4000,var0:300 python tb/runner.py cdef_dir
 # the frame memories against a Python picture (tb/test_frame_mem_uram.py): the double-pumped UltraRAM
 # of the final picture, and the simulation model with its ports 16 samples wide (K60-139)
 run frame_mem_unit     FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=1 python tb/runner.py frame_mem_uram test_frame_mem_uram
+run frame_mem_chip     FM_CHIP=1 FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=1 python tb/runner.py frame_mem_uram test_frame_mem_uram   # the chip flow's: words of four samples (K60-247)
 run frame_mem_model    FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=3 python tb/runner.py frame_mem test_frame_mem_uram
 run cdef_stream_unit   OK_NEED=changed:90000,chroma_runs:8 TS_IVF="$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf" python tb/runner.py cdef_stream   # the streaming CDEF stage (luma) vs cdef_model, band by band
 run cdef_stream_inter  OK_NEED=changed:140000,skipped8:900 TS_CDEF_VEC="$PWD/tb/vectors/cdef_stream_inter" python tb/runner.py cdef_stream   # six inter frames of our own streams (tools/gen_filter_vectors.py): unfiltered blocks

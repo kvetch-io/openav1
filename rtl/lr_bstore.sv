@@ -5,34 +5,35 @@
 //   frame uses super-resolution): line segments column by column, wr_last on a column's last line, the tag
 //   {boundary k modulo 4, line 0 .. 3}. The store counts the segment columns from band_start.
 //   Read: boundary bl_k at 4x4 column bl_col, the first column of a segment of 8 samples (4 in a horizontally
-//   subsampled plane); one clock later the lines B - 2, B - 1, B, B + 1 of the segment, line i at bits i * 96.
+//   subsampled plane); one clock later the lines B - 2, B - 1, B, B + 1 of the segment, line i at bits i * 8 PW.
 // Four boundaries are kept (bl_k modulo 4). In a band of 128 lines restoration reads boundaries k and k + 1 while the
 // deblock stage of the same band writes into k, k + 1 and k + 2 (the two lines above k + 2 are final by then), so
 // three are alive at once; the deblock stage must not be a band ahead of restoration's reads.
 // Lines that were never written (outside the picture) read as whatever the memory holds: lr_stream does not use them.
-// Memory: four memories (one a line) of 96 bits (48 with SUB) by {boundary, segment column}. A plane has at most 1 << (CW - 1)
+// Memory: four memories (one a line) of 8 samples (4 with SUB) by {boundary, segment column}. A plane has at most 1 << (CW - 1)
 // segment columns: CW is log2 of the most 4x4 columns of a plane (fc_top, dec_top FCW = FBX - 2) and a segment is two
 // of them, or one of a plane half as wide (ssx); the upscaled picture of super-resolution fits the same frame memory.
 module lr_bstore
+  import px_pkg::*;
   import syn_pkg::*;
 #(
     parameter int CW = 10,                   // log2 of the most 4x4 columns of the (luma) plane
-    parameter int SUB = 0                    // 1: the plane is always subsampled (ssx = 1): a segment is 4 samples, 48 bits a line
+    parameter int SUB = 0                    // 1: the plane is always subsampled (ssx = 1): a segment is 4 samples, 4 PW bits a line
 ) (
     input  logic            clk,
     input  logic            rst,
     input  logic            ssx,             // segments of one 4x4 column (else two)
     input  logic            band_start,
     input  logic            wr_valid,
-    input  logic [95:0]     wr_line,
+    input  logic [8*PW-1:0]     wr_line,
     input  logic [8:0]      wr_tag,
     input  logic            wr_last,
     input  logic [SBW:0]    bl_k,
     input  logic [CW-1:0]   bl_col,
-    output logic [383:0]    bl_rd
+    output logic [32*PW-1:0]    bl_rd
 );
-    localparam int LW = (SUB != 0) ? 48 : 96;
-    if (SUB != 0) begin : g_sub logic unused_hi; assign unused_hi = ^wr_line[95:48]; end
+    localparam int LW = (SUB != 0) ? 4*PW : 8*PW;
+    if (SUB != 0) begin : g_sub logic unused_hi; assign unused_hi = ^wr_line[8*PW-1:4*PW]; end
     logic [CW-1:0] w_seg;
     logic [CW-2:0] r_seg;
     assign r_seg = ssx ? bl_col[CW-2:0] : bl_col[CW-1:1];
@@ -47,7 +48,7 @@ module lr_bstore
             if (wr_valid && wr_tag[1:0] == 2'(l)) mem[{wr_tag[3:2], w_seg[CW-2:0]}] <= wr_line[LW-1:0];
             q <= mem[{bl_k[1:0], r_seg}];
         end
-        assign bl_rd[96 * l +: 96] = 96'(q);
+        assign bl_rd[8*PW * l +: 8*PW] = (8*PW)'(q);
     end endgenerate
 `ifndef SYNTHESIS
     always_ff @(posedge clk) if (SUB != 0 && !rst && wr_valid && !ssx) $fatal(1, "lr_bstore: an 8-sample segment in a store of 4");

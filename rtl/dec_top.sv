@@ -4,6 +4,7 @@
 // fb2. Software supplies the parsed headers (hdr_t / rec_hdr_t / lf_hdr_t / cdef_hdr_t), the CDF defaults and the tile
 // bytes, pulses frame_start before the first tile and waits for frame_done; h_buf selects the picture the host reads.
 module dec_top
+  import px_pkg::*;
   import cdf_map_pkg::*;
   import syn_pkg::*;
 #(
@@ -157,7 +158,7 @@ module dec_top
     input  logic [1:0]        fl_plane,
     input  logic [FBX-1:0]    fl_x,
     input  logic [FBY-1:0]    fl_y,
-    output logic [95:0]       fl_rdata8,           // {the group at fl_x + 4, the group at fl_x}, lane 0 lowest
+    output logic [8*PW-1:0]   fl_rdata8,           // {the group at fl_x + 4, the group at fl_x}, lane 0 lowest
     // frame-state sideband (rtl/frame_state_w.sv): finished rows for dec_host's sideband DMA + its read port
     // frame-state loader (rtl/fs_load.sv, stage B): the segment map and the CDF rows from the reference slot's areas
     input  logic              ld_start,
@@ -189,8 +190,8 @@ module dec_top
     input  logic [1:0]        h_plane,
     input  logic [FBX-1:0]    h_x,
     input  logic [FBY-1:0]    h_y,
-    output logic [11:0]       h_rdata,
-    output logic [47:0]       h_rdata4,            // the four samples of h_x's aligned group, lane 0 lowest
+    output logic [PW-1:0]     h_rdata,
+    output logic [4*PW-1:0]   h_rdata4,            // the four samples of h_x's aligned group, lane 0 lowest
     output logic              h_ok                 // the host read sampled at the last edge was served (the UltraRAM shares a slot)
 );
     logic ts_done, tx_ack, pm_plane;
@@ -355,21 +356,21 @@ module dec_top
     logic [31:0] rc_perf_val;
     logic [3:0] cdr_val; logic cd_rd_skip;
 
-    logic fb_re; logic [1:0] fb_plane; logic [FBX-1:0] fb_x; logic [FBY-1:0] fb_y; logic [11:0] fb_rdata;
-    logic fb2_we; logic [1:0] fb2_plane; logic [FBX-1:0] fb2_x; logic [FBY-1:0] fb2_y; logic [11:0] fb2_wdata;
-    logic fb4_we; logic [1:0] fb4_plane; logic [FBX-1:0] fb4_x; logic [FBY-1:0] fb4_y; logic [47:0] fb4_wdata, fb_rdata4;
+    logic fb_re; logic [1:0] fb_plane; logic [FBX-1:0] fb_x; logic [FBY-1:0] fb_y; logic [PW-1:0] fb_rdata;
+    logic fb2_we; logic [1:0] fb2_plane; logic [FBX-1:0] fb2_x; logic [FBY-1:0] fb2_y; logic [PW-1:0] fb2_wdata;
+    logic fb4_we; logic [1:0] fb4_plane; logic [FBX-1:0] fb4_x; logic [FBY-1:0] fb4_y; logic [4*PW-1:0] fb4_wdata, fb_rdata4;
     // the residual add's reads and writes of an aligned run of 16 samples (K60-139)
-    logic fb_r16; logic [191:0] fb_rdata16;                   // fb_rdata*: the row store's answers (fc_rstore, below)
+    logic fb_r16; logic [16*PW-1:0] fb_rdata16;                   // fb_rdata*: the row store's answers (fc_rstore, below)
 `ifndef SYNTHESIS
-    logic [11:0] fb0_rdata; logic [47:0] fb0_rdata4; logic [191:0] fb0_rdata16;   // the same reads answered by the reference
+    logic [PW-1:0] fb0_rdata; logic [4*PW-1:0] fb0_rdata4; logic [16*PW-1:0] fb0_rdata16;   // the same reads answered by the reference
 `endif
     logic [SBW-1:0] fb2_free;                                               // superblock rows of the picture that are in DRAM (assigned with the window holds, below)
-    logic fb16_we; logic [1:0] fb16_plane; logic [FBX-1:0] fb16_x; logic [FBY-1:0] fb16_y; logic [191:0] fb16_wdata; logic [15:0] fb16_be;
+    logic fb16_we; logic [1:0] fb16_plane; logic [FBX-1:0] fb16_x; logic [FBY-1:0] fb16_y; logic [16*PW-1:0] fb16_wdata; logic [15:0] fb16_be;
     logic [3:0] fb4_be; logic mc_unsup;
     // the chroma lane's two write streams (recon_top / mc_lane, K60-105): the second is the next group of the first's line
-    logic fb4c_we, fb4d_we; logic [1:0] fb4c_plane; logic [FBX-1:0] fb4c_x, fb4d_x; logic [FBY-1:0] fb4c_y; logic [47:0] fb4c_wdata, fb4d_wdata; logic [3:0] fb4c_be;
-    logic fb4b_we; logic [1:0] fb4b_plane; logic [FBX-1:0] fb4b_x; logic [FBY-1:0] fb4b_y; logic [47:0] fb4b_wdata;   // reconstruction's second 4-wide write of a cycle
-    logic fb_edge, el_sel, el_sel1; logic [11:0] el_rdata; logic [47:0] el_rdata4;   // intra edge reads from the unfiltered last-line copy (edge_line)
+    logic fb4c_we, fb4d_we; logic [1:0] fb4c_plane; logic [FBX-1:0] fb4c_x, fb4d_x; logic [FBY-1:0] fb4c_y; logic [4*PW-1:0] fb4c_wdata, fb4d_wdata; logic [3:0] fb4c_be;
+    logic fb4b_we; logic [1:0] fb4b_plane; logic [FBX-1:0] fb4b_x; logic [FBY-1:0] fb4b_y; logic [4*PW-1:0] fb4b_wdata;   // reconstruction's second 4-wide write of a cycle
+    logic fb_edge, el_sel, el_sel1; logic [PW-1:0] el_rdata; logic [4*PW-1:0] el_rdata4;   // intra edge reads from the unfiltered last-line copy (edge_line)
     logic mi_blk_we, mi_blk_busy, mi_tx_we, mi_tx_busy; logic [MIW-1:0] mi_blk_r, mi_blk_c, mi_tx_row, mi_tx_col; logic [5:0] mi_blk_bw4, mi_blk_bh4;
     mi_lf_t mi_blk_data; logic [1:0] mi_tx_plane; logic [4:0] mi_tx_w4, mi_tx_h4, mi_tx_sz;
     logic mi_cd_clr, mi_cd_we; logic [SBW-1:0] mi_cd_row64, mi_cd_col64; logic [3:0] mi_cd_mask; logic [2:0] mi_cd_idx;
@@ -378,6 +379,15 @@ module dec_top
     // engines only while reconstruction is idle
     hdr_t hdr_rc;
     always_comb begin hdr_rc = hdr; hdr_rc.mi_col_start = rc_col_start; hdr_rc.mi_col_end = rc_col_end; end
+    logic [11:0] rc_wd1; logic [3:0][11:0] rc_wd4, rc_wd4b, rc_wd4c, rc_wd4d, rc_rd4, rc_el4; logic [15:0][11:0] rc_wd16, rc_rd16;
+    always_comb begin                                        // reconstruction has 12 bits a sample still (K60-247): the top two are 0
+        fb2_wdata = PW'(rc_wd1);
+        for (int i = 0; i < 4; i++) begin
+            fb4_wdata[PW * i +: PW] = PW'(rc_wd4[i]); fb4b_wdata[PW * i +: PW] = PW'(rc_wd4b[i]); fb4c_wdata[PW * i +: PW] = PW'(rc_wd4c[i]); fb4d_wdata[PW * i +: PW] = PW'(rc_wd4d[i]);
+            rc_rd4[i] = 12'(fb_rdata4[PW * i +: PW]); rc_el4[i] = 12'(el_rdata4[PW * i +: PW]);
+        end
+        for (int i = 0; i < 16; i++) begin fb16_wdata[PW * i +: PW] = PW'(rc_wd16[i]); rc_rd16[i] = 12'(fb_rdata16[PW * i +: PW]); end
+    end
     recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh,
                                             .ev_valid(ev_valid_rc), .ev_kind, .ev_sb_r, .ev_sb_c, .ev_tx, .ev_pop,
                                             .ev_slot, .ev_taken, .nb_valid(nb_valid && !col_hold_nb), .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
@@ -385,11 +395,11 @@ module dec_top
                                             .mi_blk_we, .mi_blk_r, .mi_blk_c, .mi_blk_bw4, .mi_blk_bh4, .mi_blk_data, .mi_blk_busy, .o_blk_take(u_rc_blk_take), .o_blk_ready(u_rc_ready),
                                             .mi_tx_we, .mi_tx_plane, .mi_tx_row, .mi_tx_col, .mi_tx_w4, .mi_tx_h4, .mi_tx_sz, .mi_tx_busy,
                                             .mi_cd_clr, .mi_cd_we, .mi_cd_row64, .mi_cd_col64, .mi_cd_mask, .mi_cd_idx,
-                                            .fb_re, .fb_plane, .fb_x, .fb_y, .fb_rdata, .fb_rdata4, .rows_out(fb2_free), .fb_r16, .fb_rdata16,
-                                            .fb_edge, .el_sel, .el_rdata, .el_rdata4,
-                                            .fb2_we, .fb2_plane, .fb2_x, .fb2_y, .fb2_wdata,
-                                            .fb16_we, .fb16_plane, .fb16_x, .fb16_y, .fb16_wdata, .fb16_be, .fb4_we, .fb4_plane, .fb4_x, .fb4_y, .fb4_wdata, .fb4_be, .fb4b_we, .fb4b_plane, .fb4b_x, .fb4b_y, .fb4b_wdata,
-                                            .fb4c_we, .fb4c_plane, .fb4c_x, .fb4c_y, .fb4c_wdata, .fb4c_be, .fb4d_we, .fb4d_x, .fb4d_wdata,
+                                            .fb_re, .fb_plane, .fb_x, .fb_y, .fb_rdata(12'(fb_rdata)), .fb_rdata4(rc_rd4), .rows_out(fb2_free), .fb_r16, .fb_rdata16(rc_rd16),
+                                            .fb_edge, .el_sel, .el_rdata(12'(el_rdata)), .el_rdata4(rc_el4),
+                                            .fb2_we, .fb2_plane, .fb2_x, .fb2_y, .fb2_wdata(rc_wd1),
+                                            .fb16_we, .fb16_plane, .fb16_x, .fb16_y, .fb16_wdata(rc_wd16), .fb16_be, .fb4_we, .fb4_plane, .fb4_x, .fb4_y, .fb4_wdata(rc_wd4), .fb4_be, .fb4b_we, .fb4b_plane, .fb4b_x, .fb4b_y, .fb4b_wdata(rc_wd4b),
+                                            .fb4c_we, .fb4c_plane, .fb4c_x, .fb4c_y, .fb4c_wdata(rc_wd4c), .fb4c_be, .fb4d_we, .fb4d_x, .fb4d_wdata(rc_wd4d),
                                             .ihdr, .ref_slot, .ref_planes, .ref_dims, .ref_scales, .ref_fmt16, .ref_pk10, .cur_planes, .cur_fmt16, .cur_pk10, .frame_start, .mc_unsup, .mem_err,
                                             .m_axi_araddr(m_rf_axi_araddr), .m_axi_arlen(m_rf_axi_arlen), .m_axi_arsize(m_rf_axi_arsize), .m_axi_arburst(m_rf_axi_arburst), .m_axi_arcache(m_rf_axi_arcache), .m_axi_arprot(m_rf_axi_arprot),
                                             .m_axi_arvalid(m_rf_axi_arvalid), .m_axi_arready(m_rf_axi_arready), .m_axi_rdata(m_rf_axi_rdata), .m_axi_rresp(m_rf_axi_rresp), .m_axi_rlast(m_rf_axi_rlast), .m_axi_rvalid(m_rf_axi_rvalid), .m_axi_rready(m_rf_axi_rready),
@@ -401,7 +411,7 @@ module dec_top
     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
     logic                fc_busy, fc_done;             // the chain as the sequencer's per-row stage
-    logic [1:0]          fo_we; logic [1:0][1:0] fo_plane; logic [1:0][FBX-1:0] fo_x; logic [1:0][FBY-1:0] fo_y; logic [1:0][47:0] fo_d;   // its two writes into fb2
+    logic [1:0]          fo_we; logic [1:0][1:0] fo_plane; logic [1:0][FBX-1:0] fo_x; logic [1:0][FBY-1:0] fo_y; logic [1:0][4*PW-1:0] fo_d;   // its two writes into fb2
     // The mode-info stores (mi_store, one a plane) are rings of 2^MI_ML2R 4x4 luma rows. The block FSM writes them, and it is
     // held like every write of reconstruction: hold_rs lets superblock row R start only when the chain has finished band
     // R - 2 (128-pixel superblocks) or R - 4 (64). The chain reads its band's rows and, for CDEF's skip flags, four rows above
@@ -424,11 +434,11 @@ module dec_top
     logic [MIW-1:0] fc_row_first, fc_row_last;
     logic           fc_go;
     logic [SBW-1:0] fc_next;                                // the next superblock row the chain will filter
-    logic [11:0] h_rdata0, h_rdata2; logic [47:0] h_rdata40, h_rdata42; logic h_ok0, h_ok2;
+    logic [PW-1:0] h_rdata0, h_rdata2; logic [4*PW-1:0] h_rdata40, h_rdata42; logic h_ok0, h_ok2;
     // ---- frame buffers
     // fb0 = the reconstruction, unfiltered. One reader and one writer, reconstruction: the chain reads its own row store
     // (fc_rstore, a mirror of these writes), and the references of later frames are the flushed final pictures
-    logic w_rc_we; logic [3:0] w_rc_be; logic [1:0] w_rc_pl; logic [FBX-1:0] w_rc_x; logic [FBY-1:0] w_rc_y; logic [47:0] w_rc_d;
+    logic w_rc_we; logic [3:0] w_rc_be; logic [1:0] w_rc_pl; logic [FBX-1:0] w_rc_x; logic [FBY-1:0] w_rc_y; logic [4*PW-1:0] w_rc_d;
     frame_mem_w #(.FBX(FBX), .FBY(FBY)) u_w_rc (.we1(fb2_we), .plane1(fb2_plane), .x1(fb2_x), .y1(fb2_y), .d1(fb2_wdata),
                                                 .we4(fb4_we), .plane4(fb4_plane), .x4(fb4_x), .y4(fb4_y), .d4(fb4_wdata), .be4(fb4_be),
                                                 .we(w_rc_we), .be(w_rc_be), .plane(w_rc_pl), .x(w_rc_x), .y(w_rc_y), .data(w_rc_d));
@@ -460,19 +470,19 @@ module dec_top
 `ifndef SYNTHESIS
     // fb0, simulation only since K60-256 (docs/no-fb0.md): the whole reconstructed picture, written and read as the frame memory
     // was. Every read answered by the row store is compared with it, and the benches read the reconstruction from it (h_buf 0)
-    frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(1), .NWR(4)) u_fb (.clk, .re(fb_re), .r_plane(fb_plane), .r_x(fb_x), .r_y(fb_y), .rdata(fb0_rdata), .r16(fb_r16), .rdata16(fb0_rdata16), .w16({3'b000, fb16_we}), .w_be16({48'd0, fb16_be}), .w_data16({576'd0, fb16_wdata}), .rdata4(fb0_rdata4),
+    frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(1), .NWR(4)) u_fb (.clk, .re(fb_re), .r_plane(fb_plane), .r_x(fb_x), .r_y(fb_y), .rdata(fb0_rdata), .r16(fb_r16), .rdata16(fb0_rdata16), .w16({3'b000, fb16_we}), .w_be16({48'd0, fb16_be}), .w_data16({(3*16*PW)'(0), fb16_wdata}), .rdata4(fb0_rdata4),
                                                                            .we({fb4d_we, fb4c_we, fb4b_we, w_rc_we || fb16_we}), .w_be({4'hF, fb4c_be, 4'hF, w_rc_be}), .w_plane({fb4c_plane, fb4c_plane, fb4b_plane, fb16_we ? fb16_plane : w_rc_pl}), .w_x({fb4d_x, fb4c_x, fb4b_x, fb16_we ? fb16_x : w_rc_x}), .w_y({fb4c_y, fb4c_y, fb4b_y, fb16_we ? fb16_y : w_rc_y}), .w_data({fb4d_wdata, fb4c_wdata, fb4b_wdata, w_rc_d}),
                                                                            .h_plane, .h_x, .h_y, .h_rdata(h_rdata0), .h_rdata4(h_rdata40), .h_ok(h_ok0));
 `endif
     // fb2 = the final picture: the chain's two write ports (fc_out); its two read ports are the row flush's (two groups
     // a clock, K60-37), and the host port is served whenever the flush does not read
     generate if (FRAME_URAM != 0) begin : g_fb2_uram
-        frame_mem_uram #(.FBX(FBX), .FBY(FBY), .PW(12), .FRAME_WIN(FRAME_WIN2), .SB128(SB128)) u_fb2 (.clk, .clk2x, .phase, .sb128(hdr.sb128),
+        frame_mem_uram #(.FBX(FBX), .FBY(FBY), .FRAME_WIN(FRAME_WIN2), .SB128(SB128)) u_fb2 (.clk, .clk2x, .phase, .sb128(hdr.sb128),
             .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata4(fl_rdata8),
             .we(fo_we), .w_be({{4{fo_we[1]}}, {4{fo_we[0]}}}), .w_plane({fo_plane[1], fo_plane[0]}), .w_x({fo_x[1], fo_x[0]}), .w_y({fo_y[1], fo_y[0]}), .w_data({fo_d[1], fo_d[0]}),
             .h_plane, .h_x, .h_y, .h_rdata(h_rdata2), .h_rdata4(h_rdata42), .h_ok(h_ok2));
     end else begin : g_fb2_model
-        frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
+        frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
                                                                             .we(fo_we), .w_be({{4{fo_we[1]}}, {4{fo_we[0]}}}), .w_plane({fo_plane[1], fo_plane[0]}), .w_x({fo_x[1], fo_x[0]}),
                                                                             .w_y({fo_y[1], fo_y[0]}), .w_data({fo_d[1], fo_d[0]}),
                                                                             .h_plane, .h_x, .h_y, .h_rdata(h_rdata2), .h_rdata4(h_rdata42), .h_ok(h_ok2));
@@ -672,12 +682,12 @@ module dec_top
     logic [2:0]            bk_re, rd2_skip, fc_out_valid, fc_out_hold;
     logic [2:0][5:0]       bk_row;
     logic [2:0][FCW-1:0]   bk_col, fc_out_col;
-    logic [2:0][191:0]     bk_data;
+    logic [2:0][16*PW-1:0] bk_data;
     mi_lf_t [2:0]          fc_rd_info;
     logic [2:0][4:0]       fc_txr_sz;
     logic [2:0][3:0]       fc_cdr_val;
     lr_rec_t [2:0]         fc_lrr_rec;
-    logic [2:0][95:0]      fc_out_line;
+    logic [2:0][8*PW-1:0]  fc_out_line;
     logic [2:0][1:0]       fc_out_n4;
     logic signed [2:0][8:0] fc_out_y;
     logic [5:0]            fc_n_blk;
@@ -720,7 +730,7 @@ module dec_top
 `else
     assign rs_kill = el_sel1 && (u_rs.sh_fault != 3);
 `endif
-    logic [11:0] rs_rdata; logic [47:0] rs_rdata4; logic [191:0] rs_rdata16;
+    logic [PW-1:0] rs_rdata; logic [4*PW-1:0] rs_rdata4; logic [16*PW-1:0] rs_rdata16;
     fc_rstore #(.FBX(FBX), .FBY(FBY), .CW(FCW), .CWC(FRAME_WIN > 0 ? FCW - 1 : FCW), .RBY(6), .RBC(FRAME_WIN > 0 ? 5 : 6)) u_rs (.clk, .ssy(rs_ssy),
         .we(w_rc_we), .be(w_rc_be), .wplane(w_rc_pl), .wx(w_rc_x), .wy(w_rc_y), .wdata(w_rc_d),
         .we_b(fb4b_we), .wplane_b(fb4b_plane), .wx_b(fb4b_x), .wy_b(fb4b_y), .wdata_b(fb4b_wdata),
@@ -740,7 +750,7 @@ module dec_top
     logic         sh2_lost;                          // the chain had the bank: no data
     logic         sh1_v, sh2_v, sh1_r16, sh2_r16; logic [2:0] sh1_k, sh2_k; logic [15:0] sh1_be, sh2_be; logic [1:0] sh1_xp, sh2_xp;
     logic [SBW-1:0] sh1_row, sh2_row, sh_cur, sh1_cur, sh2_cur; logic [1:0] sh1_pl; logic [FBX-1:0] sh1_x, sh2_x; logic [FBY-1:0] sh1_y, sh2_y;
-    logic [191:0] sh_ref, sh_data; int sh_back;
+    logic [16*PW-1:0] sh_ref, sh_data; int sh_back;
     // clocks in which the chain had a block to ask for and gave the bank to reconstruction: any plane, all frames (the bench prints it), and by plane in this frame
     int bk_waits, bk_wf [4], bk_run [3], bk_max [3]; logic [2:0] bk_gave; initial bk_waits = 0;
     for (genvar p = 0; p < 3; p++) begin : g_gave
@@ -760,8 +770,8 @@ module dec_top
     assign sh_back = 32'(sh2_cur) - 32'(sh2_row);
     int sh_lim; assign sh_lim = (u_rs.sh_fault == 2) ? 1000 : 32'(rs_rows);   // +sh_fault=2: rows the store no longer has are checked too (must fire)
     always_comb begin
-        sh_ref = sh2_r16 ? fb0_rdata16 : (192'(fb0_rdata4) << (48 * sh2_xp));
-        sh_data = sh2_r16 ? rs_rdata16 : (192'(rs_rdata4) << (48 * sh2_xp));
+        sh_ref = sh2_r16 ? fb0_rdata16 : ((16*PW)'(fb0_rdata4) << (4*PW * sh2_xp));
+        sh_data = sh2_r16 ? rs_rdata16 : ((16*PW)'(rs_rdata4) << (4*PW * sh2_xp));
     end
     always_ff @(posedge clk) begin
         if (rst || frame_start) begin
@@ -797,10 +807,10 @@ module dec_top
                 // the check that needs no second store: every sample used was written in this frame, at this line
                 if (sh2_k != 3'd1 && sh_back < sh_lim && |(sh2_be & sh_stale))
                     $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d (row %0d, reconstruction in row %0d): samples %h of %h overwritten or not yet written", $time, SHN[sh2_k], sh2_x, sh2_y, sh2_row, sh2_cur, sh2_be & sh_stale, sh2_be);
-                if (sh2_k != 3'd1 && sh_back < sh_lim && !sh2_lost && !sh2_r16 && rs_rdata !== rs_rdata4[12 * sh2_x[1:0] +: 12])
+                if (sh2_k != 3'd1 && sh_back < sh_lim && !sh2_lost && !sh2_r16 && rs_rdata !== rs_rdata4[PW * sh2_x[1:0] +: PW])
                     $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d: the row store's one sample is not the group's", $time, SHN[sh2_k], sh2_x, sh2_y);
                 if (sh2_k != 3'd1 && sh_back < sh_lim && !sh2_lost)
-                    for (int l = 0; l < 16; l++) if (sh2_be[l] && sh_ref[12 * l +: 12] !== sh_data[12 * l +: 12]) begin
+                    for (int l = 0; l < 16; l++) if (sh2_be[l] && sh_ref[PW * l +: PW] !== sh_data[PW * l +: PW]) begin
                         sh_bad[sh2_k] <= sh_bad[sh2_k] + 1;
                         if (!$test$plusargs("sh_nofatal"))
                             $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d lane %0d (row %0d, reconstruction in row %0d): fb0 %h, row store %h", $time, SHN[sh2_k], sh2_x, sh2_y, l, sh2_row, sh2_cur, sh_ref[12 * l +: 12], sh_data[12 * l +: 12]);

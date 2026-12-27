@@ -14,6 +14,7 @@
 // its words one per clock, a partial-word update is read-then-write over two clocks) and the tile-start
 // clear of the level contexts is a valid bit per word. The small per-superblock arrays stay registers.
 module blk_ctx
+  import px_pkg::*;
   import blk_tables_pkg::*;
   import syn_pkg::*;
 #(
@@ -45,7 +46,7 @@ module blk_ctx
     output logic [16*24*2-1:0] a_recs, l_recs,   // 32 above records (columns MiCol&~15 ..) / left records (rows MiRow&~15 ..)
     output logic [3:0]  a_pal_y, l_pal_y, a_pal_uv, l_pal_uv,
     output logic [3:0]  seg_ul, seg_u, seg_l,     // 4'hF = -1 (unavailable)
-    output logic [95:0] a_col_y, l_col_y, a_col_u, l_col_u,
+    output logic [8*PW-1:0] a_col_y, l_col_y, a_col_u, l_col_u,
     // ---- block end write (uses the last blk_req position/size) ------------------------------------
     input  logic        blk_we,
     input  logic [3:0]  w_ymode,
@@ -56,7 +57,7 @@ module blk_ctx
     input  logic        w_vartx,               // per-column / per-row transform sizes (InterTxSizes edges)
     input  logic [159:0] w_txsz_col, w_txsz_row,   // column j of the block: [5j +: 5]; row i: [5i +: 5]
     input  logic [3:0]  w_pal_y, w_pal_uv,
-    input  logic [95:0] w_col_y, w_col_u,
+    input  logic [8*PW-1:0] w_col_y, w_col_u,
     output logic        wbusy,
     // ---- transform-block coefficient contexts --------------------------------------------------------
     input  logic        tx_req,
@@ -115,10 +116,10 @@ module blk_ctx
     // palette colour caches: one entry per 4x4 column (above) / row (left), written one entry per clock at block
     // end, read one entry per query. Four 1-D arrays so Vivado infers distributed RAM (as a 2-D array with two
     // writes per clock it built 32:1 muxes of 96 bits and 12k flip-flops, 2026-10-13).
-    (* ram_style = "distributed" *) logic [95:0] a_pal_y_m [0:31];
-    (* ram_style = "distributed" *) logic [95:0] a_pal_u_m [0:31];
-    (* ram_style = "distributed" *) logic [95:0] l_pal_y_m [0:31];
-    (* ram_style = "distributed" *) logic [95:0] l_pal_u_m [0:31];
+    (* ram_style = "distributed" *) logic [8*PW-1:0] a_pal_y_m [0:31];
+    (* ram_style = "distributed" *) logic [8*PW-1:0] a_pal_u_m [0:31];
+    (* ram_style = "distributed" *) logic [8*PW-1:0] l_pal_y_m [0:31];
+    (* ram_style = "distributed" *) logic [8*PW-1:0] l_pal_u_m [0:31];
     logic [127:0]        l_lvl [0:2][0:1];
 
     // ------------------------------------------------------------------ helpers
@@ -145,7 +146,7 @@ module blk_ctx
     logic w_idle, w_ends;                      // no block-end write in flight; it is in its last clock (both formed below)
     logic [16*REC_W-1:0] a_word, l_word, a_word1, l_word1;
     logic [47:0] seg_w_u, seg_w_ul, seg_w_l;
-    logic [95:0] ap_y, ap_u, lp_y, lp_u;
+    logic [8*PW-1:0] ap_y, ap_u, lp_y, lp_u;
     always_ff @(posedge clk) begin
         nb_valid <= 1'b0;
         if (rst) qst <= Q_IDLE;
@@ -243,7 +244,7 @@ module blk_ctx
     logic        wvartx;
     logic [159:0] wtx_col, wtx_row;
     logic [2:0]  wseg;
-    logic [95:0] wcol_y, wcol_u;
+    logic [8*PW-1:0] wcol_y, wcol_u;
     logic [CAW-1:0] cp_i;
     logic sbrow_go, sbrow_pend;                // the strip's last row is to be kept; asked for while a block write was in flight
     assign sbrow_go = sbrow_end && seg_en;

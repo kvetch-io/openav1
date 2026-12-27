@@ -32,6 +32,7 @@
 // that the line still leaves as one 8-sample segment. Only 4:4:4 chroma runs at half rate. A plane whose blocks are
 // 8 wide (luma) needs NL = 8.
 module cdef_stream
+  import px_pkg::*;
   import syn_pkg::*;
 #(
     parameter int NBMAX = 32,                // most 4x4 block rows in a band
@@ -57,7 +58,7 @@ module cdef_stream
     output logic            band_done,
     input  logic            in_valid,
     output logic            in_ready,
-    input  logic [191:0]    in_blk,
+    input  logic [16*PW-1:0]    in_blk,
     // mode info: skip flag of a 4x4 unit and cdef_idx of its 64x64 unit, both one clock after the address
     output logic [MIW-1:0]  rd_row, rd_col,
     input  logic            rd_skip,
@@ -73,7 +74,7 @@ module cdef_stream
     input  logic            col_hold,        // do not start a block column (the taker has no room for a column's lines)
     output logic [CW:0]     col_next,        // first 4x4 column of the block column filtered next: every column before it is done
     output logic            out_valid,
-    output logic [95:0]     out_line,        // out_n4 groups of four samples from bit 0
+    output logic [8*PW-1:0]     out_line,        // out_n4 groups of four samples from bit 0
     output logic [1:0]      out_n4,          // 1 or 2
     output logic [CW-1:0]   out_col,         // the segment's first 4x4 column
     output logic signed [8:0] out_y
@@ -94,9 +95,9 @@ module cdef_stream
     // clock: COLLIDE = 0, which the memory checks in simulation.
     logic [5:0]      cb_we, cb_re;
     logic [AW-1:0]   cb_wa, cb_ra;
-    logic [191:0]    cb_rd [6];
+    logic [16*PW-1:0]    cb_rd [6];
     generate for (genvar k = 0; k < 6; k++) begin : g_cb
-        sram_1r1w #(.DW(192), .AW(AW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa), .wd(in_blk), .re(cb_re[k]), .ra(cb_ra), .rd(cb_rd[k]));
+        sram_1r1w #(.DW(16*PW), .AW(AW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa), .wd(in_blk), .re(cb_re[k]), .ra(cb_ra), .rd(cb_rd[k]));
     end endgenerate
     localparam int AC = CW - SUB;            // log2 of the plane's own most 4x4 columns
     logic [575:0]    ctx_mem [1 << AC];      // per 4x4 column: rows -5, -4, -3 of the band above ({row -3, row -4, row -5})
@@ -143,11 +144,11 @@ module cdef_stream
     assign p_last  = last_band ? 7'(n_blk) - 7'(bh4) : (ssy ? 7'(n_blk) - 7'sd4 : 7'(n_blk) - 7'sd6);
     logic signed [6:0] ld_r, ld_r_n;         // the block row being loaded into the window; the row it is next clock
     logic [2:0]      ld_n;                   // rows still to load before the block can be filtered
-    logic [191:0]    win [4][4];             // [row r - 1 .. r + 2][column 2C - 1 .. 2C + 2]
+    logic [16*PW-1:0]    win [4][4];             // [row r - 1 .. r + 2][column 2C - 1 .. 2C + 2]
     // Look-ahead (blocks two 4x4 rows high): while a block's eight lines go out, the two rows the next block adds are
     // read (nx3, nx4), its direction is searched, its skip flags and cdef_idx are read and its parameters formed, so
     // that its lines follow without a gap: eight clocks a block inside a column.
-    logic [191:0]    nx3 [4], nx4 [4];
+    logic [16*PW-1:0]    nx3 [4], nx4 [4];
     logic            la;                     // the block's lines are running with a next block being prepared
     logic            la_blk;                 // addresses and the direction search are the next block's
     logic            n_sk_all;
@@ -171,7 +172,7 @@ module cdef_stream
         col_need = (3'(k) < 3'(bw4) + 3'd2);
     endfunction
     // block (row ld_r, window column k): from the carried rows, the column's buffer, or nothing
-    logic [191:0] ld_blk [4];
+    logic [16*PW-1:0] ld_blk [4];
     assign cb_ra = AW'(ld_r_n + 7'sd2);
     always_comb begin
         cb_re = '0;
@@ -182,7 +183,7 @@ module cdef_stream
             ld_blk[k] = '0;
             if (col_ok(2'(k)) && col_need(2'(k))) begin
                 if (ld_r <= -7'sd3) begin
-                    if (ld_r >= -7'sd5) ld_blk[k] = ctxw[k][192 * 3'(ld_r + 7'sd5) +: 192];
+                    if (ld_r >= -7'sd5) ld_blk[k] = ctxw[k][16*PW * 3'(ld_r + 7'sd5) +: 16*PW];
                 end else if (ld_r <= a_last) ld_blk[k] = cb_rd[slot_k(p_base, 2'(k))];
             end
         end
@@ -195,13 +196,13 @@ module cdef_stream
     logic [2:0]  dir_d;
     logic [31:0] dir_var;
     generate if (NL == 8) begin : g_dir
-        logic [767:0] dir_px;
+        logic [64*PW-1:0] dir_px;
         always_comb begin
             for (int i = 0; i < 8; i++)
                 for (int j = 0; j < 8; j++)
-                    dir_px[(8 * i + j) * 12 +: 12] = la_blk ? ((i < 4) ? win[3][1 + j / 4][((i % 4) * 4 + (j % 4)) * 12 +: 12]
-                                                                       : nx3[1 + j / 4][((i % 4) * 4 + (j % 4)) * 12 +: 12])
-                                                            : win[1 + i / 4][1 + j / 4][((i % 4) * 4 + (j % 4)) * 12 +: 12];
+                    dir_px[(8 * i + j) * PW +: PW] = la_blk ? ((i < 4) ? win[3][1 + j / 4][((i % 4) * 4 + (j % 4)) * PW +: PW]
+                                                                       : nx3[1 + j / 4][((i % 4) * 4 + (j % 4)) * PW +: PW])
+                                                            : win[1 + i / 4][1 + j / 4][((i % 4) * 4 + (j % 4)) * PW +: PW];
         end
         cdef_dir u_dir (.clk, .rst, .v_in(dir_go), .px(dir_px), .cs, .v_out(dir_v), .dir(dir_d), .var_o(dir_var));
     end else begin : g_nodir
@@ -241,20 +242,20 @@ module cdef_stream
                                              // (its register is the 4-lane build's only, below the sequencing)
     logic        hm;                         // NL = 4 and the plane's blocks are 8 wide: two clocks a line
     assign hm = (NL == 4) && (bw4 == 2'd2);
-    logic [5*NC*12-1:0] nb;
+    logic [5*NC*PW-1:0] nb;
     logic [5*NC-1:0]    nbok;
     logic signed [MIW+3:0] y_top;            // the block's first line in the picture
     assign y_top = ((MIW+4)'($signed({2'b0, row0})) + (MIW+4)'(p_r)) <<< 2;
     // window lines 2 .. 13 of the line's columns, then the five from p_l + 2 on by three shifts (4, 2, 1 lines)
-    logic [NC*12-1:0] wn [12], w4 [8], w2 [6];
+    logic [NC*PW-1:0] wn [12], w4 [8], w2 [6];
     always_comb begin
         for (int y = 0; y < 12; y++)
             for (int cc = 0; cc < NC; cc++)
-                wn[y][cc * 12 +: 12] = (NL == 4 && p_h) ? win[(y + 2) / 4][((cc + 6) / 4) % 4][(((y + 2) % 4) * 4 + (cc + 6) % 4) * 12 +: 12]
-                                                        : win[(y + 2) / 4][(cc + 2) / 4][(((y + 2) % 4) * 4 + (cc + 2) % 4) * 12 +: 12];
+                wn[y][cc * PW +: PW] = (NL == 4 && p_h) ? win[(y + 2) / 4][((cc + 6) / 4) % 4][(((y + 2) % 4) * 4 + (cc + 6) % 4) * PW +: PW]
+                                                        : win[(y + 2) / 4][(cc + 2) / 4][(((y + 2) % 4) * 4 + (cc + 2) % 4) * PW +: PW];
         for (int y = 0; y < 8; y++) w4[y] = p_l[2] ? wn[y + 4] : wn[y];
         for (int y = 0; y < 6; y++) w2[y] = p_l[1] ? w4[y + 2] : w4[y];
-        for (int y = 0; y < 5; y++) nb[y * NC * 12 +: NC * 12] = p_l[0] ? w2[y + 1] : w2[y];
+        for (int y = 0; y < 5; y++) nb[y * NC * PW +: NC * PW] = p_l[0] ? w2[y + 1] : w2[y];
     end
     always_comb begin
         for (int rr = 0; rr < 5; rr++)
@@ -269,7 +270,7 @@ module cdef_stream
             end
     end
     logic        row_v, row_vo;
-    logic [NL*12-1:0] row_out;
+    logic [NL*PW-1:0] row_out;
     cdef_row #(.N(NL)) u_row (.clk, .rst, .v_in(row_v), .nb, .nbok, .dr(dr_r), .pri(pri_r), .sec(sec_r), .adjp(adjp_r), .adjs(adjs_r),
                               .priodd(odd_r), .v_out(row_vo), .out(row_out));
     assign row_v = (pst == P_PIX);
@@ -287,7 +288,7 @@ module cdef_stream
     end else begin : g_out4
         // an 8-wide line: the left half waits for the right one and the two leave together; a 4-wide line leaves alone
         // (out_n4 = 1: the upper four samples are not part of the segment)
-        logic [47:0] lft;
+        logic [4*PW-1:0] lft;
         logic        tg_h [4];               // the half beside the line's position (four clocks)
         always_ff @(posedge clk) begin
             tg_h[0] <= p_h;
@@ -295,7 +296,7 @@ module cdef_stream
             if (row_vo && hm && !tg_h[3]) lft <= row_out;
         end
         assign out_valid = row_vo && !(hm && !tg_h[3]);
-        assign out_line  = hm ? {row_out, lft} : {48'd0, row_out};
+        assign out_line  = hm ? {row_out, lft} : {(4*PW)'(0), row_out};
     end endgenerate
     assign col_next = p_c2;
     // luma: the block's direction for the chroma stages, as cdef_dir delivers it
@@ -456,7 +457,7 @@ module cdef_stream
                 P_SAVE_RD: begin
                     if (last_band) pst <= P_DONE;
                     else begin
-                        for (int k = 0; k < 4; k++) sv[k][192 * 3'(ld_r - (7'(n_blk) - 7'sd5)) +: 192] <= ld_blk[k];
+                        for (int k = 0; k < 4; k++) sv[k][16*PW * 3'(ld_r - (7'(n_blk) - 7'sd5)) +: 16*PW] <= ld_blk[k];
                         if (ld_r == 7'(n_blk) - 7'sd3) pst <= P_SAVE_WR;
                     end
                 end

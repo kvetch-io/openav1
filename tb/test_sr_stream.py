@@ -8,6 +8,7 @@ import os
 import random
 import types
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
@@ -72,7 +73,7 @@ async def sr_stream_vs_model(dut):
                     dut.in_valid.value = 0
                     await RisingEdge(dut.clk); await Timer(2, "ns")
                 dut.in_valid.value = 1
-                dut.in_line.value = sum(lines[j][c * segw + i] << (12 * i) for i in range(segw)) | (rng.getrandbits(48) << 48 if ssx else 0)
+                dut.in_line.value = sum(lines[j][c * segw + i] << (PW * i) for i in range(segw)) | (rng.getrandbits(4 * PW) << 4 * PW if ssx else 0)
                 dut.in_tag.value = tags[j]; dut.in_last.value = int(j == nl - 1)
                 n = 0
                 while True:
@@ -105,7 +106,7 @@ async def sr_stream_vs_model(dut):
                 x = c * segw + k
                 if x >= w_out:
                     continue
-                g = (v >> (12 * k)) & 0xFFF
+                g = (v >> (PW * k)) & PMASK
                 assert g == exp_rows[j][x], f"{tag}: column {c} line {j} sample {x} = {g}, model {exp_rows[j][x]}"
                 stats["samples"] += 1
         stats["bands"] += 1; stats["bypass"] += not use_sr; stats["lines_in"] += nseg_in * nl; stats["lines_out"] += len(got)

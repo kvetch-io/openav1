@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
@@ -55,7 +56,7 @@ async def one_size(dut, hdr, pre, post, sb_lines, tag, stats):
                     if (ov >> p) & 1:
                         assert p < n, f"{tag}: plane {p} sent a line"
                         y = (oy >> (9 * p)) & 0x1FF; y = y - 512 if y >= 256 else y
-                        out[p].append(((oc >> (cw * p)) & ((1 << cw) - 1), y, (ol >> (96 * p)) & ((1 << 96) - 1), (on >> (2 * p)) & 3))
+                        out[p].append(((oc >> (cw * p)) & ((1 << cw) - 1), y, (ol >> (8 * PW * p)) & ((1 << 8 * PW) - 1), (on >> (2 * p)) & 3))
     mon = cocotb.start_soon(monitor())
     for row0 in range(0, hdr.MiRows, band):
         row1 = min(row0 + band, hdr.MiRows)
@@ -109,7 +110,7 @@ async def one_size(dut, hdr, pre, post, sb_lines, tag, stats):
                 for i in range(4 * n4):
                     if 4 * c4 + i >= W[p]:
                         continue
-                    got = (v >> (12 * i)) & 0xFFF
+                    got = (v >> (PW * i)) & PMASK
                     seen[p][y][4 * c4 + i] += 1
                     if sr and (4 * c4 + i >= up_w[p] or y >= pl_h[p]):   # outside the upscaled picture
                         continue

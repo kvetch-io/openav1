@@ -56,7 +56,7 @@ EXTRA = {"fc_lfifo": [], "sr_stream": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "bl
          "ibc_valid": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
 EXTRA["dec_host"] = EXTRA["dec_top"] + ["dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv"]          # the AXI-Lite host interface around the decoder
-sources = [ROOT / "rtl" / f for f in EXTRA.get(top, [])] + [ROOT / "rtl" / f"{top}.sv"]
+sources = [ROOT / "rtl" / f for f in ["px_pkg.sv"] + EXTRA.get(top, [])] + [ROOT / "rtl" / f"{top}.sv"]
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
 params = {}
@@ -243,6 +243,8 @@ if os.environ.get("TS_NETLIST"):
                    "--no-assert-case"]                          # Yosys writes its muxes as parallel cases; Verilator checks them before the loops through a vector have settled
 if os.environ.get("TS_RUN_ONLY") == "1":
     r._build_command = lambda: []
+if top == "frame_mem_uram" and os.environ.get("FM_CHIP") == "1":   # the chip flow's memory (bin/chip_synth.sh -D CHIP): the synthesis branch with its macro of four samples a word
+    sources += [ROOT / "synth" / "chip" / "chip_ram_2rw.sv"]; build_args += ["-DSYNTHESIS", "-DCHIP", "-Wno-DECLFILENAME"]
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":

@@ -9,6 +9,7 @@ Env: FO_SEED, FO_BANDS (default 30)."""
 import os
 import random
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
@@ -45,7 +46,7 @@ async def fc_out_vs_picture(dut):
                     if (w >> k) & 1:
                         key = ((pl >> (2 * k)) & 3, (y >> (fby * k)) & ((1 << fby) - 1), (x >> (fbx * k)) & ((1 << fbx) - 1))
                         assert key in expect, f"a group written that was not sent, or twice: plane {key[0]} line {key[1]} x {key[2]}"
-                        got = (d >> (48 * k)) & ((1 << 48) - 1)
+                        got = (d >> (4 * PW * k)) & ((1 << 4 * PW) - 1)
                         assert got == expect[key], f"plane {key[0]} line {key[1]} x {key[2]}: written {got:012x}, sent {expect[key]:012x}"
                         del expect[key]; written[0] += 1; left[key[0]] += 1
                 stats["both_ports"] += w == 3
@@ -75,7 +76,7 @@ async def fc_out_vs_picture(dut):
             c0 = rng.choice([0, rng.randrange(0, (1 << (fbx - 2)) - 60) & ~1, (1 << (fbx - 2)) - 60])
             for c in range(c0, c0 + rng.choice([8, 24, 60]), n4):
                 for yr in range(rng.randint(-19, -1), rng.randint(8, 70)):
-                    segs.append((c, yr, n4, rng.getrandbits(48 * n4)))
+                    segs.append((c, yr, n4, rng.getrandbits(4 * PW * n4)))
             todo.append(segs)
         sent[:] = [0, 0, 0]; left[:] = [0, 0, 0]
         idx = [0, 0, 0]; slack = [None, None, None]; rate = [rng.choice([1.0, 1.0, 0.5, 0.15]) for _ in range(3)]
@@ -96,11 +97,11 @@ async def fc_out_vs_picture(dut):
                     c, yr, n4, d = todo[p][idx[p]]; idx[p] += 1
                     if slack[p] is not None:
                         slack[p] -= 1
-                    v |= 1 << p; line |= d << (96 * p); n4s |= n4 << (2 * p); col |= c << (cw * p); yy |= (yr & 0x1FF) << (9 * p)
+                    v |= 1 << p; line |= d << (8 * PW * p); n4s |= n4 << (2 * p); col |= c << (cw * p); yy |= (yr & 0x1FF) << (9 * p)
                     for g in range(n4):
                         key = (p, y0[p] + yr, 4 * c + 4 * g)
                         assert key not in expect
-                        expect[key] = (d >> (48 * g)) & ((1 << 48) - 1)
+                        expect[key] = (d >> (4 * PW * g)) & ((1 << 4 * PW) - 1)
                     stats["segments"] += 1; stats["groups"] += n4
             dut.in_valid.value = v; dut.in_line.value = line; dut.in_n4.value = n4s; dut.in_col.value = col; dut.in_y.value = yy
             await RisingEdge(dut.clk)
@@ -132,14 +133,14 @@ async def fc_out_vs_picture(dut):
             v = ((~hold & 7) | (1 << q)) if i < 300 else 0; line = col = yy = 0; took = [0, 0, 0]
             for p in range(3):
                 if (v >> p) & 1:
-                    n = sent[p]; d = rng.getrandbits(96)
-                    line |= d << (96 * p); col |= 2 * (n % 100) << (cw * p); yy |= n // 100 << (9 * p)
+                    n = sent[p]; d = rng.getrandbits(8 * PW)
+                    line |= d << (8 * PW * p); col |= 2 * (n % 100) << (cw * p); yy |= n // 100 << (9 * p)
                     if sent[p] - left[p] // 2 - 2 == 1 << faw:
                         full = 1                              # no room: lost
                     else:
                         took[p] = 1
                         for g in range(2):
-                            expect[(p, n // 100, 8 * (n % 100) + 4 * g)] = (d >> (48 * g)) & ((1 << 48) - 1)
+                            expect[(p, n // 100, 8 * (n % 100) + 4 * g)] = (d >> (4 * PW * g)) & ((1 << 4 * PW) - 1)
             dut.in_valid.value = v; dut.in_line.value = line; dut.in_col.value = col; dut.in_y.value = yy
             await RisingEdge(dut.clk)
             for p in range(3):

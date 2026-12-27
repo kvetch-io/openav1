@@ -1,5 +1,6 @@
 // Wiener loop restoration, vertical pass over seven intermediate lines (see rtl/lr_wiener_pkg.sv).
 module lr_wiener_v
+  import px_pkg::*;
   import lr_wiener_pkg::*;
 #(
     parameter int LUMA = 1,                  // 0: a chroma plane's build, whose c0 is always 0 (lr_wiener_pkg)
@@ -12,12 +13,12 @@ module lr_wiener_v
     input  logic [20:0]           coef,        // the vertical filter's c0, c1, c2
     input  logic [7*N*WIW-1:0]    hv,          // intermediate (line r, position l) at bits (r * N + l) * WIW, lines y - 3 .. y + 3
     output logic                  v_out,
-    output logic [N*12-1:0]       out
+    output logic [N*PW-1:0]       out
 );
     logic bd12;
-    logic [11:0] mx;
+    logic [PW-1:0] mx;
     assign bd12 = (bd == 4'd12);
-    assign mx = 12'((13'd1 << bd) - 13'd1);
+    assign mx = PW'((13'd1 << bd) - 13'd1);
     logic signed [4:0] c0; logic signed [5:0] c1; logic signed [6:0] c2;
     assign c0 = (LUMA != 0) ? coef[4:0] : 5'sd0; assign c1 = coef[12:7]; assign c2 = coef[20:14];
     function automatic logic signed [17:0] at(input logic [7*N*WIW-1:0] h, input int r, input int l);
@@ -34,7 +35,7 @@ module lr_wiener_v
             pb[l] <= 24'(c1) * 24'(d[1]) + 24'(c2) * 24'(d[2]);
             s = pa[l] + pb[l] + (bd12 ? 24'sd256 : 24'sd1024);
             v = bd12 ? 15'(s >>> 9) : 15'(s >>> 11);
-            out[l * 12 +: 12] <= v[14] ? 12'd0 : (v[13:0] > 14'(mx)) ? mx : v[11:0];
+            out[l * PW +: PW] <= v[14] ? PW'(0) : (v[13:0] > 14'(mx)) ? mx : v[PW-1:0];
         end
     end
 `ifndef SYNTHESIS

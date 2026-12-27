@@ -35,6 +35,7 @@
 // takes about 26 clocks.
 // The band's parameters are held from band_start to band_done.
 module lr_stream
+  import px_pkg::*;
   import syn_pkg::*;
   import lr_pkg::*;
 #(
@@ -62,20 +63,20 @@ module lr_stream
     output logic            band_done,
     input  logic            in_valid,
     output logic            in_ready,
-    input  logic [95:0]     in_line,
+    input  logic [8*PW-1:0]     in_line,
     input  logic signed [8:0] in_y,          // the line, counted from the band's first line
     // unit records (mi_store), one clock after the address
     output logic [1:0]      lrr_plane,
     output logic [SBW-1:0]  lrr_row, lrr_col,
     input  lr_rec_t         lrr_rec,
     // deblocked lines around stripe boundary bl_k (the first line B of stripe bl_k): lines B - 2, B - 1, B, B + 1 of
-    // the segment at 4x4 column bl_col, line i at bits i * 96, one clock after the address
+    // the segment at 4x4 column bl_col, line i at bits i * 8 PW, one clock after the address
     output logic [SBW:0]    bl_k,
     output logic [CW-1:0]   bl_col,
-    input  logic [383:0]    bl_rd,
+    input  logic [32*PW-1:0]    bl_rd,
     input  logic            out_hold,        // push no further line (the taker's room is short); lines already pushed still come out
     output logic            out_valid,
-    output logic [95:0]     out_line,        // out_n4 groups of four samples from bit 0
+    output logic [8*PW-1:0]     out_line,        // out_n4 groups of four samples from bit 0
     output logic [1:0]      out_n4,
     output logic [CW-1:0]   out_col,         // the segment's first 4x4 column
     output logic signed [8:0] out_y
@@ -116,10 +117,10 @@ module lr_stream
     // ---------------------------------------------------------------- column buffers
     logic [3:0]  cb_we;
     logic [7:0]  cb_wa, cb_ra;
-    logic [95:0] cb_wd;
-    logic [95:0] cb_q [4];
+    logic [8*PW-1:0] cb_wd;
+    logic [8*PW-1:0] cb_q [4];
     generate for (genvar b = 0; b < 4; b++) begin : g_cb
-        (* ram_style = "block" *) logic [95:0] mem [256];
+        (* ram_style = "block" *) logic [8*PW-1:0] mem [256];
         always_ff @(posedge clk) begin
             if (cb_we[b]) mem[cb_wa] <= cb_wd;
             cb_q[b] <= mem[cb_ra];
@@ -151,7 +152,7 @@ module lr_stream
         if (ast == A_BWR) begin
             cb_we[a_col[1:0]] = 1'b1;
             cb_wa = BL0 + {4'd0, 2'(a_k - kf), a_i};
-            cb_wd = bl_rd[a_i * 96 +: 96];
+            cb_wd = bl_rd[a_i * 8*PW +: 8*PW];
         end
         bl_k = a_k;
         bl_col = ssx ? a_col[CW-1:0] : CW'(a_col << 1);
@@ -327,29 +328,29 @@ module lr_stream
     assign busy = act;
 
     // ---------------------------------------------------------------- the line's samples with the picture's side borders
-    localparam int SRW = 6 * 128, RSW = 3 * 96;
+    localparam int SRW = 6 * 128, RSW = 3 * 8*PW;
     // a carried line: 14 samples of a self-guided column (10 of a 4-sample segment: 3 on each side), 8 (4) intermediate
     // values of a Wiener column, 8 (4) source samples
-    localparam int CPW = (SUB != 0) ? 120 : 168, CIW = (SUB != 0) ? 64 : 128, CRW = (SUB != 0) ? 48 : 96;
+    localparam int CPW = (SUB != 0) ? 10*PW : 14*PW, CIW = (SUB != 0) ? 64 : 128, CRW = (SUB != 0) ? 4*PW : 8*PW;
     localparam int CYP = 6 * CPW, CYW = CYP + 3 * CRW;
     logic [CYW-1:0]     cy_q;                // the column's carried lines, read at the column's start
     logic [SRW-1:0]     cy_sr;               // cy_q's Wiener lines and source lines at their registers' places
     logic [RSW-1:0]     cy_rs;
     always_comb begin
         for (int j = 0; j < 6; j++) cy_sr[j * 128 +: 128] = 128'(cy_q[j * CIW +: CIW]);
-        for (int j = 0; j < 3; j++) cy_rs[j * 96 +: 96] = 96'(cy_q[CYP + j * CRW +: CRW]);
+        for (int j = 0; j < 3; j++) cy_rs[j * 8*PW +: 8*PW] = (8*PW)'(cy_q[CYP + j * CRW +: CRW]);
     end
     logic [20:0]  p1_hc, p2_hc;
     logic [1:0]   p1_slot;
     logic [2:0]   p1_rc;
     logic         p1_c0, p1_last, p1_nxl;
-    logic [95:0]  w_l, w_m, w_r;
+    logic [8*PW-1:0]  w_l, w_m, w_r;
     logic [1:0]   sl_l, sl_r;
     logic [3:0]   nvr;
-    logic [167:0] px_c, px2;
-    logic [95:0]  raw2, raw3, raw4;
-    function automatic logic [11:0] smp(input logic [95:0] s, input logic [2:0] i);
-        smp = s[i * 12 +: 12];
+    logic [14*PW-1:0] px_c, px2;
+    logic [8*PW-1:0]  raw2, raw3, raw4;
+    function automatic logic [PW-1:0] smp(input logic [8*PW-1:0] s, input logic [2:0] i);
+        smp = s[i * PW +: PW];
     endfunction
     always_comb begin
         sl_l = p1_slot - 2'd1; sl_r = p1_slot + 2'd1;      // the neighbour columns' buffers (two bits: the four buffers go round)
@@ -358,16 +359,16 @@ module lr_stream
         for (int i = 0; i < 14; i++) begin
             logic [3:0] xr, rr;
             xr = 4'(i - 3); rr = 4'(i - 3) - segw;
-            if (i < 3) px_c[i * 12 +: 12] = p1_c0 ? w_m[11:0] : ssx ? w_l[(1 + i) * 12 +: 12] : w_l[(5 + i) * 12 +: 12];   // the left column's last three samples
-            else if (xr < segw) px_c[i * 12 +: 12] = smp(w_m, (xr >= p1.nv) ? 3'(p1.nv - 4'd1) : 3'(xr));
-            else if (p1_last) px_c[i * 12 +: 12] = smp(w_m, 3'(p1.nv - 4'd1));
-            else px_c[i * 12 +: 12] = smp(w_r, (rr >= nvr) ? 3'(nvr - 4'd1) : 3'(rr));
+            if (i < 3) px_c[i * PW +: PW] = p1_c0 ? w_m[PW-1:0] : ssx ? w_l[(1 + i) * PW +: PW] : w_l[(5 + i) * PW +: PW];   // the left column's last three samples
+            else if (xr < segw) px_c[i * PW +: PW] = smp(w_m, (xr >= p1.nv) ? 3'(p1.nv - 4'd1) : 3'(xr));
+            else if (p1_last) px_c[i * PW +: PW] = smp(w_m, 3'(p1.nv - 4'd1));
+            else px_c[i * PW +: PW] = smp(w_r, (rr >= nvr) ? 3'(nvr - 4'd1) : 3'(rr));
         end
     end
     always_ff @(posedge clk) begin
         p1 <= is; p1_hc <= g_hc; p1_slot <= g_col[1:0]; p1_rc <= g_rc;
         p1_c0 <= g_col == '0; p1_last <= g_col == c_w; p1_nxl <= g_col + (CW+1)'(1) == c_w;
-        p2 <= p1; p2_hc <= p1_hc; px2 <= p1.rpl ? 168'(cy_q[32'(3'd5 - p1_rc) * CPW +: CPW]) : px_c; raw2 <= w_m;
+        p2 <= p1; p2_hc <= p1_hc; px2 <= p1.rpl ? (14*PW)'(cy_q[32'(3'd5 - p1_rc) * CPW +: CPW]) : px_c; raw2 <= w_m;
         p3 <= p2; raw3 <= raw2;
         p4 <= p3; raw4 <= raw3;
         if (rst) begin p1.v <= 1'b0; p2.v <= 1'b0; p3.v <= 1'b0; p4.v <= 1'b0; end
@@ -378,9 +379,9 @@ module lr_stream
     lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
 
     // ---------------------------------------------------------------- self-guided: the engine
-    logic [167:0]  wl [6];                   // the last six lines (0 the newest), 14 samples each
+    logic [14*PW-1:0]  wl [6];                   // the last six lines (0 the newest), 14 samples each
     tag_t          sgt;                      // the line in the engine
-    logic [95:0]   sg_raw;
+    logic [8*PW-1:0]   sg_raw;
     logic          sg_col;                   // walking the columns
     logic [3:0]    sg_i;
     logic [14:0]   c5b, c3b;
@@ -402,8 +403,8 @@ module lr_stream
     always_comb begin
         c5b = '0; c5a = '0; c3b = '0; c3a = '0;
         for (int r = 0; r < 5; r++) begin
-            logic [11:0] c; logic [23:0] q;
-            c = wl[r][sg_i * 12 +: 12]; q = 24'(c) * 24'(c);
+            logic [PW-1:0] c; logic [23:0] q;
+            c = wl[r][sg_i * PW +: PW]; q = 24'(c) * 24'(c);
             c5b = c5b + 15'(c); c5a = c5a + 27'(q);
             if (r >= 1 && r <= 3) begin c3b = c3b + 15'(c); c3a = c3a + 27'(q); end
         end
@@ -455,7 +456,7 @@ module lr_stream
     logic [CYW-1:0]     cy_wd;
     tag_t               ev;                  // the line that enters the count: from the horizontal pass or the engine
     logic               ev_v, sg_ev;
-    logic [95:0]        ev_raw;
+    logic [8*PW-1:0]        ev_raw;
     logic               cy_we;
     logic [SRW-1:0]     sr, sr_n;            // line j (0 the newest) at bits j * 128
     logic               sr_ld;               // the next line starts a column: its carried lines go into sr a clock ahead
@@ -471,7 +472,7 @@ module lr_stream
         ev_raw = sg_ev ? sg_raw : raw4;
         rs_b = ev.load ? cy_rs : rs;
         sr_n = {sr[SRW-129:0], h_out};
-        rs_n = {rs_b[RSW-97:0], ev_raw};
+        rs_n = {rs_b[RSW-8*PW-1:0], ev_raw};
         // the carried lines go into sr a clock before the column's first line is there (K60-241): the line in p4 is then the
         // column before's last, which reads sr in this clock and whose own sr_n nobody would see. So lr_wiener_v reads
         // registers, never the memory. (sr is the horizontal pass's alone: a self-guided column carries wl, its lines' rs
@@ -486,7 +487,7 @@ module lr_stream
         oy_b = ev.first ? (first_band ? YW'(0) : ya - YW'(3)) : oy;
         cy_we = ev_v && ev.save;
         cy_wd = '0;
-        for (int j = 0; j < 3; j++) cy_wd[CYP + j * CRW +: CRW] = rs_n[j * 96 +: CRW];
+        for (int j = 0; j < 3; j++) cy_wd[CYP + j * CRW +: CRW] = rs_n[j * 8*PW +: CRW];
         for (int j = 0; j < 6; j++)
             if (sg_ev) cy_wd[j * CPW +: CPW] = wl[j][CPW-1:0];
             else cy_wd[j * CIW +: CIW] = sr_n[j * 128 +: CIW];
@@ -511,40 +512,42 @@ module lr_stream
         logic [3:0]    nv;
         logic [CW-1:0] col;
         logic [YW-1:0] y;
-        logic [95:0]   raw;
+        logic [8*PW-1:0]   raw;
     } otag_t;
     logic            v_v;
-    logic [95:0]     v_out;
+    logic [8*PW-1:0]     v_out;
     lr_wiener_v #(.LUMA(LUMA), .N(8)) u_v (.clk, .rst, .v_in(fire), .bd(bit_depth), .coef(p4.vc), .hv, .v_out(v_v), .out(v_out));
     // self-guided: the line three above the engine's newest, from the rows of a2 / b2 above, of and below it. lr_sgr_f
     // takes it in four beats after fire_s; what it reads is held for them (the rows and the parity from fire_s's own clock
     // on, since it reads those a clock ahead): the rows above, the line's place and source
     // samples (qs) and its parameters (the sequencer may be reading the next stripe's unit by then)
     logic            f_v;
-    logic [95:0]     f_out;
+    logic [8*PW-1:0]     f_out;
     otag_t           qs;
     logic            s_odd, s_en0, s_en1;
     logic [15:0]     s_xqd;
     always_ff @(posedge clk) if (fire_s) begin
-        qs <= '{wien: 1'b1, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 96 +: 96]};
+        qs <= '{wien: 1'b1, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 8*PW +: 8*PW]};
         s_odd <= !sgt.par; s_en0 <= sg_sp[15:14] != 2'd0; s_en1 <= sg_sp[6:5] != 2'd0; s_xqd <= g_xqd;
     end
+    logic [95:0]     sf_pix, sf_out;         // lr_sgr_f has 12 bits a sample at its ports
+    always_comb for (int l = 0; l < 8; l++) begin sf_pix[12 * l +: 12] = 12'(qs.raw[PW * l +: PW]); f_out[PW * l +: PW] = sf_out[12 * l +: PW]; end
     lr_sgr_f #(.N(8)) u_f (.clk, .rst, .v_in(fire_s), .bd(bit_depth), .odd(fire_s ? !sgt.par : s_odd), .en0(s_en0), .en1(s_en1),
                            .w0(s_xqd[7:0]), .w1(s_xqd[15:8]),
                            .ab0_m(abr[0][1]), .ab0_c(abr[0][0]), .ab0_p(abn[0]), .ab1_m(abr[1][1]), .ab1_c(abr[1][0]), .ab1_p(abn[1]),
-                           .pix(qs.raw), .last(f_last), .v_out(f_v), .out(f_out));
+                           .pix(sf_pix), .last(f_last), .v_out(f_v), .out(sf_out));
 
     // ---------------------------------------------------------------- out: the filtered samples inside the plane of a Wiener unit, else the source
     otag_t q5, q6, qo;
     always_ff @(posedge clk) begin
-        q5 <= '{wien: ev.wien, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 96 +: 96]};
+        q5 <= '{wien: ev.wien, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 8*PW +: 8*PW]};
         q6 <= q5;
     end
     always_comb begin
         out_valid = v_v || f_v;
         qo = f_v ? qs : q6;                  // a self-guided line leaves seven clocks after fire_s, before any line pushed after it
         for (int l = 0; l < 8; l++)
-            out_line[l * 12 +: 12] = !(qo.wien && 4'(l) < qo.nv) ? qo.raw[l * 12 +: 12] : f_v ? f_out[l * 12 +: 12] : v_out[l * 12 +: 12];
+            out_line[l * PW +: PW] = !(qo.wien && 4'(l) < qo.nv) ? qo.raw[l * PW +: PW] : f_v ? f_out[l * PW +: PW] : v_out[l * PW +: PW];
         out_n4 = n4;
         out_col = ssx ? qo.col : CW'(qo.col << 1);
         out_y = 9'(qo.y - y0);

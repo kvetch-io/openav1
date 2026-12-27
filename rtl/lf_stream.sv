@@ -29,8 +29,10 @@
 // Out: finished blocks with their column and row; row counts from the band's first block row, the two context rows
 // are rows -2 and -1 (not sent in the picture's first band). The output is valid / ready: pass B stands still while
 // a block waits to be taken, and pass A then waits for pass B at the end of its column.
-// A block is 16 samples of 12 bits, sample (line l, column c) at bits (4 l + c) * 12.
-module lf_stream #(
+// A block is 16 samples of PW bits, sample (line l, column c) at bits (4 l + c) * PW.
+module lf_stream
+  import px_pkg::*;
+#(
     parameter int LUMA = 1,                  // 0: a chroma-only stage (lf_filt without the 8- and 14-tap filters)
     parameter int NBMAX = 32,                // most block rows in a band (128-line superblock)
     parameter int CW = 10,                   // log2 of the most block columns (4096 / 4)
@@ -50,12 +52,12 @@ module lf_stream #(
     output logic            band_done,       // pulse: every block of the band that is final has gone out
     input  logic            in_valid,
     output logic            in_ready,
-    input  logic [191:0]    in_blk,
+    input  logic [16*PW-1:0]    in_blk,
     input  logic [7:0]      in_vpar,
     input  logic [7:0]      in_hpar,
     output logic            out_valid,
     input  logic            out_ready,       // a block is taken when out_valid && out_ready; pass B waits otherwise
-    output logic [191:0]    out_blk,
+    output logic [16*PW-1:0]    out_blk,
     output logic [CW-1:0]   out_col,
     output logic signed [6:0] out_row
 );
@@ -74,21 +76,21 @@ module lf_stream #(
     // ---------------------------------------------------------------- column buffers: a word is {top edge's strength, block}
     logic [4:0]      cb_we;
     logic [RW-1:0]   cb_wa [5], cb_ra [5];
-    logic [199:0]    cb_wd [5], cb_q [5];
+    logic [16*PW+7:0] cb_wd [5], cb_q [5];
     logic [4:0]      cb_re;
     logic [RW-1:0]   a_row;
     logic [7:0]      vp_rd;
     logic            vb_we;
     generate for (genvar k = 0; k < 5; k++) begin : g_cb
-        sram_1r1w #(.DW(200), .AW(RW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa[k]), .wd(cb_wd[k]), .re(cb_re[k]), .ra(cb_ra[k]), .rd(cb_q[k]));
+        sram_1r1w #(.DW(16*PW + 8), .AW(RW)) u_c (.clk, .we(cb_we[k]), .wa(cb_wa[k]), .wd(cb_wd[k]), .re(cb_re[k]), .ra(cb_ra[k]), .rd(cb_q[k]));
     end endgenerate
     lf_cbuf #(.DW(8), .AW(RW)) u_v (.clk, .we(vb_we), .wa(a_row), .wd(in_vpar), .ra(a_row), .rd(vp_rd));   // left-edge strengths of the column before
     localparam int AC = CW - SUB;            // log2 of the plane's own most block columns
-    logic [383:0]    ctx_mem [1 << AC];      // per block column: the last two blocks of the band above
-    logic [383:0]    ctx_q;
+    logic [32*PW-1:0]    ctx_mem [1 << AC];      // per block column: the last two blocks of the band above
+    logic [32*PW-1:0]    ctx_q;
     logic            ctx_we;
     logic [AC-1:0]   ctx_wa;
-    logic [383:0]    ctx_wd;
+    logic [32*PW-1:0]    ctx_wd;
     always_ff @(posedge clk) if (ctx_we) ctx_mem[ctx_wa] <= ctx_wd;
 
     // ---------------------------------------------------------------- pass A: issue
@@ -119,25 +121,25 @@ module lf_stream #(
     logic [RW-1:0]   row1;
     logic [2:0]      t3_1, t2_1, t1_1, t0_1;                              // the buffers the unit's four blocks go back to
     logic [3:0]      w_1;                                                 // which of the four exist
-    logic [199:0]    b3_1, b2_1, b1_1, b0_1, n3, n2, n1, n0;
+    logic [16*PW+7:0]    b3_1, b2_1, b1_1, b0_1, n3, n2, n1, n0;
     assign b3_1 = w_1[3] ? cb_q[t3_1] : '0;
     assign b2_1 = w_1[2] ? cb_q[t2_1] : '0;
     assign b1_1 = w_1[1] ? cb_q[t1_1] : '0;
     str_t            vp_1;
-    logic [14*12-1:0] a_pix [4];
+    logic [14*PW-1:0] a_pix [4];
     always_comb begin                        // the edge unit's four lines
         for (int l = 0; l < 4; l++)
-            a_pix[l] = {b0_1[(4*l+2)*12 +: 12], b0_1[(4*l+1)*12 +: 12], b0_1[(4*l+0)*12 +: 12],
-                        b1_1[(4*l+3)*12 +: 12], b1_1[(4*l+2)*12 +: 12], b1_1[(4*l+1)*12 +: 12], b1_1[(4*l+0)*12 +: 12],
-                        b2_1[(4*l+3)*12 +: 12], b2_1[(4*l+2)*12 +: 12], b2_1[(4*l+1)*12 +: 12], b2_1[(4*l+0)*12 +: 12],
-                        b3_1[(4*l+3)*12 +: 12], b3_1[(4*l+2)*12 +: 12], b3_1[(4*l+1)*12 +: 12]};
+            a_pix[l] = {b0_1[(4*l+2)* PW +: PW], b0_1[(4*l+1)* PW +: PW], b0_1[(4*l+0)* PW +: PW],
+                        b1_1[(4*l+3)* PW +: PW], b1_1[(4*l+2)* PW +: PW], b1_1[(4*l+1)* PW +: PW], b1_1[(4*l+0)* PW +: PW],
+                        b2_1[(4*l+3)* PW +: PW], b2_1[(4*l+2)* PW +: PW], b2_1[(4*l+1)* PW +: PW], b2_1[(4*l+0)* PW +: PW],
+                        b3_1[(4*l+3)* PW +: PW], b3_1[(4*l+2)* PW +: PW], b3_1[(4*l+1)* PW +: PW]};
     end
     // ---------------------------------------------------------------- the filters: pass A's edge, else pass B's
     logic             a_dec;
     str_t             hp;                    // strength of edge b_r (w2's top edge), loaded with w2
     str_t             f_str;
-    logic [14*12-1:0] b_pix [4];
-    logic [12*12-1:0] f_out [4];             // the outputs of the edge decided a clock ago
+    logic [14*PW-1:0] b_pix [4];
+    logic [12*PW-1:0] f_out [4];             // the outputs of the edge decided a clock ago
     logic [11:0]      f_mod [4];
     assign a_dec = v1 && app_1;
     assign f_str = a_dec ? vp_1 : hp;
@@ -149,14 +151,14 @@ module lf_stream #(
         n3 = b3_1; n2 = b2_1; n1 = b1_1; n0 = b0_1;
         for (int l = 0; l < 4; l++) begin
             if (v2) begin
-                if (f_mod[l][0]) n3[(4*l+2)*12 +: 12] = f_out[l][0*12 +: 12];
-                if (f_mod[l][1]) n3[(4*l+3)*12 +: 12] = f_out[l][1*12 +: 12];
+                if (f_mod[l][0]) n3[(4*l+2)* PW +: PW] = f_out[l][0* PW +: PW];
+                if (f_mod[l][1]) n3[(4*l+3)* PW +: PW] = f_out[l][1* PW +: PW];
                 for (int c = 0; c < 4; c++) begin
-                    if (f_mod[l][2+c]) n2[(4*l+c)*12 +: 12] = f_out[l][(2+c)*12 +: 12];
-                    if (f_mod[l][6+c]) n1[(4*l+c)*12 +: 12] = f_out[l][(6+c)*12 +: 12];
+                    if (f_mod[l][2+c]) n2[(4*l+c)* PW +: PW] = f_out[l][(2+c)* PW +: PW];
+                    if (f_mod[l][6+c]) n1[(4*l+c)* PW +: PW] = f_out[l][(6+c)* PW +: PW];
                 end
-                if (f_mod[l][10]) n0[(4*l+0)*12 +: 12] = f_out[l][10*12 +: 12];
-                if (f_mod[l][11]) n0[(4*l+1)*12 +: 12] = f_out[l][11*12 +: 12];
+                if (f_mod[l][10]) n0[(4*l+0)* PW +: PW] = f_out[l][10* PW +: PW];
+                if (f_mod[l][11]) n0[(4*l+1)* PW +: PW] = f_out[l][11* PW +: PW];
             end
         end
     end
@@ -168,7 +170,7 @@ module lf_stream #(
     logic [2:0]      b_slot;
     logic [5:0]      b_r;                    // the edge in the window: rows b_r - 2 .. b_r + 1 are w0 .. w3
     logic [RW-1:0]   b_ra;                   // the block row read from the column this clock
-    logic [191:0]    w0, w1, w2, w3;
+    logic [16*PW-1:0]    w0, w1, w2, w3;
     logic            w3_v;                   // w3 is a block of the column (pass B's buffer output), not past its end
     logic            b_ap;                   // edge b_r was decided a clock ago: lf_filt's outputs are its
     logic            o_free;                 // the output register can take a block (it stays free until pass B fills it)
@@ -177,27 +179,27 @@ module lf_stream #(
     assign b_dec = (bst == B_EDGE) && hp.app && !b_ap && !a_dec && o_free;
     assign b_shift = (bst == B_EDGE) && (b_ap || (!hp.app && o_free));
     assign b_ends = b_ap && (b_r == n_blk - 6'd1) && !last_band;
-    assign w3 = w3_v ? cb_q[b_slot][191:0] : '0;
+    assign w3 = w3_v ? cb_q[b_slot][16*PW-1:0] : '0;
     always_comb begin
         for (int c = 0; c < 4; c++)
-            b_pix[c] = {w3[(4*2+c)*12 +: 12], w3[(4*1+c)*12 +: 12], w3[(4*0+c)*12 +: 12],
-                        w2[(4*3+c)*12 +: 12], w2[(4*2+c)*12 +: 12], w2[(4*1+c)*12 +: 12], w2[(4*0+c)*12 +: 12],
-                        w1[(4*3+c)*12 +: 12], w1[(4*2+c)*12 +: 12], w1[(4*1+c)*12 +: 12], w1[(4*0+c)*12 +: 12],
-                        w0[(4*3+c)*12 +: 12], w0[(4*2+c)*12 +: 12], w0[(4*1+c)*12 +: 12]};
+            b_pix[c] = {w3[(4*2+c)* PW +: PW], w3[(4*1+c)* PW +: PW], w3[(4*0+c)* PW +: PW],
+                        w2[(4*3+c)* PW +: PW], w2[(4*2+c)* PW +: PW], w2[(4*1+c)* PW +: PW], w2[(4*0+c)* PW +: PW],
+                        w1[(4*3+c)* PW +: PW], w1[(4*2+c)* PW +: PW], w1[(4*1+c)* PW +: PW], w1[(4*0+c)* PW +: PW],
+                        w0[(4*3+c)* PW +: PW], w0[(4*2+c)* PW +: PW], w0[(4*1+c)* PW +: PW]};
     end
-    logic [191:0] w0a, w1a, w2a, w3a;        // the window with edge b_r applied
+    logic [16*PW-1:0] w0a, w1a, w2a, w3a;        // the window with edge b_r applied
     always_comb begin
         w0a = w0; w1a = w1; w2a = w2; w3a = w3;
         for (int c = 0; c < 4; c++) begin
             if (b_ap) begin
-                if (f_mod[c][0]) w0a[(4*2+c)*12 +: 12] = f_out[c][0*12 +: 12];
-                if (f_mod[c][1]) w0a[(4*3+c)*12 +: 12] = f_out[c][1*12 +: 12];
+                if (f_mod[c][0]) w0a[(4*2+c)* PW +: PW] = f_out[c][0* PW +: PW];
+                if (f_mod[c][1]) w0a[(4*3+c)* PW +: PW] = f_out[c][1* PW +: PW];
                 for (int l = 0; l < 4; l++) begin
-                    if (f_mod[c][2+l]) w1a[(4*l+c)*12 +: 12] = f_out[c][(2+l)*12 +: 12];
-                    if (f_mod[c][6+l]) w2a[(4*l+c)*12 +: 12] = f_out[c][(6+l)*12 +: 12];
+                    if (f_mod[c][2+l]) w1a[(4*l+c)* PW +: PW] = f_out[c][(2+l)* PW +: PW];
+                    if (f_mod[c][6+l]) w2a[(4*l+c)* PW +: PW] = f_out[c][(6+l)* PW +: PW];
                 end
-                if (f_mod[c][10]) w3a[(4*0+c)*12 +: 12] = f_out[c][10*12 +: 12];
-                if (f_mod[c][11]) w3a[(4*1+c)*12 +: 12] = f_out[c][11*12 +: 12];
+                if (f_mod[c][10]) w3a[(4*0+c)* PW +: PW] = f_out[c][10* PW +: PW];
+                if (f_mod[c][11]) w3a[(4*1+c)* PW +: PW] = f_out[c][11* PW +: PW];
             end
         end
     end
@@ -283,9 +285,9 @@ module lf_stream #(
                 end
                 // the column's first block is read in B_P0 and is on the buffer's output in B_P1, where w2 takes it; the
                 // second is read in B_P1 and is w3
-                B_P0: begin w0 <= ctx_q[191:0]; w1 <= ctx_q[383:192]; bst <= B_P1; end
+                B_P0: begin w0 <= ctx_q[16*PW-1:0]; w1 <= ctx_q[32*PW-1:16*PW]; bst <= B_P1; end
                 B_P1: begin
-                    w2 <= cb_q[b_slot][191:0]; hp <= lf_strength(cb_q[b_slot][199:192], sharpness);
+                    w2 <= cb_q[b_slot][16*PW-1:0]; hp <= lf_strength(cb_q[b_slot][16*PW+7:16*PW], sharpness);
                     w3_v <= (n_blk >= 6'd2); bst <= B_EDGE;
                 end
                 B_EDGE: if (b_shift) begin
@@ -293,7 +295,7 @@ module lf_stream #(
                     if (b_r >= 6'd2 || !first_band) begin
                         out_valid <= 1'b1; out_blk <= w0a; out_col <= b_col; out_row <= 7'(b_r) - 7'sd2;
                     end
-                    w0 <= w1a; w1 <= w2a; w2 <= w3a; hp <= lf_strength(cb_q[b_slot][199:192], sharpness);
+                    w0 <= w1a; w1 <= w2a; w2 <= w3a; hp <= lf_strength(cb_q[b_slot][16*PW+7:16*PW], sharpness);
                     w3_v <= (b_r + 6'd2 < n_blk);
                     b_r <= b_r + 6'd1;
                     if (b_r == n_blk - 6'd1) begin

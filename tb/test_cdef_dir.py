@@ -6,6 +6,7 @@ import os
 import random
 import types
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
@@ -58,7 +59,7 @@ async def cdef_dir_vs_model(dut):
         hdr = types.SimpleNamespace(BitDepth=bd, cdef_y_strengths=[0], cdef_uv_strengths=[0])
         d, v = cdm.Cdef(hdr, None, [blk]).direction(0, 0)
         dut.v_in.value = 1; dut.cs.value = cs
-        dut.px.value = sum(blk[i][j] << (12 * (8 * i + j)) for i in range(8) for j in range(8))
+        dut.px.value = sum(blk[i][j] << (PW * (8 * i + j)) for i in range(8) for j in range(8))
         expect.append(((d, v), f"block {it} bd{bd}"))
         stats["blocks"] += 1; stats["var0"] += v == 0; stats["dirs"][d] = stats["dirs"].get(d, 0) + 1
         await RisingEdge(dut.clk); await Timer(1, "ns")

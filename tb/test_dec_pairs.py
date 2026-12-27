@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, First, ReadOnly, RisingEdge, Timer
 from cocotb.utils import get_sim_time
@@ -148,7 +149,7 @@ async def same_picture(dut, hdr, planes):
                 await ReadOnly()
                 g = int(dut.h_rdata4.value)
                 await Timer(1, "ns")
-                if any((g >> (12 * i)) & 0xFFF != planes[plane][y][x + i] for i in range(min(4, W - x))):
+                if any((g >> (PW * i)) & PMASK != planes[plane][y][x + i] for i in range(min(4, W - x))):
                     return False
     return True
 

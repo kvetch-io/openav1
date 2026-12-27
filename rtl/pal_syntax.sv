@@ -15,6 +15,7 @@
 // Note the palette size test is "MiSize >= BLOCK_8X8" on the enum, so 4x16 / 16x4 / 8x32 ... blocks (enum
 // values 16+) qualify too; their subsampled chroma map is widened by 2 when narrower than 4 (spec 5.11.49).
 module pal_syntax
+  import px_pkg::*;
   import cdf_map_pkg::*;
   import blk_tables_pkg::*;
   import syn_pkg::*;
@@ -31,7 +32,7 @@ module pal_syntax
     input  logic        avail_u, avail_l,
     input  logic [MIW-1:0] br,
     input  logic [3:0]  a_pal_y, l_pal_y, a_pal_uv, l_pal_uv,
-    input  logic [95:0] a_col_y, l_col_y, a_col_u, l_col_u,
+    input  logic [8*PW-1:0] a_col_y, l_col_y, a_col_u, l_col_u,
     output logic        done_mi,
     // phase 2: palette_tokens
     input  logic        start_tok,
@@ -39,7 +40,7 @@ module pal_syntax
     output logic        done_tok,
     // results
     output logic [3:0]  pal_y, pal_uv,
-    output logic [95:0] col_y, col_u, col_v,    // 8 x 12 bits, colour k at [12k +: 12]
+    output logic [8*PW-1:0] col_y, col_u, col_v,    // 8 x PW bits, colour k at [PW k +: PW]
     // colour map read port (1-cycle latency)
     input  logic        map_reset,              // tile start: the next map goes to slot 0
     input  logic        map_next,               // this block's map is complete: the next one goes to the next slot
@@ -79,9 +80,9 @@ module pal_syntax
     // ---------------------------------------------------------------- registers
     logic        pl;                             // 0 = Y, 1 = UV
     logic [3:0]  n;                              // palette size of the plane being decoded
-    logic [11:0] wc [8];                         // working colours
+    logic [PW-1:0] wc [8];                         // working colours
     logic [3:0]  idx, ai, li, above_n, left_n;
-    logic [11:0] last;
+    logic [PW-1:0] last;
     logic        have_last;
     logic [3:0]  pbits;
     logic [3:0]  bd;
@@ -129,22 +130,22 @@ module pal_syntax
         bsize_ctx = 3'(mi_w_log2(b) + mi_h_log2(b) - 3'd2);
     endfunction
 
-    function automatic logic [11:0] col_at(input logic [95:0] v, input logic [3:0] k);
-        col_at = v[12 * k +: 12];
+    function automatic logic [PW-1:0] col_at(input logic [8*PW-1:0] v, input logic [3:0] k);
+        col_at = v[PW * k +: PW];
     endfunction
 
-    // 8-entry bubble sorting network (entries >= n hold 12'hFFF so they sink to the end)
+    // 8-entry bubble sorting network (entries >= n hold all ones so they sink to the end)
     // Odd-even transposition sort: eight rounds of up to four independent compare-exchanges, so the network is
     // eight compare-exchanges deep (a bubble sort's seven passes were 28 deep in series: tile_syntax's worst path).
     // odd-even transposition sort of eight colours: rounds r0 .. r1-1 of the 8-round network (all 8 = sorted)
-    function automatic logic [95:0] sort8_rounds(input logic [95:0] v, input int r0, input int r1);
-        logic [11:0] a [8];
-        logic [11:0] t;
-        for (int k = 0; k < 8; k++) a[k] = v[12 * k +: 12];
+    function automatic logic [8*PW-1:0] sort8_rounds(input logic [8*PW-1:0] v, input int r0, input int r1);
+        logic [PW-1:0] a [8];
+        logic [PW-1:0] t;
+        for (int k = 0; k < 8; k++) a[k] = v[PW * k +: PW];
         for (int r = r0; r < r1; r++)
             for (int k = r % 2; k < 7; k += 2)
                 if (a[k] > a[k + 1]) begin t = a[k]; a[k] = a[k + 1]; a[k + 1] = t; end
-        for (int k = 0; k < 8; k++) sort8_rounds[12 * k +: 12] = a[k];
+        for (int k = 0; k < 8; k++) sort8_rounds[PW * k +: PW] = a[k];
     endfunction
 
     function automatic logic [CDF_AW-1:0] color_cdf(input logic p, input logic [3:0] nn, input logic [2:0] ctx);
@@ -164,8 +165,8 @@ module pal_syntax
     // ---------------------------------------------------------------- cache merge candidate (combinational)
     // get_palette_cache is a sorted merge of the above and left lists with duplicates dropped; the merge
     // is done on the fly, one candidate per P_CACHE visit, so the cache never needs to be stored.
-    logic [95:0] above_cols, left_cols;
-    logic [11:0] above_c, left_c, cand;
+    logic [8*PW-1:0] above_cols, left_cols;
+    logic [PW-1:0] above_c, left_c, cand;
     logic        have_a, have_l, cand_valid;
     logic [3:0]  n_ai, n_li;
     always_comb begin
@@ -175,7 +176,7 @@ module pal_syntax
         left_c  = col_at(left_cols, li);
         have_a = ai < above_n;
         have_l = li < left_n;
-        cand = 12'd0; cand_valid = 1'b1; n_ai = ai; n_li = li;
+        cand = '0; cand_valid = 1'b1; n_ai = ai; n_li = li;
         if (have_a && have_l) begin
             if (left_c < above_c) begin cand = left_c; n_li = li + 4'd1; end
             else begin cand = above_c; n_ai = ai + 4'd1; if (left_c == above_c) n_li = li + 4'd1; end
@@ -195,12 +196,12 @@ module pal_syntax
     end
     // v colour step: prev +/- vdelta with wrap-around modulo (1 << bd); sign bit = lit_val[0] in P_V_SIGN_W
     logic signed [14:0] v_val;
-    logic [11:0] v_wrapped;
+    logic [PW-1:0] v_wrapped;
     always_comb begin
-        v_val = $signed({3'b0, wc[3'(idx - 4'd1)]}) + (lit_val[0] ? -$signed({2'b0, vdelta}) : $signed({2'b0, vdelta}));
-        if (v_val < 0) v_wrapped = 12'(v_val + $signed({2'b0, maxv}) + 15'sd1);
-        else if (v_val > $signed({2'b0, maxv})) v_wrapped = 12'(v_val - $signed({2'b0, maxv}) - 15'sd1);
-        else v_wrapped = 12'(v_val);
+        v_val = $signed({(15-PW)'(0), wc[3'(idx - 4'd1)]}) + (lit_val[0] ? -$signed({2'b0, vdelta}) : $signed({2'b0, vdelta}));
+        if (v_val < 0) v_wrapped = PW'(v_val + $signed({2'b0, maxv}) + 15'sd1);
+        else if (v_val > $signed({2'b0, maxv})) v_wrapped = PW'(v_val - $signed({2'b0, maxv}) - 15'sd1);
+        else v_wrapped = PW'(v_val);
     end
 
     // token context (get_palette_color_context, rtl/pal_ctx.sv), two steps ahead of the symbol that uses it (K60-183,
@@ -344,7 +345,7 @@ module pal_syntax
                     above_n <= (br[3:0] != 4'd0) ? (pl ? a_pal_uv : a_pal_y) : 4'd0;
                     left_n  <= avail_l ? (pl ? l_pal_uv : l_pal_y) : 4'd0;
                     ai <= 4'd0; li <= 4'd0; idx <= 4'd0; have_last <= 1'b0;
-                    for (int k = 0; k < 8; k++) wc[k] <= 12'hFFF;
+                    for (int k = 0; k < 8; k++) wc[k] <= '1;
                     st <= P_CACHE;
                 end
                 // ---- cache colours
@@ -367,7 +368,7 @@ module pal_syntax
                     if (idx < n) begin lit_n <= bd; lit_val <= '0; lit_ret <= P_LIT_COL_W; st <= P_LIT; end
                     else st <= P_SORT;
                 end
-                P_LIT_COL_W: begin wc[idx[2:0]] <= lit_val[11:0]; idx <= idx + 4'd1; st <= P_EXTRA; end
+                P_LIT_COL_W: begin wc[idx[2:0]] <= lit_val[PW-1:0]; idx <= idx + 4'd1; st <= P_EXTRA; end
                 P_EXTRA: begin
                     if (idx < n) begin lit_n <= 4'd2; lit_val <= '0; lit_ret <= P_EXTRA_W; st <= P_LIT; end
                     else st <= P_SORT;
@@ -378,7 +379,7 @@ module pal_syntax
                     else st <= P_SORT;
                 end
                 P_DELTA_W: begin
-                    wc[idx[2:0]] <= d_new[11:0]; idx <= idx + 4'd1;
+                    wc[idx[2:0]] <= d_new[PW-1:0]; idx <= idx + 4'd1;
                     pbits <= (d_bits < pbits) ? d_bits : pbits;
                     st <= P_DELTA;
                 end
@@ -388,17 +389,17 @@ module pal_syntax
                 // split changes no result; the V colours overwrite the working array from index 0 afterwards.
                 P_SORT: begin
                     begin
-                        logic [95:0] packed_wc, half;
-                        for (int k = 0; k < 8; k++) packed_wc[12 * k +: 12] = wc[k];
+                        logic [8*PW-1:0] packed_wc, half;
+                        for (int k = 0; k < 8; k++) packed_wc[PW * k +: PW] = wc[k];
                         half = sort8_rounds(packed_wc, 0, 4);
-                        for (int k = 0; k < 8; k++) wc[k] <= half[12 * k +: 12];
+                        for (int k = 0; k < 8; k++) wc[k] <= half[PW * k +: PW];
                     end
                     st <= P_SORT2;
                 end
                 P_SORT2: begin
                     begin
-                        logic [95:0] packed_wc;
-                        for (int k = 0; k < 8; k++) packed_wc[12 * k +: 12] = wc[k];
+                        logic [8*PW-1:0] packed_wc;
+                        for (int k = 0; k < 8; k++) packed_wc[PW * k +: PW] = wc[k];
                         if (pl) col_u <= sort8_rounds(packed_wc, 4, 8); else col_y <= sort8_rounds(packed_wc, 4, 8);
                     end
                     st <= pl ? P_V_DE : P_UV_CHK;
@@ -415,7 +416,7 @@ module pal_syntax
                     else st <= P_V_LIT;
                 end
                 P_V_EXTRA_W: begin pbits <= bd - 4'd4 + lit_val[3:0]; lit_n <= bd; lit_val <= '0; lit_ret <= P_V0_W; st <= P_LIT; end
-                P_V0_W: begin wc[0] <= lit_val[11:0]; idx <= 4'd1; st <= P_V_DELTA; end
+                P_V0_W: begin wc[0] <= lit_val[PW-1:0]; idx <= 4'd1; st <= P_V_DELTA; end
                 P_V_DELTA: begin
                     if (idx < n) begin lit_n <= pbits; lit_val <= '0; lit_ret <= P_V_DELTA_W; st <= P_LIT; end
                     else st <= P_DONE_MI;
@@ -430,9 +431,9 @@ module pal_syntax
                     if (idx < n) begin lit_n <= bd; lit_val <= '0; lit_ret <= P_V_LIT_W; st <= P_LIT; end
                     else st <= P_DONE_MI;
                 end
-                P_V_LIT_W: begin wc[idx[2:0]] <= lit_val[11:0]; idx <= idx + 4'd1; st <= P_V_LIT; end
+                P_V_LIT_W: begin wc[idx[2:0]] <= lit_val[PW-1:0]; idx <= idx + 4'd1; st <= P_V_LIT; end
                 P_DONE_MI: begin
-                    if (pl) for (int k = 0; k < 8; k++) col_v[12 * k +: 12] <= wc[k];
+                    if (pl) for (int k = 0; k < 8; k++) col_v[PW * k +: PW] <= wc[k];
                     done_mi <= 1'b1; st <= P_IDLE;
                 end
                 // ---- palette_tokens

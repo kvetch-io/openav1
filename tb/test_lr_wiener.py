@@ -10,6 +10,7 @@ import os
 import random
 import types
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
@@ -38,7 +39,7 @@ async def lr_wiener_vs_model(dut):
             if int(dut.v_out.value):
                 assert expect, "v_out with nothing expected"
                 exp, tag = expect.pop(0)
-                got = [(int(dut.out.value) >> (12 * l)) & 0xFFF for l in range(N)]
+                got = [(int(dut.out.value) >> (PW * l)) & PMASK for l in range(N)]
                 assert got == exp, f"{tag}: rtl {got}, model {exp}"
                 seen[0] += 1
     cocotb.start_soon(monitor())
@@ -89,7 +90,7 @@ async def lr_wiener_vs_model(dut):
             px = 0
             for rr in range(7):
                 for i in range(N + 6):
-                    px |= m.src(0, x + i - 3, y + r + rr - 3) << (12 * (rr * (N + 6) + i))
+                    px |= m.src(0, x + i - 3, y + r + rr - 3) << (PW * (rr * (N + 6) + i))
             exp = m.lr[0][y + r][x:x + N]
             dut.v_in.value = 1; dut.px.value = px
             expect.append((exp, f"block {it} bd{bd} {W}x{H} at ({y}, {x}) line {r} vcoef {vc} hcoef {hc}"))

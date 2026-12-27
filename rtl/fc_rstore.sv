@@ -7,9 +7,9 @@
 // The 4x4 rows are a ring: a plane keeps its last 1 << RBY (luma) or 1 << RBC (chroma) block rows. A row must be read
 // by the chain before reconstruction comes round to its place again (the decoder's sequencer holds reconstruction
 // back: dec_top hold_rs).
-// Read: block (row0 of the band + bk_row, bk_col) of plane p, 192 bits the clock after bk_re unless bk_hold is up with it (reconstruction reads that bank), held until the next
-// read of either reader in that bank; sample (line l, column c) at bits (4 l + c) * 12, as lf_feed takes it.
-// Each of those memories is four block RAMs of 12-bit words, one per sample lane, each with its lane's write enable
+// Read: block (row0 of the band + bk_row, bk_col) of plane p, 16 samples the clock after bk_re unless bk_hold is up with it (reconstruction reads that bank), held until the next
+// read of either reader in that bank; sample (line l, column c) at bits (4 l + c) * PW, as lf_feed takes it.
+// Each of those memories is four block RAMs of one sample a word, one per sample lane, each with its lane's write enable
 // (until 2026-12-01 one memory of 72-bit words, a sample in the low 12 bits of an 18-bit lane so that the lane enables
 // were byte-write enables: a third of every word unused; 768 RAMB36 in image u200-k4bx80-3a22c6e).
 // The write port goes through a register (a write lands in the memory one clock later than frame_mem_w issues it):
@@ -25,6 +25,7 @@
 // chain filters superblock rows that reconstruction has left, so the two readers are in different banks; where they are
 // not, the chain has the bank and reconstruction's read is lost (rc_lost, simulation only: dec_top stops on it).
 module fc_rstore
+  import px_pkg::*;
   import syn_pkg::*;
 #(
     parameter int FBX = 11,                  // log2 of the frame memory's sample columns / lines
@@ -42,13 +43,13 @@ module fc_rstore
     input  logic [1:0]          wplane,
     input  logic [FBX-1:0]      wx,
     input  logic [FBY-1:0]      wy,
-    input  logic [47:0]         wdata,
+    input  logic [4*PW-1:0]         wdata,
     // its second 4-wide write of a cycle (the next group of the row, all four lanes)
     input  logic                we_b,
     input  logic [1:0]          wplane_b,
     input  logic [FBX-1:0]      wx_b,
     input  logic [FBY-1:0]      wy_b,
-    input  logic [47:0]         wdata_b,
+    input  logic [4*PW-1:0]         wdata_b,
     // the chroma lane's two 4-wide writes (K60-105; a chroma plane, neighbouring groups of one line; never in a cycle
     // in which the writes above are to a chroma plane)
     input  logic                we_c,
@@ -56,10 +57,10 @@ module fc_rstore
     input  logic [1:0]          wplane_c,
     input  logic [FBX-1:0]      wx_c,
     input  logic [FBY-1:0]      wy_c,
-    input  logic [47:0]         wdata_c,
+    input  logic [4*PW-1:0]         wdata_c,
     input  logic                we_d,
     input  logic [FBX-1:0]      wx_d,
-    input  logic [47:0]         wdata_d,
+    input  logic [4*PW-1:0]         wdata_d,
     // a write of the aligned run of 16 samples at wx16, one enable a sample (never in a cycle with a write above to
     // the same plane)
     input  logic                we16 = 1'b0,
@@ -67,13 +68,13 @@ module fc_rstore
     input  logic [1:0]          wplane16 = '0,
     input  logic [FBX-1:0]      wx16 = '0,
     input  logic [FBY-1:0]      wy16 = '0,
-    input  logic [16*12-1:0]    wdata16 = '0,
+    input  logic [16*PW-1:0]    wdata16 = '0,
     // the chain's reads, per plane
     input  logic [MIW-1:0]      row0,        // the band's first 4x4 luma row
     input  logic [2:0]          bk_re,
     input  logic [2:0][5:0]     bk_row,
     input  logic [2:0][CW-1:0]  bk_col,
-    output logic [2:0][191:0]   bk_data,
+    output logic [2:0][16*PW-1:0]   bk_data,
     output logic [2:0]          bk_hold          // the request of this clock is not taken, reconstruction reads that bank: ask again (K60-257)
     // reconstruction's read. rc_kill comes the clock after the request: edge_line answers it, no bank is read
     ,
@@ -83,9 +84,9 @@ module fc_rstore
     input  logic [FBX-1:0]      rc_x = '0,
     input  logic [FBY-1:0]      rc_y = '0,
     input  logic                rc_kill = 1'b0,
-    output logic [11:0]         rc_rdata,
-    output logic [47:0]         rc_rdata4,
-    output logic [191:0]        rc_rdata16
+    output logic [PW-1:0]       rc_rdata,
+    output logic [4*PW-1:0]         rc_rdata4,
+    output logic [16*PW-1:0]        rc_rdata16
 `ifndef SYNTHESIS
     // simulation only, for dec_top's comparison
     ,
@@ -107,7 +108,7 @@ module fc_rstore
     logic [1:0]      o_x;                        // the answer: the sample of its group
     // ... and which memories it comes from, one-hot, registered with the request's second clock: [plane][bank][line], for the
     // group of 4 also the column phase. A copy for each 12 (the group of 4: the blend's multiplier and the edges follow in
-    // the same clock) or 48 bits (the run of 16) selected: one encoded select drove every output through 0.55 ns of buffers.
+    // the same clock) or 4 PW bits (the run of 16) selected: one encoded select drove every output through 0.55 ns of buffers.
     // The four copies are four different functions, or synthesis makes one of them again (yosys does, whatever the
     // attribute): copies 1 and 3 are stored inverted, 2 and 3 are set only for a request (without one nobody takes the data)
     logic [3:0][2:0][3:0][3:0][3:0] o_s4;     // [sample lane][plane][bank][line][phase]
@@ -115,7 +116,7 @@ module fc_rstore
     logic [1:0]      n_l;                        // the line, for the select
     logic [2:0][3:0][3:0]      n_s;
     logic [2:0][3:0][3:0][3:0] n_s4;
-    logic [2:0][3:0][3:0][191:0] rc_q;           // [plane][bank][line]
+    logic [2:0][3:0][3:0][16*PW-1:0] rc_q;           // [plane][bank][line]
     logic [2:0]      lost_p;
     always_ff @(posedge clk) begin
         rq_v <= rc_re; rq_16 <= rc_r16; rq_pl <= rc_plane; rq_x <= rc_x; rq_y <= rc_y;
@@ -152,23 +153,23 @@ module fc_rstore
         rc_rdata16 = '0; rc_rdata4 = '0;
         for (int p = 0; p < 3; p++) for (int b = 0; b < 4; b++) for (int l = 0; l < 4; l++)
             for (int c = 0; c < 4; c++) for (int i = 0; i < 4; i++) begin
-                rc_rdata16[12 * (4 * c + i) +: 12] |= rc_q[p][b][l][12 * (4 * c + i) +: 12] & {12{o_s16[c][p][b][l] ^ c[0]}};
-                rc_rdata4[12 * i +: 12]            |= rc_q[p][b][l][12 * (4 * c + i) +: 12] & {12{o_s4[i][p][b][l][c] ^ i[0]}};
+                rc_rdata16[PW * (4 * c + i) +: PW] |= rc_q[p][b][l][PW * (4 * c + i) +: PW] & {PW{o_s16[c][p][b][l] ^ c[0]}};
+                rc_rdata4[PW * i +: PW]            |= rc_q[p][b][l][PW * (4 * c + i) +: PW] & {PW{o_s4[i][p][b][l][c] ^ i[0]}};
             end
     end
-    assign rc_rdata = rc_rdata4[12 * o_x +: 12];
+    assign rc_rdata = rc_rdata4[PW * o_x +: PW];
     logic            we_r, we_b_r;
     logic [3:0]      be_r;
     logic [1:0]      wplane_r, wplane_b_r;
     logic [FBX-1:0]  wx_r, wx_b_r;
     logic [FBY-1:0]  wy_r, wy_b_r;
-    logic [47:0]     wd_a, wd_b;
+    logic [4*PW-1:0]     wd_a, wd_b;
     logic            we_c_r, we_d_r;
     logic [3:0]      be_c_r;
     logic [1:0]      wplane_c_r;
     logic [FBX-1:0]  wx_c_r, wx_d_r;
     logic [FBY-1:0]  wy_c_r;
-    logic [47:0]     wd_c, wd_d;
+    logic [4*PW-1:0]     wd_c, wd_d;
     always_ff @(posedge clk) begin
         we_c_r <= we_c; be_c_r <= be_c; wplane_c_r <= wplane_c; wx_c_r <= wx_c; wy_c_r <= wy_c; we_d_r <= we_d; wx_d_r <= wx_d;
         wd_c <= wdata_c; wd_d <= wdata_d;
@@ -183,7 +184,7 @@ module fc_rstore
     logic [1:0]      wplane16_r;
     logic [FBX-1:0]  wx16_r;
     logic [FBY-1:0]  wy16_r;
-    logic [16*12-1:0] wd_w;
+    logic [16*PW-1:0] wd_w;
     always_ff @(posedge clk) begin
         we16_r <= we16; be16_r <= be16; wplane16_r <= wplane16; wx16_r <= wx16; wy16_r <= wy16; wd_w <= wdata16;
     end
@@ -240,13 +241,13 @@ module fc_rstore
                          || late(we_d_r, wplane_c_r, wx_d_r, wy_c_r) || late(we16_r, wplane16_r, wx16_r, wy16_r);
 `endif
         for (genvar l = 0; l < 4; l++) begin : g_l
-            logic [3:0][191:0] q;                            // [bank]: the four column phases' words
+            logic [3:0][16*PW-1:0] q;                            // [bank]: the four column phases' words
             // one memory per column phase: the two 4-wide writes of a cycle are neighbouring groups of one line, so each
             // memory sees at most one of them (2026-11-23, K60-92), and a 16-wide write puts one group in each
             for (genvar c = 0; c < 4; c++) begin : g_c
                 logic hit_a, hit_b, hit_c, hit_d, hit_w;
                 logic [AW-1:0] wa;
-                logic [47:0] wd;
+                logic [4*PW-1:0] wd;
                 logic [3:0]  wbe;
                 always_comb begin
                     hit_a = we_r && wplane_r == 2'(p) && wy_r[1:0] == 2'(l) && wx_r[3:2] == 2'(c);
@@ -255,20 +256,20 @@ module fc_rstore
                     hit_d = (p != 0) && we_d_r && wplane_c_r == 2'(p) && wy_c_r[1:0] == 2'(l) && wx_d_r[3:2] == 2'(c);
                     hit_w = we16_r && wplane16_r == 2'(p) && wy16_r[1:0] == 2'(l);
                     wa  = hit_w ? wa_w : hit_a ? wa_a : hit_b ? wa_b : hit_c ? wa_c : wa_d;
-                    wd  = hit_w ? wd_w[48 * c +: 48] : hit_a ? wd_a : hit_b ? wd_b : hit_c ? wd_c : wd_d;
+                    wd  = hit_w ? wd_w[4*PW * c +: 4*PW] : hit_a ? wd_a : hit_b ? wd_b : hit_c ? wd_c : wd_d;
                     wbe = hit_w ? be16_r[4 * c +: 4] : hit_a ? be_r : hit_b ? 4'hF : hit_c ? be_c_r : {4{hit_d}};
                 end
                 for (genvar b = 0; b < 4; b++) begin : g_b
                     logic re_b;                              // the chain reads all four phases and lines, as ever; reconstruction what it asks for
                     assign re_b = ch_en[b] || (rc_en[b] && rq_y[1:0] == 2'(l) && (rq_16 || rq_x[3:2] == 2'(c)));
                     for (genvar i = 0; i < 4; i++) begin : g_s     // one memory per sample lane
-                        (* ram_style = "block" *) logic [11:0] mem [1 << (AW - 2)];
-                        logic [11:0] mq;
+                        (* ram_style = "block" *) logic [PW-1:0] mem [1 << (AW - 2)];
+                        logic [PW-1:0] mq;
                         always_ff @(posedge clk) begin
-                            if (wbe[i] && wa[AW-1 -: 2] == 2'(b)) mem[wa[AW-3:0]] <= wd[12 * i +: 12];
+                            if (wbe[i] && wa[AW-1 -: 2] == 2'(b)) mem[wa[AW-3:0]] <= wd[PW * i +: PW];
                             if (re_b) mq <= mem[rc_en[b] ? rra[AW-3:0] : ra[AW-3:0]];
                         end
-                        assign q[b][(4 * c + i) * 12 +: 12] = mq;
+                        assign q[b][(4 * c + i) * PW +: PW] = mq;
                     end
                 end
 `ifndef SYNTHESIS
@@ -296,7 +297,7 @@ module fc_rstore
                 assign rc_q[p][b][l] = q[b];
             end
             for (genvar i = 0; i < 4; i++) begin : g_i
-                assign bk_data[p][(4 * l + i) * 12 +: 12] = q[rbk_q][(4 * rpar_q + i) * 12 +: 12];
+                assign bk_data[p][(4 * l + i) * PW +: PW] = q[rbk_q][(4 * rpar_q + i) * PW +: PW];
             end
         end
     end endgenerate

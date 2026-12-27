@@ -7,7 +7,7 @@
 module frame_mem #(
     parameter int FBX = 9,
     parameter int FBY = 9,
-    parameter int PW = 12,
+    parameter int PW = 10,
     parameter int NRD = 1,
     parameter int NWR = 1
 ) (

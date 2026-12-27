@@ -12,6 +12,7 @@
 // the plane is then in the upscaled picture's columns.
 // Not here: the stores shared between planes (mode info, luma's CDEF record for chroma), the row store itself.
 module fc_plane
+  import px_pkg::*;
   import syn_pkg::*;
   import lr_pkg::*;
 #(
@@ -48,7 +49,7 @@ module fc_plane
     output logic            bk_re,
     output logic [5:0]      bk_row,
     output logic [CW-1:0]   bk_col,
-    input  logic [191:0]    bk_data,
+    input  logic [16*PW-1:0]    bk_data,
     input  logic            bk_hold = 1'b0,  // the request of this clock is not taken
     // mode info for the deblock stage (mi_store, registered reads)
     output logic [MIW-1:0]  rd_row, rd_col,
@@ -76,7 +77,7 @@ module fc_plane
     // them still come out (at most OUT_SLACK), so the taker raises it with that much room left
     input  logic            out_hold,
     output logic            out_valid,
-    output logic [95:0]     out_line,        // out_n4 groups of four samples from bit 0
+    output logic [8*PW-1:0]     out_line,        // out_n4 groups of four samples from bit 0
     output logic [1:0]      out_n4,
     output logic [CW-1:0]   out_col,         // the segment's first 4x4 column
     output logic signed [8:0] out_y          // the line, counted from the band's first line
@@ -116,12 +117,12 @@ module fc_plane
     // ---------------------------------------------------------------- deblock
     logic         f_busy, s_busy, c_busy, r_busy;
     logic         fi_valid, fi_ready;
-    logic [191:0] fi_blk;
+    logic [16*PW-1:0] fi_blk;
     logic [7:0]   fi_vpar, fi_hpar;
     logic         lo_valid, lo_ready;
     logic         cd_ready, bc_ready;        // a deblocked block goes to CDEF and past the boundary-line converter in the same clock
     assign lo_ready = cd_ready && bc_ready;
-    logic [191:0] lo_blk;
+    logic [16*PW-1:0] lo_blk;
     logic [CW-1:0] lo_col;
     logic signed [6:0] lo_row;
     lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .lim_all, .lim_col, .busy(f_busy),
@@ -136,7 +137,7 @@ module fc_plane
     // ---------------------------------------------------------------- CDEF
     localparam int FAW = 8;
     logic         co_valid;
-    logic [95:0]  co_line;
+    logic [8*PW-1:0]  co_line;
     logic signed [8:0] co_y;
     logic [FAW:0] ff_free;
     logic         ff_in_ready;
@@ -151,13 +152,13 @@ module fc_plane
 
     // ---------------------------------------------------------------- restoration
     logic         ri_valid, ri_ready;
-    logic [95:0]  ri_line;
+    logic [8*PW-1:0]  ri_line;
     logic signed [8:0] ri_y;
     logic [SBW:0]   bl_k;
     logic [CW-1:0]  bl_col;
-    logic [383:0]   bl_rd;
+    logic [32*PW-1:0]   bl_rd;
     logic           r_done;
-    fc_lfifo #(.W(105), .AW(FAW)) u_ff (.clk, .rst, .in_valid(co_valid), .in_ready(ff_in_ready), .in_data({co_y, co_line}),
+    fc_lfifo #(.W(8*PW + 9), .AW(FAW)) u_ff (.clk, .rst, .in_valid(co_valid), .in_ready(ff_in_ready), .in_data({co_y, co_line}),
         .out_valid(ri_valid), .out_ready(ri_ready), .out_data({ri_y, ri_line}), .free(ff_free));
     // super-resolution (7.16) sits in front of restoration: on CDEF's lines and on the deblocked boundary lines.
     // Behind it everything is in the upscaled picture's columns. Without super-resolution both upscalers are wires.
@@ -168,10 +169,10 @@ module fc_plane
     logic [CW:0]    n_seg, n_seg_up, n_col_lr;
     logic signed [8:0] y_last;               // a column's last line from CDEF, counted from the band's first line
     logic           su_valid, su_ready, sa_busy, sb_busy;
-    logic [95:0]    su_line;
+    logic [8*PW-1:0]    su_line;
     logic [8:0]     su_tag;
     logic           bc_v, bc_rdy, bc_last, bu_v, bu_last;
-    logic [95:0]    bc_line, bu_line;
+    logic [8*PW-1:0]    bc_line, bu_line;
     logic [8:0]     bc_tag, bu_tag;
     always_comb begin
         dw_p = (lh.frame_width + PXW'(ssx)) >> ssx;

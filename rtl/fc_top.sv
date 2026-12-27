@@ -8,6 +8,7 @@
 // planes run at the same time, so the stores behind those ports must answer three readers.
 // Monochrome: planes 1 and 2 stay idle (hdr.mono).
 module fc_top
+  import px_pkg::*;
   import syn_pkg::*;
   import lr_pkg::*;
 #(
@@ -36,7 +37,7 @@ module fc_top
     output logic [2:0]            bk_re,
     output logic [2:0][5:0]       bk_row,
     output logic [2:0][CW-1:0]    bk_col,
-    input  logic [2:0][191:0]     bk_data,
+    input  logic [2:0][16*PW-1:0]     bk_data,
     input  logic [2:0]           bk_hold = '0,   // the plane's request of this clock is not taken
     // per plane: mode info for the deblock stage
     output logic [2:0][MIW-1:0]   rd_row, rd_col,
@@ -54,7 +55,7 @@ module fc_top
     // per plane: the final line segments (out_hold: see fc_plane)
     input  logic [2:0]            out_hold,
     output logic [2:0]            out_valid,
-    output logic [2:0][95:0]      out_line,
+    output logic [2:0][8*PW-1:0]      out_line,
     output logic [2:0][1:0]       out_n4,
     output logic [2:0][CW-1:0]    out_col,
     output logic signed [2:0][8:0] out_y

@@ -1,5 +1,6 @@
 // Shared types for the tile syntax decoder.
 package syn_pkg;
+    import px_pkg::PW;
     // Coordinate widths. Every position and count in the decoder is sized from these three, so a taller or wider
     // frame needs only the frame-buffer parameters (FBX/FBY -> ML2R/ML2C) raised to match: the widths below are
     // the hard ceiling the hardware can address at all. Each covers both coordinates (0 .. 2^N - 1) and the
@@ -149,10 +150,10 @@ package syn_pkg;
     // allows only when Min(Block_Width, Block_Height) >= 8, so never with cmv. Which view holds data is decided by
     // fields of the record itself (blk_syntax S_RBC writes one view or zero): read a view only under its condition.
     typedef struct packed {                    // pal_y != 0 || pal_uv != 0 (intra, not block copy)
-        logic [119:0] unused;
-        logic [95:0] col_y;                    // sorted palette colours, colour k at [12k +: 12]
-        logic [95:0] col_u;
-        logic [95:0] col_v;                    // (not sorted)
+        logic [408-24*PW-1:0] unused;
+        logic [8*PW-1:0] col_y;                // sorted palette colours, colour k at [PW k +: PW]
+        logic [8*PW-1:0] col_u;
+        logic [8*PW-1:0] col_v;                    // (not sorted)
     } rec_pal_t;
     typedef struct packed {                    // inter (not block copy), motion_mode SIMPLE, cmv_intra clear
         logic [103:0] unused;

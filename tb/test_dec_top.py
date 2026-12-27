@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
@@ -178,9 +179,9 @@ async def run_tile(dut, th, dec, data, tag, stats, debug, frame_parity=0, rows=N
             got = TT.blk_views(TT.unpack(TT.BLK_FIELDS, int(dut.blk_rec.value)))
             if got["pal_y"] or got["pal_uv"]:
                 stats["palblocks"] = stats.get("palblocks", 0) + 1     # blocks the RTL decoded with a palette
-                rtl_pal[(got["r"], got["c"])] = ([(got["col_y"] >> (12 * k)) & 0xFFF for k in range(got["pal_y"])],
-                                                 [(got["col_u"] >> (12 * k)) & 0xFFF for k in range(got["pal_uv"])],
-                                                 [(got["col_v"] >> (12 * k)) & 0xFFF for k in range(got["pal_uv"])])
+                rtl_pal[(got["r"], got["c"])] = ([(got["col_y"] >> (PW * k)) & PMASK for k in range(got["pal_y"])],
+                                                 [(got["col_u"] >> (PW * k)) & PMASK for k in range(got["pal_uv"])],
+                                                 [(got["col_v"] >> (PW * k)) & PMASK for k in range(got["pal_uv"])])
         if int(dut.tx_done.value) and int(dut.u_ts.g_e[0].u_es.tx_ack.value):   # engine 0's deep store (tile_engines since the tiles merge)
             txb += 1
             idle = 0
@@ -465,7 +466,7 @@ async def rtl_only_stream(dut, path, stats, need):
                         await ReadOnly()
                         g = int(dut.h_rdata4.value)
                         for l in range(min(4, W - x)):
-                            v = (g >> (12 * l)) & 0xFFF
+                            v = (g >> (PW * l)) & PMASK
                             row.append(v)
                             if ref is not None and v != ref[plane][y][x + l]:
                                 bad.append((y, x + l, v, ref[plane][y][x + l]))

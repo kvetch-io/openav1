@@ -1,9 +1,10 @@
 // Write-port adapter: a stage's single-sample write (we1 at x1) or 4-wide write (we4 at x4, aligned) -> one
 // frame_mem write port. The two never fire in the same cycle (the caller's FSM is in one state at a time).
-module frame_mem_w #(
+module frame_mem_w
+  import px_pkg::*;
+#(
     parameter int FBX = 9,
-    parameter int FBY = 9,
-    parameter int PW = 12
+    parameter int FBY = 9
 ) (
     input  logic          we1,
     input  logic [1:0]    plane1,

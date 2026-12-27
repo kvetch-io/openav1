@@ -9,7 +9,9 @@
 // A segment's line is counted from the band's first line in its plane (signed: the chain's output for a band starts
 // above it); y0 is that line in the picture, per plane, and must hold from the band's start until the band's last
 // segment has been taken in (not until it is written: the FIFO keeps the picture line).
-module fc_out #(
+module fc_out
+  import px_pkg::*;
+#(
     parameter int FBX = 11,
     parameter int FBY = 11,
     parameter int CW = 10,
@@ -20,7 +22,7 @@ module fc_out #(
     input  logic                    rst,
     input  logic [2:0][FBY-1:0]     y0,      // the band's first line in each plane
     input  logic [2:0]              in_valid,
-    input  logic [2:0][95:0]        in_line,
+    input  logic [2:0][8*PW-1:0]        in_line,
     input  logic [2:0][1:0]         in_n4,   // groups of four in the segment: 1 or 2
     input  logic [2:0][CW-1:0]      in_col,  // the segment's first 4x4 column
     input  logic signed [2:0][8:0]  in_y,
@@ -32,9 +34,9 @@ module fc_out #(
     output logic [1:0][1:0]         wplane,
     output logic [1:0][FBX-1:0]     wx,
     output logic [1:0][FBY-1:0]     wy,
-    output logic [1:0][47:0]        wdata
+    output logic [1:0][4*PW-1:0]        wdata
 );
-    localparam int W = 96 + 1 + CW + FBY;
+    localparam int W = 8*PW + 1 + CW + FBY;
     logic [2:0]            f_v, f_pop, f_in_ready;
     logic [2:0][W-1:0]     f_q;
     logic [2:0][FAW:0]     f_free;
@@ -64,9 +66,9 @@ module fc_out #(
     logic [2:0][FBY-1:0]   gy;
     logic [2:0]            both;             // the head segment has both groups still to write
     generate for (genvar p = 0; p < 3; p++) begin : g_h
-        assign gx0[p] = FBX'({f_q[p][96 + FBY +: CW], 2'b00});
-        assign gx1[p] = FBX'({f_q[p][96 + FBY +: CW], 2'b00}) + FBX'(4);
-        assign gy[p]  = f_q[p][96 +: FBY];
+        assign gx0[p] = FBX'({f_q[p][8*PW + FBY +: CW], 2'b00});
+        assign gx1[p] = FBX'({f_q[p][8*PW + FBY +: CW], 2'b00}) + FBX'(4);
+        assign gy[p]  = f_q[p][8*PW +: FBY];
         assign both[p] = f_v[p] && two[p] && !half[p];
     end endgenerate
     logic [1:0]            o0, o1, o2;       // the planes in this clock's order
@@ -76,7 +78,7 @@ module fc_out #(
     logic [1:0][1:0]       n_wplane;
     logic [1:0][FBX-1:0]   n_wx;
     logic [1:0][FBY-1:0]   n_wy;
-    logic [1:0][47:0]      n_wdata;
+    logic [1:0][4*PW-1:0]      n_wdata;
     logic [2:0]            half_n;
     always_comb begin
         case (rr)
@@ -94,16 +96,16 @@ module fc_out #(
             // port 0: plane pa's next group (its second if the first is written already)
             n_we[0] = 1'b1; n_wplane[0] = pa; n_wy[0] = gy[pa];
             n_wx[0] = half[pa] ? gx1[pa] : gx0[pa];
-            n_wdata[0] = half[pa] ? f_q[pa][48 +: 48] : f_q[pa][0 +: 48];
+            n_wdata[0] = half[pa] ? f_q[pa][4*PW +: 4*PW] : f_q[pa][0 +: 4*PW];
             f_pop[pa] = 1'b1; half_n[pa] = 1'b0;
             if (both[pa]) begin
                 // port 1: the same segment's second group
-                n_we[1] = 1'b1; n_wplane[1] = pa; n_wy[1] = gy[pa]; n_wx[1] = gx1[pa]; n_wdata[1] = f_q[pa][48 +: 48];
+                n_we[1] = 1'b1; n_wplane[1] = pa; n_wy[1] = gy[pa]; n_wx[1] = gx1[pa]; n_wdata[1] = f_q[pa][4*PW +: 4*PW];
             end else if (vb) begin
                 // port 1: the next plane's next group; a segment with both groups left keeps its second
                 n_we[1] = 1'b1; n_wplane[1] = pb; n_wy[1] = gy[pb];
                 n_wx[1] = half[pb] ? gx1[pb] : gx0[pb];
-                n_wdata[1] = half[pb] ? f_q[pb][48 +: 48] : f_q[pb][0 +: 48];
+                n_wdata[1] = half[pb] ? f_q[pb][4*PW +: 4*PW] : f_q[pb][0 +: 4*PW];
                 if (both[pb]) half_n[pb] = 1'b1;
                 else begin f_pop[pb] = 1'b1; half_n[pb] = 1'b0; end
             end

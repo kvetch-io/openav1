@@ -34,6 +34,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer, ValueChange
 
@@ -128,8 +129,9 @@ LR_FIELDS = [("plane", 2), ("unit_row", SBW), ("unit_col", SBW), ("lr_type", 2),
 def blk_views(d):
     """The views of the record's shared space (syn_pkg rec_sh_t) added to an unpacked record: palette colours, chroma
     unit motion, OBMC neighbours, warp sums. Which one holds data follows from the record (see syn_pkg)."""
-    sh, m96 = d["sh"], (1 << 96) - 1
-    d.update(col_y=(sh >> 192) & m96, col_u=(sh >> 96) & m96, col_v=sh & m96, cmv=sh & ((1 << 304) - 1), obmc=sh,
+    sh, w = d["sh"], 8 * PW
+    m = (1 << w) - 1
+    d.update(col_y=(sh >> 2 * w) & m, col_u=(sh >> w) & m, col_v=sh & m, cmv=sh & ((1 << 304) - 1), obmc=sh,
              ls=sh & ((1 << 224) - 1))
     return d
 
@@ -811,9 +813,9 @@ def as_raw(kind, bits):
         r = unpack(BLK_FIELDS, bits)
         if not r["cdef_valid"]:
             r["cdef_idx"] = 0
-        if not r["is_inter"] and not r["intrabc"]:                   # sh = {col_y, col_u, col_v}, colour k at [12k +: 12]
-            for at, n in ((192, r["pal_y"]), (96, r["pal_uv"]), (0, r["pal_uv"])):
-                r["sh"] &= ~(((1 << 96) - (1 << 12 * n)) << at)
+        if not r["is_inter"] and not r["intrabc"]:                   # sh = {col_y, col_u, col_v}, colour k at [PW k +: PW]
+            for at, n in ((16 * PW, r["pal_y"]), (8 * PW, r["pal_uv"]), (0, r["pal_uv"])):
+                r["sh"] &= ~(((1 << 8 * PW) - (1 << PW * n)) << at)
         return tuple(sorted(r.items()))
     return bits
 
@@ -1075,7 +1077,7 @@ async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
                         exp["sh"] = sh_groups[0][1] if sh_groups else 0
 
                     def cols(v, n):
-                        return [(v >> (12 * k)) & 0xFFF for k in range(n)]
+                        return [(v >> (PW * k)) & PMASK for k in range(n)]
                     gsigned = dict(got, angle_y=to_signed(got["angle_y"], 3), angle_uv=to_signed(got["angle_uv"], 3),
                                    cfl_u=to_signed(got["cfl_u"], 6), cfl_v=to_signed(got["cfl_v"], 6),
                                    mv_row=to_signed(got["mv_row"], 18), mv_col=to_signed(got["mv_col"], 18),

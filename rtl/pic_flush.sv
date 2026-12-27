@@ -17,7 +17,9 @@
 // beats, those not offered yet with no byte enabled; no new address; the rows queued or in hand are dropped without `done`; busy
 // stays up until the last answer. One clock of quit is enough. The plane registers may change at once: a beat carries its strobes.
 `default_nettype none
-module pic_flush #(
+module pic_flush
+  import px_pkg::*;
+#(
     parameter int FBX  = 12,                                 // log2 of the picture memory's width / height in samples
     parameter int FBY  = 12,
     parameter int SB128 = 0,
@@ -56,7 +58,7 @@ module pic_flush #(
     output logic [1:0]             rd_plane,
     output logic [FBX-1:0]         rd_x,
     output logic [FBY-1:0]         rd_y,
-    input  wire logic [95:0]       rd_data,                  // RLAT clocks later: {group at rd_x + 4, group at rd_x}, 12 bits a sample
+    input  wire logic [8*PW-1:0]   rd_data,                  // RLAT clocks later: {group at rd_x + 4, group at rd_x}, PW bits a sample
     // AXI4 write master, 64 bytes a beat
     output logic                   awvalid,
     input  wire logic              awready,
@@ -182,12 +184,12 @@ module pic_flush #(
     end
 
     // ================================================================ packer
-    logic [100:0]   pf [PFN];                                // {last pair of its line, its samples if so, the pair}
-    logic [100:0]   hd;
+    logic [8*PW+4:0] pf [PFN];                                // {last pair of its line, its samples if so, the pair}
+    logic [8*PW+4:0] hd;
     logic           h_last;
     logic [3:0]     h_nv;
-    logic [47:0]    h_g0, h_g1;
-    assign hd = pf[pf_r[PFA-1:0]]; assign h_last = hd[100]; assign h_nv = h_last ? hd[99:96] : 4'd8; assign {h_g1, h_g0} = hd[95:0];
+    logic [8*PW-1:0] h_p;                                    // the pair: sample s at PW s
+    assign hd = pf[pf_r[PFA-1:0]]; assign h_last = hd[8*PW+4]; assign h_nv = h_last ? hd[8*PW +: 4] : 4'd8; assign h_p = hd[8*PW-1:0];
     logic [511:0]   asm, asm_in, bt;                         // the beat being gathered; with the head pair in place; the finished one
     logic [5:0]     asm_n;                                   // samples in it (packed), or pairs
     logic [69:0]    tl;                                      // packed: up to 7 samples past a line's last full beat, a beat of their own
@@ -199,12 +201,12 @@ module pic_flush #(
     logic [BCW-1:0] bq_n;                                    // beats in the sender's buffer
     always_comb begin
         for (int s = 0; s < 8; s++)
-            pair10[10 * s +: 10] = (4'(s) >= h_nv) ? 10'd0 : (s < 4) ? h_g0[12 * s +: 10] : h_g1[12 * (s - 4) +: 10];
+            pair10[10 * s +: 10] = (4'(s) >= h_nv) ? 10'd0 : 10'(h_p[PW * s +: PW]);
         ext = 590'(asm[509:0]) | (590'(pair10) << (10 * 32'(asm_n)));
         asm_in = asm;
         if (pk) asm_in = {2'b00, ext[509:0]};
-        else if (fmt16) for (int s = 0; s < 8; s++) asm_in[128 * asm_n[1:0] + 16 * s +: 16] = {4'd0, (s < 4) ? h_g0[12 * (s % 4) +: 12] : h_g1[12 * (s % 4) +: 12]};
-        else            for (int s = 0; s < 8; s++) asm_in[64 * asm_n[2:0] + 8 * s +: 8] = (s < 4) ? h_g0[12 * (s % 4) +: 8] : h_g1[12 * (s % 4) +: 8];
+        else if (fmt16) for (int s = 0; s < 8; s++) asm_in[128 * asm_n[1:0] + 16 * s +: 16] = 16'(h_p[PW * s +: PW]);
+        else            for (int s = 0; s < 8; s++) asm_in[64 * asm_n[2:0] + 8 * s +: 8] = h_p[PW * s +: 8];
         full = h_last || (pk ? asm_n >= 6'd43 : asm_n == (fmt16 ? 6'd3 : 6'd7));
         bt = tl_v ? 512'(tl) : asm_in;
         bt_n = (pk || tl_v) ? 7'd64 : fmt16 ? {1'b0, asm_n[1:0], 4'd0} + 7'({h_nv, 1'b0}) : {1'b0, asm_n[2:0], 3'd0} + 7'(h_nv);

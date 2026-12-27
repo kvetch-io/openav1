@@ -8,6 +8,7 @@ import os
 import random
 import types
 import cocotb
+from px import PMASK, PW
 from cocotb.triggers import Timer
 
 import lf_model as lfm
@@ -42,7 +43,7 @@ async def lf_filt_vs_model(dut):
             line = [rng.randint(0, mx) for _ in range(14)]
         dut.bit_depth.value = bd; dut.chroma.value = int(chroma); dut.filter_size.value = fsize
         dut.limit.value = limit; dut.blimit.value = blimit; dut.thresh.value = thresh
-        dut.pix.value = sum(v << (12 * i) for i, v in enumerate(line))
+        dut.pix.value = sum(v << (PW * i) for i, v in enumerate(line))
         await Timer(1, "ns")
         if pipe:                                             # two-stage build: clock the decision stage in, then
             dut.ce.value = 1; dut.clk.value = 1              # scramble the inputs (ce low): the outputs must come from
@@ -59,9 +60,9 @@ async def lf_filt_vs_model(dut):
         got = list(line)
         for k in range(-6, 6):
             if (mod >> (k + 6)) & 1:
-                got[7 + k] = (out >> (12 * (k + 6))) & 0xFFF
+                got[7 + k] = (out >> (PW * (k + 6))) & PMASK
             else:
-                assert ((out >> (12 * (k + 6))) & 0xFFF) == line[7 + k], f"iter {it}: out at an unmodified position {k} differs from the input"
+                assert ((out >> (PW * (k + 6))) & PMASK) == line[7 + k], f"iter {it}: out at an unmodified position {k} differs from the input"
         plane = 1 if chroma else 0
         m = lfm.LoopFilter(types.SimpleNamespace(BitDepth=bd), None, [[list(line)], [list(line)], [list(line)]])
         took = []                                            # which filter the model applied

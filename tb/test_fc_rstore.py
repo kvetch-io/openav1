@@ -13,6 +13,7 @@ Env: RS_SEED, RS_ROWS (superblock rows, default 9: more than the ring), RS_W (lu
 import os
 import random
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
@@ -55,7 +56,7 @@ async def fc_rstore_vs_picture(dut):
                     continue
                 v = int(dut.rc_rdata16.value) if r16 else int(dut.rc_rdata4.value)
                 for i, w in enumerate(e):
-                    assert w is None or (v >> (12 * i)) & 0xFFF == w, f"sb{sb} ssy{ssy} reconstruction's read, plane {p} x {x} y {y} r16 {r16}: sample {i} = {(v >> (12 * i)) & 0xFFF}, written {w}"
+                    assert w is None or (v >> (PW * i)) & PMASK == w, f"sb{sb} ssy{ssy} reconstruction's read, plane {p} x {x} y {y} r16 {r16}: sample {i} = {(v >> (PW * i)) & PMASK}, written {w}"
                 if not r16 and e[x & 3] is not None:
                     assert int(dut.rc_rdata.value) == e[x & 3], f"rc_rdata plane {p} x {x} y {y}"
         X = {}                                                # where in the widest picture each superblock row's columns lie
@@ -89,17 +90,17 @@ async def fc_rstore_vs_picture(dut):
             def drive(t, first, second):
                 """One write on a port pair: first = (we, be, plane, x, y, data) signal names, second likewise without be."""
                 (p, y, g, be) = t
-                d = [rng.getrandbits(12) for _ in range(4)]
+                d = [rng.getrandbits(PW) for _ in range(4)]
                 getattr(dut, first[0]).value = 1; getattr(dut, first[1]).value = be; getattr(dut, first[2]).value = p
                 getattr(dut, first[3]).value = X[r] + 4 * g + rng.randrange(4); getattr(dut, first[4]).value = y
-                getattr(dut, first[5]).value = sum(v << (12 * i) for i, v in enumerate(d))
+                getattr(dut, first[5]).value = sum(v << (PW * i) for i, v in enumerate(d))
                 for i in range(4):
                     if (be >> i) & 1:
                         pic[p][(y, X[r] + 4 * g + i)] = d[i]
                 stats["writes"] += 1; stats["partial"] += be != 0xF
                 if g + 1 < pw[p] // 4 and rng.random() < 0.3:          # the second write of a cycle: the next group, all lanes
-                    d2 = [rng.getrandbits(12) for _ in range(4)]
-                    getattr(dut, second[0]).value = 1; getattr(dut, second[2]).value = X[r] + 4 * (g + 1); getattr(dut, second[4]).value = sum(v << (12 * i) for i, v in enumerate(d2))
+                    d2 = [rng.getrandbits(PW) for _ in range(4)]
+                    getattr(dut, second[0]).value = 1; getattr(dut, second[2]).value = X[r] + 4 * (g + 1); getattr(dut, second[4]).value = sum(v << (PW * i) for i, v in enumerate(d2))
                     if second[1]:
                         getattr(dut, second[1]).value = p; getattr(dut, second[3]).value = y
                     for i in range(4):
@@ -132,7 +133,7 @@ async def fc_rstore_vs_picture(dut):
                 if rng.random() < 0.1:
                     for sig in ("we", "we_b", "we_c", "we_d"):
                         getattr(dut, sig).value = 0
-                    dut.wdata.value = rng.getrandbits(48)
+                    dut.wdata.value = rng.getrandbits(4 * PW)
                     await clk()
             dut.we_c.value = 0; dut.we_d.value = 0
             dut.we.value = 0; dut.we_b.value = 0
@@ -140,9 +141,9 @@ async def fc_rstore_vs_picture(dut):
             for _ in range(80):
                 p = rng.randrange(3); y = rng.randrange(r * sbh[p], (r + 1) * sbh[p]); run = rng.randrange(pw[p] // 16)
                 be16 = rng.choice([0xFFFF, rng.randrange(1, 1 << 16), 0xF << (4 * rng.randrange(4)), 0x00FF, 0x0FF0])
-                d16 = [rng.getrandbits(12) for _ in range(16)]
+                d16 = [rng.getrandbits(PW) for _ in range(16)]
                 dut.we16.value = 1; dut.be16.value = be16; dut.wplane16.value = p; dut.wx16.value = X[r] + 16 * run + rng.randrange(16); dut.wy16.value = y
-                dut.wdata16.value = sum(v << (12 * i) for i, v in enumerate(d16))
+                dut.wdata16.value = sum(v << (PW * i) for i, v in enumerate(d16))
                 for i in range(16):
                     if (be16 >> i) & 1:
                         pic[p][(y, X[r] + 16 * run + i)] = d16[i]
@@ -203,10 +204,10 @@ async def fc_rstore_vs_picture(dut):
                     for p in which:
                         br, bc = req[p]
                         y0 = rr * sbh[p] + 4 * br
-                        v = (got >> (192 * p)) & ((1 << 192) - 1)
+                        v = (got >> (16 * PW * p)) & ((1 << 16 * PW) - 1)
                         for l in range(4):
                             for c in range(4):
-                                g = (v >> (12 * (4 * l + c))) & 0xFFF
+                                g = (v >> (PW * (4 * l + c))) & PMASK
                                 e = pic[p][(y0 + l, 4 * bc + c)]
                                 assert g == e, f"sb{sb} ssy{ssy} plane {p} superblock row {rr} (read after row {r}): sample ({y0 + l}, {4 * bc + c}) = {g}, written {e}"
                         stats["blocks"] += 1
@@ -232,9 +233,9 @@ async def fc_rstore_vs_picture(dut):
                                 break
                             wait += 1
                         dut.bk_re.value = 0
-                        v = (int(dut.bk_data.value) >> (192 * p)) & ((1 << 192) - 1)
+                        v = (int(dut.bk_data.value) >> (16 * PW * p)) & ((1 << 16 * PW) - 1)
                         for i in range(16):
-                            assert (v >> (12 * i)) & 0xFFF == pic[p][(line + i // 4, 4 * bc + i % 4)], f"after a wait of {wait} clocks: plane {p} block ({br}, {bc}) sample {i}"
+                            assert (v >> (PW * i)) & PMASK == pic[p][(line + i // 4, 4 * bc + i % 4)], f"after a wait of {wait} clocks: plane {p} block ({br}, {bc}) sample {i}"
                         stats["runs"] += 1; stats["longest"] = max(stats["longest"], wait)
                     stats["old_rows"] += back > 0; stats["together"] += len(which) == 3
     assert stats["chroma_on_a"] > 1000 and stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["held"] > 200 and stats["beside"] > 200 and stats["runs"] > 50 and stats["longest"] >= 150 and stats["rc_killed"] > 500, stats

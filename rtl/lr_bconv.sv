@@ -11,6 +11,7 @@
 //   out_tag = {boundary k modulo 4, line 0 .. 3 (B - 2, B - 1, B, B + 1)}.
 // Every column of a band sends the same lines; a band without a boundary row sends nothing.
 module lr_bconv
+  import px_pkg::*;
   import syn_pkg::*;
 #(
     parameter int CW = 10                    // log2 of the most 4x4 columns
@@ -24,12 +25,12 @@ module lr_bconv
     input  logic            last_band,
     input  logic            in_valid,        // a block of the deblock stage is being taken by the stage behind it ...
     output logic            in_ready,        // ... which may only take it while this is high
-    input  logic [191:0]    in_blk,
+    input  logic [16*PW-1:0]    in_blk,
     input  logic [CW-1:0]   in_col,
     input  logic signed [6:0] in_row,
     output logic            out_valid,
     input  logic            out_ready,
-    output logic [95:0]     out_line,
+    output logic [8*PW-1:0]     out_line,
     output logic [8:0]      out_tag,
     output logic            out_last
 );
@@ -50,13 +51,13 @@ module lr_bconv
         last_b = is_top ? (ra + (MIW+1)'(1) > r_end) : (ra + (MIW+1)'(per) - (MIW+1)'(1) > r_end);
     end
     // the first half of a segment (an even 4x4 column of a plane that is not subsampled): its boundary blocks' lines, kept
-    logic [95:0] ev [8];                     // a column of 34 block rows (a 128-line band with its context rows) has at most six
+    logic [8*PW-1:0] ev [8];                     // a column of 34 block rows (a 128-line band with its context rows) has at most six
     logic [2:0]  e_n;                        // boundary blocks seen in the column
     logic        pair;                       // the column is a segment's second half
     assign pair = !ssx && in_col[0];
     // two lines on their way out
     logic [1:0]  s_n;
-    logic [95:0] s_l [2];
+    logic [8*PW-1:0] s_l [2];
     logic [8:0]  s_t [2];
     logic        s_last;
     logic        take;
@@ -70,13 +71,13 @@ module lr_bconv
             if (in_valid && in_ready && in_row == (last_band ? 7'(n_blk) - 7'sd1 : 7'(n_blk) - 7'sd3)) e_n <= '0;   // the column ends
             else if (take) e_n <= e_n + 3'd1;
             if (take) begin
-                if (!ssx && !in_col[0]) ev[e_n] <= is_top ? in_blk[191:96] : in_blk[95:0];
+                if (!ssx && !in_col[0]) ev[e_n] <= is_top ? in_blk[16*PW-1:8*PW] : in_blk[8*PW-1:0];
                 else begin
-                    logic [95:0] a, b;                           // this block's two lines, the kept half's two lines
-                    a = is_top ? in_blk[191:96] : in_blk[95:0];
+                    logic [8*PW-1:0] a, b;                           // this block's two lines, the kept half's two lines
+                    a = is_top ? in_blk[16*PW-1:8*PW] : in_blk[8*PW-1:0];
                     b = ev[e_n];
-                    s_l[0] <= pair ? {a[47:0], b[47:0]} : {48'd0, a[47:0]};
-                    s_l[1] <= pair ? {a[95:48], b[95:48]} : {48'd0, a[95:48]};
+                    s_l[0] <= pair ? {a[4*PW-1:0], b[4*PW-1:0]} : {(4*PW)'(0), a[4*PW-1:0]};
+                    s_l[1] <= pair ? {a[8*PW-1:4*PW], b[8*PW-1:4*PW]} : {(4*PW)'(0), a[8*PW-1:4*PW]};
                     s_t[0] <= {5'd0, slot, is_top ? 2'd0 : 2'd2};
                     s_t[1] <= {5'd0, slot, is_top ? 2'd1 : 2'd3};
                     s_last <= last_b;

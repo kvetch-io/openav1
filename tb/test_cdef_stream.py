@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import cocotb
+from px import PMASK, PW
 import cocotb.utils
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, Timer
@@ -32,7 +33,7 @@ def blk_of(plane_rows, y, x):
     for l in range(4):
         row = plane_rows[y + l]
         for c in range(4):
-            v |= row[x + c] << (12 * (4 * l + c))
+            v |= row[x + c] << (PW * (4 * l + c))
     return v
 
 
@@ -135,7 +136,7 @@ async def one_plane(dut, hdr, state, dbl, post, sb_lines, rng, tag, stats, plane
             for k in range(4 * n4):
                 if 4 * c4 + k >= W:
                     continue                                 # an odd number of 4x4 columns: the block's second half is outside
-                got = (v >> (12 * k)) & 0xFFF
+                got = (v >> (PW * k)) & PMASK
                 exp = post[y][4 * c4 + k]
                 assert got == exp, (f"{tag} plane {plane} sb{sb_lines}: sample ({y}, {4 * c4 + k}) = {got}, model {exp} (deblocked {dbl[y][4 * c4 + k]}; "
                                     f"4x4 column {c4}, line {yr} of the band at line {y0})")

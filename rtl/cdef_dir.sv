@@ -1,6 +1,6 @@
 // CDEF direction search (spec 7.15.2) for one 8x8 luma block: a four-stage search, a module of its own for the
 // streaming CDEF stage (docs/filter-chain.md). A block may enter every clock.
-//   px  : the block's 64 deblocked samples, sample (line i, column j) at bits (8 i + j) * 12
+//   px  : the block's 64 deblocked samples, sample (line i, column j) at bits (8 i + j) * PW
 //   cs  : bit_depth - 8
 //   dir, var : the direction and the variance (as the specification's yDir and var), four clocks after v_in
 // Stages: partial sums; their squares (in DSPs: only the sums the costs use); the eight costs (the squares that share
@@ -9,12 +9,13 @@
 // -1024 .. 1016 (12 bits signed), its square at most 2^20 (22 bits signed), and a cost at most
 // 14 * 840 * 2^20 + 105 * 2^20 < 2^34 (36 bits signed with room). Samples over the bit depth stop the simulation.
 module cdef_dir
+  import px_pkg::*;
   import cdef_pkg::*;
 (
     input  logic            clk,
     input  logic            rst,
     input  logic            v_in,
-    input  logic [64*12-1:0] px,
+    input  logic [64*PW-1:0] px,
     input  logic [3:0]      cs,
     output logic            v_out,
     output logic [2:0]      dir,
@@ -26,8 +27,8 @@ module cdef_dir
         for (int i = 0; i < 8; i++)
             for (int j = 0; j < 8; j++) begin
                 logic signed [11:0] s;
-                logic [11:0] sh;
-                sh = px[(8 * i + j) * 12 +: 12] >> cs;
+                logic [PW-1:0] sh;
+                sh = px[(8 * i + j) * PW +: PW] >> cs;
                 s = 12'(signed'({4'b0, sh[7:0]})) - 12'sd128;
                 part[0][i + j] = part[0][i + j] + s;
                 part[1][i + (j >> 1)] = part[1][i + (j >> 1)] + s;
@@ -123,6 +124,6 @@ module cdef_dir
     always_ff @(posedge clk)
         if (v_in && !rst)
             for (int k = 0; k < 64; k++)
-                if ((px[k * 12 +: 12] >> cs) > 12'd255) $fatal(1, "cdef_dir: sample %0d = %0d over the bit depth (cs %0d)", k, px[k * 12 +: 12], cs);
+                if ((px[k * PW +: PW] >> cs) > PW'(255)) $fatal(1, "cdef_dir: sample %0d = %0d over the bit depth (cs %0d)", k, px[k * PW +: PW], cs);
 `endif
 endmodule

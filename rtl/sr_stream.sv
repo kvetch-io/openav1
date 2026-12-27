@@ -21,6 +21,7 @@
 // stepX and initialSubpelX are two divisions (a sequential divider, 64 clocks), redone at every band_start.
 // Lines below the picture are filtered like the others (nothing reads them).
 module sr_stream
+  import px_pkg::*;
   import syn_pkg::*;
   import blk_tables_pkg::*;
 #(
@@ -40,12 +41,12 @@ module sr_stream
     output logic            busy,
     input  logic            in_valid,
     output logic            in_ready,
-    input  logic [95:0]     in_line,
+    input  logic [8*PW-1:0]     in_line,
     input  logic [8:0]      in_tag,
     input  logic            in_last,
     output logic            out_valid,
     input  logic            out_ready,
-    output logic [95:0]     out_line,
+    output logic [8*PW-1:0]     out_line,
     output logic [8:0]      out_tag,
     output logic            out_last
 );
@@ -130,18 +131,18 @@ module sr_stream
     logic [BW-1:0] r_b, r1_b, r2_b, r3_b, r4_b;
     assign b_last = BW'((segw - 4'd1) / 4'(NL));
     logic [8:0]  r1_t, r2_t, r3_t, r4_t;
-    logic [95:0] q [6];
-    logic [11:0] wf [24];                    // the window: three columns of 8, or four of 4
-    logic [11:0] win [16];                   // its samples from w_off on
-    logic [11:0] smp [NL][8];
+    logic [8*PW-1:0] q [6];
+    logic [PW-1:0] wf [24];                    // the window: three columns of 8, or four of 4
+    logic [PW-1:0] win [16];                   // its samples from w_off on
+    logic [PW-1:0] smp [NL][8];
     logic signed [21:0] prod [NL][8];
-    logic [95:0] o_line;
+    logic [8*PW-1:0] o_line;
     logic        o_v, o_l;
     logic [8:0]  o_t;
     assign adv = !o_v || out_ready;
     // the window's columns: the buffers from w_slot on (named signals: no arithmetic inside an array index)
     logic [2:0]  ws [4];
-    logic [95:0] wq [4];
+    logic [8*PW-1:0] wq [4];
     always_comb begin
         ws[0] = w_slot;
         ws[1] = (w_slot == 3'd5) ? 3'd0 : w_slot + 3'd1;
@@ -151,7 +152,7 @@ module sr_stream
         // every window sample is assigned exactly once (as two loops whose targets overlapped by the segment width,
         // Vivado built the window differently from the simulation for 8-sample segments: netlist replay, 2026-11-15)
         for (int j = 0; j < 24; j++)
-            wf[j] = ssx ? ((j < 16) ? wq[j / 4][12 * (j % 4) +: 12] : 12'd0) : wq[j / 8][12 * (j % 8) +: 12];
+            wf[j] = ssx ? ((j < 16) ? wq[j / 4][PW * (j % 4) +: PW] : PW'(0)) : wq[j / 8][PW * (j % 8) +: PW];
     end
     // the bits of rel that lane l's tap k can use: its value is at most l + k
     function automatic logic [3:0] rmask(input int s);
@@ -180,14 +181,14 @@ module sr_stream
         t = 4'(b) + 4'(k);
         slot_add = (t >= 4'd6) ? 3'(t - 4'd6) : 3'(t);
     endfunction
-    logic [11:0] pix_max;
-    assign pix_max = 12'((13'd1 << bit_depth) - 13'd1);
+    logic [PW-1:0] pix_max;
+    assign pix_max = PW'((13'd1 << bit_depth) - 13'd1);
 
     // the six column buffers, each a memory of its own with one write and one registered read (written as one array
     // indexed by the slot, synthesis built them from 147,456 flip-flops a stage: Synth 8-4767, seen as 964,000
     // registers in the first card build with the chain, 2026-11-14)
     generate for (genvar b = 0; b < 6; b++) begin : g_cb
-        (* ram_style = "block" *) logic [95:0] mem [256];
+        (* ram_style = "block" *) logic [8*PW-1:0] mem [256];
         always_ff @(posedge clk) begin
             if (a_step && a_slot == 3'(b)) mem[a_ln] <= in_line;
             if (adv) q[b] <= mem[r_j[7:0]];
@@ -211,15 +212,15 @@ module sr_stream
                 for (int k = 0; k < 8; k++) prod[l][k] <= 22'(signed'({1'b0, smp[l][k]})) * 22'(tapb[l][k]);
             r4_v <= r3_v; r4_b <= r3_b; r4_l <= r3_l; r4_t <= r3_t;
             for (int l = 0; l < NL; l++) begin
-                logic signed [21:0] acc; logic signed [14:0] v; logic [11:0] o;
+                logic signed [21:0] acc; logic signed [14:0] v; logic [PW-1:0] o;
                 acc = 22'sd0;
                 for (int k = 0; k < 8; k++) acc = acc + prod[l][k];
                 v = 15'((acc + 22'sd64) >>> 7);                 // Round2(sum, FILTER_BITS)
-                o = (v < 0) ? 12'd0 : (v > 15'(signed'({3'b0, pix_max}))) ? pix_max : 12'(v);
+                o = (v < 0) ? PW'(0) : (v > 15'(signed'({1'b0, pix_max}))) ? pix_max : PW'(v);
                 // the line's upper half is 0 in a plane of 4-sample segments; the other beats' samples stay
                 for (int b = 0; b < 8 / NL; b++) begin
-                    if (ssx && b * NL + l >= 4) o_line[12 * (b * NL + l) +: 12] <= 12'd0;
-                    else if (r4_b == BW'(b)) o_line[12 * (b * NL + l) +: 12] <= o;
+                    if (ssx && b * NL + l >= 4) o_line[PW * (b * NL + l) +: PW] <= '0;
+                    else if (r4_b == BW'(b)) o_line[PW * (b * NL + l) +: PW] <= o;
                 end
             end
             o_v <= r4_v && (r4_b == b_last); o_l <= r4_l; o_t <= r4_t;

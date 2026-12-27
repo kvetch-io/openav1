@@ -2,6 +2,7 @@
 // mi_store (mode info and transform sizes, loaded by the test) + a block memory standing in for the row store
 // (loaded by the test, one band at a time) + lf_feed + lf_stream. tb/test_lf_stage.py.
 module lf_stage_tb_top
+  import px_pkg::*;
   import syn_pkg::*;
 #(
     parameter int NBMAX = 32,
@@ -22,14 +23,14 @@ module lf_stage_tb_top
     output logic        band_done,
     output logic        out_valid,
     input  logic        out_ready,
-    output logic [191:0] out_blk,
+    output logic [16*PW-1:0] out_blk,
     output logic [CW-1:0] out_col,
     output logic signed [6:0] out_row,
     // the row store's stand-in: block (row, col) of the band
     input  logic        bm_we,
     input  logic [5:0]  bm_row,
     input  logic [CW-1:0] bm_col,
-    input  logic [191:0] bm_data,
+    input  logic [16*PW-1:0] bm_data,
     // mode info writes (as rtl/lf_tb_top.sv)
     input  logic        blk_we,
     input  logic [MIW-1:0] blk_r, blk_c,
@@ -57,13 +58,13 @@ module lf_stage_tb_top
     end
     assign blk_busy = m_bb[0]; assign tx_busy = m_tb[0]; assign rd_info = m_info[plane]; assign txr_sz = m_tx[plane];
     localparam int RW = $clog2(NBMAX);
-    logic [191:0] bmem [1 << (CW + RW)];
-    logic         bk_re; logic [5:0] bk_row; logic [CW-1:0] bk_col; logic [191:0] bk_data;
+    logic [16*PW-1:0] bmem [1 << (CW + RW)];
+    logic         bk_re; logic [5:0] bk_row; logic [CW-1:0] bk_col; logic [16*PW-1:0] bk_data;
     always_ff @(posedge clk) begin
         if (bm_we) bmem[{bm_col, bm_row[RW-1:0]}] <= bm_data;
         if (bk_re) bk_data <= bmem[{bk_col, bk_row[RW-1:0]}];
     end
-    logic         in_valid, in_ready, f_busy, s_busy; logic [191:0] in_blk; logic [7:0] in_vpar, in_hpar;
+    logic         in_valid, in_ready, f_busy, s_busy; logic [16*PW-1:0] in_blk; logic [7:0] in_vpar, in_hpar;
     lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .lim_all(1'b1), .lim_col('0), .busy(f_busy),
         .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz,
         .bk_re, .bk_row, .bk_col, .bk_data, .in_valid, .in_ready, .in_blk, .in_vpar, .in_hpar);

@@ -16,6 +16,7 @@
 //
 // Intra block copy is decoded (mv_mem holds the frame's motion info for the MV stacks). Inter frames: not yet.
 module tile_syntax
+  import px_pkg::*;
   import cdf_map_pkg::*;
   import blk_tables_pkg::*;
   import syn_pkg::*;
@@ -201,9 +202,9 @@ module tile_syntax
     logic avail_u, avail_l, has_chroma;
     logic [3:0] a_ymode, l_ymode; logic a_skip, l_skip; logic [4:0] a_misize, l_misize, a_txsz, l_txsz;
     logic [3:0] a_pal_y, l_pal_y, a_pal_uv, l_pal_uv, seg_ul, seg_u, seg_l;
-    logic [95:0] a_col_y, l_col_y, a_col_u, l_col_u;
+    logic [8*PW-1:0] a_col_y, l_col_y, a_col_u, l_col_u;
     logic ctx_we, ctx_wbusy; logic [3:0] w_ymode; logic w_skip; logic [2:0] w_seg; logic [4:0] w_txsz;
-    logic [3:0] w_pal_y, w_pal_uv; logic [95:0] w_col_y, w_col_u;
+    logic [3:0] w_pal_y, w_pal_uv; logic [8*PW-1:0] w_col_y, w_col_u;
     logic tx_req, tx_valid, tx_we, rbc_we; logic [1:0] tx_plane; logic [MIW-1:0] tx_x4, tx_y4; logic [4:0] tx_sz, tx_bsize;
     logic [3:0] az_ctx; logic [1:0] dcs_ctx; logic [5:0] w_cul; logic [1:0] w_dccat;
     // The ctx query (nb_go): a partition node's or a block's position. It goes out as soon as the block before has written

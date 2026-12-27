@@ -316,7 +316,7 @@ module dec_host
     logic [1:0]        frd_plane;
     logic [FBX-1:0]    frd_x;
     logic [FBY-1:0]    frd_y;
-    logic [95:0]       frd_data8;
+    logic [8*px_pkg::PW-1:0] frd_data8;
     logic           row_final, flush_done;
     logic           dma_busy, dma_err;
     logic [39:0]    rs_base [8][3];                          // reference slot table (declared ahead of the dec_top instance below:

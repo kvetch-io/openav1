@@ -2,6 +2,7 @@
 // with, per plane, a mi_store (all three written alike by the test: the planes read mode info at the same time) and a
 // block memory standing in for the row store (loaded by the test, one band at a time). tb/test_fc_top.py.
 module fc_top_tb_top
+  import px_pkg::*;
   import syn_pkg::*;
   import lr_pkg::*;
 #(
@@ -25,7 +26,7 @@ module fc_top_tb_top
     output logic        err_ovf,
     input  logic [2:0]            out_hold,
     output logic [2:0]            out_valid,
-    output logic [2:0][95:0]      out_line,
+    output logic [2:0][8*PW-1:0]      out_line,
     output logic [2:0][1:0]       out_n4,
     output logic [2:0][CW-1:0]    out_col,
     output logic signed [2:0][8:0] out_y,
@@ -34,7 +35,7 @@ module fc_top_tb_top
     input  logic [1:0]  bm_plane,
     input  logic [5:0]  bm_row,
     input  logic [CW-1:0] bm_col,
-    input  logic [191:0] bm_data,
+    input  logic [16*PW-1:0] bm_data,
     // mode info writes (to all three stores)
     input  logic        blk_we,
     input  logic [MIW-1:0] blk_r, blk_c,
@@ -66,7 +67,7 @@ module fc_top_tb_top
     logic [2:0][5:0]     bk_row;
     logic [2:0][CW-1:0]  bk_col;
     logic [2:0] bk_hold; int bk_rand; initial if (!$value$plusargs("bk_rand=%d", bk_rand)) bk_rand = 0;
-    logic [2:0][191:0]   bk_data;
+    logic [2:0][16*PW-1:0]   bk_data;
     localparam int RW = $clog2(NBMAX);
     assign blk_busy = b_busy[0]; assign tx_busy = t_busy[0];
     generate for (genvar p = 0; p < 3; p++) begin : g_p
@@ -77,7 +78,7 @@ module fc_top_tb_top
                        .cd_clr, .cd_we, .cd_row64, .cd_col64, .cd_sb128, .cd_mask, .cd_idx,
                        .cdr_row64(cdr_row64[p]), .cdr_col64(cdr_col64[p]), .cdr_val(cdr_val[p]),
                        .lr_we, .lr_rec, .lrr_row(lrr_row[p]), .lrr_col(lrr_col[p]), .lrr_rec(lrr_rec[p]));
-        logic [191:0] bmem [1 << (CW + RW)];
+        logic [16*PW-1:0] bmem [1 << (CW + RW)];
         always_ff @(posedge clk) begin
             if (bm_we && bm_plane == 2'(p)) bmem[{bm_col, bm_row[RW-1:0]}] <= bm_data;
             if (bk_re[p] && bk_hold[p]) bk_data[p] <= {6{$urandom}};         // not taken: somebody else's data

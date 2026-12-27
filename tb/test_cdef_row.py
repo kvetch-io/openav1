@@ -8,6 +8,7 @@ import os
 import random
 import types
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
@@ -40,7 +41,7 @@ async def cdef_row_vs_model(dut):
             if int(dut.v_out.value):
                 assert expect, "v_out with nothing expected"
                 exp, tag = expect.pop(0)
-                got = [(int(dut.out.value) >> (12 * l)) & 0xFFF for l in range(N)]
+                got = [(int(dut.out.value) >> (PW * l)) & PMASK for l in range(N)]
                 assert got == exp, f"{tag}: rtl {got}, model {exp}"
                 seen[0] += 1
     cocotb.start_soon(monitor())
@@ -75,9 +76,9 @@ async def cdef_row_vs_model(dut):
                         yy, xx = y0 + i + rr - 2, xs + cc - 2
                         inside = 0 <= yy < H and 0 <= xx < W
                         if inside:
-                            nb |= src[yy][xx] << (12 * (rr * (N + 4) + cc)); ok |= 1 << (rr * (N + 4) + cc)
+                            nb |= src[yy][xx] << (PW * (rr * (N + 4) + cc)); ok |= 1 << (rr * (N + 4) + cc)
                         else:
-                            nb |= rng.getrandbits(12) << (12 * (rr * (N + 4) + cc))      # an absent sample's value must not matter
+                            nb |= rng.getrandbits(PW) << (PW * (rr * (N + 4) + cc))      # an absent sample's value must not matter
                             stats["absent_taps"] += 1
                 dut.v_in.value = 1; dut.nb.value = nb; dut.nbok.value = ok; dut.dr.value = dr
                 dut.pri.value = pri; dut.sec.value = sec; dut.adjp.value = adjp; dut.adjs.value = adjs; dut.priodd.value = priodd
