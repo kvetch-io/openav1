@@ -286,3 +286,51 @@ transform's start (`X_DQ_LAST2`). `x_done_n` stays at most 2: a third block cann
 first predicted samples, the RTL asks at the predictor's start. With that rule and the clocks of a block trace (loader 2 clocks after
 the start before, 2 clocks between predictions, 5 clocks from the last coefficient to the transform's start): 72,100 read-backs and 7.74 M
 clocks (7.88 M measured).
+
+### The look past the queue's head: one interface for t and l
+
+Order of batch 34: t, l, g, edge filter, r, b, k. t builds the look-ahead, l uses it as it stands. Modelled on e + c (FoodMarket2 / NocturneDance):
+t 0.21 / 0.18 M clocks; l without the look-ahead 0.26 / 0.17 M; t, then l with it 0.91 / 0.68 M.
+
+`rec_fifo` offers the two oldest transform events that reconstruction has not taken, in decode order:
+
+| signal | meaning |
+|---|---|
+| `n1_valid, n1_tx, n1_slot` | the oldest one; it may lie behind a block record that is taken already |
+| `n1_at_head` | it is the head: `tx_take` is possible (as `ev_kind == 0` today) |
+| `n2_valid, n2_tx, n2_slot` | the one after it, behind at most one more taken block record |
+| in: `tx_take` | n1 leaves: in the next clock n1 is the former n2 |
+
+Rules both users rely on:
+
+1. A record offered stays the same, clock for clock, until `tx_take`; valid does not fall before that except on reset and tile start.
+   A no-op pop of a taken block record changes `n1_at_head` only.
+2. Valid means that the block's record is taken, so `bq[slot]` holds it. Whether an earlier prediction has landed
+   (`blk_ready_q`) is not part of it: the user that needs it asks.
+3. Neither lies behind a superblock start or in another tile. After the start is popped they are searched again.
+4. What a user has begun for a block is kept as a flag of n1 or n2 (`x_ahead`, `ld_ahead` for n1, the same for n2) and moves from n2 to n1
+   with `tx_take`, from n1 to t. No user keeps a queue index.
+5. The search is registered, as `nb_*` is: `n2_valid` may come a clock late after a take, never wrongly. The outputs to recon_top
+   come from registers; n2's record is a second read port of the event window (cost and timing to be measured with t).
+
+| | t: residual path | l: edge loader |
+|---|---|---|
+| takes n1 | as today, when the path is free | in the clock after t is taken (today: 2 clocks after t's prediction starts) |
+| takes n2 | n1 is in the loader, its own residual is finished or it has none | n1's edges are loaded, and the predictor is done with the edge set of the block before n1 |
+| needs of n2 | coefficients, no palette, n1 no palette | intra without palette, up to 16x16, `blk_ready_q`, nothing of motion compensation on its way |
+| does not need | picture samples, `blk_ready_q` | the residual |
+
+What l adds, so that t does not build against it: with n2 in the loader two blocks can lie between the picture and the edges, t and n1.
+`ld_dep` then has to hold a read back for either: rows of t not written yet, and any sample of n1. The predictor's parameters are
+taken from lt today and stand until its start; with n1 loaded and waiting while n2 is loaded they need a copy for each edge set.
+l's own case list (above-right, below-left, superblock and tile edges, a block that is read back, a reset with both sets half
+filled) comes before its RTL.
+
+| case of the interface | rule | check |
+|---|---|---|
+| `tx_take` in the clock n2 is found | n2 becomes n1 with its valid | assertion: n1 after a take is the event pushed next |
+| the event window holds only one transform event | n2 not valid; found when it is pushed | random gaps in the unit bench |
+| block record between, not taken yet | n2 not valid until it is taken | assertion against `taken_q`; fault: flag ignored |
+| two block records between (a block without transform events) | n2 not valid until the first has left the head | unit bench; costs clocks only |
+| superblock start between | n2 not valid | fault: start passed over |
+| tile start, soft reset | both invalid in the next clock, all flags cleared | reset at random clocks |
