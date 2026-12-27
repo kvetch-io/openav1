@@ -299,6 +299,11 @@ run dec_host_regprobe_bit REG_PROBE=3 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRA
 run dec_host_inter_hw8 TS_NEED=inter:8,obmc:35,restored:15 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # ITX_UNROLL = 1 (K60-165): the card's form with the unrolled transform engine, on the generated one-frame streams, the
 # two inter streams and (below) the 10-bit stream and three Argon streams
+# chroma-from-luma blocks whose residual comes after their prediction: written as predicted, read back by the add (K60-274). No other
+# stream reaches that, so the suite fails when a stream no longer does (recon_top's counter line). One suite a sample depth: a line of their own
+for b in 8 10; do
+run dec_host_cfl_late$b  ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_BUILD_TAG=dec_host_cfl_late$b TS_IVF="$PWD/streams/key/cfl_late_${b}bit.ivf" L=logs/cfl-late$b.txt bash -c 'python tb/runner.py dec_host test_dec_host_inter > $L 2>&1; r=$?; cat $L; [ $r = 0 ] || exit $r; grep -qE "residual added on the way / read back.* cfl [0-9]+/[1-9]" $L || { echo "%Error: no chroma-from-luma block was read back"; exit 1; }'
+done
 run dec_host_gen_unroll   TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 ITX_UNROLL=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,228,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_unroll TS_NEED=inter:10,obmc:70,restored:30,compound:28,wedge:6,diffwtd:8,wiener:14 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf,$ARGON/test8911.obu" python tb/runner.py dec_host test_dec_host_inter
 # NBQ (K60-208): the block records the reconstruction stage holds; 4 by default, here the two ends of what build.sh takes
