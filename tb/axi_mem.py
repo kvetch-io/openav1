@@ -1,6 +1,6 @@
 """A minimal AXI4 slave memory for cocotb: the write channels (INCR bursts of whole-bus beats with byte strobes: 8 bytes
 on the 64-bit master, the frame state; 64 on reference fetch's, the picture flush; writer() makes the second channel) into
-a dict of bytes keyed by address, the read channels (run_read: INCR bursts of whole-bus beats out of the same dict:
+a byte store keyed by address (Pages), the read channels (run_read: INCR bursts of whole-bus beats out of the same store:
 8 bytes on the 64-bit master, 64 on reference fetch's; reader() makes the second channel), and a read side for the testbench. Independent handshakes with random ready / valid gaps so
 the masters' back-pressure handling is exercised; one write burst at a time, reads up to TS_AXI_OUT ahead with
 TS_AXI_LAT cycles of latency (defaults 1 and 0). ReadRate (TS_AXI_RATE) models the memory controller behind one or
@@ -17,6 +17,67 @@ import os
 import random
 import cocotb
 from cocotb.triggers import ReadOnly, RisingEdge, Timer
+
+
+class Pages:
+    """The memory: bytes by address, in pages, with a flag a byte for "written" (2026-12-27, K60-272). It was a dict of single bytes until
+    then, about 100 bytes of host memory for each: a 4K simulation with its references took 12 to 14 GB. The dict's operations that the
+    benches use are here with the same meaning: a byte nobody wrote is not `in` it, get() gives the default for it, [] raises KeyError.
+    put() and take() move whole runs. A subclass that watches single bytes (test_dec_host_bad.py's Guard) overrides them."""
+    N = 4096
+
+    def __init__(self):
+        self.p = {}                                          # page number -> (bytes, written flags)
+
+    def _page(self, a):
+        k = a // self.N
+        if k not in self.p:
+            self.p[k] = (bytearray(self.N), bytearray(self.N))
+        return self.p[k]
+
+    def __contains__(self, a):
+        q = self.p.get(a // self.N)
+        return q is not None and q[1][a % self.N] != 0
+
+    def get(self, a, d=None):
+        q = self.p.get(a // self.N)
+        return q[0][a % self.N] if q is not None and q[1][a % self.N] else d
+
+    def __getitem__(self, a):
+        v = self.get(a)
+        if v is None:
+            raise KeyError(a)
+        return v
+
+    def __setitem__(self, a, v):
+        b, w = self._page(a)
+        b[a % self.N], w[a % self.N] = v, 1
+
+    def update(self, d):
+        for a, v in d.items():
+            self[a] = v
+
+    def put(self, a, data):
+        i = 0
+        while i < len(data):
+            o = (a + i) % self.N
+            n = min(self.N - o, len(data) - i)
+            b, w = self._page(a + i)
+            b[o:o + n], w[o:o + n] = data[i:i + n], b"\1" * n
+            i += n
+
+    def take(self, a, n):
+        """n bytes inside one page as a little-endian number, or None where a byte was never written (or the run leaves the page)."""
+        q, o = self.p.get(a // self.N), a % self.N
+        if q is None or o + n > self.N or q[1].find(0, o, o + n) >= 0:
+            return None
+        return int.from_bytes(q[0][o:o + n], "little")
+
+    def clear(self):
+        self.p.clear()
+
+    def __len__(self):
+        return sum(w.count(1) for _, w in self.p.values())
 
 
 class ReadRate:
@@ -75,7 +136,7 @@ class AxiMem:
         self.dut = dut
         self.clk = clk
         self.p = prefix
-        self.mem = {}                       # byte address -> value
+        self.mem = Pages()                  # byte address -> value
         self.bursts = 0
         self.beats = 0
         self.errors = []
@@ -316,9 +377,11 @@ class AxiMem:
                 while self.rng.random() < self.stall:
                     await RisingEdge(self.clk)
                 await self.held("r")
-                data = 0
-                for b in range(nb):
-                    data |= self._get(a + b) << (8 * b)
+                data = self.mem.take(a, nb)
+                if data is None:                             # a byte nobody wrote, or a watched memory: byte by byte
+                    data = 0
+                    for b in range(nb):
+                        data |= self._get(a + b) << (8 * b)
                 s("rvalid").value = 1
                 s("rdata").value = data
                 s("rresp").value = 2 if self.bad_reads else 0
@@ -355,8 +418,7 @@ class AxiMem:
 
     def load(self, addr, data):
         """Place bytes in memory (the testbench's reference pictures)."""
-        for i, v in enumerate(data):
-            self.mem[addr + i] = v
+        self.mem.put(addr, data)
 
     def written(self):
         return len(self.mem)
