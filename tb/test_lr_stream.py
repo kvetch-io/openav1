@@ -28,7 +28,7 @@ HOLD = float(os.environ.get("LS_HOLD", "0"))                 # how often the tak
 EDGE_N = [0, 0]                                              # planes and units drawn so far
 
 
-def make_picture(rng):
+def make_picture(rng, it):
     bd = rng.choice([8, 10, 12]); mx = (1 << bd) - 1
     fmt = os.environ.get("LS_FMT") or rng.choice(["420", "420", "444", "422", "mono"])
     sx = 1 if fmt in ("420", "422") else 0
@@ -38,6 +38,9 @@ def make_picture(rng):
     # in luma, 28 mod 32 in subsampled chroma), where the lines below a stripe are clamped to the plane
     near = rng.choice([64 * rng.randint(1, 4) - 8 + rng.randint(-2, 4), 2 * (32 * rng.randint(1, 4) - 4 + rng.randint(-2, 4))])
     H = int(os.environ.get("LS_H", "0")) or rng.choice([rng.randint(9, 70), rng.randint(71, 300), rng.choice([64, 120, 128, 184, 192, 248, 256]), near, near])
+    # a plane whose last line is a stripe's second, whatever the seed: one picture in eight each for luma (and chroma of full height) and 4:2:0 chroma
+    if not os.environ.get("LS_H") and it % 8 in (3, 7):
+        H = 64 * (1 + it // 8 % 4) - (6 if it % 8 == 3 else 4)
     mi_cols = 2 * ((W + 7) >> 3); mi_rows = 2 * ((H + 7) >> 3)
     n = 1 if fmt == "mono" else 3
     us = rng.choice([64, 64, 128, 256])
@@ -298,7 +301,7 @@ async def lr_stream_vs_model(dut):
     await RisingEdge(dut.clk)
     stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0, hold_clocks=0, hold_lines_max=0)
     for it in range(iters):
-        hdr, state, dbl, cdef, fmt = make_picture(rng)
+        hdr, state, dbl, cdef, fmt = make_picture(rng, it)
         m = lrm.LoopRestoration(hdr, state, dbl, cdef)
         post = m.apply()
         tag = f"picture {it} {fmt} bd{hdr.BitDepth} {hdr.UpscaledWidth}x{hdr.FrameHeight} units {hdr.LoopRestorationSize}"
