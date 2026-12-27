@@ -12,8 +12,9 @@ TS_DRAM=<profile>[,key=value ...], times in ns and rates in bytes a ns, turned i
 The model, per DRAM channel: a queue of 64-byte accesses, reads before writes with the writes drained in batches; of the first
 `win` accesses the oldest whose row is open goes first; a row is opened for the oldest access of its bank, in several banks at once, inside tRRD / tFAW / tRC; a refresh of all banks every tREFI stops the channel for tRFC. fix is the way there and back
 outside the DRAM (interconnect, clock crossings, controller, PHY), half before and half after the queue; jit adds 0 .. jit ns to a burst's.
-jump: an empty stretch on the data bus whenever an access is not in the row of the one before (the FPGA's controller only).
-Not modelled: per-bank refresh, bank groups' longer CAS spacing, command bus conflicts, low-power exits, ECC.
+grp, grps: the FPGA's controller only: it has one machine a bank group (address bits 7:6), which takes an access grp ns after the one
+before it, or grps when that one was the 64 bytes before in the group (a run of addresses).
+Not modelled: per-bank refresh, bank groups' longer CAS spacing on LPDDR5, command bus conflicts, low-power exits, ECC.
 
 Each AXI port gets its answers in the order it asked (one ID). A write is answered when the controller has all its beats
 (plus fix): from then on every later read sees it. A port's writes wait when wbuf accesses are in the controller already."""
@@ -25,19 +26,19 @@ PROFILES = {
     # LPDDR4X: Micron 200b x16/x32 LPDDR4/LPDDR4X datasheet: RL 36 x 0.469 ns + tDQSCK about 2 ns, tRCD 18, tRPpb 18, tRAS 42, tRRD 7.5,
     # tFAW 30, tWTR 10, tRFCab 280 (8 Gb a channel), tREFI 3904, 8 banks of 2 KB pages; WL 18
     "lp4x": dict(mhz=330, ch=2, rate=8.533, banks=8, page=2048, rl=18.9, wl=8.4, trcd=18, trp=18, tras=42, trrd=7.5, tfaw=30, twtr=10,
-                 trfc=280, trefi=3904, fix=60, jit=0, bg=0, win=32, wbuf=32, jump=0),
+                 trfc=280, trefi=3904, fix=60, jit=0, bg=0, win=32, wbuf=32, grp=0),
     # LPDDR5: 16 banks of 2 KB and tRFCab 210 at 8 Gb a channel (Micron 315b tables 3, 4); RL 21.25, tRCD 18, tRP 18, tRAS 42, tRRD 5, tFAW 20,
     # tWTR 6.25 / 12 as gem5's LPDDR5_6400_1x16_BG_BL32 has them; WL assumed
     "lp5": dict(mhz=330, ch=2, rate=12.8, banks=16, page=2048, rl=21.3, wl=11.3, trcd=18, trp=18, tras=42, trrd=5, tfaw=20, twtr=10,
-                trfc=210, trefi=3906, fix=60, jit=0, bg=0, win=32, wbuf=32, jump=0),
-    # DDR4-2400 x64 (ECC beside it) behind the 300 MHz controller; jump is that controller's
-    # cost of going to another row, fitted to the memory twin (docs/chip-dram.md)
+                trfc=210, trefi=3906, fix=60, jit=0, bg=0, win=32, wbuf=32, grp=0),
+    # DDR4-2400 x64 (ECC beside it) behind the 300 MHz controller; grp and grps are fitted to the memory twin (docs/chip-dram.md)
     "card": dict(mhz=90, ch=1, rate=19.2, banks=16, page=8192, rl=14.2, wl=10, trcd=14.2, trp=14.2, tras=32, trrd=5, tfaw=20, twtr=7.5,
-                 trfc=350, trefi=7800, fix=345, jit=0, bg=0, win=4, wbuf=64, jump=18),
+                 trfc=350, trefi=7800, fix=220, jit=0, bg=0, win=16, wbuf=64, grp=28.5, grps=13),
     "ideal": dict(mhz=330, ch=1, rate=1e6, banks=1 << 20, page=1 << 30, rl=0, wl=0, trcd=0, trp=0, tras=0, trrd=0, tfaw=0, twtr=0,
-                  trfc=0, trefi=1e12, fix=150, jit=0, bg=0, win=64, wbuf=64, jump=0),
+                  trfc=0, trefi=1e12, fix=150, jit=0, bg=0, win=64, wbuf=64, grp=0),
 }
 for _p in PROFILES.values():
+    _p.setdefault("grps", _p["grp"])
     _p["out"] = 64                                           # read bursts a port takes ahead (64: the decoder's own limits count)
 PROFILES["today"] = dict(PROFILES["ideal"], fix=97, out=16)  # the bench's card-like memory: 32 clocks, 16 reads in flight, no rate
 PROFILES["shared"] = dict(PROFILES["lp4x"], fix=105, jit=20, bg=5.1)
@@ -45,10 +46,10 @@ G = 64                                                       # bytes an access
 
 
 class Acc:
-    __slots__ = ("arr", "bank", "row", "wr", "tok", "i", "port")
+    __slots__ = ("arr", "bank", "row", "wr", "tok", "i", "port", "at")
 
-    def __init__(self, arr, bank, row, wr, tok, i, port):
-        self.arr, self.bank, self.row, self.wr, self.tok, self.i, self.port = arr, bank, row, wr, tok, i, port
+    def __init__(self, arr, bank, row, wr, tok, i, port, at=0):
+        self.arr, self.bank, self.row, self.wr, self.tok, self.i, self.port, self.at = arr, bank, row, wr, tok, i, port, at
 
 
 class Tok:
@@ -73,9 +74,14 @@ class Chan:
         self.ref = p["trefi"] * (0.5 + 0.5 * k)
         self.drain = False
         self.last_wr = False
-        self.last_at = None
+        self.grp = [(-1e9, -1)] * 4                           # bank group -> start and address of its last access
         self.busy = 0.0
         self.acc = self.acts_n = self.refs = 0
+
+    def group_at(self, a):
+        """When the machine of the access's bank group takes it."""
+        t, at = self.grp[a.at & 3]
+        return t + self.p["grps" if a.at == at + 4 else "grp"]
 
     def serve(self, t, t1, done):
         p = self.p
@@ -102,6 +108,8 @@ class Chan:
             for i in range(n):
                 a = q[i]
                 b = a.bank
+                if p["grp"] and self.group_at(a) >= t1:       # its group's machine is busy; the others go on
+                    continue
                 if self.open.get(b) == a.row:
                     if self.ready[b] < t1 and best is None:
                         best, bi = a, i
@@ -127,9 +135,9 @@ class Chan:
                 gap = p["wl"] + p["twtr"] if self.last_wr else max(0.0, p["rl"] - p["wl"] + 2)   # between column commands
                 start = max(start, self.free + gap)
                 self.last_wr = best.wr
-            if p["jump"] and (best.bank, best.row) != self.last_at:
-                start = max(start, self.free + p["jump"])
-            self.last_at = (best.bank, best.row)
+            if p["grp"]:
+                start = max(start, self.group_at(best))
+                self.grp[best.at & 3] = (start, best.at)
             end = start + G / p["rate"]
             self.free = end
             self.used[best.bank] = end
@@ -189,7 +197,7 @@ class Dram:
             arr = self.inq[-1][0]                            # the way in keeps the order
         for i in range((addr % G + nbytes + G - 1) // G):
             k, b, r = self.place(addr + i * G)
-            self.inq.append((arr, k, Acc(arr, b, r, wr, tok, i, port)))
+            self.inq.append((arr, k, Acc(arr, b, r, wr, tok, i, port, addr // G + i)))
 
     def read(self, port, addr, beats, nb):
         n = (addr % G + beats * nb + G - 1) // G
