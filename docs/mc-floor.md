@@ -528,3 +528,9 @@ It does not trim the margin of whole-sample blocks, so its reads and beats are h
 |---|---|---|
 | mc_filt, HW8 = 2 | 2.308 ns, 525.0 kNAND2 | 2.195 ns, 532.0 kNAND2 |
 | mc_lane (its own mc_filt in it) | 2.278 ns, 593.0 kNAND2 | 2.238 ns, 606.0 kNAND2 |
+
+**Why 64 x 64 and not always 32 x 32.** No memory: the 72 x 72 patch is there for the ordinary 64 x 64 prediction, and the SRAM bits of
+`mc_filt` and `mc_lane` are the same before and after. Gates: an estimated 3 kNAND2 at most (the fit comparison and one more bit in
+the counters and steppers). In the clock model (memory of 32 clocks) 32 x 32 needs 1,178,225 beats and 661,704 reads for PierSeaSide's
+frame 30 at 4K where 64 x 64 needs 845,820 and 389,109, and 6 % more prediction clocks; on the small crop above it is 5 % faster with 14 %
+more beats. The model's 32 x 32 was not checked against a run. Fewer reads and beats help on slower memory; by how much is not measured yet.

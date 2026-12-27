@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A multi-frame y4m whose frames are the source under a slowly changing affine transform (rotation + zoom + drift,
 bilinear resampling) plus a small counter-moving object: content for which an encoder picks warped motion (LOCALWARP
-blocks and non-translational global motion). Usage: tools/gen_y4m_warp.py in.y4m out.y4m [frames] [seed]"""
+blocks and non-translational global motion). Usage: tools/gen_y4m_warp.py in.y4m out.y4m [frames] [seed] [spin]
+spin multiplies the rotation (1: 0.6 to 1.4 degrees a frame; from about 1 degree a warped 64x64 no longer fits mc_filt's patch, K60-275)"""
 import math
 import random
 import sys
@@ -29,6 +30,7 @@ def main():
     src, dst = sys.argv[1], sys.argv[2]
     n = int(sys.argv[3]) if len(sys.argv) > 3 else 8
     rng = random.Random(int(sys.argv[4]) if len(sys.argv) > 4 else 1)
+    spin = float(sys.argv[5]) if len(sys.argv) > 5 else 1.0
     data = open(src, "rb").read()
     hdr_end = data.index(b"\n")
     hdr = data[:hdr_end].decode()
@@ -57,7 +59,7 @@ def main():
             noise = np.zeros(fy.shape, dtype=int); noise[::7, ::5] = 1
             fy = np.clip(fy.astype(int) + noise * rng.randint(-2, 2), 0, 255).astype(np.uint8)
             out.write(b"FRAME\n" + fy.tobytes() + fu.tobytes() + fv.tobytes())
-            ang += math.radians(rng.uniform(0.6, 1.4)) * (1 if k % 5 != 4 else -1)
+            ang += math.radians(spin * rng.uniform(0.6, 1.4)) * (1 if k % 5 != 4 else -1)
             zoom *= rng.uniform(1.008, 1.02)
             tx += rng.uniform(-1.5, 1.5); ty += rng.uniform(-1.0, 1.0)
     print(f"{dst}: {n} frames {W}x{H}")

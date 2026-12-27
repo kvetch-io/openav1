@@ -725,16 +725,18 @@ module recon_top
             if (lb_start && (lane_runs[1] % 1000) == 0) $display("[lane] t=%0t runs started: lane A %0d, chroma lane %0d", $time, lane_runs[0], lane_runs[1]);
         end
     end
-    // sim only: warped strips asked for, and those of units over 32 that take 32 x 32 (rtl/warp_strip.sv: a stream that tests the fallback has some)
-    int warp_n [2];
-    always_ff @(posedge clk) begin
-        if (rst) warp_n <= '{default: 0};
-        else if (bst == B_MC_STRIP2 && mc_warp) begin
+    // sim only: warped strips asked for; of units over 32, those of 64 and those cut to 32 x 32 (rtl/warp_strip.sv). Never cleared: the bench reads differences (TS_NEED_WARP)
+    int warp_n [3];
+    initial warp_n = '{default: 0};
+    always_ff @(posedge clk)
+        if (!rst && bst == B_MC_STRIP2 && mc_warp) begin
             warp_n[0] <= warp_n[0] + 1;
-            if (mc_ss == 3'd5 && (mc_uw > 8'd32 || mc_uh > 8'd32)) warp_n[1] <= warp_n[1] + 1;
+            if (mc_uw > 8'd32 || mc_uh > 8'd32) begin
+                if (mc_ss == 3'd6) warp_n[1] <= warp_n[1] + 1;
+                if (mc_ss == 3'd5) warp_n[2] <= warp_n[2] + 1;
+            end
         end
-    end
-    final $display("[warp %m] strips %0d, of units over 32 cut to 32 x 32 %0d", warp_n[0], warp_n[1]);
+    final $display("[warp %m] strips %0d, of units over 32: 64 x 64 %0d, cut to 32 x 32 %0d", warp_n[0], warp_n[1], warp_n[2]);
 `endif
     assign lb_ok = (mc_pl != 2'd0) && !mc_ibc && (b.motion_mode != 2'd1) && !ii_active && !mb_active && !ob_active;
     generate if (1) begin : g_inter
