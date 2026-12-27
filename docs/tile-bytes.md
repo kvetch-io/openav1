@@ -1,0 +1,162 @@
+# The decoder reads its tile bytes from DRAM (K60-121)
+
+Design note, 2026-12-27. **Nothing here is built.** Today the host's CPU pushes a tile's bytes, four at a time, through a register
+into a 4 KB FIFO a lane. In a chip nobody should do that: the largest frame of our set holds 1.33 MB, 333,000 register writes in
+one frame time.
+
+## Short answer
+
+- The host writes the tiles to DRAM and gives each lane an address and a length. One START a tile row, as today.
+- The reads go through `m_axi`, the 64-bit port that loads the frame state. No new port, and nothing on the reference ports.
+- 256 bytes a lane are enough, all in one small memory: 16 kbit instead of 279 kbit.
+- The push registers go in the same change, with the host software and the benches.
+- What it brings on the card: 1.0 % of the clocks over batch 31's set, up to half of a frame's on single frames, and counters
+  that no longer depend on how busy the host computer is.
+
+## What was measured
+
+**Lateness on the card** (`P_late`, [pace-counters.md](pace-counters.md); measured, 90 MHz).
+
+| run | clocks lost to late bytes | frames over 5.5 M clocks | without the lateness |
+|---|---:|---:|---:|
+| batch 31, test set, 9,980 frames | 1.00 % | 100 | 92 |
+| batch 31, six 4K clips, 1,528 frames | 0.09 to 0.36 % a clip | 1 | 1 |
+| batch 32, the same six clips | 0.27 to 9.71 % a clip | 16 | 2 |
+
+The worst frames of the set lose 46 to 50 % (first frames of three `svt-ld` clips, 1.8 to 2.3 M clocks). In the last run 14 of
+16 frames were over the limit only because bytes came late. Why the host was so much later in it was not looked into.
+
+**How fast an engine takes bytes** (simulated: `tile_syntax` alone, bytes always there, reconstruction never in its way, so this is
+the engine's own pace and more than it does in the decoder). `BYTE_PROBE=1` and `tools/tile_bytes.py`; the most bytes in any window:
+
+| window, clocks | EuroTruckSimulator2-aom-rt-ld 0 | PierSeaSide-aom-hi-sb64 0 | natural_lossless_8bit 0 |
+|---:|---:|---:|---:|
+| 16 | 5 | 5 | 5 |
+| 128 | 17 | 15 | 13 |
+| 1,024 | 88 | 76 | 77 |
+| 16,384 | 1,176 | 1,018 | 1,140 |
+| mean, bytes a clock | 0.067 | 0.048 | 0.066 |
+
+The first two are 4K key frames of 750 KB (the highest mean rate of the set's frames over 50 KB) and 1.33 MB (the largest frame). **Both runs
+were stopped early**, after 152,000 and 48,000 bytes, in the second tile. The third is small and ran to its end. No inter frame was traced; on the
+card no frame over 50 KB has a mean above 0.068 bytes a clock of engine work. The 5 bytes in 16 clocks are the window's fill at a tile's start.
+
+**Buffer against latency** (modelled: a replay of these traces; 64-byte bursts, asked for when the buffer has room; a late byte moves
+everything behind it). Clocks lost after the first byte, worst of the three traces:
+
+| latency, clocks | 128 bytes | 192 bytes | 256 bytes | 512 bytes |
+|---:|---:|---:|---:|---:|
+| 480 and less | 0 | 0 | 0 | 0 |
+| 1,000 | 3.4 % | 0 | 0 | 0 |
+| 2,000 | 54 % | 4.4 % | 0 | 0 |
+
+1,000 clocks are 3 µs at 330 MHz. K60-272's slow case is 360 ns, about 120 clocks. The loader can be ahead in the queue with
+8 bursts of 16 beats, 128 clocks more. So 256 bytes leave a reserve of about eight, and still cover an engine twice as fast.
+At the start of a tile row each lane waits one latency for its first byte.
+
+**Room on the ports.** At 0.07 bytes a clock four engines take 0.28; the 64-bit port moves 8. The loader and the projection use at
+most 200,404 beats a frame, 16 % of the clocks in the worst frame of the set (measured). The largest frame's bytes are 167,000 beats in
+14 M clocks, 1.2 % (arithmetic). At 40 Mbit/s the DRAM sees 0.005 GB a second more, against 1.4 to 3.4 for the references.
+
+## Three designs
+
+| | A: registers, on `m_axi` | B: registers, a port of its own | C: a list in DRAM, on `m_axi` |
+|---|---|---|---|
+| host, a tile row | address and length a lane, START | the same | nothing: one list and one START a frame |
+| ports of the chip | 3 read, as today | 4 read | 3 read |
+| card's block design | unchanged | one more master on `sc_mem`, address map, timing | unchanged |
+| latency | up to 128 clocks behind the loader | none of that | as A |
+| new error cases | few | few | the list itself: read errors, bad entries, a row count that does not fit |
+| beyond the bytes | - | - | the pause between tile rows, and the CDF save after the context tile's row, move into hardware |
+
+**Recommended: A.** B buys latency that 256 bytes already cover. The 512-bit reference port was ruled out: answers come in the order of the
+requests, so a tile byte would wait behind the reference rows under way (16 today), and each of its bursts would take a turn from the one reader that
+latency does slow down (K60-272).
+
+C is the better interface if the pause between tile rows matters. That is not known. On the card 60,000 / 138,000 / 284,000 clocks (medians)
+lie outside the tile rows with 1 / 2 / 4 of them, but those runs read all counters after every row, and the reading is in the
+figure. To be measured without the counters first. A does not stand in the way: C would fill A's registers.
+
+## 1. What the host writes
+
+For lane *l*, at 0x800 + 0x10 *l* (free today):
+
+| offset | register | |
+|---|---|---|
+| +0 | `TILE_LO` | address, any byte |
+| +4 | `TILE_HI` | bits 39:32 |
+| +8 | `TILE_LEN` | bytes; 0 is a tile without bytes |
+
+- The host puts the whole temporal unit into DRAM and points into it. Nothing is copied or aligned.
+- Order: bytes in DRAM, registers, START. The decoder takes address and length at START.
+- One tile a lane and START. Eight columns are eight lanes, paired by size as today (`lanes_of`, `LANE_ORDER`). Four tile rows are four
+  STARTs; the registers of a row are written after the row before is done.
+- `eos` goes: the length says where a tile ends.
+- The buffer is free when the tile row is done **and** a new STATUS bit, "tile reads owed", is 0. After a soft reset too: the reads in
+  flight are answered later. In practice the host waits once, at the end of the frame.
+
+## 2. The port
+
+- A mux between `dec_top`'s reads and the guard (`axi_rd_guard`) of `m_axi`, like `rf_axi_mux`: a FIFO remembers whose burst comes next.
+  Tile bytes go first; their bursts are 8 beats at most, one 64-byte line.
+- It cannot lock up: the loader takes every beat, and projection and tile bytes ask only for what they have room for.
+- The one-owner rule between loader and projection inside `dec_top` stays as it is.
+
+## 3. The buffer
+
+- One memory of 256 x 64 bits, one write and one read port, 32 words a lane, and an 8-byte output word a lane. Four engines read
+  at most four bytes a clock together, one word every two clocks.
+- 16,384 bits instead of 8 x 1,024 x 34 = 278,528. That is 0.1 % of the decoder's 276.7 Mbit: welcome, no reason by itself.
+
+## 4. Damaged streams
+
+| case | what happens |
+|---|---|
+| tile needs more bytes than its length | zeros, the tile ends (as today) |
+| tile needs fewer | the rest is not asked for; what is under way is thrown away at the next START |
+| length past the host's buffer | the hardware cannot know. The parser checks sizes against the OBU, as today. The hardware reads the given range and nothing else |
+| what "the given range" is | the 8-byte beats that hold it: up to 7 bytes beside it on either side, never in another 4 KB page |
+| length of 64 MB or more, or a range past the 40-bit address | refused: no read, the tile gets no bytes, ERR bit 10 |
+| read error on the bus | the lane's stream ends there, so tile and frame end; **new** ERR bit 11, also in STATUS bit 2 |
+| soft reset, abort | `axi_rd_guard` throws away what is owed; "tile reads owed" stays 1 until then |
+| START with reads of the row before owed | they are counted at START, and that many bursts are thrown away |
+
+- ERR bit 10 is "FIFO overflow or partial write" today. Neither can happen any more, so the bit gets the new meaning. All other causes stay.
+- One hang of [damaged-streams.md](damaged-streams.md) disappears: bytes missing and no end of stream. A missing tile still hangs until the soft reset.
+- `tb/test_dec_host_bad.py` watches every byte read. The tile's range becomes one of its areas. Planted faults: one beat past the end, a stale beat
+  taken after START, the error ignored.
+
+## 5. The push registers
+
+They go: `DATA1`, `DATA4`, `eos`, the FIFO counts, the lane select for pushes. It stays for reading CDFs back.
+What uses them today: `tb/dec_host_tb.py`, `tb/test_dec_host_bad.py`, `tb/test_dec_host_quit.py`, `tb/host_regs.py`,
+`tools/host/hostlib.c` and `.py`, `tools/host/test_lanes.py`.
+
+Order, one branch, one merge:
+
+1. `rtl/tile_fetch.sv` (registers' values in, bytes out) with a bench of its own: random addresses, lengths, latencies, errors, resets.
+2. One function in `tb/host_regs.py` that gives the register writes of a tile row. The benches put the bytes into their memory and call it.
+3. `dec_host`: the new module instead of the FIFOs, the mux, the ERR bits, a bit in CFG. All `dec_host` suites; same pictures.
+4. Host software: `pwrite` of the unit through the DMA channel, then the registers. `hl_push` is deleted.
+5. `TS_PUSH_GAP` and `TS_PUSH_RATE` go; a slow memory on `m_axi` (`TS_AXI_HOLD`) takes their place, and must still move `P_late`.
+6. Netlist replay, then an image.
+
+**The price:** new host software does not drive old images. It reads the CFG bit and says so; an old image needs the host of its own commit.
+
+K60-249 (pushing from C) is then not needed.
+
+## 6. Clocks and gates
+
+- **Card:** at most the lateness above: 1.0 % of the set's clocks, 8 of its 100 frames over 5.5 M. What stays is one latency a tile row, and the DMA of
+  the bytes if it is not done while the frame before decodes. How long that DMA takes was not measured.
+- **Chip:** no clocks against today's figures; the simulations feed the bytes in time already. It removes work the chip's CPU could not do.
+- **Gates** (estimated, not synthesised): 5,000 to 15,000 NAND2 more, 0.1 to 0.2 % of the decoder's 7.9 million. About 1,200 flip-flops for the lanes'
+  addresses, lengths and output words, against about 490 in today's FIFOs.
+- **SRAM:** 262 kbit less (arithmetic).
+
+## Open
+
+- The pause between tile rows without counter reads (decides on C).
+- The time of the DMA write, on the card.
+- An inter frame's trace, and the two key frames to their end.
+- The chip's clock: the mux adds a level before the guard, not measured.

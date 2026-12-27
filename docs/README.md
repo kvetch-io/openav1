@@ -45,6 +45,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | document | what it is | state |
 |---|---|---|
 | [pace-counters.md](pace-counters.md) | the counters that say which side sets a frame's clocks | current |
+| [tile-bytes.md](tile-bytes.md) | the decoder reads its tile bytes from DRAM itself: design, buffer size, what the push registers need to go | design, not built |
 | [tile-engine-loop.md](tile-engine-loop.md) | the tile engine's idle clocks, two rounds | record, newest of the syntax notes |
 | [block-syntax-clocks.md](block-syntax-clocks.md) | the block state machine's clocks | record; continued in tile-engine-loop.md |
 | [mv-stack-clocks.md](mv-stack-clocks.md) | what a motion vector candidate list costs | record; continued in tile-engine-loop.md |
