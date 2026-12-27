@@ -37,7 +37,7 @@ module fc_top
     output logic [2:0][5:0]       bk_row,
     output logic [2:0][CW-1:0]    bk_col,
     input  logic [2:0][191:0]     bk_data,
-    input  logic [2:0]           bk_hold = '0,   // no request of the plane in this clock
+    input  logic [2:0]           bk_hold = '0,   // the plane's request of this clock is not taken
     // per plane: mode info for the deblock stage
     output logic [2:0][MIW-1:0]   rd_row, rd_col,
     input  mi_lf_t [2:0]          rd_info,

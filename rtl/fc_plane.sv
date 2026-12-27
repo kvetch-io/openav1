@@ -49,7 +49,7 @@ module fc_plane
     output logic [5:0]      bk_row,
     output logic [CW-1:0]   bk_col,
     input  logic [191:0]    bk_data,
-    input  logic            bk_hold = 1'b0,  // no request in this clock
+    input  logic            bk_hold = 1'b0,  // the request of this clock is not taken
     // mode info for the deblock stage (mi_store, registered reads)
     output logic [MIW-1:0]  rd_row, rd_col,
     input  mi_lf_t          rd_info,

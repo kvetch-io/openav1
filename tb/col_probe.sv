@@ -55,7 +55,7 @@ module col_probe #(parameter int FBX = 12, parameter int FBY = 12) (
                 for (int p = 0; p < 3; p++) begin lag[p] = 0; rdc[p] = 0; for (int c = 0; c < 64; c++) begin cr0[p][c] = -1; cr1[p][c] = -1; co[p][c] = -1; end end
             end
             for (int p = 0; p < 3; p++) begin
-                if (bk_re[p]) begin
+                if (bk_re[p] && !bk_hold[p]) begin
                     automatic int c = (int'(bk_col[p]) << ((p != 0 && ssx) ? 1 : 0)) >> sh;
                     if (cr0[p][c] < 0) cr0[p][c] = t;
                     cr1[p][c] = t; rdc[p] = int'(bk_col[p]);

@@ -7,7 +7,7 @@
 // The 4x4 rows are a ring: a plane keeps its last 1 << RBY (luma) or 1 << RBC (chroma) block rows. A row must be read
 // by the chain before reconstruction comes round to its place again (the decoder's sequencer holds reconstruction
 // back: dec_top hold_rs).
-// Read: block (row0 of the band + bk_row, bk_col) of plane p, 192 bits the clock after bk_re, held until the next
+// Read: block (row0 of the band + bk_row, bk_col) of plane p, 192 bits the clock after bk_re unless bk_hold is up with it (reconstruction reads that bank), held until the next
 // read of either reader in that bank; sample (line l, column c) at bits (4 l + c) * 12, as lf_feed takes it.
 // Each of those memories is four block RAMs of 12-bit words, one per sample lane, each with its lane's write enable
 // (until 2026-12-01 one memory of 72-bit words, a sample in the low 12 bits of an 18-bit lane so that the lane enables
@@ -74,7 +74,7 @@ module fc_rstore
     input  logic [2:0][5:0]     bk_row,
     input  logic [2:0][CW-1:0]  bk_col,
     output logic [2:0][191:0]   bk_data,
-    output logic [2:0]          bk_hold          // reconstruction reads the bank of the block asked for: ask again the next clock (K60-257)
+    output logic [2:0]          bk_hold          // the request of this clock is not taken, reconstruction reads that bank: ask again (K60-257)
     // reconstruction's read. rc_kill comes the clock after the request: edge_line answers it, no bank is read
     ,
     input  logic                rc_re = 1'b0,
@@ -91,8 +91,9 @@ module fc_rstore
     ,
     input  logic                sh_clr = 1'b0,   // a new frame
     input  logic                sh_sb128 = 1'b0,
+    input  logic [2:0]          sh_took = '0,    // the chain counts its request of this clock as taken
     input  logic [15:0]         sh_be = '0,      // with the request: the samples of the run the reader uses
-    output logic                rc_lost,         // the clock after the request: the chain reads the same bank of the plane
+    output logic                rc_lost,         // the clock after the request: the chain takes the same bank's data for its own
     output logic [15:0]         sh_stale,        // with the data: a sample of the run was not written in this frame, or not at this line
     output logic                sh_coll,         // the clock after the request: a write lands at the very address read
     output logic                sh_late          // a write landed in a block the chain has read already in its present band, or in an older one
@@ -218,16 +219,16 @@ module fc_rstore
         // who reads bank b: the chain, or reconstruction
         logic [3:0] ch_en, rc_en;
         always_comb for (int b = 0; b < 4; b++) begin
-            ch_en[b] = bk_re[p] && ra[AW-1 -: 2] == 2'(b);
-            rc_en[b] = rq_v && !rc_kill && rq_pl == 2'(p) && rra[AW-1 -: 2] == 2'(b) && !ch_en[b];
+            rc_en[b] = rq_v && !rc_kill && rq_pl == 2'(p) && rra[AW-1 -: 2] == 2'(b);
+            ch_en[b] = bk_re[p] && ra[AW-1 -: 2] == 2'(b);        // both: reconstruction has it, and bk_hold tells the chain
         end
 `ifndef SYNTHESIS
-        assign lost_p[p] = rq_v && !rc_kill && rq_pl == 2'(p) && ch_en[rq_bk[p]];
+        assign lost_p[p] = sh_took[p] && bk_hold[p];
         logic [15:0] cl_b;
         assign cl_p[p] = |cl_b;
         // the last block the chain has read in its present band, and any write at or before it (column order)
         logic           ch_on; logic [MIW-1:0] ch_r0, ch_row; logic [CW-1:0] ch_col;
-        always_ff @(posedge clk) if (sh_clr) ch_on <= 1'b0; else if (bk_re[p]) begin ch_on <= 1'b1; ch_r0 <= row0; ch_row <= rrow; ch_col <= bk_col[p]; end
+        always_ff @(posedge clk) if (sh_clr) ch_on <= 1'b0; else if (bk_re[p] && !bk_hold[p]) begin ch_on <= 1'b1; ch_r0 <= row0; ch_row <= rrow; ch_col <= bk_col[p]; end
                                  else if (ch_r0 != row0) ch_on <= 1'b0;
         function automatic logic late(input logic we_i, input logic [1:0] pl, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
             logic [MIW-1:0] r, b0, n; logic [CW-1:0] c;
@@ -265,7 +266,7 @@ module fc_rstore
                         logic [11:0] mq;
                         always_ff @(posedge clk) begin
                             if (wbe[i] && wa[AW-1 -: 2] == 2'(b)) mem[wa[AW-3:0]] <= wd[12 * i +: 12];
-                            if (re_b) mq <= mem[ch_en[b] ? ra[AW-3:0] : rra[AW-3:0]];
+                            if (re_b) mq <= mem[rc_en[b] ? rra[AW-3:0] : ra[AW-3:0]];
                         end
                         assign q[b][(4 * c + i) * 12 +: 12] = mq;
                     end
@@ -286,7 +287,7 @@ module fc_rstore
                 always_ff @(posedge clk) begin
                     if (32'(hit_a) + 32'(hit_b) + 32'(hit_c) + 32'(hit_d) + 32'(hit_w) > 1) $fatal(1, "fc_rstore: plane %0d line %0d: two writes of a cycle in column phase %0d", p, l, c);
                     // the write register is unseen only if no read asks for a word whose write is still in it
-                    if (bk_re[p] && (hit_a || hit_b || hit_c || hit_d || hit_w) && bk_col[p][1:0] == 2'(c) && ra == wa)
+                    if (bk_re[p] && !bk_hold[p] && (hit_a || hit_b || hit_c || hit_d || hit_w) && bk_col[p][1:0] == 2'(c) && ra == wa)
                         $fatal(1, "fc_rstore: plane %0d line %0d read of a word still in the write register", p, l);
                 end
 `endif

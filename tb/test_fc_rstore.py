@@ -24,7 +24,7 @@ async def fc_rstore_vs_picture(dut):
     for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_b", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16", "rc_re", "rc_r16", "rc_plane", "rc_x", "rc_y", "rc_kill"):
         getattr(dut, s).value = 0
     await ClockCycles(dut.clk, 2); await Timer(1, "ns")
-    stats = dict(wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, rc_after_write=0)
+    stats = dict(wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, held=0, beside=0, rc_after_write=0)
     for ssy, sb in ((1, 64), (0, 64), (1, 128)):
         dut.ssy.value = ssy
         ssx = 1                                               # the store does not care about the chroma width
@@ -170,13 +170,28 @@ async def fc_rstore_vs_picture(dut):
                         rc_ask(p, rng.randrange(pw[p]), y, rng.random() < 0.5); stats["rc_chain"] += 1
                     elif rng.random() < 0.3:
                         p = rng.randrange(3); rc_ask(p, rng.randrange(pw[p]), rng.randrange(rr * sbh[p], (rr + 1) * sbh[p]), rng.random() < 0.5, True); stats["rc_killed"] += 1
+                    asked = None
+                    if rng.random() < 0.4:                     # reconstruction's read lands with the chain's, in the chain's own rows: it has the bank, the chain asks again
+                        p = rng.randrange(3); y = rng.randrange(rr * sbh[p], (rr + 1) * sbh[p])
+                        await clk()
+                        rc_ask(p, rng.randrange(pw[p]), y, rng.random() < 0.5); await clk(); asked = (p, y)
                     for p in which:
                         req[p] = (rng.randrange(sbh[p] // 4), rng.randrange(pw[p] // 4))
                     dut.bk_re.value = sum(1 << p for p in which)
                     dut.bk_row.value = sum(req[p][0] << (6 * p) for p in which)
                     cw = len(dut.bk_col) // 3
                     dut.bk_col.value = sum(req[p][1] << (cw * p) for p in which)
+                    await Timer(1, "ns")
+                    again = int(dut.bk_hold.value) & int(dut.bk_re.value)
+                    if asked:
+                        p, y = asked; bank = ring[p] // 4
+                        same = p in which and (y // bank) % 4 == ((rr * sbh[p] + 4 * req[p][0]) // bank) % 4
+                        assert again == (same << p), f"bk_hold {again:03b}: reconstruction reads plane {p} line {y}, the chain {req} of superblock row {rr}"
+                        stats["held"] += same; stats["beside"] += not same
                     await clk()
+                    if again:
+                        dut.bk_re.value = again
+                        await clk()
                     dut.bk_re.value = 0
                     if rng.random() < 0.3:                     # the data is held while no read is asked, whatever the address
                         dut.bk_row.value = rng.getrandbits(18); dut.bk_col.value = rng.getrandbits(cw * 3)
@@ -193,5 +208,5 @@ async def fc_rstore_vs_picture(dut):
                                 assert g == e, f"sb{sb} ssy{ssy} plane {p} superblock row {rr} (read after row {r}): sample ({y0 + l}, {4 * bc + c}) = {g}, written {e}"
                         stats["blocks"] += 1
                     stats["old_rows"] += back > 0; stats["together"] += len(which) == 3
-    assert stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["rc_killed"] > 500, stats
+    assert stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["held"] > 200 and stats["beside"] > 200 and stats["rc_killed"] > 500, stats
     dut._log.info(f"OK: {stats}")

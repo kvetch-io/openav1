@@ -44,7 +44,7 @@ module lf_feed
     output logic [5:0]      bk_row,
     output logic [CW-1:0]   bk_col,
     input  logic [191:0]    bk_data,
-    input  logic            bk_hold = 1'b0,  // no request in this clock
+    input  logic            bk_hold = 1'b0,  // the request of this clock is not taken: ask again
     // to lf_stream
     output logic            in_valid,
     input  logic            in_ready,
@@ -73,7 +73,7 @@ module lf_feed
     logic            want;
     assign want  = i_act && i_ok && (2'(q_n) + 2'(rq_v) < 2'd2);
     assign issue = want && !bk_hold;
-    assign bk_re = issue; assign bk_row = i_row; assign bk_col = CW'(i_col);
+    assign bk_re = want; assign bk_row = i_row; assign bk_col = CW'(i_col);
     assign rd_row = (row0 + (MIW'(i_row) << sub_y)) | MIW'(sub_y);
     assign rd_col = (MIW'(i_col) << sub_x) | MIW'(sub_x);
     assign txr_row = (row0 >> sub_y) + MIW'(i_row);

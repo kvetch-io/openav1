@@ -719,7 +719,7 @@ module dec_top
         .row0(rs_row0), .bk_re, .bk_row, .bk_col, .bk_data, .bk_hold
         , .rc_re(fb_re), .rc_r16(fb_r16), .rc_plane(fb_plane), .rc_x(fb_x), .rc_y(fb_y), .rc_kill(rs_kill), .rc_rdata(rs_rdata), .rc_rdata4(rs_rdata4), .rc_rdata16(rs_rdata16)
 `ifndef SYNTHESIS
-        , .sh_clr(rst || frame_start), .sh_sb128(hdr.sb128), .sh_be(u_rc.sh_be), .rc_lost(sh_lost), .sh_stale, .sh_coll, .sh_late
+        , .sh_took({u_fc.g_p[2].u_pl.u_feed.issue, u_fc.g_p[1].u_pl.u_feed.issue, u_fc.g_p[0].u_pl.u_feed.issue}), .sh_clr(rst || frame_start), .sh_sb128(hdr.sb128), .sh_be(u_rc.sh_be), .rc_lost(sh_lost), .sh_stale, .sh_coll, .sh_late
 `endif
         );
 `ifdef SYNTHESIS
@@ -735,7 +735,7 @@ module dec_top
     // clocks in which the chain had a block to ask for and gave the bank to reconstruction: any plane, all frames (the bench prints it), and by plane in this frame
     int bk_waits, bk_wf [4]; logic [2:0] bk_gave; initial bk_waits = 0;
     for (genvar p = 0; p < 3; p++) begin : g_gave
-        assign bk_gave[p] = bk_hold[p] && u_fc.g_p[p].u_pl.u_feed.want;
+        assign bk_gave[p] = bk_hold[p] && bk_re[p];
         always_ff @(posedge clk) if (rst || frame_start) bk_wf[p] <= 0; else if (bk_gave[p]) bk_wf[p] <= bk_wf[p] + 1;
     end
     always @(posedge clk) if (!rst && |bk_gave) bk_waits <= bk_waits + 1;

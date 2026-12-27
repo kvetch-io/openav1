@@ -65,6 +65,7 @@ module fc_top_tb_top
     logic [2:0]          bk_re, rd2_skip, b_busy, t_busy;
     logic [2:0][5:0]     bk_row;
     logic [2:0][CW-1:0]  bk_col;
+    logic [2:0] bk_hold; int bk_rand; initial if (!$value$plusargs("bk_rand=%d", bk_rand)) bk_rand = 0;
     logic [2:0][191:0]   bk_data;
     localparam int RW = $clog2(NBMAX);
     assign blk_busy = b_busy[0]; assign tx_busy = t_busy[0];
@@ -79,12 +80,11 @@ module fc_top_tb_top
         logic [191:0] bmem [1 << (CW + RW)];
         always_ff @(posedge clk) begin
             if (bm_we && bm_plane == 2'(p)) bmem[{bm_col, bm_row[RW-1:0]}] <= bm_data;
-            if (bk_re[p]) bk_data[p] <= bmem[{bk_col[p], bk_row[p][RW-1:0]}];
+            if (bk_re[p] && bk_hold[p]) bk_data[p] <= {6{$urandom}};         // not taken: somebody else's data
+            else if (bk_re[p]) bk_data[p] <= bmem[{bk_col[p], bk_row[p][RW-1:0]}];
         end
     end endgenerate
-    // +bk_rand: the block copy loader's bank conflicts at random, a third of the clocks a plane: no request may come in them
-    logic [2:0] bk_hold; int bk_rand; initial if (!$value$plusargs("bk_rand=%d", bk_rand)) bk_rand = 0;
+    // +bk_rand: the block copy loader's bank conflicts at random, a third of the clocks a plane: a request in them is not taken and must come again
     always_ff @(posedge clk) for (int p = 0; p < 3; p++) bk_hold[p] <= !rst && (bk_rand != 0) && ($urandom_range(2) == 0);
-    always_ff @(posedge clk) if (!rst && |(bk_re & bk_hold)) $fatal(1, "fc_top: a read of the row store while bk_hold says no (%b %b)", bk_re, bk_hold);
     fc_top #(.NBMAX(NBMAX), .CW(CW)) u_fc (.*, .lim_all(1'b1), .lim_col('0));
 endmodule
