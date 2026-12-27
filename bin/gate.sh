@@ -10,8 +10,8 @@
 # one engine that takes two tile columns; two more shards with rows of two columns), with directories of its own so that
 # the standing decoder's recordings, netlist and Verilator build stay:
 #   PFOPTS="--tpe 2" PFM=tpe2 PFG=~/gate/dec_host9tpe2 BLK=dec_host9tpe2 PFW=... PFTAG=... nohup setsid bin/gate.sh &
-# Verdict and steps in ~/measure1080/pf_gate<PFTAG>.txt (last line PF_GATE_DONE or PF_GATE_ABORT); a ticket on the Builds
-# board, closed however the script ends. How:
+# Verdict and steps in ~/measure1080/pf_gate<PFTAG>.txt (last line PF_GATE_DONE, PF_GATE_FAILED or PF_GATE_ABORT; exit status 0 for
+# the first only); a ticket on the Builds board and a line in ~/logs/gate-runs.log, however the script ends. How:
 #   - the feature parameters (HW8 / RCH2 / PK10 / ITX_UNROLL) are the standing image's: bin/batch.sh holds its options
 #     (STANDING, printed by 'batch.sh standing'), fpga/u200/build.sh --print names the parameters they set; no copy here
 #     (WF-45, 2026-12-04: until then the gate replayed the default decoder while the card ran RCH2 + PK10 + ITX_UNROLL).
@@ -29,7 +29,20 @@
 set -u
 BIN=$(cd "$(dirname "$0")" && pwd)   # bin/ of the worktree this script runs from (gate_record.sh beside it)
 L=~/measure1080/pf_gate${PFTAG:?PFTAG=<name of this rung>}.txt; : > $L
-W=${PFW:?PFW=<worktree at the commit>}; G=${PFG:-~/gate/dec_host9fc}; SP=${PFSP:-q2}; PFM=${PFM:-fc1}; BLK=${BLK:-dec_host9fc}; VJ=${VJ:-40}; S=~/openav1-synth/dec_host-$PFM; mkdir -p $G
+W=${PFW:?PFW=<worktree at the commit>}
+# However the script ends, by a signal too: the last line of $L is a verdict, the ticket is closed, and ~/logs/gate-runs.log gets one
+# line, which the Pi reads every 10 min (claw-nightly-watch.sh; WF-82: the aborts of b23 and b33 lay in $L until somebody looked)
+BLD=""; NSH=""
+gate_end() {
+  local rc=$? last ok st
+  case "$(tail -1 $L)" in PF_GATE_DONE) ;; PF_GATE_FAILED|PF_GATE_ABORT) [ $rc != 0 ] || rc=1;; *) echo "ABORT: ended without a verdict (rc=$rc: a signal, or an error of the script itself)" >> $L; echo PF_GATE_ABORT >> $L; [ $rc != 0 ] || rc=1;; esac
+  last=$(tail -2 $L | tr "\n" " " | cut -c1-300); ok=$(grep -cE "0 mismatches -> PASS" $L); st=Failed; [ $rc = 0 ] && st=Passed
+  echo "$(date -Is) gate-$PFTAG rc=$rc $ok pass $([ -n "$NSH" ] && echo $((NSH - ok)) || echo "?") fail $W $L: $last" >> ~/logs/gate-runs.log
+  [ -z "$BLD" ] || $BIN/vk build-close "$BLD" $st "$ok of $NSH shards PASS; last lines: $(tail -3 $L | tr "\n" ";" | cut -c1-300)" > /dev/null
+  exit $rc
+}
+trap gate_end EXIT
+G=${PFG:-~/gate/dec_host9fc}; SP=${PFSP:-q2}; PFM=${PFM:-fc1}; BLK=${BLK:-dec_host9fc}; VJ=${VJ:-40}; S=~/openav1-synth/dec_host-$PFM; mkdir -p $G
 # VOPT -O1 since WF-22 (Ossipago run 5 on the fl8 netlist, bdf5dc9; files in atium ~/fork/run5): the replay's time is spread
 # over the netlist in proportion to its code (no hot block to single out), so a whole-binary level is the lever. The five
 # 450k shards side by side at -O1: 11,522 / 10,336 / 12,148 / 11,860 / 11,528 s (ramq), all 0 mismatches, against the
@@ -65,8 +78,6 @@ GSB=$(sed -nE "s/.*\bset sb128 ([01])\b.*/\1/p" fpga/u200/build.tcl | head -1); 
 echo "image build: SB128=$GSB part $GPART" >> $L
 # its ticket on the Builds board, closed when the script ends, however it ends (CHG=CHG-n links the change under test)
 BLD=$($BIN/vk build-open gate "gate $PFTAG $(git rev-parse --short HEAD)" --commit "$(git rev-parse --short HEAD)" --config "FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, SB128 $GSB, $GPART, ${FEAT:-no feature parameters}; $NSH shards x up to 450000 cycles" --output "atium $L" --changes "${CHG:-}")
-gate_close() { [ -n "$BLD" ] || return 0; if [ "$(tail -1 $L)" = PF_GATE_DONE ]; then st=Passed; else st=Failed; fi; $BIN/vk build-close "$BLD" $st "$(grep -cE "0 mismatches -> PASS" $L) of $NSH shards PASS; last lines: $(tail -3 $L | tr "\n" ";" | cut -c1-300)" > /dev/null; }
-trap gate_close EXIT
 # the synth directory and the recorded shards belong to ONE commit (2026-11-09: a relaunch after a fix kept the killed
 # synth of the previous commit and waited on it forever, and reused two of its recordings)
 # (and to one set of feature parameters: a change of the standing options is a new decoder)
@@ -169,4 +180,4 @@ for T in $shards; do ( $HOME/ramq/bin/ramq run vreplay --name vr-$T -- ~/vgate/v
 wait
 echo "replays done $(date -u +%H:%M)" >> $L
 for T in $shards; do echo "$T: $(grep -E '^REPLAY|^wall' run_$T.log | tr '\n' ' ' | cut -c1-200)" >> $L; done
-if [ "$(grep -cE "^${SP}[a-z]: .*0 mismatches -> PASS" $L)" = "$(echo $shards | wc -w)" ]; then echo PF_GATE_DONE >> $L; else echo "PF_GATE_DONE (NOT ALL PASS: read the lines above)" >> $L; fi
+if [ "$(grep -cE "^${SP}[a-z]: .*0 mismatches -> PASS" $L)" = "$(echo $shards | wc -w)" ]; then echo PF_GATE_DONE >> $L; else echo "NOT ALL PASS: read the lines above" >> $L; echo PF_GATE_FAILED >> $L; exit 1; fi
