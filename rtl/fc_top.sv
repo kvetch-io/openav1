@@ -27,6 +27,8 @@ module fc_top
     input  logic [5:0]      n_blk,           // luma 4x4 block rows in the band
     input  logic            first_band,
     input  logic            last_band,
+    input  logic            lim_all,         // how far the band is reconstructed (lf_feed); moves during the band
+    input  logic [MIW-1:0]  lim_col,
     output logic            busy,
     output logic            band_done,
     output logic            err_ovf,
@@ -84,7 +86,7 @@ module fc_top
     generate for (genvar p = 0; p < 3; p++) begin : g_p
         fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW), .SUB(p == 0 ? 0 : SUB)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh), .ch_i(ch), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
             .band_start_i(band_start && p_act[p]), .row0_i(row0), .n_blk_i(p == 0 ? n_blk : n_blk_c), .n_col_i(p == 0 ? n_col_y : n_col_c),
-            .first_band_i(first_band), .last_band_i(last_band), .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
+            .first_band_i(first_band), .last_band_i(last_band), .lim_all, .lim_col, .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
             .bk_re(bk_re[p]), .bk_row(bk_row[p]), .bk_col(bk_col[p]), .bk_data(bk_data[p]), .bk_hold(bk_hold[p]),
             .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_info(rd_info[p]), .txr_row(txr_row[p]), .txr_col(txr_col[p]),
             .txr_sz(txr_sz[p]), .rd2_row(rd2_row[p]), .rd2_col(rd2_col[p]), .rd2_skip(rd2_skip[p]),

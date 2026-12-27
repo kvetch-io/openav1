@@ -12,6 +12,8 @@
 // column's entry in one clock (the column's last block is requested at least two clocks before it leaves).
 // One block a clock when lf_stream takes them: requests run ahead into a two-entry queue, and the block leaves
 // through a register with its strengths.
+// A column is read only when reconstruction has finished it (lim_all, lim_col: docs/column-chain.md): a band starts with its first superblock
+// and may wait at any superblock's edge.
 module lf_feed
   import blk_tables_pkg::*;
   import tx_tables_pkg::*;
@@ -29,6 +31,8 @@ module lf_feed
     input  logic [MIW-1:0]  row0,            // the band's first 4x4 luma row
     input  logic [5:0]      n_blk,           // block rows of the plane in the band
     input  logic [CW:0]     n_col,           // block columns of the plane
+    input  logic            lim_all,         // the whole band is reconstructed
+    input  logic [MIW-1:0]  lim_col,         // else: its luma 4x4 columns before this one are
     output logic            busy,
     // mode info (mi_store, registered reads)
     output logic [MIW-1:0]  rd_row, rd_col,
@@ -63,7 +67,12 @@ module lf_feed
     logic [CW:0]     rq_col;
     logic [1:0]      q_n;                           // queue entries
     logic            issue, pop;
-    assign issue = i_act && !bk_hold && (2'(q_n) + 2'(rq_v) < 2'd2);
+    logic            i_ok;                          // the column's superblock is complete
+    logic [CW:0]     n_i_col;
+    assign n_i_col = (band_start && !busy) ? '0 : (issue && i_row == n_blk - 6'd1) ? i_col + 1'b1 : i_col;
+    logic            want;
+    assign want  = i_act && i_ok && (2'(q_n) + 2'(rq_v) < 2'd2);
+    assign issue = want && !bk_hold;
     assign bk_re = issue; assign bk_row = i_row; assign bk_col = CW'(i_col);
     assign rd_row = (row0 + (MIW'(i_row) << sub_y)) | MIW'(sub_y);
     assign rd_col = (MIW'(i_col) << sub_x) | MIW'(sub_x);
@@ -111,9 +120,10 @@ module lf_feed
     always_ff @(posedge clk) begin
         if (rst) begin
             i_act <= 1'b0; i_row <= '0; i_col <= '0; rq_v <= 1'b0; rq_row <= '0; rq_col <= '0; q_n <= 2'd0; q_h <= 1'b0;
-            above_e <= '0; o_v <= 1'b0; in_blk <= '0; in_vpar <= '0; in_hpar <= '0;
+            i_ok <= 1'b0; above_e <= '0; o_v <= 1'b0; in_blk <= '0; in_vpar <= '0; in_hpar <= '0;
         end else begin
             if (band_start && !busy) begin i_act <= 1'b1; i_row <= '0; i_col <= '0; end
+            i_ok <= lim_all || ((MIW'(n_i_col) << sub_x) < lim_col);
             rq_v <= issue; rq_row <= i_row; rq_col <= i_col;
             if (issue) begin
                 if (i_row == n_blk - 6'd1) begin

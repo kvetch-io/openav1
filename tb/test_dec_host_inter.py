@@ -44,6 +44,7 @@ import test_tile_syntax as TT                                # noqa: E402
 import seq_model as sm                                       # noqa: E402
 from tile_model import T                                     # noqa: E402
 import cdf_map as M                                          # noqa: E402
+import ref_pics as ref_check
 import obu_parser as op                                      # noqa: E402
 import host_regs as HR                                       # noqa: E402
 from host_regs import (R_START, HostDecoder, R_ID, R_CTRL, R_CFG, R_DMA_STATUS, CTRL_RST, DMA_FLUSH_BUSY, DMA_ERR, dma_regs, unpack_dma, plane_size)   # noqa: E402
@@ -617,6 +618,8 @@ async def dec_host_inter_vs_model(dut):
         slot_areas = {}                                      # slot -> dict(seg=(base, rowb) | None, cdf=base | None)
         def_loaded = set()                                   # the default-rows areas placed in the AXI memory so far
         slot_mem = {}                                        # slot -> (gen, [(base, stride) per plane]) of the model picture loaded at the slot's own address
+        ref_pics = {} if os.environ.get("TS_REF_CHECK") == "1" else None   # decoded frame -> its picture, against dav1d's at the stream's end
+        assert ref_pics is None or not frames_sel, "TS_REF_CHECK compares whole streams: no TS_FRAMES"
         hdr_iter = iter(d.frame_headers)
         for fi, tile_idx in enumerate(d.frames):
             if frames_sel and fi > max(frames_sel):          # nothing after the last selected frame is compared: stop (as test_dec_inter)
@@ -864,6 +867,9 @@ async def dec_host_inter_vs_model(dut):
             # Until 2026-12-24 it went through TI.ref_planes_of, which upscales unless TS_STAGE=lr; nobody sets that here, so the
             # model predicted from a super-res picture upscaled twice and the RTL, which was right, failed (BUG-72, test8776)
             planes_ref = planes
+            if ref_pics is not None:
+                assert not model_only, f"{tag}: TS_REF_CHECK, and this frame never ran on the RTL"
+                ref_pics[fi] = ref_check.packed(th0, planes)      # the RTL's picture was found identical to it above
             entry = store_entry(th0, ph, planes_ref, None if os.environ.get("TS_REFS_FROM_MODEL") == "1" else layout, fi)
             if not model_only:
                 # the slot's areas for later frames (7.20): the map is this frame's unless it kept the previous one verbatim;
@@ -909,6 +915,9 @@ async def dec_host_inter_vs_model(dut):
             dut._log.info(f"{name}: block copies on the RTL {ibc}, needed {needs[name]}")
             missing = [m for m in needs[name] if not ibc[m]]
             assert not missing, f"TS_NEED_IBC: {name} brought no block copy of the kind {missing}: {ibc}"
+        if ref_pics is not None:
+            what = ref_check.check(path, d.shown_frames(), ref_pics); stats["ref_streams"] = stats.get("ref_streams", 0) + 1
+            dut._log.info(f"{name}: {len(d.shown_frames())} pictures identical to {what}")
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
     # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
     assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
@@ -925,4 +934,6 @@ async def dec_host_inter_vs_model(dut):
     # for the controller's rate (TS_AXI_RATE; 0 with one channel and a rate of 1 or more)
     dut._log.info("[rch] " + "; ".join(f"{r_.p} reads {r_.read_bursts} beats {r_.read_beats} rate_waits {r_.rate_waits}" for r_ in RF_READERS)
                   + f"; TS_AXI_RATE {os.environ.get('TS_AXI_RATE', 'none')} RCH2 {os.environ.get('RCH2', '0')} PK10 {os.environ.get('PK10', '0')}")
+    if hasattr(dut.u_dec, "bk_waits"):                       # K60-257 B: chain and reconstruction in one bank of the row store
+        stats["chain_gave_way"] = int(dut.u_dec.bk_waits.value)
     dut._log.info(f"OK: {stats}")
