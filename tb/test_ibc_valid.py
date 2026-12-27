@@ -60,7 +60,7 @@ async def against_the_text(dut):
         sc = rng.choice([near(front * 64), near((c // 16 + rng.randint(-8, 30)) * 64), near(c0 * 4 + bw4 * 4), near(c1 * 4), rng.randint(c0 * 4, c1 * 4)])
         mv = [(sr - bh4 * 4 - r * 4) * 8, (sc - bw4 * 4 - c * 4) * 8]
         mv = [max(-131072, min(131064, v)) for v in mv]        # what 18 bits hold
-        if rng.random() < 0.06:
+        if rng.random() < 0.1:
             k = rng.randint(0, 1); mv[k] = rng.choice([1, -1]) * (16384 + 8 * rng.choice([-1, 0, 1, rng.choice([-1, 1]) << rng.randint(0, 9)]))
             if rng.random() < 0.7:                            # where nothing but its length forbids it: 2048 samples or more up, or left in the same row
                 room = min(16383, 4 * (c1 - 1 - c0 if k else r1 - 1 - r0))
