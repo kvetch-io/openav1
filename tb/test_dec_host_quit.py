@@ -40,7 +40,7 @@ class Port:
 
     def clear(self):
         self.aws, self.wr, self.beat, self.answers, self.held_aw, self.held_w, self.last_b = [], [], 0, [], None, None, 0
-        self.n_aw = 0
+        self.n_aw = 0; self.data = {}
 
     def owed(self):
         return len(self.aws) + len(self.answers)
@@ -77,7 +77,7 @@ class Port:
                     a, n = self.aws[0]
                     if w[2] != (self.beat == n):
                         self.err.append(f"wlast {w[2]} on beat {self.beat} of {n + 1}")
-                    self.wr.append((self.n, a + self.nb * self.beat, w[1]))
+                    self.wr.append((self.n, a + self.nb * self.beat, w[1])); self.data[a + self.nb * self.beat] = w[0]
                     self.beat += 1
                     if self.beat == n + 1:
                         self.aws.pop(0); self.beat = 0
@@ -189,9 +189,22 @@ async def quit_anywhere(dut):
         n_done = (done["row"] - d0["row"], done["side"] - d0["side"], int(dut.sv_done_s.value) if job == "save" else 0)
         assert n_done == dict(row=(1, 0, 0), side=(0, 1, 0), save=(0, 0, 1))[job[:4].rstrip("_")], f"{what}: the next job's done {n_done}"
         assert not port.owed(), f"{what}: idle with {port.owed()} bursts owed"
+        if job == "save":                                    # and what it wrote are the store's rows
+            base = 0x4200_0000 * (b + 1) + 0xFC0
+            bad = [i for i, v in enumerate(store) if sum(port.data[base + 32 * i + 8 * k] << 64 * k for k in range(4)) != v]
+            assert not bad, f"{what}: {len(bad)} rows of the save are not the store's, first {bad[:4]}"
         return n
 
     rng = random.Random(21)
+    # the rows a save reads, put into engine 0's store
+    store, cd = [], dut.u_dec.u_ts.g_e[0].u_ts.u_cdf.u_mem
+    for i in range(HR.M.ROWS):
+        r = HR.M.RTL_ROW[i]; cnt = rng.getrandbits(6)
+        n_e = 48 if r < 1024 else 16 if r < 1536 else 240
+        v = rng.getrandbits(n_e)
+        copies = len(cd.mem4) // HR.M.CLASS_ROWS[4]
+        (cd.mem4 if r < 1024 else cd.mem2 if r < 1536 else cd.mem16)[copies * (r & (1023 if r < 1024 else 511))].value = cnt << n_e | v
+        store.append(cnt << 240 | v)
     total, seen = 0, {}
     for job in JOBS:
         pk = job == "row_pk" and int(dut.PK10.value) != 0
@@ -213,7 +226,7 @@ async def quit_anywhere(dut):
                 port.clear(); port.rng = random.Random(1000 + k); d0 = dict(done)
                 await begin(job, b)
                 await ClockCycles(dut.clk, k + 1); await Timer(2, "ns")
-                while job == "save" and k == length - 60 and int(dut.fss.value) != 15:   # its last state is one clock long: go there
+                while job == "save" and k == length - 60 and int(dut.fss.value) != 13:   # its last state is one clock long: go there
                     await RisingEdge(dut.clk); await Timer(2, "ns")
                 was = busy(job)
                 at = (job, state(), int(port.s("awvalid").value), int(port.s("wvalid").value), bool(port.answers))
@@ -260,7 +273,7 @@ async def quit_anywhere(dut):
     # caught at work and idle with something else going on, and the answers alone
     parts = {s for j, s, *_ in seen if j == "row"}
     assert "row" not in JOBS or (16 in parts and all({bool(s >> i & 1) for s in parts if s} == {False, True} for i in range(5))), f"row: parts seen at a reset {sorted(parts)}"
-    need = dict(side=set(range(9)), save={0} | set(range(9, 16)))
+    need = dict(side=set(range(9)), save={0} | set(range(9, 14)))
     for j, want in need.items():
         if j not in JOBS:
             continue
@@ -307,14 +320,17 @@ async def load_after_load(dut):
             st["owed"] = len(q)
     st["lat"] = 40
     cocotb.start_soon(memory())
-    rows = {}                                                # what the loader writes: row -> bits
+    rows, parts = {}, {}                                     # what the loader writes: row -> bits
 
     async def loader():
         while True:
             await RisingEdge(dut.clk)
             await ReadOnly()
             if int(dut.u_dec.def_we_i.value):
-                rows[HR.M.MAP_ROW[int(dut.u_dec.def_addr_i.value)]] = int(dut.u_dec.def_data_i.value)
+                i, g = HR.M.MAP_ROW[int(dut.u_dec.def_addr_i.value)], int(dut.u_dec.def_grp_i.value)
+                parts.setdefault(i, {})[g] = int(dut.u_dec.def_data_i.value)
+                if g == 3:                                   # the row's last group: cdf_gather has it now
+                    rows[i] = HR.M.row_of_groups(i, [v for _, v in sorted(parts.pop(i).items())])
     cocotb.start_soon(loader())
     for a, v in ((HR.R_LD_CFG, 2), (HR.R_LD_CDF_HI, 0)):
         await ax.write(a, v)
@@ -340,8 +356,8 @@ async def load_after_load(dut):
     else:
         raise AssertionError("the load after the resets does not end")
     await ClockCycles(dut.clk, 4)
-    mask = (1 << 240) - 1                                    # (the counter field above is zeroed by the loader)
-    bad = [r for r in range(HR.M.ROWS) if rows.get(r, 0) != sum(word(base + 32 * r + 8 * i) << 64 * i for i in range(4)) & mask]
+    room = lambda r: (1 << 48 if HR.M.RTL_ROW[r] < 1536 else 1 << 240) - 1   # a row's entries (the counter above them is zeroed by the loader)
+    bad = [r for r in range(HR.M.ROWS) if rows.get(r, 0) != sum(word(base + 32 * r + 8 * i) << 64 * i for i in range(4)) & room(r)]
     assert not bad, f"{len(bad)} of {HR.M.ROWS} rows are not the last load's, first {bad[:4]}"
     assert over and st["late"], (over, st)
     dut._log.info(f"OK: {{dec_host_quit_load: {over} loads given up with bursts in flight, {st['late']} late beats}}")

@@ -45,11 +45,12 @@ module tile_syntax
     output logic              def_rq,
     input  logic [CDF_AW-1:0] def_row,
     input  logic [245:0]      def_q,
-    // cdf read-back (host, between tiles): rb_en/rb_addr -> rb_data one cycle later, the adapted working row
+    // cdf read-back (host, between tiles): a group of 64 bits of an adapted working row, two clocks after rb_en (cdf_pick)
     input  logic              rb_en,
     input  logic [CDF_AW-1:0] rb_addr,
+    input  logic [1:0]        rb_grp,
     input  logic              rb_tile,         // whose working store (TPE = 2: 1 is the second tile's; else 0)
-    output logic [245:0]      rb_data,
+    output logic [63:0]       rb_data,
     // motion field band (spec 7.9 MotionFieldMvs): written by the projection engine, read by the MV stacks
     input  logic              mf_we,
     input  logic [MIW-2:0]    mf_wy8, mf_wx8,
@@ -167,7 +168,7 @@ module tile_syntax
                     // the two are the same; with sel_k its done would depend on its own go, and a requester that asks
                     // for the next symbol in the clock of a done (pal_syntax pix_fast, K60-211) closes that into a loop
                     .resp_valid(resp_valid && k_busy), .resp_sym, .resp_cdf, .resp_cnt);
-    assign rb_data = rd_data;
+    cdf_pick u_pick (.clk, .en(rb_en && !tile_busy), .addr(rb_addr), .grp(rb_grp), .row(rd_data), .q(rb_data));
     always_comb begin
         rd_en   = sel_k ? k_rd_en   : c_rd_en;
         rd_addr = sel_k ? k_rd_addr : c_rd_addr;

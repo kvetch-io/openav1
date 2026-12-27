@@ -60,14 +60,16 @@ module tile_engines
     input  logic [NL-1:0]     in_valid,
     output logic [NL-1:0]     in_ready,
     input  logic [NL-1:0]     in_eos,
-    // CDF defaults (broadcast) and read-back (one lane)
+    // CDF defaults (broadcast) and read-back (one lane): 64 bits of a row a clock (cdf_gather, cdf_pick)
     input  logic              def_we,
     input  logic [CDF_AW-1:0] def_addr,
-    input  logic [245:0]      def_data,
+    input  logic [1:0]        def_grp,
+    input  logic [63:0]       def_data,
     input  logic              rb_en,
     input  logic [CDF_AW-1:0] rb_addr,
+    input  logic [1:0]        rb_grp,
     input  logic [LW-1:0]     rb_sel,
-    output logic [245:0]      rb_data,
+    output logic [63:0]       rb_data,        // two clocks after rb_en
     // the previous frame's bands (broadcast)
     input  logic              mf_we,
     input  logic [MIW-2:0]    mf_wy8, mf_wx8,
@@ -138,11 +140,14 @@ module tile_engines
     logic [TE-1:0] e_cq_pop, e_cq_wait;
     logic [2:0]  e_pm_idx [TE];
     logic [1:0]  pm_slot [TE];                                // the colour-map slot reconstruction reads, per engine
-    logic [245:0] e_rb_data [TE];
+    logic [63:0] e_rb_data [TE];
     logic [TE-1:0]     def_rq;               // the frame's default CDFs, one copy for the engines
     logic [CDF_AW-1:0] def_row;
     logic [245:0]      def_q;
-    cdf_def u_def (.clk, .rst, .def_we, .def_addr, .def_data, .rq(|def_rq), .row(def_row), .q(def_q));
+    logic              def_row_we;           // a whole row is there: its last group comes in this clock
+    logic [245:0]      def_row_d;
+    cdf_gather u_gather (.clk, .rst, .we(def_we), .addr(def_addr), .grp(def_grp), .d(def_data), .row_we(def_row_we), .row(def_row_d));
+    cdf_def u_def (.clk, .rst, .def_we(def_row_we), .def_addr, .def_data(def_row_d), .rq(|def_rq), .row(def_row), .q(def_q));
     logic        e_start [TE];
     // each engine's deep store (ev_store) and what it offers its queue
     logic [TE-1:0] s_valid, s_ready, s_any;
@@ -235,7 +240,7 @@ module tile_engines
         tile_syntax #(.ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH), .TPE(TPE)) u_ts (
             .clk, .rst, .hdr(hdr_e[e]), .ihdr,
             .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
-            .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
+            .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
             .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist, .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .err_golomb(e_golomb[e]), .err_ibc(e_ibc[e]),
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_rec(e_blk_rec[e]),
@@ -256,6 +261,13 @@ module tile_engines
                       .nb_sb(h_nb_sb[e]), .nb_sb_r(h_nb_sb_r[e]), .nb_sb_c(h_nb_sb_c[e]), .nb_sb_ack(h_nb_sb_ack[e]), .ev_sb_early(h_sb_early[e]));
     end
     assign rb_data  = e_rb_data[eng_of(rb_sel)];
+`ifndef SYNTHESIS
+    // the host's order (dec_host): no row is written while an engine copies them, none read back from an engine at work
+    always_ff @(posedge clk) if (!rst) begin
+        if (def_we && |def_rq) $fatal(1, "tile_engines: default CDF row %0d written while an engine copies the rows", def_addr);
+        if (rb_en && e_busy[eng_of(rb_sel)]) $fatal(1, "tile_engines: CDF row %0d read back from engine %0d, which is decoding", rb_addr, eng_of(rb_sel));
+    end
+`endif
 
     // ---------------------------------------------------------------- the arbiter: raster order per superblock row
     logic [LW-1:0]  cur;                                      // the lane that feeds reconstruction

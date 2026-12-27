@@ -109,6 +109,21 @@ def pack_row(cdf):
     return v
 
 
+def row_groups(i, v):
+    """Row i (of MAP) as it goes over the 64 wires (rtl/cdf_gather.sv, rtl/cdf_pick.sv; K60-264): [(group, 64 bits)], four
+    of a row of up to 16 symbols, one of a shorter one: its entries at [47:0], the counter at [53:48]."""
+    last = lambda x: (v >> 240) << 48 | x
+    if RTL_ROW[i] >= CLASSES[16][0]:
+        return [(g, v >> (64 * g) & (1 << 64) - 1) for g in range(3)] + [(3, last(v >> 192 & (1 << 48) - 1))]
+    return [(3, last(v & (1 << 48) - 1))]
+
+
+def row_of_groups(i, gs):
+    """The row again, from the 64-bit values of row_groups(i)'s groups."""
+    v = (gs[-1] >> 48) << 240
+    return v | (gs[-1] & (1 << 48) - 1) << (192 if len(gs) == 4 else 0) | sum(x << (64 * g) for g, x in enumerate(gs[:-1]))
+
+
 def unpack_row(v, N):
     """246-bit row -> spec-form cdf list (for comparing RTL state with the model)."""
     cdf = [32768 - ((v >> (16 * k)) & 0xFFFF) for k in range(N - 1)] + [32768, (v >> 240) & 0x3F]
