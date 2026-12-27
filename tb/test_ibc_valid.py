@@ -46,11 +46,13 @@ async def against_the_text(dut):
             sb128 = rng.randint(0, 1); sb = 32 if sb128 else 16
             c0 = sb * rng.choice([rng.randint(0, 6), rng.randint(0, (7168 - 1) // sb)]); c1 = c0 + rng.choice([rng.randint(1, 3 * sb), rng.randint(1, 64 * 16)])
             r0 = sb * rng.choice([rng.randint(0, 6), rng.randint(0, 8000 // sb)]); r1 = r0 + min(8191 - r0, rng.choice([rng.randint(1, 540), rng.randint(1, 8191)]))
+            if rng.random() < 0.15:                            # the last columns there are: a source past them passes 2^15 samples
+                c1 = 8191; c0 = sb * rng.randint(7168 // sb, 8190 // sb)
             ssx = rng.randint(0, 1); ssy = ssx and rng.randint(0, 1)
             dut.mi_row_start.value, dut.mi_row_end.value, dut.mi_col_start.value, dut.mi_col_end.value = r0, r1, c0, c1
             dut.sb128.value, dut.ssx.value, dut.ssy.value = sb128, ssx, ssy
         bw4, bh4 = rng.choice([1, 1, 2, 4, 8, 16, 32]), rng.choice([1, 1, 2, 4, 8, 16, 32])
-        r, c = rng.randint(r0, r1 - 1), rng.randint(c0, c1 - 1)
+        r, c = rng.randint(r0, r1 - 1), rng.choice([rng.randint(c0, c1 - 1)] * 7 + [c1 - 1])
         near = lambda v: v + rng.choice([-9, -8, -5, -4, -1, 0, 0, 1, 4, 5, 8])
         # the source's bottom right corner: near a 64-sample line a few superblocks away, near the tile's edge, or anywhere
         sr = rng.choice([near((r // sb - rng.randint(-1, 4)) * sb * 4), near(r0 * 4 + bh4 * 4), near(r1 * 4), rng.randint(r0 * 4, r1 * 4)])
@@ -59,7 +61,7 @@ async def against_the_text(dut):
         mv = [(sr - bh4 * 4 - r * 4) * 8, (sc - bw4 * 4 - c * 4) * 8]
         mv = [max(-131072, min(131064, v)) for v in mv]        # what 18 bits hold
         if rng.random() < 0.06:
-            k = rng.randint(0, 1); mv[k] = rng.choice([1, -1]) * (16384 + 8 * rng.randint(-1, 1))
+            k = rng.randint(0, 1); mv[k] = rng.choice([1, -1]) * (16384 + 8 * rng.choice([-1, 0, 1, rng.choice([-1, 1]) << rng.randint(0, 9)]))
             if rng.random() < 0.7:                            # where nothing but its length forbids it: 2048 samples or more up, or left in the same row
                 room = min(16383, 4 * (c1 - 1 - c0 if k else r1 - 1 - r0))
                 d = -abs(mv[k]) if room < 2048 or rng.random() < 0.6 else -8 * rng.randint(2048, room)

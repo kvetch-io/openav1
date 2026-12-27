@@ -228,7 +228,8 @@ if os.environ.get("TS_NETLIST"):
     _m, _f = os.environ["TS_NETLIST"].split("=", 1)
     assert ROOT / "rtl" / f"{_m}.sv" in sources, f"TS_NETLIST: {top} is not built from rtl/{_m}.sv"
     sources = [Path(_f) if s == ROOT / "rtl" / f"{_m}.sv" else s for s in sources]
-    build_args += ["-Wno-lint", "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-MULTITOP", "-Wno-DECLFILENAME"]
+    build_args += ["-Wno-lint", "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-MULTITOP", "-Wno-DECLFILENAME",
+                   "--no-assert-case"]                          # Yosys writes its muxes as parallel cases; Verilator checks them before the loops through a vector have settled
 if os.environ.get("TS_RUN_ONLY") == "1":
     r._build_command = lambda: []
 r.build(sources=sources, hdl_toplevel=top, parameters=params,

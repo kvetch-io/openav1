@@ -1,6 +1,6 @@
 """rtl/mf_band.sv against a table and the model's mv_projection (spec 7.9.3) (AV1-28): entries at any address, written while
 others are read, with something else on the write port whenever nothing is written; seven distances from -128 to 127, new ones
-between two frames; vectors and distances often at the ends of their ranges; reads one a clock or with gaps, each answered three
+between two frames; vectors and distances often at the ends of their ranges, projections next to a tie or the clip; reads one a clock or with gaps, each answered three
 clocks later, reference 7 (none) and positions without a vector among them. Env: MB_READS (40000), MB_SEED."""
 import os
 import random
@@ -12,6 +12,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, Timer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import av1_tables as T                                 # noqa: E402
 import seq_model as sm                                  # noqa: E402
 from host_regs import mf_dst_word, mf_ent               # noqa: E402
 
@@ -27,7 +28,19 @@ async def against_the_model(dut):
     table = {}                                          # (row, column) modulo the band -> (vector, distance)
     dut.we.value = 0; dut.rd_en.value = 0; dut.dst_dist.value = 0
     comp = lambda: rng.choice([rng.randint(-4095, 4095), rng.randint(-4095, 4095), rng.randint(-40, 40), 4095, -4095, 0])
-    entry = lambda: ((comp(), comp()), rng.choice([0, 1, 1, 2, 31, rng.randint(1, 31), rng.randint(1, 31)]))
+    def hard(den):
+        """A component whose projection toward one of the references lies next to a tie of the rounding, or next to the clip"""
+        k = abs(max(-31, min(31, rng.choice(dst))) * T.Div_Mult[den])
+        if k and rng.random() < 0.5 and 16383 * 16384 // k < 4095:
+            v = 16383 * 16384 // k + rng.randint(-1, 2)
+        else:
+            v = min((rng.randint(1, 4095) for _ in range(80)), key=lambda v: abs(v * k % 16384 - 8192))
+        return rng.choice([-1, 1]) * min(4095, v)
+
+    def entry():
+        mv, den = plain()
+        return ((hard(den), hard(den)), den) if den and rng.random() < 0.3 else (mv, den)
+    plain = lambda: ((comp(), comp()), rng.choice([0, 1, 1, 2, 31, rng.randint(1, 31), rng.randint(1, 31)]))
     anywhere = lambda: (rng.randrange(top), rng.randrange(top))
     while n["reads"] < total:
         dst = [rng.choice([rng.randint(-128, 127), rng.randint(-34, 34), rng.randint(-34, 34), -128, -32, -31, 31, 32, 127]) for _ in range(7)]

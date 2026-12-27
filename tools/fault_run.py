@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "toolchain" / "oss-cad-suite" / "bin"
 CONTROLS = 6
 MAX_PRE = 6                                             # clocks before the state a proof starts from
+CHILDREN = set()                                        # every bench and solver running, each in a process group of its own
 RESETS = {"rst": 1, "aresetn": 0, "rstn": 0, "rst_n": 0}
 
 
@@ -62,6 +63,19 @@ def constants(conf, block, out):
     return v
 
 
+# Yosys' shift by a signed number, written as Verilog has it: its own text for these is an index outside the vector
+SHIFT = "".join(f"""module \\{c} (A, B, Y);
+  parameter A_SIGNED = 0; parameter B_SIGNED = 0; parameter A_WIDTH = 1; parameter B_WIDTH = 1; parameter Y_WIDTH = 1;
+  localparam W = A_WIDTH > Y_WIDTH ? A_WIDTH : Y_WIDTH;
+  input [A_WIDTH-1:0] A; input [B_WIDTH-1:0] B; output [Y_WIDTH-1:0] Y;
+  wire _TECHMAP_FAIL_ = A_SIGNED;
+  wire [W-1:0] a = A; wire [B_WIDTH-1:0] n = -B;
+  generate if (B_SIGNED) begin wire [W-1:0] y = B[B_WIDTH-1] ? a << n : a >> B; assign Y = y; end
+  else begin wire [W-1:0] y = a >> B; assign Y = y; end endgenerate
+endmodule
+""" for c in ("$shift", "$shiftx"))
+
+
 def build_netlist(a, conf, out):
     """base.il (the block without unused logic), faults.txt, mut.il (all faults, selected by port mutsel), <block>.sv"""
     b = a.block; const = constants(conf, b, out)
@@ -83,9 +97,10 @@ def build_netlist(a, conf, out):
     # a memory's read port without a clock has pins for enable and reset all the same: tied off, nothing to break there
     f = [l for l in (out / "faults.txt").read_text().splitlines() if not re.search(r" -port RD_(EN|CLK|ARST|SRST) ", l)]
     (out / "faults.txt").write_text("".join(re.sub(r"mutsel 16 \d+", f"mutsel 16 {k}", l) + "\n" for k, l in enumerate(f, 1)))
+    (out / "shift.v").write_text(SHIFT)
     yosys(f"read_rtlil base.il\nscript faults.txt\nwrite_rtlil mut.il\nwrite_json ports.json\n"
           # cells the Verilog writer has no words Verilator takes for
-          "bwmuxmap\ntechmap t:$shift t:$shiftx\nopt_clean\nwrite_verilog -noattr mut.v\n", out / "faults.log")
+          "bwmuxmap\ntechmap -map shift.v\nopt_clean\nwrite_verilog -noattr mut.v\n", out / "faults.log")
     s = (out / "mut.v").read_text()
     s, n1 = re.subn(r"\binput \[15:0\] mutsel\s*;", "", s)
     s, n2 = re.subn(r"\bwire \[15:0\] mutsel\s*;", 'reg [15:0] mutsel; initial mutsel = 16\'($c("(getenv(\\"MUT\\") ? atoi(getenv(\\"MUT\\")) : 0)"));', s)
@@ -122,7 +137,7 @@ def run_bench(a, env, out, i, limit):
     t = time.time(); msg = ""; failed = False; lines = collections.deque(maxlen=40)
     p = subprocess.Popen(a.lock_run if a.lockstep else [sys.executable, "tb/runner.py", a.bench] + ([a.module] if a.module else []), cwd=d if a.lockstep else ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, errors="replace", start_new_session=True, env=dict(env, TS_RUN_ONLY="1", TS_TEST_DIR=str(d), MUT=str(i)))
-    late = []
+    CHILDREN.add(p); late = []
     def stop():
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -143,7 +158,7 @@ def run_bench(a, env, out, i, limit):
             break
     if failed:
         stop()
-    rc = p.wait()
+    rc = p.wait(); CHILDREN.discard(p)
     if timer:
         timer.cancel()
     shutil.rmtree(d, ignore_errors=True)
@@ -183,7 +198,7 @@ def solver_model(a, out):
                 decl[m[2]] = t
         elif n:
             nxt[n[2]] = n[1]
-    assert nxt and "|chk_n ok|" in defs, "the solver's model was not understood"
+    assert "|chk_n ok|" in defs and (nxt or not any(k in RESETS or k == "clk" for k in ins)), "the solver's model was not understood"
     return dict(decl=decl, defs=defs, nxt=nxt, ins=ins, outs=outs, regs=sorted(nxt), sel=re.fullmatch(r"\((\|.*\|) state\)", defs["|chk_n mutsel|"][1])[1])
 
 
@@ -248,10 +263,12 @@ class Query:
 
 def ask(a, q, name, out):
     f = out / "smt" / f"{name}.smt2"; f.parent.mkdir(exist_ok=True); f.write_text(q)
+    p = subprocess.Popen([str(BIN / "bitwuzla"), str(f)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True); CHILDREN.add(p)
     try:
-        r = subprocess.run([str(BIN / "bitwuzla"), str(f)], capture_output=True, text=True, timeout=a.solve_limit).stdout
+        r = p.communicate(timeout=a.solve_limit)[0]
     except subprocess.TimeoutExpired:
-        r = "timeout"
+        p.kill(); p.communicate(); r = "timeout"
+    CHILDREN.discard(p)
     if not a.keep_smt:
         f.unlink()
     w = r.split("\n", 1)[0].strip()
@@ -350,7 +367,18 @@ def changed(ref, rest):
     sys.exit(rc)
 
 
+def ended(*_):
+    """Stopped from outside: no bench and no solver may run on without us."""
+    for p in list(CHILDREN):
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    os._exit(143)
+
+
 def main():
+    signal.signal(signal.SIGTERM, ended); signal.signal(signal.SIGINT, ended)
     if len(sys.argv) > 2 and sys.argv[1] == "--changed":
         changed(sys.argv[2], sys.argv[3:])
     argv, envs = (sys.argv[1:sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1:]) if "--" in sys.argv else (sys.argv[1:], [])
