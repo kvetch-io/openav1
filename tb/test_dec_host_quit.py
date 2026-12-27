@@ -56,6 +56,7 @@ class Port:
             s("wready").value = self.rng.random() < pw
             b = bool(self.answers) and self.answers[0] <= self.n
             s("bvalid").value = b
+            await Timer(1500, "ps")                          # behind the 2 ns at which a reset is set: what the RTL sees at the next edge
             await ReadOnly()
             v = lambda n: int(s(n).value)
             aw = (v("awaddr"), v("awlen")) if v("awvalid") else None
@@ -237,7 +238,7 @@ async def quit_anywhere(dut):
                 await ReadOnly()
                 shown = int(port.s("awvalid").value)          # an address already on the channel may still be taken
                 beat = int(port.s("wvalid").value)
-                naw = port.n_aw - (1 if shown and int(port.s("awready").value) else 0)
+                naw = port.n_aw                               # (this clock's address is counted later in it)
                 await ClockCycles(dut.clk, hold); await Timer(2, "ns")
                 dut.ctrl.value = 0
                 n = 0

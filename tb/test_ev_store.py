@@ -64,7 +64,7 @@ async def ev_store_fill_wrap(dut):
         # and now and then a record is cut in two: a tile start or a reset in the clock of its second half, or of its first
         if cyc in flush_at or (not drain and rng.random() < (0.01 if due else 0.0005)):
             # a tile start: everything held is dropped, the producer starts over
-            by_rst = due and rng.random() < 0.5              # (a first half in the clock of a tile start: dropped, its second with it)
+            by_rst = rng.random() < 0.5              # (a first half in the clock of a tile start: dropped, its second with it)
             (dut.rst if by_rst else dut.flush).value = 1; dut.tx_done.value = 0
             dut.blk_info.value = int(not due)
             ev["cut"] += due
@@ -103,6 +103,8 @@ async def ev_store_fill_wrap(dut):
         # ---- what the store does with them
         await ReadOnly()
         evc, brc = int(dut.ev_count.value), int(dut.br_count.value)
+        if int(dut.any.value) != int(len(exp) > len(got)):
+            raise AssertionError(f"clock {cyc}: any {int(dut.any.value)} with {len(exp) - len(got)} events in the store")
         ev["ev_full"] += int(evc == EVQ); ev["br_full"] += int(brc == BRQ)
         if evc > EVQ or brc > BRQ:
             raise AssertionError(f"clock {cyc}: counts {evc} / {brc} above the depths")

@@ -12,7 +12,7 @@ module cdf_pick
     input  logic [CDF_AW-1:0] addr,
     input  logic [1:0]        grp,
     input  logic [245:0]      row,            // the store's word, a clock later
-    output logic [63:0]       q               // two clocks later; kept until the next
+    output logic [63:0]       q               // two clocks later, in that clock
 );
     logic       v, wide;
     logic [1:0] g;

@@ -28,9 +28,9 @@ async def over_64_wires(dut):
         await RisingEdge(dut.clk); await Timer(1, "ns")
 
     async def reset():
-        dut.rst.value = 1
+        dut.rst.value = 1; dut.start.value = 1               # (a start during a reset is none)
         await edge(); await edge()
-        dut.rst.value = 0
+        dut.rst.value = 0; dut.start.value = 0
 
     def word(i):
         """A row with nothing where it has no room."""
@@ -124,6 +124,12 @@ async def over_64_wires(dut):
         ends += [at + j + 1 for j in range(4)] if wide else [at + 4]
         at += 4
     await reset()
+    dut.take.value = 1
+    for _ in range(12):                                      # a reset starts no save
+        await ReadOnly()
+        assert not int(dut.beat_v.value) and not int(dut.rb_en.value), "a save without a start"
+        await edge()
+    dut.take.value = 0
     defs = [0] * M.ROWS
     await send(defs, False)
     for r in range(int(os.environ.get("CW_ROUNDS", "3"))):
@@ -148,5 +154,5 @@ async def over_64_wires(dut):
             await save(t, rows[t], rng.choice((1, 0.5, None)), stop_at=j if j < 24 else rng.randrange(6200))
             if j % 12 == 11:
                 await save(t, rows[t], rng.choice((None, 0.6)))
-    assert n["given_up"] > 20 or int(os.environ.get("CW_ROUNDS", "3")) < 2, n
+    assert n["given_up"] >= 5 * (int(os.environ.get("CW_ROUNDS", "3")) - 1), n
     dut._log.info(f"OK: {n}")

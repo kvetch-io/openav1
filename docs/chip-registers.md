@@ -168,3 +168,44 @@ A tap has more flip-flops than the first table says, because it keeps whole grou
 7.9 um2 a flip-flop, so the 12,500 are about **0.10 mm2** of 5.8 (computed).
 **Not checked:** the host software's writes other than `tb/host_regs.py` and the simulation bench's use of the same functions; a master that reads without waiting for the write response
 (read in `dec_host`, not simulated); wrappers of tap and block, and a synthesis of several taps together.
+
+## The registers by name, at batch 33 (K60-264)
+
+The list for request 5 of docs/chip-floorplan.md. **Counted in the netlist of 75362db** (four engines, two tiles each); `dec_host.sv` has the same registers at ebcdbdf. The table at the top of this page was the count
+at 32dbc94, with one tile an engine. A part's number is what it really reads, so the smallest copy it needs.
+
+| register | bits | each engine | `rcg` | `teg` | `yg` | `uch`, `vch`, each | `hst`'s own | copy? |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `ref_planes` (stride and base, 24 planes) | 1,728 | | 1,728 | | | | | yes |
+| `ref_dims`, `ref_scales` | 512 | | 512 | | | | | yes |
+| `ref_slot`, `ref_cfg` | 23 | | 23 | | | | | yes; `lb` takes 2 from `rcg` |
+| `ihdr` | 1,175 | 1,168 | 1,092 | | | | 7 | yes |
+| `hdr` | 245 | 219 | 69 | 27 | 245 | from `yg` | 24 to 27 | yes, see 1 below |
+| `rh` | 213 | | 212 | | | | | yes; `ip` takes 1 from `rcg` |
+| `lh` | 385 | | | | 385 | 385 | 24 | yes |
+| `ch` | 101 | | | | 101 | 101 | | yes |
+| `cur_planes`, `dma_cfg` (block copy) | 217 | | 217 | | | | the flush | yes |
+| `mf_dst_dist` | 56 | 56 | | | | | | yes |
+| `mf_src_*`, `mf_nsrc` | 608 | | | | | | 608 | stays: `pj` is in `hst` now |
+| `ld_*`: bases, stride, options | 100 | | | | | | 100 | stays, `fsl` is in `hst` |
+| `col_start`, `col_end`, `lane_order`, `eng_mask` | 240 | | | 240 | | | | yes, see 2 |
+| **sum of the copies** | | **1,443** | **3,853** | **267** | **731** | **486** | | |
+
+Rows are sums of the netlist's counts by name; `hdr` in `rcg` is the largest share, its small units read bits of the same 69.
+All copies together: 4 x 1,443 + 3,853 + 267 + 731 + 2 x 486 = **11,595 flip-flops** (counted bits, no netlist with copies exists), and about 0.09 mm2 at the 7.9 um2 of the table above. `dec_host`'s
+own registers are not taken off. `uch` and `vch` get `hdr` from `fc_top`'s register `hq`, as today; with copies of their own they need 245 bits each more.
+
+**No copies, because they are no frame registers** and change while they are used: tile bytes and their valid bits (`in_data`, `ow_valid`), `def_*`, the flush's read address (`frd_*`), the frame-state writer's
+beat and line, `perf_sel` (measuring only).
+
+**Which change in the clock they are used, or near it.** A plain copy is one clock late, so these decide how it may be built:
+
+1. `hdr.mi_row_start`, `mi_row_end`, `mi_col_start`, `mi_col_end`: written before every tile row while filters, loader and projection run. Read by the engines, `teg` and `rcg`, which stand still then. All other
+   bits of `hdr`, and `ihdr` and `rh`, are written again with the value they have.
+2. The lane registers, `eng_mask` included: `tile_engines` takes them through one register already and uses them at the tile start. The host's last write is two clocks or more before START, so **one register more
+   uses up all of that distance**. The check in `dec_host.sv` ("tile start one clock after a write") must then be moved to the copy.
+3. `start[0]`, `start[1]`, `start[6]` and CTRL bit 0 (`rst`): used in the very clock they are there. They are pulses, not registers to copy: either they pass as many registers as the copies do, or they overtake them.
+4. Everything else is written before the start that uses it and stands still until that work is done.
+
+So copies of the *values* (one register in each part, no bus) work if the starts and `rst` are delayed by the same clock. The bus above does that by construction, needs 48 wires a part
+instead of up to 3,853, and has its module and checks. The router's 2,047 treats these wires as no load on the top at all, and only the bus comes near that: a copy of the values keeps every one of them.
