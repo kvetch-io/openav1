@@ -118,9 +118,9 @@ async def lr_sgr_ab_vs_model(dut):
         dut.v_in.value = 1; expect[:] = [None] * 99
         await ClockCycles(dut.clk, 1 + k % 6); await Timer(1, "ns")
         dut.rst.value = 1; dut.v_in.value = k & 1
-        expect[:] = [None] * 99                              # what left before the reset is not compared again
+        expect.clear()                                       # from the reset's edge on nothing may come out
         await RisingEdge(dut.clk); await Timer(1, "ns")
-        dut.rst.value = 0; dut.v_in.value = 0; expect.clear()
+        dut.rst.value = 0; dut.v_in.value = 0
         await ClockCycles(dut.clk, 6); await Timer(1, "ns")
         stats["resets"] += 1
     assert stats["near_steps"] > 1500, stats
