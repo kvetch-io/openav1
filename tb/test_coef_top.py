@@ -327,7 +327,7 @@ async def coef_vs_model(dut):
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
         dut.init.value = 0
-        cocotb.start_soon(feed_bytes(dut, data, 9 * (t % 2)))
+        cocotb.start_soon(feed_bytes(dut, data, 60 if t == 1 else 0))
         for bi, b in enumerate(blocks):
             tag = f"tile {t} block {bi} plane {b['plane']} txSz {b['txSz']} type {b['tx_type']}"
             ev = rec.events[b["ev0"]:b["ev1"]]
