@@ -14,7 +14,7 @@ its first byte; "abortdma" gives it up as soon as a row flush is seen running. "
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
 DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
 then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
-BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown. BAD_NEED_COPY=1: some frame with a refused block copy (ERR
+BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown, and each leak case. BAD_NEED_COPY=1: some frame with a refused block copy (ERR
 bit 1) must also have used samples of allowed ones, so that dec_top's comparison with the row store ([nofb0]) has watched them. BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
 import os
 import random
@@ -464,7 +464,11 @@ async def bad_then_good(dut):
         for case in cases:
             if case.startswith("leak"):                      # the same damaged frame after two different ones: what is it made of?
                 n = int(case.partition(":")[2] or 1)
+                seen, host.seen_err = host.seen_err, 0
                 one = (await host.play(d, badf, bad=badf, case=f"random:{n}"))[-1]
+                need = int(os.environ.get("BAD_NEED_ERR", "0"), 0)       # each leak case must show it, not one of them (AV1-27)
+                assert host.seen_err & need == need, f"{name} {case}: ERR bits 0x{need:x} should have been seen, 0x{host.seen_err:x} were"
+                host.seen_err |= seen
                 await host.play(d, badf, bad=badf, case=f"random:{n + 100}")
                 two = (await host.play(d, badf, bad=badf, case=f"random:{n}"))[-1]
                 diff = differ(one, two, d.tiles[d.frames[badf][0]][0]) if one and two else ["did not end"]

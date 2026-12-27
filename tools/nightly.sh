@@ -138,6 +138,7 @@ runsh_one() {
   if [[ $fails -eq 0 ]]; then printf "PASS %-22s %5ss  OK: %d shards, frames per shard:%s (%d frames)\n" "$name" "$(( $(date +%s) - t0 ))" "$n" "$oks" "$total" >> "$out"
   else local why; why=$(grep -h -m1 'AssertionError\|%Error\|fatal' "$log".[0-9]* | head -1 | cut -c1-150); [[ -z "$short" ]] || why=$(tail -1 <<< "$short" | cut -c1-300); printf "FAIL %-22s %5ss  %d of %d shards failed (%s): %s\n" "$name" "$(( $(date +%s) - t0 ))" "$fails" "$n" "${failed#,}" "$why" >> "$out"; rc=1; fi
 }
+ARGON=$PWD/streams/argon/profile0_core/streams
 # identifiers used before their declaration: Verilator accepts them, Vivado makes implicit 1-bit nets (2026-11-09: mc_filt's
 # v_hold was tied to 0 in three netlists while every suite and gate rung passed)
 run decl_order         bash -c 'python3 tools/check_decl_order.py rtl/*.sv && echo "OK: {decl_order: clean}" || { echo "%Error: identifiers used before their declaration"; exit 1; }'
@@ -292,7 +293,7 @@ run dec_host_inter_hw8 TS_NEED=inter:8,obmc:35,restored:15 HW8=2 FBX=10 FBY=10 I
 # ITX_UNROLL = 1 (K60-165): the card's form with the unrolled transform engine, on the generated one-frame streams, the
 # two inter streams and (below) the 10-bit stream and three Argon streams
 run dec_host_gen_unroll   TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 ITX_UNROLL=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,17,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
-run dec_host_inter_unroll TS_NEED=inter:8,obmc:35,restored:15 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_inter_unroll TS_NEED=inter:10,obmc:70,restored:30,compound:28,wedge:6,diffwtd:8,wiener:14 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf,$ARGON/test8911.obu" python tb/runner.py dec_host test_dec_host_inter
 # NBQ (K60-208): the block records the reconstruction stage holds; 4 by default, here the two ends of what build.sh takes
 run dec_host_inter_nbq2   TS_NEED=inter:8,obmc:35,restored:15 NBQ=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_nbq8   TS_NEED=inter:8,obmc:35,restored:15 NBQ=8 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
@@ -324,14 +325,13 @@ run dec_host_inter_bd10_pk10_rate TS_NEED=bd10:8,inter:7,obmc:5 PK10=1 RCH2=1 HW
 run dec_host_gen_pk10  TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,17,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
 # the options of one image together (batch 7, 2026-12-03): packed 10-bit, a read channel per fetcher and the unrolled
 # transform were each proven alone on their branches; this is the first run of all three in one decoder
-run dec_host_inter_bd10_pk10_rch2_unroll TS_NEED=bd10:8,inter:7,obmc:5 PK10=1 RCH2=1 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_inter_bd10_pk10_rch2_unroll TS_NEED=bd10:11,inter:9,obmc:9,compound:31,wedge:8,diffwtd:4,distance:7 PK10=1 RCH2=1 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf,$ARGON/test1493.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_pk10 TS_NEED=inter:8,obmc:35,restored:15 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # git's list, not the directory's: a stream that is gone from the disk is a missing input, not a shorter corpus
 IVFS=$(git ls-files 'streams/synth/*.ivf' 'streams/synth2/*.ivf' | sed "s#^#$PWD/#" | paste -sd,)
 # the corpus, model-free: the RTL alone decodes every stream and its final picture (fb2) is compared with dav1d's
 runsh corpus_full_rtl  TS_NEED=palette:300,cfl:130,filter_intra:1300,tx64:160,qmatrix:2500,bd10:6,wiener:25,sgr:6,cdef:300 SHARDS=8 TS_NOMODEL=1 TS_IVF="$IVFS" python tb/runner.py dec_top
 # Argon feature streams (intra block copy, super-resolution, re-shown frames)
-ARGON=$PWD/streams/argon/profile0_core/streams
 # test5297 (eight intra frames, 2048 x 72 bd10) took 6,057 s in one process (2026-11-26): four frame ranges.
 # test8304 (seven intra frames) and test5366 (five) took 3,241 s and 3,153 s (nightly-main-dacf14a, 2026-11-27): two
 # ranges each, cut where the shared frame is cheap (test8304 frame 3: 44 s; test5366 frame 2: 731 s, the even split)
@@ -376,9 +376,9 @@ run dec_inter_argon    TS_NEED=inter_blocks:25,bd10:4,tile_cols:1 FBX=12 FBY=9 T
 # inter frames through the WHOLE pipeline (deblocking with the inter ref / mode deltas and the skipped-inter edge rule,
 # CDEF, super-resolution, loop restoration): the corpus runs stop at recon, which hid two gaps in the deblocking filter until 2026-10-20
 run dec_inter_lr       TS_NEED=superres:2,inter:5,obmc:60,restored:6,cdef:40,deblock:11 FBX=12 FBY=12 TS_STAGE=lr TS_IVF="$ARGON/test47.obu,$ARGON/test6491.obu,$ARGON/test11.obu" python tb/runner.py dec_top test_dec_inter
-# Argon inter streams through dec_host's RING build: test47 multi-tile rows, test6641 / test8854 CDEF + LR (test11 is sb128: model
+# Argon inter streams through dec_host's RING build: test5439 local warp and Wiener (AV1-27), test47 multi-tile rows, test6641 / test8854 CDEF + LR (test11 is sb128: model
 # only there). None of the three has a super-res frame (read from their headers 2026-12-24; this line said they had until then)
-run dec_host_inter_argon TS_NEED=tile_rows:7,cdef:20,restored:3,obmc:8,scaled:80 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_inter_argon TS_NEED=tile_rows:11,cdef:20,restored:10,obmc:8,scaled:80,local_warp:40,wiener:3 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu,$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
 # intra block copy (K60-254): one 512x768 frame each with 64x64 and with 128x128 superblocks, tall enough that the copies
 # reach rows the filter chain is reading or the row store no longer has (the Argon streams above are a few rows tall)
 # Argon since 2026-12-26: test8010 (mono, many copies), test4592 and test1583 (half-sample chroma, sources on the chip and in DRAM),
@@ -387,12 +387,14 @@ run dec_host_inter_argon TS_NEED=tile_rows:7,cdef:20,restored:3,obmc:8,scaled:80
 # ERR is read as 0 behind every frame, so these copies are also the proof that ibc_valid refuses no valid one (AV1-21)
 IBC_NEED="$PWD/tb/vectors/ibc_b64.ivf:copies,$PWD/tb/vectors/ibc_b128.ivf:copies,$ARGON/test8010.obu:copies,$ARGON/test4592.obu:half,$ARGON/test1583.obu:half+x0,$ARGON/test5843_56.obu@5:half+x0+x1"
 runsh dec_host_ibc     SHARDS=4 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_NEED_IBC="$(sed -E 's|[^,]*/||g' <<< "$IBC_NEED")" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
-run dec_host_inter_argon_unroll TS_NEED=tile_rows:7,cdef:20,restored:3,obmc:8,scaled:80 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_inter_argon_unroll TS_NEED=tile_rows:11,cdef:20,restored:10,obmc:8,scaled:80,local_warp:40,wiener:3 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu,$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
 # inter frames that read flushed super-res pictures: no suite had one until 2026-12-24 (BUG-72: the bench's model upscaled such a
 # reference twice). test8776 frames 5 (91 -> 181, 10 bit packed) and 6 (two tile columns); test8899 frames
 # 2 (84 -> 105, 8 bit) to 4: one tile column. Both fail without the change; the whole of test8899 and test8153 passed once (an hour each)
 run dec_host_superres_ref TS_NEED=superres:1,inter:1,bd10:2,tile_cols:1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_FRAMES=5,6 TS_IVF="$ARGON/test8776_5417_882.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_superres_ref8 TS_NEED=superres:1,inter:1,bd8:3 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_FRAMES=2,3,4 TS_IVF="$ARGON/test8899.obu" python tb/runner.py dec_host test_dec_host_inter
+# test8012 (AV1-27): four super-res frames on the RTL, two of them inter frames with every block scaled; the other three are too wide
+run dec_host_superres_ref_inter TS_NEED=superres:2,inter:1,scaled:75,obmc:20 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_IVF="$ARGON/test8012.obu" python tb/runner.py dec_host test_dec_host_inter
 # loop-restoration records of a picture taller than 16 units of 64 lines, parsed far ahead of the filter (BUG-76: 195 samples
 # differed with 16 rows of records): 64x1088, one tile, whole 64x64 blocks without coefficients; made by tools/gen_lr_tall.py
 run dec_host_lr_rows TS_NEED=lr_rows17:1,wiener:8,sgr:5 FBX=9 FBY=11 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/tb/vectors/lr64x1088.ivf" python tb/runner.py dec_host test_dec_host_inter
@@ -404,11 +406,12 @@ run dec_host_bytegap   TS_NEED=inter:8,obmc:35 TS_PUSH_GAP=300,20000,100 TS_PERF
 # the card's own configuration (two tile engines, an 8-deep reference ring, sb128, FBX 11) on two streams of card census 15
 # (2026-11-10): the run-record reuse under the blend pipelines (rung B) passed every suite above and the gate rung and
 # showed only on the card, in 30 Argon streams; test5530 fails on 86c2847 only with TE=2, test6687 with one engine as well
-run dec_host_census15  TS_NEED=sb128:8,inter:3,tile_cols:3,obmc:9 FBX=11 FBY=11 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 TS_IVF="$ARGON/test5530.obu,$ARGON/test6687.obu" python tb/runner.py dec_host test_dec_host_inter
+# test1493 brings wedge blocks, frame 5 of test9133 alone (the whole clip takes 20 minutes) temporal segmentation (AV1-27)
+runsh dec_host_census15 SHARDS=1 TS_NEED=sb128:8,inter:6,tile_cols:3,obmc:20,wedge:8,seg_temporal:2 FBX=11 FBY=11 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 TS_IVF="$ARGON/test5530.obu,$ARGON/test6687.obu,$ARGON/test1493.obu,$ARGON/test9133.obu@5" python tb/runner.py dec_host test_dec_host_inter
 # the five streams the gate replays, with the gate's own settings (bin/gate.sh: one engine, FBX/FBY 9, the card-like
 # memory with 16 reads in flight). Until 2026-11-19 they ran only as the gate's recordings: test7588_6663 (the picture
 # changes height between frames) hung on the band's engine hold there and in no suite (BUG-11).
-runsh dec_host_gatecfg  TS_NEED=obmc:35,inter:11,scaled:35,restored:20 HW8=2 REF_RING=8 TE=1 SB128=0 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_AXI_LAT=48 TS_AXI_OUT=16 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf,$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf,$ARGON/test47.obu,$ARGON/test7588_6663.obu" python tb/runner.py dec_host test_dec_host_inter
+runsh dec_host_gatecfg  TS_NEED=obmc:35,inter:13,scaled:90,restored:20 HW8=2 REF_RING=8 TE=1 SB128=0 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_AXI_LAT=48 TS_AXI_OUT=16 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf,$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf,$ARGON/test47.obu,$ARGON/test7588_6663.obu,$ARGON/test7056.obu" python tb/runner.py dec_host test_dec_host_inter
 # The motion field as a band (docs/motion-field-band.md): clips taller than the four bands the store keeps (generated
 # leaves, 704 and 768 lines; tools/gen_foliage_streams.sh makes all the *_tall* clips and mf_small), so bands are
 # overwritten and an engine waits past the third. dec_host_band: two tile columns on two engines, 64- and 128-pixel superblocks. The engine hold itself is only tested when the projection falls behind
@@ -456,7 +459,7 @@ run dec_host_bad_abort FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WI
 run dec_host_bad_nowait FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_CLEAN=0 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad   # the same with a host that does not wait
 run dec_host_quit      QUIT_STEP=4 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 python tb/runner.py dec_host test_dec_host_quit   # a soft reset at every phase of the writers' bursts
 run dec_host_bad_golomb FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_GOLOMB=3 BAD_NEED_ERR=1 BAD_W=64 BAD_H=64 BAD_CASES=random:1 python tb/runner.py dec_host test_dec_host_bad   # a length of 20 bits decodes, one of 21 is an error the host reads at the frame's end
-run dec_host_bad_copy  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$ARGON/test4596.obu" BAD_CASES=leak:1,leak:9,leak:23 BAD_NEED_ERR=2 python tb/runner.py dec_host test_dec_host_bad   # a forbidden block copy vector shows nothing of the frame before
+run dec_host_bad_copy  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$ARGON/test4596.obu" BAD_CASES=leak:109,leak:9,leak:23 BAD_NEED_ERR=2 python tb/runner.py dec_host test_dec_host_bad   # a forbidden block copy vector shows nothing of the frame before: fails with recon_top's grey off, not with the vector let through (docs/damaged-streams.md)
 run dec_host_bad_copymix FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$PWD/tb/vectors/ibc_b64.ivf" BAD_CASES=tail:3 BAD_LIMIT=2000000 BAD_NEED_ERR=2 BAD_NEED_COPY=1 python tb/runner.py dec_host test_dec_host_bad   # refused and allowed block copies in one frame (2 and 5 in the model)
 run dec_host_rdberr    TS_NEED=inter:5 TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # failed reference reads in frames one behind the other, no soft reset: ERR bit 4 for each, and only for them (AV1-21)
 run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)

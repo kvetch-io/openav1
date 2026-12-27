@@ -287,7 +287,10 @@ copies (`TS_NEED_IBC`). Until 2026-12-26 this rested on a suite of eight Argon s
 `dec_host_bad_copymix` has refused and allowed copies in one frame (`ibc_b64`, the second half of the tile random). The simulation's
 comparison with the row store (`[nofb0]`, dec_top) leaves the refused ones out, whose samples nobody uses, and compared 1,704
 samples of the allowed ones there; a fault planted in that comparison, only for frames with a refused copy, stops the run. With the
-grey patch switched off `dec_host_bad_copy` fails: the picture then depends on the frame before.
+grey patch switched off `dec_host_bad_copy` fails: the picture then depends on the frame before (2026-12-27: leak:109 all 2,079
+luma samples, leak:23 2,008, leak:9 24). Damage 1, in the suite until then, has no forbidden vector. If `ibc_valid` let the vectors
+through, the comparison would not see it: in this small picture they all point outside it, to memory never written (damage 4 to 30
+tried). The `[nofb0]` assertions in dec_top and the missing ERR bit fail the suite then.
 
 ### On the chip
 
