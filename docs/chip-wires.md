@@ -84,7 +84,8 @@ at once, are in the first half.
 - **Planted faults, 12 of 12 noticed:** halves swapped (by the check in `tile_engines`, and by `dec_top`'s own check of the edge samples with that one off), second half written to the next record's place (by the bench, and by
   the picture), record read before its second half, half a record left by an abort, a row's last group lost, a save's group overwritten, a save not started afresh, data landing after a stop, a write burst that does not wait, and one that
   waits for ever after a reset.
-- **`tools/fault_run.py`**, 200 or 300 random faults a block (docs/fault-runs.md).
+- **`tools/fault_run.py`**, 200 or 300 random faults a block (docs/fault-runs.md). Two misses of `cdf_pick` are "visible": the select of group 0 also answers for another group, so two branches of one `case` are chosen at once. The netlist
+  under the bench then takes the right one and the solver the other. The 30 it calls unseen are the output's hold path, which nobody reads. Of `cdf_gather`, 19 unseen: not looked into one by one.
 
 **Gates and clock**, Nangate45, before layout and before timing repair: each block by itself, ebcdbdf against 233ce04 (the decoder's worst path was 2.368 ns).
 

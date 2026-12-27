@@ -62,7 +62,11 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | fc_rstore | 299 | 280 of 299 | 286 | 12 | 0 | 0 | 1 | 18 min |
 | mv_mem | 300 | 257 of 300 | 265 | 17 | 12 | 0 | 6 | 15 min |
 | mf_band | 399 | 172 of 199, in mv_stack_tb | 369 | 26 | 0 | 0 | 4 | 4 min |
-| all | 4493 | | 4110 | 229 | 24 | 62 | 68 | 165 min |
+| cdf_save | 300 | new, 281 | 283 | 15 | 0 | 2 | 0 | 4 min |
+| cdf_gather | 200 | new | 177 | 4 | 0 | 19 | 0 | 5 min |
+| cdf_pick | 200 | new | 164 | 4 | 2 | 30 | 0 | 3 min |
+| ev_store | 300 | 291 of 300 | 294 | 5 | 0 | 1 | 0 | 2 min |
+| all | 5493 | | 5028 | 257 | 26 | 114 | 68 | 179 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
 "Before" is the bench as it was on 2026-12-26 with an earlier draw of faults for some blocks, so compare it roughly; for pic_flush it is the bench in batch 32.

@@ -36,7 +36,7 @@ async def ev_store_fill_wrap(dut):
     run = 0
     cons, cons_left, prod_fast, prod_left = "rand", 0, True, 0
     gap = 0
-    second = None
+    second, evc, brc = None, 0, 0
     flush_at = {iters // 3, (2 * iters) // 3}
 
     def more_ops():
@@ -66,7 +66,7 @@ async def ev_store_fill_wrap(dut):
             # a tile start: everything held is dropped, the producer starts over
             by_rst = rng.random() < 0.5              # (a first half in the clock of a tile start: dropped, its second with it)
             (dut.rst if by_rst else dut.flush).value = 1; dut.tx_done.value = 0
-            dut.blk_info.value = int(not due)
+            dut.blk_info.value = int(not due and (not by_rst or brc < BRQ - 1 and evc < EVQ - 1))      # (in a reset as well: an event and a record need room)
             ev["cut"] += due
             await ReadOnly()
             held = int(dut.ev_count.value) + int(dut.any.value)
