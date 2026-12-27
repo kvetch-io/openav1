@@ -81,7 +81,7 @@ module fc_top_tb_top
         logic [16*PW-1:0] bmem [1 << (CW + RW)];
         always_ff @(posedge clk) begin
             if (bm_we && bm_plane == 2'(p)) bmem[{bm_col, bm_row[RW-1:0]}] <= bm_data;
-            if (bk_re[p] && bk_hold[p]) bk_data[p] <= {6{$urandom}};         // not taken: somebody else's data
+            if (bk_re[p] && bk_hold[p]) bk_data[p] <= (16*PW)'({6{$urandom}});         // not taken: somebody else's data
             else if (bk_re[p]) bk_data[p] <= bmem[{bk_col[p], bk_row[p][RW-1:0]}];
         end
     end endgenerate

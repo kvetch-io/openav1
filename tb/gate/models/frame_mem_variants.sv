@@ -2,7 +2,7 @@
 // module names with NO parameter overrides, so each name must be a wrapper with that instance's parameters
 // baked in (dec_top fb10x9: u_fb = frame_mem NRD5/NWR3, u_fb1 = __parameterized0 2/2, u_fb2 = __parameterized1 1/1).
 // Before 2026-10-12 the base name fell back to the model defaults (FBX9, 1 port each): wrong shape, silent.
-module frame_mem #(parameter int FBX = 10, parameter int FBY = 9, parameter int PW = 12, parameter int NRD = 5, parameter int NWR = 3) (
+module frame_mem #(parameter int FBX = 10, parameter int FBY = 9, parameter int PW = 10, parameter int NRD = 5, parameter int NWR = 3) (
     input  logic                clk,
     // read ports
     input  logic [NRD-1:0]      re,
@@ -26,7 +26,7 @@ module frame_mem #(parameter int FBX = 10, parameter int FBY = 9, parameter int 
 );
     frame_mem_sim #(.FBX(FBX), .FBY(FBY), .PW(PW), .NRD(NRD), .NWR(NWR)) u (.*);
 endmodule
-module frame_mem__parameterized0 #(parameter int FBX = 10, parameter int FBY = 9, parameter int PW = 12, parameter int NRD = 2, parameter int NWR = 2) (
+module frame_mem__parameterized0 #(parameter int FBX = 10, parameter int FBY = 9, parameter int PW = 10, parameter int NRD = 2, parameter int NWR = 2) (
     input  logic                clk,
     // read ports
     input  logic [NRD-1:0]      re,
@@ -50,7 +50,7 @@ module frame_mem__parameterized0 #(parameter int FBX = 10, parameter int FBY = 9
 );
     frame_mem_sim #(.FBX(FBX), .FBY(FBY), .PW(PW), .NRD(NRD), .NWR(NWR)) u (.*);
 endmodule
-module frame_mem__parameterized1 #(parameter int FBX = 10, parameter int FBY = 9, parameter int PW = 12, parameter int NRD = 1, parameter int NWR = 1) (
+module frame_mem__parameterized1 #(parameter int FBX = 10, parameter int FBY = 9, parameter int PW = 10, parameter int NRD = 1, parameter int NWR = 1) (
     input  logic                clk,
     // read ports
     input  logic [NRD-1:0]      re,

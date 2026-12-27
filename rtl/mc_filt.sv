@@ -89,9 +89,9 @@
 // output of consecutive runs overlapping. Scaled: 16 (position table) + nrow (words + ngrp)
 // + ngrp h 8 + ~12: a 32 x 32 unit with 2:1 steps is ~5,400.
 module mc_filt
+  import px_pkg::*;
   import mc_tables_pkg::*;
 #(
-    parameter int PW = 12,                     // sample width (covers 8 / 10 / 12-bit)
     parameter int HW8 = 0                      // 1: eight patch words a cycle in, and through the horizontal pass (K60-153); 0: four; 2: eight in, four groups out of every read (K60-94)
 ) (
     input  logic          clk,

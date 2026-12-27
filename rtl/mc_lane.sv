@@ -13,8 +13,9 @@
 //
 // The queue, the request numbering (acc_cnt / done_cnt), the patch buffers taking turns per accepted request and the
 // four run records are recon_top's (docs/reference-prefetch.md, steps B and C2), without the blend fields.
-module mc_lane #(
-    parameter int PW = 12,
+module mc_lane
+  import px_pkg::*;
+#(
     parameter int PXW = 13,                                  // picture coordinates
     parameter int FBX = 10,
     parameter int FBY = 9,
@@ -79,11 +80,11 @@ module mc_lane #(
     output logic [1:0]    w_plane,
     output logic [FBX-1:0] w_x,
     output logic [FBY-1:0] w_y,
-    output logic [47:0]   w_data,
+    output logic [4*PW-1:0] w_data,
     output logic [3:0]    w_be,
     output logic          wb_we,
     output logic [FBX-1:0] wb_x,
-    output logic [47:0]   wb_data,
+    output logic [4*PW-1:0] wb_data,
     // ---- reference read (AXI4 read master, 64 bytes a beat) ----
     output logic [39:0]   m_axi_araddr,
     output logic [7:0]    m_axi_arlen,
@@ -109,7 +110,7 @@ module mc_lane #(
     logic        mc_start, mc_busy, mc_h_ready, mc_done, mc_out_valid, mc_out_valid_b;
     logic [1:0]  mc_tag, mc_done_tag, mc_out_tag, srun;
     logic        run_buf, run_v;
-    logic [6:0]  mc_out_x, mc_out_y; logic [47:0] mc_out_pix4, mc_out_pix4_b; logic [3:0] mc_out_mask;
+    logic [6:0]  mc_out_x, mc_out_y; logic [4*PW-1:0] mc_out_pix4, mc_out_pix4_b; logic [3:0] mc_out_mask;
     logic [135:0] unused_pair;
     // the run being started (mc_filt samples these with mc_start)
     logic        st_l, st_warp, st_chase; logic [2:0] st_seq;
@@ -226,7 +227,7 @@ module mc_lane #(
         end
     end
 
-    ref_fetch #(.PW(PW), .RING(RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
+    ref_fetch #(.RING(RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
         .req_valid((sq_n != '0) && !pq_full), .req_ready(rf_req_ready), .req_lst(sh_.lst), .req_fmt16(sh_.fmt16), .req_pk10(sh_.pk10), .req_base(sh_.base), .req_stride(sh_.stride),
         .req_lastx(sh_.lastx), .req_lasty(sh_.lasty), .req_x0(sh_.x0), .req_y0(sh_.y0), .req_w(sh_.w), .req_h(sh_.h), .req_r_lo(sh_.r_lo), .req_r_hi(sh_.r_hi), .req_trim_x(sh_.trim[0]), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(h_chase), .chase_seq(h_seq),
         .buf_busy, .done(rf_done), .err, .perf_flags(rf_pf),
@@ -234,7 +235,7 @@ module mc_lane #(
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid, .m_axi_rready,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq));
     logic unused_wide; logic [1:0] unused_n; logic [16*PW-1:0] unused_pix16;   // the wide output is for recon_top's own lane (K60-175)
-    mc_filt #(.PW(PW), .HW8(HW8)) u_mc (.clk, .rst,
+    mc_filt #(.HW8(HW8)) u_mc (.clk, .rst,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq),
         .start(mc_start), .run_tag(mc_tag), .lst(st_l), .rbuf(run_buf), .chase(st_chase), .run_seq(st_seq), .trim(st_trim), .h_chase, .h_seq,
         .w(st_sw), .h(st_sh), .interp_x(st_i1), .interp_y(st_i0),
@@ -256,7 +257,7 @@ module mc_lane #(
         osh = ox[1:0];
         w_we = mc_out_valid; w_plane = rq_pl[mc_out_tag];
         w_x = FBX'({ox[PXW-1:2], 2'b00}); w_y = FBY'(rq_py[mc_out_tag] + PXW'(mc_out_y));
-        w_data = mc_out_pix4 << (12 * osh); w_be = mc_out_mask << osh;
+        w_data = mc_out_pix4 << (PW * osh); w_be = mc_out_mask << osh;
         wb_we = mc_out_valid && mc_out_valid_b; wb_x = FBX'({ox[PXW-1:2], 2'b00}) + FBX'(4); wb_data = mc_out_pix4_b;
     end
 `ifndef SYNTHESIS

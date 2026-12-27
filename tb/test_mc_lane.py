@@ -18,6 +18,7 @@ memory that answers late with several reads in flight; ML_TRACE=1: a digest of t
 import os
 import random
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, Timer
 
@@ -191,12 +192,12 @@ class LaneCollector:
                 d, be = int(dut.w_data.value), int(dut.w_be.value)
                 for l in range(4):
                     if (be >> l) & 1:
-                        self.put((pl, x + l, y), (d >> (12 * l)) & 0xFFF)
+                        self.put((pl, x + l, y), (d >> (PW * l)) & PMASK)
                 if int(dut.wb_we.value):
                     self.two_word_cycles += 1
                     xb, db = int(dut.wb_x.value), int(dut.wb_data.value)
                     for l in range(4):
-                        self.put((pl, xb + l, y), (db >> (12 * l)) & 0xFFF)
+                        self.put((pl, xb + l, y), (db >> (PW * l)) & PMASK)
             elif int(dut.wb_we.value):
                 self.failures.append("wb_we without w_we")
             if int(dut.done.value):

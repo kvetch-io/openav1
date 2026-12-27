@@ -49,7 +49,7 @@ async def lf_filt_vs_model(dut):
             dut.ce.value = 1; dut.clk.value = 1              # scramble the inputs (ce low): the outputs must come from
             await Timer(1, "ns")                             # the stage's registers alone
             dut.clk.value = 0; dut.ce.value = 0
-            dut.pix.value = rng.getrandbits(168); dut.filter_size.value = rng.choice([4, 8, 16])
+            dut.pix.value = rng.getrandbits(14 * PW); dut.filter_size.value = rng.choice([4, 8, 16])
             dut.limit.value = rng.randint(1, 63); dut.blimit.value = rng.randint(1, 193); dut.thresh.value = rng.randint(0, 3)
             await Timer(1, "ns")
             dut.clk.value = 1                                # an edge without ce changes nothing

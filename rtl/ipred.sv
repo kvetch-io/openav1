@@ -25,8 +25,9 @@
 // Edge storage: A[] = AboveRow, L[] = LeftCol, indexed -2 .. 257 (index -1 holds the top-left
 // sample of that side, exactly like the spec's two arrays; upsampling may rewrite it).
 // Filter-intra keeps the predicted pixels (max 32x32) for the recursion and is emitted from that store.
-module ipred #(
-    parameter int PW = 12,                   // pixel width (covers 8/10/12-bit)
+module ipred
+  import px_pkg::*;
+#(
     parameter int NL = 4                     // pixel lanes of S_PIX: 4 or 8 (each: two edge reads per side, the products)
 ) (
     input  logic          clk,

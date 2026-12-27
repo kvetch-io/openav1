@@ -67,8 +67,9 @@
 // a patch of 71 rows ~890 clocks). A row is now 1 or 2 beats (3 or 4 with 16-bit samples); its lead bytes and beat
 // count are worked out per row, since a stride is a multiple of 8 but not always of 64. The writer (two words a
 // cycle) is the fetch's pace again: measured on the crop clip, 542 clocks a patch against 628, the frame 8.8 % shorter.
-module ref_fetch #(
-    parameter int PW = 12,
+module ref_fetch
+  import px_pkg::*;
+#(
     parameter int RING = 16,                              // line buffers = rows in flight ahead of the writer
     parameter int HW8 = 0,                                // 1: the writer delivers eight patch words a cycle (K60-153); 0: four
     parameter int PK10 = 0                                // 1: reads packed 10-bit pictures too (req_pk10, K60-164); 0: req_pk10 is ignored

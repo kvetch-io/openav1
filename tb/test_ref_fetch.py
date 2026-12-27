@@ -20,6 +20,7 @@ RF_TRACE=1: a digest of the output ports clock by clock in each test's last line
 import os
 import random
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, Timer
 
@@ -70,7 +71,7 @@ def expected_words(pic, W, H, x0, y0, w, h, lst, trim=0):
         for w4 in range(ngrp + 2):
             v = 0
             for l in range(4):
-                v |= srow[im.clip3(0, W - 1, x0 - 3 + 4 * w4 + l)] << (12 * l)
+                v |= srow[im.clip3(0, W - 1, x0 - 3 + 4 * w4 + l)] << (PW * l)
             exp[(lst, r, w4)] = v
     return exp
 
@@ -196,7 +197,7 @@ async def ref_fetch_regions(dut):
                 for j in range(nw):
                     kj = (key[0], key[1], key[2] + j)
                     assert kj not in got, f"iter {it}: patch word {kj} written twice"
-                    got[kj] = (dq >> (48 * j)) & ((1 << 48) - 1)
+                    got[kj] = (dq >> (4 * PW * j)) & ((1 << 4 * PW) - 1)
             if int(dut.done.value):
                 break
             await Timer(1, "ns")
@@ -210,8 +211,8 @@ async def ref_fetch_regions(dut):
         assert not missing and not extra, f"iter {it}: {w}x{h} at ({x0},{y0}) in {W}x{H}: missing {missing[:4]} extra {extra[:4]}"
         for k in exp:
             if got[k] != exp[k]:
-                gl = [(got[k] >> (12 * l)) & 0xFFF for l in range(4)]
-                el = [(exp[k] >> (12 * l)) & 0xFFF for l in range(4)]
+                gl = [(got[k] >> (PW * l)) & PMASK for l in range(4)]
+                el = [(exp[k] >> (PW * l)) & PMASK for l in range(4)]
                 raise AssertionError(f"iter {it}: {w}x{h} at ({x0},{y0}) in {W}x{H} fmt16={fmt16} stride {stride} trim {trim}: word {k} rtl {gl} exp {el}")
         stats["units"] += 1
         stats["words"] += len(exp)
@@ -314,7 +315,7 @@ async def ref_fetch_pipelined(dut):
                 for j in range(nw):
                     kj = (key[0], key[1], key[2] + j)
                     assert kj not in got[dones], f"group {stats['groups']} request {dones}: patch word {kj} written twice"
-                    got[dones][kj] = (dq >> (48 * j)) & ((1 << 48) - 1)
+                    got[dones][kj] = (dq >> (4 * PW * j)) & ((1 << 4 * PW) - 1)
             await Timer(1, "ns")
             assert cycles < 400000, f"group {stats['groups']}: no done for request {dones} after {cycles} cycles"
         stop["v"] = True
@@ -331,8 +332,8 @@ async def ref_fetch_pipelined(dut):
                                                f"missing {missing[:4]} extra {extra[:4]}")
             for kk in exp:
                 if got[i][kk] != exp[kk]:
-                    gl = [(got[i][kk] >> (12 * l)) & 0xFFF for l in range(4)]
-                    el = [(exp[kk] >> (12 * l)) & 0xFFF for l in range(4)]
+                    gl = [(got[i][kk] >> (PW * l)) & PMASK for l in range(4)]
+                    el = [(exp[kk] >> (PW * l)) & PMASK for l in range(4)]
                     raise AssertionError(f"group {stats['groups']} request {i}: {w}x{h} at ({x0},{y0}) in {W}x{H} fmt16={fmt16}: word {kk} rtl {gl} exp {el}")
             stats["units"] += 1
             stats["words"] += len(exp)

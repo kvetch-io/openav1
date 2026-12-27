@@ -20,6 +20,7 @@ from pathlib import Path
 import os
 import random
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, Timer, ClockCycles
 
@@ -37,7 +38,7 @@ async def load_edges(dut, above, left, tl, grp):
     if grp:
         for idx in range(0, len(above), 4):
             dut.edge_we4.value = 1; dut.edge_idx.value = idx
-            dut.edge_data4.value = sum(v << (12 * l) for l, v in enumerate(above[idx:idx + 4]))
+            dut.edge_data4.value = sum(v << (PW * l) for l, v in enumerate(above[idx:idx + 4]))
             await RisingEdge(dut.clk)
         dut.edge_we4.value = 0
     else:
@@ -74,7 +75,7 @@ async def run_block(dut, w, h, roff, dc_only):
             assert be == ((1 << cnt) - 1) << lo and cnt in (4, 8, 16) and cnt <= w, f"group at ({x},{y}): be {be:04x}, run offset {lo}, w {w}"
             for l in range(cnt):
                 assert got[y][x + l] is None, f"pixel ({x + l},{y}) written twice"
-                got[y][x + l] = (v16 >> ((lo + l) * 12)) & 0xFFF
+                got[y][x + l] = (v16 >> ((lo + l) * PW)) & PMASK
             n += cnt
             assert not dc_only, "a pixel group from a dc_only block"
             assert int(dut.done.value) == (n == w * h), "done is raised with the last group and only then"
@@ -223,7 +224,7 @@ async def fuzz_ahead(dut):
         pa = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) and not c["use_fi"] else 90
         above = c["above"][:c["w"] + (c["h"] if pa < 90 else 0)]; left = c["left"][:c["h"] + (c["w"] if pa > 180 else 0)]
         beside = False
-        todo = [(4, i, sum(v << (12 * l) for l, v in enumerate(above[i:i + 4]))) for i in range(0, len(above), 4)]
+        todo = [(4, i, sum(v << (PW * l) for l, v in enumerate(above[i:i + 4]))) for i in range(0, len(above), 4)]
         todo += [(1, i, v) for i, v in enumerate(left)] + [(2, 0, c["tl"])]
         while todo:
             if rng.random() < 0.2:                       # a clock without a landing (the read port taken, a sample not written yet)

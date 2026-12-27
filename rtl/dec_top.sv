@@ -379,15 +379,6 @@ module dec_top
     // engines only while reconstruction is idle
     hdr_t hdr_rc;
     always_comb begin hdr_rc = hdr; hdr_rc.mi_col_start = rc_col_start; hdr_rc.mi_col_end = rc_col_end; end
-    logic [11:0] rc_wd1; logic [3:0][11:0] rc_wd4, rc_wd4b, rc_wd4c, rc_wd4d, rc_rd4, rc_el4; logic [15:0][11:0] rc_wd16, rc_rd16;
-    always_comb begin                                        // reconstruction has 12 bits a sample still (K60-247): the top two are 0
-        fb2_wdata = PW'(rc_wd1);
-        for (int i = 0; i < 4; i++) begin
-            fb4_wdata[PW * i +: PW] = PW'(rc_wd4[i]); fb4b_wdata[PW * i +: PW] = PW'(rc_wd4b[i]); fb4c_wdata[PW * i +: PW] = PW'(rc_wd4c[i]); fb4d_wdata[PW * i +: PW] = PW'(rc_wd4d[i]);
-            rc_rd4[i] = 12'(fb_rdata4[PW * i +: PW]); rc_el4[i] = 12'(el_rdata4[PW * i +: PW]);
-        end
-        for (int i = 0; i < 16; i++) begin fb16_wdata[PW * i +: PW] = PW'(rc_wd16[i]); rc_rd16[i] = 12'(fb_rdata16[PW * i +: PW]); end
-    end
     recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh,
                                             .ev_valid(ev_valid_rc), .ev_kind, .ev_sb_r, .ev_sb_c, .ev_tx, .ev_pop,
                                             .ev_slot, .ev_taken, .nb_valid(nb_valid && !col_hold_nb), .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
@@ -395,11 +386,11 @@ module dec_top
                                             .mi_blk_we, .mi_blk_r, .mi_blk_c, .mi_blk_bw4, .mi_blk_bh4, .mi_blk_data, .mi_blk_busy, .o_blk_take(u_rc_blk_take), .o_blk_ready(u_rc_ready),
                                             .mi_tx_we, .mi_tx_plane, .mi_tx_row, .mi_tx_col, .mi_tx_w4, .mi_tx_h4, .mi_tx_sz, .mi_tx_busy,
                                             .mi_cd_clr, .mi_cd_we, .mi_cd_row64, .mi_cd_col64, .mi_cd_mask, .mi_cd_idx,
-                                            .fb_re, .fb_plane, .fb_x, .fb_y, .fb_rdata(12'(fb_rdata)), .fb_rdata4(rc_rd4), .rows_out(fb2_free), .fb_r16, .fb_rdata16(rc_rd16),
-                                            .fb_edge, .el_sel, .el_rdata(12'(el_rdata)), .el_rdata4(rc_el4),
-                                            .fb2_we, .fb2_plane, .fb2_x, .fb2_y, .fb2_wdata(rc_wd1),
-                                            .fb16_we, .fb16_plane, .fb16_x, .fb16_y, .fb16_wdata(rc_wd16), .fb16_be, .fb4_we, .fb4_plane, .fb4_x, .fb4_y, .fb4_wdata(rc_wd4), .fb4_be, .fb4b_we, .fb4b_plane, .fb4b_x, .fb4b_y, .fb4b_wdata(rc_wd4b),
-                                            .fb4c_we, .fb4c_plane, .fb4c_x, .fb4c_y, .fb4c_wdata(rc_wd4c), .fb4c_be, .fb4d_we, .fb4d_x, .fb4d_wdata(rc_wd4d),
+                                            .fb_re, .fb_plane, .fb_x, .fb_y, .fb_rdata, .fb_rdata4, .rows_out(fb2_free), .fb_r16, .fb_rdata16,
+                                            .fb_edge, .el_sel, .el_rdata, .el_rdata4,
+                                            .fb2_we, .fb2_plane, .fb2_x, .fb2_y, .fb2_wdata,
+                                            .fb16_we, .fb16_plane, .fb16_x, .fb16_y, .fb16_wdata, .fb16_be, .fb4_we, .fb4_plane, .fb4_x, .fb4_y, .fb4_wdata, .fb4_be, .fb4b_we, .fb4b_plane, .fb4b_x, .fb4b_y, .fb4b_wdata,
+                                            .fb4c_we, .fb4c_plane, .fb4c_x, .fb4c_y, .fb4c_wdata, .fb4c_be, .fb4d_we, .fb4d_x, .fb4d_wdata,
                                             .ihdr, .ref_slot, .ref_planes, .ref_dims, .ref_scales, .ref_fmt16, .ref_pk10, .cur_planes, .cur_fmt16, .cur_pk10, .frame_start, .mc_unsup, .mem_err,
                                             .m_axi_araddr(m_rf_axi_araddr), .m_axi_arlen(m_rf_axi_arlen), .m_axi_arsize(m_rf_axi_arsize), .m_axi_arburst(m_rf_axi_arburst), .m_axi_arcache(m_rf_axi_arcache), .m_axi_arprot(m_rf_axi_arprot),
                                             .m_axi_arvalid(m_rf_axi_arvalid), .m_axi_arready(m_rf_axi_arready), .m_axi_rdata(m_rf_axi_rdata), .m_axi_rresp(m_rf_axi_rresp), .m_axi_rlast(m_rf_axi_rlast), .m_axi_rvalid(m_rf_axi_rvalid), .m_axi_rready(m_rf_axi_rready),

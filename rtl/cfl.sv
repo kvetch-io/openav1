@@ -19,8 +19,9 @@
 // log2w, sub_x, sub_y, luma_off and luma_avail_w are read while the runs are handed over, the rest at start.
 // (Until K60-174 the block held the luma region, the DC prediction read back from the frame memory and the
 // subsampled values in three 1024-entry stores and took one sample a clock in each of four passes.)
-module cfl #(
-    parameter int PW = 12,
+module cfl
+  import px_pkg::*;
+#(
     parameter int EL = 4                     // pixels a clock out: 4 or 8 (one multiplier each)
 ) (
     input  logic          clk,

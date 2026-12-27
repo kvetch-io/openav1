@@ -8,8 +8,9 @@
 // behind the other; two neighbouring runs through one shifter are the 16 samples of a patch write, so a row of 16, 32,
 // 64 samples that does not start at a multiple of 16 takes one read more than its writes. A narrower row whose samples lie in
 // one run is one read. A request is taken as soon as the reads of the one before are out, so its rows follow without a gap.
-module ibc_fetch #(
-    parameter int PW = 12,
+module ibc_fetch
+  import px_pkg::*;
+#(
     parameter int FBX = 9,
     parameter int FBY = 9,
     parameter int NW = 2                        // width of patch_n (mc_filt)

@@ -15,6 +15,7 @@ import os
 import random
 import types
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, Timer
 
@@ -128,7 +129,7 @@ async def write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024,
     def word(srow, w4):
         v = 0
         for l in range(4):
-            v |= srow[im.clip3(0, refW - 1, xb + 4 * w4 + l)] << (12 * l)
+            v |= srow[im.clip3(0, refW - 1, xb + 4 * w4 + l)] << (PW * l)
         return v
     for r in (range(3, h + 3) if trim & 2 else range(rows)):   # no margin in y: the unit's own rows
         srow = ref[im.clip3(0, refH - 1, y0 - 3 + r)]
@@ -141,9 +142,9 @@ async def write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024,
                 n = min(8, words - w4)
             if n > 1 and random.random() < 0.15:
                 n = random.randint(1, n)                 # a shorter write: the rest of the quad follows as single words
-            dq = random.getrandbits(48 * NWC) & ~((1 << (48 * n)) - 1)
+            dq = random.getrandbits(4 * PW * NWC) & ~((1 << (4 * PW * n)) - 1)
             for j in range(n):
-                dq |= word(srow, w4 + j) << (48 * j)
+                dq |= word(srow, w4 + j) << (4 * PW * j)
             dut.patch_we.value = 1; dut.patch_list.value = lst; dut.patch_row.value = r; dut.patch_w4.value = w4
             dut.patch_n.value = n - 1
             dut.patch_dq.value = dq
@@ -193,7 +194,7 @@ async def run(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode, wt0, wt1, xs
                         s1 = (pr >> (68 + 17 * l)) & 0x1FFFF
                         got[y][x + l] = (s0 - (1 << 17) if s0 >> 16 else s0, s1 - (1 << 17) if s1 >> 16 else s1)
                     else:
-                        got[y][x + l] = (v4 >> (12 * l)) & 0xFFF
+                        got[y][x + l] = (v4 >> (PW * l)) & PMASK
                     n += 1
         if int(dut.done.value):
             break
@@ -383,7 +384,7 @@ class RunCollector:
                         self.failures.append("a wide entry whose word 0 is not out_pix4, or with out_valid_b")
                     for j in range(1, int(dut.out_n.value) + 1):
                         self.buckets[int(dut.out_tag.value)].append((int(dut.out_x.value) + 4 * j, int(dut.out_y.value),
-                                                                    (p16 >> (48 * j)) & 0xFFFFFFFFFFFF, 0, 0xF))
+                                                                    (p16 >> (4 * PW * j)) & ((1 << 4 * PW) - 1), 0, 0xF))
                 elif int(dut.out_valid_b.value):       # a direct run's second word of the cycle: the next group, all lanes
                     self.two_word_cycles += 1
                     self.buckets[int(dut.out_tag.value)].append((int(dut.out_x.value) + 4, int(dut.out_y.value),
@@ -423,7 +424,7 @@ class RunCollector:
                         s1 = (pr >> (68 + 17 * l)) & 0x1FFFF
                         got[y][x + l] = (s0 - (1 << 17) if s0 >> 16 else s0, s1 - (1 << 17) if s1 >> 16 else s1)
                     else:
-                        got[y][x + l] = (v4 >> (12 * l)) & 0xFFF
+                        got[y][x + l] = (v4 >> (PW * l)) & PMASK
                     n += 1
         if n != w * h:
             self.failures.append(f"{label}: {n} samples, expected {w * h}"); return
@@ -590,7 +591,7 @@ async def write_patch_chased(dut, pb, lst, seq, ref, refW, refH, x0, y0, w, h, r
     def word(srow, w4):
         v = 0
         for l in range(4):
-            v |= srow[im.clip3(0, refW - 1, xb + 4 * w4 + l)] << (12 * l)
+            v |= srow[im.clip3(0, refW - 1, xb + 4 * w4 + l)] << (PW * l)
         return v
     for _ in range(lead):
         await RisingEdge(dut.clk)
@@ -603,9 +604,9 @@ async def write_patch_chased(dut, pb, lst, seq, ref, refW, refH, x0, y0, w, h, r
                 await RisingEdge(dut.clk)
                 await Timer(1, "ns")
             n = min(NWC, words - w4)
-            dq = rng.getrandbits(48 * NWC) & ~((1 << (48 * n)) - 1)
+            dq = rng.getrandbits(4 * PW * NWC) & ~((1 << (4 * PW * n)) - 1)
             for j in range(n):
-                dq |= word(srow, w4 + j) << (48 * j)
+                dq |= word(srow, w4 + j) << (4 * PW * j)
             dut.patch_we.value = 1; dut.patch_buf.value = pb; dut.patch_list.value = lst; dut.patch_seq.value = seq
             dut.patch_row.value = r; dut.patch_w4.value = w4; dut.patch_n.value = n - 1; dut.patch_dq.value = dq
             await RisingEdge(dut.clk)

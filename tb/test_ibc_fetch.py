@@ -11,11 +11,11 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, FallingEdge
 
-PW = 12
+from px import PMASK, PW
 
 
 def sample(p, x, y):
-    return (x * 2654435761 ^ y * 40503 * 65537 ^ p * 977) >> 7 & 0xFFF
+    return (x * 2654435761 ^ y * 40503 * 65537 ^ p * 977) >> 7 & PMASK
 
 
 @cocotb.test()
@@ -79,7 +79,7 @@ async def ibc_fetch_vs_picture(dut):
                 for i in range(4):
                     x = x00 + 4 * (w4 + k) + i
                     if r["x0"] <= x < r["x0"] + r["w"] + r["hx"]:
-                        got = dq >> (PW * (4 * k + i)) & 0xFFF
+                        got = dq >> (PW * (4 * k + i)) & PMASK
                         assert got == sample(r["p"], x, y), f"{r}: row {row} x {x}: {got:x}, picture {sample(r['p'], x, y):x}"
                         st["samples"] += 1
         if int(dut.done.value):
@@ -98,7 +98,7 @@ async def ibc_fetch_vs_picture(dut):
             st["busy_waits"] += 1
         await RisingEdge(dut.clk)
         await FallingEdge(dut.clk)
-        dut.fb_rdata16.value = pipe[0] if pipe[0] is not None else rng.getrandbits(192)
+        dut.fb_rdata16.value = pipe[0] if pipe[0] is not None else rng.getrandbits(16 * PW)
         pipe = [rd, None]
     assert min(st.values()) > 0, st
     print("OK:", st)

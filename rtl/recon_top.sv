@@ -15,6 +15,7 @@
 // modes with the chroma position adjustments of 7.11.2.8; a frame-wide map is the simple, obviously right
 // choice — the loop filter will need per-4x4 frame state anyway).
 module recon_top
+  import px_pkg::*;
   import blk_tables_pkg::*;
   import tx_tables_pkg::*;
   import q_tables_pkg::*;
@@ -97,29 +98,29 @@ module recon_top
     output logic [1:0]  fb_plane,
     output logic [FBX-1:0] fb_x,
     output logic [FBY-1:0] fb_y,
-    input  logic [11:0] fb_rdata,
-    input  logic [47:0] fb_rdata4,            // aligned group of 4 samples containing fb_x (with fb_re)
+    input  logic [PW-1:0] fb_rdata,
+    input  logic [4*PW-1:0] fb_rdata4,            // aligned group of 4 samples containing fb_x (with fb_re)
     output logic        fb_r16,               // the read also asks for the aligned run of 16 samples containing fb_x (K60-139)
     input  logic [SBW-1:0] rows_out,            // the picture's superblock rows that are in DRAM (from the top): an intra block copy waits for its source's
-    input  logic [191:0] fb_rdata16,
+    input  logic [16*PW-1:0] fb_rdata16,
     // intra edge reads: fb_edge marks one; a read of a superblock row's last line is answered from the unfiltered
     // copy (edge_line: el_sel with the data, two cycles after the request like fb_rdata), 2026-11-13
     output logic        fb_edge,
     input  logic        el_sel,
-    input  logic [11:0] el_rdata,
-    input  logic [47:0] el_rdata4,
+    input  logic [PW-1:0] el_rdata,
+    input  logic [4*PW-1:0] el_rdata4,
     // frame buffer write port (all of this stage's single-sample writes; fb_* above only reads)
     output logic        fb2_we,
     output logic [1:0]  fb2_plane,
     output logic [FBX-1:0] fb2_x,
     output logic [FBY-1:0] fb2_y,
-    output logic [11:0] fb2_wdata,
+    output logic [PW-1:0] fb2_wdata,
     // frame buffer 4-wide write port (prediction and residual-add output, aligned groups of 4)
     output logic        fb4_we,
     output logic [1:0]  fb4_plane,
     output logic [FBX-1:0] fb4_x,
     output logic [FBY-1:0] fb4_y,
-    output logic [47:0] fb4_wdata,
+    output logic [4*PW-1:0] fb4_wdata,
     output logic [3:0]  fb4_be,               // lane enables of the 4-wide write (inter prediction units 2 samples wide)
     // the residual add's write: the aligned run of 16 samples at fb16_x, one enable a sample (K60-139); never in a
     // cycle with a 4-wide write above
@@ -127,7 +128,7 @@ module recon_top
     output logic [1:0]  fb16_plane,
     output logic [FBX-1:0] fb16_x,
     output logic [FBY-1:0] fb16_y,
-    output logic [191:0] fb16_wdata,
+    output logic [16*PW-1:0] fb16_wdata,
     output logic [15:0] fb16_be,
     // a second 4-wide write in the same cycle (2026-11-23, K60-92): the next group of the row, for motion-compensation
     // words that go straight to the frame memory (its second write port; all four lanes)
@@ -135,18 +136,18 @@ module recon_top
     output logic [1:0]  fb4b_plane,
     output logic [FBX-1:0] fb4b_x,
     output logic [FBY-1:0] fb4b_y,
-    output logic [47:0] fb4b_wdata,
+    output logic [4*PW-1:0] fb4b_wdata,
     // the chroma lane's two write streams (K60-105: direct chroma runs on a lane of their own, rtl/mc_lane.sv): 4-wide,
     // the second the next group of the row (same plane and line). Never in a cycle in which fb4 / fb4b write a chroma plane.
     output logic        fb4c_we,
     output logic [1:0]  fb4c_plane,
     output logic [FBX-1:0] fb4c_x,
     output logic [FBY-1:0] fb4c_y,
-    output logic [47:0] fb4c_wdata,
+    output logic [4*PW-1:0] fb4c_wdata,
     output logic [3:0]  fb4c_be,
     output logic        fb4d_we,
     output logic [FBX-1:0] fb4d_x,
-    output logic [47:0] fb4d_wdata,
+    output logic [4*PW-1:0] fb4d_wdata,
     // ---- inter prediction (stage 2a, docs/code-tour.md section 4 / the design note §8): the inter header, the reference
     //      slot table (software: REF_SLOT, the slots' plane bases / strides / sizes) and the AXI read master of ref_fetch
     input  ihdr_t       ihdr,
@@ -448,11 +449,11 @@ module recon_top
     logic [39:0] rf_base; logic [31:0] rf_stride; logic [15:0] rf_lastx, rf_lasty; logic signed [16:0] rf_x0, rf_y0;
     logic        mc_start, mc_busy, mc_done, mc_v_active, mc_out_valid;
     logic        mc_direct;                                  // the run being started writes its words straight to the frame memory (no OBMC, inter-intra or mask)
-    logic        mc_out_valid_b; logic [47:0] mc_out_pix4_b; // its second word of a cycle (the group at mc_out_x + 4)
+    logic        mc_out_valid_b; logic [4*PW-1:0] mc_out_pix4_b; // its second word of a cycle (the group at mc_out_x + 4)
     // A direct run whose FIFO entries each lie in one aligned run of 16 samples is wide (K60-175, docs/mc-floor.md):
     // its entries (up to four words) leave whole, one a clock, through the 16-sample write fb16 instead of two words a
     // clock through fb4 / fb4b. The entry of groups g .. g + n (g a multiple of 4) starts at the strip's x + 4 g.
-    logic        mc_wide, mc_out_wide; logic [1:0] mc_out_n; logic [191:0] mc_out_pix16;
+    logic        mc_wide, mc_out_wide; logic [1:0] mc_out_n; logic [16*PW-1:0] mc_out_pix16;
     logic [1:0]  mc_done_tag;
     logic        mc_h_ready;                                 // mc_filt can take the next run (its horizontal side is free)
     logic [3:0]  mc_pf; logic [5:0] rf_pf;                   // mc_filt's and ref_fetch's flags for the counters (perf_mc)
@@ -562,7 +563,7 @@ module recon_top
     logic [9:0]  mc_xf0, mc_yf0;                             // startX & 1023, startY & 1023 of the strip
     logic [2:0]  mc_mode;
     logic [135:0] mc_out_pair;                               // 2 lists x 4 lanes x 17-bit signed
-    logic [6:0]  mc_out_x, mc_out_y; logic [47:0] mc_out_pix4; logic [3:0] mc_out_mask;
+    logic [6:0]  mc_out_x, mc_out_y; logic [4*PW-1:0] mc_out_pix4; logic [3:0] mc_out_mask;
     logic [PXW-1:0] mc_ox; logic [1:0] mc_osh;              // output sample x, and its lane shift within the 4-group
     // OBMC (7.11.3.10, stage 2b.1): after a plane's own prediction, each overlap neighbour of b.obmc predicts a
     // (predW x predH) region with its own motion (single, through the same fetch / filter) and the frame memory is
@@ -572,10 +573,10 @@ module recon_top
     logic [4:0]  mc_psz;                                     // the plane's block size (the above pass needs >= BLOCK_8X8)
     logic [5:0]  ob_mlen;                                    // mask length (predH above, predW left)
     logic        ob_rd_v, ob_rd2_v, ob_rd3_v, ob_wr_v;       // read-modify-write pipeline: A (read issued), A2, A3 (data lands: two-cycle read), B (write)
-    logic [47:0] ob_a2_pix; logic [PXW-1:0] ob_a2_x, ob_a2_y; logic [3:0] ob_a2_be; logic [6:0] ob_a2_m [4];
+    logic [4*PW-1:0] ob_a2_pix; logic [PXW-1:0] ob_a2_x, ob_a2_y; logic [3:0] ob_a2_be; logic [6:0] ob_a2_m [4];
     logic [PXW-1:0] ob_a3_x, ob_a3_y; logic [3:0] ob_a3_be; logic [6:0] ob_a3_m [4];
     logic [19:0] ob_a3_e [4];                                // (64 - m) a + 32 of the A3 group, formed a clock before the blend
-    logic [47:0] ob_a_pix, ob_b_pix;
+    logic [4*PW-1:0] ob_a_pix, ob_b_pix;
     logic [19:0] ob_b_s [4], ob_b_c [4];                     // the blended group before its last addition: sum and carry (K60-256)
     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
     logic [3:0]  ob_a_be, ob_b_be;
@@ -645,7 +646,7 @@ module recon_top
     logic        mb_a_diff, mb_a_p4;                         // the A group's mask is the DIFFWTD one of mb_a_dm; its InterPostRound is 4 (else 2)
     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
     logic [3:0]  mb_a_be, mb_b_be;
-    logic [47:0] mb_b_lo, mb_b_pix;                          // the B group's blend before the clamp, and after it
+    logic [4*PW-1:0] mb_b_lo, mb_b_pix;                          // the B group's blend before the clamp, and after it
     logic [3:0]  mb_b_neg, mb_b_ovf;                         // the lanes whose blend is below zero / above pix_max
     logic [3:0]  mc_post;                                    // InterPostRound of the block's compound prediction
     // One array per bank, each in its own generate scope (K60-184): as one two-dimensional array written and read in a
@@ -705,7 +706,7 @@ module recon_top
         endcase
     endfunction
     logic        pw_we, pw_buf, pw_list; logic [6:0] pw_row; logic [4:0] pw_w4;
-    logic [((HW8 != 0) ? 3 : 2)-1:0] pw_n, rf_pw_n; logic [((HW8 != 0) ? 32 : 16)*12-1:0] pw_dq, rf_pw_dq;   // ref_fetch writes up to four words a cycle (2026-11-23; HW8: eight); the ring loader single words
+    logic [((HW8 != 0) ? 3 : 2)-1:0] pw_n, rf_pw_n; logic [((HW8 != 0) ? 32 : 16)*PW-1:0] pw_dq, rf_pw_dq;   // ref_fetch writes up to four words a cycle (2026-11-23; HW8: eight); the ring loader single words
 
 `ifndef SYNTHESIS
     // sim only: runs started on each lane (the test prints the last line: is the chroma lane in use?)
@@ -741,7 +742,7 @@ module recon_top
         assign m_axi2_rready = lb_rready;
         assign lb_rdata = m_axi2_rdata; assign lb_rresp = m_axi2_rresp; assign lb_rlast = m_axi2_rlast;
     end
-    mc_lane #(.PW(12), .PXW(PXW), .FBX(FBX), .FBY(FBY), .RING(REF_RING), .HW8(HW8), .PK10(PK10), .NBQ(NBQ)) u_lb (.clk, .rst, .bit_depth(hdr.bit_depth),
+    mc_lane #(.PXW(PXW), .FBX(FBX), .FBY(FBY), .RING(REF_RING), .HW8(HW8), .PK10(PK10), .NBQ(NBQ)) u_lb (.clk, .rst, .bit_depth(hdr.bit_depth),
         .req_valid(lb_req_valid), .req_acc(lb_acc), .req_lst(rf_lst), .req_fmt16(ref_fmt16), .req_pk10(ref_pk10), .req_base(rf_base), .req_stride(rf_stride), .req_lastx(rf_lastx), .req_lasty(rf_lasty),
         .req_x0(rf_x0), .req_y0(rf_y0), .req_w(rf_w), .req_h(rf_h), .req_r_lo(rf_r_lo), .req_r_hi(rf_r_hi),
         .q_chase(mc_warp || ((sc_xs == 12'd1024) && (sc_ys == 12'd1024))), .q_trim(mc_trim), .q_warp(mc_warp), .q_sw(mc_sw), .q_sh(mc_sh), .q_i0(u_i0), .q_i1(u_i1),
@@ -752,15 +753,15 @@ module recon_top
         .w_we(fb4c_we), .w_plane(fb4c_plane), .w_x(fb4c_x), .w_y(fb4c_y), .w_data(fb4c_wdata), .w_be(fb4c_be), .wb_we(fb4d_we), .wb_x(fb4d_x), .wb_data(fb4d_wdata),
         .m_axi_araddr(la_araddr[1]), .m_axi_arlen(la_arlen[1]), .m_axi_arsize(lb_arsize), .m_axi_arburst(lb_arburst), .m_axi_arcache(lb_arcache), .m_axi_arprot(lb_arprot),
         .m_axi_arvalid(la_arvalid[1]), .m_axi_arready(la_arready[1]), .m_axi_rdata(lb_rdata), .m_axi_rresp(lb_rresp), .m_axi_rlast(lb_rlast), .m_axi_rvalid(la_rvalid[1]), .m_axi_rready(lb_rready));
-    logic rf_pw_we, ff_pw_we, rf_pw_list; logic [6:0] rf_pw_row, ff_pw_row; logic [4:0] rf_pw_w4, ff_pw_w4; logic [16*12-1:0] ff_pw_dq;
+    logic rf_pw_we, ff_pw_we, rf_pw_list; logic [6:0] rf_pw_row, ff_pw_row; logic [4:0] rf_pw_w4, ff_pw_w4; logic [16*PW-1:0] ff_pw_dq;
     logic [$bits(pw_n)-1:0] ff_pw_n;
     logic rf_pw_buf, ff_pw_buf; logic [1:0] mc_buf_busy;
     assign pw_we = rf_pw_we || ff_pw_we;
     assign pw_buf = ff_pw_we ? ff_pw_buf : rf_pw_buf;               // both loaders name the buffer per request
     assign pw_list = !ff_pw_we && rf_pw_list; assign pw_row = ff_pw_we ? ff_pw_row : rf_pw_row;
-    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = mc_ibad ? {((HW8 != 0) ? 32 : 16){12'd1 << (hdr.bit_depth - 4'd1)}} : ff_pw_we ? (((HW8 != 0) ? 32 : 16)*12)'(ff_pw_dq) : rf_pw_dq;
+    assign pw_w4 = ff_pw_we ? ff_pw_w4 : rf_pw_w4; assign pw_dq = mc_ibad ? {((HW8 != 0) ? 32 : 16){PW'(1) << (hdr.bit_depth - 4'd1)}} : ff_pw_we ? (((HW8 != 0) ? 32 : 16)*PW)'(ff_pw_dq) : rf_pw_dq;
     assign pw_n = ff_pw_we ? ff_pw_n : rf_pw_n;
-    ref_fetch #(.PW(12), .RING(REF_RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
+    ref_fetch #(.RING(REF_RING), .HW8(HW8), .PK10(PK10)) u_rf (.clk, .rst,
         .req_valid(rf_req_valid && !pq_full && ff_idle && !ibc_wait), .req_ready(rf_req_ready), .req_lst(rf_lst), .req_fmt16(mc_ibc ? cur_fmt16 : ref_fmt16),
         .req_pk10(mc_ibc ? cur_pk10 : ref_pk10), .req_base(rf_base),
         .req_stride(rf_stride), .req_lastx(rf_lastx), .req_lasty(rf_lasty), .req_x0(rf_x0), .req_y0(rf_y0),
@@ -769,12 +770,12 @@ module recon_top
         .m_axi_araddr(la_araddr[0]), .m_axi_arlen(la_arlen[0]), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid(la_arvalid[0]), .m_axi_arready(la_arready[0]),
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(la_rvalid[0]), .m_axi_rready,
         .patch_we(rf_pw_we), .patch_buf(rf_pw_buf), .patch_list(rf_pw_list), .patch_seq(rf_pw_seq), .patch_row(rf_pw_row), .patch_w4(rf_pw_w4), .patch_n(rf_pw_n), .patch_dq(rf_pw_dq));
-    ibc_fetch #(.PW(12), .FBX(FBX), .FBY(FBY), .NW($bits(pw_n))) u_ff (.clk, .rst,
+    ibc_fetch #(.FBX(FBX), .FBY(FBY), .NW($bits(pw_n))) u_ff (.clk, .rst,
         .req_valid(ff_req_valid && !pq_full && rf_idle), .req_ready(ff_req_ready), .req_plane(mc_pl), .req_x0(rf_x0[15:0]), .req_y0(rf_y0[15:0]),
         .req_w(rf_w), .req_hx(!mc_trim[0]), .req_r_lo(ff_r_lo), .req_r_hi(ff_r_hi), .req_buf(pbuf), .buf_busy(mc_buf_busy), .done(ff_done),
         .fb_re(ff_fb_re), .fb_plane(ff_fb_plane), .fb_x(ff_fb_x), .fb_y(ff_fb_y), .fb_rdata16,
         .patch_we(ff_pw_we), .patch_buf(ff_pw_buf), .patch_row(ff_pw_row), .patch_w4(ff_pw_w4), .patch_n(ff_pw_n), .patch_dq(ff_pw_dq));
-    mc_filt #(.PW(12), .HW8(HW8)) u_mc (.clk, .rst,
+    mc_filt #(.HW8(HW8)) u_mc (.clk, .rst,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(rf_pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq),
         .start(mc_start), .run_tag(mc_tag), .lst(st_l), .rbuf(run_buf), .chase(st_chase), .run_seq(st_seq), .trim(st_trim), .h_chase(mc_h_chase), .h_seq(mc_h_seq),
         .w(st_sw), .h(st_sh), .interp_x(st_i1), .interp_y(st_i0),
@@ -843,7 +844,7 @@ module recon_top
 
     logic [MIW-1:0] sb_r, sb_c;
     logic [5:0] sb_size4;
-    logic [11:0] pix_max;
+    logic [PW-1:0] pix_max;
     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
     logic [5:0]  wr_i;                                     // row counter for the map write
     logic        wr_j;                                     // word half
@@ -1338,7 +1339,7 @@ module recon_top
     always_comb for (int l = 0; l < 4; l++) begin
         logic [19:0] r [8];
         logic [39:0] t0, t1, t2, t3, t4;
-        for (int i = 0; i < 7; i++) r[i] = ob_a3_m[l][i] ? (20'(fb_rdata4[l*12 +: 12]) << i) : 20'd0;
+        for (int i = 0; i < 7; i++) r[i] = ob_a3_m[l][i] ? (20'(fb_rdata4[l*PW +: PW]) << i) : 20'd0;
         r[7] = ob_a3_e[l];
         t0 = ob_fa(r[0], r[1], r[2]);            t1 = ob_fa(r[3], r[4], r[5]);
         t2 = ob_fa(t0[19:0], t0[39:20], t1[19:0]); t3 = ob_fa(t1[39:20], r[6], r[7]);
@@ -1356,7 +1357,7 @@ module recon_top
         if (!rst) begin
             if (mc_out_valid && (r_ob_active || r_ii_active)) begin
                 ob_rd_v <= 1'b1;
-                ob_a_pix <= mc_out_pix4 << (12 * mc_osh);
+                ob_a_pix <= mc_out_pix4 << (PW * mc_osh);
                 ob_a_be <= mc_out_mask << mc_osh;
                 ob_a_x <= {mc_ox[PXW-1:2], 2'b00}; ob_a_y <= r_py + PXW'(mc_out_y);
                 for (int l = 0; l < 4; l++) begin
@@ -1385,7 +1386,7 @@ module recon_top
             // Since K60-256 the A3 clock only adds the product's rows and that term up to a sum and a carry; the one carry-propagating
             // addition is in the B clock, on the way to the write port. The read data crosses the die from the row store's memories
             // (docs/no-fb0.md), the write clock had 0.3 ns of logic. The two registers load and hold exactly as the result's did.
-            for (int l = 0; l < 4; l++) ob_a3_e[l] <= (20'd64 - 20'(ob_a2_m[l])) * 20'(ob_a2_pix[l*12 +: 12]) + 20'd32;
+            for (int l = 0; l < 4; l++) ob_a3_e[l] <= (20'd64 - 20'(ob_a2_m[l])) * 20'(ob_a2_pix[l*PW +: PW]) + 20'd32;
             if (ob_rd3_v) begin
                 ob_wr_v <= 1'b1; ob_b_x <= ob_a3_x; ob_b_y <= ob_a3_y; ob_b_be <= ob_a3_be;
                 for (int l = 0; l < 4; l++) begin
@@ -1401,12 +1402,12 @@ module recon_top
     end
 
     // the B clock's part: the addition and the rounding shift, straight to the write port
-    always_comb for (int l = 0; l < 4; l++) ob_b_pix[l*12 +: 12] = 12'((ob_b_s[l] + ob_b_c[l]) >> 6);
+    always_comb for (int l = 0; l < 4; l++) ob_b_pix[l*PW +: PW] = PW'((ob_b_s[l] + ob_b_c[l]) >> 6);
 `ifndef SYNTHESIS
     // What the one register of the result held until K60-256, loaded under the same condition, against the pair, in every clock:
     // also those without a write, so a hold that differs shows. And what was blended, by kind and bit depth.
     logic ob_nofatal; initial ob_nofatal = $test$plusargs("ob_nofatal");                 // leave it to the picture comparison
-    logic [47:0] ob_ref; logic ob_ref_v;
+    logic [4*PW-1:0] ob_ref; logic ob_ref_v;
     int ob_n [2][8], ob_held;                                // [8 bit, 10 bit][OBMC above, left; inter-intra DC, V, H, smooth, wedge; -]
     logic [2:0] ob_kind;
     always_comb
@@ -1417,7 +1418,7 @@ module recon_top
         if (rst) ob_ref_v <= 1'b0;
         else if (ob_rd3_v) begin
             ob_ref_v <= 1'b1;
-            for (int l = 0; l < 4; l++) ob_ref[l*12 +: 12] <= 12'((20'(ob_a3_m[l]) * 20'(fb_rdata4[l*12 +: 12]) + ob_a3_e[l]) >> 6);
+            for (int l = 0; l < 4; l++) ob_ref[l*PW +: PW] <= PW'((20'(ob_a3_m[l]) * 20'(fb_rdata4[l*PW +: PW]) + ob_a3_e[l]) >> 6);
         end
         if (ob_ref_v && !ob_rd3_v) ob_held <= ob_held + 1;
         if (ob_ref_v && ob_b_pix !== ob_ref && !ob_nofatal)
@@ -1525,7 +1526,7 @@ module recon_top
                     // conditions are formed here, from the sum's top bits, while the clamp itself follows the register.
                     s = 24'(mb_a_k[l]) <<< 6;
                     for (int k = 0; k < 7; k++) s = s + ((24'(mb_a_d[l]) <<< k) & {24{m[k]}});
-                    mb_b_lo[l*12 +: 12] <= mb_a_p4 ? s[21:10] : s[19:8];
+                    mb_b_lo[l*PW +: PW] <= mb_a_p4 ? s[PW+9:10] : s[PW+7:8];
                     // above pix_max: a bit at or over the bit depth is set in s >> 10 (8, 10 bits) or s >> 8 (12 bits)
                     mb_b_neg[l] <= s[23];
                     mb_b_ovf[l] <= (s[22:20] != 3'd0) || (bd8_q && s[19:18] != 2'd0);
@@ -1535,7 +1536,7 @@ module recon_top
     end
 
     always_comb
-        for (int l = 0; l < 4; l++) mb_b_pix[l*12 +: 12] = mb_b_neg[l] ? 12'd0 : mb_b_ovf[l] ? pix_max : mb_b_lo[l*12 +: 12];
+        for (int l = 0; l < 4; l++) mb_b_pix[l*PW +: PW] = mb_b_neg[l] ? PW'(0) : mb_b_ovf[l] ? pix_max : mb_b_lo[l*PW +: PW];
     // the bit depth is the frame header's: it stands long before the first block, so its decoding is a register
     always_ff @(posedge clk) bd8_q <= hdr.bit_depth == 4'd8;
 `ifndef SYNTHESIS
@@ -1692,7 +1693,7 @@ module recon_top
         left_lim = have_bl ? lim_l2 : lim_l1;
     end
     logic [6:0]  above_px, left_px;
-    logic [8*px_pkg::PW-1:0] pal_cols;
+    logic [8*PW-1:0] pal_cols;
     always_comb begin
         sub_x = (t.plane != 2'd0) && hdr.ssx;
         sub_y = (t.plane != 2'd0) && hdr.ssy;
@@ -1783,10 +1784,10 @@ module recon_top
                             .busy(), .done(itx_done), .coef_buf(x_buf), .res_buf(a_buf), .res_row,
                             .res_off, .res_flip(flip_lr), .res_tw(tw_px), .res_data16, .res_be16);
     // ipred
-    logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [11:0] edge_data; logic [47:0] edge_data4; logic [191:0] ip_pix16; logic [15:0] ip_be16; logic [5:0] ip_ox, ip_oy; logic [11:0] ip_dc;
+    logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [PW-1:0] edge_data; logic [4*PW-1:0] edge_data4; logic [16*PW-1:0] ip_pix16; logic [15:0] ip_be16; logic [5:0] ip_ox, ip_oy; logic [PW-1:0] ip_dc;
     logic ft_sel;
     assign ft_sel = (is_dir(mode) && !((lt.plane == 2'd0) && lbt.use_fi)) ? ((lt.plane == 2'd0) ? ftq_y[ld_slot] : ftq_uv[ld_slot]) : 1'b0;
-    ipred #(.PW(12), .NL(IP_LANES)) u_ip (.clk, .rst, .edge_we, .edge_side, .edge_idx, .edge_data, .edge_we4, .edge_data4,
+    ipred #(.NL(IP_LANES)) u_ip (.clk, .rst, .edge_we, .edge_side, .edge_idx, .edge_data, .edge_we4, .edge_data4,
                            .start(ip_start), .mode, .dc_only(ld_cfl), .use_filter_intra(!ld_ii && (lt.plane == 2'd0) && lbt.use_fi), .filter_intra_mode(lbt.fi_mode),
                            .angle_delta(ld_ii ? 3'sd0 : (lt.plane == 2'd0) ? lbt.angle_y : lbt.angle_uv), .log2w(tx_w_log2(lt.txsz)), .log2h(tx_h_log2(lt.txsz)), .edge_set(ld_set), .run_off(lt.x[3:2]), .bit_depth(hdr.bit_depth),
                            .have_left(have_l), .have_above(have_a), .filter_type(ft_sel), .edge_filter_en(rh.enable_intra_edge_filter),
@@ -1795,7 +1796,7 @@ module recon_top
     // cfl
     // The luma under the chroma block is read in aligned runs of 16 samples (the residual add's read) and handed to
     // the block as it arrives; the DC prediction is the predictor's value (dc_only), not read back (K60-174).
-    logic cl_lwe, cl_start, cl_done, cl_ov; logic [191:0] cl_pix16; logic [15:0] cl_be16; logic [4:0] cl_ox, cl_oy;
+    logic cl_lwe, cl_start, cl_done, cl_ov; logic [16*PW-1:0] cl_pix16; logic [15:0] cl_be16; logic [4:0] cl_ox, cl_oy;
     logic        cq_v, cq2_v, cq_dy, cq2_dy, cl_dy, cl_end;      // a luma run read: issued, a cycle on (two-cycle read)
     logic [4:0]  cq_i, cq2_i;
     logic [1:0]  cq_k, cq2_k, cl_k, cl_nrun;
@@ -1804,7 +1805,7 @@ module recon_top
     logic [6:0] l_av_w, l_av_h;
     assign l_av_w = 7'(max_luma_w - lx0); assign l_av_h = 7'(max_luma_h - ly0);
     assign cl_nrun = (7'(tw_px << sub_x) <= 7'd16) ? 2'd0 : 2'((7'(tw_px << sub_x) >> 4) - 7'd1);   // the region's runs of 16, less one
-    cfl #(.PW(12), .EL(4)) u_cfl (.clk, .rst, .luma_we(cl_lwe), .luma_data16(fb_rdata16), .luma_row(cq2_i), .luma_run(cq2_k), .luma_second(cq2_dy),
+    cfl #(.EL(4)) u_cfl (.clk, .rst, .luma_we(cl_lwe), .luma_data16(fb_rdata16), .luma_row(cq2_i), .luma_run(cq2_k), .luma_second(cq2_dy),
                           .luma_off((7'(tw_px << sub_x) < 7'd16) ? lx0[3:2] : 2'd0),
                           .start(cl_start), .log2w(l2w), .log2h(l2h), .sub_x, .sub_y, .alpha((t.plane == 2'd1) ? bt.cfl_u : bt.cfl_v),
                           .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .dc(ip_dc), .run_off(t.x[3:2]), .busy(), .done(cl_done),
@@ -2013,15 +2014,15 @@ module recon_top
     // available sample (above_lim) replicate it, which may lie in an earlier group (last_above)
     logic        ep_grp, ep_rep;                           // landing is a group; group replicates the left neighbour (no above)
     logic [PXW-1:0] ep_xb;                                    // x of the group's first sample
-    logic [11:0] last_above;
-    logic [11:0] e_rd;                                     // an edge read's answer: the frame memory's, or the unfiltered
-    logic [47:0] e_rd4;                                    // last-line copy's for the line above a superblock row
+    logic [PW-1:0] last_above;
+    logic [PW-1:0] e_rd;                                     // an edge read's answer: the frame memory's, or the unfiltered
+    logic [4*PW-1:0] e_rd4;                                    // last-line copy's for the line above a superblock row
     assign e_rd  = el_sel ? el_rdata  : fb_rdata;
     assign e_rd4 = el_sel ? el_rdata4 : fb_rdata4;
     logic [8:0]  n_above;                                  // above entries, n_edges - n_above left ones: registered in R_SETUP
-    logic [1:0]  ep_side; logic [7:0] ep_idx; logic [11:0] ep_val;
+    logic [1:0]  ep_side; logic [7:0] ep_idx; logic [PW-1:0] ep_val;
     logic        ep2_valid, ep2_const, ep2_grp, ep2_rep;   // the edge pipeline's second stage: the read lands two cycles after
-    logic [PXW-1:0] ep2_xb; logic [1:0] ep2_side; logic [7:0] ep2_idx; logic [11:0] ep2_val;   // its issue (2026-10-31)
+    logic [PXW-1:0] ep2_xb; logic [1:0] ep2_side; logic [7:0] ep2_idx; logic [PW-1:0] ep2_val;   // its issue (2026-10-31)
     assign dir_wait = (!dir_go_l && rs == R_EDGE && ld_done && !ld_ahead && !is_cfl) || (!dir_go && rs == R_CFL_L && cl_end && !cq_v && !cq2_v);   // counted as R_RESID
     logic        px_valid;                                 // generic 1-deep read pipeline
     logic [6:0]  px_i, px_j;
@@ -2049,20 +2050,20 @@ module recon_top
         sc_ci = 7'(cq_data[30:21] >> xw_cl2);
         sc_cj = 7'(cq_data[30:21] & ((10'd1 << xw_cl2) - 10'd1));
     end
-    logic [11:0] mid_m1, mid_p1, mid;
-    assign mid = 12'(13'd1 << (hdr.bit_depth - 4'd1));
-    assign mid_m1 = mid - 12'd1;
-    assign mid_p1 = mid + 12'd1;
-    assign pix_max = 12'((13'd1 << hdr.bit_depth) - 13'd1);
+    logic [PW-1:0] mid_m1, mid_p1, mid;
+    assign mid = PW'(13'd1 << (hdr.bit_depth - 4'd1));
+    assign mid_m1 = mid - PW'(1);
+    assign mid_p1 = mid + PW'(1);
+    assign pix_max = PW'((13'd1 << hdr.bit_depth) - 13'd1);
 
     // edge entry k -> (side, idx, is_const, const value, read coordinates)
     logic        e_const;
     logic [1:0]  e_side;
     logic [7:0]  e_idx;
-    logic [11:0] e_val;
+    logic [PW-1:0] e_val;
     logic [PXW-1:0] e_rx, e_ry;
     always_comb begin
-        e_const = 1'b0; e_side = 2'd0; e_idx = 8'd0; e_val = 12'd0; e_rx = lt.x; e_ry = lt.y;
+        e_const = 1'b0; e_side = 2'd0; e_idx = 8'd0; e_val = '0; e_rx = lt.x; e_ry = lt.y;
         if (ek < n_above) begin
             e_side = 2'd0; e_idx = 8'(ek);
             if (have_a) begin
@@ -2186,11 +2187,11 @@ module recon_top
     // prediction fb_rdata16 in -> q: prediction held in fb16_q, residual res_data16 / res_be16 in, sum -> a: add_r
     // written with abe_r (the samples of the run that lie inside the block).
     logic           q_valid;
-    logic [191:0]   fb16_q;
+    logic [16*PW-1:0]   fb16_q;
     logic [FBX-1:0] qadd_x_r;
     logic [FBY-1:0] qadd_y_r;
     logic           a_valid;
-    logic [191:0]   add_r;
+    logic [16*PW-1:0]   add_r;
     logic [15:0]    abe_r;
     logic [FBX-1:0] aadd_x_r;
     logic [FBY-1:0] aadd_y_r;
@@ -2213,14 +2214,14 @@ module recon_top
     assign dir_x = (rs == R_CFL_W) ? cl_wx : ip_wx;
     logic [1:0]     aadd_pl_r;                              // the last run is written when t may hold the next block
     assign add_yy = flip_ud ? 7'(th_px - 7'd1 - ci) : ci;
-    logic [191:0] add_out16;
+    logic [16*PW-1:0] add_out16;
     always_comb begin
         for (int m = 0; m < 16; m++) begin
             logic signed [TW:0] sum;
             logic [TW-1:0] r;
             r = res_data16[m * TW +: TW] & {TW{!q_zero}};
-            sum = $signed({1'b0, (TW - 12)'(0), fb16_q[m*12 +: 12]}) + $signed({r[TW-1], r});
-            add_out16[m*12 +: 12] = (sum < 0) ? 12'd0 : (sum > $signed({1'b0, (TW - 12)'(0), pix_max})) ? pix_max : 12'(sum);
+            sum = $signed({1'b0, (TW - PW)'(0), fb16_q[m*PW +: PW]}) + $signed({r[TW-1], r});
+            add_out16[m*PW +: PW] = (sum < 0) ? PW'(0) : (sum > $signed({1'b0, (TW - PW)'(0), pix_max})) ? pix_max : PW'(sum);
         end
     end
     always_ff @(posedge clk) begin                            // residual stage: the prediction group read last cycle waits
@@ -2323,20 +2324,20 @@ module recon_top
     // ---------------------------------------------------------------- combinational outputs
     always_comb begin
         fb_re = 1'b0; fb_plane = t.plane; fb_x = '0; fb_y = '0; fb_edge = 1'b0;
-        fb2_we = 1'b0; fb2_plane = t.plane; fb2_x = '0; fb2_y = '0; fb2_wdata = 12'd0;
-        fb4_we = 1'b0; fb4_plane = t.plane; fb4_x = '0; fb4_y = '0; fb4_wdata = 48'd0; fb4_be = 4'hF;
+        fb2_we = 1'b0; fb2_plane = t.plane; fb2_x = '0; fb2_y = '0; fb2_wdata = '0;
+        fb4_we = 1'b0; fb4_plane = t.plane; fb4_x = '0; fb4_y = '0; fb4_wdata = '0; fb4_be = 4'hF;
         fb_r16 = 1'b0; fb16_we = 1'b0; fb16_plane = t.plane; fb16_x = '0; fb16_y = '0; fb16_wdata = '0; fb16_be = '0;
-        fb4b_we = 1'b0; fb4b_plane = r_pl; fb4b_x = '0; fb4b_y = '0; fb4b_wdata = 48'd0;
+        fb4b_we = 1'b0; fb4b_plane = r_pl; fb4b_x = '0; fb4b_y = '0; fb4b_wdata = '0;
         edge_we = 1'b0; edge_side = ep2_side; edge_idx = ep2_idx; edge_data = ep2_const ? ep2_val : e_rd;
         edge_we4 = 1'b0;
         for (int l = 0; l < 4; l++) begin                                    // group lanes with the clamp to above_lim
             logic [PXW-1:0] gx;
             gx = ep2_xb + PXW'(l);
-            if (ep2_const) edge_data4[l * 12 +: 12] = ep2_val;
-            else if (ep2_rep) edge_data4[l * 12 +: 12] = e_rd;
-            else if (gx <= above_lim_r) edge_data4[l * 12 +: 12] = e_rd4[l * 12 +: 12];
-            else if (above_lim_r >= ep2_xb) edge_data4[l * 12 +: 12] = e_rd4[(above_lim_r - ep2_xb) * 12 +: 12];
-            else edge_data4[l * 12 +: 12] = last_above;
+            if (ep2_const) edge_data4[l * PW +: PW] = ep2_val;
+            else if (ep2_rep) edge_data4[l * PW +: PW] = e_rd;
+            else if (gx <= above_lim_r) edge_data4[l * PW +: PW] = e_rd4[l * PW +: PW];
+            else if (above_lim_r >= ep2_xb) edge_data4[l * PW +: PW] = e_rd4[32'(above_lim_r - ep2_xb) * PW +: PW];
+            else edge_data4[l * PW +: PW] = last_above;
         end
         itx_we = 1'b0; itx_addr = 10'd0; itx_data = '0;
         cl_lwe = cq2_v;                                   // a CfL luma run lands two cycles after its read
@@ -2361,7 +2362,7 @@ module recon_top
                 // pm_idx holds the index for (px_i, px_j) issued last cycle
                 if (px_valid) begin
                     fb2_we = 1'b1; fb2_x = FBX'(t.x + PXW'(px_j)); fb2_y = FBY'(t.y + PXW'(px_i));
-                    fb2_wdata = 12'(pal_cols[px_pkg::PW * pm_idx +: px_pkg::PW]);
+                    fb2_wdata = pal_cols[PW * pm_idx +: PW];
                 end
             end
             R_CFL_L: if (!cl_end) begin
@@ -2386,12 +2387,12 @@ module recon_top
         if (mc_out_valid && mc_out_wide) begin
             // a wide run's entry: its words in the aligned run of 16 they start in (pc_fb4 below: never with another write of port 0)
             fb16_we = 1'b1; fb16_plane = r_pl; fb16_x = FBX'({mc_ox[PXW-1:4], 4'd0}); fb16_y = FBY'(r_py + PXW'(mc_out_y));
-            fb16_wdata = 192'(mc_out_pix16) << (48 * mc_ox[3:2]);
+            fb16_wdata = (16*PW)'(mc_out_pix16) << (4*PW * mc_ox[3:2]);
             fb16_be = 16'((mc_out_n == 2'd3) ? 16'hFFFF : (mc_out_n == 2'd2) ? 16'h0FFF : (mc_out_n == 2'd1) ? 16'h00FF : 16'h000F) << (4 * mc_ox[3:2]);
         end else if (mc_out_valid && !r_ob_active && !r_ii_active && !(r_mb_active && r_l)) begin
             fb4_we = 1'b1; fb4_plane = r_pl;
             fb4_x = FBX'({mc_ox[PXW-1:2], 2'b00}); fb4_y = FBY'(r_py + PXW'(mc_out_y));
-            fb4_wdata = mc_out_pix4 << (12 * mc_osh); fb4_be = mc_out_mask << mc_osh;
+            fb4_wdata = mc_out_pix4 << (PW * mc_osh); fb4_be = mc_out_mask << mc_osh;
             if (mc_out_valid_b) begin                        // the next group of the row through the second stream
                 fb4b_we = 1'b1; fb4b_x = FBX'({mc_ox[PXW-1:2], 2'b00}) + FBX'(4); fb4b_y = FBY'(r_py + PXW'(mc_out_y)); fb4b_wdata = mc_out_pix4_b;
             end
@@ -2661,7 +2662,7 @@ module recon_top
             // ---- the edge loader (7.11.2.1), pipelined: issue entry ek, write entry ek-2
             ep_valid <= 1'b0;
             if (ep2_valid && ep2_grp && !ep2_const && !ep2_rep && above_lim_r >= ep2_xb && above_lim_r <= ep2_xb + PXW'(3))
-                last_above <= e_rd4[(above_lim_r - ep2_xb) * 12 +: 12];
+                last_above <= e_rd4[32'(above_lim_r - ep2_xb) * PW +: PW];
             case (lst)
                 L_SETUP: begin
                     ek <= 9'd0; lst <= L_RUN; l_thr <= rb_thr(lt.txsz);

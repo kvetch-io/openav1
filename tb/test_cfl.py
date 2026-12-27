@@ -14,6 +14,7 @@ import random
 import sys
 from pathlib import Path
 import cocotb
+from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, Timer, ClockCycles
 
@@ -70,7 +71,7 @@ async def fuzz_vs_model(dut):
                         x = 16 * k + c - 4 * loff
                         if 0 <= x < min(lw, aw): run[c] = luma[ly][x]
                     dut.luma_we.value = 1; dut.luma_row.value = i; dut.luma_run.value = k; dut.luma_second.value = dy
-                    dut.luma_data16.value = sum(v << (12 * c) for c, v in enumerate(run))
+                    dut.luma_data16.value = sum(v << (PW * c) for c, v in enumerate(run))
                     await RisingEdge(dut.clk); await Timer(1, "ns")     # (every input changes clear of the clock edge)
                     if rng.random() < 0.1 and not (i == h - 1 and k == nrun - 1 and dy == sy):   # (not after the last: the clocks)
                         dut.luma_we.value = 0
@@ -93,7 +94,7 @@ async def fuzz_vs_model(dut):
                 assert be == ((1 << cnt) - 1) << lo and cnt == min(EL, w), f"group at ({x},{y}): be {be:04x}, run offset {lo}, w {w}"
                 for l in range(cnt):
                     assert got[y][x + l] is None, f"pixel ({x + l},{y}) written twice"
-                    got[y][x + l] = (v16 >> ((lo + l) * 12)) & 0xFFF
+                    got[y][x + l] = (v16 >> ((lo + l) * PW)) & PMASK
                 n += cnt
                 assert int(dut.done.value) == (n == w * h), "done is raised with the last group and only then"
             if int(dut.done.value): break
