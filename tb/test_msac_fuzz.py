@@ -213,7 +213,7 @@ async def in_turn_vs_spec_model(dut):
     dut.rst.value = 0
     lanes = [None] * tpe; cur = 0                    # a lane: its bytes, the next one, the model
     due = [None, None]                               # the answers owed: accepted one clock ago, two clocks ago
-    n = dict(symbols=0, tiles=0, swaps=0, two_clocks=0, unchanged=0, past_end=0, late_bytes=0)
+    n = dict(close=0, symbols=0, tiles=0, swaps=0, two_clocks=0, unchanged=0, past_end=0, late_bytes=0)
     since = 99
 
     async def clock(req=None, init=0, swap=0):
@@ -257,6 +257,20 @@ async def in_turn_vs_spec_model(dut):
         await RisingEdge(dut.clk); await Timer(1, "ns")
         return took is not None
 
+    def close(cdf, N):
+        """Puts one boundary within 4 of the value the decoder holds now, or on it: the comparison's last bits decide."""
+        m = lanes[cur]["model"]; r8 = m.range >> 8; at = []
+        for k in range(N - 1):
+            low = 4 * (N - k - 1); q = max(0, m.value - low) * 2 // r8
+            at += [(k, f) for f in (q, q + 1) if 0 < f < 512 and abs((r8 * f >> 1) + low - m.value) <= 4]
+        if not at:
+            return False
+        k, f = rng.choice(at); c = 32768 - (f << 6 | rng.getrandbits(6))
+        if c <= k + 1 or 32767 - c < N - 1 - k:
+            return False
+        cdf[:N - 1] = sorted(rng.sample(range(1, c), k)) + [c] + sorted(rng.sample(range(c + 1, 32768), N - 2 - k))
+        return True
+
     def request():
         kind = rng.choice([0, 0, 0, 0, 1, 2])
         if kind == 2:
@@ -265,6 +279,8 @@ async def in_turn_vs_spec_model(dut):
         cdf = random_cdf(rng, N)
         if rng.random() < 0.2:                           # the symbols crowd at one end: ranges down to the least there is
             lo = rng.choice([1, 32767 - 40]); cdf[:N - 1] = sorted(rng.sample(range(lo, lo + 40), N - 1))
+        elif rng.random() < 0.3 and close(cdf, N):
+            n["close"] += 1
         if kind == 1:
             cdf[N] = 0
         return kind, N, cdf

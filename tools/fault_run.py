@@ -4,8 +4,6 @@
     python tools/fault_run.py fc_out                             # the bench of tb/runner.py fc_out, 400 faults
     python tools/fault_run.py coef_top --block coef_rd --keep cq_count -n 300
     python tools/fault_run.py fc_out --again                     # the bench was changed: only the faults it missed
-    python tools/fault_run.py cdf_store --lockstep 537943f --deps cdf_map_pkg.sv,cdf_rows.sv,cdf_def.sv --param TPE=2
-                                                                 # tools/lockstep.sh's bench, beside the module as it was there
     python tools/fault_run.py --changed main -j 8                # before a merge: every block of tb/faults/blocks.txt whose
                                                                  # RTL differs from main; names the changed files with no entry
 
@@ -21,8 +19,9 @@ is run. A solver then looks for a difference at the block's ports for every faul
 
 tb/faults/<block>.v, if there is one, is put into the solver's wrapper: `assign ok = ...` restricts the inputs, `assign
 see_<output> = ...` says what of an output counts (write data only with a write). Before the solver's word is taken it is
-asked about CONTROLS faults the bench did catch: were one of them "harmless", the wrapper would be wrong, and the tool stops. Arguments after -- go to the
-environment (NAME=VALUE), as for tb/runner.py. Results: build/faults_<block>[_tag]/ (results.tsv, report.txt).
+asked about CONTROLS faults the bench did catch: were one of them "harmless", the wrapper would be wrong, and the tool stops.
+
+Arguments after -- go to the environment (NAME=VALUE), as for tb/runner.py. Results: build/faults_<block>[_tag]/ (results.tsv, report.txt).
 The RTL's own $fatal checks are not in the netlist (SYNTHESIS is defined): a fault only they would see counts as missed."""
 import argparse, collections, concurrent.futures as cf, json, os, re, shutil, signal, subprocess, sys, time
 from pathlib import Path
@@ -135,8 +134,8 @@ def run_bench(a, env, out, i, limit):
     """One bench run with fault i, killed at its first failed test. (verdict, seconds, first message)"""
     d = out / "run" / str(i); shutil.rmtree(d, ignore_errors=True); d.mkdir(parents=True)
     t = time.time(); msg = ""; failed = False; lines = collections.deque(maxlen=40)
-    p = subprocess.Popen(a.lock_run if a.lockstep else [sys.executable, "tb/runner.py", a.bench] + ([a.module] if a.module else []), cwd=d if a.lockstep else ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, errors="replace", start_new_session=True, env=dict(env, TS_RUN_ONLY="1", TS_TEST_DIR=str(d), MUT=str(i)))
+    p = subprocess.Popen([sys.executable, "tb/runner.py", a.bench] + ([a.module] if a.module else []), cwd=ROOT,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True, env=dict(env, TS_RUN_ONLY="1", TS_TEST_DIR=str(d), MUT=str(i)))
     CHILDREN.add(p); late = []
     def stop():
         try:
@@ -152,7 +151,7 @@ def run_bench(a, env, out, i, limit):
         m = re.search(r"AssertionError: (.*)|(%Error.*|%Fatal.*)", l)
         if m and not msg:
             msg = (m[1] or m[2] or "").strip()[:140]
-        if re.search(r"cocotb\.regression\s+.*\bfailed\b", l) or (a.lockstep and re.search(r"%Error|%Fatal", l)):
+        if re.search(r"cocotb\.regression\s+.*\bfailed\b", l):
             failed = True
         if failed and (msg or "cocotb.regression" not in l):
             break
@@ -393,9 +392,6 @@ def main():
     p.add_argument("--solve-limit", type=float, default=60); p.add_argument("--keep-smt", action="store_true"); p.add_argument("--no-solve", action="store_true")
     p.add_argument("--again", action="store_true", help="same netlist and build, only the faults the bench missed last time")
     p.add_argument("--solve-only", action="store_true", help="no bench run: the solver on the faults missed last time")
-    p.add_argument("--lockstep", metavar="REF", help="the bench is tb/lockstep/ls_<block>.sv, the reference the module at that commit")
-    p.add_argument("--deps", default="", help="with --lockstep: the files of rtl/ it needs"); p.add_argument("--param", action="append", default=[], help="with --lockstep: NAME=VALUE")
-    p.add_argument("--clocks", type=int, default=200000, help="with --lockstep")
     p.add_argument("--ids", help="only these faults, e.g. 3,17"); p.add_argument("--tag", default="")
     a = p.parse_args(argv); a.block = a.block or a.bench; t0 = time.time()
     tag = "faults" + (f"_{a.tag}" if a.tag else "") + (f"_{a.block}" if a.block != a.bench else "")
@@ -405,34 +401,27 @@ def main():
     res = out / "results.tsv"; again = a.again or a.solve_only or bool(a.ids)
     run = lambda **e: subprocess.run([sys.executable, "tb/runner.py", a.bench] + ([a.module] if a.module else []), cwd=ROOT, env=dict(env, **e), capture_output=True, text=True)
     old = {}
-    a.lock_run = [str(ROOT / "build" / "lockstep" / f"{a.block}-{tag}" / "obj" / f"Vls_{a.block}"), "+seed=1", f"+clocks={a.clocks}"]
-    lock = lambda t, *src: subprocess.run(["bash", "tools/lockstep.sh", a.block, a.lockstep, "--clocks", str(a.clocks), *src, *a.deps.split(",")], cwd=ROOT,
-                                          env=dict(env, LOCKSTEP_TAG=t), capture_output=True, text=True)
     if again:
         if not res.exists():
             sys.exit(f"fault_run: no {res}: a full run first")
         old = {int(x[0]): x[1:] for x in (l.split("\t") for l in res.read_text().splitlines())}
     else:
         shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True)
-        if a.lockstep:
-            conf = dict(top=a.block, sources=[str(ROOT / "rtl" / f) for f in [*a.deps.split(","), a.block + ".sv"]], parameters=dict(x.split("=", 1) for x in a.param))
-        else:
-            r = run(TS_SHOW="1")
-            if r.returncode:
-                sys.exit(r.stdout + r.stderr)
-            conf = json.loads(r.stdout.strip().splitlines()[-1])
-            shutil.rmtree(conf["build_dir"], ignore_errors=True)
+        r = run(TS_SHOW="1")
+        if r.returncode:
+            sys.exit(r.stdout + r.stderr)
+        conf = json.loads(r.stdout.strip().splitlines()[-1])
+        shutil.rmtree(conf["build_dir"], ignore_errors=True)
         build_netlist(a, conf, out)
     net = {"TS_NETLIST": f"{a.block}={out / (a.block + '.sv')}"}
     faults = [l for l in (out / "faults.txt").read_text().splitlines() if l.startswith("mutate")]
     t1 = time.time()
     if not again:
         # the RTL itself, in a build of its own; then the netlist
-        rtl = lock(tag + "_rtl") if a.lockstep else run(TS_BUILD_TAG=tag + "_rtl")
-        shutil.rmtree(ROOT / "build" / "lockstep" / f"{a.block}-{tag}_rtl" if a.lockstep else conf["build_dir"] + "_rtl", ignore_errors=True)
+        rtl = run(TS_BUILD_TAG=tag + "_rtl"); shutil.rmtree(conf["build_dir"] + "_rtl", ignore_errors=True)
         if rtl.returncode:
             sys.exit(f"fault_run: the RTL does not pass its bench\n{(rtl.stdout + rtl.stderr)[-2000:]}")
-        r = lock(tag, "--src", net["TS_NETLIST"].split("=", 1)[1]) if a.lockstep else run(TS_BUILD_ONLY="1", **net)
+        r = run(TS_BUILD_ONLY="1", **net)
         if r.returncode:
             sys.exit(f"fault_run: the netlist does not build\n{(r.stdout + r.stderr)[-3000:]}")
     env.update(net); t2 = time.time()
@@ -469,7 +458,7 @@ def main():
     t4 = time.time()
     # ---- the report ----
     n = collections.Counter(x[0] for x in got.values()); s = collections.Counter(x[3] or "not asked" for x in got.values() if x[0] == "passed")
-    L = [f"{a.block} in the bench of {'tb/lockstep/ls_' + a.block if a.lockstep else a.bench}: {len(got)} faults (seed {a.seed}) on {len({primary(f) for f in faults})} source lines: caught {n['failed'] + n['hung'] + n['stopped']} "
+    L = [f"{a.block} in the bench of {a.bench}: {len(got)} faults (seed {a.seed}) on {len({primary(f) for f in faults})} source lines: caught {n['failed'] + n['hung'] + n['stopped']} "
          f"({n['failed']} failed, {n['hung']} hung, {n['stopped']} stopped the simulator), missed {n['passed']}: " + ", ".join(f"{c} {k}" for k, c in s.most_common()),
          f"visible: a difference within {a.depth} clocks of a reset exists. unseen: none in {a.depth} clocks, which is no proof that there is none. harmless: proven."]
     by = collections.defaultdict(list)
