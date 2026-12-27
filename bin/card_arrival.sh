@@ -67,6 +67,7 @@
 # A FAIL ends the run: the stages after it are not run (a card whose rails read wrong is not programmed, a card whose
 # memory fails is not soaked). To run one all the same, name it.
 set -u
+USER=${USER:-$(id -un)}      # cron does not set it
 W=$(cd "$(dirname "$0")/.." && pwd)
 [ $# -ge 1 ] || { echo "usage: card_arrival.sh <card> [jtag|cool|load-memtest|pcie|board|ddr4|decoder|soak|restore|watch ...] [--memtest-bit F] [--decoder-bit F] [--quick] [--bank-gb N] [--soak-minutes N] [--watch-minutes N] [--stop-c N]" >&2; exit 2; }
 card=$1; shift

@@ -28,10 +28,10 @@ want() {  # <alive|gone> name...
 pids() { for i in $(seq 50); do for x in "$@"; do [ -s "$d/$x.pid" ] || { sleep 0.1; continue 2; }; done; return 0; done; echo "WRONG not started: $*"; bad=1; }
 other image; other gate; other synth; other watcher "tools/nightly.sh next-0000000"
 ( cd "$N"; echo $BASHPID > "$d/caller.pid"; while :; do sleep 0.3; done ) &        # a shell of this session in the worktree
-echo "-- started as 'batch.sh nightly' does"
+echo "-- started as 'batch.sh nightly' does; stopped without USER in the environment, as under cron"
 ( cd "$N" && exec setsid nohup "$d/bin/nightly_run.sh" "$N" next-0123abc ) > /dev/null 2>&1 < /dev/null &
 pids image gate synth caller sim1 sim2 orphan watcher
-( cd "$N" && bash "$batch" stop-nightly "a test" ) 2>&1 | sed 's/^/      /'
+( cd "$N" && env -u USER bash "$batch" stop-nightly "a test" ) 2>&1 | sed 's/^/      /'
 want gone sim1 sim2 orphan; want alive image gate synth caller watcher
 [ -e logs/run_ended ] && { echo "WRONG nightly_run.sh went on"; bad=1; }
 echo "-- started by hand in the caller's session"

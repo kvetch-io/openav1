@@ -10,6 +10,7 @@
 # `idle_measure.sh --list` prints what would be stopped and stops nothing. Words after the tag go to card_measure
 # (4K clip ids).
 set -u
+USER=${USER:-$(id -un)}      # cron does not set it
 busy=$(pgrep -u $USER -af "bin/card_measure.s[h]|tools/host/decode.p[y]|fpga/u200/program.s[h]|program.tc[l]" | grep -v "idle_measure" | cut -c1-160)
 [ -z "$busy" ] || { echo "idle_measure: the card is in use, not starting:" >&2; echo "$busy" >&2; exit 1; }
 pids=""

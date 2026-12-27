@@ -27,6 +27,7 @@
 #
 # Every verb prints what it read or did. Nothing here touches the card: measuring a built image is bin/card_measure.sh.
 set -uo pipefail
+USER=${USER:-$(id -un)}                                          # cron does not set it: without it no running nightly was found (2026-12-27)
 R=$HOME/openav1; N=$HOME/openav1-wt-next; here=$(cd "$(dirname "$0")" && pwd)
 # the standing image's options: the one copy. bin/gate.sh reads them (batch.sh standing) and builds its decoder with the
 # same feature parameters (build.sh --print names them), so the gate replays what the card runs (WF-45)
