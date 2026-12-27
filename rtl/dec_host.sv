@@ -659,7 +659,7 @@ module dec_host
     always_ff @(posedge clk) begin
         err_was    <= rst ? '0 : err_in;
         err[9:0]   <= rst ? '0 : (start[1] ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060)))
-                                 | {7'd0, (start[0] || start[1]) && fmt_bad, 2'd0};
+                                 | {start[7] && fmt_bad, 6'd0, (start[0] || start[1]) && fmt_bad, 2'd0};   // a refusal counts each time: sv_err may still be up from the one before
         err[10]    <= !rst && (badw_ev || ovf_ev || (start[1] ? err10_next : err[10]));
         err10_next <= !rst && !start[1] && (err10_next || ((badw_ev || ovf_ev) && !frame_busy));
     end
