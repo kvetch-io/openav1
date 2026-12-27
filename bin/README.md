@@ -7,11 +7,11 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 
 | script | what it does |
 |---|---|
-| `batch.sh status \| add <ref>... \| nightly [CHG-n,..] \| stop-nightly "<why>" \| images <tag> [CHG-n,..] [--mhz N] \| land` | the batch workflow on the integration branch `next` (below): put changes on next, one nightly and one image for the batch, main moves when the nightly passed |
+| `batch.sh status \| add <ref>... \| nightly [CHG-n,..] \| stop-nightly "<why>" \| images <tag> [CHG-n,..] [--card u200\|u250] [--tpe 1\|2] [--mhz N] \| land` | the batch workflow on the integration branch `next` (below): put changes on next, one nightly and one image for the batch, main moves when the nightly passed |
 | `nightly_run.sh <worktree> <tag> [VAR=value ...]` | one run of `tools/nightly.sh` with its ticket (every nightly goes through this) |
 | `nightly_main.sh` | the cron nightly on `origin/main` |
-| `gate.sh` | the gate rung: the whole decoder's netlist under Verilator against six recorded shards; its result, an abort too, is a line in `~/logs/gate-runs.log`, which the Pi's watcher reads |
-| `gate_record.sh <worktree> <gate dir> <build tag> <shard> <in> <out> [VAR=value ...]` | one recorded shard of the gate rung (gate.sh runs the five side by side through `ramq`) |
+| `gate.sh` | the gate rung: the whole decoder's netlist under Verilator against eight recorded shards; its result, an abort too, is a line in `~/logs/gate-runs.log`, which the Pi's watcher reads |
+| `gate_record.sh <worktree> <gate dir> <build tag> <shard> <in> <out> [VAR=value ...]` | one recorded shard of the gate rung (gate.sh runs them side by side through `ramq`) |
 | `blk_gate.sh <block> <test env...>` | netlist replay of one block; its result goes to `~/logs/gate-runs.log` too |
 | `ooc_synth.sh <top> <tag> <worktree>` | out-of-context synthesis of one module for the U200 part |
 | `image.sh <worktree> <tag> [--card u200\|u250] [--design decoder\|memtest] [--size 1080p\|4k] [--te N] [--tpe 1\|2] [--mhz N] [--ring N] [--strategy NAME]` | one image `<card>-<tag>-<commit>` (default the U200's decoder), through `ramq`, with its ticket and its line in `~/logs/u200-builds.log`, the one build log of every card |
@@ -36,7 +36,7 @@ a day, so changes are batched:
    anything on the memory path. It has its own ticket on the Changes board.
 2. `batch.sh add <branch>` puts it on `next` (worktree `~/openav1-wt-next`). More changes join while the batch is open.
 3. `batch.sh nightly CHG-a,CHG-b` runs the one nightly of the batch; `batch.sh images <tag> CHG-a,CHG-b` builds the
-   one image (90 MHz, the standing image's options; `--mhz 80` for a commit whose 90 MHz image did not meet: the
+   one image (the U250 at 90 MHz, the standing image's options; `--card` and `--tpe` for another; `--mhz 80` for a commit whose 90 MHz image did not meet: the
    card's clock does not change clocks per frame, WF-50). The image is not held for the nightly. A batch
    that grows after its nightly started: `batch.sh stop-nightly "<why>"`, `add`, `nightly` again.
 4. `batch.sh land` moves main to next when the nightly of next's commit reads `DONE rc=0` without a FAIL line. An

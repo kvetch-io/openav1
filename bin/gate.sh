@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # gate.sh (2026-11-18; before: pf_gate_chain.sh and seven per-branch copies of it): the gate rung of a change. The whole
 # decoder (dec_host: FBX/FBY 9, TE 1, REF_RING 8, FRAME_WIN 5, FRAME_WIN2 3, and the standing image's feature parameters,
-# SB128 and part) is synthesised out of context, its funcsim netlist is built under Verilator (vgate), and six recorded shards (eight with TPE=2) of up to
+# TPE 2 among them since 2026-12-27, SB128 and part) is synthesised out of context, its funcsim netlist is built under Verilator (vgate), and eight recorded shards (six with TPE=1) of up to
 # 450k cycles are replayed against it: every
 # output of every cycle must equal what the RTL gave. The shards run as the card does: segment map, CDF rows and the
 # motion-field projection read from the areas in DDR.
 #   PFW=<detached worktree at the commit> PFTAG=<name> [PFM=<synth tag>] [CHG=CHG-n] nohup setsid bin/gate.sh &
-# A decoder that is not the standing image's: PFOPTS="<build.sh options>" after the standing ones, e.g. PFOPTS="--tpe 2" (K60-228:
-# one engine that takes two tile columns; two more shards with rows of two columns), with directories of its own so that
+# A decoder that is not the standing image's: PFOPTS="<build.sh options>" after the standing ones, e.g. PFOPTS="--tpe 1"
+# (one tile column an engine, without the two shards of two-column rows), with directories of its own so that
 # the standing decoder's recordings, netlist and Verilator build stay:
-#   PFOPTS="--tpe 2" PFM=tpe2 PFG=~/gate/dec_host9tpe2 BLK=dec_host9tpe2 PFW=... PFTAG=... nohup setsid bin/gate.sh &
+#   PFOPTS="--tpe 1" PFM=tpe1 PFG=~/gate/dec_host9tpe1 BLK=dec_host9tpe1 PFW=... PFTAG=... nohup setsid bin/gate.sh &
 # Verdict and steps in ~/measure1080/pf_gate<PFTAG>.txt (last line PF_GATE_DONE, PF_GATE_FAILED or PF_GATE_ABORT; exit status 0 for
 # the first only); a ticket on the Builds board and a line in ~/logs/gate-runs.log, however the script ends. How:
-#   - the feature parameters (HW8 / RCH2 / PK10 / ITX_UNROLL) are the standing image's: bin/batch.sh holds its options
+#   - the feature parameters (HW8 / RCH2 / PK10 / ITX_UNROLL / TPE) are the standing image's: bin/batch.sh holds its options
 #     (STANDING, printed by 'batch.sh standing'), fpga/u200/build.sh --print names the parameters they set; no copy here
 #     (WF-45, 2026-12-04: until then the gate replayed the default decoder while the card ran RCH2 + PK10 + ITX_UNROLL).
 #     Each recording's ports are counted (tools/gate_vec_census.py): an option that is on must show in at least one
@@ -21,7 +21,7 @@
 #   - Synth 8-7032 (part writes of unequal width, which Vivado can wire to the wrong enables): abort, but for itx2d's memory,
 #     whose write enables are read in the netlist (tools/ram_we_check.py);
 #   - SB128 and the part are the image's too (WF-45, run 26): fpga/u200/build.tcl's 'set sb128' and 'set part' are read
-#     here, so the gate synthesises for the U200 (until then the K26, synth.tcl's default) with SB128 as the image has it;
+#     here, so the gate synthesises for the image's card (until then the K26, synth.tcl's default) with SB128 as the image has it;
 #   - the recordings run against the card-like memory (TS_AXI_LAT=48 TS_AXI_OUT=16): up to 16 reads in flight, which only the
 #     new engine issues, so the netlist replay exercises the outstanding logic;
 #   - harnesses generated WITH --genphase phase (the 2026-11-01 lesson), the IN list must equal the worktree's tools/gate_in_list.txt (else abort);
@@ -65,7 +65,7 @@ echo "decl order clean" >> $L
 VLX=$(dirname "$(readlink -f "${VERILATOR:-$HOME/openav1/toolchain/oss-cad-suite/bin/verilator}")")/../libexec/verilator
 [ -x "$VLX" ] || { echo "ABORT: no $VLX for the netlist build: set VERILATOR to a suite that has it (~/toolchains/tc-20260927/oss-cad-suite/bin/verilator)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 # the decoder's feature parameters: the standing image's (see above). Every one must be a parameter of dec_host here.
-GOPTS=$($BIN/batch.sh standing)${PFOPTS:+ $PFOPTS} && FEAT=$(fpga/u200/build.sh --print $GOPTS | grep -oE "\b(HW8=[12]|(RCH2|PK10|ITX_UNROLL)=1|TPE=2)\b" | tr "\n" " " | sed "s/ $//") \
+GOPTS=$($BIN/batch.sh standing)${PFOPTS:+ $PFOPTS} && GCFG=$(fpga/u200/build.sh --print $GOPTS) && FEAT=$(grep -oE "\b(HW8=[12]|(RCH2|PK10|ITX_UNROLL)=1|TPE=2)\b" <<< "$GCFG" | tr "\n" " " | sed "s/ $//") \
   || { echo "ABORT: cannot read the standing options (bin/batch.sh standing, fpga/u200/build.sh --print)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 GSYN=""; GPAR=""
 NSH=6; case " $FEAT " in *" TPE=2 "*) NSH=8;; esac   # recorded shards (SPECS below)
@@ -73,9 +73,9 @@ for kv in $FEAT; do
   grep -qE "parameter int ${kv%=*}\b" rtl/dec_host.sv || { echo "ABORT: standing option $kv is not a parameter of rtl/dec_host.sv at this commit" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
   GSYN="$GSYN -g $kv"; GPAR="$GPAR --param $kv"
 done
-echo "standing options: $GOPTS -> decoder parameters: ${FEAT:-none}" >> $L
-# SB128 and the part of the image (fpga/u200/build.tcl sets sb128 for every image, cards.txt names the U200's part; read, not copied)
-GSB=$(sed -nE "s/.*\bset sb128 ([01])\b.*/\1/p" fpga/u200/build.tcl | head -1); GPART=$(fpga/u200/card.sh u200 field part)   # the card's line of fpga/u200/cards.txt (build.tcl has had no 'set part' since 2baaac9, AV1-9)
+echo "standing options: $GOPTS" >> $L; echo "the image they build: $GCFG -> decoder parameters here: ${FEAT:-none}" >> $L
+# SB128 and the part of the image (fpga/u200/build.tcl sets sb128 for every image, cards.txt names the card's part; read, not copied)
+GSB=$(sed -nE "s/.*\bset sb128 ([01])\b.*/\1/p" fpga/u200/build.tcl | head -1); GPART=$(fpga/u200/card.sh "$(grep -oE -- "--card [^ ]+" <<< "$GOPTS" | tail -1 | cut -d" " -f2)" field part)   # the card's line of fpga/u200/cards.txt (build.tcl has had no 'set part' since 2baaac9, AV1-9)
 [ -n "$GSB" ] && [ -n "$GPART" ] || { echo "ABORT: cannot read sb128 from fpga/u200/build.tcl or the part from fpga/u200/cards.txt" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "image build: SB128=$GSB part $GPART" >> $L
 # its ticket on the Builds board, closed when the script ends, however it ends (CHG=CHG-n links the change under test)
