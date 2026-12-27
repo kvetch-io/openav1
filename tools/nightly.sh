@@ -215,6 +215,7 @@ run lf_filt_pipe       OK_NEED=luma14:900,luma8:1100,chroma6:900,narrow_hev:2000
 run lf_stream_unit     OK_NEED=filtered:100000,param_sets:32 TS_SEEDS=2,3,7,8,9,10,20,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_stream   # the streaming deblock stage vs lf_model, band by band (seeds 7, 20, 47, 70: samples that depend on the last column's vertical edge)
 run edge_line_unit     OK_NEED=wide:1900,lane:3600,second:2200 python tb/runner.py edge_line        # the unfiltered last-line copy (intra edge reads; LF a row earlier) vs a model
 run ibc_fetch_unit     OK_NEED=half:360,back_to_back:1300,busy_waits:3800 python tb/runner.py ibc_fetch        # the block copy loader vs a plain picture: words, columns, reads a row, requests back to back (K60-255)
+run bench_memory       bash -c 'python3 tools/pages_check.py && echo "OK: {pages: as a dict}" || { echo "%Error: tb/axi_mem.py Pages differs from a dict"; exit 1; }'
 run ref_fetch_unit     OK_NEED=units:400,accept_early:20 python tb/runner.py ref_fetch        # the reference fetch engine vs the model: requests, rows, patch words (in no suite until 2026-11-28)
 run mc_filt_unit       OK_NEED=single:35,avg:15,dist:25,scaled:25,warp:30,pair:20 python tb/runner.py mc_filt          # the motion-compensation filter vs the model: fuzz + back-to-back (overlapped) runs
 # a prediction lane (its own fetch + filter, strip FIFO, run queue, writer) vs the model with the picture in the AXI memory:

@@ -33,7 +33,7 @@ import cdf_map as M
 import obu_parser as op
 import host_regs as HR
 from axil import AxiLite
-from axi_mem import AxiMem
+from axi_mem import AxiMem, Pages
 import gen_stream as G
 
 REGION, STRIDE = 0x80_0000_0000, 0x0100_0000                 # frame buffers: picture, then the state areas at + 0x80_0000
@@ -50,7 +50,7 @@ async def err_up(err):
         await err.value_change
 
 
-class Guard(dict):
+class Guard(Pages):
     """The memory's bytes, with the ranges the host allows the decoder to touch."""
     def __init__(self):
         super().__init__()
@@ -61,6 +61,13 @@ class Guard(dict):
         if self.on and not any(lo <= a < hi for lo, hi in self.wr):
             self.stray_w.append(a)
         super().__setitem__(a, v)
+
+    def put(self, a, data):
+        for i, v in enumerate(data):
+            self[a + i] = v
+
+    def take(self, a, n):
+        return None                                          # every byte read goes through _get, which checks its address
 
 
 def runs(addrs):
@@ -398,7 +405,7 @@ async def bad_then_good(dut):
         def get(a):
             if g.on and not any(lo & ~63 <= a < (hi + 63 & ~63) for lo, hi in g.rd):
                 g.stray_r.append(a)
-            return dict.get(g, a, self.fill)
+            return g.get(a, self.fill)
         return get
     for r in (mem, rf):
         r._get = checked(r)
