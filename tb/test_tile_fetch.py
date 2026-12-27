@@ -2,9 +2,11 @@
 length: none, a few bytes, some hundred, across 4 KB, up to the last byte of the 40-bit space; refused ones too.
 Checked every clock against the ranges alone:
   the bus    an offer stands still until taken; every beat that holds a byte of a tile is asked for once, in order, and no other;
-             nothing after the row is done; `owed` whenever something is under way, and not for long when nothing is
-  a lane     its bytes, each once, in order, still until taken, none in the first 8 clocks; end of stream after the last, not before
-  errors     a read answered with an error ends the lane after the words before it; err_rd and err_len once a lane that has it
+             nothing begun after the row is done; `owed` whenever something is under way, and not for long when nothing is
+  a lane     its bytes, each once, in order, still until taken, none in the first 8 clocks, none after the row is done; end of stream after the last, not before
+  errors     a read answered with an error ends the lane after the words before it; err_rd a clock later
+  registers  three writes a lane in any order, some twice; a lane that lacks one, a length or a range too large, and a write while a row
+             runs, are refused, each with err_reg in its clock, and change nothing
   ends       a tile that takes only some of its bytes; a start with reads of the row before under way; soft resets (the memory then
              forgets its answers, as axi_rd_guard makes it look)
   reuse      as soon as the row is done and `owed` is low the bench fills the tiles' memory with junk: no later read may touch it
@@ -29,9 +31,10 @@ def word(a, junk):
 
 
 class Tile:
-    def __init__(s, addr, n, take):
+    def __init__(s, addr, n, take, lack=None):
         s.addr, s.n, s.take = addr, n, take                   # take: the bytes its engine wants
-        s.bad = n >= LIMIT or addr + n > TOP
+        s.lack = lack                                          # the register the host forgot
+        s.bad = n >= LIMIT or addr + n > TOP or lack is not None
         s.lo = addr & ~7
         s.hi = s.lo if s.bad or n == 0 else (addr + n + 7) & ~7
         s.next, s.got, s.end, s.ends_at = s.lo, 0, 0 if s.bad else n, None      # next: the beat not asked for yet; end: bytes that will come
@@ -42,10 +45,10 @@ class Bench:
         s.d, s.rng, s.t = dut, random.Random(seed), 0
         s.tiles, s.old = [None] * NL, []
         s.bus, s.offer, s.mem, s.p_bad = [], None, MEMS[0], 0.0
-        s.done = s.free = False; s.quiet = s.since = 0
+        s.done, s.free, s.reg_err, s.lanes = True, True, False, 0; s.quiet = s.since = 0
         s.hold = [None] * NL; s.p_take = [1.0] * NL
         s.bad_beat = False
-        s.stat = dict(rows=0, bytes=0, beats=0, refused=0, bus_errors=0, late_beats=0, starts_owed=0, resets=0, junked=0, filled=0)
+        s.stat = dict(rows=0, bytes=0, beats=0, refused=0, writes_refused=0, bus_errors=0, late_beats=0, starts_owed=0, resets=0, junked=0, filled=0)
 
     def place(s, fill):
         """fill: most of them longer than a buffer. Ranges that share no beat, so that a read's address names its lane."""
@@ -64,19 +67,40 @@ class Bench:
                 if all(a + m + 16 <= x or a >= y + 16 for x, y in used): break
                 if r > 0.95: r = 0.5
             used.append((a, a + m))
-            out[l] = Tile(a, n, n + 50 if rng.random() < 0.5 else rng.randint(0, n if n < LIMIT else 0))
+            out[l] = Tile(a, n, n + 50 if rng.random() < 0.5 else rng.randint(0, n if n < LIMIT else 0), rng.randrange(3) if rng.random() < 0.03 else None)
         return out
 
-    async def clock(s, start=None, done=False, rst=False):
+    async def load(s, tiles):
+        """The host writes the registers of a row."""
+        rng = s.rng; w = []
+        for l, x in enumerate(tiles):
+            if x is None:
+                if rng.random() < 0.2: w.append((l, rng.randrange(3), rng.getrandbits(32)))
+                continue
+            v = [(l, 0, x.addr & 0xFFFFFFFF), (l, 1, x.addr >> 32 | rng.getrandbits(24) << 8), (l, 2, x.n)]
+            if x.lack is not None: del v[x.lack]
+            rng.shuffle(v)
+            if x.lack is None and rng.random() < 0.1: w.append((l, rng.randrange(3), rng.getrandbits(32)))      # written wrong, and then again
+            w += v
+        if rng.random() < 0.3:                                                                  # the lanes mixed, each one's order kept
+            by = [[y for y in w if y[0] == l] for l in range(NL)]; w = []
+            while any(by): w.append(rng.choice([q for q in by if q]).pop(0))
+        for y in w:
+            while rng.random() < 0.1: await s.clock()
+            await s.clock(wr=y)
+
+    async def clock(s, start=None, done=False, rst=False, wr=None):
         """One clock: drives, looks, checks."""
         d, rng = s.d, s.rng
         d.start.value = start is not None; d.row_done.value = done; d.rst.value = rst
-        if start is not None:
-            z = [x or Tile(rng.randrange(TOP), rng.randrange(5000), 0) for x in start]          # a lane without a tile: anything
-            s.regs = (sum((x is not None) << l for l, x in enumerate(start)), sum(x.addr << 40 * l for l, x in enumerate(z)), sum(x.n << 32 * l for l, x in enumerate(z)))
-            d.lane_en.value, d.t_addr.value, d.t_len.value = s.regs
-        elif s.since == NL + 1 and rng.random() < 0.5:                                          # the registers may change after they were taken
-            d.lane_en.value, d.t_addr.value, d.t_len.value = rng.getrandbits(NL), rng.getrandbits(40 * NL), rng.getrandbits(32 * NL)
+        if start is not None: s.lanes = sum((x is not None) << l for l, x in enumerate(start))
+        elif s.since > NL + 1: s.lanes = rng.getrandbits(NL)                                    # read only in the clocks after the start
+        d.lane_en.value = s.lanes
+        if wr is None and not rst and (start is not None or not s.done) and rng.random() < 0.02: wr = (rng.randrange(NL), rng.randrange(3), rng.getrandbits(32))
+        d.w_en.value = wr is not None
+        d.w_lane.value, d.w_word.value, d.w_data.value = wr or (rng.randrange(NL), rng.randrange(4), rng.getrandbits(32))
+        refused = wr is not None and (start is not None or not s.done)
+        s.stat["writes_refused"] += refused
         pa, pr, lat = s.mem
         ar = rng.random() < pa
         r = bool(s.bus) and s.bus[0][3] <= s.t and rng.random() < pr
@@ -108,7 +132,8 @@ class Bench:
         # the lanes
         v, eos, data = int(d.in_valid.value), int(d.in_eos.value), int(d.in_data.value)
         for l, x in enumerate(s.tiles):
-            if not v >> l & 1:
+            if s.done: assert not (v | eos) >> l & 1, f"lane {l} gives something with no row running"
+            elif not v >> l & 1:
                 assert s.hold[l] is None, f"lane {l}: a byte withdrawn"
             elif x is None or start is not None: assert start is not None or x is not None, f"lane {l} has no tile and gives a byte"
             else:
@@ -124,13 +149,15 @@ class Bench:
         assert int(d.err_rd.value) == s.bad_beat, f"err_rd {int(d.err_rd.value)}, a bad beat for a lane a clock ago: {s.bad_beat}"
         s.bad_beat = False
         x = s.tiles[s.since - 2] if 2 <= s.since < NL + 2 else None                             # the lanes are read one a clock
-        assert int(d.err_len.value) == (x is not None and x.bad), f"err_len {int(d.err_len.value)} in clock {s.since}"
+        due = s.reg_err or (x is not None and x.bad and not s.done)
+        assert int(d.err_reg.value) == due, f"err_reg {int(d.err_reg.value)} in clock {s.since}"
+        s.reg_err = refused and not rst
         # what this clock's edge does
         if r:
             x = next((x for x in s.tiles if x and row == s.stat["rows"] and x.lo <= beat < x.hi), None)
             if x is None: s.stat["late_beats"] += 1
             s.stat["beats"] += 1
-            if bad and x is not None and x.end == x.n and start is None and not rst:
+            if bad and x is not None and x.end == x.n and start is None and not rst and not done and not s.done:
                 x.end = max(0, beat - x.addr); x.n = -1; s.bad_beat = True; s.stat["bus_errors"] += 1
             burst[1] += 8; burst[2] -= 1
             if burst[2] == 0: s.bus.pop(0)
@@ -146,8 +173,9 @@ class Bench:
             s.offer_row = -1
         if done:
             s.done = True
+            s.hold = [None] * NL
             for x in s.tiles:
-                if x: x.take += rng.choice([0, 4, 150, 150])    # the arithmetic decoder goes on filling its window (4 bytes; 150 frees room for a line)
+                if x: x.take += 1000                                                            # the arithmetic decoder goes on asking
         if s.done and not owed and start is None and not done and not s.free: s.free = True; s.stat["junked"] += 1
         if rst:
             s.bus, s.offer, s.tiles, s.hold, s.done, s.free = [], None, [None] * NL, [None] * NL, True, True; s.stat["resets"] += 1
@@ -168,7 +196,12 @@ async def rows(dut):
         s.p_take = [rng.choice([1, 0.3, 0.07, rng.uniform(0.05, 1)]) for _ in range(NL)]
         fill = rng.random() < 0.1
         if fill: s.p_take = [0] * NL; s.p_bad = 0; s.mem = MEMS[rng.choice([0, 2])]
-        await s.clock(start=s.place(fill))
+        row = s.place(fill)
+        if s.done: await s.load(row)
+        else:                                                                                   # a start in the middle of a row: no register could be written
+            for x in row:
+                if x: x.lack, x.bad, x.hi, x.next, x.end = 3, True, x.lo, x.lo, 0
+        await s.clock(start=row)
         cut = rng.randrange(400) if rng.random() < 0.15 else None                              # a reset, or a start, in the middle of it
         t0 = s.t
         if fill:
@@ -193,9 +226,37 @@ async def rows(dut):
             continue
         await s.clock(); await s.clock()
         await s.clock(done=True)
-        for _ in range(rng.choice([0, 3, 50, 300, 1000])):
+        for _ in range(rng.choice([0, 0, 3, 50, 1000])):
             await s.clock()
             if s.free and rng.random() < 0.1: break
     st = s.stat
-    assert all(st[k] > n // 50 for k in ("refused", "bus_errors", "late_beats", "starts_owed", "resets", "junked", "filled")), st
+    assert all(st[k] > n // 50 for k in ("refused", "writes_refused", "bus_errors", "late_beats", "starts_owed", "resets", "junked", "filled")), st
     dut._log.info(f"OK: {st}")
+
+
+@cocotb.test(skip="TF_TRACE" not in os.environ)
+async def trace(dut):
+    """TF_TRACE=<byte trace of tb/byte_probe.sv>,<bytes>: its first tile's bytes, each wanted at its clock or as late as the ones before
+    it were, from a memory of TF_LAT clocks: the clocks lost, against tools/tile_bytes.py rtl's sum for the same."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import tile_bytes
+    f, n = os.environ["TF_TRACE"].split(",")
+    t, lat, wb = tile_bytes.tiles(f)[0][:int(n)], int(os.environ.get("TF_LAT", "1000")), int(os.environ.get("TF_WORD", "8"))
+    s = Bench(dut, 1); s.p_take = [0] * NL; s.mem = (1, 1, lat)
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    await RisingEdge(dut.clk); await Timer(1, "ns")
+    for _ in range(2): await s.clock(rst=True)
+    x = Tile(1 << 20, len(t), len(t)); row = [x] + [None] * (NL - 1)
+    await s.load(row); await s.clock(start=row)
+    t0 = s.t; late = first = 0
+    while x.got < x.n:
+        i = x.got; s.p_take[0] = 1 if s.t - t0 >= t[i] + late else 0
+        at = s.t - t0
+        await s.clock()
+        if x.got > i and at > t[i] + late:
+            late = at - t[i]
+            if i == 0: first = late
+    want = tile_bytes.replay_rtl(t, lat, 8 * BUFW, wb)
+    dut._log.info(f"OK: {{'trace_bytes': {x.n}, 'latency': {lat}, 'first': {first}, 'lost': {late - first}, 'model_first': {want[0]}, 'model_lost': {want[1]}}}")
+    assert abs(late - first - want[1]) <= 20 + 0.02 * want[1], "the model of tools/tile_bytes.py is not this block"

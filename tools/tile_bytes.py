@@ -3,6 +3,7 @@
 (K60-121, docs/tile-bytes.md). Reads byte traces of tb/byte_probe.sv (BYTE_PROBE=1).
 
   tile_bytes.py rate <trace> ...            the most bytes taken in any window of 16 .. 65536 clocks
+  tile_bytes.py rtl <trace> ... [--lat ..] [--buf ..] [--word 8,4]     the same as rtl/tile_fetch.sv does it, an output register of 8 (or 4) bytes a lane
   tile_bytes.py buf <trace> ... [--lat 40,120,240,480,1000] [--buf 128,256,512,1024,2048] [--burst 64]
                                             clocks a tile gets longer, by a replay
 
@@ -57,13 +58,50 @@ def replay(t, lat, buf, burst):
     return first, late - first, stops, longest
 
 
+def replay_rtl(t, lat, buf, wb, addr=0):
+    """The same through rtl/tile_fetch.sv as it works, for one lane: 8-byte words, a line (to its end in memory) asked for when 8
+    words are free, a word free when the last of its pieces of wb bytes is taken out, the next piece two clocks after the last
+    byte of the one before. lat: from the address on the bus to its first beat, a beat a clock. (first wait, clocks lost after it)"""
+    n, words, late, first = len(t), buf // 8, 0, 0
+    off = addr & 7
+    total = (off + n + 7) // 8
+    free_at, come = [], []                                    # word k: when it left the buffer; when it was written
+    asked, port, bus = 0, 0, 0
+    at = -10**9                                               # when the last byte before was taken
+    i = 0
+    while i < n:
+        w = (off + i) // 8
+        while w >= len(come):                                 # ask for lines until the word is on its way
+            line = min(8 - ((addr >> 3) + asked) % 8, total - asked)
+            room = asked - (words - 8)                        # so many words must have left before
+            ask = max(port, free_at[room - 1] + 1 if room > 0 else 0)
+            port = ask + 2
+            for b in range(line):
+                bus = max(bus + 1, ask + lat + b); come.append(bus)
+            asked += line
+        have = max(come[w] + 1, at + 1)                       # read out of the buffer in this clock at the earliest
+        if off + i + (wb - (off + i) % wb) >= 8 * (w + 1) or i + (wb - (off + i) % wb) >= n:
+            free_at.append(have)
+        ready = have + 2
+        for i in range(i, min(n, i + wb - (off + i) % wb)):
+            if ready > t[i] + late:
+                late += ready - t[i] - late
+                if i == 0:
+                    first = late
+            at = t[i] + late
+            ready = at + 1
+        i += 1
+    return first, late - first
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("rate", "buf"))
+    ap.add_argument("what", choices=("rate", "buf", "rtl"))
     ap.add_argument("trace", nargs="+")
     ap.add_argument("--lat", default="40,120,240,480,1000")
     ap.add_argument("--buf", default="128,256,512,1024,2048")
     ap.add_argument("--burst", type=int, default=64)
+    ap.add_argument("--word", default="8", help="rtl: bytes a lane's output register holds; 8 is the block, 4 the variant that was measured and not taken")
     a = ap.parse_args()
     for f in a.trace:
         ts = tiles(f)
@@ -75,6 +113,12 @@ if __name__ == "__main__":
             for w in (16, 32, 64, 128, 256, 512, 1024, 4096, 16384, 65536):
                 r = rate(ts, w)
                 print(f"  {w:6} clocks: at most {r:6} bytes, {r / w:.3f} a clock")
+            continue
+        if a.what == "rtl":
+            for lat in map(int, a.lat.split(",")):
+                for b in map(int, a.buf.split(",")):
+                    x = {wb: sum(replay_rtl(t, lat, b, wb, 5 * k)[1] for k, t in enumerate(ts)) for wb in map(int, a.word.split(","))}
+                    print(f"  latency {lat:5}, {b} bytes: " + "  ".join(f"{8 * wb}-bit words {v} ({100 * v / nc:.3f} %)" for wb, v in x.items()))
             continue
         for lat in map(int, a.lat.split(",")):
             row = []

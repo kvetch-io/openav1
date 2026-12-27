@@ -93,7 +93,11 @@ For lane *l*, at 0x800 + 0x10 *l* (free today):
 | +8 | `TILE_LEN` | bytes; 0 is a tile without bytes |
 
 - The host puts the whole temporal unit into DRAM and points into it. Nothing is copied or aligned.
-- Order: bytes in DRAM, registers, START. The decoder takes address and length at START.
+- Order: bytes in DRAM, registers, START.
+- **The registers are the counters.** `tile_fetch` holds them and counts in them, so there is no second copy. They are write only (a read gives 0), START
+  uses them up, and every row needs all three words of each of its lanes again. A lane without them gets no bytes.
+- **A write while a row runs is refused** and sets ERR bit 10; nothing of the running row changes. That is a comparison of the state and one gate a
+  write, so no assertion instead.
 - One tile a lane and START. Eight columns are eight lanes, paired by size as today (`lanes_of`, `LANE_ORDER`). Four tile rows are four
   STARTs; the registers of a row are written after the row before is done.
 - `eos` goes: the length says where a tile ends.
@@ -109,7 +113,7 @@ For lane *l*, at 0x800 + 0x10 *l* (free today):
 
 ## 3. The buffer
 
-- One memory of 256 x 64 bits, one write and one read port, 32 words a lane, and an 8-byte output word a lane. Four engines read
+- One memory of 256 x 64 bits, one write and one read port, 32 words a lane, and an 8-byte output word a lane (`BUFW` words a lane is a parameter). Four engines read
   at most four bytes a clock together, one word every two clocks.
 - 16,384 bits instead of 8 x 1,024 x 34 = 278,528. That is 0.1 % of the decoder's 276.7 Mbit: welcome, no reason by itself.
 
@@ -121,10 +125,11 @@ For lane *l*, at 0x800 + 0x10 *l* (free today):
 | tile needs fewer | the rest is not asked for; what is under way is thrown away at the next START |
 | length past the host's buffer | the hardware cannot know. The parser checks sizes against the OBU, as today. The hardware reads the given range and nothing else |
 | what "the given range" is | the 8-byte beats that hold it: up to 7 bytes beside it on either side, never in another 4 KB page |
-| length of 64 MB or more, or a range past the 40-bit address | refused: no read, the tile gets no bytes, ERR bit 10 |
+| length of 64 MB or more, a range past the 40-bit address, or a register of the lane not written since the last START | refused: no read, the tile gets no bytes, ERR bit 10 |
+| a register written while a row runs | not taken, ERR bit 10; the row goes on unharmed |
 | read error on the bus | the lane's stream ends with the last whole word before it, so tile and frame end; **new** ERR bit 11, also in STATUS bit 2. It counts for bytes read ahead too, which the tile might not have needed |
 | soft reset, abort | `axi_rd_guard` throws away what is owed; "tile reads owed" stays 1 until then |
-| START with reads of the row before owed | they are counted at START, and that many bursts are thrown away |
+| reads owed when the row is done | they are counted then, and that many bursts are thrown away, across the next START too |
 
 - ERR bit 10 is "FIFO overflow or partial write" today. Neither can happen any more, so the bit gets the new meaning. All other causes stay.
 - One hang of [damaged-streams.md](damaged-streams.md) disappears: bytes missing and no end of stream. A missing tile still hangs until the soft reset.
@@ -155,10 +160,20 @@ K60-249 (pushing from C) is then not needed.
 - **Card:** at most the lateness above: 1.0 % of the set's clocks, 8 of its 100 frames over 5.5 M. What stays is one latency a tile row, and the DMA of
   the bytes if it is not done while the frame before decodes. How long that DMA takes was not measured.
 - **Chip:** no clocks against today's figures; the simulations feed the bytes in time already. It removes work the chip's CPU could not do.
-- **Gates:** `tile_fetch` for eight lanes is 19,000 NAND2 with 1,463 flip-flops (synthesised alone, Nangate45, e8bcb71), more than the 5,000 to 15,000
-  this note first estimated for everything. The host's registers add 576 flip-flops, and today's FIFOs go (about 490); neither is synthesised. About
-  0.3 % of the decoder's 7.9 million.
-- **The chip's clock:** `tile_fetch` alone needs 1.26 ns (the same run, before repair), against 2.30 for the decoder.
+- **Gates** of `tile_fetch`, eight lanes, registers included (synthesised alone, Nangate45, before buffers are inserted): 19,700 NAND2, 1,490 flip-flops.
+  What the decoder gains or loses in all, with today's FIFOs and push registers gone, is known when `dec_host` is synthesised (step 3).
+- **Where they are** (an earlier version of the block, 20,850 NAND2 with the buffers): address and length counters 25 %, the lanes' output words 20 %, gates shared
+  by several parts 25 %, small state and control 16 %, pointers 7 %, byte select 4 %, the queue of lanes 4 %.
+- **Output words of 32 bits** instead of 64 (measured, not taken): 17,500 NAND2, 1,225 flip-flops. The two clocks between two words then come twice as often, and
+  the upper half of a word keeps its place in the buffer longer. `tools/tile_bytes.py rtl`, clocks lost in the two whole 4K frames
+  (11.1 and 5.3 million clocks), an upper bound:
+
+  | latency | 64 bits | 32 bits |
+  |---:|---:|---:|
+  | 1,000 | 201 / 262 | 392 / 499 |
+  | 2,000 | 201 / 470 | 392 / 988 |
+
+- **The chip's clock:** `tile_fetch` alone needs 1.33 ns (the same run), against 2.30 for the decoder.
 - **SRAM:** 262 kbit less (arithmetic).
 
 ## Open
