@@ -100,6 +100,26 @@ def check_row(sizes, te, tpe, rng):
         assert sorted(order) == list(range(te * tpe)) and [l for l in order if l in lanes] == lanes, (order, lanes)
 
 
+def check_read_regs(te, tpe, rng):
+    """tile_row_regs: every tile's address and length at the lane that has its columns, nothing written twice, bad ranges refused."""
+    n = rng.randint(1, te * tpe)
+    edges = sorted(rng.sample(range(1, 400), n + 1))
+    cols = list(zip(edges, edges[1:]))
+    spans = [(rng.choice((rng.getrandbits(40) - 5000, rng.randrange(9), (1 << 40) - 5000)) % (1 << 40), rng.choice((0, 1, rng.randint(1, 5000)))) for _ in range(n)]
+    lanes, seq = HR.tile_row_regs(cols, spans, te, tpe)
+    reg = dict(seq)
+    assert len(reg) == len(seq) and lanes == HR.lanes_of([b for _, b in spans], te, tpe)
+    base = 0x300 if tpe > 1 else 0x060
+    for l, (s, e), (a, b) in zip(lanes, cols, spans):
+        assert reg[base + 4 * l] == e << 16 | s
+        assert (reg[0x804 + 16 * l] << 32 | reg[0x800 + 16 * l], reg[0x808 + 16 * l]) == (a, b), (l, a, b)
+    assert reg[0x038] == sum(1 << l for l in lanes) and sum(0x800 <= a < 0x880 for a in reg) == 3 * n
+    for bad in ((0, 1 << 26), ((1 << 40) - 3, 4), (-8, 4)):
+        try: HR.tile_row_regs(cols[:1], [bad], te, tpe)
+        except HR.HostError: continue
+        raise AssertionError(f"a tile at {bad} was not refused")
+
+
 def check_cfg():
     """identify() and window_ok by CFG alone: an image of four engines takes four columns with CFG[31:28] = 0, eight with 1."""
     hdr = SimpleNamespace(BitDepth=8, use_128x128_superblock=1, NumPlanes=3, subsampling_x=1, subsampling_y=1, allow_intrabc=0,
@@ -133,6 +153,8 @@ def main():
         setattr(HR, f, lambda *a, **k: {})
     HR.pack = lambda fields, vals: 0
     n_lanes = n_rows = 0
+    for te, tpe in itertools.product((1, 2, 3, 4), (1, 2)):
+        for _ in range(500): check_read_regs(te, tpe, rng)
     for te, tpe in itertools.product((1, 2, 3, 4), (1, 2)):
         for n in range(1, te * tpe + 1):
             for k in range(400):

@@ -263,6 +263,9 @@ run frame_state_w_unit    FSW_SEED=1 python tb/runner.py frame_state_w          
 run frame_state_w_unit128 SB128=1 FSW_SEED=2 python tb/runner.py frame_state_w
 run pic_flush_unit     PF_N=300 PF_RESETS=800 TS_BUILD_TAG=n1 python tb/runner.py pic_flush test_pic_flush   # every byte of random pictures, slow memories, error answers, soft resets (K60-263)
 run pic_flush_8bit     PF_PK10=0 PF_SB128=1 PF_N=150 PF_RESETS=300 TS_BUILD_TAG=n2 python tb/runner.py pic_flush test_pic_flush   # the build without packed pictures, 128-line rows
+# the tiles' bytes from DRAM (K60-121, docs/tile-bytes.md; not in the decoder yet): every byte, every read, errors, resets, the buffer given back
+run tile_fetch_unit    OK_NEED=bytes:150000,bus_errors:200,starts_owed:20,resets:10,junked:100 TS_BUILD_TAG=n1 python tb/runner.py tile_fetch test_tile_fetch
+run tile_fetch_4lanes  OK_NEED=bytes:70000,bus_errors:80 TF_NL=4 TF_BUFW=64 TF_SEED=2 TS_BUILD_TAG=n2 python tb/runner.py tile_fetch test_tile_fetch
 run axi_rd_guard_unit  python tb/runner.py axi_rd_guard test_axi_rd_guard   # reads offered or in flight at a soft reset (AV1-21)
 run ibc_valid_unit     python tb/runner.py ibc_valid test_ibc_valid   # the block copy vector's rule against the specification's text (AV1-21)
 # TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-231: 45,459, 308,399 and, inter, 1,901,475; K60-41: 53,884, 348,723, 2,460,038)

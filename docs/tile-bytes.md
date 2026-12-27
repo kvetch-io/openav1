@@ -1,6 +1,7 @@
 # The decoder reads its tile bytes from DRAM (K60-121)
 
-Design note, 2026-12-27. **Nothing here is built.** Today the host's CPU pushes a tile's bytes, four at a time, through a register
+2026-12-27: design A is chosen, for batch 34. **Built: `rtl/tile_fetch.sv` with its bench, and the host's register function (steps 1 and 2 of
+section 5). Not in the decoder yet.** Today the host's CPU pushes a tile's bytes, four at a time, through a register
 into a 4 KB FIFO a lane. In a chip nobody should do that: the largest frame of our set holds 1.33 MB, 333,000 register writes in
 one frame time.
 
@@ -97,8 +98,8 @@ For lane *l*, at 0x800 + 0x10 *l* (free today):
 
 ## 2. The port
 
-- A mux between `dec_top`'s reads and the guard (`axi_rd_guard`) of `m_axi`, like `rf_axi_mux`: a FIFO remembers whose burst comes next.
-  Tile bytes go first; their bursts are 8 beats at most, one 64-byte line.
+- `rtl/rf_axi_mux.sv`, the mux the reference ports had, between `dec_top`'s reads and the guard (`axi_rd_guard`) of `m_axi`. The two sides take
+  turns, and it has a register stage towards the guard. A tile burst is 8 beats at most, one 64-byte line.
 - It cannot lock up: the loader takes every beat, and projection and tile bytes ask only for what they have room for.
 - The one-owner rule between loader and projection inside `dec_top` stays as it is.
 
@@ -117,7 +118,7 @@ For lane *l*, at 0x800 + 0x10 *l* (free today):
 | length past the host's buffer | the hardware cannot know. The parser checks sizes against the OBU, as today. The hardware reads the given range and nothing else |
 | what "the given range" is | the 8-byte beats that hold it: up to 7 bytes beside it on either side, never in another 4 KB page |
 | length of 64 MB or more, or a range past the 40-bit address | refused: no read, the tile gets no bytes, ERR bit 10 |
-| read error on the bus | the lane's stream ends there, so tile and frame end; **new** ERR bit 11, also in STATUS bit 2 |
+| read error on the bus | the lane's stream ends with the last whole word before it, so tile and frame end; **new** ERR bit 11, also in STATUS bit 2. It counts for bytes read ahead too, which the tile might not have needed |
 | soft reset, abort | `axi_rd_guard` throws away what is owed; "tile reads owed" stays 1 until then |
 | START with reads of the row before owed | they are counted at START, and that many bursts are thrown away |
 

@@ -242,6 +242,7 @@ def pace_frame(rows):
 R_TILE_ENG, R_TILE_COL, R_TILE_FIFO = 0x038, 0x060, 0x070      # tile engines: mask, columns per engine (+4e), FIFO status per engine (+4e)
 R_LANE_COL, R_LANE_FIFO, R_LANE_ORDER = 0x300, 0x320, 0x340    # the same per lane where an engine takes two columns (CFG[31:28] = 1), and the lanes' order
 CTRL_ENG_SHIFT, CTRL_ENG_MASK = 24, 7 << 24                     # CTRL[26:24]: the lane DATA1 / DATA4 push to (an engine where each takes one column)
+R_TILE_RD, TILE_LEN_MAX = 0x800, (1 << 26) - 1   # + 0x10 per lane: address low, high, length of its tile in DRAM (rtl/tile_fetch.sv, K60-121; no image has them yet)
 R_DATA1, R_DATA4, R_DEF_ADDR = 0x01C, 0x020, 0x02C
 R_DMA_CFG, R_DMA_STATUS, R_DMA_BEATS, R_DMA_PLANE = 0x180, 0x188, 0x18C, 0x190   # + 0x10 per plane
 DMA_BUSY, DMA_ERR, DMA_FLUSH_BUSY = 1, 4, 8
@@ -519,6 +520,19 @@ def lane_regs(cols, lanes, te, tpe):
         order = list(lanes) + [l for l in range(te * tpe) if l not in lanes]
         seq.append((R_LANE_ORDER, sum(l << (4 * p) for p, l in enumerate(order))))
     return seq + [(R_TILE_ENG, sum(1 << l for l in lanes))]
+
+
+def tile_row_regs(cols, spans, te, tpe):
+    """A tile row whose bytes the decoder reads itself (docs/tile-bytes.md): cols as lane_regs has them, spans = [(address,
+    bytes), ...] of the tiles in DRAM, any byte address, from left to right. Returns (the lanes, the register writes); START_TILE
+    comes after them. For hardware, benches and host software alike."""
+    lanes = lanes_of([n for _, n in spans], te, tpe)
+    seq = lane_regs(cols, lanes, te, tpe)
+    for l, (a, n) in zip(lanes, spans, strict=True):
+        if not (0 <= n <= TILE_LEN_MAX and 0 <= a and a + n <= 1 << 40):
+            raise HostError(f"a tile of {n} bytes at 0x{a:x}: past the 40-bit address or longer than {TILE_LEN_MAX}")
+        seq += [(R_TILE_RD + 16 * l, a & 0xFFFFFFFF), (R_TILE_RD + 16 * l + 4, a >> 32), (R_TILE_RD + 16 * l + 8, n)]
+    return lanes, seq
 
 
 def sv_regs(cdf_base, engine):
