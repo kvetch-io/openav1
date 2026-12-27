@@ -22,7 +22,7 @@ async def lf_filt_vs_model(dut):
     chroma_only = os.environ.get("LF_CHROMA_ONLY", "0") == "1"      # the LUMA = 0 build: chroma lines only
     dut.clk.value = 0; dut.ce.value = 0
     for it in range(iters):
-        bd = rng.choice([8, 10, 12])
+        bd = rng.choice([8, 10, 10])
         mx = (1 << bd) - 1
         chroma = True if chroma_only else rng.random() < 0.35
         fsize = rng.choice([4, 8]) if chroma else rng.choice([4, 8, 16])

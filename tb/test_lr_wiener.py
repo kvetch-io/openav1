@@ -43,7 +43,7 @@ async def lr_wiener_vs_model(dut):
                 seen[0] += 1
     cocotb.start_soon(monitor())
     for it in range(iters):
-        bd = rng.choice([8, 10, 12]); mx = (1 << bd) - 1
+        bd = rng.choice([8, 10, 10]); mx = (1 << bd) - 1
         W = rng.choice([16, 24, 64, 136]); H = rng.choice([8, 16, 72, 136])
         base = rng.randint(0, mx); nz = rng.choice([2, 8, 40, 300]) << (bd - 8)
         mk = lambda: [[max(0, min(mx, base + rng.randint(-nz, nz))) for _ in range(W)] for _ in range(H)]

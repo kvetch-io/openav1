@@ -182,7 +182,7 @@ run frame_mem_unit     FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=1 python tb/runner.py 
 run frame_mem_model    FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=3 python tb/runner.py frame_mem test_frame_mem_uram
 run cdef_stream_unit   OK_NEED=changed:90000,chroma_runs:8 TS_IVF="$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf" python tb/runner.py cdef_stream   # the streaming CDEF stage (luma) vs cdef_model, band by band
 run cdef_stream_inter  OK_NEED=changed:140000,skipped8:900 TS_CDEF_VEC="$PWD/tb/vectors/cdef_stream_inter" python tb/runner.py cdef_stream   # six inter frames of our own streams (tools/gen_filter_vectors.py): unfiltered blocks
-run cdef_stream_fmt    OK_NEED=changed:24000,chroma_runs:14,dark_frames:1 TS_SEEDS=3,23,25,43,35 TS_W=128 TS_H=96 python tb/runner.py cdef_stream   # generated 4:4:4 and 4:2:2 frames where CDEF changes the chroma planes (8 / 10 / 12 bit)
+run cdef_stream_fmt    OK_NEED=changed:24000,chroma_runs:14,dark_frames:1 TS_SEEDS=3,23,25,43,35 TS_W=128 TS_H=96 python tb/runner.py cdef_stream   # generated 4:4:4 and 4:2:2 frames where CDEF changes the chroma planes (8 / 10 bit)
 run cdef_stream_nl4  OK_NEED=changed:16000,chroma_runs:14 CDEF_NL=4 TS_SEEDS=3,23,25,43,35 TS_W=128 TS_H=96 python tb/runner.py cdef_stream   # the chroma planes' 4-lane build (K60-146): 4:2:2 at full rate, 4:4:4 lines in two halves
 run cdef_stream_444   OK_NEED=changed:17000,chroma_runs:12 CDEF_NL=4 TS_FMT=444 TS_SEEDS=3,5,8,11,23 TS_W=132 TS_H=100 python tb/runner.py cdef_stream   # the same on 4:4:4 frames only (33 4x4 columns: a right half outside the plane)
 run cdef_stream_real4 OK_NEED=changed:19000,chroma_runs:6 CDEF_NL=4 TS_IVF="$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/screen_8bit.ivf" python tb/runner.py cdef_stream   # 4:2:0 chroma of real streams
@@ -318,8 +318,7 @@ run dec_host_inter_bd10 TS_NEED=bd10:8,inter:7,obmc:5 FBX=10 FBY=10 ITX_LANES=2 
 # (packed planes, the beats of every packed request counted) at four and eight words; the lane; then the card's form:
 # _bd10_pk10 the packed flush read back by the host (intra), _inter_bd10_pk10 flushed packed and fetched back as
 # references, _pk10_rate the same with a channel per fetcher, HW8 and the controller's packed rate (1.16 beats a clock
-# at 90 MHz), _gen_pk10 one-frame streams of 8 / 10 / 12 bits in a PK10 build (seed 7: 10-bit, 17: 12-bit, which stays
-# 16-bit samples), _inter_pk10 the 8-bit inter streams in a PK10 build (nothing packed)
+# at 90 MHz), _gen_pk10 one-frame streams of 8 and 10 bits in a PK10 build, _inter_pk10 the 8-bit inter streams in a PK10 build (nothing packed)
 run ref_fetch_pk10     OK_NEED=units:400,accept_early:20 PK10=1 RF_ITERS=600 python tb/runner.py ref_fetch
 run ref_fetch_pk10_hw8 OK_NEED=units:400,accept_early:20 PK10=1 HW8=2 RF_ITERS=600 python tb/runner.py ref_fetch
 run mc_lane_pk10       OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10,bd10:9 PK10=1 python tb/runner.py mc_lane
@@ -333,8 +332,8 @@ run dec_host_gen_pk10  TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 PK10=1 
 run dec_host_inter_bd10_pk10_rch2_unroll TS_NEED=bd10:11,inter:9,obmc:9,compound:31,wedge:8,diffwtd:4,distance:7 PK10=1 RCH2=1 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf,$ARGON/test1493.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_pk10 TS_NEED=inter:8,obmc:35,restored:15 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # git's list, not the directory's: a stream that is gone from the disk is a missing input, not a shorter corpus
-# (big_sb128_tiles has two tile columns: dec_host_tilecols)
-IVFS=$(git ls-files 'streams/synth/*.ivf' 'streams/synth2/*.ivf' | grep -v big_sb128_tiles | sed "s#^#$PWD/#" | paste -sd,)
+# (big_sb128_tiles has two tile columns: dec_host_tilecols; c420_12bit is refused: dec_host_bad_12bit)
+IVFS=$(git ls-files 'streams/synth/*.ivf' 'streams/synth2/*.ivf' | grep -v 'big_sb128_tiles\|c420_12bit' | sed "s#^#$PWD/#" | paste -sd,)
 # the corpus, model-free: the RTL alone decodes every stream and its final picture (fb2) is compared with dav1d's
 runsh corpus_full_rtl  TS_NEED=palette:300,cfl:130,filter_intra:1300,tx64:160,qmatrix:2500,bd10:6,wiener:25,sgr:6,cdef:300 SHARDS=8 TS_NOMODEL=1 TS_IVF="$IVFS" python tb/runner.py dec_top
 # Argon feature streams (intra block copy, super-resolution, re-shown frames)
@@ -460,7 +459,7 @@ runsh dec_host_segband    TS_NEED=seg_temporal:7,sb128:5,tile_cols:10 FBX=10 FBY
 runsh dec_host_segband_slow TS_NEED=seg_temporal:4,wait_band:1000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_SEG_SLOW=4000 TS_IVF="$SEGS/seg_tall_nomf_8bit.ivf@0-2,$SEGS/seg_tall_nomf_8bit.ivf@2-4,$SEGS/seg_tall_nomf_8bit.ivf@4-6,$SEGS/seg_tall_nomf_8bit.ivf@6-" python tb/runner.py dec_host test_dec_host_inter
 # Two tile engines of two tile columns each (K60-226, K60-227, 2026-12-24): four columns on the lanes the host's
 # pairing by size gives them; bytes, columns, order and the saved CDFs a lane each.
-# _gen: 12-bit, palettes and loop restoration, with two-word byte FIFOs (FIFO_LW=1) so that the engines run dry: an end
+# _gen: 10-bit, palettes and loop restoration, with two-word byte FIFOs (FIFO_LW=1) so that the engines run dry: an end
 # of stream given to a wrong lane shows only then (with 1024 words the planted fault passed). The tile row then stands
 # still: TS_IDLE_MAX (loops of 64 clocks without a freed FIFO word) and TS_DONE_MAX (status reads of 256 clocks after the
 # last byte) name it within minutes, where the defaults (6.4 M and 512 M clocks) outlast the step's time (K60-228).

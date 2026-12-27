@@ -1,5 +1,5 @@
 """Fuzz rtl/lr_sgr_ab.sv (a2 / b2 of a self-guided box position, four clocks) against lr_model.LoopRestoration.sgr_ab:
-boxes of 25 or 9 random samples (flat, noisy, extreme: all the ranges of z), every parameter set's s, 8 / 10 / 12 bit,
+boxes of 25 or 9 random samples (flat, noisy, extreme: all the ranges of z), every parameter set's s, 8 / 10 bit,
 positions back to back and with gaps.
 Env: SA_ITERS (default 20000), SA_SEED."""
 import os
@@ -40,7 +40,7 @@ async def lr_sgr_ab_vs_model(dut):
         if it % 500 == 0:                                    # the bit depth belongs to the frame
             dut.v_in.value = 0
             await ClockCycles(dut.clk, 6); await Timer(1, "ns")
-            bd = rng.choice([8, 10, 12])
+            bd = rng.choice([8, 10, 10])
             dut.bd.value = bd                                # the frame header is there before the first position
             await RisingEdge(dut.clk); await Timer(1, "ns")
         mx = (1 << bd) - 1

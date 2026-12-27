@@ -7,7 +7,7 @@ block_warp and the compound blend at the strip's place in its plane.
 What only this bench reaches without a whole decoder (K60-153): the filter's chasing runs behind the real fetch
 writer (four words a cycle, or eight with HW8=1), on both patch buffers, with requests accepted while earlier rows
 are in the ring; warp runs and scaled runs (single-word reads of the patch the writer filled) through the same
-store; 8-bit pictures (one byte a sample in memory) and 10 / 12-bit ones (16-bit samples).
+store; 8-bit pictures (one byte a sample in memory) and 10-bit ones (16-bit samples).
 
 Strips: unscaled 2 .. 64 wide and high at positions across every picture edge, single or compound (list 0 parked,
 list 1 blended AVERAGE / DISTANCE); warp 8 x 8 (share ML_WARP, default 0.2); scaled (share ML_SCALED, default 0.2;
@@ -263,7 +263,7 @@ async def mc_lane_vs_model(dut):
     stats = {"groups": 0, "strips": 0, "single": 0, "avg": 0, "dist": 0, "scaled": 0, "warp": 0, "samples": 0, "bd8": 0, "bd10": 0, "bd12": 0}
     issued = 0
     for g in range(groups):
-        bd = rng.choice([8, 10, 12])
+        bd = rng.choice([8, 10, 10])
         dut.bit_depth.value = bd
         pic, W, H, base, stride = load_picture(rng, mem, bd)
         for _ in range(rng.randint(2, 10)):

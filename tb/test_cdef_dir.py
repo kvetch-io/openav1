@@ -1,5 +1,5 @@
 """Fuzz the CDEF direction search (rtl/cdef_dir.sv) against cdef_model.Cdef.direction: random 8x8 luma blocks (flat,
-noisy, and with an oriented edge so that every direction wins), bit depths 8 / 10 / 12, a block every clock or with
+noisy, and with an oriented edge so that every direction wins), bit depths 8 / 10, a block every clock or with
 gaps. Env: CD_ITERS (default 4000), CD_SEED."""
 import math
 import os
@@ -36,7 +36,7 @@ async def cdef_dir_vs_model(dut):
                 seen[0] += 1
     cocotb.start_soon(monitor())
     for it in range(iters):
-        bd = rng.choice([8, 10, 12]); cs = bd - 8; mx = (1 << bd) - 1
+        bd = rng.choice([8, 10, 10]); cs = bd - 8; mx = (1 << bd) - 1
         kind = rng.random()
         if kind < 0.15:
             blk = [[rng.randint(0, mx)] * 8 for _ in range(1)] * 8                 # flat

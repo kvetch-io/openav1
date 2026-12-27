@@ -45,7 +45,7 @@ async def cdef_row_vs_model(dut):
                 seen[0] += 1
     cocotb.start_soon(monitor())
     for it in range(iters):
-        bd = rng.choice([8, 10, 12]); cs = bd - 8; mx = (1 << bd) - 1
+        bd = rng.choice([8, 10, 10]); cs = bd - 8; mx = (1 << bd) - 1
         mr, mc = rng.choice([2, 4, 6]), rng.choice([2, 4, 6])     # picture size in 4x4 units
         H, W = mr * 4, mc * 4
         base = rng.randint(0, mx); noise = rng.choice([1, 4, 16, 64, 255]) << cs

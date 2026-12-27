@@ -1,6 +1,6 @@
 """rtl/sr_stream.sv (super-resolution for the streaming filter chain: line segments upscaled horizontally, column by
 column) against superres_model.upscale_row. Bands of made-up lines: any upscaled width, every denominator 9..16, 8 /
-10 / 12 bit, segments of 8 (luma, 4:4:4 chroma) and of 4 (subsampled chroma), 1 to 150 lines a column, the input with
+10 bit, segments of 8 (luma, 4:4:4 chroma) and of 4 (subsampled chroma), 1 to 150 lines a column, the input with
 gaps and the output held back at random; every line of every output column must come once, in order, with its tag and
 its last flag, and equal the model inside the upscaled picture. A share of the bands runs with use_sr = 0 (wires).
 Env: SR_SEED, SR_BANDS (default 60)."""
@@ -43,7 +43,7 @@ async def sr_stream_vs_model(dut):
     for b in range(bands):
         ssx = rng.random() < 0.4
         use_sr = rng.random() >= 0.12
-        bd = rng.choice([8, 10, 12]); mx = (1 << bd) - 1
+        bd = rng.choice([8, 10, 10]); mx = (1 << bd) - 1
         denom = 9 + (b % 8) if use_sr else 8
         UW = rng.choice([rng.randint(16, 64), rng.randint(65, 320), rng.choice([64, 128, 200, 256])])
         FW = (UW * 8 + denom // 2) // denom

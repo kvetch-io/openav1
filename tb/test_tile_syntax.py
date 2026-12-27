@@ -436,11 +436,12 @@ async def feed_lanes(dut, lanes):
 def gen(seed, w, h, fmt):
     rng = random.Random(seed)
     screen_env = os.environ.get("TS_SCREEN", "rand")      # 1 / 0 / rand
-    args = dict(fmt=fmt, bd=rng.choice([8, 10, 12]), w=w, h=h, sb128=rng.random() < 0.3, tiles=rng.random() < 0.3,
+    # 8 and 10 bits only (K60-247): the draw had 12 in the third place, and the seeds keep every other choice
+    args = dict(fmt=fmt, bd=rng.choice([8, 10, 10]), w=w, h=h, sb128=rng.random() < 0.3, tiles=rng.random() < 0.3,
                 screen=(screen_env == "1") or (screen_env == "rand" and rng.random() < 0.5),
                 lossless=rng.random() < 0.15, nolr=bool(os.environ.get("TS_NOLR")), frames=1)
     if fmt == "422":
-        args["bd"] = rng.choice([10, 12])
+        args["bd"] = rng.choice([10, 10])
     if os.environ.get("TS_BD"):
         args["bd"] = int(os.environ["TS_BD"])
     # TS_FORCE="qm_y=15;loop_filter_level=[20,20,9,0]": fields of the generated header set by hand (tools/gen_stream.py)

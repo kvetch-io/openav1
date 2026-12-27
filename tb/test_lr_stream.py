@@ -1,5 +1,5 @@
 """The streaming loop restoration stage (rtl/lr_stream.sv) against lr_model on whole pictures: made-up pictures (a
-CDEF plane and a deblocked plane per plane, any width and height, 4:2:0 / 4:4:4 / 4:2:2 / mono, 8 / 10 / 12 bit) with a
+CDEF plane and a deblocked plane per plane, any width and height, 4:2:0 / 4:4:4 / 4:2:2 / mono, 8 / 10 bit) with a
 made-up map of restoration units (Wiener with coefficients in the bitstream's ranges, self-guided with any parameter
 set and weights in the bitstream's ranges, or none; unit sizes as the header allows). The CDEF plane is fed band by band in the order cdef_stream sends it (line segments column by
 column), the test answers the stage's unit reads and its reads of the deblocked lines around the stripe boundaries,
@@ -24,7 +24,7 @@ SBW = 9
 
 
 def make_picture(rng):
-    bd = rng.choice([8, 10, 12]); mx = (1 << bd) - 1
+    bd = rng.choice([8, 10, 10]); mx = (1 << bd) - 1
     fmt = os.environ.get("LS_FMT") or rng.choice(["420", "420", "444", "422", "mono"])
     sx = 1 if fmt in ("420", "422") else 0
     sy = 1 if fmt == "420" else 0

@@ -33,7 +33,7 @@ async def cdef_str_vs_model(dut):
     rng = random.Random(int(os.environ.get("CS_SEED", "1")))
     stats = dict(checks=0, var0=0, pri0=0, dr_forced0=0, sec4=0)
     for it in range(iters):
-        bd = rng.choice([8, 10, 12]); cs = bd - 8
+        bd = rng.choice([8, 10, 10]); cs = bd - 8
         ssx, ssy = rng.choice([(1, 1), (1, 1), (1, 0), (0, 0)])
         ystr = [rng.choice([0, 0, rng.randrange(64)]) if rng.random() < 0.3 else rng.randrange(64) for _ in range(8)]
         uvstr = [rng.choice([0, rng.randrange(64)]) for _ in range(8)]

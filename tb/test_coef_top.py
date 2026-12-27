@@ -96,9 +96,9 @@ def id_to_addr(dec):
 def gen_tile(rng, nblocks, bad=False):
     """bad: behind the blocks one more that breaks the rule of 6.10.34 (20 Golomb length bits, none of them 1)"""
     fmt = rng.choice(["420", "444", "mono", "422"])
-    bd = rng.choice([8, 10, 12])
+    bd = rng.choice([8, 10, 10])
     if fmt == "422":
-        bd = rng.choice([10, 12])
+        bd = rng.choice([10, 10])
     args = dict(fmt=fmt, bd=bd, w=64, h=64)
     seq, q = g.make_params(rng, args)
     d, h = g.parse_headers(seq, q)

@@ -176,7 +176,7 @@ async def fuzz_vs_model(dut):
                 break
             lossless = (tx_sz == 0 and rng.random() < 0.25)
             tx_type = 0 if lossless else rng.choice(types)
-            bd = rng.choice([8, 10, 10, 12] if TW >= 22 else [8, 10, 10])
+            bd = rng.choice([8, 10, 10, 10] if TW >= 22 else [8, 10, 10])
             lim = (1 << (7 + bd)) - 1
             amp = rng.choice([30, 300, 3000, lim])
             nz_w, nz_h = min(w, 32), min(h, 32)

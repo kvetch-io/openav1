@@ -84,7 +84,7 @@ def pick_format(rng):
 
 
 def random_picture(rng, mem, fmt16):
-    bd = 10 if fmt16 == 2 else 12 if fmt16 else 8
+    bd = 10 if fmt16 else 8
     mx = (1 << bd) - 1
     W, H = rng.randint(1, 90), rng.randint(1, 90)
     bps = 2 if fmt16 else 1

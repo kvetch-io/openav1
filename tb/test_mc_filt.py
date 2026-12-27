@@ -3,7 +3,7 @@ compound blend of predict_inter (7.11.3.1 AVERAGE / DISTANCE).
 
 Random reference pictures, unit positions that cross every picture edge (the testbench does ref_fetch's job: it
 writes the clamped patch), all interpolation filters and phases, unit sizes 2 .. 64 (chroma of a 4xN luma block
-predicts 2-wide units), 8 / 10 / 12-bit, single predictions and compound AVERAGE / DISTANCE blends with every
+predicts 2-wide units), 8 / 10-bit, single predictions and compound AVERAGE / DISTANCE blends with every
 Quant_Dist weight pair; scaled references (steps 64 .. 2048, units <= 32 x 32 when downscaling) on a share
 MC_SCALED (default 0.4) of the units. Env: MC_ITERS (default 200), MC_SEED.
 
@@ -220,7 +220,7 @@ async def mc_filt_vs_model(dut):
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
     for it in range(iters):
-        bd = rng.choice([8, 10, 12])
+        bd = rng.choice([8, 10, 10])
         mx = (1 << bd) - 1
         w, h = rng.choice(SIZES), rng.choice(SIZES)
         # warped motion (7.11.3.5): one 8x8 per run, every list through its own affine parameters
@@ -468,7 +468,7 @@ async def mc_filt_overlap(dut):
     runs = 0
     stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0}
     for it in range(iters):
-        bd = rng.choice([8, 10, 12])
+        bd = rng.choice([8, 10, 10])
         mx = (1 << bd) - 1
         w, h = rng.choice(SIZES), rng.choice(SIZES)
         use_warp = rng.random() < warp_share
@@ -632,7 +632,7 @@ async def mc_filt_chase(dut):
     tr = port_trace(dut)
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
     for it in range(iters):
-        bd = rng.choice([8, 10, 12])
+        bd = rng.choice([8, 10, 10])
         mx = (1 << bd) - 1
         w, h = rng.choice(SIZES), rng.choice(SIZES)
         refW, refH = rng.randint(8, 80), rng.randint(8, 80)
