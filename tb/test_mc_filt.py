@@ -380,7 +380,7 @@ class RunCollector:
                 if int(dut.out_wide.value):            # a wide run's entry: the next out_n groups with it, all lanes
                     self.wide_cycles += 1
                     p16 = int(dut.out_pix16.value)
-                    if p16 & 0xFFFFFFFFFFFF != int(dut.out_pix4.value) or int(dut.out_valid_b.value):
+                    if p16 & ((1 << 4 * PW) - 1) != int(dut.out_pix4.value) or int(dut.out_valid_b.value):
                         self.failures.append("a wide entry whose word 0 is not out_pix4, or with out_valid_b")
                     for j in range(1, int(dut.out_n.value) + 1):
                         self.buckets[int(dut.out_tag.value)].append((int(dut.out_x.value) + 4 * j, int(dut.out_y.value),
