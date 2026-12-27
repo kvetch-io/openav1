@@ -8,7 +8,7 @@ The arithmetic is fuzzed in test_lr_wiener; this test is about the stage's struc
 borders, bands, the column window).
 Env: LS_ITERS (pictures, default 10), LS_SEED, LS_W / LS_H (fix the picture's size), LS_FMT, LS_TYPES (unit types
 drawn from, default "nwwwss": n none, w Wiener, s self-guided),
-LS_EDGE=1 (extreme pictures, every self-guided parameter set in turn, weights at the ends of their ranges)."""
+LS_RESET=1 (before every plane the same plane is begun and cut off by a reset of 1 to 5 clocks), LS_EDGE=1 (extreme pictures, every self-guided parameter set in turn, weights at the ends of their ranges)."""
 import os
 import random
 import types
@@ -125,7 +125,7 @@ def count_plane(hdr, state, p, stats):
     stats["end_below_stripe"] += (pl_h + so) % sh_stripe == 2      # the plane's last line is a stripe's second: the line below it is clamped
 
 
-async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, stats):
+async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, stats, kids=None):
     sx = hdr.subsampling_x if p else 0; sy = hdr.subsampling_y if p else 0
     cw = (hdr.MiCols * 4) >> sx; ch = (hdr.MiRows * 4) >> sy
     cols = cw // 4
@@ -190,6 +190,8 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
     rng_h = random.Random(p + sb_lines)
     hd = cocotb.start_soon(holds()) if HOLD else None
     mon = cocotb.start_soon(monitor()); st = cocotb.start_soon(stores())
+    if kids is not None:
+        kids += [t for t in (mon, st, hd) if t]
     async def send_blocks(row0p, nb, last_b, first_b, blocks, wgap):
         """a band of the deblock stage's blocks through the converter: blocks(c, r) gives block (column c, row r)"""
         dut.wr_row0.value = row0p; dut.wr_n_blk.value = nb; dut.wr_last_band.value = int(last_b)
@@ -299,6 +301,24 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
     count_plane(hdr, state, p, stats)
 
 
+async def cut_off(dut, args, rng, stats):
+    """a plane begun and cut off by a reset at any clock: the next one must not see anything of it"""
+    kids = []; t = cocotb.start_soon(one_plane(dut, *args, rng, "cut off", dict.fromkeys(stats, 0), kids))
+    await ClockCycles(dut.clk, rng.choice([rng.randint(5, 200), rng.randint(200, 2500), rng.randint(1000, 8000)])); await Timer(2, "ns")
+    if not t.done():
+        stats["resets"] += 1; stats["resets_in_sgr"] += int(dut.sg_busy.value) if hasattr(dut, "sg_busy") else 0
+        t.cancel()
+    for k in kids:
+        if not k.done():
+            k.cancel()
+    for s in ("in_valid", "band_start", "out_hold") + (("wr_valid", "wr_start") if hasattr(dut, "wr_valid") else ()):
+        getattr(dut, s).value = 0
+    dut.rst.value = 1
+    await ClockCycles(dut.clk, rng.choice([1, 1, 2, 5])); await Timer(2, "ns")
+    dut.rst.value = 0
+    await RisingEdge(dut.clk); await Timer(2, "ns")
+
+
 @cocotb.test()
 async def lr_stream_vs_model(dut):
     iters = int(os.environ.get("LS_ITERS", "10"))
@@ -313,7 +333,7 @@ async def lr_stream_vs_model(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
-    stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0, hold_clocks=0, hold_lines_max=0)
+    stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0, hold_clocks=0, hold_lines_max=0, resets=0, resets_in_sgr=0)
     for it in range(iters):
         hdr, state, dbl, cdef, fmt = make_picture(random.Random(f"shape {seed} {it}"), random.Random(f"samples {seed} {it}"), it)
         m = lrm.LoopRestoration(hdr, state, dbl, cdef)
@@ -325,6 +345,8 @@ async def lr_stream_vs_model(dut):
             if p not in PLANES:
                 continue
             for sb in (64, 128):
+                if os.environ.get("LS_RESET"):
+                    await cut_off(dut, (hdr, state, dbl, cdef, post, p, sb), random.Random(f"reset {seed} {it} {p} {sb}"), stats)
                 await one_plane(dut, hdr, state, dbl, cdef, post, p, sb, rng, tag, stats)
         stats["pictures"] += 1
         dut._log.info(f"{tag}: identical")
@@ -333,6 +355,8 @@ async def lr_stream_vs_model(dut):
         stats["clocks_per_line"] = round(stats["nogap_clocks"] / stats["nogap_lines"], 3)
     dut._log.info(f"stats: {stats}")
     assert stats["changed"] > 0, stats
+    if os.environ.get("LS_RESET"):
+        assert stats["resets"] > stats["planes"] // 4, stats
     if not (os.environ.get("LS_W") or os.environ.get("LS_H")):  # a fixed size (rate measurements) has not the borders
         assert stats["odd_w"] > 0 and stats["odd_h"] > 0 and stats["end_below_stripe"] > 0, stats
     if not os.environ.get("LS_TYPES"):

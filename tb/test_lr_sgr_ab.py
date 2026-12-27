@@ -30,7 +30,10 @@ async def lr_sgr_ab_vs_model(dut):
             await ReadOnly()
             if int(dut.v_out.value):
                 assert expect, "v_out with nothing expected"
-                exp, tag = expect.pop(0)
+                e = expect.pop(0)
+                if e is None:
+                    continue
+                exp, tag = e
                 got = (int(dut.a2.value), int(dut.b2.value))
                 assert got == exp, f"{tag}: rtl {got}, model {exp}"
                 seen[0] += 1
@@ -93,5 +96,16 @@ async def lr_sgr_ab_vs_model(dut):
     dut.v_in.value = 0
     await ClockCycles(dut.clk, 8)
     assert not expect and seen[0] == stats["n"], f"{seen[0]} positions came out, {stats['n']} went in"
+    # a reset of one clock with positions in all four stages (and one at the input): none of them comes out after it
+    stats["resets"] = 0
+    for k in range(200):
+        dut.v_in.value = 1; expect[:] = [None] * 99
+        await ClockCycles(dut.clk, 1 + k % 6); await Timer(1, "ns")
+        dut.rst.value = 1; dut.v_in.value = k & 1
+        expect[:] = [None] * 99                              # what left before the reset is not compared again
+        await RisingEdge(dut.clk); await Timer(1, "ns")
+        dut.rst.value = 0; dut.v_in.value = 0; expect.clear()
+        await ClockCycles(dut.clk, 6); await Timer(1, "ns")
+        stats["resets"] += 1
     assert stats["a2_1"] > 100 and stats["a2_256"] > 100 and stats["a2_mid"] > 1000 and stats["p_floor"] > 20, stats
     dut._log.info(f"OK: {stats}")
