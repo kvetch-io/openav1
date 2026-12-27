@@ -9,8 +9,7 @@ _Design note, 2026-10-28. Status: planned; the next coverage item after the two 
 Intra block copy (IntraBC, spec 7.11.3 with `refIdx = -1`) predicts a block by copying an already decoded area of
 the **same picture**: the block carries a block vector, the predictor is the current frame's pre-filter samples at
 that offset. Luma vectors are whole samples; chroma of a subsampled plane may land on a half sample and takes the
-BILINEAR filter (taps 64/64) through the single-prediction rounding chain (InterRound0 3 / InterRound1 11, 5 / 9 at
-12-bit). The frame has `allow_intrabc`, which also switches every in-loop filter off (deblocking, CDEF, loop
+BILINEAR filter (taps 64/64) through the single-prediction rounding chain (InterRound0 3 / InterRound1 11). The frame has `allow_intrabc`, which also switches every in-loop filter off (deblocking, CDEF, loop
 restoration, super-res cannot combine with it), so the pre-filter picture **is** the final picture.
 
 The spec's validity rules (the encoder's `is_dv_valid`; the decoder trusts a conformant stream) are what make it

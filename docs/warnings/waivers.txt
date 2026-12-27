@@ -126,7 +126,6 @@ decoder  Synth 8-7129  ^Port hdr\[mi_(rows|cols)\]\[0\] in module mf_project(__p
 decoder  Synth 8-7129  ^Port ch\[bits\]\[[01]\] in module cdef_str(__\d+)?(__parameterized\d+)? is   # the number of strengths is used by the syntax, from hdr.cdef_bits
 decoder  Synth 8-7129  ^Port w_x\[(0|1|10|11|12|13)\] in module frame_mem_uram(__parameterized\d+)? is   # two packed write ports; the low two bits of each: groups of 4 samples with byte enables
 decoder  Synth 8-7129  ^Port fs_rd_beat\[8\] in module frame_state_w(__parameterized\d+)? is   # a row of the store is at most 256 beats (4096 wide)
-decoder  Synth 8-7129  ^Port in_vec\[(109|131|153|175|197|219|241|263|285|307|329|351|372|373|394|395|416|417|438|439|460|461|482|483|504|505|526|527|548|549|570|571|592|593|614|615|636|637|658|659|680|681|702|703)\] in module itx_row(__parameterized\d+)? is   # lanes of 22 bits: bit 21 of lanes 4 .. 15, bits 20 and 21 of lanes 16 .. 31 are sign copies; goes or changes with 12-bit support
 decoder  Synth 8-7129  ^Port sq_sym\[[23]\] in module lr_syntax(__parameterized\d+)? is   # the restoration type is at most 2
 decoder  Synth 8-7129  ^Port coef\[(5|6|13)\] in module lr_wiener_[hv](__parameterized\d+)? is   # sign copies of 7- and 5-bit coefficients
 decoder  Synth 8-7129  ^Port coef\[(0|1|2|3|4)\] in module lr_wiener_[hv]__parameterized0(__parameterized\d+)? is   # chroma has a 5-tap filter: the outer coefficient is 0
@@ -217,15 +216,14 @@ decoder  Synth 8-3936  '(p2ci|pci)_reg' and it is trimmed from '7' to '6' bits.*
 decoder  Synth 8-3936  '(ob_(a|a2|a3|b)|mb_[ab])_[xy]_reg' and it is trimmed from '15' to '12' bits.*rtl/recon_top\.sv   # 4096 x 4096
 decoder  Synth 8-3936  'nb_[al]y_reg' and it is trimmed from '8' to '4' bits.*rtl/recon_top\.sv   # the low four bits of two modes: enough for the smooth test
 decoder  Synth 8-3936  'bq_reg\[\d\]\[ymode\]' and it is trimmed from '5' to '4' bits.*rtl/recon_top\.sv   # the transform stage reads intra modes only
-decoder  Synth 8-3936  'bq_reg\[\d\]\[sh\]' and it is trimmed from '408' to '288' bits.*rtl/recon_top\.sv   # the part of the shared fields that holds the palette
+decoder  Synth 8-3936  'bq_reg\[\d\]\[sh\]' and it is trimmed from '408' to '240' bits.*rtl/recon_top\.sv   # the part of the shared fields that holds the palette
 decoder  Synth 8-3936  'b_reg\[mv1?_(row|col)\]' and it is trimmed from '18' to '16' bits.*rtl/recon_top\.sv   # a vector is a 16-bit value
-decoder  Synth 8-3936  'ob_a3_e_reg\[\d\]' and it is trimmed from '20' to '18' bits.*rtl/recon_top\.sv   # the sum fits 18 bits
 decoder  Synth 8-3936  'w_x0_reg' and it is trimmed from '15' to '4' bits.*rtl/sr_stream\.sv   # the position in the window
-decoder  Synth 8-3936  'wq_reg\[\d\]' and it is trimmed from '96' to '(48|84)' bits.*rtl/sr_stream\.sv   # the filter window ends before
+decoder  Synth 8-3936  'wq_reg\[\d\]' and it is trimmed from '80' to '(40|70)' bits.*rtl/sr_stream\.sv   # the filter window ends before
 decoder  Synth 8-3936  'dv_q2_reg' and it is trimmed from '32' to '14' bits.*rtl/sr_stream\.sv   # the subsample position
 decoder  Synth 8-3936  'rel_reg\[\d+\]\[\d+\]' and it is trimmed from '4' to '[123]' bits.*rtl/sr_stream\.sv   # a tap is at most so far away (rmask)
 # trimmed registers: the other lanes went into DSP input registers; followed to their DSPs in the netlist, every lane has its own data
-decoder  Synth 8-3936  'ob_a2?_pix_reg' and it is trimmed from '48' to '12' bits.*rtl/recon_top\.sv   # lanes 1 .. 3 are BREG of ob_a3_e_reg[1..3]
+decoder  Synth 8-3936  'ob_a2?_pix_reg' and it is trimmed from '40' to '10' bits.*rtl/recon_top\.sv   # lanes 1 .. 3 are BREG of ob_a3_e_reg[1..3]
 decoder  Synth 8-3936  'pix1_reg' and it is trimmed from '24' to '12' bits.*rtl/lr_sgr_f\.sv   # AREG / BREG of the two lanes' products
 decoder  Synth 8-3936  'vwin_reg\[\d\]\[0\]' and it is trimmed from '64' to '16' bits.*rtl/mc_filt\.sv   # input registers of the vertical filter's products
 # other kinds

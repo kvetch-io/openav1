@@ -16,8 +16,8 @@ recon_top / mc_lane / ref_fetch; `fpga/u200/build.sh --pk10 0|1`.
   written as zeros. The stride is `ceil(W / 51) * 64` bytes, then rotated as before (`STRIDE_ROT`: + 64 modulo 256):
   3840 wide luma 76 beats, stride 4,928 (as built 7,744); 1920 wide chroma 38 beats, stride 2,624 (as built 3,904).
   Plane bases stay multiples of 64.
-- 8-bit pictures are unchanged (a byte a sample). **12-bit pictures keep 16-bit samples** in a PK10 build
-  (`host_regs.packed(hdr)`: PK10 build and BitDepth == 10).
+- 8-bit pictures are unchanged (a byte a sample). 12-bit pictures kept 16-bit samples until the
+  decoder stopped taking them (K60-247) (`host_regs.packed(hdr)`: PK10 build and BitDepth == 10).
 - The host says which: `CFG` bit 3 = the build has PK10; `DMA_CFG` bit 1 (with bit 0, fmt16) = this picture is flushed
   packed; `REF_CFG` bit 1 (with bit 0) = the references are stored packed. In a build without PK10 both bits are
   ignored. One bit covers all references: the bit depth is the sequence's.
@@ -38,7 +38,7 @@ column added for this note; the as-built count equals the card's `M_rf_beats` on
 - 51 is the most a beat holds (510 of 512 bits). 48 a beat or 12-bit slots cost 9-11 % more beats than 51 for a
   cheaper divide; the divide by 51 is one constant multiply in a state that already exists (section 3), so the
   cheaper divide buys nothing.
-- 12-bit pictures stay 16-bit: no 12-bit clip is among the 4K clips being measured, and one packed format keeps one
+- 12-bit pictures stayed 16-bit (they are refused since K60-247): no 12-bit clip is among the 4K clips being measured, and one packed format keeps one
   unpack path a fetcher.
 - Rows on whole beats: the lead (samples before the first wanted one in the first beat) is then the same for every row
   of a request, the row address is still `base + y * stride + 64 * beat`, and the flush still writes a row as one run

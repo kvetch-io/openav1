@@ -11,7 +11,7 @@ mkdir -p traces
 rc=0
 [ $# -eq 0 ] && set -- streams/synth/*.ivf streams/synth2/*.ivf
 for st in "$@"; do
-  name=$(basename "$st" .ivf); bd=8; [[ $name == *10bit* ]] && bd=10; [[ $name == *12bit* ]] && bd=12
+  name=$(basename "$st" .ivf); bd=8; [[ $name == *10bit* ]] && bd=10; [[ $name == *12bit* ]] && continue   # refused by the decoder (K60-247)
   tr=traces/$name.txt
   mkdir -p refout
   DAV1D_TRACE=$tr DAV1D_TRACE_MASK=15 prefix-trace/bin/dav1d -q -i "$st" -o refout/$name.yuv --threads 1 >/dev/null 2>&1 || { echo "FAIL $name: dav1d"; rc=1; continue; }

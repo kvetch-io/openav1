@@ -95,7 +95,7 @@ from 274.3 Mbit, the figure of a slightly older commit.
 | trimming the filters' block store, a smaller picture ring, small stores | 171.7 | plan |
 | and line buffers for the motion stores | 133.9 | plan |
 | and no reconstruction picture ring | 91.5 | plan |
-| and 10-bit samples instead of 12 | 69.5 | plan |
+| and 10-bit samples instead of 12 (built, K60-247) | 69.5 | plan |
 | and filters that follow by superblocks, not rows | about 29 | a guess; needs a redesign |
 
 ## DRAM traffic at 4K60

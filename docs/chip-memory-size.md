@@ -149,7 +149,7 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
 
 ### The chain's row store `fc_rstore`, 18.9 Mbit
 
-- **Holds:** 256 luma lines x 4096 before filtering, 12 bits a sample: two rows of 128 or four of 64.
+- **Holds:** 256 luma lines x 4096 before filtering, 12 bits a sample (10 since K60-247): two rows of 128 or four of 64.
 - **It does bind.** On the card it held reconstruction for up to 32 % of the tile time on flat clips. Those frames are
   limited by the filter chain, so a deeper store would not help them.
 - **10 bits (step 6)** gives 15.7 Mbit. No saving by rows: 128-pixel superblocks need both.
@@ -240,7 +240,7 @@ Measured on this commit through `dec_host` with the card's rings, without any ar
 ## Limits of this study
 
 - Level 5.1 allows pictures 8192 wide (spec Annex A). The decoder is built for 4096, and so is every figure here.
-- The 10-bit step gives up 12-bit streams, which are the Professional profile. The goal is Main, but the RTL supports 12 today.
+- The 10-bit step gives up 12-bit streams, which are the Professional profile. The goal is Main. Done with K60-247: a 12-bit frame is refused.
 - 4:4:4 and 4:2:2 would need the full-size chroma stores back. They should stay a parameter.
 - No gate counts were taken. Steps 4 and 5 add some logic.
 
@@ -269,7 +269,7 @@ are 1.27 more, and docs/chip-floorplan.md and docs/column-chain.md count them: t
 | `mv_mem`, four engines | 23.86 | 1.68 | 1.68 |
 | motion field, four engines | 18.87 | 2.03 | 2.03 |
 | row store `fc_rstore` | 18.87 | 15.73 | 2.46 |
-| filter chain, line stores and column buffers (12 bits) | 6.96 | 6.96 | 6.96 |
+| filter chain, line stores and column buffers (12 bits; computed before K60-247) | 6.96 | 6.96 | 6.96 |
 | `mi_store`, three planes | 6.75 | 6.75 | 1.30 |
 | CDF tables: eight working copies and one default | 3.32 | 3.32 | 3.32 |
 | coefficient queues | 2.03 | 2.03 | 2.03 |
@@ -329,7 +329,7 @@ All computed when this was written. Number 1 is built since (K60-267), see below
      34,253; worst slack 4.32 and not 4.35 ns.
    - *Clocks and pictures*: the same as 537943f in nine parser suites and 13 of the whole decoder, saved and loaded tables among them.
 2. **Line stores at 10 bits.** The four stores as wide as the picture (`lf_stream`, `cdef_stream`, `lr_stream`, `lr_bstore`) are
-   5.10 Mbit at 12 bits and about 4.25 at 10.
+   5.10 Mbit at 12 bits and about 4.25 at 10. Done with K60-247.
 3. **Restoration records.** Each plane has 64 x 64 places of 64 bits. A picture of level 5.1 has at most 8,912,896 luma samples, so
    2,176 units of 64 x 64. Numbered one after the other they need 0.42 and not 0.79 Mbit.
 

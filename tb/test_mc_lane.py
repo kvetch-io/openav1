@@ -261,7 +261,7 @@ async def mc_lane_vs_model(dut):
     cocotb.start_soon(col.run())
     cocotb.start_soon(random_hold(dut, seed + 7, dut.w_we))
     tr = PortTrace(dut, OUT_PORTS) if os.environ.get("ML_TRACE") else None
-    stats = {"groups": 0, "strips": 0, "single": 0, "avg": 0, "dist": 0, "scaled": 0, "warp": 0, "samples": 0, "bd8": 0, "bd10": 0, "bd12": 0}
+    stats = {"groups": 0, "strips": 0, "single": 0, "avg": 0, "dist": 0, "scaled": 0, "warp": 0, "samples": 0, "bd8": 0, "bd10": 0}
     issued = 0
     for g in range(groups):
         bd = rng.choice([8, 10, 10])

@@ -37,7 +37,7 @@ rated well above that) and its two ports serve the two readers and the two write
 No arbitration, no FIFO, no forwarding, and every port keeps its one-cycle latency at the decoder clock.
 
 - **Word = one aligned group of four samples**, 4 x 18 bits = 72 bits, the URAM width. A sample sits in the
-  low 12 bits of its 18-bit lane; the lane is two URAM bytes, so URAM byte-write enables give the per-lane write
+  low bits (10; 12 until K60-247) of its 18-bit lane; the lane is two URAM bytes, so URAM byte-write enables give the per-lane write
   enables the interface needs. Address = plane base + y * (W/4) + x/4. The group read is one word; the
   single-sample read is a lane select on it.
 - **Timing:** read 0 is issued on the first 2x edge of a decoder cycle, read 1 on the second; the URAM's output

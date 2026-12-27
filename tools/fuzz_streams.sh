@@ -11,8 +11,8 @@ for seed in $(seq "$first" $((first + count - 1))); do
   # vary format/bit depth/flags by seed unless caller passed explicit flags
   if [ $# -eq 0 ]; then
     case $((seed % 6)) in 0) fmt=420;; 1) fmt=444;; 2) fmt=422;; 3) fmt=mono;; 4) fmt=420;; 5) fmt=420;; esac
-    case $((seed % 5)) in 0|1|2) bd=8;; 3) bd=10;; 4) bd=12;; esac
-    [ "$fmt" = 422 ] && bd=10   # 4:2:2 needs profile 2 (which our writer only emits for 12-bit or 4:2:2)
+    case $((seed % 5)) in 0|1|2) bd=8;; 3|4) bd=10;; esac
+    [ "$fmt" = 422 ] && bd=10   # 4:2:2 needs profile 2 (which our writer only emits for 4:2:2)
     flags="--fmt $fmt --bd $bd"
     [ $((seed % 7)) -eq 0 ] && flags="$flags --sb128"
     [ $((seed % 4)) -eq 0 ] && flags="$flags --tiles"

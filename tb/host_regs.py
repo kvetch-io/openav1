@@ -291,7 +291,7 @@ REF_CFG_PK10 = 1 << 1
 
 
 def packed(hdr):
-    """The picture of this frame is stored packed: a PK10 build and 10 bits a sample (12-bit pictures keep 16-bit samples)."""
+    """The picture of this frame is stored packed: a PK10 build and 10 bits a sample."""
     return PK10_BUILD and hdr.BitDepth == 10
 
 

@@ -117,7 +117,7 @@ first column is the synthesis memory list of 6009c0a (`mems.tsv`); the others ar
 
 - fb0, a row: 128 lines x 4096 x 1.5 / 4 = 196,608 words of 72 bits = 14.16 Mbit. Only 48 of the 72 bits are used.
 - If 10-bit words came first, fb0 would be 23.6 Mbit at three rows, and this ticket would save that instead.
-- `fc_rstore`: 256 lines x 4096 x 1.5 samples x 12 bits. Banking splits it (luma: 16 memories a bank of 4096 x 48) and adds
+- `fc_rstore`: 256 lines x 4096 x 1.5 samples x 12 bits (10 since K60-247). Banking splits it (luma: 16 memories a bank of 4096 x 48) and adds
   no bits. More, smaller macros cost more area a bit; that was not estimated.
 - On the card fb0 is 240 UltraRAMs.
 - fb0 also runs at twice the decoder's clock to get its ports. The banked row store does not. fb2 still does.

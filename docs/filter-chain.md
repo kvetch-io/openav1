@@ -119,7 +119,7 @@ the 11 superblock rows of picture buffer today.
 
 ## Memory at 4K (arithmetic)
 
-- Row store: 2 rows x 3840 x 128 lines x 1.5 = 1.47 M samples; at 12 bits 17.7 Mbit, about 62 UltraRAMs (today's
+- Row store: 2 rows x 3840 x 128 lines x 1.5 = 1.47 M samples; at 12 bits 17.7 Mbit (14.7 at 10, K60-247), about 62 UltraRAMs (today's
   window: 556 at half the width).
 - Context lines: under 2 Mbit.
 - So 4K width fits on the U200 with room. This is the answer to "do we need a bigger FPGA" for memory; logic for four

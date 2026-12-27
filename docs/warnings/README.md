@@ -275,8 +275,10 @@ module and signal, for the bits this image printed; another field, bit range or 
 - **Vendor:** 871 undriven nets inside `sys_xdma_0_core_top` (none reaches a pin we connect), three placement notes on the PCIe core's own
   clocks, one on a reset synchroniser inside the SmartConnect.
 
-**Tied to 12-bit support, to be read again when it goes:** `itx_row` `in_vec`, `ipred` `dc_q3` / `dc_q5`, `recon_top` `ob_a3_e`. The widths in the
-12-bit-a-sample stores (`lf_filt`, `lr_stream`, `lr_sgr_f`, `ob_a_pix`) will print other numbers then.
+**Tied to 12-bit support, which is gone (K60-247).** Two waivers were removed because their cause is: `recon_top` `ob_a3_e` (declared as wide as
+its sum now) and `itx_row` `in_vec` (its element is 18 bits of 20 now, so other bits would be named). `ipred` `dc_q3` / `dc_q5` are 25 bits, not 32.
+The widths in the patterns for `ob_a_pix`, `sh` and `wq_reg` are recomputed for 10-bit samples. **No Vivado run has seen this RTL yet:** whatever the
+next image prints differently shows up as open in the census, and has to be read then (`lf_filt`, `lr_stream`, `lr_sgr_f` among it).
 
 **Removed as unused in every configuration:** `itx2d` `count`, `recon_top` `pcj` and `lb_rf_pf`, `frame_mem_uram_pc` `m_h_ok`, `frame_mem_uram_w` `b_h_ok`.
 

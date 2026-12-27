@@ -9,7 +9,7 @@
 // cycle for the mux and every hop into a consumer: -0.214 ns on the 2026-10-31 stage B image, -0.354 ns with sb128
 // (twice the RAMs), placement-bound (4.3 to 4.9 ns of routing per build). Nothing arbitrates or stalls.
 //
-// Word = one aligned group of four samples, 4 x 16-bit lanes in a 72-bit URAM word (a sample in the low 12 bits
+// Word = one aligned group of four samples, 4 x 16-bit lanes in a 72-bit URAM word (a sample in the low PW bits
 // of its lane; the lane is two URAM bytes, so the lane write enables are byte-write enables; byte 8 unused). Address = plane base +
 // y * (W/4) + x/4 with W = 1 << FBX: plane 0 holds (1 << FBY) rows, planes 1 and 2 (4:2:0) a quarter each.
 module frame_mem_uram

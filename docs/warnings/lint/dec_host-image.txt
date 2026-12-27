@@ -3,113 +3,113 @@
       |                                           ^~~~~~~~~~~~~
                           ... For warning description see https://verilator.org/warn/PINCONNECTEMPTY?v=5.055
                           ... Use "/* verilator lint_off PINCONNECTEMPTY */" and lint_on around source to disable this message.
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:135:43: Instance pin connected by name with empty reference: 'resp_wb_valid'
-  135 |                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:136:43: Instance pin connected by name with empty reference: 'resp_wb_valid'
+  136 |                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
       |                                           ^~~~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:135:61: Instance pin connected by name with empty reference: 'resp_rng'
-  135 |                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:136:61: Instance pin connected by name with empty reference: 'resp_rng'
+  136 |                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
       |                                                             ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:156:98: Instance pin connected by name with empty reference: 'row_out'
-  156 |     sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:157:98: Instance pin connected by name with empty reference: 'row_out'
+  157 |     sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
       |                                                                                                  ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:228:54: Instance pin connected by name with empty reference: 'avail_u_chroma'
-  228 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:229:54: Instance pin connected by name with empty reference: 'avail_u_chroma'
+  229 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
       |                                                      ^~~~~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:228:73: Instance pin connected by name with empty reference: 'avail_l_chroma'
-  228 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:229:73: Instance pin connected by name with empty reference: 'avail_l_chroma'
+  229 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
       |                                                                         ^~~~~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:257:217: Instance pin connected by name with empty reference: 'busy'
-  257 |     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:258:217: Instance pin connected by name with empty reference: 'busy'
+  258 |     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
       |                                                                                                                                                                                                                         ^~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:343:165: Instance pin connected by name with empty reference: 'busy'
-  343 |     lr_syntax #(.TPE(TPE)) u_lr (.clk, .rst, .hdr(ht), .tile_start(tile_start || tile_first), .tile_swap, .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:344:165: Instance pin connected by name with empty reference: 'busy'
+  344 |     lr_syntax #(.TPE(TPE)) u_lr (.clk, .rst, .hdr(ht), .tile_start(tile_start || tile_first), .tile_swap, .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
       |                                                                                                                                                                     ^~~~
 %Warning-PINCONNECTEMPTY: rtl/itx2d.sv:485:36: Instance pin connected by name with empty reference: 'busy'
   485 |                                   .busy(), .done(e_done), .out_vec(e_out));
       |                                    ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:750:28: Instance pin connected by name with empty reference: 'rf_pf'
-  750 |         .mc_pf(lb_mc_pf), .rf_pf(),
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:751:28: Instance pin connected by name with empty reference: 'rf_pf'
+  751 |         .mc_pf(lb_mc_pf), .rf_pf(),
       |                            ^~~~~
 %Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1321:10: Instance pin connected by name with empty reference: 'busy'
  1321 |         .busy(), .done(ws_done), .valid(ws_valid), .p(ws_p),
       |          ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1752:30: Instance pin connected by name with empty reference: 'busy'
- 1752 |                             .busy(), .done(itx_done), .coef_buf(x_buf), .res_buf(a_buf), .res_row,
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1781:30: Instance pin connected by name with empty reference: 'busy'
+ 1781 |                             .busy(), .done(itx_done), .coef_buf(x_buf), .res_buf(a_buf), .res_row,
       |                              ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1762:50: Instance pin connected by name with empty reference: 'busy'
- 1762 |                            .above_px, .left_px, .busy(), .done(ip_done), .dc_out(ip_dc),
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1791:50: Instance pin connected by name with empty reference: 'busy'
+ 1791 |                            .above_px, .left_px, .busy(), .done(ip_done), .dc_out(ip_dc),
       |                                                  ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1779:110: Instance pin connected by name with empty reference: 'busy'
- 1779 |                           .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .dc(ip_dc), .run_off(t.x[3:2]), .busy(), .done(cl_done),
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1808:110: Instance pin connected by name with empty reference: 'busy'
+ 1808 |                           .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .dc(ip_dc), .run_off(t.x[3:2]), .busy(), .done(cl_done),
       |                                                                                                              ^~~~
-%Warning-PINCONNECTEMPTY: rtl/lr_stream.sv:378:121: Instance pin connected by name with empty reference: 'v_out'
-  378 |     lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
+%Warning-PINCONNECTEMPTY: rtl/lr_stream.sv:379:121: Instance pin connected by name with empty reference: 'v_out'
+  379 |     lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
       |                                                                                                                         ^~~~~
-%Warning-PINCONNECTEMPTY: rtl/lr_stream.sv:446:23: Instance pin connected by name with empty reference: 'v_out'
-  446 |                      .v_out(), .a2(ab_a1), .b2(ab_b1));
+%Warning-PINCONNECTEMPTY: rtl/lr_stream.sv:447:23: Instance pin connected by name with empty reference: 'v_out'
+  447 |                      .v_out(), .a2(ab_a1), .b2(ab_b1));
       |                       ^~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:129:79: Instance pin connected by name with empty reference: 'band_done'
-  129 |         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done(),
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:132:79: Instance pin connected by name with empty reference: 'band_done'
+  132 |         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done(),
       |                                                                               ^~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:143:25: Instance pin connected by name with empty reference: 'band_done'
-  143 |         .busy(c_busy), .band_done(), .in_valid(lo_valid && bc_ready), .in_ready(cd_ready), .in_blk(lo_blk),
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:146:25: Instance pin connected by name with empty reference: 'band_done'
+  146 |         .busy(c_busy), .band_done(), .in_valid(lo_valid && bc_ready), .in_ready(cd_ready), .in_blk(lo_blk),
       |                         ^~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:148:52: Instance pin connected by name with empty reference: 'out_n4'
-  148 |         .out_valid(co_valid), .out_line(co_line), .out_n4(), .out_col(), .out_y(co_y));
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:151:52: Instance pin connected by name with empty reference: 'out_n4'
+  151 |         .out_valid(co_valid), .out_line(co_line), .out_n4(), .out_col(), .out_y(co_y));
       |                                                    ^~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:148:63: Instance pin connected by name with empty reference: 'out_col'
-  148 |         .out_valid(co_valid), .out_line(co_line), .out_n4(), .out_col(), .out_y(co_y));
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:151:63: Instance pin connected by name with empty reference: 'out_col'
+  151 |         .out_valid(co_valid), .out_line(co_line), .out_n4(), .out_col(), .out_y(co_y));
       |                                                               ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:184:92: Instance pin connected by name with empty reference: 'out_last'
-  184 |         .out_valid(su_valid), .out_ready(su_ready), .out_line(su_line), .out_tag(su_tag), .out_last());
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:187:92: Instance pin connected by name with empty reference: 'out_last'
+  187 |         .out_valid(su_valid), .out_ready(su_ready), .out_line(su_line), .out_tag(su_tag), .out_last());
       |                                                                                            ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:189:41: Instance pin connected by name with empty reference: 'n_seg_out'
-  189 |         .band_start, .n_seg_in(n_seg), .n_seg_out(), .busy(sb_busy),
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:192:41: Instance pin connected by name with empty reference: 'n_seg_out'
+  192 |         .band_start, .n_seg_in(n_seg), .n_seg_out(), .busy(sb_busy),
       |                                         ^~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:198:10: Instance pin connected by name with empty reference: 'lrr_plane'
-  198 |         .lrr_plane(), .lrr_row, .lrr_col, .lrr_rec, .bl_k, .bl_col, .bl_rd,
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:201:10: Instance pin connected by name with empty reference: 'lrr_plane'
+  201 |         .lrr_plane(), .lrr_row, .lrr_col, .lrr_rec, .bl_k, .bl_col, .bl_rd,
       |          ^~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_top.sv:87:66: Instance pin connected by name with empty reference: 'busy'
-   87 |             .first_band_i(first_band), .last_band_i(last_band), .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
-      |                                                                  ^~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:465:117: Instance pin connected by name with empty reference: 'rdata'
-  465 |             .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata4(fl_rdata8),
+%Warning-PINCONNECTEMPTY: rtl/fc_top.sv:90:86: Instance pin connected by name with empty reference: 'busy'
+   90 |             .first_band_i(first_band), .last_band_i(last_band), .lim_all, .lim_col, .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
+      |                                                                                      ^~~~
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:472:117: Instance pin connected by name with empty reference: 'rdata'
+  472 |             .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata4(fl_rdata8),
       |                                                                                                                     ^~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:469:187: Instance pin connected by name with empty reference: 'rdata'
-  469 |         frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
-      |                                                                                                                                                                                           ^~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:469:197: Instance pin connected by name with empty reference: 'rdata16'
-  469 |         frame_mem #(.FBX(FBX), .FBY(FBY), .PW(12), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
-      |                                                                                                                                                                                                     ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:674:138: Instance pin connected by name with empty reference: 'blk_busy'
-  674 |             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:476:178: Instance pin connected by name with empty reference: 'rdata'
+  476 |         frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
+      |                                                                                                                                                                                  ^~~~~
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:476:188: Instance pin connected by name with empty reference: 'rdata16'
+  476 |         frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
+      |                                                                                                                                                                                            ^~~~~~~
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:702:138: Instance pin connected by name with empty reference: 'blk_busy'
+  702 |             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
       |                                                                                                                                          ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:675:150: Instance pin connected by name with empty reference: 'tx_busy'
-  675 |             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:703:150: Instance pin connected by name with empty reference: 'tx_busy'
+  703 |             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
       |                                                                                                                                                      ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:676:123: Instance pin connected by name with empty reference: 'rd2_skip'
-  676 |             .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_skip(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:704:123: Instance pin connected by name with empty reference: 'rd2_skip'
+  704 |             .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_skip(),
       |                                                                                                                           ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:679:56: Instance pin connected by name with empty reference: 'cdr_val'
-  679 |             .cdr_row64(SBW'(0)), .cdr_col64(SBW'(0)), .cdr_val(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:707:56: Instance pin connected by name with empty reference: 'cdr_val'
+  707 |             .cdr_row64(SBW'(0)), .cdr_col64(SBW'(0)), .cdr_val(),
       |                                                        ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:372:127: Instance pin connected by name with empty reference: 'tile_done'
-  372 |         .tile_start(start[0]), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
-      |                                                                                                                               ^~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:373:74: Instance pin connected by name with empty reference: 'frame_done'
-  373 |         .frame_start(start[1]), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:384:126: Instance pin connected by name with empty reference: 'tile_done'
+  384 |         .tile_start(go_tile), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
+      |                                                                                                                              ^~~~~~~~~
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:385:74: Instance pin connected by name with empty reference: 'frame_done'
+  385 |         .frame_start(go_frame), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
       |                                                                          ^~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:374:22: Instance pin connected by name with empty reference: 'row_final_idx'
-  374 |         .row_final, .row_final_idx(), .flush_done,
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:386:22: Instance pin connected by name with empty reference: 'row_final_idx'
+  386 |         .row_final, .row_final_idx(), .flush_done,
       |                      ^~~~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:377:60: Instance pin connected by name with empty reference: 'h_rdata'
-  377 |         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:389:60: Instance pin connected by name with empty reference: 'h_rdata'
+  389 |         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
       |                                                            ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:377:72: Instance pin connected by name with empty reference: 'h_rdata4'
-  377 |         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:389:72: Instance pin connected by name with empty reference: 'h_rdata4'
+  389 |         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
       |                                                                        ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:377:85: Instance pin connected by name with empty reference: 'h_ok'
-  377 |         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
+%Warning-PINCONNECTEMPTY: rtl/dec_host.sv:389:85: Instance pin connected by name with empty reference: 'h_ok'
+  389 |         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
       |                                                                                     ^~~~
 %Warning-UNUSEDSIGNAL: rtl/dec_host.sv:173:25: Bits of signal are not used: 'm_axi_bresp'[0]
                                              : ... note: In instance 'dec_host'
@@ -145,33 +145,33 @@
                                              : ... note: In instance 'dec_host'
   296 |     logic [7:0]        start;                                 
       |                        ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:656:18: Bits of signal are not used: 'aw_a'[1:0]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:669:18: Bits of signal are not used: 'aw_a'[1:0]
                                              : ... note: In instance 'dec_host'
-  656 |     logic [11:0] aw_a, ar_a;
+  669 |     logic [11:0] aw_a, ar_a;
       |                  ^~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:656:24: Bits of signal are not used: 'ar_a'[1:0]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:669:24: Bits of signal are not used: 'ar_a'[1:0]
                                              : ... note: In instance 'dec_host'
-  656 |     logic [11:0] aw_a, ar_a;
+  669 |     logic [11:0] aw_a, ar_a;
       |                        ^~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:677:18: Bits of signal are not used: 'ctrl_nx'[31:27,23:0]
+%Warning-UNUSEDSIGNAL: rtl/dec_host.sv:690:18: Bits of signal are not used: 'ctrl_nx'[31:27,23:0]
                                              : ... note: In instance 'dec_host'
-  677 |     logic [31:0] ctrl_nx;                                    
+  690 |     logic [31:0] ctrl_nx;                                    
       |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:395:48: Bits of signal are not used: 'fc_rd2_row'[38:13]
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:402:48: Bits of signal are not used: 'fc_rd2_row'[38:13]
                                             : ... note: In instance 'dec_host.u_dec'
-  395 |     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
+  402 |     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
       |                                                ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:395:60: Bits of signal are not used: 'fc_rd2_col'[38:13]
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:402:60: Bits of signal are not used: 'fc_rd2_col'[38:13]
                                             : ... note: In instance 'dec_host.u_dec'
-  395 |     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
+  402 |     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
       |                                                            ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:396:26: Bits of signal are not used: 'fc_cdr_row64'[26:9]
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:403:26: Bits of signal are not used: 'fc_cdr_row64'[26:9]
                                             : ... note: In instance 'dec_host.u_dec'
-  396 |     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
+  403 |     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
       |                          ^~~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:396:40: Bits of signal are not used: 'fc_cdr_col64'[26:9]
+%Warning-UNUSEDSIGNAL: rtl/dec_top.sv:403:40: Bits of signal are not used: 'fc_cdr_col64'[26:9]
                                             : ... note: In instance 'dec_host.u_dec'
-  396 |     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
+  403 |     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
       |                                        ^~~~~~~~~~~~
 %Warning-UNUSEDSIGNAL: rtl/fs_load.sv:24:27: Bits of signal are not used: 'hdr'[218:0]
                                            : ... note: In instance 'dec_host.u_dec.g_fsl.u_fsl'
@@ -197,65 +197,89 @@
                                                : ... note: In instance 'dec_host.u_dec.g_fsl.u_pj'
   195 |     logic [31:0]    c0_w; logic [2:0] c0_src; logic [MIW-2:0] c0_y, c0_x;
       |                     ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:49:25: Bits of signal are not used: 'hdr'[164,157:74,65:56,54:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:50:25: Bits of signal are not used: 'hdr'[164,157:74,65:56,54:0]
                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-   49 |     input  hdr_t        hdr,
+   50 |     input  hdr_t        hdr,
       |                         ^~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:243:18: Bits of signal are not used: 'b'[602,591:557,520:513,474,414:413]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:245:18: Bits of signal are not used: 'b'[602,591:557,520:513,474,414:413]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  243 |     blk_rec_t    b;                                           
+  245 |     blk_rec_t    b;                                           
       |                  ^
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:252:18: Bits of signal are not used: 'bt'[611:606,602:601,569:565,556:521,510:408]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:254:18: Bits of signal are not used: 'bt'[611:606,602:596,572:565,556:521,510:408]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  252 |     blk_rec_t    bt;
+  254 |     blk_rec_t    bt;
       |                  ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:358:77: Bits of function variable are not used: 'row'[12:6]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:313:18: Signal is not used: 'ft_y'
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  358 |     function automatic logic [ML2R+ML2C-5:0] mm_index(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
-      |                                                                             ^~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:822:21: Bits of function variable are not used: 'i'[31:2]
+  313 |     logic        ft_y, ft_uv;                               
+      |                  ^~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:313:24: Signal is not used: 'ft_uv'
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  822 |         int d0, d1, i, c0, c1;
-      |                     ^
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:579:37: Bits of signal are not used: 'ob_b_x'[14:12]
+  313 |     logic        ft_y, ft_uv;                               
+      |                        ^~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:320:18: Signal is not used: 'tav_u'
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  579 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
-      |                                     ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:579:45: Bits of signal are not used: 'ob_b_y'[14:12]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  579 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
-      |                                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:645:37: Bits of signal are not used: 'mb_b_x'[14:12]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  645 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
-      |                                     ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:645:45: Bits of signal are not used: 'mb_b_y'[14:12]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  645 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
-      |                                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:802:50: Bits of function variable are not used: 'ih'[1174:1154,1148:0]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  802 |     function automatic int rel_dist(input ihdr_t ih, input logic [7:0] oa, input logic [7:0] ob);
-      |                                                  ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:839:60: Bits of function variable are not used: 'ih'[1174:1071,1056:0]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  839 |     function automatic logic [1:0] gm_type_of(input ihdr_t ih, input logic [3:0] r);
-      |                                                            ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:846:18: Bits of signal are not used: 'nb_ay'[7:4]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  846 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  320 |     logic        tav_u, tav_l, tav_uc, tav_lc;
       |                  ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:846:25: Bits of signal are not used: 'nb_ly'[7:4]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:320:25: Signal is not used: 'tav_l'
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  846 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  320 |     logic        tav_u, tav_l, tav_uc, tav_lc;
       |                         ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:846:32: Bits of signal are not used: 'nb_auv'[3:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:320:32: Signal is not used: 'tav_uc'
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  846 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  320 |     logic        tav_u, tav_l, tav_uc, tav_lc;
       |                                ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:846:40: Bits of signal are not used: 'nb_luv'[3:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:320:40: Signal is not used: 'tav_lc'
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  846 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  320 |     logic        tav_u, tav_l, tav_uc, tav_lc;
+      |                                        ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:360:77: Bits of function variable are not used: 'row'[12:6]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  360 |     function automatic logic [ML2R+ML2C-5:0] mm_index(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+      |                                                                             ^~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:823:21: Bits of function variable are not used: 'i'[31:2]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  823 |         int d0, d1, i, c0, c1;
+      |                     ^
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:581:37: Bits of signal are not used: 'ob_b_x'[14:12]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  581 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
+      |                                     ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:581:45: Bits of signal are not used: 'ob_b_y'[14:12]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  581 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
+      |                                             ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:647:37: Bits of signal are not used: 'mb_b_x'[14:12]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  647 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
+      |                                     ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:647:45: Bits of signal are not used: 'mb_b_y'[14:12]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  647 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
+      |                                             ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:803:50: Bits of function variable are not used: 'ih'[1174:1154,1148:0]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  803 |     function automatic int rel_dist(input ihdr_t ih, input logic [7:0] oa, input logic [7:0] ob);
+      |                                                  ^~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:840:60: Bits of function variable are not used: 'ih'[1174:1071,1056:0]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  840 |     function automatic logic [1:0] gm_type_of(input ihdr_t ih, input logic [3:0] r);
+      |                                                            ^~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:847:18: Bits of signal are not used: 'nb_ay'[7:4]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  847 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+      |                  ^~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:847:25: Bits of signal are not used: 'nb_ly'[7:4]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  847 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+      |                         ^~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:847:32: Bits of signal are not used: 'nb_auv'[3:0]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  847 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+      |                                ^~~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:847:40: Bits of signal are not used: 'nb_luv'[3:0]
+                                              : ... note: In instance 'dec_host.u_dec.u_rc'
+  847 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
       |                                        ^~~~~~
 %Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1033:25: Bits of signal are not used: 'k'[31:2]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
@@ -269,30 +293,50 @@
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
  1163 |                         logic [18:0] cw, ch;
       |                                          ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1940:40: Bits of signal are not used: 'p2ci'[6]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1603:18: Bits of signal are not used: 'lbt'[611:601,585:574,569:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1940 |     logic        p2_valid; logic [6:0] p2ci;                
-      |                                        ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1971:21: Bits of signal are not used: 'e_rx'[14:12]
+ 1603 |     blk_rec_t    lbt;                                       
+      |                  ^~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1991:69: Bits of function variable are not used: 'n'[2:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1971 |     logic [PXW-1:0] e_rx, e_ry;
-      |                     ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1971:27: Bits of signal are not used: 'e_ry'[14:12]
+ 1991 |     function automatic logic signed [11:0] itx_lv(input logic [6:0] n);
+      |                                                                     ^
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1995:21: Bits of function variable are not used: 'zw'[4:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1971 |     logic [PXW-1:0] e_rx, e_ry;
-      |                           ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2007:18: Bits of signal are not used: 'dq_ci3'[6:5]
+ 1995 |         logic [6:0] zw, zh;
+      |                     ^~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2088:35: Bits of signal are not used: 'd_x'[1:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2007 |     logic [6:0]  dq_ci3, dq_cj3;
+ 2088 |     logic [PXW-1:0] ld_rx, ld_ry, d_x, d_y;
+      |                                   ^~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2089:18: Bits of signal are not used: 'd_w'[1:0]
+                                               : ... note: In instance 'dec_host.u_dec.u_rc'
+ 2089 |     logic [6:0]  d_w, d_h, land;
+      |                  ^~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2121:18: Bits of signal are not used: 'dq_ci3'[6:5]
+                                               : ... note: In instance 'dec_host.u_dec.u_rc'
+ 2121 |     logic [6:0]  dq_ci3, dq_cj3;
       |                  ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2007:26: Bits of signal are not used: 'dq_cj3'[6:5]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2121:26: Bits of signal are not used: 'dq_cj3'[6:5]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2007 |     logic [6:0]  dq_ci3, dq_cj3;
+ 2121 |     logic [6:0]  dq_ci3, dq_cj3;
       |                          ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ibc_fetch.sv:103:18: Bits of signal are not used: 'sh_x0'[15:12]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2209:21: Bits of signal are not used: 'dir_x'[3:0]
+                                               : ... note: In instance 'dec_host.u_dec.u_rc'
+ 2209 |     logic [PXW-1:0] dir_x;                                    
+      |                     ^~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2267:31: Bits of signal are not used: 'k'[31:3]
+                                               : ... note: In instance 'dec_host.u_dec.u_rc'
+ 2267 |                 automatic int k = is_cfl ? 6 : (t.plane == 2'd0 && bt.use_fi) ? 7 : (mode == 4'd0) ? 0 : (mode == 4'd1 || mode == 4'd2) ? ((((t.plane == 2'd0) ? bt.angle_y : bt.angle_uv) == 3'sd0) ? 1 : 2)
+      |                               ^
+%Warning-UNUSEDSIGNAL: rtl/ibc_fetch.sv:104:18: Bits of signal are not used: 'sh_x0'[15:12]
                                               : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_ff'
-  103 |     logic [15:0] sh_x0; logic [6:0] sh_n;
+  104 |     logic [15:0] sh_x0; logic [6:0] sh_n;
       |                  ^~~~~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2435:112: Bits of function variable are not used: 'x'[3:0]
+                                                : ... note: In instance 'dec_host.u_dec.u_rc'
+ 2435 |     function automatic logic lr_hit1(input lr_t e, input logic we, input logic [1:0] pl, input logic [FBX-1:0] x, input logic [FBY-1:0] y, input logic [15:0] be);
+      |                                                                                                                ^
 %Warning-UNUSEDSIGNAL: rtl/mi_store.sv:58:28: Bits of signal are not used: 'lrr_row'[8:6]
                                             : ... note: In instance 'dec_host.u_dec.u_mi'
    58 |     input  logic [SBW-1:0] lrr_row, lrr_col,
@@ -317,21 +361,21 @@
                                              : ... note: In instance 'dec_host.u_dec.u_mi'
   249 |     function automatic logic [GW-1:0] gidx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
       |                                                                                             ^~~
-%Warning-UNUSEDSIGNAL: rtl/edge_line.sv:72:25: Bits of function variable are not used: 's'[11:1]
+%Warning-UNUSEDSIGNAL: rtl/edge_line.sv:73:25: Bits of function variable are not used: 's'[11:1]
                                              : ... note: In instance 'dec_host.u_dec.u_el'
-   72 |         logic [FBY-1:0] s;
+   73 |         logic [FBY-1:0] s;
       |                         ^
-%Warning-UNUSEDSIGNAL: rtl/edge_line.sv:80:89: Bits of function variable are not used: 'x'[3:0]
+%Warning-UNUSEDSIGNAL: rtl/edge_line.sv:81:89: Bits of function variable are not used: 'x'[3:0]
                                              : ... note: In instance 'dec_host.u_dec.u_el'
-   80 |     function automatic logic [AW-1:0] ea(input logic [1:0] plane, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
+   81 |     function automatic logic [AW-1:0] ea(input logic [1:0] plane, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
       |                                                                                         ^
-%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram.sv:82:88: Bits of function variable are not used: 'x'[1:0]
+%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram.sv:83:88: Bits of function variable are not used: 'x'[1:0]
                                                   : ... note: In instance 'dec_host.u_dec.g_fb2_uram.u_fb2'
-   82 |     function automatic logic [AW-1:0] waddr(input logic [1:0] p, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
+   83 |     function automatic logic [AW-1:0] waddr(input logic [1:0] p, input logic [FBX-1:0] x, input logic [FBY-1:0] y);
       |                                                                                        ^
-%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram.sv:123:21: Signal is not used: 'rq_sel'
+%Warning-UNUSEDSIGNAL: rtl/frame_mem_uram.sv:124:21: Signal is not used: 'rq_sel'
                                                    : ... note: In instance 'dec_host.u_dec.g_fb2_uram.u_fb2'
-  123 |     logic [SW-1:0]  rq_sel [2];
+  124 |     logic [SW-1:0]  rq_sel [2];
       |                     ^~~~~~
 %Warning-UNUSEDSIGNAL: rtl/frame_state_w.sv:25:27: Bits of signal are not used: 'hdr'[218:164,162:0]
                                                  : ... note: In instance 'dec_host.u_dec.g_fsw.u_fsw'
@@ -365,29 +409,33 @@
                                                   : ... note: In instance 'dec_host.u_dec.g_fsw.u_fsw'
   173 |     logic [MIW-1:0] s_line, m_line;                           
       |                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:61:28: Bits of signal are not used: 'yd_row'[12:0]
+%Warning-UNUSEDSIGNAL: rtl/sb_marker.sv:17:29: Bits of signal are not used: 'hdr'[244:232,218:164,162:0]
+                                             : ... note: In instance 'dec_host.u_dec.u_sbm'
+   17 |     input  hdr_t            hdr,
+      |                             ^~~
+%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:64:28: Bits of signal are not used: 'yd_row'[12:0]
                                           : ... note: In instance 'dec_host.u_dec.u_fc'
-   61 |     logic [2:0][MIW-1:0]   yd_row, yd_col, dw_row, dw_col;
+   64 |     logic [2:0][MIW-1:0]   yd_row, yd_col, dw_row, dw_col;
       |                            ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:61:36: Bits of signal are not used: 'yd_col'[12:0]
+%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:64:36: Bits of signal are not used: 'yd_col'[12:0]
                                           : ... note: In instance 'dec_host.u_dec.u_fc'
-   61 |     logic [2:0][MIW-1:0]   yd_row, yd_col, dw_row, dw_col;
+   64 |     logic [2:0][MIW-1:0]   yd_row, yd_col, dw_row, dw_col;
       |                                    ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:61:44: Bits of signal are not used: 'dw_row'[38:13]
+%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:64:44: Bits of signal are not used: 'dw_row'[38:13]
                                           : ... note: In instance 'dec_host.u_dec.u_fc'
-   61 |     logic [2:0][MIW-1:0]   yd_row, yd_col, dw_row, dw_col;
+   64 |     logic [2:0][MIW-1:0]   yd_row, yd_col, dw_row, dw_col;
       |                                            ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:61:52: Bits of signal are not used: 'dw_col'[38:13]
+%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:64:52: Bits of signal are not used: 'dw_col'[38:13]
                                           : ... note: In instance 'dec_host.u_dec.u_fc'
-   61 |     logic [2:0][MIW-1:0]   yd_row, yd_col, dw_row, dw_col;
+   64 |     logic [2:0][MIW-1:0]   yd_row, yd_col, dw_row, dw_col;
       |                                                    ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:62:32: Bits of signal are not used: 'dw_info'[20:7]
+%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:65:32: Bits of signal are not used: 'dw_info'[20:7]
                                           : ... note: In instance 'dec_host.u_dec.u_fc'
-   62 |     logic [2:0][6:0]       yd, dw_info;
+   65 |     logic [2:0][6:0]       yd, dw_info;
       |                                ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:63:28: Bits of signal are not used: 'dw_we'[2:1]
+%Warning-UNUSEDSIGNAL: rtl/fc_top.sv:66:28: Bits of signal are not used: 'dw_we'[2:1]
                                           : ... note: In instance 'dec_host.u_dec.u_fc'
-   63 |     logic [2:0]            dw_we, cd_hold;
+   66 |     logic [2:0]            dw_we, cd_hold;
       |                            ^~~~~
 %Warning-UNUSEDPARAM: rtl/q_tables_pkg.sv:1575:18: Parameter is not used: 'QM_ROM_SIZE'
                                                  : ... note: In instance 'dec_host.u_dec.u_fo'
@@ -395,47 +443,47 @@
       |                  ^~~~~~~~~~~
                       ... For warning description see https://verilator.org/warn/UNUSEDPARAM?v=5.055
                       ... Use "/* verilator lint_off UNUSEDPARAM */" and lint_on around source to disable this message.
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:448:20: Bits of signal are not used: 'dc_q3'[31:12]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:477:21: Bits of signal are not used: 'dc_q3'[24:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  448 |     logic [31:0]   dc_q3, dc_q5;
-      |                    ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:448:27: Bits of signal are not used: 'dc_q5'[31:12]
+  477 |     logic [PW+14:0] dc_q3, dc_q5;
+      |                     ^~~~~
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:477:28: Bits of signal are not used: 'dc_q5'[24:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  448 |     logic [31:0]   dc_q3, dc_q5;
-      |                           ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:505:30: Bits of signal are not used: 'fi_wupl'[83:0]
+  477 |     logic [PW+14:0] dc_q3, dc_q5;
+      |                            ^~~~~
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:534:30: Bits of signal are not used: 'fi_wupl'[69:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  505 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+  534 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
       |                              ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:505:39: Bits of signal are not used: 'fi_wleft'[83:48,35:0]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:534:39: Bits of signal are not used: 'fi_wleft'[69:40,29:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  505 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+  534 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
       |                                       ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:766:83: Bits of function variable are not used: 'q'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:795:83: Bits of function variable are not used: 'q'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  766 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
+  795 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
       |                                                                                   ^
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:864:35: Bits of function variable are not used: 'slot'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:893:35: Bits of function variable are not used: 'slot'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  864 |     task automatic post(input int slot, input logic side, input int idx, input logic [PW-1:0] d);
+  893 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
       |                                   ^~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:864:69: Bits of function variable are not used: 'idx'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:893:86: Bits of function variable are not used: 'idx'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  864 |     task automatic post(input int slot, input logic side, input int idx, input logic [PW-1:0] d);
-      |                                                                     ^~~
-%Warning-UNUSEDPARAM: rtl/fc_plane.sv:22:19: Parameter is not used: 'OUT_SLACK'
+  893 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
+      |                                                                                      ^~~
+%Warning-UNUSEDPARAM: rtl/fc_plane.sv:23:19: Parameter is not used: 'OUT_SLACK'
                                            : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl'
-   22 |     parameter int OUT_SLACK = 16              
+   23 |     parameter int OUT_SLACK = 16              
       |                   ^~~~~~~~~
-%Warning-UNUSEDPARAM: rtl/tile_syntax.sv:96:79: Parameter is not used: 'P_VERT_4'
+%Warning-UNUSEDPARAM: rtl/tile_syntax.sv:97:79: Parameter is not used: 'P_VERT_4'
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts'
-   96 |                            P_VERT_A = 4'd6, P_VERT_B = 4'd7, P_HORZ_4 = 4'd8, P_VERT_4 = 4'd9;
+   97 |                            P_VERT_A = 4'd6, P_VERT_B = 4'd7, P_HORZ_4 = 4'd8, P_VERT_4 = 4'd9;
       |                                                                               ^~~~~~~~
 %Warning-UNUSEDPARAM: rtl/itx2d.sv:97:19: Parameter is not used: 'NLANES'
                                         : ... note: In instance 'dec_host.u_dec.u_rc.u_itx'
    97 |     parameter int NLANES = 4,              
       |                   ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx2d.sv:472:23: Bits of signal are not used: 'pk_in'[87:0]
+%Warning-UNUSEDSIGNAL: rtl/itx2d.sv:472:23: Bits of signal are not used: 'pk_in'[79:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_itx'
   472 |     logic [64*TW-1:0] pk_in, pk_out;     
       |                       ^~~~~
@@ -451,17 +499,17 @@
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_coef'
   171 |     logic [10:0] sidx, sidx_q;
       |                        ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:280:27: Bits of signal are not used: 'wr_c'[12:10]
+%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:281:27: Bits of signal are not used: 'wr_c'[12:10]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_ctx'
-  280 |     logic [MIW-1:0] wr_r, wr_c;
+  281 |     logic [MIW-1:0] wr_r, wr_c;
       |                           ^~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:456:21: Bits of signal are not used: 'rc0'[12:10]
+%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:457:21: Bits of signal are not used: 'rc0'[12:10]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_ctx'
-  456 |     logic [MIW-1:0] rc0, rr0;              
+  457 |     logic [MIW-1:0] rc0, rr0;              
       |                     ^~~
-%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:456:26: Bits of signal are not used: 'rr0'[12:5]
+%Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:457:26: Bits of signal are not used: 'rr0'[12:5]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_ctx'
-  456 |     logic [MIW-1:0] rc0, rr0;              
+  457 |     logic [MIW-1:0] rc0, rr0;              
       |                          ^~~
 %Warning-UNUSEDSIGNAL: rtl/mv_mem.sv:73:21: Bits of signal are not used: 'w_rr'[12:6]
                                           : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_mvm'
@@ -471,73 +519,725 @@
                                           : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_mvm'
    73 |     logic [MIW-1:0] w_rr, w_cc;                    
       |                           ^~~~
-%Warning-UNUSEDSIGNAL: rtl/lf_stream.sv:138:23: Bits of signal are not used: 'f_str'[29]
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:250:24: Bits of signal are not used: 'r0_32_63_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  250 |     logic [12+W13-1:0] r0_32_63_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:253:24: Bits of signal are not used: 'r0_32_63_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  253 |     logic [12+W18-1:0] r0_32_63_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:256:24: Bits of signal are not used: 'r0_33_62_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  256 |     logic [12+W18-1:0] r0_33_62_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:259:24: Bits of signal are not used: 'r0_33_62_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  259 |     logic [12+W18-1:0] r0_33_62_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:262:24: Bits of signal are not used: 'r0_34_61_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  262 |     logic [12+W17-1:0] r0_34_61_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:265:24: Bits of signal are not used: 'r0_34_61_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  265 |     logic [12+W18-1:0] r0_34_61_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:268:24: Bits of signal are not used: 'r0_35_60_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  268 |     logic [12+W17-1:0] r0_35_60_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:271:24: Bits of signal are not used: 'r0_35_60_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  271 |     logic [12+W18-1:0] r0_35_60_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:274:24: Bits of signal are not used: 'r0_36_59_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  274 |     logic [12+W16-1:0] r0_36_59_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:277:24: Bits of signal are not used: 'r0_36_59_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  277 |     logic [12+W18-1:0] r0_36_59_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:280:24: Bits of signal are not used: 'r0_37_58_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  280 |     logic [12+W18-1:0] r0_37_58_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:283:24: Bits of signal are not used: 'r0_37_58_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  283 |     logic [12+W18-1:0] r0_37_58_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:286:24: Bits of signal are not used: 'r0_38_57_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  286 |     logic [12+W18-1:0] r0_38_57_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:289:24: Bits of signal are not used: 'r0_38_57_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  289 |     logic [12+W18-1:0] r0_38_57_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:292:24: Bits of signal are not used: 'r0_39_56_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  292 |     logic [12+W16-1:0] r0_39_56_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:295:24: Bits of signal are not used: 'r0_39_56_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  295 |     logic [12+W18-1:0] r0_39_56_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:298:24: Bits of signal are not used: 'r0_40_55_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  298 |     logic [12+W15-1:0] r0_40_55_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:301:24: Bits of signal are not used: 'r0_40_55_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  301 |     logic [12+W18-1:0] r0_40_55_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:304:24: Bits of signal are not used: 'r0_41_54_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  304 |     logic [12+W18-1:0] r0_41_54_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:307:24: Bits of signal are not used: 'r0_41_54_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  307 |     logic [12+W18-1:0] r0_41_54_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:310:24: Bits of signal are not used: 'r0_42_53_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  310 |     logic [12+W17-1:0] r0_42_53_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:313:24: Bits of signal are not used: 'r0_42_53_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  313 |     logic [12+W18-1:0] r0_42_53_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:316:24: Bits of signal are not used: 'r0_43_52_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  316 |     logic [12+W17-1:0] r0_43_52_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:319:24: Bits of signal are not used: 'r0_43_52_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  319 |     logic [12+W18-1:0] r0_43_52_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:322:24: Bits of signal are not used: 'r0_44_51_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  322 |     logic [12+W17-1:0] r0_44_51_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:325:24: Bits of signal are not used: 'r0_44_51_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  325 |     logic [12+W18-1:0] r0_44_51_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:328:24: Bits of signal are not used: 'r0_45_50_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  328 |     logic [12+W17-1:0] r0_45_50_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:331:24: Bits of signal are not used: 'r0_45_50_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  331 |     logic [12+W18-1:0] r0_45_50_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:334:24: Bits of signal are not used: 'r0_46_49_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  334 |     logic [12+W18-1:0] r0_46_49_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:337:24: Bits of signal are not used: 'r0_46_49_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  337 |     logic [12+W18-1:0] r0_46_49_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:340:24: Bits of signal are not used: 'r0_47_48_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  340 |     logic [12+W15-1:0] r0_47_48_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:343:24: Bits of signal are not used: 'r0_47_48_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  343 |     logic [12+W18-1:0] r0_47_48_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:350:24: Bits of signal are not used: 'r0_16_31_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  350 |     logic [12+W19-1:0] r0_16_31_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:353:24: Bits of signal are not used: 'r0_16_31_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  353 |     logic [12+W19-1:0] r0_16_31_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:360:24: Bits of signal are not used: 'r0_17_30_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  360 |     logic [12+W19-1:0] r0_17_30_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:363:24: Bits of signal are not used: 'r0_17_30_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  363 |     logic [12+W19-1:0] r0_17_30_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:370:24: Bits of signal are not used: 'r0_18_29_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  370 |     logic [12+W19-1:0] r0_18_29_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:373:24: Bits of signal are not used: 'r0_18_29_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  373 |     logic [12+W19-1:0] r0_18_29_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:380:24: Bits of signal are not used: 'r0_19_28_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  380 |     logic [12+W19-1:0] r0_19_28_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:383:24: Bits of signal are not used: 'r0_19_28_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  383 |     logic [12+W19-1:0] r0_19_28_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:390:24: Bits of signal are not used: 'r0_20_27_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  390 |     logic [12+W19-1:0] r0_20_27_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:393:24: Bits of signal are not used: 'r0_20_27_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  393 |     logic [12+W19-1:0] r0_20_27_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:400:24: Bits of signal are not used: 'r0_21_26_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  400 |     logic [12+W19-1:0] r0_21_26_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:403:24: Bits of signal are not used: 'r0_21_26_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  403 |     logic [12+W19-1:0] r0_21_26_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:410:24: Bits of signal are not used: 'r0_22_25_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  410 |     logic [12+W19-1:0] r0_22_25_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:413:24: Bits of signal are not used: 'r0_22_25_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  413 |     logic [12+W19-1:0] r0_22_25_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:420:24: Bits of signal are not used: 'r0_23_24_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  420 |     logic [12+W19-1:0] r0_23_24_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:423:24: Bits of signal are not used: 'r0_23_24_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  423 |     logic [12+W19-1:0] r0_23_24_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:430:24: Bits of signal are not used: 'r0_8_15_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  430 |     logic [12+W19-1:0] r0_8_15_x;
+      |                        ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:433:24: Bits of signal are not used: 'r0_8_15_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  433 |     logic [12+W19-1:0] r0_8_15_y;
+      |                        ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:440:24: Bits of signal are not used: 'r0_9_14_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  440 |     logic [12+W19-1:0] r0_9_14_x;
+      |                        ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:443:24: Bits of signal are not used: 'r0_9_14_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  443 |     logic [12+W19-1:0] r0_9_14_y;
+      |                        ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:450:24: Bits of signal are not used: 'r0_10_13_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  450 |     logic [12+W19-1:0] r0_10_13_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:453:24: Bits of signal are not used: 'r0_10_13_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  453 |     logic [12+W19-1:0] r0_10_13_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:460:24: Bits of signal are not used: 'r0_11_12_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  460 |     logic [12+W19-1:0] r0_11_12_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:463:24: Bits of signal are not used: 'r0_11_12_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  463 |     logic [12+W19-1:0] r0_11_12_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:470:24: Bits of signal are not used: 'r0_4_7_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  470 |     logic [12+W19-1:0] r0_4_7_x;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:473:24: Bits of signal are not used: 'r0_4_7_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  473 |     logic [12+W19-1:0] r0_4_7_y;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:480:24: Bits of signal are not used: 'r0_5_6_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  480 |     logic [12+W19-1:0] r0_5_6_x;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:483:24: Bits of signal are not used: 'r0_5_6_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  483 |     logic [12+W19-1:0] r0_5_6_y;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:493:24: Bits of signal are not used: 'r0_0_1_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  493 |     logic [12+W19-1:0] r0_0_1_x;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:496:24: Bits of signal are not used: 'r0_0_1_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  496 |     logic [12+W19-1:0] r0_0_1_y;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:503:24: Bits of signal are not used: 'r0_2_3_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  503 |     logic [12+W19-1:0] r0_2_3_x;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:506:24: Bits of signal are not used: 'r0_2_3_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  506 |     logic [12+W19-1:0] r0_2_3_y;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:605:24: Bits of signal are not used: 'r2_62_33_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  605 |     logic [12+W19-1:0] r2_62_33_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:608:24: Bits of signal are not used: 'r2_62_33_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  608 |     logic [12+W19-1:0] r2_62_33_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:611:24: Bits of signal are not used: 'r2_61_34_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  611 |     logic [12+W19-1:0] r2_61_34_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:614:24: Bits of signal are not used: 'r2_61_34_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  614 |     logic [12+W19-1:0] r2_61_34_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:617:24: Bits of signal are not used: 'r2_58_37_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  617 |     logic [12+W19-1:0] r2_58_37_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:620:24: Bits of signal are not used: 'r2_58_37_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  620 |     logic [12+W19-1:0] r2_58_37_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:623:24: Bits of signal are not used: 'r2_57_38_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  623 |     logic [12+W19-1:0] r2_57_38_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:626:24: Bits of signal are not used: 'r2_57_38_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  626 |     logic [12+W19-1:0] r2_57_38_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:629:24: Bits of signal are not used: 'r2_54_41_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  629 |     logic [12+W19-1:0] r2_54_41_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:632:24: Bits of signal are not used: 'r2_54_41_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  632 |     logic [12+W19-1:0] r2_54_41_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:635:24: Bits of signal are not used: 'r2_53_42_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  635 |     logic [12+W19-1:0] r2_53_42_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:638:24: Bits of signal are not used: 'r2_53_42_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  638 |     logic [12+W19-1:0] r2_53_42_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:641:24: Bits of signal are not used: 'r2_50_45_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  641 |     logic [12+W19-1:0] r2_50_45_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:644:24: Bits of signal are not used: 'r2_50_45_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  644 |     logic [12+W19-1:0] r2_50_45_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:647:24: Bits of signal are not used: 'r2_49_46_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  647 |     logic [12+W19-1:0] r2_49_46_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:650:24: Bits of signal are not used: 'r2_49_46_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  650 |     logic [12+W19-1:0] r2_49_46_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:653:24: Bits of signal are not used: 'r2_30_17_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  653 |     logic [12+W19-1:0] r2_30_17_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:656:24: Bits of signal are not used: 'r2_30_17_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  656 |     logic [12+W19-1:0] r2_30_17_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:663:24: Bits of signal are not used: 'r2_29_18_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  663 |     logic [12+W19-1:0] r2_29_18_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:666:24: Bits of signal are not used: 'r2_29_18_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  666 |     logic [12+W19-1:0] r2_29_18_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:669:24: Bits of signal are not used: 'r2_26_21_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  669 |     logic [12+W19-1:0] r2_26_21_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:672:24: Bits of signal are not used: 'r2_26_21_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  672 |     logic [12+W19-1:0] r2_26_21_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:679:24: Bits of signal are not used: 'r2_25_22_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  679 |     logic [12+W19-1:0] r2_25_22_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:682:24: Bits of signal are not used: 'r2_25_22_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  682 |     logic [12+W19-1:0] r2_25_22_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:689:24: Bits of signal are not used: 'r2_14_9_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  689 |     logic [12+W19-1:0] r2_14_9_x;
+      |                        ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:692:24: Bits of signal are not used: 'r2_14_9_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  692 |     logic [12+W19-1:0] r2_14_9_y;
+      |                        ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:699:24: Bits of signal are not used: 'r2_13_10_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  699 |     logic [12+W19-1:0] r2_13_10_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:702:24: Bits of signal are not used: 'r2_13_10_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  702 |     logic [12+W19-1:0] r2_13_10_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:712:24: Bits of signal are not used: 'r2_6_5_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  712 |     logic [12+W19-1:0] r2_6_5_x;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:715:24: Bits of signal are not used: 'r2_6_5_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  715 |     logic [12+W19-1:0] r2_6_5_y;
+      |                        ^~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:718:24: Bits of signal are not used: 'r3_60_35_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  718 |     logic [12+W19-1:0] r3_60_35_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:721:24: Bits of signal are not used: 'r3_60_35_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  721 |     logic [12+W19-1:0] r3_60_35_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:724:24: Bits of signal are not used: 'r3_59_36_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  724 |     logic [12+W19-1:0] r3_59_36_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:727:24: Bits of signal are not used: 'r3_59_36_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  727 |     logic [12+W19-1:0] r3_59_36_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:730:24: Bits of signal are not used: 'r3_52_43_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  730 |     logic [12+W19-1:0] r3_52_43_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:733:24: Bits of signal are not used: 'r3_52_43_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  733 |     logic [12+W19-1:0] r3_52_43_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:736:24: Bits of signal are not used: 'r3_51_44_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  736 |     logic [12+W19-1:0] r3_51_44_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:739:24: Bits of signal are not used: 'r3_51_44_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  739 |     logic [12+W19-1:0] r3_51_44_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:742:24: Bits of signal are not used: 'r3_28_19_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  742 |     logic [12+W19-1:0] r3_28_19_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:745:24: Bits of signal are not used: 'r3_28_19_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  745 |     logic [12+W19-1:0] r3_28_19_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:752:24: Bits of signal are not used: 'r3_27_20_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  752 |     logic [12+W19-1:0] r3_27_20_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:755:24: Bits of signal are not used: 'r3_27_20_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  755 |     logic [12+W19-1:0] r3_27_20_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:765:24: Bits of signal are not used: 'r3_12_11_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  765 |     logic [12+W19-1:0] r3_12_11_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:768:24: Bits of signal are not used: 'r3_12_11_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  768 |     logic [12+W19-1:0] r3_12_11_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:771:24: Bits of signal are not used: 'r4_61_34_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  771 |     logic [12+W19-1:0] r4_61_34_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:774:24: Bits of signal are not used: 'r4_61_34_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  774 |     logic [12+W19-1:0] r4_61_34_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:777:24: Bits of signal are not used: 'r4_58_37_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  777 |     logic [12+W19-1:0] r4_58_37_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:780:24: Bits of signal are not used: 'r4_58_37_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  780 |     logic [12+W19-1:0] r4_58_37_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:783:24: Bits of signal are not used: 'r4_53_42_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  783 |     logic [12+W19-1:0] r4_53_42_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:786:24: Bits of signal are not used: 'r4_53_42_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  786 |     logic [12+W19-1:0] r4_53_42_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:789:24: Bits of signal are not used: 'r4_50_45_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  789 |     logic [12+W19-1:0] r4_50_45_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:792:24: Bits of signal are not used: 'r4_50_45_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  792 |     logic [12+W19-1:0] r4_50_45_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:795:24: Bits of signal are not used: 'r4_29_18_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  795 |     logic [12+W19-1:0] r4_29_18_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:798:24: Bits of signal are not used: 'r4_29_18_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  798 |     logic [12+W19-1:0] r4_29_18_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:801:24: Bits of signal are not used: 'r4_26_21_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  801 |     logic [12+W19-1:0] r4_26_21_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:804:24: Bits of signal are not used: 'r4_26_21_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  804 |     logic [12+W19-1:0] r4_26_21_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:814:24: Bits of signal are not used: 'r4_13_10_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  814 |     logic [12+W19-1:0] r4_13_10_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:817:24: Bits of signal are not used: 'r4_13_10_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  817 |     logic [12+W19-1:0] r4_13_10_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:820:24: Bits of signal are not used: 'r4_56_39_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  820 |     logic [12+W19-1:0] r4_56_39_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:823:24: Bits of signal are not used: 'r4_56_39_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  823 |     logic [12+W19-1:0] r4_56_39_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:826:24: Bits of signal are not used: 'r4_55_40_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  826 |     logic [12+W19-1:0] r4_55_40_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:829:24: Bits of signal are not used: 'r4_55_40_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  829 |     logic [12+W19-1:0] r4_55_40_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:835:24: Bits of signal are not used: 'r4_24_23_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  835 |     logic [12+W19-1:0] r4_24_23_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:838:24: Bits of signal are not used: 'r4_24_23_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  838 |     logic [12+W19-1:0] r4_24_23_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:841:24: Bits of signal are not used: 'r5_59_36_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  841 |     logic [12+W19-1:0] r5_59_36_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:844:24: Bits of signal are not used: 'r5_59_36_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  844 |     logic [12+W19-1:0] r5_59_36_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:847:24: Bits of signal are not used: 'r5_57_38_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  847 |     logic [12+W19-1:0] r5_57_38_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:850:24: Bits of signal are not used: 'r5_57_38_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  850 |     logic [12+W19-1:0] r5_57_38_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:853:24: Bits of signal are not used: 'r5_54_41_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  853 |     logic [12+W19-1:0] r5_54_41_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:856:24: Bits of signal are not used: 'r5_54_41_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  856 |     logic [12+W19-1:0] r5_54_41_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:859:24: Bits of signal are not used: 'r5_52_43_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  859 |     logic [12+W19-1:0] r5_52_43_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:862:24: Bits of signal are not used: 'r5_52_43_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  862 |     logic [12+W19-1:0] r5_52_43_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:868:24: Bits of signal are not used: 'r5_27_20_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  868 |     logic [12+W19-1:0] r5_27_20_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:871:24: Bits of signal are not used: 'r5_27_20_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  871 |     logic [12+W19-1:0] r5_27_20_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:877:24: Bits of signal are not used: 'r5_25_22_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  877 |     logic [12+W19-1:0] r5_25_22_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:880:24: Bits of signal are not used: 'r5_25_22_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  880 |     logic [12+W19-1:0] r5_25_22_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:886:24: Bits of signal are not used: 'r5_48_47_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  886 |     logic [12+W19-1:0] r5_48_47_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:889:24: Bits of signal are not used: 'r5_48_47_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  889 |     logic [12+W19-1:0] r5_48_47_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:892:24: Bits of signal are not used: 'r6_58_37_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  892 |     logic [12+W19-1:0] r6_58_37_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:895:24: Bits of signal are not used: 'r6_58_37_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  895 |     logic [12+W19-1:0] r6_58_37_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:898:24: Bits of signal are not used: 'r6_53_42_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  898 |     logic [12+W19-1:0] r6_53_42_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:901:24: Bits of signal are not used: 'r6_53_42_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  901 |     logic [12+W19-1:0] r6_53_42_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:907:24: Bits of signal are not used: 'r6_26_21_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  907 |     logic [12+W19-1:0] r6_26_21_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:910:24: Bits of signal are not used: 'r6_26_21_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  910 |     logic [12+W19-1:0] r6_26_21_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:916:24: Bits of signal are not used: 'r6_55_40_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  916 |     logic [12+W19-1:0] r6_55_40_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:919:24: Bits of signal are not used: 'r6_55_40_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  919 |     logic [12+W19-1:0] r6_55_40_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:925:24: Bits of signal are not used: 'r6_51_44_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  925 |     logic [12+W19-1:0] r6_51_44_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:928:24: Bits of signal are not used: 'r6_51_44_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  928 |     logic [12+W19-1:0] r6_51_44_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:934:24: Bits of signal are not used: 'r6_49_46_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  934 |     logic [12+W19-1:0] r6_49_46_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:937:24: Bits of signal are not used: 'r6_49_46_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  937 |     logic [12+W19-1:0] r6_49_46_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:943:24: Bits of signal are not used: 'r7_54_41_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  943 |     logic [12+W19-1:0] r7_54_41_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:946:24: Bits of signal are not used: 'r7_54_41_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  946 |     logic [12+W19-1:0] r7_54_41_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:952:24: Bits of signal are not used: 'r7_52_43_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  952 |     logic [12+W19-1:0] r7_52_43_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:955:24: Bits of signal are not used: 'r7_52_43_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  955 |     logic [12+W19-1:0] r7_52_43_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:961:24: Bits of signal are not used: 'r7_50_45_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  961 |     logic [12+W19-1:0] r7_50_45_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:964:24: Bits of signal are not used: 'r7_50_45_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  964 |     logic [12+W19-1:0] r7_50_45_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:970:24: Bits of signal are not used: 'r8_53_42_x'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  970 |     logic [12+W19-1:0] r8_53_42_x;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:973:24: Bits of signal are not used: 'r8_53_42_y'[11:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
+  973 |     logic [12+W19-1:0] r8_53_42_y;
+      |                        ^~~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/lf_stream.sv:140:23: Bits of signal are not used: 'f_str'[29]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lf'
-  138 |     str_t             f_str;
+  140 |     str_t             f_str;
       |                       ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/lf_stream.sv:238:20: Bits of signal are not used: 'b_pend_col'[12:10]
+%Warning-UNUSEDSIGNAL: rtl/lf_stream.sv:240:20: Bits of signal are not used: 'b_pend_col'[12:10]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lf'
-  238 |     logic [CW+2:0] b_pend_col;
+  240 |     logic [CW+2:0] b_pend_col;
       |                    ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:70:29: Bits of signal are not used: 'lrr_rec'[83:64]
+%Warning-UNUSEDSIGNAL: rtl/cdef_stream.sv:45:29: Bits of signal are not used: 'bit_depth'[3:2,0]
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_cdef'
+   45 |     input  logic [3:0]      bit_depth,
+      |                             ^~~~~~~~~
+%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:71:29: Bits of signal are not used: 'lrr_rec'[83:64]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr'
-   70 |     input  lr_rec_t         lrr_rec,
+   71 |     input  lr_rec_t         lrr_rec,
       |                             ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:141:20: Bits of signal are not used: 'a_addr'[8]
+%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:142:20: Bits of signal are not used: 'a_addr'[8]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr'
-  141 |     logic [8:0]    a_addr;
+  142 |     logic [8:0]    a_addr;
       |                    ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:393:20: Bits of signal are not used: 'sg_sp'[13:7,4:0]
+%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:394:20: Bits of signal are not used: 'sg_sp'[13:7,4:0]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr'
-  393 |     logic [15:0]   sg_sp;
+  394 |     logic [15:0]   sg_sp;
       |                    ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:456:25: Bits of signal are not used: 'ev'[43,37:14]
+%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:457:25: Bits of signal are not used: 'ev'[43,37:14]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr'
-  456 |     tag_t               ev;                   
+  457 |     tag_t               ev;                   
       |                         ^~
-%Warning-UNUSEDSIGNAL: rtl/lr_bconv.sv:28:29: Bits of signal are not used: 'in_col'[9:1]
+%Warning-UNUSEDSIGNAL: rtl/lr_bconv.sv:29:29: Bits of signal are not used: 'in_col'[9:1]
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_bc'
-   28 |     input  logic [CW-1:0]   in_col,
+   29 |     input  logic [CW-1:0]   in_col,
       |                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_bconv.sv:36:32: Bits of signal are not used: 'm_top'[13:6]
+%Warning-UNUSEDSIGNAL: rtl/lr_bconv.sv:37:32: Bits of signal are not used: 'm_top'[13:6]
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_bc'
-   36 |     logic [MIW:0]   ra, m_bot, m_top, r_end;
+   37 |     logic [MIW:0]   ra, m_bot, m_top, r_end;
       |                                ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_bstore.sv:28:29: Bits of signal are not used: 'wr_tag'[8:4]
+%Warning-UNUSEDSIGNAL: rtl/lr_bstore.sv:29:29: Bits of signal are not used: 'wr_tag'[8:4]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_bs'
-   28 |     input  logic [8:0]      wr_tag,
+   29 |     input  logic [8:0]      wr_tag,
       |                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_bstore.sv:30:29: Bits of signal are not used: 'bl_k'[9:2]
+%Warning-UNUSEDSIGNAL: rtl/lr_bstore.sv:31:29: Bits of signal are not used: 'bl_k'[9:2]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_bs'
-   30 |     input  logic [SBW:0]    bl_k,
+   31 |     input  logic [SBW:0]    bl_k,
       |                             ^~~~
-%Warning-UNUSEDSIGNAL: rtl/sr_stream.sv:64:26: Bits of signal are not used: 'dv_quo'[31]
+%Warning-UNUSEDSIGNAL: rtl/sr_stream.sv:65:26: Bits of signal are not used: 'dv_quo'[31]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_sra'
-   64 |     logic [31:0] dv_num, dv_quo, dv_num2, dv_q2;
+   65 |     logic [31:0] dv_num, dv_quo, dv_num2, dv_q2;
       |                          ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/sr_stream.sv:66:19: Bits of signal are not used: 'dv_rem'[15]
+%Warning-UNUSEDSIGNAL: rtl/sr_stream.sv:67:19: Bits of signal are not used: 'dv_rem'[15]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_sra'
-   66 |     logic [PXW:0] dv_rem, dv_rem_sh;          
+   67 |     logic [PXW:0] dv_rem, dv_rem_sh;          
       |                   ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ref_fetch.sv:114:27: Signal is not used: 'm_axi_rlast'
+%Warning-UNUSEDSIGNAL: rtl/ref_fetch.sv:115:27: Signal is not used: 'm_axi_rlast'
                                               : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_rf'
-  114 |     input  logic          m_axi_rlast,
+  115 |     input  logic          m_axi_rlast,
       |                           ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:509:85: Bits of signal are not used: 'h4_k'[4:3]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:508:85: Bits of signal are not used: 'h4_k'[4:3]
                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
-  509 |     logic        h4_v, h4_q;  logic [NS-1:0] h4_gv;  logic [6:0] h4_r;  logic [4:0] h4_k, h4_g;
+  508 |     logic        h4_v, h4_q;  logic [NS-1:0] h4_gv;  logic [6:0] h4_r;  logic [4:0] h4_k, h4_g;
       |                                                                                     ^~~~
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:547:137: Bits of function variable are not used: 'l'[31:5]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:545:137: Bits of function variable are not used: 'l'[31:5]
                                              : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
-  547 |     function automatic logic [7:0] warp_offs(input logic signed [23:0] row, input logic signed [15:0] a, input logic [4:0] g, input int l);
+  545 |     function automatic logic [7:0] warp_offs(input logic signed [23:0] row, input logic signed [15:0] a, input logic [4:0] g, input int l);
       |                                                                                                                                         ^
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:605:18: Bits of signal are not used: 'nrow_calc'[9:0]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:604:18: Bits of signal are not used: 'nrow_calc'[9:0]
                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
-  605 |     logic [18:0] nrow_calc;
+  604 |     logic [18:0] nrow_calc;
       |                  ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:666:38: Bits of signal are not used: 'p'[5:0]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:661:38: Bits of signal are not used: 'p'[5:0]
                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
-  666 |                         logic [16:0] p;
+  661 |                         logic [16:0] p;
       |                                      ^
 %Warning-UNUSEDSIGNAL: rtl/mf_band.sv:22:28: Bits of signal are not used: 'w_y8'[11:5]
                                            : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.g_bands.u_mf'
@@ -571,37 +1271,37 @@
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.g_bands.u_sp'
    17 |     input  logic [MIW-5:0] rd_wc,
       |                            ^~~~~
-%Warning-UNUSEDPARAM: rtl/blk_syntax.sv:126:43: Parameter is not used: 'TX_16X16'
+%Warning-UNUSEDPARAM: rtl/blk_syntax.sv:127:43: Parameter is not used: 'TX_16X16'
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk'
-  126 |     localparam logic [4:0] TX_4X4 = 5'd0, TX_16X16 = 5'd2, TX_32X32 = 5'd3, TX_64X64 = 5'd4, TX_16X32 = 5'd9, TX_32X16 = 5'd10;
+  127 |     localparam logic [4:0] TX_4X4 = 5'd0, TX_16X16 = 5'd2, TX_32X32 = 5'd3, TX_64X64 = 5'd4, TX_16X32 = 5'd9, TX_32X16 = 5'd10;
       |                                           ^~~~~~~~
-%Warning-UNUSEDPARAM: rtl/blk_syntax.sv:126:77: Parameter is not used: 'TX_64X64'
+%Warning-UNUSEDPARAM: rtl/blk_syntax.sv:127:77: Parameter is not used: 'TX_64X64'
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk'
-  126 |     localparam logic [4:0] TX_4X4 = 5'd0, TX_16X16 = 5'd2, TX_32X32 = 5'd3, TX_64X64 = 5'd4, TX_16X32 = 5'd9, TX_32X16 = 5'd10;
+  127 |     localparam logic [4:0] TX_4X4 = 5'd0, TX_16X16 = 5'd2, TX_32X32 = 5'd3, TX_64X64 = 5'd4, TX_16X32 = 5'd9, TX_32X16 = 5'd10;
       |                                                                             ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:220:18: Bits of signal are not used: 'lit_val'[15]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:221:18: Bits of signal are not used: 'lit_val'[15]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk'
-  220 |     logic [15:0] lit_val;
+  221 |     logic [15:0] lit_val;
       |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:333:18: Bits of signal are not used: 'ws_ent'[87,46:13,7:0]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:334:18: Bits of signal are not used: 'ws_ent'[87,46:13,7:0]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk'
-  333 |     mv_ent_t     ws_ent;                                  
+  334 |     mv_ent_t     ws_ent;                                  
       |                  ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:770:18: Bits of signal are not used: 'vt_arec'[22:15,3:0]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:771:18: Bits of signal are not used: 'vt_arec'[22:15,3:0]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk'
-  770 |     logic [23:0] vt_arec, vt_lrec;
+  771 |     logic [23:0] vt_arec, vt_lrec;
       |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:770:27: Bits of signal are not used: 'vt_lrec'[22:15,3:0]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:771:27: Bits of signal are not used: 'vt_lrec'[22:15,3:0]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk'
-  770 |     logic [23:0] vt_arec, vt_lrec;
+  771 |     logic [23:0] vt_arec, vt_lrec;
       |                           ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:1287:77: Bits of signal are not used: 'dy'[19:16]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:1288:77: Bits of signal are not used: 'dy'[19:16]
                                                 : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk'
- 1287 |                             logic signed [19:0] cmy, cmx, bmy, bmx, sy, sx, dy, dx;
+ 1288 |                             logic signed [19:0] cmy, cmx, bmy, bmx, sy, sx, dy, dx;
       |                                                                             ^~
-%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:1287:81: Bits of signal are not used: 'dx'[19:16]
+%Warning-UNUSEDSIGNAL: rtl/blk_syntax.sv:1288:81: Bits of signal are not used: 'dx'[19:16]
                                                 : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk'
- 1287 |                             logic signed [19:0] cmy, cmx, bmy, bmx, sy, sx, dy, dx;
+ 1288 |                             logic signed [19:0] cmy, cmx, bmy, bmx, sy, sx, dy, dx;
       |                                                                                 ^~
 %Warning-UNUSEDSIGNAL: rtl/lr_syntax.sv:14:25: Bits of signal are not used: 'hdr'[244:167,163:48]
                                              : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_lr'
@@ -619,673 +1319,21 @@
                                              : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_lr'
    81 |     logic [15:0] lit_val;
       |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:250:24: Bits of signal are not used: 'r0_32_63_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  250 |     logic [12+W15-1:0] r0_32_63_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:253:24: Bits of signal are not used: 'r0_32_63_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  253 |     logic [12+W20-1:0] r0_32_63_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:256:24: Bits of signal are not used: 'r0_33_62_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  256 |     logic [12+W20-1:0] r0_33_62_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:259:24: Bits of signal are not used: 'r0_33_62_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  259 |     logic [12+W20-1:0] r0_33_62_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:262:24: Bits of signal are not used: 'r0_34_61_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  262 |     logic [12+W19-1:0] r0_34_61_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:265:24: Bits of signal are not used: 'r0_34_61_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  265 |     logic [12+W20-1:0] r0_34_61_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:268:24: Bits of signal are not used: 'r0_35_60_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  268 |     logic [12+W19-1:0] r0_35_60_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:271:24: Bits of signal are not used: 'r0_35_60_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  271 |     logic [12+W20-1:0] r0_35_60_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:274:24: Bits of signal are not used: 'r0_36_59_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  274 |     logic [12+W18-1:0] r0_36_59_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:277:24: Bits of signal are not used: 'r0_36_59_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  277 |     logic [12+W20-1:0] r0_36_59_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:280:24: Bits of signal are not used: 'r0_37_58_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  280 |     logic [12+W20-1:0] r0_37_58_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:283:24: Bits of signal are not used: 'r0_37_58_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  283 |     logic [12+W20-1:0] r0_37_58_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:286:24: Bits of signal are not used: 'r0_38_57_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  286 |     logic [12+W20-1:0] r0_38_57_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:289:24: Bits of signal are not used: 'r0_38_57_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  289 |     logic [12+W20-1:0] r0_38_57_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:292:24: Bits of signal are not used: 'r0_39_56_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  292 |     logic [12+W18-1:0] r0_39_56_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:295:24: Bits of signal are not used: 'r0_39_56_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  295 |     logic [12+W20-1:0] r0_39_56_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:298:24: Bits of signal are not used: 'r0_40_55_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  298 |     logic [12+W17-1:0] r0_40_55_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:301:24: Bits of signal are not used: 'r0_40_55_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  301 |     logic [12+W20-1:0] r0_40_55_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:304:24: Bits of signal are not used: 'r0_41_54_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  304 |     logic [12+W20-1:0] r0_41_54_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:307:24: Bits of signal are not used: 'r0_41_54_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  307 |     logic [12+W20-1:0] r0_41_54_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:310:24: Bits of signal are not used: 'r0_42_53_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  310 |     logic [12+W19-1:0] r0_42_53_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:313:24: Bits of signal are not used: 'r0_42_53_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  313 |     logic [12+W20-1:0] r0_42_53_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:316:24: Bits of signal are not used: 'r0_43_52_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  316 |     logic [12+W19-1:0] r0_43_52_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:319:24: Bits of signal are not used: 'r0_43_52_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  319 |     logic [12+W20-1:0] r0_43_52_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:322:24: Bits of signal are not used: 'r0_44_51_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  322 |     logic [12+W19-1:0] r0_44_51_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:325:24: Bits of signal are not used: 'r0_44_51_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  325 |     logic [12+W20-1:0] r0_44_51_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:328:24: Bits of signal are not used: 'r0_45_50_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  328 |     logic [12+W19-1:0] r0_45_50_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:331:24: Bits of signal are not used: 'r0_45_50_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  331 |     logic [12+W20-1:0] r0_45_50_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:334:24: Bits of signal are not used: 'r0_46_49_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  334 |     logic [12+W20-1:0] r0_46_49_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:337:24: Bits of signal are not used: 'r0_46_49_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  337 |     logic [12+W20-1:0] r0_46_49_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:340:24: Bits of signal are not used: 'r0_47_48_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  340 |     logic [12+W17-1:0] r0_47_48_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:343:24: Bits of signal are not used: 'r0_47_48_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  343 |     logic [12+W20-1:0] r0_47_48_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:350:24: Bits of signal are not used: 'r0_16_31_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  350 |     logic [12+W21-1:0] r0_16_31_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:353:24: Bits of signal are not used: 'r0_16_31_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  353 |     logic [12+W21-1:0] r0_16_31_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:360:24: Bits of signal are not used: 'r0_17_30_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  360 |     logic [12+W21-1:0] r0_17_30_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:363:24: Bits of signal are not used: 'r0_17_30_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  363 |     logic [12+W21-1:0] r0_17_30_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:370:24: Bits of signal are not used: 'r0_18_29_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  370 |     logic [12+W21-1:0] r0_18_29_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:373:24: Bits of signal are not used: 'r0_18_29_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  373 |     logic [12+W21-1:0] r0_18_29_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:380:24: Bits of signal are not used: 'r0_19_28_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  380 |     logic [12+W21-1:0] r0_19_28_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:383:24: Bits of signal are not used: 'r0_19_28_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  383 |     logic [12+W21-1:0] r0_19_28_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:390:24: Bits of signal are not used: 'r0_20_27_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  390 |     logic [12+W21-1:0] r0_20_27_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:393:24: Bits of signal are not used: 'r0_20_27_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  393 |     logic [12+W21-1:0] r0_20_27_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:400:24: Bits of signal are not used: 'r0_21_26_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  400 |     logic [12+W21-1:0] r0_21_26_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:403:24: Bits of signal are not used: 'r0_21_26_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  403 |     logic [12+W21-1:0] r0_21_26_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:410:24: Bits of signal are not used: 'r0_22_25_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  410 |     logic [12+W21-1:0] r0_22_25_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:413:24: Bits of signal are not used: 'r0_22_25_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  413 |     logic [12+W21-1:0] r0_22_25_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:420:24: Bits of signal are not used: 'r0_23_24_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  420 |     logic [12+W21-1:0] r0_23_24_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:423:24: Bits of signal are not used: 'r0_23_24_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  423 |     logic [12+W21-1:0] r0_23_24_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:430:24: Bits of signal are not used: 'r0_8_15_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  430 |     logic [12+W21-1:0] r0_8_15_x;
-      |                        ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:433:24: Bits of signal are not used: 'r0_8_15_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  433 |     logic [12+W21-1:0] r0_8_15_y;
-      |                        ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:440:24: Bits of signal are not used: 'r0_9_14_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  440 |     logic [12+W21-1:0] r0_9_14_x;
-      |                        ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:443:24: Bits of signal are not used: 'r0_9_14_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  443 |     logic [12+W21-1:0] r0_9_14_y;
-      |                        ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:450:24: Bits of signal are not used: 'r0_10_13_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  450 |     logic [12+W21-1:0] r0_10_13_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:453:24: Bits of signal are not used: 'r0_10_13_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  453 |     logic [12+W21-1:0] r0_10_13_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:460:24: Bits of signal are not used: 'r0_11_12_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  460 |     logic [12+W21-1:0] r0_11_12_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:463:24: Bits of signal are not used: 'r0_11_12_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  463 |     logic [12+W21-1:0] r0_11_12_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:470:24: Bits of signal are not used: 'r0_4_7_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  470 |     logic [12+W21-1:0] r0_4_7_x;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:473:24: Bits of signal are not used: 'r0_4_7_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  473 |     logic [12+W21-1:0] r0_4_7_y;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:480:24: Bits of signal are not used: 'r0_5_6_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  480 |     logic [12+W21-1:0] r0_5_6_x;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:483:24: Bits of signal are not used: 'r0_5_6_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  483 |     logic [12+W21-1:0] r0_5_6_y;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:493:24: Bits of signal are not used: 'r0_0_1_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  493 |     logic [12+W21-1:0] r0_0_1_x;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:496:24: Bits of signal are not used: 'r0_0_1_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  496 |     logic [12+W21-1:0] r0_0_1_y;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:503:24: Bits of signal are not used: 'r0_2_3_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  503 |     logic [12+W21-1:0] r0_2_3_x;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:506:24: Bits of signal are not used: 'r0_2_3_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  506 |     logic [12+W21-1:0] r0_2_3_y;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:605:24: Bits of signal are not used: 'r2_62_33_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  605 |     logic [12+W21-1:0] r2_62_33_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:608:24: Bits of signal are not used: 'r2_62_33_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  608 |     logic [12+W21-1:0] r2_62_33_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:611:24: Bits of signal are not used: 'r2_61_34_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  611 |     logic [12+W21-1:0] r2_61_34_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:614:24: Bits of signal are not used: 'r2_61_34_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  614 |     logic [12+W21-1:0] r2_61_34_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:617:24: Bits of signal are not used: 'r2_58_37_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  617 |     logic [12+W21-1:0] r2_58_37_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:620:24: Bits of signal are not used: 'r2_58_37_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  620 |     logic [12+W21-1:0] r2_58_37_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:623:24: Bits of signal are not used: 'r2_57_38_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  623 |     logic [12+W21-1:0] r2_57_38_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:626:24: Bits of signal are not used: 'r2_57_38_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  626 |     logic [12+W21-1:0] r2_57_38_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:629:24: Bits of signal are not used: 'r2_54_41_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  629 |     logic [12+W21-1:0] r2_54_41_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:632:24: Bits of signal are not used: 'r2_54_41_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  632 |     logic [12+W21-1:0] r2_54_41_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:635:24: Bits of signal are not used: 'r2_53_42_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  635 |     logic [12+W21-1:0] r2_53_42_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:638:24: Bits of signal are not used: 'r2_53_42_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  638 |     logic [12+W21-1:0] r2_53_42_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:641:24: Bits of signal are not used: 'r2_50_45_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  641 |     logic [12+W21-1:0] r2_50_45_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:644:24: Bits of signal are not used: 'r2_50_45_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  644 |     logic [12+W21-1:0] r2_50_45_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:647:24: Bits of signal are not used: 'r2_49_46_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  647 |     logic [12+W21-1:0] r2_49_46_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:650:24: Bits of signal are not used: 'r2_49_46_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  650 |     logic [12+W21-1:0] r2_49_46_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:653:24: Bits of signal are not used: 'r2_30_17_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  653 |     logic [12+W21-1:0] r2_30_17_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:656:24: Bits of signal are not used: 'r2_30_17_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  656 |     logic [12+W21-1:0] r2_30_17_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:663:24: Bits of signal are not used: 'r2_29_18_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  663 |     logic [12+W21-1:0] r2_29_18_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:666:24: Bits of signal are not used: 'r2_29_18_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  666 |     logic [12+W21-1:0] r2_29_18_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:669:24: Bits of signal are not used: 'r2_26_21_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  669 |     logic [12+W21-1:0] r2_26_21_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:672:24: Bits of signal are not used: 'r2_26_21_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  672 |     logic [12+W21-1:0] r2_26_21_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:679:24: Bits of signal are not used: 'r2_25_22_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  679 |     logic [12+W21-1:0] r2_25_22_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:682:24: Bits of signal are not used: 'r2_25_22_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  682 |     logic [12+W21-1:0] r2_25_22_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:689:24: Bits of signal are not used: 'r2_14_9_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  689 |     logic [12+W21-1:0] r2_14_9_x;
-      |                        ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:692:24: Bits of signal are not used: 'r2_14_9_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  692 |     logic [12+W21-1:0] r2_14_9_y;
-      |                        ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:699:24: Bits of signal are not used: 'r2_13_10_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  699 |     logic [12+W21-1:0] r2_13_10_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:702:24: Bits of signal are not used: 'r2_13_10_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  702 |     logic [12+W21-1:0] r2_13_10_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:712:24: Bits of signal are not used: 'r2_6_5_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  712 |     logic [12+W21-1:0] r2_6_5_x;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:715:24: Bits of signal are not used: 'r2_6_5_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  715 |     logic [12+W21-1:0] r2_6_5_y;
-      |                        ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:718:24: Bits of signal are not used: 'r3_60_35_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  718 |     logic [12+W21-1:0] r3_60_35_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:721:24: Bits of signal are not used: 'r3_60_35_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  721 |     logic [12+W21-1:0] r3_60_35_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:724:24: Bits of signal are not used: 'r3_59_36_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  724 |     logic [12+W21-1:0] r3_59_36_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:727:24: Bits of signal are not used: 'r3_59_36_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  727 |     logic [12+W21-1:0] r3_59_36_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:730:24: Bits of signal are not used: 'r3_52_43_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  730 |     logic [12+W21-1:0] r3_52_43_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:733:24: Bits of signal are not used: 'r3_52_43_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  733 |     logic [12+W21-1:0] r3_52_43_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:736:24: Bits of signal are not used: 'r3_51_44_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  736 |     logic [12+W21-1:0] r3_51_44_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:739:24: Bits of signal are not used: 'r3_51_44_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  739 |     logic [12+W21-1:0] r3_51_44_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:742:24: Bits of signal are not used: 'r3_28_19_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  742 |     logic [12+W21-1:0] r3_28_19_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:745:24: Bits of signal are not used: 'r3_28_19_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  745 |     logic [12+W21-1:0] r3_28_19_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:752:24: Bits of signal are not used: 'r3_27_20_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  752 |     logic [12+W21-1:0] r3_27_20_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:755:24: Bits of signal are not used: 'r3_27_20_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  755 |     logic [12+W21-1:0] r3_27_20_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:765:24: Bits of signal are not used: 'r3_12_11_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  765 |     logic [12+W21-1:0] r3_12_11_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:768:24: Bits of signal are not used: 'r3_12_11_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  768 |     logic [12+W21-1:0] r3_12_11_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:771:24: Bits of signal are not used: 'r4_61_34_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  771 |     logic [12+W21-1:0] r4_61_34_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:774:24: Bits of signal are not used: 'r4_61_34_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  774 |     logic [12+W21-1:0] r4_61_34_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:777:24: Bits of signal are not used: 'r4_58_37_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  777 |     logic [12+W21-1:0] r4_58_37_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:780:24: Bits of signal are not used: 'r4_58_37_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  780 |     logic [12+W21-1:0] r4_58_37_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:783:24: Bits of signal are not used: 'r4_53_42_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  783 |     logic [12+W21-1:0] r4_53_42_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:786:24: Bits of signal are not used: 'r4_53_42_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  786 |     logic [12+W21-1:0] r4_53_42_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:789:24: Bits of signal are not used: 'r4_50_45_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  789 |     logic [12+W21-1:0] r4_50_45_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:792:24: Bits of signal are not used: 'r4_50_45_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  792 |     logic [12+W21-1:0] r4_50_45_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:795:24: Bits of signal are not used: 'r4_29_18_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  795 |     logic [12+W21-1:0] r4_29_18_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:798:24: Bits of signal are not used: 'r4_29_18_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  798 |     logic [12+W21-1:0] r4_29_18_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:801:24: Bits of signal are not used: 'r4_26_21_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  801 |     logic [12+W21-1:0] r4_26_21_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:804:24: Bits of signal are not used: 'r4_26_21_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  804 |     logic [12+W21-1:0] r4_26_21_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:814:24: Bits of signal are not used: 'r4_13_10_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  814 |     logic [12+W21-1:0] r4_13_10_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:817:24: Bits of signal are not used: 'r4_13_10_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  817 |     logic [12+W21-1:0] r4_13_10_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:820:24: Bits of signal are not used: 'r4_56_39_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  820 |     logic [12+W21-1:0] r4_56_39_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:823:24: Bits of signal are not used: 'r4_56_39_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  823 |     logic [12+W21-1:0] r4_56_39_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:826:24: Bits of signal are not used: 'r4_55_40_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  826 |     logic [12+W21-1:0] r4_55_40_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:829:24: Bits of signal are not used: 'r4_55_40_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  829 |     logic [12+W21-1:0] r4_55_40_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:835:24: Bits of signal are not used: 'r4_24_23_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  835 |     logic [12+W21-1:0] r4_24_23_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:838:24: Bits of signal are not used: 'r4_24_23_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  838 |     logic [12+W21-1:0] r4_24_23_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:841:24: Bits of signal are not used: 'r5_59_36_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  841 |     logic [12+W21-1:0] r5_59_36_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:844:24: Bits of signal are not used: 'r5_59_36_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  844 |     logic [12+W21-1:0] r5_59_36_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:847:24: Bits of signal are not used: 'r5_57_38_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  847 |     logic [12+W21-1:0] r5_57_38_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:850:24: Bits of signal are not used: 'r5_57_38_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  850 |     logic [12+W21-1:0] r5_57_38_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:853:24: Bits of signal are not used: 'r5_54_41_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  853 |     logic [12+W21-1:0] r5_54_41_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:856:24: Bits of signal are not used: 'r5_54_41_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  856 |     logic [12+W21-1:0] r5_54_41_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:859:24: Bits of signal are not used: 'r5_52_43_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  859 |     logic [12+W21-1:0] r5_52_43_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:862:24: Bits of signal are not used: 'r5_52_43_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  862 |     logic [12+W21-1:0] r5_52_43_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:868:24: Bits of signal are not used: 'r5_27_20_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  868 |     logic [12+W21-1:0] r5_27_20_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:871:24: Bits of signal are not used: 'r5_27_20_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  871 |     logic [12+W21-1:0] r5_27_20_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:877:24: Bits of signal are not used: 'r5_25_22_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  877 |     logic [12+W21-1:0] r5_25_22_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:880:24: Bits of signal are not used: 'r5_25_22_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  880 |     logic [12+W21-1:0] r5_25_22_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:886:24: Bits of signal are not used: 'r5_48_47_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  886 |     logic [12+W21-1:0] r5_48_47_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:889:24: Bits of signal are not used: 'r5_48_47_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  889 |     logic [12+W21-1:0] r5_48_47_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:892:24: Bits of signal are not used: 'r6_58_37_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  892 |     logic [12+W21-1:0] r6_58_37_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:895:24: Bits of signal are not used: 'r6_58_37_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  895 |     logic [12+W21-1:0] r6_58_37_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:898:24: Bits of signal are not used: 'r6_53_42_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  898 |     logic [12+W21-1:0] r6_53_42_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:901:24: Bits of signal are not used: 'r6_53_42_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  901 |     logic [12+W21-1:0] r6_53_42_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:907:24: Bits of signal are not used: 'r6_26_21_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  907 |     logic [12+W21-1:0] r6_26_21_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:910:24: Bits of signal are not used: 'r6_26_21_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  910 |     logic [12+W21-1:0] r6_26_21_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:916:24: Bits of signal are not used: 'r6_55_40_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  916 |     logic [12+W21-1:0] r6_55_40_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:919:24: Bits of signal are not used: 'r6_55_40_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  919 |     logic [12+W21-1:0] r6_55_40_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:925:24: Bits of signal are not used: 'r6_51_44_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  925 |     logic [12+W21-1:0] r6_51_44_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:928:24: Bits of signal are not used: 'r6_51_44_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  928 |     logic [12+W21-1:0] r6_51_44_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:934:24: Bits of signal are not used: 'r6_49_46_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  934 |     logic [12+W21-1:0] r6_49_46_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:937:24: Bits of signal are not used: 'r6_49_46_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  937 |     logic [12+W21-1:0] r6_49_46_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:943:24: Bits of signal are not used: 'r7_54_41_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  943 |     logic [12+W21-1:0] r7_54_41_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:946:24: Bits of signal are not used: 'r7_54_41_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  946 |     logic [12+W21-1:0] r7_54_41_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:952:24: Bits of signal are not used: 'r7_52_43_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  952 |     logic [12+W21-1:0] r7_52_43_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:955:24: Bits of signal are not used: 'r7_52_43_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  955 |     logic [12+W21-1:0] r7_52_43_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:961:24: Bits of signal are not used: 'r7_50_45_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  961 |     logic [12+W21-1:0] r7_50_45_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:964:24: Bits of signal are not used: 'r7_50_45_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  964 |     logic [12+W21-1:0] r7_50_45_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:970:24: Bits of signal are not used: 'r8_53_42_x'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  970 |     logic [12+W21-1:0] r8_53_42_x;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/itx_unr.sv:973:24: Bits of signal are not used: 'r8_53_42_y'[11:0]
-                                            : ... note: In instance 'dec_host.u_dec.u_rc.u_itx.g_unr.u_unr'
-  973 |     logic [12+W21-1:0] r8_53_42_y;
-      |                        ^~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:24:25: Bits of signal are not used: 'hdr'[244:167,164:163,158:0]
+%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:25:25: Bits of signal are not used: 'hdr'[244:167,164:163,158:0]
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk.u_pal'
-   24 |     input  hdr_t        hdr,
+   25 |     input  hdr_t        hdr,
       |                         ^~~
-%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:32:28: Bits of signal are not used: 'br'[12:4]
+%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:33:28: Bits of signal are not used: 'br'[12:4]
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk.u_pal'
-   32 |     input  logic [MIW-1:0] br,
+   33 |     input  logic [MIW-1:0] br,
       |                            ^~
-%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:92:18: Bits of signal are not used: 'lit_val'[15]
-                                              : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk.u_pal'
-   92 |     logic [15:0] lit_val;
-      |                  ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:307:21: Bits of signal are not used: 'v'[3]
+%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:308:21: Bits of signal are not used: 'v'[3]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk.u_pal'
-  307 |         logic [3:0] v;
+  308 |         logic [3:0] v;
       |                     ^
-%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:467:37: Bits of signal are not used: 'v'[3]
+%Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:468:37: Bits of signal are not used: 'v'[3]
                                                : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk.u_pal'
-  467 |                         logic [3:0] v;
+  468 |                         logic [3:0] v;
       |                                     ^
 %Warning-UNUSEDSIGNAL: rtl/mv_stack.sv:23:25: Bits of signal are not used: 'hdr'[166:164,162:0]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_blk.u_mvs'
@@ -1319,25 +1367,25 @@
                                            : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_feed.u_eh'
    39 |     function automatic logic [5:0] level_of(input mi_lf_t info, input logic [1:0] pl, input logic ps);
       |                                                           ^~~~
-%Warning-UNUSEDSIGNAL: rtl/cdef_row.sv:46:74: Bits of function variable are not used: 'k'[31:1]
+%Warning-UNUSEDSIGNAL: rtl/cdef_row.sv:47:74: Bits of function variable are not used: 'k'[31:1]
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_cdef.u_row'
-   46 |     function automatic int tap_dy(input int d, input int kind, input int k, input int sg);
+   47 |     function automatic int tap_dy(input int d, input int kind, input int k, input int sg);
       |                                                                          ^
-%Warning-UNUSEDSIGNAL: rtl/cdef_row.sv:51:74: Bits of function variable are not used: 'k'[31:1]
+%Warning-UNUSEDSIGNAL: rtl/cdef_row.sv:52:74: Bits of function variable are not used: 'k'[31:1]
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_cdef.u_row'
-   51 |     function automatic int tap_dx(input int d, input int kind, input int k, input int sg);
+   52 |     function automatic int tap_dx(input int d, input int kind, input int k, input int sg);
       |                                                                          ^
-%Warning-UNUSEDSIGNAL: rtl/cdef_row.sv:175:56: Bits of function variable are not used: 'l'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/cdef_row.sv:178:58: Bits of function variable are not used: 'l'[31:3]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_cdef.u_row'
-  175 |     function automatic logic [11:0] cdef_out(input int l);
-      |                                                        ^
-%Warning-UNUSEDSIGNAL: rtl/cdef_dir.sv:29:30: Bits of signal are not used: 'sh'[11:8]
+  178 |     function automatic logic [PW-1:0] cdef_out(input int l);
+      |                                                          ^
+%Warning-UNUSEDSIGNAL: rtl/cdef_dir.sv:30:32: Bits of signal are not used: 'sh'[9:8]
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_cdef.g_dir.u_dir'
-   29 |                 logic [11:0] sh;
-      |                              ^~
-%Warning-UNUSEDSIGNAL: rtl/cdef_dir.sv:67:17: Bits of signal are not used: 'd'[31:3]
+   30 |                 logic [PW-1:0] sh;
+      |                                ^~
+%Warning-UNUSEDSIGNAL: rtl/cdef_dir.sv:68:17: Bits of signal are not used: 'd'[31:3]
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_cdef.g_dir.u_dir'
-   67 |             int d;
+   68 |             int d;
       |                 ^
 %Warning-UNUSEDSIGNAL: rtl/cdef_str.sv:12:25: Bits of signal are not used: 'ch'[97:96]
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_str'
@@ -2096,5 +2144,5 @@
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
-- Verilator: Built from 91.053 MB sources in 88 modules, into 59.143 MB in 57 C++ files needing 0.000 MB
-- Verilator: Walltime 23.870 s (elab=2.174, cvt=19.214, bld=0.000); cpu 23.353 s on 1 threads; allocated 506.594 MB
+- Verilator: Built from 93.369 MB sources in 90 modules, into 59.300 MB in 56 C++ files needing 0.000 MB
+- Verilator: Walltime 22.612 s (elab=2.034, cvt=18.223, bld=0.000); cpu 22.376 s on 1 threads; allocated 509.059 MB

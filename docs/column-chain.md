@@ -56,7 +56,7 @@ only the store sizes depend on the lag, and they have the room.
 
 **At the row above**: line stores as wide as the picture. They stay as they are, because band r + 1 starts after band r ends.
 
-| line store, 4096 wide, all planes | lines, luma / chroma | Mbit as built, 12 bits, chroma at half width | at 10 bits |
+| line store, 4096 wide, all planes | lines, luma / chroma | Mbit at 12 bits, chroma at half width | at 10 bits, as built since K60-247 |
 |---|---|---:|---:|
 | deblocking `ctx_mem`, and the upper edge's 8 bits | 8 / 8 | 0.80 | 0.67 |
 | CDEF `ctx_mem` | 12 / 12 | 1.18 | 0.98 |
