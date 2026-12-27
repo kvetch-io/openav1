@@ -501,8 +501,16 @@ module lr_stream
         out_y = 9'((f_v ? f_tag.y : q6.y) - y0);
     end
 `ifndef SYNTHESIS
+    int n_sl, n_sc, n_sh;
     always_ff @(posedge clk) if (!rst) begin
         if (v_v && f_v) $fatal(1, "lr_stream: a Wiener and a self-guided line leave in the same clock");
+        // [lr]: what the plane's self-guided units cost in a picture (K60-32)
+        if (band_start && first_band) begin n_sl <= 0; n_sc <= 0; n_sh <= 0; end
+        else begin
+            n_sl <= n_sl + 32'(fire_s);
+            if (g_sgr && act && (sg_busy || !(gst inside {G_IDLE, G_UNIT, G_UNIT2, G_DRAIN}))) if (out_hold) n_sh <= n_sh + 1; else n_sc <= n_sc + 1;
+        end
+        if (band_done && last_band && n_sl > 1000) $display("[lr] t=%0t plane %0d: %0d self-guided segment lines in %0d clocks, and %0d clocks held by the taker", $time, plane, n_sl, n_sc, n_sh);
         if (f_v && !act) $fatal(1, "lr_stream: a self-guided line leaves after the band's end");
         if (is.v && is.sgr && bit_depth != 4'd8 && bit_depth != 4'd10)
             $fatal(1, "lr_stream: a self-guided unit in a %0d-bit picture: plane %0d, unit row %0d column %0d; the filter is built for 8 and 10 bits (K60-247)",

@@ -106,11 +106,13 @@ module lr_sgr_eng
             end
         end
         for (int l = 0; l < C0; l++) begin
-            n0a[l] = '0; n0b[l] = '0;
+            logic [5:0][9:0] w;                              // the lane's column in all six lines; late picks five of them behind the
+            n0a[l] = '0; n0b[l] = '0; w = '0;                // choice of the column: in front of it, it was the head of the slowest path
+            for (int r = 0; r < 6; r++)
+                for (int i = 0; i < N0; i++) if (i0 == 4'(i) && i * C0 + l < N + 6) w[r] = win[r][(i * C0 + l) * 10 +: 10];
             for (int r = 0; r < 5; r++) begin
                 logic [9:0] c;
-                c = '0;
-                for (int i = 0; i < N0; i++) if (i0 == 4'(i) && i * C0 + l < N + 6) c = late ? win[r + 1][(i * C0 + l) * 10 +: 10] : win[r][(i * C0 + l) * 10 +: 10];
+                c = late ? w[r + 1] : w[r];
                 n0a[l] = n0a[l] + 23'(20'(c) * 20'(c)); n0b[l] = n0b[l] + 13'(c);
             end
         end
