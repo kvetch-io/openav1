@@ -79,6 +79,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | document | what it is | state |
 |---|---|---|
 | [mutation-survey.md](mutation-survey.md) | do the tests notice a wrong decoder? | record of 2026-12-22 |
+| [fault-runs.md](fault-runs.md) | does a block's bench notice a wrong block? `tools/fault_run.py`, run before merging a changed block | the tool, and the results of 2026-12-27 |
 | [warnings/](warnings/README.md) | the rule for tool warnings, and the waivers | current; not checked here |
 | [vis-trace.md](vis-trace.md) | the trace format behind the decode films | current |
 | [results/argon-rtl-2026-09-27.md](results/argon-rtl-2026-09-27.md) | first Argon streams through the RTL, intra only | history |

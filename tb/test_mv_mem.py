@@ -6,6 +6,7 @@ Positions inside the block written last are not compared: blk_syntax answers the
 soon as `busy` allows, and the next block's reads begin right behind it, so most reads meet a running fill.
 Directed walks (`big`): every superblock ends with its largest block and the next one is split into the smallest, so that
 the fill of the one runs far into the other, also over the change of tile. The bench fails if those cases did not occur.
+Every walk lies somewhere else in the 8192 rows and columns the ports can name (AV1-28).
 `busy` is compared with the fill's length in every clock.
 Env: MVM_SEEDS (default 60 walks, after the directed ones), MVM_ML2C (tb/runner.py; default 7)."""
 import os
@@ -85,13 +86,14 @@ async def mv_mem_vs_frame(dut):
     for s in ("rst", "sb_new", "we", "sb128", "sb_r", "sb_c", "w_r", "w_c", "w_bw4", "w_bh4", "w_data", "rd_row", "rd_col"):
         getattr(dut, s).value = 0
     st = dict(left=0)                                            # the fill's clocks to go
+    at = [0, 0]                                                  # where in the largest picture the walk's row 0, column 0 lies
     pipe = []                                                    # answers due: None or (row, col, far, entry or None, text)
 
     async def clock(we=None, sb_new=0, rd=None):
         dut.we.value = int(we is not None); dut.sb_new.value = sb_new
         if we is not None:
-            dut.w_r.value, dut.w_c.value, dut.w_bw4.value, dut.w_bh4.value, dut.w_data.value = we
-        dut.rd_row.value, dut.rd_col.value = rd[:2] if rd else (rng.randrange(0, 256), rng.randrange(0, 1 << ML2C))
+            dut.w_r.value, dut.w_c.value, dut.w_bw4.value, dut.w_bh4.value, dut.w_data.value = we[0] + at[0], we[1] + at[1], *we[2:]
+        dut.rd_row.value, dut.rd_col.value = (rd[0] + at[0], rd[1] + at[1]) if rd else (rng.randrange(0, 1 << 13), rng.randrange(0, 1 << 13))
         pipe.append(rd)
         st["left"] = st["left"] - 1 if st["left"] else (we[2] * we[3] if we is not None else st["left"])
         await RisingEdge(dut.clk)
@@ -123,6 +125,7 @@ async def mv_mem_vs_frame(dut):
         a = rng.randrange(0, max(1, wsb - 3)); n1 = rng.randrange(1, 3)
         cols = [(a * sb, (a + n1) * sb)] + ([((a + n1) * sb, min(wsb, a + n1 + rng.randrange(1, 3)) * sb)] if tpe == 2 else [])
         last = None                                              # the block written last
+        at[:] = [sb * rng.randrange(0, (8192 - 256) // sb), sb * rng.randrange(0, (8192 - 256) // sb)]
         dut.sb128.value = int(sb == 32)
         k = 0
         for sr in range(r0, r0 + rows * sb, sb):
@@ -135,7 +138,7 @@ async def mv_mem_vs_frame(dut):
                         ev["fill of a superblock's last block runs into the next"] += 1
                         ev["the same over a change of tile"] += int(tpe == 2 and sc == c0)
                         ev["the same over the end of a superblock row"] += int(sc == c0 and ti == 0)
-                    dut.sb_r.value, dut.sb_c.value = sr, sc
+                    dut.sb_r.value, dut.sb_c.value = sr + at[0], sc + at[1]
                     await clock(sb_new=1)
                     after = late
                     for (r, c, bw, bh) in blocks_of(rng, sr, sc, sb, big, k):

@@ -13,7 +13,7 @@ in bursts and pauses, beside the pushes of the blocks decoded after, and each bl
 in pop order) must be the model's non-zero coefficients in scan order, positions and values. coef_top's store is
 2048 entries, so the run wraps its pointers and meets a store without room (both asserted at the end).
 
-Env: COEF_TRIALS (default 6), COEF_BLOCKS (default 40), COEF_SEED (default 1).
+Env: COEF_TRIALS (default 8), COEF_BLOCKS (default 40), COEF_SEED (default 1).
 """
 import os
 import random
@@ -51,7 +51,7 @@ class Rec(me.RecordingDecoder):
 
 
 def make_pick(rng):
-    st = {"glen": 0}
+    st = {"type": rng.randrange(16), "glen": 0, "end": 0, "bad": False}            # bad: a Golomb length without an end (gen_tile)
 
     def pick(cdf, N, name):
         if name in ("coeff_base", "coeff_base_eob"):
@@ -59,14 +59,22 @@ def make_pick(rng):
         if name == "coeff_br":
             return rng.choice([0, 1, 2, 3, 3, 3])
         if name == "golomb_length_bit":
+            if st["glen"] == 0:                         # the length this escape gets: 1 .. 20, the most there is
+                st["end"] = 99 if st["bad"] else rng.choice([1, 1, 1, 2, 2, 3, 4, 5, 6, rng.randint(7, 20), 20])
             st["glen"] += 1
-            if st["glen"] >= 6 or rng.random() < 0.5:
+            if st["glen"] == st["end"]:
                 st["glen"] = 0
                 return 1
             return 0
+        if name.startswith("eob_pt") and rng.random() < 0.3:
+            return N - 1 - rng.randint(0, 1)            # blocks that are full, or nearly
+        if name == "inter_tx_type" and N == 16:
+            st["type"] += 1                                 # every type in turn, the 1-D ADST ones twice
+            return (st["type"] * 5 + 3) % 16 if st["type"] % 3 else rng.choice([v for v in range(16) if T.Tx_Type_Inter_Inv_Set1[v] >= 12])
         if name == "all_zero":
             return rng.choice([0, 0, 0, 1])
         return rng.randint(0, N - 1)
+    pick.st = st
     return pick
 
 
@@ -85,7 +93,8 @@ def id_to_addr(dec):
     return m
 
 
-def gen_tile(rng, nblocks):
+def gen_tile(rng, nblocks, bad=False):
+    """bad: behind the blocks one more that breaks the rule of 6.10.34 (20 Golomb length bits, none of them 1)"""
     fmt = rng.choice(["420", "444", "mono", "422"])
     bd = rng.choice([8, 10, 12])
     if fmt == "422":
@@ -94,7 +103,7 @@ def gen_tile(rng, nblocks):
     seq, q = g.make_params(rng, args)
     d, h = g.parse_headers(seq, q)
     th = d.tile_header(h, 0, 0)
-    rec = Rec(make_pick(rng), th.disable_cdf_update)
+    pick = make_pick(rng); rec = Rec(pick, th.disable_cdf_update)
     dec = tm.TileDecoder(th, b"", None)
     dec.dec = rec
     idmap = id_to_addr(dec)
@@ -109,13 +118,21 @@ def gen_tile(rng, nblocks):
         cap["dcs"] = orig_dc(*a)
         return cap["dcs"]
     dec.all_zero_ctx, dec.dc_sign_ctx = az, dcs
-    blocks = []
-    for _ in range(nblocks):
+    blocks = []; kinds = random.Random(rng.getrandbits(32))
+    while len(blocks) < nblocks or bad:
+        assert len(blocks) < nblocks + 400, "no block with an escape"
+        pick.st["bad"] = len(blocks) >= nblocks
         plane = rng.randrange(th.NumPlanes)
+        dec.is_inter = kinds.randint(0, 1)                  # the one-dimensional ADST types are read in inter blocks only,
+        one_d = dec.is_inter and kinds.random() < 0.5       # in luma, up to 16x16
+        if one_d:
+            plane = 0
         dec.segment_id = rng.randrange(8) if th.segmentation_enabled else 0
         dec.Lossless = th.LosslessArray[dec.segment_id]
         while True:
-            txSz = rng.randrange(19)
+            txSz = rng.choice([rng.randrange(19)] * 4 + [tm.TX_32X32])
+            if one_d and max(T.Tx_Width[txSz], T.Tx_Height[txSz]) > 16:
+                continue
             if dec.Lossless:
                 txSz = tm.TX_4X4
             if plane > 0 and T.Tx_Size_Sqr_Up[txSz] == tm.TX_64X64:
@@ -132,6 +149,9 @@ def gen_tile(rng, nblocks):
         w4, h4 = T.Tx_Width[txSz] >> 2, T.Tx_Height[txSz] >> 2
         x4 = rng.randrange(0, max(1, th.MiCols - w4 + 1))
         y4 = rng.randrange(0, max(1, th.MiRows - h4 + 1))
+        dec.MiRow = dec.MiCol = 0
+        if dec.is_inter and plane:                          # takes the type of the luma block over it
+            x4 >>= th.subsampling_x; y4 >>= th.subsampling_y
         for i in range(th.MiCols):
             dec.AboveLevelContext[plane][i] = rng.choice([0, 0, rng.randrange(64)])
             dec.AboveDcContext[plane][i] = rng.randrange(3)
@@ -140,7 +160,12 @@ def gen_tile(rng, nblocks):
             dec.LeftDcContext[plane][i] = rng.randrange(3)
         cap.clear()
         n0 = len(rec.events)
-        eob = dec.coeffs(plane, x4 * 4, y4 * 4, txSz)
+        try:
+            eob = dec.coeffs(plane, x4 * 4, y4 * 4, txSz)
+        except AssertionError as e:
+            assert pick.st["bad"] and "golomb_length_bit" in str(e), e
+            blocks.append(dict(plane=plane, txSz=txSz, az_ctx=cap["az"], dcs_ctx=cap.get("dcs", 0), tx_type=dec.PlaneTxType, ev0=n0, ev1=len(rec.events), bad=True))
+            break
         segEob = 512 if txSz in (tm.TX_16X64, tm.TX_64X16) else min(1024, T.Tx_Width[txSz] * T.Tx_Height[txSz])
         blocks.append(dict(plane=plane, txSz=txSz, az_ctx=cap["az"], dcs_ctx=cap.get("dcs", 0),
                            tx_type=dec.PlaneTxType, ev0=n0, ev1=len(rec.events), eob=eob,
@@ -150,9 +175,13 @@ def gen_tile(rng, nblocks):
     return th, rec, idmap, blocks, data
 
 
-async def feed_bytes(dut, data):
+async def feed_bytes(dut, data, slow):
+    """slow: every byte waits up to that many clocks, so msac runs dry and a symbol takes any number of clocks"""
+    rng = random.Random(len(data))
     dut.in_eos.value = 0
     for b in data:
+        for _ in range(rng.randint(0, slow) if slow else 0):
+            await RisingEdge(dut.clk); await Timer(1, "ns")
         dut.in_data.value = b
         dut.in_valid.value = 1
         while True:
@@ -162,6 +191,8 @@ async def feed_bytes(dut, data):
             if ok:
                 break
         await Timer(1, "ns")
+        if slow:
+            dut.in_valid.value = 0
     dut.in_valid.value = 0
     dut.in_eos.value = 1
 
@@ -243,7 +274,7 @@ async def coef_vs_model(dut):
     symlog = []
     if os.environ.get("COEF_DEBUG"):
         cocotb.start_soon(monitor_syms(dut, symlog))
-    trials = int(os.environ.get("COEF_TRIALS", "6"))
+    trials = int(os.environ.get("COEF_TRIALS", "8"))
     nblocks = int(os.environ.get("COEF_BLOCKS", "40"))
     rng = random.Random(int(os.environ.get("COEF_SEED", "1")))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
@@ -265,11 +296,14 @@ async def coef_vs_model(dut):
             tag_, n_, b_ = owed.pop(0)
             ent = cq["got"][taken:taken + n_]
             taken += n_
+            if "bad" in b_:                                # its first level of 15 stays 15: no data bits behind such a length
+                assert next(abs(v) for _, v in ent if abs(v) >= 15) == 15, f"{tag_}: {ent}"
+                continue
             err = b_["dec"].coef_store_check(ent, b_["quant"], b_["txSz"], b_["tx_type"], b_["eob"])
             assert err is None, f"{tag_}: coefficient store: {err}"
             cq["checked"] += n_
     for t in range(trials):
-        th, rec, idmap, blocks, data = gen_tile(rng, nblocks)
+        th, rec, idmap, blocks, data = gen_tile(rng, nblocks, t == trials - 1)
         stats["syms"] += len(rec.events)
         # defaults for this frame's base_q_idx
         for i, row in enumerate(M.default_rows(th.base_q_idx)):
@@ -293,7 +327,7 @@ async def coef_vs_model(dut):
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
         dut.init.value = 0
-        cocotb.start_soon(feed_bytes(dut, data))
+        cocotb.start_soon(feed_bytes(dut, data, 60 if t == 1 else 0))
         for bi, b in enumerate(blocks):
             tag = f"tile {t} block {bi} plane {b['plane']} txSz {b['txSz']} type {b['tx_type']}"
             ev = rec.events[b["ev0"]:b["ev1"]]
@@ -315,7 +349,7 @@ async def coef_vs_model(dut):
                 stats["all_zero"] += 1
                 continue
             k = 1
-            if meta[k][0] == "intra_tx_type":
+            if meta[k][0] in ("intra_tx_type", "inter_tx_type"):
                 addr, N = idmap[meta[k][1]]
                 dut.tb_addr.value = addr
                 dut.tb_n.value = N - 1
@@ -328,7 +362,7 @@ async def coef_vs_model(dut):
                 got = int(dut.tb_sym.value)
                 await RisingEdge(dut.clk)                  # start_b asks for its symbol at once: not in the clock of tb_done
                 await Timer(1, "ns")
-                assert got == ev[k][2], f"{tag}: intra_tx_type {got} vs {ev[k][2]}"
+                assert got == ev[k][2], f"{tag}: {meta[k][0]} {got} vs {ev[k][2]}"
                 stats["txtype"] += 1
                 k += 1
             assert meta[k][0].startswith("eob_pt"), f"{tag}: unexpected symbol order {meta[k][0]}"
@@ -354,6 +388,14 @@ async def coef_vs_model(dut):
             eob = int(dut.eob_o.value)
             cul = int(dut.cul_level.value)
             dcc = int(dut.dc_category.value)
+            if "bad" in b:
+                assert int(dut.nonconformant.value) == 1, f"{tag}: a Golomb length without an end is not reported"
+                owed.append((tag, nnz, b)); settle(); stats["nonconformant"] = 1
+                dut.start_a.value = 1
+                await RisingEdge(dut.clk); await Timer(1, "ns")
+                dut.start_a.value = 0
+                assert int(dut.nonconformant.value) == 0, f"{tag}: the report stays over the next block's start"
+                break
             hdr_msgs = []
             if int(dut.nonconformant.value):
                 hdr_msgs.append("nonconformant flag")
@@ -399,5 +441,6 @@ async def coef_vs_model(dut):
     if trials * nblocks >= 240:                            # the default run and longer ones
         assert cq["pushes"] > depth, f"coefficient store: {cq['pushes']} pushes do not wrap its {depth} entries"
         assert cq["room_waits"] > 0, "coefficient store: no block waited for room"
+    assert stats.get("nonconformant"), "no block broke the rule"
     dut._log.info(f"OK: {stats}; coefficient store ({depth} entries): {cq['pushes']} pushes, {cq['checked']} entries compared, "
                   f"{cq['pop_beside_push']} pops in the clock of a push, most held {cq['max_count']}, {cq['room_waits']} blocks waited for room")

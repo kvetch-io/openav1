@@ -1,6 +1,7 @@
 """axi_rd_guard between a random requester and a random memory, resets at any clock (RG_N of them), some again while it drains. A
-beat carries the number of the request it answers: the requester must get exactly the beats of what it asked for since its
-last reset, in order; on the bus an offer stands still until taken, and no new one comes while something is owed after a reset."""
+beat carries the address of the request it answers: the requester must get exactly the beats of what it asked for since its
+last reset, in order; on the bus an offer stands still until taken, no new one comes while something is owed after a reset, and
+one comes two clocks after nothing is. Addresses use all 40 bits, lengths all 8, and up to 120 bursts are owed at once."""
 import os
 import random
 import cocotb
@@ -17,29 +18,30 @@ async def resets(dut):
     for _ in range(3):
         await RisingEdge(dut.clk)
     dut.aresetn.value = 1
-    n = int(os.environ.get("RG_N", "4000"))
+    n = int(os.environ.get("RG_N", "2000"))
     req, want, bus, offer = None, [], [], None                # requester's offer; beats it is owed; the memory's bursts [addr, beats left]; untaken bus offer
-    serial = resets_ = held = late = beats = 0
+    resets_ = held = late = beats = most = free = 0; cap = 60
     p_ar = p_r = 0.5
     gone, owed_old = False, 0                                 # the requester is cleared from the clock after quit; old bursts still owed
     while resets_ < n:
-        if rng.random() < 0.02:
-            p_ar, p_r = rng.choice([(1, 1), (0.05, 0.9), (0.9, 0.05), (0.5, 0.5), (1, 0.02)])
-        q = rng.random() < (0.02 if resets_ % 3 else 0.2)
-        if req is None and not gone and len(want) < 60 and rng.random() < 0.5:
-            serial += 1; req = (serial, rng.randint(0, 7))
+        if rng.random() < (0.004 if cap == 120 else 0.02):        # (long enough for 120 bursts)
+            p_ar, p_r = rng.choice([(1, 1), (0.05, 0.9), (0.9, 0.05), (0.5, 0.5), (1, 0.02)]); cap = rng.choice([4, 60, 120])
+        q = rng.random() < (0.004 if cap == 120 else 0.02 if resets_ % 3 else 0.2)
+        if req is None and not gone and len(bus) + (offer is not None) < cap and rng.random() < 0.5:
+            req = (rng.getrandbits(40), rng.choice([0, 0, 0, 1, rng.randint(0, 7), rng.randint(0, 255) if rng.random() < 0.15 else 0]))
         dut.quit.value = q
         dut.e_arvalid.value = req is not None
-        if req:
-            dut.e_araddr.value, dut.e_arlen.value = req
+        dut.e_araddr.value, dut.e_arlen.value = req or (rng.getrandbits(40), rng.getrandbits(8))
         dut.m_arready.value = ar = rng.random() < p_ar
         r = bool(bus) and rng.random() < p_r
-        dut.m_rvalid.value = r; dut.m_rlast.value = r and bus[0][1] == 0
+        dut.m_rvalid.value = r; dut.m_rlast.value = bus[0][1] == 0 if r else rng.random() < 0.5    # without rvalid it means nothing
         await ReadOnly()
         now = (int(dut.m_araddr.value), int(dut.m_arlen.value)) if int(dut.m_arvalid.value) else None
         assert offer is None or now == offer, f"the offer {offer} became {now} before it was taken"
         if owed_old and offer is None:
             assert now is None, f"a new address {now} with {owed_old} old bursts owed"
+        free = 0 if owed_old or gone or offer else free + 1       # clocks with nothing owed from before the reset
+        assert free < 3 or (now is not None) == (req is not None), f"the requester offers {req}, the bus sees {now}"
         got = int(dut.e_rvalid.value)
         if r:
             a, left = bus[0]
@@ -59,12 +61,12 @@ async def resets(dut):
             want += [req[0]] * (req[1] + 1); req = None
         offer = now if now and not ar else None
         if now and ar:
-            bus.append([now[0], now[1]])
+            bus.append([now[0], now[1]]); most = max(most, len(bus))
         if q:
             resets_ += 1; held += offer is not None
             req, want, owed_old = None, [], len(bus) + (offer is not None)
         gone = q
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
-    assert held > n // 50 and late > n and beats > n, (held, late, beats)
+    assert held > n // 50 and late > n and beats > n and most > 100, (held, late, beats, most)
     dut._log.info(f"OK: {{axi_rd_guard: {n} resets, {held} with an address on offer, {late} late beats thrown away, {beats} beats delivered}}")

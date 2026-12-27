@@ -8,6 +8,7 @@ of it, alone or beside a chroma-lane write when the run is luma.
 Reconstruction's own read port (rc_*, K60-254) is read all along: while the row is written (the answer two clocks
 after the request, with every write of an earlier clock and none of a later one) and while the chain reads blocks of
 other rows in other banks, single samples, groups of four and runs of 16; killed requests must leave the chain alone.
+Every superblock row lies somewhere else in the widest picture's columns (AV1-28).
 Env: RS_SEED, RS_ROWS (superblock rows, default 9: more than the ring), RS_W (luma width, default 144)."""
 import os
 import random
@@ -24,7 +25,7 @@ async def fc_rstore_vs_picture(dut):
     for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_b", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16", "rc_re", "rc_r16", "rc_plane", "rc_x", "rc_y", "rc_kill"):
         getattr(dut, s).value = 0
     await ClockCycles(dut.clk, 2); await Timer(1, "ns")
-    stats = dict(wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, rc_after_write=0)
+    stats = dict(chroma_on_a=0, wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, rc_after_write=0)
     for ssy, sb in ((1, 64), (0, 64), (1, 128)):
         dut.ssy.value = ssy
         ssx = 1                                               # the store does not care about the chroma width
@@ -57,7 +58,9 @@ async def fc_rstore_vs_picture(dut):
                     assert w is None or (v >> (12 * i)) & 0xFFF == w, f"sb{sb} ssy{ssy} reconstruction's read, plane {p} x {x} y {y} r16 {r16}: sample {i} = {(v >> (12 * i)) & 0xFFF}, written {w}"
                 if not r16 and e[x & 3] is not None:
                     assert int(dut.rc_rdata.value) == e[x & 3], f"rc_rdata plane {p} x {x} y {y}"
+        X = {}                                                # where in the widest picture each superblock row's columns lie
         for r in range(n_sb):
+            X[r] = 16 * rng.randrange(((1 << len(dut.wx)) - W) // 16 + 1)
             todo = []
             for p in range(3):
                 for y in range(r * sbh[p], (r + 1) * sbh[p]):
@@ -88,19 +91,19 @@ async def fc_rstore_vs_picture(dut):
                 (p, y, g, be) = t
                 d = [rng.getrandbits(12) for _ in range(4)]
                 getattr(dut, first[0]).value = 1; getattr(dut, first[1]).value = be; getattr(dut, first[2]).value = p
-                getattr(dut, first[3]).value = 4 * g + rng.randrange(4); getattr(dut, first[4]).value = y
+                getattr(dut, first[3]).value = X[r] + 4 * g + rng.randrange(4); getattr(dut, first[4]).value = y
                 getattr(dut, first[5]).value = sum(v << (12 * i) for i, v in enumerate(d))
                 for i in range(4):
                     if (be >> i) & 1:
-                        pic[p][(y, 4 * g + i)] = d[i]
+                        pic[p][(y, X[r] + 4 * g + i)] = d[i]
                 stats["writes"] += 1; stats["partial"] += be != 0xF
                 if g + 1 < pw[p] // 4 and rng.random() < 0.3:          # the second write of a cycle: the next group, all lanes
                     d2 = [rng.getrandbits(12) for _ in range(4)]
-                    getattr(dut, second[0]).value = 1; getattr(dut, second[2]).value = 4 * (g + 1); getattr(dut, second[4]).value = sum(v << (12 * i) for i, v in enumerate(d2))
+                    getattr(dut, second[0]).value = 1; getattr(dut, second[2]).value = X[r] + 4 * (g + 1); getattr(dut, second[4]).value = sum(v << (12 * i) for i, v in enumerate(d2))
                     if second[1]:
                         getattr(dut, second[1]).value = p; getattr(dut, second[3]).value = y
                     for i in range(4):
-                        pic[p][(y, 4 * (g + 1) + i)] = d2[i]
+                        pic[p][(y, X[r] + 4 * (g + 1) + i)] = d2[i]
                     stats["second"] += 1
 
             A = ("we", "be", "wplane", "wx", "wy", "wdata"); B = ("we_b", "wplane_b", "wx_b", "wy_b", "wdata_b")
@@ -117,14 +120,14 @@ async def fc_rstore_vs_picture(dut):
                     else:
                         p = rng.randrange(3); y = rng.randrange(r * sbh[p], (r + 1) * sbh[p]); g = rng.randrange(pw[p] // 4)
                     kill = rng.random() < 0.1
-                    rc_ask(p, 4 * g + rng.randrange(4), y, rng.random() < 0.4, kill); stats["rc_writing"] += 1; stats["rc_killed"] += kill
+                    rc_ask(p, X[r] + 4 * g + rng.randrange(4), y, rng.random() < 0.4, kill); stats["rc_writing"] += 1; stats["rc_killed"] += kill
                 last = (lum or chr_)[0][:3]
-                if chr_ and (not lum or rng.random() < 0.5):
+                if chr_ and rng.random() < 0.5:                   # (with luma all written, chroma comes through port a too)
                     drive(chr_.pop(0), C, D); stats["lane"] += 1
                     if lum and rng.random() < 0.7:
                         drive(lum.pop(0), A, B); stats["lane_with_luma"] += 1
                 else:
-                    drive((lum or chr_).pop(0), A, B)
+                    stats["chroma_on_a"] += not lum; drive((lum or chr_).pop(0), A, B)
                 await clk()
                 if rng.random() < 0.1:
                     for sig in ("we", "we_b", "we_c", "we_d"):
@@ -138,11 +141,11 @@ async def fc_rstore_vs_picture(dut):
                 p = rng.randrange(3); y = rng.randrange(r * sbh[p], (r + 1) * sbh[p]); run = rng.randrange(pw[p] // 16)
                 be16 = rng.choice([0xFFFF, rng.randrange(1, 1 << 16), 0xF << (4 * rng.randrange(4)), 0x00FF, 0x0FF0])
                 d16 = [rng.getrandbits(12) for _ in range(16)]
-                dut.we16.value = 1; dut.be16.value = be16; dut.wplane16.value = p; dut.wx16.value = 16 * run + rng.randrange(16); dut.wy16.value = y
+                dut.we16.value = 1; dut.be16.value = be16; dut.wplane16.value = p; dut.wx16.value = X[r] + 16 * run + rng.randrange(16); dut.wy16.value = y
                 dut.wdata16.value = sum(v << (12 * i) for i, v in enumerate(d16))
                 for i in range(16):
                     if (be16 >> i) & 1:
-                        pic[p][(y, 16 * run + i)] = d16[i]
+                        pic[p][(y, X[r] + 16 * run + i)] = d16[i]
                 stats["wide"] += 1
                 dut.we_c.value = 0; dut.we_d.value = 0
                 if p == 0 and rng.random() < 0.5:
@@ -167,11 +170,11 @@ async def fc_rstore_vs_picture(dut):
                     # is killed, of the chain's own rows
                     if back and rng.random() < 0.6:
                         p = rng.randrange(3); y = rng.randrange(r * sbh[p], (r + 1) * sbh[p])
-                        rc_ask(p, rng.randrange(pw[p]), y, rng.random() < 0.5); stats["rc_chain"] += 1
+                        rc_ask(p, X[r] + rng.randrange(pw[p]), y, rng.random() < 0.5); stats["rc_chain"] += 1
                     elif rng.random() < 0.3:
-                        p = rng.randrange(3); rc_ask(p, rng.randrange(pw[p]), rng.randrange(rr * sbh[p], (rr + 1) * sbh[p]), rng.random() < 0.5, True); stats["rc_killed"] += 1
+                        p = rng.randrange(3); rc_ask(p, X[rr] + rng.randrange(pw[p]), rng.randrange(rr * sbh[p], (rr + 1) * sbh[p]), rng.random() < 0.5, True); stats["rc_killed"] += 1
                     for p in which:
-                        req[p] = (rng.randrange(sbh[p] // 4), rng.randrange(pw[p] // 4))
+                        req[p] = (rng.randrange(sbh[p] // 4), X[rr] // 4 + rng.randrange(pw[p] // 4))
                     dut.bk_re.value = sum(1 << p for p in which)
                     dut.bk_row.value = sum(req[p][0] << (6 * p) for p in which)
                     cw = len(dut.bk_col) // 3
@@ -193,5 +196,5 @@ async def fc_rstore_vs_picture(dut):
                                 assert g == e, f"sb{sb} ssy{ssy} plane {p} superblock row {rr} (read after row {r}): sample ({y0 + l}, {4 * bc + c}) = {g}, written {e}"
                         stats["blocks"] += 1
                     stats["old_rows"] += back > 0; stats["together"] += len(which) == 3
-    assert stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["rc_killed"] > 500, stats
+    assert stats["chroma_on_a"] > 1000 and stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["rc_killed"] > 500, stats
     dut._log.info(f"OK: {stats}")

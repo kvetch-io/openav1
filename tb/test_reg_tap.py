@@ -97,7 +97,7 @@ class Bench:
     the DUT with the model as it was two clocks before. late: that many more registers in the bus, the fault."""
 
     def __init__(self, dut, late=0):
-        self.dut, self.errs, self.compared, self.starts = dut, [], 0, 0
+        self.dut, self.errs, self.compared, self.starts, self.late = dut, [], 0, 0, late
         self.pipe = [(0, 0, 0, 0, 0)] * (1 + late)
         self.widths = {f[0]: f[2] for f in FIELDS if len(f) > 2}
         self.m = None
@@ -144,6 +144,7 @@ class Bench:
             if got != (v, s, r):
                 x = got[0] ^ v
                 self.errs.append((self.compared, "start" if got[1] != s else "rst" if got[2] != r else f"value bit {x.bit_length() - 1}"))
+                assert self.late, f"clock {self.compared} differs: {self.errs[0][1]}"
         del self.hist[:-3]
 
 
@@ -182,7 +183,6 @@ async def reg_tap_random(dut):
     dut._log.info(f"{b.compared} clocks compared, {b.starts} starts, {resets} chip resets, {softs} writes to CTRL bit 0, KEEP {KEEP:03X} NL {NL} TPE {TPE}")
     assert len(full) == len(part) == 1024, "an address was not written whole and in part"
     assert b.starts > 100 and resets and softs
-    assert not b.errs, f"{len(b.errs)} clocks differ, first {b.errs[:3]}"
     dut._log.info(f"OK: {{reg_tap_random: {b.compared} clocks}}")
 
 
@@ -225,7 +225,6 @@ async def reg_tap_two_frames(dut):
     assert all(one[n] == two[n] and one[n] != 0 for n in kept), "the sequence writes what it should leave"
     assert all(one[n] != two[n] for n in ("hdr", "ihdr", "rh", "lh", "cur_planes"))
     assert v == b.m.packed(), "after the second frame's writes"
-    assert not b.errs, f"{len(b.errs)} clocks differ, first {b.errs[:3]}"
     dut._log.info(f"OK: {{two_frames: {b.compared} clocks, {b.starts} starts, {len(kept)} groups kept over the soft reset}}")
 
 
