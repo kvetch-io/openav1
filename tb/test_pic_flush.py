@@ -160,7 +160,7 @@ class Bench:
 
     def shape(s, k, fmts, size=None):
         r = s.rng; fmt = fmts[k % len(fmts)]; planes = 1 if r.random() < 0.15 else 3; sb = 128 if int(E.get("PF_SB128", "0")) and r.random() < 0.5 else 64
-        W = r.choice([r.randint(1, 40), r.randint(1, 420), 51 * r.randint(1, 8) + r.randint(-2, 2), 64 * r.randint(1, 6) + r.randint(-1, 1)]); H = r.randint(1, 150)
+        W = r.choice([r.randint(1, 40), r.randint(1, 420), 51 * r.randint(1, 8) + r.randint(-2, 2), 64 * r.randint(1, 6) + r.randint(-1, 1)]); H = r.choice([r.randint(1, 8), r.randint(1, 150), r.randint(1, 150)])
         if size == "wide": W, H = r.randint(2048, 4096), r.randint(1, 3)
         if size == "tall": W, H = r.randint(1, 16), r.randint(2049, 4096)
         ss = r.random() < 0.85                                # 4:2:0, or three full planes with chroma's lines half as many a row
@@ -193,10 +193,10 @@ async def pictures(dut):
     for k in range(n):
         s.speed = SPEEDS[k % len(SPEEDS)]; s.p_rd = s.rng.choice([1.0, 1.0, 0.5])
         s.p_err = 0.02 if k % 7 == 3 else 0.0; s.errs = 0
-        size = {7: "wide", 12: "tall"}.get(k % 20)
+        size = {4: "wide", 7: "wide", 12: "tall"}.get(k % 20)
         if size == "tall": s.speed = FAST
         a, rows = s.shape(k, F, size); await s.picture(*a); s.n_w = s.n_aw = 0
-        extra = 1 if k % 11 == 5 else 0                       # one row released past the picture's end: done at once, nothing written
+        extra = 1 if k % 3 == 2 else 0                        # one row released past the picture's end: done at once, nothing written
         await s.rows(rows + extra, s.rng.choice([1.0, 0.01]))
         await s.tick(3)
         assert s.done == rows + extra and int(dut.rows.value) == rows + extra and not int(dut.busy.value) and not s.aws and not s.answers
