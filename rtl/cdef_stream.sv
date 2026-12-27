@@ -81,7 +81,7 @@ module cdef_stream
 );
     localparam int AW = $clog2(NBMAX + 4);
     logic [3:0] cs;
-    assign cs = bit_depth - 4'd8;
+    assign cs = {2'b00, bit_depth[1], 1'b0};                 // bit_depth - 8, of 8 or 10
     logic [1:0] bw4, bh4;                    // the plane's CDEF block in 4x4 blocks
     assign bw4 = ssx ? 2'd1 : 2'd2;
     assign bh4 = ssy ? 2'd1 : 2'd2;
@@ -226,8 +226,8 @@ module cdef_stream
         rd_col = sk_cnt[1] ? b_mc1 : b_mc;
         cdr_row64 = SBW'(b_mr >> 4); cdr_col64 = SBW'(b_mc >> 4);
     end
-    logic [2:0]  s_dr; logic [11:0] s_pri, s_sec; logic [4:0] s_adjp, s_adjs; logic s_odd;
-    logic [2:0]  dr_r; logic [11:0] pri_r, sec_r; logic [4:0] adjp_r, adjs_r; logic odd_r;
+    logic [2:0]  s_dr; logic [5:0] s_pri, s_sec; logic [4:0] s_adjp, s_adjs; logic s_odd;
+    logic [2:0]  dr_r; logic [5:0] pri_r, sec_r; logic [4:0] adjp_r, adjs_r; logic odd_r;
     logic [6:0]  yd_q;                       // chroma: the luma block's record as read
     logic        f_cur, f_nxt;               // the block is filtered: the one whose flags were read in sequence / the look-ahead's
     assign f_cur = luma ? (cidx_v && !sk_all) : yd_q[6];
@@ -393,8 +393,8 @@ module cdef_stream
                 end
                 P_STR: begin
                     dr_r <= s_dr; adjp_r <= s_adjp; adjs_r <= s_adjs; odd_r <= s_odd;
-                    pri_r <= f_cur ? s_pri : 12'd0;
-                    sec_r <= f_cur ? s_sec : 12'd0;
+                    pri_r <= f_cur ? s_pri : 6'd0;
+                    sec_r <= f_cur ? s_sec : 6'd0;
                     p_l <= 3'd0; pst <= P_PIX;
                     la <= (p_r < p_last);
                 end
@@ -413,8 +413,8 @@ module cdef_stream
                                     win[0][k] <= win[1][k]; win[1][k] <= win[2][k]; win[2][k] <= win[3][k]; win[3][k] <= nx3[k];
                                 end
                                 dr_r <= s_dr; adjp_r <= s_adjp; adjs_r <= s_adjs; odd_r <= s_odd;
-                                pri_r <= f_nxt ? s_pri : 12'd0;
-                                sec_r <= f_nxt ? s_sec : 12'd0;
+                                pri_r <= f_nxt ? s_pri : 6'd0;
+                                sec_r <= f_nxt ? s_sec : 6'd0;
                                 p_r <= p_r + 7'sd1; p_l <= 3'd0; la_blk <= 1'b0;
                                 la <= (p_r + 7'sd1 < p_last);
                             end
@@ -438,8 +438,8 @@ module cdef_stream
                                 end
                                 cidx <= n_cidx; cidx_v <= n_cidx_v; sk_all <= n_sk_all;
                                 dr_r <= s_dr; adjp_r <= s_adjp; adjs_r <= s_adjs; odd_r <= s_odd;
-                                pri_r <= f_nxt ? s_pri : 12'd0;
-                                sec_r <= f_nxt ? s_sec : 12'd0;
+                                pri_r <= f_nxt ? s_pri : 6'd0;
+                                sec_r <= f_nxt ? s_sec : 6'd0;
                                 p_r <= p_r + 7'sd2; p_l <= 3'd0; la_blk <= 1'b0;
                                 la <= (p_r + 7'sd2 < p_last);                       // and a block after that one?
                             end

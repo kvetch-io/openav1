@@ -47,11 +47,11 @@ result stands in that operation's register.
     2.266). Two come from a rotation by 32 in the last level: ADST8's (ADST16's lane 7) is c (a - b), negated by
     exchanging a and b; ADST16's lane 14 is c (a + b), where -c q + 2047 = c ~q + c + 2047.
 
-Widths: each register has the bits its values can need (ranges()), for inputs of 20 bits and clamp ranges of at most 20
-bits, which is what the 2D block gives at BitDepth 12 (BitDepth + 8): 20 bits after a Hadamard, 21 after a rotation. TW
-is the width of the ports and the most any register has: with TW < 21 a value that does not fit wraps to TW bits, as
-itx_pair's do. So the engine equals itx_lvl bit for bit on any input of 20 bits, conformant or not, for every clamp
-range r from 16 to 20 (the clamp looks at bits 15 and up only; the 2D block's ranges are 16, 18 and 20).
+Widths: each register has the bits its values can need (ranges()), for inputs of 18 bits and clamp ranges of at most 18
+bits, which is what the 2D block gives at BitDepth 10 (BitDepth + 8): 18 bits after a Hadamard, 19 after a rotation. TW
+is the width of the ports and the most any register has: with TW < 19 a value that does not fit wraps to TW bits, as
+itx_pair's do. So the engine equals itx_lvl bit for bit on any input of 18 bits, conformant or not, for every clamp
+range r from 16 to 18 (the clamp looks at bits 15 and up only; the 2D block's ranges are 16 and 18).
 
 Usage: tools/gen_itx_unr.py > rtl/itx_unr.sv     --check: the network as emitted (levels, taps, the three rotation
 forms, zero lanes, folded negation), simulated in Python against the model on random vectors (after every change).
@@ -161,7 +161,7 @@ def n_copies(c, s, za, zb):
     return {"one": nc + ns, "eq": 2 * nc, "two": 2 * (nc + ns)}[rot_form(c, s, za, zb)]
 
 
-WIN = 20                                                 # bits of an input element, and the widest clamp range
+WIN = 18                                                 # bits of an input element, and the widest clamp range
 
 
 def ranges(net):
@@ -339,7 +339,7 @@ def rot(a, b, c, s, za, zb, tw):
     return wrap((x + 2048) >> 12, tw), wrap((y + 2048) >> 12, tw)
 
 
-def sim(prog, vec, r, tw=22):
+def sim(prog, vec, r, tw=20):
     """out_vec (64 lanes) of program prog for the input elements vec (NIN of them)"""
     ni, n = PROG_NET[prog]
     net = NETS[ni]
@@ -379,7 +379,7 @@ def sim(prog, vec, r, tw=22):
     return out
 
 
-def check(iters=400, seed=1, tw=22):
+def check(iters=400, seed=1, tw=20):
     rng = random.Random(seed)
     check_sums()
     for prog in range(7):
@@ -388,7 +388,7 @@ def check(iters=400, seed=1, tw=22):
         N = 1 << n
         good = 0
         while good < iters:
-            r = rng.choice([16, 18, 20])
+            r = rng.choice([16, 16, 18])
             amp = rng.choice([50, 500, 3000, 20000])
             vec = [rng.randint(-amp, amp) for _ in range(NIN)]        # elements >= N: whatever (must not matter)
             if rng.random() < 0.3:
@@ -444,9 +444,9 @@ def check_sums():
         for ops in net.levels:
             for (op, _, _, ang, _) in ops:
                 for c in ({m.cos128(ang), m.sin128(ang)} if op == OP_B else ()):
-                    for c_, w in ((c, 20), (-c, 20), (c, 21), (-c, 21), (c, 22), (-c, 22)):
+                    for c_, w in ((c, 18), (-c, 18), (c, 19), (-c, 19), (c, 20), (-c, 20)):
                         d, units, shifts = copies(c_)
-                        for v in (0, -1, 1, (1 << (w - 1)) - 1, -(1 << (w - 1)), 0x2A5A5):
+                        for v in (0, -1, 1, (1 << (w - 1)) - 1, -(1 << (w - 1)), 0x1A5A5):
                             u = (v & ((1 << w) - 1)) ^ (1 << (w - 1))                    # sign bit inverted
                             got = sum((u if s > 0 else u ^ ((1 << w) - 1)) << i for i, s in d) + units - (shifts << (w - 1))
                             assert got == c_ * v, (c_, w, v, got)
@@ -464,7 +464,7 @@ def emit():
     w("// depth = 2, 4, 6, 8, 10, 5, 7 levels. in_vec: elements 0 .. 31 (every vector of the 2D block is zero above).")
     w("// prog and r pass through a register: they must be stable from two clocks before the first in_vec of a pass")
     w("// until its last out_vec has been taken. No reset and no valid: the wrapper carries a valid bit beside the data.")
-    w(f"// An element of in_vec has at most {WIN} significant bits and r is at most {WIN} (BitDepth 12).")
+    w(f"// An element of in_vec has at most {WIN} significant bits and r is at most {WIN} (BitDepth 10).")
     w("module itx_unr #(")
     w("    parameter int TW = 20")
     w(") (")
@@ -499,7 +499,7 @@ def emit():
     w("    // equal: above the range if it is positive with one of them set, below if negative with one of them clear. r is 16")
     w("    // or more (BitDepth + 8 for rows, max(BitDepth + 6, 16) for columns; itx2d's simulation guard), so only bits 15")
     w("    // and up are looked at: two small reductions an output instead of two comparisons against the bounds (itx_pair's")
-    w("    // form; the same values for every r from 16 to 20).")
+    w("    // form; the same values for every r from 16 to 18).")
     w(f"    function automatic logic signed [W{WIN}-1:0] clp(input logic signed [HW:0] v);")
     w("        logic pos, neg;")
     w("        pos = !v[HW] && ((v[HW-1:15] & ovm) != '0);")

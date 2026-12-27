@@ -465,23 +465,23 @@ module ipred
         if (edge_we_q && edge_side_q == 2'd1)
             sum_l <= (edge_idx_q == 8'd0 ? '0 : sum_l) + ((9'(edge_idx_q) < (9'd1 << log2h)) ? (PW+6)'(edge_data_q) : '0);
     end
-    logic [19:0]   dc_sum;
+    logic [PW+6:0] dc_sum;                                    // of at most 128 samples
     logic [PW-1:0] dc_val;
     assign dc_out = dc_val;
     // Both edges: (sum + (w+h)/2) / (w+h). With m = min(w, h), w+h = m * {2, 3, 5} (ratios 1:1, 2:1, 4:1), so
     // the division is a shift by log2 m followed by an exact division by 2, 3 or 5, done as a multiply by a
-    // scaled reciprocal (exact for all x < 65536; x < 20480 here). The general 20-bit division by one of the
+    // scaled reciprocal (exact for all x < 8192, checked one by one). The general 20-bit division by one of the
     // twelve possible sizes was 41 CARRY8 levels, the block's worst path.
     logic [2:0]    dc_lmin, dc_ratio;
-    logic [19:0]   dc_x;
-    logic [31:0]   dc_q3, dc_q5;
+    logic [PW+2:0] dc_x;                                      // at most 5 (2^PW - 1) + 2 < 8192
+    logic [PW+14:0] dc_q3, dc_q5;
     logic [PW-1:0] dc_both;
     always_comb begin
         dc_lmin  = (l_log2w < l_log2h) ? l_log2w : l_log2h;
         dc_ratio = (l_log2w < l_log2h) ? l_log2h - l_log2w : l_log2w - l_log2h;   // 0, 1, 2 -> divisor 2, 3, 5
-        dc_x     = (dc_sum + 20'(wh >> 1)) >> dc_lmin;
-        dc_q3    = (32'(dc_x[15:0]) * 32'd43691) >> 17;                             // x / 3
-        dc_q5    = (32'(dc_x[15:0]) * 32'd52429) >> 18;                             // x / 5
+        dc_x     = (PW+3)'(((PW+7)'(dc_sum) + (PW+7)'(wh >> 1)) >> dc_lmin);
+        dc_q3    = ((PW+15)'(dc_x) * (PW+15)'(2731)) >> 13;                         // x / 3
+        dc_q5    = ((PW+15)'(dc_x) * (PW+15)'(3277)) >> 14;                         // x / 5
         dc_both  = (dc_ratio == 3'd0) ? PW'(dc_x >> 1) : (dc_ratio == 3'd1) ? PW'(dc_q3) : PW'(dc_q5);
     end
 
@@ -626,20 +626,20 @@ module ipred
     // Stage 2 sums, rounds and selects, into the output register. In one cycle (edge read, mode mux, products,
     // sums, clip) the lanes were a four-deep DSP cascade into out_pix4, the block's worst path (-3.6 ns at 100 MHz).
     // Outputs therefore land one cycle after S_PIX, and S_DRAIN lets the last one out before done.
-    localparam int PREPW = 4 * 23 + 3 * PW + 1;
+    localparam int PREPW = 4 * (PW + 8) + 3 * PW + 1;
     function automatic logic [PREPW-1:0] pred_prep(input int i, input int j, input int idx_i, input int idx_j,
                                                    input logic [PW-1:0] vA0, input logic [PW-1:0] vA1,
                                                    input logic [PW-1:0] vL0, input logic [PW-1:0] vL1);
         int base, idx, shift, maxb, idx2, shift2;
-        logic [22:0] p0, p1, p2, p3;
+        logic [PW+7:0] p0, p1, p2, p3;
         logic        inr;                       // Z1: base < maxb (interpolate; otherwise the pixel is A[maxb] = vA0)
         base = 0; idx = 0; shift = 0; maxb = 0; idx2 = 0; shift2 = 0;
         p0 = '0; p1 = '0; p2 = '0; p3 = '0; inr = 1'b0;
         if (l_mode == SMOOTH_PRED || l_mode == SMOOTH_V_PRED || l_mode == SMOOTH_H_PRED) begin
-            // explicitly sized unsigned products (9 x 12 bits): as int arithmetic, the synthesised sum came out
+            // explicitly sized unsigned products (a weight of at most 256 times a sample: PW + 8 bits): as int arithmetic, the synthesised sum came out
             // off by one in scattered lanes while simulation was exact (gate-level replay, 2026-10-11)
-            p0 = 23'(sm_w9(l_log2h, 6'(i)) * vA0);  p1 = 23'(sm_w9c(l_log2h, 6'(i)) * vL1);     // vL1 = L[h-1]
-            p2 = 23'(sm_w9(l_log2w, 6'(j)) * vL0);  p3 = 23'(sm_w9c(l_log2w, 6'(j)) * vA1);     // vA1 = A[w-1]
+            p0 = (PW+8)'(sm_w9(l_log2h, 6'(i)) * vA0);  p1 = (PW+8)'(sm_w9c(l_log2h, 6'(i)) * vL1);     // vL1 = L[h-1]
+            p2 = (PW+8)'(sm_w9(l_log2w, 6'(j)) * vL0);  p3 = (PW+8)'(sm_w9c(l_log2w, 6'(j)) * vA1);     // vA1 = A[w-1]
         end else if (l_mode != DC_PRED && l_mode != PAETH_PRED && p_angle != 9'd90 && p_angle != 9'd180) begin
             if (p_angle < 9'd90) begin                                        // Z1: vA0 = A[base] (or A[maxb]), vA1 = A[base+1]
                 idx   = idx_i;
@@ -647,28 +647,28 @@ module ipred
                 shift = ((idx << int'(up_a)) >> 1) & 31;
                 maxb  = int'(maxb_r);
                 inr   = base < maxb;
-                p0 = 23'(int'(vA0) * (32 - shift)); p1 = 23'(int'(vA1) * shift);
+                p0 = (PW+8)'(int'(vA0) * (32 - shift)); p1 = (PW+8)'(int'(vA1) * shift);
             end else if (p_angle < 9'd180) begin                              // Z2
                 idx  = (j << 6) - idx_i;
                 base = idx >>> (6 - int'(up_a));
                 if (base >= -(1 << int'(up_a))) begin
                     shift = ((idx << int'(up_a)) >> 1) & 31;
-                    p0 = 23'(int'(vA0) * (32 - shift)); p1 = 23'(int'(vA1) * shift);
+                    p0 = (PW+8)'(int'(vA0) * (32 - shift)); p1 = (PW+8)'(int'(vA1) * shift);
                 end else begin
                     idx2   = (i << 6) - idx_j;
                     shift2 = ((idx2 << int'(up_l)) >> 1) & 31;
-                    p0 = 23'(int'(vL0) * (32 - shift2)); p1 = 23'(int'(vL1) * shift2);
+                    p0 = (PW+8)'(int'(vL0) * (32 - shift2)); p1 = (PW+8)'(int'(vL1) * shift2);
                 end
             end else begin                                                    // Z3
                 idx   = idx_j;
                 shift = ((idx << int'(up_l)) >> 1) & 31;
-                p0 = 23'(int'(vL0) * (32 - shift)); p1 = 23'(int'(vL1) * shift);
+                p0 = (PW+8)'(int'(vL0) * (32 - shift)); p1 = (PW+8)'(int'(vL1) * shift);
             end
         end
         return {p0, p1, p2, p3, vA0, vL0, vA1, inr};
     endfunction
     function automatic logic [PW-1:0] pred_fin(input logic [PREPW-1:0] r);
-        logic [22:0] p0, p1, p2, p3;
+        logic [PW+7:0] p0, p1, p2, p3;
         logic [PW-1:0] a0, l0, a1, pix_val;
         logic inr;
         int tl, base, pl, pt, ptl;
@@ -686,11 +686,11 @@ module ipred
             else if (pt <= ptl)        pix_val = a0;
             else                       pix_val = PW'(tl);
         end else if (l_mode == SMOOTH_PRED) begin
-            pix_val = PW'((p0 + p1 + p2 + p3 + 23'd256) >> 9);
+            pix_val = PW'(((PW+9)'(p0) + (PW+9)'(p1) + (PW+9)'(p2) + (PW+9)'(p3) + (PW+9)'(256)) >> 9);
         end else if (l_mode == SMOOTH_V_PRED) begin
-            pix_val = PW'((p0 + p1 + 23'd128) >> 8);
+            pix_val = PW'(((PW+9)'(p0) + (PW+9)'(p1) + (PW+9)'(128)) >> 8);
         end else if (l_mode == SMOOTH_H_PRED) begin
-            pix_val = PW'((p2 + p3 + 23'd128) >> 8);
+            pix_val = PW'(((PW+9)'(p2) + (PW+9)'(p3) + (PW+9)'(128)) >> 8);
         end else if (p_angle == 9'd90) begin
             pix_val = a0;
         end else if (p_angle == 9'd180) begin
@@ -698,7 +698,7 @@ module ipred
         end else if (p_angle < 9'd90 && !inr) begin                          // Z1 beyond the edge: A[maxb]
             pix_val = a0;
         end else begin
-            pix_val = PW'((p0 + p1 + 23'd16) >> 5);
+            pix_val = PW'(((PW+9)'(p0) + (PW+9)'(p1) + (PW+9)'(16)) >> 5);
         end
         return pix_val;
     endfunction
@@ -953,7 +953,7 @@ module ipred
             end
             S_SETUP: begin
                 px <= 0; py <= 0; k <= 0;
-                dc_sum <= (l_hl ? 20'(sum_l) : 20'd0) + (l_ha ? 20'(sum_a) : 20'd0);
+                dc_sum <= (l_hl ? (PW+7)'(sum_l) : '0) + (l_ha ? (PW+7)'(sum_a) : '0);
                 gl_r <= gl_c; vw_r <= vw_c; lm_r <= lm_c; gn_r <= gn_c;
                 idx_i_r <= 17'(dx);                                     // (0+1)*dx, (j+1)*dy for the first row
                 for (int l = 0; l < NL; l++) idx_j_r[l] <= 17'((lj(l, lm_c) + 1) * int'(dy));
@@ -1048,8 +1048,8 @@ module ipred
             S_DC: begin
                 // both edges: (sum + (w+h)/2) / (w+h), an exact integer division by one of 12 possible sizes
                 if (l_hl && l_ha) dc_val <= dc_both;
-                else if (l_hl)    dc_val <= PW'((dc_sum + 20'(h >> 1)) >> l_log2h);
-                else              dc_val <= PW'((dc_sum + 20'(w >> 1)) >> l_log2w);
+                else if (l_hl)    dc_val <= PW'((dc_sum + (PW+7)'(h >> 1)) >> l_log2h);
+                else              dc_val <= PW'((dc_sum + (PW+7)'(w >> 1)) >> l_log2w);
                 state <= l_dconly ? S_DRAIN : S_PIX;
             end
             S_PIX: begin

@@ -15,9 +15,7 @@ module lr_wiener_v
     output logic                  v_out,
     output logic [N*PW-1:0]       out
 );
-    logic bd12;
     logic [PW-1:0] mx;
-    assign bd12 = (bd == 4'd12);
     assign mx = PW'((13'd1 << bd) - 13'd1);
     logic signed [4:0] c0; logic signed [5:0] c1; logic signed [6:0] c2;
     assign c0 = (LUMA != 0) ? coef[4:0] : 5'sd0; assign c1 = coef[12:7]; assign c2 = coef[20:14];
@@ -33,8 +31,8 @@ module lr_wiener_v
             for (int r = 0; r < 3; r++) d[r] = at(hv, r, l) + at(hv, 6 - r, l) - (at(hv, 3, l) <<< 1);
             pa[l] <= (24'(at(hv, 3, l)) <<< 7) + 24'(c0) * 24'(d[0]);
             pb[l] <= 24'(c1) * 24'(d[1]) + 24'(c2) * 24'(d[2]);
-            s = pa[l] + pb[l] + (bd12 ? 24'sd256 : 24'sd1024);
-            v = bd12 ? 15'(s >>> 9) : 15'(s >>> 11);
+            s = pa[l] + pb[l] + 24'sd1024;
+            v = 15'(s >>> 11);
             out[l * PW +: PW] <= v[14] ? PW'(0) : (v[13:0] > 14'(mx)) ? mx : v[PW-1:0];
         end
     end

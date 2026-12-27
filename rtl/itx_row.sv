@@ -2,7 +2,7 @@
 // (7.13.2.15) and WHT (7.13.2.10). Combinational on one row (lanes 0 .. N-1 of in_vec); itx2d streams rows
 // through it one per clock, while the DCT / ADST8 / ADST16 rows go through the level engine (itx_lvl).
 // Same arithmetic as the dedicated single-cycle ops of the retired microcoded itx1d engine. Lanes beyond the transform are 0.
-// An element has at most 20 significant bits (BitDepth + 8 at 12 bits a sample).
+// An element has at most 18 significant bits (BitDepth + 8 at 10 bits a sample).
 module itx_row #(
     parameter int TW = 20
 ) (
@@ -12,7 +12,7 @@ module itx_row #(
     input  logic [32*TW-1:0] in_vec,    // lanes 0 .. 31 (the longest of these transforms is identity 32)
     output logic [32*TW-1:0] out_vec
 );
-    localparam int EW = (TW < 20) ? TW : 20;     // bits of an element
+    localparam int EW = (TW < 18) ? TW : 18;     // bits of an element
     localparam int PW = EW + 14;                 // ... and of 5793 times one
     logic signed [TW-1:0] T [32];
     always_comb for (int i = 0; i < 32; i++) T[i] = in_vec[i*TW +: TW];

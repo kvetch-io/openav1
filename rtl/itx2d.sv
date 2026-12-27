@@ -116,7 +116,7 @@ module itx2d #(
     input  logic          start,
     input  logic [4:0]    tx_sz,          // TX_4X4 .. TX_64X16 (spec order)
     input  logic [3:0]    tx_type,        // DCT_DCT .. H_FLIPADST (spec order)
-    input  logic [3:0]    bit_depth,      // 8, 10 or 12
+    input  logic [3:0]    bit_depth,      // 8 or 10
     input  logic          lossless,
     output logic          busy,
     output logic          done,
@@ -190,10 +190,10 @@ module itx2d #(
     //   A  j < 32    coefficients, intermediates
     //   B  j >= 32   intermediates (blocks 64 wide)
     // A row of 64 is one write to every bank. A pass reads 32 elements a clock, one part of every word: rows hold coefficients left of column 32 only, columns hold intermediates above row 32 only.
-    // Widths, from what is stored, for every bit depth up to 12 (checked at the write port in simulation): a coefficient
-    // has BitDepth + 8 = 20 bits (the caller clamps it); an intermediate is clamped to max(BitDepth + 6, 16) = 18 bits.
-    localparam int MA = (TW < 20) ? TW : 20;
-    localparam int MB = (TW < 18) ? TW : 18;
+    // Widths, from what is stored, for 8 and 10 bits a sample (checked at the write port in simulation): a coefficient
+    // has at most BitDepth + 8 = 18 bits (the caller clamps it); an intermediate is clamped to max(BitDepth + 6, 16) = 16 bits.
+    localparam int MA = (TW < 18) ? TW : 18;
+    localparam int MB = (TW < 16) ? TW : 16;
     localparam int MWD = MA + MB;                          // a word: {B, A}
     typedef logic [MA-1:0] vec_t [32];
     logic [31:0]    tm_we_a, tm_we_b;
@@ -293,10 +293,10 @@ module itx2d #(
     // Element (i, j) is in bank (i + j) mod 16 at address j (its top bit is the block's half unless the block is 64 wide and
     // not flat), in part i / 16 of the word. A flat block keeps row 0 only: columns 0 .. 15 in part 0, 16 .. 31 in part 1 of
     // the first 16 words, and a flat block 64 wide has one value everywhere (S_DC), so column bit 5 does not matter.
-    // Widths, checked at the write port in simulation: a residual has at most 18 bits, but in a lossless 4x4 block, whose
-    // columns are not rounded down, up to 20 (part 0); rows from 32 on come from the 64-point DCT, clamped to 18 bits by its
-    // last level, then Round2 by 4: 15 bits.
-    localparam int MC = (TW < 15) ? TW : 15;
+    // Widths, checked at the write port in simulation: a residual has at most 16 bits, but in a lossless 4x4 block, whose
+    // columns are not rounded down, up to 18 (part 0); rows from 32 on come from the 64-point DCT, clamped to 16 bits by its
+    // last level, then Round2 by 4: 13 bits.
+    localparam int MC = (TW < 13) ? TW : 13;
     localparam int RWD = MA + MB + 2 * MC;                 // a word: rows {48.., 32.., 16.., 0..}
     logic           l_buf;              // the running block's half
     logic [1:0]     vflat;              // of the block in either half: every row of the residual equals row 0 (S_FLAT, S_DC)
@@ -410,7 +410,7 @@ module itx2d #(
     assign w = 7'd1 << l_log2w;
     assign h = 7'd1 << l_log2h;
     assign row_clamp = 5'(l_bd) + 5'd8;
-    assign col_clamp = (5'(l_bd) + 5'd6 > 5'd16) ? 5'(l_bd) + 5'd6 : 5'd16;
+    assign col_clamp = 5'd16;           // max(BitDepth + 6, 16)
 
     // ---------------------------------------------------------------- level engine + row unit
     // The pass being executed: N = row length (w for rows, h for columns), G = rows per engine vector.
@@ -552,7 +552,7 @@ module itx2d #(
         return TW'(t >>> sh);
     endfunction
 
-    // the clamp to the column range (16 bits, 18 at 12 bits a sample): a value fits when its bits from the range's sign bit up
+    // the clamp to the column range (16 bits): a value fits when its bits from the range's sign bit up
     // are all equal, so two small reductions instead of two comparisons
     logic [TW-1:15]       cl_ovm;       // bit j: j >= col_clamp - 1
     always_comb for (int j = 15; j < TW; j++) cl_ovm[j] = (j + 1 >= 32'(col_clamp));

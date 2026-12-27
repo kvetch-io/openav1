@@ -1,7 +1,7 @@
 // CDEF sample filter (spec 7.15.3) for N samples of one line at a time, a pipeline of four stages (B to E) with the lane
 // count as a parameter, for the streaming CDEF stage (docs/filter-chain.md): eight
 // lanes filter one line of an 8x8 luma block a clock, four a line of a 4:2:0 chroma block.
-//   nb   : the line's neighbourhood, 5 lines x (N + 4) columns of deblocked samples, 12 bits each: sample (line rr,
+//   nb   : the line's neighbourhood, 5 lines x (N + 4) columns of deblocked samples, PW bits each: sample (line rr,
 //          column cc) at bits (rr * (N + 4) + cc) * 12; output sample l is the one at line 2, column l + 2
 //   nbok : the same positions: the sample exists (inside the picture's coded area, CdefAvailable)
 //   dr, pri, sec, adjp, adjs, priodd : the block's direction, strengths, the two constrain() shifts
@@ -21,7 +21,7 @@ module cdef_row
     input  logic [5*(N+4)*PW-1:0]   nb,
     input  logic [5*(N+4)-1:0]      nbok,
     input  logic [2:0]              dr,
-    input  logic [11:0]             pri, sec,
+    input  logic [5:0]              pri, sec,              // at most 60 and 16 (10 bits a sample)
     input  logic [4:0]              adjp, adjs,
     input  logic                    priodd,
     output logic                    v_out,
@@ -30,16 +30,16 @@ module cdef_row
     localparam int NC = N + 4;
     // constrain() as a one's complement number: the value is constrain_s + (its sign bit); the adders of stage D take the
     // sign bits as carries, so no tap has an incrementer of its own
-    function automatic logic signed [12:0] constrain_s(input logic signed [12:0] diff, input logic [11:0] thr, input logic [4:0] adj);
-        logic [12:0] ad;
-        logic signed [13:0] v;
-        if (thr == 12'd0) constrain_s = 13'sd0;
+    function automatic logic signed [6:0] constrain_s(input logic signed [PW:0] diff, input logic [5:0] thr, input logic [4:0] adj);
+        logic [PW-1:0] ad;                      // |diff| <= 2^PW - 1
+        logic signed [PW:0] v;                  // thr - (ad >> adj) >= 1 - 2^PW; what is left of it is at most thr
+        if (thr == 6'd0) constrain_s = 7'sd0;
         else begin
-            ad = (diff < 0) ? 13'(-diff) : 13'(diff);
-            v = 14'(signed'({2'b0, thr})) - 14'(signed'({1'b0, ad >> adj}));
-            if (v < 0) v = 14'sd0;
-            if (v > 14'(signed'({1'b0, ad}))) v = 14'(signed'({1'b0, ad}));
-            constrain_s = (diff < 0) ? ~13'(v) : 13'(v);
+            ad = (diff < 0) ? PW'(-diff) : PW'(diff);
+            v = (PW+1)'(signed'({1'b0, thr})) - signed'({1'b0, ad >> adj});
+            if (v < 0) v = '0;
+            if (v > signed'({1'b0, ad})) v = signed'({1'b0, ad});
+            constrain_s = (diff < 0) ? ~7'(v) : 7'(v);
         end
     endfunction
     // tap (kind, k, sign) of lane l for direction d: line 2 + dy, column l + 2 + dx.
@@ -75,7 +75,7 @@ module cdef_row
     logic        vB;
     logic [PW-1:0] tB  [0:N-1][0:11];
     logic [PW-1:0] ctrB [0:N-1];
-    logic [11:0] priB, secB; logic [4:0] adjpB, adjsB; logic prioddB;
+    logic [5:0] priB, secB; logic [4:0] adjpB, adjsB; logic prioddB;
     logic [PW-1:0] tB_c  [0:N-1][0:11];
     always_comb
         for (int l = 0; l < N; l++)
@@ -106,9 +106,9 @@ module cdef_row
     // ---- stage C: constrain() of every tap's difference to the centre, times its weight (a secondary tap; the four
     // primary taps go on unweighted, stage D weights their sums); min / max
     logic        vC, prioddC;
-    logic signed [12:0] termC [0:N-1][0:11];
+    logic signed [6:0] termC [0:N-1][0:11];
     logic [PW-1:0] ctrC [0:N-1], mnC [0:N-1], mxC [0:N-1];
-    logic signed [12:0] termC_c [0:N-1][0:11];
+    logic signed [6:0] termC_c [0:N-1][0:11];
     logic [PW-1:0] mnC_c [0:N-1], mxC_c [0:N-1];
     function automatic logic [PW-1:0] max13(input logic [PW-1:0] v [0:11], input logic [PW-1:0] ctr);
         logic [PW-1:0] l1 [0:5]; logic [PW-1:0] l2 [0:2]; logic [PW-1:0] a, b;
@@ -129,8 +129,8 @@ module cdef_row
     always_comb
         for (int l = 0; l < N; l++) begin
             for (int ti = 0; ti < 12; ti++) begin
-                logic signed [12:0] d;
-                d = 13'(signed'({1'b0, tB[l][ti]})) - 13'(signed'({1'b0, ctrB[l]}));
+                logic signed [PW:0] d;
+                d = signed'({1'b0, tB[l][ti]}) - signed'({1'b0, ctrB[l]});
                 termC_c[l][ti] = (tap_kind(ti) == 0) ? constrain_s(d, priB, adjpB) : constrain_s(d, secB, adjsB);
             end
             mxC_c[l] = max13(tB[l], ctrB[l]); mnC_c[l] = min13(tB[l], ctrB[l]);
@@ -143,20 +143,22 @@ module cdef_row
         end
     end
 
+    // (Widths: a term is at most the strength, 60 or 16; a primary sum at most 2 (4 + 2) 60 = 720, a secondary one
+    // 2 (2 + 1) 16 = 96, all three 912: 11 bits signed.)
     // ---- stage D: three partial sums of four terms each per lane. The primary one weights the sums of its two tap
     // pairs (Cdef_Pri_Taps: k = 0 weight 4 or 3, k = 1 weight 2 or 3 by priodd): with a0, a1 the sums of the k = 0
     // and k = 1 pairs and s = a0 + a1, 4 a0 + 2 a1 = 2 s + 2 a0 and 3 a0 + 3 a1 = 2 s + s (K60-146 run 18: three
     // adders and the four per-tap weight muxes of stage C fewer, the same sum)
     logic        vD;
-    logic signed [17:0] partD [0:N-1][0:2];
+    logic signed [10:0] partD [0:N-1][0:2];
     logic [PW-1:0] ctrD [0:N-1], mnD [0:N-1], mxD [0:N-1];
-    logic signed [17:0] priD_c [0:N-1];
-    function automatic logic signed [17:0] pairsum(input logic signed [12:0] x, y);     // of two one's complement terms
-        pairsum = 18'(x) + 18'(y) + 18'(signed'({1'b0, x[12]})) + 18'(signed'({1'b0, y[12]}));
+    logic signed [10:0] priD_c [0:N-1];
+    function automatic logic signed [10:0] pairsum(input logic signed [6:0] x, y);     // of two one's complement terms
+        pairsum = 11'(x) + 11'(y) + 11'(signed'({1'b0, x[6]})) + 11'(signed'({1'b0, y[6]}));
     endfunction
     always_comb
         for (int l = 0; l < N; l++) begin
-            logic signed [17:0] a0, a1, s;
+            logic signed [10:0] a0, a1, s;
             a0 = pairsum(termC[l][0], termC[l][1]);
             a1 = pairsum(termC[l][2], termC[l][3]);
             s = a0 + a1;
@@ -174,12 +176,12 @@ module cdef_row
 
     // ---- stage E: the sum, rounding and the clamp to the taps' range
     function automatic logic [PW-1:0] cdef_out(input int l);
-        logic signed [17:0] total;
-        logic signed [18:0] v;
+        logic signed [10:0] total;
+        logic signed [PW+1:0] v;
         total = partD[l][0] + partD[l][1] + partD[l][2];
-        v = 19'(signed'({7'b0, ctrD[l]})) + ((19'sd8 + 19'(total) - (total < 0 ? 19'sd1 : 19'sd0)) >>> 4);
-        if (v < 19'(signed'({7'b0, mnD[l]}))) cdef_out = mnD[l];
-        else if (v > 19'(signed'({7'b0, mxD[l]}))) cdef_out = mxD[l];
+        v = signed'({2'b0, ctrD[l]}) + (((PW+2)'(8) + (PW+2)'(total) - (total < 0 ? (PW+2)'(1) : (PW+2)'(0))) >>> 4);
+        if (v < signed'({2'b0, mnD[l]})) cdef_out = mnD[l];
+        else if (v > signed'({2'b0, mxD[l]})) cdef_out = mxD[l];
         else cdef_out = PW'(v);
     endfunction
     always_ff @(posedge clk) begin

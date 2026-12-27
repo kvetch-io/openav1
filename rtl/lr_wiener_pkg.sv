@@ -11,9 +11,9 @@
 // as 6, and tap 3 is 0 .. 218; the magnitudes of the seven taps never add up to more than 308, which gives the widths
 // of the sums. A chroma unit codes no c0 (firstCoeff = 1): it is 0, and a chroma plane's build (LUMA = 0) has two products a
 // position. lr_wiener_h and lr_wiener_v check the ranges, and the chroma build's c0, in simulation.
-// Rounding by bit depth: InterRound0 = 3 (5 at 12 bits), InterRound1 = 11 (9).
+// Rounding (8 and 10 bits): InterRound0 = 3, InterRound1 = 11.
 // An intermediate value is clamped to -(1 << (bd + 6 - InterRound0)) .. (1 << (bd + 8 - InterRound0)) - 1 less the
-// same offset: at most -8192 .. 24575 (10 and 12 bits).
+// same offset: at most -8192 .. 24575 (10 bits).
 // The coefficients are taken with the line (v_in); the bit depth is read in both stages and must not change while
 // lines are inside (it is a property of the frame).
 package lr_wiener_pkg;

@@ -195,7 +195,7 @@ module recon_top
 );
     localparam logic [3:0] DC_PRED = 4'd0, UV_CFL_PRED = 4'd13, SMOOTH_PRED = 4'd9, SMOOTH_H_PRED = 4'd11;
     localparam logic [3:0] IDTX = 4'd9;
-    localparam int TW = 22;
+    localparam int TW = 20;
 
     // Round2Signed(v, 8) of 7.11.3.3 (symmetric rounding of a signed value)
     function automatic logic signed [31:0] round2s8(input logic signed [38:0] v);
@@ -496,7 +496,7 @@ module recon_top
     logic [PXW-1:0] pq_px [0:1], pq_py [0:1], pq_bx [0:1], pq_by [0:1];
     logic        pq_ob_active [0:1], pq_ob_pass [0:1]; logic [5:0] pq_ob_mlen [0:1];
     logic        pq_ii_active [0:1], pq_ii_wedge [0:1]; logic [3:0] pq_ii_mode [0:1]; logic [2:0] pq_ii_lsh [0:1];
-    logic        pq_mb_active [0:1], pq_mb_diff [0:1]; logic [3:0] pq_post [0:1]; logic pq_mask_type [0:1];
+    logic        pq_mb_active [0:1], pq_mb_diff [0:1]; logic pq_mask_type [0:1];
     // the run being started: mc_filt samples these with mc_start, the cycle after run_go
     logic        st_l, st_warp;
     logic [6:0]  st_sw, st_sh; logic [1:0] st_i0, st_i1; logic [9:0] st_xf0, st_yf0; logic [11:0] st_xs, st_ys;
@@ -548,17 +548,17 @@ module recon_top
     logic [1:0]  rq_pl [0:3]; logic rq_sx [0:3], rq_sy [0:3], rq_l [0:3];
     logic        rq_ob_active [0:3], rq_ob_pass [0:3]; logic [5:0] rq_ob_mlen [0:3];
     logic        rq_ii_active [0:3], rq_ii_wedge [0:3]; logic [3:0] rq_ii_mode [0:3]; logic [2:0] rq_ii_lsh [0:3];
-    logic        rq_mb_active [0:3], rq_mb_diff [0:3]; logic [3:0] rq_post [0:3]; logic rq_mask_type [0:3]; logic [SW-1:0] rq_slot [0:3];
+    logic        rq_mb_active [0:3], rq_mb_diff [0:3]; logic rq_mask_type [0:3]; logic [SW-1:0] rq_slot [0:3];
     logic [PXW-1:0] r_px, r_py, r_bx, r_by;                  // run record of the outputs: strip origin, plane block origin
     logic [1:0]  r_pl; logic r_sx, r_sy, r_l;
     logic        r_ob_active, r_ob_pass; logic [5:0] r_ob_mlen;
     logic        r_ii_active, r_ii_wedge; logic [3:0] r_ii_mode; logic [2:0] r_ii_lsh;
-    logic        r_mb_active, r_mb_diff; logic [3:0] r_post;
+    logic        r_mb_active, r_mb_diff;
     assign r_px = rq_px[mc_out_tag]; assign r_py = rq_py[mc_out_tag]; assign r_bx = rq_bx[mc_out_tag]; assign r_by = rq_by[mc_out_tag];
     assign r_pl = rq_pl[mc_out_tag]; assign r_sx = rq_sx[mc_out_tag]; assign r_sy = rq_sy[mc_out_tag]; assign r_l = rq_l[mc_out_tag];
     assign r_ob_active = rq_ob_active[mc_out_tag]; assign r_ob_pass = rq_ob_pass[mc_out_tag]; assign r_ob_mlen = rq_ob_mlen[mc_out_tag];
     assign r_ii_active = rq_ii_active[mc_out_tag]; assign r_ii_wedge = rq_ii_wedge[mc_out_tag]; assign r_ii_mode = rq_ii_mode[mc_out_tag]; assign r_ii_lsh = rq_ii_lsh[mc_out_tag];
-    assign r_mb_active = rq_mb_active[mc_out_tag]; assign r_mb_diff = rq_mb_diff[mc_out_tag]; assign r_post = rq_post[mc_out_tag];
+    assign r_mb_active = rq_mb_active[mc_out_tag]; assign r_mb_diff = rq_mb_diff[mc_out_tag];
     logic r_mask_type; assign r_mask_type = rq_mask_type[mc_out_tag];
     logic [9:0]  mc_xf0, mc_yf0;                             // startX & 1023, startY & 1023 of the strip
     logic [2:0]  mc_mode;
@@ -575,9 +575,9 @@ module recon_top
     logic        ob_rd_v, ob_rd2_v, ob_rd3_v, ob_wr_v;       // read-modify-write pipeline: A (read issued), A2, A3 (data lands: two-cycle read), B (write)
     logic [4*PW-1:0] ob_a2_pix; logic [PXW-1:0] ob_a2_x, ob_a2_y; logic [3:0] ob_a2_be; logic [6:0] ob_a2_m [4];
     logic [PXW-1:0] ob_a3_x, ob_a3_y; logic [3:0] ob_a3_be; logic [6:0] ob_a3_m [4];
-    logic [19:0] ob_a3_e [4];                                // (64 - m) a + 32 of the A3 group, formed a clock before the blend
+    logic [PW+5:0] ob_a3_e [4];                               // (64 - m) a + 32 of the A3 group, formed a clock before the blend
     logic [4*PW-1:0] ob_a_pix, ob_b_pix;
-    logic [19:0] ob_b_s [4], ob_b_c [4];                     // the blended group before its last addition: sum and carry (K60-256)
+    logic [PW+5:0] ob_b_s [4], ob_b_c [4];                     // the blended group before its last addition: sum and carry (K60-256)
     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
     logic [3:0]  ob_a_be, ob_b_be;
     logic [6:0]  ob_a_m [4];                                 // per-lane mask values
@@ -643,12 +643,11 @@ module recon_top
     end
     logic signed [17:0] mb_a_d [4];                          // the A group's first - second prediction, formed with the A register
     logic signed [17:0] mb_a_k [4];                          // its second prediction p1 with the blend's rounding in: (64 p1 + 2^(post + 5)) / 64
-    logic        mb_a_diff, mb_a_p4;                         // the A group's mask is the DIFFWTD one of mb_a_dm; its InterPostRound is 4 (else 2)
+    logic        mb_a_diff;                                  // the A group's mask is the DIFFWTD one of mb_a_dm
     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
     logic [3:0]  mb_a_be, mb_b_be;
     logic [4*PW-1:0] mb_b_lo, mb_b_pix;                          // the B group's blend before the clamp, and after it
     logic [3:0]  mb_b_neg, mb_b_ovf;                         // the lanes whose blend is below zero / above pix_max
-    logic [3:0]  mc_post;                                    // InterPostRound of the block's compound prediction
     // One array per bank, each in its own generate scope (K60-184): as one two-dimensional array written and read in a
     // loop, the chip flow's front end took the eight banks for a 2 x 57,344-bit array read without a register
     // (114,688 flip-flops and their multiplexers); Vivado made block RAM of either form.
@@ -682,13 +681,13 @@ module recon_top
         return 3'd6;
     endfunction
     function automatic logic [6:0] diff_mask(input logic signed [16:0] p0, input logic signed [16:0] p1, input logic [3:0] bd,
-                                             input logic [3:0] post, input logic mtype);
+                                             input logic mtype);
         logic signed [17:0] d;
         logic [17:0] a;
         logic [6:0] m;
         d = 18'(p0) - 18'(p1);
         a = (d < 0) ? 18'(-d) : 18'(d);
-        a = (a + (18'd1 << (bd - 4'd8 + post - 4'd1))) >> (bd - 4'd8 + post);         // Round2(diff, bd - 8 + post)
+        a = (bd == 4'd8) ? (a + 18'd8) >> 4 : (a + 18'd32) >> 6;                       // Round2(diff, bd - 8 + InterPostRound), 8 or 10 bits
         m = (a[17:4] + 14'd38 > 14'd64) ? 7'd64 : 7'(a[17:4] + 14'd38);                // clip3(0, 64, 38 + diff / 16)
         return mtype ? 7'd64 - m : m;
     endfunction
@@ -926,7 +925,7 @@ module recon_top
             rq_sx[srun] <= pq_sx[pq_h[0]]; rq_sy[srun] <= pq_sy[pq_h[0]]; rq_l[srun] <= pq_l[pq_h[0]];
             rq_ob_active[srun] <= pq_ob_active[pq_h[0]]; rq_ob_pass[srun] <= pq_ob_pass[pq_h[0]]; rq_ob_mlen[srun] <= pq_ob_mlen[pq_h[0]];
             rq_ii_active[srun] <= pq_ii_active[pq_h[0]]; rq_ii_wedge[srun] <= pq_ii_wedge[pq_h[0]]; rq_ii_mode[srun] <= pq_ii_mode[pq_h[0]]; rq_ii_lsh[srun] <= pq_ii_lsh[pq_h[0]];
-            rq_mb_active[srun] <= pq_mb_active[pq_h[0]]; rq_mb_diff[srun] <= pq_mb_diff[pq_h[0]]; rq_post[srun] <= pq_post[pq_h[0]]; rq_mask_type[srun] <= pq_mask_type[pq_h[0]]; rq_slot[srun] <= pq_slot[pq_h[0]];
+            rq_mb_active[srun] <= pq_mb_active[pq_h[0]]; rq_mb_diff[srun] <= pq_mb_diff[pq_h[0]]; rq_mask_type[srun] <= pq_mask_type[pq_h[0]]; rq_slot[srun] <= pq_slot[pq_h[0]];
             if (pq_last[pq_h[0]]) begin blk_last_run_q <= 1'b1; blk_last_slot_q <= pq_slot[pq_h[0]]; end
             pq_h <= pq_h + 2'd1;
         end
@@ -958,7 +957,6 @@ module recon_top
                     mc_pl <= 2'd0; ob_active <= 1'b0; ob_done <= 1'b0; mb_active <= 1'b0;
                     ii_active <= b.interintra && !b.intrabc; ii_wedge <= b.interintra && !b.intrabc && b.wedge_interintra;
                     ii_mode <= (b.interintra_mode == 2'd0) ? 4'd0 : (b.interintra_mode == 2'd1) ? 4'd1 : (b.interintra_mode == 2'd2) ? 4'd2 : 4'd9;
-                    mc_post <= 4'd14 - ((hdr.bit_depth == 4'd12) ? 4'd5 : 4'd3) - 4'd7;        // compound: InterRound1 = 7
                     if ((comp && (b.compound_type == 3'd0 || b.compound_type == 3'd1)) || (b.interintra && !b.intrabc && b.wedge_interintra)) begin
                         logic [10:0] cb;
                         logic [1:0] shape;
@@ -1207,7 +1205,7 @@ module recon_top
                         pq_sx[pq_t[0]] <= mc_sx; pq_sy[pq_t[0]] <= mc_sy;
                         pq_ob_active[pq_t[0]] <= ob_active; pq_ob_pass[pq_t[0]] <= ob_pass; pq_ob_mlen[pq_t[0]] <= ob_mlen;
                         pq_ii_active[pq_t[0]] <= ii_active; pq_ii_wedge[pq_t[0]] <= ii_wedge; pq_ii_mode[pq_t[0]] <= ii_mode; pq_ii_lsh[pq_t[0]] <= ii_lsh;
-                        pq_mb_active[pq_t[0]] <= mb_active; pq_mb_diff[pq_t[0]] <= mb_diff; pq_post[pq_t[0]] <= mc_post; pq_mask_type[pq_t[0]] <= b.mask_type;
+                        pq_mb_active[pq_t[0]] <= mb_active; pq_mb_diff[pq_t[0]] <= mb_diff; pq_mask_type[pq_t[0]] <= b.mask_type;
                         pq_t <= pq_t + 2'd1;
                         bst <= B_MC_NEXT;
                     end
@@ -1331,20 +1329,20 @@ module recon_top
     int sh_fault; initial if (!$value$plusargs("sh_fault=%d", sh_fault)) sh_fault = 0;   // the planted faults (dec_top, fc_rstore, ibc_*)
 `endif
     // the A3 clock's part: m f as seven rows, with (64 - m) a + 32 as the eighth, through four levels of carry-save adders.
-    // All of it modulo 2^20; the true sum is at most 64 x 4095 + 32
-    function automatic logic [39:0] ob_fa(input logic [19:0] x, input logic [19:0] y, input logic [19:0] z);
+    // All of it modulo 2^(PW + 6), in which the true sum, at most 64 x (2^PW - 1) + 32, fits
+    function automatic logic [2*PW+11:0] ob_fa(input logic [PW+5:0] x, input logic [PW+5:0] y, input logic [PW+5:0] z);
         return {((x & y) | (x & z) | (y & z)) << 1, x ^ y ^ z};                  // {carry, sum}
     endfunction
-    logic [39:0] ob_csa [4];
+    logic [2*PW+11:0] ob_csa [4];
     always_comb for (int l = 0; l < 4; l++) begin
-        logic [19:0] r [8];
-        logic [39:0] t0, t1, t2, t3, t4;
-        for (int i = 0; i < 7; i++) r[i] = ob_a3_m[l][i] ? (20'(fb_rdata4[l*PW +: PW]) << i) : 20'd0;
+        logic [PW+5:0] r [8];
+        logic [2*PW+11:0] t0, t1, t2, t3, t4;
+        for (int i = 0; i < 7; i++) r[i] = ob_a3_m[l][i] ? ((PW+6)'(fb_rdata4[l*PW +: PW]) << i) : '0;
         r[7] = ob_a3_e[l];
         t0 = ob_fa(r[0], r[1], r[2]);            t1 = ob_fa(r[3], r[4], r[5]);
-        t2 = ob_fa(t0[19:0], t0[39:20], t1[19:0]); t3 = ob_fa(t1[39:20], r[6], r[7]);
-        t4 = ob_fa(t2[19:0], t2[39:20], t3[19:0]);
-        ob_csa[l] = ob_fa(t4[19:0], t4[39:20], t3[39:20]);
+        t2 = ob_fa(t0[PW+5:0], t0[2*PW+11:PW+6], t1[PW+5:0]); t3 = ob_fa(t1[2*PW+11:PW+6], r[6], r[7]);
+        t4 = ob_fa(t2[PW+5:0], t2[2*PW+11:PW+6], t3[PW+5:0]);
+        ob_csa[l] = ob_fa(t4[PW+5:0], t4[2*PW+11:PW+6], t3[2*PW+11:PW+6]);
     end
     // OBMC read-modify-write pipeline: A = the prediction group and its mask values (the frame memory read is issued
     // from these registers), B = the blended group to write. One group per cycle.
@@ -1386,15 +1384,15 @@ module recon_top
             // Since K60-256 the A3 clock only adds the product's rows and that term up to a sum and a carry; the one carry-propagating
             // addition is in the B clock, on the way to the write port. The read data crosses the die from the row store's memories
             // (docs/no-fb0.md), the write clock had 0.3 ns of logic. The two registers load and hold exactly as the result's did.
-            for (int l = 0; l < 4; l++) ob_a3_e[l] <= (20'd64 - 20'(ob_a2_m[l])) * 20'(ob_a2_pix[l*PW +: PW]) + 20'd32;
+            for (int l = 0; l < 4; l++) ob_a3_e[l] <= ((PW+6)'(64) - (PW+6)'(ob_a2_m[l])) * (PW+6)'(ob_a2_pix[l*PW +: PW]) + (PW+6)'(32);
             if (ob_rd3_v) begin
                 ob_wr_v <= 1'b1; ob_b_x <= ob_a3_x; ob_b_y <= ob_a3_y; ob_b_be <= ob_a3_be;
                 for (int l = 0; l < 4; l++) begin
-                    ob_b_s[l] <= ob_csa[l][19:0];
+                    ob_b_s[l] <= ob_csa[l][PW+5:0];
 `ifdef SYNTHESIS
-                    ob_b_c[l] <= ob_csa[l][39:20];
+                    ob_b_c[l] <= ob_csa[l][2*PW+11:PW+6];
 `else
-                    ob_b_c[l] <= (sh_fault == 9) ? 20'd0 : ob_csa[l][39:20];      // +sh_fault=9: the carry is dropped
+                    ob_b_c[l] <= (sh_fault == 9) ? '0 : ob_csa[l][2*PW+11:PW+6];      // +sh_fault=9: the carry is dropped
 `endif
                 end
             end
@@ -1418,7 +1416,7 @@ module recon_top
         if (rst) ob_ref_v <= 1'b0;
         else if (ob_rd3_v) begin
             ob_ref_v <= 1'b1;
-            for (int l = 0; l < 4; l++) ob_ref[l*PW +: PW] <= PW'((20'(ob_a3_m[l]) * 20'(fb_rdata4[l*PW +: PW]) + ob_a3_e[l]) >> 6);
+            for (int l = 0; l < 4; l++) ob_ref[l*PW +: PW] <= PW'(((PW+6)'(ob_a3_m[l]) * (PW+6)'(fb_rdata4[l*PW +: PW]) + ob_a3_e[l]) >> 6);
         end
         if (ob_ref_v && !ob_rd3_v) ob_held <= ob_held + 1;
         if (ob_ref_v && ob_b_pix !== ob_ref && !ob_nofatal)
@@ -1456,7 +1454,7 @@ module recon_top
                 for (int l = 0; l < 4; l++) begin
                     mk_ra0[(mb_by[0] ? 4 : 0) + l] = rowbase;
                     if (r_pl == 2'd0 && r_mb_active && r_mb_diff) begin
-                        mb_dm[l] = diff_mask(signed'(mc_out_pair[17*l +: 17]), signed'(mc_out_pair[68 + 17*l +: 17]), hdr.bit_depth, r_post, r_mask_type);
+                        mb_dm[l] = diff_mask(signed'(mc_out_pair[17*l +: 17]), signed'(mc_out_pair[68 + 17*l +: 17]), hdr.bit_depth, r_mask_type);
                         mk_we[(mb_by[0] ? 4 : 0) + l] = 1'b1; mk_waddr[(mb_by[0] ? 4 : 0) + l] = rowbase; mk_wdata[(mb_by[0] ? 4 : 0) + l] = mb_dm[l];
                     end
                 end
@@ -1499,10 +1497,10 @@ module recon_top
                 mb_a_sub <= (r_pl != 2'd0) && (r_sx || r_sy); mb_a_sy <= r_sy; mb_a_p <= mb_by[0];
             end
             if (mc_out_valid && r_mb_active) begin
-                mb_a_v <= 1'b1; mb_a_diff <= (r_pl == 2'd0) && r_mb_diff; mb_a_p4 <= r_post == 4'd4;
+                mb_a_v <= 1'b1; mb_a_diff <= (r_pl == 2'd0) && r_mb_diff;
                 for (int l = 0; l < 4; l++) begin
                     mb_a_d[l] <= 18'(signed'(mc_out_pair[17*l +: 17])) - 18'(signed'(mc_out_pair[68 + 17*l +: 17]));
-                    mb_a_k[l] <= 18'(signed'(mc_out_pair[68 + 17*l +: 17])) + ((r_post == 4'd4) ? 18'sd8 : 18'sd2);
+                    mb_a_k[l] <= 18'(signed'(mc_out_pair[68 + 17*l +: 17])) + 18'sd8;
                 end
                 mb_a_x <= {mc_ox[PXW-1:2], 2'b00}; mb_a_y <= r_py + PXW'(mc_out_y); mb_a_be <= mc_out_mask << mc_osh;
                 mb_a_sub <= (r_pl != 2'd0) && (r_sx || r_sy); mb_a_sy <= r_sy; mb_a_p <= mb_by[0];
@@ -1521,13 +1519,13 @@ module recon_top
                     // sum behind a single AND with the late bit. (The same sum written with `*` measured 0.35 ns
                     // longer, 2.41 ns against 2.06 for the path alone in Nangate45.)
                     // K60-221: this was still recon_top's slowest path in the whole decoder (2.50 ns). The rounding
-                    // constant is a multiple of 64, so it is added to p1 a clock earlier (mb_a_k); the shift has two
-                    // values (InterPostRound of a compound block: 4, or 2 at 12 bits); and only the clamp's two
+                    // constant is a multiple of 64, so it is added to p1 a clock earlier (mb_a_k); the shift is
+                    // 10 (6 and the 4 of a compound block's InterPostRound); and only the clamp's two
                     // conditions are formed here, from the sum's top bits, while the clamp itself follows the register.
                     s = 24'(mb_a_k[l]) <<< 6;
                     for (int k = 0; k < 7; k++) s = s + ((24'(mb_a_d[l]) <<< k) & {24{m[k]}});
-                    mb_b_lo[l*PW +: PW] <= mb_a_p4 ? s[PW+9:10] : s[PW+7:8];
-                    // above pix_max: a bit at or over the bit depth is set in s >> 10 (8, 10 bits) or s >> 8 (12 bits)
+                    mb_b_lo[l*PW +: PW] <= s[PW+9:10];
+                    // above pix_max: a bit at or over the bit depth is set in s >> 10
                     mb_b_neg[l] <= s[23];
                     mb_b_ovf[l] <= (s[22:20] != 3'd0) || (bd8_q && s[19:18] != 2'd0);
                 end
@@ -1541,7 +1539,6 @@ module recon_top
     always_ff @(posedge clk) bd8_q <= hdr.bit_depth == 4'd8;
 `ifndef SYNTHESIS
     always_ff @(posedge clk) begin
-        if (!rst && mc_out_valid && r_mb_active && r_post != ((hdr.bit_depth == 4'd12) ? 4'd2 : 4'd4)) $fatal(1, "recon_top: InterPostRound %0d of a masked compound run", r_post);
         if (!rst && mb_a_v && (bd8_q != (hdr.bit_depth == 4'd8) || mb_a_diff != ((r_pl == 2'd0) && r_mb_diff))) $fatal(1, "recon_top: the blend's record or bit depth moved under it");
     end
 `endif
@@ -1758,7 +1755,7 @@ module recon_top
         endcase
         dc_qi = clip255(11'(signed'({3'b0, qindex})) + 11'(d_dc));
         ac_qi = clip255(11'(signed'({3'b0, qindex})) + 11'(d_ac));
-        bd_idx = 2'((hdr.bit_depth - 4'd8) >> 1);
+        bd_idx = {1'b0, hdr.bit_depth[1]};                     // the tables of 8 and 10 bits
         dc_q = dc_qlookup(bd_idx, dc_qi);
         ac_q = ac_qlookup(bd_idx, ac_qi);
         qm_lvl = rh.qm_level[(int'(xt.plane) * 8 + int'(x_seg)) * 4 +: 4];
@@ -2122,28 +2119,28 @@ module recon_top
     // R_DQ_LAST2 is the extra clock the last coefficient needs to land.
     logic        dq_v3;
     logic [6:0]  dq_ci3, dq_cj3;
-    logic signed [39:0] dq_full_r;
-    logic [17:0] q_eff, q_eff_r;
+    logic signed [37:0] dq_full_r;
+    logic [15:0] q_eff, q_eff_r;                            // at most 7312 (the table's last entry at 10 bits) x 255 / 32
     logic signed [20:0] q_data_r;
     logic        dq_v2;                                     // stage 2 holds a coefficient to write
     logic [6:0]  dq_ci2, dq_cj2;
-    logic signed [39:0] dq_full;
+    logic signed [37:0] dq_full;
     logic [23:0] dq_abs;
     logic [23:0] dq_sh;
     logic signed [TW-1:0] dq_out;
     logic signed [20:0] lim_pos;
     always_comb begin
         begin
-            logic [14:0] qv;
-            logic [22:0] prod;
-            qv = (dci == 7'd0 && dcj == 7'd0) ? dc_q_r : ac_q_r;  // dequant of the position issued last cycle
-            prod = 23'(qv) * 23'(qm_data);
-            q_eff = use_qm_r ? 18'((prod + 23'd16) >> 5) : 18'(qv);
+            logic [12:0] qv;
+            logic [20:0] prod;
+            qv = 13'((dci == 7'd0 && dcj == 7'd0) ? dc_q_r : ac_q_r);  // dequant of the position issued last cycle
+            prod = 21'(qv) * 21'(qm_data);
+            q_eff = use_qm_r ? 16'((prod + 21'd16) >> 5) : 16'(qv);
         end
-        dq_full = 40'(q_data_r) * 40'(signed'({1'b0, q_eff_r}));
+        dq_full = 38'(q_data_r) * 38'(signed'({1'b0, q_eff_r}));
         dq_abs = (dq_full_r < 0) ? 24'(-dq_full_r) : 24'(dq_full_r);       // & 0xFFFFFF
         dq_sh = dq_abs >> dq_shift;
-        lim_pos = 21'sd1 <<< (5'(hdr.bit_depth) + 5'd7);          // 1 << (7 + BitDepth), up to 2^19
+        lim_pos = 21'sd1 <<< (5'(hdr.bit_depth) + 5'd7);          // 1 << (7 + BitDepth), up to 2^17
         begin
             logic signed [24:0] v;
             v = (dq_full_r < 0) ? -$signed({1'b0, dq_sh}) : $signed({1'b0, dq_sh});

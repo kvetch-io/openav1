@@ -141,7 +141,7 @@ if top == "cfl" and os.environ.get("CFL_LANES"):                # pixels a clock
     params["EL"] = int(os.environ["CFL_LANES"])
 if top == "ipred" and os.environ.get("IP_LANES"):
     params["NL"] = int(os.environ["IP_LANES"])
-# ITX_TW=N: the transform benches at the decoder's word width (recon_top builds itx2d with TW = 22; the benches read ITX_TW too)
+# ITX_TW=N: the transform benches at the decoder's word width (recon_top builds itx2d with TW = 20; the benches read ITX_TW too)
 if top in ("itx2d", "itx_unr", "itx_lvl") and os.environ.get("ITX_TW"):
     params["TW"] = int(os.environ["ITX_TW"])
 # SB128=1: the window build takes 128x128 superblocks (128-line window rows, deeper mode-info rings)

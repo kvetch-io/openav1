@@ -86,11 +86,11 @@ module pal_syntax
     logic        have_last;
     logic [3:0]  pbits;
     logic [3:0]  bd;
-    logic [12:0] maxv;                           // (1 << bd) - 1
-    logic [12:0] vdelta;                         // |palette_delta_v|
+    logic [PW-1:0] maxv;                         // (1 << bd) - 1
+    logic [PW-1:0] vdelta;                        // |palette_delta_v|
     // literal reader
     logic [3:0]  lit_n;
-    logic [15:0] lit_val;
+    logic [PW-1:0] lit_val;                      // a literal has at most BitDepth bits (5.11.46)
     // tokens
     logic [6:0]  tw, th;                         // onscreen plane dims
     logic [6:0]  tw_p [4][2], th_p [4][2];       // the same per map slot and plane, kept for the map read port
@@ -117,12 +117,12 @@ module pal_syntax
     always_ff @(posedge clk) if (rst || map_reset) mslot <= 2'd0; else if (map_next) mslot <= mslot + 2'd1;
 
     // ---------------------------------------------------------------- helpers
-    function automatic logic [3:0] ceil_log2(input logic [12:0] x);
+    function automatic logic [3:0] ceil_log2(input logic [PW:0] x);
         // CeilLog2(x): 0 for x < 2, else the smallest i with (1 << i) >= x
         logic [3:0] r;
         r = 4'd0;
-        for (int i = 12; i >= 1; i--)
-            if (r == 4'd0 && x > (13'd1 << (i - 1))) r = 4'(i);
+        for (int i = PW; i >= 1; i--)
+            if (r == 4'd0 && x > ((PW+1)'(1) << (i - 1))) r = 4'(i);
         ceil_log2 = r;
     endfunction
 
@@ -186,21 +186,21 @@ module pal_syntax
     end
 
     // delta-coded colour step (Y: delta + 1 and range - 1; U: as read)
-    logic [12:0] d_sum, d_new, d_rng;
+    logic [PW:0] d_sum, d_new, d_rng;
     logic [3:0]  d_bits;
     always_comb begin
-        d_sum = 13'(wc[3'(idx - 4'd1)]) + 13'(lit_val[12:0]) + (pl ? 13'd0 : 13'd1);
-        d_new = (d_sum > maxv) ? maxv : d_sum;
-        d_rng = (13'd1 << bd) - d_new - (pl ? 13'd0 : 13'd1);
+        d_sum = (PW+1)'(wc[3'(idx - 4'd1)]) + (PW+1)'(lit_val) + (pl ? (PW+1)'(0) : (PW+1)'(1));
+        d_new = (d_sum > (PW+1)'(maxv)) ? (PW+1)'(maxv) : d_sum;
+        d_rng = ((PW+1)'(1) << bd) - d_new - (pl ? (PW+1)'(0) : (PW+1)'(1));
         d_bits = ceil_log2(d_rng);
     end
     // v colour step: prev +/- vdelta with wrap-around modulo (1 << bd); sign bit = lit_val[0] in P_V_SIGN_W
-    logic signed [14:0] v_val;
+    logic signed [PW+1:0] v_val;
     logic [PW-1:0] v_wrapped;
     always_comb begin
-        v_val = $signed({(15-PW)'(0), wc[3'(idx - 4'd1)]}) + (lit_val[0] ? -$signed({2'b0, vdelta}) : $signed({2'b0, vdelta}));
-        if (v_val < 0) v_wrapped = PW'(v_val + $signed({2'b0, maxv}) + 15'sd1);
-        else if (v_val > $signed({2'b0, maxv})) v_wrapped = PW'(v_val - $signed({2'b0, maxv}) - 15'sd1);
+        v_val = $signed({2'b0, wc[3'(idx - 4'd1)]}) + (lit_val[0] ? -$signed({2'b0, vdelta}) : $signed({2'b0, vdelta}));
+        if (v_val < 0) v_wrapped = PW'(v_val + $signed({2'b0, maxv}) + (PW+2)'(1));
+        else if (v_val > $signed({2'b0, maxv})) v_wrapped = PW'(v_val - $signed({2'b0, maxv}) - (PW+2)'(1));
         else v_wrapped = PW'(v_val);
     end
 
@@ -325,7 +325,7 @@ module pal_syntax
             if (clr) begin pal_y <= 4'd0; pal_uv <= 4'd0; end
             case (st)
                 P_IDLE: begin
-                    bd <= hdr.bit_depth; maxv <= (13'd1 << hdr.bit_depth) - 13'd1;
+                    bd <= hdr.bit_depth; maxv <= PW'((PW+1)'(1) << hdr.bit_depth) - PW'(1);
                     if (start_mi) begin
                         pal_y <= 4'd0; pal_uv <= 4'd0; pl <= 1'b0;
                         st <= (ymode == DC_PRED) ? P_HAS : P_UV_CHK;
@@ -368,7 +368,7 @@ module pal_syntax
                     if (idx < n) begin lit_n <= bd; lit_val <= '0; lit_ret <= P_LIT_COL_W; st <= P_LIT; end
                     else st <= P_SORT;
                 end
-                P_LIT_COL_W: begin wc[idx[2:0]] <= lit_val[PW-1:0]; idx <= idx + 4'd1; st <= P_EXTRA; end
+                P_LIT_COL_W: begin wc[idx[2:0]] <= lit_val; idx <= idx + 4'd1; st <= P_EXTRA; end
                 P_EXTRA: begin
                     if (idx < n) begin lit_n <= 4'd2; lit_val <= '0; lit_ret <= P_EXTRA_W; st <= P_LIT; end
                     else st <= P_SORT;
@@ -416,14 +416,14 @@ module pal_syntax
                     else st <= P_V_LIT;
                 end
                 P_V_EXTRA_W: begin pbits <= bd - 4'd4 + lit_val[3:0]; lit_n <= bd; lit_val <= '0; lit_ret <= P_V0_W; st <= P_LIT; end
-                P_V0_W: begin wc[0] <= lit_val[PW-1:0]; idx <= 4'd1; st <= P_V_DELTA; end
+                P_V0_W: begin wc[0] <= lit_val; idx <= 4'd1; st <= P_V_DELTA; end
                 P_V_DELTA: begin
                     if (idx < n) begin lit_n <= pbits; lit_val <= '0; lit_ret <= P_V_DELTA_W; st <= P_LIT; end
                     else st <= P_DONE_MI;
                 end
                 P_V_DELTA_W: begin
-                    vdelta <= lit_val[12:0];
-                    if (lit_val[12:0] != 13'd0) begin lit_n <= 4'd1; lit_val <= '0; lit_ret <= P_V_SIGN_W; st <= P_LIT; end
+                    vdelta <= lit_val;
+                    if (lit_val != '0) begin lit_n <= 4'd1; lit_val <= '0; lit_ret <= P_V_SIGN_W; st <= P_LIT; end
                     else begin wc[idx[2:0]] <= wc[3'(idx - 4'd1)]; idx <= idx + 4'd1; st <= P_V_DELTA; end
                 end
                 P_V_SIGN_W: begin wc[idx[2:0]] <= v_wrapped; idx <= idx + 4'd1; st <= P_V_DELTA; end
@@ -431,7 +431,7 @@ module pal_syntax
                     if (idx < n) begin lit_n <= bd; lit_val <= '0; lit_ret <= P_V_LIT_W; st <= P_LIT; end
                     else st <= P_DONE_MI;
                 end
-                P_V_LIT_W: begin wc[idx[2:0]] <= lit_val[PW-1:0]; idx <= idx + 4'd1; st <= P_V_LIT; end
+                P_V_LIT_W: begin wc[idx[2:0]] <= lit_val; idx <= idx + 4'd1; st <= P_V_LIT; end
                 P_DONE_MI: begin
                     if (pl) for (int k = 0; k < 8; k++) col_v[PW * k +: PW] <= wc[k];
                     done_mi <= 1'b1; st <= P_IDLE;
@@ -499,7 +499,7 @@ module pal_syntax
                     else st <= P_LIT_W;
                 end
                 P_LIT_W: if (sq_done) begin                                    // two clocks a bit (lit_nx)
-                    lit_val <= {lit_val[14:0], sq_sym[0]};
+                    lit_val <= {lit_val[PW-2:0], sq_sym[0]};
                     lit_n <= lit_n - 4'd1;
                     if (!lit_nx) st <= lit_ret;
                 end

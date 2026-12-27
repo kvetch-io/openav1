@@ -161,13 +161,13 @@ run itx2d_unit         ITX2D_ITERS=12 python tb/runner.py itx2d   # the 2D inver
 # itx_unr_gen: the generator's own check and the file in git against its output; itx_unr_unit: the engine alone, back-to-back
 # vectors; itx2d_unit_unroll: the 2D block with it, clocks vs tools/recon_candidates/itx/f2_rtl_itx2d_short.json (K60-218),
 # the residual of a block read while the next one is loaded and transformed;
-# _tw22: both at the decoder's word width (recon_top's TW; the 12-bit depths need it, the benches' default is 20)
+# _seed2: other random blocks (until 12 bits went, K60-247, these three ran a word width of their own)
 run itx_unr_gen        bash -c 'python3 tools/gen_itx_unr.py --check && python3 tools/gen_itx_unr.py | cmp - rtl/itx_unr.sv && echo "OK: {itx_unr: generated file matches}" || { echo "%Error: rtl/itx_unr.sv is not what tools/gen_itx_unr.py emits, or its check failed"; exit 1; }'
 run itx_unr_unit       python tb/runner.py itx_unr
-run itx_unr_unit_tw22  ITX_TW=22 ITX_FUZZ_SEED=2 python tb/runner.py itx_unr
+run itx_unr_unit_seed2 ITX_FUZZ_SEED=2 python tb/runner.py itx_unr
 run itx2d_unit_unroll  ITX_UNROLL=1 ITX2D_ITERS=12 python tb/runner.py itx2d
-run itx2d_unit_unroll_tw22 ITX_UNROLL=1 ITX_TW=22 ITX2D_ITERS=12 ITX2D_SEED=2 python tb/runner.py itx2d
-run itx2d_unit_tw22    ITX_TW=22 ITX2D_ITERS=12 ITX2D_SEED=2 python tb/runner.py itx2d
+run itx2d_unit_unroll_seed2 ITX_UNROLL=1 ITX2D_ITERS=12 ITX2D_SEED=2 python tb/runner.py itx2d
+run itx2d_unit_seed2   ITX2D_ITERS=12 ITX2D_SEED=2 python tb/runner.py itx2d
 run lf_edge_unit       OK_NEED=on:10000,param_sets:48,size16:3000,size8:4000,size4:1600 TS_SEEDS=2,3,7,8,20,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_edge   # the deblocking edge decision (apply, size, strength) vs lf_model, every position of every plane
 run lf_edge_inter      OK_NEED=on:15000,inter_positions:17000,size16:1700,size8:400,size4:2000 TS_LF_VEC="$PWD/tb/vectors/lf_edge_inter" python tb/runner.py lf_edge   # six inter frames of our own streams (tools/gen_filter_vectors.py): reference and mode deltas, the skip-and-inter rule
 run lf_filt_chroma     OK_NEED=chroma6:2500,narrow_hev:2000 LFF_PIPE=1 LF_CHROMA_ONLY=1 python tb/runner.py lf_filt   # the chroma-only build (LUMA = 0)

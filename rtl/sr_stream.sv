@@ -135,7 +135,7 @@ module sr_stream
     logic [PW-1:0] wf [24];                    // the window: three columns of 8, or four of 4
     logic [PW-1:0] win [16];                   // its samples from w_off on
     logic [PW-1:0] smp [NL][8];
-    logic signed [21:0] prod [NL][8];
+    logic signed [PW+8:0] prod [NL][8];      // Upscale_Filter's taps sum to 216 at most in absolute value
     logic [8*PW-1:0] o_line;
     logic        o_v, o_l;
     logic [8:0]  o_t;
@@ -209,14 +209,14 @@ module sr_stream
                 for (int k = 0; k < 8; k++) smp[l][k] <= win[rxb[l][k]];
             r3_v <= r2_v; r3_b <= r2_b; r3_l <= r2_l; r3_t <= r2_t;
             for (int l = 0; l < NL; l++)
-                for (int k = 0; k < 8; k++) prod[l][k] <= 22'(signed'({1'b0, smp[l][k]})) * 22'(tapb[l][k]);
+                for (int k = 0; k < 8; k++) prod[l][k] <= (PW+9)'(signed'({1'b0, smp[l][k]})) * (PW+9)'(tapb[l][k]);
             r4_v <= r3_v; r4_b <= r3_b; r4_l <= r3_l; r4_t <= r3_t;
             for (int l = 0; l < NL; l++) begin
-                logic signed [21:0] acc; logic signed [14:0] v; logic [PW-1:0] o;
-                acc = 22'sd0;
+                logic signed [PW+8:0] acc; logic signed [PW+1:0] v; logic [PW-1:0] o;
+                acc = '0;
                 for (int k = 0; k < 8; k++) acc = acc + prod[l][k];
-                v = 15'((acc + 22'sd64) >>> 7);                 // Round2(sum, FILTER_BITS)
-                o = (v < 0) ? PW'(0) : (v > 15'(signed'({1'b0, pix_max}))) ? pix_max : PW'(v);
+                v = (PW+2)'((acc + (PW+9)'(64)) >>> 7);               // Round2(sum, FILTER_BITS)
+                o = (v < 0) ? PW'(0) : (v > signed'({2'b0, pix_max})) ? pix_max : PW'(v);
                 // the line's upper half is 0 in a plane of 4-sample segments; the other beats' samples stay
                 for (int b = 0; b < 8 / NL; b++) begin
                     if (ssx && b * NL + l >= 4) o_line[PW * (b * NL + l) +: PW] <= '0;
