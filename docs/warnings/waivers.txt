@@ -234,3 +234,13 @@ decoder  Synth 8-6057  "(lf_info_reg" defined in module: "(u_mi|\\g_mi\[[12]\]\.
 vendor   Synth 8-3848  ^Net \S+ in module/entity sys_xdma_0_core_top does not have driver   # AMD's PCIe wrapper: outputs and options it leaves open; none of the 536 nets reaches a pin we connect
 vendor   Place 30-1995  for clock net sys_i/xdma/inst/pcie4_ip_i/.*/phy_clk_i/   # placement of the PCIe core's own clocks
 vendor   Physopt 32-894  on pin sys_i/sc_mem/inst/\S+_xpm_cdc_async_rst_inst/src_arst   # the constraint of a reset synchroniser inside the SmartConnect
+
+# ---- batch 32, read 2026-12-26 on u250-b32-ca21e6b
+decoder  Synth 8-7129  ^Port mi_row\[[0-3]\] in module ibc_here is   # ibc_here works in superblock rows: mi_row >> 4 or >> 5
+decoder  Synth 8-7129  ^Port req_x0\[1[2-5]\] in module ibc_fetch is   # 4096 wide: a copy's source lies in the picture, fb_x has 12 bits
+decoder  Synth 8-3936  'q_run_reg' and it is trimmed from '12' to '8' bits.*rtl/ibc_fetch\.sv   # x / 16 modulo 256: fb_x keeps 12 bits of {q_run + j, 0000}
+decoder  Synth 8-3936  'g_mi\[[12]\]\.u_mi/b_r_reg' and it is trimmed from '13' to '7' bits.*rtl/mi_store\.sv   # the store's ring of 128 rows of 4 samples
+decoder  Synth 8-3936  'g_mi\[[12]\]\.u_mi/b_c_reg' and it is trimmed from '13' to '10' bits.*rtl/mi_store\.sv   # 4096 wide: 1024 columns
+decoder  Synth 8-3917  ^design coef_rd has port sq_kind\[0\] driven by constant 0   # coef_rd asks for kinds 0 and 2 only
+decoder  Synth 8-3917  ^design dec_top__GCB0 has port (lrr_rec\[(plane|unit_row|unit_col)\]|O128[012]|O129[234])\[\d\] driven by constant   # mi_store sets a read record's plane, unit row and unit column to constants; lr_stream reads type and coefficients only. O128x, O129x: the same three fields of the other two planes
+decoder  Synth 8-6057  "(g_mi\[[12]\]\.)?(u_mi/)lf_info_reg" defined in module: "dec_top__GCB\d+"|"mem_reg" defined in module: "\\g_bands\.u_mf "   # UltraRAM without pipeline registers: the image meets timing with them (WNS 0.029 at 90 MHz)
