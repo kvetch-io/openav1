@@ -126,6 +126,8 @@ class Bench:
         while s.done < n or int(s.dut.pending.value):
             if out < n and out - s.done < 8 and s.rng.random() < gaps: await s.release(); out += 1
             else: await s.tick()
+            assert int(s.dut.pending.value) == (out > s.done), f"pending {int(s.dut.pending.value)}, {out} rows released, {s.done} done"
+            assert int(s.dut.busy.value) or not (s.aws or s.answers), "not busy with bursts unanswered"
             t = s.n if not hasattr(s, "_t") or s._t[0] != s.done else s._t[1]; s._t = (s.done, t)
             assert s.n - t < 400000, f"stuck: {s.done} of {n} rows done, {out} released"
 
@@ -141,6 +143,15 @@ class Bench:
                 else: b = b"".join(sum((x & 1023) << 10 * i for i, x in enumerate(v[k:k + 51])).to_bytes(64, "little") for k in range(0, len(v), 51))
                 out.update(enumerate(b, a))
         return out
+
+    def bursts(s):
+        """as few as can be: a line's beats, cut at the 4 KB pages"""
+        n = 0
+        for p in range(s.planes):
+            b = -(-s.w[p] // 51) if s.fmt == "10" else -(-s.w[p] * (1 if s.fmt == "8" else 2) // 64)
+            for y in range(s.h[p]):
+                a = s.base[p] + y * s.stride[p]; n += (a + 64 * b - 1 >> 12) - (a >> 12) + 1
+        return n
 
     def compare(s, want, what):
         if s.mem != want:
@@ -165,6 +176,18 @@ def formats(dut):
 
 
 @cocotb.test(skip=bool(E.get("PF_RATE")))
+async def widths(dut):
+    """every length of a line's last beat, in every format"""
+    s = Bench(dut, 3); await s.start()
+    for fmt in formats(dut)[:3]:
+        for k in range(1, 65):
+            w = [k, k + 64, k + 21]; base = [(p + 1 << 36) + 64 * s.rng.getrandbits(29) for p in range(3)]
+            await s.picture(w, [2, 1, 1], fmt, 3, 64, base, [448] * 3); await s.rows(1, 1.0); await s.tick(2)
+            s.compare(s.expect(), f"{fmt} bit, widths {w}")
+    dut._log.info("OK: {pic_flush_widths}")
+
+
+@cocotb.test(skip=bool(E.get("PF_RATE")))
 async def pictures(dut):
     s = Bench(dut, 1); await s.start(); F = formats(dut); n = int(E.get("PF_N", "300")); by = 0
     for k in range(n):
@@ -172,13 +195,14 @@ async def pictures(dut):
         s.p_err = 0.02 if k % 7 == 3 else 0.0; s.errs = 0
         size = {7: "wide", 12: "tall"}.get(k % 20)
         if size == "tall": s.speed = FAST
-        a, rows = s.shape(k, F, size); await s.picture(*a); s.n_w = 0
+        a, rows = s.shape(k, F, size); await s.picture(*a); s.n_w = s.n_aw = 0
         extra = 1 if k % 11 == 5 else 0                       # one row released past the picture's end: done at once, nothing written
         await s.rows(rows + extra, s.rng.choice([1.0, 0.01]))
         await s.tick(3)
         assert s.done == rows + extra and int(dut.rows.value) == rows + extra and not int(dut.busy.value) and not s.aws and not s.answers
         s.compare(s.expect(), f"picture {k} {a}, memory {s.speed}")
         assert int(dut.beats.value) == s.n_w, f"picture {k}: {int(dut.beats.value)} beats counted, {s.n_w} on the bus"
+        assert s.n_aw == s.bursts(), f"picture {k} {a}: {s.n_aw} bursts, {s.bursts()} would do"
         assert int(dut.err.value) == (s.errs > 0), f"picture {k}: err {int(dut.err.value)} after {s.errs} bad answers"
         by += len(s.mem)
     dut._log.info(f"OK: {{pic_flush: {n} pictures, {by} bytes, at most {s.most} bursts unanswered}}")
