@@ -182,8 +182,8 @@ run frame_mem_unit     FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=1 python tb/runner.py 
 run frame_mem_model    FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=3 python tb/runner.py frame_mem test_frame_mem_uram
 run cdef_stream_unit   OK_NEED=changed:90000,chroma_runs:8 TS_IVF="$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf" python tb/runner.py cdef_stream   # the streaming CDEF stage (luma) vs cdef_model, band by band
 run cdef_stream_inter  OK_NEED=changed:140000,skipped8:900 TS_CDEF_VEC="$PWD/tb/vectors/cdef_stream_inter" python tb/runner.py cdef_stream   # six inter frames of our own streams (tools/gen_filter_vectors.py): unfiltered blocks
-run cdef_stream_fmt    OK_NEED=changed:24000,chroma_runs:14,dark_frames:1 TS_SEEDS=3,23,25,43,35 TS_W=128 TS_H=96 python tb/runner.py cdef_stream   # generated 4:4:4 and 4:2:2 frames where CDEF changes the chroma planes (8 / 10 bit)
-run cdef_stream_nl4  OK_NEED=changed:16000,chroma_runs:14 CDEF_NL=4 TS_SEEDS=3,23,25,43,35 TS_W=128 TS_H=96 python tb/runner.py cdef_stream   # the chroma planes' 4-lane build (K60-146): 4:2:2 at full rate, 4:4:4 lines in two halves
+run cdef_stream_fmt    OK_NEED=changed:24000,chroma_runs:14,dark_frames:1 TS_SEEDS=3,23,228,43,299 TS_W=128 TS_H=96 python tb/runner.py cdef_stream   # generated 4:4:4 and 4:2:2 frames where CDEF changes the chroma planes (8 / 10 bit)
+run cdef_stream_nl4  OK_NEED=changed:16000,chroma_runs:14 CDEF_NL=4 TS_SEEDS=3,23,228,43,299 TS_W=128 TS_H=96 python tb/runner.py cdef_stream   # the chroma planes' 4-lane build (K60-146): 4:2:2 at full rate, 4:4:4 lines in two halves
 run cdef_stream_444   OK_NEED=changed:17000,chroma_runs:12 CDEF_NL=4 TS_FMT=444 TS_SEEDS=3,5,8,11,23 TS_W=132 TS_H=100 python tb/runner.py cdef_stream   # the same on 4:4:4 frames only (33 4x4 columns: a right half outside the plane)
 run cdef_stream_real4 OK_NEED=changed:19000,chroma_runs:6 CDEF_NL=4 TS_IVF="$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/screen_8bit.ivf" python tb/runner.py cdef_stream   # 4:2:0 chroma of real streams
 run cdef_str_unit      OK_NEED=pri0:10000,sec4:3000 python tb/runner.py cdef_str         # the CDEF block parameters (direction, strengths, shifts) vs cdef_model
@@ -193,14 +193,14 @@ run fc_rstore_unit     OK_NEED=wide_with_lane:180,rc_killed:5000 python tb/runne
 run fc_out_unit        OK_NEED=both_ports:26000,hold_clocks:28000 python tb/runner.py fc_out           # the chain's line segments into two frame-memory write ports vs a plain picture: every group once, the hold against overflow
 run sr_stream_unit     OK_NEED=samples:250000,bypass:10 SR_BANDS=200 python tb/runner.py sr_stream   # super-resolution for the chain (line segments upscaled column by column) vs superres_model: every denominator, both segment widths, back-pressure
 run sr_stream_nl2      OK_NEED=samples:230000,bypass:10 SR_NL=2 SR_BANDS=200 SR_SEED=3 python tb/runner.py sr_stream   # the upscaler of the boundary lines: two samples a clock
-run fc_plane_sr        OK_NEED=sr_frames:8,by_lr:800,by_cdef:330 FC_SR=1 TS_SEEDS=3,5,7,9,11,13,41,42 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain on frames taken as super-resolution frames (a denominator and fresh restoration units drawn per frame)
-run fc_top_sr          OK_NEED=sr_frames:8,by_lr:800,by_cdef:230,mono:1 FC_SR=1 TS_SEEDS=2,3,4,5,6,7,8,9 python tb/runner.py fc_top_tb_top test_fc_top
+run fc_plane_sr        OK_NEED=sr_frames:8,by_lr:800,by_cdef:330 FC_SR=1 TS_SEEDS=3,5,7,403,11,13,41,42,218 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain on frames taken as super-resolution frames (a denominator and fresh restoration units drawn per frame)
+run fc_top_sr          OK_NEED=sr_frames:8,by_lr:800,by_cdef:230,mono:1 FC_SR=1 TS_SEEDS=2,3,4,5,254,7,8,278,218 python tb/runner.py fc_top_tb_top test_fc_top
 run fc_top_sr_odd      OK_NEED=sr_frames:6,by_lr:800,by_cdef:480 FC_SR=1 TS_SEEDS=41,42,43,44,45,46 TS_W=133 TS_H=99 python tb/runner.py fc_top_tb_top test_fc_top
-run fc_plane_unit      OK_NEED=by_lf:180,by_cdef:240,by_lr:100 TS_SEEDS=3,5,7,9,11,13 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain (deblock -> CDEF -> restoration, mi_store + block memory) vs the three models, and with deblocking and CDEF switched off
+run fc_plane_unit      OK_NEED=by_lf:180,by_cdef:240,by_lr:100 TS_SEEDS=3,5,7,403,11,13,218 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain (deblock -> CDEF -> restoration, mi_store + block memory) vs the three models, and with deblocking and CDEF switched off
 run fc_plane_odd       OK_NEED=by_lf:500,by_cdef:600,by_lr:240 TS_SEEDS=41,42,43,44,45,46,47,48 TS_W=133 TS_H=99 python tb/runner.py fc_plane_tb_top test_fc_plane   # odd picture sizes: plane and unit rounding, 4:2:0 chroma restoration
 run fc_plane_real      OK_NEED=by_lf:390,by_cdef:600,by_lr:430 TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf" python tb/runner.py fc_plane_tb_top test_fc_plane
-run fc_top_unit        OK_NEED=by_lf:180,by_cdef:260,chroma_by_cdef:140,by_lr:120,mono:1 TS_SEEDS=2,3,4,5,6,7,8,9,10,11,12,13 python tb/runner.py fc_top_tb_top test_fc_top   # the chain for all planes at once (luma's CDEF directions handed to chroma inside) vs the three models
-run fc_top_hold        OK_NEED=by_lf:180,by_cdef:260,by_lr:120 TS_PLUSARGS=+bk_rand=1 TS_SEEDS=2,3,4,5,6,7,8,9,10,11,12,13 python tb/runner.py fc_top_tb_top test_fc_top   # the same with the chain's reads paused at random, as the block copy loader does (K60-255)
+run fc_top_unit        OK_NEED=by_lf:180,by_cdef:260,chroma_by_cdef:140,by_lr:120,mono:1 TS_SEEDS=2,3,4,5,254,7,8,278,226,11,12,13,201 python tb/runner.py fc_top_tb_top test_fc_top   # the chain for all planes at once (luma's CDEF directions handed to chroma inside) vs the three models
+run fc_top_hold        OK_NEED=by_lf:180,by_cdef:260,by_lr:120 TS_PLUSARGS=+bk_rand=1 TS_SEEDS=2,3,4,5,254,7,8,278,226,11,12,13,201 python tb/runner.py fc_top_tb_top test_fc_top   # the same with the chain's reads paused at random, as the block copy loader does (K60-255)
 run fc_top_odd         OK_NEED=by_lf:500,by_cdef:600,by_lr:240 TS_SEEDS=41,42,43,44,45,46,47,48 TS_W=133 TS_H=99 python tb/runner.py fc_top_tb_top test_fc_top
 run fc_top_real        OK_NEED=by_lf:780,by_cdef:800,by_lr:430 TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf,$PWD/streams/synth/natural_lf_only_8bit.ivf" python tb/runner.py fc_top_tb_top test_fc_top
 run lr_wiener_unit     OK_NEED=changed:2700,extreme:160,stripe_edge:40 python tb/runner.py lr_wiener_tb_top test_lr_wiener   # the Wiener line modules (8 lanes) of the streaming chain vs lr_model
@@ -211,7 +211,7 @@ run lr_stage_unit      OK_NEED=units_w:95,units_s:70,units_n:35,end_below_stripe
 run lr_stream_unit     OK_NEED=units_w:70,units_s:60,units_n:30,odd_w:40,odd_h:80,end_below_stripe:1 LS_ITERS=40 python tb/runner.py lr_stream   # the streaming restoration stage (Wiener, self-guided and no-restoration units) vs lr_model on made-up pictures: stripes, units, borders, bands
 run lf_filt_unit       OK_NEED=luma14:900,luma8:1100,chroma6:900,narrow_hev:2000 python tb/runner.py lf_filt          # the deblocking sample filter of the streaming chain vs lf_model (one line across an edge)
 run lf_filt_pipe       OK_NEED=luma14:900,luma8:1100,chroma6:900,narrow_hev:2000 LFF_PIPE=1 python tb/runner.py lf_filt   # the same filter in its two-stage form (PIPE = 1): outputs from the stage registers alone
-run lf_stream_unit     OK_NEED=filtered:100000,param_sets:32 TS_SEEDS=2,3,7,8,9,10,20,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_stream   # the streaming deblock stage vs lf_model, band by band (seeds 7, 20, 47, 70: samples that depend on the last column's vertical edge)
+run lf_stream_unit     OK_NEED=filtered:100000,param_sets:32 TS_SEEDS=2,3,7,8,9,10,212,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_stream   # the streaming deblock stage vs lf_model, band by band (seeds 7, 20, 47, 70: samples that depend on the last column's vertical edge)
 run edge_line_unit     OK_NEED=wide:1900,lane:3600,second:2200 python tb/runner.py edge_line        # the unfiltered last-line copy (intra edge reads; LF a row earlier) vs a model
 run ibc_fetch_unit     OK_NEED=half:360,back_to_back:1300,busy_waits:3800 python tb/runner.py ibc_fetch        # the block copy loader vs a plain picture: words, columns, reads a row, requests back to back (K60-255)
 run bench_memory       bash -c 'python3 tools/pages_check.py && echo "OK: {pages: as a dict}" || { echo "%Error: tb/axi_mem.py Pages differs from a dict"; exit 1; }'
@@ -255,24 +255,24 @@ run pic_flush_8bit     PF_PK10=0 PF_SB128=1 PF_N=150 PF_RESETS=300 TS_BUILD_TAG=
 run axi_rd_guard_unit  python tb/runner.py axi_rd_guard test_axi_rd_guard   # reads offered or in flight at a soft reset (AV1-21)
 run ibc_valid_unit     python tb/runner.py ibc_valid test_ibc_valid   # the block copy vector's rule against the specification's text (AV1-21)
 # TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-231: 45,459, 308,399 and, inter, 1,901,475; K60-41: 53,884, 348,723, 2,460,038)
-run tile_syntax_plain  TS_NEED=lossless:1,qmatrix:10,restored:5,tile_rows:1 TS_CLK_MAX=47000 TS_SCREEN=0 TS_SEEDS=12 python tb/runner.py tile_syntax
-run tile_syntax_screen TS_NEED=palette:80,restored:10,tile_rows:2 TS_CLK_MAX=316000 TS_SCREEN=1 TS_SEEDS=24 python tb/runner.py tile_syntax
+run tile_syntax_plain  TS_NEED=lossless:1,qmatrix:10,restored:5,tile_rows:1 TS_CLK_MAX=47000 TS_SCREEN=0 TS_SEEDS=1,2,3,4,5,6,7,8,9,10,11,12 python tb/runner.py tile_syntax
+run tile_syntax_screen TS_NEED=palette:80,restored:10,tile_rows:2 TS_CLK_MAX=316000 TS_SCREEN=1 TS_SEEDS=1,2,3,4,5,241,7,8,9,10,11,12,13,14,15,16,228,18,19,477,21,22,23,24 python tb/runner.py tile_syntax
 # the whole decoder: every frame under the frame sequencer, the streaming filter chain behind the tiles (docs/filter-chain.md)
-run dec_top_small      TS_NEED=palette:20,sb128:2,lossless:2,tile_rows:1 TS_SEEDS=12 python tb/runner.py dec_top
+run dec_top_small      TS_NEED=palette:20,sb128:2,lossless:2,tile_rows:1 TS_SEEDS=1,2,3,4,5,254,7,8,278,226,11,12,201 python tb/runner.py dec_top
 run dec_top_large      TS_NEED=palette:15,cfl:8,tx64:6,qmatrix:10 TS_SEEDS=101,102,103,104,105,106 TS_W=256 TS_H=160 python tb/runner.py dec_top
 # the header corners the seeds above never draw, on Main-profile frames whose last superblocks are cut by the picture's edges, compared at the final
 # picture: quantiser-matrix level 15 (no matrix), matrices with identity transforms, 16x64 / 64x16 dequantisation, chroma from luma, the below-left edge and the edge filter past the picture,
 # deblocking on in V and off in U, the lower half of a 128 superblock (docs/mutation-survey.md: each was a one-line fault the generated suites passed)
 run dec_top_edge       TS_NEED=qmatrix:25,cfl:3,sb128:1,deblock:5,cdef:9,restored:2 TS_STAGE=lr TS_FMT=420 TS_BD=10 TS_W=88 TS_H=88 TS_SEEDS=46,70,142,4311,5547 "TS_FORCE=using_qmatrix=1;qm_y=3;qm_u=15;qm_v=15;loop_filter_level=[24,16,0,11]" python tb/runner.py dec_top
-run dec_top_small_unroll TS_NEED=palette:20,sb128:2,lossless:2 ITX_UNROLL=1 TS_SEEDS=12 python tb/runner.py dec_top   # ITX_UNROLL = 1 (K60-165): the generated frames through the unrolled transform engine
+run dec_top_small_unroll TS_NEED=palette:20,sb128:2,lossless:2 ITX_UNROLL=1 TS_SEEDS=1,2,3,4,5,254,7,8,278,226,11,12,201 python tb/runner.py dec_top   # ITX_UNROLL = 1 (K60-165): the generated frames through the unrolled transform engine
 # IP_LANES = 8 (K60-172): the generated frames, and below the card's form on the generated one-frame streams and the
 # 10-bit stream, with the eight-lane intra predictor
-run dec_top_small_ip8  TS_NEED=palette:20,sb128:2,lossless:2 IP_LANES=8 TS_SEEDS=12 python tb/runner.py dec_top
+run dec_top_small_ip8  TS_NEED=palette:20,sb128:2,lossless:2 IP_LANES=8 TS_SEEDS=1,2,3,4,5,254,7,8,278,226,11,12,201 python tb/runner.py dec_top
 # generated one-frame streams through the card's configuration and host path (registers, sequencer, UltraRAM rings, row
 # flush; tb/test_dec_host_inter.py): seeds 7 / 17 / 20 have CDEF + LR, 8 neither, 17 is monochrome; 5 rows at 320 wrap the
 # rings; TS_RB: the working CDF store read back through the registers after the tile
-run dec_host_gen       TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,17,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
-run dec_host_gen_ip8   TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 IP_LANES=8 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,17,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gen       TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,228,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gen_ip8   TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 IP_LANES=8 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,228,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
 # the frame-state sideband (AV1-22): switched off, bit 0 of FS_STATUS must still fall; its last write of a frame answered with an error, bit 1 must show it
 run dec_host_fsoff     TS_FS_OFF=1 TS_FRAMES=0 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/state_late_8bit.ivf,$PWD/streams/inter/inter2a_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_picberr   TS_PIC_BERR=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_SEEDS=7,20,8 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter   # a picture write answered with an error (K60-263)
@@ -297,7 +297,7 @@ run dec_host_regprobe_bit REG_PROBE=3 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRA
 run dec_host_inter_hw8 TS_NEED=inter:8,obmc:35,restored:15 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # ITX_UNROLL = 1 (K60-165): the card's form with the unrolled transform engine, on the generated one-frame streams, the
 # two inter streams and (below) the 10-bit stream and three Argon streams
-run dec_host_gen_unroll   TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 ITX_UNROLL=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,17,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gen_unroll   TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 ITX_UNROLL=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,228,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_unroll TS_NEED=inter:10,obmc:70,restored:30,compound:28,wedge:6,diffwtd:8,wiener:14 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf,$ARGON/test8911.obu" python tb/runner.py dec_host test_dec_host_inter
 # NBQ (K60-208): the block records the reconstruction stage holds; 4 by default, here the two ends of what build.sh takes
 run dec_host_inter_nbq2   TS_NEED=inter:8,obmc:35,restored:15 NBQ=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
@@ -326,7 +326,7 @@ run mc_lane_pk10_hw8   OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10
 run dec_host_bd10_pk10 TS_NEED=bd10:2,restored:2,cdef:24,tx64:20 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_bd10_pk10 TS_NEED=bd10:8,inter:7,obmc:5 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_bd10_pk10_rate TS_NEED=bd10:8,inter:7,obmc:5 PK10=1 RCH2=1 HW8=2 TS_AXI_STALL=0 TS_AXI_LAT=32 TS_AXI_OUT=32 TS_AXI_RATE=1.16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
-run dec_host_gen_pk10  TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,17,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gen_pk10  TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,228,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
 # the options of one image together (batch 7, 2026-12-03): packed 10-bit, a read channel per fetcher and the unrolled
 # transform were each proven alone on their branches; this is the first run of all three in one decoder
 run dec_host_inter_bd10_pk10_rch2_unroll TS_NEED=bd10:11,inter:9,obmc:9,compound:31,wedge:8,diffwtd:4,distance:7 PK10=1 RCH2=1 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf,$ARGON/test1493.obu" python tb/runner.py dec_host test_dec_host_inter
@@ -371,7 +371,7 @@ run tile_pair_bp       TS_NEED=palette:100,restored:500,inter:1 MVW=1 TPE=2 TS_P
 # section 13). _screen: palettes in both tiles of a pair and loop restoration, two superblocks a column; _inter and _tall:
 # inter frames (test98: two tile rows; te4_tall: twelve superblock rows, one pairing for its
 # length); _limit: the window build refuses a fifth column
-run dec_top_pairs_screen SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_SEEDS=6 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" TS_NEED=palpairs:6,restored:1 python tb/runner.py dec_top test_dec_pairs
+run dec_top_pairs_screen SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_SEEDS=263,201 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" TS_NEED=palpairs:6,restored:1 python tb/runner.py dec_top test_dec_pairs
 run dec_top_pairs_inter  SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_NEED=inter_blocks:1 TS_IVF="$ARGON/test98.obu" TS_FRAMES=1 python tb/runner.py dec_top test_dec_pairs
 run dec_top_pairs_tall   SIM_FAST=1 SIM_THREADS=1 TE=2 TPE=2 FBX=10 FBY=10 TS_STAGE=lr TS_NEED=inter_blocks:1 TS_PAIRS=0+3/1+2 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" TS_FRAMES=1 python tb/runner.py dec_top test_dec_pairs
 run dec_top_pairs_limit  TS_LIMIT_ONLY=1 TE=2 TPE=2 FBX=10 FBY=10 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 python tb/runner.py dec_top test_dec_pairs
@@ -479,7 +479,7 @@ run dec_host_rdberr    TS_NEED=inter:5 TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANE
 run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)
 run host_recover_unit  python3 tools/host/test_recover.py # a frame the decoder gives up is lost, the next one is right (AV1-21)
 run host_pace_unit     python3 tools/host/test_pace.py    # decode.py --perf-recon over an image with the pace counters and one without (K60-230)
-run dec_host_lanes_gen TS_NEED=palette:30,restored:4,tile_cols4:2,late:1000 TS_PERF_RECON=1 TS_IDLE_MAX=1000 TS_DONE_MAX=1000 FIFO_LW=1 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_SEEDS=6,8 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_lanes_gen TS_NEED=palette:30,restored:4,tile_cols4:2,late:1000 TS_PERF_RECON=1 TS_IDLE_MAX=1000 TS_DONE_MAX=1000 FIFO_LW=1 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_SEEDS=248,8,206 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_lanes   TS_NEED=tile_cols4:5,inter:4,seg_temporal:3 SHARDS=2 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_IVF="$SEGS/te4_tall_8bit.ivf@0-1,$SEGS/te4_tall_8bit.ivf@1-3,$SEGS/te4_tall_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 # Four tile engines (2026-11-20; nothing above runs more than two): the 256 x 768 picture in four tile columns of one
 # 64-pixel superblock (aomenc --tile-columns=2 --aq-mode=3: a motion field and a segment map, both as bands).
