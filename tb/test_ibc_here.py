@@ -7,6 +7,7 @@ from cocotb.triggers import Timer
 @cocotb.test()
 async def every_row(dut):
     win = int(dut.FRAME_WIN.value)
+    n = 0; moved = 0
     for sb128 in (0, 1):
         dut.sb128.value = sb128
         for r in range(1 << len(dut.mi_row)):
@@ -15,3 +16,5 @@ async def every_row(dut):
             lines = 128 if sb128 else 64; end = (4 * r // lines + 1) * lines
             want = max(0, end - 256) if win else 0
             assert int(dut.first.value) == want, f"sb128 {sb128}, 4x4 row {r}: first {int(dut.first.value)}, the store begins at {want}"
+            n += 1; moved += want > 0
+    dut._log.info(f"OK: {{ibc_here: {n} rows, {moved} where the store no longer begins at line 0}}")
