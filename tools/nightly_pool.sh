@@ -16,21 +16,27 @@
 # (the old format) are skipped; their run and build lines are still read.
 # A group whose set of entries changed is expected to take the sum of its entries' shares (each entry's share: its
 # newest group's seconds over the group's size). A key with no record, and a group with an entry that has no share, is
-# expected to be long (POOL_UNKNOWN): it starts before every known one. Starting a short process early costs the night
+# expected to be long (POOL_UNKNOWN): it starts before all known ones that are shorter. Starting a short process early costs the night
 # nothing (its token is free again soon), starting a long one late costs its whole length at the end.
 # Only a process that passed records its time (rc 0 and an OK line): a FAIL, a timeout or a kill leaves the key's
 # earlier record standing, so a mutant run, a smoke or a NIGHTLY_ONLY rerun changes only the keys it ran and passed.
 # With no times files at all the pool hands out tokens in ask order, as the pipe did.
 #   pool_init PAR TIMES_OUT   pool_plan N ENTRY...   tok_get SECONDS   tok_put   expect SUITE KEY
-#   expect_build SUITE KEY...   record SUITE KEY SECONDS RC
-POOL_UNKNOWN=9999999
+#   expect_build SUITE KEY...   record SUITE KEY SECONDS RC   pool_hold   pool_open
+# Since 2026-12-27 (WF-104) every suite asks at once: the pool is held empty (pool_hold) until all of them wait
+# (pool_open), so the first tokens too go to the longest and not to the first in the file. NIGHTLY_TIMES="file ..." are
+# times files read before the ones in logs/ (bin/nightly_run.sh names the last full night's: a new worktree has none).
+# A waiter whose nightly is gone (its main shell was ended) ends too.
+POOL_MAX=9999999                 # the names of the waiters have seven digits
+POOL_UNKNOWN=7200                # longer than every known process but the whole te4 clip, which stays first (WF-104)
 declare -A pool_expect=() pool_share=()
 plan_ivf=() plan_frames=() plan_key=()
 pool_init() {
   pool_par=$1; pool_times=$2
   : > "$pool_times"
   local f s i sec e es
-  for f in $(ls -tr logs/nightly-*-times.txt 2>/dev/null); do
+  for f in ${NIGHTLY_TIMES:-} $(ls -tr logs/nightly-*-times.txt 2>/dev/null); do
+    [[ -r "$f" ]] || continue
     [[ "$f" -ef "$pool_times" ]] && continue
     while read -r s i sec; do
       [[ "$sec" =~ ^[0-9]+$ && ( "$i" == - || "$i" == b || "$i" == */* ) ]] || continue
@@ -73,19 +79,20 @@ expect() {  # SUITE KEY: the key's newest record; for a changed group the sum of
   echo $POOL_UNKNOWN
 }
 expect_build() {  # SUITE KEY...: a build is expected to take its own time plus the longest of the shards it starts
-  local b=${pool_expect["$1 b"]:-} s=$1 m=0 k x; shift
-  [[ -n "$b" ]] || { echo $POOL_UNKNOWN; return; }
-  for k in "$@"; do x=$(expect "$s" "$k"); (( x > m )) && m=$x; done
-  (( b + m > POOL_UNKNOWN )) && m=$(( POOL_UNKNOWN - b ))
-  echo $(( b + m ))
+  local b=${pool_expect["$1 b"]:-} s=$1 m=0 k x unknown="" v; shift
+  [[ -n "$b" ]] || { b=0; unknown=1; }
+  for k in "$@"; do x=$(expect "$s" "$k"); if (( x == POOL_UNKNOWN )); then unknown=1; elif (( x > m )); then m=$x; fi; done
+  v=$(( b + m )); [[ -n "$unknown" ]] && (( v < POOL_UNKNOWN )) && v=$POOL_UNKNOWN
+  echo "$v"
 }
 record() { [[ "$4" == 0 ]] && echo "$1 $2 $3" >> "$pool_times"; return 0; }   # SUITE KEY SECONDS RC: a passed process only; one short line, appended in one write
 tok_get() {  # SECONDS expected: wait for a token; the waiter expecting the most seconds takes the next one
-  local p=$1; (( p > POOL_UNKNOWN )) && p=$POOL_UNKNOWN
-  local me; me=$(printf 'w.%07d.%s' $(( POOL_UNKNOWN - p )) "$(date +%s%N)").$BASHPID   # this process's pid: outside $( )
+  local p=$1; (( p > POOL_MAX )) && p=$POOL_MAX
+  local me; me=$(printf 'w.%07d.%s' $(( POOL_MAX - p )) "$(date +%s%N)").$BASHPID   # this process's pid: outside $( )
   : > "$pool/$me"
   local got="" w first pid free LC_ALL=C   # the waiters' names sort by expected seconds, then by ask time
   while :; do
+    kill -0 $$ 2>/dev/null || exit 143                       # $$: the nightly's main shell, also in a subshell
     {
       flock 8
       w=( "$pool"/w.* ); first=${w[0]##*/}
@@ -102,4 +109,14 @@ tok_get() {  # SECONDS expected: wait for a token; the waiter expecting the most
 }
 tok_put() {
   { flock 8; echo $(( $(< "$pool/free") + 1 )) > "$pool/free"; } 8> "$pool/lock"
+}
+pool_hold() { echo 0 > "$pool/free"; }                       # before the first suite: nobody gets a token yet
+pool_open() {  # every background job of this shell waits for a token (or has ended: a missing input): hand them out
+  local i w
+  for ((i = 0; i < 300; i++)); do
+    w=( "$pool"/w.* ); [[ -e "${w[0]}" ]] || w=()
+    (( ${#w[@]} >= $(jobs -rp | wc -l) )) && break
+    sleep 0.2
+  done
+  { flock 8; echo $(( $(< "$pool/free") + pool_par )) > "$pool/free"; } 8> "$pool/lock"
 }

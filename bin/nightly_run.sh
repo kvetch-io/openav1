@@ -9,6 +9,8 @@ here=$(cd "$(dirname "$0")" && pwd); cd "$W" || exit 1
 h=$(git rev-parse --short HEAD); mkdir -p logs
 BLD=$($(dirname "$0")/vk build-open nightly "nightly $tag" --commit "$h" --config "${*:-all suites} NIGHTLY_PAR=${NIGHTLY_PAR:-12}" --output "atium $W/logs/nightly-$tag.txt" --changes "${CHG:-}")
 [ -n "$BLD" ] && echo "$BLD" > "logs/nightly-$tag.bld"     # for bin/batch.sh stop-nightly
+# the process times of the last full nights: the order of the suites (tools/nightly_pool.sh); a new worktree has none of its own
+export NIGHTLY_TIMES="${NIGHTLY_TIMES-$(ls -tr ~/openav1-wt-main/logs/nightly-main-*-times.txt ~/openav1-wt-next/logs/nightly-next-*-times.txt 2>/dev/null | tail -4 | xargs)}"
 env NIGHTLY_PAR="${NIGHTLY_PAR:-12}" "$@" tools/nightly.sh "$tag" > "logs/nightly-$tag.out" 2>&1
 rc=$?
 p=$(grep -c ^PASS "logs/nightly-$tag.txt" 2>/dev/null); f=$(grep -c ^FAIL "logs/nightly-$tag.txt" 2>/dev/null)
