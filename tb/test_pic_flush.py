@@ -26,7 +26,7 @@ class Bench:
         s.speed, s.p_rd, s.n = FAST, 1.0, 0
         s.pipe, s.aws, s.beat, s.answers, s.mem, s.log = [None] * RLAT, [], 0, [], {}, []
         s.held_aw = s.held_w = s.held_rd = None
-        s.n_aw = s.done = s.most = s.p_err = s.errs = s.late = 0
+        s.n_w = s.n_aw = s.done = s.most = s.p_err = s.errs = s.late = 0
         s.check = True; s.row = None; s.quiet = None
 
     async def start(s):
@@ -87,7 +87,7 @@ class Bench:
                             assert a + i not in s.mem, f"byte {a + i:x} written twice"
                             s.mem[a + i] = raw[i]
                     if s.quiet is not None and s.n > s.quiet: s.late += 1
-                s.beat += 1
+                s.beat += 1; s.n_w += 1
                 if s.beat == n + 1:
                     s.aws.pop(0); s.beat = 0
                     e = rng.random() < s.p_err; s.errs += e
@@ -147,13 +147,16 @@ class Bench:
             miss = [a for a in want if a not in s.mem]; more = [a for a in s.mem if a not in want]; diff = [a for a in want if a in s.mem and s.mem[a] != want[a]]
             raise AssertionError(f"{what}: {len(miss)} bytes missing, {len(more)} elsewhere, {len(diff)} wrong; first {[hex(x[0]) for x in (miss, more, diff) if x]}")
 
-    def shape(s, k, fmts):
+    def shape(s, k, fmts, size=None):
         r = s.rng; fmt = fmts[k % len(fmts)]; planes = 1 if r.random() < 0.15 else 3; sb = 128 if int(E.get("PF_SB128", "0")) and r.random() < 0.5 else 64
         W = r.choice([r.randint(1, 40), r.randint(1, 420), 51 * r.randint(1, 8) + r.randint(-2, 2), 64 * r.randint(1, 6) + r.randint(-1, 1)]); H = r.randint(1, 150)
+        if size == "wide": W, H = r.randint(2048, 4096), r.randint(1, 3)
+        if size == "tall": W, H = r.randint(1, 16), r.randint(2049, 4096)
         ss = r.random() < 0.85                                # 4:2:0, or three full planes with chroma's lines half as many a row
         w = [W] + [(W + 1) // 2 if ss else W] * 2; h = [H] + [(H + 1) // 2] * 2
-        st = [-(-(x if fmt == "8" else 2 * x if fmt == "16" else 64 * -(-x // 51)) // 64) * 64 + 64 * r.randint(0, 5) for x in w]
-        base = [0x1000_0000 * (p + 1) + 64 * r.randint(0, 63) + (r.randint(0, 200) << 32) for p in range(3)]
+        st = [-(-(x if fmt == "8" else 2 * x if fmt == "16" else 64 * -(-x // 51)) // 64) * 64 + 64 * r.choice([r.randint(0, 5), r.randint(0, 5), r.getrandbits(15)]) for x in w]
+        far = r.sample(range(16), 3)                          # the planes far apart, every other address bit at random
+        base = [(far[p] << 36) + 64 * r.getrandbits(29) for p in range(3)]
         return (w, h, fmt, planes, sb, base, st), -(-H // sb)
 
 
@@ -167,12 +170,15 @@ async def pictures(dut):
     for k in range(n):
         s.speed = SPEEDS[k % len(SPEEDS)]; s.p_rd = s.rng.choice([1.0, 1.0, 0.5])
         s.p_err = 0.02 if k % 7 == 3 else 0.0; s.errs = 0
-        a, rows = s.shape(k, F); await s.picture(*a)
+        size = {7: "wide", 12: "tall"}.get(k % 20)
+        if size == "tall": s.speed = FAST
+        a, rows = s.shape(k, F, size); await s.picture(*a); s.n_w = 0
         extra = 1 if k % 11 == 5 else 0                       # one row released past the picture's end: done at once, nothing written
         await s.rows(rows + extra, s.rng.choice([1.0, 0.01]))
         await s.tick(3)
         assert s.done == rows + extra and int(dut.rows.value) == rows + extra and not int(dut.busy.value) and not s.aws and not s.answers
         s.compare(s.expect(), f"picture {k} {a}, memory {s.speed}")
+        assert int(dut.beats.value) == s.n_w, f"picture {k}: {int(dut.beats.value)} beats counted, {s.n_w} on the bus"
         assert int(dut.err.value) == (s.errs > 0), f"picture {k}: err {int(dut.err.value)} after {s.errs} bad answers"
         by += len(s.mem)
     dut._log.info(f"OK: {{pic_flush: {n} pictures, {by} bytes, at most {s.most} bursts unanswered}}")
