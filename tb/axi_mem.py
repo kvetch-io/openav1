@@ -13,7 +13,7 @@ TS_AXI_WOUT=n[,<clocks>]: up to n write bursts are taken before the first is ans
 for the response); each is answered in order, at least that many clocks after its last beat, and its bytes are in memory
 only from its response on, so a read that overtakes a write sees what was there before.
 TS_DRAM=<profile>[,key=value ..] (tb/dram_model.py, K60-272): one DRAM behind all ports in place of TS_AXI_LAT and TS_AXI_RATE, in
-clocks of a chip at a given MHz; TS_AXI_OUT then defaults to 64 (the decoder's own limits count) and TS_AXI_WOUT to 16."""
+clocks of a chip at a given MHz; its out= takes the place of TS_AXI_OUT, and TS_AXI_WOUT defaults to 16."""
 import collections
 import os
 import random
@@ -182,8 +182,6 @@ class AxiMem:
         s = self.sig
         wout, _, wlat = os.environ.get("TS_AXI_WOUT", "16" if self.dram else "1").partition(",")
         wout, wlat = int(wout), int(wlat or 0)
-        if self.dram:
-            wlat = int(self.dram.p["fix"] / self.dram.tck)   # the controller answers when it has the burst
         q = collections.deque()             # TS_AXI_WOUT: [cycle of the earliest response, bytes]
         self.wcycle = 0
         self.wout_max = 0
@@ -256,6 +254,8 @@ class AxiMem:
             resp = 2 if self.bad_write is not None and addr <= self.bad_write < a else 0
             self.bad_writes += resp >> 1
             if wout > 1:
+                if self.dram:                                # the controller answers when it has the burst
+                    wlat = int(self.dram.p["fix"] / self.dram.tck)
                 q.append((self.wcycle + wlat, into, resp))
                 self.wout_max = max(self.wout_max, len(q))
                 continue
@@ -283,7 +283,7 @@ class AxiMem:
         is the U200's XDMA / DDR4 path as measured on 2026-11-02 (docs/reference-prefetch.md): the configuration that
         shows what the pipelined ref_fetch buys; the default keeps the quick answers the suites always had."""
         lat = int(os.environ.get("TS_AXI_LAT", "0"))
-        out = max(1, int(os.environ.get("TS_AXI_OUT", "64" if self.dram else "1")))
+        out = max(1, int(os.environ.get("TS_AXI_OUT", "1")))
         s = self.sig
         nb = len(s("rdata")) // 8            # bytes a beat = the read data bus (8: the 64-bit master; 64: reference fetch's)
         argap = int(os.environ.get("TS_AXI_ARGAP", "0")) if nb == 64 else 0
@@ -302,7 +302,7 @@ class AxiMem:
         async def ar_side():
             nonlocal last_ar
             while True:
-                while len(q) + self.in_flight >= out or self.cycle < last_ar + argap - 1 or self.rng.random() < self.stall:
+                while len(q) + self.in_flight >= (self.dram.p["out"] if self.dram else out) or self.cycle < last_ar + argap - 1 or self.rng.random() < self.stall:
                     await RisingEdge(self.clk)
                 await self.held("ar")
                 s("arready").value = 1

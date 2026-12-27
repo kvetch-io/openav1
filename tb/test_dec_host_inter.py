@@ -23,6 +23,9 @@ it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_C
 TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
 TS_DRAM=<profile>[,key=value ..]: one DRAM in the chip's clocks behind all ports (tb/dram_model.py); [dram] lines at the end of a
 frame's state load, of the frame, and of its flush.
+TS_DRAM_FORK="41=today shared;18=lp5" (with TS_DRAM, one stream): one simulation a memory from one decode of the frames before. At each of
+these frames the process forks a child a profile, which runs that frame alone and logs to TS_DRAM_FORK_DIR/<frame>-<profile>/log;
+the parent only runs the model. At most TS_DRAM_FORK_MAX (3) children at a time.
 TS_NEED_IBC=stream:mark[+mark..],..: the block copies each stream must bring on frames that ran on the RTL (copies, half: chroma with a
 half sample in x, x0 / x1: of those, from chroma column 0 / 1); every stream of the run must be in the list.
 Env: TS_IVF=a.obu[,b.obu] and / or TS_SEEDS=n[,n] with TS_W, TS_H (generated one-frame streams), TS_FRAMES, TD_DEBUG.
@@ -30,6 +33,7 @@ Env: TS_IVF=a.obu[,b.obu] and / or TS_SEEDS=n[,n] with TS_W, TS_H (generated one
 import json
 import os
 import random
+import sys
 import time
 from pathlib import Path
 import cocotb
@@ -110,6 +114,26 @@ async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None):
         stats["sv_bad"] = stats.get("sv_bad", 0) + 1
     stats["sv_frames"] = stats.get("sv_frames", 0) + 1
     stats["sv_cycles"] = stats.get("sv_cycles", 0) + int((get_sim_time("ns") - t_sv) / CLK_NS)
+
+
+def dram_forks():
+    """TS_DRAM_FORK: {frame: [profile, ..]}"""
+    return {int(p_.split("=", 1)[0]): p_.split("=", 1)[1].split() for p_ in os.environ.get("TS_DRAM_FORK", "").split(";") if p_}
+
+
+def reap(kids, most, log):
+    """Wait until at most `most` children run; a child that wrote no OK line has failed."""
+    while len(kids) > most:
+        pid, _ = os.wait()
+        d_ = kids.pop(pid, None)
+        if d_:
+            ok = "[fork] OK" in open(d_ + "/log", errors="replace").read()
+            log(f"[fork] {d_}: {'OK' if ok else 'FAILED'}")
+            if not ok:
+                reap.bad.append(d_)
+
+
+reap.bad = []
 
 
 RD_BERR = [int(v) for v in os.environ.get("TS_RD_BERR", "").split(",") if v]
@@ -602,6 +626,8 @@ async def dec_host_inter_vs_model(dut):
     assert ivfs, "TS_IVF=<stream.obu>[,...] or TS_SEEDS=<n>[,...] is required"
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
     needs = ibc_needs()
+    forks, kids, child = dram_forks(), {}, None
+    assert not forks or (dram and set(forks) == frames_sel and os.environ.get("TS_DRAM_FORK_DIR")), "TS_DRAM_FORK wants TS_DRAM, TS_DRAM_FORK_DIR and the same frames in TS_FRAMES"
     fi_global = 0                                            # flush regions are per decoded frame across streams
     for path in ivfs:
         if path in gen_raw:
@@ -646,6 +672,23 @@ async def dec_host_inter_vs_model(dut):
                           f"refs {list(ph.ref_frame_idx) if not ph.FrameIsIntra else []}, refresh 0x{ph.refresh_frame_flags:02x}, cdef {HR.cdef_on(th0)} sr {th0.use_superres} "
                           f"lr {[t for t in th0.FrameRestorationType[:th0.NumPlanes]]}")
             model_only = (frames_sel and fi not in frames_sel) or not HostDecoder.window_ok(th0, n_tile_cols, sb128=bool(int(os.environ.get("SB128", "0"))), fbx=int(os.environ.get("FBX", "9")), fby=int(os.environ.get("FBY", "9")), te=int(os.environ.get("TE", "1")), tpe=int(os.environ.get("TPE") or 1))
+            if fi in forks and not child:
+                for spec in forks[fi]:
+                    reap(kids, int(os.environ.get("TS_DRAM_FORK_MAX", "3")) - 1, dut._log.info)
+                    d_ = f"{os.environ['TS_DRAM_FORK_DIR']}/{fi}-{spec.replace(',', '_').replace('=', '_')}"
+                    os.makedirs(d_, exist_ok=True)
+                    sys.stdout.flush(), sys.stderr.flush()
+                    pid = os.fork()
+                    if pid == 0:
+                        fd = os.open(d_ + "/log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+                        os.dup2(fd, 1), os.dup2(fd, 2)
+                        child, frames_sel = spec, {fi}
+                        dram.__init__(spec, dut._log.info)
+                        global PERF_CSV
+                        PERF_CSV = d_ + "/"
+                        break
+                    kids[pid] = d_
+            model_only = model_only or (bool(forks) and not child)
             if model_only and not frames_sel:
                 dut._log.info(f"{tag}: outside the window build's limits (sb128 / non-4:2:0 / tile columns): model only")
             # ---- the model decodes the frame (the RTL follows tile by tile unless model_only)
@@ -930,6 +973,10 @@ async def dec_host_inter_vs_model(dut):
     assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
     assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"
     assert "TS_FS_BERR" not in os.environ or stats.get("fs_bad") == 1, "TS_FS_BERR: no frame of that number was decoded here"
+    if forks and not child:
+        reap(kids, 0, dut._log.info)
+        assert not reap.bad, f"TS_DRAM_FORK: failed: {reap.bad}"
+        return
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build
     # reported OK with frames 0, model_only 9)
     assert stats["frames"] > 0, f"no frame was decoded by the RTL ({stats['model_only']} model only): the build does not take these streams"
@@ -938,3 +985,7 @@ async def dec_host_inter_vs_model(dut):
     dut._log.info("[rch] " + "; ".join(f"{r_.p} reads {r_.read_bursts} beats {r_.read_beats} rate_waits {r_.rate_waits}" for r_ in RF_READERS)
                   + f"; TS_AXI_RATE {os.environ.get('TS_AXI_RATE', 'none')} RCH2 {os.environ.get('RCH2', '0')} PK10 {os.environ.get('PK10', '0')}")
     dut._log.info(f"OK: {stats}")
+    if child:
+        dut._log.info(f"[fork] OK {child}")
+        sys.stdout.flush(), sys.stderr.flush()
+        os._exit(0)

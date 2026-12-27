@@ -6,6 +6,7 @@ TS_DRAM=<profile>[,key=value ...], times in ns and rates in bytes a ns, turned i
   shared  the same chips in an SoC: a longer way to the controller and other traffic at bg bytes a ns
   lp5     LPDDR5-6400 x32, two 16-bit channels, the decoder's own memory
   card    the FPGA card's DDR4 and shell at 90 MHz (check of the model against docs/reference-prefetch.md section 10)
+  today   the bench's usual card-like memory (TS_AXI_LAT=32 TS_AXI_OUT=16) said in these terms
   ideal   no DRAM limits: a fixed latency only (fix), for sweeps
 
 The model, per DRAM channel: a queue of 64-byte accesses, reads before writes with the writes drained in batches; of the first
@@ -36,6 +37,9 @@ PROFILES = {
     "ideal": dict(mhz=330, ch=1, rate=1e6, banks=1 << 20, page=1 << 30, rl=0, wl=0, trcd=0, trp=0, tras=0, trrd=0, tfaw=0, twtr=0,
                   trfc=0, trefi=1e12, fix=150, jit=0, bg=0, win=64, wbuf=64, jump=0),
 }
+for _p in PROFILES.values():
+    _p["out"] = 64                                           # read bursts a port takes ahead (64: the decoder's own limits count)
+PROFILES["today"] = dict(PROFILES["ideal"], fix=97, out=16)  # the bench's card-like memory: 32 clocks, 16 reads in flight, no rate
 PROFILES["shared"] = dict(PROFILES["lp4x"], fix=105, jit=20, bg=5.1)
 G = 64                                                       # bytes an access
 
@@ -142,7 +146,7 @@ class Dram:
         for s in kv:
             k, _, v = s.partition("=")
             assert k in self.p, f"TS_DRAM: no parameter {k}"
-            self.p[k] = int(v) if k in ("ch", "banks", "page", "win", "wbuf") else float(v)
+            self.p[k] = int(v) if k in ("ch", "banks", "page", "win", "wbuf", "out") else float(v)
         self.tck = 1000.0 / self.p["mhz"]
         self.t = 0.0
         self.rng = random.Random(272)
