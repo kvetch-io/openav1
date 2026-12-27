@@ -3,7 +3,9 @@
 Random tile bytes, random (monotone) CDFs, random request kinds. Independent of dav1d; the
 dav1d trace replay in test_msac.py is the real oracle, this guards refactors and corner cases
 (tile exhaustion / padding, N from 2..16, saturated counters).
-Env: MSAC_FUZZ_TILES (default 40), MSAC_FUZZ_SEED (default 1).
+A second test asks as fast as the core takes (the next request waits behind the one before), watches both valids in every
+clock, lets bytes come late, and with TPE=2 (tb/runner.py) goes from one tile to the other and back with `swap`.
+Env: MSAC_FUZZ_TILES (default 40), MSAC_FUZZ_SEED (default 1), MSAC_FUZZ_SYMS (second test, default 12000 symbols), TPE.
 """
 import os
 import random
@@ -197,3 +199,111 @@ async def fuzz_vs_spec_model(dut):
         dut.in_eos.value = 0
         await ClockCycles(dut.clk, 2)
     dut._log.info(f"OK: {checked} symbols across {ntiles} random tiles match the spec model")
+
+
+@cocotb.test()
+async def in_turn_vs_spec_model(dut):
+    rng = random.Random(int(os.environ.get("MSAC_FUZZ_SEED", "1")) + 100)
+    total = int(os.environ.get("MSAC_FUZZ_SYMS", "12000")); tpe = int(dut.TPE.value)
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    for s in ("init", "swap", "in_valid", "in_data", "in_eos", "req_valid", "req_kind", "req_n", "req_cdf", "req_cnt"):
+        getattr(dut, s).value = 0
+    dut.rst.value = 1
+    await ClockCycles(dut.clk, 3); await Timer(1, "ns")
+    dut.rst.value = 0
+    lanes = [None] * tpe; cur = 0                    # a lane: its bytes, the next one, the model
+    due = [None, None]                               # the answers owed: accepted one clock ago, two clocks ago
+    n = dict(symbols=0, tiles=0, swaps=0, two_clocks=0, unchanged=0, past_end=0, late_bytes=0)
+    since = 99
+
+    async def clock(req=None, init=0, swap=0):
+        """One clock with req = (kind, N, row, count) on offer; True if it was taken."""
+        nonlocal since
+        t = lanes[cur]; more = t is not None and not init and t["pos"] < len(t["data"])
+        give = more and rng.random() < t["rate"]; n["late_bytes"] += more and not give
+        dut.init.value, dut.swap.value = init, swap
+        dut.in_valid.value = int(give); dut.in_data.value = t["data"][t["pos"]] if give else rng.getrandbits(8)
+        dut.in_eos.value = int(t is not None and not init and not more)
+        dut.req_valid.value = int(req is not None)
+        if req:
+            kind, N, cdf = req
+            dut.req_kind.value = kind; dut.req_n.value = N - 1 if kind == 0 else rng.randrange(16)
+            dut.req_cdf.value = pack(to_icdf(cdf)) if kind < 2 else rng.getrandbits(240); dut.req_cnt.value = cdf[N] if kind == 0 else rng.randrange(33)
+        await ReadOnly()
+        one, two = due
+        assert int(dut.resp_valid.value) == (one is not None), f"resp_valid {int(dut.resp_valid.value)}, a symbol is due: {one}"
+        assert int(dut.resp_wb_valid.value) == (two is not None), f"resp_wb_valid {int(dut.resp_wb_valid.value)}, a row is due: {two}"
+        if one:
+            assert int(dut.resp_sym.value) == one["sym"], f"symbol {int(dut.resp_sym.value)}: {one}"
+        if two:
+            assert int(dut.resp_rng.value) == two["rng"], f"range {int(dut.resp_rng.value)}: {two}"
+            if two["row"]:
+                v = int(dut.resp_cdf.value); got = [v >> 16 * k & 0xFFFF for k in range(len(two["row"]))]
+                assert got == two["row"] and int(dut.resp_cnt.value) == two["cnt"], f"row {got}, count {int(dut.resp_cnt.value)}: {two}"
+        ready = int(dut.req_ready.value)
+        assert not (ready and one), "a request taken while the symbol before is in its second stage"
+        assert not (swap and int(dut.in_ready.value)), "a byte taken in the clock of a swap"
+        if give and int(dut.in_ready.value):
+            t["pos"] += 1
+        took = None
+        if req and ready:
+            kind, N, cdf = req; before = list(cdf); m = t["model"]
+            n["past_end"] += m.max_bits < 0
+            sym = m.read_symbol(cdf)
+            took = dict(sym=sym, rng=m.range, row=to_icdf(cdf) if kind == 0 else None, cnt=cdf[N], what=(kind, N, before, m.disable_cdf_update))
+            n["symbols"] += 1; n["two_clocks"] += since == 1; n["unchanged"] += kind == 0 and m.disable_cdf_update; since = -1
+        since += 1
+        due[:] = [took, one]
+        await RisingEdge(dut.clk); await Timer(1, "ns")
+        return took is not None
+
+    def request():
+        kind = rng.choice([0, 0, 0, 0, 1, 2])
+        if kind == 2:
+            return 2, 2, [1 << 14, 1 << 15, 0]
+        N = rng.randint(2, 16) if kind == 0 else 2
+        cdf = random_cdf(rng, N)
+        if rng.random() < 0.2:                           # the symbols crowd at one end: ranges down to the least there is
+            lo = rng.choice([1, 32767 - 40]); cdf[:N - 1] = sorted(rng.sample(range(lo, lo + 40), N - 1))
+        if kind == 1:
+            cdf[N] = 0
+        return kind, N, cdf
+
+    async def ask(count):
+        for _ in range(count):
+            req = request()
+            for i in range(400):
+                if await clock(req):
+                    break
+            else:
+                raise AssertionError("a request never taken")
+            if rng.random() < 0.1:
+                await clock()
+
+    async def fresh():
+        for _ in range(2):                               # the core is idle: no symbol under way
+            await clock()
+        data = bytes(rng.getrandbits(8) for _ in range(rng.choice([0, 1, 2, 3, 5, 40, 200, 200])))
+        lanes[cur] = dict(data=data, pos=0, rate=rng.choice([1.0, 1.0, 0.3]), model=SpecDecoder(data, rng.random() < 0.3))
+        dut.cdf_update_en.value = int(not lanes[cur]["model"].disable_cdf_update)
+        await clock(init=1); n["tiles"] += 1
+        await ask(1)
+
+    while n["symbols"] < total:
+        t = lanes[cur]
+        if t is None or (t["pos"] == len(t["data"]) and rng.random() < 0.4) or rng.random() < 0.12:
+            await fresh()
+        await ask(rng.randint(1, 60))
+        if tpe > 1 and rng.random() < 0.6:
+            await clock()                                # the second stage of the last symbol
+            for _ in range(rng.choice([0, 0, 3])):
+                await clock()
+            cur ^= 1; await clock(swap=1); n["swaps"] += 1
+            if lanes[cur]:
+                dut.cdf_update_en.value = int(not lanes[cur]["model"].disable_cdf_update)
+            else:
+                await fresh()
+    for _ in range(3):
+        await clock()
+    assert all(v > 50 for k, v in n.items() if k != "swaps" or tpe > 1), n
+    dut._log.info(f"OK: {n}")

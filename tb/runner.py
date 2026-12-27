@@ -3,7 +3,7 @@ Exits 0 only when at least one test ran and none failed.
 Set WAVES=1 to record an FST trace in the build dir (slow and large for long replays); WAVE_FMT=vcd for a VCD; WAVE_DEPTH=1 traces only the top's ports (small, fast).
 TS_BUILD_ONLY=1 builds and exits; TS_TEST_DIR=<dir> runs the test there instead of the build dir, so several
 runs can share one build (keep it two levels below the repo, like build/<x>/, for the relative paths)."""
-import os, re, subprocess, sys
+import json, os, re, subprocess, sys
 from pathlib import Path
 from xml.etree import ElementTree
 from cocotb_tools.runner import get_runner
@@ -154,6 +154,10 @@ if top == "frame_state_w":                                       # the unit benc
     params = {"FBX": 10, "SB128": int(os.environ.get("SB128") or 0)}
 if top == "pic_flush":                                           # the unit bench: PF_<parameter> in the environment
     params = {k: int(os.environ.get("PF_" + k, d)) for k, d in dict(PK10=1, SB128=0, RLAT=2, PFA=2, BUFN=4, GROUP=1, OUTA=4).items()}
+if top == "ibc_fetch":                                           # the unit bench: a picture of the card's size
+    params = {"FBX": 12, "FBY": 12}
+if top == "msac" and os.environ.get("TPE"):                      # the tiles whose state it keeps (test_msac_fuzz: two in turn)
+    params["TPE"] = int(os.environ["TPE"])
 if top == "pace_cnt":                                            # the unit bench: as many engines as the bench drives
     params = {"TE": int(os.environ.get("TE") or "4")}
 # reg_tap, the unit bench (K60-236): RT_KEEP the groups it keeps (hex), NL lanes, TPE tile columns an engine
@@ -208,6 +212,19 @@ if os.environ.get("CUT_PROBE") == "1":
 if os.environ.get("REG_PROBE") in ("1", "2", "3"):
     sources += [ROOT / "rtl" / "reg_bus_pkg.sv", ROOT / "rtl" / "reg_tap.sv", ROOT / "tb" / "reg_tap_chk.sv"]
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + [f"-DREG_PROBE_FAULT={int(os.environ['REG_PROBE']) - 1}"]
+# tools/fault_run.py (docs/fault-runs.md): TS_SHOW=1 prints what would be built and exits; TS_NETLIST=<module>=<file> builds with that
+# file in place of rtl/<module>.sv; TS_RUN_ONLY=1 runs what was built before without calling Verilator or make, so that many
+# runs can start beside each other from one build
+if os.environ.get("TS_SHOW") == "1":
+    print(json.dumps(dict(top=top, sources=[str(s) for s in sources], parameters=params, build_dir=str(build_dir))))
+    sys.exit(0)
+if os.environ.get("TS_NETLIST"):
+    _m, _f = os.environ["TS_NETLIST"].split("=", 1)
+    assert ROOT / "rtl" / f"{_m}.sv" in sources, f"TS_NETLIST: {top} is not built from rtl/{_m}.sv"
+    sources = [Path(_f) if s == ROOT / "rtl" / f"{_m}.sv" else s for s in sources]
+    build_args += ["-Wno-lint", "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-MULTITOP", "-Wno-DECLFILENAME"]
+if os.environ.get("TS_RUN_ONLY") == "1":
+    r._build_command = lambda: []
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":

@@ -2,7 +2,8 @@
 start column, half samples in x, any row range), back to back or with gaps, the patch buffers busy at random. Checks that
 every word the filter reads is written once with the picture's samples in the columns it uses (mc_filt's geometry:
 word 0 at x0, or at x0 - 3 with a half sample), that done comes with a request's last write, that no more than the reads
-its columns need are made, and that a waiting request is taken the clock after the last read of the one before.
+its columns need are made, that a waiting request is taken the clock after the last read of the one before, and none while its
+patch buffer is still read.
 Env: IF_REQS (default 3000), IF_SEED."""
 import os
 import random
@@ -10,7 +11,7 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, FallingEdge
 
-W, H, PW = 512, 512, 12
+PW = 12
 
 
 def sample(p, x, y):
@@ -27,6 +28,7 @@ async def ibc_fetch_vs_picture(dut):
         await RisingEdge(dut.clk)
     await FallingEdge(dut.clk)
     dut.rst.value = 0
+    W, H = 1 << len(dut.fb_x), 1 << len(dut.fb_y)
     todo, given, open_, pipe = n_req, None, [], [None, None]
     st = {"requests": 0, "half": 0, "samples": 0, "reads": 0, "writes": 0, "clocks": 0, "busy_waits": 0, "back_to_back": 0}
     after_last = False; reads_left = 0; idle = 0
@@ -55,6 +57,7 @@ async def ibc_fetch_vs_picture(dut):
         if given is not None and after_last and not (busy >> given["buf"] & 1):
             assert ready, "a waiting request is not taken behind the last read"
             st["back_to_back"] += 1
+        assert not ready or not busy >> int(dut.req_buf.value) & 1, "ready with the request's patch buffer still being read"
         after_last = False
         # the read port: two clocks later
         rd = None

@@ -228,6 +228,8 @@ run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters 
 run reg_tap_unit       python tb/runner.py reg_tap
 run reg_tap_unit_tpe1  NL=4 TPE=1 python tb/runner.py reg_tap
 run coef_top_unit      python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
+run msac_unit          python tb/runner.py msac test_msac_fuzz   # the symbol decoder vs the specification's text, as fast as it takes requests (AV1-28; in no suite until then)
+run msac_unit_two      TPE=2 python tb/runner.py msac test_msac_fuzz   # and with two tiles in turn
 run mv_mem_unit        python tb/runner.py mv_mem           # the motion stores vs a map of the frame: random and directed walks, the fill of a superblock's last block running into the next superblock, tile and row (K60-252)
 # the motion field (K60-253): random saved vectors, distances and frame sizes through mf_project and mf_band, every position read
 # for every reference and compared with the specification's seven projections (tb/mf_field_tb.sv, 482,356 reads)

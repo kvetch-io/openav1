@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""fault_run.py: does a block's bench notice a wrong block? (docs/fault-runs.md, AV1-28)
+
+    python tools/fault_run.py fc_out                             # the bench of tb/runner.py fc_out, 400 faults
+    python tools/fault_run.py coef_top --block coef_rd --keep cq_count -n 300
+    python tools/fault_run.py fc_out --again                     # the bench was changed: only the faults it missed
+    python tools/fault_run.py cdf_store --lockstep 537943f --deps cdf_map_pkg.sv,cdf_rows.sv,cdf_def.sv --param TPE=2
+                                                                 # tools/lockstep.sh's bench, beside the module as it was there
+    python tools/fault_run.py --changed main -j 8                # before a merge: every block of tb/faults/blocks.txt whose
+                                                                 # RTL differs from main; names the changed files with no entry
+
+Yosys puts N single faults (an inverted, stuck or swapped bit at a cell's pin) into one netlist of the block; the
+environment variable MUT names the one that is live, 0 is none. One Verilator build; the bench runs unchanged, once a
+fault, and is stopped at its first failure or at --limit times the clean run. The block must pass as RTL and as fault 0, or nothing
+is run. A solver then looks for a difference at the block's ports for every fault the bench missed:
+
+    visible   a difference exists, with the clock and the outputs: a GAP in the bench, or an input the block never gets
+    harmless  proven by induction over the clock: the outputs can never differ
+    unseen    no difference in --depth clocks from reset. NOT a proof: a deeper one may exist
+    open      no answer for --depth clocks in --solve-limit seconds; the report says for how many clocks there was one
+
+tb/faults/<block>.v, if there is one, is put into the solver's wrapper: `assign ok = ...` restricts the inputs, `assign
+see_<output> = ...` says what of an output counts (write data only with a write). Before the solver's word is taken it is
+asked about CONTROLS faults the bench did catch: were one of them "harmless", the wrapper would be wrong, and the tool stops. Arguments after -- go to the
+environment (NAME=VALUE), as for tb/runner.py. Results: build/faults_<block>[_tag]/ (results.tsv, report.txt).
+The RTL's own $fatal checks are not in the netlist (SYNTHESIS is defined): a fault only they would see counts as missed."""
+import argparse, collections, concurrent.futures as cf, json, os, re, shutil, signal, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / "toolchain" / "oss-cad-suite" / "bin"
+CONTROLS = 6
+MAX_PRE = 6                                             # clocks before the state a proof starts from
+RESETS = {"rst": 1, "aresetn": 0, "rstn": 0, "rst_n": 0}
+
+
+def sh(cmd, **kw):
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, **kw)
+    if r.returncode:
+        sys.exit(f"fault_run: {' '.join(str(c) for c in cmd)[:200]} ended with {r.returncode}\n{(r.stdout + r.stderr)[-3000:]}")
+    return r.stdout
+
+
+def yosys(script, log):
+    log.with_suffix(".ys").write_text(script)
+    sh([BIN / "yosys", "-m", "slang", "-q", "-l", log, log.with_suffix(".ys")], cwd=log.parent)
+
+
+def constants(conf, block, out):
+    """The block's parameters and local parameters with their values, which the netlist has no more and benches read."""
+    d = out / "json"
+    sh([BIN / "verilator", "--json-only", "-Wno-fatal", "-Wno-lint", "-DSYNTHESIS", "--top-module", conf["top"], "--Mdir", d]
+       + [f"-G{k}={v}" for k, v in conf["parameters"].items()] + conf["sources"])
+    tree = json.loads(next(d.glob("*.tree.json")).read_text())
+    mods = [m for m in tree["modulesp"] if m["type"] == "MODULE" and m.get("origName", m["name"]) == block]
+    if len(mods) != 1:
+        sys.exit(f"fault_run: {len(mods)} versions of module {block} under {conf['top']}; this needs exactly one")
+    v = {}
+    for s in mods[0]["stmtsp"]:
+        if s["type"] == "VAR" and s.get("varType") in ("GPARAM", "LPARAM") and s.get("valuep") and s["valuep"][0]["type"] == "CONST":
+            v[s["name"]] = (s["varType"], s["valuep"][0]["name"])
+    return v
+
+
+def build_netlist(a, conf, out):
+    """base.il (the block without unused logic), faults.txt, mut.il (all faults, selected by port mutsel), <block>.sv"""
+    b = a.block; const = constants(conf, b, out)
+    g = " ".join(f"-G {k}={v}" for k, v in conf["parameters"].items())
+    keep = "\n".join(f"select -assert-any w:{k}\nsetattr -set keep 1 w:{k}" for k in a.keep)
+    # no enables and resets pulled into the flip-flops: the cells that makes have no source line
+    o = "opt -full -nodffe -nosdff"
+    clean = f"proc; flatten; {o}; memory -nomap -nordff; setundef -undriven -zero; opt_clean -purge; {o}; wreduce; opt_clean -purge; {o}; opt_clean -purge"
+    hier = "" if b == conf["top"] else "--keep-hierarchy"
+    yosys(f"read_slang {hier} -D SYNTHESIS --top {conf['top']} {g} {' '.join(conf['sources'])}\nhierarchy -top {conf['top']}\n"
+          f"tee -o mods.txt ls\nwrite_rtlil all.il\n", out / "read.log")
+    mods = [m for m in re.findall(r"^ +(\S+)$", (out / "mods.txt").read_text(), re.M) if re.split(r"[$\\]", m.strip("\\"))[0] == b]
+    if len(mods) != 1:
+        sys.exit(f"fault_run: yosys has modules {mods} for {b}")
+    only = " ".join(f"a:src=*{o}*" for o in a.only) + (" %u" * (len(a.only) - 1) if a.only else "")
+    ren = f"rename {mods[0]} {b}\n" if mods[0].strip("\\") != b else ""
+    yosys(f"read_rtlil all.il\n{ren}hierarchy -top {b}\n{keep}\n{clean}\nrename -top {b}\nwrite_rtlil base.il\n"
+          f"tee -o stat.txt stat\nmutate -list {a.faults} -seed {a.seed} -ctrl mutsel 16 1 -o faults.txt -s src.txt {only}\n"
+          f"script faults.txt\nwrite_rtlil mut.il\nwrite_json ports.json\n"
+          # cells the Verilog writer has no words Verilator takes for
+          "bwmuxmap\ntechmap t:$shift t:$shiftx\nopt_clean\nwrite_verilog -noattr mut.v\n", out / "netlist.log")
+    s = (out / "mut.v").read_text()
+    s, n1 = re.subn(r"\binput \[15:0\] mutsel\s*;", "", s)
+    s, n2 = re.subn(r"\bwire \[15:0\] mutsel\s*;", 'reg [15:0] mutsel; initial mutsel = 16\'($c("(getenv(\\"MUT\\") ? atoi(getenv(\\"MUT\\")) : 0)"));', s)
+    m = re.search(rf"\bmodule {b}\s*\((.*?)\);", s, re.S)
+    if n1 != 1 or n2 != 1 or not m:
+        sys.exit(f"fault_run: the netlist's mutsel port is not where it should be ({n1}, {n2})")
+    ports = [p.strip() for p in m[1].split(",") if p.strip() != "mutsel"]
+    par = ", ".join(f"parameter {k} = {v}" for k, (t, v) in const.items() if t == "GPARAM")
+    loc = "".join(f"  localparam {k} = {v};\n" for k, (t, v) in const.items() if t == "LPARAM" and not re.search(rf"\b{k}\b", s))
+    s = s[:m.start()] + f"module {b} {f'#({par})' if par else ''} ({', '.join(ports)});\n{loc}" + s[m.end():]
+    (out / f"{b}.sv").write_text("/* verilator lint_off */\n" + s)
+
+
+def primary(line):
+    """(file, line, text) of a fault: the shortest source range Yosys names, a cell's before a wire's declaration"""
+    best = None
+    for f, l0, l1 in re.findall(r"-src \S*?([\w.]+\.sv):(\d+)\.\d+(?:-(\d+)\.\d+)?", line):
+        n = int(l1 or l0) - int(l0)
+        k = (n, not l1)                                 # a declaration is one point without an end
+        if best is None or k < best[0]:
+            best = (k, f, int(l0))
+    return (best[1], best[2]) if best else ("?", 0)
+
+
+def describe(line):
+    g = lambda k: (re.search(rf"-{k} (\S+)", line) or ["", ""])[1]
+    w = g("wire")
+    return f"{g('mode')} {g('port')}[{g('portbit')}]" + (f" of {w}[{g('wirebit')}]" if w else "") + (f" by bit {g('ctrlbit')}" if g("ctrlbit") else "")
+
+
+def run_bench(a, env, out, i, limit):
+    """One bench run with fault i, killed at its first failed test. (verdict, seconds, first message)"""
+    d = out / "run" / str(i); shutil.rmtree(d, ignore_errors=True); d.mkdir(parents=True)
+    t = time.time(); msg = ""; failed = False; lines = collections.deque(maxlen=40)
+    p = subprocess.Popen(a.lock_run if a.lockstep else [sys.executable, "tb/runner.py", a.bench] + ([a.module] if a.module else []), cwd=d if a.lockstep else ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, errors="replace", start_new_session=True, env=dict(env, TS_RUN_ONLY="1", TS_TEST_DIR=str(d), MUT=str(i)))
+    late = []
+    def stop():
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    timer = None
+    if limit:
+        import threading
+        timer = threading.Timer(limit, lambda: (late.append(1), stop())); timer.start()
+    for l in p.stdout:
+        lines.append(l)
+        m = re.search(r"AssertionError: (.*)|(%Error.*|%Fatal.*)", l)
+        if m and not msg:
+            msg = (m[1] or m[2] or "").strip()[:140]
+        if re.search(r"cocotb\.regression\s+.*\bfailed\b", l) or (a.lockstep and re.search(r"%Error|%Fatal", l)):
+            failed = True
+        if failed and (msg or "cocotb.regression" not in l):
+            break
+    if failed:
+        stop()
+    rc = p.wait()
+    if timer:
+        timer.cancel()
+    shutil.rmtree(d, ignore_errors=True)
+    v = "hung" if late else "failed" if failed else "passed" if rc == 0 else "stopped"
+    if v == "stopped" and not msg:
+        msg = " | ".join(x.strip() for x in list(lines)[-3:])[:200]
+    return v, round(time.time() - t, 1), msg
+
+
+# ---- the solver ----
+def solver_model(a, out):
+    j = json.loads((out / "ports.json").read_text())["modules"][a.block]["ports"]
+    ins = {k: len(p["bits"]) for k, p in j.items() if p["direction"] == "input"}
+    outs = {k: len(p["bits"]) for k, p in j.items() if p["direction"] == "output"}
+    f = ROOT / "tb" / "faults" / f"{a.block}.v"; body = f.read_text() if f.exists() else ""
+    s = f"module chk({', '.join([*ins, *('see_' + o for o in outs), 'ok'])});\n"
+    s += "".join(f"  input [{w - 1}:0] {k};\n" for k, w in ins.items()) + "".join(f"  wire [{w - 1}:0] {k}; output [{w - 1}:0] see_{k};\n" for k, w in outs.items())
+    s += f"  output ok;\n  {a.block} u({', '.join(f'.{k}({k})' for k in [*ins, *outs])});\n{body}\n"
+    s += "".join(f"  assign see_{k} = {k};\n" for k in outs if not re.search(rf"assign\s+see_{k}\b", body))
+    s += ("" if re.search(r"assign\s+ok\b", body) else "  assign ok = 1'b1;\n") + "endmodule\n"
+    (out / "chk.v").write_text(s)
+    yosys("read_rtlil mut.il\nread_verilog -sv chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_nordff; async2sync\n"
+          "setundef -undriven -zero; opt -fast; dffunmap; splitcells t:$dff; opt_clean -purge\nwrite_smt2 -wires chk.smt2\n", out / "smt.log")
+    t = (out / "chk.smt2").read_text()
+    m = re.search(r"\(define-fun \|chk_t\| \(\(state \|chk_s\|\) \(next_state \|chk_s\|\)\) Bool (.*?)\n?\) ; end of module chk", t, re.S) \
+        or re.search(r"\(define-fun \|chk_t\| (.*)", t, re.S)
+    regs = sorted(set(re.findall(r"\((\|chk#[^|]*\|) next_state\)", m[1])))
+    return dict(text=t, ins=ins, outs=outs, regs=regs)
+
+
+def ask(a, q, name, out):
+    f = out / "smt" / f"{name}.smt2"; f.parent.mkdir(exist_ok=True); f.write_text(q)
+    try:
+        r = subprocess.run([str(BIN / "bitwuzla"), str(f)], capture_output=True, text=True, timeout=a.solve_limit).stdout
+    except subprocess.TimeoutExpired:
+        r = "timeout"
+    if not a.keep_smt:
+        f.unlink()
+    w = r.split("\n", 1)[0].strip()
+    if w not in ("sat", "unsat", "timeout"):
+        sys.exit(f"fault_run: the solver answered {r[:400]!r} to {f}")
+    return w, r
+
+
+def solve(a, M, out, i):
+    """(verdict, clock, outputs that differ, inputs clock by clock)"""
+    rst = next((r for r in RESETS if r in M["ins"]), None)
+    bit = lambda n, w, s: f"(|chk_n {n}| {s})"
+    head = "(set-option :produce-models true)\n(set-logic ALL)\n" + M["text"]
+    lit = lambda w, v: ("true" if v else "false") if w == 1 else f"#b{v:0{w}b}"
+    def frame(x, y, fx, fy):                            # two copies with the same inputs, faults fx and fy
+        s = f"(assert (= {bit('mutsel', 16, x)} {lit(16, fx)}))\n(assert (= {bit('mutsel', 16, y)} {lit(16, fy)}))\n"
+        return s + "".join(f"(assert (= {bit(k, w, x)} {bit(k, w, y)}))\n" for k, w in M["ins"].items() if k != "mutsel") + f"(assert {bit('ok', 1, x)})\n"
+    differ = lambda x, y: "(or false " + " ".join(f"(distinct {bit('see_' + k, w, x)} {bit('see_' + k, w, y)})" for k, w in M["outs"].items()) + ")"
+    same = lambda x, y, regs=M["regs"]: "".join(f"(assert (= ({r} {x}) ({r} {y})))\n" for r in regs)
+    def proof(pre):
+        """Registers which, equal in both copies, stay equal in the next clock and make the outputs equal, None if there is no
+        such set: from all of them, those that can come out different are left out until none can. (A register nobody reads
+        may differ.) The state is any the unfaulted block reaches in `pre` clocks."""
+        q = head + "".join(f"(declare-fun p{k} () |chk_s|)\n" for k in range(pre)) + "".join(f"(declare-fun {x} () |chk_s|)\n" for x in ("a", "b", "an", "bn"))
+        for k in range(pre):
+            q += f"(assert (= {bit('mutsel', 16, f'p{k}')} {lit(16, 0)}))\n(assert {bit('ok', 1, f'p{k}')})\n(assert (|chk_t| p{k} {f'p{k + 1}' if k + 1 < pre else 'a'}))\n"
+        q += frame("a", "b", 0, i) + "(assert (|chk_t| a an))\n(assert (|chk_t| b bn))\n"
+        regs = list(M["regs"])                          # (a function a bit: splitcells in solver_model)
+        end = time.time() + a.solve_limit
+        while time.time() < end:
+            goal = [differ("a", "b")] + [f"(distinct ({r} an) ({r} bn))" for r in regs]
+            w, v = ask(a, q + same("a", "b", regs) + f"(assert (or {' '.join(goal)}))\n(check-sat)\n(get-value ({' '.join(goal)}))\n", f"{i}p{pre}", out)
+            if w == "unsat":
+                return regs
+            v = re.findall(r"\s(true|false)\)(?=[\s)])", v + " ")
+            if w != "sat" or len(v) != len(goal) or v[0] == "true":
+                return None
+            regs = [r for r, d in zip(regs, v[1:]) if d == "false"]
+        return None
+    if proof(0) is not None:
+        return "harmless", 0, "", ""
+    def unroll(n):                                      # both copies for n clocks from one state, reset in the first of them
+        q = head + "".join(f"(declare-fun a{k} () |chk_s|)\n(declare-fun b{k} () |chk_s|)\n" for k in range(n)) + same("a0", "b0")
+        for k in range(n):
+            q += frame(f"a{k}", f"b{k}", 0, i)
+            if rst:
+                q += f"(assert (= {bit(rst, 1, f'a{k}')} {lit(1, RESETS[rst] if k < a.reset_clocks else 1 - RESETS[rst])}))\n"
+            if k + 1 < n:
+                q += f"(assert (|chk_t| a{k} a{k + 1}))\n(assert (|chk_t| b{k} b{k + 1}))\n"
+        return q
+    def search(depth):
+        n = depth + a.reset_clocks; q = unroll(n)
+        q += "(assert (or false " + " ".join(differ(f"a{k}", f"b{k}") for k in range(a.reset_clocks, n)) + "))\n(check-sat)\n"
+        names = [(k, x) for k in range(n) for x in [*(i_ for i_ in M["ins"] if i_ not in ("mutsel", "clk"))]]
+        vals = "(get-value (" + " ".join(bit(x, 0, f"a{k}") for k, x in names) + "))\n"
+        diffs = [(k, o) for k in range(a.reset_clocks, n) for o in M["outs"]]
+        vals += "(get-value (" + " ".join(f"(distinct {bit('see_' + o, 0, f'a{k}')} {bit('see_' + o, 0, f'b{k}')})" for k, o in diffs) + "))\n"
+        w, r = ask(a, q + vals, f"{i}d{depth}", out)
+        if w == "sat":
+            got = re.findall(r"\s(true|false|#b[01]+|#x[0-9a-f]+)\)(?=[\s)])", r + " ")
+            num = lambda s: {"true": 1, "false": 0}.get(s, None) if s in ("true", "false") else int("0" + s[1:], 0)
+            if len(got) != len(names) + len(diffs):
+                return w, ("visible", -1, f"({len(got)} values read, {len(names) + len(diffs)} asked)", "")
+            d = [x for x, v in zip(diffs, got[len(names):]) if v == "true"]; first = d[0][0]
+            tr = collections.defaultdict(list)
+            for (k, x), v in zip(names, got):
+                if k <= first and num(v):
+                    tr[k].append(f"{x}={num(v):x}")
+            return w, ("visible", first - a.reset_clocks, " ".join(o for k, o in d if k == first), "; ".join(f"{k - a.reset_clocks}: {' '.join(tr[k])}" for k in range(first + 1)))
+        return w, None
+
+    # From a reset: a difference within the first clocks? Most gaps are found there in a moment. If there is none, the longer proof:
+    # its first MAX_PRE clocks have no history, so in them no output may differ (just searched), and behind them none of the
+    # registers it starts from. Only then the whole depth, which is what takes long
+    first = min(max(MAX_PRE, a.depth // 4), a.depth); clear = 0
+    w, found = search(first)
+    if w == "unsat":
+        clear = first; n = a.reset_clocks + MAX_PRE + 1
+        regs = proof(MAX_PRE) if first >= MAX_PRE else None
+        if regs is not None and ask(a, unroll(n) + "(assert (or false " + " ".join(f"(distinct ({r} a{n - 1}) ({r} b{n - 1}))" for r in regs) + "))\n(check-sat)\n", f"{i}b", out)[0] == "unsat":
+            return "harmless", MAX_PRE, "", ""
+        if a.depth > first:
+            w, found = search(a.depth)
+            clear = a.depth if w == "unsat" else clear
+    if w == "sat":
+        return found
+    return ("unseen" if w == "unsat" else "open"), clear, "", ""
+
+
+def changed(ref, rest):
+    """The runs blocks.txt has for the files of rtl/ that differ from ref"""
+    files = {Path(f).name for f in sh(["git", "diff", "--name-only", ref, "--", "rtl"], cwd=ROOT).split()}
+    runs, known = [], set()
+    for l in (ROOT / "tb" / "faults" / "blocks.txt").read_text().splitlines():
+        if l.strip() and l[0] != "#":
+            f, args = l.split(":", 1); known |= set(f.split())
+            if files & set(f.split()):
+                runs.append(args.split())
+    print(f"{len(files)} files of rtl/ differ from {ref}; no fault run for: {' '.join(sorted(files - known)) or 'none of them'}", flush=True)
+    rc = 0
+    for r in runs:
+        k = r.index("--") if "--" in r else len(r)
+        rc |= subprocess.run([sys.executable, __file__, *r[:k], *rest, *r[k:]], cwd=ROOT).returncode
+    sys.exit(rc)
+
+
+def main():
+    if len(sys.argv) > 2 and sys.argv[1] == "--changed":
+        changed(sys.argv[2], sys.argv[3:])
+    argv, envs = (sys.argv[1:sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1:]) if "--" in sys.argv else (sys.argv[1:], [])
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("bench", help="the top tb/runner.py builds"); p.add_argument("module", nargs="?", help="its test module (default test_<bench>)")
+    p.add_argument("--block", help="the module that gets the faults (default: the top), instantiated once under it")
+    p.add_argument("-n", "--faults", type=int, default=400); p.add_argument("--seed", type=int, default=1); p.add_argument("-j", "--workers", type=int, default=4)
+    p.add_argument("--only", action="append", default=[], help="faults only in this source file, or file:line (more than once)")
+    p.add_argument("--keep", action="append", default=[], help="a signal inside the block that the bench reads")
+    p.add_argument("--limit", type=float, default=4, help="a run is hung after this many times the clean run's time, plus 10 s")
+    p.add_argument("--depth", type=int, default=16); p.add_argument("--reset-clocks", type=int, default=2)
+    p.add_argument("--solve-limit", type=float, default=60); p.add_argument("--keep-smt", action="store_true"); p.add_argument("--no-solve", action="store_true")
+    p.add_argument("--again", action="store_true", help="same netlist and build, only the faults the bench missed last time")
+    p.add_argument("--solve-only", action="store_true", help="no bench run: the solver on the faults missed last time")
+    p.add_argument("--lockstep", metavar="REF", help="the bench is tb/lockstep/ls_<block>.sv, the reference the module at that commit")
+    p.add_argument("--deps", default="", help="with --lockstep: the files of rtl/ it needs"); p.add_argument("--param", action="append", default=[], help="with --lockstep: NAME=VALUE")
+    p.add_argument("--clocks", type=int, default=200000, help="with --lockstep")
+    p.add_argument("--ids", help="only these faults, e.g. 3,17"); p.add_argument("--tag", default="")
+    a = p.parse_args(argv); a.block = a.block or a.bench; t0 = time.time()
+    tag = "faults" + (f"_{a.tag}" if a.tag else "") + (f"_{a.block}" if a.block != a.bench else "")
+    out = ROOT / "build" / f"faults_{a.block}{'_' + a.tag if a.tag else ''}"
+    # the netlist is no use to anybody's compiler cache
+    env = dict(os.environ, TS_BUILD_TAG=tag, CCACHE_DISABLE="1", **dict(e.split("=", 1) for e in envs))
+    res = out / "results.tsv"; again = a.again or a.solve_only or bool(a.ids)
+    run = lambda **e: subprocess.run([sys.executable, "tb/runner.py", a.bench] + ([a.module] if a.module else []), cwd=ROOT, env=dict(env, **e), capture_output=True, text=True)
+    old = {}
+    a.lock_run = [str(ROOT / "build" / "lockstep" / f"{a.block}-{tag}" / "obj" / f"Vls_{a.block}"), "+seed=1", f"+clocks={a.clocks}"]
+    lock = lambda t, *src: subprocess.run(["bash", "tools/lockstep.sh", a.block, a.lockstep, "--clocks", str(a.clocks), *src, *a.deps.split(",")], cwd=ROOT,
+                                          env=dict(env, LOCKSTEP_TAG=t), capture_output=True, text=True)
+    if again:
+        if not res.exists():
+            sys.exit(f"fault_run: no {res}: a full run first")
+        old = {int(x[0]): x[1:] for x in (l.split("\t") for l in res.read_text().splitlines())}
+    else:
+        shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True)
+        if a.lockstep:
+            conf = dict(top=a.block, sources=[str(ROOT / "rtl" / f) for f in [*a.deps.split(","), a.block + ".sv"]], parameters=dict(x.split("=", 1) for x in a.param))
+        else:
+            r = run(TS_SHOW="1")
+            if r.returncode:
+                sys.exit(r.stdout + r.stderr)
+            conf = json.loads(r.stdout.strip().splitlines()[-1])
+            shutil.rmtree(conf["build_dir"], ignore_errors=True)
+        build_netlist(a, conf, out)
+    net = {"TS_NETLIST": f"{a.block}={out / (a.block + '.sv')}"}
+    faults = [l for l in (out / "faults.txt").read_text().splitlines() if l.startswith("mutate")]
+    t1 = time.time()
+    if not again:
+        # the RTL itself, in a build of its own; then the netlist
+        rtl = lock(tag + "_rtl") if a.lockstep else run(TS_BUILD_TAG=tag + "_rtl")
+        shutil.rmtree(ROOT / "build" / "lockstep" / f"{a.block}-{tag}_rtl" if a.lockstep else conf["build_dir"] + "_rtl", ignore_errors=True)
+        if rtl.returncode:
+            sys.exit(f"fault_run: the RTL does not pass its bench\n{(rtl.stdout + rtl.stderr)[-2000:]}")
+        r = lock(tag, "--src", net["TS_NETLIST"].split("=", 1)[1]) if a.lockstep else run(TS_BUILD_ONLY="1", **net)
+        if r.returncode:
+            sys.exit(f"fault_run: the netlist does not build\n{(r.stdout + r.stderr)[-3000:]}")
+    env.update(net); t2 = time.time()
+    if not a.solve_only:
+        v, clean, msg = run_bench(a, env, out, 0, None)
+        if v != "passed":
+            sys.exit(f"fault_run: fault 0 (none) {v}: {msg}. The netlist or the bench is wrong, no fault was run")
+        print(f"{a.block}: {len(faults)} faults, netlist {t1 - t0:.0f} s, build {t2 - t1:.0f} s, fault 0 passed in {clean} s", flush=True)
+    ids = [int(x) for x in a.ids.split(",")] if a.ids else [i for i in range(1, len(faults) + 1) if not again or old[i][0] == "passed"]
+    got = dict(old)
+    if not a.solve_only:
+        with cf.ThreadPoolExecutor(a.workers) as ex:
+            for i, r in zip(ids, ex.map(lambda i: run_bench(a, env, out, i, a.limit * clean + 10), ids)):
+                got[i] = [r[0], str(r[1]), r[2].replace("\t", " "), "", "", "", ""]
+        v = run_bench(a, env, out, 0, None)[0]
+        if v != "passed":
+            sys.exit(f"fault_run: fault 0 {v} after the runs")
+    save = lambda: res.write_text("".join("\t".join([str(i), *got[i]]) + "\n" for i in sorted(got)))
+    save(); t3 = time.time()
+    miss = [i for i in ids if got[i][0] == "passed"]
+    if miss and not a.no_solve:
+        M = solver_model(a, out)
+        caught = [i for i in sorted(got) if got[i][0] == "failed"]; caught = caught[::max(1, len(caught) // CONTROLS)][:CONTROLS]
+        with cf.ThreadPoolExecutor(a.workers) as ex:
+            ctl = dict(zip(caught, ex.map(lambda i: solve(a, M, out, i)[0], caught)))
+        bad = [i for i in caught if ctl[i] == "harmless"]
+        if bad or not any(v == "visible" for v in ctl.values()):
+            sys.exit(f"fault_run: the solver's wrapper is wrong (tb/faults/{a.block}.v, build/faults_{a.block}/chk.v): of faults the bench caught it says {ctl}")
+        print("controls, caught by the bench: " + ", ".join(f"{i} {v}" for i, v in ctl.items()), flush=True)
+        with cf.ThreadPoolExecutor(a.workers) as ex:
+            for i, (v, k, o, tr) in zip(miss, ex.map(lambda i: solve(a, M, out, i), miss)):
+                got[i][3:] = [v, str(k), o, tr]
+        save()
+    t4 = time.time()
+    # ---- the report ----
+    n = collections.Counter(x[0] for x in got.values()); s = collections.Counter(x[3] or "not asked" for x in got.values() if x[0] == "passed")
+    L = [f"{a.block} in the bench of {'tb/lockstep/ls_' + a.block if a.lockstep else a.bench}: {len(got)} faults (seed {a.seed}) on {len({primary(f) for f in faults})} source lines: caught {n['failed'] + n['hung'] + n['stopped']} "
+         f"({n['failed']} failed, {n['hung']} hung, {n['stopped']} stopped the simulator), missed {n['passed']}: " + ", ".join(f"{c} {k}" for k, c in s.most_common()),
+         f"visible: a difference within {a.depth} clocks of a reset exists. unseen: none in {a.depth} clocks, which is no proof that there is none. harmless: proven."]
+    by = collections.defaultdict(list)
+    for i, x in got.items():
+        if x[0] == "passed":
+            by[primary(faults[i - 1])].append(i)
+    order = ["visible", "open", "", "unseen", "harmless"]
+    for want in order:
+        for (f, l), ii in sorted(by.items()):
+            ii = [i for i in ii if got[i][3] == want]
+            if not ii:
+                continue
+            src = ROOT / "rtl" / f; text = src.read_text().splitlines()[l - 1].strip()[:130] if src.exists() and l else ""
+            L.append(f"\n{want or 'not asked'}  {f}:{l}  {text}")
+            for i in ii:                                # (the inputs of one example a line; all are in results.tsv)
+                x = got[i]; L.append(f"   {i:4d} {describe(faults[i - 1])}" + (f"   clock {x[4]}: {x[5]}" + (f"\n        {x[6][:400]}" if i == ii[0] else "") if want == "visible"
+                                     else f"   none in {x[4]} clocks" if want in ("open", "unseen") else ""))
+    for i in sorted(got):
+        if got[i][0] == "stopped":
+            L.append(f"stopped  {i} {describe(faults[i - 1])} {primary(faults[i - 1])}: {got[i][2]}")
+    L.append(f"\ncost: netlist {t1 - t0:.0f} s, builds {t2 - t1:.0f} s, {0 if a.solve_only else len(ids)} runs {t3 - t2:.0f} s, solver {t4 - t3:.0f} s on {a.workers} workers")
+    (out / "report.txt").write_text("\n".join(L) + "\n"); print("\n".join(L))
+
+
+main()
