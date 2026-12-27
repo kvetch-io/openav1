@@ -14,7 +14,8 @@
 #                                      board, linked to the changes named); refuses while a nightly of next is running
 #   batch.sh stop-nightly "<why>"      stop the running nightly of next and close its build ticket as Void (to restart a
 #                                      batch that grew; the reason goes on the ticket). Ends the nightly's own processes
-#                                      only: images, the gate and syntheses of the same worktree run on
+#                                      only: images, the gate and syntheses of the same worktree run on.
+#                                      Removes the build directories that were being compiled
 #   batch.sh images <tag> [CHG-n,..] [--mhz N]
 #                                      the image u200-<tag>90-<commit> with the standing image's options (STANDING
 #                                      below), through bin/image.sh; not held for the nightly. One image, at 90 MHz:
@@ -109,10 +110,15 @@ case "$verb" in
                 [ -z "$l" ] || ps -o pid=,stat= -p "$l" | awk '$2 !~ /^Z/ {print $1}'; }      # those still alive
     echo "ending $(members | wc -l) process(es) of nightly $tag: $([ -n "$sids" ] && echo "session$sids" || echo "the tree below its shells")"
     for x in $tops; do kill -TERM "$x" 2>/dev/null; done             # the shells first: they start no further suite
-    sleep 1; for x in $(members); do kill -TERM "$x" 2>/dev/null; done
+    sleep 1
+    # the build directories a compiler, make or Verilator of the nightly is working in: ended there it leaves half-written files, and the
+    # next run of the suite failed on them ("PCH files were found, but they were invalid", k244f, 2026-12-25). They are removed below
+    half=$(for x in $(members); do case "$(cat /proc/$x/comm 2>/dev/null)" in cc1plus|g++|c++|as|ld|ld.*|collect2|ccache|make|verilator*) readlink "/proc/$x/cwd";; esac; done | grep -oE "^$N/build/[^/]+" | sort -u)
+    for x in $(members); do kill -TERM "$x" 2>/dev/null; done
     for i in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(members)" ] || break; sleep 1; done
     for x in $(members); do kill -KILL "$x" 2>/dev/null; done; sleep 1
     echo "stopped nightly $tag at ${p:-0} PASS ${f:-0} FAIL; processes left: $(members | wc -l)"
+    for x in $half; do rm -rf "$x" && echo "removed ${x#"$N"/}: it was being compiled"; done
     b=$(cat "$N/logs/nightly-$tag.bld" 2>/dev/null || true)          # written by bin/nightly_run.sh when it opens the ticket
     if [ -n "$b" ]; then "$here/vk" build-close "$b" Void "stopped at ${p:-0} PASS ${f:-0} FAIL: $why" && echo "$b closed as Void"
     else echo "batch.sh: could not find the build ticket 'nightly $tag': close it as Void by hand ($why)"; fi;;
