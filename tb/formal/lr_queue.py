@@ -73,7 +73,7 @@ def sby(name, top, files, mode, engine, depth, chp=""):
     rc, out = run(name, ["sby", "-f", f"{name}.sby"]); v = re.findall(r"DONE \((\w+)", out); return v[-1] if v else f"NO VERDICT rc={rc}"
 def check(what, got, want):
     global ok; ok &= got == want; print(f"{'ok  ' if got == want else 'FAIL'} {what}: {got}", flush=True)
-g = [R / "rtl" / f for f in ("cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv", "lr_syntax.sv")] + [B / "gap.sv"]
+g = [R / "rtl" / f for f in ("px_pkg.sv", "cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv", "lr_syntax.sv")] + [B / "gap.sv"]
 check(f"lr_syntax: records at least {GAP} clocks apart (k-induction)", sby("gap_prove", "gap", g, "prove", "smtbmc bitwuzla", 8), "PASS")
 check(f"lr_syntax: {GAP} clocks apart happens (cover)", sby("gap_cover", "gap", g, "cover", "smtbmc bitwuzla", 24), "PASS")
 q = [B / "lr_merge.sv", B / "bound.sv"]
