@@ -447,6 +447,10 @@ proven only by the `dec_host` suites**, and they need the streams below.
 
 All 26 pictures are identical. The window's hold had cost 7 clocks in one frame of `te4_tall`; without it the other holds take them.
 
+One 4K frame with block copy (frame 0 of `try-allintra4-ibc1.ivf`, 23,331 copies, on 9da089f): picture identical, **8,503,030 clocks**, against
+8,529,835 with step 3 alone. The 26,805 clocks are all in the copies' wait for a row to reach DRAM. The window's hold was 0 in the older run, so they come
+from other changes between the two commits (probably the flush; not traced).
+
 **FPGA** (measured, 4K, U250 part; before: the decoder's synthesis in image b32, ca21e6b; after: out of context, a80e6cc)
 
 | | before | after |
