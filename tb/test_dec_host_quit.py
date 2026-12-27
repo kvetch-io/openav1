@@ -347,6 +347,11 @@ async def load_after_load(dut):
     dut._log.info(f"OK: {{dec_host_quit_load: {over} loads given up with bursts in flight, {st['late']} late beats}}")
 
 
+async def write_depth(ax):
+    """a frame header that says 8 bits a sample and nothing else: a START with any depth but 8 or 10 is refused (ERR bit 2)"""
+    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {n: 8 if n == "bit_depth" else 0 for n, _ in HR.HDR_FIELDS}), HR.HDR_WORDS)
+
+
 @cocotb.test()
 async def err_after_start(dut):
     """ERR read by a host at every clock after START's frame bit. A load of this frame failed (bit 5 by an answer with an error,
@@ -391,6 +396,7 @@ async def err_after_start(dut):
     cocotb.start_soon(memory())
     for a, v in ((HR.R_LD_CFG, 2), (HR.R_LD_CDF_HI, 0), (HR.R_LD_CDF_LO, 0x1000_0000)):
         await ax.write(a, v)
+    await write_depth(ax)
     seen = {}
     for k in range(10):
         await ax.write(HR.R_START, HR.START_LOAD)
@@ -450,6 +456,7 @@ async def err_twice(dut):
         await ClockCycles(dut.clk, 4)
         dut.aresetn.value = 1
         await ClockCycles(dut.clk, 4)
+        await write_depth(ax)
 
     async def look(what, want):
         await ClockCycles(dut.clk, 6)
