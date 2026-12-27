@@ -40,6 +40,8 @@ the engine's own pace and more than it does in the decoder). `BYTE_PROBE=1` and 
 
 - EuroTruckSimulator2 0: the whole 4K key frame, 750,395 bytes in 8 tiles; the highest mean rate of the set's frames over 50 KB.
 - MINECRAFT 1: a whole 4K inter frame, 342,034 bytes, but only 471 of its 8,678 blocks are inter: many bytes mean many coefficients.
+- 4thTTlsnjFo 1: a whole 4K frame with 15,678 inter blocks of 22,077, 485,210 bytes in four tiles, 0.052 bytes a clock on average, at most 17 in 128 clocks
+  and 1,072 in 16,384. With 256 bytes a lane nothing is lost to the memory at 1,000 or 2,000 clocks.
 - PierSeaSide 0: the set's largest frame, 1.33 MB; stopped after 48,000 bytes, in the second tile. The lossless one is small, and whole.
 - On the card no frame over 50 KB has a mean above 0.068 bytes a clock of engine work. The 5 bytes in 16 clocks are the window's fill at a tile's start.
 
@@ -160,20 +162,20 @@ K60-249 (pushing from C) is then not needed.
 - **Card:** at most the lateness above: 1.0 % of the set's clocks, 8 of its 100 frames over 5.5 M. What stays is one latency a tile row, and the DMA of
   the bytes if it is not done while the frame before decodes. How long that DMA takes was not measured.
 - **Chip:** no clocks against today's figures; the simulations feed the bytes in time already. It removes work the chip's CPU could not do.
-- **Gates** of `tile_fetch`, eight lanes, registers included (synthesised alone, Nangate45, before buffers are inserted): 19,700 NAND2, 1,490 flip-flops.
+- **Gates** of `tile_fetch`, eight lanes, registers included (synthesised alone, Nangate45, before buffers are inserted): 19,600 NAND2, 1,488 flip-flops.
   What the decoder gains or loses in all, with today's FIFOs and push registers gone, is known when `dec_host` is synthesised (step 3).
 - **Where they are** (an earlier version of the block, 20,850 NAND2 with the buffers): address and length counters 25 %, the lanes' output words 20 %, gates shared
   by several parts 25 %, small state and control 16 %, pointers 7 %, byte select 4 %, the queue of lanes 4 %.
 - **Output words of 32 bits** instead of 64 (measured, not taken): 17,500 NAND2, 1,225 flip-flops. The two clocks between two words then come twice as often, and
-  the upper half of a word keeps its place in the buffer longer. `tools/tile_bytes.py rtl`, clocks lost in the two whole 4K frames
-  (11.1 and 5.3 million clocks), an upper bound:
+  the upper half of a word keeps its place in the buffer longer. `tools/tile_bytes.py rtl`, clocks lost in three whole 4K frames
+  (EuroTruck 0, MINECRAFT 1, 4thTTlsnjFo 1: 11.1, 5.3 and 9.3 million clocks):
 
   | latency | 64 bits | 32 bits |
   |---:|---:|---:|
-  | 1,000 | 201 / 262 | 392 / 499 |
-  | 2,000 | 201 / 470 | 392 / 988 |
+  | 1,000 | 201 / 262 / 758 | 392 / 499 / 1,507 |
+  | 2,000 | 201 / 470 / 758 | 392 / 988 / 1,507 |
 
-- **The chip's clock:** `tile_fetch` alone needs 1.33 ns (the same run), against 2.30 for the decoder.
+- **The chip's clock:** `tile_fetch` alone needs 1.37 ns (the same run), against 2.30 for the decoder.
 - **SRAM:** 262 kbit less (arithmetic).
 
 ## Open

@@ -4,7 +4,7 @@ pic_flush.sv: pic_flush test_pic_flush -- PF_N=20 PF_RESETS=60
 ibc_fetch.sv: ibc_fetch
 ibc_valid.sv: ibc_valid -n 300 --depth 4
 axi_rd_guard.sv: axi_rd_guard -n 300
-tile_fetch.sv: tile_fetch -n 400 --depth 18 -- TF_ROWS=60
+tile_fetch.sv: tile_fetch -n 400 --depth 18 --map-mem -- TF_ROWS=60
 reg_tap.sv reg_bus_pkg.sv: reg_tap -n 300 --depth 6
 msac.sv: msac test_msac_fuzz --depth 12 -- TPE=2
 cdf_rows.sv cdf_store.sv: cdf_store --depth 8 -- TPE=2

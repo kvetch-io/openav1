@@ -66,7 +66,8 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | cdf_gather | 200 | new | 177 | 4 | 0 | 19 | 0 | 5 min |
 | cdf_pick | 200 | new | 164 | 4 | 2 | 30 | 0 | 3 min |
 | ev_store | 300 | 291 of 300 | 294 | 5 | 0 | 1 | 0 | 2 min |
-| all | 5493 | | 5028 | 257 | 26 | 114 | 68 | 179 min |
+| tile_fetch | 398 | 349 of 398 | 360 | 22 | 4 | 1 | 11 | 38 min |
+| all | 5891 | | 5388 | 279 | 30 | 115 | 79 | 217 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
 "Before" is the bench as it was on 2026-12-26 with an earlier draw of faults for some blocks, so compare it roughly; for pic_flush it is the bench in batch 32.
@@ -108,6 +109,10 @@ picture, but that is a reading and no proof.
   registers that are loaded before they are used. The solver calls most of these unseen or open, because it is not told the reason.
 - **One bit among a thousand**: coef_rd has a flag for each of 1,024 positions, and half a minute of blocks does not
   use each flag in every way. A larger `COEF_TRIALS` finds more. The flags are all made by one line of RTL.
+- **tile_fetch** (K60-121): the first run on the final registers missed 7 visible faults; lengths of a single bit, ends one bit past the
+  top address, rows that end while the lanes are still loaded, and the checks for room and for turns came from them. The 4 left are rare draws in 60 rows:
+  three in the order of two writes to one lane's register in one clock, one in a length of exactly 64 KB before its first read. Its solver
+  runs with `--map-mem`: Yosys 0.72 stops with an assertion when it writes this block's memories as arrays.
 - **ibc_valid's unseen** are as good as proven: the block has one register stage, so four clocks from any input show all it can do.
 
 ## Cost, and when to run it

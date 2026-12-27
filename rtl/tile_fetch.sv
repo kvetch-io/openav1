@@ -136,7 +136,7 @@ module tile_fetch #(
                 st <= start ? S_ARM : S_IDLE; k <= '0; armed <= '0; dead <= '0; err_rd <= 1'b0;
                 stale <= n_q - (QW+1)'(pop);
                 for (int l = 0; l < NL; l++) begin ap[l] <= '0; wp[l] <= '0; end
-                if (!start) for (int l = 0; l < NL; l++) got[l] <= '0;
+                if (!start || st != S_IDLE) for (int l = 0; l < NL; l++) got[l] <= '0;
             end else case (st)
                 S_ARM: begin
                     cnt[k] <= {a_none ? 24'd0 : a_span[26:3], first_i[k] + cnt[k][2:0] - 3'd1}; got[k] <= '0;

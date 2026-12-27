@@ -3,7 +3,8 @@ length: none, a few bytes, some hundred, across 4 KB, up to the last byte of the
 Checked every clock against the ranges alone:
   the bus    an offer stands still until taken; every beat that holds a byte of a tile is asked for once, in order, and no other;
              nothing begun after the row is done; `owed` whenever something is under way, and not for long when nothing is
-  a lane     its bytes, each once, in order, still until taken, none in the first 8 clocks, none after the row is done; end of stream after the last, not before
+  a lane     its bytes, each once, in order, still until taken, none in the first 8 clocks, none after the row is done (which may be at once); end of stream after the last, not before
+  turns      a lane with room for a line waits for no more than a burst of each other lane and one
   errors     a read answered with an error ends the lane after the words before it; err_rd a clock later
   registers  three writes a lane in any order, some twice; a lane that lacks one, a length or a range too large, and a write while a row
              runs, are refused, each with err_reg in its clock, and change nothing
@@ -37,7 +38,7 @@ class Tile:
         s.bad = n >= LIMIT or addr + n > TOP or lack is not None
         s.lo = addr & ~7
         s.hi = s.lo if s.bad or n == 0 else (addr + n + 7) & ~7
-        s.next, s.got, s.end, s.ends_at = s.lo, 0, 0 if s.bad else n, None      # next: the beat not asked for yet; end: bytes that will come
+        s.next, s.got, s.end, s.passed = s.lo, 0, 0 if s.bad else n, 0      # next: the beat not asked for yet; end: bytes that will come; passed: bursts of others while this one had room for one
 
 
 class Bench:
@@ -48,26 +49,27 @@ class Bench:
         s.done, s.free, s.reg_err, s.lanes = True, True, False, 0; s.quiet = s.since = 0
         s.hold = [None] * NL; s.p_take = [1.0] * NL
         s.bad_beat = False
-        s.stat = dict(rows=0, bytes=0, beats=0, refused=0, writes_refused=0, bus_errors=0, late_beats=0, starts_owed=0, resets=0, junked=0, filled=0)
+        s.stat = dict(rows=0, corners=0, bytes=0, beats=0, refused=0, writes_refused=0, bus_errors=0, late_beats=0, starts_owed=0, resets=0, junked=0, filled=0)
 
-    def place(s, fill):
-        """fill: most of them longer than a buffer. Ranges that share no beat, so that a read's address names its lane."""
+    def place(s, fill, corner=False):
+        """fill: most of them longer than a buffer. corner: lengths of one bit, ends about the top address, forgotten registers. Ranges that share no beat, so that a read's address names its lane."""
         rng, out, used = s.rng, [None] * NL, []
         for l in range(NL):
             if rng.random() < 0.2: continue
             n = rng.choice([0, 1, rng.randint(1, 9), rng.randint(1, 70), rng.randint(60, 700), rng.randint(60, 700), rng.randint(700, 3000) if rng.random() < 0.3 else 64])
             if fill and rng.random() < 0.7: n = rng.randint(8 * BUFW, 12 * BUFW)
-            r = rng.random()
+            r = rng.random(); top = 0.6 if corner else 0.93
+            if not fill and rng.random() < (0.5 if corner else 0.1): n = 1 << rng.randrange(3, 26)                  # one bit of the length alone
             if r < 0.03: n = rng.choice([LIMIT, LIMIT + 5, 1 << 31, (1 << 32) - 1])
             while True:
                 a = rng.choice([rng.randrange(TOP - 5000), (rng.randrange(1, TOP >> 12) << 12) - rng.randint(0, 200), rng.randrange(1 << 20) << 6 | rng.randrange(8)])
-                if r > 0.95 and n < 5000: a = TOP - n + rng.choice([0, 0, 1, 7])
+                if r > top and n < LIMIT: a = TOP - n + rng.choice([0, 0, 1, 7, 1 << rng.randrange(max(1, n.bit_length() - 1))])
                 a = min(a, TOP - 1)
                 m = 8 if n >= LIMIT else n
                 if all(a + m + 16 <= x or a >= y + 16 for x, y in used): break
-                if r > 0.95: r = 0.5
+                if r > top: r = 0.5
             used.append((a, a + m))
-            out[l] = Tile(a, n, n + 50 if rng.random() < 0.5 else rng.randint(0, n if n < LIMIT else 0), rng.randrange(3) if rng.random() < 0.03 else None)
+            out[l] = Tile(a, n, n + 50 if rng.random() < 0.5 and (n <= 12 * 8 * BUFW or n >= LIMIT) else rng.randint(0, min(n, 3000) if n < LIMIT else 0), rng.randrange(3) if rng.random() < (0.25 if corner else 0.03) else None)
         return out
 
     async def load(s, tiles):
@@ -123,7 +125,13 @@ class Bench:
             x = next((x for x in s.tiles if x and x.lo <= a < x.hi), None)
             assert x and a == x.next and a + 8 * n <= x.hi, f"a read of {n} beats at {a:x}, expected {[hex(x.next) for x in s.tiles if x and x.next < x.hi]}"
             assert a + 8 * n == x.hi or (a + 8 * n) % 64 == 0, "a burst that stops inside its line"
-            x.next += 8 * n
+            for y in s.tiles:
+                if y and y is not x and y.next < y.hi and y.end == y.n and (y.next - y.lo) // 8 - ((y.addr & 7) + y.got) // 8 <= BUFW - 8:
+                    y.passed += 1
+                    assert y.passed <= NL + 1, f"the lane at {y.lo:x} has room for a line, and {y.passed} bursts of others went first"
+            x.next += 8 * n; x.passed = 0
+            room = BUFW + ((x.addr & 7) + x.got) // 8 + 1                                       # a word leaves the buffer when its first byte is offered
+            assert (x.next - x.lo) // 8 <= room, f"{(x.next - x.lo) // 8} words asked for, room for {room}"
         under = len(s.bus) + (now is not None)
         owed = int(d.owed.value)
         assert owed or not under, "reads under way and owed is low"
@@ -143,7 +151,7 @@ class Bench:
                 a = x.addr + x.got
                 assert b == word(a, False) >> 8 * (a & 7) & 255, f"lane {l}: byte {x.got} is {b:02x}"
                 s.hold[l] = b
-                if rdy[l]: x.got += 1; s.hold[l] = None; s.stat["bytes"] += 1; x.ends_at = s.t
+                if rdy[l]: x.got += 1; s.hold[l] = None; s.stat["bytes"] += 1
             if eos >> l & 1 and x is not None and s.since > 0:
                 assert x.got == x.end and not v >> l & 1, f"lane {l}: end of stream after {x.got} of {x.end} bytes"
         assert int(d.err_rd.value) == s.bad_beat, f"err_rd {int(d.err_rd.value)}, a bad beat for a lane a clock ago: {s.bad_beat}"
@@ -196,12 +204,19 @@ async def rows(dut):
         s.p_take = [rng.choice([1, 0.3, 0.07, rng.uniform(0.05, 1)]) for _ in range(NL)]
         fill = rng.random() < 0.1
         if fill: s.p_take = [0] * NL; s.p_bad = 0; s.mem = MEMS[rng.choice([0, 2])]
-        row = s.place(fill)
+        row = s.place(fill, corner := not fill and rng.random() < 0.8)
         if s.done: await s.load(row)
         else:                                                                                   # a start in the middle of a row: no register could be written
             for x in row:
                 if x: x.lack, x.bad, x.hi, x.next, x.end = 3, True, x.lo, x.lo, 0
         await s.clock(start=row)
+        if corner:                                                                              # a short row, often over before the last lane is looked at
+            s.stat["rows"] -= 1; s.stat["corners"] += 1
+            for _ in range(rng.choice([rng.randrange(NL + 2), rng.randrange(NL + 2, 60)])): await s.clock()
+            r = rng.random()
+            if r < 0.9: await s.clock(done=True)
+            elif r < 0.95: await s.clock(rst=True)
+            continue
         cut = rng.randrange(400) if rng.random() < 0.15 else None                              # a reset, or a start, in the middle of it
         t0 = s.t
         if fill:
