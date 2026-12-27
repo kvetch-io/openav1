@@ -46,6 +46,7 @@ filter chain's last rows: a small frame ends first and waits for it, a 4K frame 
 | 1024x128, eight tile columns, four engines of two tiles | the same | 163,106 | 163,107 |
 | `mf_small_8bit` and `inter2a_8bit`, 10 frames | each | 23,891 to 46,721 | 0 or 1 more |
 | the same, whole run with ten saves | load to load, host and saves included | 385,388 | 367,386 (-4.7 %) |
+| `te4_tall_8bit` (256x768), four tile columns, four engines of two tiles, 3 frames | pictures identical; frame 1's end taken from the simulation's time stamps | 574,014 / 722,395 / 274,920 | 0 / 1 / 1 more |
 | 4K, 10 bits (UEQSkaqrMZA frame 0, the shortest 4K frame we have), four engines | 11,602 clocks from the save's request to its end, 13,852 before | 1,583,562 | 1,583,562 |
 
 The clock that a frame loses is part B's: a record that finds its store empty is offered a clock later.
