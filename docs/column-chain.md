@@ -357,5 +357,5 @@ of the s70 plan (computed); beside the farthest memory V would need 3.19 of 3.03
 - The small stores (steps C to F) exist only as a model. B's own forecast was wrong once: -12 % for the split frame, because waits for the tile engine were counted as work that can overlap.
 - None of the 39 frames has restoration, super-resolution or block copy. Section 5 has three frames with restoration on their own times; the rest there is on borrowed ones, far too low.
 - Read costs of the strips are charged as an upper bound, with the card's controller. A chip's controller must group writes (docs/column-flush.md).
-- Self-guided restoration takes about 30 clocks a line of a segment today. Such frames are chain-limited now and stay so until K60-32.
+- The figures for self-guided units "today" are those of the first engine (about 30 clocks a line). K60-32 has replaced it: 4.6 to 4.8 clocks a line in luma, 6.4 to 6.8 in chroma (docs/sgr-rate.md, section 10).
 - With the small stores chain and reconstruction are closer together; the bank conflicts counted in section 7 are those of whole rows.
