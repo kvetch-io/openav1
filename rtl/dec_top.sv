@@ -57,6 +57,13 @@ module dec_top
     input  logic [CDF_AW-1:0] rb_addr,
     input  logic [$clog2(TE * TPE > 1 ? TE * TPE : 2)-1:0] rb_sel,   // the lane read back
     output logic [245:0]      rb_data,
+`ifndef SYNTHESIS
+    // the motion field written by a testbench (dec_top's inter benches, builds without the projection engine; tb/test_tile_syntax.py
+    // load_frame_state). Simulation only: the decoder's field comes from mf_project
+    input  logic              mf_we = 1'b0,
+    input  logic [MIW-2:0]    mf_wy8 = '0, mf_wx8 = '0,
+    input  mf_ent_t           mf_went = '0,
+`endif
     // inter frames: the previous segmentation map band (host-written in builds without the loader)
     input  logic              sp_we,
     input  logic [MIW-1:0]    sp_wrow,
@@ -326,7 +333,11 @@ module dec_top
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
                    .clk, .rst, .hdr, .ihdr, .eng_mask, .lane_order, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
                    .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_sel, .rb_data,
+`ifndef SYNTHESIS
+                   .mf_we(mf_we | pj_we), .mf_wy8(pj_we ? pj_wy8 : mf_wy8), .mf_wx8(pj_we ? pj_wx8 : mf_wx8), .mf_went(pj_we ? pj_went : mf_went), .mf_dst_dist,
+`else
                    .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_went(pj_went), .mf_dst_dist,
+`endif
                    .sp_we(sp_we_i), .sp_wrow(sp_wrow_i), .sp_wwc(sp_wwc_i), .sp_wdata(sp_wdata_i),
                    .tile_start, .tile_busy, .tile_done(ts_done), .err_golomb(ts_golomb), .err_ibc(ts_ibc),
                    .ev_valid, .ev_kind, .ev_sb_r, .ev_sb_c, .ev_blk, .ev_tx, .ev_pop, .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
