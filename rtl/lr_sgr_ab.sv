@@ -47,6 +47,10 @@ module lr_sgr_ab
             an = 26'(a_r) * (r1 ? 26'd9 : 26'd25);
             dd = 26'(d_r) * 26'(d_r);
             q1_p <= (an > dd) ? 24'(an - dd) : 24'd0;
+`ifndef SYNTHESIS
+            if (v_in && !rst && ((!bd10 && (box_a >> 21 != 0 || box_b >> 13 != 0)) || (an > dd && (an - dd) >> 24 != 0)))
+                $fatal(1, "lr_sgr_ab: box sums %0d, %0d are not those of a box of %0d-bit samples", box_a, box_b, bd);
+`endif
         end
         q1_b <= box_b; q1_s <= s; q1_r1 <= r1;
         // z = (p * s + 2^19) >> 20
@@ -54,6 +58,9 @@ module lr_sgr_ab
             logic [35:0] pz;
             pz = 36'(q1_p) * 36'(q1_s);
             q2_z <= 13'((37'(pz) + (37'd1 << 19)) >> 20);
+`ifndef SYNTHESIS
+            if (v1 && !rst && (37'(pz) + (37'd1 << 19)) >> 33 != 0) $fatal(1, "lr_sgr_ab: z of p %0d, s %0d needs more than 13 bits", q1_p, q1_s);
+`endif
         end
         q2_b <= q1_b; q2_r1 <= q1_r1;
         // a2 from the table, (256 - a2) * b
@@ -71,6 +78,9 @@ module lr_sgr_ab
             logic [31:0] m;
             m = 32'(q3_m1) * 32'(sgr_one_over_n(q3_r1 ? 2'd1 : 2'd2));
             b2 <= 18'((m + (32'd1 << 11)) >> 12);
+`ifndef SYNTHESIS
+            if (v3 && !rst && (m + (32'd1 << 11)) >> 30 != 0) $fatal(1, "lr_sgr_ab: b2 needs more than 18 bits");
+`endif
         end
         a2 <= q3_a2;
     end

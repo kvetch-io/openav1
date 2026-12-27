@@ -1,5 +1,5 @@
 // Loop restoration stage of the streaming filter chain (docs/filter-chain.md) for one plane, one superblock row (band)
-// at a time. Wiener units at a line a clock; self-guided units correct but slow (below); super-resolution is not
+// at a time. Wiener units at a line a clock; self-guided units at a few clocks a line (below); super-resolution is not
 // handled.
 //
 // In: the CDEF stage's output as cdef_stream sends it: line segments of 8 samples (4 in a horizontally subsampled
@@ -23,16 +23,15 @@
 // (the lines not yet sent): a band's output runs from three lines above its first input line to three above its last.
 // This relies on the picture's geometry: a band's input never ends on a stripe's last line or within three lines
 // after a stripe's first (CDEF's band ends 8 lines before a stripe boundary, 4 in a subsampled plane).
-// Self-guided units (correctness first): the same pushes, but the line's 14 samples go to a sequential engine
-// instead of the horizontal pass and the column waits for it. The engine keeps the last six lines; per line it
-// walks the 14 columns (five squares and the column sums of both radii a clock), slides the box sums over them and
-// sends the ten box positions x - 1 .. x + 8 through two lr_sgr_ab (one a pass); lr_sgr_f then gives the line three
-// above the newest from the three newest rows of a2 / b2. About 26 clocks a line. Between bands the six newest lines
-// are carried instead of the Wiener intermediates and pushed again at the column's start to rebuild the rows.
+// Self-guided units: the same pushes, but the line's 14 samples go to lr_sgr_eng instead of the horizontal pass. The first
+// four lines after a stripe's start only fill its window and go in one a clock; every later one completes a row of a2 / b2 and
+// takes sg_t clocks (SG1 and SG0 set it: docs/sgr-rate.md). At a stripe's or a column's end the next unit's parameters wait
+// until the last line is in the line filter. Between bands the six newest lines are carried instead of the Wiener
+// intermediates and pushed again at the column's start to rebuild the rows.
 // Out: line segments as they came in: first 4x4 column, line counted from the band's first line (negative above it).
 // Rate: one line a clock inside a column; a stripe boundary costs eight more (two unit reads, six extra lines), a
-// column one idle clock, and the arrival side six clocks a column and boundary for the copy. A self-guided line
-// takes about 26 clocks.
+// column one idle clock, and the arrival side six clocks a column and boundary for the copy. Self-guided units:
+// tb/test_lr_rate.py measures them.
 // The band's parameters are held from band_start to band_done.
 module lr_stream
   import syn_pkg::*;
@@ -40,6 +39,8 @@ module lr_stream
 #(
     parameter int LUMA = 1,                  // 0: a chroma plane's build: its Wiener filters have no outermost tap
     parameter int CW = 10,                   // log2 of the most 4x4 columns of the (luma) plane
+    parameter int SG1 = 1,                   // the self-guided engine's columns a clock, radius 1
+    parameter int SG0 = 1,                   // the same, radius 2
     parameter int SUB = 0                    // 1: the plane is always subsampled (ssx = 1): the carried lines are those of 4-sample segments
 ) (
     input  logic            clk,
@@ -186,7 +187,10 @@ module lr_stream
     logic [3:0]    g_set;
     logic [15:0]   g_xqd;
     logic [2:0]    g_rc;                     // carried line pushed again
-    logic          sg_busy, sg_done;         // the self-guided engine has a line
+    logic          sg_busy;                  // a self-guided line has not started in the line filter yet: the unit's parameters hold
+    logic [3:0]    sg_t, sg_w;               // clocks from a line that completes a row to the next line; those left
+    logic [2:0]    g_np;                     // self-guided lines pushed since the stripe's or the column's start, up to 4
+    logic          g_stop;                   // nothing is pushed in this clock
     logic [YW-1:0] g_y, g_y1;                // the next line of the band to push
     logic [1:0]    g_cnt;
     logic [3:0]    g_dr;
@@ -235,8 +239,8 @@ module lr_stream
         logic          wien;
         logic          sgr;                  // the line goes to the self-guided engine
         logic          rpl;                  // a carried line pushed again (self-guided): rebuilds the rows only
-        logic          par;                  // the line's parity in the plane; read when the line makes the engine give a
-                                             // line (the one three above it), so never from a seed or a carried line
+        logic          row;                  // self-guided: the fifth line since the start or a later one, so it completes the row two above it
+        logic          par;                  // the line's parity in the plane, and that row's
         logic [20:0]   vc;
         logic [3:0]    nv;                   // the segment's samples inside the plane
         logic [CW-1:0] col;
@@ -257,13 +261,15 @@ module lr_stream
             G_BPOST: is.v = 1'b1;
             default: ;
         endcase
-        if (sg_busy || out_hold) begin is.v = 1'b0; is.seed = 1'b0; is.rpl = 1'b0; end   // the column waits for the engine or for the taker
+        g_stop = sg_w != 4'd0 || out_hold;   // the column waits for the engine or for the taker
+        if (g_stop) begin is.v = 1'b0; is.seed = 1'b0; is.rpl = 1'b0; end
         is_endc = is.v && g_lastl && ((gst == G_LINE && !g_haspost) || ((gst == G_REP || gst == G_BOT || gst == G_BPOST) && g_cnt == 2'd2));
         is.first = is.v && g_new && !is.rpl;
         is.load = is.v && g_new && !is.rpl && !first_band;
         is.save = is_endc && !last_band;
         is.wien = g_wien;
         is.sgr = g_sgr;
+        is.row = g_sgr && g_np == 3'd4;
         is.vc = g_vc;
         is.nv = (g_col == c_w) ? 4'({1'b0, lw}) + 4'd1 : segw;
         is.col = g_col[CW-1:0];
@@ -271,25 +277,26 @@ module lr_stream
     end
     always_ff @(posedge clk) begin
         band_done <= 1'b0;
-        if (rst || band_start) begin gst <= G_IDLE; g_col <= '0; g_new <= 1'b0; g_cnt <= '0; g_dr <= '0; sg_busy <= 1'b0; end
-        else if (sg_busy) begin
-            if (sg_done) sg_busy <= 1'b0;
-        end else if (out_hold) begin
-            // the taker has no room: no line is pushed; the lines already past this point still come out
+        if (rst || band_start) begin gst <= G_IDLE; g_col <= '0; g_new <= 1'b0; g_cnt <= '0; g_dr <= '0; g_np <= '0; sg_w <= '0; end
+        else if (g_stop) begin
+            // no line is pushed; the lines already past this point still come out
+            if (sg_w != 4'd0) sg_w <= sg_w - 4'd1;
         end else begin
             if (is.v && !is.rpl) g_new <= 1'b0;
-            if (is.v && is.sgr) sg_busy <= 1'b1;
+            if (is.v && is.sgr) begin
+                if (is.row) sg_w <= sg_t - 4'd1; else g_np <= g_np + 3'd1;
+            end
             case (gst)
                 G_IDLE: if (act && g_col < n_seg) begin
                             if (a_col > g_col + (CW+1)'(1) || a_col == n_seg) begin g_y <= ya; g_new <= 1'b1; gst <= G_UNIT; end
-                        end else if (act && !band_done) begin gst <= G_DRAIN; g_dr <= 4'd0; end
+                        end else if (act && !band_done && !sg_busy) begin gst <= G_DRAIN; g_dr <= 4'd0; end
                 G_UNIT: gst <= G_UNIT2;                                           // the unit's address is out
-                G_UNIT2: begin
+                G_UNIT2: if (!sg_busy) begin                                      // the unit before has no line left that needs its parameters
                     g_wien <= en && (g_y < pl_h) && (lrr_rec.lr_type == 2'd1);
                     g_sgr <= en && (g_y < pl_h) && (lrr_rec.lr_type == 2'd2);
                     g_vc <= lrr_rec.wiener[0 +: 21]; g_hc <= lrr_rec.wiener[21 +: 21];
                     g_set <= lrr_rec.sgr_set; g_xqd <= lrr_rec.xqd;
-                    g_cnt <= 2'd0; g_rc <= 3'd0;
+                    g_cnt <= 2'd0; g_rc <= 3'd0; g_np <= 3'd0;
                     // a self-guided column that continues from the band above: its six carried lines first
                     gst <= (g_new && !first_band && en && (g_y < pl_h) && (lrr_rec.lr_type == 2'd2)) ? G_RPL : g_disp;
                 end
@@ -386,72 +393,21 @@ module lr_stream
 
     // ---------------------------------------------------------------- self-guided: the engine
     // 8 and 10 bits only: a self-guided unit in a 12-bit picture is fatal (12 bits leave the product, K60-247)
-    logic [139:0]  wl [6];                   // the last six lines (0 the newest), 14 samples each
-    tag_t          sgt;                      // the line in the engine
-    logic [95:0]   sg_raw;
-    logic          sg_col;                   // walking the columns
-    logic [3:0]    sg_i;
-    logic [12:0]   c5b, c3b;
-    logic [22:0]   c5a, c3a;
-    logic [12:0]   h5b [5], h3b [4];         // the last column sums (0 the newest)
-    logic [22:0]   h5a [5], h3a [4];
-    logic          h_pv, bx_v;               // a box position is complete in the column sums / in the box sums
-    logic [24:0]   bx5a, bx3a;
-    logic [14:0]   bx5b, bx3b;
-    logic [15:0]   sg_sp;
-    logic          ab_v;
-    logic [8:0]    ab_a0, ab_a1;
-    logic [17:0]   ab_b0, ab_b1;
-    logic [3:0]    ab_k;
-    logic [269:0]  abn [2];                  // the row being formed: [pass], position k at bits k * 27
-    logic [269:0]  abr [2][2];               // [pass][0 = the row before it, 1 = the one before that]
-    logic          fire_s, f_last;           // the engine's line gives one out; lr_sgr_f reads that one's last samples
-    assign sg_sp = sgr_params(g_set);
-    always_comb begin
-        c5b = '0; c5a = '0; c3b = '0; c3a = '0;
-        for (int r = 0; r < 5; r++) begin
-            logic [9:0] c; logic [19:0] q;
-            c = wl[r][sg_i * 10 +: 10]; q = 20'(c) * 20'(c);
-            c5b = c5b + 13'(c); c5a = c5a + 23'(q);
-            if (r >= 1 && r <= 3) begin c3b = c3b + 13'(c); c3a = c3a + 23'(q); end
-        end
-    end
-    always_ff @(posedge clk) begin
-        sg_done <= 1'b0;
-        if (p2.v && p2.sgr) begin                                  // a line arrives
-            wl[0] <= n4 == 2'd1 ? 140'(100'(px10(px2))) : px10(px2); for (int r = 1; r < 6; r++) wl[r] <= wl[r - 1];
-            sgt <= p2; sg_raw <= raw2;
-            sg_col <= 1'b1; sg_i <= 4'd0; ab_k <= 4'd0;
-        end
-        h_pv <= 1'b0;
-        if (sg_col) begin
-            h5b[0] <= c5b; h5a[0] <= c5a; h3b[0] <= c3b; h3a[0] <= c3a;
-            for (int k = 1; k < 5; k++) begin h5b[k] <= h5b[k - 1]; h5a[k] <= h5a[k - 1]; end
-            for (int k = 1; k < 4; k++) begin h3b[k] <= h3b[k - 1]; h3a[k] <= h3a[k - 1]; end
-            h_pv <= sg_i >= 4'd4;                                  // columns i - 4 .. i are in: the box of position i - 4
-            sg_i <= sg_i + 4'd1;
-            if (sg_i == 4'd13) sg_col <= 1'b0;
-        end
-        bx_v <= h_pv;
-        bx5b <= 15'(h5b[0]) + 15'(h5b[1]) + 15'(h5b[2]) + 15'(h5b[3]) + 15'(h5b[4]);
-        bx5a <= 25'(h5a[0]) + 25'(h5a[1]) + 25'(h5a[2]) + 25'(h5a[3]) + 25'(h5a[4]);
-        bx3b <= 15'(h3b[1]) + 15'(h3b[2]) + 15'(h3b[3]);           // radius 1: the three columns around the position
-        bx3a <= 25'(h3a[1]) + 25'(h3a[2]) + 25'(h3a[3]);
-        if (ab_v) begin
-            abn[0][ab_k * 27 +: 27] <= {ab_a0, ab_b0};
-            abn[1][ab_k * 27 +: 27] <= {ab_a1, ab_b1};
-            ab_k <= ab_k + 4'd1;
-            if (ab_k == 4'd9) sg_done <= 1'b1;
-        end
-        // the rows move on when lr_sgr_f has read the last samples of the line (the row being formed is not written before
-        // the next line has walked its first five columns), or with a line that gives nothing out
-        if (f_last || (sg_done && !fire_s)) for (int p = 0; p < 2; p++) begin abr[p][1] <= abr[p][0]; abr[p][0] <= abn[p]; end
-        if (rst) begin sg_col <= 1'b0; h_pv <= 1'b0; bx_v <= 1'b0; sg_done <= 1'b0; end
-    end
-    lr_sgr_ab u_ab0 (.clk, .rst, .v_in(bx_v), .bd(bit_depth), .r1(1'b0), .s(sgr_s(g_set, 1'b0)), .box_a(bx5a), .box_b(bx5b),
-                     .v_out(ab_v), .a2(ab_a0), .b2(ab_b0));
-    lr_sgr_ab u_ab1 (.clk, .rst, .v_in(bx_v), .bd(bit_depth), .r1(1'b1), .s(sgr_s(g_set, 1'b1)), .box_a(bx3a), .box_b(bx3b),
-                     .v_out(), .a2(ab_a1), .b2(ab_b1));
+    localparam int SGN = (SUB != 0) ? 4 : 8, SGPW = (SGN + 6) * 10;
+    logic [5:0][(SGN+6)*10-1:0] wl;          // the last six lines (0 the newest), SGN + 6 samples each
+    logic               fire_s;              // the line in p4 makes the engine give one out
+    logic               f_v;
+    logic [SGN*10-1:0]  f_out, f_raw;
+    typedef struct packed {
+        logic [CW-1:0] col;
+        logic [YW-1:0] y;
+    } stag_t;
+    stag_t              f_in, f_tag;
+    logic               sg_eng;
+    assign sg_busy = sg_eng || (p1.v && p1.sgr) || (p2.v && p2.sgr) || (p3.v && p3.sgr) || (p4.v && p4.sgr);
+    lr_sgr_eng #(.N(SGN), .C1(SG1), .C0(SG0), .L(2), .TW($bits(stag_t))) u_sg (.clk, .rst, .bd(bit_depth), .half(SUB == 0 && ssx), .row_t(sg_t),
+        .set(g_set), .xqd(g_xqd), .in_v(p2.v && p2.sgr), .in_row(p2.row), .in_par(p2.par), .in_px(SGPW'(px10(px2))), .win(wl),
+        .fire(fire_s), .fire_odd(!p4.par), .fire_raw(f_raw), .fire_nv(p4.nv), .fire_tag(f_in), .busy(sg_eng), .out_v(f_v), .out(f_out), .out_tag(f_tag));
 
     // ---------------------------------------------------------------- the last lines, vertical pass
     // carried between bands, per column: the six newest intermediate lines (16 bits hold them at every bit depth; a
@@ -461,9 +417,8 @@ module lr_stream
     // super-resolution fits the same frame memory)
     (* ram_style = "block" *) logic [CYW-1:0] cy_mem [1 << (CW - 1)];
     logic [CYW-1:0]     cy_wd;
-    tag_t               ev;                  // the line that enters the count: from the horizontal pass or the engine
-    logic               ev_v, sg_ev;
-    logic [95:0]        ev_raw;
+    tag_t               ev;                  // the line that enters the count
+    logic               ev_v;
     logic               cy_we;
     logic [SRW-1:0]     sr, sr_n;            // line j (0 the newest) at bits j * 128
     logic               sr_ld;               // the next line starts a column: its carried lines go into sr a clock ahead
@@ -473,36 +428,33 @@ module lr_stream
     logic               fire;
     logic [YW-1:0]      oy, oy_b;            // the line the vertical pass gives next
     always_comb begin
-        sg_ev = sg_done && !sgt.rpl;
-        ev = sg_ev ? sgt : p4;
-        ev_v = sg_ev || (p4.v && !p4.sgr);
-        ev_raw = sg_ev ? sg_raw : raw4;
+        ev = p4;
+        ev_v = p4.v && !p4.rpl;
         rs_b = ev.load ? cy_rs : rs;
         sr_n = {sr[SRW-129:0], h_out};
-        rs_n = {rs_b[RSW-97:0], ev_raw};
+        rs_n = {rs_b[RSW-97:0], raw4};
         // the carried lines go into sr a clock before the column's first line is there (K60-241): the line in p4 is then the
         // column before's last, which reads sr in this clock and whose own sr_n nobody would see. So lr_wiener_v reads
-        // registers, never the memory. (sr is the horizontal pass's alone: a self-guided column carries wl, its lines' rs
-        // comes with ev.)
+        // registers, never the memory. (sr is the horizontal pass's alone: a self-guided column carries wl.)
         sr_ld = p3.load && !p3.sgr;
         for (int r = 0; r < 6; r++) hv[r * 128 +: 128] = sr[(5 - r) * 128 +: 128];
         hv[6 * 128 +: 128] = h_out;
         fill_b = ev.load ? 3'd6 : fill;
         fill_n = ev.seed ? 3'd1 : (fill_b == 3'd7) ? 3'd7 : fill_b + 3'd1;
-        fire = ev_v && !sg_ev && (fill_n == 3'd7);
-        fire_s = sg_ev && (fill_n == 3'd7);
+        fire = ev_v && !ev.sgr && (fill_n == 3'd7);
+        fire_s = ev_v && ev.sgr && (fill_n == 3'd7);
         oy_b = ev.first ? (first_band ? YW'(0) : ya - YW'(3)) : oy;
         cy_we = ev_v && ev.save;
         cy_wd = '0;
         for (int j = 0; j < 3; j++) cy_wd[CYP + j * CRW +: CRW] = rs_n[j * 96 +: CRW];
         for (int j = 0; j < 6; j++)
-            if (sg_ev) cy_wd[j * CPW +: CPW] = wl[j][CPW-1:0];
+            if (ev.sgr) cy_wd[j * CPW +: CPW] = wl[j][CPW-1:0];
             else cy_wd[j * CIW +: CIW] = sr_n[j * 128 +: CIW];
     end
     always_ff @(posedge clk) begin
         if (cy_we) cy_mem[ev.col[CW-2:0]] <= cy_wd;
         if (gst == G_UNIT && g_new) cy_q <= cy_mem[g_col[CW-2:0]];
-        if (sr_ld) sr <= cy_sr; else if (ev_v) sr <= sr_n;
+        if (sr_ld) sr <= cy_sr; else if (ev_v && !ev.sgr) sr <= sr_n;
         if (ev_v) begin rs <= rs_n; fill <= fill_n; oy <= oy_b + YW'(fire || fire_s); end
         if (rst) fill <= 3'd0;
     end
@@ -524,39 +476,27 @@ module lr_stream
     logic            v_v;
     logic [95:0]     v_out;
     lr_wiener_v #(.LUMA(LUMA), .N(8)) u_v (.clk, .rst, .v_in(fire), .bd(bit_depth), .coef(p4.vc), .hv, .v_out(v_v), .out(v_out));
-    // self-guided: the line three above the engine's newest, from the rows of a2 / b2 above, of and below it. lr_sgr_f
-    // takes it in four beats after fire_s; what it reads is held for them (the rows and the parity from fire_s's own clock
-    // on, since it reads those a clock ahead): the rows above, the line's place and source
-    // samples (qs) and its parameters (the sequencer may be reading the next stripe's unit by then)
-    logic            f_v;
-    logic [79:0]     f_out, qs_px;
-    always_comb for (int i = 0; i < 8; i++) qs_px[i * 10 +: 10] = qs.raw[i * 12 +: 10];
-    otag_t           qs;
-    logic            s_odd, s_en0, s_en1;
-    logic [15:0]     s_xqd;
-    always_ff @(posedge clk) if (fire_s) begin
-        qs <= '{wien: 1'b1, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 96 +: 96]};
-        s_odd <= !sgt.par; s_en0 <= sg_sp[15:14] != 2'd0; s_en1 <= sg_sp[6:5] != 2'd0; s_xqd <= g_xqd;
-    end
-    lr_sgr_f #(.N(8)) u_f (.clk, .rst, .v_in(fire_s), .bd(bit_depth), .odd(fire_s ? !sgt.par : s_odd), .en0(s_en0), .en1(s_en1),
-                           .w0(s_xqd[7:0]), .w1(s_xqd[15:8]),
-                           .ab0_m(abr[0][1]), .ab0_c(abr[0][0]), .ab0_p(abn[0]), .ab1_m(abr[1][1]), .ab1_c(abr[1][0]), .ab1_p(abn[1]),
-                           .pix(qs_px), .last(f_last), .v_out(f_v), .out(f_out));
+    // self-guided: the line three above the newest goes into the engine's queue with its place and its source samples
+    assign f_in = '{col: ev.col, y: oy_b};
+    always_comb for (int i = 0; i < SGN; i++) f_raw[i * 10 +: 10] = rs_b[2 * 96 + i * 12 +: 10];
 
     // ---------------------------------------------------------------- out: the filtered samples inside the plane of a Wiener unit, else the source
-    otag_t q5, q6, qo;
+    otag_t q5, q6;
+    logic [95:0] f_l;
+    always_comb begin f_l = '0; for (int l = 0; l < SGN; l++) f_l[l * 12 +: 12] = 12'(f_out[l * 10 +: 10]); end
     always_ff @(posedge clk) begin
         q5 <= '{wien: ev.wien, nv: ev.nv, col: ev.col, y: oy_b, raw: rs_b[2 * 96 +: 96]};
         q6 <= q5;
     end
     always_comb begin
         out_valid = v_v || f_v;
-        qo = f_v ? qs : q6;                  // a self-guided line leaves seven clocks after fire_s, before any line pushed after it
         for (int l = 0; l < 8; l++)
-            out_line[l * 12 +: 12] = !(qo.wien && 4'(l) < qo.nv) ? qo.raw[l * 12 +: 12] : f_v ? 12'(f_out[l * 10 +: 10]) : v_out[l * 12 +: 12];
+            out_line[l * 12 +: 12] = !(q6.wien && 4'(l) < q6.nv) ? q6.raw[l * 12 +: 12] : v_out[l * 12 +: 12];
+        // a self-guided unit's line leaves before any line of the next unit: those start when it is in the line filter
+        if (f_v) out_line = f_l;
         out_n4 = n4;
-        out_col = ssx ? qo.col : CW'(qo.col << 1);
-        out_y = 9'(qo.y - y0);
+        out_col = ssx ? (f_v ? f_tag.col : q6.col) : CW'((f_v ? f_tag.col : q6.col) << 1);
+        out_y = 9'((f_v ? f_tag.y : q6.y) - y0);
     end
 `ifndef SYNTHESIS
     always_ff @(posedge clk) if (!rst) begin

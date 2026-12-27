@@ -23,6 +23,8 @@ import lr_model as lrm
 
 SBW = 9
 EDGE = os.environ.get("LS_EDGE") == "1"
+PLANES = [1, 2] if os.environ.get("LR_CHROMA") == "1" else [0, 1, 2]     # the 4:2:0 chroma build of lr_stream has 4-sample segments only
+HOLD = float(os.environ.get("LS_HOLD", "0"))                 # how often the taker raises out_hold
 EDGE_N = [0, 0]                                              # planes and units drawn so far
 
 
@@ -149,6 +151,19 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
                 else:
                     v |= rng.getrandbits(96) << (96 * i)       # never a line of the picture: must not be used
             dut.bl_rd.value = v
+    async def holds():                                       # the taker's hold, raised and dropped at random; counts the lines that still come out
+        n = 0; on = 0
+        while True:
+            await RisingEdge(dut.clk); await Timer(1, "ns")
+            if on:
+                n += int(dut.out_valid.value); stats["hold_lines_max"] = max(stats["hold_lines_max"], n); stats["hold_clocks"] += 1
+                on -= 1
+                if not on:
+                    dut.out_hold.value = 0
+            elif rng_h.random() < HOLD:
+                dut.out_hold.value = 1; on = rng_h.choice([1, 2, 3, 5, 8, 13, 40]); n = 0
+    rng_h = random.Random(p + sb_lines)
+    hd = cocotb.start_soon(holds()) if HOLD else None
     mon = cocotb.start_soon(monitor()); st = cocotb.start_soon(stores())
     async def send_blocks(row0p, nb, last_b, first_b, blocks, wgap):
         """a band of the deblock stage's blocks through the converter: blocks(c, r) gives block (column c, row r)"""
@@ -250,6 +265,9 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
                 seen[y][4 * c4 + k] += 1
         stats["lines"] += len(out)
     mon.cancel(); st.cancel()
+    if hd:
+        hd.cancel(); dut.out_hold.value = 0
+        assert stats["hold_lines_max"] <= 16, f"{stats['hold_lines_max']} lines after out_hold rose; fc_plane's OUT_SLACK is 16"
     missing = sum(1 for y in range(ch) for x in range(cw) if seen[y][x] != 1)
     assert missing == 0, f"{tag} plane {p} sb{sb_lines}: {missing} samples not sent out exactly once"
     stats["changed"] += sum(1 for y in range(ch) for x in range(cw) if post[p][y][x] != cdef[p][y][x])
@@ -278,7 +296,7 @@ async def lr_stream_vs_model(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
-    stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0)
+    stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0, hold_clocks=0, hold_lines_max=0)
     for it in range(iters):
         hdr, state, dbl, cdef, fmt = make_picture(rng)
         m = lrm.LoopRestoration(hdr, state, dbl, cdef)
@@ -287,6 +305,8 @@ async def lr_stream_vs_model(dut):
         dut.bit_depth.value = hdr.BitDepth
         await ClockCycles(dut.clk, 8)
         for p in range(hdr.NumPlanes):
+            if p not in PLANES:
+                continue
             for sb in (64, 128):
                 await one_plane(dut, hdr, state, dbl, cdef, post, p, sb, rng, tag, stats)
         stats["pictures"] += 1
