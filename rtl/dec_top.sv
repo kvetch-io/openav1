@@ -594,8 +594,9 @@ module dec_top
 `endif
     assign err = {pj_err, fsl_err, mem_err, mc_unsup, win_unsup, ts_ibc, ts_golomb};
 `ifndef SYNTHESIS
-    // dec_host starts no such frame (fmt_bad); a bench that does tests nothing the decoder has
-    always_ff @(posedge clk) if (!rst && (frame_start || tile_start) && hdr.bit_depth != 4'd8 && hdr.bit_depth != 4'd10)
+    // dec_host starts no such frame (fmt_bad); a bench that does tests nothing the decoder has. (Looked at with a tile: a bench
+    // may pulse frame_start before it loads the header.)
+    always_ff @(posedge clk) if (!rst && tile_start && hdr.bit_depth != 4'd8 && hdr.bit_depth != 4'd10)
         $fatal(1, "dec_top: a frame of %0d bits: 8 and 10 only (K60-247)", hdr.bit_depth);
 `endif
     always_ff @(posedge clk) begin
