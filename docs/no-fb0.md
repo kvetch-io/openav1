@@ -3,6 +3,8 @@
 _Design note, 2026-12-25, on commit 32dbc94, branch `k60-245-note`. The product's RTL is unchanged; the branch adds
 simulation-only checks._
 
+> **Built, 2026-12-27.** All five steps are done (section 5: "Steps 4 and 5 as built"). fb0 in the text before that is the decoder of 32dbc94.
+
 fb0 is the on-chip picture memory that reconstruction writes and reads back. `fc_rstore`, the filter chain's row store,
 receives the same writes. This note says who reads fb0, whether the row store can answer each of them, and how to get there.
 
@@ -222,7 +224,7 @@ Macro area at the assumption of docs/chip-layout.md (0.6 um2 a bit, 1,000 um2 a 
   other without waiting. A copy with rows from both takes the DRAM part first.
 - **Only the copy that reads an old row waits for it** (`rows_out` in `recon_top`), not the whole superblock row as in
   section 4's rule.
-- The chain pauses for a clock when the loader wants its bank (`bk_hold`).
+- The loader gets its bank and the chain asks again the next clock (`bk_hold`, for every read of reconstruction since K60-257, docs/column-chain.md section 7).
 
 Measured in simulation, card-like memory (`TS_AXI_LAT=32 TS_AXI_RATE=1.16`), pictures identical, no sample differs:
 
@@ -418,6 +420,124 @@ proven only by the `dec_host` suites**, and they need the streams below.
 | OBMC, inter-intra, wedge | `dec_host_inter`, `dec_inter` |
 | Superblock 128, several engines | `dec_host_te4`, `dec_host_lanes`, `dec_host_band`, `dec_host_census15` |
 | Block copy | `dec_host_inter_argon` (test47: pictures 52 wide, 180 high). **Too small.** Add `tb/vectors/ibc_b64.ivf` and `ibc_b128.ivf` of this study (512 x 768) and the tall Argon frames K60-243 runs |
+
+### Steps 4 and 5 as built (K60-256)
+
+**Reconstruction reads the row store only, and fb0 is not in the decoder any more.**
+
+- **What is left of fb0** is a simulation-only `frame_mem` in `dec_top`. Every answer of the row store is compared with it, sample by
+  sample; a difference stops the run. The `dec_top` benches read the unfiltered picture from it.
+- **It answers nothing.** A block copy from a row the store has lost comes from DRAM. In any build, asking the store for such a row stops
+  the run. The `dec_top` benches have no DRAM, so a stream with such copies runs through `dec_host`: Argon test8304 was the only one, and
+  is now in `dec_host_ibc`.
+- **`FRAME_WIN = 0` does not synthesise** any more; every other value builds the same decoder. A real yes/no switch would touch some
+  60 lines of `tools/nightly.sh` and the gate, and is left for later.
+- **The window's hold is gone.** For 64-line superblock rows it was `hold_rs` one clock later, for 128-line rows it was weaker. Block copies wait
+  for their DRAM rows themselves (step 3). Counter 55 (`H_fb0_window`) keeps its index and reads 0.
+- **Removed:** `frame_mem_uram_w`, `frame_mem_uram_pc`, their two unit suites, `frame_mem_uram`'s plane classes. fb2 still needs `clk2x`.
+
+**Clocks** (measured, `dec_host` as the chip but for `FBX=10 FBY=10 TPE=1`, card-like memory). Before is 7922405; step 4 is 200e226; step 5 is a80e6cc.
+
+| stream | frames | before → after step 4, 5 and the blend split |
+|---|---:|---|
+| `ibc_b64`, `ibc_b128` (block copy) | 2 | 168,123 and 271,422: the same |
+| OBMC, wedge, inter-intra, 10-bit masks | 12 | the same in every frame |
+| warp, 128-line segments, Argon test8854 | 10 | the same in every frame |
+| `te4_tall` (four tile engines) | 2 | the same in every frame |
+
+All 26 pictures are identical. The window's hold had cost 7 clocks in one frame of `te4_tall`; without it the other holds take them.
+
+One 4K frame with block copy (frame 0 of `try-allintra4-ibc1.ivf`, 23,331 copies, on 9da089f): picture identical, **8,503,030 clocks**, against
+8,529,835 with step 3 alone. The 26,805 clocks are all in the copies' wait for a row to reach DRAM. The window's hold was 0 in the older run, so they come
+from other changes between the two commits (probably the flush; not traced).
+
+**FPGA** (measured, 4K, U250 part; before: the decoder's synthesis in image b32, ca21e6b; after: out of context, a80e6cc)
+
+| | before | after |
+|---|---:|---:|
+| UltraRAM | 450 | 210 |
+| block RAM tiles | 1,399.5 | 1,399.5 |
+
+The store is block RAM (256 RAMB36 and 768 RAMB18). Its timing is met after synthesis; it has not been placed.
+
+**Memory and gates of the whole decoder** (Nangate45 synthesis, 4K; before is ca21e6b, batch 32's image; after is 75362db)
+
+| SRAM, Mbit | before | after | |
+|---|---:|---:|---|
+| fb0 | 70.78 | 0 | this ticket |
+| fb2, the filtered picture's window | 42.47 | 42.47 | |
+| `fc_rstore` | 18.87 | 18.87 | |
+| tile engines | 11.00 | 11.00 | |
+| the rest | 17.18 | 17.18 | |
+| **total** | **160.30** | **89.52** | |
+
+Logic went from 7.429 to 7.059 M NAND2 and from 369,545 to 333,153 flip-flops. fb0's own logic was about 364 kNAND2 and
+36,384 flip-flops (its eight memories synthesised alone). The slowest path of the decoder needs 2.368 ns, 2.301 before. It is in the inverse transform,
+whose RTL is the same; probably the mapping.
+
+### The crossing from the row store to reconstruction (K60-256)
+
+The store is far from reconstruction on the chip. [chip-floorplan.md](chip-floorplan.md) gives this crossing 0.94 ns.
+
+**Measured** (Nangate45, block synthesis of `rc_rs_top`, no wires, two cell numberings, a80e6cc's RTL)
+
+| from the store's memories to | endpoints | needs, memory delay by size |
+|---|---:|---:|
+| the OBMC and inter-intra blend | 48 | 1.99 / 2.06 ns |
+| the intra edges (`ipred`'s input registers, last above sample) | 72 | 1.27 / 1.27 ns |
+| block copy loader | 192 | 0.75 / 0.75 ns |
+| CfL, residual add | 384 | 0.69 / 0.69 ns |
+
+- With every memory at 0.305 ns the blend needs 1.89 / 1.95 ns (1.974 for the store of K60-254).
+- The clock after the blend, which writes the result, had 0.28 ns of logic to the store and 0.48 to `edge_line`.
+
+**Assumed** (the floorplan): 5.0 mm of wire at 0.14 ns/mm with 20 % detour = 0.84 ns, and 0.10 ns for skew. 4.1 of the 5.0 mm lie inside the
+store's own array. The whole decoder was expected to need about 0.13 ns more than the block. Together 3.13 ns, over the 3.03 of 330 MHz.
+
+**Built: the blend's last addition moved into the write clock** (75362db). Sum and carry are registered instead of the result.
+
+- *Clocks:* none. The result is written in the same clock.
+- *Hold:* the write is never stalled (`ob_wr_v` is up for one clock). The two registers load under the old register's condition, and
+  simulation compares them with that register in every clock.
+- *The arithmetic alone* (small tops, measured): 1.35 ns in the read clock before; 0.63 ns there and 0.76 ns in the write clock now. 8,676 and
+  8,657 NAND2, 272 and 400 flip-flops.
+- Registering the product instead leaves 1.14 ns in the read clock and costs 780 NAND2.
+
+**Measured with the split** (the same block synthesis, memory delay by size, no wires, two cell numberings)
+
+| | before | after |
+|---|---:|---:|
+| store's memories to the blend | 1.99 / 2.06 ns | 1.23 / 1.23 ns |
+| with 0.94 ns for the crossing and the 0.13 ns above (computed) | 3.13 ns | 2.30 ns |
+| `recon_top` alone, needed (`chip_check`) | 2.25 / 2.30 ns | 2.29 / 2.29 ns |
+| `recon_top`, kNAND2 / flip-flops | 2,409 / 97,443 | 2,408 / 97,523 |
+
+The intra edges now need the most of all readers, 1.27 ns, or 2.34 ns with the same two additions.
+
+**In the whole decoder** (75362db, these paths timed alone, no wires): the store's memories to reconstruction need 1.24 ns with memory delay by size (1.13 with
+every memory the same), against 1.23 (1.13) in the block. So the 0.13 ns added above for the whole decoder does not appear, and with the crossing it is
+2.18 ns. The writes from reconstruction reach the store after 1.34 ns.
+
+**Pictures and clocks of the split** (75362db against a80e6cc): 42 frames of eight streams, the same in every frame. Groups of four samples
+blended in the seven that have such blends:
+
+| | OBMC above | OBMC left | inter-intra DC | V | H | smooth | wedge |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 8 bit | 608 | 752 | 24 | 336 | 504 | 168 | 1,416 |
+| 10 bit | 7,264 | 10,376 | 456 | 528 | 816 | 192 | 2,136 |
+
+**Planted fault** (`+sh_fault=9`, the carry dropped): the comparison in `recon_top` stops the run at the first blend. With that comparison off, the
+picture comparison catches it in the OBMC, the inter-intra and the 10-bit masks stream.
+
+**What it was compared with**
+
+| option | clocks | effect | |
+|---|---|---|---|
+| a register for every reader | one a transform block: 0.7 to 2.0 % of seven small frames (blocks counted, one clock each assumed) | crossing alone in a clock | not needed: the others already register the answer |
+| the address a clock earlier | none for the add at best | the address would cross and reach the memory in one clock, about 3 ns (estimate) | moves the problem; edges would be read before the last block's samples are written |
+| the store beside reconstruction | none | at most 0.15 ns (0.9 mm outside the array) | not enough by itself |
+
+The store's port is unchanged: the answer still comes two clocks after the request. A column read (K60-274) can be added to it as before.
 
 ## 6. What could make it a bad idea
 

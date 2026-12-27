@@ -5,7 +5,7 @@
 //                 of 4 samples containing x: lane l = sample at {x[FBX-1:2], l}), registered twice, 2-cycle latency (as the UltraRAM version since 2026-10-31)
 //   write port i: we[i] with w_be[i] lane enables writes lane l of w_data[i] to {w_x[FBX-1:2], l}; a single-sample
 //                 write is one enabled lane (the frame_mem_w1 helper below builds be/data from x and a sample)
-// Ports 16 samples wide (K60-139), as frame_mem_uram_w has them: read port i with r16[i] also answers rdata16[i],
+// Ports 16 samples wide (K60-139), for reconstruction's runs of 16: read port i with r16[i] also answers rdata16[i],
 // the 16 samples of r_x's aligned run (lane l = sample at {x[FBX-1:4], l}); write port i with w16[i] writes the
 // aligned run of 16 at w_x from w_data16[i] with one enable a sample (w_be16[i]) and ignores its w_be / w_data.
 // The three inputs default to 0: an instance that does not name them is the memory it always was.

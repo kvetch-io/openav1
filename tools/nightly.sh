@@ -176,10 +176,9 @@ run lf_stream_short    OK_NEED=filtered:70000 TS_SEEDS=2,3,7,20,47 TS_W=192 TS_H
 run lf_stage_short     OK_NEED=filtered:12000 TS_SEEDS=2,3,7,20 TS_W=176 TS_H=136 python tb/runner.py lf_stage_tb_top test_lf_stage
 run lf_stage_unit      OK_NEED=filtered:25000 TS_SEEDS=2,3,7,20,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_stage_tb_top test_lf_stage   # mi_store + lf_feed + lf_edge + lf_stream vs lf_model: the deblock stage with nothing supplied but what the decoder has
 run cdef_dir_unit      OK_NEED=blocks:4000,var0:300 python tb/runner.py cdef_dir         # the CDEF direction search of the streaming chain vs cdef_model
-# the frame memories against a Python picture (tb/test_frame_mem_uram.py): the double-pumped UltraRAM with the chroma lane's ports,
-# the same in four column-phase banks with ports 16 samples wide (K60-139), and the simulation model with the same wide ports
-run frame_mem_pc_unit  FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=1 python tb/runner.py frame_mem_uram_pc test_frame_mem_uram
-run frame_mem_w_unit   FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=2 python tb/runner.py frame_mem_uram_w test_frame_mem_uram
+# the frame memories against a Python picture (tb/test_frame_mem_uram.py): the double-pumped UltraRAM
+# of the final picture, and the simulation model with its ports 16 samples wide (K60-139)
+run frame_mem_unit     FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=1 python tb/runner.py frame_mem_uram test_frame_mem_uram
 run frame_mem_model    FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=3 python tb/runner.py frame_mem test_frame_mem_uram
 run cdef_stream_unit   OK_NEED=changed:90000,chroma_runs:8 TS_IVF="$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf" python tb/runner.py cdef_stream   # the streaming CDEF stage (luma) vs cdef_model, band by band
 run cdef_stream_inter  OK_NEED=changed:140000,skipped8:900 TS_CDEF_VEC="$PWD/tb/vectors/cdef_stream_inter" python tb/runner.py cdef_stream   # six inter frames of our own streams (tools/gen_filter_vectors.py): unfiltered blocks
@@ -334,16 +333,18 @@ run dec_host_gen_pk10  TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 PK10=1 
 run dec_host_inter_bd10_pk10_rch2_unroll TS_NEED=bd10:11,inter:9,obmc:9,compound:31,wedge:8,diffwtd:4,distance:7 PK10=1 RCH2=1 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf,$ARGON/test1493.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_pk10 TS_NEED=inter:8,obmc:35,restored:15 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # git's list, not the directory's: a stream that is gone from the disk is a missing input, not a shorter corpus
-IVFS=$(git ls-files 'streams/synth/*.ivf' 'streams/synth2/*.ivf' | sed "s#^#$PWD/#" | paste -sd,)
+# (big_sb128_tiles has two tile columns: dec_host_tilecols)
+IVFS=$(git ls-files 'streams/synth/*.ivf' 'streams/synth2/*.ivf' | grep -v big_sb128_tiles | sed "s#^#$PWD/#" | paste -sd,)
 # the corpus, model-free: the RTL alone decodes every stream and its final picture (fb2) is compared with dav1d's
 runsh corpus_full_rtl  TS_NEED=palette:300,cfl:130,filter_intra:1300,tx64:160,qmatrix:2500,bd10:6,wiener:25,sgr:6,cdef:300 SHARDS=8 TS_NOMODEL=1 TS_IVF="$IVFS" python tb/runner.py dec_top
 # Argon feature streams (intra block copy, super-resolution, re-shown frames)
 # test5297 (eight intra frames, 2048 x 72 bd10) took 6,057 s in one process (2026-11-26): four frame ranges.
-# test8304 (seven intra frames) and test5366 (five) took 3,241 s and 3,153 s (nightly-main-dacf14a, 2026-11-27): two
-# ranges each, cut where the shared frame is cheap (test8304 frame 3: 44 s; test5366 frame 2: 731 s, the even split)
-AIVFS=$(for s in 4592 60 5644 6617 7463; do echo -n "$ARGON/test$s.obu,"; done
+# test5366 (five intra frames) took 3,153 s (nightly-main-dacf14a, 2026-11-27): two ranges, cut at the even split (frame 2: 731 s).
+# The set's streams with several tile columns are in dec_host_tilecols (5644, 7463) and dec_host_ibc (8304: a block copy in its frame 2 reads rows only the
+# DRAM still has, and dec_top alone has none)
+AIVFS=$(for s in 4592 60 6617; do echo -n "$ARGON/test$s.obu,"; done
         echo -n "$ARGON/test5297.obu@0-2,$ARGON/test5297.obu@2-4,$ARGON/test5297.obu@4-6,$ARGON/test5297.obu@6-,"
-        echo -n "$ARGON/test8304.obu@0-3,$ARGON/test8304.obu@3-,$ARGON/test5366.obu@0-2,$ARGON/test5366.obu@2-")
+        echo -n "$ARGON/test5366.obu@0-2,$ARGON/test5366.obu@2-")
 runsh argon_features   TS_NEED=ibc:9000,ibc_half:150,superres:2,reshown:1 SHARDS=8 TS_NOMODEL=1 FBX=12 FBY=9 TS_IVF="$AIVFS" python tb/runner.py dec_top
 # inter frames through the RTL tile syntax vs the model (the frame sequence: inherited CDFs, segmentation map, motion field)
 # test8854: the one suite stream with a far warp sample (blk_syntax ls_z; tools/warp_census.py, K60-192): the record's
@@ -381,18 +382,24 @@ run lf_edge_argon      OK_NEED=on:1100 TS_IVF="$ARGON/test10963.obu,$ARGON/test1
 run dec_inter_argon    TS_NEED=inter_blocks:25,bd10:4,tile_cols:1 FBX=12 FBY=9 TS_STAGE=recon TS_IVF="$ARGON/test10046.obu" python tb/runner.py dec_top test_dec_inter
 # inter frames through the WHOLE pipeline (deblocking with the inter ref / mode deltas and the skipped-inter edge rule,
 # CDEF, super-resolution, loop restoration): the corpus runs stop at recon, which hid two gaps in the deblocking filter until 2026-10-20
-run dec_inter_lr       TS_NEED=superres:2,inter:5,obmc:60,restored:6,cdef:40,deblock:11 FBX=12 FBY=12 TS_STAGE=lr TS_IVF="$ARGON/test47.obu,$ARGON/test6491.obu,$ARGON/test11.obu" python tb/runner.py dec_top test_dec_inter
+run dec_inter_lr       TS_NEED=inter:1,deblock:1 FBX=12 FBY=12 TS_STAGE=lr TS_IVF="$ARGON/test47.obu" python tb/runner.py dec_top test_dec_inter
+# the streams with two to four tile columns that corpus_full_rtl, argon_features and dec_inter_lr decoded one column after the other, top to bottom,
+# with one engine and memory for the whole picture, until 2026-12-26 (K60-257): the engines side by side, in raster order, on the chip's form of the
+# decoder. test8304 (block copy, two tile rows) is in dec_host_ibc; test11: five super-res frames; test5644, test7463: super-res. TS_REF_CHECK: the pictures of
+# every stream also against dav1d's (refout), test6491 and test11 against the Argon set's md5 (tb/ref_pics.py), since the RTL is compared with our model
+runsh dec_host_tilecols SHARDS=3 TS_REF_CHECK=1 TE=4 SB128=1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_RING=8 NBQ=4 FBX=11 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/synth2/big_sb128_tiles_8bit.ivf,$ARGON/test6491.obu,$ARGON/test5644.obu,$ARGON/test7463.obu,$ARGON/test11.obu" python tb/runner.py dec_host test_dec_host_inter
 # Argon inter streams through dec_host's RING build: test5439 local warp and Wiener (AV1-27), test47 multi-tile rows, test6641 / test8854 CDEF + LR (test11 is sb128: model
 # only there). None of the three has a super-res frame (read from their headers 2026-12-24; this line said they had until then)
 run dec_host_inter_argon TS_NEED=tile_rows:11,cdef:20,restored:10,obmc:8,scaled:80,local_warp:40,wiener:3 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu,$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
 # intra block copy (K60-254): one 512x768 frame each with 64x64 and with 128x128 superblocks, tall enough that the copies
 # reach rows the filter chain is reading or the row store no longer has (the Argon streams above are a few rows tall)
 # Argon since 2026-12-26: test8010 (mono, many copies), test4592 and test1583 (half-sample chroma, sources on the chip and in DRAM),
+# test8304 (128-pixel superblocks, 2,070 copies in frame 2, some from rows only the DRAM still has),
 # frame 5 of test5843_56, its only one with block copy (from chroma columns 0 and 1, where ibc_fetch starts left of the picture). The streams and what each must bring are
 # one list: a stream without its copies fails, so a run with none cannot pass (dec_host_inter_ibc, until then, had not one copy).
 # ERR is read as 0 behind every frame, so these copies are also the proof that ibc_valid refuses no valid one (AV1-21)
-IBC_NEED="$PWD/tb/vectors/ibc_b64.ivf:copies,$PWD/tb/vectors/ibc_b128.ivf:copies,$ARGON/test8010.obu:copies,$ARGON/test4592.obu:half,$ARGON/test1583.obu:half+x0,$ARGON/test5843_56.obu@5:half+x0+x1"
-runsh dec_host_ibc     SHARDS=4 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_NEED_IBC="$(sed -E 's|[^,]*/||g' <<< "$IBC_NEED")" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
+IBC_NEED="$PWD/tb/vectors/ibc_b64.ivf:copies,$PWD/tb/vectors/ibc_b128.ivf:copies,$ARGON/test8010.obu:copies,$ARGON/test4592.obu:half,$ARGON/test1583.obu:half+x0,$ARGON/test8304.obu:half+x0+x1,$ARGON/test5843_56.obu@5:half+x0+x1"
+runsh dec_host_ibc     SHARDS=4 TS_REF_CHECK=test8304.obu HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_NEED_IBC="$(sed -E 's|[^,]*/||g' <<< "$IBC_NEED")" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_argon_unroll TS_NEED=tile_rows:11,cdef:20,restored:10,obmc:8,scaled:80,local_warp:40,wiener:3 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu,$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
 # inter frames that read flushed super-res pictures: no suite had one until 2026-12-24 (BUG-72: the bench's model upscaled such a
 # reference twice). test8776 frames 5 (91 -> 181, 10 bit packed) and 6 (two tile columns); test8899 frames

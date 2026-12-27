@@ -115,6 +115,8 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
 
 ### 2 and 5. `fb0`: the picture reconstruction writes and reads, 70.8 Mbit
 
+> **Built (K60-256, 2026-12-27): step 5, straight from five rows to none; step 2 is void.** See [no-fb0.md](no-fb0.md). The text below is of before.
+
 - **Holds:** five rows of 128 lines x 4096 samples, 4:2:0, in 72-bit words of four samples.
 - **Why this size:** docs/picture-memory.md gives "3 + CDEF + LR". It was sized for the frame-wide filter stages, which
   read this ring. They are gone; the chain now reads its own row store. **Reconstruction is the only user left.**
