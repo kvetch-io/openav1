@@ -71,9 +71,9 @@ module tile_syntax
     input  logic              sb_hold,         // the superblock at sb_r_o may not start yet (its band of the motion field or segment map is not in)
     output logic              sb_start_o,      // superblock start (for the reconstruction stage's BlockDecoded flags)
     output logic [MIW-1:0]       sb_r_o, sb_c_o,
-    output logic              blk_info,        // blk_rec valid, before the block's transform blocks
+    output logic              blk_info,        // the block record's first half is on blk_half, the second in the clock after; before the block's transform blocks
     output logic              blk_done,
-    output blk_rec_t          blk_rec,
+    output logic [BREC_H-1:0] blk_half,
     output logic              tx_done,
     output tx_rec_t           tx_rec,
     input  logic              tx_ack,
@@ -256,6 +256,11 @@ module tile_syntax
     end else begin : g_nobands
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
+    // The record is blk_syntax's register, written in S_RBC alone, in the clock before blk_info. The next S_RBC is at least three clocks
+    // behind blk_info (a block has a transform record, posted from S_RES_TX or later, and starts in S_IDLE; 20 is the least
+    // seen), so the second half always has its clock and the register stands still for it.
+    blk_rec_t blk_rec;
+    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : BREC_H'(blk_rec[BREC_W-BREC_H-1:0]);
     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
                       .blk_info, .blk_done, .blk_rec, .err_ibc, .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
@@ -482,6 +487,11 @@ module tile_syntax
         ck_w <= !rst && tx_done && !tx_ack; ck_tx <= tx_rec; ck_blk <= blk_rec;
         if (ck_w && !rst && (!tx_done || tx_rec != ck_tx || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a record changed before it was taken");
         if (!rst && blk_info && tx_done) $fatal(1, "tile_syntax %m: a block record beside the transform record of the block before");
+    end
+    logic ck_h;                                              // the clock of the record's second half
+    always_ff @(posedge clk) begin
+        ck_h <= !rst && blk_info;
+        if (!rst && ck_h && (blk_info || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a block record changed between its halves");
     end
     initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_syntax: TPE %0d: 1 or 2", TPE);
 `endif

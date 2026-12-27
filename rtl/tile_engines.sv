@@ -132,7 +132,11 @@ module tile_engines
     logic [TE-1:0] e_sb_start, e_blk_info;
     logic [MIW-1:0] e_sb_r [TE], e_sb_c [TE];
     logic [TE-1:0] e_sb_hold;
-    blk_rec_t    e_blk_rec [TE];
+    logic [BREC_H-1:0] e_blk_half [TE];                       // a block record in two clocks, from e_blk_info's on
+    logic [TE-1:0] e_pal;                                     // with e_blk_info: a palette block
+`ifndef SYNTHESIS
+    blk_rec_t    e_blk_rec [TE];                              // the engines' whole records, for the benches and the checks
+`endif
     tx_rec_t     e_tx_rec [TE];
     lr_rec_t     e_lr_rec [TE];
     logic [30:0] e_cq_data [TE];
@@ -243,15 +247,28 @@ module tile_engines
             .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
             .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist, .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .err_golomb(e_golomb[e]), .err_ibc(e_ibc[e]),
-            .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_rec(e_blk_rec[e]),
+            .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_half(e_blk_half[e]),
             .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_done(e_lr_done[e]), .lr_rec(e_lr_rec[e]),
             .cq_pop(e_cq_pop[e]), .cq_data(e_cq_data[e]), .cq_count(e_cq_count[e]), .cq_wait(e_cq_wait[e]),
             .pal_hold(e_pal_hold[e]), .blk_ack(e_blk_ack[e]), .pm_slot(pm_slot[e]), .pm_plane, .pm_x, .pm_y, .pm_idx(e_pm_idx[e]));
         ev_store #(.EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_es (
                       .clk, .rst, .flush(e_start[e]), .sb_start(e_sb_start[e]), .sb_r(e_sb_r[e]), .sb_c(e_sb_c[e]),
-                      .blk_info(e_blk_info[e]), .blk_rec(e_blk_rec[e]), .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]),
+                      .blk_info(e_blk_info[e]), .blk_half(e_blk_half[e]), .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]),
                       .out_valid(s_valid[e]), .out_kind(s_kind[e]), .out_sb_r(s_sb_r[e]), .out_sb_c(s_sb_c[e]), .out_blk(s_blk[e]), .out_tx(s_tx[e]),
                       .out_ready(s_ready[e]), .any(s_any[e]), .ev_count(s_ev_count[e]), .br_count(s_br_count[e]));
+        blk_rec_t first;                                     // its first half (the rest reads 0)
+        assign first = blk_rec_t'({e_blk_half[e], (BREC_W - BREC_H)'(0)});
+        assign e_pal[e] = (first.pal_y != 4'd0) || (first.pal_uv != 4'd0);
+`ifndef SYNTHESIS
+        assign e_blk_rec[e] = u_ts.blk_rec;
+        // what the event store holds of the last record is the engine's record
+        logic ck_h, ck_v;
+        always_ff @(posedge clk) begin
+            ck_h <= !rst && !e_start[e] && e_blk_info[e]; ck_v <= !rst && !e_start[e] && ck_h;
+            if (!rst && e_blk_info[e] && e_pal[e] != (e_blk_rec[e].pal_y != 4'd0 || e_blk_rec[e].pal_uv != 4'd0)) $fatal(1, "tile_engines: engine %0d: palette sizes not in the block record's first half", e);
+            if (!rst && ck_v && {u_es.u_br0.g_b.mem[u_es.bwp - 1'b1], u_es.u_br1.g_b.mem[u_es.bwp - 1'b1]} != e_blk_rec[e]) $fatal(1, "tile_engines: engine %0d: the stored block record is not the engine's", e);
+        end
+`endif
         assign q_any[e] = h_valid[e] || s_any[e];
         rec_fifo #(.NBQ(NBQ)) u_q (.clk, .rst, .flush(e_start[e]), .in_valid(s_valid[e]), .in_kind(s_kind[e]), .in_tile(s_tile), .in_sb_r(s_sb_r[e]), .in_sb_c(s_sb_c[e]),
                       .in_blk(s_blk[e]), .in_tx(s_tx[e]), .in_ready(s_ready[e]),
@@ -518,7 +535,7 @@ module tile_engines
             if (rst || e_start[e]) begin
                 pm_made[e] <= '0; pm_seen[e] <= '0; pm_rel[e] <= '0; pm_hpal[e] <= 1'b0; pm_slot[e] <= '0;
             end else begin
-                if (e_blk_info[e] && (e_blk_rec[e].pal_y != 4'd0 || e_blk_rec[e].pal_uv != 4'd0)) pm_made[e] <= pm_made[e] + 3'd1;
+                if (e_blk_info[e] && e_pal[e]) pm_made[e] <= pm_made[e] + 3'd1;
                 if (h_pop[e] && h_kind[e] == 2'd1) begin
                     pm_hpal[e] <= (h_blk[e].pal_y != 4'd0) || (h_blk[e].pal_uv != 4'd0);
                     if (h_blk[e].pal_y != 4'd0 || h_blk[e].pal_uv != 4'd0) pm_seen[e] <= pm_seen[e] + 3'd1;
