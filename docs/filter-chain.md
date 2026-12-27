@@ -4,11 +4,10 @@ Status: **built, and since 2026-11-18 the decoder's only filter path.** The firs
 this is the proposal of 2026-11-13 and the build log, as written at the time: "not built", "not in the decoder" and the
 FPGA figures there are of those days.
 
-## As it is now (2026-12-25, commit 32dbc94)
+## As it is now (2026-12-27; figures of 2026-12-25, commit 32dbc94)
 
 ```
-reconstruction -> fb0 (ring of 5 superblock rows; only reconstruction reads it)
-              \-> fc_rstore (mirror of the same writes)
+reconstruction -> fc_rstore (the row store: 4 superblock rows of 64 lines or 2 of 128; reconstruction reads it back too)
                     -> fc_top: one fc_plane for each of Y, U, V
                          deblocking (lf_feed, lf_stream) -> CDEF (cdef_stream) -> super-resolution (sr_stream)
                          -> loop restoration (lr_stream; stripe borders in lr_bconv, sr_stream, lr_bstore)
@@ -24,8 +23,8 @@ reconstruction -> fb0 (ring of 5 superblock rows; only reconstruction reads it)
   layout, `tools/chip_figures.py`). It was 3,705 k before the work in [filter-chain-gates.md](filter-chain-gates.md).
 - On light frames the chain set the floor: about 1.50 M clocks a 2160p frame, paced by luma CDEF (read on an image
   of 2026-12-07, not repeated).
-- What the plan below hoped for and did not get: fb0 was not replaced by the row store, and fb2 is still there. Removing
-  fb0 is part of the memory plan ([datasheet.md](datasheet.md)).
+- What the plan below hoped for and did not get at once: the row store replaced fb0 only with K60-256 ([no-fb0.md](no-fb0.md)), and fb2 is
+  still there.
 
 # The proposal (2026-11-13) and the build log
 

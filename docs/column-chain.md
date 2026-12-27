@@ -1,0 +1,277 @@
+# The filter chain by superblock columns (K60-257, step 7 of docs/chip-memory-size.md)
+
+_Design on paper, 2026-12-26, branch `k60-257-chain`, on RTL 2ac5016 (contains batch 30). No product RTL. Decided before: strips of 512 luma
+samples, 10 usable superblocks, no split beats, on the new flush engine (docs/column-flush.md, docs/picture-flush.md)._
+
+**Measured** = simulation of the RTL. **Read** = from the RTL. **Computed**, **modelled** (`tools/chain_model.py`), **assumed** as they say.
+"Superblock" is 128 x 128 here; a store holds four times as many of 64 x 64. r, c = superblock row and column, i = its number in raster order.
+
+## Result
+
+**Go, step by step: build A and B, measure B on whole 4K frames, then decide on the small stores.** The schedule costs no speed in any of the 39 frames
+modelled: -2.14 % clocks over four 4K frames with measured chain times (worst frame -0.94 %), -0.71 % over 35 older logs (worst -0.04 %). Both are against
+rows **with** the new flush engine. **None of the 39 uses restoration**, so step B needs a 4K frame that does. The schedule takes 39.6 Mbit off the chip (computed). The gain is modelled, and too small to be the reason; the memory is.
+
+1. **As the product runs it, reconstruction works in raster order over the whole picture width, whatever the tiles.** So the chain can follow it column by
+   column and has nothing to wait for at a tile edge. Some of our own benches decode tile columns in turn; they must change first (section 2).
+2. **The chain needs little change.** Its stages already take a band column by column with valid / ready between them. New are: a gate at its
+   input, a gate at its output, and superblock counters in place of row counters.
+3. **Memory: 31.4 Mbit instead of the guessed 29**, from 71.0 (computed, two tiles an engine; the 29 counted one, which is 1.6 of the difference). 5.3 of it
+   are line stores as wide as the picture.
+4. **Four things the short plan had missed**, each with an answer below: the strips are shifted up by 19 lines; the picture's last band is higher than a slot;
+   block-copy frames would deadlock on that shift; reconstruction may start a block of the next superblock before any hold sees it.
+
+## 1. What each filter reads, and how far it lags
+
+Read from `lf_stream`, `cdef_stream`, `sr_stream`, `lr_stream`. Reach in samples of the plane; "col" is a column of 4x4 blocks.
+
+| stage | left | right | above | below | side information |
+|---|---|---|---|---|---|
+| Deblocking, luma | reads 7, changes 6 | the same | 7 / 6 | 7 / 6 | level, size, skip, reference of the block itself; the left and upper neighbour's as 8 bits |
+| Deblocking, chroma | 3 / 2 | 3 / 2 | 3 / 2 | 3 / 2 | the same, at the odd luma row and column |
+| CDEF, both | 2 | 2 | 2 | 2 | skip flags of the 8x8 block, `cdef_idx` of its 64x64; chroma: luma's direction and decision |
+| Super-resolution | 3 to 4 | 4 | 0 | 0 | none |
+| Restoration, both | 3 | 3 | 3 (deblocked lines at a stripe edge) | 3 (the same) | the record of the unit the column is in |
+
+**No stage reads side information of the superblock to the right.** Only samples are read there. So superblock (r, c) can be filtered as far as its samples go
+once it is complete, and its last columns follow when (r, c + 1) is.
+
+**Lag, from the column read to the column sent**
+
+| | deblocking | CDEF | restoration | together | in luma samples | measured |
+|---|---:|---:|---:|---:|---:|---:|
+| luma, cols | 3 | 1 to 2 | 2 | 6 to 7 | 24 to 28 | **16 to 19 cols, 64 to 76** |
+| chroma, cols | 3 | 1 | 1 | 5 | 40 | **12 cols, 96** |
+
+The first columns are what the filters **need** (read from the RTL). The last is the most that was **in flight** at once: the queues between the stages fill
+too. How far the lag shrinks when the input stops was not measured. Counting with the larger figure, a superblock of 128 is final when the next one is read, one
+of 64 when the next **two** are. Super-resolution adds up to 24 samples (read, not measured). The rules in section 4 count columns that have left;
+only the store sizes depend on the lag, and they have the room.
+
+**At a column edge** nothing new is kept: the columns in flight sit in the stages' own column buffers (5, 6, 6 and 4 a plane), which exist.
+
+**At the row above**: line stores as wide as the picture. They stay as they are, because band r + 1 starts after band r ends.
+
+| line store, 4096 wide, all planes | lines, luma / chroma | Mbit as built, 12 bits, chroma at half width | at 10 bits |
+|---|---|---:|---:|
+| deblocking `ctx_mem`, and the upper edge's 8 bits | 8 / 8 | 0.80 | 0.67 |
+| CDEF `ctx_mem` | 12 / 12 | 1.18 | 0.98 |
+| restoration `cy_mem` (6 lines of history, 3 of samples; the history is 14 samples wide for 8 of luma, 10 for 4 of chroma) | 9 / 9 | 1.55 | 1.29 |
+| restoration, 4 stripe boundaries of 4 lines | 16 / 16 | 1.57 | 1.31 |
+| `edge_line`, for intra prediction | 1 / 1 | 0.20 | 0.16 |
+| **new:** skip flags of 4 rows, `cdef_idx` of one row (luma's directions are kept already, in `fc_top`) | | 0.01 | 0.01 |
+| **sum** | | **5.31** | **4.42** |
+
+The new line is needed because CDEF filters the last 8 lines of the band above, whose block information has then left the store.
+
+## 2. In which order superblocks leave reconstruction
+
+- **Read:** there is one reconstruction stage. `tile_engines` merges the queues of all engines in front of it: superblock row by superblock row, tile columns from
+  left to right, for the tile columns the host starts **together**.
+- `TPE = 2` changes which engine a column waits for, not the order. The simulation stops on any superblock out of raster order (`tile_engines`).
+- **Measured, batch 30's own nightly** (a3b6b67), every superblock start in the logs:
+
+| suites | superblocks | tile edges crossed inside a row | restarts at (0, 0), a new frame | other steps back |
+|---|---:|---:|---:|---:|
+| `dec_host` (62 logs) | 6,600 | 1,612 | 313 | **0** |
+| `dec_top` with several engines (3 logs) | 215 | 125 | 10 | **0** |
+| other `dec_top` (50 logs) | 4,096 | 52 | 198 | **7** |
+
+- **The 7 are real: tile columns decoded one after the other, top to bottom.** They are in `argon_features`, `corpus_full_rtl` and `dec_inter_lr`: one engine, memory for the
+  whole picture (`FRAME_WIN` = 0), and a bench that starts one tile at a time. With a store of 10 superblocks that order would stop for good. A window
+  build with one engine already refuses such pictures. These three suites must move to `dec_host`, or to a build with enough engines, before step F.
+
+- **Waits at a tile edge:** 3,393 hand-offs in small pictures waited 1,210 clocks of 37 million; at 2160p with 8 columns, 132 hand-offs waited 0
+  (measured 2026-12-24, docs/eight-columns.md).
+
+**The worst legal layouts**
+
+| layout | effect |
+|---|---|
+| 8 columns, the most level 5.1 allows | none on the order |
+| columns of very different width, down to one superblock | none on the order; the busiest engine sets the pace, as today |
+| many tile rows (8 x 4 is usual on YouTube) | reconstruction pauses until the host starts the next tile row; the chain finishes what is there |
+| more than 8 columns | already refused (`win_unsup`) |
+| the host starts the columns of a tile row one by one | would stop for good after 10 superblocks; today it stops after a few rows. To be refused: more than one column with `eng_mask` = 0 |
+
+**When is a superblock complete?** Not when the next one starts. The transform side may pass the start while predictions of skipped blocks are still being
+written.
+**Measured, four 4K frames, 3,570 superblocks:** the last write came before the next start was taken every time, usually 1 to 5 clocks before, up to 41,282; never
+after. The same in three small frames. That is a finding, not a guarantee: the RTL does not promise it, so the marker of section 4 stays.
+
+**How evenly does the chain spread its clocks?** This was the model's weakest assumption.
+**Measured in the same four 4K frames:** evenly. The dearest superblock took 1.02 to 1.03 times its row's average, and the model gives the same result with an even share (within
+0.04 %). **But none of the four uses restoration, and two have CDEF off.** YouTube's 4K streams never use restoration; other encoders do at 4K, some in every frame
+(docs/4k60-budget.md). A self-guided unit takes 30.8 clocks a line, a Wiener unit 1.37 (docs/filter-chain.md), so such rows can be very uneven. How much would
+that hurt? Modelled, with each row's clocks shared out differently, against the new flush:
+
+| a row's clocks | 4 frames, all / worst | 35 logs, all / worst |
+|---|---:|---:|
+| even | -2.15 / -0.92 % | -0.71 / -0.04 % |
+| stretches of 256 samples in turn 0.3 and 1.7 times the average | -1.47 / -0.82 | -0.64 / -0.03 |
+| all in the left half | +0.32 / +1.63 | -0.02 / **+23.9** |
+| all in the right half | +0.61 / +1.74 | +0.12 / **+20.7** |
+
+Units that alternate do no harm. A row with all its work in one half does, where the frame has no time to spare: today's whole rows even that out, a store of
+10 superblocks cannot. The last two lines are limits, not real frames.
+
+## 3. Special cases
+
+| case | what happens | answer |
+|---|---|---|
+| **The shift.** The filters finish a band 19 luma and 15 chroma lines above its end | strips aligned to superblock rows would be final a whole row later, and the store would be a row again | **the strips are shifted too**: lines 128 r - 19 to 128 r + 108. Any line can start a burst, so the DRAM figures stand |
+| **The last band** has those 19 lines on top: 112 + 19 = 131 at 2160 lines | more than a slot of 128 | in that band only, a superblock takes two slots and strips are 256 wide |
+| First band | 19 lines fewer | none |
+| Super-resolution | the output has up to twice as many columns | the store behind the chain counts **output** columns; strips are 512 output samples; the chain is held at a column, not at a superblock |
+| Frame narrower than a strip | a strip ends at the row's end | none. A frame one superblock wide has 10 rows in the store before the filters |
+| Last column | no right neighbour | as today: the stages run on by themselves when the band's columns end |
+| 64 x 64 superblocks | 40 and 44 slots of 64 lines | the slot number counts superblocks; the memory is the same |
+| Block copy | see below | the chain passes samples **without** the shift |
+| Reset, damaged stream | every counter is cleared at `rst` and at the frame's start | none; the flush keeps its own promise (AV1-21) |
+
+**Block-copy frames.** All filters are off, but the samples still go through the chain, and the shift would stop the decoder: the source of a copy may be
+the last 19 lines of a superblock to the left, which would reach DRAM only with the next row. So in these frames every band is passed as if it were first *and*
+last: no lines are held back, none are carried. `lr_stream` takes its last line from the picture's height in a last band, so it needs one more input. Then the rule is:
+
+- the source is in one of the last 9 superblocks: read the store;
+- it is older: read DRAM. Superblock i starts only when superblock i - 10 **is** there (answered).
+
+This hold costs little at depth 10 and a lot below (modelled as if our 35 frames allowed block copy, against the old flush: -0.65 % at depth 10; +0.06 % with a worst
+frame of +23 % at 8; +3.3 % and +65 % at 6). **So block copy, not speed, is what sets 10.**
+With 10 superblocks on the chip, 82 % of the 23,331 copies of the desktop clip's first frame read DRAM, against 57 % with two whole rows (counted).
+That is about 1.6 M clocks for all copies, against 1.4 M in docs/no-fb0.md (modelled with that note's tool) and 11 M today.
+
+## 4. What holds whom
+
+Counters, all in raster order, cleared at the frame's start:
+
+| | counts |
+|---|---|
+| `Rn` | superblocks complete |
+| `Rd` | superblocks read by the chain, the slowest plane |
+| `Out[p]` | output columns that have left plane p, as superblock columns of 128 |
+| `Fl` | output columns whose strip the flush has read |
+| `Dn` | the same, answered by DRAM (used for block copy and for the end of the frame) |
+
+| who | may go on when | replaces |
+|---|---|---|
+| reconstruction starts superblock i, **or takes a block of it early** | i - `Rd` < 10; block-copy frames also i - `Dn` < 10 | `hold_rs`, `hold_rc` |
+| the chain reads a column of superblock i | i < `Rn` | "the row is decoded" |
+| restoration of plane p starts an output column in slot u | u - `Fl` < 11 (last band: two slots each) | `hold_fc` |
+| the flush takes a strip | all planes' `Out` are past its right edge | `row_final` |
+
+- **The early take.** `rec_fifo` offers a block of the *next* superblock before that one's start is at the head. Its comment says why this was safe: every hold
+  acted on a row, and the early take never leaves the row. With a hold for each superblock, the offer itself must wait.
+- **Completion** needs a marker of its own: the head has passed the next start (or the queue is empty at the tile row's end), no block of superblock i waits in
+  prediction, and the block-information writers are idle. One bit a held block record is enough (`NBQ` = 4).
+
+**Why it cannot stop for good.** Suppose nothing moves. DRAM answers everything it was sent, so the flush is waiting for a strip s, with everything before s
+read. Strips are at most 4 slots wide and the store has 11.
+
+1. Some plane p has not passed the right edge of s. Its next column lies in s, so its slot is free, and p is **not** held at its output. It waits for input.
+2. If p waits for luma's directions, luma is behind p. Luma then has not passed s either, so take luma as p. Luma waits for no other plane.
+3. So p has read all complete superblocks and needs superblock j = `Rn`. Reconstruction must be held there: j - `Rd` >= 10. So the slowest plane q has 10
+   superblocks it could read and does not.
+4. q can only be held at its output. Then it is at least 11 slots past the start of s. But p is ahead of q at the input, by at least those superblocks, so p has the input
+   for every column of s and one superblock more. That contradicts 1.
+5. Block copy: superblock i waits for the strip of i - 10. That strip ends at i - 7 at the latest and is final when i - 6 is read (at 64: i - 33 and i - 31). All of these are complete before i.
+
+The conditions behind it, in superblocks:
+
+| | needed, 128 | there | needed, 64 | there |
+|---|---:|---:|---:|---:|
+| store after the filters: strip + lag + 1 | 6 (7 with super-resolution) | 11 | 11 (12) | 44 |
+| the same in the last band (two slots each, strips of 256) | 4 (5) | 5 | 7 (8) | 22 |
+| store before the filters | 3 | 10 | 4 | 40 |
+| the same, block copy: strip + lag + 1 | 6 | 10 | 11 | 40 |
+
+The last band has no slot to spare with super-resolution at 128; step A's checks must cover exactly that case. The frame-state writer and the reference reads wait for nothing in this
+list. **The proof is on paper; step A below puts the counters and these conditions into every simulation.**
+
+### What step 7 makes unnecessary
+
+| planned work | with step 7 |
+|---|---|
+| **`fb2` as a ring of 288 lines** (17.7 instead of 23.6 Mbit) | **unnecessary.** The store after the filters is 2.7 Mbit. Build it only if step 7 is dropped or far off |
+| `fb2` with one read and one write a bank (K60-236) | stays: same two banks by x[2] and plane |
+| K60-254, a second read port on the row store | stays. Its four banks by row become banks by slot: reconstruction is in slot i, the chain at most in i - 1. With two banks, even and odd, they meet at times; the chain then waits a clock |
+| K60-255: skip the margin, copy rows of 16, **three planes in flight from DRAM** | stays, and matters more (82 % of the copies). The three fetches are finished before the block is, so they add no wait to section 4 |
+| K60-255: hold at a row's start, chain pause by row bank | **unnecessary**: replaced by the block-copy hold above |
+| K60-256, `fb0` deleted | must come first |
+| `mi_store` with 128 rows (built) | shrinks to 11 superblocks |
+
+Reconstruction also reads the column left of a superblock, which is in the slot before. A copy of that column (2.6 kbit, as `edge_line` for the row above) keeps
+it out of the chain's banks.
+
+## 5. The numbers again
+
+**Clocks, modelled** (10 slots before, 11 after, strips of 512 and 256 in the last band, 0.9 clocks lost a line, 24,400 clocks a frame charged for reads the strips
+delay; baseline: whole rows with the new flush engine)
+
+| frame | superblock | measured today | model of today, old flush | with the new flush | columns | against the new flush |
+|---|---:|---:|---:|---:|---:|---:|
+| UEQSkaqrMZA 3 | 64 | 1,635,126 | 1,628,599 | 1,612,188 | 1,597,035 | **-0.94 %** |
+| A2NO7BWFt8M 0 (8 x 4 tiles, `TPE` = 2) | 128 | 3,239,634 | 3,198,437 | 3,198,437 | 3,130,350 | **-2.13 %** |
+| A2NO7BWFt8M 4 (the same) | 128 | 2,701,199 | 2,678,846 | 2,678,846 | 2,622,683 | **-2.10 %** |
+| NocturneDance 5 | 128 | 3,088,790 | 3,084,718 | 3,084,718 | 2,997,490 | **-2.83 %** |
+
+| variant | 4 frames, all / worst | 35 logs, all / worst |
+|---|---:|---:|
+| **as proposed** | **-2.14 / -0.94 %** | **-0.71 / -0.04 %** |
+| reads cost nothing | -2.78 / -0.95 | -1.18 / -0.34 |
+| 8 slots before the filters | -2.08 / -0.94 | -0.69 / -0.04 |
+| 6 slots | -2.02 / -0.94 | -0.68 / -0.04 |
+| **9 slots after the filters** instead of 11 | -0.94 / +0.01 | -0.58 / -0.04 |
+| 14 after the filters | -2.28 / -1.22 | -0.73 / -0.04 |
+| strips of 256 (128 in the last band), same read cost | -2.05 / +0.28 | -0.70 / -0.04 |
+| 2.0 clocks lost a line instead of 0.9 | -1.74 / +1.29 | -0.64 / +0.65 |
+
+- **The store after the filters is the one not to shrink**; the one before could lose 2 to 4 slots for less than 0.15 % if there were no block copy (section 3).
+- **The clocks lost a line matter most.** At 2.0 the chain-limited frame gets slower. So the packer's skip stage must not cost a clock a line.
+- The replay of today is 0.1 to 1.3 % below the measurement, most in the frames with four tile rows. The percentages compare model with model.
+
+**Memory** (chip configuration after steps 1 to 6: 69.4 Mbit in docs/chip-floorplan.md, which counts one tile an engine)
+
+| | now | step 7 | |
+|---|---:|---:|---|
+| before the filters | 15.73 | 2.46 | 10 slots of 245,760 bits |
+| after the filters | 23.59 | 2.70 | 11 slots; one holds the packed samples waiting for the next strip |
+| `mi_store` | 6.75 | 1.30 | 11 superblocks 0.51, restoration records for the whole height 0.79 |
+| second tile an engine (`TPE` = 2, in the decoder since batch 31) | 1.62 | 1.62 | a second working copy of the CDFs 1.48, input queues 0.14 |
+| line stores, tile engines, everything else | 23.31 | 23.32 | |
+| **sum** | **71.0** | **31.4** | **39.6 less** (computed) |
+
+**Widths are mixed in this sum:** the two big stores and `edge_line` at 10 bits, the chain's line stores at 12, as built. At 10 bits they save 0.9 more, not
+counted here.
+
+Could shrink later (computed, not designed): the records, kept for the whole height because syntax runs ahead without a limit (BUG-76). Level 5.1 allows 2,176
+units of 64 x 64 in a picture and the store has 4,096 entries a plane: 0.42 instead of 0.79 if the units are numbered one after the other.
+
+_Memory table checked against the floorplan helper's list of memories, 2026-12-26; its corrections are in._
+
+## 6. In which order to build it
+
+Every step leaves a decoder that passes all suites bit for bit. Before: `fb0` gone (K60-256), 10-bit samples (K60-247), the flush engine (K60-263).
+
+| step | change | what it proves |
+|---|---|---|
+| **A** | counters, the completion marker, the conditions of section 4: in simulation only | the marker is never early; the holds would never have stopped the decoder |
+| **B** | the chain starts a band with its first superblock (gate in `lf_feed`). Stores keep their size | **the clocks.** Most of the gain comes here. Go / no-go on 4K frames, **one of them with restoration units of all types** (rav1e writes them in every frame) |
+| **C** | strips from today's `fb2`: shifted, 512 wide, counted by strip; skip stage in the packer | memory bit for bit the same; strips on the card |
+| **D** | `fb2` becomes 11 slots; gate at restoration's output; two slots in the last band | -20.9 Mbit |
+| **E** | block copy: no shift, the hold on DRAM, sources from slots or DRAM | desktop clips bit for bit |
+| **F** | row store of 10 slots, `mi_store` of 11, the early take's hold, copy of the left column | -18.5 Mbit |
+
+- E comes before F: from F on, a copy's old rows are no longer on the chip.
+- **Suites to move before F:** `argon_features`, `corpus_full_rtl`, `dec_inter_lr` (section 2). Without them F would lose coverage or hang.
+- **New streams needed:** heights where the last band is 1 to 19 lines over a slot; widths of 1 to 5 superblocks with super-resolution; 8 columns of which seven are one
+  superblock wide; block copy from the last lines of the superblock 256 samples to the left.
+- **Chip check** at B, C, D and F. The packer's skip stage is synthesised in C before the design is called final.
+
+## What could make it wrong
+
+- The column schedule exists only as a model; step B is the first real test.
+- None of the 39 frames has restoration, super-resolution or block copy. Section 2 shows how much an uneven row could cost.
+- Read costs of the strips are charged as an upper bound, with the card's controller. A chip's controller must group writes (docs/column-flush.md).
+- Self-guided restoration takes about 30 clocks a line today. Such frames are chain-limited now and stay so.
+- The bank conflict between chain and reconstruction in the row store has not been counted.

@@ -64,6 +64,8 @@ module recon_top
     output logic        nb_pop,
     input  logic        nb_sb,                // the record offered is behind a superblock start (same row) whose cdef_idx clear is owed
     input  logic [MIW-1:0] nb_sb_r, nb_sb_c,
+    output logic        o_blk_take,           // a block enters slot nb_slot; o_blk_ready: the slots whose prediction is in (rtl/sb_marker.sv)
+    output logic        o_blk_ready [0:NBQ-1],
     output logic        nb_sb_ack,            // the clear is done in this cycle; the take follows
     input  logic        ev_sb_early,          // the head superblock start had its clear done early
     // the current engine's coefficient store (coef_rd): a transform block's ev_tx.nnz entries, popped in R_DQ
@@ -98,7 +100,6 @@ module recon_top
     input  logic [11:0] fb_rdata,
     input  logic [47:0] fb_rdata4,            // aligned group of 4 samples containing fb_x (with fb_re)
     output logic        fb_r16,               // the read also asks for the aligned run of 16 samples containing fb_x (K60-139)
-    output logic          fb_ibc,               // the read is the block copy loader's: the filter chain leaves the row store's plane alone in the next clock
     input  logic [SBW-1:0] rows_out,            // the picture's superblock rows that are in DRAM (from the top): an intra block copy waits for its source's
     input  logic [191:0] fb_rdata16,
     // intra edge reads: fb_edge marks one; a read of a superblock row's last line is answered from the unfiltered
@@ -1919,6 +1920,7 @@ module recon_top
     assign blk_take_ok = ev_valid && nb_valid && (bst == B_IDLE) && blk_ready_q[nb_slot] && !((rs != R_IDLE) && (tx_slot == nb_slot));
     assign nb_sb_ack = blk_take_ok && nb_sb;
     assign blk_take = blk_take_ok && !nb_sb;
+    assign o_blk_take = blk_take; assign o_blk_ready = blk_ready_q;
     assign nb_pop = blk_take && !nb_at_head;
     logic tx_drained, ev_intra;                              // nothing of motion compensation is on its way that the event at the head could meet
     assign tx_drained = out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((ev_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)));
@@ -2459,7 +2461,6 @@ module recon_top
     end
     final if (ld_n != 0) $display("[rc] edge loader: %0d blocks, %0d of them ahead; %0d clocks waiting for a sample, %0d for the port", ld_n, ld_na, ld_nd, ld_np);
 `endif
-    assign fb_ibc = ff_fb_re;
 `ifndef SYNTHESIS
     // where the block copies' clocks go (simulation only; dec_top prints it with its frame line)
     int ib_n [3]; int ib_smp, ib_rd, ib_blk, ib_st [9], ib_all; bst_t ib_bst;
