@@ -243,8 +243,10 @@ if os.environ.get("TS_NETLIST"):
                    "--no-assert-case"]                          # Yosys writes its muxes as parallel cases; Verilator checks them before the loops through a vector have settled
 if os.environ.get("TS_RUN_ONLY") == "1":
     r._build_command = lambda: []
-if top == "frame_mem_uram" and os.environ.get("FM_CHIP") == "1":   # the chip flow's memory (bin/chip_synth.sh -D CHIP): the synthesis branch with its macro of four samples a word
-    sources += [ROOT / "synth" / "chip" / "chip_ram_2rw.sv"]; build_args += ["-DSYNTHESIS", "-DCHIP", "-Wno-DECLFILENAME"]
+# FM_CHIP=1: frame_mem_uram with the chip flow's memory, words of four samples in synth/chip/chip_ram_2rw.sv (bin/chip_synth.sh -D CHIP; K60-247)
+if os.environ.get("FM_CHIP") == "1":
+    assert ROOT / "rtl" / "frame_mem_uram.sv" in sources, f"FM_CHIP: {top} has no frame_mem_uram"
+    sources += [ROOT / "synth" / "chip" / "chip_ram_2rw.sv"]; build_args += ["-DCHIP", "-Wno-DECLFILENAME"]
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
 if os.environ.get("TS_BUILD_ONLY") == "1":

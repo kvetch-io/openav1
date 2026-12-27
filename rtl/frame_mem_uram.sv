@@ -132,7 +132,14 @@ module frame_mem_uram
     // level, 97 % wire). Two clk2x stages equal phase exactly (it alternates every cycle) and give the route two hops.
     (* KEEP = "true" *) logic phm1, phm2;
     always_ff @(posedge clk2x) begin phm1 <= phase; phm2 <= phm1; end
+    // FM_BUILT: the memory as it is built. Synthesis defines SYNTHESIS (and the chip flow CHIP); a simulation with CHIP alone runs
+    // the chip's memory below, checks and all (runner.py FM_CHIP=1, the suites *_chip; K60-247)
 `ifdef SYNTHESIS
+`define FM_BUILT
+`elsif CHIP
+`define FM_BUILT
+`endif
+`ifdef FM_BUILT
     // The UltraRAMs instantiated directly (2026-10-27), not through the XPM macro: NU independent URAM288s (no cascade),
     // each enabled by its own address decode, and an output mux whose select is a register loaded at E_b only. With
     // the XPM the column select came from the URAMs' RDACCESS flags through a LUT and a hold register, logic that
@@ -299,7 +306,7 @@ module frame_mem_uram
         rq_sel[0] <= (NU > 1) ? SW'(rq_addr_nx[0] >> 12) : '0;
         rq_sel[1] <= (NU > 1) ? SW'(rq_addr_nx[1] >> 12) : '0;
     end
-`ifndef SYNTHESIS
+`ifndef FM_BUILT
     // the central request registers and the port mux: the simulation model's (the UltraRAM build has the group copies)
     always_ff @(posedge clk2x) if (!phm2) begin
         wq_we[0] <= we[0]; wq_we[1] <= we[1];
@@ -343,3 +350,4 @@ module frame_mem_uram
         h_rdata4 = {rq1[3*16 +: PW], rq1[2*16 +: PW], rq1[1*16 +: PW], rq1[0*16 +: PW]};
     end
 endmodule
+`undef FM_BUILT
