@@ -289,7 +289,7 @@ clocks (7.88 M measured).
 
 ### The look past the queue's head: one interface for t and l
 
-Order of batch 34: t, l, g, edge filter, r, b, k. t builds the look-ahead, l uses it as it stands. Modelled on e + c (FoodMarket2 / NocturneDance):
+Order of batch 34 (changed 2026-12-27, see the case list of l below): l, then t. l builds the look-ahead, t uses it as it stands. Modelled on e + c (FoodMarket2 / NocturneDance):
 t 0.21 / 0.18 M clocks; l without the look-ahead 0.26 / 0.17 M; t, then l with it 0.91 / 0.68 M.
 
 `rec_fifo` offers the two oldest transform events that reconstruction has not taken, in decode order:
@@ -334,3 +334,51 @@ filled) comes before its RTL.
 | two block records between (a block without transform events) | n2 not valid until the first has left the head | unit bench; costs clocks only |
 | superblock start between | n2 not valid | fault: start passed over |
 | tile start, soft reset | both invalid in the next clock, all flags cleared | reset at random clocks |
+
+### l: the edges of the block after next, case list (before its RTL)
+
+t is the block being predicted, A the event at the head (its edges are loaded or being loaded, not taken), B the transform event after
+it (`n2`). Today the loader takes the event at the head from 2 clocks after t's prediction starts. With l it takes B as soon as A's edges
+are in, and t's edge set is free. Order now: l, then t, then the predictor's set-up beside the pixels before (K60-278); g, r and k are off
+the list. Modelled: l -5.6 / -4.5 %, l and t -11.8 / -11.3 % of e + c (FoodMarket2 / NocturneDance).
+
+**What both sides touch**
+
+| store | written by | read by | today | with l |
+|---|---|---|---|---|
+| the predictor's two edge sets | loader | predictor (t) | t in one, A in the other | B goes into t's: only after the predictor's last read of it |
+| the predictor's parameters (mode, size, angle, availability, filter type, limits) | the loader's block lt | predictor, at its start | lt stands until the start | one copy a set: A waits while lt is B |
+| decoded flags (above-right, below-left) | a block's take (`fin_on`) | loader, in L_SETUP | t's are in before A is loaded | A is not taken when B is loaded: the flags move to the loader's order, set after a block's own L_SETUP |
+| samples of the picture | writes of t, later of A | loader | `ld_dep` holds reads of t's unwritten rows | also every read inside A |
+| read port and row store bank | CfL's luma, the add's read back, blends, the filter chain | loader | the loader waits | the same, more reads |
+| block record `bq[slot]` | block take | loader, predictor | the head's slot | B's slot: its record must be taken and not yet reused |
+
+**Rules, each with its fault and what catches it.** Suites are what is expected to catch it; each fault is planted before the step merges.
+
+| # | rule | planted fault | caught by |
+|---|---|---|---|
+| 1 | A's decoded flags are set before B's are looked at | B looks without A's | dec_top_small_ip8, dec_top_large (picture) |
+| 2 | flags are set in decode order, by the loader for a block it loads, at the take for any other (palette, inter), never twice | a palette block's flags left out | dec_top_small_ip8 (40 palette blocks) |
+| 3 | B is not searched beyond a superblock start (the flags are cleared there) | the start is passed over | dec_top_large; assertion: B's superblock is l_sb_r, l_sb_c |
+| 4 | B is not searched beyond a tile's end; tile start and frame end find the loader idle | flush leaves n2 valid | dec_host_gatecfg (several tile columns); assertion at tile_done: nothing loaded, nothing waiting |
+| 5 | B's reads wait for t's rows not written yet | wait left out for t | the bench's check "read before it was written", dec_top_small_ip8 |
+| 6 | B's reads wait for every sample of A until A is written | wait left out for A | the same check |
+| 7 | when A starts, the wait for "A not begun" turns into A's row count in the same clock | one clock without either | the same check; assertion: a loaded block is t, A or B |
+| 8 | B is loaded into t's set only after the predictor's last read of it | one clock early | ipred's check "an edge written into the set of the block being predicted" |
+| 9 | the predictor starts with A's parameters although lt is B | parameters of lt | dec_top_small_ip8 (picture); assertion: the block started is t |
+| 10 | A and B at most 16x16 (set 1); t of any size | B larger, into set 1 | ipred's check on set 1 |
+| 11 | no look past an A that is a palette block, a block copy or motion compensated; B none of them either | A inter, waiting for its residual | dec_host_inter_wait (counts the case; its line must then count it for B too) |
+| 12 | same for palette and block copy | rule left out | dec_top_small_ip8; dec_host_ibc |
+| 13 | every block before B has landed: B's slot ready, nothing of motion compensation under way | slot ready left out | assertion (31fc4c4, with B's slot); no suite brings it |
+| 14 | an inter-intra block's edges are asked for with nothing loaded and nothing waiting | request beside a waiting A | existing check "a block taken while the loader holds another"; dec_host_inter |
+| 15 | A or B is CfL: its DC comes from the edges, the luma load has the port first | the port rule left out | existing check "read port claimed twice"; dec_host_cfl_late8 / 10 |
+| 16 | whether a block is written on its way or read back is decided for A at A's start, with A's threshold | B's threshold | performance only: assertion that the threshold's size is t's |
+| 17 | `bq[B's slot]` stands from B's load to its prediction's start | none by hand | assertion: no block take into a slot that is loaded or waiting |
+| 18 | soft reset with A waiting and B half loaded | waiting flag not reset | new directed case: reset at 20 clocks spread over that state, then a clean frame; assertion: first load after a reset finds nothing waiting |
+
+B's own CfL or palette state, lossless blocks and segments need no rule: the loader reads none of it.
+
+To measure, not argue: how often the loader and the filter chain meet in one bank of the row store (78,411 reads on FoodMarket2 before l), and
+how often each of rules 5, 6, 8 and 11 holds the loader back (a counter each, printed; a suite that is named above fails if its count is 0).
+
+**Limits** for l and t together: recon_top 2.30 ns before wires (it stands at 2.280), +50 kNAND2 (it stands at 2,209).
