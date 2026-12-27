@@ -347,6 +347,8 @@ of the s70 plan (computed); beside the farthest memory V would need 3.19 of 3.03
 | natural clip, q36, frame 1 | 4,494,192 | 4,344,581 | -3.33 % | 183,942 | 1.3 % |
 | mixed picture, q50, frame 0 | 10,958,570 | 10,556,329 | -3.67 % | 115,268 | 0.8 % |
 
+Measured before batch 32 and the end of `fb0` were merged in. On the merged RTL 4thTTlsnjFo 41 takes 1,750,695 clocks, 15 more, with the same 48,124 given away; one luma request waited 256 clocks there, the longest.
+
 "Worth at most": no order beats the slowest of tile engine, reconstruction and filter chain, each alone. **Banks by slot instead of by row could win back no more than that, so they are decided in step F**, where the slots come.
 
 **Chip check** (Nangate45, against batch 32 with `fb0` out): `fc_rstore` 0.742 to 0.691 ns, `lf_feed` 1.845 to 1.847, `fc_plane` luma 2.237 to 2.228 and chroma 2.208 to 2.241; none counts as slower. `sb_marker` 0.637 ns, 1.0 kNAND2.
