@@ -618,7 +618,8 @@ async def dec_host_inter_vs_model(dut):
         slot_areas = {}                                      # slot -> dict(seg=(base, rowb) | None, cdf=base | None)
         def_loaded = set()                                   # the default-rows areas placed in the AXI memory so far
         slot_mem = {}                                        # slot -> (gen, [(base, stride) per plane]) of the model picture loaded at the slot's own address
-        ref_pics = {} if os.environ.get("TS_REF_CHECK") == "1" else None   # decoded frame -> its picture, against dav1d's at the stream's end
+        rc = os.environ.get("TS_REF_CHECK", "")             # 1: every stream, or the names of those to check
+        ref_pics = {} if rc == "1" or name in rc.split(",") else None   # decoded frame -> its picture, against dav1d's at the stream's end
         assert ref_pics is None or not frames_sel, "TS_REF_CHECK compares whole streams: no TS_FRAMES"
         hdr_iter = iter(d.frame_headers)
         for fi, tile_idx in enumerate(d.frames):

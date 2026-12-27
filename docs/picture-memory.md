@@ -2,6 +2,9 @@
 
 > **History (2026-12-25).** The rings it leads to are described in [code-tour.md](code-tour.md), sections 4 to 6.
 
+> **2026-12-27.** fb0 is gone too: reconstruction reads the filter chain's row store ([no-fb0.md](no-fb0.md), K60-256). fb2 is the only
+> UltraRAM ring left.
+
 > **2026-11-18.** The frame-wide filter stages (`lf_top`, `cdef_top`, `sr_top`, `lr_top`) and the buffers that existed for
 > them (fb1, the fb0 mirror fb0m, super-resolution's fb0s; `FRAME_WIN1`) were removed when the streaming filter chain
 > became the only filter path (`docs/filter-chain.md`, last section). Today: fb0 = the reconstruction, fb2 = the final

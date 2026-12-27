@@ -1,4 +1,4 @@
-"""A stream's pictures against an independent decoder's (TS_REF_CHECK=1 in test_dec_host_inter): the RTL is compared with our model frame by frame, so
+"""A stream's pictures against an independent decoder's (TS_REF_CHECK=1, or =<stream>[,..], in test_dec_host_inter): the RTL is compared with our model frame by frame, so
 a fault both share would pass. The shown pictures go here against dav1d's (refout/<stream>.yuv, or TS_REF_DIR; tools/regress.sh), or, where there are none,
 against the md5 of the Argon set (without film grain first, as tb/test_dec_top.py)."""
 import hashlib, os, struct

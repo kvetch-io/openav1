@@ -581,7 +581,7 @@ module dec_top
         else if (tile_busy && !seq_active) win_unsup <= 1'b1;
     end
 `ifdef SYNTHESIS
-    // the build without a window is a simulation harness: its older block copy rows come from the reference picture (rd_old)
+    // the build without a window is a simulation harness: a block copy from a row the store has lost has no DRAM to come from
     if (FRAME_WIN == 0) begin : g_no_window
         $error("dec_top: FRAME_WIN = 0 is a simulation build only (docs/no-fb0.md)");
     end
@@ -722,9 +722,8 @@ module dec_top
         , .sh_took({u_fc.g_p[2].u_pl.u_feed.issue, u_fc.g_p[1].u_pl.u_feed.issue, u_fc.g_p[0].u_pl.u_feed.issue}), .sh_clr(rst || frame_start), .sh_sb128(hdr.sb128), .sh_be(u_rc.sh_be), .rc_lost(sh_lost), .sh_stale, .sh_coll, .sh_late
 `endif
         );
-`ifdef SYNTHESIS
     assign fb_rdata = rs_rdata; assign fb_rdata4 = rs_rdata4; assign fb_rdata16 = rs_rdata16;
-`else
+`ifndef SYNTHESIS
     // K60-245 shadow (simulation only): every read of the row store answered by the reference fb0 too and compared, sample by sample of
     // those the reader uses; and the counts the design note needs. Readers: recon_top sh_kind; 1 = an edge read edge_line answers.
     localparam string SHN [6] = '{"edge", "edge_line", "cfl", "add", "ibc", "blend"};
@@ -747,14 +746,8 @@ module dec_top
         if (rst || frame_start) bk_wf[3] <= 0; else if (|bk_gave) bk_wf[3] <= bk_wf[3] + 1;
         if (frame_done) $display("[bank] frame: the chain gave the row store's bank to reconstruction in %0d clocks (Y %0d, U %0d, V %0d), longest wait %0d %0d %0d", bk_wf[3], bk_wf[0], bk_wf[1], bk_wf[2], bk_max[0], bk_max[1], bk_max[2]);
     end
-    int sh_oldrd;                                    // block copy reads the reference answered (rd_old)
     int sh_nou [6], sh_n [6], sh_smp [6], sh_b1 [6], sh_b2 [6], sh_bo [6], sh_bad [6], sh_cf [6], sh_cl [6], sh_ahead, sh_nlate, sh_nbk, sh_clk;
     assign sh_back = 32'(sh2_cur) - 32'(sh2_row);
-    // The one read the reference answers, only without a frame window: a block copy from a row the store has lost. That build (the
-    // dec_top benches) has no DRAM for it. Counted in sh_oldrd; with a window such a read is fatal (below)
-    logic rd_old;
-    assign rd_old = (FRAME_WIN == 0) && sh2_v && (sh2_k == 3'd4) && (sh_back >= 32'(rs_rows));
-    assign fb_rdata = rs_rdata; assign fb_rdata4 = rs_rdata4; assign fb_rdata16 = rd_old ? fb0_rdata16 : rs_rdata16;
     int sh_lim; assign sh_lim = (u_rs.sh_fault == 2) ? 1000 : 32'(rs_rows);   // +sh_fault=2: rows the store no longer has are checked too (must fire)
     always_comb begin
         sh_ref = sh2_r16 ? fb0_rdata16 : (192'(fb0_rdata4) << (48 * sh2_xp));
@@ -763,7 +756,7 @@ module dec_top
     always_ff @(posedge clk) begin
         if (rst || frame_start) begin
             sh_nou <= '{default: 0}; sh_n <= '{default: 0}; sh_smp <= '{default: 0}; sh_b1 <= '{default: 0}; sh_b2 <= '{default: 0}; sh_bo <= '{default: 0}; sh_bad <= '{default: 0};
-            sh_cf <= '{default: 0}; sh_cl <= '{default: 0}; sh_ahead <= 0; sh_nlate <= 0; sh_nbk <= 0; sh_cur <= '0; sh_clk <= 0; sh_oldrd <= 0;
+            sh_cf <= '{default: 0}; sh_cl <= '{default: 0}; sh_ahead <= 0; sh_nlate <= 0; sh_nbk <= 0; sh_cur <= '0; sh_clk <= 0;
         end else sh_clk <= sh_clk + 1;
         if (rst) begin sh1_v <= 1'b0; sh2_v <= 1'b0; end
         else begin
@@ -780,7 +773,6 @@ module dec_top
                 if (sh_lost) $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d plane %0d (row %0d): the filter chain reads the same bank of the row store", $time, SHN[sh1_k], sh1_x, sh1_y, sh1_pl, sh1_row);
                 if (sh_coll) sh_cl[sh1_k] <= sh_cl[sh1_k] + 1;
             end
-            if (rd_old && sh2_be != '0) sh_oldrd <= sh_oldrd + 1;
             if (sh2_v && !frame_start) begin
                 sh_n[sh2_k] <= sh_n[sh2_k] + 1; sh_smp[sh2_k] <= sh_smp[sh2_k] + $countones(sh2_be);
                 if (sh2_be != '0) begin
@@ -788,8 +780,8 @@ module dec_top
                 if (sh_back == 1) sh_b1[sh2_k] <= sh_b1[sh2_k] + 1;
                 if (sh_back >= 2 && sh_back < 32'(rs_rows)) sh_b2[sh2_k] <= sh_b2[sh2_k] + 1;
                 if (sh_back >= 32'(rs_rows)) sh_bo[sh2_k] <= sh_bo[sh2_k] + 1;
-                // with a frame window the older rows are the DRAM's (ibc_here); without one the whole picture is on the chip
-                if (FRAME_WIN > 0 && sh_back >= 32'(rs_rows))
+                // older rows are the DRAM's (ibc_here); a build without a frame window has none, so such a stream belongs in dec_host
+                if (sh_back >= 32'(rs_rows))
                     $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d (row %0d, reconstruction in row %0d): older than the row store keeps", $time, SHN[sh2_k], sh2_x, sh2_y, sh2_row, sh2_cur);
                 end
                 // the check that needs no second store: every sample used was written in this frame, at this line
@@ -809,8 +801,8 @@ module dec_top
             if (|bk_re) sh_nbk <= sh_nbk + 1;
         end
         if (frame_done) begin
-            $display("[nofb0] frame: sb128 %0d ibc %0d %0dx%0d, %0d clocks; chain reads in %0d clocks; writes behind the chain %0d; reads ahead of the row %0d; block copy reads answered by the reference %0d",
-                     hdr.sb128, hdr.allow_intrabc, 32'(hdr.mi_cols) * 4, 32'(hdr.mi_rows) * 4, sh_clk, sh_nbk, sh_nlate, sh_ahead, sh_oldrd);
+            $display("[nofb0] frame: sb128 %0d ibc %0d %0dx%0d, %0d clocks; chain reads in %0d clocks; writes behind the chain %0d; reads ahead of the row %0d",
+                     hdr.sb128, hdr.allow_intrabc, 32'(hdr.mi_cols) * 4, 32'(hdr.mi_rows) * 4, sh_clk, sh_nbk, sh_nlate, sh_ahead);
             if (hdr.allow_intrabc)
                 $display("[ibc] since the reset: %0d copies, plane fetches %0d on the chip, %0d DRAM, %0d both; loader: %0d samples in %0d reads; copies' clocks %0d: before it %0d, set-up %0d, waits for ref_fetch %0d, loader %0d, the other one %0d, queue or buffer %0d, last runs %0d, taken %0d, a row not in DRAM yet %0d",
                          u_rc.ib_blk, u_rc.ib_n[0], u_rc.ib_n[1], u_rc.ib_n[2], u_rc.ib_smp, u_rc.ib_rd, u_rc.ib_all, u_rc.ib_st[0], u_rc.ib_st[1], u_rc.ib_st[2], u_rc.ib_st[3], u_rc.ib_st[4], u_rc.ib_st[5], u_rc.ib_st[6], u_rc.ib_st[7], u_rc.ib_st[8]);
