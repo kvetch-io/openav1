@@ -29,9 +29,17 @@
 // 10 bits): InterRound0 = 3, InterRound1 = 11 single / 7 compound, so InterPostRound of a compound block is 4.
 // Output: 4 samples at (out_x .. out_x + 3, out_y) with a lane mask (w = 2 predicts two columns), unit-relative,
 // in group-major order (all rows of group 0, then group 1, ...).
-// Warp (warp = 1): one 8 x 8 of block_warp per run from a 15-row x 4-word patch at (ix4 - 7, iy4 - 7): the unscaled
-// streams (15 rows, 2 groups; 8 output rows) with Warped_Filters taps per sample from (sx4, alpha, beta) and
-// (sy4, gamma, delta); the blend modes apply as for any unit.
+// Warp (warp = 1): the 8 x 8s of block_warp (15 rows, 2 groups; 8 output rows) with Warped_Filters taps per sample from
+// (sx4, alpha, beta) and (sy4, gamma, delta); the blend modes apply as for any unit. HW8 = 0, 1: one 8 x 8 a run, from a
+// 15-row x 4-word patch at (ix4 - 7, iy4 - 7). HW8 = 2 (2026-12-27, K60-275): a run is a strip of up to 64 x 64 (w and h
+// multiples of 8) from one patch, its 8 x 8s in raster order, each a pass of 15 clocks on either side:
+//   - w_x / w_y are the first 8 x 8's ix4 - 7 / iy4 - 7 relative to the patch, in 1/65536 sample. The next ones follow by
+//     adders (w_dxc, w_dyc a column, w_dxr, w_dyr a row: the affine matrix), not by the block's multipliers;
+//   - an 8 x 8 needs 15 samples from any column on: up to five consecutive words, read in one cycle (each lane memory at
+//     octet o or o + 1), turned to the first of them and shifted by 0 .. 3 samples (wsmp);
+//   - the strip buffers take turns by 8 x 8 as they do by run: each is handed to the vertical side by itself (q_* with
+//     its place in the strip: q_bx, q_by), the run's done marker follows its last one;
+//   - whoever asks for the run makes sure that the patch holds every 8 x 8 (72 x 72: recon_top's strip size).
 // Four words a cycle (two since 2026-11-09, rungs A and B of the 8-sample datapath; four since 2026-11-23, K60-86):
 // the patch, the strip buffer and the parked prediction are stored as word quads (four lane memories, one address per
 // quad). The writer may deliver up to four words of a row in one cycle (patch_n + 1 words on patch_dq, from a word
@@ -125,11 +133,15 @@ module mc_filt
     input  logic [9:0]    y_frac0,
     input  logic [11:0]   x_step,              // 1/1024 sample per output column; 1024 = unscaled (64 .. 2048)
     input  logic [11:0]   y_step,
-    // ---- warped motion (7.11.3.5 block_warp, one 8 x 8 per run; w, h, the fractions and steps are ignored) ----
+    // ---- warped motion (7.11.3.5 block_warp; the fractions and steps are ignored) ----
     input  logic          warp,
     input  logic signed [15:0] w_alpha, w_beta, w_gamma, w_delta,   // setup_shear
-    input  logic [15:0]   w_sx4,               // the 8x8's projected position, fractional parts (x4 & 0xFFFF)
-    input  logic [15:0]   w_sy4,
+    input  logic [21:0]   w_x,                 // the first 8x8's projected position less 7 samples, from the patch's first column (6.16; HW8 = 0, 1: the integer part 0)
+    input  logic [21:0]   w_y,                 // ... from the patch's first row
+    input  logic signed [14:0] w_dxc,          // from an 8x8 to the one right of it: x by 8 + 8 w_dxc / 65536, y by 4 w_dyc / 65536
+    input  logic signed [16:0] w_dyc,
+    input  logic signed [15:0] w_dxr,          // to the one below: x by 4 w_dxr / 65536, y by 8 + 8 w_dyr / 65536
+    input  logic signed [14:0] w_dyr,
     input  logic [3:0]    bit_depth,
     input  logic [2:0]    mode,                // 0 single, 1 park, 2 average, 3 distance, 4 pair (masked blends outside)
     input  logic          direct,              // the run's output words go straight to the frame memory (no blend outside): two of them may leave in a cycle
@@ -240,7 +252,17 @@ module mc_filt
     logic        p_warp;                                 // block_warp: 15 x 8 horizontal, 8 x 8 vertical, per-sample taps; on the pair path since 2026-11-12
     logic        p_tx, p_ty;                             // trimmed in x / in y (trim, sampled at start)
     logic signed [15:0] p_wa, p_wb, p_wg, p_wd;
-    logic [15:0] p_wsx, p_wsy;
+    // the warp run's place: the 8 x 8 the horizontal pass is on, its position in the patch (p_wx, p_wy) and that of the first of its row
+    logic [21:0] p_wx, p_wy, p_wx0, p_wy0, n_wx, n_wy;
+    logic signed [14:0] p_dxc, p_dyr;  logic signed [15:0] p_dxr;  logic signed [16:0] p_dyc;
+    logic [2:0]  p_bx, p_by, p_nbx, p_nby;               // its column and row in 8 x 8s; the run's last ones
+    logic        p_first, p_lastb;                       // the run's first 8 x 8 / its last
+    logic [3:0]  hwr;                                    // its row, 0 .. 14 (hr: the patch row)
+    logic        w_brow;                                 // it is the last of its row
+    assign w_brow  = (p_bx == p_nbx);
+    assign p_lastb = !p_warp || (w_brow && (p_by == p_nby));
+    assign n_wx = w_brow ? p_wx0 + 22'({p_dxr, 2'b00}) : p_wx + 22'd524288 + 22'({p_dxc, 3'b000});
+    assign n_wy = w_brow ? p_wy0 + 22'd524288 + 22'({p_dyr, 3'b000}) : p_wy + 22'({p_dyc, 2'b00});
     logic [4:0]  p_ngrp;                                 // ceil(w / 4)
     logic [6:0]  p_h;
     logic [6:0]  p_nrow;                                 // patch / strip rows to filter
@@ -266,6 +288,8 @@ module mc_filt
     assign v_r0 = v_ty ? 7'd3 : 7'd7;
     logic signed [15:0] q_wg, q_wd, v_wg, v_wd;
     logic [15:0] q_wsy, v_wsy;
+    logic [2:0]  q_bx, q_by, v_bx, v_by;                 // the 8 x 8's place in the strip (0 unless warp)
+    logic        q_cont, q_lastb, v_lastb;               // it belongs to the run of the one before; it is the run's last
     logic [4:0]  q_ngrp, v_ngrp;
     logic [6:0]  q_h, v_h, q_nrow, v_nrow;
     logic [3:0]  q_bd, v_bd;
@@ -386,10 +410,14 @@ module mc_filt
     //     run's last word instead of after a fixed drain. A list 1 run reads the words list 0 parked: its first
     //     output row is read seven clocks after its first strip row unless it is trimmed in y, and then rows of its first
     //     quad follow their writes only from 8 rows on; shorter ones, and scaled runs, wait for the pipeline.
-    logic        v_take;
+    logic        v_take, v_cont;
+    logic        v_end;                                  // the vertical side is on the last strip row of its pass
     logic [2:0]  h_owe;
     assign h_owe  = (p_ty && (p_h < 7'd5)) ? 3'(7'd5 - p_h) : 3'd0;
-    assign v_take = pend && ((vst == V_IDLE) || ((vst == V_DRAIN) && (drain <= 4'd4) && !q_scaled && !v_scaled && !(q_ty && (q_h < 7'd8))));
+    assign v_take = pend && ((vst == V_IDLE) || ((vst == V_DRAIN) && ((drain <= 4'd4) || q_cont) && !q_scaled && !v_scaled && !(q_ty && (q_h < 7'd8))));
+    // The next 8 x 8 of the same run follows in the clock after the last read of the one before.
+    assign v_end  = (vst == V_RUN4) && (vk == v_nrow - 7'd1);
+    assign v_cont = v_end && !f_stall && pend && q_cont;
     assign h_ready = (hst == H_IDLE) && (!pend || v_take) && (alive < 3'd4);
     assign h_buf_busy = ((hst != H_IDLE) ? (2'b01 << p_buf) : 2'b00) | (start ? (2'b01 << rbuf) : 2'b00);
     assign v_active = pend || (vst != V_IDLE) || !f_empty;
@@ -407,14 +435,20 @@ module mc_filt
         assign h_last = (hk == (p_tx ? 5'((6'(p_ngrp) - 6'd1) >> LSW) : 5'((6'(p_ngrp) + 6'd1) >> LSW)));   // the quad / octet holding word ngrp + 1 (trimmed in x: word ngrp - 1): the row's last groups
     end
     logic        h_av;                                   // H_RUN4: the quad to read is in the patch
+    logic [2:0]  h_lq;                                   // the last quad / octet the read needs
+    assign h_lq = (HW8 == 2 && p_warp) ? 3'((7'(p_wx[21:16]) + 7'd14) >> 5) : h_rq;
     assign h_av = !p_chase || (nx_v[p_buf] && (nx_seq[p_buf] == p_seq)
-                               && ((hr < nx_row[p_buf]) || ((hr == nx_row[p_buf]) && (h_rq < nx_q[p_buf]))));
+                               && ((hr < nx_row[p_buf]) || ((hr == nx_row[p_buf]) && (h_lq < nx_q[p_buf]))));
+    // The strip buffer a pass writes is free once the pass before it has gone to the vertical side (pend low). The
+    // first row may go a clock early, with the vertical side on its last read of that buffer: its words land six clocks later.
+    logic        h_go;
+    assign h_go = h_av && (!pend || (p_warp && (hwr == 4'd0) && v_end));
     assign h_chase = (hst != H_IDLE) && p_chase;
     assign h_seq = p_seq;
 
     // ---------------------------------------------------------------- memory ports
     // every memory is four lanes at one quad address: a quad pass takes all four, a single-word (scaled) pass the lane it asked for
-    logic [PAW-1:0] prd_addr;  logic [4*PW-1:0] prd_q, prd_q1;   // patch read (registered data; q1 = one cycle later, with the h1 tags)
+    logic [PAW-1:0] prd_addr;  logic [PAW-1:0] prd_al [0:NP-1];  logic [4*PW-1:0] prd_q, prd_q1;   // patch read (registered data; q1 = one cycle later, with the h1 tags)
     logic [4*PW-1:0] prl_q [0:NP-1];
     logic [4*PW-1:0] prl_q1 [0:NP-1];
     logic [LSP-1:0] prd_ls;
@@ -431,13 +465,16 @@ module mc_filt
     logic [1:0]  pdr_ls;
     logic [7:0]  pwr_addr;  logic [67:0] pk_d [0:3];  logic [3:0] pk_we;
     logic [6:0]  srd_row;
+    logic [6:0]  v_row;  logic [4:0] v_grp;              // unscaled: the output row and group of the strip row and group being read
+    assign v_row = v_warp ? {1'b0, v_by, 3'(vk - v_r0)} : vk - v_r0;
+    assign v_grp = v_warp ? {1'b0, v_bx, 1'b0} : vg;
     // one memory a lane: the patch (written by the patch port), the strip (the last two lanes at the address before:
     // the horizontal pass completes two groups of the quad / octet before with every one it reads)
     for (genvar gl = 0; gl < NP; gl++) begin : g_patch
         logic [4*PW-1:0] mem [0:PATCH_QN-1];
         always_ff @(posedge clk) begin
             if (patch_lwe[gl]) mem[patch_waddr] <= patch_ld[gl];
-            prl_q[gl] <= mem[prd_addr];
+            prl_q[gl] <= mem[prd_al[gl]];
         end
     end
     for (genvar gl = 0; gl < NS; gl++) begin : g_strip
@@ -476,10 +513,12 @@ module mc_filt
     assign srd_q = sl_q[srd_ls];
     assign pdr_q = pl_q[pdr_ls];
     always_comb begin
-        prd_addr = patch_addr(p_buf, p_list, hr, p_quad ? h_rq : 3'(hk >> LSP));
+        prd_addr = patch_addr(p_buf, p_list, hr, (HW8 == 2 && p_warp) ? {2'b00, p_wx[21]} : p_quad ? h_rq : 3'(hk >> LSP));
+        // (a warp read: words q .. q + 4, q = p_wx[21:18]; the lanes before q's own have the next octet's)
+        for (int j = 0; j < NP; j++) prd_al[j] = prd_addr + PAW'((HW8 == 2) && p_warp && (4'(j) < {1'b0, p_wx[20:18]}));
         srd_row  = v_scaled ? 7'(vpos[16:10]) + 7'(vt) : vk;
         srd_addr = SAW'(vb) * SAW'(STRIP_LQ) + SAW'(srd_row) * SAW'(STRIP_QPR) + SAW'(vg >> LSW);
-        pdr_addr = (v_scaled ? 8'(vi) : 8'(vk - v_r0)) * 8'(GRP / 4) + 8'(vg[4:2]);
+        pdr_addr = (v_scaled ? 8'(vi) : 8'(v_row)) * 8'(GRP / 4) + 8'(v_grp[4:2]);
     end
 
     // ---------------------------------------------------------------- horizontal pass pipeline
@@ -507,6 +546,7 @@ module mc_filt
     logic signed [PW+8:0] hp [0:NS-1][0:3][0:7];
     logic        h4_v, h4_q;  logic [NS-1:0] h4_gv;  logic [6:0] h4_r;  logic [4:0] h4_k, h4_g;
     logic signed [15:0] hs [0:NS-1][0:3];
+    logic        h0_f;  logic [15:0] h0_sx;  logic [4:0] h0_x, h1_x;     // the 8 x 8's first row, its sx4; its first sample in the octet read
     logic        h0_b, h1_b, h2_b, h3_b, h4_b;           // the strip buffer the word goes to (hb is the next run's once the run is handed over)
     logic        h1_tx, h2_tx, h3_tx, h4_tx;             // the run's p_tx beside its words
 
@@ -520,6 +560,18 @@ module mc_filt
             hwin[0 +: 4*PW] = W3; hwin[4*PW +: 4*PW] = W4;
             for (int j = 0; j < NS; j++) hwin[(j + 2)*4*PW +: 4*PW] = prl_q1[j];
         end
+    end
+
+    // a warp read (HW8 = 2): samples h1_x .. h1_x + 14 of the lanes taken as a ring, i.e. the 8 x 8's row from ix4 - 7 on
+    logic [15*PW-1:0] wsmp;
+    if (HW8 == 2) begin : g_wsmp
+        logic [5*4*PW-1:0] wwd;
+        always_comb begin
+            for (int k = 0; k < 5; k++) wwd[k*4*PW +: 4*PW] = prl_q1[LSP'(h1_x[4:2] + 3'(k))];
+            for (int i = 0; i < 15; i++) wsmp[i*PW +: PW] = wwd[(i + 32'(h1_x[1:0]))*PW +: PW];
+        end
+    end else begin : g_wsmp
+        assign wsmp = '0;
     end
 
     // sample s (0 .. 19) of the 20-sample window {a, b, c, d, e} (a = oldest)
@@ -536,12 +588,9 @@ module mc_filt
 
     // warp filter row for lane l of group g (i2 = 4 g + l - 4) at row i1 (horizontal: patch row - 7; vertical:
     // output row - 4): Round2(base + a i2 + b i1, 10) + 64, in 0 .. 192 when the shear is valid
-    // The row term base + b i1 is the same for every lane of a pass row, so it is computed once a row (warp_row) and
-    // each lane adds its own a i2 (area, K60-146 run 23: it was one 16 x 8 product a lane, 32 a filter); 24-bit
-    // wrap-around sums, so the order of the additions does not change a bit.
-    function automatic logic signed [23:0] warp_row(input logic [15:0] base, input logic signed [15:0] b, input logic signed [7:0] i1);
-        return 24'(signed'({8'b0, base})) + 24'(b) * 24'(i1);
-    endfunction
+    // The row term base + b i1 is the same for every lane of a pass row, so it is computed once a row (h_wrow, v_wrow: a
+    // running sum since K60-275, a 16 x 8 product before) and each lane adds its own a i2 (area, K60-146 run 23: it was one
+    // 16 x 8 product a lane, 32 a filter); 24-bit wrap-around sums, so the order of the additions does not change a bit.
     function automatic logic [7:0] warp_offs(input logic signed [23:0] row, input logic signed [15:0] a, input logic [4:0] g, input int l);
         logic signed [23:0] sx;
         sx = row + 24'(a) * 24'(signed'(5'(g) * 5'd4 + 5'(l) - 5'd4));
@@ -559,8 +608,10 @@ module mc_filt
     logic        v0_v, v0_c, v0_q;  logic [3:0] v0_gv;  logic [6:0] v0_i;  logic [4:0] v0_g;  logic [3:0] v0_ph;
     logic        v1_v, v1_c, v1_q;  logic [3:0] v1_gv;  logic [6:0] v1_i;  logic [4:0] v1_g;  logic [3:0] v1_ph;
     logic signed [23:0] h_wrow, v_wrow;                  // the warp row terms of the horizontal row h1_r and the vertical row v1_i
-    assign h_wrow = warp_row(p_wsx, p_wb, 8'(signed'({1'b0, h1_r})) - 8'sd7);
-    assign v_wrow = warp_row(v_wsy, v_wd, 8'(signed'({1'b0, v1_i})) - 8'sd4);
+    always_ff @(posedge clk) begin
+        if (h0_v) h_wrow <= h0_f ? 24'(signed'({8'b0, h0_sx})) + 24'(p_wb) - {{5{p_wb[15]}}, p_wb, 3'b000} : h_wrow + 24'(p_wb);          // sx4 - 7 beta
+        if (v0_v && v0_c) v_wrow <= (v0_i[2:0] == 3'd0) ? 24'(signed'({8'b0, v_wsy})) - {{6{v_wd[15]}}, v_wd, 2'b00} : v_wrow + 24'(v_wd);   // sy4 - 4 delta
+    end
     logic [63:0] vwin [0:3][0:6];                        // per lane set: the 7 strip words before the one just read ([0] = oldest)
     logic        v2_v, v2_q;  logic [3:0] v2_gv;  logic [6:0] v2_i;  logic [4:0] v2_g;  logic [67:0] v2_pred [0:3];
     logic signed [15:0] vsamp [0:3][0:3][0:7];           // [lane set][lane][tap]
@@ -605,6 +656,7 @@ module mc_filt
     assign nrow_calc = 19'(h - 7'd1) * 19'(y_step) + 19'd1023;
 
     always_ff @(posedge clk) begin
+        logic h_hand;                                    // a pass goes to the vertical side in this clock
         done <= 1'b0;
         sw_we <= '0; pk_we <= 4'b0000;
         out_valid <= 1'b0; out_valid_b <= 1'b0; out_wide <= 1'b0; f_we <= 1'b0;
@@ -623,11 +675,14 @@ module mc_filt
 `ifndef SYNTHESIS
             if (start && !(hst == H_IDLE && (!pend || v_take))) $fatal(1, "mc_filt: start while not h_ready");
             if (v5_l && v4_v) $fatal(1, "mc_filt: a word in the done marker's clock");
-            if (v1_v && v_warp && v1_g != 5'd0) $fatal(1, "mc_filt: a warp run's vertical pass in group %0d: wider than 8", v1_g);
+            if (start && warp && (HW8 == 2) && ((w[2:0] != 3'd0) || (h[2:0] != 3'd0) || (w == 7'd0) || (h == 7'd0) || (w > 7'd64) || (h > 7'd64))) $fatal(1, "mc_filt: a warp strip of %0d x %0d", w, h);
+            if (start && warp && (HW8 != 2) && ((w_x[21:16] != 6'd0) || (w_y[21:16] != 6'd0))) $fatal(1, "mc_filt: a warp run that does not start at its patch's corner");
+            if (hst == H_RUN4 && h_go && p_warp && ((8'(p_wx[21:16]) + 8'd14 >= 8'd72) || (hr >= 7'd72))) $fatal(1, "mc_filt: a warp strip's 8 x 8 (%0d, %0d) needs patch column %0d, row %0d: more than the patch holds", p_bx, p_by, 8'(p_wx[21:16]) + 8'd14, hr);
             if (start && alive == 3'd4 && !done) $fatal(1, "mc_filt: a fifth run started while four are alive");
             if (start && (trim != 2'b00) && (warp || (x_step != 12'd1024) || (y_step != 12'd1024))) $fatal(1, "mc_filt: a trimmed run that is warp or scaled");
             if (start && ((trim[0] && (x_frac0[9:6] != 4'd0)) || (trim[1] && (y_frac0[9:6] != 4'd0)))) $fatal(1, "mc_filt: trimmed in a direction whose phase is not 0");
 `endif
+            h_hand = 1'b0;
             alive <= alive + 3'(start) - 3'(done);       // done is registered: the pulse visible this cycle
             case (hst)
                 H_IDLE: if (start) begin
@@ -636,7 +691,10 @@ module mc_filt
                     p_scaled <= !warp && ((x_step != 12'd1024) || (y_step != 12'd1024));
                     p_quad <= warp || ((x_step == 12'd1024) && (y_step == 12'd1024));
                     p_tx <= trim[0]; p_ty <= trim[1];
-                    p_warp <= warp; p_wa <= w_alpha; p_wb <= w_beta; p_wg <= w_gamma; p_wd <= w_delta; p_wsx <= w_sx4; p_wsy <= w_sy4;
+                    p_warp <= warp; p_wa <= w_alpha; p_wb <= w_beta; p_wg <= w_gamma; p_wd <= w_delta; 
+                    p_wx <= w_x; p_wy <= w_y; p_wx0 <= w_x; p_wy0 <= w_y; p_dxc <= w_dxc; p_dyc <= w_dyc; p_dxr <= w_dxr; p_dyr <= w_dyr;
+                    p_bx <= 3'd0; p_by <= 3'd0; p_first <= 1'b1; hwr <= 4'd0;
+                    p_nbx <= (warp && HW8 == 2) ? 3'(w[6:3] - 4'd1) : 3'd0; p_nby <= (warp && HW8 == 2) ? 3'(h[6:3] - 4'd1) : 3'd0;
                     p_ngrp <= warp ? 5'd2 : 5'((w + 7'd3) >> 2); p_h <= warp ? 7'd8 : h;
                     p_nrow <= warp ? 7'd15 : trim[1] ? h + 7'd3 : 7'(nrow_calc[18:10] + 9'd8);   // the row after the last one (trimmed in y: rows 3 .. h + 2)
                     p_bd <= bit_depth; p_mode <= mode; p_direct <= direct && (mode != 3'd4) && !(w == 7'd2 && !warp);
@@ -651,7 +709,7 @@ module mc_filt
                         ty[t] <= trim[1] ? ((t == 7) ? 9'sd128 : 9'sd0) : subpel_tap(filt_id(interp_y, h <= 7'd4), y_frac0[9:6], 3'(t));
                     end
                     p_tag <= run_tag;
-                    hr <= trim[1] ? 7'd3 : 7'd0; hk <= 5'd0; hg <= 5'd0;
+                    hr <= warp ? 7'(w_y[21:16]) : trim[1] ? 7'd3 : 7'd0; hk <= 5'd0; hg <= 5'd0;
                     if (!warp && ((x_step != 12'd1024) || (y_step != 12'd1024))) begin
                         pg <= 5'd0; ppos <= 17'(x_frac0); hst <= H_PRE;
                     end else hst <= H_RUN4;
@@ -666,8 +724,10 @@ module mc_filt
                     ppos <= ppos + 17'(p_xs) * 17'd4;
                     if (pg == 5'(GRP - 1)) hst <= H_RUNS; else pg <= pg + 5'd1;
                 end
-                H_RUN4: if (h_av) begin                    // unscaled and warp: one word quad per cycle, groups 4 hk - 2 .. 4 hk + 1 emitted at quad hk (a chasing run: once the writer has passed it); HW8: an octet, groups 8 hk - 2 .. 8 hk + 5
-                    h0_v <= 1'b1; h0_rd <= 1'b1; h0_q <= 1'b1; h0_em <= 1'b1; h0_r <= hr; h0_k <= hk;
+                H_RUN4: if (h_go) begin                    // unscaled and warp: one word quad per cycle, groups 4 hk - 2 .. 4 hk + 1 emitted at quad hk (a chasing run: once the writer has passed it); HW8: an octet, groups 8 hk - 2 .. 8 hk + 5
+                    h0_v <= 1'b1; h0_rd <= 1'b1; h0_q <= 1'b1; h0_em <= 1'b1; h0_r <= p_warp ? 7'(hwr) : hr; h0_k <= hk;
+                    h0_f <= (hwr == 4'd0); h0_sx <= p_wx[15:0]; h0_x <= p_wx[20:16];
+                    hwr <= hwr + 4'd1;
                     // trimmed in x: lane sets 2 .. NS - 1 are the groups of the read's first words as ever, lane sets 0, 1 the
                     // groups of its last two words (untrimmed they are the last two groups of the read before)
                     for (int j = 0; j < NS; j++)
@@ -676,8 +736,16 @@ module mc_filt
                                          : ((8'(hk) * 8'(NS) + 8'(j) >= 8'd2) && (8'(hk) * 8'(NS) + 8'(j) < 8'(p_ngrp) + 8'd2));
                     if (h_last) begin
                         hk <= 5'd0;
-                        if (hr == p_nrow - 7'd1) begin hdrain <= h_owe; hst <= H_DRAIN; end
-                        else hr <= hr + 7'd1;
+                        if (p_warp ? (hwr == 4'd14) : (hr == p_nrow - 7'd1)) begin
+                            hwr <= 4'd0;
+                            if (p_lastb) begin hdrain <= h_owe; hst <= H_DRAIN; end
+                            else begin                              // the next 8 x 8; this one goes to the vertical side
+                                h_hand = 1'b1;
+                                p_wx <= n_wx; p_wy <= n_wy; hr <= 7'(n_wy[21:16]); p_first <= 1'b0;
+                                if (w_brow) begin p_wx0 <= n_wx; p_wy0 <= n_wy; p_bx <= 3'd0; p_by <= p_by + 3'd1; end
+                                else p_bx <= p_bx + 3'd1;
+                            end
+                        end else hr <= hr + 7'd1;
                     end else hk <= hk + 5'd1;
                 end
                 H_RUNS: begin                              // scaled: read until group hg's last word is in, emit, next group
@@ -698,32 +766,26 @@ module mc_filt
                 end
                 H_DRAIN: if (hdrain == 3'd0) begin                  // the strip may be read: it is complete before the reads that need it (h_owe)
                     nx_v[p_buf] <= 1'b0;                            // the buffer's rows are used up (a write this cycle sets the mark again, below)
-                    pend <= 1'b1; hb <= !hb; q_sb <= hb; q_tag <= p_tag;
-                    q_ty <= p_ty;
-                    q_scaled <= p_scaled; q_warp <= p_warp; q_wg <= p_wg; q_wd <= p_wd; q_wsy <= p_wsy;
-                    q_ngrp <= p_ngrp; q_h <= p_h; q_nrow <= p_nrow; q_bd <= p_bd; q_mode <= p_mode; q_direct <= p_direct; q_wide <= p_wide; q_wt0 <= p_wt0; q_wt1 <= p_wt1;
-                    q_mask <= p_mask; q_fidy <= p_fidy; q_yf0 <= p_yf0; q_ys <= p_ys;
-                    for (int t = 0; t < 8; t++) qty[t] <= ty[t];
+                    h_hand = 1'b1;
                     hst <= H_IDLE;
                 end else hdrain <= hdrain - 3'd1;
                 default: hst <= H_IDLE;
             endcase
+            if (h_hand) begin                                       // a pass goes to the vertical side: a run, or one 8 x 8 of a warp strip
+                pend <= 1'b1; hb <= !hb; q_sb <= hb; q_tag <= p_tag;
+                q_ty <= p_ty;
+                q_scaled <= p_scaled; q_warp <= p_warp; q_wg <= p_wg; q_wd <= p_wd; q_wsy <= p_wy[15:0]; q_bx <= p_bx; q_by <= p_by; q_cont <= !p_first; q_lastb <= p_lastb;
+                q_ngrp <= p_ngrp; q_h <= p_h; q_nrow <= p_nrow; q_bd <= p_bd; q_mode <= p_mode; q_direct <= p_direct; q_wide <= p_wide; q_wt0 <= p_wt0; q_wt1 <= p_wt1;
+                q_mask <= p_mask; q_fidy <= p_fidy; q_yf0 <= p_yf0; q_ys <= p_ys;
+                for (int t = 0; t < 8; t++) qty[t] <= ty[t];
+            end
             // the writer's progress (after the horizontal side's case: a write wins over the drop of the mark)
             if (patch_we) begin
                 nx_v[patch_buf] <= 1'b1; nx_seq[patch_buf] <= patch_seq; nx_row[patch_buf] <= patch_row; nx_q[patch_buf] <= 3'(patch_w4 >> LSP) + 3'd1;
             end
             // ---------------- vertical side: strip words in, prediction out
             case (vst)
-                V_IDLE, V_DRAIN: if (v_take) begin                  // take the pending run
-                    pend <= 1'b0; vb <= q_sb; v_tag <= q_tag;
-                    v_ty <= q_ty;
-                    v_scaled <= q_scaled; v_warp <= q_warp; v_wg <= q_wg; v_wd <= q_wd; v_wsy <= q_wsy;
-                    v_ngrp <= q_ngrp; v_h <= q_h; v_nrow <= q_nrow; v_bd <= q_bd; v_mode <= q_mode; v_direct <= q_direct; v_wide <= q_wide; v_wt0 <= q_wt0; v_wt1 <= q_wt1;
-                    v_mask <= q_mask; v_fidy <= q_fidy; v_yf0 <= q_yf0; v_ys <= q_ys;
-                    for (int t = 0; t < 8; t++) vty[t] <= qty[t];
-                    vg <= 5'd0; vk <= q_ty ? 7'd3 : 7'd0; vi <= 7'd0; vt <= 3'd0; vpos <= 17'(q_yf0);
-                    vst <= q_scaled ? V_RUNS : V_RUN4;
-                end else if (vst == V_DRAIN) begin               // no run to take: idle once the done marker is in the FIFO
+                V_IDLE, V_DRAIN: if (vst == V_DRAIN) begin          // (no run to take, else the load below): idle once the done marker is in the FIFO
                     if (drain == 4'd0) vst <= V_IDLE; else drain <= drain - 4'd1;
                 end
                 V_RUN4: if (!f_stall) begin                // unscaled and warp: a strip quad per cycle, groups vg .. vg + 3 (vg a multiple of 4)
@@ -733,10 +795,10 @@ module mc_filt
                     for (int j = 0; j < 4; j++) v0_gv[j] <= (6'(vg) + 6'(j) < 6'(v_ngrp));
                     // an output row with every strip row from row 7 on; trimmed in y: with every row (rows 3 .. h + 2,
                     // the tap 128 on the row just read)
-                    v0_g <= vg; v0_c <= v_ty || (vk >= 7'd7); v0_i <= vk - v_r0; v0_ph <= v_yf0[9:6];
+                    v0_g <= v_grp; v0_c <= v_ty || (vk >= 7'd7); v0_i <= v_row; v0_ph <= v_yf0[9:6];
                     if (vk == v_nrow - 7'd1) begin
                         vk <= v_ty ? 7'd3 : 7'd0;
-                        if (6'(vg) + 6'd4 >= 6'(v_ngrp)) begin drain <= 4'd5; v0_l <= 1'b1; vst <= V_DRAIN; end
+                        if (6'(vg) + 6'd4 >= 6'(v_ngrp)) begin drain <= 4'd5; v0_l <= v_lastb; vst <= V_DRAIN; end
                         else vg <= vg + 5'd4;
                     end else vk <= vk + 7'd1;
                 end
@@ -754,9 +816,21 @@ module mc_filt
                 default: vst <= V_IDLE;
             endcase
 
+            if (v_take || v_cont) begin                          // take the pending run, or the next 8 x 8 of the run
+                pend <= 1'b0; vb <= q_sb; v_tag <= q_tag;
+                v_ty <= q_ty;
+                v_scaled <= q_scaled; v_warp <= q_warp; v_wg <= q_wg; v_wd <= q_wd; v_wsy <= q_wsy; v_bx <= q_bx; v_by <= q_by; v_lastb <= q_lastb;
+                v_ngrp <= q_ngrp; v_h <= q_h; v_nrow <= q_nrow; v_bd <= q_bd; v_mode <= q_mode; v_direct <= q_direct; v_wide <= q_wide; v_wt0 <= q_wt0; v_wt1 <= q_wt1;
+                v_mask <= q_mask; v_fidy <= q_fidy; v_yf0 <= q_yf0; v_ys <= q_ys;
+                for (int t = 0; t < 8; t++) vty[t] <= qty[t];
+                vg <= 5'd0; vk <= q_ty ? 7'd3 : 7'd0; vi <= 7'd0; vt <= 3'd0; vpos <= 17'(q_yf0);
+                vst <= q_scaled ? V_RUNS : V_RUN4;
+            end
+
             // ---------------- horizontal pipeline
             h1_tx <= p_tx; h2_tx <= h1_tx; h3_tx <= h2_tx; h4_tx <= h3_tx;   // (used behind the products, when a start may have changed them)
             h0_b <= hb; h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b; h4_b <= h3_b;
+            h1_x <= h0_x;
             h1_v <= h0_v; h1_rd <= h0_rd; h1_em <= h0_em; h1_r <= h0_r; h1_k <= h0_k; h1_g <= h0_g; h1_q <= h0_q; h1_gv <= h0_gv;
             if (h1_v && h1_rd) begin
                 if (h1_q) begin
@@ -774,7 +848,7 @@ module mc_filt
                             // One phase per unscaled run; a warp run has a filter row per sample
                             // (trimmed in x: only tap 0 counts, and lane sets 0, 1 are the groups of the read's last two words)
                             if (HW8 != 2 && j < 2 && t == 0) hsamp[j][l][t] <= p_tx ? hwin[(4 * (j + NS) + l)*PW +: PW] : hwin[(4 * j + l)*PW +: PW];
-                            else hsamp[j][l][t] <= hwin[(4 * j + l + t)*PW +: PW];
+                            else hsamp[j][l][t] <= (HW8 == 2 && j < 2 && p_warp) ? wsmp[((j < 2) ? 4 * j + l + t : 0)*PW +: PW] : hwin[(4 * j + l + t)*PW +: PW];
                             if (HW8 == 2)
                                 // a warp run is one emission a row, its two groups lane sets 0, 1
                                 htap[j][l][t]  <= (p_warp && (j < 2)) ? 9'(warp_tap(warp_offs(h_wrow, p_wa, 5'(j), l), 3'(t))) : tx[t];
@@ -843,7 +917,7 @@ module mc_filt
             // output row i from the 8 strip rows {vwin[0..6], the word just read}
             v2_v <= v1_v && v1_c; v2_i <= v1_i; v2_g <= v1_g; v2_q <= v1_q; v2_gv <= v1_gv;
             for (int j = 0; j < 4; j++) begin
-                v2_pred[j] <= v1_q ? pl_q1[j] : pdr_q1;
+                v2_pred[j] <= !v1_q ? pdr_q1 : (v1_g[1] && (j < 2)) ? pl_q1[j | 2] : pl_q1[j];     // (an odd 8 x 8 of a warp strip: groups 2, 3 of the quad)
                 for (int l = 0; l < 4; l++)
                     for (int t = 0; t < 8; t++) begin
                         vsamp[j][l][t] <= signed'((t < 7) ? vwin[j][t][l*16 +: 16] : v1_q ? sl_q1[j][l*16 +: 16] : srd_q1[l*16 +: 16]);
@@ -875,9 +949,9 @@ module mc_filt
                 if (x_mode == 3'd1) begin
                     // a quad (groups v4_g .. v4_g + 3, those that exist) to the lanes; a single group to the memory of its lane
                     pwr_addr <= 8'(v4_i) * 8'(GRP / 4) + 8'(v4_g[4:2]);
-                    pk_we <= v4_q ? v4_gv : (4'b0001 << v4_g[1:0]);
+                    pk_we <= v4_q ? (v4_g[1] ? {v4_gv[1:0], 2'b00} : v4_gv) : (4'b0001 << v4_g[1:0]);
                     for (int j = 0; j < 4; j++)
-                        pk_d[j] <= v4_q ? {vs[j][3], vs[j][2], vs[j][1], vs[j][0]} : {vs[0][3], vs[0][2], vs[0][1], vs[0][0]};
+                        pk_d[j] <= (v4_q && v4_g[1] && (j >= 2)) ? {vs[j & 1][3], vs[j & 1][2], vs[j & 1][1], vs[j & 1][0]} : v4_q ? {vs[j][3], vs[j][2], vs[j][1], vs[j][0]} : {vs[0][3], vs[0][2], vs[0][1], vs[0][0]};
                 end else begin
                     f_we <= 1'b1;
                     f_d.nw <= !v4_q ? 2'd0 : v4_gv[3] ? 2'd3 : v4_gv[2] ? 2'd2 : v4_gv[1] ? 2'd1 : 2'd0;
