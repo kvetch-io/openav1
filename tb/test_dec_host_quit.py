@@ -486,7 +486,12 @@ async def err_twice(dut):
 
     async def strobe():
         await ax.write(HR.R_TILE_RD + 8, 0x1234, strb=3)
-    start = lambda: ax.write(HR.R_START, HR.START_FRAME)
+
+    async def start():
+        """The frame before is over (no stream runs here to end it): on one that is not, the start would be refused (K60-280)."""
+        dut.u_dec.frame_busy.value = 0; dut.u_dec.seq_active.value = 0
+        await ClockCycles(dut.clk, 3)
+        await ax.write(HR.R_START, HR.START_FRAME)
     for name, bit, make in (("feature", 0x8, feature), ("strobe", 0x400, strobe)):
         await fresh()
         for k in range(3):

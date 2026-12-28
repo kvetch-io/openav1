@@ -176,7 +176,7 @@ class Host:
         self.buf = TH.TileBuffer(mem)
         self.quit_now = False                                # the reset is on, the host has still to notice
         self.copied = 0; self.seen_err = 0
-        self.tail = self.tails = self.owed_at_done = 0
+        self.tail = self.tails = self.owed_at_done = 0; self.late = 20000
         self.resets_in_copy = 0; self.reads_a_row = [0, 0]   # such resets seen at the clock edge; in copies with one read a row, with more
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
@@ -248,9 +248,9 @@ class Host:
         if kind == "strobe":
             await ax.write(reg + 8, spans[big][1], strb=3)
         r0, slow = self.mem.read_bursts, getattr(self.mem, "slow", None)
-        if self.tail:                                        # the bytes too many of the largest tile come 20,000 clocks later, but for the first line's (msac reads on a little): some are owed at its end
+        if self.tail:                                        # the bytes too many of the largest tile come self.late clocks later, but for the first line's (msac reads on a little): some are owed at its end
             lo, hi = spans[big][0] + spans[big][1] - self.tail + 127 & ~63, spans[big][0] + spans[big][1]
-            self.mem.slow = lambda a: (20000 if lo <= a < hi else 0) + (slow(a) if slow else 0)
+            self.mem.slow = lambda a: (self.late if lo <= a < hi else 0) + (slow(a) if slow else 0)
         await ax.write(HR.R_START, HR.START_TILE)
         t0 = self.now()
         if kind == "latewrite":

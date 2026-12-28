@@ -188,7 +188,8 @@ ERR_NAMES = {0: "a Golomb length past the specification's limit", 1: "an intra b
              3: "an inter feature the decoder does not have", 4: "a reference read failed on the bus", 5: "a frame-state load failed on the bus",
              6: "a motion-projection read failed on the bus", 7: "a picture row's write failed on the bus", 8: "a frame-state write failed on the bus",
              9: "a CDF save failed on the bus", 10: "a tile register written while a tile row ran or by a part of a word, or a tile without its registers, of 64 MB or more, or past the 40-bit address",
-             11: "a read of tile bytes failed on the bus"}
+             11: "a read of tile bytes failed on the bus",
+             13: "the frame was started before the one before it had left the decoder"}
 R_PERF_SEL, R_PERF_VAL = 0x1E0, 0x1E4                        # reconstruction's per-state cycle counters, one at a time
 # the states, in the order of rtl/recon_top.sv's enums (tools/check_perf_names.py holds the two together)
 RECON_RS = ("R_IDLE R_SETUP R_PAL R_PAL_LAST R_EDGE R_IP_START R_IP_W R_CFL_L R_CFL_D R_CFL_D2 R_CFL_START R_CFL_W R_RESID R_DQ "
