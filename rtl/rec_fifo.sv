@@ -195,6 +195,8 @@ module rec_fifo
             if (n2_valid && !(ev_valid && kind_q[rd] == 2'd0)) $fatal(1, "rec_fifo: an event offered behind a head that is no transform event");
         end
     end
+    // a tile starts with an empty queue: nothing is lost, and nothing is offered behind the head in that clock (K60-274, rule 4)
+    always_ff @(posedge clk) if (!rst && flush && ev_valid) $fatal(1, "rec_fifo: a tile starts with %0d events left in the queue", count);
 `endif
     // the queue memories in their own processes (one write port each, no reset: the RAM template)
     always_ff @(posedge clk) if (push && push_kind == 2'd1 && !(rst || flush)) blk_q[wr] <= BW'(in_blk);
