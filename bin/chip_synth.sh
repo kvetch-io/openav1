@@ -167,7 +167,7 @@ if [ "$from" = synth ]; then
   plug=$HOME/chip/build/chip_mems-$(sha1sum "$root/synth/chip/chip_mems.cc" | cut -c1-8).so
   if [ ! -f "$plug" ]; then
     mkdir -p "$(dirname "$plug")"
-    g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$plug" "$root/synth/chip/chip_mems.cc"
+    g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$plug.$$" "$root/synth/chip/chip_mems.cc" && mv "$plug.$$" "$plug"   # whole or not there: several runs start at once
   fi
   lflags=; for f in $ulibs; do lflags="$lflags -liberty $f"; done
   duflags=; for d in $dontuse; do duflags="$duflags -dont_use $d"; done
