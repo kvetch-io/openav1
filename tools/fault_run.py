@@ -180,7 +180,7 @@ def solver_model(a, out):
     s += ("" if re.search(r"assign\s+ok\b", body) else "  assign ok = 1'b1;\n") + "endmodule\n"
     (out / "chk.v").write_text(s)
     # memory_collect: chk.v may have an array of its own, and setundef breaks a read port that is not collected (open-fpga-flow, cases/enx.v)
-    yosys("read_rtlil mut.il\nread_verilog -sv chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_collect; memory_nordff" + (f"; memory_map r:SIZE<={a.map_mem}" if a.map_mem else "") + "; async2sync\n"
+    yosys("read_rtlil mut.il\nread_slang --top chk chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_collect; memory_nordff" + (f"; memory_map r:SIZE<={a.map_mem}" if a.map_mem else "") + "; async2sync\n"
           "setundef -undriven -zero; opt -fast; dffunmap; splitcells t:$dff; opt_clean -purge\nwrite_smt2 -wires chk.smt2\n", out / "smt.log")
     # Yosys' text has a function of the state for every signal; Query below writes them out a state at a time
     decl, defs, nxt, rom = {}, {}, {}, collections.defaultdict(list)
