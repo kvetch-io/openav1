@@ -6,6 +6,10 @@ _Design note, 2026-12-26, branch `k60-32-sgr`, on RTL 96b04b5. No product RTL. "
 **Measured** = simulation or synthesis run for this note. **Read** = from the RTL. **Computed**, **scheduled** (`tools/sgr_sched.py`, a clock-by-clock schedule on
 paper), **modelled** (`tools/lr_uneven.py`), **assumed** as they say.
 
+**Built 2026-12-27** (branch `k60-32-rtl`): section 10 has what was measured. Sections 1 to 9 are the design as it was written, with today's engine as "today".
+
+**No real clip we have at 4K uses this filter. It is not a speedup of real video;** it is for the legal frame that does. Section 11 says which clips were read.
+
 ## Result
 
 **Build engine B (4 clocks a row) in luma and engine A (5 clocks a row) in both chroma planes, each plane with its own.** By the model every frame we have a unit
@@ -266,5 +270,105 @@ If step 2 has to stand alone for a while: the natural clips fit, the frames with
 - Block figures are before layout, and added up.
 - The frames' times are borrowed from three frames without restoration.
 - The unit maps come from one encoder (aomenc). Bilibili's 480p clips use restoration of both kinds (docs/4k60-budget.md); no 4K clip of theirs has been looked at.
+
+## 10. As built
+
+`rtl/lr_sgr_eng.sv` holds the window, the lanes, the rings of a2 / b2 rows and the queue of lines in flight; `lr_stream` feeds it and `lr_sgr_f` filters. `SG1` and `SG0` of `lr_stream` are the columns a clock
+of radius 1 and 2: 3 and 2 in luma (4 clocks a row), 2 and 1 in chroma (5 clocks a row).
+
+**Measured** on `lr_stream` alone with `tb/test_lr_rate.py`, 480x256, 10 bits, every sample checked. The suites `lr_rate_luma` and `lr_rate_chroma` fail at 1 % more.
+
+| clocks a segment line, all lines counted | before, superblocks of 64 / 128 | scheduled (section 3) | built |
+|---|---:|---:|---:|
+| luma, self-guided | 28.62 / 27.47 | 4.88 / 4.66 | **4.76 / 4.58** |
+| 4:2:0 chroma, self-guided | 33.20 / 30.90 | 7.00 / 6.50 | **6.80 / 6.36** |
+| Wiener or no filter, luma | 1.23 / 1.21 | | the same |
+| Wiener or no filter, chroma | 1.44 / 1.39 | | the same |
+
+**Gates and clock** of `lr_stream` alone, synthesised at 8 or 4 samples a segment with `bin/chip_synth.sh` (Nangate45, before layout, no timing repair):
+
+| | luma | chroma, each plane | three planes |
+|---|---:|---:|---:|
+| before (bf4390b), one numbering | 237 k, 2.229 ns | 201 k, 2.146 ns | 639 k |
+| narrow arithmetic only, one numbering | 213 k, 2.115 ns | 175 k, 2.087 ns | 563 k |
+| **as built** | **265 k, 2.153 ns** | **186 k, 2.150 ns** | **637 k** |
+
+- **The numberings of yosys's cells say nothing about the margin:** seven starts in luma and six in chroma gave three slightly different netlists each, all with equal figures.
+- **The slowest path in luma** goes from the counter of radius 2's columns (`i0`) through the choice of the column, five squares and their sum to `k0a`, all in one clock. A version that chose the late line behind the
+  column instead of in front of it had the same path at 2.325 ns (chroma 2.291). If that path has to get shorter, a register behind the choice of the column is the place: 100 flip-flops in luma, 50 in chroma (computed),
+  and radius 2's results a clock later.
+
+**In the whole filter chain of a plane** (`fc_plane` at the decoder's parameters, `tools/chip_check.py`, two numberings with equal figures; before layout):
+
+| | before (9e1b5a3, the same `fc_plane` as bf4390b) | with this filter |
+|---|---:|---:|
+| luma | 969 k, 2.228 ns | 994 k, **2.294 ns** |
+| chroma, each plane | 624 k, 2.241 ns | 606 k, **2.293 ns** |
+
+Three planes: 2,217 k before, 2,206 k now. **The filter is now the slowest path of the chain, in both builds,** and 6 ps under the limit of 2.30 ns: the same path into `k0a`, from `i0` in luma and from `late` in chroma. The register named above cuts both.
+
+**8 and 10 bits only.** A self-guided unit in a 12-bit picture ends a simulation with `$fatal`, in `lr_stream` with plane and unit. The benches of the filter chain leave such frames out and count them (`skipped_12bit_sgr`).
+
+**Whole 4K frames**, 8 bits, the decoder with its tile engine in simulation, picture compared with the model, prediction written before each run:
+
+| drawn frame | before (bf4390b) | predicted for the new filter | built | self-guided luma lines, clocks a line |
+|---|---:|---:|---:|---|
+| `split` q50 frame 0, limited by reconstruction | 5,310,193 | 5.29 M | 5,299,741 | 85,760 at 4.51 |
+| `split` q35 frame 1, limited by the filter | 11,241,865 | 2.7 M | **2,699,154** | 374,016 at 4.51 |
+
+The second frame takes 4.2 times fewer clocks and now fits 1/60 s (5.5 M clocks at 330 MHz). Its old time had been predicted at 10.8 M, 4 % too low.
+
+**Planted faults:** 34, one or more for every new counter, buffer and hazard, all caught by the quick benches. Two of them only cost clocks (a fill line paced as a row, the count of fill lines not cleared at a
+column's start): no picture shows them, `lr_rate_luma` does.
+
+**Faults planted by a tool** (`tools/fault_run.py`, single wrong bits in the synthesised netlist), with every suite's catches put together:
+
+| block | faults | caught | proven harmless | left | what is left |
+|---|---:|---:|---:|---:|---|
+| `lr_sgr_ab` | 299 | 278 | 20 | 1 | the reset of `v_out`; the bench did not look at the clock right after a reset's edge and does now |
+| `lr_sgr_f` | 300 | 280 | 13 | 7 | five at the line's output register, no difference in 12 clocks; two (228, 245) without an answer from the solver, harmless by reading: they need a filtered value or a weight no stream gives |
+| `lr_sgr_eng`, with the two inside | 399 | 373 | 12 | 14 | harmless by reading, below |
+
+The 14 in the engine: four need values that never occur (`bd` other than 8 or 10, a ring place over 7, a weight over 511, a filtered sample over 4,095); one is a counter that is idle at that value; one flips an address that cannot match
+either way; five flip a register that holds itself, so the bit is wrong every second clock and right in each clock that reads it; two touch bits of the line number that `lr_stream` does not use; one is `fire` in `busy`, which `lr_stream`
+covers with its own push stage.
+
+**Resets.** `lr_stream_reset` puts every plane behind one that a reset of 1 to 5 clocks cut off. Of the ten resets of the self-guided path, taking one out is caught for eight. Two are not caught: the count of clocks to the
+next line (`sg_w`) and the valid bits of the four push stages (`p1` to `p4`). They are **not distinguishable after a soft reset, and needed at power-on**: flip-flops come up with unknown values on a chip, and the simulation starts them at 0.
+
+**Power-on** was run apart, with random values in every register (20 starts, one picture each):
+
+| reset left out | wrong starts, first reset of 1 clock | of 3 clocks |
+|---|---:|---:|
+| none (as built) | 0 | 0 |
+| the engine's run flags | 14 | 15 |
+| its row pointers | 16 | 16 |
+| its line queue | 20 | 20 |
+| the four push stages | **1**: a line of the plane before the start leaves the block | 0 |
+| the count of clocks to the next line | 0 | 0 |
+
+So the push stages' reset shows even in this small test, as soon as the reset is too short for them to empty themselves. The count was not seen to matter in these starts, whose first picture comes at least eight clocks after the reset;
+that is no proof, and **both resets stay in the RTL.**
+
+## 11. Who uses it
+
+**Read from the frame headers** (2026-12-27): does the frame allow self-guided units in any plane?
+
+| clips | files | coded frames | frames that allow them |
+|---|---:|---:|---:|
+| our CTC encodes, 4K: libaom `--good` at cpu-used 5 and 6, `--rt` at 8; SVT presets 5, 8, 9 | 88 | 5,288 | **0** |
+| our CTC encodes, smaller: the same, and SVT preset 6 for screen content | 77 | 4,692 | **0** |
+| 4K and 8K files named by a YouTube id (28 videos) | 37 | 12,562 | **0** |
+| 1080p libaom encodes of `in_to_tree` and `crowd_run` | 11 | 713 | 243 |
+| 4K clips made for K60-257, libaom at cpu-used 2: two natural, two drawn pictures | 10 | 20 | 14 |
+
+- **The SVT encodes use Wiener units** in up to half of their frames. The CTC libaom encodes and the YouTube files use no restoration at all.
+- In the 1080p clips a frame that allows self-guided units has few of them: in 275 frames of five of these clips, decoded with the syntax model, 24 frames have any, 35 units in all, at most 3 of a frame's 48.
+- **Not covered:** files over 60 MB, anything that is not `.ivf` or `.obu`, clips under 720p. Bilibili's 480p clips do use the filter (docs/4k60-budget.md). Slow encodes from elsewhere may.
+- Of the frames that have such units, only the drawn ones are known to be limited by the filter. `waterfall` q36: frame 0 is limited by reconstruction (8.9 M clocks measured), frame 1 took 4.34 M with the old filter against
+  4.31 M modelled at full speed. `forest_lake` q24 and q36 and `waterfall` q24, frame 0 each, have no times of their own.
+
+**Why it was built all the same:** it takes no more gates than the slow engine did at 12 bits; the smaller stores of the column chain (docs/column-chain.md, steps C to F) would pay for a slow filter; and a legal frame with
+the filter everywhere missed 1/60 s several times over.
 
 _Tools: `tb/test_lr_rate.py`, `tools/sgr_sched.py`, `tools/lr_uneven.py --sg LUMA/CHROMA,..` (that file and `tools/chain_model.py` come from branch `k60-257-a`; only the pairs are new)._
