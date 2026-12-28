@@ -83,67 +83,6 @@ class Pages:
         return sum(w.count(1) for _, w in self.p.values())
 
 
-class Pages:
-    """The memory: bytes by address, in pages, with a flag a byte for "written" (2026-12-27, K60-272). It was a dict of single bytes until
-    then, about 100 bytes of host memory for each: a 4K simulation with its references took 12 to 14 GB. The dict's operations that the
-    benches use are here with the same meaning: a byte nobody wrote is not `in` it, get() gives the default for it, [] raises KeyError.
-    put() and take() move whole runs. A subclass that watches single bytes (test_dec_host_bad.py's Guard) overrides them."""
-    N = 4096
-
-    def __init__(self):
-        self.p = {}                                          # page number -> (bytes, written flags)
-
-    def _page(self, a):
-        k = a // self.N
-        if k not in self.p:
-            self.p[k] = (bytearray(self.N), bytearray(self.N))
-        return self.p[k]
-
-    def __contains__(self, a):
-        q = self.p.get(a // self.N)
-        return q is not None and q[1][a % self.N] != 0
-
-    def get(self, a, d=None):
-        q = self.p.get(a // self.N)
-        return q[0][a % self.N] if q is not None and q[1][a % self.N] else d
-
-    def __getitem__(self, a):
-        v = self.get(a)
-        if v is None:
-            raise KeyError(a)
-        return v
-
-    def __setitem__(self, a, v):
-        b, w = self._page(a)
-        b[a % self.N], w[a % self.N] = v, 1
-
-    def update(self, d):
-        for a, v in d.items():
-            self[a] = v
-
-    def put(self, a, data):
-        i = 0
-        while i < len(data):
-            o = (a + i) % self.N
-            n = min(self.N - o, len(data) - i)
-            b, w = self._page(a + i)
-            b[o:o + n], w[o:o + n] = data[i:i + n], b"\1" * n
-            i += n
-
-    def take(self, a, n):
-        """n bytes inside one page as a little-endian number, or None where a byte was never written (or the run leaves the page)."""
-        q, o = self.p.get(a // self.N), a % self.N
-        if q is None or o + n > self.N or q[1].find(0, o, o + n) >= 0:
-            return None
-        return int.from_bytes(q[0][o:o + n], "little")
-
-    def clear(self):
-        self.p.clear()
-
-    def __len__(self):
-        return sum(w.count(1) for _, w in self.p.values())
-
-
 class ReadRate:
     """The memory controller behind the 64-byte read channel(s), as a rate (K60-162): the bursts of every channel given
     to it are served in the order their addresses were accepted (the controller answers one AXI ID in order), at no more
