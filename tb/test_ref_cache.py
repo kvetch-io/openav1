@@ -6,7 +6,8 @@ with the right data and last; until something fails the misses are exactly those
 LRU); an address on offer to the memory stands until it is taken. A third of the epochs has failed beats inside bursts (random data with
 rresp 1, 2 or 3): the beat is handed on with its rresp, a hit behind it answers SLVERR, and a line asked for after it is read from memory again,
 the failed one and all others, until the next clear. The addresses are blocks of a few pictures, some again from the epoch before (a line kept through
-a clear or a reset would hit), and lines that share a set and differ in one bit of the tag. With nothing in the way a line leaves every clock."""
+a clear or a reset would hit), and lines that share a set and differ in one bit of the tag. With nothing in the way a line leaves every clock, hits
+and misses alike up to a latency of 50; at 300 the queue fills up. Bursts of up to 256 lines."""
 import collections
 import os
 import random
@@ -82,12 +83,13 @@ async def fuzz(dut):
     c = collections.Counter()
     old = []
     for ep in range(epochs):
-        kind = ("plain", "error", "reset")[ep % 3]
+        kind = ("plain", "reset", "error")[ep % 3]
         fast = ep % 12 == 0                                  # nothing stalls
+        deep = {3: 50, 6: 300}.get(ep % 12)                  # nor here: misses only, the memory answers after so many clocks
         # ---- the bursts
         bases = [rng.getrandbits(34) for _ in range(3)]
         stride = rng.choice([77, 77, 41, 49, 101, 64, 8])
-        reqs = []
+        reqs = old[-40:]                                     # first the last lines before the clear or the reset
         size = 1200 if fast else rng.choice([60, 500, 1100])
         while len(reqs) < size:
             if old and rng.random() < 0.3:
@@ -101,16 +103,19 @@ async def fuzz(dut):
                 b, y, x, n = rng.choice(bases), rng.randrange(60), rng.randrange(6), rng.randrange(1, 5)
                 top = rng.choice([0, 0, 0, 5])               # rows above the picture are its first row again
                 reqs += [((b + max(0, y + k - top) * stride + x) & MASK, n) for k in range(rng.choice([4, 11, 23, 71]))]
-        if rng.random() < 0.1:
-            reqs.insert(rng.randrange(len(reqs)), (bases[0], rng.choice([16, 40, 256])))
+        if kind != "reset":                                  # a long burst too, early enough to come before most failed beats
+            reqs.insert(rng.randrange(30), (bases[0], (256, 40, 16, 200)[ep // 3 % 4]))
         if fast:                                             # a block again and again: all hits but its first round
             reqs = [(bases[0] + k * 77 & MASK, 2) for k in range(40)] * 15
-        old = reqs[-400:]
+        if kind == "error":                                  # hits right behind the beat that may fail
+            reqs = [q for q in reqs for _ in range(rng.choice([1, 1, 2]))]
+        if deep:
+            reqs = [(bases[0] + k * 4 & MASK, 4) for k in range(300)]
         want = [((a + i) & MASK, i == n - 1) for a, n in reqs for i in range(n)]
         quits = rng.randrange(len(want)) if kind == "reset" else None          # a reset once so many beats are out
         p_err = rng.choice([0.002, 0.05]) if kind == "error" else 0
-        P = [1] * 4 if fast else [rng.choice([1, .9, .5, .1]) for _ in range(4)]
-        lat = [2] if fast else rng.choice([[1], [3, 30, 100], [40]])
+        P = [1] * 4 if fast or deep else [rng.choice([1, .9, .5, .1]) for _ in range(4)]
+        lat = [2] if fast else [deep] if deep else rng.choice([[1], [3, 30, 100], [40]])
         # ---- the clocks
         ar, taken = collections.deque(reqs), []              # taken: the clock the cache took each line's burst
         mem, look = collections.deque(), 0                   # look: lines the model has looked up
@@ -119,7 +124,7 @@ async def fuzz(dut):
         out, offer, beat, first, last_out = 0, None, None, None, 0
         failed = None                                        # the clock of the epoch's first failed beat
         deliver = None                                       # the beat taken in the clock before: (line, data, rresp), or None
-        cyc = idle = 0
+        cyc = idle = most = 0
         s_off = None
         while out < len(want) and not (quits is not None and out >= quits):
             if s_off is None and ar and rng.random() < P[0]:
@@ -171,6 +176,7 @@ async def fuzz(dut):
                         exp.popleft()
                     mem.append((cyc + rng.choice(lat), now >> 6)); c["asked"] += 1
             offer = now if now is not None and not ardy else None
+            most = max(most, len(mem))
             deliver = None
             if beat and int(dut.m_rready.value):
                 deliver = beat
@@ -190,9 +196,15 @@ async def fuzz(dut):
             await RisingEdge(dut.clk)
             await Timer(1, "ns")
             cyc += 1
+        old = reqs[:len(reqs) - len(ar)][-400:]              # asked, not only planned
         if fast:
             assert last_out - first < len(want) + 20, f"{len(want)} beats took {last_out - first} clocks with nothing in the way"
             c["fast"] += 1
+        if deep == 50:                                       # the queue holds the misses of 50 clocks: still a line a clock
+            assert last_out - first < len(want) + 20, f"{len(want)} misses took {last_out - first} clocks with a latency of 50"
+        if deep == 300:
+            assert most >= 60, f"only {most} lines were on their way at once"
+        c["deep"] += bool(deep)
         # ---- the end: a reset in the middle of it all, or a clear with nothing on its way
         for s in ("s_arvalid", "m_rvalid"):
             getattr(dut, s).value = 0
@@ -221,5 +233,5 @@ async def fuzz(dut):
             c["clears"] += 1
         ver += 1
         m.clear()
-    assert min(c[k] for k in ("hits", "misses", "hits refused", "failed", "beat waits", "reset with reads out", "clears", "fast")) > 0, c
+    assert min(c[k] for k in ("hits", "misses", "hits refused", "failed", "beat waits", "reset with reads out", "clears", "fast", "deep")) > 0, c
     dut._log.info("OK: {ref_cache: %d KB, %d ways, %s}" % (kb, ways, ", ".join(f"{v} {k}" for k, v in c.items())))

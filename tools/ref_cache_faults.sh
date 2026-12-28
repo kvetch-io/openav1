@@ -11,6 +11,7 @@ f noclear  "s/if (rst || clear || bad || sick) val/if (rst || bad || sick) val/"
 f noreset  "s/if (rst || clear || bad || sick) val/if (clear || bad || sick) val/"                     # and through a soft reset
 f neither  "s/if (rst || clear || bad || sick) val/if (bad || sick) val/"                               # through both: a host that resets before every frame hides either of the two
 f oneway   "s/if (rst || clear || bad || sick) val <= '0;/if (rst || bad || sick) val <= '0; else if (clear) for (int s = 0; s < (1 << SB); s++) val[s] <= val[s] \& (WAYS'(1) << (WAYS - 1));/"   # a frame start misses the last way
+f oneway0  "s/if (rst || clear || bad || sick) val <= '0;/if (rst || bad || sick) val <= '0; else if (clear) for (int s = 0; s < (1 << SB); s++) val[s] <= val[s] \& WAYS'(1);/"   # a frame start misses the first way, the one a small picture fills
 f early    "s/^        if (pop) begin if (hd.hit) d_q <= dmem\[hd.a\]; else dmem\[hd.a\] <= m_rdata; end/        if (pop \&\& hd.hit) d_q <= dmem[hd.a]; begin fill_v <= pop \&\& !hd.hit; fill_a <= hd.a; if (fill_v) dmem[fill_a] <= p_q; end/"   # a line can be read before its beat is in
 sed -i "s/^    logic         d_hit;/    logic         d_hit, fill_v; logic [SB+WB-1:0] fill_a;/" "$o/early.sv"
 f keepbad  "s/if (rst || clear || bad || sick) val/if (rst || clear) val/"   # a failed line stays
