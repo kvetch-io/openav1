@@ -240,6 +240,10 @@ if os.environ.get("COL_SHADOW") == "1":
     sources.append(ROOT / "tb" / "col_shadow.sv")
     build_args += ["-DCOL_SHADOW", "-Wno-DECLFILENAME", "-Wno-MULTITOP"]
     build_dir = build_dir.parent / (build_dir.name + "_cols")
+# TS_NOCHECK=1: the RTL as a synthesis reads it, without its own simulation checks. With TS_XINIT the first evaluation, at time 0, has random
+# inputs and a random clock as well, before the bench has driven anything: a check that fires there says nothing (K60-32)
+if os.environ.get("TS_NOCHECK") == "1":
+    build_args += ["-DSYNTHESIS"]
 # tools/fault_run.py (docs/fault-runs.md): TS_SHOW=1 prints what would be built and exits; TS_NETLIST=<module>=<file> builds with that
 # file in place of rtl/<module>.sv; TS_RUN_ONLY=1 runs what was built before without calling Verilator or make, so that many
 # runs can start beside each other from one build
