@@ -95,12 +95,18 @@ module cdef_row
                 tB_c[l][ti] = ok ? t : nb[(2 * NC + l + 2) * PW +: PW];
             end
     always_ff @(posedge clk) begin
-        vB <= v_in && !rst;
-        for (int l = 0; l < N; l++) begin
+        vB <= v_in && !rst;                                 // (a stage's registers are clocked for a line only: K60-283)
+        if (v_in) for (int l = 0; l < N; l++) begin
             ctrB[l] <= nb[(2 * NC + l + 2) * PW +: PW];
             for (int ti = 0; ti < 12; ti++) tB[l][ti] <= tB_c[l][ti];
         end
-        priB <= pri; secB <= sec; adjpB <= adjp; adjsB <= adjs; prioddB <= priodd;
+        if (v_in) begin priB <= pri; secB <= sec; adjpB <= adjp; adjsB <= adjs; prioddB <= priodd; end
+`ifdef HELD_JUNK
+        if (!v_in) begin
+            for (int l = 0; l < N; l++) begin ctrB[l] <= PW'($urandom); for (int ti = 0; ti < 12; ti++) tB[l][ti] <= PW'($urandom); end
+            {priB, secB, adjpB, adjsB, prioddB} <= 23'($urandom);
+        end
+`endif
     end
 
     // ---- stage C: constrain() of every tap's difference to the centre, times its weight (a secondary tap; the four
@@ -136,11 +142,21 @@ module cdef_row
             mxC_c[l] = max13(tB[l], ctrB[l]); mnC_c[l] = min13(tB[l], ctrB[l]);
         end
     always_ff @(posedge clk) begin
-        vC <= vB && !rst; prioddC <= prioddB;
-        for (int l = 0; l < N; l++) begin
+        vC <= vB && !rst;
+        if (vB) prioddC <= prioddB;
+        if (vB) for (int l = 0; l < N; l++) begin
             ctrC[l] <= ctrB[l]; mnC[l] <= mnC_c[l]; mxC[l] <= mxC_c[l];
             for (int ti = 0; ti < 12; ti++) termC[l][ti] <= termC_c[l][ti];
         end
+`ifdef HELD_JUNK
+        if (!vB) begin
+            prioddC <= 1'($urandom);
+            for (int l = 0; l < N; l++) begin
+                {ctrC[l], mnC[l], mxC[l]} <= (3*PW)'({2{$urandom}});
+                for (int ti = 0; ti < 12; ti++) termC[l][ti] <= 7'($urandom);
+            end
+        end
+`endif
     end
 
     // (Widths: a term is at most the strength, 60 or 16; a primary sum at most 2 (4 + 2) 60 = 720, a secondary one
@@ -166,12 +182,18 @@ module cdef_row
         end
     always_ff @(posedge clk) begin
         vD <= vC && !rst;
-        for (int l = 0; l < N; l++) begin
+        if (vC) for (int l = 0; l < N; l++) begin
             partD[l][0] <= priD_c[l];
             for (int g = 1; g < 3; g++)
                 partD[l][g] <= (pairsum(termC[l][4 * g], termC[l][4 * g + 1]) <<< 1) + pairsum(termC[l][4 * g + 2], termC[l][4 * g + 3]);   // Cdef_Sec_Taps: 2, 1
             ctrD[l] <= ctrC[l]; mnD[l] <= mnC[l]; mxD[l] <= mxC[l];
         end
+`ifdef HELD_JUNK
+        if (!vC) for (int l = 0; l < N; l++) begin
+            {ctrD[l], mnD[l], mxD[l]} <= (3*PW)'({2{$urandom}});
+            for (int g = 0; g < 3; g++) partD[l][g] <= 11'($urandom);
+        end
+`endif
     end
 
     // ---- stage E: the sum, rounding and the clamp to the taps' range
@@ -186,6 +208,9 @@ module cdef_row
     endfunction
     always_ff @(posedge clk) begin
         v_out <= vD && !rst;
-        for (int l = 0; l < N; l++) out[l * PW +: PW] <= cdef_out(l);
+        if (vD) for (int l = 0; l < N; l++) out[l * PW +: PW] <= cdef_out(l);
+`ifdef HELD_JUNK
+        if (!vD) for (int l = 0; l < N; l++) out[l * PW +: PW] <= PW'($urandom);
+`endif
     end
 endmodule
