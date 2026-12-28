@@ -25,5 +25,5 @@ deps=$(sed "s#^#$root/#" <<< "$deps" | grep -vxF "$src" || true)
 "$tc/verilator" ${LOCKSTEP_DEFS:-} --binary --timing --assert -Wno-fatal -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-UNOPTFLAT --top-module "ls_$top" -Mdir "$d/obj" -j 4 \
     $deps "$src" "$d/${top}_ref.sv" "$bench" > "$d/build.log" 2>&1 || { tail -20 "$d/build.log" >&2; exit 2; }
 "$d/obj/Vls_$top" +seed="$seed" +clocks="$clocks" > "$d/run.log" 2>&1 && rc=0 || rc=$?
-grep -E "^LOCKSTEP|%Error|Assertion" "$d/run.log" | head -5
+grep -m5 -E "^LOCKSTEP|%Error|Assertion" "$d/run.log"
 grep -q "^LOCKSTEP OK" "$d/run.log" && [ $rc -eq 0 ]
