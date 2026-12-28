@@ -280,7 +280,7 @@ module replay_{name};
             #1 {edge_seq_main}
             n++;
         end
-        $display("REPLAY %s: %0d cycles, %0d compared, %0d mismatches -> %s", vecfile, n, cmp, errs, errs == 0 ? "PASS" : "FAIL");
+        $display("REPLAY %s: %0d cycles, %0d compared, %0d mismatches -> %s", vecfile, n, cmp, errs, errs == 0 && cmp != 0 ? "PASS" : "FAIL");
         $finish;
     end
 endmodule
