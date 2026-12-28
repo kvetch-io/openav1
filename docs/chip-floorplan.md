@@ -199,6 +199,8 @@ and 288 lines divide by both.
 
 **Built on 2026-12-28 with single ports** (`rtl/pic_ring.sv`, K60-265, docs/frame-memory.md). Synthesised alone at the decoder's parameters (4167b4a against 19fbe2c, two
 numberings): 144 macros of 4096 x 40 with one port, 14.2 mm² by the model against 28.3 with two reads and two writes; logic 21.0 kNAND2-eq and 893 flip-flops; the worst path needs 0.75 ns.
+The picture no longer waits for two write ports: UEQSkaqrMZA at 4K, card-like DRAM, takes 1,548,582 clocks instead of 1,576,638 for frame 0 (key frame) and
+1,557,656 instead of 1,585,591 for frame 3, pictures identical (0a8d6aa against 19fbe2c).
 What was counted before it was built:
 
 - **Reads: one a bank, always.** The flush asks for `fl_x` and `fl_x + 4` (`dec_top`), and it starts every line at 0 and steps by 8 (`dec_host`).
