@@ -42,12 +42,18 @@
 %Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1808:110: Instance pin connected by name with empty reference: 'busy'
  1808 |                           .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .dc(ip_dc), .run_off(t.x[3:2]), .busy(), .done(cl_done),
       |                                                                                                              ^~~~
-%Warning-PINCONNECTEMPTY: rtl/lr_stream.sv:379:121: Instance pin connected by name with empty reference: 'v_out'
-  379 |     lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
+%Warning-PINCONNECTEMPTY: rtl/lr_sgr_eng.sv:181:30: Instance pin connected by name with empty reference: 'v_out'
+  181 |                             .v_out(), .a2(ab1[l][26:18]), .b2(ab1[l][17:0]));
+      |                              ^~~~~
+%Warning-PINCONNECTEMPTY: rtl/lr_sgr_eng.sv:185:30: Instance pin connected by name with empty reference: 'v_out'
+  185 |                             .v_out(), .a2(ab0[l][26:18]), .b2(ab0[l][17:0]));
+      |                              ^~~~~
+%Warning-PINCONNECTEMPTY: rtl/lr_sgr_eng.sv:234:64: Instance pin connected by name with empty reference: 'last'
+  234 |                                   .pix(cur.raw), .nv(cur.nv), .last(), .v_out(out_v), .out);
+      |                                                                ^~~~
+%Warning-PINCONNECTEMPTY: rtl/lr_stream.sv:388:121: Instance pin connected by name with empty reference: 'v_out'
+  388 |     lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
       |                                                                                                                         ^~~~~
-%Warning-PINCONNECTEMPTY: rtl/lr_stream.sv:447:23: Instance pin connected by name with empty reference: 'v_out'
-  447 |                      .v_out(), .a2(ab_a1), .b2(ab_b1));
-      |                       ^~~~~
 %Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:132:79: Instance pin connected by name with empty reference: 'band_done'
   132 |         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done(),
       |                                                                               ^~~~~~~~~
@@ -539,33 +545,33 @@
       |                  ^~~~~~~~~~~
                       ... For warning description see https://verilator.org/warn/UNUSEDPARAM?v=5.055
                       ... Use "/* verilator lint_off UNUSEDPARAM */" and lint_on around source to disable this message.
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:477:21: Bits of signal are not used: 'dc_q3'[24:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:480:21: Bits of signal are not used: 'dc_q3'[24:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  477 |     logic [PW+14:0] dc_q3, dc_q5;
+  480 |     logic [PW+14:0] dc_q3, dc_q5;
       |                     ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:477:28: Bits of signal are not used: 'dc_q5'[24:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:480:28: Bits of signal are not used: 'dc_q5'[24:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  477 |     logic [PW+14:0] dc_q3, dc_q5;
+  480 |     logic [PW+14:0] dc_q3, dc_q5;
       |                            ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:534:30: Bits of signal are not used: 'fi_wupl'[69:0]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:537:30: Bits of signal are not used: 'fi_wupl'[69:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  534 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+  537 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
       |                              ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:534:39: Bits of signal are not used: 'fi_wleft'[69:40,29:0]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:537:39: Bits of signal are not used: 'fi_wleft'[69:40,29:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  534 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+  537 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
       |                                       ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:795:83: Bits of function variable are not used: 'q'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:798:83: Bits of function variable are not used: 'q'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  795 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
+  798 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
       |                                                                                   ^
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:893:35: Bits of function variable are not used: 'slot'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:909:35: Bits of function variable are not used: 'slot'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  893 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
+  909 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
       |                                   ^~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:893:86: Bits of function variable are not used: 'idx'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:909:86: Bits of function variable are not used: 'idx'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  893 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
+  909 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
       |                                                                                      ^~~
 %Warning-UNUSEDPARAM: rtl/tile_syntax.sv:97:79: Parameter is not used: 'P_VERT_4'
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts'
@@ -747,21 +753,17 @@
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_bs'
    31 |     input  logic [SBW:0]    bl_k,
       |                             ^~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:71:29: Bits of signal are not used: 'lrr_rec'[83:64]
+%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:74:29: Bits of signal are not used: 'lrr_rec'[83:64]
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr'
-   71 |     input  lr_rec_t         lrr_rec,
+   74 |     input  lr_rec_t         lrr_rec,
       |                             ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:142:20: Bits of signal are not used: 'a_addr'[8]
+%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:145:20: Bits of signal are not used: 'a_addr'[8]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr'
-  142 |     logic [8:0]    a_addr;
+  145 |     logic [8:0]    a_addr;
       |                    ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:394:20: Bits of signal are not used: 'sg_sp'[13:7,4:0]
+%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:415:25: Bits of signal are not used: 'ev'[41,34:11]
                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr'
-  394 |     logic [15:0]   sg_sp;
-      |                    ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/lr_stream.sv:457:25: Bits of signal are not used: 'ev'[40,34:11]
-                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr'
-  457 |     tag_t               ev;                   
+  415 |     tag_t               ev;                   
       |                         ^~
 %Warning-UNUSEDSIGNAL: rtl/pal_syntax.sv:25:25: Bits of signal are not used: 'hdr'[244:167,164:163,158:0]
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts.u_blk.u_pal'
@@ -843,6 +845,14 @@
                                             : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_cdef.u_str'
    12 |     input  cdef_hdr_t   ch,
       |                         ^~
+%Warning-UNUSEDSIGNAL: rtl/lr_sgr_eng.sv:199:31: Bits of signal are not used: 'now'[109:4]
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr.u_sg'
+  199 |     line_t           hd, cur, now;            
+      |                               ^~~
+%Warning-UNUSEDSIGNAL: rtl/lr_sgr_eng.sv:205:22: Bits of signal are not used: 'sp'[13:7,4:0]
+                                               : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl.u_lr.u_sg'
+  205 |     logic [15:0]     sp;
+      |                      ^~
 %Warning-UNUSEDPARAM: rtl/cdf_map_pkg.sv:8:18: Parameter is not used: 'CDF_COEF_ROWS'
                                              : ... note: In instance 'dec_host.u_dec.u_fc.g_p[2].u_pl.u_lr.u_v'
     8 |   localparam int CDF_COEF_ROWS = 855;    
@@ -1596,5 +1606,5 @@
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
-- Verilator: Built from 93.369 MB sources in 90 modules, into 53.678 MB in 46 C++ files needing 0.000 MB
-- Verilator: Walltime 17.297 s (elab=1.883, cvt=13.454, bld=0.000); cpu 17.237 s on 1 threads; allocated 489.848 MB
+- Verilator: Built from 96.164 MB sources in 92 modules, into 55.142 MB in 47 C++ files needing 0.000 MB
+- Verilator: Walltime 17.617 s (elab=1.986, cvt=13.628, bld=0.000); cpu 17.614 s on 1 threads; allocated 497.402 MB
