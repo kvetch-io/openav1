@@ -49,9 +49,9 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 
 | block | faults | caught before | caught now | harmless (proven) | visible | unseen | open | time |
 |---|---|---|---|---|---|---|---|---|
-| fc_out | 400 | 331 of 400 | 365 | 20 | 3 | 6 | 6 | 12 min |
-| pic_flush* | 400 | 344 of 400 | 354 | 16 | 4 | 4 | 22 | 46 min |
-| ibc_fetch | 400 | 357 of 400 | 378 | 16 | 0 | 6 | 0 | 8 min |
+| fc_out | 400 | 331 of 400 | 370 | 19 | 1 | 4 | 6 | 12 min |
+| pic_flush | 400 | 344 of 400 | 359 | 23 | 1 | 4 | 13 | 47 min |
+| ibc_fetch | 400 | 357 of 400 | 375 | 21 | 0 | 3 | 1 | 8 min |
 | ibc_valid | 300 | 248 of 300 | 254 | 27 | 0 | 19 | 0 | 3 min |
 | ibc_here | 200 | no bench | 178 | 22 | 0 | 0 | 0 | 1 min |
 | cdf_store, cdf_rows | 398 | 203 of 300, in coef_top | 387 | 3 | 0 | 8 | 0 | 2 min |
@@ -59,13 +59,19 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | reg_tap | 300 | 289 of 300 | 289 | 11 | 0 | 0 | 0 | 4 min |
 | msac | 400 | 316 of 400 | 350 | 28 | 5 | 2 | 15 | 12 min |
 | coef_rd (in coef_top)* | 397 | 321 of 397, in coef_top | 341 | 28 | 0 | 14 | 14 | 38 min |
-| fc_rstore | 299 | 280 of 299 | 286 | 12 | 0 | 0 | 1 | 18 min |
+| fc_rstore | 300 | 280 of 299 | 288 | 11 | 0 | 1 | 0 | 19 min |
 | mv_mem | 300 | 257 of 300 | 265 | 17 | 12 | 0 | 6 | 15 min |
 | mf_band | 399 | 172 of 199, in mv_stack_tb | 369 | 26 | 0 | 0 | 4 | 4 min |
-| all | 4493 | | 4110 | 229 | 24 | 62 | 68 | 165 min |
+| edge_line | 200 | 185 of 200 | 186 | 14 | 0 | 0 | 0 | 2 min |
+| cdef_row | 200 | 176 of 200 | 192 | 6 | 1 | 0 | 1 | 4 min |
+| lf_filt | 200 | 167 of 200 | 184 | 16 | 0 | 0 | 0 | 3 min |
+| all | 5094 | | 4681 | 275 | 20 | 58 | 60 | 177 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
 "Before" is the bench as it was on 2026-12-26 with an earlier draw of faults for some blocks, so compare it roughly; for pic_flush it is the bench in batch 32.
+fc_out, pic_flush, ibc_fetch, fc_rstore, edge_line, cdef_row and lf_filt were run again on 2026-12-28 with 10-bit samples (K60-247),
+four workers; for the last three "before" is the bench on 34139cd. Part of the change in fc_out, pic_flush, ibc_fetch and fc_rstore is in
+`tb/faults/`: a mask still counted 12 bits a sample, and rules were missing.
 
 ## The gaps, and what closed them
 
@@ -88,10 +94,16 @@ No run showed a bug in the RTL. What the benches did not look at before, by bloc
 - **cdf_store / cdf_rows**, **ibc_here**, **mf_band** had no bench of their own: `tb/test_cdf_store.py`,
   `tb/test_ibc_here.py`, `tb/test_mf_band.py` are new, small, and in the nightly unit suites.
 - **reg_tap**: nothing.
+- **edge_line**: the select outputs in clocks without a request.
+- **lf_filt**: the two-stage build was looked at exactly one clock after the line, so a register that turned round at every clock was right
+  again. Differences that are a threshold and one bit more, and steps across the edge of about `blimit`.
+- **cdef_row**: neighbours that differ in one bit, a clamp that binds, and terms of 32 and more. Random samples rarely have any of them.
+- **ibc_fetch**: a reset on the very clock of a copy's last read. A `done` left over from it goes into the next frame. The ordinary decoder
+  suites that ran with that fault passed; `dec_host_bad_ibcreset` is the test for it.
 
 ## What is left, and why
 
-Read against the source, line by line for the "visible", more quickly for the 130 "unseen" and "open": none of them looked like a wrong
+Read against the source, line by line for the "visible", more quickly for the 118 "unseen" and "open": none of them looked like a wrong
 picture, but that is a reading and no proof.
 
 - **An order or a clock nobody depends on** (the "visible"): fc_out may serve the planes in any order; msac may raise `in_ready`
@@ -102,6 +114,12 @@ picture, but that is a reading and no proof.
   always two); one-dimensional transform types above 16x16 in coef_rd.
 - **Bits a value never reaches**: the high bits of counters, msac's window behind the end of the data, the reset values of
   registers that are loaded before they are used. The solver calls most of these unseen or open, because it is not told the reason.
+- **Rows the decoder cannot make** (pic_flush): one before the first frame start, one below the picture. Why not, and what the host must keep
+  to for it: [picture-flush.md](picture-flush.md). The RTL checks both in simulation.
+- **A read nobody looks at**: fc_rstore may read one memory more than reconstruction asked for (`re_b`). Its data is not selected; the
+  solver finds no difference in 8 clocks, once it is told in which clock the data counts (bounded, not a proof). `lf_feed.sv` takes the
+  chain's block exactly one clock after its read (`rq_v`), and twelve decoder suites pass with the fault.
+- **cdef_row's visible one**: a bit of a term that is 32 or more (line 42). Aimed pictures have not hit it.
 - **One bit among a thousand**: coef_rd has a flag for each of 1,024 positions, and half a minute of blocks does not
   use each flag in every way. A larger `COEF_TRIALS` finds more. The flags are all made by one line of RTL.
 - **ibc_valid's unseen** are as good as proven: the block has one register stage, so four clocks from any input show all it can do.
@@ -110,7 +128,7 @@ picture, but that is a reading and no proof.
 
 A run costs the block's build and (faults x the bench's own time) / workers; a fault is mostly noticed early, so a check that is quick
 and wide belongs at the start of a bench (in pic_flush that and longer tests together brought the runs from 44 to 29 minutes). The table's times are with six workers on a
-busy machine, solver included: about three hours for all thirteen blocks, from one minute to three quarters of an hour.
+busy machine, solver included: about 3.0 hours for all 16 blocks, from one minute to three quarters of an hour.
 The most memory six workers took was 8.5 GB (`--base-gb 10` for ramq).
 
 **When: once for every changed block, before it is merged.**
