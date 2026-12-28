@@ -1,5 +1,6 @@
 // Bench only (K60-281), bound to every ref_cache: the line address of each hit as it is delivered, for the benches' memory model, which
-// compares the data with what memory holds at that moment (tb/axi_mem.py watch_cache) and counts in `seen`. Counts at the end.
+// compares the data with what memory holds at that moment (tb/axi_mem.py watch_cache) and counts in `seen`. After a failed beat no hit may be
+// answered with OKAY until the next clear or reset: checked here, since the bench's failed beats can carry the right data. Counts at the end.
 module ref_cache_shadow #(parameter int QD = 6) (
     input logic clk, input logic rst, input logic clear, input logic v2, input logic h2, input logic [33:0] l2, input logic pop, input logic hd_hit, input logic [511:0] s_rdata,
     input logic s_rvalid, input logic [1:0] s_rresp, input logic bad
@@ -8,10 +9,12 @@ module ref_cache_shadow #(parameter int QD = 6) (
     logic hit_v; logic [39:0] hit_a; logic [511:0] hit_d;
     int looks, hits, clears, bads, sick_hits, seen;
     initial begin hit_v = 0; looks = 0; hits = 0; clears = 0; bads = 0; sick_hits = 0; seen = 0; end
-    logic h_q; logic [33:0] a_q;
+    logic h_q, lost; logic [33:0] a_q;
     always @(posedge clk) begin
         h_q <= pop && hd_hit && !rst;
         hit_v <= 0;
+        if (rst || clear) lost <= 0; else if (bad) lost <= 1;
+        if (h_q && !rst && s_rresp == 0 && lost) $fatal(1, "ref_cache_shadow: a hit on 0x%h after a failed beat", {a_q, 6'd0});
         if (rst) q.delete();
         else begin
             if (pop) begin
