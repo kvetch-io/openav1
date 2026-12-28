@@ -5,7 +5,9 @@
 // decoder clock; the PS side's own clock domain crossing is in its interconnect). Register map (byte offsets,
 // 32-bit words; the words of a wide field are little-endian: word 0 = bits 31:0):
 //   0x000 ID        R   32'hA71D_0001
-//   0x004 CFG       R   {TILE_RD, TPE - 1 [2:0], TE[3:0], FBX[7:0], FBY[7:0], ITX_LANES[3:0], PK10, GUARDS, SB128, FRAME_URAM}
+//   0x004 CFG       R   {TILE_RD, TPE - 1 [2:0], TE[3:0], WRITE_ONLY, FBX[6:0], FBY[7:0], ITX_LANES[3:0], PK10, GUARDS, SB128, FRAME_URAM}
+//                       (bit 23, WRITE_ONLY: a build with REG_COPIES, the chip: the registers only the parts of the decoder use read 0: the headers 0x080 .. 0x17C
+//                       and 0x200 .. 0x2FC, REF_SLOT, REF_CFG, the lanes' columns and LANE_ORDER; K60-277. The reference table 0x400 .. 0x5FC reads 0 in every build)
 //                       (bit 3: the build reads packed 10-bit reference pictures, REF_CFG bit 1; docs/packed-ref.md)
 //                       (bit 31: the decoder reads the tiles' bytes from DRAM itself, 0x800 on; images without it, until batch 33, took them
 //                       through registers and need the host software of their time. Bit 2, with bit 31: the address window
@@ -702,6 +704,10 @@ module dec_host
         endcase
     end
     assign ri = ar_a[11:2];
+    // REG_COPIES: nobody but the host would read these here, and without that they are not built (in simulation the copies are compared with them)
+    logic gone;
+    assign gone = (REG_COPIES != 0) && ((ri >= 10'h020 && ri < 10'h060) || ri[9:6] == 4'h2 || ri == 10'h180 || ri == 10'h181 || ri == 10'h0D0
+                                        || (NL > 1 && int'(ri) >= COL_W && int'(ri) < COL_W + NL));
     tile_fetch #(.NL(NL), .BUFW(TILE_BUFW)) u_tf (.clk, .rst, .w_en(tr_we), .w_lane((NL > 1) ? wi[2 +: LW] : '0), .w_word(wi[1:0]), .w_data(w_d),
         .start(go_tile), .lane_en((NL > 1 && eng_mask_r != '0) ? eng_mask_r : NL'(1)), .row_done, .win_on, .win_lo, .win_hi, .reg_ok(tr_ok), .owed(tr_owed), .err_reg(tr_err), .err_rd(tr_berr),
         .in_data, .in_valid, .in_ready, .in_eos, .araddr(tb_araddr), .arlen(tb_arlen), .arvalid(tb_arvalid), .arready(tb_arready),
@@ -837,7 +843,8 @@ module dec_host
             if (s_axi_rvalid && s_axi_rready) s_axi_rvalid <= 1'b0;
             if (do_read) begin
                 ar_v <= 1'b0; s_axi_rvalid <= 1'b1;
-                if (NL > 1 && int'(ri) >= COL_W && int'(ri) < COL_W + NL) begin              // 0x060 / 0x300 + 4e: lane e's columns
+                if (gone) s_axi_rdata <= 32'd0;
+                else if (NL > 1 && int'(ri) >= COL_W && int'(ri) < COL_W + NL) begin              // 0x060 / 0x300 + 4e: lane e's columns
                     for (int e = 0; e < NL; e++)                                                   // constant slices (see the writes)
                         if (int'(ri) == COL_W + e)
                             s_axi_rdata <= {3'd0, col_end_r[e * MIW +: MIW], 3'd0, col_start_r[e * MIW +: MIW]};
@@ -847,7 +854,7 @@ module dec_host
                 case (ri)
                     10'h000: s_axi_rdata <= 32'hA71D_0001;
                     10'h00E: s_axi_rdata <= 32'(eng_mask_r);
-                    10'h001: s_axi_rdata <= {1'b1, 3'(TPE - 1), 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 31: reads the tiles' bytes itself; bit 2: window, ERR bit 12; bit 3: packed 10-bit references
+                    10'h001: s_axi_rdata <= {1'b1, 3'(TPE - 1), 4'(TE), 1'(REG_COPIES != 0), 7'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 31: reads the tiles' bytes itself; bit 2: window, ERR bit 12; bit 3: packed 10-bit references
                     10'h002: s_axi_rdata <= ctrl;
                     10'h004: s_axi_rdata <= {26'd0, tr_owed || ls_drain,
                                              frame_done_lvl || refused, frame_busy, |err[6:0] || |err[13:11], tile_done_lvl || refused, tile_busy};
@@ -927,6 +934,7 @@ module dec_host
         if (!rst && lanes_wr && (row_run || start[0])) $fatal(1, "dec_host: write to 0x%03h (%08h) while a tile row runs", {wi, 2'b00}, w_d);
         if (!rst && start[0] && lanes_wr_q) $fatal(1, "dec_host: tile start one clock after a write to the lanes' registers");
     end
+    initial if (FBX > 127) $fatal(1, "dec_host: FBX %0d does not fit CFG [22:16]", FBX);
     initial if (NL > 8) $fatal(1, "dec_host: %0d lanes, the register map has room for 8", NL);
     // The AXI masters' rules (AV1-22): what is offered stays, unchanged, until it is taken, and no burst crosses 4 KB.
     // Channels: 0-2 m_axi aw, w, ar; 3-5 m_rf_axi aw, w, ar; 6 m_rf2_axi ar. A soft reset (CTRL bit 0) is

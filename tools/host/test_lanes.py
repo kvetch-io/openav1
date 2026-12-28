@@ -121,11 +121,22 @@ def check_cfg():
     that takes its tile bytes through registers (CFG[31] = 0) is refused."""
     hdr = SimpleNamespace(BitDepth=8, use_128x128_superblock=1, NumPlanes=3, subsampling_x=1, subsampling_y=1, allow_intrabc=0,
                           FrameWidth=3840, UpscaledWidth=3840, FrameHeight=2160)
-    for cfg, most in ((0x840C0C2B, 4), (0x940C0C2B, 8)):         # as rtl/dec_host.sv gives them: TE 4, FBX = FBY = 12, sb128
+    for cfg, most in ((0x840C0C2B, 4), (0x940C0C2B, 8), (0x948C0C2B, 8)):         # as rtl/dec_host.sv gives them: TE 4, FBX = FBY = 12, sb128
         h = HR.HostDecoder(SimpleNamespace(rd=lambda a: {HR.R_ID: HR.ID_VALUE, HR.R_CFG: cfg}[a], wr=None))
         g = {k: v for k, v in h.identify().items() if k in ("fbx", "fby", "sb128", "te", "tpe")}
         took = [n for n in range(1, 17) if h.window_ok(hdr, n, **g)]
         assert took == list(range(1, most + 1)), (hex(cfg), took)
+        assert g["fbx"] == 12, g                                 # bit 23 is not a part of it
+        for a in (HR.R_HDR, HR.R_CH, HR.R_IH, HR.R_LANE_COL, HR.R_LANE_ORDER, HR.R_REF_SLOT, HR.R_REF_CFG):
+            for read in (h.rd, lambda a: h.poll(a, 0, 0, "x")):
+                try:
+                    read(a)
+                except HR.HostError:
+                    assert cfg >> 23 & 1, hex(a)
+                except KeyError:                                 # the read went through to the registers
+                    assert not cfg >> 23 & 1, hex(a)
+        for a in (HR.R_CTRL, HR.R_STATUS, HR.R_ERR, HR.R_DMA_STATUS, HR.R_FS_STATUS, HR.R_PERF_VAL, HR.R_DEF):
+            h.readable(a)                                        # what the host does read is never refused
     try:
         HR.HostDecoder(SimpleNamespace(rd=lambda a: {HR.R_ID: HR.ID_VALUE, HR.R_CFG: 0x140C0C2F}[a], wr=None)).identify()
     except HR.HostError as e:

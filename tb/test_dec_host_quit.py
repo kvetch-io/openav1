@@ -458,6 +458,38 @@ async def err_after_start(dut):
 
 
 @cocotb.test()
+async def read_windows(dut):
+    """Which registers can be read back: all, or with REG_COPIES (CFG bit 23) not those that only the decoder's parts use (K60-277).
+    The bits a register does not have read 0 in both; the reference table (0x400) and the projection's sources (0x740) read 0 in both."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    ax = AxiLite(dut, dut.clk)
+    for p in ("m_axi_", "m_rf_axi_", "m_rf2_axi_"):
+        for n in ("arready", "rvalid"):
+            getattr(dut, p + n).value = 0
+    dut.aresetn.value = 0
+    await ClockCycles(dut.clk, 4)
+    dut.aresetn.value = 1
+    await ClockCycles(dut.clk, 4)
+    cfg = await ax.read(HR.R_CFG); gone = os.environ.get("REG_COPIES", "0") != "0"
+    p = {n: int(getattr(dut, n).value) for n in ("TPE", "TE", "FBX", "FBY", "ITX_LANES", "PK10", "SB128", "FRAME_URAM")}
+    was = (1 << 31 | p["TPE"] - 1 << 28 | p["TE"] << 24 | p["FBX"] << 16 | p["FBY"] << 8 | p["ITX_LANES"] << 4 | (p["PK10"] != 0) << 3 | 1 << 2
+           | (p["SB128"] & 1) << 1 | p["FRAME_URAM"] & 1)          # CFG as it was before bit 23: the card's build reads exactly this
+    dut._log.info(f"CFG 0x{cfg:08x}, before K60-277 0x{was:08x}")
+    assert cfg == was | gone << 23, "CFG"
+    nl = int(dut.TE.value) * int(dut.TPE.value); col = 0x300 if int(dut.TPE.value) > 1 else 0x060
+    parts = [0x080, 0x0C0, 0x100, 0x140, 0x200, 0x27C, 0x600, 0x604] + ([col, col + 4 * nl - 4] if nl > 1 else []) + ([0x340] if int(dut.TPE.value) > 1 else [])
+    kept = [0x008, 0x180, 0x190, 0x1C4, 0x704, 0x728, 0x880]; never = [0x400, 0x434, 0x5C8, 0x740]
+    v = 0x05050504                                           # (CTRL's reset bit stays 0)
+    for r in parts + kept + never:
+        await ax.write(r, v)
+    got = {r: await ax.read(r) for r in parts + kept + never}
+    dut._log.info(f"REG_COPIES {int(gone)}: " + ", ".join(f"0x{r:03x}: 0x{x:x}" for r, x in got.items()))
+    assert all((got[r] == 0) == gone for r in parts), "the parts' registers"
+    assert all(got[r] for r in kept) and not any(got[r] for r in never), "the registers that stay"
+    dut._log.info(f"OK: {{'read_windows': {len(got)}, 'read_zero': {sum(not got[r] for r in parts)}}}")
+
+
+@cocotb.test()
 async def err_twice(dut):
     """The same error in two frames without a soft reset between: ERR shows it for each. An inter feature reconstruction does
     not have (bit 3, its register deposited; no legal stream has one), and a tile register written by a part of a word (bit 10,

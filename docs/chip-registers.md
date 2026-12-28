@@ -1,6 +1,7 @@
 # Frame registers in every block (K60-236, requests 5 and 6)
 
-**Built (K60-277, step 1): the bus. Every register write goes over it, and `dec_host`'s own registers take theirs from its end (`rtl/reg_bus_src.sv`). The copies (`rtl/reg_tap.sv`) stand beside in simulation only; `dec_top` still runs from the old wires.** RTL is read at a3b6b67, wires are counted in the netlist of 32dbc94 (four engines, one tile each).
+**Built (K60-277): the bus in every build, and with `REG_COPIES=1`, the chip, a copy in each part of the decoder.** The card's build (`REG_COPIES=0`, the default) keeps the wires.
+Sections "Step 1" and "Steps 2 to 4" say what there is; the rest is the design as it was written before. RTL is read at a3b6b67, wires are counted in the netlist of 32dbc94 (four engines, one tile each).
 Why: docs/chip-floorplan.md, sections 4 and 6. As wired today `dec_host` drives 1,974 signals to each tile engine and 3,864 to
 reconstruction, nearly all of them registers written before a frame, and the top does not route.
 
@@ -35,6 +36,44 @@ The first figure adds up the router's own list, which ends at 20,000 places, so 
 The longest register wire, to an engine, is 5.3 mm from pin to pin (straight distance; nothing was routed), about 0.7 ns at the 0.14 ns/mm that tools/chip_wire.py models for metal5 and metal6. So the length does no harm, the number does.
 The plan was not placed again for either line.
 
+**The same with other plans.** All on the netlist of beea113, the wiring changed in the model of the floorplan, not in the RTL. "Branch points": a long net is split at repeaters on its way, so that several sinks share one trunk.
+
+| variant | over-full | the router |
+|---|---:|---|
+| register pins spread over all soft parts | | gives up (1,301 wires in one cell) |
+| the same with branch points | 209,088 | finishes |
+| parts placed again for these wires | | gives up (1,304) |
+| the same with branch points | 295,014 | finishes |
+| a copy in each part | 2,514 | finishes |
+| one copy for two neighbouring engines, in the channel between them | 3,015 | finishes |
+
+So no other plan saves today's wires, and the copies are needed. The shared copy costs 501 places and saves two sets of about 1,050 flip-flops (computed); it is what is built. The second engine of a pair must be mirrored.
+
+## Steps 2 to 4: the copies as built
+
+| copy (`rtl/dec_top.sv`, `g_cp`) | groups |
+|---|---|
+| one for every two engines | `hdr`, `ihdr`, the motion field's distances |
+| reconstruction | `hdr`, `ihdr`, `rh`, the reference table, the current picture |
+| the lanes' part (`teg`) | `hdr`, the lanes' columns, order and mask |
+| each filter plane | `lh`, `ch`; luma's also `hdr` |
+
+The loader, the projection and the frame-state writer stand with `dec_host` and keep its registers.
+
+**Smaller than the whole registers.**
+
+- `gm_params`: 14 bits of 24, 15 for the two diagonal elements, which stand around 1.0. No other value can come out of the syntax (AV1 specification 5.9.25, `read_global_param`; the derivation is at `reg_gm` in `rtl/reg_bus_pkg.sv`). A simulation stops at a start with a value outside.
+- `lh`, `ch`: a filter plane keeps its own segment features, levels and strengths (`reg_lh`, `reg_ch`). `tools/prove_reg_small.sh` (suite `reg_small_prove`) proves for every input that `lf_edge` and `cdef_str` answer the same with the small copy as with the whole registers; with a needed field taken out it fails, three times of three.
+- Bits of `hdr` that a part does not read need no rule: a flip-flop without a reader is not built.
+
+**What the chip cannot read back.** With `REG_COPIES=1` the headers (0x080 .. 0x17C, 0x200 .. 0x2FC), REF_SLOT, REF_CFG, the lanes' columns and LANE_ORDER read 0, and CFG bit 23 says so. The reference table reads 0 in every build, as before.
+FBX in CFG is bits 22:16 now; without the copies the word is what it was, bit for bit (`dec_host_read`). The host software reads none of these registers; `HostDecoder` refuses to when bit 23 is set.
+
+**How it is shown.** In simulation each copy is compared with `dec_host`'s registers in every clock, and a difference ends the run. Suites with `REG_COPIES=1`: `dec_host_cp_lanes`, `dec_host_cp_inter` (the pictures and the simulated time of `dec_host_inter_pk10`),
+`dec_host_cp_read`, and `dec_host_cp_bit`, where one bit arrives wrong and must be caught.
+
+**Open:** synthesis and routing of the netlist with `REG_COPIES=1`. The figures above come from the model.
+
 ## What goes where
 
 | part | copied bits | of which | wires from `hst` today | after |
@@ -55,7 +94,7 @@ The plan was not placed again for either line.
 
 **Flip-flops.** 11,935 for the copies, about 530 for the bus (48 at the source, 48 at each of ten blocks), 14 for the resets: **12,500 more**, about 0.10 mm2 of 5.8.
 On the chip the header, reference and motion-field registers are not read back, `dec_host` drops about 5,000 of its own, and it is **7,500 more**.
-Nothing in `tb/` or `tools/` reads those windows back (searched by register name).
+Nothing in `tb/` or `tools/` reads those windows back (searched by register name; the suites `dec_host_read` and `dec_host_cp_read` do since K60-277).
 
 ## The bus
 
@@ -317,4 +356,4 @@ clock, and a write or start behind it stays behind it. `aresetn` clears the copi
 
 Before `ts` is hardened, because its pins change. Steps: the pipe and the read wait in `dec_host` with the taps beside the old wires, compared (exists as `REG_PROBE`); then part by part onto the taps; then the smaller copies, each against the full one;
 then the parameter that drops the registers in `dec_host`. The lane registers need care: today they are used two clocks after the last write at the earliest, and `tile_engines` has a register of its own there.
-**Open:** no netlist with taps exists, the smaller copies are read and not built, and the router has not seen way 4 with K60-264's real netlist.
+**Open when this was written:** no netlist with taps existed, the smaller copies were read and not built, and the router had not seen way 4 with K60-264's real netlist. See "Steps 2 to 4" above for what is built since.
