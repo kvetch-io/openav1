@@ -303,12 +303,12 @@ of radius 1 and 2: 3 and 2 in luma (4 clocks a row), 2 and 1 in chroma (5 clocks
 
 **In the whole filter chain of a plane** (`fc_plane` at the decoder's parameters, `tools/chip_check.py`, two numberings with equal figures; before layout):
 
-| | before (9e1b5a3, the same `fc_plane` as bf4390b) | with this filter (c7f2138) | with the register, on batch 33 (cd35b4b) |
+| | before (9e1b5a3, the same `fc_plane` as bf4390b) | with this filter (c7f2138) | with the register, on batch 33 (7b8379f) |
 |---|---:|---:|---:|
-| luma | 969 k, 2.228 ns | 994 k, 2.294 ns | 865 k, **2.189 ns** |
-| chroma, each plane | 624 k, 2.241 ns | 606 k, 2.293 ns | 524 k, **2.132 ns** |
+| luma | 969 k, 2.228 ns | 994 k, 2.294 ns | 866 k, **2.200 ns** |
+| chroma, each plane | 624 k, 2.241 ns | 606 k, 2.293 ns | 523 k, **2.132 ns** |
 
-Three planes: 2,217 k, 2,206 k and 1,913 k. The last step holds K60-247's stores of 10 bits a sample as well, not measured apart. The filter was the slowest path of the chain in both builds, 6 ps under the limit of 2.30 ns; with the
+Three planes: 2,217 k, 2,206 k and 1,912 k. The last step holds K60-247's stores of 10 bits a sample as well, not measured apart. The filter was the slowest path of the chain in both builds, 6 ps under the limit of 2.30 ns; with the
 register that is the upscaler in luma and the deblock filter in chroma.
 
 **8 and 10 bits only,** as the whole decoder since K60-247: a frame of another depth is refused before it starts.
@@ -319,6 +319,10 @@ register that is the upscaler in luma and the deblock filter in chroma.
 |---|---:|---:|---:|---|
 | `split` q50 frame 0, limited by reconstruction | 5,310,193 | 5.29 M | 5,299,741 | 85,760 at 4.51 |
 | `split` q35 frame 1, limited by the filter | 11,241,865 | 2.7 M | **2,699,154** | 374,016 at 4.51 |
+
+On batch 33 with the column register (3836d4b) the same frames take 5,282,659 and 2,699,175 clocks, the pictures identical, and the filter's own clocks are the same to the clock (386,688 and 1,686,144). The differences, 17,082 fewer and
+21 more, come with batch 33's other changes: at q50 reconstruction waits at most 128 clocks for the row store's bank, not 256; at q35 the 21 clocks arise in the second superblock row, where the chain now gives the bank up for chroma as
+well. No run separates those changes one by one.
 
 The second frame takes 4.2 times fewer clocks and now fits 1/60 s (5.5 M clocks at 330 MHz). Its old time had been predicted at 10.8 M, 4 % too low.
 
@@ -331,11 +335,17 @@ column's start): no picture shows them, `lr_rate_luma` does.
 |---|---:|---:|---:|---:|---|
 | `lr_sgr_ab` | 299 | 278 | 20 | 1 | the reset of `v_out`; the bench did not look at the clock right after a reset's edge and does now |
 | `lr_sgr_f` | 300 | 280 | 13 | 7 | five at the line's output register, no difference in 12 clocks; two (228, 245) without an answer from the solver, harmless by reading: they need a filtered value or a weight no stream gives |
-| `lr_sgr_eng`, with the two inside | 399 | 373 | 12 | 14 | harmless by reading, below |
+| `lr_sgr_eng`, with the two inside (7b8379f) | 399 | 361 | 21 | 17 | below |
 
-The 14 in the engine: four need values that never occur (`bd` other than 8 or 10, a ring place over 7, a weight over 511, a filtered sample over 4,095); one is a counter that is idle at that value; one flips an address that cannot match
-either way; five flip a register that holds itself, so the bit is wrong every second clock and right in each clock that reads it; two touch bits of the line number that `lr_stream` does not use; one is `fire` in `busy`, which `lr_stream`
-covers with its own push stage.
+The first two were run on 1310008; both blocks synthesise to the same netlist since. The engine was run again with the column register: 353 caught by the bench of `tb/faults/blocks.txt`, the others by its edge, reset and rate
+runs and one on wide planes. Of the 17 left, by reading:
+
+- Six need a value that never occurs: a clock count of 4 or more in radius 1's walk of four clocks (two), the top bit of a sum of two columns, bit 22 of p at radius 1, a bit depth with bit 2 set, a column past 4,096 samples.
+- Six break something in a clock in which nobody reads it: the late choice of the walk's first columns, which are never late (three); a column behind the walk's end; a column of the oldest line before it can be the line above a late
+  walk; bits of the waiting line that go another way.
+- Three concern a walk's counter that is back at 0, or the walk's valid bit, whenever they could matter.
+- One makes two selects of the parameter table's multiplexer active at once, which the simulation settles in favour of the right one. So the bench cannot see it.
+- **Not harmless:** one flips bit 1 of p at radius 1 when bit 15 is set, which moves z by one in under 1 % of the positions (computed) and rarely a sample; `lr_sgr_ab_unit` looks at that value directly.
 
 **Resets.** `lr_stream_reset` puts every plane behind one that a reset of 1 to 5 clocks cut off. That catches eight of the ten resets of the self-guided path when one is left out. The other two, the count of clocks to the next line
 (`sg_w`) and the valid bits of the four push stages (`p1` to `p4`), are **not distinguishable after a soft reset, and needed at power-on**: flip-flops come up with unknown values on a chip, and the simulation starts them at 0.
