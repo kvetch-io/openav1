@@ -8,7 +8,7 @@ the inputs, and the values it was driving before the edge for the outputs). One 
 concatenated MSB-first in the order given, a space, then the outputs likewise, as hex. The widths come from the
 VCD and are printed to stderr so the testbench can be checked against them. <scope> is the hierarchical scope
 holding the DUT ports (e.g. TOP.ipred); signals are matched by name directly under it."""
-import sys, argparse
+import re, sys, argparse
 
 ap = argparse.ArgumentParser()
 ap.add_argument('vcd'); ap.add_argument('scope'); ap.add_argument('clk')
@@ -31,20 +31,26 @@ with open(a.vcd) as f:
         elif t[0] == '$upscope': scope.pop()
         elif t[0] == '$var':
             w, ident, name = int(t[2]), t[3], t[4]
-            if name in want:
+            if name.split('[')[0] in want:        # name[k]: an element of an unpacked port
                 per_scope.setdefault('.'.join(scope), {}).setdefault(name, (ident, w))
         elif t[0] == '$enddefinitions': break
+    # an unpacked port is one signal per element: they are put together with the highest index on top (as tools/gen_replay.py)
+    def parts(sc, n):
+        if n in per_scope[sc]: return [n]
+        return sorted((x for x in per_scope[sc] if x.startswith(n + '[')), key=lambda x: [int(i) for i in re.findall(r'\[(-?\d+)\]', x)], reverse=True)
+    def missing(sc): return sorted(n for n in want if not parts(sc, n))
     # the requested scope, or else the first scope that holds every wanted signal (Verilator puts the top's
     # ports under the root scope in some versions and under the module in others)
     candidates = [a.scope] + [sc for sc in per_scope if sc != a.scope]
-    chosen = next((sc for sc in candidates if sc in per_scope and want <= set(per_scope[sc])), None)
+    chosen = next((sc for sc in candidates if sc in per_scope and not missing(sc)), None)
     if chosen is None:
         best = max(per_scope, key=lambda sc: len(per_scope[sc]), default=None)
-        sys.exit(f"no scope holds all signals; best is {best} missing {sorted(want - set(per_scope.get(best, {})))}")
+        sys.exit(f"no scope holds all signals; best is {best} missing {missing(best) if best else sorted(want)}")
     if chosen != a.scope: print(f"(signals taken from scope {chosen})", file=sys.stderr)
     for name, (ident, w) in per_scope[chosen].items():
         code.setdefault(ident, []).append(name); width[name] = w
-    for n in ins + outs: print(f"{n} {width[n]}", file=sys.stderr)
+    for n in ins + outs: print(f"{n} {sum(width[x] for x in parts(chosen, n))}", file=sys.stderr)
+    ins = [x for n in ins for x in parts(chosen, n)]; outs = [x for n in outs for x in parts(chosen, n)]
     val = {n: 0 for n in width}
     clk_id = next(i for i, ns in code.items() if a.clk in ns)
     prev_clk = 0

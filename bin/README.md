@@ -7,15 +7,16 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 
 | script | what it does |
 |---|---|
-| `batch.sh status \| add <ref>... \| nightly [CHG-n,..] \| stop-nightly "<why>" \| images <tag> [CHG-n,..] [--mhz N] \| land` | the batch workflow on the integration branch `next` (below): put changes on next, one nightly and one image for the batch, main moves when the nightly passed |
+| `batch.sh status \| add <ref>... \| nightly [CHG-n,..] \| stop-nightly "<why>" \| images <tag> [CHG-n,..] [--card u200\|u250] [--tpe 1\|2] [--mhz N] \| land` | the batch workflow on the integration branch `next` (below): put changes on next, one nightly and one image for the batch, main moves when the nightly passed |
 | `nightly_run.sh <worktree> <tag> [VAR=value ...]` | one run of `tools/nightly.sh` with its ticket (every nightly goes through this) |
 | `nightly_main.sh` | the cron nightly on `origin/main` |
-| `gate.sh` | the gate rung: the whole decoder's netlist under Verilator against five recorded shards |
-| `gate_record.sh <worktree> <gate dir> <build tag> <shard> <in> <out> [VAR=value ...]` | one recorded shard of the gate rung (gate.sh runs the five side by side through `ramq`) |
-| `blk_gate.sh <block> <test env...>` | netlist replay of one block |
+| `gate.sh` | the gate rung: the whole decoder's netlist under Verilator against eight recorded shards; its result, an abort too, is a line in `~/logs/gate-runs.log`, which the Pi's watcher reads |
+| `gate_record.sh <worktree> <gate dir> <build tag> <shard> <in> <out> [VAR=value ...]` | one recorded shard of the gate rung (gate.sh runs them side by side through `ramq`) |
+| `blk_gate.sh <block> <test env...>` | netlist replay of one block; its result goes to `~/logs/gate-runs.log` too |
+| `gate_lost.sh` | gives a gate that was killed outright (SIGKILL, power cut) its result line, `rc=lost`; the Pi's watcher runs it |
 | `ooc_synth.sh <top> <tag> <worktree>` | out-of-context synthesis of one module for the U200 part |
 | `image.sh <worktree> <tag> [--card u200\|u250] [--design decoder\|memtest] [--size 1080p\|4k] [--te N] [--tpe 1\|2] [--mhz N] [--ring N] [--strategy NAME]` | one image `<card>-<tag>-<commit>` (default the U200's decoder), through `ramq`, with its ticket and its line in `~/logs/u200-builds.log`, the one build log of every card |
-| `after_build.sh <name> <sha> <tag>...` | waits for images, then measures each on the card |
+| `after_build.sh <name> <card>-<tag>-<commit>...` | waits for images, then measures each on its card; ends with a message when a build is gone without a result |
 | `card_measure.sh <bitstream> <tag> [4K clip id ...]` | programs an image into the card its name says (`u250-...`: the U250), decodes the two 1080p clips checked and unchecked with the host software of the image's own commit, and for a 4K image the 4K clips through `clips4k.sh`; a bit-exact, timing-clean image stays on the card, otherwise the previous one is put back |
 | `clips4k.sh [--card u200\|u250] [--host <dir>] [clip id ...]` | the 4K clips through the image on the card: unchecked fps twice, per-frame counters by frame size class (`tools/host/perf_classes.py`), checked against dav1d; the 4K scoreboard, headline `4thTTlsnjFo` |
 | `ctc_card.sh [--card u200\|u250] [--dry-run]` | the 16 eight-column streams of the AOM test set (AV1-17) that a four-column image refuses, through the image on the card (TPE = 2), against dav1d, with the per-frame counters; `--dry-run` checks streams, references and disk without a card |
@@ -36,7 +37,7 @@ a day, so changes are batched:
    anything on the memory path. It has its own ticket on the Changes board.
 2. `batch.sh add <branch>` puts it on `next` (worktree `~/openav1-wt-next`). More changes join while the batch is open.
 3. `batch.sh nightly CHG-a,CHG-b` runs the one nightly of the batch; `batch.sh images <tag> CHG-a,CHG-b` builds the
-   one image (90 MHz, the standing image's options; `--mhz 80` for a commit whose 90 MHz image did not meet: the
+   one image (the U250 at 90 MHz, the standing image's options; `--card` and `--tpe` for another; `--mhz 80` for a commit whose 90 MHz image did not meet: the
    card's clock does not change clocks per frame, WF-50). The image is not held for the nightly. A batch
    that grows after its nightly started: `batch.sh stop-nightly "<why>"`, `add`, `nightly` again.
 4. `batch.sh land` moves main to next when the nightly of next's commit reads `DONE rc=0` without a FAIL line. An

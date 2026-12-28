@@ -247,7 +247,8 @@ if {[info exists ::env(U200_STRATEGY)] && $::env(U200_STRATEGY) ne ""} {
 # the implementation-time constraints (pre_opt.tcl: written for the KV260 block design, whose cell names this one keeps)
 # the hook scripts belong to the project (Runs 36-537 otherwise)
 add_files -fileset utils_1 -norecurse [list $root/fpga/u200/pre_opt.tcl $root/fpga/u200/msg_limit.tcl $root/fpga/u200/pre_place.tcl $root/fpga/u200/skewfix.tcl]
-set_property STEPS.OPT_DESIGN.TCL.PRE $root/fpga/u200/pre_opt.tcl [get_runs impl_1]
+# (they stop the build when a cell they name is not there; the Tiny Tapeout twin has no frame memory, so none of them)
+if {!$twin} { set_property STEPS.OPT_DESIGN.TCL.PRE $root/fpga/u200/pre_opt.tcl [get_runs impl_1] }
 set_property STEPS.PLACE_DESIGN.TCL.PRE $root/fpga/u200/pre_place.tcl [get_runs impl_1]
 # after route_design: the DDR4 PHY's bitslice skew checks repaired in the routed design, before the step writes its
 # checkpoint (BUG-19; about one build in ten missed only there)

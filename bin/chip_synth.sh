@@ -90,7 +90,6 @@ tc=$HOME/toolchains/tc-chip/oss-cad-suite/bin
 [ -x "$tc/yosys" ] || tc=$HOME/openav1/toolchain/oss-cad-suite/bin
 L=$HOME/chiplib/orfs/flow/platforms
 S=$HOME/pdk/sky130A/libs.ref/sky130_fd_sc_hd
-image=ghcr.io/librelane/librelane:3.0.14
 # per library: liberty files, LEF (OpenROAD wants them to link), the NAND2 the gate count is in, cells not to use
 # (OpenROAD-flow-scripts' platform config.mk DONT_USE_CELLS; sky130's list shortened by wildcards), ABC's input
 # driver and output load (config.mk ABC_DRIVER_CELL / ABC_LOAD_IN_FF), the macro model (fakeram clock-to-out /
@@ -159,7 +158,8 @@ for f in $libs; do
 done
 cp "$techlef" "$out/lib/tech.lef"; cp "$sclef" "$out/lib/cells.lef"
 period=$(python3 -c "print($clock / 1000)")
-dock() { docker run --rm --user "$(id -u):$(id -g)" -v "$out:/w" -v "$root/synth/chip:/s:ro" "$@"; }
+source "$root/bin/dock.sh"
+mnt=(-v "$out:/w" -v "$root/synth/chip:/s:ro")      # what every tool here sees
 if [ "$from" = synth ]; then
   # the pass of our own, rebuilt when its source changes
   plug=$HOME/chip/build/chip_mems-$(sha1sum "$root/synth/chip/chip_mems.cc" | cut -c1-8).so
@@ -250,9 +250,9 @@ if [ "$from" = repair ]; then
   echo "repair (OpenROAD) at $period ns"
   rm -f "$out/netlist_rd.v" "$out/netlist_rt.v" "$out/repair_summary.txt" "$out/repair_timing.limit"
   rname=chip_synth-repair-$$
-  dock --name "$rname" -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/macros.lef" -e RP_LIBS="$clibs /w/macros.lib" \
+  dock "${mnt[@]}" --name "$rname" -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/macros.lef" -e RP_LIBS="$clibs /w/macros.lib" \
     -e RP_NETLIST=/w/netlist.v -e RP_TOP="$top" -e RP_PERIOD="$period" -e RP_CLK_SLEW=$clkslew -e RP_DONT_USE="$dontuse" -e RP_OUT=/w -e RP_TIMING=$rtiming \
-    $image openroad -no_init -exit /s/repair.tcl > "$out/repair.log" 2>&1 &
+    -- openroad -no_init -exit /s/repair.tcl > "$out/repair.log" 2>&1 8>&- &
   rpid=$!
   # repair_timing's time limit: repair.tcl writes the repair_design line of repair_summary.txt just before it starts
   # repair_timing and the repair_timing line when that has ended; --repair-timing-limit minutes after the first
@@ -268,7 +268,7 @@ if [ "$from" = repair ]; then
         elif [ $((SECONDS - t0)) -ge $((rtlimit * 60)) ]; then
           date -u +%FT%TZ > "$out/repair_timing.limit"; docker kill "$rname" > /dev/null || true; break
         fi
-      done ) &
+      done ) 8>&- &
   fi
   rrc=0; wait $rpid || rrc=$?
   if [ -f "$out/repair_timing.limit" ]; then
@@ -284,8 +284,8 @@ nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
 if [ "$from" != place ]; then
   echo "sta (OpenSTA) on $nl at $period ns"
   python3 "$root/synth/chip/fm_edge_flops.py" "$out/$nl" "$out/clk2x_edge_flops.txt"
-  dock -e STA_LIBS="$clibs /w/macros.lib" -e STA_NETLIST=/w/$nl -e STA_TOP="$top" -e STA_PERIOD="$period" -e STA_CLK_SLEW=$clkslew \
-    -e STA_WLM="$wlm" -e STA_EDGE_FLOPS=/w/clk2x_edge_flops.txt -e STA_OUT=/w $image sta -no_init -exit /s/sta.tcl > "$out/sta.log" 2>&1 \
+  dock "${mnt[@]}" -e STA_LIBS="$clibs /w/macros.lib" -e STA_NETLIST=/w/$nl -e STA_TOP="$top" -e STA_PERIOD="$period" -e STA_CLK_SLEW=$clkslew \
+    -e STA_WLM="$wlm" -e STA_EDGE_FLOPS=/w/clk2x_edge_flops.txt -e STA_OUT=/w -- sta -no_init -exit /s/sta.tcl > "$out/sta.log" 2>&1 \
     || { echo "chip_synth.sh: OpenSTA failed, see $out/sta.log" >&2; exit 1; }
 fi
 if [ $place = 1 ]; then
@@ -296,9 +296,9 @@ if [ $place = 1 ]; then
     SRAM_LIKE=$(echo $ulibs | cut -d" " -f1) python3 "$root/synth/chip/sram_lib.py" "$out/mems.tsv" "$out/macros_sized.lib" "$c2q" "$setup" "$out/$mlef" "$layer" "$macroum2"
   fi
   echo "place (OpenROAD) on $nl at $period ns, clock tree $cts, global route $route, retarget $retarget, macros ${macroum2:-points}, timing-driven $td"
-  dock -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/$mlef" -e RP_LIBS="$clibs /w/macros.lib" \
+  dock "${mnt[@]}" -e RP_TECH_LEF=/w/lib/tech.lef -e RP_LEFS="/w/lib/cells.lef /w/$mlef" -e RP_LIBS="$clibs /w/macros.lib" \
     -e PL_NETLIST=/w/$nl -e RP_TOP="$top" -e RP_PERIOD="$period" -e RP_CLK_SLEW=$clkslew -e RP_DONT_USE="$dontuse" -e RP_OUT=/w \
-    -e PL_SITE=FreePDK45_38x28_10R_NP_162NW_34O -e PL_CTS=$cts -e PL_HARDEN=${harden:-0} -e PL_ROUTE=$route -e PL_RETARGET=$retarget -e PL_MACROS=$([ -n "$macroum2${mshape:-}" ] && echo 1) -e PL_TD=$td -e "PL_TDOPTS=$tdopts" -e "PL_KEEP=$keep" $image openroad -no_init -exit /s/place.tcl > "$out/place.log" 2>&1 \
+    -e PL_SITE=FreePDK45_38x28_10R_NP_162NW_34O -e PL_CTS=$cts -e PL_HARDEN=${harden:-0} -e PL_ROUTE=$route -e PL_RETARGET=$retarget -e PL_MACROS=$([ -n "$macroum2${mshape:-}" ] && echo 1) -e PL_TD=$td -e "PL_TDOPTS=$tdopts" -e "PL_KEEP=$keep" -- openroad -no_init -exit /s/place.tcl > "$out/place.log" 2>&1 \
     || { echo "chip_synth.sh: placement failed, see $out/place.log" >&2; exit 1; }
   cat "$out/place_summary.txt"
 fi

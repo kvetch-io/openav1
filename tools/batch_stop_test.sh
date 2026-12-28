@@ -15,9 +15,12 @@ cat > tools/nightly.sh <<'S'
 echo "PASS a" > "logs/nightly-$1.txt"
 one() { timeout 300 bash -c 'echo $$ > "$HOME/'$1'.pid"; '"${2:-}"' while :; do sleep 0.3; done'; }
 ( one sim1 ) & ( one sim2 'trap "" TERM;' ) &
+( cd build/half/obj && timeout 300 "$HOME/bin/cc1plus" 300 ) &          # a suite that is compiling, and one whose build is whole
+( cd build/whole && timeout 300 sleep 300 ) &
 ( ( bash -c 'echo $$ > "$HOME/orphan.pid"; while :; do sleep 0.3; done' ) & )
 wait
 S
+mkdir -p build/half/obj build/whole; cp "$(command -v sleep)" "$d/bin/cc1plus"
 chmod +x tools/nightly.sh "$d/bin/nightly_run.sh"
 other() { ( cd "$N"; exec setsid nohup bash -c 'echo $$ > "$HOME/'"$1"'.pid"; while :; do sleep 0.3; done' "${2:-$1}" ) > /dev/null 2>&1 < /dev/null & }
 alive() { kill -0 "$(cat "$d/$1.pid")" 2>/dev/null; }
@@ -33,6 +36,8 @@ echo "-- started as 'batch.sh nightly' does; stopped without USER in the environ
 pids image gate synth caller sim1 sim2 orphan watcher
 ( cd "$N" && env -u USER bash "$batch" stop-nightly "a test" ) 2>&1 | sed 's/^/      /'
 want gone sim1 sim2 orphan; want alive image gate synth caller watcher
+[ ! -e build/half ] && [ -d build/whole ] && echo "ok    the half-compiled build directory is removed, the other is kept" || { echo "WRONG build: $(ls build)"; bad=1; }
+mkdir -p build/half/obj
 [ -e logs/run_ended ] && { echo "WRONG nightly_run.sh went on"; bad=1; }
 echo "-- started by hand in the caller's session"
 rm -f "$d"/sim?.pid; kill "$(cat "$d/orphan.pid")" 2>/dev/null; rm -f "$d/orphan.pid"
