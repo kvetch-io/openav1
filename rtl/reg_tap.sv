@@ -15,6 +15,8 @@ module reg_tap
     parameter int KEEP = 'h1FF, // groups (K_HDR | ...); all: the largest one, no block takes that
     parameter int GM14 = 0,                  // 1: gm_params in the 14 bits the syntax can fill (reg_bus_pkg::reg_gm, dec_top); 0: all 24
     parameter int PL = -1,                   // 0 .. 2: of LH and CH only what that plane's filter chain reads (reg_lh, reg_ch); -1: all
+    parameter int WHO = R_ALL,               // of HDR and IHDR only the fields this reader takes (reg_hdr, reg_ihdr)
+    parameter int GO = 1,                    // 0: start and rst are not used and not built
     parameter int NL = 8,                    // lanes, TE * TPE
     parameter int TPE = 2                    // tile columns an engine takes: where the lanes' columns are (dec_host COL_W)
 ) (
@@ -131,17 +133,21 @@ module reg_tap
             if (q.a == 10'h002 && q.be[2]) r.n_tile_cols <= q.d[21:16];
         end
     end
-    always_comb begin v = reg_keep(r, KEEP); if (GM14 != 0) v.ihdr.gm_params = reg_gm(v.ihdr.gm_params); v.lh = reg_lh(v.lh, PL); v.ch = reg_ch(v.ch, PL); end
+    assign v = reg_part(r, KEEP, GM14, PL, WHO);
 
     // starts and the reset, in the clock in which the registers written with them are there
-    logic srst;                              // CTRL bit 0
-    always_ff @(posedge clk) begin
-        start <= (q.rstn && q.v && q.a == 10'h003) ? q.d[7:0] : 8'd0;
-        if (!q.rstn) begin srst <= 1'b0; rst <= 1'b1; end
-        else begin
-            if (q.v && q.a == 10'h002 && q.be[0]) srst <= q.d[0];
-            rst <= (q.v && q.a == 10'h002 && q.be[0]) ? q.d[0] : srst;
+    if (GO != 0) begin : g_go
+        logic srst;                              // CTRL bit 0
+        always_ff @(posedge clk) begin
+            start <= (q.rstn && q.v && q.a == 10'h003) ? q.d[7:0] : 8'd0;
+            if (!q.rstn) begin srst <= 1'b0; rst <= 1'b1; end
+            else begin
+                if (q.v && q.a == 10'h002 && q.be[0]) srst <= q.d[0];
+                rst <= (q.v && q.a == 10'h002 && q.be[0]) ? q.d[0] : srst;
+            end
         end
+    end else begin : g_nogo
+        assign start = '0; assign rst = 1'b0;
     end
 `ifndef SYNTHESIS
     initial if (HDR_W > 512 || RH_W > 512 || LH_W > 512 || CH_W > 512 || IH_W > 2048 || NL > 8) $fatal(1, "reg_tap: a header exceeds its window, or more than eight lanes");

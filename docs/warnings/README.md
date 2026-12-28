@@ -321,3 +321,15 @@ limited to `blk_syntax` and `recon_top`, the two modules that print them now; th
 
 **16 waivers match nothing and stay**, because what they describe is still in the RTL. Nine are ports of `mi_store`: Vivado prints 247 of them as INFO in this image,
 as in batch 32's, and printed them as WARNING too in batch 31's. The others name constants between pieces that Vivado cuts differently in each build.
+
+## The register copies (K60-277, 2026-12-28)
+
+Lint of the image and of the defaults against batch 34's records: four signals and two empty pins more, all read, no fault. The logs in `lint/` are written again when the batch is merged.
+
+- `dec_top` `reg_bus`: read only with `REG_COPIES=1`, the chip, which `tools/lint_all.sh` does not lint. So it is in `dead-in-all.txt`.
+- `dec_top`'s taps leave `start` and `rst` open: the starts still come over wires, and `GO=0` keeps the flip-flops from being built.
+- `dec_host` `reg_q[47]` is the bus's `rstn`: the registers there take `aresetn` itself.
+- `reg_gm` `x[0]`: the lowest bit of `gm_params` is always 0 (AV1 specification 5.9.25).
+- `tile_engines` `hdr`: it reads `sb128` alone, the engines have a header each (`hdr_c`).
+
+With `REG_COPIES=1` (by hand) 20 more: the ports of `dec_top` that `dec_host` ties, and the fields a copy leaves out. `reg_read_prove` checks the same on the elaborated design.
