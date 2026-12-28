@@ -60,7 +60,7 @@ on the small clip (shared 36,071 to 35,261). With a latency of 360 ns and no rat
 
 ## What to change, in this order
 
-Nothing here is built. "What-if" means a run of today's RTL with the bench's memory changed.
+Item 1 is built since: [ref-cache.md](ref-cache.md). Nothing else here is. "What-if" means a run of today's RTL with the bench's memory changed.
 
 1. **A cache of about 16 KB in front of each reference fetcher.** A what-if (`cache=16`: 256 lines of 64 bytes a read port, fully associative, least
    recently used goes first, hit in 4 clocks):
