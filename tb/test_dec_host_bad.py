@@ -14,7 +14,8 @@ its first tile start; "abortdma" gives it up as soon as a row flush is seen runn
 it has answered n reads of that tile row (TS_TILE_LAT makes that memory slow). The cases of the tile registers and the bytes' reads (K60-121) are in HOST_ERR, each with the ERR bit it must bring;
 "abortibc:n" puts the soft reset on the very clock of the last read of the n-th block copy from the row store (rtl/ibc_fetch.sv), and it stays up until
 the host's own before the next frame; "abortload:k" (BAD_LOADS=n: k = 0 .. n - 1, each followed by the good clip) resets in a clock in which the edge
-loader holds one block that waits and is loading the next (K60-274), the k-th of n such clocks spread over the frame.
+loader holds one block that waits and is loading the next (K60-274), the k-th of n such clocks spread over the frame;
+with BAD_LOADS_AT=end in a clock in which a block ends in the predictor beside the start of the next (recon_top o_end).
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
 DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
 then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
@@ -49,6 +50,7 @@ POOL = int(os.environ.get("BAD_POOL", "12"))                 # frame buffers in 
 DEF_BASE = 0x7F_F000_0000
 TE, TPE = (int(os.environ.get(k) or 1) for k in ("TE", "TPE"))
 LIMIT = int(os.environ.get("BAD_LIMIT", "150000"))          # clocks without an end = a hang
+AT_END = os.environ.get("BAD_LOADS_AT", "") == "end"
 NEED_COPY = os.environ.get("BAD_NEED_COPY", "0") == "1"
 
 
@@ -206,14 +208,14 @@ class Host:
         return int(get_sim_time("ns") / 10)
 
     async def loads(self, at=None):
-        """Counts the clocks with one loaded block waiting and another in the loader (self.nload); in the at-th of them the
+        """Counts the clocks with one loaded block waiting and another in the loader, or a block ending beside the next (self.nload); in the at-th of them the
         soft reset's register bit is set, then and there (a write over the bus would come many clocks later)."""
         rc = self.dut.u_dec.u_rc
         self.nload = 0
         while True:
             await RisingEdge(self.dut.clk)
             await Timer(1, "ns")                                                 # the state of the clock that begins: the reset is set in it
-            if int(rc.w_v.value) and int(rc.lst.value) == 2:                     # L_RUN
+            if int(rc.o_end.value) if AT_END else int(rc.w_v.value) and int(rc.lst.value) == 2:     # L_RUN
                 if self.nload == at:
                     self.dut.ctrl.value = int(self.dut.ctrl.value) | HR.CTRL_RST
                     self.quit_now = True
@@ -602,7 +604,7 @@ async def bad_then_good(dut):
         ref = await host.play(d, last)
         if count is not None:
             count.cancel(); total = host.nload
-            assert total >= n_loads, f"{name}: only {total} clocks with a block waiting and one in the loader"
+            assert total >= n_loads, f"{name}: only {total} clocks in the state to be reset"
         assert all(p is not None for p in ref), f"{name}: the undamaged clip did not end"
         if model:
             frame, decs = {"refs": {}}, []
@@ -668,8 +670,8 @@ async def bad_then_good(dut):
         dut._log.info(f"a frame with a refused block copy used {host.copied} samples of allowed ones")
         assert host.copied, "no frame had both a refused and an allowed block copy: the comparison watched nothing"
     if n_loads:                                              # the decoder's own count: every reset found that state
-        hit = int(dut.u_dec.u_rc.lx_r.value)
-        dut._log.info(f"{hit} resets with an edge set waiting and one half loaded, of {n_loads * len(clips)}")
+        hit = int((dut.u_dec.u_rc.nn_rs if AT_END else dut.u_dec.u_rc.lx_r).value)
+        dut._log.info(f"{hit} resets with {'a block ending beside the next' if AT_END else 'an edge set waiting and one half loaded'}, of {n_loads * len(clips)}")
         assert hit == n_loads * len(clips), f"{hit} resets met the state, not {n_loads * len(clips)}"
     assert host.resets_in_copy == sum(c.startswith("abortibc") for c in cases) * len(clips), f"{host.resets_in_copy} resets in a block copy"
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")

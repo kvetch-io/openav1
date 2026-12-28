@@ -12,13 +12,13 @@
   wire narrow = bit_depth == 4'd8; wire [3:0] big; genvar i;
   generate for (i = 0; i < 4; i = i + 1) begin : g_b assign big[i] = |edge_data4[10 * i + 8 +: 2]; end endgenerate
   wire values = (narrow || bit_depth == 4'd10) && !(narrow && (|edge_data[9:8] || |big));
-  // the port: one write a clock (edge_we4 = ep2_grp), inside the sides of the block being loaded (edge_log2w / edge_log2h, lt.txsz);
+  // the port: one write a clock (edge_we4: a group of either side; edge_we: the corner), inside the sides of the block being loaded (edge_log2w / edge_log2h, lt.txsz);
   // set 1 only for blocks up to 16x16 (ld_small)
   wire [6:0] ebw = 7'd1 << edge_log2w, ebh = 7'd1 << edge_log2h;
   wire edims = edge_log2w >= 3'd2 && edge_log2w <= 3'd6 && edge_log2h >= 3'd2 && edge_log2h <= 3'd6 && edge_log2w <= edge_log2h + 3'd2 && edge_log2h <= edge_log2w + 3'd2;
   wire [7:0] ewh = {1'b0, ebw} + {1'b0, ebh};
-  wire port = edims && !(edge_we && edge_we4) && !(edge_we && edge_side == 2'd3) && !(edge_we && !edge_side[1] && edge_idx >= ewh)
-           && !(edge_we4 && (edge_idx >= ewh || edge_idx[1:0] != 2'd0)) && !(edge_set && (edge_log2w > 3'd4 || edge_log2h > 3'd4));
+  wire port = edims && !(edge_we && edge_we4) && !(edge_we && edge_side != 2'd2)
+           && !(edge_we4 && (edge_side[1] || edge_idx >= ewh || edge_idx[1:0] != 2'd0)) && !(edge_set && (edge_log2w > 3'd4 || edge_log2h > 3'd4));
   // K60-274: a block's parameters come with its start (ps[p_run]) and stand to the clock after it, the start register; the size on the edge
   // port stands to the clock after a write (lt). The next block's edges may be written before this one starts, into the other set, and into
   // this one's own set from the fifth clock after rd_end on (s_busy, L_SETUP, the two-cycle read). A set is written before its block
@@ -30,9 +30,9 @@
   wire wr = edge_we || edge_we4; reg s1, wr1, pset, dc, run; reg [5:0] e1; reg [1:0] full, used; reg [8:0] na0, na1, nl0, nl1;     // na, nl: the next index of each side, a set
    reg [2:0] cnt; reg [5:0] z0, z1;
   wire [5:0] ez = {edge_log2w, edge_log2h}, sz = start_set ? z1 : z0;
-  wire wa = edge_we4 || (edge_we && edge_side == 2'd0), wl = edge_we && edge_side == 2'd1;
+  wire wa = edge_we4 && !edge_side[0], wl = edge_we4 && edge_side[0];
   wire [8:0] na = !full[edge_set] ? 9'd0 : edge_set ? na1 : na0, nl = !full[edge_set] ? 9'd0 : edge_set ? nl1 : nl0;     // before this write
-  wire [8:0] na_n = na + (edge_we4 ? 9'd4 : {8'd0, wa}), nl_n = nl + {8'd0, wl};
+  wire [8:0] na_n = na + {6'd0, wa, 2'd0}, nl_n = nl + {6'd0, wl, 2'd0};
   wire ar = !use_filter_intra && (mode == 4'd3 || mode == 4'd8 || (mode == 4'd1 && angle_delta < 0)), bl = !use_filter_intra && (mode == 4'd7 || (mode == 4'd2 && angle_delta > 0));
   wire whole = (start_set ? na1 : na0) == {2'b0, bw} + (ar ? {2'b0, bh} : 9'd0) && (start_set ? nl1 : nl0) == {2'b0, bh} + (bl ? {2'b0, bw} : 9'd0);
   always @(posedge clk) begin

@@ -34,11 +34,11 @@ module ipred
     input  logic          rst,
 
     // ---- edge write port (any time, into the set that is not being predicted). side 0 = AboveRow[idx], 1 = LeftCol[idx], 2 = top-left ----
-    input  logic          edge_we,
+    input  logic          edge_we,          // the top-left sample (edge_side 2)
     input  logic [1:0]    edge_side,
     input  logic [7:0]    edge_idx,
     input  logic [PW-1:0] edge_data,
-    input  logic          edge_we4,          // AboveRow[edge_idx .. edge_idx+3] <= edge_data4 lanes (edge_idx a multiple of 4)
+    input  logic          edge_we4,          // AboveRow or LeftCol [edge_idx .. edge_idx+3] <= edge_data4 lanes (edge_idx a multiple of 4)
     input  logic [4*PW-1:0] edge_data4,
     input  logic          edge_set = 1'b0,   // the set written
     input  logic [2:0]    edge_log2w,       // the size of the block whose edges are written (the DC sums), held to the clock after the last write
@@ -65,6 +65,8 @@ module ipred
     output logic          busy,
     output logic          done,
     output logic          rd_end,           // one clock a block, with done at the latest: at most 6 clocks later its edges have been read for the last time
+    output logic          near_end,         // high from 3 clocks before done at the earliest until done (not for dc_only): a start may come 2 clocks after it rises (K60-274 n)
+    output logic          rd_set,           // the set of the block being predicted: the one rd_end frees
     output logic [PW-1:0] dc_out,           // the DC value of the last DC_PRED block (valid from its done)
 
     // ---- prediction output stream ----
@@ -153,7 +155,7 @@ module ipred
     // for the current clock, and a bank takes the request addressed to it. So every bank has exactly one write
     // port (the LUT-RAM template) while the sequencer keeps its natural "write edge[k]" form. A later slot wins
     // over an earlier one, matching the statement order the sites had in the sequencer.
-    localparam int NRQ = 7;
+    localparam int NRQ = 6;
     logic                 rq_v    [NRQ];   // request valid
     logic                 rq_side [NRQ];   // 0 = above, 1 = left
     logic                 rq_set  [NRQ];   // the set written: the port's, or the predicted block's
@@ -186,10 +188,10 @@ module ipred
     // The resolved bank writes are registered and land one cycle after they are posted: the filter / upsample
     // arithmetic behind a bank read and the routing to the replicated banks (one copy per read port) were one path
     // (-1.09 ns at 80 MHz with the read addresses already registered, 2026-10-18). A value read the cycle after it
-    // was posted therefore reads the old entry; the sequencer never does that except across two transitions, which
-    // take a one-cycle bubble (S_EF_PRE after the corner write, S_UP_DONE after the last upsample step): the edge
-    // filter already bypasses its own last two writes through o0 / o1, the upsampler reads only positions it has
-    // not yet written (and buf[1] from up_save1), and every other write precedes its first read by two cycles.
+    // was posted therefore reads the old entry; the passes never do that: the edge filter reads from its group on only and
+    // keeps the two samples before it (o0, o1), the upsampler reads only positions it has not yet written, and every other
+    // write precedes its first read by two cycles, which costs a bubble in two places (S_EF_PRE behind the corner's write,
+    // S_UP_DONE behind the last upsample step).
     logic          bweA_r [2][4], bweL_r [2][4];
     logic [6:0]    bwaA_r [4], bwaL_r [4];
     logic [3:0]    bwsA_r [4], bwsL_r [4];
@@ -207,24 +209,26 @@ module ipred
     // it was a request, so the sequencer and its bubbles are unchanged; the edge read and the filter arithmetic are
     // no longer one path (address select, 65-entry read, five-term sum, clip and the request merge into bwdA_r /
     // bwdL_r: 2.78 ns in Nangate45, the block's longest). A request to the same bank wins, as a later slot did.
-    logic          aw_v_r, aw_both_r, aw_side_r;      // an arithmetic write: to both sides (the corner), else to side
-    logic [8:0]    aw_e_r;                            // edge index + EOFF (0 .. 259)
-    logic [PW-1:0] aw_d;                              // its value, formed from the registered operands
+    // Four samples a clock, one a bank (K60-274 step f); which bank takes which sample is fixed for each kind of pass (aw_d, below).
+    logic          aw_both_r, aw_side_r;              // an arithmetic write: to both sides (the corner), else to side
+    logic [3:0]    aw_en_r;                           // the banks written
+    logic [6:0]    aw_x_r [4];                        // their addresses
+    logic [PW-1:0] aw_d [4];                          // their values, formed from the registered operands
     logic          bwwA [2][4], bwwL [2][4];
     logic [6:0]    bwxA [4], bwxL [4];
     logic [3:0]    bwzA [4], bwzL [4];       // set 1's
     logic [PW-1:0] bwyA [2][4], bwyL [2][4];
     always_comb for (int g = 0; g < 2; g++) for (int b = 0; b < 4; b++) begin
         logic hit;
-        hit = aw_v_r && (aw_e_r[1:0] == 2'(b)) && (pset == 1'(g));
+        hit = aw_en_r[b] && (pset == 1'(g));
         bwwA[g][b] = bweA_r[g][b] || (hit && (aw_both_r || !aw_side_r));
-        bwyA[g][b] = bweA_r[g][b] ? bwdA_r[g][b] : aw_d;
+        bwyA[g][b] = bweA_r[g][b] ? bwdA_r[g][b] : aw_d[b];
         bwwL[g][b] = bweL_r[g][b] || (hit && (aw_both_r || aw_side_r));
-        bwyL[g][b] = bweL_r[g][b] ? bwdL_r[g][b] : aw_d;
+        bwyL[g][b] = bweL_r[g][b] ? bwdL_r[g][b] : aw_d[b];
     end
     always_comb for (int b = 0; b < 4; b++) begin
-        bwxA[b] = bweA_r[0][b] ? bwaA_r[b] : aw_e_r[8:2]; bwxL[b] = bweL_r[0][b] ? bwaL_r[b] : aw_e_r[8:2];
-        bwzA[b] = bweA_r[1][b] ? bwsA_r[b] : aw_e_r[5:2]; bwzL[b] = bweL_r[1][b] ? bwsL_r[b] : aw_e_r[5:2];
+        bwxA[b] = bweA_r[0][b] ? bwaA_r[b] : aw_x_r[b]; bwxL[b] = bweL_r[0][b] ? bwaL_r[b] : aw_x_r[b];
+        bwzA[b] = bweA_r[1][b] ? bwsA_r[b] : aw_x_r[b][3:0]; bwzL[b] = bweL_r[1][b] ? bwsL_r[b] : aw_x_r[b][3:0];
     end
     always_ff @(posedge clk) begin
         if (bwwA[0][0]) A0[bwxA[0]] <= bwyA[0][0];
@@ -244,7 +248,7 @@ module ipred
         if (bwwL[0][3]) L3[bwxL[3]] <= bwyL[0][3];
         if (bwwL[1][3]) sL3[bwzL[3]] <= bwyL[1][3];
     end
-    logic [PW-1:0] TL_in [2];                // top-left as written through the port, a set
+    logic [PW-1:0] TL_in [2];                // top-left as written through the port, a set; the block's own once smoothed
 
     // ------------------------------------------------------------------ latched parameters
     logic [3:0]  l_mode;
@@ -432,42 +436,40 @@ module ipred
     logic          ef_side;           // 0 above, 1 left (edge filter pass)
     logic [1:0]    ef_str;
     logic [8:0]    ef_sz;             // edge filter sz / upsample numPx
-    logic [PW-1:0] o0, o1;            // originals of edge[k-2], edge[k-1] during the edge filter
-    logic [PW-1:0] up_save1;          // original buf[1] across the descending upsample pass
+    logic [PW-1:0] o0, o1;            // originals of edge[k-2], edge[k-1] during the edge filter (from its second group on)
     // Edge-filter / upsample read-address lookahead. The loop states read the banks at positions derived from k and
     // the pass size with clamps; computed in front of the LUT-RAM address every cycle, the state decode, the clamp
     // compares, the RAM read, the filter arithmetic and the write-request mux formed one path (26 levels, -0.56 ns at
     // 80 MHz, 2026-10-17). The six indices the next cycle reads (ports 0..5, both sides) are computed where the
     // sequencer sets the next k / pass size / state, into this register: 6 x 10-bit edge indices + EOFF.
     logic [59:0]   la_v;
+    logic          up_go_a, up_go_l;  // the side is upsampled
+    assign up_go_a = is_dir && l_efe && use_upsample(wh, l_ft, abs_diff(p_angle, 9'd90));
+    assign up_go_l = is_dir && l_efe && use_upsample(wh, l_ft, abs_diff(p_angle, 9'd180));
     // the pass sizes (spec: numPx + 1 for the filter, numPx for the upsampler), from values latched at start
     logic [8:0]    ef_sz_a, ef_sz_l, up_n_a, up_n_l;
     assign ef_sz_a = 9'(l_apx) + (p_angle < 90 ? 9'(h) : 9'd0) + 9'd1;
     assign ef_sz_l = 9'(l_lpx) + (p_angle > 180 ? 9'(w) : 9'd0) + 9'd1;
     assign up_n_a  = 9'(w) + (p_angle < 90 ? 9'(h) : 9'd0);
     assign up_n_l  = 9'(h) + (p_angle > 180 ? 9'(w) : 9'd0);
-    // S_EF step kk of a pass of sz: edge[m] = side[m-1] for m = kk-2, kk-1, kk, kk+1, kk+2 (clamped to 0 .. sz-1) on
-    // ports 0..4, edge[kk] again on port 5 (the original kept in o1)
+    // S_EF, group kk (1, 5, 9 ..) of a pass of sz: edge[m] = side[m-1] for m = kk .. kk+5 (limited to sz-1) on ports 0..5;
+    // edge[kk-2] and edge[kk-1] are o0 and o1, or the corner twice
     function automatic logic [59:0] ef_la(input int kk, input int sz);
-        int m0, m1, m3, m4;
         logic [59:0] r;
-        m0 = kk - 2; m1 = kk - 1; m3 = kk + 1; m4 = kk + 2;
-        if (m0 < 0) m0 = 0; if (m1 < 0) m1 = 0;
-        if (m3 > sz - 1) m3 = sz - 1; if (m4 > sz - 1) m4 = sz - 1;
-        r[0*10 +: 10] = 10'(m0 - 1 + EOFF); r[1*10 +: 10] = 10'(m1 - 1 + EOFF); r[2*10 +: 10] = 10'(kk - 1 + EOFF);
-        r[3*10 +: 10] = 10'(m3 - 1 + EOFF); r[4*10 +: 10] = 10'(m4 - 1 + EOFF); r[5*10 +: 10] = 10'(kk - 1 + EOFF);
+        for (int q = 0; q < 6; q++) r[q*10 +: 10] = 10'(((kk + q > sz - 1) ? sz - 1 : kk + q) - 1 + EOFF);
         return r;
     endfunction
-    // S_UP_* step kk (i = kk - 1) of numPx n: buf[i-2] (clamped to -1), buf[i-1], buf[i], buf[i+1] (clamped to n-1)
-    // on ports 0..3, buf[-1] on port 4, buf[1] on port 5
+    // S_UP_*, steps i = kk-2 and i+1 of numPx n: buf[i-2 .. i+2] (limited to -1 .. n-1) on ports 0..4, buf[-1] on port 5 (kk = 0)
     function automatic logic [59:0] up_la(input int kk, input int n);
-        int i, i0, i3;
+        int m;
         logic [59:0] r;
-        i = kk - 1;
-        i0 = (i - 2 < -1) ? -1 : i - 2;
-        i3 = (i + 1 > n - 1) ? n - 1 : i + 1;
-        r[0*10 +: 10] = 10'(i0 + EOFF); r[1*10 +: 10] = 10'(i - 1 + EOFF); r[2*10 +: 10] = 10'(i + EOFF); r[3*10 +: 10] = 10'(i3 + EOFF);
-        r[4*10 +: 10] = 10'(EOFF - 1); r[5*10 +: 10] = 10'(EOFF + 1);
+        for (int q = 0; q < 5; q++) begin
+            m = kk - 4 + q;
+            if (m > n - 1) m = n - 1;
+            if (m < -1) m = -1;
+            r[q*10 +: 10] = 10'(m + EOFF);
+        end
+        r[5*10 +: 10] = 10'(EOFF - 1);
         return r;
     endfunction
 
@@ -476,18 +478,16 @@ module ipred
     // next and none needs a reset); S_SETUP adds the sides that exist, S_DC divides. (Until K60-172 the block read
     // the stored edges back eight a clock, ceil(n / 8) + 1 clocks a DC block, through eight read ports a side.)
     logic [PW+5:0] sum_a [2], sum_l [2];   // up to 64 samples a side, a set
-    logic [PW+5:0] sum_a4;            // the group write's samples inside the row
+    logic [PW+5:0] sum_4;             // the group write's samples inside the side
     always_comb begin
-        sum_a4 = '0;
+        sum_4 = '0;
         for (int l = 0; l < 4; l++)
-            if (9'(edge_idx_q) + 9'(l) < (9'd1 << edge_log2w)) sum_a4 += (PW+6)'(edge_data4_q[l * PW +: PW]);
+            sum_4 += (PW+6)'(edge_data4_q[l * PW +: PW]);
     end
     always_ff @(posedge clk) begin
-        if (edge_we4_q) sum_a[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_a[edge_set_q]) + sum_a4;
-        else if (edge_we_q && edge_side_q == 2'd0)
-            sum_a[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_a[edge_set_q]) + ((9'(edge_idx_q) < (9'd1 << edge_log2w)) ? (PW+6)'(edge_data_q) : '0);
-        if (edge_we_q && edge_side_q == 2'd1)
-            sum_l[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_l[edge_set_q]) + ((9'(edge_idx_q) < (9'd1 << edge_log2h)) ? (PW+6)'(edge_data_q) : '0);
+        // a side is 4 samples or more, so a group lies inside it or past it
+        if (edge_we4_q && !edge_side_q[0] && 9'(edge_idx_q) < (9'd1 << edge_log2w)) sum_a[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_a[edge_set_q]) + sum_4;
+        if (edge_we4_q &&  edge_side_q[0] && 9'(edge_idx_q) < (9'd1 << edge_log2h)) sum_l[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_l[edge_set_q]) + sum_4;
     end
     logic [PW+6:0] dc_sum;                                    // of at most 128 samples
     logic [PW-1:0] dc_val;
@@ -799,7 +799,7 @@ module ipred
 
     // ------------------------------------------------------------------ edge filter step
     // edge[m] = side[m-1] for m = 0..sz-1 (edge[0] = top-left at index -1). Output side[k-1] for k = 1..sz-1
-    // from ORIGINAL edge values at clip(k-2..k+2): k-2, k-1 come from o0/o1 (already overwritten), k.. from the array.
+    // from ORIGINAL edge values at clip(k-2..k+2), k .. k+3 in one clock: k-2, k-1 come from o0/o1 (already overwritten), k.. from the array.
     function automatic logic [PW-1:0] ef_calc(input logic [PW-1:0] e0, e1, e2, e3, e4, input logic [1:0] str);
         int s;
         case (str)
@@ -810,57 +810,22 @@ module ipred
         ef_calc = PW'((s + 8) >> 4);
     endfunction
 
-    int ef_m0, ef_m1, ef_m3, ef_m4;                   // positions kk-2, kk-1, kk+1, kk+2 clamped to 0 .. sz-1
+    logic [PW-1:0] ef_e [8];                          // edge[k-2 .. k+5], the originals: the operands of the group's four samples
     always_comb begin
-        ef_m0 = int'(k) - 2; ef_m1 = int'(k) - 1; ef_m3 = int'(k) + 1; ef_m4 = int'(k) + 2;
-        if (ef_m0 < 0) ef_m0 = 0; if (ef_m1 < 0) ef_m1 = 0;
-        if (ef_m3 > int'(ef_sz) - 1) ef_m3 = int'(ef_sz) - 1; if (ef_m4 > int'(ef_sz) - 1) ef_m4 = int'(ef_sz) - 1;
-    end
-    function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
-        // original value of edge[m] at step kk: positions 1..kk-1 were overwritten (history o0/o1),
-        // position 0 (top-left) and positions >= kk are untouched in the array (read port q holds edge[m-1])
-        if (m >= 1 && m == kk - 1)      ef_src = o1;
-        else if (m >= 1 && m == kk - 2) ef_src = o0;
-        else                            ef_src = ef_side ? rpL_d[q] : rpA_d[q];
-    endfunction
-    logic [PW-1:0] ef_e [5];                          // the step's five original values (the filter's operands)
-    always_comb begin
-        ef_e[0] = ef_src(ef_m0, int'(k), 0); ef_e[1] = ef_src(ef_m1, int'(k), 1); ef_e[2] = ef_src(int'(k), int'(k), 2);
-        ef_e[3] = ef_src(ef_m3, int'(k), 3); ef_e[4] = ef_src(ef_m4, int'(k), 4);
+        ef_e[0] = (k == 9'd1) ? TL_in[pset] : o0;     // before the first group: edge[0], the corner
+        ef_e[1] = (k == 9'd1) ? TL_in[pset] : o1;
+        for (int q = 0; q < 6; q++) ef_e[2 + q] = ef_side ? rpL_d[q] : rpA_d[q];
     end
 
-    // ------------------------------------------------------------------ upsample step (descending i)
+    // ------------------------------------------------------------------ upsample steps i = k-2 and i+1 (descending)
     // dup[i]=buf[i-2] (i==0 -> buf[-1]), dup[i+1]=buf[i-1], dup[i+2]=buf[i], dup[i+3]=buf[i+1] (clamped to numPx-1).
-    // Writes buf[2i-1] and buf[2i]. Processing i descending keeps every read original except buf[1] (saved).
+    // A step writes buf[2i-1] and buf[2i]. Descending, two at a time, every value read (up to buf[i+2]) is original: written are buf[2i+3] on.
     function automatic logic [PW-1:0] up_calc(input logic [PW-1:0] d0, d1, d2, d3, input logic [PW-1:0] pmax);
         int s;
         s = -int'(d0) + 9 * int'(d1) + 9 * int'(d2) - int'(d3);
         s = (s + 8) >>> 4;                 // arithmetic: s may be negative (then Clip1 -> 0)
         up_calc = clip1i(s, pmax);
     endfunction
-    logic [PW-1:0] up_e [4], up_d2;                   // the step's four values (the upsampler's operands); buf[i]
-    int up_i;                                         // i = k-1
-    always_comb begin
-        up_i  = int'(k) - 1;
-    end
-    always_comb begin
-        int i, n;
-        logic [PW-1:0] d0, d1, d2, d3;
-        logic side;
-        d0 = '0; d1 = '0; d2 = '0; d3 = '0;
-        side = (state == S_UP_L);
-        i = up_i; n = int'(ef_sz);
-        d0 = side ? rpL_d[0] : rpA_d[0];               // ports 0..3 hold buf[i-2], buf[i-1], buf[i], buf[i+1]
-        d1 = side ? rpL_d[1] : rpA_d[1];
-        d2 = side ? rpL_d[2] : rpA_d[2];
-        d3 = side ? rpL_d[3] : rpA_d[3];
-        if (i - 2 == 1) d0 = up_save1;
-        if (i - 1 == 1) d1 = up_save1;
-        if (i == 1)     d2 = up_save1;
-        if (i + 1 == 1 && n - 1 >= 1) d3 = up_save1;
-        up_e[0] = d0; up_e[1] = d1; up_e[2] = d2; up_e[3] = d3;
-        up_d2 = d2;
-    end
 
     // ---- read-port addresses by state (+ EOFF). A port a state does not name reads S_PIX's lookahead address, harmlessly, so
     // S_PIX itself needs no decoding; filter-intra goes by the block's flag (its only state that reads edges is S_FI)
@@ -898,65 +863,69 @@ module ipred
     // ------------------------------------------------------------------ edge-write requests (one slot per site)
     // The arithmetic write of this clock (registered below; the value is formed in the next, where the write lands):
     // the smoothed top-left of the directional corner case, (5 L[0] + 6 A[-1] + 5 A[0] + 8) >> 4, which is the edge
-    // filter at strength 2 on those three, to both sides; the edge filter's side[k-1]; the upsampler's odd sample.
+    // filter at strength 2 on those three, to both sides; the edge filter's group; the upsampler's two pairs.
+    // The filter's group begins at edge index k-1, bank 2 (k = 1, 5 ..); the upsampler's at 2i-1, bank 1 (i even). So a bank takes the same
+    // sample of the group in every step; bank 0 always, bank 1 with the filter lies in the next address. The corner is bank 1's sample of
+    // the filter, side[k+2], with its operands in its place.
     logic          aw_v, aw_both, aw_side, aw_up;
-    logic signed [9:0] aw_idx;
+    logic [6:0]    aw_lo;
     logic [1:0]    aw_str;
-    logic [PW-1:0] aw_e [5];
+    logic [PW-1:0] aw_e [8];
     always_comb begin
-        aw_v = 1'b0; aw_both = 1'b0; aw_side = 1'b0; aw_up = 1'b0; aw_idx = '0; aw_str = ef_str;
-        for (int t = 0; t < 5; t++) aw_e[t] = ef_e[t];
+        aw_v = 1'b0; aw_both = 1'b0; aw_side = 1'b0; aw_up = 1'b0; aw_str = ef_str; aw_lo = 7'((k + 9'd1) >> 2);
+        for (int t = 0; t < 8; t++) aw_e[t] = ef_e[t];
         if (!rst) case (state)
             S_CORNER: if (p_angle > 90 && p_angle < 180 && wh >= 24) begin
-                aw_v = 1'b1; aw_both = 1'b1; aw_idx = -10'sd1; aw_str = 2'd2;
-                aw_e[1] = rpL_d[0]; aw_e[2] = rpA_d[0]; aw_e[3] = rpA_d[1];                     // L[0], A[-1], A[0]
+                aw_both = 1'b1; aw_str = 2'd2;
+                aw_e[4] = rpL_d[0]; aw_e[5] = rpA_d[0]; aw_e[6] = rpA_d[1];                     // L[0], A[-1], A[0]
             end
-            S_EF: if (!(ef_str == 0 || k >= ef_sz)) begin   // side[k-1] (= edge[k]) <- filtered
-                aw_v = 1'b1; aw_side = ef_side; aw_idx = 10'(int'(k) - 1);
+            S_EF: if (ef_str != 0) begin                    // side[k-1 .. k+2] (= edge[k .. k+3]) <- filtered
+                aw_v = 1'b1; aw_side = ef_side;
             end
-            S_UP_A, S_UP_L: if (k != 0) begin               // the upsampled odd sample for i = k-1
-                aw_v = 1'b1; aw_side = (state == S_UP_L); aw_up = 1'b1; aw_idx = 10'(2 * (int'(k) - 1) - 1);
-                for (int t = 0; t < 4; t++) aw_e[t] = up_e[t];
+            S_UP_A, S_UP_L: if (k != 0) begin               // buf[2i-1 .. 2i+2] for i = k-2
+                aw_v = 1'b1; aw_side = (state == S_UP_L); aw_up = 1'b1; aw_lo = 7'((10'(k) << 1) - 10'd3 >> 2);
+                for (int t = 0; t < 5; t++) aw_e[t] = (state == S_UP_L) ? rpL_d[t] : rpA_d[t];
             end
             default: ;
         endcase
     end
     logic          aw_up_r;
     logic [1:0]    aw_str_r;
-    logic [PW-1:0] aw_e_q [5];
+    logic [PW-1:0] aw_e_q [8];
     always_ff @(posedge clk) begin
-        aw_v_r <= aw_v && !rst; aw_both_r <= aw_both; aw_side_r <= aw_side; aw_e_r <= 9'(aw_idx + 10'sd2);
+        aw_en_r <= rst ? 4'b0000 : {aw_v, aw_v, aw_v || aw_both, aw_v}; aw_both_r <= aw_both; aw_side_r <= aw_side;
+        aw_x_r[0] <= aw_lo + 7'd1; aw_x_r[1] <= aw_both ? 7'd0 : aw_up ? aw_lo : aw_lo + 7'd1; aw_x_r[2] <= aw_lo; aw_x_r[3] <= aw_lo;
         aw_up_r <= aw_up; aw_str_r <= aw_str;
-        for (int t = 0; t < 5; t++) aw_e_q[t] <= aw_e[t];
+        for (int t = 0; t < 8; t++) aw_e_q[t] <= aw_e[t];
     end
-    assign aw_d = aw_up_r ? up_calc(aw_e_q[0], aw_e_q[1], aw_e_q[2], aw_e_q[3], pix_max)
-                          : ef_calc(aw_e_q[0], aw_e_q[1], aw_e_q[2], aw_e_q[3], aw_e_q[4], aw_str_r);
+    logic [PW-1:0] aw_f [4];                                // the filter's side[k-1 .. k+2]
+    always_comb begin
+        for (int l = 0; l < 4; l++) aw_f[l] = ef_calc(aw_e_q[l], aw_e_q[l + 1], aw_e_q[l + 2], aw_e_q[l + 3], aw_e_q[l + 4], aw_str_r);
+        aw_d[1] = aw_up_r ? up_calc(aw_e_q[0], aw_e_q[1], aw_e_q[2], aw_e_q[3], pix_max) : aw_f[3];      // buf[2i-1]
+        aw_d[2] = aw_up_r ? aw_e_q[2] : aw_f[0];                                                           // buf[2i]   <- buf[i]
+        aw_d[3] = aw_up_r ? up_calc(aw_e_q[1], aw_e_q[2], aw_e_q[3], aw_e_q[4], pix_max) : aw_f[1];      // buf[2i+1]
+        aw_d[0] = aw_up_r ? aw_e_q[3] : aw_f[2];                                                           // buf[2i+2] <- buf[i+1]
+    end
     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
         rq_v[slot] = 1'b1; rq_set[slot] = set; rq_side[slot] = side; rq_idx[slot] = 10'(idx); rq_d[slot] = d;
     endtask
     always_comb begin
         for (int r = 0; r < NRQ; r++) begin rq_v[r] = 1'b0; rq_set[r] = 1'b0; rq_side[r] = 1'b0; rq_idx[r] = '0; rq_d[r] = '0; end
-        // slots 0 .. 4: the port, whatever the sequencer does (it writes the other set); 5, 6: the sequencer
+        // slots 0 .. 3: the port, whatever the sequencer does (it writes the other set); 4, 5: the sequencer
         if (!rst && edge_we4_q)                            // edge_idx_q is a multiple of 4: entries idx .. idx+3
-            for (int l = 0; l < 4; l++) post(l, edge_set_q, 1'b0, int'(edge_idx_q) + l, edge_data4_q[l * PW +: PW]);
-        if (!rst && edge_we_q && edge_side_q == 2'd0) post(4, edge_set_q, 1'b0, int'(edge_idx_q), edge_data_q);
-        if (!rst && edge_we_q && edge_side_q == 2'd1) post(4, edge_set_q, 1'b1, int'(edge_idx_q), edge_data_q);
+            for (int l = 0; l < 4; l++) post(l, edge_set_q, edge_side_q[0], int'(edge_idx_q) + l, edge_data4_q[l * PW +: PW]);
         if (!rst) case (state)
-            S_IDLE: if (start_q) begin post(5, start_set_q, 1'b0, -1, TL_in[start_set_q]); post(6, start_set_q, 1'b1, -1, TL_in[start_set_q]); end
-            // (the corner's, the edge filter's and the upsampler's computed values go as the arithmetic write, aw_*)
-            S_UP_A: if (k != 0) begin                  // the even sample of the pair for i = k-1, plus edge[-2] on the last step
-                post(5, pset, 1'b0, 2 * (int'(k) - 1), up_d2);
-                if (k == 9'd1) post(6, pset, 1'b0, -2, rpA_d[4]);     // A[-1] on port 4
-            end
-            S_UP_L: if (k != 0) begin
-                post(5, pset, 1'b1, 2 * (int'(k) - 1), up_d2);
-                if (k == 9'd1) post(6, pset, 1'b1, -2, rpL_d[4]);
-            end
+            S_IDLE: if (start_q) begin post(4, start_set_q, 1'b0, -1, TL_in[start_set_q]); post(5, start_set_q, 1'b1, -1, TL_in[start_set_q]); end
+            // (the corner's, the edge filter's and the upsampler's values go as the arithmetic write, aw_*)
+            S_UP_A: if (k == 0 && up_go_a) post(4, pset, 1'b0, -2, rpA_d[5]);     // buf[-2] <- buf[-1] (port 5), before the first step: in the last it would meet buf[2]
+            S_UP_L: if (k == 0 && up_go_l) post(4, pset, 1'b1, -2, rpL_d[5]);
             default: ;
         endcase
         for (int r = 0; r < NRQ; r++) rq_e[r] = 10'(rq_idx[r] + 10'sd2);
     end
 
+    logic       ef_end;                      // the filter pass ends with this clock's group
+    assign ef_end = (ef_str == 0) || (k + 9'd4 >= ef_sz);
     logic [8:0] pa_c;                        // the block's prediction angle, from the inputs at start
     assign pa_c = mode_to_angle(mode) + 9'(signed'({{6{angle_delta[2]}}, angle_delta}) * 3);
     always_ff @(posedge clk)
@@ -974,10 +943,10 @@ module ipred
                    else state_n = S_PIX;
         S_CORNER:  state_n = (l_ha || l_hl) ? S_EF_PRE : S_UP_A;    // the corner write lands during S_EF_PRE
         S_EF_PRE:  state_n = S_EF;
-        S_EF:      if ((ef_str == 0 || k >= ef_sz) && (ef_side || !l_hl)) state_n = S_UP_A;
-        S_UP_A:    if ((k == 0) ? !(is_dir && l_efe && use_upsample(wh, l_ft, abs_diff(p_angle, 9'd90))) : (k == 9'd1)) state_n = S_UP_L;
-        S_UP_L:    if (k == 9'd1) state_n = S_UP_DONE;              // this step's writes land during S_UP_DONE
-                   else if (k == 0 && !(is_dir && l_efe && use_upsample(wh, l_ft, abs_diff(p_angle, 9'd180)))) state_n = S_PIX;
+        S_EF:      if (ef_end && (ef_side || !l_hl)) state_n = S_UP_A;
+        S_UP_A:    if ((k == 0) ? !up_go_a : (k == 9'd2)) state_n = S_UP_L;
+        S_UP_L:    if (k == 9'd2) state_n = S_UP_DONE;              // this step's writes land during S_UP_DONE
+                   else if (k == 0 && !up_go_l) state_n = S_PIX;
         S_UP_DONE: state_n = S_PIX;
         S_DC:      state_n = l_dconly ? S_DRAIN : S_PIX;
         S_PIX:     if (nx_row_end && py + 7'd1 == h) state_n = S_DRAIN;
@@ -986,6 +955,23 @@ module ipred
         endcase
         if (rst) state_n = S_IDLE;
     end
+    // The end of the prediction, ahead of time (K60-274 step n): the next block is taken beside the last clocks of this one, and its
+    // start arrives in the clock of done, in S_IDLE, at the earliest. en_near: 3 groups or fewer are left with this one. Filter-intra
+    // knows its last two runs (32 wide: its last four) no sooner than their patches are stored.
+    logic en_near;
+    always_comb begin
+        case (state)
+        S_PIX:   en_near = (l_log2w <= gl_r) ? (py + 7'd3 >= h) : (4'(l_log2w) == 4'(gl_r) + 4'd1) ? (py + 7'd2 >= h) && (nx_row_end || (py + 7'd1 >= h))
+                                             : (py + 7'd1 >= h) && (9'(px) + (9'd3 << gl_r) >= 9'(w));
+        S_FI:    en_near = (w == 7'd32) ? fe_v && (fe_r == fi_rm1)
+                                        : ((fi_done > 5'(fi_rm1)) || (fq_v && (fq_c == fi_cm1) && (fq_r == fi_rm1)))
+                                          && ((fe_r == fi_rm1) || (fe_v && fe_b && (5'(fe_r) + 5'd1 == 5'(fi_rm1))));
+        S_DRAIN: en_near = !l_dconly;
+        default: en_near = 1'b0;
+        endcase
+    end
+    always_ff @(posedge clk) near_end <= en_near && !rst;
+    assign rd_set = pset;
     // The end of the edge reads, ahead of time, so that the next load into this set can begin (its first write comes 6 clocks after
     // rd_end at the earliest: recon_top s_busy, L_SETUP, the two-cycle read, the port register). A DC block reads none after its
     // set-up (the sums are taken there); the others one group a clock in S_PIX, 7 or fewer left here; filter-intra to its last patch.
@@ -1008,6 +994,7 @@ module ipred
         s_valid   <= 1'b0;
         fq_v      <= 1'b0;
         if (edge_we_q && edge_side_q[1]) TL_in[edge_set_q] <= edge_data_q;
+        if (aw_both_r && !rst) TL_in[pset] <= aw_d[1];        // the smoothed corner: the first group of each filter pass takes it from here
         state <= state_n;
         if (rst) begin
             busy  <= 1'b0;
@@ -1056,7 +1043,10 @@ module ipred
                 la_v <= (l_ha || l_hl) ? ef_la(1, l_ha ? int'(ef_sz_a) : int'(ef_sz_l)) : up_la(0, 1);
             end
             S_EF: begin
-                if (ef_str == 0 || k >= ef_sz) begin
+                o0 <= ef_e[4]; o1 <= ef_e[5];                      // edge[k+2], edge[k+3] for the next group
+                k  <= k + 9'd4;
+                la_v <= ef_la(int'(k) + 4, int'(ef_sz));
+                if (ef_end) begin
                     if (!ef_side && l_hl) begin
                         ef_side <= 1'b1;
                         ef_str  <= edge_strength(wh, l_ft, abs_diff(p_angle, 9'd180));
@@ -1067,49 +1057,32 @@ module ipred
                         k <= 0;
                         la_v <= up_la(0, 1);
                     end
-                end else begin
-                    // side[k-1] (= edge[k]) <- filtered; remember its original for the next two steps
-                    o0 <= o1;
-                    o1 <= ef_side ? rpL_d[5] : rpA_d[5];           // edge[k] = side[k-1], on port 5
-                    k  <= k + 9'd1;
-                    la_v <= ef_la(int'(k) + 1, int'(ef_sz));
                 end
             end
             S_UP_A: begin
                 if (k == 0) begin
-                    if (is_dir && l_efe && use_upsample(wh, l_ft, abs_diff(p_angle, 9'd90))) begin
+                    if (up_go_a) begin
                         up_a  <= 1'b1;
                         ef_sz <= up_n_a;
                         k     <= up_n_a;
-                        up_save1 <= rpA_d[5];                      // A[1] on port 5
                         la_v <= up_la(int'(up_n_a), int'(up_n_a));
-                    end else begin
-                        la_v <= up_la(0, 1);
                     end
                 end else begin
-                    if (k == 9'd1) begin
-                        k <= 0;
-                        la_v <= up_la(0, 1);
-                    end else begin
-                        k <= k - 9'd1;
-                        la_v <= up_la(int'(k) - 1, int'(ef_sz));
-                    end
+                    k    <= k - 9'd2;
+                    la_v <= up_la(int'(k) - 2, int'(ef_sz));
                 end
             end
             S_UP_L: begin
                 if (k == 0) begin
-                    if (is_dir && l_efe && use_upsample(wh, l_ft, abs_diff(p_angle, 9'd180))) begin
+                    if (up_go_l) begin
                         up_l  <= 1'b1;
                         ef_sz <= up_n_l;
                         k     <= up_n_l;
-                        up_save1 <= rpL_d[5];
                         la_v <= up_la(int'(up_n_l), int'(up_n_l));
                     end
                 end else begin
-                    if (k != 9'd1) begin
-                        k <= k - 9'd1;
-                        la_v <= up_la(int'(k) - 1, int'(ef_sz));
-                    end
+                    k    <= k - 9'd2;
+                    la_v <= up_la(int'(k) - 2, int'(ef_sz));
                 end
             end
             S_DC: begin
@@ -1155,6 +1128,7 @@ module ipred
         end
     end
 `ifndef SYNTHESIS
+    int ck_ne;                                                // clocks near_end has been high
     // the two sets (K60-274)
     logic [5:0] ck_z [2]; logic [8:0] ck_a [2], ck_l [2];     // the size a set was written with; the entries written of each side, in order from 0 (511: not in order)
     always_ff @(posedge clk) if (!rst) begin
@@ -1163,15 +1137,24 @@ module ipred
         if ((edge_we_q || edge_we4_q) && edge_set_q && !edge_side_q[1] && 32'(edge_idx_q) + (edge_we4_q ? 32'd3 : 32'd0) > 32'd33) $fatal(1, "ipred: edge entry %0d does not fit set 1", edge_idx_q);
         if (edge_we_q || edge_we4_q) begin
             ck_z[edge_set_q] <= {edge_log2w, edge_log2h};
-            if (edge_we4_q || edge_side_q == 2'd0) ck_a[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_a[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + (edge_we4_q ? 9'd4 : 9'd1);
-            else if (edge_side_q == 2'd1) ck_l[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_l[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + 9'd1;
+            if (edge_we4_q && !edge_side_q[0]) ck_a[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_a[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + 9'd4;
+            else if (edge_we4_q) ck_l[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_l[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + 9'd4;
         end
         if (start_q && ck_z[start_set_q] != {log2w, log2h}) $fatal(1, "ipred: a block of 2^%0d x 2^%0d starts on edges written for 2^%0d x 2^%0d", log2w, log2h, ck_z[start_set_q][5:3], ck_z[start_set_q][2:0]);
         // the DC sums have no reset: they are right because each side comes in order from index 0 and whole, w and h samples (w + h where an angle reads past)
         if (start_q && !((ck_a[start_set_q] == (9'd1 << log2w) || (pa_c != 0 && pa_c < 90 && ck_a[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))
                       && (ck_l[start_set_q] == (9'd1 << log2h) || (pa_c > 180 && ck_l[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))))
             $fatal(1, "ipred: a block of 2^%0d x 2^%0d, mode %0d, starts on %0d samples above and %0d to the left", log2w, log2h, mode, ck_a[start_set_q], ck_l[start_set_q]);
+        ck_ne <= (near_end && !done) ? ck_ne + 1 : 0;
+        if (near_end && !done && ck_ne > 2) $fatal(1, "ipred: near_end comes more than 3 clocks before done");
+        if (done && !l_dconly && !near_end) $fatal(1, "ipred: a block ends without near_end");
         if (done && !rd_seen) $fatal(1, "ipred: a block ends without rd_end");
+        // the edge passes (K60-274 step f): whole groups, each sample of the group in its bank, and no side both filtered and upsampled
+        if (state == S_EF && ef_str != 0 && (ef_sz[1:0] != 2'd1 || k[1:0] != 2'd1 || k >= ef_sz)) $fatal(1, "ipred: a filter pass over %0d samples at group %0d", ef_sz - 9'd1, k);
+        if ((state == S_UP_A || state == S_UP_L) && k != 0 && (k[0] || k > ef_sz || ef_sz[1:0] != 2'd0)) $fatal(1, "ipred: an upsampling pass over %0d samples at %0d", ef_sz, k);
+        if (state == S_CORNER && ((up_go_a && l_ha && edge_strength(wh, l_ft, abs_diff(p_angle, 9'd90)) != 0) || (up_go_l && l_hl && edge_strength(wh, l_ft, abs_diff(p_angle, 9'd180)) != 0)))
+            $fatal(1, "ipred: a side is filtered and upsampled (angle %0d, w + h %0d)", p_angle, wh);
+        for (int b = 0; b < 4; b++) if (aw_en_r[b] && ((bweA_r[pset][b] && (aw_both_r || !aw_side_r)) || (bweL_r[pset][b] && (aw_both_r || aw_side_r)))) $fatal(1, "ipred: two writes meet in bank %0d", b);
         if (start_q && state != S_IDLE) $fatal(1, "ipred: started while busy (state %0d)", state);
         if (start_q && start_set_q && (log2w > 3'd4 || log2h > 3'd4)) $fatal(1, "ipred: a block over 16x16 in set 1");
     end
@@ -1194,7 +1177,8 @@ module ipred
     always_ff @(posedge clk) if (!rst) begin
         // set 1's write addresses have four bits: 9 entries a bank
         for (int r = 0; r < NRQ; r++) if (rq_v[r] && rq_set[r] && rq_e[r] > 10'd35) $fatal(1, "ipred: entry %0d of set 1 is written", int'(rq_idx[r]));
-        if (aw_v_r && pset && aw_e_r > 9'd35) $fatal(1, "ipred: entry %0d of set 1 is written behind the filter", int'(aw_e_r) - EOFF);
+        for (int b = 0; b < 4; b++) if (aw_en_r[b] && pset && aw_x_r[b] > 7'd8) $fatal(1, "ipred: address %0d of bank %0d in set 1 is written behind the filter", aw_x_r[b], b);
+        if ((edge_we_q && edge_side_q != 2'd2) || (edge_we4_q && edge_side_q[1])) $fatal(1, "ipred: a write to side %0d as a %s", edge_side_q, edge_we4_q ? "group" : "single sample");
         if (edge_we4_q && edge_idx_q[1:0] != 2'd0) $fatal(1, "ipred: a group of edge samples at index %0d", edge_idx_q);
         if (start_q && (log2w < 3'd2 || log2w > 3'd6 || log2h < 3'd2 || log2h > 3'd6 || 4'(log2w) > 4'(log2h) + 4'd2 || 4'(log2h) > 4'(log2w) + 4'd2)) $fatal(1, "ipred: a block of 2^%0d x 2^%0d", log2w, log2h);
         if (start_q && (mode > 4'd12 || angle_delta == 3'b100 || (use_filter_intra && (filter_intra_mode > 3'd4 || mode != DC_PRED || log2w > 3'd5 || log2h > 3'd5))))
@@ -1202,7 +1186,6 @@ module ipred
         if ((state == S_CORNER || state == S_EF || state == S_UP_A || state == S_UP_L) && (!is_dir || p_angle == 9'd90 || p_angle == 9'd180)) $fatal(1, "ipred: an edge is filtered or upsampled at %0d degrees", p_angle);
         if (state == S_SETUP && state_n == S_PIX && (up_a || up_l)) $fatal(1, "ipred: a block without the edge passes on upsampled edges");
         if (state == S_EF && ef_sz > 9'd129) $fatal(1, "ipred: an edge of %0d samples to filter", ef_sz);
-        if (state == S_EF && k >= 9'd3 && k < ef_sz && ef_m0 != int'(k) - 2) $fatal(1, "ipred: the edge filter's first sample at step %0d is not the one kept two steps ago", k);
         if (state == S_PIX) begin
             if (px[1:0] != 2'd0 || wh[1:0] != 2'd0 || !(gn_r inside {5'd4, 5'd8, 5'd16})) $fatal(1, "ipred: a group of %0d samples at x %0d, w + h %0d", gn_r, px, wh);
             for (int l = 0; l < NL; l++) begin

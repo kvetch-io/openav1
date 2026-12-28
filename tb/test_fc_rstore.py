@@ -23,10 +23,10 @@ async def fc_rstore_vs_picture(dut):
     rng = random.Random(int(os.environ.get("RS_SEED", "1")))
     n_sb = int(os.environ.get("RS_ROWS", "9")); W = int(os.environ.get("RS_W", "144"))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16", "rc_re", "rc_r16", "rc_plane", "rc_x", "rc_y", "rc_kill"):
+    for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16", "rc_re", "rc_r16", "rc_col", "rc_plane", "rc_x", "rc_y", "rc_kill"):
         getattr(dut, s).value = 0
     await ClockCycles(dut.clk, 2); await Timer(1, "ns")
-    stats = dict(chroma_on_a=0, wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, held=0, beside=0, runs=0, longest=0, rc_after_write=0)
+    stats = dict(chroma_on_a=0, wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, held=0, beside=0, runs=0, longest=0, rc_after_write=0, rc_col=0)
     for ssy, sb in ((1, 64), (0, 64), (1, 128)):
         dut.ssy.value = ssy
         ssx = 1                                               # the store does not care about the chroma width
@@ -38,8 +38,15 @@ async def fc_rstore_vs_picture(dut):
         def rc_ask(p, x, y, r16, kill=False):
             """A read request with the writes now on the ports; what the picture holds after them is NOT yet visible
             to it, so the caller asks before it books the clock's writes."""
+            col = not r16 and rng.random() < 0.4              # the last column of the 4x4 block instead (the left edge's read)
+            if col:
+                x |= 3; y &= ~3
+            dut.rc_col.value = int(col)
             dut.rc_re.value = 1; dut.rc_r16.value = int(r16); dut.rc_plane.value = p; dut.rc_x.value = x; dut.rc_y.value = y
             n, x0 = (16, x & ~15) if r16 else (4, x & ~3)
+            if col:
+                rcq.append([2, p, x, y, "col", None if kill else [pic[p].get((y + i, x)) for i in range(4)]]); stats["rc_col"] += not kill
+                return
             rcq.append([2, p, x, y, r16, None if kill else [pic[p].get((y, x0 + i)) for i in range(n)]])
 
         async def clk():
@@ -54,7 +61,7 @@ async def fc_rstore_vs_picture(dut):
                 (_, p, x, y, r16, e) = rcq.pop(0)
                 if e is None:
                     continue
-                v = int(dut.rc_rdata16.value) if r16 else int(dut.rc_rdata4.value)
+                v = int(dut.rc_rcol.value) if r16 == "col" else int(dut.rc_rdata16.value) if r16 else int(dut.rc_rdata4.value)
                 for i, w in enumerate(e):
                     assert w is None or (v >> (PW * i)) & PMASK == w, f"sb{sb} ssy{ssy} reconstruction's read, plane {p} x {x} y {y} r16 {r16}: sample {i} = {(v >> (PW * i)) & PMASK}, written {w}"
                 if not r16 and e[x & 3] is not None:
@@ -236,5 +243,5 @@ async def fc_rstore_vs_picture(dut):
                             assert (v >> (PW * i)) & PMASK == pic[p][(line + i // 4, 4 * bc + i % 4)], f"after a wait of {wait} clocks: plane {p} block ({br}, {bc}) sample {i}"
                         stats["runs"] += 1; stats["longest"] = max(stats["longest"], wait)
                     stats["old_rows"] += back > 0; stats["together"] += len(which) == 3
-    assert stats["chroma_on_a"] > 1000 and stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["held"] > 200 and stats["beside"] > 200 and stats["runs"] > 50 and stats["longest"] >= 150 and stats["rc_killed"] > 500, stats
+    assert stats["chroma_on_a"] > 1000 and stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["held"] > 200 and stats["beside"] > 200 and stats["runs"] > 50 and stats["longest"] >= 150 and stats["rc_killed"] > 500 and stats["rc_col"] > 2000, stats
     dut._log.info(f"OK: {stats}")
