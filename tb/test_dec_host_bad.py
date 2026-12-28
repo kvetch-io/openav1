@@ -173,7 +173,7 @@ class Host:
         self.nbuf = 0; self.behind = False
         self.quit_dma = False; self.quit_now = False         # quit_now: the reset is on, the host has still to notice
         self.copied = 0; self.seen_err = 0
-        self.resets_in_copy = 0
+        self.resets_in_copy = 0; self.reads_a_row = [0, 0]   # such resets seen at the clock edge; in copies with one read a row, with more
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
     def now(self):
@@ -200,8 +200,12 @@ class Host:
                 n -= 1
                 if n == 0:
                     break
-        self.dut._log.info(f"clock {self.now()}: reset on the last read of a block copy, row {int(ff.r.value)}, {int(ff.q_nr.value) + 1} reads a row")
-        self.quit_now = True; self.resets_in_copy += 1
+        self.dut.ctrl.value = 1; self.quit_now = True
+        await Timer(1, "ns")                                 # what the next clock edge finds: the reset with the last read
+        if int(ff.rst.value) and int(ff.act.value) and int(ff.req_end.value):
+            two = int(ff.q_nr.value) > 0
+            self.resets_in_copy += 1; self.reads_a_row[two] += 1
+            self.dut._log.info(f"clock {self.now()}: reset on the last read of a block copy, row {int(ff.r.value)}, {1 + two} reads a row or more")
         while self.quit_now:
             self.dut.ctrl.value = 1
             await FallingEdge(clk)
@@ -586,4 +590,7 @@ async def bad_then_good(dut):
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
+    if host.resets_in_copy:                                  # the nightly's minimum (OK_NEED) reads these
+        dut._log.info(f"OK: {dict(good=good, resets_in_copy=host.resets_in_copy, one_read_a_row=host.reads_a_row[0], more_reads_a_row=host.reads_a_row[1])}")
+        return
     dut._log.info(f"OK: {{dec_host_bad: {good} good frames after damaged ones}}")
