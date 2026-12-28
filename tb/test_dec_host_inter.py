@@ -16,13 +16,18 @@ TS_FLUSH_SLOW=1: a run with a slow picture write channel (TS_AXI_HOLD=m_rf_axi_:
 filter chain waited for a row of fb2's ring and reads of the flush were refused, by the RTL's own counters.
 TS_NEED_RING=n: in at least n clocks the ring of the final picture (rtl/pic_ring.sv, one port a memory) was read by the flush and written by the chain.
 TS_RD_BERR=n[,m]: every reference read of these frames (counted as decoded here) is answered SLVERR, with the right data, and
-there is no soft reset after them: ERR bit 4 must be up at the end of each of them and 0 at the end of the frame behind (AV1-21).
+there is no soft reset after them (TS_NO_RST=1: after no frame, so that only the frame start tells the decoder that memory has changed, K60-281): ERR bit 4 must be up at the end of each of them and 0 at the end of the frame behind (AV1-21).
 TS_SV_BERR=n: the last write of the n-th frame's CDF save is answered SLVERR; ERR bit 9 must be up at that frame's end and
 until the next start, 0 right after it and at the next frame's end (AV1-21).
 TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
 it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_CFG[0] = 0; streams of one frame, or
 TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
 TS_NEED_WARP=stream:fits/falls,..: the fewest warped strips of 64x64 and of 64x64s cut to 32x32 a stream must bring (HW8=2, K60-275)
+TS_DRAM=<profile>[,key=value ..]: one DRAM in the chip's clocks behind all ports (tb/dram_model.py); [dram] lines at the end of a
+frame's state load, of the frame, and of its flush.
+TS_DRAM_FORK="41=today shared;18=lp5" (with TS_DRAM, one stream): one simulation a memory from one decode of the frames before. At each of
+these frames the process forks a child a profile, which runs that frame alone and logs to TS_DRAM_FORK_DIR/<frame>-<profile>/log;
+the parent only runs the model. At most TS_DRAM_FORK_MAX (3) children at a time.
 TS_NEED_IBC=stream:mark[+mark..],..: the block copies each stream must bring on frames that ran on the RTL (copies, half: chroma with a
 half sample in x, x0 / x1: of those, from chroma column 0 / 1); every stream of the run must be in the list.
 TS_NEED=[stream/]name:n[,..]: what the frames that ran on the RTL must bring, or the run fails (tb/features.py has the names and the reason).
@@ -31,6 +36,7 @@ Env: TS_IVF=a.obu[,b.obu] and / or TS_SEEDS=n[,n] with TS_W, TS_H (generated one
 import json
 import os
 import random
+import sys
 import time
 from pathlib import Path
 import cocotb
@@ -55,6 +61,7 @@ from host_regs import (R_START, HostDecoder, R_ID, R_CTRL, R_CFG, R_DMA_STATUS, 
 from axil import AxiLite                                     # noqa: E402
 from axi_mem import AxiMem, ReadRate                                   # noqa: E402
 
+NO_RST = os.environ.get("TS_NO_RST") == "1"
 FLUSH_BASE = 0x80_0000_0000                                  # frame fi's picture at FLUSH_BASE + fi * FLUSH_STRIDE (40-bit space), or buffer k of TS_POOL
 FLUSH_STRIDE = TI.SLOT_STRIDE
 DEF_BASE = 0x7F_F000_0000                                    # the default CDF rows, one area per M.default_class (below the flush region, above the slots)
@@ -113,6 +120,7 @@ def block_at(blocks, hdr, plane, x, y):
 async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None):
     """Stage B: engine `engine`'s CDF rows to cdf_area (START_SAVE), right after the context tile's row."""
     await write_seq(ax, HR.sv_regs(cdf_area, engine))
+    t_sv = get_sim_time("ns")
     if mem is not None:                                      # TS_SV_BERR: this save's last write is answered with an error
         mem.bad_write = cdf_area + HR.CDF_AREA_BYTES - 1
     await ax.write(R_START, HR.START_SAVE)
@@ -128,6 +136,27 @@ async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None):
         mem.bad_write = None
         stats["sv_bad"] = stats.get("sv_bad", 0) + 1
     stats["sv_frames"] = stats.get("sv_frames", 0) + 1
+    stats["sv_cycles"] = stats.get("sv_cycles", 0) + int((get_sim_time("ns") - t_sv) / CLK_NS)
+
+
+def dram_forks():
+    """TS_DRAM_FORK: {frame: [profile, ..]}"""
+    return {int(p_.split("=", 1)[0]): p_.split("=", 1)[1].split() for p_ in os.environ.get("TS_DRAM_FORK", "").split(";") if p_}
+
+
+def reap(kids, most, log):
+    """Wait until at most `most` children run; a child that wrote no OK line has failed."""
+    while len(kids) > most:
+        pid, _ = os.wait()
+        d_ = kids.pop(pid, None)
+        if d_:
+            ok = "[fork] OK" in open(d_ + "/log", errors="replace").read()
+            log(f"[fork] {d_}: {'OK' if ok else 'FAILED'}")
+            if not ok:
+                reap.bad.append(d_)
+
+
+reap.bad = []
 
 
 RD_BERR = [int(v) for v in os.environ.get("TS_RD_BERR", "").split(",") if v]
@@ -149,6 +178,8 @@ async def flush_compare(ax, mem, hdr, base, planes, tag, stats, pre=None, debloc
     picture; an intrabc frame's flush holds the whole decoded MI area, its own copy source, visible=False)."""
     seq, layout, total = dma_regs(hdr, base, visible=visible)
     st = await ax.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, 40_000_000, tag)
+    if mem.dram:
+        mem.dram.report(f"{tag} until flushed")
     assert bool(st & DMA_ERR) == pic_bad, f"{tag}: DMA error flag (DMA_STATUS 0x{st:08x}), bad picture write: {pic_bad}"
     err = await ax.read(HR.R_ERR)                            # the frame's held error bits: a valid stream has none (AV1-21)
     err &= ~(1 << 8 if "TS_FS_BERR" in os.environ else 0)       # that run's own bad write: looked at when the sideband is done
@@ -573,16 +604,17 @@ async def dec_host_inter_vs_model(dut):
             return n
         mem.slow = slow
     tile_buf = TH.TileBuffer(mem)
-    cocotb.start_soon(mem.run())
-    cocotb.start_soon(mem.run_read())
     # reference fetch's channel; with RCH2=1 (K60-162) the chroma lane's fetch has its own, and TS_AXI_RATE=<beats a
     # clock> puts the controller's rate behind them (tb/axi_mem.py ReadRate)
     global RF_READERS
     RF_READERS = [mem.reader("m_rf_axi_")] + ([mem.reader("m_rf2_axi_", seed=4)] if int(os.environ.get("RCH2", "0")) else [])
     ReadRate.share(RF_READERS)
+    flush_w = mem.writer("m_rf_axi_")                        # the picture flush's 64-byte write channel (K60-101)
+    dram = AxiMem.dram_behind([mem, flush_w] + RF_READERS, dut._log.info)      # TS_DRAM: one DRAM behind them all (K60-272)
+    cocotb.start_soon(mem.run())
+    cocotb.start_soon(mem.run_read())
     for r_ in RF_READERS:
         cocotb.start_soon(r_.run_read())
-    flush_w = mem.writer("m_rf_axi_")                        # the picture flush's 64-byte write channel (K60-101)
     cocotb.start_soon(flush_w.run())
     dut.aresetn.value = 0
     await ClockCycles(dut.clk, 4)
@@ -610,8 +642,10 @@ async def dec_host_inter_vs_model(dut):
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
     needs = ibc_needs()
     need = features.Need()
-    fs_held, fs_before = [0], 0
+    fs_held, fs_before, hits_before, fold_before, ibc_before = [0], 0, 0, 0, 0
     cocotb.start_soon(high_clocks(dut.u_dec.fs_hold, fs_held))
+    forks, kids, child = dram_forks(), {}, None
+    assert not forks or (dram and set(forks) == frames_sel and os.environ.get("TS_DRAM_FORK_DIR")), "TS_DRAM_FORK wants TS_DRAM, TS_DRAM_FORK_DIR and the same frames in TS_FRAMES"
     fi_global = 0                                            # flush regions are per decoded frame across streams
     for path in ivfs:
         if path in gen_raw:
@@ -662,6 +696,25 @@ async def dec_host_inter_vs_model(dut):
                           f"refs {list(ph.ref_frame_idx) if not ph.FrameIsIntra else []}, refresh 0x{ph.refresh_frame_flags:02x}, cdef {HR.cdef_on(th0)} sr {th0.use_superres} "
                           f"lr {[t for t in th0.FrameRestorationType[:th0.NumPlanes]]}")
             model_only = (frames_sel and fi not in frames_sel) or not HostDecoder.window_ok(th0, n_tile_cols, sb128=bool(int(os.environ.get("SB128", "0"))), fbx=int(os.environ.get("FBX", "9")), fby=int(os.environ.get("FBY", "9")), te=int(os.environ.get("TE", "1")), tpe=int(os.environ.get("TPE") or 1))
+            if fi in forks and not child:
+                for spec in forks[fi]:
+                    reap(kids, int(os.environ.get("TS_DRAM_FORK_MAX", "3")) - 1, dut._log.info)
+                    d_ = f"{os.environ['TS_DRAM_FORK_DIR']}/{fi}-{spec.replace(',', '_').replace('=', '_')}"
+                    os.makedirs(d_, exist_ok=True)
+                    sys.stdout.flush(), sys.stderr.flush()
+                    pid = os.fork()
+                    if pid == 0:
+                        fd = os.open(d_ + "/log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+                        os.dup2(fd, 1), os.dup2(fd, 2)
+                        child, frames_sel = spec, {fi}
+                        dram.__init__(spec, dut._log.info)
+                        global PERF_CSV
+                        PERF_CSV = d_ + "/"
+                        if os.environ.get("REF_TRACE") == "1":
+                            os.chdir(d_)                     # its rf_trace files (opened at the first request)
+                        break
+                    kids[pid] = d_
+            model_only = model_only or (bool(forks) and not child)
             if model_only and not frames_sel:
                 dut._log.info(f"{tag}: outside the window build's limits (sb128 / non-4:2:0 / tile columns): model only")
             # ---- the model decodes the frame (the RTL follows tile by tile unless model_only)
@@ -670,7 +723,7 @@ async def dec_host_inter_vs_model(dut):
             loaded_cdf = False
             cdf_area = None
             if not model_only:
-                if stats["frames"] - 1 not in RD_BERR:       # (after a frame with failed reads: none, TS_RD_BERR)
+                if stats["frames"] - 1 not in RD_BERR and not (NO_RST and stats["frames"]):       # (after a frame with failed reads: none, TS_RD_BERR)
                     await ax.write(R_CTRL, CTRL_RST)
                     await ClockCycles(dut.clk, 4)
                     await ax.write(R_CTRL, 0)
@@ -704,6 +757,8 @@ async def dec_host_inter_vs_model(dut):
                 k_seg = "seg_ld_frames" if seg_ld is not None else ("seg_zero_frames" if not ph.FrameIsIntra else "seg_none_frames")
                 stats[k_seg] = stats.get(k_seg, 0) + 1
                 await write_seq(ax, seq_ld[:-1])
+                if dram:
+                    dram.start()
                 t_ld = get_sim_time("ns")
                 await ax.write(*seq_ld[-1])
                 for _ in range(400000):          # a 1080p frame: zero map + CDF rows + motion-field projection ran past 460k cycles (2026-11-02)
@@ -715,6 +770,8 @@ async def dec_host_inter_vs_model(dut):
                     raise AssertionError(f"{tag}: the frame-state loader never finished (FS_STATUS 0x{stv:08x})")
                 stats["ld_cycles"] = stats.get("ld_cycles", 0) + int((get_sim_time("ns") - t_ld) / CLK_NS)   # the loader group's wait, polled every ~20 cycles
                 assert not (stv & HR.FS_LD_ERR), f"{tag}: the frame-state loader reported a read error"
+                if dram:
+                    dram.report(f"{tag} state load")
                 loaded_cdf = cdf_ld is not None
                 stats["ld_frames"] = stats.get("ld_frames", 0) + 1
                 if not ph.FrameIsIntra:
@@ -764,6 +821,8 @@ async def dec_host_inter_vs_model(dut):
                 if "TS_SV_BERR" in os.environ:
                     await err_seq(ax, stats, "before start")
                 waits0 = engine_waits(dut)
+                if dram:
+                    dram.start()
                 await TH.pipe_start(ax, th0, n_tile_cols, flush_base, mem, clear=False, visible=not th0.allow_intrabc)
                 if "TS_SV_BERR" in os.environ:
                     await err_seq(ax, stats, "after start")
@@ -816,6 +875,8 @@ async def dec_host_inter_vs_model(dut):
             layout = None
             if not model_only:
                 await TH.pipe_finish(ax, tag)
+                if dram:
+                    dram.report(f"{tag} frame")
                 hold_fc = int(dut.u_dec.rate_hold_fc.value)              # before the next frame start clears it
                 layout = await flush_compare(ax, mem, th0, flush_base, planes, tag, stats, pic_bad=pic_bad, pre=pre, deblocked=frame["planes"],
                                              blocks=[b for dd in decs for b in dd.blocks], visible=not th0.allow_intrabc)
@@ -837,6 +898,10 @@ async def dec_host_inter_vs_model(dut):
                 in_sb, in_hold = (a - b for a, b in zip(engine_waits(dut), waits0))
                 need.note(name, "wait_band", in_sb - n_sb); need.note(name, "wait_palslot", in_hold - sum(any(b["pal"]) for x in decs for b in x.blocks))
                 need.note(name, "wait_state", fs_held[0] - fs_before); fs_before = fs_held[0]
+                need.note(name, "cache_hits", AxiMem.cache_hits - hits_before); hits_before = AxiMem.cache_hits
+                need.note(name, "fold_hits", AxiMem.fold_hits - fold_before); fold_before = AxiMem.fold_hits
+                w_ibc = int(dut.u_dec.u_rc.ib_st[8].value)
+                need.note(name, "wait_ibc", w_ibc - (ibc_before if NO_RST else 0)); ibc_before = w_ibc
                 ibc_census(decs, ibc)                        # flush_compare has read ERR as 0 behind them
                 if PERF_CSV:
                     perf_write(tag, perf_rows)
@@ -964,6 +1029,10 @@ async def dec_host_inter_vs_model(dut):
     assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
     assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"
     assert "TS_FS_BERR" not in os.environ or stats.get("fs_bad") == 1, "TS_FS_BERR: no frame of that number was decoded here"
+    if forks and not child:
+        reap(kids, 0, dut._log.info)
+        assert not reap.bad, f"TS_DRAM_FORK: failed: {reap.bad}"
+        return
     # a run in which no frame reached the RTL is not a pass (2026-11-19: a two-tile-column clip on a TE=1 build
     # reported OK with frames 0, model_only 9)
     assert stats["frames"] > 0, f"no frame was decoded by the RTL ({stats['model_only']} model only): the build does not take these streams"
@@ -975,3 +1044,7 @@ async def dec_host_inter_vs_model(dut):
     if hasattr(dut.u_dec, "bk_waits"):                       # K60-257 B: chain and reconstruction in one bank of the row store
         stats["chain_gave_way"] = int(dut.u_dec.bk_waits.value)
     dut._log.info(f"OK: {stats}")
+    if child:
+        dut._log.info(f"[fork] OK {child}")
+        sys.stdout.flush(), sys.stderr.flush()
+        os._exit(0)

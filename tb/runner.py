@@ -125,6 +125,12 @@ if top == "dec_host" and int(os.environ.get("FL_RDSTALL", "0")):
 # RCH2=1: a read channel per reference fetcher (recon_top without rf_axi_mux; K60-162)
 if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("RCH2"):
     params["RCH2"] = int(os.environ["RCH2"])
+# REF_CACHE=<KB>: a line cache in front of each reference fetch's read port (rtl/ref_cache.sv, K60-281; with RCH2=1), and with it the
+# shadow that has every hit compared with memory (tb/ref_cache_shadow.sv, axi_mem.py watch_cache)
+if top == "dec_host" and int(os.environ.get("REF_CACHE") or 0):
+    params["REF_CACHE"] = int(os.environ["REF_CACHE"])
+if top == "ref_cache":                                           # the unit bench: RC_KB, RC_WAYS
+    params = {"KB": int(os.environ.get("RC_KB") or 16), "WAYS": int(os.environ.get("RC_WAYS") or 4)}
 # ITX_UNROLL=1: the inverse transform's unrolled engine, one vector a clock (rtl/itx_unr.sv in itx2d; K60-165)
 if top in ("dec_top", "dec_host", "recon_top", "itx2d") and os.environ.get("ITX_UNROLL"):
     params["ITX_UNROLL"] = int(os.environ["ITX_UNROLL"])
@@ -207,6 +213,14 @@ if os.environ.get("MVW") == "1":
 if os.environ.get("CUT_PROBE") == "1":
     probes.append(ROOT / "tb" / "cut_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + (["-DCUT_PROBE_HOST"] if top == "dec_host" else [])
+if params.get("REF_CACHE"):
+    probes.append(ROOT / "tb" / "ref_cache_shadow.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+    build_dir = build_dir.parent / (build_dir.name + f"_rc{params['REF_CACHE']}")
+# REF_TRACE=1: every reference fetcher writes its requests and rows to a file (tb/rf_trace.sv, K60-281); give it its TS_BUILD_TAG
+if os.environ.get("REF_TRACE") == "1":
+    probes.append(ROOT / "tb" / "rf_trace.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ"]
 # BYTE_PROBE=1: tb/byte_probe.sv bound into msac: the clock of every tile byte taken, byte_probe.txt in the run directory, read by
 # tools/tile_bytes.py (K60-121)
 if os.environ.get("BYTE_PROBE") == "1":
