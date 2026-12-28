@@ -56,12 +56,12 @@ EXTRA = {"ipred": ["ipred_sel.sv"], "fc_lfifo": [], "sr_stream": ["cdf_map_pkg.s
          "frame_state_w": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "reg_tap": ["blk_tables_pkg.sv", "syn_pkg.sv", "reg_bus_pkg.sv"],
          "ev_store": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"],
-         "axi_rd_guard": [], "rf_axi_mux": [], "pic_flush": [], "tile_fetch": ["sram_1r1w.sv"],
+         "axi_rd_guard": [], "rf_axi_mux": [], "pic_flush": [], "tile_fetch": ["sram_1r1w.sv"], "reg_bus_src": ["blk_tables_pkg.sv", "syn_pkg.sv", "reg_bus_pkg.sv"],
          "mf_band": ["blk_tables_pkg.sv", "syn_pkg.sv"],
          "cdf_store": ["cdf_map_pkg.sv", "cdf_rows.sv"], "cdf_wires_tb_top": ["cdf_map_pkg.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "cdf_gather.sv", "cdf_pick.sv", "cdf_save.sv"], "ibc_here": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "ibc_valid": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
-EXTRA["dec_host"] = EXTRA["dec_top"] + ["cdf_save.sv", "dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv", "tile_fetch.sv"]          # the AXI-Lite host interface around the decoder
+EXTRA["dec_host"] = EXTRA["dec_top"] + ["cdf_save.sv", "dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv", "tile_fetch.sv", "reg_bus_pkg.sv", "reg_bus_src.sv"]          # the AXI-Lite host interface around the decoder
 sources = [ROOT / "rtl" / f for f in ["px_pkg.sv"] + EXTRA.get(top, [])] + [ROOT / "rtl" / f"{top}.sv"]
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
@@ -238,7 +238,7 @@ if ROOT / "rtl" / "tile_fetch.sv" in sources:
 # REG_PROBE=1: tb/reg_tap_chk.sv bound into dec_host: a tap with each block's groups beside the decoder, compared with dec_host's own
 # registers at every start (docs/chip-registers.md, K60-236). 2, 3: with a fault that must end the run
 if os.environ.get("REG_PROBE") in ("1", "2", "3"):
-    sources += [ROOT / "rtl" / "reg_bus_pkg.sv", ROOT / "rtl" / "reg_tap.sv", ROOT / "tb" / "reg_tap_chk.sv"]
+    sources += [ROOT / "rtl" / "reg_tap.sv", ROOT / "tb" / "reg_tap_chk.sv"]
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + [f"-DREG_PROBE_FAULT={int(os.environ['REG_PROBE']) - 1}"]
 # COL_PROBE=1: tb/col_probe.sv bound into dec_top: when each superblock is complete and how the filter chain crosses a band's columns,
 # col_probe.txt in the run directory, read by tools/chain_model.py (K60-257)

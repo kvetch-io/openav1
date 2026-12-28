@@ -1,12 +1,39 @@
 # Frame registers in every block (K60-236, requests 5 and 6)
 
-**Built: the module `rtl/reg_tap.sv` and its checks, standing alone. Not wired into `dec_host`**, which works as before. RTL is read at a3b6b67, wires are counted in the netlist of 32dbc94 (four engines, one tile each).
+**Built (K60-277, step 1): the bus. Every register write goes over it, and `dec_host`'s own registers take theirs from its end (`rtl/reg_bus_src.sv`). The copies (`rtl/reg_tap.sv`) stand beside in simulation only; `dec_top` still runs from the old wires.** RTL is read at a3b6b67, wires are counted in the netlist of 32dbc94 (four engines, one tile each).
 Why: docs/chip-floorplan.md, sections 4 and 6. As wired today `dec_host` drives 1,974 signals to each tile engine and 3,864 to
 reconstruction, nearly all of them registers written before a frame, and the top does not route.
 
 **The idea.** The host's register *write* is sent to all blocks, not the register's value. Each block keeps the words it uses.
 `dec_host` itself takes its own registers and starts from the end of the same pipe, so everything a write does happens
-two clocks later than today, everywhere in the same clock. The order and the distance between any two writes stay as they are.
+two clocks later than today, everywhere in the same clock. The order of any two writes stays as it is.
+
+## Step 1: what is built, and what today's wires do to the top (K60-277, 2026-12-28)
+
+**The order at the source** (`rtl/reg_bus_src.sv`). A write is taken at clock t, is on the bus at t + 1, is done everywhere at t + 2, and the registers have it at t + 3.
+
+- A START is taken only when nothing is on the way. Then every part has had all its registers for two clocks when the start arrives.
+- Whether a frame may start (sample depth, the frame before has not left: K60-280) is decided there, before the bus. A refused start has its bit 0 on the bus: no part sees it. STATUS and ERR get the bits as written.
+  The answer falls three clocks before the start pulse, so a START in the first three clocks of rest is refused where it was taken before. A host that has read rest in STATUS always comes later.
+- Behind a DEF_ADDR write the next one waits, so that a CDF row leaves before its words are written again. Without that the pipe would have broken it.
+- A read waits until nothing is on the way: up to four clocks.
+- The address window (K60-282) is cleared by `aresetn` alone, as before.
+
+**How it is shown.** `tools/prove_reg_bus.sh` (suite `reg_bus_prove`): by induction, for any writes at any distance, with `dec_top` and the DMA engines free to answer anything: a tap with all groups equals `dec_host`'s
+registers in every clock, it starts what `dec_host` starts in the same clock and nothing else, no register was written in the three clocks before a start, no refused frame start arrives. For eight lanes and four. With the START wait, the refusal
+or the CDF wait taken out the proof fails. `dec_host_regprobe` compares six taps in a decode; a tap one clock late and a turned bit are caught.
+
+**Do today's wires route? No.** Whole decoder of beea113 (four engines, two tiles each), the plan of docs/chip-floorplan.md (23 parts, die 9.8 mm wide) with positions unchanged, global routing with OpenROAD:
+
+| | nets at the top | of them at `hst` | over-full | the router |
+|---|---:|---:|---:|---|
+| as it is | 17,566 | 6,792 | at least 209,719 | **gives up**: 1,305 wires through one cell, limit 1,300 |
+| registers copied in the parts | 12,687 | 1,913 | 2,514 | finishes |
+| batch 33, the figure used so far | 13,098 | | 2,047 | finishes |
+
+The first figure adds up the router's own list, which ends at 20,000 places, so it is a lower bound; the same list gives 2,044 for the second line. Three quarters of it (157,609) lie on nets of `hst`, most on the 1,092 that go to `rcg` and all four engines.
+The longest register wire, to an engine, is 5.3 mm from pin to pin (straight distance; nothing was routed), about 0.7 ns at the 0.14 ns/mm that tools/chip_wire.py models for metal5 and metal6. So the length does no harm, the number does.
+The plan was not placed again for either line.
 
 ## What goes where
 

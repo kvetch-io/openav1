@@ -372,9 +372,9 @@ async def write_depth(ax):
 @cocotb.test()
 async def err_after_start(dut):
     """ERR read by a host at every clock after START's frame bit. A load of this frame failed (bit 5 by an answer with an error,
-    bit 6 deposited) and a save of the frame before did (bit 9, deposited). From the second clock after the write is taken
-    on, the first two stand and the third is gone, with no clock in between that says otherwise: docs/chip-registers.md's
-    register pipe starts the frame two clocks later and lets reads wait for four, which is this second clock."""
+    bit 6 deposited) and a save of the frame before did (bit 9, deposited). The frame starts three clocks after
+    the write is taken (docs/chip-registers.md) and a read waits until the write is through: it is done with the write or before it, or five
+    clocks later or more, and then the first two stand and the third is gone."""
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     ax = AxiLite(dut, dut.clk)
     s = lambda n: getattr(dut, n)
@@ -391,7 +391,7 @@ async def err_after_start(dut):
             await RisingEdge(dut.clk)                         # the values the flip-flops take at this edge
             now[0] += 1
             await ReadOnly()
-            if int(dut.do_write.value) and int(dut.aw_a.value) == HR.R_START and int(dut.w_d.value) == HR.START_FRAME:
+            if int(dut.take.value) and int(dut.aw_a.value) == HR.R_START and int(dut.ax_d.value) == HR.START_FRAME:
                 wrote.append(now[0])
             if int(dut.do_read.value) and int(dut.ar_a.value) == HR.R_ERR:
                 regs["read"] = now[0]
@@ -451,8 +451,9 @@ async def err_after_start(dut):
         dut.ctrl.value = 0; dut.sv_err.value = 0
         await ClockCycles(dut.clk, 200)
     dut._log.info("ERR by clocks after the write of START: " + ", ".join(f"{c}: 0x{v:x}" for c, v in sorted(seen.items())))
-    assert {2, 3, 4, 5} <= set(seen), seen
-    assert all(v == (0x60 if c >= 2 else 0x260) for c, v in seen.items()), seen
+    assert {0, 5, 6, 7} <= set(seen), seen
+    assert not {1, 2, 3, 4} & set(seen), f"a read overtook the write on the register bus: {seen}"
+    assert all(v == (0x60 if c >= 5 else 0x260) for c, v in seen.items()), seen
     dut._log.info(f"OK: {{err_after_start: {len(seen)} reads}}")
 
 
