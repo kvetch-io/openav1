@@ -34,11 +34,11 @@ module ipred
     input  logic          rst,
 
     // ---- edge write port (any time, into the set that is not being predicted). side 0 = AboveRow[idx], 1 = LeftCol[idx], 2 = top-left ----
-    input  logic          edge_we,
+    input  logic          edge_we,          // the top-left sample (edge_side 2)
     input  logic [1:0]    edge_side,
     input  logic [7:0]    edge_idx,
     input  logic [PW-1:0] edge_data,
-    input  logic          edge_we4,          // AboveRow[edge_idx .. edge_idx+3] <= edge_data4 lanes (edge_idx a multiple of 4)
+    input  logic          edge_we4,          // AboveRow or LeftCol [edge_idx .. edge_idx+3] <= edge_data4 lanes (edge_idx a multiple of 4)
     input  logic [4*PW-1:0] edge_data4,
     input  logic          edge_set = 1'b0,   // the set written
     input  logic [2:0]    edge_log2w,       // the size of the block whose edges are written (the DC sums), held to the clock after the last write
@@ -155,7 +155,7 @@ module ipred
     // for the current clock, and a bank takes the request addressed to it. So every bank has exactly one write
     // port (the LUT-RAM template) while the sequencer keeps its natural "write edge[k]" form. A later slot wins
     // over an earlier one, matching the statement order the sites had in the sequencer.
-    localparam int NRQ = 7;
+    localparam int NRQ = 6;
     logic                 rq_v    [NRQ];   // request valid
     logic                 rq_side [NRQ];   // 0 = above, 1 = left
     logic                 rq_set  [NRQ];   // the set written: the port's, or the predicted block's
@@ -478,18 +478,16 @@ module ipred
     // next and none needs a reset); S_SETUP adds the sides that exist, S_DC divides. (Until K60-172 the block read
     // the stored edges back eight a clock, ceil(n / 8) + 1 clocks a DC block, through eight read ports a side.)
     logic [PW+5:0] sum_a [2], sum_l [2];   // up to 64 samples a side, a set
-    logic [PW+5:0] sum_a4;            // the group write's samples inside the row
+    logic [PW+5:0] sum_4;             // the group write's samples inside the side
     always_comb begin
-        sum_a4 = '0;
+        sum_4 = '0;
         for (int l = 0; l < 4; l++)
-            if (9'(edge_idx_q) + 9'(l) < (9'd1 << edge_log2w)) sum_a4 += (PW+6)'(edge_data4_q[l * PW +: PW]);
+            sum_4 += (PW+6)'(edge_data4_q[l * PW +: PW]);
     end
     always_ff @(posedge clk) begin
-        if (edge_we4_q) sum_a[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_a[edge_set_q]) + sum_a4;
-        else if (edge_we_q && edge_side_q == 2'd0)
-            sum_a[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_a[edge_set_q]) + ((9'(edge_idx_q) < (9'd1 << edge_log2w)) ? (PW+6)'(edge_data_q) : '0);
-        if (edge_we_q && edge_side_q == 2'd1)
-            sum_l[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_l[edge_set_q]) + ((9'(edge_idx_q) < (9'd1 << edge_log2h)) ? (PW+6)'(edge_data_q) : '0);
+        // a side is 4 samples or more, so a group lies inside it or past it
+        if (edge_we4_q && !edge_side_q[0] && 9'(edge_idx_q) < (9'd1 << edge_log2w)) sum_a[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_a[edge_set_q]) + sum_4;
+        if (edge_we4_q &&  edge_side_q[0] && 9'(edge_idx_q) < (9'd1 << edge_log2h)) sum_l[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_l[edge_set_q]) + sum_4;
     end
     logic [PW+6:0] dc_sum;                                    // of at most 128 samples
     logic [PW-1:0] dc_val;
@@ -938,21 +936,19 @@ module ipred
     endtask
     always_comb begin
         for (int r = 0; r < NRQ; r++) begin rq_v[r] = 1'b0; rq_set[r] = 1'b0; rq_side[r] = 1'b0; rq_idx[r] = '0; rq_d[r] = '0; end
-        // slots 0 .. 4: the port, whatever the sequencer does (it writes the other set); 5, 6: the sequencer
+        // slots 0 .. 3: the port, whatever the sequencer does (it writes the other set); 4, 5: the sequencer
         if (!rst && edge_we4_q)                            // edge_idx_q is a multiple of 4: entries idx .. idx+3
-            for (int l = 0; l < 4; l++) post(l, edge_set_q, 1'b0, int'(edge_idx_q) + l, edge_data4_q[l * PW +: PW]);
-        if (!rst && edge_we_q && edge_side_q == 2'd0) post(4, edge_set_q, 1'b0, int'(edge_idx_q), edge_data_q);
-        if (!rst && edge_we_q && edge_side_q == 2'd1) post(4, edge_set_q, 1'b1, int'(edge_idx_q), edge_data_q);
+            for (int l = 0; l < 4; l++) post(l, edge_set_q, edge_side_q[0], int'(edge_idx_q) + l, edge_data4_q[l * PW +: PW]);
         if (!rst) case (state)
-            S_IDLE: if (start_q) begin post(5, start_set_q, 1'b0, -1, TL_in[start_set_q]); post(6, start_set_q, 1'b1, -1, TL_in[start_set_q]); end
+            S_IDLE: if (start_q) begin post(4, start_set_q, 1'b0, -1, TL_in[start_set_q]); post(5, start_set_q, 1'b1, -1, TL_in[start_set_q]); end
             // (the corner's, the edge filter's and the upsampler's computed values go as the arithmetic write, aw_*)
             S_UP_A: if (k != 0) begin                  // the even sample of the pair for i = k-1, plus edge[-2] on the last step
-                post(5, pset, 1'b0, 2 * (int'(k) - 1), up_d2);
-                if (k == 9'd1) post(6, pset, 1'b0, -2, rpA_d[4]);     // A[-1] on port 4
+                post(4, pset, 1'b0, 2 * (int'(k) - 1), up_d2);
+                if (k == 9'd1) post(5, pset, 1'b0, -2, rpA_d[4]);     // A[-1] on port 4
             end
             S_UP_L: if (k != 0) begin
-                post(5, pset, 1'b1, 2 * (int'(k) - 1), up_d2);
-                if (k == 9'd1) post(6, pset, 1'b1, -2, rpL_d[4]);
+                post(4, pset, 1'b1, 2 * (int'(k) - 1), up_d2);
+                if (k == 9'd1) post(5, pset, 1'b1, -2, rpL_d[4]);
             end
             default: ;
         endcase
@@ -1183,8 +1179,8 @@ module ipred
         if ((edge_we_q || edge_we4_q) && edge_set_q && !edge_side_q[1] && 32'(edge_idx_q) + (edge_we4_q ? 32'd3 : 32'd0) > 32'd33) $fatal(1, "ipred: edge entry %0d does not fit set 1", edge_idx_q);
         if (edge_we_q || edge_we4_q) begin
             ck_z[edge_set_q] <= {edge_log2w, edge_log2h};
-            if (edge_we4_q || edge_side_q == 2'd0) ck_a[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_a[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + (edge_we4_q ? 9'd4 : 9'd1);
-            else if (edge_side_q == 2'd1) ck_l[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_l[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + 9'd1;
+            if (edge_we4_q && !edge_side_q[0]) ck_a[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_a[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + 9'd4;
+            else if (edge_we4_q) ck_l[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_l[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + 9'd4;
         end
         if (start_q && ck_z[start_set_q] != {log2w, log2h}) $fatal(1, "ipred: a block of 2^%0d x 2^%0d starts on edges written for 2^%0d x 2^%0d", log2w, log2h, ck_z[start_set_q][5:3], ck_z[start_set_q][2:0]);
         // the DC sums have no reset: they are right because each side comes in order from index 0 and whole, w and h samples (w + h where an angle reads past)
@@ -1218,6 +1214,7 @@ module ipred
         // set 1's write addresses have four bits: 9 entries a bank
         for (int r = 0; r < NRQ; r++) if (rq_v[r] && rq_set[r] && rq_e[r] > 10'd35) $fatal(1, "ipred: entry %0d of set 1 is written", int'(rq_idx[r]));
         if (aw_v_r && pset && aw_e_r > 9'd35) $fatal(1, "ipred: entry %0d of set 1 is written behind the filter", int'(aw_e_r) - EOFF);
+        if ((edge_we_q && edge_side_q != 2'd2) || (edge_we4_q && edge_side_q[1])) $fatal(1, "ipred: a write to side %0d as a %s", edge_side_q, edge_we4_q ? "group" : "single sample");
         if (edge_we4_q && edge_idx_q[1:0] != 2'd0) $fatal(1, "ipred: a group of edge samples at index %0d", edge_idx_q);
         if (start_q && (log2w < 3'd2 || log2w > 3'd6 || log2h < 3'd2 || log2h > 3'd6 || 4'(log2w) > 4'(log2h) + 4'd2 || 4'(log2h) > 4'(log2w) + 4'd2)) $fatal(1, "ipred: a block of 2^%0d x 2^%0d", log2w, log2h);
         if (start_q && (mode > 4'd12 || angle_delta == 3'b100 || (use_filter_intra && (filter_intra_mode > 3'd4 || mode != DC_PRED || log2w > 3'd5 || log2h > 3'd5))))

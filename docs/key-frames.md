@@ -427,7 +427,7 @@ numberings, before wires): recon_top's own logic and ipred each at most 2.25 ns,
 slower than on 34139cd is looked at even below that. On 34139cd: inside recon_top's own logic 2.023, from it into the warp set-up 2.165, ipred 2.139.
 The whole block's worst path (2.300) lies in the motion compensation filter.
 
-## Batch 35: w, n + b, f, t, filter-intra
+## Batch 35: w, n + b, f, t, T, filter-intra
 
 Order decided on 2026-12-28 from the clocks by cause of three real key frames (ticket K60-274; the trace is on branch k60-274-trace). The two
 real-time clips came first; BoxingPractice, coded for quality with small blocks and many coefficients, was added as a frame that is not like them,
@@ -441,8 +441,13 @@ and moved f before t. Modelled (the replay meets the measured clocks of the thre
 | w + n + b | -3.3 % | -12.7 % | -12.1 % |
 | w + n + b + f | -9.0 % | -19.7 % | -14.1 % |
 | w + n + b + f + t | -10.0 % | -24.6 % | -19.5 % |
-| and filter-intra at twice the rate | -10.8 % | -27.6 % | -21.6 % |
+| and filter-intra at twice the rate (without T) | -10.8 % | -27.6 % | -21.6 % |
 | bound: w + n + b + f, residuals free | -30.6 % | -35.0 % | -30.7 % |
+
+Step T (K60-285) was put between t and filter-intra on the same day: the next block's coefficients are read as soon as the running column pass has read
+its last column, through a coefficient write register of their own. Modelled there: BoxingPractice -7.0 %, NocturneDance -1.4 %, FoodMarket2 -0.2 %, about
+2 kNAND2. t and T both change the residual state machine (`xs`) and `x_left`, so t is to be designed with room for T: the block whose
+coefficients are read and the block that is transformed get records of their own, and the time left is counted for each of the two.
 
 ### w: the wait rule knows the time left
 
@@ -504,8 +509,26 @@ intra block that the loader has loaded or is loading (`ld_u` not 0). Everything 
 | two overlaps in a row | the shortest block (4x4) has 7 clocks between two takes, A's end is over 3 after the take. Assertion: never taken while the flag is set |
 | B in the bookkeeping of A | the take waits for `bk_ok` as today |
 
-**b** (4 left samples a read) needs no write port of edge_line: of four rows at most one is a superblock's last line, and its sample is the one
-edge_line answers today; the other three come from the row store.
+### b: four left samples a read, case list (before its RTL)
+
+The above row is loaded 4 samples a clock, the left column one. The row store keeps the four lines of a 4x4 block in four memories under one
+address, and the column x - 1 is always lane 3 of its group: a column read enables all four lines and selects lane 3 of each. The predictor keeps the
+left edge in four banks by index, so it takes four entries a clock as it does above.
+
+| case | rule |
+|---|---|
+| the group | a transform block starts at a multiple of 4, so entries 4 i .. 4 i + 3 are the four lines of one 4x4 row |
+| last line of a superblock row | the left column, to below left, lies in the superblock row being reconstructed, which the row store holds whole: the read is not marked for edge_line. (The plan of 2026-12-28 took that one sample from edge_line; the copy exists for the row above.) The samples from the row above, corner and `have_l` = 0, are read as today |
+| past the last available sample (`left_lim`) | it is the last line of a 4x4 row, so whole groups lie past it: the read goes to `left_lim`'s row, its one sample goes to all four |
+| nothing to the left, a row above | one sample of the row above goes to all four |
+| nothing on either side | the constant goes to all four |
+| samples not written yet (`ld_dep`) | the group's last line decides (`land` counts whole rows) |
+| the sums for DC | the left sum takes four samples a clock, as the above one |
+| the port | one read a clock as today: `ld_port` is unchanged, and so is `res_re` (K60-283) |
+| the chain in the same bank | as for any read of reconstruction: it asks again (`bk_hold`) |
+
+To be checked with the RTL: that no left read falls into another superblock row than its block (assertion), that all four samples were written in this
+frame (the row store's tags, today for one line), and one fault a row of this table.
 
 **Agreed for n (2026-12-28).** Every row of the register table gets an assertion and one planted fault: the adder's copy equals `t` of the block the samples
 belong to; no `done` and no sample is taken for the wrong block while the flag is set; the set freed is the predictor's own; the residual counted

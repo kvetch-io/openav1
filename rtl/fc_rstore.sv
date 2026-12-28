@@ -74,13 +74,15 @@ module fc_rstore
     ,
     input  logic                rc_re = 1'b0,
     input  logic                rc_r16 = 1'b0,   // the aligned run of 16 samples containing rc_x (rc_rdata16), not only its group of 4
+    input  logic                rc_col = 1'b0,   // the four lines of the 4x4 block containing rc_x, rc_y (rc_rcol: their samples in the last column, x[1:0] = 3)
     input  logic [1:0]          rc_plane = '0,
     input  logic [FBX-1:0]      rc_x = '0,
     input  logic [FBY-1:0]      rc_y = '0,
     input  logic                rc_kill = 1'b0,
     output logic [PW-1:0]       rc_rdata,
     output logic [4*PW-1:0]         rc_rdata4,
-    output logic [16*PW-1:0]        rc_rdata16
+    output logic [16*PW-1:0]        rc_rdata16,
+    output logic [4*PW-1:0]         rc_rcol      // line l at [l*PW +: PW]
 `ifndef SYNTHESIS
     // simulation only, for dec_top's comparison
     ,
@@ -94,7 +96,7 @@ module fc_rstore
     output logic                sh_late          // a write landed in a block the chain has read already in its present band, or in an older one
 `endif
 );
-    logic            rq_v, rq_16;                // the request, registered as the writes are
+    logic            rq_v, rq_16, rq_c;              // the request, registered as the writes are
     logic [1:0]      rq_pl;
     logic [FBX-1:0]  rq_x;
     logic [FBY-1:0]  rq_y;
@@ -107,14 +109,16 @@ module fc_rstore
     // attribute): copies 1 and 3 are stored inverted, 2 and 3 are set only for a request (without one nobody takes the data)
     logic [3:0][2:0][3:0][3:0][3:0] o_s4;     // [sample lane][plane][bank][line][phase]
     logic [3:0][2:0][3:0][3:0]      o_s16;    // [phase][plane][bank][line]
+    logic [2:0][3:0][3:0]           o_sc;     // the column read's: [plane][bank][phase]
     logic [1:0]      n_l;                        // the line, for the select
     logic [2:0][3:0][3:0]      n_s;
     logic [2:0][3:0][3:0][3:0] n_s4;
     logic [2:0][3:0][3:0][16*PW-1:0] rc_q;           // [plane][bank][line]
     logic [2:0]      lost_p;
     always_ff @(posedge clk) begin
-        rq_v <= rc_re; rq_16 <= rc_r16; rq_pl <= rc_plane; rq_x <= rc_x; rq_y <= rc_y;
+        rq_v <= rc_re; rq_16 <= rc_r16; rq_c <= rc_col; rq_pl <= rc_plane; rq_x <= rc_x; rq_y <= rc_y;
         o_x <= rq_x[1:0];
+        for (int p = 0; p < 3; p++) for (int b = 0; b < 4; b++) for (int c = 0; c < 4; c++) o_sc[p][b][c] <= rq_v && rq_c && rq_pl == 2'(p) && rq_bk[p] == 2'(b) && rq_x[3:2] == 2'(c);
         for (int i = 0; i < 4; i++) begin
             o_s4[i]  <= (n_s4 & {192{i < 2 || rq_v}}) ^ {192{i[0]}};
             o_s16[i] <= (n_s & {48{i < 2 || rq_v}}) ^ {48{i[0]}};
@@ -140,11 +144,17 @@ module fc_rstore
         if (sh_clr) sh_fr <= sh_fr + 8'd1;
         sh_be_r <= sh_be; sh_yq <= 8'(rq_y >> 4); sh_lq <= rq_y[1:0]; sh_pq <= rq_pl;
     end
-    assign sh_stale = sh_st[sh_pq][sh_lq];
+    logic sh_cq; always_ff @(posedge clk) begin
+        sh_cq <= rq_c;
+        if (rc_re && rc_col && (rc_r16 || rc_x[1:0] != 2'd3 || rc_y[1:0] != 2'd0)) $fatal(1, "fc_rstore: a column read at x %0d y %0d", rc_x, rc_y);
+    end
+    assign sh_stale = sh_cq ? (sh_st[sh_pq][0] | sh_st[sh_pq][1] | sh_st[sh_pq][2] | sh_st[sh_pq][3]) : sh_st[sh_pq][sh_lq];
     assign rc_lost = |lost_p; assign sh_coll = |cl_p; assign sh_late = |lt_p;
 `endif
     always_comb begin
-        rc_rdata16 = '0; rc_rdata4 = '0;
+        rc_rdata16 = '0; rc_rdata4 = '0; rc_rcol = '0;
+        for (int p = 0; p < 3; p++) for (int b = 0; b < 4; b++) for (int l = 0; l < 4; l++) for (int c = 0; c < 4; c++)
+            rc_rcol[PW * l +: PW] |= rc_q[p][b][l][PW * (4 * c + 3) +: PW] & {PW{o_sc[p][b][c]}};
         for (int p = 0; p < 3; p++) for (int b = 0; b < 4; b++) for (int l = 0; l < 4; l++)
             for (int c = 0; c < 4; c++) for (int i = 0; i < 4; i++) begin
                 rc_rdata16[PW * (4 * c + i) +: PW] |= rc_q[p][b][l][PW * (4 * c + i) +: PW] & {PW{o_s16[c][p][b][l] ^ c[0]}};
@@ -252,7 +262,7 @@ module fc_rstore
                 end
                 for (genvar b = 0; b < 4; b++) begin : g_b
                     logic re_b;                              // the chain reads all four phases and lines, as ever; reconstruction what it asks for
-                    assign re_b = ch_en[b] || (rc_en[b] && rq_y[1:0] == 2'(l) && (rq_16 || rq_x[3:2] == 2'(c)));
+                    assign re_b = ch_en[b] || (rc_en[b] && (rq_c || rq_y[1:0] == 2'(l)) && (rq_16 || rq_x[3:2] == 2'(c)));
                     for (genvar i = 0; i < 4; i++) begin : g_s     // one memory per sample lane
                         (* ram_style = "block" *) logic [PW-1:0] mem [1 << (AW - 2)];
                         logic [PW-1:0] mq;
@@ -271,11 +281,11 @@ module fc_rstore
                     logic [15:0] tag [1 << AW]; logic [15:0] tq;
                     always_ff @(posedge clk) begin
                         if (wbe[i]) tag[wa] <= {sh_fr, 8'(wrow >> 4)};
-                        if (rq_v && rq_pl == 2'(p) && rq_y[1:0] == 2'(l)) tq <= tag[rra];
+                        if (rq_v && rq_pl == 2'(p) && (rq_c || rq_y[1:0] == 2'(l))) tq <= tag[rra];
                     end
                     assign sh_st[p][l][4 * c + i] = tq != {sh_fr, sh_yq};
                 end
-                assign cl_b[4 * l + c] = rq_v && rq_pl == 2'(p) && rq_y[1:0] == 2'(l) && |(wbe & sh_be_r[4 * c +: 4]) && (wa == rra);
+                assign cl_b[4 * l + c] = rq_v && rq_pl == 2'(p) && (rq_c || rq_y[1:0] == 2'(l)) && |(wbe & sh_be_r[4 * c +: 4]) && (wa == rra);
                 always_ff @(posedge clk) begin
                     if (32'(hit_a) + 32'(hit_c) + 32'(hit_d) + 32'(hit_w) > 1) $fatal(1, "fc_rstore: plane %0d line %0d: two writes of a cycle in column phase %0d", p, l, c);
                     // the write register is unseen only if no read asks for a word whose write is still in it

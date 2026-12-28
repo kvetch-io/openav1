@@ -6,8 +6,8 @@ Random edges, all modes (incl. filter-intra), all angle deltas, block sizes 4..6
 
 Every block is also held to its clocks: the R_IP_W rule of tools/recon_whatif.py (ip_w_clocks) with the rules of
 tools/recon_candidates/ip/built_ip<NL>_fi.json, and every group to its place in the run of 16 samples (out_be16 exactly
-the group's samples from 4 run_off + (x & 15)). The above row is written in groups of four (edge_we4, as recon_top
-does) for about half the blocks and one sample a clock for the rest.
+the group's samples from 4 run_off + (x & 15)). Both sides are written in groups of four (edge_we4), as recon_top
+does.
 
 fuzz_ahead (K60-274): the next block's edges are loaded while a block is predicted, into the other set (blocks up to
 16x16; a larger one waits for its predecessor and takes set 0), from the third clock after the start on or later, with
@@ -45,20 +45,13 @@ async def watch_busy(dut):
         assert busy == (since is not None and since >= 1), f"busy {busy}, {since} clocks after the start, done {done}"
 
 
-async def load_edges(dut, above, left, tl, grp):
-    if grp:
-        for idx in range(0, len(above), 4):
-            dut.edge_we4.value = 1; dut.edge_idx.value = idx
-            dut.edge_data4.value = sum(v << (PW * l) for l, v in enumerate(above[idx:idx + 4]))
+async def load_edges(dut, above, left, tl):
+    for side, e in ((0, above), (1, left)):
+        for idx in range(0, len(e), 4):
+            dut.edge_we4.value = 1; dut.edge_side.value = side; dut.edge_idx.value = idx
+            dut.edge_data4.value = sum(v << (PW * l) for l, v in enumerate(e[idx:idx + 4]))
             await RisingEdge(dut.clk)
-        dut.edge_we4.value = 0
-    else:
-        for idx, v in enumerate(above):
-            dut.edge_we.value = 1; dut.edge_side.value = 0; dut.edge_idx.value = idx; dut.edge_data.value = v
-            await RisingEdge(dut.clk)
-    for idx, v in enumerate(left):
-        dut.edge_we.value = 1; dut.edge_side.value = 1; dut.edge_idx.value = idx; dut.edge_data.value = v
-        await RisingEdge(dut.clk)
+    dut.edge_we4.value = 0
     dut.edge_we.value = 1; dut.edge_side.value = 2; dut.edge_idx.value = 0; dut.edge_data.value = tl
     await RisingEdge(dut.clk)
     dut.edge_we.value = 0
@@ -157,14 +150,13 @@ def gen_case(rng):
     efe = 1 if aim in ("up", "long") else rng.choice([1, 1, 1, 0])
     dc_only = int(mode == 0 and not use_fi and rng.random() < 0.3)      # a CfL block's DC: the value alone
     roff = rng.randrange(0, 4, w // 4) if w < 16 else 0     # the block's x in its run of 16: a multiple of its width
-    grp = rng.random() < 0.5
     apx = rng.choice([w, w, w, max(4, w - 4 * rng.randint(1, w // 4))])
     lpx = rng.choice([h, h, h, max(4, h - 4 * rng.randint(1, h // 4))])
     if aim == "long":
         apx, lpx = w, h
     return dict(log2w=log2w, log2h=log2h, w=w, h=h, bd=bd, above=above, left=left, tl=tl, use_fi=use_fi,
                 mode=mode, delta=delta, fimode=fimode, have_left=have_left, have_above=have_above,
-                ft=ft, efe=efe, apx=apx, lpx=lpx, roff=roff, grp=grp, dc_only=dc_only)
+                ft=ft, efe=efe, apx=apx, lpx=lpx, roff=roff, dc_only=dc_only)
 
 
 @cocotb.test()
@@ -201,7 +193,7 @@ async def fuzz_vs_model(dut):
         # block's edge store keeps whatever the blocks before left there
         pa = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) and not c["use_fi"] else 90
         na = c["w"] + (c["h"] if pa < 90 else 0); nl = c["h"] + (c["w"] if pa > 180 else 0)
-        await load_edges(dut, c["above"][:na], c["left"][:nl], c["tl"], c["grp"])
+        await load_edges(dut, c["above"][:na], c["left"][:nl], c["tl"])
         if rng.random() < 0.05:                    # a reset in the middle of a block; then the same block from its first edge on
             dut.start.value = 1; await RisingEdge(dut.clk); await Timer(1, "ns"); dut.start.value = 0
             for _ in range(rng.randint(0, 60)):
@@ -213,7 +205,7 @@ async def fuzz_vs_model(dut):
             for _ in range(3):
                 assert not int(dut.out_valid.value) and not int(dut.done.value), "an output after the reset"
                 await RisingEdge(dut.clk); await Timer(1, "ns")
-            await load_edges(dut, c["above"][:na], c["left"][:nl], c["tl"], c["grp"])
+            await load_edges(dut, c["above"][:na], c["left"][:nl], c["tl"])
         got, cycles = await run_block(dut, c["w"], c["h"], c["roff"], c["dc_only"])
         # R_IP_W counts the clock recon_top's start is seen in and the clock done is seen in; the loop above counts
         # from the start register to the done pulse: two fewer
@@ -266,16 +258,15 @@ async def fuzz_ahead(dut):
         pa = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) and not c["use_fi"] else 90
         above = c["above"][:c["w"] + (c["h"] if pa < 90 else 0)]; left = c["left"][:c["h"] + (c["w"] if pa > 180 else 0)]
         beside = False
-        todo = [(4, i, sum(v << (PW * l) for l, v in enumerate(above[i:i + 4]))) for i in range(0, len(above), 4)]
-        todo += [(1, i, v) for i, v in enumerate(left)] + [(2, 0, c["tl"])]
+        todo = [(s, i, sum(v << (PW * l) for l, v in enumerate(e[i:i + 4]))) for s, e in ((0, above), (1, left)) for i in range(0, len(e), 4)] + [(2, 0, c["tl"])]
         while todo:
             if rng.random() < 0.2:                       # a clock without a landing (the read port taken, a sample not written yet)
                 dut.edge_we.value = 0; dut.edge_we4.value = 0
             else:
                 side, idx, v = todo.pop(0)
-                dut.edge_we4.value = int(side == 4); dut.edge_we.value = int(side != 4); dut.edge_idx.value = idx
-                if side == 4: dut.edge_data4.value = v
-                else: dut.edge_side.value = side; dut.edge_data.value = v
+                dut.edge_we4.value = int(side != 2); dut.edge_we.value = int(side == 2); dut.edge_side.value = side; dut.edge_idx.value = idx
+                if side != 2: dut.edge_data4.value = v
+                else: dut.edge_data.value = v
             await RisingEdge(dut.clk)
             beside |= 2 <= int(dut.state.value) <= 7     # S_CORNER .. S_UP_DONE
         dut.edge_we.value = 0; dut.edge_we4.value = 0
@@ -301,10 +292,9 @@ async def fuzz_ahead(dut):
         n_scr += 1
         for _ in range(12):
             await Timer(1, "ns")
-            grp = rng.random() < 0.3
-            dut.edge_set.value = set_; dut.edge_we4.value = int(grp); dut.edge_we.value = int(not grp); dut.edge_side.value = rng.randint(0, 1)
-            dut.edge_idx.value = rng.randrange(0, 8) * 4 if grp else rng.randrange(0, 32)
-            dut.edge_data.value = rng.randrange(PMASK + 1); dut.edge_data4.value = rng.getrandbits(4 * PW)
+            dut.edge_set.value = set_; dut.edge_we4.value = 1; dut.edge_we.value = 0; dut.edge_side.value = rng.randint(0, 1)
+            dut.edge_idx.value = rng.randrange(0, 8) * 4
+            dut.edge_data4.value = rng.getrandbits(4 * PW)
             await RisingEdge(dut.clk)
         await Timer(1, "ns")
         dut.edge_we.value = 0; dut.edge_we4.value = 0

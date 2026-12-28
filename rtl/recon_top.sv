@@ -109,6 +109,8 @@ module recon_top
     // intra edge reads: fb_edge marks one; a read of a superblock row's last line is answered from the unfiltered
     // copy (edge_line: el_sel with the data, two cycles after the request like fb_rdata), 2026-11-13
     output logic        fb_edge,
+    output logic        fb_col,               // the read asks for a column: the samples at fb_x of fb_y's line and the three below it (fb_x[1:0] = 3, fb_y a multiple of 4)
+    input  logic [4*PW-1:0] fb_rcol,
     input  logic        el_sel,
     input  logic [PW-1:0] el_rdata,
     input  logic [4*PW-1:0] el_rdata4,
@@ -2093,7 +2095,8 @@ module recon_top
     logic        ep_valid, ep_const;                       // edge pipeline register
     // above-row groups: entries 0 .. w+h-1 are gathered 4 per read (aligned at t.x); entries past AboveRow's last
     // available sample (above_lim) replicate it, which may lie in an earlier group (last_above)
-    logic        ep_grp, ep_rep;                           // landing is a group; group replicates the left neighbour (no above)
+    logic        ep_grp, ep_rep;                           // landing is a group of the above row; the group is one sample four times
+    logic        ep_l4, ep2_l4;                            // landing is a group of the left column (K60-274 step b)
     logic [PXW-1:0] ep_xb;                                    // x of the group's first sample
     logic [PW-1:0] last_above;
     logic [PW-1:0] e_rd;                                     // an edge read's answer: the frame memory's, or the unfiltered
@@ -2139,11 +2142,13 @@ module recon_top
 
     // edge entry k -> (side, idx, is_const, const value, read coordinates)
     logic        e_const;
+    logic        e_l4, e_col;                              // four entries of the left column: read as a column, or one sample (a constant) four times
     logic [1:0]  e_side;
     logic [7:0]  e_idx;
     logic [PW-1:0] e_val;
     logic [PXW-1:0] e_rx, e_ry;
     always_comb begin
+        e_l4 = 1'b0; e_col = 1'b0;
         e_const = 1'b0; e_side = 2'd0; e_idx = 8'd0; e_val = '0; e_rx = lt.x; e_ry = lt.y;
         if (ek < n_above) begin
             e_side = 2'd0; e_idx = 8'(ek);
@@ -2153,9 +2158,10 @@ module recon_top
                 e_rx = lt.x - PXW'(1); e_ry = lt.y;
             end else begin e_const = 1'b1; e_val = mid_m1; end
         end else if (ek < n_edges) begin
-            e_side = 2'd1; e_idx = 8'(ek - n_above);
-            if (have_l) begin
-                e_rx = lt.x - PXW'(1); e_ry = (lt.y + PXW'(e_idx) > left_lim_r) ? left_lim_r : lt.y + PXW'(e_idx);
+            e_side = 2'd1; e_idx = 8'(ek - n_above); e_l4 = 1'b1;
+            if (have_l) begin                                // past the last available sample: that one
+                e_col = !(lt.y + PXW'(e_idx) > left_lim_r);
+                e_rx = lt.x - PXW'(1); e_ry = e_col ? lt.y + PXW'(e_idx) : left_lim_r;
             end else if (have_a) begin
                 e_rx = lt.x; e_ry = lt.y - PXW'(1);
             end else begin e_const = 1'b1; e_val = mid_p1; end
@@ -2191,7 +2197,7 @@ module recon_top
                 ld_rx = have_a_r ? lt.x + PXW'(ek) : lt.x - PXW'(1); ld_ry = have_a_r ? lt.y - PXW'(1) : lt.y;
             end else ld_rd = (ek <= n_edges) && !e_const;
         end
-        dep_t = (ld_o >= 2'd2) && in_geo(g_q[0], lt.plane, ld_rx, ld_ry) && (PXW'(ld_ry - g_q[0].y) >= PXW'(land));
+        dep_t = (ld_o >= 2'd2) && in_geo(g_q[0], lt.plane, ld_rx, ld_ry) && (PXW'((ld_ry | PXW'({2{e_col}})) - g_q[0].y) >= PXW'(land));
         dep_a = (ld_o == 2'd3) && in_geo(g_q[1], lt.plane, ld_rx, ld_ry);
         ld_dep = ld_rd && (dep_t || dep_a);
     end
@@ -2463,7 +2469,7 @@ module recon_top
 `endif
     // ---------------------------------------------------------------- combinational outputs
     always_comb begin
-        fb_re = 1'b0; fb_plane = t.plane; fb_x = '0; fb_y = '0; fb_edge = 1'b0;
+        fb_re = 1'b0; fb_plane = t.plane; fb_x = '0; fb_y = '0; fb_edge = 1'b0; fb_col = 1'b0;
         fb2_we = 1'b0; fb2_plane = t.plane; fb2_x = '0; fb2_y = '0; fb2_wdata = '0;
         fb4_we = 1'b0; fb4_plane = t.plane; fb4_x = '0; fb4_y = '0; fb4_wdata = '0; fb4_be = 4'hF;
         fb_r16 = 1'b0; fb16_we = 1'b0; fb16_plane = t.plane; fb16_x = '0; fb16_y = '0; fb16_wdata = '0; fb16_be = '0;
@@ -2474,6 +2480,7 @@ module recon_top
             gx = ep2_xb + PXW'(l);
             if (ep2_const) edge_data4[l * PW +: PW] = ep2_val;
             else if (ep2_rep) edge_data4[l * PW +: PW] = e_rd;
+            else if (ep2_l4) edge_data4[l * PW +: PW] = fb_rcol[l * PW +: PW];
             else if (gx <= above_lim_r) edge_data4[l * PW +: PW] = e_rd4[l * PW +: PW];
             else if (above_lim_r >= ep2_xb) edge_data4[l * PW +: PW] = e_rd4[32'(above_lim_r - ep2_xb) * PW +: PW];
             else edge_data4[l * PW +: PW] = last_above;
@@ -2493,9 +2500,9 @@ module recon_top
         // the edge loader's read; whoever else reads takes the port, and the loader waits (ld_port). An entry not to be read
         // yet (ld_dep) is not asked for: a read in vain would keep the filter chain off the row store's bank. Only the request
         // and the loader's step hang on that, not the address.
-        if (ld_rd) begin fb_re = !ld_dep; fb_edge = 1'b1; fb_plane = lt.plane; fb_x = FBX'(ld_rx); fb_y = FBY'(ld_ry); end
-        if (ep2_valid && !ep2_grp) edge_we = 1'b1;
-        if (ep2_valid && ep2_grp) edge_we4 = 1'b1;
+        if (ld_rd) begin fb_re = !ld_dep; fb_col = e_col; fb_edge = !e_col; fb_plane = lt.plane; fb_x = FBX'(ld_rx); fb_y = FBY'(ld_ry); end
+        if (ep2_valid && !ep2_grp && !ep2_l4) edge_we = 1'b1;       // the corner
+        if (ep2_valid && (ep2_grp || ep2_l4)) edge_we4 = 1'b1;
         case (rs)
             R_PAL, R_PAL_LAST: begin
                 // pm_idx holds the index for (px_i, px_j) issued last cycle
@@ -2506,19 +2513,19 @@ module recon_top
             end
             R_CFL_L: if (!cl_end) begin
                 // the luma (plane 0) under chroma row ci: run cl_k of the region, the upper or the lower row of the pair
-                fb_edge = 1'b0; fb_plane = 2'd0; fb_re = 1'b1; fb_r16 = 1'b1;
+                fb_edge = 1'b0; fb_col = 1'b0; fb_plane = 2'd0; fb_re = 1'b1; fb_r16 = 1'b1;
                 fb_x = FBX'({lx0[PXW-1:4], 4'd0}) + FBX'({cl_k, 4'd0}); fb_y = FBY'(ly0 + PXW'(cl_ly) + PXW'(cl_dy));
             end
             // dequant: one non-zero coefficient per clock
             // residual add: read the run of 16 at (row ci, offset aro), write the run added three cycles before
-            R_ADD: begin fb_edge = 1'b0; fb_plane = t.plane; fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
+            R_ADD: begin fb_edge = 1'b0; fb_col = 1'b0; fb_plane = t.plane; fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
             default: ;
         endcase
         // the adder's runs: an intra block's prediction with its residual, and the residual add of the others (outside the
         // case: a block's last run is written in R_ADD_LAST4, or in the next block's R_SETUP)
         if (a_valid) begin fb16_we = 1'b1; fb16_plane = aadd_pl_r; fb16_x = aadd_x_r; fb16_y = aadd_y_r; fb16_wdata = add_r; fb16_be = abe_r; end
         // intra block copy: the loader's reads on the MC path own the read port while the transform FSM is idle
-        if (ff_fb_re) begin fb_edge = 1'b0; fb_re = 1'b1; fb_r16 = 1'b1; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
+        if (ff_fb_re) begin fb_edge = 1'b0; fb_col = 1'b0; fb_re = 1'b1; fb_r16 = 1'b1; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
         // motion compensation output: 4 samples at (strip origin + out_x, + out_y); a 2-wide unit at an x offset of 2
         // within its 4-group is lane-shifted (the frame memory's 4-wide port is aligned)
         mc_ox = r_px + PXW'(mc_out_x);
@@ -2534,7 +2541,7 @@ module recon_top
             fb4_wdata = mc_out_pix4 << (PW * mc_osh); fb4_be = mc_out_mask << mc_osh;
         end
         // OBMC: read the group to blend (stage A), write the blended group (stage B)
-        if (ob_rd_v) begin fb_edge = 1'b0; fb_re = 1'b1; fb_r16 = 1'b0; fb_plane = r_pl; fb_x = FBX'(ob_a_x); fb_y = FBY'(ob_a_y); end
+        if (ob_rd_v) begin fb_edge = 1'b0; fb_col = 1'b0; fb_re = 1'b1; fb_r16 = 1'b0; fb_plane = r_pl; fb_x = FBX'(ob_a_x); fb_y = FBY'(ob_a_y); end
         if (ob_wr_v) begin fb4_we = 1'b1; fb4_plane = r_pl; fb4_x = FBX'(ob_b_x); fb4_y = FBY'(ob_b_y); fb4_wdata = ob_b_pix; fb4_be = ob_b_be; end
         if (mb_b_v) begin fb4_we = 1'b1; fb4_plane = r_pl; fb4_x = FBX'(mb_b_x); fb4_y = FBY'(mb_b_y); fb4_wdata = mb_b_pix; fb4_be = mb_b_be; end
     end
@@ -2568,7 +2575,7 @@ module recon_top
     // K60-274: every sample the loader has read for a block is still what a read in front of the prediction would give: no
     // write reaches one of them from the clock of its read on until the block's prediction starts. (Its own list: dec_top's
     // comparison reads a second memory with the same writes in the same clocks, and would be wrong together with it.)
-    typedef struct packed {logic [1:0] pl; logic [FBX-5:0] r; logic [FBY-1:0] y; logic [15:0] be;} lr_t;
+    typedef struct packed {logic [1:0] pl; logic [FBX-5:0] r; logic [FBY-1:0] y; logic [15:0] be; logic col;} lr_t;
     lr_t lr_l [2][160]; int lr_n [2];   // a list a set of edges
     tx_rec_t l_tag [2];                                      // the block whose edges a set holds
     logic l_run2;
@@ -2578,11 +2585,11 @@ module recon_top
     int lx_t, lx_a, lx_s, lx_i, lx_2, lx_r;
     int ld_n, ld_na, ld_nd, ld_np;                           // blocks loaded, ahead; clocks a sample was waited for, the port was
     function automatic logic lr_hit1(input lr_t e, input logic we, input logic [1:0] pl, input logic [FBX-1:0] x, input logic [FBY-1:0] y, input logic [15:0] be);
-        lr_hit1 = we && e.pl == pl && e.y == y && e.r == x[FBX-1:4] && |(e.be & be);
+        lr_hit1 = we && e.pl == pl && (e.y == y || (e.col && e.y[FBY-1:2] == y[FBY-1:2])) && e.r == x[FBX-1:4] && |(e.be & be);
     endfunction
     logic lr_v; lr_t lr_new;                                 // the read of this clock, whose own clock's writes count too
     assign lr_v = ld_go && ld_rd;
-    assign lr_new = '{pl: fb_plane, r: fb_x[FBX-1:4], y: fb_y, be: sh_be};
+    assign lr_new = '{pl: fb_plane, r: fb_x[FBX-1:4], y: fb_y, be: sh_be, col: fb_col};
     always_ff @(posedge clk) begin
         lx_r <= lx_r + int'(rst && w_v && lst == L_RUN);
         if (!rst) begin
@@ -2602,6 +2609,12 @@ module recon_top
                 $fatal(1, "recon_top: an edge sample of the block at (%0d,%0d) plane %0d was read before it was written: run %0d line %0d be %h", l_tag[g].x, l_tag[g].y, l_tag[g].plane, e.r, e.y, e.be);
         end
         for (int g = 0; g < 2; g++) lr_n[g] <= ((p_start && f_set == 1'(g)) || (lst == L_SETUP && ld_set == 1'(g))) ? 0 : lr_n[g] + int'(lr_v && ld_set == 1'(g));
+        // step b: the left column lies in the block's own superblock row (so the row store has all of it), whole 4x4 rows at a time
+        if (lst == L_RUN && ek >= n_above && ek < n_edges && have_l) begin
+            if ((ld_ry >> ((hdr.sb128 ? 7 : 6) - 32'(lt.plane != 2'd0 && hdr.ssy))) != (lt.y >> ((hdr.sb128 ? 7 : 6) - 32'(lt.plane != 2'd0 && hdr.ssy))))
+                $fatal(1, "recon_top: a left edge sample at line %0d of the block at (%0d,%0d) plane %0d is in another superblock row", ld_ry, lt.x, lt.y, lt.plane);
+            if (left_lim_r[1:0] != 2'd3 || lt.x[1:0] != 2'd0 || lt.y[1:0] != 2'd0 || e_idx[1:0] != 2'd0) $fatal(1, "recon_top: a left edge that is not whole 4x4 rows (last line %0d, block at (%0d,%0d))", left_lim_r, lt.x, lt.y);
+        end
         if (lst == L_SETUP) begin ld_n <= ld_n + 1; if (ld_u != 2'd0) ld_na <= ld_na + 1; l_tag[ld_set] <= lt_rec; end
         if (lst == L_RUN && ld_dep && !ld_port) ld_nd <= ld_nd + 1;
         if (ld_rd && ld_port) ld_np <= ld_np + 1;
@@ -2738,6 +2751,7 @@ module recon_top
     // ---------------------------------------------------------------- sequential
     always_ff @(posedge clk) begin
         itx_start <= 1'b0; ip_start <= 1'b0; cl_start <= 1'b0; mi_tx_we <= 1'b0; ii_done <= 1'b0;
+        ep2_l4 <= ep_l4;
         ep2_valid <= ep_valid && !rst; ep2_const <= ep_const; ep2_grp <= ep_grp; ep2_rep <= ep_rep;   // second stages (two-cycle read)
         ep2_xb <= ep_xb; ep2_side <= ep_side; ep2_idx <= ep_idx; ep2_val <= ep_val;
         cq2_v <= cq_v && !rst; cq2_i <= cq_i; cq2_k <= cq_k; cq2_dy <= cq_dy;
@@ -2861,12 +2875,12 @@ module recon_top
                     if (ld_go) begin
                         ep_valid <= 1'b1;
                         if (ek < n_above) begin                              // above row, groups of 4
-                            ep_grp <= 1'b1; ep_side <= 2'd0; ep_idx <= 8'(ek); ep_xb <= lt.x + PXW'(ek);
+                            ep_grp <= 1'b1; ep_l4 <= 1'b0; ep_side <= 2'd0; ep_idx <= 8'(ek); ep_xb <= lt.x + PXW'(ek);
                             ep_const <= !have_a_r && !have_l_r; ep_val <= mid_m1; ep_rep <= !have_a_r && have_l_r;
                             ek <= ek + 9'd4;
                         end else begin
-                            ep_grp <= 1'b0; ep_side <= e_side; ep_idx <= e_idx; ep_const <= e_const; ep_val <= e_val;
-                            ek <= ek + 9'd1;
+                            ep_grp <= 1'b0; ep_l4 <= e_l4; ep_rep <= !e_col; ep_side <= e_side; ep_idx <= e_idx; ep_const <= e_const; ep_val <= e_val;
+                            ek <= ek + (e_l4 ? 9'd4 : 9'd1);             // left column, groups of 4; then the corner
                         end
                     end
                     if (ld_done && (!w_v || p_start)) lst <= L_IDLE;      // it starts, or waits (below)
