@@ -158,6 +158,7 @@ run runner_rc          bash -c 'tools/runner_rc_test.sh || { echo "%Error: tb/ru
 # one build folder, one user: a second run stops and names the first (WF-109)
 run build_lock         OK_NEED=build_lock:11 bash -c 'tools/build_lock_test.sh || { echo "%Error: tb/build_lock.py"; exit 1; }'
 run batch_stop         bash -c 'tools/batch_stop_test.sh || { echo "%Error: bin/batch.sh stop-nightly"; exit 1; }'
+run head_start         bash -c 'python3 tools/head_start.py --selftest || { echo "%Error: tools/head_start.py"; exit 1; }'
 run perf_names         bash -c 'python3 tools/check_perf_names.py && echo "OK: {perf_names: match}" || { echo "%Error: host_regs state names differ from recon_top enums"; exit 1; }'
 # the loop-restoration record queues of the tile engines never overflow: a proof on the RTL text, and a stress bench (K60-242)
 run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
@@ -526,6 +527,9 @@ run dec_host_rcache_superres TS_NEED=superres:2,inter:1,scaled:75,obmc:20,cache_
 runsh dec_host_rcache_ibc TS_NEED=ibc:3600,ibc_half:340,tile_cols:5,tile_rows:7,cache_hits:1000,wait_ibc:10000 SHARDS=4 TS_AXI_HOLD=m_rf_axi_:b=1/400 TS_REF_CHECK=test8304.obu FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 TS_NEED_IBC="$(sed -E 's|[^,]*/||g' <<< "$IBC_NEED")" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_rcache_rdberr TS_NEED=inter:5,cache_hits:500 TS_RD_BERR=1,2,3,5 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_rcache_bad BAD_LIMIT=600000 BAD_POOL=5 BAD_LAST=1 BAD_FRAME=1 BAD_CASES=abort:5000,abort:9000,abort:14000,tail:3,random:1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_bad   # given up with reference reads on their way, damaged tiles; then good frames in buffers the caches knew
+# the memory a chip shares (TS_DRAM, tb/dram_model.py, docs/chip-dram.md) behind the caches: the only suite with the memory model on. OK_NEED: lines from the caches and from the
+# memory, refreshes, rows opened, and reads that took as long as such a memory takes (clocks, mean; 58 when idle)
+run dec_host_rcache_dram OK_NEED=cache_hits:2500,cache_misses:800,dram_refreshes:130,dram_opened:6000,ref_latency:50 TS_DRAM=shared TS_NO_RST=1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 TS_AXI_STALL=0 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
 # a frame given up while a row is flushed, then a good one (docs/damaged-streams.md, AV1-21): the wait after the soft reset, alone and in dec_host
 run host_reset_unit    python3 tools/host/test_reset.py
 run dec_host_bad_abort FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad

@@ -609,6 +609,8 @@ display starts k pictures behind it, what clock makes sure **no picture is late*
 over the shown ones. The ranking's stage candidates (`--stage ~/fork/rank/stage_*.csv`) give the same figure for
 each batch-8 lever.
 
+> The MHz needs in this table and the next are from 2026-12-05, before the rule was corrected on 2026-12-28 (K60-286): hidden frames were spread evenly, so they are too low. Kept as history; the rule now is `tools/head_start.py`.
+
 MHz needed so that no picture is late, by pictures of display buffer:
 
 | clip | coded / shown | worst frame (clocks) | k = 0 | k = 1 | k = 2 | k = 4 | k = 8 | average rate alone |
@@ -713,7 +715,7 @@ ramq run - --base-gb 80 --per-worker-gb 0 --max-width 1 --label chip-synth --nam
     bin/chip_synth.sh decoder --lib nangate45 --no-repair-timing [--async-macros]
 python3 tools/chip_figures.py ~/chip/decoder-nangate45-<sha>              # census, memories, ten worst paths
 python3 tools/chip_ends.py ~/chip/decoder-nangate45-<sha>/sta_ends.txt 1.0   # endpoints missing each clock, by block
-python3 tools/chip_buffer.py ~/measure4k/recon_<clip>_<image>.csv --shown N --mhz F1,F2
+python3 tools/head_start.py <perf dir> <streams>                          # the clock each clip needs
 ```
 
 **Cost of a whole-decoder run:**

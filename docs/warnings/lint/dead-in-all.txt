@@ -1,4 +1,1 @@
-rtl/dec_host.sv:275: Signal is not used: 'rc_fold'
-rtl/dec_host.sv:282: Signal is not used: 'g_rf2_rready'
-rtl/dec_host.sv:282: Signal is not used: 'g_rf_rready'
 rtl/ref_fetch.sv:115: Signal is not used: 'm_axi_rlast'

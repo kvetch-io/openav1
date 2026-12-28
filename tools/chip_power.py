@@ -531,7 +531,7 @@ def main():
         q.add_argument('--from', dest='frm', type=int, default=0); q.add_argument('--clocks', type=int, default=1 << 60)
         q.add_argument('--only', choices=['all', 'busy', 'idle'], default='all'); q.add_argument('--mhz', type=float, default=330); q.add_argument('--freeze', type=int, default=0)
     q = s.add_parser('function'); q.set_defaults(f=function); q.add_argument('block', choices=BLOCKS); q.add_argument('synth'); q.add_argument('work'); q.add_argument('rle')
-    q.add_argument('--against', help='a synthesis of the same RTL without the clock gates'); q.add_argument('--clocks', type=int, default=1 << 60)
+    q.add_argument('--against', help='a synthesis of the same RTL with bin/chip_synth.sh --no-clock-gates'); q.add_argument('--clocks', type=int, default=1 << 60)
     q.add_argument('--random-clocks', type=int, default=1 << 60, help='how many clocks from the random starts')
     q = s.add_parser('power'); q.set_defaults(f=power); q.add_argument('block', choices=BLOCKS); q.add_argument('synth'); q.add_argument('work'); q.add_argument('tag')
     q.add_argument('--mhz', type=float, default=330); q.add_argument('--scope', default='TOP/pow_top/dut'); q.add_argument('--wires', action='store_true', help='with the library\'s wire load model'); q.add_argument('--by-instance', action='store_true')

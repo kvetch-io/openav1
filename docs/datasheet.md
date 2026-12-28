@@ -50,13 +50,16 @@ clock at which no picture is late.
 
 | content | buffer 0 | buffer 4 | buffer 8 |
 |---|---:|---:|---:|
-| worst test stream within 40 Mbit/s (MINECRAFT, screen content, 39.8 Mbit/s) | 261 MHz | **177 MHz** | 166 MHz |
-| worst of all test streams (FoodMarket2, 40.5 Mbit/s) | 579 MHz | **204 MHz** | 168 MHz |
-| YouTube clip 4thTTlsnjFo, 10 bits | 386 MHz | 128 MHz | 126 MHz |
-| YouTube clip taras-YGehldC-PA, 8 bits | 285 MHz | 136 MHz | 134 MHz |
+| worst test stream within 40 Mbit/s | 815 MHz | **272 MHz** | 166 MHz |
+| worst of all test streams (FoodMarket2, 40.4 Mbit/s) | 990 MHz | **330 MHz** | 198 MHz |
+| YouTube clip 4thTTlsnjFo, 10 bits | 484 MHz | 161 MHz | 122 MHz |
+| YouTube clip taras-YGehldC-PA, 8 bits | 573 MHz | 191 MHz | 132 MHz |
 
-- The rows are chosen by the need with 4 pictures of buffer. With none, other streams need more: 788 MHz for TimeLapse
-  at 41.6 Mbit/s, 705 MHz for FoodMarket2 at 12.6 Mbit/s.
+- Each figure is the worst stream at that buffer. Within 40 Mbit/s that is Tango (36.1 Mbit/s) without a buffer and with 4, and
+  MINECRAFT (screen content, 39.8 Mbit/s) with 8.
+- Corrected on 2026-12-28: 177 and 204 MHz stood here with 4 pictures. They spread hidden frames evenly over the shown ones; the hidden
+  frames of a clip's first group are all decoded before its second picture. The version of 2026-12-28 (7ef2451) needs **242 MHz**
+  within 40 Mbit/s and 263 MHz over all, and reaches 437 MHz. Rule and table: [4k60-budget.md](4k60-budget.md).
 - The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1 at 2160p. All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
 - 4 pictures is a working assumption, not a rule of the standard.
@@ -64,7 +67,7 @@ clock at which no picture is late.
 - The time to send a picture out after its last tile is not counted.
 - Level 5.1 also allows 4096 x 2176 at 60, 7 % more samples than 3840 x 2160. Not measured.
 
-Sources: `~/ctc/all-u250-k8b29m90-32dbc94-merged/need.txt` on the build machine; `docs/checkpoints/chip.csv`, row 32dbc94.
+Sources: `tools/head_start.py` on `~/ctc/all-u250-k8b29m90-32dbc94-merged/perf` on the build machine; `docs/checkpoints/chip.csv`, row 32dbc94.
 
 ## Clock reached and size
 
@@ -73,7 +76,7 @@ Synthesis, Nangate45, typical corner, before layout. Source: `docs/checkpoints/c
 | | |
 |---|---|
 | clock | **407 MHz** (the inverse transform is the slowest) |
-| reached / needed with 4 pictures of buffer | 2.30 within 40 Mbit/s, 2.00 over all test streams |
+| reached / needed with 4 pictures of buffer | 1.50 within 40 Mbit/s, 1.23 over all test streams |
 | logic | 7.734 million NAND2 equivalents |
 | flip-flops | 386,601 |
 | on-chip SRAM | 276.7 Mbit |

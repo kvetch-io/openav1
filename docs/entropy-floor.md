@@ -382,6 +382,8 @@ shown), under the assumption that every frame loses its model clocks but never m
 reconstruction had nothing offered. That is a bound, not a measurement: it is exact only for a frame whose
 reconstruction never limits it.
 
+> The MHz needs in this table are from 2026-12-06, before the rule was corrected on 2026-12-28 (K60-286): hidden frames were spread evenly, so they are too low. Kept as history; the rule now is `tools/head_start.py`.
+
 | chip MHz so that no picture is late, by pictures of head start | 0 | 1 | 2 | 4 | 8 | average rate | worst frame, clocks |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | today (the card's file; `chip_buffer.py`: "today: 1119 746 560 388 289 avg 280") | 1119 | 746 | 560 | 388 | 289 | 280 | 18,700,776 |

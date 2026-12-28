@@ -65,7 +65,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [chip-dram.md](chip-dram.md) | 4K frames with the memory a 330 MHz chip has: which DRAM it needs, what waits, a cache what-if | record |
 | [ref-cache.md](ref-cache.md) | the cache in front of the reference fetchers: figures, and the proof against stale data | current; `REF_CACHE = 0` is the default |
 | [chip-clock.md](chip-clock.md) | the three longest paths, shortened | record |
-| [chip-power.md](chip-power.md) | register clock power from real activity: missing enables, what clock gates would save | five blocks at af587c9 |
+| [chip-power.md](chip-power.md) | register clock power from real activity: missing enables, clock gates in the chip flow | five blocks at af587c9, gates at 32efb70 |
 | [chip-wires.md](chip-wires.md) | CDF rows and block records over fewer wires | current |
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |

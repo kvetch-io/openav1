@@ -3,8 +3,9 @@
 
 The chip scoreboard of a commit as one row (WF-49, K60-180; docs/checkpoints/README.md, "The chip line"):
   need   the chip clock each clip needs so that no picture is late with k = 0, 2, 4, 8 pictures of head start
-         (tools/chip_buffer.py), from the card's per-frame clock counters of the image (the counter pass of
-         bin/clips4k.sh: ~/measure4k/recon_<clip>_<image>.csv), with each clip's worst and mean frame in clocks
+         (tools/head_start.py: hidden frames where the stream has them), at 60 pictures a second, from the card's
+         per-frame clock counters of the image (the counter pass of bin/clips4k.sh: ~/measure4k/recon_<clip>_<image>.csv)
+         and the headers of ~/measure4k/<clip>.ivf, with each clip's worst and mean frame in the same clocks
   reach  the clock the whole decoder reaches in a bin/chip_synth.sh run (default ~/chip/decoder-nangate45-<sha>):
          the worst block of path group clk (tools/chip_ends.py), the next ones and the endpoints that miss 400 MHz (the
          column clk2x_worst_ns is of the rows before K60-284, when the frame memory had a second clock; empty since)
@@ -12,6 +13,8 @@ The chip scoreboard of a commit as one row (WF-49, K60-180; docs/checkpoints/REA
   margin reach / the larger need at k = 4
   tpe    tile columns an engine takes in turn in the chip run (config.txt's params line; none named: 1, the RTL's default).
          The image's own is not read: compare by hand (~/logs/u200-builds.log)
+  clock_gates  yes where the chip run clocks its flip-flops through gates (config.txt). The flow has them since batch 35 and the
+         size without them is 7 % larger (docs/chip-power.md): compare sizes within one kind
 The card run is main Claw's; this reads its files. Everything it reads is checked: the chip run must be the decoder
 target at the image's commit, the counters must have one row per coded frame of the clip, and the clip's checked pass
 must have shown every picture identical. Any miss aborts with the reason (exit 1); a chip run that is missing aborts
@@ -27,7 +30,7 @@ from zoneinfo import ZoneInfo
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
-from chip_buffer import need          # noqa: E402
+from head_start import frame_clocks, need_mhz, stream  # noqa: E402
 from chip_ends import by_block, TARGETS  # noqa: E402
 
 KS = (0, 2, 4, 8)
@@ -78,14 +81,21 @@ def clip_need(image, clip):
     if not os.path.exists(f):
         die(f"no {f} (the counter pass of bin/clips4k.sh writes it)")
     rows = list(csv.DictReader(open(f)))
-    c = [sum(int(v) for k, v in r.items() if k.startswith('B_')) for r in rows]
+    if not rows:
+        die(f"{f}: no rows")
+    c = frame_clocks(rows)
     if len(c) != coded:
         die(f"{f}: {len(c)} rows, the clip has {coded} coded frames")
     if min(c) <= 0:
         die(f"{f}: a frame with no clocks (frame {c.index(min(c))})")
-    T = shown / len(c) / 60.0
+    ivf = os.path.join(M4K, f'{clip}.ivf')
+    if not os.path.exists(ivf):
+        die(f"no {ivf}: its headers say where the hidden frames are")
+    ops, ncoded, nshown, _, _ = stream(ivf)      # (the YouTube clips' headers name no usable frame rate: 60)
+    if (ncoded, nshown) != (coded, shown):
+        die(f"{ivf}: {ncoded} coded and {nshown} shown frames, the card run had {coded} and {shown}")
     return {'clip': clip, 'shown': shown, 'identical': ident, 'coded': len(c),
-            'need': [need(c, T, k) / 1e6 for k in KS], 'worst': max(c), 'mean': sum(c) / len(c), 'file': f}
+            'need': [need_mhz(ops, c, 60.0, k) for k in KS], 'worst': max(c), 'mean': sum(c) / len(c), 'file': f}
 
 
 def chip_reach(chip, sha):
@@ -114,7 +124,8 @@ def chip_reach(chip, sha):
                   r'ROM macros (\d+) bits', p.stdout)
     if p.returncode or not m:
         die(f"tools/chip_figures.py {chip}: no total line (rc {p.returncode}): {(p.stderr or p.stdout)[-300:]}")
-    return {'lib': cfg.get('lib'), 'tpe': int(params.get('TPE', 1)), 'commit': cfg.get('commit'), 'reach': 1000.0 / rows[0][0], 'reach_block': rows[0][1],
+    gates = any(line.startswith('clock_gates ') for line in open(cfgf))
+    return {'lib': cfg.get('lib'), 'gates': 'yes' if gates else 'no', 'tpe': int(params.get('TPE', 1)), 'commit': cfg.get('commit'), 'reach': 1000.0 / rows[0][0], 'reach_block': rows[0][1],
             'next': rows[1:4], 'miss400': sum(r[2][i400] for r in rows),
             'nand2_m': float(m.group(2)), 'ff': int(m.group(3)), 'sram': int(m.group(4)), 'rom': int(m.group(5))}
 
@@ -154,7 +165,8 @@ def main():
         row[f'{tag}_mean_frame_mclk'] = f"{c['mean'] / 1e6:.2f}"
     row['margin_k4'] = f"{r['reach'] / need4:.3f}"
     row['tpe'] = r['tpe']
-    print(f"{a.image} / {row['chip_run']} ({r['lib']}, TPE {r['tpe']}):")
+    row['clock_gates'] = r['gates']
+    print(f"{a.image} / {row['chip_run']} ({r['lib']}, TPE {r['tpe']}, clock gates: {r['gates']}):")
     print(f"  reach {row['reach_mhz']} MHz before layout, worst block {r['reach_block']}; next {row['next_blocks']}; "
           f"{r['miss400']} endpoints miss 400 MHz")
     print(f"  size {row['nand2_eq_m']} M NAND2-eq, {r['ff']:,} flip-flops, SRAM {row['sram_mbit']} Mbit, ROM {row['rom_kbit']} kbit")
@@ -170,7 +182,7 @@ def main():
             if head != list(row):
                 die(f"{a.append}: its header differs from this row's columns")
         with open(a.append, 'a', newline='') as f:
-            w = csv.DictWriter(f, fieldnames=list(row))
+            w = csv.DictWriter(f, fieldnames=list(row), lineterminator='\n')
             if new:
                 w.writeheader()
             w.writerow(row)

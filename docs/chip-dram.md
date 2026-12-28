@@ -94,6 +94,7 @@ Item 1 is built since: [ref-cache.md](ref-cache.md). Nothing else here is. "What
 ## The memories, and what is assumed
 
 `TS_DRAM=<profile>` (tb/dram_model.py, off by default) puts one DRAM behind all ports: queues, open rows, activate and refresh rules, read/write turnaround, 64-byte accesses.
+One nightly suite runs with it, `dec_host_rcache_dram` (`shared`, the reference caches on, a 17x108 stream of 10 frames): it must show lines from the caches and from the memory, refreshes, and the memory's latency.
 
 | | LPDDR5 (`lp5`) | LPDDR4X (`lp4x`) | shared LPDDR4X (`shared`) |
 |---|---|---|---|

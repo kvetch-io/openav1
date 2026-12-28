@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 using namespace std; typedef vector<int> V;
-struct Cell { int out, k, in[6]; uint64_t tt; int lev; bool q; };
+struct Cell { uint64_t tt; int out, k, in[6]; };
 struct FF { int d, q, en; uint32_t id; };
 struct Port { bool wr; V en, a, d; };
 struct Mem { int w, depth; vector<uint8_t> m; vector<Port> p; };
@@ -36,17 +36,26 @@ int main(int argc, char** argv) {
         else if (t == "R" || t == "W") { Port p; p.wr = t == "W"; p.en = vec(f); p.a = vec(f); p.d = vec(f); mem.back().p.push_back(p); }
         else { fprintf(stderr, "netlist_replay: %s?\n", t.c_str()); return 2; }
     }
-    // levels, and who reads a net
-    V drv(nn, -1); vector<V> rd(nn); int NC = c.size(), maxl = 0;
+    // the cells in topological order: one ascending scan over the marked ones settles the logic, since a cell only marks later ones
+    V drv(nn, -1); int NC = c.size();
     for (int i = 0; i < NC; i++) { if (drv[c[i].out] >= 0) { fprintf(stderr, "net %d driven twice\n", c[i].out); return 2; } drv[c[i].out] = i; }
-    V need(NC, 0), order; for (int i = 0; i < NC; i++) for (int k = 0; k < c[i].k; k++) { rd[c[i].in[k]].push_back(i); need[i] += drv[c[i].in[k]] >= 0; }
-    for (int i = 0; i < NC; i++) if (!need[i]) order.push_back(i);
-    for (size_t j = 0; j < order.size(); j++) { Cell& x = c[order[j]]; maxl = max(maxl, x.lev); for (int r : rd[x.out]) { c[r].lev = max(c[r].lev, x.lev + 1); if (!--need[r]) order.push_back(r); } }
-    if ((int)order.size() != NC) { fprintf(stderr, "a combinational loop\n"); return 2; }
-    vector<uint8_t> v(nn, 0); v[1] = 1; vector<V> todo(maxl + 1);
-    auto put = [&](int n, int x) { if (v[n] != x) { v[n] = x; for (int r : rd[n]) if (!c[r].q) { c[r].q = true; todo[c[r].lev].push_back(r); } } };
+    { vector<V> rd(nn); V need(NC, 0), order; for (int i = 0; i < NC; i++) for (int k = 0; k < c[i].k; k++) { rd[c[i].in[k]].push_back(i); need[i] += drv[c[i].in[k]] >= 0; }
+      for (int i = 0; i < NC; i++) if (!need[i]) order.push_back(i);
+      for (size_t j = 0; j < order.size(); j++) for (int r : rd[c[order[j]].out]) if (!--need[r]) order.push_back(r);
+      if ((int)order.size() != NC) { fprintf(stderr, "a combinational loop\n"); return 2; }
+      vector<Cell> n; for (int i : order) n.push_back(c[i]); c.swap(n); }
+    // the nets numbered as they are used: constants, registers, then the cells' outputs in the cells' order
+    { V nw(nn, -1); int n = 2; nw[0] = 0; nw[1] = 1; auto use = [&](int x) { if (nw[x] < 0) nw[x] = n++; };
+      for (FF& x : ff) use(x.q); for (Cell& x : c) use(x.out); for (int i = 0; i < nn; i++) use(i);
+      auto m = [&](V& v) { for (int& x : v) x = nw[x]; }; m(in); m(out);
+      for (FF& x : ff) { x.d = nw[x.d]; x.q = nw[x.q]; x.en = nw[x.en]; } for (Cell& x : c) { x.out = nw[x.out]; for (int k = 0; k < x.k; k++) x.in[k] = nw[x.in[k]]; }
+      for (Mem& x : mem) for (Port& p : x.p) { m(p.en); m(p.a); m(p.d); } }
+    V at(nn + 1, 0), rd; for (Cell& x : c) for (int k = 0; k < x.k; k++) at[x.in[k] + 1]++;
+    for (int i = 0; i < nn; i++) at[i + 1] += at[i]; rd.resize(at[nn]); { V w(at); for (int i = 0; i < NC; i++) for (int k = 0; k < c[i].k; k++) rd[w[c[i].in[k]]++] = i; }
+    vector<uint8_t> v(nn, 0); v[1] = 1; const int NW = (NC + 63) / 64; vector<uint64_t> todo(NW, 0);
+    auto put = [&](int n, int x) { if (v[n] != x) { v[n] = x; for (int i = at[n]; i < at[n + 1]; i++) todo[rd[i] >> 6] |= 1ull << (rd[i] & 63); } };
     long ones = 0; for (FF& x : ff) { v[x.q] = draw(x.id) & 1; ones += v[x.q]; }
-    for (int i = 0; i < NC; i++) { c[i].q = true; todo[c[i].lev].push_back(i); }
+    for (int i = 0; i < NC; i++) todo[i >> 6] |= 1ull << (i & 63);
     const int NI = in.size(), NO = out.size(), WO = (NO + 31) / 32; vector<uint32_t> q(WO), e(WO), dm(WO); vector<uint8_t> nd(ff.size()); vector<pair<int, int>> rq;
     uint64_t dg = 1469598103934665603ull; long k = 0, errs = 0, last = -1, n; string a, b, pa;
     while (k < limit && (cin >> a >> b >> n)) {
@@ -54,7 +63,9 @@ int main(int argc, char** argv) {
         for (int i = 0; i < WO; i++) e[i] = 0;
         for (int i = 0; i < NO; i++) e[i / 32] |= (uint32_t)hexbit(b, i) << (i % 32);
         for (long r = 0; r < n && k < limit; r++, k++) {
-            for (V& l : todo) { for (size_t j = 0; j < l.size(); j++) { Cell& x = c[l[j]]; x.q = false; int s = 0; for (int i = 0; i < x.k; i++) s |= v[x.in[i]] << i; put(x.out, x.tt >> s & 1); } l.clear(); }
+            for (int w = 0; w < NW; w++) while (todo[w]) {
+                Cell& x = c[w * 64 + __builtin_ctzll(todo[w])]; todo[w] &= todo[w] - 1; int s = 0; for (int i = 0; i < x.k; i++) s |= v[x.in[i]] << i; put(x.out, x.tt >> s & 1);
+            }
             for (int i = 0; i < WO; i++) q[i] = 0;
             for (int i = 0; i < NO; i++) q[i / 32] |= (uint32_t)v[out[i]] << (i % 32);
             bool bad = false; for (int i = 0; i < WO; i++) { dg = (dg ^ q[i]) * 1099511628211ull; if (k > 2 && q[i] != e[i]) { bad = true; dm[i] |= q[i] ^ e[i]; } }

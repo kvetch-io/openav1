@@ -226,10 +226,14 @@ class Dram:
         self.bg_out = 0
         self.wout = 0                                        # the ports' write accesses inside
         self.log = log
+        self.tot = collections.Counter()                     # what the stretches before the last start() had
+        self.ports = None
         self.start()
 
     def start(self):
         """The counters from here on."""
+        if self.ports is not None:
+            self.tot = self.totals()
         self.t_start = self.t
         self.ports = {}                                      # name -> dict(reads, rbytes, wbytes, lat, occ, max, wwait)
         self.pend = {} if not hasattr(self, "pend") else self.pend
@@ -237,6 +241,19 @@ class Dram:
         self.hits = self.looks = 0
         for c in self.ch:
             c.busy, c.acc, c.acts_n, c.refs = 0.0, 0, 0, 0
+
+    def totals(self):
+        """The whole run's counts for a bench's OK line (OK_NEED: a suite with TS_DRAM must show that the memory was modelled)."""
+        n = collections.Counter(self.tot)
+        n["dram_refreshes"] += sum(c.refs for c in self.ch)
+        n["dram_opened"] += sum(c.acts_n for c in self.ch)       # rows opened, and accesses served (the others' too)
+        n["dram_served"] += sum(c.acc for c in self.ch)
+        for name, q in self.ports.items():
+            if name.startswith("m_rf"):                          # reference fetch's ports: lines asked of the memory, clocks they took
+                n["ref_lines"] += q["rbytes"] // G
+                n["ref_reads"] += q["reads"]
+                n["ref_clocks"] += int(q["lat"] / self.tck)
+        return n
 
     def port(self, name):
         if name not in self.ports:
