@@ -335,17 +335,23 @@ column's start): no picture shows them, `lr_rate_luma` does.
 |---|---:|---:|---:|---:|---|
 | `lr_sgr_ab` | 299 | 278 | 20 | 1 | the reset of `v_out`; the bench did not look at the clock right after a reset's edge and does now |
 | `lr_sgr_f` | 300 | 280 | 13 | 7 | five at the line's output register, no difference in 12 clocks; two (228, 245) without an answer from the solver, harmless by reading: they need a filtered value or a weight no stream gives |
-| `lr_sgr_eng`, with the two inside (7b8379f) | 399 | 361 | 21 | 17 | below |
+| `lr_sgr_eng`, with the two inside (7b8379f) | 399 | 362 | 21 | 16 | below |
 
 The first two were run on 1310008; both blocks synthesise to the same netlist since. The engine was run again with the column register: 353 caught by the bench of `tb/faults/blocks.txt`, the others by its edge, reset and rate
-runs and one on wide planes. Of the 17 left, by reading:
+runs, one on wide planes and `lr_sgr_ab_unit`. Two of those had no suite that catches them for certain:
+
+- Bit 6 of the column number stuck at 0 needs a self-guided plane more than 512 samples wide; the block's benches had 480 at most. `lr_stream_wide` (4,096 samples, 8 rows, 71 s) reaches bits 6 to 8. Each of the three, stuck at 0 in
+  the RTL, fails there. A minimum counts the self-guided lines from sample 2,048 on (12,288 of 36,864).
+- Bit 1 of p at radius 1, flipped when bit 15 is set, moves z by one in under 1 % of the positions (computed) and rarely a sample; no `lr_stream` bench shows it. `lr_sgr_ab_unit` does, planted in the RTL: its boxes close to a step
+  of z give a2 256 where the model has 255.
+
+Of the 16 left, by reading:
 
 - Six need a value that never occurs: a clock count of 4 or more in radius 1's walk of four clocks (two), the top bit of a sum of two columns, bit 22 of p at radius 1, a bit depth with bit 2 set, a column past 4,096 samples.
 - Six break something in a clock in which nobody reads it: the late choice of the walk's first columns, which are never late (three); a column behind the walk's end; a column of the oldest line before it can be the line above a late
   walk; bits of the waiting line that go another way.
 - Three concern a walk's counter that is back at 0, or the walk's valid bit, whenever they could matter.
 - One makes two selects of the parameter table's multiplexer active at once, which the simulation settles in favour of the right one. So the bench cannot see it.
-- **Not harmless:** one flips bit 1 of p at radius 1 when bit 15 is set, which moves z by one in under 1 % of the positions (computed) and rarely a sample; `lr_sgr_ab_unit` looks at that value directly.
 
 **Resets.** `lr_stream_reset` puts every plane behind one that a reset of 1 to 5 clocks cut off. That catches eight of the ten resets of the self-guided path when one is left out. The other two, the count of clocks to the next line
 (`sg_w`) and the valid bits of the four push stages (`p1` to `p4`), are **not distinguishable after a soft reset, and needed at power-on**: flip-flops come up with unknown values on a chip, and the simulation starts them at 0.
