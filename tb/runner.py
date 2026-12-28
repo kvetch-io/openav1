@@ -231,6 +231,10 @@ if os.environ.get("CUT_PROBE") == "1":
 if os.environ.get("BYTE_PROBE") == "1":
     sources.append(ROOT / "tb" / "byte_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# POW_REC=<file>: the port recorder written by tools/chip_power_rec.py, bound into the blocks whose power is wanted (docs/chip-power.md, K60-273)
+if os.environ.get("POW_REC"):
+    sources.append(Path(os.environ["POW_REC"]).resolve())
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-lint"]
 # tb/tile_range_chk.sv is in every build that has a tile_fetch: no read outside the beats of the ranges the lanes were given (K60-121)
 if ROOT / "rtl" / "tile_fetch.sv" in sources:
     sources.append(ROOT / "tb" / "tile_range_chk.sv")
