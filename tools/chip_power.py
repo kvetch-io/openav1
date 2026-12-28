@@ -7,7 +7,7 @@
                                                          netlist_rd.v of bin/chip_synth.sh, of the same commit)
   chip_power.py census <block> <work dir> <rle> <tag> [--from N --clocks N]       -> <work>/census_<tag>.tsv, .txt
   chip_power.py gates <block> <work dir> <rle> <tag> [--from N --clocks N] [--only busy|idle] [--freeze N]   -> <work>/<tag>.saif
-  chip_power.py function <block> <work dir> <rle> <tag> [--against <work dir>]    the netlist's outputs over the whole recording (build --only function)
+  chip_power.py function <block> <synth dir> <work dir> <rle> [--against <synth dir>]    the netlist's outputs in every clock, clock gates included
   chip_power.py power <block> <synth dir> <work dir> <tag> [--mhz 330]      -> <work>/power_<tag>.txt (OpenSTA)
 
 <rle>: a recording of tools/chip_power_rec.py, .zst or plain. Both models check every output of every clock against it.
@@ -91,13 +91,12 @@ int main(int argc, char** argv) {
     VerilatedSaifC* tf = new VerilatedSaifC; t->trace(tf, 99); bool open = false;
 #endif
     const int WI = (NI + 31) / 32, WO = (NO + 31) / 32; std::vector<uint32_t> v(WI), q(WO);
-    std::string a, b; long n, k = 0, errs = 0, cmp = 0, cnt = 0, quiet = 0, nidle = 0, segs = 0, last = -1; std::vector<uint32_t> dm(WO); uint64_t T = 0, dg = 1469598103934665603ull; bool was = false;
+    std::string a, b; long n, k = 0, errs = 0, cmp = 0, cnt = 0, quiet = 0, nidle = 0, segs = 0, last = -1; std::vector<uint32_t> dm(WO); uint64_t T = 0; bool was = false;
     // before the first clock: the first vector on the inputs, clock low
     t->clk = 0; t->cnt_on = 0; t->idle16 = 0; bool first = true, stop = false;
     auto cycle = [&](bool on, bool check) {
         // the clock is low and the inputs are this clock's: what the registers will see at the edge
         t->clk = 0; t->eval();
-        for (int i = 0; i < WO; i++) dg = (dg ^ t->q[i]) * 1099511628211ull;
         if (check) { cmp++; bool bad = false; for (int i = 0; i < WO; i++) { bad |= t->q[i] != q[i]; dm[i] |= t->q[i] ^ q[i]; } if (bad) last = k; if (bad && errs++ < maxerr) { printf("MISMATCH clock %ld: got ", k); for (int i = WO - 1; i >= 0; i--) printf("%08x", t->q[i]); printf(" exp "); for (int i = WO - 1; i >= 0; i--) printf("%08x", q[i]); printf("\n"); } }
         quiet = t->idle ? quiet + 1 : 0; bool id = quiet > 16;
         bool c = on && (only == 0 || (only == 2) == id);
@@ -128,7 +127,6 @@ int main(int argc, char** argv) {
 #endif
     t->final();
     printf("REPLAY: %ld clocks, %ld compared, %ld mismatches -> %s; counted %ld clocks in %ld pieces, %ld of them idle\n", k, cmp, errs, errs == 0 && cmp ? "PASS" : "FAIL", cnt, segs, nidle);
-    printf("DIGEST %016lx\n", (unsigned long)dg);
     if (errs) { printf("DIFFER until clock %ld bits ", last); for (int i = WO - 1; i >= 0; i--) printf("%08x", dm[i]); printf("\n"); }
     return errs != 0;
 }
@@ -216,25 +214,6 @@ def mem_models(tsv, counters=True):
     return s
 
 
-# `function`: registers and memories start at 0 (seed 0) or at bits drawn from the seed and the name of the register's net: two netlists of the
-# same RTL start alike. `ones` tells whether they did
-START = '''package pow_start;
-    function automatic int get(); int x; if (!$value$plusargs("pow_seed=%d", x)) x = 0; return x; endfunction
-    int seed = get(); int ones = 0;
-    function automatic logic [31:0] draw(input logic [31:0] id);
-        logic [31:0] x; x = id ^ (seed * 32'h9E3779B1); x ^= x >> 15; x *= 32'h85EBCA6B; x ^= x >> 13; x *= 32'hC2B2AE35; x ^= x >> 16;
-        return seed == 0 ? '0 : x;
-    endfunction
-endpackage
-'''
-DFF = '''module %s (input D, CK, input [31:0] I, output Q, QN); /*verilator inline_module*/
-    reg q; initial begin q = pow_start::draw(I)[0]; pow_start::ones += 32'(q); end
-    always @(posedge CK) q <= D;
-    assign Q = q; assign QN = ~q;
-endmodule
-'''
-
-
 def netlist(syn):
     """netlist_rd.v for a simulator: OpenROAD writes a constant at a macro's pin as a net `one_` or `zero_` that nothing drives"""
     return re.sub(r'\bone_(?=[),])', "1'b1", re.sub(r'\bzero_(?=[),}])', "1'b0", open(f'{syn}/netlist_rd.v').read().replace('one_}', "1'b1}")))
@@ -318,36 +297,11 @@ def build(a):
     # 2. the gates: the cells' functions from the liberty file
     lib = f'{syn}/lib/NangateOpenCellLibrary_typical.lib'
     used = sorted(set(re.findall(r'^\s*([A-Z][A-Z0-9]*_X\d+)\s', open(f'{syn}/netlist_rd.v').read(), re.M)))
-    icg = [c for c in used if c.startswith('CLKGATE')]; used = [c for c in used if c not in icg]
+    if any(c.startswith('CLKGATE') for c in used):
+        sys.exit('chip_power: a netlist with clock gates: only `function` has a model of them')
     sh([f'{TC}/yosys', '-q', '-p', f"read_liberty -ignore_miss_func {lib}; select -set u {' '.join(used)}; delete =A:* @u %d; write_verilog -noattr {w}/cells.v"], log=f'{w}/cells.out')
-    # a clock gate is a state table in the liberty file, which yosys does not read: a latch open while the clock is low, and an AND
-    open(f'{w}/cells.v', 'a').write(''.join(f"\nmodule {c} (CK, E, GCK); input CK, E; output GCK; reg q; always @* if (!CK) q = E; assign GCK = CK & q; endmodule\n" for c in icg))
     # (the cells are traced as instances: OpenSTA's read_saif knows pins, not the nets between them)
     open(f'{w}/net.v', 'w').write(netlist(syn))
-    if a.only == 'function':
-        # the function alone: flat, no cell a trace scope, so that a large block compiles
-        ffc = [c for c in used if re.match(r'S?DFF', c)]
-        if any(not re.fullmatch(r'DFF_X\d+', c) for c in ffc):
-            sys.exit(f'chip_power: flip-flops {ffc}: only DFF_X<n> has a model with a start value')
-        ids = []
-        def name(m):
-            q = re.search(r'\.Q\s*\((.*?)\)\s*[,)]', m[3], re.S) or re.search(r'\.QN\s*\((.*?)\)\s*[,)]', m[3], re.S)
-            ids.append(re.sub(r'[\\\s]', '', q[1])); return f"{m[1]} {m[2]} (.I(32'd{zlib.crc32(ids[-1].encode())}), {m[3]};"
-        net = re.sub(r'\b(DFF_X\d+)\s+(\\\S+|\w+)\s*\((.*?);', name, open(f'{w}/net.v').read(), flags=re.S)
-        open(f'{w}/net.v', 'w').write(net); open(f'{w}/ff_names.txt', 'w').write('\n'.join(sorted(ids)) + '\n')
-        ct = open(f'{w}/cells.v').read()
-        for c in ffc:
-            ct = re.sub(rf'^module {c}\(.*?^endmodule\n', '', ct, flags=re.S | re.M)
-        open(f'{w}/cells.v', 'w').write(ct)
-        mt = open(f'{w}/mems.sv').read()
-        mt = re.sub(r"logic \[(\d+):0\] m (.*?m\[i\] = )'0;", lambda m: f"logic [{m[1]}:0] m {m[2]}{int(m[1]) + 1}'({{{int(m[1]) // 32 + 1}{{pow_start::draw(32'(i) + 32'd{m[1]})}}}});", mt, flags=re.S)
-        pt = open(f'{w}/pow_top.sv').read().replace('    int fd;', '    final $display("ONES %0d", pow_start::ones);\n    int fd;', 1); open(f'{w}/pow_top.sv', 'w').write(pt)
-        open(f'{w}/mems.sv', 'w').write(START + ''.join(DFF % c for c in ffc) + mt)
-        sh([f'{TC}/yosys', '-q', '-p', f"read_verilog -sv {w}/net.v {w}/cells.v; hierarchy -top {a.block}; proc; flatten; opt_clean; write_verilog -noattr {w}/flat.v"], log=f'{w}/flat.out')
-        fc = [x.replace('-O1', '-O0') for x in com]
-        sh([x if x != f'{w}/main.cpp' else f'{w}/mems.sv' for x in fc] + [f'{w}/main.cpp', '--output-split', '20000', '--output-split-cfuncs', '20000', '--output-groups', '0', '-MAKEFLAGS', 'OPT_FAST=-O1 OPT_SLOW=-O0 OPT_GLOBAL=-O1', '--Mdir', f'{w}/obj_func', f'{w}/flat.v'], log=f'{w}/ver_func.log')
-        print(f'{a.block}: function model built in {w}')
-        return
     # (-O0 and no unity files: the C++ of a large block's cells is 200 MB, g++ -O1 did not end in 11 minutes)
     sh([x.replace('-O1', '-O0') for x in com] + ['--output-groups', '0', '-MAKEFLAGS', 'OPT_FAST=-O0', '--trace-saif', '--trace-underscore', '--Mdir', f'{w}/obj_gates', f'{w}/net.v', f'{w}/cells.v', f'{w}/mems.sv'], log=f'{w}/ver_gates.log')
     print(f'{a.block}: built in {w}')
@@ -442,30 +396,99 @@ def gates(a):
     open(f'{w}/gates_{a.tag}.txt', 'w').write(next(l for l in out.splitlines() if l.startswith('REPLAY')) + f'\nfrom {a.frm} only {a.only} freeze {a.freeze}\n')
 
 
+def lut(expr, pins):
+    """a liberty function as a truth table, bit i = the value with pin k at bit k of i"""
+    n = 1 << len(pins); full = (1 << n) - 1; env = {p: sum(1 << i for i in range(n) if i >> k & 1) for k, p in enumerate(pins)}
+    if not re.fullmatch(r'[\w\s!&|^()]+', expr):
+        sys.exit(f'chip_power: function {expr}')
+    return eval(expr.replace('!', '~'), {'__builtins__': {}}, env) & full
+
+
+def replay_netlist(syn, block, path):
+    """netlist_rd.v, flat, as tools/netlist_replay.cpp reads it. A register's start value belongs to the name of its net (crc32), so that two
+    netlists of the same RTL start alike. Returns the names"""
+    ids = []
+
+    def mark(m):
+        q = re.search(r'\.Q\s*\((.*?)\)\s*[,)]', m[0], re.S) or re.search(r'\.QN\s*\((.*?)\)\s*[,)]', m[0], re.S)
+        ids.append(re.sub(r'[\\\s]', '', q[1])); return f"(* start = 32'd{zlib.crc32(ids[-1].encode())} *) {m[0]}"
+    open(f'{path}.v', 'w').write(re.sub(r'\bDFF_X\d+\s+(?:\\\S+|\w+)\s*\(.*?;', mark, netlist(syn), flags=re.S))
+    sh([f'{TC}/yosys', '-q', '-p', f'read_verilog {path}.v; hierarchy -top {block}; flatten; write_json {path}.json'], log=f'{path}.out')
+    m = json.load(open(f'{path}.json'))['modules'][block]; os.remove(f'{path}.json'); os.remove(f'{path}.v'); lib = open(f'{syn}/lib/NangateOpenCellLibrary_typical.lib').read()
+    num = {'0': 0, 'x': 0, '1': 1}; net = lambda b: num.setdefault(b, len(num) - 1); fun = {}; out = []; gate = {}
+    kind = {f[1]: f for f in (l.split('\t') for l in open(f'{syn}/mems.tsv').read().splitlines()[1:]) if f[1] != '-'}
+    bits = lambda c, p: [net(b) for b in c['connections'][p]]; vec = lambda v: f"{len(v)} {' '.join(map(str, v))}"
+    clk = m['ports']['clk']['bits'][0]
+    for name, c in m['cells'].items():
+        if c['type'].startswith('CLKGATE'):
+            if c['connections']['CK'] != [clk]:
+                sys.exit(f'chip_power: {name}: not on clk')
+            gate[c['connections']['GCK'][0]] = net(c['connections']['E'][0])
+    for name, c in m['cells'].items():
+        t, con = c['type'], c['connections']
+        if t.startswith('CLKGATE'):
+            continue
+        if re.fullmatch(r'DFF_X\d+', t):
+            ck = con['CK'][0]
+            if ck != clk and ck not in gate:
+                sys.exit(f'chip_power: {name}: its clock is neither clk nor a gate')
+            q = net(con['Q'][0]) if con.get('Q') else net(f'q of {name}')
+            out.append(f"F {net(con['D'][0])} {q} {1 if ck == clk else gate[ck]} {int(c['attributes']['start'], 2)}")
+            if con.get('QN'):
+                out.append(f"C {net(con['QN'][0])} 1 1 {q}")
+        elif t in kind:
+            f = kind[t]
+            if f[0] != 'SRAM' or re.search(r'\baR', f[11]):
+                sys.exit(f'chip_power: {t}: a {f[0]}, {f[11]}: not handled')
+            out.append(f'M {f[4]} {f[5]}'); n = {'R': 0, 'W': 0}
+            for x in f[11].split():
+                k = 'R' if 'R' in x else 'W'; pin = f'{k}{n[k]}'; n[k] += 1
+                if con[f'{pin}_CLK'] != [clk]:
+                    sys.exit(f'chip_power: {name}: {pin} not on clk')
+                out.append(' '.join([k, vec(bits(c, f'{pin}_EN')), vec(bits(c, f'{pin}_A')), vec(bits(c, f"{pin}_{'Q' if k == 'R' else 'D'}"))]))
+        else:
+            if t not in fun:
+                i = re.search(rf'^\s*cell\s*\({t}\)\s*\{{(.*?)(?=^\s*cell\s*\(|\Z)', lib, re.S | re.M) or sys.exit(f'chip_power: cell {t}?'); body = i[1]
+                pins = [(x[1], re.search(r'direction\s*:\s*"?(\w+)', x[2])[1], re.search(r'function\s*:\s*"([^"]*)"', x[2])) for x in re.finditer(r'\bpin\s*\((\w+)\)\s*\{(.*?)(?=\bpin\s*\(|\Z)', body, re.S)]
+                ins = [p for p, d, _ in pins if d == 'input']
+                if len(ins) > 6 or len(ins) == len(pins) or any(d == 'output' and not f for _, d, f in pins):
+                    sys.exit(f'chip_power: cell {t}: not a function of up to six inputs')
+                fun[t] = ins, [(p, lut(f[1], ins)) for p, d, f in pins if d == 'output']
+            ins, outs = fun[t]
+            out += [f"C {net(con[p][0])} {tt:x} {vec([net(con[x][0]) for x in ins])}" for p, tt in outs if con.get(p)]
+    pi, po = ports(block); pb = lambda ps: [net(b) for n, _ in reversed(ps) for b in m['ports'][n]['bits']]
+    out += ['I ' + vec(pb(pi)), 'O ' + vec(pb(po))]
+    open(path, 'w').write(f'N {len(num)}\n' + '\n'.join(out) + '\n'); return sorted(ids)
+
+
 def function(a):
     """every output of every clock of the recording from the netlist: its registers at 0 before the first clock, as in the recording's
-    simulation, then at random values (START), where a register without a reset may show until it is loaded: which ports, until when.
-    --against <work dir>: another netlist's run of the same recording must have given the same outputs in every clock from every start"""
-    w = os.path.abspath(a.work); t = []
-    for seed in (0, 1, 2):
-        a.clocks = min(a.clocks, a.random_clocks) if seed else a.clocks
-        d, out, clocks, idle = replay(a, f'{w}/obj_func/Vpow_top', f'func_{a.tag}', ['-', f'+pow_seed={seed}']); ls = out.splitlines()
-        l = f"start {seed or 'zero'}: " + next(l for l in ls if l.startswith('REPLAY')); m = re.search(r'DIFFER until clock (\d+) bits (\S+)', out)
-        if m:
-            x, names = int(m[2], 16), []
-            for n, b in reversed(ports(a.block)[1]):
-                if x & ((1 << b) - 1):
-                    names.insert(0, n)
-                x >>= b
-            l += f"; the last at clock {m[1]}, in {' '.join(names)}"
-        t.append(l + '; ' + next(l for l in ls if l.startswith('ONES')) + '; ' + next(l for l in ls if l.startswith('DIGEST')))
-    print('\n'.join(t)); open(f'{w}/func_{a.tag}.txt', 'w').write('\n'.join(t) + '\n'); bad = 'PASS' not in t[0]
+    simulation, then at random values, where a register without a reset may show until it is loaded: which ports, until when.
+    --against: another netlist of the block (without the clock gates) must give the same outputs in every clock from every start"""
+    w = os.path.abspath(a.work); os.makedirs(w, exist_ok=True); exe = f'{w}/netlist_replay'; res = []; bad = False
+    sh(['g++', '-O2', '-o', exe, f'{ROOT}/tools/netlist_replay.cpp'], log=f'{w}/gxx.log')
+    for syn in [a.synth] + ([a.against] if a.against else []):
+        x = f'{w}/net{len(res)}'; names = replay_netlist(os.path.abspath(syn), a.block, x); runs = []
+        for seed in (0, 1, 2):
+            p = subprocess.Popen(['zstdcat', a.rle], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            o = subprocess.run([exe, x, str(seed), str(min(a.clocks, a.random_clocks) if seed else a.clocks)], stdin=p.stdout, capture_output=True, text=True); p.kill()
+            if 'DIGEST' not in o.stdout:
+                sys.exit(f'chip_power: {o.stderr}')
+            r = dict(l.split(' ', 1) for l in o.stdout.splitlines()); l = f"{syn}, start {seed or 'zero'}: {r['REPLAY:']}"
+            if 'DIFFER' in r:
+                m = re.search(r'until clock (\d+) bits (\S+)', r['DIFFER']); v, ns = int(m[2], 16), []
+                for n, b in reversed(ports(a.block)[1]):
+                    if v & ((1 << b) - 1):
+                        ns.insert(0, n)
+                    v >>= b
+                l += f"; the last at clock {m[1]}, in {' '.join(ns)}"
+            print(f"{l}; ones {r['ONES']}, digest {r['DIGEST']}", flush=True); runs.append(r)
+        res.append((names, runs)); bad |= not a.against and 'PASS' not in runs[0]['REPLAY:']
     if a.against:
-        o = open(f'{a.against}/func_{a.tag}.txt').read().splitlines(); g = lambda f: collections.Counter(open(f'{f}/ff_names.txt').read().split())
-        x, y = g(w), g(a.against); print(f'registers: {sum(x.values())} and {sum(y.values())}, {sum((x & y).values())} with the same name')
-        for p, q in zip(t, o, strict=True):
-            same = p.split('DIGEST')[1] == q.split('DIGEST')[1]; bad |= not same
-            print(f"{p.split(':')[0]}: the two netlists' outputs are {'THE SAME in every clock' if same else 'DIFFERENT'}")
+        x, y = (collections.Counter(r[0]) for r in res); print(f'registers: {sum(x.values())} and {sum(y.values())}, {sum((x & y).values())} with the same name')
+        for i, (p, q) in enumerate(zip(res[0][1], res[1][1])):
+            same = p['DIGEST'] == q['DIGEST']; bad |= not same
+            print(f"start {i or 'zero'}: the two netlists' outputs are {'THE SAME in every clock' if same else 'DIFFERENT'}")
     sys.exit(bad)
 
 
@@ -502,13 +525,14 @@ def power(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(required=True)
-    q = s.add_parser('build'); q.set_defaults(f=build); q.add_argument('block', choices=BLOCKS); q.add_argument('synth'); q.add_argument('work'); q.add_argument('--only', choices=['all', 'census', 'gates', 'function'], default='all')
-    for name, fn in (('census', census), ('gates', gates), ('function', function)):
+    q = s.add_parser('build'); q.set_defaults(f=build); q.add_argument('block', choices=BLOCKS); q.add_argument('synth'); q.add_argument('work'); q.add_argument('--only', choices=['all', 'census', 'gates'], default='all')
+    for name, fn in (('census', census), ('gates', gates)):
         q = s.add_parser(name); q.set_defaults(f=fn); q.add_argument('block', choices=BLOCKS); q.add_argument('work'); q.add_argument('rle'); q.add_argument('tag')
         q.add_argument('--from', dest='frm', type=int, default=0); q.add_argument('--clocks', type=int, default=1 << 60)
         q.add_argument('--only', choices=['all', 'busy', 'idle'], default='all'); q.add_argument('--mhz', type=float, default=330); q.add_argument('--freeze', type=int, default=0)
-        q.add_argument('--against', help='function: the work directory of another netlist of the block')
-        q.add_argument('--random-clocks', type=int, default=1 << 60, help='function: how many clocks from the random starts')
+    q = s.add_parser('function'); q.set_defaults(f=function); q.add_argument('block', choices=BLOCKS); q.add_argument('synth'); q.add_argument('work'); q.add_argument('rle')
+    q.add_argument('--against', help='a synthesis of the same RTL without the clock gates'); q.add_argument('--clocks', type=int, default=1 << 60)
+    q.add_argument('--random-clocks', type=int, default=1 << 60, help='how many clocks from the random starts')
     q = s.add_parser('power'); q.set_defaults(f=power); q.add_argument('block', choices=BLOCKS); q.add_argument('synth'); q.add_argument('work'); q.add_argument('tag')
     q.add_argument('--mhz', type=float, default=330); q.add_argument('--scope', default='TOP/pow_top/dut'); q.add_argument('--wires', action='store_true', help='with the library\'s wire load model'); q.add_argument('--by-instance', action='store_true')
     a = p.parse_args(); a.f(a)
