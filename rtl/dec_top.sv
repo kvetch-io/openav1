@@ -808,7 +808,7 @@ module dec_top
                     for (int l = 0; l < 16; l++) if (sh2_be[l] && sh_ref[PW * l +: PW] !== sh_data[PW * l +: PW]) begin
                         sh_bad[sh2_k] <= sh_bad[sh2_k] + 1;
                         if (!$test$plusargs("sh_nofatal"))
-                            $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d lane %0d (row %0d, reconstruction in row %0d): fb0 %h, row store %h", $time, SHN[sh2_k], sh2_x, sh2_y, l, sh2_row, sh2_cur, sh_ref[12 * l +: 12], sh_data[12 * l +: 12]);
+                            $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d lane %0d (row %0d, reconstruction in row %0d): fb0 %h, row store %h", $time, SHN[sh2_k], sh2_x, sh2_y, l, sh2_row, sh2_cur, sh_ref[PW * l +: PW], sh_data[PW * l +: PW]);
                     end
             end
             if (sh_late) sh_nlate <= sh_nlate + 1;

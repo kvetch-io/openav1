@@ -21,6 +21,7 @@ until the next start, 0 right after it and at the next frame's end (AV1-21).
 TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
 it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_CFG[0] = 0; streams of one frame, or
 TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
+TS_NEED_WARP=stream:fits/falls,..: the fewest warped strips of 64x64 and of 64x64s cut to 32x32 a stream must bring (HW8=2, K60-275)
 TS_NEED_IBC=stream:mark[+mark..],..: the block copies each stream must bring on frames that ran on the RTL (copies, half: chroma with a
 half sample in x, x0 / x1: of those, from chroma column 0 / 1); every stream of the run must be in the list.
 TS_NEED=[stream/]name:n[,..]: what the frames that ran on the RTL must bring, or the run fails (tb/features.py has the names and the reason).
@@ -604,6 +605,8 @@ async def dec_host_inter_vs_model(dut):
     dut._log.info(f"dec_host ID 0x{ident:08x} CFG 0x{cfg:08x}: FBX {cfg >> 16 & 0xFF} FBY {cfg >> 8 & 0xFF} lanes {cfg >> 4 & 0xF} uram {cfg & 1}")
     stats = dict(frames=0, inter_frames=0, model_only=0, tiles=0, bytes=0, pixels=0, ref_loads=0, stage="lr")
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
+    warp_needs = {e.partition(":")[0]: [int(v) for v in e.partition(":")[2].split("/")] for e in filter(None, os.environ.get("TS_NEED_WARP", "").split(","))}
+    warp_was = [0, 0, 0]
     # generated one-frame streams (tools/gen_stream.py through test_tile_syntax.gen, the format drawn from the seed as
     # test_dec_host did): TS_SEEDS=7,8 with TS_W / TS_H. They came through the whole-picture host test until 2026-11-21.
     gen_raw = {}
@@ -634,6 +637,7 @@ async def dec_host_inter_vs_model(dut):
                 d.feed_ivf(raw)
         name = Path(path).name
         ibc = dict.fromkeys(IBC_MARKS, 0)                    # the block copies of this stream's frames that ran on the RTL
+        assert not warp_needs or name in warp_needs, f"TS_NEED_WARP says nothing about {name}"
         assert not needs or name in needs, f"TS_NEED_IBC says nothing about {name}"
         seq = sm.SequenceState()
         store = {}                                           # slot -> store_entry
@@ -943,6 +947,10 @@ async def dec_host_inter_vs_model(dut):
             del decs
         for m, v in ibc.items():
             stats[f"ibc_{m}"] = stats.get(f"ibc_{m}", 0) + v
+        if warp_needs:
+            wn = [int(dut.u_dec.u_rc.warp_n[i].value) for i in range(3)]; got = [q - p for p, q in zip(warp_was, wn)]; warp_was = wn
+            dut._log.info(f"{name}: warped strips {got[0]}, of units over 32: 64x64 {got[1]}, cut to 32x32 {got[2]}; needed {warp_needs[name]}")
+            assert got[1] >= warp_needs[name][0] and got[2] >= warp_needs[name][1], f"TS_NEED_WARP: {name} brought {got[1]} strips of 64x64 and {got[2]} cut to 32x32, needed {warp_needs[name]}"
         if needs:
             dut._log.info(f"{name}: block copies on the RTL {ibc}, needed {needs[name]}")
             missing = [m for m in needs[name] if not ibc[m]]

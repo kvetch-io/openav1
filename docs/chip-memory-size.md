@@ -269,7 +269,7 @@ are 1.27 more, and docs/chip-floorplan.md and docs/column-chain.md count them: t
 | `mv_mem`, four engines | 23.86 | 1.68 | 1.68 |
 | motion field, four engines | 18.87 | 2.03 | 2.03 |
 | row store `fc_rstore` | 18.87 | 15.73 | 2.46 |
-| filter chain, line stores and column buffers (12 bits; computed before K60-247) | 6.96 | 6.96 | 6.96 |
+| filter chain, line stores and column buffers (at 12 bits) | 6.96 | 6.96 | 6.96 |
 | `mi_store`, three planes | 6.75 | 6.75 | 1.30 |
 | CDF tables: eight working copies and one default | 3.32 | 3.32 | 3.32 |
 | coefficient queues | 2.03 | 2.03 | 2.03 |
@@ -284,6 +284,28 @@ are 1.27 more, and docs/chip-floorplan.md and docs/column-chain.md count them: t
 | palette maps | 0.39 | 0.39 | 0.39 |
 | rest of the tile engines | 0.15 | 0.15 | 0.15 |
 | **sum** | **130.8** | **69.7** | **30.1** |
+
+**B is built since K60-247, and measured: 66.20 Mbit** (the whole decoder at 30984c4, `~/chip/decoder-nangate45-30984c4/mems.tsv`; ROMs 1.26
+more). The column above was computed before, and counts the filter chain still at 12 bits. What the step from 12 to 10 bits took, against 75362db, the
+decoder before it with the same options (Mbit, both measured):
+
+| memory | 75362db | 30984c4 |
+|---|---:|---:|
+| final-picture store `fb2` | 42.47 | 23.59 |
+| row store `fc_rstore` | 18.87 | 15.73 |
+| restoration, `lr_stream` and `lr_bstore` | 3.42 | 2.85 |
+| `cdef_stream` | 1.19 | 0.99 |
+| `sr_stream` | 0.90 | 0.75 |
+| `lf_stream` | 0.79 | 0.66 |
+| `mc_filt` | 1.48 | 1.36 |
+| everything else | 20.41 | 20.28 |
+| **sum** | **89.52** | **66.20** |
+
+Of `fb2`'s 18.87, only 4.72 come from the narrower samples. The other 14.16 were a third of the 72-bit word that was never used: the FPGA's UltraRAM
+has that width, a chip memory needs 48 bits, now 40.
+
+Gates and clock of the same two runs (Nangate45, before timing repair): 7.059 -> 6.447 M NAND2, 333,153 -> 306,958 flip-flops, slowest path 2.368 ->
+2.244 ns, in the inverse transform both times. Between them lie the other changes of batch 33 too, so these are not K60-247's alone.
 
 Where the figures come from: the memory list of the whole decoder at 32dbc94 (`~/chip/decoder-nangate45-32dbc94/mems.tsv`),
 with the built blocks replaced by their own measured lists and the designed ones by the sizes in their documents. No

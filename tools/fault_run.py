@@ -90,8 +90,9 @@ def build_netlist(a, conf, out):
     if len(mods) != 1:
         sys.exit(f"fault_run: yosys has modules {mods} for {b}")
     only = " ".join(f"a:src=*{o}*" for o in a.only) + (" %u" * (len(a.only) - 1) if a.only else "")
+    # one module with all of it: a part kept apart (keep_hierarchy, for the card's placement) would have a fault port of its own
     ren = f"rename {mods[0]} {b}\n" if mods[0].strip("\\") != b else ""
-    yosys(f"read_rtlil all.il\n{ren}hierarchy -top {b}\n{keep}\n{clean}\nrename -top {b}\nwrite_rtlil base.il\n"
+    yosys(f"read_rtlil all.il\n{ren}hierarchy -top {b}\nsetattr -mod -unset keep_hierarchy A:keep_hierarchy\nsetattr -unset keep_hierarchy a:keep_hierarchy\n{keep}\n{clean}\nrename -top {b}\nwrite_rtlil base.il\n"
           f"tee -o stat.txt stat\nmutate -list {a.faults} -seed {a.seed} -ctrl mutsel 16 1 -o faults.txt -s src.txt {only}\n", out / "netlist.log")
     # a memory's read port without a clock has pins for enable and reset all the same: tied off, nothing to break there
     f = [l for l in (out / "faults.txt").read_text().splitlines() if not re.search(r" -port RD_(EN|CLK|ARST|SRST) ", l)]
@@ -286,6 +287,16 @@ def ask(a, q, name, out):
     return w, r
 
 
+def legal(a, M, out):
+    """Can the wrapper's `ok` hold for the whole depth after a reset? One that cannot makes every answer "no difference"."""
+    rst = next((r for r in RESETS if r in M["ins"]), None); q = Query(M); x = None
+    for k in range(a.depth + a.reset_clocks):
+        x = State(f"a{k}", 0, x); q.asserts.append(f"(assert {q.port('ok', x)})")
+        if rst:
+            q.asserts.append(f"(assert (= {q.port(rst, x)} {'true' if RESETS[rst] == (k < a.reset_clocks) else 'false'}))")
+    return ask(a, q.text(["true"]), "legal", out)[0]
+
+
 def solve(a, M, out, i):
     """(verdict, clock, outputs that differ, inputs clock by clock)"""
     rst = next((r for r in RESETS if r in M["ins"]), None)
@@ -459,7 +470,9 @@ def main():
         with cf.ThreadPoolExecutor(a.workers) as ex:
             ctl = dict(zip(caught, ex.map(lambda i: solve(a, M, out, i)[0], caught)))
         bad = [i for i in caught if ctl[i] == "harmless"]
-        if bad or not any(v == "visible" for v in ctl.values()):
+        # a difference the solver finds says that the wrapper lets something through; where it finds none (too deep, or too hard for it),
+        # at least the wrapper's rules must not contradict each other
+        if bad or not any(v == "visible" for v in ctl.values()) and legal(a, M, out) != "sat":
             sys.exit(f"fault_run: the solver's wrapper is wrong (tb/faults/{a.block}.v, build/faults_{a.block}/chk.v): of faults the bench caught it says {ctl}")
         print("controls, caught by the bench: " + ", ".join(f"{i} {v}" for i, v in ctl.items()), flush=True)
         with cf.ThreadPoolExecutor(a.workers) as ex:

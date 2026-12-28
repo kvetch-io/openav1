@@ -11,6 +11,7 @@ The residual store holds two blocks (K60-218): each block's residual is read and
 transformed, as the decoder does it. A block that takes the whole store (needs_both) starts only when the one before has
 been read, and the one after it only when it has been read itself.
 """
+import math
 import os
 import random
 import sys
@@ -66,7 +67,11 @@ def directed(tx_sz):
         a 10-bit block of row shift 0 or 1 needs;
       * only row 0 written, more than one coefficient, every width: the column pass that is one multiplication up to 32
         columns and must not be taken for 64 (ITX2D_ITERS = 12 had no such 64-wide block);
-      * odd multiples of 1024 and 2048, whose identity-16 and identity-4 products lie exactly between two results."""
+      * odd multiples of 1024 and 2048, whose identity-16 and identity-4 products lie exactly between two results;
+      * rows that come out within a few hundred of the column range's two ends, one coefficient a column (V_DCT: identity along the rows),
+        which is where one wrong bit of the clamp between the passes shows; for the 64-wide lanes square waves of DCT rows (AV1-30);
+      * every coefficient the bitstream can code written, small values: a valid bit or a multiplier lane that is wrong for one
+        position, which the sparse blocks reach only by luck (AV1-30)."""
     w, h = 1 << m.TX_WIDTH_LOG2[tx_sz], 1 << m.TX_HEIGHT_LOG2[tx_sz]
     nw, nh = min(w, 32), min(h, 32)
     rng = random.Random(1000 + tx_sz)
@@ -85,6 +90,24 @@ def directed(tx_sz):
             for i in range(0, nh, 3):
                 for j in range(0, nw, 3): d[i][j] = rng.choice([-3, -1, 1, 3]) * rng.choice([1024, 2048])
             yield t, 10, d
+    if 10 in allowed_types(tx_sz):
+        gain = {4: 5793 / 4096, 8: 2, 16: 2 * 5793 / 4096, 32: 4}[w] * (2896 / 4096 if abs(m.TX_WIDTH_LOG2[tx_sz] - m.TX_HEIGHT_LOG2[tx_sz]) == 1 else 1)
+        for bd, end in ((8, 0), (10, 0), (10, 1), (10, -1)):          # each column near one end by luck, then all above, all below
+            d = zero(); lim = 1 << (7 + bd)
+            for j in range(nw):
+                v = round((end * rng.randint(32800, 34000) or rng.choice([-1, 1]) * rng.randint(32300, 33000)) * (1 << m.TRANSFORM_ROW_SHIFT[tx_sz]) / gain)
+                if -lim <= v < lim: d[rng.randrange(nh)][j] = v
+            yield 10, bd, d
+    if (w, h) == (64, 32):                                   # the only 64-wide size whose rows can pass the column range (row shift 1)
+        for f in (1, 2):
+            for sign in (1, -1):
+                wave = [sign * 71000 * (1 if math.cos(math.pi * (2 * j + 1) * f / 128) > 0 else -1) for j in range(64)]
+                d = zero(); i = rng.randrange(nh)
+                for k in range(1, 32):
+                    d[i][k] = max(-(1 << 17), min((1 << 17) - 1, round(sum(x * math.cos(math.pi * (2 * j + 1) * k / 128) for j, x in enumerate(wave)) / 32 * 4096 / 2896)))
+                yield 0, 10, d
+    for t in [t for t in (0, 9, 11) if t in allowed_types(tx_sz)]:
+        yield t, 10, [[rng.choice([-1, 1]) * rng.randint(1, 60) if i < nh and j < nw else 0 for j in range(w)] for i in range(h)]
 
 
 def needs_both(tx_sz, tx_type, deq):
@@ -225,6 +248,8 @@ async def fuzz_vs_model(dut):
                     await RisingEdge(dut.clk)
             dut.coef_we.value = 0
             await Timer(1, "ns")
+            # none to two clocks between the last coefficient and the start: what the block holds of (0, 0) stands still (AV1-30)
+            for _ in range(checked % 3): await RisingEdge(dut.clk); await Timer(1, "ns")
             if (both or needs_both(tx_sz, tx_type, deq)) and reader is not None: await reader; await Timer(1, "ns")
             overlapped += reader is not None and not reader.done()
             dut.tx_sz.value = tx_sz
@@ -242,6 +267,7 @@ async def fuzz_vs_model(dut):
                 await ReadOnly()
                 if int(dut.done.value) == 1:
                     break
+                assert int(dut.busy.value) == 1, f"tx_sz {tx_sz} type {tx_type}: busy is low {ncyc} clocks after the start and nothing is done"
                 await Timer(1, "ns")
                 assert ncyc < 20000, f"tx_sz {tx_sz}: no done after {ncyc} cycles"
             if reader is not None: await reader              # the port is the last block's until it has been read

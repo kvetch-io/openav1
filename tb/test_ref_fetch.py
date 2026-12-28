@@ -118,6 +118,8 @@ def random_picture(rng, mem, fmt16):
 
 def random_unit(rng, W, H):
     w, h = rng.choice(SIZES), rng.choice(SIZES)
+    if rng.random() < 0.2:                                   # a warped strip's patch (recon_top / warp_strip): any whole words, up to 72 rows
+        w, h = 4 * rng.randint(1, 16), rng.choice([rng.randint(8, 65), 65])
     x0 = rng.randint(-12, W + 4) if rng.random() < 0.6 else rng.randint(0, max(0, W - w))
     y0 = rng.randint(-12, H + 4) if rng.random() < 0.6 else rng.randint(0, max(0, H - h))
     if os.environ.get("RF_FAR"):

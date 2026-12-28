@@ -3,7 +3,7 @@ start column, half samples in x, any row range), back to back or with gaps, the 
 every word the filter reads is written once with the picture's samples in the columns it uses (mc_filt's geometry:
 word 0 at x0, or at x0 - 3 with a half sample), that done comes with a request's last write, that no more than the reads
 its columns need are made, that a waiting request is taken the clock after the last read of the one before, and none while its
-patch buffer is still read.
+patch buffer is still read. Now and then a reset in the middle of requests: nothing of them may come out after it.
 Env: IF_REQS (default 3000), IF_SEED."""
 import os
 import random
@@ -31,8 +31,14 @@ async def ibc_fetch_vs_picture(dut):
     W, H = 1 << len(dut.fb_x), 1 << len(dut.fb_y)
     todo, given, open_, pipe = n_req, None, [], [None, None]
     st = {"requests": 0, "half": 0, "samples": 0, "reads": 0, "writes": 0, "clocks": 0, "busy_waits": 0, "back_to_back": 0}
-    after_last = False; reads_left = 0; idle = 0
+    after_last = False; reads_left = 0; idle = 0; st["resets"] = 0
     while todo or given or open_:
+        if open_ and rng.random() < 0.01:                     # one clock is enough: the reads on their way are forgotten
+            dut.rst.value = 1; dut.req_valid.value = 0
+            for _ in range(rng.choice([1, 1, 2, 5])):
+                await RisingEdge(dut.clk); await FallingEdge(dut.clk)
+                dut.fb_rdata16.value = rng.getrandbits(16 * PW)
+            dut.rst.value = 0; todo += given is not None; given = None; open_ = []; pipe = [None, None]; after_last = False; reads_left = 0; idle = rng.choice([0, 5]); st["resets"] += 1
         # drive at the falling edge
         if given is None and todo:
             if idle:
@@ -69,6 +75,7 @@ async def ibc_fetch_vs_picture(dut):
             after_last = reads_left == 0
         # patch writes
         if int(dut.patch_we.value):
+            assert open_, "a patch write of a request that a reset ended"
             r = open_[0]; st["writes"] += 1
             row, w4, n = int(dut.patch_row.value), int(dut.patch_w4.value), int(dut.patch_n.value) + 1
             assert int(dut.patch_buf.value) == r["buf"] and w4 % 4 == 0
@@ -83,6 +90,7 @@ async def ibc_fetch_vs_picture(dut):
                         assert got == sample(r["p"], x, y), f"{r}: row {row} x {x}: {got:x}, picture {sample(r['p'], x, y):x}"
                         st["samples"] += 1
         if int(dut.done.value):
+            assert open_, "done for a request that a reset ended"
             assert not open_[0]["need"], f"done with {len(open_[0]['need'])} words missing: {open_[0]}"
             open_.pop(0)
         else:

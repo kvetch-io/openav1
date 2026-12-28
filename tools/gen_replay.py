@@ -7,8 +7,9 @@ The testbench drives per-cycle input vectors (tools/vcd2vec.py, inputs in port o
 output each cycle; outputs listed after --gate are compared only when the named output is 1 in the recorded vector
 (for registers that are don't-care while idle); output bits listed after --gate-in are compared only when a named input
 bit was 1 a given number of cycles earlier (a read port's data after its request). Prints the vcd2vec --in/--out lists to stderr. Parameters are taken
-from their defaults unless overridden; widths may use simple expressions of them."""
-import re, sys, argparse
+from their defaults unless overridden. The ports are read by slang (env.sh's toolchain); one of a shape not handled here is refused by
+its name."""
+import re, sys, argparse, glob, json, os, shutil, subprocess, tempfile
 
 ap = argparse.ArgumentParser()
 ap.add_argument('src'); ap.add_argument('--clk', default='clk'); ap.add_argument('--param', action='append', default=[])
@@ -21,93 +22,101 @@ ap.add_argument('--gate-in', action='append', default=[], help='IN[bit]@LAT:out[
                 'was 1 in the vector LAT cycles earlier (a read port whose data is defined only for a request: '
                 're[0]@2:rdata[11:0]); bits of the output outside the slices stay compared every cycle')
 a = ap.parse_args()
-def strip(s): return re.sub(r'//[^\n]*', '', s)
-text = strip(open(a.src).read())
-m = re.search(r'\bmodule\s+(\w+)\s*(?:import\s+[^;]+;\s*)*(#\s*\((.*?)\))?\s*\((.*?)\);', text, re.S)
-if not m: sys.exit('module header not found')
-name, plist, ports = m.group(1), m.group(3) or '', m.group(4)
-params = {}
-for pm in re.finditer(r'parameter\s+(?:\w+\s+)?(\w+)\s*=\s*([^,\n]+)', strip(plist)):
-    params[pm.group(1)] = pm.group(2).strip()
-import glob, os
-# localparams of the module body and of every package next to it (widths often use them)
-for src in [a.src] + glob.glob(os.path.join(os.path.dirname(a.src), '*pkg*.sv')):
-    for lm in re.finditer(r'localparam\s+(?:\w+\s+)?(?:\[[^\]]*\]\s*)?(\w+)\s*=\s*([^,;\n]+)', strip(open(src).read())):
-        params.setdefault(lm.group(1), lm.group(2).strip())
-for p in a.param:
-    k, v = p.split('='); params[k] = v
-def ev(expr):
-    e = expr
-    for _ in range(5):
-        for k, v in params.items(): e = re.sub(r'\b%s\b' % k, '(%s)' % v, e)
-    e = e.replace('$clog2', 'clog2')
-    return int(eval(e, {'clog2': lambda x: (int(x) - 1).bit_length()}))
-# packed struct / enum typedefs from the block and its packages, for struct-typed ports
-alltext = '\n'.join(strip(open(f).read()) for f in [a.src] + glob.glob(os.path.join(os.path.dirname(a.src), '*pkg*.sv')))
-typedefs = {}
-for tm in re.finditer(r'typedef\s+struct\s+packed\s*\{(.*?)\}\s*(\w+)\s*;', alltext, re.S):
-    typedefs[tm.group(2)] = ('struct', tm.group(1))
-for tm in re.finditer(r'typedef\s+enum\s+(?:logic|bit)\s*(\[([^\]]+)\])?\s*\{[^}]*\}\s*(\w+)\s*;', alltext, re.S):
-    typedefs[tm.group(3)] = ('enum', tm.group(2) or '0:0')
-def rng_width(rng):
-    hi, lo = rng.split(':'); return ev(hi) - ev(lo) + 1
-def members(t):
-    """[(name, width, base_type_or_None)] of a packed struct, in declaration order (first = MSB)."""
-    kind, body = typedefs[t]
-    out = []
-    for mem in body.split(';'):
-        mem = mem.strip()
-        if not mem: continue
-        mm = re.match(r'(\w+)\s*(signed\s+)?(\[([^\]]+)\])?\s*([\w\s,]+)$', mem)
-        if not mm: sys.exit(f'cannot parse struct member: {mem}')
-        base, _, _, rng, names = mm.groups()
-        for nm in [x.strip() for x in names.split(',') if x.strip()]:
-            if base in typedefs: out.append((nm, type_width(base), base))
-            elif rng: out.append((nm, rng_width(rng), None))
-            else: out.append((nm, 1, None))
+def refuse(why): sys.exit(f'gen_replay: {a.src}: {why}')
+strip = lambda s: re.sub(r'//[^\n]*', '', s)
+m = re.search(r'\bmodule\s+(\w+)', strip(open(a.src).read()))
+if not m: refuse('no module in it')
+name = m.group(1)
+# The port list as slang elaborates it (2026-12-27, WF-14; before, regular expressions here, which could not read 11 of the modules):
+# names, widths at these parameters, struct members, array ranges. SYNTHESIS is defined, as for the netlist; the ports that only the
+# simulation has stay open in the RTL control.
+slang = shutil.which('slang') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../toolchain/oss-cad-suite/bin/slang')
+pkgs = {os.path.splitext(os.path.basename(f))[0]: f for f in sorted(glob.glob(os.path.join(os.path.dirname(a.src), '*pkg*.sv')))}
+def run_slang(*args):
+    with tempfile.TemporaryDirectory() as d:
+        try: r = subprocess.run([slang, '--ignore-unknown-modules', '--allow-use-before-declare', '-Wno-multiple-always-assigns', *args, '--ast-json', d + '/ast.json', '--ast-json-detailed-types'],
+                                capture_output=True, text=True)
+        except OSError as e: refuse(f'cannot run slang ({e}); source env.sh')
+        if r.returncode:
+            sys.stderr.write(r.stdout + r.stderr); refuse('slang does not elaborate it: ' + next((l for l in (r.stdout + r.stderr).splitlines() if 'error:' in l), f'rc {r.returncode}'))
+        return json.load(open(d + '/ast.json'))
+def port_nodes(*opts):
+    """the module's ports, submodules left unknown"""
+    top = run_slang('--top', name, *[f'-G{x}' for x in a.param], *opts, *pkgs.values(), a.src, '--ast-json-scope', name)
+    out = [x for x in top['body']['members'] if x['kind'].endswith('Port')]
+    for x in out:
+        if x['kind'] != 'Port' or x['direction'] not in ('In', 'Out'): refuse(f"port {x['name']}: {x['kind']} {x.get('direction', '')} is not handled")
     return out
-def type_width(t):
-    kind, body = typedefs[t]
-    if kind == 'enum': return rng_width(body)
-    return sum(w for _, w, _ in members(t))
+aliases = {}    # a named type is written as "<address> <package>::<name>"
+def package_types():
+    """the types of the packages that define some (the others are tables, 60 MB of AST), with the packages these use"""
+    text = {p: strip(open(f).read()) for p, f in pkgs.items()}
+    use = [p for p in text if re.search(r'\btypedef\b', text[p])]
+    for p in use: use += [q for q in dict.fromkeys(re.findall(r'\b(\w+)::', text[p])) if q in text and q not in use]
+    def walk(o, pkg):
+        if isinstance(o, dict):
+            if o.get('kind') == 'Package': pkg = o['name']
+            if o.get('kind') == 'TypeAlias': aliases[f"{pkg}::{o['name']}"] = o['target']
+            for v in o.values(): walk(v, pkg)
+        elif isinstance(o, list):
+            for v in o: walk(v, pkg)
+    walk(run_slang(*[pkgs[p] for p in use]), '')
+def resolve(t, port):
+    while isinstance(t, str) or t['kind'] == 'TypeAlias':
+        if isinstance(t, dict): t = t['target']; continue
+        if not aliases: package_types()
+        k = t.split()[-1]
+        if k not in aliases: refuse(f'port {port}: type {t} is not handled')
+        t = aliases[k]
+    return t
+def dims_of(t, port):
+    """(unpacked ranges, packed ranges, element type), the outermost range first"""
+    un, pk = [], []
+    t = resolve(t, port)
+    while t['kind'] in ('FixedSizeUnpackedArrayType', 'PackedArrayType'):
+        (pk if t['kind'] == 'PackedArrayType' else un).append(tuple(int(x) for x in t['range'].strip('[]').split(':')))
+        t = resolve(t['elementType'], port)
+    return un, pk, t
+def fields(t): return [x for x in t['members'] if x['kind'] == 'Field']
+def type_width(t, port):
+    un, pk, e = dims_of(t, port)
+    n = 1
+    for l, r in un + pk: n *= abs(l - r) + 1
+    if e['kind'] == 'ScalarType': return n
+    if e['kind'] == 'EnumType': return n * type_width(e['baseType'], port)
+    if e['kind'] == 'PackedStructType': return n * sum(type_width(f['type'], port) for f in fields(e))
+    if e['kind'] == 'PackedUnionType': return n * type_width(fields(e)[0]['type'], port)     # until 2026-12-27 counted as 1 bit: blk_rec_t was 231 wide, not 638
+    refuse(f"port {port}: type {e['kind']} is not handled")
 def leaf_fields(t, prefix, hi):
     """Vivado flattens a struct port into one port per leaf field named \\port[f] (nested: \\port[f][g]):
-    [(escaped_name, hi, lo)] with bit positions in the packed vector."""
+    [(escaped_name, hi, lo)] with bit positions in the packed vector. A union is one port."""
     out = []
-    for nm, w, base in members(t):
-        if base is not None and typedefs[base][0] == 'struct':
-            out += leaf_fields(base, f'{prefix}[{nm}]', hi)
-        else:
-            out.append((f'{prefix}[{nm}]', hi, hi - w + 1))
+    for f in fields(t):
+        w = type_width(f['type'], prefix); un, pk, e = dims_of(f['type'], prefix); nm = f"{prefix}[{f['name']}]"
+        if e['kind'] == 'PackedStructType' and not pk: out += leaf_fields(e, nm, hi)
+        elif len(pk) > 1 or (pk and e['kind'] != 'ScalarType'): refuse(f'port {nm}: a field with several dimensions is not handled')
+        else: out.append((nm, hi, hi - w + 1))
         hi -= w
     return out
 ins, outs = [], []
 port_struct = {}
 port_dims = {}
-kind = width = None; signed = False
-stype = None
-for decl in strip(ports).split(','):
-    d = decl.strip()
-    if not d: continue
-    # packed dimensions may be several ([2:0][5:0]: the filter chain's per-plane ports); the harness holds them as one
-    # vector, the funcsim netlist has one port per element of the outer dimensions (\\bk_row[2] , width of the last one)
-    dm = re.match(r'(input|output)\s+(?:(logic|wire|reg)\s+)?(signed\s+)?(?:(\w+_t)\s+)?((?:\[[^\]]+\]\s*)*)(\w+)\s*$', d)
-    if dm:
-        kind, _, sg, tname, dims, pname = dm.groups()
-        signed = bool(sg)
-        rngs = re.findall(r'\[([^\]]+)\]', dims)
-        width = type_width(tname) if tname else 1
-        for r in rngs: width *= rng_width(r)
-        stype = tname if tname and typedefs[tname][0] == 'struct' and not rngs else None
-        if len(rngs) >= 2 and tname and typedefs[tname][0] == 'struct': sys.exit(f'array of structs as a port is not handled: {d}')
-        pdims = [(ev(r.split(':')[0]), ev(r.split(':')[1])) for r in rngs] if len(rngs) >= 2 else None
-    else:
-        bm = re.match(r'(\w+)\s*$', d)
-        if not bm or kind is None: sys.exit(f'cannot parse port: {d}')
-        pname = bm.group(1)
-    (ins if kind == 'input' else outs).append((pname, width, signed))
-    port_struct[pname] = stype
-    port_dims[pname] = pdims
+unpacked = {}   # port -> its unpacked ranges
+for x in port_nodes('-DSYNTHESIS'):
+    pname = x['name']; un, pk, e = dims_of(x['type'], pname)
+    if un and e['kind'] == 'PackedStructType': refuse(f'port {pname}: an unpacked array of structs is not handled')
+    # Several dimensions ([2:0][5:0]: the filter chain's per-plane ports; or unpacked, x [4]): the harness holds them as one
+    # vector, the funcsim netlist has one port per element of the outer dimensions (\\bk_row[2] , width of the last one).
+    # The element with the highest index is the vector's top one, as tools/vcd2vec.py puts an unpacked port's elements together.
+    if un and len(pk) > 1: refuse(f'port {pname}: an unpacked array of elements with several dimensions is not handled')
+    if un: unpacked[pname] = un
+    rngs = [(max(r), min(r)) for r in un] + pk
+    if (un and not pk) or (pk and e['kind'] == 'PackedStructType'): rngs.append((type_width(e, pname) - 1, 0))      # structs: a port per element and field, \\rd_info[2][bsize]
+    sg = e.get('isSigned', False) if e['kind'] == 'ScalarType' else False
+    (ins if x['direction'] == 'In' else outs).append((pname, type_width(x['type'], pname), sg))
+    port_struct[pname] = e if e['kind'] == 'PackedStructType' else None
+    port_dims[pname] = rngs if len(rngs) >= 2 else None
+sim_only = [x['name'] for x in port_nodes() if x['name'] not in port_dims]
 gen_ports = [x for x in (a.gen2x, a.genphase) if x]
 # A 2x-clock block's phase must be generated with the clock: recorded from a VCD it is sampled once per clk cycle, i.e. a
 # constant 0, and every half-cycle read of the double-pumped frame memory stays unobserved (2026-11-01: five netlist replays
@@ -189,12 +198,25 @@ def elems(dims):
         out = [(sfx + f'[{i}]', off * n + abs(i - lo)) for sfx, off in out for i in (range(hi, lo - 1, -1) if hi >= lo else range(hi, lo + 1))]
     return out
 def conn(p, w, stype):
+    def bits(hi, lo): return f'({p}[{hi}:{lo}])' if hi != lo else f'({p}[{hi}])'
     if port_dims.get(p):
         iw = abs(port_dims[p][-1][0] - port_dims[p][-1][1]) + 1
-        return ', '.join(f'.\\{p}{sfx} ({p}[{k * iw + iw - 1}:{k * iw}])' if iw > 1 else f'.\\{p}{sfx} ({p}[{k}])' for sfx, k in elems(port_dims[p][:-1]))
+        el = [(f'{p}{sfx}', k * iw + iw - 1, k * iw) for sfx, k in elems(port_dims[p][:-1])]
+        if stype: el = [x for nm, hi, _ in el for x in leaf_fields(stype, nm, hi)]
+        return ', '.join(f'.\\{nm} {bits(hi, lo)}' for nm, hi, lo in el)
     if stype is None: return f'.{p}({p})'
-    return ', '.join(f'.\\{nm} ({p}[{hi}:{lo}])' if hi != lo else f'.\\{nm} ({p}[{hi}])' for nm, hi, lo in leaf_fields(stype, p, w - 1))
+    return ', '.join(f'.\\{nm} {bits(hi, lo)}' for nm, hi, lo in leaf_fields(stype, p, w - 1))
 netlist_ports = ', '.join([f'.{a.clk}({a.clk})'] + [f'.{g}({g})' for g in gen_ports] + [conn(p, w, port_struct[p]) for p, w, _ in ins_v + outs])
+# the RTL control takes an unpacked port as the array it is, and leaves the simulation's own ports open
+rtl_arrays = ''
+for p, w, sg in ins_v + outs:
+    if p not in unpacked: continue
+    iw = abs(port_dims[p][-1][0] - port_dims[p][-1][1]) + 1
+    rtl_arrays += f"    logic {'signed ' if sg else ''}[{iw - 1}:0] {p}_u {''.join(f'[{l}:{r}]' for l, r in unpacked[p])};\n"
+    for sfx, k in elems(port_dims[p][:-1]):
+        lhs, rhs = f'{p}_u{sfx}', f'{p}[{k * iw + iw - 1}:{k * iw}]'
+        rtl_arrays += f'    assign {lhs} = {rhs};\n' if p in ipos else f'    assign {rhs} = {lhs};\n'
+rtl_named = ''.join(f', .{p}({p}_u)' for p in unpacked) + ''.join(f', .{p}()' for p in sim_only)
 if a.gen2x:
     ph = a.genphase
     # clk rises with a 2x edge (phase 0), the 2x clock rises again mid-cycle (phase 1); phase set on the 2x falling edges
@@ -219,7 +241,7 @@ module replay_{name};
     // the funcsim netlist has one port per leaf field of a struct port and per element of a port with several packed dimensions
     {name} dut ({netlist_ports});
 `else
-    {name} dut (.*);
+{rtl_arrays}    {name} dut (.*{rtl_named});
 `endif
     int n, errs, cmp, xmask, preroll, maxerr, ncyc;
     string vecfile;
@@ -258,7 +280,7 @@ module replay_{name};
             #1 {edge_seq_main}
             n++;
         end
-        $display("REPLAY %s: %0d cycles, %0d compared, %0d mismatches -> %s", vecfile, n, cmp, errs, errs == 0 ? "PASS" : "FAIL");
+        $display("REPLAY %s: %0d cycles, %0d compared, %0d mismatches -> %s", vecfile, n, cmp, errs, errs == 0 && cmp != 0 ? "PASS" : "FAIL");
         $finish;
     end
 endmodule

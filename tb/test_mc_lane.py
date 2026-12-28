@@ -10,7 +10,7 @@ are in the ring; warp runs and scaled runs (single-word reads of the patch the w
 store; 8-bit pictures (one byte a sample in memory) and 10-bit ones (16-bit samples).
 
 Strips: unscaled 2 .. 64 wide and high at positions across every picture edge, single or compound (list 0 parked,
-list 1 blended AVERAGE / DISTANCE); warp 8 x 8 (share ML_WARP, default 0.2); scaled (share ML_SCALED, default 0.2;
+list 1 blended AVERAGE / DISTANCE); warp, strips of 8 .. 64 with HW8=2, else 8 x 8 (share ML_WARP, default 0.2); scaled (share ML_SCALED, default 0.2;
 <= 32 x 32 when a step is above 1024, the fetch sized as recon_top sizes it).
 Env: ML_GROUPS (default 60 pictures, 2 .. 10 units each), ML_SEED; TS_AXI_LAT / TS_AXI_OUT (tb/axi_mem.py) for a
 memory that answers late with several reads in flight; ML_TRACE=1: a digest of the output ports clock by clock.
@@ -26,7 +26,7 @@ from axi_mem import AxiMem
 import intra_model as im
 import av1_tables as T
 from port_trace import PortTrace
-from test_mc_filt import model_pred, model_warp, warp_position, random_warp_params, unscaled_phases
+from test_mc_filt import model_pred, warp_size, warp_strip, drive_warp, WARP_STATS, unscaled_phases
 
 SIZES = [2, 4, 8, 16, 32, 64]
 OUT_PORTS = ["req_acc", "start", "start_slot", "done", "done_slot", "pend", "v_active", "err", "mc_pf", "rf_pf",
@@ -77,7 +77,7 @@ def make_unit(rng, pic, W, H, bd, warp_share, scaled_share):
     use_warp = rng.random() < warp_share
     xs = ys = 1024
     if use_warp:
-        w, h = 8, 8
+        w, h = warp_size(rng)
     elif rng.random() < scaled_share:
         pick = lambda: rng.choice([1024, rng.randint(64, 2048), rng.randint(512, 2048), 2048, 64])  # noqa: E731
         xs, ys = pick(), pick()
@@ -107,15 +107,9 @@ def make_unit(rng, pic, W, H, bd, warp_share, scaled_share):
         s = dict(lst=lst, w=w, h=h, xs=xs, ys=ys, warp=None, interp_x=interp_x, interp_y=interp_y, pl=pl, px=px, py=py, par=par,
                  mode=(1 if compound and k == 0 else 2 if kind == "avg" else 3 if kind == "dist" else 0), wt0=wt0, wt1=wt1)
         if use_warp:
-            params, shear = random_warp_params(rng)
-            wx, wy = rng.randint(0, 64), rng.randint(0, 64)
-            ix4, iy4, sx4, sy4 = warp_position(params, wx, wy)
-            if not (-40 <= ix4 - W <= 40 and -40 <= iy4 - H <= 40):
-                params[0] -= (ix4 - W // 2) << 16
-                params[1] -= (iy4 - H // 2) << 16
-                ix4, iy4, sx4, sy4 = warp_position(params, wx, wy)
-            s.update(x0=ix4 - 4, y0=iy4 - 4, rw=8, rh=8, fx=0, fy=0, warp=(shear, sx4, sy4))
-            preds.append(model_warp(pic, W, H, params, wx, wy, bd, compound))
+            ws = warp_strip(rng, pic, W, H, w, h, bd, compound)
+            s.update(x0=ws["x0"], y0=ws["y0"], rw=ws["rw"], rh=ws["rh"], fx=0, fy=0, warp=ws["warp"])
+            preds.append(ws["pred"])
         else:
             if xs == 1024 and ys == 1024:
                 fx, fy = unscaled_phases(rng)
@@ -163,10 +157,7 @@ def drive_strip(dut, s, fmt16, base, stride, W, H):
     dut.q_sw.value = s["w"]; dut.q_sh.value = s["h"]; dut.q_i0.value = s["interp_y"]; dut.q_i1.value = s["interp_x"]
     dut.q_xf0.value = s["fx"]; dut.q_yf0.value = s["fy"]; dut.q_xs.value = s["xs"]; dut.q_ys.value = s["ys"]
     if s["warp"] is not None:
-        shear, sx4, sy4 = s["warp"]
-        dut.q_wa.value = shear[0] & 0xFFFF; dut.q_wb.value = shear[1] & 0xFFFF
-        dut.q_wg.value = shear[2] & 0xFFFF; dut.q_wd.value = shear[3] & 0xFFFF
-        dut.q_wsx.value = sx4; dut.q_wsy.value = sy4
+        drive_warp(dut, s["warp"], "q_")
     dut.q_mode.value = s["mode"]; dut.q_wt0.value = s["wt0"]; dut.q_wt1.value = s["wt1"]
     dut.q_px.value = s["px"]; dut.q_py.value = s["py"]; dut.q_pl.value = s["pl"]; dut.q_slot.value = s["par"]
 
@@ -250,7 +241,7 @@ async def mc_lane_vs_model(dut):
     cocotb.start_soon(mem.run_read())
     dut.rst.value = 1
     dut.req_valid.value = 0; dut.v_hold.value = 0; dut.bit_depth.value = 8
-    for name in ("q_wa", "q_wb", "q_wg", "q_wd", "q_wsx", "q_wsy"):
+    for name in ("q_wa", "q_wb", "q_wg", "q_wd", "q_wx", "q_wy", "q_dxc", "q_dyc", "q_dxr", "q_dyr"):
         getattr(dut, name).value = 0
     for _ in range(3):
         await RisingEdge(dut.clk)
@@ -306,4 +297,4 @@ async def mc_lane_vs_model(dut):
     stats["strips"] = issued
     assert col.two_word_cycles > 0, "the second write stream was never used"
     assert os.environ.get("MC_NOTRIM") or all(TRIM_STRIPS), f"a kind of trim never ran: {TRIM_STRIPS}"
-    dut._log.info(f"OK: {stats}, strips by trim (none, x, y, both) {TRIM_STRIPS}, {col.two_word_cycles} clocks with two words{'; ' + tr.line() if tr else ''}")
+    dut._log.info(f"OK: {stats}, strips by trim (none, x, y, both) {TRIM_STRIPS}, warp {WARP_STATS}, {col.two_word_cycles} clocks with two words{'; ' + tr.line() if tr else ''}")

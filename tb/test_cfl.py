@@ -6,7 +6,8 @@ of its width inside the run, the two luma rows of a chroma row one after the oth
 read again from the last available pair; a clock between runs now and then. start comes two clocks after the last
 run (recon_top waits for its two read stages to empty). Every block is held to its clocks, the R_CFL_W rule of
 tools/recon_whatif.py with the rules of tools/recon_candidates/ip/built_cfl<EL>.json, and every group to its place
-in the run of 16 samples.
+in the run of 16 samples. While no run is handed over the luma port carries noise. Some starts come later, some loads and some blocks
+are cut off by a reset; the block after it must be right.
 """
 import json
 import os
@@ -24,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import recon_whatif as rw
 
+WAIT = 1                                  # the clocks a start two clocks after the last run waits for the sum
 EL = int(os.environ.get("CFL_LANES", "4"))
 RULES = json.load(open(ROOT / "tools" / "recon_candidates" / "ip" / f"built_cfl{EL}.json"))["rules"]
 
@@ -37,17 +39,32 @@ async def fuzz_vs_model(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
-    done_n = 0; clocks = 0; fmts = {}
+    done_n = 0; clocks = 0; fmts = {}; cuts = 0; short = 0
+
+    def idle():
+        dut.luma_we.value = 0; dut.luma_row.value = rng.randrange(32); dut.luma_run.value = rng.randrange(4)
+        dut.luma_second.value = rng.randrange(2); dut.luma_data16.value = rng.getrandbits(16 * PW)
+
+    async def reset():
+        nonlocal cuts
+        cuts += 1; idle(); dut.start.value = 0; dut.rst.value = 1
+        await RisingEdge(dut.clk); await Timer(1, "ns"); dut.rst.value = 0
+
     for it in range(iters):
         bd = rng.choice([8, 10])
         mx = (1 << bd) - 1
         sx, sy = rng.choice([(1, 1), (1, 1), (1, 0), (0, 0)])
         log2w = rng.randint(2, 5); log2h = rng.randint(2, 5)       # chroma blocks up to 32x32 (a 64x64 luma block at 4:2:0)
+        far = rng.random() < 0.15                                   # the region's last runs lie two or more behind the available luma
+        if far: sx, log2w, log2h = 1, 5, rng.choice([3, 3, 4])
         if abs(log2w - log2h) > 2: continue
         w, h = 1 << log2w, 1 << log2h
         lw, lh = w << sx, h << sy
+        cut = rng.randrange(2 * h * max(1, w // 4)) if rng.random() < 0.1 else None
         # luma region, possibly cut by the frame edge (availability in luma samples, multiple of the subsampling step)
         aw = rng.choice([lw, lw, lw, max(1 << sx, lw - (1 << sx) * rng.randint(1, max(1, (lw >> sx) - 1)))])
+        if far: aw = 2 * rng.randint(1, 16)
+        short += far
         ah = rng.choice([lh, lh, lh, max(1 << sy, lh - (1 << sy) * rng.randint(1, max(1, (lh >> sy) - 1)))])
         luma = [[rng.randint(0, mx) for _ in range(64)] for _ in range(64)]
         dc_val = rng.randint(0, mx)
@@ -62,27 +79,31 @@ async def fuzz_vs_model(dut):
         # the load: for each chroma row, each run of the region, the luma row (pair); samples outside the region and
         # right of / below the available luma are whatever the picture holds there (random here)
         nrun = max(1, lw // 16)
-        for i in range(h):
-            for k in range(nrun):
-                for dy in range(1 + sy):
-                    ly = min(i << sy, ah - (1 << sy)) + dy
-                    run = [rng.randint(0, mx) for _ in range(16)]
-                    for c in range(16):
-                        x = 16 * k + c - 4 * loff
-                        if 0 <= x < min(lw, aw): run[c] = luma[ly][x]
-                    dut.luma_we.value = 1; dut.luma_row.value = i; dut.luma_run.value = k; dut.luma_second.value = dy
-                    dut.luma_data16.value = sum(v << (PW * c) for c, v in enumerate(run))
-                    await RisingEdge(dut.clk); await Timer(1, "ns")     # (every input changes clear of the clock edge)
-                    if rng.random() < 0.1 and not (i == h - 1 and k == nrun - 1 and dy == sy):   # (not after the last: the clocks)
-                        dut.luma_we.value = 0
-                        await RisingEdge(dut.clk); await Timer(1, "ns")
-        dut.luma_we.value = 0
-        await RisingEdge(dut.clk); await Timer(1, "ns")
+        steps = [(i, k, dy) for i in range(h) for k in range(nrun) for dy in range(1 + sy)]
+        if cut is not None and cut < len(steps): steps = steps[:cut]
+        for i, k, dy in steps:
+            ly = min(i << sy, ah - (1 << sy)) + dy
+            run = [rng.randint(0, mx) for _ in range(16)]
+            for c in range(16):
+                x = 16 * k + c - 4 * loff
+                if 0 <= x < min(lw, aw): run[c] = luma[ly][x]
+            dut.luma_we.value = 1; dut.luma_row.value = i; dut.luma_run.value = k; dut.luma_second.value = dy
+            dut.luma_data16.value = sum(v << (PW * c) for c, v in enumerate(run))
+            await RisingEdge(dut.clk); await Timer(1, "ns")     # (every input changes clear of the clock edge)
+            if rng.random() < 0.1 and not (i == h - 1 and k == nrun - 1 and dy == sy):   # (not after the last: the clocks)
+                idle()
+                await RisingEdge(dut.clk); await Timer(1, "ns")
+        idle()
+        if cut is not None and cut <= len(steps):
+            await reset(); continue
+        late = rng.choice([0, 0, 0, 1, 2, 5])
+        for _ in range(1 + late):
+            await RisingEdge(dut.clk); await Timer(1, "ns"); idle()
         dut.alpha.value = alpha & 63; dut.bit_depth.value = bd; dut.dc.value = dc_val; dut.run_off.value = roff
         dut.start.value = 1
         await RisingEdge(dut.clk); await Timer(1, "ns"); dut.start.value = 0
         got = [[None] * w for _ in range(h)]
-        n = 0; cyc = 0
+        n = 0; cyc = 0; off = False
         while True:
             await RisingEdge(dut.clk); cyc += 1
             await ReadOnly()
@@ -98,8 +119,11 @@ async def fuzz_vs_model(dut):
                 n += cnt
                 assert int(dut.done.value) == (n == w * h), "done is raised with the last group and only then"
             if int(dut.done.value): break
-            await Timer(1, "ns")
+            await Timer(1, "ns"); idle()
             assert cyc < 5000
+            if cut is not None and cyc > cut - h * nrun * (1 + sy): off = True; break
+        if off:
+            await reset(); continue
         await Timer(1, "ns")
         assert n == w * h
         if got != exp:
@@ -108,6 +132,7 @@ async def fuzz_vs_model(dut):
         # R_CFL_W counts the clock recon_top's start is seen in and the clock done is seen in; the loop above counts
         # from the start register to the done pulse: two fewer
         rule = int(rw.cfl_clocks(w, h, sx, sy, RULES)["R_CFL_W"])
-        assert cyc == rule - 2, f"case {it} {w}x{h} ss({sx},{sy}): {cyc} clocks from start to done, the rule says {rule} - 2"
+        assert cyc == rule - 2 - min(late, WAIT), f"case {it} {w}x{h} ss({sx},{sy}): {cyc} clocks from start to done, start {late} late, the rule says {rule} - 2"
         done_n += 1; clocks += rule; fmts[(sx, sy)] = fmts.get((sx, sy), 0) + 1
-    dut._log.info(f"OK: {done_n} CfL blocks match the model, each in the clocks of the rule (EL {EL}, R_CFL_W {clocks} in all); subsampling: {fmts}")
+    dut._log.info(f"OK: {done_n} CfL blocks match the model, each in the clocks of the rule (EL {EL}, R_CFL_W {clocks} in all); subsampling: {fmts}; {cuts} cut off by a reset, {short} with runs far behind the available luma")
+    assert iters < 100 or (cuts > iters // 40 and short > iters // 20)

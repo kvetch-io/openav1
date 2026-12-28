@@ -55,8 +55,10 @@ module mc_lane
     input  logic [11:0]   q_xs,
     input  logic [11:0]   q_ys,
     input  logic signed [15:0] q_wa, q_wb, q_wg, q_wd,
-    input  logic [15:0]   q_wsx,
-    input  logic [15:0]   q_wsy,
+    input  logic [21:0]   q_wx, q_wy,                        // the strip's first 8x8 in the patch and the steps to the next ones (mc_filt w_x .. w_dyr)
+    input  logic signed [14:0] q_dxc, q_dyr,
+    input  logic signed [15:0] q_dxr,
+    input  logic signed [16:0] q_dyc,
     input  logic [2:0]    q_mode,
     input  logic [4:0]    q_wt0,
     input  logic [4:0]    q_wt1,
@@ -115,7 +117,7 @@ module mc_lane
     // the run being started (mc_filt samples these with mc_start)
     logic        st_l, st_warp, st_chase; logic [2:0] st_seq;
     logic [6:0]  st_sw, st_sh; logic [1:0] st_i0, st_i1; logic [9:0] st_xf0, st_yf0; logic [11:0] st_xs, st_ys;
-    logic signed [15:0] st_wa, st_wb, st_wg, st_wd; logic [15:0] st_wsx, st_wsy; logic [2:0] st_mode; logic [4:0] st_wt0, st_wt1;
+    logic signed [15:0] st_wa, st_wb, st_wg, st_wd; logic [21:0] st_wx, st_wy; logic signed [14:0] st_dxc, st_dyr; logic signed [15:0] st_dxr; logic signed [16:0] st_dyc; logic [2:0] st_mode; logic [4:0] st_wt0, st_wt1;
     // ---------------------------------------------------------------- the run queue (two deep)
     logic [1:0]  pq_h, pq_t, pq_n;
     logic        pq_empty, pq_full, qh_ready, run_go, rec_held;
@@ -127,7 +129,7 @@ module mc_lane
     logic [9:0]  pq_xf0 [0:1], pq_yf0 [0:1];
     logic [11:0] pq_xs [0:1], pq_ys [0:1];
     logic signed [15:0] pq_wa [0:1], pq_wb [0:1], pq_wg [0:1], pq_wd [0:1];
-    logic [15:0] pq_wsx [0:1], pq_wsy [0:1];
+    logic [21:0] pq_wx [0:1], pq_wy [0:1]; logic signed [14:0] pq_dxc [0:1], pq_dyr [0:1]; logic signed [15:0] pq_dxr [0:1]; logic signed [16:0] pq_dyc [0:1];
     logic [2:0]  pq_mode [0:1]; logic [4:0] pq_wt0 [0:1], pq_wt1 [0:1];
     logic [PXW-1:0] pq_px [0:1], pq_py [0:1];
     // ---------------------------------------------------------------- run records (four: mc_filt keeps four runs alive)
@@ -151,7 +153,7 @@ module mc_lane
         logic lst, fmt16, pk10; logic [39:0] base; logic [31:0] stride; logic [15:0] lastx, lasty; logic signed [16:0] x0, y0;
         logic [6:0] w, h, r_lo, r_hi;
         logic chase, warp; logic [1:0] trim; logic [6:0] sw, sh; logic [1:0] i0, i1; logic [9:0] xf0, yf0; logic [11:0] xs, ys;
-        logic signed [15:0] wa, wb, wg, wd; logic [15:0] wsx, wsy; logic [2:0] mode; logic [4:0] wt0, wt1;
+        logic signed [15:0] wa, wb, wg, wd; logic [21:0] wx, wy; logic signed [14:0] dxc, dyr; logic signed [15:0] dxr; logic signed [16:0] dyc; logic [2:0] mode; logic [4:0] wt0, wt1;
         logic [PXW-1:0] px, py; logic [1:0] pl; logic [$clog2(NBQ)-1:0] slot;
     } strip_t;
     strip_t      sq [SQ];
@@ -184,7 +186,7 @@ module mc_lane
             if (req_acc) begin
                 sq[sq_t] <= '{lst: req_lst, fmt16: req_fmt16, pk10: (PK10 != 0) && req_pk10, base: req_base, stride: req_stride, lastx: req_lastx, lasty: req_lasty, x0: req_x0, y0: req_y0,
                               w: req_w, h: req_h, r_lo: req_r_lo, r_hi: req_r_hi, chase: q_chase, warp: q_warp, trim: q_trim, sw: q_sw, sh: q_sh, i0: q_i0, i1: q_i1,
-                              xf0: q_xf0, yf0: q_yf0, xs: q_xs, ys: q_ys, wa: q_wa, wb: q_wb, wg: q_wg, wd: q_wd, wsx: q_wsx, wsy: q_wsy,
+                              xf0: q_xf0, yf0: q_yf0, xs: q_xs, ys: q_ys, wa: q_wa, wb: q_wb, wg: q_wg, wd: q_wd, wx: q_wx, wy: q_wy, dxc: q_dxc, dyr: q_dyr, dxr: q_dxr, dyc: q_dyc,
                               mode: q_mode, wt0: q_wt0, wt1: q_wt1, px: q_px, py: q_py, pl: q_pl, slot: q_slot};
                 sq_t <= sq_t + 1'b1;
             end
@@ -205,7 +207,8 @@ module mc_lane
             run_buf <= pq_buf[pq_h[0]]; st_chase <= pq_chase[pq_h[0]]; st_seq <= pq_seq[pq_h[0]]; st_trim <= pq_trim[pq_h[0]];
             st_l <= pq_l[pq_h[0]]; st_warp <= pq_warp[pq_h[0]]; st_sw <= pq_sw[pq_h[0]]; st_sh <= pq_sh[pq_h[0]];
             st_i0 <= pq_i0[pq_h[0]]; st_i1 <= pq_i1[pq_h[0]]; st_xf0 <= pq_xf0[pq_h[0]]; st_yf0 <= pq_yf0[pq_h[0]]; st_xs <= pq_xs[pq_h[0]]; st_ys <= pq_ys[pq_h[0]];
-            st_wa <= pq_wa[pq_h[0]]; st_wb <= pq_wb[pq_h[0]]; st_wg <= pq_wg[pq_h[0]]; st_wd <= pq_wd[pq_h[0]]; st_wsx <= pq_wsx[pq_h[0]]; st_wsy <= pq_wsy[pq_h[0]];
+            st_wa <= pq_wa[pq_h[0]]; st_wb <= pq_wb[pq_h[0]]; st_wg <= pq_wg[pq_h[0]]; st_wd <= pq_wd[pq_h[0]]; st_wx <= pq_wx[pq_h[0]]; st_wy <= pq_wy[pq_h[0]];
+            st_dxc <= pq_dxc[pq_h[0]]; st_dyr <= pq_dyr[pq_h[0]]; st_dxr <= pq_dxr[pq_h[0]]; st_dyc <= pq_dyc[pq_h[0]];
             st_mode <= pq_mode[pq_h[0]]; st_wt0 <= pq_wt0[pq_h[0]]; st_wt1 <= pq_wt1[pq_h[0]];
             rq_px[srun] <= pq_px[pq_h[0]]; rq_py[srun] <= pq_py[pq_h[0]]; rq_pl[srun] <= pq_pl[pq_h[0]]; rq_slot[srun] <= pq_slot[pq_h[0]];
             pq_h <= pq_h + 2'd1;
@@ -216,7 +219,8 @@ module mc_lane
             pq_seq[pq_t[0]] <= acc_cnt; pq_buf[pq_t[0]] <= pbuf; pq_slot[pq_t[0]] <= sh_.slot; pq_chase[pq_t[0]] <= sh_.chase; pq_trim[pq_t[0]] <= sh_.trim;
             pq_l[pq_t[0]] <= sh_.lst; pq_warp[pq_t[0]] <= sh_.warp; pq_sw[pq_t[0]] <= sh_.sw; pq_sh[pq_t[0]] <= sh_.sh;
             pq_i0[pq_t[0]] <= sh_.i0; pq_i1[pq_t[0]] <= sh_.i1; pq_xf0[pq_t[0]] <= sh_.xf0; pq_yf0[pq_t[0]] <= sh_.yf0; pq_xs[pq_t[0]] <= sh_.xs; pq_ys[pq_t[0]] <= sh_.ys;
-            pq_wa[pq_t[0]] <= sh_.wa; pq_wb[pq_t[0]] <= sh_.wb; pq_wg[pq_t[0]] <= sh_.wg; pq_wd[pq_t[0]] <= sh_.wd; pq_wsx[pq_t[0]] <= sh_.wsx; pq_wsy[pq_t[0]] <= sh_.wsy;
+            pq_wa[pq_t[0]] <= sh_.wa; pq_wb[pq_t[0]] <= sh_.wb; pq_wg[pq_t[0]] <= sh_.wg; pq_wd[pq_t[0]] <= sh_.wd; pq_wx[pq_t[0]] <= sh_.wx; pq_wy[pq_t[0]] <= sh_.wy;
+            pq_dxc[pq_t[0]] <= sh_.dxc; pq_dyr[pq_t[0]] <= sh_.dyr; pq_dxr[pq_t[0]] <= sh_.dxr; pq_dyc[pq_t[0]] <= sh_.dyc;
             pq_mode[pq_t[0]] <= sh_.mode; pq_wt0[pq_t[0]] <= sh_.wt0; pq_wt1[pq_t[0]] <= sh_.wt1;
             pq_px[pq_t[0]] <= sh_.px; pq_py[pq_t[0]] <= sh_.py; pq_pl[pq_t[0]] <= sh_.pl;
             pq_t <= pq_t + 2'd1;
@@ -240,7 +244,7 @@ module mc_lane
         .start(mc_start), .run_tag(mc_tag), .lst(st_l), .rbuf(run_buf), .chase(st_chase), .run_seq(st_seq), .trim(st_trim), .h_chase, .h_seq,
         .w(st_sw), .h(st_sh), .interp_x(st_i1), .interp_y(st_i0),
         .x_frac0(st_xf0), .y_frac0(st_yf0), .x_step(st_xs), .y_step(st_ys),
-        .warp(st_warp), .w_alpha(st_wa), .w_beta(st_wb), .w_gamma(st_wg), .w_delta(st_wd), .w_sx4(st_wsx), .w_sy4(st_wsy),
+        .warp(st_warp), .w_alpha(st_wa), .w_beta(st_wb), .w_gamma(st_wg), .w_delta(st_wd), .w_x(st_wx), .w_y(st_wy), .w_dxc(st_dxc), .w_dyc(st_dyc), .w_dxr(st_dxr), .w_dyr(st_dyr),
         .bit_depth, .mode(st_mode), .wt0(st_wt0), .wt1(st_wt1), .busy(mc_busy), .h_ready(mc_h_ready), .h_buf_busy(buf_busy), .done(mc_done), .done_tag(mc_done_tag),
         .v_active, .perf_flags(mc_pf), .v_hold,
         .out_wait(1'b0), .out_valid(mc_out_valid), .out_tag(mc_out_tag), .out_x(mc_out_x), .out_y(mc_out_y), .out_pix4(mc_out_pix4), .out_mask(mc_out_mask), .out_pair(unused_pair),

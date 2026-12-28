@@ -72,7 +72,7 @@
 //   0x180 DMA_CFG   RW  bit 0 fmt16 (16-bit little-endian samples; else one byte per sample, 8-bit pictures),
 //                       bit 1 with bit 0 in a PK10 build (CFG bit 3): the picture is written packed, 51 10-bit samples a
 //                       64-byte beat, every row on whole beats (docs/packed-ref.md; for 10-bit pictures only),
-//                       [5:4] number of planes - 1, bit 8 auto-flush (window builds, FRAME_WIN > 0: every superblock
+//                       [5:4] number of planes - 1: 0 or 2, no other value; bit 8 auto-flush (window builds, FRAME_WIN > 0: every superblock
 //                       row the decoder releases is written to the plane bases / strides as it becomes final; program
 //                       the planes before START.frame and wait for DMA_STATUS bit 3 to clear after frame_done)
 //   0x188 DMA_STATUS R  bit 0 busy (a row is being written), 2 error (a BRESP other than OKAY, sticky until the
@@ -102,7 +102,8 @@
 //   0x718 SV_CDF_LO / 0x71C SV_CDF_HI  RW  CDF area to save into;  0x720 SV_ENG RW the lane whose rows are saved
 //   0x190 + 0x10 p  plane p (0..2): +0 BASE_LO (bits 31:0), +4 BASE_HI (bits 39:32), +8 STRIDE (bytes),
 //                       +C SIZE {height[31:16], width[15:0]} in samples. Base and stride are multiples of 64 (the
-//                       driver rounds the stride up); a row goes out as 64-byte beats, the last with the byte strobes
+//                       driver rounds the stride up), the stride below 2 MB; the height fits the header's mi_rows
+//                       (docs/picture-flush.md, "What the host must keep to"); a row goes out as 64-byte beats, the last with the byte strobes
 //                       of the samples that exist, in INCR bursts of up to 64 beats that never cross 4 KB.
 // Reads of other words return 0; writes are ignored. (tb/host_regs.py holds this map for the tests and for
 // the host software, tools/host/decode.py.)
@@ -467,6 +468,11 @@ module dec_host
         .wvalid(m_rf_axi_wvalid), .wready(m_rf_axi_wready), .wdata(m_rf_axi_wdata), .wstrb(m_rf_axi_wstrb), .wlast(m_rf_axi_wlast),
         .bvalid(m_rf_axi_bvalid), .bready(m_rf_axi_bready), .berr(m_rf_axi_bresp[1])
     );
+`ifndef SYNTHESIS
+    // a released superblock row has lines in every plane: the last one begins at or before 4 mi_rows - 8, the height is more
+    always_ff @(posedge clk) if (aresetn && !ctrl[0] && u_flush.ws == u_flush.W_PLANE && u_flush.p_y >= u_flush.p_h)
+        $fatal(1, "dec_host: a superblock row without a line of plane %0d (line %0d of %0d): SIZE does not fit the header, or a frame started on the last one's flush", u_flush.wp, u_flush.p_y, u_flush.p_h);
+`endif
     assign m_rf_axi_awsize  = 3'b110;                        // 64 bytes
     assign m_rf_axi_awburst = 2'b01;                         // INCR
     assign m_rf_axi_awcache = 4'b0011;                       // normal, non-cacheable, bufferable

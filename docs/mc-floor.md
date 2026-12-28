@@ -499,3 +499,47 @@ clocks, so it is not expected to move; nor is NocturneDance-aom-ra-1t (244 MHz).
 **Not separated, not proven.** No card run, no Vivado synthesis, no gate-level replay. No whole frame was run with changes
 2 and 3 at HW8 = 0, which is what the decoder builds by default. The probe's ring fields are five bits: with
 REF_RING = 32 a full ring reads as an empty one, so its data-starved shares are not reliable there.
+
+## 8. K60-275 (2026-12-27): a warped strip of up to 64 x 64 from one patch
+
+Before, every warped 8 x 8 was a strip of its own: 15 x 15 reference samples fetched for 64, and a new fetch, filter run
+and set-up each time (36.2 clocks from one 8 x 8 to the next in frame 24 of the crop below, measured). Now recon_top asks for
+one patch for a strip of up to 64 x 64 (`mc_ss`, `B_MC_STRIP2`) and `mc_filt` (HW8 = 2) walks the 8 x 8s in it, 15
+clocks each in either pass by construction. `rtl/warp_strip.sv` gives the patch, the first 8 x 8's place in it and the steps, and
+holds the rule: 64 x 64 where the matrix keeps every place inside the 72 x 72 patch, else 32 x 32, which always fits.
+The derivation from the specification's limits is in its header; `tb/test_warp_strip.py` checks it against the exact
+positions, one step at and one over the limit. An assertion in `mc_filt` and one in recon_top stop a run that leaves the patch.
+HW8 = 0 and 1 keep one 8 x 8 a strip.
+
+**Whole decoder** (simulation, the card's configuration, memory latency 32 clocks; bit-exact before and after):
+
+| frame | clocks | reference reads | beats |
+|---|---|---|---|
+| inter_warp_8bit, frame 4 | 78,913 -> 27,921 | 33,476 -> 5,184 | 39,883 -> 8,815 |
+| a 1024 x 576 10-bit crop, frame 24 | 393,208 -> 151,698 | 165,064 -> 34,692 | 218,359 -> 61,161 |
+| PierSeaSide-aom-grain, 3840 x 2160 10-bit, frame 30 | 8,620,132 -> 2,897,527 | 3,546,927 -> 381,416 | 4,625,939 -> 816,508 |
+
+The clocks of the 4K row are the block FSM's to the frame's end. The clock model (`tools/warp_model`, `fetch=64`) had said
+30,700, 168,000 .. 168,400 and 2.85 M before the runs: 9 to 10 % high on the small ones, 2 % low at 4K.
+It does not trim the margin of whole-sample blocks, so its reads and beats are high by nearly the same number before and after.
+
+**Gates and clock** (Nangate45, before wires, `tools/chip_check.py` at the decoder's parameters, the worse of two numberings,
+73f1169 against 8e0f0cd):
+
+| block | before | after |
+|---|---|---|
+| mc_filt, HW8 = 2 | 2.308 ns, 525.0 kNAND2 | 2.195 ns, 532.0 kNAND2 |
+| mc_lane (its own mc_filt in it) | 2.278 ns, 593.0 kNAND2 | 2.238 ns, 606.0 kNAND2 |
+| recon_top (all of it, 73f1169 against 615ae42) | 2.301 ns, 2,407 kNAND2 | 2.254 ns, 2,445 kNAND2 |
+
+On batch 33 (samples of 10 bits; 34139cd against bfcd1a6, two numberings): recon_top 2.300 -> 2.239 ns, 2,209 -> 2,257 kNAND2; the clocks,
+reads and beats of the first two frames above are the same. By part, kNAND2: luma filter 481.8 -> 495.2, the chroma lane's 481.2 -> 497.8 and the
+rest of the lane 65.3 -> 70.2, warp_strip 7.0, own logic 240.6 -> 245.3. Why the filters grow by more than on the older base (8 to 9 each) is not known.
+Worst path by part, ns, worse of two numberings: luma filter 2.300 -> 1.929, chroma filter 2.223 -> 1.920, warp_setup 2.239 both,
+own logic into warp_setup 2.165 -> 2.131, inside own logic 2.023 -> 1.942, ipred 2.139 -> 2.170, itx2d 2.198 -> 2.218, own logic into warp_strip 1.634.
+
+**Why 64 x 64 and not always 32 x 32.** No memory: the 72 x 72 patch is there for the ordinary 64 x 64 prediction, and the SRAM bits of
+`mc_filt` and `mc_lane` are the same before and after. Gates: an estimated 3 kNAND2 at most (the fit comparison and one more bit in
+the counters and steppers). In the clock model (memory of 32 clocks) 32 x 32 needs 1,178,225 beats and 661,704 reads for PierSeaSide's
+frame 30 at 4K where 64 x 64 needs 845,820 and 389,109, and 6 % more prediction clocks; on the small crop above it is 5 % faster with 14 %
+more beats. The model's 32 x 32 was not checked against a run. Fewer reads and beats help on slower memory; by how much is not measured yet.
