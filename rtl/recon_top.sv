@@ -1595,7 +1595,7 @@ module recon_top
     // intra block t is on its way, the event at the head of the queue and then the one after it (up to 16x16, predicted from
     // their edges, their superblock begun, nothing of an earlier inter block on its way). A loaded block that cannot start yet
     // waits (w_v: its set is w_set) and leaves the loader to the next one, whose set is free once the block predicted
-    // from it is done (s_busy). ld_u: blocks loaded or being loaded that are not taken yet. The predictor starts the oldest one:
+    // from it has read its edges (s_busy). ld_u: blocks loaded or being loaded that are not taken yet. The predictor starts the oldest one:
     // that is t whenever t waits for its edges or its residual (R_SETUP, R_EDGE).
     // What the predictor is told about a block is noted beside its set (ps). Samples of earlier blocks that are not written yet
     // are waited for (ld_dep).
@@ -1796,6 +1796,7 @@ module recon_top
     logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [PW-1:0] edge_data; logic [4*PW-1:0] edge_data4; logic [16*PW-1:0] ip_pix16; logic [15:0] ip_be16; logic [5:0] ip_ox, ip_oy; logic [PW-1:0] ip_dc;
     logic ft_sel;
     assign ft_sel = (is_dir(mode) && !((lt.plane == 2'd0) && lbt.use_fi)) ? ((lt.plane == 2'd0) ? ftq_y[ld_slot] : ftq_uv[ld_slot]) : 1'b0;
+    logic ip_rd_end;                                         // the predictor is done with the started block's edges (a few clocks ahead: ipred)
     ps_t pp;                                                 // the started block's
     assign pp = ps[p_run];
     assign ps_n = '{mode: mode, dc_only: ld_cfl, use_fi: !ld_ii && (lt.plane == 2'd0) && lbt.use_fi, fi_mode: lbt.fi_mode,
@@ -1807,7 +1808,7 @@ module recon_top
                            .start(ip_start), .start_set(p_run), .mode(pp.mode), .dc_only(pp.dc_only), .use_filter_intra(pp.use_fi), .filter_intra_mode(pp.fi_mode),
                            .angle_delta(pp.angle), .log2w(pp.l2w), .log2h(pp.l2h), .run_off(pp.run_off), .bit_depth(hdr.bit_depth),
                            .have_left(pp.have_l), .have_above(pp.have_a), .filter_type(pp.ft), .edge_filter_en(rh.enable_intra_edge_filter),
-                           .above_px(pp.above_px), .left_px(pp.left_px), .busy(), .done(ip_done), .dc_out(ip_dc),
+                           .above_px(pp.above_px), .left_px(pp.left_px), .busy(), .done(ip_done), .rd_end(ip_rd_end), .dc_out(ip_dc),
                            .out_valid(ip_ov), .out_x(ip_ox), .out_y(ip_oy), .out_pix16(ip_pix16), .out_be16(ip_be16));
     // cfl
     // The luma under the chroma block is read in aligned runs of 16 samples (the residual add's read) and handed to
@@ -1976,7 +1977,7 @@ module recon_top
     assign ld_ii_go = (rs == R_IDLE) && ii_req && !tx_take;
     assign ld_take = tx_take && ev_intra && (ld_u == 2'd0);                  // a block taken that is not loaded yet
     assign ld_free = (lst == L_IDLE) || (ld_done && !w_v);
-    assign ld_can = ld_free && !s_busy[!ld_set] && c_v && blk_ready_q[c_slot] && c_intra && c_drained && c_small && !tx_take && (!fin_on || fin_last);
+    assign ld_can = ld_free && !s_busy[!ld_set] && c_v && blk_ready_q[c_slot] && c_intra && c_drained && c_small && !(tx_take && ld_u == 2'd0) && (!fin_on || fin_last);
     assign ld_beg = ld_can || ld_take || ld_ii_go;
     assign ld_nset = !ld_set && ld_small;                                   // the other set, if the block fits set 1; a larger one starts when the blocks before are done
     assign x_free  = (xs == X_IDLE) || ((xs == X_W) && itx_done);
@@ -2779,7 +2780,7 @@ module recon_top
             end
             if (ld_done && (p_start ? w_v : !w_v)) begin w_v <= 1'b1; w_set <= ld_set; end
             else if (p_start) w_v <= 1'b0;
-            if (ip_done) s_busy[p_run] <= 1'b0;
+            if (ip_rd_end) s_busy[p_run] <= 1'b0;
             if (ld_beg) begin
                 lst <= L_SETUP; ld_set <= ld_nset; s_busy[ld_nset] <= 1'b1; ld_ii <= ld_ii_go;
                 if (ld_ii_go) begin
@@ -2787,7 +2788,7 @@ module recon_top
                     ld_slot <= cur_slot;
                 end else begin lt <= c_tx; ld_slot <= c_slot; end
             end
-            if (ld_can) ld_u <= ld_u + 2'd1; else if (tx_take && ld_u != 2'd0) ld_u <= ld_u - 2'd1;
+            ld_u <= ld_u + 2'(ld_can) - 2'(tx_take && ld_u != 2'd0);
             // the blocks not written yet: rows of the oldest, and what lies before the block that is loaded next (lt until now)
             if (l_end) land <= 7'd0; else if (a_valid && a_eol) land <= land + 7'd1;
             ld_o <= ld_o1 + 2'(ld_can || ld_take);

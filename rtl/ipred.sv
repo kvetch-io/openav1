@@ -64,6 +64,7 @@ module ipred
     input  logic [6:0]    left_px,          // Min(h, maxY - y + 1)
     output logic          busy,
     output logic          done,
+    output logic          rd_end,           // one clock a block, with done at the latest: at most 6 clocks later its edges have been read for the last time
     output logic [PW-1:0] dc_out,           // the DC value of the last DC_PRED block (valid from its done)
 
     // ---- prediction output stream ----
@@ -968,6 +969,23 @@ module ipred
         endcase
         if (rst) state_n = S_IDLE;
     end
+    // The end of the edge reads, ahead of time, so that the next load into this set can begin (its first write comes 6 clocks after
+    // rd_end at the earliest: recon_top s_busy, L_SETUP, the two-cycle read, the port register). A DC block reads none after its
+    // set-up (the sums are taken there); the others one group a clock in S_PIX, 7 or fewer left here; filter-intra to its last patch.
+    logic rd_near, rd_seen;
+    always_comb begin
+        case (state)
+        S_SETUP: rd_near = !is_dir && !l_fi && (l_mode == DC_PRED);
+        S_PIX:   rd_near = (l_log2w <= gl_r) ? (py + 7'd7 >= h) : (4'(l_log2w) == 4'(gl_r) + 4'd1) ? (py + 7'd3 >= h) : (4'(l_log2w) == 4'(gl_r) + 4'd2) && (py + 7'd1 >= h);
+        S_FI:    rd_near = !fi_iss;
+        S_DRAIN: rd_near = 1'b1;
+        default: rd_near = 1'b0;
+        endcase
+    end
+    always_ff @(posedge clk) begin
+        rd_end <= rd_near && !rd_seen && !rst;
+        rd_seen <= !rst && !start_q && (rd_seen || rd_near);
+    end
     always_ff @(posedge clk) begin
         done      <= 1'b0;
         s_valid   <= 1'b0;
@@ -1122,9 +1140,10 @@ module ipred
 `ifndef SYNTHESIS
     // the two sets (K60-274)
     always_ff @(posedge clk) if (!rst) begin
-        if ((edge_we_q || edge_we4_q) && state != S_IDLE && edge_set_q == pset) $fatal(1, "ipred: an edge written into the set of the block being predicted (set %b, state %0d)", pset, state);
+        if ((edge_we_q || edge_we4_q) && edge_set_q == pset && !(state == S_IDLE || state == S_DRAIN || (state == S_FI && !fi_iss) || ((state == S_DC || state == S_PIX) && !is_dir && !l_fi && l_mode == DC_PRED))) $fatal(1, "ipred: an edge written into the set of the block being predicted (set %b, state %0d)", pset, state);
         if ((edge_we_q || edge_we4_q) && start_q && edge_set_q == start_set_q) $fatal(1, "ipred: an edge written into the set of the block that starts (set %b)", start_set_q);
         if ((edge_we_q || edge_we4_q) && edge_set_q && !edge_side_q[1] && 32'(edge_idx_q) + (edge_we4_q ? 32'd3 : 32'd0) > 32'd33) $fatal(1, "ipred: edge entry %0d does not fit set 1", edge_idx_q);
+        if (done && !rd_seen) $fatal(1, "ipred: a block ends without rd_end");
         if (start_q && state != S_IDLE) $fatal(1, "ipred: started while busy (state %0d)", state);
         if (start_q && start_set_q && (log2w > 3'd4 || log2h > 3'd4)) $fatal(1, "ipred: a block over 16x16 in set 1");
         for (int b = 0; b < 4; b++) if ((bwwA[1][b] && bwxA[1][b] > 7'd8) || (bwwL[1][b] && bwxL[1][b] > 7'd8)) $fatal(1, "ipred: a write past set 1");

@@ -211,7 +211,7 @@ async def fuzz_ahead(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
-    n_ahead = n_pass = n_big = n_wait = 0
+    n_ahead = n_pass = n_big = n_wait = n_scr = 0
 
     async def load(c, set_, wait):
         nonlocal n_pass
@@ -243,6 +243,27 @@ async def fuzz_ahead(dut):
                          dc_only=c["dc_only"], start_set=set_).items():
             getattr(dut, k).value = v
 
+    async def scribble(set_):
+        """The set is free 5 clocks after rd_end on the port (recon_top's earliest edge write of the next load): from then on
+        random writes into it, which the block still predicted must not see."""
+        nonlocal n_scr
+        while True:
+            await RisingEdge(dut.clk); await Timer(1, "ns")
+            if int(dut.rd_end.value):
+                break
+        for _ in range(5):
+            await RisingEdge(dut.clk)
+        n_scr += 1
+        for _ in range(12):
+            await Timer(1, "ns")
+            grp = rng.random() < 0.3
+            dut.edge_set.value = set_; dut.edge_we4.value = int(grp); dut.edge_we.value = int(not grp); dut.edge_side.value = rng.randint(0, 1)
+            dut.edge_idx.value = rng.randrange(0, 8) * 4 if grp else rng.randrange(0, 32)
+            dut.edge_data.value = rng.randrange(PMASK + 1); dut.edge_data4.value = rng.getrandbits(4 * PW)
+            await RisingEdge(dut.clk)
+        await Timer(1, "ns")
+        dut.edge_we.value = 0; dut.edge_we4.value = 0
+
     c = gen_case(rng); st = 0
     await load(c, 0, 0)
     for it in range(iters):
@@ -257,6 +278,7 @@ async def fuzz_ahead(dut):
                 await RisingEdge(dut.clk)
             await Timer(1, "ns"); n_wait += 1
         params(c, st)
+        scr = cocotb.start_soon(scribble(st)) if ld is None else None
         got, cycles = await run_block(dut, c["w"], c["h"], c["roff"], c["dc_only"])
         what = f"case {it} mode {c['mode']}/{c['delta']} fi{int(c['use_fi'])} {c['w']}x{c['h']} set {st}, next {nx['w']}x{nx['h']}"
         if got != exp:
@@ -266,7 +288,8 @@ async def fuzz_ahead(dut):
         if ld is not None:
             await ld; n_ahead += 1
         else:
+            await scr
             await load(nx, nst, 0); n_big += 1
         c, st = nx, nst
-    assert n_ahead > iters // 4 and n_wait > iters // 20 and n_pass > iters // 40, f"too few loads ahead ({n_ahead}) or beside an edge pass ({n_pass}) or a waiting block ({n_wait})"
-    dut._log.info(f"OK: {iters} blocks with the next one's edges loaded ahead: {n_ahead} ahead, {n_pass} of them beside an edge pass, {n_wait} begun before the block itself started, {n_big} not")
+    assert n_ahead > iters // 4 and n_wait > iters // 20 and n_scr > iters // 4 and n_pass > iters // 40, f"too few loads ahead ({n_ahead}) or beside an edge pass ({n_pass}) or a waiting block ({n_wait})"
+    dut._log.info(f"OK: {iters} blocks with the next one's edges loaded ahead: {n_ahead} ahead, {n_pass} of them beside an edge pass, {n_wait} begun before the block itself started, {n_big} not; {n_scr} sets written over as soon as they were free")
