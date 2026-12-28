@@ -1,11 +1,11 @@
 // A block's own copy of the frame registers (docs/chip-registers.md, K60-236): it listens to the host's register writes
-// (reg_bus_pkg::reg_bus_t) and keeps the groups the block reads. Not wired into dec_host yet.
-//   clock t      dec_host takes a write (do_write)
+// (reg_bus_pkg::reg_bus_t, made by reg_bus_src) and keeps the groups the block reads. The chip's decoder has one beside every part (dec_top REG_COPIES).
+//   clock t      the source takes a write
 //         t + 1  the bus holds it (flip-flops in the register shell; this clock is for the wires across the die)
 //         t + 2  q, the block's input register
-//         t + 3  v, start, rst (in dec_host's own registers it is t + 1)
-// Every tap is two clocks behind dec_host's registers, all in the same clock, so the order and the distance of any two
-// writes stay as they are, a start's included. The registers' rules are dec_host's, field by field: which take the byte
+//         t + 3  v, start, rst: in the same clock as dec_host's own registers, which stand behind the same bus
+// Every tap does a write in the same clock, so the order and the distance of any two writes are the same everywhere, a start's included.
+// A start that dec_host refuses is not on the bus. The registers' rules are dec_host's, field by field: which take the byte
 // enables and which a whole word, and that a soft reset clears none of them, only aresetn (the host writes CH only when CDEF is
 // on, and nothing it wrote before the reset again unless it changed).
 module reg_tap
@@ -13,6 +13,8 @@ module reg_tap
     import reg_bus_pkg::*;
 #(
     parameter int KEEP = 'h1FF, // groups (K_HDR | ...); all: the largest one, no block takes that
+    parameter int GM14 = 0,                  // 1: gm_params in the 14 bits the syntax can fill (reg_bus_pkg::reg_gm, dec_top); 0: all 24
+    parameter int PL = -1,                   // 0 .. 2: of LH and CH only what that plane's filter chain reads (reg_lh, reg_ch); -1: all
     parameter int NL = 8,                    // lanes, TE * TPE
     parameter int TPE = 2                    // tile columns an engine takes: where the lanes' columns are (dec_host COL_W)
 ) (
@@ -129,7 +131,7 @@ module reg_tap
             if (q.a == 10'h002 && q.be[2]) r.n_tile_cols <= q.d[21:16];
         end
     end
-    assign v = reg_keep(r, KEEP);
+    always_comb begin v = reg_keep(r, KEEP); if (GM14 != 0) v.ihdr.gm_params = reg_gm(v.ihdr.gm_params); v.lh = reg_lh(v.lh, PL); v.ch = reg_ch(v.ch, PL); end
 
     // starts and the reset, in the clock in which the registers written with them are there
     logic srst;                              // CTRL bit 0

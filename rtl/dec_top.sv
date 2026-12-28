@@ -7,6 +7,7 @@ module dec_top
   import px_pkg::*;
   import cdf_map_pkg::*;
   import syn_pkg::*;
+  import reg_bus_pkg::*;
 #(
     parameter int FBX = 10,                  // 1024 x 512 frame buffer: covers the test corpus (<= 640x360 + overhang)
     parameter int FBY = 9,
@@ -33,11 +34,13 @@ module dec_top
     parameter int CQ_DEPTH = 16384,          // per tile engine: entries of the coefficient store (coef_rd, K60-201)
     parameter int EVQ_DEPTH = 4096,          // per tile engine: events of the deep store (ev_store, K60-202)
     parameter int BRQ_DEPTH = 512,           // per tile engine: block records of the deep store
+    parameter int REG_COPIES = 0,            // 1: every part takes the frame registers from a copy of its own on reg_bus (the chip; K60-277), 0: from the ports
     parameter int NBQ = 4                    // block records the reconstruction stage holds, 2 or more (recon_top / rec_fifo NBQ,
                                              //    docs/prediction-lookahead.md, K60-208)
 ) (
     input  logic              clk,
     input  logic              rst,
+    input  reg_bus_t          reg_bus = '0,      // the host's register writes (rtl/reg_bus_src.sv; REG_COPIES = 1)
     input  hdr_t              hdr,
     input  ihdr_t             ihdr,
     input  rec_hdr_t          rh,
@@ -195,6 +198,69 @@ module dec_top
     output logic [4*PW-1:0]   h_rdata4,            // the four samples of h_x's aligned group, lane 0 lowest
     output logic              h_ok                 // the host read sampled at the last edge was served (the UltraRAM shares a slot)
 );
+    // Who reads which frame registers from where. REG_COPIES = 0: all from the ports. 1 (the chip): each part from its own copy, which listens to the
+    // host's register writes on reg_bus (rtl/reg_tap.sv, docs/chip-registers.md, K60-277); two neighbouring engines share one, in the channel between
+    // them. The ports then feed only what stands with dec_host's own registers: the loader, the projection, the frame-state writer.
+    hdr_t hdr_y, hdr_q, hdr_r; hdr_t [TE-1:0] hdr_c; ihdr_t ihdr_r; ihdr_t [TE-1:0] ihdr_c; rec_hdr_t rh_r; lf_hdr_t [2:0] lh_c; cdef_hdr_t [2:0] ch_c;
+    logic [TE-1:0][55:0] dst_c; logic [20:0] ref_slot_r; logic [1727:0] ref_planes_r; logic [255:0] ref_dims_r, ref_scales_r; logic [1:0] ref_cfg_r, cur_cfg_r; logic [215:0] cur_planes_r;
+    localparam int NLQ = TE * TPE, LWQ = $clog2(NLQ > 1 ? NLQ : 2);
+    logic [NLQ-1:0] eng_mask_q; logic [NLQ*MIW-1:0] col_start_q, col_end_q; logic [NLQ*LWQ-1:0] lane_order_q; logic [5:0] n_tile_cols_q;
+    if (REG_COPIES != 0) begin : g_cp
+        localparam int NP = (TE + 1) / 2;
+        localparam int K_ENG = K_HDR | K_IHDR | K_DST, K_REC = K_HDR | K_IHDR | K_RH | K_REF | K_CUR;
+        reg_bus_t bus_f;                                   // the last engine pair's bus; +cp_fault (simulation): one bit of the word at 0x204 arrives wrong
+`ifdef SYNTHESIS
+        assign bus_f = reg_bus;
+`else
+        logic cp_fault; initial cp_fault = $test$plusargs("cp_fault") != 0;
+        always_comb begin bus_f = reg_bus; if (cp_fault && reg_bus.a == 10'h081) bus_f.d[3] = !reg_bus.d[3]; end
+`endif
+        reg_vals_t v_r, v_q; reg_vals_t [2:0] v_p; reg_vals_t [NP-1:0] v_e;
+        for (genvar i = 0; i < NP; i++) begin : g_e
+            reg_tap #(.GM14(1), .KEEP(K_ENG), .NL(NLQ), .TPE(TPE)) u_tap (.clk, .bus(i == NP - 1 ? bus_f : reg_bus), .v(v_e[i]), .start(), .rst());
+        end
+        for (genvar i = 0; i < TE; i++) begin : g_ec
+            assign hdr_c[i] = v_e[i / 2].hdr; assign ihdr_c[i] = v_e[i / 2].ihdr; assign dst_c[i] = v_e[i / 2].mf_dst_dist;
+        end
+        reg_tap #(.GM14(1), .KEEP(K_REC), .NL(NLQ), .TPE(TPE)) u_rec (.clk, .bus(reg_bus), .v(v_r), .start(), .rst());
+        reg_tap #(.KEEP(K_HDR | K_LANE), .NL(NLQ), .TPE(TPE)) u_teg (.clk, .bus(reg_bus), .v(v_q), .start(), .rst());
+        for (genvar p = 0; p < 3; p++) begin : g_p
+            reg_tap #(.PL(p), .KEEP(K_LH | K_CH | (p == 0 ? K_HDR : 0)), .NL(NLQ), .TPE(TPE)) u_tap (.clk, .bus(reg_bus), .v(v_p[p]), .start(), .rst());
+            assign lh_c[p] = v_p[p].lh; assign ch_c[p] = v_p[p].ch;
+        end
+        assign hdr_y = v_p[0].hdr; assign hdr_q = v_q.hdr; assign hdr_r = v_r.hdr; assign ihdr_r = v_r.ihdr; assign rh_r = v_r.rh;
+        assign ref_slot_r = v_r.ref_slot; assign ref_planes_r = v_r.ref_planes; assign ref_dims_r = v_r.ref_dims; assign ref_scales_r = v_r.ref_scales; assign ref_cfg_r = v_r.ref_cfg;
+        assign cur_planes_r = v_r.cur_planes; assign cur_cfg_r = {(PK10 != 0) && v_r.cur_cfg[1] && v_r.cur_cfg[0], v_r.cur_cfg[0]};
+        assign eng_mask_q = v_q.eng_mask[NLQ-1:0]; assign col_start_q = v_q.col_start[NLQ*MIW-1:0]; assign col_end_q = v_q.col_end[NLQ*MIW-1:0]; assign n_tile_cols_q = v_q.n_tile_cols;
+        for (genvar i = 0; i < NLQ; i++) begin : g_lo
+            assign lane_order_q[LWQ * i +: LWQ] = (TPE > 1) ? v_q.lane_order[4 * i +: LWQ] : '0;
+        end
+`ifndef SYNTHESIS
+        // every copy is what dec_host's registers are, in every clock (they stand behind the same bus); it stops the simulation at the first difference
+        logic [2:0] up; int n_cmp; initial begin up = '0; n_cmp = 0; end
+        logic cmp; assign cmp = reg_bus.rstn && (&up);
+        always @(posedge clk) begin
+            up <= {up[1:0], reg_bus.rstn};
+            if (cmp) begin
+                n_cmp <= n_cmp + 1;
+                if (frame_start || tile_start || ld_start) if (reg_gm(ihdr.gm_params) != ihdr.gm_params) $fatal(1, "dec_top: gm_params hold a value the syntax cannot make (reg_bus_pkg reg_gm)");
+                for (int i = 0; i < NP; i++) if (v_e[i].hdr != hdr || v_e[i].ihdr != gm_of(ihdr) || v_e[i].mf_dst_dist != mf_dst_dist) $fatal(1, "dec_top: the copy of engine pair %0d is not what dec_host has", i);
+                if (v_r.hdr != hdr || v_r.ihdr != gm_of(ihdr) || v_r.rh != rh || ref_slot_r != ref_slot || ref_planes_r != ref_planes || ref_dims_r != ref_dims || ref_scales_r != ref_scales
+                    || ref_cfg_r != {ref_pk10, ref_fmt16} || cur_planes_r != cur_planes || cur_cfg_r != {cur_pk10, cur_fmt16}) $fatal(1, "dec_top: reconstruction's copy is not what dec_host has");
+                if (hdr_q != hdr || eng_mask_q != eng_mask || col_start_q != col_start || col_end_q != col_end || lane_order_q != lane_order || n_tile_cols_q != n_tile_cols) $fatal(1, "dec_top: the lanes' copy is not what dec_host has");
+                for (int p = 0; p < 3; p++) if (lh_c[p] != reg_lh(lh, p) || ch_c[p] != reg_ch(ch, p) || (p == 0 && hdr_y != hdr)) $fatal(1, "dec_top: the copy of filter chain %0d is not what dec_host has", p);
+            end
+        end
+        function automatic ihdr_t gm_of(input ihdr_t h); gm_of = h; gm_of.gm_params = reg_gm(h.gm_params); endfunction
+        final $display("[reg_copies] %0d clocks compared, %0d copies", n_cmp, NP + 5);
+`endif
+    end else begin : g_nocp
+        assign hdr_y = hdr; assign hdr_q = hdr; assign hdr_r = hdr; assign hdr_c = {TE{hdr}}; assign ihdr_r = ihdr; assign ihdr_c = {TE{ihdr}}; assign rh_r = rh;
+        assign lh_c = {3{lh}}; assign ch_c = {3{ch}}; assign dst_c = {TE{mf_dst_dist}};
+        assign ref_slot_r = ref_slot; assign ref_planes_r = ref_planes; assign ref_dims_r = ref_dims; assign ref_scales_r = ref_scales; assign ref_cfg_r = {ref_pk10, ref_fmt16};
+        assign cur_planes_r = cur_planes; assign cur_cfg_r = {cur_pk10, cur_fmt16};
+        assign eng_mask_q = eng_mask; assign col_start_q = col_start; assign col_end_q = col_end; assign lane_order_q = lane_order; assign n_tile_cols_q = n_tile_cols;
+    end
     logic ts_done, tx_ack, pm_plane;
     logic tile_row;     // a tile row in progress: tile_start until tile_done (reconstruction has taken the last event)
     logic cq_pop, cq_wait; logic [30:0] cq_data; logic [5:0] pm_x, pm_y; logic [2:0] pm_idx;
@@ -340,12 +406,12 @@ module dec_top
 `endif
     tile_engines #(.TE(TE), .TPE(TPE), .NBQ(NBQ), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
-                   .clk, .rst, .hdr, .ihdr, .eng_mask, .lane_order, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
+                   .clk, .rst, .hdr(hdr_q), .hdr_c, .ihdr_c, .eng_mask(eng_mask_q), .lane_order(lane_order_q), .band_en, .bands_ready, .bands_all, .band_lim, .col_start(col_start_q), .col_end(col_end_q),
                    .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_grp(def_grp_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_grp, .rb_sel, .rb_data,
 `ifndef SYNTHESIS
-                   .mf_we(mf_we | pj_we), .mf_wy8(pj_we ? pj_wy8 : mf_wy8), .mf_wx8(pj_we ? pj_wx8 : mf_wx8), .mf_went(pj_we ? pj_went : mf_went), .mf_dst_dist,
+                   .mf_we(mf_we | pj_we), .mf_wy8(pj_we ? pj_wy8 : mf_wy8), .mf_wx8(pj_we ? pj_wx8 : mf_wx8), .mf_went(pj_we ? pj_went : mf_went), .mf_dst_dist(dst_c),
 `else
-                   .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_went(pj_went), .mf_dst_dist,
+                   .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_went(pj_went), .mf_dst_dist(dst_c),
 `endif
                    .sp_we(sp_we_i), .sp_wrow(sp_wrow_i), .sp_wwc(sp_wwc_i), .sp_wdata(sp_wdata_i),
                    .tile_start, .tile_busy, .tile_done(ts_done), .err_pad, .err_golomb(ts_golomb), .err_ibc(ts_ibc),
@@ -379,8 +445,8 @@ module dec_top
     // (is_inside for neighbour availability, the superblock clip at the tile's right edge); the arbiter switches
     // engines only while reconstruction is idle
     hdr_t hdr_rc;
-    always_comb begin hdr_rc = hdr; hdr_rc.mi_col_start = rc_col_start; hdr_rc.mi_col_end = rc_col_end; end
-    recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh,
+    always_comb begin hdr_rc = hdr_r; hdr_rc.mi_col_start = rc_col_start; hdr_rc.mi_col_end = rc_col_end; end
+    recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh(rh_r),
                                             .ev_valid(ev_valid_rc), .ev_kind, .ev_sb_r, .ev_sb_c, .ev_tx, .ev_pop,
                                             .n2_valid, .n2_tx, .n2_slot, .ev_slot, .ev_taken, .nb_valid(nb_valid && !col_hold_nb), .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                                             .cq_pop, .cq_data, .pm_plane, .pm_x, .pm_y, .pm_idx, .busy(rc_busy), .perf_sel, .perf_val(rc_perf_val),
@@ -392,7 +458,7 @@ module dec_top
                                             .fb2_we, .fb2_plane, .fb2_x, .fb2_y, .fb2_wdata,
                                             .fb16_we, .fb16_plane, .fb16_x, .fb16_y, .fb16_wdata, .fb16_be, .fb4_we, .fb4_plane, .fb4_x, .fb4_y, .fb4_wdata, .fb4_be,
                                             .fb4c_we, .fb4c_plane, .fb4c_x, .fb4c_y, .fb4c_wdata, .fb4c_be, .fb4d_we, .fb4d_x, .fb4d_wdata,
-                                            .ihdr, .ref_slot, .ref_planes, .ref_dims, .ref_scales, .ref_fmt16, .ref_pk10, .cur_planes, .cur_fmt16, .cur_pk10, .frame_start, .mc_unsup, .mem_err,
+                                            .ihdr(ihdr_r), .ref_slot(ref_slot_r), .ref_planes(ref_planes_r), .ref_dims(ref_dims_r), .ref_scales(ref_scales_r), .ref_fmt16(ref_cfg_r[0]), .ref_pk10(ref_cfg_r[1]), .cur_planes(cur_planes_r), .cur_fmt16(cur_cfg_r[0]), .cur_pk10(cur_cfg_r[1]), .frame_start, .mc_unsup, .mem_err,
                                             .m_axi_araddr(m_rf_axi_araddr), .m_axi_arlen(m_rf_axi_arlen), .m_axi_arsize(m_rf_axi_arsize), .m_axi_arburst(m_rf_axi_arburst), .m_axi_arcache(m_rf_axi_arcache), .m_axi_arprot(m_rf_axi_arprot),
                                             .m_axi_arvalid(m_rf_axi_arvalid), .m_axi_arready(m_rf_axi_arready), .m_axi_rdata(m_rf_axi_rdata), .m_axi_rresp(m_rf_axi_rresp), .m_axi_rlast(m_rf_axi_rlast), .m_axi_rvalid(m_rf_axi_rvalid), .m_axi_rready(m_rf_axi_rready),
                                             .m_axi2_araddr(m_rf2_axi_araddr), .m_axi2_arlen(m_rf2_axi_arlen), .m_axi2_arsize(m_rf2_axi_arsize), .m_axi2_arburst(m_rf2_axi_arburst), .m_axi2_arcache(m_rf2_axi_arcache), .m_axi2_arprot(m_rf2_axi_arprot),
@@ -422,11 +488,11 @@ module dec_top
     localparam int MI_LRR = FBY - 6;
     // per-4x4 state, read by the chain: its luma plane reads this store, its chroma planes two more (below)
     mi_lf_t rd_info; logic [4:0] txr_sz; lr_unit_t lrr_rec;
-    mi_store #(.PL(0), .ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst, .dlf_multi(lh.delta_lf_multi), .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(mi_blk_busy),
+    mi_store #(.PL(0), .ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst, .dlf_multi(lh_c[0].delta_lf_multi), .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(mi_blk_busy),
                    .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(mi_tx_busy),
                    .rd_row(fc_rd_row[0]), .rd_col(fc_rd_col[0]), .rd_info, .rd2_row(fc_rd2_row[0]), .rd2_col(fc_rd2_col[0]), .rd2_skip(cd_rd_skip),
                    .txr_row(fc_txr_row[0]), .txr_col(fc_txr_col[0]), .txr_sz,
-                   .cd_clr(mi_cd_clr), .cd_we(mi_cd_we), .cd_row64(mi_cd_row64), .cd_col64(mi_cd_col64), .cd_sb128(hdr.sb128), .cd_mask(mi_cd_mask), .cd_idx(mi_cd_idx),
+                   .cd_clr(mi_cd_clr), .cd_we(mi_cd_we), .cd_row64(mi_cd_row64), .cd_col64(mi_cd_col64), .cd_sb128(hdr_y.sb128), .cd_mask(mi_cd_mask), .cd_idx(mi_cd_idx),
                    .cdr_row64(fc_cdr_row64[0]), .cdr_col64(fc_cdr_col64[0]), .cdr_val,
                    .lr_we(lr_done), .lr_rec, .lrr_row(fc_lrr_row[0]), .lrr_col(fc_lrr_col[0]), .lrr_rec);
     // the chain's band (superblock row) under the frame sequencer
@@ -443,7 +509,7 @@ module dec_top
                                                 .we(w_rc_we), .be(w_rc_be), .plane(w_rc_pl), .x(w_rc_x), .y(w_rc_y), .data(w_rc_d));
     // the unfiltered copy of every superblock row's last line, for the intra edge reads of the row below (so that
     // filtering a row need not wait for the next row's reconstruction: fc_ok)
-    edge_line #(.FBX(FBX), .FBY(FBY)) u_el (.clk, .sb128(hdr.sb128), .ssy(hdr.ssy),
+    edge_line #(.FBX(FBX), .FBY(FBY)) u_el (.clk, .sb128(hdr_y.sb128), .ssy(hdr_y.ssy),
                                             .we(w_rc_we), .be(w_rc_be), .wplane(w_rc_pl), .wx(w_rc_x), .wy(w_rc_y), .wdata(w_rc_d),
                                             .we_c(fb4c_we), .be_c(fb4c_be), .wplane_c(fb4c_plane), .wx_c(fb4c_x), .wy_c(fb4c_y), .wdata_c(fb4c_wdata), .we_d(fb4d_we), .wx_d(fb4d_x), .wdata_d(fb4d_wdata),
                                             .we16(fb16_we), .be16(fb16_be), .wplane16(fb16_plane), .wx16(fb16_x), .wy16(fb16_y), .wdata16(fb16_wdata),
@@ -475,7 +541,7 @@ module dec_top
     // fb2 = the final picture: written by the chain, a segment a plane and clock, read by the row flush, eight samples a clock (K60-37)
     generate if (FRAME_URAM != 0) begin : g_fb2_ring
         // single-port memories (rtl/pic_ring.sv, K60-265); it has no host port (the decoder's host reads the picture from DRAM)
-        pic_ring #(.FBX(FBX), .FBY(FBY), .CW(FCW), .WIN(FRAME_WIN2), .SB128(SB128)) u_fb2 (.clk, .rst, .sb128(hdr.sb128),
+        pic_ring #(.FBX(FBX), .FBY(FBY), .CW(FCW), .WIN(FRAME_WIN2), .SB128(SB128)) u_fb2 (.clk, .rst, .sb128(hdr_y.sb128),
             .y0(fc_y0), .in_valid(fc_out_valid), .in_line(fc_out_line), .in_n4(fc_out_n4), .in_col(fc_out_col), .in_y(fc_out_y), .busy(ring_busy),
             .rd_re(fl_re), .rd_plane(fl_plane), .rd_x(fl_x), .rd_y(fl_y), .rd_data(fl_rdata8));
         assign h_rdata2 = '0; assign h_rdata42 = '0; assign h_ok2 = 1'b0;
@@ -501,7 +567,7 @@ module dec_top
 `endif
 
     // ================================================================ frame sequencer: the chain's bands per superblock row
-    // Row r of the frame is decoded once every tile column has reconstructed past it (row_cnt[r] >= n_tile_cols): a pass of
+    // Row r of the frame is decoded once every tile column has reconstructed past it (row_cnt[r] >= n_tile_cols_q): a pass of
     // the reconstruction stream (the first superblock of the next row popped, or tile_done) counts for the lanes of
     // the tile row (n_pass): the tile engines merge the columns they run at once into one raster-ordered stream, so a
     // row of a two-engine tile row passes once and counts twice, while tiles fed one at a time (run_tile) pass it once
@@ -514,11 +580,11 @@ module dec_top
     logic [SBW-1:0]  n_rows;
     logic        seq_active, rows_seen;
     // frame geometry and stage enables follow the live header (the host loads it with the first tile, after frame_start)
-    assign n_rows = SBW'((hdr.mi_rows + (MIW'(1) << sb_shift) - MIW'(1)) >> sb_shift);
+    assign n_rows = SBW'((hdr_y.mi_rows + (MIW'(1) << sb_shift) - MIW'(1)) >> sb_shift);
     logic        fc_cdef_on;
-    assign fc_cdef_on = hdr.enable_cdef && !hdr.coded_lossless && !hdr.allow_intrabc;
+    assign fc_cdef_on = hdr_y.enable_cdef && !hdr_y.coded_lossless && !hdr_y.allow_intrabc;
     logic        sb_pop; logic [SBW-1:0] sb_pop_row;
-    assign sb_shift = hdr.sb128 ? 5'd5 : 5'd4;
+    assign sb_shift = hdr_y.sb128 ? 5'd5 : 5'd4;
     logic           hold_rc, hold_fc, hold_rs;               // slot-reuse holds (assigned below)
     // A superblock event held back from the reconstruction stage by the window (hold_rc, below) still marks the end
     // of the previous row once reconstruction has finished its last block: the hold waits for a flush that waits
@@ -551,7 +617,7 @@ module dec_top
     // the older rows it reads from DRAM: recon_top, rows_out); and the chain may not start band
     // r (which writes rows r - 1 and r of fb2) before fb2's row r - FRAME_WIN2 is flushed
     logic [31:0] rs_rows;
-    assign rs_rows = hdr.sb128 ? 32'd2 : 32'd4;
+    assign rs_rows = hdr_y.sb128 ? 32'd2 : 32'd4;
     assign hold_rs = ev_valid && (ev_kind == 2'd2) && (32'(sb_pop_row) >= rs_rows) && (32'(sb_pop_row) - rs_rows >= 32'(fc_next));
     assign hold_fc = (FRAME_URAM != 0) && (FRAME_WIN2 > 0) && (32'(fc_next) >= FRAME_WIN2) && (32'(fc_next) - FRAME_WIN2 >= 32'(fb2_free));
     assign hold_rc = hold_rs;
@@ -592,8 +658,8 @@ module dec_top
     logic win_unsup;
     always_ff @(posedge clk) begin
         if (rst || frame_start) win_unsup <= 1'b0;
-        else if ((FRAME_WIN > 0) && tile_busy && ((hdr.sb128 && SB128 == 0) || (!hdr.mono && !(hdr.ssx && hdr.ssy))
-                                                  || 32'(n_tile_cols) > TE * TPE)) win_unsup <= 1'b1;   // more tile columns than lanes
+        else if ((FRAME_WIN > 0) && tile_busy && ((hdr_y.sb128 && SB128 == 0) || (!hdr_y.mono && !(hdr_y.ssx && hdr_y.ssy))
+                                                  || 32'(n_tile_cols_q) > TE * TPE)) win_unsup <= 1'b1;   // more tile columns than lanes
         else if (tile_busy && !seq_active) win_unsup <= 1'b1;
     end
 `ifdef SYNTHESIS
@@ -606,8 +672,8 @@ module dec_top
 `ifndef SYNTHESIS
     // dec_host starts no such frame (fmt_bad); a bench that does tests nothing the decoder has. (Looked at with a tile: a bench
     // may pulse frame_start before it loads the header.)
-    always_ff @(posedge clk) if (!rst && tile_start && hdr.bit_depth != 4'd8 && hdr.bit_depth != 4'd10)
-        $fatal(1, "dec_top: a frame of %0d bits: 8 and 10 only (K60-247)", hdr.bit_depth);
+    always_ff @(posedge clk) if (!rst && tile_start && hdr_y.bit_depth != 4'd8 && hdr_y.bit_depth != 4'd10)
+        $fatal(1, "dec_top: a frame of %0d bits: 8 and 10 only (K60-247)", hdr_y.bit_depth);
 `endif
     always_ff @(posedge clk) begin
         row_final <= 1'b0;
@@ -628,8 +694,8 @@ module dec_top
         logic [7:0]  row_cnt [0:NSBR-1];
         logic [SBW-1:0] tile_row_prev; logic tile_row_valid;
         logic [7:0]  n_pass;                                // tile columns a pass of the reconstruction stream stands for: the
-        assign n_pass = (eng_mask == '0) ? 8'd1 : 8'($countones(eng_mask));   // lanes of the tile row (one, when tiles come one at a time)
-        assign row_dec = (fc_next >= n_rows) || (row_cnt[(FBY - 6)'(fc_next)] >= 8'(n_tile_cols));
+        assign n_pass = (eng_mask_q == '0) ? 8'd1 : 8'($countones(eng_mask_q));   // lanes of the tile row (one, when tiles come one at a time)
+        assign row_dec = (fc_next >= n_rows) || (row_cnt[(FBY - 6)'(fc_next)] >= 8'(n_tile_cols_q));
         always_ff @(posedge clk)
             if (rst || frame_start) begin
                 tile_row_valid <= 1'b0;
@@ -647,7 +713,7 @@ module dec_top
     // the band's mode-info rows, and whether it can start: its row decoded, the stores' writes settled, a free slot in fb2
     logic [MIW-1:0] sbm_early;                               // +sh_fault=6 (simulation): the marker one superblock early, must stop at the check of late writes
     logic fc_lim_all; logic [MIW-1:0] fc_lim_col;            // of the chain's band
-    sb_marker #(.NBQ(NBQ)) u_sbm (.clk, .rst(rst || frame_start), .sb128(hdr.sb128), .mi_cols(hdr.mi_cols), .sb_start(ev_valid_rc && ev_pop && ev_kind == 2'd2), .sb_r(MIW'(ev_sb_r)), .sb_c(MIW'(ev_sb_c)),
+    sb_marker #(.NBQ(NBQ)) u_sbm (.clk, .rst(rst || frame_start), .sb128(hdr_y.sb128), .mi_cols(hdr_y.mi_cols), .sb_start(ev_valid_rc && ev_pop && ev_kind == 2'd2), .sb_r(MIW'(ev_sb_r)), .sb_c(MIW'(ev_sb_c)),
         .rows_end(tile_done), .blk_take(u_rc_blk_take), .blk_slot(nb_slot), .blk_c(MIW'(nb_blk.c)), .ready(u_rc_ready), .mi_busy(mi_blk_busy || mi_tx_busy), .done_row(sbm_row), .done_col(sbm_col));
     always_ff @(posedge clk) begin fc_lim_all <= (FRAME_WIN == 0) || (sbm_row > fc_next); fc_lim_col <= (sbm_row == fc_next) ? sbm_col + sbm_early : '0; end
 `ifdef SYNTHESIS
@@ -658,7 +724,7 @@ module dec_top
     logic fc_ok, fc_pend;                                    // (fc_pend: start issued, done not yet seen)
     always_comb begin
         fc_row_first = MIW'(fc_next) << sb_shift; fc_row_last = (MIW'(fc_next + SBW'(1)) << sb_shift) - MIW'(1);
-        if (fc_row_last >= hdr.mi_rows) fc_row_last = hdr.mi_rows - MIW'(1);
+        if (fc_row_last >= hdr_y.mi_rows) fc_row_last = hdr_y.mi_rows - MIW'(1);
         // (window builds: with its first superblock, and lf_feed waits for the others; whole-picture builds may decode tile
         // columns one after the other, so there a band waits for all of its row)
         fc_ok = (fc_next < n_rows) && !hold_fc && ((FRAME_WIN > 0) ? (sbm_row > fc_next || (sbm_row == fc_next && sbm_col != '0))
@@ -704,11 +770,11 @@ module dec_top
     logic [5:0]            fc_n_blk;
     logic                  lf_frame_on;
     always_comb begin
-        lf_frame_on = (lh.level[5:0] != 6'd0) || (lh.level[11:6] != 6'd0);                // 7.14.1
-        fc_lf_on = {lf_frame_on && (lh.level[23:18] != 6'd0), lf_frame_on && (lh.level[17:12] != 6'd0), lf_frame_on};
+        lf_frame_on = (lh_c[0].level[5:0] != 6'd0) || (lh_c[0].level[11:6] != 6'd0);                // 7.14.1
+        fc_lf_on = {lf_frame_on && (lh_c[0].level[23:18] != 6'd0), lf_frame_on && (lh_c[0].level[17:12] != 6'd0), lf_frame_on};
         fc_n_blk = 6'(fc_row_last - fc_row_first + MIW'(1));
         fc_y0[0] = FBY'({fc_row_first, 2'b00});
-        fc_y0[1] = FBY'({fc_row_first >> hdr.ssy, 2'b00});
+        fc_y0[1] = FBY'({fc_row_first >> hdr_y.ssy, 2'b00});
         fc_y0[2] = fc_y0[1];
     end
     // plane 0 reads the store u_mi above; planes 1 and 2 have one each, written by the same requests
@@ -716,7 +782,7 @@ module dec_top
     assign fc_cdr_val[0] = cdr_val; assign fc_lrr_rec[0] = lrr_rec;
     for (genvar p = 1; p < 3; p++) begin : g_mi
         // (the busy flags, the second read and the CDEF index of these two stores are plane 0's: left open)
-        mi_store #(.PL(p), .SUB(FRAME_WIN > 0 ? 1 : 0), .ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst, .dlf_multi(lh.delta_lf_multi),
+        mi_store #(.PL(p), .SUB(FRAME_WIN > 0 ? 1 : 0), .ML2R(MI_ML2R), .LRR(MI_LRR), .ML2C(FBX - 2)) u_mi (.clk, .rst, .dlf_multi(lh_c[p].delta_lf_multi),
             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
             .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd2_row(MIW'(0)), .rd2_col(MIW'(0)), .rd2_skip(),
@@ -729,7 +795,7 @@ module dec_top
     // (the window build is 4:2:0 only: its chroma planes need half the rows and half the columns)
     // (its band row through a register here: it holds still for the whole band, and the read address is formed from it)
     logic [MIW-1:0] rs_row0; logic rs_ssy;
-    always_ff @(posedge clk) begin rs_row0 <= fc_row_first; rs_ssy <= hdr.ssy; end
+    always_ff @(posedge clk) begin rs_row0 <= fc_row_first; rs_ssy <= hdr_y.ssy; end
 `ifndef SYNTHESIS
     logic [15:0] sh_stale; logic sh_lost, sh_coll, sh_late;                          // the comparison below
 `endif
@@ -748,7 +814,7 @@ module dec_top
         .row0(rs_row0), .bk_re, .bk_row, .bk_col, .bk_data, .bk_hold
         , .rc_re(fb_re), .rc_r16(fb_r16), .rc_plane(fb_plane), .rc_x(fb_x), .rc_y(fb_y), .rc_kill(rs_kill), .rc_rdata(rs_rdata), .rc_rdata4(rs_rdata4), .rc_rdata16(rs_rdata16)
 `ifndef SYNTHESIS
-        , .sh_took({u_fc.g_p[2].u_pl.u_feed.issue, u_fc.g_p[1].u_pl.u_feed.issue, u_fc.g_p[0].u_pl.u_feed.issue}), .sh_clr(rst || frame_start), .sh_sb128(hdr.sb128), .sh_be(u_rc.sh_be), .rc_lost(sh_lost), .sh_stale, .sh_coll, .sh_late
+        , .sh_took({u_fc.g_p[2].u_pl.u_feed.issue, u_fc.g_p[1].u_pl.u_feed.issue, u_fc.g_p[0].u_pl.u_feed.issue}), .sh_clr(rst || frame_start), .sh_sb128(hdr_y.sb128), .sh_be(u_rc.sh_be), .rc_lost(sh_lost), .sh_stale, .sh_coll, .sh_late
 `endif
         );
     assign fb_rdata = rs_rdata; assign fb_rdata4 = rs_rdata4; assign fb_rdata16 = rs_rdata16;
@@ -791,7 +857,7 @@ module dec_top
         else begin
             if (ev_valid_rc && ev_pop && ev_kind == 2'd2) sh_cur <= sb_pop_row;
             sh1_v <= fb_re; sh1_k <= (u_rc.sh_kind == 3'd0 && fb_edge && u_el.is_last(fb_plane, fb_y)) ? 3'd1 : u_rc.sh_kind; sh1_be <= u_rc.sh_be; sh1_r16 <= fb_r16; sh1_xp <= fb_x[3:2]; sh1_pl <= fb_plane;
-            sh1_row <= SBW'(fb_y >> ((hdr.sb128 ? 7 : 6) - 32'((fb_plane != 2'd0) && hdr.ssy))); sh1_cur <= sh_cur; sh1_x <= fb_x; sh1_y <= fb_y;
+            sh1_row <= SBW'(fb_y >> ((hdr_y.sb128 ? 7 : 6) - 32'((fb_plane != 2'd0) && hdr_y.ssy))); sh1_cur <= sh_cur; sh1_x <= fb_x; sh1_y <= fb_y;
             sh2_v <= sh1_v; sh2_lost <= sh_lost; sh2_k <= sh1_k; sh2_be <= sh1_be; sh2_r16 <= sh1_r16; sh2_xp <= sh1_xp; sh2_row <= sh1_row; sh2_cur <= sh1_cur; sh2_x <= sh1_x; sh2_y <= sh1_y;
             if (sh1_v) begin
                 if (sh1_k > 3'd5) $fatal(1, "[nofb0] a read of the frame memory by nobody on the list (x %0d y %0d)", sh1_x, sh1_y);
@@ -831,8 +897,8 @@ module dec_top
         end
         if (frame_done) begin
             $display("[nofb0] frame: sb128 %0d ibc %0d %0dx%0d, %0d clocks; chain reads in %0d clocks; writes behind the chain %0d; reads ahead of the row %0d",
-                     hdr.sb128, hdr.allow_intrabc, 32'(hdr.mi_cols) * 4, 32'(hdr.mi_rows) * 4, sh_clk, sh_nbk, sh_nlate, sh_ahead);
-            if (hdr.allow_intrabc)
+                     hdr_y.sb128, hdr_y.allow_intrabc, 32'(hdr_y.mi_cols) * 4, 32'(hdr_y.mi_rows) * 4, sh_clk, sh_nbk, sh_nlate, sh_ahead);
+            if (hdr_y.allow_intrabc)
                 $display("[ibc] since the reset: %0d copies, plane fetches %0d on the chip, %0d DRAM, %0d both; loader: %0d samples in %0d reads; copies' clocks %0d: before it %0d, set-up %0d, waits for ref_fetch %0d, loader %0d, the other one %0d, queue or buffer %0d, last runs %0d, taken %0d, a row not in DRAM yet %0d",
                          u_rc.ib_blk, u_rc.ib_n[0], u_rc.ib_n[1], u_rc.ib_n[2], u_rc.ib_smp, u_rc.ib_rd, u_rc.ib_all, u_rc.ib_st[0], u_rc.ib_st[1], u_rc.ib_st[2], u_rc.ib_st[3], u_rc.ib_st[4], u_rc.ib_st[5], u_rc.ib_st[6], u_rc.ib_st[7], u_rc.ib_st[8]);
             for (int k = 0; k < 6; k++) if (sh_n[k] != 0)
@@ -847,7 +913,7 @@ module dec_top
 `else
     assign bk_hold_c = (u_rs.sh_fault == 5) ? 3'b0 : bk_hold;    // +sh_fault=5: the chain does not give way (the check above must stop it)
 `endif
-    fc_top #(.NBMAX(32), .CW(FCW), .SUB(FRAME_WIN > 0 ? 1 : 0)) u_fc (.clk, .rst, .hdr, .lh, .ch, .lf_on(fc_lf_on), .cdef_on(fc_cdef_on),
+    fc_top #(.NBMAX(32), .CW(FCW), .SUB(FRAME_WIN > 0 ? 1 : 0)) u_fc (.clk, .rst, .hdr(hdr_y), .lh(lh_c), .ch(ch_c), .lf_on(fc_lf_on), .cdef_on(fc_cdef_on),
         .band_start(fc_go), .row0(fc_row_first), .n_blk(fc_n_blk), .first_band(fc_next == SBW'(0)), .last_band(fc_next + SBW'(1) >= n_rows), .lim_all(fc_lim_all), .lim_col(fc_lim_col),
         .busy(fcb_busy), .band_done(fcb_done), .err_ovf(fc_ovf),
         .bk_re, .bk_row, .bk_col, .bk_data, .bk_hold(bk_hold_c),
@@ -913,8 +979,8 @@ module dec_top
         mi_live = 32'(fc_next) << sb_shift;
         mi_live = (mi_live >= 32'd4) ? mi_live - 32'd4 : 32'd0;
         mi_last_b = 32'(mi_blk_r) + 32'(mi_blk_bh4) - 32'd1;
-        mi_last_t = ((32'(mi_tx_row) + 32'(mi_tx_h4)) << ((mi_tx_plane != 2'd0) && hdr.ssy)) - 32'd1;
-        mi_last_c = ((32'(mi_cd_row64) + 32'(hdr.sb128)) << 4) + 32'd15;
+        mi_last_t = ((32'(mi_tx_row) + 32'(mi_tx_h4)) << ((mi_tx_plane != 2'd0) && hdr_y.ssy)) - 32'd1;
+        mi_last_c = ((32'(mi_cd_row64) + 32'(hdr_y.sb128)) << 4) + 32'd15;
     end
     always_ff @(posedge clk) if (!rst && seq_active && fc_next < n_rows) begin
         if (mi_blk_we && mi_last_b >= mi_live + (32'd1 << MI_ML2R)) $fatal(1, "[mi_store] block rows %0d..%0d over live row %0d (ring of %0d)", mi_blk_r, mi_last_b, mi_live, 1 << MI_ML2R);
@@ -933,7 +999,7 @@ module dec_top
         if (last - int'(mi_live) + 1 > mi_deep_w) mi_deep_w <= last - int'(mi_live) + 1;
     endtask
     task automatic mi_reads(input int r);
-        if (r < int'(hdr.mi_rows)) begin
+        if (r < int'(hdr_y.mi_rows)) begin
             if (mi_tag[r % (1 << MI_ML2R)] > r) $fatal(1, "[mi_store] row %0d read, its place holds row %0d (ring of %0d)", r, mi_tag[r % (1 << MI_ML2R)], 1 << MI_ML2R);
             if (mi_top - r + 1 > mi_deep_r) mi_deep_r <= mi_top - r + 1;
         end
@@ -946,15 +1012,15 @@ module dec_top
         end else if (seq_active) begin
             if (mi_blk_we) mi_wrote(int'(mi_blk_r), int'(mi_last_b));
             if (mi_cd_clr || mi_cd_we) begin
-                for (int u = int'(mi_cd_row64); u <= int'(mi_cd_row64) + int'(hdr.sb128); u++) mi_ctag[u % (1 << (MI_ML2R - 4))] <= u;
+                for (int u = int'(mi_cd_row64); u <= int'(mi_cd_row64) + int'(hdr_y.sb128); u++) mi_ctag[u % (1 << (MI_ML2R - 4))] <= u;
                 if (int'(mi_last_c) - int'(mi_live) + 1 > mi_deep_w) mi_deep_w <= int'(mi_last_c) - int'(mi_live) + 1;
             end
             if (fcb_busy) begin
-                if ((int'(fc_cdr_row64[0]) << 4) < int'(hdr.mi_rows) && mi_ctag[int'(fc_cdr_row64[0]) % (1 << (MI_ML2R - 4))] > int'(fc_cdr_row64[0]))
+                if ((int'(fc_cdr_row64[0]) << 4) < int'(hdr_y.mi_rows) && mi_ctag[int'(fc_cdr_row64[0]) % (1 << (MI_ML2R - 4))] > int'(fc_cdr_row64[0]))
                     $fatal(1, "[mi_store] cdef_idx unit row %0d read, its place holds unit row %0d (ring of %0d rows)", fc_cdr_row64[0], mi_ctag[int'(fc_cdr_row64[0]) % (1 << (MI_ML2R - 4))], 1 << MI_ML2R);
-                for (int p = 0; p < (hdr.mono ? 1 : 3); p++) begin
+                for (int p = 0; p < (hdr_y.mono ? 1 : 3); p++) begin
                     mi_reads(int'(fc_rd_row[p]));
-                    mi_reads(int'(fc_txr_row[p]) << ((p != 0 && hdr.ssy) ? 1 : 0));
+                    mi_reads(int'(fc_txr_row[p]) << ((p != 0 && hdr_y.ssy) ? 1 : 0));
                 end
                 mi_reads(int'(fc_rd2_row[0]));
             end
@@ -970,8 +1036,8 @@ module dec_top
         if (flush_done) $display("[win] t=%0t flush_done (flushed_cnt -> %0d)", $time, flushed_cnt + 1);
         if (frame_done) $display("[win] t=%0t frame_done rel_next %0d rel_upto %0d", $time, rel_next, rel_upto);
         if (frame_start) $display("[win] t=%0t frame_start n_rows %0d", $time, n_rows);
-        if (fc_go) $display("[win] t=%0t band start row %0d MI rows %0d..%0d (hdr.mi_rows %0d, tile_busy %0d rc_busy %0d marker %0d/%0d, last recon fb0 write t=%0t)", $time, fc_next,
-                            fc_row_first, fc_row_last, hdr.mi_rows, tile_busy, rc_busy, sbm_row, sbm_col, trace_last_rc_w);
+        if (fc_go) $display("[win] t=%0t band start row %0d MI rows %0d..%0d (hdr_y.mi_rows %0d, tile_busy %0d rc_busy %0d marker %0d/%0d, last recon fb0 write t=%0t)", $time, fc_next,
+                            fc_row_first, fc_row_last, hdr_y.mi_rows, tile_busy, rc_busy, sbm_row, sbm_col, trace_last_rc_w);
         if (tile_done) $display("[win] t=%0t tile_done (rc_busy %0d, last recon fb0 write t=%0t)", $time, rc_busy, trace_last_rc_w);
         if (sb_pop) $display("[win] t=%0t sb_pop row %0d", $time, sb_pop_row);
         if (hold_rc && !rc_busy && ev_pop) $display("[win] t=%0t hold row %0d (flushed %0d)", $time, sb_pop_row, flushed_cnt);
@@ -995,7 +1061,7 @@ module dec_top
             if (fc_pend && fc_done) begin
                 rate_bands <= rate_bands + 1;
                 $display("[rate] t=%0t band %0d: %0d clocks, %0d x %0d luma samples", $time, fc_next, rate_band_t + 1,
-                         32'(hdr.mi_cols) * 4, (32'(fc_row_last) - 32'(fc_row_first) + 1) * 4);
+                         32'(hdr_y.mi_cols) * 4, (32'(fc_row_last) - 32'(fc_row_first) + 1) * 4);
             end
         end
         if (frame_done) $display("[rate] t=%0t frame: %0d clocks; chain busy %0d in %0d bands, waiting for a decoded row %0d, held by fb2 %0d; reconstruction held by the row store %0d",
@@ -1029,7 +1095,7 @@ module dec_top
     // only with its last segments on their way into fb2's memories
     // Between frames too: after a soft reset no flush answers (dec_host gives the row up, AV1-21; dec_host_bad_abort).
     function automatic int fb2_row(input logic chroma, input logic [FBY-1:0] y);          // the superblock row of a plane's line
-        return 32'(y) >> (5 + 32'(!(chroma && hdr.ssy)) + 32'(hdr.sb128));
+        return 32'(y) >> (5 + 32'(!(chroma && hdr_y.ssy)) + 32'(hdr_y.sb128));
     endfunction
     always_ff @(posedge clk) if (!rst && !frame_start) begin
         if (flush_done && flushed_cnt >= rel_next) $fatal(1, "dec_top: flush %0d done with %0d rows released", 32'(flushed_cnt) + 1, rel_next);

@@ -143,6 +143,7 @@ if [ "$target" = decoder ]; then
   # TPE=2 since 2026-12-25, as the card image since u250-k8b29m90-32dbc94; the runs before it have no TPE here and are
   # TPE = 1 (chip.csv's last column)
   params=(FBX=12 FBY=12 ITX_LANES=2 ITX_UNROLL=1 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 SB128=1 TE=4 TPE=2 REF_RING=16 HW8=2 RCH2=1 PK10=1)
+  params+=(REG_COPIES=1)     # the chip's alone, not the card image's (tools/chip_params.py reads the line above): the parts keep the frame registers themselves (K60-277)
 else
   top=$target; params=()
 fi

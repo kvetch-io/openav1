@@ -86,5 +86,5 @@ module fc_top_tb_top
     end endgenerate
     // +bk_rand: the block copy loader's bank conflicts at random, a third of the clocks a plane: a request in them is not taken and must come again
     always_ff @(posedge clk) for (int p = 0; p < 3; p++) bk_hold[p] <= !rst && (bk_rand != 0) && ($urandom_range(2) == 0);
-    fc_top #(.NBMAX(NBMAX), .CW(CW)) u_fc (.*, .lim_all(1'b1), .lim_col('0));
+    fc_top #(.NBMAX(NBMAX), .CW(CW)) u_fc (.*, .lh({3{lh}}), .ch({3{ch}}), .lim_all(1'b1), .lim_col('0));
 endmodule

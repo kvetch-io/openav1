@@ -97,7 +97,9 @@ class Host(B.Host):
                 self.gap += b == (0, 0, 1) and not any(int(s.value) for s in (self.dut.fs_active, self.dut.fs_pend, self.dut.sv_pend))
                 taken = bool(int(self.dut.go_frame.value))
                 self.starts.append((taken, 0 if any(b) else idle, b))
-                if taken != (not any(b) and idle >= 1):
+                # it is decided where the write goes on the register bus, three clocks before its pulse, on a register of the three (K60-277):
+                # exactly from the fourth clock of rest on it is taken. A host that has read rest in STATUS always comes later than that
+                if taken != (not any(b) and idle >= 4):
                     self.bad(f"START {'taken' if taken else 'refused'} with frame, flush, sideband busy {b}, idle for {idle} clocks")
 
     def bad(self, what):
@@ -522,9 +524,10 @@ async def start_clock(dut):
         assert took == sorted(took) and took[0] is False and took[-1] is True, f"{kind}: taken {took}"
         dut._log.info(f"{kind}: {length} clocks, START refused {took.count(False)} times and then taken {took.count(True)} times")
     gaps = [i for t, i, b in host.starts if t]
-    last = sum(1 for t, i, b in host.starts if not t and not any(b))
+    shut = [i for t, i, b in host.starts if not t and not any(b)]
+    last = [shut.count(i) for i in range(4)]
     assert not mem.errors, f"AXI protocol errors: {mem.errors[:4]}"
     assert not host.found, f"{len(host.found)} findings, first: {host.found[0]}"
-    assert last >= 3 and gaps.count(1) >= 3, f"the clock behind the last busy one: {last}, the next: {gaps.count(1)}"
+    assert min(last) >= 3 and gaps.count(4) >= 3, f"refused in the four clocks behind the last busy one: {last}, taken in the next: {gaps.count(4)}"
     assert host.gap >= 3, f"STARTs between two sideband rows: {host.gap}"
-    dut._log.info(f"OK: {{start_clock: {out}, between two sideband rows {host.gap}, first clock refused {last}, next clock taken {gaps.count(1)}}}")
+    dut._log.info(f"OK: {{start_clock: {out}, between two sideband rows {host.gap}, first four clocks refused {last}, next clock taken {gaps.count(4)}}}")

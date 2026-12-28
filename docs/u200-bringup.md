@@ -119,7 +119,7 @@ flow takes the card as an argument since then: `build.sh --card`, `program.sh --
    programmed: the FPGA keeps its configuration across a warm reboot as long as power stays on.
 3. `lspci -d 10ee: -vv`: expect device `a710`, `LnkSta: Speed 8GT/s, Width x16`, BAR0 1 MB. Then `modprobe xdma`,
    `ls /dev/xdma0_*`, and the first register read: `reg_rw /dev/xdma0_user 0 w` must print `0xa71d0001` (the ID),
-   offset 4 the CFG word (FBX 11, FBY 11, lanes 2, URAM 1). Through JTAG instead: in the hardware manager,
+   offset 4 the CFG word (rtl/dec_host.sv has its fields; FBX, bits 22:16, 11, FBY 11, lanes 2, URAM 1). Through JTAG instead: in the hardware manager,
    `create_hw_axi_txn rd [get_hw_axis hw_axi_1] -type read -address 0 -len 2; run_hw_axi rd`.
 4. DDR4: `reg_rw /dev/xdma0_user 0x10000 w` and the ECC status words (PG150) say whether calibration passed
    (`init_calib_complete` is also an ILA-free check: the smartconnect holds any DMA to the bank until it does, so a

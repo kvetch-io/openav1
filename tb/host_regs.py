@@ -294,6 +294,7 @@ STRIDE_MULT = int(os.environ.get("TS_STRIDE_MULT") or 0)
 PK_SAMPLES = 51
 PK10_BUILD = bool(int(os.environ.get("PK10", "0")))
 CFG_PK10 = 1 << 3
+CFG_WRITE_ONLY = 1 << 23                   # the headers and the like cannot be read back (dec_host REG_COPIES, the chip; K60-277); FBX is [22:16]
 CFG_GUARDS = 1 << 2                        # with bit 31: the address window for tile bytes and ERR bit 12 are there
 TILE_WIN_ALL = (0, (1 << 28) - 1)
 R_TILE_WIN = 0x880                         # first page, last page (address bits 39:12), {lock, on}
@@ -699,6 +700,7 @@ class HostDecoder:
 
     # -- primitives (TS_REG_LOG=<file>: every register write and read as "w addr value" / "r addr value" lines, so a
     # simulation twin and a board run of the same stream can be diffed; the bulk backend's traffic is not logged)
+    write_only = False                           # CFG bit 23, set by identify()
     _reg_log = open(os.environ["TS_REG_LOG"], "w") if os.environ.get("TS_REG_LOG") else None
 
     def wr(self, a, v):
@@ -706,7 +708,13 @@ class HostDecoder:
         self.stats["writes"] += 1
         if self._reg_log: self._reg_log.write(f"w {a:03x} {v & 0xFFFFFFFF:08x}\n")
 
+    def readable(self, a):
+        """In a WRITE_ONLY build (CFG bit 23, the chip) the registers only the decoder's parts use read 0: a read of one is a mistake here."""
+        if self.write_only and (0x080 <= a < 0x180 or 0x200 <= a < 0x320 or a in (R_LANE_ORDER, R_REF_SLOT, R_REF_CFG) or 0x060 <= a < 0x080):
+            raise HostError(f"0x{a:03x} cannot be read back in this build (CFG bit 23)")
+
     def rd(self, a):
+        self.readable(a)
         self.stats["reads"] += 1
         v = self.r.rd(a)
         if self._reg_log: self._reg_log.write(f"r {a:03x} {v & 0xFFFFFFFF:08x}\n")
@@ -791,6 +799,7 @@ class HostDecoder:
         return seq
 
     def poll(self, a, mask, value, what):
+        self.readable(a)
         if self.fast is not None:
             v = self.fast.poll(a, mask, value, self.poll_timeout)
             self.stats["reads"] += 1
@@ -812,8 +821,9 @@ class HostDecoder:
         cfg = self.rd(R_CFG)
         if not cfg & CFG_TILE_RD:
             raise HostError(f"CFG reads 0x{cfg:08x}: this image takes its tile bytes through registers (batch 33 and older); drive it with the host software of its own commit")
-        self.geom = dict(fbx=cfg >> 16 & 0xFF, fby=cfg >> 8 & 0xFF, lanes=cfg >> 4 & 0xF, uram=cfg & 1, sb128=bool(cfg >> 1 & 1),
+        self.geom = dict(fbx=cfg >> 16 & 0x7F, fby=cfg >> 8 & 0xFF, lanes=cfg >> 4 & 0xF, uram=cfg & 1, sb128=bool(cfg >> 1 & 1),
                          te=max(1, cfg >> 24 & 0xF), tpe=(cfg >> 28 & 7) + 1, pk10=bool(cfg & CFG_PK10))
+        self.write_only = bool(cfg & CFG_WRITE_ONLY)
         global PK10_BUILD
         PK10_BUILD = self.geom["pk10"]               # the layout, the DMA / REF format bits and the read-back follow the build
         return self.geom

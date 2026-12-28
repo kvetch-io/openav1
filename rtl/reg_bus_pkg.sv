@@ -17,6 +17,7 @@ package reg_bus_pkg;
                            K_CUR  = 'h040,              // the current picture's planes and format (intra block copy)
                            K_MF   = 'h080,              // the motion-field projection's sources and distances
                            K_LANE = 'h100;              // the lanes' columns, order and mask, n_tile_cols
+    localparam int K_DST = 'h200;                       // the motion field's distances alone (MF_DST), which the engines read: also in K_MF
 
     typedef struct packed {
         hdr_t          hdr;
@@ -43,6 +44,42 @@ package reg_bus_pkg;
         logic [5:0]    n_tile_cols;
     } reg_vals_t;
 
+    // gm_params as the syntax can make them, 14 bits of 24 (15 for the two diagonal elements, which stand around 1.0, or are 0 in an intra frame's
+    // cleared header). AV1 specification 5.9.25 (read_global_param): decode_signed_subexp_with_ref gives -4096 .. 4096 (mx = 1 << GM_ABS_ALPHA_BITS =
+    // GM_ABS_TRANS_BITS = 12), shifted left by 1 for elements 2 .. 5, plus 1 << 16 for 2 and 5, by 10 for elements 0 and 1 (by 13 or 14 with 9 or 8 bits when the type is
+    // TRANSLATION: also multiples of 1 << 10 below 1 << 22); ROTZOOM copies element 3 negated and element 2. The bits left out are constants or copies
+    // of a kept one; reg_gm gives a value back as it was when the syntax can have made it.
+    function automatic logic [1007:0] reg_gm(input logic [1007:0] g);
+        logic [1007:0] o; logic [23:0] x;
+        for (int i = 0; i < 42; i++) begin
+            x = g[24 * i +: 24];
+            case (i % 6)
+                0, 1:    o[24 * i +: 24] = {x[23:10], 10'd0};
+                2, 5:    o[24 * i +: 24] = {7'd0, x[16], x[14], x[14:1], 1'b0};
+                default: o[24 * i +: 24] = {{9{x[14]}}, x[14:1], 1'b0};
+            endcase
+        end
+        return o;
+    endfunction
+
+    // LH and CH as the filter chain of plane p reads them (rtl/lf_edge.sv, rtl/cdef_str.sv; tools/prove_reg_small.sh proves that neither sees the
+    // difference). Of the four loop-filter segment features luma takes the first two (vertical, horizontal), a chroma plane its own one, as it does of the
+    // levels; plane 0's copy keeps all four levels, because dec_top makes fc_lf_on from them. CDEF: the plane's own strengths. p < 0: all of it.
+    function automatic lf_hdr_t reg_lh(input lf_hdr_t h, input int p);
+        reg_lh = h;
+        if (p >= 0)
+            for (int i = 0; i < 4; i++)
+                if (p == 0 ? i > 1 : i != p + 1) begin
+                    reg_lh.seg_lf_en[8 * i +: 8] = '0; reg_lh.seg_lf_data[56 * i +: 56] = '0;
+                    if (p != 0) reg_lh.level[6 * i +: 6] = '0;
+                end
+    endfunction
+    function automatic cdef_hdr_t reg_ch(input cdef_hdr_t h, input int p);
+        reg_ch = h;
+        if (p == 0) reg_ch.uv_str = '0;
+        if (p > 0)  reg_ch.y_str = '0;
+    endfunction
+
     // the groups in k, everything else 0: the registers behind a 0 have no reader and are not built
     function automatic reg_vals_t reg_keep(input reg_vals_t r, input int k);
         reg_vals_t v;
@@ -58,6 +95,7 @@ package reg_bus_pkg;
             v.mf_nsrc = r.mf_nsrc; v.mf_src_base = r.mf_src_base; v.mf_src_rowb = r.mf_src_rowb; v.mf_src_sign = r.mf_src_sign;
             v.mf_src_tocur = r.mf_src_tocur; v.mf_src_off = r.mf_src_off; v.mf_dst_dist = r.mf_dst_dist;
         end
+        if ((k & K_DST) != 0) v.mf_dst_dist = r.mf_dst_dist;
         if ((k & K_LANE) != 0) begin v.eng_mask = r.eng_mask; v.col_start = r.col_start; v.col_end = r.col_end; v.lane_order = r.lane_order; v.n_tile_cols = r.n_tile_cols; end
         return v;
     endfunction

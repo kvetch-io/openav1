@@ -623,7 +623,7 @@ async def dec_host_inter_vs_model(dut):
     ident = await ax.read(R_ID, expect=0xA71D0001)
     assert ident == 0xA71D0001, f"ID register reads 0x{ident:08x}"
     cfg = await ax.read(R_CFG)
-    dut._log.info(f"dec_host ID 0x{ident:08x} CFG 0x{cfg:08x}: FBX {cfg >> 16 & 0xFF} FBY {cfg >> 8 & 0xFF} lanes {cfg >> 4 & 0xF} uram {cfg & 1}")
+    dut._log.info(f"dec_host ID 0x{ident:08x} CFG 0x{cfg:08x}: FBX {cfg >> 16 & 0x7F} FBY {cfg >> 8 & 0xFF} lanes {cfg >> 4 & 0xF} uram {cfg & 1}")
     stats = dict(frames=0, inter_frames=0, model_only=0, tiles=0, bytes=0, pixels=0, ref_loads=0, stage="lr")
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     warp_needs = {e.partition(":")[0]: [int(v) for v in e.partition(":")[2].split("/")] for e in filter(None, os.environ.get("TS_NEED_WARP", "").split(","))}

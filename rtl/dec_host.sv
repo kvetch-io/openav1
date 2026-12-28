@@ -5,7 +5,9 @@
 // decoder clock; the PS side's own clock domain crossing is in its interconnect). Register map (byte offsets,
 // 32-bit words; the words of a wide field are little-endian: word 0 = bits 31:0):
 //   0x000 ID        R   32'hA71D_0001
-//   0x004 CFG       R   {TILE_RD, TPE - 1 [2:0], TE[3:0], FBX[7:0], FBY[7:0], ITX_LANES[3:0], PK10, GUARDS, SB128, FRAME_URAM}
+//   0x004 CFG       R   {TILE_RD, TPE - 1 [2:0], TE[3:0], WRITE_ONLY, FBX[6:0], FBY[7:0], ITX_LANES[3:0], PK10, GUARDS, SB128, FRAME_URAM}
+//                       (bit 23, WRITE_ONLY: a build with REG_COPIES, the chip: the registers only the parts of the decoder use read 0: the headers 0x080 .. 0x17C
+//                       and 0x200 .. 0x2FC, REF_SLOT, REF_CFG, the lanes' columns and LANE_ORDER; K60-277. The reference table 0x400 .. 0x5FC reads 0 in every build)
 //                       (bit 3: the build reads packed 10-bit reference pictures, REF_CFG bit 1; docs/packed-ref.md)
 //                       (bit 31: the decoder reads the tiles' bytes from DRAM itself, 0x800 on; images without it, until batch 33, took them
 //                       through registers and need the host software of their time. Bit 2, with bit 31: the address window
@@ -138,6 +140,7 @@ module dec_host
     parameter int TPE = 1,                   // tile columns an engine can take in turn, 1 or 2 (dec_top TPE; CFG[31:28] + 1)
     parameter int FL_RDSTALL = 0,            // simulation only: the row flush's reads of the final picture are refused in n of 16 clocks, as a memory with
                                              // one port for both sides would (nothing in the decoder refuses one today; K60-263)
+    parameter int REG_COPIES = 0,            // 1: the parts of the decoder take the frame registers from copies on the register bus (dec_top REG_COPIES; the chip)
     parameter int PK10 = 0,                  // 1: packed 10-bit reference pictures (dec_top PK10, docs/packed-ref.md, K60-164; CFG bit 3)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)
     parameter int REF_CACHE = 0,             // KB of line cache in front of each reference fetch's read port (rtl/ref_cache.sv, K60-281; needs RCH2 = 1); 0: none
@@ -364,14 +367,16 @@ module dec_host
     logic              early;                                // the last frame start came too early, this clock's included
     logic [13:0]       err;                                  // ERR: held from the frame start on
     logic              go_tile, go_save;
+    // Both are decided where the write goes on the bus (reg_bus_src): st_fmt and st_open are what it saw, start is the word as written
+    logic              st_fmt, st_open;
     always_ff @(posedge clk) begin
         fmt_bad <= (hdr.bit_depth != 4'd8) && (hdr.bit_depth != 4'd10);
-        if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= fmt_bad || early;
+        if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= st_fmt || early;
     end
-    assign early = start[1] ? prev_open : err[13];
-    assign go_tile = start[0] && !fmt_bad && !early;
-    assign go_frame = start[1] && !fmt_bad && !early;
-    assign go_save = start[7] && !fmt_bad;
+    assign early = start[1] ? st_open : err[13];
+    assign go_tile = start[0] && !st_fmt && !early;
+    assign go_frame = start[1] && !st_fmt && !early;
+    assign go_save = start[7] && !st_fmt;
     logic              tile_busy, tile_done_lvl;
     logic [6:0]        dec_err;                              // dec_top's causes as they are
     logic              dec_pad;                              // a tile's bytes ran out
@@ -427,11 +432,12 @@ module dec_host
     logic [55:0]    mf_dst_dist;
     logic [215:0]   cur_planes;                              // the current picture's flush layout for intra block copy
     logic           fmt16;                                  // DMA_CFG bit 0, declared ahead of the core instance that takes it (cur_fmt16)
+    reg_bus_pkg::reg_bus_t reg_bus;                        // the register writes on their way to the parts (u_src)
     logic           pk10;                                   // DMA_CFG bit 1 with bit 0 in a PK10 build: the flush is packed (cur_pk10)
     logic [1727:0]  ref_planes;
     logic [255:0]   ref_dims, ref_scales;
-    dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_dec (
-        .clk, .rst, .hdr, .ihdr, .rh, .lh, .ch,
+    dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .REG_COPIES(REG_COPIES), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_dec (
+        .clk, .rst, .reg_bus, .hdr, .ihdr, .rh, .lh, .ch,
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_grp, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_grp(sv_busy ? sv_rb_grp : def_grp), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
         .ld_start(start[6]), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err,
@@ -676,14 +682,14 @@ module dec_host
     logic [9:0]  err_in, err_was;
     logic        err10_next;                                  // an access between two frames was wrong: the next frame's error
     logic        clr;                                         // a frame start that is not too early
-    assign clr = start[1] && !prev_open;
+    assign clr = start[1] && !st_open;
     assign err_in = {sv_err, fs_err, dma_err, dec_err};
     assign treg_ev = tr_err || tr_bad || (tw_sel && !tw_we);
     always_ff @(posedge clk) begin
         prev_open  <= aresetn && (frame_busy || dma_pend || fs_busy);
         err_was    <= rst ? '0 : err_in;
         err[9:0]   <= rst ? '0 : (clr ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060)))
-                                 | {start[7] && fmt_bad, 6'd0, (start[0] || start[1]) && fmt_bad, 2'd0};   // a refusal counts each time: sv_err may still be up from the one before
+                                 | {start[7] && st_fmt, 6'd0, (start[0] || start[1]) && st_fmt, 2'd0};   // a refusal counts each time: sv_err may still be up from the one before
         err[10]    <= !rst && (treg_ev || (clr ? err10_next : err[10]));
         err[11]    <= !rst && (tr_berr || (err[11] && !clr));
         err[12]    <= !rst && (dec_pad || (err[12] && !clr));
@@ -694,20 +700,29 @@ module dec_host
     // ---------------------------------------------------------------- AXI4-Lite slave
     logic        aw_v, w_v, ar_v;
     logic [11:0] aw_a, ar_a;
-    logic [31:0] w_d;
-    logic [3:0]  w_s;
+    logic [31:0] ax_d, w_d;                                  // the write as it arrived; the one done in this clock
+    logic [3:0]  ax_s, w_s;
+    logic        take, bus_idle;                             // the write goes on the bus; none is on the way
     logic        do_write, do_read;
     assign s_axi_awready = !aw_v;
     assign s_axi_wready  = !w_v;
     assign s_axi_arready = !ar_v && !s_axi_rvalid;
     assign s_axi_bresp   = 2'b00;
     assign s_axi_rresp   = 2'b00;
-    assign do_write = aw_v && w_v && !s_axi_bvalid && !hs_busy;
+    // Every write passes the register bus, dec_host's own registers take theirs from its end: do_write, wi, w_d and w_s are the write two
+    // clocks after take, in the clock in which every part does it (reg_bus_src, reg_tap)
+    reg_bus_pkg::reg_bus_t reg_q;
+    logic [7:0]  sq_raw; logic sq_fmt, sq_open;
+    reg_bus_src u_src (.clk, .aresetn, .req(aw_v && w_v && !s_axi_bvalid), .a(aw_a[11:2]), .d(ax_d), .be(ax_s), .take, .hs_busy, .fmt_bad, .prev_open, .closed(err[13]),
+        .bus(reg_bus), .q(reg_q), .st_raw(sq_raw), .st_fmt(sq_fmt), .st_open(sq_open), .idle(bus_idle));
+    assign do_write = reg_q.v;
+    assign w_d = reg_q.d;
+    assign w_s = reg_q.be;
     logic [9:0] wi, ri;                                      // word index
     logic [2:0] mfs;                                         // the projection source a 0x740 + 0x20 s write addresses
     assign mfs = wi[5:3] - 3'd2;
-    assign do_read  = ar_v && !hs_busy;
-    assign wi = aw_a[11:2];
+    assign do_read  = ar_v && !hs_busy && bus_idle;
+    assign wi = reg_q.a;
     assign tr_we  = do_write && wi[9:5] == 5'b10000 && int'(wi[4:2]) < NL && wi[1:0] != 2'd3 && w_s == 4'hF;   // 0x800 + 0x10 l
     assign tr_bad = do_write && wi[9:5] == 5'b10000 && w_s != 4'hF;
     assign tw_sel = do_write && wi[9:2] == 8'h88 && wi[1:0] != 2'd3;                                             // 0x880 .. 0x888
@@ -721,6 +736,10 @@ module dec_host
         endcase
     end
     assign ri = ar_a[11:2];
+    // REG_COPIES: nobody but the host would read these here, and without that they are not built (in simulation the copies are compared with them)
+    logic gone;
+    assign gone = (REG_COPIES != 0) && ((ri >= 10'h020 && ri < 10'h060) || ri[9:6] == 4'h2 || ri == 10'h180 || ri == 10'h181 || ri == 10'h0D0
+                                        || (NL > 1 && int'(ri) >= COL_W && int'(ri) < COL_W + NL));
     tile_fetch #(.NL(NL), .BUFW(TILE_BUFW)) u_tf (.clk, .rst, .w_en(tr_we), .w_lane((NL > 1) ? wi[2 +: LW] : '0), .w_word(wi[1:0]), .w_data(w_d),
         .start(go_tile), .lane_en((NL > 1 && eng_mask_r != '0) ? eng_mask_r : NL'(1)), .row_done, .win_on, .win_lo, .win_hi, .reg_ok(tr_ok), .owed(tr_owed), .err_reg(tr_err), .err_rd(tr_berr),
         .in_data, .in_valid, .in_ready, .in_eos, .araddr(tb_araddr), .arlen(tb_arlen), .arvalid(tb_arvalid), .arready(tb_arready),
@@ -737,7 +756,7 @@ module dec_host
             for (int i = 0; i < 8; i++) def_w[i] <= '0;
             for (int i = 0; i < 16; i++) begin hdr_w[i] <= '0; rh_w[i] <= '0; lh_w[i] <= '0; ch_w[i] <= '0; end
             for (int i = 0; i < 64; i++) ih_w[i] <= '0;
-            start <= '0; hs_run <= 1'b0; hs_rb <= 1'b0; hs_g <= '0; rb_l1 <= 1'b0; rb_l2 <= 1'b0; rb_g1 <= '0; rb_g2 <= '0;
+            start <= '0; st_fmt <= 1'b0; st_open <= 1'b0; hs_run <= 1'b0; hs_rb <= 1'b0; hs_g <= '0; rb_l1 <= 1'b0; rb_l2 <= 1'b0; rb_g1 <= '0; rb_g2 <= '0;
             dma_cfg <= '0;
             fs_cfg <= '0; fs_mv_base <= '0; fs_seg_base <= '0; fs_mv_rowb <= '0; fs_seg_rowb <= '0; perf_sel <= 7'd0;
             ld_cfg_r <= '0; ld_seg_base <= '0; ld_seg_rowb <= '0; ld_cdf_base <= '0; sv_cdf_base <= '0; sv_eng <= '0;
@@ -764,13 +783,13 @@ module dec_host
                     end
                 endcase
             if (s_axi_awvalid && s_axi_awready) begin aw_a <= s_axi_awaddr; aw_v <= 1'b1; end
-            if (s_axi_wvalid && s_axi_wready) begin w_d <= s_axi_wdata; w_s <= s_axi_wstrb; w_v <= 1'b1; end
+            if (s_axi_wvalid && s_axi_wready) begin ax_d <= s_axi_wdata; ax_s <= s_axi_wstrb; w_v <= 1'b1; end
             if (s_axi_bvalid && s_axi_bready) s_axi_bvalid <= 1'b0;
+            if (take) begin aw_v <= 1'b0; w_v <= 1'b0; s_axi_bvalid <= 1'b1; end
             if (do_write) begin
-                aw_v <= 1'b0; w_v <= 1'b0; s_axi_bvalid <= 1'b1;
                 case (wi)
                     10'h002: ctrl <= strb(ctrl, w_d, w_s);
-                    10'h003: start <= w_d[7:0];
+                    10'h003: begin start <= sq_raw; st_fmt <= sq_fmt; st_open <= sq_open; end
                     10'h00B: begin def_addr_r <= cdf_row_of(w_d[CDF_AW-1:0]); hs_run <= 1'b1; hs_rb <= w_d[31]; hs_g <= '0; end
                     10'h00E: eng_mask_r <= w_d[NL-1:0];
                     default: ;
@@ -856,7 +875,8 @@ module dec_host
             if (s_axi_rvalid && s_axi_rready) s_axi_rvalid <= 1'b0;
             if (do_read) begin
                 ar_v <= 1'b0; s_axi_rvalid <= 1'b1;
-                if (NL > 1 && int'(ri) >= COL_W && int'(ri) < COL_W + NL) begin              // 0x060 / 0x300 + 4e: lane e's columns
+                if (gone) s_axi_rdata <= 32'd0;
+                else if (NL > 1 && int'(ri) >= COL_W && int'(ri) < COL_W + NL) begin              // 0x060 / 0x300 + 4e: lane e's columns
                     for (int e = 0; e < NL; e++)                                                   // constant slices (see the writes)
                         if (int'(ri) == COL_W + e)
                             s_axi_rdata <= {3'd0, col_end_r[e * MIW +: MIW], 3'd0, col_start_r[e * MIW +: MIW]};
@@ -866,7 +886,7 @@ module dec_host
                 case (ri)
                     10'h000: s_axi_rdata <= 32'hA71D_0001;
                     10'h00E: s_axi_rdata <= 32'(eng_mask_r);
-                    10'h001: s_axi_rdata <= {1'b1, 3'(TPE - 1), 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 31: reads the tiles' bytes itself; bit 2: window, ERR bit 12; bit 3: packed 10-bit references
+                    10'h001: s_axi_rdata <= {1'b1, 3'(TPE - 1), 4'(TE), 1'(REG_COPIES != 0), 7'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 31: reads the tiles' bytes itself; bit 2: window, ERR bit 12; bit 3: packed 10-bit references
                     10'h002: s_axi_rdata <= ctrl;
                     10'h004: s_axi_rdata <= {26'd0, tr_owed || ls_drain,
                                              frame_done_lvl || refused, frame_busy, |err[6:0] || |err[13:11], tile_done_lvl || refused, tile_busy};
@@ -924,7 +944,13 @@ module dec_host
         end
     end
 `ifndef SYNTHESIS
-    // prev_open is a clock late: nothing may have begun in that clock (K60-280)
+    // every part starts what dec_host starts (K60-277): the bits that went over the bus are the ones that count here
+    logic [7:0] sent;
+    always_ff @(posedge clk) begin
+        sent <= (aresetn && do_write && wi == 10'h003) ? w_d[7:0] : 8'd0;
+        if (aresetn && sent != {go_save, start[6], 4'd0, go_frame, go_tile}) $fatal(1, "dec_host: starts %b on the bus, %b here", sent, {go_save, start[6], 4'd0, go_frame, go_tile});
+    end
+    // prev_open is some clocks old when a start is decided: nothing may have begun since (K60-280)
     always_ff @(posedge clk) if (!rst && go_frame && (frame_busy || dma_pend || fs_busy))
         $fatal(1, "dec_host: a frame starts on the one before (busy: frame %b, flush %b, frame state %b)", frame_busy, dma_pend, fs_busy);
     int fl_rd_stalls;                                        // clocks a read of the row flush was refused, this frame (TS_FLUSH_SLOW)
@@ -940,6 +966,7 @@ module dec_host
         if (!rst && lanes_wr && (row_run || start[0])) $fatal(1, "dec_host: write to 0x%03h (%08h) while a tile row runs", {wi, 2'b00}, w_d);
         if (!rst && start[0] && lanes_wr_q) $fatal(1, "dec_host: tile start one clock after a write to the lanes' registers");
     end
+    initial if (FBX > 127) $fatal(1, "dec_host: FBX %0d does not fit CFG [22:16]", FBX);
     initial if (NL > 8) $fatal(1, "dec_host: %0d lanes, the register map has room for 8", NL);
     // The AXI masters' rules (AV1-22): what is offered stays, unchanged, until it is taken, and no burst crosses 4 KB.
     // Channels: 0-2 m_axi aw, w, ar; 3-5 m_rf_axi aw, w, ar; 6 m_rf2_axi ar. A soft reset (CTRL bit 0) is
