@@ -103,9 +103,10 @@ async def run_block(dut, w, h, roff, dc_only):
 
 def gen_case(rng):
     # three in ten blocks are aimed (AV1-30): small ones with upsampled edges, whose entries -2 and -1 only a few pixels read, and the DC of
-    # both edges of a 2:1 or 4:1 block at values up to the largest, which is the only use of the upper bits of the two divisions
-    aim = rng.choice(["up", "up", "dc"]) if rng.random() < 0.3 else None
-    log2w, log2h = (rng.randint(2, 3), rng.randint(2, 3)) if aim == "up" else (rng.randint(2, 6), rng.randint(2, 6))
+    # both edges of a 2:1 or 4:1 block at values up to the largest, which is the only use of the upper bits of the two divisions. One in fifty is
+    # 64x64 with an angle that reads past a side: the only edge of 129 samples to filter, the one that needs the top bit of the filter's length
+    aim = rng.choice(["up", "up", "dc"]) if rng.random() < 0.3 else "long" if rng.random() < 0.03 else None
+    log2w, log2h = (rng.randint(2, 3), rng.randint(2, 3)) if aim == "up" else (6, 6) if aim == "long" else (rng.randint(2, 6), rng.randint(2, 6))
     while abs(log2w - log2h) > 2 or (aim == "dc" and log2w == log2h):
         log2h = rng.randint(2, 6)
     w, h = 1 << log2w, 1 << log2h
@@ -139,6 +140,10 @@ def gen_case(rng):
         use_fi, mode, delta, have_left, have_above = False, 0, 0, 1, 1
         lo = rng.randint(0, mx)
         above = [rng.randint(lo, mx) for _ in range(w + h)]; left = [rng.randint(lo, mx) for _ in range(w + h)]
+    elif aim == "long":
+        use_fi, have_left, have_above = False, 1, 1
+        mode, delta = rng.choice([(1, -3), (1, -1), (2, 1), (2, 3), (3, 0), (7, 0), (8, 0)])
+        above = [rng.choice((0, mx)) for _ in range(w + h)]; left = [rng.choice((0, mx)) for _ in range(w + h)]
     # spec edge replication when a side is unavailable (the caller's job; mirror it here)
     if not have_above and have_left:
         above = [left[0]] * (w + h); tl = left[0]
@@ -146,13 +151,17 @@ def gen_case(rng):
         left = [above[0]] * (w + h); tl = above[0]
     elif not have_above and not have_left:
         above = [(1 << (bd - 1)) - 1] * (w + h); left = [(1 << (bd - 1)) + 1] * (w + h); tl = 1 << (bd - 1)
+    if use_fi:                                              # filter-intra comes with DC_PRED only (5.11.24)
+        mode, delta = 0, 0
     ft = rng.randint(0, 1)
-    efe = 1 if aim == "up" else rng.choice([1, 1, 1, 0])
+    efe = 1 if aim in ("up", "long") else rng.choice([1, 1, 1, 0])
     dc_only = int(mode == 0 and not use_fi and rng.random() < 0.3)      # a CfL block's DC: the value alone
     roff = rng.randrange(0, 4, w // 4) if w < 16 else 0     # the block's x in its run of 16: a multiple of its width
     grp = rng.random() < 0.5
     apx = rng.choice([w, w, w, max(4, w - 4 * rng.randint(1, w // 4))])
     lpx = rng.choice([h, h, h, max(4, h - 4 * rng.randint(1, h // 4))])
+    if aim == "long":
+        apx, lpx = w, h
     return dict(log2w=log2w, log2h=log2h, w=w, h=h, bd=bd, above=above, left=left, tl=tl, use_fi=use_fi,
                 mode=mode, delta=delta, fimode=fimode, have_left=have_left, have_above=have_above,
                 ft=ft, efe=efe, apx=apx, lpx=lpx, roff=roff, grp=grp, dc_only=dc_only)
@@ -183,7 +192,8 @@ async def fuzz_vs_model(dut):
         params = dict(mode=c["mode"], use_filter_intra=int(c["use_fi"]), filter_intra_mode=c["fimode"],
                       angle_delta=c["delta"] & 7, log2w=c["log2w"], log2h=c["log2h"], bit_depth=c["bd"],
                       have_left=c["have_left"], have_above=c["have_above"], filter_type=c["ft"],
-                      edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"], dc_only=c["dc_only"])
+                      edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"], dc_only=c["dc_only"],
+                      edge_log2w=c["log2w"], edge_log2h=c["log2h"])
         for k, v in params.items():                # before the edges: the block sums the DC edges as they are written
             getattr(dut, k).value = v
         # only the samples the prediction reads are loaded, as recon_top does (K60-173): the above row to w, on to
@@ -246,17 +256,13 @@ async def fuzz_ahead(dut):
     dut.rst.value = 0
     await RisingEdge(dut.clk)
     cocotb.start_soon(watch_busy(dut))
-    n_ahead = n_pass = n_big = 0
+    n_ahead = n_pass = n_big = n_wait = n_scr = 0
 
     async def load(c, set_, wait):
         nonlocal n_pass
         for _ in range(wait):
             await RisingEdge(dut.clk)
-        for k, v in dict(mode=c["mode"], use_filter_intra=int(c["use_fi"]), filter_intra_mode=c["fimode"], angle_delta=c["delta"] & 7,
-                         log2w=c["log2w"], log2h=c["log2h"], bit_depth=c["bd"], have_left=c["have_left"], have_above=c["have_above"],
-                         filter_type=c["ft"], edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"],
-                         dc_only=c["dc_only"], edge_set=set_).items():
-            getattr(dut, k).value = v
+        dut.edge_set.value = set_; dut.edge_log2w.value = c["log2w"]; dut.edge_log2h.value = c["log2h"]
         pa = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) and not c["use_fi"] else 90
         above = c["above"][:c["w"] + (c["h"] if pa < 90 else 0)]; left = c["left"][:c["h"] + (c["w"] if pa > 180 else 0)]
         beside = False
@@ -275,6 +281,34 @@ async def fuzz_ahead(dut):
         dut.edge_we.value = 0; dut.edge_we4.value = 0
         n_pass += beside
 
+    def params(c, set_):                             # at the start: by then the loader may be at the next block
+        for k, v in dict(mode=c["mode"], use_filter_intra=int(c["use_fi"]), filter_intra_mode=c["fimode"], angle_delta=c["delta"] & 7,
+                         log2w=c["log2w"], log2h=c["log2h"], bit_depth=c["bd"], have_left=c["have_left"], have_above=c["have_above"],
+                         filter_type=c["ft"], edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"],
+                         dc_only=c["dc_only"], start_set=set_).items():
+            getattr(dut, k).value = v
+
+    async def scribble(set_):
+        """The set is free 5 clocks after rd_end on the port (recon_top's earliest edge write of the next load): from then on
+        random writes into it, which the block still predicted must not see."""
+        nonlocal n_scr
+        while True:
+            await RisingEdge(dut.clk); await Timer(1, "ns")
+            if int(dut.rd_end.value):
+                break
+        for _ in range(5):
+            await RisingEdge(dut.clk)
+        n_scr += 1
+        for _ in range(12):
+            await Timer(1, "ns")
+            grp = rng.random() < 0.3
+            dut.edge_set.value = set_; dut.edge_we4.value = int(grp); dut.edge_we.value = int(not grp); dut.edge_side.value = rng.randint(0, 1)
+            dut.edge_idx.value = rng.randrange(0, 8) * 4 if grp else rng.randrange(0, 32)
+            dut.edge_data.value = rng.randrange(PMASK + 1); dut.edge_data4.value = rng.getrandbits(4 * PW)
+            await RisingEdge(dut.clk)
+        await Timer(1, "ns")
+        dut.edge_we.value = 0; dut.edge_we4.value = 0
+
     c = gen_case(rng); st = 0
     await load(c, 0, 0)
     for it in range(iters):
@@ -283,7 +317,13 @@ async def fuzz_ahead(dut):
         exp, rule = expected(c), rule_clocks(c)
         nst = (1 - st) if small else 0
         await Timer(1, "ns")
-        ld = cocotb.start_soon(load(nx, nst, rng.choice([3, 3, 4, 7, 15, 40]))) if small else None
+        ld = cocotb.start_soon(load(nx, nst, rng.choice([1, 3, 3, 4, 7, 15, 40]))) if small else None
+        if small and rng.random() < 0.4:             # c is loaded and waits, the next one is loaded beside it, in part or whole
+            for _ in range(rng.choice([1, 2, 5, 12, 30, 90])):
+                await RisingEdge(dut.clk)
+            await Timer(1, "ns"); n_wait += 1
+        params(c, st)
+        scr = cocotb.start_soon(scribble(st)) if ld is None else None
         got, cycles = await run_block(dut, c["w"], c["h"], c["roff"], c["dc_only"])
         what = f"case {it} mode {c['mode']}/{c['delta']} fi{int(c['use_fi'])} {c['w']}x{c['h']} set {st}, next {nx['w']}x{nx['h']}"
         if got != exp:
@@ -293,7 +333,8 @@ async def fuzz_ahead(dut):
         if ld is not None:
             await ld; n_ahead += 1
         else:
+            await scr
             await load(nx, nst, 0); n_big += 1
         c, st = nx, nst
-    assert n_ahead > iters // 4 and n_pass > iters // 40, f"too few loads ahead ({n_ahead}) or beside an edge pass ({n_pass})"
-    dut._log.info(f"OK: {iters} blocks with the next one's edges loaded ahead: {n_ahead} ahead, {n_pass} of them beside an edge pass, {n_big} not")
+    assert n_ahead > iters // 4 and n_wait > iters // 20 and n_scr > iters // 4 and n_pass > iters // 40, f"too few loads ahead ({n_ahead}) or beside an edge pass ({n_pass}) or a waiting block ({n_wait})"
+    dut._log.info(f"OK: {iters} blocks with the next one's edges loaded ahead: {n_ahead} ahead, {n_pass} of them beside an edge pass, {n_wait} begun before the block itself started, {n_big} not; {n_scr} sets written over as soon as they were free")

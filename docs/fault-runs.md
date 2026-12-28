@@ -157,6 +157,29 @@ picture, but that is a reading and no proof.
   one burst alone, and left nine address bits at 0. Of the six unseen, three need an answer nobody asked for and one 126 bursts owed at once (64 is the limit): by reading.
 - **ibc_valid's unseen** are as good as proven: the block has one register stage, so four clocks from any input show all it can do.
 
+### ipred, the run on the RTL of K60-274
+
+199 faults with 300 blocks a run: 160 caught, 21 proven harmless, 18 left. The nightly's seed 3 (750 blocks) catches one of them (124: the top bit of the
+edge filter's length, needed only by an edge of 129 samples; test_ipred.py now aims at 64x64 blocks with such an edge). None of the others was noticed in
+3,000 blocks more, each for a reason that lies in the format or in where the value goes. **From reading the RTL and the netlist, not proven.** Where a reason
+is about what arrives or what a mode reads, ipred asserts it in simulation, so every suite checks it ("asserted"); the rest is structure. The first run of the
+assertions refuted one reason as it was written first (123: with upsampling the second above sample may be entry -1):
+
+| fault | why it cannot show | |
+|---|---|---|
+| 85, sum_a4, bit 4 of the partial sum if lane 2 is outside the row | an aligned group of 4 lies inside a row or outside, never both. The solver's sequences ("visible") began a block on edges written for another size, then on a row that never had its index 0, so the sum kept what was there before the reset. (The message of commit f51bfb5 gives another explanation, edges written past the row; it is wrong.) Rules in tb/faults/ipred.v now: one size a set, each side in order from 0 and whole; with them the solver finds no difference in 10 clocks | asserted |
+| 15, 134: px bits 0 and 1; 149: wh bit 0 | positions in a row are multiples of 4, so are the sides' sums | asserted |
+| 28: lane 3 of a group write into bank 0 | a group's index is a multiple of 4, so lane 3 always goes to bank 1 | asserted |
+| 64: byte enables for a group of one sample | groups are 4, 8 or 16 samples | asserted |
+| 82: taps of a sixth filter-intra mode | there are five | asserted |
+| 56: upsampling at an angle difference of 0 | 90 and 180 degrees go from S_SETUP to S_PIX, past the upsampler | asserted |
+| 143, 167: write address bits 6 and 4 of set 1 | a bank of set 1 has 9 entries; bits 4 and up of the address are not connected | structure |
+| 177: bit 8 of an edge address in the filter | the highest entry is 130 (an edge of at most 129 samples) | asserted |
+| 43: bit 5 of the filter's sample k - 2 | from k = 3 on that sample comes from the history registers, the read is not used | asserted |
+| 71, 112: the address of a read the mode does not use | not read: a lane evaluated with those reads inverted gives the same pixel | asserted |
+| 48, 123: address bits in the copy of pred_addr that S_SETUP uses for the first position | it counts only for a block that goes straight to S_PIX, so nothing is upsampled: the second above index is then not negative (123); the left index is at most 2 (48) | asserted |
+| 168: an address bit past the end of the above edge, in the copy for the first position behind the edge passes | row 0 does not get there: at most 4 of at least 7, upsampled 7 of 14 | asserted |
+
 ## Narrowed arithmetic
 
 A fault run says whether a bench notices a wrong block. For a change that only takes bits away there is a stronger question, and it can

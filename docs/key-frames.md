@@ -241,3 +241,188 @@ The idle clocks will change when reconstruction is faster; by how much the model
     python3 tools/key_frames.py census <prefix> 0
     python3 tools/key_frames.py price  <prefix>:0 ... --card-dir <dir> --out all.json
     python3 tools/key_frames.py table  all.json ; python3 tools/key_frames.py over all.json --card-dir <dir>
+
+## Step t: the residual two blocks ahead (batch 34, case list before the RTL)
+
+Today the residual of the event at the head (H) starts once block t before it is taken. The edge loader takes H while t is
+predicted; from then on the residual path could work on the transform block after H (N). 67 % (FoodMarket2) and 57 %
+(NocturneDance) of the coded blocks of the two slow key frames are the first of their coding block, so N mostly lies behind a
+block record: a look-ahead that stops there is worth 0.01 M clocks (modelled), one that passes it 0.21 M and 0.18 M.
+
+**Start of N's residual:** H is in the loader (`ld_ahead`) and is no palette block; H's own residual is finished or H has none; N is the
+next transform event, with at most one block record between, and that record is taken (`bq[slot]` holds its qidx and segment);
+N has coefficients and is no palette block.
+
+**The two halves of the residual store.** Coded blocks take them in turn. A half belongs to its block from the transform's start
+until the block's last run is read (`dir_last` or `R_ADD_LAST3`); then the next but one may write it.
+
+| | half 0 | half 1 | N's dequantiser and row pass | N's transform start |
+|---|---|---|---|---|
+| t coded, H coded | t, being read | H, finished | free | waits for t's last run |
+| t coded, H without residual | t, being read | N | free | at once |
+| t without residual, H coded | H, finished | N | free | at once |
+| one of them 64 wide or high with more than the DC | all of it | all of it | free | waits until every finished residual is read |
+
+The row pass and the dequantiser use the coefficient memory, not this store; the hold is where it is today for the 64s, before the
+transform's start (`X_DQ_LAST2`). `x_done_n` stays at most 2: a third block cannot start.
+
+| case | what could go wrong | rule | check or fault |
+|---|---|---|---|
+| H skipped or without coefficients | N's residual taken for H's | `x_rdy` counts only for a block with coefficients; the tag beside each half | assertion on the tag; fault: tag of H |
+| N found, then t ends and H is taken | N's start is lost or done twice | "started" flags move with the queue: N's becomes H's | fault: flag not moved |
+| H is a palette block | its coefficients are popped after its colour map; N's would come out of the store first | no start past a palette block | fault: rule removed; needs a stream |
+| N is a palette block | the same | its residual stays owed, as today | the same stream |
+| H is a block copy or motion compensated | the loader never takes it | no look-ahead | inter suites |
+| N is a block copy or motion compensated | none: the residual reads nothing of the picture | allowed | inter suites, key frame with block copy |
+| block record between H and N not taken yet | old qidx or segment | wait for it | fault: record's flag ignored; stream with delta q |
+| superblock start, tile end between | another engine's coefficient store; context of the next tile | no look-ahead across either | two tile columns; fault |
+| lossless | the 4x4 Walsh-Hadamard goes the same way, the flag is the record's | none | lossless stream |
+| t is read back | its half is read later | the hold waits for `R_ADD_LAST3` | dec_host_cfl_late, fault: hold on `dir_last` only |
+| N finished before H is predicted | the bound counter `x_left` describes N, not H | `x_left` decides only while H's own residual is running; else it is there | assertion |
+| 64s: N takes the whole store, H is finished and not read | deadlock | H is read without N: no cycle; N holds before its start | stream with 64x64 beside coded 4x4 |
+| soft reset with t reading, H finished, N dequantising | a stale flag, tag or half; entries left in the coefficient store | flags, counts and halves reset; the engines' stores reset by the same signal | reset at 20 clocks spread over that state, then a clean frame |
+
+**Read-backs.** The first model had 45 k read-backs on FoodMarket2 where 71,794 were measured: it asked for the residual at the
+first predicted samples, the RTL asks at the predictor's start. With that rule and the clocks of a block trace (loader 2 clocks after
+the start before, 2 clocks between predictions, 5 clocks from the last coefficient to the transform's start): 72,100 read-backs and 7.74 M
+clocks (7.88 M measured).
+
+### The look past the queue's head: one interface for t and l
+
+Order of batch 34 (changed 2026-12-27, see the case list of l below): l, then t. l builds the look-ahead, t uses it as it stands. Modelled on e + c (FoodMarket2 / NocturneDance):
+t 0.21 / 0.18 M clocks; l without the look-ahead 0.26 / 0.17 M; t, then l with it 0.91 / 0.68 M.
+
+`rec_fifo` offers the two oldest transform events that reconstruction has not taken, in decode order:
+
+| signal | meaning |
+|---|---|
+| `n1_valid, n1_tx, n1_slot` | the oldest one; it may lie behind a block record that is taken already |
+| `n1_at_head` | it is the head: `tx_take` is possible (as `ev_kind == 0` today) |
+| `n2_valid, n2_tx, n2_slot` | the one after it, behind at most one more taken block record |
+| in: `tx_take` | n1 leaves: in the next clock n1 is the former n2 |
+
+Rules both users rely on:
+
+1. A record offered stays the same, clock for clock, until `tx_take`; valid does not fall before that except on reset and tile start.
+   A no-op pop of a taken block record changes `n1_at_head` only.
+2. Valid means that the block's record is taken, so `bq[slot]` holds it. Whether an earlier prediction has landed
+   (`blk_ready_q`) is not part of it: the user that needs it asks.
+3. Neither lies behind a superblock start or in another tile. After the start is popped they are searched again.
+4. What a user has begun for a block is kept as a flag of n1 or n2 (`x_ahead`, `ld_ahead` for n1, the same for n2) and moves from n2 to n1
+   with `tx_take`, from n1 to t. No user keeps a queue index.
+5. The search is registered, as `nb_*` is: `n2_valid` may come a clock late after a take, never wrongly. The outputs to recon_top
+   come from registers; n2's record is a second read port of the event window (cost and timing to be measured with t).
+
+| | t: residual path | l: edge loader |
+|---|---|---|
+| takes n1 | as today, when the path is free | in the clock after t is taken (today: 2 clocks after t's prediction starts) |
+| takes n2 | n1 is in the loader, its own residual is finished or it has none | n1's edges are loaded, and the predictor is done with the edge set of the block before n1 |
+| needs of n2 | coefficients, no palette, n1 no palette | intra without palette, up to 16x16, `blk_ready_q`, nothing of motion compensation on its way |
+| does not need | picture samples, `blk_ready_q` | the residual |
+
+What l adds, so that t does not build against it: with n2 in the loader two blocks can lie between the picture and the edges, t and n1.
+`ld_dep` then has to hold a read back for either: rows of t not written yet, and any sample of n1. The predictor's parameters are
+taken from lt today and stand until its start; with n1 loaded and waiting while n2 is loaded they need a copy for each edge set.
+l's own case list (above-right, below-left, superblock and tile edges, a block that is read back, a reset with both sets half
+filled) comes before its RTL.
+
+| case of the interface | rule | check |
+|---|---|---|
+| `tx_take` in the clock n2 is found | n2 becomes n1 with its valid | assertion: n1 after a take is the event pushed next |
+| the event window holds only one transform event | n2 not valid; found when it is pushed | random gaps in the unit bench |
+| block record between, not taken yet | n2 not valid until it is taken | assertion against `taken_q`; fault: flag ignored |
+| two block records between (a block without transform events) | n2 not valid until the first has left the head | unit bench; costs clocks only |
+| superblock start between | n2 not valid | fault: start passed over |
+| tile start, soft reset | both invalid in the next clock, all flags cleared | reset at random clocks |
+
+### l: the edges of the block after next, case list (before its RTL)
+
+t is the block being predicted, A the event at the head (its edges are loaded or being loaded, not taken), B the transform event after
+it (`n2`). Today the loader takes the event at the head from 2 clocks after t's prediction starts. With l it takes B as soon as A's edges
+are in, and t's edge set is free. Order now: l, then t, then the predictor's set-up beside the pixels before (K60-278); g, r and k are off
+the list. Modelled: l -5.6 / -4.5 %, l and t -11.8 / -11.3 % of e + c (FoodMarket2 / NocturneDance).
+
+**What both sides touch**
+
+| store | written by | read by | today | with l |
+|---|---|---|---|---|
+| the predictor's two edge sets | loader | predictor (t) | t in one, A in the other | B goes into t's: only after the predictor's last read of it |
+| the predictor's parameters (mode, size, angle, availability, filter type, limits) | the loader's block lt | predictor, at its start | lt stands until the start | one copy a set: A waits while lt is B |
+| decoded flags (above-right, below-left) | a block's take (`fin_on`) | loader, in L_SETUP | t's are in before A is loaded | A is not taken when B is loaded: the flags move to the loader's order, set after a block's own L_SETUP |
+| samples of the picture | writes of t, later of A | loader | `ld_dep` holds reads of t's unwritten rows | also every read inside A |
+| read port and row store bank | CfL's luma, the add's read back, blends, the filter chain | loader | the loader waits | the same, more reads |
+| block record `bq[slot]` | block take | loader, predictor | the head's slot | B's slot: its record must be taken and not yet reused |
+
+**Rules, each with its fault and what catches it.** Suites are what is expected to catch it; each fault is planted before the step merges.
+
+| # | rule | planted fault | caught by |
+|---|---|---|---|
+| 1 | A's decoded flags are set before B's are looked at | B looks without A's | dec_top_small_ip8, dec_top_large (picture) |
+| 2 | flags are set in decode order, by the loader for a block it loads, at the take for any other (palette, inter), never twice | a palette block's flags left out | dec_top_small_ip8 (40 palette blocks) |
+| 3 | B is not searched beyond a superblock start (the flags are cleared there) | the start is passed over | dec_top_large; assertion: B's superblock is l_sb_r, l_sb_c |
+| 4 | B is not searched beyond a tile's end; tile start and frame end find the loader idle | flush leaves n2 valid | dec_host_gatecfg (several tile columns); assertion at tile_done: nothing loaded, nothing waiting |
+| 5 | B's reads wait for t's rows not written yet | wait left out for t | the bench's check "read before it was written", dec_top_small_ip8 |
+| 6 | B's reads wait for every sample of A until A is written | wait left out for A | the same check |
+| 7 | when A starts, the wait for "A not begun" turns into A's row count in the same clock | one clock without either | the same check; assertion: a loaded block is t, A or B |
+| 8 | B is loaded into t's set only after the predictor's last read of it | one clock early | ipred's check "an edge written into the set of the block being predicted" |
+| 9 | the predictor starts with A's parameters although lt is B | parameters of lt | dec_top_small_ip8 (picture); assertion: the block started is t |
+| 10 | A and B at most 16x16 (set 1); t of any size | B larger, into set 1 | ipred's check on set 1 |
+| 11 | no look past an A that is a palette block, a block copy or motion compensated; B none of them either | A inter, waiting for its residual | dec_host_inter_wait (counts the case; its line must then count it for B too) |
+| 12 | same for palette and block copy | rule left out | dec_top_small_ip8; dec_host_ibc |
+| 13 | every block before B has landed: B's slot ready, nothing of motion compensation under way | slot ready left out | assertion (31fc4c4, with B's slot); no suite brings it |
+| 14 | an inter-intra block's edges are asked for with nothing loaded and nothing waiting | request beside a waiting A | existing check "a block taken while the loader holds another"; dec_host_inter |
+| 15 | A or B is CfL: its DC comes from the edges, the luma load has the port first | the port rule left out | existing check "read port claimed twice"; dec_top_large (dec_host_cfl_late8 / 10 load no block ahead) |
+| 16 | whether a block is written on its way or read back is decided for A at A's start, with A's threshold | B's threshold | performance only: assertion that the threshold's size is t's |
+| 17 | `bq[B's slot]` stands from B's load to its prediction's start | none by hand | assertion: no block take into a slot that is loaded or waiting |
+| 18 | soft reset with A waiting and B half loaded | waiting flag not reset | new directed case: reset at 20 clocks spread over that state, then a clean frame; assertion: first load after a reset finds nothing waiting |
+
+B's own CfL or palette state, lossless blocks and segments need no rule: the loader reads none of it.
+
+To measure, not argue: how often the loader and the filter chain meet in one bank of the row store (78,411 reads on FoodMarket2 before l), and
+how often each of rules 5, 6, 8 and 11 holds the loader back (a counter each, printed; a suite that is named above fails if its count is 0).
+
+**Rule 13: two protections, and which of them holds with l.** Motion compensation of an earlier block cannot be under way when a load starts, for two
+reasons, each enough by itself today:
+
+1. the loader's own rule: `tx_drained` and the slot's `blk_ready_q` in `ld_can`;
+2. the queue's order: every inter block has transform events, they wait at the head until its prediction has landed, and an intra block
+   behind it becomes the head only after them.
+
+So the loader's rule is redundant today. Measured on 31fc4c4: without `tx_drained` in the loader and at the take, and with an intra block ready
+at once, dec_inter_lr and dec_host_inter pass with the same counts and the assertion is silent; with the wait of the transform events for
+`blk_ready_q` gone as well it fires in dec_inter_lr (block (8,128), plane 0).
+
+With l, B is not the head, so reason 2 does not speak of B itself. It still holds by way of A: A is loaded only as an intra block whose events before
+it have left the queue, so every block before A's has landed; A's block has no motion compensation, and between A and B lies at
+most B's own block record. That is an argument which leans on rules 3 and 11 (no search past a superblock start, none past an A that is
+not a plain intra block); break one of them and it falls. Reason 1 does not lean on them, therefore it stays, asked for B's slot. The assertion checks
+B's slot too.
+
+**When t's edge set is free (measured on the first version of l).** The model hands the set on one clock after the predictor's last read. The
+first RTL waited for `done` (two clocks after it), a register, and the take of A, which fell into the same clocks: four to five clocks a block, and
+the first tile row of NocturneDance came down by 1.3 % instead of 4.5 %. Now ipred says `rd_end` ahead of time: 7 reads or fewer are left, the first
+write of the next load comes 6 clocks after it at the earliest. A DC block says it after its set-up, it reads no edges in its pixels. Then: 4.6 %.
+The unit bench overwrites the set at random from the first possible clock.
+
+**Measured** (key frame of NocturneDance, 3840x2160, card's configuration, simulated): e + c 6,114,463 clocks, with l 5,821,848, -4.8 % (modelled
+-4.5 %); 268,654 of 286,533 blocks loaded two ahead. Of 97 tiles of the synthetic suites none is longer than with e + c, 40 are shorter.
+FoodMarket2, the same way: e + c 7,892,622 clocks, with l 7,460,676, -5.5 % (modelled -5.6 %), the picture identical, 329,834 blocks two ahead.
+
+**Rules whose fault cannot happen, found by planting it** (the check stays, it costs nothing in the chip):
+
+| rule | why the planted fault changes nothing |
+|---|---|
+| 1, B looks while flags are written | the loader's own marking (a clock a row of 4 samples) takes fewer clocks than the edges of the same block (a clock a left sample and more), so it is over before the next look; the assertion watches it |
+| 3, search passes a superblock start | a start is followed by a block record, never by a transform event, so the place behind a start holds none |
+| 4, the search is not cleared at a tile start | an engine starts a tile with its queue empty (events left there would be lost), so nothing is offered in that clock; asserted in rec_fifo |
+| 12, block copy | a block copy starts only with reconstruction idle and no other block's transform event pending; until it has landed its slot is not ready, and then no loaded block is at the head or in work |
+| 13, slot not ready | every block has a transform event, a skipped one too (nnz 0), and each take sets t_ld anew. So between a block in work that went through the loader and the block looked at lies no inter block: nothing is still to land, and what the loader reads of the record is written at its take |
+| 14, head loaded beside an inter-intra prediction | the head is then an event of the inter block itself (it has one even when skipped), which the loader does not take |
+
+These reasons were read again on the final RTL: neither the early release of an edge set (rd_end) nor a look in the clock of a take (which needs a loaded
+head, ld_u != 0) touches them.
+
+**Limits** for l and t together: +50 kNAND2 (recon_top stands at 2,209), the whole block SAME in tools/chip_check.py, and by part (worse of two
+numberings, before wires): recon_top's own logic and ipred each at most 2.25 ns, a path between two parts counted for both; a part more than 0.10 ns
+slower than on 34139cd is looked at even below that. On 34139cd: inside recon_top's own logic 2.023, from it into the warp set-up 2.165, ipred 2.139.
+The whole block's worst path (2.300) lies in the motion compensation filter.

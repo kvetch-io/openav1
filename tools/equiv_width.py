@@ -108,11 +108,11 @@ CASES["itx_row"] = dict(mod="itx_row", src=["itx_row"], par="", lat=0, legal=f"k
 # s_prep: {p0, p1, p2, p3, a0, l0, a1, inr}; the two weights of a product pair add up to 256 or 32 (7.11.2.4, 7.11.2.6), so a pair is
 # at most 256 samples
 CASES["ipred"] = dict(mod="ipred", src=["px_pkg", "ipred_sel", "ipred"], par="", cut=1, legal="log2w >= 2 && log2w <= 6 && log2h >= 2 && log2h <= 6 && log2w <= log2h + 4'd2 && log2h <= log2w + 4'd2", hold=DC_SIZE, ext={"s_prep": "1/1 3x12/10 4x23/18", "fi_m_r": "28s"},
-    inv=DC        # sum_a, sum_l: the samples before edge_idx_q, 64 at most
-        + "".join(f" && (@edge_idx_q@ == 0 || {x} <= 1023 * (@edge_idx_q@ > 64 ? 64 : @edge_idx_q@))" for x in ("@sum_a@", "@sum_l@"))
+    inv=DC        # sum_a, sum_l, one of each a set of edges: 64 samples at most, and in the set the port writes those before edge_idx_q
+        + "".join(f" && @{x}[{k}]@ <= 1023 * 64 && (@edge_set_q@ != {k} || @edge_idx_q@ == 0 || @{x}[{k}]@ <= 1023 * (@edge_idx_q@ > 64 ? 64 : @edge_idx_q@))" for x in ("sum_a", "sum_l") for k in (0, 1))
         + "".join(f" && @s_prep[{k}]@[{a + 17}:{a}] + 20'd0 + @s_prep[{k}]@[{a - 1}:{a - 18}] <= (@l_mode@ >= 9 && @l_mode@ <= 11 ? 256 : 32) * 1023" for k in range(4) for a in (85, 49)),
     # the copies of the read select: filter-intra, {S_EF, S_UP_A, S_UP_L}, S_CORNER
-    made={f"g_rsel[{b}].u_sel.r": "{@l_fi@, @state@ == 4 || @state@ == 5 || @state@ == 6, @state@ == 2}" for b in range(4)},
+    made={f"g_rsel[{b}].g_c[{c}].u_sel.r": "{@l_fi@, @state@ == 4 || @state@ == 5 || @state@ == 6, @state@ == 2}" for b in range(4) for c in range(4)},
     plant=[("(PW+15)'(2731)", "(PW+15)'(2730)"), ("busy  <= 1'b1;", "busy  <= 1'b0;")])
 # a value is a half of L: at most 2 x 1023 x 2 / 1 = 4092; the sum is of at most 1024 of them, and of the block's size when the average is taken
 CASES["cfl"] = dict(mod="cfl", src=["px_pkg", "sram_1r1w", "cfl"], par="", cut=1, legal="(sub_x || !sub_y) && (bd == 10 || dc <= 255)", ext={"q0": "8", "q1": "8", "u_h0.g_d.mem": "8", "u_h1.g_d.mem": "8"},
@@ -259,7 +259,7 @@ def prove(name, c, a, plant):
         w = ro[r][0]; renames["old"] += f"rename \\{r} \\qg{i}_\n"
         decl.append(f"  wire [{w - 1}:0] o_g{i}; wire [{w - 1}:0] g{i} = {at(x, 'c')};"); co.append(f".qg{i}_(o_g{i})"); co.append(f".\\qg{i}_.i (g{i})")
         eq.append((r, f"o_g{i} == ({at(x, 'n_q')})"))
-    for i, (r, x) in enumerate(c.get("made", {}).items()):
+    for i, (r, x) in enumerate((r, x) for r, x in c.get("made", {}).items() if r not in ro):        # one the old module has too is compared like the others
         w = rn[r][0]; renames["new"] += f"rename \\{r} \\qm{i}_\n"
         decl.append(f"  wire [{w - 1}:0] n_m{i}; wire [{w - 1}:0] m{i} = {at(x, 'c')};"); cn.append(f".qm{i}_(n_m{i})"); cn.append(f".\\qm{i}_.i (m{i})")
         eq.append((r, f"n_m{i} == ({at(x, 'n_q')})"))
