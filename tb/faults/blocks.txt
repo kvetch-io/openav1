@@ -15,3 +15,4 @@ mf_band.sv: mf_band --depth 8
 edge_line.sv: edge_line -n 200
 cdef_row.sv: cdef_row -n 200
 lf_filt.sv: lf_filt -n 200 -- LFF_PIPE=1
+cfl.sv: cfl -n 200 --depth 10

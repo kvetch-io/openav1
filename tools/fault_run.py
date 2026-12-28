@@ -90,8 +90,9 @@ def build_netlist(a, conf, out):
     if len(mods) != 1:
         sys.exit(f"fault_run: yosys has modules {mods} for {b}")
     only = " ".join(f"a:src=*{o}*" for o in a.only) + (" %u" * (len(a.only) - 1) if a.only else "")
+    # one module with all of it: a part kept apart (keep_hierarchy, for the card's placement) would have a fault port of its own
     ren = f"rename {mods[0]} {b}\n" if mods[0].strip("\\") != b else ""
-    yosys(f"read_rtlil all.il\n{ren}hierarchy -top {b}\n{keep}\n{clean}\nrename -top {b}\nwrite_rtlil base.il\n"
+    yosys(f"read_rtlil all.il\n{ren}hierarchy -top {b}\nsetattr -mod -unset keep_hierarchy A:keep_hierarchy\nsetattr -unset keep_hierarchy a:keep_hierarchy\n{keep}\n{clean}\nrename -top {b}\nwrite_rtlil base.il\n"
           f"tee -o stat.txt stat\nmutate -list {a.faults} -seed {a.seed} -ctrl mutsel 16 1 -o faults.txt -s src.txt {only}\n", out / "netlist.log")
     # a memory's read port without a clock has pins for enable and reset all the same: tied off, nothing to break there
     f = [l for l in (out / "faults.txt").read_text().splitlines() if not re.search(r" -port RD_(EN|CLK|ARST|SRST) ", l)]
