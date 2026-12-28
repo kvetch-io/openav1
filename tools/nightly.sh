@@ -279,6 +279,10 @@ run frame_state_w_unit    FSW_SEED=1 python tb/runner.py frame_state_w          
 run frame_state_w_unit128 SB128=1 FSW_SEED=2 python tb/runner.py frame_state_w
 run pic_flush_unit     PF_N=300 PF_RESETS=800 TS_BUILD_TAG=n1 python tb/runner.py pic_flush test_pic_flush   # every byte of random pictures, slow memories, error answers, soft resets (K60-263)
 run pic_flush_8bit     PF_PK10=0 PF_SB128=1 PF_N=150 PF_RESETS=300 TS_BUILD_TAG=n2 python tb/runner.py pic_flush test_pic_flush   # the build without packed pictures, 128-line rows
+# the tiles' bytes from DRAM (K60-121, docs/tile-bytes.md; not in the decoder yet): every byte, every read, errors, resets, the buffer given back
+run tile_fetch_unit    OK_NEED=corners:500,bytes:180000,writes_refused:8000,bus_errors:150,starts_owed:200,resets:30,junked:250,powers:23,emptied:24,alone:8,dead:8,queue:1,long_bytes:1000000 TF_LONG=1 TS_BUILD_TAG=n1 python tb/runner.py tile_fetch test_tile_fetch
+run tile_fetch_4lanes  OK_NEED=corners:500,bytes:120000,bus_errors:80,powers:23,emptied:12,alone:4,dead:4,queue:1 TF_NL=4 TF_BUFW=64 TF_SEED=2 TS_BUILD_TAG=n2 python tb/runner.py tile_fetch test_tile_fetch
+run rf_axi_mux_unit    OK_NEED=bursts:12000 python tb/runner.py rf_axi_mux test_rf_axi_mux   # two readers on one port: recon_top without RCH2, and m_axi in dec_host (K60-121)
 run axi_rd_guard_unit  python tb/runner.py axi_rd_guard test_axi_rd_guard   # reads offered or in flight at a soft reset (AV1-21)
 run ibc_valid_unit     python tb/runner.py ibc_valid test_ibc_valid   # the block copy vector's rule against the specification's text (AV1-21)
 # TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-231: 45,459, 308,399 and, inter, 1,901,475; K60-41: 53,884, 348,723, 2,460,038)
@@ -449,8 +453,8 @@ run dec_host_lr_rows TS_NEED=lr_rows17:1,wiener:8,sgr:5 FBX=9 FBY=11 ITX_LANES=2
 # stage B (docs/frame-state.md: the card loads / saves the frame state itself) with the host's 10-buffer pool and recycling rule
 # (TS_POOL): test5439 is the stream whose state areas aliased on the card (2026-11-01), test47 the multi-tile-row one
 run dec_host_cardload  TS_NEED=tile_rows:7,motion_field:4,inter:6 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_PERF_RECON=1 TS_IVF="$ARGON/test5439.obu,$ARGON/test47.obu" python tb/runner.py dec_host test_dec_host_inter
-# the host goes away for 20,000 clocks every 600 bytes: the picture stays, and the pace counters see it (K60-232)
-run dec_host_bytegap   TS_NEED=inter:8,obmc:35 TS_PUSH_GAP=300,20000,100 TS_PERF_RECON=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+# the memory answers a read of tile bytes 9,000 clocks later than others: the picture stays, and the pace counters see it (K60-232, K60-121)
+run dec_host_byteslow  TS_NEED=inter:8,obmc:35 TS_TILE_LAT=9000 TS_LATE_MIN=1000 TS_PERF_RECON=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # the card's own configuration (two tile engines, an 8-deep reference ring, sb128, FBX 11) on two streams of card census 15
 # (2026-11-10): the run-record reuse under the blend pipelines (rung B) passed every suite above and the gate rung and
 # showed only on the card, in 30 Argon streams; test5530 fails on 86c2847 only with TE=2, test6687 with one engine as well
@@ -470,10 +474,9 @@ runsh dec_host_gatecfg  TS_NEED=obmc:35,inter:13,scaled:90,restored:20 HW8=2 REF
 # at which a decoder without the hold failed on the clips of then. Consecutive ranges share a frame (see runsh): 0-3 / 3-, 0-1 / 1-3 / 3-.
 BANDS=$PWD/streams/inter
 # MVW=1: every answer of the motion field against the projections formed when it was written (MFREF, K60-253); _tpe2: both columns by one engine
-# A decoder that fills a band too early can stand still instead of giving a wrong picture. The two limits name that in
-# minutes, where the defaults took 2.6 hours (2026-12-26). The longest waits of the correct decoder there, on mf_tall128:
-# under 600 idle loops in a row and 1,686 done reads; the limits are at least four times that.
-runsh dec_host_band      TS_NEED=motion_field:9,diffwtd:1900,sb128:5,tile_cols:10 MVW=1 TS_IDLE_MAX=2500 TS_DONE_MAX=7000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-3,$BANDS/mf_tall_8bit.ivf@3-,$BANDS/mf_tall128_8bit.ivf@0-1,$BANDS/mf_tall128_8bit.ivf@1-3,$BANDS/mf_tall128_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
+# A decoder that fills a band too early can stand still instead of giving a wrong picture. TS_DONE_MAX (status reads 128 clocks
+# apart) names that in minutes, where the default took 2.6 hours (2026-12-26). The most read so far is 3,686.
+runsh dec_host_band      TS_NEED=motion_field:9,diffwtd:1900,sb128:5,tile_cols:10 MVW=1 TS_DONE_MAX=20000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-3,$BANDS/mf_tall_8bit.ivf@3-,$BANDS/mf_tall128_8bit.ivf@0-1,$BANDS/mf_tall128_8bit.ivf@1-3,$BANDS/mf_tall128_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_band_slow TS_NEED=motion_field:4,wait_band:1000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_MF_SLOW=300 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-4,$BANDS/mf_tall_8bit.ivf@4-" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_band_tpe2 TS_NEED=motion_field:9,diffwtd:1900,sb128:5,tile_cols:10 MVW=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=1 TPE=2 TS_IVF="$BANDS/mf_tall_8bit.ivf@0-3,$BANDS/mf_tall_8bit.ivf@3-,$BANDS/mf_tall128_8bit.ivf@0-3,$BANDS/mf_tall128_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_band_te1  TS_NEED=motion_field:4,wait_band:1000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_MF_SLOW=300 TS_IVF="$BANDS/mf_tall1c_8bit.ivf@0-4,$BANDS/mf_tall1c_8bit.ivf@4-" python tb/runner.py dec_host test_dec_host_inter
@@ -495,10 +498,9 @@ runsh dec_host_segband    TS_NEED=seg_temporal:7,sb128:5,tile_cols:10 FBX=10 FBY
 runsh dec_host_segband_slow TS_NEED=seg_temporal:4,wait_band:1000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_SEG_SLOW=4000 TS_IVF="$SEGS/seg_tall_nomf_8bit.ivf@0-2,$SEGS/seg_tall_nomf_8bit.ivf@2-4,$SEGS/seg_tall_nomf_8bit.ivf@4-6,$SEGS/seg_tall_nomf_8bit.ivf@6-" python tb/runner.py dec_host test_dec_host_inter
 # Two tile engines of two tile columns each (K60-226, K60-227, 2026-12-24): four columns on the lanes the host's
 # pairing by size gives them; bytes, columns, order and the saved CDFs a lane each.
-# _gen: 10-bit, palettes and loop restoration, with two-word byte FIFOs (FIFO_LW=1) so that the engines run dry: an end
-# of stream given to a wrong lane shows only then (with 1024 words the planted fault passed). The tile row then stands
-# still: TS_IDLE_MAX (loops of 64 clocks without a freed FIFO word) and TS_DONE_MAX (status reads of 256 clocks after the
-# last byte) name it within minutes, where the defaults (6.4 M and 512 M clocks) outlast the step's time (K60-228).
+# _gen: 10-bit, palettes and loop restoration, with a slow memory behind the tile bytes (TS_TILE_LAT) so that the engines run dry: an end
+# of stream given to a wrong lane shows only then. The tile row then stands still: TS_DONE_MAX (status reads 128 clocks apart)
+# names it within minutes, where the default outlasts the step's time (K60-228). The most read so far is 9,042.
 # te4_tall: inter frames whose context tile is not on the lane of its column number.
 run host_lanes_unit    python3 tools/host/test_lanes.py
 # a frame given up while a row is flushed, then a good one (docs/damaged-streams.md, AV1-21): the wait after the soft reset, alone and in dec_host
@@ -506,6 +508,11 @@ run host_reset_unit    python3 tools/host/test_reset.py
 run dec_host_bad_abort FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad
 run dec_host_bad_nowait FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_CLEAN=0 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad   # the same with a host that does not wait
 run dec_host_quit      QUIT_STEP=4 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 python tb/runner.py dec_host test_dec_host_quit   # a soft reset at every phase of the writers' bursts
+# the tile bytes' reads (K60-121): a failed one at the start, middle and end of a tile; a length, an address, a register that is refused;
+# registers written while the row runs (the picture stays). And a soft reset while the memory owes tile bytes, the buffer used again at once;
+# and a tile far longer than it needs, whose last reads are owed when the row is done
+run dec_host_bad_bytes FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=9,6 BAD_W=128 BAD_H=64 BAD_CASES=rderr:0,rderr:50,rderr:99,hugelen,pastend,unwritten,strobe,latewrite BAD_NEED_ERR=0xC00 python tb/runner.py dec_host test_dec_host_bad
+run dec_host_bad_owed  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 TS_TILE_LAT=700 TS_AXI_OUT=8 BAD_SEEDS=15,6 BAD_W=128 BAD_H=128 BAD_CASES=abortowed:0,abortowed:1,abortowed:5,long:2000 BAD_NEED_OWED=6 python tb/runner.py dec_host test_dec_host_bad
 run dec_host_bad_golomb FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_GOLOMB=3 BAD_NEED_ERR=1 BAD_W=64 BAD_H=64 BAD_CASES=random:1 python tb/runner.py dec_host test_dec_host_bad   # a length of 20 bits decodes, one of 21 is an error the host reads at the frame's end
 run dec_host_bad_copy  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$ARGON/test4596.obu" BAD_CASES=leak:109,leak:9,leak:23 BAD_NEED_ERR=2 python tb/runner.py dec_host test_dec_host_bad   # a forbidden block copy vector shows nothing of the frame before: fails with recon_top's grey off, not with the vector let through (docs/damaged-streams.md)
 run dec_host_bad_copymix FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$PWD/tb/vectors/ibc_b64.ivf" BAD_CASES=tail:3 BAD_LIMIT=2000000 BAD_NEED_ERR=2 BAD_NEED_COPY=1 python tb/runner.py dec_host test_dec_host_bad   # refused and allowed block copies in one frame (2 and 5 in the model)
@@ -516,7 +523,7 @@ run dec_host_rdberr    TS_NEED=inter:5 TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANE
 run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)
 run host_recover_unit  python3 tools/host/test_recover.py # a frame the decoder gives up is lost, the next one is right (AV1-21)
 run host_pace_unit     python3 tools/host/test_pace.py    # decode.py --perf-recon over an image with the pace counters and one without (K60-230)
-run dec_host_lanes_gen TS_NEED=palette:30,restored:4,tile_cols4:2,late:1000 TS_PERF_RECON=1 TS_IDLE_MAX=1000 TS_DONE_MAX=1000 FIFO_LW=1 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_SEEDS=248,8,206 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_lanes_gen TS_NEED=palette:30,restored:4,tile_cols4:2,late:1000 TS_PERF_RECON=1 TS_TILE_LAT=6000 TS_DONE_MAX=20000 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_SEEDS=248,8,206 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_lanes   TS_NEED=tile_cols4:5,inter:4,seg_temporal:3 SHARDS=2 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_IVF="$SEGS/te4_tall_8bit.ivf@0-1,$SEGS/te4_tall_8bit.ivf@1-3,$SEGS/te4_tall_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 # Four tile engines (2026-11-20; nothing above runs more than two): the 256 x 768 picture in four tile columns of one
 # 64-pixel superblock (aomenc --tile-columns=2 --aq-mode=3: a motion field and a segment map, both as bands).

@@ -25,12 +25,14 @@ There is no figure here for any process but Nangate45. An older commit was also 
 | superblocks | 64 and 128 |
 | tiles | up to 8 columns with `TPE = 2`, up to 4 with `TPE = 1` |
 | tools | intra: all modes, filter-intra, palette, chroma from luma, intra block copy. Inter: compound, overlapped, inter-intra, warped, scaled references. All transforms, quantiser matrices. Deblocking, CDEF, super-resolution, loop restoration |
-| input | tile bytes, and headers already parsed by software |
+| input | tile bytes in DRAM, at any byte address: software writes an address and a length a tile column. Headers already parsed by software |
+| largest tile | below 64 MB |
 | output | pictures in DRAM, 8-bit or packed 10-bit |
 
 Not supported:
 
 - 4:2:2 and 4:4:4. The decoder flags them.
+- A tile of 64 MB or more, or past the 40-bit address. Not read, ERR bit 10. A read of tile bytes that fails sets ERR bit 11.
 - 12 bits. Refused at the frame's start with ERR bit 2; nothing is written.
 - Film grain. The output is the picture before grain.
 - Metadata and `render_size`. Skipped or ignored by the host software.
@@ -115,6 +117,7 @@ from 274.3 Mbit, the figure of a slightly older commit.
   Source: `~/measure4k/recon_<clip>_u250-k8b29m90-32dbc94.csv` on the build machine.
 - **They are lower bounds.** Luma and chroma read on two channels, and the counter counts a clock with a beat on both only once.
 - The hungriest frame of 4thTTlsnjFo read at least 95 MB, which is 5.7 GB a second if every frame did.
+- Tile bytes: 0.005 GB a second at 40 Mbit/s (arithmetic).
 - Loading motion vectors, segment maps and CDFs adds about 0.08 GB a second on 4thTTlsnjFo (measured). Saving them was not counted.
 - The test set's streams were not evaluated for traffic.
 

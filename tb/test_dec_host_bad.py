@@ -10,13 +10,14 @@ Clips: BAD_SEEDS=n[,n] (tools/gen_stream.py, BAD_W x BAD_H, 8-bit 4:2:0, even se
 with the Python model, a file's is the reference (its bit-exactness is the dec_host_inter suites' business). Then for every case: the clip
 with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture compared with the first pass.
 BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" gives the frame up n clocks after
-its first byte; "abortdma" gives it up as soon as a row flush is seen running;
+its first tile start; "abortdma" gives it up as soon as a row flush is seen running, "abortowed:n" while the memory owes tile bytes, as soon as
+it has answered n reads of that tile row (TS_TILE_LAT makes that memory slow). The cases of the tile registers and the bytes' reads (K60-121) are in HOST_ERR, each with the ERR bit it must bring;
 "abortibc:n" puts the soft reset on the very clock of the last read of the n-th block copy from the row store (rtl/ibc_fetch.sv), and it stays up until
-the host's own before the next frame. "lateeos" is noeos with the end sent when the wait runs out;
+the host's own before the next frame.
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
 DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
 then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
-BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown, and each leak case. BAD_NEED_COPY=1: some frame with a refused block copy (ERR
+BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown, and each leak case. BAD_NEED_OWED=n: soft resets while tile bytes were owed. BAD_NEED_COPY=1: some frame with a refused block copy (ERR
 bit 1) must also have used samples of allowed ones, so that dec_top's comparison with the row store ([nofb0]) has watched them. BAD_REFUSE=1: the files of BAD_IVF are one stream, all of it played twice
 by a host that starts its 12-bit frames all the same: each must end at once with ERR bit 2 and no byte written, the others match dav1d's
 pictures (refout/); the second time there is no soft reset behind a refused frame (K60-247). BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
@@ -66,10 +67,6 @@ class Guard(Pages):
         if self.on and not any(lo <= a < hi for lo, hi in self.wr):
             self.stray_w.append(a)
         super().__setitem__(a, v)
-
-    def put(self, a, data):
-        for i, v in enumerate(data):
-            self[a + i] = v
 
     def take(self, a, n):
         return None                                          # every byte read goes through _get, which checks its address
@@ -129,10 +126,18 @@ def golomb(seed, w, h, zeros):
     return d
 
 
+# what the host or the bus does wrong with the row's largest tile, its bytes being good (K60-121), and the ERR bit of it
+HOST_ERR = {"rderr": 1 << 11,         # rderr:n: the read of the 8 bytes at n per cent of the tile is answered with an error
+            "hugelen": 1 << 10,       # a length of 64 MB
+            "pastend": 1 << 10,       # a tile that goes past the 40-bit address
+            "unwritten": 1 << 10,     # no length written
+            "strobe": 1 << 10,        # the length written by half a word
+            "latewrite": 1 << 10}     # every lane's registers written again while the row runs: not taken, the picture is the good one
+
+
 def damage(case, tiles, rng):
-    """[bytes per tile] -> [bytes per tile], [end of stream sent per tile]."""
+    """[bytes per tile] -> [bytes per tile]."""
     t = [bytearray(x) for x in tiles]
-    eos = [True] * len(t)
     k = max(range(len(t)), key=lambda i: len(t[i]))          # the largest tile takes the damage
     kind, _, n = case.partition(":")
     n = int(n or 0)
@@ -152,18 +157,14 @@ def damage(case, tiles, rng):
         joined = b"".join(t); r = random.Random(n)
         cuts = sorted(r.randrange(len(joined) + 1) for _ in range(len(t) - 1))
         t = [bytearray(joined[a:b]) for a, b in zip([0] + cuts, cuts + [len(joined)])]
-    elif kind == "lateeos":                                  # as noeos; the host sends the end when its time is up
-        t[k] = t[k][:len(t[k]) // 2]; eos[k] = False
-    elif kind == "noeos":                                    # half the bytes and nobody says it is the end
-        t[k] = t[k][:len(t[k]) // 2]; eos[k] = False
-    elif kind in ("abort", "abortdma", "abortibc", "missing"):
+    elif kind in ("abort", "abortdma", "abortowed", "abortibc", "missing") or kind in HOST_ERR:
         pass
     else:
         raise ValueError(case)
-    return [bytes(x) for x in t], eos
+    return [bytes(x) for x in t]
 
 
-CASES = ["trunc:0", "trunc:50", "random:1", "random:2", "fill:0", "fill:255", "flip:1", "flip:2", "flip:3", "long:4000", "swap:1", "missing", "noeos"]
+CASES = ["trunc:0", "trunc:50", "random:1", "random:2", "fill:0", "fill:255", "flip:1", "flip:2", "flip:3", "long:4000", "swap:1", "missing"]
 
 
 class Host:
@@ -171,8 +172,11 @@ class Host:
         self.dut, self.ax, self.g, self.mem = dut, ax, guard, mem
         self.defs = {}
         self.nbuf = 0; self.behind = False
-        self.quit_dma = False; self.quit_now = False         # quit_now: the reset is on, the host has still to notice
+        self.quit_dma = self.quit_owed = False; self.owed_at_reset = 0
+        self.buf = TH.TileBuffer(mem)
+        self.quit_now = False                                # the reset is on, the host has still to notice
         self.copied = 0; self.seen_err = 0
+        self.tail = self.tails = self.owed_at_done = 0
         self.resets_in_copy = 0; self.reads_a_row = [0, 0]   # such resets seen at the clock edge; in copies with one read a row, with more
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
@@ -214,68 +218,62 @@ class Host:
         for a, v in s:
             await self.ax.write(a, v)
 
-    async def push(self, tiles, tag, eos, abort=0):
-        """One tile row: headers, start, bytes, end of stream, tile done."""
+    async def row(self, tiles, tag, case="", abort=0):
+        """One tile row: the bytes into DRAM, headers, the lanes' registers, start, tile done. case: one of HOST_ERR."""
         ax = self.ax
+        kind, _, pct = case.partition(":")
         th0 = tiles[0][0]
-        lanes = HR.lanes_of([len(d) for _, d in tiles], TE, TPE) if len(tiles) > 1 else [0]
-        fifo = HR.R_LANE_FIFO if TPE > 1 else HR.R_TILE_FIFO
+        spans = self.buf.put([d for _, d in tiles])
+        big = max(range(len(tiles)), key=lambda i: len(tiles[i][1]))
+        self.g.rd.append((TH.TILE_BASE, self.buf.hi))        # (tb/tile_range_chk.sv holds every read to its tile's own beats)
         await TH.write_wide(ax, HR.R_HDR, TT.pack(TT.HDR_FIELDS, TT.hdr_vals(th0, None, 0)), HR.HDR_WORDS)
         await TH.write_wide(ax, HR.R_RH, TT.pack(TD.REC_FIELDS, TD.rec_vals(th0)), HR.RH_WORDS)
         await TH.write_wide(ax, HR.R_IH, TT.pack(HR.IHDR_FIELDS, HR.ihdr_vals(th0)), HR.IH_WORDS)
         if len(tiles) > 1:
-            await self.seq(HR.lane_regs([(th.MiColStart, th.MiColEnd) for th, _ in tiles], lanes, TE, TPE))
-        ctrl0 = (await ax.read(HR.R_CTRL)) & ~(HR.CTRL_ENG_MASK | HR.CTRL_EOS)
-        await ax.write(HR.R_CTRL, ctrl0)
-        if len(tiles) == 1:
-            await ax.write(HR.R_TILE_ENG, 0)
+            lanes, seq = HR.tile_row_regs([(th.MiColStart, th.MiColEnd) for th, _ in tiles], spans, TE, TPE)
+        else:
+            lanes, seq = [0], [(HR.R_TILE_ENG, 0)] + HR.tile_regs([0], spans)
+        reg = HR.R_TILE_RD + 16 * lanes[big]
+        bad = dict(seq)
+        if kind == "hugelen":
+            bad[reg + 8] = 1 << 26
+        elif kind == "pastend":
+            bad[reg], bad[reg + 4] = 0xFFFF_FFFF, 0xFF
+        elif kind in ("unwritten", "strobe"):
+            del bad[reg + 8]
+        elif kind == "rderr":
+            a = spans[big][0] + spans[big][1] * int(pct) // 100
+            self.mem.bad_range = (a, a + 1)
+        await self.seq(bad.items())
+        if kind == "strobe":
+            await ax.write(reg + 8, spans[big][1], strb=3)
+        r0, slow = self.mem.read_bursts, getattr(self.mem, "slow", None)
+        if self.tail:                                        # the bytes too many of the largest tile come 20,000 clocks later, but for the first line's (msac reads on a little): some are owed at its end
+            lo, hi = spans[big][0] + spans[big][1] - self.tail + 127 & ~63, spans[big][0] + spans[big][1]
+            self.mem.slow = lambda a: (20000 if lo <= a < hi else 0) + (slow(a) if slow else 0)
         await ax.write(HR.R_START, HR.START_TILE)
-        t0 = last = self.now()
-        pos = [0] * len(tiles)
-        ended = [False] * len(tiles)
-        while not all(ended[i] or not eos[i] for i in range(len(tiles))) or any(pos[i] < len(d) for i, (_, d) in enumerate(tiles)):
-            for i, (_, d) in enumerate(tiles):
-                if ended[i] or (pos[i] >= len(d) and not eos[i]):
-                    continue
-                if pos[i] < len(d):
-                    # one lane build: STATUS has the count
-                    free = (await ax.read(fifo + 4 * lanes[i] if TE * TPE > 1 else HR.R_STATUS)) >> 16
-                    if free:
-                        last = self.now()
-                        await ax.write(HR.R_CTRL, ctrl0 | (lanes[i] << HR.CTRL_ENG_SHIFT))
-                    for _ in range(min(free, 64)):
-                        c = d[pos[i]:pos[i] + 4]
-                        if not c:
-                            break
-                        if len(c) == 4:
-                            await ax.write(HR.R_DATA4, int.from_bytes(c, "little")); pos[i] += 4
-                        else:
-                            await ax.write(HR.R_DATA1, c[0]); pos[i] += 1
-                if pos[i] >= len(d) and eos[i]:
-                    await ax.write(HR.R_CTRL, ctrl0 | (lanes[i] << HR.CTRL_ENG_SHIFT) | HR.CTRL_EOS); ended[i] = True
-            st = await ax.read(HR.R_STATUS)
-            if self.quit_now:
+        t0 = self.now()
+        if kind == "latewrite":
+            for k in range(40):
+                await ClockCycles(self.dut.clk, 50)
+                if (await ax.read(HR.R_STATUS)) & HR.ST_TILE_DONE:
+                    break
+                await ax.write(HR.R_TILE_RD + 16 * lanes[k % len(lanes)] + 4 * (k % 3), 0x5A5A5A5A)
+        while abort or self.quit_owed:
+            if self.now() - t0 > abort and (not self.quit_owed or (self.mem.read_bursts - r0 >= self.quit_after and self.mem.reads_owed(TH.TILE_BASE, TH.TILE_END))):
+                if self.quit_owed:                           # the reset at once: answers are on their way
+                    await ax.write(HR.R_CTRL, HR.CTRL_RST)
+                    self.owed_at_reset += self.mem.reads_owed(TH.TILE_BASE, TH.TILE_END) > 0
                 raise InterruptedError("given up")
-            if st & HR.ST_TILE_DONE:                         # done with bytes left over: nobody will take them
-                self.note["left"] = sum(len(d) for _, d in tiles) - sum(pos)
-                break
-            if (abort and self.now() - t0 > abort) or (self.quit_dma and int(self.dut.dma_busy.value)):
-                raise InterruptedError("given up")
-            if self.now() - last > LIMIT:
-                raise TimeoutError(f"{tag}: no FIFO space, status 0x{st:08x}")
-        while abort:
-            if self.now() - t0 > abort:
-                raise InterruptedError("given up")
-            await ClockCycles(self.dut.clk, 8)
-        try:
-            st = await self.wait(HR.R_STATUS, HR.ST_TILE_DONE, HR.ST_TILE_DONE, f"{tag}: tile done")
-        except TimeoutError as e:
-            if not tag.startswith("lateeos"):
-                raise
-            self.dut._log.info(f"BAD {self.name} {e}: end of stream to every lane now")
-            for ln in lanes:
-                await ax.write(HR.R_CTRL, ctrl0 | (ln << HR.CTRL_ENG_SHIFT) | HR.CTRL_EOS)
-            st = await self.wait(HR.R_STATUS, HR.ST_TILE_DONE, HR.ST_TILE_DONE, f"{tag}: tile done after the late end")
+            assert self.now() - t0 < LIMIT, f"{tag}: the memory never owed tile bytes, {self.mem.read_bursts - r0} reads answered"
+            await ClockCycles(self.dut.clk, 1 if self.quit_owed else 8)
+        await self.wait(HR.R_STATUS, HR.ST_TILE_DONE, HR.ST_TILE_DONE, f"{tag}: tile done")
+        if self.tail:
+            self.owed_at_done += self.mem.reads_owed(TH.TILE_BASE, TH.TILE_END) > 0; self.tails += 1
+        st = await self.wait(HR.R_STATUS, HR.ST_TILE_DONE | HR.ST_TILE_OWED, HR.ST_TILE_DONE, f"{tag}: tile reads owed")
+        self.mem.slow = slow
+        self.mem.bad_range = None
+        self.buf.give_back()
         self.note["status"] |= st
         return lanes
 
@@ -292,8 +290,8 @@ class Host:
                 cs.show_existing(ph)
             tag = f"{case or 'good'} f{fi}"
             damaged = bad == fi
-            self.quit_dma = False
-            self.note = dict(status=0, left=0, err=0)
+            self.quit_dma = self.quit_owed = False
+            self.note = dict(status=0, err=0)
             th0 = d.tiles[idx[0]][0]
             base = REGION + (self.nbuf % POOL) * STRIDE; self.nbuf += 1
             old = getattr(self, "area", (0, 0))
@@ -310,6 +308,8 @@ class Host:
             fseq, L = HR.fs_regs(th0, base + 0x80_0000)
             if not (self.no_rst and self.behind):
                 await ax.write(HR.R_CTRL, HR.CTRL_RST); self.quit_now = False; await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
+                await self.wait(HR.R_STATUS, HR.ST_TILE_OWED, 0, "tile reads owed")
+                self.buf.free(); self.mem.bad_range = None
             self.behind = refuse = th0.BitDepth not in (8, 10)
             if clean:                                        # as HostDecoder.reset: both writers idle before anything else
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, "flush idle")
@@ -340,18 +340,21 @@ class Host:
                     st, e = await ax.read(HR.R_STATUS), await ax.read(HR.R_ERR)
                     if st & 0x1F != HR.ST_UNSUP | HR.ST_TILE_DONE | HR.ST_FRAME_DONE or e != 4:
                         self.found.append(("not refused at the start", self.name, f"{tag}: STATUS 0x{st:x} ERR 0x{e:x}"))
-                datas, eos = [d.tiles[t][1] for t in idx], [True] * len(idx)
+                datas = [d.tiles[t][1] for t in idx]
                 if damaged:
-                    datas, eos = damage(case, datas, None)
+                    datas = damage(case, datas, None)
                 rows = sorted({d.tiles[t][0].MiRowStart for t in idx})
-                self.quit_dma = damaged and case == "abortdma"
+                self.quit_dma, self.quit_owed = damaged and case == "abortdma", damaged and case.startswith("abortowed")
+                self.quit_after = int(case[10:] or 0) if self.quit_owed else 0
                 if damaged and case.startswith("abortibc"):
                     cocotb.start_soon(self.reset_in_copy(int(case.partition(":")[2] or 1)))
                 if damaged and case == "missing":            # the last tile row never comes (a tile group lost)
                     rows = rows[:-1] if len(rows) > 1 else rows
+                big = max(range(len(datas)), key=lambda k: len(datas[k]))
                 for r in rows:
+                    self.tail = int(case[5:]) if damaged and case.startswith("long:") and d.tiles[idx[big]][0].MiRowStart == r else 0
                     ks = [k for k, t in enumerate(idx) if d.tiles[t][0].MiRowStart == r]
-                    lanes = await self.push([(d.tiles[idx[k]][0], datas[k]) for k in ks], tag, [eos[k] for k in ks], abort if damaged else 0)
+                    lanes = await self.row([(d.tiles[idx[k]][0], datas[k]) for k in ks], tag, case if damaged and case.partition(":")[0] in HOST_ERR else "", abort if damaged else 0)
                     if ph.context_update_tile_id in ks and not ph.disable_frame_end_update_cdf:
                         await self.seq(HR.sv_regs(L["cdf_base"], lanes[ks.index(ph.context_update_tile_id)]))
                         await ax.write(HR.R_START, HR.START_SAVE); saved = True
@@ -368,19 +371,21 @@ class Host:
                         self.found.append(("slow refusal", self.name, f"{tag}: {self.now() - self.t0} clocks"))
                 if not damaged and self.note["err"] != err:
                     self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}, not 0x{err:x}"))
-                if bool(self.note["err"] & 0x7F) != bool(await ax.read(HR.R_STATUS) & HR.ST_UNSUP):
+                if damaged and self.note["err"] & 0xC00 != HOST_ERR.get(case.partition(":")[0], 0):
+                    self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}"))
+                if bool(self.note["err"] & HR.ERR_STATUS) != bool(await ax.read(HR.R_STATUS) & HR.ST_UNSUP):
                     self.found.append(("STATUS bit 2 is not ERR's", self.name, tag))
                 await ax.write(HR.R_CTRL, 0)
                 end = "ended"
             except TimeoutError as e:
                 end = f"HANG ({e}) [{self.where()}]"
             except InterruptedError:
-                self.quit_dma = False
+                self.quit_dma = self.quit_owed = False
                 end = f"given up at DMA_STATUS 0x{await ax.read(HR.R_DMA_STATUS):08x} FS_STATUS 0x{await ax.read(HR.R_FS_STATUS):08x}"
             clocks = self.now() - getattr(self, "t0", 0)
             if damaged or end != "ended" or self.g.stray_w or self.g.stray_r:
-                self.dut._log.info(f"BAD {self.name} {tag}: {end}, {clocks} clocks, host saw STATUS bits 0x{self.note['status'] & 0x4004:x}, ERR 0x{self.note['err']:x}, "
-                                   f"`err` up {self.uns} clocks, bytes left {self.note['left']}, stray writes {runs(self.g.stray_w)} reads {runs(self.g.stray_r)}")
+                self.dut._log.info(f"BAD {self.name} {tag}: {end}, {clocks} clocks, host saw STATUS bit 2 {self.note['status'] >> 2 & 1}, ERR 0x{self.note['err']:x}, "
+                                   f"`err` up {self.uns} clocks, stray writes {runs(self.g.stray_w)} reads {runs(self.g.stray_r)}")
             late = set(self.g.stray_w)                       # a host that does not wait: the beat that was on the channel at the reset
             if late and not self.g.stray_r and len(late) <= 64 and all(old[0] <= a < old[1] for a in late):
                 self.dut._log.info(f"{tag}: {len(late)} bytes offered before the reset went to the buffer given up")
@@ -528,7 +533,7 @@ async def bad_then_good(dut):
         host.name = name
         if model not in (True, False):                       # a stream with one long Golomb length: right, or an error the host sees
             pic = (await host.play(d, 0, err=int(model > 19)))[0]
-            dut._log.info(f"BAD {name}: STATUS bits 0x{host.note['status'] & 0x4004:x}, ERR 0x{host.note['err']:x}, `err` up {host.uns} clocks")
+            dut._log.info(f"BAD {name}: STATUS bit 2 {host.note['status'] >> 2 & 1}, ERR 0x{host.note['err']:x}, `err` up {host.uns} clocks")
             assert pic is not None, f"{name}: no end"
             if model > 19:
                 continue
@@ -567,7 +572,11 @@ async def bad_then_good(dut):
             hurt = await host.play(d, last, bad=badf, case=case, abort=int(os.environ.get("BAD_ABORT", "3000")) if case == "abort" else 0)
             assert not case.startswith("abort") or (len(hurt) > badf and hurt[badf] is None), f"{name} {case}: the frame ended before it could be given up"
             if len(hurt) > badf and hurt[badf] is not None:  # the damage must show, or the case proves nothing
-                dut._log.info(f"BAD {name} {case}: the damaged frame against the good one: {differ(hurt[badf], ref[badf], d.tiles[d.frames[badf][0]][0]) or 'NO DIFFERENCE'}")
+                diff = differ(hurt[badf], ref[badf], d.tiles[d.frames[badf][0]][0])
+                dut._log.info(f"BAD {name} {case}: the damaged frame against the good one: {diff or 'NO DIFFERENCE'}")
+                assert diff or case not in ("hugelen", "pastend", "unwritten", "strobe"), f"{name} {case}: a tile that must be refused was decoded"
+                if case == "latewrite" and diff:
+                    host.found.append(("a refused write changed the picture", name, f"{diff}"))
             again = await host.play(d, last, clean=clean)
             fw.stall = 0.1
             for fi, (a, b) in enumerate(zip(again, ref)):
@@ -583,6 +592,9 @@ async def bad_then_good(dut):
     assert not mem.errors, f"AXI protocol errors: {mem.errors[:4]}"
     need = int(os.environ.get("BAD_NEED_ERR", "0"), 0)
     assert host.seen_err & need == need, f"ERR bits 0x{need:x} should have been seen, 0x{host.seen_err:x} were: the damage did not do what the case is for"
+    need = int(os.environ.get("BAD_NEED_OWED", "0"))         # a last answer may end while the reset is being written
+    assert host.owed_at_reset >= need, f"{host.owed_at_reset} soft resets came while the memory owed tile bytes, not {need}"
+    assert host.owed_at_done == host.tails, f"{host.tails} rows had bytes too many, the memory owed some at the end of {host.owed_at_done}"
     if NEED_COPY:
         dut._log.info(f"a frame with a refused block copy used {host.copied} samples of allowed ones")
         assert host.copied, "no frame had both a refused and an allowed block copy: the comparison watched nothing"

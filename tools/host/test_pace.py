@@ -58,7 +58,7 @@ def run(has, tmp):
             for fi in range(2):
                 for r, row in enumerate(ROWS):
                     regs.row = row
-                    self.perf_note(f"{name} frame {fi} tile row {r}", 10, 0.0, 0.0)
+                    self.perf_note(f"{name} frame {fi} tile row {r}", 10, 0.0)
                 yield fi, d.tiles[d.frames[fi][0]][0], None, {}
     decode.HostDecoder = Host
     p, r = tmp / f"perf{has}.csv", tmp / f"recon{has}.csv"

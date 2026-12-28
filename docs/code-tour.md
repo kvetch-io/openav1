@@ -16,7 +16,7 @@ small for the tool's table, or is not in the chip configuration.
   transforms. `lf_model.py`, `cdef_model.py`, `superres_model.py` and `lr_model.py` are the filters. `seq_model.py`
   carries state from frame to frame. It is slow, and it is what the RTL is compared with.
 - **The RTL** (`rtl/`) does the same in SystemVerilog. `dec_top.sv` is the decoder. `dec_host.sv` puts registers and
-  FIFOs around it. `fpga/u200/` puts that behind PCIe on an Alveo card.
+  DMA around it. `fpga/u200/` puts that behind PCIe on an Alveo card.
 
 `dec_top` is built in two forms. The **window** form keeps only a few rows of the picture on the chip. The card and the
 chip synthesis use it. The **whole-picture** form (`FRAME_URAM = 0`) exists only for simulation, because it runs fast.
@@ -31,11 +31,11 @@ bits, only the parsed fields. Metadata OBUs are skipped, and layers outside oper
 
 **`tb/host_regs.py`** is the one driver. The testbenches and the card use the same code. `HostDecoder.decode_frames_inter`
 is the frame loop. `run_tile_row` starts a row of tiles: it writes the headers, gives each tile column a lane
-(`lanes_of`), and pushes the tile bytes. `window_ok` says whether a frame fits the build. On the card, `tools/host/hostlib.c`
-does the pushing and `tools/host/xdma.py` the PCIe access.
+(`lanes_of`) and tells the decoder where in DRAM each tile's bytes are. `window_ok` says whether a frame fits the build. On the card, `tools/host/hostlib.c`
+moves the registers in bulk, and `tools/host/xdma.py` is the PCIe access.
 
-**`rtl/dec_host.sv`** (1,019 lines) is the other end. The register map is the comment at its top. It holds one byte FIFO
-a lane, and the DMA that writes finished rows of the picture, and the frame's state, to DRAM.
+**`rtl/dec_host.sv`** (1,019 lines) is the other end. The register map is the comment at its top. It holds `tile_fetch.sv`,
+which reads the tiles' bytes, and the DMA that writes finished rows of the picture, and the frame's state, to DRAM.
 
 ## 3. Tile bytes to blocks: the tile engines
 

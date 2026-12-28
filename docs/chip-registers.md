@@ -5,7 +5,7 @@ Why: docs/chip-floorplan.md, sections 4 and 6. As wired today `dec_host` drives 
 reconstruction, nearly all of them registers written before a frame, and the top does not route.
 
 **The idea.** The host's register *write* is sent to all blocks, not the register's value. Each block keeps the words it uses.
-`dec_host` itself takes its own registers, starts and pushes from the end of the same pipe, so everything a write does happens
+`dec_host` itself takes its own registers and starts from the end of the same pipe, so everything a write does happens
 two clocks later than today, everywhere in the same clock. The order and the distance between any two writes stay as they are.
 
 ## What goes where
@@ -37,7 +37,7 @@ Nothing in `tb/` or `tools/` reads those windows back (searched by register name
     clock t      do_write in dec_host, as today (aw_v && w_v && !bvalid). The write response goes out as today
     t+1          the bus register in dec_host holds the write; the wires cross the die in this clock
     t+2          the input register of each block holds it; the block decodes the address
-    t+3          the block's copy, start pulse or push is there       (today: t+1)
+    t+3          the block's copy or start pulse is there       (today: t+1)
 
 - One clock for the crossing is enough: the farthest block is 5.0 mm away, 0.85 ns with ordinary wires.
 - **Starts, CTRL and the lane registers travel on the bus too.** A block that uses a start or the reset decodes it itself (0x00C, 0x008 bit 0), so a start cannot overtake a register. The engines get theirs from `teg`, as today.
@@ -45,18 +45,18 @@ Nothing in `tb/` or `tools/` reads those windows back (searched by register name
   the three `mi_store`s, the filters, `ip`, `itx`, `mc`, `lb`) get one wire each, decoded in `dec_host` at t+2 and registered in the block at t+3. All leave reset in the same clock.
 - **Reads must wait.** Today a status read that follows a start sees `tile_done_lvl` already cleared: the start is there at t+1, the flag falls at t+2,
   and a master that waits for its write response cannot read before t+3. With the pipe the flag falls at t+4: the host would read the *previous* tile's "done"
-  and go on. The same holds for "load done" and "save done", which `host_regs.py` polls right after their starts, and for the FIFO's free space after a push.
+  and go on. The same holds for "load done" and "save done", which `host_regs.py` polls right after their starts.
   So `do_read` waits until four clocks have passed since the last `do_write` (a four-bit shift register). Writes do not wait.
 
 **Which status bits a start clears.** Each falls one register after the start: at t+2 today, at t+4 with the pipe. The four-clock wait covers all of them:
 
 | write | bits it clears | where |
 |---|---|---|
-| START bit 0, tile | STATUS 1 tile done; 14 FIFO overflow (not the partial-strobe part); 2 unsupported, the block syntax's share (nothing sets it at present); 15 and [31:16], the FIFOs start empty; PERF_SYN, PERF_REC; CTRL bit 8 and the lanes' end of stream | `dec_top` `tile_done_lvl`; `dec_host` `f_ovf_e`, `eos_e`; `blk_syntax` |
+| START bit 0, tile | STATUS 1 tile done; 2 unsupported, the block syntax's share (nothing sets it at present); PERF_SYN, PERF_REC. It uses up the lanes' address and length (0x800 on, K60-121) | `dec_top` `tile_done_lvl`; `tile_fetch` `got`; `blk_syntax` |
 | START bit 1, frame | STATUS 4 frame done; 2 unsupported, the window's share; DMA_STATUS 2 error, [23:16] rows; DMA_BEATS; FS_STATUS 1 error, [23:16] rows | `dec_top` `frame_done_lvl`, `win_unsup`; `dec_host` `dma_err`, `fl_rows`, `fs_err`, `fs_rows` |
 | START bit 6, load | FS_STATUS 3 load done, 4 load error; STATUS 2 unsupported, the loader's and the projection's share | `dec_host` `ld_done_s`; `fs_load` `ld_err`; `mf_project` `mf_err` |
 | START bit 7, save | FS_STATUS 6 save done, 7 save error. Bit 0 *rises*, for a save that waits (AV1-22, a1d9f69) | `dec_host` `sv_done_s`, `sv_err`, `sv_pend` |
-| CTRL bit 0 | STATUS as above, PERF_SYN, PERF_REC, FS_STATUS 4; not the other bits of FS_STATUS, DMA_STATUS, DMA_BEATS or the end of stream, whose registers only `aresetn` and their starts clear. Also STATUS 14's partial-strobe part and FS_STATUS 8, failed reference read, which no start clears | `rst` |
+| CTRL bit 0 | STATUS as above, PERF_SYN, PERF_REC, FS_STATUS 4; not the other bits of FS_STATUS, DMA_STATUS or DMA_BEATS, whose registers only `aresetn` and their starts clear. STATUS 5, tile reads owed, *rises* if the port's memory still owes an answer. Also FS_STATUS 8, failed reference read, which no start clears | `rst` |
 
 STATUS 2 has one more source, a Golomb prefix past the limit (`coef_rd` `nonconformant`). No start clears it: it falls when the engine's next coefficient block begins, so a host that polls can miss it. AV1-21 has that.
 
@@ -69,8 +69,9 @@ and STATUS 2 becomes the OR of ERR 0 to 6:
 | START bit 1, frame | clears ERR 0 to 4 and 7 to 9, and the sources of 3 and 4 with them, so FS_STATUS 8 (failed reference read) falls here too. STATUS 2 falls unless ERR 5 or 6 stands | `dec_host` `err`; `recon_top` `mc_unsup`, `mem_err` |
 | the same, ERR 5 and 6 (state load, motion projection) | **each takes the level of its source at the start**: the frame's loads run before it. The error of this frame's load stands through the start, without a clock at 0; an old one goes if a load since then has cleared the source | `err_in & 10'h060` |
 | START bit 0, 1 or 7 with a bit depth other than 8 and 10 in the header | nothing starts. ERR 2 goes up in the clock after the start (bit 1 clears the others as above), STATUS 1 and 4 read done; a save ends with FS_STATUS 6 and 7. The first two last to the next start of a tile or frame | `dec_host` `fmt_bad`, `refused` |
-| the same, ERR 10 (tile FIFO overflow, partial strobe) | cleared, unless the bad access came while no frame ran: then it stands through this start and goes with the next. STATUS 14 as before | `err10_next` |
+| the same, ERR 10 (a tile register refused, or a tile that is not read; until batch 33: FIFO overflow, partial strobe) | cleared, unless the bad access came while no frame ran: then it stands through this start and goes with the next | `err10_next` |
 | START bit 6, load | clears the sources (`ld_err`, `mf_err`, FS_STATUS 4), not ERR 5 and 6, so STATUS 2 leaves this row too | `fs_load`, `mf_project` |
+| the same, ERR 11 (a read of tile bytes failed, K60-121) | cleared. STATUS 2 is the OR of ERR 0 to 6 and 11 | `dec_host` `err` |
 | CTRL bit 0 | clears all of ERR | `rst` |
 
 The timing is the table's, one register after the start. The Golomb prefix is then ERR 0 and stands to the next frame start; the polling gap above is closed. Tested there without the pipe (`err_after_start` and `err_twice` in
@@ -110,7 +111,7 @@ synthesised on its own. Not tried yet.
    the bands ahead. Only `mi_row_start`, `mi_row_end`, `mi_col_start`, `mi_col_end` differ between tile rows; the other bits are written with the value they hold.
    The four are read by the engines, `teg` and `rcg`, which are idle after "tile done" (it waits for reconstruction, `dec_top.sv`, `done_pend`). `fs_load` and `mf_project` read
    `mi_rows` and `mi_cols` only. The filters register the whole header but use none of the four. So the copies are as safe as the registers are today.
-5. **Combinations that must move together.** Tile bytes start their FIFOs again at `start[0]`, the flush its addresses at `start[1]`. Both are in `dec_host`, and
+5. **Combinations that must move together.** `tile_fetch` takes the tiles' addresses at `start[0]`, the flush its addresses at `start[1]`. Both are in `dec_host`, and
    therefore take the start from the end of the pipe, like every block. If they took it early, bytes could reach an engine that has not started.
 
 **How it is shown.** The comparison with `dec_host`'s own registers is the heart of it, and it stays for good:

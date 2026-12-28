@@ -18,8 +18,6 @@ class HostLib:
         lib.hl_rd.argtypes = [ctypes.c_uint32]
         lib.hl_rd.restype = ctypes.c_uint32
         lib.hl_write_seq.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32), ctypes.c_int]
-        lib.hl_push.argtypes = [ctypes.c_char_p, ctypes.c_long, ctypes.c_double]
-        lib.hl_push.restype = ctypes.c_long
         lib.hl_poll.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_double]
         lib.hl_poll.restype = ctypes.c_uint32
         lib.hl_read_plane.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_uint16)]
@@ -46,9 +44,6 @@ class HostLib:
         A = (ctypes.c_uint32 * n).from_buffer(addrs)
         V = (ctypes.c_uint32 * n).from_buffer(vals)
         self.lib.hl_write_seq(A, V, n)
-
-    def push(self, data, timeout):
-        return self.lib.hl_push(bytes(data), len(data), timeout)
 
     def poll(self, a, mask, value, timeout):
         v = self.lib.hl_poll(a, mask, value, timeout)

@@ -11,7 +11,7 @@
 //
 // Per-tile-row protocol (dec_host): the frame header carries the tile row's mi_row_start / end; eng_mask selects
 // the engines that take part and col_start / col_end give each its MiColStart / MiColEnd; tile_start pulses them
-// all; the host pushes every tile's bytes into that engine's FIFO (round-robin in chunks: an engine starved of
+// all; tile_fetch brings every tile's bytes from DRAM, all lanes in turn (an engine starved of
 // bytes stalls the row, since reconstruction waits for its row before moving on); tile_done when every engine has
 // finished and every queue has drained. The frame's initial CDF rows are the same for every tile, so the default
 // loads (def_*) and the band writes (mf_*, sp_*) are broadcast; the CDF read-back selects a lane (rb_sel).

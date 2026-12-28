@@ -1,7 +1,7 @@
 """rf_axi_mux: two read masters on one read port. Two sources issue random bursts with random gaps; a slave takes
 the read addresses with random stalls and answers in order with random gaps. Checked: every burst of a side reaches
 the port unchanged and in that side's order; every beat's valid goes to the side that owns the burst being answered
-and to no other; with both sides always asking, neither is served twice in a row (the turn rule); nothing is left
+and to no other; an address is taken as soon as the register is free or going and fewer than 64 bursts are owed, and never else; with both sides always asking, neither is served twice in a row (the turn rule); nothing is left
 outstanding. Env: MX_BURSTS (bursts a side, default 3000), MX_SEED."""
 import os
 import random
@@ -9,6 +9,15 @@ from collections import deque
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, Timer
+
+
+def put(h, vals, w):
+    """Both sides' values on a port that is an array in the RTL and one vector, side 0 on top, in a netlist (tools/fault_run.py)."""
+    if len(h) == 2:
+        for i in range(2):
+            h[i].value = vals[i]
+    else:
+        h.value = vals[0] << w | vals[1]
 
 
 async def run(dut, n, seed, gap_p, stall_p, rgap_p):
@@ -19,18 +28,18 @@ async def run(dut, n, seed, gap_p, stall_p, rgap_p):
     for _ in range(3):
         await RisingEdge(dut.clk)
     dut.rst.value = 0
-    todo = [deque(((i << 39) | rng.getrandbits(30), rng.randrange(16)) for _ in range(n)) for i in range(2)]
+    todo = [deque(((i << 39) | rng.getrandbits(39), rng.randrange(256) if rng.random() < 0.05 else rng.randrange(16)) for _ in range(n)) for i in range(2)]
     sent = [deque(todo[0]), deque(todo[1])]               # what the port must show, per side, in order
-    valid = [False, False]
+    valid = [False, False]; addr = [0, 0]; blen = [0, 0]
     pending = deque()                                      # bursts the slave has taken: [owner, beats left]
     seen = [0, 0]; beats = [0, 0]; order = []
-    idle = 0
+    idle = owed = most = 0                                  # owed: bursts taken from the sides and not answered
     while (todo[0] or todo[1] or valid[0] or valid[1] or pending or int(dut.m_arvalid.value)) and idle < 5000:
         # sources: raise a request, hold it until taken
         for i in range(2):
             if not valid[i] and todo[i] and rng.random() >= gap_p:
-                a, l = todo[i][0]
-                dut.s_araddr[i].value = a; dut.s_arlen[i].value = l; valid[i] = True
+                addr[i], blen[i] = todo[i][0]; valid[i] = True
+        put(dut.s_araddr, addr, 40); put(dut.s_arlen, blen, 8)
         dut.s_arvalid.value = (valid[1] << 1) | valid[0]
         # slave: address ready at random, one beat of the oldest burst at random
         arr = rng.random() >= stall_p
@@ -43,6 +52,9 @@ async def run(dut, n, seed, gap_p, stall_p, rgap_p):
         srv = int(dut.s_rvalid.value)
         mv, ma, ml = int(dut.m_arvalid.value), int(dut.m_araddr.value), int(dut.m_arlen.value)
         assert rdy in (0, 1, 2), "both sides taken in one cycle"
+        room = owed < 64 and (not mv or arr)
+        assert bool(rdy) == (room and any(valid)), f"s_arready {rdy:02b}, offers {valid}, {owed} bursts owed, address register {mv}, port ready {arr}"
+        owed += bool(rdy) - bool(rv and pending[0][1] == 1); most = max(most, owed)
         if rv:
             own = pending[0][0]
             assert srv == (1 << own), f"beat of side {own}'s burst: s_rvalid = {srv:02b}"
@@ -67,6 +79,7 @@ async def run(dut, n, seed, gap_p, stall_p, rgap_p):
             idle = 0
     assert idle < 5000, "stuck"
     assert seen == [n, n] and not pending, f"bursts through the port {seen}, outstanding {len(pending)}"
+    assert gap_p or most == 64, f"at most {most} bursts were owed: the list of owners was never full"
     return order, beats
 
 
@@ -81,4 +94,6 @@ async def two_sides(dut):
     order, beats2 = await run(dut, n, seed + 1, 0.0, 0.6, 0.9)
     twice = sum(1 for a, b in zip(order[:2 * n - 2], order[1:2 * n - 1]) if a == b)
     assert twice == 0, f"a side was served twice in a row {twice} times while the other was asking"
-    dut._log.info(f"OK: {4 * n} bursts, beats a side {beats} and {beats2}, alternation held with both sides asking")
+    # seldom a burst, answered at once: one is owed, or none
+    _, beats3 = await run(dut, n // 4, seed + 2, 0.97, 0.0, 0.1)
+    dut._log.info("OK: " + str({"rf_axi_mux": "both sides", "bursts": 4 * n + 2 * (n // 4), "beats": sum(beats) + sum(beats2) + sum(beats3)}))

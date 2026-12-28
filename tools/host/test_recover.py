@@ -17,14 +17,22 @@ class Regs:
     """fault(frame, register, value) -> the value read; frame counts the START_FRAME writes from 0."""
     def __init__(self, fault=lambda f, a, v: v):
         self.fault, self.frame, self.frozen, self.log = fault, -1, False, []
+        self.tiles, self.mem = [], {}
 
     def wr(self, a, v):
         self.log.append((a, v))
+        if a == HR.R_START and v & HR.START_TILE: self.tile(dict(self.log[-40:]))
         if a == HR.R_START and v & HR.START_FRAME: self.frame += 1
 
+    def tile(self, reg):
+        """Lane 0's tile lies in the piece of memory written for it, which starts where no frame buffer or default area is."""
+        a, n = reg[HR.R_TILE_RD + 4] << 32 | reg[HR.R_TILE_RD], reg[HR.R_TILE_RD + 8]
+        assert any(b <= a and a + n <= b + len(m) for b, m in self.mem.items()) and n, (hex(a), n)
+        self.tiles.append(next(bytes(m[a - b:a - b + n]) for b, m in reversed(self.mem.items()) if b <= a and a + n <= b + len(m)))
+
     def rd(self, a):
-        v = {HR.R_STATUS: 1000 << 16 | HR.ST_TILE_DONE | HR.ST_FRAME_DONE, HR.R_FS_STATUS: HR.FS_LD_DONE | HR.FS_SV_DONE,
-             HR.R_ID: HR.ID_VALUE, HR.R_CFG: 0x010A0A21}.get(a, 1000 << 16 if 0x070 <= a < 0x080 else 0)
+        v = {HR.R_STATUS: HR.ST_TILE_DONE | HR.ST_FRAME_DONE, HR.R_FS_STATUS: HR.FS_LD_DONE | HR.FS_SV_DONE,
+             HR.R_ID: HR.ID_VALUE, HR.R_CFG: 0x810A0A21}.get(a, 0)
         return self.fault(self.frame, a, v)
 
 
@@ -34,7 +42,8 @@ def play(data, fault=lambda f, a, v: v, recover=True):
     h = HR.HostDecoder(r, poll_timeout=0.05); h.identify(); h.recover = recover
     r.log.clear()
     size = 1 << 28
-    out = [(fi, t.get("error")) for fi, _, _, t in h.decode_frames_inter(d, (0, size, None, lambda o, b: None), pool=12, want_planes=False)]
+    r.mem = {}                                           # the pieces written, by address: every tile the registers name must be in the last one
+    out = [(fi, t.get("error")) for fi, _, _, t in h.decode_frames_inter(d, (0, size, None, r.mem.__setitem__), pool=12, want_planes=False)]
     assert [fi for fi, _ in out] == list(range(len(d.frames)))
     return [e for _, e in out], r
 
@@ -45,6 +54,8 @@ def main():
     data = ivf(clip + clip)
     good, r0 = play(data)
     assert good == [None] * 2 * n and play(data, recover=False)[1].log == r0.log
+    d = op.Decoder(); d.feed_ivf(data)
+    assert r0.tiles == [d.tiles[idx[0]][1] for idx in d.frames], "the bytes at a tile's address are not the tile's"
     hang = {"tile done": (HR.R_STATUS, HR.ST_TILE_DONE, 0), "frame done": (HR.R_STATUS, HR.ST_FRAME_DONE, 0),
             "CDF save": (HR.R_FS_STATUS, HR.FS_SV_DONE, 0), "write error": (HR.R_DMA_STATUS, HR.DMA_ERR, HR.DMA_ERR),
             "Golomb length": (HR.R_ERR, 1, 1), "vector the specification forbids; a reference read failed": (HR.R_ERR, 0x12, 0x12)}
