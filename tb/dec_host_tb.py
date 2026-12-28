@@ -9,7 +9,8 @@ import os
 import sys
 from pathlib import Path
 import cocotb
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import RisingEdge, ClockCycles
+from cocotb.utils import get_sim_time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "tools"))
@@ -91,18 +92,34 @@ async def write_wide(ax, base, v, nwords):
 # byte <first> on: a busy host computer (K60-232). Every lane starves together, as on the card.
 PUSH_GAP = [int(v) for v in os.environ.get("TS_PUSH_GAP", "").split(",") if v]
 
+# TS_PUSH_RATE=<bytes a clock>: the host pushes no faster than this over a tile (row), 64 bytes at a time (K60-272; the card's host: 0.09 to 0.12 at 90 MHz)
+PUSH_RATE = float(os.environ.get("TS_PUSH_RATE", "0"))
+assert not (PUSH_GAP and PUSH_RATE), "TS_PUSH_GAP or TS_PUSH_RATE"
+
 
 class PushGap:
     def __init__(self):
+        self.t0 = None
         self.next = (PUSH_GAP + PUSH_GAP[:1])[2] if PUSH_GAP else None
         self.n = 0
 
     async def at(self, ax, pushed):
+        if PUSH_RATE:
+            now = get_sim_time("step")
+            if self.t0 is None:
+                self.t0 = now
+                await RisingEdge(ax.clk); a = get_sim_time("step"); await RisingEdge(ax.clk)
+                self.step = get_sim_time("step") - a         # a clock
+            wait = int(pushed / PUSH_RATE - (get_sim_time("step") - self.t0) / self.step)
+            if wait > 0:
+                await ClockCycles(ax.clk, wait)
         if self.next is not None and pushed >= self.next:
             self.next = pushed + PUSH_GAP[0]; self.n += 1
             await ClockCycles(ax.clk, PUSH_GAP[1])
 
     def words(self, free, pushed):    # a burst ends where the next gap is due (it could fill the FIFO past a whole small tile)
+        if PUSH_RATE:
+            return min(free, 16)
         return free if self.next is None else max(1, min(free, (self.next - pushed + 3) // 4))
 
 

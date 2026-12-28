@@ -59,6 +59,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | document | what it is | state |
 |---|---|---|
 | [chip-figures.md](chip-figures.md) | the first synthesis (143 MHz, 21.9 million gates), and the method | figures are history; the method is current |
+| [chip-dram.md](chip-dram.md) | 4K frames with the memory a 330 MHz chip has: which DRAM it needs, what waits, a cache what-if | record |
 | [chip-clock.md](chip-clock.md) | the three longest paths, shortened | record |
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |
