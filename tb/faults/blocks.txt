@@ -18,3 +18,8 @@ lf_filt.sv: lf_filt -n 200 -- LFF_PIPE=1
 lr_sgr_ab.sv: lr_sgr_ab -n 300 --solve-limit 600
 lr_sgr_f.sv: lr_stream --block lr_sgr_f -n 300 --depth 12 -- LS_EDGE=1 LS_TYPES=s LS_ITERS=16 LS_SEED=11
 lr_sgr_eng.sv: lr_stream --block lr_sgr_eng -n 400 --depth 12 -- LS_TYPES=nwsss LS_ITERS=16 LS_SEED=21
+cfl.sv: cfl -n 200 --depth 10
+ipred.sv ipred_sel.sv: ipred -n 200 --keep state --depth 8
+mc_filt.sv: mc_filt -n 200 --keep hst --keep vst --depth 8 -- HW8=2
+itx2d.sv itx_row.sv: itx2d -n 200 --only itx2d.sv --only itx_row.sv --depth 6 -- ITX_UNROLL=1
+itx_unr.sv: itx_unr -n 200 --depth 12

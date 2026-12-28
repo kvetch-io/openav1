@@ -160,8 +160,14 @@ run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
 # the intra predictor vs tb/intra_model.py: every mode, size, angle, 8/10 bit, edge filter / upsampling, groups placed in
 # the run of 16 samples, each block held to the R_IP_W rule of tools/recon_candidates/ip/built_ip<lanes>.json (K60-172;
 # the bench was in no suite until 2026-12-05). _ip8: the eight-lane build (IP_LANES = 8)
-run ipred_unit         IPRED_ITERS=3000 python tb/runner.py ipred
-run ipred_unit_ip8     IP_LANES=8 IPRED_ITERS=3000 IPRED_SEED=2 python tb/runner.py ipred
+# 3,000 blocks a build and test, in seeds that run beside each other (one run took 168 and 119 s, AV1-30)
+run ipred_unit             IPRED_ITERS=750 IPRED_SEED=1 python tb/runner.py ipred
+run ipred_unit_seed3       IPRED_ITERS=750 IPRED_SEED=3 python tb/runner.py ipred
+run ipred_unit_seed4       IPRED_ITERS=750 IPRED_SEED=4 python tb/runner.py ipred
+run ipred_unit_seed5       IPRED_ITERS=750 IPRED_SEED=5 python tb/runner.py ipred
+run ipred_unit_ip8         IP_LANES=8 IPRED_ITERS=1000 IPRED_SEED=2 python tb/runner.py ipred
+run ipred_unit_ip8_seed6   IP_LANES=8 IPRED_ITERS=1000 IPRED_SEED=6 python tb/runner.py ipred
+run ipred_unit_ip8_seed7   IP_LANES=8 IPRED_ITERS=1000 IPRED_SEED=7 python tb/runner.py ipred
 run warp_setup_unit   OK_NEED=local_valid:700,global_valid:500 WS_ITERS=3000 python tb/runner.py warp_setup   # warp parameters and shear vs tb/recon_model.py, local and global (the bench was in no suite until K60-183)
 run warp_strip_unit   OK_NEED=fit:4000,outside:700 python tb/runner.py warp_strip   # the patch and the size of a warped strip against the specification's positions, matrices at and over the 64 x 64 limit (K60-275)
 run cfl_unit           CFL_ITERS=400 python tb/runner.py cfl   # chroma from luma vs tb/intra_model.py

@@ -27,8 +27,9 @@ sequence behind every "visible".
 | unseen | no difference within N clocks of a reset (`--depth`). **Not a proof**: one may exist later |
 | open | the solver ran out of time; the report says how many clocks it got through |
 
-Before its answers are used, the solver is asked about six faults the bench did catch. If it called one of them harmless, or
-found none of them visible, the comparison itself would be wrong and the tool stops. That is not a formality: the first
+Before its answers are used, the solver is asked about six faults the bench did catch. If it calls one of them harmless, the
+comparison is wrong and the tool stops. If it finds none of them visible, which happens with the large arithmetic blocks (too many clocks, or
+too hard), it is asked whether the wrapper's conditions can hold together at all, and the tool stops if they cannot. That is not a formality: the first
 version of `tb/faults/fc_out.v` had a condition no input could meet, and "proved" all 50 missed faults harmless in two seconds.
 
 `tb/faults/<block>.v` says what the block may assume of its inputs (`ok`) and what of an output counts (`see_<output>`: write
@@ -65,13 +66,19 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | edge_line | 200 | 185 of 200 | 186 | 14 | 0 | 0 | 0 | 2 min |
 | cdef_row | 200 | 176 of 200 | 192 | 6 | 1 | 0 | 1 | 4 min |
 | lf_filt | 200 | 167 of 200 | 184 | 16 | 0 | 0 | 0 | 3 min |
-| all | 5094 | | 4681 | 275 | 20 | 58 | 60 | 177 min |
+| cfl | 200 | 180 of 200 | 183 | 9 | 1 | 2 | 5 | 8 min |
+| ipred | 200 | 160 of 200 | 163 | 22 | 0 | 3 | 12 | 27 min |
+| mc_filt* | 200 | 173 of 200 | 180 | 5 | 0 | 15 | 0 | 27 min |
+| itx2d, itx_row* | 200 | 175 of 200, bench half changed | 178 | 11 | 0 | 11 | 0 | 21 min |
+| itx_unr | 200 | 183 of 200 | 185 | 11 | 3 | 0 | 1 | 7 min |
+| all | 6094 | | 5570 | 333 | 24 | 89 | 78 | 267 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
 "Before" is the bench as it was on 2026-12-26 with an earlier draw of faults for some blocks, so compare it roughly; for pic_flush it is the bench in batch 32.
 fc_out, pic_flush, ibc_fetch, fc_rstore, edge_line, cdef_row and lf_filt were run again on 2026-12-28 with 10-bit samples (K60-247),
 four workers; for the last three "before" is the bench on 34139cd. Part of the change in fc_out, pic_flush, ibc_fetch and fc_rstore is in
 `tb/faults/`: a mask still counted 12 bits a sample, and rules were missing.
+The five arithmetic blocks (cfl to itx_unr) are built as the decoder builds them (`blocks.txt`), with three workers on a machine under load.
 
 ## The gaps, and what closed them
 
@@ -100,6 +107,14 @@ No run showed a bug in the RTL. What the benches did not look at before, by bloc
 - **cdef_row**: neighbours that differ in one bit, a clamp that binds, and terms of 32 and more. Random samples rarely have any of them.
 - **ibc_fetch**: a reset on the very clock of a copy's last read. A `done` left over from it goes into the next frame. The ordinary decoder
   suites that ran with that fault passed; `dec_host_bad_ibcreset` is the test for it.
+- **cfl**: a start late after the last luma sample, luma far to the right of and below what is available, resets in the middle.
+- **ipred**: `busy` (never looked at), the DC average of 2:1 and 4:1 blocks near the top of the range, upsampled edges in every small size.
+- **mc_filt**: `busy`, `v_active`, `out_wait` (never looked at, and recon_top schedules by them), values that over- and undershoot the
+  range (blocks of only the two extreme values). The bench drew its patches from an unseeded generator, so two runs were not the same test.
+- **itx2d**: the clamp between the two passes in every lane (lanes 32 to 63 only a 64x32 block can bring there), every coefficient of the
+  32x32 used at least once a size, `busy`, a gap between the last coefficient and the start.
+- **itx_unr**: 1,440 random vectors a program clamp about half of DCT64's and ADST16's Hadamard outputs, and no more. One vector is now
+  aimed at each end of each clamp (1,034 of 1,160; for the other 126, all in DCT64, no legal input was found), and at the largest value of each butterfly.
 
 ## What is left, and why
 
@@ -191,12 +206,30 @@ Two differences the solver reported were none, and show how to read it. `itx_unr
 the solver set it against the sign, which a DCT cannot. `ipred`'s `wh` was free, though it is loaded with `w` and `h`. Both are rules now that the tool
 proves itself (`hold`). A register that nobody reads in some mode goes into `dead`: old and new get values of their own there, so that it is proven that
 nobody reads it.
+- **The arithmetic blocks**: fraction bits a final `>> 12` drops (one wrong result in some thousand); bits that are constant because sizes and
+  offsets are multiples of four; registers inverted while nobody reads them; multiplexers a later priority overrides. itx2d's clamp
+  to the row range in the DC-only path can never act, nor bit 16 in the test of itx_unr's negative clamp.
+- **itx_unr's three "visible" do not occur**: it has no reset, so the solver starts from any register contents, also from ones that contradict
+  each other (two of them), and it is not told that a butterfly's result must fit the range (7.13.2's conformance rule; the third needs 238,312 at an input where 185,363 is the most).
+
+## recon_top
+
+It has no bench of its own, and a decoder run a fault is too slow: 11 frames of 88x88 took about 16 minutes with the build, on a loaded machine.
+What works is a replay: recon_top's ports are written down clock by clock in one decoder run, and then recon_top alone is driven with the
+recorded inputs, and every output compared in every clock (data only with its enable). That is stricter than the picture. Measured on
+`test8012` of the Argon profile 0 set (four frames, 51,360 samples, 116,409 clocks): 336 s for the recording with its build, 23 MB; 12 s a replay as RTL; as a
+netlist with faults 141 s for Yosys, 311 s for the build, 61 s a run; 200 faults in 60 minutes with three workers, 1.8 GB.
+
+**77 of 200 caught**. That figure is about the stream, not about recon_top: the missed lines are largely the tools four frames do not use
+(wedge and difference masks, inter-intra, global motion, palette, segmentation, the counters). More recordings with `--again` would show what no stream reaches.
+The prototype is on the branch `av1-30-recon-replay` and in no suite.
 
 ## Cost, and when to run it
 
 A run costs the block's build and (faults x the bench's own time) / workers; a fault is mostly noticed early, so a check that is quick
 and wide belongs at the start of a bench (in pic_flush that and longer tests together brought the runs from 44 to 29 minutes). The table's times are with six workers on a
 busy machine, solver included: about 3.0 hours for all 16 blocks, from one minute to three quarters of an hour.
+busy machine, solver included: about three hours for the first thirteen blocks, from one minute to three quarters of an hour.
 The most memory six workers took was 8.5 GB (`--base-gb 10` for ramq).
 
 **When: once for every changed block, before it is merged.**

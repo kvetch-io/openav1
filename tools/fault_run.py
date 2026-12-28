@@ -90,8 +90,9 @@ def build_netlist(a, conf, out):
     if len(mods) != 1:
         sys.exit(f"fault_run: yosys has modules {mods} for {b}")
     only = " ".join(f"a:src=*{o}*" for o in a.only) + (" %u" * (len(a.only) - 1) if a.only else "")
+    # one module with all of it: a part kept apart (keep_hierarchy, for the card's placement) would have a fault port of its own
     ren = f"rename {mods[0]} {b}\n" if mods[0].strip("\\") != b else ""
-    yosys(f"read_rtlil all.il\n{ren}hierarchy -top {b}\n{keep}\n{clean}\nrename -top {b}\nwrite_rtlil base.il\n"
+    yosys(f"read_rtlil all.il\n{ren}hierarchy -top {b}\nsetattr -mod -unset keep_hierarchy A:keep_hierarchy\nsetattr -unset keep_hierarchy a:keep_hierarchy\n{keep}\n{clean}\nrename -top {b}\nwrite_rtlil base.il\n"
           f"tee -o stat.txt stat\nmutate -list {a.faults} -seed {a.seed} -ctrl mutsel 16 1 -o faults.txt -s src.txt {only}\n", out / "netlist.log")
     # a memory's read port without a clock has pins for enable and reset all the same: tied off, nothing to break there
     f = [l for l in (out / "faults.txt").read_text().splitlines() if not re.search(r" -port RD_(EN|CLK|ARST|SRST) ", l)]
@@ -179,7 +180,8 @@ def solver_model(a, out):
     s += "".join(f"  assign see_{k} = {k};\n" for k in outs if not re.search(rf"assign\s+see_{k}\b", body))
     s += ("" if re.search(r"assign\s+ok\b", body) else "  assign ok = 1'b1;\n") + "endmodule\n"
     (out / "chk.v").write_text(s)
-    yosys("read_rtlil mut.il\nread_verilog -sv chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_nordff; async2sync\n"
+    # memory_collect: chk.v may have an array of its own, and setundef breaks a read port that is not collected (open-fpga-flow, cases/enx.v)
+    yosys("read_rtlil mut.il\nread_slang --top chk chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_collect; memory_nordff" + (f"; memory_map r:SIZE<={a.map_mem}" if a.map_mem else "") + "; async2sync\n"
           "setundef -undriven -zero; opt -fast; dffunmap; splitcells t:$dff; opt_clean -purge\nwrite_smt2 -wires chk.smt2\n", out / "smt.log")
     # Yosys' text has a function of the state for every signal; Query below writes them out a state at a time
     decl, defs, nxt, rom = {}, {}, {}, collections.defaultdict(list)
@@ -283,6 +285,16 @@ def ask(a, q, name, out):
     if w not in ("sat", "unsat", "timeout"):
         sys.exit(f"fault_run: the solver answered {r[:400]!r} to {f}")
     return w, r
+
+
+def legal(a, M, out):
+    """Can the wrapper's `ok` hold for the whole depth after a reset? One that cannot makes every answer "no difference"."""
+    rst = next((r for r in RESETS if r in M["ins"]), None); q = Query(M); x = None
+    for k in range(a.depth + a.reset_clocks):
+        x = State(f"a{k}", 0, x); q.asserts.append(f"(assert {q.port('ok', x)})")
+        if rst:
+            q.asserts.append(f"(assert (= {q.port(rst, x)} {'true' if RESETS[rst] == (k < a.reset_clocks) else 'false'}))")
+    return ask(a, q.text(["true"]), "legal", out)[0]
 
 
 def solve(a, M, out, i):
@@ -399,6 +411,7 @@ def main():
     p.add_argument("--limit", type=float, default=4, help="a run is hung after this many times the clean run's time, plus 10 s")
     p.add_argument("--depth", type=int, default=16); p.add_argument("--reset-clocks", type=int, default=2)
     p.add_argument("--solve-limit", type=float, default=60); p.add_argument("--keep-smt", action="store_true"); p.add_argument("--no-solve", action="store_true")
+    p.add_argument("--map-mem", type=int, default=0, metavar="N", help="the solver gets memories of up to N words as flip-flops: for a block where yosys' SMT2 writer sees a loop through an array")
     p.add_argument("--again", action="store_true", help="same netlist and build, only the faults the bench missed last time")
     p.add_argument("--solve-only", action="store_true", help="no bench run: the solver on the faults missed last time")
     p.add_argument("--ids", help="only these faults, e.g. 3,17"); p.add_argument("--tag", default="")
@@ -457,7 +470,9 @@ def main():
         with cf.ThreadPoolExecutor(a.workers) as ex:
             ctl = dict(zip(caught, ex.map(lambda i: solve(a, M, out, i)[0], caught)))
         bad = [i for i in caught if ctl[i] == "harmless"]
-        if bad or not any(v == "visible" for v in ctl.values()):
+        # a difference the solver finds says that the wrapper lets something through; where it finds none (too deep, or too hard for it),
+        # at least the wrapper's rules must not contradict each other
+        if bad or not any(v == "visible" for v in ctl.values()) and legal(a, M, out) != "sat":
             sys.exit(f"fault_run: the solver's wrapper is wrong (tb/faults/{a.block}.v, build/faults_{a.block}/chk.v): of faults the bench caught it says {ctl}")
         print("controls, caught by the bench: " + ", ".join(f"{i} {v}" for i, v in ctl.items()), flush=True)
         with cf.ThreadPoolExecutor(a.workers) as ex:
