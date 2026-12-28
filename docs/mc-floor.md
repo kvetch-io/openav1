@@ -517,8 +517,10 @@ HW8 = 0 and 1 keep one 8 x 8 a strip.
 |---|---|---|---|
 | inter_warp_8bit, frame 4 | 78,913 -> 27,921 | 33,476 -> 5,184 | 39,883 -> 8,815 |
 | a 1024 x 576 10-bit crop, frame 24 | 393,208 -> 151,698 | 165,064 -> 34,692 | 218,359 -> 61,161 |
+| PierSeaSide-aom-grain, 3840 x 2160 10-bit, frame 30 | 8,620,132 -> 2,897,527 | 3,546,927 -> 381,416 | 4,625,939 -> 816,508 |
 
-The clock model (`tools/warp_model`, `fetch=64`) had said 30,700 and 168,000 .. 168,400 before the runs: 9 to 10 % high.
+The clocks of the 4K row are the block FSM's to the frame's end. The clock model (`tools/warp_model`, `fetch=64`) had said
+30,700, 168,000 .. 168,400 and 2.85 M before the runs: 9 to 10 % high on the small ones, 2 % low at 4K.
 It does not trim the margin of whole-sample blocks, so its reads and beats are high by nearly the same number before and after.
 
 **Gates and clock** (Nangate45, before wires, `tools/chip_check.py` at the decoder's parameters, the worse of two numberings,
