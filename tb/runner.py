@@ -250,6 +250,11 @@ if os.environ.get("COL_SHADOW") == "1":
 # inputs and a random clock as well, before the bench has driven anything: a check that fires there says nothing (K60-32)
 if os.environ.get("TS_NOCHECK") == "1":
     build_args += ["-DSYNTHESIS"]
+# HELD_JUNK=1: data registers and memory outputs whose enable is off take random bits instead of keeping their value, so that a use
+# without its valid is seen (K60-283)
+if os.environ.get("HELD_JUNK") == "1":
+    build_args += ["-DHELD_JUNK"]
+    build_dir = build_dir.parent / (build_dir.name + "_junk")
 try:
     sources = rtl_files.Tree(ROOT).files(top, *probes) + probes
 except rtl_files.BadList as e:

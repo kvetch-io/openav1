@@ -102,12 +102,15 @@ module cdef_stream
     localparam int AC = CW - SUB;            // log2 of the plane's own most 4x4 columns
     logic [48*PW-1:0] ctx_mem [1 << AC];      // per 4x4 column: rows -5, -4, -3 of the band above ({row -3, row -4, row -5})
     logic [48*PW-1:0] ctx_q;
-    logic            ctx_we;
+    logic            ctx_we, ctx_re;
     logic [AC-1:0]   ctx_a;
     logic [48*PW-1:0] ctx_wd;
     always_ff @(posedge clk) begin
         if (ctx_we) ctx_mem[ctx_a] <= ctx_wd;
-        ctx_q <= ctx_mem[ctx_a];
+        if (ctx_re) ctx_q <= ctx_mem[ctx_a];                // read in P_CTX only, for P_CTXW (K60-283)
+`ifdef HELD_JUNK
+        else for (int k = 0; k < 48; k++) ctx_q[k * PW +: PW] <= PW'($urandom);
+`endif
     end
 
     // ---------------------------------------------------------------- arrival
@@ -132,6 +135,7 @@ module cdef_stream
     // ---------------------------------------------------------------- filtering one 8x8 block column
     typedef enum logic [3:0] {P_IDLE, P_CTX, P_CTXW, P_ROW, P_SKIP, P_DIRW, P_STR, P_PIX, P_NEXT, P_SAVE_RD, P_SAVE_WR, P_DONE} pst_t;
     pst_t            pst;
+    assign ctx_re = (pst == P_CTX);
     logic [2:0]      p_base;                 // buffer of column 2C - 1; the window's column k is in buffer (p_base + k) mod 6
     logic [1:0]      k_cnt;                  // window column being loaded / saved
     logic [48*PW-1:0] ctxw [4];               // the window columns' carried rows

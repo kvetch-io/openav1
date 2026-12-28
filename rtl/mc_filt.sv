@@ -465,23 +465,37 @@ module mc_filt
     logic [1:0]  pdr_ls;
     logic [7:0]  pwr_addr;  logic [67:0] pk_d [0:3];  logic [3:0] pk_we;
     logic [6:0]  srd_row;
+    // the tags of a read, set in its clock: h0_gv, v0_gv say which lane sets have a group (the scaled path: lane set 0), v0_p that the
+    // run uses parked words (modes 2 and up). They are the clock enables of the data registers behind (K60-283)
+    logic        h0_v, h0_rd, h0_em, h0_q;  logic [NS-1:0] h0_gv;
+    logic        v0_v, v0_c, v0_q, v0_p;  logic [3:0] v0_gv;
     logic [6:0]  v_row;  logic [4:0] v_grp;              // unscaled: the output row and group of the strip row and group being read
     assign v_row = v_warp ? {1'b0, v_by, 3'(vk - v_r0)} : vk - v_r0;
     assign v_grp = v_warp ? {1'b0, v_bx, 1'b0} : vg;
+    // the memories are read when a pass issues a read (h0_v, v0_v are set in that clock) and at no other time (K60-283)
+    logic        prd_re, srd_re;
+    assign prd_re = (hst == H_RUN4 && h_go) || hst == H_RUNS;
+    assign srd_re = (vst == V_RUN4 || vst == V_RUNS) && !f_stall;
     // one memory a lane: the patch (written by the patch port), the strip (the last two lanes at the address before:
     // the horizontal pass completes two groups of the quad / octet before with every one it reads)
     for (genvar gl = 0; gl < NP; gl++) begin : g_patch
         logic [4*PW-1:0] mem [0:PATCH_QN-1];
         always_ff @(posedge clk) begin
             if (patch_lwe[gl]) mem[patch_waddr] <= patch_ld[gl];
-            prl_q[gl] <= mem[prd_al[gl]];
+            if (prd_re) prl_q[gl] <= mem[prd_al[gl]];
+`ifdef HELD_JUNK
+            else prl_q[gl] <= (4*PW)'({2{$urandom}});
+`endif
         end
     end
     for (genvar gl = 0; gl < NS; gl++) begin : g_strip
         logic [63:0] mem [0:2*STRIP_LQ-1];
         always_ff @(posedge clk) begin
             if (sw_we[gl]) mem[(gl < NS - 2) ? swr_a01 : swr_a23] <= sw_d[gl];
-            so_q[gl] <= mem[srd_addr];
+            if (srd_re && (NS != 8 || (gl >= 4) == vg[2])) so_q[gl] <= mem[srd_addr];     // (of an octet the half that is used)
+`ifdef HELD_JUNK
+            else so_q[gl] <= {2{$urandom}};
+`endif
         end
     end
     // the quad the vertical pass reads: the four lanes, or (HW8) the half of the octet that vg[2] named with the read
@@ -503,11 +517,32 @@ module mc_filt
         if (pk_we[1]) pred_m1[pwr_addr] <= pk_d[1];
         if (pk_we[2]) pred_m2[pwr_addr] <= pk_d[2];
         if (pk_we[3]) pred_m3[pwr_addr] <= pk_d[3];
-        pl_q[0] <= pred_m0[pdr_addr]; pl_q[1] <= pred_m1[pdr_addr]; pl_q[2] <= pred_m2[pdr_addr]; pl_q[3] <= pred_m3[pdr_addr];
+        if (srd_re && v_mode >= 3'd2) begin
+            pl_q[0] <= pred_m0[pdr_addr]; pl_q[1] <= pred_m1[pdr_addr]; pl_q[2] <= pred_m2[pdr_addr]; pl_q[3] <= pred_m3[pdr_addr];
+        end
+`ifdef HELD_JUNK
+        else for (int j = 0; j < 4; j++) pl_q[j] <= 68'({3{$urandom}});
+`endif
         pdr_ls <= vg[1:0];
-        prd_q1 <= prd_q; srd_q1 <= srd_q; pdr_q1 <= pdr_q;
-        for (int j = 0; j < NP; j++) prl_q1[j] <= prl_q[j];
-        for (int j = 0; j < 4; j++) begin sl_q1[j] <= sl_q[j]; pl_q1[j] <= pl_q[j]; end
+        // clocked for the words of a read only, by the read's tags (h0, v0): the pass that uses them, the lane sets that exist (K60-283)
+        if (h0_v && h0_rd && !h0_q) prd_q1 <= prd_q;
+        if (h0_v && h0_rd && h0_q) for (int j = 0; j < NP; j++) prl_q1[j] <= prl_q[j];
+        if (v0_v && !v0_q) srd_q1 <= srd_q;
+        if (v0_v && !v0_q && v0_p) pdr_q1 <= pdr_q;
+        for (int j = 0; j < 4; j++) begin
+            if (v0_v && v0_q && v0_gv[j]) sl_q1[j] <= sl_q[j];
+            if (v0_v && v0_q && v0_p) pl_q1[j] <= pl_q[j];
+        end
+`ifdef HELD_JUNK
+        if (!(h0_v && h0_rd && !h0_q)) prd_q1 <= (4*PW)'({2{$urandom}});
+        if (!(h0_v && h0_rd && h0_q)) for (int j = 0; j < NP; j++) prl_q1[j] <= (4*PW)'({2{$urandom}});
+        if (!(v0_v && !v0_q)) srd_q1 <= {2{$urandom}};
+        if (!(v0_v && !v0_q && v0_p)) pdr_q1 <= 68'({3{$urandom}});
+        for (int j = 0; j < 4; j++) begin
+            if (!(v0_v && v0_q && v0_gv[j])) sl_q1[j] <= {2{$urandom}};
+            if (!(v0_v && v0_q && v0_p)) pl_q1[j] <= 68'({3{$urandom}});
+        end
+`endif
     end
     assign prd_q = prl_q[prd_ls];
     assign srd_q = sl_q[srd_ls];
@@ -536,7 +571,7 @@ module mc_filt
     // two words of the octet before; octet k completes groups 8k - 2 .. 8k + 5, lane set j (0 .. 7) is group 8k - 2 + j
     // on samples 4j + l + t of the 40-sample window; eight pipelines (256 products); groups 8k - 2, 8k - 1 are lanes 6, 7
     // of strip octet k - 1, groups 8k .. 8k + 5 lanes 0 .. 5 of octet k.
-    logic        h0_v, h0_rd, h0_em, h0_q;  logic [NS-1:0] h0_gv;  logic [6:0] h0_r;  logic [4:0] h0_k, h0_g;
+    logic [6:0] h0_r;  logic [4:0] h0_k, h0_g;
     logic        h1_v, h1_rd, h1_em, h1_q;  logic [NS-1:0] h1_gv;  logic [6:0] h1_r;  logic [4:0] h1_k, h1_g;
     logic [4*PW-1:0] W1, W2, W3, W4;
     logic        h2_v, h2_q;  logic [NS-1:0] h2_gv;  logic [6:0] h2_r;  logic [4:0] h2_k, h2_g;
@@ -608,7 +643,7 @@ module mc_filt
     // Quad reads (V_RUN4, the *_q tags; 2026-11-23, K60-89): sl_q1[0..3] are groups g .. g + 3 of the strip row (g a multiple
     // of 4), pl_q1[0..3] their parked words; lane set j is group g + j with a window and products of its own (v*_gv: it
     // exists). The scaled path (one group a cycle) uses lane set 0.
-    logic        v0_v, v0_c, v0_q;  logic [3:0] v0_gv;  logic [6:0] v0_i;  logic [4:0] v0_g;  logic [3:0] v0_ph;
+    logic        v1_p, v2_p, v3_p;  logic [6:0] v0_i;  logic [4:0] v0_g;  logic [3:0] v0_ph;
     logic        v1_v, v1_c, v1_q;  logic [3:0] v1_gv;  logic [6:0] v1_i;  logic [4:0] v1_g;  logic [3:0] v1_ph;
     logic signed [23:0] h_wrow, v_wrow;                  // the warp row terms of the horizontal row h1_r and the vertical row v1_i
     always_ff @(posedge clk) begin
@@ -752,7 +787,7 @@ module mc_filt
                     end else hk <= hk + 5'd1;
                 end
                 H_RUNS: begin                              // scaled: read until group hg's last word is in, emit, next group
-                    h0_v <= 1'b1; h0_r <= hr; h0_g <= hg;
+                    h0_v <= 1'b1; h0_r <= hr; h0_g <= hg; h0_gv <= NS'(1);
                     if (hk <= g_lw[hg[3:0]]) begin
                         h0_rd <= 1'b1; h0_k <= hk; h0_em <= (hk == g_lw[hg[3:0]]);
                         hk <= hk + 5'd1;
@@ -806,7 +841,7 @@ module mc_filt
                     end else vk <= vk + 7'd1;
                 end
                 V_RUNS: if (!f_stall) begin                // scaled: 8 tap rows per output row, compute on the eighth
-                    v0_v <= 1'b1; v0_g <= vg; v0_c <= (vt == 3'd7); v0_i <= vi; v0_ph <= vpos[9:6];
+                    v0_v <= 1'b1; v0_gv <= 4'b0001; v0_g <= vg; v0_c <= (vt == 3'd7); v0_i <= vi; v0_ph <= vpos[9:6];
                     if (vt == 3'd7) begin
                         vt <= 3'd0;
                         if (vi == v_h - 7'd1) begin
@@ -830,7 +865,9 @@ module mc_filt
                 vst <= q_scaled ? V_RUNS : V_RUN4;
             end
 
-            // ---------------- horizontal pipeline
+            v0_p <= (v_mode >= 3'd2); v1_p <= v0_p; v2_p <= v1_p; v3_p <= v2_p;
+
+            // ---------------- horizontal pipeline: a stage's registers are clocked for a word of a lane set that exists
             h1_tx <= p_tx; h2_tx <= h1_tx; h3_tx <= h2_tx; h4_tx <= h3_tx;   // (used behind the products, when a start may have changed them)
             h0_b <= hb; h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b; h4_b <= h3_b;
             h1_v <= h0_v; h1_rd <= h0_rd; h1_em <= h0_em; h1_r <= h0_r; h1_k <= h0_k; h1_g <= h0_g; h1_q <= h0_q; h1_gv <= h0_gv;
@@ -842,7 +879,7 @@ module mc_filt
                 else begin W1 <= W2; W2 <= W3; W3 <= W4; W4 <= prd_q1; end
             end
             h2_v <= h1_v && h1_em; h2_r <= h1_r; h2_g <= h1_g; h2_k <= h1_k; h2_q <= h1_q; h2_gv <= h1_gv;
-            for (int j = 0; j < NS; j++)
+            for (int j = 0; j < NS; j++) if (h1_v && h1_em && h1_gv[j])
                 for (int l = 0; l < 4; l++)
                     for (int t = 0; t < 8; t++)
                         if (h1_q) begin
@@ -873,18 +910,26 @@ module mc_filt
 `endif
                         end
             h3_v <= h2_v; h3_r <= h2_r; h3_g <= h2_g; h3_k <= h2_k; h3_q <= h2_q; h3_gv <= h2_gv;
-            for (int j = 0; j < NS; j++)
+            for (int j = 0; j < NS; j++) if (h2_v && h2_gv[j])
                 for (int l = 0; l < 4; l++)
                     for (int t = 0; t < 8; t++)
                         hp[j][l][t] <= (PW+9)'(signed'({1'b0, hsamp[j][l][t]})) * (PW+9)'(htap[j][l][t]);
             h4_v <= h3_v; h4_r <= h3_r; h4_g <= h3_g; h4_k <= h3_k; h4_q <= h3_q; h4_gv <= h3_gv;
-            for (int j = 0; j < NS; j++)
+            for (int j = 0; j < NS; j++) if (h3_v && h3_gv[j])
                 for (int l = 0; l < 4; l++) begin
                     logic signed [PW+8:0] s;                         // the taps sum to 240 at most in absolute value
                     s = '0;
                     for (int t = 0; t < 8; t++) s = s + hp[j][l][t];
                     hs[j][l] <= 16'((s + (PW+9)'(4)) >>> 3);                  // InterRound0
                 end
+`ifdef HELD_JUNK
+            for (int j = 0; j < NS; j++)
+                for (int l = 0; l < 4; l++) begin
+                    if (!(h1_v && h1_em && h1_gv[j])) for (int t = 0; t < 8; t++) begin hsamp[j][l][t] <= PW'($urandom); htap[j][l][t] <= 9'($urandom); end
+                    if (!(h2_v && h2_gv[j])) for (int t = 0; t < 8; t++) hp[j][l][t] <= (PW+9)'($urandom);
+                    if (!(h3_v && h3_gv[j])) hs[j][l] <= 16'($urandom);
+                end
+`endif
             if (h4_v) begin
                 if (h4_q) begin
                     // lane sets 2, 3 (groups 4k, 4k + 1) are lanes 0, 1 of strip quad k; lane sets 0, 1 (groups 4k - 2, 4k - 1)
@@ -915,15 +960,15 @@ module mc_filt
             end
             v1_v <= v0_v; v1_c <= v0_c; v1_i <= v0_i; v1_g <= v0_g; v1_ph <= v0_ph; v1_q <= v0_q; v1_gv <= v0_gv;
             if (v1_v) begin
-                for (int j = 0; j < 4; j++) begin
+                for (int j = 0; j < 4; j++) if (v1_gv[j]) begin
                     for (int i = 0; i < 6; i++) vwin[j][i] <= vwin[j][i + 1];
                     vwin[j][6] <= v1_q ? sl_q1[j] : srd_q1;
                 end
             end
             // output row i from the 8 strip rows {vwin[0..6], the word just read}
             v2_v <= v1_v && v1_c; v2_i <= v1_i; v2_g <= v1_g; v2_q <= v1_q; v2_gv <= v1_gv;
-            for (int j = 0; j < 4; j++) begin
-                v2_pred[j] <= !v1_q ? pdr_q1 : (v1_g[1] && (j < 2)) ? pl_q1[j | 2] : pl_q1[j];     // (an odd 8 x 8 of a warp strip: groups 2, 3 of the quad)
+            for (int j = 0; j < 4; j++) if (v1_v && v1_c && v1_gv[j]) begin
+                if (v1_p) v2_pred[j] <= !v1_q ? pdr_q1 : (v1_g[1] && (j < 2)) ? pl_q1[j | 2] : pl_q1[j];     // (an odd 8 x 8 of a warp strip: groups 2, 3 of the quad)
                 for (int l = 0; l < 4; l++)
                     for (int t = 0; t < 8; t++) begin
                         vsamp[j][l][t] <= signed'((t < 7) ? vwin[j][t][l*16 +: 16] : v1_q ? sl_q1[j][l*16 +: 16] : srd_q1[l*16 +: 16]);
@@ -934,15 +979,15 @@ module mc_filt
                     end
             end
             v3_v <= v2_v; v3_i <= v2_i; v3_g <= v2_g; v3_q <= v2_q; v3_gv <= v2_gv;
-            for (int j = 0; j < 4; j++) begin
-                v3_pred[j] <= v2_pred[j];
+            for (int j = 0; j < 4; j++) if (v2_v && v2_gv[j]) begin
+                if (v2_p) v3_pred[j] <= v2_pred[j];
                 for (int l = 0; l < 4; l++)
                     for (int t = 0; t < 8; t++)
                         vp[j][l][t] <= 25'(vsamp[j][l][t]) * 25'(vtap[j][l][t]);
             end
             v4_v <= v3_v; v4_i <= v3_i; v4_g <= v3_g; v4_q <= v3_q; v4_gv <= v3_gv;
-            for (int j = 0; j < 4; j++) begin
-                v4_pred[j] <= v3_pred[j];
+            for (int j = 0; j < 4; j++) if (v3_v && v3_gv[j]) begin
+                if (v3_p) v4_pred[j] <= v3_pred[j];
                 for (int l = 0; l < 4; l++) begin
                     logic signed [27:0] s;
                     s = 28'sd0;
@@ -950,6 +995,18 @@ module mc_filt
                     vs[j][l] <= x_comp ? 17'((s + 28'sd64) >>> 7) : 17'((s + 28'sd1024) >>> 11);
                 end
             end
+`ifdef HELD_JUNK
+            for (int j = 0; j < 4; j++) begin
+                if (!(v1_v && v1_c && v1_gv[j] && v1_p)) v2_pred[j] <= 68'({3{$urandom}});
+                if (!(v2_v && v2_gv[j] && v2_p)) v3_pred[j] <= 68'({3{$urandom}});
+                if (!(v3_v && v3_gv[j] && v3_p)) v4_pred[j] <= 68'({3{$urandom}});
+                for (int l = 0; l < 4; l++) begin
+                    if (!(v1_v && v1_c && v1_gv[j])) for (int t = 0; t < 8; t++) begin vsamp[j][l][t] <= 16'($urandom); vtap[j][l][t] <= 9'($urandom); end
+                    if (!(v2_v && v2_gv[j])) for (int t = 0; t < 8; t++) vp[j][l][t] <= 25'($urandom);
+                    if (!(v3_v && v3_gv[j])) vs[j][l] <= 17'($urandom);
+                end
+            end
+`endif
             // v5: park, or blend / clip into the output FIFO
             if (v4_v) begin
                 if (x_mode == 3'd1) begin

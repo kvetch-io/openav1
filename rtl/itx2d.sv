@@ -123,6 +123,7 @@ module itx2d #(
 
     // residual read port: a row, from the THIRD clock after the one done is high in (K60-218: the last column is stored in the
     // clock after done, and lands in the one after that)
+    input  logic          res_re = 1'b1,  // the residual is read in this clock (K60-283); without it res_data16 is not the residual
     input  logic [5:0]    res_row,
     // A run of 16 columns of row res_row (K60-139), for a residual add that walks the picture in aligned runs of
     // 16 samples: lane m is column c = res_off + m of the block (res_off: the run's first sample minus the block's,
@@ -197,6 +198,7 @@ module itx2d #(
     localparam int MWD = MA + MB;                          // a word: {B, A}
     typedef logic [MA-1:0] vec_t [32];
     logic [31:0]    tm_we_a, tm_we_b;
+    logic           tm_re;                              // a pass reads a vector in this clock (K60-283)
     logic [4:0]     tm_waddr, tm_raddr [32];             // only rows are written: one address
     logic [MWD-1:0] tm_wdata [32], tm_q [32];
     genvar gb;
@@ -213,7 +215,10 @@ module itx2d #(
             assign bwe = {{MB{tm_we_b[gb]}}, {MA{tm_we_a[gb]}}};
             always_ff @(posedge clk) begin
                 for (int k = 0; k < MWD; k++) if (bwe[k]) mem[tm_waddr][k] <= tm_wdata[gb][k];
-                q <= mem[tm_raddr[gb]];
+                if (tm_re) q <= mem[tm_raddr[gb]];
+`ifdef HELD_JUNK
+                else q <= MWD'({2{$urandom}});
+`endif
             end
         end
     endgenerate
@@ -272,10 +277,16 @@ module itx2d #(
         wr_b_r   <= wr_b;
         wr_all_r <= wr_all && !rst;
         wr_one_r <= wr_one && !rst;
-        for (int k = 0; k < 32; k++) begin
-            wr_lo_r[k] <= MA'(wr_vec[k]);
-            wr_hi_r[k] <= MA'($signed(MB'(wr_vec[32 + k])));
+        for (int k = 0; k < 32; k++) begin              // (clocked for a store only, K60-283: one element goes to part a)
+            if (wr_all || wr_one) wr_lo_r[k] <= MA'(wr_vec[k]);
+            if (wr_all) wr_hi_r[k] <= MA'($signed(MB'(wr_vec[32 + k])));
         end
+`ifdef HELD_JUNK
+        for (int k = 0; k < 32; k++) begin
+            if (!(wr_all || wr_one)) wr_lo_r[k] <= MA'($urandom);
+            if (!wr_all) wr_hi_r[k] <= MA'($urandom);
+        end
+`endif
     end
     always_comb begin
         vec_t wlo, whi;
@@ -316,7 +327,10 @@ module itx2d #(
             assign rs_q[gb] = q;
             always_ff @(posedge clk) begin
                 if (wr_all_r && (wr_col_r || wr_flat_r)) mem[rs_waddr[gb]] <= rs_wdata[gb];
-                q <= mem[rs_raddr[gb]];
+                if (res_re) q <= mem[rs_raddr[gb]];
+`ifdef HELD_JUNK
+                else q <= RWD'({3{$urandom}});
+`endif
             end
         end
     endgenerate
@@ -479,6 +493,7 @@ module itx2d #(
         e_r    = col ? col_clamp : row_clamp;
     end
     logic [32*TW-1:0] ld_vec_f;         // the loaded row as a flat vector (elements 32 .. 63 are zero: no coefficients there)
+    logic [10:0]      u_vld;            // ... and where its vectors are (the enables of its registers)
     logic [64*TW-1:0] u_out;            // ITX_UNROLL: the unrolled engine's result for the vector loaded `lv` + 1 clocks before
     if (!UNR) begin : g_lvl
         itx_lvl #(.TW(TW)) u_lvl (.clk, .rst, .start(e_start), .prog(e_prog), .r(e_r), .in_vec(pk_in),
@@ -486,7 +501,7 @@ module itx2d #(
         assign u_out = '0;
     end else begin : g_unr
         // its input register is the stage of ld_row (ld_v); elements 32 .. 63 of a loaded vector are zero in both passes
-        itx_unr #(.TW(TW)) u_unr (.clk, .prog(e_prog), .r(e_r), .in_vec(ld_vec_f), .out_vec(u_out));
+        itx_unr #(.TW(TW)) u_unr (.clk, .prog(e_prog), .r(e_r), .vld(u_vld), .in_vec(ld_vec_f), .out_vec(u_out));
         assign e_done = 1'b0;
         assign e_out  = '0;
     end
@@ -518,10 +533,16 @@ module itx2d #(
             uq_i[0] <= st_i[5:0];
             for (int k = 1; k < 9; k++) uq_i[k] <= uq_i[k-1];
         end
+        // where the vectors of an engine's pass are, for the enables of its registers (K60-283): bit 0 beside ld_row's load, bit 1
+        // beside st_row's, bit 2 + j the engine's level j + 1
+        assign u_vld   = {uq_v[7:0], st_v, ld_v, rd_v} & {11{netp}};
         assign sto_v   = netp ? uq_v[lv - 4'd2] : st_v;
         assign sto_i   = netp ? uq_i[lv - 4'd2] : st_i[5:0];
         assign uq_busy = netp && ((uq_v & (9'h1FF >> (4'd10 - lv))) != 9'd0);   // levels 1 .. lv - 1
     end else begin : g_nuq
+        logic unused_vld;
+        assign u_vld   = '0;
+        assign unused_vld = &{1'b0, u_vld};
         assign sto_v   = st_v;
         assign sto_i   = st_i[5:0];
         assign uq_busy = 1'b0;
@@ -606,6 +627,7 @@ module itx2d #(
     // read port select (in S_ENG always the next vector to load: a read has no effect until ldp_v shifts it in)
     always_comb begin
         rd_col = col; rd_s = ri[5:0];
+        tm_re = (state == S_STRM && ri < real_cnt) || state == S_ENG || (fl && fcnt == 3'd0);
         if (state == S_ENG) rd_s = l_idx[5:0];
         else if (fl) begin rd_col = 1'b0; rd_s = 6'd0; end
     end
@@ -766,10 +788,14 @@ module itx2d #(
                 S_STRM: begin
                     rd_v    <= (ri < real_cnt);
                     ri      <= ri + 7'd1;
-                    ld_row  <= ld_vec;
+                    if (rd_v && !netp) ld_row <= ld_vec;       // (the engine has an input register of its own)
                     ld_v    <= rd_v;
                     ld_i    <= rd_idx_r;
-                    st_row  <= rw_out;
+                    if (ld_v && !netp) st_row <= rw_out;
+`ifdef HELD_JUNK
+                    if (!(rd_v && !netp)) for (int j = 0; j < 32; j++) ld_row[j] <= MA'($urandom);
+                    if (!(ld_v && !netp)) st_row <= {(TW){$urandom}};
+`endif
                     st_v    <= ld_v;
                     st_i    <= ld_i;
                     if (UNR) begin

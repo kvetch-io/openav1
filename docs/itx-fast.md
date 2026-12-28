@@ -331,6 +331,12 @@ a vector a clock, a valid bit and the vector's index travel beside it, store a v
       -> tap select -> Round2, clamp                              (as today) -> wr_r -> write port
     S_DC and S_FLAT as built; pk_in, pk_out, their shifters and itx_lvl go away.
 
+Clock enables (K60-283): a register of `itx_unr` is clocked only when the program of the pass uses it and a vector reaches it.
+The wrapper gives `vld` (bit i: a vector was given i clocks ago). In a DCT the registers of level L and of the lanes the size has
+take the vector at L + 1; a register lent to an ADST takes it at the ADST's own time, which `tools/gen_itx_unr.py` knows from
+`share()`. `HELD_JUNK=1` (`tb/runner.py`) fills the registers that are not enabled with random bits, so that a value used without its
+enable fails the bench; `tb/test_itx_unr.py` also gives passes with gaps between their vectors.
+
 Cost rule (`itx_unrolled` in `recon_whatif.py`): a pass of v vectors costs v + 4 + levels (a stream pass today:
 v + 5 with one stage); with a register every second level, v + 4 + ceil(levels / 2). A 32x32 block with rext = 4:
 3 + (4 + 12) + (32 + 12) = 63 clocks (273 today, 161 with B); 16x16 with rext = 2: 41 (84, 51); 64x64 with

@@ -130,7 +130,7 @@ async def fuzz_vs_model(dut):
     dut.coef_we.value = 0
     dut.coef_addr.value = 0
     dut.coef_data.value = 0
-    dut.res_row.value = 0
+    dut.res_row.value = 0; dut.res_re.value = 0          # read only when the port is addressed (HELD_JUNK: random bits otherwise)
     dut.coef_buf.value = 0; dut.res_buf.value = 0
     dut.res_off.value = 0; dut.res_flip.value = 0; dut.res_tw.value = 4
     runs16 = [0]
@@ -153,7 +153,7 @@ async def fuzz_vs_model(dut):
         got = [[0] * w for _ in range(h)]
         for i in range(h):
             for j in range(0, w, 16):
-                dut.res_row.value = i; dut.res_off.value = j; dut.res_flip.value = 0; dut.res_tw.value = w
+                dut.res_re.value = 1; dut.res_row.value = i; dut.res_off.value = j; dut.res_flip.value = 0; dut.res_tw.value = w
                 await RisingEdge(dut.clk)                 # the port answers the cycle after the address
                 await Timer(1, "ns")
                 d16 = int(dut.res_data16.value)
@@ -168,7 +168,7 @@ async def fuzz_vs_model(dut):
         for i in sorted({0, rnd.randrange(h)}):
             for off in range(-12, w, 4):
                 for flip in (0, 1):
-                    dut.res_row.value = i; dut.res_off.value = off & 0xFF; dut.res_flip.value = flip; dut.res_tw.value = w
+                    dut.res_re.value = 1; dut.res_row.value = i; dut.res_off.value = off & 0xFF; dut.res_flip.value = flip; dut.res_tw.value = w
                     await RisingEdge(dut.clk)
                     await Timer(1, "ns")
                     d16 = int(dut.res_data16.value); be = int(dut.res_be16.value)
@@ -179,6 +179,7 @@ async def fuzz_vs_model(dut):
                             g = to_signed((d16 >> (ln * TW)) & ((1 << TW) - 1)); e = exp[i][w - 1 - c if flip else c]
                             assert g == e, f"tx_sz {tx_sz} ({w}x{h}) row {i} off {off} flip {flip} lane {ln}: {g}, expected {e}"
                     runs16[0] += 1
+        dut.res_re.value = 0
 
     checked = 0
     ndirected = 0

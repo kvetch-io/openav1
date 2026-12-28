@@ -1,7 +1,7 @@
 """Fuzz the unrolled 1D inverse transform engine (rtl/itx_unr.sv) against the spec model.
 
 Every program (DCT4 .. DCT64, ADST8, ADST16) as a pass of the 2D block uses it: prog and r set, two idle clocks, then a
-new vector EVERY clock (elements 0 .. 31; those at or above the transform's size hold anything unless the size is 64,
+new vector EVERY clock, or with gaps (elements 0 .. 31; those at or above the transform's size hold anything unless the size is 64,
 whose elements above 31 are zero), each result read depth + 1 clocks after its vector. Amplitudes go up to the clamp
 range, so that Hadamards clamp (the model's H is wrapped to count the vectors in which one did; a pass must have some).
 Before the random vectors, one aimed vector for each Hadamard output and each end of the range, so that this output clamps there
@@ -111,9 +111,10 @@ async def fuzz_vs_model(dut):
     dut.in_vec.value = 0
     dut.prog.value = 0
     dut.r.value = 16
+    dut.vld.value = 0
     await ClockCycles(dut.clk, 3)
 
-    checked = 0
+    checked = gapped = 0
     clamped = {p[0]: 0 for p in PROGRAMS}
     order = [p + (None,) for p in PROGRAMS for _ in range(passes)]
     rng.shuffle(order)
@@ -145,17 +146,26 @@ async def fuzz_vs_model(dut):
         dut.r.value = r
         dut.in_vec.value = 0
         await ClockCycles(dut.clk, 2)                     # prog / r two clocks ahead of the first vector
-        got = []
-        for t in range(len(vecs) + depth + 1):
+        # back to back, or (every second pass) with gaps of anything between the vectors, which no register takes
+        gaps = rng.random() < 0.5
+        slots = []
+        for k in range(len(vecs)):
+            slots += [None] * (rng.choice([0, 0, 1, 1, 2, 5, 12]) if gaps else 0) + [k]
+        slots += [None] * (depth + 1)
+        got, live = [], 0                                 # live: bit i = a vector was given i clocks ago
+        for t, k in enumerate(slots):
             await Timer(1, "ns")
-            dut.in_vec.value = pack(vecs[t][0]) if t < len(vecs) else 0
-            await RisingEdge(dut.clk)                     # vector t is taken by the input register here
-            await ReadOnly()                              # the result of vector t - depth - 1 ... is on out_vec after this edge
-            if t >= depth:
+            dut.in_vec.value = pack(vecs[k][0]) if k is not None else pack([rng.randint(-1 << 17, (1 << 17) - 1) for _ in range(32)])
+            live = live << 1 | (k is not None)
+            dut.vld.value = live & 0x7FF
+            await RisingEdge(dut.clk)                     # vector k is taken by the input register here
+            await ReadOnly()                              # the result of the vector of depth clocks ago is on out_vec after this edge
+            if live >> depth & 1:
                 got.append(unpack(int(dut.out_vec.value), 64))
+        gapped += gaps
         for k, (vec, T) in enumerate(vecs):
             assert got[k][:N] == T and not any(got[k][N:]), (f"pid {pid} (n={n} cls={cls} r={r}) vector {k}\n in={vec}\n exp={T}\n got={got[k]}")
             checked += 1
     assert all(v > 0 for v in clamped.values()), f"a program without a clamping vector: {clamped}"
-    dut._log.info(f"OK: {checked} vectors in {len(order)} back-to-back passes across {len(PROGRAMS)} programs match the spec model; "
+    dut._log.info(f"OK: {checked} vectors in {len(order)} passes ({gapped} with gaps between the vectors, the others back to back) across {len(PROGRAMS)} programs match the spec model; "
                   f"vectors with a Hadamard that clamped, per program: {clamped}; aimed at one end of one clamp, of one butterfly: {ends}")

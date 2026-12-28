@@ -57,6 +57,7 @@ Usage: tools/gen_itx_unr.py > rtl/itx_unr.sv     --check: the network as emitted
 forms, zero lanes, folded negation), simulated in Python against the model on random vectors (after every change).
 """
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -294,6 +295,7 @@ def share():
         val = new
         for k in range(16):
             sh.val[(l, k)] = val[k]
+    sh.v8 = v8
     # the values that stand still to the end: a run of DCT lanes that pass on
     end = len(s16.levels)
     for k, l0 in sorted(waits, key=lambda x: x[1]):
@@ -454,6 +456,24 @@ def check_sums():
     print(f"constant products: {n} sums of shifted copies exact", file=sys.stderr)
 
 
+CLASSES = (8, 16, 32, 64)                                # DCT lanes by the smallest size (from 8) that has them
+
+
+def clocked(w, en, lines, regs):
+    """one always_ff under an enable; in simulation with HELD_JUNK random bits in the registers that are not enabled, so
+    that a use without the enable is seen"""
+    w(f"    always_ff @(posedge clk) if ({en}) begin")
+    for x in lines:
+        w(x)
+    w("    end")
+    w("`ifdef HELD_JUNK")
+    w("    else begin   /* verilator lint_off WIDTH */")
+    for i in range(0, len(regs), 12):
+        w(f"        {{{', '.join(regs[i:i + 12])}}} <= {{8{{$urandom}}}};")
+    w("    end   /* verilator lint_on WIDTH */")
+    w("`endif")
+
+
 def emit():
     o = []
     w = o.append
@@ -463,7 +483,11 @@ def emit():
     w("// out_vec holds the transform of the in_vec of depth + 1 clocks before: one clock for the input register, then")
     w("// depth = 2, 4, 6, 8, 10, 5, 7 levels. in_vec: elements 0 .. 31 (every vector of the 2D block is zero above).")
     w("// prog and r pass through a register: they must be stable from two clocks before the first in_vec of a pass")
-    w("// until its last out_vec has been taken. No reset and no valid: the wrapper carries a valid bit beside the data.")
+    w("// until its last out_vec has been taken. No reset and no valid: the wrapper carries a valid bit beside the data and gives")
+    w("// it here: vld[0]: in_vec is a vector of the pass, vld[i]: it was one i clocks ago. A register is clocked only when the")
+    w("// pass's program uses it and a vector reaches it (K60-283): in a DCT the registers of its lanes and levels, in an ADST")
+    w("// those lent to it, each at the ADST's own time. What a register holds without its enable is not used: HELD_JUNK")
+    w("// (simulation) puts random bits there.")
     w(f"// An element of in_vec has at most {WIN} significant bits and r is at most {WIN} (BitDepth 10).")
     w("module itx_unr #(")
     w("    parameter int TW = 20")
@@ -471,6 +495,7 @@ def emit():
     w("    input  logic             clk,")
     w("    input  logic [2:0]       prog,")
     w("    input  logic [4:0]       r,          // Hadamard clamp range (bits)")
+    w(f"    input  logic [{len(NETS[0].levels)}:0]      vld,        // clocks since a vector of the pass was given: bit i = i")
     w(f"    input  logic [{NIN}*TW-1:0] in_vec,")
     w("    output logic [64*TW-1:0] out_vec")
     w(");")
@@ -487,8 +512,14 @@ def emit():
     w("    logic       adst, adst8;    // the pass is an ADST; it is the ADST8")
     w(f"    logic signed [W{WIN}-1:0] clip_lo, clip_hi;")
     w("    logic [HW-1:15]       ovm;        // bit j: j >= r - 1")
+    w("    logic       adst16;         // it is the ADST16")
+    w("    logic [3:0] dct_c;          // the pass is a DCT with the lanes below 8, 8 .. 15, 16 .. 31, 32 .. 63")
+    w(f"    logic [{len(dn.levels) - 1}:0] dct_l;          // the pass is a DCT with level L")
     w("    always_ff @(posedge clk) begin")
     w("        prog_q  <= prog;")
+    w("        adst16  <= (prog == 3'd6);")
+    w("        dct_c   <= {prog == 3'd4, prog == 3'd3 || prog == 3'd4, prog >= 3'd2 && prog <= 3'd4, prog <= 3'd4};")
+    w(f"        for (int l = 0; l < {len(dn.levels)}; l++) dct_l[l] <= (prog <= 3'd4) && (l < 2 * int'(prog) + 2);")
     w("        adst    <= (prog >= 3'd5);")
     w("        adst8   <= (prog == 3'd5);")
     w(f"        clip_lo <= -(W{WIN}'(1) <<< (r - 5'd1));")
@@ -515,7 +546,7 @@ def emit():
     w("    // above (a lane with no element in any program does not exist). For the ADSTs elements 0 .. 15 stand in the lanes")
     w("    // " + ", ".join(str(sh.elem[e]) for e in range(16)) + ".")
     w(f"    logic signed [W{WIN}-1:0] " + ", ".join(f"dx{k}" for k in range(64) if not zero[k]) + ";")
-    w("    always_ff @(posedge clk) begin")
+    dx = {}
 
     def ev(e):
         return "'0" if e is None else f"in_e[{e}]"
@@ -525,16 +556,19 @@ def emit():
         src = dct_src(k)
         elems = dct_elems(k)
         src.update({p: e for e in range(16) if sh.elem[e] == k for p in (5, 6)})
+        g_ = dx.setdefault((next(i for i, n in enumerate(CLASSES) if k < n), k in sh.elem.values()), ([], []))
+        g_[1].append(f"dx{k}")
         if len(elems) == 1:
-            w(f"        dx{k} <= {ev(elems[0])};")
+            g_[0].append(f"        dx{k} <= {ev(elems[0])};")
         else:
-            w("        case (prog_q)")
+            g_[0].append("        case (prog_q)")
             for e in elems[1:]:
                 ps = [p for p in src if src[p] == e]
-                w(f"            {', '.join(f'3{chr(39)}d{p}' for p in ps)}: dx{k} <= {ev(e)};")
-            w(f"            default: dx{k} <= {ev(elems[0])};")
-            w("        endcase")
-    w("    end")
+                g_[0].append(f"            {', '.join(f'3{chr(39)}d{p}' for p in ps)}: dx{k} <= {ev(e)};")
+            g_[0].append(f"            default: dx{k} <= {ev(elems[0])};")
+            g_[0].append("        endcase")
+    for (c, a), (lines, regs) in sorted(dx.items()):
+        clocked(w, f"vld[0] && (dct_c[{c}]{' || adst' if a else ''})", lines, regs)
     w("")
     # ---- the network
     N, nl = 64, len(dn.levels)
@@ -557,9 +591,22 @@ def emit():
             if ks:
                 w(f"    logic signed [W{b}-1:0] " + ", ".join(f"dn{L}_{k}" for k in ks) + ";")
     w("    logic " + ", ".join(f"dt{L}_{k}" for L, k in sorted(sh.sign)) + ";")
-    decl, ffs = [], []
+    # when an ADST writes a register lent to it: ADST16 at its level t; ADST8 (levels 1 .. 4 are ADST16's 2 .. 5) at t - 1
+    t16, t8 = {}, {v[:2]: 0 for v in sh.v8.values()}
+    for (l, k), v in sorted(sh.val.items()):
+        assert t16.setdefault(v[:2], l) == l, "one register, two times"
+        if k < 8 and 2 <= l <= 5:
+            t8[v[:2]] = l - 1
+
+    def group(L, k):
+        return L, next(i for i, n in enumerate(CLASSES) if k < n), t16.get((L, k)), t8.get((L, k))
+    decl, grp = [], {}
+
+    def ff(L, k, line, *regs):
+        g_ = grp.setdefault(group(L, k), ([], []))
+        g_[0].append("        " + line)
+        g_[1].extend(regs)
     for L, ops in enumerate(dn.levels):
-        ffs.append(f"        // level {L}")
         touched = set()
         for (op, a, b, ang, fl) in ops:
             touched |= {a, b}
@@ -604,11 +651,13 @@ def emit():
                 else:
                     decl += total(t + "_x", ox, [(*pa, c), (*pb, -s)], mir)
                     decl += total(t + "_y", oy, [(*pa, s), (*pb, c)], mir)
-                ffs.append(f"        dn{L}_{la} <= {t}_x[12 +: {ox}]; dn{L}_{lb} <= {t}_y[12 +: {oy}];")
+                ff(L, la, f"dn{L}_{la} <= {t}_x[12 +: {ox}];", f"dn{L}_{la}")
+                ff(L, lb, f"dn{L}_{lb} <= {t}_y[12 +: {oy}];", f"dn{L}_{lb}")
             else:
                 aa, bb = (b, a) if fl else (a, b)
                 sx, sy = [o[0] for o in (opd[::-1] if fl else opd)]
-                ffs.append(f"        dn{L}_{aa} <= clp((HW+1)'({sx}) + (HW+1)'({sy})); dn{L}_{bb} <= clp((HW+1)'({sx}) - (HW+1)'({sy}));")
+                ff(L, aa, f"dn{L}_{aa} <= clp((HW+1)'({sx}) + (HW+1)'({sy}));", f"dn{L}_{aa}")
+                ff(L, bb, f"dn{L}_{bb} <= clp((HW+1)'({sx}) - (HW+1)'({sy}));", f"dn{L}_{bb}")
         for k in range(N):
             if k in touched or wd[L][k] == 1:            # (1 bit: still zero)
                 continue
@@ -619,15 +668,21 @@ def emit():
                 r, wk = reg(v)[0], f"W{wd[L][k]}"
                 prev = f"adst ? {'-' if neg else ''}{wk}'({r}) : {wk}'({prev})"
             if (L, k) in sh.sign and (L, k) in sh.hold:
-                ffs.append(f"        {{dt{L}_{k}, dn{L}_{k}}} <= adst ? {'-' if neg else ''}{wd[L][k] + 1}'({r}) : {wd[L][k] + 1}'(dn{L - 1}_{k});")
+                ff(L, k, f"{{dt{L}_{k}, dn{L}_{k}}} <= adst ? {'-' if neg else ''}{wd[L][k] + 1}'({r}) : {wd[L][k] + 1}'(dn{L - 1}_{k});", f"dt{L}_{k}", f"dn{L}_{k}")
                 continue
             if (L, k) in sh.sign:
-                ffs.append(f"        dt{L}_{k} <= dt{L - 1}_{k};")
-            ffs.append(f"        dn{L}_{k} <= {prev};")
+                ff(L, k, f"dt{L}_{k} <= dt{L - 1}_{k};", f"dt{L}_{k}")
+            ff(L, k, f"dn{L}_{k} <= {prev};", f"dn{L}_{k}")
     o.extend(decl)
-    w("    always_ff @(posedge clk) begin")
-    o.extend(ffs)
-    w("    end")
+    last = None
+    for (L, c, a, b), (lines, regs) in sorted(grp.items(), key=lambda x: [-1 if v is None else v for v in x[0]]):
+        if L != last:
+            w(f"    // level {L}")
+        last = L
+        en = f"(vld[{L + 1}] && dct_l[{L}] && dct_c[{c}])"
+        en += f" || (vld[{a + 1}] && adst16)" if a is not None else ""
+        en += f" || (vld[{b + 1}] && adst8)" if b is not None else ""
+        clocked(w, en, lines, regs)
     w("")
     # ---- taps
     w("    // output: the register after the program's last level (lanes above the transform's size read zero)")
@@ -654,7 +709,7 @@ def emit():
     w("        endcase")
     w("    end")
     w("`ifndef SYNTHESIS")
-    w("    always_ff @(posedge clk)")
+    w("    always_ff @(posedge clk) if (vld[0])")
     w(f"        for (int i = 0; i < {NIN}; i++)")
     w(f"            if (TW'(in_e[i]) != $signed(in_vec[i*TW +: TW])) $fatal(1, \"itx_unr: element %0d of in_vec does not fit {WIN} bits\", i);")
     w("`endif")

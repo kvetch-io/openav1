@@ -41,6 +41,16 @@ proc reports {out sfx} {
     close $f
 }
 reports $out ""
+# clock gates (chip_synth.sh --clock-gates): the slack of each gate's enable against the edge that the gate passes or holds back (the
+# cell's own setup and hold: a latch open in the low half, so an enable has the whole period). With the ideal clock here a gate gets its edge
+# together with the flip-flops; in a clock tree it comes one leaf stage earlier (docs/chip-power.md)
+set gc [get_cells -quiet -hierarchical -filter "ref_name =~ CLKGATE*"]
+if {[llength $gc]} {
+    set ge [list]
+    foreach c $gc { lappend ge [get_pins [get_full_name $c]/E] }
+    report_checks -path_delay max -to $ge -group_path_count 1000000 -endpoint_path_count 1 -format end -digits 3 > $out/sta_gates.txt
+    report_checks -path_delay min -from [all_registers -edge_triggered -clock_pins] -to $ge -group_path_count 1 -endpoint_path_count 1 -digits 3 > $out/sta_gates_hold.txt
+}
 tag_guard_check $::env(STA_TOP)
 if {$::env(STA_WLM) ne ""} {
     set_wire_load_mode top

@@ -4,7 +4,11 @@
 // out_vec holds the transform of the in_vec of depth + 1 clocks before: one clock for the input register, then
 // depth = 2, 4, 6, 8, 10, 5, 7 levels. in_vec: elements 0 .. 31 (every vector of the 2D block is zero above).
 // prog and r pass through a register: they must be stable from two clocks before the first in_vec of a pass
-// until its last out_vec has been taken. No reset and no valid: the wrapper carries a valid bit beside the data.
+// until its last out_vec has been taken. No reset and no valid: the wrapper carries a valid bit beside the data and gives
+// it here: vld[0]: in_vec is a vector of the pass, vld[i]: it was one i clocks ago. A register is clocked only when the
+// pass's program uses it and a vector reaches it (K60-283): in a DCT the registers of its lanes and levels, in an ADST
+// those lent to it, each at the ADST's own time. What a register holds without its enable is not used: HELD_JUNK
+// (simulation) puts random bits there.
 // An element of in_vec has at most 18 significant bits and r is at most 18 (BitDepth 10).
 module itx_unr #(
     parameter int TW = 20
@@ -12,6 +16,7 @@ module itx_unr #(
     input  logic             clk,
     input  logic [2:0]       prog,
     input  logic [4:0]       r,          // Hadamard clamp range (bits)
+    input  logic [10:0]      vld,        // clocks since a vector of the pass was given: bit i = i
     input  logic [32*TW-1:0] in_vec,
     output logic [64*TW-1:0] out_vec
 );
@@ -27,8 +32,14 @@ module itx_unr #(
     logic       adst, adst8;    // the pass is an ADST; it is the ADST8
     logic signed [W18-1:0] clip_lo, clip_hi;
     logic [HW-1:15]       ovm;        // bit j: j >= r - 1
+    logic       adst16;         // it is the ADST16
+    logic [3:0] dct_c;          // the pass is a DCT with the lanes below 8, 8 .. 15, 16 .. 31, 32 .. 63
+    logic [9:0] dct_l;          // the pass is a DCT with level L
     always_ff @(posedge clk) begin
         prog_q  <= prog;
+        adst16  <= (prog == 3'd6);
+        dct_c   <= {prog == 3'd4, prog == 3'd3 || prog == 3'd4, prog >= 3'd2 && prog <= 3'd4, prog <= 3'd4};
+        for (int l = 0; l < 10; l++) dct_l[l] <= (prog <= 3'd4) && (l < 2 * int'(prog) + 2);
         adst    <= (prog >= 3'd5);
         adst8   <= (prog == 3'd5);
         clip_lo <= -(W18'(1) <<< (r - 5'd1));
@@ -53,7 +64,7 @@ module itx_unr #(
     // above (a lane with no element in any program does not exist). For the ADSTs elements 0 .. 15 stand in the lanes
     // 0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15.
     logic signed [W18-1:0] dx0, dx1, dx2, dx3, dx4, dx5, dx6, dx7, dx8, dx9, dx10, dx11, dx12, dx13, dx14, dx15, dx16, dx17, dx18, dx19, dx20, dx21, dx22, dx23, dx24, dx25, dx26, dx27, dx28, dx29, dx30, dx31, dx32, dx34, dx36, dx38, dx40, dx42, dx44, dx46, dx48, dx50, dx52, dx54, dx56, dx58, dx60, dx62;
-    always_ff @(posedge clk) begin
+    always_ff @(posedge clk) if (vld[0] && (dct_c[0] || adst)) begin
         dx0 <= in_e[0];
         case (prog_q)
             3'd1: dx1 <= in_e[4];
@@ -100,6 +111,13 @@ module itx_unr #(
             3'd4: dx7 <= '0;
             default: dx7 <= in_e[7];
         endcase
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dx0, dx1, dx2, dx3, dx4, dx5, dx6, dx7} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if (vld[0] && (dct_c[1] || adst)) begin
         case (prog_q)
             3'd3: dx8 <= in_e[2];
             3'd4: dx8 <= in_e[4];
@@ -140,6 +158,13 @@ module itx_unr #(
             3'd4: dx15 <= '0;
             default: dx15 <= in_e[15];
         endcase
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dx8, dx9, dx10, dx11, dx12, dx13, dx14, dx15} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if (vld[0] && (dct_c[2])) begin
         case (prog_q)
             3'd4: dx16 <= in_e[2];
             default: dx16 <= in_e[1];
@@ -204,6 +229,14 @@ module itx_unr #(
             3'd4: dx31 <= '0;
             default: dx31 <= in_e[31];
         endcase
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dx16, dx17, dx18, dx19, dx20, dx21, dx22, dx23, dx24, dx25, dx26, dx27} <= {8{$urandom}};
+        {dx28, dx29, dx30, dx31} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if (vld[0] && (dct_c[3])) begin
         dx32 <= in_e[1];
         dx34 <= in_e[17];
         dx36 <= in_e[9];
@@ -221,6 +254,12 @@ module itx_unr #(
         dx60 <= in_e[15];
         dx62 <= in_e[31];
     end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dx32, dx34, dx36, dx38, dx40, dx42, dx44, dx46, dx48, dx50, dx52, dx54} <= {8{$urandom}};
+        {dx56, dx58, dx60, dx62} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
 
     // ---------------------------------------------------------------- DCT64, its sub-networks and the ADSTs: 10 levels
     // the register after each level, by width: dn<level>_<lane> (a lane that is zero until a later level has none before it)
@@ -973,279 +1012,864 @@ module itx_unr #(
     logic [12+W19-1:0] r8_53_42_y;
     assign r8_53_42_y = (12+W19)'({~r8_53_42_q[(HW+1)-1], r8_53_42_q[(HW+1)-2:0], 4'd0}) + (12+W19)'({~r8_53_42_q[(HW+1)-1], r8_53_42_q[(HW+1)-2:0], 6'd0}) + (12+W19)'({r8_53_42_q[(HW+1)-1], ~r8_53_42_q[(HW+1)-2:0], 8'd0}) + (12+W19)'({r8_53_42_q[(HW+1)-1], ~r8_53_42_q[(HW+1)-2:0], 10'd0}) + (12+W19)'({~r8_53_42_q[(HW+1)-1], r8_53_42_q[(HW+1)-2:0], 12'd0})
         + ((12+W19)'(3328) - ((12+W19)'(5456) << ((HW+1)-1)));
-    always_ff @(posedge clk) begin
-        // level 0
-        dn0_32 <= r0_32_63_x[12 +: W13]; dn0_63 <= r0_32_63_y[12 +: W18];
-        dn0_33 <= r0_33_62_x[12 +: W18]; dn0_62 <= r0_33_62_y[12 +: W18];
-        dn0_34 <= r0_34_61_x[12 +: W17]; dn0_61 <= r0_34_61_y[12 +: W18];
-        dn0_35 <= r0_35_60_x[12 +: W17]; dn0_60 <= r0_35_60_y[12 +: W18];
-        dn0_36 <= r0_36_59_x[12 +: W16]; dn0_59 <= r0_36_59_y[12 +: W18];
-        dn0_37 <= r0_37_58_x[12 +: W18]; dn0_58 <= r0_37_58_y[12 +: W18];
-        dn0_38 <= r0_38_57_x[12 +: W18]; dn0_57 <= r0_38_57_y[12 +: W18];
-        dn0_39 <= r0_39_56_x[12 +: W16]; dn0_56 <= r0_39_56_y[12 +: W18];
-        dn0_40 <= r0_40_55_x[12 +: W15]; dn0_55 <= r0_40_55_y[12 +: W18];
-        dn0_41 <= r0_41_54_x[12 +: W18]; dn0_54 <= r0_41_54_y[12 +: W18];
-        dn0_42 <= r0_42_53_x[12 +: W17]; dn0_53 <= r0_42_53_y[12 +: W18];
-        dn0_43 <= r0_43_52_x[12 +: W17]; dn0_52 <= r0_43_52_y[12 +: W18];
-        dn0_44 <= r0_44_51_x[12 +: W17]; dn0_51 <= r0_44_51_y[12 +: W18];
-        dn0_45 <= r0_45_50_x[12 +: W17]; dn0_50 <= r0_45_50_y[12 +: W18];
-        dn0_46 <= r0_46_49_x[12 +: W18]; dn0_49 <= r0_46_49_y[12 +: W18];
-        dn0_47 <= r0_47_48_x[12 +: W15]; dn0_48 <= r0_47_48_y[12 +: W18];
-        dn0_16 <= r0_16_31_x[12 +: W19]; dn0_31 <= r0_16_31_y[12 +: W19];
-        dn0_17 <= r0_17_30_x[12 +: W19]; dn0_30 <= r0_17_30_y[12 +: W19];
-        dn0_18 <= r0_18_29_x[12 +: W19]; dn0_29 <= r0_18_29_y[12 +: W19];
-        dn0_19 <= r0_19_28_x[12 +: W19]; dn0_28 <= r0_19_28_y[12 +: W19];
-        dn0_20 <= r0_20_27_x[12 +: W19]; dn0_27 <= r0_20_27_y[12 +: W19];
-        dn0_21 <= r0_21_26_x[12 +: W19]; dn0_26 <= r0_21_26_y[12 +: W19];
-        dn0_22 <= r0_22_25_x[12 +: W19]; dn0_25 <= r0_22_25_y[12 +: W19];
-        dn0_23 <= r0_23_24_x[12 +: W19]; dn0_24 <= r0_23_24_y[12 +: W19];
-        dn0_8 <= r0_8_15_x[12 +: W19]; dn0_15 <= r0_8_15_y[12 +: W19];
-        dn0_9 <= r0_9_14_x[12 +: W19]; dn0_14 <= r0_9_14_y[12 +: W19];
-        dn0_10 <= r0_10_13_x[12 +: W19]; dn0_13 <= r0_10_13_y[12 +: W19];
-        dn0_11 <= r0_11_12_x[12 +: W19]; dn0_12 <= r0_11_12_y[12 +: W19];
-        dn0_4 <= r0_4_7_x[12 +: W19]; dn0_7 <= r0_4_7_y[12 +: W19];
-        dn0_5 <= r0_5_6_x[12 +: W19]; dn0_6 <= r0_5_6_y[12 +: W19];
-        dn0_1 <= r0_0_1_x[12 +: W19]; dn0_0 <= r0_0_1_y[12 +: W19];
-        dn0_2 <= r0_2_3_x[12 +: W19]; dn0_3 <= r0_2_3_y[12 +: W19];
-        // level 1
-        dn1_32 <= clp((HW+1)'(m1_32) + (HW+1)'(m1_33)); dn1_33 <= clp((HW+1)'(m1_32) - (HW+1)'(m1_33));
-        dn1_35 <= clp((HW+1)'(m1_35) + (HW+1)'(m1_34)); dn1_34 <= clp((HW+1)'(m1_35) - (HW+1)'(m1_34));
-        dn1_36 <= clp((HW+1)'(m1_36) + (HW+1)'(m1_37)); dn1_37 <= clp((HW+1)'(m1_36) - (HW+1)'(m1_37));
-        dn1_39 <= clp((HW+1)'(m1_39) + (HW+1)'(m1_38)); dn1_38 <= clp((HW+1)'(m1_39) - (HW+1)'(m1_38));
-        dn1_40 <= clp((HW+1)'(m1_40) + (HW+1)'(m1_41)); dn1_41 <= clp((HW+1)'(m1_40) - (HW+1)'(m1_41));
-        dn1_43 <= clp((HW+1)'(m1_43) + (HW+1)'(m1_42)); dn1_42 <= clp((HW+1)'(m1_43) - (HW+1)'(m1_42));
-        dn1_44 <= clp((HW+1)'(m1_44) + (HW+1)'(m1_45)); dn1_45 <= clp((HW+1)'(m1_44) - (HW+1)'(m1_45));
-        dn1_47 <= clp((HW+1)'(m1_47) + (HW+1)'(m1_46)); dn1_46 <= clp((HW+1)'(m1_47) - (HW+1)'(m1_46));
-        dn1_48 <= clp((HW+1)'(m1_48) + (HW+1)'(m1_49)); dn1_49 <= clp((HW+1)'(m1_48) - (HW+1)'(m1_49));
-        dn1_51 <= clp((HW+1)'(m1_51) + (HW+1)'(m1_50)); dn1_50 <= clp((HW+1)'(m1_51) - (HW+1)'(m1_50));
-        dn1_52 <= clp((HW+1)'(m1_52) + (HW+1)'(m1_53)); dn1_53 <= clp((HW+1)'(m1_52) - (HW+1)'(m1_53));
-        dn1_55 <= clp((HW+1)'(m1_55) + (HW+1)'(m1_54)); dn1_54 <= clp((HW+1)'(m1_55) - (HW+1)'(m1_54));
-        dn1_56 <= clp((HW+1)'(m1_56) + (HW+1)'(m1_57)); dn1_57 <= clp((HW+1)'(m1_56) - (HW+1)'(m1_57));
-        dn1_59 <= clp((HW+1)'(m1_59) + (HW+1)'(m1_58)); dn1_58 <= clp((HW+1)'(m1_59) - (HW+1)'(m1_58));
-        dn1_60 <= clp((HW+1)'(m1_60) + (HW+1)'(m1_61)); dn1_61 <= clp((HW+1)'(m1_60) - (HW+1)'(m1_61));
-        dn1_63 <= clp((HW+1)'(m1_63) + (HW+1)'(m1_62)); dn1_62 <= clp((HW+1)'(m1_63) - (HW+1)'(m1_62));
-        dn1_16 <= clp((HW+1)'(m1_16) + (HW+1)'(m1_17)); dn1_17 <= clp((HW+1)'(m1_16) - (HW+1)'(m1_17));
-        dn1_19 <= clp((HW+1)'(m1_19) + (HW+1)'(m1_18)); dn1_18 <= clp((HW+1)'(m1_19) - (HW+1)'(m1_18));
-        dn1_20 <= clp((HW+1)'(m1_20) + (HW+1)'(m1_21)); dn1_21 <= clp((HW+1)'(m1_20) - (HW+1)'(m1_21));
-        dn1_23 <= clp((HW+1)'(m1_23) + (HW+1)'(m1_22)); dn1_22 <= clp((HW+1)'(m1_23) - (HW+1)'(m1_22));
-        dn1_24 <= clp((HW+1)'(m1_24) + (HW+1)'(m1_25)); dn1_25 <= clp((HW+1)'(m1_24) - (HW+1)'(m1_25));
-        dn1_27 <= clp((HW+1)'(m1_27) + (HW+1)'(m1_26)); dn1_26 <= clp((HW+1)'(m1_27) - (HW+1)'(m1_26));
-        dn1_28 <= clp((HW+1)'(m1_28) + (HW+1)'(m1_29)); dn1_29 <= clp((HW+1)'(m1_28) - (HW+1)'(m1_29));
-        dn1_31 <= clp((HW+1)'(m1_31) + (HW+1)'(m1_30)); dn1_30 <= clp((HW+1)'(m1_31) - (HW+1)'(m1_30));
-        dn1_8 <= clp((HW+1)'(dn0_8) + (HW+1)'(dn0_9)); dn1_9 <= clp((HW+1)'(dn0_8) - (HW+1)'(dn0_9));
-        dn1_11 <= clp((HW+1)'(dn0_11) + (HW+1)'(dn0_10)); dn1_10 <= clp((HW+1)'(dn0_11) - (HW+1)'(dn0_10));
-        dn1_12 <= clp((HW+1)'(dn0_12) + (HW+1)'(dn0_13)); dn1_13 <= clp((HW+1)'(dn0_12) - (HW+1)'(dn0_13));
-        dn1_15 <= clp((HW+1)'(dn0_15) + (HW+1)'(dn0_14)); dn1_14 <= clp((HW+1)'(dn0_15) - (HW+1)'(dn0_14));
-        dn1_4 <= clp((HW+1)'(dn0_4) + (HW+1)'(dn0_5)); dn1_5 <= clp((HW+1)'(dn0_4) - (HW+1)'(dn0_5));
-        dn1_7 <= clp((HW+1)'(dn0_7) + (HW+1)'(dn0_6)); dn1_6 <= clp((HW+1)'(dn0_7) - (HW+1)'(dn0_6));
-        dn1_0 <= clp((HW+1)'(dn0_0) + (HW+1)'(dn0_3)); dn1_3 <= clp((HW+1)'(dn0_0) - (HW+1)'(dn0_3));
-        dn1_1 <= clp((HW+1)'(dn0_1) + (HW+1)'(dn0_2)); dn1_2 <= clp((HW+1)'(dn0_1) - (HW+1)'(dn0_2));
-        // level 2
-        dn2_33 <= r2_62_33_x[12 +: W19]; dn2_62 <= r2_62_33_y[12 +: W19];
-        dn2_34 <= r2_61_34_x[12 +: W19]; dn2_61 <= r2_61_34_y[12 +: W19];
-        dn2_37 <= r2_58_37_x[12 +: W19]; dn2_58 <= r2_58_37_y[12 +: W19];
-        dn2_38 <= r2_57_38_x[12 +: W19]; dn2_57 <= r2_57_38_y[12 +: W19];
-        dn2_41 <= r2_54_41_x[12 +: W19]; dn2_54 <= r2_54_41_y[12 +: W19];
-        dn2_42 <= r2_53_42_x[12 +: W19]; dn2_53 <= r2_53_42_y[12 +: W19];
-        dn2_45 <= r2_50_45_x[12 +: W19]; dn2_50 <= r2_50_45_y[12 +: W19];
-        dn2_46 <= r2_49_46_x[12 +: W19]; dn2_49 <= r2_49_46_y[12 +: W19];
-        dn2_17 <= r2_30_17_x[12 +: W19]; dn2_30 <= r2_30_17_y[12 +: W19];
-        dn2_18 <= r2_29_18_x[12 +: W19]; dn2_29 <= r2_29_18_y[12 +: W19];
-        dn2_21 <= r2_26_21_x[12 +: W19]; dn2_26 <= r2_26_21_y[12 +: W19];
-        dn2_22 <= r2_25_22_x[12 +: W19]; dn2_25 <= r2_25_22_y[12 +: W19];
-        dn2_32 <= clp((HW+1)'(dn1_32) + (HW+1)'(dn1_35)); dn2_35 <= clp((HW+1)'(dn1_32) - (HW+1)'(dn1_35));
-        dn2_39 <= clp((HW+1)'(dn1_39) + (HW+1)'(dn1_36)); dn2_36 <= clp((HW+1)'(dn1_39) - (HW+1)'(dn1_36));
-        dn2_40 <= clp((HW+1)'(dn1_40) + (HW+1)'(dn1_43)); dn2_43 <= clp((HW+1)'(dn1_40) - (HW+1)'(dn1_43));
-        dn2_47 <= clp((HW+1)'(dn1_47) + (HW+1)'(dn1_44)); dn2_44 <= clp((HW+1)'(dn1_47) - (HW+1)'(dn1_44));
-        dn2_48 <= clp((HW+1)'(dn1_48) + (HW+1)'(dn1_51)); dn2_51 <= clp((HW+1)'(dn1_48) - (HW+1)'(dn1_51));
-        dn2_55 <= clp((HW+1)'(dn1_55) + (HW+1)'(dn1_52)); dn2_52 <= clp((HW+1)'(dn1_55) - (HW+1)'(dn1_52));
-        dn2_56 <= clp((HW+1)'(dn1_56) + (HW+1)'(dn1_59)); dn2_59 <= clp((HW+1)'(dn1_56) - (HW+1)'(dn1_59));
-        dn2_63 <= clp((HW+1)'(dn1_63) + (HW+1)'(dn1_60)); dn2_60 <= clp((HW+1)'(dn1_63) - (HW+1)'(dn1_60));
-        dn2_9 <= r2_14_9_x[12 +: W19]; dn2_14 <= r2_14_9_y[12 +: W19];
-        dn2_10 <= r2_13_10_x[12 +: W19]; dn2_13 <= r2_13_10_y[12 +: W19];
-        dn2_16 <= clp((HW+1)'(dn1_16) + (HW+1)'(dn1_19)); dn2_19 <= clp((HW+1)'(dn1_16) - (HW+1)'(dn1_19));
-        dn2_23 <= clp((HW+1)'(dn1_23) + (HW+1)'(dn1_20)); dn2_20 <= clp((HW+1)'(dn1_23) - (HW+1)'(dn1_20));
-        dn2_24 <= clp((HW+1)'(dn1_24) + (HW+1)'(dn1_27)); dn2_27 <= clp((HW+1)'(dn1_24) - (HW+1)'(dn1_27));
-        dn2_31 <= clp((HW+1)'(dn1_31) + (HW+1)'(dn1_28)); dn2_28 <= clp((HW+1)'(dn1_31) - (HW+1)'(dn1_28));
-        dn2_5 <= r2_6_5_x[12 +: W19]; dn2_6 <= r2_6_5_y[12 +: W19];
-        dn2_8 <= clp((HW+1)'(dn1_8) + (HW+1)'(dn1_11)); dn2_11 <= clp((HW+1)'(dn1_8) - (HW+1)'(dn1_11));
-        dn2_15 <= clp((HW+1)'(dn1_15) + (HW+1)'(dn1_12)); dn2_12 <= clp((HW+1)'(dn1_15) - (HW+1)'(dn1_12));
-        dn2_0 <= clp((HW+1)'(dn1_0) + (HW+1)'(dn1_7)); dn2_7 <= clp((HW+1)'(dn1_0) - (HW+1)'(dn1_7));
-        dn2_3 <= clp((HW+1)'(dn1_3) + (HW+1)'(dn1_4)); dn2_4 <= clp((HW+1)'(dn1_3) - (HW+1)'(dn1_4));
-        {dt2_1, dn2_1} <= adst ? 19'(dn3_12) : 19'(dn1_1);
+    // level 0
+    always_ff @(posedge clk) if ((vld[1] && dct_l[0] && dct_c[0]) || (vld[3] && adst16)) begin
+        dn0_4 <= r0_4_7_x[12 +: W19];
+        dn0_7 <= r0_4_7_y[12 +: W19];
+        dn0_5 <= r0_5_6_x[12 +: W19];
+        dn0_6 <= r0_5_6_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn0_4, dn0_7, dn0_5, dn0_6} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[1] && dct_l[0] && dct_c[0]) || (vld[4] && adst16) || (vld[3] && adst8)) begin
+        dn0_2 <= r0_2_3_x[12 +: W19];
+        dn0_3 <= r0_2_3_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn0_2, dn0_3} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[1] && dct_l[0] && dct_c[0]) || (vld[5] && adst16) || (vld[4] && adst8)) begin
+        dn0_1 <= r0_0_1_x[12 +: W19];
+        dn0_0 <= r0_0_1_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn0_1, dn0_0} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[1] && dct_l[0] && dct_c[1]) || (vld[1] && adst8)) begin
+        dn0_8 <= r0_8_15_x[12 +: W19];
+        dn0_15 <= r0_8_15_y[12 +: W19];
+        dn0_9 <= r0_9_14_x[12 +: W19];
+        dn0_14 <= r0_9_14_y[12 +: W19];
+        dn0_10 <= r0_10_13_x[12 +: W19];
+        dn0_13 <= r0_10_13_y[12 +: W19];
+        dn0_11 <= r0_11_12_x[12 +: W19];
+        dn0_12 <= r0_11_12_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn0_8, dn0_15, dn0_9, dn0_14, dn0_10, dn0_13, dn0_11, dn0_12} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[1] && dct_l[0] && dct_c[2]) || (vld[1] && adst16)) begin
+        dn0_16 <= r0_16_31_x[12 +: W19];
+        dn0_31 <= r0_16_31_y[12 +: W19];
+        dn0_17 <= r0_17_30_x[12 +: W19];
+        dn0_30 <= r0_17_30_y[12 +: W19];
+        dn0_18 <= r0_18_29_x[12 +: W19];
+        dn0_29 <= r0_18_29_y[12 +: W19];
+        dn0_19 <= r0_19_28_x[12 +: W19];
+        dn0_28 <= r0_19_28_y[12 +: W19];
+        dn0_20 <= r0_20_27_x[12 +: W19];
+        dn0_27 <= r0_20_27_y[12 +: W19];
+        dn0_21 <= r0_21_26_x[12 +: W19];
+        dn0_26 <= r0_21_26_y[12 +: W19];
+        dn0_22 <= r0_22_25_x[12 +: W19];
+        dn0_25 <= r0_22_25_y[12 +: W19];
+        dn0_23 <= r0_23_24_x[12 +: W19];
+        dn0_24 <= r0_23_24_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn0_16, dn0_31, dn0_17, dn0_30, dn0_18, dn0_29, dn0_19, dn0_28, dn0_20, dn0_27, dn0_21, dn0_26} <= {8{$urandom}};
+        {dn0_22, dn0_25, dn0_23, dn0_24} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[1] && dct_l[0] && dct_c[3])) begin
+        dn0_32 <= r0_32_63_x[12 +: W13];
+        dn0_63 <= r0_32_63_y[12 +: W18];
+        dn0_33 <= r0_33_62_x[12 +: W18];
+        dn0_62 <= r0_33_62_y[12 +: W18];
+        dn0_34 <= r0_34_61_x[12 +: W17];
+        dn0_61 <= r0_34_61_y[12 +: W18];
+        dn0_35 <= r0_35_60_x[12 +: W17];
+        dn0_60 <= r0_35_60_y[12 +: W18];
+        dn0_36 <= r0_36_59_x[12 +: W16];
+        dn0_59 <= r0_36_59_y[12 +: W18];
+        dn0_37 <= r0_37_58_x[12 +: W18];
+        dn0_58 <= r0_37_58_y[12 +: W18];
+        dn0_38 <= r0_38_57_x[12 +: W18];
+        dn0_57 <= r0_38_57_y[12 +: W18];
+        dn0_39 <= r0_39_56_x[12 +: W16];
+        dn0_56 <= r0_39_56_y[12 +: W18];
+        dn0_40 <= r0_40_55_x[12 +: W15];
+        dn0_55 <= r0_40_55_y[12 +: W18];
+        dn0_41 <= r0_41_54_x[12 +: W18];
+        dn0_54 <= r0_41_54_y[12 +: W18];
+        dn0_42 <= r0_42_53_x[12 +: W17];
+        dn0_53 <= r0_42_53_y[12 +: W18];
+        dn0_43 <= r0_43_52_x[12 +: W17];
+        dn0_52 <= r0_43_52_y[12 +: W18];
+        dn0_44 <= r0_44_51_x[12 +: W17];
+        dn0_51 <= r0_44_51_y[12 +: W18];
+        dn0_45 <= r0_45_50_x[12 +: W17];
+        dn0_50 <= r0_45_50_y[12 +: W18];
+        dn0_46 <= r0_46_49_x[12 +: W18];
+        dn0_49 <= r0_46_49_y[12 +: W18];
+        dn0_47 <= r0_47_48_x[12 +: W15];
+        dn0_48 <= r0_47_48_y[12 +: W18];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn0_32, dn0_63, dn0_33, dn0_62, dn0_34, dn0_61, dn0_35, dn0_60, dn0_36, dn0_59, dn0_37, dn0_58} <= {8{$urandom}};
+        {dn0_38, dn0_57, dn0_39, dn0_56, dn0_40, dn0_55, dn0_41, dn0_54, dn0_42, dn0_53, dn0_43, dn0_52} <= {8{$urandom}};
+        {dn0_44, dn0_51, dn0_45, dn0_50, dn0_46, dn0_49, dn0_47, dn0_48} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    // level 1
+    always_ff @(posedge clk) if ((vld[2] && dct_l[1] && dct_c[0])) begin
+        dn1_4 <= clp((HW+1)'(dn0_4) + (HW+1)'(dn0_5));
+        dn1_5 <= clp((HW+1)'(dn0_4) - (HW+1)'(dn0_5));
+        dn1_7 <= clp((HW+1)'(dn0_7) + (HW+1)'(dn0_6));
+        dn1_6 <= clp((HW+1)'(dn0_7) - (HW+1)'(dn0_6));
+        dn1_0 <= clp((HW+1)'(dn0_0) + (HW+1)'(dn0_3));
+        dn1_3 <= clp((HW+1)'(dn0_0) - (HW+1)'(dn0_3));
+        dn1_1 <= clp((HW+1)'(dn0_1) + (HW+1)'(dn0_2));
+        dn1_2 <= clp((HW+1)'(dn0_1) - (HW+1)'(dn0_2));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn1_4, dn1_5, dn1_7, dn1_6, dn1_0, dn1_3, dn1_1, dn1_2} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[2] && dct_l[1] && dct_c[1])) begin
+        dn1_8 <= clp((HW+1)'(dn0_8) + (HW+1)'(dn0_9));
+        dn1_9 <= clp((HW+1)'(dn0_8) - (HW+1)'(dn0_9));
+        dn1_11 <= clp((HW+1)'(dn0_11) + (HW+1)'(dn0_10));
+        dn1_10 <= clp((HW+1)'(dn0_11) - (HW+1)'(dn0_10));
+        dn1_12 <= clp((HW+1)'(dn0_12) + (HW+1)'(dn0_13));
+        dn1_13 <= clp((HW+1)'(dn0_12) - (HW+1)'(dn0_13));
+        dn1_15 <= clp((HW+1)'(dn0_15) + (HW+1)'(dn0_14));
+        dn1_14 <= clp((HW+1)'(dn0_15) - (HW+1)'(dn0_14));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn1_8, dn1_9, dn1_11, dn1_10, dn1_12, dn1_13, dn1_15, dn1_14} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[2] && dct_l[1] && dct_c[2]) || (vld[4] && adst16) || (vld[3] && adst8)) begin
+        dn1_16 <= clp((HW+1)'(m1_16) + (HW+1)'(m1_17));
+        dn1_17 <= clp((HW+1)'(m1_16) - (HW+1)'(m1_17));
+        dn1_19 <= clp((HW+1)'(m1_19) + (HW+1)'(m1_18));
+        dn1_18 <= clp((HW+1)'(m1_19) - (HW+1)'(m1_18));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn1_16, dn1_17, dn1_19, dn1_18} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[2] && dct_l[1] && dct_c[2]) || (vld[5] && adst16)) begin
+        dn1_23 <= clp((HW+1)'(m1_23) + (HW+1)'(m1_22));
+        dn1_22 <= clp((HW+1)'(m1_23) - (HW+1)'(m1_22));
+        dn1_27 <= clp((HW+1)'(m1_27) + (HW+1)'(m1_26));
+        dn1_26 <= clp((HW+1)'(m1_27) - (HW+1)'(m1_26));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn1_23, dn1_22, dn1_27, dn1_26} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[2] && dct_l[1] && dct_c[2]) || (vld[5] && adst16) || (vld[4] && adst8)) begin
+        dn1_20 <= clp((HW+1)'(m1_20) + (HW+1)'(m1_21));
+        dn1_21 <= clp((HW+1)'(m1_20) - (HW+1)'(m1_21));
+        dn1_24 <= clp((HW+1)'(m1_24) + (HW+1)'(m1_25));
+        dn1_25 <= clp((HW+1)'(m1_24) - (HW+1)'(m1_25));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn1_20, dn1_21, dn1_24, dn1_25} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[2] && dct_l[1] && dct_c[2]) || (vld[6] && adst16)) begin
+        dn1_28 <= clp((HW+1)'(m1_28) + (HW+1)'(m1_29));
+        dn1_29 <= clp((HW+1)'(m1_28) - (HW+1)'(m1_29));
+        dn1_31 <= clp((HW+1)'(m1_31) + (HW+1)'(m1_30));
+        dn1_30 <= clp((HW+1)'(m1_31) - (HW+1)'(m1_30));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn1_28, dn1_29, dn1_31, dn1_30} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[2] && dct_l[1] && dct_c[3]) || (vld[2] && adst16)) begin
+        dn1_32 <= clp((HW+1)'(m1_32) + (HW+1)'(m1_33));
+        dn1_33 <= clp((HW+1)'(m1_32) - (HW+1)'(m1_33));
+        dn1_35 <= clp((HW+1)'(m1_35) + (HW+1)'(m1_34));
+        dn1_34 <= clp((HW+1)'(m1_35) - (HW+1)'(m1_34));
+        dn1_36 <= clp((HW+1)'(m1_36) + (HW+1)'(m1_37));
+        dn1_37 <= clp((HW+1)'(m1_36) - (HW+1)'(m1_37));
+        dn1_39 <= clp((HW+1)'(m1_39) + (HW+1)'(m1_38));
+        dn1_38 <= clp((HW+1)'(m1_39) - (HW+1)'(m1_38));
+        dn1_40 <= clp((HW+1)'(m1_40) + (HW+1)'(m1_41));
+        dn1_41 <= clp((HW+1)'(m1_40) - (HW+1)'(m1_41));
+        dn1_43 <= clp((HW+1)'(m1_43) + (HW+1)'(m1_42));
+        dn1_42 <= clp((HW+1)'(m1_43) - (HW+1)'(m1_42));
+        dn1_44 <= clp((HW+1)'(m1_44) + (HW+1)'(m1_45));
+        dn1_45 <= clp((HW+1)'(m1_44) - (HW+1)'(m1_45));
+        dn1_47 <= clp((HW+1)'(m1_47) + (HW+1)'(m1_46));
+        dn1_46 <= clp((HW+1)'(m1_47) - (HW+1)'(m1_46));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn1_32, dn1_33, dn1_35, dn1_34, dn1_36, dn1_37, dn1_39, dn1_38, dn1_40, dn1_41, dn1_43, dn1_42} <= {8{$urandom}};
+        {dn1_44, dn1_45, dn1_47, dn1_46} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[2] && dct_l[1] && dct_c[3]) || (vld[3] && adst16) || (vld[2] && adst8)) begin
+        dn1_48 <= clp((HW+1)'(m1_48) + (HW+1)'(m1_49));
+        dn1_49 <= clp((HW+1)'(m1_48) - (HW+1)'(m1_49));
+        dn1_51 <= clp((HW+1)'(m1_51) + (HW+1)'(m1_50));
+        dn1_50 <= clp((HW+1)'(m1_51) - (HW+1)'(m1_50));
+        dn1_52 <= clp((HW+1)'(m1_52) + (HW+1)'(m1_53));
+        dn1_53 <= clp((HW+1)'(m1_52) - (HW+1)'(m1_53));
+        dn1_55 <= clp((HW+1)'(m1_55) + (HW+1)'(m1_54));
+        dn1_54 <= clp((HW+1)'(m1_55) - (HW+1)'(m1_54));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn1_48, dn1_49, dn1_51, dn1_50, dn1_52, dn1_53, dn1_55, dn1_54} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[2] && dct_l[1] && dct_c[3]) || (vld[4] && adst16)) begin
+        dn1_56 <= clp((HW+1)'(m1_56) + (HW+1)'(m1_57));
+        dn1_57 <= clp((HW+1)'(m1_56) - (HW+1)'(m1_57));
+        dn1_59 <= clp((HW+1)'(m1_59) + (HW+1)'(m1_58));
+        dn1_58 <= clp((HW+1)'(m1_59) - (HW+1)'(m1_58));
+        dn1_60 <= clp((HW+1)'(m1_60) + (HW+1)'(m1_61));
+        dn1_61 <= clp((HW+1)'(m1_60) - (HW+1)'(m1_61));
+        dn1_63 <= clp((HW+1)'(m1_63) + (HW+1)'(m1_62));
+        dn1_62 <= clp((HW+1)'(m1_63) - (HW+1)'(m1_62));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn1_56, dn1_57, dn1_59, dn1_58, dn1_60, dn1_61, dn1_63, dn1_62} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    // level 2
+    always_ff @(posedge clk) if ((vld[3] && dct_l[2] && dct_c[0])) begin
+        dn2_0 <= clp((HW+1)'(dn1_0) + (HW+1)'(dn1_7));
+        dn2_7 <= clp((HW+1)'(dn1_0) - (HW+1)'(dn1_7));
+        dn2_3 <= clp((HW+1)'(dn1_3) + (HW+1)'(dn1_4));
+        dn2_4 <= clp((HW+1)'(dn1_3) - (HW+1)'(dn1_4));
         dn2_2 <= dn1_2;
-        // level 3
-        dn3_33 <= clp((HW+1)'(dn2_33) + (HW+1)'(dn2_34)); dn3_34 <= clp((HW+1)'(dn2_33) - (HW+1)'(dn2_34));
-        dn3_38 <= clp((HW+1)'(dn2_38) + (HW+1)'(dn2_37)); dn3_37 <= clp((HW+1)'(dn2_38) - (HW+1)'(dn2_37));
-        dn3_41 <= clp((HW+1)'(dn2_41) + (HW+1)'(dn2_42)); dn3_42 <= clp((HW+1)'(dn2_41) - (HW+1)'(dn2_42));
-        dn3_46 <= clp((HW+1)'(dn2_46) + (HW+1)'(dn2_45)); dn3_45 <= clp((HW+1)'(dn2_46) - (HW+1)'(dn2_45));
-        dn3_49 <= clp((HW+1)'(dn2_49) + (HW+1)'(dn2_50)); dn3_50 <= clp((HW+1)'(dn2_49) - (HW+1)'(dn2_50));
-        dn3_54 <= clp((HW+1)'(dn2_54) + (HW+1)'(dn2_53)); dn3_53 <= clp((HW+1)'(dn2_54) - (HW+1)'(dn2_53));
-        dn3_57 <= clp((HW+1)'(dn2_57) + (HW+1)'(dn2_58)); dn3_58 <= clp((HW+1)'(dn2_57) - (HW+1)'(dn2_58));
-        dn3_62 <= clp((HW+1)'(dn2_62) + (HW+1)'(dn2_61)); dn3_61 <= clp((HW+1)'(dn2_62) - (HW+1)'(dn2_61));
-        dn3_17 <= clp((HW+1)'(dn2_17) + (HW+1)'(dn2_18)); dn3_18 <= clp((HW+1)'(dn2_17) - (HW+1)'(dn2_18));
-        dn3_22 <= clp((HW+1)'(dn2_22) + (HW+1)'(dn2_21)); dn3_21 <= clp((HW+1)'(dn2_22) - (HW+1)'(dn2_21));
-        dn3_25 <= clp((HW+1)'(dn2_25) + (HW+1)'(dn2_26)); dn3_26 <= clp((HW+1)'(dn2_25) - (HW+1)'(dn2_26));
-        dn3_30 <= clp((HW+1)'(dn2_30) + (HW+1)'(dn2_29)); dn3_29 <= clp((HW+1)'(dn2_30) - (HW+1)'(dn2_29));
-        dn3_35 <= r3_60_35_x[12 +: W19]; dn3_60 <= r3_60_35_y[12 +: W19];
-        dn3_36 <= r3_59_36_x[12 +: W19]; dn3_59 <= r3_59_36_y[12 +: W19];
-        dn3_43 <= r3_52_43_x[12 +: W19]; dn3_52 <= r3_52_43_y[12 +: W19];
-        dn3_44 <= r3_51_44_x[12 +: W19]; dn3_51 <= r3_51_44_y[12 +: W19];
-        dn3_9 <= clp((HW+1)'(dn2_9) + (HW+1)'(dn2_10)); dn3_10 <= clp((HW+1)'(dn2_9) - (HW+1)'(dn2_10));
-        dn3_14 <= clp((HW+1)'(dn2_14) + (HW+1)'(dn2_13)); dn3_13 <= clp((HW+1)'(dn2_14) - (HW+1)'(dn2_13));
-        dn3_19 <= r3_28_19_x[12 +: W19]; dn3_28 <= r3_28_19_y[12 +: W19];
-        dn3_20 <= r3_27_20_x[12 +: W19]; dn3_27 <= r3_27_20_y[12 +: W19];
-        dn3_32 <= clp((HW+1)'(dn2_32) + (HW+1)'(dn2_39)); dn3_39 <= clp((HW+1)'(dn2_32) - (HW+1)'(dn2_39));
-        dn3_47 <= clp((HW+1)'(dn2_47) + (HW+1)'(dn2_40)); dn3_40 <= clp((HW+1)'(dn2_47) - (HW+1)'(dn2_40));
-        dn3_48 <= clp((HW+1)'(dn2_48) + (HW+1)'(dn2_55)); dn3_55 <= clp((HW+1)'(dn2_48) - (HW+1)'(dn2_55));
-        dn3_63 <= clp((HW+1)'(dn2_63) + (HW+1)'(dn2_56)); dn3_56 <= clp((HW+1)'(dn2_63) - (HW+1)'(dn2_56));
-        dn3_1 <= clp((HW+1)'(dn2_1) + (HW+1)'(dn2_6)); dn3_6 <= clp((HW+1)'(dn2_1) - (HW+1)'(dn2_6));
-        dn3_2 <= clp((HW+1)'(dn2_2) + (HW+1)'(dn2_5)); dn3_5 <= clp((HW+1)'(dn2_2) - (HW+1)'(dn2_5));
-        dn3_11 <= r3_12_11_x[12 +: W19]; dn3_12 <= r3_12_11_y[12 +: W19];
-        dn3_16 <= clp((HW+1)'(dn2_16) + (HW+1)'(dn2_23)); dn3_23 <= clp((HW+1)'(dn2_16) - (HW+1)'(dn2_23));
-        dn3_31 <= clp((HW+1)'(dn2_31) + (HW+1)'(dn2_24)); dn3_24 <= clp((HW+1)'(dn2_31) - (HW+1)'(dn2_24));
-        dn3_0 <= adst ? W18'(dn1_29) : W18'(dn2_0);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn2_0, dn2_7, dn2_3, dn2_4, dn2_2} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[3] && dct_l[2] && dct_c[0]) || (vld[6] && adst16) || (vld[5] && adst8)) begin
+        dn2_5 <= r2_6_5_x[12 +: W19];
+        dn2_6 <= r2_6_5_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn2_5, dn2_6} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[3] && dct_l[2] && dct_c[0]) || (vld[7] && adst16)) begin
+        {dt2_1, dn2_1} <= adst ? 19'(dn3_12) : 19'(dn1_1);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dt2_1, dn2_1} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[3] && dct_l[2] && dct_c[1])) begin
+        dn2_8 <= clp((HW+1)'(dn1_8) + (HW+1)'(dn1_11));
+        dn2_11 <= clp((HW+1)'(dn1_8) - (HW+1)'(dn1_11));
+        dn2_15 <= clp((HW+1)'(dn1_15) + (HW+1)'(dn1_12));
+        dn2_12 <= clp((HW+1)'(dn1_15) - (HW+1)'(dn1_12));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn2_8, dn2_11, dn2_15, dn2_12} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[3] && dct_l[2] && dct_c[1]) || (vld[4] && adst16) || (vld[3] && adst8)) begin
+        dn2_10 <= r2_13_10_x[12 +: W19];
+        dn2_13 <= r2_13_10_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn2_10, dn2_13} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[3] && dct_l[2] && dct_c[1]) || (vld[5] && adst16)) begin
+        dn2_9 <= r2_14_9_x[12 +: W19];
+        dn2_14 <= r2_14_9_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn2_9, dn2_14} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[3] && dct_l[2] && dct_c[2])) begin
+        dn2_17 <= r2_30_17_x[12 +: W19];
+        dn2_30 <= r2_30_17_y[12 +: W19];
+        dn2_21 <= r2_26_21_x[12 +: W19];
+        dn2_26 <= r2_26_21_y[12 +: W19];
+        dn2_16 <= clp((HW+1)'(dn1_16) + (HW+1)'(dn1_19));
+        dn2_19 <= clp((HW+1)'(dn1_16) - (HW+1)'(dn1_19));
+        dn2_23 <= clp((HW+1)'(dn1_23) + (HW+1)'(dn1_20));
+        dn2_20 <= clp((HW+1)'(dn1_23) - (HW+1)'(dn1_20));
+        dn2_24 <= clp((HW+1)'(dn1_24) + (HW+1)'(dn1_27));
+        dn2_27 <= clp((HW+1)'(dn1_24) - (HW+1)'(dn1_27));
+        dn2_31 <= clp((HW+1)'(dn1_31) + (HW+1)'(dn1_28));
+        dn2_28 <= clp((HW+1)'(dn1_31) - (HW+1)'(dn1_28));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn2_17, dn2_30, dn2_21, dn2_26, dn2_16, dn2_19, dn2_23, dn2_20, dn2_24, dn2_27, dn2_31, dn2_28} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[3] && dct_l[2] && dct_c[2]) || (vld[3] && adst16)) begin
+        dn2_18 <= r2_29_18_x[12 +: W19];
+        dn2_29 <= r2_29_18_y[12 +: W19];
+        dn2_22 <= r2_25_22_x[12 +: W19];
+        dn2_25 <= r2_25_22_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn2_18, dn2_29, dn2_22, dn2_25} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[3] && dct_l[2] && dct_c[3])) begin
+        dn2_33 <= r2_62_33_x[12 +: W19];
+        dn2_62 <= r2_62_33_y[12 +: W19];
+        dn2_34 <= r2_61_34_x[12 +: W19];
+        dn2_61 <= r2_61_34_y[12 +: W19];
+        dn2_37 <= r2_58_37_x[12 +: W19];
+        dn2_58 <= r2_58_37_y[12 +: W19];
+        dn2_38 <= r2_57_38_x[12 +: W19];
+        dn2_57 <= r2_57_38_y[12 +: W19];
+        dn2_41 <= r2_54_41_x[12 +: W19];
+        dn2_54 <= r2_54_41_y[12 +: W19];
+        dn2_42 <= r2_53_42_x[12 +: W19];
+        dn2_53 <= r2_53_42_y[12 +: W19];
+        dn2_45 <= r2_50_45_x[12 +: W19];
+        dn2_50 <= r2_50_45_y[12 +: W19];
+        dn2_46 <= r2_49_46_x[12 +: W19];
+        dn2_49 <= r2_49_46_y[12 +: W19];
+        dn2_32 <= clp((HW+1)'(dn1_32) + (HW+1)'(dn1_35));
+        dn2_35 <= clp((HW+1)'(dn1_32) - (HW+1)'(dn1_35));
+        dn2_39 <= clp((HW+1)'(dn1_39) + (HW+1)'(dn1_36));
+        dn2_36 <= clp((HW+1)'(dn1_39) - (HW+1)'(dn1_36));
+        dn2_40 <= clp((HW+1)'(dn1_40) + (HW+1)'(dn1_43));
+        dn2_43 <= clp((HW+1)'(dn1_40) - (HW+1)'(dn1_43));
+        dn2_47 <= clp((HW+1)'(dn1_47) + (HW+1)'(dn1_44));
+        dn2_44 <= clp((HW+1)'(dn1_47) - (HW+1)'(dn1_44));
+        dn2_48 <= clp((HW+1)'(dn1_48) + (HW+1)'(dn1_51));
+        dn2_51 <= clp((HW+1)'(dn1_48) - (HW+1)'(dn1_51));
+        dn2_55 <= clp((HW+1)'(dn1_55) + (HW+1)'(dn1_52));
+        dn2_52 <= clp((HW+1)'(dn1_55) - (HW+1)'(dn1_52));
+        dn2_56 <= clp((HW+1)'(dn1_56) + (HW+1)'(dn1_59));
+        dn2_59 <= clp((HW+1)'(dn1_56) - (HW+1)'(dn1_59));
+        dn2_63 <= clp((HW+1)'(dn1_63) + (HW+1)'(dn1_60));
+        dn2_60 <= clp((HW+1)'(dn1_63) - (HW+1)'(dn1_60));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn2_33, dn2_62, dn2_34, dn2_61, dn2_37, dn2_58, dn2_38, dn2_57, dn2_41, dn2_54, dn2_42, dn2_53} <= {8{$urandom}};
+        {dn2_45, dn2_50, dn2_46, dn2_49, dn2_32, dn2_35, dn2_39, dn2_36, dn2_40, dn2_43, dn2_47, dn2_44} <= {8{$urandom}};
+        {dn2_48, dn2_51, dn2_55, dn2_52, dn2_56, dn2_59, dn2_63, dn2_60} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    // level 3
+    always_ff @(posedge clk) if ((vld[4] && dct_l[3] && dct_c[0])) begin
+        dn3_1 <= clp((HW+1)'(dn2_1) + (HW+1)'(dn2_6));
+        dn3_6 <= clp((HW+1)'(dn2_1) - (HW+1)'(dn2_6));
+        dn3_2 <= clp((HW+1)'(dn2_2) + (HW+1)'(dn2_5));
+        dn3_5 <= clp((HW+1)'(dn2_2) - (HW+1)'(dn2_5));
         dn3_3 <= dn2_3;
         dn3_4 <= dn2_4;
         dn3_7 <= dn2_7;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn3_1, dn3_6, dn3_2, dn3_5, dn3_3, dn3_4, dn3_7} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[4] && dct_l[3] && dct_c[0]) || (vld[7] && adst16)) begin
+        dn3_0 <= adst ? W18'(dn1_29) : W18'(dn2_0);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn3_0} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[4] && dct_l[3] && dct_c[1])) begin
+        dn3_9 <= clp((HW+1)'(dn2_9) + (HW+1)'(dn2_10));
+        dn3_10 <= clp((HW+1)'(dn2_9) - (HW+1)'(dn2_10));
+        dn3_14 <= clp((HW+1)'(dn2_14) + (HW+1)'(dn2_13));
+        dn3_13 <= clp((HW+1)'(dn2_14) - (HW+1)'(dn2_13));
         dn3_8 <= dn2_8;
         dn3_15 <= dn2_15;
-        // level 4
-        dn4_34 <= r4_61_34_x[12 +: W19]; dn4_61 <= r4_61_34_y[12 +: W19];
-        dn4_37 <= r4_58_37_x[12 +: W19]; dn4_58 <= r4_58_37_y[12 +: W19];
-        dn4_42 <= r4_53_42_x[12 +: W19]; dn4_53 <= r4_53_42_y[12 +: W19];
-        dn4_45 <= r4_50_45_x[12 +: W19]; dn4_50 <= r4_50_45_y[12 +: W19];
-        dn4_18 <= r4_29_18_x[12 +: W19]; dn4_29 <= r4_29_18_y[12 +: W19];
-        dn4_21 <= r4_26_21_x[12 +: W19]; dn4_26 <= r4_26_21_y[12 +: W19];
-        dn4_33 <= clp((HW+1)'(dn3_33) + (HW+1)'(dn3_38)); dn4_38 <= clp((HW+1)'(dn3_33) - (HW+1)'(dn3_38));
-        dn4_35 <= clp((HW+1)'(dn3_35) + (HW+1)'(dn3_36)); dn4_36 <= clp((HW+1)'(dn3_35) - (HW+1)'(dn3_36));
-        dn4_46 <= clp((HW+1)'(dn3_46) + (HW+1)'(dn3_41)); dn4_41 <= clp((HW+1)'(dn3_46) - (HW+1)'(dn3_41));
-        dn4_44 <= clp((HW+1)'(dn3_44) + (HW+1)'(dn3_43)); dn4_43 <= clp((HW+1)'(dn3_44) - (HW+1)'(dn3_43));
-        dn4_49 <= clp((HW+1)'(dn3_49) + (HW+1)'(dn3_54)); dn4_54 <= clp((HW+1)'(dn3_49) - (HW+1)'(dn3_54));
-        dn4_51 <= clp((HW+1)'(dn3_51) + (HW+1)'(dn3_52)); dn4_52 <= clp((HW+1)'(dn3_51) - (HW+1)'(dn3_52));
-        dn4_62 <= clp((HW+1)'(dn3_62) + (HW+1)'(dn3_57)); dn4_57 <= clp((HW+1)'(dn3_62) - (HW+1)'(dn3_57));
-        dn4_60 <= clp((HW+1)'(dn3_60) + (HW+1)'(dn3_59)); dn4_59 <= clp((HW+1)'(dn3_60) - (HW+1)'(dn3_59));
-        dn4_10 <= r4_13_10_x[12 +: W19]; dn4_13 <= r4_13_10_y[12 +: W19];
-        dn4_17 <= clp((HW+1)'(dn3_17) + (HW+1)'(dn3_22)); dn4_22 <= clp((HW+1)'(dn3_17) - (HW+1)'(dn3_22));
-        dn4_19 <= clp((HW+1)'(dn3_19) + (HW+1)'(dn3_20)); dn4_20 <= clp((HW+1)'(dn3_19) - (HW+1)'(dn3_20));
-        dn4_30 <= clp((HW+1)'(dn3_30) + (HW+1)'(dn3_25)); dn4_25 <= clp((HW+1)'(dn3_30) - (HW+1)'(dn3_25));
-        dn4_28 <= clp((HW+1)'(dn3_28) + (HW+1)'(dn3_27)); dn4_27 <= clp((HW+1)'(dn3_28) - (HW+1)'(dn3_27));
-        dn4_39 <= r4_56_39_x[12 +: W19]; dn4_56 <= r4_56_39_y[12 +: W19];
-        dn4_40 <= r4_55_40_x[12 +: W19]; dn4_55 <= r4_55_40_y[12 +: W19];
-        dn4_0 <= clp((HW+1)'(dn3_0) + (HW+1)'(dn3_15)); dn4_15 <= clp((HW+1)'(dn3_0) - (HW+1)'(dn3_15));
-        dn4_1 <= clp((HW+1)'(dn3_1) + (HW+1)'(dn3_14)); dn4_14 <= clp((HW+1)'(dn3_1) - (HW+1)'(dn3_14));
-        dn4_3 <= clp((HW+1)'(dn3_3) + (HW+1)'(dn3_12)); dn4_12 <= clp((HW+1)'(dn3_3) - (HW+1)'(dn3_12));
-        dn4_4 <= clp((HW+1)'(dn3_4) + (HW+1)'(dn3_11)); dn4_11 <= clp((HW+1)'(dn3_4) - (HW+1)'(dn3_11));
-        dn4_6 <= clp((HW+1)'(dn3_6) + (HW+1)'(dn3_9)); dn4_9 <= clp((HW+1)'(dn3_6) - (HW+1)'(dn3_9));
-        dn4_7 <= clp((HW+1)'(dn3_7) + (HW+1)'(dn3_8)); dn4_8 <= clp((HW+1)'(dn3_7) - (HW+1)'(dn3_8));
-        dn4_23 <= r4_24_23_x[12 +: W19]; dn4_24 <= r4_24_23_y[12 +: W19];
-        dn4_32 <= clp((HW+1)'(dn3_32) + (HW+1)'(dn3_47)); dn4_47 <= clp((HW+1)'(dn3_32) - (HW+1)'(dn3_47));
-        dn4_63 <= clp((HW+1)'(dn3_63) + (HW+1)'(dn3_48)); dn4_48 <= clp((HW+1)'(dn3_63) - (HW+1)'(dn3_48));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn3_9, dn3_10, dn3_14, dn3_13, dn3_8, dn3_15} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[4] && dct_l[3] && dct_c[1]) || (vld[6] && adst16)) begin
+        dn3_11 <= r3_12_11_x[12 +: W19];
+        dn3_12 <= r3_12_11_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn3_11, dn3_12} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[4] && dct_l[3] && dct_c[2])) begin
+        dn3_17 <= clp((HW+1)'(dn2_17) + (HW+1)'(dn2_18));
+        dn3_18 <= clp((HW+1)'(dn2_17) - (HW+1)'(dn2_18));
+        dn3_22 <= clp((HW+1)'(dn2_22) + (HW+1)'(dn2_21));
+        dn3_21 <= clp((HW+1)'(dn2_22) - (HW+1)'(dn2_21));
+        dn3_25 <= clp((HW+1)'(dn2_25) + (HW+1)'(dn2_26));
+        dn3_26 <= clp((HW+1)'(dn2_25) - (HW+1)'(dn2_26));
+        dn3_30 <= clp((HW+1)'(dn2_30) + (HW+1)'(dn2_29));
+        dn3_29 <= clp((HW+1)'(dn2_30) - (HW+1)'(dn2_29));
+        dn3_19 <= r3_28_19_x[12 +: W19];
+        dn3_28 <= r3_28_19_y[12 +: W19];
+        dn3_16 <= clp((HW+1)'(dn2_16) + (HW+1)'(dn2_23));
+        dn3_23 <= clp((HW+1)'(dn2_16) - (HW+1)'(dn2_23));
+        dn3_31 <= clp((HW+1)'(dn2_31) + (HW+1)'(dn2_24));
+        dn3_24 <= clp((HW+1)'(dn2_31) - (HW+1)'(dn2_24));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn3_17, dn3_18, dn3_22, dn3_21, dn3_25, dn3_26, dn3_30, dn3_29, dn3_19, dn3_28, dn3_16, dn3_23} <= {8{$urandom}};
+        {dn3_31, dn3_24} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[4] && dct_l[3] && dct_c[2]) || (vld[5] && adst16)) begin
+        dn3_20 <= r3_27_20_x[12 +: W19];
+        dn3_27 <= r3_27_20_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn3_20, dn3_27} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[4] && dct_l[3] && dct_c[3])) begin
+        dn3_33 <= clp((HW+1)'(dn2_33) + (HW+1)'(dn2_34));
+        dn3_34 <= clp((HW+1)'(dn2_33) - (HW+1)'(dn2_34));
+        dn3_38 <= clp((HW+1)'(dn2_38) + (HW+1)'(dn2_37));
+        dn3_37 <= clp((HW+1)'(dn2_38) - (HW+1)'(dn2_37));
+        dn3_41 <= clp((HW+1)'(dn2_41) + (HW+1)'(dn2_42));
+        dn3_42 <= clp((HW+1)'(dn2_41) - (HW+1)'(dn2_42));
+        dn3_46 <= clp((HW+1)'(dn2_46) + (HW+1)'(dn2_45));
+        dn3_45 <= clp((HW+1)'(dn2_46) - (HW+1)'(dn2_45));
+        dn3_49 <= clp((HW+1)'(dn2_49) + (HW+1)'(dn2_50));
+        dn3_50 <= clp((HW+1)'(dn2_49) - (HW+1)'(dn2_50));
+        dn3_54 <= clp((HW+1)'(dn2_54) + (HW+1)'(dn2_53));
+        dn3_53 <= clp((HW+1)'(dn2_54) - (HW+1)'(dn2_53));
+        dn3_57 <= clp((HW+1)'(dn2_57) + (HW+1)'(dn2_58));
+        dn3_58 <= clp((HW+1)'(dn2_57) - (HW+1)'(dn2_58));
+        dn3_62 <= clp((HW+1)'(dn2_62) + (HW+1)'(dn2_61));
+        dn3_61 <= clp((HW+1)'(dn2_62) - (HW+1)'(dn2_61));
+        dn3_35 <= r3_60_35_x[12 +: W19];
+        dn3_60 <= r3_60_35_y[12 +: W19];
+        dn3_36 <= r3_59_36_x[12 +: W19];
+        dn3_59 <= r3_59_36_y[12 +: W19];
+        dn3_43 <= r3_52_43_x[12 +: W19];
+        dn3_52 <= r3_52_43_y[12 +: W19];
+        dn3_44 <= r3_51_44_x[12 +: W19];
+        dn3_51 <= r3_51_44_y[12 +: W19];
+        dn3_32 <= clp((HW+1)'(dn2_32) + (HW+1)'(dn2_39));
+        dn3_39 <= clp((HW+1)'(dn2_32) - (HW+1)'(dn2_39));
+        dn3_47 <= clp((HW+1)'(dn2_47) + (HW+1)'(dn2_40));
+        dn3_40 <= clp((HW+1)'(dn2_47) - (HW+1)'(dn2_40));
+        dn3_48 <= clp((HW+1)'(dn2_48) + (HW+1)'(dn2_55));
+        dn3_55 <= clp((HW+1)'(dn2_48) - (HW+1)'(dn2_55));
+        dn3_63 <= clp((HW+1)'(dn2_63) + (HW+1)'(dn2_56));
+        dn3_56 <= clp((HW+1)'(dn2_63) - (HW+1)'(dn2_56));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn3_33, dn3_34, dn3_38, dn3_37, dn3_41, dn3_42, dn3_46, dn3_45, dn3_49, dn3_50, dn3_54, dn3_53} <= {8{$urandom}};
+        {dn3_57, dn3_58, dn3_62, dn3_61, dn3_35, dn3_60, dn3_36, dn3_59, dn3_43, dn3_52, dn3_44, dn3_51} <= {8{$urandom}};
+        {dn3_32, dn3_39, dn3_47, dn3_40, dn3_48, dn3_55, dn3_63, dn3_56} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    // level 4
+    always_ff @(posedge clk) if ((vld[5] && dct_l[4] && dct_c[0])) begin
+        dn4_0 <= clp((HW+1)'(dn3_0) + (HW+1)'(dn3_15));
+        dn4_1 <= clp((HW+1)'(dn3_1) + (HW+1)'(dn3_14));
+        dn4_3 <= clp((HW+1)'(dn3_3) + (HW+1)'(dn3_12));
+        dn4_4 <= clp((HW+1)'(dn3_4) + (HW+1)'(dn3_11));
+        dn4_6 <= clp((HW+1)'(dn3_6) + (HW+1)'(dn3_9));
+        dn4_7 <= clp((HW+1)'(dn3_7) + (HW+1)'(dn3_8));
         dn4_2 <= dn3_2;
         dn4_5 <= dn3_5;
-        {dt4_16, dn4_16} <= adst ? -19'(dn1_21) : 19'(dn3_16);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn4_0, dn4_1, dn4_3, dn4_4, dn4_6, dn4_7, dn4_2, dn4_5} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[5] && dct_l[4] && dct_c[1])) begin
+        dn4_15 <= clp((HW+1)'(dn3_0) - (HW+1)'(dn3_15));
+        dn4_14 <= clp((HW+1)'(dn3_1) - (HW+1)'(dn3_14));
+        dn4_12 <= clp((HW+1)'(dn3_3) - (HW+1)'(dn3_12));
+        dn4_11 <= clp((HW+1)'(dn3_4) - (HW+1)'(dn3_11));
+        dn4_9 <= clp((HW+1)'(dn3_6) - (HW+1)'(dn3_9));
+        dn4_8 <= clp((HW+1)'(dn3_7) - (HW+1)'(dn3_8));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn4_15, dn4_14, dn4_12, dn4_11, dn4_9, dn4_8} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[5] && dct_l[4] && dct_c[1]) || (vld[7] && adst16)) begin
+        dn4_10 <= r4_13_10_x[12 +: W19];
+        dn4_13 <= r4_13_10_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn4_10, dn4_13} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[5] && dct_l[4] && dct_c[2])) begin
+        dn4_18 <= r4_29_18_x[12 +: W19];
+        dn4_29 <= r4_29_18_y[12 +: W19];
+        dn4_21 <= r4_26_21_x[12 +: W19];
+        dn4_26 <= r4_26_21_y[12 +: W19];
+        dn4_17 <= clp((HW+1)'(dn3_17) + (HW+1)'(dn3_22));
+        dn4_22 <= clp((HW+1)'(dn3_17) - (HW+1)'(dn3_22));
+        dn4_19 <= clp((HW+1)'(dn3_19) + (HW+1)'(dn3_20));
+        dn4_20 <= clp((HW+1)'(dn3_19) - (HW+1)'(dn3_20));
+        dn4_30 <= clp((HW+1)'(dn3_30) + (HW+1)'(dn3_25));
+        dn4_25 <= clp((HW+1)'(dn3_30) - (HW+1)'(dn3_25));
+        dn4_28 <= clp((HW+1)'(dn3_28) + (HW+1)'(dn3_27));
+        dn4_27 <= clp((HW+1)'(dn3_28) - (HW+1)'(dn3_27));
+        dn4_23 <= r4_24_23_x[12 +: W19];
+        dn4_24 <= r4_24_23_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn4_18, dn4_29, dn4_21, dn4_26, dn4_17, dn4_22, dn4_19, dn4_20, dn4_30, dn4_25, dn4_28, dn4_27} <= {8{$urandom}};
+        {dn4_23, dn4_24} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[5] && dct_l[4] && dct_c[2]) || (vld[6] && adst16)) begin
         {dt4_31, dn4_31} <= adst ? -19'(dn1_23) : 19'(dn3_31);
-        // level 5
-        dn5_34 <= clp((HW+1)'(dn4_34) + (HW+1)'(dn4_37)); dn5_37 <= clp((HW+1)'(dn4_34) - (HW+1)'(dn4_37));
-        dn5_45 <= clp((HW+1)'(dn4_45) + (HW+1)'(dn4_42)); dn5_42 <= clp((HW+1)'(dn4_45) - (HW+1)'(dn4_42));
-        dn5_50 <= clp((HW+1)'(dn4_50) + (HW+1)'(dn4_53)); dn5_53 <= clp((HW+1)'(dn4_50) - (HW+1)'(dn4_53));
-        dn5_61 <= clp((HW+1)'(dn4_61) + (HW+1)'(dn4_58)); dn5_58 <= clp((HW+1)'(dn4_61) - (HW+1)'(dn4_58));
-        dn5_18 <= clp((HW+1)'(dn4_18) + (HW+1)'(dn4_21)); dn5_21 <= clp((HW+1)'(dn4_18) - (HW+1)'(dn4_21));
-        dn5_29 <= clp((HW+1)'(dn4_29) + (HW+1)'(dn4_26)); dn5_26 <= clp((HW+1)'(dn4_29) - (HW+1)'(dn4_26));
-        dn5_36 <= r5_59_36_x[12 +: W19]; dn5_59 <= r5_59_36_y[12 +: W19];
-        dn5_38 <= r5_57_38_x[12 +: W19]; dn5_57 <= r5_57_38_y[12 +: W19];
-        dn5_41 <= r5_54_41_x[12 +: W19]; dn5_54 <= r5_54_41_y[12 +: W19];
-        dn5_43 <= r5_52_43_x[12 +: W19]; dn5_52 <= r5_52_43_y[12 +: W19];
-        dn5_2 <= clp((HW+1)'(dn4_2) + (HW+1)'(dn4_13)); dn5_13 <= clp((HW+1)'(dn4_2) - (HW+1)'(dn4_13));
-        dn5_5 <= clp((HW+1)'(dn4_5) + (HW+1)'(dn4_10)); dn5_10 <= clp((HW+1)'(dn4_5) - (HW+1)'(dn4_10));
-        dn5_20 <= r5_27_20_x[12 +: W19]; dn5_27 <= r5_27_20_y[12 +: W19];
-        dn5_22 <= r5_25_22_x[12 +: W19]; dn5_25 <= r5_25_22_y[12 +: W19];
-        dn5_33 <= clp((HW+1)'(dn4_33) + (HW+1)'(dn4_46)); dn5_46 <= clp((HW+1)'(dn4_33) - (HW+1)'(dn4_46));
-        dn5_62 <= clp((HW+1)'(dn4_62) + (HW+1)'(dn4_49)); dn5_49 <= clp((HW+1)'(dn4_62) - (HW+1)'(dn4_49));
-        dn5_35 <= clp((HW+1)'(dn4_35) + (HW+1)'(dn4_44)); dn5_44 <= clp((HW+1)'(dn4_35) - (HW+1)'(dn4_44));
-        dn5_60 <= clp((HW+1)'(dn4_60) + (HW+1)'(dn4_51)); dn5_51 <= clp((HW+1)'(dn4_60) - (HW+1)'(dn4_51));
-        dn5_39 <= clp((HW+1)'(dn4_39) + (HW+1)'(dn4_40)); dn5_40 <= clp((HW+1)'(dn4_39) - (HW+1)'(dn4_40));
-        dn5_56 <= clp((HW+1)'(dn4_56) + (HW+1)'(dn4_55)); dn5_55 <= clp((HW+1)'(dn4_56) - (HW+1)'(dn4_55));
-        dn5_47 <= r5_48_47_x[12 +: W19]; dn5_48 <= r5_48_47_y[12 +: W19];
-        {dt5_0, dn5_0} <= adst ? -19'(dn1_30) : 19'(dn4_0);
-        {dt5_1, dn5_1} <= adst ? -19'(dn3_11) : 19'(dn4_1);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dt4_31, dn4_31} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[5] && dct_l[4] && dct_c[2]) || (vld[6] && adst16) || (vld[5] && adst8)) begin
+        {dt4_16, dn4_16} <= adst ? -19'(dn1_21) : 19'(dn3_16);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dt4_16, dn4_16} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[5] && dct_l[4] && dct_c[3])) begin
+        dn4_34 <= r4_61_34_x[12 +: W19];
+        dn4_61 <= r4_61_34_y[12 +: W19];
+        dn4_37 <= r4_58_37_x[12 +: W19];
+        dn4_58 <= r4_58_37_y[12 +: W19];
+        dn4_42 <= r4_53_42_x[12 +: W19];
+        dn4_53 <= r4_53_42_y[12 +: W19];
+        dn4_45 <= r4_50_45_x[12 +: W19];
+        dn4_50 <= r4_50_45_y[12 +: W19];
+        dn4_33 <= clp((HW+1)'(dn3_33) + (HW+1)'(dn3_38));
+        dn4_38 <= clp((HW+1)'(dn3_33) - (HW+1)'(dn3_38));
+        dn4_35 <= clp((HW+1)'(dn3_35) + (HW+1)'(dn3_36));
+        dn4_36 <= clp((HW+1)'(dn3_35) - (HW+1)'(dn3_36));
+        dn4_46 <= clp((HW+1)'(dn3_46) + (HW+1)'(dn3_41));
+        dn4_41 <= clp((HW+1)'(dn3_46) - (HW+1)'(dn3_41));
+        dn4_44 <= clp((HW+1)'(dn3_44) + (HW+1)'(dn3_43));
+        dn4_43 <= clp((HW+1)'(dn3_44) - (HW+1)'(dn3_43));
+        dn4_49 <= clp((HW+1)'(dn3_49) + (HW+1)'(dn3_54));
+        dn4_54 <= clp((HW+1)'(dn3_49) - (HW+1)'(dn3_54));
+        dn4_51 <= clp((HW+1)'(dn3_51) + (HW+1)'(dn3_52));
+        dn4_52 <= clp((HW+1)'(dn3_51) - (HW+1)'(dn3_52));
+        dn4_62 <= clp((HW+1)'(dn3_62) + (HW+1)'(dn3_57));
+        dn4_57 <= clp((HW+1)'(dn3_62) - (HW+1)'(dn3_57));
+        dn4_60 <= clp((HW+1)'(dn3_60) + (HW+1)'(dn3_59));
+        dn4_59 <= clp((HW+1)'(dn3_60) - (HW+1)'(dn3_59));
+        dn4_39 <= r4_56_39_x[12 +: W19];
+        dn4_56 <= r4_56_39_y[12 +: W19];
+        dn4_40 <= r4_55_40_x[12 +: W19];
+        dn4_55 <= r4_55_40_y[12 +: W19];
+        dn4_32 <= clp((HW+1)'(dn3_32) + (HW+1)'(dn3_47));
+        dn4_47 <= clp((HW+1)'(dn3_32) - (HW+1)'(dn3_47));
+        dn4_63 <= clp((HW+1)'(dn3_63) + (HW+1)'(dn3_48));
+        dn4_48 <= clp((HW+1)'(dn3_63) - (HW+1)'(dn3_48));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn4_34, dn4_61, dn4_37, dn4_58, dn4_42, dn4_53, dn4_45, dn4_50, dn4_33, dn4_38, dn4_35, dn4_36} <= {8{$urandom}};
+        {dn4_46, dn4_41, dn4_44, dn4_43, dn4_49, dn4_54, dn4_51, dn4_52, dn4_62, dn4_57, dn4_60, dn4_59} <= {8{$urandom}};
+        {dn4_39, dn4_56, dn4_40, dn4_55, dn4_32, dn4_47, dn4_63, dn4_48} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    // level 5
+    always_ff @(posedge clk) if ((vld[6] && dct_l[5] && dct_c[0])) begin
+        dn5_2 <= clp((HW+1)'(dn4_2) + (HW+1)'(dn4_13));
+        dn5_5 <= clp((HW+1)'(dn4_5) + (HW+1)'(dn4_10));
         dn5_3 <= dn4_3;
         dn5_4 <= dn4_4;
         dn5_6 <= dn4_6;
         dn5_7 <= dn4_7;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn5_2, dn5_5, dn5_3, dn5_4, dn5_6, dn5_7} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[6] && dct_l[5] && dct_c[0]) || (vld[7] && adst16)) begin
+        {dt5_0, dn5_0} <= adst ? -19'(dn1_30) : 19'(dn4_0);
+        {dt5_1, dn5_1} <= adst ? -19'(dn3_11) : 19'(dn4_1);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dt5_0, dn5_0, dt5_1, dn5_1} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[6] && dct_l[5] && dct_c[1])) begin
+        dn5_13 <= clp((HW+1)'(dn4_2) - (HW+1)'(dn4_13));
+        dn5_10 <= clp((HW+1)'(dn4_5) - (HW+1)'(dn4_10));
         dn5_8 <= dn4_8;
         dn5_9 <= dn4_9;
         dn5_11 <= dn4_11;
         dn5_12 <= dn4_12;
         dn5_14 <= dn4_14;
         dn5_15 <= dn4_15;
-        dt5_16 <= dt4_16;
-        dn5_16 <= dn4_16;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn5_13, dn5_10, dn5_8, dn5_9, dn5_11, dn5_12, dn5_14, dn5_15} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[6] && dct_l[5] && dct_c[2])) begin
+        dn5_18 <= clp((HW+1)'(dn4_18) + (HW+1)'(dn4_21));
+        dn5_21 <= clp((HW+1)'(dn4_18) - (HW+1)'(dn4_21));
+        dn5_29 <= clp((HW+1)'(dn4_29) + (HW+1)'(dn4_26));
+        dn5_26 <= clp((HW+1)'(dn4_29) - (HW+1)'(dn4_26));
+        dn5_20 <= r5_27_20_x[12 +: W19];
+        dn5_27 <= r5_27_20_y[12 +: W19];
+        dn5_22 <= r5_25_22_x[12 +: W19];
+        dn5_25 <= r5_25_22_y[12 +: W19];
         dn5_17 <= dn4_17;
         dn5_19 <= dn4_19;
         dn5_23 <= dn4_23;
         dn5_24 <= dn4_24;
         dn5_28 <= dn4_28;
         dn5_30 <= dn4_30;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn5_18, dn5_21, dn5_29, dn5_26, dn5_20, dn5_27, dn5_22, dn5_25, dn5_17, dn5_19, dn5_23, dn5_24} <= {8{$urandom}};
+        {dn5_28, dn5_30} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[6] && dct_l[5] && dct_c[2]) || (vld[7] && adst16)) begin
+        dt5_16 <= dt4_16;
+        dn5_16 <= dn4_16;
         dt5_31 <= dt4_31;
         dn5_31 <= dn4_31;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dt5_16, dn5_16, dt5_31, dn5_31} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[6] && dct_l[5] && dct_c[3])) begin
+        dn5_34 <= clp((HW+1)'(dn4_34) + (HW+1)'(dn4_37));
+        dn5_37 <= clp((HW+1)'(dn4_34) - (HW+1)'(dn4_37));
+        dn5_45 <= clp((HW+1)'(dn4_45) + (HW+1)'(dn4_42));
+        dn5_42 <= clp((HW+1)'(dn4_45) - (HW+1)'(dn4_42));
+        dn5_50 <= clp((HW+1)'(dn4_50) + (HW+1)'(dn4_53));
+        dn5_53 <= clp((HW+1)'(dn4_50) - (HW+1)'(dn4_53));
+        dn5_61 <= clp((HW+1)'(dn4_61) + (HW+1)'(dn4_58));
+        dn5_58 <= clp((HW+1)'(dn4_61) - (HW+1)'(dn4_58));
+        dn5_36 <= r5_59_36_x[12 +: W19];
+        dn5_59 <= r5_59_36_y[12 +: W19];
+        dn5_38 <= r5_57_38_x[12 +: W19];
+        dn5_57 <= r5_57_38_y[12 +: W19];
+        dn5_41 <= r5_54_41_x[12 +: W19];
+        dn5_54 <= r5_54_41_y[12 +: W19];
+        dn5_43 <= r5_52_43_x[12 +: W19];
+        dn5_52 <= r5_52_43_y[12 +: W19];
+        dn5_33 <= clp((HW+1)'(dn4_33) + (HW+1)'(dn4_46));
+        dn5_46 <= clp((HW+1)'(dn4_33) - (HW+1)'(dn4_46));
+        dn5_62 <= clp((HW+1)'(dn4_62) + (HW+1)'(dn4_49));
+        dn5_49 <= clp((HW+1)'(dn4_62) - (HW+1)'(dn4_49));
+        dn5_35 <= clp((HW+1)'(dn4_35) + (HW+1)'(dn4_44));
+        dn5_44 <= clp((HW+1)'(dn4_35) - (HW+1)'(dn4_44));
+        dn5_60 <= clp((HW+1)'(dn4_60) + (HW+1)'(dn4_51));
+        dn5_51 <= clp((HW+1)'(dn4_60) - (HW+1)'(dn4_51));
+        dn5_39 <= clp((HW+1)'(dn4_39) + (HW+1)'(dn4_40));
+        dn5_40 <= clp((HW+1)'(dn4_39) - (HW+1)'(dn4_40));
+        dn5_56 <= clp((HW+1)'(dn4_56) + (HW+1)'(dn4_55));
+        dn5_55 <= clp((HW+1)'(dn4_56) - (HW+1)'(dn4_55));
+        dn5_47 <= r5_48_47_x[12 +: W19];
+        dn5_48 <= r5_48_47_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn5_34, dn5_37, dn5_45, dn5_42, dn5_50, dn5_53, dn5_61, dn5_58, dn5_36, dn5_59, dn5_38, dn5_57} <= {8{$urandom}};
+        {dn5_41, dn5_54, dn5_43, dn5_52, dn5_33, dn5_46, dn5_62, dn5_49, dn5_35, dn5_44, dn5_60, dn5_51} <= {8{$urandom}};
+        {dn5_39, dn5_40, dn5_56, dn5_55, dn5_47, dn5_48} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[6] && dct_l[5] && dct_c[3]) || (vld[5] && adst16) || (vld[4] && adst8)) begin
         dn5_32 <= adst ? W18'(dn1_16) : W18'(dn4_32);
         {dt5_63, dn5_63} <= adst ? -19'(dn1_19) : 19'(dn4_63);
-        // level 6
-        dn6_37 <= r6_58_37_x[12 +: W19]; dn6_58 <= r6_58_37_y[12 +: W19];
-        dn6_42 <= r6_53_42_x[12 +: W19]; dn6_53 <= r6_53_42_y[12 +: W19];
-        dn6_21 <= r6_26_21_x[12 +: W19]; dn6_26 <= r6_26_21_y[12 +: W19];
-        dn6_34 <= clp((HW+1)'(dn5_34) + (HW+1)'(dn5_45)); dn6_45 <= clp((HW+1)'(dn5_34) - (HW+1)'(dn5_45));
-        dn6_61 <= clp((HW+1)'(dn5_61) + (HW+1)'(dn5_50)); dn6_50 <= clp((HW+1)'(dn5_61) - (HW+1)'(dn5_50));
-        dn6_36 <= clp((HW+1)'(dn5_36) + (HW+1)'(dn5_43)); dn6_43 <= clp((HW+1)'(dn5_36) - (HW+1)'(dn5_43));
-        dn6_59 <= clp((HW+1)'(dn5_59) + (HW+1)'(dn5_52)); dn6_52 <= clp((HW+1)'(dn5_59) - (HW+1)'(dn5_52));
-        dn6_38 <= clp((HW+1)'(dn5_38) + (HW+1)'(dn5_41)); dn6_41 <= clp((HW+1)'(dn5_38) - (HW+1)'(dn5_41));
-        dn6_57 <= clp((HW+1)'(dn5_57) + (HW+1)'(dn5_54)); dn6_54 <= clp((HW+1)'(dn5_57) - (HW+1)'(dn5_54));
-        dn6_0 <= clp((HW+1)'(dn5_0) + (HW+1)'(dn5_31)); dn6_31 <= clp((HW+1)'(dn5_0) - (HW+1)'(dn5_31));
-        dn6_1 <= clp((HW+1)'(dn5_1) + (HW+1)'(dn5_30)); dn6_30 <= clp((HW+1)'(dn5_1) - (HW+1)'(dn5_30));
-        dn6_2 <= clp((HW+1)'(dn5_2) + (HW+1)'(dn5_29)); dn6_29 <= clp((HW+1)'(dn5_2) - (HW+1)'(dn5_29));
-        dn6_3 <= clp((HW+1)'(dn5_3) + (HW+1)'(dn5_28)); dn6_28 <= clp((HW+1)'(dn5_3) - (HW+1)'(dn5_28));
-        dn6_4 <= clp((HW+1)'(dn5_4) + (HW+1)'(dn5_27)); dn6_27 <= clp((HW+1)'(dn5_4) - (HW+1)'(dn5_27));
-        dn6_6 <= clp((HW+1)'(dn5_6) + (HW+1)'(dn5_25)); dn6_25 <= clp((HW+1)'(dn5_6) - (HW+1)'(dn5_25));
-        dn6_7 <= clp((HW+1)'(dn5_7) + (HW+1)'(dn5_24)); dn6_24 <= clp((HW+1)'(dn5_7) - (HW+1)'(dn5_24));
-        dn6_8 <= clp((HW+1)'(dn5_8) + (HW+1)'(dn5_23)); dn6_23 <= clp((HW+1)'(dn5_8) - (HW+1)'(dn5_23));
-        dn6_9 <= clp((HW+1)'(dn5_9) + (HW+1)'(dn5_22)); dn6_22 <= clp((HW+1)'(dn5_9) - (HW+1)'(dn5_22));
-        dn6_11 <= clp((HW+1)'(dn5_11) + (HW+1)'(dn5_20)); dn6_20 <= clp((HW+1)'(dn5_11) - (HW+1)'(dn5_20));
-        dn6_12 <= clp((HW+1)'(dn5_12) + (HW+1)'(dn5_19)); dn6_19 <= clp((HW+1)'(dn5_12) - (HW+1)'(dn5_19));
-        dn6_13 <= clp((HW+1)'(dn5_13) + (HW+1)'(dn5_18)); dn6_18 <= clp((HW+1)'(dn5_13) - (HW+1)'(dn5_18));
-        dn6_14 <= clp((HW+1)'(dn5_14) + (HW+1)'(dn5_17)); dn6_17 <= clp((HW+1)'(dn5_14) - (HW+1)'(dn5_17));
-        dn6_15 <= clp((HW+1)'(dn5_15) + (HW+1)'(dn5_16)); dn6_16 <= clp((HW+1)'(dn5_15) - (HW+1)'(dn5_16));
-        dn6_40 <= r6_55_40_x[12 +: W19]; dn6_55 <= r6_55_40_y[12 +: W19];
-        dn6_44 <= r6_51_44_x[12 +: W19]; dn6_51 <= r6_51_44_y[12 +: W19];
-        dn6_46 <= r6_49_46_x[12 +: W19]; dn6_49 <= r6_49_46_y[12 +: W19];
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn5_32, dt5_63, dn5_63} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    // level 6
+    always_ff @(posedge clk) if ((vld[7] && dct_l[6] && dct_c[0])) begin
+        dn6_0 <= clp((HW+1)'(dn5_0) + (HW+1)'(dn5_31));
+        dn6_1 <= clp((HW+1)'(dn5_1) + (HW+1)'(dn5_30));
+        dn6_2 <= clp((HW+1)'(dn5_2) + (HW+1)'(dn5_29));
+        dn6_3 <= clp((HW+1)'(dn5_3) + (HW+1)'(dn5_28));
+        dn6_4 <= clp((HW+1)'(dn5_4) + (HW+1)'(dn5_27));
+        dn6_6 <= clp((HW+1)'(dn5_6) + (HW+1)'(dn5_25));
+        dn6_7 <= clp((HW+1)'(dn5_7) + (HW+1)'(dn5_24));
         dn6_5 <= dn5_5;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn6_0, dn6_1, dn6_2, dn6_3, dn6_4, dn6_6, dn6_7, dn6_5} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[7] && dct_l[6] && dct_c[1])) begin
+        dn6_8 <= clp((HW+1)'(dn5_8) + (HW+1)'(dn5_23));
+        dn6_9 <= clp((HW+1)'(dn5_9) + (HW+1)'(dn5_22));
+        dn6_11 <= clp((HW+1)'(dn5_11) + (HW+1)'(dn5_20));
+        dn6_12 <= clp((HW+1)'(dn5_12) + (HW+1)'(dn5_19));
+        dn6_13 <= clp((HW+1)'(dn5_13) + (HW+1)'(dn5_18));
+        dn6_14 <= clp((HW+1)'(dn5_14) + (HW+1)'(dn5_17));
+        dn6_15 <= clp((HW+1)'(dn5_15) + (HW+1)'(dn5_16));
         dn6_10 <= dn5_10;
-        dn6_32 <= dn5_32;
-        dn6_33 <= adst ? W18'(dn1_25) : W18'(dn5_33);
-        dn6_35 <= adst ? W18'(dn1_27) : W18'(dn5_35);
-        {dt6_39, dn6_39} <= adst ? -19'(dn0_0) : 19'(dn5_39);
-        dn6_47 <= adst ? W19'(dn0_1) : W19'(dn5_47);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn6_8, dn6_9, dn6_11, dn6_12, dn6_13, dn6_14, dn6_15, dn6_10} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[7] && dct_l[6] && dct_c[2])) begin
+        dn6_21 <= r6_26_21_x[12 +: W19];
+        dn6_26 <= r6_26_21_y[12 +: W19];
+        dn6_31 <= clp((HW+1)'(dn5_0) - (HW+1)'(dn5_31));
+        dn6_30 <= clp((HW+1)'(dn5_1) - (HW+1)'(dn5_30));
+        dn6_29 <= clp((HW+1)'(dn5_2) - (HW+1)'(dn5_29));
+        dn6_28 <= clp((HW+1)'(dn5_3) - (HW+1)'(dn5_28));
+        dn6_27 <= clp((HW+1)'(dn5_4) - (HW+1)'(dn5_27));
+        dn6_25 <= clp((HW+1)'(dn5_6) - (HW+1)'(dn5_25));
+        dn6_24 <= clp((HW+1)'(dn5_7) - (HW+1)'(dn5_24));
+        dn6_23 <= clp((HW+1)'(dn5_8) - (HW+1)'(dn5_23));
+        dn6_22 <= clp((HW+1)'(dn5_9) - (HW+1)'(dn5_22));
+        dn6_20 <= clp((HW+1)'(dn5_11) - (HW+1)'(dn5_20));
+        dn6_19 <= clp((HW+1)'(dn5_12) - (HW+1)'(dn5_19));
+        dn6_18 <= clp((HW+1)'(dn5_13) - (HW+1)'(dn5_18));
+        dn6_17 <= clp((HW+1)'(dn5_14) - (HW+1)'(dn5_17));
+        dn6_16 <= clp((HW+1)'(dn5_15) - (HW+1)'(dn5_16));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn6_21, dn6_26, dn6_31, dn6_30, dn6_29, dn6_28, dn6_27, dn6_25, dn6_24, dn6_23, dn6_22, dn6_20} <= {8{$urandom}};
+        {dn6_19, dn6_18, dn6_17, dn6_16} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[7] && dct_l[6] && dct_c[3])) begin
+        dn6_37 <= r6_58_37_x[12 +: W19];
+        dn6_58 <= r6_58_37_y[12 +: W19];
+        dn6_42 <= r6_53_42_x[12 +: W19];
+        dn6_53 <= r6_53_42_y[12 +: W19];
+        dn6_34 <= clp((HW+1)'(dn5_34) + (HW+1)'(dn5_45));
+        dn6_45 <= clp((HW+1)'(dn5_34) - (HW+1)'(dn5_45));
+        dn6_61 <= clp((HW+1)'(dn5_61) + (HW+1)'(dn5_50));
+        dn6_50 <= clp((HW+1)'(dn5_61) - (HW+1)'(dn5_50));
+        dn6_36 <= clp((HW+1)'(dn5_36) + (HW+1)'(dn5_43));
+        dn6_43 <= clp((HW+1)'(dn5_36) - (HW+1)'(dn5_43));
+        dn6_59 <= clp((HW+1)'(dn5_59) + (HW+1)'(dn5_52));
+        dn6_52 <= clp((HW+1)'(dn5_59) - (HW+1)'(dn5_52));
+        dn6_38 <= clp((HW+1)'(dn5_38) + (HW+1)'(dn5_41));
+        dn6_41 <= clp((HW+1)'(dn5_38) - (HW+1)'(dn5_41));
+        dn6_57 <= clp((HW+1)'(dn5_57) + (HW+1)'(dn5_54));
+        dn6_54 <= clp((HW+1)'(dn5_57) - (HW+1)'(dn5_54));
+        dn6_40 <= r6_55_40_x[12 +: W19];
+        dn6_55 <= r6_55_40_y[12 +: W19];
+        dn6_44 <= r6_51_44_x[12 +: W19];
+        dn6_51 <= r6_51_44_y[12 +: W19];
+        dn6_46 <= r6_49_46_x[12 +: W19];
+        dn6_49 <= r6_49_46_y[12 +: W19];
         dn6_48 <= dn5_48;
         dn6_56 <= dn5_56;
         dn6_60 <= dn5_60;
         dn6_62 <= dn5_62;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn6_37, dn6_58, dn6_42, dn6_53, dn6_34, dn6_45, dn6_61, dn6_50, dn6_36, dn6_43, dn6_59, dn6_52} <= {8{$urandom}};
+        {dn6_38, dn6_41, dn6_57, dn6_54, dn6_40, dn6_55, dn6_44, dn6_51, dn6_46, dn6_49, dn6_48, dn6_56} <= {8{$urandom}};
+        {dn6_60, dn6_62} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[7] && dct_l[6] && dct_c[3]) || (vld[6] && adst16)) begin
+        dn6_35 <= adst ? W18'(dn1_27) : W18'(dn5_35);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn6_35} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[7] && dct_l[6] && dct_c[3]) || (vld[6] && adst16) || (vld[5] && adst8)) begin
+        dn6_32 <= dn5_32;
+        dn6_33 <= adst ? W18'(dn1_25) : W18'(dn5_33);
+        {dt6_39, dn6_39} <= adst ? -19'(dn0_0) : 19'(dn5_39);
+        dn6_47 <= adst ? W19'(dn0_1) : W19'(dn5_47);
         dt6_63 <= dt5_63;
         dn6_63 <= dn5_63;
-        // level 7
-        dn7_37 <= clp((HW+1)'(dn6_37) + (HW+1)'(dn6_42)); dn7_42 <= clp((HW+1)'(dn6_37) - (HW+1)'(dn6_42));
-        dn7_58 <= clp((HW+1)'(dn6_58) + (HW+1)'(dn6_53)); dn7_53 <= clp((HW+1)'(dn6_58) - (HW+1)'(dn6_53));
-        dn7_5 <= clp((HW+1)'(dn6_5) + (HW+1)'(dn6_26)); dn7_26 <= clp((HW+1)'(dn6_5) - (HW+1)'(dn6_26));
-        dn7_10 <= clp((HW+1)'(dn6_10) + (HW+1)'(dn6_21)); dn7_21 <= clp((HW+1)'(dn6_10) - (HW+1)'(dn6_21));
-        dn7_41 <= r7_54_41_x[12 +: W19]; dn7_54 <= r7_54_41_y[12 +: W19];
-        dn7_43 <= r7_52_43_x[12 +: W19]; dn7_52 <= r7_52_43_y[12 +: W19];
-        dn7_45 <= r7_50_45_x[12 +: W19]; dn7_50 <= r7_50_45_y[12 +: W19];
-        {dt7_0, dn7_0} <= adst ? 19'(dn2_6) : 19'(dn6_0);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn6_32, dn6_33, dt6_39, dn6_39, dn6_47, dt6_63, dn6_63} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    // level 7
+    always_ff @(posedge clk) if ((vld[8] && dct_l[7] && dct_c[0])) begin
+        dn7_5 <= clp((HW+1)'(dn6_5) + (HW+1)'(dn6_26));
         dn7_1 <= dn6_1;
         dn7_2 <= dn6_2;
         dn7_3 <= dn6_3;
         dn7_4 <= dn6_4;
         dn7_6 <= dn6_6;
         dn7_7 <= dn6_7;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn7_5, dn7_1, dn7_2, dn7_3, dn7_4, dn7_6, dn7_7} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[8] && dct_l[7] && dct_c[0]) || (vld[7] && adst16)) begin
+        {dt7_0, dn7_0} <= adst ? 19'(dn2_6) : 19'(dn6_0);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dt7_0, dn7_0} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[8] && dct_l[7] && dct_c[1])) begin
+        dn7_10 <= clp((HW+1)'(dn6_10) + (HW+1)'(dn6_21));
         dn7_8 <= dn6_8;
         dn7_9 <= dn6_9;
         dn7_11 <= dn6_11;
@@ -1253,6 +1877,15 @@ module itx_unr #(
         dn7_13 <= dn6_13;
         dn7_14 <= dn6_14;
         dn7_15 <= dn6_15;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn7_10, dn7_8, dn7_9, dn7_11, dn7_12, dn7_13, dn7_14, dn7_15} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[8] && dct_l[7] && dct_c[2])) begin
+        dn7_26 <= clp((HW+1)'(dn6_5) - (HW+1)'(dn6_26));
+        dn7_21 <= clp((HW+1)'(dn6_10) - (HW+1)'(dn6_21));
         dn7_16 <= dn6_16;
         dn7_17 <= dn6_17;
         dn7_18 <= dn6_18;
@@ -1267,18 +1900,30 @@ module itx_unr #(
         dn7_29 <= dn6_29;
         dn7_30 <= dn6_30;
         dn7_31 <= dn6_31;
-        dn7_32 <= dn6_32;
-        dn7_33 <= dn6_33;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn7_26, dn7_21, dn7_16, dn7_17, dn7_18, dn7_19, dn7_20, dn7_22, dn7_23, dn7_24, dn7_25, dn7_27} <= {8{$urandom}};
+        {dn7_28, dn7_29, dn7_30, dn7_31} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[8] && dct_l[7] && dct_c[3])) begin
+        dn7_37 <= clp((HW+1)'(dn6_37) + (HW+1)'(dn6_42));
+        dn7_42 <= clp((HW+1)'(dn6_37) - (HW+1)'(dn6_42));
+        dn7_58 <= clp((HW+1)'(dn6_58) + (HW+1)'(dn6_53));
+        dn7_53 <= clp((HW+1)'(dn6_58) - (HW+1)'(dn6_53));
+        dn7_41 <= r7_54_41_x[12 +: W19];
+        dn7_54 <= r7_54_41_y[12 +: W19];
+        dn7_43 <= r7_52_43_x[12 +: W19];
+        dn7_52 <= r7_52_43_y[12 +: W19];
+        dn7_45 <= r7_50_45_x[12 +: W19];
+        dn7_50 <= r7_50_45_y[12 +: W19];
         dn7_34 <= dn6_34;
-        dn7_35 <= dn6_35;
         dn7_36 <= dn6_36;
         dn7_38 <= dn6_38;
-        dt7_39 <= dt6_39;
-        dn7_39 <= dn6_39;
         dn7_40 <= dn6_40;
         dn7_44 <= dn6_44;
         dn7_46 <= dn6_46;
-        dn7_47 <= dn6_47;
         dn7_48 <= dn6_48;
         dn7_49 <= dn6_49;
         dn7_51 <= dn6_51;
@@ -1289,46 +1934,127 @@ module itx_unr #(
         dn7_60 <= dn6_60;
         dn7_61 <= dn6_61;
         dn7_62 <= dn6_62;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn7_37, dn7_42, dn7_58, dn7_53, dn7_41, dn7_54, dn7_43, dn7_52, dn7_45, dn7_50, dn7_34, dn7_36} <= {8{$urandom}};
+        {dn7_38, dn7_40, dn7_44, dn7_46, dn7_48, dn7_49, dn7_51, dn7_55, dn7_56, dn7_57, dn7_59, dn7_60} <= {8{$urandom}};
+        {dn7_61, dn7_62} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[8] && dct_l[7] && dct_c[3]) || (vld[7] && adst16)) begin
+        dn7_32 <= dn6_32;
+        dn7_33 <= dn6_33;
+        dn7_35 <= dn6_35;
+        dt7_39 <= dt6_39;
+        dn7_39 <= dn6_39;
+        dn7_47 <= dn6_47;
         dt7_63 <= dt6_63;
         dn7_63 <= dn6_63;
-        // level 8
-        dn8_42 <= r8_53_42_x[12 +: W19]; dn8_53 <= r8_53_42_y[12 +: W19];
-        dn8_0 <= clp((HW+1)'(dn7_0) + (HW+1)'(dn7_63)); dn8_63 <= clp((HW+1)'(dn7_0) - (HW+1)'(dn7_63));
-        dn8_1 <= clp((HW+1)'(dn7_1) + (HW+1)'(dn7_62)); dn8_62 <= clp((HW+1)'(dn7_1) - (HW+1)'(dn7_62));
-        dn8_2 <= clp((HW+1)'(dn7_2) + (HW+1)'(dn7_61)); dn8_61 <= clp((HW+1)'(dn7_2) - (HW+1)'(dn7_61));
-        dn8_3 <= clp((HW+1)'(dn7_3) + (HW+1)'(dn7_60)); dn8_60 <= clp((HW+1)'(dn7_3) - (HW+1)'(dn7_60));
-        dn8_4 <= clp((HW+1)'(dn7_4) + (HW+1)'(dn7_59)); dn8_59 <= clp((HW+1)'(dn7_4) - (HW+1)'(dn7_59));
-        dn8_5 <= clp((HW+1)'(dn7_5) + (HW+1)'(dn7_58)); dn8_58 <= clp((HW+1)'(dn7_5) - (HW+1)'(dn7_58));
-        dn8_6 <= clp((HW+1)'(dn7_6) + (HW+1)'(dn7_57)); dn8_57 <= clp((HW+1)'(dn7_6) - (HW+1)'(dn7_57));
-        dn8_7 <= clp((HW+1)'(dn7_7) + (HW+1)'(dn7_56)); dn8_56 <= clp((HW+1)'(dn7_7) - (HW+1)'(dn7_56));
-        dn8_8 <= clp((HW+1)'(dn7_8) + (HW+1)'(dn7_55)); dn8_55 <= clp((HW+1)'(dn7_8) - (HW+1)'(dn7_55));
-        dn8_9 <= clp((HW+1)'(dn7_9) + (HW+1)'(dn7_54)); dn8_54 <= clp((HW+1)'(dn7_9) - (HW+1)'(dn7_54));
-        dn8_11 <= clp((HW+1)'(dn7_11) + (HW+1)'(dn7_52)); dn8_52 <= clp((HW+1)'(dn7_11) - (HW+1)'(dn7_52));
-        dn8_12 <= clp((HW+1)'(dn7_12) + (HW+1)'(dn7_51)); dn8_51 <= clp((HW+1)'(dn7_12) - (HW+1)'(dn7_51));
-        dn8_13 <= clp((HW+1)'(dn7_13) + (HW+1)'(dn7_50)); dn8_50 <= clp((HW+1)'(dn7_13) - (HW+1)'(dn7_50));
-        dn8_14 <= clp((HW+1)'(dn7_14) + (HW+1)'(dn7_49)); dn8_49 <= clp((HW+1)'(dn7_14) - (HW+1)'(dn7_49));
-        dn8_15 <= clp((HW+1)'(dn7_15) + (HW+1)'(dn7_48)); dn8_48 <= clp((HW+1)'(dn7_15) - (HW+1)'(dn7_48));
-        dn8_16 <= clp((HW+1)'(dn7_16) + (HW+1)'(dn7_47)); dn8_47 <= clp((HW+1)'(dn7_16) - (HW+1)'(dn7_47));
-        dn8_17 <= clp((HW+1)'(dn7_17) + (HW+1)'(dn7_46)); dn8_46 <= clp((HW+1)'(dn7_17) - (HW+1)'(dn7_46));
-        dn8_18 <= clp((HW+1)'(dn7_18) + (HW+1)'(dn7_45)); dn8_45 <= clp((HW+1)'(dn7_18) - (HW+1)'(dn7_45));
-        dn8_19 <= clp((HW+1)'(dn7_19) + (HW+1)'(dn7_44)); dn8_44 <= clp((HW+1)'(dn7_19) - (HW+1)'(dn7_44));
-        dn8_20 <= clp((HW+1)'(dn7_20) + (HW+1)'(dn7_43)); dn8_43 <= clp((HW+1)'(dn7_20) - (HW+1)'(dn7_43));
-        dn8_22 <= clp((HW+1)'(dn7_22) + (HW+1)'(dn7_41)); dn8_41 <= clp((HW+1)'(dn7_22) - (HW+1)'(dn7_41));
-        dn8_23 <= clp((HW+1)'(dn7_23) + (HW+1)'(dn7_40)); dn8_40 <= clp((HW+1)'(dn7_23) - (HW+1)'(dn7_40));
-        dn8_24 <= clp((HW+1)'(dn7_24) + (HW+1)'(dn7_39)); dn8_39 <= clp((HW+1)'(dn7_24) - (HW+1)'(dn7_39));
-        dn8_25 <= clp((HW+1)'(dn7_25) + (HW+1)'(dn7_38)); dn8_38 <= clp((HW+1)'(dn7_25) - (HW+1)'(dn7_38));
-        dn8_26 <= clp((HW+1)'(dn7_26) + (HW+1)'(dn7_37)); dn8_37 <= clp((HW+1)'(dn7_26) - (HW+1)'(dn7_37));
-        dn8_27 <= clp((HW+1)'(dn7_27) + (HW+1)'(dn7_36)); dn8_36 <= clp((HW+1)'(dn7_27) - (HW+1)'(dn7_36));
-        dn8_28 <= clp((HW+1)'(dn7_28) + (HW+1)'(dn7_35)); dn8_35 <= clp((HW+1)'(dn7_28) - (HW+1)'(dn7_35));
-        dn8_29 <= clp((HW+1)'(dn7_29) + (HW+1)'(dn7_34)); dn8_34 <= clp((HW+1)'(dn7_29) - (HW+1)'(dn7_34));
-        dn8_30 <= clp((HW+1)'(dn7_30) + (HW+1)'(dn7_33)); dn8_33 <= clp((HW+1)'(dn7_30) - (HW+1)'(dn7_33));
-        dn8_31 <= clp((HW+1)'(dn7_31) + (HW+1)'(dn7_32)); dn8_32 <= clp((HW+1)'(dn7_31) - (HW+1)'(dn7_32));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn7_32, dn7_33, dn7_35, dt7_39, dn7_39, dn7_47, dt7_63, dn7_63} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    // level 8
+    always_ff @(posedge clk) if ((vld[9] && dct_l[8] && dct_c[0])) begin
+        dn8_0 <= clp((HW+1)'(dn7_0) + (HW+1)'(dn7_63));
+        dn8_1 <= clp((HW+1)'(dn7_1) + (HW+1)'(dn7_62));
+        dn8_2 <= clp((HW+1)'(dn7_2) + (HW+1)'(dn7_61));
+        dn8_3 <= clp((HW+1)'(dn7_3) + (HW+1)'(dn7_60));
+        dn8_4 <= clp((HW+1)'(dn7_4) + (HW+1)'(dn7_59));
+        dn8_5 <= clp((HW+1)'(dn7_5) + (HW+1)'(dn7_58));
+        dn8_6 <= clp((HW+1)'(dn7_6) + (HW+1)'(dn7_57));
+        dn8_7 <= clp((HW+1)'(dn7_7) + (HW+1)'(dn7_56));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn8_0, dn8_1, dn8_2, dn8_3, dn8_4, dn8_5, dn8_6, dn8_7} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[9] && dct_l[8] && dct_c[1])) begin
+        dn8_8 <= clp((HW+1)'(dn7_8) + (HW+1)'(dn7_55));
+        dn8_9 <= clp((HW+1)'(dn7_9) + (HW+1)'(dn7_54));
+        dn8_11 <= clp((HW+1)'(dn7_11) + (HW+1)'(dn7_52));
+        dn8_12 <= clp((HW+1)'(dn7_12) + (HW+1)'(dn7_51));
+        dn8_13 <= clp((HW+1)'(dn7_13) + (HW+1)'(dn7_50));
+        dn8_14 <= clp((HW+1)'(dn7_14) + (HW+1)'(dn7_49));
+        dn8_15 <= clp((HW+1)'(dn7_15) + (HW+1)'(dn7_48));
         dn8_10 <= dn7_10;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn8_8, dn8_9, dn8_11, dn8_12, dn8_13, dn8_14, dn8_15, dn8_10} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[9] && dct_l[8] && dct_c[2])) begin
+        dn8_16 <= clp((HW+1)'(dn7_16) + (HW+1)'(dn7_47));
+        dn8_17 <= clp((HW+1)'(dn7_17) + (HW+1)'(dn7_46));
+        dn8_18 <= clp((HW+1)'(dn7_18) + (HW+1)'(dn7_45));
+        dn8_19 <= clp((HW+1)'(dn7_19) + (HW+1)'(dn7_44));
+        dn8_20 <= clp((HW+1)'(dn7_20) + (HW+1)'(dn7_43));
+        dn8_22 <= clp((HW+1)'(dn7_22) + (HW+1)'(dn7_41));
+        dn8_23 <= clp((HW+1)'(dn7_23) + (HW+1)'(dn7_40));
+        dn8_24 <= clp((HW+1)'(dn7_24) + (HW+1)'(dn7_39));
+        dn8_25 <= clp((HW+1)'(dn7_25) + (HW+1)'(dn7_38));
+        dn8_26 <= clp((HW+1)'(dn7_26) + (HW+1)'(dn7_37));
+        dn8_27 <= clp((HW+1)'(dn7_27) + (HW+1)'(dn7_36));
+        dn8_28 <= clp((HW+1)'(dn7_28) + (HW+1)'(dn7_35));
+        dn8_29 <= clp((HW+1)'(dn7_29) + (HW+1)'(dn7_34));
+        dn8_30 <= clp((HW+1)'(dn7_30) + (HW+1)'(dn7_33));
+        dn8_31 <= clp((HW+1)'(dn7_31) + (HW+1)'(dn7_32));
         dn8_21 <= dn7_21;
-        // level 9
-        dn9_10 <= clp((HW+1)'(dn8_10) + (HW+1)'(dn8_53)); dn9_53 <= clp((HW+1)'(dn8_10) - (HW+1)'(dn8_53));
-        dn9_21 <= clp((HW+1)'(dn8_21) + (HW+1)'(dn8_42)); dn9_42 <= clp((HW+1)'(dn8_21) - (HW+1)'(dn8_42));
-        {dt9_0, dn9_0} <= adst ? 19'(dn2_5) : 19'(dn8_0);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn8_16, dn8_17, dn8_18, dn8_19, dn8_20, dn8_22, dn8_23, dn8_24, dn8_25, dn8_26, dn8_27, dn8_28} <= {8{$urandom}};
+        {dn8_29, dn8_30, dn8_31, dn8_21} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[9] && dct_l[8] && dct_c[3])) begin
+        dn8_42 <= r8_53_42_x[12 +: W19];
+        dn8_53 <= r8_53_42_y[12 +: W19];
+        dn8_63 <= clp((HW+1)'(dn7_0) - (HW+1)'(dn7_63));
+        dn8_62 <= clp((HW+1)'(dn7_1) - (HW+1)'(dn7_62));
+        dn8_61 <= clp((HW+1)'(dn7_2) - (HW+1)'(dn7_61));
+        dn8_60 <= clp((HW+1)'(dn7_3) - (HW+1)'(dn7_60));
+        dn8_59 <= clp((HW+1)'(dn7_4) - (HW+1)'(dn7_59));
+        dn8_58 <= clp((HW+1)'(dn7_5) - (HW+1)'(dn7_58));
+        dn8_57 <= clp((HW+1)'(dn7_6) - (HW+1)'(dn7_57));
+        dn8_56 <= clp((HW+1)'(dn7_7) - (HW+1)'(dn7_56));
+        dn8_55 <= clp((HW+1)'(dn7_8) - (HW+1)'(dn7_55));
+        dn8_54 <= clp((HW+1)'(dn7_9) - (HW+1)'(dn7_54));
+        dn8_52 <= clp((HW+1)'(dn7_11) - (HW+1)'(dn7_52));
+        dn8_51 <= clp((HW+1)'(dn7_12) - (HW+1)'(dn7_51));
+        dn8_50 <= clp((HW+1)'(dn7_13) - (HW+1)'(dn7_50));
+        dn8_49 <= clp((HW+1)'(dn7_14) - (HW+1)'(dn7_49));
+        dn8_48 <= clp((HW+1)'(dn7_15) - (HW+1)'(dn7_48));
+        dn8_47 <= clp((HW+1)'(dn7_16) - (HW+1)'(dn7_47));
+        dn8_46 <= clp((HW+1)'(dn7_17) - (HW+1)'(dn7_46));
+        dn8_45 <= clp((HW+1)'(dn7_18) - (HW+1)'(dn7_45));
+        dn8_44 <= clp((HW+1)'(dn7_19) - (HW+1)'(dn7_44));
+        dn8_43 <= clp((HW+1)'(dn7_20) - (HW+1)'(dn7_43));
+        dn8_41 <= clp((HW+1)'(dn7_22) - (HW+1)'(dn7_41));
+        dn8_40 <= clp((HW+1)'(dn7_23) - (HW+1)'(dn7_40));
+        dn8_39 <= clp((HW+1)'(dn7_24) - (HW+1)'(dn7_39));
+        dn8_38 <= clp((HW+1)'(dn7_25) - (HW+1)'(dn7_38));
+        dn8_37 <= clp((HW+1)'(dn7_26) - (HW+1)'(dn7_37));
+        dn8_36 <= clp((HW+1)'(dn7_27) - (HW+1)'(dn7_36));
+        dn8_35 <= clp((HW+1)'(dn7_28) - (HW+1)'(dn7_35));
+        dn8_34 <= clp((HW+1)'(dn7_29) - (HW+1)'(dn7_34));
+        dn8_33 <= clp((HW+1)'(dn7_30) - (HW+1)'(dn7_33));
+        dn8_32 <= clp((HW+1)'(dn7_31) - (HW+1)'(dn7_32));
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn8_42, dn8_53, dn8_63, dn8_62, dn8_61, dn8_60, dn8_59, dn8_58, dn8_57, dn8_56, dn8_55, dn8_54} <= {8{$urandom}};
+        {dn8_52, dn8_51, dn8_50, dn8_49, dn8_48, dn8_47, dn8_46, dn8_45, dn8_44, dn8_43, dn8_41, dn8_40} <= {8{$urandom}};
+        {dn8_39, dn8_38, dn8_37, dn8_36, dn8_35, dn8_34, dn8_33, dn8_32} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    // level 9
+    always_ff @(posedge clk) if ((vld[10] && dct_l[9] && dct_c[0])) begin
         dn9_1 <= dn8_1;
         dn9_2 <= dn8_2;
         dn9_3 <= dn8_3;
@@ -1336,6 +2062,22 @@ module itx_unr #(
         dn9_5 <= dn8_5;
         dn9_6 <= dn8_6;
         dn9_7 <= dn8_7;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn9_1, dn9_2, dn9_3, dn9_4, dn9_5, dn9_6, dn9_7} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[10] && dct_l[9] && dct_c[0]) || (vld[7] && adst16)) begin
+        {dt9_0, dn9_0} <= adst ? 19'(dn2_5) : 19'(dn8_0);
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dt9_0, dn9_0} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[10] && dct_l[9] && dct_c[1])) begin
+        dn9_10 <= clp((HW+1)'(dn8_10) + (HW+1)'(dn8_53));
         dn9_8 <= dn8_8;
         dn9_9 <= dn8_9;
         dn9_11 <= dn8_11;
@@ -1343,6 +2085,14 @@ module itx_unr #(
         dn9_13 <= dn8_13;
         dn9_14 <= dn8_14;
         dn9_15 <= dn8_15;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn9_10, dn9_8, dn9_9, dn9_11, dn9_12, dn9_13, dn9_14, dn9_15} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[10] && dct_l[9] && dct_c[2])) begin
+        dn9_21 <= clp((HW+1)'(dn8_21) + (HW+1)'(dn8_42));
         dn9_16 <= dn8_16;
         dn9_17 <= dn8_17;
         dn9_18 <= dn8_18;
@@ -1358,6 +2108,16 @@ module itx_unr #(
         dn9_29 <= dn8_29;
         dn9_30 <= dn8_30;
         dn9_31 <= dn8_31;
+    end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn9_21, dn9_16, dn9_17, dn9_18, dn9_19, dn9_20, dn9_22, dn9_23, dn9_24, dn9_25, dn9_26, dn9_27} <= {8{$urandom}};
+        {dn9_28, dn9_29, dn9_30, dn9_31} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
+    always_ff @(posedge clk) if ((vld[10] && dct_l[9] && dct_c[3])) begin
+        dn9_53 <= clp((HW+1)'(dn8_10) - (HW+1)'(dn8_53));
+        dn9_42 <= clp((HW+1)'(dn8_21) - (HW+1)'(dn8_42));
         dn9_32 <= dn8_32;
         dn9_33 <= dn8_33;
         dn9_34 <= dn8_34;
@@ -1389,6 +2149,13 @@ module itx_unr #(
         dn9_62 <= dn8_62;
         dn9_63 <= dn8_63;
     end
+`ifdef HELD_JUNK
+    else begin   /* verilator lint_off WIDTH */
+        {dn9_53, dn9_42, dn9_32, dn9_33, dn9_34, dn9_35, dn9_36, dn9_37, dn9_38, dn9_39, dn9_40, dn9_41} <= {8{$urandom}};
+        {dn9_43, dn9_44, dn9_45, dn9_46, dn9_47, dn9_48, dn9_49, dn9_50, dn9_51, dn9_52, dn9_54, dn9_55} <= {8{$urandom}};
+        {dn9_56, dn9_57, dn9_58, dn9_59, dn9_60, dn9_61, dn9_62, dn9_63} <= {8{$urandom}};
+    end   /* verilator lint_on WIDTH */
+`endif
 
     // output: the register after the program's last level (lanes above the transform's size read zero)
     always_comb begin
@@ -1560,7 +2327,7 @@ module itx_unr #(
         endcase
     end
 `ifndef SYNTHESIS
-    always_ff @(posedge clk)
+    always_ff @(posedge clk) if (vld[0])
         for (int i = 0; i < 32; i++)
             if (TW'(in_e[i]) != $signed(in_vec[i*TW +: TW])) $fatal(1, "itx_unr: element %0d of in_vec does not fit 18 bits", i);
 `endif
