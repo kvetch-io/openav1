@@ -4,9 +4,10 @@
 Which limit sets the chip clock a clip needs (K60-28, K60-197; the chip-terms form of perf_budget.py --whatif). Each
 frame's clocks are partitioned into perf_budget.py's buckets (work, miw, pred, syn, hold, tail, rest) from the card's
 counters of the image (~/measure4k/perf_<clip>_<image>.csv and recon_<clip>_<image>.csv); the clock needed with k
-pictures of head start is chip_buffer.py's. For each bucket: the clock needed if that bucket's clocks were gone from
+pictures of head start is head_start.py's, at 60 pictures a second. The frames' clocks are perf_budget.py's, with the
+host's gap in them, so 'today' reads some MHz above chip_scoreboard.py, which leaves the gap out. For each bucket: the clock needed if that bucket's clocks were gone from
 every frame, and if they were halved. A BOUND, as in perf_budget.py: it assumes no other wait grows in its place.
-Also the frame at which the need at each k is set (the largest cum_clocks(i) / ((i + 1 + k) T)), and the bucket
+Also the coded frame that sets the need at each k (the first late picture waits for it), and the bucket
 shares of the frames up to it, which is what a lever has to shorten: frames after it do not count."""
 import argparse
 import os
@@ -16,20 +17,9 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 sys.path.insert(0, os.path.join(here, 'host'))
-from chip_buffer import need            # noqa: E402
+from head_start import need_mhz, setter, stream  # noqa: E402
 from chip_scoreboard import clip_summary, M4K  # noqa: E402
 from perf_budget import frames, BUCKETS  # noqa: E402
-
-
-def setter(c, T, k):
-    """(need, index of the frame that sets it)"""
-    cum, best, at = 0, 0.0, 0
-    for i, x in enumerate(c):
-        cum += x
-        n = cum / ((i + 1 + k) * T)
-        if n > best:
-            best, at = n, i
-    return best, at
 
 
 def main():
@@ -46,23 +36,25 @@ def main():
         fr = frames(os.path.join(M4K, f'perf_{clip}_{a.image}.csv'), os.path.join(M4K, f'recon_{clip}_{a.image}.csv'))
         if len(fr) != coded:
             sys.exit(f"chip_budget.py: {clip}: {len(fr)} counter rows, {coded} coded frames")
-        T = shown / len(fr) / 60.0
+        ops, ncoded, nshown, _, _ = stream(os.path.join(M4K, f'{clip}.ivf'))
+        if (ncoded, nshown) != (coded, shown):
+            sys.exit(f"chip_budget.py: {clip}.ivf: {ncoded} coded and {nshown} shown frames, the card run had {coded} and {shown}")
         c = [f['C'] for f in fr]
         print(f"== {clip} on {a.image}: {coded} coded frames, {shown} shown ({ident} identical on the card), "
               f"{sum(c) / 1e6:.1f} M clocks, mean {sum(c) / len(c) / 1e6:.2f} M, worst {max(c) / 1e6:.2f} M")
         print("clock needed, MHz" + ''.join(f"{'k=' + str(k):>9}" for k in ks) + "    share of the clip's clocks")
-        print(f"{'today':<17}" + ''.join(f"{need(c, T, k) / 1e6:9.0f}" for k in ks))
+        print(f"{'today':<17}" + ''.join(f"{need_mhz(ops, c, 60.0, k):9.0f}" for k in ks))
         for b in BUCKETS:
             tot = sum(f[b] for f in fr)
             for label, part in (('gone', 1.0), ('halved', 0.5)):
                 cc = [f['C'] - part * f[b] for f in fr]
-                print(f"{b + ' ' + label:<17}" + ''.join(f"{need(cc, T, k) / 1e6:9.0f}" for k in ks)
+                print(f"{b + ' ' + label:<17}" + ''.join(f"{need_mhz(ops, cc, 60.0, k):9.0f}" for k in ks)
                       + (f"    {100 * tot / sum(c):5.1f} %" if part == 1.0 else ''))
         for k in ks:
-            n, at = setter(c, T, k)
+            n, at = need_mhz(ops, c, 60.0, k), setter(ops, c, 60.0, k)
             head = fr[:at + 1]
             hc = sum(f['C'] for f in head)
-            print(f"k={k}: {n / 1e6:.0f} MHz is set at coded frame {at} ({fr[at]['tag']}): the first {at + 1} frames "
+            print(f"k={k}: {n:.0f} MHz is set at coded frame {at} ({fr[at]['tag']}): the first {at + 1} frames "
                   f"take {hc / 1e6:.1f} M clocks; of those " +
                   ', '.join(f"{b} {100 * sum(f[b] for f in head) / hc:.0f} %" for b in BUCKETS
                             if sum(f[b] for f in head) / hc >= 0.005))

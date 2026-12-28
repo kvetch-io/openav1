@@ -1,5 +1,7 @@
 # Reconstruction: prediction and residual side by side (K60-206)
 
+> The clock needs in this note (MHz at k pictures of head start) predate the corrected rule of 2026-12-28 (K60-286) and are too low; clocks a frame are not affected.
+
 Status 2026-12-18: built and on main as a9ccca1 (the same-block part: sections "The change" items 2 to 4, with the
 residual FSM started at R_SETUP; an inter block's residual under its prediction wait is not built, K60-94). Measured:
 FoodMarket2-aom-hi-sb64 frame 0 in simulation 14,381,375 -> 9,897,445 block-FSM clocks (0.688), pictures identical;

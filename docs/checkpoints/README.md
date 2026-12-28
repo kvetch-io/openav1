@@ -9,10 +9,16 @@ scoreboard is therefore two clocks and a size, one row a commit in `chip.csv`, w
 python3 tools/chip_scoreboard.py --image u200-<tag>-<sha> --append docs/checkpoints/chip.csv
 ```
 
+> **Recomputed, 2026-12-28 (K60-286).** The need, worst-frame, mean-frame and margin columns of all rows were written anew from
+> the kept counters. Until then the needs came from a rule that spread hidden frames evenly over the shown ones, and were too low:
+> batch 34's row read 120 and 119 MHz at k = 4 and a margin of 3.649, and reads 128, 146 and 2.998 now. The frames' clocks changed
+> too: `T_tile_busy` less `P_late`, without the host's gap between frames (images before u250-b33 have no `P_late`, their late
+> bytes are still in). Figures quoted elsewhere from the old rows stay as they were written.
+
 It reads what main Claw's card run and one whole-decoder chip run left behind, and checks each before it uses it:
 
 - **need**: the chip clock each of the two hard clips (`4thTTlsnjFo`, `taras-YGehldC-PA`) needs so that no picture is
-  late with k = 0, 2, 4, 8 pictures of head start (`tools/chip_buffer.py`), from the card's per-frame clock counters
+  late with k = 0, 2, 4, 8 pictures of head start (`tools/head_start.py`, at 60 pictures a second), from the card's per-frame clock counters
   (`~/measure4k/recon_<clip>_<image>.csv`, the counter pass of `bin/clips4k.sh`). The clip's shown pictures and its
   bit-exactness come from `~/measure4k/clips4k_<image>.txt` (the checked pass must read `identical N other 0`, N of N
   output); the counters must have one row per coded frame. Worst and mean frame in M clocks beside it.

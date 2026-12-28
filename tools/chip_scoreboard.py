@@ -3,8 +3,9 @@
 
 The chip scoreboard of a commit as one row (WF-49, K60-180; docs/checkpoints/README.md, "The chip line"):
   need   the chip clock each clip needs so that no picture is late with k = 0, 2, 4, 8 pictures of head start
-         (tools/chip_buffer.py), from the card's per-frame clock counters of the image (the counter pass of
-         bin/clips4k.sh: ~/measure4k/recon_<clip>_<image>.csv), with each clip's worst and mean frame in clocks
+         (tools/head_start.py: hidden frames where the stream has them), at 60 pictures a second, from the card's
+         per-frame clock counters of the image (the counter pass of bin/clips4k.sh: ~/measure4k/recon_<clip>_<image>.csv)
+         and the headers of ~/measure4k/<clip>.ivf, with each clip's worst and mean frame in the same clocks
   reach  the clock the whole decoder reaches in a bin/chip_synth.sh run (default ~/chip/decoder-nangate45-<sha>):
          the worst block of path group clk (tools/chip_ends.py), the next ones and the endpoints that miss 400 MHz (the
          column clk2x_worst_ns is of the rows before K60-284, when the frame memory had a second clock; empty since)
@@ -29,7 +30,7 @@ from zoneinfo import ZoneInfo
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
-from chip_buffer import need          # noqa: E402
+from head_start import frame_clocks, need_mhz, stream  # noqa: E402
 from chip_ends import by_block, TARGETS  # noqa: E402
 
 KS = (0, 2, 4, 8)
@@ -80,14 +81,21 @@ def clip_need(image, clip):
     if not os.path.exists(f):
         die(f"no {f} (the counter pass of bin/clips4k.sh writes it)")
     rows = list(csv.DictReader(open(f)))
-    c = [sum(int(v) for k, v in r.items() if k.startswith('B_')) for r in rows]
+    if not rows:
+        die(f"{f}: no rows")
+    c = frame_clocks(rows)
     if len(c) != coded:
         die(f"{f}: {len(c)} rows, the clip has {coded} coded frames")
     if min(c) <= 0:
         die(f"{f}: a frame with no clocks (frame {c.index(min(c))})")
-    T = shown / len(c) / 60.0
+    ivf = os.path.join(M4K, f'{clip}.ivf')
+    if not os.path.exists(ivf):
+        die(f"no {ivf}: its headers say where the hidden frames are")
+    ops, ncoded, nshown, _, _ = stream(ivf)      # (the YouTube clips' headers name no usable frame rate: 60)
+    if (ncoded, nshown) != (coded, shown):
+        die(f"{ivf}: {ncoded} coded and {nshown} shown frames, the card run had {coded} and {shown}")
     return {'clip': clip, 'shown': shown, 'identical': ident, 'coded': len(c),
-            'need': [need(c, T, k) / 1e6 for k in KS], 'worst': max(c), 'mean': sum(c) / len(c), 'file': f}
+            'need': [need_mhz(ops, c, 60.0, k) for k in KS], 'worst': max(c), 'mean': sum(c) / len(c), 'file': f}
 
 
 def chip_reach(chip, sha):
