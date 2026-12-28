@@ -129,6 +129,7 @@ module dec_host
                                              // one port for both sides would (nothing in the decoder refuses one today; K60-263)
     parameter int PK10 = 0,                  // 1: packed 10-bit reference pictures (dec_top PK10, docs/packed-ref.md, K60-164; CFG bit 3)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)
+    parameter int REF_CACHE = 0,             // KB of line cache in front of each reference fetch's read port (rtl/ref_cache.sv, K60-281; needs RCH2 = 1); 0: none
     parameter int CQ_DEPTH = 16384,          // per tile engine: coefficient store entries (dec_top CQ_DEPTH)
     parameter int EVQ_DEPTH = 4096,          // per tile engine: deep store events (dec_top EVQ_DEPTH)
     parameter int BRQ_DEPTH = 512,           // per tile engine: deep store block records (dec_top BRQ_DEPTH)
@@ -251,10 +252,40 @@ module dec_host
     logic [39:0] rf2_araddr; logic [7:0] rf2_arlen; logic rf2_arvalid, rf2_arready, rf2_rvalid;
     axi_rd_guard u_rg_ls (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(ls_araddr), .e_arlen(ls_arlen), .e_arvalid(ls_arvalid), .e_arready(ls_arready), .e_rvalid(ls_rvalid), .e_rready(1'b1),
         .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid), .m_rready());
-    axi_rd_guard u_rg_rf (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(rf_araddr), .e_arlen(rf_arlen), .e_arvalid(rf_arvalid), .e_arready(rf_arready), .e_rvalid(rf_rvalid), .e_rready(1'b1),
-        .m_araddr(m_rf_axi_araddr), .m_arlen(m_rf_axi_arlen), .m_arvalid(m_rf_axi_arvalid), .m_arready(m_rf_axi_arready), .m_rlast(m_rf_axi_rlast), .m_rvalid(m_rf_axi_rvalid), .m_rready());
-    axi_rd_guard u_rg_rf2 (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(rf2_araddr), .e_arlen(rf2_arlen), .e_arvalid(rf2_arvalid), .e_arready(rf2_arready), .e_rvalid(rf2_rvalid), .e_rready(1'b1),
-        .m_araddr(m_rf2_axi_araddr), .m_arlen(m_rf2_axi_arlen), .m_arvalid(m_rf2_axi_arvalid), .m_arready(m_rf2_axi_arready), .m_rlast(m_rf2_axi_rlast), .m_rvalid(m_rf2_axi_rvalid), .m_rready());
+    logic        go_frame;                                   // a frame starts (below)
+    // the decoder's side of the two reference fetches (d_*): straight to the guard, or through a cache each. The decoder takes every beat
+    logic [39:0]  d_rf_araddr, d_rf2_araddr;
+    logic [7:0]   d_rf_arlen, d_rf2_arlen;
+    logic         d_rf_arvalid, d_rf2_arvalid, d_rf_arready, d_rf2_arready, d_rf_rlast, d_rf2_rlast, d_rf_rvalid, d_rf2_rvalid, d_rf_rready, d_rf2_rready;
+    logic [511:0] d_rf_rdata, d_rf2_rdata;
+    logic [1:0]   d_rf_rresp, d_rf2_rresp;
+    logic         rf_rready, rf2_rready, g_rf_rready, g_rf2_rready;       // what the guard is told, what it tells the bus
+    generate if (REF_CACHE != 0) begin : g_rcache
+        if (RCH2 == 0) begin : g_no $error("dec_host: REF_CACHE needs RCH2 = 1 (rf_axi_mux takes every beat)"); end
+        ref_cache #(.KB(REF_CACHE)) u_rf (.clk, .rst, .clear(go_frame), .s_araddr(d_rf_araddr), .s_arlen(d_rf_arlen), .s_arvalid(d_rf_arvalid), .s_arready(d_rf_arready),
+            .s_rdata(d_rf_rdata), .s_rresp(d_rf_rresp), .s_rlast(d_rf_rlast), .s_rvalid(d_rf_rvalid),
+            .m_araddr(rf_araddr), .m_arlen(rf_arlen), .m_arvalid(rf_arvalid), .m_arready(rf_arready), .m_rdata(m_rf_axi_rdata), .m_rresp(m_rf_axi_rresp), .m_rvalid(rf_rvalid), .m_rready(rf_rready));
+        ref_cache #(.KB(REF_CACHE)) u_rf2 (.clk, .rst, .clear(go_frame), .s_araddr(d_rf2_araddr), .s_arlen(d_rf2_arlen), .s_arvalid(d_rf2_arvalid), .s_arready(d_rf2_arready),
+            .s_rdata(d_rf2_rdata), .s_rresp(d_rf2_rresp), .s_rlast(d_rf2_rlast), .s_rvalid(d_rf2_rvalid),
+            .m_araddr(rf2_araddr), .m_arlen(rf2_arlen), .m_arvalid(rf2_arvalid), .m_arready(rf2_arready), .m_rdata(m_rf2_axi_rdata), .m_rresp(m_rf2_axi_rresp), .m_rvalid(rf2_rvalid), .m_rready(rf2_rready));
+        assign m_rf_axi_rready = g_rf_rready;
+        assign m_rf2_axi_rready = g_rf2_rready;
+    end else begin : g_no_rcache
+        assign rf_araddr = d_rf_araddr;    assign rf2_araddr = d_rf2_araddr;
+        assign rf_arlen = d_rf_arlen;      assign rf2_arlen = d_rf2_arlen;
+        assign rf_arvalid = d_rf_arvalid;  assign rf2_arvalid = d_rf2_arvalid;
+        assign d_rf_arready = rf_arready;  assign d_rf2_arready = rf2_arready;
+        assign d_rf_rdata = m_rf_axi_rdata; assign d_rf2_rdata = m_rf2_axi_rdata;
+        assign d_rf_rresp = m_rf_axi_rresp; assign d_rf2_rresp = m_rf2_axi_rresp;
+        assign d_rf_rlast = m_rf_axi_rlast; assign d_rf2_rlast = m_rf2_axi_rlast;
+        assign d_rf_rvalid = rf_rvalid;    assign d_rf2_rvalid = rf2_rvalid;
+        assign rf_rready = 1'b1;           assign rf2_rready = 1'b1;
+        assign m_rf_axi_rready = d_rf_rready; assign m_rf2_axi_rready = d_rf2_rready;
+    end endgenerate
+    axi_rd_guard u_rg_rf (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(rf_araddr), .e_arlen(rf_arlen), .e_arvalid(rf_arvalid), .e_arready(rf_arready), .e_rvalid(rf_rvalid), .e_rready(rf_rready),
+        .m_araddr(m_rf_axi_araddr), .m_arlen(m_rf_axi_arlen), .m_arvalid(m_rf_axi_arvalid), .m_arready(m_rf_axi_arready), .m_rlast(m_rf_axi_rlast), .m_rvalid(m_rf_axi_rvalid), .m_rready(g_rf_rready));
+    axi_rd_guard u_rg_rf2 (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(rf2_araddr), .e_arlen(rf2_arlen), .e_arvalid(rf2_arvalid), .e_arready(rf2_arready), .e_rvalid(rf2_rvalid), .e_rready(rf2_rready),
+        .m_araddr(m_rf2_axi_araddr), .m_arlen(m_rf2_axi_arlen), .m_arvalid(m_rf2_axi_arvalid), .m_arready(m_rf2_axi_arready), .m_rlast(m_rf2_axi_rlast), .m_rvalid(m_rf2_axi_rvalid), .m_rready(g_rf2_rready));
 
     // ---------------------------------------------------------------- the decoder
     hdr_t      hdr;
@@ -298,7 +329,7 @@ module dec_host
     // no memory is written, ERR bit 2 goes up with the start, and STATUS shows the tile and the frame as done, so that no host waits
     // (docs/damaged-streams.md, K60-247). The state load only reads and does not look at the depth
     logic              fmt_bad, refused;
-    logic              go_tile, go_frame, go_save;
+    logic              go_tile, go_save;
     always_ff @(posedge clk) begin
         fmt_bad <= (hdr.bit_depth != 4'd8) && (hdr.bit_depth != 4'd10);
         if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= fmt_bad;
@@ -377,10 +408,10 @@ module dec_host
         .ref_slot(ref_slot_r), .ref_planes, .ref_dims, .ref_scales, .ref_fmt16(ref_cfg_r[0]), .ref_pk10(ref_cfg_r[1]), .cur_planes, .cur_fmt16(fmt16), .cur_pk10(pk10),
         .m_axi_araddr(ls_araddr), .m_axi_arlen(ls_arlen), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid(ls_arvalid), .m_axi_arready(ls_arready),
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(ls_rvalid), .m_axi_rready,
-        .m_rf_axi_araddr(rf_araddr), .m_rf_axi_arlen(rf_arlen), .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid(rf_arvalid), .m_rf_axi_arready(rf_arready),
-        .m_rf_axi_rdata, .m_rf_axi_rresp, .m_rf_axi_rlast, .m_rf_axi_rvalid(rf_rvalid), .m_rf_axi_rready,
-        .m_rf2_axi_araddr(rf2_araddr), .m_rf2_axi_arlen(rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid(rf2_arvalid), .m_rf2_axi_arready(rf2_arready),
-        .m_rf2_axi_rdata, .m_rf2_axi_rresp, .m_rf2_axi_rlast, .m_rf2_axi_rvalid(rf2_rvalid), .m_rf2_axi_rready,
+        .m_rf_axi_araddr(d_rf_araddr), .m_rf_axi_arlen(d_rf_arlen), .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid(d_rf_arvalid), .m_rf_axi_arready(d_rf_arready),
+        .m_rf_axi_rdata(d_rf_rdata), .m_rf_axi_rresp(d_rf_rresp), .m_rf_axi_rlast(d_rf_rlast), .m_rf_axi_rvalid(d_rf_rvalid), .m_rf_axi_rready(d_rf_rready),
+        .m_rf2_axi_araddr(d_rf2_araddr), .m_rf2_axi_arlen(d_rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid(d_rf2_arvalid), .m_rf2_axi_arready(d_rf2_arready),
+        .m_rf2_axi_rdata(d_rf2_rdata), .m_rf2_axi_rresp(d_rf2_rresp), .m_rf2_axi_rlast(d_rf2_rlast), .m_rf2_axi_rvalid(d_rf2_rvalid), .m_rf2_axi_rready(d_rf2_rready),
         .tile_start(go_tile), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(go_frame), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,

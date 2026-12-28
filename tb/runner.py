@@ -61,7 +61,7 @@ EXTRA = {"ipred": ["ipred_sel.sv"], "fc_lfifo": [], "sr_stream": ["cdf_map_pkg.s
          "cdf_store": ["cdf_map_pkg.sv", "cdf_rows.sv"], "ibc_here": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "ibc_valid": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
-EXTRA["dec_host"] = EXTRA["dec_top"] + ["dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv"]          # the AXI-Lite host interface around the decoder
+EXTRA["dec_host"] = EXTRA["dec_top"] + ["dec_top.sv", "axi_rd_guard.sv", "ref_cache.sv", "pic_flush.sv"]          # the AXI-Lite host interface around the decoder
 sources = [ROOT / "rtl" / f for f in ["px_pkg.sv"] + EXTRA.get(top, [])] + [ROOT / "rtl" / f"{top}.sv"]
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
@@ -134,6 +134,12 @@ if top == "dec_host" and int(os.environ.get("FL_RDSTALL", "0")):
 # RCH2=1: a read channel per reference fetcher (recon_top without rf_axi_mux; K60-162)
 if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("RCH2"):
     params["RCH2"] = int(os.environ["RCH2"])
+# REF_CACHE=<KB>: a line cache in front of each reference fetch's read port (rtl/ref_cache.sv, K60-281; with RCH2=1), and with it the
+# shadow that has every hit compared with memory (tb/ref_cache_shadow.sv, axi_mem.py watch_cache)
+if top == "dec_host" and int(os.environ.get("REF_CACHE") or 0):
+    params["REF_CACHE"] = int(os.environ["REF_CACHE"])
+if top == "ref_cache":                                           # the unit bench: RC_KB, RC_WAYS
+    params = {"KB": int(os.environ.get("RC_KB") or 16), "WAYS": int(os.environ.get("RC_WAYS") or 4)}
 # ITX_UNROLL=1: the inverse transform's unrolled engine, one vector a clock (rtl/itx_unr.sv in itx2d; K60-165)
 if top in ("dec_top", "dec_host", "recon_top", "itx2d") and os.environ.get("ITX_UNROLL"):
     params["ITX_UNROLL"] = int(os.environ["ITX_UNROLL"])
@@ -219,6 +225,10 @@ if os.environ.get("FB2_PROBE") == "1":
 if os.environ.get("CUT_PROBE") == "1":
     sources.append(ROOT / "tb" / "cut_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + (["-DCUT_PROBE_HOST"] if top == "dec_host" else [])
+if params.get("REF_CACHE"):
+    sources += [ROOT / "tb" / "ref_cache_shadow.sv"]
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+    build_dir = build_dir.parent / (build_dir.name + f"_rc{params['REF_CACHE']}")
 # REF_TRACE=1: every reference fetcher writes its requests and rows to a file (tb/rf_trace.sv, K60-281); give it its TS_BUILD_TAG
 if os.environ.get("REF_TRACE") == "1":
     sources += [ROOT / "tb" / "rf_trace.sv"]

@@ -394,6 +394,9 @@ class AxiMem:
 
         cocotb.start_soon(ticks())
         cocotb.start_soon(ar_side())
+        cache = getattr(getattr(self.dut, "g_rcache", None), {"m_rf_axi_": "u_rf", "m_rf2_axi_": "u_rf2"}.get(self.p, "-"), None)
+        if cache is not None:
+            cocotb.start_soon(self.watch_cache(cache.u_shadow))
         while True:
             while not q:
                 await RisingEdge(self.clk)
@@ -436,6 +439,26 @@ class AxiMem:
                 self.dram.finish(self.p + "r", toks.popleft())
             self.in_flight = 0
             self.read_bursts += 1
+
+    async def watch_cache(self, sh):
+        """The reference cache's hits against memory (K60-281, tb/ref_cache_shadow.sv): the data the decoder got from a cached line must be what
+        memory holds now, so a line kept too long fails here, whatever the picture makes of it."""
+        n = 0
+        while True:
+            await RisingEdge(sh.hit_v)
+            while True:
+                await ReadOnly()
+                if int(sh.hit_v.value) == 0:
+                    break
+                a, d = int(sh.hit_a.value), int(sh.hit_d.value)
+                now = self.mem.take(a, 64)
+                if now is None:
+                    now = sum(self._get(a + b) << (8 * b) for b in range(64))
+                assert d == now, f"ref_cache: stale line at 0x{a:x} ({self.p}, hit {n}): {d:0128x}, memory has {now:0128x}"
+                n += 1
+                await Timer(1, "ps")
+                sh.seen.value = n
+                await RisingEdge(self.clk)
 
     def _get(self, a):
         """A byte for the read channel; with TS_MEM_FILL set, a read of a byte nobody wrote is logged (the first 24,
