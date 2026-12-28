@@ -1139,10 +1139,19 @@ module ipred
     end
 `ifndef SYNTHESIS
     // the two sets (K60-274)
+    logic [5:0] ck_z [2]; logic ck_past [2];                  // the size a set was written with; a side written past the block's own length
     always_ff @(posedge clk) if (!rst) begin
         if ((edge_we_q || edge_we4_q) && edge_set_q == pset && !(state == S_IDLE || state == S_DRAIN || (state == S_FI && !fi_iss) || ((state == S_DC || state == S_PIX) && !is_dir && !l_fi && l_mode == DC_PRED))) $fatal(1, "ipred: an edge written into the set of the block being predicted (set %b, state %0d)", pset, state);
         if ((edge_we_q || edge_we4_q) && start_q && edge_set_q == start_set_q) $fatal(1, "ipred: an edge written into the set of the block that starts (set %b)", start_set_q);
         if ((edge_we_q || edge_we4_q) && edge_set_q && !edge_side_q[1] && 32'(edge_idx_q) + (edge_we4_q ? 32'd3 : 32'd0) > 32'd33) $fatal(1, "ipred: edge entry %0d does not fit set 1", edge_idx_q);
+        if (edge_we_q || edge_we4_q) begin
+            ck_z[edge_set_q] <= {edge_log2w, edge_log2h};
+            if (edge_idx_q == 8'd0) begin if (edge_we4_q || edge_side_q == 2'd0) ck_past[edge_set_q] <= 1'b0; end
+            else if (edge_we4_q || edge_side_q == 2'd0) begin if (9'(edge_idx_q) >= (9'd1 << edge_log2w)) ck_past[edge_set_q] <= 1'b1; end
+            else if (edge_side_q == 2'd1 && 9'(edge_idx_q) >= (9'd1 << edge_log2h)) ck_past[edge_set_q] <= 1'b1;
+        end
+        if (start_q && ck_z[start_set_q] != {log2w, log2h}) $fatal(1, "ipred: a block of 2^%0d x 2^%0d starts on edges written for 2^%0d x 2^%0d", log2w, log2h, ck_z[start_set_q][5:3], ck_z[start_set_q][2:0]);
+        if (start_q && mode == DC_PRED && !use_filter_intra && ck_past[start_set_q]) $fatal(1, "ipred: a DC block whose edges were written past its own sides");
         if (done && !rd_seen) $fatal(1, "ipred: a block ends without rd_end");
         if (start_q && state != S_IDLE) $fatal(1, "ipred: started while busy (state %0d)", state);
         if (start_q && start_set_q && (log2w > 3'd4 || log2h > 3'd4)) $fatal(1, "ipred: a block over 16x16 in set 1");

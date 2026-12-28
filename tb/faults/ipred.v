@@ -22,16 +22,23 @@
   // K60-274: a block's parameters come with its start (ps[p_run]) and stand to the clock after it, the start register; the size on the edge
   // port stands to the clock after a write (lt). The next block's edges may be written before this one starts, into the other set, and into
   // this one's own set from the fifth clock after rd_end on (s_busy, L_SETUP, the two-cycle read). A set is written before its block
-  // starts, not in the clock of the start or after it; one block at a time
+  // starts, not in the clock of the start or after it; one block at a time. All of a set is written with one size, that of the block that
+  // starts on it, and a side is written past the block's own length only for the angles that read there (need_ar, need_bl)
   wire [44:0] p = {log2w, log2h, mode, dc_only, use_filter_intra, filter_intra_mode, angle_delta, run_off, bit_depth, have_left, have_above,
                    filter_type, edge_filter_en, above_px, left_px, start_set}; reg [44:0] p1;
-  wire wr = edge_we || edge_we4; reg s1, wr1, pset, dc, run; reg [5:0] e1; reg [1:0] full, used; reg [2:0] cnt;
+  wire wr = edge_we || edge_we4; reg s1, wr1, pset, dc, run; reg [5:0] e1; reg [1:0] full, used, over; reg [2:0] cnt; reg [5:0] z0, z1;
+  wire [5:0] ez = {edge_log2w, edge_log2h}, sz = start_set ? z1 : z0;
+  wire past = (edge_we4 || (edge_we && edge_side == 2'd0)) ? edge_idx >= {1'b0, ebw} : edge_we && edge_side == 2'd1 && edge_idx >= {1'b0, ebh};
+  wire reads_past = !use_filter_intra && (mode == 4'd3 || mode == 4'd8 || mode == 4'd7 || (mode == 4'd1 && angle_delta < 0) || (mode == 4'd2 && angle_delta > 0));
   always @(posedge clk) begin
     p1 <= p; e1 <= {edge_log2w, edge_log2h}; s1 <= start && !rst; wr1 <= wr && !rst;
     run <= !rst && (start || (run && !done));
     if (rst) begin full <= 2'b00; used <= 2'b00; cnt <= 3'd0; end
     else begin
-      if (wr) full[edge_set] <= 1'b1;
+      if (wr) begin
+        full[edge_set] <= 1'b1; over[edge_set] <= past || (full[edge_set] && over[edge_set]);
+        if (edge_set) z1 <= ez; else z0 <= ez;
+      end
       if (start) begin full[start_set] <= 1'b0; used[start_set] <= 1'b1; end
       cnt <= rd_end ? 3'd4 : cnt != 3'd0 ? cnt - 3'd1 : 3'd0;
       if (cnt == 3'd1) used[pset] <= 1'b0;
@@ -40,7 +47,8 @@
   end
   assign ok = dims && modes && avail && place && values && port && (!s1 || p == p1) && (!wr1 || e1 == {edge_log2w, edge_log2h})
             && !(start && (run || !full[start_set] || (start_set && (log2w > 3'd4 || log2h > 3'd4)) || (wr && edge_set == start_set)))
-            && !(wr && used[edge_set]);
+            && !(wr && used[edge_set]) && !(wr && full[edge_set] && ez != (edge_set ? z1 : z0))
+            && !(start && ({log2w, log2h} != sz || (over[start_set] && !reads_past)));
   assign see_out_x = out_valid ? out_x : 6'd0; assign see_out_y = out_valid ? out_y : 6'd0; assign see_out_be16 = out_valid ? out_be16 : 16'd0;
   assign see_dc_out = (done && dc) ? dc_out : 10'd0;
   generate for (i = 0; i < 16; i = i + 1) begin : g_o assign see_out_pix16[10 * i +: 10] = (out_valid && out_be16[i]) ? out_pix16[10 * i +: 10] : 10'd0; end endgenerate
