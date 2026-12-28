@@ -28,6 +28,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [frame-state.md](frame-state.md) | how CDFs, motion vectors and segment maps stay on the card | record; its section 7 is the present state |
 | [motion-field-band.md](motion-field-band.md) | the motion field as a band | record |
 | [segment-map-band.md](segment-map-band.md) | the segment map as a band | record |
+| [bitstream-reader.md](bitstream-reader.md) | the tile bytes' reader: what is built, an address window and a check for truncated tiles | design, not built |
 | [packed-ref.md](packed-ref.md) | packed 10-bit pictures in DRAM | current |
 | [block-record.md](block-record.md) | the fields of the block record | record |
 | [eight-columns.md](eight-columns.md) | four engines for eight tile columns | record; sections 1 to 9 are the pricing before it was built |
