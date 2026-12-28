@@ -1,5 +1,28 @@
 # 4K60 budget: the clock the clips need against the clock the RTL reaches (standing figures of 2026-12-25, image u250-k8b29m90-32dbc94)
 
+> **Correction, 2026-12-28 (K60-286): every "need" and "margin" in this document is too good.** `tools/chip_buffer.py` spreads
+> the hidden frames evenly over the shown ones. In truth the hidden frames of a clip's first group are all decoded before its second
+> picture can be shown. With each frame's clocks counted where the stream has it, the test set needs, in MHz:
+>
+> | pictures of head start, k | 0 | 1 | 2 | 3 | 4 | 8 |
+> |---|---:|---:|---:|---:|---:|---:|
+> | **batch 34 (7ef2451), worst of 154 streams within 40 Mbit/s** | 726 | 484 | 363 | 290 | **242** | 167 |
+> | the even spread said | 598 | 299 | 217 | 181 | 178 | 167 |
+> | streams of the 154 late at 330 MHz | 70 | 16 | 1 | 0 | 0 | 0 |
+> | batch 34, worst of all 165 | 788 | 525 | 394 | 315 | 263 | 171 |
+> | streams of the 165 late at 330 MHz | 80 | 25 | 6 | 0 | 0 | 0 |
+> | batch 34, 4thTTlsnjFo | 383 | 255 | 191 | 153 | 128 | 112 |
+> | batch 34, taras-YGehldC-PA | 437 | 291 | 219 | 175 | 146 | 114 |
+> | 32dbc94, the image of the text below: within 40 Mbit/s | 815 | 543 | 407 | 326 | 272 | 166 |
+> | 32dbc94, all 165 | 990 | 660 | 495 | 396 | 330 | 198 |
+>
+> The worst stream within 40 Mbit/s is TimeLapse-aom-ra-1t (14.6 Mbit/s) up to k = 4. Margin (reach / need at k = 4), batch 34 with its reach
+> of 437 MHz: **1.81** within 40 Mbit/s, 1.66 over all, 2.99 on the two YouTube clips. For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
+> where the text below has 2.30, 2.00 and 3.005.
+> A head start of k means that picture p is due (1 + k + p) picture times after the decoder starts. The clocks are `T_tile_busy` less
+> `P_late` (32dbc94 has no `P_late`), without the host's gap between frames; the even-spread row has the gap in. On the same clocks
+> it would read 173 at k = 4. The tools change in batch 35.
+
 The goal is 4K at 60 pictures a second on the chip this RTL describes (2026-12-04). The FPGA card is the test bench:
 it runs whole clips bit-exact and counts the clocks every frame takes. This document says what the budget is, where
 it stands, and what sets it. It replaces the budget of 2026-11-13, which was written in samples a clock at the
