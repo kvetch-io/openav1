@@ -294,18 +294,19 @@ of radius 1 and 2: 3 and 2 in luma (4 clocks a row), 2 and 1 in chroma (5 clocks
 | **as built** | **265 k, 2.153 ns** | **186 k, 2.150 ns** | **637 k** |
 
 - **The numberings of yosys's cells say nothing about the margin:** seven starts in luma and six in chroma gave three slightly different netlists each, all with equal figures.
-- **The slowest path in luma** goes from the counter of radius 2's columns (`i0`) through the choice of the column, five squares and their sum to `k0a`, all in one clock. A version that chose the late line behind the
-  column instead of in front of it had the same path at 2.325 ns (chroma 2.291). If that path has to get shorter, a register behind the choice of the column is the place: 100 flip-flops in luma, 50 in chroma (computed),
-  and radius 2's results a clock later.
+- **The slowest path** of that version went from the counter of radius 2's columns (`i0`, in chroma `late`) through the choice of the column, five squares and their sum to `k0a`, all in one clock. Since the merge into batch 34 the
+  chosen columns come out of registers (100 flip-flops in luma, 50 in chroma). They are filled a clock ahead, from the window's next state, so the schedule and the clocks a line are the same. A plain register behind the choice
+  made every line start a clock later and missed a rate limit (4.48 against 4.47 clocks a line).
 
 **In the whole filter chain of a plane** (`fc_plane` at the decoder's parameters, `tools/chip_check.py`, two numberings with equal figures; before layout):
 
-| | before (9e1b5a3, the same `fc_plane` as bf4390b) | with this filter |
-|---|---:|---:|
-| luma | 969 k, 2.228 ns | 994 k, **2.294 ns** |
-| chroma, each plane | 624 k, 2.241 ns | 606 k, **2.293 ns** |
+| | before (9e1b5a3, the same `fc_plane` as bf4390b) | with this filter (c7f2138) | with the register, on batch 33 (cd35b4b) |
+|---|---:|---:|---:|
+| luma | 969 k, 2.228 ns | 994 k, 2.294 ns | 865 k, **2.189 ns** |
+| chroma, each plane | 624 k, 2.241 ns | 606 k, 2.293 ns | 524 k, **2.132 ns** |
 
-Three planes: 2,217 k before, 2,206 k now. **The filter is now the slowest path of the chain, in both builds,** and 6 ps under the limit of 2.30 ns: the same path into `k0a`, from `i0` in luma and from `late` in chroma. The register named above cuts both.
+Three planes: 2,217 k, 2,206 k and 1,913 k. The last step holds K60-247's stores of 10 bits a sample as well, not measured apart. The filter was the slowest path of the chain in both builds, 6 ps under the limit of 2.30 ns; with the
+register that is the upscaler in luma and the deblock filter in chroma.
 
 **8 and 10 bits only,** as the whole decoder since K60-247: a frame of another depth is refused before it starts.
 
@@ -318,7 +319,7 @@ Three planes: 2,217 k before, 2,206 k now. **The filter is now the slowest path 
 
 The second frame takes 4.2 times fewer clocks and now fits 1/60 s (5.5 M clocks at 330 MHz). Its old time had been predicted at 10.8 M, 4 % too low.
 
-**Planted faults:** 34, one or more for every new counter, buffer and hazard, all caught by the quick benches. Two of them only cost clocks (a fill line paced as a row, the count of fill lines not cleared at a
+**Planted faults:** 38, one or more for every new counter, buffer and hazard (four of them for the register's columns), all caught by the quick benches. Two of them only cost clocks (a fill line paced as a row, the count of fill lines not cleared at a
 column's start): no picture shows them, `lr_rate_luma` does.
 
 **Faults planted by a tool** (`tools/fault_run.py`, single wrong bits in the synthesised netlist), with every suite's catches put together:
@@ -333,22 +334,23 @@ The 14 in the engine: four need values that never occur (`bd` other than 8 or 10
 either way; five flip a register that holds itself, so the bit is wrong every second clock and right in each clock that reads it; two touch bits of the line number that `lr_stream` does not use; one is `fire` in `busy`, which `lr_stream`
 covers with its own push stage.
 
-**Resets.** `lr_stream_reset` puts every plane behind one that a reset of 1 to 5 clocks cut off. Of the ten resets of the self-guided path, taking one out is caught for eight. Two are not caught: the count of clocks to the
-next line (`sg_w`) and the valid bits of the four push stages (`p1` to `p4`). They are **not distinguishable after a soft reset, and needed at power-on**: flip-flops come up with unknown values on a chip, and the simulation starts them at 0.
+**Resets.** `lr_stream_reset` puts every plane behind one that a reset of 1 to 5 clocks cut off. That catches eight of the ten resets of the self-guided path when one is left out. The other two, the count of clocks to the next line
+(`sg_w`) and the valid bits of the four push stages (`p1` to `p4`), are **not distinguishable after a soft reset, and needed at power-on**: flip-flops come up with unknown values on a chip, and the simulation starts them at 0.
 
-**Power-on** was run apart, with random values in every register (20 starts, one picture each):
+**Power-on** has a suite of its own, `lr_stream_poweron`: 40 starts with random values in every register, a reset of one clock, a small plane. Nothing may come out before the plane, its samples must be the model's, and it must take
+the clocks that the same plane takes when it comes again. Starts that fail when one reset is left out, without the RTL's own checks:
 
-| reset left out | wrong starts, first reset of 1 clock | of 3 clocks |
-|---|---:|---:|
-| none (as built) | 0 | 0 |
-| the engine's run flags | 14 | 15 |
-| its row pointers | 16 | 16 |
-| its line queue | 20 | 20 |
-| the four push stages | **1**: a line of the plane before the start leaves the block | 0 |
-| the count of clocks to the next line | 0 | 0 |
+| reset left out | starts wrong, of 40 | what shows |
+|---|---:|---|
+| none | 0 | |
+| the engine's run flags | 20 | samples |
+| its row pointers | 24 | samples |
+| its line queue | 40 | lines of no picture |
+| the line filter's first valid bit | 24 | lines of no picture |
+| the four push stages | 7 | a line of no picture |
+| the count of clocks to the next line | 7 | the plane takes 2 to 7 clocks more |
 
-So the push stages' reset shows even in this small test, as soon as the reset is too short for them to empty themselves. The count was not seen to matter in these starts, whose first picture comes at least eight clocks after the reset;
-that is no proof, and **both resets stay in the RTL.**
+A count left over can only hold lines back, for 15 clocks at most, so no sample shows it. (The valid bits inside `lr_sgr_ab` are not used by the engine; `lr_sgr_ab_unit` tests their resets.)
 
 ## 11. Who uses it
 
