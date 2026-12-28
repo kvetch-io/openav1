@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--gb m=N,..] [--at-defaults] [--keep-netlists] [--out FILE]
+"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--gb m=N,..] [--clock-gates] [--at-defaults] [--keep-netlists] [--out FILE]
 
 The chip clock as a merge check (K60-189, WF-49; rule of 2026-12-05: every changed module gets a block-level
 Nangate45 synthesis before it goes on `next`). For the RTL modules <ref> changes against --base (default: the merge
@@ -253,6 +253,7 @@ def main():
     ap.add_argument('--second', choices=('always', 'if-worse'), default='always', help='when to run the second numbering')
     ap.add_argument('--gb', default='', help='memory reservations in place of the table: fc_top=35,fc_plane=22')
     ap.add_argument('--lib', default='nangate45')
+    ap.add_argument('--clock-gates', action='store_true', help='both sides with chip_synth.sh --clock-gates (figures of their own in the record)')
     ap.add_argument('--at-defaults', action='store_true', help='where dec_host does not elaborate, run the blocks at their default parameters')
     ap.add_argument('--keep-netlists', action='store_true', help='do not delete netlist_rd.v / netlist_rt.v of the runs once their figures are recorded')
     ARGS = a = ap.parse_args()
@@ -267,7 +268,7 @@ def main():
     os.makedirs(CHK, exist_ok=True)
     # checks run side by side: each has its own checkouts, job names and run directories (TAG). Until 2026-12-25 one lock
     # covered a whole check, and four small ones waited 4.5 h without a word behind one that waited for memory (WF-97).
-    say(f"chip check of {a.ref} ({sha}) against {base}, {a.lib}, {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}")
+    say(f"chip check of {a.ref} ({sha}) against {base}, {a.lib}{' with clock gates' if a.clock_gates else ''}, {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}")
     files = [f for f in git('diff', '--name-only', base, sha, '--', 'rtl').split() if f.endswith(('.sv', '.v'))]
     srcs = sources(base) | sources(sha)
     bench = [f for f in files if os.path.basename(f) not in srcs]
@@ -333,6 +334,7 @@ def main():
             where = f" [{len(paths)} x, {paths[0]}]" if paths else ''
             say(f"  {row}{where}: " + (q if p == q else f"{base}: {p} | {sha}: {q}") + (f"   <== {NOT_AT}" if bad else ''))
     rec = record()
+    libkey = a.lib + ('+cg' if a.clock_gates else '')      # the record's lib: gated runs are figures of another flow
     ramq = shutil.which('ramq') or os.path.expanduser('~/ramq/bin/ramq')
     names, broken = {}, {}
 
@@ -345,7 +347,7 @@ def main():
         for m, side, q in dict.fromkeys(todo):
             if (m, side, q) in broken:
                 continue
-            done = runs_of((m, trees[side], a.lib, q))
+            done = runs_of((m, trees[side], libkey, q))
             if len(done) >= k:
                 continue
             wt = checkout(side)
@@ -353,12 +355,12 @@ def main():
             gs = [] if q in (DEFAULTS, '(none)') else [x for g in q.split() for x in ('-G', g)]
             new = []
             for i in range(len(done) + 1, k + 1):
-                run = os.path.join(CHK, f'{v}-{a.lib}-{side}-{TAG}-n{i}')
+                run = os.path.join(CHK, f'{v}-{libkey}-{side}-{TAG}-n{i}')
                 name = f'{a.name_prefix}{v}-{side}-{TAG}-n{i}'
                 start = NUMBERINGS[i - 1]
                 cmd = [ramq, 'run', '-', '--base-gb', str(GB.get(m, GB_UNKNOWN)), '--per-worker-gb', '0', '--max-width', '1',
                        '--label', 'chip-synth', '--name', name, '--detach', '--log', run + '.log', '--',
-                       os.path.join(wt, 'bin', 'chip_synth.sh'), m, '--lib', a.lib, '--no-repair-timing', '--out', run, *gs]
+                       os.path.join(wt, 'bin', 'chip_synth.sh'), m, '--lib', a.lib, '--no-repair-timing', '--out', run, *gs, *(['--clock-gates'] if a.clock_gates else [])]
                 cmd += ['--autoidx', str(start)] if start else []
                 p = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
                 if p.returncode:
@@ -390,14 +392,14 @@ def main():
                 broken[(m, side, q)] = bad
                 say(f"!! {bad}")
                 continue
-            r = {'module': m, 'rtl_tree': trees[side], 'commit': side, 'lib': a.lib, **fig, 'run': ' '.join(runs),
+            r = {'module': m, 'rtl_tree': trees[side], 'commit': side, 'lib': libkey, **fig, 'run': ' '.join(runs),
                  'written': f'{datetime.datetime.now().astimezone():%Y-%m-%d %H:%M}', 'params': q}
             head = not os.path.exists(REC)
             with open(REC, 'a') as f:
                 if head:
                     f.write('\t'.join(FIELDS) + '\n')
                 f.write('\t'.join(r[x] for x in FIELDS) + '\n')
-            rec[(m, trees[side], a.lib, q)] = r
+            rec[(m, trees[side], libkey, q)] = r
             if not a.keep_netlists:
                 drop_netlists(run for _, run in new)
 
@@ -407,7 +409,7 @@ def main():
     if a.second == 'if-worse':
         again = []
         for row, m, use, _ in plan:
-            b, n = (rec.get((m, trees[x], a.lib, use.get(x))) for x in (base, sha))
+            b, n = (rec.get((m, trees[x], libkey, use.get(x))) for x in (base, sha))
             if b and n:
                 bn, nn = (float(x['needed_each'].split('/')[0]) for x in (b, n))
                 if nn > bn * (1 + WORSE) or float(n['nand2_k']) > float(b['nand2_k']) * (1 + WORSE):
@@ -422,7 +424,7 @@ def main():
     ns = lambda x: f"{x['needed_ns']} " + (f"({x['needed_each'].replace('/', ' / ')})" if '/' in x['needed_each'] else '(one numbering)')
     slower = []
     for m, mod, use, bad in plan:
-        b, n = (rec.get((mod, trees[s], a.lib, use.get(s))) for s in (base, sha))
+        b, n = (rec.get((mod, trees[s], libkey, use.get(s))) for s in (base, sha))
         if any((mod, s, use.get(s)) in broken for s in (base, sha)):
             say(f"| {m} | {ns(b) if b else '?'} | {ns(n) if n else '?'} | | | | | FAILED, no verdict |")
             continue

@@ -13,7 +13,11 @@
 #   --min-bits  arrays of at least this many bits are taken out as memory macros (default 1024); smaller ones are flip-flops
 #   --async-macros       arrays read asynchronously (the FPGA's LUT RAM) become macros too, as if the RTL read them
 #               synchronously; without it they are flip-flops and read muxes (the RTL as written)
-#   --out       default ~/chip/<target>-<lib>-<commit>[-am]
+#   --clock-gates  nangate45: the flip-flops of an enable get their clock through CLKGATE_X1 cells (yosys clockgate, from GATE_MIN
+#               flip-flops on, then synth/chip/chip_gates.cc: at most GATE_MAX a gate) instead of a hold mux each; off by
+#               default (K60-283, docs/chip-power.md). gates.tsv: per module flip-flops, gated ones, enables, gates;
+#               sta_gates.txt: the slack of every gate's enable
+#   --out       default ~/chip/<target>-<lib>-<commit>[-am][-cg]
 #   --autoidx N  yosys numbers its cells from N on. The logic is the same, the mapping is not: the cells' names order them,
 #               and the needed ns of one block moves by several percent (K60-221; tools/chip_check.py runs two numberings)
 #   --from      start at a later stage of an earlier run in the same --out: repair (OpenROAD), sta (OpenSTA) or
@@ -68,11 +72,11 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; retarget=0; macroum2=; autoidx=; td=1; tdopts=; keep=; gparams=()
+target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=0; retarget=0; macroum2=; autoidx=; td=1; tdopts=; keep=; gparams=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --out) out=$2; shift 2;;
-    --autoidx) autoidx=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
+    --autoidx) autoidx=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --clock-gates) gates=1; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
   esac
@@ -119,7 +123,11 @@ case "$lib" in
 esac
 for f in $libs $techlef $sclef; do [ -f "$f" ] || { echo "chip_synth.sh: no $f (see docs/chip-figures.md, 'Libraries')" >&2; exit 1; }; done
 sha=$(git -C "$root" rev-parse --short HEAD)$(git -C "$root" diff --quiet HEAD -- rtl || echo -dirty)
-: "${out:=$HOME/chip/$target-$lib-$sha$am}"
+: "${out:=$HOME/chip/$target-$lib-$sha$am$([ $gates = 0 ] || echo -cg)}"
+# clock gates: none under 8 flip-flops (docs/chip-power.md: at a high duty a gate pays from about 7 on); at most 32 behind one:
+# CLKGATE_X1 may drive 60.7 fF, 32 clock pins are 30 fF and the other half is for their wire
+GATE_CELL=CLKGATE_X1; GATE_MIN=8; GATE_MAX=32
+[ $gates = 0 ] || [ "$lib" = nangate45 ] || { echo "chip_synth.sh: --clock-gates is for nangate45 only" >&2; exit 2; }
 if [ -n "${mshape:-}" ]; then
   [ "$lib" = nangate45 ] || { echo "chip_synth.sh: --macro-shape is fitted for nangate45 only" >&2; exit 2; }
   [ -z "$macroum2" ] || { echo "chip_synth.sh: --macro-shape or --macro-um2, not both" >&2; exit 2; }
@@ -167,6 +175,8 @@ if [ "$from" = synth ]; then
     mkdir -p "$(dirname "$plug")"
     g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$plug" "$root/synth/chip/chip_mems.cc"
   fi
+  gplug=$HOME/chip/build/chip_gates-$(sha1sum "$root/synth/chip/chip_gates.cc" | cut -c1-8).so
+  if [ $gates = 1 ] && [ ! -f "$gplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$gplug.$$" "$root/synth/chip/chip_gates.cc"; mv "$gplug.$$" "$gplug"; fi
   lflags=; for f in $ulibs; do lflags="$lflags -liberty $f"; done
   duflags=; for d in $dontuse; do duflags="$duflags -dont_use $d"; done
   # ABC's script: mapping for delay, then fanout buffering and gate sizing ({D} = the clock; yosys does not fill
@@ -217,6 +227,19 @@ if [ "$from" = synth ]; then
     echo "opt_clean"
     echo "chip_mems -min_bits $minbits${am:+ -async_macros} -report $out/mems.tsv"
     echo "synth -top $top -extra-map +/choices/kogge-stone.v -run fine:check -noabc"
+    if [ $gates = 1 ]; then
+      # not the clk2x flip-flops: fm_edge_flops.py knows those that load at the clk-aligned edge by their hold muxes (WF-84). They get
+      # theirs here, as dfflibmap would give them (clockgate passes over a module that is not selected whole, without a word)
+      echo "plugin -i $gplug"
+      echo "select -set x2 w:clk2x %co1:+[C]"
+      echo "dfflegalize -cell \$_DFF_P_ x @x2"
+      echo "techmap -map $root/synth/chip/gate_sdffe.v"
+      echo "opt_expr"
+      echo "opt_merge"
+      echo "opt_clean"
+      echo "clockgate$lflags -min_net_size $GATE_MIN"
+      echo "chip_gates -cell $GATE_CELL CK GCK -max $GATE_MAX -report $out/gates.tsv"
+    fi
     echo "dfflibmap$lflags$duflags"
     echo "abc -D $clock -constr $out/abc.constr -script $out/abc.script$lflags$duflags"
     echo "opt_clean -purge"
@@ -235,6 +258,7 @@ if [ "$from" = synth ]; then
     echo "lef $techlef $sclef"
     echo "dont_use $dontuse"
     echo "abc_constr driver $driver load $load"
+    [ $gates = 0 ] || echo "clock_gates $GATE_CELL min $GATE_MIN max $GATE_MAX"
     echo "macro_model clk_to_q_ns $c2q setup_ns $setup"
     echo "yosys $("$tc/yosys" -V)"
   } > "$out/config.txt"
