@@ -22,6 +22,14 @@ NUM = r"(?<![A-Za-z0-9_.])-?\d+(?:\.\d+)?(?![A-Za-z_0-9])"
 SHOW, LINES = {}, collections.Counter()                 # a counter's text; the lines it was in, both runs together
 
 
+def first_dict(s):
+    """The first complete {...} of s; ValueError when there is none."""
+    for m in re.finditer(r"\}", s):
+        try: return ast.literal_eval(s[:m.end()])
+        except (SyntaxError, ValueError): pass
+    raise ValueError(s)
+
+
 def whole(text):
     """The log's lines, each in one piece: the simulator's and the bench's output share a file, and a line of the one often stands in the middle of the other's, its end after some more of them."""
     head = ""
@@ -37,9 +45,9 @@ def whole(text):
 def counters(log):
     c = collections.Counter()
     for l in whole(log.read_text(errors="replace")):
-        if m := re.search(r"\bOK: (\{.*\})", l):
+        if m := re.search(r"\bOK: (\{.*\})", l):                # the line may go on behind the first {...} ("}, warp {...}")
             try:
-                d = ast.literal_eval(m[1])
+                d = first_dict(m[1])
             except (ValueError, SyntaxError):
                 continue
             if isinstance(d, dict):
