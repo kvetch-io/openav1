@@ -9,7 +9,7 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 |---|---|
 | `batch.sh status \| add <ref>... \| nightly [CHG-n,..] \| stop-nightly "<why>" \| images <tag> [CHG-n,..] [--card u200\|u250] [--tpe 1\|2] [--mhz N] \| land` | the batch workflow on the integration branch `next` (below): put changes on next, one nightly and one image for the batch, main moves when the nightly passed |
 | `nightly_run.sh <worktree> <tag> [VAR=value ...]` | one run of `tools/nightly.sh` with its ticket (every nightly goes through this); it compiles the whole decoder once first (`tools/compile_check.sh`) and starts no suite if that fails |
-| `nightly_main.sh` | the cron nightly on `origin/main` |
+| `nightly_main.sh` | the cron nightly on `origin/main`, through `ramq` (kind `sim`, 24 to 8 simulators wide; it waits when there is no room for 8) |
 | `gate.sh` | the gate rung: the whole decoder's netlist under Verilator against eight recorded shards; its result, an abort too, is a line in `~/logs/gate-runs.log`, which the Pi's watcher reads |
 | `gate_record.sh <worktree> <gate dir> <build tag> <shard> <in> <out> [VAR=value ...]` | one recorded shard of the gate rung (gate.sh runs them side by side through `ramq`) |
 | `blk_gate.sh <block> <test env...>` | netlist replay of one block; its result goes to `~/logs/gate-runs.log` too |
