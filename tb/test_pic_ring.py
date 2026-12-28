@@ -5,7 +5,8 @@ flushed at random. Every read is compared two clocks later, a clock without one 
   reset     segments and reads of the clocks around a reset are dropped, what was written before is still there
   clash     a slot read and written in one clock (rule broken on purpose, +ring_clash_go): the read must come back wrong. Without that
             plusarg the same clock must end the simulation (RING_FATAL=1, the suite pic_ring_fatal)
-Env: PR_N clocks (default 30000), PR_SEED, FBX, FBY, FRAME_WIN2, SB128 (tb/runner.py), PR_SB128 the stream's superblock size."""
+Env: PR_N clocks (default 30000), PR_SEED, FBX, FBY, FRAME_WIN2, SB128 (tb/runner.py), PR_SB128 the stream's superblock size
+(2: another one in every picture, as a new sequence header may bring it; SB128=1 builds)."""
 import os
 import random
 import cocotb
@@ -14,23 +15,23 @@ from cocotb.triggers import ReadOnly, RisingEdge, Timer
 from px import PW
 
 FBX = int(os.environ.get("FBX", "9")); FBY = int(os.environ.get("FBY", "10"))
-WIN = int(os.environ.get("FRAME_WIN2", "3")); BIG = int(os.environ.get("PR_SB128", os.environ.get("SB128", "0")))
+WIN = int(os.environ.get("FRAME_WIN2", "3")); SIZES = int(os.environ.get("PR_SB128", os.environ.get("SB128", "0")))
 G = 4 * PW
 
 
 @cocotb.test()
 async def pic_ring_vs_picture(dut):
     rng = random.Random(int(os.environ.get("PR_SEED", "1")))
-    cw = FBX - 2; rows = (1 << FBY) >> (7 if BIG else 6); win = WIN or rows
-    lines = lambda p: (128 if BIG else 64) >> (p > 0)
+    big = SIZES != 0; cw = FBX - 2; rows = (1 << FBY) >> (7 if big else 6); win = WIN or rows
+    lines = lambda p: (128 if big else 64) >> (p > 0)
     rtl = hasattr(dut, "n_rd")                               # the netlist of a fault run has no noise and no clash check
     pic = {}                                                  # (plane, line, group) -> (samples, the clock it was sent in)
     known = [[[] for _ in range(rows)] for _ in range(3)]     # pairs of groups whose two groups are written, by plane and row
-    st = dict(reads=0, writes=0, both=0, same_plane=0, neighbours=0, idle=0, frames=0, clash=0, wraps=0)
+    st = dict(reads=0, writes=0, both=0, same_plane=0, neighbours=0, idle=0, frames=0, frames_64=0, clash=0, wraps=0)
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("y0", "in_valid", "in_line", "in_n4", "in_col", "in_y", "rd_re", "rd_plane", "rd_x", "rd_y"):
         getattr(dut, s).value = 0
-    dut.sb128.value = BIG; dut.rst.value = 1
+    dut.sb128.value = big; dut.rst.value = 1
     for _ in range(3):
         await RisingEdge(dut.clk)
     await Timer(1, "ns"); dut.rst.value = 0
@@ -73,7 +74,9 @@ async def pic_ring_vs_picture(dut):
         if flushed < released and rng.random() < 0.01:
             flushed += 1; st["wraps"] += flushed > win
         if flushed == rows:
-            flushed = released = 0; pic.clear(); st["frames"] += 1
+            flushed = released = 0; pic.clear(); st["frames"] += 1; st["frames_64"] += not big
+            if SIZES == 2:
+                big = not big; dut.sb128.value = big; rows = (1 << FBY) >> (7 if big else 6); win = WIN or rows
             known = [[[] for _ in range(rows)] for _ in range(3)]
         # ---- the chain
         segs = []
@@ -114,6 +117,7 @@ async def pic_ring_vs_picture(dut):
     write([]); await RisingEdge(dut.clk); await RisingEdge(dut.clk); await Timer(1, "ns")
     dut.rst.value = 1; write([b]); read((0, 5, 1)); await RisingEdge(dut.clk); await Timer(1, "ns")
     write([b]); await RisingEdge(dut.clk); await Timer(1, "ns")
+    assert not int(dut.busy.value), "busy in a reset"
     dut.rst.value = 0; write([]); read(None)
     for _ in range(3):
         await RisingEdge(dut.clk)

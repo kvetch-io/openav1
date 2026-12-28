@@ -77,8 +77,8 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | ev_store | 300 | 291 of 300 | 294 | 5 | 0 | 1 | 0 | 2 min |
 | tile_fetch | 398 | 349 of 398 | 369 | 21 | 1 | 1 | 6 | 40 min |
 | rf_axi_mux | 299 | 276 of 299 | 290 | 3 | 0 | 6 | 0 | 5 min |
-| pic_ring | 200 | new, 159 | 162 | 14 | 21 | 3 | 0 | 4 min |
-| all | 7991 | | 7316 | 394 | 50 | 153 | 78 | 332 min |
+| pic_ring | 199 | 171 of 199 | 175 | 8 | 0 | 10 | 6 | 20 min |
+| all | 7990 | | 7329 | 388 | 29 | 160 | 84 | 348 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
 "Before" is the bench as it was on 2026-12-26 with an earlier draw of faults for some blocks, so compare it roughly; for pic_flush it is the bench in batch 32.
@@ -91,8 +91,8 @@ The five arithmetic blocks (cfl to itx_unr) are built as the decoder builds them
 
 No run showed a bug in the RTL. What the benches did not look at before, by block:
 
-- **pic_ring**: `busy`. The visible ones left are, read one by one but not proven: `rd_data` in a clock nobody reads for, and address bits
-  exchanged for writes and reads alike.
+- **pic_ring**: `busy`, also in a reset; and rows of 64 lines in the slots of 128, which the decoder's build has when the stream is so. The
+  superblock size now changes with every picture (`PR_SB128=2`). The misses of the first run are read below, one by one.
 - **fc_out** (gone since K60-265): positions of the output bursts, `busy`, the exact clock of the hold, the overflow flag, reset in the middle.
 - **pic_flush**: the `beats` counter, `busy` and `pending` while rows are in hand, address bits 12 to 27 and carries into them,
   pictures wider than 420 or higher than 150 samples, some lengths of a line's last beat (21 bytes among them), the number of bursts.
@@ -288,3 +288,30 @@ Not in the nightly: a block that did not change gives the same answer every nigh
 
 A block without a bench of its own is better given a small one than run through the whole decoder, where every fault costs a
 decoder simulation: the three new benches take seconds, and their fault runs one to four minutes.
+
+## pic_ring: the misses of the first run, each one (K60-284, 2026-12-28)
+
+The first run (200 faults, seed 1, slots of 64 lines) had 38 misses: 14 proven harmless, 21 "visible", 3 "unseen". It had no
+`tb/faults/pic_ring.v`, so "visible" meant any difference on `rd_data`, also in a clock nobody reads for. Now that file says what a right
+picture is: any one place of the picture, once written and until its slot is taken by another row, is read back as written. Asked
+that, the solver finds **no difference in 10 clocks** for 21 of the 24 (6 clocks for number 194) and proves two (94, 163) harmless. 10 clocks are no proof, so
+each was also read in the netlist. **None can give a wrong picture:**
+
+| fault | what it does | why no picture changes |
+|---|---|---|
+| 5, 18, 98, 109, 131, 181, 185 | `c_a` of one slot: an address bit is flipped by another one | writes and reads of the slot share the address register, and the flip is one-to-one: every word has a place of its own, only another one |
+| 21, 130 | `c_a`'s input: a bit inverted | the same |
+| 35, 186 | `c_a`'s input: a bit flipped by another one | the same |
+| 108 | `r_v1` stuck at 1 | the plane and slot of the last read are copied again in clocks without a read; after a read they are what they should be |
+| 112 | the input of `r_v1` stuck at 1 | the same |
+| 80 | `r_s1` loses a bit while it holds | it is used one clock after it is loaded, and never later |
+| 30 | `c_a` loses bit 6 while it holds | the same: an enable comes only in the clock after a load |
+| 61 | `c_a` loads in every clock | in the extra clocks no memory is enabled |
+| 64, 69, 189 | a luma slot (64, 189) or the even bank of a chroma slot (69) is read in clocks without a request | the word asked for has been taken by then; the write enable is a signal of its own. With 189 a segment sent in the clock before a reset is still written: after a reset the decoder starts a new picture |
+| 194 | a slot reads for every plane's and every clock's address | its output counts only when plane and slot were asked for, and a write still goes first |
+| 12, 57 | the read register of one memory changes a bit when that memory is written | its word was taken one clock after the read; the write comes later |
+| 94, 163 | the read of plane 3 shows plane 2 (94) or plane 1 (163) | there is no plane 3 (proven) |
+
+The run in the table above is with slots of 128 lines, as in the decoder: each luma slot is then two memories a bank, and the logic that chooses
+between them is in the netlist for the first time. It had 4 "visible" (79, 161, 171: rows of 64 lines; 146: `busy` in a reset); the bench now catches
+all four. Of its 16 without a proof, 6, 10, 12, 19, 40, 41, 62, 81, 90, 126, 132, 134, 164, 172, 174 and 194 are of the same kinds as above.

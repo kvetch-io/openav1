@@ -208,8 +208,8 @@ run cdef_row_unit      OK_NEED=changed:9000,pri0:75,sec0:500 python tb/runner.py
 run cdef_row_4         OK_NEED=changed:17000,pri0:80,sec0:500 CR_N=4 python tb/runner.py cdef_row   # the 4-lane build (4:2:0 chroma lines)
 run fc_rstore_unit     OK_NEED=wide_with_lane:180,rc_killed:5000 python tb/runner.py fc_rstore        # the chain's row store (block-organised mirror of reconstruction's writes) vs a plain picture: lane writes, the ring, three readers
 # the final picture's ring of single-port memories (rtl/pic_ring.sv, K60-265) under random writes and reads that keep its three rules: rows of 64 lines (512
-# wide), of 128, of 64 in slots of 128, the 4K size, a whole picture. _fatal: one clock that breaks the rules must end the simulation, in the RTL's own words
-for c in "64 FBX=9 FBY=10 SB128=0" "128 FBX=11 FBY=11 SB128=1" "64in128 FBX=10 FBY=10 SB128=1 PR_SB128=0" "4k FBX=12 FBY=12 SB128=1" "whole FBX=9 FBY=9 FRAME_WIN2=0"; do
+# wide), of 128, of 64 in slots of 128, both in turn (mixed), the 4K size, a whole picture. _fatal: one clock that breaks the rules must end the simulation, in the RTL's own words
+for c in "64 FBX=9 FBY=10 SB128=0" "128 FBX=11 FBY=11 SB128=1" "64in128 FBX=10 FBY=10 SB128=1 PR_SB128=0" "mixed FBX=9 FBY=9 SB128=1 PR_SB128=2" "4k FBX=12 FBY=12 SB128=1" "whole FBX=9 FBY=9 FRAME_WIN2=0"; do
   run pic_ring_${c%% *} OK_NEED=reads:5000,both:4000,same_plane:3000,frames:4,clash:60 TS_PLUSARGS=+ring_clash_go TS_BUILD_TAG=pr_${c%% *} ${c#* } python tb/runner.py pic_ring
 done
 run pic_ring_fatal     RING_FATAL=1 PR_N=300 TS_BUILD_TAG=pr_fatal L=logs/pic-ring-fatal.txt bash -c 'python tb/runner.py pic_ring > $L 2>&1; rc=$?; grep -q "RING_FATAL: the clash comes now" $L && grep -q "read (line .*) and written (line .*) in one clock: one port is not enough" $L && ! grep -q "NO STOP" $L && [ $rc != 0 ] && echo "OK: {stopped: 1}"'
