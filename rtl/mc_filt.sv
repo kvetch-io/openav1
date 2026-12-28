@@ -472,20 +472,30 @@ module mc_filt
     logic [6:0]  v_row;  logic [4:0] v_grp;              // unscaled: the output row and group of the strip row and group being read
     assign v_row = v_warp ? {1'b0, v_by, 3'(vk - v_r0)} : vk - v_r0;
     assign v_grp = v_warp ? {1'b0, v_bx, 1'b0} : vg;
+    // the memories are read when a pass issues a read (h0_v, v0_v are set in that clock) and at no other time (K60-283)
+    logic        prd_re, srd_re;
+    assign prd_re = (hst == H_RUN4 && h_go) || hst == H_RUNS;
+    assign srd_re = (vst == V_RUN4 || vst == V_RUNS) && !f_stall;
     // one memory a lane: the patch (written by the patch port), the strip (the last two lanes at the address before:
     // the horizontal pass completes two groups of the quad / octet before with every one it reads)
     for (genvar gl = 0; gl < NP; gl++) begin : g_patch
         logic [4*PW-1:0] mem [0:PATCH_QN-1];
         always_ff @(posedge clk) begin
             if (patch_lwe[gl]) mem[patch_waddr] <= patch_ld[gl];
-            prl_q[gl] <= mem[prd_al[gl]];
+            if (prd_re) prl_q[gl] <= mem[prd_al[gl]];
+`ifdef HELD_JUNK
+            else prl_q[gl] <= (4*PW)'({2{$urandom}});
+`endif
         end
     end
     for (genvar gl = 0; gl < NS; gl++) begin : g_strip
         logic [63:0] mem [0:2*STRIP_LQ-1];
         always_ff @(posedge clk) begin
             if (sw_we[gl]) mem[(gl < NS - 2) ? swr_a01 : swr_a23] <= sw_d[gl];
-            so_q[gl] <= mem[srd_addr];
+            if (srd_re && (NS != 8 || (gl >= 4) == vg[2])) so_q[gl] <= mem[srd_addr];     // (of an octet the half that is used)
+`ifdef HELD_JUNK
+            else so_q[gl] <= {2{$urandom}};
+`endif
         end
     end
     // the quad the vertical pass reads: the four lanes, or (HW8) the half of the octet that vg[2] named with the read
@@ -507,7 +517,12 @@ module mc_filt
         if (pk_we[1]) pred_m1[pwr_addr] <= pk_d[1];
         if (pk_we[2]) pred_m2[pwr_addr] <= pk_d[2];
         if (pk_we[3]) pred_m3[pwr_addr] <= pk_d[3];
-        pl_q[0] <= pred_m0[pdr_addr]; pl_q[1] <= pred_m1[pdr_addr]; pl_q[2] <= pred_m2[pdr_addr]; pl_q[3] <= pred_m3[pdr_addr];
+        if (srd_re && v_mode >= 3'd2) begin
+            pl_q[0] <= pred_m0[pdr_addr]; pl_q[1] <= pred_m1[pdr_addr]; pl_q[2] <= pred_m2[pdr_addr]; pl_q[3] <= pred_m3[pdr_addr];
+        end
+`ifdef HELD_JUNK
+        else for (int j = 0; j < 4; j++) pl_q[j] <= 68'({3{$urandom}});
+`endif
         pdr_ls <= vg[1:0];
         // clocked for the words of a read only, by the read's tags (h0, v0): the pass that uses them, the lane sets that exist (K60-283)
         if (h0_v && h0_rd && !h0_q) prd_q1 <= prd_q;

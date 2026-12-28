@@ -9,7 +9,8 @@ MC_SCALED (default 0.4) of the units. Env: MC_ITERS (default 200), MC_SEED.
 
 HW8=1 (the build parameter, tb/runner.py): the patch port takes up to eight words a cycle; the writers here then
 deliver octets, quads from a word that is a multiple of 4 and single words, and the chased writer whole octets.
-MC_TRACE=1: a digest of the output ports clock by clock in each test's last line (tb/port_trace.py).
+MC_TRACE=1: a digest of the output ports clock by clock in each test's last line (tb/port_trace.py); MC_TRACE=valid: of the
+outputs under their valid only.
 """
 import os
 import random
@@ -31,7 +32,19 @@ OUT_PORTS = ["busy", "h_ready", "done", "done_tag", "v_active", "perf_flags", "h
 
 
 def port_trace(dut):
-    return PortTrace(dut, OUT_PORTS) if os.environ.get("MC_TRACE") else None
+    return PortTrace(dut, OUT_PORTS, valid_view if os.environ["MC_TRACE"] == "valid" else None) if os.environ.get("MC_TRACE") else None
+
+
+def valid_view(v):
+    """the outputs that mean something: a word under its valid, of a wide entry the words it has, of out_pair this list's sums (the
+    parked half is for the pair runs only, which the bench compares with the model)"""
+    r = [v[n] for n in OUT_PORTS[:10]] + [v["out_valid_b"], v["out_wide"]]
+    if v["out_valid"]:
+        sums = [v["out_pair"] >> (17 * 4) & ((1 << 68) - 1)]
+        r += [v["out_tag"], v["out_x"], v["out_y"], v["out_mask"], v["out_n"] if v["out_wide"] else 0, v["out_pix4"], *sums]
+        r += [v["out_pix4_b"] if v["out_valid_b"] else 0]
+        r += [v["out_pix16"] & ((1 << (4 * PW * (v["out_n"] + 1))) - 1) if v["out_wide"] else 0]
+    return r
 
 
 def trace_line(tr):

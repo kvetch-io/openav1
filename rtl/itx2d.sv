@@ -123,6 +123,7 @@ module itx2d #(
 
     // residual read port: a row, from the THIRD clock after the one done is high in (K60-218: the last column is stored in the
     // clock after done, and lands in the one after that)
+    input  logic          res_re = 1'b1,  // the residual is read in this clock (K60-283); without it res_data16 is not the residual
     input  logic [5:0]    res_row,
     // A run of 16 columns of row res_row (K60-139), for a residual add that walks the picture in aligned runs of
     // 16 samples: lane m is column c = res_off + m of the block (res_off: the run's first sample minus the block's,
@@ -197,6 +198,7 @@ module itx2d #(
     localparam int MWD = MA + MB;                          // a word: {B, A}
     typedef logic [MA-1:0] vec_t [32];
     logic [31:0]    tm_we_a, tm_we_b;
+    logic           tm_re;                              // a pass reads a vector in this clock (K60-283)
     logic [4:0]     tm_waddr, tm_raddr [32];             // only rows are written: one address
     logic [MWD-1:0] tm_wdata [32], tm_q [32];
     genvar gb;
@@ -213,7 +215,10 @@ module itx2d #(
             assign bwe = {{MB{tm_we_b[gb]}}, {MA{tm_we_a[gb]}}};
             always_ff @(posedge clk) begin
                 for (int k = 0; k < MWD; k++) if (bwe[k]) mem[tm_waddr][k] <= tm_wdata[gb][k];
-                q <= mem[tm_raddr[gb]];
+                if (tm_re) q <= mem[tm_raddr[gb]];
+`ifdef HELD_JUNK
+                else q <= MWD'({2{$urandom}});
+`endif
             end
         end
     endgenerate
@@ -322,7 +327,10 @@ module itx2d #(
             assign rs_q[gb] = q;
             always_ff @(posedge clk) begin
                 if (wr_all_r && (wr_col_r || wr_flat_r)) mem[rs_waddr[gb]] <= rs_wdata[gb];
-                q <= mem[rs_raddr[gb]];
+                if (res_re) q <= mem[rs_raddr[gb]];
+`ifdef HELD_JUNK
+                else q <= RWD'({3{$urandom}});
+`endif
             end
         end
     endgenerate
@@ -619,6 +627,7 @@ module itx2d #(
     // read port select (in S_ENG always the next vector to load: a read has no effect until ldp_v shifts it in)
     always_comb begin
         rd_col = col; rd_s = ri[5:0];
+        tm_re = (state == S_STRM && ri < real_cnt) || state == S_ENG || (fl && fcnt == 3'd0);
         if (state == S_ENG) rd_s = l_idx[5:0];
         else if (fl) begin rd_col = 1'b0; rd_s = 6'd0; end
     end

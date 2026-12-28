@@ -1811,11 +1811,12 @@ module recon_top
 
     // ================================================================ sub-blocks
     // itx2d
+    logic res_re;                                       // the residual is read: a run read back, or one of an intra block with coefficients (K60-283)
     logic itx_we, itx_clr, itx_start, itx_done; logic [9:0] itx_addr; logic [TW-1:0] itx_data; logic [5:0] res_row;
     logic signed [7:0] res_off; logic [16*TW-1:0] res_data16; logic [15:0] res_be16;   // the residual of a run of 16 picture samples (K60-139)
     itx2d #(.TW(TW), .NLANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL)) u_itx (.clk, .rst, .coef_clr(itx_clr), .coef_we(itx_we), .coef_addr(itx_addr), .coef_data(itx_data),
                             .start(itx_start), .tx_sz(xt.txsz), .tx_type(xt.lossless ? 4'd0 : xt.txtype), .bit_depth(hdr.bit_depth), .lossless(xt.lossless),
-                            .busy(), .done(itx_done), .coef_buf(x_buf), .res_buf(a_buf), .res_row,
+                            .busy(), .done(itx_done), .coef_buf(x_buf), .res_buf(a_buf), .res_re, .res_row,
                             .res_off, .res_flip(flip_lr), .res_tw(tw_px), .res_data16, .res_be16);
     // ipred
     logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [PW-1:0] edge_data; logic [4*PW-1:0] edge_data4; logic [16*PW-1:0] ip_pix16; logic [15:0] ip_be16; logic [5:0] ip_ox, ip_oy; logic [PW-1:0] ip_dc;
@@ -2401,6 +2402,7 @@ module recon_top
         end
         itx_we = 1'b0; itx_addr = 10'd0; itx_data = '0;
         cl_lwe = cq2_v;                                   // a CfL luma run lands two cycles after its read
+        res_re = p2_valid || (dir_ov && t_dir && !tx_none);
         res_row = p2ci[5:0]; res_off = p2_ro;   // residual of the run whose prediction lands this cycle (two-cycle read)
         if (dir_ov) begin                       // or of the run that leaves the predictor or CfL
             res_row = flip_ud ? 6'(7'(th_px - 7'd1) - 7'(dir_y)) : dir_y;
