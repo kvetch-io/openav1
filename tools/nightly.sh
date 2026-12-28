@@ -219,6 +219,13 @@ run lr_wiener_chroma   OK_NEED=changed:2700,extreme:160,stripe_edge:40 LW_CHROMA
 run lr_sgr_ab_unit     OK_NEED=a2_1:3900,a2_256:2600,p_floor:1100 python tb/runner.py lr_sgr_ab        # a2 / b2 of a self-guided box position vs lr_model (20,000 fuzzed boxes)
 run lr_stage_unit      OK_NEED=units_w:95,units_s:70,units_n:35,end_below_stripe:20 LS_ITERS=46 LS_SEED=2364 python tb/runner.py lr_stage_tb_top test_lr_stream   # the same stage with its boundary line store (lr_bstore) fed the deblock stage's blocks
 run lr_stream_unit     OK_NEED=units_w:70,units_s:60,units_n:30,odd_w:40,odd_h:80,end_below_stripe:1 LS_ITERS=40 LS_SEED=2266 python tb/runner.py lr_stream   # the streaming restoration stage (Wiener, self-guided and no-restoration units) vs lr_model on made-up pictures: stripes, units, borders, bands
+run lr_stream_edge     LS_EDGE=1 LS_TYPES=s LS_ITERS=40 LS_SEED=11 python tb/runner.py lr_stream   # self-guided units on black, white, checkerboards and halves: every parameter set, weights at the ends of their ranges
+run lr_stream_hold     LS_HOLD=0.02 LS_SEED=7 LS_ITERS=40 python tb/runner.py lr_stream   # the taker's out_hold at random: nothing lost, at most OUT_SLACK lines after it
+run lr_stream_reset    LS_RESET=1 LS_TYPES=nwsss LS_SEED=21 LS_ITERS=30 python tb/runner.py lr_stream   # every plane behind one that a reset of 1 to 5 clocks cut off
+run lr_stream_chroma   LR_CHROMA=1 LS_FMT=420 LS_HOLD=0.01 LS_SEED=5 LS_ITERS=40 python tb/runner.py lr_stream   # the 4:2:0 chroma planes' build (SUB = 1: four samples a segment, 5 clocks a row)
+run lr_stream_c444     LR_CHROMA=2 LS_SEED=9 LS_ITERS=40 python tb/runner.py lr_stream   # the chroma build that takes every format (LUMA = 0, SUB = 0)
+run lr_rate_luma       python tb/runner.py lr_stream test_lr_rate   # clocks a line by kind of unit, with limits (K60-32)
+run lr_rate_chroma     LR_CHROMA=1 python tb/runner.py lr_stream test_lr_rate
 run lf_filt_unit       OK_NEED=luma14:900,luma8:1100,chroma6:900,narrow_hev:2000 python tb/runner.py lf_filt          # the deblocking sample filter of the streaming chain vs lf_model (one line across an edge)
 run lf_filt_pipe       OK_NEED=luma14:900,luma8:1100,chroma6:900,narrow_hev:2000 LFF_PIPE=1 python tb/runner.py lf_filt   # the same filter in its two-stage form (PIPE = 1): outputs from the stage registers alone
 run lf_stream_unit     OK_NEED=filtered:100000,param_sets:32 TS_SEEDS=2,3,7,8,9,10,212,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_stream   # the streaming deblock stage vs lf_model, band by band (seeds 7, 20, 47, 70: samples that depend on the last column's vertical edge)

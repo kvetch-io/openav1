@@ -308,26 +308,13 @@ Plan for the stage around them (the luma part is built as described):
 - Synthesis (out of context, 10 ns, 1024 segment columns): 3.4 ns of slack, 3,106 LUTs, 2,005 registers, 126 DSP
   blocks, 35.5 block RAM tiles (30 of them the carried lines; half would do for 4K luma's 480 columns). The worst
   path is the carried lines' memory into the vertical pass's multipliers.
-- Self-guided units, correct but slow (`rtl/lr_sgr_ab.sv`, `rtl/lr_sgr_f.sv`, the arithmetic lifted from `lr_top`):
-  the same pushes of lines, but a line's 14 samples go to a sequential engine and the column waits for it. The
-  engine keeps the last six lines, walks the 14 sample columns (the column sums of both radii a clock), slides the
-  box sums over them and sends the ten box positions of the line through two `lr_sgr_ab` (a2 and b2, one per
-  pass); `lr_sgr_f` then gives the line three above the newest from three rows of a2 / b2. Between bands a
-  self-guided column carries its six newest source lines in place of the Wiener intermediates and pushes them
-  again at the column's start to rebuild the rows. Suite `lr_sgr_ab_unit` (20,000 fuzzed boxes against the model's
-  arithmetic); `lr_stream_unit` now draws all three unit types (124 self-guided units in its 40 pictures).
-  - Rate, same 960-wide pictures: 30.8 clocks a line with every unit self-guided, against 1.37 with every unit
-    Wiener. That is about 0.2 samples a clock: fine for being correct, far from 4K60. No YouTube sample uses
-    restoration at all, and the encoders that use it at 4K choose Wiener or (rav1e) a mix
-    (`docs/4k60-budget.md`), so the fast version waits until a stream needs it. The way there is known: the box
-    sums are already running sums, so ten box positions a clock instead of one is more multipliers, not a new
-    design.
-  - Synthesis with the self-guided path (out of context, 10 ns): 3.4 ns of slack (unchanged, still the carried
-    lines into the vertical pass), 11,339 LUTs, 6,453 registers, 183 DSP blocks, 42 block RAM tiles.
-  - 50 deliberate faults across the stage and the two arithmetic modules: 44 fail by a sample mismatch. The six
-    that pass change nothing a legal picture can show: the parity of a line that never makes the engine give a line
-    (three of them), the weight-0 pass standing in as the source when the bitstream forces that weight to 0 (two),
-    and a2 = 1 for z = 0, which the table's default gives as well.
+- Self-guided units (`rtl/lr_sgr_eng.sv`, `rtl/lr_sgr_ab.sv`, `rtl/lr_sgr_f.sv`; since 2026-12-27, K60-32): the same pushes of
+  lines, but a line's 14 samples go to an engine that starts a row every 4 clocks in luma and every 5 in chroma, with
+  several rows in flight. It works at 8 and 10 bits. Between bands a self-guided column carries its six newest source
+  lines in place of the Wiener intermediates and pushes them again at the column's start to rebuild the rows.
+  - Rate, 480x256 pictures, superblocks of 128: 4.58 clocks a line in luma and 6.36 in 4:2:0 chroma with every unit
+    self-guided, extra lines counted. The first engine took one line at a time: 27.47 and 30.90.
+  - How it is built, gates, clock, tests and who uses the filter: docs/sgr-rate.md, sections 10 and 11.
 - `rtl/lr_bstore.sv`: the boundary line store. It watches the deblock stage's finished 4x4 blocks go by and keeps,
   per 4x4 column, the two lines above each stripe boundary and the two from it on (block rows B/4 - 1 and B/4),
   for four boundaries at a time: in a 128-line band restoration reads two boundaries while the deblock stage of the
@@ -340,7 +327,7 @@ Plan for the stage around them (the luma part is built as described):
   the store: 15 fail by a sample mismatch (among them a store of two boundaries instead of four, on a 128-line
   band); the one that passes (the block row taken as unsigned) lands on the same boundary slot, since 128 rows are
   a multiple of four boundaries.
-- Not done: super-resolution in front of the stage, output back-pressure, the fast self-guided path.
+- Not done: super-resolution in front of the stage, output back-pressure.
 
 ## The stages joined (2026-11-14, simulation only)
 
@@ -350,7 +337,7 @@ Plan for the stage around them (the luma part is built as described):
   stages before it are idle.
   - All three stages always run. A filter that is off for the frame or the plane passes its samples through
     (`lf_on`, `cdef_on`, the plane's restoration type), so a plane's output always has the same shape and shift.
-  - CDEF's output cannot wait line by line and a self-guided line takes restoration about 30 clocks, so a FIFO of
+  - CDEF's output cannot wait line by line and a self-guided line takes restoration 4 to 7 clocks, so a FIFO of
     256 lines (`rtl/fc_lfifo.sv`) sits between them and CDEF starts a block column only when the FIFO has room for
     all of that column's lines (`col_hold`). A dropped line would raise `err_ovf`; none has.
 - `rtl/fc_top.sv`: the planes of a picture, each an `fc_plane`, working on the same band at the same time. Luma's
