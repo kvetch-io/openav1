@@ -530,6 +530,30 @@ left edge in four banks by index, so it takes four entries a clock as it does ab
 To be checked with the RTL: that no left read falls into another superblock row than its block (assertion), that all four samples were written in this
 frame (the row store's tags, today for one line), and one fault a row of this table.
 
+### f: four filtered samples a clock, two upsampled, case list (before its RTL)
+
+A side of the edge lies in four banks by index, one write port each. The filter writes one sample for each it reads, so four a clock; the
+upsampler writes two for each, so it takes two a clock. The clocks of today's passes follow exactly from a block's mode, size and smooth neighbours for
+99 % of the blocks of the three traces that have them; the same count with four and two gives, against the frames of 7ef2451: BoxingPractice -8.6 %,
+FoodMarket2 -5.7 %, NocturneDance -1.8 % (four upsampled a clock would have been -9.5, -6.9 and -2.1 %).
+
+| case | rule |
+|---|---|
+| the group | the filter's step k (1, 5, 9 ..) writes side[k-1 .. k+2]: a side filtered has a multiple of 4 samples (`ef_sz` - 1; assertion), so every group is whole and a lane always writes the same bank |
+| the filter reads what it has overwritten | the two samples before the group are kept (`o0`, `o1`) as they were read; the six from k on are not written yet |
+| the first group | the two before it are the corner, twice. It is taken from its register (`TL_in`), which the smoothed corner overwrites; the banks are not read for it |
+| past the last sample | positions are limited to the last one, as today |
+| strength 0 | nothing is written, one clock, as today |
+| the end of a pass | seen with its last group. The other side reads nothing this one wrote but the corner, which no filter pass writes. The upsampler reads the side the filter wrote only if both apply to it, and they never do: the filter needs 40 degrees or more where the upsampler needs less (assertion) |
+| the prediction after the last group | two clocks later at the earliest (`S_UP_A`, `S_UP_L`), as the write needs |
+| the upsampler's group | steps i, i+1 with i even, from the end of the side down: writes buf[2i-1 .. 2i+2], one a bank. numPx is a multiple of 4 |
+| the upsampler reads what it has written | it reads buf[i-2 .. i+2] and has written from buf[2i+3] on: never. buf[1] needs no copy any more |
+| buf[-2] | would meet buf[2] in its bank in the last step: written in the step before the first, in which the corner is read. Nobody reads it during the pass (positions are limited to -1) |
+| the corner of the directional modes | goes to both sides through the lane that belongs to its bank |
+| the next block's edges come in through the port | they go to the other set, whose banks have write ports of their own |
+
+One planted fault a row.
+
 **Agreed for n (2026-12-28).** Every row of the register table gets an assertion and one planted fault: the adder's copy equals `t` of the block the samples
 belong to; no `done` and no sample is taken for the wrong block while the flag is set; the set freed is the predictor's own; the residual counted
 is the block's own. A switch (off = today's clocks) lays a wrong picture at n's door at once. Pairs to bring about, since the real-time clips hardly
