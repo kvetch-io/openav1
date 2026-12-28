@@ -51,24 +51,8 @@ def model_pred(ref, refW, refH, x0, y0, xf, yf, xs, ys, w, h, interp_x, interp_y
     return rm.FrameRecon.block_inter_prediction(fake, 0, [ref], sx, sy, xs, ys, w, h, 0, 0, refW, refH, r0, r1)
 
 
-def model_warp(ref, refW, refH, params, x, y, bd, compound):
-    """block_warp of the model: the 8x8 at plane position (x, y) through the affine params (luma = plane)."""
-    fake = types.SimpleNamespace(h=types.SimpleNamespace(subsampling_x=0, subsampling_y=0, BitDepth=bd),
-                                 resolve_divisor=rm.FrameRecon.resolve_divisor)
-    fake.setup_shear = lambda wp: rm.FrameRecon.setup_shear(fake, wp)
-    r0 = 3 + (2 if bd == 12 else 0)
-    r1 = 7 if compound else (11 - (2 if bd == 12 else 0))
-    pred = [[0] * 8 for _ in range(8)]
-    rm.FrameRecon.block_warp(fake, params, 0, [ref], refW, refH, x, y, 0, 0, 8, 8, pred, r0, r1)
-    return pred
-
-
-def warp_position(params, x, y):
-    """ix4 / iy4 / sx4 / sy4 of block_warp for the 8x8 at (x, y), luma (no subsampling)."""
-    srcX, srcY = x + 4, y + 4
-    dstX = params[2] * srcX + params[3] * srcY + params[0]
-    dstY = params[4] * srcX + params[5] * srcY + params[1]
-    return dstX >> 16, dstY >> 16, dstX & 0xFFFF, dstY & 0xFFFF
+STRIPS = os.environ.get("HW8", "0") == "2"             # a warp run is a strip of up to 64 x 64 (mc_filt HW8 = 2, K60-275), else one 8 x 8
+WARP_STATS = {"runs": 0, "8x8s": 0, "wider than 32": 0, "72 columns": 0, "72 rows": 0, "clamped": 0}
 
 
 def random_warp_params(rng):
@@ -82,6 +66,72 @@ def random_warp_params(rng):
         valid, alpha, beta, gamma, delta = rm.FrameRecon.setup_shear(fake, params)
         if valid:
             return params, (alpha, beta, gamma, delta)
+
+
+def warp_size(rng):
+    """(w, h) of a warp run: with strips 8 .. 64 each way."""
+    return (rng.choice([8, 16, 32, 64]), rng.choice([8, 16, 32, 64])) if STRIPS else (8, 8)
+
+
+def limit_params(rng):
+    """A matrix at the edge of what a 64 x 64 strip may have (rtl/warp_strip.sv: m2 - 1 + |m3| <= 1170 / 65536, rows the same)."""
+    fake = types.SimpleNamespace(resolve_divisor=rm.FrameRecon.resolve_divisor)
+    while True:
+        a, b = rng.randint(-1170, 1170), rng.randint(-1170, 1170)
+        params = [rng.randint(-(1 << 19), (1 << 19)), rng.randint(-(1 << 19), (1 << 19)), 65536 + 1170 - abs(a), a, b, 65536 + 1170 - abs(b)]
+        valid, *shear = rm.FrameRecon.setup_shear(fake, params)
+        if valid:
+            return params, tuple(shear)
+
+
+def warp_strip(rng, ref, W, H, w, h, bd, compound):
+    """A warped strip of w x h somewhere in a plane (luma, or chroma of 4:2:0 / 4:2:2), its projection inside the W x H
+    reference plane or across its edges. The matrix comes from random_warp_params / limit_params, again until every 8x8's
+    samples lie in 72 x 72 (which recon_top makes sure of by the strip's size). Returns its patch as a request (x0, y0, rw,
+    rh: ref_fetch's x0 - 3, y0 - 3, w, h), the run's parameters (shear, w_x, w_y, w_dxc, w_dyc, w_dxr, w_dyr) and
+    block_warp's prediction, 8x8 by 8x8."""
+    ssx, ssy = rng.choice([(0, 0), (1, 1), (1, 1), (1, 0)])
+    plane = 1 if ssx else 0
+    while True:
+        params, shear = limit_params(rng) if max(w, h) == 64 and rng.random() < 0.4 else random_warp_params(rng)
+        px, py = 8 * rng.randint(0, 12), 8 * rng.randint(0, 12)
+
+        def pos(j, i):
+            sx, sy = (px + 8 * j + 4) << ssx, (py + 8 * i + 4) << ssy
+            return ((params[2] * sx + params[3] * sy + params[0]) >> ssx, (params[4] * sx + params[5] * sy + params[1]) >> ssy)
+        for k, lim, size in ((0, W, w), (1, H, h)):      # the projection back near the picture
+            c = pos(0, 0)[k] >> 16
+            params[k] += (rng.randint(-size - 12, lim + 12) - c) << (16 + (ssy if k else ssx))
+        at = [pos(j, i) for i in range(h // 8) for j in range(w // 8)]
+        x0, y0 = min(a[0] >> 16 for a in at) - 7, min(a[1] >> 16 for a in at) - 7
+        cols, rows = max(a[0] >> 16 for a in at) + 8 - x0, max(a[1] >> 16 for a in at) + 8 - y0
+        if cols <= 72 and rows <= 72:
+            break
+    r0 = 3 + (2 if bd == 12 else 0)
+    r1 = 7 if compound else (11 - (2 if bd == 12 else 0))
+    lw, lh = ((W - 1) << ssx) + 1, ((H - 1) << ssy) + 1    # a luma size whose plane is W x H
+    fake = types.SimpleNamespace(h=types.SimpleNamespace(subsampling_x=ssx, subsampling_y=ssy, BitDepth=bd), resolve_divisor=rm.FrameRecon.resolve_divisor)
+    fake.setup_shear = lambda wp: rm.FrameRecon.setup_shear(fake, wp)
+    pred = [[0] * w for _ in range(h)]
+    for i in range(h // 8):
+        for j in range(w // 8):
+            rm.FrameRecon.block_warp(fake, params, plane, [None, ref] if plane else [ref], lw, lh, px, py, i, j, w, h, pred, r0, r1)
+    half = ssx and not ssy
+    run = (shear, at[0][0] - ((x0 + 7) << 16), at[0][1] - ((y0 + 7) << 16), params[2] - 65536, params[4] * (4 if half else 2), params[3] * (1 if half else 2), params[5] - 65536)
+    WARP_STATS["runs"] += 1; WARP_STATS["8x8s"] += len(at); WARP_STATS["wider than 32"] += max(w, h) > 32
+    WARP_STATS["72 columns"] += cols == 72; WARP_STATS["72 rows"] += rows == 72
+    WARP_STATS["clamped"] += x0 < 0 or y0 < 0 or x0 + cols > W or y0 + rows > H
+    return dict(x0=x0 + 3, y0=y0 + 3, rw=4 * ((cols + 3) // 4) - 8, rh=rows - 7, warp=run, pred=pred, params=params)
+
+
+def drive_warp(dut, warp, p="w_"):
+    """The warp ports of mc_filt (p = "w_") or mc_lane ("q_")."""
+    shear, wx, wy, dxc, dyc, dxr, dyr = warp
+    names = ("w_alpha", "w_beta", "w_gamma", "w_delta") if p == "w_" else ("q_wa", "q_wb", "q_wg", "q_wd")
+    for n, v in zip(names, shear):
+        getattr(dut, n).value = v & 0xFFFF
+    for n, v, b in (("x", wx, 22), ("y", wy, 22), ("dxc", dxc, 15), ("dyc", dyc, 17), ("dxr", dxr, 16), ("dyr", dyr, 15)):
+        getattr(dut, ("q_w" if p == "q_" and n in "xy" else p) + n).value = v & ((1 << b) - 1)
 
 
 def patch_extent(w, h, xs, ys):
@@ -163,11 +213,8 @@ async def run(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode, wt0, wt1, xs
     if warp is None:
         dut.warp.value = 0
     else:
-        shear, sx4, sy4 = warp
         dut.warp.value = 1
-        dut.w_alpha.value = shear[0] & 0xFFFF; dut.w_beta.value = shear[1] & 0xFFFF
-        dut.w_gamma.value = shear[2] & 0xFFFF; dut.w_delta.value = shear[3] & 0xFFFF
-        dut.w_sx4.value = sx4; dut.w_sy4.value = sy4
+        drive_warp(dut, warp)
     dut.bit_depth.value = bd; dut.mode.value = mode; dut.wt0.value = wt0; dut.wt1.value = wt1
     dut.start.value = 1
     await RisingEdge(dut.clk)
@@ -224,10 +271,10 @@ async def mc_filt_vs_model(dut):
         bd = rng.choice([8, 10, 10])
         mx = (1 << bd) - 1
         w, h = rng.choice(SIZES), rng.choice(SIZES)
-        # warped motion (7.11.3.5): one 8x8 per run, every list through its own affine parameters
+        # warped motion (7.11.3.5): a strip per run, every list through its own affine parameters
         use_warp = rng.random() < warp_share
         if use_warp:
-            w, h = 8, 8
+            w, h = warp_size(rng)
         # scaled references (7.11.3.3): steps 64 .. 2048 per axis (1/16x .. 2x), units <= 32 x 32 when a step > 1024
         if not use_warp and rng.random() < scaled_share:
             pick = lambda: rng.choice([1024, rng.randint(64, 2048), rng.randint(512, 2048), 2048, 64])  # noqa: E731
@@ -261,18 +308,10 @@ async def mc_filt_vs_model(dut):
             interp_x, interp_y = rng.randint(0, 3), rng.randint(0, 3)
             warp = None
             if use_warp:
-                # the 8x8 sits at a plane position; its projection lands anywhere, inside or across the edges
-                params, shear = random_warp_params(rng)
-                px, py = rng.randint(0, 64), rng.randint(0, 64)
-                ix4, iy4, sx4, sy4 = warp_position(params, px, py)
-                if not (-40 <= ix4 - refW <= 40 and -40 <= iy4 - refH <= 40):
-                    params[0] -= (ix4 - refW // 2) << 16            # pull the projection back near the picture
-                    params[1] -= (iy4 - refH // 2) << 16
-                    ix4, iy4, sx4, sy4 = warp_position(params, px, py)
-                x0, y0 = ix4 - 4, iy4 - 4
-                warp = (shear, sx4, sy4)
-                await write_patch(dut, lst, ref, refW, refH, x0, y0, 8, 8)
-                preds.append(model_warp(ref, refW, refH, params, px, py, bd, compound))
+                ws = warp_strip(rng, ref, refW, refH, w, h, bd, compound)
+                warp = ws["warp"]
+                await write_patch(dut, lst, ref, refW, refH, ws["x0"], ws["y0"], ws["rw"], ws["rh"])
+                preds.append(ws["pred"])
             else:
                 await write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs, ys, trim)
                 preds.append(model_pred(ref, refW, refH, x0, y0, fx, fy, xs, ys, w, h, interp_x, interp_y, bd, compound))
@@ -342,11 +381,8 @@ async def start_when_ready(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode,
     if warp is None:
         dut.warp.value = 0
     else:
-        shear, sx4, sy4 = warp
         dut.warp.value = 1
-        dut.w_alpha.value = shear[0] & 0xFFFF; dut.w_beta.value = shear[1] & 0xFFFF
-        dut.w_gamma.value = shear[2] & 0xFFFF; dut.w_delta.value = shear[3] & 0xFFFF
-        dut.w_sx4.value = sx4; dut.w_sy4.value = sy4
+        drive_warp(dut, warp)
     dut.bit_depth.value = bd; dut.mode.value = mode; dut.wt0.value = wt0; dut.wt1.value = wt1
     dut.rbuf.value = rbuf; dut.run_tag.value = tag; dut.direct.value = int(direct > 0); dut.wide.value = int(direct > 1)
     dut.start.value = 1
@@ -474,7 +510,7 @@ async def mc_filt_overlap(dut):
         w, h = rng.choice(SIZES), rng.choice(SIZES)
         use_warp = rng.random() < warp_share
         if use_warp:
-            w, h = 8, 8
+            w, h = warp_size(rng)
         if not use_warp and rng.random() < scaled_share:
             pick = lambda: rng.choice([1024, rng.randint(64, 2048), rng.randint(512, 2048), 2048, 64])  # noqa: E731
             xs, ys = pick(), pick()
@@ -506,16 +542,9 @@ async def mc_filt_overlap(dut):
             interp_x, interp_y = rng.randint(0, 3), rng.randint(0, 3)
             warp = None
             if use_warp:
-                params, shear = random_warp_params(rng)
-                px, py = rng.randint(0, 64), rng.randint(0, 64)
-                ix4, iy4, sx4, sy4 = warp_position(params, px, py)
-                if not (-40 <= ix4 - refW <= 40 and -40 <= iy4 - refH <= 40):
-                    params[0] -= (ix4 - refW // 2) << 16
-                    params[1] -= (iy4 - refH // 2) << 16
-                    ix4, iy4, sx4, sy4 = warp_position(params, px, py)
-                x0, y0 = ix4 - 4, iy4 - 4
-                warp = (shear, sx4, sy4)
-                preds.append(model_warp(ref, refW, refH, params, px, py, bd, compound))
+                ws = warp_strip(rng, ref, refW, refH, w, h, bd, compound)
+                x0, y0, warp = ws["x0"], ws["y0"], ws["warp"]
+                preds.append(ws["pred"])
             else:
                 preds.append(model_pred(ref, refW, refH, x0, y0, fx, fy, xs, ys, w, h, interp_x, interp_y, bd, compound))
             if compound and lst == 0:
@@ -531,7 +560,7 @@ async def mc_filt_overlap(dut):
             else:
                 mode, wt0, wt1 = 0, 0, 0
             plan.append(dict(lst=lst, ref=ref, x0=x0, y0=y0, fx=fx, fy=fy, interp_x=interp_x, interp_y=interp_y,
-                             mode=mode, wt0=wt0, wt1=wt1, warp=warp, trim=trim))
+                             mode=mode, wt0=wt0, wt1=wt1, warp=warp, trim=trim, rw=ws["rw"] if use_warp else 0, rh=ws["rh"] if use_warp else 0))
         clip1 = lambda v: 0 if v < 0 else mx if v > mx else v  # noqa: E731
         if kind == "single":
             exp = [[clip1(preds[0][i][j]) for j in range(w)] for i in range(h)]
@@ -550,7 +579,7 @@ async def mc_filt_overlap(dut):
             # the patch of this run goes into the buffer the run before the previous one used: that run's horizontal pass
             # is over (the previous run could only start once the horizontal side was free)
             if use_warp:
-                await write_patch_buf(dut, pb, r["lst"], r["ref"], refW, refH, r["x0"], r["y0"], 8, 8)
+                await write_patch_buf(dut, pb, r["lst"], r["ref"], refW, refH, r["x0"], r["y0"], r["rw"], r["rh"])
             else:
                 await write_patch_buf(dut, pb, r["lst"], r["ref"], refW, refH, r["x0"], r["y0"], w, h, xs, ys, r["trim"])
             tag = runs & 3
@@ -581,8 +610,7 @@ async def mc_filt_overlap(dut):
 # the horizontal pass follows ref_fetch's writer through the patch buffer. Here the writer (whole quads, as ref_fetch
 # delivers them, with idle cycles between) starts some cycles before or after the run, on alternating buffers and with
 # the request number counting; the outputs are the model's whichever of the two leads. With HW8 the writer delivers whole
-# octets. A share MC_WARP of the runs are warp runs (one 8 x 8 from a 15-row patch of four words: K60-153, the chase of
-# a warp run had no unit test).
+# octets. A share MC_WARP of the runs are warp runs (strips of up to 64 x 64 with HW8=2, else one 8 x 8).
 async def write_patch_chased(dut, pb, lst, seq, ref, refW, refH, x0, y0, w, h, rng, lead, gap, trim=0):
     rows, words = patch_extent(w, h, 1024, 1024)
     xb = x0 - 3
@@ -646,17 +674,9 @@ async def mc_filt_chase(dut):
         trim = pick_trim(rng, fx, fy)
         if rng.random() < warp_share:
             trim = 0
-            w, h = 8, 8
-            params, shear = random_warp_params(rng)
-            px, py = rng.randint(0, 64), rng.randint(0, 64)
-            ix4, iy4, sx4, sy4 = warp_position(params, px, py)
-            if not (-40 <= ix4 - refW <= 40 and -40 <= iy4 - refH <= 40):
-                params[0] -= (ix4 - refW // 2) << 16
-                params[1] -= (iy4 - refH // 2) << 16
-                ix4, iy4, sx4, sy4 = warp_position(params, px, py)
-            x0, y0 = ix4 - 4, iy4 - 4
-            warp = (shear, sx4, sy4)
-            exp = model_warp(ref, refW, refH, params, px, py, bd, False)
+            w, h = warp_size(rng)
+            ws = warp_strip(rng, ref, refW, refH, w, h, bd, False)
+            x0, y0, warp, exp = ws["x0"], ws["y0"], ws["warp"], ws["pred"]
         else:
             exp = model_pred(ref, refW, refH, x0, y0, fx, fy, 1024, 1024, w, h, interp_x, interp_y, bd, False)
         # who leads: the run by up to 40 cycles (it stalls on the first quad), or the writer by up to a whole patch
@@ -664,7 +684,9 @@ async def mc_filt_chase(dut):
         lead = rng.randint(1, 40) if run_first else 0
         wait = 0 if run_first else rng.choice([0, 1, 2, 3, rng.randint(4, 500)])
         gap = rng.choice([0.0, 0.0, 0.2, 0.6])
-        wtask = cocotb.start_soon(write_patch_chased(dut, pb, 0, seq, ref, refW, refH, x0, y0, w, h, rng, lead, gap, trim))
+        if warp and rng.random() < 0.4:
+            gap = 0.9            # a row takes the writer longer than an 8 x 8 takes the run: one across column 32 finds only the row's first octet written
+        wtask = cocotb.start_soon(write_patch_chased(dut, pb, 0, seq, ref, refW, refH, x0, y0, ws["rw"] if warp else w, ws["rh"] if warp else h, rng, lead, gap, trim))
         for _ in range(wait):
             await RisingEdge(dut.clk)
         await Timer(1, "ns")
@@ -681,5 +703,7 @@ async def mc_filt_chase(dut):
         stats["warp"] += warp is not None
         seq = (seq + 1) & 7; pb ^= 1
     dut.chase.value = 0
+    if STRIPS and iters >= 100 and warp_share >= 0.3:
+        assert all(WARP_STATS.values()), f"a kind of warp strip never ran: {WARP_STATS}"
     assert os.environ.get("MC_NOTRIM") or all(TRIM_RUNS), f"a kind of trim never ran: {TRIM_RUNS}"
-    dut._log.info(f"OK chase: {stats}; runs by trim (none, x, y, both) so far {TRIM_RUNS}{trace_line(tr)}")
+    dut._log.info(f"OK chase: {stats}; runs by trim (none, x, y, both) so far {TRIM_RUNS}; warp {WARP_STATS}{trace_line(tr)}")

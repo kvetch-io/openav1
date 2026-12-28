@@ -163,6 +163,7 @@ run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
 run ipred_unit         IPRED_ITERS=3000 python tb/runner.py ipred
 run ipred_unit_ip8     IP_LANES=8 IPRED_ITERS=3000 IPRED_SEED=2 python tb/runner.py ipred
 run warp_setup_unit   OK_NEED=local_valid:700,global_valid:500 WS_ITERS=3000 python tb/runner.py warp_setup   # warp parameters and shear vs tb/recon_model.py, local and global (the bench was in no suite until K60-183)
+run warp_strip_unit   OK_NEED=fit:4000,outside:700 python tb/runner.py warp_strip   # the patch and the size of a warped strip against the specification's positions, matrices at and over the 64 x 64 limit (K60-275)
 run cfl_unit           CFL_ITERS=400 python tb/runner.py cfl   # chroma from luma vs tb/intra_model.py
 run cfl_unit_el8       CFL_LANES=8 CFL_ITERS=400 python tb/runner.py cfl   # the 8-pixel emit (rtl/cfl.sv EL = 8; the decoder builds 4)
 run itx2d_unit         ITX2D_ITERS=12 python tb/runner.py itx2d   # the 2D inverse transform vs the spec model, all 19 sizes; every block's clocks vs the cost rule of tools/recon_whatif.py (K60-135; the bench was in no suite before)
@@ -306,6 +307,8 @@ run dec_host_regprobe  REG_PROBE=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_
 run dec_host_regprobe_late REG_PROBE=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TPE=2 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" bash -c 'python tb/runner.py dec_host test_dec_host_inter > logs/regprobe-late.txt 2>&1; grep -q "reg_tap_chk uch: reset" logs/regprobe-late.txt && echo "OK: {regprobe_late: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
 run dec_host_regprobe_bit REG_PROBE=3 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TPE=2 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" bash -c 'python tb/runner.py dec_host test_dec_host_inter > logs/regprobe-bit.txt 2>&1; grep -q "reg_tap_chk uch: at start" logs/regprobe-bit.txt && echo "OK: {regprobe_bit: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
 run dec_host_inter_hw8 TS_NEED=inter:8,obmc:35,restored:15 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+# warped 64x64s in one strip and those cut to 32x32 (rtl/warp_strip.sv, K60-275), the card's form; measured 43 / 456 and 58 / 368 strips
+runsh dec_host_warp64  SHARDS=2 TS_NEED_WARP=inter_spin_8bit.ivf:40/400,inter_spin_10bit.ivf:50/300 HW8=2 REF_RING=16 PK10=1 RCH2=1 ITX_UNROLL=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_spin_8bit.ivf,$PWD/streams/inter/inter_spin_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # ITX_UNROLL = 1 (K60-165): the card's form with the unrolled transform engine, on the generated one-frame streams, the
 # two inter streams and (below) the 10-bit stream and three Argon streams
 # chroma-from-luma blocks whose residual comes after their prediction: written as predicted, read back by the add (K60-274). No other
