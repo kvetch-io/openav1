@@ -112,7 +112,7 @@ synchronous.
 
 **Left out as FPGA-only:**
 
-- the Verilog wrappers `dec_host_v.v` and `phase_gen_v.v`
+- the Verilog wrapper `dec_host_v.v`
 - `rf_ddr_bridge.sv`, with its `xpm_fifo_async` / `xpm_cdc` crossings to the DDR4 controller
 - XDMA (PCIe), the DDR4 controller, and clocking
 
@@ -499,7 +499,7 @@ group clk: 1000000 endpoints listed; missing 200 MHz: 0, 250 MHz: 76, 300 MHz: 8
 
 ### The ten worst decoder paths
 
-Group `clk` is the decoder clock. Group `clk2x` is the frame memory's double-pumped clock, timed here at half the
+(Runs before K60-284, 2026-12-28; the decoder has one clock since.) Group `clk` is the decoder clock. Group `clk2x` is the frame memory's double-pumped clock, timed here at half the
 period. On the FPGA the clk to clk2x requests carry a two-cycle setup exception (fpga/u200/sys.xdc:15), which this
 STA does not apply. With a full clk period, these paths need 2.23 ns in Nangate45 and 1.43 ns in ASAP7, so they
 don't bind at 300 MHz. They are listed so that the double-pumped memory's own paths stay visible.
@@ -673,7 +673,7 @@ netlist; none of it was changed in `rtl/` (the measurement stubs live in `synth/
 | # | construct | where | what it does on a chip | how this measurement handled it |
 |---|---|---|---|---|
 | 1 | `URAM288` instantiated directly (Xilinx UltraRAM primitive: 4096 x 72, two ports, byte writes, output register with its own enable) | `rtl/frame_mem_uram.sv:224` (frame memories fb0 / fb2), `rtl/mf_band.sv:71` (motion-field band) | does not exist; an SRAM macro (or banks of them) with the same word and port shape is needed | `synth/chip/URAM288.sv`: an ordinary 4096 x 72 array with the primitive's port behaviour, which yosys infers as one memory; chip_mems turns each into a 294,912-bit, two-port macro |
-| 2 | Double pumping: the frame memory runs on `clk2x` with a `phase` flag so that a two-port UltraRAM serves two reads and two writes a `clk` cycle; per-group copies of the request registers held apart by `(* KEEP *)` for FPGA routing | `rtl/frame_mem_uram.sv:133-215, 290-345` (`clk2x`, `phase`, `g_grp`, `phm1/phm2`), `rtl/frame_mem_uram_pc.sv`, `rtl/frame_mem_uram_w.sv`, `rtl/phase_gen.sv` (`negedge clk2x` sampling of `clk`) | a second clock at twice the decoder's for the memory alone; on a chip the same bandwidth comes from a four-port register file or from banking at one clock, and the duplicate registers are routing aids that cost area | kept as written: `clk2x` is timed at half the `clk` period (its own path group); `phase` is a primary input (`phase_gen` lives in the FPGA shell); the KEEP copies are counted as flip-flops |
+| 2 | **Gone since K60-265 / K60-284 (2026-12-28).** Double pumping: the frame memory runs on `clk2x` with a `phase` flag so that a two-port UltraRAM serves two reads and two writes a `clk` cycle; per-group copies of the request registers held apart by `(* KEEP *)` for FPGA routing | `rtl/frame_mem_uram.sv:133-215, 290-345` (`clk2x`, `phase`, `g_grp`, `phm1/phm2`), `rtl/frame_mem_uram_pc.sv`, `rtl/frame_mem_uram_w.sv`, `rtl/phase_gen.sv` (`negedge clk2x` sampling of `clk`) | a second clock at twice the decoder's for the memory alone; on a chip the same bandwidth comes from a four-port register file or from banking at one clock, and the duplicate registers are routing aids that cost area | kept as written: `clk2x` is timed at half the `clk` period (its own path group); `phase` is a primary input (`phase_gen` lives in the FPGA shell); the KEEP copies are counted as flip-flops |
 | 3 | `` `ifdef SYNTHESIS `` selects the primitive build, `` `else `` a behavioural model with `$urandom`, `$test$plusargs` | `rtl/frame_mem_uram.sv:135`, `rtl/mf_band.sv:60` | the chip build needs its own branch (SRAM wrapper) | `-D SYNTHESIS` with the URAM288 stand-in (item 1) |
 | 4 | Asynchronous-read arrays (LUT RAM idiom: `ram_style = "distributed"` or inferred): read in the same cycle as the address | see the memory table: `flops-async` rows (largest ones listed there with their read-port counts) | no compiled SRAM reads asynchronously; as written they become flip-flops plus one read multiplexer per read port (Vivado copies the LUT RAM per read port; a chip pays the multiplexers instead). Converting each to a registered read (one cycle of latency) makes it an SRAM | default: logic at full cost; `--async-macros` gives the bound with all of them as macros |
 | 5 | `ram_style` / `rom_style` attributes (51 of them: `block`, `ultra`, `distributed`, `registers`) | `rtl/blk_ctx.sv:109-117`, `cdf_store.sv:35-36`, `coef_rd.sv:115,123`, `fc_lfifo.sv:19`, `fc_rstore.sv:140`, `frame_state_w.sv:55-56`, `ipred.sv:78-85,399`, `itx2d.sv:177`, `lf_cbuf.sv:14`, `lr_bstore.sv:41`, `lr_stream.sv:120,439`, `mf_project.sv:196`, `mi_store.sv:61-62,85,189,199`, `mv_mem.sv:37,55`, `qm_rom.sv:10`, `rec_fifo.sv:60-74`, `recon_top.sv:520,1394`, `ref_fetch.sv:473`, `seg_band.sv:24`, `sr_stream.sv:166`, `tile_engines.sv:371` | ignored by ASIC tools; each `block` / `ultra` array needs an SRAM macro chosen by size and ports | ignored; arrays classified by size and read style (items 4, 6) |
@@ -683,7 +683,7 @@ netlist; none of it was changed in `rtl/` (the measurement stubs live in `synth/
 | 9 | XPM macros: `xpm_fifo_async` x4, `xpm_cdc_sync_rst` | `fpga/u200/rf_ddr_bridge.sv:149-255` (the reference fetch's path to the DDR4 controller) | a clock-domain crossing FIFO of the chip's own memory system | outside the line drawn (FPGA shell), not synthesised |
 | 10 | Vivado-only stand-in in the source list | `synth/vivado/frame_mem_pr.sv` (instantiated only when `FRAME_URAM = 0`) | none | read, not instantiated |
 
-Not found: no asynchronous resets anywhere (every `always_ff` is clocked on `clk` / `clk2x`, resets synchronous),
+Not found: no asynchronous resets anywhere (every `always_ff` is clocked on `clk`, resets synchronous),
 no declaration initialisers relied on for reset state, no Xilinx primitives other than `URAM288`.
 
 Added by the timing results:

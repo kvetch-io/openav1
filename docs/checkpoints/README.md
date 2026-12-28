@@ -19,13 +19,13 @@ It reads what main Claw's card run and one whole-decoder chip run left behind, a
 - **reach**: the clock the whole decoder reaches before layout in Nangate45 (`bin/chip_synth.sh decoder`, run
   `~/chip/decoder-nangate45-<sha>`; it must be the decoder target at the image's commit, not an `--async-macros`
   bound): the worst block of path group `clk` and the three after it (`tools/chip_ends.py`), and how many endpoints
-  miss 400 MHz. `clk2x_worst_ns` is the worst path of the double-pumped frame memory's clock (timed at half the
+  miss 400 MHz. `clk2x_worst_ns` is empty in rows after K60-284 (2026-12-28): the decoder has one clock. In older rows it is the worst path of the double-pumped frame memory's clock (timed at half the
   period, its own group): the worst ones start in `clk` (at 7654384 the worst listed in `sta_paths.txt` start at a
   `u_dec/u_rc` flip-flop clocked by clk) and carry a two-cycle exception on the FPGA, so 2.583 ns there means a `clk` period of 2.583 ns (387 MHz) for those crossings; a path inside `clk2x` needs twice the margin. The
-  double clock goes when the frame memory is rebuilt for the chip (chip-figures item 14).
+  double clock went with K60-265 / K60-284.
   Rows up to 33712dc read `u_dec/u_rc` too slow (389 MHz there): its worst path started at the frame memory's read
-  select, a clk2x register that loads at the clk-aligned edge only, and was given half a period. Since WF-84
-  (`synth/chip/fm_edge_flops.py`) such paths have the whole one; no `reach_mhz` so far was set by them.
+  select, a clk2x register that loads at the clk-aligned edge only, and was given half a period. From WF-84
+  to K60-284 (`synth/chip/fm_edge_flops.py`, gone with the clock) such paths had the whole one; no `reach_mhz` so far was set by them.
 - **size**: NAND2-equivalents of logic, flip-flops, SRAM and ROM macro bits (`tools/chip_figures.py`'s total).
 - **margin_k4**: reach / the larger need at k = 4. Above 1 the RTL before layout is fast enough for both clips with
   four pictures of buffer; the target Claw proposed to Jonah (not confirmed by him) is 30 % to spare after layout.

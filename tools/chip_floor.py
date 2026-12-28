@@ -205,7 +205,7 @@ class Floor:
             for a, b, sig, s in rows(p):
                 if f.state != 'now' and s != 'none':
                     if b == 'fb0' or (a, b) == ('fb0', 'top'):
-                        continue                                  # its input side was fb0's own address logic at clk2x
+                        continue                                  # its input side was fb0's own address logic, on the memory's second clock (gone, K60-284)
                     a = 'rs' if a == 'fb0' else a
                     if (a, b) == ('rc', 'el') and re.match(r'u_dec\.fb_(re|r16|plane|x|y)\b', sig):
                         for q in f.near('rcg', 'rs'):             # the read request: the row store registers it as edge_line's memories do

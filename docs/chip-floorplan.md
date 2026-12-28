@@ -301,7 +301,7 @@ that exists only for s70's distances would be waste at s29.** Shapes at s29 are 
   that layer for its wires. No voltage-drop figure exists.
 - **Clock**: enters at the middle of the south edge, runs on metal7 and metal8 to the middle of the die and from there as an H-tree
   to the clock pin of each block. Every block has its own tree behind that pin. The delay inside a block's tree differs from block to block,
-  so the top tree must balance against it. ASSUMED: 0.10 ns for skew and jitter together. `clk2x` leaves the chip with request 3.
+  so the top tree must balance against it. ASSUMED: 0.10 ns for skew and jitter together. `clk2x` left with request 3 (K60-284).
 
 ### Wire delay
 
@@ -358,7 +358,7 @@ Nothing here is built. The branches of the helpers now changing `rtl/` were read
 |---|---|---|---|---|
 | 1 | **Row store's answer to reconstruction**: nothing. The select copies of 4ce5f99 were enough | 1.97 ns + 0.84 + 0.10 = 2.91 ns, under 3.03. Wires on metal7 / metal8 are the reserve (2.43) | none | **open until the next whole synthesis**, no RTL: `rs` is expected 6 % slower there (2.10), which makes 3.04 against 3.03 with ordinary wires. The plan puts this net on metal7 / metal8, where it has 0.5 ns to spare |
 | 2 | Row store as three modules, one a plane | **Weak.** With each plane in a block of its own the luma answer still needs 3.11 ns: luma alone is 2.6 x 4.0 mm. Chroma gets to 2.85 ns | none | **no** |
-| 3 | **`fb2` with one read and one write port at `clk`**, banks by even and odd groups. **The plan's area assumes this.** | two of each at `clk2x` today. Without it `fb2` is 28.3 mm2 of memory and not 18.4, and the chip has a second clock | to be counted: two planes' writes can meet in one bank (section 3) | before `fb2` is hardened, together with the ring of 288 lines |
+| 3 | **`fb2` with one read and one write port at `clk`**, banks by even and odd groups. **The plan's area assumes this.** | **done, K60-265 (one port in all) and K60-284.** Before: two of each at `clk2x`. Without it `fb2` is 28.3 mm2 of memory and not 18.4, and the chip has a second clock | to be counted: two planes' writes can meet in one bank (section 3) | before `fb2` is hardened, together with the ring of 288 lines |
 | 4 | `mi_store`: a register in front of the address arithmetic of `cd_clr` / `cd_we` (it sits behind it now), and for 400 MHz one at CDEF's `rd2_row`, `rd2_col` | 3.12 ns; 2.85 ns | none for the first if no reader looks one clock later (not checked); +1 clock a CDEF look-up for the second | **not now**; on the list for 400 MHz. At 330 MHz the four bits need a wire on metal7 / metal8 |
 | 5 | **Frame registers: each part keeps its own copy** and all are written over one bus of about 47 wires | 1,388 of `hst`'s 1,974 signals to each engine and 3,860 of its 3,864 to reconstruction are such registers. The copies take them off the top: 50 m of wire instead of 78. They also end the 2.64 ns path of 28 `hdr` bits | two for each start, about eight a frame. 7,500 to 12,500 more flip-flops, at most 0.08 mm2 of cells. Design: docs/chip-registers.md | designed, not built; before `ts` is hardened, because it changes its pins |
 | 6 | `rst`: a register in each block | one net over the whole die | none | with 5 |
