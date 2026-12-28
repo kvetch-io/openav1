@@ -1,5 +1,19 @@
 # Frame memory for the FPGA builds
 
+> **2026-12-28, K60-265.** The final picture's ring fb2 is `rtl/pic_ring.sv`: single-port memories at the decoder's clock, 144 of 4096 x 40 at 4K.
+> `frame_mem_uram.sv` (two reads and two writes a clock, double-pumped) and `fc_out.sv` are gone.
+>
+> One port is enough because the flush and the filter chain never want the same row of the ring:
+>
+> 1. a row is released to the flush only when no band of the chain writes it any more;
+> 2. a band starts only when the row that had its place in the ring has left for DRAM;
+> 3. the flush reads released rows only.
+>
+> So reads and writes always go to different places of the ring, and each place of each plane has memories of its own. `tb/formal/ring_rules.py`
+> proves this for `dec_top`'s row counters, for any speed of the chain and of the DRAM. In every simulation of the decoder a broken rule, or a
+> place asked for twice in a clock, stops the run (`$fatal`). `dec_host_ring_*` and `dec_host_flushslow` make the DRAM slow, so that the ring
+> is full and read while it is written. A segment of the chain is at most 8 luma samples in one line, or 4 of a chroma plane; the flush reads 8.
+
 > **2026-12-27.** fb0 is gone too: reconstruction reads the filter chain's row store ([no-fb0.md](no-fb0.md), K60-256). fb2 is the only
 > UltraRAM ring left.
 

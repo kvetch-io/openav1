@@ -15,7 +15,7 @@ uch	hard	fc_plane (chroma)	uchain	U filter chain, whole
 vch	hard	fc_plane (chroma)	vchain	V filter chain, whole
 pj	hard	mf_project	pj	motion field projection
 rs	hard	fc_rstore	rs	row store
-fb2	hard	frame_mem_uram	fb2	final-picture ring
+fb2	hard	pic_ring	fb2	final-picture ring
 miy	hard	mi_store (luma)	mi_y	block information, luma
 miu	hard	mi_store (chroma)	mi_u	block information, U
 miv	hard	mi_store (chroma)	mi_v	block information, V

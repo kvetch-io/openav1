@@ -110,7 +110,8 @@ column, the chain filters that row.
   3. **Super-resolution**: `sr_stream.sv` (316 lines, 103 k). It passes samples through when it is off.
   4. **Loop restoration**: `lr_stream.sv` (542 lines, 239 k luma), with the Wiener filter (`lr_wiener_*.sv`) and the
      self-guided one (`lr_sgr_*.sv`). `lr_bconv.sv` and `lr_bstore.sv` keep the deblocked lines at stripe borders.
-- **`fc_out.sv`** (123) writes the result to **fb2** (`frame_mem_uram.sv`), a ring of three superblock rows.
+- **`pic_ring.sv`** is **fb2**, a ring of three superblock rows of the finished picture. Each plane writes straight into its own memories, which
+  have one port each (`sram_1rw.sv`): the flush reads a row only when the chain has left it.
 
 How the chain came about, and what each stage must remember: [filter-chain.md](filter-chain.md).
 

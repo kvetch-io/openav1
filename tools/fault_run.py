@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """fault_run.py: does a block's bench notice a wrong block? (docs/fault-runs.md, AV1-28)
 
-    python tools/fault_run.py fc_out                             # the bench of tb/runner.py fc_out, 400 faults
+    python tools/fault_run.py mv_mem                             # the bench of tb/runner.py mv_mem, 400 faults
     python tools/fault_run.py coef_top --block coef_rd --keep cq_count -n 300
-    python tools/fault_run.py fc_out --again                     # the bench was changed: only the faults it missed
+    python tools/fault_run.py mv_mem --again                     # the bench was changed: only the faults it missed
     python tools/fault_run.py --changed main -j 8                # before a merge: every block of tb/faults/blocks.txt whose
                                                                  # RTL differs from main; names the changed files with no entry
 

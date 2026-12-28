@@ -1,5 +1,5 @@
 # The fault runs of tools/fault_run.py --changed (docs/fault-runs.md): <files of rtl/ it covers>: <arguments>
-fc_out.sv fc_lfifo.sv: fc_out
+pic_ring.sv sram_1rw.sv: pic_ring -n 300 --depth 8 -- FBX=9 FBY=9 PR_N=6000 TS_PLUSARGS=+ring_clash_go
 pic_flush.sv: pic_flush test_pic_flush -- PF_N=20 PF_RESETS=60
 ibc_fetch.sv: ibc_fetch
 ibc_valid.sv: ibc_valid -n 300 --depth 4

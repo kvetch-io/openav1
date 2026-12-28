@@ -91,7 +91,7 @@ WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
 # A job killed at its ceiling (1.25 x the reservation) is queued once more by ramq itself, with 1.5 x the reservation.
 GB = {'recon_top': 13, 'fc_top': 12, 'fc_plane': 6, 'mc_filt': 4, 'mc_lane': 4, 'cdef_stream': 3, 'ipred': 3, 'itx2d': 3,
       'tile_syntax': 3, 'blk_syntax': 2, 'itx_unr': 2, 'lr_stream': 2}
-GB.update(dict.fromkeys("""blk_ctx cdef_row cdf_store cfl coef_rd edge_line ev_store fc_out fc_rstore frame_state_w lf_edge lf_feed
+GB.update(dict.fromkeys("""blk_ctx cdef_row cdf_store cfl coef_rd edge_line ev_store pic_ring sram_1rw fc_rstore frame_state_w lf_edge lf_feed
     lf_filt lf_stream lr_bstore lr_sgr_ab lr_sgr_f lr_syntax lr_wiener_h lr_wiener_v mf_band mf_project mi_store msac mv_mem
     mv_stack pace_cnt pal_syntax rec_fifo ref_fetch sr_stream sym_path sym_seq warp_setup""".split(), 1))
 GB_UNKNOWN = 4          # a block without a measured peak

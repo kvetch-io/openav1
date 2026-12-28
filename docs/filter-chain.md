@@ -11,7 +11,7 @@ reconstruction -> fc_rstore (the row store: 4 superblock rows of 64 lines or 2 o
                     -> fc_top: one fc_plane for each of Y, U, V
                          deblocking (lf_feed, lf_stream) -> CDEF (cdef_stream) -> super-resolution (sr_stream)
                          -> loop restoration (lr_stream; stripe borders in lr_bconv, sr_stream, lr_bstore)
-                    -> fc_out -> fb2 (ring of 3 superblock rows) -> flush to DRAM
+                    -> fb2 (pic_ring: ring of 3 superblock rows, one port a memory) -> flush to DRAM
 ```
 
 - `dec_top.sv` starts the chain for a superblock row when every tile column has reconstructed it. The next row need not
@@ -388,14 +388,8 @@ Plan for the stage around them (the luma part is built as described):
   and rewrites, blocks read back for three planes at once from the newest row and from older rows still in the
   ring; ten faults fail (the tenth, a read that does not hold its data, after the test began to move the address
   while it waits). Not in the decoder yet, not synthesised.
-- `rtl/fc_out.sv`: the chain's output into a picture memory of today's shape: the three planes' line segments go
-  through a FIFO each and out of two write ports, an aligned group of four samples a port a clock (eight samples
-  a clock in all; a 4:2:0 picture is three groups for every luma segment, so luma can pass 5.3 samples a clock,
-  just above what the chain delivers today). It raises the planes' `out_hold` with room left for the lines that
-  still follow. Suite `fc_out_unit`: 91,007 random segments, every group written once and in place, no FIFO
-  overflow; nine faults, eight fail and one is equivalent (a test of the ports left that the inner loop repeats).
-  This is for the first landing in the decoder (the restored picture's ring memory, flushed as today); the writer
-  straight to DDR replaces it later.
+- `fc_out.sv`, a FIFO a plane in front of a picture memory with two write ports, stood between the chain and fb2 until K60-265 (2026-12-28).
+  `rtl/pic_ring.sv` takes the three planes' segments as they come (docs/frame-memory.md).
 - Mode info for three readers needs no new module: three `mi_store` written alike, as in the test wrappers;
   synthesis drops what an instance's unconnected ports leave unused.
 - Not done here: the writer to DDR. The switch in `dec_top` and super-resolution have their own sections below.

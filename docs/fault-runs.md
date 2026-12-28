@@ -4,8 +4,8 @@
 each, and lists the ones the bench did not notice, sorted by RTL line. [mutation-survey.md](mutation-survey.md) asked the
 same question with 52 mistakes written by hand; this asks it by machine, for one block at a time.
 
-    python tools/fault_run.py fc_out                     # the bench of tb/runner.py fc_out: 400 faults, seed 1
-    python tools/fault_run.py fc_out --again             # the bench was changed: only the faults it missed
+    python tools/fault_run.py mv_mem                     # the bench of tb/runner.py mv_mem: 400 faults, seed 1
+    python tools/fault_run.py mv_mem --again             # the bench was changed: only the faults it missed
     python tools/fault_run.py --changed main -j 8        # before a merge: every block of tb/faults/blocks.txt whose RTL differs from main
 
 The full list of options is `--help`. Results are in `build/faults_<block>/`: `report.txt`, and `results.tsv` with the input
@@ -90,7 +90,7 @@ The five arithmetic blocks (cfl to itx_unr) are built as the decoder builds them
 
 No run showed a bug in the RTL. What the benches did not look at before, by block:
 
-- **fc_out**: positions of the output bursts, `busy`, the exact clock of the hold, the overflow flag, reset in the middle.
+- **fc_out** (gone since K60-265): positions of the output bursts, `busy`, the exact clock of the hold, the overflow flag, reset in the middle.
 - **pic_flush**: the `beats` counter, `busy` and `pending` while rows are in hand, address bits 12 to 27 and carries into them,
   pictures wider than 420 or higher than 150 samples, some lengths of a line's last beat (21 bytes among them), the number of bursts.
 - **ibc_fetch**, **ibc_valid**, **axi_rd_guard**: values beside the limits (tiles at the last column, vectors near ±2^14, far

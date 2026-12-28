@@ -14,6 +14,7 @@ TS_PIC_BERR=n: the first burst of the picture flush of the n-th frame decoded he
 it, the picture must be whole all the same (the slave took the bytes), and the next frame must show nothing.
 TS_FLUSH_SLOW=1: a run with a slow picture write channel (TS_AXI_HOLD=m_rf_axi_:w=..) and refused reads (FL_RDSTALL); it fails unless in every frame the
 filter chain waited for a row of fb2's ring and reads of the flush were refused, by the RTL's own counters.
+TS_NEED_RING=n: in at least n clocks the ring of the final picture (rtl/pic_ring.sv, one port a memory) was read by the flush and written by the chain.
 TS_RD_BERR=n[,m]: every reference read of these frames (counted as decoded here) is answered SLVERR, with the right data, and
 there is no soft reset after them: ERR bit 4 must be up at the end of each of them and 0 at the end of the frame behind (AV1-21).
 TS_SV_BERR=n: the last write of the n-th frame's CDF save is answered SLVERR; ERR bit 9 must be up at that frame's end and
@@ -963,6 +964,10 @@ async def dec_host_inter_vs_model(dut):
     assert "TS_LATE_MIN" not in os.environ or stats["late_clocks"] > int(os.environ["TS_LATE_MIN"]) * stats["tiles"], f"late tile bytes, and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
     assert "TS_PIC_BERR" not in os.environ or (stats.get("pic_bad") == 1 and flush_w.bad_writes == 1), "TS_PIC_BERR: no picture write was answered with an error"
     assert "TS_FLUSH_SLOW" not in os.environ or stats.get("slow_frames"), "TS_FLUSH_SLOW: no frame was decoded here"
+    if "TS_NEED_RING" in os.environ:
+        ring = {k: int(getattr(dut.u_dec.g_fb2_ring.u_fb2, k).value) for k in ("n_rd", "n_wr", "n_both", "n_plane")}
+        dut._log.info(f"TS_NEED_RING: clocks with a read {ring['n_rd']}, a write {ring['n_wr']}, both {ring['n_both']}, both in one plane {ring['n_plane']}")
+        assert ring["n_both"] >= int(os.environ["TS_NEED_RING"]), f"TS_NEED_RING: only {ring['n_both']} clocks in which the ring of the final picture was read and written"
     assert os.environ.get("TS_NEED_HOLD") != "1" or stats.get("hold_clocks"), "TS_NEED_HOLD: no superblock was held by the window, the count of their events shows nothing"
     assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
     assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"

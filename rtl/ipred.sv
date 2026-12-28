@@ -80,7 +80,7 @@ module ipred
     localparam logic [3:0] DC_PRED = 0, SMOOTH_PRED = 9, SMOOTH_V_PRED = 10, SMOOTH_H_PRED = 11, PAETH_PRED = 12;
 
     // Idle-time port register (2026-10-31): the edge write port and start are taken one cycle late. The frame memory's
-    // read data reaches this port from the double-pumped memory's mid-cycle register (frame_mem_uram a_q_r), so the
+    // read data reached this port from the double-pumped memory's mid-cycle register (frame_mem_uram a_q_r, gone since K60-256), so the
     // logic between that register and the first clk register here has half a clk cycle; the U200 image at 100 MHz
     // missed by 0.21 ns on a_q_r -> the request merge below -> bwdA_r (11 LUT levels, 83 % routing). Registered, the
     // half cycle holds only the pixel selects of frame_mem_uram and recon_top and the merge has a full cycle. The

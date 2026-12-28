@@ -38,7 +38,7 @@ async def fuzz_vs_model(dut):
     pending = None          # expectations for the reads issued last cycle: [(port, plane, x, y, exp_sample, exp_group)]
     host_pending = None
     checked = 0
-    NWR = len(dut.we)                                       # 2: frame_mem_uram; 4: frame_mem
+    NWR = len(dut.we)                                       # the write ports
     WIDE = hasattr(dut, "w16")                              # frame_mem: ports that take an aligned run of 16 samples
     wide_reads = wide_writes = 0
     if WIDE:
