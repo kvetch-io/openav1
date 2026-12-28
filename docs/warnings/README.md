@@ -221,6 +221,9 @@ With the three switched-off kinds enabled: 312 UNUSEDSIGNAL, 196 UNUSEDPARAM, 8 
   are new and waived as benign: `dec_host` `start[5:2]` (the START bits of the removed stages: written by older host
   software, read by nothing) and unused fields of `dec_top`'s `cd_rd_info` (the chain takes only the skip flag from the
   second mode-info read).
+- **2026-12-28, the reference caches (K60-281):** a third configuration, the image with `REF_CACHE=16`: the caches are off in the other two, and three
+  signals only they use stood in the "unused in every configuration" list. It adds three warnings, benign: `d_rf_rready` and `d_rf2_rready` (the
+  fetchers take every beat, the cache has no such input) and `ref_cache` `s_araddr[5:0]` (every read is of whole 64-byte lines).
 - **2026-11-20, the intra-only build removed (`INTER`):** the lint runs in two configurations, the image and the
   defaults. The third (intra-only, small) had hidden six signals of modules it did not build from the "unused in
   every configuration" list. Four were registers written and never read and are removed with their feeders (`mc_filt`

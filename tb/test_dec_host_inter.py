@@ -1043,6 +1043,9 @@ async def dec_host_inter_vs_model(dut):
                   + f"; TS_AXI_RATE {os.environ.get('TS_AXI_RATE', 'none')} RCH2 {os.environ.get('RCH2', '0')} PK10 {os.environ.get('PK10', '0')}")
     if hasattr(dut.u_dec, "bk_waits"):                       # K60-257 B: chain and reconstruction in one bank of the row store
         stats["chain_gave_way"] = int(dut.u_dec.bk_waits.value)
+    if dram:                                                 # OK_NEED of a suite with TS_DRAM: the reads met a cache, a memory with latency, and refreshes
+        n = dram.totals()
+        stats.update({k: n[k] for k in ("dram_refreshes", "dram_opened", "dram_served")}, cache_hits=AxiMem.cache_hits, cache_misses=n["ref_lines"], ref_latency=n["ref_clocks"] // max(1, n["ref_reads"]))
     dut._log.info(f"OK: {stats}")
     if child:
         dut._log.info(f"[fork] OK {child}")
