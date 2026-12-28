@@ -200,11 +200,11 @@ if os.environ.get("MVW") == "1":
     probes += [ROOT / "tb" / "mv_mem_full.sv", ROOT / "tb" / "mv_win_check.sv"]
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ", "-Wno-lint"] + (["-DMVW_STACK_TB"] if top == "mv_stack_tb" else []) + (["-DMVW_DEC"] if top in ("dec_top", "dec_host") else [])
     build_dir = build_dir.parent / (build_dir.name + "_mvw")
-# FB2_PROBE=1: tb/fb2_probe.sv bound into dec_top: the final-picture memory's accesses and the chain's segments, fb2_probe.txt
-# in the run directory, read by tools/fb2_ports.py (K60-236)
+# FB2_PROBE=1: tb/fb2_probe.sv bound into dec_top: the final-picture memory's accesses and the chain's segments, counted by physical
+# memory in the [fb2] lines at the end; with TS_PLUSARGS=+fb2_trace also clock by clock, fb2_probe.txt in the run directory (K60-236, K60-265)
 if os.environ.get("FB2_PROBE") == "1":
     probes.append(ROOT / "tb" / "fb2_probe.sv")
-    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ"]
 # CUT_PROBE=1: tb/cut_probe.sv bound into tile_syntax and dec_host: spacing of block records, length of CDF saves and loads (K60-236)
 if os.environ.get("CUT_PROBE") == "1":
     probes.append(ROOT / "tb" / "cut_probe.sv")
