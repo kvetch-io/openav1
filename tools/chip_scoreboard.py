@@ -182,7 +182,7 @@ def main():
             if head != list(row):
                 die(f"{a.append}: its header differs from this row's columns")
         with open(a.append, 'a', newline='') as f:
-            w = csv.DictWriter(f, fieldnames=list(row))
+            w = csv.DictWriter(f, fieldnames=list(row), lineterminator='\n')
             if new:
                 w.writeheader()
             w.writerow(row)
