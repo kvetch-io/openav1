@@ -532,6 +532,12 @@ It does not trim the margin of whole-sample blocks, so its reads and beats are h
 | mc_lane (its own mc_filt in it) | 2.278 ns, 593.0 kNAND2 | 2.238 ns, 606.0 kNAND2 |
 | recon_top (all of it, 73f1169 against 615ae42) | 2.301 ns, 2,407 kNAND2 | 2.254 ns, 2,445 kNAND2 |
 
+On batch 33 (samples of 10 bits; 34139cd against bfcd1a6, two numberings): recon_top 2.300 -> 2.239 ns, 2,209 -> 2,257 kNAND2; the clocks,
+reads and beats of the first two frames above are the same. By part, kNAND2: luma filter 481.8 -> 495.2, the chroma lane's 481.2 -> 497.8 and the
+rest of the lane 65.3 -> 70.2, warp_strip 7.0, own logic 240.6 -> 245.3. Why the filters grow by more than on the older base (8 to 9 each) is not known.
+Worst path by part, ns, worse of two numberings: luma filter 2.300 -> 1.929, chroma filter 2.223 -> 1.920, warp_setup 2.239 both,
+own logic into warp_setup 2.165 -> 2.131, inside own logic 2.023 -> 1.942, ipred 2.139 -> 2.170, itx2d 2.198 -> 2.218, own logic into warp_strip 1.634.
+
 **Why 64 x 64 and not always 32 x 32.** No memory: the 72 x 72 patch is there for the ordinary 64 x 64 prediction, and the SRAM bits of
 `mc_filt` and `mc_lane` are the same before and after. Gates: an estimated 3 kNAND2 at most (the fit comparison and one more bit in
 the counters and steppers). In the clock model (memory of 32 clocks) 32 x 32 needs 1,178,225 beats and 661,704 reads for PierSeaSide's
