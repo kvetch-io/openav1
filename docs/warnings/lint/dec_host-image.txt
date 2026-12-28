@@ -2147,5 +2147,5 @@
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
-- Verilator: Built from 101.896 MB sources in 97 modules, into 62.367 MB in 57 C++ files needing 0.000 MB
-- Verilator: Walltime 16.239 s (elab=1.456, cvt=13.235, bld=0.000); cpu 16.238 s on 1 threads; allocated 524.656 MB
+- Verilator: Built from 101.897 MB sources in 97 modules, into 62.367 MB in 57 C++ files needing 0.000 MB
+- Verilator: Walltime 16.494 s (elab=1.455, cvt=13.423, bld=0.000); cpu 16.493 s on 1 threads; allocated 524.527 MB
