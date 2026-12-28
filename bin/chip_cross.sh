@@ -8,7 +8,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 run=$(cd "$1" && pwd); cut=$(cd "$2" && pwd); model=${3:-shape:0.30}
 top=${CR_TOP:-$(awk 'NR == 1 { for (i = 1; i < NF; i++) if ($i == "top") print $(i + 1) }' "$run/config.txt")}
 nl=netlist_rd.v; [ -f "$run/netlist_rt.v" ] && nl=netlist_rt.v
-cells=$(ls "$run"/lib/*.lib | head -1); clibs=; for f in "$run"/lib/*.lib; do clibs="$clibs /r/lib/$(basename "$f")"; done
+cells=("$run"/lib/*.lib); clibs=; for f in "$run"/lib/*.lib; do clibs="$clibs /r/lib/$(basename "$f")"; done
 SRAM_LIKE=$cells python3 "$root/synth/chip/sram_lib.py" "$run/mems.tsv" "$cut/macros.lib" "$model" 0.05
 source "$root/bin/dock.sh"
 dock -v "$run:/r:ro" -v "$cut:/w" -v "$root/synth/chip/floor:/s:ro" -e STA_LIBS="$clibs /w/macros.lib" \

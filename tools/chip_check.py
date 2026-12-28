@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--gb m=N,..] [--at-defaults] [--out FILE]
+"""chip_check.py <ref> [--base REF] [--modules a,b] [--name-prefix P] [--tol 0.04] [--second always|if-worse] [--gb m=N,..] [--at-defaults] [--keep-netlists] [--out FILE]
 
 The chip clock as a merge check (K60-189, WF-49; rule of 2026-12-05: every changed module gets a block-level
 Nangate45 synthesis before it goes on `next`). For the RTL modules <ref> changes against --base (default: the merge
@@ -56,6 +56,8 @@ Until then every block ran at its defaults: recon_top, mc_lane and mc_filt witho
 eight times its rows. That record (~/chip/check/numberings.tsv) and the figures in docs/ from before are not comparable.
 A module without a clock port (itx_row) is timed from its inputs to its outputs. A module whose synthesis fails is marked FAILED; the
 others get their rows, and the last line is CHIP_CHECK_ABORT.
+The repaired netlists of a run it started (netlist_rd.v, netlist_rt.v: half of the run's size) are deleted once its figures are in the
+record; --keep-netlists keeps them, for another timing of the same run (bin/chip_synth.sh --from sta). A failed run keeps its own. (WF-91)
 Prints a table and, last, `CHIP_CHECK <ref sha>: N modules, K slower[: names]` (or `CHIP_CHECK_ABORT <why>`), also
 written to --out (default ~/chip/check/<sha>.txt). Exit 0 when nothing is slower, 3 when something is, 1 on an abort.
 Every memory macro is modelled with the same delay, whatever its size (bin/chip_synth.sh): a memory's size shows in the
@@ -184,6 +186,16 @@ def figures(run):
     return needed, r2r, float(m3.group(1)) * 1e3, int(m3.group(2))
 
 
+def drop_netlists(runs):
+    """the repaired netlists of finished runs: only bin/chip_synth.sh --from sta reads them again (WF-91)"""
+    for run in runs:
+        for f in ('netlist_rd.v', 'netlist_rt.v'):
+            try:
+                os.remove(os.path.join(run, f))
+            except FileNotFoundError:
+                pass
+
+
 def worse(runs):
     """the record's figures of one side: the worse numbering's of each, and the needed ns of every numbering"""
     f = [figures(r) for r in runs]
@@ -242,6 +254,7 @@ def main():
     ap.add_argument('--gb', default='', help='memory reservations in place of the table: fc_top=35,fc_plane=22')
     ap.add_argument('--lib', default='nangate45')
     ap.add_argument('--at-defaults', action='store_true', help='where dec_host does not elaborate, run the blocks at their default parameters')
+    ap.add_argument('--keep-netlists', action='store_true', help='do not delete netlist_rd.v / netlist_rt.v of the runs once their figures are recorded')
     ARGS = a = ap.parse_args()
     GB.update((x.split('=')[0], float(x.split('=')[1])) for x in a.gb.split(',') if x)
     try:
@@ -385,6 +398,8 @@ def main():
                     f.write('\t'.join(FIELDS) + '\n')
                 f.write('\t'.join(r[x] for x in FIELDS) + '\n')
             rec[(m, trees[side], a.lib, q)] = r
+            if not a.keep_netlists:
+                drop_netlists(run for _, run in new)
 
     todo = [(m, side, use[side]) for side in (base, sha) for _, m, use, _ in plan
             if side in use and (a.modules or m in have[side])]       # a new or deleted module is on one side only

@@ -28,14 +28,15 @@ inputs_ok() {
   rc=1; return 1
 }
 # only_ok <every suite's name>: a NIGHTLY_ONLY that matches no suite, or a list ^(a|b)$ with a name that is no suite's,
-# is a FAIL line too (a renamed or mistyped suite would not be missed otherwise)
+# is a FAIL line too (a renamed or mistyped suite would not be missed otherwise). No pipe into grep -q: it closes at the first match,
+# and under nightly.sh's pipefail a printf still writing then made "no such suite" of one that ran
 only_ok() {
-  local re="${NIGHTLY_ONLY:-}" n w hit=0
+  local re="${NIGHTLY_ONLY:-}" n w hit=0 IFS=' '
   [[ -z "$re" ]] && return 0
   for n in "$@"; do [[ "$n" =~ $re ]] && { hit=1; break; }; done
   [[ $hit -eq 1 ]] || { printf "FAIL %-22s %5ss  matches no suite: %s\n" NIGHTLY_ONLY 0 "$re" >> "$out"; rc=1; return 0; }
   [[ "$re" =~ ^\^\(([A-Za-z0-9_|]+)\)\$$ ]] || return 0
   for w in ${BASH_REMATCH[1]//|/ }; do
-    printf '%s\n' "$@" | grep -qx -- "$w" || { printf "FAIL %-22s %5ss  NIGHTLY_ONLY names it, no such suite\n" "$w" 0 >> "$out"; rc=1; }
+    [[ " $* " == *" $w "* ]] || { printf "FAIL %-22s %5ss  NIGHTLY_ONLY names it, no such suite\n" "$w" 0 >> "$out"; rc=1; }
   done
 }
