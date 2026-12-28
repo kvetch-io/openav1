@@ -297,6 +297,9 @@ of radius 1 and 2: 3 and 2 in luma (4 clocks a row), 2 and 1 in chroma (5 clocks
 - **The slowest path** of that version went from the counter of radius 2's columns (`i0`, in chroma `late`) through the choice of the column, five squares and their sum to `k0a`, all in one clock. Since the merge into batch 34 the
   chosen columns come out of registers (100 flip-flops in luma, 50 in chroma). They are filled a clock ahead, from the window's next state, so the schedule and the clocks a line are the same. A plain register behind the choice
   made every line start a clock later and missed a rate limit (4.48 against 4.47 clocks a line).
+- **What the early choice relies on:** once `late` is up (the next line has come in and the window has moved on under radius 2's walk), no further line comes in before that walk ends. So the choice does not look at `in_v` there; a term
+  that did was removed, since no bench could show a fault in it. If a line did come in, the simulation stops with "lr_sgr_eng: the window moves under a row of radius 2", a check in `rtl/lr_sgr_eng.sv` on `in_v && run0 && !end0 && late`.
+  A second check compares the registers with the window in every clock of the walk ("the register does not hold the window's sample").
 
 **In the whole filter chain of a plane** (`fc_plane` at the decoder's parameters, `tools/chip_check.py`, two numberings with equal figures; before layout):
 
