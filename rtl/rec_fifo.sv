@@ -38,6 +38,12 @@ module rec_fifo
     input  logic        ev_pop,
     output logic [$clog2(NBQ)-1:0] ev_slot,   // the head record's block slot (a transform record: its block's)
     output logic        ev_taken,             // the head is a block record already taken early (pop it as a no-op)
+    // The transform event after the one at the head (K60-274): right behind it, or behind one block record that is taken
+    // already (bq holds it); never past a superblock start. From registers, two clocks after the pop before at the earliest;
+    // it stands until the next pop.
+    output logic        n2_valid,
+    output tx_rec_t     n2_tx,
+    output logic [$clog2(NBQ)-1:0] n2_slot,
     output logic        nb_valid,             // the next untaken block record at or after the head (no superblock event before it)
     output blk_rec_t    nb_blk,
     output logic [$clog2(NBQ)-1:0] nb_slot,
@@ -164,6 +170,34 @@ module rec_fifo
     assign nb_blk = blk_rec_t'(blk_q[nb_idx]);
     assign nb_slot = slot_q[nb_idx];
     assign nb_at_head = nb_valid && (nb_idx == rd);
+    logic [AW-1:0] n2_p1, n2_p2, n2_idx;
+    logic          n2_a, n2_b;
+    assign n2_p1 = rd + AW'(1); assign n2_p2 = rd + AW'(2);
+    assign n2_a = (count > (AW + 1)'(1)) && (kind_q[n2_p1] == 2'd0);
+    assign n2_b = (count > (AW + 1)'(2)) && (kind_q[n2_p1] == 2'd1) && taken_q[n2_p1] && (kind_q[n2_p2] == 2'd0);
+    assign n2_idx = n2_a ? n2_p1 : n2_p2;
+    always_ff @(posedge clk) begin
+        n2_valid <= !rst && !flush && !ev_pop && ev_valid && (kind_q[rd] == 2'd0) && (n2_a || n2_b);
+        if (!n2_valid) begin n2_tx <= tx_rec_t'(tx_q[n2_idx]); n2_slot <= slot_q[n2_idx]; end
+    end
+`ifndef SYNTHESIS
+    // what is offered is the transform event that becomes the head next, its block's record taken, no start between
+    tx_rec_t n2_chk; logic n2_chk_v;
+    always_ff @(posedge clk) begin
+        if (rst || flush) n2_chk_v <= 1'b0;
+        else begin
+            if (n2_valid && ev_pop) begin n2_chk <= n2_tx; n2_chk_v <= 1'b1; end
+            else if (n2_chk_v && ev_valid) begin
+                if (kind_q[rd] == 2'd2 || (kind_q[rd] == 2'd1 && !taken_q[rd]) || (kind_q[rd] == 2'd0 && ev_tx != n2_chk))
+                    $fatal(1, "rec_fifo: the event offered behind the head (block at (%0d,%0d)) is not the next one: kind %0d taken %b", n2_chk.x, n2_chk.y, kind_q[rd], taken_q[rd]);
+                if (kind_q[rd] == 2'd0) n2_chk_v <= 1'b0;
+            end
+            if (n2_valid && !(ev_valid && kind_q[rd] == 2'd0)) $fatal(1, "rec_fifo: an event offered behind a head that is no transform event");
+        end
+    end
+    // a tile starts with an empty queue: nothing is lost, and nothing is offered behind the head in that clock (K60-274, rule 4)
+    always_ff @(posedge clk) if (!rst && flush && ev_valid) $fatal(1, "rec_fifo: a tile starts with %0d events left in the queue", count);
+`endif
     // the queue memories in their own processes (one write port each, no reset: the RAM template)
     always_ff @(posedge clk) if (push && push_kind == 2'd1 && !(rst || flush)) blk_q[wr] <= BW'(in_blk);
     always_ff @(posedge clk) if (push && push_kind == 2'd0 && !(rst || flush)) tx_q[wr] <= TXW'(in_tx);

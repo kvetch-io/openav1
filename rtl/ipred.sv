@@ -1,12 +1,12 @@
 // openav1 — intra predictor (AV1 spec 7.11.2), NL pixels per clock (docs/intra-throughput.md, K60-172).
 //
-// The caller sets log2w / log2h, loads the prepared edges (AboveRow[0..w+h-1], LeftCol[0..w+h-1], top-left) through
+// The caller sets edge_log2w / edge_log2h, loads the prepared edges (AboveRow[0..w+h-1], LeftCol[0..w+h-1], top-left) through
 // the edge write port, each side from index 0 upwards, sets the other parameters and pulses start (writes and start
 // are taken one cycle late, see the port register). The block then
 //   1. runs the spec's edge preparation passes in place for directional modes
 //      (filter corner, intra edge filter per side, 2x upsampling per side),
 //   2. for DC, divides the edge sums in one cycle (the sums of AboveRow[0..w-1] and LeftCol[0..h-1] are formed while
-//      the edges are written: that is why log2w / log2h must hold from the first edge write on),
+//      the edges are written: that is why edge_log2w / edge_log2h must hold from the first edge write on),
 //   3. emits pred[i][j] in raster order, a group of columns per clock, positioned in the picture's aligned run of 16
 //      samples (out_pix16 / out_be16; run_off = the block's x within its run, in groups of 4), with (x, y) of the
 //      group's first pixel alongside. A group is NL pixels (NL = 4 or 8 interpolating lanes); 16 for the modes that
@@ -17,10 +17,10 @@
 // With dc_only (a CfL block's DC) there are no pixels: the value is on dc_out when done is raised.
 //
 // Two sets of edges (K60-274): the next block's are loaded while this one is predicted. edge_set names the set the port
-// writes, and at start the set the block is in; the block keeps it. Set 0 takes every size, set 1 blocks up to 16x16 (above
-// or left entries to 33). The caller never writes the set of the block being predicted, nor starts a block before its set
-// is loaded; a set's edges are written in one go, and the DC sums and the corner are the last loaded set's: the next
-// load begins after the start of the block before (S_SETUP has the sums, the clock of the start the corner).
+// writes, start_set at start the set the block is in; the block keeps it. Set 0 takes every size, set 1 blocks up to 16x16
+// (above or left entries to 33). The caller never writes the set of the block being predicted, nor starts a block before its
+// set is loaded; a set's edges are written in one go. The DC sums and the corner are kept a set, so a loaded block can wait
+// while the other set is loaded.
 //
 // Edge storage: A[] = AboveRow, L[] = LeftCol, indexed -2 .. 257 (index -1 holds the top-left
 // sample of that side, exactly like the spec's two arrays; upsampling may rewrite it).
@@ -40,16 +40,19 @@ module ipred
     input  logic [PW-1:0] edge_data,
     input  logic          edge_we4,          // AboveRow[edge_idx .. edge_idx+3] <= edge_data4 lanes (edge_idx a multiple of 4)
     input  logic [4*PW-1:0] edge_data4,
-    input  logic          edge_set = 1'b0,   // the set written; at start, the set of the block started
+    input  logic          edge_set = 1'b0,   // the set written
+    input  logic [2:0]    edge_log2w,       // the size of the block whose edges are written (the DC sums), held to the clock after the last write
+    input  logic [2:0]    edge_log2h,
 
     // ---- parameters (sampled at start) ----
     input  logic          start,
+    input  logic          start_set = 1'b0,  // the set of the block started
     input  logic [3:0]    mode,             // DC_PRED=0 .. PAETH_PRED=12 (spec order)
     input  logic          dc_only,          // with DC_PRED: form the DC value (dc_out) and emit no pixels (a CfL block's DC, K60-174)
     input  logic          use_filter_intra,
     input  logic [2:0]    filter_intra_mode,
     input  logic signed [2:0] angle_delta,  // -3..3
-    input  logic [2:0]    log2w,            // (these two also while the edges are written: the DC sums)
+    input  logic [2:0]    log2w,            // 
     input  logic [2:0]    log2h,
     input  logic [1:0]    run_off,          // the block's x within its aligned run of 16 samples, / 4 (0 for w >= 16)
     input  logic [3:0]    bit_depth,
@@ -61,6 +64,7 @@ module ipred
     input  logic [6:0]    left_px,          // Min(h, maxY - y + 1)
     output logic          busy,
     output logic          done,
+    output logic          rd_end,           // one clock a block, with done at the latest: at most 6 clocks later its edges have been read for the last time
     output logic [PW-1:0] dc_out,           // the DC value of the last DC_PRED block (valid from its done)
 
     // ---- prediction output stream ----
@@ -87,12 +91,12 @@ module ipred
     logic [7:0]      edge_idx_q;
     logic [PW-1:0]   edge_data_q;
     logic [4*PW-1:0] edge_data4_q;
-    logic            edge_set_q;             // the set the port writes, or starts
+    logic            edge_set_q, start_set_q; // the set the port writes, the set started
     logic            pset;                   // the set of the block being predicted
     always_ff @(posedge clk) begin
         edge_we_q <= edge_we && !rst; edge_we4_q <= edge_we4 && !rst; start_q <= start && !rst;
         edge_side_q <= edge_side; edge_idx_q <= edge_idx; edge_data_q <= edge_data; edge_data4_q <= edge_data4;
-        edge_set_q <= edge_set; if (rst) pset <= 1'b0; else if (start_q) pset <= edge_set_q;
+        edge_set_q <= edge_set; start_set_q <= start_set; if (rst) pset <= 1'b0; else if (start_q) pset <= start_set_q;
     end
 
     // Edge storage in four banks each (entry e at bank e & 3, address e >> 2), as distributed RAM: every read site
@@ -223,7 +227,7 @@ module ipred
         if (bwwL[0][3]) L3[bwxL[0][3]] <= bwyL[0][3];
         if (bwwL[1][3]) sL3[bwxL[1][3][3:0]] <= bwyL[1][3];
     end
-    logic [PW-1:0] TL_in;                    // top-left as written through the port
+    logic [PW-1:0] TL_in [2];                // top-left as written through the port, a set
 
     // ------------------------------------------------------------------ latched parameters
     logic [3:0]  l_mode;
@@ -454,19 +458,19 @@ module ipred
     // caller writes the edges (a side's sum restarts at its index 0, so no state survives from one block to the
     // next and none needs a reset); S_SETUP adds the sides that exist, S_DC divides. (Until K60-172 the block read
     // the stored edges back eight a clock, ceil(n / 8) + 1 clocks a DC block, through eight read ports a side.)
-    logic [PW+5:0] sum_a, sum_l;      // up to 64 samples a side
+    logic [PW+5:0] sum_a [2], sum_l [2];   // up to 64 samples a side, a set
     logic [PW+5:0] sum_a4;            // the group write's samples inside the row
     always_comb begin
         sum_a4 = '0;
         for (int l = 0; l < 4; l++)
-            if (9'(edge_idx_q) + 9'(l) < (9'd1 << log2w)) sum_a4 += (PW+6)'(edge_data4_q[l * PW +: PW]);
+            if (9'(edge_idx_q) + 9'(l) < (9'd1 << edge_log2w)) sum_a4 += (PW+6)'(edge_data4_q[l * PW +: PW]);
     end
     always_ff @(posedge clk) begin
-        if (edge_we4_q) sum_a <= (edge_idx_q == 8'd0 ? '0 : sum_a) + sum_a4;
+        if (edge_we4_q) sum_a[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_a[edge_set_q]) + sum_a4;
         else if (edge_we_q && edge_side_q == 2'd0)
-            sum_a <= (edge_idx_q == 8'd0 ? '0 : sum_a) + ((9'(edge_idx_q) < (9'd1 << log2w)) ? (PW+6)'(edge_data_q) : '0);
+            sum_a[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_a[edge_set_q]) + ((9'(edge_idx_q) < (9'd1 << edge_log2w)) ? (PW+6)'(edge_data_q) : '0);
         if (edge_we_q && edge_side_q == 2'd1)
-            sum_l <= (edge_idx_q == 8'd0 ? '0 : sum_l) + ((9'(edge_idx_q) < (9'd1 << log2h)) ? (PW+6)'(edge_data_q) : '0);
+            sum_l[edge_set_q] <= (edge_idx_q == 8'd0 ? '0 : sum_l[edge_set_q]) + ((9'(edge_idx_q) < (9'd1 << edge_log2h)) ? (PW+6)'(edge_data_q) : '0);
     end
     logic [PW+6:0] dc_sum;                                    // of at most 128 samples
     logic [PW-1:0] dc_val;
@@ -847,26 +851,30 @@ module ipred
     // become (state_n, l_fi_n). The copies are instances of a module: a synthesis tool merges equal registers, not instances.
     logic          l_fi_n;
     assign l_fi_n = (!rst && state == S_IDLE && start_q) ? use_filter_intra : l_fi;
-    logic [2:0]    rsel_n, rsel [4];
+    // Four copies a bank: above and left, ports 0 .. 3 and the others (one a bank drove 150 multiplexers, ten buffers in a row: 2.33 ns, K60-274)
+    logic [2:0]    rsel_n, rsel [4][4];
     assign rsel_n = {l_fi_n, state_n == S_EF || state_n == S_UP_A || state_n == S_UP_L, state_n == S_CORNER};
-    generate for (genvar b = 0; b < 4; b++) begin : g_rsel ipred_sel u_sel (.clk, .d(rsel_n), .q(rsel[b])); end endgenerate
+    generate for (genvar b = 0; b < 4; b++) begin : g_rsel
+        for (genvar c = 0; c < 4; c++) begin : g_c ipred_sel u_sel (.clk, .d(rsel_n), .q(rsel[b][c])); end
+    end endgenerate
     always_comb begin
         for (int b = 0; b < 4; b++) begin
             for (int l = 0; l < NL; l++)
                 {rp_eA[b][2 * l], rp_eA[b][2 * l + 1], rp_eL[b][2 * l], rp_eL[b][2 * l + 1]} = {la_a0[l], la_a1[l], la_l0[l], la_l1[l]};
-            if (rsel[b][2]) begin                                       // filter-intra taps from the edges
-                for (int t = 0; t < 5; t++) rp_eA[b][t] = 10'((j4 << 2) + t - 1 + EOFF);
-                for (int t = 0; t < 3; t++) rp_eL[b][t] = 10'((i2 << 1) - 1 + t + EOFF);
-            end else if (rsel[b][1]) begin                              // S_EF, S_UP_A, S_UP_L: the lookahead (ef_la / up_la), set with k
-                for (int q = 0; q < 6; q++) begin rp_eA[b][q] = la_v[q * 10 +: 10]; rp_eL[b][q] = la_v[q * 10 +: 10]; end
-            end else if (rsel[b][0]) begin                              // S_CORNER: L[0], A[-1], A[0]
-                rp_eL[b][0] = 10'(EOFF); rp_eA[b][0] = 10'(EOFF - 1); rp_eA[b][1] = 10'(EOFF);
+            for (int q = 0; q < 6; q++) begin
+                // filter-intra: taps from the edges; S_EF, S_UP_A, S_UP_L: the lookahead (ef_la / up_la), set with k; S_CORNER: L[0], A[-1], A[0]
+                if (rsel[b][q / 4][2]) begin if (q < 5) rp_eA[b][q] = 10'((j4 << 2) + q - 1 + EOFF); end
+                else if (rsel[b][q / 4][1]) rp_eA[b][q] = la_v[q * 10 +: 10];
+                else if (rsel[b][q / 4][0] && q < 2) rp_eA[b][q] = 10'(EOFF - 1 + q);
+                if (rsel[b][2 + q / 4][2]) begin if (q < 3) rp_eL[b][q] = 10'((i2 << 1) - 1 + q + EOFF); end
+                else if (rsel[b][2 + q / 4][1]) rp_eL[b][q] = la_v[q * 10 +: 10];
+                else if (rsel[b][2 + q / 4][0] && q == 0) rp_eL[b][q] = 10'(EOFF);
             end
         end
     end
 `ifndef SYNTHESIS
-    always_ff @(posedge clk) if (!rst) for (int b = 0; b < 4; b++)
-        if (rsel[b] != {l_fi, state == S_EF || state == S_UP_A || state == S_UP_L, state == S_CORNER}) $fatal(1, "ipred: copy %0d of the read select is %b in state %0d (filter-intra %b)", b, rsel[b], state, l_fi);
+    always_ff @(posedge clk) if (!rst) for (int b = 0; b < 4; b++) for (int c = 0; c < 4; c++)
+        if (rsel[b][c] != {l_fi, state == S_EF || state == S_UP_A || state == S_UP_L, state == S_CORNER}) $fatal(1, "ipred: copy %0d of bank %0d of the read select is %b in state %0d (filter-intra %b)", c, b, rsel[b][c], state, l_fi);
 `endif
 
     // ------------------------------------------------------------------ sequencer
@@ -917,7 +925,7 @@ module ipred
         if (!rst && edge_we_q && edge_side_q == 2'd0) post(4, edge_set_q, 1'b0, int'(edge_idx_q), edge_data_q);
         if (!rst && edge_we_q && edge_side_q == 2'd1) post(4, edge_set_q, 1'b1, int'(edge_idx_q), edge_data_q);
         if (!rst) case (state)
-            S_IDLE: if (start_q) begin post(5, edge_set_q, 1'b0, -1, TL_in); post(6, edge_set_q, 1'b1, -1, TL_in); end
+            S_IDLE: if (start_q) begin post(5, start_set_q, 1'b0, -1, TL_in[start_set_q]); post(6, start_set_q, 1'b1, -1, TL_in[start_set_q]); end
             // (the corner's, the edge filter's and the upsampler's computed values go as the arithmetic write, aw_*)
             S_UP_A: if (k != 0) begin                  // the even sample of the pair for i = k-1, plus edge[-2] on the last step
                 post(5, pset, 1'b0, 2 * (int'(k) - 1), up_d2);
@@ -961,11 +969,28 @@ module ipred
         endcase
         if (rst) state_n = S_IDLE;
     end
+    // The end of the edge reads, ahead of time, so that the next load into this set can begin (its first write comes 6 clocks after
+    // rd_end at the earliest: recon_top s_busy, L_SETUP, the two-cycle read, the port register). A DC block reads none after its
+    // set-up (the sums are taken there); the others one group a clock in S_PIX, 7 or fewer left here; filter-intra to its last patch.
+    logic rd_near, rd_seen;
+    always_comb begin
+        case (state)
+        S_SETUP: rd_near = !is_dir && !l_fi && (l_mode == DC_PRED);
+        S_PIX:   rd_near = (l_log2w <= gl_r) ? (py + 7'd7 >= h) : (4'(l_log2w) == 4'(gl_r) + 4'd1) ? (py + 7'd3 >= h) : (4'(l_log2w) == 4'(gl_r) + 4'd2) && (py + 7'd1 >= h);
+        S_FI:    rd_near = !fi_iss;
+        S_DRAIN: rd_near = 1'b1;
+        default: rd_near = 1'b0;
+        endcase
+    end
+    always_ff @(posedge clk) begin
+        rd_end <= rd_near && !rd_seen && !rst;
+        rd_seen <= !rst && !start_q && (rd_seen || rd_near);
+    end
     always_ff @(posedge clk) begin
         done      <= 1'b0;
         s_valid   <= 1'b0;
         fq_v      <= 1'b0;
-        if (edge_we_q && edge_side_q[1]) TL_in <= edge_data_q;
+        if (edge_we_q && edge_side_q[1]) TL_in[edge_set_q] <= edge_data_q;
         state <= state_n;
         if (rst) begin
             busy  <= 1'b0;
@@ -991,7 +1016,7 @@ module ipred
             end
             S_SETUP: begin
                 px <= 0; py <= 0; k <= 0;
-                dc_sum <= (l_hl ? (PW+7)'(sum_l) : '0) + (l_ha ? (PW+7)'(sum_a) : '0);
+                dc_sum <= (l_hl ? (PW+7)'(sum_l[pset]) : '0) + (l_ha ? (PW+7)'(sum_a[pset]) : '0);
                 gl_r <= gl_c; vw_r <= vw_c; lm_r <= lm_c; gn_r <= gn_c;
                 idx_i_r <= 17'(dx);                                     // (0+1)*dx, (j+1)*dy for the first row
                 for (int l = 0; l < NL; l++) idx_j_r[l] <= 17'((lj(l, lm_c) + 1) * int'(dy));
@@ -1114,13 +1139,68 @@ module ipred
     end
 `ifndef SYNTHESIS
     // the two sets (K60-274)
+    logic [5:0] ck_z [2]; logic [8:0] ck_a [2], ck_l [2];     // the size a set was written with; the entries written of each side, in order from 0 (511: not in order)
     always_ff @(posedge clk) if (!rst) begin
-        if ((edge_we_q || edge_we4_q) && state != S_IDLE && edge_set_q == pset) $fatal(1, "ipred: an edge written into the set of the block being predicted (set %b, state %0d)", pset, state);
-        if ((edge_we_q || edge_we4_q) && (start_q || state == S_SETUP)) $fatal(1, "ipred: an edge written in the clock a block starts from the last loaded sums and corner");
+        if ((edge_we_q || edge_we4_q) && edge_set_q == pset && !(state == S_IDLE || state == S_DRAIN || (state == S_FI && !fi_iss) || ((state == S_DC || state == S_PIX) && !is_dir && !l_fi && l_mode == DC_PRED))) $fatal(1, "ipred: an edge written into the set of the block being predicted (set %b, state %0d)", pset, state);
+        if ((edge_we_q || edge_we4_q) && start_q && edge_set_q == start_set_q) $fatal(1, "ipred: an edge written into the set of the block that starts (set %b)", start_set_q);
         if ((edge_we_q || edge_we4_q) && edge_set_q && !edge_side_q[1] && 32'(edge_idx_q) + (edge_we4_q ? 32'd3 : 32'd0) > 32'd33) $fatal(1, "ipred: edge entry %0d does not fit set 1", edge_idx_q);
+        if (edge_we_q || edge_we4_q) begin
+            ck_z[edge_set_q] <= {edge_log2w, edge_log2h};
+            if (edge_we4_q || edge_side_q == 2'd0) ck_a[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_a[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + (edge_we4_q ? 9'd4 : 9'd1);
+            else if (edge_side_q == 2'd1) ck_l[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_l[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + 9'd1;
+        end
+        if (start_q && ck_z[start_set_q] != {log2w, log2h}) $fatal(1, "ipred: a block of 2^%0d x 2^%0d starts on edges written for 2^%0d x 2^%0d", log2w, log2h, ck_z[start_set_q][5:3], ck_z[start_set_q][2:0]);
+        // the DC sums have no reset: they are right because each side comes in order from index 0 and whole, w and h samples (w + h where an angle reads past)
+        if (start_q && !((ck_a[start_set_q] == (9'd1 << log2w) || (pa_c != 0 && pa_c < 90 && ck_a[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))
+                      && (ck_l[start_set_q] == (9'd1 << log2h) || (pa_c > 180 && ck_l[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))))
+            $fatal(1, "ipred: a block of 2^%0d x 2^%0d, mode %0d, starts on %0d samples above and %0d to the left", log2w, log2h, mode, ck_a[start_set_q], ck_l[start_set_q]);
+        if (done && !rd_seen) $fatal(1, "ipred: a block ends without rd_end");
         if (start_q && state != S_IDLE) $fatal(1, "ipred: started while busy (state %0d)", state);
-        if (start_q && edge_set_q && (log2w > 3'd4 || log2h > 3'd4)) $fatal(1, "ipred: a block over 16x16 in set 1");
+        if (start_q && start_set_q && (log2w > 3'd4 || log2h > 3'd4)) $fatal(1, "ipred: a block over 16x16 in set 1");
         for (int b = 0; b < 4; b++) if ((bwwA[1][b] && bwxA[1][b] > 7'd8) || (bwwL[1][b] && bwxL[1][b] > 7'd8)) $fatal(1, "ipred: a write past set 1");
+    end
+    // What the values are that arrive here (docs/fault-runs.md, "ipred, the run on the RTL of K60-274": faults no bench can show rest on it)
+    // The reads of a lane its pixel depends on, {a0, a1, l0, l1}: with the others inverted the pixel must be the same.
+    function automatic logic [3:0] ck_used(input int j, input int idx_i);
+        int base;
+        if (l_mode == DC_PRED) return 4'b0000;
+        if (l_mode == PAETH_PRED) return 4'b1110;
+        if (l_mode == SMOOTH_PRED) return 4'b1111;
+        if (l_mode == SMOOTH_V_PRED) return 4'b1001;
+        if (l_mode == SMOOTH_H_PRED) return 4'b0110;
+        if (p_angle == 9'd90) return 4'b1100;                 // a1: the double group's upper half
+        if (p_angle == 9'd180) return 4'b0010;
+        if (p_angle > 9'd180) return 4'b0011;
+        if (p_angle < 9'd90) return ((idx_i >> (6 - int'(up_a))) + (j << int'(up_a)) < int'(maxb_r)) ? 4'b1100 : 4'b1000;
+        base = ((j << 6) - idx_i) >>> (6 - int'(up_a));
+        return (base >= -(1 << int'(up_a))) ? 4'b1100 : 4'b0011;
+    endfunction
+    always_ff @(posedge clk) if (!rst) begin
+        if (edge_we4_q && edge_idx_q[1:0] != 2'd0) $fatal(1, "ipred: a group of edge samples at index %0d", edge_idx_q);
+        if (start_q && (log2w < 3'd2 || log2w > 3'd6 || log2h < 3'd2 || log2h > 3'd6 || 4'(log2w) > 4'(log2h) + 4'd2 || 4'(log2h) > 4'(log2w) + 4'd2)) $fatal(1, "ipred: a block of 2^%0d x 2^%0d", log2w, log2h);
+        if (start_q && (mode > 4'd12 || angle_delta == 3'b100 || (use_filter_intra && (filter_intra_mode > 3'd4 || mode != DC_PRED || log2w > 3'd5 || log2h > 3'd5))))
+            $fatal(1, "ipred: mode %0d, angle delta %0d, filter-intra %b mode %0d, 2^%0d x 2^%0d", mode, angle_delta, use_filter_intra, filter_intra_mode, log2w, log2h);
+        if ((state == S_CORNER || state == S_EF || state == S_UP_A || state == S_UP_L) && (!is_dir || p_angle == 9'd90 || p_angle == 9'd180)) $fatal(1, "ipred: an edge is filtered or upsampled at %0d degrees", p_angle);
+        if (state == S_SETUP && state_n == S_PIX && (up_a || up_l)) $fatal(1, "ipred: a block without the edge passes on upsampled edges");
+        if (state == S_EF && ef_sz > 9'd129) $fatal(1, "ipred: an edge of %0d samples to filter", ef_sz);
+        if (state == S_EF && k >= 9'd3 && k < ef_sz && ef_m0 != int'(k) - 2) $fatal(1, "ipred: the edge filter's first sample at step %0d is not the one kept two steps ago", k);
+        if (state == S_PIX) begin
+            if (px[1:0] != 2'd0 || wh[1:0] != 2'd0 || !(gn_r inside {5'd4, 5'd8, 5'd16})) $fatal(1, "ipred: a group of %0d samples at x %0d, w + h %0d", gn_r, px, wh);
+            for (int l = 0; l < NL; l++) begin
+                logic [3:0] u; logic skew; int e1, el0, el1;
+                u = ck_used(int'(px) + lj(l, lm_r), int'(idx_i_r));
+                skew = is_dir && p_angle != 9'd90 && p_angle != 9'd180;
+                e1 = int'(signed'(la_a1[l])) - EOFF; el0 = int'(signed'(la_l0[l])) - EOFF; el1 = int'(signed'(la_l1[l])) - EOFF;
+                if (pred_fin(pred_prep(int'(py), int'(px) + lj(l, lm_r), int'(idx_i_r), int'(idx_j_r[l]), rpA_d[2 * l] ^ {PW{!u[3]}}, rpA_d[2 * l + 1] ^ {PW{!u[2]}},
+                                       rpL_d[2 * l] ^ {PW{!u[1]}}, rpL_d[2 * l + 1] ^ {PW{!u[0]}})) != pred_fin(prep4[l]))
+                    $fatal(1, "ipred: a pixel depends on a read its mode does not name (mode %0d, %0d degrees, x %0d y %0d lane %0d, reads %b)", l_mode, p_angle, px, py, l, u);
+                if (skew && u[2] && e1 < (up_a ? -1 : 0)) $fatal(1, "ipred: the second above sample of lane %0d is entry %0d", l, e1);
+                if (px == 0 && py == 0) begin                 // the first position has a copy of pred_addr of its own
+                    if ((u[1] && el0 > 63) || (u[0] && el1 > 63)) $fatal(1, "ipred: the first position reads left entries %0d, %0d", el0, el1);
+                    if (skew && p_angle < 9'd90 && !u[2]) $fatal(1, "ipred: the first position is past the above edge (lane %0d)", l);
+                end
+            end
+        end
     end
 `endif
 endmodule

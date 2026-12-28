@@ -199,7 +199,7 @@ async def run_tile(dut, th, dec, data, tag, stats, debug, frame_parity=0, rows=N
                 key = (bb["r"], bb["c"])
                 if key not in ft_seen:
                     ft_seen.add(key)
-                    rtl_fty, rtl_ftuv = int(dut.u_rc.ft_y.value), int(dut.u_rc.ft_uv.value)
+                    slot = int(dut.u_rc.tx_slot.value); rtl_fty, rtl_ftuv = int(dut.u_rc.ftq_y[slot].value), int(dut.u_rc.ftq_uv[slot].value)
                     m_fty = RecFrame.ft_log.get((bb["r"], bb["c"], 0))
                     m_ftuv = RecFrame.ft_log.get((bb["r"], bb["c"], 1))
                     if (m_fty is not None and m_fty != rtl_fty) or (m_ftuv is not None and m_ftuv != rtl_ftuv):

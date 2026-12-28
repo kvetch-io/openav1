@@ -94,6 +94,9 @@ module tile_engines
     input  logic              ev_pop,
     output logic [$clog2(NBQ)-1:0] ev_slot,   // early block take (rec_fifo): the head's block slot, a taken head, the next block record
     output logic              ev_taken,
+    output logic              n2_valid,       // rec_fifo: the transform event after the head
+    output tx_rec_t           n2_tx,
+    output logic [$clog2(NBQ)-1:0] n2_slot,
     output logic              nb_valid,
     output blk_rec_t          nb_blk,
     output logic [$clog2(NBQ)-1:0] nb_slot,
@@ -168,7 +171,9 @@ module tile_engines
     logic [1:0]  h_kind [TE];
     logic [MIW-1:0] h_sb_r [TE], h_sb_c [TE];
     blk_rec_t    h_blk [TE];
-    tx_rec_t     h_tx [TE];
+    tx_rec_t     h_tx [TE], h_n2_tx [TE];
+    logic [TE-1:0] h_n2_valid;
+    logic [$clog2(NBQ)-1:0] h_n2_slot [TE];
     logic [TE-1:0] h_pop;
     logic [$clog2(NBQ)-1:0] h_slot [TE], h_nb_slot [TE];
     logic [TE-1:0] h_taken, h_nb_valid, h_nb_at_head, h_nb_pop, h_nb_sb, h_nb_sb_ack, h_sb_early;
@@ -275,6 +280,7 @@ module tile_engines
                       .in_blk(s_blk[e]), .in_tx(s_tx[e]), .in_ready(s_ready[e]),
                       .ev_valid(h_valid[e]), .ev_kind(h_kind[e]), .ev_sb_r(h_sb_r[e]), .ev_sb_c(h_sb_c[e]), .ev_blk(h_blk[e]), .ev_tx(h_tx[e]),
                       .ev_pop(h_pop[e]), .ev_slot(h_slot[e]), .ev_taken(h_taken[e]),
+                      .n2_valid(h_n2_valid[e]), .n2_tx(h_n2_tx[e]), .n2_slot(h_n2_slot[e]),
                       .nb_valid(h_nb_valid[e]), .nb_blk(h_nb_blk[e]), .nb_slot(h_nb_slot[e]), .nb_at_head(h_nb_at_head[e]), .nb_pop(h_nb_pop[e]),
                       .nb_sb(h_nb_sb[e]), .nb_sb_r(h_nb_sb_r[e]), .nb_sb_c(h_nb_sb_c[e]), .nb_sb_ack(h_nb_sb_ack[e]), .ev_sb_early(h_sb_early[e]));
     end
@@ -498,6 +504,9 @@ module tile_engines
     assign ev_slot  = h_slot[cur_e];
     assign ev_taken = h_taken[cur_e];
     assign nb_valid = h_nb_valid[cur_e] && !(NL > 1 && (new_row || new_col || exhausted[cur_e])) && !slow;
+    assign n2_valid = h_n2_valid[cur_e] && !slow;             // the head is a transform event: no engine is left there
+    assign n2_tx    = h_n2_tx[cur_e];
+    assign n2_slot  = h_n2_slot[cur_e];
     assign nb_blk   = h_nb_blk[cur_e];
     assign nb_slot  = h_nb_slot[cur_e];
     assign nb_at_head = h_nb_at_head[cur_e];

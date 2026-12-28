@@ -11,8 +11,15 @@ BLD=$($(dirname "$0")/vk build-open nightly "nightly $tag" --commit "$h" --confi
 [ -n "$BLD" ] && echo "$BLD" > "logs/nightly-$tag.bld"     # for bin/batch.sh stop-nightly
 # the process times of the last full nights: the order of the suites (tools/nightly_pool.sh); a new worktree has none of its own
 export NIGHTLY_TIMES="${NIGHTLY_TIMES-$(ls -tr ~/openav1-wt-main/logs/nightly-main-*-times.txt ~/openav1-wt-next/logs/nightly-next-*-times.txt 2>/dev/null | tail -4 | xargs)}"
-env NIGHTLY_PAR="${NIGHTLY_PAR:-12}" "$@" tools/nightly.sh "$tag" > "logs/nightly-$tag.out" 2>&1
-rc=$?
+# the whole decoder is compiled once before any suite starts (WF-106): a tree that does not compile ends here, with one FAIL line
+t0=$(date +%s)
+if [ -x tools/compile_check.sh ] && ! why=$(tools/compile_check.sh "logs/nightly-$tag-compile.log" 2>&1); then
+  { printf "FAIL %-22s %5ss  no suite was started: %s\n" compile "$(( $(date +%s) - t0 ))" "$(tail -1 <<< "$why" | cut -c1-200)"
+    echo "DONE rc=1 $(date -Is)"; } | tee "logs/nightly-$tag.txt" > "logs/nightly-$tag.out"; rc=1
+else
+  env NIGHTLY_PAR="${NIGHTLY_PAR:-12}" "$@" tools/nightly.sh "$tag" > "logs/nightly-$tag.out" 2>&1
+  rc=$?
+fi
 p=$(grep -c ^PASS "logs/nightly-$tag.txt" 2>/dev/null); f=$(grep -c ^FAIL "logs/nightly-$tag.txt" 2>/dev/null)
 # one line a run, read from the Pi every 10 min (claw-nightly-watch.sh, WF-51): the result reaches main Claw by itself
 echo "$(date -Is) $tag rc=$rc ${p:-0} pass ${f:-?} fail $W" >> ~/logs/nightly-runs.log

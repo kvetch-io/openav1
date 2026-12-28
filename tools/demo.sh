@@ -41,7 +41,7 @@ t1=$(date +%s)
 echo
 tile=$(grep -oE "tile done in ~[0-9]+" "$LOG" | grep -oE "[0-9]+$" | paste -sd+ | bc)
 tail_c=$(grep -oE "filter chain finished ~[0-9]+" "$LOG" | grep -oE "[0-9]+$" | paste -sd+ | bc)
-size=$(grep -oE "identical to dav1d \([0-9]+x[0-9]+ bd[0-9]+" "$LOG" | head -1 | grep -oE "[0-9]+x[0-9]+ bd[0-9]+")
+size=$(grep -m1 -oE "identical to dav1d \([0-9]+x[0-9]+ bd[0-9]+" "$LOG" | grep -oE "[0-9]+x[0-9]+ bd[0-9]+")
 W=${size%%x*}; H=${size#*x}; H=${H%% *}; BD=${size##*bd}
 px=$((W * H)); total=$((tile + tail_c))
 bold "result"

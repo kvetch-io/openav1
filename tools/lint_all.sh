@@ -5,8 +5,7 @@
 # after `source env.sh`.
 set -u
 O=${1:-docs/warnings/lint}; mkdir -p $O
-F=$(grep -A3 "^files=" fpga/u200/build.sh | tr -d '"' | sed "s/files=//" | tr "\n" " "); L=""
-for f in $F; do [ -f rtl/$f.sv ] && L="$L rtl/$f.sv"; done
+L=$(python3 tools/rtl_files.py --image | tr "\n" " "); [ -n "$L" ] || exit 1      # the image's own list (WF-106)
 # the image's parameters: the record of the standing image in bin/chip_synth.sh (target decoder) with TPE=2, read by
 # tools/chip_params.py as tools/chip_check.py does. An image itself gets them from bin/image.sh's command line.
 IMG=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import chip_params; print(' '.join('-G' + p for p in chip_params.config()))")

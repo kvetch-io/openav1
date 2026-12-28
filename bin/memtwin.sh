@@ -31,7 +31,7 @@ verb=${1:-}; [ $# -gt 0 ] && shift
 case "$verb" in
   setup)
     img=${1:?image dir}; mkdir -p $T; cd $T
-    xci=$(find $img/proj -name sys_ddr_0.xci | head -1); scd=$(dirname "$(find $img/proj/u200.gen -name sys_sc_mem_0_stub.v | head -1)")
+    xci=$(find $img/proj -name sys_ddr_0.xci -print -quit); scd=$(dirname "$(find $img/proj/u200.gen -name sys_sc_mem_0_stub.v -print -quit)")
     viv setup -source $src/mk_example.tcl -tclargs $T $xci $HOME/vivado-dl/boards > $T/setup.log 2>&1
     grep -q EXAMPLE_DONE $T/setup.log || { echo "no example design, see $T/setup.log" >&2; exit 1; }
     cp $scd/sys_sc_mem_0_sim_netlist.v $scd/sys_sc_mem_0_stub.v $T/

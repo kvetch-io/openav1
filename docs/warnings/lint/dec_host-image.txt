@@ -30,20 +30,20 @@
 %Warning-PINCONNECTEMPTY: rtl/itx2d.sv:485:36: Instance pin connected by name with empty reference: 'busy'
   485 |                                   .busy(), .done(e_done), .out_vec(e_out));
       |                                    ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:770:28: Instance pin connected by name with empty reference: 'rf_pf'
-  770 |         .mc_pf(lb_mc_pf), .rf_pf(),
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:766:28: Instance pin connected by name with empty reference: 'rf_pf'
+  766 |         .mc_pf(lb_mc_pf), .rf_pf(),
       |                            ^~~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1343:10: Instance pin connected by name with empty reference: 'busy'
- 1343 |         .busy(), .done(ws_done), .valid(ws_valid), .p(ws_p),
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1339:10: Instance pin connected by name with empty reference: 'busy'
+ 1339 |         .busy(), .done(ws_done), .valid(ws_valid), .p(ws_p),
       |          ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1803:30: Instance pin connected by name with empty reference: 'busy'
- 1803 |                             .busy(), .done(itx_done), .coef_buf(x_buf), .res_buf(a_buf), .res_row,
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1815:30: Instance pin connected by name with empty reference: 'busy'
+ 1815 |                             .busy(), .done(itx_done), .coef_buf(x_buf), .res_buf(a_buf), .res_row,
       |                              ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1813:50: Instance pin connected by name with empty reference: 'busy'
- 1813 |                            .above_px, .left_px, .busy(), .done(ip_done), .dc_out(ip_dc),
-      |                                                  ^~~~
-%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1830:110: Instance pin connected by name with empty reference: 'busy'
- 1830 |                           .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .dc(ip_dc), .run_off(t.x[3:2]), .busy(), .done(cl_done),
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1833:75: Instance pin connected by name with empty reference: 'busy'
+ 1833 |                            .above_px(pp.above_px), .left_px(pp.left_px), .busy(), .done(ip_done), .rd_end(ip_rd_end), .dc_out(ip_dc),
+      |                                                                           ^~~~
+%Warning-PINCONNECTEMPTY: rtl/recon_top.sv:1850:110: Instance pin connected by name with empty reference: 'busy'
+ 1850 |                           .bit_depth(hdr.bit_depth), .luma_avail_w(l_av_w), .dc(ip_dc), .run_off(t.x[3:2]), .busy(), .done(cl_done),
       |                                                                                                              ^~~~
 %Warning-PINCONNECTEMPTY: rtl/lr_sgr_eng.sv:181:30: Instance pin connected by name with empty reference: 'v_out'
   181 |                             .v_out(), .a2(ab1[l][26:18]), .b2(ab1[l][17:0]));
@@ -216,149 +216,125 @@
                                                : ... note: In instance 'dec_host.u_dec.g_fsl.u_pj'
   195 |     logic [31:0]    c0_w; logic [2:0] c0_src; logic [MIW-2:0] c0_y, c0_x;
       |                     ^~~~
-%Warning-UNUSEDSIGNAL: rtl/tile_engines.sv:260:19: Bits of signal are not used: 'first'[637:521,512:0]
+%Warning-UNUSEDSIGNAL: rtl/tile_engines.sv:265:19: Bits of signal are not used: 'first'[637:521,512:0]
                                                  : ... note: In instance 'dec_host.u_dec.u_ts'
-  260 |         blk_rec_t first;                                      
+  265 |         blk_rec_t first;                                      
       |                   ^~~~~
 %Warning-UNUSEDSIGNAL: rtl/recon_top.sv:50:25: Bits of signal are not used: 'hdr'[164,157:74,65:56,54:0]
                                              : ... note: In instance 'dec_host.u_dec.u_rc'
    50 |     input  hdr_t        hdr,
       |                         ^~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:245:18: Bits of signal are not used: 'b'[602,591:557,520:513,474,414:413]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:248:18: Bits of signal are not used: 'b'[602,591:557,520:513,474,414:413]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  245 |     blk_rec_t    b;                                           
+  248 |     blk_rec_t    b;                                           
       |                  ^
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:254:18: Bits of signal are not used: 'bt'[611:606,602:596,572:565,556:521,510:408]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:257:18: Bits of signal are not used: 'bt'[611:606,602:596,572:565,556:521,510:408]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  254 |     blk_rec_t    bt;
+  257 |     blk_rec_t    bt;
       |                  ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:313:18: Signal is not used: 'ft_y'
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:356:77: Bits of function variable are not used: 'row'[12:6]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  313 |     logic        ft_y, ft_uv;                               
-      |                  ^~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:313:24: Signal is not used: 'ft_uv'
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  313 |     logic        ft_y, ft_uv;                               
-      |                        ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:320:18: Signal is not used: 'tav_u'
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  320 |     logic        tav_u, tav_l, tav_uc, tav_lc;
-      |                  ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:320:25: Signal is not used: 'tav_l'
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  320 |     logic        tav_u, tav_l, tav_uc, tav_lc;
-      |                         ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:320:32: Signal is not used: 'tav_uc'
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  320 |     logic        tav_u, tav_l, tav_uc, tav_lc;
-      |                                ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:320:40: Signal is not used: 'tav_lc'
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  320 |     logic        tav_u, tav_l, tav_uc, tav_lc;
-      |                                        ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:360:77: Bits of function variable are not used: 'row'[12:6]
-                                              : ... note: In instance 'dec_host.u_dec.u_rc'
-  360 |     function automatic logic [ML2R+ML2C-5:0] mm_index(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+  356 |     function automatic logic [ML2R+ML2C-5:0] mm_index(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
       |                                                                             ^~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:842:21: Bits of function variable are not used: 'i'[31:2]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:838:21: Bits of function variable are not used: 'i'[31:2]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  842 |         int d0, d1, i, c0, c1;
+  838 |         int d0, d1, i, c0, c1;
       |                     ^
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:588:37: Bits of signal are not used: 'ob_b_x'[14:12]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:584:37: Bits of signal are not used: 'ob_b_x'[14:12]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  588 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
+  584 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
       |                                     ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:588:45: Bits of signal are not used: 'ob_b_y'[14:12]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:584:45: Bits of signal are not used: 'ob_b_y'[14:12]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  588 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
+  584 |     logic [PXW-1:0] ob_a_x, ob_a_y, ob_b_x, ob_b_y;
       |                                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:654:37: Bits of signal are not used: 'mb_b_x'[14:12]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:650:37: Bits of signal are not used: 'mb_b_x'[14:12]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  654 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
+  650 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
       |                                     ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:654:45: Bits of signal are not used: 'mb_b_y'[14:12]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:650:45: Bits of signal are not used: 'mb_b_y'[14:12]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  654 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
+  650 |     logic [PXW-1:0] mb_a_x, mb_a_y, mb_b_x, mb_b_y;
       |                                             ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:822:50: Bits of function variable are not used: 'ih'[1174:1154,1148:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:818:50: Bits of function variable are not used: 'ih'[1174:1154,1148:0]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  822 |     function automatic int rel_dist(input ihdr_t ih, input logic [7:0] oa, input logic [7:0] ob);
+  818 |     function automatic int rel_dist(input ihdr_t ih, input logic [7:0] oa, input logic [7:0] ob);
       |                                                  ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:859:60: Bits of function variable are not used: 'ih'[1174:1071,1056:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:855:60: Bits of function variable are not used: 'ih'[1174:1071,1056:0]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  859 |     function automatic logic [1:0] gm_type_of(input ihdr_t ih, input logic [3:0] r);
+  855 |     function automatic logic [1:0] gm_type_of(input ihdr_t ih, input logic [3:0] r);
       |                                                            ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:866:18: Bits of signal are not used: 'nb_ay'[7:4]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:862:18: Bits of signal are not used: 'nb_ay'[7:4]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  866 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  862 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
       |                  ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:866:25: Bits of signal are not used: 'nb_ly'[7:4]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:862:25: Bits of signal are not used: 'nb_ly'[7:4]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  866 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  862 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
       |                         ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:866:32: Bits of signal are not used: 'nb_auv'[3:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:862:32: Bits of signal are not used: 'nb_auv'[3:0]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  866 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  862 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
       |                                ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:866:40: Bits of signal are not used: 'nb_luv'[3:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:862:40: Bits of signal are not used: 'nb_luv'[3:0]
                                               : ... note: In instance 'dec_host.u_dec.u_rc'
-  866 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
+  862 |     logic [7:0]  nb_ay, nb_ly, nb_auv, nb_luv;
       |                                        ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1053:25: Bits of signal are not used: 'k'[31:2]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1049:25: Bits of signal are not used: 'k'[31:2]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1053 |                     int k;
+ 1049 |                     int k;
       |                         ^
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1183:38: Bits of signal are not used: 'cw'[9:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1179:38: Bits of signal are not used: 'cw'[9:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1183 |                         logic [18:0] cw, ch;
+ 1179 |                         logic [18:0] cw, ch;
       |                                      ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1183:42: Bits of signal are not used: 'ch'[9:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1179:42: Bits of signal are not used: 'ch'[9:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1183 |                         logic [18:0] cw, ch;
+ 1179 |                         logic [18:0] cw, ch;
       |                                          ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1625:18: Bits of signal are not used: 'lbt'[611:601,585:574,569:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1628:18: Bits of signal are not used: 'lbt'[611:601,585:574,569:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 1625 |     blk_rec_t    lbt;                                       
+ 1628 |     blk_rec_t    lbt;                                       
       |                  ^~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2013:69: Bits of function variable are not used: 'n'[2:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:1822:10: Bits of signal are not used: 'pp'[11:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2013 |     function automatic logic signed [11:0] itx_lv(input logic [6:0] n);
-      |                                                                     ^
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2017:21: Bits of function variable are not used: 'zw'[4:0]
+ 1822 |     ps_t pp;                                                  
+      |          ^~
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2043:21: Bits of function variable are not used: 'zw'[4:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2017 |         logic [6:0] zw, zh;
+ 2043 |         logic [6:0] zw, zh;
       |                     ^~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2110:35: Bits of signal are not used: 'd_x'[1:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2039:69: Bits of function variable are not used: 'n'[2:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2110 |     logic [PXW-1:0] ld_rx, ld_ry, d_x, d_y;
-      |                                   ^~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2111:18: Bits of signal are not used: 'd_w'[1:0]
+ 2039 |     function automatic logic signed [11:0] itx_lv(input logic [6:0] n);
+      |                                                                     ^
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2147:96: Bits of function variable are not used: 'x'[1:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2111 |     logic [6:0]  d_w, d_h, land;
-      |                  ^~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2143:18: Bits of signal are not used: 'dq_ci3'[6:5]
+ 2147 |     function automatic logic in_geo(input geo_t g, input logic [1:0] pl, input logic [PXW-1:0] x, input logic [PXW-1:0] y);
+      |                                                                                                ^
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2181:18: Bits of signal are not used: 'dq_ci3'[6:5]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2143 |     logic [6:0]  dq_ci3, dq_cj3;
+ 2181 |     logic [6:0]  dq_ci3, dq_cj3;
       |                  ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2143:26: Bits of signal are not used: 'dq_cj3'[6:5]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2181:26: Bits of signal are not used: 'dq_cj3'[6:5]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2143 |     logic [6:0]  dq_ci3, dq_cj3;
+ 2181 |     logic [6:0]  dq_ci3, dq_cj3;
       |                          ^~~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2231:21: Bits of signal are not used: 'dir_x'[3:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2270:21: Bits of signal are not used: 'dir_x'[3:0]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2231 |     logic [PXW-1:0] dir_x;                                    
+ 2270 |     logic [PXW-1:0] dir_x;                                    
       |                     ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2289:31: Bits of signal are not used: 'k'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2328:31: Bits of signal are not used: 'k'[31:3]
                                                : ... note: In instance 'dec_host.u_dec.u_rc'
- 2289 |                 automatic int k = is_cfl ? 6 : (t.plane == 2'd0 && bt.use_fi) ? 7 : (mode == 4'd0) ? 0 : (mode == 4'd1 || mode == 4'd2) ? ((((t.plane == 2'd0) ? bt.angle_y : bt.angle_uv) == 3'sd0) ? 1 : 2)
+ 2328 |                 automatic int k = is_cfl ? 6 : (t.plane == 2'd0 && bt.use_fi) ? 7 : (mode == 4'd0) ? 0 : (mode == 4'd1 || mode == 4'd2) ? ((((t.plane == 2'd0) ? bt.angle_y : bt.angle_uv) == 3'sd0) ? 1 : 2)
       |                               ^
 %Warning-UNUSEDSIGNAL: rtl/ibc_fetch.sv:104:18: Bits of signal are not used: 'sh_x0'[15:12]
                                               : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_ff'
   104 |     logic [15:0] sh_x0; logic [6:0] sh_n;
       |                  ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2457:112: Bits of function variable are not used: 'x'[3:0]
+%Warning-UNUSEDSIGNAL: rtl/recon_top.sv:2502:112: Bits of function variable are not used: 'x'[3:0]
                                                 : ... note: In instance 'dec_host.u_dec.u_rc'
- 2457 |     function automatic logic lr_hit1(input lr_t e, input logic we, input logic [1:0] pl, input logic [FBX-1:0] x, input logic [FBY-1:0] y, input logic [15:0] be);
+ 2502 |     function automatic logic lr_hit1(input lr_t e, input logic we, input logic [1:0] pl, input logic [FBX-1:0] x, input logic [FBY-1:0] y, input logic [15:0] be);
       |                                                                                                                ^
 %Warning-UNUSEDSIGNAL: rtl/mi_store.sv:58:28: Bits of signal are not used: 'lrr_row'[8:6]
                                             : ... note: In instance 'dec_host.u_dec.u_mi'
@@ -466,33 +442,33 @@
       |                  ^~~~~~~~~~~
                       ... For warning description see https://verilator.org/warn/UNUSEDPARAM?v=5.055
                       ... Use "/* verilator lint_off UNUSEDPARAM */" and lint_on around source to disable this message.
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:480:21: Bits of signal are not used: 'dc_q3'[24:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:484:21: Bits of signal are not used: 'dc_q3'[24:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  480 |     logic [PW+14:0] dc_q3, dc_q5;
+  484 |     logic [PW+14:0] dc_q3, dc_q5;
       |                     ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:480:28: Bits of signal are not used: 'dc_q5'[24:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:484:28: Bits of signal are not used: 'dc_q5'[24:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  480 |     logic [PW+14:0] dc_q3, dc_q5;
+  484 |     logic [PW+14:0] dc_q3, dc_q5;
       |                            ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:537:30: Bits of signal are not used: 'fi_wupl'[69:0]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:541:30: Bits of signal are not used: 'fi_wupl'[69:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  537 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+  541 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
       |                              ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:537:39: Bits of signal are not used: 'fi_wleft'[69:40,29:0]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:541:39: Bits of signal are not used: 'fi_wleft'[69:40,29:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  537 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+  541 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
       |                                       ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:798:83: Bits of function variable are not used: 'q'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:802:83: Bits of function variable are not used: 'q'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  798 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
+  802 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
       |                                                                                   ^
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:909:35: Bits of function variable are not used: 'slot'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:917:35: Bits of function variable are not used: 'slot'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  909 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
+  917 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
       |                                   ^~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:909:86: Bits of function variable are not used: 'idx'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:917:86: Bits of function variable are not used: 'idx'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  909 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
+  917 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
       |                                                                                      ^~~
 %Warning-UNUSEDPARAM: rtl/fc_plane.sv:23:19: Parameter is not used: 'OUT_SLACK'
                                            : ... note: In instance 'dec_host.u_dec.u_fc.g_p[0].u_pl'
@@ -2171,5 +2147,5 @@
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
-- Verilator: Built from 101.193 MB sources in 97 modules, into 61.906 MB in 55 C++ files needing 0.000 MB
-- Verilator: Walltime 15.761 s (elab=1.454, cvt=12.760, bld=0.000); cpu 15.759 s on 1 threads; allocated 521.277 MB
+- Verilator: Built from 101.897 MB sources in 97 modules, into 62.367 MB in 57 C++ files needing 0.000 MB
+- Verilator: Walltime 16.494 s (elab=1.455, cvt=13.423, bld=0.000); cpu 16.493 s on 1 threads; allocated 524.527 MB

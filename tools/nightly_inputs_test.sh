@@ -18,4 +18,7 @@ inputs_ok s1 "TS_IVF=$PWD/streams/inter/c.ivf,$PWD/streams/inter/d.ivf" && bad=1
 NIGHTLY_ONLY='^(s1|s9)$' only_ok s1 s2; NIGHTLY_ONLY='zz' only_ok s1 s2; NIGHTLY_ONLY='s' only_ok s1 s2; only_ok s1
 want=$(printf "FAIL %-22s     0s  %s\n" s1 "missing input: streams/inter/c.ivf and 1 more" s9 "NIGHTLY_ONLY names it, no such suite" NIGHTLY_ONLY "matches no suite: zz")
 [[ "$(cat "$out")" == "$want" ]] && echo "ok    the FAIL lines" || { echo "WRONG lines:"; cat "$out"; bad=1; }
+# a name at the head of a long list, with nightly.sh's pipefail
+: > "$out"; ( set -o pipefail; NIGHTLY_ONLY='^(n1|n20000)$' only_ok $(seq -f 'n%.0f' 20000) ); NIGHTLY_ONLY='^(s1|s)$' only_ok s1 s2
+[[ "$(cat "$out")" == "$(printf "FAIL %-22s     0s  %s" s "NIGHTLY_ONLY names it, no such suite")" ]] && echo "ok    a long list, part of a name" || { echo "WRONG lines:"; cat "$out"; bad=1; }
 [[ $bad -eq 0 ]] && echo "OK: {nightly_inputs}" || exit 1
