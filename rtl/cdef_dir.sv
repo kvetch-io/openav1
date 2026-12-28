@@ -40,12 +40,19 @@ module cdef_dir
                 part[7][(i >> 1) + j] = part[7][(i >> 1) + j] + s;
             end
     end
-    logic v1, v2, v3;
+    logic v1, v2, v3;                                              // each stage's registers are clocked for a block only (K60-283)
     logic signed [11:0] part_r [0:7][0:14];
-    always_ff @(posedge clk) for (int d = 0; d < 8; d++) for (int k = 0; k < 15; k++) part_r[d][k] <= part[d][k];
+    always_ff @(posedge clk) if (v_in) for (int d = 0; d < 8; d++) for (int k = 0; k < 15; k++) part_r[d][k] <= part[d][k];
+`ifdef HELD_JUNK
+    else for (int d = 0; d < 8; d++) for (int k = 0; k < 15; k++) part_r[d][k] <= 12'($urandom);
+`endif
     (* use_dsp = "yes" *) logic signed [21:0] sq_r [0:7][0:14];     // |part| <= 1024, so the square fits 22 bits signed
     // only the partial sums the costs use are squared: d = 0, 4 all 15; d = 2, 6 the first 8; odd d the first 11
-    always_ff @(posedge clk) for (int d = 0; d < 8; d++) for (int k = 0; k < 15; k++)
+    always_ff @(posedge clk)
+`ifdef HELD_JUNK
+        if (!v1) for (int d = 0; d < 8; d++) for (int k = 0; k < 15; k++) sq_r[d][k] <= 22'($urandom); else
+`endif
+        if (v1) for (int d = 0; d < 8; d++) for (int k = 0; k < 15; k++)
         if (d % 4 == 0 || (d % 2 == 0 && k < 8) || (d % 2 == 1 && k < 11)) sq_r[d][k] <= part_r[d][k] * part_r[d][k];
     function automatic logic signed [35:0] sq(input logic signed [21:0] q);
         sq = 36'(q);
@@ -73,7 +80,10 @@ module cdef_dir
         for (int d = 0; d < 8; d++) cost[d] = cost[d] + s105[d] * 36'sd105;
     end
     logic signed [35:0] cost_r [0:7];
-    always_ff @(posedge clk) for (int d = 0; d < 8; d++) cost_r[d] <= cost[d];
+    always_ff @(posedge clk) if (v2) for (int d = 0; d < 8; d++) cost_r[d] <= cost[d];
+`ifdef HELD_JUNK
+    else for (int d = 0; d < 8; d++) cost_r[d] <= 36'({$urandom, $urandom});
+`endif
     logic [2:0]  best_dir_w;
     logic signed [35:0] best_cost_w;
     logic [31:0] var_w;
@@ -118,7 +128,7 @@ module cdef_dir
     end
     always_ff @(posedge clk) begin
         v1 <= v_in && !rst; v2 <= v1 && !rst; v3 <= v2 && !rst; v_out <= v3 && !rst;
-        dir <= best_dir_w; var_o <= var_w;
+        if (v3) begin dir <= best_dir_w; var_o <= var_w; end        // held until the next block's: cdef_stream reads them after v_out
     end
 `ifndef SYNTHESIS
     always_ff @(posedge clk)
