@@ -13,6 +13,11 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
   decoder (`tools/chip_buffer.py`). A frame's clocks are the card's counters; the decoder runs flat out; coded frame
   i must be done by (i + 1 + k) x T. With k = 0 the need is the worst frame x 60; with a large k it is the mean frame
   x 60.
+  This spreads the hidden frames evenly over the shown ones, which is kind to the start of a clip: the first group's hidden
+  frames are all decoded before its second picture. `tools/head_start.py` places them where they are, counts the frame
+  buffers, and prints the share of the time needed at 330 MHz; `bin/ctc_card.sh` writes it for every card run
+  (`head_start.txt`). On image u250-b34-7ef2451, 154 clips inside 40 Mbit/s: 70 late at k = 0, 16 at k = 1, one at k = 2
+  (TimeLapse-aom-ra-1t, 1.10), none at k = 3 (0.88) or k = 4 (0.73, or 241 MHz, where the even spread says 178).
 - **Reach**: the clock the whole decoder closes at in a process (`bin/chip_synth.sh decoder`, read by
   `tools/chip_scoreboard.py`).
 - **Margin** = reach / need at k = 4. Proposed target (K60-28, 2026-12-05): 30 % to spare after layout.
