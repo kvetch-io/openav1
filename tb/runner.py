@@ -41,27 +41,27 @@ r = get_runner("verilator")
 if os.environ.get("TS_MAKE_JOBS"):
     assert hasattr(cocotb_tools.runner, "MAX_PARALLEL_BUILD_JOBS"), "TS_MAKE_JOBS: this cocotb has no MAX_PARALLEL_BUILD_JOBS"
     cocotb_tools.runner.MAX_PARALLEL_BUILD_JOBS = int(os.environ["TS_MAKE_JOBS"])
-EXTRA = {"ipred": ["ipred_sel.sv"], "fc_lfifo": [], "sr_stream": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"], "fc_out": ["fc_lfifo.sv"], "fc_rstore": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv"], "fc_top_tb_top": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "cdef_pkg.sv", "lr_pkg.sv", "mi_store.sv", "sram_1r1w.sv", "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv", "cdef_stream.sv", "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv", "sr_stream.sv", "fc_lfifo.sv", "fc_plane.sv", "fc_top.sv"], "fc_plane_tb_top": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "cdef_pkg.sv", "lr_pkg.sv", "mi_store.sv", "sram_1r1w.sv", "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv", "cdef_stream.sv", "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv", "sr_stream.sv", "fc_lfifo.sv", "fc_plane.sv"], "lr_sgr_ab": ["lr_pkg.sv"], "lr_bstore": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv"], "lr_stage_tb_top": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "lr_pkg.sv", "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv"], "lr_stream": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "lr_pkg.sv", "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv"], "lr_wiener_tb_top": ["lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv"], "cdef_stream": ["cdef_pkg.sv", "blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "lf_cbuf.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv"], "cdef_row": ["cdef_pkg.sv"], "cdef_dir": ["cdef_pkg.sv"], "cdef_str": ["cdef_pkg.sv", "blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv"], "lf_stream": ["sram_1r1w.sv", "lf_cbuf.sv", "lf_filt.sv"], "lf_stage_tb_top": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "mi_store.sv", "sram_1r1w.sv", "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv"], "lf_edge": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv"], "itx_lvl": ["itx_pair.sv"], "itx_unr": [], "cfl": ["sram_1r1w.sv"], "mc_filt": ["mc_tables_pkg.sv"], "mc_lane": ["mc_tables_pkg.sv", "mc_filt.sv", "ref_fetch.sv"], "warp_setup": ["mc_tables_pkg.sv"], "ref_fetch": [], "frame_mem_uram": [], "itx2d": ["itx_pair.sv", "itx_lvl.sv", "itx_unr.sv", "itx_row.sv"],
+EXTRA = {"ipred": ["ipred_sel.sv"], "fc_lfifo": [], "sr_stream": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"], "fc_out": ["fc_lfifo.sv"], "fc_rstore": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv"], "fc_top_tb_top": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "cdef_pkg.sv", "lr_pkg.sv", "mi_store.sv", "sram_1r1w.sv", "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv", "cdef_stream.sv", "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_sgr_eng.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv", "sr_stream.sv", "fc_lfifo.sv", "fc_plane.sv", "fc_top.sv"], "fc_plane_tb_top": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "cdef_pkg.sv", "lr_pkg.sv", "mi_store.sv", "sram_1r1w.sv", "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv", "cdef_stream.sv", "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_sgr_eng.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv", "sr_stream.sv", "fc_lfifo.sv", "fc_plane.sv"], "lr_sgr_ab": ["lr_pkg.sv"], "lr_bstore": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv"], "lr_stage_tb_top": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "lr_pkg.sv", "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_sgr_eng.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv"], "lr_stream": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "lr_pkg.sv", "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_sgr_eng.sv"], "lr_wiener_tb_top": ["lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv"], "cdef_stream": ["cdef_pkg.sv", "blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "lf_cbuf.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv"], "cdef_row": ["cdef_pkg.sv"], "cdef_dir": ["cdef_pkg.sv"], "cdef_str": ["cdef_pkg.sv", "blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv"], "lf_stream": ["sram_1r1w.sv", "lf_cbuf.sv", "lf_filt.sv"], "lf_stage_tb_top": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv", "mi_store.sv", "sram_1r1w.sv", "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv"], "lf_edge": ["blk_tables_pkg.sv", "tx_tables_pkg.sv", "cdf_map_pkg.sv", "syn_pkg.sv"], "itx_lvl": ["itx_pair.sv"], "itx_unr": [], "cfl": ["sram_1r1w.sv"], "mc_filt": ["mc_tables_pkg.sv"], "mc_lane": ["mc_tables_pkg.sv", "mc_filt.sv", "ref_fetch.sv"], "warp_setup": ["mc_tables_pkg.sv"], "ref_fetch": [], "frame_mem_uram": [], "itx2d": ["itx_pair.sv", "itx_lvl.sv", "itx_unr.sv", "itx_row.sv"],
          "coef_top": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "scan_rom.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "msac.sv", "sym_seq.sv", "sram_1r1w.sv", "coef_rd.sv"],
-         "tile_syntax": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv", "scan_rom.sv", "cdf_rows.sv", "cdf_store.sv", "msac.sv",
+         "tile_syntax": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv", "scan_rom.sv", "cdf_rows.sv", "cdf_store.sv", "cdf_pick.sv", "msac.sv",
                          "sym_seq.sv", "coef_rd.sv", "blk_ctx.sv", "pal_ctx.sv", "pal_syntax.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "seg_band.sv", "mv_stack.sv", "ibc_valid.sv", "blk_syntax.sv", "lr_syntax.sv"],
-         "dec_top": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "q_tables_pkg.sv", "syn_pkg.sv", "sb_marker.sv", "scan_rom.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "msac.sv",
+         "dec_top": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "q_tables_pkg.sv", "syn_pkg.sv", "sb_marker.sv", "scan_rom.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "cdf_pick.sv", "cdf_gather.sv", "msac.sv",
                      "sym_seq.sv", "coef_rd.sv", "blk_ctx.sv", "pal_ctx.sv", "pal_syntax.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "seg_band.sv", "mv_stack.sv", "ibc_valid.sv", "blk_syntax.sv", "lr_syntax.sv", "tile_syntax.sv",
                      "itx_pair.sv", "itx_lvl.sv", "itx_unr.sv", "itx_row.sv", "itx2d.sv", "ipred_sel.sv", "ipred.sv", "cfl.sv", "qm_rom.sv", "mc_tables_pkg.sv", "mc_filt.sv", "ibc_here.sv", "ibc_fetch.sv", "ref_fetch.sv", "rf_axi_mux.sv", "mc_lane.sv", "warp_setup.sv", "warp_strip.sv", "frame_mem.sv", "frame_mem_w.sv", "edge_line.sv", "frame_mem_uram.sv", "recon_top.sv",
                      "cdef_pkg.sv", "lr_pkg.sv", "mi_store.sv", "frame_state_w.sv", "fs_load.sv", "mf_project.sv", "ev_store.sv", "pace_cnt.sv", "rec_fifo.sv", "tile_engines.sv",
                      # the streaming filter chain
                      "lf_cbuf.sv", "lf_filt.sv", "lf_edge.sv", "lf_feed.sv", "lf_stream.sv", "cdef_dir.sv", "cdef_str.sv", "cdef_row.sv", "cdef_stream.sv",
-                     "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv",
+                     "lr_wiener_pkg.sv", "lr_wiener_h.sv", "lr_wiener_v.sv", "lr_sgr_ab.sv", "lr_sgr_f.sv", "lr_sgr_eng.sv", "lr_stream.sv", "lr_bconv.sv", "lr_bstore.sv",
                      "sr_stream.sv", "fc_lfifo.sv", "fc_plane.sv", "fc_top.sv", "fc_rstore.sv", "fc_out.sv"],
          "frame_state_w": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "reg_tap": ["blk_tables_pkg.sv", "syn_pkg.sv", "reg_bus_pkg.sv"],
          "ev_store": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"],
-         "axi_rd_guard": [], "pic_flush": [],
+         "axi_rd_guard": [], "rf_axi_mux": [], "pic_flush": [], "tile_fetch": ["sram_1r1w.sv"],
          "mf_band": ["blk_tables_pkg.sv", "syn_pkg.sv"],
-         "cdf_store": ["cdf_map_pkg.sv", "cdf_rows.sv"], "ibc_here": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
+         "cdf_store": ["cdf_map_pkg.sv", "cdf_rows.sv"], "cdf_wires_tb_top": ["cdf_map_pkg.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "cdf_gather.sv", "cdf_pick.sv", "cdf_save.sv"], "ibc_here": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "ibc_valid": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
-EXTRA["dec_host"] = EXTRA["dec_top"] + ["dec_top.sv", "axi_rd_guard.sv", "ref_cache.sv", "pic_flush.sv"]          # the AXI-Lite host interface around the decoder
+EXTRA["dec_host"] = EXTRA["dec_top"] + ["cdf_save.sv", "dec_top.sv", "axi_rd_guard.sv", "ref_cache.sv", "pic_flush.sv", "tile_fetch.sv"]          # the AXI-Lite host interface around the decoder
 sources = [ROOT / "rtl" / f for f in ["px_pkg.sv"] + EXTRA.get(top, [])] + [ROOT / "rtl" / f"{top}.sv"]
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
@@ -94,9 +94,9 @@ if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("ITX_LANES"):
 # FRAME_URAM=1 builds dec_top with the on-chip UltraRAM memory of the final picture (fb2)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_URAM"):
     params["FRAME_URAM"] = int(os.environ["FRAME_URAM"])
-# FIFO_LW=N: dec_host's tile-byte FIFO depth (log2 words); 16 holds a whole tile, to tell starvation effects from decoder bugs
-if top == "dec_host" and os.environ.get("FIFO_LW"):
-    params["FIFO_LW"] = int(os.environ["FIFO_LW"])
+# TILE_BUFW=N: how far dec_host reads a tile's bytes ahead, in 8-byte words a lane (16 or more; 32 by default)
+if top == "dec_host" and os.environ.get("TILE_BUFW"):
+    params["TILE_BUFW"] = int(os.environ["TILE_BUFW"])
 # FRAME_WIN=N, not 0 (with FRAME_URAM=1): a window build, superblock rows flushed to DDR as they are final (docs/picture-memory.md)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_WIN"):
     params["FRAME_WIN"] = int(os.environ["FRAME_WIN"])
@@ -109,6 +109,11 @@ if top == "lr_wiener_tb_top" and os.environ.get("LW_N"):       # lanes of the Wi
     params["N"] = int(os.environ["LW_N"])
 if top == "lr_wiener_tb_top" and os.environ.get("LW_CHROMA") == "1":   # the chroma planes' build: no outermost tap
     params["LUMA"] = 0
+if top in ("lr_stream", "lr_stage_tb_top"):                       # the restoration stage: LR_CHROMA=1 the 4:2:0 chroma build, =2 chroma with any segment, LR_SG=C1,C0 the self-guided engine's columns a clock
+    if os.environ.get("LR_CHROMA") and top == "lr_stream":
+        params["LUMA"] = 0; params["SUB"] = int(os.environ["LR_CHROMA"] == "1")
+    if os.environ.get("LR_SG") and top == "lr_stream":
+        params["SG1"], params["SG0"] = (int(x) for x in os.environ["LR_SG"].split(","))
 if top == "cdef_row" and os.environ.get("CR_N"):                # lanes of the CDEF line filter
     params["N"] = int(os.environ["CR_N"])
 if top == "sr_stream" and os.environ.get("SR_NL"):                # samples the upscaler filters a clock (8, 4, 2)
@@ -168,6 +173,8 @@ if top == "frame_state_w":                                       # the unit benc
     params = {"FBX": 10, "SB128": int(os.environ.get("SB128") or 0)}
 if top == "pic_flush":                                           # the unit bench: PF_<parameter> in the environment
     params = {k: int(os.environ.get("PF_" + k, d)) for k, d in dict(PK10=1, SB128=0, RLAT=2, PFA=2, BUFN=4, GROUP=1, OUTA=4).items()}
+if top == "tile_fetch":                                          # the unit bench: TF_NL lanes, TF_BUFW words of 8 bytes a lane
+    params = {"NL": int(os.environ.get("TF_NL") or 8), "BUFW": int(os.environ.get("TF_BUFW") or 32)}
 if top == "ibc_fetch":                                           # the unit bench: a picture of the card's size
     params = {"FBX": 12, "FBY": 12}
 if top == "msac" and os.environ.get("TPE"):                      # the tiles whose state it keeps (test_msac_fuzz: two in turn)
@@ -198,7 +205,7 @@ if os.environ.get("SIM_FAST", "0") == "1":
 build_dir = ROOT / "build" / (top + (f"_fb{params['FBX']}x{params['FBY']}" if "FBY" in params else "")
                               + (f"_l{params['ITX_LANES']}" if "ITX_LANES" in params else "")
                               + (f"_w{params['FRAME_WIN']}" if "FRAME_WIN" in params else "")
-                              + (f"_q{params['FIFO_LW']}" if "FIFO_LW" in params else "")
+                              + (f"_tb{params['TILE_BUFW']}" if "TILE_BUFW" in params else "")
                               + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_rs{params['FL_RDSTALL']}" if params.get("FL_RDSTALL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nbq{params['NBQ']}" if "NBQ" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_el{params['EL']}" if "EL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else "") + (f"_tpe{params['TPE']}" if "TPE" in params else ""))
 # TS_BUILD_TAG: a build directory of its own (build/<the usual name>_<tag>), so suites that run at the same time never
 # share one: the usual name leaves out TE, REF_RING, SB128 ..., and two builds in one directory collide
@@ -233,6 +240,15 @@ if params.get("REF_CACHE"):
 if os.environ.get("REF_TRACE") == "1":
     sources += [ROOT / "tb" / "rf_trace.sv"]
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ"]
+# BYTE_PROBE=1: tb/byte_probe.sv bound into msac: the clock of every tile byte taken, byte_probe.txt in the run directory, read by
+# tools/tile_bytes.py (K60-121)
+if os.environ.get("BYTE_PROBE") == "1":
+    sources.append(ROOT / "tb" / "byte_probe.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# tb/tile_range_chk.sv is in every build that has a tile_fetch: no read outside the beats of the ranges the lanes were given (K60-121)
+if ROOT / "rtl" / "tile_fetch.sv" in sources:
+    sources.append(ROOT / "tb" / "tile_range_chk.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
 # REG_PROBE=1: tb/reg_tap_chk.sv bound into dec_host: a tap with each block's groups beside the decoder, compared with dec_host's own
 # registers at every start (docs/chip-registers.md, K60-236). 2, 3: with a fault that must end the run
 if os.environ.get("REG_PROBE") in ("1", "2", "3"):
@@ -249,6 +265,10 @@ if os.environ.get("COL_SHADOW") == "1":
     sources.append(ROOT / "tb" / "col_shadow.sv")
     build_args += ["-DCOL_SHADOW", "-Wno-DECLFILENAME", "-Wno-MULTITOP"]
     build_dir = build_dir.parent / (build_dir.name + "_cols")
+# TS_NOCHECK=1: the RTL as a synthesis reads it, without its own simulation checks. With TS_XINIT the first evaluation, at time 0, has random
+# inputs and a random clock as well, before the bench has driven anything: a check that fires there says nothing (K60-32)
+if os.environ.get("TS_NOCHECK") == "1":
+    build_args += ["-DSYNTHESIS"]
 # tools/fault_run.py (docs/fault-runs.md): TS_SHOW=1 prints what would be built and exits; TS_NETLIST=<module>=<file> builds with that
 # file in place of rtl/<module>.sv; TS_RUN_ONLY=1 runs what was built before without calling Verilator or make, so that many
 # runs can start beside each other from one build

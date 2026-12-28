@@ -1,29 +1,33 @@
 // Host interface for the FPGA builds: an AXI4-Lite register file around dec_top, so that software on the PS
 // (or a JTAG master) drives the decoder the way tb/test_dec_host_inter.py does: headers and CDF defaults written
-// into registers, tile bytes pushed into a FIFO, the frame and its tiles started, done bits polled. The picture
+// into registers, the tiles' addresses in DRAM, the frame and its tiles started, done bits polled. The picture
 // leaves by the row flush alone, into external memory. Everything runs on clk (the AXI clock is the
 // decoder clock; the PS side's own clock domain crossing is in its interconnect). Register map (byte offsets,
 // 32-bit words; the words of a wide field are little-endian: word 0 = bits 31:0):
 //   0x000 ID        R   32'hA71D_0001
-//   0x004 CFG       R   {TPE - 1 [3:0], TE[3:0], FBX[7:0], FBY[7:0], ITX_LANES[3:0], PK10, EOS_PER_ENGINE, SB128, FRAME_URAM}
+//   0x004 CFG       R   {TILE_RD, TPE - 1 [2:0], TE[3:0], FBX[7:0], FBY[7:0], ITX_LANES[3:0], PK10, GUARDS, SB128, FRAME_URAM}
 //                       (bit 3: the build reads packed 10-bit reference pictures, REF_CFG bit 1; docs/packed-ref.md)
-//                       (bit 2: a CTRL write with bit 8 ends the stream of the engine CTRL[27:24] selects, as soon as that
-//                       engine's bytes are in; images without it end every engine's stream with one write at the end)
-//                       ([31:28]: tile columns an engine can take, less one: 0 = one a lane, the lanes are the engines;
+//                       (bit 31: the decoder reads the tiles' bytes from DRAM itself, 0x800 on; images without it, until batch 33, took them
+//                       through registers and need the host software of their time. Bit 2, with bit 31: the address window
+//                       at 0x880 and ERR bit 12 are there; without bit 31 it was an end of stream an engine)
+//                       ([30:28]: tile columns an engine can take, less one: 0 = one a lane, the lanes are the engines;
 //                       1 = two, lane 2e + t is tile t of engine e. K60-226, docs/eight-columns.md section 13)
-//   0x008 CTRL      RW  bit 0 rst (decoder + FIFO reset while set; the two DRAM writers finish and answer for the burst
-//                       in hand, drop the rest and go idle: wait for DMA_STATUS bit 3 and FS_STATUS bit 0 to clear), 8 eos (no more bytes for this tile: in_eos once
-//                       the FIFO drains; cleared by a tile start), [21:16] n_tile_cols. Bits 1-5 are stored and do
+//   0x008 CTRL      RW  bit 0 rst (decoder reset while set; the two DRAM writers finish and answer for the burst
+//                       in hand, drop the rest and go idle: wait for DMA_STATUS bit 3 and FS_STATUS bit 0 to clear); before the
+//                       buffer of the tiles' bytes is used again, STATUS bit 5 too), [21:16] n_tile_cols, [26:24] the lane whose CDF rows
+//                       are read back (DEF_ADDR). Bits 1-5 and 8 are stored and do
 //                       nothing (until 2026-11 bit 1 chose the frame sequencer, which every frame now runs under, 2-4
 //                       belonged to the frame-wide filter stages, and 5 chose the buffer of the register read-back,
 //                       HADDR / HDATA at 0x024 - 0x034, which went with the software-started picture DMA at 0x184:
 //                       the picture leaves the card by the row flush alone)
-//   0x00C START     W   one-cycle pulses: bit 0 tile_start (also empties the tile FIFO: push the bytes after it),
-//                       1 frame_start (before the first tile of every frame), 6 state load, 7 CDF save; 2-5 do nothing
-//   0x010 STATUS    R   bit 0 tile_busy, 1 tile_done_lvl, 2 error (a decoder bit of ERR, 0x1E8, is set), 3 frame_busy, 4 frame_done_lvl,
-//                       5-12 read 0, 13 in_ready, 14 fifo overflow or a
-//                       push with a partial write strobe (sticky until rst), 15 fifo empty (and no byte pending),
-//                       [31:16] free FIFO words
+//   0x00C START     W   one-cycle pulses: bit 0 tile_start (the lanes' registers at 0x800 come before it),
+//                       1 frame_start (before the first tile of every frame), 6 state load, 7 CDF save; 2-5 do nothing.
+//                       frame_start is refused, with ERR bit 13, until the frame before has left: STATUS bit 3, DMA_STATUS
+//                       bit 3 and FS_STATUS bit 0 all 0 (docs/picture-flush.md, "A frame started too early"). Tile starts
+//                       are then refused as well, until a frame_start is taken or a soft reset; the frame before goes on
+//   0x010 STATUS    R   bit 0 tile_busy, 1 tile_done_lvl, 2 error (one of ERR's bits 0 - 6 and 11 - 13, 0x1E8, is set), 3 frame_busy, 4 frame_done_lvl,
+//                       5 tile reads owed: the memory still has to answer reads of tile bytes. With the tile row done (or after a soft
+//                       reset) and this bit 0 the decoder reads nothing more of the tiles' buffer. The rest reads 0
 //   0x014 PERF_SYN  R   perf_syn_stall       0x018 PERF_REC  R   perf_rec_idle
 //   0x1E0 PERF_SEL  RW  [6:0] which of reconstruction's state counters PERF_VAL shows: [5] = 1 a block-FSM state,
 //                       0 a transform-FSM state, [4:0] the state (rtl/recon_top.sv bst_t / rst_t; tb/host_regs.py has the names);
@@ -34,24 +38,30 @@
 //                       length past the specification's 20, 1 an intra block copy vector it forbids, 2 a tile outside the build's limits (superblock size, chroma
 //                       format, tile columns) or outside a frame, or a start with a bit depth other than 8 and 10 in the header (nothing is started then: below), 3 an inter feature reconstruction does not have. The bus:
 //                       4 a reference read, 5 a frame-state load, 6 a motion-projection read, 7 a picture row's write,
-//                       8 a sideband write, 9 a CDF save's write. The host: 10 the tile FIFO overflowed or took a push with
-//                       a partial strobe. Bits 0 - 6 are also STATUS bit 2. START bit 1 clears them all but 5 and 6, which take
+//                       8 a sideband write, 9 a CDF save's write. 11 a read of tile bytes (that tile ends
+//                       there). 12 a tile that needed more bytes than it has (more than 14 bits of padding, specification 8.2.4): the
+//                       stream is damaged, or its length, or the tile was refused or cut short by 10 or 11. The host: 10 a tile
+//                       register written while a row runs or by a part of a word, or a tile the decoder does not read: a length of
+//                       64 MB or more, a range past the 40-bit address or outside the window at 0x880, a register of its lane not
+//                       written since the last start; 13 a frame started before the one before it had left: nothing was started, and the bits of
+//                       the frame before stand. Bits 0 - 6 and 11 - 13 are also STATUS bit 2. START bit 1, when taken, clears them all but 5 and 6, which take
 //                       what the loads before it left, and 10, which stands for the frame that starts if the access came
 //                       while no frame ran. No soft reset is needed between two frames for the second one's errors to show
 //   0x1E4 PERF_VAL  R   clocks reconstruction spent in that state since the decoder's last reset
-//   0x01C DATA1     W   push one tile byte [7:0]        0x020 DATA4  W  push four bytes, [7:0] first (into the FIFO of
-//                       lane CTRL[26:24]; STATUS bits 13 / 14 and [31:16] describe that lane's FIFO; CDF read-back too)
 //   0x038 TILE_ENG  RW  lanes of the tile row [TE*TPE-1:0] (0: lane 0 with the header's columns); START.tile starts them all
 //   With TPE = 1 (a lane is an engine):
 //   0x060 + 4e      RW  engine e MiColStart [12:0] / MiColEnd [28:16] (TE > 1 and TILE_ENG != 0)
-//   0x070 + 4e      R   engine e FIFO: free words [31:16], in_ready [1], empty [0]
-//   With TPE = 2 these two read 0, and instead (eight lanes do not fit there):
+//   With TPE = 2 this reads 0, and instead (eight lanes do not fit there):
 //   0x300 + 4l      RW  lane l's columns, as 0x060; lane 2e has the lower column of engine e's two
-//   0x320 + 4l      R   lane l's FIFO, as 0x070
 //   0x340 LANE_ORDER RW the lanes from left to right: the lane in place p at [4p +: 3], every lane once (0: as numbered)
-//                       (a push into a full FIFO, or one whose write strobe is not the whole word, is dropped
-//                       and sets STATUS bit 14: poll the free count; make each push one 32-bit bus transfer)
-//   0x02C DEF_ADDR  W   CDF default row address; the write strobes def_we with DEF_DATA. Bit 31 set: read back
+//   0x800 + 0x10 l   W   lane l's tile in DRAM (rtl/tile_fetch.sv, docs/tile-bytes.md): +0 address [31:0], any byte; +4 address [39:32];
+//                       +8 its length in bytes, below 64 MB (0: a tile without bytes). A start uses the three up: every row needs them
+//                       anew for each of its lanes, and they read 0. Not while a tile row runs (ERR bit 10)
+//   0x880 TILE_WIN_LO RW  the first and 0x884 TILE_WIN_HI the last 4 KB page (address bits 39:12) that tile bytes may be read from,
+//   0x888 TILE_WIN_CTL RW  bit 0 the window is on, bit 1 locked: the three take no write until aresetn. Off after aresetn; a soft
+//                       reset leaves them. A tile with a byte outside is refused. A write that is not taken (locked, a tile row
+//                       running, a part of a word) sets ERR bit 10. It covers tile bytes alone, no other address of the host's
+//   0x02C DEF_ADDR  W   CDF default row address; the write sends DEF_DATA there as the row. Bit 31 set: read back
 //                       that row of the tile's working store into DEF_DATA[0..7] instead (the adapted CDFs after a tile;
 //                       only between tiles: a decoding tile owns the store). Reads wait until the row is in.
 //   0x040-0x05C DEF_DATA[0..7]  RW  246-bit default row
@@ -73,7 +83,7 @@
 //   0x180 DMA_CFG   RW  bit 0 fmt16 (16-bit little-endian samples; else one byte per sample, 8-bit pictures),
 //                       bit 1 with bit 0 in a PK10 build (CFG bit 3): the picture is written packed, 51 10-bit samples a
 //                       64-byte beat, every row on whole beats (docs/packed-ref.md; for 10-bit pictures only),
-//                       [5:4] number of planes - 1, bit 8 auto-flush (window builds, FRAME_WIN > 0: every superblock
+//                       [5:4] number of planes - 1: 0 or 2, no other value; bit 8 auto-flush (window builds, FRAME_WIN > 0: every superblock
 //                       row the decoder releases is written to the plane bases / strides as it becomes final; program
 //                       the planes before START.frame and wait for DMA_STATUS bit 3 to clear after frame_done)
 //   0x188 DMA_STATUS R  bit 0 busy (a row is being written), 2 error (a BRESP other than OKAY, sticky until the
@@ -103,7 +113,8 @@
 //   0x718 SV_CDF_LO / 0x71C SV_CDF_HI  RW  CDF area to save into;  0x720 SV_ENG RW the lane whose rows are saved
 //   0x190 + 0x10 p  plane p (0..2): +0 BASE_LO (bits 31:0), +4 BASE_HI (bits 39:32), +8 STRIDE (bytes),
 //                       +C SIZE {height[31:16], width[15:0]} in samples. Base and stride are multiples of 64 (the
-//                       driver rounds the stride up); a row goes out as 64-byte beats, the last with the byte strobes
+//                       driver rounds the stride up), the stride below 2 MB; the height fits the header's mi_rows
+//                       (docs/picture-flush.md, "What the host must keep to"); a row goes out as 64-byte beats, the last with the byte strobes
 //                       of the samples that exist, in INCR bursts of up to 64 beats that never cross 4 KB.
 // Reads of other words return 0; writes are ignored. (tb/host_regs.py holds this map for the tests and for
 // the host software, tools/host/decode.py.)
@@ -119,7 +130,7 @@ module dec_host
     parameter int FRAME_URAM = 1,
     parameter int FRAME_WIN = 0,             // the frame memory as a window of this many superblock rows (0: whole picture)
     parameter int FRAME_WIN2 = 0,            // fb2 (the final picture) as a ring of this many superblock rows (dec_top; 0: whole picture)
-    parameter int FIFO_LW = 10,              // tile-byte FIFO: 2^FIFO_LW words of up to 4 bytes (one BRAM36 at 10)
+    parameter int TILE_BUFW = 32,            // tile bytes read ahead: 8-byte words a lane, a power of two, 16 or more (tile_fetch BUFW)
     parameter int SB128 = 0,                 // 1: the window build takes 128x128 superblocks (dec_top SB128; CFG bit 1)
     parameter int TE = 1,                     // tile engines (dec_top TE; CFG[27:24]): the tile columns of a tile row decoded at once
     parameter int REF_RING = 16,             // ref_fetch line buffers (dec_top REF_RING)
@@ -244,13 +255,23 @@ module dec_host
     logic [31:0] def_w [8];
     logic [31:0] hdr_w [16], rh_w [16], lh_w [16], ch_w [16];
     logic [31:0] ih_w [64];
-    logic        rst;                                        // decoder + FIFO reset
+    logic        rst;                                        // decoder reset
     assign rst = !aresetn || ctrl[0];
     // the read ports stand between two resets: the engines' side of each (axi_rd_guard.sv)
     logic [39:0] ls_araddr; logic [7:0] ls_arlen; logic ls_arvalid, ls_arready, ls_rvalid;
     logic [39:0] rf_araddr; logic [7:0] rf_arlen; logic rf_arvalid, rf_arready, rf_rvalid;
     logic [39:0] rf2_araddr; logic [7:0] rf2_arlen; logic rf2_arvalid, rf2_arready, rf2_rvalid;
-    axi_rd_guard u_rg_ls (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(ls_araddr), .e_arlen(ls_arlen), .e_arvalid(ls_arvalid), .e_arready(ls_arready), .e_rvalid(ls_rvalid), .e_rready(1'b1),
+    // m_axi's reads: side 0 of the mux the state loader and the motion projection, side 1 the tiles' bytes (K60-121)
+    logic [39:0] tb_araddr; logic [7:0] tb_arlen; logic tb_arvalid, tb_arready, tb_rvalid;
+    logic [39:0] lx_araddr; logic [7:0] lx_arlen; logic lx_arvalid, lx_arready, lx_rvalid;
+    logic        ls_drain;                                   // after a reset: the memory still answers what was asked for before it
+    logic [39:0] lm_araddr [2]; logic [7:0] lm_arlen [2];
+    assign lm_araddr[0] = ls_araddr; assign lm_arlen[0] = ls_arlen;
+    assign lm_araddr[1] = tb_araddr; assign lm_arlen[1] = tb_arlen;
+    rf_axi_mux u_ls_mux (.clk, .rst, .s_araddr(lm_araddr), .s_arlen(lm_arlen), .s_arvalid({tb_arvalid, ls_arvalid}), .s_arready({tb_arready, ls_arready}), .s_rvalid({tb_rvalid, ls_rvalid}),
+        .m_araddr(lx_araddr), .m_arlen(lx_arlen), .m_arvalid(lx_arvalid), .m_arready(lx_arready), .m_rlast(m_axi_rlast), .m_rvalid(lx_rvalid));
+    assign m_axi_rready = 1'b1;                              // the loader, the projection and tile_fetch take every beat; a build without the loader has 0 on dec_top's pin
+    axi_rd_guard u_rg_ls (.clk, .aresetn, .quit(ctrl[0]), .drain(ls_drain), .e_araddr(lx_araddr), .e_arlen(lx_arlen), .e_arvalid(lx_arvalid), .e_arready(lx_arready), .e_rvalid(lx_rvalid), .e_rready(1'b1),
         .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid), .m_rready());
     logic        go_frame;                                   // a frame starts (below)
     // the decoder's side of the two reference fetches (d_*): straight to the guard, or through a cache each. The decoder takes every beat
@@ -282,9 +303,9 @@ module dec_host
         assign rf_rready = 1'b1;           assign rf2_rready = 1'b1;
         assign m_rf_axi_rready = d_rf_rready; assign m_rf2_axi_rready = d_rf2_rready;
     end endgenerate
-    axi_rd_guard u_rg_rf (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(rf_araddr), .e_arlen(rf_arlen), .e_arvalid(rf_arvalid), .e_arready(rf_arready), .e_rvalid(rf_rvalid), .e_rready(rf_rready),
+    axi_rd_guard u_rg_rf (.clk, .aresetn, .quit(ctrl[0]), .drain(), .e_araddr(rf_araddr), .e_arlen(rf_arlen), .e_arvalid(rf_arvalid), .e_arready(rf_arready), .e_rvalid(rf_rvalid), .e_rready(rf_rready),
         .m_araddr(m_rf_axi_araddr), .m_arlen(m_rf_axi_arlen), .m_arvalid(m_rf_axi_arvalid), .m_arready(m_rf_axi_arready), .m_rlast(m_rf_axi_rlast), .m_rvalid(m_rf_axi_rvalid), .m_rready(g_rf_rready));
-    axi_rd_guard u_rg_rf2 (.clk, .aresetn, .quit(ctrl[0]), .e_araddr(rf2_araddr), .e_arlen(rf2_arlen), .e_arvalid(rf2_arvalid), .e_arready(rf2_arready), .e_rvalid(rf2_rvalid), .e_rready(rf2_rready),
+    axi_rd_guard u_rg_rf2 (.clk, .aresetn, .quit(ctrl[0]), .drain(), .e_araddr(rf2_araddr), .e_arlen(rf2_arlen), .e_arvalid(rf2_arvalid), .e_arready(rf2_arready), .e_rvalid(rf2_rvalid), .e_rready(rf2_rready),
         .m_araddr(m_rf2_axi_araddr), .m_arlen(m_rf2_axi_arlen), .m_arvalid(m_rf2_axi_arvalid), .m_arready(m_rf2_axi_arready), .m_rlast(m_rf2_axi_rlast), .m_rvalid(m_rf2_axi_rvalid), .m_rready(g_rf2_rready));
 
     // ---------------------------------------------------------------- the decoder
@@ -307,7 +328,8 @@ module dec_host
     localparam int LW = $clog2(NL > 1 ? NL : 2);
     logic [NL*8-1:0]   in_data;
     logic [NL-1:0]     in_valid, in_ready, in_eos;
-    logic [LW-1:0]     lane_sel;                               // CTRL[26:24]: the lane DATA1 / DATA4 push to, the CDF read back, STATUS's FIFO
+    logic              row_done;                               // the tile row's last block is out, one clock
+    logic [LW-1:0]     lane_sel;                               // CTRL[26:24]: the lane whose CDF rows are read back
     logic [NL-1:0]     eng_mask_r;                             // the lanes of the tile row
     logic [NL*MIW-1:0] col_start_r, col_end_r;
     logic [31:0]       lane_order_r;                           // LANE_ORDER, a nibble a place (TPE > 1)
@@ -316,30 +338,44 @@ module dec_host
         lane_order = '0;
         if (TPE > 1) for (int p = 0; p < NL; p++) lane_order[LW * p +: LW] = lane_order_r[4 * p +: LW];
     end
-    // the lanes' columns and FIFO status: at 0x060 / 0x070 with a lane an engine, at 0x300 / 0x320 with two
+    // the lanes' columns: at 0x060 with a lane an engine, at 0x300 with two
     localparam int COL_W  = (TPE > 1) ? 'h0C0 : 'h018;         // word addresses
-    localparam int FIFO_W = (TPE > 1) ? 'h0C8 : 'h01C;
     logic              def_we;
     logic [CDF_AW-1:0] def_addr;
-    logic              rb_en, rb_l1;                 // cdf read-back: request pulse, row-in cycle
-    logic [245:0]      rb_data;
-    logic [245:0]      def_data;
+    // a CDF row between DEF_DATA and the decoder goes over 64 wires, one group a clock (K60-264: cdf_gather, cdf_pick): four, or
+    // one for a row of up to four symbols. No register is written until the last has left or arrived
+    logic              hs_run, hs_rb, hs_wide;       // a group goes out in this clock; it is a request of a read-back
+    logic [1:0]        hs_g;
+    logic              rb_en, rb_l1, rb_l2;          // read-back: request, a clock later, the group is on rb_data
+    logic [1:0]        rb_g1, rb_g2;
+    logic [63:0]       rb_data;
+    logic [1:0]        def_grp;
+    logic [63:0]       def_data;
+    logic              hs_busy;
     logic [7:0]        start;                                // tile, frame, (2-5 unused), state load, cdf save
     // The decoder has samples of 8 and 10 bits. With any other bit depth in the header a tile, a frame and a CDF save do not start:
     // no memory is written, ERR bit 2 goes up with the start, and STATUS shows the tile and the frame as done, so that no host waits
     // (docs/damaged-streams.md, K60-247). The state load only reads and does not look at the depth
+    //
+    // Nor does a frame start before the one before it has left (K60-280): the row counts, the flush's cursors and the sideband's are one
+    // set, and a start reloads them under the rows still queued. ERR bit 13 is that refusal, and it stands until a frame start is taken:
+    // the tiles that come behind the refused start would go into the frame before.
     logic              fmt_bad, refused;
+    logic              prev_open;                            // the frame before has not left (a clock late; set below)
+    logic              early;                                // the last frame start came too early, this clock's included
+    logic [13:0]       err;                                  // ERR: held from the frame start on
     logic              go_tile, go_save;
     always_ff @(posedge clk) begin
         fmt_bad <= (hdr.bit_depth != 4'd8) && (hdr.bit_depth != 4'd10);
-        if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= fmt_bad;
+        if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= fmt_bad || early;
     end
-    assign go_tile = start[0] && !fmt_bad;
-    assign go_frame = start[1] && !fmt_bad;
+    assign early = start[1] ? prev_open : err[13];
+    assign go_tile = start[0] && !fmt_bad && !early;
+    assign go_frame = start[1] && !fmt_bad && !early;
     assign go_save = start[7] && !fmt_bad;
     logic              tile_busy, tile_done_lvl;
     logic [6:0]        dec_err;                              // dec_top's causes as they are
-    logic [10:0]       err;                                  // ERR: held from the frame start on
+    logic              dec_pad;                              // a tile's bytes ran out
     logic [31:0]       perf_syn_stall, perf_rec_idle, perf_val;
     logic [6:0]        perf_sel;
     logic              frame_busy, frame_done_lvl;
@@ -375,13 +411,11 @@ module dec_host
     logic [15:0]    ld_seg_rowb;
     logic           ld_busy, ld_done, ld_err, ld_done_s;
     logic [LW-1:0]  sv_eng;                                 // SV_ENG: the lane whose CDF rows are saved
-    logic           sv_busy, sv_done_s, sv_err, sv_rb_en, sv_rb_l1;
-    logic [CDF_AW-1:0] sv_row;
-    logic [255:0]   sv_buf [4];                             // a group of up to 4 CDF rows (16 beats) on their way out
-    logic [CDF_AW-1:0] sv_rb_row;                           // the row the read-back port shows
-    logic [1:0]     sv_slot, sv_slot_d1, sv_wc;
-    logic [2:0]     g_rows;                                  // rows read back into the group
-    logic [4:0]     g_beats, g_done;                         // beats of the group, beats written
+    logic           sv_busy, sv_done_s, sv_err;
+    logic           sv_go;                                   // the save starts (cdf_save reads the rows, the state machine below writes them)
+    logic           sv_rb_en; logic [CDF_AW-1:0] sv_rb_row; logic [1:0] sv_rb_grp;
+    logic           sv_beat_v; logic [63:0] sv_beat;         // the CDF area's next beat
+    logic [CDF_AW+1:0] sv_left;                              // beats still to be written
     logic [3:0]     sv_out;                                  // write bursts issued whose B has not arrived
     logic           mem_err;                                 // recon_top: a reference read failed (also ERR bit 4)
     // the projection engine's table (rtl/mf_project.sv): 5 sources x (base, rowb, sign + refToCur, 7 refOffsets), 7 refToDst
@@ -400,19 +434,19 @@ module dec_host
     dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_dec (
         .clk, .clk2x, .phase, .rst, .hdr, .ihdr, .rh, .lh, .ch,
         .in_data, .in_valid, .in_ready, .in_eos,
-        .def_we, .def_addr, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
+        .def_we, .def_addr, .def_grp, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_grp(sv_busy ? sv_rb_grp : def_grp), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
         .ld_start(start[6]), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err,
         .mf_nsrc(mf_nsrc_r[2:0]), .mf_src_base, .mf_src_rowb, .mf_src_sign, .mf_src_tocur, .mf_src_off, .mf_dst_dist,
         // the segment-map write port is the dec_top testbenches' (builds without the loader); here the card loads it
         .sp_we(1'b0), .sp_wrow('0), .sp_wwc('0), .sp_wdata('0),
         .ref_slot(ref_slot_r), .ref_planes, .ref_dims, .ref_scales, .ref_fmt16(ref_cfg_r[0]), .ref_pk10(ref_cfg_r[1]), .cur_planes, .cur_fmt16(fmt16), .cur_pk10(pk10),
         .m_axi_araddr(ls_araddr), .m_axi_arlen(ls_arlen), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid(ls_arvalid), .m_axi_arready(ls_arready),
-        .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(ls_rvalid), .m_axi_rready,
+        .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(ls_rvalid), .m_axi_rready(),
         .m_rf_axi_araddr(d_rf_araddr), .m_rf_axi_arlen(d_rf_arlen), .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid(d_rf_arvalid), .m_rf_axi_arready(d_rf_arready),
         .m_rf_axi_rdata(d_rf_rdata), .m_rf_axi_rresp(d_rf_rresp), .m_rf_axi_rlast(d_rf_rlast), .m_rf_axi_rvalid(d_rf_rvalid), .m_rf_axi_rready(d_rf_rready),
         .m_rf2_axi_araddr(d_rf2_araddr), .m_rf2_axi_arlen(d_rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid(d_rf2_arvalid), .m_rf2_axi_arready(d_rf2_arready),
         .m_rf2_axi_rdata(d_rf2_rdata), .m_rf2_axi_rresp(d_rf2_rresp), .m_rf2_axi_rlast(d_rf2_rlast), .m_rf2_axi_rvalid(d_rf2_rvalid), .m_rf2_axi_rready(d_rf2_rready),
-        .tile_start(go_tile), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(), .tile_done_lvl, .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
+        .tile_start(go_tile), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(row_done), .tile_done_lvl, .err(dec_err), .err_pad(dec_pad), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(go_frame), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
         .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
@@ -422,69 +456,26 @@ module dec_host
     logic [CDF_AW-1:0] def_addr_r;
     always_comb begin
         def_addr = def_addr_r;
-        for (int i = 0; i < 7; i++) def_data[32*i +: 32] = def_w[i];
-        def_data[245:224] = def_w[7][21:0];
+        hs_wide  = def_addr_r[CDF_AW-1] && def_addr_r[CDF_AW-2];
+        def_grp  = hs_wide ? hs_g : 2'd3;
+        case (def_grp)
+            2'd0:    def_data = {def_w[1], def_w[0]};
+            2'd1:    def_data = {def_w[3], def_w[2]};
+            2'd2:    def_data = {def_w[5], def_w[4]};
+            default: def_data = {10'd0, def_w[7][21:16], hs_wide ? {def_w[7][15:0], def_w[6]} : {def_w[1][15:0], def_w[0]}};
+        endcase
+        def_we  = hs_run && !hs_rb;
+        rb_en   = hs_run && hs_rb;
+        hs_busy = hs_run || rb_l1 || rb_l2;
     end
 
-    // ---------------------------------------------------------------- tile-byte FIFOs (words of 1..4 bytes), one per lane
-    localparam int FD = 1 << FIFO_LW;
-    logic               push;
-    logic [33:0]        push_d;
-    logic               badw_ev;                             // f_badw's cause, one clock
-    logic [NL-1:0]      ovf_e;                               // a word pushed into a full FIFO, now
-    logic               f_ovf, f_badw;                       // overflow (any engine) / partial-strobe push: both STATUS bit 14
-    logic [NL-1:0]      f_ovf_e, f_empty_e;
-    logic [NL-1:0]      eos_e;                               // end of stream per lane: set by a CTRL write with bit 8 for the
-                                                             // lane it selects, cleared by a tile start (2026-10-28: one global
-                                                             // bit set after every engine's bytes deadlocked a two-engine row whose
-                                                             // first engine needed it to finish while the second held a palette block)
-    logic [NL-1:0][FIFO_LW:0] f_free_e;                   // packed: the register read mux indexes it by engine (an unpacked
-                                                             // array driven per element from the generate loop came out of Vivado
-                                                             // returning engine 0's count for every engine; gate te2a/te2b 2026-10-29)
+    // ---------------------------------------------------------------- the tiles' bytes, read from DRAM (K60-121)
     assign lane_sel = (NL > 1) ? ctrl[24 +: LW] : '0;
-    // A tile start empties the FIFOs: the arithmetic decoder leaves a tile's trailing bytes unread, and the next tile of
-    // the same frame must not see them (2026-10-24: test47's third tile decoded from the second tile's tail; every
-    // earlier stream through dec_host had one tile per frame). Software pushes a tile's bytes after its START.
-    for (genvar e = 0; e < NL; e++) begin : g_fifo                // e: the lane
-        logic [33:0]        fmem [0:FD-1];                   // {count-1, bytes}
-        logic [FIFO_LW:0]   wptr, rptr;
-        logic               f_empty, f_full;
-        logic               ow_valid;                        // the word being handed out byte by byte
-        logic [31:0]        ow;
-        logic [1:0]         ow_n, ow_i;
-        logic               take, ow_done, fetch, push_e;
-        assign push_e  = push && (lane_sel == LW'(e));
-        assign ovf_e[e] = push_e && f_full;
-        assign f_empty = (wptr == rptr);
-        assign f_full  = (wptr[FIFO_LW-1:0] == rptr[FIFO_LW-1:0]) && (wptr[FIFO_LW] != rptr[FIFO_LW]);
-        assign f_free_e[e] = (FIFO_LW + 1)'(FD) - (wptr - rptr);
-        assign f_empty_e[e] = !ow_valid && f_empty;
-        assign take    = ow_valid && in_ready[e];
-        assign ow_done = take && (ow_i == ow_n);
-        assign fetch   = !f_empty && (!ow_valid || ow_done);
-        always_ff @(posedge clk) begin
-            if (rst || start[0]) begin wptr <= '0; rptr <= '0; ow_valid <= 1'b0; f_ovf_e[e] <= 1'b0; ow_i <= 2'd0; end
-            else begin
-                if (push_e) begin
-                    if (f_full) f_ovf_e[e] <= 1'b1;
-                    else begin fmem[wptr[FIFO_LW-1:0]] <= push_d; wptr <= wptr + 1'b1; end
-                end
-                if (fetch) begin
-                    {ow_n, ow} <= fmem[rptr[FIFO_LW-1:0]]; rptr <= rptr + 1'b1; ow_valid <= 1'b1; ow_i <= 2'd0;
-                end else if (ow_done) ow_valid <= 1'b0;
-                else if (take) ow_i <= ow_i + 1'b1;
-            end
-        end
-        assign in_valid[e] = ow_valid;
-        assign in_data[e * 8 +: 8] = ow[8 * ow_i +: 8];
-        assign in_eos[e]   = eos_e[e] && !ow_valid && f_empty;
-    end
-    assign f_ovf = |f_ovf_e;
-    logic [FIFO_LW:0]   f_free;                              // the selected lane's, for STATUS
-    logic               f_empty_sel, in_ready_sel;
-    assign f_free = f_free_e[lane_sel];
-    assign f_empty_sel = f_empty_e[lane_sel];
-    assign in_ready_sel = in_ready[lane_sel];
+    logic        tr_we, tr_bad;                              // a register at 0x800 + 0x10 l is written; by a part of a word: not taken
+    logic        tr_err, tr_berr, tr_owed;                   // a write or a tile refused; a read failed; the memory owes beats
+    logic        tw_sel, tw_we, tr_ok;                       // the window's registers; no tile row runs
+    logic [27:0] win_lo, win_hi; logic win_on, win_lock;
+    logic        treg_ev;                                    // any of the refusals (u_tf is behind the registers' write side)
 
     // ---------------------------------------------------------------- picture DMA engine (AXI4 write master)
     logic [31:0]    dma_cfg;
@@ -529,6 +520,11 @@ module dec_host
         .wvalid(m_rf_axi_wvalid), .wready(m_rf_axi_wready), .wdata(m_rf_axi_wdata), .wstrb(m_rf_axi_wstrb), .wlast(m_rf_axi_wlast),
         .bvalid(m_rf_axi_bvalid), .bready(m_rf_axi_bready), .berr(m_rf_axi_bresp[1])
     );
+`ifndef SYNTHESIS
+    // a released superblock row has lines in every plane: the last one begins at or before 4 mi_rows - 8, the height is more
+    always_ff @(posedge clk) if (aresetn && !ctrl[0] && u_flush.ws == u_flush.W_PLANE && u_flush.p_y >= u_flush.p_h)
+        $fatal(1, "dec_host: a superblock row without a line of plane %0d (line %0d of %0d): SIZE does not fit the header", u_flush.wp, u_flush.p_y, u_flush.p_h);
+`endif
     assign m_rf_axi_awsize  = 3'b110;                        // 64 bytes
     assign m_rf_axi_awburst = 2'b01;                         // INCR
     assign m_rf_axi_awcache = 4'b0011;                       // normal, non-cacheable, bufferable
@@ -541,7 +537,7 @@ module dec_host
     assign m_axi_awcache = 4'b0011;                          // normal, non-cacheable, bufferable
     assign m_axi_awprot  = 3'b000;
     assign m_axi_awvalid = fs_awvalid;
-    assign m_axi_wdata   = sv_busy ? sv_buf[g_done[3:2]][64 * g_done[1:0] +: 64] : fs_rd_data;
+    assign m_axi_wdata   = sv_busy ? sv_beat : fs_rd_data;
     assign m_axi_wstrb   = 8'hFF;
     assign m_axi_wlast   = fs_wlast;
     assign m_axi_wvalid  = fs_wvalid;
@@ -555,7 +551,7 @@ module dec_host
     // cursors to the bases). Lines of a partial last row are clipped to the frame. The engine takes the write channel
     // (its own, since the picture flush moved to m_rf_axi: K60-101) and answers fs_done when the row's buffer may be refilled.
     typedef enum logic [3:0] {FS_IDLE, FS_SEL, FS_LINE, FS_LEN, FS_AW, FS_RD, FS_W, FS_B, FS_DONE,
-                              SV_RB, SV_WAIT, SV_LEN, SV_AW, SV_W, SV_DRAIN, SV_DONE} fsstate_t;
+                              SV_LEN, SV_AW, SV_W, SV_DRAIN, SV_DONE} fsstate_t;
     fsstate_t       fss;
     logic [SBW-1:0] fs_row;
     logic [39:0]    fs_mv_cur, fs_seg_cur;                   // the next line's address per area
@@ -584,7 +580,9 @@ module dec_host
     assign fs_rd_line = fs_line[4:0];
     assign fs_rd_beat = fs_beat[8:0];
     assign fs_awvalid = (fss == FS_AW) || (fss == SV_AW);
-    assign fs_wvalid  = (fss == FS_W) || (fss == SV_W);
+    // a save's beat waits for its row; after a soft reset no row comes any more and the burst in hand ends with what is there
+    assign fs_wvalid  = (fss == FS_W) || ((fss == SV_W) && (sv_beat_v || fs_quit_q));
+    assign sv_go      = fs_go && sv_pend && !fs_quit;
     assign fs_bready  = (fss == FS_B) || sv_busy;         // the save keeps up to 4 write bursts in flight
     assign fs_wlast   = (fs_cnt == fs_len - 5'd1);
     always_ff @(posedge clk) begin
@@ -593,12 +591,10 @@ module dec_host
             fss <= FS_IDLE; fs_pend <= 1'b0; fs_active <= 1'b0; fs_sel <= 1'b0; fs_row <= '0; fs_err <= 1'b0; fs_rows <= '0;
             fs_mv_cur <= '0; fs_seg_cur <= '0; fs_lines <= '0; fs_line <= '0; fs_line_beats <= '0; fs_beats <= '0; fs_beat <= '0;
             fs_addr <= '0; fs_len <= '0; fs_cnt <= '0;
-            sv_pend <= 1'b0; sv_busy <= 1'b0; sv_done_s <= 1'b0; sv_err <= 1'b0; sv_rb_en <= 1'b0; sv_rb_l1 <= 1'b0; sv_row <= '0; sv_rb_row <= '0; sv_slot <= '0; sv_slot_d1 <= '0; sv_wc <= '0; g_rows <= '0; g_beats <= '0; g_done <= '0; sv_out <= '0; ld_done_s <= 1'b0; fs_quit_q <= 1'b0;
+            sv_pend <= 1'b0; sv_busy <= 1'b0; sv_done_s <= 1'b0; sv_err <= 1'b0; sv_left <= '0; sv_out <= '0; ld_done_s <= 1'b0; fs_quit_q <= 1'b0;
         end else begin
-            sv_rb_en <= 1'b0; sv_rb_l1 <= sv_rb_en; sv_slot_d1 <= sv_slot;
-            if (sv_rb_l1) sv_buf[sv_slot_d1] <= {10'd0, rb_data};   // the row read back two cycles ago lands in its slot
             if (sv_busy && m_axi_bvalid && m_axi_bresp[1] && !fs_quit) sv_err <= 1'b1;
-            sv_out <= sv_out + 4'((fss == SV_W) && m_axi_wready && fs_wlast) - 4'(sv_busy && m_axi_bvalid);
+            sv_out <= sv_out + 4'((fss == SV_W) && fs_wvalid && m_axi_wready && fs_wlast) - 4'(sv_busy && m_axi_bvalid);
             if (start[7]) begin sv_pend <= go_save; sv_done_s <= !go_save; sv_err <= !go_save; end   // refused: over at once, with its error
             if (start[6]) ld_done_s <= 1'b0; else if (ld_done) ld_done_s <= 1'b1;
             if (fs_row_ready) begin fs_pend <= 1'b1; fs_row <= fs_row_idx; end
@@ -607,8 +603,7 @@ module dec_host
                 FS_IDLE: if (fs_quit) ;                                // in reset: nothing starts
                          else if (fs_pend && !fs_cfg[0]) begin fs_pend <= 1'b0; fs_done <= 1'b1; end   // disabled: drop the row
                          else if (fs_go && sv_pend) begin       // the CDF save first: the host waits on it between tile rows
-                             fs_active <= 1'b1; sv_busy <= 1'b1; sv_pend <= 1'b0; sv_row <= '0; fs_addr <= sv_cdf_base; fss <= SV_RB;
-                             g_rows <= '0; g_done <= '0; sv_out <= '0;
+                             fs_active <= 1'b1; sv_busy <= 1'b1; sv_pend <= 1'b0; sv_left <= (CDF_AW+2)'(4 * CDF_ROWS); fs_addr <= sv_cdf_base; sv_out <= '0; fss <= SV_LEN;
                          end
                          else if (fs_go) begin fs_active <= 1'b1; fs_pend <= 1'b0; fs_sel <= 1'b0; fss <= FS_SEL; end
                 FS_SEL: if (fs_quit) fss <= FS_DONE; else begin                                // the lines of this row in area fs_sel (clipped to the frame)
@@ -645,26 +640,17 @@ module dec_host
                     else fss <= FS_LEN;
                 end
                 FS_DONE: begin fs_active <= 1'b0; fss <= FS_IDLE; if (!fs_quit) begin fs_done <= 1'b1; fs_rows <= fs_rows + 8'd1; end end
-                // the CDF save: groups of up to 4 rows (246 bits in 4 beats each) from engine sv_eng's store through the read-back
-                // port, one row read back a cycle, written as one 16-beat burst (split at 4 KB), up to 4 bursts in flight (2026-11-03:
-                // one row per round trip before, 1501 round trips a frame while the host waited between tile rows)
-                SV_RB: if (fs_quit) fss <= SV_DRAIN; else begin                                 // read back the group's rows, one a cycle
-                    sv_rb_en <= 1'b1; sv_rb_row <= cdf_row_of(sv_row); sv_slot <= g_rows[1:0]; sv_row <= sv_row + CDF_AW'(1); g_rows <= g_rows + 3'd1;
-                    if (g_rows == 3'd3 || sv_row == CDF_AW'(CDF_ROWS - 1)) begin g_beats <= {g_rows + 3'd1, 2'b00}; sv_wc <= '0; fss <= SV_WAIT; end
-                end
-                SV_WAIT: if (fs_quit) fss <= SV_DRAIN; else begin sv_wc <= sv_wc + 2'd1; if (sv_wc == 2'd1) fss <= SV_LEN; end   // the last row lands two cycles after its read
-                SV_LEN: if (fs_quit) fss <= SV_DRAIN; else if (sv_out < 4'd4) begin           // the burst: the group's remaining beats, not across 4 KB
-                    fs_len <= (fs_to4k < 10'(g_beats - g_done)) ? 5'(fs_to4k) : 5'(g_beats - g_done);
+                // the CDF save: the area's beats in bursts of 16 (split at 4 KB), up to 4 in flight, while cdf_save reads the rows of
+                // engine sv_eng's store ahead of them (2026-11-03: one row a round trip before; until K60-264 four rows were read, then
+                // written)
+                SV_LEN: if (fs_quit) fss <= SV_DRAIN; else if (sv_out < 4'd4) begin
+                    fs_len <= (sv_left < (CDF_AW+2)'(16)) ? ((fs_to4k < 10'(sv_left)) ? 5'(fs_to4k) : 5'(sv_left)) : ((fs_to4k < 10'd16) ? 5'(fs_to4k) : 5'd16);
                     fs_cnt <= '0; fss <= SV_AW;
                 end
                 SV_AW:  if (m_axi_awready) fss <= SV_W;
-                SV_W:   if (m_axi_wready) begin
-                    fs_addr <= fs_addr + 40'd8; fs_cnt <= fs_cnt + 5'd1; g_done <= g_done + 5'd1;
-                    if (fs_wlast) begin
-                        if (fs_quit) fss <= SV_DRAIN;
-                        else if (g_done + 5'd1 != g_beats) fss <= SV_LEN;
-                        else begin g_rows <= '0; g_done <= '0; fss <= (sv_row == CDF_AW'(CDF_ROWS)) ? SV_DRAIN : SV_RB; end
-                    end
+                SV_W:   if (fs_wvalid && m_axi_wready) begin
+                    fs_addr <= fs_addr + 40'd8; fs_cnt <= fs_cnt + 5'd1; sv_left <= sv_left - 1'b1;
+                    if (fs_wlast) fss <= (fs_quit || sv_left == (CDF_AW+2)'(1)) ? SV_DRAIN : SV_LEN;
                 end
                 SV_DRAIN: if (sv_out == 4'd0) fss <= SV_DONE;   // every B answered
                 SV_DONE: begin fs_active <= 1'b0; sv_busy <= 1'b0; sv_done_s <= !fs_quit; fss <= FS_IDLE; end
@@ -675,24 +661,33 @@ module dec_host
         end
     end
 
+    // the rows of a save, read ahead of its beats
+    cdf_save u_save (.clk, .rst(!aresetn), .start(sv_go), .stop(fs_quit), .rb_en(sv_rb_en), .rb_addr(sv_rb_row), .rb_grp(sv_rb_grp), .rb_data,
+                     .beat_v(sv_beat_v), .beat(sv_beat), .take((fss == SV_W) && m_axi_wready));
+
     // The errors of a frame, held: a cause may be up for a few clocks only, and the host looks once, at the frame's end. A
     // cause that is itself held somewhere counts when it rises: the start clears ERR in the clock after START, and nothing of
     // the frame before comes back. Bits 5 and 6 are the exception: the frame's own loads run before its start, so the start
     // leaves a load's error standing (without a clock at 0: a host that reads right after START must not miss it), and
     // each load clears its error itself.
-    // Bit 10 is an access of the host's, which can come between two frames as well: it counts as an event (STATUS
-    // bit 14 stays up as it did), and one that comes while no frame runs also goes to the frame that starts next.
+    // Bit 10 is a write of the host's, which can come between two frames as well: it counts as an event, and one that comes
+    // while no frame runs also goes to the frame that starts next.
     logic [9:0]  err_in, err_was;
     logic        err10_next;                                  // an access between two frames was wrong: the next frame's error
-    logic        ovf_ev;
+    logic        clr;                                         // a frame start that is not too early
+    assign clr = start[1] && !prev_open;
     assign err_in = {sv_err, fs_err, dma_err, dec_err};
-    assign ovf_ev = |ovf_e && !start[0];
+    assign treg_ev = tr_err || tr_bad || (tw_sel && !tw_we);
     always_ff @(posedge clk) begin
+        prev_open  <= aresetn && (frame_busy || dma_pend || fs_busy);
         err_was    <= rst ? '0 : err_in;
-        err[9:0]   <= rst ? '0 : (start[1] ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060)))
+        err[9:0]   <= rst ? '0 : (clr ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060)))
                                  | {start[7] && fmt_bad, 6'd0, (start[0] || start[1]) && fmt_bad, 2'd0};   // a refusal counts each time: sv_err may still be up from the one before
-        err[10]    <= !rst && (badw_ev || ovf_ev || (start[1] ? err10_next : err[10]));
-        err10_next <= !rst && !start[1] && (err10_next || ((badw_ev || ovf_ev) && !frame_busy));
+        err[10]    <= !rst && (treg_ev || (clr ? err10_next : err[10]));
+        err[11]    <= !rst && (tr_berr || (err[11] && !clr));
+        err[12]    <= !rst && (dec_pad || (err[12] && !clr));
+        err[13]    <= !rst && early;
+        err10_next <= !rst && !clr && (err10_next || (treg_ev && !frame_busy));
     end
 
     // ---------------------------------------------------------------- AXI4-Lite slave
@@ -706,28 +701,42 @@ module dec_host
     assign s_axi_arready = !ar_v && !s_axi_rvalid;
     assign s_axi_bresp   = 2'b00;
     assign s_axi_rresp   = 2'b00;
-    assign do_write = aw_v && w_v && !s_axi_bvalid;
+    assign do_write = aw_v && w_v && !s_axi_bvalid && !hs_busy;
     logic [9:0] wi, ri;                                      // word index
     logic [2:0] mfs;                                         // the projection source a 0x740 + 0x20 s write addresses
     assign mfs = wi[5:3] - 3'd2;
-    assign do_read  = ar_v && !(rb_en || rb_l1);
+    assign do_read  = ar_v && !hs_busy;
     assign wi = aw_a[11:2];
+    assign tr_we  = do_write && wi[9:5] == 5'b10000 && int'(wi[4:2]) < NL && wi[1:0] != 2'd3 && w_s == 4'hF;   // 0x800 + 0x10 l
+    assign tr_bad = do_write && wi[9:5] == 5'b10000 && w_s != 4'hF;
+    assign tw_sel = do_write && wi[9:2] == 8'h88 && wi[1:0] != 2'd3;                                             // 0x880 .. 0x888
+    assign tw_we  = tw_sel && w_s == 4'hF && tr_ok && !win_lock;
+    always_ff @(posedge clk) begin                           // aresetn alone clears it: a soft reset must not open the window
+        if (!aresetn) begin win_on <= 1'b0; win_lock <= 1'b0; end
+        else if (tw_we) case (wi[1:0])
+            2'd0:    win_lo <= w_d[27:0];
+            2'd1:    win_hi <= w_d[27:0];
+            default: {win_lock, win_on} <= w_d[1:0];
+        endcase
+    end
     assign ri = ar_a[11:2];
+    tile_fetch #(.NL(NL), .BUFW(TILE_BUFW)) u_tf (.clk, .rst, .w_en(tr_we), .w_lane((NL > 1) ? wi[2 +: LW] : '0), .w_word(wi[1:0]), .w_data(w_d),
+        .start(go_tile), .lane_en((NL > 1 && eng_mask_r != '0) ? eng_mask_r : NL'(1)), .row_done, .win_on, .win_lo, .win_hi, .reg_ok(tr_ok), .owed(tr_owed), .err_reg(tr_err), .err_rd(tr_berr),
+        .in_data, .in_valid, .in_ready, .in_eos, .araddr(tb_araddr), .arlen(tb_arlen), .arvalid(tb_arvalid), .arready(tb_arready),
+        .rdata(m_axi_rdata), .rresp(m_axi_rresp), .rlast(m_axi_rlast), .rvalid(tb_rvalid));
     function automatic logic [31:0] strb(input logic [31:0] old, input logic [31:0] nw, input logic [3:0] s);
         logic [31:0] r;
         for (int b = 0; b < 4; b++) r[8*b +: 8] = s[b] ? nw[8*b +: 8] : old[8*b +: 8];
         return r;
     endfunction
-    logic [31:0] ctrl_nx;                                   // CTRL as this write leaves it (Vivado: no select on a function call)
-    assign ctrl_nx = strb(ctrl, w_d, w_s);
     always_ff @(posedge clk) begin
         if (!aresetn) begin
             aw_v <= 1'b0; w_v <= 1'b0; ar_v <= 1'b0; s_axi_bvalid <= 1'b0; s_axi_rvalid <= 1'b0;
-            ctrl <= 32'd0; eos_e <= '0; def_addr_r <= '0; eng_mask_r <= '0; col_start_r <= '0; col_end_r <= '0; lane_order_r <= '0;
+            ctrl <= 32'd0; def_addr_r <= '0; eng_mask_r <= '0; col_start_r <= '0; col_end_r <= '0; lane_order_r <= '0;
             for (int i = 0; i < 8; i++) def_w[i] <= '0;
             for (int i = 0; i < 16; i++) begin hdr_w[i] <= '0; rh_w[i] <= '0; lh_w[i] <= '0; ch_w[i] <= '0; end
             for (int i = 0; i < 64; i++) ih_w[i] <= '0;
-            start <= '0; push <= 1'b0; def_we <= 1'b0; f_badw <= 1'b0; badw_ev <= 1'b0; rb_en <= 1'b0; rb_l1 <= 1'b0;
+            start <= '0; hs_run <= 1'b0; hs_rb <= 1'b0; hs_g <= '0; rb_l1 <= 1'b0; rb_l2 <= 1'b0; rb_g1 <= '0; rb_g2 <= '0;
             dma_cfg <= '0;
             fs_cfg <= '0; fs_mv_base <= '0; fs_seg_base <= '0; fs_mv_rowb <= '0; fs_seg_rowb <= '0; perf_sel <= 7'd0;
             ld_cfg_r <= '0; ld_seg_base <= '0; ld_seg_rowb <= '0; ld_cdf_base <= '0; sv_cdf_base <= '0; sv_eng <= '0;
@@ -736,26 +745,32 @@ module dec_host
             for (int sl = 0; sl < 8; sl++) begin rs_w[sl] <= '0; rs_h[sl] <= '0; rs_xs[sl] <= 16'd16384; rs_ys[sl] <= 16'd16384; for (int pl = 0; pl < 3; pl++) begin rs_base[sl][pl] <= '0; rs_stride[sl][pl] <= '0; end end
             ref_slot_r <= '0; ref_cfg_r <= '0;
         end else begin
-            start <= '0; push <= 1'b0; def_we <= 1'b0; badw_ev <= 1'b0;
-            rb_en <= 1'b0; rb_l1 <= rb_en;
-            if (rb_l1) begin for (int i = 0; i < 7; i++) def_w[i] <= rb_data[32*i +: 32]; def_w[7] <= 32'(rb_data[245:224]); end
-            if (ctrl[0]) f_badw <= 1'b0;
+            start <= '0;
+            if (hs_run) begin hs_g <= hs_g + 2'd1; hs_run <= (def_grp != 2'd3); end
+            rb_l1 <= rb_en; rb_l2 <= rb_l1; rb_g1 <= def_grp; rb_g2 <= rb_g1;
+            if (rb_l2)
+                case (rb_g2)
+                    2'd0: {def_w[1], def_w[0]} <= rb_data;
+                    2'd1: {def_w[3], def_w[2]} <= rb_data;
+                    2'd2: {def_w[5], def_w[4]} <= rb_data;
+                    default: begin
+                        def_w[7] <= {10'd0, rb_data[53:48], hs_wide ? rb_data[47:32] : 16'd0};
+                        if (hs_wide) def_w[6] <= rb_data[31:0];
+                        else begin
+                            for (int i = 2; i < 7; i++) def_w[i] <= '0;
+                            {def_w[1], def_w[0]} <= {16'd0, rb_data[47:0]};
+                        end
+                    end
+                endcase
             if (s_axi_awvalid && s_axi_awready) begin aw_a <= s_axi_awaddr; aw_v <= 1'b1; end
             if (s_axi_wvalid && s_axi_wready) begin w_d <= s_axi_wdata; w_s <= s_axi_wstrb; w_v <= 1'b1; end
             if (s_axi_bvalid && s_axi_bready) s_axi_bvalid <= 1'b0;
             if (do_write) begin
                 aw_v <= 1'b0; w_v <= 1'b0; s_axi_bvalid <= 1'b1;
                 case (wi)
-                    10'h002: begin
-                        ctrl <= strb(ctrl, w_d, w_s);
-                        if (w_s[1] && w_d[8]) eos_e[(NL > 1) ? ctrl_nx[24 +: LW] : '0] <= 1'b1;
-                    end
+                    10'h002: ctrl <= strb(ctrl, w_d, w_s);
                     10'h003: start <= w_d[7:0];
-                    // a push must be one whole transfer: a narrow or split write (a byte-wise memcpy on the PS,
-                    // first board run) is dropped and flagged like an overflow
-                    10'h007: begin if (w_s[0]) begin push <= 1'b1; push_d <= {2'd0, 24'd0, w_d[7:0]}; end else begin f_badw <= 1'b1; badw_ev <= 1'b1; end end
-                    10'h008: begin if (w_s == 4'hF) begin push <= 1'b1; push_d <= {2'd3, w_d}; end else begin f_badw <= 1'b1; badw_ev <= 1'b1; end end
-                    10'h00B: begin def_addr_r <= cdf_row_of(w_d[CDF_AW-1:0]); if (w_d[31]) rb_en <= 1'b1; else def_we <= 1'b1; end
+                    10'h00B: begin def_addr_r <= cdf_row_of(w_d[CDF_AW-1:0]); hs_run <= 1'b1; hs_rb <= w_d[31]; hs_g <= '0; end
                     10'h00E: eng_mask_r <= w_d[NL-1:0];
                     default: ;
                 endcase
@@ -836,8 +851,6 @@ module dec_host
                     end
                 endcase
             end
-            // a tile start ends the previous tile's end-of-stream
-            if (start[0]) begin ctrl[8] <= 1'b0; eos_e <= '0; end
             if (s_axi_arvalid && s_axi_arready) begin ar_a <= s_axi_araddr; ar_v <= 1'b1; end
             if (s_axi_rvalid && s_axi_rready) s_axi_rvalid <= 1'b0;
             if (do_read) begin
@@ -847,20 +860,15 @@ module dec_host
                         if (int'(ri) == COL_W + e)
                             s_axi_rdata <= {3'd0, col_end_r[e * MIW +: MIW], 3'd0, col_start_r[e * MIW +: MIW]};
                 end
-                else if (int'(ri) >= FIFO_W && int'(ri) < FIFO_W + NL) begin                   // 0x070 / 0x320 + 4e: lane e's FIFO
-                    for (int e = 0; e < NL; e++)                                                   // constant indices: Vivado's netlist
-                        if (int'(ri) == FIFO_W + e)                                                    // fed engine 0's count to every
-                            s_axi_rdata <= {16'(f_free_e[e]), 14'd0, in_ready[e], f_empty_e[e]};     // engine's read through a computed
-                end                                                                                // index (gate te2a..te2c 2026-10-29)
                 else if (TPE > 1 && ri == 10'h0D0) s_axi_rdata <= lane_order_r;
                 else
                 case (ri)
                     10'h000: s_axi_rdata <= 32'hA71D_0001;
                     10'h00E: s_axi_rdata <= 32'(eng_mask_r);
-                    10'h001: s_axi_rdata <= {4'(TPE - 1), 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 2: EOS per engine; bit 3: packed 10-bit references
+                    10'h001: s_axi_rdata <= {1'b1, 3'(TPE - 1), 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 31: reads the tiles' bytes itself; bit 2: window, ERR bit 12; bit 3: packed 10-bit references
                     10'h002: s_axi_rdata <= ctrl;
-                    10'h004: s_axi_rdata <= {16'(f_free), f_empty_sel, f_ovf || f_badw, in_ready_sel, 8'd0,
-                                             frame_done_lvl || refused, frame_busy, |err[6:0], tile_done_lvl || refused, tile_busy};
+                    10'h004: s_axi_rdata <= {26'd0, tr_owed || ls_drain,
+                                             frame_done_lvl || refused, frame_busy, |err[6:0] || |err[13:11], tile_done_lvl || refused, tile_busy};
                     10'h005: s_axi_rdata <= perf_syn_stall;
                     10'h006: s_axi_rdata <= perf_rec_idle;
                     10'h060: s_axi_rdata <= dma_cfg;
@@ -869,6 +877,9 @@ module dec_host
                     10'h078: s_axi_rdata <= {25'd0, perf_sel};
                     10'h079: s_axi_rdata <= perf_val;
                     10'h07A: s_axi_rdata <= 32'(err);
+                    10'h220: s_axi_rdata <= 32'(win_lo);
+                    10'h221: s_axi_rdata <= 32'(win_hi);
+                    10'h222: s_axi_rdata <= {30'd0, win_lock, win_on};
                     10'h070: s_axi_rdata <= fs_cfg;
                     10'h071: s_axi_rdata <= fs_mv_base[31:0];
                     10'h072: s_axi_rdata <= {24'd0, fs_mv_base[39:32]};
@@ -912,6 +923,9 @@ module dec_host
         end
     end
 `ifndef SYNTHESIS
+    // prev_open is a clock late: nothing may have begun in that clock (K60-280)
+    always_ff @(posedge clk) if (!rst && go_frame && (frame_busy || dma_pend || fs_busy))
+        $fatal(1, "dec_host: a frame starts on the one before (busy: frame %b, flush %b, frame state %b)", frame_busy, dma_pend, fs_busy);
     int fl_rd_stalls;                                        // clocks a read of the row flush was refused, this frame (TS_FLUSH_SLOW)
     always_ff @(posedge clk) fl_rd_stalls <= (!aresetn || go_frame) ? 0 : fl_rd_stalls + 32'(frd_req && !frd_rdy);
     // The lanes, their columns and their order stand still from the tile start to the tile row's end (tile_engines takes them

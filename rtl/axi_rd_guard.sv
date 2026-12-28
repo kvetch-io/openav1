@@ -10,6 +10,7 @@ module axi_rd_guard #(
     input  logic        clk,
     input  logic        aresetn,
     input  logic        quit,                  // the engines are in reset from the next clock on
+    output logic        drain,                 // after a reset, until nothing is owed: the engines are cut off
     // the engines
     input  logic [39:0] e_araddr,
     input  logic [7:0]  e_arlen,
@@ -26,7 +27,6 @@ module axi_rd_guard #(
     input  logic        m_rvalid,
     output logic        m_rready
 );
-    logic          drain;                      // after a reset, until nothing is owed: the engines are cut off
     logic          held;                       // the offer the reset would have withdrawn
     logic [39:0]   h_addr;
     logic [7:0]    h_len;

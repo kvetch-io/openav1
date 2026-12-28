@@ -3,7 +3,7 @@ random segments for three planes (two groups for luma, one or two for chroma, li
 sent as the chain sends them (a plane stops within OUT_SLACK = 16 segments of its out_hold rising, here a random
 number of them); every group must be written exactly once, to the right plane, place and with the right samples,
 and the hold must keep every FIFO from overflowing. With segments of two planes waiting both ports are
-in use, and no plane that has some waits longer than three clocks. The hold is compared with the segments sent and not yet written, `busy`
+in use, and no plane that has some waits longer than three clocks. With all three waiting, port 0 serves plane after plane, a clock each. The hold is compared with the segments sent and not yet written, `busy`
 with the writes, and at the end each plane in turn is driven past its hold: err_ovf must be 0 until its FIFO is full, then 1.
 Env: FO_SEED, FO_BANDS (default 30)."""
 import os
@@ -28,16 +28,20 @@ async def fc_out_vs_picture(dut):
     cw = len(dut.in_col) // 3; fby = len(dut.y0) // 3; fbx = len(dut.wx) // 2
     expect = {}                                               # (plane, y, x4) -> 48-bit group, to be written once
     late = [0, 0, 0]; busy3 = [0, 0, 0]                       # clocks a plane with a backlog was not served; clocks it has had one
-    stats = dict(two_backlogs=0, segments=0, groups=0, both_ports=0, hold_clocks=0)
+    stats = dict(two_backlogs=0, three_backlogs=0, segments=0, groups=0, both_ports=0, hold_clocks=0)
     written = [0]
     sent = [0, 0, 0]; left = [0, 0, 0]                        # segments sent, and groups of them written, in this band
     two = [2, 2, 2]; over = [None]                            # groups a segment; the plane that ignores its hold
     faw, hold_at = 6, 24                                      # the module's defaults
 
     async def monitor():
+        n = 0; turn = None                                    # which plane is first moves on every clock from the reset on
         while True:
             await RisingEdge(dut.clk)
             await ReadOnly()
+            n += 1
+            if int(dut.rst.value):
+                turn = None
             w = int(dut.we.value)
             if w:
                 assert int(dut.busy.value) == 1, "a group on the ports and not busy"
@@ -60,13 +64,17 @@ async def fc_out_vs_picture(dut):
                 assert late[p] <= 3, f"plane {p} has a backlog and waits for the fourth clock"
                 if wait >= 8 and over[0] is None:
                     assert (int(dut.out_hold.value) >> p) & 1 == ((1 << faw) - wait < hold_at), f"plane {p}: {wait} segments in the FIFO, hold {int(dut.out_hold.value):03b}"
+            if all(b > 3 for b in busy3):
+                t = ((int(dut.wplane.value) & 3) - n) % 3
+                assert turn in (None, t), f"three planes wait, and port 0 serves plane {int(dut.wplane.value) & 3} out of its turn"
+                turn = t; stats["three_backlogs"] += 1
             if sum(b > 3 for b in busy3) >= 2:
                 stats["two_backlogs"] += 1
                 assert w == 3, f"two planes have a backlog and the ports are used {w:02b}"
     cocotb.start_soon(monitor())
     for b in range(bands):
         ssx = rng.random() < 0.6
-        y0 = [rng.randrange(40, (1 << fby) - 80) & ~3 for _ in range(3)]
+        y0 = [rng.randrange(40, (1 << fby) - 80) for _ in range(3)]
         dut.y0.value = sum(v << (fby * p) for p, v in enumerate(y0))
         todo = []
         for p in range(3):
@@ -115,7 +123,7 @@ async def fc_out_vs_picture(dut):
             assert n < 20000, f"{len(expect)} groups never written"
         await Timer(1, "ns")
         assert int(dut.busy.value) == 0
-    assert written[0] == stats["groups"] and stats["both_ports"] > 1000 and stats["two_backlogs"] > 1000 and stats["hold_clocks"] > 100, stats
+    assert written[0] == stats["groups"] and stats["both_ports"] > 1000 and stats["two_backlogs"] > 1000 and stats["three_backlogs"] > 300 and stats["hold_clocks"] > 100, stats
     # each plane in turn goes on through its hold: every segment that finds room is written, the first that finds none is reported
     for q in range(3):
         over[0] = q

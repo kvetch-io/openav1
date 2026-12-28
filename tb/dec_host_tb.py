@@ -1,16 +1,16 @@
 """Helpers for the decoder behind its AXI-Lite host interface (rtl/dec_host.sv) under cocotb, used by
 tb/test_dec_host_inter.py: a frame under the frame sequencer with the row flush (pipe_start / pipe_finish), the tile
-registers and bytes (run_tile, run_tile_row), the model's in-loop filters (model_filters) and the CDF read-back check.
+registers and bytes (TileBuffer, run_tile_row), the model's in-loop filters (model_filters) and the CDF read-back check.
 Until 2026-11-21 this file was test_dec_host.py and also held the whole-picture test that read pictures back through
 HADDR / HDATA and the DMA engine's software mode; the card only ever used the row flush.
 """
 import copy
 import os
+import random
 import sys
 from pathlib import Path
 import cocotb
-from cocotb.triggers import RisingEdge, ClockCycles
-from cocotb.utils import get_sim_time
+from cocotb.triggers import ClockCycles
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "tools"))
@@ -75,8 +75,8 @@ async def pipe_finish(ax, tag):
     await ax.write(R_CTRL, 0)
 
 import host_regs as HR                   # noqa: E402
-from host_regs import (R_CTRL, R_START, R_STATUS, R_DATA1, R_DATA4, R_DEF_ADDR, R_DEF, R_HDR, R_RH, R_LH,   # noqa: E402
-                       ST_TILE_DONE, ST_UNSUP, START_TILE, CTRL_EOS, HDR_WORDS, RH_WORDS, LH_WORDS, words, dma_regs, R_DMA_STATUS,
+from host_regs import (R_CTRL, R_START, R_STATUS, R_DEF_ADDR, R_DEF, R_HDR, R_RH, R_LH,   # noqa: E402
+                       ST_TILE_DONE, ST_UNSUP, START_TILE, HDR_WORDS, RH_WORDS, LH_WORDS, words, dma_regs, R_DMA_STATUS,
                        START_FRAME, ST_FRAME_DONE, CTRL_PIPE, DMA_CFG_AUTO, R_DMA_CFG)
 if os.environ.get("TS_RD_BERR"):       # frames with failed reference reads: STATUS bit 2 comes up, by intention, and is judged at the end
     ST_UNSUP = 0
@@ -88,180 +88,87 @@ async def write_wide(ax, base, v, nwords):
         await ax.write(base + 4 * i, w)
 
 
-# TS_PUSH_GAP=<bytes>,<clocks>[,<first>]: the host goes away for <clocks> each time <bytes> more of a tile (row) are in, from
-# byte <first> on: a busy host computer (K60-232). Every lane starves together, as on the card.
-PUSH_GAP = [int(v) for v in os.environ.get("TS_PUSH_GAP", "").split(",") if v]
-
-# TS_PUSH_RATE=<bytes a clock>: the host pushes no faster than this over a tile (row), 64 bytes at a time (K60-272; the card's host: 0.09 to 0.12 at 90 MHz)
-PUSH_RATE = float(os.environ.get("TS_PUSH_RATE", "0"))
-assert not (PUSH_GAP and PUSH_RATE), "TS_PUSH_GAP or TS_PUSH_RATE"
+TILE_BASE, TILE_END = 0xE0_0000_0000, 0xF0_0000_0000
 
 
-class PushGap:
-    def __init__(self):
-        self.t0 = None
-        self.next = (PUSH_GAP + PUSH_GAP[:1])[2] if PUSH_GAP else None
-        self.n = 0
+class TileBuffer:
+    """The host's buffer for the tiles' bytes in DRAM, the same one for every tile row: each tile at any byte address, junk around
+    it. It is given back as soon as STATUS says so (tile row done, no reads owed): the memory must owe nothing then, and the bytes are
+    overwritten with junk at once. TS_TILE_LAT=n: a read from it is answered n clocks later than others (a slow memory; the
+    pace counters must see it, TS_LATE_MIN)."""
+    def __init__(self, mem):
+        self.mem, self.rng, self.lo, self.hi, self.rows = mem, random.Random(121), TILE_BASE, TILE_BASE, 0
+        lat, other = int(os.environ.get("TS_TILE_LAT", "0")), getattr(mem, "slow", None)
+        if lat:
+            mem.slow = lambda a: (lat if TILE_BASE <= a < TILE_END else 0) + (other(a) if other else 0)
 
-    async def at(self, ax, pushed):
-        if PUSH_RATE:
-            now = get_sim_time("step")
-            if self.t0 is None:
-                self.t0 = now
-                await RisingEdge(ax.clk); a = get_sim_time("step"); await RisingEdge(ax.clk)
-                self.step = get_sim_time("step") - a         # a clock
-            wait = int(pushed / PUSH_RATE - (get_sim_time("step") - self.t0) / self.step)
-            if wait > 0:
-                await ClockCycles(ax.clk, wait)
-        if self.next is not None and pushed >= self.next:
-            self.next = pushed + PUSH_GAP[0]; self.n += 1
-            await ClockCycles(ax.clk, PUSH_GAP[1])
+    def put(self, datas):
+        """The tiles of a row; returns their (address, length)."""
+        self.free()
+        a, spans = TILE_BASE + self.rng.randrange(4096), []
+        for d in datas:
+            a += self.rng.randrange(24)
+            spans.append((a, len(d))); a += len(d)
+        self.lo, self.hi = TILE_BASE, a + 64
+        self.junk()
+        for (at, _), d in zip(spans, datas):
+            self.mem.mem.put(at, d)
+        return spans
 
-    def words(self, free, pushed):    # a burst ends where the next gap is due (it could fill the FIFO past a whole small tile)
-        if PUSH_RATE:
-            return min(free, 16)
-        return free if self.next is None else max(1, min(free, (self.next - pushed + 3) // 4))
+    def junk(self):
+        self.mem.mem.put(self.lo, self.rng.randbytes(self.hi - self.lo))
 
+    def free(self):
+        """The host may write here again: nothing of it may still be read."""
+        n = self.mem.reads_owed(TILE_BASE, TILE_END)
+        assert not n, f"STATUS bit 5 is 0 and the memory still owes {n} bursts of tile bytes"
 
-async def run_tile(ax, th, dec, data, tag, stats, rows=None):
-    """One tile through the register map. rows: the CDF rows to load (default: the defaults for the tile's base_q_idx;
-    inter streams pass the inherited frame CDFs, tb/seq_model.py)."""
-    await write_wide(ax, R_HDR, TT.pack(TT.HDR_FIELDS, TT.hdr_vals(th, dec, 0)), HDR_WORDS)
-    await write_wide(ax, R_RH, TT.pack(TD.REC_FIELDS, TD.rec_vals(th)), RH_WORDS)
-    await write_wide(ax, HR.R_IH, TT.pack(HR.IHDR_FIELDS, HR.ihdr_vals(th)), HR.IH_WORDS)
-    for i, row in enumerate([] if rows is False else (M.default_rows(th.base_q_idx) if rows is None else rows)):   # False: the loader wrote them (stage B)
-        await write_wide(ax, R_DEF, row, 8)
-        await ax.write(R_DEF_ADDR, i)
-    await ax.write(R_START, START_TILE)
-    data = data + bytes(int(os.environ.get("TS_PAD", "0")))    # TS_PAD=N: N explicit zero bytes after the tile (padding experiment)
-    # the bytes: whole words, the FIFO's free count read before each burst
-    pos = 0; idle = 0
-    gap = PushGap()
-    while pos < len(data):
-        await gap.at(ax, pos)
-        st = await ax.read(R_STATUS)
-        free = st >> 16
-        if free == 0:
-            idle += 1                                            # (a decoder that stopped taking bytes: say so instead of waiting for ever)
-            assert not (st & ST_UNSUP), f"{tag}: RTL flagged unsupported syntax with {len(data) - pos} bytes to push (status 0x{st:08x})"
-            assert idle < 20_000, f"{tag}: the tile FIFO never freed a word ({pos} of {len(data)} bytes pushed, status 0x{st:08x})"
-            await ClockCycles(ax.clk, 64)
-            continue
-        idle = 0
-        # every push is one FIFO word, a single tail byte included: the budget counts pushes, not bytes (2026-10-15:
-        # a 3-byte tail budgeted as one word overflowed a nearly full FIFO and the last byte of the tile was lost)
-        for _ in range(gap.words(free, pos)):
-            if pos >= len(data):
-                break
-            chunk = data[pos:pos + 4]
-            if len(chunk) == 4:
-                await ax.write(R_DATA4, int.from_bytes(chunk, "little"))
-                pos += 4
-            else:
-                await ax.write(R_DATA1, chunk[0])
-                pos += 1
-    ctrl = await ax.read(R_CTRL)
-    await ax.write(R_CTRL, ctrl | CTRL_EOS)
-    st = await ax.poll(R_STATUS, ST_TILE_DONE | ST_UNSUP, ST_TILE_DONE, 400_000_000, tag, stop=ST_UNSUP)   # (unsupported ends the wait)
-    assert not (st & (1 << 14)), f"{tag}: the tile FIFO dropped a push (overflow or a split write)"
-    stats["tiles"] += 1
-    stats["bytes"] += len(data)
+    def give_back(self):
+        self.free(); self.junk(); self.rows += 1
 
 
-async def run_tile_row(ax, tiles, tag, stats, rows=None, chunk=256):
+async def run_tile_row(ax, buf, tiles, tag, stats, rows=None):
     """The tiles of one tile row ([(th, dec, data), ...] in column order) through the tile engines at once
-    (rtl/tile_engines.sv, HostDecoder.run_tile_row): headers once, the lanes' columns, order and mask (HR.lanes_of), the
-    CDF rows broadcast, one start, the bytes round-robin in chunks so no engine starves, end of stream, tile done. Returns each tile's lane."""
-    if len(tiles) == 1:
-        th, dec, data = tiles[0]
-        await run_tile(ax, th, dec, data, tag, stats, rows=rows)
-        return [0]
+    (rtl/tile_engines.sv, HostDecoder.run_tile_row): the bytes into DRAM (buf: TileBuffer), headers once, the lanes' columns, order and mask
+    and their tiles' addresses and lengths, the CDF rows broadcast (rows: default those of the tile's base_q_idx; inter streams pass the
+    inherited frame CDFs, tb/seq_model.py; False: the loader wrote them), one start, tile done. Returns each tile's lane."""
     te, tpe = (int(os.environ.get(k) or 1) for k in ("TE", "TPE"))    # the build's, as tb/runner.py passes them on (a host reads CFG)
-    lanes = HR.lanes_of([len(d) for _, _, d in tiles], te, tpe)
-    fifo = HR.R_LANE_FIFO if tpe > 1 else HR.R_TILE_FIFO
+    spans = buf.put([d for _, _, d in tiles])
     th0, dec0, _ = tiles[0]
     await write_wide(ax, R_HDR, TT.pack(TT.HDR_FIELDS, TT.hdr_vals(th0, dec0, 0)), HDR_WORDS)
     await write_wide(ax, R_RH, TT.pack(TD.REC_FIELDS, TD.rec_vals(th0)), RH_WORDS)
     await write_wide(ax, HR.R_IH, TT.pack(HR.IHDR_FIELDS, HR.ihdr_vals(th0)), HR.IH_WORDS)
-    for a, v in HR.lane_regs([(th.MiColStart, th.MiColEnd) for th, _, _ in tiles], lanes, te, tpe):
+    if len(tiles) == 1:                                              # lane 0, the header's columns: TILE_ENG is 0
+        lanes, seq = [0], HR.tile_regs([0], spans)
+    else:
+        lanes, seq = HR.tile_row_regs([(th.MiColStart, th.MiColEnd) for th, _, _ in tiles], spans, te, tpe)
+    for a, v in seq:
         await ax.write(a, v)
-    for i, row in enumerate([] if rows is False else (M.default_rows(th0.base_q_idx) if rows is None else rows)):   # False: the loader wrote them (stage B)
+    for i, row in enumerate([] if rows is False else (M.default_rows(th0.base_q_idx) if rows is None else rows)):
         await write_wide(ax, R_DEF, row, 8)
         await ax.write(R_DEF_ADDR, i)
-    ctrl0 = (await ax.read(R_CTRL)) & ~(HR.CTRL_ENG_MASK | CTRL_EOS)   # the previous tile row's EOS must not ride along
-    await ax.write(R_CTRL, ctrl0)
     await ax.write(R_START, START_TILE)
-    cocotb.log.info(f"{tag}: {len(tiles)} tiles started on lanes {lanes}, cols {[(th.MiColStart, th.MiColEnd) for th, _, _ in tiles]}, bytes {[len(d) for _, _, d in tiles]}, ctrl 0x{ctrl0:x}")
-    pos = [0] * len(tiles)
-    # idle counts loops in a row where no engine took a word: a hang watchdog, reset by any progress. Until 2026-11-30
-    # it was never reset, so it summed every full-FIFO wait of the tile row: the 4K key frames G6aI1-vYHxM frame 0 and
-    # 4thTTlsnjFo frame 0 (FIFOs full for most of the frame) failed at 82-84 ms of simulated time while bytes were
-    # still going in (logs/whatif-kf13-g60.log, whatif-kf13-4tt0.log; 3.2 h of simulation each). 100,000 loops of
-    # 64 clocks = 6.4 M clocks (80 ms at 80 MHz) with no FIFO space anywhere. TS_IDLE_MAX lowers it (to prove it fires).
-    idle_max = int(os.environ.get("TS_IDLE_MAX", "100000"))
-    idle = 0
-    loops = 0
-    gap = PushGap()
-    while any(pos[e] < len(d) for e, (_, _, d) in enumerate(tiles)):
-        await gap.at(ax, sum(pos))
-        progressed = False
-        loops += 1
-        for e, (_, _, data) in enumerate(tiles):
-            if pos[e] >= len(data):
-                continue
-            if loops <= 3:
-                cocotb.log.info(f"{tag}: loop {loops} reading tile {e}'s FIFO status")
-            fst = await ax.read(fifo + 4 * lanes[e])
-            free = fst >> 16
-            if loops <= 3 or loops % 200 == 0:
-                cocotb.log.info(f"{tag}: loop {loops} tile {e} fifo 0x{fst:08x} pos {pos} status 0x{await ax.read(R_STATUS):08x}")
-            if free == 0:
-                continue
-            await ax.write(R_CTRL, ctrl0 | (lanes[e] << HR.CTRL_ENG_SHIFT))
-            # every push is one FIFO word, a tail byte included: the budget counts pushes, not bytes (the single-engine
-            # loop's 2026-10-15 lesson; this loop budgeted free * 4 bytes, and test5413 frame 0's 3-byte tail into one
-            # free word overflowed engine 0's FIFO, 2026-10-28)
-            q = pos[e]
-            for _ in range(min(free, chunk // 4)):
-                if q >= len(data):
-                    break
-                c = data[q:q + 4]
-                if len(c) == 4:
-                    await ax.write(R_DATA4, int.from_bytes(c, "little")); q += 4
-                else:
-                    await ax.write(R_DATA1, c[0]); q += 1
-            pos[e] = q
-            progressed = True
-            if q >= len(data):                                       # this engine's stream ends now (EOS per engine, CFG bit 2)
-                await ax.write(R_CTRL, ctrl0 | (lanes[e] << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
-        if progressed:
-            idle = 0
-        else:
-            idle += 1
-            assert idle < idle_max, f"{tag}: no engine FIFO freed a word in {idle} loops of 64 clocks in a row: lanes {lanes}, bytes pushed {pos} of {[len(d) for _, _, d in tiles]}"
-            await ClockCycles(ax.clk, 64)
-    for e in range(len(tiles)):                                      # (every engine's EOS went out with its last bytes; an empty tile's here)
-        await ax.write(R_CTRL, ctrl0 | (lanes[e] << HR.CTRL_ENG_SHIFT) | CTRL_EOS)
-    cocotb.log.info(f"{tag}: all bytes pushed ({loops} loops), EOS set, status 0x{await ax.read(R_STATUS):08x}")
-    # the done poll with a running log of STATUS (debugging the two-engine rows: the plain poll never returned)
+    cocotb.log.info(f"{tag}: {len(tiles)} tiles started on lanes {lanes}, cols {[(th.MiColStart, th.MiColEnd) for th, _, _ in tiles]}, at {[f'0x{a:x}+{n}' for a, n in spans]}")
     reads = 0
+    # TS_DONE_MAX: status reads, 128 clocks apart, after which a tile row stands still (the default is 2.6 s of the card's time at 100 MHz)
     done_max = int(os.environ.get("TS_DONE_MAX", "2000000"))
     while True:
         st = await ax.read(R_STATUS)
         reads += 1
-        if reads <= 5 or reads % 2000 == 0:
+        if reads % 4000 == 0:
             cocotb.log.info(f"{tag}: done poll read {reads}: status 0x{st:08x}")
-        if st & (ST_TILE_DONE | ST_UNSUP):
+        if (st & ST_TILE_DONE and not st & HR.ST_TILE_OWED) or st & ST_UNSUP:
             break
-        # ~5 s of simulated time: LR-heavy tall frames take > 8 ms after the last byte. TS_DONE_MAX lowers it (K60-228)
-        assert reads < done_max, f"{tag}: no tile done after {reads} status reads (last 0x{st:08x}): lanes {lanes}, every byte pushed"
-        await ClockCycles(ax.clk, 256)
+        assert reads < done_max, f"{tag}: no tile done after {reads} status reads (last 0x{st:08x}): lanes {lanes}"
+        await ClockCycles(ax.clk, 128)
     cocotb.log.info(f"{tag}: done poll finished after {reads} reads: status 0x{st:08x}")
-    await ax.write(HR.R_TILE_ENG, 0)
     assert not (st & ST_UNSUP), f"{tag}: RTL flagged unsupported syntax"
-    assert not (st & (1 << 14)), f"{tag}: a tile FIFO dropped a push (overflow or a split write)"
+    buf.give_back()
+    if len(tiles) > 1:
+        await ax.write(HR.R_TILE_ENG, 0)
     stats["tiles"] += len(tiles)
     stats["bytes"] += sum(len(d) for _, _, d in tiles)
+    stats["max_tile"] = max([stats.get("max_tile", 0)] + [len(d) for _, _, d in tiles])
     return lanes
 
 

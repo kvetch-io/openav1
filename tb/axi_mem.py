@@ -155,6 +155,8 @@ class AxiMem:
         self.bad_write = None               # an address: the write burst that covers it is answered SLVERR
         self.bad_writes = 0
         self.bad_reads = False              # every read beat is answered SLVERR, with the right data
+        self.bad_range = None               # (first, past the last) address: the read beats that touch it are answered SLVERR
+        self.rq, self.rnow = (), None       # run_read: bursts taken and waiting; the address of the one being answered
         for part in filter(None, os.environ.get("TS_AXI_HOLD", "").split(";")):
             port, _, chans = part.partition(":")
             if port == prefix:
@@ -351,7 +353,7 @@ class AxiMem:
         argap = int(os.environ.get("TS_AXI_ARGAP", "0")) if nb == 64 else 0
         last_ar = -argap
         self.rsize = nb.bit_length() - 1
-        q = collections.deque()
+        q = self.rq = collections.deque()
         toks = collections.deque()           # TS_DRAM: the bursts' tokens, as q
         self.cycle = 0
         self.in_flight = 0
@@ -402,7 +404,7 @@ class AxiMem:
             while not q:
                 await RisingEdge(self.clk)
             a, length, t0 = q.popleft()
-            self.in_flight = 1
+            self.in_flight = 1; self.rnow = a
             slow = getattr(self, "slow", None)               # slow(address) -> extra cycles for that burst (a test's choice)
             while self.cycle < t0 + lat + (slow(a) if slow else 0):
                 await RisingEdge(self.clk)
@@ -423,7 +425,7 @@ class AxiMem:
                         data |= self._get(a + b) << (8 * b)
                 s("rvalid").value = 1
                 s("rdata").value = data
-                s("rresp").value = 2 if self.bad_reads else 0
+                s("rresp").value = 2 if self.bad_reads or (self.bad_range and self.bad_range[0] < a + nb and a < self.bad_range[1]) else 0
                 s("rlast").value = 1 if i == length - 1 else 0
                 while True:
                     await ReadOnly()
@@ -438,7 +440,7 @@ class AxiMem:
                 self.read_beats += 1
             if self.dram:
                 self.dram.finish(self.p + "r", toks.popleft())
-            self.in_flight = 0
+            self.in_flight = 0; self.rnow = None
             self.read_bursts += 1
 
     async def watch_cache(self, sh):
@@ -460,6 +462,10 @@ class AxiMem:
                 await Timer(1, "ps")
                 sh.seen.value = n
                 await RisingEdge(self.clk)
+
+    def reads_owed(self, lo, hi):
+        """Read bursts from [lo, hi) taken and not answered to the end."""
+        return sum(lo <= e[0] < hi for e in self.rq) + (self.rnow is not None and lo <= self.rnow < hi)
 
     def _get(self, a):
         """A byte for the read channel; with TS_MEM_FILL set, a read of a byte nobody wrote is logged (the first 24,

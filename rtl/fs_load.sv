@@ -2,8 +2,9 @@
 // context back from the reference slot's areas in DDR and writes the bands the host used to write register by register:
 //   segment map: the primary slot's segment-id area (one byte per 4x4 unit, lines of ld_seg_rowb bytes, the layout
 //     rtl/frame_state_w.sv writes) -> seg_band words (16 ids of 3 bits);
-//   CDF rows: the primary slot's CDF area (CDF_ROWS rows of 32 bytes: 246 bits + padding) -> def_we rows into every
-//     engine, the adaptation counter at [245:240] zeroed (load_cdfs).
+//   CDF rows: the primary slot's CDF area (CDF_ROWS rows of 32 bytes: 246 bits + padding) -> tile_engines, the beats as
+//     they come, 64 bits wide (cdf_gather puts a row together, K60-264), the adaptation counter zeroed (load_cdfs). A row
+//     of up to four symbols is all in its first beat; its other three are dropped.
 // Order (docs/segment-map-band.md): the CDF rows first, then the segment map (or the zero map) band by band: band k
 // = lines 16k .. 16k+15, each when band_go allows it; bands_done counts the finished bands and bands_all says the
 // last one is in (set at once when the frame has no map to load). Each band's beats have all arrived and been
@@ -54,7 +55,8 @@ module fs_load
     output logic [47:0]   sp_wdata,
     output logic          def_we,
     output logic [CDF_AW-1:0] def_addr,
-    output logic [245:0]  def_data
+    output logic [1:0]    def_grp,
+    output logic [63:0]   def_data
 );
     localparam int OW = $clog2(OUT);
     // ---------------------------------------------------------------- the address side
@@ -153,9 +155,10 @@ module fs_load
     // ---------------------------------------------------------------- the data side: beats into the bands, in order
     logic [3:0]     bcnt;                                    // beat index within the burst
     logic [47:0]    acc;                                     // 16 segment ids being gathered
-    logic [255:0]   row_acc;                                 // a CDF row's four beats
-    logic [1:0]     row_q;
-    logic [CDF_AW-1:0] row;
+    logic [1:0]     row_q;                                   // the beat of a CDF row
+    logic [CDF_AW-1:0] row, row_t;                           // the row in DRAM's order, and the RTL's number of it (a register: every beat carries it)
+    logic           row_w;                                   // it is one of up to 16 symbols
+    assign row_w = row_t[CDF_AW-1] && row_t[CDF_AW-2];
     assign d_job  = dq[dq_r[OW-1:0]].job;
     assign d_line = dq[dq_r[OW-1:0]].line;
     assign d_beat = dq[dq_r[OW-1:0]].beat0 + 16'(bcnt);
@@ -164,9 +167,9 @@ module fs_load
     always_ff @(posedge clk) begin
         def_we <= 1'b0;
         if (rst) begin
-            bcnt <= '0; dq_r <= '0; acc <= '0; row_acc <= '0; row_q <= '0; row <= '0; ld_err <= 1'b0; sp_wdata <= '0; def_addr <= '0; def_data <= '0;
+            bcnt <= '0; dq_r <= '0; acc <= '0; row_q <= '0; row <= '0; row_t <= cdf_row_of('0); ld_err <= 1'b0; sp_wdata <= '0; def_addr <= '0; def_grp <= '0; def_data <= '0;
         end else begin
-            if (ld_start) begin bcnt <= '0; dq_r <= '0; acc <= '0; row_q <= '0; row <= '0; ld_err <= 1'b0; end
+            if (ld_start) begin bcnt <= '0; dq_r <= '0; acc <= '0; row_q <= '0; row <= '0; row_t <= cdf_row_of('0); ld_err <= 1'b0; end
             if (st == L_ZERO) sp_wdata <= '0;            // the zero pass's words
             if (m_axi_rvalid) begin
                 if (m_axi_rresp[1]) ld_err <= 1'b1;
@@ -184,13 +187,11 @@ module fs_load
                         end
                     end
                 end else begin                               // four beats a row; the counter field [245:240] zeroed on load
-                    row_acc[64 * row_q +: 64] <= m_axi_rdata;
                     row_q <= row_q + 2'd1;
-                    if (row_q == 2'd3) begin
-                        def_we <= 1'b1; def_addr <= cdf_row_of(row);
-                        def_data <= {6'd0, m_axi_rdata[47:0], row_acc[191:0]};
-                        row <= row + CDF_AW'(1);
-                    end
+                    def_we <= row_w || (row_q == 2'd0); def_addr <= row_t; def_grp <= row_w ? row_q : 2'd3;
+                    def_data <= {(!row_w || row_q == 2'd3) ? 16'd0 : m_axi_rdata[63:48], m_axi_rdata[47:0]};
+                    if (row_q == 2'd2) row <= row + CDF_AW'(1);
+                    if (row_q == 2'd3) row_t <= cdf_row_of(row);
                 end
             end
         end

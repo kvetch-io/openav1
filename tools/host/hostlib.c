@@ -1,6 +1,6 @@
 // Bulk register traffic for the host driver (tools/host/decode.py): the per-access cost from Python
 // through a device mapping is ~7 us, from here ~0.1 us, and a frame is tens of thousands of accesses (1269 CDF default
-// rows x 9 words, the tile bytes, the picture). Built as a shared object (tools/host/build_hostlib.sh) and
+// rows x 9 words, the picture). Built as a shared object (tools/host/build_hostlib.sh) and
 // called through ctypes; the Python HostDecoder keeps the protocol, this only moves words. Every access is one
 // aligned 32-bit volatile load or store on a device mapping.
 #include <fcntl.h>
@@ -9,9 +9,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define R_STATUS 0x010
-#define R_DATA1  0x01C
-#define R_DATA4  0x020
 #define R_HADDR  0x024
 #define R_HDATA  0x028
 #define R_HDATA2 0x030
@@ -41,30 +38,6 @@ uint32_t hl_rd(uint32_t a) { return rd(a); }
 // (address, value) pairs in order: headers, CDF default rows (8 data words then the address write)
 void hl_write_seq(const uint32_t *addr, const uint32_t *val, int n) {
     for (int i = 0; i < n; i++) wr(addr[i], val[i]);
-}
-
-// the tile bytes: whole words through DATA4, the tail through DATA1, never more than the FIFO's free count.
-// Returns the bytes pushed, or -1 when the FIFO stayed full for timeout_s.
-long hl_push(const uint8_t *data, long len, double timeout_s) {
-    long pos = 0;
-    double t0 = now();
-    while (pos < len) {
-        uint32_t free = rd(R_STATUS) >> 16;
-        if (free == 0) {
-            if (now() - t0 > timeout_s) return -1;
-            continue;
-        }
-        t0 = now();
-        for (uint32_t k = 0; k < free && pos < len; k++) {
-            if (len - pos >= 4) {
-                wr(R_DATA4, (uint32_t)data[pos] | (uint32_t)data[pos + 1] << 8 | (uint32_t)data[pos + 2] << 16 | (uint32_t)data[pos + 3] << 24);
-                pos += 4;
-            } else {
-                wr(R_DATA1, data[pos++]);
-            }
-        }
-    }
-    return pos;
 }
 
 // poll until (reg & mask) == val; returns the last value read, or 0xFFFFFFFF on timeout

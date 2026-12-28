@@ -45,11 +45,12 @@ module tile_syntax
     output logic              def_rq,
     input  logic [CDF_AW-1:0] def_row,
     input  logic [245:0]      def_q,
-    // cdf read-back (host, between tiles): rb_en/rb_addr -> rb_data one cycle later, the adapted working row
+    // cdf read-back (host, between tiles): a group of 64 bits of an adapted working row, two clocks after rb_en (cdf_pick)
     input  logic              rb_en,
     input  logic [CDF_AW-1:0] rb_addr,
+    input  logic [1:0]        rb_grp,
     input  logic              rb_tile,         // whose working store (TPE = 2: 1 is the second tile's; else 0)
-    output logic [245:0]      rb_data,
+    output logic [63:0]       rb_data,
     // motion field band (spec 7.9 MotionFieldMvs): written by the projection engine, read by the MV stacks
     input  logic              mf_we,
     input  logic [MIW-2:0]    mf_wy8, mf_wx8,
@@ -65,14 +66,15 @@ module tile_syntax
     output logic              tile_busy,
     output logic              tile_done,
     output logic              err_ibc,             // an intra block copy vector the specification forbids (blk_syntax): one clock
+    output logic              err_pad,             // pulse: a tile took more padding than a stream may need: its bytes are too few (msac)
     output logic              err_golomb,          // a Golomb length past the limit (coef_rd): held for a few clocks at least
     // records
     input  logic              sb_hold,         // the superblock at sb_r_o may not start yet (its band of the motion field or segment map is not in)
     output logic              sb_start_o,      // superblock start (for the reconstruction stage's BlockDecoded flags)
     output logic [MIW-1:0]       sb_r_o, sb_c_o,
-    output logic              blk_info,        // blk_rec valid, before the block's transform blocks
+    output logic              blk_info,        // the block record's first half is on blk_half, the second in the clock after; before the block's transform blocks
     output logic              blk_done,
-    output blk_rec_t          blk_rec,
+    output logic [BREC_H-1:0] blk_half,
     output logic              tx_done,
     output tx_rec_t           tx_rec,
     input  logic              tx_ack,
@@ -133,7 +135,7 @@ module tile_syntax
     logic msac_init;
     msac #(.TPE(TPE)) u_msac (.clk, .rst, .in_data(m_data), .in_valid(m_valid), .in_ready(m_ready), .in_eos(m_eos), .init(msac_init), .swap(tile_swap), .cdf_update_en(!hdr.disable_cdf_update),
                  .req_valid, .req_ready, .req_kind, .req_n, .req_cdf, .req_cnt,
-                 .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
+                 .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt, .past_end(err_pad));
 
     logic cdf_tile;
     assign cdf_tile = (rb_en && !tile_busy) ? rb_tile : tile;
@@ -167,7 +169,7 @@ module tile_syntax
                     // the two are the same; with sel_k its done would depend on its own go, and a requester that asks
                     // for the next symbol in the clock of a done (pal_syntax pix_fast, K60-211) closes that into a loop
                     .resp_valid(resp_valid && k_busy), .resp_sym, .resp_cdf, .resp_cnt);
-    assign rb_data = rd_data;
+    cdf_pick u_pick (.clk, .en(rb_en && !tile_busy), .addr(rb_addr), .grp(rb_grp), .row(rd_data), .q(rb_data));
     always_comb begin
         rd_en   = sel_k ? k_rd_en   : c_rd_en;
         rd_addr = sel_k ? k_rd_addr : c_rd_addr;
@@ -255,6 +257,11 @@ module tile_syntax
     end else begin : g_nobands
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
+    // The record is blk_syntax's register, written in S_RBC alone, in the clock before blk_info. The next S_RBC is at least three clocks
+    // behind blk_info (a block has a transform record, posted from S_RES_TX or later, and starts in S_IDLE; 20 is the least
+    // seen), so the second half always has its clock and the register stands still for it.
+    blk_rec_t blk_rec;
+    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : BREC_H'(blk_rec[BREC_W-BREC_H-1:0]);
     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
                       .blk_info, .blk_done, .blk_rec, .err_ibc, .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
@@ -481,6 +488,11 @@ module tile_syntax
         ck_w <= !rst && tx_done && !tx_ack; ck_tx <= tx_rec; ck_blk <= blk_rec;
         if (ck_w && !rst && (!tx_done || tx_rec != ck_tx || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a record changed before it was taken");
         if (!rst && blk_info && tx_done) $fatal(1, "tile_syntax %m: a block record beside the transform record of the block before");
+    end
+    logic ck_h;                                              // the clock of the record's second half
+    always_ff @(posedge clk) begin
+        ck_h <= !rst && blk_info;
+        if (!rst && ck_h && (blk_info || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a block record changed between its halves");
     end
     initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_syntax: TPE %0d: 1 or 2", TPE);
 `endif

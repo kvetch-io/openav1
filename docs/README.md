@@ -24,6 +24,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 |---|---|---|
 | [filter-chain.md](filter-chain.md) | the in-loop filters as one stream, stage by stage | current in its first section; the rest is the proposal and build log |
 | [filter-chain-gates.md](filter-chain-gates.md) | where the filters' gates are, and what was taken out | record |
+| [sgr-rate.md](sgr-rate.md) | self-guided restoration at rate: what it costs today, three engines, the one to build | design |
 | [frame-state.md](frame-state.md) | how CDFs, motion vectors and segment maps stay on the card | record; its section 7 is the present state |
 | [motion-field-band.md](motion-field-band.md) | the motion field as a band | record |
 | [segment-map-band.md](segment-map-band.md) | the segment map as a band | record |
@@ -45,6 +46,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | document | what it is | state |
 |---|---|---|
 | [pace-counters.md](pace-counters.md) | the counters that say which side sets a frame's clocks | current |
+| [tile-bytes.md](tile-bytes.md) | the decoder reads its tile bytes from DRAM itself: design, buffer size, what the push registers need to go | design, not built |
 | [tile-engine-loop.md](tile-engine-loop.md) | the tile engine's idle clocks, two rounds | record, newest of the syntax notes |
 | [block-syntax-clocks.md](block-syntax-clocks.md) | the block state machine's clocks | record; continued in tile-engine-loop.md |
 | [mv-stack-clocks.md](mv-stack-clocks.md) | what a motion vector candidate list costs | record; continued in tile-engine-loop.md |
@@ -61,6 +63,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [chip-figures.md](chip-figures.md) | the first synthesis (143 MHz, 21.9 million gates), and the method | figures are history; the method is current |
 | [chip-dram.md](chip-dram.md) | 4K frames with the memory a 330 MHz chip has: which DRAM it needs, what waits, a cache what-if | record |
 | [chip-clock.md](chip-clock.md) | the three longest paths, shortened | record |
+| [chip-wires.md](chip-wires.md) | CDF rows and block records over fewer wires | current |
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |
 | [chip-layout.md](chip-layout.md) | single blocks placed | record of 9a5a3ff; the only layout figures there are |

@@ -17,7 +17,7 @@ module col_probe #(parameter int FBX = 12, parameter int FBY = 12) (
     input logic [4:0] we, input logic [4:0][1:0] wp, input logic [4:0][15:0] wx, wy,
     input logic bi_we, input logic [15:0] bi_r, bi_c, input logic ti_we, input logic [15:0] ti_r, ti_c, input logic [1:0] ti_p,
     input logic go, done, input logic [15:0] band, band_row0,
-    input logic [2:0] bk_re, input logic [2:0][15:0] bk_col, input logic [2:0] ov, input logic [2:0][15:0] ocol, input logic ssx,
+    input logic [2:0] bk_re, bk_hold, input logic [2:0][15:0] bk_col, input logic [2:0] ov, input logic [2:0][15:0] ocol, input logic ssx,
     input logic rfinal, fdone, fend
 );
     int fd, t, n_late; int sh; logic off, hdr_done; int t_off;
@@ -88,5 +88,5 @@ bind dec_top col_probe #(.FBX(FBX), .FBY(FBY)) u_col_probe (.clk, .rst, .frame_s
     .wx({16'(fb16_x), 16'(fb4d_x), 16'(fb4c_x), 16'(fb4b_x), 16'(w_rc_x)}), .wy({16'(fb16_y), 16'(fb4c_y), 16'(fb4c_y), 16'(fb4b_y), 16'(w_rc_y)}),
     .bi_we(mi_blk_we), .bi_r(16'(mi_blk_r)), .bi_c(16'(mi_blk_c)), .ti_we(mi_tx_we), .ti_r(16'(mi_tx_row)), .ti_c(16'(mi_tx_col)), .ti_p(mi_tx_plane),
     .go(fc_go), .done(fc_done), .band(16'(fc_next)), .band_row0(16'(fc_row_first)),
-    .bk_re, .bk_col({16'(bk_col[2]), 16'(bk_col[1]), 16'(bk_col[0])}), .ov(fc_out_valid), .ocol({16'(fc_out_col[2]), 16'(fc_out_col[1]), 16'(fc_out_col[0])}), .ssx(hdr.ssx),
+    .bk_re, .bk_hold, .bk_col({16'(bk_col[2]), 16'(bk_col[1]), 16'(bk_col[0])}), .ov(fc_out_valid), .ocol({16'(fc_out_col[2]), 16'(fc_out_col[1]), 16'(fc_out_col[0])}), .ssx(hdr.ssx),
     .rfinal(row_final), .fdone(flush_done), .fend(frame_done));

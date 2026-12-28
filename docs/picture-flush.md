@@ -57,6 +57,62 @@ Clocks lost a line, width 3840, 8 bit / 16 bit / packed. "Stop" means that the m
 groups, which save read/write turnarounds, are then the controller's job, from its own write queue. The other way is `GROUP = 64` with
 `BUFN = 64` (32 kbit): an address goes out when its whole burst is held. It is tested in the block bench and also loses nothing.
 
+## What the host must keep to
+
+The RTL checks only the last line. The driver keeps them (`tb/host_regs.py`); the fault runs of `pic_flush` rely on them.
+
+| register | limit | kept by |
+|---|---|---|
+| `DMA_CFG` [5:4], planes less one | 0 (4:0:0) or 2, never 1 or 3 | `dma_regs` writes `NumPlanes - 1`; `obu_parser.py` has 1 or 3 planes |
+| STRIDE, a plane | a multiple of 64, below 2 MB (2^21) | `dma_layout`; `window_ok` refuses pictures wider than `1 << FBX`. At 4096 samples it is at most 8,256 bytes, at any 16-bit width 131,136 |
+| SIZE, height | `FrameHeight`, or `4 MiRows` for a frame with block copies (chroma half of it, rounded up); it belongs to the `mi_rows` in the header words | `plane_size` |
+| all of them | only with `DMA_STATUS` bit 3 clear, or after a soft reset | `HostDecoder.reset` and the wait after each frame |
+| START.frame | only with `STATUS` bit 3, `DMA_STATUS` bit 3 and `FS_STATUS` bit 0 clear | the same; `dec_host` refuses it otherwise (next section) |
+
+With these no superblock row without a line of its own is ever released: the last one begins at most at line `4 MiRows - 8`, and
+`FrameHeight` is at least one more. (Computed for every height from 1 to 4096, both superblock sizes, luma and chroma: 802,816 rows, none empty.)
+A row before the first frame start cannot be: rows are released only while `seq_active` is up, and the same pulse that
+sets it loads the flush's cursors.
+
+## A frame started too early (K60-280)
+
+`dec_top`'s row counts, the flush's cursors and the sideband's are one set, for one frame. A START.frame reloads them. Until 2026-12-28 it did
+so under rows still queued, and the host saw nothing: those rows went to the top of the next picture.
+
+Now START.frame does nothing while the frame before is still in the decoder. **What the host sees:** ERR bit 13 and STATUS bit 2. The frame
+before goes on undisturbed, and its own ERR bits stand. Tile starts are refused too, until a START.frame is taken or a soft reset; STATUS
+shows tile and frame done meanwhile, so nobody waits for them for ever. A CDF save is not refused. **What the host does:** wait until the three bits are 0, and give START.frame
+again. Loads done and registers written in between stay good.
+
+STATUS bit 3 tells the truth about the frame before in that time; bits 1 and 4 do not. A frame whose own tiles are not all in
+when the early start comes cannot end any more (its next tile start is refused): that takes a soft reset, as for any frame given up.
+
+**Why it is refused and not held until the flush is idle.** Holding START makes only START safe. A host that is that early has already
+written the next frame's registers, which the rows in hand still use (stride, size, format), and has started its loads. The tile
+start and its bytes would have to be held as well, and a memory that never answers would show as a start that never happens. To queue a
+frame needs a second set of the registers, not a wait.
+
+**What an early host can still break without an error:**
+
+| what | why |
+|---|---|
+| STRIDE, SIZE, `DMA_CFG` or the header's superblock size written while rows are queued | the flush reads them at every line. Only the bases are taken at START. The same values do no harm |
+| the filter and frame headers written while STATUS bit 3 is up | the filters read them |
+| `FS_CFG`, the sideband's row bytes and `mi_rows` written while `FS_STATUS` bit 0 is up | the sideband writer reads them at every row |
+| START.load while `FS_STATUS` bit 0 is up | it may read motion vectors, segment ids or CDF rows that are not in DRAM yet, or, with STATUS bit 3 up, replace the ones in use |
+| a soft reset while rows are queued | gives them up, as it is meant to |
+
+**Reads of tile bytes still owed** (STATUS bit 5, K60-121) do not hold a START back, and need not: `tile_fetch` counts what the memory owes
+when a tile row ends and throws that many bursts away, whatever has started since. The bit says when the host may write the tiles' buffer again.
+The next frame's loads stand behind those reads on the same port, so a host that waits for its loads never meets the case.
+
+**The host software** (`HostDecoder`) waits for the flush and the sideband before it resets and starts, so it does not see bit 13. If it did, STATUS bit 2 would
+end the frame with a `HostError` that names it, as for the other bits: no second try.
+
+Tests (`tb/test_dec_host_early.py`): `dec_host_early_rows`, `_side`, `_first`, `_last`, `_quit` and `_owed` start frames of a clip early at eleven
+places, from right behind the frame's own START on, and compare every picture with an undisturbed pass. `dec_host_early_clock` gives START at each
+clock around the end of a picture row, a sideband row and a CDF save, and between two sideband rows.
+
 ## The read port of fb2
 
 | | |

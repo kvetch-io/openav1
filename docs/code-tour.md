@@ -16,7 +16,7 @@ small for the tool's table, or is not in the chip configuration.
   transforms. `lf_model.py`, `cdef_model.py`, `superres_model.py` and `lr_model.py` are the filters. `seq_model.py`
   carries state from frame to frame. It is slow, and it is what the RTL is compared with.
 - **The RTL** (`rtl/`) does the same in SystemVerilog. `dec_top.sv` is the decoder. `dec_host.sv` puts registers and
-  FIFOs around it. `fpga/u200/` puts that behind PCIe on an Alveo card.
+  DMA around it. `fpga/u200/` puts that behind PCIe on an Alveo card.
 
 `dec_top` is built in two forms. The **window** form keeps only a few rows of the picture on the chip. The card and the
 chip synthesis use it. The **whole-picture** form (`FRAME_URAM = 0`) exists only for simulation, because it runs fast.
@@ -31,11 +31,11 @@ bits, only the parsed fields. Metadata OBUs are skipped, and layers outside oper
 
 **`tb/host_regs.py`** is the one driver. The testbenches and the card use the same code. `HostDecoder.decode_frames_inter`
 is the frame loop. `run_tile_row` starts a row of tiles: it writes the headers, gives each tile column a lane
-(`lanes_of`), and pushes the tile bytes. `window_ok` says whether a frame fits the build. On the card, `tools/host/hostlib.c`
-does the pushing and `tools/host/xdma.py` the PCIe access.
+(`lanes_of`) and tells the decoder where in DRAM each tile's bytes are. `window_ok` says whether a frame fits the build. On the card, `tools/host/hostlib.c`
+moves the registers in bulk, and `tools/host/xdma.py` is the PCIe access.
 
-**`rtl/dec_host.sv`** (1,019 lines) is the other end. The register map is the comment at its top. It holds one byte FIFO
-a lane, and the DMA that writes finished rows of the picture, and the frame's state, to DRAM.
+**`rtl/dec_host.sv`** (1,019 lines) is the other end. The register map is the comment at its top. It holds `tile_fetch.sv`,
+which reads the tiles' bytes, and the DMA that writes finished rows of the picture, and the frame's state, to DRAM.
 
 ## 3. Tile bytes to blocks: the tile engines
 
@@ -137,6 +137,9 @@ More: [frame-state.md](frame-state.md).
   the suites that decode streams, `OK_NEED=counter:n` for the unit benches. Only frames the RTL ran count, not those the
   model decoded alone, and with less the suite fails. The names and the reason are in `tb/features.py`; what a stream
   holds is printed by `tools/stream_features.py`. A new suite needs one of the two; set it at about half of what is there.
+- Cases a night has stopped reaching: `python tools/suite_counts.py <old worktree>/logs/nightly-<tag>.txt <new worktree>/logs/nightly-<tag>.txt`
+  compares every counter two nights printed, suite by suite, and lists those at 0 now or under a tenth, with the suites that still
+  have them. To be run after a change that makes a block faster: what used to wait behind it may never fill again.
 - The netlist: `bin/gate.sh` replays recorded clocks through what Vivado made.
 - The card against dav1d: `fpga/u200/stream_to_video.sh`, or `tools/host/decode.py <stream> --ref <dav1d's .yuv>`.
 - Where the clocks go: the counters `PERF_SEL` / `PERF_VAL` (`tools/host/decode.py --perf-tiles`, `--perf-recon`), and

@@ -98,7 +98,7 @@ tile's end, which change nothing, as they should not.
 | seed 3, 64x128 | given up after 2,500 clocks, no flush running | - | 1 of 1 bit-exact |
 | seed 1, seed 12 | given up while a row is flushed | - | **0 of 2**, section 1 |
 
-A host can end the first kind of hang without a reset: seed 2, 64x128, half a tile, no end of stream; 60,000 clocks later
+(The first kind is gone since K60-121: the decoder knows each tile's length.) The host could end it without a reset: seed 2, 64x128, half a tile, no end of stream; 60,000 clocks later
 the bench sent it to both lanes, and tile, frame and flush ended by themselves (frame done after 95,488 clocks).
 
 In all of them: no stray write and no stray read outside section 1, no AXI protocol error, no error bit seen by the host.
@@ -110,10 +110,12 @@ Pattern: a good frame after a bad one is right if the bad one ended, or if nothi
 
 | cause | what happens | how known |
 |---|---|---|
-| tile data ends early, end of stream sent | `msac` feeds zeros (`msac.sv:195`); the tile ends after its last superblock | simulated |
+| tile data ends early | the length says where (K60-121), then `msac` feeds zeros; the tile ends after its last superblock. More than 14 bits of them: ERR bit 12 (K60-282) | simulated |
 | any bits at all in the tile data | the walk over superblocks and partitions follows the picture size, not the bits; every loop below it is bounded | simulated on the cases above; loops read |
-| tile data longer than the tile needs | left in the FIFO, emptied at the next tile start | simulated |
-| bytes missing and no end of stream (a size field too large in a host that waits for the bytes) | waits for ever; soft reset recovers | simulated |
+| tile data longer than the tile needs | not read, or read and thrown away at the next tile start | simulated |
+| a size field too large | cannot hang any more: the decoder reads the length it was given, from DRAM. Until batch 33 a host that pushed the bytes could leave it waiting for ever | |
+| a read of tile bytes that fails on the bus | the tile ends at the last whole word before it, tile and frame end, ERR bit 11 | simulated, `dec_host_bad_bytes` |
+| a tile the decoder does not read: 64 MB or more, past the 40-bit address, a register of its lane not written since the last start | the tile gets no bytes, zeros are decoded, the frame ends, ERR bit 10 | simulated, the same suite |
 | a tile, or a tile group, missing | `row_dec` waits for `n_tile_cols` tiles a row (`dec_top.sv:591`): frame done never comes; soft reset recovers | simulated |
 | more tile columns than lanes, a format the build has not | `win_unsup` is held (`dec_top.sv:567`), the frame may never end | read |
 
@@ -199,12 +201,11 @@ dav1d does it. In an Annex B file a wrong length loses the rest of the file: the
 
 Every wait of `HostDecoder` has the limit `poll_timeout` (`decode.py --poll-timeout`, 30 s by default). With
 `HostDecoder.recover`, which `decode.py` sets, a frame that runs into it is given up: soft reset, the two waits above, its
-slots emptied, the next frame. The host always sends end of stream to every lane, so there is nothing more to send at the
-limit. If the reset does not end either, the program stops: that decoder needs a hardware reset.
+slots emptied, the next frame. If the reset does not end either, the program stops: that decoder needs a hardware reset.
 `tools/host/test_recover.py`: a fault in each frame of a clip, of each kind, and 400 bit flips in headers.
 
 **For integrators: a watchdog in hardware is possible and not built.** The decoder raises no error by itself when it waits for
-ever (missing bytes without end of stream, a missing tile). A driver must have the time limit above. A chip without one
+ever (a missing tile, a memory that does not answer). A driver must have the time limit above. A chip without one
 could count clocks since the last superblock and set an error bit: a counter and a compare, about 350 gates by hand.
 
 ### A soft reset ends the DRAM writers (section 1)
@@ -237,6 +238,13 @@ Tests: `tb/test_axi_rd_guard.py` (4,000 resets, some while the one before still 
 `dec_host_quit` (loads given up with bursts in flight, then one whose every row must be its own). `dec_host`'s check that an
 AXI offer stands until it is taken has no exception for a soft reset any more, on all seven channels.
 
+**The tiles' bytes come through one of these ports (K60-121).** STATUS bit 5, "tile reads owed", is up while the memory still answers reads of them. The host
+may write their buffer again when the tile row is done and the bit is 0; after a soft reset it waits for the bit alone (`HostDecoder.reset`). After a reset it
+also stands for a load given up in flight, which uses the same port. Tests: every `dec_host` bench overwrites the buffer with junk as soon as it may and stops if
+the memory model still owes a read of it (`tb/dec_host_tb.py`, `TileBuffer`); `dec_host_bad_owed` resets while bytes are owed and uses the buffer again.
+
+Until batch 33 the host pushed the bytes into FIFOs, and ERR bit 10 stood for an overflow or a push by a part of a word. Neither exists any more.
+
 ### Errors are held, with their cause (section 2)
 
 ERR (0x1E8) holds one bit a cause. START's frame bit clears it one register later, for good: a cause counts when it rises, so
@@ -244,9 +252,8 @@ nothing of the frame before comes back. The sources of bits 3 and 4 are cleared 
 frame rises again without a soft reset between them; FS_STATUS bit 8 (a failed reference read) falls at the start with them.
 
 Two kinds of error can come before the start of the frame they belong to, and stand through it. Bits 5 and 6: a frame's loads
-run before its start, which leaves these bits as the loads left them, without a clock at 0. Bit 10: a push with a partial
-strobe, or into a full FIFO, while no frame runs, is up at once, stays through the next start, and goes with the one after.
-STATUS bit 14 shows the same as before, until the soft reset or the tile start.
+run before its start, which leaves these bits as the loads left them, without a clock at 0. Bit 10: a tile register written by a part
+of a word while no frame runs is up at once, stays through the next start, and goes with the one after.
 
 Tests in `dec_host_quit`: `err_after_start` reads ERR at each clock after START, `err_twice` repeats bits 3 and 10 in two frames
 without a reset. `dec_host_rdberr`: failed reference reads (with the right data) in four frames of a stream, no reset after them.
@@ -257,8 +264,9 @@ without a reset. `dec_host_rdberr`: failed reference reads (with the right data)
 | 1 | a forbidden intra block copy vector | | 7 | a picture row's write failed |
 | 2 | a tile outside the build's limits, or outside a frame; a bit depth other than 8 and 10 | | 8 | a sideband write failed |
 | 3 | an inter feature reconstruction does not have | | 9 | a CDF save failed |
-| 4 | a reference read failed | | 10 | the tile FIFO overflowed or took a partial write |
-| 5 | a frame-state load failed | | | |
+| 4 | a reference read failed | | 10 | a tile register written while a tile row ran, or by a part of a word; a tile that is not read (section 5 a) |
+| 5 | a frame-state load failed | | 11 | a read of tile bytes failed |
+| 13 | a frame was started before the one before it had left (K60-280, [picture-flush.md](picture-flush.md)) | | 12 | a tile needed more bytes than it has (more than 14 bits of padding, K60-282) |
 
 Test: `dec_host_svberr`, a coded clip whose first frame's CDF save is answered with an error: bit 9 is up at that frame's end,
 0 right after the next start and at the next frame's end. With the causes taken as levels it is up at all four readings.
@@ -270,7 +278,7 @@ run and is not disturbed. The next START with 8 or 10 bits works as always, with
 "12-bit video is not supported" before it writes a register. Tests: `dec_host_bad_12bit` (a stream of 10, 12, 8, 12 and 8 bits, played by a host that starts the 12-bit frames
 all the same, with and without a soft reset behind them), `host_recover_unit`.
 
-STATUS bit 2 is the OR of bits 0 to 6. `HostDecoder` reads ERR when a frame's rows are written; any bit loses that frame, by
+STATUS bit 2 is the OR of bits 0 to 6 and 11 to 13. `HostDecoder` reads ERR when a frame's rows are written; any bit loses that frame, by
 name. The sideband may still be writing then: its error is taken from FS_STATUS bit 1 when it is idle, as before. It no longer waits for "done and no error", which could only end in the time limit. An image from before has 0 there.
 
 The Golomb limit is the specification's. 6.10.34: "If length is equal to 20, it is a requirement of bitstream conformance that

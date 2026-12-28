@@ -7,7 +7,8 @@ and every line segment the stage sends must equal the model's picture: every sam
 The arithmetic is fuzzed in test_lr_wiener; this test is about the stage's structure (stripes, units, picture
 borders, bands, the column window).
 Env: LS_ITERS (pictures, default 10), LS_SEED, LS_W / LS_H (fix the picture's size), LS_FMT, LS_TYPES (unit types
-drawn from, default "nwwwss": n none, w Wiener, s self-guided)."""
+drawn from, default "nwwwss": n none, w Wiener, s self-guided),
+LS_RESET=1 (before every plane the same plane is begun and cut off by a reset of 1 to 5 clocks), LS_EDGE=1 (extreme pictures, every self-guided parameter set in turn, weights at the ends of their ranges)."""
 import os
 import random
 import types
@@ -22,11 +23,16 @@ import av1_tables as T
 import lr_model as lrm
 
 SBW = 9
+EDGE = os.environ.get("LS_EDGE") == "1"
+PLANES = [1, 2] if os.environ.get("LR_CHROMA") else [0, 1, 2]            # a chroma build of lr_stream (no outermost Wiener tap; =1: 4-sample segments only)
+HOLD = float(os.environ.get("LS_HOLD", "0"))                 # how often the taker raises out_hold
+EDGE_N = [0, 0]                                              # planes and units drawn so far
 
 
-def make_picture(rng, rs=None):
+def make_picture(rng, rs=None, it=0):
     """rng draws the shape (depth, format, size, units and their filters), rs the samples (None: no samples). Two generators, and new
-    ones for each picture, so that nothing the samples or the simulation draw changes which shapes a seed covers (K60-247)."""
+    ones for each picture, so that nothing the samples or the simulation draw changes which shapes a seed covers (K60-247).
+    it: the picture's number, for the heights that every run has."""
     bd = rng.choice([8, 10, 10]); mx = (1 << bd) - 1
     fmt = os.environ.get("LS_FMT") or rng.choice(["420", "420", "444", "422", "mono"])
     sx = 1 if fmt in ("420", "422") else 0
@@ -36,6 +42,9 @@ def make_picture(rng, rs=None):
     # in luma, 28 mod 32 in subsampled chroma), where the lines below a stripe are clamped to the plane
     near = rng.choice([64 * rng.randint(1, 4) - 8 + rng.randint(-2, 4), 2 * (32 * rng.randint(1, 4) - 4 + rng.randint(-2, 4))])
     H = int(os.environ.get("LS_H", "0")) or rng.choice([rng.randint(9, 70), rng.randint(71, 300), rng.choice([64, 120, 128, 184, 192, 248, 256]), near, near])
+    # a plane whose last line is a stripe's second, whatever the seed: one picture in eight each for luma (and chroma of full height) and 4:2:0 chroma
+    if not os.environ.get("LS_H") and it % 8 in (3, 7):
+        H = 64 * (1 + it // 8 % 4) - (6 if it % 8 == 3 else 4)
     mi_cols = 2 * ((W + 7) >> 3); mi_rows = 2 * ((H + 7) >> 3)
     n = 1 if fmt == "mono" else 3
     us = rng.choice([64, 64, 128, 256])
@@ -51,12 +60,18 @@ def make_picture(rng, rs=None):
         base = rs.randint(0, mx) if rs else 0; nz = rs.choice([4, 20, 80, 300]) << (bd - 8) if rs else 0
         if rs is None:
             c = []
+        elif EDGE:                                             # LS_EDGE=1: black, white, checkerboards, halves, in turn
+            k = EDGE_N[0] % 8; EDGE_N[0] += 1
+            c = [[(0, mx, mx * ((x + y) & 1), mx * ((x >> 1) + (y >> 1) & 1), mx * ((x // 5) & 1), mx * ((y // 5) & 1), mx * ((x // 3 + y // 3) & 1),
+                   mx * (rs.random() < 0.5))[k] for x in range(cw)] for y in range(ch)]
         elif rs.random() < 0.1:
             c = [[rs.choice([0, mx]) for _ in range(cw)] for _ in range(ch)]
         else:
             c = [[max(0, min(mx, base + rs.randint(-nz, nz))) for _ in range(cw)] for _ in range(ch)]
         dz = rs.choice([1, 8, 60]) << (bd - 8) if rs else 0
         d = [[max(0, min(mx, v + rs.randint(-dz, dz))) for v in row] for row in c]
+        if EDGE and rs:
+            d = [[v if rs.random() < 0.9 else mx - v for v in row] for row in c] if rs.random() < 0.5 else [row[:] for row in c]
         cdef.append(c); dbl.append(d)
         usz = hdr.LoopRestorationSize[p]
         urows = lrm.count_units_in_frame(usz, lrm.round2(H, psy)); ucols = lrm.count_units_in_frame(usz, lrm.round2(W, psx))
@@ -68,12 +83,17 @@ def make_picture(rng, rs=None):
                 if p:
                     wien[k][0][0] = wien[k][1][0] = 0      # read_lr_unit: chroma codes no c0
                 st = rng.randrange(16)
+                if EDGE:                                     # every set in turn
+                    st = EDGE_N[1] % 16; EDGE_N[1] += 1
                 if T.Sgr_Params[st][0] == 0:                # read_lr_unit: the weight of an unused pass is not coded
                     w0 = 0; w1 = rng.randint(-32, 95)
                 elif T.Sgr_Params[st][2] == 0:
                     w0 = rng.randint(-96, 31); w1 = max(-32, min(95, 128 - w0))
                 else:
                     w0 = rng.randint(-96, 31); w1 = rng.randint(-32, 95)
+                if EDGE and rng.random() < 0.7:              # the ends of the weights' ranges
+                    w0 = 0 if T.Sgr_Params[st][0] == 0 else rng.choice([-96, 31])
+                    w1 = max(-32, min(95, 128 - w0)) if T.Sgr_Params[st][2] == 0 else rng.choice([-32, 95])
                 sgr_set[k] = st; sgr_xqd[k] = (w0, w1)
     state = types.SimpleNamespace(LrType=lr_type, LrWiener=wien, LrSgrSet=sgr_set, LrSgrXqd=sgr_xqd)
     return hdr, state, dbl, cdef, fmt
@@ -104,7 +124,7 @@ def count_plane(hdr, state, p, stats):
     stats["end_below_stripe"] += (pl_h + so) % sh_stripe == 2      # the plane's last line is a stripe's second: the line below it is clamped
 
 
-async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, stats):
+async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, stats, kids=None):
     sx = hdr.subsampling_x if p else 0; sy = hdr.subsampling_y if p else 0
     cw = (hdr.MiCols * 4) >> sx; ch = (hdr.MiRows * 4) >> sy
     cols = cw // 4
@@ -155,7 +175,22 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
                 else:
                     v |= rng.getrandbits(8 * PW) << (8 * PW * i)       # never a line of the picture: must not be used
             dut.bl_rd.value = v
+    async def holds():                                       # the taker's hold, raised and dropped at random; counts the lines that still come out
+        n = 0; on = 0
+        while True:
+            await RisingEdge(dut.clk); await Timer(1, "ns")
+            if on:
+                n += int(dut.out_valid.value); stats["hold_lines_max"] = max(stats["hold_lines_max"], n); stats["hold_clocks"] += 1
+                on -= 1
+                if not on:
+                    dut.out_hold.value = 0
+            elif rng_h.random() < HOLD:
+                dut.out_hold.value = 1; on = rng_h.choice([1, 2, 3, 5, 8, 13, 40]); n = 0
+    rng_h = random.Random(p + sb_lines)
+    hd = cocotb.start_soon(holds()) if HOLD else None
     mon = cocotb.start_soon(monitor()); st = cocotb.start_soon(stores())
+    if kids is not None:
+        kids += [t for t in (mon, st, hd) if t]
     async def send_blocks(row0p, nb, last_b, first_b, blocks, wgap):
         """a band of the deblock stage's blocks through the converter: blocks(c, r) gives block (column c, row r)"""
         dut.wr_row0.value = row0p; dut.wr_n_blk.value = nb; dut.wr_last_band.value = int(last_b)
@@ -256,10 +291,31 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
                 seen[y][4 * c4 + k] += 1
         stats["lines"] += len(out)
     mon.cancel(); st.cancel()
+    if hd:
+        hd.cancel(); dut.out_hold.value = 0
+        assert stats["hold_lines_max"] <= 16, f"{stats['hold_lines_max']} lines after out_hold rose; fc_plane's OUT_SLACK is 16"
     missing = sum(1 for y in range(ch) for x in range(cw) if seen[y][x] != 1)
     assert missing == 0, f"{tag} plane {p} sb{sb_lines}: {missing} samples not sent out exactly once"
     stats["changed"] += sum(1 for y in range(ch) for x in range(cw) if post[p][y][x] != cdef[p][y][x])
     count_plane(hdr, state, p, stats)
+
+
+async def cut_off(dut, args, rng, stats):
+    """a plane begun and cut off by a reset at any clock: the next one must not see anything of it"""
+    kids = []; t = cocotb.start_soon(one_plane(dut, *args, rng, "cut off", dict.fromkeys(stats, 0), kids))
+    await ClockCycles(dut.clk, rng.choice([rng.randint(5, 200), rng.randint(200, 2500), rng.randint(1000, 8000)])); await Timer(2, "ns")
+    if not t.done():
+        stats["resets"] += 1; stats["resets_in_sgr"] += int(dut.sg_busy.value) if hasattr(dut, "sg_busy") else 0
+        t.cancel()
+    for k in kids:
+        if not k.done():
+            k.cancel()
+    for s in ("in_valid", "band_start", "out_hold") + (("wr_valid", "wr_start") if hasattr(dut, "wr_valid") else ()):
+        getattr(dut, s).value = 0
+    dut.rst.value = 1
+    await ClockCycles(dut.clk, rng.choice([1, 1, 2, 5])); await Timer(2, "ns")
+    dut.rst.value = 0
+    await RisingEdge(dut.clk); await Timer(2, "ns")
 
 
 @cocotb.test()
@@ -276,16 +332,20 @@ async def lr_stream_vs_model(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
-    stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0)
+    stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0, hold_clocks=0, hold_lines_max=0, resets=0, resets_in_sgr=0)
     for it in range(iters):
-        hdr, state, dbl, cdef, fmt = make_picture(random.Random(f"shape {seed} {it}"), random.Random(f"samples {seed} {it}"))
+        hdr, state, dbl, cdef, fmt = make_picture(random.Random(f"shape {seed} {it}"), random.Random(f"samples {seed} {it}"), it)
         m = lrm.LoopRestoration(hdr, state, dbl, cdef)
         post = m.apply()
         tag = f"picture {it} {fmt} bd{hdr.BitDepth} {hdr.UpscaledWidth}x{hdr.FrameHeight} units {hdr.LoopRestorationSize}"
         dut.bit_depth.value = hdr.BitDepth
         await ClockCycles(dut.clk, 8)
         for p in range(hdr.NumPlanes):
+            if p not in PLANES:
+                continue
             for sb in (64, 128):
+                if os.environ.get("LS_RESET"):
+                    await cut_off(dut, (hdr, state, dbl, cdef, post, p, sb), random.Random(f"reset {seed} {it} {p} {sb}"), stats)
                 await one_plane(dut, hdr, state, dbl, cdef, post, p, sb, rng, tag, stats)
         stats["pictures"] += 1
         dut._log.info(f"{tag}: identical")
@@ -294,6 +354,8 @@ async def lr_stream_vs_model(dut):
         stats["clocks_per_line"] = round(stats["nogap_clocks"] / stats["nogap_lines"], 3)
     dut._log.info(f"stats: {stats}")
     assert stats["changed"] > 0, stats
+    if os.environ.get("LS_RESET"):
+        assert stats["resets"] > stats["planes"] // 4, stats
     if not (os.environ.get("LS_W") or os.environ.get("LS_H")):  # a fixed size (rate measurements) has not the borders
         assert stats["odd_w"] > 0 and stats["odd_h"] > 0 and stats["end_below_stripe"] > 0, stats
     if not os.environ.get("LS_TYPES"):

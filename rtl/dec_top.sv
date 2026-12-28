@@ -53,11 +53,13 @@ module dec_top
     // cdf defaults
     input  logic              def_we,
     input  logic [CDF_AW-1:0] def_addr,
-    input  logic [245:0]      def_data,
+    input  logic [1:0]        def_grp,
+    input  logic [63:0]       def_data,
     input  logic              rb_en,           // cdf read-back (tile_syntax)
     input  logic [CDF_AW-1:0] rb_addr,
+    input  logic [1:0]        rb_grp,
     input  logic [$clog2(TE * TPE > 1 ? TE * TPE : 2)-1:0] rb_sel,   // the lane read back
-    output logic [245:0]      rb_data,
+    output logic [63:0]       rb_data,
 `ifndef SYNTHESIS
     // the motion field written by a testbench (dec_top's inter benches, builds without the projection engine; tb/test_tile_syntax.py
     // load_frame_state). Simulation only: the decoder's field comes from mf_project
@@ -136,6 +138,7 @@ module dec_top
     // reconstruction does not have, [4] a reference read failed on the AXI bus, [5] a frame-state load did, [6] a motion
     // projection's read did. [0] and [1] may last a clock or a few, the others hold
     output logic [6:0]        err,
+    output logic              err_pad,             // pulse: a tile whose bytes ran out: the picture is not the stream's
     output logic              mem_err,             // a reference read failed on the AXI bus (recon_top): the frame is not trustworthy
     output logic [31:0]       perf_syn_stall,      // tile cycles the syntax decoder held a transform block waiting for reconstruction
     output logic [31:0]       perf_rec_idle,       // tile cycles reconstruction had nothing to do (syntax-bound)
@@ -205,10 +208,10 @@ module dec_top
     // (filled band by band ahead of the engines), the whole picture otherwise (the test bench writes them before the frame)
     // ---- the frame-state loader (rtl/fs_load.sv): its band and CDF writes merge with the host's register writes
     logic           def_we_i, sp_we_i;
-    logic [CDF_AW-1:0] def_addr_i; logic [245:0] def_data_i;
+    logic [CDF_AW-1:0] def_addr_i; logic [1:0] def_grp_i; logic [63:0] def_data_i;
     logic [MIW-1:0] sp_wrow_i; logic [MIW-5:0] sp_wwc_i; logic [47:0] sp_wdata_i;
     logic [39:0]    ld_araddr; logic [7:0] ld_arlen; logic ld_arvalid, ld_arready, ld_rvalid, ld_rready;
-    logic           ld_sp_we, ld_def_we; logic [MIW-1:0] ld_sp_wrow; logic [MIW-5:0] ld_sp_wwc; logic [47:0] ld_sp_wdata; logic [CDF_AW-1:0] ld_def_addr; logic [245:0] ld_def_data;
+    logic           ld_sp_we, ld_def_we; logic [MIW-1:0] ld_sp_wrow; logic [MIW-5:0] ld_sp_wwc; logic [47:0] ld_sp_wdata; logic [CDF_AW-1:0] ld_def_addr; logic [1:0] ld_def_grp; logic [63:0] ld_def_data;
     // the loader group: fs_load (segment map, CDF rows) and, with ld_cfg[3], mf_project, started together: the engine clears the
     // band while fs_load reads, then takes the read channel once fs_load is idle (src_go); one busy / done to the host
     logic           fsl_busy, fsl_done, fsl_err, pj_err, pj_start;
@@ -223,7 +226,7 @@ module dec_top
         fs_load u_fsl (.clk, .rst, .hdr, .ld_start, .ld_cfg(ld_cfg[2:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy(fsl_busy), .ld_done(fsl_done), .ld_err(fsl_err), .band_go(sg_band_go), .band_en(sg_band_en), .bands_done(fsl_bands_done), .bands_all(fsl_bands_all), .rd_req(ld_rd_req), .rd_grant(rd_own_ld), .rd_busy(ld_rd_busy),
             .m_axi_araddr(ld_araddr), .m_axi_arlen(ld_arlen),   // (the burst attributes are ref_fetch's: every reader uses the same)
             .m_axi_arvalid(ld_arvalid), .m_axi_arready(ld_arready), .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(ld_rvalid), .m_axi_rready(ld_rready),
-            .sp_we(ld_sp_we), .sp_wrow(ld_sp_wrow), .sp_wwc(ld_sp_wwc), .sp_wdata(ld_sp_wdata), .def_we(ld_def_we), .def_addr(ld_def_addr), .def_data(ld_def_data));
+            .sp_we(ld_sp_we), .sp_wrow(ld_sp_wrow), .sp_wwc(ld_sp_wwc), .sp_wdata(ld_sp_wdata), .def_we(ld_def_we), .def_addr(ld_def_addr), .def_grp(ld_def_grp), .def_data(ld_def_data));
         mf_project u_pj (.clk, .rst, .hdr, .mf_start(pj_start), .src_go(rd_own_pj), .rd_req(pj_rd_req), .rd_busy(pj_rd_busy), .band_go(mf_band_go), .bands_done(mf_bands_done), .bands_all(mf_bands_all), .mf_nsrc, .src_base(mf_src_base), .src_rowb(mf_src_rowb), .src_sign(mf_src_sign),
             .src_tocur(mf_src_tocur), .src_off(mf_src_off), .mf_err(pj_err),
             .m_axi_araddr(pj_araddr), .m_axi_arlen(pj_arlen),   // (the burst attributes are ref_fetch's: every reader uses the same)
@@ -259,7 +262,7 @@ module dec_top
         assign unused_ld_rd = &{1'b0, m_axi_rdata, m_axi_rresp, m_axi_rlast};
         assign pj_araddr = '0; assign pj_arlen = '0;
         assign pj_arvalid = 1'b0; assign pj_rready = 1'b0;
-        assign ld_sp_we = 1'b0; assign ld_sp_wrow = '0; assign ld_sp_wwc = '0; assign ld_sp_wdata = '0; assign ld_def_we = 1'b0; assign ld_def_addr = '0; assign ld_def_data = '0;
+        assign ld_sp_we = 1'b0; assign ld_sp_wrow = '0; assign ld_sp_wwc = '0; assign ld_sp_wdata = '0; assign ld_def_we = 1'b0; assign ld_def_addr = '0; assign ld_def_grp = '0; assign ld_def_data = '0;
         assign pj_we = 1'b0; assign pj_wy8 = '0; assign pj_wx8 = '0; assign pj_went = '0;
     end
     // the 64-bit read channel: the frame-state loader or the projection engine, whichever owns it (rd_own_ld /
@@ -304,6 +307,7 @@ module dec_top
     assign m_axi_arprot  = 3'b000;
     assign def_we_i   = def_we | ld_def_we;
     assign def_addr_i = ld_def_we ? ld_def_addr : def_addr;
+    assign def_grp_i  = ld_def_we ? ld_def_grp : def_grp;
     assign def_data_i = ld_def_we ? ld_def_data : def_data;
     assign sp_we_i    = sp_we | ld_sp_we;
     assign sp_wrow_i  = ld_sp_we ? ld_sp_wrow : sp_wrow;
@@ -339,14 +343,14 @@ module dec_top
     tile_engines #(.TE(TE), .TPE(TPE), .NBQ(NBQ), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
                    .clk, .rst, .hdr, .ihdr, .eng_mask, .lane_order, .band_en, .bands_ready, .bands_all, .band_lim, .col_start, .col_end,
-                   .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_sel, .rb_data,
+                   .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_grp(def_grp_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_grp, .rb_sel, .rb_data,
 `ifndef SYNTHESIS
                    .mf_we(mf_we | pj_we), .mf_wy8(pj_we ? pj_wy8 : mf_wy8), .mf_wx8(pj_we ? pj_wx8 : mf_wx8), .mf_went(pj_we ? pj_went : mf_went), .mf_dst_dist,
 `else
                    .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_went(pj_went), .mf_dst_dist,
 `endif
                    .sp_we(sp_we_i), .sp_wrow(sp_wrow_i), .sp_wwc(sp_wwc_i), .sp_wdata(sp_wdata_i),
-                   .tile_start, .tile_busy, .tile_done(ts_done), .err_golomb(ts_golomb), .err_ibc(ts_ibc),
+                   .tile_start, .tile_busy, .tile_done(ts_done), .err_pad, .err_golomb(ts_golomb), .err_ibc(ts_ibc),
                    .ev_valid, .ev_kind, .ev_sb_r, .ev_sb_c, .ev_blk, .ev_tx, .ev_pop, .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                    .rc_busy, .rc_col_start, .rc_col_end,
                    .cq_pop, .cq_data, .cq_wait, .pm_plane, .pm_x, .pm_y, .pm_idx,
@@ -805,7 +809,7 @@ module dec_top
                     for (int l = 0; l < 16; l++) if (sh2_be[l] && sh_ref[PW * l +: PW] !== sh_data[PW * l +: PW]) begin
                         sh_bad[sh2_k] <= sh_bad[sh2_k] + 1;
                         if (!$test$plusargs("sh_nofatal"))
-                            $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d lane %0d (row %0d, reconstruction in row %0d): fb0 %h, row store %h", $time, SHN[sh2_k], sh2_x, sh2_y, l, sh2_row, sh2_cur, sh_ref[12 * l +: 12], sh_data[12 * l +: 12]);
+                            $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d lane %0d (row %0d, reconstruction in row %0d): fb0 %h, row store %h", $time, SHN[sh2_k], sh2_x, sh2_y, l, sh2_row, sh2_cur, sh_ref[PW * l +: PW], sh_data[PW * l +: PW]);
                     end
             end
             if (sh_late) sh_nlate <= sh_nlate + 1;

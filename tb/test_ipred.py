@@ -34,6 +34,17 @@ NL = int(os.environ.get("IP_LANES", "4"))
 RULES = json.load(open(ROOT / "tools" / "recon_candidates" / "ip" / f"built_ip{NL}_fi.json"))["rules"]
 
 
+async def watch_busy(dut):
+    """busy is high from the clock after the start register to the clock before done, and low in every other clock."""
+    since = None                                    # clocks since the one that took the start
+    while True:
+        await RisingEdge(dut.clk)
+        await ReadOnly()                            # the inputs as that clock took them (they change 1 ns later), the outputs after it
+        rst, start, done, busy = (int(x.value) for x in (dut.rst, dut.start, dut.done, dut.busy))
+        since = None if rst or done else 0 if start else since + 1 if since is not None else None
+        assert busy == (since is not None and since >= 1), f"busy {busy}, {since} clocks after the start, done {done}"
+
+
 async def load_edges(dut, above, left, tl, grp):
     if grp:
         for idx in range(0, len(above), 4):
@@ -91,8 +102,11 @@ async def run_block(dut, w, h, roff, dc_only):
 
 
 def gen_case(rng):
-    log2w, log2h = rng.randint(2, 6), rng.randint(2, 6)
-    while abs(log2w - log2h) > 2:
+    # three in ten blocks are aimed (AV1-30): small ones with upsampled edges, whose entries -2 and -1 only a few pixels read, and the DC of
+    # both edges of a 2:1 or 4:1 block at values up to the largest, which is the only use of the upper bits of the two divisions
+    aim = rng.choice(["up", "up", "dc"]) if rng.random() < 0.3 else None
+    log2w, log2h = (rng.randint(2, 3), rng.randint(2, 3)) if aim == "up" else (rng.randint(2, 6), rng.randint(2, 6))
+    while abs(log2w - log2h) > 2 or (aim == "dc" and log2w == log2h):
         log2h = rng.randint(2, 6)
     w, h = 1 << log2w, 1 << log2h
     bd = rng.choice([8, 10])
@@ -117,6 +131,14 @@ def gen_case(rng):
     delta = rng.randint(-3, 3) if im.is_directional(mode) else 0
     fimode = rng.randint(0, 4)
     have_left, have_above = rng.choice([(1, 1), (1, 1), (1, 1), (1, 0), (0, 1), (0, 0)])
+    if aim == "up":
+        use_fi = False
+        mode, delta = rng.choice([(1, -3), (1, -2), (1, -1), (1, 1), (1, 2), (1, 3), (2, -3), (2, -2), (2, -1), (2, 1), (2, 2), (2, 3),
+                                  (3, 3), (4, 0), (5, -3), (5, 0), (5, 3), (6, -3), (6, 0), (6, 3), (7, 0), (8, 0), (8, 3)])
+    elif aim == "dc":
+        use_fi, mode, delta, have_left, have_above = False, 0, 0, 1, 1
+        lo = rng.randint(0, mx)
+        above = [rng.randint(lo, mx) for _ in range(w + h)]; left = [rng.randint(lo, mx) for _ in range(w + h)]
     # spec edge replication when a side is unavailable (the caller's job; mirror it here)
     if not have_above and have_left:
         above = [left[0]] * (w + h); tl = left[0]
@@ -125,7 +147,7 @@ def gen_case(rng):
     elif not have_above and not have_left:
         above = [(1 << (bd - 1)) - 1] * (w + h); left = [(1 << (bd - 1)) + 1] * (w + h); tl = 1 << (bd - 1)
     ft = rng.randint(0, 1)
-    efe = rng.choice([1, 1, 1, 0])
+    efe = 1 if aim == "up" else rng.choice([1, 1, 1, 0])
     dc_only = int(mode == 0 and not use_fi and rng.random() < 0.3)      # a CfL block's DC: the value alone
     roff = rng.randrange(0, 4, w // 4) if w < 16 else 0     # the block's x in its run of 16: a multiple of its width
     grp = rng.random() < 0.5
@@ -148,6 +170,7 @@ async def fuzz_vs_model(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
+    cocotb.start_soon(watch_busy(dut))
     from collections import Counter
     seen = Counter(); clocks = 0
     for it in range(iters):
@@ -169,6 +192,18 @@ async def fuzz_vs_model(dut):
         pa = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) and not c["use_fi"] else 90
         na = c["w"] + (c["h"] if pa < 90 else 0); nl = c["h"] + (c["w"] if pa > 180 else 0)
         await load_edges(dut, c["above"][:na], c["left"][:nl], c["tl"], c["grp"])
+        if rng.random() < 0.05:                    # a reset in the middle of a block; then the same block from its first edge on
+            dut.start.value = 1; await RisingEdge(dut.clk); await Timer(1, "ns"); dut.start.value = 0
+            for _ in range(rng.randint(0, 60)):
+                await RisingEdge(dut.clk)
+                await Timer(1, "ns")
+                if int(dut.done.value):
+                    break
+            dut.rst.value = 1; await RisingEdge(dut.clk); await Timer(1, "ns"); dut.rst.value = 0
+            for _ in range(3):
+                assert not int(dut.out_valid.value) and not int(dut.done.value), "an output after the reset"
+                await RisingEdge(dut.clk); await Timer(1, "ns")
+            await load_edges(dut, c["above"][:na], c["left"][:nl], c["tl"], c["grp"])
         got, cycles = await run_block(dut, c["w"], c["h"], c["roff"], c["dc_only"])
         # R_IP_W counts the clock recon_top's start is seen in and the clock done is seen in; the loop above counts
         # from the start register to the done pulse: two fewer
@@ -210,6 +245,7 @@ async def fuzz_ahead(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
+    cocotb.start_soon(watch_busy(dut))
     n_ahead = n_pass = n_big = 0
 
     async def load(c, set_, wait):

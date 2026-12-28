@@ -128,6 +128,7 @@ module ibc_fetch
 `ifndef SYNTHESIS
     always_ff @(posedge clk) if (!rst) begin
         if (req_valid && req_ready && (req_r_lo < 7'd3 || req_r_lo >= req_r_hi)) $fatal(1, "ibc_fetch: rows [%0d, %0d)", req_r_lo, req_r_hi);
+        if (req_valid && req_ready && 32'(req_y0) + 32'(req_r_hi) > (1 << FBY) + 3) $fatal(1, "ibc_fetch: rows below the picture memory: y0 %0d, rows to %0d", req_y0, req_r_hi);
         if (done && !patch_we) $fatal(1, "ibc_fetch: a request's last read without a patch write");
     end
 `endif

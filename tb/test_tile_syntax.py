@@ -488,7 +488,7 @@ async def tile_vs_model(dut):
                 dut.phase.value = 0
         dut.phase.value = 0
         cocotb.start_soon(phase_gen())
-    for s in ("in_valid", "in_eos", "def_row", "def_q", "rb_en", "rb_addr", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_slot", "pm_plane", "pm_x", "pm_y",
+    for s in ("in_valid", "in_eos", "def_row", "def_q", "rb_en", "rb_addr", "rb_grp", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_slot", "pm_plane", "pm_x", "pm_y",
               "mf_we", "mf_wy8", "mf_wx8", "mf_went", "mf_dst_dist", "sp_we", "sp_wrow", "sp_wwc", "sp_wdata", "sb_hold", "two", "col_start_b", "col_end_b", "rb_tile"):
         if hasattr(dut, s):
             getattr(dut, s).value = 0
@@ -748,22 +748,31 @@ async def tile_vs_model(dut):
     dut._log.info(f"OK: {stats}")
 
 
+async def read_rows(dut):
+    """Every row of a working CDF store through the read-back port (dec_top's lane rb_sel, or tile_syntax's rb_tile), a group
+    asked for every clock, each on rb_data two clocks after its request."""
+    asks = [(i, g) for i in range(M.ROWS) for g, _ in M.row_groups(i, 0)]
+    got = [[] for _ in range(M.ROWS)]
+    await RisingEdge(dut.clk)
+    await Timer(1, "ns")
+    for n in range(len(asks) + 2):
+        dut.rb_en.value = n < len(asks)
+        if n < len(asks):
+            dut.rb_addr.value, dut.rb_grp.value = M.RTL_ROW[asks[n][0]], asks[n][1]
+        await ReadOnly()
+        if n >= 2:
+            got[asks[n - 2][0]].append(int(dut.rb_data.value))
+        await RisingEdge(dut.clk)
+        await Timer(1, "ns")
+    return [M.row_of_groups(i, g) for i, g in enumerate(got)]
+
+
 async def check_cdf_readback(dut, dec, tag0, stats, tile=0):
     """Every row of the working CDF store after a tile equals the model's adapted CDFs (counters included)."""
     want = M.rows_of(dec.cdf)
-    bad = []
     if hasattr(dut, "rb_tile"):
         dut.rb_tile.value = tile
-    for i in range(M.ROWS):
-        dut.rb_en.value = 1
-        dut.rb_addr.value = M.RTL_ROW[i]
-        await RisingEdge(dut.clk)
-        await ReadOnly()
-        v = int(dut.rb_data.value) & ((1 << M.ROW_BITS) - 1)
-        if v != want[i]:
-            bad.append(i)
-        await Timer(1, "ns")
-        dut.rb_en.value = 0
+    bad = [i for i, v in enumerate(await read_rows(dut)) if v != want[i]]
     if bad:
         name = next(n for n in M.TABLES if M.MAP[n]["base"] <= bad[0] < M.MAP[n]["base"] + M.MAP[n]["rows"])
         raise AssertionError(f"{tag0}: {len(bad)} CDF rows of its tile {tile} differ after the tile, first row {bad[0]} ({name}+{bad[0] - M.MAP[name]['base']})")
@@ -988,8 +997,8 @@ async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
                              f"k_busy={int(dut.k_busy.value)} sel_k={int(dut.sel_k.value)} tx_done={int(dut.tx_done.value)} "
                              f"sp={int(dut.sp.value)} blk_active={int(dut.blk_active.value)}")
                     raise AssertionError(f"{tag0}: hang after {blk_i} blocks / {tx_i} tx blocks (model: {len(dec.blocks)} / {len(dec.tx_recs)}); {state}")
-                if int(dut.err_golomb.value) or int(dut.err_ibc.value):
-                    raise AssertionError(f"{tag0}: RTL reports an error in the stream")
+                if int(dut.err_golomb.value) or int(dut.err_ibc.value) or int(dut.err_pad.value):
+                    raise AssertionError(f"{tag0}: RTL reports an error in the stream (Golomb {int(dut.err_golomb.value)}, block copy {int(dut.err_ibc.value)}, bytes ran out {int(dut.err_pad.value)})")
                 done = int(dut.tile_done.value)
                 if bp:
                     tile_end = tile_end or done

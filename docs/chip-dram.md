@@ -135,7 +135,7 @@ The card took 4,870,186 clocks (`B_` sum) for frame 18, the bench 3,899,077. The
 - There is no bitstream DMA: the host's CPU writes tile bytes four at a time into a register, 4 KB of buffer a lane (`hl_push`, tools/host/hostlib.c). It pushed frame 18 at 8,862 bytes a ms, 0.0985 a clock; the frame needs 435,481 bytes in 3.89 M
   clocks, 0.112.
 - Images with the counter for it say so (`P_late`, docs/pace-counters.md). Tile clocks less the late ones: 3,943,799 (k8b3090), 3,865,782 (b31), 3,924,027 (b32); the bench 3,891,887. Late were 1,128,606, 148,282 and 754,486: it differs from run to run.
-- The bench at that rate (`TS_PUSH_RATE=0.0985`): `B_` sum 4,803,286, 1.4 % under the card; nothing offered to reconstruction for 951,274 clocks (card 1,105,121).
+- The bench at that rate (`TS_PUSH_RATE=0.0985`, gone with the byte FIFO in batch 34): `B_` sum 4,803,286, 1.4 % under the card; nothing offered to reconstruction for 951,274 clocks (card 1,105,121).
   At 0.123, the rate the b31 run had: 4,072,341 tile clocks, 131,671 of them late (card 4,014,064 and 148,282).
 - Idle clocks and coded size over the clip: no relation in the 246 frames under 200 KB (about 112,000 whatever the size); in the 64 over 60 KB they follow bytes (R2 0.59) better than blocks (0.28). Size alone does not say it: 0 and 35 are as large as 18 and
   wait far less, because they take the decoder longer.
