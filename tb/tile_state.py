@@ -27,7 +27,7 @@ NOT_WALKED = {"g_bands.u_mf": "mf_band", "g_bands.u_sp": "seg_band"}
 IDLE = {
     "": "tile_done msac_init cdf_init clear_above clear_left sbrow_end sb_start p_go_bool "
         "lr_start swap_r first_r blk_active lr_active",
-    "u_msac": "s1_v resp_valid resp_wb_valid",
+    "u_msac": "s1_v resp_valid resp_wb_valid p_v past_end",
     "u_cdf": "cp_run cp_wr fwd_next",
     "u_sq_c": "st wb_pend first_req", "u_sq_k": "st wb_pend first_req",
     "u_coef": "st nonconformant",
@@ -42,7 +42,7 @@ KEPT = {
     # which tile, and where in it (its column bounds, g_two.cs_q / ce_q, are reloaded in every clock)
     "": "st tile_r two_r sb_r sb_c",
     # the arithmetic decoder: this tile's, and the waiting one's (_w)
-    "u_msac": "state rng val win wcnt eos rng_w val_w win_w wcnt_w eos_w",
+    "u_msac": "state rng val win wcnt eos pad rng_w val_w win_w wcnt_w eos_w pad_w",
     "u_cdf.u_mem": "mem4 mem2 mem16",                           # two working sets
     "u_blk": "cur_qidx dlf cur_qidx_w dlf_w "                   # CurrentQIndex, DeltaLF
              "last_v last_ent last_r last_c last_bw4 last_bh4",  # the last block written into mv_mem, by its position in the frame (K60-211)

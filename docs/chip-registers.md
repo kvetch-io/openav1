@@ -72,7 +72,7 @@ and STATUS 2 becomes the OR of ERR 0 to 6:
 | START bit 1 with STATUS 3, DMA_STATUS 3 or FS_STATUS 0 up (K60-280) | nothing starts and nothing is cleared. ERR 13 and with it STATUS 2 go up in the clock after the start, STATUS 1 and 4 read done. They stand until a START bit 1 is taken; START bit 0 starts nothing until then | `dec_host` `prev_open`, `early` |
 | START bit 1 with a good depth and nothing up, ERR 10 (a tile register refused, or a tile that is not read; until batch 33: FIFO overflow, partial strobe) | cleared, unless the bad access came while no frame ran: then it stands through this start and goes with the next | `err10_next` |
 | START bit 6, load | clears the sources (`ld_err`, `mf_err`, FS_STATUS 4), not ERR 5 and 6, so STATUS 2 leaves this row too | `fs_load`, `mf_project` |
-| the same, ERR 11 (a read of tile bytes failed, K60-121) | cleared. STATUS 2 is the OR of ERR 0 to 6, 11 and 13 | `dec_host` `err` |
+| the same, ERR 11 (a read of tile bytes failed, K60-121) and 12 (a tile's bytes ran out, K60-282) | cleared. STATUS 2 is the OR of ERR 0 to 6 and 11 to 13 | `dec_host` `err` |
 | CTRL bit 0 | clears all of ERR | `rst` |
 
 The timing is the table's, one register after the start. The Golomb prefix is then ERR 0 and stands to the next frame start; the polling gap above is closed. Tested there without the pipe (`err_after_start` and `err_twice` in

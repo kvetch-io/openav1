@@ -32,7 +32,8 @@ There is no figure here for any process but Nangate45. An older commit was also 
 Not supported:
 
 - 4:2:2 and 4:4:4. The decoder flags them.
-- A tile of 64 MB or more, or past the 40-bit address. Not read, ERR bit 10. A read of tile bytes that fails sets ERR bit 11.
+- A tile of 64 MB or more, or past the 40-bit address. Not read, ERR bit 10. The same for a tile outside the address window, if one is set (4 KB pages, can be
+  locked until reset; for tile bytes alone). A read of tile bytes that fails sets ERR bit 11, a tile that needs more bytes than it has ERR bit 12.
 - 12 bits. Refused at the frame's start with ERR bit 2; nothing is written.
 - Film grain. The output is the picture before grain.
 - Metadata and `render_size`. Skipped or ignored by the host software.

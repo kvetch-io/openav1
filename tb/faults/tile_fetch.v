@@ -1,4 +1,4 @@
-  // the bus answers only bursts it took, with as many beats as asked for; the lanes in use stand still while they are read
+  // the bus answers only bursts it took, with as many beats as asked for; the lanes in use and the window stand still while they are read
   reg [6:0] n; wire [6:0] n_now = rst ? 7'd0 : n; wire pop = rvalid && rlast;
   reg [7:0] len [0:127]; reg [6:0] w, r; reg [7:0] b;
   always @(posedge clk) begin
@@ -10,7 +10,7 @@
       if (pop) r <= r + 1'b1;
     end
   end
-  reg [3:0] c; reg [7:0] h; wire [7:0] hn = lane_en;
+  reg [3:0] c; reg [64:0] h; wire [64:0] hn = {lane_en, win_on, win_lo, win_hi};
   always @(posedge clk) begin c <= rst ? 4'd0 : start ? 4'd8 : (c != 0) ? c - 1'b1 : 4'd0; h <= hn; end
   assign ok = (!rvalid || (!rst && n_now != 0 && rlast == (b == len[r]))) && (c == 0 || h == hn) && !(rst && start);
   // an address counts on offer, a byte with its valid

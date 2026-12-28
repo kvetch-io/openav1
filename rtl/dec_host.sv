@@ -5,10 +5,11 @@
 // decoder clock; the PS side's own clock domain crossing is in its interconnect). Register map (byte offsets,
 // 32-bit words; the words of a wide field are little-endian: word 0 = bits 31:0):
 //   0x000 ID        R   32'hA71D_0001
-//   0x004 CFG       R   {TILE_RD, TPE - 1 [2:0], TE[3:0], FBX[7:0], FBY[7:0], ITX_LANES[3:0], PK10, 0, SB128, FRAME_URAM}
+//   0x004 CFG       R   {TILE_RD, TPE - 1 [2:0], TE[3:0], FBX[7:0], FBY[7:0], ITX_LANES[3:0], PK10, GUARDS, SB128, FRAME_URAM}
 //                       (bit 3: the build reads packed 10-bit reference pictures, REF_CFG bit 1; docs/packed-ref.md)
 //                       (bit 31: the decoder reads the tiles' bytes from DRAM itself, 0x800 on; images without it, until batch 33, took them
-//                       through registers and need the host software of their time. Bit 2 is theirs: an end of stream an engine)
+//                       through registers and need the host software of their time. Bit 2, with bit 31: the address window
+//                       at 0x880 and ERR bit 12 are there; without bit 31 it was an end of stream an engine)
 //                       ([30:28]: tile columns an engine can take, less one: 0 = one a lane, the lanes are the engines;
 //                       1 = two, lane 2e + t is tile t of engine e. K60-226, docs/eight-columns.md section 13)
 //   0x008 CTRL      RW  bit 0 rst (decoder reset while set; the two DRAM writers finish and answer for the burst
@@ -24,7 +25,7 @@
 //                       frame_start is refused, with ERR bit 13, until the frame before has left: STATUS bit 3, DMA_STATUS
 //                       bit 3 and FS_STATUS bit 0 all 0 (docs/picture-flush.md, "A frame started too early"). Tile starts
 //                       are then refused as well, until a frame_start is taken or a soft reset; the frame before goes on
-//   0x010 STATUS    R   bit 0 tile_busy, 1 tile_done_lvl, 2 error (one of ERR's bits 0 - 6, 11 and 13, 0x1E8, is set), 3 frame_busy, 4 frame_done_lvl,
+//   0x010 STATUS    R   bit 0 tile_busy, 1 tile_done_lvl, 2 error (one of ERR's bits 0 - 6 and 11 - 13, 0x1E8, is set), 3 frame_busy, 4 frame_done_lvl,
 //                       5 tile reads owed: the memory still has to answer reads of tile bytes. With the tile row done (or after a soft
 //                       reset) and this bit 0 the decoder reads nothing more of the tiles' buffer. The rest reads 0
 //   0x014 PERF_SYN  R   perf_syn_stall       0x018 PERF_REC  R   perf_rec_idle
@@ -38,10 +39,12 @@
 //                       format, tile columns) or outside a frame, or a start with a bit depth other than 8 and 10 in the header (nothing is started then: below), 3 an inter feature reconstruction does not have. The bus:
 //                       4 a reference read, 5 a frame-state load, 6 a motion-projection read, 7 a picture row's write,
 //                       8 a sideband write, 9 a CDF save's write. 11 a read of tile bytes (that tile ends
-//                       there). The host: 10 a tile register written while a row runs or by a part of a word, or a tile the decoder does
-//                       not read: a length of 64 MB or more, a range past the 40-bit address, a register of its lane not written since the
-//                       last start; 13 a frame started before the one before it had left: nothing was started, and the bits of the frame before
-//                       stand. (12 is the padding count's, K60-282; it reads 0 here.) Bits 0 - 6, 11 and 13 are also STATUS bit 2. START bit 1, when taken, clears them all but 5 and 6, which take
+//                       there). 12 a tile that needed more bytes than it has (more than 14 bits of padding, specification 8.2.4): the
+//                       stream is damaged, or its length, or the tile was refused or cut short by 10 or 11. The host: 10 a tile
+//                       register written while a row runs or by a part of a word, or a tile the decoder does not read: a length of
+//                       64 MB or more, a range past the 40-bit address or outside the window at 0x880, a register of its lane not
+//                       written since the last start; 13 a frame started before the one before it had left: nothing was started, and the bits of
+//                       the frame before stand. Bits 0 - 6 and 11 - 13 are also STATUS bit 2. START bit 1, when taken, clears them all but 5 and 6, which take
 //                       what the loads before it left, and 10, which stands for the frame that starts if the access came
 //                       while no frame ran. No soft reset is needed between two frames for the second one's errors to show
 //   0x1E4 PERF_VAL  R   clocks reconstruction spent in that state since the decoder's last reset
@@ -54,6 +57,10 @@
 //   0x800 + 0x10 l   W   lane l's tile in DRAM (rtl/tile_fetch.sv, docs/tile-bytes.md): +0 address [31:0], any byte; +4 address [39:32];
 //                       +8 its length in bytes, below 64 MB (0: a tile without bytes). A start uses the three up: every row needs them
 //                       anew for each of its lanes, and they read 0. Not while a tile row runs (ERR bit 10)
+//   0x880 TILE_WIN_LO RW  the first and 0x884 TILE_WIN_HI the last 4 KB page (address bits 39:12) that tile bytes may be read from,
+//   0x888 TILE_WIN_CTL RW  bit 0 the window is on, bit 1 locked: the three take no write until aresetn. Off after aresetn; a soft
+//                       reset leaves them. A tile with a byte outside is refused. A write that is not taken (locked, a tile row
+//                       running, a part of a word) sets ERR bit 10. It covers tile bytes alone, no other address of the host's
 //   0x02C DEF_ADDR  W   CDF default row address; the write sends DEF_DATA there as the row. Bit 31 set: read back
 //                       that row of the tile's working store into DEF_DATA[0..7] instead (the adapted CDFs after a tile;
 //                       only between tiles: a decoding tile owns the store). Reads wait until the row is in.
@@ -337,6 +344,7 @@ module dec_host
     assign go_save = start[7] && !fmt_bad;
     logic              tile_busy, tile_done_lvl;
     logic [6:0]        dec_err;                              // dec_top's causes as they are
+    logic              dec_pad;                              // a tile's bytes ran out
     logic [31:0]       perf_syn_stall, perf_rec_idle, perf_val;
     logic [6:0]        perf_sel;
     logic              frame_busy, frame_done_lvl;
@@ -407,7 +415,7 @@ module dec_host
         .m_rf_axi_rdata, .m_rf_axi_rresp, .m_rf_axi_rlast, .m_rf_axi_rvalid(rf_rvalid), .m_rf_axi_rready,
         .m_rf2_axi_araddr(rf2_araddr), .m_rf2_axi_arlen(rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid(rf2_arvalid), .m_rf2_axi_arready(rf2_arready),
         .m_rf2_axi_rdata, .m_rf2_axi_rresp, .m_rf2_axi_rlast, .m_rf2_axi_rvalid(rf2_rvalid), .m_rf2_axi_rready,
-        .tile_start(go_tile), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(row_done), .tile_done_lvl, .err(dec_err), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
+        .tile_start(go_tile), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(row_done), .tile_done_lvl, .err(dec_err), .err_pad(dec_pad), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(go_frame), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
         .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
@@ -434,7 +442,9 @@ module dec_host
     assign lane_sel = (NL > 1) ? ctrl[24 +: LW] : '0;
     logic        tr_we, tr_bad;                              // a register at 0x800 + 0x10 l is written; by a part of a word: not taken
     logic        tr_err, tr_berr, tr_owed;                   // a write or a tile refused; a read failed; the memory owes beats
-    logic        treg_ev;                                    // either of the two refusals (u_tf is behind the registers' write side)
+    logic        tw_sel, tw_we, tr_ok;                       // the window's registers; no tile row runs
+    logic [27:0] win_lo, win_hi; logic win_on, win_lock;
+    logic        treg_ev;                                    // any of the refusals (u_tf is behind the registers' write side)
 
     // ---------------------------------------------------------------- picture DMA engine (AXI4 write master)
     logic [31:0]    dma_cfg;
@@ -636,7 +646,7 @@ module dec_host
     logic        clr;                                         // a frame start that is not too early
     assign clr = start[1] && !prev_open;
     assign err_in = {sv_err, fs_err, dma_err, dec_err};
-    assign treg_ev = tr_err || tr_bad;
+    assign treg_ev = tr_err || tr_bad || (tw_sel && !tw_we);
     always_ff @(posedge clk) begin
         prev_open  <= aresetn && (frame_busy || dma_pend || fs_busy);
         err_was    <= rst ? '0 : err_in;
@@ -644,7 +654,7 @@ module dec_host
                                  | {start[7] && fmt_bad, 6'd0, (start[0] || start[1]) && fmt_bad, 2'd0};   // a refusal counts each time: sv_err may still be up from the one before
         err[10]    <= !rst && (treg_ev || (clr ? err10_next : err[10]));
         err[11]    <= !rst && (tr_berr || (err[11] && !clr));
-        err[12]    <= 1'b0;                                   // K60-282's
+        err[12]    <= !rst && (dec_pad || (err[12] && !clr));
         err[13]    <= !rst && early;
         err10_next <= !rst && !clr && (err10_next || (treg_ev && !frame_busy));
     end
@@ -668,9 +678,19 @@ module dec_host
     assign wi = aw_a[11:2];
     assign tr_we  = do_write && wi[9:5] == 5'b10000 && int'(wi[4:2]) < NL && wi[1:0] != 2'd3 && w_s == 4'hF;   // 0x800 + 0x10 l
     assign tr_bad = do_write && wi[9:5] == 5'b10000 && w_s != 4'hF;
+    assign tw_sel = do_write && wi[9:2] == 8'h88 && wi[1:0] != 2'd3;                                             // 0x880 .. 0x888
+    assign tw_we  = tw_sel && w_s == 4'hF && tr_ok && !win_lock;
+    always_ff @(posedge clk) begin                           // aresetn alone clears it: a soft reset must not open the window
+        if (!aresetn) begin win_on <= 1'b0; win_lock <= 1'b0; end
+        else if (tw_we) case (wi[1:0])
+            2'd0:    win_lo <= w_d[27:0];
+            2'd1:    win_hi <= w_d[27:0];
+            default: {win_lock, win_on} <= w_d[1:0];
+        endcase
+    end
     assign ri = ar_a[11:2];
     tile_fetch #(.NL(NL), .BUFW(TILE_BUFW)) u_tf (.clk, .rst, .w_en(tr_we), .w_lane((NL > 1) ? wi[2 +: LW] : '0), .w_word(wi[1:0]), .w_data(w_d),
-        .start(go_tile), .lane_en((NL > 1 && eng_mask_r != '0) ? eng_mask_r : NL'(1)), .row_done, .owed(tr_owed), .err_reg(tr_err), .err_rd(tr_berr),
+        .start(go_tile), .lane_en((NL > 1 && eng_mask_r != '0) ? eng_mask_r : NL'(1)), .row_done, .win_on, .win_lo, .win_hi, .reg_ok(tr_ok), .owed(tr_owed), .err_reg(tr_err), .err_rd(tr_berr),
         .in_data, .in_valid, .in_ready, .in_eos, .araddr(tb_araddr), .arlen(tb_arlen), .arvalid(tb_arvalid), .arready(tb_arready),
         .rdata(m_axi_rdata), .rresp(m_axi_rresp), .rlast(m_axi_rlast), .rvalid(tb_rvalid));
     function automatic logic [31:0] strb(input logic [31:0] old, input logic [31:0] nw, input logic [3:0] s);
@@ -814,10 +834,10 @@ module dec_host
                 case (ri)
                     10'h000: s_axi_rdata <= 32'hA71D_0001;
                     10'h00E: s_axi_rdata <= 32'(eng_mask_r);
-                    10'h001: s_axi_rdata <= {1'b1, 3'(TPE - 1), 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b0, 1'(SB128), 1'(FRAME_URAM)};   // bit 31: reads the tiles' bytes itself; bit 3: packed 10-bit references
+                    10'h001: s_axi_rdata <= {1'b1, 3'(TPE - 1), 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b1, 1'(SB128), 1'(FRAME_URAM)};   // bit 31: reads the tiles' bytes itself; bit 2: window, ERR bit 12; bit 3: packed 10-bit references
                     10'h002: s_axi_rdata <= ctrl;
                     10'h004: s_axi_rdata <= {26'd0, tr_owed || ls_drain,
-                                             frame_done_lvl || refused, frame_busy, |err[6:0] || err[11] || err[13], tile_done_lvl || refused, tile_busy};
+                                             frame_done_lvl || refused, frame_busy, |err[6:0] || |err[13:11], tile_done_lvl || refused, tile_busy};
                     10'h005: s_axi_rdata <= perf_syn_stall;
                     10'h006: s_axi_rdata <= perf_rec_idle;
                     10'h060: s_axi_rdata <= dma_cfg;
@@ -826,6 +846,9 @@ module dec_host
                     10'h078: s_axi_rdata <= {25'd0, perf_sel};
                     10'h079: s_axi_rdata <= perf_val;
                     10'h07A: s_axi_rdata <= 32'(err);
+                    10'h220: s_axi_rdata <= 32'(win_lo);
+                    10'h221: s_axi_rdata <= 32'(win_hi);
+                    10'h222: s_axi_rdata <= {30'd0, win_lock, win_on};
                     10'h070: s_axi_rdata <= fs_cfg;
                     10'h071: s_axi_rdata <= fs_mv_base[31:0];
                     10'h072: s_axi_rdata <= {24'd0, fs_mv_base[39:32]};

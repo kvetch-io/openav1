@@ -138,6 +138,7 @@ module dec_top
     // reconstruction does not have, [4] a reference read failed on the AXI bus, [5] a frame-state load did, [6] a motion
     // projection's read did. [0] and [1] may last a clock or a few, the others hold
     output logic [6:0]        err,
+    output logic              err_pad,             // pulse: a tile whose bytes ran out: the picture is not the stream's
     output logic              mem_err,             // a reference read failed on the AXI bus (recon_top): the frame is not trustworthy
     output logic [31:0]       perf_syn_stall,      // tile cycles the syntax decoder held a transform block waiting for reconstruction
     output logic [31:0]       perf_rec_idle,       // tile cycles reconstruction had nothing to do (syntax-bound)
@@ -349,7 +350,7 @@ module dec_top
                    .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_went(pj_went), .mf_dst_dist,
 `endif
                    .sp_we(sp_we_i), .sp_wrow(sp_wrow_i), .sp_wwc(sp_wwc_i), .sp_wdata(sp_wdata_i),
-                   .tile_start, .tile_busy, .tile_done(ts_done), .err_golomb(ts_golomb), .err_ibc(ts_ibc),
+                   .tile_start, .tile_busy, .tile_done(ts_done), .err_pad, .err_golomb(ts_golomb), .err_ibc(ts_ibc),
                    .ev_valid, .ev_kind, .ev_sb_r, .ev_sb_c, .ev_blk, .ev_tx, .ev_pop, .ev_slot, .ev_taken, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                    .rc_busy, .rc_col_start, .rc_col_end,
                    .cq_pop, .cq_data, .cq_wait, .pm_plane, .pm_x, .pm_y, .pm_idx,

@@ -128,7 +128,7 @@ For lane *l*, at 0x800 + 0x10 *l* (free today):
 | tile needs fewer | the rest is not asked for; what is under way is thrown away at the next START |
 | length past the host's buffer | the hardware cannot know. The parser checks sizes against the OBU, as today. The hardware reads the given range and nothing else |
 | what "the given range" is | the 8-byte beats that hold it: up to 7 bytes beside it on either side, never in another 4 KB page |
-| length of 64 MB or more, a range past the 40-bit address, or a register of the lane not written since the last START | refused: no read, the tile gets no bytes, ERR bit 10 |
+| length of 64 MB or more, a range past the 40-bit address or outside the window below, or a register of the lane not written since the last START | refused: no read, the tile gets no bytes, ERR bit 10 |
 | a register written while a row runs | not taken, ERR bit 10; the row goes on unharmed |
 | read error on the bus | the lane's stream ends with the last whole word before it, so tile and frame end; **new** ERR bit 11, also in STATUS bit 2. It counts for bytes read ahead too, which the tile might not have needed |
 | soft reset, abort | `axi_rd_guard` throws away what is owed; "tile reads owed" stays 1 until then |
@@ -138,6 +138,16 @@ For lane *l*, at 0x800 + 0x10 *l* (free today):
 - One hang of [damaged-streams.md](damaged-streams.md) disappears: bytes missing and no end of stream. A missing tile still hangs until the soft reset.
 - `tb/test_dec_host_bad.py` watches every byte read. `tb/tile_range_chk.sv` is bound into every build and
   stops the simulation at a read outside a lane's own beats.
+
+**The address window (K60-282).** The host software takes a tile's size from the stream; if it takes a wrong one, the range it writes is wrong. The window is a second limit,
+set once by software that never looks at a stream: 0x880 the first and 0x884 the last 4 KB page (address bits 39:12), 0x888 bit 0 on, bit 1 locked. A tile with a byte outside is
+refused like the others in the table. Locked, the three registers take no write until `aresetn`; a soft reset does not clear them. A write that is not taken sets ERR bit 10.
+Off after `aresetn`; `HostDecoder` does not use it. CFG bit 2 (with bit 31) says that it is there. It covers tile bytes alone: the references, the picture, the
+sideband and the CDF areas have addresses from the host too, which this does not check.
+
+**Too few bytes (K60-282).** A tile may take 14 bits of padding behind its last byte (specification 8.2.4). `msac` counts them, and the 15th sets **ERR bit 12**, also in STATUS
+bit 2. The picture goes on as before, with zeros. So a cut tile, a length that is too short, a refused tile and one ended by a read error all show it, if they need
+the bytes. Changed bytes in the middle often do not: it is no check of the content.
 
 ## 5. The push registers
 

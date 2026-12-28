@@ -17,10 +17,11 @@ the host's own before the next frame.
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
 DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
 then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
-BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown, and each leak case. BAD_NEED_OWED=n: soft resets while tile bytes were owed. BAD_NEED_COPY=1: some frame with a refused block copy (ERR
+BAD_NEED_ERR=mask: ERR bits some frame of the run must have shown, and each leak case. "cut:n": the last n bytes missing. For a damaged key frame ERR bit 12 must be what the syntax model says of its padding (K60-282). BAD_NEED_OWED=n: soft resets while tile bytes were owed. BAD_NEED_COPY=1: some frame with a refused block copy (ERR
 bit 1) must also have used samples of allowed ones, so that dec_top's comparison with the row store ([nofb0]) has watched them. BAD_REFUSE=1: the files of BAD_IVF are one stream, all of it played twice
 by a host that starts its 12-bit frames all the same: each must end at once with ERR bit 2 and no byte written, the others match dav1d's
 pictures (refout/); the second time there is no soft reset behind a refused frame (K60-247). BAD_WSTALL=p: the picture flush's write channel stalls with probability p while the bad frame is on."""
+import copy
 import os
 import random
 import sys
@@ -132,7 +133,24 @@ HOST_ERR = {"rderr": 1 << 11,         # rderr:n: the read of the 8 bytes at n pe
             "pastend": 1 << 10,       # a tile that goes past the 40-bit address
             "unwritten": 1 << 10,     # no length written
             "strobe": 1 << 10,        # the length written by half a word
+            "winlow": 1 << 10,        # the address window's first page is the one behind the tile's first byte (K60-282)
+            "winhigh": 1 << 10,       # its last page is the one before the tile's last byte
+            "winlock": 1 << 10,       # the window on the buffer and locked; then the host tries to move it: not taken, the picture is the good one
             "latewrite": 1 << 10}     # every lane's registers written again while the row runs: not taken, the picture is the good one
+
+
+def runs_out(hdr, data):
+    """Does the tile take more than the 14 bits of padding the specification allows? From the syntax model; None: it cannot say (an
+    inter frame, whose tile needs the frame's state, or a damaged tile it gives up on)."""
+    if not hdr.FrameIsIntra or hdr.primary_ref_frame != 7:
+        return None
+    try:
+        t = TT.RecDecoder(copy.deepcopy(hdr), data)
+        t.reconstruct_dequant = lambda *a: []
+        t.decode_tile()
+        return t.dec.max_bits < -14
+    except Exception:
+        return None
 
 
 def damage(case, tiles, rng):
@@ -143,6 +161,8 @@ def damage(case, tiles, rng):
     n = int(n or 0)
     if kind == "trunc":                                      # n per cent of the tile's bytes arrive
         t[k] = t[k][:len(t[k]) * n // 100]
+    elif kind == "cut":                                      # its last n bytes are missing
+        t[k] = t[k][:max(0, len(t[k]) - n)]
     elif kind == "random":
         r = random.Random(n); t[k] = bytearray(r.randrange(256) for _ in t[k])
     elif kind == "tail":                                     # the first half is good, the rest random
@@ -175,8 +195,9 @@ class Host:
         self.quit_dma = self.quit_owed = False; self.owed_at_reset = 0
         self.buf = TH.TileBuffer(mem)
         self.quit_now = False                                # the reset is on, the host has still to notice
-        self.copied = 0; self.seen_err = 0
-        self.tail = self.tails = self.owed_at_done = 0; self.late = 20000
+        self.copied = 0; self.seen_err = 0; self.watch_pad = False
+        self.locked = None; self.tail = self.tails = self.owed_at_done = 0; self.late = 20000
+        self.pads = [0, 0]                                   # damaged frames compared with the model's padding: enough bytes, too few
         self.resets_in_copy = 0; self.reads_a_row = [0, 0]   # such resets seen at the clock edge; in copies with one read a row, with more
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
@@ -218,6 +239,17 @@ class Host:
         for a, v in s:
             await self.ax.write(a, v)
 
+    async def unlock(self):
+        """Behind the good frames after "winlock", each of which began with a soft reset: the window is as it was locked. aresetn opens it."""
+        got = [await self.ax.read(HR.R_TILE_WIN + 4 * a) for a in range(3)]
+        assert got == self.locked, f"the locked window reads {got}, not {self.locked}"
+        self.dut.aresetn.value = 0
+        await ClockCycles(self.dut.clk, 8)
+        self.dut.aresetn.value = 1
+        await ClockCycles(self.dut.clk, 8)
+        assert await self.ax.read(HR.R_TILE_WIN + 8) == 0, "aresetn left the window on"
+        self.locked = None
+
     async def row(self, tiles, tag, case="", abort=0):
         """One tile row: the bytes into DRAM, headers, the lanes' registers, start, tile done. case: one of HOST_ERR."""
         ax = self.ax
@@ -243,10 +275,18 @@ class Host:
             del bad[reg + 8]
         elif kind == "rderr":
             a = spans[big][0] + spans[big][1] * int(pct) // 100
-            self.mem.bad_range = (a, a + 1)
+            self.mem.bad_range = (a, a + 1); a_bad = a
         await self.seq(bad.items())
         if kind == "strobe":
             await ax.write(reg + 8, spans[big][1], strb=3)
+        if kind in ("winlow", "winhigh", "winlock"):
+            lo, hi = spans[big][0] >> 12, spans[big][0] + spans[big][1] - 1 >> 12
+            win = dict(winlow=(lo + 1, HR.TILE_WIN_ALL[1]), winhigh=(0, hi - 1), winlock=(TH.TILE_BASE >> 12, TH.TILE_END - 1 >> 12))[kind]
+            for a, v in zip(range(3), (*win, 3 if kind == "winlock" else 1)):
+                await ax.write(HR.R_TILE_WIN + 4 * a, v)
+            if kind == "winlock":
+                await ax.write(HR.R_TILE_WIN, 1); await ax.write(HR.R_TILE_WIN + 4, 0); await ax.write(HR.R_TILE_WIN + 8, 0)
+                self.locked = [*win, 3]
         r0, slow = self.mem.read_bursts, getattr(self.mem, "slow", None)
         if self.tail:                                        # the bytes too many of the largest tile come self.late clocks later, but for the first line's (msac reads on a little): some are owed at its end
             lo, hi = spans[big][0] + spans[big][1] - self.tail + 127 & ~63, spans[big][0] + spans[big][1]
@@ -275,6 +315,13 @@ class Host:
         self.mem.bad_range = None
         self.buf.give_back()
         self.note["status"] |= st
+        if self.watch_pad:
+            for i, (th, data) in enumerate(tiles):           # the bytes that came
+                if i == big and HOST_ERR.get(kind) and kind not in ("latewrite", "winlock"):
+                    data = b"" if kind != "rderr" else data[:max(0, (a_bad & ~7) - spans[i][0])]
+                self.note["short"].append(runs_out(th, data))
+        if kind in ("winlow", "winhigh"):
+            await ax.write(HR.R_TILE_WIN + 8, 0)
         return lanes
 
     async def play(self, d, last, bad=None, case=None, abort=0, clean=False, err=0):
@@ -291,7 +338,7 @@ class Host:
             tag = f"{case or 'good'} f{fi}"
             damaged = bad == fi
             self.quit_dma = self.quit_owed = False
-            self.note = dict(status=0, err=0)
+            self.note = dict(status=0, err=0, short=[]); self.watch_pad = damaged
             th0 = d.tiles[idx[0]][0]
             base = REGION + (self.nbuf % POOL) * STRIDE; self.nbuf += 1
             old = getattr(self, "area", (0, 0))
@@ -371,6 +418,10 @@ class Host:
                         self.found.append(("slow refusal", self.name, f"{tag}: {self.now() - self.t0} clocks"))
                 if not damaged and self.note["err"] != err:
                     self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}, not 0x{err:x}"))
+                if damaged and None not in self.note["short"]:
+                    short = any(self.note["short"]); self.pads[short] += 1
+                    if self.note["err"] >> 12 & 1 != short:
+                        self.found.append(("ERR bit 12 is not the model's", self.name, f"{tag}: ERR 0x{self.note['err']:x}, the model's tiles {self.note['short']}"))
                 if damaged and self.note["err"] & 0xC00 != HOST_ERR.get(case.partition(":")[0], 0):
                     self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}"))
                 if bool(self.note["err"] & HR.ERR_STATUS) != bool(await ax.read(HR.R_STATUS) & HR.ST_UNSUP):
@@ -574,10 +625,12 @@ async def bad_then_good(dut):
             if len(hurt) > badf and hurt[badf] is not None:  # the damage must show, or the case proves nothing
                 diff = differ(hurt[badf], ref[badf], d.tiles[d.frames[badf][0]][0])
                 dut._log.info(f"BAD {name} {case}: the damaged frame against the good one: {diff or 'NO DIFFERENCE'}")
-                assert diff or case not in ("hugelen", "pastend", "unwritten", "strobe"), f"{name} {case}: a tile that must be refused was decoded"
-                if case == "latewrite" and diff:
+                assert diff or case not in ("hugelen", "pastend", "unwritten", "strobe", "winlow", "winhigh"), f"{name} {case}: a tile that must be refused was decoded"
+                if case in ("latewrite", "winlock") and diff:
                     host.found.append(("a refused write changed the picture", name, f"{diff}"))
             again = await host.play(d, last, clean=clean)
+            if host.locked:
+                await host.unlock()
             fw.stall = 0.1
             for fi, (a, b) in enumerate(zip(again, ref)):
                 bad = ["did not end"] if a is None else differ(a, b, d.tiles[d.frames[fi][0]][0])
@@ -605,4 +658,4 @@ async def bad_then_good(dut):
     if host.resets_in_copy:                                  # the nightly's minimum (OK_NEED) reads these
         dut._log.info(f"OK: {dict(good=good, resets_in_copy=host.resets_in_copy, one_read_a_row=host.reads_a_row[0], more_reads_a_row=host.reads_a_row[1])}")
         return
-    dut._log.info(f"OK: {{dec_host_bad: {good} good frames after damaged ones}}")
+    dut._log.info(f"OK: {dict(dec_host_bad=good, pad_ok=host.pads[0], pad_short=host.pads[1])}")

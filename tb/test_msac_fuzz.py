@@ -212,13 +212,16 @@ async def in_turn_vs_spec_model(dut):
     await ClockCycles(dut.clk, 3); await Timer(1, "ns")
     dut.rst.value = 0
     lanes = [None] * tpe; cur = 0                    # a lane: its bytes, the next one, the model
+    pads, over = [], 0                               # clocks at which past_end is due; pulses seen
+    now = 0
     due = [None, None]                               # the answers owed: accepted one clock ago, two clocks ago
-    n = dict(close=0, symbols=0, tiles=0, swaps=0, two_clocks=0, unchanged=0, past_end=0, late_bytes=0)
-    since = 99
+    n = dict(close=0, symbols=0, tiles=0, swaps=0, two_clocks=0, unchanged=0, past_end=0, too_far=0, just_14=0, swap_in_pad=0, late_bytes=0)
+    since, padded = 99, False
 
     async def clock(req=None, init=0, swap=0):
         """One clock with req = (kind, N, row, count) on offer; True if it was taken."""
-        nonlocal since
+        nonlocal since, now, padded
+        now += 1
         t = lanes[cur]; more = t is not None and not init and t["pos"] < len(t["data"])
         give = more and rng.random() < t["rate"]; n["late_bytes"] += more and not give
         dut.init.value, dut.swap.value = init, swap
@@ -230,6 +233,7 @@ async def in_turn_vs_spec_model(dut):
             dut.req_kind.value = kind; dut.req_n.value = N - 1 if kind == 0 else rng.randrange(16)
             dut.req_cdf.value = pack(to_icdf(cdf)) if kind < 2 else rng.getrandbits(240); dut.req_cnt.value = cdf[N] if kind == 0 else rng.randrange(33)
         await ReadOnly()
+        assert int(dut.past_end.value) == (now in pads), f"past_end {int(dut.past_end.value)} in clock {now}, due {pads[-3:]}"
         one, two = due
         assert int(dut.resp_valid.value) == (one is not None), f"resp_valid {int(dut.resp_valid.value)}, a symbol is due: {one}"
         assert int(dut.resp_wb_valid.value) == (two is not None), f"resp_wb_valid {int(dut.resp_wb_valid.value)}, a row is due: {two}"
@@ -249,7 +253,11 @@ async def in_turn_vs_spec_model(dut):
         if req and ready:
             kind, N, cdf = req; before = list(cdf); m = t["model"]
             n["past_end"] += m.max_bits < 0
+            was = m.max_bits
             sym = m.read_symbol(cdf)
+            padded = m.max_bits < min(was, 0)            # this symbol took padding
+            n["just_14"] += was > -14 and m.max_bits == -14
+            if was >= -14 > m.max_bits: pads.append(now + 3); n["too_far"] += 1
             took = dict(sym=sym, rng=m.range, row=to_icdf(cdf) if kind == 0 else None, cnt=cdf[N], what=(kind, N, before, m.disable_cdf_update))
             n["symbols"] += 1; n["two_clocks"] += since == 1; n["unchanged"] += kind == 0 and m.disable_cdf_update; since = -1
         since += 1
@@ -293,6 +301,8 @@ async def in_turn_vs_spec_model(dut):
                     break
             else:
                 raise AssertionError("a request never taken")
+            if tpe > 1 and rng.random() < 0.3 and -14 <= lanes[cur]["model"].max_bits < 0:
+                break                                    # the other tile's turn while this one is within its padding
             if rng.random() < 0.1:
                 await clock()
 
@@ -303,6 +313,8 @@ async def in_turn_vs_spec_model(dut):
         lanes[cur] = dict(data=data, pos=0, rate=rng.choice([1.0, 1.0, 0.3]), model=SpecDecoder(data, rng.random() < 0.3))
         dut.cdf_update_en.value = int(not lanes[cur]["model"].disable_cdf_update)
         await clock(init=1); n["tiles"] += 1
+        if not data:                                     # the 15 bits of the start are all padding
+            pads.append(now + 3); n["too_far"] += 1
         await ask(1)
 
     while n["symbols"] < total:
@@ -312,8 +324,10 @@ async def in_turn_vs_spec_model(dut):
         await ask(rng.randint(1, 60))
         if tpe > 1 and rng.random() < 0.6:
             await clock()                                # the second stage of the last symbol
-            for _ in range(rng.choice([0, 0, 3])):
+            wait = rng.choice([0, 0, 3])
+            for _ in range(wait):
                 await clock()
+            n["swap_in_pad"] += not wait and padded and lanes[cur]["model"].max_bits >= -14
             cur ^= 1; await clock(swap=1); n["swaps"] += 1
             if lanes[cur]:
                 dut.cdf_update_en.value = int(not lanes[cur]["model"].disable_cdf_update)
@@ -321,5 +335,6 @@ async def in_turn_vs_spec_model(dut):
                 await fresh()
     for _ in range(3):
         await clock()
-    assert all(v > 50 for k, v in n.items() if k != "swaps" or tpe > 1), n
+    low = dict(too_far=20, just_14=3, swaps=50 * (tpe > 1), swap_in_pad=8 * (tpe > 1))  # tiles that took a 15th bit of padding; symbols that took exactly the 14th; swaps right behind a symbol that took padding
+    assert all(v >= low.get(k, 50) for k, v in n.items()), str(n)
     dut._log.info(f"OK: {n}")

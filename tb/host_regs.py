@@ -182,13 +182,14 @@ def lf_vals(th):
 # ---------------------------------------------------------------- register map (rtl/dec_host.sv)
 R_ID, R_CFG, R_CTRL, R_START, R_STATUS, R_PERF_SYN, R_PERF_REC = 0x000, 0x004, 0x008, 0x00C, 0x010, 0x014, 0x018
 R_ERR = 0x1E8                              # what went wrong since the frame start, a sticky bit a cause (0 on images before 2026-12-26)
-ERR_STATUS = 0x87F                          # the causes that STATUS bit 2 shows too
+ERR_STATUS = 0x387F                         # the causes that STATUS bit 2 shows too
 ERR_NAMES = {0: "a Golomb length past the specification's limit", 1: "an intra block copy vector the specification forbids",
              2: "a tile outside this build's limits (bit depth, superblock size, chroma format, tile columns) or outside a frame",
              3: "an inter feature the decoder does not have", 4: "a reference read failed on the bus", 5: "a frame-state load failed on the bus",
              6: "a motion-projection read failed on the bus", 7: "a picture row's write failed on the bus", 8: "a frame-state write failed on the bus",
-             9: "a CDF save failed on the bus", 10: "a tile register written while a tile row ran or by a part of a word, or a tile without its registers, of 64 MB or more, or past the 40-bit address",
+             9: "a CDF save failed on the bus", 10: "a tile register written while a tile row ran or by a part of a word, or a tile without its registers, of 64 MB or more, past the 40-bit address, or outside the address window",
              11: "a read of tile bytes failed on the bus",
+             12: "a tile needed more bytes than it has: a damaged stream or a wrong length",
              13: "the frame was started before the one before it had left the decoder"}
 R_PERF_SEL, R_PERF_VAL = 0x1E0, 0x1E4                        # reconstruction's per-state cycle counters, one at a time
 # the states, in the order of rtl/recon_top.sv's enums (tools/check_perf_names.py holds the two together)
@@ -291,6 +292,9 @@ STRIDE_ROT = 64
 PK_SAMPLES = 51
 PK10_BUILD = bool(int(os.environ.get("PK10", "0")))
 CFG_PK10 = 1 << 3
+CFG_GUARDS = 1 << 2                        # with bit 31: the address window for tile bytes and ERR bit 12 are there
+TILE_WIN_ALL = (0, (1 << 28) - 1)
+R_TILE_WIN = 0x880                         # first page, last page (address bits 39:12), {lock, on}
 CFG_TILE_RD = 1 << 31                       # the decoder reads the tiles' bytes from DRAM; an image without it took them through registers
 DMA_CFG_PK10 = 1 << 1
 REF_CFG_PK10 = 1 << 1
