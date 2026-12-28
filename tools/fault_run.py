@@ -287,6 +287,16 @@ def ask(a, q, name, out):
     return w, r
 
 
+def legal(a, M, out):
+    """Can the wrapper's `ok` hold for the whole depth after a reset? One that cannot makes every answer "no difference"."""
+    rst = next((r for r in RESETS if r in M["ins"]), None); q = Query(M); x = None
+    for k in range(a.depth + a.reset_clocks):
+        x = State(f"a{k}", 0, x); q.asserts.append(f"(assert {q.port('ok', x)})")
+        if rst:
+            q.asserts.append(f"(assert (= {q.port(rst, x)} {'true' if RESETS[rst] == (k < a.reset_clocks) else 'false'}))")
+    return ask(a, q.text(["true"]), "legal", out)[0]
+
+
 def solve(a, M, out, i):
     """(verdict, clock, outputs that differ, inputs clock by clock)"""
     rst = next((r for r in RESETS if r in M["ins"]), None)
@@ -460,7 +470,9 @@ def main():
         with cf.ThreadPoolExecutor(a.workers) as ex:
             ctl = dict(zip(caught, ex.map(lambda i: solve(a, M, out, i)[0], caught)))
         bad = [i for i in caught if ctl[i] == "harmless"]
-        if bad or not any(v == "visible" for v in ctl.values()):
+        # a difference the solver finds says that the wrapper lets something through; where it finds none (too deep, or too hard for it),
+        # at least the wrapper's rules must not contradict each other
+        if bad or not any(v == "visible" for v in ctl.values()) and legal(a, M, out) != "sat":
             sys.exit(f"fault_run: the solver's wrapper is wrong (tb/faults/{a.block}.v, build/faults_{a.block}/chk.v): of faults the bench caught it says {ctl}")
         print("controls, caught by the bench: " + ", ".join(f"{i} {v}" for i, v in ctl.items()), flush=True)
         with cf.ThreadPoolExecutor(a.workers) as ex:
