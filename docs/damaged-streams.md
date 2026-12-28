@@ -266,6 +266,7 @@ without a reset. `dec_host_rdberr`: failed reference reads (with the right data)
 | 3 | an inter feature reconstruction does not have | | 9 | a CDF save failed |
 | 4 | a reference read failed | | 10 | a tile register written while a tile row ran, or by a part of a word; a tile that is not read (section 5 a) |
 | 5 | a frame-state load failed | | 11 | a read of tile bytes failed |
+| 13 | a frame was started before the one before it had left (K60-280, [picture-flush.md](picture-flush.md)) | | 12 | reads 0: kept for a count of padding (K60-282) |
 
 Test: `dec_host_svberr`, a coded clip whose first frame's CDF save is answered with an error: bit 9 is up at that frame's end,
 0 right after the next start and at the next frame's end. With the causes taken as levels it is up at all four readings.
@@ -277,7 +278,7 @@ run and is not disturbed. The next START with 8 or 10 bits works as always, with
 "12-bit video is not supported" before it writes a register. Tests: `dec_host_bad_12bit` (a stream of 10, 12, 8, 12 and 8 bits, played by a host that starts the 12-bit frames
 all the same, with and without a soft reset behind them), `host_recover_unit`.
 
-STATUS bit 2 is the OR of bits 0 to 6 and 11. `HostDecoder` reads ERR when a frame's rows are written; any bit loses that frame, by
+STATUS bit 2 is the OR of bits 0 to 6, 11 and 13. `HostDecoder` reads ERR when a frame's rows are written; any bit loses that frame, by
 name. The sideband may still be writing then: its error is taken from FS_STATUS bit 1 when it is idle, as before. It no longer waits for "done and no error", which could only end in the time limit. An image from before has 0 there.
 
 The Golomb limit is the specification's. 6.10.34: "If length is equal to 20, it is a requirement of bitstream conformance that

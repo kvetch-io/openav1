@@ -20,8 +20,11 @@
 //                       HADDR / HDATA at 0x024 - 0x034, which went with the software-started picture DMA at 0x184:
 //                       the picture leaves the card by the row flush alone)
 //   0x00C START     W   one-cycle pulses: bit 0 tile_start (the lanes' registers at 0x800 come before it),
-//                       1 frame_start (before the first tile of every frame), 6 state load, 7 CDF save; 2-5 do nothing
-//   0x010 STATUS    R   bit 0 tile_busy, 1 tile_done_lvl, 2 error (one of ERR's bits 0 - 6 and 11, 0x1E8, is set), 3 frame_busy, 4 frame_done_lvl,
+//                       1 frame_start (before the first tile of every frame), 6 state load, 7 CDF save; 2-5 do nothing.
+//                       frame_start is refused, with ERR bit 13, until the frame before has left: STATUS bit 3, DMA_STATUS
+//                       bit 3 and FS_STATUS bit 0 all 0 (docs/picture-flush.md, "A frame started too early"). Tile starts
+//                       are then refused as well, until a frame_start is taken or a soft reset; the frame before goes on
+//   0x010 STATUS    R   bit 0 tile_busy, 1 tile_done_lvl, 2 error (one of ERR's bits 0 - 6, 11 and 13, 0x1E8, is set), 3 frame_busy, 4 frame_done_lvl,
 //                       5 tile reads owed: the memory still has to answer reads of tile bytes. With the tile row done (or after a soft
 //                       reset) and this bit 0 the decoder reads nothing more of the tiles' buffer. The rest reads 0
 //   0x014 PERF_SYN  R   perf_syn_stall       0x018 PERF_REC  R   perf_rec_idle
@@ -37,7 +40,8 @@
 //                       8 a sideband write, 9 a CDF save's write. 11 a read of tile bytes (that tile ends
 //                       there). The host: 10 a tile register written while a row runs or by a part of a word, or a tile the decoder does
 //                       not read: a length of 64 MB or more, a range past the 40-bit address, a register of its lane not written since the
-//                       last start. Bits 0 - 6 and 11 are also STATUS bit 2. START bit 1 clears them all but 5 and 6, which take
+//                       last start; 13 a frame started before the one before it had left: nothing was started, and the bits of the frame before
+//                       stand. (12 is the padding count's, K60-282; it reads 0 here.) Bits 0 - 6, 11 and 13 are also STATUS bit 2. START bit 1, when taken, clears them all but 5 and 6, which take
 //                       what the loads before it left, and 10, which stands for the frame that starts if the access came
 //                       while no frame ran. No soft reset is needed between two frames for the second one's errors to show
 //   0x1E4 PERF_VAL  R   clocks reconstruction spent in that state since the decoder's last reset
@@ -314,18 +318,25 @@ module dec_host
     // The decoder has samples of 8 and 10 bits. With any other bit depth in the header a tile, a frame and a CDF save do not start:
     // no memory is written, ERR bit 2 goes up with the start, and STATUS shows the tile and the frame as done, so that no host waits
     // (docs/damaged-streams.md, K60-247). The state load only reads and does not look at the depth
+    //
+    // Nor does a frame start before the one before it has left (K60-280): the row counts, the flush's cursors and the sideband's are one
+    // set, and a start reloads them under the rows still queued. ERR bit 13 is that refusal, and it stands until a frame start is taken:
+    // the tiles that come behind the refused start would go into the frame before.
     logic              fmt_bad, refused;
+    logic              prev_open;                            // the frame before has not left (a clock late; set below)
+    logic              early;                                // the last frame start came too early, this clock's included
+    logic [13:0]       err;                                  // ERR: held from the frame start on
     logic              go_tile, go_frame, go_save;
     always_ff @(posedge clk) begin
         fmt_bad <= (hdr.bit_depth != 4'd8) && (hdr.bit_depth != 4'd10);
-        if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= fmt_bad;
+        if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= fmt_bad || early;
     end
-    assign go_tile = start[0] && !fmt_bad;
-    assign go_frame = start[1] && !fmt_bad;
+    assign early = start[1] ? prev_open : err[13];
+    assign go_tile = start[0] && !fmt_bad && !early;
+    assign go_frame = start[1] && !fmt_bad && !early;
     assign go_save = start[7] && !fmt_bad;
     logic              tile_busy, tile_done_lvl;
     logic [6:0]        dec_err;                              // dec_top's causes as they are
-    logic [11:0]       err;                                  // ERR: held from the frame start on
     logic [31:0]       perf_syn_stall, perf_rec_idle, perf_val;
     logic [6:0]        perf_sel;
     logic              frame_busy, frame_done_lvl;
@@ -471,7 +482,7 @@ module dec_host
 `ifndef SYNTHESIS
     // a released superblock row has lines in every plane: the last one begins at or before 4 mi_rows - 8, the height is more
     always_ff @(posedge clk) if (aresetn && !ctrl[0] && u_flush.ws == u_flush.W_PLANE && u_flush.p_y >= u_flush.p_h)
-        $fatal(1, "dec_host: a superblock row without a line of plane %0d (line %0d of %0d): SIZE does not fit the header, or a frame started on the last one's flush", u_flush.wp, u_flush.p_y, u_flush.p_h);
+        $fatal(1, "dec_host: a superblock row without a line of plane %0d (line %0d of %0d): SIZE does not fit the header", u_flush.wp, u_flush.p_y, u_flush.p_h);
 `endif
     assign m_rf_axi_awsize  = 3'b110;                        // 64 bytes
     assign m_rf_axi_awburst = 2'b01;                         // INCR
@@ -622,15 +633,20 @@ module dec_host
     // while no frame runs also goes to the frame that starts next.
     logic [9:0]  err_in, err_was;
     logic        err10_next;                                  // an access between two frames was wrong: the next frame's error
+    logic        clr;                                         // a frame start that is not too early
+    assign clr = start[1] && !prev_open;
     assign err_in = {sv_err, fs_err, dma_err, dec_err};
     assign treg_ev = tr_err || tr_bad;
     always_ff @(posedge clk) begin
+        prev_open  <= aresetn && (frame_busy || dma_pend || fs_busy);
         err_was    <= rst ? '0 : err_in;
-        err[9:0]   <= rst ? '0 : (start[1] ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060)))
+        err[9:0]   <= rst ? '0 : (clr ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060)))
                                  | {start[7] && fmt_bad, 6'd0, (start[0] || start[1]) && fmt_bad, 2'd0};   // a refusal counts each time: sv_err may still be up from the one before
-        err[10]    <= !rst && (treg_ev || (start[1] ? err10_next : err[10]));
-        err[11]    <= !rst && (tr_berr || (err[11] && !start[1]));
-        err10_next <= !rst && !start[1] && (err10_next || (treg_ev && !frame_busy));
+        err[10]    <= !rst && (treg_ev || (clr ? err10_next : err[10]));
+        err[11]    <= !rst && (tr_berr || (err[11] && !clr));
+        err[12]    <= 1'b0;                                   // K60-282's
+        err[13]    <= !rst && early;
+        err10_next <= !rst && !clr && (err10_next || (treg_ev && !frame_busy));
     end
 
     // ---------------------------------------------------------------- AXI4-Lite slave
@@ -801,7 +817,7 @@ module dec_host
                     10'h001: s_axi_rdata <= {1'b1, 3'(TPE - 1), 4'(TE), 8'(FBX), 8'(FBY), 4'(ITX_LANES), 1'(PK10 != 0), 1'b0, 1'(SB128), 1'(FRAME_URAM)};   // bit 31: reads the tiles' bytes itself; bit 3: packed 10-bit references
                     10'h002: s_axi_rdata <= ctrl;
                     10'h004: s_axi_rdata <= {26'd0, tr_owed || ls_drain,
-                                             frame_done_lvl || refused, frame_busy, |err[6:0] || err[11], tile_done_lvl || refused, tile_busy};
+                                             frame_done_lvl || refused, frame_busy, |err[6:0] || err[11] || err[13], tile_done_lvl || refused, tile_busy};
                     10'h005: s_axi_rdata <= perf_syn_stall;
                     10'h006: s_axi_rdata <= perf_rec_idle;
                     10'h060: s_axi_rdata <= dma_cfg;
@@ -853,6 +869,9 @@ module dec_host
         end
     end
 `ifndef SYNTHESIS
+    // prev_open is a clock late: nothing may have begun in that clock (K60-280)
+    always_ff @(posedge clk) if (!rst && go_frame && (frame_busy || dma_pend || fs_busy))
+        $fatal(1, "dec_host: a frame starts on the one before (busy: frame %b, flush %b, frame state %b)", frame_busy, dma_pend, fs_busy);
     int fl_rd_stalls;                                        // clocks a read of the row flush was refused, this frame (TS_FLUSH_SLOW)
     always_ff @(posedge clk) fl_rd_stalls <= (!aresetn || go_frame) ? 0 : fl_rd_stalls + 32'(frd_req && !frd_rdy);
     // The lanes, their columns and their order stand still from the tile start to the tile row's end (tile_engines takes them
