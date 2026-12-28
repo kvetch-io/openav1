@@ -14,7 +14,7 @@ module col_probe #(parameter int FBX = 12, parameter int FBY = 12) (
     input logic clk, rst, frame_start, sb128, mono, cdef_on, input logic [5:0] lr_type,
     input logic [15:0] mi_rows, mi_cols, up_w,
     input logic sb_v, sb_take, input logic [15:0] sb_r, sb_c,
-    input logic [4:0] we, input logic [4:0][1:0] wp, input logic [4:0][15:0] wx, wy,
+    input logic [3:0] we, input logic [3:0][1:0] wp, input logic [3:0][15:0] wx, wy,
     input logic bi_we, input logic [15:0] bi_r, bi_c, input logic ti_we, input logic [15:0] ti_r, ti_c, input logic [1:0] ti_p,
     input logic go, done, input logic [15:0] band, band_row0,
     input logic [2:0] bk_re, bk_hold, input logic [2:0][15:0] bk_col, input logic [2:0] ov, input logic [2:0][15:0] ocol, input logic ssx,
@@ -45,7 +45,7 @@ module col_probe #(parameter int FBX = 12, parameter int FBY = 12) (
                 $fdisplay(fd, "S %0d %0d %0d %0d", t_off, t, sb_r, sb_c); off = 0;
                 nsb++; seq[6'(sb_r >> sh)][6'(sb_c >> sh)] = nsb;
             end
-            for (int i = 0; i < 5; i++) if (we[i]) wr(int'(wy[i]) >> (sh + 2 - (wp[i] != 0 ? 1 : 0)), int'(wx[i]) >> (sh + 2 - ((wp[i] != 0 && ssx) ? 1 : 0)), int'(wp[i]));
+            for (int i = 0; i < 4; i++) if (we[i]) wr(int'(wy[i]) >> (sh + 2 - (wp[i] != 0 ? 1 : 0)), int'(wx[i]) >> (sh + 2 - ((wp[i] != 0 && ssx) ? 1 : 0)), int'(wp[i]));
             if (bi_we) wr(int'(bi_r) >> sh, int'(bi_c) >> sh, 3);
             if (ti_we) wr((int'(ti_r) << (ti_p != 0 ? 1 : 0)) >> sh, (int'(ti_c) << ((ti_p != 0 && ssx) ? 1 : 0)) >> sh, 4);
             if (go) begin
@@ -84,8 +84,8 @@ endmodule
 bind dec_top col_probe #(.FBX(FBX), .FBY(FBY)) u_col_probe (.clk, .rst, .frame_start, .sb128(hdr.sb128), .mono(hdr.mono), .cdef_on(fc_cdef_on), .lr_type(6'(hdr.lr_type)),
     .mi_rows(16'(hdr.mi_rows)), .mi_cols(16'(hdr.mi_cols)), .up_w(16'(hdr.upscaled_width)),
     .sb_v(ev_valid && ev_kind == 2'd2), .sb_take(ev_valid_rc && ev_kind == 2'd2 && ev_pop), .sb_r(16'(ev_sb_r)), .sb_c(16'(ev_sb_c)),
-    .we({fb16_we, fb4d_we, fb4c_we, fb4b_we, w_rc_we}), .wp({fb16_plane, fb4c_plane, fb4c_plane, fb4b_plane, w_rc_pl}),
-    .wx({16'(fb16_x), 16'(fb4d_x), 16'(fb4c_x), 16'(fb4b_x), 16'(w_rc_x)}), .wy({16'(fb16_y), 16'(fb4c_y), 16'(fb4c_y), 16'(fb4b_y), 16'(w_rc_y)}),
+    .we({fb16_we, fb4d_we, fb4c_we, w_rc_we}), .wp({fb16_plane, fb4c_plane, fb4c_plane, w_rc_pl}),
+    .wx({16'(fb16_x), 16'(fb4d_x), 16'(fb4c_x), 16'(w_rc_x)}), .wy({16'(fb16_y), 16'(fb4c_y), 16'(fb4c_y), 16'(w_rc_y)}),
     .bi_we(mi_blk_we), .bi_r(16'(mi_blk_r)), .bi_c(16'(mi_blk_c)), .ti_we(mi_tx_we), .ti_r(16'(mi_tx_row)), .ti_c(16'(mi_tx_col)), .ti_p(mi_tx_plane),
     .go(fc_go), .done(fc_done), .band(16'(fc_next)), .band_row0(16'(fc_row_first)),
     .bk_re, .bk_hold, .bk_col({16'(bk_col[2]), 16'(bk_col[1]), 16'(bk_col[0])}), .ov(fc_out_valid), .ocol({16'(fc_out_col[2]), 16'(fc_out_col[1]), 16'(fc_out_col[0])}), .ssx(hdr.ssx),

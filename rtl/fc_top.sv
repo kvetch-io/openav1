@@ -51,7 +51,7 @@ module fc_top
     input  logic [2:0][3:0]       cdr_val,
     // per plane: restoration unit records
     output logic [2:0][SBW-1:0]   lrr_row, lrr_col,
-    input  lr_rec_t [2:0]         lrr_rec,
+    input  lr_unit_t [2:0]        lrr_rec,
     // per plane: the final line segments (out_hold: see fc_plane)
     input  logic [2:0]            out_hold,
     output logic [2:0]            out_valid,

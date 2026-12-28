@@ -133,15 +133,8 @@ module recon_top
     output logic [FBY-1:0] fb16_y,
     output logic [16*PW-1:0] fb16_wdata,
     output logic [15:0] fb16_be,
-    // a second 4-wide write in the same cycle (2026-11-23, K60-92): the next group of the row, for motion-compensation
-    // words that go straight to the frame memory (its second write port; all four lanes)
-    output logic        fb4b_we,
-    output logic [1:0]  fb4b_plane,
-    output logic [FBX-1:0] fb4b_x,
-    output logic [FBY-1:0] fb4b_y,
-    output logic [4*PW-1:0] fb4b_wdata,
     // the chroma lane's two write streams (K60-105: direct chroma runs on a lane of their own, rtl/mc_lane.sv): 4-wide,
-    // the second the next group of the row (same plane and line). Never in a cycle in which fb4 / fb4b write a chroma plane.
+    // the second the next group of the row (same plane and line). Never in a cycle in which fb4 writes a chroma plane.
     output logic        fb4c_we,
     output logic [1:0]  fb4c_plane,
     output logic [FBX-1:0] fb4c_x,
@@ -385,12 +378,12 @@ module recon_top
     // warped motion (stage 2c.2): per list, whether the block warps and its parameters / shear (warp_setup per block)
     logic        w_use [2];
     logic signed [23:0] w_p [2][6];
-    logic signed [15:0] w_al [2], w_be [2], w_ga [2], w_de [2];
+    logic signed [9:0] w_al [2], w_be [2], w_ga [2], w_de [2];
     logic [1:0]  w_cand;                                     // lists that may warp (setup decides the validity)
     logic        wl;                                         // the list being set up
     logic        ws_start, ws_mode, ws_done, ws_valid;
     logic [143:0] ws_p, ws_gm;
-    logic signed [15:0] ws_alpha, ws_beta, ws_gamma, ws_delta;
+    logic signed [9:0] ws_alpha, ws_beta, ws_gamma, ws_delta;   // the shear, in units of 64 (warp_setup)
     logic [15:0] ws_midx, ws_midy;
     logic [3:0]  ws_ref;
     logic        unit_warp;                                  // some list of the unit warps: the strip size is the warp's
@@ -452,10 +445,12 @@ module recon_top
     logic [39:0] rf_base; logic [31:0] rf_stride; logic [15:0] rf_lastx, rf_lasty; logic signed [16:0] rf_x0, rf_y0;
     logic        mc_start, mc_busy, mc_done, mc_v_active, mc_out_valid;
     logic        mc_direct;                                  // the run being started writes its words straight to the frame memory (no OBMC, inter-intra or mask)
-    logic        mc_out_valid_b; logic [4*PW-1:0] mc_out_pix4_b; // its second word of a cycle (the group at mc_out_x + 4)
+    logic        mc_out_valid_b;                             // a second word of a cycle: never here (the check below; the chroma lane has them)
     // A direct run whose FIFO entries each lie in one aligned run of 16 samples is wide (K60-175, docs/mc-floor.md):
-    // its entries (up to four words) leave whole, one a clock, through the 16-sample write fb16 instead of two words a
-    // clock through fb4 / fb4b. The entry of groups g .. g + n (g a multiple of 4) starts at the strip's x + 4 g.
+    // its entries (up to four words) leave whole, one a clock, through the 16-sample write fb16. Every direct run of more than
+    // one word a row is: a block lies at a multiple of its width in either plane (5.11.4, 5.11.5: a partition's blocks; a chroma
+    // block at the first of the blocks it stands for), and a strip (8, 32 or 64 wide) at a multiple of the strip's from there,
+    // so a strip up to 16 wide does not cross a run of 16, and a wider one begins on one. The entry of groups g .. g + n (g a multiple of 4) starts at the strip's x + 4 g.
     logic        mc_wide, mc_out_wide; logic [1:0] mc_out_n; logic [16*PW-1:0] mc_out_pix16;
     logic [1:0]  mc_done_tag;
     logic        mc_h_ready;                                 // mc_filt can take the next run (its horizontal side is free)
@@ -493,7 +488,7 @@ module recon_top
     logic [1:0]  pq_i0 [0:1], pq_i1 [0:1], pq_pl [0:1];
     logic [9:0]  pq_xf0 [0:1], pq_yf0 [0:1];
     logic [11:0] pq_xs [0:1], pq_ys [0:1];
-    logic signed [15:0] pq_wa [0:1], pq_wb [0:1], pq_wg [0:1], pq_wd [0:1];
+    logic signed [9:0] pq_wa [0:1], pq_wb [0:1], pq_wg [0:1], pq_wd [0:1];
     logic [21:0] pq_wx [0:1], pq_wy [0:1]; logic signed [14:0] pq_dxc [0:1], pq_dyr [0:1]; logic signed [15:0] pq_dxr [0:1]; logic signed [16:0] pq_dyc [0:1];
     logic [2:0]  pq_mode [0:1]; logic [4:0] pq_wt0 [0:1], pq_wt1 [0:1];
     logic [PXW-1:0] pq_px [0:1], pq_py [0:1], pq_bx [0:1], pq_by [0:1];
@@ -503,7 +498,7 @@ module recon_top
     // the run being started: mc_filt samples these with mc_start, the cycle after run_go
     logic        st_l, st_warp;
     logic [6:0]  st_sw, st_sh; logic [1:0] st_i0, st_i1; logic [9:0] st_xf0, st_yf0; logic [11:0] st_xs, st_ys;
-    logic signed [15:0] st_wa, st_wb, st_wg, st_wd; logic [21:0] st_wx, st_wy; logic signed [14:0] st_dxc, st_dyr; logic signed [15:0] st_dxr; logic signed [16:0] st_dyc; logic [2:0] st_mode; logic [4:0] st_wt0, st_wt1;
+    logic signed [9:0] st_wa, st_wb, st_wg, st_wd; logic [21:0] st_wx, st_wy; logic signed [14:0] st_dxc, st_dyr; logic signed [15:0] st_dxr; logic signed [16:0] st_dyc; logic [2:0] st_mode; logic [4:0] st_wt0, st_wt1;
     logic        pq_empty, pq_full, qh_ready, run_go;
     logic [2:0]  qh_d;
     logic        pq_pend [0:NBQ-1];                          // a queued (not started) run of that block slot
@@ -797,7 +792,7 @@ module recon_top
         .warp(st_warp), .w_alpha(st_wa), .w_beta(st_wb), .w_gamma(st_wg), .w_delta(st_wd), .w_x(st_wx), .w_y(st_wy), .w_dxc(st_dxc), .w_dyc(st_dyc), .w_dxr(st_dxr), .w_dyr(st_dyr),
         .bit_depth(hdr.bit_depth), .mode(st_mode), .wt0(st_wt0), .wt1(st_wt1), .busy(mc_busy), .h_ready(mc_h_ready), .h_buf_busy(mc_buf_busy), .done(mc_done), .done_tag(mc_done_tag), .v_active(mc_v_active), .perf_flags(mc_pf), .v_hold(mc_o_hold),
         .out_wait(!out_drained), .out_valid(mc_out_valid), .out_tag(mc_out_tag), .out_x(mc_out_x), .out_y(mc_out_y), .out_pix4(mc_out_pix4), .out_mask(mc_out_mask), .out_pair(mc_out_pair),
-        .direct(mc_direct), .out_valid_b(mc_out_valid_b), .out_pix4_b(mc_out_pix4_b),
+        .direct(mc_direct), .out_valid_b(mc_out_valid_b), .out_pix4_b(),
         .wide(mc_wide), .out_wide(mc_out_wide), .out_n(mc_out_n), .out_pix16(mc_out_pix16));
     end else begin : g_nointer
         assign rf_req_ready = 1'b1; assign rf_done = 1'b0; assign rf_err = 1'b0;
@@ -810,7 +805,7 @@ module recon_top
         assign lb_acc = 1'b0; assign lb_start = 1'b0; assign lb_start_slot = '0; assign lb_done = 1'b0; assign lb_done_slot = '0; assign lb_v_active = 1'b0; assign lb_err = 1'b0;
         assign lb_pend = '0; assign lb_mc_pf = '0; assign fb4c_we = 1'b0; assign fb4c_plane = '0; assign fb4c_x = '0; assign fb4c_y = '0; assign fb4c_wdata = '0; assign fb4c_be = '0;
         assign fb4d_we = 1'b0; assign fb4d_x = '0; assign fb4d_wdata = '0;
-        assign mc_busy = 1'b0; assign mc_h_ready = 1'b1; assign mc_done = 1'b0; assign mc_done_tag = 2'd0; assign mc_v_active = 1'b0; assign mc_out_valid = 1'b0; assign mc_out_valid_b = 1'b0; assign mc_out_pix4_b = '0; assign mc_out_wide = 1'b0; assign mc_out_n = '0; assign mc_out_pix16 = '0; assign mc_out_tag = 2'd0; assign mc_out_x = '0; assign mc_out_y = '0;
+        assign mc_busy = 1'b0; assign mc_h_ready = 1'b1; assign mc_done = 1'b0; assign mc_done_tag = 2'd0; assign mc_v_active = 1'b0; assign mc_out_valid = 1'b0; assign mc_out_valid_b = 1'b0; assign mc_out_wide = 1'b0; assign mc_out_n = '0; assign mc_out_pix16 = '0; assign mc_out_tag = 2'd0; assign mc_out_x = '0; assign mc_out_y = '0;
         assign mc_out_pix4 = '0; assign mc_out_mask = '0; assign mc_out_pair = '0; assign mc_pf = '0; assign rf_pf = '0;
     end endgenerate
 
@@ -1623,7 +1618,11 @@ module recon_top
     // are waited for (ld_dep).
     typedef enum logic [1:0] {L_IDLE, L_SETUP, L_RUN} lst_t;
     lst_t        lst;
-    tx_rec_t     lt;
+    typedef struct packed { logic [1:0] plane; logic [PXW-1:0] x, y; logic [4:0] txsz; } ld_tx_t;
+    ld_tx_t      lt;                                         // what the loader reads of the block's record
+`ifndef SYNTHESIS
+    tx_rec_t     lt_rec;                                     // the whole record, for the checks below
+`endif
     logic [SW-1:0] ld_slot;
     blk_rec_t    lbt;                                      // its block's record
     logic        ld_ii, ld_set;                            // an inter-intra prediction's edges; the predictor's set
@@ -1771,7 +1770,7 @@ module recon_top
     logic [7:0]  x_qidx;                                      // xt's block's quantiser index and segment, latched with it
     logic [2:0]  x_seg;
     logic [7:0]  qindex, dc_qi, ac_qi;
-    logic [14:0] dc_q, ac_q, dc_q_r, ac_q_r;
+    logic [12:0] dc_q, ac_q, dc_q_r, ac_q_r;                  // at most 5347 and 7312: the 8- and 10-bit tables (checked below)
     logic [3:0]  qm_lvl;
     logic        use_qm, use_qm_r;
     logic [1:0]  bd_idx;
@@ -1790,8 +1789,8 @@ module recon_top
         dc_qi = clip255(11'(signed'({3'b0, qindex})) + 11'(d_dc));
         ac_qi = clip255(11'(signed'({3'b0, qindex})) + 11'(d_ac));
         bd_idx = {1'b0, hdr.bit_depth[1]};                     // the tables of 8 and 10 bits
-        dc_q = dc_qlookup(bd_idx, dc_qi);
-        ac_q = ac_qlookup(bd_idx, ac_qi);
+        dc_q = 13'(dc_qlookup(bd_idx, dc_qi));
+        ac_q = 13'(ac_qlookup(bd_idx, ac_qi));
         qm_lvl = rh.qm_level[(int'(xt.plane) * 8 + int'(x_seg)) * 4 +: 4];
         use_qm = rh.using_qmatrix && (xt.txtype < IDTX) && (qm_lvl < 4'd15);
         case (xt.txsz)
@@ -1800,6 +1799,10 @@ module recon_top
             default: dq_shift = 2'd0;
         endcase
     end
+`ifndef SYNTHESIS
+    initial for (int q = 0; q < 512; q++)                     // every entry the two tables can give
+        if (dc_qlookup({1'b0, q[8]}, q[7:0]) >= 15'd8192 || ac_qlookup({1'b0, q[8]}, q[7:0]) >= 15'd8192) $fatal(1, "recon_top: a quantiser of more than 13 bits (%0d)", q);
+`endif
     logic flip_ud, flip_lr;
     always_comb begin
         flip_ud = (t.txtype == 4'd4) || (t.txtype == 4'd6) || (t.txtype == 4'd8) || (t.txtype == 4'd14);   // FLIPADST_DCT, FLIPADST_FLIPADST, FLIPADST_ADST, V_FLIPADST
@@ -2193,7 +2196,7 @@ module recon_top
         begin
             logic [12:0] qv;
             logic [20:0] prod;
-            qv = 13'((dci == 7'd0 && dcj == 7'd0) ? dc_q_r : ac_q_r);  // dequant of the position issued last cycle
+            qv = (dci == 7'd0 && dcj == 7'd0) ? dc_q_r : ac_q_r;  // dequant of the position issued last cycle
             prod = 21'(qv) * 21'(qm_data);
             q_eff = use_qm_r ? 16'((prod + 21'd16) >> 5) : 16'(qv);
         end
@@ -2385,7 +2388,6 @@ module recon_top
         fb2_we = 1'b0; fb2_plane = t.plane; fb2_x = '0; fb2_y = '0; fb2_wdata = '0;
         fb4_we = 1'b0; fb4_plane = t.plane; fb4_x = '0; fb4_y = '0; fb4_wdata = '0; fb4_be = 4'hF;
         fb_r16 = 1'b0; fb16_we = 1'b0; fb16_plane = t.plane; fb16_x = '0; fb16_y = '0; fb16_wdata = '0; fb16_be = '0;
-        fb4b_we = 1'b0; fb4b_plane = r_pl; fb4b_x = '0; fb4b_y = '0; fb4b_wdata = '0;
         edge_we = 1'b0; edge_side = ep2_side; edge_idx = ep2_idx; edge_data = ep2_const ? ep2_val : e_rd;
         edge_we4 = 1'b0;
         for (int l = 0; l < 4; l++) begin                                    // group lanes with the clamp to above_lim
@@ -2451,9 +2453,6 @@ module recon_top
             fb4_we = 1'b1; fb4_plane = r_pl;
             fb4_x = FBX'({mc_ox[PXW-1:2], 2'b00}); fb4_y = FBY'(r_py + PXW'(mc_out_y));
             fb4_wdata = mc_out_pix4 << (PW * mc_osh); fb4_be = mc_out_mask << mc_osh;
-            if (mc_out_valid_b) begin                        // the next group of the row through the second stream
-                fb4b_we = 1'b1; fb4b_x = FBX'({mc_ox[PXW-1:2], 2'b00}) + FBX'(4); fb4b_y = FBY'(r_py + PXW'(mc_out_y)); fb4b_wdata = mc_out_pix4_b;
-            end
         end
         // OBMC: read the group to blend (stage A), write the blended group (stage B)
         if (ob_rd_v) begin fb_edge = 1'b0; fb_re = 1'b1; fb_r16 = 1'b0; fb_plane = r_pl; fb_x = FBX'(ob_a_x); fb_y = FBY'(ob_a_y); end
@@ -2519,12 +2518,12 @@ module recon_top
         for (int g = 0; g < 2; g++) for (int i = 0; i <= lr_n[g]; i++) if (i < lr_n[g] || (lr_v && ld_set == 1'(g))) begin
             automatic lr_t e = (i < lr_n[g]) ? lr_l[g][i] : lr_new;
             if (lr_hit1(e, fb16_we, fb16_plane, fb16_x, fb16_y, fb16_be) || lr_hit1(e, fb4_we, fb4_plane, fb4_x, fb4_y, 16'(fb4_be) << {fb4_x[3:2], 2'b00})
-                || lr_hit1(e, fb4b_we, fb4b_plane, fb4b_x, fb4b_y, 16'hF << {fb4b_x[3:2], 2'b00}) || lr_hit1(e, fb2_we, fb2_plane, fb2_x, fb2_y, 16'd1 << fb2_x[3:0])
+                || lr_hit1(e, fb2_we, fb2_plane, fb2_x, fb2_y, 16'd1 << fb2_x[3:0])
                 || lr_hit1(e, fb4c_we, fb4c_plane, fb4c_x, fb4c_y, 16'(fb4c_be) << {fb4c_x[3:2], 2'b00}) || lr_hit1(e, fb4d_we, fb4c_plane, fb4d_x, fb4c_y, 16'hF << {fb4d_x[3:2], 2'b00}))
                 $fatal(1, "recon_top: an edge sample of the block at (%0d,%0d) plane %0d was read before it was written: run %0d line %0d be %h", l_tag[g].x, l_tag[g].y, l_tag[g].plane, e.r, e.y, e.be);
         end
         for (int g = 0; g < 2; g++) lr_n[g] <= ((p_start && f_set == 1'(g)) || (lst == L_SETUP && ld_set == 1'(g))) ? 0 : lr_n[g] + int'(lr_v && ld_set == 1'(g));
-        if (lst == L_SETUP) begin ld_n <= ld_n + 1; if (ld_u != 2'd0) ld_na <= ld_na + 1; l_tag[ld_set] <= lt; end
+        if (lst == L_SETUP) begin ld_n <= ld_n + 1; if (ld_u != 2'd0) ld_na <= ld_na + 1; l_tag[ld_set] <= lt_rec; end
         if (lst == L_RUN && ld_dep && !ld_port) ld_nd <= ld_nd + 1;
         if (ld_rd && ld_port) ld_np <= ld_np + 1;
         if (lst == L_SETUP && fin_on) $fatal(1, "recon_top: the loader looks at the decoded flags while they are being written");
@@ -2540,7 +2539,7 @@ module recon_top
         if ((ld_take || ld_ii_go) && ((lst != L_IDLE) || w_v || s_busy != 2'd0)) $fatal(1, "recon_top: a block taken while the loader holds another (state %0d, waiting %b, sets %b)", lst, w_v, s_busy);
         if (ld_beg && s_busy[ld_nset]) $fatal(1, "recon_top: a block is loaded into the edges of another (set %b)", ld_nset);
         // the blocks loaded ahead are the events at the head (the second one behind its block record, for the clock that pops it)
-        if (ld_u != 2'd0 && ev_valid && !(ev_kind == 2'd1 && ev_taken) && !(ev_kind == 2'd0 && ev_tx == ((ld_u == 2'd2 || (lst == L_IDLE)) ? l_tag[(ld_u == 2'd2) ? !ld_set : ld_set] : lt))) $fatal(1, "recon_top: the event whose edges are loaded ahead left the head");
+        if (ld_u != 2'd0 && ev_valid && !(ev_kind == 2'd1 && ev_taken) && !(ev_kind == 2'd0 && ev_tx == ((ld_u == 2'd2 || (lst == L_IDLE)) ? l_tag[(ld_u == 2'd2) ? !ld_set : ld_set] : lt_rec))) $fatal(1, "recon_top: the event whose edges are loaded ahead left the head");
         // rules 9, 16: the block started is t, in its own set, with its own threshold
         if (p_start && (l_tag[f_set] != t || l_thr != rb_thr(t.txsz))) $fatal(1, "recon_top: a prediction starts on another block's edges (set %b)", f_set);
         // rule 17: the record of a block that is loaded stands until its prediction starts
@@ -2600,10 +2599,11 @@ module recon_top
 `endif
     assign busy = (rs != R_IDLE) || (xs != X_IDLE) || (x_done_n != 2'd0) || (bst != B_IDLE) || !all_ready || a_valid || mi_blk_busy || mi_tx_busy;
 `ifndef SYNTHESIS
-    // a second word comes only with a first one that is written directly, at an aligned group
-    always_ff @(posedge clk)
-        if (!rst && mc_out_valid_b && !(mc_out_valid && !r_ob_active && !r_ii_active && !r_mb_active && mc_osh == 2'd0))
-            $fatal(1, "recon_top: a second motion-compensation word without a direct, aligned first one");
+    // a direct run of more than one word a row is wide (mc_wide), so no second word ever comes beside the first
+    always_ff @(posedge clk) begin
+        if (!rst && mc_out_valid_b) $fatal(1, "recon_top: a second motion-compensation word in a clock (x %0d)", mc_ox);
+        if (!rst && mc_start && mc_direct && !mc_wide && st_sw > 7'd4) $fatal(1, "recon_top: a direct strip %0d wide that is not wide", st_sw);
+    end
     // a wide entry belongs to a direct run and ends inside its aligned run of 16
     always_ff @(posedge clk)
         if (!rst && mc_out_valid && mc_out_wide && (r_ob_active || r_ii_active || r_mb_active || mc_osh != 2'd0 || (3'(mc_ox[3:2]) + 3'(mc_out_n) > 3'd3)))
@@ -2806,9 +2806,17 @@ module recon_top
             if (ld_beg) begin
                 lst <= L_SETUP; ld_set <= ld_nset; s_busy[ld_nset] <= 1'b1; ld_ii <= ld_ii_go;
                 if (ld_ii_go) begin
-                    lt <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz, txtype: 4'd0, skip: 1'b1, lossless: 1'b0, nnz: 11'd0};
+                    lt <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz};
+`ifndef SYNTHESIS
+                    lt_rec <= '{plane: ii_pl, x: ii_x, y: ii_y, txsz: ii_txsz, txtype: 4'd0, skip: 1'b1, lossless: 1'b0, nnz: 11'd0};
+`endif
                     ld_slot <= cur_slot;
-                end else begin lt <= c_tx; ld_slot <= c_slot; end
+                end else begin
+                    lt <= '{plane: c_tx.plane, x: c_tx.x, y: c_tx.y, txsz: c_tx.txsz}; ld_slot <= c_slot;
+`ifndef SYNTHESIS
+                    lt_rec <= c_tx;
+`endif
+                end
             end
             ld_u <= ld_u + 2'(ld_can) - 2'(tx_take && ld_u != 2'd0);
             // the blocks not written yet: rows of the oldest, and what lies before the block that is loaded next (lt until now)

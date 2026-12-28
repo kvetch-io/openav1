@@ -6,12 +6,10 @@
   wire steps = x_step >= 12'd64 && x_step <= 12'd2048 && y_step >= 12'd64 && y_step <= 12'd2048 && (flat || (w <= 7'd32 && h <= 7'd32))
             && (!flat || (x_frac0[5:0] == 6'd32 && y_frac0[5:0] == 6'd32));
   wire trims = trim == 2'd0 || (flat && !warp && !(trim[0] && x_frac0[9:6] != 4'd0) && !(trim[1] && y_frac0[9:6] != 4'd0));
-  // the shear is in steps of 64 (7.11.3.6, WARP_PARAM_REDUCE_BITS)
-  wire shear = w_alpha[5:0] == 6'd0 && w_beta[5:0] == 6'd0 && w_gamma[5:0] == 6'd0 && w_delta[5:0] == 6'd0;
   wire kind = (bit_depth == 4'd8 || bit_depth == 4'd10) && mode <= 3'd4 && {1'b0, wt0} + {1'b0, wt1} == 6'd16 && !(wide && !direct);
   // the writer: rows and words of the patch; several words only from a multiple of four, within the octet (ref_fetch, HW8)
   wire wr = patch_row <= 7'd71 && {1'b0, patch_w4} + {3'd0, patch_n} <= 6'd17 && (patch_n == 3'd0 || patch_w4[1:0] == 2'd0) && {1'b0, patch_w4[2:0]} + {1'b0, patch_n} <= 4'd7;
-  assign ok = (!start || (h_ready && dim && steps && trims && shear && kind)) && (!patch_we || wr);
+  assign ok = (!start || (h_ready && dim && steps && trims && kind)) && (!patch_we || wr);
   assign see_done_tag = done ? done_tag : 2'd0; assign see_h_seq = h_chase ? h_seq : 3'd0;
   assign see_out_tag = out_valid ? out_tag : 2'd0; assign see_out_x = out_valid ? out_x : 7'd0; assign see_out_y = out_valid ? out_y : 7'd0;
   assign see_out_mask = out_valid ? out_mask : 4'd0; assign see_out_n = (out_valid && out_wide) ? out_n : 2'd0;

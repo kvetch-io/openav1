@@ -135,7 +135,7 @@ module mc_filt
     input  logic [11:0]   y_step,
     // ---- warped motion (7.11.3.5 block_warp; the fractions and steps are ignored) ----
     input  logic          warp,
-    input  logic signed [15:0] w_alpha, w_beta, w_gamma, w_delta,   // setup_shear
+    input  logic signed [9:0] w_alpha, w_beta, w_gamma, w_delta,    // setup_shear's, in units of 64 (warp_setup)
     input  logic [21:0]   w_x,                 // the first 8x8's projected position less 7 samples, from the patch's first column (6.16; HW8 = 0, 1: the integer part 0)
     input  logic [21:0]   w_y,                 // ... from the patch's first row
     input  logic signed [14:0] w_dxc,          // from an 8x8 to the one right of it: x by 8 + 8 w_dxc / 65536, y by 4 w_dyc / 65536
@@ -251,7 +251,7 @@ module mc_filt
     logic        p_quad;                                 // unscaled or warp: the horizontal pass takes a word quad a cycle
     logic        p_warp;                                 // block_warp: 15 x 8 horizontal, 8 x 8 vertical, per-sample taps; on the pair path since 2026-11-12
     logic        p_tx, p_ty;                             // trimmed in x / in y (trim, sampled at start)
-    logic signed [15:0] p_wa, p_wb, p_wg, p_wd;
+    logic signed [9:0] p_wa, p_wb, p_wg, p_wd;
     // the warp run's place: the 8 x 8 the horizontal pass is on, its position in the patch (p_wx, p_wy) and that of the first of its row
     logic [21:0] p_wx, p_wy, p_wx0, p_wy0, n_wx, n_wy;
     logic signed [14:0] p_dxc, p_dyr;  logic signed [15:0] p_dxr;  logic signed [16:0] p_dyc;
@@ -286,7 +286,7 @@ module mc_filt
     logic        q_ty, v_ty;                             // the run's strip has rows 3 .. h + 2 only (trimmed in y)
     logic [6:0]  v_r0;                                   // the strip row that completes output row 0: 7, trimmed in y 3
     assign v_r0 = v_ty ? 7'd3 : 7'd7;
-    logic signed [15:0] q_wg, q_wd, v_wg, v_wd;
+    logic signed [9:0] q_wg, q_wd, v_wg, v_wd;
     logic [15:0] q_wsy, v_wsy;
     logic [2:0]  q_bx, q_by, v_bx, v_by;                 // the 8 x 8's place in the strip (0 unless warp)
     logic        q_cont, q_lastb, v_lastb;               // it belongs to the run of the one before; it is the run's last
@@ -538,7 +538,7 @@ module mc_filt
     // of strip octet k - 1, groups 8k .. 8k + 5 lanes 0 .. 5 of octet k.
     logic        h0_v, h0_rd, h0_em, h0_q;  logic [NS-1:0] h0_gv;  logic [6:0] h0_r;  logic [4:0] h0_k, h0_g;
     logic        h1_v, h1_rd, h1_em, h1_q;  logic [NS-1:0] h1_gv;  logic [6:0] h1_r;  logic [4:0] h1_k, h1_g;
-    logic [4*PW-1:0] W0, W1, W2, W3, W4;
+    logic [4*PW-1:0] W1, W2, W3, W4;
     logic        h2_v, h2_q;  logic [NS-1:0] h2_gv;  logic [6:0] h2_r;  logic [4:0] h2_k, h2_g;
     logic [PW-1:0]      hsamp [0:NS-1][0:3][0:7];        // [lane set][lane][tap]
     logic signed [8:0]  htap  [0:NS-1][0:3][0:7];
@@ -593,9 +593,10 @@ module mc_filt
     // The row term base + b i1 is the same for every lane of a pass row, so it is computed once a row (h_wrow, v_wrow: a
     // running sum since K60-275, a 16 x 8 product before) and each lane adds its own a i2 (area, K60-146 run 23: it was one
     // 16 x 8 product a lane, 32 a filter); 24-bit wrap-around sums, so the order of the additions does not change a bit.
-    function automatic logic [7:0] warp_offs(input logic signed [23:0] row, input logic signed [15:0] a, input logic [4:0] g, input int l);
+    // (a, b in units of 64: the six bits below pass through)
+    function automatic logic [7:0] warp_offs(input logic signed [23:0] row, input logic signed [9:0] a, input logic [4:0] g, input int l);
         logic signed [23:0] sx;
-        sx = row + 24'(a) * 24'(signed'(5'(g) * 5'd4 + 5'(l) - 5'd4));
+        sx = {18'(row >>> 6) + 18'(a) * 18'(signed'(5'(g) * 5'd4 + 5'(l) - 5'd4)), row[5:0]};
         return 8'(((sx + 24'sd512) >>> 10) + 24'sd64);
     endfunction
 
@@ -611,8 +612,8 @@ module mc_filt
     logic        v1_v, v1_c, v1_q;  logic [3:0] v1_gv;  logic [6:0] v1_i;  logic [4:0] v1_g;  logic [3:0] v1_ph;
     logic signed [23:0] h_wrow, v_wrow;                  // the warp row terms of the horizontal row h1_r and the vertical row v1_i
     always_ff @(posedge clk) begin
-        if (h0_v) h_wrow <= h0_f ? 24'(signed'({8'b0, h0_sx})) + 24'(p_wb) - {{5{p_wb[15]}}, p_wb, 3'b000} : h_wrow + 24'(p_wb);          // sx4 - 7 beta
-        if (v0_v && v0_c) v_wrow <= (v0_i[2:0] == 3'd0) ? 24'(signed'({8'b0, v_wsy})) - {{6{v_wd[15]}}, v_wd, 2'b00} : v_wrow + 24'(v_wd);   // sy4 - 4 delta
+        if (h0_v) h_wrow <= h0_f ? {18'(h0_sx[15:6]) + 18'(p_wb) - (18'(p_wb) <<< 3), h0_sx[5:0]} : {18'(h_wrow >>> 6) + 18'(p_wb), h_wrow[5:0]};          // sx4 - 7 beta
+        if (v0_v && v0_c) v_wrow <= (v0_i[2:0] == 3'd0) ? {18'(v_wsy[15:6]) - (18'(v_wd) <<< 2), v_wsy[5:0]} : {18'(v_wrow >>> 6) + 18'(v_wd), v_wrow[5:0]};   // sy4 - 4 delta
     end
     logic [63:0] vwin [0:3][0:6];                        // per lane set: the 7 strip words before the one just read ([0] = oldest)
     logic        v2_v, v2_q;  logic [3:0] v2_gv;  logic [6:0] v2_i;  logic [4:0] v2_g;  logic [67:0] v2_pred [0:3];
@@ -838,7 +839,7 @@ module mc_filt
                     W3 <= prl_q1[NP-2]; W4 <= prl_q1[NP-1];                         // the quad's (octet's) last two words, for the next one
                     if (HW8 == 2) begin W1 <= prl_q1[NP-4]; W2 <= prl_q1[NP-3]; end  // (HW8 = 2: its last four)
                 end
-                else begin W0 <= W1; W1 <= W2; W2 <= W3; W3 <= W4; W4 <= prd_q1; end
+                else begin W1 <= W2; W2 <= W3; W3 <= W4; W4 <= prd_q1; end
             end
             h2_v <= h1_v && h1_em; h2_r <= h1_r; h2_g <= h1_g; h2_k <= h1_k; h2_q <= h1_q; h2_gv <= h1_gv;
             for (int j = 0; j < NS; j++)
@@ -860,12 +861,16 @@ module mc_filt
                                 htap[j][l][t]  <= p_warp ? 9'(warp_tap(warp_offs(h_wrow, p_wa, 5'({h1_k[2:0], 2'b00}) + 5'(j) - 5'd2, l), 3'(t))) : tx[t];
                         end else if (j == 0) begin
                             // scaled: window words kw - 4 .. kw = {W1 .. W4, prd_q1} on a read cycle (kw = h1_k), else
-                            // {W0 .. W4}; lane l's first tap is sample g_int - 4 (kw - 4) of it
+                            // {-, W1 .. W4}; lane l's first tap is sample g_int - 4 (kw - 4) of it. Without a read the group's last word is the
+                            // one before's, so four lanes are less than four samples (x_step < 1024) and no lane begins in word kw - 4
                             logic [6:0] off;
                             off = g_int[h1_g[3:0]][l] + 7'd16 - {h1_k, 2'b00};
                             hsamp[j][l][t] <= h1_rd ? wsamp(W1, W2, W3, W4, prd_q1, 5'(off + 7'(t)))
-                                                    : wsamp(W0, W1, W2, W3, W4, 5'(off + 7'(t)));
+                                                    : wsamp(W1, W1, W2, W3, W4, 5'(off + 7'(t)));
                             htap[j][l][t]  <= subpel_tap(p_fidx, g_ph[h1_g[3:0]][l], 3'(t));
+`ifndef SYNTHESIS
+                            if (!rst && h1_v && h1_em && !h1_rd && off < 7'd4) $fatal(1, "mc_filt: a scaled group without a read begins at sample %0d of the window", off);
+`endif
                         end
             h3_v <= h2_v; h3_r <= h2_r; h3_g <= h2_g; h3_k <= h2_k; h3_q <= h2_q; h3_gv <= h2_gv;
             for (int j = 0; j < NS; j++)

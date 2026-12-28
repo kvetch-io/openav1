@@ -129,7 +129,7 @@ def drive_warp(dut, warp, p="w_"):
     shear, wx, wy, dxc, dyc, dxr, dyr = warp
     names = ("w_alpha", "w_beta", "w_gamma", "w_delta") if p == "w_" else ("q_wa", "q_wb", "q_wg", "q_wd")
     for n, v in zip(names, shear):
-        getattr(dut, n).value = v & 0xFFFF
+        getattr(dut, n).value = (v >> 6) & 0x3FF            # the ports are in units of 64
     for n, v, b in (("x", wx, 22), ("y", wy, 22), ("dxc", dxc, 15), ("dyc", dyc, 17), ("dxr", dxr, 16), ("dyr", dyr, 15)):
         getattr(dut, ("q_w" if p == "q_" and n in "xy" else p) + n).value = v & ((1 << b) - 1)
 

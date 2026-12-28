@@ -478,7 +478,7 @@ module itx2d #(
         e_prog = (cls_l == 2'd0) ? 3'(n_l - 3'd2) : 3'(n_l + 3'd2);     // DCT n -> 0..4, ADST8 -> 5, ADST16 -> 6
         e_r    = col ? col_clamp : row_clamp;
     end
-    logic [64*TW-1:0] ld_vec_f;         // the loaded row as a flat vector (elements 32 .. 63 are zero)
+    logic [32*TW-1:0] ld_vec_f;         // the loaded row as a flat vector (elements 32 .. 63 are zero: no coefficients there)
     logic [64*TW-1:0] u_out;            // ITX_UNROLL: the unrolled engine's result for the vector loaded `lv` + 1 clocks before
     if (!UNR) begin : g_lvl
         itx_lvl #(.TW(TW)) u_lvl (.clk, .rst, .start(e_start), .prog(e_prog), .r(e_r), .in_vec(pk_in),
@@ -486,7 +486,7 @@ module itx2d #(
         assign u_out = '0;
     end else begin : g_unr
         // its input register is the stage of ld_row (ld_v); elements 32 .. 63 of a loaded vector are zero in both passes
-        itx_unr #(.TW(TW)) u_unr (.clk, .prog(e_prog), .r(e_r), .in_vec(ld_vec_f[32*TW-1:0]), .out_vec(u_out));
+        itx_unr #(.TW(TW)) u_unr (.clk, .prog(e_prog), .r(e_r), .in_vec(ld_vec_f), .out_vec(u_out));
         assign e_done = 1'b0;
         assign e_out  = '0;
     end
@@ -626,8 +626,8 @@ module itx2d #(
                 3'd2:    pk_in <= {ld_vec_f[4*TW-1:0],  pk_in[64*TW-1:4*TW]};
                 3'd3:    pk_in <= {ld_vec_f[8*TW-1:0],  pk_in[64*TW-1:8*TW]};
                 3'd4:    pk_in <= {ld_vec_f[16*TW-1:0], pk_in[64*TW-1:16*TW]};
-                3'd5:    pk_in <= {ld_vec_f[32*TW-1:0], pk_in[64*TW-1:32*TW]};
-                default: pk_in <= ld_vec_f;
+                3'd5:    pk_in <= {ld_vec_f, pk_in[64*TW-1:32*TW]};
+                default: pk_in <= {(32*TW)'(0), ld_vec_f};
             endcase
         end
     end
@@ -656,21 +656,17 @@ module itx2d #(
     //   (start: dc_v = the coefficient; a block that is not rectangular starts at step 1)
     //   0  dc_v = Round2(2896 dc_v, 12): the pre-scale of a rectangular block
     //   1  dc_v = Round2(2896 dc_v, 12): the row pass's rotation
-    //   2  dc_v clamped as the network's Hadamards clamp it (row range), the row store's Round2 by rowShift and clamp
-    //      to the column range
+    //   2  the row store's Round2 by rowShift and clamp to the column range. The network's Hadamards clamp to the row range first,
+    //      which does nothing here: a coefficient is within it (7.12.3 clamps to 8 + BitDepth bits) and the rotation makes it smaller
     //   3  dc_v = Round2(2896 dc_v, 12): the column pass's rotation
     //   4  dc_w = dc_v clamped (column range), Round2 by 4: written to every lane of row 0
     logic signed [TW-1:0] dc_v, dc_r12, dc_row, dc_w;
-    logic signed [TW-1:0] rclip_lo, rclip_hi;
-    assign rclip_lo = -(TW'(1) <<< (row_clamp - 5'd1));
-    assign rclip_hi =  (TW'(1) <<< (row_clamp - 5'd1)) - TW'(1);
     always_comb begin
         logic signed [TW-1:0]  t;
         logic signed [TW+12:0] pp;
         pp     = dc_v * 13'sd2896;
         dc_r12 = TW'((pp + (TW+13)'(2048)) >>> 12);
-        t      = (dc_v < rclip_lo) ? rclip_lo : (dc_v > rclip_hi) ? rclip_hi : dc_v;
-        t      = round2v(t, 3'(l_rowshift));
+        t      = round2v(dc_v, 3'(l_rowshift));
         dc_row = (t < clip_lo) ? clip_lo : (t > clip_hi) ? clip_hi : t;
         t      = (dc_v < clip_lo) ? clip_lo : (dc_v > clip_hi) ? clip_hi : dc_v;
         dc_w   = round2v(t, 3'd4);
@@ -869,6 +865,7 @@ module itx2d #(
     always_ff @(posedge clk) if (!rst) begin
         if (UNR && state == S_STRM && fin0 != (sto_v && 7'(sto_i) + 7'd1 == real_cnt))
             $fatal(1, "itx2d: pass end %b, but vector %0d of %0d is stored (%b)", fin0, sto_i, real_cnt, sto_v);
+        if (state == S_DC && fcnt == 3'd2 && (int'(dc_v) < -(32'sd1 <<< (row_clamp - 5'd1)) || int'(dc_v) >= (32'sd1 <<< (row_clamp - 5'd1)))) $fatal(1, "itx2d: the lone coefficient's rotation, %0d, is outside the row range of %0d bits", dc_v, row_clamp);
         if (coef_clr && busy && !col && state != S_DC) $fatal(1, "itx2d: coefficients cleared under the row pass");
         if (coef_we && busy) $fatal(1, "itx2d: a coefficient written while a transform runs");
     end

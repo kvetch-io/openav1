@@ -62,7 +62,7 @@ module fc_top_tb_top
     logic [2:0][4:0]     txr_sz;
     logic [2:0][SBW-1:0] cdr_row64, cdr_col64, lrr_row, lrr_col;
     logic [2:0][3:0]     cdr_val;
-    lr_rec_t [2:0]       lrr_rec;
+    lr_unit_t [2:0]      lrr_rec;
     logic [2:0]          bk_re, rd2_skip, b_busy, t_busy;
     logic [2:0][5:0]     bk_row;
     logic [2:0][CW-1:0]  bk_col;

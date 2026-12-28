@@ -69,7 +69,7 @@ async def run(dut, mode, sums, mv, midx, midy, gm):
         if int(dut.done.value):
             pv = int(dut.p.value)
             p = [s24((pv >> (24 * i)) & 0xFFFFFF) for i in range(6)]
-            sh = tuple(s16(int(getattr(dut, n).value)) for n in ("alpha", "beta", "gamma", "delta"))
+            sh = tuple(s16(int(getattr(dut, n).value) << 6) for n in ("alpha", "beta", "gamma", "delta"))
             v = int(dut.valid.value)
             await Timer(1, "ns")
             return v, p, sh, cyc

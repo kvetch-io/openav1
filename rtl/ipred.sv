@@ -131,7 +131,7 @@ module ipred
     // Every bank has its own copy of the addresses, formed with its own copy of the select (rsel, below): an address bit drives a
     // read multiplexer level of all the banks of its side, 1,369 loads, and the chain of buffers behind it was the slowest path of
     // recon_top (state to fi_m_r, 2.50 ns in Nangate45; K60-247). The bank select [1:0] is copy 0's.
-    logic [9:0]        rp_eA [4][NRP], rp_eL [4][NRP];      // [bank][port]
+    logic [8:0]        rp_eA [4][NRP], rp_eL [4][NRP];      // [bank][port]
     logic [PW-1:0]     rpA_d [NRP], rpL_d [NRP];
     always_comb begin
         for (int q = 0; q < NRP; q++) begin
@@ -161,16 +161,26 @@ module ipred
     logic [PW-1:0]        rq_d    [NRQ];
     logic [9:0]           rq_e    [NRQ];   // idx + EOFF (0 .. 259): bank = rq_e[1:0], address = rq_e[8:2]
     logic          bweA [2][4], bweL [2][4];
-    logic [6:0]    bwaA [2][4], bwaL [2][4];
+    logic [6:0]    bwaA [4], bwaL [4];       // set 0's bank address
+    logic [3:0]    bwsA [4], bwsL [4];       // set 1's: 9 entries a bank
     logic [PW-1:0] bwdA [2][4], bwdL [2][4];
     always_comb
         for (int g = 0; g < 2; g++) for (int b = 0; b < 4; b++) begin
-            bweA[g][b] = 1'b0; bwaA[g][b] = '0; bwdA[g][b] = '0;
-            bweL[g][b] = 1'b0; bwaL[g][b] = '0; bwdL[g][b] = '0;
+            bweA[g][b] = 1'b0; bwdA[g][b] = '0;
+            bweL[g][b] = 1'b0; bwdL[g][b] = '0;
             for (int r = 0; r < NRQ; r++)
                 if (rq_v[r] && rq_e[r][1:0] == 2'(b) && rq_set[r] == 1'(g)) begin
-                    if (!rq_side[r]) begin bweA[g][b] = 1'b1; bwaA[g][b] = rq_e[r][8:2]; bwdA[g][b] = rq_d[r]; end
-                    else             begin bweL[g][b] = 1'b1; bwaL[g][b] = rq_e[r][8:2]; bwdL[g][b] = rq_d[r]; end
+                    if (!rq_side[r]) begin bweA[g][b] = 1'b1; bwdA[g][b] = rq_d[r]; end
+                    else             begin bweL[g][b] = 1'b1; bwdL[g][b] = rq_d[r]; end
+                end
+        end
+    always_comb
+        for (int b = 0; b < 4; b++) begin
+            bwaA[b] = '0; bwaL[b] = '0; bwsA[b] = '0; bwsL[b] = '0;
+            for (int r = 0; r < NRQ; r++)
+                if (rq_v[r] && rq_e[r][1:0] == 2'(b)) begin
+                    if (!rq_set[r]) begin if (!rq_side[r]) bwaA[b] = rq_e[r][8:2]; else bwaL[b] = rq_e[r][8:2]; end
+                    else            begin if (!rq_side[r]) bwsA[b] = rq_e[r][5:2]; else bwsL[b] = rq_e[r][5:2]; end
                 end
         end
     // The resolved bank writes are registered and land one cycle after they are posted: the filter / upsample
@@ -181,11 +191,15 @@ module ipred
     // filter already bypasses its own last two writes through o0 / o1, the upsampler reads only positions it has
     // not yet written (and buf[1] from up_save1), and every other write precedes its first read by two cycles.
     logic          bweA_r [2][4], bweL_r [2][4];
-    logic [6:0]    bwaA_r [2][4], bwaL_r [2][4];
+    logic [6:0]    bwaA_r [4], bwaL_r [4];
+    logic [3:0]    bwsA_r [4], bwsL_r [4];
     logic [PW-1:0] bwdA_r [2][4], bwdL_r [2][4];
     always_ff @(posedge clk) for (int g = 0; g < 2; g++) for (int b = 0; b < 4; b++) begin
-        bweA_r[g][b] <= bweA[g][b] && !rst; bwaA_r[g][b] <= bwaA[g][b]; bwdA_r[g][b] <= bwdA[g][b];
-        bweL_r[g][b] <= bweL[g][b] && !rst; bwaL_r[g][b] <= bwaL[g][b]; bwdL_r[g][b] <= bwdL[g][b];
+        bweA_r[g][b] <= bweA[g][b] && !rst; bwdA_r[g][b] <= bwdA[g][b];
+        bweL_r[g][b] <= bweL[g][b] && !rst; bwdL_r[g][b] <= bwdL[g][b];
+    end
+    always_ff @(posedge clk) for (int b = 0; b < 4; b++) begin
+        bwaA_r[b] <= bwaA[b]; bwaL_r[b] <= bwaL[b]; bwsA_r[b] <= bwsA[b]; bwsL_r[b] <= bwsL[b];
     end
     // The values that are computed from edge reads (the edge filter's, the upsampler's, the smoothed corner) are not
     // posted as requests (K60-183): their operands are registered (aw_*, below, with the sequencer) and the value is
@@ -197,35 +211,38 @@ module ipred
     logic [8:0]    aw_e_r;                            // edge index + EOFF (0 .. 259)
     logic [PW-1:0] aw_d;                              // its value, formed from the registered operands
     logic          bwwA [2][4], bwwL [2][4];
-    logic [6:0]    bwxA [2][4], bwxL [2][4];
+    logic [6:0]    bwxA [4], bwxL [4];
+    logic [3:0]    bwzA [4], bwzL [4];       // set 1's
     logic [PW-1:0] bwyA [2][4], bwyL [2][4];
     always_comb for (int g = 0; g < 2; g++) for (int b = 0; b < 4; b++) begin
         logic hit;
         hit = aw_v_r && (aw_e_r[1:0] == 2'(b)) && (pset == 1'(g));
         bwwA[g][b] = bweA_r[g][b] || (hit && (aw_both_r || !aw_side_r));
-        bwxA[g][b] = bweA_r[g][b] ? bwaA_r[g][b] : aw_e_r[8:2];
         bwyA[g][b] = bweA_r[g][b] ? bwdA_r[g][b] : aw_d;
         bwwL[g][b] = bweL_r[g][b] || (hit && (aw_both_r || aw_side_r));
-        bwxL[g][b] = bweL_r[g][b] ? bwaL_r[g][b] : aw_e_r[8:2];
         bwyL[g][b] = bweL_r[g][b] ? bwdL_r[g][b] : aw_d;
     end
+    always_comb for (int b = 0; b < 4; b++) begin
+        bwxA[b] = bweA_r[0][b] ? bwaA_r[b] : aw_e_r[8:2]; bwxL[b] = bweL_r[0][b] ? bwaL_r[b] : aw_e_r[8:2];
+        bwzA[b] = bweA_r[1][b] ? bwsA_r[b] : aw_e_r[5:2]; bwzL[b] = bweL_r[1][b] ? bwsL_r[b] : aw_e_r[5:2];
+    end
     always_ff @(posedge clk) begin
-        if (bwwA[0][0]) A0[bwxA[0][0]] <= bwyA[0][0];
-        if (bwwA[1][0]) sA0[bwxA[1][0][3:0]] <= bwyA[1][0];
-        if (bwwA[0][1]) A1[bwxA[0][1]] <= bwyA[0][1];
-        if (bwwA[1][1]) sA1[bwxA[1][1][3:0]] <= bwyA[1][1];
-        if (bwwA[0][2]) A2[bwxA[0][2]] <= bwyA[0][2];
-        if (bwwA[1][2]) sA2[bwxA[1][2][3:0]] <= bwyA[1][2];
-        if (bwwA[0][3]) A3[bwxA[0][3]] <= bwyA[0][3];
-        if (bwwA[1][3]) sA3[bwxA[1][3][3:0]] <= bwyA[1][3];
-        if (bwwL[0][0]) L0[bwxL[0][0]] <= bwyL[0][0];
-        if (bwwL[1][0]) sL0[bwxL[1][0][3:0]] <= bwyL[1][0];
-        if (bwwL[0][1]) L1[bwxL[0][1]] <= bwyL[0][1];
-        if (bwwL[1][1]) sL1[bwxL[1][1][3:0]] <= bwyL[1][1];
-        if (bwwL[0][2]) L2[bwxL[0][2]] <= bwyL[0][2];
-        if (bwwL[1][2]) sL2[bwxL[1][2][3:0]] <= bwyL[1][2];
-        if (bwwL[0][3]) L3[bwxL[0][3]] <= bwyL[0][3];
-        if (bwwL[1][3]) sL3[bwxL[1][3][3:0]] <= bwyL[1][3];
+        if (bwwA[0][0]) A0[bwxA[0]] <= bwyA[0][0];
+        if (bwwA[1][0]) sA0[bwzA[0]] <= bwyA[1][0];
+        if (bwwA[0][1]) A1[bwxA[1]] <= bwyA[0][1];
+        if (bwwA[1][1]) sA1[bwzA[1]] <= bwyA[1][1];
+        if (bwwA[0][2]) A2[bwxA[2]] <= bwyA[0][2];
+        if (bwwA[1][2]) sA2[bwzA[2]] <= bwyA[1][2];
+        if (bwwA[0][3]) A3[bwxA[3]] <= bwyA[0][3];
+        if (bwwA[1][3]) sA3[bwzA[3]] <= bwyA[1][3];
+        if (bwwL[0][0]) L0[bwxL[0]] <= bwyL[0][0];
+        if (bwwL[1][0]) sL0[bwzL[0]] <= bwyL[1][0];
+        if (bwwL[0][1]) L1[bwxL[1]] <= bwyL[0][1];
+        if (bwwL[1][1]) sL1[bwzL[1]] <= bwyL[1][1];
+        if (bwwL[0][2]) L2[bwxL[2]] <= bwyL[0][2];
+        if (bwwL[1][2]) sL2[bwzL[2]] <= bwyL[1][2];
+        if (bwwL[0][3]) L3[bwxL[3]] <= bwyL[0][3];
+        if (bwwL[1][3]) sL3[bwzL[3]] <= bwyL[1][3];
     end
     logic [PW-1:0] TL_in [2];                // top-left as written through the port, a set
 
@@ -860,15 +877,15 @@ module ipred
     always_comb begin
         for (int b = 0; b < 4; b++) begin
             for (int l = 0; l < NL; l++)
-                {rp_eA[b][2 * l], rp_eA[b][2 * l + 1], rp_eL[b][2 * l], rp_eL[b][2 * l + 1]} = {la_a0[l], la_a1[l], la_l0[l], la_l1[l]};
+                {rp_eA[b][2 * l], rp_eA[b][2 * l + 1], rp_eL[b][2 * l], rp_eL[b][2 * l + 1]} = {9'(la_a0[l]), 9'(la_a1[l]), 9'(la_l0[l]), 9'(la_l1[l])};
             for (int q = 0; q < 6; q++) begin
                 // filter-intra: taps from the edges; S_EF, S_UP_A, S_UP_L: the lookahead (ef_la / up_la), set with k; S_CORNER: L[0], A[-1], A[0]
-                if (rsel[b][q / 4][2]) begin if (q < 5) rp_eA[b][q] = 10'((j4 << 2) + q - 1 + EOFF); end
-                else if (rsel[b][q / 4][1]) rp_eA[b][q] = la_v[q * 10 +: 10];
-                else if (rsel[b][q / 4][0] && q < 2) rp_eA[b][q] = 10'(EOFF - 1 + q);
-                if (rsel[b][2 + q / 4][2]) begin if (q < 3) rp_eL[b][q] = 10'((i2 << 1) - 1 + q + EOFF); end
-                else if (rsel[b][2 + q / 4][1]) rp_eL[b][q] = la_v[q * 10 +: 10];
-                else if (rsel[b][2 + q / 4][0] && q == 0) rp_eL[b][q] = 10'(EOFF);
+                if (rsel[b][q / 4][2]) begin if (q < 5) rp_eA[b][q] = 9'((j4 << 2) + q - 1 + EOFF); end
+                else if (rsel[b][q / 4][1]) rp_eA[b][q] = la_v[q * 10 +: 9];
+                else if (rsel[b][q / 4][0] && q < 2) rp_eA[b][q] = 9'(EOFF - 1 + q);
+                if (rsel[b][2 + q / 4][2]) begin if (q < 3) rp_eL[b][q] = 9'((i2 << 1) - 1 + q + EOFF); end
+                else if (rsel[b][2 + q / 4][1]) rp_eL[b][q] = la_v[q * 10 +: 9];
+                else if (rsel[b][2 + q / 4][0] && q == 0) rp_eL[b][q] = 9'(EOFF);
             end
         end
     end
@@ -1157,7 +1174,6 @@ module ipred
         if (done && !rd_seen) $fatal(1, "ipred: a block ends without rd_end");
         if (start_q && state != S_IDLE) $fatal(1, "ipred: started while busy (state %0d)", state);
         if (start_q && start_set_q && (log2w > 3'd4 || log2h > 3'd4)) $fatal(1, "ipred: a block over 16x16 in set 1");
-        for (int b = 0; b < 4; b++) if ((bwwA[1][b] && bwxA[1][b] > 7'd8) || (bwwL[1][b] && bwxL[1][b] > 7'd8)) $fatal(1, "ipred: a write past set 1");
     end
     // What the values are that arrive here (docs/fault-runs.md, "ipred, the run on the RTL of K60-274": faults no bench can show rest on it)
     // The reads of a lane its pixel depends on, {a0, a1, l0, l1}: with the others inverted the pixel must be the same.
@@ -1176,6 +1192,9 @@ module ipred
         return (base >= -(1 << int'(up_a))) ? 4'b1100 : 4'b0011;
     endfunction
     always_ff @(posedge clk) if (!rst) begin
+        // set 1's write addresses have four bits: 9 entries a bank
+        for (int r = 0; r < NRQ; r++) if (rq_v[r] && rq_set[r] && rq_e[r] > 10'd35) $fatal(1, "ipred: entry %0d of set 1 is written", int'(rq_idx[r]));
+        if (aw_v_r && pset && aw_e_r > 9'd35) $fatal(1, "ipred: entry %0d of set 1 is written behind the filter", int'(aw_e_r) - EOFF);
         if (edge_we4_q && edge_idx_q[1:0] != 2'd0) $fatal(1, "ipred: a group of edge samples at index %0d", edge_idx_q);
         if (start_q && (log2w < 3'd2 || log2w > 3'd6 || log2h < 3'd2 || log2h > 3'd6 || 4'(log2w) > 4'(log2h) + 4'd2 || 4'(log2h) > 4'(log2w) + 4'd2)) $fatal(1, "ipred: a block of 2^%0d x 2^%0d", log2w, log2h);
         if (start_q && (mode > 4'd12 || angle_delta == 3'b100 || (use_filter_intra && (filter_intra_mode > 3'd4 || mode != DC_PRED || log2w > 3'd5 || log2h > 3'd5))))

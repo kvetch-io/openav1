@@ -26,12 +26,6 @@ module edge_line
     input  logic [FBX-1:0]  wx,
     input  logic [FBY-1:0]  wy,
     input  logic [4*PW-1:0] wdata,
-    // its second 4-wide write of a cycle (the group after the first one's: the other group parity; all four lanes)
-    input  logic            we_b,
-    input  logic [1:0]      wplane_b,
-    input  logic [FBX-1:0]  wx_b,
-    input  logic [FBY-1:0]  wy_b,
-    input  logic [4*PW-1:0] wdata_b,
     // the chroma lane's two 4-wide writes (K60-105; a chroma plane, neighbouring groups of one line; never in a cycle
     // in which the writes above are to a chroma plane)
     input  logic            we_c,
@@ -89,26 +83,25 @@ module edge_line
     logic [1:0]      rp1;
     logic [1:0]      l1, l2;
     // per class, one set of lane memories per column phase (x[3:2]): the two 4-wide writes of a cycle of one class
-    // are neighbouring groups, so each set sees at most one of them, and a 16-wide write puts one group in each
+    // are neighbouring groups (the chroma lane's), so each set sees at most one of them, and a 16-wide write puts one group in each
     generate for (genvar cl = 0; cl < 2; cl++) begin : g_cl
       for (genvar gp = 0; gp < 4; gp++) begin : g_gp
         logic [PW-1:0] mem0 [1 << AW];
         logic [PW-1:0] mem1 [1 << AW];
         logic [PW-1:0] mem2 [1 << AW];
         logic [PW-1:0] mem3 [1 << AW];
-        logic          hit_a, hit_b, hit_c, hit_d, hit_w;
+        logic          hit_a, hit_c, hit_d, hit_w;
         logic [AW-1:0] waddr;
         logic [4*PW-1:0] wd;
         logic [3:0]    wbe;
         always_comb begin
             hit_a = we && ((wplane != 2'd0) == 1'(cl)) && is_last(wplane, wy) && (wx[3:2] == 2'(gp));
-            hit_b = we_b && ((wplane_b != 2'd0) == 1'(cl)) && is_last(wplane_b, wy_b) && (wx_b[3:2] == 2'(gp));
             hit_c = (cl == 1) && we_c && is_last(wplane_c, wy_c) && (wx_c[3:2] == 2'(gp));
             hit_d = (cl == 1) && we_d && is_last(wplane_c, wy_c) && (wx_d[3:2] == 2'(gp));
             hit_w = we16 && ((wplane16 != 2'd0) == 1'(cl)) && is_last(wplane16, wy16);
-            waddr = hit_w ? ea(wplane16, wx16, wy16) : hit_a ? ea(wplane, wx, wy) : hit_b ? ea(wplane_b, wx_b, wy_b) : hit_c ? ea(wplane_c, wx_c, wy_c) : ea(wplane_c, wx_d, wy_c);
-            wd    = hit_w ? wdata16[4*PW*gp +: 4*PW] : hit_a ? wdata : hit_b ? wdata_b : hit_c ? wdata_c : wdata_d;
-            wbe   = hit_w ? be16[4*gp +: 4] : hit_a ? be : hit_b ? 4'hF : hit_c ? be_c : {4{hit_d}};
+            waddr = hit_w ? ea(wplane16, wx16, wy16) : hit_a ? ea(wplane, wx, wy) : hit_c ? ea(wplane_c, wx_c, wy_c) : ea(wplane_c, wx_d, wy_c);
+            wd    = hit_w ? wdata16[4*PW*gp +: 4*PW] : hit_a ? wdata : hit_c ? wdata_c : wdata_d;
+            wbe   = hit_w ? be16[4*gp +: 4] : hit_a ? be : hit_c ? be_c : {4{hit_d}};
         end
         always_ff @(posedge clk) begin
             if (wbe[0]) mem0[waddr] <= wd[0*PW +: PW];
@@ -119,7 +112,7 @@ module edge_line
         end
 `ifndef SYNTHESIS
         always_ff @(posedge clk)
-            if (32'(hit_a) + 32'(hit_b) + 32'(hit_c) + 32'(hit_d) + 32'(hit_w) > 1) $fatal(1, "edge_line: two writes of a cycle in plane class %0d, column phase %0d", cl, gp);
+            if (32'(hit_a) + 32'(hit_c) + 32'(hit_d) + 32'(hit_w) > 1) $fatal(1, "edge_line: two writes of a cycle in plane class %0d, column phase %0d", cl, gp);
 `endif
       end
     end endgenerate
@@ -133,7 +126,6 @@ module edge_line
     // what the callers never do (the fault runs' rules for the inputs, tb/faults/edge_line.v, are these)
     always_ff @(posedge clk) begin
         if ((we_c || we_d) && wplane_c == 2'd0) $fatal(1, "edge_line: a luma write on the chroma lane's port");
-        if (we_b && !(we && wplane_b == wplane && wy_b == wy && wx[1:0] == 2'd0 && wx_b == wx + FBX'(4))) $fatal(1, "edge_line: port b writes elsewhere than behind port a");
         if (we_d && !(we_c && wx_c[1:0] == 2'd0 && wx_d == wx_c + FBX'(4))) $fatal(1, "edge_line: the chroma lane's second write is not behind its first");
     end
 `endif

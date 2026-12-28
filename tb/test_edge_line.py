@@ -35,9 +35,9 @@ async def edge_line_vs_model(dut):
     iters = int(os.environ.get("EL_ITERS", "6000"))
     rng = random.Random(int(os.environ.get("EL_SEED", "1")))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    dut.we.value = 0; dut.we_b.value = 0; dut.re.value = 0; dut.be.value = 0; dut.sb128.value = 0; dut.ssy.value = 0
+    dut.we.value = 0; dut.re.value = 0; dut.be.value = 0; dut.sb128.value = 0; dut.ssy.value = 0
     dut.we_c.value = 0; dut.we_d.value = 0; dut.we16.value = 0
-    stats = {"wide": 0, "wide_kept": 0, "lane": 0, "lane_with_luma": 0, "second": 0, "writes_kept": 0, "writes_dropped": 0, "reads_sel": 0, "reads_other": 0, "same_cycle": 0, "cross_parity": 0, "idle_last": 0}
+    stats = {"wide": 0, "wide_kept": 0, "lane": 0, "lane_with_luma": 0, "writes_kept": 0, "writes_dropped": 0, "reads_sel": 0, "reads_other": 0, "same_cycle": 0, "cross_parity": 0, "idle_last": 0}
     XG = 12                                                  # groups in play per setting: few, so reads meet earlier writes
     setting = 0
     for sb128 in (0, 1):
@@ -73,9 +73,9 @@ async def edge_line_vs_model(dut):
                 # ---- this cycle's requests (sampled at the next edge)
                 dut.sb128.value = sb128; dut.ssy.value = ssy
                 if cyc >= iters:
-                    dut.we.value = 0; dut.we_b.value = 0; dut.we_c.value = 0; dut.we_d.value = 0; dut.re.value = 0; dut.we16.value = 0
+                    dut.we.value = 0; dut.we_c.value = 0; dut.we_d.value = 0; dut.re.value = 0; dut.we16.value = 0
                     continue
-                w = None; w2 = None; dut.we_b.value = 0
+                w = None
                 if rng.random() < 0.6:
                     pl = rng.randrange(3); g = base[pl] + rng.randrange(XG); y = rand_line(pl)
                     if rng.random() < 0.3:
@@ -86,11 +86,6 @@ async def edge_line_vs_model(dut):
                     dut.we.value = 1; dut.be.value = be; dut.wplane.value = pl; dut.wx.value = x; dut.wy.value = y
                     dut.wdata.value = sum(v << (PW * l) for l, v in enumerate(data))
                     w = (pl, g, y, be, data)
-                    if x == 4 * g and rng.random() < 0.4:      # the second write of a cycle: the next group of the line, all lanes
-                        data2 = [rng.randrange(1 << PW) for _ in range(4)]
-                        dut.we_b.value = 1; dut.wplane_b.value = pl; dut.wx_b.value = 4 * (g + 1); dut.wy_b.value = y
-                        dut.wdata_b.value = sum(v << (PW * l) for l, v in enumerate(data2))
-                        w2 = (pl, g + 1, y, 15, data2); stats["second"] += 1
                 else:
                     dut.we.value = 0
                 # the chroma lane's two writes (a chroma plane; neighbouring groups of one line), in cycles in which the
@@ -133,7 +128,7 @@ async def edge_line_vs_model(dut):
                 else:                                        # no request, and mostly the address of a last line
                     pl = rng.randrange(3); dut.re.value = 0; dut.rplane.value = pl; dut.rx.value = rng.getrandbits(FBX); y = rand_line(pl); dut.ry.value = y
                     pend.append((cyc + 2, 0, None, 0)); early = 0; stats["idle_last"] += is_last(pl, y, sb128, ssy)
-                for wr in [w, w2, w3, w4] + wide:
+                for wr in [w, w3, w4] + wide:
                     if wr is None or wr[3] == 0:
                         continue
                     pl, g, y, be, data = wr

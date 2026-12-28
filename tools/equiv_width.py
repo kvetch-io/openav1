@@ -23,7 +23,7 @@ A case: mod, src (files of rtl/ without .sv), par (parameters of both), and
          widened, and one clock later they must be the same again. It proves blocks of any length with a state machine, a stage at a
          time, and is quick. The registers may hold values here that they never have, so a difference may be a false one: `inv`
   ext    how a word of another width is widened: "s" signed, "u" unsigned, a number: so many samples or words side by side, "Ns" signed
-         words, "ones": the bits above are 1, "1/1 3x12/10 4x23/18": fields from bit 0 up, so many times old/new bits (with s: signed).
+         words, "ones": the bits above are 1, "low": the bits below are 0, "1/1 3x12/10 4x23/18": fields from bit 0 up, so many times old/new bits (with s: signed).
          Default: samples when it is n x 12 against n x 10 bits, else as declared
   const  inputs that do not change during a run. In a pipeline without feedback also the data: every output comes from one input word, and
          a stage that has settled costs the solver nothing in the clocks after
@@ -108,7 +108,8 @@ CASES["itx_row"] = dict(mod="itx_row", src=["itx_row"], par="", lat=0, legal=f"k
 # s_prep: {p0, p1, p2, p3, a0, l0, a1, inr}; the two weights of a product pair add up to 256 or 32 (7.11.2.4, 7.11.2.6), so a pair is
 # at most 256 samples
 CASES["ipred"] = dict(mod="ipred", src=["px_pkg", "ipred_sel", "ipred"], par="", cut=1, legal="log2w >= 2 && log2w <= 6 && log2h >= 2 && log2h <= 6 && log2w <= log2h + 4'd2 && log2h <= log2w + 4'd2", hold=DC_SIZE, ext={"s_prep": "1/1 3x12/10 4x23/18", "fi_m_r": "28s"},
-    inv=DC        # sum_a, sum_l, one of each a set of edges: 64 samples at most, and in the set the port writes those before edge_idx_q
+    # set 1 is written up to entry 33: by the port, and by the upsampler (use_upsample: blocks of w + h <= 16), step k writes 2 k - 2. ipred.sv checks both
+    inv=DC + " && (!@edge_set_q@ || @edge_idx_q@ + (@edge_we4_q@ ? 9'd3 : 9'd0) <= 33) && ((@state@ != 5 && @state@ != 6) || !@pset@ || @k@ <= 17)"        # sum_a, sum_l, one of each a set of edges: 64 samples at most, and in the set the port writes those before edge_idx_q
         + "".join(f" && @{x}[{k}]@ <= 1023 * 64 && (@edge_set_q@ != {k} || @edge_idx_q@ == 0 || @{x}[{k}]@ <= 1023 * (@edge_idx_q@ > 64 ? 64 : @edge_idx_q@))" for x in ("sum_a", "sum_l") for k in (0, 1))
         + "".join(f" && @s_prep[{k}]@[{a + 17}:{a}] + 20'd0 + @s_prep[{k}]@[{a - 1}:{a - 18}] <= (@l_mode@ >= 9 && @l_mode@ <= 11 ? 256 : 32) * 1023" for k in range(4) for a in (85, 49)),
     # the copies of the read select: filter-intra, {S_EF, S_UP_A, S_UP_L}, S_CORNER
@@ -122,7 +123,7 @@ CASES["mc_filt"] = dict(mod="mc_filt", src=["px_pkg", "mc_tables_pkg", "mc_filt"
     tie={"fifo_ram": "f_rp"} | {f"g_patch[{k}].mem": "prd_addr" for k in range(4)},
     gone={"p_r0": "3", "h1_r0": "3", "h2_r0": "3", "h3_r0": "3", "p_r1": "@p_mode@ != 0 ? 7 : 11", "q_r1": "@q_mode@ != 0 ? 7 : 11", "v_r1": "@v_mode@ != 0 ? 7 : 11", "x_r1": "@x_mode@ != 0 ? 7 : 11",
           "p_post": "@p_mode@ != 0 ? 4 : 0", "q_post": "@q_mode@ != 0 ? 4 : 0", "v_post": "@v_mode@ != 0 ? 4 : 0", "x_post": "@x_mode@ != 0 ? 4 : 0"},
-    made={"x_comp": "@x_mode@ != 0"}, ext={"hp": "32s", "f_d": "544/544 16x12/10 23/23", "f_q": "544/544 16x12/10 23/23", "fifo_ram": "544/544 16x12/10 23/23", "f_cur": "544/544 16x12/10 23/23"},
+    made={"x_comp": "@x_mode@ != 0"}, ext={**{k: "low" for k in "w_alpha w_beta w_gamma w_delta p_wa p_wb p_wg p_wd q_wg q_wd v_wg v_wd".split()}, "hp": "32s", "f_d": "544/544 16x12/10 23/23", "f_q": "544/544 16x12/10 23/23", "fifo_ram": "544/544 16x12/10 23/23", "f_cur": "544/544 16x12/10 23/23"},
     # the taps of a filter add up to 240 at most in absolute value (all 96 of Subpel_Filters; 222 in the 193 of Warped_Filters: calculated), so a
     # lane's eight products to 240 samples
     inv=" && ".join(f"({t}) <= 240 * 1023 && ({t}) >= -240 * 1023" for j in range(4) for l in range(4) for t in [" + ".join(f"$signed(@hp[{j}]@[{19 * (8 * l + k) + 18}:{19 * (8 * l + k)}])" for k in range(8)) + " + 32'sd0"]),
@@ -179,6 +180,8 @@ def widen(name, new, wo, wn, signed, ext):
         return new
     if wo < wn:
         sys.exit(f"equiv_width: {name}: the new word has more bits ({wn}) than the old one ({wo})")
+    if e == "low":                                       # the new word is the old one without its low bits, which are 0
+        return f"{{{new}, {wo - wn}'d0}}"
     if "/" in str(e):
         out, at, got = [], 0, 0
         for f in e.split():
@@ -255,7 +258,7 @@ def prove(name, c, a, plant):
             if "dead" in c and r in c["dead"][0]:
                 decl.append(f"  (* anyseq *) wire [{wo - 1}:0] f{i};"); wide = f"({at(c['dead'][1], 'c')}) ? f{i} : {wide}"; eq[-1] = (r, f"({at(c['dead'][1], 'n_q')}) || o_q{i} == {w}")
             decl.append(f"  (* anyseq *) wire [{wn - 1}:0] c{i};" if r not in top else ""); cn.append(f".\\q{i}_.i (c{i})"); co.append(f".\\q{i}_.i ({wide})")
-    for i, (r, x) in enumerate(c.get("gone", {}).items()):
+    for i, (r, x) in enumerate((r, x) for r, x in c.get("gone", {}).items() if r in ro):        # an older change may have dropped it before `--old`
         w = ro[r][0]; renames["old"] += f"rename \\{r} \\qg{i}_\n"
         decl.append(f"  wire [{w - 1}:0] o_g{i}; wire [{w - 1}:0] g{i} = {at(x, 'c')};"); co.append(f".qg{i}_(o_g{i})"); co.append(f".\\qg{i}_.i (g{i})")
         eq.append((r, f"o_g{i} == ({at(x, 'n_q')})"))
@@ -295,7 +298,7 @@ def prove(name, c, a, plant):
         (aw, wo), (_, wn) = (map(int, re.search(rf"\|top_m u_{k}\.{re.escape(m)}\| \(\(state \|top_s\|\)\) \(Array \(_ BitVec (\d+)\) \(_ BitVec (\d+)\)", smt).groups()) for k in ("old", "new"))
         parts = [f"(_ bv0 {x[:-3]})" if x.endswith("'d0") else "((_ extract {} {}) {})".format(*x[2:-1].split(":"), word(m, "new", t, adr)) for x in widen(m, "@", wo, wn, 0, ext)[1:-1].split(", ")]
         return aw, f"(= {word(m, 'old', t, adr)} (concat {' '.join(parts)}))"
-    tie = c.get("tie", {}); todo += [f"memory {m}" for m in tie]
+    tie = {m: x for m, x in c.get("tie", {}).items() if m not in arr}; todo += [f"memory {m}" for m in tie]
     E = lambda k, t: f"(|top_n e{k}| s{t})" if isinstance(k, int) else tied(k[7:], t, f"adr{list(tie).index(k[7:])}")[1] if k[7:] in tie else f"(= (|top_m u_old.{k[7:]}| s{t}) (|top_m u_new.{k[7:]}| s{t}))"
     called = lambda k: eq[k][0] if isinstance(k, int) else k
     say("(set-logic QF_AUFBV)"); smt = (d / "top.smt2").read_text(); say(smt)
