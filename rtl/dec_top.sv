@@ -200,7 +200,8 @@ module dec_top
 );
     // Who reads which frame registers from where. REG_COPIES = 0: all from the ports. 1 (the chip): each part from its own copy, which listens to the
     // host's register writes on reg_bus (rtl/reg_tap.sv, docs/chip-registers.md, K60-277); two neighbouring engines share one, in the channel between
-    // them. The ports then feed only what stands with dec_host's own registers: the loader, the projection, the frame-state writer.
+    // them. The ports then feed only what stands with dec_host's own registers: the loader, the projection, the frame-state writer;
+    // dec_host ties what those do not read, and compares the copies with its registers in simulation.
     hdr_t hdr_y, hdr_q, hdr_r; hdr_t [TE-1:0] hdr_c; ihdr_t ihdr_r; ihdr_t [TE-1:0] ihdr_c; rec_hdr_t rh_r; lf_hdr_t [2:0] lh_c; cdef_hdr_t [2:0] ch_c;
     logic [TE-1:0][55:0] dst_c; logic [20:0] ref_slot_r; logic [1727:0] ref_planes_r; logic [255:0] ref_dims_r, ref_scales_r; logic [1:0] ref_cfg_r, cur_cfg_r; logic [215:0] cur_planes_r;
     localparam int NLQ = TE * TPE, LWQ = $clog2(NLQ > 1 ? NLQ : 2);
@@ -217,15 +218,15 @@ module dec_top
 `endif
         reg_vals_t v_r, v_q; reg_vals_t [2:0] v_p; reg_vals_t [NP-1:0] v_e;
         for (genvar i = 0; i < NP; i++) begin : g_e
-            reg_tap #(.GM14(1), .KEEP(K_ENG), .NL(NLQ), .TPE(TPE)) u_tap (.clk, .bus(i == NP - 1 ? bus_f : reg_bus), .v(v_e[i]), .start(), .rst());
+            reg_tap #(.GO(0), .GM14(1), .KEEP(K_ENG), .NL(NLQ), .TPE(TPE)) u_tap (.clk, .bus(i == NP - 1 ? bus_f : reg_bus), .v(v_e[i]), .start(), .rst());
         end
         for (genvar i = 0; i < TE; i++) begin : g_ec
             assign hdr_c[i] = v_e[i / 2].hdr; assign ihdr_c[i] = v_e[i / 2].ihdr; assign dst_c[i] = v_e[i / 2].mf_dst_dist;
         end
-        reg_tap #(.GM14(1), .KEEP(K_REC), .NL(NLQ), .TPE(TPE)) u_rec (.clk, .bus(reg_bus), .v(v_r), .start(), .rst());
-        reg_tap #(.KEEP(K_HDR | K_LANE), .NL(NLQ), .TPE(TPE)) u_teg (.clk, .bus(reg_bus), .v(v_q), .start(), .rst());
+        reg_tap #(.GO(0), .WHO(R_REC), .GM14(1), .KEEP(K_REC), .NL(NLQ), .TPE(TPE)) u_rec (.clk, .bus(reg_bus), .v(v_r), .start(), .rst());
+        reg_tap #(.GO(0), .WHO(R_TEG), .KEEP(K_HDR | K_LANE), .NL(NLQ), .TPE(TPE)) u_teg (.clk, .bus(reg_bus), .v(v_q), .start(), .rst());
         for (genvar p = 0; p < 3; p++) begin : g_p
-            reg_tap #(.PL(p), .KEEP(K_LH | K_CH | (p == 0 ? K_HDR : 0)), .NL(NLQ), .TPE(TPE)) u_tap (.clk, .bus(reg_bus), .v(v_p[p]), .start(), .rst());
+            reg_tap #(.GO(0), .WHO(R_LUMA), .PL(p), .KEEP(K_LH | K_CH | (p == 0 ? K_HDR : 0)), .NL(NLQ), .TPE(TPE)) u_tap (.clk, .bus(reg_bus), .v(v_p[p]), .start(), .rst());
             assign lh_c[p] = v_p[p].lh; assign ch_c[p] = v_p[p].ch;
         end
         assign hdr_y = v_p[0].hdr; assign hdr_q = v_q.hdr; assign hdr_r = v_r.hdr; assign ihdr_r = v_r.ihdr; assign rh_r = v_r.rh;
@@ -235,25 +236,6 @@ module dec_top
         for (genvar i = 0; i < NLQ; i++) begin : g_lo
             assign lane_order_q[LWQ * i +: LWQ] = (TPE > 1) ? v_q.lane_order[4 * i +: LWQ] : '0;
         end
-`ifndef SYNTHESIS
-        // every copy is what dec_host's registers are, in every clock (they stand behind the same bus); it stops the simulation at the first difference
-        logic [2:0] up; int n_cmp; initial begin up = '0; n_cmp = 0; end
-        logic cmp; assign cmp = reg_bus.rstn && (&up);
-        always @(posedge clk) begin
-            up <= {up[1:0], reg_bus.rstn};
-            if (cmp) begin
-                n_cmp <= n_cmp + 1;
-                if (frame_start || tile_start || ld_start) if (reg_gm(ihdr.gm_params) != ihdr.gm_params) $fatal(1, "dec_top: gm_params hold a value the syntax cannot make (reg_bus_pkg reg_gm)");
-                for (int i = 0; i < NP; i++) if (v_e[i].hdr != hdr || v_e[i].ihdr != gm_of(ihdr) || v_e[i].mf_dst_dist != mf_dst_dist) $fatal(1, "dec_top: the copy of engine pair %0d is not what dec_host has", i);
-                if (v_r.hdr != hdr || v_r.ihdr != gm_of(ihdr) || v_r.rh != rh || ref_slot_r != ref_slot || ref_planes_r != ref_planes || ref_dims_r != ref_dims || ref_scales_r != ref_scales
-                    || ref_cfg_r != {ref_pk10, ref_fmt16} || cur_planes_r != cur_planes || cur_cfg_r != {cur_pk10, cur_fmt16}) $fatal(1, "dec_top: reconstruction's copy is not what dec_host has");
-                if (hdr_q != hdr || eng_mask_q != eng_mask || col_start_q != col_start || col_end_q != col_end || lane_order_q != lane_order || n_tile_cols_q != n_tile_cols) $fatal(1, "dec_top: the lanes' copy is not what dec_host has");
-                for (int p = 0; p < 3; p++) if (lh_c[p] != reg_lh(lh, p) || ch_c[p] != reg_ch(ch, p) || (p == 0 && hdr_y != hdr)) $fatal(1, "dec_top: the copy of filter chain %0d is not what dec_host has", p);
-            end
-        end
-        function automatic ihdr_t gm_of(input ihdr_t h); gm_of = h; gm_of.gm_params = reg_gm(h.gm_params); endfunction
-        final $display("[reg_copies] %0d clocks compared, %0d copies", n_cmp, NP + 5);
-`endif
     end else begin : g_nocp
         assign hdr_y = hdr; assign hdr_q = hdr; assign hdr_r = hdr; assign hdr_c = {TE{hdr}}; assign ihdr_r = ihdr; assign ihdr_c = {TE{ihdr}}; assign rh_r = rh;
         assign lh_c = {3{lh}}; assign ch_c = {3{ch}}; assign dst_c = {TE{mf_dst_dist}};

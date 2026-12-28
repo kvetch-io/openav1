@@ -11,7 +11,6 @@ prove() {
   local n=$1 rtl=$2 cut="" m f src=""
   for f in $("$root/fpga/u200/build.sh" --sources); do case "$f" in "$root"/rtl/*) src="$src $rtl/${f##*/}";; */frame_mem_pr.sv) src="$src $f";; esac; done
   for m in $CUT; do cut="$cut --blackboxed-module $m"; done
-  src="$src $root/synth/chip/URAM288.sv $root/synth/chip/chip_ram_2rw.sv"
   "$tc/yosys" -q -l "$n.log" -p "plugin -i slang
     read_slang --allow-use-before-declare $cut -G TE=$3 -G TPE=$4 -G FBX=10 -G FBY=10 -G ITX_LANES=2 -G FRAME_URAM=1 -G FRAME_WIN=5 -G FRAME_WIN2=3 -G SB128=1 -G REF_RING=16 -G HW8=2 -G RCH2=1 -G PK10=1 --top dec_host $src $root/tb/reg_bus_prove.sv
     hierarchy -top dec_host; cutpoint -blackbox; proc; opt_clean; flatten; async2sync; dffunmap; chformal -lower

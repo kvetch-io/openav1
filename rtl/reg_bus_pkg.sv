@@ -78,6 +78,38 @@ package reg_bus_pkg;
         reg_ch = h;
         if (p == 0) reg_ch.uv_str = '0;
         if (p > 0)  reg_ch.y_str = '0;
+        if (p >= 0) reg_ch.bits = '0;
+    endfunction
+
+    // HDR and IHDR as one reader takes them, the fields nobody there reads 0. The chip's synthesis keeps the modules apart, so a register that only drives an
+    // unread port would be built. tools/prove_reg_read.sh finds the bits that are read, through all levels, and fails when one is missing here.
+    localparam int R_ALL = 0, R_LUMA = 1, R_REC = 2, R_TEG = 3, R_PORT = 4;      // filter chain of plane 0 and dec_top's sequencer; recon_top; the lanes; dec_top's ports
+    function automatic hdr_t reg_hdr(input hdr_t h, input int who);
+        reg_hdr = '0;
+        if (who == R_ALL) reg_hdr = h;
+        if (who == R_LUMA || who == R_REC || who == R_PORT) begin reg_hdr.mi_rows = h.mi_rows; reg_hdr.mi_cols = h.mi_cols; end
+        if (who == R_LUMA || who == R_REC || who == R_PORT || who == R_TEG) reg_hdr.sb128 = h.sb128;
+        if (who == R_LUMA || who == R_REC) begin reg_hdr.ssx = h.ssx; reg_hdr.ssy = h.ssy; reg_hdr.mono = h.mono; reg_hdr.bit_depth = h.bit_depth; reg_hdr.seg_enabled = h.seg_enabled; end
+        if (who == R_LUMA) begin
+            reg_hdr.allow_intrabc = h.allow_intrabc; reg_hdr.enable_cdef = h.enable_cdef; reg_hdr.coded_lossless = h.coded_lossless; reg_hdr.lr_type = h.lr_type; reg_hdr.lr_size = h.lr_size;
+            reg_hdr.frame_height = h.frame_height; reg_hdr.upscaled_width = h.upscaled_width; reg_hdr.use_superres = h.use_superres;
+        end
+        if (who == R_REC) begin reg_hdr.mi_row_start = h.mi_row_start; reg_hdr.mi_row_end = h.mi_row_end; reg_hdr.base_q_idx = h.base_q_idx; reg_hdr.delta_q_present = h.delta_q_present; end
+`ifdef REG_WHOLE
+        reg_hdr = h;                          // for tools/prove_reg_read.sh, which looks for what is read
+`endif
+    endfunction
+    function automatic ihdr_t reg_ihdr(input ihdr_t h, input int who);
+        reg_ihdr = '0;
+        if (who == R_ALL) begin reg_ihdr = h; end
+        if (who == R_REC) begin
+            reg_ihdr.force_integer_mv = h.force_integer_mv; reg_ihdr.enable_order_hint = h.enable_order_hint; reg_ihdr.order_hint_bits = h.order_hint_bits; reg_ihdr.order_hint = h.order_hint;
+            reg_ihdr.order_hints = h.order_hints; reg_ihdr.ref_scaled = h.ref_scaled; reg_ihdr.gm_type = h.gm_type; reg_ihdr.gm_params = h.gm_params;
+        end
+        if (who == R_PORT) reg_ihdr.ref_dist_neg = h.ref_dist_neg;
+`ifdef REG_WHOLE
+        reg_ihdr = h;                          // for tools/prove_reg_read.sh, which looks for what is read
+`endif
     endfunction
 
     // the groups in k, everything else 0: the registers behind a 0 have no reader and are not built
@@ -98,5 +130,13 @@ package reg_bus_pkg;
         if ((k & K_DST) != 0) v.mf_dst_dist = r.mf_dst_dist;
         if ((k & K_LANE) != 0) begin v.eng_mask = r.eng_mask; v.col_start = r.col_start; v.col_end = r.col_end; v.lane_order = r.lane_order; v.n_tile_cols = r.n_tile_cols; end
         return v;
+    endfunction
+
+    // what a tap gives out: the groups in k, gm_params and the filter fields in their small form, HDR and IHDR as reader who takes them
+    function automatic reg_vals_t reg_part(input reg_vals_t r, input int k, gm14, pl, who);
+        reg_part = reg_keep(r, k);
+        if (gm14 != 0) reg_part.ihdr.gm_params = reg_gm(reg_part.ihdr.gm_params);
+        reg_part.lh = reg_lh(reg_part.lh, pl); reg_part.ch = reg_ch(reg_part.ch, pl);
+        reg_part.hdr = reg_hdr(reg_part.hdr, who); reg_part.ihdr = reg_ihdr(reg_part.ihdr, who);
     endfunction
 endpackage

@@ -436,23 +436,30 @@ module dec_host
     logic           pk10;                                   // DMA_CFG bit 1 with bit 0 in a PK10 build: the flush is packed (cur_pk10)
     logic [1727:0]  ref_planes;
     logic [255:0]   ref_dims, ref_scales;
+    // REG_COPIES: the parts have copies of their own, so dec_top's ports get only what is still read there (reg_bus_pkg R_PORT) and the rest of these
+    // registers is not built. The simulation runs with the same ties and compares the copies with the registers below
+    localparam bit CP = (REG_COPIES != 0);
+    hdr_t hdr_p; ihdr_t ihdr_p;
+    assign hdr_p = CP ? reg_bus_pkg::reg_hdr(hdr, reg_bus_pkg::R_PORT) : hdr;
+    assign ihdr_p = CP ? reg_bus_pkg::reg_ihdr(ihdr, reg_bus_pkg::R_PORT) : ihdr;
     dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .REG_COPIES(REG_COPIES), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_dec (
-        .clk, .rst, .reg_bus, .hdr, .ihdr, .rh, .lh, .ch,
+        .clk, .rst, .reg_bus, .hdr(hdr_p), .ihdr(ihdr_p), .rh(CP ? '0 : rh), .lh(CP ? '0 : lh), .ch(CP ? '0 : ch),
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_grp, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_grp(sv_busy ? sv_rb_grp : def_grp), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
         .ld_start(start[6]), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err,
-        .mf_nsrc(mf_nsrc_r[2:0]), .mf_src_base, .mf_src_rowb, .mf_src_sign, .mf_src_tocur, .mf_src_off, .mf_dst_dist,
+        .mf_nsrc(mf_nsrc_r[2:0]), .mf_src_base, .mf_src_rowb, .mf_src_sign, .mf_src_tocur, .mf_src_off, .mf_dst_dist(CP ? '0 : mf_dst_dist),
         // the segment-map write port is the dec_top testbenches' (builds without the loader); here the card loads it
         .sp_we(1'b0), .sp_wrow('0), .sp_wwc('0), .sp_wdata('0),
-        .ref_slot(ref_slot_r), .ref_planes, .ref_dims, .ref_scales, .ref_fmt16(ref_cfg_r[0]), .ref_pk10(ref_cfg_r[1]), .cur_planes, .cur_fmt16(fmt16), .cur_pk10(pk10),
+        .ref_slot(CP ? '0 : ref_slot_r), .ref_planes(CP ? '0 : ref_planes), .ref_dims(CP ? '0 : ref_dims), .ref_scales(CP ? '0 : ref_scales), .ref_fmt16(!CP && ref_cfg_r[0]), .ref_pk10(!CP && ref_cfg_r[1]),
+        .cur_planes(CP ? '0 : cur_planes), .cur_fmt16(!CP && fmt16), .cur_pk10(!CP && pk10),
         .m_axi_araddr(ls_araddr), .m_axi_arlen(ls_arlen), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid(ls_arvalid), .m_axi_arready(ls_arready),
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(ls_rvalid), .m_axi_rready(),
         .m_rf_axi_araddr(d_rf_araddr), .m_rf_axi_arlen(d_rf_arlen), .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid(d_rf_arvalid), .m_rf_axi_arready(d_rf_arready),
         .m_rf_axi_rdata(d_rf_rdata), .m_rf_axi_rresp(d_rf_rresp), .m_rf_axi_rlast(d_rf_rlast), .m_rf_axi_rvalid(d_rf_rvalid), .m_rf_axi_rready(d_rf_rready),
         .m_rf2_axi_araddr(d_rf2_araddr), .m_rf2_axi_arlen(d_rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid(d_rf2_arvalid), .m_rf2_axi_arready(d_rf2_arready),
         .m_rf2_axi_rdata(d_rf2_rdata), .m_rf2_axi_rresp(d_rf2_rresp), .m_rf2_axi_rlast(d_rf2_rlast), .m_rf2_axi_rvalid(d_rf2_rvalid), .m_rf2_axi_rready(d_rf2_rready),
-        .tile_start(go_tile), .eng_mask(eng_mask_r), .col_start(col_start_r), .col_end(col_end_r), .lane_order, .tile_busy, .tile_done(row_done), .tile_done_lvl, .err(dec_err), .err_pad(dec_pad), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
-        .frame_start(go_frame), .n_tile_cols(ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
+        .tile_start(go_tile), .eng_mask(CP ? '0 : eng_mask_r), .col_start(CP ? '0 : col_start_r), .col_end(CP ? '0 : col_end_r), .lane_order(CP ? '0 : lane_order), .tile_busy, .tile_done(row_done), .tile_done_lvl, .err(dec_err), .err_pad(dec_pad), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
+        .frame_start(go_frame), .n_tile_cols(CP ? '0 : ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
         .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
         .fl_re(frd_re), .fl_plane(frd_plane), .fl_x(frd_x), .fl_y(frd_y), .fl_rdata8(frd_data8),
@@ -736,10 +743,6 @@ module dec_host
         endcase
     end
     assign ri = ar_a[11:2];
-    // REG_COPIES: nobody but the host would read these here, and without that they are not built (in simulation the copies are compared with them)
-    logic gone;
-    assign gone = (REG_COPIES != 0) && ((ri >= 10'h020 && ri < 10'h060) || ri[9:6] == 4'h2 || ri == 10'h180 || ri == 10'h181 || ri == 10'h0D0
-                                        || (NL > 1 && int'(ri) >= COL_W && int'(ri) < COL_W + NL));
     tile_fetch #(.NL(NL), .BUFW(TILE_BUFW)) u_tf (.clk, .rst, .w_en(tr_we), .w_lane((NL > 1) ? wi[2 +: LW] : '0), .w_word(wi[1:0]), .w_data(w_d),
         .start(go_tile), .lane_en((NL > 1 && eng_mask_r != '0) ? eng_mask_r : NL'(1)), .row_done, .win_on, .win_lo, .win_hi, .reg_ok(tr_ok), .owed(tr_owed), .err_reg(tr_err), .err_rd(tr_berr),
         .in_data, .in_valid, .in_ready, .in_eos, .araddr(tb_araddr), .arlen(tb_arlen), .arvalid(tb_arvalid), .arready(tb_arready),
@@ -875,13 +878,12 @@ module dec_host
             if (s_axi_rvalid && s_axi_rready) s_axi_rvalid <= 1'b0;
             if (do_read) begin
                 ar_v <= 1'b0; s_axi_rvalid <= 1'b1;
-                if (gone) s_axi_rdata <= 32'd0;
-                else if (NL > 1 && int'(ri) >= COL_W && int'(ri) < COL_W + NL) begin              // 0x060 / 0x300 + 4e: lane e's columns
+                if (!CP && NL > 1 && int'(ri) >= COL_W && int'(ri) < COL_W + NL) begin              // 0x060 / 0x300 + 4e: lane e's columns
                     for (int e = 0; e < NL; e++)                                                   // constant slices (see the writes)
                         if (int'(ri) == COL_W + e)
                             s_axi_rdata <= {3'd0, col_end_r[e * MIW +: MIW], 3'd0, col_start_r[e * MIW +: MIW]};
                 end
-                else if (TPE > 1 && ri == 10'h0D0) s_axi_rdata <= lane_order_r;
+                else if (!CP && TPE > 1 && ri == 10'h0D0) s_axi_rdata <= lane_order_r;
                 else
                 case (ri)
                     10'h000: s_axi_rdata <= 32'hA71D_0001;
@@ -921,15 +923,15 @@ module dec_host
                     10'h1C9: s_axi_rdata <= mf_nsrc_r;
                     10'h1CA: s_axi_rdata <= mf_dst_dist[31:0];
                     10'h1CB: s_axi_rdata <= {8'd0, mf_dst_dist[55:32]};
-                    10'h180: s_axi_rdata <= {11'd0, ref_slot_r};
-                    10'h181: s_axi_rdata <= ref_cfg_r;
+                    10'h180: s_axi_rdata <= CP ? 32'd0 : {11'd0, ref_slot_r};
+                    10'h181: s_axi_rdata <= CP ? 32'd0 : ref_cfg_r;
                     default: begin
                         if (ri[9:3] == 7'h02)      s_axi_rdata <= def_w[ri[2:0]];
-                        else if (ri[9:4] == 6'h02) s_axi_rdata <= hdr_w[ri[3:0]];
-                        else if (ri[9:4] == 6'h03) s_axi_rdata <= rh_w[ri[3:0]];
-                        else if (ri[9:4] == 6'h04) s_axi_rdata <= lh_w[ri[3:0]];
-                        else if (ri[9:4] == 6'h05) s_axi_rdata <= ch_w[ri[3:0]];
-                        else if (ri[9:6] == 4'h2)  s_axi_rdata <= ih_w[ri[5:0]];
+                        else if (!CP && ri[9:4] == 6'h02) s_axi_rdata <= hdr_w[ri[3:0]];
+                        else if (!CP && ri[9:4] == 6'h03) s_axi_rdata <= rh_w[ri[3:0]];
+                        else if (!CP && ri[9:4] == 6'h04) s_axi_rdata <= lh_w[ri[3:0]];
+                        else if (!CP && ri[9:4] == 6'h05) s_axi_rdata <= ch_w[ri[3:0]];
+                        else if (!CP && ri[9:6] == 4'h2)  s_axi_rdata <= ih_w[ri[5:0]];
                         else if (ri[9:4] == 6'h06 && ri[3:2] != 2'd0)
                             case (ri[1:0])
                                 2'd0: s_axi_rdata <= dma_base[ri[3:2] - 2'd1][31:0];
@@ -944,6 +946,28 @@ module dec_host
         end
     end
 `ifndef SYNTHESIS
+    // every copy is what the registers here are, in every clock (they stand behind the same bus); it stops the simulation at the first difference
+    if (REG_COPIES != 0) begin : g_cmp
+        import reg_bus_pkg::*;
+        logic [2:0] up; int n_cmp; initial begin up = '0; n_cmp = 0; end
+        logic cmp; assign cmp = aresetn && (&up);
+        function automatic ihdr_t gm_of(input ihdr_t h); gm_of = h; gm_of.gm_params = reg_gm(h.gm_params); endfunction
+        always @(posedge clk) begin
+            up <= {up[1:0], aresetn};
+            if (cmp) begin
+                n_cmp <= n_cmp + 1;
+                if (go_frame || go_tile || start[6]) if (reg_gm(ihdr.gm_params) != ihdr.gm_params) $fatal(1, "dec_host: gm_params hold a value the syntax cannot make (reg_bus_pkg reg_gm)");
+                for (int i = 0; i < TE; i++) if (u_dec.hdr_c[i] != hdr || u_dec.ihdr_c[i] != gm_of(ihdr) || u_dec.dst_c[i] != mf_dst_dist) $fatal(1, "dec_host: the copy of engine pair %0d is not what dec_host has", i / 2);
+                if (u_dec.hdr_r != reg_hdr(hdr, R_REC) || u_dec.ihdr_r != reg_ihdr(gm_of(ihdr), R_REC) || u_dec.rh_r != rh || u_dec.ref_slot_r != ref_slot_r || u_dec.ref_planes_r != ref_planes || u_dec.ref_dims_r != ref_dims
+                    || u_dec.ref_scales_r != ref_scales || u_dec.ref_cfg_r != ref_cfg_r[1:0] || u_dec.cur_planes_r != cur_planes || u_dec.cur_cfg_r != {pk10, fmt16}) $fatal(1, "dec_host: reconstruction's copy is not what dec_host has");
+                if (u_dec.hdr_q != reg_hdr(hdr, R_TEG) || u_dec.eng_mask_q != eng_mask_r || u_dec.col_start_q != col_start_r || u_dec.col_end_q != col_end_r || u_dec.lane_order_q != lane_order || u_dec.n_tile_cols_q != ctrl[21:16])
+                    $fatal(1, "dec_host: the lanes' copy is not what dec_host has");
+                for (int p = 0; p < 3; p++) if (u_dec.lh_c[p] != reg_lh(lh, p) || u_dec.ch_c[p] != reg_ch(ch, p)) $fatal(1, "dec_host: the copy of filter chain %0d is not what dec_host has", p);
+                if (u_dec.hdr_y != reg_hdr(hdr, R_LUMA)) $fatal(1, "dec_host: luma's copy of the header is not what dec_host has");
+            end
+        end
+        final $display("[reg_copies] %0d clocks compared, %0d copies", n_cmp, (TE + 1) / 2 + 5);
+    end
     // every part starts what dec_host starts (K60-277): the bits that went over the bus are the ones that count here
     logic [7:0] sent;
     always_ff @(posedge clk) begin
@@ -1014,7 +1038,7 @@ module dec_host
         if (!aresetn || go_frame) begin iw_fr <= -1; iw_fp <= 0; iw_fy <= 0; end
         else if (u_flush.r_take) begin
             iw_fp <= int'(frd_plane); iw_fy <= int'(frd_y);
-            iw_fr <= int'(frd_y) / ((u_dec.hdr.sb128 ? 128 : 64) >> int'(frd_plane != 2'd0));
+            iw_fr <= int'(frd_y) / ((hdr.sb128 ? 128 : 64) >> int'(frd_plane != 2'd0));
         end
     int iw [7]; int iw_idle, iw_line, iw_r, iw_n; logic iw_q;
     assign iw_r = int'(u_dec.u_rc.ibc_row);
@@ -1026,7 +1050,7 @@ module dec_host
             if (!iw_q) iw_n <= iw_n + 1;
             if (int'(u_dec.fc_next) < iw_r + 2) begin
                 if (int'(u_dec.fc_next) <= iw_r) iw[0] <= iw[0] + 1;
-                else if ((iw_line << u_dec.u_rc.mc_sy) + 24 >= (iw_r + 1) * (u_dec.hdr.sb128 ? 128 : 64)) iw[1] <= iw[1] + 1;
+                else if ((iw_line << u_dec.u_rc.mc_sy) + 24 >= (iw_r + 1) * (hdr.sb128 ? 128 : 64)) iw[1] <= iw[1] + 1;
                 else iw[2] <= iw[2] + 1;
                 if (!u_dec.fc_busy) iw_idle <= iw_idle + 1;
             end else if (int'(fl_rows) > iw_r) iw[6] <= iw[6] + 1;
@@ -1034,7 +1058,7 @@ module dec_host
             else if (iw_fr == iw_r && (iw_fp < int'(u_dec.u_rc.mc_pl) || (iw_fp == int'(u_dec.u_rc.mc_pl) && iw_fy <= iw_line))) iw[4] <= iw[4] + 1;
             else iw[5] <= iw[5] + 1;
         end
-        if (u_dec.frame_done && u_dec.hdr.allow_intrabc)
+        if (u_dec.frame_done && hdr.allow_intrabc)
             $display("[ibcwait] since the reset: %0d requests waited; chain before the row's own band %0d, at the next band: that band has the lines %0d, they are in fb2 already %0d (of these three, chain not at work %0d); final, flush not there yet %0d, flush before the line %0d, line read, flush goes on %0d, end %0d",
                      iw_n, iw[0], iw[1], iw[2], iw_idle, iw[3], iw[4], iw[5], iw[6]);
     end

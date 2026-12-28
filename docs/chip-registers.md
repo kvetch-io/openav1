@@ -47,7 +47,7 @@ The plan was not placed again for either line.
 | a copy in each part | 2,514 | finishes |
 | one copy for two neighbouring engines, in the channel between them | 3,015 | finishes |
 
-So no other plan saves today's wires, and the copies are needed. The shared copy costs 501 places and saves two sets of about 1,050 flip-flops (computed); it is what is built. The second engine of a pair must be mirrored.
+So no other plan saves today's wires, and the copies are needed. The shared copy costs 501 in the model and saves two sets of about 1,070 flip-flops; it is what is built. The second engine of a pair must be mirrored.
 
 ## Steps 2 to 4: the copies as built
 
@@ -64,7 +64,9 @@ The loader, the projection and the frame-state writer stand with `dec_host` and 
 
 - `gm_params`: 14 bits of 24, 15 for the two diagonal elements, which stand around 1.0. No other value can come out of the syntax (AV1 specification 5.9.25, `read_global_param`; the derivation is at `reg_gm` in `rtl/reg_bus_pkg.sv`). A simulation stops at a start with a value outside.
 - `lh`, `ch`: a filter plane keeps its own segment features, levels and strengths (`reg_lh`, `reg_ch`). `tools/prove_reg_small.sh` (suite `reg_small_prove`) proves for every input that `lf_edge` and `cdef_str` answer the same with the small copy as with the whole registers; with a needed field taken out it fails, three times of three.
-- Bits of `hdr` that a part does not read need no rule: a flip-flop without a reader is not built.
+- `hdr`, `ihdr`: reconstruction, the lanes and luma's chain keep the fields they read (`reg_hdr`, `reg_ihdr`): 70, 1 and 81 of 245 bits of `hdr`. The engines keep the whole of it. `dec_top`'s ports get the 27 and 7 bits that the loader,
+  the projection and the frame-state writer read; `dec_host` ties the rest, in the simulation too. This must stand in the RTL: the synthesis keeps the modules apart, so a register that drives an unread port is built. `tools/prove_reg_read.sh`
+  (suite `reg_read_prove`) follows every bit through the elaborated design and fails when a part reads one that its copy leaves out; with a needed field taken out it fails, three times of three.
 
 **What the chip cannot read back.** With `REG_COPIES=1` the headers (0x080 .. 0x17C, 0x200 .. 0x2FC), REF_SLOT, REF_CFG, the lanes' columns and LANE_ORDER read 0, and CFG bit 23 says so. The reference table reads 0 in every build, as before.
 FBX in CFG is bits 22:16 now; without the copies the word is what it was, bit for bit (`dec_host_read`). The host software reads none of these registers; `HostDecoder` refuses to when bit 23 is set.
@@ -72,7 +74,18 @@ FBX in CFG is bits 22:16 now; without the copies the word is what it was, bit fo
 **How it is shown.** In simulation each copy is compared with `dec_host`'s registers in every clock, and a difference ends the run. Suites with `REG_COPIES=1`: `dec_host_cp_lanes`, `dec_host_cp_inter` (the pictures and the simulated time of `dec_host_inter_pk10`),
 `dec_host_cp_read`, and `dec_host_cp_bit`, where one bit arrives wrong and must be caught.
 
-**Open:** synthesis and routing of the netlist with `REG_COPIES=1`. The figures above come from the model.
+**What it costs, synthesised** (whole decoder, nangate45, before placement; one NAND2 is 0.798 um2):
+
+| | area, um2 | flip-flops | against today's wires |
+|---|---:|---:|---:|
+| wires (beea113) | 5,202,566 | 308,779 | |
+| copies, `dec_host`'s registers only hidden from the reads (599a28b) | 5,262,390 | 316,660 | +75.0 kNAND2 |
+| copies as they are now | 5,203,863 | 309,326 | +1.6 kNAND2 |
+
+The copies are not that cheap by themselves. `dec_host` fell from 13,657 to 7,177 flip-flops, and part of that has nothing to do with them: words of the header windows that no field uses, which were built only to be read back.
+
+**Whether it routes.** The real netlist, every net from it, the plan with positions unchanged and the engine pairs' copies in the channels between the engines: the router **finishes, 2,882 over-full** (2,060 of 14,927 nets at `hst`, 6,835 of 17,566 before).
+This figure replaces the 2,047 of batch 33. That one is lower, but it is another netlist (one tile an engine). The outlines are those of batch 33, the pins stand where the model puts them, there are no cells, no clock and no power grid in it, and the second engine of a pair is taken as mirrored.
 
 ## What goes where
 
