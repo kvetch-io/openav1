@@ -227,7 +227,7 @@ module dec_top
         reg_tap #(.GM14(1), .KEEP(K_REC), .NL(NLQ), .TPE(TPE)) u_rec (.clk, .bus(reg_bus), .v(v_r), .start(), .rst());
         reg_tap #(.KEEP(K_HDR | K_LANE), .NL(NLQ), .TPE(TPE)) u_teg (.clk, .bus(reg_bus), .v(v_q), .start(), .rst());
         for (genvar p = 0; p < 3; p++) begin : g_p
-            reg_tap #(.KEEP(K_LH | K_CH | (p == 0 ? K_HDR : 0)), .NL(NLQ), .TPE(TPE)) u_tap (.clk, .bus(reg_bus), .v(v_p[p]), .start(), .rst());
+            reg_tap #(.PL(p), .KEEP(K_LH | K_CH | (p == 0 ? K_HDR : 0)), .NL(NLQ), .TPE(TPE)) u_tap (.clk, .bus(reg_bus), .v(v_p[p]), .start(), .rst());
             assign lh_c[p] = v_p[p].lh; assign ch_c[p] = v_p[p].ch;
         end
         assign hdr_y = v_p[0].hdr; assign hdr_q = v_q.hdr; assign hdr_r = v_r.hdr; assign ihdr_r = v_r.ihdr; assign rh_r = v_r.rh;
@@ -250,7 +250,7 @@ module dec_top
                 if (v_r.hdr != hdr || v_r.ihdr != gm_of(ihdr) || v_r.rh != rh || ref_slot_r != ref_slot || ref_planes_r != ref_planes || ref_dims_r != ref_dims || ref_scales_r != ref_scales
                     || ref_cfg_r != {ref_pk10, ref_fmt16} || cur_planes_r != cur_planes || cur_cfg_r != {cur_pk10, cur_fmt16}) $fatal(1, "dec_top: reconstruction's copy is not what dec_host has");
                 if (hdr_q != hdr || eng_mask_q != eng_mask || col_start_q != col_start || col_end_q != col_end || lane_order_q != lane_order || n_tile_cols_q != n_tile_cols) $fatal(1, "dec_top: the lanes' copy is not what dec_host has");
-                for (int p = 0; p < 3; p++) if (lh_c[p] != lh || ch_c[p] != ch || (p == 0 && hdr_y != hdr)) $fatal(1, "dec_top: the copy of filter chain %0d is not what dec_host has", p);
+                for (int p = 0; p < 3; p++) if (lh_c[p] != reg_lh(lh, p) || ch_c[p] != reg_ch(ch, p) || (p == 0 && hdr_y != hdr)) $fatal(1, "dec_top: the copy of filter chain %0d is not what dec_host has", p);
             end
         end
         function automatic ihdr_t gm_of(input ihdr_t h); gm_of = h; gm_of.gm_params = reg_gm(h.gm_params); endfunction

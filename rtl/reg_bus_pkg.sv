@@ -62,6 +62,24 @@ package reg_bus_pkg;
         return o;
     endfunction
 
+    // LH and CH as the filter chain of plane p reads them (rtl/lf_edge.sv, rtl/cdef_str.sv; tools/prove_reg_small.sh proves that neither sees the
+    // difference). Of the four loop-filter segment features luma takes the first two (vertical, horizontal), a chroma plane its own one, as it does of the
+    // levels; plane 0's copy keeps all four levels, because dec_top makes fc_lf_on from them. CDEF: the plane's own strengths. p < 0: all of it.
+    function automatic lf_hdr_t reg_lh(input lf_hdr_t h, input int p);
+        reg_lh = h;
+        if (p >= 0)
+            for (int i = 0; i < 4; i++)
+                if (p == 0 ? i > 1 : i != p + 1) begin
+                    reg_lh.seg_lf_en[8 * i +: 8] = '0; reg_lh.seg_lf_data[56 * i +: 56] = '0;
+                    if (p != 0) reg_lh.level[6 * i +: 6] = '0;
+                end
+    endfunction
+    function automatic cdef_hdr_t reg_ch(input cdef_hdr_t h, input int p);
+        reg_ch = h;
+        if (p == 0) reg_ch.uv_str = '0;
+        if (p > 0)  reg_ch.y_str = '0;
+    endfunction
+
     // the groups in k, everything else 0: the registers behind a 0 have no reader and are not built
     function automatic reg_vals_t reg_keep(input reg_vals_t r, input int k);
         reg_vals_t v;
