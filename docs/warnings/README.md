@@ -292,6 +292,22 @@ now, so the same message would mean that a memory in use was lost.
 
 ### 2026-12-27
 
+#### Batch 34's image
+
+`u250-b34-7ef2451`: 213 warnings had no waiver, all in the decoder, in code this batch changed. Each group was read in the RTL of 7ef2451.
+**No mistake was found**, 0 are open now; the waivers are the last block of `waivers.txt`.
+
+- **`rec_fifo` `p_0_out_reg[16:0]` (68, four queues):** the output register of the record after the head (`n2_tx`). Its low 17 bits are `nnz`, `lossless`,
+  `skip` and `txtype`; `recon_top` takes only `plane`, `x`, `y` and `txsz` from it (`c_tx`), the rest comes from the head's record.
+- **`recon_top` port `n[1:0]` constant 0:** the argument of `itx_lv`, a transform's width or height. `mm_merge` has an argument of the same name; it is
+  `wr_n`, 1 for a 4x4 block, and could not be constant.
+- **`ipred` `p_4_out` .. `p_6_out`, 18 -> 17 bits:** products of filter-intra, a 10-bit sample times a 6-bit tap with sign.
+- **`warp_strip` (112 matrix bits, `sw[6]`, `sh[6]`):** the module uses the matrix without its translation; sizes are 1 to 8.
+- **`tile_fetch`:** four entries of `nxt` and one more table in flip-flops, as meant; `rresp[0]` tells EXOKAY from OKAY.
+- **Variables local to a clocked block** (`warp_strip`, `mc_filt` `h_hand`, `recon_top` `ss_n`), a tag field (`lr_stream` `row`), ports only the
+  simulation or the luma build reads (`cdf_gather` `rst`, `lr_sgr_f` `half`), a line number's top bit that the 8-bit buffer address
+  does not depend on (`lr_stream` `in_y[8]`), and the loop filter's UltraRAM without pipeline registers, as in batch 32.
+
 #### Batch 33's image
 
 `u250-b33-30984c4` is the first image for 10-bit samples (K60-247) and without the unfiltered frame memory. 626 warnings had no waiver

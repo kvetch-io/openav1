@@ -245,3 +245,19 @@ decoder  Synth 8-7129  ^Port blk_c\[([0-3]|[7-9]|1[0-2])\] in module sb_marker i
 decoder  Synth 8-3917  ^design pic_flush has port rd_x\[[0-2]\] driven by constant 0   # rd_x = {rl.x, 3'd0}: a multiple of 8
 shell    Route 35-328  ^Router estimated timing not met   # an estimate during routing (WNS -0.001); the routed report decides: met, WNS 0.016
 vendor   Physopt 32-894  on pin sys_i/sc_regs/inst/switchboards/i_nodes/i_w_node/inst/[sm]_sc_xpm_cdc_async_rst_inst/src_arst   # the same reset synchroniser in the register SmartConnect
+
+# ---- batch 34, read 2026-12-28 on u250-b34-7ef2451 (README, "Batch 34's image")
+decoder  Synth 8-6014  ^Unused sequential element p[34]_reg\[row\] was removed.*rtl/lr_stream\.sv   # tag field: the row is used up to p2
+decoder  Synth 8-6014  ^Unused sequential element (nc|nr|xc|xr|yc|yr)_reg was removed.*rtl/warp_strip\.sv   # variables local to a clocked block, no registers
+decoder  Synth 8-6014  ^Unused sequential element h_hand_reg was removed.*rtl/mc_filt\.sv   # variable local to the clocked block, set to 0 first in every clock
+decoder  Synth 8-6014  ^Unused sequential element ss_n_reg was removed.*rtl/recon_top\.sv   # variable local to a clocked block; mc_ss is the register
+decoder  Synth 8-7129  ^Port (m\[[01]\]\[\d\]\[\d+\]|sw\[6\]|sh\[6\]) in module warp_strip   # the matrix' translation and top bits; a size of 1 .. 8, less one, needs 3 bits
+decoder  Synth 8-7129  ^Port rresp\[0\] in module tile_fetch   # an error is rresp[1]; EXOKAY counts as OKAY
+decoder  Synth 8-7129  ^Port rst in module cdf_gather   # used by the simulation's checks only
+decoder  Synth 8-4767  RAM '( |nxt_reg)' in registers.*rtl/tile_fetch\.sv   # one entry a lane (4), read and written at two places a clock: flip-flops
+decoder  Synth 8-3936  'p_[456]_out' and it is trimmed from '18' to '17' bits.*rtl/ipred\.sv   # a filter-intra product: 10-bit sample times a tap of 6 bits with sign fits 17
+decoder  Synth 8-3332  ^Sequential element \(p_0_out_reg\[(\d|1[0-6])\]\) is unused and will be removed from module rec_fifo   # n2_tx, the record after the head: its low 17 bits are nnz, lossless, skip, txtype; recon_top takes only plane, x, y, txsz from it
+decoder  Synth 8-3917  ^design recon_top__\w+ has port n\[[01]\] driven by constant 0   # itx_lv's argument, a transform's width or height: a multiple of 4
+decoder  Synth 8-6057  "lf_info_reg" defined in module: "(\\?g_mi\[\d\]\.)?u_mi ?"   # UltraRAM without pipeline registers, as above: the image meets timing with them (WNS 0.021 at 90 MHz)
+decoder  Synth 8-7129  ^Port half in module lr_sgr_f__parameterized0   # chroma, four samples a line (N = 4): half a line exists only in the build for eight
+decoder  Synth 8-7129  ^Port in_y\[8\] in module lr_stream__parameterized0   # chroma: the address is the low 8 bits of in_y + sh, which bit 8 cannot change
