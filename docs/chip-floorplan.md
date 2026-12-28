@@ -507,6 +507,8 @@ cell growth in repair. The clock each crossing needs without wires: OpenSTA on t
 a memory array (a quarter and half of its half perimeter); power and clock distribution; that a hardened block needs no extra time from its pins inwards;
 all shapes of s29.
 
-**Not run**: `fb2` with a full ring (slow DRAM); section 3 says why it should hold.
+**`fb2` with a full ring (slow DRAM), counted on batch 34** (K60-265, `tb/fb2_probe.sv`, memories of 4,096 words by their place in the ring): `dec_host_flushslow` and `_pk10` stand
+1,349,818 and 142,219 clocks with the ring full; no memory is read and written in one clock, there, in eight other decoder suites or in 1,462,886 clocks with both in UEQSkaqrMZA frame 3
+at 4K. The same count for a ring one slot shorter gives 672,324 clocks in that frame. The super-resolution and tile-column suites never read and write in one clock at all, so they say nothing about this.
 
 **Not looked at**: slow and fast corners, hold at the crossings, voltage drop, test logic, pads and the DRAM interface's own macro.

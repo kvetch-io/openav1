@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fb2_ports.py <fb2_probe.txt[.gz]> ...: can fb2 run with one read and one write port at clk? (docs/chip-floorplan.md, K60-236)
 
-fb2_probe.txt is written by tb/fb2_probe.sv (FB2_PROBE=1): every segment the filter chain sends and every access to fb2,
+fb2_probe.txt is written by tb/fb2_probe.sv (FB2_PROBE=1 TS_PLUSARGS=+fb2_trace): every segment the filter chain sends and every access to fb2,
 by clock. fb2 is taken as two banks, the even and the odd groups of four samples (x / 4), each with one read and one write a clock.
   as dealt    today's fc_out unchanged: clocks in which both writes, or both reads, meet in one bank; also with V's banks swapped
   bank deal   a fc_out that gives each bank the first plane, in turns, that has a group for it: how full its FIFOs get,

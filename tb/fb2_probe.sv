@@ -1,7 +1,7 @@
 // Simulation only (FB2_PROBE=1 in tb/runner.py): what the final-picture memory fb2 is asked for, clock by clock, for a
 // memory with fewer ports than the double-pumped one (K60-236, K60-265). Bound into dec_top. Two outputs:
 //
-// 1. Counters, always: "[fb2] name value ..." lines at the end of the simulation (tools/fb2_ports.py --sum adds the logs up).
+// 1. Counters, always: "[fb2] name value ..." lines at the end of the simulation.
 //    One physical memory = 2^GA groups of four samples of one plane and one bank (even or odd x / 4), addressed by the
 //    line of the ring (slot of the superblock row, line in it) as frame_mem_uram does. The ring matters: two picture lines a
 //    ring apart share a memory. Counted for 4,096 groups (the memories of today) and for a whole slot of a plane.
