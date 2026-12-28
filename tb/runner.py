@@ -43,6 +43,7 @@ if os.environ.get("TS_MAKE_JOBS"):
     cocotb_tools.runner.MAX_PARALLEL_BUILD_JOBS = int(os.environ["TS_MAKE_JOBS"])
 sys.path.insert(1, str(ROOT / "tools"))
 import rtl_files
+from build_lock import BuildLock
 # the bench's RTL: what the top and the probes below use, in the order of the image's own list (tools/rtl_files.py, WF-106; until
 # 2026-12-27 a second list by hand stood here)
 probes = []
@@ -271,12 +272,20 @@ def _build_command():
             c[:] = ["sh", "-c", 'd=$1; shift; "$@" -q > /dev/null 2>&1 || find "$d" -maxdepth 1 -name "*.gch" -size 0 -delete; exec "$@"', "sh", str(build_dir)] + c
     return cmds
 r._build_command = _build_command
-r.build(sources=sources, hdl_toplevel=top, parameters=params,
-        build_dir=build_dir, build_args=build_args, waves=waves)
-for _g in build_dir.glob("*.gch"):
-    _t = _g.stat()
-    if _t.st_size:
-        os.truncate(_g, 0); os.utime(_g, ns=(_t.st_atime_ns, _t.st_mtime_ns))
+def _build():
+    r.build(sources=sources, hdl_toplevel=top, parameters=params,
+            build_dir=build_dir, build_args=build_args, waves=waves)
+    for _g in build_dir.glob("*.gch"):
+        _t = _g.stat()
+        if _t.st_size:
+            os.truncate(_g, 0); os.utime(_g, ns=(_t.st_atime_ns, _t.st_mtime_ns))
+# No other run builds in this folder, or in one that a simulation runs from; the runs with a TS_TEST_DIR (shards) share it (tb/build_lock.py, WF-109)
+_lock = BuildLock(build_dir)
+if os.environ.get("TS_TEST_DIR") and os.environ.get("TS_BUILD_ONLY") != "1":
+    _lock.shared(_build, lambda: os.environ.get("TS_RUN_ONLY") != "1" and cocotb_tools.runner.outdated(build_dir / top, sources))
+else:
+    _lock.alone()
+    _build()
 if os.environ.get("TS_BUILD_ONLY") == "1":
     sys.exit(0)
 # TS_TEST_DIR: run two levels below it with an rtl link beside, so qm_rom's "../../rtl/qm_rom.hex" (relative to
