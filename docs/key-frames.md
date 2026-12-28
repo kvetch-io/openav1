@@ -427,10 +427,22 @@ numberings, before wires): recon_top's own logic and ipred each at most 2.25 ns,
 slower than on 34139cd is looked at even below that. On 34139cd: inside recon_top's own logic 2.023, from it into the warp set-up 2.165, ipred 2.139.
 The whole block's worst path (2.300) lies in the motion compensation filter.
 
-## Batch 35: w, n + b, t, f
+## Batch 35: w, n + b, f, t, filter-intra
 
-Order decided on 2026-12-28 from the clocks by cause of both real-time key frames (ticket K60-274; the trace is on branch k60-274-trace). Modelled,
-FoodMarket2 / NocturneDance: w -1.1 / -1.0 %, w + n + b -13.0 / -12.3 %, with t -18.0 / -17.9 %, with f -25.0 / -19.8 %.
+Order decided on 2026-12-28 from the clocks by cause of three real key frames (ticket K60-274; the trace is on branch k60-274-trace). The two
+real-time clips came first; BoxingPractice, coded for quality with small blocks and many coefficients, was added as a frame that is not like them,
+and moved f before t. Modelled (the replay meets the measured clocks of the three within 0.5 %), clocks of the frame against 7ef2451:
+
+| steps | BoxingPractice | FoodMarket2 | NocturneDance |
+|---|---:|---:|---:|
+| measured before, T_tile_busy | 5,765,183 | 7,460,676 | 5,821,848 |
+| w | -0.2 % | -1.1 % | -1.0 % |
+| w + n | -1.6 % | -7.1 % | -7.3 % |
+| w + n + b | -3.3 % | -12.7 % | -12.1 % |
+| w + n + b + f | -9.0 % | -19.7 % | -14.1 % |
+| w + n + b + f + t | -10.0 % | -24.6 % | -19.5 % |
+| and filter-intra at twice the rate | -10.8 % | -27.6 % | -21.6 % |
+| bound: w + n + b + f, residuals free | -30.6 % | -35.0 % | -30.7 % |
 
 ### w: the wait rule knows the time left
 
@@ -466,7 +478,8 @@ intra block that the loader has loaded or is loading (`ld_u` not 0). Everything 
 
 | register | who still needs A's value until L+2 | rule |
 |---|---|---|
-| `t` (position, plane, size, flips, skip), `t_dir` | the adder's input: address, residual row, enables, end of row and of block | a copy `o_*`, loaded 2 clocks after a prediction's start; B's first samples come 4 clocks later at the earliest |
+| `t` (position, plane, size, flips, skip), `t_dir` | the adder's input: address, residual row, enables, end of row and of block | a copy `o`, which follows `t` a clock behind and stands still while A is ending; it is B's from L+4 on, B's first samples leave in L+6 |
+| `t.plane`, as the chroma lane's hold (`tx_ch`) | the chroma lane of motion compensation may not write beside A's chroma samples, the last of them in L+4 | the hold stands for `o.plane` too, to L+3 (`o_tail`). Found while writing the RTL, it was not in the first list |
 | `rs` | `ip_done` and `ip_ov` count only in R_IP_W; B is in R_SETUP, R_EDGE or R_IP_W | a flag "A is ending" from the early take to A's done; that done is A's, whatever `rs` says |
 | `x_done_n`, `a_buf` | A's residual is read until L+2 and counted until then | B's "my residual is there" is one more than A's; `a_buf` turns at A's end as today |
 | `p_run` | the predictor's `rd_end` of a block 32 or 64 wide comes in L+2 | the set to free is the predictor's own (`pset`), not `p_run` |
@@ -498,6 +511,7 @@ edge_line answers today; the other three come from the row store.
 belong to; no `done` and no sample is taken for the wrong block while the flag is set; the set freed is the predictor's own; the residual counted
 is the block's own. A switch (off = today's clocks) lays a wrong picture at n's door at once. Pairs to bring about, since the real-time clips hardly
 have them: a block 64 wide before a 4x4, chroma after the luma of another block, a tile start and a reset in L to L+2, 10 bits and 8 bits.
+recon_top counts them ("taken beside the end of the block before"). The switch is the simulation's `+n_off`; synthesis has n always on.
 Block synthesis of recon_top right after the first correct picture: it stands at 2.215 ns of 2.25.
 
 **The residual store's read enable (K60-283, `res_re`), for the integration.** That branch reads the store only when
@@ -506,8 +520,8 @@ Block synthesis of recon_top right after the first correct picture: it stands at
 | step | when `res_row` is read | condition for `res_re` |
 |---|---|---|
 | w | as today | unchanged |
-| n | the ending block's last reads fall into L to L+2, when `t`, `t_dir` and `tx_none` are the next block's already. The next block reads nothing before L+6, so no reader is added | the adder's copies: `p2_valid || (dir_ov && o_dir && !o_none)`, with `dir_ov` true for the ending block's samples whatever `rs` says |
+| n | the ending block's last reads fall into L to L+2, when `t`, `t_dir` and `tx_none` are the next block's already. The next block reads nothing before L+6, so no reader is added | the adder's copy: `p2_valid || (dir_ov && o.dir && !o.none)`, with `dir_ov` true for the ending block's samples whatever `rs` says |
 | b | as today: it reads the picture, not the residual | unchanged |
 
 With `t_dir` and `tx_none` left in, n would lose the last rows of a block that has a residual before one that has none. HELD_JUNK=1 shows that.
-Names and condition to be checked again on n's final RTL.
+Names and condition as in n's RTL.

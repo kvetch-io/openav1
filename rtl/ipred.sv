@@ -65,6 +65,8 @@ module ipred
     output logic          busy,
     output logic          done,
     output logic          rd_end,           // one clock a block, with done at the latest: at most 6 clocks later its edges have been read for the last time
+    output logic          near_end,         // high from 3 clocks before done at the earliest until done (not for dc_only): a start may come 2 clocks after it rises (K60-274 n)
+    output logic          rd_set,           // the set of the block being predicted: the one rd_end frees
     output logic [PW-1:0] dc_out,           // the DC value of the last DC_PRED block (valid from its done)
 
     // ---- prediction output stream ----
@@ -986,6 +988,23 @@ module ipred
         endcase
         if (rst) state_n = S_IDLE;
     end
+    // The end of the prediction, ahead of time (K60-274 step n): the next block is taken beside the last clocks of this one, and its
+    // start arrives in the clock of done, in S_IDLE, at the earliest. en_near: 3 groups or fewer are left with this one. Filter-intra
+    // knows its last two runs (32 wide: its last four) no sooner than their patches are stored.
+    logic en_near;
+    always_comb begin
+        case (state)
+        S_PIX:   en_near = (l_log2w <= gl_r) ? (py + 7'd3 >= h) : (4'(l_log2w) == 4'(gl_r) + 4'd1) ? (py + 7'd2 >= h) && (nx_row_end || (py + 7'd1 >= h))
+                                             : (py + 7'd1 >= h) && (9'(px) + (9'd3 << gl_r) >= 9'(w));
+        S_FI:    en_near = (w == 7'd32) ? fe_v && (fe_r == fi_rm1)
+                                        : ((fi_done > 5'(fi_rm1)) || (fq_v && (fq_c == fi_cm1) && (fq_r == fi_rm1)))
+                                          && ((fe_r == fi_rm1) || (fe_v && fe_b && (5'(fe_r) + 5'd1 == 5'(fi_rm1))));
+        S_DRAIN: en_near = !l_dconly;
+        default: en_near = 1'b0;
+        endcase
+    end
+    always_ff @(posedge clk) near_end <= en_near && !rst;
+    assign rd_set = pset;
     // The end of the edge reads, ahead of time, so that the next load into this set can begin (its first write comes 6 clocks after
     // rd_end at the earliest: recon_top s_busy, L_SETUP, the two-cycle read, the port register). A DC block reads none after its
     // set-up (the sums are taken there); the others one group a clock in S_PIX, 7 or fewer left here; filter-intra to its last patch.
@@ -1155,6 +1174,7 @@ module ipred
         end
     end
 `ifndef SYNTHESIS
+    int ck_ne;                                                // clocks near_end has been high
     // the two sets (K60-274)
     logic [5:0] ck_z [2]; logic [8:0] ck_a [2], ck_l [2];     // the size a set was written with; the entries written of each side, in order from 0 (511: not in order)
     always_ff @(posedge clk) if (!rst) begin
@@ -1171,6 +1191,9 @@ module ipred
         if (start_q && !((ck_a[start_set_q] == (9'd1 << log2w) || (pa_c != 0 && pa_c < 90 && ck_a[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))
                       && (ck_l[start_set_q] == (9'd1 << log2h) || (pa_c > 180 && ck_l[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))))
             $fatal(1, "ipred: a block of 2^%0d x 2^%0d, mode %0d, starts on %0d samples above and %0d to the left", log2w, log2h, mode, ck_a[start_set_q], ck_l[start_set_q]);
+        ck_ne <= (near_end && !done) ? ck_ne + 1 : 0;
+        if (near_end && !done && ck_ne > 2) $fatal(1, "ipred: near_end comes more than 3 clocks before done");
+        if (done && !l_dconly && !near_end) $fatal(1, "ipred: a block ends without near_end");
         if (done && !rd_seen) $fatal(1, "ipred: a block ends without rd_end");
         if (start_q && state != S_IDLE) $fatal(1, "ipred: started while busy (state %0d)", state);
         if (start_q && start_set_q && (log2w > 3'd4 || log2h > 3'd4)) $fatal(1, "ipred: a block over 16x16 in set 1");
