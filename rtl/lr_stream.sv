@@ -71,7 +71,7 @@ module lr_stream
     // unit records (mi_store), one clock after the address
     output logic [1:0]      lrr_plane,
     output logic [SBW-1:0]  lrr_row, lrr_col,
-    input  lr_rec_t         lrr_rec,
+    input  lr_unit_t        lrr_rec,
     // deblocked lines around stripe boundary bl_k (the first line B of stripe bl_k): lines B - 2, B - 1, B, B + 1 of
     // the segment at 4x4 column bl_col, line i at bits i * 8 PW, one clock after the address
     output logic [SBW:0]    bl_k,

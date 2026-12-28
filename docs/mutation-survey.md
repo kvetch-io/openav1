@@ -103,7 +103,7 @@ would need these two run again.
 
 - **T07** (one-coefficient path, clamp to the row range `BitDepth + 8`). The coefficient is clamped to
   `BitDepth + 8` bits by the dequantiser (`recon_top.sv:1886` ff.), and the value that reaches this clamp has been
-  multiplied by 2896 / 4096 at least once, so it is inside the range already. The clamp cannot act.
+  multiplied by 2896 / 4096 at least once, so it is inside the range already. The clamp cannot act; it is gone since K60-279, an assertion stands in its place.
 - **R10** (filter-intra rounding of a negative sum). `-((-pr + 8) >> 4)` and `(pr + 8) >>> 4` differ only for
   negative sums, both are then at most 0, and the next line clips them to 0.
 - **F04** (chroma's hold behind luma, `+1` for `+2`). Luma's column counter moves by two 4x4 columns, so it is even;

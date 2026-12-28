@@ -240,7 +240,7 @@ run lr_stream_wide     OK_NEED=cases:20,self_guided_lines:18000,far_sgr_lines:60
 run lf_filt_unit       OK_NEED=luma14:900,luma8:1600,chroma6:1200,narrow_hev:3100 python tb/runner.py lf_filt          # the deblocking sample filter of the streaming chain vs lf_model (one line across an edge)
 run lf_filt_pipe       OK_NEED=luma14:900,luma8:1600,chroma6:1200,narrow_hev:3100 LFF_PIPE=1 python tb/runner.py lf_filt   # the same filter in its two-stage form (PIPE = 1): outputs from the stage registers alone
 run lf_stream_unit     OK_NEED=filtered:100000,param_sets:32 TS_SEEDS=2,3,7,8,9,10,212,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_stream   # the streaming deblock stage vs lf_model, band by band (seeds 7, 20, 47, 70: samples that depend on the last column's vertical edge)
-run edge_line_unit     OK_NEED=wide:1900,lane:3600,second:2200,idle_last:2100 python tb/runner.py edge_line        # the unfiltered last-line copy (intra edge reads; LF a row earlier) vs a model
+run edge_line_unit     OK_NEED=wide:1900,lane:3600,idle_last:2100 python tb/runner.py edge_line        # the unfiltered last-line copy (intra edge reads; LF a row earlier) vs a model
 run ibc_fetch_unit     OK_NEED=half:360,back_to_back:1300,busy_waits:3800,resets:450 python tb/runner.py ibc_fetch        # the block copy loader vs a plain picture: words, columns, reads a row, requests back to back (K60-255)
 run bench_memory       bash -c 'python3 tools/pages_check.py && echo "OK: {pages: as a dict}" || { echo "%Error: tb/axi_mem.py Pages differs from a dict"; exit 1; }'
 run ref_fetch_unit     OK_NEED=units:400,accept_early:20 python tb/runner.py ref_fetch        # the reference fetch engine vs the model: requests, rows, patch words (in no suite until 2026-11-28)

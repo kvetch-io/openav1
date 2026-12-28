@@ -31,7 +31,7 @@ module lr_stage_tb_top
     input  logic signed [8:0] in_y,
     output logic [1:0]      lrr_plane,
     output logic [SBW-1:0]  lrr_row, lrr_col,
-    input  lr_rec_t         lrr_rec,
+    input  lr_unit_t        lrr_rec,
     // the deblock stage's blocks, through lr_bconv: its own band (the test also runs bands of noise through it)
     input  logic            wr_start,
     input  logic [MIW-1:0]  wr_row0,

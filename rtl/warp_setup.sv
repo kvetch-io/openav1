@@ -31,7 +31,7 @@ module warp_setup
     output logic          done,
     output logic          valid,                // warpValid (and LocalValid for mode 0)
     output logic [143:0]  p,                    // the parameters, p[j] at [24j +: 24]
-    output logic signed [15:0] alpha, beta, gamma, delta
+    output logic signed [9:0] alpha, beta, gamma, delta      // in units of 64: 7.11.3.6 rounds them to multiples of 1 << WARP_PARAM_REDUCE_BITS
 );
     // ---------------------------------------------------------------- helpers
     function automatic logic [5:0] floor_log2_64(input logic [63:0] v);
@@ -269,7 +269,7 @@ module warp_setup
                 ga = 18'(r2s(64'(g0), 6'd6)) <<< 6; de = 18'(r2s(64'(d0), 6'd6)) <<< 6;
                 s1 = 20'(18'(al[17] ? -al : al)) * 20'd4 + 20'(18'(be[17] ? -be : be)) * 20'd7;
                 s2 = 20'(18'(ga[17] ? -ga : ga)) * 20'd4 + 20'(18'(de[17] ? -de : de)) * 20'd4;
-                alpha <= 16'(al); beta <= 16'(be); gamma <= 16'(ga); delta <= 16'(de);
+                alpha <= 10'(al >>> 6); beta <= 10'(be >>> 6); gamma <= 10'(ga >>> 6); delta <= 10'(de >>> 6);
                 valid <= lvalid && (s1 < 20'd65536) && (s2 < 20'd65536);
                 for (int i = 0; i < 6; i++) p[24 * i +: 24] <= q[i];
                 done <= 1'b1; st <= W_IDLE;
