@@ -260,8 +260,23 @@ if os.environ.get("TS_RUN_ONLY") == "1":
 if os.environ.get("FM_CHIP") == "1":
     assert ROOT / "rtl" / "frame_mem_uram.sv" in sources, f"FM_CHIP: {top} has no frame_mem_uram"
     sources += [ROOT / "synth" / "chip" / "chip_ram_2rw.sv"]; build_args += ["-DCHIP", "-Wno-DECLFILENAME"]
+# Verilator's precompiled headers (*.gch) are 300 of a dec_host build's 430 MB and no use after the link: they are emptied then, their
+# times kept, so that make still finds the build up to date (every shard of a suite calls it) (WF-91). A build with something to
+# compile needs whole ones again: the empty ones go before make, which writes them new.
+_cmds = r._build_command
+def _build_command():
+    cmds = _cmds()
+    for c in cmds:
+        if c[0] == "make":
+            c[:] = ["sh", "-c", 'd=$1; shift; "$@" -q > /dev/null 2>&1 || find "$d" -maxdepth 1 -name "*.gch" -size 0 -delete; exec "$@"', "sh", str(build_dir)] + c
+    return cmds
+r._build_command = _build_command
 r.build(sources=sources, hdl_toplevel=top, parameters=params,
         build_dir=build_dir, build_args=build_args, waves=waves)
+for _g in build_dir.glob("*.gch"):
+    _t = _g.stat()
+    if _t.st_size:
+        os.truncate(_g, 0); os.utime(_g, ns=(_t.st_atime_ns, _t.st_mtime_ns))
 if os.environ.get("TS_BUILD_ONLY") == "1":
     sys.exit(0)
 # TS_TEST_DIR: run two levels below it with an rtl link beside, so qm_rom's "../../rtl/qm_rom.hex" (relative to
