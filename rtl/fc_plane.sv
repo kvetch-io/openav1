@@ -19,8 +19,7 @@ module fc_plane
     parameter int LUMA = 1,                  // 0: a chroma plane's build: chroma-only deblock stage, 4-lane CDEF line filter
     parameter int NBMAX = 32,
     parameter int CW = 10,                   // log2 of the most 4x4 columns
-    parameter int SUB = 0,                   // 1: a chroma plane that is always 4:2:0: half the columns, line stores to match
-    parameter int OUT_SLACK = 16             // lines that may still come out after out_hold rises (the tests measure it)
+    parameter int SUB = 0                    // 1: a chroma plane that is always 4:2:0: half the columns, line stores to match
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -73,9 +72,6 @@ module fc_plane
     // restoration unit records
     output logic [SBW-1:0]  lrr_row, lrr_col,
     input  lr_unit_t        lrr_rec,
-    // the taker's hold: restoration pushes no further line into its filters while it is high. The lines already in
-    // them still come out (at most OUT_SLACK), so the taker raises it with that much room left
-    input  logic            out_hold,
     output logic            out_valid,
     output logic [8*PW-1:0]     out_line,        // out_n4 groups of four samples from bit 0
     output logic [1:0]      out_n4,
@@ -197,7 +193,7 @@ module fc_plane
     lr_stream #(.LUMA(LUMA), .CW(CW), .SUB(SUB)) u_lr (.clk, .rst, .bit_depth(hdr.bit_depth), .en(hdr.lr_type[2 * plane +: 2] != 2'd0), .plane, .ssx, .ssy,
         .pl_w((MIW+2)'(fw_p)), .pl_h((MIW+2)'(fh_p)), .u_log2, .u_rows(SBW'(ur)), .u_cols(SBW'(uc)),
         .band_start, .row0(prow0), .pic_rows, .n_blk, .n_col(n_col_lr), .first_band, .last_band, .busy(r_busy), .band_done(r_done),
-        .in_valid(su_valid), .in_ready(su_ready), .in_line(su_line), .in_y(su_tag), .out_hold,
+        .in_valid(su_valid), .in_ready(su_ready), .in_line(su_line), .in_y(su_tag),
         .lrr_plane(), .lrr_row, .lrr_col, .lrr_rec, .bl_k, .bl_col, .bl_rd,
         .out_valid, .out_line, .out_n4, .out_col, .out_y);
 

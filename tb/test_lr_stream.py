@@ -25,7 +25,6 @@ import lr_model as lrm
 SBW = 9
 EDGE = os.environ.get("LS_EDGE") == "1"
 PLANES = [1, 2] if os.environ.get("LR_CHROMA") else [0, 1, 2]            # a chroma build of lr_stream (no outermost Wiener tap; =1: 4-sample segments only)
-HOLD = float(os.environ.get("LS_HOLD", "0"))                 # how often the taker raises out_hold
 EDGE_N = [0, 0]                                              # planes and units drawn so far
 
 
@@ -175,22 +174,9 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
                 else:
                     v |= rng.getrandbits(8 * PW) << (8 * PW * i)       # never a line of the picture: must not be used
             dut.bl_rd.value = v
-    async def holds():                                       # the taker's hold, raised and dropped at random; counts the lines that still come out
-        n = 0; on = 0
-        while True:
-            await RisingEdge(dut.clk); await Timer(1, "ns")
-            if on:
-                n += int(dut.out_valid.value); stats["hold_lines_max"] = max(stats["hold_lines_max"], n); stats["hold_clocks"] += 1
-                on -= 1
-                if not on:
-                    dut.out_hold.value = 0
-            elif rng_h.random() < HOLD:
-                dut.out_hold.value = 1; on = rng_h.choice([1, 2, 3, 5, 8, 13, 40]); n = 0
-    rng_h = random.Random(p + sb_lines)
-    hd = cocotb.start_soon(holds()) if HOLD else None
     mon = cocotb.start_soon(monitor()); st = cocotb.start_soon(stores())
     if kids is not None:
-        kids += [t for t in (mon, st, hd) if t]
+        kids += [t for t in (mon, st) if t]
     async def send_blocks(row0p, nb, last_b, first_b, blocks, wgap):
         """a band of the deblock stage's blocks through the converter: blocks(c, r) gives block (column c, row r)"""
         dut.wr_row0.value = row0p; dut.wr_n_blk.value = nb; dut.wr_last_band.value = int(last_b)
@@ -291,9 +277,6 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
                 seen[y][4 * c4 + k] += 1
         stats["lines"] += len(out)
     mon.cancel(); st.cancel()
-    if hd:
-        hd.cancel(); dut.out_hold.value = 0
-        assert stats["hold_lines_max"] <= 16, f"{stats['hold_lines_max']} lines after out_hold rose; fc_plane's OUT_SLACK is 16"
     missing = sum(1 for y in range(ch) for x in range(cw) if seen[y][x] != 1)
     assert missing == 0, f"{tag} plane {p} sb{sb_lines}: {missing} samples not sent out exactly once"
     stats["changed"] += sum(1 for y in range(ch) for x in range(cw) if post[p][y][x] != cdef[p][y][x])
@@ -310,7 +293,7 @@ async def cut_off(dut, args, rng, stats):
     for k in kids:
         if not k.done():
             k.cancel()
-    for s in ("in_valid", "band_start", "out_hold") + (("wr_valid", "wr_start") if hasattr(dut, "wr_valid") else ()):
+    for s in ("in_valid", "band_start") + (("wr_valid", "wr_start") if hasattr(dut, "wr_valid") else ()):
         getattr(dut, s).value = 0
     dut.rst.value = 1
     await ClockCycles(dut.clk, rng.choice([1, 1, 2, 5])); await Timer(2, "ns")
@@ -324,7 +307,7 @@ async def lr_stream_vs_model(dut):
     seed = os.environ.get("LS_SEED", "1"); rng = random.Random(int(seed))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("band_start", "in_valid", "in_line", "in_y", "row0", "pic_rows", "n_blk", "n_col", "first_band", "last_band", "bit_depth", "en", "plane",
-              "ssx", "ssy", "pl_w", "pl_h", "u_log2", "u_rows", "u_cols", "lrr_rec", "out_hold"):
+              "ssx", "ssy", "pl_w", "pl_h", "u_log2", "u_rows", "u_cols", "lrr_rec"):
         getattr(dut, s).value = 0
     for s in ("bl_rd",) if not hasattr(dut, "wr_valid") else ("wr_valid", "wr_blk", "wr_col", "wr_row", "wr_row0", "wr_start", "wr_n_blk", "wr_last_band"):
         getattr(dut, s).value = 0
@@ -332,7 +315,7 @@ async def lr_stream_vs_model(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
-    stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0, hold_clocks=0, hold_lines_max=0, resets=0, resets_in_sgr=0)
+    stats = dict(pictures=0, planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0, store_blocks=0, nogap_clocks=0, nogap_lines=0, resets=0, resets_in_sgr=0)
     for it in range(iters):
         hdr, state, dbl, cdef, fmt = make_picture(random.Random(f"shape {seed} {it}"), random.Random(f"samples {seed} {it}"), it)
         m = lrm.LoopRestoration(hdr, state, dbl, cdef)

@@ -8,16 +8,7 @@ read_verilog $::env(STA_NETLIST)
 link_design $::env(STA_TOP)
 set p $::env(STA_PERIOD)
 create_clock -name clk -period $p [get_ports clk]
-set has2x [expr {[llength [get_ports -quiet clk2x]] > 0}]
-if {$has2x} { create_clock -name clk2x -period [expr {$p / 2.0}] [get_ports clk2x] }
 set_clock_transition 0.05 [all_clocks]
-if {$has2x} {                                 ;# as synth/chip/sta.tcl: registers that load at the clk-aligned edge only
-    set f [open $::env(STA_EDGE_FLOPS)]; foreach n [split [read $f] "\n"] { if {$n ne ""} { set edge($n) 1 } }; close $f
-    set sel [list]
-    foreach c [all_registers -cells -clock clk2x] { if {[info exists edge([string map {\\ {}} [get_full_name $c]])]} { lappend sel $c } }
-    puts "clk-aligned clk2x flip-flops: [llength $sel] of [array size edge] found"
-    if {[llength $sel]} { set_multicycle_path -setup 2 -start -from $sel -to [get_clocks clk] }
-}
 # a name with [ ] is a pattern to get_pins: escaped once or twice, whichever this OpenSTA takes
 proc pin {n} {
     foreach m [list $n [string map {\[ \\\[ \] \\\]} $n] [string map {\[ \\\\\\\[ \] \\\\\\\]} $n]] {

@@ -13,7 +13,7 @@ module dec_top
     parameter int ITX_LANES = 4,             // transform engines: 4 (throughput) or 2 (K26 area, +2.6% cycles)
     parameter int ITX_UNROLL = 0,            // 1: the inverse transform's unrolled engine (recon_top ITX_UNROLL, K60-165)
     parameter int IP_LANES = 4,              // the intra predictor's pixel lanes, 4 or 8 (recon_top IP_LANES, K60-172)
-    parameter int FRAME_URAM = 0,             // 1: the frame buffers are on-chip double-pumped UltraRAM (rtl/frame_mem_uram.sv, needs clk2x / phase)
+    parameter int FRAME_URAM = 0,             // 1: the final picture in on-chip single-port memories (rtl/pic_ring.sv)
                                              // 0: plain whole-picture frame memories (rtl/frame_mem.sv). That form is the TEST HARNESS, kept on
                                              // purpose (2026-11-22): the big correctness suites (corpus_full_rtl, argon_features, dec_inter*)
                                              // run on it because it simulates fast. No card image builds it: the card is FRAME_URAM = 1 with
@@ -37,8 +37,6 @@ module dec_top
                                              //    docs/prediction-lookahead.md, K60-208)
 ) (
     input  logic              clk,
-    input  logic              clk2x,             // 2x clk, phase-aligned (FRAME_URAM = 1 only; tie low otherwise)
-    input  logic              phase,             // 1 at the mid-cycle clk2x edge, 0 at the clk-aligned one
     input  logic              rst,
     input  hdr_t              hdr,
     input  ihdr_t             ihdr,
@@ -405,7 +403,14 @@ module dec_top
     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_rd2_row, fc_rd2_col, fc_txr_row, fc_txr_col;
     logic [2:0][SBW-1:0] fc_cdr_row64, fc_cdr_col64, fc_lrr_row, fc_lrr_col;
     logic                fc_busy, fc_done;             // the chain as the sequencer's per-row stage
-    logic [1:0]          fo_we; logic [1:0][1:0] fo_plane; logic [1:0][FBX-1:0] fo_x; logic [1:0][FBY-1:0] fo_y; logic [1:0][4*PW-1:0] fo_d;   // its two writes into fb2
+    // its output: a line segment a plane, any of them in one clock, from the band's first line fc_y0 on
+    logic [2:0]            fc_out_valid;
+    logic [2:0][8*PW-1:0]  fc_out_line;
+    logic [2:0][1:0]       fc_out_n4;
+    logic [2:0][FCW-1:0]   fc_out_col;
+    logic signed [2:0][8:0] fc_out_y;
+    logic [2:0][FBY-1:0]   fc_y0;
+    logic                  ring_busy;                  // a segment on its way into fb2
     // The mode-info stores (mi_store, one a plane) are rings of 2^MI_ML2R 4x4 luma rows. The block FSM writes them, and it is
     // held like every write of reconstruction: hold_rs lets superblock row R start only when the chain has finished band
     // R - 2 (128-pixel superblocks) or R - 4 (64). The chain reads its band's rows and, for CDEF's skip flags, four rows above
@@ -467,17 +472,24 @@ module dec_top
                                                                            .we({fb4d_we, fb4c_we, w_rc_we || fb16_we}), .w_be({4'hF, fb4c_be, w_rc_be}), .w_plane({fb4c_plane, fb4c_plane, fb16_we ? fb16_plane : w_rc_pl}), .w_x({fb4d_x, fb4c_x, fb16_we ? fb16_x : w_rc_x}), .w_y({fb4c_y, fb4c_y, fb16_we ? fb16_y : w_rc_y}), .w_data({fb4d_wdata, fb4c_wdata, w_rc_d}),
                                                                            .h_plane, .h_x, .h_y, .h_rdata(h_rdata0), .h_rdata4(h_rdata40), .h_ok(h_ok0));
 `endif
-    // fb2 = the final picture: the chain's two write ports (fc_out); its two read ports are the row flush's (two groups
-    // a clock, K60-37), and the host port is served whenever the flush does not read
-    generate if (FRAME_URAM != 0) begin : g_fb2_uram
-        frame_mem_uram #(.FBX(FBX), .FBY(FBY), .FRAME_WIN(FRAME_WIN2), .SB128(SB128)) u_fb2 (.clk, .clk2x, .phase, .sb128(hdr.sb128),
-            .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata4(fl_rdata8),
-            .we(fo_we), .w_be({{4{fo_we[1]}}, {4{fo_we[0]}}}), .w_plane({fo_plane[1], fo_plane[0]}), .w_x({fo_x[1], fo_x[0]}), .w_y({fo_y[1], fo_y[0]}), .w_data({fo_d[1], fo_d[0]}),
-            .h_plane, .h_x, .h_y, .h_rdata(h_rdata2), .h_rdata4(h_rdata42), .h_ok(h_ok2));
+    // fb2 = the final picture: written by the chain, a segment a plane and clock, read by the row flush, eight samples a clock (K60-37)
+    generate if (FRAME_URAM != 0) begin : g_fb2_ring
+        // single-port memories (rtl/pic_ring.sv, K60-265); it has no host port (the decoder's host reads the picture from DRAM)
+        pic_ring #(.FBX(FBX), .FBY(FBY), .CW(FCW), .WIN(FRAME_WIN2), .SB128(SB128)) u_fb2 (.clk, .rst, .sb128(hdr.sb128),
+            .y0(fc_y0), .in_valid(fc_out_valid), .in_line(fc_out_line), .in_n4(fc_out_n4), .in_col(fc_out_col), .in_y(fc_out_y), .busy(ring_busy),
+            .rd_re(fl_re), .rd_plane(fl_plane), .rd_x(fl_x), .rd_y(fl_y), .rd_data(fl_rdata8));
+        assign h_rdata2 = '0; assign h_rdata42 = '0; assign h_ok2 = 1'b0;
     end else begin : g_fb2_model
-        frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(2), .NWR(2)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
-                                                                            .we(fo_we), .w_be({{4{fo_we[1]}}, {4{fo_we[0]}}}), .w_plane({fo_plane[1], fo_plane[0]}), .w_x({fo_x[1], fo_x[0]}),
-                                                                            .w_y({fo_y[1], fo_y[0]}), .w_data({fo_d[1], fo_d[0]}),
+        // whole picture, any format: a port for each of a segment's two groups
+        logic [5:0] mw; logic [5:0][1:0] mw_p; logic [5:0][FBX-1:0] mw_x; logic [5:0][FBY-1:0] mw_y; logic [5:0][4*PW-1:0] mw_d;
+        always_comb for (int p = 0; p < 3; p++) for (int g = 0; g < 2; g++) begin
+            mw[2*p + g] = fc_out_valid[p] && !rst && (g == 0 || fc_out_n4[p] == 2'd2); mw_p[2*p + g] = 2'(p);
+            mw_x[2*p + g] = FBX'({fc_out_col[p], 2'b00}) + FBX'(4 * g); mw_y[2*p + g] = fc_y0[p] + FBY'($signed(fc_out_y[p]));
+            mw_d[2*p + g] = fc_out_line[p][4*PW*g +: 4*PW];
+        end
+        assign ring_busy = 1'b0;
+        frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(2), .NWR(6)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
+                                                                            .we(mw), .w_be('1), .w_plane(mw_p), .w_x(mw_x), .w_y(mw_y), .w_data(mw_d),
                                                                             .h_plane, .h_x, .h_y, .h_rdata(h_rdata2), .h_rdata4(h_rdata42), .h_ok(h_ok2));
     end endgenerate
 `ifdef SYNTHESIS
@@ -676,24 +688,20 @@ module dec_top
     // ================================================================ the streaming filter chain
     // Band r = superblock row r, started by the sequencer's fc_go when row r is reconstructed. The chain reads the row's
     // 4x4 blocks from its row store (a mirror of reconstruction's writes), the mode info from three stores written
-    // alike (its planes read at the same time), and writes the final line segments into fb2 through fc_out. The band's
+    // alike (its planes read at the same time), and writes the final line segments into fb2. The band's
     // output ends 19 lines above the band's end, so row r - 1 is final when band r is done (rel_upto_c).
     logic [2:0]            fc_lf_on;
-    logic                  fcb_busy, fcb_done, fc_ovf, fo_busy, fo_ovf, fc_dn_l;
+    logic                  fcb_busy, fcb_done, fc_ovf, fc_dn_l;
     logic [2:0]            bk_hold;                          // reconstruction has the bank: the chain asks again
-    logic [2:0]            bk_re, rd2_skip, fc_out_valid, fc_out_hold;
+    logic [2:0]            bk_re, rd2_skip;
     logic [2:0][5:0]       bk_row;
-    logic [2:0][FCW-1:0]   bk_col, fc_out_col;
+    logic [2:0][FCW-1:0]   bk_col;
     logic [2:0][16*PW-1:0] bk_data;
     mi_lf_t [2:0]          fc_rd_info;
     logic [2:0][4:0]       fc_txr_sz;
     logic [2:0][3:0]       fc_cdr_val;
     lr_unit_t [2:0]        fc_lrr_rec;
-    logic [2:0][8*PW-1:0]  fc_out_line;
-    logic [2:0][1:0]       fc_out_n4;
-    logic signed [2:0][8:0] fc_out_y;
     logic [5:0]            fc_n_blk;
-    logic [2:0][FBY-1:0]   fc_y0;
     logic                  lf_frame_on;
     always_comb begin
         lf_frame_on = (lh.level[5:0] != 6'd0) || (lh.level[11:6] != 6'd0);                // 7.14.1
@@ -846,22 +854,19 @@ module dec_top
         .rd_row(fc_rd_row), .rd_col(fc_rd_col), .rd_info(fc_rd_info), .txr_row(fc_txr_row), .txr_col(fc_txr_col), .txr_sz(fc_txr_sz),
         .rd2_row(fc_rd2_row), .rd2_col(fc_rd2_col), .rd2_skip, .cdr_row64(fc_cdr_row64), .cdr_col64(fc_cdr_col64), .cdr_val(fc_cdr_val),
         .lrr_row(fc_lrr_row), .lrr_col(fc_lrr_col), .lrr_rec(fc_lrr_rec),
-        .out_hold(fc_out_hold), .out_valid(fc_out_valid), .out_line(fc_out_line), .out_n4(fc_out_n4), .out_col(fc_out_col), .out_y(fc_out_y));
-    fc_out #(.FBX(FBX), .FBY(FBY), .CW(FCW)) u_fo (.clk, .rst, .y0(fc_y0), .in_valid(fc_out_valid), .in_line(fc_out_line), .in_n4(fc_out_n4),
-        .in_col(fc_out_col), .in_y(fc_out_y), .out_hold(fc_out_hold), .busy(fo_busy), .err_ovf(fo_ovf),
-        .we(fo_we), .wplane(fo_plane), .wx(fo_x), .wy(fo_y), .wdata(fo_d));
+        .out_valid(fc_out_valid), .out_line(fc_out_line), .out_n4(fc_out_n4), .out_col(fc_out_col), .out_y(fc_out_y));
     // the stage is done for the sequencer when the band is and its last segments are in fb2
     always_ff @(posedge clk) begin
         fc_done <= 1'b0;
         if (rst || frame_start) fc_dn_l <= 1'b0;
         else begin
             if (fcb_done) fc_dn_l <= 1'b1;
-            if (fc_dn_l && !fo_busy) begin fc_dn_l <= 1'b0; fc_done <= 1'b1; end
+            if (fc_dn_l && !ring_busy) begin fc_dn_l <= 1'b0; fc_done <= 1'b1; end
         end
     end
-    assign fc_busy = fcb_busy || fc_dn_l || fo_busy;
+    assign fc_busy = fcb_busy || fc_dn_l || ring_busy;
 `ifndef SYNTHESIS
-    always_ff @(posedge clk) if (!rst && (fc_ovf || fo_ovf)) $error("[chain] a line was dropped at a FIFO (fc_ovf %0d fo_ovf %0d)", fc_ovf, fo_ovf);
+    always_ff @(posedge clk) if (!rst && fc_ovf) $error("[chain] a line was dropped at a FIFO");
 `endif
     // tile_done once the syntax is finished and the reconstruction stage has drained
     logic done_pend;
@@ -1021,11 +1026,24 @@ module dec_top
 `endif
 `ifndef SYNTHESIS
     // The sequencer's counts against what they stand for (AV1-22): a flush answers a released row, and a band is done
-    // only with its last segments out of fc_out's FIFOs (busy there does not see an entry on its way through one)
+    // only with its last segments on their way into fb2's memories
     // Between frames too: after a soft reset no flush answers (dec_host gives the row up, AV1-21; dec_host_bad_abort).
+    function automatic int fb2_row(input logic chroma, input logic [FBY-1:0] y);          // the superblock row of a plane's line
+        return 32'(y) >> (5 + 32'(!(chroma && hdr.ssy)) + 32'(hdr.sb128));
+    endfunction
     always_ff @(posedge clk) if (!rst && !frame_start) begin
         if (flush_done && flushed_cnt >= rel_next) $fatal(1, "dec_top: flush %0d done with %0d rows released", 32'(flushed_cnt) + 1, rel_next);
-        if (fc_done && u_fo.waiting) $fatal(1, "dec_top: band %0d done with a segment still in fc_out", fc_next);
+        if (fc_done && (ring_busy || (|fc_out_valid))) $fatal(1, "dec_top: band %0d done with a segment still on its way to fb2", fc_next);
+        // the three rules fb2's single port rests on (rtl/pic_ring.sv). (1) no write into a row released to the flush; (2) none into a slot
+        // whose last row has not left; (3) no read but of rows released and not yet reported flushed
+        for (int p = 0; p < 3; p++) if (fc_out_valid[p]) begin
+            if (fb2_row(p != 0, fc_y0[p] + FBY'($signed(fc_out_y[p]))) < 32'(rel_next))
+                $fatal(1, "dec_top: rule 1: the chain writes plane %0d line %0d, %0d rows are released", p, fc_y0[p] + FBY'($signed(fc_out_y[p])), rel_next);
+            if (FRAME_URAM != 0 && FRAME_WIN2 > 0 && fb2_row(p != 0, fc_y0[p] + FBY'($signed(fc_out_y[p]))) >= 32'(flushed_cnt) + FRAME_WIN2)
+                $fatal(1, "dec_top: rule 2: the chain writes plane %0d line %0d, only %0d rows have left", p, fc_y0[p] + FBY'($signed(fc_out_y[p])), flushed_cnt);
+        end
+        if (fl_re && (fb2_row(fl_plane != 2'd0, fl_y) < 32'(flushed_cnt) || fb2_row(fl_plane != 2'd0, fl_y) >= 32'(rel_next)))
+            $fatal(1, "dec_top: rule 3: the flush reads plane %0d line %0d, rows %0d to %0d are its own", fl_plane, fl_y, flushed_cnt, 32'(rel_next) - 1);
     end
 `endif
 endmodule

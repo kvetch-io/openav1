@@ -127,9 +127,9 @@ if [ -n "${mshape:-}" ]; then
 fi
 mkdir -p "$out"
 # the decoder's sources: the U200 build's list (fpga/u200/build.sh --sources) less the FPGA shell (fpga/u200/*: the
-# Verilog wrappers and the XPM-FIFO DDR bridge), plus the URAM288 stand-in and the sanity circuits (synth/chip/sanity.sv)
+# Verilog wrappers and the XPM-FIFO DDR bridge), plus the sanity circuits (synth/chip/sanity.sv)
 srcs=; for f in $("$root/fpga/u200/build.sh" --sources); do case "$f" in */fpga/u200/*) ;; *) srcs="$srcs $f";; esac; done
-srcs="$srcs $root/synth/chip/URAM288.sv $root/synth/chip/chip_ram_2rw.sv $root/synth/chip/sanity.sv"
+srcs="$srcs $root/synth/chip/sanity.sv"
 if [ "$target" = decoder ]; then
   top=dec_host
   # TPE=2 since 2026-12-25, as the card image since u250-k8b29m90-32dbc94; the runs before it have no TPE here and are
@@ -165,7 +165,7 @@ if [ "$from" = synth ]; then
   plug=$HOME/chip/build/chip_mems-$(sha1sum "$root/synth/chip/chip_mems.cc" | cut -c1-8).so
   if [ ! -f "$plug" ]; then
     mkdir -p "$(dirname "$plug")"
-    g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$plug" "$root/synth/chip/chip_mems.cc"
+    g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$plug.$$" "$root/synth/chip/chip_mems.cc" && mv "$plug.$$" "$plug"   # whole or not there: several runs start at once
   fi
   lflags=; for f in $ulibs; do lflags="$lflags -liberty $f"; done
   duflags=; for d in $dontuse; do duflags="$duflags -dont_use $d"; done
@@ -283,9 +283,8 @@ nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
 [ -f "$out/$nl" ] || { echo "chip_synth.sh: no $out/$nl to start --from $from" >&2; exit 1; }
 if [ "$from" != place ]; then
   echo "sta (OpenSTA) on $nl at $period ns"
-  python3 "$root/synth/chip/fm_edge_flops.py" "$out/$nl" "$out/clk2x_edge_flops.txt"
   dock "${mnt[@]}" -e STA_LIBS="$clibs /w/macros.lib" -e STA_NETLIST=/w/$nl -e STA_TOP="$top" -e STA_PERIOD="$period" -e STA_CLK_SLEW=$clkslew \
-    -e STA_WLM="$wlm" -e STA_EDGE_FLOPS=/w/clk2x_edge_flops.txt -e STA_OUT=/w -- sta -no_init -exit /s/sta.tcl > "$out/sta.log" 2>&1 \
+    -e STA_WLM="$wlm" -e STA_OUT=/w -- sta -no_init -exit /s/sta.tcl > "$out/sta.log" 2>&1 \
     || { echo "chip_synth.sh: OpenSTA failed, see $out/sta.log" >&2; exit 1; }
 fi
 if [ $place = 1 ]; then

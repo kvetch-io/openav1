@@ -230,7 +230,7 @@ The other maps of the census lie between these. With B in luma and A in chroma, 
 | kept from band to band | six lines of N + 6 samples and three source lines a column, `cy_mem`, as wide as the picture | the same |
 | stripe boundaries | `lr_bstore`, four lines of four boundaries | the same |
 | waiting for the next superblock | at a band's end only | after any segment column: the engine is empty there anyway |
-| `out_hold` | stops new lines, those inside come out | the same; now up to four lines are inside, and `OUT_SLACK` is 16 |
+| `out_hold` | stops new lines, those inside come out | the same; now up to four lines are inside, and `OUT_SLACK` is 16 (port and parameter gone since K60-284) |
 | block-copy frames | filters off | the last-band input that step E needs does not touch the engine |
 
 Keeping the two edge positions instead would save a fifth of the lanes' work in luma and a third in chroma. It needs about 12 kbit in luma (computed), and a special case at every unit's edge. Not proposed.

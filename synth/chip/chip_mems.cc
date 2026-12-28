@@ -4,7 +4,7 @@
 // 100-kbit array is counted as a memory (bits, ports) and never as flip-flops. Smaller arrays, and arrays with an
 // asynchronous read port (the FPGA's LUT RAM idiom, which no compiled SRAM offers), are left for memory_map
 // (flip-flops and muxes, counted as logic). One line per memory goes to the -report file:
-//   kind name module memid width depth bits rd_sync rd_async wr ports_detail
+//   kind name module memid width depth bits rd_sync rd_async wr rd_rst ports_detail one_port (1: read and write share the address)
 // The macro's pins, per read port i: R<i>_CLK R<i>_EN R<i>_A R<i>_Q (an asynchronous read port has R<i>_A and
 // R<i>_Q only), per write port j: W<j>_CLK W<j>_EN (one enable a bit) W<j>_A W<j>_D. Output-register resets of a
 // read port (ARST / SRST) are dropped and counted in the report (column rd_rst).
@@ -52,7 +52,7 @@ struct ChipMemsPass : public Pass {
 		std::ofstream rf;
 		if (!report.empty()) {
 			rf.open(report);
-			rf << "kind\tname\tmodule\tmemid\twidth\tdepth\tbits\trd_sync\trd_async\twr\trd_rst\tports\n";
+			rf << "kind\tname\tmodule\tmemid\twidth\tdepth\tbits\trd_sync\trd_async\twr\trd_rst\tports\tone_port\n";
 		}
 		int n = 0;
 		for (auto module : design->selected_modules()) {
@@ -69,6 +69,9 @@ struct ChipMemsPass : public Pass {
 				for (auto &wp : mem.wr_ports)
 					detail += stringf("W%dx%d", (int)wp.addr.size(), (int)wp.data.size()) + " ";
 				bool rom = mem.wr_ports.empty();
+				// a compiled memory with one port: its one read and one write share clock and address (rtl/sram_1rw.sv, K60-265)
+				bool one = mem.rd_ports.size() == 1 && mem.wr_ports.size() == 1 && rs == 1 && mem.rd_ports[0].clk == mem.wr_ports[0].clk &&
+					mem.rd_ports[0].addr == mem.wr_ports[0].addr;
 				// a macro only when every read port is synchronous: an asynchronous read (the FPGA's LUT RAM) is not
 				// what a compiled SRAM or ROM does, so such an array stays logic (flip-flops and read muxes, or the
 				// ROM's function as gates) at its full cost, and is listed apart ("flops-async" / "rom-logic")
@@ -78,7 +81,7 @@ struct ChipMemsPass : public Pass {
 				std::string kind = take ? (rom ? "ROM" : "SRAM") : rom ? "rom-logic" : (bits >= min_bits ? "flops-async" : "flops");
 				if (rf.is_open())
 					rf << kind << "\t" << name << "\t" << log_id(module) << "\t" << log_id(mem.memid) << "\t" << mem.width << "\t"
-					   << mem.size << "\t" << bits << "\t" << rs << "\t" << ra << "\t" << mem.wr_ports.size() << "\t" << rst << "\t" << detail << "\n";
+					   << mem.size << "\t" << bits << "\t" << rs << "\t" << ra << "\t" << mem.wr_ports.size() << "\t" << rst << "\t" << detail << "\t" << (one ? 1 : 0) << "\n";
 				log("  %s %s %s: %d x %d = %d bits, %d sync read, %d async read, %d write -> %s\n", log_id(module), log_id(mem.memid),
 				    kind.c_str(), mem.width, mem.size, bits, rs, ra, (int)mem.wr_ports.size(), name.c_str());
 				if (!take) continue;

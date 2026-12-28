@@ -1,7 +1,7 @@
 # Memories and cells after the memory work, on top of what the netlist has (macros.tsv, units.tsv). A state is applied over the one before it.
 # state	unit	matches module:array:width x depth (regular expression; + adds)	width	depth	count (0: gone)	ports (2: one read, one write; 4: two of each)	source
 s70	fb0	.*	0	0	0	0	docs/no-fb0.md step 5 (K60-245): reconstruction reads the row store. Design, step 2 of 5 built
-s70	fb2	.*	40	4096	144	2	10-bit samples (K60-247, decided). Ports: ASSUMED one read and one write at clk, see request R3; as built it is two and two at clk2x
+s70	fb2	.*	40	4096	144	2	10-bit samples (K60-247, decided). Ports: ASSUMED one read and one write at clk, see request R3; built since K60-265 with one port in all
 s70	mi_y	mi_store:lf_info_a:.*	27	131072	1	2	built, ~/chip/k242/mi-after-pl0-0/mems.tsv (K60-242)
 s70	mi_y	mi_store:lf_info_b:.*	1	131072	1	2	the same (g_luma.sk)
 s70	mi_y	mi_store:g_txp.*	5	8192	16	2	the same

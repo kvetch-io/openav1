@@ -146,8 +146,6 @@ module dec_host
     parameter int NBQ = 4                    // block records the reconstruction stage holds (dec_top NBQ, K60-208)
 ) (
     input  logic        clk,
-    input  logic        clk2x,
-    input  logic        phase,
     input  logic        aresetn,
     // AXI4-Lite slave (the block design wraps this in fpga/u200/dec_host_v.v, which carries the interface attributes)
     input  logic [11:0] s_axi_awaddr,
@@ -401,7 +399,7 @@ module dec_host
     logic [1727:0]  ref_planes;
     logic [255:0]   ref_dims, ref_scales;
     dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_dec (
-        .clk, .clk2x, .phase, .rst, .hdr, .ihdr, .rh, .lh, .ch,
+        .clk, .rst, .hdr, .ihdr, .rh, .lh, .ch,
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_grp, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_grp(sv_busy ? sv_rb_grp : def_grp), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
         .ld_start(start[6]), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err,

@@ -75,7 +75,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [u200-bringup.md](u200-bringup.md) | the U200 before it arrived | history; superseded by `bin/README.md` and the scripts in `fpga/u200/` |
 | [kv260-bringup.md](kv260-bringup.md) | the first board, Kria KV260 | history; its build flow is gone |
 | [picture-memory.md](picture-memory.md) | design of the picture windows | history; the window idea is in use, its filter buffers are gone |
-| [frame-memory.md](frame-memory.md) | the on-chip picture memory for the FPGA | partly history; `frame_mem_uram.sv` still follows it |
+| [frame-memory.md](frame-memory.md) | the on-chip picture memory for the FPGA | `pic_ring.sv` at the top, the rest is history |
 | [footprint.md](footprint.md) | FPGA resources a block, 2026-12-01 | history |
 
 ## Tests and results

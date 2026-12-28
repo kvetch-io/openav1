@@ -24,7 +24,7 @@ async def lr_poweron(dut):
     post = lrm.LoopRestoration(hdr, state, dbl, cdef).apply()
     p = rng.randrange(hdr.NumPlanes)
     for s in ("band_start", "in_valid", "in_line", "in_y", "row0", "pic_rows", "n_blk", "n_col", "first_band", "last_band", "en", "plane",
-              "ssx", "ssy", "pl_w", "pl_h", "u_log2", "u_rows", "u_cols", "lrr_rec", "out_hold", "bl_rd"):
+              "ssx", "ssy", "pl_w", "pl_h", "u_log2", "u_rows", "u_cols", "lrr_rec", "bl_rd"):
         getattr(dut, s).value = 0
     dut.bit_depth.value = hdr.BitDepth
     dut.rst.value = 1                                        # up before the first edge
@@ -39,7 +39,7 @@ async def lr_poweron(dut):
         await RisingEdge(dut.clk); await Timer(2, "ns")
     took = []
     stats = dict(planes=0, planes_off=0, lines=0, changed=0, stripes=0, odd_w=0, odd_h=0, end_below_stripe=0, units_n=0, units_w=0, units_s=0, unit_reads=0,
-                 store_blocks=0, nogap_clocks=0, nogap_lines=0, hold_clocks=0, hold_lines_max=0, resets=0, resets_in_sgr=0)
+                 store_blocks=0, nogap_clocks=0, nogap_lines=0, resets=0, resets_in_sgr=0)
     for again in range(2):
         t = cocotb.utils.get_sim_time("ns")
         await T.one_plane(dut, hdr, state, dbl, cdef, post, p, 64, random.Random(f"send {seed}"), f"start {seed}{' again' if again else ''} {fmt} {hdr.UpscaledWidth}x{hdr.FrameHeight}", stats)

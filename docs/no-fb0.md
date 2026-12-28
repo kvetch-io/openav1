@@ -434,7 +434,7 @@ proven only by the `dec_host` suites**, and they need the streams below.
   60 lines of `tools/nightly.sh` and the gate, and is left for later.
 - **The window's hold is gone.** For 64-line superblock rows it was `hold_rs` one clock later, for 128-line rows it was weaker. Block copies wait
   for their DRAM rows themselves (step 3). Counter 55 (`H_fb0_window`) keeps its index and reads 0.
-- **Removed:** `frame_mem_uram_w`, `frame_mem_uram_pc`, their two unit suites, `frame_mem_uram`'s plane classes. fb2 still needs `clk2x`.
+- **Removed:** `frame_mem_uram_w`, `frame_mem_uram_pc`, their two unit suites, `frame_mem_uram`'s plane classes. fb2 still needed `clk2x` (until K60-265; the clock went with K60-284).
 
 **Clocks** (measured, `dec_host` as the chip but for `FBX=10 FBY=10 TPE=1`, card-like memory). Before is 7922405; step 4 is 200e226; step 5 is a80e6cc.
 

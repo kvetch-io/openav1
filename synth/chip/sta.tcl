@@ -3,11 +3,7 @@
 # STA_WLM (a wire-load model of the library, or empty), STA_OUT (directory for the reports).
 # Ideal clocks (no skew, no clock-tree delay), every input arriving at the clock edge, every output due at the next:
 # the pre-layout view. Reported twice: gate delays with pin loads only (no wires: the optimistic bound), then, when
-# the library has one, with its wire-load model (files *_wlm.txt). clk2x (the frame memory's double-pumped clock on
-# the FPGA) is half the clk period when the design has it. clk -> clk2x paths are analysed at the clk2x period (no
-# multicycle exception) in path group clk2x, so 'half the period less the slack' is the path's delay. clk2x -> clk paths
-# are in group clk; those from the registers in STA_EDGE_FLOPS (synth/chip/fm_edge_flops.py: they load at the clk-aligned
-# edge only, WF-84) have the whole clk period, the others half of it.
+# the library has one, with its wire-load model (files *_wlm.txt).
 foreach l $::env(STA_LIBS) { read_liberty $l }
 # commands and reports in ns whatever the libraries' own unit (asap7's is ps)
 set_cmd_units -time ns -capacitance pF
@@ -15,30 +11,18 @@ read_verilog $::env(STA_NETLIST)
 link_design $::env(STA_TOP)
 set p $::env(STA_PERIOD)
 create_clock -name clk -period $p [get_ports clk]
-set has2x [expr {[llength [get_ports -quiet clk2x]] > 0}]
-if {$has2x} { create_clock -name clk2x -period [expr {$p / 2.0}] [get_ports clk2x] }
 # ideal clocks reach every flip-flop with this transition (a clock tree's leaf slew), not with the slew of one
 # input port driving all of them: on the decoder that put the setup lookup off the table (-2.0e37 ns, 2026-12-05)
 set_clock_transition $::env(STA_CLK_SLEW) [all_clocks]
 set ins [list]
 foreach port [all_inputs] {
     set n [get_full_name $port]
-    if {$n ne "clk" && $n ne "clk2x"} { lappend ins $port }
+    if {$n ne "clk"} { lappend ins $port }
 }
 set_input_delay 0 -clock clk $ins
 set_output_delay 0 -clock clk [all_outputs]
 source [file join [file dirname [info script]] tag_guard.tcl]
 tag_guard $::env(STA_TOP) $p $ins
-if {$has2x} {
-    set f [open $::env(STA_EDGE_FLOPS)]
-    foreach n [split [read $f] "\n"] { if {$n ne ""} { set edge($n) 1 } }
-    close $f
-    set sel [list]
-    foreach c [all_registers -cells -clock clk2x] { if {[info exists edge([string map {\\ {}} [get_full_name $c]])]} { lappend sel $c } }
-    puts "clk-aligned clk2x flip-flops: [llength $sel] of [array size edge] listed found"
-    if {[llength $sel] != [array size edge]} { puts "sta.tcl: some listed flip-flops are not in the netlist"; exit 1 }
-    if {[llength $sel]} { set_multicycle_path -setup 2 -start -from $sel -to [get_clocks clk] }
-}
 set out $::env(STA_OUT)
 proc reports {out sfx} {
     # the ten worst paths of each clock group, in full (cells, fanout, delays)

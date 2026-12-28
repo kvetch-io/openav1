@@ -14,6 +14,7 @@ TS_PIC_BERR=n: the first burst of the picture flush of the n-th frame decoded he
 it, the picture must be whole all the same (the slave took the bytes), and the next frame must show nothing.
 TS_FLUSH_SLOW=1: a run with a slow picture write channel (TS_AXI_HOLD=m_rf_axi_:w=..) and refused reads (FL_RDSTALL); it fails unless in every frame the
 filter chain waited for a row of fb2's ring and reads of the flush were refused, by the RTL's own counters.
+TS_NEED_RING=n: in at least n clocks the ring of the final picture (rtl/pic_ring.sv, one port a memory) was read by the flush and written by the chain.
 TS_RD_BERR=n[,m]: every reference read of these frames (counted as decoded here) is answered SLVERR, with the right data, and
 there is no soft reset after them: ERR bit 4 must be up at the end of each of them and 0 at the end of the frame behind (AV1-21).
 TS_SV_BERR=n: the last write of the n-th frame's CDF save is answered SLVERR; ERR bit 9 must be up at that frame's end and
@@ -34,7 +35,7 @@ import time
 from pathlib import Path
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge
 from cocotb.utils import get_sim_time
 FS_OFF = os.environ.get("TS_FS_OFF") == "1"
 CLK_NS = 10                                                  # Clock(dut.clk, 10, unit="ns") below
@@ -559,18 +560,6 @@ async def dec_host_inter_vs_model(dut):
         _pl = os.environ["TD_FBTRACE"]; cocotb.start_soon(TI.fb_trace(dut, dut.u_dec.u_rc, int(_pl) if _pl.isdigit() else None))
     if os.environ.get("TS_ILA_LOG"):
         cocotb.start_soon(ila_log(dut, os.environ["TS_ILA_LOG"]))
-    if hasattr(dut, "clk2x"):
-        cocotb.start_soon(Clock(dut.clk2x, 5, unit="ns").start())
-
-        async def phase_gen():
-            while True:
-                await cocotb.triggers.RisingEdge(dut.clk)
-                await Timer(2.5, "ns")
-                dut.phase.value = 1
-                await Timer(5, "ns")
-                dut.phase.value = 0
-        dut.phase.value = 0
-        cocotb.start_soon(phase_gen())
     ax = AxiLite(dut, dut.clk)
     # TS_AXI_STALL: the chance that the memory model holds an address or a beat back for a clock (0.2 as always; 0 is
     # the nearest to the card since rf_ddr_bridge, with TS_AXI_LAT / TS_AXI_OUT for its latency: tools/perf_compare.py)
@@ -830,6 +819,10 @@ async def dec_host_inter_vs_model(dut):
                 hold_fc = int(dut.u_dec.rate_hold_fc.value)              # before the next frame start clears it
                 layout = await flush_compare(ax, mem, th0, flush_base, planes, tag, stats, pic_bad=pic_bad, pre=pre, deblocked=frame["planes"],
                                              blocks=[b for dd in decs for b in dd.blocks], visible=not th0.allow_intrabc)
+                if "TS_NEED_RING" in os.environ:
+                    both = int(dut.u_dec.g_fb2_ring.u_fb2.n_both.value)
+                    print(f"TS_NEED_RING: {tag}: {both - stats.get('ring_both', 0)} clocks with a read and a write, super-resolution {th0.use_superres}, {th0.TileCols} tile columns", flush=True)
+                    stats["ring_both"] = both
                 if "TS_FLUSH_SLOW" in os.environ:
                     refused, held = int(dut.fl_rd_stalls.value), flush_w.holds - stats.get("w_held", 0)
                     stats["w_held"] = flush_w.holds
@@ -963,6 +956,10 @@ async def dec_host_inter_vs_model(dut):
     assert "TS_LATE_MIN" not in os.environ or stats["late_clocks"] > int(os.environ["TS_LATE_MIN"]) * stats["tiles"], f"late tile bytes, and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
     assert "TS_PIC_BERR" not in os.environ or (stats.get("pic_bad") == 1 and flush_w.bad_writes == 1), "TS_PIC_BERR: no picture write was answered with an error"
     assert "TS_FLUSH_SLOW" not in os.environ or stats.get("slow_frames"), "TS_FLUSH_SLOW: no frame was decoded here"
+    if "TS_NEED_RING" in os.environ:
+        ring = {k: int(getattr(dut.u_dec.g_fb2_ring.u_fb2, k).value) for k in ("n_rd", "n_wr", "n_both", "n_plane")}
+        dut._log.info(f"TS_NEED_RING: clocks with a read {ring['n_rd']}, a write {ring['n_wr']}, both {ring['n_both']}, both in one plane {ring['n_plane']}")
+        assert ring["n_both"] >= int(os.environ["TS_NEED_RING"]), f"TS_NEED_RING: only {ring['n_both']} clocks in which the ring of the final picture was read and written"
     assert os.environ.get("TS_NEED_HOLD") != "1" or stats.get("hold_clocks"), "TS_NEED_HOLD: no superblock was held by the window, the count of their events shows nothing"
     assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
     assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"

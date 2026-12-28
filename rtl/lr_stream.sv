@@ -77,7 +77,6 @@ module lr_stream
     output logic [SBW:0]    bl_k,
     output logic [CW-1:0]   bl_col,
     input  logic [32*PW-1:0]    bl_rd,
-    input  logic            out_hold,        // push no further line (the taker's room is short); lines already pushed still come out
     output logic            out_valid,
     output logic [8*PW-1:0]     out_line,        // out_n4 groups of four samples from bit 0
     output logic [1:0]      out_n4,
@@ -264,7 +263,7 @@ module lr_stream
             G_BPOST: is.v = 1'b1;
             default: ;
         endcase
-        g_stop = sg_w != 4'd0 || out_hold;   // the column waits for the engine or for the taker
+        g_stop = sg_w != 4'd0;   // the column waits for the engine
         if (g_stop) begin is.v = 1'b0; is.seed = 1'b0; is.rpl = 1'b0; end
         is_endc = is.v && g_lastl && ((gst == G_LINE && !g_haspost) || ((gst == G_REP || gst == G_BOT || gst == G_BPOST) && g_cnt == 2'd2));
         is.first = is.v && g_new && !is.rpl;
@@ -494,16 +493,16 @@ module lr_stream
         out_y = 9'((f_v ? f_tag.y : q6.y) - y0);
     end
 `ifndef SYNTHESIS
-    int n_sl, n_sc, n_sh;
+    int n_sl, n_sc;
     always_ff @(posedge clk) if (!rst) begin
         if (v_v && f_v) $fatal(1, "lr_stream: a Wiener and a self-guided line leave in the same clock");
         // [lr]: what the plane's self-guided units cost in a picture (K60-32)
-        if (band_start && first_band) begin n_sl <= 0; n_sc <= 0; n_sh <= 0; end
+        if (band_start && first_band) begin n_sl <= 0; n_sc <= 0; end
         else begin
             n_sl <= n_sl + 32'(fire_s);
-            if (g_sgr && act && (sg_busy || !(gst inside {G_IDLE, G_UNIT, G_UNIT2, G_DRAIN}))) if (out_hold) n_sh <= n_sh + 1; else n_sc <= n_sc + 1;
+            if (g_sgr && act && (sg_busy || !(gst inside {G_IDLE, G_UNIT, G_UNIT2, G_DRAIN}))) n_sc <= n_sc + 1;
         end
-        if (band_done && last_band && n_sl > 1000) $display("[lr] t=%0t plane %0d: %0d self-guided segment lines in %0d clocks, and %0d clocks held by the taker", $time, plane, n_sl, n_sc, n_sh);
+        if (band_done && last_band && n_sl > 1000) $display("[lr] t=%0t plane %0d: %0d self-guided segment lines in %0d clocks", $time, plane, n_sl, n_sc);
         if (f_v && !act) $fatal(1, "lr_stream: a self-guided line leaves after the band's end");
     end
 `endif

@@ -38,7 +38,7 @@ async def lr_rate(dut):
     rng = NoGaps(1)
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("band_start", "in_valid", "in_line", "in_y", "row0", "pic_rows", "n_blk", "n_col", "first_band", "last_band", "en", "plane", "ssx", "ssy",
-              "pl_w", "pl_h", "u_log2", "u_rows", "u_cols", "lrr_rec", "out_hold", "bl_rd"):
+              "pl_w", "pl_h", "u_log2", "u_rows", "u_cols", "lrr_rec", "bl_rd"):
         getattr(dut, s).value = 0
     dut.bit_depth.value = bd; dut.rst.value = 1
     await ClockCycles(dut.clk, 3)
