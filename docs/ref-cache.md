@@ -19,6 +19,10 @@ Clocks of a frame (the `[rate] ... frame:` line), simulated, product options, ev
   `tools/cache_replay.cpp` over the recorded requests. 8 KB: 0.61, 0.58, 0.62, 0.69. 32 KB: 0.42, 0.31, 0.49, 0.40. A fully associative one of 16 KB is within 0.01.
 - Cost a port (Nangate45, block alone): 24 k NAND2, 2,271 flip-flops, 138,240 bits of SRAM (512 x 256 single-port data, 112 x 64 tags 1R1W), 1.12 ns needed.
 
+- `REF_RING = 32` as well: frame 19 on the shared memory took 3,669,365 clocks, with this organisation as a what-if in the bench's memory (a hit costs 4
+  clocks), not with this RTL. The nearest figure at ring 16 is the RTL's 4,452,078, so about 0.8 M less, part of it the what-if's. The ring costs
+  8.2 k NAND2, 807 flip-flops and 32,768 bits a fetcher. Not decided; not needed for the limit on these frames.
+
 ## Stale data, and what shows it
 
 Memory under a line changes only between frames, so every frame start (`go_frame`) and every reset forget all lines. A failed beat forgets all lines
