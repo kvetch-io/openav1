@@ -4,7 +4,7 @@
 # Writes logs/nightly-<date>.txt with one line per suite and exits non-zero on any failure.
 # Two decoder forms are in here on purpose (2026-11-22): the dec_top suites (corpus, Argon features, dec_inter*) use the
 # plain whole-picture frame memory (FRAME_URAM = 0), a test harness that simulates fast and is never built for the card;
-# the dec_host suites use the card's form (UltraRAM windows, DDR areas), which the gate and the card runs check further.
+# the dec_host suites use the card's form (a ring of picture rows, DDR areas), which the gate and the card runs check further.
 # Usage: [NIGHTLY_ONLY=regex] tools/nightly.sh [tag]   (needs bootstrap.sh done and refout/ populated by tools/regress.sh once)
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -194,11 +194,8 @@ run lf_stream_short    OK_NEED=filtered:70000 TS_SEEDS=2,3,7,20,47 TS_W=192 TS_H
 run lf_stage_short     OK_NEED=filtered:12000 TS_SEEDS=2,3,7,20 TS_W=176 TS_H=136 python tb/runner.py lf_stage_tb_top test_lf_stage
 run lf_stage_unit      OK_NEED=filtered:25000 TS_SEEDS=2,3,7,20,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_stage_tb_top test_lf_stage   # mi_store + lf_feed + lf_edge + lf_stream vs lf_model: the deblock stage with nothing supplied but what the decoder has
 run cdef_dir_unit      OK_NEED=blocks:4000,var0:300 python tb/runner.py cdef_dir         # the CDEF direction search of the streaming chain vs cdef_model
-# the frame memories against a Python picture (tb/test_frame_mem_uram.py): the double-pumped UltraRAM
-# of the final picture, and the simulation model with its ports 16 samples wide (K60-139)
-run frame_mem_unit     FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=1 python tb/runner.py frame_mem_uram test_frame_mem_uram
-run frame_mem_chip     FM_CHIP=1 FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=1 python tb/runner.py frame_mem_uram test_frame_mem_uram   # the chip's memory: words of four samples (K60-247)
-run frame_mem_model    FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=3 python tb/runner.py frame_mem test_frame_mem_uram
+# the simulation's frame memory against a Python picture (tb/test_frame_mem.py), its ports 16 samples wide too (K60-139)
+run frame_mem_model    FBX=9 FBY=9 FM_ITERS=20000 FM_SEED=3 python tb/runner.py frame_mem test_frame_mem
 run cdef_stream_unit   OK_NEED=changed:90000,chroma_runs:8 TS_IVF="$PWD/streams/synth/natural_lf_cdef_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/streams/synth/synth_8bit.ivf" python tb/runner.py cdef_stream   # the streaming CDEF stage (luma) vs cdef_model, band by band
 run cdef_stream_inter  OK_NEED=changed:140000,skipped8:900 TS_CDEF_VEC="$PWD/tb/vectors/cdef_stream_inter" python tb/runner.py cdef_stream   # six inter frames of our own streams (tools/gen_filter_vectors.py): unfiltered blocks
 run cdef_stream_fmt    OK_NEED=changed:24000,chroma_runs:14,dark_frames:1 TS_SEEDS=3,23,228,43,299 TS_W=128 TS_H=96 python tb/runner.py cdef_stream   # generated 4:4:4 and 4:2:2 frames where CDEF changes the chroma planes (8 / 10 bit)
@@ -209,7 +206,12 @@ run cdef_str_unit      OK_NEED=pri0:10000,sec4:3000 python tb/runner.py cdef_str
 run cdef_row_unit      OK_NEED=changed:9000,pri0:75,sec0:500 python tb/runner.py cdef_row         # the CDEF line filter (8 lanes) of the streaming chain vs cdef_model
 run cdef_row_4         OK_NEED=changed:17000,pri0:80,sec0:500 CR_N=4 python tb/runner.py cdef_row   # the 4-lane build (4:2:0 chroma lines)
 run fc_rstore_unit     OK_NEED=wide_with_lane:180,rc_killed:5000 python tb/runner.py fc_rstore        # the chain's row store (block-organised mirror of reconstruction's writes) vs a plain picture: lane writes, the ring, three readers
-run fc_out_unit        OK_NEED=both_ports:26000,hold_clocks:28000,three_backlogs:3500 python tb/runner.py fc_out           # the chain's line segments into two frame-memory write ports vs a plain picture: every group once, the hold against overflow
+# the final picture's ring of single-port memories (rtl/pic_ring.sv, K60-265) under random writes and reads that keep its three rules: rows of 64 lines (512
+# wide), of 128, of 64 in slots of 128, the 4K size, a whole picture. _fatal: one clock that breaks the rules must end the simulation, in the RTL's own words
+for c in "64 FBX=9 FBY=10 SB128=0" "128 FBX=11 FBY=11 SB128=1" "64in128 FBX=10 FBY=10 SB128=1 PR_SB128=0" "4k FBX=12 FBY=12 SB128=1" "whole FBX=9 FBY=9 FRAME_WIN2=0"; do
+  run pic_ring_${c%% *} OK_NEED=reads:5000,both:4500,same_plane:3500,frames:4,clash:60 TS_PLUSARGS=+ring_clash_go TS_BUILD_TAG=pr_${c%% *} ${c#* } python tb/runner.py pic_ring
+done
+run pic_ring_fatal     RING_FATAL=1 PR_N=300 TS_BUILD_TAG=pr_fatal L=logs/pic-ring-fatal.txt bash -c 'python tb/runner.py pic_ring > $L 2>&1; rc=$?; grep -q "RING_FATAL: the clash comes now" $L && grep -q "read (line .*) and written (line .*) in one clock: one port is not enough" $L && ! grep -q "NO STOP" $L && [ $rc != 0 ] && echo "OK: {stopped: 1}"'
 run sr_stream_unit     OK_NEED=samples:250000,bypass:10 SR_BANDS=200 python tb/runner.py sr_stream   # super-resolution for the chain (line segments upscaled column by column) vs superres_model: every denominator, both segment widths, back-pressure
 run sr_stream_nl2      OK_NEED=samples:230000,bypass:10 SR_NL=2 SR_BANDS=200 SR_SEED=3 python tb/runner.py sr_stream   # the upscaler of the boundary lines: two samples a clock
 run fc_plane_sr        OK_NEED=sr_frames:8,by_lr:800,by_cdef:330 FC_SR=1 TS_SEEDS=3,5,7,403,11,13,41,42,218 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain on frames taken as super-resolution frames (a denominator and fresh restoration units drawn per frame)
@@ -301,7 +303,7 @@ run dec_top_small_unroll TS_NEED=palette:20,sb128:2,lossless:2 ITX_UNROLL=1 TS_S
 # IP_LANES = 8 (K60-172): the generated frames, and below the card's form on the generated one-frame streams and the
 # 10-bit stream, with the eight-lane intra predictor
 run dec_top_small_ip8  TS_NEED=palette:20,sb128:2,lossless:2 IP_LANES=8 TS_SEEDS=1,2,3,4,5,254,7,8,278,226,11,12,201 python tb/runner.py dec_top
-# generated one-frame streams through the card's configuration and host path (registers, sequencer, UltraRAM rings, row
+# generated one-frame streams through the card's configuration and host path (registers, sequencer, picture ring, row
 # flush; tb/test_dec_host_inter.py): seeds 7 / 17 / 20 have CDEF + LR, 8 neither, 17 is monochrome; 5 rows at 320 wrap the
 # rings; TS_RB: the working CDF store read back through the registers after the tile
 run dec_host_gen       TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,228,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
@@ -312,7 +314,6 @@ run dec_host_picberr   TS_PIC_BERR=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_
 # DRAM slower than reconstruction: the ring of fb2 fills, the chain waits for a row, and the flush's reads are refused in 5 of 16 clocks; the counters must show both (K60-263)
 run dec_host_flushslow TS_NEED=bd10:1,inter:1,deblock:4 TS_FLUSH_SLOW=1 FL_RDSTALL=5 TS_AXI_HOLD="m_rf_axi_:w=0.5/700" FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_IVF="$PWD/streams/inter/mf_tall_8bit.ivf,$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf" TS_FRAMES=0,1 python tb/runner.py dec_host test_dec_host_inter   # 8-bit samples, and 10-bit ones in 16
 run dec_host_flushslow_pk10 TS_NEED=bd10:1 PK10=1 TS_FLUSH_SLOW=1 FL_RDSTALL=5 TS_AXI_HOLD="m_rf_axi_:w=0.5/400" FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf" TS_FRAMES=0 python tb/runner.py dec_host test_dec_host_inter   # packed, 51 samples a beat
-run dec_host_flushslow_pk10_chip FM_CHIP=1 TS_PLUSARGS=+fm_poison TS_NEED=bd10:1 PK10=1 TS_FLUSH_SLOW=1 FL_RDSTALL=5 TS_AXI_HOLD="m_rf_axi_:w=0.5/400" FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf" TS_FRAMES=0 python tb/runner.py dec_host test_dec_host_inter   # the same with the chip's picture memory (synth/chip/chip_ram_2rw.sv): the same pictures and clocks (K60-247)
 run dec_host_fsberr    TS_FS_BERR=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_SEEDS=7,20,8 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
 run dec_host_svberr    TS_SV_BERR=0 TS_FRAMES=0,1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter   # a failed CDF save: ERR bit 9 goes with the next frame start and stays away (AV1-21)
 # the sideband far behind reconstruction (BUG-83): 128x640, large flat blocks and a few small moving ones, write responses 1 to 200
@@ -371,7 +372,6 @@ run dec_host_bd10_pk10 TS_NEED=bd10:2,restored:2,cdef:24,tx64:20 PK10=1 FBX=10 F
 run dec_host_inter_bd10_pk10 TS_NEED=bd10:8,inter:7,obmc:5 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_bd10_pk10_rate TS_NEED=bd10:8,inter:7,obmc:5 PK10=1 RCH2=1 HW8=2 TS_AXI_STALL=0 TS_AXI_LAT=32 TS_AXI_OUT=32 TS_AXI_RATE=1.16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_gen_pk10  TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,228,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter
-run dec_host_gen_pk10_chip FM_CHIP=1 TS_PLUSARGS=+fm_poison  TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_RB=1 TS_SEEDS=7,8,228,20 TS_W=128 TS_H=96 python tb/runner.py dec_host test_dec_host_inter   # the same with the chip's picture memory (synth/chip/chip_ram_2rw.sv): the same pictures and clocks (K60-247)
 # the options of one image together (batch 7, 2026-12-03): packed 10-bit, a read channel per fetcher and the unrolled
 # transform were each proven alone on their branches; this is the first run of all three in one decoder
 run dec_host_inter_bd10_pk10_rch2_unroll TS_NEED=bd10:11,inter:9,obmc:9,compound:31,wedge:8,diffwtd:4,distance:7 PK10=1 RCH2=1 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf,$ARGON/test1493.obu" python tb/runner.py dec_host test_dec_host_inter

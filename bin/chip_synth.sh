@@ -127,9 +127,11 @@ if [ -n "${mshape:-}" ]; then
 fi
 mkdir -p "$out"
 # the decoder's sources: the U200 build's list (fpga/u200/build.sh --sources) less the FPGA shell (fpga/u200/*: the
-# Verilog wrappers and the XPM-FIFO DDR bridge), plus the URAM288 stand-in and the sanity circuits (synth/chip/sanity.sv)
+# Verilog wrappers and the XPM-FIFO DDR bridge), plus the sanity circuits (synth/chip/sanity.sv)
 srcs=; for f in $("$root/fpga/u200/build.sh" --sources); do case "$f" in */fpga/u200/*) ;; *) srcs="$srcs $f";; esac; done
-srcs="$srcs $root/synth/chip/URAM288.sv $root/synth/chip/chip_ram_2rw.sv $root/synth/chip/sanity.sv"
+srcs="$srcs $root/synth/chip/sanity.sv"
+# the picture memory's stand-ins of commits before K60-265 (tools/chip_check.py lays this flow over an old checkout)
+for f in URAM288 chip_ram_2rw; do [ ! -f "$root/synth/chip/$f.sv" ] || srcs="$srcs $root/synth/chip/$f.sv"; done
 if [ "$target" = decoder ]; then
   top=dec_host
   # TPE=2 since 2026-12-25, as the card image since u250-k8b29m90-32dbc94; the runs before it have no TPE here and are

@@ -85,7 +85,7 @@ def main():
         for p in ps:
             widths.update([p[2], p[3]])
         if model.startswith('shape:'):
-            c2q, setup, area = shape_model(int(r[4]), int(r[5]), detail, float(model[6:]))
+            c2q, setup, area = shape_model(int(r[4]), int(r[5]), 'R' if r[12:13] == ['1'] else detail, float(model[6:]))   # one_port: a macro with one port
         else:
             c2q, setup, area = float(model), setup_flat, 0
         cells.append((name, ps, round(c2q, 4), round(setup, 4), round(area)))

@@ -66,8 +66,8 @@ def elaborate(wt, tree):
     src = subprocess.run([os.path.join(wt, 'fpga', 'u200', 'build.sh'), '--sources'], check=True, capture_output=True,
                          text=True).stdout.split()
     src = [f for f in src if os.path.dirname(f).endswith('/rtl')]           # not the FPGA shell and Vivado's stand-ins
-    src.append(os.path.join(ROOT, 'synth', 'chip', 'URAM288.sv'))           # as bin/chip_synth.sh
-    src.append(os.path.join(ROOT, 'synth', 'chip', 'chip_ram_2rw.sv'))
+    # the picture memory's stand-ins of commits before K60-265, from the checkout that has them
+    src += [f for f in (os.path.join(wt, 'synth', 'chip', n) for n in ('URAM288.sv', 'chip_ram_2rw.sv')) if os.path.exists(f)]
     tmpd = tempfile.mkdtemp(prefix='elab-', dir=CACHE); raw = os.path.join(tmpd, 'dec_host.json')
     cmd = ['verilator', '--json-only', '--json-only-output', raw, '--Mdir', tmpd, '-Wno-fatal', '-Wno-lint',
            '-DSYNTHESIS', '-DCHIP', '-UVERILATOR', f'-I{wt}/rtl', '--top-module', 'dec_host', *['-G' + p for p in cfg], *src]
