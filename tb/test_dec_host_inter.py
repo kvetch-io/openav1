@@ -653,7 +653,7 @@ async def dec_host_inter_vs_model(dut):
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
     needs = ibc_needs()
     need = features.Need()
-    fs_held, fs_before, hits_before, ibc_before = [0], 0, 0, 0
+    fs_held, fs_before, hits_before, fold_before, ibc_before = [0], 0, 0, 0, 0
     cocotb.start_soon(high_clocks(dut.u_dec.fs_hold, fs_held))
     forks, kids, child = dram_forks(), {}, None
     assert not forks or (dram and set(forks) == frames_sel and os.environ.get("TS_DRAM_FORK_DIR")), "TS_DRAM_FORK wants TS_DRAM, TS_DRAM_FORK_DIR and the same frames in TS_FRAMES"
@@ -906,6 +906,7 @@ async def dec_host_inter_vs_model(dut):
                 need.note(name, "wait_band", in_sb - n_sb); need.note(name, "wait_palslot", in_hold - sum(any(b["pal"]) for x in decs for b in x.blocks))
                 need.note(name, "wait_state", fs_held[0] - fs_before); fs_before = fs_held[0]
                 need.note(name, "cache_hits", AxiMem.cache_hits - hits_before); hits_before = AxiMem.cache_hits
+                need.note(name, "fold_hits", AxiMem.fold_hits - fold_before); fold_before = AxiMem.fold_hits
                 w_ibc = int(dut.u_dec.u_rc.ib_st[8].value)
                 need.note(name, "wait_ibc", w_ibc - (ibc_before if NO_RST else 0)); ibc_before = w_ibc
                 ibc_census(decs, ibc)                        # flush_compare has read ERR as 0 behind them

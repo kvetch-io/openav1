@@ -5,7 +5,7 @@ Every handshake stalls at random, and what a channel shows without its valid is 
 with the right data and last; until something fails the misses are exactly those of a model of the organisation (folded index, tree pseudo
 LRU); an address on offer to the memory stands until it is taken. A third of the epochs has failed beats inside bursts (random data with
 rresp 1, 2 or 3): the beat is handed on with its rresp, a hit behind it answers SLVERR, and a line asked for after it is read from memory again,
-the failed one and all others, until the next clear. The addresses are blocks of a few pictures, some again from the epoch before (a line kept through
+the failed one and all others, until the next clear. Each clear and reset picks one of the two indexes (fold), which is noise between them. The addresses are blocks of a few pictures, some again from the epoch before (a line kept through
 a clear or a reset would hit), and lines that share a set and differ in one bit of the tag. With nothing in the way a line leaves every clock, hits
 and misses alike up to a latency of 50; at 300 the queue fills up. Bursts of up to 256 lines."""
 import collections
@@ -22,21 +22,27 @@ class Model:
     def __init__(self, kb, ways):
         self.ways, self.sb = ways, (kb * 16 // ways).bit_length() - 1
         self.pl = [[0] * ways for _ in range(1 << self.sb)]
-        self.clear()
+        self.clear(0)
 
-    def clear(self):
+    def clear(self, mode):
+        self.mode = mode                                     # which of the two indexes holds until the next clear
         self.t = [[None] * self.ways for _ in range(1 << self.sb)]
 
-    def fold(self, a):
-        return (a >> 14 ^ a >> 14 + self.sb ^ a >> 14 + 2 * self.sb) & (1 << self.sb) - 1
-
     def set_of(self, a):
-        return (a & (1 << self.sb) - 1) ^ self.fold(a)
+        shifts = (5, 2 * self.sb, 3 * self.sb, 4 * self.sb) if self.mode else (14, 14 + self.sb, 14 + 2 * self.sb)
+        x = a
+        for n in shifts:
+            x ^= a >> n
+        return x & (1 << self.sb) - 1
 
     def twin(self, a, k):
         """The line of a's set whose tag differs in bit k."""
         b = a ^ 1 << self.sb + k
-        return b & ~((1 << self.sb) - 1) | self.set_of(a) ^ self.fold(b >> self.sb << self.sb)
+        b = b >> self.sb << self.sb
+        t = low = self.set_of(a) ^ self.set_of(b)            # what the low bits must bring to the set: themselves, and folded their own upper ones
+        while self.mode and low ^ low >> 5 != t:
+            low = t ^ low >> 5
+        return b | low
 
     def look(self, a):
         s = self.set_of(a)
@@ -77,6 +83,7 @@ async def fuzz(dut):
         getattr(dut, s).value = 0
     dut.rst.value = 1
     for _ in range(3):
+        dut.fold.value = 0
         await RisingEdge(dut.clk)
     await Timer(1, "ns")
     dut.rst.value = 0
@@ -134,6 +141,7 @@ async def fuzz(dut):
             dut.s_arlen.value = s_off[1] - 1 if s_off else rng.getrandbits(8)
             ardy = rng.random() < P[1]
             dut.m_arready.value = ardy
+            dut.fold.value = rng.getrandbits(1)
             if beat is None and mem and mem[0][0] <= cyc and rng.random() < P[2]:
                 a = mem.popleft()[1]
                 bad = rng.random() < p_err
@@ -206,6 +214,7 @@ async def fuzz(dut):
             assert most >= 60, f"only {most} lines were on their way at once"
         c["deep"] += bool(deep)
         # ---- the end: a reset in the middle of it all, or a clear with nothing on its way
+        mode = rng.getrandbits(1); dut.fold.value = mode
         for s in ("s_arvalid", "m_rvalid"):
             getattr(dut, s).value = 0
         if quits is not None:
@@ -231,7 +240,8 @@ async def fuzz(dut):
             await Timer(1, "ns")
             dut.clear.value = 0
             c["clears"] += 1
+        dut.fold.value = 1 - mode
         ver += 1
-        m.clear()
-    assert min(c[k] for k in ("hits", "misses", "hits refused", "failed", "beat waits", "reset with reads out", "clears", "fast", "deep")) > 0, c
+        m.clear(mode); c["folded"] += mode
+    assert min(c[k] for k in ("hits", "misses", "hits refused", "failed", "beat waits", "reset with reads out", "clears", "fast", "deep", "folded")) > 0, c
     dut._log.info("OK: {ref_cache: %d KB, %d ways, %s}" % (kb, ways, ", ".join(f"{v} {k}" for k, v in c.items())))

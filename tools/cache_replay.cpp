@@ -3,8 +3,8 @@
 //   cache_replay hits <dir> [key=value ..]    counts alone, in the order each fetcher asks (exact: a look-up decides at the request, so
 //                                             the memory's timing cannot change it)
 //   cache_replay time <dir> [key=value ..]    the fetchers, the caches and one DRAM in clocks: the frame's length against the recorded one's
-// Keys: kb (a port), ways (0 = fully associative), repl lru|plru|fifo|rand|nru, idx mod|xor|xor3|hi<n>|ad<n>|ro<n> (line bits from n on folded in; mod: none), line (bytes), stride (re-lay the pictures with
-// rows that many bytes apart; 0 = as recorded), base (<seed>: every plane at a random place), part (1: the recording is not finished), mem today|lp5|lp4x|shared|<lat clocks>, ring, tagp (1: a miss takes the tag memory another clock), lh (clocks a
+// Keys: kb (a port), ways (0 = fully associative), repl lru|plru|fifo|rand|nru, idx mod|xor|xor3|hi<n>|ad<n>|ro<n>|x<n>_<n>.. (each >> n folded in; the RTL: hi14, fold = 1 x5_12_18_24) (line bits from n on folded in; mod: none), line (bytes), stride (re-lay the pictures with
+// rows that many bytes apart; 0 = as recorded), cstride (chroma rows so far apart; without it half of stride), place=host (the planes one behind the other, a picture each 16 MB, as a host lays them; the recordings have 512 MB between planes), base (<seed>: every plane at a random place), part (1: the recording is not finished), mem today|lp5|lp4x|shared|<lat clocks>, ring, tagp (1: a miss takes the tag memory another clock), lh (clocks a
 // look-up and a hit take), len (the recorded frame's clocks), rel (how a writer's wait is carried over), acc.
 #include <cstdio>
 #include <cstdlib>
@@ -61,7 +61,13 @@ static Port load(const string& pat) {
 
 // Pictures laid out again with another distance between rows: the plane's own base stays (planes are far enough apart for strides below 8192)
 static void relay(Port& p, u64 stride) {
-    for (auto& r : p.rows) { Req& q = p.reqs[r.req]; u64 o = r.addr - q.base; u64 st = q.stride; bool chroma = st < 3000; u64 ns = chroma ? stride / 2 : stride; r.addr = q.base + (o / st) * ns + o % st; }
+    for (auto& r : p.rows) { Req& q = p.reqs[r.req]; u64 o = r.addr - q.base; u64 st = q.stride; bool chroma = st < 3000; u64 ns = chroma ? (ki("cstride", 0) ? ki("cstride", 0) : stride / 2) : stride; r.addr = q.base + (o / st) * ns + o % st; }
+}
+
+// Planes behind each other: base number 8 + 3 j is a picture's luma (512 MB between bases), its chroma planes follow
+static void behind(Port* p) {
+    u64 lu = ki("stride", 4992), ch = ki("cstride", ki("stride", 0) ? ki("stride", 0) / 2 : 2624), pic = (lu * 2160 + 2 * ch * 1080 + (1 << 24) - 1) >> 24 << 24;
+    for (int k = 0; k < 2; k++) for (auto& r : p[k].rows) { u64 b = p[k].reqs[r.req].base, n = (b >> 29) - 8, w = n % 3; r.addr += 0x100000000ull + n / 3 * pic + (w ? lu * 2160 + (w - 1) * ch * 1080 : 0) - b; }
 }
 
 // Every plane at another place: a random multiple of 4 KB below 64 MB added to each base
@@ -91,6 +97,7 @@ struct Cache {                                               // one a port; look
         if (idx.substr(0, 2) == "hi") { int n = atoi(idx.c_str() + 2); return (L ^ (L >> n) ^ (L >> (n + sb)) ^ (L >> (n + 2 * sb))) & (sets - 1); }
         if (idx.substr(0, 2) == "ad") { int n = atoi(idx.c_str() + 2); return (L + (L >> n) * 5) & (sets - 1); }   // the picture's megabyte moves the sets
         if (idx.substr(0, 2) == "ro") { int n = atoi(idx.c_str() + 2); return (L + (L >> n)) & (sets - 1); }
+        if (idx[0] == 'x' && isdigit(idx[1])) { u64 x = L; for (const char* c = idx.c_str(); c; c = strchr(c + 1, '_')) x ^= L >> atoi(c + 1); return x & (sets - 1); }
         if (idx == "xor") return (L ^ (L >> sb)) & (sets - 1);
         return (L ^ (L >> sb) ^ (L >> 2 * sb)) & (sets - 1);
     }
@@ -222,6 +229,7 @@ int main(int argc, char** argv) {
     swap(P[0], P[1]);                                        // 0: reconstruction's own fetcher (luma), 1: the chroma lane's
     int kb = ki("kb", 0), ways = ki("ways", 4), line = ki("line", 64); string repl = ks("repl", "lru"), idx = ks("idx", "mod");
     if (ki("stride", 0)) for (auto& p : P) relay(p, ki("stride", 0));
+    if (ks("place", "") == string("host")) behind(P);
     if (ki("base", 0)) rebase(P, ki("base", 0));
     Cache C[2]; for (auto& c : C) if (kb) c.init(kb, ways, line, repl, idx);
     string tag; for (int i = 3; i < argc; i++) tag += string(argv[i]) + " ";

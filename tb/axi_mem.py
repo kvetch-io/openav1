@@ -133,6 +133,7 @@ class ReadRate:
 
 
 class AxiMem:
+    fold_hits = 0                                            # of these, with the caches' second index
     cache_hits = 0                                           # lines the reference caches delivered and watch_cache found right
     import os as _os
     fill = int(_os.environ.get("TS_MEM_FILL", "0"), 0) & 0xFF   # unwritten bytes read as this (TS_MEM_FILL=0x5a: poison, 2026-10-31)
@@ -458,7 +459,7 @@ class AxiMem:
                 if now is None:
                     now = sum(self._get(a + b) << (8 * b) for b in range(64))
                 assert d == now, f"ref_cache: stale line at 0x{a:x} ({self.p}, hit {n}): {d:0128x}, memory has {now:0128x}"
-                n += 1; AxiMem.cache_hits += 1
+                n += 1; AxiMem.cache_hits += 1; AxiMem.fold_hits += int(sh.fold_q.value)
                 await Timer(1, "ps")
                 sh.seen.value = n
                 await RisingEdge(self.clk)

@@ -3,7 +3,7 @@
 // answered with OKAY until the next clear or reset: checked here, since the bench's failed beats can carry the right data. Counts at the end.
 module ref_cache_shadow #(parameter int QD = 6) (
     input logic clk, input logic rst, input logic clear, input logic v2, input logic h2, input logic [33:0] l2, input logic pop, input logic hd_hit, input logic [511:0] s_rdata,
-    input logic s_rvalid, input logic [1:0] s_rresp, input logic bad
+    input logic s_rvalid, input logic [1:0] s_rresp, input logic bad, input logic fold_q
 );
     logic [33:0] q [$];
     logic hit_v; logic [39:0] hit_a; logic [511:0] hit_d;
@@ -30,4 +30,4 @@ module ref_cache_shadow #(parameter int QD = 6) (
     end
     final $display("[ref_cache] %m: %0d lines looked up, %0d hits, %0d of them compared with memory, %0d frame starts, %0d failed beats, %0d hits after one", looks, hits, seen, clears, bads, sick_hits);
 endmodule
-bind ref_cache ref_cache_shadow #(.QD(QD)) u_shadow (.clk, .rst, .clear, .v2, .h2, .l2, .pop, .hd_hit(hd.hit), .s_rdata, .s_rvalid, .s_rresp, .bad);
+bind ref_cache ref_cache_shadow #(.QD(QD)) u_shadow (.clk, .rst, .clear, .v2, .h2, .l2, .pop, .hd_hit(hd.hit), .s_rdata, .s_rvalid, .s_rresp, .bad, .fold_q);

@@ -43,7 +43,7 @@ def ref_planes_of(hdr, planes):
     return srm.upscale(hdr, planes)
 
 
-from host_regs import packed, pack_row, PK_SAMPLES   # noqa: E402  packed 10-bit pictures (docs/packed-ref.md): one definition, the host's
+from host_regs import packed, pack_row, PK_SAMPLES, STRIDE_MULT   # noqa: E402  packed 10-bit pictures (docs/packed-ref.md): one definition, the host's
 
 
 def plane_geometry(hdr, planes):
@@ -53,7 +53,8 @@ def plane_geometry(hdr, planes):
     out = []
     for p in range(hdr.NumPlanes):
         w, h = len(planes[p][0]), len(planes[p])
-        out.append((w, h, -(-w // PK_SAMPLES) * 64 if packed(hdr) else ((w * bps + 7) // 8) * 8))
+        stride = -(-w // PK_SAMPLES) * 64 if packed(hdr) else ((w * bps + 7) // 8) * 8
+        out.append((w, h, stride + (-stride % STRIDE_MULT if STRIDE_MULT else 0)))
     return out
 
 

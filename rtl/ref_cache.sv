@@ -14,8 +14,11 @@
 // A failed beat (rresp not OKAY) is handed on as it is and from then on the cache is `sick`: every line is forgotten, nothing hits until the
 // next clear, and hits already in the queue (they may be on the failed line) answer SLVERR. The frame is lost by then anyway: mem_err holds.
 //
-// The set is the line address with the bits above a megabyte folded in. Rows lie as in the picture, so a block's rows spread over the sets at the
-// strides the host chooses (64 modulo 256, STRIDE_ROT); at a stride that is a multiple of 1 KB they would not. Figures: tools/cache_replay.cpp.
+// The set has two forms, since no one fold of the address was good at every distance between a picture's rows (docs/ref-cache.md). fold = 0, for the
+// strides the host chooses (64 modulo 256, STRIDE_ROT): the line address as it is, so that a block's rows spread over the sets, with the bits above a
+// megabyte folded in. fold = 1, for strides that are multiples of 512 bytes, where the low bits repeat after a few rows: the bits above them folded in
+// as well. `clear` and rst take fold over: it must hold while lines are valid, or two lines of one tag meet in a set. In either form the tag and
+// the set give the line back (its low bits come from the set by XOR, highest first), so the tag needs none of the bits below it.
 module ref_cache #(
     parameter int KB = 16,
     parameter int WAYS = 4,
@@ -24,6 +27,7 @@ module ref_cache #(
     input  logic         clk,
     input  logic         rst,
     input  logic         clear,                              // a frame starts: forget every line. Nothing is on its way then
+    input  logic         fold,                               // the rows of this frame's pictures are a multiple of 512 bytes apart: taken at clear and rst
     // the reference fetch: takes every beat
     input  logic [39:0]  s_araddr,
     input  logic [7:0]   s_arlen,
@@ -48,8 +52,10 @@ module ref_cache #(
     localparam int TW = LW - SB, WB = $clog2(WAYS);
     initial if (KB * 16 != WAYS << SB || WAYS != 1 << WB || WAYS < 2 || SB > 14 || QD > 6) $error("ref_cache: KB %0d, WAYS %0d, QD %0d", KB, WAYS, QD);
     typedef logic [LW-1:0] line_t;
-    function automatic logic [SB-1:0] set_of(input line_t l);
-        return l[SB-1:0] ^ SB'(l >> 14) ^ SB'(l >> (14 + SB)) ^ SB'(l >> (14 + 2 * SB));
+    logic fold_q;
+    always_ff @(posedge clk) if (rst || clear) fold_q <= fold;
+    function automatic logic [SB-1:0] set_of(input line_t l, input logic f);
+        return l[SB-1:0] ^ (f ? SB'(l >> 5) ^ SB'(l >> (2 * SB)) ^ SB'(l >> (3 * SB)) ^ SB'(l >> (4 * SB)) : SB'(l >> 14) ^ SB'(l >> (14 + SB)) ^ SB'(l >> (14 + 2 * SB)));
     endfunction
 
     // ---------------------------------------------------------------- bursts into lines
@@ -73,7 +79,7 @@ module ref_cache #(
     logic [WAYS*TW-1:0] tw_d, t_q, t1, byp_d;
     logic               byp;
     (* ram_style = "distributed" *) logic [WAYS*TW-1:0] tmem [1 << SB];
-    assign s0 = set_of(b_line);
+    assign s0 = set_of(b_line, fold_q);
     always_ff @(posedge clk) begin
         if (tw_en) tmem[tw_set] <= tw_d;
         if (go0) begin

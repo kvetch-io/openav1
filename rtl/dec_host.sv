@@ -274,6 +274,7 @@ module dec_host
     axi_rd_guard u_rg_ls (.clk, .aresetn, .quit(ctrl[0]), .drain(ls_drain), .e_araddr(lx_araddr), .e_arlen(lx_arlen), .e_arvalid(lx_arvalid), .e_arready(lx_arready), .e_rvalid(lx_rvalid), .e_rready(1'b1),
         .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid), .m_rready());
     logic        go_frame;                                   // a frame starts (below)
+    logic [1:0]  rc_fold;                                    // the caches' index: the picture's luma, chroma rows are a multiple of 512 bytes apart (below)
     // the decoder's side of the two reference fetches (d_*): straight to the guard, or through a cache each. The decoder takes every beat
     logic [39:0]  d_rf_araddr, d_rf2_araddr;
     logic [7:0]   d_rf_arlen, d_rf2_arlen;
@@ -283,10 +284,10 @@ module dec_host
     logic         rf_rready, rf2_rready, g_rf_rready, g_rf2_rready;       // what the guard is told, what it tells the bus
     generate if (REF_CACHE != 0) begin : g_rcache
         if (RCH2 == 0) begin : g_no $error("dec_host: REF_CACHE needs RCH2 = 1 (rf_axi_mux takes every beat)"); end
-        ref_cache #(.KB(REF_CACHE)) u_rf (.clk, .rst, .clear(go_frame), .s_araddr(d_rf_araddr), .s_arlen(d_rf_arlen), .s_arvalid(d_rf_arvalid), .s_arready(d_rf_arready),
+        ref_cache #(.KB(REF_CACHE)) u_rf (.clk, .rst, .clear(go_frame), .fold(rc_fold[0]), .s_araddr(d_rf_araddr), .s_arlen(d_rf_arlen), .s_arvalid(d_rf_arvalid), .s_arready(d_rf_arready),
             .s_rdata(d_rf_rdata), .s_rresp(d_rf_rresp), .s_rlast(d_rf_rlast), .s_rvalid(d_rf_rvalid),
             .m_araddr(rf_araddr), .m_arlen(rf_arlen), .m_arvalid(rf_arvalid), .m_arready(rf_arready), .m_rdata(m_rf_axi_rdata), .m_rresp(m_rf_axi_rresp), .m_rvalid(rf_rvalid), .m_rready(rf_rready));
-        ref_cache #(.KB(REF_CACHE)) u_rf2 (.clk, .rst, .clear(go_frame), .s_araddr(d_rf2_araddr), .s_arlen(d_rf2_arlen), .s_arvalid(d_rf2_arvalid), .s_arready(d_rf2_arready),
+        ref_cache #(.KB(REF_CACHE)) u_rf2 (.clk, .rst, .clear(go_frame), .fold(rc_fold[1]), .s_araddr(d_rf2_araddr), .s_arlen(d_rf2_arlen), .s_arvalid(d_rf2_arvalid), .s_arready(d_rf2_arready),
             .s_rdata(d_rf2_rdata), .s_rresp(d_rf2_rresp), .s_rlast(d_rf2_rlast), .s_rvalid(d_rf2_rvalid),
             .m_araddr(rf2_araddr), .m_arlen(rf2_arlen), .m_arvalid(rf2_arvalid), .m_arready(rf2_arready), .m_rdata(m_rf2_axi_rdata), .m_rresp(m_rf2_axi_rresp), .m_rvalid(rf2_rvalid), .m_rready(rf2_rready));
         assign m_rf_axi_rready = g_rf_rready;
@@ -489,6 +490,8 @@ module dec_host
     logic [39:0]    dma_base [3];
     logic [31:0]    dma_stride [3];
     always_comb for (int p = 0; p < 3; p++) cur_planes[72 * p +: 72] = {dma_stride[p], dma_base[p]};   // the picture being decoded: intra block copy
+    // the strides of the picture being decoded stand for its references': the host has one rule for all. Were they not, only hits would be lost
+    always_comb for (int p = 0; p < 2; p++) rc_fold[p] = dma_stride[p][8:0] == '0;
     logic [15:0]    dma_w [3], dma_h [3];
     logic [31:0]    dma_beats;
     // The flush itself is rtl/pic_flush.sv (K60-263): it reads the final-picture memory eight samples a clock and writes 64-byte beats

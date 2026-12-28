@@ -51,6 +51,7 @@ MEASURED = {
     "wait_palslot": "clocks a block with a palette waited for a free colour-map slot",
     "wait_state": "clocks reconstruction was held by the full queue of the frame-state writer",
     "cache_hits": "lines the reference caches delivered without the memory, each compared with it (REF_CACHE)",
+    "fold_hits": "of cache_hits, those with the caches' index for strides that are multiples of 512 bytes",
     "wait_ibc": "clocks an intra block copy waited for its source's rows to reach DRAM",
     "late": "clocks lost to tile bytes that came late (needs TS_PERF_RECON=1)",
     "reshown": "pictures shown again by show_existing_frame (model-free runs of test_dec_top)",
