@@ -8,7 +8,7 @@ class D(tm.TileDecoder):
     def find_warp_samples(self):
         super().find_warp_samples(); ST[(self.MiRow, self.MiCol)] = (self.NumSamples, [list(c) for c in self.CandList])
 d = op.parse_file(sys.argv[1]); seq = sm.SequenceState(); it = iter(d.frame_headers); last = int(sys.argv[2]) if len(sys.argv) > 2 else 1 << 30
-W4, H4 = tm.T.Num_4x4_Blocks_Wide, tm.T.Num_4x4_Blocks_High; T = collections.Counter(); mx = [0, 0]
+W4, H4 = tm.T.Num_4x4_Blocks_Wide, tm.T.Num_4x4_Blocks_High; T = collections.Counter(); mx = [0, 0]; PF = collections.Counter()
 def account(k, p, x, y, w, h):
     for sy in range(y, y + h, 64):
         for sx in range(x, x + w, 64):
@@ -18,6 +18,7 @@ def account(k, p, x, y, w, h):
             xs = [q[0] for r in c for q in r]; ys = [q[1] for r in c for q in r]; nx, ny = max(xs) - min(xs) + 15, max(ys) - min(ys) + 15
             mx[0] = max(mx[0], nx); mx[1] = max(mx[1], ny); T[k] += ww * hh
             if nx <= 72 and ny <= 72: T[k + " fits"] += ww * hh
+            if max(ww, hh) == 64: ok = p[2] - 65536 + abs(p[3]) <= 1170 and p[5] - 65536 + abs(p[4]) <= 1170; T[k + (" 64 by the rule" if ok else " 64 sent to 32")] += ww * hh; PF[fi, k, ok] += ww * hh   # rtl/warp_strip.sv
             for r in c:
                 for i in range(0, len(r) - 1, 2):
                     T[k + " pairs"] += 1; T[k + " same rows"] += r[i][1] == r[i + 1][1]
@@ -40,6 +41,7 @@ for fi, tl in enumerate(d.frames):
                 if o.LocalValid and rm.FrameRecon.setup_shear(o, o.LocalWarpParams)[0]: account("local", o.LocalWarpParams, b["c"] * 4, b["r"] * 4, w, hh)
             elif b["ymode"] in (tm.GLOBALMV, tm.GLOBAL_GLOBALMV) and not h.force_integer_mv and min(w, hh) >= 8:
                 for r in b["ref"]:
-                    if r > 0 and h.GmType[r] > 1: account("global", h.gm_params[r], b["c"] * 4, b["r"] * 4, w, hh)
+                    if r > 0 and h.GmType[r] > 1 and rm.FrameRecon.setup_shear(types.SimpleNamespace(resolve_divisor=rm.FrameRecon.resolve_divisor), h.gm_params[r])[0]: account("global", h.gm_params[r], b["c"] * 4, b["r"] * 4, w, hh)
     seq.end_frame(h, S, frame_cdfs=ctx.cdfs)
 print(os.path.basename(sys.argv[1]), dict(T), "largest region", mx)
+print("by frame", {str(k): v for k, v in sorted(PF.items())})
