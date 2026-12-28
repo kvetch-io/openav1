@@ -106,6 +106,74 @@ picture, but that is a reading and no proof.
   use each flag in every way. A larger `COEF_TRIALS` finds more. The flags are all made by one line of RTL.
 - **ibc_valid's unseen** are as good as proven: the block has one register stage, so four clocks from any input show all it can do.
 
+## Narrowed arithmetic
+
+A fault run says whether a bench notices a wrong block. For a change that only takes bits away there is a stronger question, and it can
+be answered: is there any legal input for which the narrow block gives something else than the wide one? `tools/equiv_width.py` (K60-247)
+asks a solver that, for the block at an older commit against the block in the work tree:
+
+    python tools/equiv_width.py --list
+    python tools/equiv_width.py --old b4efc7a --plant cdef_row      # and once with an error planted, which must be found
+
+The old block gets the new one's inputs, widened. Outputs and registers of the same name must agree, clock by clock.
+
+**What makes an input legal is written by hand**, in the block's case in the script, with the place in the specification or in the RTL it
+comes from. That is the weak spot: a rule that is too tight hides a real difference. So keep the rules few, take them from the
+specification and not from the new width, and use `--plant`. A planted error that is found shows that the comparison sees something; it
+does not show that the rules are right.
+
+**Two ways to ask.** A short pipeline without feedback is run from zeroed registers for as many clocks as it is deep (`lat`). A block with a
+state machine is cut at its registers: they hold any value, and one clock later both sides must agree again (`cut`). This covers any length
+of run, but the registers may then hold values they never have. A difference found that way is first a question (`--show` prints the
+example): either a fact about the registers is missing (`inv`, assumed and not proven) or the block is wrong.
+
+**What it cannot do.** Products by constants (the rotations of `itx_unr`) are mostly not answered in any useful time.
+For such a block the suites have to do.
+
+**What it gave for K60-247** (12 to 10 bits a sample; old b4efc7a, new 30984c4). The three numbers are asked / proven / left out. "Equal"
+stands only where nothing is left out. Each case is run twice more with an error planted, once in the arithmetic and once far from it, in a
+valid, a select or an enable (not `itx_unr_rot`: an error planted says nothing about a proof that did not end):
+
+| case | registers | outputs | memories | result | planted errors |
+|---|---|---|---|---|---|
+| `lf_filt_luma_pipe0` | none | 2 / 2 / 0 | none | equal | rounding of the narrow filter: found; `mod` flag of one line: found |
+| `lf_filt_luma_pipe1` | 5 / 5 / 0 | 2 / 2 / 0 | none | equal | same: found; same: found |
+| `lf_filt_chroma_pipe0` | none | 2 / 2 / 0 | none | equal | same: found; same: found |
+| `lf_filt_chroma_pipe1` | 5 / 5 / 0 | 2 / 2 / 0 | none | equal | same: found; same: found |
+| `cdef_row` | 19 / 19 / 0 | 2 / 2 / 0 | none | equal | a constraint's negation: found; output valid, a clock early: found |
+| `lr_wiener_h` | 3 / 3 / 0 | 2 / 2 / 0 | none | equal | rounding: found; output valid not cleared by reset: found |
+| `lr_wiener_v` | 3 / 3 / 0 | 2 / 2 / 0 | none | equal | rounding: found; output valid not cleared by reset: found |
+| `itx_row` | none | 1 / 1 / 0 | none | equal | rounding: found; one lane of the identity: found |
+| `cfl` | 191 / 191 / 0 | 7 / 7 / 0 | none | equal | sign of a rounding: found; byte enables: found |
+| `ipred` | 830 / 830 / 0 | 8 / 8 / 0 | none | equal | the DC's 1/3: found; `busy`: found |
+| `itx_unr` | 532 / 532 / 162 | 1 / 1 / 0 | none | equal where asked | overflow test of the clamp: found; `dx1` for one program: found |
+| `itx_unr_rot` | 162 / 15 / 532 | 0 / 0 / 1 | none | no answer for 147 of 162 questions | not run |
+| `mc_filt` | 305 / 305 / 0 | 21 / 21 / 0 | 20 / 20 / 0 | equal | rounding of the prediction: found; valid of the third stage: found |
+
+`itx_unr` is one block in two cases: the registers one leaves out are those of the other. **It is not formally proven**: for 147 of the 162
+registers behind a rotation the solver gave no answer in 30 minutes, for none of them a difference. (An earlier version of the script, with
+the reset held at 0, had 63 of the 162 equal and 99 without an answer.) For these registers the unit suites, the generator's own check of
+the sums (`check_sums`) and a replay stand in: old and new engine side by side on 1.15 million vectors of the full range, all seven
+programs, every stored output the same. That is a test and not a proof.
+
+`cdef_row` and `lr_wiener_*` are proven with one lane (`N=1`): the lanes are copies. The run of `mc_filt` with both planted errors takes an
+hour and 12 GB, the others together well under that.
+
+Resets are free inputs in every case. **What is assumed and not proven by the tool:**
+
+| case | assumed | where it comes from |
+|---|---|---|
+| `mc_filt` | a lane's eight products add up to 240 samples at most | the largest sum of absolute taps: 240 over all 96 of the specification's `Subpel_Filters`, 222 over all 193 of `Warped_Filters`; calculated over all of them |
+| `ipred` | the DC sum is at most that of full-scale samples on the sides the block has; an edge sum at most that of the samples read so far; two weights add up to 256 or 32 | 7.11.2.5, 7.11.2.4, 7.11.2.6 |
+| `cfl` | block size 16 to 1024 samples; the running sum at most 1024 values of 4092 | 7.11.5: a value is at most 4 times a sample |
+| `itx_unr` | a rotation of two 18-bit values is never -2^18 | the rotation's gain is at most 1.42; calculated |
+| `lf_filt`, `cdef_row`, `lr_wiener_*`, `itx_row` | only the ranges of the inputs (`legal`) | the sections named in the cases |
+
+Two differences the solver reported were none, and show how to read it. `itx_unr` keeps a 19th bit for an ADST's negated value and a DCT ignores it;
+the solver set it against the sign, which a DCT cannot. `ipred`'s `wh` was free, though it is loaded with `w` and `h`. Both are rules now that the tool
+proves itself (`hold`). A register that nobody reads in some mode goes into `dead`: old and new get values of their own there, so that it is proven that
+nobody reads it.
+
 ## Cost, and when to run it
 
 A run costs the block's build and (faults x the bench's own time) / workers; a fault is mostly noticed early, so a check that is quick
