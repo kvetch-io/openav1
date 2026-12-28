@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge
 from cocotb.utils import get_sim_time
 FS_OFF = os.environ.get("TS_FS_OFF") == "1"
 CLK_NS = 10                                                  # Clock(dut.clk, 10, unit="ns") below
@@ -560,18 +560,6 @@ async def dec_host_inter_vs_model(dut):
         _pl = os.environ["TD_FBTRACE"]; cocotb.start_soon(TI.fb_trace(dut, dut.u_dec.u_rc, int(_pl) if _pl.isdigit() else None))
     if os.environ.get("TS_ILA_LOG"):
         cocotb.start_soon(ila_log(dut, os.environ["TS_ILA_LOG"]))
-    if hasattr(dut, "clk2x"):
-        cocotb.start_soon(Clock(dut.clk2x, 5, unit="ns").start())
-
-        async def phase_gen():
-            while True:
-                await cocotb.triggers.RisingEdge(dut.clk)
-                await Timer(2.5, "ns")
-                dut.phase.value = 1
-                await Timer(5, "ns")
-                dut.phase.value = 0
-        dut.phase.value = 0
-        cocotb.start_soon(phase_gen())
     ax = AxiLite(dut, dut.clk)
     # TS_AXI_STALL: the chance that the memory model holds an address or a beat back for a clock (0.2 as always; 0 is
     # the nearest to the card since rf_ddr_bridge, with TS_AXI_LAT / TS_AXI_OUT for its latency: tools/perf_compare.py)

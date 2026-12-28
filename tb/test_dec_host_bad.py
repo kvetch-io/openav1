@@ -530,16 +530,6 @@ async def refuse_12bit(dut, host, mem, files):
 @cocotb.test()
 async def bad_then_good(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    if hasattr(dut, "clk2x"):
-        cocotb.start_soon(Clock(dut.clk2x, 5, unit="ns").start())
-
-        async def phase_gen():
-            while True:
-                await RisingEdge(dut.clk)
-                await Timer(2.5, "ns"); dut.phase.value = 1
-                await Timer(5, "ns"); dut.phase.value = 0
-        dut.phase.value = 0
-        cocotb.start_soon(phase_gen())
     ax = AxiLite(dut, dut.clk)
     mem = AxiMem(dut, dut.clk, seed=1, stall=0.1)
     g = Guard(); mem.mem = g

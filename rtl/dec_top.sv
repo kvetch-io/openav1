@@ -37,10 +37,6 @@ module dec_top
                                              //    docs/prediction-lookahead.md, K60-208)
 ) (
     input  logic              clk,
-    /* verilator lint_off UNUSEDSIGNAL */
-    input  logic              clk2x,             // 2x clk and its phase flag: without a reader since fb2 has single-port memories (K60-265);
-    input  logic              phase,             // to go with the clock itself, in the FPGA shell and the benches
-    /* verilator lint_on UNUSEDSIGNAL */
     input  logic              rst,
     input  hdr_t              hdr,
     input  ihdr_t             ihdr,
@@ -858,7 +854,7 @@ module dec_top
         .rd_row(fc_rd_row), .rd_col(fc_rd_col), .rd_info(fc_rd_info), .txr_row(fc_txr_row), .txr_col(fc_txr_col), .txr_sz(fc_txr_sz),
         .rd2_row(fc_rd2_row), .rd2_col(fc_rd2_col), .rd2_skip, .cdr_row64(fc_cdr_row64), .cdr_col64(fc_cdr_col64), .cdr_val(fc_cdr_val),
         .lrr_row(fc_lrr_row), .lrr_col(fc_lrr_col), .lrr_rec(fc_lrr_rec),
-        .out_hold(3'b000), .out_valid(fc_out_valid), .out_line(fc_out_line), .out_n4(fc_out_n4), .out_col(fc_out_col), .out_y(fc_out_y));
+        .out_valid(fc_out_valid), .out_line(fc_out_line), .out_n4(fc_out_n4), .out_col(fc_out_col), .out_y(fc_out_y));
     // the stage is done for the sequencer when the band is and its last segments are in fb2
     always_ff @(posedge clk) begin
         fc_done <= 1'b0;
