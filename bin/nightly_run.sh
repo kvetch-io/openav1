@@ -4,6 +4,8 @@
 # the nightly's environment (NIGHTLY_ONLY=..., NIGHTLY_PAR=..., ...). CHG=CHG-n in the environment links the change under test.
 set -u
 W=$1; tag=$2; shift 2
+# an empty word among them ended the first sign-off run of batch 34 before its first suite (2026-12-28: "env: '': No such file or directory")
+for x in "$@"; do [[ "$x" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || { echo "nightly_run.sh: '$x' is not VAR=value; nothing was started" >&2; exit 2; }; done
 here=$(cd "$(dirname "$0")" && pwd); cd "$W" || exit 1
 "$here/wt_links.sh" "$PWD" || exit 1     # before the ticket is opened: a worktree that cannot run a suite opens none
 h=$(git rev-parse --short HEAD); mkdir -p logs

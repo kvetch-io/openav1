@@ -13,12 +13,12 @@ base of main and <ref>):
      halve a memory by a parameter alone);
   2. each module on both sides, as its own top AT THE DECODER'S PARAMETERS, twice: `bin/chip_synth.sh <module> --lib
      nangate45 --no-repair-timing` (1 ns target; the whole decoder's flow, so buffers and slews are repaired and the
-     timing is not) with each of two numberings of yosys's cells (NUMBERINGS), in a detached checkout of that side,
+     timing is not) with each of two numberings of yosys's cells (NUMBERINGS; more where both give one circuit), in a detached checkout of that side,
      through ramq (label chip-synth), all side by side. A side whose rtl/ tree was synthesised before is read from the
      record (~/chip/check/decoder-params.tsv: module, the git tree id of rtl/, parameters, figures) instead of run again;
   3. the figures: needed ns = 1 ns less the worst setup slack (every endpoint, ports included: as docs/chip-memories.md
      reads a block), the register-to-register needed ns, NAND2-equivalents (tools/chip_figures.py's total) and
-     flip-flops; of the two numberings the worse of each;
+     flip-flops; of the numberings the worst of each;
   4. the verdict per module on that worse needed ns: SLOWER when it grew by more than --tol (default 4 %), FASTER when
      it fell by more, SAME otherwise; BIGGER when the NAND2-eq grew by more than 5 %.
 --second if-worse: one numbering a side for every module first, the second one only where the first says more than 1 %
@@ -38,6 +38,15 @@ Why before the repair, twice, and 4 % (K60-221, 2026-12-24):
   - A change that does nothing, taken as two of a block's eight figures against another two: the worse grows by more
     than 1 % in 8.0 % of the draws, 2 and 3 % in 5.4, 4 % in 0.4. With one figure a side: 10.1, 7.7, 7.5, 3.8. The
     limit of 1 % on one figure until then called such a change SLOWER one time in ten.
+  - A second numbering is a second sample only if the circuit is another one (WF-110, 2026-12-28). Of 160 pairs of runs in the record 98
+    were one circuit: 43 netlists the same byte for byte, 55 the same but for the cells' names and order (so a checksum of the file is not
+    enough), and in all 98 the needed ns was the same too. So the circuits are compared without their names (circuit()), and a side whose runs
+    are all one circuit gets two more starts (STEPS: the order of names changes only where the numbers gain a digit, and these put that
+    step inside the block's own numbers). They rarely help: of 16 such runs one gave another circuit (tile_syntax 7ef2451, 2.147 beside 2.222).
+    itx2d and axi_rd_guard gave the same circuit even with every internal name replaced by a random one: for them there is no second
+    sample to be had this way. The table says on how many circuits a verdict rests, both sides are judged on equally many, and
+    the last line names the blocks judged on one: read their SAME and SLOWER as one draw.
+    Two circuits are not always two samples of the worst path: 21 of the 62 pairs that differ have the same needed ns.
   - Another numbering is a mild disturbance, so read SAME near 4 % with care: lf_filt did not move here (default
     parameters), but its copies in the decoder went from 2.220 to 2.342 ns between e33f6ac and cf19e1f, its file
     unchanged (docs/chip-figures.md, "How far to trust these figures"); and two spellings of one function of tile_syntax
@@ -63,7 +72,9 @@ written to --out (default ~/chip/check/<sha>.txt). Exit 0 when nothing is slower
 Every memory macro is modelled with the same delay, whatever its size (bin/chip_synth.sh): a memory's size shows in the
 bits and in the address and bank logic only."""
 import argparse
+import collections
 import datetime
+import hashlib
 import os
 import re
 import shutil
@@ -80,6 +91,8 @@ REC = os.path.join(CHK, 'decoder-params.tsv')
 FIELDS = ['module', 'rtl_tree', 'commit', 'lib', 'needed_ns', 'needed_each', 'r2r_ns', 'nand2_k', 'ff', 'run', 'written', 'params']
 # where yosys starts numbering its cells (bin/chip_synth.sh --autoidx; None: its default), one synthesis each
 NUMBERINGS = (None, 10000000)
+# where those two give one circuit (WF-110): further starts, that put the step to 10,000,000 at these parts of the block's own numbers
+STEPS = (0.5, 0.25)
 TOL = 0.04
 WORSE = 0.01            # --second if-worse: the first numbering's loss, in ns or gates, that asks for the second
 WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
@@ -186,6 +199,51 @@ def figures(run):
     return needed, r2r, float(m3.group(1)) * 1e3, int(m3.group(2))
 
 
+def circuit(run, seen={}):
+    """A checksum of a run's netlist.v that does not depend on the names or the order of its cells: each cell's type with, at every
+    pin, the types and pins that drive the net there. None where the netlist is gone."""
+    if run not in seen:
+        try:
+            with open(os.path.join(run, 'netlist.v')) as f:
+                text = f.read()
+        except OSError:
+            return seen.setdefault(run, None)
+        nets = lambda e: re.findall(r"\d+'\w+|\\\S+(?:\s*\[[\d:]+\])?|[A-Za-z_]\w*(?:\s*\[[\d:]+\])?", e)
+        whole = []
+        for mod in re.findall(r'^module\b.*?^endmodule', text, re.M | re.S):       # every module has nets _0001_ .. of its own
+            cells = [(t, re.findall(r'\.(\w+)\(([^()]*)\)', pins)) for t, pins in
+                     re.findall(r'^\s*(?!module\b)(\\\S+|[A-Za-z]\w*)\s+(?:\\\S+|\w+)\s*\(\s*(\..*?)\);', mod, re.M | re.S)]
+            ports = {n for l in re.findall(r'^\s*(?:input|inout)\b([^;]*);', mod, re.M) for n in re.findall(r'\w+', l)}
+            drive = {}
+            for t, pins in cells:
+                for pin, e in pins:
+                    if re.fullmatch(r'Z|ZN|Q|QN|CO|S|GCK|\w*(?:out|rdata|dout|rd|q)\d*', pin, re.I) and not (t.startswith('MUX') and pin == 'S'):
+                        for n in nets(e):
+                            drive[n] = f'{t}.{pin}'
+            known = lambda n: drive.get(n) or (n if re.split(r'[\s\[]', n)[0] in ports or n[0].isdigit() else '?')
+            c = collections.Counter(f"{t} {' '.join(p + ':' + ','.join(map(known, nets(e))) for p, e in sorted(pins))}" for t, pins in cells)
+            whole.append(re.match(r'module\s+(\S+?)[\s(]', mod)[1] + '\n' + '\n'.join(f'{n} {k}' for k, n in sorted(c.items())))
+        seen[run] = hashlib.sha256('\n'.join(sorted(whole)).encode()).hexdigest() if whole else None
+    return seen[run]
+
+
+def samples(runs):
+    """the places in <runs> of the first run of each different circuit; a run whose netlist is gone counts as one of its own"""
+    first = {}
+    for i, run in enumerate(runs):
+        first.setdefault(circuit(run) or run, i)
+    return sorted(first.values())
+
+
+def start_of(i, runs):
+    """--autoidx of a side's run number i (from 1), None for yosys's default; from the third on it follows from the first run's numbers"""
+    if i <= len(NUMBERINGS):
+        return NUMBERINGS[i - 1]
+    with open(os.path.join(runs[0], 'yosys.log'), errors='replace') as f:
+        last = max((int(n) for l in f for n in re.findall(r'\$auto\$\S*\$(\d+)', l)), default=0)
+    return NUMBERINGS[1] - max(1, int(STEPS[i - len(NUMBERINGS) - 1] * last))
+
+
 def drop_netlists(runs):
     """the repaired netlists of finished runs: only bin/chip_synth.sh --from sta reads them again (WF-91)"""
     for run in runs:
@@ -215,6 +273,7 @@ def checkout(commit):
     if '--sources' not in open(os.path.join(wt, 'fpga', 'u200', 'build.sh')).read():
         abort(f"{commit}: its fpga/u200/build.sh has no --sources (older than 53f3035): bin/chip_synth.sh cannot list its files")
     shutil.copy2(os.path.join(ROOT, 'bin', 'chip_synth.sh'), os.path.join(wt, 'bin', 'chip_synth.sh'))
+    shutil.copy2(os.path.join(ROOT, 'bin', 'dock.sh'), os.path.join(wt, 'bin', 'dock.sh'))      # chip_synth.sh calls it; no commit before WF-86 has it
     shutil.copytree(os.path.join(ROOT, 'synth', 'chip'), os.path.join(wt, 'synth', 'chip'), dirs_exist_ok=True)
     return wt
 
@@ -337,6 +396,10 @@ def main():
     ramq = shutil.which('ramq') or os.path.expanduser('~/ramq/bin/ramq')
     names, broken = {}, {}
 
+    def key_of(m, side, q):
+        # '+cg': the record's name for runs with --clock-gates (K60-283, whose libkey this is once it is merged)
+        return m, trees[side], a.lib + ('+cg' if getattr(a, 'clock_gates', False) else ''), q
+
     def runs_of(key):
         return rec[key]['run'].split() if key in rec else []
 
@@ -356,7 +419,7 @@ def main():
             for i in range(len(done) + 1, k + 1):
                 run = os.path.join(CHK, f'{v}-{libkey}-{side}-{TAG}-n{i}')
                 name = f'{a.name_prefix}{v}-{side}-{TAG}-n{i}'
-                start = NUMBERINGS[i - 1]
+                start = start_of(i, done)
                 cmd = [ramq, 'run', '-', '--base-gb', str(GB.get(m, GB_UNKNOWN)), '--per-worker-gb', '0', '--max-width', '1',
                        '--label', 'chip-synth', '--name', name, '--detach', '--log', run + '.log', '--',
                        os.path.join(wt, 'bin', 'chip_synth.sh'), m, '--lib', a.lib, '--no-repair-timing', '--out', run, *gs]
@@ -402,10 +465,21 @@ def main():
             if not a.keep_netlists:
                 drop_netlists(run for _, run in new)
 
+    def ensure_two(todo):
+        """both numberings, and further ones for a side whose runs are all one circuit"""
+        ensure(todo, len(NUMBERINGS))
+        for k in range(len(NUMBERINGS) + 1, len(NUMBERINGS) + len(STEPS) + 1):
+            one = [x for x in dict.fromkeys(todo) if x not in broken and len(samples(runs_of(key_of(*x)))) < 2]
+            if one:
+                say(f"one circuit in {k - 1} numberings, another start: {' '.join(f'{m} at {side}' for m, side, _ in one)}")
+                ensure(one, k)
+
     todo = [(m, side, use[side]) for side in (base, sha) for _, m, use, _ in plan
             if side in use and (a.modules or m in have[side])]       # a new or deleted module is on one side only
-    ensure(todo, 1 if a.second == 'if-worse' else len(NUMBERINGS))
-    if a.second == 'if-worse':
+    if a.second == 'always':
+        ensure_two(todo)
+    else:
+        ensure(todo, 1)
         again = []
         for row, m, use, _ in plan:
             b, n = (rec.get((m, trees[x], libkey, use.get(x))) for x in (base, sha))
@@ -414,25 +488,28 @@ def main():
                 if nn > bn * (1 + WORSE) or float(n['nand2_k']) > float(b['nand2_k']) * (1 + WORSE):
                     say(f"{row}: {bn:.3f} -> {nn:.3f} ns, {b['nand2_k']} -> {n['nand2_k']} kNAND2 with one numbering: the second one too")
                     again += [(m, base, use[base]), (m, sha, use[sha])]
-        ensure(again, len(NUMBERINGS))
+        ensure_two(again)
     say('')
-    say(f"needed ns: the worse of the numberings run ({len(NUMBERINGS)} unless marked; each in brackets), before any timing repair, as the whole decoder's")
+    say(f"needed ns: the worst of the numberings run (each in brackets), before any timing repair, as the whole decoder's")
     say(f"| module | needed ns {base} | needed ns {sha} | MHz before / after | reg2reg ns before / after | "
-        f"kNAND2-eq before / after | flip-flops before / after | verdict |")
-    say('|---|---:|---:|---|---|---|---|---|')
+        f"kNAND2-eq before / after | flip-flops before / after | circuits compared | verdict |")
+    say('|---|---:|---:|---|---|---|---|---|---|')
     ns = lambda x: f"{x['needed_ns']} " + (f"({x['needed_each'].replace('/', ' / ')})" if '/' in x['needed_each'] else '(one numbering)')
-    slower = []
+    slower, single = [], []
     for m, mod, use, bad in plan:
         b, n = (rec.get((mod, trees[s], libkey, use.get(s))) for s in (base, sha))
         if any((mod, s, use.get(s)) in broken for s in (base, sha)):
-            say(f"| {m} | {ns(b) if b else '?'} | {ns(n) if n else '?'} | | | | | FAILED, no verdict |")
+            say(f"| {m} | {ns(b) if b else '?'} | {ns(n) if n else '?'} | | | | | | FAILED, no verdict |")
             continue
         if not b or not n:
-            say(f"| {m} | {ns(b) if b else 'none'} | {ns(n) if n else 'none'} | | | | | "
+            say(f"| {m} | {ns(b) if b else 'none'} | {ns(n) if n else 'none'} | | | | | | "
                 f"{'NEW' if not b else 'GONE'}{', ' + NOT_AT if bad else ''} |")
             continue
-        k = min(len(x['needed_each'].split('/')) for x in (b, n))        # like with like: the numberings both sides have
-        bn, nn = (max(float(y) for y in x['needed_each'].split('/')[:k]) for x in (b, n))
+        each = [(x['needed_each'].split('/'), samples(x['run'].split())) for x in (b, n)]
+        k = min(len(d) for _, d in each)         # like with like: equally many different circuits on both sides
+        bn, nn = (max(float(e[y]) for y in d[:k]) for e, d in each)
+        if k < 2:
+            single.append(m)
         v = 'SLOWER' if nn > bn * (1 + a.tol) else 'FASTER' if nn < bn * (1 - a.tol) else 'SAME'
         if float(n['nand2_k']) > float(b['nand2_k']) * 1.05:
             v += ', BIGGER'
@@ -441,7 +518,7 @@ def main():
         if v.startswith('SLOWER'):
             slower.append(f"{m} {bn:.3f} -> {nn:.3f} ns ({1000 / bn:.0f} -> {1000 / nn:.0f} MHz)")
         say(f"| {m} | {ns(b)} | {ns(n)} | {1000 / bn:.0f} / {1000 / nn:.0f} | {b['r2r_ns']} / {n['r2r_ns']} | "
-            f"{b['nand2_k']} / {n['nand2_k']} | {b['ff']} / {n['ff']} | {v} |")
+            f"{b['nand2_k']} / {n['nand2_k']} | {b['ff']} / {n['ff']} | {k}{' of ' + '/'.join(str(len(d)) for _, d in each) if any(len(d) > k for _, d in each) else ''} | {v} |")
     say('')
     if broken:
         if slower:
@@ -449,7 +526,7 @@ def main():
         clean(); checkouts.clear()          # every job has ended
         abort(f"{sha}: {len(broken)} synthesis run(s) failed: " + ' | '.join(broken.values()))
     say(f"CHIP_CHECK {sha}: {len(plan)} modules, {len(slower)} slower" + (': ' + '; '.join(slower) if slower else '')
-        + (f"; {NOT_AT}: {', '.join(notat)}" if notat else ''))
+        + (f"; {NOT_AT}: {', '.join(notat)}" if notat else '') + (f"; ON ONE CIRCUIT ONLY: {', '.join(single)}" if single else ''))
     clean()
     finish(3 if slower else 0)
 
