@@ -406,6 +406,7 @@ The unit bench overwrites the set at random from the first possible clock.
 
 **Measured** (key frame of NocturneDance, 3840x2160, card's configuration, simulated): e + c 6,114,463 clocks, with l 5,821,848, -4.8 % (modelled
 -4.5 %); 268,654 of 286,533 blocks loaded two ahead. Of 97 tiles of the synthetic suites none is longer than with e + c, 40 are shorter.
+FoodMarket2, the same way: e + c 7,892,622 clocks, with l 7,460,676, -5.5 % (modelled -5.6 %), the picture identical, 329,834 blocks two ahead.
 
 **Rules whose fault cannot happen, found by planting it** (the check stays, it costs nothing in the chip):
 

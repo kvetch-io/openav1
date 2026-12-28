@@ -103,9 +103,10 @@ async def run_block(dut, w, h, roff, dc_only):
 
 def gen_case(rng):
     # three in ten blocks are aimed (AV1-30): small ones with upsampled edges, whose entries -2 and -1 only a few pixels read, and the DC of
-    # both edges of a 2:1 or 4:1 block at values up to the largest, which is the only use of the upper bits of the two divisions
-    aim = rng.choice(["up", "up", "dc"]) if rng.random() < 0.3 else None
-    log2w, log2h = (rng.randint(2, 3), rng.randint(2, 3)) if aim == "up" else (rng.randint(2, 6), rng.randint(2, 6))
+    # both edges of a 2:1 or 4:1 block at values up to the largest, which is the only use of the upper bits of the two divisions. One in fifty is
+    # 64x64 with an angle that reads past a side: the only edge of 129 samples to filter, the one that needs the top bit of the filter's length
+    aim = rng.choice(["up", "up", "dc"]) if rng.random() < 0.3 else "long" if rng.random() < 0.03 else None
+    log2w, log2h = (rng.randint(2, 3), rng.randint(2, 3)) if aim == "up" else (6, 6) if aim == "long" else (rng.randint(2, 6), rng.randint(2, 6))
     while abs(log2w - log2h) > 2 or (aim == "dc" and log2w == log2h):
         log2h = rng.randint(2, 6)
     w, h = 1 << log2w, 1 << log2h
@@ -139,6 +140,10 @@ def gen_case(rng):
         use_fi, mode, delta, have_left, have_above = False, 0, 0, 1, 1
         lo = rng.randint(0, mx)
         above = [rng.randint(lo, mx) for _ in range(w + h)]; left = [rng.randint(lo, mx) for _ in range(w + h)]
+    elif aim == "long":
+        use_fi, have_left, have_above = False, 1, 1
+        mode, delta = rng.choice([(1, -3), (1, -1), (2, 1), (2, 3), (3, 0), (7, 0), (8, 0)])
+        above = [rng.choice((0, mx)) for _ in range(w + h)]; left = [rng.choice((0, mx)) for _ in range(w + h)]
     # spec edge replication when a side is unavailable (the caller's job; mirror it here)
     if not have_above and have_left:
         above = [left[0]] * (w + h); tl = left[0]
@@ -146,13 +151,17 @@ def gen_case(rng):
         left = [above[0]] * (w + h); tl = above[0]
     elif not have_above and not have_left:
         above = [(1 << (bd - 1)) - 1] * (w + h); left = [(1 << (bd - 1)) + 1] * (w + h); tl = 1 << (bd - 1)
+    if use_fi:                                              # filter-intra comes with DC_PRED only (5.11.24)
+        mode, delta = 0, 0
     ft = rng.randint(0, 1)
-    efe = 1 if aim == "up" else rng.choice([1, 1, 1, 0])
+    efe = 1 if aim in ("up", "long") else rng.choice([1, 1, 1, 0])
     dc_only = int(mode == 0 and not use_fi and rng.random() < 0.3)      # a CfL block's DC: the value alone
     roff = rng.randrange(0, 4, w // 4) if w < 16 else 0     # the block's x in its run of 16: a multiple of its width
     grp = rng.random() < 0.5
     apx = rng.choice([w, w, w, max(4, w - 4 * rng.randint(1, w // 4))])
     lpx = rng.choice([h, h, h, max(4, h - 4 * rng.randint(1, h // 4))])
+    if aim == "long":
+        apx, lpx = w, h
     return dict(log2w=log2w, log2h=log2h, w=w, h=h, bd=bd, above=above, left=left, tl=tl, use_fi=use_fi,
                 mode=mode, delta=delta, fimode=fimode, have_left=have_left, have_above=have_above,
                 ft=ft, efe=efe, apx=apx, lpx=lpx, roff=roff, grp=grp, dc_only=dc_only)

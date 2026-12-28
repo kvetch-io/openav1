@@ -1139,23 +1139,68 @@ module ipred
     end
 `ifndef SYNTHESIS
     // the two sets (K60-274)
-    logic [5:0] ck_z [2]; logic ck_past [2];                  // the size a set was written with; a side written past the block's own length
+    logic [5:0] ck_z [2]; logic [8:0] ck_a [2], ck_l [2];     // the size a set was written with; the entries written of each side, in order from 0 (511: not in order)
     always_ff @(posedge clk) if (!rst) begin
         if ((edge_we_q || edge_we4_q) && edge_set_q == pset && !(state == S_IDLE || state == S_DRAIN || (state == S_FI && !fi_iss) || ((state == S_DC || state == S_PIX) && !is_dir && !l_fi && l_mode == DC_PRED))) $fatal(1, "ipred: an edge written into the set of the block being predicted (set %b, state %0d)", pset, state);
         if ((edge_we_q || edge_we4_q) && start_q && edge_set_q == start_set_q) $fatal(1, "ipred: an edge written into the set of the block that starts (set %b)", start_set_q);
         if ((edge_we_q || edge_we4_q) && edge_set_q && !edge_side_q[1] && 32'(edge_idx_q) + (edge_we4_q ? 32'd3 : 32'd0) > 32'd33) $fatal(1, "ipred: edge entry %0d does not fit set 1", edge_idx_q);
         if (edge_we_q || edge_we4_q) begin
             ck_z[edge_set_q] <= {edge_log2w, edge_log2h};
-            if (edge_idx_q == 8'd0) begin if (edge_we4_q || edge_side_q == 2'd0) ck_past[edge_set_q] <= 1'b0; end
-            else if (edge_we4_q || edge_side_q == 2'd0) begin if (9'(edge_idx_q) >= (9'd1 << edge_log2w)) ck_past[edge_set_q] <= 1'b1; end
-            else if (edge_side_q == 2'd1 && 9'(edge_idx_q) >= (9'd1 << edge_log2h)) ck_past[edge_set_q] <= 1'b1;
+            if (edge_we4_q || edge_side_q == 2'd0) ck_a[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_a[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + (edge_we4_q ? 9'd4 : 9'd1);
+            else if (edge_side_q == 2'd1) ck_l[edge_set_q] <= (edge_idx_q != 8'd0 && 9'(edge_idx_q) != ck_l[edge_set_q]) ? 9'd511 : 9'(edge_idx_q) + 9'd1;
         end
         if (start_q && ck_z[start_set_q] != {log2w, log2h}) $fatal(1, "ipred: a block of 2^%0d x 2^%0d starts on edges written for 2^%0d x 2^%0d", log2w, log2h, ck_z[start_set_q][5:3], ck_z[start_set_q][2:0]);
-        if (start_q && mode == DC_PRED && !use_filter_intra && ck_past[start_set_q]) $fatal(1, "ipred: a DC block whose edges were written past its own sides");
+        // the DC sums have no reset: they are right because each side comes in order from index 0 and whole, w and h samples (w + h where an angle reads past)
+        if (start_q && !((ck_a[start_set_q] == (9'd1 << log2w) || (pa_c != 0 && pa_c < 90 && ck_a[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))
+                      && (ck_l[start_set_q] == (9'd1 << log2h) || (pa_c > 180 && ck_l[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))))
+            $fatal(1, "ipred: a block of 2^%0d x 2^%0d, mode %0d, starts on %0d samples above and %0d to the left", log2w, log2h, mode, ck_a[start_set_q], ck_l[start_set_q]);
         if (done && !rd_seen) $fatal(1, "ipred: a block ends without rd_end");
         if (start_q && state != S_IDLE) $fatal(1, "ipred: started while busy (state %0d)", state);
         if (start_q && start_set_q && (log2w > 3'd4 || log2h > 3'd4)) $fatal(1, "ipred: a block over 16x16 in set 1");
         for (int b = 0; b < 4; b++) if ((bwwA[1][b] && bwxA[1][b] > 7'd8) || (bwwL[1][b] && bwxL[1][b] > 7'd8)) $fatal(1, "ipred: a write past set 1");
+    end
+    // What the values are that arrive here (docs/fault-runs.md, "ipred, the run on the RTL of K60-274": faults no bench can show rest on it)
+    // The reads of a lane its pixel depends on, {a0, a1, l0, l1}: with the others inverted the pixel must be the same.
+    function automatic logic [3:0] ck_used(input int j, input int idx_i);
+        int base;
+        if (l_mode == DC_PRED) return 4'b0000;
+        if (l_mode == PAETH_PRED) return 4'b1110;
+        if (l_mode == SMOOTH_PRED) return 4'b1111;
+        if (l_mode == SMOOTH_V_PRED) return 4'b1001;
+        if (l_mode == SMOOTH_H_PRED) return 4'b0110;
+        if (p_angle == 9'd90) return 4'b1100;                 // a1: the double group's upper half
+        if (p_angle == 9'd180) return 4'b0010;
+        if (p_angle > 9'd180) return 4'b0011;
+        if (p_angle < 9'd90) return ((idx_i >> (6 - int'(up_a))) + (j << int'(up_a)) < int'(maxb_r)) ? 4'b1100 : 4'b1000;
+        base = ((j << 6) - idx_i) >>> (6 - int'(up_a));
+        return (base >= -(1 << int'(up_a))) ? 4'b1100 : 4'b0011;
+    endfunction
+    always_ff @(posedge clk) if (!rst) begin
+        if (edge_we4_q && edge_idx_q[1:0] != 2'd0) $fatal(1, "ipred: a group of edge samples at index %0d", edge_idx_q);
+        if (start_q && (log2w < 3'd2 || log2w > 3'd6 || log2h < 3'd2 || log2h > 3'd6 || 4'(log2w) > 4'(log2h) + 4'd2 || 4'(log2h) > 4'(log2w) + 4'd2)) $fatal(1, "ipred: a block of 2^%0d x 2^%0d", log2w, log2h);
+        if (start_q && (mode > 4'd12 || angle_delta == 3'b100 || (use_filter_intra && (filter_intra_mode > 3'd4 || mode != DC_PRED || log2w > 3'd5 || log2h > 3'd5))))
+            $fatal(1, "ipred: mode %0d, angle delta %0d, filter-intra %b mode %0d, 2^%0d x 2^%0d", mode, angle_delta, use_filter_intra, filter_intra_mode, log2w, log2h);
+        if ((state == S_CORNER || state == S_EF || state == S_UP_A || state == S_UP_L) && (!is_dir || p_angle == 9'd90 || p_angle == 9'd180)) $fatal(1, "ipred: an edge is filtered or upsampled at %0d degrees", p_angle);
+        if (state == S_SETUP && state_n == S_PIX && (up_a || up_l)) $fatal(1, "ipred: a block without the edge passes on upsampled edges");
+        if (state == S_EF && ef_sz > 9'd129) $fatal(1, "ipred: an edge of %0d samples to filter", ef_sz);
+        if (state == S_EF && k >= 9'd3 && k < ef_sz && ef_m0 != int'(k) - 2) $fatal(1, "ipred: the edge filter's first sample at step %0d is not the one kept two steps ago", k);
+        if (state == S_PIX) begin
+            if (px[1:0] != 2'd0 || wh[1:0] != 2'd0 || !(gn_r inside {5'd4, 5'd8, 5'd16})) $fatal(1, "ipred: a group of %0d samples at x %0d, w + h %0d", gn_r, px, wh);
+            for (int l = 0; l < NL; l++) begin
+                logic [3:0] u; logic skew; int e1, el0, el1;
+                u = ck_used(int'(px) + lj(l, lm_r), int'(idx_i_r));
+                skew = is_dir && p_angle != 9'd90 && p_angle != 9'd180;
+                e1 = int'(signed'(la_a1[l])) - EOFF; el0 = int'(signed'(la_l0[l])) - EOFF; el1 = int'(signed'(la_l1[l])) - EOFF;
+                if (pred_fin(pred_prep(int'(py), int'(px) + lj(l, lm_r), int'(idx_i_r), int'(idx_j_r[l]), rpA_d[2 * l] ^ {PW{!u[3]}}, rpA_d[2 * l + 1] ^ {PW{!u[2]}},
+                                       rpL_d[2 * l] ^ {PW{!u[1]}}, rpL_d[2 * l + 1] ^ {PW{!u[0]}})) != pred_fin(prep4[l]))
+                    $fatal(1, "ipred: a pixel depends on a read its mode does not name (mode %0d, %0d degrees, x %0d y %0d lane %0d, reads %b)", l_mode, p_angle, px, py, l, u);
+                if (skew && u[2] && e1 < (up_a ? -1 : 0)) $fatal(1, "ipred: the second above sample of lane %0d is entry %0d", l, e1);
+                if (px == 0 && py == 0) begin                 // the first position has a copy of pred_addr of its own
+                    if ((u[1] && el0 > 63) || (u[0] && el1 > 63)) $fatal(1, "ipred: the first position reads left entries %0d, %0d", el0, el1);
+                    if (skew && p_angle < 9'd90 && !u[2]) $fatal(1, "ipred: the first position is past the above edge (lane %0d)", l);
+                end
+            end
+        end
     end
 `endif
 endmodule
