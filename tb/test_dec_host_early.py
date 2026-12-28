@@ -19,6 +19,8 @@ EARLY_IVF=clip, EARLY_CASES=case[,case..]: the clip's frames in turn, from the f
   twice      START.frame again before the frame's first tile: refused with frame busy alone up, and the tile start behind it does nothing;
              a soft reset, and the clip starts again
   damaged    as rows:2; the frame before had damaged tiles, and the clip starts again behind it
+  short      as damaged, by a tile of half its bytes, with the address window on (K60-282): its ERR bit 12 and the window stay as they were
+             behind the refused start, and the start that is taken clears the bit
 And behind a case: "+r" the next frame's loads and registers are written before the early start, and only START is given again;
 "+b" the host does not look: it sends the refused frame's tiles and waits for the ends.
 EARLY_FRAMES=n: the clip's first n frames only.
@@ -52,7 +54,7 @@ class Host(B.Host):
     def __init__(self, dut, ax, g, mem, fw):
         super().__init__(dut, ax, g, mem)
         self.fw, self.fl = fw, dut.u_flush
-        self.n = {k: 0 for k in ("refused", "good", "rows1", "rows2", "rows3", "filters", "last", "side", "blind", "ready", "spins", "reset", "damaged", "berr", "twice", "owed")}
+        self.n = {k: 0 for k in ("refused", "good", "rows1", "rows2", "rows3", "filters", "last", "side", "blind", "ready", "spins", "reset", "damaged", "berr", "twice", "owed", "short")}
         self.leave = False                                   # a tile row's end does not wait for the reads owed
         self.was, self.gap = False, 0                        # gap: STARTs with nothing but fs_owed up
         self.starts, self.fell = [], 0                       # (taken, clocks since everything was idle, what was busy) a frame start
@@ -271,7 +273,7 @@ class Host(B.Host):
             if not await self.start(nf):
                 self.bad("twice: refused behind the reset")
             return False
-        if kind in ("rows", "reset", "berr", "damaged", "owed"):
+        if kind in ("rows", "reset", "berr", "damaged", "owed", "short"):
             left = int(arg or 2)
             self.pic_gate = lambda ch: ch == "w" and int(self.fl.rows.value) >= f.rows - left
         if kind == "berr":
@@ -282,13 +284,16 @@ class Host(B.Host):
             self.fw.stall = 0.9
         if kind == "side":
             self.side_gate = lambda ch: ch == "aw" and bool(int(self.dut.tile_done_lvl.value))
-        await self.tiles(f, damaged="tail:3" if kind == "damaged" else None, save=kind != "side", extra=2000 * (kind == "owed"))
-        if kind == "damaged":
-            good = False; self.n["damaged"] += 1
+        if kind == "short":
+            win = [TH.TILE_BASE >> 12, TH.TILE_END - 1 >> 12, 1]
+            await self.seq([(HR.R_TILE_WIN + 4 * i, v) for i, v in enumerate(win)])
+        await self.tiles(f, damaged={"damaged": "tail:3", "short": "trunc:50"}.get(kind), save=kind != "side", extra=2000 * (kind == "owed"))
+        if kind in ("damaged", "short"):
+            good = False; self.n["damaged"] += kind == "damaged"
         # ---- the place of the early start
         if kind == "rows" and int(arg) >= 4:
             await self.until(lambda: self.rows_left(f) == int(arg), "the rows")
-        elif kind in ("rows", "reset", "berr", "damaged", "owed"):
+        elif kind in ("rows", "reset", "berr", "damaged", "owed", "short"):
             await self.until(lambda: self.rows_left(f) == int(arg or 2) and self.live() == (0, 1, 0), "the rows")
         elif kind == "last":
             await self.until(lambda: self.only_last_answer() and self.live() == (0, 1, 0), "the last answer")
@@ -327,6 +332,13 @@ class Host(B.Host):
             if e != EARLY | 1 << 7:
                 self.bad(f"ERR 0x{e:x} behind a failed picture write and a refused START")
             self.fw.bad_write = None
+        if kind == "short" and not taken:
+            e, got = await self.ax.read(HR.R_ERR), [await self.ax.read(HR.R_TILE_WIN + 4 * i) for i in range(3)]
+            if e & (EARLY | 1 << 12) != EARLY | 1 << 12:
+                self.bad(f"ERR 0x{e:x} behind a tile with too few bytes and a refused START")
+            if got != win:
+                self.bad(f"the address window reads {got} behind a refused START, not {win}")
+            self.n["short"] += 1
         if kind == "reset" and not taken:
             await self.reset()
             if (e := await self.ax.read(HR.R_ERR)):
@@ -425,7 +437,7 @@ async def early_start(dut):
     for case in os.environ["EARLY_CASES"].split(","):
         host.tag = f"{name} f{f.fi} {case}"
         t0 = host.now()
-        fi = 0 if case in ("damaged", "reset", "twice") else (f.fi + 1) % nf      # (its references are gone)
+        fi = 0 if case in ("damaged", "short", "reset", "twice") else (f.fi + 1) % nf      # (its references are gone)
         g.rd = g.rd[-64:]
         nx = host.plan(fi)
         due = await host.boundary(f, nx, case)

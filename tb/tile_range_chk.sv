@@ -1,10 +1,11 @@
 // Simulation only, bound into tile_fetch by its ports alone, in the unit bench and in every dec_host suite (K60-121): a read of the tile
 // bytes stays inside the 8-byte beats that hold the range the host wrote for one of the lanes before the last start, in one 64-byte
-// line, and none starts while no row runs. Knows nothing of how tile_fetch works.
+// line, none is outside the address window when that is on (K60-282), and none starts while no row runs. Knows nothing of how tile_fetch works.
 `ifndef SYNTHESIS
 module tile_range_chk #(parameter int NL = 8) (
     input logic clk, input logic rst, input logic start, input logic row_done, input logic w_en,
     input logic [((NL > 1) ? $clog2(NL) : 1)-1:0] w_lane, input logic [1:0] w_word, input logic [31:0] w_data, input logic [NL-1:0] lane_en,
+    input logic win_on, input logic [27:0] win_lo, input logic [27:0] win_hi,
     input logic [39:0] araddr, input logic [7:0] arlen, input logic arvalid, input logic arready
 );
     logic [39:0] ad [NL];                                    // what the host wrote, and which words of it since the last start
@@ -18,6 +19,7 @@ module tile_range_chk #(parameter int NL = 8) (
     always_comb begin
         ok = 1'b0;
         for (int l = 0; l < NL; l++) if (a0 >= lo[l] && a1 <= hi[l]) ok = 1'b1;
+        if (win_on && (a0[39:0] < {win_lo, 12'h000} || a1 - 41'd1 > {1'b0, win_hi, 12'hFFF})) ok = 1'b0;
         if (a0[2:0] != 3'd0 || a0[40:6] != 35'((a1 - 41'd1) >> 6)) ok = 1'b0;
     end
     always_ff @(posedge clk) begin
@@ -43,5 +45,5 @@ module tile_range_chk #(parameter int NL = 8) (
     end
     final $display("tile_range_chk %m: %0d reads, all inside", n);
 endmodule
-bind tile_fetch tile_range_chk #(.NL(NL)) u_range_chk (.clk, .rst, .start, .row_done, .w_en, .w_lane, .w_word, .w_data, .lane_en, .araddr, .arlen, .arvalid, .arready);
+bind tile_fetch tile_range_chk #(.NL(NL)) u_range_chk (.clk, .rst, .start, .row_done, .w_en, .w_lane, .w_word, .w_data, .lane_en, .win_on, .win_lo, .win_hi, .araddr, .arlen, .arvalid, .arready);
 `endif

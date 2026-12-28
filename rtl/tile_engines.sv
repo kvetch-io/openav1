@@ -83,6 +83,7 @@ module tile_engines
     input  logic              tile_start,
     output logic              tile_busy,
     output logic              tile_done,      // one pulse: every engine finished and every queue drained
+    output logic              err_pad,             // pulse: a tile whose bytes ran out (tile_syntax)
     output logic              err_golomb, err_ibc, // tile_syntax's, of any engine at work
     // the event stream to reconstruction (one rec_fifo head at a time)
     output logic              ev_valid,
@@ -128,7 +129,7 @@ module tile_engines
     endfunction
     // ---------------------------------------------------------------- the engines and their queues
     hdr_t        hdr_e [TE];
-    logic [TE-1:0] e_busy, e_done, e_golomb, e_ibc, e_blk_done, e_tx_done, e_tx_ack, e_pal_hold, e_blk_ack, e_lr_done;
+    logic [TE-1:0] e_busy, e_done, e_pad, e_golomb, e_ibc, e_blk_done, e_tx_done, e_tx_ack, e_pal_hold, e_blk_ack, e_lr_done;
     logic [TE-1:0] e_sb_start, e_blk_info;
     logic [MIW-1:0] e_sb_r [TE], e_sb_c [TE];
     logic [TE-1:0] e_sb_hold;
@@ -246,7 +247,7 @@ module tile_engines
             .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
             .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
             .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist, .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
-            .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .err_golomb(e_golomb[e]), .err_ibc(e_ibc[e]),
+            .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .err_pad(e_pad[e]), .err_golomb(e_golomb[e]), .err_ibc(e_ibc[e]),
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_half(e_blk_half[e]),
             .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_done(e_lr_done[e]), .lr_rec(e_lr_rec[e]),
             .cq_pop(e_cq_pop[e]), .cq_data(e_cq_data[e]), .cq_count(e_cq_count[e]), .cq_wait(e_cq_wait[e]),
@@ -556,6 +557,7 @@ module tile_engines
     assign tx_done  = e_tx_done[cur_e];
     assign tx_ack   = e_tx_ack[cur_e];
     assign tile_busy = |(e_busy & mask_e);
+    always_ff @(posedge clk) err_pad <= !rst && |e_pad;
     assign err_golomb = |(e_golomb & mask_e); assign err_ibc = |(e_ibc & mask_e);
     // Which side sets the pace, and what late bytes cost (pace_cnt, K60-230 / K60-232). An engine waits for room behind it
     // when a transform record or a palette block is not taken, or its coefficient store is full. It is out of bytes when

@@ -66,6 +66,7 @@ module tile_syntax
     output logic              tile_busy,
     output logic              tile_done,
     output logic              err_ibc,             // an intra block copy vector the specification forbids (blk_syntax): one clock
+    output logic              err_pad,             // pulse: a tile took more padding than a stream may need: its bytes are too few (msac)
     output logic              err_golomb,          // a Golomb length past the limit (coef_rd): held for a few clocks at least
     // records
     input  logic              sb_hold,         // the superblock at sb_r_o may not start yet (its band of the motion field or segment map is not in)
@@ -134,7 +135,7 @@ module tile_syntax
     logic msac_init;
     msac #(.TPE(TPE)) u_msac (.clk, .rst, .in_data(m_data), .in_valid(m_valid), .in_ready(m_ready), .in_eos(m_eos), .init(msac_init), .swap(tile_swap), .cdf_update_en(!hdr.disable_cdf_update),
                  .req_valid, .req_ready, .req_kind, .req_n, .req_cdf, .req_cnt,
-                 .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt);
+                 .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt, .past_end(err_pad));
 
     logic cdf_tile;
     assign cdf_tile = (rb_en && !tile_busy) ? rb_tile : tile;

@@ -57,7 +57,8 @@ module msac #(
     output logic         resp_wb_valid,
     output logic [15:0]  resp_rng,     // SymbolRange after renormalisation (matches dav1d's s->rng)
     output logic [239:0] resp_cdf,
-    output logic [5:0]   resp_cnt
+    output logic [5:0]   resp_cnt,
+    output logic         past_end      // pulse: the tile took a 15th bit of padding, more than a stream may need (spec 8.2.4: SymbolMaxBits >= -14)
 );
     localparam int EC_PROB_SHIFT = 6;
     localparam int EC_MIN_PROB   = 4;
@@ -205,6 +206,30 @@ module msac #(
         always_ff @(posedge clk) if (swap) begin rng_w <= rng; val_w <= val; win_w <= win; wcnt_w <= wcnt; eos_w <= eos; end
     end else begin : g_nowait
         assign rng_w = '0; assign val_w = '0; assign win_w = '0; assign wcnt_w = '0; assign eos_w = 1'b0;
+    end
+
+    // ------------------------------------------------------------------
+    // Padding: the bits taken beyond the tile's last one, counted up to 15, a clock behind the shift (out of its path)
+    // ------------------------------------------------------------------
+    logic        p_v;
+    logic [4:0]  p_b;                           // the bits taken, and those there were
+    logic [5:0]  p_w;
+    logic [3:0]  pad, pad_nx, pad_w;            // pad_w: the waiting tile's
+    logic [4:0]  p_s;
+    always_comb begin
+        p_s    = (p_v && 6'(p_b) > p_w) ? 5'(6'(p_b) - p_w) : 5'd0;
+        pad_nx = (6'(pad) + 6'(p_s) > 6'd14) ? 4'd15 : 4'(6'(pad) + 6'(p_s));
+    end
+    if (TPE > 1) begin : g_padw
+        always_ff @(posedge clk) if (rst) pad_w <= '0; else if (swap) pad_w <= pad_nx;
+    end else begin : g_nopadw
+        assign pad_w = '0;
+    end
+    always_ff @(posedge clk) begin
+        p_v <= !rst && !init && ((state == S_INIT) ? init_go : s1_v);
+        p_b <= (state == S_INIT) ? 5'd15 : bits; p_w <= wcnt_r;
+        pad <= (rst || init) ? 4'd0 : ((TPE > 1) && swap) ? pad_w : pad_nx;
+        past_end <= !rst && (pad != 4'd15) && (pad_nx == 4'd15);
     end
 
     // ------------------------------------------------------------------

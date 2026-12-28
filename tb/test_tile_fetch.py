@@ -9,6 +9,9 @@ Checked every clock against the ranges alone:
   errors     a lane that ended with an error asks for nothing more. A read answered with an error ends the lane after the words before it; err_rd a clock later
   registers  three writes a lane in any order, some twice; a lane that lacks one, a length or a range too large, and a write while a row
              runs, are refused, each with err_reg in its clock, and change nothing
+  window     (K60-282) some rows with the address window on, its first and last page those of tiles of the row or one off, some tiles ending or
+             beginning at a page's edge to the byte: a tile with a byte outside is refused; any value on the pins while it is off;
+             test `window`: every lane, each edge from both sides by one byte
   ends       a tile that takes only some of its bytes; a start with reads of the row before under way; soft resets (the memory then
              forgets its answers, as axi_rd_guard makes it look)
   reuse      as soon as the row is done and `owed` is low the bench fills the tiles' memory with junk: no later read may touch it
@@ -47,15 +50,20 @@ class Tile:
         s.next, s.got, s.end, s.passed, s.idle, s.dead = s.lo, 0, 0 if s.bad else n, 0, 0, None      # next: the beat not asked for yet; end: bytes that will come; passed: bursts of others while this one had room for one
 
 
+    def outside(s, win):
+        return win is not None and s.n > 0 and (s.addr < win[0] << 12 or s.addr + s.n > win[1] + 1 << 12)
+
+
 class Bench:
     def __init__(s, dut, seed):
+        s.win = None                                           # (first page, last page) or off
         s.d, s.rng, s.t = dut, random.Random(seed), 0
         s.tiles, s.old = [None] * NL, []
         s.bus, s.offer, s.mem, s.p_bad = [], None, MEMS[0], 0.0
         s.done, s.free, s.reg_err, s.lanes = True, True, False, 0; s.quiet = s.since = 0
         s.hold = [None] * NL; s.p_take = [1.0] * NL
         s.bad_beat = False
-        s.stat = dict(rows=0, corners=0, bytes=0, beats=0, refused=0, writes_refused=0, bus_errors=0, late_beats=0, starts_owed=0, resets=0, junked=0, filled=0)
+        s.stat = dict(rows=0, corners=0, bytes=0, beats=0, refused=0, outside=0, writes_refused=0, bus_errors=0, late_beats=0, starts_owed=0, resets=0, junked=0, filled=0)
 
     def place(s, fill, corner=False):
         """fill: most of them longer than a buffer. corner: lengths of one bit, ends about the top address, forgotten registers. Ranges that share no beat, so that a read's address names its lane."""
@@ -70,6 +78,7 @@ class Bench:
             while True:
                 a = rng.choice([rng.randrange(TOP - 5000), (rng.randrange(1, TOP >> 12) << 12) - rng.randint(0, 200), rng.randrange(1 << 20) << 6 | rng.randrange(8)])
                 if r > top and n < LIMIT: a = TOP - n + rng.choice([0, 0, 1, 7, 1 << rng.randrange(max(1, n.bit_length() - 1))])
+                if 0.6 < r < 0.7 and n < LIMIT: a = max(0, (rng.randrange(1 << 14, TOP >> 12) << 12) - rng.choice([0, 1, n - 1, n, n + 1]))    # a page's edge
                 a = min(a, TOP - 1)
                 m = 8 if n >= LIMIT else n
                 if all(a + m + 16 <= x or a >= y + 16 for x, y in used): break
@@ -77,6 +86,18 @@ class Bench:
             used.append((a, a + m))
             out[l] = Tile(a, n, n + 50 if rng.random() < 0.5 and (n <= 12 * 8 * BUFW or n >= LIMIT) else rng.randint(0, min(n, 3000) if n < LIMIT else 0), rng.randrange(3) if rng.random() < (0.25 if corner else 0.03) else None)
         return out
+
+    def window(s, tiles):
+        """A window for a row, or none; the tiles it refuses become bad."""
+        rng, ok = s.rng, [x for x in tiles if x and not x.bad and x.n]
+        s.win = None
+        if ok and rng.random() < 0.25:
+            x, y = rng.choice(ok), rng.choice(ok)
+            s.win = ((x.addr >> 12) + rng.choice([0, 0, 0, 1]), (y.addr + y.n - 1 >> 12) - rng.choice([0, 0, 0, 1]))
+            if rng.random() < 0.3: s.win = rng.choice([(0, s.win[1]), (s.win[0], (1 << 28) - 1)])
+            if min(s.win) < 0 or max(s.win) >> 28: s.win = None
+        for x in tiles:
+            if x and not x.bad and x.outside(s.win): x.bad, x.hi, x.next, x.end = True, x.lo, x.lo, 0; s.stat["outside"] += 1
 
     async def load(s, tiles):
         """The host writes the registers of a row."""
@@ -106,6 +127,7 @@ class Bench:
         d.lane_en.value = s.lanes
         if wr is None and not rst and (start is not None or not s.done) and rng.random() < 0.02: wr = (rng.randrange(NL), rng.randrange(3), rng.getrandbits(32))
         d.w_en.value = wr is not None
+        d.win_on.value = s.win is not None; d.win_lo.value, d.win_hi.value = s.win or (rng.getrandbits(28), rng.getrandbits(28))
         d.w_lane.value, d.w_word.value, d.w_data.value = wr or (rng.randrange(NL), rng.randrange(4), rng.getrandbits(32))
         refused = wr is not None and (start is not None or not s.done)
         s.stat["writes_refused"] += refused
@@ -120,6 +142,7 @@ class Bench:
         rdy = [rng.random() < s.p_take[l] and s.tiles[l] is not None and s.tiles[l].got < s.tiles[l].take for l in range(NL)]
         d.in_ready.value = sum(x << l for l, x in enumerate(rdy))
         await ReadOnly()
+        if start is None: assert int(d.reg_ok.value) == s.done, "reg_ok"
         # the bus
         now = (int(d.araddr.value), int(d.arlen.value)) if int(d.arvalid.value) else None
         assert s.offer is None or now == s.offer, f"the offer {s.offer} became {now} before it was taken"
@@ -218,7 +241,7 @@ async def rows(dut):
         fill = rng.random() < 0.1
         if fill: s.p_take = [0] * NL; s.p_bad = 0; s.mem = MEMS[rng.choice([0, 2])]
         row = s.place(fill, corner := not fill and rng.random() < 0.8)
-        if s.done: await s.load(row)
+        if s.done: s.window(row); await s.load(row)
         else:                                                                                   # a start in the middle of a row: no register could be written
             for x in row:
                 if x: x.lack, x.bad, x.hi, x.next, x.end = 3, True, x.lo, x.lo, 0
@@ -258,7 +281,7 @@ async def rows(dut):
             await s.clock()
             if s.free and rng.random() < 0.1: break
     st = s.stat
-    assert all(st[k] > n // 50 for k in ("refused", "writes_refused", "bus_errors", "late_beats", "starts_owed", "resets", "junked", "filled")), st
+    assert all(st[k] > n // 50 for k in ("refused", "outside", "writes_refused", "bus_errors", "late_beats", "starts_owed", "resets", "junked", "filled")), st
     ok(dut, st)
 
 
@@ -326,6 +349,24 @@ async def corners(dut):
     await s.clock(done=True); s.mem = MEMS[0]; s.p_take = [1] * NL
     row = [Tile(((l + 1) << 20) + 4096, 300, 1000) for l in range(NL)]
     await s.load(row); await s.clock(start=row); await run(s); await s.clock(done=True); n["queue"] += 1
+    ok(dut, n)
+
+
+@cocotb.test(skip="TF_TRACE" in os.environ)
+async def window(dut):
+    s = await begin(dut); n = dict(edges=0, edges_refused=0); s.p_take = [1] * NL
+    for l in range(NL):
+        for lo, hi in ((0x12345, 0x12347), (1 << 27, 1 << 27), (0, 0), ((1 << 28) - 1, (1 << 28) - 1), (0x12347, 0x12345)):
+            a, b = lo << 12, hi + 1 << 12
+            for at, num in ((a, 9), (a - 1, 9), (a - 9, 9), (a - 1, 1), (a, 1), (b - 9, 9), (b - 8, 9), (b - 1, 1), (b, 1), (a, b - a), (a, b - a + 1), (b + 5, 0), (a - 5, 0)):
+                if at < 0 or num < 0 or at >= TOP: continue
+                x = Tile(at, num, 1 << 20); s.win = (lo, hi)
+                if not x.bad and x.outside(s.win): x.bad, x.hi, x.next, x.end = True, x.lo, x.lo, 0
+                row = [x if j == l else None for j in range(NL)]
+                await s.load(row); await s.clock(start=row)
+                for _ in range(NL + 6): await s.clock()
+                await run(s, 40000); await s.clock(); await s.clock(done=True); n["edges"] += 1; n["edges_refused"] += x.bad
+    s.win = None
     ok(dut, n)
 
 

@@ -26,6 +26,10 @@ module tile_fetch #(
     input  logic                start,                       // one clock
     input  logic [NL-1:0]       lane_en,                     // the lanes that have a tile: read in the NL clocks after start
     input  logic                row_done,                    // one clock
+    input  logic                win_on,                      // the address window (dec_host's registers): a tile with its first or last byte
+    input  logic [27:0]         win_lo,                      // outside the 4 KB pages win_lo .. win_hi is refused; steady while reg_ok is 0
+    input  logic [27:0]         win_hi,
+    output logic                reg_ok,                      // no row runs: registers may be written
     output logic                owed,
     output logic                err_reg,
     output logic                err_rd,
@@ -67,6 +71,7 @@ module tile_fetch #(
     logic [LW-1:0]   k;                                      // S_ARM: the lane; S_PICK: the first to be looked at
     logic            w_ok;                                   // no row runs
     assign w_ok = (st == S_IDLE) && !start;
+    assign reg_ok = w_ok;
     logic            clr;                                    // the lanes are emptied
     assign clr = start || row_done;
     logic [QW:0]     n_q, stale;                             // bursts not answered to the end; the first so many are a finished row's
@@ -75,10 +80,11 @@ module tile_fetch #(
     assign owed   = (n_q != '0);
 
     logic [40:0]     a_end;                                  // one past the last byte
-    logic            a_bad, a_none;
+    logic            a_bad, a_none, a_out;
     logic [26:0]     a_span;                                 // bytes from the first beat's first byte on
     assign a_end  = {1'b0, nxt[k], first_i[k]} + {15'd0, cnt[k][25:0]};
-    assign a_bad  = (got[k] != 3'b111) || cnt[k][26] || (a_end > 41'h100_0000_0000);
+    assign a_out  = win_on && (cnt[k][25:0] != 26'd0) && ((nxt[k][36:9] < win_lo) || (a_end > {29'(win_hi) + 29'd1, 12'd0}));   // whole pages: the beats' other bytes are inside too
+    assign a_bad  = (got[k] != 3'b111) || cnt[k][26] || (a_end > 41'h100_0000_0000) || a_out;
     assign a_none = !lane_en[k] || a_bad || (cnt[k][25:0] == 26'd0);
     assign a_span = {1'b0, cnt[k][25:0]} + {24'd0, first_i[k]} + 27'd7;
 
