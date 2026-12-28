@@ -45,7 +45,7 @@ EXTRA = {"ipred": ["ipred_sel.sv"], "fc_lfifo": [], "sr_stream": ["cdf_map_pkg.s
          "coef_top": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "scan_rom.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "msac.sv", "sym_seq.sv", "sram_1r1w.sv", "coef_rd.sv"],
          "tile_syntax": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv", "scan_rom.sv", "cdf_rows.sv", "cdf_store.sv", "cdf_pick.sv", "msac.sv",
                          "sym_seq.sv", "coef_rd.sv", "blk_ctx.sv", "pal_ctx.sv", "pal_syntax.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "seg_band.sv", "mv_stack.sv", "ibc_valid.sv", "blk_syntax.sv", "lr_syntax.sv"],
-         "dec_top": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "q_tables_pkg.sv", "syn_pkg.sv", "sb_marker.sv", "scan_rom.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "cdf_pick.sv", "cdf_gather.sv", "msac.sv",
+         "dec_top": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "q_tables_pkg.sv", "syn_pkg.sv", "reg_bus_pkg.sv", "reg_tap.sv", "sb_marker.sv", "scan_rom.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "cdf_pick.sv", "cdf_gather.sv", "msac.sv",
                      "sym_seq.sv", "coef_rd.sv", "blk_ctx.sv", "pal_ctx.sv", "pal_syntax.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "seg_band.sv", "mv_stack.sv", "ibc_valid.sv", "blk_syntax.sv", "lr_syntax.sv", "tile_syntax.sv",
                      "itx_pair.sv", "itx_lvl.sv", "itx_unr.sv", "itx_row.sv", "itx2d.sv", "ipred_sel.sv", "ipred.sv", "cfl.sv", "qm_rom.sv", "mc_tables_pkg.sv", "mc_filt.sv", "ibc_here.sv", "ibc_fetch.sv", "ref_fetch.sv", "rf_axi_mux.sv", "mc_lane.sv", "warp_setup.sv", "warp_strip.sv", "frame_mem.sv", "frame_mem_w.sv", "edge_line.sv", "frame_mem_uram.sv", "recon_top.sv",
                      "cdef_pkg.sv", "lr_pkg.sv", "mi_store.sv", "frame_state_w.sv", "fs_load.sv", "mf_project.sv", "ev_store.sv", "pace_cnt.sv", "rec_fifo.sv", "tile_engines.sv",
@@ -61,7 +61,7 @@ EXTRA = {"ipred": ["ipred_sel.sv"], "fc_lfifo": [], "sr_stream": ["cdf_map_pkg.s
          "cdf_store": ["cdf_map_pkg.sv", "cdf_rows.sv"], "cdf_wires_tb_top": ["cdf_map_pkg.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "cdf_gather.sv", "cdf_pick.sv", "cdf_save.sv"], "ibc_here": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "ibc_valid": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
-EXTRA["dec_host"] = EXTRA["dec_top"] + ["cdf_save.sv", "dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv", "tile_fetch.sv", "reg_bus_pkg.sv", "reg_bus_src.sv"]          # the AXI-Lite host interface around the decoder
+EXTRA["dec_host"] = EXTRA["dec_top"] + ["cdf_save.sv", "dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv", "tile_fetch.sv", "reg_bus_src.sv"]          # the AXI-Lite host interface around the decoder
 sources = [ROOT / "rtl" / f for f in ["px_pkg.sv"] + EXTRA.get(top, [])] + [ROOT / "rtl" / f"{top}.sv"]
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
@@ -133,6 +133,9 @@ if top in ("dec_top", "dec_host", "recon_top", "mc_filt", "ref_fetch", "mc_lane"
 # PK10=1: the reference fetches read packed 10-bit pictures (ref_fetch PK10, docs/packed-ref.md; K60-164)
 if top in ("dec_top", "dec_host", "recon_top", "ref_fetch", "mc_lane") and os.environ.get("PK10"):
     params["PK10"] = int(os.environ["PK10"])
+# REG_COPIES=1: every part of the decoder with its own copy of the frame registers, as the chip has it (dec_top REG_COPIES, K60-277)
+if top == "dec_host" and os.environ.get("REG_COPIES"):
+    params["REG_COPIES"] = int(os.environ["REG_COPIES"])
 # FL_RDSTALL=n: the row flush's reads refused in n of 16 clocks (dec_host, simulation only; K60-263)
 if top == "dec_host" and int(os.environ.get("FL_RDSTALL", "0")):
     params["FL_RDSTALL"] = int(os.environ["FL_RDSTALL"])
@@ -200,7 +203,7 @@ build_dir = ROOT / "build" / (top + (f"_fb{params['FBX']}x{params['FBY']}" if "F
                               + (f"_l{params['ITX_LANES']}" if "ITX_LANES" in params else "")
                               + (f"_w{params['FRAME_WIN']}" if "FRAME_WIN" in params else "")
                               + (f"_tb{params['TILE_BUFW']}" if "TILE_BUFW" in params else "")
-                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_rs{params['FL_RDSTALL']}" if params.get("FL_RDSTALL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nbq{params['NBQ']}" if "NBQ" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_el{params['EL']}" if "EL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else "") + (f"_tpe{params['TPE']}" if "TPE" in params else ""))
+                              + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_cp" if params.get("REG_COPIES") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_rs{params['FL_RDSTALL']}" if params.get("FL_RDSTALL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nbq{params['NBQ']}" if "NBQ" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_el{params['EL']}" if "EL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else "") + (f"_tpe{params['TPE']}" if "TPE" in params else ""))
 # TS_BUILD_TAG: a build directory of its own (build/<the usual name>_<tag>), so suites that run at the same time never
 # share one: the usual name leaves out TE, REF_RING, SB128 ..., and two builds in one directory collide
 # (tools/nightly.sh with NIGHTLY_PAR sets it to the suite's name)
@@ -238,7 +241,7 @@ if ROOT / "rtl" / "tile_fetch.sv" in sources:
 # REG_PROBE=1: tb/reg_tap_chk.sv bound into dec_host: a tap with each block's groups beside the decoder, compared with dec_host's own
 # registers at every start (docs/chip-registers.md, K60-236). 2, 3: with a fault that must end the run
 if os.environ.get("REG_PROBE") in ("1", "2", "3"):
-    sources += [ROOT / "rtl" / "reg_tap.sv", ROOT / "tb" / "reg_tap_chk.sv"]
+    sources += [ROOT / "tb" / "reg_tap_chk.sv"]
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + [f"-DREG_PROBE_FAULT={int(os.environ['REG_PROBE']) - 1}"]
 # COL_PROBE=1: tb/col_probe.sv bound into dec_top: when each superblock is complete and how the filter chain crosses a band's columns,
 # col_probe.txt in the run directory, read by tools/chain_model.py (K60-257)

@@ -138,6 +138,7 @@ module dec_host
     parameter int TPE = 1,                   // tile columns an engine can take in turn, 1 or 2 (dec_top TPE; CFG[31:28] + 1)
     parameter int FL_RDSTALL = 0,            // simulation only: the row flush's reads of the final picture are refused in n of 16 clocks, as a memory with
                                              // one port for both sides would (nothing in the decoder refuses one today; K60-263)
+    parameter int REG_COPIES = 0,            // 1: the parts of the decoder take the frame registers from copies on the register bus (dec_top REG_COPIES; the chip)
     parameter int PK10 = 0,                  // 1: packed 10-bit reference pictures (dec_top PK10, docs/packed-ref.md, K60-164; CFG bit 3)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)
     parameter int CQ_DEPTH = 16384,          // per tile engine: coefficient store entries (dec_top CQ_DEPTH)
@@ -399,11 +400,12 @@ module dec_host
     logic [55:0]    mf_dst_dist;
     logic [215:0]   cur_planes;                              // the current picture's flush layout for intra block copy
     logic           fmt16;                                  // DMA_CFG bit 0, declared ahead of the core instance that takes it (cur_fmt16)
+    reg_bus_pkg::reg_bus_t reg_bus;                        // the register writes on their way to the parts (u_src)
     logic           pk10;                                   // DMA_CFG bit 1 with bit 0 in a PK10 build: the flush is packed (cur_pk10)
     logic [1727:0]  ref_planes;
     logic [255:0]   ref_dims, ref_scales;
-    dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_dec (
-        .clk, .clk2x, .phase, .rst, .hdr, .ihdr, .rh, .lh, .ch,
+    dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .REG_COPIES(REG_COPIES), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_dec (
+        .clk, .clk2x, .phase, .rst, .reg_bus, .hdr, .ihdr, .rh, .lh, .ch,
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_grp, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_grp(sv_busy ? sv_rb_grp : def_grp), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
         .ld_start(start[6]), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err,
@@ -675,7 +677,7 @@ module dec_host
     assign s_axi_rresp   = 2'b00;
     // Every write passes the register bus, dec_host's own registers take theirs from its end: do_write, wi, w_d and w_s are the write two
     // clocks after take, in the clock in which every part does it (reg_bus_src, reg_tap)
-    reg_bus_pkg::reg_bus_t reg_bus, reg_q;
+    reg_bus_pkg::reg_bus_t reg_q;
     logic [7:0]  sq_raw; logic sq_fmt, sq_open;
     reg_bus_src u_src (.clk, .aresetn, .req(aw_v && w_v && !s_axi_bvalid), .a(aw_a[11:2]), .d(ax_d), .be(ax_s), .take, .hs_busy, .fmt_bad, .prev_open, .closed(err[13]),
         .bus(reg_bus), .q(reg_q), .st_raw(sq_raw), .st_fmt(sq_fmt), .st_open(sq_open), .idle(bus_idle));

@@ -44,7 +44,8 @@ module tile_engines
     input  logic              clk,
     input  logic              rst,
     input  hdr_t              hdr,            // the frame header with the tile ROW's mi_row_start / end
-    input  ihdr_t             ihdr,
+    input  hdr_t  [TE-1:0]    hdr_c,          // the same, and the rest of the headers, a set for each engine (dec_top REG_COPIES: from the copy beside it)
+    input  ihdr_t [TE-1:0]    ihdr_c,
     // per-lane tile geometry and byte feed
     input  logic [NL-1:0]     eng_mask,       // lanes taking part in this tile row (0: lane 0 with hdr's own columns); lane 2e + 1 only with lane 2e
     input  logic [NL*LW-1:0]  lane_order,     // the lanes from left to right: position p's at [LW * p +: LW], lanes that take no part passed over (0: as numbered)
@@ -74,7 +75,7 @@ module tile_engines
     input  logic              mf_we,
     input  logic [MIW-2:0]    mf_wy8, mf_wx8,
     input  mf_ent_t           mf_went,
-    input  logic [55:0]       mf_dst_dist,         // refToDst of the frame: stands still while a tile is decoded
+    input  logic [TE-1:0][55:0] mf_dst_dist,         // refToDst of the frame: stands still while a tile is decoded
     input  logic              sp_we,
     input  logic [MIW-1:0]    sp_wrow,
     input  logic [MIW-5:0]    sp_wwc,
@@ -223,7 +224,7 @@ module tile_engines
             col_end_q   <= col_end[e * TPE * MIW +: TPE * MIW];
         end
         always_comb begin
-            hdr_e[e] = hdr;
+            hdr_e[e] = hdr_c[e];
             if (use_cols_q) begin
                 hdr_e[e].mi_col_start = col_start_q[0 +: MIW];
                 hdr_e[e].mi_col_end   = col_end_q[0 +: MIW];
@@ -248,10 +249,10 @@ module tile_engines
         end
         assign e_start[e] = tile_start && mask_e[e];
         tile_syntax #(.ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH), .TPE(TPE)) u_ts (
-            .clk, .rst, .hdr(hdr_e[e]), .ihdr,
+            .clk, .rst, .hdr(hdr_e[e]), .ihdr(ihdr_c[e]),
             .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
             .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
-            .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist, .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
+            .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist(mf_dst_dist[e]), .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .err_pad(e_pad[e]), .err_golomb(e_golomb[e]), .err_ibc(e_ibc[e]),
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_half(e_blk_half[e]),
             .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_done(e_lr_done[e]), .lr_rec(e_lr_rec[e]),

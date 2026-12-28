@@ -1,5 +1,5 @@
 // A block's own copy of the frame registers (docs/chip-registers.md, K60-236): it listens to the host's register writes
-// (reg_bus_pkg::reg_bus_t, made by reg_bus_src) and keeps the groups the block reads. Not wired into dec_host yet.
+// (reg_bus_pkg::reg_bus_t, made by reg_bus_src) and keeps the groups the block reads. The chip's decoder has one beside every part (dec_top REG_COPIES).
 //   clock t      the source takes a write
 //         t + 1  the bus holds it (flip-flops in the register shell; this clock is for the wires across the die)
 //         t + 2  q, the block's input register
@@ -13,6 +13,7 @@ module reg_tap
     import reg_bus_pkg::*;
 #(
     parameter int KEEP = 'h1FF, // groups (K_HDR | ...); all: the largest one, no block takes that
+    parameter int GM14 = 0,                  // 1: gm_params in the 14 bits the syntax can fill (reg_bus_pkg::reg_gm, dec_top); 0: all 24
     parameter int NL = 8,                    // lanes, TE * TPE
     parameter int TPE = 2                    // tile columns an engine takes: where the lanes' columns are (dec_host COL_W)
 ) (
@@ -129,7 +130,7 @@ module reg_tap
             if (q.a == 10'h002 && q.be[2]) r.n_tile_cols <= q.d[21:16];
         end
     end
-    assign v = reg_keep(r, KEEP);
+    always_comb begin v = reg_keep(r, KEEP); if (GM14 != 0) v.ihdr.gm_params = reg_gm(v.ihdr.gm_params); end
 
     // starts and the reset, in the clock in which the registers written with them are there
     logic srst;                              // CTRL bit 0

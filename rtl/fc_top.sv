@@ -19,8 +19,8 @@ module fc_top
     input  logic            clk,
     input  logic            rst,
     input  hdr_t            hdr,
-    input  lf_hdr_t         lh,
-    input  cdef_hdr_t       ch,
+    input  lf_hdr_t   [2:0] lh,               // a plane each: every plane's own copy, or three times the same (dec_top REG_COPIES)
+    input  cdef_hdr_t [2:0] ch,
     input  logic [2:0]      lf_on,           // per plane: the plane is deblocked
     input  logic            cdef_on,
     input  logic            band_start,      // pulse while idle
@@ -85,7 +85,7 @@ module fc_top
             cd_hold[p] = (CW+2)'(cd_col[0]) < (((CW+2)'(cd_col[p]) << hq.ssx) + (CW+2)'(2)) && (cd_col[0] < n_col_y);
     end
     generate for (genvar p = 0; p < 3; p++) begin : g_p
-        fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW), .SUB(p == 0 ? 0 : SUB)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh), .ch_i(ch), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
+        fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW), .SUB(p == 0 ? 0 : SUB)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh[p]), .ch_i(ch[p]), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
             .band_start_i(band_start && p_act[p]), .row0_i(row0), .n_blk_i(p == 0 ? n_blk : n_blk_c), .n_col_i(p == 0 ? n_col_y : n_col_c),
             .first_band_i(first_band), .last_band_i(last_band), .lim_all, .lim_col, .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
             .bk_re(bk_re[p]), .bk_row(bk_row[p]), .bk_col(bk_col[p]), .bk_data(bk_data[p]), .bk_hold(bk_hold[p]),
