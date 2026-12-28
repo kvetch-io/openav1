@@ -155,6 +155,8 @@ run decl_order         bash -c 'python3 tools/check_decl_order.py rtl/*.sv && ec
 run rtl_files          bash -c 'tools/rtl_files_test.sh || { echo "%Error: the list of RTL files"; exit 1; }'
 run nightly_inputs     bash -c 'tools/nightly_inputs_test.sh || { echo "%Error: tools/nightly_inputs.sh"; exit 1; }'
 run runner_rc          bash -c 'tools/runner_rc_test.sh || { echo "%Error: tb/runner.py: exit status"; exit 1; }'
+# one build folder, one user: a second run stops and names the first (WF-109)
+run build_lock         OK_NEED=build_lock:11 bash -c 'tools/build_lock_test.sh || { echo "%Error: tb/build_lock.py"; exit 1; }'
 run batch_stop         bash -c 'tools/batch_stop_test.sh || { echo "%Error: bin/batch.sh stop-nightly"; exit 1; }'
 run perf_names         bash -c 'python3 tools/check_perf_names.py && echo "OK: {perf_names: match}" || { echo "%Error: host_regs state names differ from recon_top enums"; exit 1; }'
 # the loop-restoration record queues of the tile engines never overflow: a proof on the RTL text, and a stress bench (K60-242)
