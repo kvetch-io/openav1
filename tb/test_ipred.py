@@ -160,7 +160,8 @@ async def fuzz_vs_model(dut):
         params = dict(mode=c["mode"], use_filter_intra=int(c["use_fi"]), filter_intra_mode=c["fimode"],
                       angle_delta=c["delta"] & 7, log2w=c["log2w"], log2h=c["log2h"], bit_depth=c["bd"],
                       have_left=c["have_left"], have_above=c["have_above"], filter_type=c["ft"],
-                      edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"], dc_only=c["dc_only"])
+                      edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"], dc_only=c["dc_only"],
+                      edge_log2w=c["log2w"], edge_log2h=c["log2h"])
         for k, v in params.items():                # before the edges: the block sums the DC edges as they are written
             getattr(dut, k).value = v
         # only the samples the prediction reads are loaded, as recon_top does (K60-173): the above row to w, on to
@@ -210,17 +211,13 @@ async def fuzz_ahead(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
-    n_ahead = n_pass = n_big = 0
+    n_ahead = n_pass = n_big = n_wait = 0
 
     async def load(c, set_, wait):
         nonlocal n_pass
         for _ in range(wait):
             await RisingEdge(dut.clk)
-        for k, v in dict(mode=c["mode"], use_filter_intra=int(c["use_fi"]), filter_intra_mode=c["fimode"], angle_delta=c["delta"] & 7,
-                         log2w=c["log2w"], log2h=c["log2h"], bit_depth=c["bd"], have_left=c["have_left"], have_above=c["have_above"],
-                         filter_type=c["ft"], edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"],
-                         dc_only=c["dc_only"], edge_set=set_).items():
-            getattr(dut, k).value = v
+        dut.edge_set.value = set_; dut.edge_log2w.value = c["log2w"]; dut.edge_log2h.value = c["log2h"]
         pa = (im.MODE_TO_ANGLE[c["mode"]] + 3 * c["delta"]) if im.is_directional(c["mode"]) and not c["use_fi"] else 90
         above = c["above"][:c["w"] + (c["h"] if pa < 90 else 0)]; left = c["left"][:c["h"] + (c["w"] if pa > 180 else 0)]
         beside = False
@@ -239,6 +236,13 @@ async def fuzz_ahead(dut):
         dut.edge_we.value = 0; dut.edge_we4.value = 0
         n_pass += beside
 
+    def params(c, set_):                             # at the start: by then the loader may be at the next block
+        for k, v in dict(mode=c["mode"], use_filter_intra=int(c["use_fi"]), filter_intra_mode=c["fimode"], angle_delta=c["delta"] & 7,
+                         log2w=c["log2w"], log2h=c["log2h"], bit_depth=c["bd"], have_left=c["have_left"], have_above=c["have_above"],
+                         filter_type=c["ft"], edge_filter_en=c["efe"], above_px=c["apx"], left_px=c["lpx"], run_off=c["roff"],
+                         dc_only=c["dc_only"], start_set=set_).items():
+            getattr(dut, k).value = v
+
     c = gen_case(rng); st = 0
     await load(c, 0, 0)
     for it in range(iters):
@@ -247,7 +251,12 @@ async def fuzz_ahead(dut):
         exp, rule = expected(c), rule_clocks(c)
         nst = (1 - st) if small else 0
         await Timer(1, "ns")
-        ld = cocotb.start_soon(load(nx, nst, rng.choice([3, 3, 4, 7, 15, 40]))) if small else None
+        ld = cocotb.start_soon(load(nx, nst, rng.choice([1, 3, 3, 4, 7, 15, 40]))) if small else None
+        if small and rng.random() < 0.4:             # c is loaded and waits, the next one is loaded beside it, in part or whole
+            for _ in range(rng.choice([1, 2, 5, 12, 30, 90])):
+                await RisingEdge(dut.clk)
+            await Timer(1, "ns"); n_wait += 1
+        params(c, st)
         got, cycles = await run_block(dut, c["w"], c["h"], c["roff"], c["dc_only"])
         what = f"case {it} mode {c['mode']}/{c['delta']} fi{int(c['use_fi'])} {c['w']}x{c['h']} set {st}, next {nx['w']}x{nx['h']}"
         if got != exp:
@@ -259,5 +268,5 @@ async def fuzz_ahead(dut):
         else:
             await load(nx, nst, 0); n_big += 1
         c, st = nx, nst
-    assert n_ahead > iters // 4 and n_pass > iters // 40, f"too few loads ahead ({n_ahead}) or beside an edge pass ({n_pass})"
-    dut._log.info(f"OK: {iters} blocks with the next one's edges loaded ahead: {n_ahead} ahead, {n_pass} of them beside an edge pass, {n_big} not")
+    assert n_ahead > iters // 4 and n_wait > iters // 20 and n_pass > iters // 40, f"too few loads ahead ({n_ahead}) or beside an edge pass ({n_pass}) or a waiting block ({n_wait})"
+    dut._log.info(f"OK: {iters} blocks with the next one's edges loaded ahead: {n_ahead} ahead, {n_pass} of them beside an edge pass, {n_wait} begun before the block itself started, {n_big} not")
