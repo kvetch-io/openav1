@@ -16,3 +16,7 @@ edge_line.sv: edge_line -n 200
 cdef_row.sv: cdef_row -n 200
 lf_filt.sv: lf_filt -n 200 -- LFF_PIPE=1
 cfl.sv: cfl -n 200 --depth 10
+ipred.sv ipred_sel.sv: ipred -n 200 --keep state --depth 8
+mc_filt.sv: mc_filt -n 200 --keep hst --keep vst --depth 8 -- HW8=2
+itx2d.sv itx_row.sv: itx2d -n 200 --only itx2d.sv --only itx_row.sv --depth 6 -- ITX_UNROLL=1
+itx_unr.sv: itx_unr -n 200 --depth 12
