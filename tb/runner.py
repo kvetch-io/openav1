@@ -211,6 +211,10 @@ if os.environ.get("CUT_PROBE") == "1":
 if os.environ.get("BYTE_PROBE") == "1":
     probes.append(ROOT / "tb" / "byte_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# POW_REC=<file>: the port recorder written by tools/chip_power_rec.py, bound into the blocks whose power is wanted (docs/chip-power.md, K60-273)
+if os.environ.get("POW_REC"):
+    probes.append(Path(os.environ["POW_REC"]).resolve())
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-lint"]
 # REG_PROBE=1: tb/reg_tap_chk.sv bound into dec_host: a tap with each block's groups beside the decoder, compared with dec_host's own
 # registers at every start (docs/chip-registers.md, K60-236). 2, 3: with a fault that must end the run
 if os.environ.get("REG_PROBE") in ("1", "2", "3"):
