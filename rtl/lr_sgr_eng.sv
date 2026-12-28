@@ -98,14 +98,15 @@ module lr_sgr_eng
     logic [22:0] n1a [C1], n0a [C0];         // the sums of squares and samples of the columns read in this clock
     logic [12:0] n1b [C1], n0b [C0];
     // Radius 2's columns of clock i0 come from registers, chosen a clock before from the window's next state: the choice and the
-    // five squares in one clock were the slowest path of the filter chain (K60-32).
+    // five squares in one clock were the slowest path of the filter chain (K60-32). No line comes in while late is up and the walk
+    // still runs (checked below), so late needs no look at in_v.
     logic [PW-1:0] c0 [C0][5];
     always_ff @(posedge clk)
         for (int l = 0; l < C0; l++) for (int r = 0; r < 5; r++) begin
             c0[l][r] <= '0;
             for (int i = 0; i < N0; i++) if (i0_n == 4'(i) && i * C0 + l < N + 6)
                 c0[l][r] <= (in_v && !late_n && i == 0) ? ((r == 0) ? in_px[l * PW +: PW] : win[(r + 5) % 6][l * PW +: PW])      // the line that comes in starts the walk
-                          : (late && !in_v) ? win[r + 1][(i * C0 + l) * PW +: PW] : win[r][(i * C0 + l) * PW +: PW];
+                          : late ? win[r + 1][(i * C0 + l) * PW +: PW] : win[r][(i * C0 + l) * PW +: PW];
         end
     logic [22:0] k1a [C1 + 2], k0a [C0 + 4];
     logic [12:0] k1b [C1 + 2], k0b [C0 + 4];
