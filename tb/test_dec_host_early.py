@@ -30,7 +30,7 @@ import hashlib, os
 from pathlib import Path
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, First, ReadOnly, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, First, ReadOnly, RisingEdge
 
 import ref_pics
 import test_dec_host_bad as B
@@ -375,14 +375,6 @@ class Host(B.Host):
 
 async def bring_up(dut, stall=0.1):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    if hasattr(dut, "clk2x"):
-        cocotb.start_soon(Clock(dut.clk2x, 5, unit="ns").start())
-
-        async def phase():                                   # a quarter of a clock behind clk
-            dut.phase.value = 0
-            await Timer(2.5, "ns")
-            await Clock(dut.phase, 10, unit="ns").start()
-        cocotb.start_soon(phase())
     ax = AxiLite(dut, dut.clk)
     mem = AxiMem(dut, dut.clk, seed=1, stall=stall)
     g = B.Guard(); mem.mem = g

@@ -12,12 +12,11 @@ read_verilog $::env(RP_NETLIST)
 link_design $::env(RP_TOP)
 set p $::env(RP_PERIOD)
 create_clock -name clk -period $p [get_ports clk]
-if {[llength [get_ports -quiet clk2x]] > 0} { create_clock -name clk2x -period [expr {$p / 2.0}] [get_ports clk2x] }
 # ideal clocks reach every flip-flop with this transition (a clock tree's leaf slew), not with the slew of one
 # input port driving all of them: on the decoder that put the setup lookup off the table (-2.0e37 ns, 2026-12-05)
 set_clock_transition $::env(RP_CLK_SLEW) [all_clocks]
 set ins [list]
-foreach port [all_inputs] { set n [get_full_name $port]; if {$n ne "clk" && $n ne "clk2x"} { lappend ins $port } }
+foreach port [all_inputs] { set n [get_full_name $port]; if {$n ne "clk"} { lappend ins $port } }
 set_input_delay 0 -clock clk $ins
 set_output_delay 0 -clock clk [all_outputs]
 source [file join [file dirname [info script]] tag_guard.tcl]

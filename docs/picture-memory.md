@@ -155,7 +155,7 @@ memory model (`tb/axi_mem.py`) can count DDR words per frame today.
   rings add a second and third flush source and the tiled format bit.
 - The verification flow: the simulation model remains the oracle, every ring configuration replays the whole-
   decoder recordings against the netlist (`tb/gate`), the frame memory itself is fuzzed against the model
-  (`tb/test_frame_mem_uram.py`).
+  (`tb/test_frame_mem.py`).
 
 ## 6. Steps
 

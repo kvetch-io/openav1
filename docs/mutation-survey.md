@@ -151,5 +151,5 @@ them, 1.4 %.
   mf_tall128. OBMC and inter-intra blocks the size test10075 has them (OBMC up to 128x128) are in no nightly stream.
 - **test10062** needs FBX = 13 (`lr_stream: 152 segment columns, the carried lines hold 128` at FBX = 10). The branch it
   was wanted for (`ls_z`) is covered by `tile_syntax_inter` with test8854.
-- **`lr_stream_unit`** never raises `out_hold` (F12); `fc_plane_unit` does, and catches it. **`fc_top`**'s bench never does.
+- **`lr_stream_unit`** never raises `out_hold` (F12; the port is gone since K60-284); `fc_plane_unit` does, and catches it. **`fc_top`**'s bench never does.
 - R04 was caught by a 12-bit frame. Which 8- or 10-bit frame of the nightly would show it was not looked for.

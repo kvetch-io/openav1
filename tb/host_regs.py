@@ -284,6 +284,8 @@ def words(v, n):
 # 3.7 at 3904. On the card (u200-k4rb80, 4K clip, 2026-11-28): ref_fetch_ar_waits_memory 28,270 -> 15,032 clocks a
 # frame, the frame 2,334,555 -> 2,299,863 clocks.
 STRIDE_ROT = 64
+# TS_STRIDE_MULT=<bytes>: a bench whose picture rows are a multiple of so many bytes apart instead (the reference caches' second index, K60-281)
+STRIDE_MULT = int(os.environ.get("TS_STRIDE_MULT") or 0)
 
 # Packed 10-bit pictures (docs/packed-ref.md, K60-164): in a PK10 build (CFG bit 3) a 10-bit picture is flushed and
 # read as beats of 51 samples, sample k of a beat at bits [10 k +: 10] of its 64 bytes (little-endian), every row on
@@ -363,7 +365,7 @@ def dma_layout(hdr, base, visible=True):
     for p in range(hdr.NumPlanes):
         W, H = plane_size(hdr, p, visible)
         stride = -(-W // PK_SAMPLES) * 64 if packed(hdr) else (W * bps + 7) & ~7
-        stride += (STRIDE_ROT - stride) % 256
+        stride += -stride % STRIDE_MULT if STRIDE_MULT else (STRIDE_ROT - stride) % 256
         # the flush writes 64-byte beats (K60-101): every row starts on one
         if (base + off) % 64 or stride % 64:
             raise HostError(f"dma_layout: plane {p} at 0x{base + off:x}, stride {stride}: both must be multiples of 64")

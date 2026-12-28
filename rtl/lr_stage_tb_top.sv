@@ -42,7 +42,6 @@ module lr_stage_tb_top
     input  logic [16*PW-1:0]    wr_blk,
     input  logic [CW-1:0]   wr_col,
     input  logic signed [6:0] wr_row,
-    input  logic            out_hold,
     output logic            out_valid,
     output logic [8*PW-1:0]     out_line,
     output logic [1:0]      out_n4,

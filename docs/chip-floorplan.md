@@ -197,6 +197,12 @@ and 288 lines divide by both.
 | 384 lines, single port | 23.6 | 14.2 |
 | 288 lines, single port | 17.7 | 10.6 |
 
+**Built on 2026-12-28 with single ports** (`rtl/pic_ring.sv`, K60-265, docs/frame-memory.md). Synthesised alone at the decoder's parameters (4167b4a against 19fbe2c, two
+numberings): 144 macros of 4096 x 40 with one port, 14.2 mm² by the model against 28.3 with two reads and two writes; logic 21.0 kNAND2-eq and 893 flip-flops; the worst path needs 0.75 ns.
+The picture no longer waits for two write ports: UEQSkaqrMZA at 4K, card-like DRAM, takes 1,548,582 clocks instead of 1,576,638 for frame 0 (key frame) and
+1,557,656 instead of 1,585,591 for frame 3, pictures identical (0a8d6aa against 19fbe2c).
+What was counted before it was built:
+
 - **Reads: one a bank, always.** The flush asks for `fl_x` and `fl_x + 4` (`dec_top`), and it starts every line at 0 and steps by 8 (`dec_host`).
 - **Writes: not always.** `fc_out` deals two groups a clock to two ports without looking at x. Both groups of one segment are neighbours and go to different banks. Groups of two
   planes may meet in one. Then one waits in `fc_out`'s FIFO, or the deal is made by bank. **Counted** (`tb/fb2_probe.sv`, `tools/fb2_ports.py`): on two small clips
@@ -295,7 +301,7 @@ that exists only for s70's distances would be waste at s29.** Shapes at s29 are 
   that layer for its wires. No voltage-drop figure exists.
 - **Clock**: enters at the middle of the south edge, runs on metal7 and metal8 to the middle of the die and from there as an H-tree
   to the clock pin of each block. Every block has its own tree behind that pin. The delay inside a block's tree differs from block to block,
-  so the top tree must balance against it. ASSUMED: 0.10 ns for skew and jitter together. `clk2x` leaves the chip with request 3.
+  so the top tree must balance against it. ASSUMED: 0.10 ns for skew and jitter together. `clk2x` left with request 3 (K60-284).
 
 ### Wire delay
 
@@ -352,7 +358,7 @@ Nothing here is built. The branches of the helpers now changing `rtl/` were read
 |---|---|---|---|---|
 | 1 | **Row store's answer to reconstruction**: nothing. The select copies of 4ce5f99 were enough | 1.97 ns + 0.84 + 0.10 = 2.91 ns, under 3.03. Wires on metal7 / metal8 are the reserve (2.43) | none | **open until the next whole synthesis**, no RTL: `rs` is expected 6 % slower there (2.10), which makes 3.04 against 3.03 with ordinary wires. The plan puts this net on metal7 / metal8, where it has 0.5 ns to spare |
 | 2 | Row store as three modules, one a plane | **Weak.** With each plane in a block of its own the luma answer still needs 3.11 ns: luma alone is 2.6 x 4.0 mm. Chroma gets to 2.85 ns | none | **no** |
-| 3 | **`fb2` with one read and one write port at `clk`**, banks by even and odd groups. **The plan's area assumes this.** | two of each at `clk2x` today. Without it `fb2` is 28.3 mm2 of memory and not 18.4, and the chip has a second clock | to be counted: two planes' writes can meet in one bank (section 3) | before `fb2` is hardened, together with the ring of 288 lines |
+| 3 | **`fb2` with one read and one write port at `clk`**, banks by even and odd groups. **The plan's area assumes this.** | **done, K60-265 (one port in all) and K60-284.** Before: two of each at `clk2x`. Without it `fb2` is 28.3 mm2 of memory and not 18.4, and the chip has a second clock | to be counted: two planes' writes can meet in one bank (section 3) | before `fb2` is hardened, together with the ring of 288 lines |
 | 4 | `mi_store`: a register in front of the address arithmetic of `cd_clr` / `cd_we` (it sits behind it now), and for 400 MHz one at CDEF's `rd2_row`, `rd2_col` | 3.12 ns; 2.85 ns | none for the first if no reader looks one clock later (not checked); +1 clock a CDEF look-up for the second | **not now**; on the list for 400 MHz. At 330 MHz the four bits need a wire on metal7 / metal8 |
 | 5 | **Frame registers: each part keeps its own copy** and all are written over one bus of about 47 wires | 1,388 of `hst`'s 1,974 signals to each engine and 3,860 of its 3,864 to reconstruction are such registers. The copies take them off the top: 50 m of wire instead of 78. They also end the 2.64 ns path of 28 `hdr` bits | two for each start, about eight a frame. 7,500 to 12,500 more flip-flops, at most 0.08 mm2 of cells. Design: docs/chip-registers.md | designed, not built; before `ts` is hardened, because it changes its pins |
 | 6 | `rst`: a register in each block | one net over the whole die | none | with 5 |
@@ -507,6 +513,8 @@ cell growth in repair. The clock each crossing needs without wires: OpenSTA on t
 a memory array (a quarter and half of its half perimeter); power and clock distribution; that a hardened block needs no extra time from its pins inwards;
 all shapes of s29.
 
-**Not run**: `fb2` with a full ring (slow DRAM); section 3 says why it should hold.
+**`fb2` with a full ring (slow DRAM), counted on batch 34** (K60-265, `tb/fb2_probe.sv`, memories of 4,096 words by their place in the ring): `dec_host_flushslow` and `_pk10` stand
+1,349,818 and 142,219 clocks with the ring full; no memory is read and written in one clock, there, in eight other decoder suites or in 1,462,886 clocks with both in UEQSkaqrMZA frame 3
+at 4K. The same count for a ring one slot shorter gives 672,324 clocks in that frame. The super-resolution and tile-column suites never read and write in one clock at all, so they say nothing about this.
 
 **Not looked at**: slow and fast corners, hold at the crossings, voltage drop, test logic, pads and the DRAM interface's own macro.

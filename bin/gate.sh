@@ -24,7 +24,7 @@
 #     here, so the gate synthesises for the image's card (until then the K26, synth.tcl's default) with SB128 as the image has it;
 #   - the recordings run against the card-like memory (TS_AXI_LAT=48 TS_AXI_OUT=16): up to 16 reads in flight, which only the
 #     new engine issues, so the netlist replay exercises the outstanding logic;
-#   - harnesses generated WITH --genphase phase (the 2026-11-01 lesson), the IN list must equal the worktree's tools/gate_in_list.txt (else abort);
+#   - the IN list of the harness must equal the worktree's tools/gate_in_list.txt (else abort);
 #   - every shard cut to 450k vectors (the harness array; a longer recording makes Verilator's $readmemh abort);
 #   - the netlist replays under Verilator (vgate): ONE build of the funcsim netlist (VOPT / VTHR: g++ opt and --threads), the
 #     shards in parallel. The shards run through ramq (kind vreplay).
@@ -96,8 +96,8 @@ rm -rf $S
 $HOME/ramq/bin/ramq run synth-ooc --detach --name gate-synth-$PFM --log ~/openav1-synth/launch-$PFM.log -- env SYNTH_PART=$GPART synth/vivado/run.sh -t dec_host -g FRAME_URAM=1 -g ITX_LANES=2 -g FRAME_WIN=5 -g FRAME_WIN2=3 -g TE=1 -g REF_RING=8 -g SB128=$GSB$GSYN 9 9 $PFM >> $L 2>&1
 echo "synth pfm launched $(date -u +%H:%M)" >> $L
 fi
-# B. the harness at the same parameters (generated clk2x AND phase)
-python tools/gen_replay.py rtl/dec_host.sv --param FBX=9 --param FBY=9 --param ITX_LANES=2 --param FRAME_URAM=1 --param FRAME_WIN=5 --param FRAME_WIN2=3 --param TE=1 --param SB128=$GSB --param REF_RING=8$GPAR --maxv 450000 --gen2x clk2x --genphase phase \
+# B. the harness at the same parameters
+python tools/gen_replay.py rtl/dec_host.sv --param FBX=9 --param FBY=9 --param ITX_LANES=2 --param FRAME_URAM=1 --param FRAME_WIN=5 --param FRAME_WIN2=3 --param TE=1 --param SB128=$GSB --param REF_RING=8$GPAR --maxv 450000 \
   --gate m_axi_awvalid:m_axi_awaddr,m_axi_awlen,m_axi_awsize,m_axi_awburst,m_axi_awcache,m_axi_awprot \
   --gate m_axi_wvalid:m_axi_wdata,m_axi_wstrb,m_axi_wlast \
   --gate m_axi_arvalid:m_axi_araddr,m_axi_arlen,m_axi_arsize,m_axi_arburst,m_axi_arcache,m_axi_arprot \
@@ -109,11 +109,10 @@ python tools/gen_replay.py rtl/dec_host.sv --param FBX=9 --param FBY=9 --param I
 sed -i "s/module replay_dec_host;/module replay_dec_host9fc;/" $G/replay_dec_host9fc.sv
 IN=$(grep -o -- "--in [^ ]*" $G/gen_replay.lists | head -1 | cut -c6-); OUT=$(grep -o -- "--out [^ ]*" $G/gen_replay.lists | head -1 | cut -c7-)
 [ -n "$IN" ] && [ -n "$OUT" ] || { echo "empty port lists" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
-echo "$IN" | grep -qw phase && { echo "harness records phase" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 # the recorded inputs are the decoder's input ports, in order: the list the commit under test expects is in its own
 # tree (tools/gate_in_list.txt; until 2026-11-22 a directory on the build machine held it, which a change of ports
 # could not update). A port change edits that file in the same commit; any other difference is an abort, not a note.
-if diff <(tr -d "\n" < $W/tools/gate_in_list.txt) <(echo -n "$IN") >> $L; then echo "IN list == tools/gate_in_list.txt ($(echo $IN | tr "," "\n" | wc -l) ports, generated phase)" >> $L
+if diff <(tr -d "\n" < $W/tools/gate_in_list.txt) <(echo -n "$IN") >> $L; then echo "IN list == tools/gate_in_list.txt ($(echo $IN | tr "," "\n" | wc -l) ports)" >> $L
 else echo "IN LIST differs from tools/gate_in_list.txt: abort, not a note" >> $L; echo PF_GATE_ABORT >> $L; exit 1; fi
 # C. the recordings, against the card-like memory, side by side (2026-11-19, WF-17: one after another in one build
 # directory they were ~68 min of the rung's critical path): ONE RTL build of their own (TS_BUILD_TAG=gate_<PFTAG>,

@@ -28,6 +28,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [frame-state.md](frame-state.md) | how CDFs, motion vectors and segment maps stay on the card | record; its section 7 is the present state |
 | [motion-field-band.md](motion-field-band.md) | the motion field as a band | record |
 | [segment-map-band.md](segment-map-band.md) | the segment map as a band | record |
+| [bitstream-reader.md](bitstream-reader.md) | the tile bytes' reader: what is built, an address window and a check for truncated tiles | design, not built |
 | [packed-ref.md](packed-ref.md) | packed 10-bit pictures in DRAM | current |
 | [block-record.md](block-record.md) | the fields of the block record | record |
 | [eight-columns.md](eight-columns.md) | four engines for eight tile columns | record; sections 1 to 9 are the pricing before it was built |
@@ -61,6 +62,8 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | document | what it is | state |
 |---|---|---|
 | [chip-figures.md](chip-figures.md) | the first synthesis (143 MHz, 21.9 million gates), and the method | figures are history; the method is current |
+| [chip-dram.md](chip-dram.md) | 4K frames with the memory a 330 MHz chip has: which DRAM it needs, what waits, a cache what-if | record |
+| [ref-cache.md](ref-cache.md) | the cache in front of the reference fetchers: figures, and the proof against stale data | current; `REF_CACHE = 0` is the default |
 | [chip-clock.md](chip-clock.md) | the three longest paths, shortened | record |
 | [chip-power.md](chip-power.md) | register clock power from real activity: missing enables, clock gates in the chip flow | five blocks at af587c9, gates at 32efb70 |
 | [chip-wires.md](chip-wires.md) | CDF rows and block records over fewer wires | current |
@@ -76,7 +79,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [u200-bringup.md](u200-bringup.md) | the U200 before it arrived | history; superseded by `bin/README.md` and the scripts in `fpga/u200/` |
 | [kv260-bringup.md](kv260-bringup.md) | the first board, Kria KV260 | history; its build flow is gone |
 | [picture-memory.md](picture-memory.md) | design of the picture windows | history; the window idea is in use, its filter buffers are gone |
-| [frame-memory.md](frame-memory.md) | the on-chip picture memory for the FPGA | partly history; `frame_mem_uram.sv` still follows it |
+| [frame-memory.md](frame-memory.md) | the on-chip picture memory for the FPGA | `pic_ring.sv` at the top, the rest is history |
 | [footprint.md](footprint.md) | FPGA resources a block, 2026-12-01 | history |
 
 ## Tests and results

@@ -28,8 +28,6 @@ decoder  Synth 8-3917   ^design (blk_syntax|recon_top)__\w+ has port (P|O\d+)\[\
 decoder  Synth 8-3917   ^design mv_stack__\w+ has port cand_w\[[07]\] driven by constant 0$   # twice a 5-bit length: even, below 64
 decoder  Synth 8-3917   ^design blk_ctx__\w+ has port u_[wh]4\[5\] driven by constant 0$   # a transform side in 4-sample units is at most 16
 decoder  Synth 8-3917   ^design blk_ctx__\w+ has port [al]_msk2\[6\] driven by constant 0$   # synthesis' name for the sum in a_msk_c / l_msk_c (at most 15 + 16), not a mask bit: all 128 mask registers of the netlist have a live input
-decoder  REQP-1860      sys_i/host/inst/u/u_dec/g_fb2_uram\.u_fb2/   # OREG_CE is ignored with USE_EXT_CE = FALSE; the output register follows the reads, which happen at the mid-cycle edge only (README)
-decoder  REQP-1861      sys_i/host/inst/u/u_dec/g_fb2_uram\.u_fb2/   # the ECC output register is not used
 
 # ---- decoder: performance and area advice, no fault possible (README, "Decoder: advice")
 decoder  DPIP-2         *   # DSP input register advice; timing is judged by the timing report
@@ -38,22 +36,22 @@ decoder  DPOP-4         *   # DSP multiplier register advice; the same
 decoder  Synth 8-6841   ^Block RAM \(mv_mem_reg\)   # deeper than 4,096 words: one write enable a RAM instead of byte enables, same function
 decoder  Synth 8-4767   'leaf_tt_reg' in registers.*rtl/blk_syntax\.sv   # 64 x 4 bits, written from two places: flip-flops
 decoder  no-id          ^RAM pipeline: Read Address Register Found For RAM g_lw_reg\.   # mc_filt's 5-bit group widths in LUT RAM: no pipeline wanted
-decoder  CLKC-30        sys_i/clkgen/inst/mmcm   # the feedback buffer keeps clk and clk2x aligned with each other; nothing is timed against the input clock
+decoder  CLKC-30        sys_i/clkgen/inst/mmcm   # nothing is timed against the input clock
 decoder  CLKC-56        sys_i/clkgen/inst/mmcm   # the MMCM's input comes from the DDR4 controller's buffer; its insertion delay does not matter, every crossing is asynchronous
 decoder  RTGT-1         sys_i/host/inst/u/u_dec/u_rc/pq_   # about 6 LUTs
 
 # ---- shell (README, "Shell")
 shell    Synth 8-7071   ^port '(c0_init_calib_complete|dbg_clk|c0_ddr4_interrupt|dbg_bus)' of module 'sys_ddr_0' is unconnected   # outputs we do not use
 shell    Synth 8-7071   ^port '(mb_reset|bus_struct_reset|peripheral_reset|interconnect_aresetn)' of module 'sys_rst_ddr_0' is unconnected   # outputs we do not use
-shell    Synth 8-7071   ^port '(mb_reset|bus_struct_reset|interconnect_aresetn)' of module 'sys_rst_dec_0' is unconnected   # outputs we do not use
+shell    Synth 8-7071   ^port '(mb_reset|bus_struct_reset|interconnect_aresetn|peripheral_reset)' of module 'sys_rst_dec_0' is unconnected   # outputs we do not use
 shell    Synth 8-7071   ^port '(mb_reset|bus_struct_reset|interconnect_aresetn|peripheral_aresetn)' of module 'sys_rst_pcie_0' is unconnected   # outputs we do not use
 shell    Synth 8-7071   ^port 'M00_AXI_a[wr](lock|qos)' of module 'sys_sc_mem_0' is unconnected   # rf_ddr_bridge has no such inputs
 shell    Synth 8-7071   ^port 'M0[01]_AXI_a[wr]prot' of module 'sys_sc_regs_0' is unconnected   # dec_host and the ECC registers have no such inputs
 shell    Synth 8-7071   ^port 'M01_AXI_wstrb' of module 'sys_sc_regs_0' is unconnected   # the DDR4 controller's ECC register port has no byte enables
 shell    Synth 8-7071   ^port '(user_lnk_up|usr_irq_ack|msi_enable|msi_vector_width|cfg_mgmt_read_data|cfg_mgmt_read_write_done)' of module 'sys_xdma_0' is unconnected   # outputs we do not use (no user interrupts)
-shell    Synth 8-7023   ^instance '(ddr' of module 'sys_ddr_0' has 78 connections declared, but only 74|rst_ddr' of module 'sys_rst_ddr_0' has 10 connections declared, but only 6|rst_dec' of module 'sys_rst_dec_0' has 10 connections declared, but only 7|rst_pcie' of module 'sys_rst_pcie_0' has 10 connections declared, but only 6|sc_mem' of module 'sys_sc_mem_0' has 107 connections declared, but only 103|sc_regs' of module 'sys_sc_regs_0' has 80 connections declared, but only 75|xdma' of module 'sys_xdma_0' has 75 connections declared, but only 69) given   # the counts of the unconnected ports above: one more unconnected port changes a count
-shell    IP_Flow 19-11770  ^Clock interface '(clk|clk2x|dclk|uclk)' has no FREQ_HZ   # packaging of our modules; the block design sets the frequency (the build prints it after validation)
-shell    IP_Flow 19-5661   ^Bus Interface '(clk|clk2x|clk_in1)' does not have any bus interfaces associated   # clocks that carry no AXI port of their own
+shell    Synth 8-7023   ^instance '(ddr' of module 'sys_ddr_0' has 78 connections declared, but only 74|rst_ddr' of module 'sys_rst_ddr_0' has 10 connections declared, but only 6|rst_dec' of module 'sys_rst_dec_0' has 10 connections declared, but only 6|rst_pcie' of module 'sys_rst_pcie_0' has 10 connections declared, but only 6|sc_mem' of module 'sys_sc_mem_0' has 107 connections declared, but only 103|sc_regs' of module 'sys_sc_regs_0' has 80 connections declared, but only 75|xdma' of module 'sys_xdma_0' has 75 connections declared, but only 69) given   # the counts of the unconnected ports above: one more unconnected port changes a count
+shell    IP_Flow 19-11770  ^Clock interface '(clk|dclk|uclk)' has no FREQ_HZ   # packaging of our modules; the block design sets the frequency (the build prints it after validation)
+shell    IP_Flow 19-5661   ^Bus Interface '(clk|clk_in1)' does not have any bus interfaces associated   # clocks that carry no AXI port of their own
 shell    BD 41-3281     ^Instance '/(host|xdma)' is connected on both sides by SmartConnects   # the AXI settings are written in the modules
 shell    BD 41-2671     ^The dangling interface net <m0[01]_aw_node_M_AXIS_ARB>   # inside the SmartConnect that is being generated
 shell    filemgmt 56-443   ^The ECC Algorithm string is empty   # a field of the memory map file for processors; there is none
@@ -119,7 +117,6 @@ decoder  Synth 8-7129  ^Port hdr\[(allow_intrabc|allow_sct|base_q_idx|bit_depth|
 decoder  Synth 8-7129  ^Port hdr\[(allow_intrabc|allow_sct|base_q_idx|cdef_bits|coded_lossless|delta_lf_multi|delta_lf_present|delta_lf_res|delta_q_present|delta_q_res|disable_cdf_update|enable_cdef|enable_filter_intra|frame_height|last_active_segid|lossless|lr_size|lr_type|mi_col_end|mi_col_start|mi_cols|mi_row_end|mi_row_start|mi_rows|mono|reduced_tx_set|sb128|seg_enabled|seg_preskip|seg_qidx|seg_skip_en|superres_denom|tx_mode|upscaled_width|use_superres)\](\[\d+\])* in module pal_syntax(__parameterized\d+)? is   # reads bit_depth, ssx, ssy
 decoder  Synth 8-7129  ^Port hdr\[mi_(rows|cols)\]\[0\] in module mf_project(__parameterized\d+)? is   # used in units of 8 samples (>> 1); both counts are even
 decoder  Synth 8-7129  ^Port ch\[bits\]\[[01]\] in module cdef_str(__\d+)?(__parameterized\d+)? is   # the number of strengths is used by the syntax, from hdr.cdef_bits
-decoder  Synth 8-7129  ^Port w_x\[(0|1|12|13)\] in module frame_mem_uram(__parameterized\d+)? is   # two packed write ports; the low two bits of each: groups of 4 samples with byte enables
 decoder  Synth 8-7129  ^Port fs_rd_beat\[8\] in module frame_state_w(__parameterized\d+)? is   # a row of the store is at most 256 beats (4096 wide)
 decoder  Synth 8-7129  ^Port sq_sym\[[23]\] in module lr_syntax(__parameterized\d+)? is   # the restoration type is at most 2
 decoder  Synth 8-7129  ^Port coef\[(5|6|13)\] in module lr_wiener_[hv](__parameterized\d+)? is   # sign copies of 7- and 5-bit coefficients
@@ -245,3 +242,26 @@ decoder  Synth 8-7129  ^Port blk_c\[([0-3]|[7-9]|1[0-2])\] in module sb_marker i
 decoder  Synth 8-3917  ^design pic_flush has port rd_x\[[0-2]\] driven by constant 0   # rd_x = {rl.x, 3'd0}: a multiple of 8
 shell    Route 35-328  ^Router estimated timing not met   # an estimate during routing (WNS -0.001); the routed report decides: met, WNS 0.016
 vendor   Physopt 32-894  on pin sys_i/sc_regs/inst/switchboards/i_nodes/i_w_node/inst/[sm]_sc_xpm_cdc_async_rst_inst/src_arst   # the same reset synchroniser in the register SmartConnect
+
+# ---- batch 34, read 2026-12-28 on u250-b34-7ef2451 (README, "Batch 34's image")
+decoder  Synth 8-6014  ^Unused sequential element p[34]_reg\[row\] was removed.*rtl/lr_stream\.sv   # tag field: the row is used up to p2
+decoder  Synth 8-6014  ^Unused sequential element (nc|nr|xc|xr|yc|yr)_reg was removed.*rtl/warp_strip\.sv   # variables local to a clocked block, no registers
+decoder  Synth 8-6014  ^Unused sequential element h_hand_reg was removed.*rtl/mc_filt\.sv   # variable local to the clocked block, set to 0 first in every clock
+decoder  Synth 8-6014  ^Unused sequential element ss_n_reg was removed.*rtl/recon_top\.sv   # variable local to a clocked block; mc_ss is the register
+decoder  Synth 8-7129  ^Port (m\[[01]\]\[\d\]\[\d+\]|sw\[6\]|sh\[6\]) in module warp_strip   # the matrix' translation and top bits; a size of 1 .. 8, less one, needs 3 bits
+decoder  Synth 8-7129  ^Port rresp\[0\] in module tile_fetch   # an error is rresp[1]; EXOKAY counts as OKAY
+decoder  Synth 8-7129  ^Port rst in module cdf_gather   # used by the simulation's checks only
+decoder  Synth 8-4767  RAM '( |nxt_reg)' in registers.*rtl/tile_fetch\.sv   # one entry a lane (4), read and written at two places a clock: flip-flops
+decoder  Synth 8-3936  'p_[456]_out' and it is trimmed from '18' to '17' bits.*rtl/ipred\.sv   # a filter-intra product: 10-bit sample times a tap of 6 bits with sign fits 17
+decoder  Synth 8-3332  ^Sequential element \(p_0_out_reg\[(\d|1[0-6])\]\) is unused and will be removed from module rec_fifo   # n2_tx, the record after the head: its low 17 bits are nnz, lossless, skip, txtype; recon_top takes only plane, x, y, txsz from it
+decoder  Synth 8-3917  ^design recon_top__\w+ has port n\[[01]\] driven by constant 0   # itx_lv's argument, a transform's width or height: a multiple of 4
+decoder  Synth 8-6057  "lf_info_reg" defined in module: "(\\?g_mi\[\d\]\.)?u_mi ?"   # UltraRAM without pipeline registers, as above: the image meets timing with them (WNS 0.021 at 90 MHz)
+decoder  Synth 8-7129  ^Port half in module lr_sgr_f__parameterized0   # chroma, four samples a line (N = 4): half a line exists only in the build for eight
+decoder  Synth 8-7129  ^Port in_y\[8\] in module lr_stream__parameterized0   # chroma: the address is the low 8 bits of in_y + sh, which bit 8 cannot change
+
+# ---- the single-port picture ring and the one clock (K60-265, K60-284), read 2026-12-28 on u250-k284, a build up to opt_design
+decoder  Synth 8-6057  "g_p\[[0-2]\]\.g_s\[[0-2]\]\.g_m\[(\d|1[0-5])\]\.u_(even|odd)/g_u\.mem_reg" defined in module: "\\g_fb2_ring\.u_fb2 "   # UltraRAM without pipeline registers: before placement its worst path (to the flush's FIFO) has 8.060 ns to spare at 90 MHz
+decoder  Synth 8-7129  ^Port in_line\[[12]\]\[([4-7][0-9])\] in module pic_ring is   # chroma 4:2:0 sends one group of four samples, 40 bits
+decoder  Synth 8-7129  ^Port (in_n4\[[0-2]\]\[[01]\]|rd_x\[[0-2]\]) in module pic_ring is   # always 2 groups in luma, 1 in chroma, and rd_x a multiple of 8: checked in simulation, a miss stops it
+decoder  Synth 8-7129  ^Port (in_col\[[12]\]\[9\]|y0\[[12]\]\[11\]) in module pic_ring is   # chroma 4:2:0 has half the columns and half the lines
+decoder  Synth 8-3936  'w_(col_reg\[[12]\]' and it is trimmed from '10' to '9'|d_reg\[[12]\]' and it is trimmed from '80' to '40'|l_reg\[[12]\]' and it is trimmed from '7' to '6'|y_reg\[[12]\]' and it is trimmed from '12' to '11') bits.*rtl/pic_ring\.sv   # chroma 4:2:0: the same three reasons

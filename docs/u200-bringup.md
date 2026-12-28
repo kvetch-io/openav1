@@ -51,10 +51,9 @@ DDR4 C0 `adr[0]` AT36, C1 `ba[0]` AU24, LED0 BC21.
   300 MHz), 512-bit AXI, 34-bit address (16 GB). Its 100 MHz `addn_ui_clkout1` is the decoder MMCM's input (the
   role `pl_clk0` plays on the Kria). The ECC controller insists on its AXI-Lite control port being connected: it
   is the second register target (0x1_0000, PG150 ECC status / fault injection).
-- **`clkgen`** (`clkgen_v.v`, written by `build.tcl`): the KV260's hand-instantiated `MMCME4_ADV`, same divider
-  search, same exactly-2:1 `clk` / `clk2x` from one VCO (100 MHz in -> VCO 1600 -> /16 and /8 at `U200_MHZ=100`).
-  The clock wizard is still not used (it does not honour the ratio; `docs/kv260-bringup.md`).
-- **`host`** (`dec_host` through its Verilog shell `fpga/u200/dec_host_v.v`) and **`pg`** (`phase_gen`),
+- **`clkgen`** (`clkgen_v.v`, written by `build.tcl`): a hand-instantiated `MMCME4_ADV` with integer dividers (100 MHz in -> VCO 900 -> /10 at
+  `U200_MHZ=90`). Until K60-284 (2026-12-28) it made `clk2x` as well, for the double-pumped frame memory.
+- **`host`** (`dec_host` through its Verilog shell `fpga/u200/dec_host_v.v`)
   in the `clk` domain. Default geometry = the KV260 1080p window build: FBX = FBY = 11, `FRAME_WIN = 3`,
   `FRAME_URAM = 1`, `INTER = 0`, CDEF / LR as null stubs (`U200_CORE=1`). Reset: `rst_dec` (`proc_sys_reset`) from
   XDMA's `axi_aresetn` and the MMCM lock, so a PCIe-side reset of the card resets the decoder.
@@ -75,9 +74,7 @@ Address maps:
 | host DMA (`/dev/xdma0_h2c_0`, `_c2h_0`), decoder `m_axi` | the 16 GB DDR4 bank | 0x0_0000_0000 .. 0x3_FFFF_FFFF |
 
 Constraints: `fpga/u200/sys.xdc` (configuration bank settings per UG1289: `CFGBVS GND`, `CONFIG_VOLTAGE 1.8`,
-compressed bitstream; the clk <-> clk2x multicycles as on the KV260) and the KV260's `pre_opt.tcl` as the
-`opt_design` pre-hook (the URAM -> clk2x multicycle and the phase generator's alignment path; the cells have the
-same names in this block design). Build output: `~/openav1-synth/u200-<tag>/sys_wrapper.bit` + `impl_*.rpt`.
+compressed bitstream; no timing exceptions since K60-284) and `pre_opt.tcl` as the `opt_design` pre-hook. Build output: `~/openav1-synth/u200-<tag>/sys_wrapper.bit` + `impl_*.rpt`.
 
 ```
 ssh atium; source /opt/Xilinx/2025.2.1/Vivado/settings64.sh

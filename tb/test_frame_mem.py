@@ -1,9 +1,7 @@
-"""Fuzz the double-pumped on-chip frame memory (rtl/frame_mem_uram.sv) against a Python picture: random reads
-and writes on both port pairs every clock, host reads when read port 1 is idle. Checks the model's contract:
-one-cycle read latency, the sample and its aligned group, lane write enables, a read in the same cycle as a
-write to the same word sees the old data. Env: FM_ITERS (default 4000), FM_SEED.
-The same fuzz runs on the simulation model rtl/frame_mem.sv (python tb/runner.py frame_mem test_frame_mem_uram, NRD 2
-NWR 4): it has no second clock, and its 16-sample ports (K60-139) are checked too (dec_top's simulation reference of the reconstruction).
+"""Fuzz the simulation's frame memory (rtl/frame_mem.sv, NRD 2, NWR 4: the whole picture of the test-harness builds and the reference
+of the reconstruction) against a Python picture: random reads and writes on all ports every clock, and the host port. Checks the
+contract: two-cycle read latency, the sample and its aligned group, lane write enables, a read in the same cycle as a write to the
+same word sees the old data, the ports 16 samples wide (K60-139). Env: FM_ITERS (default 4000), FM_SEED.
 """
 import os
 import random
@@ -25,29 +23,6 @@ async def fuzz_vs_model(dut):
     dims = [(W, H), (W // 2, H // 2), (W // 2, H // 2)]
     pic = [[[0] * w for _ in range(h)] for (w, h) in dims]     # [plane][y][x]
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    URAM = hasattr(dut, "clk2x")                             # the simulation model (frame_mem) has one clock
-    if URAM:
-        cocotb.start_soon(Clock(dut.clk2x, 5, unit="ns").start())
-    # phase: 1 during the first half of each clk cycle (sampled by the clk2x edges)
-    async def phase_gen():                                   # 1 at the mid-cycle clk2x edge, 0 at the clk-aligned one
-        while True:
-            await RisingEdge(dut.clk)
-            await Timer(2.5, "ns")
-            dut.phase.value = 1
-            await Timer(5, "ns")
-            dut.phase.value = 0
-    if URAM:
-        cocotb.start_soon(phase_gen())
-    dbg_from = int(os.environ.get("FM_DBG_FROM", "-1"))
-    cyc = {"n": -1}
-    async def mon():                                         # per clk2x edge: what the RAM saw
-        while True:
-            await RisingEdge(dut.clk2x)
-            await ReadOnly()
-            if dbg_from >= 0 and dbg_from <= cyc["n"] <= dbg_from + 3:
-                dut._log.info(f"  cyc {cyc['n']} t={cocotb.utils.get_sim_time('ns')} phase={int(dut.phase.value)} a_en={int(dut.a_en.value)} a_we={int(dut.a_we.value)} a_addr={int(dut.a_addr.value)} a_q={int(dut.a_q.value) & 0xfff} b_en={int(dut.b_en.value)} b_we={int(dut.b_we.value)} b_addr={int(dut.b_addr.value)} q0={int(dut.q0.value) & 0xfff}")
-    if URAM:
-        cocotb.start_soon(mon())
     dut.re.value = 0; dut.we.value = 0; dut.w_be.value = 0
     dut.r_plane.value = 0; dut.r_x.value = 0; dut.r_y.value = 0
     dut.w_plane.value = 0; dut.w_x.value = 0; dut.w_y.value = 0; dut.w_data.value = 0
@@ -63,7 +38,7 @@ async def fuzz_vs_model(dut):
     pending = None          # expectations for the reads issued last cycle: [(port, plane, x, y, exp_sample, exp_group)]
     host_pending = None
     checked = 0
-    NWR = len(dut.we)                                       # 2: frame_mem_uram; 4: frame_mem
+    NWR = len(dut.we)                                       # the write ports
     WIDE = hasattr(dut, "w16")                              # frame_mem: ports that take an aligned run of 16 samples
     wide_reads = wide_writes = 0
     if WIDE:
@@ -71,7 +46,6 @@ async def fuzz_vs_model(dut):
     lane_writes = 0
     prev_exp, prev_hexp = None, None                     # two-cycle read (2026-10-31): a cycle's reads land after the NEXT edge
     for it in range(iters):
-        cyc["n"] = it
         # ---- drive this cycle's requests (randomly, with bursts of locality)
         re = [rng.random() < 0.7, rng.random() < 0.7]
         we = [rng.random() < 0.4, rng.random() < 0.4]

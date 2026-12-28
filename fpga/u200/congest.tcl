@@ -9,7 +9,7 @@
 #   util_slr.rpt     report_utilization -slr (per SLR, and the super-long-line crossings)
 #   hfn.rpt          report_high_fanout_nets, the 40 largest nets above fanout 1000, with slack
 #   paths_all.rpt    report_design_analysis -timing for the NPATHS worst setup paths of the whole design
-#   paths_dec.rpt    the same for the NPATHS worst setup paths between the decoder's clocks (clkgen clk_out1/clk_out2)
+#   paths_dec.rpt    the same for the NPATHS worst setup paths inside the decoder's clock (clkgen clk_out1)
 #   census.txt       lines with a fixed first word, for grep:
 #     REGION   per clock region: used / sites for LUT, FF, RAMB36 (RAMB18 = half), URAM, DSP, and the 3 largest blocks
 #     BLOCK    per block (decoder depth 1 and 2, other top blocks): cells by type, clock-region bounding box, regions
@@ -197,9 +197,8 @@ set pall [get_timing_paths -setup -max_paths $np -nworst 1]
 foreach p $pall { puts $fh [path_line all $p] }
 report_design_analysis -timing -of_timing_paths $pall -file $out/paths_all.rpt
 set c1 [get_clocks -of_objects [get_pins -hier -filter {NAME =~ *clkgen/clk_out1}]]
-set c2 [get_clocks -of_objects [get_pins -hier -filter {NAME =~ *clkgen/clk_out2}]]
-puts $fh "DEC_CLOCKS $c1 $c2 periods [get_property PERIOD $c1] [get_property PERIOD $c2]"
-set pdec [get_timing_paths -setup -max_paths $np -nworst 1 -from [get_clocks [list $c1 $c2]] -to [get_clocks [list $c1 $c2]]]
+puts $fh "DEC_CLOCK $c1 period [get_property PERIOD $c1]"
+set pdec [get_timing_paths -setup -max_paths $np -nworst 1 -from $c1 -to $c1]
 foreach p $pdec { puts $fh [path_line dec $p] }
 report_design_analysis -timing -of_timing_paths $pdec -file $out/paths_dec.rpt
 } e]} { puts "CENSUS_ERR paths: $e"; puts $::errorInfo }

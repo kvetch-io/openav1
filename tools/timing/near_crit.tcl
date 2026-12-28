@@ -1,5 +1,4 @@
-# near-critical census of a routed image: every endpoint of the decoder clocks (path groups o0 = clk, o1 = clk2x;
-# a clk -> clk2x path is in o1) with setup slack under a threshold (default 0.30 ns), one line each:
+# near-critical census of a routed image: every endpoint of the decoder's clock (path group o0) with setup slack under a threshold (default 0.30 ns), one line each:
 #   slack levels startpin endpin logic_delay net_delay requirement start_clock end_clock end_cell_ref fo_first fo_max
 # fo_first = fan-out of the net leaving the start register, fo_max = the largest fan-out of any net on the path
 # (FLAT_PIN_COUNT - 1). Read-only: nothing is written back to the checkpoint.
@@ -10,7 +9,7 @@ set thr [expr {[llength $argv] > 2 ? [lindex $argv 2] : 0.30}]
 open_checkpoint $dcp
 set fh [open $out w]
 puts $fh "# $dcp threshold $thr"
-foreach g {o0 o1} {
+foreach g {o0} {
     if {[llength [get_path_groups -quiet $g]] == 0} { puts $fh "# group $g: absent"; continue }
     set paths [get_timing_paths -group $g -setup -max_paths 20000 -nworst 1 -slack_lesser_than $thr]
     puts $fh "# group $g: [llength $paths] endpoints under $thr ns"

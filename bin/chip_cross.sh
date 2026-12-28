@@ -12,6 +12,6 @@ cells=("$run"/lib/*.lib); clibs=; for f in "$run"/lib/*.lib; do clibs="$clibs /r
 SRAM_LIKE=$cells python3 "$root/synth/chip/sram_lib.py" "$run/mems.tsv" "$cut/macros.lib" "$model" 0.05
 source "$root/bin/dock.sh"
 dock -v "$run:/r:ro" -v "$cut:/w" -v "$root/synth/chip/floor:/s:ro" -e STA_LIBS="$clibs /w/macros.lib" \
-  -e STA_NETLIST=/r/$nl -e STA_TOP="$top" -e STA_PERIOD=1.0 -e STA_EDGE_FLOPS=/r/clk2x_edge_flops.txt -e CR_PINS=/w/pins.tsv -e CR_OUT=/w/cross.tsv \
+  -e STA_NETLIST=/r/$nl -e STA_TOP="$top" -e STA_PERIOD=1.0 -e CR_PINS=/w/pins.tsv -e CR_OUT=/w/cross.tsv \
   -- sta -no_init -exit /s/cross.tcl > "$cut/cross.log" 2>&1 || { tail -5 "$cut/cross.log" >&2; exit 1; }
 tail -1 "$cut/cross.log"

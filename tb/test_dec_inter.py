@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, RisingEdge
 
 import features
 import test_dec_top as TD
@@ -43,7 +43,7 @@ def ref_planes_of(hdr, planes):
     return srm.upscale(hdr, planes)
 
 
-from host_regs import packed, pack_row, PK_SAMPLES   # noqa: E402  packed 10-bit pictures (docs/packed-ref.md): one definition, the host's
+from host_regs import packed, pack_row, PK_SAMPLES, STRIDE_MULT   # noqa: E402  packed 10-bit pictures (docs/packed-ref.md): one definition, the host's
 
 
 def plane_geometry(hdr, planes):
@@ -53,7 +53,8 @@ def plane_geometry(hdr, planes):
     out = []
     for p in range(hdr.NumPlanes):
         w, h = len(planes[p][0]), len(planes[p])
-        out.append((w, h, -(-w // PK_SAMPLES) * 64 if packed(hdr) else ((w * bps + 7) // 8) * 8))
+        stride = -(-w // PK_SAMPLES) * 64 if packed(hdr) else ((w * bps + 7) // 8) * 8
+        out.append((w, h, stride + (-stride % STRIDE_MULT if STRIDE_MULT else 0)))
     return out
 
 
@@ -271,18 +272,6 @@ async def dec_inter_vs_model(dut):
                                       f"skip {t['skip']} lossless {t['lossless']} nnz {t['nnz']}")
         cocotb.start_soon(tx_trace())
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    if hasattr(dut, "clk2x"):
-        cocotb.start_soon(Clock(dut.clk2x, 5, unit="ns").start())
-
-        async def phase_gen():
-            while True:
-                await RisingEdge(dut.clk)
-                await Timer(2.5, "ns")
-                dut.phase.value = 1
-                await Timer(5, "ns")
-                dut.phase.value = 0
-        dut.phase.value = 0
-        cocotb.start_soon(phase_gen())
     for s in ("in_valid", "in_eos", "def_we", "tile_start", "hdr", "ihdr", "rh", "lh", "ch",
               "frame_start", "n_tile_cols", "h_buf", "fl_re", "h_plane", "h_x", "h_y", "mf_we", "sp_we",
               "ref_slot", "ref_planes", "ref_dims", "ref_scales", "ref_fmt16", "ref_pk10", "cur_pk10"):

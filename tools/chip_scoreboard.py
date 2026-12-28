@@ -6,8 +6,8 @@ The chip scoreboard of a commit as one row (WF-49, K60-180; docs/checkpoints/REA
          (tools/chip_buffer.py), from the card's per-frame clock counters of the image (the counter pass of
          bin/clips4k.sh: ~/measure4k/recon_<clip>_<image>.csv), with each clip's worst and mean frame in clocks
   reach  the clock the whole decoder reaches in a bin/chip_synth.sh run (default ~/chip/decoder-nangate45-<sha>):
-         the worst block of path group clk (tools/chip_ends.py), the next ones, the endpoints that miss 400 MHz, and
-         the worst clk2x path's delay (the double-pumped frame memory, timed at half the period; see the README)
+         the worst block of path group clk (tools/chip_ends.py), the next ones and the endpoints that miss 400 MHz (the
+         column clk2x_worst_ns is of the rows before K60-284, when the frame memory had a second clock; empty since)
   size   NAND2-equivalents of logic, flip-flops, SRAM and ROM macro bits (tools/chip_figures.py's total line)
   margin reach / the larger need at k = 4
   tpe    tile columns an engine takes in turn in the chip run (config.txt's params line; none named: 1, the RTL's default).
@@ -109,7 +109,6 @@ def chip_reach(chip, sha):
     rows = by_block(os.path.join(chip, 'sta_ends.txt'), period, 'clk')
     if not rows:
         die(f"{chip}/sta_ends.txt: no endpoints in path group clk")
-    rows2x = by_block(os.path.join(chip, 'sta_ends.txt'), period / 2, 'clk2x')
     i400 = TARGETS.index(400)
     p = subprocess.run([sys.executable, os.path.join(here, 'chip_figures.py'), chip, '--depth', '0'],
                        capture_output=True, text=True)
@@ -120,7 +119,6 @@ def chip_reach(chip, sha):
     gates = any(line.startswith('clock_gates ') for line in open(cfgf))
     return {'lib': cfg.get('lib'), 'gates': 'yes' if gates else 'no', 'tpe': int(params.get('TPE', 1)), 'commit': cfg.get('commit'), 'reach': 1000.0 / rows[0][0], 'reach_block': rows[0][1],
             'next': rows[1:4], 'miss400': sum(r[2][i400] for r in rows),
-            'clk2x_ns': rows2x[0][0] if rows2x else None,
             'nand2_m': float(m.group(2)), 'ff': int(m.group(3)), 'sram': int(m.group(4)), 'rom': int(m.group(5))}
 
 
@@ -146,7 +144,7 @@ def main():
     row = {'written_pt': now.strftime('%Y-%m-%d %H:%M'), 'commit': sha, 'image': a.image, 'chip_run': os.path.basename(chip.rstrip('/')),
            'lib': r['lib'], 'reach_mhz': f"{r['reach']:.0f}", 'reach_block': r['reach_block'],
            'next_blocks': '; '.join(f"{b} {1000 / w:.0f}" for w, b, _, _ in r['next']), 'miss_400': r['miss400'],
-           'clk2x_worst_ns': '' if r['clk2x_ns'] is None else f"{r['clk2x_ns']:.3f}",
+           'clk2x_worst_ns': '',
            'nand2_eq_m': f"{r['nand2_m']:.3f}", 'flip_flops': r['ff'], 'sram_mbit': f"{r['sram'] / 1e6:.1f}",
            'rom_kbit': f"{r['rom'] / 1e3:.0f}"}
     for tag, c in zip('ab', cs):
@@ -162,7 +160,7 @@ def main():
     row['clock_gates'] = r['gates']
     print(f"{a.image} / {row['chip_run']} ({r['lib']}, TPE {r['tpe']}, clock gates: {r['gates']}):")
     print(f"  reach {row['reach_mhz']} MHz before layout, worst block {r['reach_block']}; next {row['next_blocks']}; "
-          f"{r['miss400']} endpoints miss 400 MHz; clk2x worst path {row['clk2x_worst_ns']} ns")
+          f"{r['miss400']} endpoints miss 400 MHz")
     print(f"  size {row['nand2_eq_m']} M NAND2-eq, {r['ff']:,} flip-flops, SRAM {row['sram_mbit']} Mbit, ROM {row['rom_kbit']} kbit")
     for c in cs:
         print(f"  need {c['clip']} ({c['coded']} coded, {c['shown']} shown, {c['identical']} identical on the card): "

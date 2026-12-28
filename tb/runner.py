@@ -43,13 +43,14 @@ if os.environ.get("TS_MAKE_JOBS"):
     cocotb_tools.runner.MAX_PARALLEL_BUILD_JOBS = int(os.environ["TS_MAKE_JOBS"])
 sys.path.insert(1, str(ROOT / "tools"))
 import rtl_files
+from build_lock import BuildLock
 # the bench's RTL: what the top and the probes below use, in the order of the image's own list (tools/rtl_files.py, WF-106; until
 # 2026-12-27 a second list by hand stood here)
 probes = []
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
 params = {}
-# the simulation frame memory under its unit fuzz (test_frame_mem_uram): two readers, four writers
+# the simulation frame memory under its unit fuzz (test_frame_mem): two readers, four writers
 if top == "frame_mem":
     params["NRD"] = 2; params["NWR"] = 4
 if top in ("dec_top", "dec_host") and os.environ.get("FBX"):
@@ -74,9 +75,11 @@ if top in ("tile_syntax", "dec_top", "dec_host") and os.environ.get("TPE"):
 # replayed against the 2-lane netlist mismatched from the first transform block on).
 if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("ITX_LANES"):
     params["ITX_LANES"] = int(os.environ["ITX_LANES"])
-# FRAME_URAM=1 builds dec_top with the on-chip UltraRAM memory of the final picture (fb2)
+# FRAME_URAM=1 builds dec_top with the on-chip ring of the final picture (fb2, rtl/pic_ring.sv)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_URAM"):
     params["FRAME_URAM"] = int(os.environ["FRAME_URAM"])
+if top == "pic_ring":                                            # the picture ring's own bench (K60-265)
+    params = {k: int(os.environ.get(e, d)) for k, e, d in (("FBX", "FBX", "9"), ("FBY", "FBY", "10"), ("WIN", "FRAME_WIN2", "3"), ("SB128", "SB128", "0"))}
 # TILE_BUFW=N: how far dec_host reads a tile's bytes ahead, in 8-byte words a lane (16 or more; 32 by default)
 if top == "dec_host" and os.environ.get("TILE_BUFW"):
     params["TILE_BUFW"] = int(os.environ["TILE_BUFW"])
@@ -122,6 +125,12 @@ if top == "dec_host" and int(os.environ.get("FL_RDSTALL", "0")):
 # RCH2=1: a read channel per reference fetcher (recon_top without rf_axi_mux; K60-162)
 if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("RCH2"):
     params["RCH2"] = int(os.environ["RCH2"])
+# REF_CACHE=<KB>: a line cache in front of each reference fetch's read port (rtl/ref_cache.sv, K60-281; with RCH2=1), and with it the
+# shadow that has every hit compared with memory (tb/ref_cache_shadow.sv, axi_mem.py watch_cache)
+if top == "dec_host" and int(os.environ.get("REF_CACHE") or 0):
+    params["REF_CACHE"] = int(os.environ["REF_CACHE"])
+if top == "ref_cache":                                           # the unit bench: RC_KB, RC_WAYS
+    params = {"KB": int(os.environ.get("RC_KB") or 16), "WAYS": int(os.environ.get("RC_WAYS") or 4)}
 # ITX_UNROLL=1: the inverse transform's unrolled engine, one vector a clock (rtl/itx_unr.sv in itx2d; K60-165)
 if top in ("dec_top", "dec_host", "recon_top", "itx2d") and os.environ.get("ITX_UNROLL"):
     params["ITX_UNROLL"] = int(os.environ["ITX_UNROLL"])
@@ -167,7 +176,7 @@ if top == "reg_tap":
     params = {"KEEP": int(os.environ.get("RT_KEEP") or "1FF", 16), "NL": int(os.environ.get("NL") or 8), "TPE": int(os.environ.get("TPE") or 2)}
 if top in ("dec_top", "dec_host") and os.environ.get("SB128"):
     params["SB128"] = int(os.environ["SB128"])
-# FRAME_WIN2=N (with FRAME_URAM=1): fb2 (the final picture) as an UltraRAM ring of N superblock rows (docs/picture-memory.md)
+# FRAME_WIN2=N (with FRAME_URAM=1): fb2 (the final picture) as a ring of N superblock rows (docs/picture-memory.md)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_WIN2"):
     params["FRAME_WIN2"] = int(os.environ["FRAME_WIN2"])
 # SIM_FAST=1: optimise for simulation speed (Verilator -O3, compiler -O2, N threads); default is Verilator's -Os,
@@ -200,15 +209,18 @@ if os.environ.get("MVW") == "1":
     probes += [ROOT / "tb" / "mv_mem_full.sv", ROOT / "tb" / "mv_win_check.sv"]
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ", "-Wno-lint"] + (["-DMVW_STACK_TB"] if top == "mv_stack_tb" else []) + (["-DMVW_DEC"] if top in ("dec_top", "dec_host") else [])
     build_dir = build_dir.parent / (build_dir.name + "_mvw")
-# FB2_PROBE=1: tb/fb2_probe.sv bound into dec_top: the final-picture memory's accesses and the chain's segments, fb2_probe.txt
-# in the run directory, read by tools/fb2_ports.py (K60-236)
-if os.environ.get("FB2_PROBE") == "1":
-    probes.append(ROOT / "tb" / "fb2_probe.sv")
-    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
 # CUT_PROBE=1: tb/cut_probe.sv bound into tile_syntax and dec_host: spacing of block records, length of CDF saves and loads (K60-236)
 if os.environ.get("CUT_PROBE") == "1":
     probes.append(ROOT / "tb" / "cut_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + (["-DCUT_PROBE_HOST"] if top == "dec_host" else [])
+if params.get("REF_CACHE"):
+    probes.append(ROOT / "tb" / "ref_cache_shadow.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+    build_dir = build_dir.parent / (build_dir.name + f"_rc{params['REF_CACHE']}")
+# REF_TRACE=1: every reference fetcher writes its requests and rows to a file (tb/rf_trace.sv, K60-281); give it its TS_BUILD_TAG
+if os.environ.get("REF_TRACE") == "1":
+    probes.append(ROOT / "tb" / "rf_trace.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ"]
 # BYTE_PROBE=1: tb/byte_probe.sv bound into msac: the clock of every tile byte taken, byte_probe.txt in the run directory, read by
 # tools/tile_bytes.py (K60-121)
 if os.environ.get("BYTE_PROBE") == "1":
@@ -265,10 +277,6 @@ if os.environ.get("TS_NETLIST"):
                    "--no-assert-case"]                          # Yosys writes its muxes as parallel cases; Verilator checks them before the loops through a vector have settled
 if os.environ.get("TS_RUN_ONLY") == "1":
     r._build_command = lambda: []
-# FM_CHIP=1: frame_mem_uram with the chip flow's memory, words of four samples in synth/chip/chip_ram_2rw.sv (bin/chip_synth.sh -D CHIP; K60-247)
-if os.environ.get("FM_CHIP") == "1":
-    assert ROOT / "rtl" / "frame_mem_uram.sv" in sources, f"FM_CHIP: {top} has no frame_mem_uram"
-    sources += [ROOT / "synth" / "chip" / "chip_ram_2rw.sv"]; build_args += ["-DCHIP", "-Wno-DECLFILENAME"]
 # Verilator's precompiled headers (*.gch) are 300 of a dec_host build's 430 MB and no use after the link: they are emptied then, their
 # times kept, so that make still finds the build up to date (every shard of a suite calls it) (WF-91). A build with something to
 # compile needs whole ones again: the empty ones go before make, which writes them new.
@@ -280,12 +288,20 @@ def _build_command():
             c[:] = ["sh", "-c", 'd=$1; shift; "$@" -q > /dev/null 2>&1 || find "$d" -maxdepth 1 -name "*.gch" -size 0 -delete; exec "$@"', "sh", str(build_dir)] + c
     return cmds
 r._build_command = _build_command
-r.build(sources=sources, hdl_toplevel=top, parameters=params,
-        build_dir=build_dir, build_args=build_args, waves=waves)
-for _g in build_dir.glob("*.gch"):
-    _t = _g.stat()
-    if _t.st_size:
-        os.truncate(_g, 0); os.utime(_g, ns=(_t.st_atime_ns, _t.st_mtime_ns))
+def _build():
+    r.build(sources=sources, hdl_toplevel=top, parameters=params,
+            build_dir=build_dir, build_args=build_args, waves=waves)
+    for _g in build_dir.glob("*.gch"):
+        _t = _g.stat()
+        if _t.st_size:
+            os.truncate(_g, 0); os.utime(_g, ns=(_t.st_atime_ns, _t.st_mtime_ns))
+# No other run builds in this folder, or in one that a simulation runs from; the runs with a TS_TEST_DIR (shards) share it (tb/build_lock.py, WF-109)
+_lock = BuildLock(build_dir)
+if os.environ.get("TS_TEST_DIR") and os.environ.get("TS_BUILD_ONLY") != "1":
+    _lock.shared(_build, lambda: os.environ.get("TS_RUN_ONLY") != "1" and cocotb_tools.runner.outdated(build_dir / top, sources))
+else:
+    _lock.alone()
+    _build()
 if os.environ.get("TS_BUILD_ONLY") == "1":
     sys.exit(0)
 # TS_TEST_DIR: run two levels below it with an rtl link beside, so qm_rom's "../../rtl/qm_rom.hex" (relative to
@@ -302,7 +318,7 @@ plusargs = [f"+vis={os.environ['TS_VIS']}"] if os.environ.get("TS_VIS") else []
 # +verilator+rand+reset+2), to catch state the RTL reads before writing; hardware starts from whatever the last decode left
 if os.environ.get("TS_XINIT"):
     plusargs += ["+verilator+rand+reset+2", f"+verilator+seed+{int(os.environ['TS_XINIT'])}"]   # decode-progress trace (docs/vis-trace.md)
-# TS_PLUSARGS="+a +b": extra plusargs for the simulation (e.g. +fm_poison: frame_mem_uram's idle read ports return random data)
+# TS_PLUSARGS="+a +b": extra plusargs for the simulation (e.g. +ring_clash_go: rtl/pic_ring.sv)
 plusargs += os.environ.get("TS_PLUSARGS", "").split()
 results = r.test(hdl_toplevel=top, test_module=mod, build_dir=build_dir, test_dir=test_dir, waves=waves, plusargs=plusargs)
 # The exit status is the tests' (WF-95): cocotb's runner checks its results file only under pytest and returns normally after

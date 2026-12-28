@@ -477,17 +477,6 @@ async def tile_vs_model(dut):
     W = int(os.environ.get("TS_W", "128"))
     H = int(os.environ.get("TS_H", "96"))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    if hasattr(dut, "clk2x"):                                # dec_top with the double-pumped frame memory (FRAME_URAM)
-        cocotb.start_soon(Clock(dut.clk2x, 5, unit="ns").start())
-        async def phase_gen():                               # 1 at the mid-cycle clk2x edge, 0 at the clk-aligned one
-            while True:
-                await RisingEdge(dut.clk)
-                await Timer(2.5, "ns")
-                dut.phase.value = 1
-                await Timer(5, "ns")
-                dut.phase.value = 0
-        dut.phase.value = 0
-        cocotb.start_soon(phase_gen())
     for s in ("in_valid", "in_eos", "def_row", "def_q", "rb_en", "rb_addr", "rb_grp", "tile_start", "tx_ack", "cq_pop", "hdr", "ihdr", "blk_ack", "pm_slot", "pm_plane", "pm_x", "pm_y",
               "mf_we", "mf_wy8", "mf_wx8", "mf_went", "mf_dst_dist", "sp_we", "sp_wrow", "sp_wwc", "sp_wdata", "sb_hold", "two", "col_start_b", "col_end_b", "rb_tile"):
         if hasattr(dut, s):

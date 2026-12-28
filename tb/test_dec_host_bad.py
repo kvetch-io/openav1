@@ -9,7 +9,7 @@ Clips: BAD_SEEDS=n[,n] (tools/gen_stream.py, BAD_W x BAD_H, 8-bit 4:2:0, even se
 (.ivf or .obu), of which frames 0 .. BAD_LAST are played. The first pass of a clip is undamaged: a generated clip's is compared
 with the Python model, a file's is the reference (its bit-exactness is the dec_host_inter suites' business). Then for every case: the clip
 with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture compared with the first pass.
-BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" gives the frame up n clocks after
+BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" (or "abort:n") gives the frame up n clocks after
 its first tile start; "abortdma" gives it up as soon as a row flush is seen running, "abortowed:n" while the memory owes tile bytes, as soon as
 it has answered n reads of that tile row (TS_TILE_LAT makes that memory slow). The cases of the tile registers and the bytes' reads (K60-121) are in HOST_ERR, each with the ERR bit it must bring;
 "abortibc:n" puts the soft reset on the very clock of the last read of the n-th block copy from the row store (rtl/ibc_fetch.sv), and it stays up until
@@ -45,7 +45,7 @@ from axi_mem import AxiMem, Pages
 import gen_stream as G
 
 REGION, STRIDE = 0x80_0000_0000, 0x0100_0000                 # frame buffers: picture, then the state areas at + 0x80_0000
-POOL = 12
+POOL = int(os.environ.get("BAD_POOL", "12"))                 # frame buffers in turn, whatever they hold: fewer, and a clip's second play writes over references of its first
 DEF_BASE = 0x7F_F000_0000
 TE, TPE = (int(os.environ.get(k) or 1) for k in ("TE", "TPE"))
 LIMIT = int(os.environ.get("BAD_LIMIT", "150000"))          # clocks without an end = a hang
@@ -530,20 +530,10 @@ async def refuse_12bit(dut, host, mem, files):
 @cocotb.test()
 async def bad_then_good(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    if hasattr(dut, "clk2x"):
-        cocotb.start_soon(Clock(dut.clk2x, 5, unit="ns").start())
-
-        async def phase_gen():
-            while True:
-                await RisingEdge(dut.clk)
-                await Timer(2.5, "ns"); dut.phase.value = 1
-                await Timer(5, "ns"); dut.phase.value = 0
-        dut.phase.value = 0
-        cocotb.start_soon(phase_gen())
     ax = AxiLite(dut, dut.clk)
     mem = AxiMem(dut, dut.clk, seed=1, stall=0.1)
     g = Guard(); mem.mem = g
-    rf = mem.reader("m_rf_axi_")
+    rfs = [mem.reader("m_rf_axi_")] + ([mem.reader("m_rf2_axi_", seed=4)] if int(os.environ.get("RCH2", "0")) else [])
     fw = mem.writer("m_rf_axi_")
 
     def checked(self):
@@ -552,9 +542,9 @@ async def bad_then_good(dut):
                 g.stray_r.append(a)
             return g.get(a, self.fill)
         return get
-    for r in (mem, rf):
+    for r in (mem, *rfs):
         r._get = checked(r)
-    for c in (mem.run(), mem.run_read(), rf.run_read(), fw.run()):
+    for c in (mem.run(), mem.run_read(), *(r.run_read() for r in rfs), fw.run()):
         cocotb.start_soon(c)
     dut.aresetn.value = 0
     await ClockCycles(dut.clk, 4)
@@ -644,7 +634,7 @@ async def bad_then_good(dut):
                 continue
             fw.stall = float(os.environ.get("BAD_WSTALL", "0.1"))
             trig = cocotb.start_soon(host.loads(total * (2 * int(case.partition(":")[2]) + 1) // (2 * n_loads))) if n_loads else None
-            hurt = await host.play(d, last, bad=badf, case=case, abort=int(os.environ.get("BAD_ABORT", "3000")) if case == "abort" else 0)
+            hurt = await host.play(d, last, bad=badf, case=case, abort=int(case[6:] or os.environ.get("BAD_ABORT", "3000")) if case.partition(":")[0] == "abort" else 0)
             assert not case.startswith("abort") or (len(hurt) > badf and hurt[badf] is None), f"{name} {case}: the frame ended before it could be given up"
             if trig is not None:
                 trig.cancel()
@@ -685,7 +675,9 @@ async def bad_then_good(dut):
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
+    hits = AxiMem.cache_hits
+    assert hits or not int(os.environ.get("REF_CACHE") or 0), "REF_CACHE, and no line came from a cache: the clips have no inter frame"
     if host.resets_in_copy:                                  # the nightly's minimum (OK_NEED) reads these
-        dut._log.info(f"OK: {dict(good=good, resets_in_copy=host.resets_in_copy, one_read_a_row=host.reads_a_row[0], more_reads_a_row=host.reads_a_row[1])}")
+        dut._log.info(f"OK: {dict(good=good, cache_hits=hits, resets_in_copy=host.resets_in_copy, one_read_a_row=host.reads_a_row[0], more_reads_a_row=host.reads_a_row[1])}")
         return
-    dut._log.info(f"OK: {dict(dec_host_bad=good, pad_ok=host.pads[0], pad_short=host.pads[1])}")
+    dut._log.info(f"OK: {dict(dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1])}")

@@ -16,7 +16,7 @@ Writes <out>/
                    (tools/chip_floor.py's input: a signal to three units is one line here, three in wires.tsv)
     pins.tsv       with --pins: a line a crossing signal and receiving unit: driver unit, unit, signal, the loads' pins as
                    the flat repaired netlist names them (synth/chip/floor/cross.tcl reads it)
-The chip's own pins are the unit "die". Constants are not wires; clk, clk2x and rst are left out (they go to every unit). A loaded net without a driver is
+The chip's own pins are the unit "die". Constants are not wires; clk and rst are left out (they go to every unit). A loaded net without a driver is
 counted in the last line; a net with two drivers ends the run."""
 import argparse
 import collections
@@ -28,7 +28,7 @@ TOK = re.compile(r"\\(\S+) ?(?:\[(\d+)(?::(\d+))?\])?|(\d+)'b([01xz]+)|([A-Za-z_
 DECL = re.compile(r'^  (input|output|inout|wire|reg|supply0|supply1)(?: signed)? (?:\[(-?\d+):(-?\d+)\] )?(\\\S+|[\w$]+)\s*;')
 HEAD = re.compile(r'^  (\\\S+|[A-Za-z_][\w$]*)\s+(\\\S+|[\w$]+)\s*\(\s*$')
 PIN = re.compile(r'^    \.(\\\S+ |[\w$]+)\s*\((.*)\),?\s*$')
-CLOCKS = ('clk', 'clk2x', 'rst')
+CLOCKS = ('clk', 'rst')
 
 
 class Mod:
