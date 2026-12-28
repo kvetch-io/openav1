@@ -23,6 +23,7 @@ async def pic_ring_vs_picture(dut):
     rng = random.Random(int(os.environ.get("PR_SEED", "1")))
     cw = FBX - 2; rows = (1 << FBY) >> (7 if BIG else 6); win = WIN or rows
     lines = lambda p: (128 if BIG else 64) >> (p > 0)
+    rtl = hasattr(dut, "n_rd")                               # the netlist of a fault run has no noise and no clash check
     pic = {}                                                  # (plane, line, group) -> (samples, the clock it was sent in)
     known = [[[] for _ in range(rows)] for _ in range(3)]     # pairs of groups whose two groups are written, by plane and row
     st = dict(reads=0, writes=0, both=0, same_plane=0, neighbours=0, idle=0, frames=0, clash=0, wraps=0)
@@ -94,10 +95,11 @@ async def pic_ring_vs_picture(dut):
         st["neighbours"] += bool(r and any(s[0] == r[0] and s[1] // lines(s[0]) - r[1] // lines(r[0]) == win - 1 for s in segs))
         await RisingEdge(dut.clk); await ReadOnly()
         got = int(dut.rd_data.value)
+        assert int(dut.busy.value) == bool(segs), f"clock {t}: busy is wrong: the sequencer would release a row with a segment on its way, or wait"
         if before:
             assert got == before[1], f"clock {t}: plane {before[0][0]} line {before[0][1]} x {8 * before[0][2]}: read {got:020x}, written {before[1]:020x}"
         else:
-            assert got != last_idle, f"clock {t}: a clock without a read holds its data"
+            assert not rtl or got != last_idle, f"clock {t}: a clock without a read holds its data"
             last_idle = got; st["idle"] += 1
         before = (r, exp) if r else None
         await Timer(1, "ns")
@@ -123,7 +125,7 @@ async def pic_ring_vs_picture(dut):
 
     # ---- the rule broken: the segment is at its slot one clock after it was sent; then the read comes
     fatal = os.environ.get("RING_FATAL") == "1"
-    for i in range(1 if fatal else 60):
+    for i in range(0 if not rtl else 1 if fatal else 60):
         p = i % 3; q = rng.randrange(rows); s0 = seg(p, q); s0 = (p, s0[1], s0[2] & ~1, s0[3])
         for s in ([s0] if p == 0 else [s0, (p, s0[1], s0[2] | 1, rng.getrandbits(G))]):
             write([s]); note(s); await RisingEdge(dut.clk); await Timer(1, "ns")

@@ -77,7 +77,8 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | ev_store | 300 | 291 of 300 | 294 | 5 | 0 | 1 | 0 | 2 min |
 | tile_fetch | 398 | 349 of 398 | 369 | 21 | 1 | 1 | 6 | 40 min |
 | rf_axi_mux | 299 | 276 of 299 | 290 | 3 | 0 | 6 | 0 | 5 min |
-| all | 7791 | | 7154 | 380 | 29 | 150 | 78 | 328 min |
+| pic_ring | 200 | new, 159 | 162 | 14 | 21 | 3 | 0 | 4 min |
+| all | 7991 | | 7316 | 394 | 50 | 153 | 78 | 332 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
 "Before" is the bench as it was on 2026-12-26 with an earlier draw of faults for some blocks, so compare it roughly; for pic_flush it is the bench in batch 32.
@@ -90,6 +91,8 @@ The five arithmetic blocks (cfl to itx_unr) are built as the decoder builds them
 
 No run showed a bug in the RTL. What the benches did not look at before, by block:
 
+- **pic_ring**: `busy`. The visible ones left are, read one by one but not proven: `rd_data` in a clock nobody reads for, and address bits
+  exchanged for writes and reads alike.
 - **fc_out** (gone since K60-265): positions of the output bursts, `busy`, the exact clock of the hold, the overflow flag, reset in the middle.
 - **pic_flush**: the `beats` counter, `busy` and `pending` while rows are in hand, address bits 12 to 27 and carries into them,
   pictures wider than 420 or higher than 150 samples, some lengths of a line's last beat (21 bytes among them), the number of bursts.

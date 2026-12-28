@@ -831,6 +831,10 @@ async def dec_host_inter_vs_model(dut):
                 hold_fc = int(dut.u_dec.rate_hold_fc.value)              # before the next frame start clears it
                 layout = await flush_compare(ax, mem, th0, flush_base, planes, tag, stats, pic_bad=pic_bad, pre=pre, deblocked=frame["planes"],
                                              blocks=[b for dd in decs for b in dd.blocks], visible=not th0.allow_intrabc)
+                if "TS_NEED_RING" in os.environ:
+                    both = int(dut.u_dec.g_fb2_ring.u_fb2.n_both.value)
+                    print(f"TS_NEED_RING: {tag}: {both - stats.get('ring_both', 0)} clocks with a read and a write, super-resolution {th0.use_superres}, {th0.TileCols} tile columns", flush=True)
+                    stats["ring_both"] = both
                 if "TS_FLUSH_SLOW" in os.environ:
                     refused, held = int(dut.fl_rd_stalls.value), flush_w.holds - stats.get("w_held", 0)
                     stats["w_held"] = flush_w.holds
