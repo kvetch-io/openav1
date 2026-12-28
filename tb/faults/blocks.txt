@@ -23,3 +23,7 @@ ipred.sv ipred_sel.sv: ipred -n 200 --keep state --depth 8
 mc_filt.sv: mc_filt -n 200 --keep hst --keep vst --depth 8 -- HW8=2
 itx2d.sv itx_row.sv: itx2d -n 200 --only itx2d.sv --only itx_row.sv --depth 6 -- ITX_UNROLL=1
 itx_unr.sv: itx_unr -n 200 --depth 12
+cdf_save.sv: cdf_wires_tb_top test_cdf_wires --block cdf_save -n 300 --depth 14 -- CW_ROUNDS=1
+cdf_gather.sv: cdf_wires_tb_top test_cdf_wires --block cdf_gather -n 200 --depth 6 -- CW_ROUNDS=2
+cdf_pick.sv: cdf_wires_tb_top test_cdf_wires --block cdf_pick -n 200 --depth 5 -- CW_ROUNDS=1
+ev_store.sv: ev_store -n 300 --depth 8

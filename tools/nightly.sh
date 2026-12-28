@@ -256,7 +256,7 @@ run mc_filt_hw8        OK_NEED=single:35,avg:15,dist:25,scaled:25,warp:30,pair:2
 run mc_lane_hw8        OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10,bd10:9 HW8=2 python tb/runner.py mc_lane
 run mc_lane_hw8_lat    OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10,bd10:9 HW8=2 TS_AXI_LAT=32 TS_AXI_OUT=16 python tb/runner.py mc_lane
 run pal_ctx_unit       python tb/runner.py pal_ctx          # the palette colour context (a case analysis since K60-183) vs the specification's procedure, all 2048 inputs
-run ev_store_unit      OK_NEED=ev_full:1400,br_full:5000 python tb/runner.py ev_store         # the deep event / block-record store: filled, wrapped, every event out in order (K60-202)
+run ev_store_unit      OK_NEED=ev_full:1400,br_full:5000,cut:60 ES_ITERS=180000 python tb/runner.py ev_store         # the deep event / block-record store: filled, wrapped, every event out in order (K60-202)
 run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters against a model: every rule, and the clocks a two-stage decoder loses to late bytes (K60-230 / K60-232)
 # a block's copy of the frame registers vs a model of dec_host's (docs/chip-registers.md, K60-236), with two tiles an engine and with one;
 # dec_host_regprobe: a tap with each block's groups beside a decoding dec_host, compared with its own registers at every start; _late, _bit: one more
@@ -264,6 +264,7 @@ run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters 
 run reg_tap_unit       python tb/runner.py reg_tap
 run reg_tap_unit_tpe1  NL=4 TPE=1 python tb/runner.py reg_tap
 run coef_top_unit      OK_NEED=coefs:3500,all_zero:30 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
+run cdf_wires_unit     OK_NEED=saves:15,given_up:20,stops:100,held:100000,waits:300 python tb/runner.py cdf_wires_tb_top test_cdf_wires   # a CDF row over 64 wires, there and back: gaps, slow writes, saves and rows given up in the middle (K60-264)
 run cdf_store_unit     python tb/runner.py cdf_store   # the CDF rows' store, two tiles' copies, against a table (AV1-28)
 run ibc_here_unit      python tb/runner.py ibc_here    # the first line the row store still holds, every input (AV1-28)
 run mf_band_unit       python tb/runner.py mf_band     # the motion field's band and its projection, against the model (AV1-28)

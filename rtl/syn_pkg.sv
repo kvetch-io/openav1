@@ -230,6 +230,10 @@ package syn_pkg;
         logic        cmv_intra;
         rec_sh_t     sh;                       // palette colours / chroma unit motion / OBMC neighbours / warp sums
     } blk_rec_t;
+    // From a tile engine to its event store the record goes in two halves (K60-264, docs/chip-wires.md): the upper BREC_H bits in the
+    // clock of blk_info, the rest in the clock after. pal_y and pal_uv are in the upper half (tile_engines counts colour maps by them).
+    localparam int BREC_W = $bits(blk_rec_t);
+    localparam int BREC_H = (BREC_W + 1) / 2;
 
     // Per-4x4 motion information of the current frame (spec IsInters / RefFrames / Mvs / MiSizes as the MV
     // stack needs them); mv_mem keeps the part that is read again

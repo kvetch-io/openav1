@@ -32,7 +32,7 @@ module cdf_probe (input logic clk, rst, sv_busy, sv_rb_en, busy, def_we, ld_go, 
         n <= n + 1; sv_q <= sv_busy;
         if (sv_busy && !sv_q) begin t_s <= n; n_r <= 0; tile <= 0; nb <= 0; end
         else if (sv_busy) begin n_r <= n_r + 32'(sv_rb_en); tile <= tile + 32'(busy); nb <= nb + 32'(w); end
-        if (!sv_busy && sv_q) $display("CUT_PROBE save: %0d clocks, %0d rows, %0d beats, a tile busy in %0d", n - t_s, n_r, nb, tile);
+        if (!sv_busy && sv_q) $display("CUT_PROBE save: %0d clocks, %0d groups read, %0d beats, a tile busy in %0d", n - t_s, n_r, nb, tile);
         if (ld_go) begin ld <= 1'b1; t_l <= n; n_d <= 0; gmin <= 1 << 30; end
         else if (ld && def_we) begin
             n_d <= n_d + 1; t_d <= n; if (n_d != 0 && n - t_d < gmin) gmin <= n - t_d;
@@ -41,8 +41,29 @@ module cdf_probe (input logic clk, rst, sv_busy, sv_rb_en, busy, def_we, ld_go, 
     end
 endmodule
 
+// frame_probe, in dec_host: a frame's clocks from the start of its loads: to the frame's start, to the last tile row's end, the saves, to frame done.
+module frame_probe (input logic clk, rst, ld_go, f_go, t_go, t_done, f_done, sv_go, sv_done);
+    int n, k, t0, tf, tt, tile, td, sv, svn, svt; logic on, tq, fq, dq;
+    initial begin n = 0; k = 0; on = 1'b0; tq = 1'b0; fq = 1'b0; dq = 1'b0; end
+    always @(posedge clk) begin
+        n <= n + 1; tq <= t_done; fq <= f_done; dq <= sv_done;
+        if (ld_go) begin t0 <= n; tile <= 0; sv <= 0; svn <= 0; td <= 0; on <= 1'b1; end
+        if (f_go) tf <= n;
+        if (t_go) tt <= n;
+        if (on && t_done && !tq) begin tile <= tile + n - tt; td <= n; end
+        if (sv_go) svt <= n;
+        if (on && sv_done && !dq) begin sv <= sv + n - svt; svn <= svn + 1; end
+        if (on && f_done && !fq) begin
+            $display("CUT_PROBE frame %0d: loads to frame start %0d, tile rows %0d in all, saves %0d in %0d clocks, last tile row done at %0d, frame done at %0d", k, tf - t0, tile, svn, sv, td - t0, n - t0);
+            k <= k + 1;
+        end
+    end
+endmodule
+
 bind tile_syntax rec_probe u_rec_probe (.clk, .rst, .blk_info, .tx_done, .tx_ack, .sb_start(sb_start_o), .blk_rec);
 `ifdef CUT_PROBE_HOST
-bind dec_host cdf_probe u_cdf_probe (.clk, .rst(u_dec.rst), .sv_busy, .sv_rb_en, .busy(|u_dec.u_ts.e_busy), .def_we(u_dec.def_we_i), .ld_go(u_dec.ld_start && u_dec.ld_cfg[1]),
+bind dec_host cdf_probe u_cdf_probe (.clk, .rst(u_dec.rst), .sv_busy, .sv_rb_en, .busy(|u_dec.u_ts.e_busy), .def_we(u_dec.def_we_i && u_dec.def_grp_i == 2'd3), .ld_go(u_dec.ld_start && u_dec.ld_cfg[1]),
     .w(m_axi_wvalid && m_axi_wready));
+bind dec_host frame_probe u_frame_probe (.clk, .rst(u_dec.rst), .ld_go(start[6]), .f_go(start[1]), .t_go(start[0]), .t_done(tile_done_lvl), .f_done(frame_done_lvl),
+    .sv_go(start[7]), .sv_done(sv_done_s));
 `endif

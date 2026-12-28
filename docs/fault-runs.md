@@ -71,7 +71,11 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | mc_filt* | 200 | 173 of 200 | 180 | 5 | 0 | 15 | 0 | 27 min |
 | itx2d, itx_row* | 200 | 175 of 200, bench half changed | 178 | 11 | 0 | 11 | 0 | 21 min |
 | itx_unr | 200 | 183 of 200 | 185 | 11 | 3 | 0 | 1 | 7 min |
-| all | 6094 | | 5570 | 333 | 24 | 89 | 78 | 267 min |
+| cdf_save | 300 | new, 281 | 283 | 15 | 0 | 2 | 0 | 4 min |
+| cdf_gather | 200 | new | 177 | 4 | 0 | 19 | 0 | 5 min |
+| cdf_pick | 200 | new | 164 | 4 | 2 | 30 | 0 | 3 min |
+| ev_store | 300 | 291 of 300 | 294 | 5 | 0 | 1 | 0 | 2 min |
+| all | 7094 | | 6488 | 361 | 26 | 141 | 78 | 281 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
 "Before" is the bench as it was on 2026-12-26 with an earlier draw of faults for some blocks, so compare it roughly; for pic_flush it is the bench in batch 32.
