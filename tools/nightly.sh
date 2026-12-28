@@ -163,7 +163,7 @@ run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
 run ipred_unit         IPRED_ITERS=3000 python tb/runner.py ipred
 run ipred_unit_ip8     IP_LANES=8 IPRED_ITERS=3000 IPRED_SEED=2 python tb/runner.py ipred
 run warp_setup_unit   OK_NEED=local_valid:700,global_valid:500 WS_ITERS=3000 python tb/runner.py warp_setup   # warp parameters and shear vs tb/recon_model.py, local and global (the bench was in no suite until K60-183)
-run warp_strip_unit   python tb/runner.py warp_strip   # the patch and the size of a warped strip against the specification's positions, matrices at and over the 64 x 64 limit (K60-275)
+run warp_strip_unit   OK_NEED=fit:4000,outside:700 python tb/runner.py warp_strip   # the patch and the size of a warped strip against the specification's positions, matrices at and over the 64 x 64 limit (K60-275)
 run cfl_unit           CFL_ITERS=400 python tb/runner.py cfl   # chroma from luma vs tb/intra_model.py
 run cfl_unit_el8       CFL_LANES=8 CFL_ITERS=400 python tb/runner.py cfl   # the 8-pixel emit (rtl/cfl.sv EL = 8; the decoder builds 4)
 run itx2d_unit         ITX2D_ITERS=12 python tb/runner.py itx2d   # the 2D inverse transform vs the spec model, all 19 sizes; every block's clocks vs the cost rule of tools/recon_whatif.py (K60-135; the bench was in no suite before)
