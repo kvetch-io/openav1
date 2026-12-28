@@ -151,6 +151,8 @@ ARGON=$PWD/streams/argon/profile0_core/streams
 # identifiers used before their declaration: Verilator accepts them, Vivado makes implicit 1-bit nets (2026-11-09: mc_filt's
 # v_hold was tied to 0 in three netlists while every suite and gate rung passed)
 run decl_order         bash -c 'python3 tools/check_decl_order.py rtl/*.sv && echo "OK: {decl_order: clean}" || { echo "%Error: identifiers used before their declaration"; exit 1; }'
+# the one list of RTL files (fpga/u200/build.sh) is whole, and a missing or doubled file is caught (WF-106)
+run rtl_files          bash -c 'tools/rtl_files_test.sh || { echo "%Error: the list of RTL files"; exit 1; }'
 run nightly_inputs     bash -c 'tools/nightly_inputs_test.sh || { echo "%Error: tools/nightly_inputs.sh"; exit 1; }'
 run runner_rc          bash -c 'tools/runner_rc_test.sh || { echo "%Error: tb/runner.py: exit status"; exit 1; }'
 run batch_stop         bash -c 'tools/batch_stop_test.sh || { echo "%Error: bin/batch.sh stop-nightly"; exit 1; }'
