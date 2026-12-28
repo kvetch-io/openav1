@@ -300,24 +300,24 @@ synthesised netlist. **No mistake was found**, 0 are open now. The waivers are i
 
 - **Synth 8-7032 (32)**, `itx2d` `g_bank`, 34 bits now: `tools/ram_we_check.py` (the version that knows 34 bits) reads `32 banks, 0 wrong` on the
   synthesised netlist and on one written from the routed checkpoint.
-- **Same signal, 10-bit widths:** `itx2d` `whi` / `wr_hi_r` (18 -> 16; the netlist has bits 15:0 of all 32), `ld_vec_f`, `ipred` `dc_q3` / `dc_q5`,
+- **Same signal, 10-bit widths:** `itx2d` `whi` / `wr_hi_r` (18 -> 16; the netlist has bits 15:0 of all 32), `ipred` `dc_q3` / `dc_q5`,
   `lf_filt` `pix_s`, `lr_stream` `wl[5]`, `lr_wiener_h` `px`. The last three trims are chroma's: the luma instances have all 140 bits.
-- **`ipred` edge banks:** `bwa*_r` / `bwx*` of set 1 lose address bits 6:4, because set 1 has 9 words a bank. Set 0 keeps 7 bits, except `bwaL_r[0][3]`,
-  which has 6 (an INFO, Synth 8-3333, no warning). That is right: word 64 of bank 3 is entry 259, left index 257. The port writes the left
-  side up to index 255, and the upsampler writes even entries only.
-- **`ipred` `rp_eA` / `rp_eL`:** 10 -> 9 bits, now for each bank's copy (K60-247).
-- **`recon_top` `dc_q_r` / `ac_q_r`** 15 -> 13 bits: the largest entries of the 8- and 10-bit tables in `q_tables_pkg.sv` are 5347 and 7312. The 12-bit
-  tables reach 21387 and 29247 and would not fit.
+- **`ipred` edge banks:** `bwaL_r[3]` has 6 of its 7 bits (an INFO, Synth 8-3333, no warning). That is right: word 64 of bank 3 is entry 259, left index 257.
+  The port writes the left side up to index 255, and the upsampler writes even entries only.
 - **`lr_wiener_h` / `lr_wiener_v` `pa`** -> 18 bits: luma needs 19 and 24. In the netlist luma has them, the upper bits on the A input of the DSP, the lower 18 on
   B. The messages are chroma's: `lr_wiener_h` has 17 bits there, `lr_wiener_v` has its upper bits in the A input register. **The message does not
   name the instance**, so these two waivers, `pix_s` and `wl[5]` cannot tell luma from chroma: count the bits in the netlist again when one of these files changes.
-- **`dec_top` `row_cnt`, `tile_row_prev`, `tile_row_valid`, `recon_top` `lt`, `sb_marker` ports, `pic_flush` `rd_x`, `mi_store` `lrr_rec`:** nothing reads them, or
-  constants by construction. The reason is on each line. The names `O1287` to `O1301` are matched by width and value, not traced.
+- **`sb_marker` `sb_r` / `blk_c`, `pic_flush` `rd_x`:** position bits nobody reads. The reason is on each line.
+- **Gone from the RTL with K60-279 (batch 34), their waivers with them:** `dec_top` `row_cnt`, `tile_row_prev`, `tile_row_valid` (only in a build without a frame
+  window now), the unread fields of `recon_top` `lt`, `sb_marker` `hdr`, `mi_store` `lrr_rec`'s constants, the upper half of `itx2d` `ld_vec_f`, the widths of
+  `ipred` `rp_eA` / `rp_eL` and set 1's addresses, `recon_top` `dc_q_r` / `ac_q_r`.
+- **`recon_top` `P[0..2]` and `O845[0..2]`:** the two products of `warp_strip` that are shifted left by three, `xc = (nc * m2) <<< 3` and `yr = (nr * m5) <<< 3`: three low
+  bits 0. They are the only such products in `recon_top`, and Vivado prints the lines among `warp_setup`'s and `warp_strip`'s DSPs. By elimination, not traced in a netlist.
 - **Route 35-328:** an estimate during routing (WNS -0.001). The routed report says met: WNS 0.016, WHS 0.003, WPWS 0.000.
 
 **Removed or narrowed, cause gone:** `fb_fetch` (3), `mc_filt` `h3_r0`, `recon_top` `e_rx` / `e_ry`, `rf_wait` and `pci` / `p2ci` (all 7 bits are compared now), a second
 `rf[3]` line; the REQP lines on `mf_band` (it has no `OREG_CE` any more), `w_x[11:10]`, old lists of names. The Synth 8-3917 line for names Vivado invents is
-limited to `blk_syntax` and `recon_top`, the two modules that print them now; the `recon_top` ones are still not identified.
+limited to `blk_syntax` and `recon_top`, the two modules that print them now; for `recon_top` see `P[0..2]` above.
 
 **16 waivers match nothing and stay**, because what they describe is still in the RTL. Nine are ports of `mi_store`: Vivado prints 247 of them as INFO in this image,
 as in batch 32's, and printed them as WARNING too in batch 31's. The others name constants between pieces that Vivado cuts differently in each build.

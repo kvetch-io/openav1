@@ -249,7 +249,7 @@ Rule: s_0 + 3 + (m - 1) max(G, levels) + levels + s_last. A 32x32 column pass: 1
 
 **`S_DC`.** The coefficient port remembers the value written to (0, 0) and whether anything else was written. If
 not, and both directions are DCT, the block is one value: one multiplier, a multiply (with its Round2) or a
-round-and-clamp a step: pre-scale (2:1 blocks only), row rotation, row clamp + Round2(rowShift) + column clamp,
+round-and-clamp a step: pre-scale (2:1 blocks only), row rotation, Round2(rowShift) + column clamp (the row clamp in front of it could not act, K60-279),
 column rotation, column clamp + Round2(4). The value is written to every lane of row 0. 4 clocks (5 for 2:1
 blocks) instead of both passes: a 32x32 block with eob = 1 took 256 clocks of R_ITX_W, now 7.
 

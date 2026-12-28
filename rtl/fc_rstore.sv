@@ -44,12 +44,6 @@ module fc_rstore
     input  logic [FBX-1:0]      wx,
     input  logic [FBY-1:0]      wy,
     input  logic [4*PW-1:0]         wdata,
-    // its second 4-wide write of a cycle (the next group of the row, all four lanes)
-    input  logic                we_b,
-    input  logic [1:0]          wplane_b,
-    input  logic [FBX-1:0]      wx_b,
-    input  logic [FBY-1:0]      wy_b,
-    input  logic [4*PW-1:0]         wdata_b,
     // the chroma lane's two 4-wide writes (K60-105; a chroma plane, neighbouring groups of one line; never in a cycle
     // in which the writes above are to a chroma plane)
     input  logic                we_c,
@@ -158,12 +152,12 @@ module fc_rstore
             end
     end
     assign rc_rdata = rc_rdata4[PW * o_x +: PW];
-    logic            we_r, we_b_r;
+    logic            we_r;
     logic [3:0]      be_r;
-    logic [1:0]      wplane_r, wplane_b_r;
-    logic [FBX-1:0]  wx_r, wx_b_r;
-    logic [FBY-1:0]  wy_r, wy_b_r;
-    logic [4*PW-1:0]     wd_a, wd_b;
+    logic [1:0]      wplane_r;
+    logic [FBX-1:0]  wx_r;
+    logic [FBY-1:0]  wy_r;
+    logic [4*PW-1:0]     wd_a;
     logic            we_c_r, we_d_r;
     logic [3:0]      be_c_r;
     logic [1:0]      wplane_c_r;
@@ -176,8 +170,7 @@ module fc_rstore
     end
     always_ff @(posedge clk) begin
         we_r <= we; be_r <= be; wplane_r <= wplane; wx_r <= wx; wy_r <= wy;
-        we_b_r <= we_b; wplane_b_r <= wplane_b; wx_b_r <= wx_b; wy_b_r <= wy_b;
-        wd_a <= wdata; wd_b <= wdata_b;
+        wd_a <= wdata;
     end
     logic            we16_r;
     logic [15:0]     be16_r;
@@ -192,7 +185,7 @@ module fc_rstore
         localparam int RB = (p == 0) ? RBY : RBC;
         localparam int CWP = (p == 0) ? CW : CWC;
         localparam int AW = RB + CWP - 2;                    // {4x4 row, 4x4 column quad}
-        logic [AW-1:0]  wa_a, wa_b, wa_c, wa_d, wa_w, ra, rra;
+        logic [AW-1:0]  wa_a, wa_c, wa_d, wa_w, ra, rra;
         logic [MIW-1:0] rrow;
         // a 4x4 row's place, its bank in the top two bits: 64 luma lines a bank. A chroma store of 64 block rows (the builds
         // without a frame window) has room for 4:4:4, where that is the top two bits too; subsampled, 64 luma lines are 8 of
@@ -205,7 +198,6 @@ module fc_rstore
         logic [1:0]     rpar_q;                              // column phase of the block last read
         always_comb begin
             wa_a = {place(RB'(wy_r >> 2)), (CWP-2)'(wx_r >> 4)};
-            wa_b = {place(RB'(wy_b_r >> 2)), (CWP-2)'(wx_b_r >> 4)};
             wa_c = {place(RB'(wy_c_r >> 2)), (CWP-2)'(wx_c_r >> 4)};
             wa_d = {place(RB'(wy_c_r >> 2)), (CWP-2)'(wx_d_r >> 4)};
             wa_w = {place(RB'(wy16_r >> 2)), (CWP-2)'(wx16_r >> 4)};
@@ -237,27 +229,26 @@ module fc_rstore
             n = MIW'(sh_sb128 ? 32 : 16) >> ((p != 0 && ssy) ? 1 : 0);
             late = we_i && pl == 2'(p) && ch_on && (ch_r0 == row0) && (r < b0 || (r < b0 + n && (c < ch_col || (c == ch_col && r <= ch_row))));
         endfunction
-        assign lt_p[p] = late(we_r, wplane_r, wx_r, wy_r) || late(we_b_r, wplane_b_r, wx_b_r, wy_b_r) || late(we_c_r, wplane_c_r, wx_c_r, wy_c_r)
+        assign lt_p[p] = late(we_r, wplane_r, wx_r, wy_r) || late(we_c_r, wplane_c_r, wx_c_r, wy_c_r)
                          || late(we_d_r, wplane_c_r, wx_d_r, wy_c_r) || late(we16_r, wplane16_r, wx16_r, wy16_r);
 `endif
         for (genvar l = 0; l < 4; l++) begin : g_l
             logic [3:0][16*PW-1:0] q;                            // [bank]: the four column phases' words
-            // one memory per column phase: the two 4-wide writes of a cycle are neighbouring groups of one line, so each
+            // one memory per column phase: the chroma lane's two 4-wide writes of a cycle are neighbouring groups of one line, so each
             // memory sees at most one of them (2026-11-23, K60-92), and a 16-wide write puts one group in each
             for (genvar c = 0; c < 4; c++) begin : g_c
-                logic hit_a, hit_b, hit_c, hit_d, hit_w;
+                logic hit_a, hit_c, hit_d, hit_w;
                 logic [AW-1:0] wa;
                 logic [4*PW-1:0] wd;
                 logic [3:0]  wbe;
                 always_comb begin
                     hit_a = we_r && wplane_r == 2'(p) && wy_r[1:0] == 2'(l) && wx_r[3:2] == 2'(c);
-                    hit_b = we_b_r && wplane_b_r == 2'(p) && wy_b_r[1:0] == 2'(l) && wx_b_r[3:2] == 2'(c);
                     hit_c = (p != 0) && we_c_r && wplane_c_r == 2'(p) && wy_c_r[1:0] == 2'(l) && wx_c_r[3:2] == 2'(c);
                     hit_d = (p != 0) && we_d_r && wplane_c_r == 2'(p) && wy_c_r[1:0] == 2'(l) && wx_d_r[3:2] == 2'(c);
                     hit_w = we16_r && wplane16_r == 2'(p) && wy16_r[1:0] == 2'(l);
-                    wa  = hit_w ? wa_w : hit_a ? wa_a : hit_b ? wa_b : hit_c ? wa_c : wa_d;
-                    wd  = hit_w ? wd_w[4*PW * c +: 4*PW] : hit_a ? wd_a : hit_b ? wd_b : hit_c ? wd_c : wd_d;
-                    wbe = hit_w ? be16_r[4 * c +: 4] : hit_a ? be_r : hit_b ? 4'hF : hit_c ? be_c_r : {4{hit_d}};
+                    wa  = hit_w ? wa_w : hit_a ? wa_a : hit_c ? wa_c : wa_d;
+                    wd  = hit_w ? wd_w[4*PW * c +: 4*PW] : hit_a ? wd_a : hit_c ? wd_c : wd_d;
+                    wbe = hit_w ? be16_r[4 * c +: 4] : hit_a ? be_r : hit_c ? be_c_r : {4{hit_d}};
                 end
                 for (genvar b = 0; b < 4; b++) begin : g_b
                     logic re_b;                              // the chain reads all four phases and lines, as ever; reconstruction what it asks for
@@ -275,7 +266,7 @@ module fc_rstore
 `ifndef SYNTHESIS
                 // every sample's tag: the frame and the picture's 4x4 row it was written for
                 logic [FBY-1:0] wrow;                             // the line written
-                assign wrow = hit_w ? wy16_r : hit_a ? wy_r : hit_b ? wy_b_r : wy_c_r;
+                assign wrow = hit_w ? wy16_r : hit_a ? wy_r : wy_c_r;
                 for (genvar i = 0; i < 4; i++) begin : g_sh
                     logic [15:0] tag [1 << AW]; logic [15:0] tq;
                     always_ff @(posedge clk) begin
@@ -286,9 +277,9 @@ module fc_rstore
                 end
                 assign cl_b[4 * l + c] = rq_v && rq_pl == 2'(p) && rq_y[1:0] == 2'(l) && |(wbe & sh_be_r[4 * c +: 4]) && (wa == rra);
                 always_ff @(posedge clk) begin
-                    if (32'(hit_a) + 32'(hit_b) + 32'(hit_c) + 32'(hit_d) + 32'(hit_w) > 1) $fatal(1, "fc_rstore: plane %0d line %0d: two writes of a cycle in column phase %0d", p, l, c);
+                    if (32'(hit_a) + 32'(hit_c) + 32'(hit_d) + 32'(hit_w) > 1) $fatal(1, "fc_rstore: plane %0d line %0d: two writes of a cycle in column phase %0d", p, l, c);
                     // the write register is unseen only if no read asks for a word whose write is still in it
-                    if (bk_re[p] && !bk_hold[p] && (hit_a || hit_b || hit_c || hit_d || hit_w) && bk_col[p][1:0] == 2'(c) && ra == wa)
+                    if (bk_re[p] && !bk_hold[p] && (hit_a || hit_c || hit_d || hit_w) && bk_col[p][1:0] == 2'(c) && ra == wa)
                         $fatal(1, "fc_rstore: plane %0d line %0d read of a word still in the write register", p, l);
                 end
 `endif

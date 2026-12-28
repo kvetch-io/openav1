@@ -72,7 +72,7 @@ module fc_plane
     input  logic            cd_hold,
     // restoration unit records
     output logic [SBW-1:0]  lrr_row, lrr_col,
-    input  lr_rec_t         lrr_rec,
+    input  lr_unit_t        lrr_rec,
     // the taker's hold: restoration pushes no further line into its filters while it is high. The lines already in
     // them still come out (at most OUT_SLACK), so the taker raises it with that much room left
     input  logic            out_hold,

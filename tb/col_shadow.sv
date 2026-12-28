@@ -17,7 +17,7 @@ module col_shadow #(parameter int NBQ = 2) (
     input logic clk, rst, frame_start, frame_done, tile_done, sb128, mono, ibc, ssx, ssy, input logic [15:0] mi_rows, mi_cols, up_w,
     input logic ev_sb, sb_take, input logic [15:0] sb_r, sb_c,
     input logic nb_v, input logic [15:0] nb_r, nb_c, input logic nb_ack, blk_take, input logic [7:0] nb_slot, input logic ready [0:NBQ-1], input logic mi_busy,
-    input logic [4:0] we, input logic [4:0][1:0] wp, input logic [4:0][15:0] wx, wy,
+    input logic [3:0] we, input logic [3:0][1:0] wp, input logic [3:0][15:0] wx, wy,
     input logic bi_we, input logic [15:0] bi_r, bi_c, input logic ti_we, input logic [15:0] ti_r, ti_c, input logic [1:0] ti_p,
     input logic rc_re, input logic [1:0] rc_p, input logic [15:0] rc_x, rc_y,
     output logic hold_sb, hold_nb
@@ -108,7 +108,7 @@ module col_shadow #(parameter int NBQ = 2) (
                 end
                 for (int p = 0; p < 3; p++) chrd[p] = 0;
                 // ---- reconstruction's events
-                for (int i = 0; i < 5; i++) if (we[i]) wrote(int'(wy[i]) >> (2 - ((wp[i] != 0 && ssy) ? 1 : 0)), int'(wx[i]) >> (2 - ((wp[i] != 0 && ssx) ? 1 : 0)), int'(wp[i]));
+                for (int i = 0; i < 4; i++) if (we[i]) wrote(int'(wy[i]) >> (2 - ((wp[i] != 0 && ssy) ? 1 : 0)), int'(wx[i]) >> (2 - ((wp[i] != 0 && ssx) ? 1 : 0)), int'(wp[i]));
                 if (bi_we) wrote(int'(bi_r), int'(bi_c), 3);
                 if (ti_we) wrote(int'(ti_r) << ((ti_p != 0 && ssy) ? 1 : 0), int'(ti_c) << ((ti_p != 0 && ssx) ? 1 : 0), 4);
                 if (sb_take) begin
@@ -231,7 +231,7 @@ bind dec_top col_shadow #(.NBQ(NBQ)) u_cols (.clk, .rst, .frame_start, .frame_do
     .mi_rows(16'(hdr.mi_rows)), .mi_cols(16'(hdr.mi_cols)), .up_w(16'(hdr.upscaled_width)),
     .ev_sb(ev_valid && ev_kind == 2'd2), .sb_take(ev_valid_rc && ev_kind == 2'd2 && ev_pop), .sb_r(16'(ev_sb_r)), .sb_c(16'(ev_sb_c)),
     .nb_v(nb_valid), .nb_r(16'(nb_blk.r)), .nb_c(16'(nb_blk.c)), .nb_ack(nb_sb_ack), .blk_take(u_rc.blk_take), .nb_slot(8'(nb_slot)), .ready(u_rc.blk_ready_q), .mi_busy(mi_blk_busy || mi_tx_busy),
-    .we({fb16_we, fb4d_we, fb4c_we, fb4b_we, w_rc_we}), .wp({fb16_plane, fb4c_plane, fb4c_plane, fb4b_plane, w_rc_pl}),
-    .wx({16'(fb16_x), 16'(fb4d_x), 16'(fb4c_x), 16'(fb4b_x), 16'(w_rc_x)}), .wy({16'(fb16_y), 16'(fb4c_y), 16'(fb4c_y), 16'(fb4b_y), 16'(w_rc_y)}),
+    .we({fb16_we, fb4d_we, fb4c_we, w_rc_we}), .wp({fb16_plane, fb4c_plane, fb4c_plane, w_rc_pl}),
+    .wx({16'(fb16_x), 16'(fb4d_x), 16'(fb4c_x), 16'(w_rc_x)}), .wy({16'(fb16_y), 16'(fb4c_y), 16'(fb4c_y), 16'(w_rc_y)}),
     .bi_we(mi_blk_we), .bi_r(16'(mi_blk_r)), .bi_c(16'(mi_blk_c)), .ti_we(mi_tx_we), .ti_r(16'(mi_tx_row)), .ti_c(16'(mi_tx_col)), .ti_p(mi_tx_plane),
     .rc_re(fb_re), .rc_p(fb_plane), .rc_x(16'(fb_x)), .rc_y(16'(fb_y)), .hold_sb(col_hold_sb), .hold_nb(col_hold_nb));

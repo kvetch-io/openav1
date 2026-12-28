@@ -54,7 +54,7 @@ module mc_lane
     input  logic [9:0]    q_yf0,
     input  logic [11:0]   q_xs,
     input  logic [11:0]   q_ys,
-    input  logic signed [15:0] q_wa, q_wb, q_wg, q_wd,
+    input  logic signed [9:0] q_wa, q_wb, q_wg, q_wd,       // the shear, in units of 64
     input  logic [21:0]   q_wx, q_wy,                        // the strip's first 8x8 in the patch and the steps to the next ones (mc_filt w_x .. w_dyr)
     input  logic signed [14:0] q_dxc, q_dyr,
     input  logic signed [15:0] q_dxr,
@@ -117,7 +117,7 @@ module mc_lane
     // the run being started (mc_filt samples these with mc_start)
     logic        st_l, st_warp, st_chase; logic [2:0] st_seq;
     logic [6:0]  st_sw, st_sh; logic [1:0] st_i0, st_i1; logic [9:0] st_xf0, st_yf0; logic [11:0] st_xs, st_ys;
-    logic signed [15:0] st_wa, st_wb, st_wg, st_wd; logic [21:0] st_wx, st_wy; logic signed [14:0] st_dxc, st_dyr; logic signed [15:0] st_dxr; logic signed [16:0] st_dyc; logic [2:0] st_mode; logic [4:0] st_wt0, st_wt1;
+    logic signed [9:0] st_wa, st_wb, st_wg, st_wd; logic [21:0] st_wx, st_wy; logic signed [14:0] st_dxc, st_dyr; logic signed [15:0] st_dxr; logic signed [16:0] st_dyc; logic [2:0] st_mode; logic [4:0] st_wt0, st_wt1;
     // ---------------------------------------------------------------- the run queue (two deep)
     logic [1:0]  pq_h, pq_t, pq_n;
     logic        pq_empty, pq_full, qh_ready, run_go, rec_held;
@@ -128,7 +128,7 @@ module mc_lane
     logic [1:0]  pq_i0 [0:1], pq_i1 [0:1], pq_pl [0:1];
     logic [9:0]  pq_xf0 [0:1], pq_yf0 [0:1];
     logic [11:0] pq_xs [0:1], pq_ys [0:1];
-    logic signed [15:0] pq_wa [0:1], pq_wb [0:1], pq_wg [0:1], pq_wd [0:1];
+    logic signed [9:0] pq_wa [0:1], pq_wb [0:1], pq_wg [0:1], pq_wd [0:1];
     logic [21:0] pq_wx [0:1], pq_wy [0:1]; logic signed [14:0] pq_dxc [0:1], pq_dyr [0:1]; logic signed [15:0] pq_dxr [0:1]; logic signed [16:0] pq_dyc [0:1];
     logic [2:0]  pq_mode [0:1]; logic [4:0] pq_wt0 [0:1], pq_wt1 [0:1];
     logic [PXW-1:0] pq_px [0:1], pq_py [0:1];
@@ -153,7 +153,7 @@ module mc_lane
         logic lst, fmt16, pk10; logic [39:0] base; logic [31:0] stride; logic [15:0] lastx, lasty; logic signed [16:0] x0, y0;
         logic [6:0] w, h, r_lo, r_hi;
         logic chase, warp; logic [1:0] trim; logic [6:0] sw, sh; logic [1:0] i0, i1; logic [9:0] xf0, yf0; logic [11:0] xs, ys;
-        logic signed [15:0] wa, wb, wg, wd; logic [21:0] wx, wy; logic signed [14:0] dxc, dyr; logic signed [15:0] dxr; logic signed [16:0] dyc; logic [2:0] mode; logic [4:0] wt0, wt1;
+        logic signed [9:0] wa, wb, wg, wd; logic [21:0] wx, wy; logic signed [14:0] dxc, dyr; logic signed [15:0] dxr; logic signed [16:0] dyc; logic [2:0] mode; logic [4:0] wt0, wt1;
         logic [PXW-1:0] px, py; logic [1:0] pl; logic [$clog2(NBQ)-1:0] slot;
     } strip_t;
     strip_t      sq [SQ];

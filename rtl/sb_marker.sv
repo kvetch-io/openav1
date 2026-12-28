@@ -14,7 +14,8 @@ module sb_marker
 ) (
     input  logic            clk,
     input  logic            rst,             // and at every frame start
-    input  hdr_t            hdr,
+    input  logic            sb128,           // the frame's superblock size and width (hdr)
+    input  logic [MIW-1:0]  mi_cols,
     input  logic            sb_start,        // reconstruction takes a superblock's start
     input  logic [MIW-1:0]  sb_r, sb_c,      // its position, in 4x4 units
     input  logic            rows_end,        // the tile row is over and everything written
@@ -31,7 +32,7 @@ module sb_marker
     logic [SBW-1:0] s_row;                   // the superblock started last
     logic [MIW-1:0] s_col, nxt_col;
     logic           s_v, over, open_slot, ok, ok1, ok2;
-    assign sh = hdr.sb128 ? 5'd5 : 5'd4;
+    assign sh = sb128 ? 5'd5 : 5'd4;
     assign nxt_col = done_col + (MIW'(1) << sh);
     always_comb begin
         open_slot = 1'b0;
@@ -47,7 +48,7 @@ module sb_marker
             ok1 <= 1'b0; ok2 <= 1'b0;
             // (the last superblock of a tile row, complete by itself: nothing is open until the next start)
             if (over && !sb_start && done_row == s_row && done_col == s_col) s_v <= 1'b0;
-            if (nxt_col >= hdr.mi_cols) begin done_col <= '0; done_row <= done_row + SBW'(1); end else done_col <= nxt_col;
+            if (nxt_col >= mi_cols) begin done_col <= '0; done_row <= done_row + SBW'(1); end else done_col <= nxt_col;
         end
         if (rst) begin
             done_row <= '0; done_col <= '0; s_row <= '0; s_col <= '0; s_v <= 1'b0; over <= 1'b0; ok1 <= 1'b0; ok2 <= 1'b0;

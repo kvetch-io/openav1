@@ -249,7 +249,7 @@ proves itself (`hold`). A register that nobody reads in some mode goes into `dea
 nobody reads it.
 - **The arithmetic blocks**: fraction bits a final `>> 12` drops (one wrong result in some thousand); bits that are constant because sizes and
   offsets are multiples of four; registers inverted while nobody reads them; multiplexers a later priority overrides. itx2d's clamp
-  to the row range in the DC-only path can never act, nor bit 16 in the test of itx_unr's negative clamp.
+  to the row range in the DC-only path could never act (removed with K60-279), nor bit 16 in the test of itx_unr's negative clamp.
 - **itx_unr's three "visible" do not occur**: it has no reset, so the solver starts from any register contents, also from ones that contradict
   each other (two of them), and it is not told that a butterfly's result must fit the range (7.13.2's conformance rule; the third needs 238,312 at an input where 185,363 is the most).
 

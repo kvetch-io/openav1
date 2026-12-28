@@ -71,9 +71,9 @@ module fc_plane_tb_top
     logic [4:0]     txr_sz;
     logic [SBW-1:0] cdr_row64, cdr_col64, lrr_row, lrr_col;
     logic [3:0]     cdr_val;
-    lr_rec_t        lrr_rec;
+    lr_unit_t       lrr_rec;
     // the three planes' stores, written alike; the plane under test reads its own
-    mi_lf_t [2:0] m_info; logic [2:0] m_bb, m_tb, m_sk; logic [2:0][4:0] m_tx; logic [2:0][3:0] m_cd; lr_rec_t [2:0] m_lr;
+    mi_lf_t [2:0] m_info; logic [2:0] m_bb, m_tb, m_sk; logic [2:0][4:0] m_tx; logic [2:0][3:0] m_cd; lr_unit_t [2:0] m_lr;
     for (genvar p = 0; p < 3; p++) begin : g_mi
         mi_store #(.PL(p)) u_mi (.clk, .rst, .dlf_multi(lh.delta_lf_multi), .blk_we, .blk_r, .blk_c, .blk_bw4, .blk_bh4, .blk_data, .blk_busy(m_bb[p]),
                    .tx_we, .tx_plane, .tx_row, .tx_col, .tx_w4, .tx_h4, .tx_sz, .tx_busy(m_tb[p]),

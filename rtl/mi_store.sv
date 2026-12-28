@@ -56,7 +56,7 @@ module mi_store
     input  logic        lr_we,
     input  lr_rec_t     lr_rec,
     input  logic [SBW-1:0] lrr_row, lrr_col,
-    output lr_rec_t     lrr_rec
+    output lr_unit_t    lrr_rec
 );
     // the mode info and transform memories' address bits: a 4:2:0 chroma plane has half the rows and half the columns
     localparam int HALF = (PL != 0 && SUB != 0) ? 1 : 0;
@@ -218,14 +218,13 @@ module mi_store
     (* ram_style = "block" *) logic [LW-1:0] lr_units [0:(1 << (LUR + LUC)) - 1];
     logic [LUR+LUC-1:0] u_waddr, u_raddr; logic [LW-1:0] u_wdata, u_rdata;
     assign u_waddr = {LUR'(lr_rec.unit_row), LUC'(lr_rec.unit_col)};
-    assign u_wdata = {lr_rec.lr_type, lr_rec.wiener, lr_rec.sgr_set, lr_rec.xqd};
+    assign u_wdata = {lr_rec.lr_type, lr_rec.wiener, lr_rec.sgr_set, lr_rec.xqd};     // lr_unit_t
     assign u_raddr = {LUR'(lrr_row), LUC'(lrr_col)};
     always_ff @(posedge clk) begin
         if (lr_we && lr_rec.plane == 2'(PL)) lr_units[u_waddr] <= u_wdata;
         u_rdata <= lr_units[u_raddr];
     end
-    assign lrr_rec = '{plane: 2'(PL), unit_row: '0, unit_col: '0, lr_type: u_rdata[LW-1 -: 2], wiener: u_rdata[20 +: 42],
-                       sgr_set: u_rdata[16 +: 4], xqd: u_rdata[15:0]};
+    assign lrr_rec = lr_unit_t'(u_rdata);
 
     // ---- store ports: the writers store one entry per cycle while busy (their FSMs step the indices)
     assign i_we = blk_busy && !rst;

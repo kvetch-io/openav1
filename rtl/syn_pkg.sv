@@ -142,6 +142,13 @@ package syn_pkg;
         logic [3:0]  sgr_set;
         logic [15:0] xqd;                      // 2 x signed 8 bits, xqd[1] in the upper byte
     } lr_rec_t;
+    // What the filter reads of a unit from mi_store (the position is the request's).
+    typedef struct packed {
+        logic [1:0]  lr_type;
+        logic [41:0] wiener;
+        logic [3:0]  sgr_set;
+        logic [15:0] xqd;
+    } lr_unit_t;
 
     // The block record's shared space (K60-146, docs/block-record.md): four field groups that no block uses together
     // share 408 bits. The palette colours belong to an intra block that is not block copy (5.11.46 palette_mode_info is
