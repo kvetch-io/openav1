@@ -10,7 +10,9 @@ Clips: BAD_SEEDS=n[,n] (tools/gen_stream.py, BAD_W x BAD_H, 8-bit 4:2:0, even se
 with the Python model, a file's is the reference (its bit-exactness is the dec_host_inter suites' business). Then for every case: the clip
 with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture compared with the first pass.
 BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" gives the frame up n clocks after
-its first byte; "abortdma" gives it up as soon as a row flush is seen running. "lateeos" is noeos with the end sent when the wait runs out;
+its first byte; "abortdma" gives it up as soon as a row flush is seen running; "abortload:k" (BAD_LOADS=n: k = 0 .. n - 1, each followed by the
+good clip) resets the decoder in a clock in which the edge loader holds one block that waits and is loading the next (K60-274),
+the k-th of n such clocks spread over the frame. "lateeos" is noeos with the end sent when the wait runs out;
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
 DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
 then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
@@ -154,7 +156,7 @@ def damage(case, tiles, rng):
         t[k] = t[k][:len(t[k]) // 2]; eos[k] = False
     elif kind == "noeos":                                    # half the bytes and nobody says it is the end
         t[k] = t[k][:len(t[k]) // 2]; eos[k] = False
-    elif kind in ("abort", "abortdma", "missing"):
+    elif kind in ("abort", "abortdma", "abortload", "missing"):
         pass
     else:
         raise ValueError(case)
@@ -169,18 +171,36 @@ class Host:
         self.dut, self.ax, self.g, self.mem = dut, ax, guard, mem
         self.defs = {}
         self.nbuf = 0; self.behind = False
-        self.quit_dma = False
+        self.quit_dma = self.quit_load = False
         self.copied = 0; self.seen_err = 0
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
     def now(self):
         return int(get_sim_time("ns") / 10)
 
+    def quit_now(self):
+        return (self.quit_dma and int(self.dut.dma_busy.value)) or self.quit_load
+
+    async def loads(self, at=None):
+        """Counts the clocks with one loaded block waiting and another in the loader (self.nload); in the at-th of them the
+        soft reset's register bit is set, then and there (a write over the bus would come many clocks later)."""
+        rc = self.dut.u_dec.u_rc
+        self.nload = 0
+        while True:
+            await RisingEdge(self.dut.clk)
+            if int(rc.w_v.value) and int(rc.lst.value) == 2:                     # L_RUN
+                if self.nload == at:
+                    await Timer(1, "ns")
+                    self.dut.ctrl.value = int(self.dut.ctrl.value) | HR.CTRL_RST
+                    self.quit_load = True
+                    return
+                self.nload += 1
+
     async def wait(self, reg, mask, value, what, limit=LIMIT):
         t0 = self.now()
         while True:
             v = await self.ax.read(reg)
-            if self.quit_dma and int(self.dut.dma_busy.value):
+            if self.quit_now():
                 raise InterruptedError("given up")
             if (v & mask) == value:
                 return v
@@ -235,7 +255,7 @@ class Host:
             if st & HR.ST_TILE_DONE:                         # done with bytes left over: nobody will take them
                 self.note["left"] = sum(len(d) for _, d in tiles) - sum(pos)
                 break
-            if (abort and self.now() - t0 > abort) or (self.quit_dma and int(self.dut.dma_busy.value)):
+            if (abort and self.now() - t0 > abort) or self.quit_now():
                 raise InterruptedError("given up")
             if self.now() - last > LIMIT:
                 raise TimeoutError(f"{tag}: no FIFO space, status 0x{st:08x}")
@@ -496,6 +516,9 @@ async def bad_then_good(dut):
     assert clips, "BAD_SEEDS, BAD_IVF or BAD_GOLOMB"
     last, badf = int(os.environ.get("BAD_LAST", "0")), int(os.environ.get("BAD_FRAME", "0"))
     cases = [c for c in os.environ.get("BAD_CASES", "").split(",") if c] or CASES
+    n_loads = int(os.environ.get("BAD_LOADS", "0"))
+    if n_loads:
+        cases = [f"abortload:{k}" for k in range(n_loads)]
     clean = os.environ.get("BAD_CLEAN", "1") == "1"
     good = 0
     for name, d, model in clips:
@@ -507,7 +530,11 @@ async def bad_then_good(dut):
             if model > 19:
                 continue
             model = True
+        count = cocotb.start_soon(host.loads()) if n_loads else None
         ref = await host.play(d, last)
+        if count is not None:
+            count.cancel(); total = host.nload
+            assert total >= n_loads, f"{name}: only {total} clocks with a block waiting and one in the loader"
         assert all(p is not None for p in ref), f"{name}: the undamaged clip did not end"
         if model:
             frame, decs = {"refs": {}}, []
@@ -538,8 +565,11 @@ async def bad_then_good(dut):
             if case == "missing" and len({d.tiles[t][0].MiRowStart for t in d.frames[badf]}) < 2:
                 continue
             fw.stall = float(os.environ.get("BAD_WSTALL", "0.1"))
+            trig = cocotb.start_soon(host.loads(total * (2 * int(case.partition(":")[2]) + 1) // (2 * n_loads))) if n_loads else None
             hurt = await host.play(d, last, bad=badf, case=case, abort=int(os.environ.get("BAD_ABORT", "3000")) if case == "abort" else 0)
             assert not case.startswith("abort") or (len(hurt) > badf and hurt[badf] is None), f"{name} {case}: the frame ended before it could be given up"
+            if trig is not None:
+                trig.cancel(); host.quit_load = False
             if len(hurt) > badf and hurt[badf] is not None:  # the damage must show, or the case proves nothing
                 dut._log.info(f"BAD {name} {case}: the damaged frame against the good one: {differ(hurt[badf], ref[badf], d.tiles[d.frames[badf][0]][0]) or 'NO DIFFERENCE'}")
             again = await host.play(d, last, clean=clean)
@@ -560,6 +590,10 @@ async def bad_then_good(dut):
     if NEED_COPY:
         dut._log.info(f"a frame with a refused block copy used {host.copied} samples of allowed ones")
         assert host.copied, "no frame had both a refused and an allowed block copy: the comparison watched nothing"
+    if n_loads:                                              # the decoder's own count: every reset found that state
+        hit = int(dut.u_dec.u_rc.lx_r.value)
+        dut._log.info(f"{hit} resets with an edge set waiting and one half loaded, of {n_loads * len(clips)}")
+        assert hit == n_loads * len(clips), f"{hit} resets met the state, not {n_loads * len(clips)}"
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
