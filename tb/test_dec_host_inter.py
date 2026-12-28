@@ -15,7 +15,7 @@ it, the picture must be whole all the same (the slave took the bytes), and the n
 TS_FLUSH_SLOW=1: a run with a slow picture write channel (TS_AXI_HOLD=m_rf_axi_:w=..) and refused reads (FL_RDSTALL); it fails unless in every frame the
 filter chain waited for a row of fb2's ring and reads of the flush were refused, by the RTL's own counters.
 TS_RD_BERR=n[,m]: every reference read of these frames (counted as decoded here) is answered SLVERR, with the right data, and
-there is no soft reset after them: ERR bit 4 must be up at the end of each of them and 0 at the end of the frame behind (AV1-21).
+there is no soft reset after them (TS_NO_RST=1: after no frame, so that only the frame start tells the decoder that memory has changed, K60-281): ERR bit 4 must be up at the end of each of them and 0 at the end of the frame behind (AV1-21).
 TS_SV_BERR=n: the last write of the n-th frame's CDF save is answered SLVERR; ERR bit 9 must be up at that frame's end and
 until the next start, 0 right after it and at the next frame's end (AV1-21).
 TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
@@ -60,6 +60,7 @@ from host_regs import (R_START, HostDecoder, R_ID, R_CTRL, R_CFG, R_DMA_STATUS, 
 from axil import AxiLite                                     # noqa: E402
 from axi_mem import AxiMem, ReadRate                                   # noqa: E402
 
+NO_RST = os.environ.get("TS_NO_RST") == "1"
 FLUSH_BASE = 0x80_0000_0000                                  # frame fi's picture at FLUSH_BASE + fi * FLUSH_STRIDE (40-bit space), or buffer k of TS_POOL
 FLUSH_STRIDE = TI.SLOT_STRIDE
 DEF_BASE = 0x7F_F000_0000                                    # the default CDF rows, one area per M.default_class (below the flush region, above the slots)
@@ -651,7 +652,7 @@ async def dec_host_inter_vs_model(dut):
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
     needs = ibc_needs()
     need = features.Need()
-    fs_held, fs_before = [0], 0
+    fs_held, fs_before, hits_before, ibc_before = [0], 0, 0, 0
     cocotb.start_soon(high_clocks(dut.u_dec.fs_hold, fs_held))
     forks, kids, child = dram_forks(), {}, None
     assert not forks or (dram and set(forks) == frames_sel and os.environ.get("TS_DRAM_FORK_DIR")), "TS_DRAM_FORK wants TS_DRAM, TS_DRAM_FORK_DIR and the same frames in TS_FRAMES"
@@ -732,7 +733,7 @@ async def dec_host_inter_vs_model(dut):
             loaded_cdf = False
             cdf_area = None
             if not model_only:
-                if stats["frames"] - 1 not in RD_BERR:       # (after a frame with failed reads: none, TS_RD_BERR)
+                if stats["frames"] - 1 not in RD_BERR and not (NO_RST and stats["frames"]):       # (after a frame with failed reads: none, TS_RD_BERR)
                     await ax.write(R_CTRL, CTRL_RST)
                     await ClockCycles(dut.clk, 4)
                     await ax.write(R_CTRL, 0)
@@ -903,6 +904,9 @@ async def dec_host_inter_vs_model(dut):
                 in_sb, in_hold = (a - b for a, b in zip(engine_waits(dut), waits0))
                 need.note(name, "wait_band", in_sb - n_sb); need.note(name, "wait_palslot", in_hold - sum(any(b["pal"]) for x in decs for b in x.blocks))
                 need.note(name, "wait_state", fs_held[0] - fs_before); fs_before = fs_held[0]
+                need.note(name, "cache_hits", AxiMem.cache_hits - hits_before); hits_before = AxiMem.cache_hits
+                w_ibc = int(dut.u_dec.u_rc.ib_st[8].value)
+                need.note(name, "wait_ibc", w_ibc - (ibc_before if NO_RST else 0)); ibc_before = w_ibc
                 ibc_census(decs, ibc)                        # flush_compare has read ERR as 0 behind them
                 if PERF_CSV:
                     perf_write(tag, perf_rows)

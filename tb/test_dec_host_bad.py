@@ -9,7 +9,7 @@ Clips: BAD_SEEDS=n[,n] (tools/gen_stream.py, BAD_W x BAD_H, 8-bit 4:2:0, even se
 (.ivf or .obu), of which frames 0 .. BAD_LAST are played. The first pass of a clip is undamaged: a generated clip's is compared
 with the Python model, a file's is the reference (its bit-exactness is the dec_host_inter suites' business). Then for every case: the clip
 with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture compared with the first pass.
-BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" gives the frame up n clocks after
+BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" (or "abort:n") gives the frame up n clocks after
 its first byte; "abortdma" gives it up as soon as a row flush is seen running. "lateeos" is noeos with the end sent when the wait runs out;
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
 DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
@@ -40,7 +40,7 @@ from axi_mem import AxiMem, Pages
 import gen_stream as G
 
 REGION, STRIDE = 0x80_0000_0000, 0x0100_0000                 # frame buffers: picture, then the state areas at + 0x80_0000
-POOL = 12
+POOL = int(os.environ.get("BAD_POOL", "12"))                 # frame buffers in turn, whatever they hold: fewer, and a clip's second play writes over references of its first
 DEF_BASE = 0x7F_F000_0000
 TE, TPE = (int(os.environ.get(k) or 1) for k in ("TE", "TPE"))
 LIMIT = int(os.environ.get("BAD_LIMIT", "150000"))          # clocks without an end = a hang
@@ -445,7 +445,7 @@ async def bad_then_good(dut):
     ax = AxiLite(dut, dut.clk)
     mem = AxiMem(dut, dut.clk, seed=1, stall=0.1)
     g = Guard(); mem.mem = g
-    rf = mem.reader("m_rf_axi_")
+    rfs = [mem.reader("m_rf_axi_")] + ([mem.reader("m_rf2_axi_", seed=4)] if int(os.environ.get("RCH2", "0")) else [])
     fw = mem.writer("m_rf_axi_")
 
     def checked(self):
@@ -454,9 +454,9 @@ async def bad_then_good(dut):
                 g.stray_r.append(a)
             return g.get(a, self.fill)
         return get
-    for r in (mem, rf):
+    for r in (mem, *rfs):
         r._get = checked(r)
-    for c in (mem.run(), mem.run_read(), rf.run_read(), fw.run()):
+    for c in (mem.run(), mem.run_read(), *(r.run_read() for r in rfs), fw.run()):
         cocotb.start_soon(c)
     dut.aresetn.value = 0
     await ClockCycles(dut.clk, 4)
@@ -538,7 +538,7 @@ async def bad_then_good(dut):
             if case == "missing" and len({d.tiles[t][0].MiRowStart for t in d.frames[badf]}) < 2:
                 continue
             fw.stall = float(os.environ.get("BAD_WSTALL", "0.1"))
-            hurt = await host.play(d, last, bad=badf, case=case, abort=int(os.environ.get("BAD_ABORT", "3000")) if case == "abort" else 0)
+            hurt = await host.play(d, last, bad=badf, case=case, abort=int(case[6:] or os.environ.get("BAD_ABORT", "3000")) if case.partition(":")[0] == "abort" else 0)
             assert not case.startswith("abort") or (len(hurt) > badf and hurt[badf] is None), f"{name} {case}: the frame ended before it could be given up"
             if len(hurt) > badf and hurt[badf] is not None:  # the damage must show, or the case proves nothing
                 dut._log.info(f"BAD {name} {case}: the damaged frame against the good one: {differ(hurt[badf], ref[badf], d.tiles[d.frames[badf][0]][0]) or 'NO DIFFERENCE'}")
@@ -563,4 +563,6 @@ async def bad_then_good(dut):
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
-    dut._log.info(f"OK: {{dec_host_bad: {good} good frames after damaged ones}}")
+    hits = AxiMem.cache_hits
+    assert hits or not int(os.environ.get("REF_CACHE") or 0), "REF_CACHE, and no line came from a cache: the clips have no inter frame"
+    dut._log.info(f"OK: {{dec_host_bad: {good} good frames after damaged ones, {hits} lines from the reference caches}}")
