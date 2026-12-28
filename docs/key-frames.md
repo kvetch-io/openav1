@@ -426,3 +426,88 @@ head, ld_u != 0) touches them.
 numberings, before wires): recon_top's own logic and ipred each at most 2.25 ns, a path between two parts counted for both; a part more than 0.10 ns
 slower than on 34139cd is looked at even below that. On 34139cd: inside recon_top's own logic 2.023, from it into the warp set-up 2.165, ipred 2.139.
 The whole block's worst path (2.300) lies in the motion compensation filter.
+
+## Batch 35: w, n + b, t, f
+
+Order decided on 2026-12-28 from the clocks by cause of both real-time key frames (ticket K60-274; the trace is on branch k60-274-trace). Modelled,
+FoodMarket2 / NocturneDance: w -1.1 / -1.0 %, w + n + b -13.0 / -12.3 %, with t -18.0 / -17.9 %, with f -25.0 / -19.8 %.
+
+### w: the wait rule knows the time left
+
+A block whose residual is late waits for it if it comes sooner than the add would take, and is read back otherwise. Until now "sooner" was judged by a
+bound that assumed every row of the block filled: 35 clocks for an 8x8, of which the blocks read back needed 30 (median). The transform knows the rest when it starts:
+
+| known at its start | shortens the bound by |
+|---|---|
+| rows without a coefficient below the last one that has any | one clock a row (of the first 32) |
+| only row 0 has coefficients, DCT columns, not 64 wide | one clock a column: the column pass is the 4-clock shortcut |
+| only (0, 0), DCT both ways, not lossless | everything: done within 5 clocks, so the block always waits |
+
+`x_left` takes the correction in the clock after the transform's start. Before that the old bound stands.
+
+| case | rule | fault, and what catches it |
+|---|---|---|
+| correction too large: a block waits for a residual that takes longer | `x_left` + the size's bound never below 0 when the transform ends | rows subtracted twice: "took more than its bound" |
+| correction missing or too small: read back for nothing | clocks only | not subtracted: the mean excess printed by recon_top, and its limit in the assertion |
+| (0, 0) alone | ended within 5 clocks | flag set for any block of one row: the same check |
+| a block 64 wide that waits before its start for the store | the correction comes with the start, the time stands until then | `x_stall` as before |
+| the next block's residual starts in the correction's clock | impossible: a transform takes 3 clocks or more | assertion |
+| soft reset between start and correction | the flag follows `itx_start`, which reset clears; `x_left` is loaded before it is used | dec_host_bad_load |
+| palette, block copy, motion compensation | they do not use the rule (`t_dir` is off) | none |
+
+### n: the next prediction starts beside the end of this one, case list (before its RTL)
+
+L is the clock of a block's last S_PIX. Today: L+1 drain, L+2 done and the last samples out, L+3 the next block is taken, L+4 R_SETUP, L+8 its first
+pixel. With n it is taken in L-1 and its first pixel comes in L+4: nothing in the predictor changes but one early signal, its start arrives in
+S_IDLE as today. From L to L+2 the old block (A) still delivers samples while `t` is already the new one (B).
+
+**Allowed only if** A is an intra block whose residual is added on the way (or that has none), not CfL, not inter-intra, not read back; and B is an
+intra block that the loader has loaded or is loading (`ld_u` not 0). Everything else is taken as today.
+
+| register | who still needs A's value until L+2 | rule |
+|---|---|---|
+| `t` (position, plane, size, flips, skip), `t_dir` | the adder's input: address, residual row, enables, end of row and of block | a copy `o_*`, loaded 2 clocks after a prediction's start; B's first samples come 4 clocks later at the earliest |
+| `rs` | `ip_done` and `ip_ov` count only in R_IP_W; B is in R_SETUP, R_EDGE or R_IP_W | a flag "A is ending" from the early take to A's done; that done is A's, whatever `rs` says |
+| `x_done_n`, `a_buf` | A's residual is read until L+2 and counted until then | B's "my residual is there" is one more than A's; `a_buf` turns at A's end as today |
+| `p_run` | the predictor's `rd_end` of a block 32 or 64 wide comes in L+2 | the set to free is the predictor's own (`pset`), not `p_run` |
+| `ps[]`, the block record | nothing: the predictor has latched them at its start | B uses the other set; A's record may be reused from its last take on |
+| `max_luma_w/h` | A is never CfL | written in B's R_SETUP as today |
+| `x_left` | nothing | describes B's residual or is not asked |
+
+| case | answer |
+|---|---|
+| third residual while A's is still read | the block after B may start dequantising at L, its transform stores 6 clocks later at the earliest: A's half is free since L+2. Assertion: exists (a transform writes the residual the prediction meets) |
+| soft reset between L-1 and L+2 | the flag is cleared; `o_*` need none. dec_host_bad_load, with a reset aimed at these clocks |
+| B is CfL, A its luma | A's last sample is written in L+4, B's first luma read is in L+6 or later. Assertion: read before it was written |
+| A is CfL | no overlap: `cfl` still uses `t`, the luma limits and the memory port |
+| palette | not B (it would write beside A's adder), and not A (it does not come through the predictor) |
+| filter-intra as A | its end is known later: 3 clocks at most instead of 4 |
+| inter-intra | neither: requested and ended with reconstruction idle only |
+| intra block copy, motion compensation | neither: it starts with reconstruction idle, and its residual goes through R_ADD |
+| B behind a superblock start | the start is the head then, so there is no transform event to take; the start waits for R_IDLE |
+| last block of a tile | nothing to take; it ends as today |
+| B's edges late | B waits in R_EDGE, A ends beside it by the flag |
+| A read back | no overlap: R_ADD needs `t` and the port |
+| two overlaps in a row | the shortest block (4x4) has 7 clocks between two takes, A's end is over 3 after the take. Assertion: never taken while the flag is set |
+| B in the bookkeeping of A | the take waits for `bk_ok` as today |
+
+**b** (4 left samples a read) needs no write port of edge_line: of four rows at most one is a superblock's last line, and its sample is the one
+edge_line answers today; the other three come from the row store.
+
+**Agreed for n (2026-12-28).** Every row of the register table gets an assertion and one planted fault: the adder's copy equals `t` of the block the samples
+belong to; no `done` and no sample is taken for the wrong block while the flag is set; the set freed is the predictor's own; the residual counted
+is the block's own. A switch (off = today's clocks) lays a wrong picture at n's door at once. Pairs to bring about, since the real-time clips hardly
+have them: a block 64 wide before a 4x4, chroma after the luma of another block, a tile start and a reset in L to L+2, 10 bits and 8 bits.
+Block synthesis of recon_top right after the first correct picture: it stands at 2.215 ns of 2.25.
+
+**The residual store's read enable (K60-283, `res_re`), for the integration.** That branch reads the store only when
+`p2_valid || (dir_ov && t_dir && !tx_none)`. What this batch changes about it:
+
+| step | when `res_row` is read | condition for `res_re` |
+|---|---|---|
+| w | as today | unchanged |
+| n | the ending block's last reads fall into L to L+2, when `t`, `t_dir` and `tx_none` are the next block's already. The next block reads nothing before L+6, so no reader is added | the adder's copies: `p2_valid || (dir_ov && o_dir && !o_none)`, with `dir_ov` true for the ending block's samples whatever `rs` says |
+| b | as today: it reads the picture, not the residual | unchanged |
+
+With `t_dir` and `tx_none` left in, n would lose the last rows of a block that has a residual before one that has none. HELD_JUNK=1 shows that.
+Names and condition to be checked again on n's final RTL.

@@ -1811,11 +1811,12 @@ module recon_top
 
     // ================================================================ sub-blocks
     // itx2d
+    logic [6:0] itx_less; logic itx_dc;                      // how much shorter the transform that starts is than its size's bound
     logic itx_we, itx_clr, itx_start, itx_done; logic [9:0] itx_addr; logic [TW-1:0] itx_data; logic [5:0] res_row;
     logic signed [7:0] res_off; logic [16*TW-1:0] res_data16; logic [15:0] res_be16;   // the residual of a run of 16 picture samples (K60-139)
     itx2d #(.TW(TW), .NLANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL)) u_itx (.clk, .rst, .coef_clr(itx_clr), .coef_we(itx_we), .coef_addr(itx_addr), .coef_data(itx_data),
                             .start(itx_start), .tx_sz(xt.txsz), .tx_type(xt.lossless ? 4'd0 : xt.txtype), .bit_depth(hdr.bit_depth), .lossless(xt.lossless),
-                            .busy(), .done(itx_done), .coef_buf(x_buf), .res_buf(a_buf), .res_row,
+                            .busy(), .done(itx_done), .t_less(itx_less), .t_dc(itx_dc), .coef_buf(x_buf), .res_buf(a_buf), .res_row,
                             .res_off, .res_flip(flip_lr), .res_tw(tw_px), .res_data16, .res_be16);
     // ipred
     logic edge_we, edge_we4, ip_start, ip_done, ip_ov; logic [1:0] edge_side; logic [7:0] edge_idx; logic [PW-1:0] edge_data; logic [4*PW-1:0] edge_data4; logic [16*PW-1:0] ip_pix16; logic [15:0] ip_be16; logic [5:0] ip_ox, ip_oy; logic [PW-1:0] ip_dc;
@@ -2030,8 +2031,12 @@ module recon_top
     //   + min(height, 32) + levels + 2 (itx2d's row pass: a row a clock, the engine's levels, the end of the pass)
     //   + 1 (S_GSZ) + width + levels + 1 (the column pass; done rises in the clock before its last store),
     // levels as in itx_unr: 2, 5, 7, 8, 10 at most for 4, 8, 16, 32, 64 (DCT 2, 4, 6, 8, 10, ADST8 5, ADST16 7; itx_row counts as
-    // one). Fewer rows with coefficients and the two shortcuts only make it shorter. x_left counts down from the coefficients,
-    // the rest is in the block's threshold. It decides about clocks only: a block that waits waits until x_rdy.
+    // one). x_left counts down from the coefficients, the rest is in the block's threshold. Rows without a coefficient and the
+    // two shortcuts make it shorter. That is known when the transform starts, and x_left is corrected in the clock after
+    // (x_less, x_dc): a block of (0, 0) alone is always worth waiting for from then on (no threshold is below -43).
+    // It decides about clocks only: a block that waits waits until x_rdy.
+    logic        x_corr, x_dc;
+    logic [6:0]  x_less;
     logic signed [11:0] x_left, t_thr;
     logic        x_soon;
     function automatic logic signed [11:0] itx_k(input logic [4:0] z);       // the bound without the coefficients
@@ -2352,10 +2357,22 @@ module recon_top
         if (p_valid || p2_valid) $fatal(1, "recon_top: a transform block taken with a run of the one before still unread");
     end
     // K60-274, clocks only: a residual comes within its bound
+    int ck_dn; logic ck_dc;                                  // clocks since the transform's start; it is a lone (0, 0)
+    int ck_sl, ck_sn, ck_ss; logic [4:0] ck_sz; logic [3:0] ck_ty;   // how far the bound was above the residual's end: most, blocks, sum
+    final if (ck_sn != 0) $display("[rc] residual's bound above its end: mean %0d.%0d clocks over %0d blocks, most %0d (size %0d, type %0d)", ck_ss / ck_sn, (10 * ck_ss / ck_sn) % 10, ck_sn, ck_sl, ck_sz, ck_ty);
     int ch_wt, ch_wn;                                        // clocks blocks waited for a late residual, and blocks
     always_ff @(posedge clk) if (rst) begin ch_wt <= 0; ch_wn <= 0; end else begin
-        if (ITX_UNROLL != 0 && itx_done && (x_left + itx_k(xt.txsz) < 12'sd0))
-            $fatal(1, "recon_top: performance check, the picture is not at risk: the residual of a block (size %0d, type %0d, %0d coefficients) took %0d clocks more than its bound", xt.txsz, xt.txtype, xt.nnz, -(x_left + itx_k(xt.txsz)));
+        if (x_corr && (x_go_ev || x_go_t)) $fatal(1, "recon_top: a residual starts in the clock the one before is corrected");
+        ck_dn <= itx_start ? 0 : ck_dn + 1; if (itx_start) ck_dc <= itx_dc;
+        if (ITX_UNROLL != 0 && itx_done) begin
+            if (ck_dc ? (ck_dn > 5) : (x_left + itx_k(xt.txsz) < 12'sd0))
+                $fatal(1, "recon_top: performance check, the picture is not at risk: the residual of a block (size %0d, type %0d, %0d coefficients) took %0d clocks more than its bound", xt.txsz, xt.txtype, xt.nnz, ck_dc ? ck_dn - 5 : -int'(x_left + itx_k(xt.txsz)));
+            // ... and not much later than it says: the bound counts the longest transform of the size, an identity has one level a pass
+            if (!ck_dc && x_left + itx_k(xt.txsz) > itx_lv(tx_width(xt.txsz)) + itx_lv(tx_height(xt.txsz)) - 12'sd1)
+                $fatal(1, "recon_top: performance check, the picture is not at risk: the residual of a block (size %0d, type %0d, %0d coefficients) came %0d clocks before its bound", xt.txsz, xt.txtype, xt.nnz, int'(x_left + itx_k(xt.txsz)));
+            if (!ck_dc && int'(x_left + itx_k(xt.txsz)) > ck_sl) begin ck_sl <= int'(x_left + itx_k(xt.txsz)); ck_sz <= xt.txsz; ck_ty <= xt.txtype; end
+            if (!ck_dc) begin ck_sn <= ck_sn + 1; ck_ss <= ck_ss + int'(x_left + itx_k(xt.txsz)); end
+        end
         ch_wt <= ch_wt + int'(dir_wait); ch_wn <= ch_wn + int'(dir_wait && perf_rs_q != 5'(R_RESID));
     end
     final if (ch_wn != 0) $display("[rc] waited for a late residual: %0d blocks, %0d clocks", ch_wn, ch_wt);
@@ -2829,7 +2846,10 @@ module recon_top
             // add has read it. It reads nothing of the picture or the prediction.
             x_first <= 1'b0;
             x_done_n <= x_done_nx;
-            if (x_go_ev || x_go_t) x_left <= $signed({1'b0, x_go_ev ? ev_tx.nnz : t.nnz}); else if (x_left != -12'sd128 && !x_stall) x_left <= x_left - 12'sd1;
+            if (x_go_ev || x_go_t) x_left <= $signed({1'b0, x_go_ev ? ev_tx.nnz : t.nnz}); 
+            else if (x_corr && x_dc) x_left <= -12'sd64;
+            else if (x_left > -12'sd128 && !x_stall) x_left <= x_left - (x_corr ? $signed({5'd0, x_less}) + 12'sd1 : 12'sd1);
+            x_corr <= itx_start; x_less <= itx_less; x_dc <= itx_dc;
             if (rs == R_ADD_LAST3 || dir_last) a_buf <= !a_buf;              // t's last run was read the clock before
             case (xs)
                 X_IDLE: ;
