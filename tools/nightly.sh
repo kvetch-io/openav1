@@ -234,6 +234,7 @@ run lr_stream_chroma   OK_NEED=units_w:50,units_s:40,units_n:15,hold_clocks:1500
 run lr_stream_c444     OK_NEED=units_w:50,units_s:35,units_n:12,end_below_stripe:10 LR_CHROMA=2 LS_SEED=9 LS_ITERS=40 python tb/runner.py lr_stream   # the chroma build that takes every format (LUMA = 0, SUB = 0)
 run lr_rate_luma       OK_NEED=cases:20,self_guided_lines:138240 python tb/runner.py lr_stream test_lr_rate   # clocks a line by kind of unit, with limits (K60-32)
 run lr_rate_chroma     OK_NEED=cases:10,self_guided_lines:46080 LR_CHROMA=1 python tb/runner.py lr_stream test_lr_rate
+run lr_stream_wide     OK_NEED=cases:20,self_guided_lines:18000,far_sgr_lines:6000 LR_LIMITS=0 LR_W=4096 LR_H=8 python tb/runner.py lr_stream test_lr_rate   # a plane of 4,096 samples, 8 rows: the high bits of the column number (K60-32)
 run lf_filt_unit       OK_NEED=luma14:900,luma8:1600,chroma6:1200,narrow_hev:3100 python tb/runner.py lf_filt          # the deblocking sample filter of the streaming chain vs lf_model (one line across an edge)
 run lf_filt_pipe       OK_NEED=luma14:900,luma8:1600,chroma6:1200,narrow_hev:3100 LFF_PIPE=1 python tb/runner.py lf_filt   # the same filter in its two-stage form (PIPE = 1): outputs from the stage registers alone
 run lf_stream_unit     OK_NEED=filtered:100000,param_sets:32 TS_SEEDS=2,3,7,8,9,10,212,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_stream   # the streaming deblock stage vs lf_model, band by band (seeds 7, 20, 47, 70: samples that depend on the last column's vertical edge)
