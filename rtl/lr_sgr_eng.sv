@@ -8,7 +8,8 @@
 //   radius 1: the columns 1 .. N + 4 of the window's lines 1 .. 3; position k is the sum of the columns k + 1 .. k + 3;
 //   radius 2: on odd rows only, since an even row has no weight in pass 0. So it has two rows' time, and reads the lines
 //     one place further down once the next line has come in (late). Columns 0 .. N + 5; position k: columns k .. k + 4.
-//   A column read in clock c: column sums in c + 1, box sums in c + 2, a2 / b2 (lr_sgr_ab) in c + 6, in the ring in c + 7 (LAT).
+//   A column read in clock c (radius 2: out of registers filled a clock before): column sums in c + 1, box sums in c + 2,
+//   a2 / b2 (lr_sgr_ab) in c + 6, in the ring in c + 7 (LAT).
 // The rings hold the last four rows of radius 1 and the last two (odd) rows of radius 2.
 // Out: the line three above the newest one needs the rows above, of and below it. lr_stream says so (fire, a clock after the
 //   line is in the window) and lr_sgr_f starts DF clocks after the line came in, when the last position of its first
@@ -74,17 +75,21 @@ module lr_sgr_eng
     logic        end1, end0;
     logic [1:0]  ci1;                        // the ring's row that the newest line completes, radius 1
     logic        ci0;                        // the newest odd row, radius 2
+    logic        late_n;
+    logic [3:0]  i0_n;
+    assign late_n = in_v ? !(in_row && in_par) : late;
+    assign i0_n = (in_v && in_row && in_par) ? 4'd0 : i0 + 4'd1;
     assign end1 = i1 == (half ? 4'(N1H - 1) : 4'(N1 - 1));
     assign end0 = i0 == (half ? 4'(N0H - 1) : 4'(N0 - 1));
     always_ff @(posedge clk) begin
         if (in_v) begin
             win <= {win[4:0], in_px};
-            late <= !(in_row && in_par);
         end
+        late <= late_n;
         run1 <= (in_v && in_row) || (run1 && !end1);
         run0 <= (in_v && in_row && in_par) || (run0 && !end0);
         i1 <= (in_v && in_row) ? 4'd0 : i1 + 4'd1;
-        i0 <= (in_v && in_row && in_par) ? 4'd0 : i0 + 4'd1;
+        i0 <= i0_n;
         if (in_v && in_row) begin ci1 <= ci1 + 2'd1; if (in_par) ci0 <= !ci0; end
         if (rst) begin run1 <= 1'b0; run0 <= 1'b0; ci1 <= 2'd3; ci0 <= 1'b1; end
     end
@@ -92,6 +97,16 @@ module lr_sgr_eng
     // ---------------------------------------------------------------- column sums and box sums, oldest column first
     logic [22:0] n1a [C1], n0a [C0];         // the sums of squares and samples of the columns read in this clock
     logic [12:0] n1b [C1], n0b [C0];
+    // Radius 2's columns of clock i0 come from registers, chosen a clock before from the window's next state: the choice and the
+    // five squares in one clock were the slowest path of the filter chain (K60-32).
+    logic [PW-1:0] c0 [C0][5];
+    always_ff @(posedge clk)
+        for (int l = 0; l < C0; l++) for (int r = 0; r < 5; r++) begin
+            c0[l][r] <= '0;
+            for (int i = 0; i < N0; i++) if (i0_n == 4'(i) && i * C0 + l < N + 6)
+                c0[l][r] <= (in_v && !late_n && i == 0) ? ((r == 0) ? in_px[l * PW +: PW] : win[(r + 5) % 6][l * PW +: PW])      // the line that comes in starts the walk
+                          : (late && !in_v) ? win[r + 1][(i * C0 + l) * PW +: PW] : win[r][(i * C0 + l) * PW +: PW];
+        end
     logic [22:0] k1a [C1 + 2], k0a [C0 + 4];
     logic [12:0] k1b [C1 + 2], k0b [C0 + 4];
     logic [24:0] x1a [C1], x0a [C0];
@@ -109,10 +124,7 @@ module lr_sgr_eng
         for (int l = 0; l < C0; l++) begin
             n0a[l] = '0; n0b[l] = '0;
             for (int r = 0; r < 5; r++) begin
-                logic [9:0] c;
-                c = '0;
-                for (int i = 0; i < N0; i++) if (i0 == 4'(i) && i * C0 + l < N + 6) c = late ? win[r + 1][(i * C0 + l) * PW +: PW] : win[r][(i * C0 + l) * PW +: PW];
-                n0a[l] = n0a[l] + 23'(20'(c) * 20'(c)); n0b[l] = n0b[l] + 13'(c);
+                n0a[l] = n0a[l] + 23'(20'(c0[l][r]) * 20'(c0[l][r])); n0b[l] = n0b[l] + 13'(c0[l][r]);
             end
         end
     end
@@ -239,6 +251,9 @@ module lr_sgr_eng
                 if (rv1[5] && w1 == 4'((p + 2) / C1)) at1[wi1][p] <= wr_row;
                 if (rv0[5] && w0 == 4'((p + 4) / C0)) at0[wi0][p] <= wr_odd;
             end
+            for (int l = 0; l < C0; l++) for (int r = 0; r < 5; r++) for (int i = 0; i < N0; i++)
+                if (run0 && i0 == 4'(i) && i * C0 + l < N + 6 && c0[l][r] != win[r + 32'(late)][(i * C0 + l) * PW +: PW])
+                    $fatal(1, "lr_sgr_eng: radius 2, clock %0d, lane %0d, line %0d: the register does not hold the window's sample", i, l, r);
             if (in_v && run1 && !end1) $fatal(1, "lr_sgr_eng: the window moves under a row of radius 1");
             if (in_v && run0 && !end0 && (late || in_row && in_par)) $fatal(1, "lr_sgr_eng: the window moves under a row of radius 2");
             n_wait <= n_wait + 32'(fire) - 32'(go);
