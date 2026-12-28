@@ -397,8 +397,7 @@ def main():
     names, broken = {}, {}
 
     def key_of(m, side, q):
-        # '+cg': the record's name for runs with --clock-gates (K60-283, whose libkey this is once it is merged)
-        return m, trees[side], a.lib + ('+cg' if getattr(a, 'clock_gates', False) else ''), q
+        return m, trees[side], libkey, q
 
     def runs_of(key):
         return rec[key]['run'].split() if key in rec else []
