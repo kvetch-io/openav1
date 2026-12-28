@@ -13,7 +13,8 @@ The model, per DRAM channel: a queue of 64-byte accesses, reads before writes wi
 `win` accesses the oldest whose row is open goes first; a row is opened for the oldest access of its bank, in several banks at once, inside tRRD / tFAW / tRC; a refresh of all banks every tREFI stops the channel for tRFC. fix is the way there and back
 outside the DRAM (interconnect, clock crossings, controller, PHY), half before and half after the queue; jit adds 0 .. jit ns to a burst's.
 cache: a what-if, not RTL: that many KB of 64-byte lines (least recently used goes first) in front of each 64-byte read port; a line in it, or on its
-way, is not asked for again and is there chit ns after the request or with the line.
+way, is not asked for again and is there chit ns after the request or with the line. ways=4 (8, ..): the organisation K60-281 proposes, sets of that
+many lines, tree pseudo LRU, the address bits above a megabyte folded into the set; 0: one set (ideal).
 grp, grps: the FPGA's controller only: it has one machine a bank group (address bits 7:6), which takes an access grp ns after the one
 before it, or grps when that one was the 64 bytes before in the group (a run of addresses).
 Not modelled: per-bank refresh, bank groups' longer CAS spacing on LPDDR5, command bus conflicts, low-power exits, ECC.
@@ -41,7 +42,7 @@ PROFILES = {
 }
 for _p in PROFILES.values():
     _p.setdefault("grps", _p["grp"])
-    _p["cache"], _p["chit"] = 0, 12                          # no cache; 4 clocks at 330 MHz
+    _p["cache"], _p["chit"], _p["ways"] = 0, 12, 0           # no cache; 4 clocks at 330 MHz; one set
     _p["out"] = 64                                           # read bursts a port takes ahead (64: the decoder's own limits count)
 PROFILES["today"] = dict(PROFILES["ideal"], fix=97, out=16)  # the bench's card-like memory: 32 clocks, 16 reads in flight, no rate
 PROFILES["shared"] = dict(PROFILES["lp4x"], fix=105, jit=20, bg=5.1)
@@ -151,6 +152,61 @@ class Chan:
             done(best, end)
 
 
+class Lines:
+    """The lines a port's cache holds, line -> the access that brought it. tools/cache_replay.cpp's idx=hi14 repl=plru; ways 0: one set, true LRU."""
+
+    def __init__(self, kb, ways):
+        self.n, self.ways, self.d = kb * 1024 // G, ways, collections.OrderedDict()
+        if ways:
+            self.sets = self.n // ways
+            self.sb = self.sets.bit_length() - 1
+            assert self.sets == 1 << self.sb and ways & (ways - 1) == 0, "cache: sets and ways are powers of two"
+            self.way = [[None] * ways for _ in range(self.sets)]
+            self.tree = [[0] * ways for _ in range(self.sets)]    # node n's bit: the half to replace next
+
+    def set_of(self, line):
+        return (line ^ line >> 14 ^ line >> 14 + self.sb ^ line >> 14 + 2 * self.sb) & self.sets - 1
+
+    def touch(self, s, w):
+        n = w + self.ways
+        while n > 1:
+            self.tree[s][n >> 1] = 1 - (n & 1)
+            n >>= 1
+
+    def get(self, line):
+        a = self.d.get(line)
+        if a is not None:
+            if self.ways:
+                s = self.set_of(line)
+                self.touch(s, self.way[s].index(line))
+            else:
+                self.d.move_to_end(line)
+        return a
+
+    def put(self, line, a):
+        self.d[line] = a
+        if not self.ways:
+            if len(self.d) > self.n:
+                self.d.popitem(last=False)
+            return
+        s = self.set_of(line)
+        if None in self.way[s]:
+            w = self.way[s].index(None)
+        else:
+            n = 1
+            while n < self.ways:
+                n = 2 * n + self.tree[s][n]
+            w = n - self.ways
+            del self.d[self.way[s][w]]
+        self.way[s][w] = line
+        self.touch(s, w)
+
+    def drop(self, line):
+        if self.d.pop(line, None) is not None and self.ways:
+            s = self.set_of(line)
+            self.way[s][self.way[s].index(line)] = None
+
+
 class Dram:
     def __init__(self, spec, log=print):
         name, *kv = spec.split(",")
@@ -158,7 +214,7 @@ class Dram:
         for s in kv:
             k, _, v = s.partition("=")
             assert k in self.p, f"TS_DRAM: no parameter {k}"
-            self.p[k] = int(v) if k in ("ch", "banks", "page", "win", "wbuf", "out", "cache") else float(v)
+            self.p[k] = int(v) if k in ("ch", "banks", "page", "win", "wbuf", "out", "cache", "ways") else float(v)
         self.tck = 1000.0 / self.p["mhz"]
         self.t = 0.0
         self.rng = random.Random(272)
@@ -208,22 +264,19 @@ class Dram:
             if self.p["cache"]:
                 if wr:
                     for c in self.lines.values():
-                        c.pop(line, None)
+                        c.drop(line)
                 elif tok.nb == G:
-                    c = self.lines.setdefault(port, collections.OrderedDict())
+                    c = self.lines.get(port) or self.lines.setdefault(port, Lines(self.p["cache"], self.p["ways"]))
                     self.looks += 1
                     old = c.get(line)
                     if old:
                         self.hits += 1
-                        c.move_to_end(line)
                         if old.when is None:
                             old.also.append((tok, i))
                         else:
                             tok.done[i] = max(self.t + self.p["chit"], old.when)
                         continue
-                    c[line] = a
-                    if len(c) > self.p["cache"] * 1024 // G:
-                        c.popitem(last=False)
+                    c.put(line, a)
             self.inq.append((arr, k, a))
 
     def read(self, port, addr, beats, nb):
@@ -308,7 +361,7 @@ class Dram:
         self.log(f"[dram] {tag}: {self.name} {clk:.0f} clocks, decoder {tot} bytes = {tot / clk:.1f} a clock, others {self.bg_bytes / clk:.1f}; "
                  f"data buses busy {100 * busy:.1f} %, accesses an activate {sum(c.acc for c in self.ch) / max(1, sum(c.acts_n for c in self.ch)):.2f}, refreshes {sum(c.refs for c in self.ch)}")
         if self.p["cache"]:
-            self.log(f"[dram] {tag}: cache {self.p['cache']} KB a port: {self.hits} of {self.looks} beats not asked for")
+            self.log(f"[dram] {tag}: cache {self.p['cache']} KB a port{', %d ways' % self.p['ways'] if self.p['ways'] else ''}: {self.hits} of {self.looks} beats not asked for")
         for n in sorted(self.ports):
             q = self.ports[n]
             r = max(1, q["reads"])
