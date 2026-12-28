@@ -91,7 +91,8 @@ The rest is read on the first build without the cut-off; the waivers are by sign
 - **REQP-1860 / 1861**, `OREG_CE` not tied high with `USE_EXT_CE = FALSE`: `frame_mem_uram` and `mf_band`. By AMD's simulation model
   the pin is ignored in this mode and the output register loads after a read access only. Reads happen at the mid-cycle edge, so
   the register changes there and nowhere else, which is what the multicycle exception assumes. The comments in
-  `frame_mem_uram` still describe the pin as the mechanism. `mf_band` was rebuilt without the pin on 2026-12-26 (K60-253).
+  `frame_mem_uram` still describe the pin as the mechanism. `mf_band` was rebuilt without the pin on 2026-12-26 (K60-253),
+  `frame_mem_uram` is gone since 2026-12-28 (K60-265).
 
 ### Decoder: advice
 
@@ -225,7 +226,7 @@ With the three switched-off kinds enabled: 312 UNUSEDSIGNAL, 196 UNUSEDPARAM, 8 
   every configuration" list. Four were registers written and never read and are removed with their feeders (`mc_filt`
   `p_xf0`, `v_two` / `q_two`, `v1_k` / `v0_k`; `ref_fetch` `q_y0`). Two stay in `dead-in-all.txt`, waived as benign:
   `frame_mem_uram` `rq_sel` (the select between UltraRAM columns: constant in both linted geometries, live in any
-  memory more than one column deep) and `ref_fetch` `m_axi_rlast` (an AXI read-channel input kept for the interface;
+  memory more than one column deep; the module is gone since K60-265) and `ref_fetch` `m_axi_rlast` (an AXI read-channel input kept for the interface;
   the module counts its beats). `recon_top` lost the block FSM's `B_IBC_*` states, the intra-only build's own
   intra-block-copy path, unreachable once inter is always built.
 - **2026-11-18: no signal unused in every configuration** (`docs/warnings/lint/dead-in-all.txt` is empty). With the

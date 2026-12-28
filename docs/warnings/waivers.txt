@@ -119,7 +119,6 @@ decoder  Synth 8-7129  ^Port hdr\[(allow_intrabc|allow_sct|base_q_idx|bit_depth|
 decoder  Synth 8-7129  ^Port hdr\[(allow_intrabc|allow_sct|base_q_idx|cdef_bits|coded_lossless|delta_lf_multi|delta_lf_present|delta_lf_res|delta_q_present|delta_q_res|disable_cdf_update|enable_cdef|enable_filter_intra|frame_height|last_active_segid|lossless|lr_size|lr_type|mi_col_end|mi_col_start|mi_cols|mi_row_end|mi_row_start|mi_rows|mono|reduced_tx_set|sb128|seg_enabled|seg_preskip|seg_qidx|seg_skip_en|superres_denom|tx_mode|upscaled_width|use_superres)\](\[\d+\])* in module pal_syntax(__parameterized\d+)? is   # reads bit_depth, ssx, ssy
 decoder  Synth 8-7129  ^Port hdr\[mi_(rows|cols)\]\[0\] in module mf_project(__parameterized\d+)? is   # used in units of 8 samples (>> 1); both counts are even
 decoder  Synth 8-7129  ^Port ch\[bits\]\[[01]\] in module cdef_str(__\d+)?(__parameterized\d+)? is   # the number of strengths is used by the syntax, from hdr.cdef_bits
-decoder  Synth 8-7129  ^Port w_x\[(0|1|12|13)\] in module frame_mem_uram(__parameterized\d+)? is   # two packed write ports; the low two bits of each: groups of 4 samples with byte enables
 decoder  Synth 8-7129  ^Port fs_rd_beat\[8\] in module frame_state_w(__parameterized\d+)? is   # a row of the store is at most 256 beats (4096 wide)
 decoder  Synth 8-7129  ^Port sq_sym\[[23]\] in module lr_syntax(__parameterized\d+)? is   # the restoration type is at most 2
 decoder  Synth 8-7129  ^Port coef\[(5|6|13)\] in module lr_wiener_[hv](__parameterized\d+)? is   # sign copies of 7- and 5-bit coefficients

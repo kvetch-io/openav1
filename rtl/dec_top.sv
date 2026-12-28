@@ -37,8 +37,10 @@ module dec_top
                                              //    docs/prediction-lookahead.md, K60-208)
 ) (
     input  logic              clk,
-    input  logic              clk2x,             // 2x clk, phase-aligned (FRAME_URAM = 1 only; tie low otherwise)
-    input  logic              phase,             // 1 at the mid-cycle clk2x edge, 0 at the clk-aligned one
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic              clk2x,             // 2x clk and its phase flag: without a reader since fb2 has single-port memories (K60-265);
+    input  logic              phase,             // to go with the clock itself, in the FPGA shell and the benches
+    /* verilator lint_on UNUSEDSIGNAL */
     input  logic              rst,
     input  hdr_t              hdr,
     input  ihdr_t             ihdr,
