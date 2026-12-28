@@ -95,12 +95,17 @@ class TileBuffer:
     """The host's buffer for the tiles' bytes in DRAM, the same one for every tile row: each tile at any byte address, junk around
     it. It is given back as soon as STATUS says so (tile row done, no reads owed): the memory must owe nothing then, and the bytes are
     overwritten with junk at once. TS_TILE_LAT=n: a read from it is answered n clocks later than others (a slow memory; the
-    pace counters must see it, TS_LATE_MIN)."""
+    pace counters must see it, TS_LATE_MIN); TS_TILE_LAT=n:b: only a read of one of the last b bytes of a tile, so that the engines run dry
+    up to the tile's end and the rest costs no simulated time."""
     def __init__(self, mem):
         self.mem, self.rng, self.lo, self.hi, self.rows = mem, random.Random(121), TILE_BASE, TILE_BASE, 0
-        lat, other = int(os.environ.get("TS_TILE_LAT", "0")), getattr(mem, "slow", None)
+        lat, _, last = os.environ.get("TS_TILE_LAT", "0").partition(":")
+        lat, last, other = int(lat), int(last or 0), getattr(mem, "slow", None)
+        self.late = []                                       # (from, to): reads that begin there are late
         if lat:
-            mem.slow = lambda a: (lat if TILE_BASE <= a < TILE_END else 0) + (other(a) if other else 0)
+            here = (lambda a: any(p <= a < q for p, q in self.late)) if last else lambda a: TILE_BASE <= a < TILE_END
+            mem.slow = lambda a: (lat if here(a) else 0) + (other(a) if other else 0)
+        self.last = last
 
     def put(self, datas):
         """The tiles of a row; returns their (address, length)."""
@@ -109,6 +114,7 @@ class TileBuffer:
         for d in datas:
             a += self.rng.randrange(24)
             spans.append((a, len(d))); a += len(d)
+        self.late = [(max(p, p + n - self.last) & ~63, p + n) for p, n in spans if n]
         self.lo, self.hi = TILE_BASE, a + 64
         self.junk()
         for (at, _), d in zip(spans, datas):

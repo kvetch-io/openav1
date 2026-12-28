@@ -159,7 +159,7 @@ Order, one branch, one merge:
 2. One function in `tb/host_regs.py` that gives the register writes of a tile row. The benches put the bytes into their memory and call it.
 3. `dec_host`: the new module instead of the FIFOs, the mux, the ERR bits, a bit in CFG. All `dec_host` suites; same pictures.
 4. Host software: one `pwrite` of the frame's tiles through the DMA channel, behind the default CDF rows at the top of the region, then the registers. `hl_push` is deleted.
-5. `TS_PUSH_GAP` goes. `TS_TILE_LAT` makes the memory slow for the tile bytes alone (`TS_AXI_HOLD` would slow the loader too); it must still move `P_late`.
+5. `TS_PUSH_GAP` goes. `TS_TILE_LAT=n` makes the memory slow for the tile bytes alone, `n:b` for the last b bytes of each tile (`TS_AXI_HOLD` would slow the loader too); it must still move `P_late`.
 6. Netlist replay, then an image.
 
 **The price:** new host software does not drive old images. It reads the CFG bit and says so; an old image needs the host of its own commit.

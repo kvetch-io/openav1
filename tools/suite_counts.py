@@ -8,6 +8,7 @@ only a suite with a minimum (TS_NEED, OK_NEED) notices. This reads each suite's 
   - every number of its `OK: {...}` line (a list or a set counts its members), and
   - every number of the lines the benches and the RTL print under a name in brackets ([rate], [bank], [lr], ...): `t=...` is left out, and
     a counter is the line's text around the number.
+A suite in shards has a log for each (`.log.0`, ...): their counters are added up.
 It lists each counter that is 0 now or under --part of what it was, with the suites of the new run that still have it (their own value):
     GONE   at 0, and no suite of the new run has it. The exit status is 1 when there is one
     once   the same, but it was in a single line of both runs together: mostly a line that other output tore apart
@@ -69,7 +70,8 @@ def run(name):
     f = Path(name).resolve(); r = {}
     for l in f.read_text().splitlines():
         if m := re.match(r"(PASS|FAIL) (\S+)", l): r[m[2]] = m[1]
-    return r, {s: counters(p) for s in r if (p := f.with_name(f"{f.stem}-{s}.log")).exists()}
+    logs = {s: [p for p in [f.with_name(f"{f.stem}-{s}.log"), *f.parent.glob(f"{f.stem}-{s}.log.[0-9]*")] if p.exists()] for s in r}
+    return r, {s: sum((counters(p) for p in ps), collections.Counter()) for s, ps in logs.items() if ps}
 
 
 def main():
