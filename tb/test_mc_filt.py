@@ -116,6 +116,45 @@ def pick_trim(rng, fx, fy):
 TRIM_RUNS = [0, 0, 0, 0]
 
 
+def reference(rng, refW, refH, mx):
+    """A reference picture: noise, or (four in ten) samples at the two ends of the range in runs of 1 to 6, whose edges the sharp filter
+    overshoots: negative sums, sums above the largest sample, and compound intermediates beyond 16 bits, which noise hardly gives (AV1-30)."""
+    if rng.random() < 0.6:
+        return [[rng.randint(0, mx) for _ in range(refW)] for _ in range(refH)]
+    def line(n):
+        o = []
+        while len(o) < n:
+            o += [rng.choice([0, 1])] * rng.randint(1, 6)
+        return o[:n]
+    a, b = line(refW), line(refH)
+    return [[mx if x ^ y else 0 for x in a] if rng.random() < 0.9 else [rng.choice([0, mx]) for _ in range(refW)] for y in b]
+
+
+async def watch(dut):
+    """What reconstruction takes from the status outputs, every clock: busy from the clock after a start to the last done, and low again within
+    16 clocks; v_active in the clock before every output word; no first word of a run out of a clock with out_wait, none at all with v_hold."""
+    alive, idle, first, before = 0, 0, True, 0
+    while True:
+        await RisingEdge(dut.clk)
+        await ReadOnly()                                   # the inputs as this clock took them (they change after it), the outputs behind it
+        if int(dut.rst.value):
+            alive, idle, first = 0, 0, True
+            continue
+        done, valid = int(dut.done.value), int(dut.out_valid.value)
+        alive += int(dut.start.value) - done
+        idle = 0 if alive else idle + 1
+        busy, active = int(dut.busy.value), int(dut.v_active.value)
+        assert busy if alive else idle < 16 or not (busy or active), f"busy {busy}, v_active {active} with {alive} runs alive, {idle} clocks idle"
+        if valid:
+            assert before, "an output word without v_active in the clock before"
+            assert not int(dut.v_hold.value), "an output word out of a clock with v_hold"
+            assert not (first and int(dut.out_wait.value)), "the first word of a run out of a clock with out_wait"
+            first = False
+        if done:
+            first = True
+        before = active
+
+
 async def write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024, trim=0):
     """The clamped patch, the way the two writers deliver it: up to four words a cycle from a word that is a multiple
     of 4 (ref_fetch: patch_n + 1 words on patch_dq) or single words (the block-copy loader), chosen per row; the lanes
@@ -208,7 +247,7 @@ async def run(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode, wt0, wt1, xs
 async def mc_filt_vs_model(dut):
     iters = int(os.environ.get("MC_ITERS", "200"))
     seed = int(os.environ.get("MC_SEED", "1"))
-    rng = random.Random(seed)
+    rng = random.Random(seed); random.seed(seed)           # (the patch writer draws from the module's own generator)
     cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
     dut.rst.value = 1
     dut.patch_we.value = 0; dut.patch_n.value = 0; dut.start.value = 0; dut.direct.value = 0; dut.wide.value = 0
@@ -216,6 +255,8 @@ async def mc_filt_vs_model(dut):
         await RisingEdge(dut.clk)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
+    dut.v_hold.value = 0; dut.out_wait.value = 0
+    cocotb.start_soon(watch(dut))
     stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0, "clamped": 0}
     tr = port_trace(dut)
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
@@ -246,7 +287,7 @@ async def mc_filt_vs_model(dut):
         refW, refH = rng.randint(8, 80), rng.randint(8, 80)
         preds = []
         for lst in range(2 if compound else 1):
-            ref = [[rng.randint(0, mx) for _ in range(refW)] for _ in range(refH)]
+            ref = reference(rng, refW, refH, mx)
             # positions: inside, or crossing any edge (clamping = edge replication)
             x0 = rng.randint(-12, refW + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refW - w))
             y0 = rng.randint(-12, refH + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refH - h))
@@ -437,12 +478,13 @@ class RunCollector:
 
 async def random_hold(dut, seed, word):
     """v_hold as recon_top drives it while the transform FSM has the frame memory's ports: up for 1 .. 300 clocks at
-    random, a third of the time. No output word may be on its way in the clock after one with v_hold (K60-94)."""
+    random, a third of the time, and out_wait beside it. No output word may be on its way in the clock after one with v_hold (K60-94)."""
     rng = random.Random(seed)
+    dut.out_wait.value = 0
     while True:
         on = rng.random() < 0.5
-        for _ in range(rng.choice([1, 2, 5, rng.randint(6, 40), rng.randint(40, 300)]) if on else rng.randint(1, 200)):
-            dut.v_hold.value = int(on)
+        for _ in range(rng.choice([1, 2, 5, rng.randint(6, 40), rng.randint(40, 300)]) if on else rng.choice([1, 2, rng.randint(1, 200)])):
+            dut.v_hold.value = int(on); dut.out_wait.value = int(rng.random() < 0.3)
             await RisingEdge(dut.clk)
             await Timer(1, "ns")
             assert not (on and int(word.value)), "an output word in the clock after v_hold"
@@ -452,7 +494,7 @@ async def random_hold(dut, seed, word):
 async def mc_filt_overlap(dut):
     iters = int(os.environ.get("MC_OVERLAP_ITERS", "150"))
     seed = int(os.environ.get("MC_SEED", "1")) + 1000
-    rng = random.Random(seed)
+    rng = random.Random(seed); random.seed(seed)           # (the patch writer draws from the module's own generator)
     cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
     dut.rst.value = 1
     dut.patch_we.value = 0; dut.patch_n.value = 0; dut.start.value = 0; dut.direct.value = 0; dut.wide.value = 0; dut.patch_buf.value = 0; dut.rbuf.value = 0; dut.run_tag.value = 0
@@ -462,7 +504,7 @@ async def mc_filt_overlap(dut):
     await RisingEdge(dut.clk)
     col = RunCollector(dut)
     cocotb.start_soon(col.run())
-    cocotb.start_soon(random_hold(dut, seed + 7, dut.out_valid))
+    cocotb.start_soon(random_hold(dut, seed + 7, dut.out_valid)); cocotb.start_soon(watch(dut))
     tr = port_trace(dut)
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
@@ -494,7 +536,7 @@ async def mc_filt_overlap(dut):
         plan = []
         preds = []
         for lst in range(2 if compound else 1):
-            ref = [[rng.randint(0, mx) for _ in range(refW)] for _ in range(refH)]
+            ref = reference(rng, refW, refH, mx)
             x0 = rng.randint(-12, refW + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refW - w))
             y0 = rng.randint(-12, refH + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refH - h))
             trim = 0
@@ -629,7 +671,7 @@ async def mc_filt_chase(dut):
     await Timer(1, "ns")
     seq, pb = 5, 0
     stats = {"runs": 0, "run_first": 0, "writer_first": 0, "warp": 0, "samples": 0}
-    cocotb.start_soon(random_hold(dut, int(os.environ.get("MC_SEED", "1")) + 8, dut.out_valid))
+    cocotb.start_soon(random_hold(dut, int(os.environ.get("MC_SEED", "1")) + 8, dut.out_valid)); cocotb.start_soon(watch(dut))
     tr = port_trace(dut)
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
     for it in range(iters):
@@ -637,7 +679,7 @@ async def mc_filt_chase(dut):
         mx = (1 << bd) - 1
         w, h = rng.choice(SIZES), rng.choice(SIZES)
         refW, refH = rng.randint(8, 80), rng.randint(8, 80)
-        ref = [[rng.randint(0, mx) for _ in range(refW)] for _ in range(refH)]
+        ref = reference(rng, refW, refH, mx)
         x0 = rng.randint(-12, refW + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refW - w))
         y0 = rng.randint(-12, refH + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refH - h))
         fx, fy = unscaled_phases(rng)
