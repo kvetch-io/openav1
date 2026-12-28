@@ -176,6 +176,7 @@ class Host:
         self.buf = TH.TileBuffer(mem)
         self.quit_now = False                                # the reset is on, the host has still to notice
         self.copied = 0; self.seen_err = 0
+        self.tail = self.tails = self.owed_at_done = 0
         self.resets_in_copy = 0; self.reads_a_row = [0, 0]   # such resets seen at the clock edge; in copies with one read a row, with more
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
@@ -246,7 +247,10 @@ class Host:
         await self.seq(bad.items())
         if kind == "strobe":
             await ax.write(reg + 8, spans[big][1], strb=3)
-        r0 = self.mem.read_bursts
+        r0, slow = self.mem.read_bursts, getattr(self.mem, "slow", None)
+        if self.tail:                                        # the bytes too many of the largest tile come 20,000 clocks later, but for the first line's (msac reads on a little): some are owed at its end
+            lo, hi = spans[big][0] + spans[big][1] - self.tail + 127 & ~63, spans[big][0] + spans[big][1]
+            self.mem.slow = lambda a: (20000 if lo <= a < hi else 0) + (slow(a) if slow else 0)
         await ax.write(HR.R_START, HR.START_TILE)
         t0 = self.now()
         if kind == "latewrite":
@@ -263,7 +267,11 @@ class Host:
                 raise InterruptedError("given up")
             assert self.now() - t0 < LIMIT, f"{tag}: the memory never owed tile bytes, {self.mem.read_bursts - r0} reads answered"
             await ClockCycles(self.dut.clk, 1 if self.quit_owed else 8)
-        st = await self.wait(HR.R_STATUS, HR.ST_TILE_DONE | HR.ST_TILE_OWED, HR.ST_TILE_DONE, f"{tag}: tile done")
+        await self.wait(HR.R_STATUS, HR.ST_TILE_DONE, HR.ST_TILE_DONE, f"{tag}: tile done")
+        if self.tail:
+            self.owed_at_done += self.mem.reads_owed(TH.TILE_BASE, TH.TILE_END) > 0; self.tails += 1
+        st = await self.wait(HR.R_STATUS, HR.ST_TILE_DONE | HR.ST_TILE_OWED, HR.ST_TILE_DONE, f"{tag}: tile reads owed")
+        self.mem.slow = slow
         self.mem.bad_range = None
         self.buf.give_back()
         self.note["status"] |= st
@@ -342,7 +350,9 @@ class Host:
                     cocotb.start_soon(self.reset_in_copy(int(case.partition(":")[2] or 1)))
                 if damaged and case == "missing":            # the last tile row never comes (a tile group lost)
                     rows = rows[:-1] if len(rows) > 1 else rows
+                big = max(range(len(datas)), key=lambda k: len(datas[k]))
                 for r in rows:
+                    self.tail = int(case[5:]) if damaged and case.startswith("long:") and d.tiles[idx[big]][0].MiRowStart == r else 0
                     ks = [k for k, t in enumerate(idx) if d.tiles[t][0].MiRowStart == r]
                     lanes = await self.row([(d.tiles[idx[k]][0], datas[k]) for k in ks], tag, case if damaged and case.partition(":")[0] in HOST_ERR else "", abort if damaged else 0)
                     if ph.context_update_tile_id in ks and not ph.disable_frame_end_update_cdf:
@@ -584,6 +594,7 @@ async def bad_then_good(dut):
     assert host.seen_err & need == need, f"ERR bits 0x{need:x} should have been seen, 0x{host.seen_err:x} were: the damage did not do what the case is for"
     need = int(os.environ.get("BAD_NEED_OWED", "0"))         # a last answer may end while the reset is being written
     assert host.owed_at_reset >= need, f"{host.owed_at_reset} soft resets came while the memory owed tile bytes, not {need}"
+    assert host.owed_at_done == host.tails, f"{host.tails} rows had bytes too many, the memory owed some at the end of {host.owed_at_done}"
     if NEED_COPY:
         dut._log.info(f"a frame with a refused block copy used {host.copied} samples of allowed ones")
         assert host.copied, "no frame had both a refused and an allowed block copy: the comparison watched nothing"
