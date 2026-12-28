@@ -850,26 +850,30 @@ module ipred
     // become (state_n, l_fi_n). The copies are instances of a module: a synthesis tool merges equal registers, not instances.
     logic          l_fi_n;
     assign l_fi_n = (!rst && state == S_IDLE && start_q) ? use_filter_intra : l_fi;
-    logic [2:0]    rsel_n, rsel [4];
+    // Four copies a bank: above and left, ports 0 .. 3 and the others (one a bank drove 150 multiplexers, ten buffers in a row: 2.33 ns, K60-274)
+    logic [2:0]    rsel_n, rsel [4][4];
     assign rsel_n = {l_fi_n, state_n == S_EF || state_n == S_UP_A || state_n == S_UP_L, state_n == S_CORNER};
-    generate for (genvar b = 0; b < 4; b++) begin : g_rsel ipred_sel u_sel (.clk, .d(rsel_n), .q(rsel[b])); end endgenerate
+    generate for (genvar b = 0; b < 4; b++) begin : g_rsel
+        for (genvar c = 0; c < 4; c++) begin : g_c ipred_sel u_sel (.clk, .d(rsel_n), .q(rsel[b][c])); end
+    end endgenerate
     always_comb begin
         for (int b = 0; b < 4; b++) begin
             for (int l = 0; l < NL; l++)
                 {rp_eA[b][2 * l], rp_eA[b][2 * l + 1], rp_eL[b][2 * l], rp_eL[b][2 * l + 1]} = {la_a0[l], la_a1[l], la_l0[l], la_l1[l]};
-            if (rsel[b][2]) begin                                       // filter-intra taps from the edges
-                for (int t = 0; t < 5; t++) rp_eA[b][t] = 10'((j4 << 2) + t - 1 + EOFF);
-                for (int t = 0; t < 3; t++) rp_eL[b][t] = 10'((i2 << 1) - 1 + t + EOFF);
-            end else if (rsel[b][1]) begin                              // S_EF, S_UP_A, S_UP_L: the lookahead (ef_la / up_la), set with k
-                for (int q = 0; q < 6; q++) begin rp_eA[b][q] = la_v[q * 10 +: 10]; rp_eL[b][q] = la_v[q * 10 +: 10]; end
-            end else if (rsel[b][0]) begin                              // S_CORNER: L[0], A[-1], A[0]
-                rp_eL[b][0] = 10'(EOFF); rp_eA[b][0] = 10'(EOFF - 1); rp_eA[b][1] = 10'(EOFF);
+            for (int q = 0; q < 6; q++) begin
+                // filter-intra: taps from the edges; S_EF, S_UP_A, S_UP_L: the lookahead (ef_la / up_la), set with k; S_CORNER: L[0], A[-1], A[0]
+                if (rsel[b][q / 4][2]) begin if (q < 5) rp_eA[b][q] = 10'((j4 << 2) + q - 1 + EOFF); end
+                else if (rsel[b][q / 4][1]) rp_eA[b][q] = la_v[q * 10 +: 10];
+                else if (rsel[b][q / 4][0] && q < 2) rp_eA[b][q] = 10'(EOFF - 1 + q);
+                if (rsel[b][2 + q / 4][2]) begin if (q < 3) rp_eL[b][q] = 10'((i2 << 1) - 1 + q + EOFF); end
+                else if (rsel[b][2 + q / 4][1]) rp_eL[b][q] = la_v[q * 10 +: 10];
+                else if (rsel[b][2 + q / 4][0] && q == 0) rp_eL[b][q] = 10'(EOFF);
             end
         end
     end
 `ifndef SYNTHESIS
-    always_ff @(posedge clk) if (!rst) for (int b = 0; b < 4; b++)
-        if (rsel[b] != {l_fi, state == S_EF || state == S_UP_A || state == S_UP_L, state == S_CORNER}) $fatal(1, "ipred: copy %0d of the read select is %b in state %0d (filter-intra %b)", b, rsel[b], state, l_fi);
+    always_ff @(posedge clk) if (!rst) for (int b = 0; b < 4; b++) for (int c = 0; c < 4; c++)
+        if (rsel[b][c] != {l_fi, state == S_EF || state == S_UP_A || state == S_UP_L, state == S_CORNER}) $fatal(1, "ipred: copy %0d of bank %0d of the read select is %b in state %0d (filter-intra %b)", c, b, rsel[b][c], state, l_fi);
 `endif
 
     // ------------------------------------------------------------------ sequencer
