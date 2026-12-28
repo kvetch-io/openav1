@@ -22,7 +22,6 @@ for i in "$@"; do
     elif [ $((gone += 1)) -ge 2 ]; then echo "$i: BUILD GONE: not in ramq's queue and no line in ~/logs/u200-builds.log (killed, or never started); its log: $(tail -n 1 ~/logs/$i.log 2>&1 | cut -c1-200)" | tee -a $S >&2; break; fi
     sleep ${AFTER_BUILD_POLL:-60}
   done
-  grep -h "^HOLD_ANCHOR" ~/openav1-synth/$i/vivado.log >> $S 2>/dev/null
   grep -h "^decoder: FBX" ~/logs/$i.log 2>/dev/null | tail -1 >> $S          # the configuration that was really built
 done
 while pgrep -f "card_measure.sh" > /dev/null; do sleep 30; done

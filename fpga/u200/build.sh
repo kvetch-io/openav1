@@ -19,7 +19,7 @@
 #   --te 2          tile engines: the tile columns of a tile row decoded at once (rtl/tile_engines.sv)
 #   --tpe 1         tile columns each engine takes in turn (dec_host TPE, docs/eight-columns.md, K60-228): 2 decodes tile rows of
 #                   up to 2 x TE columns; the host reads it from CFG[31:28]; named like --hw8 (only when it is 2)
-#   --mhz 100       decoder clock (the frame memory runs at 2x); the MMCM dividers are computed from the DDR4
+#   --mhz 100       decoder clock; the MMCM dividers are computed from the DDR4
 #                   controller's 100 MHz user clock, so 50 / 80 / 100 / 125 / 160 / 200 work directly
 #   --ring 16       ref_fetch line buffers (reference rows in flight)
 #   --hw8 0         1: reference patches eight words a clock (dec_host HW8, K60-153); 2: eight in, four groups a read (K60-94); the configuration line names it only when set
@@ -84,7 +84,7 @@ files="px_pkg cdf_map_pkg tx_tables_pkg blk_tables_pkg q_tables_pkg syn_pkg reg_
 sources="$root/synth/vivado/frame_mem_pr.sv"
 for f in $files; do sources="$sources $root/rtl/$f.sv"; done
 # the Verilog shells (the module-reference flow wants a Verilog top)
-sources="$sources $here/dec_host_v.v $here/phase_gen_v.v"
+sources="$sources $here/dec_host_v.v"
 # reference fetch's own way to the DDR4 controller (Vivado only: XPM FIFOs), with its shell
 sources="$sources $here/rf_ddr_bridge.sv $here/rf_ddr_bridge_v.v"
 if [ $print = 1 ]; then echo "$config"; exit 0; fi

@@ -38,7 +38,7 @@ decoder  DPOP-4         *   # DSP multiplier register advice; the same
 decoder  Synth 8-6841   ^Block RAM \(mv_mem_reg\)   # deeper than 4,096 words: one write enable a RAM instead of byte enables, same function
 decoder  Synth 8-4767   'leaf_tt_reg' in registers.*rtl/blk_syntax\.sv   # 64 x 4 bits, written from two places: flip-flops
 decoder  no-id          ^RAM pipeline: Read Address Register Found For RAM g_lw_reg\.   # mc_filt's 5-bit group widths in LUT RAM: no pipeline wanted
-decoder  CLKC-30        sys_i/clkgen/inst/mmcm   # the feedback buffer keeps clk and clk2x aligned with each other; nothing is timed against the input clock
+decoder  CLKC-30        sys_i/clkgen/inst/mmcm   # nothing is timed against the input clock
 decoder  CLKC-56        sys_i/clkgen/inst/mmcm   # the MMCM's input comes from the DDR4 controller's buffer; its insertion delay does not matter, every crossing is asynchronous
 decoder  RTGT-1         sys_i/host/inst/u/u_dec/u_rc/pq_   # about 6 LUTs
 
@@ -52,8 +52,8 @@ shell    Synth 8-7071   ^port 'M0[01]_AXI_a[wr]prot' of module 'sys_sc_regs_0' i
 shell    Synth 8-7071   ^port 'M01_AXI_wstrb' of module 'sys_sc_regs_0' is unconnected   # the DDR4 controller's ECC register port has no byte enables
 shell    Synth 8-7071   ^port '(user_lnk_up|usr_irq_ack|msi_enable|msi_vector_width|cfg_mgmt_read_data|cfg_mgmt_read_write_done)' of module 'sys_xdma_0' is unconnected   # outputs we do not use (no user interrupts)
 shell    Synth 8-7023   ^instance '(ddr' of module 'sys_ddr_0' has 78 connections declared, but only 74|rst_ddr' of module 'sys_rst_ddr_0' has 10 connections declared, but only 6|rst_dec' of module 'sys_rst_dec_0' has 10 connections declared, but only 7|rst_pcie' of module 'sys_rst_pcie_0' has 10 connections declared, but only 6|sc_mem' of module 'sys_sc_mem_0' has 107 connections declared, but only 103|sc_regs' of module 'sys_sc_regs_0' has 80 connections declared, but only 75|xdma' of module 'sys_xdma_0' has 75 connections declared, but only 69) given   # the counts of the unconnected ports above: one more unconnected port changes a count
-shell    IP_Flow 19-11770  ^Clock interface '(clk|clk2x|dclk|uclk)' has no FREQ_HZ   # packaging of our modules; the block design sets the frequency (the build prints it after validation)
-shell    IP_Flow 19-5661   ^Bus Interface '(clk|clk2x|clk_in1)' does not have any bus interfaces associated   # clocks that carry no AXI port of their own
+shell    IP_Flow 19-11770  ^Clock interface '(clk|dclk|uclk)' has no FREQ_HZ   # packaging of our modules; the block design sets the frequency (the build prints it after validation)
+shell    IP_Flow 19-5661   ^Bus Interface '(clk|clk_in1)' does not have any bus interfaces associated   # clocks that carry no AXI port of their own
 shell    BD 41-3281     ^Instance '/(host|xdma)' is connected on both sides by SmartConnects   # the AXI settings are written in the modules
 shell    BD 41-2671     ^The dangling interface net <m0[01]_aw_node_M_AXIS_ARB>   # inside the SmartConnect that is being generated
 shell    filemgmt 56-443   ^The ECC Algorithm string is empty   # a field of the memory map file for processors; there is none

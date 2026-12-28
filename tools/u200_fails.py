@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # u200_fails.py [since YYYY-MM-DD]: for every image in ~/logs/u200-builds.log, the clocks (intra, inter, other path
-# groups) whose setup WNS is negative in its impl_timing.rpt, and whether a decoder clock (o0 = clk, o1 = clk2x) is
+# groups) whose setup WNS is negative in its impl_timing.rpt, and whether the decoder's clock (o0) is
 # among them. Written for WF-34 (2026-11-29): most NOT-MET images missed only inside XDMA / the DDR4 controller.
 import os, re, sys
 since = sys.argv[1] if len(sys.argv) > 1 else "2026-11-20"
@@ -36,5 +36,5 @@ for line in open(os.path.expanduser("~/logs/u200-builds.log")):
                 try: w = float(f[3])
                 except ValueError: continue
                 if w < 0: bad.append(f"{f[0]} {f[1]}->{f[2]} {f[3]} n={f[5]}")
-    dec = [b for b in bad if b.startswith(("o0", "o1"))]
+    dec = [b for b in bad if b.startswith("o0")]
     print(f"{img} {m.group(5)} | {m.group(4)} | failing: {'; '.join(bad) or 'none'} | decoder clocks failing: {'yes' if dec else 'no'}")

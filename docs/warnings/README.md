@@ -17,7 +17,7 @@ behind a clean timing summary, and two images decoded wrongly for two days.
 | declaration order | `tools/check_decl_order.py` | hard gate in the nightly and the gate script since 2026-11-09 | clean |
 | Vivado synthesis, every run | `WARNING: [Synth 8-...]` in each `runme.log` | `tools/warn_census.py --waivers docs/warnings/waivers.txt --gate` | `bin/image.sh` runs it after every image (`bin/build_warnings.sh`) and reports in the log and on the build ticket; it does not stop a build yet |
 | Vivado implementation | opt / place / route messages, `impl_1/runme.log` | same | same |
-| methodology (`report_methodology`) | TIMING-*, CLKC-*, LUTAR-* ... | same; TIMING-29 and a non-zero clk <-> clk2x hold requirement stop the build by themselves (`HOLD_ANCHOR` in `fpga/u200/build.tcl`) | same |
+| methodology (`report_methodology`) | TIMING-*, CLKC-*, LUTAR-* ... | same; TIMING-29 is on no waiver, so the census stops on it (until K60-284 a check of its own, `HOLD_ANCHOR`, stopped the build; the decoder has no multicycle paths any more) | same |
 | routed DRC | DPIP-*, DPOP-*, REQP-* ... | same | same |
 | out-of-context synthesis for the netlist gate (`synth/vivado/run.sh`) | Synth 8-* | to do: the census reads image builds only | open |
 | Tiny Tapeout flow (separate repository) | Yosys / OpenROAD / magic | to do | open |
@@ -99,7 +99,7 @@ The rest is read on the first build without the cut-off; the waivers are by sign
 DPIP-2, DPOP-3 and DPOP-4 (DSP registers), 8-6057 and 8-6013 (UltraRAM registers) and the RAM pipeline lines say a path could be
 faster; the timing report judges that. 8-4767: two small memories in flip-flops (64 x 4 bits, 80 samples); the waivers name them,
 so a new one stops the census. 8-6841: `mv_mem` is deeper than 4,096 words, one enable a RAM. CLKC-30 / 56: the decoder's MMCM is fed
-by the DDR4 controller's clock buffer; clk and clk2x are aligned with each other, and every crossing to another clock is asynchronous.
+by the DDR4 controller's clock buffer; nothing is timed between its input and its output, and every crossing to another clock is asynchronous.
 RTGT-1: about 6 LUTs.
 
 ### Shell
@@ -152,7 +152,7 @@ decoder 3462 printed, shell 27, vendor 1148. The file is `census-u200-fc3rf16te2
 
 | kind | printed | reading | treatment |
 |---|---:|---|---|
-| TIMING-29 inconsistent multicycle pair | 1 | the clk -> clk2x hold exception lacked `-end` | FIXED 09af9e6; the build refuses an image that has it |
+| TIMING-29 inconsistent multicycle pair | 1 | the clk -> clk2x hold exception lacked `-end` | FIXED 09af9e6; the exceptions are gone with the second clock (K60-284) |
 | Vivado 12-1008, Project 1-498 | 2 + 1 | `sys.xdc` was read at synthesis, before the MMCM clocks exist | FIXED e062b8f (implementation only); to confirm on the next census |
 | Runs 36-537 | 1 | hook script outside the project | FIXED e062b8f; to confirm |
 | TIMING-9 unknown CDC logic | 1 | an asynchronous crossing behind a false path, without a recognised synchroniser | OPEN: to read, this is the kind that hides bugs |
