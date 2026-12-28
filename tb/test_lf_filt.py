@@ -2,8 +2,8 @@
 line of 14 samples: random bit depth, plane kind, filter size and strength; the samples are drawn so that every filter
 (none, narrow with and without hev, 6-tap, 8-tap, 14-tap) fires often. The line after the model's filter must equal the
 RTL's out where mod is set and the input elsewhere (out must also repeat the input where mod is clear), and mod must name exactly the
-positions of the filter the model took. A third of the lines are aimed: samples at the ends of the range, steps beside a power of two,
-differences on or beside the thresholds. Each of the
+positions of the filter the model took. Half of the lines are aimed: samples at the ends of the range, steps beside a power of two,
+differences on or beside the thresholds or one bit away from them, steps of about blimit across the edge. Each of the
 six outcomes (none, narrow with and without hev, chroma 6-tap, luma 8-tap, luma 14-tap) must occur at least 200 times.
 Env: LFF_ITERS (default 30000), LFF_SEED, LFF_PIPE=1 (the two-stage build, PIPE = 1: see the scrambling below)."""
 import os
@@ -54,7 +54,15 @@ async def lf_filt_vs_model(dut):
             c = rng.randint(0, mx); line = [c] * 14
             for _ in range(rng.choice([1, 1, 2])):
                 t = rng.choice([step, step, limit * step, thresh * step, 1 << rng.randrange(bd)]) + rng.choice([-1, 0, 0, 1])
+                if rng.random() < 0.4:                       # a threshold and one bit more: every bit of the comparison decides alone
+                    t = rng.choice([step, step, limit * step, thresh * step]) ^ (1 << rng.randrange(bd))
                 line[rng.randrange(14)] = max(0, min(mx, c + rng.choice([-1, 1]) * t))
+        elif aim < 0.46:                                     # one sample off a flat line by the flatness threshold and one bit more
+            c = rng.randint(0, mx); line = [c] * 14; fsize = 8 if chroma else 16; lvl = 63; limit = 63; blimit = 193
+            line[rng.randrange(14)] = max(0, min(mx, c + rng.choice([-1, 1]) * (step ^ (1 << rng.randrange(bd)))))
+        elif aim < 0.54:                                     # a step across the edge of about blimit (2 |p0 - q0| + |p1 - q1| / 2)
+            c = rng.randint(0, mx); d = int(blimit * step / 2.5 * rng.uniform(0.4, 1.1)) * rng.choice([-1, 1])
+            line = [c] * 7 + [max(0, min(mx, c + d))] * 7
         dut.bit_depth.value = bd; dut.chroma.value = int(chroma); dut.filter_size.value = fsize
         dut.limit.value = limit; dut.blimit.value = blimit; dut.thresh.value = thresh
         dut.pix.value = sum(v << (PW * i) for i, v in enumerate(line))
