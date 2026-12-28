@@ -85,6 +85,8 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
 #   runsh name [SHARDS=n] env... TS_IVF="a,b,c" python tb/runner.py top [test]
 # TS_NEED=name:n,.. (tb/features.py): what the suite must have on the frames its RTL ran; run hands it to the bench, runsh adds up
 # the shards (a frame that two ranges share counts twice). Every suite made for a feature or a condition has one (AV1-27).
+# SPLIT=name (before that list): the list that is cut is that variable's, not TS_IVF's (BAD_CASES: a process a damage case). Each shard
+# must then count frames in its OK line, and OK_NEED=counter:n,.. is asked of the sum of the shards' OK lines.
 # SHARDS=n: this suite's number of round-robin shards (default NIGHTLY_SHARDS, 4). A stream written "path@a-b" or "path@a-"
 # runs in a process of its own with TS_FRAMES=a..b (a- = from a to the stream's end); the other frames of that process are
 # decoded by the model only, so a long stream is cut into frame ranges (2026-11-20, WF-18: dec_inter's and dec_host_band's
@@ -97,8 +99,8 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
 runsh_one() {
   local name="$1"; shift
   inputs_ok "$name" "$@" || return 0
-  local t0=$(date +%s) n=${NIGHTLY_SHARDS:-4} envs=() ivf="" need="" cmd=()
-  while [[ $# -gt 0 ]]; do case "$1" in SHARDS=*) n="${1#SHARDS=}";; TS_IVF=*) ivf="${1#TS_IVF=}";; TS_NEED=*) need="${1#TS_NEED=}"; envs+=("$1" TS_NEED_SUM=1);; python) cmd=("$@"); break;; *) envs+=("$1");; esac; shift; done
+  local t0=$(date +%s) n=${NIGHTLY_SHARDS:-4} envs=() ivf="" need="" cmd=() split=TS_IVF okneed=""
+  while [[ $# -gt 0 ]]; do case "$1" in SHARDS=*) n="${1#SHARDS=}";; SPLIT=*) split="${1#SPLIT=}";; OK_NEED=*) okneed="${1#OK_NEED=}";; "$split"=*) ivf="${1#*=}";; TS_NEED=*) need="${1#TS_NEED=}"; envs+=("$1" TS_NEED_SUM=1);; python) cmd=("$@"); break;; *) envs+=("$1");; esac; shift; done
   IFS=, read -r -a all <<< "$ivf"
   local e p r a b bad="" k
   declare -A nextf=()
@@ -115,7 +117,7 @@ runsh_one() {
   pool_plan "$n" "${all[@]}"                                       # plan_ivf / plan_frames / plan_key, one per process
   local log="logs/nightly-$tag-$name.log" step_rc=0 first="${all[0]%@*}" t1
   tok_get "$(expect_build "$name" "${plan_key[@]}")"; t1=$(date +%s)
-  env "${envs[@]}" TS_IVF="$first" TS_BUILD_ONLY=1 "${cmd[@]}" > "$log" 2>&1 || step_rc=$?
+  env "${envs[@]}" "$split=$first" TS_BUILD_ONLY=1 "${cmd[@]}" > "$log" 2>&1 || step_rc=$?
   local waited=$(( t1 - t0 )); echo $(( $(date +%s) - t1 )) > "$pool/ran.$name"
   tok_put; record "$name" b $(( $(date +%s) - t1 )) $step_rc
   if [[ $step_rc -ne 0 ]]; then printf "FAIL %-22s %5ss  build: %s\n" "$name" "$(( $(date +%s) - t0 ))" "$(grep -m1 '%Error' "$log" | cut -c1-140)" >> "$out"; rc=1; return; fi
@@ -124,7 +126,7 @@ runsh_one() {
   for ((i = 0; i < n; i++)); do
     mkdir -p "logs/shards/$tag-$name-$i"
     ( tok_get "$(expect "$name" "${plan_key[i]}")"; t1=$(date +%s)
-      timeout --signal=INT --kill-after=60 "${NIGHTLY_STEP_TIMEOUT:-14400}" env "${envs[@]}" TS_IVF="${plan_ivf[i]}" ${plan_frames[i]:+TS_FRAMES=${plan_frames[i]}} TS_TEST_DIR="$PWD/logs/shards/$tag-$name-$i" "${cmd[@]}" > "$log.$i" 2>&1; r=$?
+      timeout --signal=INT --kill-after=60 "${NIGHTLY_STEP_TIMEOUT:-14400}" env "${envs[@]}" "$split=${plan_ivf[i]}" ${plan_frames[i]:+TS_FRAMES=${plan_frames[i]}} TS_TEST_DIR="$PWD/logs/shards/$tag-$name-$i" "${cmd[@]}" > "$log.$i" 2>&1; r=$?
       rec_rc=$r; grep -q "OK:" "$log.$i" || rec_rc=1
       echo $(( $(date +%s) - t1 )) >> "$pool/ran.$name"
       tok_put; record "$name" "${plan_key[i]}" $(( $(date +%s) - t1 )) $rec_rc; exit $r ) &
@@ -136,7 +138,7 @@ runsh_one() {
     wait "${pids[i]}" || bad=1
     grep -q "OK:" "$log.$i" || bad=1
     nf=$(grep -o 'OK: {.*}' "$log.$i" | tail -1 | grep -oE "'frames': [0-9]+" | grep -oE '[0-9]+')
-    [[ -n "${plan_frames[i]}" && "${nf:-0}" -eq 0 ]] && bad=1     # a frame range that ran no frame on the RTL is not a pass
+    [[ ( -n "${plan_frames[i]}" || $split != TS_IVF ) && "${nf:-0}" -eq 0 ]] && bad=1     # a frame range that ran no frame on the RTL is not a pass
     fails=$((fails + bad))                                         # a shard counts once ("29 of 17 shards failed", 2026-11-26)
     [[ $bad -eq 1 ]] && failed="$failed,$i${plan_frames[i]:+@${plan_frames[i]%%,*}-${plan_frames[i]##*,}}"
     oks="$oks $i:${nf:-FAIL}"; total=$((total + ${nf:-0}))
@@ -144,6 +146,7 @@ runsh_one() {
   how=$(awk -v w="$waited" '{s += $1; if ($1 > m) m = $1} END {printf "ran %ds in %d processes, longest %ds, waited %ds", s, NR, m, w}' "$pool/ran.$name")
   local short=""
   if [[ $fails -eq 0 && -n "$need" ]]; then short=$(python3 tb/features.py "$need" $(for ((i = 0; i < n; i++)); do echo "$log.$i"; done) 2>&1) || { fails=1; failed="the sum"; [[ -n "$short" ]] || short="tb/features.py failed"; echo "$short" >> "$log"; }; fi
+  if [[ $fails -eq 0 && -n "$okneed" ]]; then short=$(python3 tb/features.py --ok "$okneed" $(for ((i = 0; i < n; i++)); do echo "$log.$i"; done) 2>&1) || { fails=1; failed="the sum"; [[ -n "$short" ]] || short="tb/features.py failed"; echo "$short" >> "$log"; }; fi
   if [[ $fails -eq 0 ]]; then printf "PASS %-22s %5ss  %s  OK: %d shards, frames per shard:%s (%d frames)\n" "$name" "$(( $(date +%s) - t0 ))" "$how" "$n" "$oks" "$total" >> "$out"
   else local why; why=$(grep -h -m1 'AssertionError\|%Error\|fatal' "$log".[0-9]* | head -1 | cut -c1-150); [[ -z "$short" ]] || why=$(tail -1 <<< "$short" | cut -c1-300); printf "FAIL %-22s %5ss  %s  %d of %d shards failed (%s): %s\n" "$name" "$(( $(date +%s) - t0 ))" "$how" "$fails" "$n" "${failed#,}" "$why" >> "$out"; rc=1; fi
 }
@@ -522,7 +525,7 @@ run dec_host_rcache_bd10 TS_NEED=bd10:11,inter:9,obmc:9,compound:31,cache_hits:2
 run dec_host_rcache_superres TS_NEED=superres:2,inter:1,scaled:75,obmc:20,cache_hits:1000 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 TS_IVF="$ARGON/test8012.obu" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_rcache_ibc TS_NEED=ibc:3600,ibc_half:340,tile_cols:5,tile_rows:7,cache_hits:1000,wait_ibc:10000 SHARDS=4 TS_AXI_HOLD=m_rf_axi_:b=1/400 TS_REF_CHECK=test8304.obu FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 TS_NEED_IBC="$(sed -E 's|[^,]*/||g' <<< "$IBC_NEED")" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_rcache_rdberr TS_NEED=inter:5,cache_hits:500 TS_RD_BERR=1,2,3,5 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
-run dec_host_rcache_bad BAD_LIMIT=600000 BAD_POOL=5 BAD_LAST=1 BAD_FRAME=1 BAD_CASES=abort:5000,abort:9000,abort:14000,tail:3,random:1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_bad   # given up with reference reads on their way, damaged tiles; then good frames in buffers the caches knew
+runsh dec_host_rcache_bad SPLIT=BAD_CASES SHARDS=5 OK_NEED=frames:10,cache_hits:40000 BAD_LIMIT=600000 BAD_POOL=5 BAD_LAST=1 BAD_FRAME=1 BAD_CASES=abort:5000,abort:9000,abort:14000,tail:3,random:1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_bad   # given up with reference reads on their way, damaged tiles; then good frames in buffers the caches knew
 # the memory a chip shares (TS_DRAM, tb/dram_model.py, docs/chip-dram.md) behind the caches: the only suite with the memory model on. OK_NEED: lines from the caches and from the
 # memory, refreshes, rows opened, and reads that took as long as such a memory takes (clocks, mean; 58 when idle)
 run dec_host_rcache_dram OK_NEED=cache_hits:2500,cache_misses:800,dram_refreshes:130,dram_opened:6000,ref_latency:50 TS_DRAM=shared TS_NO_RST=1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 TS_AXI_STALL=0 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
