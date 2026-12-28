@@ -371,7 +371,7 @@ the list. Modelled: l -5.6 / -4.5 %, l and t -11.8 / -11.3 % of e + c (FoodMarke
 | 12 | same for palette and block copy | rule left out | dec_top_small_ip8; dec_host_ibc |
 | 13 | every block before B has landed: B's slot ready, nothing of motion compensation under way | slot ready left out | assertion (31fc4c4, with B's slot); no suite brings it |
 | 14 | an inter-intra block's edges are asked for with nothing loaded and nothing waiting | request beside a waiting A | existing check "a block taken while the loader holds another"; dec_host_inter |
-| 15 | A or B is CfL: its DC comes from the edges, the luma load has the port first | the port rule left out | existing check "read port claimed twice"; dec_host_cfl_late8 / 10 |
+| 15 | A or B is CfL: its DC comes from the edges, the luma load has the port first | the port rule left out | existing check "read port claimed twice"; dec_top_large (dec_host_cfl_late8 / 10 load no block ahead) |
 | 16 | whether a block is written on its way or read back is decided for A at A's start, with A's threshold | B's threshold | performance only: assertion that the threshold's size is t's |
 | 17 | `bq[B's slot]` stands from B's load to its prediction's start | none by hand | assertion: no block take into a slot that is loaded or waiting |
 | 18 | soft reset with A waiting and B half loaded | waiting flag not reset | new directed case: reset at 20 clocks spread over that state, then a clean frame; assertion: first load after a reset finds nothing waiting |
@@ -397,6 +397,26 @@ it have left the queue, so every block before A's has landed; A's block has no m
 most B's own block record. That is an argument which leans on rules 3 and 11 (no search past a superblock start, none past an A that is
 not a plain intra block); break one of them and it falls. Reason 1 does not lean on them, therefore it stays, asked for B's slot. The assertion checks
 B's slot too.
+
+**When t's edge set is free (measured on the first version of l).** The model hands the set on one clock after the predictor's last read. The
+first RTL waited for `done` (two clocks after it), a register, and the take of A, which fell into the same clocks: four to five clocks a block, and
+the first tile row of NocturneDance came down by 1.3 % instead of 4.5 %. Now ipred says `rd_end` ahead of time: 7 reads or fewer are left, the first
+write of the next load comes 6 clocks after it at the earliest. A DC block says it after its set-up, it reads no edges in its pixels. Then: 4.6 %.
+The unit bench overwrites the set at random from the first possible clock.
+
+**Measured** (key frame of NocturneDance, 3840x2160, card's configuration, simulated): e + c 6,114,463 clocks, with l 5,821,848, -4.8 % (modelled
+-4.5 %); 268,654 of 286,533 blocks loaded two ahead. Of 97 tiles of the synthetic suites none is longer than with e + c, 40 are shorter.
+
+**Rules whose fault cannot happen, found by planting it** (the check stays, it costs nothing in the chip):
+
+| rule | why the planted fault changes nothing |
+|---|---|
+| 1, B looks while flags are written | the loader's own marking takes fewer clocks than the edges of the same block, so it is over before the next look; the assertion watches it |
+| 3, search passes a superblock start | a start is followed by a block record, never by a transform event, so the second place behind a start holds none |
+| 4, the search is not cleared at a tile start | the queue is emptied by the same signal, the search finds nothing one clock later |
+| 12, block copy | a block copy's prediction lands only after every block before it is written; until then its slot is not ready |
+| 13, slot not ready | see above, the order of the queue |
+| 14, head loaded beside an inter-intra prediction | the head is then a transform event of the inter block itself |
 
 **Limits** for l and t together: +50 kNAND2 (recon_top stands at 2,209), the whole block SAME in tools/chip_check.py, and by part (worse of two
 numberings, before wires): recon_top's own logic and ipred each at most 2.25 ns, a path between two parts counted for both; a part more than 0.10 ns

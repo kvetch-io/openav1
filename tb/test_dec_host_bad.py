@@ -188,9 +188,9 @@ class Host:
         self.nload = 0
         while True:
             await RisingEdge(self.dut.clk)
+            await Timer(1, "ns")                                                 # the state of the clock that begins: the reset is set in it
             if int(rc.w_v.value) and int(rc.lst.value) == 2:                     # L_RUN
                 if self.nload == at:
-                    await Timer(1, "ns")
                     self.dut.ctrl.value = int(self.dut.ctrl.value) | HR.CTRL_RST
                     self.quit_load = True
                     return
