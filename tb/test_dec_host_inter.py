@@ -719,6 +719,8 @@ async def dec_host_inter_vs_model(dut):
                         dram.__init__(spec, dut._log.info)
                         global PERF_CSV
                         PERF_CSV = d_ + "/"
+                        if os.environ.get("REF_TRACE") == "1":
+                            os.chdir(d_)                     # its rf_trace files (opened at the first request)
                         break
                     kids[pid] = d_
             model_only = model_only or (bool(forks) and not child)

@@ -219,6 +219,10 @@ if os.environ.get("FB2_PROBE") == "1":
 if os.environ.get("CUT_PROBE") == "1":
     sources.append(ROOT / "tb" / "cut_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"] + (["-DCUT_PROBE_HOST"] if top == "dec_host" else [])
+# REF_TRACE=1: every reference fetcher writes its requests and rows to a file (tb/rf_trace.sv, K60-281); give it its TS_BUILD_TAG
+if os.environ.get("REF_TRACE") == "1":
+    sources += [ROOT / "tb" / "rf_trace.sv"]
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ"]
 # REG_PROBE=1: tb/reg_tap_chk.sv bound into dec_host: a tap with each block's groups beside the decoder, compared with dec_host's own
 # registers at every start (docs/chip-registers.md, K60-236). 2, 3: with a fault that must end the run
 if os.environ.get("REG_PROBE") in ("1", "2", "3"):
