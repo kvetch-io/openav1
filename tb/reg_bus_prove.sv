@@ -1,4 +1,4 @@
-// For the solver, not for simulation: synth/chip/prove_reg_bus.sh binds this into dec_host with dec_top, the DMA engines and tile_fetch
+// For the solver, not for simulation: tools/prove_reg_bus.sh binds this into dec_host with dec_top, the DMA engines and tile_fetch
 // cut out (their outputs may do anything) and proves it by induction, for any writes at any distance (docs/chip-registers.md, K60-277).
 // A tap with every group stands for every part's.
 module reg_bus_prove
@@ -26,7 +26,7 @@ module reg_bus_prove
             copy:    assert (v == r);                                       // every copied register, in every clock
             starts:  assert (t_start == go);                                // a part starts what dec_host starts, in the same clock, and nothing else
             reset:   assert (t_rst == srst);
-            held:    assert (u_tap.srst == srst);
+            held:    assert (u_tap.g_go.srst == srst);
             settled: assert (t_start == 8'd0 || wr[3:1] == 3'd0);           // the last register before a start was written four clocks before it or earlier
             refused: assert (!(t_start[1] && (st_open || st_fmt)));
             cdfrow:  assert (!(do_write && hs_run));                        // no register is written while a CDF row leaves
