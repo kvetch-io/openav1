@@ -94,7 +94,7 @@ With nothing to do (inputs held) the logic's switching power is zero and the who
 ## Enables and clock gates (K60-283)
 
 The missing enables of the table above were put in, but for `ipred`'s and `msac`'s (`itx_unr`, `itx2d`, `mc_filt`, `cdef_dir`, `cdef_row`, and the memories' read enables), and
-`bin/chip_synth.sh` got `--clock-gates`. The two belong together: **without gates an enable is a hold multiplexer a bit, the
+`bin/chip_synth.sh` makes clock gates on nangate45, by default since batch 35 (`tools/chip_check.py` too; its record keeps gated runs apart as `nangate45+cg`). The two belong together: **without gates an enable is a hold multiplexer a bit, the
 flip-flop is clocked all the same, and `itx2d` grows by 33 kNAND2 (456 -> 489); with gates it is as large as before the enables (455).**
 
 Register clock power that is left when every enable drives gates, mW, same recordings (net of the gates' own cost):
@@ -108,7 +108,7 @@ Register clock power that is left when every enable drives gates, mW, same recor
 Memories, share of clocks with a read: `ctx_mem` 100 -> 0.7 % key, 2.0 % inter; `mc_filt`'s patch and strip memories 100 -> 0 % key, 55.6 % of the
 busy clocks inter, `pred_m*` 15.3 %. The residual memory of `itx2d` (`res_re`, from `recon_top`) was not measured: the recordings have no such port.
 
-### What the option does
+### What the flow does
 
 - An enable with at least 8 flip-flops gets CLKGATE_X1 cells instead of multiplexers, at most 32 flip-flops a gate. The cell may drive 60.7 fF; 32 clock pins are
   30 fF, the other half is left for their wire. `repair_design` does not buffer clock nets: unsplit, one gate in `itx_unr` drove 592 flip-flops.
@@ -116,6 +116,8 @@ busy clocks inter, `pred_m*` 15.3 %. The residual memory of `itx2d` (`res_re`, f
   would leave such flip-flops out, without a word. Those whose enable wins over the reset it takes as they are: their reset is written to need the enable.
 - The frame memory's own clk2x flip-flops stay ungated (`fm_edge_flops.py` knows some of them by their hold multiplexers). Those of its UltraRAM stand-in (`chip_ram_2rw`, 11,520 of
   the 249,557) are gated: clk2x reaches them through a port called `clk`.
+- `--no-clock-gates` is there for the netlist comparison below and for the gate-level activity runs, whose tools have no model of a gate; not for figures.
+- 60 gates in the loop filter have an enable that ABC finds constant after the gates are made. They stay: dropping them needs a pass of its own.
 - Not done: scan (a test enable on every gate), clock-tree synthesis with gates, any other library.
 
 | block | flip-flops gated | enables | gates | kNAND2, no gates -> gates | needs ns, no gates -> gates | latest enable needs |
@@ -141,8 +143,7 @@ gate's lead. In a clock tree a gate gets its clock before the flip-flops behind 
 | `itx2d` | 1.40 | 1.20 | **1.00** |
 | whole decoder | 0.57 | 0.37 | **0.17** |
 
-No enable misses. The decoder's row is one run (0.4 ns ahead); its other two follow from it, as the slack falls one for one with the lead in all three blocks. 60 of its gates, in the loop filter, have a constant 1 as enable: always open,
-they save nothing. The latest in the decoder are in `sr_stream`, the super-resolution stage (`u_sra`, 84 gates a plane over 1.6 ns), whose data paths are also the decoder's longest; then `fc_plane`'s `u_ff` (1.90), `recon_top` (1.88)
+No enable misses. The decoder's row is one run (0.4 ns ahead); its other two follow from it, as the slack falls one for one with the lead in all three blocks. The loop filter's 60 gates with a constant enable have no path. The latest in the decoder are in `sr_stream`, the super-resolution stage (`u_sra`, 84 gates a plane over 1.6 ns), whose data paths are also the decoder's longest; then `fc_plane`'s `u_ff` (1.90), `recon_top` (1.88)
 and `itx_unr`'s first levels (1.77). (`synth/chip/sta_gates_early.tcl`. The leads are assumed, no tree was built; CLKGATE_X1 takes 0.18 ns with 30 fF of pins and as much wire, 0.11 without the wire.)
 
 At a faster clock than 330 MHz the super-resolution enables are the first to miss: with wires and 0.4 ns of lead they need 2.86 ns.
@@ -186,7 +187,7 @@ Limits:
 
 ## Running it
 
-`chip_power_rec.py`'s docstring has the recorder's use; then, with a `bin/chip_synth.sh` run of the block at the decoder's parameters in `<synth>`:
+`chip_power_rec.py`'s docstring has the recorder's use; then, with a `bin/chip_synth.sh --no-clock-gates` run of the block at the decoder's parameters in `<synth>` (`function`: a gated one):
 
     python tools/chip_power.py build <block> <synth> <work> --only census
     python tools/chip_power.py census <block> <work> <recording.rle.zst> <tag>

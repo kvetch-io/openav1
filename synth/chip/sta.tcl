@@ -57,7 +57,7 @@ proc reports {out sfx} {
     close $f
 }
 reports $out ""
-# clock gates (chip_synth.sh --clock-gates): the slack of each gate's enable against the edge that the gate passes or holds back (the
+# clock gates (chip_synth.sh): the slack of each gate's enable against the edge that the gate passes or holds back (the
 # cell's own setup and hold: a latch open in the low half, so an enable has the whole period). With the ideal clock here a gate gets its edge
 # together with the flip-flops; in a clock tree it comes one leaf stage earlier (docs/chip-power.md)
 set gc [get_cells -quiet -hierarchical -filter "ref_name =~ CLKGATE*"]

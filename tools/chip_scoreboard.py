@@ -12,6 +12,8 @@ The chip scoreboard of a commit as one row (WF-49, K60-180; docs/checkpoints/REA
   margin reach / the larger need at k = 4
   tpe    tile columns an engine takes in turn in the chip run (config.txt's params line; none named: 1, the RTL's default).
          The image's own is not read: compare by hand (~/logs/u200-builds.log)
+  clock_gates  yes where the chip run clocks its flip-flops through gates (config.txt). The flow has them since batch 35 and the
+         size without them is 7 % larger (docs/chip-power.md): compare sizes within one kind
 The card run is main Claw's; this reads its files. Everything it reads is checked: the chip run must be the decoder
 target at the image's commit, the counters must have one row per coded frame of the clip, and the clip's checked pass
 must have shown every picture identical. Any miss aborts with the reason (exit 1); a chip run that is missing aborts
@@ -115,7 +117,8 @@ def chip_reach(chip, sha):
                   r'ROM macros (\d+) bits', p.stdout)
     if p.returncode or not m:
         die(f"tools/chip_figures.py {chip}: no total line (rc {p.returncode}): {(p.stderr or p.stdout)[-300:]}")
-    return {'lib': cfg.get('lib'), 'tpe': int(params.get('TPE', 1)), 'commit': cfg.get('commit'), 'reach': 1000.0 / rows[0][0], 'reach_block': rows[0][1],
+    gates = any(line.startswith('clock_gates ') for line in open(cfgf))
+    return {'lib': cfg.get('lib'), 'gates': 'yes' if gates else 'no', 'tpe': int(params.get('TPE', 1)), 'commit': cfg.get('commit'), 'reach': 1000.0 / rows[0][0], 'reach_block': rows[0][1],
             'next': rows[1:4], 'miss400': sum(r[2][i400] for r in rows),
             'clk2x_ns': rows2x[0][0] if rows2x else None,
             'nand2_m': float(m.group(2)), 'ff': int(m.group(3)), 'sram': int(m.group(4)), 'rom': int(m.group(5))}
@@ -156,7 +159,8 @@ def main():
         row[f'{tag}_mean_frame_mclk'] = f"{c['mean'] / 1e6:.2f}"
     row['margin_k4'] = f"{r['reach'] / need4:.3f}"
     row['tpe'] = r['tpe']
-    print(f"{a.image} / {row['chip_run']} ({r['lib']}, TPE {r['tpe']}):")
+    row['clock_gates'] = r['gates']
+    print(f"{a.image} / {row['chip_run']} ({r['lib']}, TPE {r['tpe']}, clock gates: {r['gates']}):")
     print(f"  reach {row['reach_mhz']} MHz before layout, worst block {r['reach_block']}; next {row['next_blocks']}; "
           f"{r['miss400']} endpoints miss 400 MHz; clk2x worst path {row['clk2x_worst_ns']} ns")
     print(f"  size {row['nand2_eq_m']} M NAND2-eq, {r['ff']:,} flip-flops, SRAM {row['sram_mbit']} Mbit, ROM {row['rom_kbit']} kbit")
