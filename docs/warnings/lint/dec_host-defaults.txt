@@ -539,33 +539,33 @@
       |                  ^~~~~~~~~~~
                       ... For warning description see https://verilator.org/warn/UNUSEDPARAM?v=5.055
                       ... Use "/* verilator lint_off UNUSEDPARAM */" and lint_on around source to disable this message.
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:477:21: Bits of signal are not used: 'dc_q3'[24:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:480:21: Bits of signal are not used: 'dc_q3'[24:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  477 |     logic [PW+14:0] dc_q3, dc_q5;
+  480 |     logic [PW+14:0] dc_q3, dc_q5;
       |                     ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:477:28: Bits of signal are not used: 'dc_q5'[24:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:480:28: Bits of signal are not used: 'dc_q5'[24:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  477 |     logic [PW+14:0] dc_q3, dc_q5;
+  480 |     logic [PW+14:0] dc_q3, dc_q5;
       |                            ^~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:534:30: Bits of signal are not used: 'fi_wupl'[69:0]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:537:30: Bits of signal are not used: 'fi_wupl'[69:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  534 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+  537 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
       |                              ^~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:534:39: Bits of signal are not used: 'fi_wleft'[69:40,29:0]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:537:39: Bits of signal are not used: 'fi_wleft'[69:40,29:0]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  534 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+  537 |     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
       |                                       ^~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:795:83: Bits of function variable are not used: 'q'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:798:83: Bits of function variable are not used: 'q'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  795 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
+  798 |     function automatic logic [PW-1:0] ef_src(input int m, input int kk, input int q);
       |                                                                                   ^
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:893:35: Bits of function variable are not used: 'slot'[31:3]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:909:35: Bits of function variable are not used: 'slot'[31:3]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  893 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
+  909 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
       |                                   ^~~~
-%Warning-UNUSEDSIGNAL: rtl/ipred.sv:893:86: Bits of function variable are not used: 'idx'[31:10]
+%Warning-UNUSEDSIGNAL: rtl/ipred.sv:909:86: Bits of function variable are not used: 'idx'[31:10]
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_ip'
-  893 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
+  909 |     task automatic post(input int slot, input logic set, input logic side, input int idx, input logic [PW-1:0] d);
       |                                                                                      ^~~
 %Warning-UNUSEDPARAM: rtl/tile_syntax.sv:97:79: Parameter is not used: 'P_VERT_4'
                                               : ... note: In instance 'dec_host.u_dec.u_ts.g_e[0].u_ts'
@@ -1596,5 +1596,5 @@
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
-- Verilator: Built from 93.369 MB sources in 90 modules, into 53.678 MB in 46 C++ files needing 0.000 MB
-- Verilator: Walltime 17.297 s (elab=1.883, cvt=13.454, bld=0.000); cpu 17.237 s on 1 threads; allocated 489.848 MB
+- Verilator: Built from 94.392 MB sources in 91 modules, into 53.759 MB in 46 C++ files needing 0.000 MB
+- Verilator: Walltime 18.063 s (elab=2.296, cvt=13.955, bld=0.000); cpu 18.036 s on 1 threads; allocated 490.898 MB

@@ -89,9 +89,8 @@ The rest is read on the first build without the cut-off; the waivers are by sign
   port is connected in `dec_top`. The luma store has its copy: 128 UltraRAMs against 64 in each chroma store.
 - **REQP-1860 / 1861**, `OREG_CE` not tied high with `USE_EXT_CE = FALSE`: `frame_mem_uram` and `mf_band`. By AMD's simulation model
   the pin is ignored in this mode and the output register loads after a read access only. Reads happen at the mid-cycle edge, so
-  the register changes there and nowhere else, which is what the multicycle exception assumes. `mf_band` has the output register
-  off. The comments in both files still describe the pin as the mechanism. Not changed: these memories are about to be removed or
-  rebuilt (K60-253 to K60-256), and the two waivers go when they do.
+  the register changes there and nowhere else, which is what the multicycle exception assumes. The comments in
+  `frame_mem_uram` still describe the pin as the mechanism. `mf_band` was rebuilt without the pin on 2026-12-26 (K60-253).
 
 ### Decoder: advice
 
@@ -277,8 +276,7 @@ module and signal, for the bits this image printed; another field, bit range or 
 
 **Tied to 12-bit support, which is gone (K60-247).** Two waivers were removed because their cause is: `recon_top` `ob_a3_e` (declared as wide as
 its sum now) and `itx_row` `in_vec` (its element is 18 bits of 20 now, so other bits would be named). `ipred` `dc_q3` / `dc_q5` are 25 bits, not 32.
-The widths in the patterns for `ob_a_pix`, `sh` and `wq_reg` are recomputed for 10-bit samples. **No Vivado run has seen this RTL yet:** whatever the
-next image prints differently shows up as open in the census, and has to be read then (`lf_filt`, `lr_stream`, `lr_sgr_f` among it).
+The widths in the patterns for `ob_a_pix`, `sh` and `wq_reg` are recomputed for 10-bit samples. The first image of this RTL is batch 33's, below.
 
 **Removed as unused in every configuration:** `itx2d` `count`, `recon_top` `pcj` and `lb_rf_pf`, `frame_mem_uram_pc` `m_h_ok`, `frame_mem_uram_w` `b_h_ok`.
 
@@ -290,3 +288,35 @@ belong to the second read channel (RCH2 = 1).
 
 **Two older waivers removed:** Synth 8-13161 and 8-5730 on `g_mi[1..2].u_mi` were about a second copy of `lf_info`. `mi_store` has one copy
 now, so the same message would mean that a memory in use was lost.
+
+### 2026-12-27
+
+#### Batch 33's image
+
+`u250-b33-30984c4` is the first image for 10-bit samples (K60-247) and without the unfiltered frame memory. 626 warnings had no waiver
+(623 decoder, 1 shell, 2 vendor); 31 waivers matched nothing. Each group was read in the RTL of 30984c4, the doubtful trims also in the
+synthesised netlist. **No mistake was found**, 0 are open now. The waivers are in the last block of `waivers.txt`, or changed in place where only a width moved.
+
+- **Synth 8-7032 (32)**, `itx2d` `g_bank`, 34 bits now: `tools/ram_we_check.py` (the version that knows 34 bits) reads `32 banks, 0 wrong` on the
+  synthesised netlist and on one written from the routed checkpoint.
+- **Same signal, 10-bit widths:** `itx2d` `whi` / `wr_hi_r` (18 -> 16; the netlist has bits 15:0 of all 32), `ld_vec_f`, `ipred` `dc_q3` / `dc_q5`,
+  `lf_filt` `pix_s`, `lr_stream` `wl[5]`, `lr_wiener_h` `px`. The last three trims are chroma's: the luma instances have all 140 bits.
+- **`ipred` edge banks:** `bwa*_r` / `bwx*` of set 1 lose address bits 6:4, because set 1 has 9 words a bank. Set 0 keeps 7 bits, except `bwaL_r[0][3]`,
+  which has 6 (an INFO, Synth 8-3333, no warning). That is right: word 64 of bank 3 is entry 259, left index 257. The port writes the left
+  side up to index 255, and the upsampler writes even entries only.
+- **`ipred` `rp_eA` / `rp_eL`:** 10 -> 9 bits, now for each bank's copy (K60-247).
+- **`recon_top` `dc_q_r` / `ac_q_r`** 15 -> 13 bits: the largest entries of the 8- and 10-bit tables in `q_tables_pkg.sv` are 5347 and 7312. The 12-bit
+  tables reach 21387 and 29247 and would not fit.
+- **`lr_wiener_h` / `lr_wiener_v` `pa`** -> 18 bits: luma needs 19 and 24. In the netlist luma has them, the upper bits on the A input of the DSP, the lower 18 on
+  B. The messages are chroma's: `lr_wiener_h` has 17 bits there, `lr_wiener_v` has its upper bits in the A input register. **The message does not
+  name the instance**, so these two waivers, `pix_s` and `wl[5]` cannot tell luma from chroma: count the bits in the netlist again when one of these files changes.
+- **`dec_top` `row_cnt`, `tile_row_prev`, `tile_row_valid`, `recon_top` `lt`, `sb_marker` ports, `pic_flush` `rd_x`, `mi_store` `lrr_rec`:** nothing reads them, or
+  constants by construction. The reason is on each line. The names `O1287` to `O1301` are matched by width and value, not traced.
+- **Route 35-328:** an estimate during routing (WNS -0.001). The routed report says met: WNS 0.016, WHS 0.003, WPWS 0.000.
+
+**Removed or narrowed, cause gone:** `fb_fetch` (3), `mc_filt` `h3_r0`, `recon_top` `e_rx` / `e_ry`, `rf_wait` and `pci` / `p2ci` (all 7 bits are compared now), a second
+`rf[3]` line; the REQP lines on `mf_band` (it has no `OREG_CE` any more), `w_x[11:10]`, old lists of names. The Synth 8-3917 line for names Vivado invents is
+limited to `blk_syntax` and `recon_top`, the two modules that print them now; the `recon_top` ones are still not identified.
+
+**16 waivers match nothing and stay**, because what they describe is still in the RTL. Nine are ports of `mi_store`: Vivado prints 247 of them as INFO in this image,
+as in batch 32's, and printed them as WARNING too in batch 31's. The others name constants between pieces that Vivado cuts differently in each build.
