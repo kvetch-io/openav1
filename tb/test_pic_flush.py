@@ -168,6 +168,7 @@ class Bench:
         w = [W] + [(W + 1) // 2 if ss else W] * 2; h = [H] + [(H + 1) // 2] * 2
         st = [-(-(x if fmt == "8" else 2 * x if fmt == "16" else 64 * -(-x // 51)) // 64) * 64 + 64 * r.choice([r.randint(0, 5), r.randint(0, 5), r.getrandbits(15)]) for x in w]
         far = r.sample(range(16), 3)                          # the planes far apart, every other address bit at random
+        if r.random() < 0.15 and H <= 150: st = [64 * r.getrandbits(18) + x for x in st]                       # a stride may be any multiple of 64
         base = [(far[p] << 36) + 64 * r.getrandbits(29) for p in range(3)]
         return (w, h, fmt, planes, sb, base, st), -(-H // sb)
 

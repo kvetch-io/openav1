@@ -3,7 +3,7 @@
 every clock, in each of the four (sb128, ssy) settings. Checks the contract dec_top and recon_top rely on: only writes
 to a last line are kept; one copy per superblock-row parity and plane; a read is answered two cycles after the request
 with sel = "the line was a last line", the aligned group and the requested lane; a read in the same cycle as a write
-to the same group sees the old data. Since K60-139 also writes of an aligned run of 16 samples with one enable a
+to the same group sees the old data; without a request sel stays 0, whatever the read address says; sel_early is sel a clock before. Since K60-139 also writes of an aligned run of 16 samples with one enable a
 sample (we16), in cycles without a 4-wide write to the same plane class. Env: EL_ITERS (default 6000 per setting), EL_SEED.
 """
 import os
@@ -37,7 +37,7 @@ async def edge_line_vs_model(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     dut.we.value = 0; dut.we_b.value = 0; dut.re.value = 0; dut.be.value = 0; dut.sb128.value = 0; dut.ssy.value = 0
     dut.we_c.value = 0; dut.we_d.value = 0; dut.we16.value = 0
-    stats = {"wide": 0, "wide_kept": 0, "lane": 0, "lane_with_luma": 0, "second": 0, "writes_kept": 0, "writes_dropped": 0, "reads_sel": 0, "reads_other": 0, "same_cycle": 0, "cross_parity": 0}
+    stats = {"wide": 0, "wide_kept": 0, "lane": 0, "lane_with_luma": 0, "second": 0, "writes_kept": 0, "writes_dropped": 0, "reads_sel": 0, "reads_other": 0, "same_cycle": 0, "cross_parity": 0, "idle_last": 0}
     XG = 12                                                  # groups in play per setting: few, so reads meet earlier writes
     setting = 0
     for sb128 in (0, 1):
@@ -47,6 +47,7 @@ async def edge_line_vs_model(dut):
             mem = {}                                         # (parity, plane, group) -> [4 lanes]
             last_par = {}                                    # (plane, group) -> parity written last
             pend = []                                        # (due edge, sel, group as read, lane)
+            early = None                                     # what sel_early must be after the next edge
 
             def rand_line(plane):
                 h = 1 << lg_h(plane, sb128, ssy)
@@ -56,6 +57,9 @@ async def edge_line_vs_model(dut):
             for cyc in range(iters + 3):
                 await RisingEdge(dut.clk)
                 await ReadOnly()
+                if early is not None:
+                    assert int(dut.sel_early.value) == early, f"edge {cyc} (sb128 {sb128} ssy {ssy}): sel_early {int(dut.sel_early.value)}, expected {early}"
+                    early = None
                 # ---- the read requested two cycles ago is on the outputs now
                 while pend and pend[0][0] == cyc:
                     _, sel, exp4, lane = pend.pop(0)
@@ -120,14 +124,15 @@ async def edge_line_vs_model(dut):
                     sel = 1 if is_last(pl, y, sb128, ssy) else 0
                     key = (par(pl, y, sb128, ssy), pl, g)
                     exp4 = list(mem.get(key, [0, 0, 0, 0]))  # as before this cycle's write: read-first
-                    pend.append((cyc + 2, sel, exp4, lane))
+                    pend.append((cyc + 2, sel, exp4, lane)); early = sel
                     stats["reads_sel" if sel else "reads_other"] += 1
                     if sel and any(x and is_last(x[0], x[2], sb128, ssy) and (par(x[0], x[2], sb128, ssy), x[0], x[1]) == key for x in (w, w3)):
                         stats["same_cycle"] += 1
                     if sel and last_par.get((pl, g)) not in (None, key[0]):
                         stats["cross_parity"] += 1           # the other parity was written last: its data must not show
-                else:
-                    dut.re.value = 0
+                else:                                        # no request, and mostly the address of a last line
+                    pl = rng.randrange(3); dut.re.value = 0; dut.rplane.value = pl; dut.rx.value = rng.getrandbits(FBX); y = rand_line(pl); dut.ry.value = y
+                    pend.append((cyc + 2, 0, None, 0)); early = 0; stats["idle_last"] += is_last(pl, y, sb128, ssy)
                 for wr in [w, w2, w3, w4] + wide:
                     if wr is None or wr[3] == 0:
                         continue
@@ -143,5 +148,5 @@ async def edge_line_vs_model(dut):
                     else:
                         stats["writes_dropped"] += 1
             assert not pend
-    assert stats["wide_kept"] > 1000 and stats["reads_sel"] > 1000 and stats["same_cycle"] > 20 and stats["cross_parity"] > 100 and stats["writes_dropped"] > 100 and stats["lane_with_luma"] > 500, stats
+    assert stats["wide_kept"] > 1000 and stats["reads_sel"] > 1000 and stats["same_cycle"] > 20 and stats["cross_parity"] > 100 and stats["writes_dropped"] > 100 and stats["lane_with_luma"] > 500 and stats["idle_last"] > 1000, stats
     dut._log.info(f"OK: {stats}")

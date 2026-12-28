@@ -57,6 +57,22 @@ Clocks lost a line, width 3840, 8 bit / 16 bit / packed. "Stop" means that the m
 groups, which save read/write turnarounds, are then the controller's job, from its own write queue. The other way is `GROUP = 64` with
 `BUFN = 64` (32 kbit): an address goes out when its whole burst is held. It is tested in the block bench and also loses nothing.
 
+## What the host must keep to
+
+The RTL does not check these. The driver keeps them (`tb/host_regs.py`); the fault runs of `pic_flush` rely on them.
+
+| register | limit | kept by |
+|---|---|---|
+| `DMA_CFG` [5:4], planes less one | 0 (4:0:0) or 2, never 1 or 3 | `dma_regs` writes `NumPlanes - 1`; `obu_parser.py` has 1 or 3 planes |
+| STRIDE, a plane | a multiple of 64, below 2 MB (2^21) | `dma_layout`; `window_ok` refuses pictures wider than `1 << FBX`. At 4096 samples it is at most 8,256 bytes, at any 16-bit width 131,136 |
+| SIZE, height | `FrameHeight`, or `4 MiRows` for a frame with block copies (chroma half of it, rounded up); it belongs to the `mi_rows` in the header words | `plane_size` |
+| all of them, and START.frame | only with `DMA_STATUS` bit 3 clear, or after a soft reset | `HostDecoder.reset` and the wait after each frame |
+
+With these no superblock row without a line of its own is ever released: the last one begins at most at line `4 MiRows - 8`, and
+`FrameHeight` is at least one more. (Computed for every height from 1 to 4096, both superblock sizes, luma and chroma: 802,816 rows, none empty.)
+A row before the first frame start cannot be: rows are released only while `seq_active` is up, and the same pulse that
+sets it loads the flush's cursors.
+
 ## The read port of fb2
 
 | | |

@@ -1,7 +1,9 @@
 """Fuzz the deblocking sample filter (rtl/lf_filt.sv, combinational) against lf_model.LoopFilter.sample_filter on one
 line of 14 samples: random bit depth, plane kind, filter size and strength; the samples are drawn so that every filter
 (none, narrow with and without hev, 6-tap, 8-tap, 14-tap) fires often. The line after the model's filter must equal the
-RTL's out where mod is set and the input elsewhere (out must also repeat the input where mod is clear). Each of the
+RTL's out where mod is set and the input elsewhere (out must also repeat the input where mod is clear), and mod must name exactly the
+positions of the filter the model took. Half of the lines are aimed: samples at the ends of the range, steps beside a power of two,
+differences on or beside the thresholds or one bit away from them, steps of about blimit across the edge. Each of the
 six outcomes (none, narrow with and without hev, chroma 6-tap, luma 8-tap, luma 14-tap) must occur at least 200 times.
 Env: LFF_ITERS (default 30000), LFF_SEED, LFF_PIPE=1 (the two-stage build, PIPE = 1: see the scrambling below)."""
 import os
@@ -41,6 +43,26 @@ async def lf_filt_vs_model(dut):
         line = [max(0, min(mx, (base_p if i < 7 else base_q) + rng.randint(-noise, noise))) for i in range(14)]
         if rng.random() < 0.1:
             line = [rng.randint(0, mx) for _ in range(14)]
+        aim = rng.random()
+        if aim < 0.12:                                       # the narrow filter where its clamps bind: both sides near the same end, or at both ends
+            e = rng.choice([0, mx]); lvl = 63; limit = 63; blimit = 193; thresh = rng.randint(0, 3)
+            line = [abs(e - rng.choice([0, 0, 1, 2, 3, rng.randint(0, 40 * step)])) for _ in range(14)]
+        elif aim < 0.24:                                     # around a power of two: long carries, every bit of a difference changes
+            c = 1 << rng.randrange(3, bd); d = rng.choice([1, 1, 2, 4]) * step
+            line = [max(0, min(mx, c + rng.randint(-d, d))) for _ in range(14)]
+        elif aim < 0.36:                                     # flat but for one or two samples, which are a threshold away or one more
+            c = rng.randint(0, mx); line = [c] * 14
+            for _ in range(rng.choice([1, 1, 2])):
+                t = rng.choice([step, step, limit * step, thresh * step, 1 << rng.randrange(bd)]) + rng.choice([-1, 0, 0, 1])
+                if rng.random() < 0.4:                       # a threshold and one bit more: every bit of the comparison decides alone
+                    t = rng.choice([step, step, limit * step, thresh * step]) ^ (1 << rng.randrange(bd))
+                line[rng.randrange(14)] = max(0, min(mx, c + rng.choice([-1, 1]) * t))
+        elif aim < 0.46:                                     # one sample off a flat line by the flatness threshold and one bit more
+            c = rng.randint(0, mx); line = [c] * 14; fsize = 8 if chroma else 16; lvl = 63; limit = 63; blimit = 193
+            line[rng.randrange(14)] = max(0, min(mx, c + rng.choice([-1, 1]) * (step ^ (1 << rng.randrange(bd)))))
+        elif aim < 0.54:                                     # a step across the edge of about blimit (2 |p0 - q0| + |p1 - q1| / 2)
+            c = rng.randint(0, mx); d = int(blimit * step / 2.5 * rng.uniform(0.4, 1.1)) * rng.choice([-1, 1])
+            line = [c] * 7 + [max(0, min(mx, c + d))] * 7
         dut.bit_depth.value = bd; dut.chroma.value = int(chroma); dut.filter_size.value = fsize
         dut.limit.value = limit; dut.blimit.value = blimit; dut.thresh.value = thresh
         dut.pix.value = sum(v << (PW * i) for i, v in enumerate(line))
@@ -52,10 +74,11 @@ async def lf_filt_vs_model(dut):
             dut.pix.value = rng.getrandbits(14 * PW); dut.filter_size.value = rng.choice([4, 8, 16])
             dut.limit.value = rng.randint(1, 63); dut.blimit.value = rng.randint(1, 193); dut.thresh.value = rng.randint(0, 3)
             await Timer(1, "ns")
-            dut.clk.value = 1                                # an edge without ce changes nothing
-            await Timer(1, "ns")
-            dut.clk.value = 0
-            await Timer(1, "ns")
+            for _ in range(rng.randrange(3)):                # an edge without ce changes nothing. None, one or two of them: a stage that
+                dut.clk.value = 1                            # turned a bit round at every edge would be right after each second one
+                await Timer(1, "ns")
+                dut.clk.value = 0
+                await Timer(1, "ns")
         out = int(dut.out.value); mod = int(dut.mod.value)
         got = list(line)
         for k in range(-6, 6):
@@ -75,6 +98,8 @@ async def lf_filt_vs_model(dut):
                             f"  in  {line}\n  rtl {got}\n  exp {exp}\n  mod {mod:012b} model took {took}")
         kind = took[0] if took else "none"
         kinds[kind] = kinds.get(kind, 0) + 1
+        want = {"none": 0, "narrow": 0x0F0, "narrow_hev": 0x060, "chroma6": 0x0F0, "luma8": 0x1F8, "luma14": 0xFFF}[kind]
+        assert mod == want, f"iter {it}: mod {mod:012b}, the model's filter {kind} changes {want:012b}"
     need = ["none", "narrow", "narrow_hev", "chroma6"] + ([] if chroma_only else ["luma8", "luma14"])
     assert all(kinds.get(k, 0) > 200 for k in need), kinds
     dut._log.info(f"OK: {kinds}")

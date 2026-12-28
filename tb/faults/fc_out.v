@@ -6,4 +6,4 @@
   assign see_wplane = wplane & {{2{we[1]}}, {2{we[0]}}};
   assign see_wx = wx & {{11{we[1]}}, {11{we[0]}}};
   assign see_wy = wy & {{11{we[1]}}, {11{we[0]}}};
-  assign see_wdata = wdata & {{48{we[1]}}, {48{we[0]}}};
+  assign see_wdata = wdata & {{40{we[1]}}, {40{we[0]}}};
