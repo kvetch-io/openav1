@@ -45,6 +45,12 @@ Not supported:
 
 ## Clock needed for 4K60
 
+> **Correction, 2026-12-28: the needs in this table, and "reached / needed" in the next section, are too good.** They spread hidden
+> frames evenly over the shown ones. Counted where the frames are, this version (32dbc94) needs **272 MHz** with 4 pictures of buffer
+> within 40 Mbit/s and 330 MHz over all test streams, so reached / needed is 1.50 and 1.23. The version of 2026-12-28 (7ef2451)
+> needs **242 MHz** and 263 MHz, and reaches 437 MHz: 1.81 and 1.66. Without a buffer it needs 726 MHz within 40 Mbit/s, with 2 pictures 363 MHz.
+> Table and rule: [4k60-budget.md](4k60-budget.md).
+
 From measured clocks. "Buffer" is how many pictures the decoder may run ahead of the display. The figure is the lowest
 clock at which no picture is late.
 

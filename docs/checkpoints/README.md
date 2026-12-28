@@ -9,6 +9,11 @@ scoreboard is therefore two clocks and a size, one row a commit in `chip.csv`, w
 python3 tools/chip_scoreboard.py --image u200-<tag>-<sha> --append docs/checkpoints/chip.csv
 ```
 
+> **Correction, 2026-12-28 (K60-286): the need and margin columns of every row so far are too good.** `tools/chip_buffer.py` spreads
+> hidden frames evenly over the shown ones; they are decoded in bunches, before the pictures they serve. Batch 34's row (7ef2451)
+> reads 120 and 119 MHz at k = 4 and a margin of 3.649; counted where the frames are, the two clips need 128 and 146 MHz and the margin
+> is 2.99. The other rows are recomputed in batch 35. Table and rule: [4k60-budget.md](../4k60-budget.md).
+
 It reads what main Claw's card run and one whole-decoder chip run left behind, and checks each before it uses it:
 
 - **need**: the chip clock each of the two hard clips (`4thTTlsnjFo`, `taras-YGehldC-PA`) needs so that no picture is

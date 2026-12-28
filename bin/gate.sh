@@ -182,7 +182,9 @@ echo "netlist: v_hold driven; constant-tied input pins of u_mc: $(awk '/^  mc_fi
 OPT=$VOPT J=$VJ ~/vgate/vgate_build.sh $BLK $G/$BLK.v $G/replay_dec_host9fc.sv $VTHR > $G/vg_build.out 2>&1
 grep -q BUILD_RC=0 ~/vgate/$BLK/build.log || { echo "verilator build failed: $(grep -m1 '%Error' ~/vgate/$BLK/build.log | cut -c1-160)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 echo "verilator build done $(date -u +%H:%M): $(grep -E '^real' ~/vgate/$BLK/build.log | tr '\n' ' ')" >> $L
-for T in $shards; do ( $HOME/ramq/bin/ramq run vreplay --name vr-$T -- bash -c 'set -o pipefail; ~/vgate/vgate_run.sh "$@" | tee /dev/stderr | grep -c ", 0 mismatches -> PASS" > /dev/null' _ $BLK $G ${T}_vec.hex +fminit=zero > run_$T.log 2>&1 ) & sleep 2; done
+# (both writers append: tee opens the log a second time, and without -a ramq's last line lands on the verdict, batch 34's gate 2026-12-28)
+for T in $shards; do : > run_$T.log; done
+for T in $shards; do ( $HOME/ramq/bin/ramq run vreplay --name vr-$T -- bash -c 'set -o pipefail; ~/vgate/vgate_run.sh "$@" | tee -a /dev/stderr | grep -c ", 0 mismatches -> PASS" > /dev/null' _ $BLK $G ${T}_vec.hex +fminit=zero >> run_$T.log 2>&1 ) & sleep 2; done
 wait
 echo "replays done $(date -u +%H:%M)" >> $L
 for T in $shards; do echo "$T: $(grep -E '^REPLAY|^wall' run_$T.log | tr '\n' ' ' | cut -c1-200)" >> $L; done
