@@ -383,7 +383,8 @@ def changed(ref, rest):
     rc = 0
     for r in runs:
         k = r.index("--") if "--" in r else len(r)
-        rc |= subprocess.run([sys.executable, __file__, *r[:k], *rest, *r[k:]], cwd=ROOT).returncode
+        tool = [] if r[0].endswith(".py") else [__file__]           # a block with a script of its own around this one (tools/recon_replay.py)
+        rc |= subprocess.run([sys.executable, *tool, *r[:k], *rest, *r[k:]], cwd=ROOT).returncode
     sys.exit(rc)
 
 
