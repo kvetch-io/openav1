@@ -13,10 +13,11 @@ blk_end() {     # however the script ends, by a signal too
   local rc=$? last ok
   case "$(tail -1 $L)" in BLK_GATE_DONE) ;; BLK_GATE_FAILED|BLK_GATE_ABORT) [ $rc != 0 ] || rc=1;; *) echo "ABORT: ended without a verdict (rc=$rc: a signal, or an error of the script itself)" >> $L; echo BLK_GATE_ABORT >> $L; [ $rc != 0 ] || rc=1;; esac
   ok=0; [ $rc = 0 ] && ok=1; last=$(tail -2 $L | tr "\n" " " | cut -c1-300)
-  echo "$(date -Is) blk-$blk rc=$rc $ok pass $((1 - ok)) fail $W $L: $last" >> ~/logs/gate-runs.log
+  echo "$(date -Is) blk-$blk rc=$rc $ok pass $((1 - ok)) fail pid=$$ $W $L: $last" >> ~/logs/gate-runs.log
   exit $rc
 }
 trap blk_end EXIT
+echo "$(date -Is) blk-$blk start pid=$$ $W $L" >> ~/logs/gate-runs.log      # SIGKILL and a power cut run no trap: bin/gate_lost.sh writes the result then
 abort() { echo "ABORT: $*" >> $L; echo BLK_GATE_ABORT >> $L; exit 1; }
 cd $W || abort "no worktree $W"
 source env.sh && source /opt/Xilinx/2025.2.1/Vivado/settings64.sh >/dev/null || abort "env.sh or Vivado's settings"

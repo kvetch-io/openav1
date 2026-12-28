@@ -13,6 +13,7 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 | `gate.sh` | the gate rung: the whole decoder's netlist under Verilator against eight recorded shards; its result, an abort too, is a line in `~/logs/gate-runs.log`, which the Pi's watcher reads |
 | `gate_record.sh <worktree> <gate dir> <build tag> <shard> <in> <out> [VAR=value ...]` | one recorded shard of the gate rung (gate.sh runs them side by side through `ramq`) |
 | `blk_gate.sh <block> <test env...>` | netlist replay of one block; its result goes to `~/logs/gate-runs.log` too |
+| `gate_lost.sh` | gives a gate that was killed outright (SIGKILL, power cut) its result line, `rc=lost`; the Pi's watcher runs it |
 | `ooc_synth.sh <top> <tag> <worktree>` | out-of-context synthesis of one module for the U200 part |
 | `image.sh <worktree> <tag> [--card u200\|u250] [--design decoder\|memtest] [--size 1080p\|4k] [--te N] [--tpe 1\|2] [--mhz N] [--ring N] [--strategy NAME]` | one image `<card>-<tag>-<commit>` (default the U200's decoder), through `ramq`, with its ticket and its line in `~/logs/u200-builds.log`, the one build log of every card |
 | `after_build.sh <name> <card>-<tag>-<commit>...` | waits for images, then measures each on its card; ends with a message when a build is gone without a result |

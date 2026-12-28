@@ -39,11 +39,12 @@ gate_end() {
   local rc=$? last ok st
   case "$(tail -1 $L)" in PF_GATE_DONE) ;; PF_GATE_FAILED|PF_GATE_ABORT) [ $rc != 0 ] || rc=1;; *) echo "ABORT: ended without a verdict (rc=$rc: a signal, or an error of the script itself)" >> $L; echo PF_GATE_ABORT >> $L; [ $rc != 0 ] || rc=1;; esac
   last=$(tail -2 $L | tr "\n" " " | cut -c1-300); ok=$(grep -cE "0 mismatches -> PASS" $L); st=Failed; [ $rc = 0 ] && st=Passed
-  echo "$(date -Is) gate-$PFTAG rc=$rc $ok pass $([ -n "$NSH" ] && echo $((NSH - ok)) || echo "?") fail $W $L: $last" >> ~/logs/gate-runs.log
+  echo "$(date -Is) gate-$PFTAG rc=$rc $ok pass $([ -n "$NSH" ] && echo $((NSH - ok)) || echo "?") fail pid=$$ $W $L: $last" >> ~/logs/gate-runs.log
   [ -z "$BLD" ] || $BIN/vk build-close "$BLD" $st "$ok of $NSH shards PASS; last lines: $(tail -3 $L | tr "\n" ";" | cut -c1-300)" > /dev/null
   exit $rc
 }
 trap gate_end EXIT
+echo "$(date -Is) gate-$PFTAG start pid=$$ $W $L" >> ~/logs/gate-runs.log      # SIGKILL and a power cut run no trap: bin/gate_lost.sh writes the result then
 G=${PFG:-~/gate/dec_host9fc}; SP=${PFSP:-q2}; PFM=${PFM:-fc1}; BLK=${BLK:-dec_host9fc}; VJ=${VJ:-40}; S=~/openav1-synth/dec_host-$PFM; mkdir -p $G
 # VOPT -O1 since WF-22 (Ossipago run 5 on the fl8 netlist, bdf5dc9; files in atium ~/fork/run5): the replay's time is spread
 # over the netlist in proportion to its code (no hot block to single out), so a whole-binary level is the lever. The five
