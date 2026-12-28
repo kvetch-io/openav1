@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tools/lint_all.sh [outdir]: Verilator --lint-only -Wall of dec_host in the configurations docs/warnings reads
-# (the card image and the defaults), every warning kind on. Prints the counts;
+# (the card image, the defaults, the image with the reference caches), every warning kind on. Prints the counts;
 # the logs go to outdir (default docs/warnings/lint, as .txt: *.log is ignored by git). Run from the repository root
 # after `source env.sh`.
 set -u
@@ -15,6 +15,7 @@ V=toolchain/oss-cad-suite/bin/verilator; [ -x $V ] || V=verilator      # the sui
 run() { $V --lint-only -Wall -Wno-fatal --top-module dec_host $2 -Irtl $L > $O/$1.txt 2>&1; echo "$1 rc=$? $(grep -oE "^%(Warning|Error)-?[A-Z_]*" $O/$1.txt | sort | uniq -c | tr -s " " | tr "\n" ";")"; }
 run dec_host-image "$IMG" &
 run dec_host-defaults "" &
+run dec_host-rcache "$IMG -GREF_CACHE=16" &      # the image with the reference caches, off in it (K60-281)
 wait
 # signals no configuration uses: dead RTL
 for f in $O/dec_host-*.txt; do grep -E "Signal is not used|Signal is not driven, nor used" $f | sed -E "s/^%Warning-UNUSEDSIGNAL: //; s/:[0-9]+: /: /" | sort -u > $f.dead; done
