@@ -75,7 +75,9 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | cdf_gather | 200 | new | 177 | 4 | 0 | 19 | 0 | 5 min |
 | cdf_pick | 200 | new | 164 | 4 | 2 | 30 | 0 | 3 min |
 | ev_store | 300 | 291 of 300 | 294 | 5 | 0 | 1 | 0 | 2 min |
-| all | 7094 | | 6488 | 361 | 26 | 141 | 78 | 281 min |
+| tile_fetch | 398 | 349 of 398 | 372 | 22 | 0 | 1 | 3 | 38 min |
+| rf_axi_mux | 299 | 276 of 299 | 290 | 3 | 0 | 6 | 0 | 5 min |
+| all | 7791 | | 7150 | 386 | 26 | 148 | 81 | 324 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
 "Before" is the bench as it was on 2026-12-26 with an earlier draw of faults for some blocks, so compare it roughly; for pic_flush it is the bench in batch 32.
@@ -141,6 +143,15 @@ picture, but that is a reading and no proof.
 - **cdef_row's visible one**: a bit of a term that is 32 or more (line 42). Aimed pictures have not hit it.
 - **One bit among a thousand**: coef_rd has a flag for each of 1,024 positions, and half a minute of blocks does not
   use each flag in every way. A larger `COEF_TRIALS` finds more. The flags are all made by one line of RTL.
+- **tile_fetch** (K60-121): the first run on the final registers missed 7 visible faults. Reading them, and then the 16 a second run left
+  unproven, gave the bench its test `corners`, a tile of 128 KB (`TF_LONG=1`) and the checks for room, turns, asking in time and nothing after an error.
+  Twelve of the 16 are caught now (rerun alone; the other 382 stand from the run before, whose bench did the same rows with fewer checks). Four are left,
+  harmless by reading, not proven: `lane_en` in `a_none` (a lane without a tile is not armed, and only an armed lane asks or ends), the reset
+  value of `dead` (every start clears it), `m_lq` in the clock of a start, and the buffer's read word while nothing is read (both are used
+  only in the clock after a read). `--map-mem 32`: with the arrays of pointers kept as memories, Yosys' SMT2 writer sees a loop
+  from one lane's pointer through the choice of the lane to another's.
+- **rf_axi_mux** (K60-121; its bench existed and was in no nightly suite): the bench did not ask for an address to be taken as soon as there is room, never had
+  one burst alone, and left nine address bits at 0. Of the six unseen, three need an answer nobody asked for and one 126 bursts owed at once (64 is the limit): by reading.
 - **ibc_valid's unseen** are as good as proven: the block has one register stage, so four clocks from any input show all it can do.
 
 ## Narrowed arithmetic

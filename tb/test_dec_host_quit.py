@@ -459,8 +459,8 @@ async def err_after_start(dut):
 @cocotb.test()
 async def err_twice(dut):
     """The same error in two frames without a soft reset between: ERR shows it for each. An inter feature reconstruction does
-    not have (bit 3, its register deposited; no legal stream has one), a byte written with a partial strobe and a FIFO that
-    overflows (bit 10, through the bus). An access before the START belongs to the frame that starts, and to that one only."""
+    not have (bit 3, its register deposited; no legal stream has one), and a tile register written by a part of a word (bit 10,
+    through the bus). An access before the START belongs to the frame that starts, and to that one only."""
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     ax = AxiLite(dut, dut.clk)
     for p in ("m_axi_", "m_rf_axi_", "m_rf2_axi_"):
@@ -479,20 +479,15 @@ async def err_twice(dut):
         await ClockCycles(dut.clk, 6)
         e, st, fst = await ax.read(HR.R_ERR), await ax.read(HR.R_STATUS), await ax.read(HR.R_FS_STATUS)
         got.append((what, e == want))
-        dut._log.info(f"{what}: ERR 0x{e:x}, due 0x{want:x}; STATUS bit 2 {st >> 2 & 1}, bit 14 {st >> 14 & 1}, FS_STATUS bit 8 {fst >> 8 & 1}")
+        dut._log.info(f"{what}: ERR 0x{e:x}, due 0x{want:x}; STATUS bit 2 {st >> 2 & 1}; FS_STATUS bit 8 {fst >> 8 & 1}")
 
     async def feature():
         dut.u_dec.u_rc.mc_unsup.value = 1
 
     async def strobe():
-        await ax.write(HR.R_DATA4, 0x1234, strb=3)
-
-    async def overflow():
-        n = (await ax.read(HR.R_STATUS)) >> 16
-        for _ in range(n + 3):                                # (one more word may be on its way to the engine, which takes none)
-            await ax.write(HR.R_DATA4, 0)
+        await ax.write(HR.R_TILE_RD + 8, 0x1234, strb=3)
     start = lambda: ax.write(HR.R_START, HR.START_FRAME)
-    for name, bit, make in (("feature", 0x8, feature), ("strobe", 0x400, strobe), ("overflow", 0x400, overflow)):
+    for name, bit, make in (("feature", 0x8, feature), ("strobe", 0x400, strobe)):
         await fresh()
         for k in range(3):
             await start(); await look(f"{name}, frame {k} started", 0)

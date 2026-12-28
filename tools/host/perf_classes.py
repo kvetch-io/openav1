@@ -7,7 +7,7 @@ them. Written 2026-11-29 after nine days of tuning against a 4K clip whose media
 fps says nothing about which regime it measures. Read this table for every clip before using it as a scoreboard, and
 before ranking a design lever from one of its frames.
 
-Columns: frames, share of the clip's tile time, tile ms and host push ms a frame, block-FSM clocks a frame, then
+Columns: frames, share of the clip's tile time, tile ms a frame, block-FSM clocks a frame, then
 shares of those clocks: the transform FSM at work (not R_IDLE, not R_MIW), R_MIW, B_MC_FETCH, the outside holds
 (frame-state writer, fb2 ring), no block record with the MC pipeline empty, a transform block waiting for prediction.
 The shares overlap (they are separate counters, not a partition).
@@ -30,7 +30,7 @@ def main():
     miss = [c for c in need if c not in r[0]]
     if miss:
         sys.exit(f"perf_classes: {args.recon} lacks {miss}")
-    size = [int(x["bytes"]) for x in p]; tile = [float(x["tile_ms"]) for x in p]; push = [float(x["push_ms"]) for x in p]
+    size = [int(x["bytes"]) for x in p]; tile = [float(x["tile_ms"]) for x in p]
     bclk = [sum(int(v) for k, v in x.items() if k.startswith("B_")) for x in r]
     n = len(p); total = sum(tile)
     print(f"{args.perf}: {n} frames, {sum(size):,} bytes, mean {sum(size) // n:,}, median {sorted(size)[n // 2]:,}; "
@@ -42,7 +42,7 @@ def main():
           f"worst {ms[worst]:.1f} ({p[worst]['tag']}, {size[worst]:,} bytes); over 16.7 ms: {sum(x > 16.7 for x in ms)} of {n}, over 33.3 ms: {sum(x > 33.3 for x in ms)}, "
           f"over 100 ms: {sum(x > 100 for x in ms)}")
     edges = [0] + [int(e) for e in args.bins.split(",")] + [10 ** 12]
-    print(f"{'class':>14} {'frames':>6} {'time %':>6} {'tile ms':>8} {'push ms':>8} {'clocks':>10} {'fps':>5} | {'tx work':>7} {'R_MIW':>6} {'MC fetch':>8} "
+    print(f"{'class':>14} {'frames':>6} {'time %':>6} {'tile ms':>8} {'clocks':>10} {'fps':>5} | {'tx work':>7} {'R_MIW':>6} {'MC fetch':>8} "
           f"{'fs hold':>7} {'fb2 hold':>8} {'no blk':>6} {'tx waits':>8}")
     for lo, hi in zip(edges, edges[1:]):
         idx = [i for i in range(n) if lo <= size[i] < hi]
@@ -52,7 +52,7 @@ def main():
         col = lambda c: 100.0 * sum(int(r[i][c]) for i in idx) / clk
         work = 100.0 - col("R_IDLE") - col("R_MIW")
         name = f"< {hi:,}" if lo == 0 else (f">= {lo:,}" if hi == 10 ** 12 else f"{lo:,}-{hi:,}")
-        print(f"{name:>14} {m:>6} {100 * sum(tile[i] for i in idx) / total:>6.1f} {sum(tile[i] for i in idx) / m:>8.1f} {sum(push[i] for i in idx) / m:>8.1f} "
+        print(f"{name:>14} {m:>6} {100 * sum(tile[i] for i in idx) / total:>6.1f} {sum(tile[i] for i in idx) / m:>8.1f} "
               f"{clk // m:>10,} {args.clock * 1e6 * m / clk:>5.1f} | {work:>7.1f} {col('R_MIW'):>6.1f} {col('B_MC_FETCH'):>8.1f} {col('H_frame_state'):>7.1f} "
               f"{col('H_fb2_ring'):>8.1f} {col('M_idle_pipeline_empty'):>6.1f} {col('W_tx_waits_prediction'):>8.1f}")
 

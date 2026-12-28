@@ -69,7 +69,8 @@ given beside the tile's.
 | NocturneDance 5 (bit-exact) | 3,769,681 | 2,999,825 | 769,856 (20.4 %) | 470,408 |
 | NocturneDance-4x2 5 (bit-exact) | 2,930,874 | 2,900,586 | 30,288 (1.0 %) | 121,684 |
 
-**Is `P_late` the clocks lost?** The bench stops feeding for a while each time so many bytes are in (`TS_PUSH_GAP`).
+**Is `P_late` the clocks lost?** Measured when the host still pushed the bytes: the bench stopped feeding for a while each time so many were in. (Since K60-121 the decoder
+reads them from DRAM; `dec_host_byteslow` makes that memory slow, `TS_TILE_LAT`, and asks for a least count, `TS_LATE_MIN`.)
 
 | frame | gaps | clocks lost | `P_late` counted | apart |
 |---|---|---:|---:|---:|
@@ -129,16 +130,11 @@ The clocks in work states move by 20,317 at most, the holds by 0, and a key fram
 differs between runs. Not seen directly yet; `P_late` on the card will show it. Frame 0 alone carries 87 % of
 that clip's scatter on 6009c0a (later frames move by 0.1 to 0.3 %); NocturneDance and TimeLapse frame 0 scatter by 12 k to 246 k.
 
-**Why it can happen.** A lane's FIFO holds 4 KB. For several columns the host feeds them from a Python loop
-(`HostDecoder.run_tile_row`): at most 1 KB a lane and round, each with one register read and one write. The FIFO is all the lead
-the host can have, so any pause longer than 4 KB of tile lasts (MINECRAFT 5: about 240,000 clocks, 2.7 ms at 90 MHz; a heavy key frame
-far less) starves an engine.
+**Why it could happen**, until batch 33. A lane's FIFO held 4 KB. For several columns the host fed them from a Python loop
+(`HostDecoder.run_tile_row`): at most 1 KB a lane and round, each with one register read and one write. The FIFO was all the lead
+the host could have, so any pause longer than 4 KB of tile lasts (MINECRAFT 5: about 240,000 clocks, 2.7 ms at 90 MHz; a heavy key frame
+far less) starved an engine.
 
-**What the host could do** (not built; none of it changes the chip):
+**Since K60-121** the decoder reads the bytes itself, 256 of them ahead a lane ([tile-bytes.md](tile-bytes.md)). The host's loop is gone.
 
-- The round-robin loop in C, beside `hl_push` in `tools/host/hostlib.c`: some 40 lines there and 15 in `tb/host_regs.py`. It takes Python's
-  cost and its garbage collector out of the loop. It does not help when the process itself is put aside.
-- The feeding process on a core of its own with real-time priority: a few lines in `decode.py`, needs rights on the machine.
-- More lead needs the image: a deeper FIFO (`FIFO_LW`, block RAM on the card) or tile bytes read from the card's memory.
-
-Until then compare runs and images by `clean`, not by `T_tile_busy`.
+On images of batch 33 and older compare runs and images by `clean`, not by `T_tile_busy`.
