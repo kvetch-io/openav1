@@ -5,13 +5,12 @@
 #
 # Without stream names: the streams a four-column image refused ("outside the image's limits") in an earlier card table,
 # --table, default ~/ctc/card-a1-b2690.txt (u200-b2690-17b163d, 2026-12-24: 16 streams, the *-8x4.ivf of ~/ctc/ivf,
-# 3840x2160, 60 frames each). The 197 others were run by ~/ctc/ctc-card.sh; the lines written here have its format, so
-# ~/ctc/ctc-need2.py reads them.
+# 3840x2160, 60 frames each). The 197 others were run by ~/ctc/ctc-card.sh; the lines written here have its format.
 #
 #   --dry-run   touches no card: makes each stream's reference with dav1d, checks its size against the shown pictures,
 #               reads the tile columns, and checks the disk; run it before the image lands
 #   --host      tools/ and tb/ to drive the card with, instead of those of the image's own commit (a test's stub)
-#   --out       default ~/ctc/8col-<image>: table.txt, need.txt, head_start.txt / .csv, perf/recon_<stream>.csv, perf/perf_<stream>.csv, log/
+#   --out       default ~/ctc/8col-<image>: table.txt, need.txt / .csv, perf/recon_<stream>.csv, perf/perf_<stream>.csv, log/
 # A reference (0.7 to 1.5 GB) is made just before its stream and deleted after it. A run that was stopped goes on where
 # it was: streams with a bit-exact line in table.txt are not run again, others are.
 # Last line of table.txt: CTC8_DONE <n> of <n> bit-exact, or CTC8_ABORT <why>. Exit status 0 only when all are bit-exact.
@@ -89,14 +88,12 @@ P
   rm -f "$ref"
 done
 if [ $dry = 1 ]; then echo "CTC8_DRY $good of $N ready $(date -Is)" | tee -a "$T"; [ $good = $N ]; exit; fi
-# the kernel's word on the driver during the run, and the clock each stream needs at its own frame rate
+# the kernel's word on the driver during the run, and the clock each stream needs at its own frame rate (K60-286)
 k=$(journalctl -k --since "@$t_run" --no-pager 2>&1 | grep -iE "xdma|BUG|mce|hardware error" | tail -3)
 echo "# kernel log since the start, xdma / BUG / mce lines: ${k:-none}" >> "$T"
 # (the last line of a stream counts: a stream run twice has two)
 tac "$T" | awk '!/^#/ && !/^CTC8/ && !seen[$1]++' | tac > "$out/last.txt"
-[ -f ~/ctc/ctc-need2.py ] && CTCPERF=$out/perf python ~/ctc/ctc-need2.py "$out/last.txt" "$(dirname "${ivfs[0]}")" > "$out/need.txt" 2>&1
-# the share of its time each clip needs so that no picture is late, with 0, 1 and 2 pictures of head start (K60-286)
-python "$W/tools/head_start.py" "$out/perf" "${ivfs[@]}" --csv "$out/head_start.csv" > "$out/head_start.txt" 2>&1 || echo "# head_start.py failed: $out/head_start.txt" | tee -a "$T"
-grep -E "^(inside|over all|not read)" "$out/head_start.txt" | sed 's/^/# /' | tee -a "$T"
+python "$W/tools/head_start.py" "$out/perf" "${ivfs[@]}" --table "$out/last.txt" --all --csv "$out/need.csv" > "$out/need.txt" 2>&1 || echo "# head_start.py failed: $out/need.txt" | tee -a "$T"
+grep -E "^(inside|over all|worst at|not counted)" "$out/need.txt" | sed 's/^/# /' | tee -a "$T"
 echo "CTC8_DONE $good of $N bit-exact $(date -Is)" | tee -a "$T"
 [ $good = $N ]

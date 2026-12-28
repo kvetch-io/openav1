@@ -7,13 +7,13 @@ per-block census of the stream (tools/mc_census.py) (K60-175, docs/mc-floor.md).
                       the model's counters of today's design against the card's, frame by frame
   mc_whatif.py whatif <prefix>... [--eta F] [--frames-csv FILE] [--cand NAME,...] [--frames LIST]
                       each candidate's chain clocks (see ESTIMATE below) per frame of the clip, and its saving
-                      against today; --frames-csv: clip, frame, candidate, stage_clocks rows for
-                      tools/chip_buffer.py --stage (stage_clocks = eta x chain clocks). Superseded by `events`:
+                      against today; --frames-csv: clip, frame, candidate, stage_clocks rows
+                      (stage_clocks = eta x chain clocks). Superseded by `events`:
                       the chain sum over-predicted the one change that was measured (HW8) by 2.5 times
   mc_whatif.py events <prefix>... --recon-csv-dir DIR --image TAG [--cand NAME,...] [--set k=v,...] [--frames-csv FILE]
                       the event model (EVENT MODEL below) of every frame: today's design against the card's frame
                       clocks (the validation), then each candidate; --frames-csv: clip, frame, candidate,
-                      stage_clocks (= the model's frame clocks) for tools/chip_buffer.py --stage
+                      stage_clocks (= the model's frame clocks)
 
 <prefix> ends in the clip name: the card csv is recon_<clip>_<image>.csv.
 

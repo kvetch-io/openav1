@@ -1,7 +1,7 @@
 # 4K60 budget: the clock the clips need against the clock the RTL reaches (standing figures of 2026-12-25, image u250-k8b29m90-32dbc94)
 
-> **Correction, 2026-12-28 (K60-286): every "need" and "margin" in this document is too good.** `tools/chip_buffer.py` spreads
-> the hidden frames evenly over the shown ones. In truth the hidden frames of a clip's first group are all decoded before its second
+> **Correction, 2026-12-28 (K60-286): the "needs" and "margins" in the text below are too good, except where it says otherwise.** They
+> were made with a rule that spread the hidden frames evenly over the shown ones (`tools/chip_buffer.py`, removed). In truth the hidden frames of a clip's first group are all decoded before its second
 > picture can be shown. With each frame's clocks counted where the stream has it, the test set needs, in MHz:
 >
 > | pictures of head start, k | 0 | 1 | 2 | 3 | 4 | 8 |
@@ -16,12 +16,17 @@
 > | 32dbc94, the image of the text below: within 40 Mbit/s | 815 | 543 | 407 | 326 | 272 | 166 |
 > | 32dbc94, all 165 | 990 | 660 | 495 | 396 | 330 | 198 |
 >
+> The UVG clips in full length (300 or 600 pictures, 48 encodes, 50 or 60 pictures a second, image u250-b33-30984c4,
+> `~/ctc/uvg-whole-u250-b33-30984c4`): within 40 Mbit/s (30 encodes) 21 are late at 330 MHz without a head start, one with one picture, none
+> with two; the worst needs 209 MHz at k = 4 (ShakeNDry-aom-hi-sb64, 38.1 Mbit/s). Over all 48: 39, 15 and 4 late, worst 364 MHz
+> (FlowerKids-aom-hi-sb64, 45.0 Mbit/s, 50 pictures a second). The old rule, with every clip at 60, said 157 and 271.
+>
 > The worst stream within 40 Mbit/s is TimeLapse-aom-ra-1t (14.6 Mbit/s) up to k = 4. Margin (reach / need at k = 4), batch 34 with its reach
-> of 437 MHz: **1.81** within 40 Mbit/s, 1.66 over all, 2.99 on the two YouTube clips. For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
+> of 437 MHz: **1.81** within 40 Mbit/s, 1.66 over all, 3.00 on the two YouTube clips. For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
 > where the text below has 2.30, 2.00 and 3.005.
 > A head start of k means that picture p is due (1 + k + p) picture times after the decoder starts. The clocks are `T_tile_busy` less
 > `P_late` (32dbc94 has no `P_late`), without the host's gap between frames; the even-spread row has the gap in. On the same clocks
-> it would read 173 at k = 4. The tools change in batch 35.
+> it would read 173 at k = 4. The tools count this way since batch 35, and `docs/checkpoints/chip.csv` is recomputed.
 
 The goal is 4K at 60 pictures a second on the chip this RTL describes (2026-12-04). The FPGA card is the test bench:
 it runs whole clips bit-exact and counts the clocks every frame takes. This document says what the budget is, where
@@ -33,14 +38,11 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
 ## The budget: two numbers and their ratio
 
 - **Need**: the chip clock at which no picture of a clip is late, when the display starts k pictures after the
-  decoder (`tools/chip_buffer.py`). A frame's clocks are the card's counters; the decoder runs flat out; coded frame
-  i must be done by (i + 1 + k) x T. With k = 0 the need is the worst frame x 60; with a large k it is the mean frame
-  x 60.
-  This spreads the hidden frames evenly over the shown ones, which is kind to the start of a clip: the first group's hidden
-  frames are all decoded before its second picture. `tools/head_start.py` places them where they are, counts the frame
-  buffers, and prints the share of the time needed at 330 MHz; `bin/ctc_card.sh` writes it for every card run
-  (`head_start.txt`). On image u250-b34-7ef2451, 154 clips inside 40 Mbit/s: 70 late at k = 0, 16 at k = 1, one at k = 2
-  (TimeLapse-aom-ra-1t, 1.10), none at k = 3 (0.88) or k = 4 (0.73, or 241 MHz, where the even spread says 178).
+  decoder: output picture p is due (1 + k + p) picture times after the decoder starts (`tools/head_start.py`; its docstring has
+  the whole rule). A frame's clocks are the card's counters; the decoder runs flat out as long as a frame buffer is free. Hidden frames
+  cost their clocks where they are decoded, so the first group of a clip, whose hidden frames all come before its second
+  picture, sets most needs at small k; with a large k it is the mean frame x 60. 10 + k frame buffers are enough for any stream.
+  `bin/ctc_card.sh` prints the needs after every card run (`need.txt`).
 - **Reach**: the clock the whole decoder closes at in a process (`bin/chip_synth.sh decoder`, read by
   `tools/chip_scoreboard.py`).
 - **Margin** = reach / need at k = 4. Proposed target (K60-28, 2026-12-05): 30 % to spare after layout.

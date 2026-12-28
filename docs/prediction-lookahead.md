@@ -1,5 +1,7 @@
 # Prediction lookahead: more than two blocks in flight (K60-208, under K60-94)
 
+> The clock needs in this note (MHz at k pictures of head start) predate the corrected rule of 2026-12-28 (K60-286) and are too low; clocks a frame are not affected.
+
 > **Built since (2026-12-25).** On main, and the default is `NBQ = 4`; the status below is of 2026-12-19.
 
 Status 2026-12-19: steps 1 to 4 of "The change" are built on branch `k60-208` behind the parameter `NBQ` (default 2:

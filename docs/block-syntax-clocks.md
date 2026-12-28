@@ -1,5 +1,7 @@
 # The block FSM's clocks (K60-211)
 
+> The clock needs in this note (MHz at k pictures of head start) predate the corrected rule of 2026-12-28 (K60-286) and are too low; clocks a frame are not affected.
+
 Why: on the 4K60 need table of 33712dc the highest rows are MINECRAFT screen content (360 MHz without intra block
 copy, `~/ctc/ctc-need2.py`), and there syntax is 36 % of the time. On frame 27 of `MINECRAFT-aom-screen-noibc`
 reconstruction never holds the tile engine, so what the engine spends by itself is what the frame costs it.

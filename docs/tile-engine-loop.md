@@ -1,5 +1,7 @@
 # The tile engine's idle clocks (K60-41, K60-231)
 
+> The clock needs in this note (MHz at k pictures of head start) predate the corrected rule of 2026-12-28 (K60-286) and are too low; clocks a frame are not affected.
+
 Two rounds. K60-41 is the first part; the second round, on the same clip, is under "Round two" at the end.
 
 Why: MINECRAFT screen content sets the chip's required clock (4.64 M clocks a frame on the card), and there the frame

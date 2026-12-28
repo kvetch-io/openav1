@@ -1,34 +1,56 @@
 #!/usr/bin/env python3
-"""head_start.py <perf dir> <stream.ivf | directory of streams>... [--mhz 330] [--pool 12] [--head 0,1,2] [--cap 40] [--all] [--csv FILE]
+"""head_start.py <perf dir> <stream.ivf | directory of streams>... [--table FILE] [--mhz 330] [--pool N] [--cap 40] [--all] [--csv FILE]
 head_start.py --selftest
 
-How much of its time the decoder needs so that no picture is late, per clip, by the display's head start (K60-286).
-1.00 = just in time at --mhz (330 MHz = 5.5 M clocks a frame at 60 pictures a second); more is late, and the figure times
---mhz is the clock that would do. The clip's own frame rate is the IVF header's.
+The one rule for the clock a clip needs so that no picture is late (K60-286; chip_scoreboard.py and chip_budget.py use its
+functions). It replaced chip_buffer.py, which spread the hidden frames evenly over the shown ones and so found too little.
+Printed per clip: the share of its time the decoder needs at --mhz with a head start of 0, 1 and 2 pictures (330 MHz = 5.5 M
+clocks a frame at 60 pictures a second; over 1.00: pictures late), and the clock in MHz that would just do for 0, 2, 4 and 8.
+The clip's own frame rate is the IVF header's.
 
   Head start k: the display shows output picture p (0, 1, ...) from (1 + k + p) picture periods after the decoder starts on
       the first frame, and until the next one. k = 0 is no buffering: the first frame has one period. k is a TIME, not
       a count of finished pictures: how many are finished when the display starts depends on the hidden frames.
   Hidden frames (show_frame = 0) cost their clocks where they are decoded and are due when a later show_existing_frame
-      puts them out; a picture put out twice is due the first time. They are NOT spread evenly over the shown ones, as
-      tools/chip_buffer.py and need.txt do.
+      puts them out; a picture put out twice is due the first time.
   Frame buffers (--pool): a frame takes one from its first clock until no reference slot holds it and its last showing is
       over; a frame that finds none free waits. The pool holds the 8 references, the frame being decoded, the picture
-      on the display and the finished ones waiting: 10 + k is enough for any stream, 12 (tools/host/decode.py's default)
-      for k = 2. Nothing in the RTL counts buffers: they are DRAM addresses the host gives.
+      on the display and the finished ones waiting: 10 + k is enough for any stream. Default: the larger of 12
+      (tools/host/decode.py's) and 10 + k. Nothing in the RTL counts buffers: they are DRAM addresses the host gives.
   Clocks of a frame: T_tile_busy - P_late of <perf dir>/recon_<stream>.csv (docs/pace-counters.md): without the host's gap
-      between frames, and without the frame's start and the last rows' way to DRAM.
-  loop: the worst figure, at the largest head start listed, when the clip is played twice without a break: a key frame in
-      the middle of a stream, where the decoder is only as far ahead as the pool let it get.
-  pool: the smallest pool that is in time at a head start of 1 (- : none is, up to 32).
-Only the late clips and those above 0.80 at a head start of 1 are printed, and the worst; --all prints every clip."""
+      between frames, and without the frame's start and the last rows' way to DRAM. A file without P_late (images before
+      u250-b33) is read as if no byte came late, one without T_tile_busy by the block FSM's clocks, gap included.
+  loop: the share at a head start of 2 when the clip is played twice without a break: a key frame in the middle of a
+      stream, where the decoder is only as far ahead as the pool let it get.
+--table: a card run's lines (bin/ctc_card.sh's last.txt); streams that are not bit-exact there are listed and left out.
+Printed are the clips late or above 0.80 at a head start of 1 and the one with the largest need at 4; --all prints every one."""
 import argparse
 import csv
 import glob
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def stream(path):
+    """(the clip's script, coded frames, shown pictures, frame rate of the IVF header, bytes)"""
+    sys.path.insert(0, os.path.join(ROOT, 'tb'))
+    import obu_parser
+    data = open(path, 'rb').read()
+    d = obu_parser.Decoder(); d.feed_ivf(data)
+    ops, shown = script(d.frame_headers), d.shown_frames()
+    if [s for _, _, s in ops if s is not None] != shown:
+        raise ValueError(f'{path}: the order of the shown pictures differs from obu_parser.py')
+    return ops, len(d.frames), len(shown), int.from_bytes(data[16:20], 'little') / int.from_bytes(data[20:24], 'little'), len(data)
+
+
+def frame_clocks(rows):
+    """each coded frame's clocks from the rows of a recon csv (the docstring's "Clocks of a frame")"""
+    if 'T_tile_busy' in rows[0]:
+        return [int(r['T_tile_busy']) - int(r.get('P_late') or 0) for r in rows]
+    return [sum(int(v) for k, v in r.items() if k.startswith('B_')) for r in rows]
 
 
 def script(headers):
@@ -53,33 +75,38 @@ def twice(ops, clocks):
     return ops + [(None if c is None else c + n, fl, None if s is None else s + n) for c, fl, s in ops], clocks * 2
 
 
-def in_time(ops, clocks, period, k, pool, scale):
-    """True when every output picture is finished by its time, with frame clocks times scale."""
+def late(ops, clocks, period, k, pool, scale):
+    """The last frame decoded before the first picture that is late, with frame clocks times scale; None: none is late."""
     last, p = {}, 0                                  # when each frame's last showing ends
     for _, _, s in ops:
         if s is not None:
             p += 1
             last[s] = (1 + k + p) * period
-    t, p, slots, held = 0.0, 0, [None] * 8, set()
+    t, p, slots, held, at = 0.0, 0, [None] * 8, set(), 0
     for c, flags, s in ops:
         if c is not None:
             busy = set(slots)
             ends = sorted(last.get(f, 0.0) for f in held if f not in busy and last.get(f, 0.0) > t)
             fixed = len(busy - {None})
             if fixed >= pool:
-                return False                         # the references alone fill the pool
+                return c                             # the references alone fill the pool
             over = fixed + len(ends) - (pool - 1)    # so many showings must end before a buffer is free
             if over > 0:
                 t = ends[over - 1]
             held = {f for f in held if f in busy or last.get(f, 0.0) > t} | {c}
             t += clocks[c] * scale
+            at = c
         f = c if c is not None else s
         slots = [f if flags >> i & 1 else x for i, x in enumerate(slots)]
         if s is not None:
             if t > (1 + k + p) * period * (1 + 1e-9):
-                return False
+                return at
             p += 1
-    return True
+    return None
+
+
+def in_time(*a):
+    return late(*a) is None
 
 
 def need(ops, clocks, period, k, pool):
@@ -95,6 +122,17 @@ def need(ops, clocks, period, k, pool):
         m = (lo + hi) / 2
         lo, hi = (m, hi) if in_time(ops, clocks, period, k, pool, m) else (lo, m)
     return 1 / hi
+
+
+def need_mhz(ops, clocks, fps, k, pool=None):
+    """The clock in MHz at which no picture is late."""
+    return need(ops, clocks, 1e6 / fps, k, pool or max(12, 10 + k))
+
+
+def setter(ops, clocks, fps, k, pool=None):
+    """The coded frame that sets the need: with a clock a little lower, the first late picture waits for it."""
+    pool = pool or max(12, 10 + k)
+    return late(ops, clocks, 1e6 / fps, k, pool, 1.001 / need(ops, clocks, 1e6 / fps, k, pool))
 
 
 def selftest():
@@ -126,8 +164,21 @@ def selftest():
     t('fewer buffers than references: never', float(need(plain, c, MF, 0, 1) == float('inf')), 1.0)
     o2, c2 = twice(one, [8.25] + [1.0] * 5)
     t('played twice, head start 1, 3 buffers: the second key frame has the time of one picture kept', need(o2, c2, MF, 1, 3), .75)
+    # a stream of the repository: frames 1 and 2 are hidden, frame 2 is put out after frame 4 (picture 3), 1 never
+    ops, coded, shown, _, _ = stream(os.path.join(ROOT, 'streams/inter/mf_tall_8bit.ivf'))
+    ok = [(c, s) for c, _, s in ops] == [(0, 0), (1, None), (2, None), (3, 3), (4, 4), (None, 2)] + [(i, i) for i in range(5, 9)]
+    bad += not (ok and (coded, shown) == (9, 8))
+    print(f"{'ok   ' if ok else 'WRONG'} mf_tall_8bit.ivf: {coded} coded, {shown} shown, frames 1 and 2 hidden, 2 shown after 4")
+    c = [2.0, 6.0, 3.0, 1.0] + [1.0] * 5
+    t('its picture 1 waits for frames 0 to 3, 12 M clocks in two periods of a 60th', need_mhz(ops, [x * 1e6 for x in c], 60, 0), 360)
+    t('with a head start of 2, in four', need_mhz(ops, [x * 1e6 for x in c], 60, 2), 180)
+    t('and frame 3 sets it', setter(ops, [x * 1e6 for x in c], 60, 2), 3)
+    r = [{'T_tile_busy': '10', 'P_late': '3', 'B_IDLE': '20', 'B_WR': '1'}, {'T_tile_busy': '5', 'P_late': '0', 'B_IDLE': '9', 'B_WR': '0'}]
+    t('clocks of a counter row', frame_clocks(r)[0], 7)
+    t('without P_late', frame_clocks([{'T_tile_busy': '10', 'B_IDLE': '20'}])[0], 10)
+    t('without T_tile_busy', frame_clocks([{'B_IDLE': '20', 'B_WR': '1'}])[0], 21)
     if not bad:
-        print('OK: {head_start: 10 cases}')
+        print('OK: {head_start: 17 cases}')
     return bad
 
 
@@ -135,58 +186,61 @@ def main():
     if '--selftest' in sys.argv:
         sys.exit(1 if selftest() else 0)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('perf'); ap.add_argument('streams', nargs='+')
-    ap.add_argument('--mhz', type=float, default=330); ap.add_argument('--pool', type=int, default=12)
-    ap.add_argument('--head', default='0,1,2'); ap.add_argument('--cap', type=float, default=40)
+    ap.add_argument('perf'); ap.add_argument('streams', nargs='+'); ap.add_argument('--table')
+    ap.add_argument('--mhz', type=float, default=330); ap.add_argument('--pool', type=int)
+    ap.add_argument('--cap', type=float, default=40)
     ap.add_argument('--all', action='store_true'); ap.add_argument('--csv')
     a = ap.parse_args()
-    sys.path.insert(0, os.path.join(ROOT, 'tb'))
-    import obu_parser
-    ks = [int(x) for x in a.head.split(',')]
-    ivf = {}
+    shares, clocks = (0, 1, 2), (0, 2, 4, 8)
+    ivf, left, rows = {}, [], []
     for s in a.streams:
         for f in ([s] if s.endswith('.ivf') else glob.glob(s + '/*.ivf')):
             ivf.setdefault(os.path.basename(f)[:-4], f)
-    rows, left = [], []
+    exact = None
+    if a.table:
+        exact = set()
+        for line in open(a.table):
+            m = re.search(r'^(\S+) .*identical (\d+) other 0 of \d+ coded frames, (\d+) shown', line)
+            if m and m.group(2) == m.group(3):
+                exact.add(m.group(1))
+            elif line.strip() and not line.startswith(('#', 'CTC')):
+                left.append('not bit-exact: ' + line.split()[0])
     for f in sorted(glob.glob(a.perf + '/recon_*.csv')):
         n = os.path.basename(f)[6:-4]
+        if exact is not None and n not in exact:
+            continue
         r = list(csv.DictReader(open(f)))
-        if n not in ivf or not r or 'P_late' not in r[0]:
-            left.append(n); continue
-        data = open(ivf[n], 'rb').read()
-        d = obu_parser.Decoder(); d.feed_ivf(data)
-        ops = script(d.frame_headers)
-        if [s for _, _, s in ops if s is not None] != d.shown_frames() or len(r) != len(d.frames):
-            left.append(f'{n} ({len(r)} counted frames, {len(d.frames)} in the stream)'); continue
-        fps = int.from_bytes(data[16:20], 'little') / int.from_bytes(data[20:24], 'little')
-        c = [int(x['T_tile_busy']) - int(x['P_late']) for x in r]
-        period, shown = a.mhz * 1e6 / fps, len(d.shown_frames())
-        v = [need(ops, c, period, k, a.pool) for k in ks]
-        lp = need(*twice(ops, c), period, ks[-1], a.pool)
-        pool = next((p for p in range(9, 33) if in_time(ops, c, period, 1, p, 1.0)), None)
-        rows.append((n, fps, len(data) * 8 * fps / shown / 1e6, len(c), shown, max(c) / 1e6, v, lp, pool))
-    at1 = ks.index(1) if 1 in ks else -1
-    rows.sort(key=lambda x: -x[6][at1])
-    head = ' '.join(f'{"k=" + str(k):>6}' for k in ks)
-    print(f'share of the time needed at {a.mhz:g} MHz, {a.pool} frame buffers, by head start k (tools/head_start.py; over 1.00: pictures late)')
-    print(f'{"stream":30} {"fps":>5} Mbit/s coded shown worst M {head}   loop pool')
-    pr = lambda x: f'{x[0]:30} {x[1]:5.4g} {x[2]:6.1f} {x[3]:5} {x[4]:5} {x[5]:7.2f} ' + ' '.join(f'{u:6.2f}' for u in x[6]) + \
-        f' {x[7]:6.2f} {x[8] or "-":>4}' + (f'  >{a.cap:g}' if x[2] > a.cap else '')
+        if n not in ivf or not r:
+            left.append(f"{n} ({'no stream' if r else 'no counters'})"); continue
+        ops, coded, shown, fps, size = stream(ivf[n])
+        if len(r) != coded:
+            left.append(f'{n} ({len(r)} counted frames, {coded} in the stream)'); continue
+        c = frame_clocks(r)
+        v = [need_mhz(ops, c, fps, k, a.pool) / a.mhz for k in shares]
+        q = [need_mhz(ops, c, fps, k, a.pool) for k in clocks]
+        lp = need_mhz(*twice(ops, c), fps, 2, a.pool) / a.mhz
+        rows.append((n, fps, size * 8 * fps / shown / 1e6, coded, shown, sum(c) / len(c) / 1e6, max(c) / 1e6, v, lp, q))
+    k4 = clocks.index(4)
+    rows.sort(key=lambda x: -x[9][k4])
+    print(f'share of the time needed at {a.mhz:g} MHz by head start k (over 1.00: pictures late), and the MHz at which none is late (tools/head_start.py)')
+    print(f'{"stream":30} {"fps":>5} Mbit/s coded shown mean M worst M ' + ' '.join(f'{"k=" + str(k):>5}' for k in shares) + '  loop | MHz ' + ' '.join(f'{"k=" + str(k):>4}' for k in clocks))
     for i, x in enumerate(rows):
-        if a.all or i == 0 or x[6][at1] > .8:
-            print(pr(x))
+        if a.all or i == 0 or x[7][1] > .8:
+            print(f'{x[0]:30} {x[1]:5.4g} {x[2]:6.1f} {x[3]:5} {x[4]:5} {x[5]:6.2f} {x[6]:7.2f} ' + ' '.join(f'{u:5.2f}' for u in x[7]) + f' {x[8]:5.2f} |     ' +
+                  ' '.join(f'{u:4.0f}' for u in x[9]) + (f'  >{a.cap:g}' if x[2] > a.cap else ''))
     for what, sel in ((f'inside {a.cap:g} Mbit/s', [x for x in rows if x[2] <= a.cap]), ('over all', rows)):
-        for j, k in enumerate(ks):
-            if sel:
-                w = max(sel, key=lambda x: x[6][j])
-                print(f'{what}, head start {k}: {sum(x[6][j] > 1 for x in sel)} of {len(sel)} clips late; worst {w[6][j]:.2f} {w[0]} ({w[2]:.1f} Mbit/s, {w[1]:g} fps)')
+        if sel:
+            for j, k in enumerate(shares):
+                w = max(sel, key=lambda x: x[7][j])
+                print(f'{what}, head start {k}: {sum(x[7][j] > 1 for x in sel)} of {len(sel)} clips late at {a.mhz:g} MHz; worst {w[7][j]:.2f} {w[0]} ({w[2]:.1f} Mbit/s, {w[1]:.4g} fps)')
+            print(f'worst at k=4 {what}: {sel[0][9][k4]:.0f} MHz {sel[0][0]} ({sel[0][2]:.1f} Mbit/s)')
     if left:
-        print(f'not read: {len(left)}: ' + ', '.join(left[:6]))
+        print(f'not counted: {len(left)}: ' + ', '.join(left[:6]))
     if a.csv:
         with open(a.csv, 'w') as o:
-            o.write('stream,fps,mbit_s,coded,shown,worst_mclk,' + ','.join(f'k{k}' for k in ks) + ',loop,pool\n')
+            o.write('stream,fps,mbit_s,coded,shown,mean_mclk,worst_mclk,' + ','.join(f'share_k{k}' for k in shares) + ',share_loop_k2,' + ','.join(f'mhz_k{k}' for k in clocks) + '\n')
             for x in rows:
-                o.write(','.join(map(str, [x[0], x[1], round(x[2], 2), *x[3:5], round(x[5], 3), *(round(u, 4) for u in x[6]), round(x[7], 4), x[8] or ''])) + '\n')
+                o.write(','.join(map(str, [x[0], round(x[1], 3), round(x[2], 2), *x[3:5], round(x[5], 3), round(x[6], 3), *(round(u, 4) for u in x[7]), round(x[8], 4), *(round(u, 1) for u in x[9])])) + '\n')
 
 
 if __name__ == '__main__':

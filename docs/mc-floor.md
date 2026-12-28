@@ -209,6 +209,8 @@ Clocks are the event model's, per frame over the whole clip, each row's saving m
 (`bin/chip_synth.sh`, block level); "est." is an estimate from the measured size of the blocks involved, not a
 synthesis.
 
+> The MHz needs in this table are from before the rule was corrected on 2026-12-28 (K60-286): hidden frames were spread evenly, so they are too low. Kept as history; the rule now is `tools/head_start.py`.
+
 | candidate | on top of | clocks saved a frame, 4thTT / taras | MHz after, k=8 / avg, 4thTT; taras | gates | clocks a frame per gate | block clock | state |
 |---|---|---:|---|---:|---:|---|---|
 | trim, y only | today | 46,429 / 52,442 | 286 / 277; 257 / 255 | | | | built (part of trim) |
