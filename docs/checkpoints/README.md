@@ -27,6 +27,9 @@ It reads what main Claw's card run and one whole-decoder chip run left behind, a
   select, a clk2x register that loads at the clk-aligned edge only, and was given half a period. From WF-84
   to K60-284 (`synth/chip/fm_edge_flops.py`, gone with the clock) such paths had the whole one; no `reach_mhz` so far was set by them.
 - **size**: NAND2-equivalents of logic, flip-flops, SRAM and ROM macro bits (`tools/chip_figures.py`'s total).
+- **clock_gates** (last column): `yes` where the chip run clocks its flip-flops through gates, which the flow does since batch 35 (K60-283,
+  [chip-power.md](../chip-power.md)). A gate replaces a multiplexer a bit: the decoder of batch 34 has 6.500 M NAND2 equivalents without
+  them, with batch 35's enables and gates 6.054. **Compare sizes only between rows of one kind.**
 - **margin_k4**: reach / the larger need at k = 4. Above 1 the RTL before layout is fast enough for both clips with
   four pictures of buffer; the target Claw proposed to Jonah (not confirmed by him) is 30 % to spare after layout.
 - **tpe** (last column): the tile columns an engine takes in turn in the *chip run*. All rows up to 32dbc94 are 1. The

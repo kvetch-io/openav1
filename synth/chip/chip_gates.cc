@@ -1,4 +1,4 @@
-// chip_gates: a yosys pass for the chip measurement (bin/chip_synth.sh --clock-gates). yosys' own `clockgate` makes one
+// chip_gates: a yosys pass for the chip measurement (bin/chip_synth.sh). yosys' own `clockgate` makes one
 // clock-gating cell for all flip-flops of an enable, however many (itx_unr: up to 592). A gate of that size does not
 // exist: the pass splits each into gates of at most -max flip-flops, the bits in the order of their names, so that a
 // word stays together (the placement would do better; it is not known here). Every gate drives its flip-flops directly.
