@@ -4,6 +4,10 @@
 //   events         EVQ_DEPTH entries of {kind, payload}: a transform record (tx_rec_t), a superblock start's row and
 //                  column, or nothing more for a block record
 //   block records  BRQ_DEPTH entries of blk_rec_t, one for each event of kind 1, in the same order
+// A block record comes in two halves (K60-264, docs/chip-wires.md): blk_info with the first, the second in the clock after, each into
+// a memory of its own at the same address. The event goes in with the first, and so does the count that tx_ack goes by
+// (br_count); the record can be read when the second is in. So a record that finds the store empty is offered a clock
+// later than its event could be. Two records are never in neighbouring clocks (tile_syntax; checked here).
 // The oldest event is offered to rec_fifo (out_*), which stays the 32-entry window reconstruction scans: the kind,
 // the block parity, the superblock row bit and the taken flags are made there as the event enters the window, so the
 // early block take and the superblock clear see what they saw before.
@@ -24,7 +28,7 @@ module ev_store
     input  logic        sb_start,
     input  logic [MIW-1:0] sb_r, sb_c,
     input  logic        blk_info,
-    input  blk_rec_t    blk_rec,
+    input  logic [BREC_H-1:0] blk_half,
     input  logic        tx_done,
     input  tx_rec_t     tx_rec,
     output logic        tx_ack,
@@ -40,17 +44,19 @@ module ev_store
     output logic [$clog2(BRQ_DEPTH):0] br_count    // records in the block memory
 );
     localparam int EAW = $clog2(EVQ_DEPTH), BAW = $clog2(BRQ_DEPTH);
-    localparam int TXW = $bits(tx_rec_t), BW = $bits(blk_rec_t);
+    localparam int TXW = $bits(tx_rec_t);
     localparam int PW = (TXW > 2 * MIW) ? TXW : 2 * MIW;      // payload: a transform record or {sb_r, sb_c}
     logic            push;
     logic [1:0]      push_kind;
     logic [PW-1:0]   push_pl;
     logic [EAW-1:0]  ewp, erp;
     logic [BAW-1:0]  bwp, brp;
+    logic            b_due;                                   // the second half of the last record comes in this clock
+    logic [BAW-1:0]  bwp_d;                                   // to this address
     logic            e_ov, b_ov;                              // the memory's output register holds the oldest entry
     logic            e_fetch, b_fetch, take;
     logic [PW+1:0]   e_q;
-    logic [BW-1:0]   b_q;
+    logic [BREC_W-1:0] b_q;
     assign tx_ack = tx_done && (ev_count < (EAW + 1)'(EVQ_DEPTH - 2)) && (br_count != (BAW + 1)'(BRQ_DEPTH));
     assign push = sb_start || blk_info || tx_ack;
     assign push_kind = sb_start ? 2'd2 : blk_info ? 2'd1 : 2'd0;
@@ -63,8 +69,10 @@ module ev_store
     // are registers), and the two pointers are equal only when a memory is empty (no fetch) or full (no push).
     sram_1r1w #(.DW(PW + 2), .AW(EAW), .BLOCK(1'b1), .COLLIDE(1'b0)) u_ev (
         .clk, .we(push && !flush), .wa(ewp), .wd({push_kind, push_pl}), .re(e_fetch), .ra(erp), .rd(e_q));
-    sram_1r1w #(.DW(BW), .AW(BAW), .BLOCK(1'b1), .COLLIDE(1'b0)) u_br (
-        .clk, .we(blk_info && !flush), .wa(bwp), .wd(BW'(blk_rec)), .re(b_fetch), .ra(brp), .rd(b_q));
+    sram_1r1w #(.DW(BREC_H), .AW(BAW), .BLOCK(1'b1), .COLLIDE(1'b0)) u_br0 (
+        .clk, .we(blk_info && !flush), .wa(bwp), .wd(blk_half), .re(b_fetch), .ra(brp), .rd(b_q[BREC_W-1 -: BREC_H]));
+    sram_1r1w #(.DW(BREC_W - BREC_H), .AW(BAW), .BLOCK(1'b1), .COLLIDE(1'b0)) u_br1 (
+        .clk, .we(b_due && !flush), .wa(bwp_d), .wd(blk_half[BREC_W-BREC_H-1:0]), .re(b_fetch), .ra(brp), .rd(b_q[BREC_W-BREC_H-1:0]));
     // the output: each memory's read register is its head, refilled in the clock it is taken (one event a clock while
     // rec_fifo takes them); a block record's event waits for the record's own read
     assign out_kind  = e_q[PW+1:PW];
@@ -75,9 +83,10 @@ module ev_store
     assign out_valid = e_ov && (out_kind != 2'd1 || b_ov);
     assign take      = out_valid && out_ready;
     assign e_fetch   = (ev_count != '0) && (!e_ov || take);
-    assign b_fetch   = (br_count != '0) && (!b_ov || (take && out_kind == 2'd1));
+    assign b_fetch   = (br_count != (BAW + 1)'(b_due)) && (!b_ov || (take && out_kind == 2'd1));
     assign any       = e_ov || (ev_count != '0);
     always_ff @(posedge clk) begin
+        b_due <= blk_info && !rst && !flush; bwp_d <= bwp;
         if (rst || flush) begin
             ewp <= '0; erp <= '0; ev_count <= '0; e_ov <= 1'b0;
             bwp <= '0; brp <= '0; br_count <= '0; b_ov <= 1'b0;
@@ -97,6 +106,7 @@ module ev_store
         $fatal(1, "ev_store: EVQ_DEPTH %0d / BRQ_DEPTH %0d: powers of two, at least 8 / 2", EVQ_DEPTH, BRQ_DEPTH);
     always_ff @(posedge clk) if (!rst && !flush) begin
         if ((sb_start && blk_info) || (sb_start && tx_ack) || (blk_info && tx_ack)) $fatal(1, "ev_store %m: two pushes in one clock");
+        if (blk_info && b_due) $fatal(1, "ev_store %m: a block record in the clock of the last one's second half");
         if (push && ev_count == (EAW + 1)'(EVQ_DEPTH)) $fatal(1, "ev_store %m: push into a full event memory");
         if (blk_info && br_count == (BAW + 1)'(BRQ_DEPTH)) $fatal(1, "ev_store %m: block record into a full block memory");
     end

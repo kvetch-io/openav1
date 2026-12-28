@@ -7,7 +7,7 @@
 // and the row range [3, h + 3) is the unit's own rows. Clamping is the same: the region is clamped lane by lane.
 //
 // Request: list, plane geometry (base, stride, last column / row index of the plane), the unit's integer position
-// (x0, y0: may lie outside the picture) and size (w, h <= 64). The region is rows [y0 - 3, y0 + h + 4) and columns
+// (x0, y0: may lie outside the picture) and size (w <= 64, h <= 65: a warped strip's patch has up to 72 rows). The region is rows [y0 - 3, y0 + h + 4) and columns
 // [x0 - 3, x0 - 3 + 4 (ngrp + 2)), ngrp = ceil(w / 4) (mc_filt reads whole 4-sample words up to word ngrp + 1), with
 // 7.11.3.4's clamping = edge replication: a row outside the picture is the nearest picture row, a column outside the
 // nearest column. Per row: the clamped column range [cx_lo, cx_hi] is read as 64-byte INCR bursts (<= 16 beats, never
@@ -89,7 +89,7 @@ module ref_fetch
     input  logic signed [16:0] req_x0,          // unit position, integer samples (unscaled: startX >> 10)
     input  logic signed [16:0] req_y0,
     input  logic [6:0]    req_w,                // 2 .. 64
-    input  logic [6:0]    req_h,
+    input  logic [6:0]    req_h,                // 2 .. 65
     input  logic [6:0]    req_r_lo,             // patch rows [r_lo, r_hi) to produce; r_hi = 0: all h + 7 rows
     input  logic [6:0]    req_r_hi,
     input  logic          req_trim_x,           // the region starts at column x0 and is ngrp words wide (mc_filt trim[0]); else x0 - 3 and ngrp + 2

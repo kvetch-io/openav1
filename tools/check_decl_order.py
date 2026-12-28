@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Report module-scope identifiers used before their declaration line (Vivado turns such uses into implicit
 1-bit nets, with only a warning: [Synth 8-6901] / [Synth 8-8895]; Verilator accepted them silently until 5.055).
-Usage: tools/check_decl_order.py rtl/*.sv   (exit 1 if anything is reported)"""
-import re, sys
+Usage: tools/check_decl_order.py rtl/*.sv   (exit 1 if anything is reported,
+2 without a file or with one that is not there: a call that checks nothing is not a clean one)"""
+import os, re, sys
 decl_re = re.compile(r'^\s*(?:\(\*[^)]*\*\)\s*)?(?:logic|wire|reg|bit|int|integer|[A-Za-z_]\w*_t)\b(?:\s+(?:signed|unsigned))?\s*((?:\[[^\]]*\]\s*)*)([^;=]*?)(?:=[^;]*)?;')
 typedef_re = re.compile(r'\}\s*(\w+)\s*;')     # end of a typedef enum/struct: "} name_t;"
 enum_start = re.compile(r'^\s*typedef\s+enum')
+missing = [p for p in sys.argv[1:] if not os.path.isfile(p)]
+if missing or not sys.argv[1:]:
+    print("check_decl_order: " + (f"no such file: {' '.join(missing)}" if missing else "no files given, nothing checked (usage: tools/check_decl_order.py rtl/*.sv)"), file=sys.stderr)
+    sys.exit(2)
 bad = 0
 for path in sys.argv[1:]:
     text = open(path).read()

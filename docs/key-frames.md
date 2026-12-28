@@ -411,12 +411,15 @@ The unit bench overwrites the set at random from the first possible clock.
 
 | rule | why the planted fault changes nothing |
 |---|---|
-| 1, B looks while flags are written | the loader's own marking takes fewer clocks than the edges of the same block, so it is over before the next look; the assertion watches it |
-| 3, search passes a superblock start | a start is followed by a block record, never by a transform event, so the second place behind a start holds none |
-| 4, the search is not cleared at a tile start | the queue is emptied by the same signal, the search finds nothing one clock later |
-| 12, block copy | a block copy's prediction lands only after every block before it is written; until then its slot is not ready |
-| 13, slot not ready | see above, the order of the queue |
-| 14, head loaded beside an inter-intra prediction | the head is then a transform event of the inter block itself |
+| 1, B looks while flags are written | the loader's own marking (a clock a row of 4 samples) takes fewer clocks than the edges of the same block (a clock a left sample and more), so it is over before the next look; the assertion watches it |
+| 3, search passes a superblock start | a start is followed by a block record, never by a transform event, so the place behind a start holds none |
+| 4, the search is not cleared at a tile start | an engine starts a tile with its queue empty (events left there would be lost), so nothing is offered in that clock; asserted in rec_fifo |
+| 12, block copy | a block copy starts only with reconstruction idle and no other block's transform event pending; until it has landed its slot is not ready, and then no loaded block is at the head or in work |
+| 13, slot not ready | every block has a transform event, a skipped one too (nnz 0), and each take sets t_ld anew. So between a block in work that went through the loader and the block looked at lies no inter block: nothing is still to land, and what the loader reads of the record is written at its take |
+| 14, head loaded beside an inter-intra prediction | the head is then an event of the inter block itself (it has one even when skipped), which the loader does not take |
+
+These reasons were read again on the final RTL: neither the early release of an edge set (rd_end) nor a look in the clock of a take (which needs a loaded
+head, ld_u != 0) touches them.
 
 **Limits** for l and t together: +50 kNAND2 (recon_top stands at 2,209), the whole block SAME in tools/chip_check.py, and by part (worse of two
 numberings, before wires): recon_top's own logic and ipred each at most 2.25 ns, a path between two parts counted for both; a part more than 0.10 ns

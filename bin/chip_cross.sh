@@ -10,7 +10,8 @@ top=${CR_TOP:-$(awk 'NR == 1 { for (i = 1; i < NF; i++) if ($i == "top") print $
 nl=netlist_rd.v; [ -f "$run/netlist_rt.v" ] && nl=netlist_rt.v
 cells=$(ls "$run"/lib/*.lib | head -1); clibs=; for f in "$run"/lib/*.lib; do clibs="$clibs /r/lib/$(basename "$f")"; done
 SRAM_LIKE=$cells python3 "$root/synth/chip/sram_lib.py" "$run/mems.tsv" "$cut/macros.lib" "$model" 0.05
-docker run --rm --user "$(id -u):$(id -g)" -v "$run:/r:ro" -v "$cut:/w" -v "$root/synth/chip/floor:/s:ro" -e STA_LIBS="$clibs /w/macros.lib" \
+source "$root/bin/dock.sh"
+dock -v "$run:/r:ro" -v "$cut:/w" -v "$root/synth/chip/floor:/s:ro" -e STA_LIBS="$clibs /w/macros.lib" \
   -e STA_NETLIST=/r/$nl -e STA_TOP="$top" -e STA_PERIOD=1.0 -e STA_EDGE_FLOPS=/r/clk2x_edge_flops.txt -e CR_PINS=/w/pins.tsv -e CR_OUT=/w/cross.tsv \
-  ghcr.io/librelane/librelane:3.0.14 sta -no_init -exit /s/cross.tcl > "$cut/cross.log" 2>&1 || { tail -5 "$cut/cross.log" >&2; exit 1; }
+  -- sta -no_init -exit /s/cross.tcl > "$cut/cross.log" 2>&1 || { tail -5 "$cut/cross.log" >&2; exit 1; }
 tail -1 "$cut/cross.log"

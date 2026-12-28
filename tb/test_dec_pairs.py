@@ -80,12 +80,7 @@ async def run_tile_row(dut, tiles, pairing, tag, stats, rows, need, name):
     dut.eng_mask.value, dut.col_start.value, dut.col_end.value = mask, cs, ce
     if hasattr(dut, "lane_order"):
         dut.lane_order.value = order
-    for i, row in enumerate(rows):
-        dut.def_we.value = 1
-        dut.def_addr.value = M.RTL_ROW[i]
-        dut.def_data.value = row
-        await RisingEdge(dut.clk)
-    dut.def_we.value = 0
+    await TD.drive_rows(dut, rows)
     dut.tile_start.value = 1
     await RisingEdge(dut.clk)
     await Timer(1, "ns")
@@ -108,16 +103,7 @@ async def run_tile_row(dut, tiles, pairing, tag, stats, rows, need, name):
         if not hasattr(dec, "want_cdf"):
             dec.want_cdf = M.rows_of(dec.cdf)
         dut.rb_sel.value = lane_of[c]
-        dut.rb_en.value = 1
-        bad = []
-        for i in range(M.ROWS):
-            dut.rb_addr.value = M.RTL_ROW[i]
-            await RisingEdge(dut.clk)
-            await ReadOnly()
-            if int(dut.rb_data.value) != dec.want_cdf[i]:
-                bad.append(i)
-            await Timer(1, "ns")
-        dut.rb_en.value = 0
+        bad = [i for i, v in enumerate(await TT.read_rows(dut)) if v != dec.want_cdf[i]]
         assert not bad, f"{tag}: column {c} on lane {lane_of[c]}: {len(bad)} CDF rows are not the tile's, first {bad[:8]}"
         stats["cdfs"] += 1
     ho = {k: int(getattr(dut.u_ts, k).value) for k in ("ho_n", "ho_wait", "ho_max", "ho_ready", "ho_ready_max")} if hasattr(dut.u_ts, "ho_n") else {}
@@ -167,7 +153,7 @@ def sources():
 
 async def start(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    for s in ("in_valid", "in_eos", "in_data", "def_we", "rb_en", "rb_addr", "rb_sel", "tile_start", "hdr", "ihdr", "rh", "lh", "ch", "eng_mask", "col_start", "col_end", "lane_order",
+    for s in ("in_valid", "in_eos", "in_data", "def_we", "def_grp", "rb_grp", "rb_en", "rb_addr", "rb_sel", "tile_start", "hdr", "ihdr", "rh", "lh", "ch", "eng_mask", "col_start", "col_end", "lane_order",
               "frame_start", "n_tile_cols", "h_buf", "fl_re", "h_plane", "h_x", "h_y", "mf_we", "sp_we", "flush_done", "ld_start",
               "ref_slot", "ref_planes", "ref_dims", "ref_scales", "ref_fmt16", "ref_pk10", "cur_pk10"):
         if hasattr(dut, s):

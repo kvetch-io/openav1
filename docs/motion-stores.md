@@ -108,7 +108,7 @@ as registers.
 
 ## 3. Bits before and after
 
-Standing 4K configuration (`bin/batch.sh standing`): FBX = FBY = 12, 4 engines, one tile column an engine. That gives 64 rows x
+Standing 4K configuration when this was written (`bin/batch.sh standing` has two tile columns an engine since 2026-12-27): FBX = FBY = 12, 4 engines, one tile column an engine. That gives 64 rows x
 1024 columns for `mv_mem` and 32 x 512 positions for `mf_band`.
 
 | | one engine, now | one engine, after | four engines, now | four engines, after |

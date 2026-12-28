@@ -24,6 +24,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 |---|---|---|
 | [filter-chain.md](filter-chain.md) | the in-loop filters as one stream, stage by stage | current in its first section; the rest is the proposal and build log |
 | [filter-chain-gates.md](filter-chain-gates.md) | where the filters' gates are, and what was taken out | record |
+| [sgr-rate.md](sgr-rate.md) | self-guided restoration at rate: what it costs today, three engines, the one to build | design |
 | [frame-state.md](frame-state.md) | how CDFs, motion vectors and segment maps stay on the card | record; its section 7 is the present state |
 | [motion-field-band.md](motion-field-band.md) | the motion field as a band | record |
 | [segment-map-band.md](segment-map-band.md) | the segment map as a band | record |
@@ -60,6 +61,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 |---|---|---|
 | [chip-figures.md](chip-figures.md) | the first synthesis (143 MHz, 21.9 million gates), and the method | figures are history; the method is current |
 | [chip-clock.md](chip-clock.md) | the three longest paths, shortened | record |
+| [chip-wires.md](chip-wires.md) | CDF rows and block records over fewer wires | current |
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |
 | [chip-layout.md](chip-layout.md) | single blocks placed | record of 9a5a3ff; the only layout figures there are |

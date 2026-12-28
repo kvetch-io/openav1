@@ -14,13 +14,15 @@
 #                                      board, linked to the changes named); refuses while a nightly of next is running
 #   batch.sh stop-nightly "<why>"      stop the running nightly of next and close its build ticket as Void (to restart a
 #                                      batch that grew; the reason goes on the ticket). Ends the nightly's own processes
-#                                      only: images, the gate and syntheses of the same worktree run on
-#   batch.sh images <tag> [CHG-n,..] [--mhz N]
-#                                      the image u200-<tag>90-<commit> with the standing image's options (STANDING
-#                                      below), through bin/image.sh; not held for the nightly. One image, at 90 MHz:
+#                                      only: images, the gate and syntheses of the same worktree run on.
+#                                      Removes the build directories that were being compiled
+#   batch.sh images <tag> [CHG-n,..] [--card u200|u250] [--tpe 1|2] [--mhz N]
+#                                      the image <card>-<tag><mhz>-<commit> with the standing image's options (STANDING
+#                                      below: the U250's), through bin/image.sh; not held for the nightly. One image, at 90 MHz:
 #                                      the card is the test bench and the figure read from it is clocks per frame,
 #                                      which does not depend on its clock (WF-50; the 80 + 90 pair until 2026-12-07).
-#                                      --mhz 80 builds the other one, for a commit whose 90 MHz image did not meet
+#                                      --mhz 80 builds the other one, for a commit whose 90 MHz image did not meet.
+#                                      Prints the configuration line of the decoder it builds
 #   batch.sh standing                  print the standing image's build.sh options (STANDING below; bin/gate.sh reads them)
 #   batch.sh land                      main := next (fast-forward; the push is the Pi's), only when the nightly of next's commit reads
 #                                      DONE rc=0 with no FAIL line
@@ -31,7 +33,8 @@ USER=${USER:-$(id -un)}                                          # cron does not
 R=$HOME/openav1; N=$HOME/openav1-wt-next; here=$(cd "$(dirname "$0")" && pwd)
 # the standing image's options: the one copy. bin/gate.sh reads them (batch.sh standing) and builds its decoder with the
 # same feature parameters (build.sh --print names them), so the gate replays what the card runs (WF-45)
-STANDING="--size 4k --te 4 --ring 16 --hw8 2 --rch2 1 --pk10 1 --itxu 1 --strategy Performance_Explore"      # u200-k4b790-5de5f28 (2026-12-04)
+# (WF-99, 2026-12-27: the U250 with two tile columns an engine, as every image since u250-k8b29m90-32dbc94 was, by hand; until then the U200's)
+STANDING="--card u250 --size 4k --te 4 --tpe 2 --ring 16 --hw8 2 --rch2 1 --pk10 1 --itxu 1 --mhz 90 --strategy Performance_Explore"
 h() { git -C "$N" rev-parse --short HEAD; }
 nlog() { echo "$N/logs/nightly-next-$(h).txt"; }
 # the shells of the nightly of next: nightly_run.sh on next's worktree, and tools/nightly.sh next-* running in it. Judged by
@@ -109,24 +112,31 @@ case "$verb" in
                 [ -z "$l" ] || ps -o pid=,stat= -p "$l" | awk '$2 !~ /^Z/ {print $1}'; }      # those still alive
     echo "ending $(members | wc -l) process(es) of nightly $tag: $([ -n "$sids" ] && echo "session$sids" || echo "the tree below its shells")"
     for x in $tops; do kill -TERM "$x" 2>/dev/null; done             # the shells first: they start no further suite
-    sleep 1; for x in $(members); do kill -TERM "$x" 2>/dev/null; done
+    sleep 1
+    # the build directories a compiler, make or Verilator of the nightly is working in: ended there it leaves half-written files, and the
+    # next run of the suite failed on them ("PCH files were found, but they were invalid", k244f, 2026-12-25). They are removed below
+    half=$(for x in $(members); do case "$(cat /proc/$x/comm 2>/dev/null)" in cc1plus|g++|c++|as|ld|ld.*|collect2|ccache|make|verilator*) readlink "/proc/$x/cwd";; esac; done | grep -oE "^$N/build/[^/]+" | sort -u)
+    for x in $(members); do kill -TERM "$x" 2>/dev/null; done
     for i in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(members)" ] || break; sleep 1; done
     for x in $(members); do kill -KILL "$x" 2>/dev/null; done; sleep 1
     echo "stopped nightly $tag at ${p:-0} PASS ${f:-0} FAIL; processes left: $(members | wc -l)"
+    for x in $half; do rm -rf "$x" && echo "removed ${x#"$N"/}: it was being compiled"; done
     b=$(cat "$N/logs/nightly-$tag.bld" 2>/dev/null || true)          # written by bin/nightly_run.sh when it opens the ticket
     if [ -n "$b" ]; then "$here/vk" build-close "$b" Void "stopped at ${p:-0} PASS ${f:-0} FAIL: $why" && echo "$b closed as Void"
     else echo "batch.sh: could not find the build ticket 'nightly $tag': close it as Void by hand ($why)"; fi;;
   images)
-    tag=${1:?image tag, e.g. k4wf}; shift; chg=; mhz=90
+    tag=${1:?image tag, e.g. k4wf}; shift; chg=; opts=$STANDING
     while [ $# -gt 0 ]; do case $1 in
-      --mhz) mhz=${2:?--mhz N}; shift 2;;
+      --card|--tpe|--mhz) opts=$(sed -E "s/$1 [^ ]+/$1 ${2:?a value for $1}/" <<< "$opts"); shift 2;;
       -*) echo "batch.sh images: unknown option $1" >&2; exit 2;;
       *) chg=$1; shift;;
     esac; done
+    mhz=$(sed -E 's/.*--mhz ([^ ]+).*/\1/' <<< "$opts"); card=$(sed -E 's/.*--card ([^ ]+).*/\1/' <<< "$opts")
     case $mhz in 80|90) ;; *) echo "batch.sh images: --mhz is 90 (the default) or 80, not $mhz" >&2; exit 2;; esac
-    ( CHG="$chg" exec setsid nohup "$here/image.sh" "$N" "$tag$mhz" $STANDING --mhz $mhz ) > ~/logs/image-launch-$tag$mhz.out 2>&1 < /dev/null &
+    cfg=$("$N/fpga/u200/build.sh" --print $opts) || exit 2          # checks the values too
+    ( CHG="$chg" exec setsid nohup "$here/image.sh" "$N" "$tag$mhz" $opts ) > ~/logs/image-launch-$tag$mhz.out 2>&1 < /dev/null &
     sleep 20
-    echo "launched u200-${tag}${mhz}-$(h) ($STANDING --mhz $mhz); its line will be in ~/logs/u200-builds.log"
+    echo "launched $card-$tag$mhz-$(h): $cfg; its line will be in ~/logs/u200-builds.log"
     bash -lc "ramq ps" | grep -- "-$(h)" | cut -c1-100;;
   standing) echo "$STANDING";;
   land)

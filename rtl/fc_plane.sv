@@ -6,7 +6,7 @@
 //   lf_on = 0   : no edge is applied (7.14.1: both luma levels 0, or the chroma plane's level 0)
 //   cdef_on = 0 : every block has "no cdef_idx" (enable_cdef = 0, CodedLossless or allow_intrabc)
 //   restoration: off when the plane's FrameRestorationType is NONE (hdr.lr_type)
-// Between CDEF and restoration sits a FIFO of lines: restoration takes a self-guided line in about 30 clocks, and
+// Between CDEF and restoration sits a FIFO of lines: restoration takes a self-guided line in 4 to 7 clocks, and
 // CDEF's output cannot wait line by line, so CDEF starts a block column only when the FIFO has room for all of it.
 // Super-resolution (7.16) is two sr_stream in front of restoration (CDEF's lines, the boundary lines); what leaves
 // the plane is then in the upscaled picture's columns.

@@ -15,3 +15,15 @@ mf_band.sv: mf_band --depth 8
 edge_line.sv: edge_line -n 200
 cdef_row.sv: cdef_row -n 200
 lf_filt.sv: lf_filt -n 200 -- LFF_PIPE=1
+lr_sgr_ab.sv: lr_sgr_ab -n 300 --solve-limit 600
+lr_sgr_f.sv: lr_stream --block lr_sgr_f -n 300 --depth 12 -- LS_EDGE=1 LS_TYPES=s LS_ITERS=16 LS_SEED=11
+lr_sgr_eng.sv: lr_stream --block lr_sgr_eng -n 400 --depth 12 -- LS_TYPES=nwsss LS_ITERS=16 LS_SEED=21
+cfl.sv: cfl -n 200 --depth 10
+ipred.sv ipred_sel.sv: ipred -n 200 --keep state --depth 8
+mc_filt.sv: mc_filt -n 200 --keep hst --keep vst --depth 8 -- HW8=2
+itx2d.sv itx_row.sv: itx2d -n 200 --only itx2d.sv --only itx_row.sv --depth 6 -- ITX_UNROLL=1
+itx_unr.sv: itx_unr -n 200 --depth 12
+cdf_save.sv: cdf_wires_tb_top test_cdf_wires --block cdf_save -n 300 --depth 14 -- CW_ROUNDS=1
+cdf_gather.sv: cdf_wires_tb_top test_cdf_wires --block cdf_gather -n 200 --depth 6 -- CW_ROUNDS=2
+cdf_pick.sv: cdf_wires_tb_top test_cdf_wires --block cdf_pick -n 200 --depth 5 -- CW_ROUNDS=1
+ev_store.sv: ev_store -n 300 --depth 8

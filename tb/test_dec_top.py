@@ -135,16 +135,20 @@ def perf_report(dut, tag, stats, cycles):
             dut._log.info(f"{tag}: syntax {label}-FSM cycles (total {tot}) " + ", ".join(f"{n} {v} ({100 * v // tot}%)" for n, v in top if v))
         perf_report._perf_prev_syn = cur_s
 
+async def drive_rows(dut, rows):
+    """The frame's default CDF rows, 64 bits a clock (tile_engines def_*)."""
+    for i, row in enumerate(rows):
+        for g, d in M.row_groups(i, row):
+            dut.def_we.value, dut.def_addr.value, dut.def_grp.value, dut.def_data.value = 1, M.RTL_ROW[i], g, d
+            await RisingEdge(dut.clk)
+    dut.def_we.value = 0
+
+
 async def run_tile(dut, th, dec, data, tag, stats, debug, frame_parity=0, rows=None):
     """rows: the tile's starting CDF rows (an inter frame's inherited CDFs); default: the defaults for base_q_idx."""
     dut.hdr.value = TT.pack(TT.HDR_FIELDS, TT.hdr_vals(th, dec, frame_parity))
     dut.rh.value = TT.pack(REC_FIELDS, rec_vals(th))
-    for i, row in enumerate(rows if rows is not None else M.default_rows(th.base_q_idx)):
-        dut.def_we.value = 1
-        dut.def_addr.value = M.RTL_ROW[i]
-        dut.def_data.value = row
-        await RisingEdge(dut.clk)
-    dut.def_we.value = 0
+    await drive_rows(dut, rows if rows is not None else M.default_rows(th.base_q_idx))
     dut.tile_start.value = 1
     await RisingEdge(dut.clk)
     await Timer(1, "ns")
@@ -635,7 +639,7 @@ async def dec_vs_model(dut):
                 dut.phase.value = 0
         dut.phase.value = 0
         cocotb.start_soon(phase_gen())
-    for s in ("in_valid", "in_eos", "def_we", "tile_start", "hdr", "rh", "lh", "ch", "frame_start", "n_tile_cols", "h_buf", "fl_re", "h_plane", "h_x", "h_y"):
+    for s in ("in_valid", "in_eos", "def_we", "def_grp", "tile_start", "hdr", "rh", "lh", "ch", "frame_start", "n_tile_cols", "h_buf", "fl_re", "h_plane", "h_x", "h_y"):
         getattr(dut, s).value = 0
     dut.rst.value = 1
     run_tile._perf_prev = None  # counters reset with the DUT

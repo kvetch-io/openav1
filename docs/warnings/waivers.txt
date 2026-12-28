@@ -3,9 +3,9 @@
 # an ERROR is never waived. Read 2026-12-25 on u250-k8b29m90-32dbc94 (165 of 165 clips bit-exact on the card).
 
 # ---- decoder: kinds that can hide a wrong circuit (README, "Decoder: the kinds that can hide a fault")
-decoder  Synth 8-7032   ^RAM "g_bank\[\d+\]\.mem_reg" have possible Byte Write pattern, however the data width \(38\)   # itx2d's transpose memory: a write enable a bit since 2026-12-22; tools/ram_we_check.py proves the netlist's enables
+decoder  Synth 8-7032   ^RAM "g_bank\[\d+\]\.mem_reg" have possible Byte Write pattern, however the data width \(34\)   # itx2d's transpose memory: a write enable a bit since 2026-12-22; tools/ram_we_check.py proves the netlist's enables
 decoder  Synth 8-6014   ^Unused sequential element perf_(st|sym)_reg\[\d+\] was removed.*rtl/(coef_rd|blk_syntax)\.sv   # simulation profiling counters, read by the test benches only
-decoder  Synth 8-6014   ^Unused sequential element ent_[aq]_reg\[(is_intrabc|skip_mode|comp_group_idx|compound_idx|interp0|interp1|seg_pred)\] was removed.*rtl/mv_stack\.sv   # fields of the stored block record the MV search does not use
+decoder  Synth 8-6014   ^Unused sequential element ent_[aq]_reg\[(skip_mode|comp_group_idx|compound_idx|interp0|interp1|seg_pred)\] was removed.*rtl/mv_stack\.sv   # fields of the stored block record the MV search does not use
 decoder  Synth 8-6014   ^Unused sequential element ent_q_reg\[mv1?_(row|col)\] was removed.*rtl/mv_stack\.sv   # the MVs go on as lp_r0 .. lp_c1, lowered in the same clock
 decoder  Synth 8-6014   ^Unused sequential element (total|rf|mr|mc|w4|h4|rem|same)_reg was removed.*rtl/mv_stack\.sv   # variables local to a clocked block, no registers
 decoder  Synth 8-6014   ^Unused sequential element (half|v|packed_wc)_reg was removed.*rtl/pal_syntax\.sv   # variables local to a clocked block, no registers
@@ -18,22 +18,19 @@ decoder  Synth 8-3936   'v_reg' and it is trimmed from '4' to '3' bits.*rtl/pal_
 decoder  Synth 8-3936   'uvt_[xy]4_reg' and it is trimmed from '13' to '6' bits.*rtl/blk_syntax\.sv   # used as an offset in the block
 decoder  Synth 8-3936   'sc_t_reg' and it is trimmed from '32' to '31' bits.*rtl/rec_fifo\.sv   # all 32 slots count in the netlist: 262,144 vectors, 0 differences (README)
 decoder  Synth 8-3936   'base_[xy]_reg' and it is trimmed from '15' to '6' bits.*rtl/recon_top\.sv   # the palette's offset in the block uses 6 bits; have_l / have_a are built with all 15: 262,144 vectors, 0 differences (README)
-decoder  Synth 8-3936   'e_r[xy]_reg' and it is trimmed from '15' to '12' bits.*rtl/recon_top\.sv   # used as FBX / FBY = 12 bits
-decoder  Synth 8-3936   'dc_q[35]_reg' and it is trimmed from '32' to '12' bits.*rtl/ipred\.sv   # a mean of 12-bit samples
-decoder  Synth 8-3936   '(rp_e[AL]|rq_e)_reg\[\d+\]' and it is trimmed from '10' to '9' bits.*rtl/ipred\.sv   # edge index + 2 is 0 .. 259; the banks are addressed by [8:2] and [1:0]
-decoder  Synth 8-3936   '(whi|wr_hi_r)_reg\[\d+\]' and it is trimmed from '20' to '18' bits.*rtl/itx2d\.sv   # sign copies above the 18 bits that are stored
-decoder  Synth 8-3936   'ld_vec_f_reg' and it is trimmed from '1408' to '704' bits.*rtl/itx2d\.sv   # elements 32 .. 63 of a loaded row are zero
+decoder  Synth 8-3936   'dc_q[35]_reg' and it is trimmed from '25' to '10' bits.*rtl/ipred\.sv   # a mean of 10-bit samples
+decoder  Synth 8-3936   '(rq_e_reg\[\d+\]|rp_eA_reg\[[0-3]\]\[[2-7]\]|rp_eL_reg\[[0-3]\]\[[1-7]\])' and it is trimmed from '10' to '9' bits.*rtl/ipred\.sv   # edge index + 2 is 0 .. 259; the banks are addressed by [8:2] and [1:0]
+decoder  Synth 8-3936   '(whi|wr_hi_r)_reg\[\d+\]' and it is trimmed from '18' to '16' bits.*rtl/itx2d\.sv   # sign copies above the 16 bits (MB) that are stored
+decoder  Synth 8-3936   'ld_vec_f_reg' and it is trimmed from '1280' to '640' bits.*rtl/itx2d\.sv   # elements 32 .. 63 of a loaded row are zero
 decoder  Synth 8-3332   ^Sequential element \((mul_reg\[(1[7-9]|[234]\d)\]\) is unused and will be removed from module ref_fetch|prod_l_reg\[(1[7-9]|[234]\d)\](__0)?\) is unused and will be removed from module warp_setup)\.   # bits 17 .. 47 of the lower DSP block of a cascade: they go on through PCIN, not through fabric
 decoder  Synth 8-3332   ^Sequential element \(lr_units_reg_mux_sel_b_pos_0\) is unused and will be removed from module mi_store   # made by synthesis for the cascaded block RAM; no register of that name in the RTL
 decoder  Synth 8-3917   ^design ref_fetch has port m_axi_(arburst\[0\] driven by constant 1|arburst\[1\] driven by constant 0|arcache\[[01]\] driven by constant 1|arcache\[[23]\] driven by constant 0|arprot\[[012]\] driven by constant 0|arsize\[0\] driven by constant 0|arsize\[[12]\] driven by constant 1|rready driven by constant 1)$   # the AXI constants ref_fetch.sv assigns: INCR, 64-byte beats, always ready
-decoder  Synth 8-3917   ^design mc_filt__\w+ has port h3_r0\[3\] driven by constant 0$   # InterRound0 is 3 or 5
-decoder  Synth 8-3917   ^design blk_syntax__\w+ has port rf\[3\] driven by constant 0$   # a reference frame number is at most 7
-decoder  Synth 8-3917   ^design (blk_ctx|blk_syntax|mv_stack|recon_top|cdef_stream)__\w+ has port (P|O\d+|p_\d+_out)\[\d+\] driven by constant [01]$   # nets synthesis named at its own partition borders; cdef_stream and recon_top not identified, rests on the bit-exact card runs (README)
+decoder  Synth 8-3917   ^design (blk_syntax|recon_top)__\w+ has port (P|O\d+)\[\d+\] driven by constant [01]$   # nets synthesis named at its own partition borders; recon_top not identified, rests on the bit-exact card runs (README)
 decoder  Synth 8-3917   ^design mv_stack__\w+ has port cand_w\[[07]\] driven by constant 0$   # twice a 5-bit length: even, below 64
 decoder  Synth 8-3917   ^design blk_ctx__\w+ has port u_[wh]4\[5\] driven by constant 0$   # a transform side in 4-sample units is at most 16
 decoder  Synth 8-3917   ^design blk_ctx__\w+ has port [al]_msk2\[6\] driven by constant 0$   # synthesis' name for the sum in a_msk_c / l_msk_c (at most 15 + 16), not a mask bit: all 128 mask registers of the netlist have a live input
-decoder  REQP-1860      sys_i/host/inst/u/u_dec/(g_fb2_uram\.u_fb2/|u_ts/g_e\[\d+\]\.u_ts/g_bands\.u_mf/)   # OREG_CE is ignored with USE_EXT_CE = FALSE; the output register follows the reads, which happen at the mid-cycle edge only (README)
-decoder  REQP-1861      sys_i/host/inst/u/u_dec/(g_fb2_uram\.u_fb2/|u_ts/g_e\[\d+\]\.u_ts/g_bands\.u_mf/)   # the ECC output register is not used
+decoder  REQP-1860      sys_i/host/inst/u/u_dec/g_fb2_uram\.u_fb2/   # OREG_CE is ignored with USE_EXT_CE = FALSE; the output register follows the reads, which happen at the mid-cycle edge only (README)
+decoder  REQP-1861      sys_i/host/inst/u/u_dec/g_fb2_uram\.u_fb2/   # the ECC output register is not used
 
 # ---- decoder: performance and area advice, no fault possible (README, "Decoder: advice")
 decoder  DPIP-2         *   # DSP input register advice; timing is judged by the timing report
@@ -41,7 +38,6 @@ decoder  DPOP-3         *   # DSP output register advice; the same
 decoder  DPOP-4         *   # DSP multiplier register advice; the same
 decoder  Synth 8-6841   ^Block RAM \(mv_mem_reg\)   # deeper than 4,096 words: one write enable a RAM instead of byte enables, same function
 decoder  Synth 8-4767   'leaf_tt_reg' in registers.*rtl/blk_syntax\.sv   # 64 x 4 bits, written from two places: flip-flops
-decoder  Synth 8-4767   '(line_reg| )' in registers.*rtl/fb_fetch\.sv   # 80 samples, four written and any four read a clock: flip-flops
 decoder  no-id          ^RAM pipeline: Read Address Register Found For RAM g_lw_reg\.   # mc_filt's 5-bit group widths in LUT RAM: no pipeline wanted
 decoder  CLKC-30        sys_i/clkgen/inst/mmcm   # the feedback buffer keeps clk and clk2x aligned with each other; nothing is timed against the input clock
 decoder  CLKC-56        sys_i/clkgen/inst/mmcm   # the MMCM's input comes from the DDR4 controller's buffer; its insertion delay does not matter, every crossing is asynchronous
@@ -124,12 +120,12 @@ decoder  Synth 8-7129  ^Port hdr\[(allow_intrabc|allow_sct|base_q_idx|bit_depth|
 decoder  Synth 8-7129  ^Port hdr\[(allow_intrabc|allow_sct|base_q_idx|cdef_bits|coded_lossless|delta_lf_multi|delta_lf_present|delta_lf_res|delta_q_present|delta_q_res|disable_cdf_update|enable_cdef|enable_filter_intra|frame_height|last_active_segid|lossless|lr_size|lr_type|mi_col_end|mi_col_start|mi_cols|mi_row_end|mi_row_start|mi_rows|mono|reduced_tx_set|sb128|seg_enabled|seg_preskip|seg_qidx|seg_skip_en|superres_denom|tx_mode|upscaled_width|use_superres)\](\[\d+\])* in module pal_syntax(__parameterized\d+)? is   # reads bit_depth, ssx, ssy
 decoder  Synth 8-7129  ^Port hdr\[mi_(rows|cols)\]\[0\] in module mf_project(__parameterized\d+)? is   # used in units of 8 samples (>> 1); both counts are even
 decoder  Synth 8-7129  ^Port ch\[bits\]\[[01]\] in module cdef_str(__\d+)?(__parameterized\d+)? is   # the number of strengths is used by the syntax, from hdr.cdef_bits
-decoder  Synth 8-7129  ^Port w_x\[(0|1|10|11|12|13)\] in module frame_mem_uram(__parameterized\d+)? is   # two packed write ports; the low two bits of each: groups of 4 samples with byte enables
+decoder  Synth 8-7129  ^Port w_x\[(0|1|12|13)\] in module frame_mem_uram(__parameterized\d+)? is   # two packed write ports; the low two bits of each: groups of 4 samples with byte enables
 decoder  Synth 8-7129  ^Port fs_rd_beat\[8\] in module frame_state_w(__parameterized\d+)? is   # a row of the store is at most 256 beats (4096 wide)
 decoder  Synth 8-7129  ^Port sq_sym\[[23]\] in module lr_syntax(__parameterized\d+)? is   # the restoration type is at most 2
 decoder  Synth 8-7129  ^Port coef\[(5|6|13)\] in module lr_wiener_[hv](__parameterized\d+)? is   # sign copies of 7- and 5-bit coefficients
 decoder  Synth 8-7129  ^Port coef\[(0|1|2|3|4)\] in module lr_wiener_[hv]__parameterized0(__parameterized\d+)? is   # chroma has a 5-tap filter: the outer coefficient is 0
-decoder  Synth 8-7129  ^Port px\[(0|1|2|3|4|5|6|7|8|9|10|11|156|157|158|159|160|161|162|163|164|165|166|167)\] in module lr_wiener_h__parameterized0(__parameterized\d+)? is   # the outer samples of the same
+decoder  Synth 8-7129  ^Port px\[([0-9]|13[0-9])\] in module lr_wiener_h__parameterized0(__parameterized\d+)? is   # the outermost sample on each side (10 bits) of the same: its coefficient is 0
 decoder  Synth 8-7129  ^Port hv\[(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|768|769|770|771|772|773|774|775|776|777|778|779|780|781|782|783|784|785|786|787|788|789|790|791|792|793|794|795|796|797|798|799|800|801|802|803|804|805|806|807|808|809|810|811|812|813|814|815|816|817|818|819|820|821|822|823|824|825|826|827|828|829|830|831|832|833|834|835|836|837|838|839|840|841|842|843|844|845|846|847|848|849|850|851|852|853|854|855|856|857|858|859|860|861|862|863|864|865|866|867|868|869|870|871|872|873|874|875|876|877|878|879|880|881|882|883|884|885|886|887|888|889|890|891|892|893|894|895)\] in module lr_wiener_v__parameterized0(__parameterized\d+)? is   # the outer rows of the same
 decoder  Synth 8-7129  ^Port (rd|w)_x8\[(9|10|11)\] in module mf_band(__parameterized\d+)? is   # 512 columns of 8 samples: 4096 wide
 decoder  Synth 8-7129  ^Port (rd|w)_y8\[(5|6|7|8|9|10|11)\] in module mf_band(__parameterized\d+)? is   # the store holds 32 rows, a ring
@@ -148,12 +144,11 @@ decoder  Synth 8-7129  ^Port br\[(4|5|6|7|8|9|10|11|12)\] in module pal_syntax(_
 decoder  Synth 8-7129  ^Port m_axi_rlast in module ref_fetch(__parameterized\d+)? is   # the module counts the beats (README, 2026-11-20)
 # removed registers: variables local to a clocked block are no registers (each looked up at its declaration)
 decoder  Synth 8-6014  ^Unused sequential element (bmx|bmy|cc|ccol|ci|cj|cmx|cmy|crow|dmc|dmr|dx|dy|if_go|in_tile|k|mag|mm_go|mm_none|mv_end|mvd|nch|ov_hit|own|pd|psz|res_pe|rr|srch|srcw|step4|sub|sx|sy|t|take|tb_adv|tb_post|thr|tx_prep|v|valid|vt_leaf|vt_unit|wr|ws_bh|ws_bw|ws_f|ws_l)_reg(\[\d+\])? was removed.*rtl/blk_syntax\.sv   # variables local to a clocked block
-decoder  Synth 8-6014  ^Unused sequential element (nw|yy)_reg(\[\d+\])? was removed.*rtl/fb_fetch\.sv   # variables local to a clocked block
 decoder  Synth 8-6014  ^Unused sequential element (a|b)_reg(\[\d+\])? was removed.*rtl/lr_bconv\.sv   # variables local to a clocked block
 decoder  Synth 8-6014  ^Unused sequential element (a|a_r|an|d_r|dd|m|pz)_reg(\[\d+\])? was removed.*rtl/lr_sgr_ab\.sv   # variables local to a clocked block
 decoder  Synth 8-6014  ^Unused sequential element (a|b2|n|v|w)_reg(\[\d+\])? was removed.*rtl/lr_syntax\.sv   # variables local to a clocked block
 decoder  Synth 8-6014  ^Unused sequential element (fin|rd|take)_reg(\[\d+\])? was removed.*rtl/mc_filt\.sv   # variables local to a clocked block
-decoder  Synth 8-6014  ^Unused sequential element (bh|bw|cb|ch|cmv_units|comp|cw|d|dh|dw|e|k|kk|mvx2|mvy2|nrow|ox|oy|ph|psz|pw|px|py|rem_h|rem_w|rf_in|rref|sbr|sh|shape|slot|smax|srcx|srcy|ss|stx|sty|sw|sw4|sx|sy|u|uw|x4|xsc|y0m3|y4|yb|ysc)_reg(\[\d+\])? was removed.*rtl/recon_top\.sv   # variables local to a clocked block
+decoder  Synth 8-6014  ^Unused sequential element (bh|bw|cb|ch|cmv_units|comp|cw|dh|dw|e|k|kk|mvx2|mvy2|nrow|ox|oy|ph|psz|pw|px|py|rem_h|rem_w|rref|sh|shape|slot|smax|srcx|srcy|ss|stx|sty|sw|sw4|sx|sy|u|uw|x4|xsc|y4|yb|ysc)_reg(\[\d+\])? was removed.*rtl/recon_top\.sv   # variables local to a clocked block
 decoder  Synth 8-6014  ^Unused sequential element (a_lo|nrow|nw|yy)_reg(\[\d+\])? was removed.*rtl/ref_fetch\.sv   # variables local to a clocked block
 decoder  Synth 8-6014  ^Unused sequential element (a|al|be|de|ga|rd|s1|s2|sh)_reg(\[\d+\])? was removed.*rtl/warp_setup\.sv   # variables local to a clocked block
 # removed registers: merged, or fields and options this build does not read
@@ -174,7 +169,6 @@ decoder  Synth 8-6014  ^Unused sequential element h[1-4]_tx_reg was removed.*rtl
 decoder  Synth 8-6014  ^Unused sequential element pdr_ls_reg was removed.*rtl/mc_filt\.sv   # the same register as srd_ls: merged
 decoder  Synth 8-6014  ^Unused sequential element g_beat\[[123]\]\.wa_q_reg was removed.*rtl/ref_fetch\.sv   # the same register as g_beat[0].wa_q: merged
 decoder  Synth 8-6014  ^Unused sequential element rel_reg\[0\]\[0\] was removed.*rtl/sr_stream\.sv   # always 0
-decoder  Synth 8-6014  ^Unused sequential element rf_wait_reg was removed.*rtl/recon_top\.sv   # read by a simulation message only
 decoder  Synth 8-6014  ^Unused sequential element b_reg\[(angle_uv|angle_y|cfl_u|cfl_v|comp_group_idx|compound_idx|fi_mode|lossless|pal_uv|pal_y|qidx|skip_mode|txsz|use_fi)\] was removed.*rtl/recon_top\.sv   # the block stage's copy of the record: these fields are read from bq by the transform stage
 decoder  Synth 8-6014  ^Unused sequential element bq_reg\[\d\]\[(cdef_idx|cdef_units|cdef_valid|cmv_intra|comp_group_idx|compound_idx|compound_type|delta_lf|interintra|interintra_mode|interp0|interp1|lossless|mask_type|motion_mode|mv1_col|mv1_row|mv_col|mv_row|ref0|ref1|skip|skip_mode|txsz|wedge_index|wedge_interintra|wedge_sign)\] was removed.*rtl/recon_top\.sv   # the transform stage's copies: these fields are read from b by the block stage
 decoder  Synth 8-6014  ^Unused sequential element xt_reg\[(x|y|skip)\] was removed.*rtl/recon_top\.sv   # the residual path needs neither the position nor the skip flag; they are read at the head of the queue
@@ -186,18 +180,17 @@ decoder  Synth 8-3936  'lh_f_reg' and it is trimmed from '512' to '385' bits.*rt
 decoder  Synth 8-3936  'rh_f_reg' and it is trimmed from '512' to '213' bits.*rtl/dec_host\.sv   # the same
 decoder  Synth 8-3936  'hdr_f_reg' and it is trimmed from '512' to '245' bits.*rtl/dec_host\.sv   # the same
 decoder  Synth 8-3936  'fc_row_last_reg' and it is trimmed from '13' to '6' bits.*rtl/dec_top\.sv   # only a difference is used
-decoder  Synth 8-3936  'cx_al_reg' and it is trimmed from '16' to '12' bits.*rtl/fb_fetch\.sv   # 4096 wide
 decoder  Synth 8-3936  'g_p\[\d\]\.rrow_reg' and it is trimmed from '13' to '[56]' bits.*rtl/fc_rstore\.sv   # rows of a ring
 decoder  Synth 8-3936  '(wy16_r|wy_([bc]_)?r|rq_y)_reg' and it is trimmed from '12' to '8' bits.*rtl/fc_rstore\.sv   # rows of a ring
 decoder  Synth 8-3936  'wx_c_r_reg' and it is trimmed from '12' to '11' bits.*rtl/fc_rstore\.sv   # chroma is 2048 wide
 decoder  Synth 8-3936  'pw_w_reg' and it is trimmed from '4' to '3' bits.*rtl/frame_state_w\.sv   # used as [2:0]
 decoder  Synth 8-3936  'la_[la][01]_reg\[\d\]' and it is trimmed from '10' to '9' bits.*rtl/ipred\.sv   # an edge index is at most 259
 decoder  Synth 8-3936  '(st|ld)_i_reg' and it is trimmed from '7' to '6' bits.*rtl/itx2d\.sv   # a vector index is below 64
-decoder  Synth 8-3936  'g_pipe\.pix_s_reg' and it is trimmed from '168' to '156' bits.*rtl/lf_filt\.sv   # the chroma filter has a shorter reach; all 168 are there in luma (netlist)
+decoder  Synth 8-3936  'g_pipe\.pix_s_reg' and it is trimmed from '140' to '130' bits.*rtl/lf_filt\.sv   # the chroma filter has a shorter reach; all 140 bits are there in the four luma instances (netlist)
 decoder  Synth 8-3936  'm_(top|bot)_reg' and it is trimmed from '14' to '6' bits.*rtl/lr_bconv\.sv   # used modulo 64
 decoder  Synth 8-3936  'q[o56]_reg\[y\]' and it is trimmed from '15' to '9' bits.*rtl/lr_stream\.sv   # rows modulo 512
 decoder  Synth 8-3936  'a_addr_reg' and it is trimmed from '9' to '8' bits.*rtl/lr_stream\.sv   # the buffer has 256 words
-decoder  Synth 8-3936  'wl_reg\[\d\]' and it is trimmed from '168' to '120' bits.*rtl/lr_stream\.sv   # the last stage hands on 10 of 14 samples
+decoder  Synth 8-3936  'wl_reg\[5\]' and it is trimmed from '140' to '100' bits.*rtl/lr_stream\.sv   # chroma: the last row is read by the carry write only, CPW = 10 samples; luma has all 140 bits (netlist)
 decoder  Synth 8-3936  'se_result_reg' and it is trimmed from '9' to '8' bits.*rtl/lr_syntax\.sv   # used as [7:0]
 decoder  Synth 8-3936  'g_int_reg\[\d+\]\[\d+\]' and it is trimmed from '7' to '5' bits.*rtl/mc_filt\.sv   # window arithmetic modulo 32
 decoder  Synth 8-3936  'h[0-4]_k_reg' and it is trimmed from '5' to '3' bits.*rtl/mc_filt\.sv   # used as [2:0]
@@ -212,7 +205,6 @@ decoder  Synth 8-3936  'ns_v_reg' and it is trimmed from '[34]' to '[23]' bits.*
 decoder  Synth 8-3936  't[wh]_reg' and it is trimmed from '7' to '6' bits.*rtl/pal_syntax\.sv   # used modulo 64
 decoder  Synth 8-3936  '[al]_r_uv_reg' and it is trimmed from '13' to '6' bits.*rtl/recon_top\.sv   # the ring of the mode map: 128 rows, 64 in chroma
 decoder  Synth 8-3936  'dq_c[ij][23]_reg' and it is trimmed from '7' to '5' bits.*rtl/recon_top\.sv   # the position in the 32 x 32 coefficient area
-decoder  Synth 8-3936  '(p2ci|pci)_reg' and it is trimmed from '7' to '6' bits.*rtl/recon_top\.sv   # a column in the block, below 64
 decoder  Synth 8-3936  '(ob_(a|a2|a3|b)|mb_[ab])_[xy]_reg' and it is trimmed from '15' to '12' bits.*rtl/recon_top\.sv   # 4096 x 4096
 decoder  Synth 8-3936  'nb_[al]y_reg' and it is trimmed from '8' to '4' bits.*rtl/recon_top\.sv   # the low four bits of two modes: enough for the smooth test
 decoder  Synth 8-3936  'bq_reg\[\d\]\[ymode\]' and it is trimmed from '5' to '4' bits.*rtl/recon_top\.sv   # the transform stage reads intra modes only
@@ -228,7 +220,7 @@ decoder  Synth 8-3936  'pix1_reg' and it is trimmed from '24' to '12' bits.*rtl/
 decoder  Synth 8-3936  'vwin_reg\[\d\]\[0\]' and it is trimmed from '64' to '16' bits.*rtl/mc_filt\.sv   # input registers of the vertical filter's products
 # other kinds
 decoder  Synth 8-3917  ^design dec_host__GCB\d+ has port (P\[([0-6]|9)\]|O\d+\[([0-5]|9)\]) driven by constant 0   # low and top bits of the indices that place 64 and 128 bits in the assembly register (steps of 64 and 128); O1145[0] assumed: a shift of 10 a step
-decoder  Synth 8-6057  "(lf_info_reg" defined in module: "(u_mi|\\g_mi\[[12]\]\.u_mi )|mi_map_reg" defined in module: "recon_top__GCB\d+)"   # UltraRAM without pipeline registers: the image meets timing with them (WNS +0.029 ns, all constraints met)
+decoder  Synth 8-6057  "mi_map_reg" defined in module: "recon_top__GCB\d+"   # UltraRAM without pipeline registers: the image meets timing with them (WNS +0.029 ns, all constraints met)
 vendor   Synth 8-3848  ^Net \S+ in module/entity sys_xdma_0_core_top does not have driver   # AMD's PCIe wrapper: outputs and options it leaves open; none of the 536 nets reaches a pin we connect
 vendor   Place 30-1995  for clock net sys_i/xdma/inst/pcie4_ip_i/.*/phy_clk_i/   # placement of the PCIe core's own clocks
 vendor   Physopt 32-894  on pin sys_i/sc_mem/inst/\S+_xpm_cdc_async_rst_inst/src_arst   # the constraint of a reset synchroniser inside the SmartConnect
@@ -240,5 +232,21 @@ decoder  Synth 8-3936  'q_run_reg' and it is trimmed from '12' to '8' bits.*rtl/
 decoder  Synth 8-3936  'g_mi\[[12]\]\.u_mi/b_r_reg' and it is trimmed from '13' to '7' bits.*rtl/mi_store\.sv   # the store's ring of 128 rows of 4 samples
 decoder  Synth 8-3936  'g_mi\[[12]\]\.u_mi/b_c_reg' and it is trimmed from '13' to '10' bits.*rtl/mi_store\.sv   # 4096 wide: 1024 columns
 decoder  Synth 8-3917  ^design coef_rd has port sq_kind\[0\] driven by constant 0   # coef_rd asks for kinds 0 and 2 only
-decoder  Synth 8-3917  ^design dec_top__GCB0 has port (lrr_rec\[(plane|unit_row|unit_col)\]|O128[012]|O129[234])\[\d\] driven by constant   # mi_store sets a read record's plane, unit row and unit column to constants; lr_stream reads type and coefficients only. O128x, O129x: the same three fields of the other two planes
 decoder  Synth 8-6057  "(g_mi\[[12]\]\.)?(u_mi/)lf_info_reg" defined in module: "dec_top__GCB\d+"|"mem_reg" defined in module: "\\g_bands\.u_mf "   # UltraRAM without pipeline registers: the image meets timing with them (WNS 0.029 at 90 MHz)
+
+# ---- batch 33, read 2026-12-27 on u250-b33-30984c4 (README, "Batch 33's image")
+decoder  Synth 8-3936  'bw(x|a)[AL](_r)?_reg\[1\]\[[0-3]\]' and it is trimmed from '7' to '4' bits.*rtl/ipred\.sv   # set 1 of the edge banks has 9 words, for blocks up to 16x16; a write above word 8 stops the simulation
+decoder  Synth 8-6014  ^Unused sequential element lt_reg\[(txtype|skip|lossless|nnz)\] was removed.*rtl/recon_top\.sv   # the edge loader reads plane, x, y and txsz of its transform; whole records are compared in simulation only
+decoder  Synth 8-3936  '(dc|ac)_q_r_reg' and it is trimmed from '15' to '13' bits.*rtl/recon_top\.sv   # used as 13'(..): the 8- and 10-bit tables end at 5347 (DC) and 7312 (AC)
+decoder  Synth 8-6014  ^Unused sequential element (row_cnt_reg\[\d+\]|tile_row_prev_reg|tile_row_valid_reg) was removed.*rtl/dec_top\.sv   # row_dec, their only reader, counts with FRAME_WIN = 0 only (a simulation build)
+decoder  Synth 8-7129  ^Port in_vec\[(99|119|139|159|179|199|219|239|259|279|299|319|338|339|358|359|378|379|398|399|418|419|438|439|458|459|478|479|498|499|518|519|538|539|558|559|578|579|598|599|618|619|638|639)\] in module itx_row is   # an element has 18 significant bits of 20: the identity transforms take <<< 1 of lanes 4 .. 15 (bit 19 falls out) and <<< 2 of lanes 16 .. 31 (18 and 19)
+decoder  Synth 8-7129  ^Port chroma in module lf_filt__parameterized0(__\d+)? is   # LUMA = 0 sets it to 1 inside
+decoder  Synth 8-3936  'pa_reg\[[0-7]\]' and it is trimmed from '20' to '18' bits.*rtl/lr_wiener_h\.sv   # chroma: the outer coefficient is 0 and px <<< 7 has 17 bits; luma has all 20 (netlist: bits 19:18 on A, 17:0 on B of its DSPs)
+decoder  Synth 8-3936  'pa_reg\[[0-7]\]' and it is trimmed from '24' to '18' bits.*rtl/lr_wiener_v\.sv   # chroma: bits 23:18 are the A input register of the same DSP, 17:0 its B; followed for all 8 lanes in the netlist, luma likewise whole
+decoder  Synth 8-7129  ^Port hdr\[(allow_intrabc|allow_sct|base_q_idx|bit_depth|cdef_bits|coded_lossless|delta_lf_multi|delta_lf_present|delta_lf_res|delta_q_present|delta_q_res|disable_cdf_update|enable_cdef|enable_filter_intra|frame_height|last_active_segid|lossless|lr_size|lr_type|mi_col_end|mi_col_start|mi_row_end|mi_row_start|mi_rows|mono|reduced_tx_set|seg_enabled|seg_preskip|seg_qidx|seg_skip_en|ssx|ssy|superres_denom|tx_mode|upscaled_width|use_superres)\](\[\d+\])* in module sb_marker is   # it reads sb128 and mi_cols
+decoder  Synth 8-7129  ^Port sb_r\[[0-3]\] in module sb_marker is   # a superblock row: sb_r >> 4 or >> 5
+decoder  Synth 8-7129  ^Port blk_c\[([0-3]|[7-9]|1[0-2])\] in module sb_marker is   # the tag is 2'(blk_c >> 4 or >> 5): bits 4 .. 6
+decoder  Synth 8-3917  ^design dec_top__GCB\d+ has port (lrr_rec\[(plane|unit_row|unit_col)\]|O128[789]|O1299|O130[01])\[\d\] driven by constant   # mi_store sets a read record's plane, unit row and unit column to constants, and lr_stream reads type and coefficients only. O1287 .. O1289 (2, 0, 0) and O1299 .. O1301 (1, 0, 0) are taken for the same fields of planes 2 and 1 by their widths and values
+decoder  Synth 8-3917  ^design pic_flush has port rd_x\[[0-2]\] driven by constant 0   # rd_x = {rl.x, 3'd0}: a multiple of 8
+shell    Route 35-328  ^Router estimated timing not met   # an estimate during routing (WNS -0.001); the routed report decides: met, WNS 0.016
+vendor   Physopt 32-894  on pin sys_i/sc_regs/inst/switchboards/i_nodes/i_w_node/inst/[sm]_sc_xpm_cdc_async_rst_inst/src_arst   # the same reset synchroniser in the register SmartConnect

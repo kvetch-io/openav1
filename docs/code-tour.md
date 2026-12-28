@@ -82,7 +82,8 @@ Inter blocks:
 - **`ref_fetch.sv`** (524) reads the reference samples from DRAM, 64 bytes a beat, and repeats the edge samples outside
   the picture. For intra block copy, `fb_fetch.sv` (144) takes what is still on the chip.
 - **`mc_filt.sv`** (937 lines, 544 k) is the 8-tap filter in two passes. It also blends the two predictions of a compound
-  block and does warped blocks. `warp_setup.sv` (297) computes the warp's parameters.
+  block and does warped blocks. `warp_setup.sv` (297) computes the warp's parameters, `warp_strip.sv` (75)
+  the reference patch of a warped strip and whether 64 x 64 fits.
 - **`mc_lane.sv`** (266 lines, 611 k) is a second fetch and filter, for chroma, so that luma and chroma run side by side.
 
 Residual:
@@ -136,6 +137,9 @@ More: [frame-state.md](frame-state.md).
   the suites that decode streams, `OK_NEED=counter:n` for the unit benches. Only frames the RTL ran count, not those the
   model decoded alone, and with less the suite fails. The names and the reason are in `tb/features.py`; what a stream
   holds is printed by `tools/stream_features.py`. A new suite needs one of the two; set it at about half of what is there.
+- Cases a night has stopped reaching: `python tools/suite_counts.py <old worktree>/logs/nightly-<tag>.txt <new worktree>/logs/nightly-<tag>.txt`
+  compares every counter two nights printed, suite by suite, and lists those at 0 now or under a tenth, with the suites that still
+  have them. To be run after a change that makes a block faster: what used to wait behind it may never fill again.
 - The netlist: `bin/gate.sh` replays recorded clocks through what Vivado made.
 - The card against dav1d: `fpga/u200/stream_to_video.sh`, or `tools/host/decode.py <stream> --ref <dav1d's .yuv>`.
 - Where the clocks go: the counters `PERF_SEL` / `PERF_VAL` (`tools/host/decode.py --perf-tiles`, `--perf-recon`), and

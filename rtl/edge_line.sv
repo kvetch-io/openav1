@@ -129,6 +129,14 @@ module edge_line
         s1 <= re && is_last(rplane, ry); sel <= s1;
         l1 <= rx[1:0]; l2 <= l1;
     end
+`ifndef SYNTHESIS
+    // what the callers never do (the fault runs' rules for the inputs, tb/faults/edge_line.v, are these)
+    always_ff @(posedge clk) begin
+        if ((we_c || we_d) && wplane_c == 2'd0) $fatal(1, "edge_line: a luma write on the chroma lane's port");
+        if (we_b && !(we && wplane_b == wplane && wy_b == wy && wx[1:0] == 2'd0 && wx_b == wx + FBX'(4))) $fatal(1, "edge_line: port b writes elsewhere than behind port a");
+        if (we_d && !(we_c && wx_c[1:0] == 2'd0 && wx_d == wx_c + FBX'(4))) $fatal(1, "edge_line: the chroma lane's second write is not behind its first");
+    end
+`endif
     assign sel_early = s1;
     assign rdata4 = q2;
     assign rdata  = q2[l2 * PW +: PW];
