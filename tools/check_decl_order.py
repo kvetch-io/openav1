@@ -31,6 +31,12 @@ for path in sys.argv[1:]:
         s = re.sub(r"\d*'[sS]?[bdhoBDHO][0-9a-fA-F_xzXZ?]+", "0", s)   # sized literals: 6'd0 is not a use of d0
         if re.match(r'^\s*typedef\s+struct\b.*\}\s*\w+\s*;', s): s = ''   # one-line struct typedef: its fields are not uses
         code.append(s)
+    in_struct = False                                        # nor are those of a struct typedef over several lines
+    for k, s in enumerate(code):
+        if re.match(r'^\s*typedef\s+struct\b', s): in_struct = True
+        if in_struct:
+            in_struct = not re.search(r'^\s*\}\s*\w+\s*;', s)
+            code[k] = ''
     # find module-scope declarations (indent of 4 spaces = module scope in this repo) and typedef names/enum members
     decl = {}
     i = 0

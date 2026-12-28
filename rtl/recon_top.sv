@@ -1962,6 +1962,7 @@ module recon_top
     assign blk_take = blk_take_ok && !nb_sb;
     assign o_blk_take = blk_take; assign o_blk_ready = blk_ready_q;
     assign nb_pop = blk_take && !nb_at_head;
+    tx_rec_t c_tx;                                           // the loader's next block's transform, set below
     logic tx_drained, ev_intra, c_drained;                              // nothing of motion compensation is on its way that the event at the head could meet
     assign tx_drained = out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((ev_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)));
     assign c_drained = out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((c_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)));   // the same for the loader's next block
@@ -1987,7 +1988,6 @@ module recon_top
     // take a block is loaded only behind blocks that went through the loader too (t_ld; the head, if it is loaded, did). Across a
     // superblock's start it cannot be: that event is then the head, or n2 is not valid.
     assign ev_intra = !(bq[ev_slot].is_inter || bq[ev_slot].intrabc) && !ev_pal;
-    tx_rec_t       c_tx;
     logic [SW-1:0] c_slot;
     logic          c_v, c_intra, c_small, ld_small;
     assign c_tx = (ld_u != 2'd0) ? n2_tx : ev_tx;
