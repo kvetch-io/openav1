@@ -56,12 +56,12 @@ EXTRA = {"ipred": ["ipred_sel.sv"], "fc_lfifo": [], "sr_stream": ["cdf_map_pkg.s
          "frame_state_w": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "reg_tap": ["blk_tables_pkg.sv", "syn_pkg.sv", "reg_bus_pkg.sv"],
          "ev_store": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"],
-         "axi_rd_guard": [], "pic_flush": [], "tile_fetch": ["sram_1r1w.sv"],
+         "axi_rd_guard": [], "rf_axi_mux": [], "pic_flush": [], "tile_fetch": ["sram_1r1w.sv"],
          "mf_band": ["blk_tables_pkg.sv", "syn_pkg.sv"],
          "cdf_store": ["cdf_map_pkg.sv", "cdf_rows.sv"], "cdf_wires_tb_top": ["cdf_map_pkg.sv", "cdf_rows.sv", "cdf_def.sv", "cdf_store.sv", "cdf_gather.sv", "cdf_pick.sv", "cdf_save.sv"], "ibc_here": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "ibc_valid": ["cdf_map_pkg.sv", "tx_tables_pkg.sv", "blk_tables_pkg.sv", "syn_pkg.sv"],
          "mv_mem": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv"], "mv_stack_tb": ["blk_tables_pkg.sv", "syn_pkg.sv", "sram_1r1w.sv", "mv_mem.sv", "mf_band.sv", "mv_stack.sv"]}
-EXTRA["dec_host"] = EXTRA["dec_top"] + ["cdf_save.sv", "dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv"]          # the AXI-Lite host interface around the decoder
+EXTRA["dec_host"] = EXTRA["dec_top"] + ["cdf_save.sv", "dec_top.sv", "axi_rd_guard.sv", "pic_flush.sv", "tile_fetch.sv"]          # the AXI-Lite host interface around the decoder
 sources = [ROOT / "rtl" / f for f in ["px_pkg.sv"] + EXTRA.get(top, [])] + [ROOT / "rtl" / f"{top}.sv"]
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
@@ -94,9 +94,9 @@ if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("ITX_LANES"):
 # FRAME_URAM=1 builds dec_top with the on-chip UltraRAM memory of the final picture (fb2)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_URAM"):
     params["FRAME_URAM"] = int(os.environ["FRAME_URAM"])
-# FIFO_LW=N: dec_host's tile-byte FIFO depth (log2 words); 16 holds a whole tile, to tell starvation effects from decoder bugs
-if top == "dec_host" and os.environ.get("FIFO_LW"):
-    params["FIFO_LW"] = int(os.environ["FIFO_LW"])
+# TILE_BUFW=N: how far dec_host reads a tile's bytes ahead, in 8-byte words a lane (16 or more; 32 by default)
+if top == "dec_host" and os.environ.get("TILE_BUFW"):
+    params["TILE_BUFW"] = int(os.environ["TILE_BUFW"])
 # FRAME_WIN=N, not 0 (with FRAME_URAM=1): a window build, superblock rows flushed to DDR as they are final (docs/picture-memory.md)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_WIN"):
     params["FRAME_WIN"] = int(os.environ["FRAME_WIN"])
@@ -194,7 +194,7 @@ if os.environ.get("SIM_FAST", "0") == "1":
 build_dir = ROOT / "build" / (top + (f"_fb{params['FBX']}x{params['FBY']}" if "FBY" in params else "")
                               + (f"_l{params['ITX_LANES']}" if "ITX_LANES" in params else "")
                               + (f"_w{params['FRAME_WIN']}" if "FRAME_WIN" in params else "")
-                              + (f"_q{params['FIFO_LW']}" if "FIFO_LW" in params else "")
+                              + (f"_tb{params['TILE_BUFW']}" if "TILE_BUFW" in params else "")
                               + ("_uram" if params.get("FRAME_URAM") else "") + ("_hw8" if params.get("HW8") else "") + ("_rch2" if params.get("RCH2") else "") + ("_pk10" if params.get("PK10") else "") + ("_unr" if params.get("ITX_UNROLL") else "") + (f"_rs{params['FL_RDSTALL']}" if params.get("FL_RDSTALL") else "") + (f"_ip{params['IP_LANES']}" if "IP_LANES" in params else "") + (f"_nbq{params['NBQ']}" if "NBQ" in params else "") + (f"_nl{params['NL']}" if "NL" in params else "") + (f"_el{params['EL']}" if "EL" in params else "") + (f"_tw{params['TW']}" if "TW" in params else "") + (f"_tpe{params['TPE']}" if "TPE" in params else ""))
 # TS_BUILD_TAG: a build directory of its own (build/<the usual name>_<tag>), so suites that run at the same time never
 # share one: the usual name leaves out TE, REF_RING, SB128 ..., and two builds in one directory collide

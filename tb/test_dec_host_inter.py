@@ -577,11 +577,12 @@ async def dec_host_inter_vs_model(dut):
     seg_ranges = []                                          # the segment-id areas the loads read, as [first, past the last) addresses
     if MF_SLOW or SEG_SLOW:
         def slow(adr):
-            n = MF_SLOW if (adr >= MODEL_FS_BASE or (adr >= FLUSH_BASE and (adr - FLUSH_BASE) % FLUSH_STRIDE >= 0x1800_0000)) else 0
+            n = MF_SLOW if (MODEL_FS_BASE <= adr < TH.TILE_BASE or (adr >= FLUSH_BASE and (adr - FLUSH_BASE) % FLUSH_STRIDE >= 0x1800_0000)) else 0
             if SEG_SLOW and any(lo <= adr < hi for lo, hi in seg_ranges):
                 n = max(n, SEG_SLOW)
             return n
         mem.slow = slow
+    tile_buf = TH.TileBuffer(mem)
     cocotb.start_soon(mem.run())
     cocotb.start_soon(mem.run_read())
     # reference fetch's channel; with RCH2=1 (K60-162) the chroma lane's fetch has its own, and TS_AXI_RATE=<beats a
@@ -784,7 +785,7 @@ async def dec_host_inter_vs_model(dut):
                 syn0 = syn_read(dut) if (PERF_CSV and PERF_SYN) else None
                 snap = cocotb.start_soon(syn_snapshots(dut, ax.clk, tag_, syn0)) if (syn0 is not None and PERF_SYN_EVERY > 0) else None
                 try:
-                    lanes = await TH.run_tile_row(ax, rows_, tag_, stats, rows=rows)
+                    lanes = await TH.run_tile_row(ax, tile_buf, rows_, tag_, stats, rows=rows)
                 finally:
                     if snap is not None:
                         snap.cancel()
@@ -950,8 +951,8 @@ async def dec_host_inter_vs_model(dut):
             what = ref_check.check(path, d.shown_frames(), ref_pics); stats["ref_streams"] = stats.get("ref_streams", 0) + 1
             dut._log.info(f"{name}: {len(d.shown_frames())} pictures identical to {what}")
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
-    # a tile fed without gaps counts 6 clocks (its first bytes), and so does one whose gaps the 4 KB FIFO covers
-    assert not os.environ.get("TS_PUSH_GAP") or "late_clocks" not in stats or stats["late_clocks"] > 100 * stats["tiles"], f"gaps in the tile bytes (TS_PUSH_GAP), and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
+    # TS_LATE_MIN=n: with a slow memory behind the tiles' bytes (TS_TILE_LAT) the pace counters must read n late clocks a tile
+    assert "TS_LATE_MIN" not in os.environ or stats["late_clocks"] > int(os.environ["TS_LATE_MIN"]) * stats["tiles"], f"late tile bytes, and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
     assert "TS_PIC_BERR" not in os.environ or (stats.get("pic_bad") == 1 and flush_w.bad_writes == 1), "TS_PIC_BERR: no picture write was answered with an error"
     assert "TS_FLUSH_SLOW" not in os.environ or stats.get("slow_frames"), "TS_FLUSH_SLOW: no frame was decoded here"
     assert os.environ.get("TS_NEED_HOLD") != "1" or stats.get("hold_clocks"), "TS_NEED_HOLD: no superblock was held by the window, the count of their events shows nothing"

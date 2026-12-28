@@ -1,9 +1,8 @@
 # The decoder reads its tile bytes from DRAM (K60-121)
 
-2026-12-27: design A is chosen, for batch 34. **Built: `rtl/tile_fetch.sv` with its bench, and the host's register function (steps 1 and 2 of
-section 5). Not in the decoder yet.** Today the host's CPU pushes a tile's bytes, four at a time, through a register
-into a 4 KB FIFO a lane. In a chip nobody should do that: the largest frame of our set holds 1.33 MB, 333,000 register writes in
-one frame time.
+2026-12-27: design A is chosen, for batch 34. **Built** (steps 1 to 4 of section 5): `rtl/tile_fetch.sv` in `rtl/dec_host.sv`, the benches and the host
+software. Not yet on a card. Until batch 33 the host's CPU pushed a tile's bytes, four at a time, through a register into a 4 KB FIFO a lane. In a chip nobody
+should do that: the largest frame of our set holds 1.33 MB, 333,000 register writes in one frame time. ("Today" below is that state.)
 
 ## Short answer
 
@@ -103,8 +102,10 @@ For lane *l*, at 0x800 + 0x10 *l* (free today):
 - One tile a lane and START. Eight columns are eight lanes, paired by size as today (`lanes_of`, `LANE_ORDER`). Four tile rows are four
   STARTs; the registers of a row are written after the row before is done.
 - `eos` goes: the length says where a tile ends.
-- The buffer is free when the tile row is done **and** a new STATUS bit, "tile reads owed", is 0. After a soft reset too: the reads in
-  flight are answered later. In practice the host waits once, at the end of the frame.
+- A write by a part of a word is not taken and sets ERR bit 10 too.
+- CFG bit 31 tells an image that reads the bytes itself. CFG bit 2, an end of stream a lane, is 0 now.
+- The buffer is free when the tile row is done **and** STATUS bit 5, "tile reads owed", is 0. After a soft reset too: the reads in
+  flight are answered later. `HostDecoder` waits once a frame, in the soft reset before it.
 
 ## 2. The port
 
@@ -135,22 +136,20 @@ For lane *l*, at 0x800 + 0x10 *l* (free today):
 
 - ERR bit 10 is "FIFO overflow or partial write" today. Neither can happen any more, so the bit gets the new meaning. All other causes stay.
 - One hang of [damaged-streams.md](damaged-streams.md) disappears: bytes missing and no end of stream. A missing tile still hangs until the soft reset.
-- `tb/test_dec_host_bad.py` watches every byte read. The tile's range becomes one of its areas. Planted faults: one beat past the end, a stale beat
-  taken after START, the error ignored.
+- `tb/test_dec_host_bad.py` watches every byte read. `tb/tile_range_chk.sv` is bound into every build and
+  stops the simulation at a read outside a lane's own beats.
 
 ## 5. The push registers
 
-They go: `DATA1`, `DATA4`, `eos`, the FIFO counts, the lane select for pushes. It stays for reading CDFs back.
-What uses them today: `tb/dec_host_tb.py`, `tb/test_dec_host_bad.py`, `tb/test_dec_host_quit.py`, `tb/host_regs.py`,
-`tools/host/hostlib.c` and `.py`, `tools/host/test_lanes.py`.
+They are gone: `DATA1`, `DATA4`, `eos`, the FIFO counts, the lane select for pushes. The select stays for reading CDFs back.
 
 Order, one branch, one merge:
 
 1. `rtl/tile_fetch.sv` (registers' values in, bytes out) with a bench of its own: random addresses, lengths, latencies, errors, resets.
 2. One function in `tb/host_regs.py` that gives the register writes of a tile row. The benches put the bytes into their memory and call it.
 3. `dec_host`: the new module instead of the FIFOs, the mux, the ERR bits, a bit in CFG. All `dec_host` suites; same pictures.
-4. Host software: `pwrite` of the unit through the DMA channel, then the registers. `hl_push` is deleted.
-5. `TS_PUSH_GAP` and `TS_PUSH_RATE` go; a slow memory on `m_axi` (`TS_AXI_HOLD`) takes their place, and must still move `P_late`.
+4. Host software: one `pwrite` of the frame's tiles through the DMA channel, behind the default CDF rows at the top of the region, then the registers. `hl_push` is deleted.
+5. `TS_PUSH_GAP` goes. `TS_TILE_LAT` makes the memory slow for the tile bytes alone (`TS_AXI_HOLD` would slow the loader too); it must still move `P_late`.
 6. Netlist replay, then an image.
 
 **The price:** new host software does not drive old images. It reads the CFG bit and says so; an old image needs the host of its own commit.
@@ -163,7 +162,6 @@ K60-249 (pushing from C) is then not needed.
   the bytes if it is not done while the frame before decodes. How long that DMA takes was not measured.
 - **Chip:** no clocks against today's figures; the simulations feed the bytes in time already. It removes work the chip's CPU could not do.
 - **Gates** of `tile_fetch`, eight lanes, registers included (synthesised alone, Nangate45, before buffers are inserted): 19,600 NAND2, 1,488 flip-flops.
-  What the decoder gains or loses in all, with today's FIFOs and push registers gone, is known when `dec_host` is synthesised (step 3).
 - **Where they are** (an earlier version of the block, 20,850 NAND2 with the buffers): address and length counters 25 %, the lanes' output words 20 %, gates shared
   by several parts 25 %, small state and control 16 %, pointers 7 %, byte select 4 %, the queue of lanes 4 %.
 - **Output words of 32 bits** instead of 64 (measured, not taken): 17,500 NAND2, 1,225 flip-flops. The two clocks between two words then come twice as often, and
@@ -176,7 +174,9 @@ K60-249 (pushing from C) is then not needed.
   | 2,000 | 201 / 470 / 758 | 392 / 988 / 1,507 |
 
 - **The chip's clock:** `tile_fetch` alone needs 1.37 ns (the same run), against 2.30 for the decoder.
-- **SRAM:** 262 kbit less (arithmetic).
+- **In `dec_host`** (measured with a shell of flip-flops in place of `dec_top`, worse of two numberings, before and after): 202.0 -> 218.8 kNAND2 (+17),
+  19,854 -> 21,225 flip-flops, memories 280,604 -> 18,460 bits. The worst path is the picture flush's as before, 1.42 and 1.40 ns. The multiplexer and the
+  guard on `m_axi` need 0.59 ns from a register; `fs_load`, whose address comes first, needs 1.21 alone. The whole decoder has not been synthesised with it.
 
 ## Open
 

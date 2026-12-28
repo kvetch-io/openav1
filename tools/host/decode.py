@@ -86,8 +86,8 @@ def main():
     ap.add_argument("--show-at", metavar="centre|X,Y", help="with --show: which 1:1 window of a picture larger than the screen (default the top-left corner)")
     ap.add_argument("--max-bad", type=int, default=8)
     ap.add_argument("--poll-timeout", type=float, default=30.0)
-    ap.add_argument("--perf-tiles", metavar="FILE", help="per tile (row): bytes, host seconds to the last byte pushed and to tile done, and the card's "
-                    "PERF_SYN / PERF_REC cycle counters, as CSV; a summary line on stdout (is the byte push on the critical path?)")
+    ap.add_argument("--perf-tiles", metavar="FILE", help="per tile row: bytes, host seconds to tile done, and the card's "
+                    "PERF_SYN / PERF_REC cycle counters, as CSV; a summary line on stdout")
     ap.add_argument("--perf-recon", metavar="FILE", help="with --perf-tiles: also reconstruction's clocks per state after every tile row "
                     "(cumulative within a frame: the decoder is reset before each), as CSV; the totals on stdout")
     args = ap.parse_args()
@@ -283,11 +283,11 @@ def main():
     if args.perf_tiles and host.perf_tiles:
         pt = host.perf_tiles
         with open(args.perf_tiles, "w") as f:
-            f.write("tag,bytes,push_ms,tile_ms,syn_stall_cycles,rec_idle_cycles\n")
+            f.write("tag,bytes,tile_ms,syn_stall_cycles,rec_idle_cycles\n")
             for r in pt:
-                f.write(f"{r['tag']},{r['bytes']},{1000 * r['push_s']:.3f},{1000 * r['tile_s']:.3f},{r['syn_stall']},{r['rec_idle']}\n")
-        n = len(pt); tile = sum(r["tile_s"] for r in pt); push = sum(r["push_s"] for r in pt)
-        print(f"tiles ({n}): {1000 * tile / n:.1f} ms a tile on the host, the push ends after {1000 * push / n:.1f} ms; card counters a tile: "
+                f.write(f"{r['tag']},{r['bytes']},{1000 * r['tile_s']:.3f},{r['syn_stall']},{r['rec_idle']}\n")
+        n = len(pt); tile = sum(r["tile_s"] for r in pt); tw = host.stats.get("tw_time", 0.0)
+        print(f"tiles ({n}): {1000 * tile / n:.1f} ms a tile row on the host, {1000 * tw / n:.2f} ms before it to write its bytes to the card; card counters a tile row: "
               f"syntax waited for reconstruction {sum(r['syn_stall'] for r in pt) / n:,.0f} cycles, reconstruction idle "
               f"{sum(r['rec_idle'] for r in pt) / n:,.0f} cycles; {sum(r['bytes'] for r in pt) / n:,.0f} bytes a tile -> {args.perf_tiles}")
     if args.perf_recon and host.perf_tiles:

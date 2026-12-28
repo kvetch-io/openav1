@@ -1,4 +1,5 @@
-// Two AXI4 read masters on one read port (K60-104): the reference fetch of each prediction lane (K60-94) reads through
+// Two AXI4 read masters on one read port. In dec_host the state loaders and the tiles' bytes share m_axi (K60-121).
+// In recon_top (K60-104) the reference fetch of each prediction lane (K60-94) reads through
 // the decoder's one reference read master, so the card's shell and its interconnect stay as they are. Read addresses
 // are taken in turn (the side that did not go last wins a tie) into one register stage; every burst sent is noted in
 // a FIFO of owners. The memory answers in order (one ID), so the beats of the response at the head of that FIFO

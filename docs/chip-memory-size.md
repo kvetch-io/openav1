@@ -295,7 +295,7 @@ The designs are not on `main` yet: docs/motion-stores.md is on branch k60-252-mv
 | | one tile | two tiles |
 |---|---:|---:|
 | working CDF tables | 1.48 | 2.95 |
-| the host's stream queues (`g_fifo`) | 0.14 | 0.28 |
+| the host's stream queues (`g_fifo`; since K60-121 `tile_fetch`'s buffer, 0.008 and 0.016) | 0.14 | 0.28 |
 | `fb2`, row store, `mv_mem`, motion field | | the same |
 
 `mv_mem` and the motion field exist once an engine, whatever the tiles (measured: `tile_syntax` with `TPE=2`, 12.77 Mbit

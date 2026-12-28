@@ -182,11 +182,13 @@ def lf_vals(th):
 # ---------------------------------------------------------------- register map (rtl/dec_host.sv)
 R_ID, R_CFG, R_CTRL, R_START, R_STATUS, R_PERF_SYN, R_PERF_REC = 0x000, 0x004, 0x008, 0x00C, 0x010, 0x014, 0x018
 R_ERR = 0x1E8                              # what went wrong since the frame start, a sticky bit a cause (0 on images before 2026-12-26)
+ERR_STATUS = 0x87F                          # the causes that STATUS bit 2 shows too
 ERR_NAMES = {0: "a Golomb length past the specification's limit", 1: "an intra block copy vector the specification forbids",
              2: "a tile outside this build's limits (bit depth, superblock size, chroma format, tile columns) or outside a frame",
              3: "an inter feature the decoder does not have", 4: "a reference read failed on the bus", 5: "a frame-state load failed on the bus",
              6: "a motion-projection read failed on the bus", 7: "a picture row's write failed on the bus", 8: "a frame-state write failed on the bus",
-             9: "a CDF save failed on the bus", 10: "the tile FIFO overflowed or took a partial write"}
+             9: "a CDF save failed on the bus", 10: "a tile register written while a tile row ran or by a part of a word, or a tile without its registers, of 64 MB or more, or past the 40-bit address",
+             11: "a read of tile bytes failed on the bus"}
 R_PERF_SEL, R_PERF_VAL = 0x1E0, 0x1E4                        # reconstruction's per-state cycle counters, one at a time
 # the states, in the order of rtl/recon_top.sv's enums (tools/check_perf_names.py holds the two together)
 RECON_RS = ("R_IDLE R_SETUP R_PAL R_PAL_LAST R_EDGE R_IP_START R_IP_W R_CFL_L R_CFL_D R_CFL_D2 R_CFL_START R_CFL_W R_RESID R_DQ "
@@ -239,11 +241,11 @@ def pace_frame(rows):
     return {"P_engines": tot, **{n: v for n, v in last.items() if n.startswith("P_")}}
 
 
-R_TILE_ENG, R_TILE_COL, R_TILE_FIFO = 0x038, 0x060, 0x070      # tile engines: mask, columns per engine (+4e), FIFO status per engine (+4e)
-R_LANE_COL, R_LANE_FIFO, R_LANE_ORDER = 0x300, 0x320, 0x340    # the same per lane where an engine takes two columns (CFG[31:28] = 1), and the lanes' order
-CTRL_ENG_SHIFT, CTRL_ENG_MASK = 24, 7 << 24                     # CTRL[26:24]: the lane DATA1 / DATA4 push to (an engine where each takes one column)
-R_TILE_RD, TILE_LEN_MAX = 0x800, (1 << 26) - 1   # + 0x10 per lane: address low, high, length of its tile in DRAM. Write only (rtl/tile_fetch.sv, K60-121; no image has them yet)
-R_DATA1, R_DATA4, R_DEF_ADDR = 0x01C, 0x020, 0x02C
+R_TILE_ENG, R_TILE_COL = 0x038, 0x060                          # tile engines: mask, columns per engine (+4e)
+R_LANE_COL, R_LANE_ORDER = 0x300, 0x340                        # the columns per lane where an engine takes two columns (CFG[31:28] = 1), and the lanes' order
+CTRL_ENG_SHIFT, CTRL_ENG_MASK = 24, 7 << 24                     # CTRL[26:24]: the lane whose CDF rows are read back
+R_TILE_RD, TILE_LEN_MAX = 0x800, (1 << 26) - 1   # + 0x10 per lane: address low, high, length of its tile in DRAM. Write only (rtl/tile_fetch.sv, K60-121)
+R_DEF_ADDR = 0x02C
 R_DMA_CFG, R_DMA_STATUS, R_DMA_BEATS, R_DMA_PLANE = 0x180, 0x188, 0x18C, 0x190   # + 0x10 per plane
 DMA_BUSY, DMA_ERR, DMA_FLUSH_BUSY = 1, 4, 8
 DMA_CFG_AUTO = 1 << 8                      # window builds: released superblock rows flushed to the plane bases as they finish
@@ -261,10 +263,11 @@ FS_LD_BUSY, FS_LD_DONE, FS_LD_ERR, FS_SV_BUSY, FS_SV_DONE, FS_SV_ERR = 1 << 2, 1
 CDF_AREA_BYTES = M.ROWS * 32
 DEF_AREA_BYTES = (CDF_AREA_BYTES + 4095) & ~4095              # a default-rows area: one per M.default_class, in CDF area form
 ID_VALUE = 0xA71D0001
-ST_TILE_BUSY, ST_TILE_DONE, ST_UNSUP, ST_FIFO_BAD, ST_FIFO_EMPTY = 1 << 0, 1 << 1, 1 << 2, 1 << 14, 1 << 15
+ST_TILE_BUSY, ST_TILE_DONE, ST_UNSUP = 1 << 0, 1 << 1, 1 << 2
+ST_TILE_OWED = 1 << 5                       # the memory still answers reads of tile bytes: their buffer is not free
 START_TILE, START_FRAME = 1, 2
 ST_FRAME_DONE = 1 << 4
-CTRL_RST, CTRL_PIPE, CTRL_EOS = 1, 1 << 1, 1 << 8   # CTRL_PIPE: images built before 2026-11-18 run a frame under the sequencer only with it; later ones ignore it
+CTRL_RST, CTRL_PIPE = 1, 1 << 1   # CTRL_PIPE: images built before 2026-11-18 run a frame under the sequencer only with it; later ones ignore it
 HDR_WORDS, RH_WORDS, LH_WORDS = 8, 7, 13     # words of each header window actually written
 IH_WORDS = (sum(w for _, w in IHDR_FIELDS) + 31) // 32
 
@@ -287,6 +290,7 @@ STRIDE_ROT = 64
 PK_SAMPLES = 51
 PK10_BUILD = bool(int(os.environ.get("PK10", "0")))
 CFG_PK10 = 1 << 3
+CFG_TILE_RD = 1 << 31                       # the decoder reads the tiles' bytes from DRAM; an image without it took them through registers
 DMA_CFG_PK10 = 1 << 1
 REF_CFG_PK10 = 1 << 1
 
@@ -528,12 +532,17 @@ def tile_row_regs(cols, spans, te, tpe):
     comes after them. For benches and host software alike. The decoder counts in these registers: a start uses them up, so every
     row needs all three of each lane, they read back as 0, and a write while a row runs is refused (ERR bit 10)."""
     lanes = lanes_of([n for _, n in spans], te, tpe)
-    seq = lane_regs(cols, lanes, te, tpe)
+    return lanes, lane_regs(cols, lanes, te, tpe) + tile_regs(lanes, spans)
+
+
+def tile_regs(lanes, spans):
+    """The address and length registers of tile_row_regs alone (a tile row of one tile has its columns in the frame's header)."""
+    seq = []
     for l, (a, n) in zip(lanes, spans, strict=True):
         if not (0 <= n <= TILE_LEN_MAX and 0 <= a and a + n <= 1 << 40):
             raise HostError(f"a tile of {n} bytes at 0x{a:x}: past the 40-bit address or longer than {TILE_LEN_MAX}")
         seq += [(R_TILE_RD + 16 * l, a & 0xFFFFFFFF), (R_TILE_RD + 16 * l + 4, a >> 32), (R_TILE_RD + 16 * l + 8, n)]
-    return lanes, seq
+    return seq
 
 
 def sv_regs(cdf_base, engine):
@@ -670,7 +679,7 @@ class HostDecoder:
     frame the way tb/test_dec_host_inter.py does in simulation. Synchronous: meant for software on the PS."""
     def __init__(self, regs, poll_timeout=30.0, log=None, fast=None):
         """fast: an optional bulk backend (tools/host/hostlib.py over the C helper) with write_seq(addrs, vals),
-        push(data, timeout) -> bytes pushed or -1, poll(addr, mask, value, timeout) -> value or None, and
+        poll(addr, mask, value, timeout) -> value or None, and
         read_plane(plane, W, H, bd8) -> rows; the protocol stays here, only the word moving goes there."""
         self.r = regs
         self.fast = fast
@@ -794,8 +803,10 @@ class HostDecoder:
         if ident != ID_VALUE:
             raise HostError(f"ID register reads 0x{ident:08x}, expected 0x{ID_VALUE:08x}: no decoder at this address?")
         cfg = self.rd(R_CFG)
-        self.geom = dict(fbx=cfg >> 16 & 0xFF, fby=cfg >> 8 & 0xFF, lanes=cfg >> 4 & 0xF, uram=cfg & 1, sb128=bool(cfg >> 1 & 1), eos_per_engine=bool(cfg >> 2 & 1),
-                         te=max(1, cfg >> 24 & 0xF), tpe=(cfg >> 28 & 0xF) + 1, pk10=bool(cfg & CFG_PK10))
+        if not cfg & CFG_TILE_RD:
+            raise HostError(f"CFG reads 0x{cfg:08x}: this image takes its tile bytes through registers (batch 33 and older); drive it with the host software of its own commit")
+        self.geom = dict(fbx=cfg >> 16 & 0xFF, fby=cfg >> 8 & 0xFF, lanes=cfg >> 4 & 0xF, uram=cfg & 1, sb128=bool(cfg >> 1 & 1),
+                         te=max(1, cfg >> 24 & 0xF), tpe=(cfg >> 28 & 7) + 1, pk10=bool(cfg & CFG_PK10))
         global PK10_BUILD
         PK10_BUILD = self.geom["pk10"]               # the layout, the DMA / REF format bits and the read-back follow the build
         return self.geom
@@ -809,74 +820,19 @@ class HostDecoder:
         # buffer (docs/damaged-streams.md, AV1-21): nothing of the next frame is set up before both are idle.
         self.poll(R_DMA_STATUS, DMA_FLUSH_BUSY, 0, "reset: the picture flush of the frame before does not end (no answer on the write channel?)")
         self.poll(R_FS_STATUS, 1, 0, "reset: the frame-state writer of the frame before does not end (no answer on the write channel?)")
+        # nor are the tiles' bytes of the frame before overwritten while the memory still reads them
+        self.poll(R_STATUS, ST_TILE_OWED, 0, "reset: reads of the frame before's tile bytes are not answered (the read channel?)")
 
     # -- stages
-    def run_tile(self, th, data, tag, dec=None, rows=None):
-        """Headers, CDF rows (the defaults of base_q_idx, or rows: the inherited frame CDFs of an inter stream), start,
-        the tile bytes, end of stream; returns when the tile is decoded."""
-        seq = [(R_HDR + 4 * i, w) for i, w in enumerate(words(pack(HDR_FIELDS, hdr_vals(th, dec, 0)), HDR_WORDS))]
-        seq += [(R_RH + 4 * i, w) for i, w in enumerate(words(pack(REC_FIELDS, rec_vals(th)), RH_WORDS))]
-        seq += [(R_IH + 4 * i, w) for i, w in enumerate(words(pack(IHDR_FIELDS, ihdr_vals(th)), IH_WORDS))]
-        self.write_seq(seq)
-        if rows is None:
-            self.write_seq(self.default_rows_seq(th.base_q_idx))
-        elif rows is False:
-            pass                                         # the card's loader wrote the rows (decode_frames_inter)
-        else:
-            pairs = []
-            for i, row in enumerate(rows):
-                pairs += [(R_DEF + 4 * k, w) for k, w in enumerate(words(row, 8))]
-                pairs.append((R_DEF_ADDR, i))
-            self.write_seq(pairs)
-        self.wr(R_START, START_TILE)
-        pos = 0
-        n_words = (len(data) + 3) // 4
-        t0 = time.monotonic()
-        if self.fast is not None:
-            n = self.fast.push(data, self.poll_timeout)
-            if n != len(data):
-                raise HostError(f"{tag}: the tile FIFO never freed a word ({n} of {len(data)} bytes pushed)")
-            self.stats["writes"] += n_words
-            pos = len(data)
-        while pos < len(data):
-            free = self.rd(R_STATUS) >> 16
-            if free == 0:
-                if time.monotonic() - t0 > self.poll_timeout:
-                    raise HostError(f"{tag}: the tile FIFO never freed a word")
-                continue
-            for _ in range(free):                        # every push is one FIFO word, tail bytes included
-                if pos >= len(data):
-                    break
-                chunk = data[pos:pos + 4]
-                if len(chunk) == 4:
-                    self.wr(R_DATA4, int.from_bytes(chunk, "little"))
-                    pos += 4
-                else:
-                    self.wr(R_DATA1, chunk[0])
-                    pos += 1
-        t_pushed = time.monotonic()
-        self.wr(R_CTRL, self.rd(R_CTRL) | CTRL_EOS)
-        st = self.poll(R_STATUS, ST_TILE_DONE, ST_TILE_DONE, f"{tag}: tile done")
-        self.perf_note(tag, len(data), t0, t_pushed)
-        if st & ST_UNSUP:
-            raise HostError(f"{tag}: {self.error_text()}")
-        if st & ST_FIFO_BAD:
-            raise HostError(f"{tag}: FIFO overflow or a split register write (STATUS bit 14)")
-        self.stats["tiles"] += 1
-        self.stats["bytes"] += len(data)
-
     perf_tiles = None                                # a list: perf_note appends one record per tile (row); None = off
 
-    def perf_note(self, tag, nbytes, t_start, t_pushed):
-        """With perf_tiles set (decode.py --perf-tiles): the host's view of one tile (seconds from the tile start to the
-        last byte pushed and to tile done) beside the card's own counters of that tile (PERF_SYN: cycles the syntax
-        decoder waited for reconstruction; PERF_REC: cycles reconstruction had nothing queued, i.e. waited for syntax,
-        which includes waiting for bytes). Two register reads per tile, after tile done: nothing in the timed part."""
+    def perf_note(self, tag, nbytes, t_start):
+        """With perf_tiles set (decode.py --perf-tiles): the host's view of one tile row (seconds from the start to tile done) beside
+        the card's own counters of that tile (PERF_SYN: cycles the syntax decoder waited for reconstruction; PERF_REC: cycles
+        reconstruction had nothing queued, i.e. waited for syntax). Two register reads per tile row, after tile done: nothing in the timed part."""
         if self.perf_tiles is None:
             return
-        t_done = time.monotonic()
-        rec = {"tag": tag, "bytes": nbytes, "push_s": t_pushed - t_start, "tile_s": t_done - t_start,
-               "syn_stall": self.rd(R_PERF_SYN), "rec_idle": self.rd(R_PERF_REC)}
+        rec = {"tag": tag, "bytes": nbytes, "tile_s": time.monotonic() - t_start, "syn_stall": self.rd(R_PERF_SYN), "rec_idle": self.rd(R_PERF_REC)}
         if self.perf_recon:                              # reconstruction's state histogram since the frame's reset
             rec["recon"] = self.read_recon_hist()
         self.perf_tiles.append(rec)
@@ -908,93 +864,45 @@ class HostDecoder:
             out[n] = self.rd(R_PERF_VAL)
         return out
 
-    def run_tile_row(self, tiles, tag, dec=None, rows=None, chunk=1024):
-        """The tiles of one tile row ([(th, data), ...] in column order) through TE engines at once (rtl/tile_engines.sv):
-        the headers once (the row's rows), the lanes' columns, order and mask (lanes_of), the CDF rows (broadcast), one
-        start, then the tiles' bytes round-robin in chunks so no engine starves (reconstruction waits for every
-        column's superblock row before moving on), end of stream, tile done. One tile = run_tile. Returns each tile's lane."""
-        if len(tiles) == 1:
-            th, data = tiles[0]
-            self.run_tile(th, data, tag, dec=dec, rows=rows)
-            return [0]
+    def run_tile_row(self, tiles, tag, dec=None, rows=None):
+        """The tiles of one tile row ([(th, (address, bytes)), ...] in column order, their bytes in the card's memory) through TE engines
+        at once (rtl/tile_engines.sv): the headers once (the row's rows), the lanes' columns, order and mask (lanes_of), each lane's address
+        and length, the CDF rows (broadcast; rows=False: the card's loader wrote them), one start, tile done. The decoder reads the bytes
+        itself (docs/tile-bytes.md). Returns each tile's lane."""
         te, tpe = (getattr(self, "geom", {}).get(k, 1) for k in ("te", "tpe"))
         if len(tiles) > te * tpe:
             raise HostError(f"{tag}: {len(tiles)} tile columns on a {te}-engine build" + (f" of {tpe} columns an engine" if tpe > 1 else ""))
-        lanes = lanes_of([len(d) for _, d in tiles], te, tpe)
-        fifo = R_LANE_FIFO if tpe > 1 else R_TILE_FIFO
         th0 = tiles[0][0]
+        spans = [s for _, s in tiles]
         seq = [(R_HDR + 4 * i, w) for i, w in enumerate(words(pack(HDR_FIELDS, hdr_vals(th0, dec, 0)), HDR_WORDS))]
         seq += [(R_RH + 4 * i, w) for i, w in enumerate(words(pack(REC_FIELDS, rec_vals(th0)), RH_WORDS))]
         seq += [(R_IH + 4 * i, w) for i, w in enumerate(words(pack(IHDR_FIELDS, ihdr_vals(th0)), IH_WORDS))]
-        seq += lane_regs([(th.MiColStart, th.MiColEnd) for th, _ in tiles], lanes, te, tpe)
+        if len(tiles) == 1:                              # lane 0, the header's columns (TILE_ENG is 0 between rows)
+            lanes = [0]
+            seq += tile_regs(lanes, spans)
+        else:
+            lanes, lseq = tile_row_regs([(th.MiColStart, th.MiColEnd) for th, _ in tiles], spans, te, tpe)
+            seq += lseq
         self.write_seq(seq)
         if rows is None:
             self.write_seq(self.default_rows_seq(th0.base_q_idx))
-        elif rows is False:
-            pass                                         # stage B: the card's loader wrote the rows
-        else:
+        elif rows is not False:
             pairs = []
             for i, row in enumerate(rows):
                 pairs += [(R_DEF + 4 * k, w) for k, w in enumerate(words(row, 8))]
                 pairs.append((R_DEF_ADDR, i))
             self.write_seq(pairs)
-        ctrl0 = self.rd(R_CTRL) & ~(CTRL_ENG_MASK | CTRL_EOS)
-        self.wr(R_CTRL, ctrl0)
         self.wr(R_START, START_TILE)
-        pos = [0] * len(tiles)
         t0 = time.monotonic()
-        while any(pos[e] < len(d) for e, (_, d) in enumerate(tiles)):
-            progressed = False
-            for e, (_, data) in enumerate(tiles):
-                if pos[e] >= len(data):
-                    continue
-                free = self.rd(fifo + 4 * lanes[e]) >> 16
-                if free == 0:
-                    continue
-                self.wr(R_CTRL, ctrl0 | (lanes[e] << CTRL_ENG_SHIFT))
-                # every push is one FIFO word, a tail byte included: the budget counts pushes, not bytes (the single-
-                # engine loop's 2026-10-15 lesson; this loop budgeted free * 4 bytes, and test5413 frame 0's 3-byte
-                # tail into one free word overflowed engine 0's FIFO, 2026-10-28)
-                end = pos[e]
-                for _ in range(min(free, chunk // 4)):
-                    if end >= len(data):
-                        break
-                    end += 4 if len(data) - end >= 4 else 1
-                piece = data[pos[e]:end]
-                if self.fast is not None:
-                    n = self.fast.push(piece, self.poll_timeout)
-                    if n != len(piece):
-                        raise HostError(f"{tag}: engine {e}'s FIFO never freed a word")
-                    self.stats["writes"] += (len(piece) + 3) // 4
-                else:
-                    q = 0
-                    while q < len(piece):
-                        c = piece[q:q + 4]
-                        if len(c) == 4:
-                            self.wr(R_DATA4, int.from_bytes(c, "little")); q += 4
-                        else:
-                            self.wr(R_DATA1, c[0]); q += 1
-                pos[e] = end
-                progressed = True
-                if end >= len(data) and getattr(self, "geom", {}).get("eos_per_engine"):   # this engine's stream ends now
-                    self.wr(R_CTRL, ctrl0 | (lanes[e] << CTRL_ENG_SHIFT) | CTRL_EOS)
-            if not progressed and time.monotonic() - t0 > self.poll_timeout:
-                raise HostError(f"{tag}: no engine FIFO freed a word")
-        if getattr(self, "geom", {}).get("eos_per_engine"):
-            for e in range(len(tiles)):
-                self.wr(R_CTRL, ctrl0 | (lanes[e] << CTRL_ENG_SHIFT) | CTRL_EOS)   # (already out with each engine's last bytes)
-        else:
-            self.wr(R_CTRL, ctrl0 | CTRL_EOS)                             # older images: one global end of stream
-        t_pushed = time.monotonic()
-        st = self.poll(R_STATUS, ST_TILE_DONE, ST_TILE_DONE, f"{tag}: tile row done")
-        self.perf_note(tag, sum(len(d) for _, d in tiles), t0, t_pushed)
-        self.wr(R_TILE_ENG, 0)
+        nbytes = sum(n for _, n in spans)
+        st = self.poll(R_STATUS, ST_TILE_DONE, ST_TILE_DONE, f"{tag}: tile done")
+        self.perf_note(tag, nbytes, t0)
+        if len(tiles) > 1:
+            self.wr(R_TILE_ENG, 0)
         if st & ST_UNSUP:
             raise HostError(f"{tag}: {self.error_text()}")
-        if st & ST_FIFO_BAD:
-            raise HostError(f"{tag}: FIFO overflow or a split register write (STATUS bit 14)")
         self.stats["tiles"] += len(tiles)
-        self.stats["bytes"] += sum(len(d) for _, d in tiles)
+        self.stats["bytes"] += nbytes
         return lanes
 
     # -- a whole stream
@@ -1056,7 +964,10 @@ class HostDecoder:
         whole motion field, which the band store cannot take: docs/motion-field-band.md.)"""
         import seq_model as sm
         base, size, read, write = dma
-        def_off = (size - M.DEFAULT_CLASSES * DEF_AREA_BYTES) & ~0xFFF   # the default-rows areas, above the frame buffers
+        # the top of the region: the default-rows areas, then the tiles' bytes of one frame, room for the largest of the stream
+        tile_room = max((sum(len(dec.tiles[ti][1]) for ti in idx) for idx in dec.frames), default=0)
+        tile_off = (size - tile_room) & ~0xFFF
+        def_off = tile_off - M.DEFAULT_CLASSES * DEF_AREA_BYTES
         def_at = {}                                      # default class -> its area's address, once written
         stride = (def_off // pool) & ~0xFFF
         seq = sm.CardSequenceState()
@@ -1109,13 +1020,21 @@ class HostDecoder:
             self.frame_state_load(hdr0, tag, seg=ld["seg"], cdf_base=cdf_ld,
                                   zero_seg=(ld["seg"] is None and not ph.FrameIsIntra), mf=mf_tab)
             self.write_seq([(a, (v | DMA_CFG_AUTO) if a == R_DMA_CFG else v) for a, v in dseq])
+            # the frame's tile bytes in one piece; the reset has waited for the last read of the ones before
+            spans, at = [], base + tile_off
+            for ti in tile_idx:
+                spans.append((at, len(dec.tiles[ti][1]))); at += spans[-1][1]
+            t_wr = time.monotonic()
+            write(tile_off, b"".join(dec.tiles[ti][1] for ti in tile_idx))
+            t["tile_write"] = time.monotonic() - t_wr
+            self.stats["tw_time"] = self.stats.get("tw_time", 0.0) + t["tile_write"]
             self.frame_pipe_start(hdr0, n_tile_cols)
             t["setup"] = time.monotonic() - t0
             t0 = time.monotonic()
             dis = getattr(ph, "disable_frame_end_update_cdf", 0)
 
             def run_row(row, row_k):
-                """The tiles of a tile row go to the engines together (run_tile_row; one tile = run_tile). After the
+                """The tiles of a tile row go to the engines together (run_tile_row). After the
                 context tile's row the card saves that tile's lane's CDF rows (unless the frame-end update is disabled,
                 when the slot keeps the rows the frame started with)."""
                 lanes = self.run_tile_row(row, f"{tag} tile row {row[0][0].MiRowStart}", dec=None, rows=False)   # the loader wrote the rows
@@ -1123,11 +1042,11 @@ class HostDecoder:
                     self.frame_state_save(fsL["cdf_base"], lanes[row_k.index(ph.context_update_tile_id)], tag)
             pending, pending_k = [], []
             for k, ti in enumerate(tile_idx):
-                th, data = dec.tiles[ti]
+                th = dec.tiles[ti][0]
                 if pending and th.MiRowStart != pending[0][0].MiRowStart:
                     run_row(pending, pending_k)
                     pending, pending_k = [], []
-                pending.append((th, data)); pending_k.append(k)
+                pending.append((th, spans[k])); pending_k.append(k)
             run_row(pending, pending_k)
             t["tiles"] = time.monotonic() - t0
             t0 = time.monotonic()

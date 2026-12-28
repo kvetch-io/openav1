@@ -504,11 +504,11 @@ bench with one column a lane.
 
 | register | with `TPE = 2` |
 |---|---|
-| CFG[31:28] | `TPE` - 1 |
-| CTRL[26:24] | the lane that bytes, end of stream and the CDF read-back go to |
+| CFG[30:28] | `TPE` - 1 |
+| CTRL[26:24] | the lane whose CDF rows are read back (until batch 33 also the lane that bytes and end of stream went to) |
 | 0x038 TILE_ENG | a bit a lane |
 | 0x300 + 4l | lane l's columns, as 0x060 with one tile an engine (0x060 and 0x070 read 0) |
-| 0x320 + 4l | lane l's byte FIFO, as 0x070 |
+| 0x800 + 0x10l | lane l's tile in DRAM: address and length (K60-121; until batch 33 its byte FIFO's status was at 0x320 + 4l) |
 | 0x340 LANE_ORDER | the lanes from left to right, a nibble a place; 0: as numbered |
 | 0x720 SV_ENG | a lane |
 
@@ -518,7 +518,7 @@ on a write to them in between.
 **Pairing** (`lanes_of` in `tb/host_regs.py`). Up to `TE` columns: column c on lane `TPE` * c, one tile an
 engine, as before. More: sorted by coded size, the heaviest with the lightest, and the lower column of a pair on lane 2e.
 `tools/host/test_lanes.py` checks it on 12,000 random rows of 1 to 8 columns against the best of all pairings, and the
-register traffic of 440 tile rows. `tools/host/hostlib.c` pushes into the lane CTRL selects and has no loop over lanes: no change.
+register traffic of 440 tile rows.
 
 **The first 8-column 2160p frame**: A2NO7BWFt8M frame 0 (key frame, 212,202 tile bytes, 8 x 4 tiles, 8 bit), `dec_host`
 with `TE = 4`, `TPE = 2` and the chip's options: identical. It has neither CDEF nor loop restoration, and the memory model was
@@ -542,8 +542,8 @@ frame before it. Two earlier runs asked for frames 4 and 5 of a 500-frame file a
 **Planted faults.** Order register ignored, order written during a row, columns written during a row: the simulation stops.
 The CDF save from a wrong lane passed two one-frame pictures and fails on te4_tall frame 0 (saved CDFs differ). End of
 stream given to every lane at once passed three pictures with the 1024-word byte FIFOs, because the host keeps them
-filled; with two-word FIFOs (`FIFO_LW=1`) the tile row stands still. The nightly suites `dec_host_lanes_gen` (two-word
-FIFOs) and `dec_host_lanes` (te4_tall) are the two that see these; `host_lanes_unit` is the pairing.
+filled; with two-word FIFOs the tile row stands still. The nightly suites `dec_host_lanes_gen` (now a slow memory
+behind the bytes) and `dec_host_lanes` (te4_tall) are the two that see these; `host_lanes_unit` is the pairing.
 
 **Chip synthesis** (nangate45, before placement, against 17b163d):
 
@@ -612,9 +612,8 @@ it as a reference; the RTL reads its own flushed picture, which is right. With t
 dav1d's output; before, 7 were not. No suite and no gate stream had an inter frame that reads a flushed super-res picture;
 `dec_host_superres_ref` and `dec_host_superres_ref8` do.
 
-**A tile row that stands still** now fails with its name: the bench's two watchdogs give the lanes and the bytes pushed, and
-`dec_host_lanes_gen` sets them to 64,000 clocks without a freed FIFO word (`TS_IDLE_MAX`) and 256,000 clocks after the last byte (`TS_DONE_MAX`). The planted
-end-of-stream fault fails in two minutes. (The default, 6.4 M clocks, would also have named it, after hours.)
+**A tile row that stands still** now fails with its name: the bench's watchdog gives the lanes, and
+`dec_host_lanes_gen` sets it to 2.6 M clocks a tile row (`TS_DONE_MAX`).
 
 **Card run.** `bin/ctc_card.sh --card u250`: the 16 streams of the AOM test set that a four-column image refuses.
 
