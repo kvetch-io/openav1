@@ -302,7 +302,11 @@ module pic_flush
         end
     end
 `ifndef SYNTHESIS
+    logic started;                                           // a frame has started since the reset
+    always_ff @(posedge clk) started <= aresetn && (started || frame_start);
     always_ff @(posedge clk) if (aresetn) begin
+        if (!frame_start && row_final && !started) $fatal(1, "pic_flush: a row is final before the frame has started");
+        if (row_final && en && plane_n[0]) $fatal(1, "pic_flush: %0d planes: a picture has one or three", 32'(plane_n) + 1);
         if (row_final && fq_w - fq_r == 4'd8) $fatal(1, "pic_flush: a released row found the queue full and is lost");
         if (row_in && rows_out == '0) $fatal(1, "pic_flush: a row done that was never begun");
         if (!stop && ((t_v[RLAT-1] && 32'(pf_cnt) == PFN && !p_take) || (b_push && 32'(bq_n) == BUFN && !b_pop))) $fatal(1, "pic_flush: a queue ran over");

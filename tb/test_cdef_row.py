@@ -1,6 +1,7 @@
 """Fuzz the CDEF line filter (rtl/cdef_row.sv, N lanes) against cdef_model.Cdef.filter: random small pictures of
 8x8 blocks, a random block (so the picture's borders, where taps are absent, come up often), random direction,
-strengths, damping and bit depth; each of the block's eight lines goes through the module as N-sample pieces with
+strengths, damping and bit depth (half of the pictures nearly flat with single samples standing out: there all taps pull the same way, the clamp to
+their largest and smallest binds, and one tap differs from the others in a bit); each of the block's eight lines goes through the module as N-sample pieces with
 its 5 x (N + 4) neighbourhood of deblocked samples and their presence, and must equal the model's line.
 The module's constrain() shifts and tap-weight bit are formed here as cdef_str forms them.
 Env: CR_ITERS (blocks, default 600), CR_SEED, CR_N (lanes of the build: 8 default, 4)."""
@@ -54,8 +55,16 @@ async def cdef_row_vs_model(dut):
         if rng.random() < 0.3:                               # an edge through the picture
             e = rng.randrange(W); step = rng.choice([-1, 1]) * rng.randint(8, 80) << cs
             src = [[max(0, min(mx, v + (step if x >= e else 0))) for x, v in enumerate(row)] for row in src]
+        if it % 2:
+            top = 1 << rng.randrange(3, bd); base = max(0, min(mx, rng.choice([base, base, top, top - 1])))
+            src = [[max(0, min(mx, base + rng.choice([0, 0, 1, -1]) * (1 << rng.randrange(rng.choice([2, bd - 1]))))) for _ in range(W)] for _ in range(H)]
+            for y in range(rng.randrange(3), H, 3):          # so far apart that a sample's taps are mostly not such samples
+                for x in range(rng.randrange(3), W, rng.choice([3, 5])):
+                    src[y][x] = max(0, min(mx, src[y][x] + rng.choice([-1, 1]) * rng.randint(1, 70 if cs else 20)))
         r, c = rng.randrange(0, mr, 2), rng.randrange(0, mc, 2)
         pri = rng.choice([0, 0, 1, 2, 3, 5, 9, 15]) << cs; sec = rng.choice([0, 1, 2, 4]) << cs
+        if rng.random() < 0.4:                               # luma's primary after the variance: any value
+            pri = rng.randint(0, 15 << cs)
         damping = rng.randint(3, 6) + cs - rng.choice([0, 1]); dr = rng.randrange(8)
         hdr = types.SimpleNamespace(BitDepth=bd, subsampling_x=0, subsampling_y=0, MiRows=mr, MiCols=mc,
                                     cdef_y_strengths=[0], cdef_uv_strengths=[0])

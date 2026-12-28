@@ -10,7 +10,9 @@ Clips: BAD_SEEDS=n[,n] (tools/gen_stream.py, BAD_W x BAD_H, 8-bit 4:2:0, even se
 with the Python model, a file's is the reference (its bit-exactness is the dec_host_inter suites' business). Then for every case: the clip
 with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture compared with the first pass.
 BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" gives the frame up n clocks after
-its first byte; "abortdma" gives it up as soon as a row flush is seen running. "lateeos" is noeos with the end sent when the wait runs out;
+its first byte; "abortdma" gives it up as soon as a row flush is seen running;
+"abortibc:n" puts the soft reset on the very clock of the last read of the n-th block copy from the row store (rtl/ibc_fetch.sv), and it stays up until
+the host's own before the next frame. "lateeos" is noeos with the end sent when the wait runs out;
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
 DRAM writers after the soft reset, as the host did until 2026-12-26 (abortdma failed
 then, until dec_host ended its writers itself; the one beat on the channel at the reset still goes to the buffer given up).
@@ -24,7 +26,7 @@ import sys
 from pathlib import Path
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 
 import dec_host_tb as TH
@@ -154,7 +156,7 @@ def damage(case, tiles, rng):
         t[k] = t[k][:len(t[k]) // 2]; eos[k] = False
     elif kind == "noeos":                                    # half the bytes and nobody says it is the end
         t[k] = t[k][:len(t[k]) // 2]; eos[k] = False
-    elif kind in ("abort", "abortdma", "missing"):
+    elif kind in ("abort", "abortdma", "abortibc", "missing"):
         pass
     else:
         raise ValueError(case)
@@ -169,8 +171,9 @@ class Host:
         self.dut, self.ax, self.g, self.mem = dut, ax, guard, mem
         self.defs = {}
         self.nbuf = 0; self.behind = False
-        self.quit_dma = False
+        self.quit_dma = False; self.quit_now = False         # quit_now: the reset is on, the host has still to notice
         self.copied = 0; self.seen_err = 0
+        self.resets_in_copy = 0
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
     def now(self):
@@ -180,13 +183,28 @@ class Host:
         t0 = self.now()
         while True:
             v = await self.ax.read(reg)
-            if self.quit_dma and int(self.dut.dma_busy.value):
+            if self.quit_now or (self.quit_dma and int(self.dut.dma_busy.value)):
                 raise InterruptedError("given up")
             if (v & mask) == value:
                 return v
             if self.now() - t0 > limit:
                 raise TimeoutError(f"{what}: 0x{v:08x} after {limit} clocks")
             await ClockCycles(self.dut.clk, 32)
+
+    async def reset_in_copy(self, n):
+        """The reset on the clock of the n-th copy's last read; held up against the host's writes to CTRL until its own reset."""
+        ff, clk = self.dut.u_dec.u_rc.g_inter.u_ff, self.dut.clk
+        while True:
+            await FallingEdge(clk)
+            if int(ff.act.value) and int(ff.req_end.value):
+                n -= 1
+                if n == 0:
+                    break
+        self.dut._log.info(f"clock {self.now()}: reset on the last read of a block copy, row {int(ff.r.value)}, {int(ff.q_nr.value) + 1} reads a row")
+        self.quit_now = True; self.resets_in_copy += 1
+        while self.quit_now:
+            self.dut.ctrl.value = 1
+            await FallingEdge(clk)
 
     async def seq(self, s):
         for a, v in s:
@@ -232,6 +250,8 @@ class Host:
                 if pos[i] >= len(d) and eos[i]:
                     await ax.write(HR.R_CTRL, ctrl0 | (lanes[i] << HR.CTRL_ENG_SHIFT) | HR.CTRL_EOS); ended[i] = True
             st = await ax.read(HR.R_STATUS)
+            if self.quit_now:
+                raise InterruptedError("given up")
             if st & HR.ST_TILE_DONE:                         # done with bytes left over: nobody will take them
                 self.note["left"] = sum(len(d) for _, d in tiles) - sum(pos)
                 break
@@ -285,7 +305,7 @@ class Host:
             self.area = (base, base + total)
             fseq, L = HR.fs_regs(th0, base + 0x80_0000)
             if not (self.no_rst and self.behind):
-                await ax.write(HR.R_CTRL, HR.CTRL_RST); await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
+                await ax.write(HR.R_CTRL, HR.CTRL_RST); self.quit_now = False; await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
             self.behind = refuse = th0.BitDepth not in (8, 10)
             if clean:                                        # as HostDecoder.reset: both writers idle before anything else
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, "flush idle")
@@ -321,6 +341,8 @@ class Host:
                     datas, eos = damage(case, datas, None)
                 rows = sorted({d.tiles[t][0].MiRowStart for t in idx})
                 self.quit_dma = damaged and case == "abortdma"
+                if damaged and case.startswith("abortibc"):
+                    cocotb.start_soon(self.reset_in_copy(int(case.partition(":")[2] or 1)))
                 if damaged and case == "missing":            # the last tile row never comes (a tile group lost)
                     rows = rows[:-1] if len(rows) > 1 else rows
                 for r in rows:
@@ -560,6 +582,7 @@ async def bad_then_good(dut):
     if NEED_COPY:
         dut._log.info(f"a frame with a refused block copy used {host.copied} samples of allowed ones")
         assert host.copied, "no frame had both a refused and an allowed block copy: the comparison watched nothing"
+    assert host.resets_in_copy == sum(c.startswith("abortibc") for c in cases) * len(clips), f"{host.resets_in_copy} resets in a block copy"
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
