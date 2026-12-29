@@ -108,7 +108,7 @@ def script(root, w):
     out = [f'plugin -i {plug}', f"read_slang -D SYNTHESIS -D CHIP --allow-use-before-declare --keep-hierarchy {' '.join('-G ' + x for x in params)} --top dec_host {' '.join(srcs)}"]
     for x in body:
         x = x.replace('$top', 'dec_host').replace('$minbits', '1024')
-        if x in ('booth', 'alumacc', 'arith_tree', 'chip_arith_tree') or x.startswith('chip_mems -min_bits'):
+        if x in ('booth', 'alumacc', 'arith_tree') or x.startswith('chip_mems -min_bits'):
             continue
         out.append(x)
     # the memories with a write port become macros as in the flow; a ROM stays a memory (its content is needed), its ports get counters

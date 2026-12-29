@@ -251,7 +251,7 @@ def build(a):
     # 1. the census: bin/chip_synth.sh's own flow as far as the memories, then the flip-flops as yosys sees them with their enables
     flow = open(f'{syn}/flow.ys').read().splitlines()
     cut = next(i for i, l in enumerate(flow) if l.startswith('chip_mems') and '-report' in l)
-    head = [re.sub(r'-report \S+', f'-report {w}/mems_census.tsv', l) for l in flow[:cut + 1] if l not in ('booth', 'alumacc', 'arith_tree', 'chip_arith_tree')]    # arithmetic stays as operators
+    head = [re.sub(r'-report \S+', f'-report {w}/mems_census.tsv', l) for l in flow[:cut + 1] if l not in ('booth', 'alumacc', 'arith_tree')]    # arithmetic stays as operators
     open(f'{w}/census.ys', 'w').write('\n'.join(head + ['opt_clean', 'flatten', 'memory_nordff', 'select -set ram t:$mem_v2 r:WR_PORTS>0 %i', 'memory_map @ram', 'opt_expr', 'opt_dff -simple-dffe', 'opt_clean', 'opt_dff', 'opt_clean -purge', f'write_json {w}/census.json']) + '\n')
     os.makedirs(f'{w}/run/d', exist_ok=True)
     if not os.path.exists(f'{w}/rtl'):

@@ -123,7 +123,7 @@ struct ChipMemsPass : public Pass {
 				}
 				if (wt) wt_macros++;
 				wt_all += wt; rst_all += rst;
-				// a ROM's content beside the report, for whoever simulates the netlist (tools/chip_replay.py): <name>.hex, a word a line
+				// a ROM's content beside the report, for whoever simulates the netlist (tools/chip_lockstep.py): <name>.hex, a word a line
 				if (rom && !report.empty()) {
 					Const init = mem.get_init_data();
 					std::ofstream hf(report.substr(0, report.find_last_of('/') + 1) + name + ".hex");

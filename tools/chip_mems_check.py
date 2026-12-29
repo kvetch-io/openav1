@@ -48,7 +48,7 @@ def synth(plug, name, body, w):
         sys.exit('chip_mems_check: no chip_mems among the steps read from bin/chip_synth.sh')
     ys = [f'plugin -i {plug}', f'read_slang -D SYNTHESIS --top {name} {name}.sv']
     for x in steps:
-        if x not in ('booth', 'alumacc', 'arith_tree', 'chip_arith_tree'):
+        if x not in ('booth', 'alumacc', 'arith_tree'):
             ys.append(re.sub(r'\$\{am:[^}]*\}', '', x).replace('$top', name).replace('$minbits', '1024').replace('$out/mems.tsv', f'{name}.tsv'))
     ys += ['memory_map', 'opt_clean', f'rename {name} {name}_n', f'write_verilog -noattr {name}_n.v']
     open(f'{w}/{name}.ys', 'w').write('\n'.join(ys) + '\n')
