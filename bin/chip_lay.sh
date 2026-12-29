@@ -36,7 +36,7 @@ sha1sum "$root"/synth/chip/lay/{lay,$block}.tcl | sed "s|$root/||" > "$out/scrip
 for s in ${stages//,/ }; do
   echo "$(date +%T) $s"
   if [ "$s" = drc ]; then
-    sed "s/^    # FEOL checks/    gate = poly \& active\n&/; s/^        deck.connect(diode, cont)/&\n        hidden = []\n        for n, m in ((3, metal3), (5, metal5), (6, metal6)):\n            hidden.append(deck.polygons(200 + n, 0)); deck.connect(hidden[-1], m)/; s/, diode)/, diode, *hidden)/; s/^FEOL = .*/FEOL = ${LAY_FEOL:-False}/; s/^THREADS = .*/THREADS = $threads/" "$Q/drc/FreePDK45_drc.py" > "$out/drc_deck.py"
+    python3 "$root/synth/chip/lay/drc_deck.py" "$Q/drc/FreePDK45_drc.py" "$out/drc_deck.py" "$threads" ${LAY_FEOL:+feol}
     dock --memory "${gb}g" --memory-swap "${gb}g" -v "$out:/w" -v "$root/synth/chip/lay:/s:ro" -v "$P:/n:ro" -v "$Q:/p:ro" -- sh /s/gds_drc.sh "$block" > "$out/drc_klayout.log" 2>&1 || { tail -5 "$out/drc_klayout.log" >&2; exit 1; }
     grep -E "^LAY|ERROR" "$out/drc_klayout.log"; continue
   fi
