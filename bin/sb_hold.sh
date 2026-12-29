@@ -8,17 +8,19 @@ G="FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 SB128=1 TE=2 
 one() { n=$1; want=$2; plus=$3; shift 3; [ "$only" = "  " ] || [[ "$only" == *" $n "* ]] || return; d=$out/$n; mkdir -p "$d"; rm -f "$d/log"; s=$(date +%s)
   env $G TS_PLUSARGS="$plus" TS_TEST_DIR="$d" "$@" timeout 7200 python tb/runner.py dec_host test_dec_host_inter > "$d/log" 2>&1; r=$?
   m=$(grep -a "Fatal" "$d/log" | head -1 | grep -o "\(mi_store\|cdef_info: CDEF\).*" | cut -c1-200); v=FAIL
-  if [ "$want" = ok ]; then [ $r = 0 ] && v=PASS; else [ $r != 0 ] && [[ "$m" == *"$want"* ]] && v=PASS; fi; [ $v = PASS ] || bad=1
+  if [ "$want" = ok ]; then [ $r = 0 ] && grep -a "\[mi_store\] .*frame:" "$d/log" | grep -qv "start 0, before an early block 0" && v=PASS; else [ $r != 0 ] && [[ "$m" == *"$want"* ]] && v=PASS; fi; [ $v = PASS ] || bad=1
   echo "$v $n rc=$r $(( $(date +%s) - s )) s, $(grep -a -c identical "$d/log") identical; $m"; [ "$want" = ok ] && grep -a -o "\[mi_store\] .*" "$d/log" | tail -3; }
 I=$PWD/streams/inter; V=$PWD/tb/vectors
-N="SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_FRAMES=0,1 TS_IVF=$I/inter_10bit.ivf"
-T="SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_FRAMES=0,1"
+# slow picture writes: fb2 fills, the chain stops, superblocks wait for a place (without them the chain keeps up and nothing is held)
+S="TS_AXI_HOLD=m_rf_axi_:w=0.5/400"
+N="$S SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_FRAMES=0,1 TS_IVF=$I/inter_10bit.ivf"
+T="$S SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_FRAMES=0,1"
 one nat10    ok "" $N
 one tall64   ok "" $T TS_IVF=$I/mf_tall_8bit.ivf
 one tall128  ok "" $T TS_IVF=$I/mf_tall128_8bit.ivf
-one ibc128   ok "" SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_IVF=$V/ibc_b128.ivf
-one ibc64    ok "" SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_IVF=$V/ibc_b64.ivf
-one nat10_3  ok "" SB_HOLD=3 TS_BUILD_TAG=sbh3 TS_FRAMES=0,1 TS_IVF=$I/inter_10bit.ivf
+one ibc128   ok "" $S SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_IVF=$V/ibc_b128.ivf
+one ibc64    ok "" $S SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_IVF=$V/ibc_b64.ivf
+one nat10_3  ok "" $S SB_HOLD=3 TS_BUILD_TAG=sbh3 TS_FRAMES=0,1 TS_IVF=$I/inter_10bit.ivf
 one one_too_many  "takes the place of"        "+f1_fault=1" $N
 one luma_only     "takes the place of"        "+f1_fault=2" $N
 one short_ring    "CDEF asks for 8x8 column"  "+f1_fault=3" $N
