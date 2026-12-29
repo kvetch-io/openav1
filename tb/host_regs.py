@@ -686,9 +686,8 @@ class HostDecoder:
     """Drives one register file (regs.rd(addr) / regs.wr(addr, value), each one 32-bit bus transfer) through a
     frame the way tb/test_dec_host_inter.py does in simulation. Synchronous: meant for software on the PS."""
     def __init__(self, regs, poll_timeout=30.0, log=None, fast=None):
-        """fast: an optional bulk backend (tools/host/hostlib.py over the C helper) with write_seq(addrs, vals),
-        poll(addr, mask, value, timeout) -> value or None, and
-        read_plane(plane, W, H, bd8) -> rows; the protocol stays here, only the word moving goes there."""
+        """fast: an optional bulk backend (tools/host/hostlib.py over the C helper) with write_seq(addrs, vals)
+        and poll(addr, mask, value, timeout) -> value or None; the protocol stays here, only the word moving goes there."""
         self.r = regs
         self.fast = fast
         self.poll_timeout = poll_timeout
