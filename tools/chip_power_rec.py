@@ -20,6 +20,12 @@ BLOCKS = {
     'itx2d': (['ITX_UNROLL=1', 'NLANES=2', 'TW=20'], 'u_itx'),
     'ipred': (['NL=4'], 'u_ip'),
     'cdef_stream': (['CW=10', 'NBMAX=32', 'NL=8', 'SUB=0'], 'g_p[0]'),
+    'coef_rd': (['CQ_DEPTH=16384'], 'g_e[0].u_ts.u_coef'),
+    'blk_syntax': (['TPE=2'], 'g_e[0].u_ts.u_blk'),
+    'lr_stream': (['CW=10', 'LUMA=1', 'SG0=2', 'SG1=3', 'SUB=0'], 'g_p[0].u_pl.u_lr'),
+    # the whole decoder at the parameters of bin/chip_synth.sh's target `decoder`: its memory ports and registers (tools/chip_power_budget.py)
+    'dec_host': (['FBX=12', 'FBY=12', 'ITX_LANES=2', 'ITX_UNROLL=1', 'FRAME_URAM=1', 'FRAME_WIN=5', 'FRAME_WIN2=3', 'SB128=1', 'TE=4', 'TPE=2',
+                  'REF_RING=16', 'HW8=2', 'RCH2=1', 'PK10=1'], 'dec_host'),
 }
 
 
@@ -73,7 +79,7 @@ endmodule
 
 
 def main():
-    out, blocks = sys.argv[1], sys.argv[2:] or list(BLOCKS)
+    out, blocks = sys.argv[1], sys.argv[2:] or [b for b in BLOCKS if b != 'dec_host']
     s = REC
     for b in blocks:
         i, o = ports(b)
