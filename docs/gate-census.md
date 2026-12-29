@@ -72,12 +72,12 @@ clock is the worst of two to four numberings, the size that of the first.
 |---|---|---:|---|---:|---|
 | `coef_rd` | 1 | 4 | 90.6 -> 15.8 | 299 | 1.85 -> 1.72 |
 | `mc_filt` | 2 | 2 | 459.0 -> 375.8 | 166 | 1.96 -> 2.06 |
-| `blk_syntax` | 5 | 4 | 162.0 -> 147.8 | 57 | 2.20 -> 2.02 |
+| `blk_syntax` | 5 | 4 | 160.3 -> 147.8 | 50 | 2.11 -> 2.02 |
 | `mv_stack` | 5 | 4 | 57.1 -> 51.2 | 24 | 1.77 -> 1.80 |
 | `lf_filt`, luma | 6 | 4 | 17.0 -> 13.9 | 12 | 1.67 -> 1.66 |
 | `lf_filt`, chroma | 6 | 8 | 6.5 -> 4.9 | 13 | 1.67 -> 1.30 |
 
-**Together 571 k in the decoder.** `mc_filt` is 4.9 % slower, over the 4 % at which `chip_check.py` says so, and below 2.30 ns. Cut 6 gives 25 k, not the 39 of the list.
+**Together 564 k in the decoder.** `mc_filt` is 4.9 % slower, over the 4 % at which `chip_check.py` says so, and below 2.30 ns. Cut 6 gives 25 k, not the 39 of the list.
 Proofs in [fault-runs.md](fault-runs.md); the frames below ran on the whole decoder:
 
 | frame of `4thTTlsnjFo` | clocks in the tile engines, old = new | all counters |
