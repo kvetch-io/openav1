@@ -112,6 +112,8 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
 - **The depth is checked in every simulation** (`rtl/dec_top.sv`, "[mi_store]"): a write over a live row, or a read whose place has been written again, stops the run.
   With 64 rows it fires on 1024 x 768 flat frames of both superblock sizes; with 128 the deepest use seen is 68 rows.
 - **4096 x 2304 and eight tile columns:** the store is already 4096 wide, and tile columns do not change it.
+- **Since K60-266 the 128 rows are gone.** The store has places for 16 superblocks of 128, the skip flags have left it, and a superblock waits for its
+  place: [column-chain.md](column-chain.md), section 9. The rows and the 68 above are the history of the step before.
 
 ### 2 and 5. `fb0`: the picture reconstruction writes and reads, 70.8 Mbit
 
