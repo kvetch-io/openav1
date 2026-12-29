@@ -394,6 +394,10 @@ class FrameRecon(tm.TileDecoder):
                 Bx[1] += ls_product(sy, dx) + 4
                 By[0] += ls_product(sx, dy) + 4
                 By[1] += ls_product(sy, dy) + 8
+        self.warp_from_sums(A, Bx, By, midX, midY)
+
+    def warp_from_sums(self, A, Bx, By, midX, midY):
+        """The rest of warp_estimation, from its least-squares sums: LocalValid and LocalWarpParams."""
         det = A[0][0] * A[1][1] - A[0][1] * A[0][1]
         self.LocalValid = int(det != 0)
         if det == 0:

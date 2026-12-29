@@ -677,6 +677,11 @@ The worst path is now one of several of about equal length: the sums (`rs`, `det
 `inter_spin` streams (309 blocks, all local). For 239 of them the fetch and the filter still have work from the blocks before when it ends. The other 70 find them
 empty: only there a clock more is lost, 70 clocks on 400,166 of the 14 inter frames, 0.02 %. (Measured with one and eight clocks added.)
 
+`W_GS`'s clock, measured on two clips with global motion in every inter frame (`inter_gm_8bit`, `inter_gm_10bit`; 382 set-ups, all global): one waiting clock
+more a set-up, 2,040 -> 2,244 and 1,780 -> 1,958; tile clocks the same with and without it in all twelve frames (399,421 and 376,103). In 97 of the 382 the
+prediction pipeline was empty at the end, so at most 97 clocks of the 426,059 of these ten inter frames can be lost, 0.02 %. The suite `dec_host_warp64` runs both clips
+and fails without the global set-ups; with `W_GS` left out of the RTL the 8-bit clip fails in frame 1.
+
 **Bit-exactness.**
 
 | check | what it shows | line read |

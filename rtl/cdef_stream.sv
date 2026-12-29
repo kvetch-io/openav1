@@ -60,6 +60,7 @@ module cdef_stream
     output logic            in_ready,
     input  logic [16*PW-1:0]    in_blk,
     // mode info: skip flag of a 4x4 unit and cdef_idx of its 64x64 unit, both one clock after the address
+    output logic            rd_en,           // luma: the address of this clock is used
     output logic [MIW-1:0]  rd_row, rd_col,
     input  logic            rd_skip,
     output logic [SBW-1:0]  cdr_row64, cdr_col64,
@@ -228,6 +229,7 @@ module cdef_stream
         yd_row = b_mr; yd_col = b_mc;
         rd_row = sk_cnt[0] ? b_mr1 : b_mr;
         rd_col = sk_cnt[1] ? b_mc1 : b_mc;
+        rd_en = luma && ((pst == P_SKIP) || (pst == P_PIX && la_blk));
         cdr_row64 = SBW'(b_mr >> 4); cdr_col64 = SBW'(b_mc >> 4);
     end
     logic [2:0]  s_dr; logic [5:0] s_pri, s_sec; logic [4:0] s_adjp, s_adjs; logic s_odd;

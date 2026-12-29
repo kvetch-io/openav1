@@ -7,6 +7,9 @@ All pictures are generated. None comes from a camera or a film.
 - `inter_spin_8bit`, `inter_spin_10bit`: the same noise turning by 1.3 to 4.2 degrees a frame. `tools/gen_spin_streams.sh <dir>` makes
   both and compares each with the file here (seeds 2 and 3, spins 2.2 and 3, aomenc of libaom 3.3.0). Some warped 64x64s fit the filter's
   patch, others are cut to 32x32 (`rtl/warp_strip.sv`, K60-275); the nightly's `TS_NEED_WARP` asks for a minimum of each.
+- `inter_gm_8bit`, `inter_gm_10bit`: a drawn scene with edges (`tools/gen_y4m_scene.py`), turning. Global motion in all five inter frames, 122 and
+  123 blocks, none of them a local warp. In the `inter_spin` pair every warped block is local: libaom finds global motion by corners, and noise has
+  none. The same script makes them; `TS_NEED_WARP` asks for the global set-ups too (`rtl/warp_setup.sv`, K60-290).
 - `mf_*`, `seg_*`, `te4_*`, `inter_walls_10bit`: leaves against a sky (`tools/gen_y4m_foliage.py`). `tools/gen_foliage_streams.sh <dir>` makes all
   ten and compares each with the file here. It needs aomenc of libaom 3.3.0; another version writes other bytes.
 

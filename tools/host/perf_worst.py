@@ -16,7 +16,7 @@ R_IDLE's causes are separate counters (they overlap each other and R_IDLE, read 
   syn       = PERF_REC (dec_top: tile busy, nothing queued, reconstruction not busy = waiting for the syntax decoders,
               which includes their waiting for tile bytes);
   pred      = W_tx_waits_prediction + W_tx_waits_mc_drain (a transform block waits for its block's inter prediction);
-  hold      = H_frame_state + H_fb0_window + H_row_store (dec_top holds reconstruction's next superblock from outside:
+  hold      = H_frame_state + H_superblocks (H_fb0_window in old files) + H_row_store (dec_top holds reconstruction's next superblock from outside:
               the frame-state sideband writer, fb0's window not yet flushed, the chain's row store).
 Beside them, not part of the partition:
   fb2       = H_fb2_ring (dec_top hold_fc: the filter chain, not reconstruction, held because fb2's ring has not been
@@ -94,7 +94,7 @@ def main():
         d["syn"] = 100.0 * sum(int(p[i]["rec_idle_cycles"] or 0) for i in idx) / c
         d["stall"] = 100.0 * sum(int(p[i]["syn_stall_cycles"] or 0) for i in idx) / c
         d["pred"] = 100.0 * sum(g(i, "W_tx_waits_prediction") + g(i, "W_tx_waits_mc_drain") for i in idx) / c
-        d["hold"] = 100.0 * sum(g(i, k) for i in idx for k in ("H_frame_state", "H_fb0_window", "H_row_store")) / c
+        d["hold"] = 100.0 * sum(g(i, k) for i in idx for k in ("H_frame_state", "H_superblocks", "H_fb0_window", "H_row_store")) / c
         d["fb2"] = 100.0 * sum(g(i, "H_fb2_ring") for i in idx) / c
         d["tail"] = 100.0 - 100.0 * sum(g(i, "T_tile_busy") for i in idx) / c
         d["mcf"] = 100.0 * sum(g(i, "B_MC_FETCH") for i in idx) / c
