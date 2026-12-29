@@ -622,3 +622,17 @@ transform can still do it, in one clock's alignment, and no suite did: batch 35'
 so the picture must be the same. The suite runs four streams with it and fails if the "+1" count is 0. Clean: 13 frames identical, 16 blocks at "+1".
 Fault: a residual that ends in the first clock of a block that is read back is not counted; reconstruction stands still in the first frame.
 The two lines about the residual's way and clock spoke of a run's last stream only (cleared by the reset); they count over resets now.
+
+### The wait rule decides on the corrected bound (2026-12-29)
+
+A block waits for its residual if the bound on the time left is at most the read-back's cost, the add's clocks + 3. That cost is right for every
+size (measured 7, 11 and 19 clocks at 4x4, 8x8 and 16x16), so it stays. The bound was wrong twice:
+* The transform reports at its start how much shorter it will be, and `x_left` is corrected a clock later. A block that chose in that clock (`x_corr`)
+  saw the old bound. Nobody chooses in it now (`x_soon`, `dir_go_l`); the choice comes a clock later.
+* A block with only row 0 and DCT columns takes 4 clocks for its column pass. The report left out the pass's columns, but not its levels: 2 clocks too
+  long at 4x4, 5 at 8x8, 7, 8 and 10 above (`t_lv` in itx2d).
+
+Measured: FoodMarket2 6,170,551 clocks (6,288,110 without; replay 6.16 M). recon_top 2.227 / 2.203 ns (2.203 / 2.229) at the same 2116.0 kNAND2, itx2d
+2.089 ns and 453.0 kNAND2 as before. Faults, all caught in dec_host_gen_unroll: `t_lv` 4 too large and the shortening given to other column
+transforms (a residual took more than its bound), the choice in the clock of the correction (its own assertion, off under `+rb_any`).
+With step t the fix is worth less than 0.1 % (replay).

@@ -2108,13 +2108,14 @@ module recon_top
 `endif
     logic        x_stall;                                    // the transform waits until the residual before it has been read (it or that one fills the store): the time stands
     assign x_stall = (xs == X_DQ_LAST2) && (x_both || x_both_q) && (x_done_nx != 2'd0);
-    assign x_soon = (x_left <= t_thr);
+    // In the clock of the correction (x_corr) x_left is still the old bound: nobody decides on it, the choice comes a clock later.
+    assign x_soon = (x_left <= t_thr) || x_corr;
     assign dir_go = dir_ok || !x_soon || rb_any;                       // CfL's start: t's threshold
     logic signed [11:0] l_thr;                               // the predictor's start: the threshold of the block that starts next
     assign f_set = w_v ? w_set : ld_set;
     assign l_thr = ps[f_set].thr;
     logic        dir_go_l;
-    assign dir_go_l = dir_ok || !(x_left <= l_thr) || rb_any;
+    assign dir_go_l = dir_ok || !((x_left <= l_thr) || x_corr) || rb_any;
     rst_t rs_add;
     assign rs_add = (!tx_none && x_rdy) ? R_ADD : R_RESID;
     logic [8:0]  ek, n_edges;                              // edge entry counter: 0 .. n_edges (the corner)
@@ -2422,6 +2423,7 @@ module recon_top
     always_ff @(posedge clk) if (rst) begin ch_wt <= 0; ch_wn <= 0; end else begin
         if (x_corr && (x_go_ev || x_go_t)) $fatal(1, "recon_top: a residual starts in the clock the one before is corrected");
         ck_dn <= itx_start ? 0 : ck_dn + 1; if (itx_start) ck_dc <= itx_dc;
+        if (p_start && !is_cfl && !dir_ok && x_corr && !rb_on) $fatal(1, "recon_top: performance check, the picture is not at risk: a block is read back on a bound that is being corrected");
         if (ITX_UNROLL != 0 && itx_done) begin
             if (ck_dc ? (ck_dn > 5) : (x_left + itx_k(xt.txsz) < 12'sd0))
                 $fatal(1, "recon_top: performance check, the picture is not at risk: the residual of a block (size %0d, type %0d, %0d coefficients) took %0d clocks more than its bound", xt.txsz, xt.txtype, xt.nnz, ck_dc ? ck_dn - 5 : -int'(x_left + itx_k(xt.txsz)));
