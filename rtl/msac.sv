@@ -6,9 +6,13 @@
 // it with the two range boundaries; the next cycle renormalises the range / value,
 // consumes the stream bits and adapts the CDF. The symbol is on resp_sym one cycle
 // after the request, the adapted row (resp_cdf / resp_cnt / resp_rng, with
-// resp_wb_valid) two cycles after. A request is accepted every other cycle at most,
+// resp_wb_valid) two cycles after. No request is accepted during the second stage,
 // which costs nothing against the symbol sequencer's own two-cycle rhythm (the next
 // request's address depends on this symbol) and halves the timing path of the loop.
+// An equiprobable bool (a literal's bit) has no row and no multiplication: half the
+// range. It is found, renormalised and its bits taken in the cycle it is accepted, and
+// the next request may follow in the next one (K60-286); its resp_rng / resp_wb_valid
+// come with resp_valid.
 //
 // Conventions (chosen to match dav1d, which is spec-equivalent and is our golden trace):
 //   * CDFs are stored INVERTED: icdf[i] = 32768 - cdf[i].  The spec itself notes that
@@ -105,7 +109,6 @@ module msac #(
         do_update = cdf_update_en;
         case (req_kind)
             2'd1: begin n_eff = 4'd1; do_update = 1'b0; end                   // fixed-probability bool, f = icdf[0]
-            2'd2: begin n_eff = 4'd1; do_update = 1'b0; icdf[0] = 16'd16384; end // equiprobable bool
             default: ;
         endcase
     end
@@ -150,12 +153,23 @@ module msac #(
         s1_cur_prev = (s1_sym == 4'd0) ? rng : s1_cur[s1_sym - 4'd1];    // rng: still the pre-symbol range during stage 2
     end
 
-    // Renormalise (stage 2): bits = 15 - FloorLog2(newRange) = leading zeros of the 16-bit range.
+    // The equiprobable bool, in one stage: with f = 16384 the formula of cur[0] is ((SymbolRange >> 8) << 7) + EC_MIN_PROB.
+    logic [15:0] lb_cur;
+    logic [16:0] lb_d;
+    logic        lb_bit;                        // 1: SymbolValue < lb_cur
+    always_comb begin
+        lb_cur = {1'b0, rng[15:8], 7'(EC_MIN_PROB)};
+        lb_d   = {1'b0, val} - {1'b0, lb_cur};
+        lb_bit = lb_d[16];
+    end
+
+    // Renormalise (stage 2, or the equiprobable bool in the clock of its request; s1_v says which, they never meet):
+    // bits = 15 - FloorLog2(newRange) = leading zeros of the 16-bit range.
     logic [15:0] rng_new, val_new;
     logic [4:0]  bits;
     always_comb begin
-        rng_new = s1_cur_prev - s1_cur_sym;
-        val_new = val - s1_cur_sym;
+        rng_new = s1_v ? s1_cur_prev - s1_cur_sym : lb_bit ? lb_cur : rng - lb_cur;
+        val_new = s1_v ? val - s1_cur_sym         : lb_bit ? val    : lb_d[15:0];
         bits = 5'd0;
         for (int b = 0; b < 16; b++) if (rng_new[b]) bits = 5'(15 - b);   // last assignment = highest set bit
     end
@@ -195,6 +209,7 @@ module msac #(
     // the previous symbol's second stage runs (it updates the range / value the next one starts from).
     assign req_ready = (state == S_READY) && !s1_v && (wcnt >= 6'd15 || eos);
     wire   accept    = req_valid && req_ready;
+    wire   lb_acc    = accept && (req_kind == 2'd2);        // an equiprobable bool: done with this clock
     wire   init_go   = (state == S_INIT) && (wcnt_r >= 6'd15 || eos || in_eos);
 
     // The waiting tile's state (TPE = 2). A tile waits only between superblock rows, so its `state` is S_READY.
@@ -226,7 +241,7 @@ module msac #(
         assign pad_w = '0;
     end
     always_ff @(posedge clk) begin
-        p_v <= !rst && !init && ((state == S_INIT) ? init_go : s1_v);
+        p_v <= !rst && !init && ((state == S_INIT) ? init_go : s1_v || lb_acc);
         p_b <= (state == S_INIT) ? 5'd15 : bits; p_w <= wcnt_r;
         pad <= (rst || init) ? 4'd0 : ((TPE > 1) && swap) ? pad_w : pad_nx;
         past_end <= !rst && (pad != 4'd15) && (pad_nx == 4'd15);
@@ -273,21 +288,25 @@ module msac #(
                     state <= S_READY;
                 end
                 S_READY: begin
-                    if (accept) begin                        // stage 1: the symbol
+                    if (accept) begin
+                        resp_valid <= 1'b1;
+                        resp_sym   <= (req_kind == 2'd2) ? 4'(lb_bit) : sym;
+                    end
+                    if (accept && !lb_acc) begin             // stage 1: the symbol
                         s1_v <= 1'b1; s1_sym <= sym;
                         for (int k = 0; k < 16; k++) s1_cur[k]  <= cur[k];    // element-wise copies: yosys 0.55 (Tiny Tapeout/LibreLane) rejects whole unpacked-array assignment
                         for (int k = 0; k < 15; k++) s1_icdf[k] <= icdf[k];
                         s1_cnt <= cnt_eff; s1_n <= n_eff; s1_upd <= do_update;
-                        resp_valid <= 1'b1;
-                        resp_sym   <= sym;
                     end
-                    if (s1_v) begin                          // stage 2: renormalise, consume bits, adapt (never with accept)
+                    if (s1_v || lb_acc) begin                // stage 2 (never with accept), or the equiprobable bool: renormalise, consume bits
                         rng   <= rng_new << bits;
                         val   <= (val_new << bits) | newbits;
                         win   <= win_afterb;
                         wcnt  <= wcnt_afterb;
                         resp_wb_valid <= 1'b1;
                         resp_rng   <= rng_new << bits;
+                    end
+                    if (s1_v) begin                          // stage 2: adapt
                         resp_cnt   <= cnt_upd;
                         for (int i = 0; i < 15; i++) resp_cdf[16*i +: 16] <= icdf_upd[i];
                     end
@@ -302,5 +321,11 @@ module msac #(
     // tile_start) is taken and lost. dec_host empties its queues at the start and gets the new bytes later (K60-231)
     always_ff @(posedge clk) if (!rst && init && in_valid && in_ready) $fatal(1, "msac %m: a byte of the new tile taken in the clock of init: lost");
     always_ff @(posedge clk) if (!rst && (TPE > 1) && swap && (s1_v || accept || state != S_READY)) $fatal(1, "msac %m: swap with a symbol under way or before the tile's start");
+    // the clock of an equiprobable bool is its last: its range must be back in 32768 .. 65535, and the stage it borrows free
+    always_ff @(posedge clk) if (!rst && !init && lb_acc) begin
+        if (s1_v) $fatal(1, "msac %m: an equiprobable bool taken in the second stage of the symbol before");
+        if (bits > 5'd2 || !rng[15]) $fatal(1, "msac %m: an equiprobable bool renormalised by %0d bits from range %0d", bits, rng);
+    end
+    always_ff @(posedge clk) if (!rst && init && (accept || s1_v)) $fatal(1, "msac %m: a tile started with a symbol of the one before under way");
 `endif
 endmodule

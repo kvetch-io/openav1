@@ -5,7 +5,7 @@ A tile engine's entropy profile (K60-186, docs/entropy-floor.md) from tb/test_ti
 alone in simulation, one line per (tile, counter). Per tile and summed over the tiles of each frame:
   - the engine's own clocks (every clock but the waits for reconstruction, the CDF copy and the tile's end) by class;
   - symbols by kind, the own clocks from the symbol before to each (their sum is the own clocks), clocks a symbol, and
-    how many came 2, 3, 4, 5, 6+ clocks after the symbol before;
+    how many came 1, 2, 3, 4, 5, 6+ clocks after the symbol before;
   - the commonest pairs of kinds, and the adaptive symbols that read the row the symbol before adapted;
   - the block FSM's and the coefficient reader's states with the most clocks (--states N, default 12).
 --against: the same file from another build of the RTL; prints the own clocks of both and the difference per kind.
@@ -46,7 +46,7 @@ def show(tag, s, nstates):
     print(f"\n== {tag}: own clocks {o:,}; symbols {nsym:,}; {o / max(nsym, 1):.2f} clocks a symbol; a symbol decoded in {100 * nsym / o:.1f} % of the own clocks")
     print("   not own: " + ", ".join(f"{n} {s.get(('prof_clk', n), 0):,}" for n in NOT_OWN))
     print("   own clocks by class: " + ", ".join(f"{n} {s.get(('prof_clk', n), 0):,} ({100 * s.get(('prof_clk', n), 0) / o:.1f} %)" for n in OWN))
-    print(f"   {'kind':>12} {'symbols':>10} {'clocks':>11} {'% own':>6} {'clk/sym':>7} | {'2':>6} {'3':>6} {'4':>6} {'5':>6} {'6+':>6} (% of the kind's symbols by clocks since the symbol before) | same row")
+    print(f"   {'kind':>12} {'symbols':>10} {'clocks':>11} {'% own':>6} {'clk/sym':>7} | {'1':>6} {'2':>6} {'3':>6} {'4':>6} {'5':>6} {'6+':>6} (% of the kind's symbols by clocks since the symbol before) | same row")
     for grp, kinds in (("coefficients", COEF), ("block syntax", KINDS[11:])):
         gs = gc = 0
         for k in kinds:
@@ -55,7 +55,7 @@ def show(tag, s, nstates):
             if not n:
                 continue
             h = [s.get(("prof_gap", f"{k}:{j}"), 0) for j in range(16)]
-            hh = [h[2], h[3], h[4], h[5], sum(h[6:])]
+            hh = [h[1], h[2], h[3], h[4], h[5], sum(h[6:])]
             print(f"   {k:>12} {n:>10,} {c:>11,} {100 * c / o:>6.1f} {c / n:>7.2f} | " + " ".join(f"{100 * x / n:>6.1f}" for x in hh)
                   + f" | {100 * s.get(('prof_same', k), 0) / n:5.1f} %")
         print(f"   {grp:>12} {gs:>10,} {gc:>11,} {100 * gc / o:>6.1f} {gc / max(gs, 1):>7.2f}")

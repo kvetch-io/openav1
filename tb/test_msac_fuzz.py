@@ -4,7 +4,7 @@ Random tile bytes, random (monotone) CDFs, random request kinds. Independent of 
 dav1d trace replay in test_msac.py is the real oracle, this guards refactors and corner cases
 (tile exhaustion / padding, N from 2..16, saturated counters).
 A second test asks as fast as the core takes (the next request waits behind the one before), watches both valids in every
-clock, lets bytes come late, and with TPE=2 (tb/runner.py) goes from one tile to the other and back with `swap`.
+clock (an equiprobable bool's range comes with its symbol, and the next request may follow at once: K60-286), lets bytes come late, and with TPE=2 (tb/runner.py) goes from one tile to the other and back with `swap`.
 Env: MSAC_FUZZ_TILES (default 40), MSAC_FUZZ_SEED (default 1), MSAC_FUZZ_SYMS (second test, default 12000 symbols), TPE.
 """
 import os
@@ -180,8 +180,9 @@ async def fuzz_vs_spec_model(dut):
             assert int(dut.resp_valid.value) == 1, where
             got_sym = int(dut.resp_sym.value)
             assert got_sym == exp_sym, f"{where}: sym {got_sym} != {exp_sym}"
-            await RisingEdge(dut.clk)                    # the adapted row and the new range: the second stage
-            await ReadOnly()
+            if kind != 2:                                # an equiprobable bool is done with its first clock (K60-286)
+                await RisingEdge(dut.clk)                # the adapted row and the new range: the second stage
+                await ReadOnly()
             assert int(dut.resp_wb_valid.value) == 1, f"{where}: no second-stage response"
             got_rng = int(dut.resp_rng.value)
             assert got_rng == exp_rng, f"{where}: rng {got_rng} != {exp_rng}"
@@ -215,12 +216,13 @@ async def in_turn_vs_spec_model(dut):
     pads, over = [], 0                               # clocks at which past_end is due; pulses seen
     now = 0
     due = [None, None]                               # the answers owed: accepted one clock ago, two clocks ago
-    n = dict(close=0, symbols=0, tiles=0, swaps=0, two_clocks=0, unchanged=0, past_end=0, too_far=0, just_14=0, swap_in_pad=0, late_bytes=0)
-    since, padded = 99, False
+    n = dict(close=0, symbols=0, tiles=0, swaps=0, two_clocks=0, unchanged=0, past_end=0, too_far=0, just_14=0, swap_in_pad=0, late_bytes=0,
+             one_clock=0, row_behind_bit=0, bit_by_0=0, bit_by_1=0, bit_by_2=0, swap_behind_bit=0)
+    since, padded, bit_last = 99, False, False
 
     async def clock(req=None, init=0, swap=0):
         """One clock with req = (kind, N, row, count) on offer; True if it was taken."""
-        nonlocal since, now, padded
+        nonlocal since, now, padded, bit_last
         now += 1
         t = lanes[cur]; more = t is not None and not init and t["pos"] < len(t["data"])
         give = more and rng.random() < t["rate"]; n["late_bytes"] += more and not give
@@ -235,6 +237,8 @@ async def in_turn_vs_spec_model(dut):
         await ReadOnly()
         assert int(dut.past_end.value) == (now in pads), f"past_end {int(dut.past_end.value)} in clock {now}, due {pads[-3:]}"
         one, two = due
+        if two and two["bit"]: two = None                # its range came with its symbol
+        if one and one["bit"]: assert two is None; two = one
         assert int(dut.resp_valid.value) == (one is not None), f"resp_valid {int(dut.resp_valid.value)}, a symbol is due: {one}"
         assert int(dut.resp_wb_valid.value) == (two is not None), f"resp_wb_valid {int(dut.resp_wb_valid.value)}, a row is due: {two}"
         if one:
@@ -245,7 +249,10 @@ async def in_turn_vs_spec_model(dut):
                 v = int(dut.resp_cdf.value); got = [v >> 16 * k & 0xFFFF for k in range(len(two["row"]))]
                 assert got == two["row"] and int(dut.resp_cnt.value) == two["cnt"], f"row {got}, count {int(dut.resp_cnt.value)}: {two}"
         ready = int(dut.req_ready.value)
-        assert not (ready and one), "a request taken while the symbol before is in its second stage"
+        assert not (ready and one and not one["bit"]), "a request taken while the symbol before is in its second stage"
+        if one and one["bit"]:
+            u = dut.u_msac if hasattr(dut, "u_msac") else dut
+            assert ready == (int(u.wcnt.value) >= 15 or int(u.eos.value)), "no request taken behind an equiprobable bool, the bits being there"
         assert not (swap and int(dut.in_ready.value)), "a byte taken in the clock of a swap"
         if give and int(dut.in_ready.value):
             t["pos"] += 1
@@ -253,12 +260,15 @@ async def in_turn_vs_spec_model(dut):
         if req and ready:
             kind, N, cdf = req; before = list(cdf); m = t["model"]
             n["past_end"] += m.max_bits < 0
-            was = m.max_bits
+            was, r0 = m.max_bits, m.range
             sym = m.read_symbol(cdf)
             padded = m.max_bits < min(was, 0)            # this symbol took padding
             n["just_14"] += was > -14 and m.max_bits == -14
-            if was >= -14 > m.max_bits: pads.append(now + 3); n["too_far"] += 1
-            took = dict(sym=sym, rng=m.range, row=to_icdf(cdf) if kind == 0 else None, cnt=cdf[N], what=(kind, N, before, m.disable_cdf_update))
+            if was >= -14 > m.max_bits: pads.append(now + (2 if kind == 2 else 3)); n["too_far"] += 1
+            if kind == 2:                                # by how much the bit's range was shifted
+                half = (r0 >> 8 << 7) + 4; n["bit_by_%d" % (16 - (half if sym else r0 - half).bit_length())] += 1
+            n["one_clock"] += since == 0 and kind == 2; n["row_behind_bit"] += since == 0 and kind < 2; bit_last = kind == 2
+            took = dict(bit=kind == 2, sym=sym, rng=m.range, row=to_icdf(cdf) if kind == 0 else None, cnt=cdf[N], what=(kind, N, before, m.disable_cdf_update))
             n["symbols"] += 1; n["two_clocks"] += since == 1; n["unchanged"] += kind == 0 and m.disable_cdf_update; since = -1
         since += 1
         due[:] = [took, one]
@@ -280,7 +290,7 @@ async def in_turn_vs_spec_model(dut):
         return True
 
     def request():
-        kind = rng.choice([0, 0, 0, 0, 1, 2])
+        kind = 2 if bit_last and rng.random() < 0.5 else rng.choice([0, 0, 0, 0, 1, 2])      # bits come in runs, as signs do
         if kind == 2:
             return 2, 2, [1 << 14, 1 << 15, 0]
         N = rng.randint(2, 16) if kind == 0 else 2
@@ -323,7 +333,10 @@ async def in_turn_vs_spec_model(dut):
             await fresh()
         await ask(rng.randint(1, 60))
         if tpe > 1 and rng.random() < 0.6:
-            await clock()                                # the second stage of the last symbol
+            if since or not bit_last:
+                await clock()                            # the second stage of the last symbol; none behind an equiprobable bool
+            else:
+                n["swap_behind_bit"] += 1
             wait = rng.choice([0, 0, 3])
             for _ in range(wait):
                 await clock()
@@ -335,6 +348,6 @@ async def in_turn_vs_spec_model(dut):
                 await fresh()
     for _ in range(3):
         await clock()
-    low = dict(too_far=20, just_14=3, swaps=50 * (tpe > 1), swap_in_pad=8 * (tpe > 1))  # tiles that took a 15th bit of padding; symbols that took exactly the 14th; swaps right behind a symbol that took padding
+    low = dict(too_far=20, just_14=3, bit_by_0=4, bit_by_2=4, swaps=50 * (tpe > 1), swap_in_pad=8 * (tpe > 1), swap_behind_bit=20 * (tpe > 1))  # tiles that took a 15th bit of padding; symbols that took exactly the 14th; swaps right behind a symbol that took padding
     assert all(v >= low.get(k, 50) for k, v in n.items()), str(n)
     dut._log.info(f"OK: {n}")

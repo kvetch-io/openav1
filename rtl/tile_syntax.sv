@@ -152,11 +152,11 @@ module tile_syntax
     logic [1:0] c_req_kind, k_req_kind; logic [3:0] c_req_n, k_req_n; logic [239:0] c_req_cdf, k_req_cdf; logic [5:0] c_req_cnt, k_req_cnt;
     logic sel_k, c_busy, c_req_raw, k_req_raw, req_raw;
     assign sel_k = k_busy || k_go;            // the CDF read, which goes out with the go. Control never issues while coef_rd has a symbol in flight (checked below)
-    // msac's side is chosen by k_busy alone (K60-221): control's sequencer asks msac only from S_REQ, where it is busy, and
+    // msac's side is chosen by k_busy alone (K60-221): control's sequencer (LIT = 0) asks msac only from S_REQ, where it is busy, and
     // coef_rd's has nothing in flight at a control go. With k_go in it every path into a go went on into msac: the chip's
     // slowest path (376 MHz, d4ed796)
 
-    sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
+    sym_seq #(.LIT(1'b1)) u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
                     .cdf_rd_en(c_rd_en), .cdf_rd_addr(c_rd_addr), .cdf_rd_data(rd_data), .cdf_rd_alt(rd_alt), .cdf_rd_hit(rd_hit),
                     .cdf_wb_we(c_wb_we), .cdf_wb_addr(c_wb_addr), .cdf_wb_data(c_wb_data), .cdf_wb_pre(c_wb_pre), .cdf_wb_pre_addr(c_wb_pre_addr),
                     .req_valid(c_req_valid), .req_ready(req_ready && !k_busy), .req_kind(c_req_kind), .req_n(c_req_n), .req_cdf(c_req_cdf), .req_cnt(c_req_cnt), .req_raw(c_req_raw),
@@ -640,9 +640,9 @@ module tile_syntax
     logic [31:0] pgap, pgap_now;
     always_comb begin
         p_acc     = req_valid && req_ready;
-        pcls_now  = k_req_valid ? pcls_k : pcls_c;
+        pcls_now  = k_req_valid ? pcls_k : u_sq_c.lit_now ? u_coef.prof_cls : pcls_c;
         paddr_now = k_req_valid ? paddr_k : paddr_c;
-        padp_now  = k_req_valid ? padp_k : padp_c;
+        padp_now  = k_req_valid ? padp_k : padp_c && !u_sq_c.lit_now;
         if (st == T_INIT) pclk = 4'd1;
         else if (st == T_DONE) pclk = 4'd9;
         else if (st == T_SB && sb_hold) pclk = 4'd2;

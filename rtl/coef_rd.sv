@@ -162,21 +162,21 @@ module coef_rd
     // order the signs are coded in. (Until then the pass walked the scan from 0 to eob - 1 with one clock for every
     // zero and a sign behind another only when no zero lay between: 2.17 M of 4thTT frame 1's clocks.)
     // A coefficient without a Golomb part (level under 15) is stored in the clock its sign arrives (fin), with the
-    // sign straight from the sequencer, and the sign of the next coefficient is requested in that same clock: two
-    // clocks a coefficient. The stack is read two entries ahead and nothing in its address depends on the sequencer's
-    // answer: in the visit's first clock after the request (sgn_first) the memory's output is the entry after this
-    // one; it goes to nxt and the read pointer steps on. A visit that ends takes position and level from nxt.
+    // sign straight from the sequencer, and the sign of the next coefficient is requested in that same clock: one
+    // clock a coefficient (two until K60-286). The stack is read an entry ahead: the memory's output, which stands until
+    // the next read, is the entry after the one being visited. A visit that ends (step) takes position and level from it and
+    // reads the entry after that; the sequencer's answer is in the read's enable, not in its address.
     // The coefficient at scan index 0 is the one at position 0, in every scan: its sign is dc_sign.
     logic        in_l, p_last, lfirst;
     logic [3:0]  lv;                         // sign pass: the level of the coefficient at pos (from the stack, never 0)
     logic [10:0] sidx, sidx_q;
-    logic        fin, sgn_first;
+    logic        fin, step;
     logic [9:0]  q0;
     // the stack of the block's non-zero coefficients
     logic        sk_we;
-    logic [13:0] sk_wd, sk_q, tos, nxt;      // {position, level}
+    logic [13:0] sk_wd, sk_q, tos;           // {position, level}; sk_q: the entry after the one being visited
     logic [10:0] sp;                         // entries pushed (0..1024)
-    logic [9:0]  sk_ptr;                     // the entry the memory is read at: the one after nxt
+    logic [9:0]  sk_ptr;                     // the entry the memory is read at next: the one after sk_q
     logic [10:0] rem;                        // sign pass: entries after the one being visited
     logic [3:0] base_lv;                     // level after the base symbol (the eob coefficient's symbol is level - 1)
     always_comb base_lv = (c == eob - 11'd1) ? 4'(sq_sym) + 4'd1 : 4'(sq_sym);
@@ -190,6 +190,7 @@ module coef_rd
         in_l   = (st == L_SCAN || st == L_POS || st == L_POS2 || st == L_CTX || st == L_BASE_W || st == L_BR_W || st == L_STORE);
         p_last = (rem == 11'd0);
         fin    = (st == P_SIGN_W) && sq_done && (lv != 4'd15);
+        step   = (st == P_STORE || fin) && !p_last;                                 // this visit ends and another follows
         if (st == L_SCAN) sidx = eob - 11'd1;
         else if (st == L_POS2 || st == L_BASE_W || st == L_BR_W) sidx = (c <= 11'd1) ? 11'd0 : c - 11'd2;
         else sidx = (c == 11'd0) ? 11'd0 : c - 11'd1;
@@ -197,7 +198,7 @@ module coef_rd
         sk_we = lend && level_end != 4'd0;
         sk_wd = {pos, level_end};
     end
-    sram_1r1w #(.DW(14), .AW(10), .COLLIDE(1'b0)) u_stk (.clk, .we(sk_we), .wa(sp[9:0]), .wd(sk_wd), .re(!in_l), .ra(sk_ptr), .rd(sk_q));
+    sram_1r1w #(.DW(14), .AW(10), .COLLIDE(1'b0)) u_stk (.clk, .we(sk_we), .wa(sp[9:0]), .wd(sk_wd), .re(st == P_SCAN || step), .ra(sk_ptr), .rd(sk_q));
     always_ff @(posedge clk) sidx_q <= sidx;
     assign scan_addr = scan_base(txq) + SCAN_ROM_AW'(sidx);
     scan_rom u_scan (.clk(clk), .addr(scan_addr), .data(scan_data));
@@ -211,16 +212,13 @@ module coef_rd
         if (tx_type == 4'd9) pos_now = scan_data;                                       // IDTX: default scan
     end
     always_ff @(posedge clk) begin
-        sgn_first <= (st == P_SCAN) || (st == P_CHK) || (fin && !p_last);                      // a sign is requested in this clock
         if (st == L_POS2 || (st == L_BASE_W && lfirst)) q0 <= pos_now;
         if (st == S_IDLE && start_b) sp <= 11'd0;
         else if (sk_we) begin sp <= sp + 11'd1; tos <= sk_wd; end
         if (in_l) sk_ptr <= sp[9:0] - (sk_we ? 10'd1 : 10'd2);                // P_SCAN finds it at the entry under tos (sp - 2)
+        else if (st == P_SCAN || step) sk_ptr <= sk_ptr - 10'd1;
         if (st == P_SCAN) rem <= sp - 11'd1;                                    // the first visit is tos (entry sp - 1)
-        else begin
-            if (sgn_first) begin nxt <= sk_q; sk_ptr <= sk_ptr - 10'd1; end
-            if ((st == P_STORE || fin) && !p_last) rem <= rem - 11'd1;
-        end
+        else if (step) rem <= rem - 11'd1;
     end
 
     // ---------------------------------------------------------------- context engine (combinational on lev)
@@ -438,7 +436,8 @@ module coef_rd
         // Equiprobable bits are requested in the clock the symbol before them arrives (K60-186; each had a request
         // state of its own, one clock more a bit): the eob bits behind eob_extra and behind each other, the first
         // Golomb length bit behind the sign, the length and data bits behind each other, and the sign of the
-        // coefficient after one finished here (never the first of the pass, so never dc_sign).
+        // coefficient after one finished here (never the first of the pass, so never dc_sign). The sequencer hands such a
+        // bit to msac in the same clock (sym_seq LIT, K60-286), so bits behind bits take one clock each.
         if (fast) begin sq_go = 1'b1; sq_addr = a_base_rq; sq_n = 4'd3; end   // never the eob coefficient
         // a range symbol in the clock the symbol before it arrives (the base symbol, or a range symbol of 3)
         if (sq_done && ((st == L_BASE_W && base_lv > 4'd2) || (st == L_BR_W && sq_sym == 4'd3 && br_i != 2'd3))) begin
@@ -574,10 +573,10 @@ module coef_rd
 
     // pos: in the level pass the scan result, captured when leaving L_POS (the pass's first coefficient) and whenever
     // the pass moves to its next coefficient. In the sign pass pos and lv are a stack entry: the one pushed last for
-    // the first visit (P_SCAN), then nxt at the end of each visit.
+    // the first visit (P_SCAN), then the memory's output at the end of each visit.
     always_ff @(posedge clk)
         if (st == P_SCAN) {pos, lv} <= tos;
-        else if ((st == P_STORE || fin) && !p_last) {pos, lv} <= nxt;
+        else if (step) {pos, lv} <= sk_q;
         else if (lend) pos <= q0;                                           // level pass, two positions read ahead
         else if (st == L_POS) pos <= pos_now;
 
@@ -617,6 +616,11 @@ module coef_rd
     assign nnz_o = sp;
 `ifndef SYNTHESIS
     initial if (CQ_DEPTH < 1024 || (1 << CQ_AW) != CQ_DEPTH) $fatal(1, "coef_rd: CQ_DEPTH %0d is not a power of two of at least 1024", CQ_DEPTH);
+    logic [13:0] k_stk [0:1023];             // the stack as pushed: every visit is the entry it should be, whatever the read's pace
+    always_ff @(posedge clk) begin
+        if (sk_we) k_stk[sp[9:0]] <= sk_wd;
+        if (!rst && (st == P_STORE || fin) && ({pos, lv} != k_stk[10'(rem)] || lv == 4'd0)) $fatal(1, "coef_rd %m: visit of {%0d, %0d}, entry %0d of the stack is {%0d, %0d}", pos, lv, rem, k_stk[10'(rem)][13:4], k_stk[10'(rem)][3:0]);
+    end
     logic [10:0] cq_blk;                     // pushes of the block being decoded
     always_ff @(posedge clk) if (!rst) begin
         if (cq_we && cq_count == (CQ_AW + 1)'(CQ_DEPTH)) $fatal(1, "coef_rd %m: push into a full coefficient store");
