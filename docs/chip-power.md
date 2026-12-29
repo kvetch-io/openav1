@@ -60,6 +60,8 @@ Of the memory accesses, **285 mW are 259 ports that are read in every clock** wh
 - **Clock tree**: a factor of two either way (57 to 230 mW). **Wires** are not in: a wire-load model adds 25 % to `msac`'s switching power, 10 % to its logic. DDR and its controller, pads and the SoC's fabric are not in either.
 - Together: **0.75 to 1.6 W** for batch 35, as long as the memories are low-power ones. The ratio between the batches is better known than either.
 
+What idle blocks burn, and what a gate on a whole block would save: [chip-idle.md](chip-idle.md). (There the whole key frame was recorded: it works for 72 % of the 1/60 s, not 82 %.)
+
 ### The five largest items that are left
 
 Before batch 36 (which takes some of the first, below); mW over the 1/60 s.
