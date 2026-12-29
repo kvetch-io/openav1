@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""rec_census.py stream.ivf first last (K60-274): the kinds of block records a frame has, and the words of 136 bits each needs beside its main word
-(docs/block-record.md, "1,024 records in today's memory"), from the syntax model alone. Per frame: records, share of each kind, words a record, and for a
+"""rec_census.py stream.ivf first last (K60-291): the kinds of block records a frame has, and the extension words of 120 bits each needs beside its main word
+(docs/block-record.md), from the syntax model alone. Per frame: records, share of each kind, words a record, and for a
 store of 1,024 main and 1,024 extension words the fewest records that fill it anywhere in a tile (1,024: the extension never sets the depth)."""
 import sys, time
 from collections import Counter
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tb"))
 import tile_model as tm, seq_model as sm, obu_parser as op
-W = 136
+W = 120
 def kind(b):
     """kind, extension words: OBMC a word for above k and left k together; the others cut into words from the lowest bit"""
     if b["inter"] and not b["intrabc"]:
@@ -33,10 +33,10 @@ if __name__ == "__main__":
             if fi < lo: continue
             ws = []
             for b in dec.blocks:
-                q, x = kind(b); K[q] += 1; K[q + " words"] += x; ws.append(x)
+                q, x = kind(b); K[q] += 1; K[q + " words"] += x; K[x] += 1; ws.append(x)
             n += len(ws); w += sum(ws); a = s = 0
             for e in range(len(ws)):                      # the longest stretch that fits: words <= 1024 and records <= 1024
                 s += ws[e]
                 while s > 1024: s -= ws[a]; a += 1; least = min(least, e - a + 1)
         seq.end_frame(h, sums, frame_cdfs=ctx.cdfs)
-        if fi >= lo and n: print(f"frame {fi} records {n} words/record {w / n:.3f} fewest records in a full store {least} | " + " ".join(f"{q} {100 * K[q] / n:.1f}% ({K[q + ' words'] / K[q]:.2f})" for q in ("intra", "palette", "copy", "inter", "obmc", "warp", "chroma4") if K[q]), round(time.monotonic() - t0), "s", flush=True)
+        if fi >= lo and n: print(f"frame {fi} records {n} words/record {w / n:.3f} fewest records in a full store {least} | with 0 .. 4 words " + " / ".join(str(K[i]) for i in range(5)) + " | " + " ".join(f"{q} {100 * K[q] / n:.1f}% ({K[q + ' words'] / K[q]:.2f})" for q in ("intra", "palette", "copy", "inter", "obmc", "warp", "chroma4") if K[q]), round(time.monotonic() - t0), "s", flush=True)

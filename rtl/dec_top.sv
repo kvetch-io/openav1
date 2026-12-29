@@ -34,7 +34,7 @@ module dec_top
     parameter int CQ_DEPTH = 16384,          // per tile engine: entries of the coefficient store (coef_rd, K60-201)
     parameter int EVQ_DEPTH = 4096,          // per tile engine: events of the deep store (ev_store, K60-202)
     parameter int BRQ_DEPTH = 1024,          // per tile engine: block records of the deep store (main words)
-    parameter int XRQ_DEPTH = 1024,          // ... and their extension words (K60-274)
+    parameter int XRQ_DEPTH = 1024,          // ... and their extension words (K60-291)
     parameter int REG_COPIES = 0,            // 1: every part takes the frame registers from a copy of its own on reg_bus (the chip; K60-277), 0: from the ports
     parameter int NBQ = 4                    // block records the reconstruction stage holds, 2 or more (recon_top / rec_fifo NBQ,
                                              //    docs/prediction-lookahead.md, K60-208)

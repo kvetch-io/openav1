@@ -93,9 +93,9 @@ eight records an engine is gone. **`lr_syntax` waits when a record is ready whil
 `dec_host_inter`; section 3 had said none. That one waiting record is enough is proven for one, two and four engines (`tb/formal/lr_queue.py`): records end at least 4 clocks apart. No record is on its
 way at a block record, a tile's start or its end: asserted in `tile_syntax` and `tile_engines`.
 
-**CDF read-back.** The group stands on `rec_w[63:0]` (`blk_half` until K60-274). Asserted: an engine that is read back does not decode, no block record meets a group, and the engine selected stays the same until its data has come.
+**CDF read-back.** The group stands on `rec_w[63:0]` (`blk_half` until K60-291). Asserted: an engine that is read back does not decode, no block record meets a group, and the engine selected stays the same until its data has come.
 
-**Block records are at least 20 clocks apart** in every suite run so far; `tile_syntax` prints the least (`[recgap]`) and stops the simulation below 4. That is evidence for b, not a proof. (Since K60-274 the record travels as 190 bits and up to four words of 120, and the store holds what follows until the last word is in: docs/block-record.md.)
+**Block records are at least 20 clocks apart** in every suite run so far; `tile_syntax` prints the least (`[recgap]`) and stops the simulation below 4. That is evidence for b, not a proof. (Since K60-291 the record travels as 190 bits and up to four words of 120, and the store holds what follows until the last word is in: docs/block-record.md.)
 
 | whole decoder, Nangate45, reference caches in, wires estimated | a5fbbf9 | 4bcf29b |
 |---|---:|---:|

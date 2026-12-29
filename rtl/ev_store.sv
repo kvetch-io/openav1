@@ -5,7 +5,7 @@
 //                    column, or for a block record the part of it that fits there (brec_e_t)
 //   main words       BRQ_DEPTH entries of brec_m_t, one for each event of kind 1, in the same order
 //   extension words  XRQ_DEPTH entries of BREC_X bits: a record's shared space, 0 to BREC_XMAX words (its xn), in order
-// (K60-274, docs/block-record.md.) blk_info brings the event's part and the main word on rec_w, the clocks after it the
+// (K60-291, docs/block-record.md.) blk_info brings the event's part and the main word on rec_w, the clocks after it the
 // extension words. A transform record is not taken before the last of them is in: a record in the store is complete
 // before anything behind it is, and the engine's register stands still for the words.
 // The oldest event is offered to rec_fifo (out_*), which stays the 32-entry window reconstruction scans: the kind,
@@ -34,6 +34,7 @@ module ev_store
     input  logic        tx_done,
     input  tx_rec_t     tx_rec,
     output logic        tx_ack,
+    output logic        x_wait,               // the transform record waits for the extension memory and for nothing else (pace_cnt)
     // the oldest event, to rec_fifo
     output logic        out_valid,
     output logic [1:0]  out_kind,             // 0 transform block, 1 block record, 2 superblock start
@@ -71,6 +72,7 @@ module ev_store
     assign {in_e, in_m} = rec_w;
     assign tx_ack = tx_done && (ev_count < (EAW + 1)'(EVQ_DEPTH - 2)) && (br_count != (BAW + 1)'(BRQ_DEPTH))
                     && (x_due == 3'd0) && (x_count <= (XAW + 1)'(XRQ_DEPTH - BREC_XMAX));
+    assign x_wait = tx_done && (ev_count < (EAW + 1)'(EVQ_DEPTH - 2)) && (br_count != (BAW + 1)'(BRQ_DEPTH)) && (x_count > (XAW + 1)'(XRQ_DEPTH - BREC_XMAX));
     assign push = sb_start || blk_info || tx_ack;
     assign push_kind = sb_start ? 2'd2 : blk_info ? 2'd1 : 2'd0;
     always_comb begin

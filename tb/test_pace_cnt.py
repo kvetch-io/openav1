@@ -18,7 +18,7 @@ ITERS = int(os.environ.get("PC_ITERS", "20000"))
 
 async def setup(dut):
     cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
-    for s in (dut.start, dut.busy, dut.full, dut.hungry, dut.cur, dut.idle, dut.sel):
+    for s in (dut.start, dut.busy, dut.full, dut.hungry, dut.ext, dut.cur, dut.idle, dut.sel):
         s.value = 0
     dut.rst.value = 1
     for _ in range(3):
@@ -28,7 +28,7 @@ async def setup(dut):
 
 
 async def read(dut):
-    """(late_r, own[], late[]) through sel / val, with every condition low (nothing counts)."""
+    """(late_r, own[], late[], ext[]) through sel / val, with every condition low (nothing counts)."""
     async def one(i):
         dut.sel.value = i
         await FallingEdge(dut.clk)
@@ -36,22 +36,22 @@ async def read(dut):
     for _ in range(2):
         await FallingEdge(dut.clk)
     assert await one(0) == (0xACE5 << 16 | TE)
-    out = await one(1), [await one(8 + e) for e in range(TE)], [await one(16 + e) for e in range(TE)]
-    for i in (2, 7, 8 + TE, 16 + TE, 31):
+    out = await one(1), [await one(8 + e) for e in range(TE)], [await one(16 + e) for e in range(TE)], [await one(24 + e) for e in range(TE)]
+    for i in [2, 7, 8 + TE, 16 + TE] + [24 + TE] * (TE < 8):
         assert await one(i) == 0, f"index {i} is not zero"
     return out
 
 
-def drive(dut, start, busy, full, hungry, cur, idle):
+def drive(dut, start, busy, full, hungry, cur, idle, ext=0):
     dut.start.value = start; dut.busy.value = busy; dut.full.value = full; dut.hungry.value = hungry
-    dut.cur.value = cur; dut.idle.value = idle
+    dut.cur.value = cur; dut.idle.value = idle; dut.ext.value = ext
 
 
 @cocotb.test()
 async def pace_cnt_random(dut):
     rng = random.Random(SEED)
     await setup(dut)
-    own, late, lr = [0] * TE, [0] * TE, 0
+    own, late, ext, lr = [0] * TE, [0] * TE, [0] * TE, 0
     seen = {}
     p = [0.5] * 4
     for k in range(ITERS):
@@ -59,20 +59,21 @@ async def pace_cnt_random(dut):
             p = [rng.choice((0.05, 0.5, 0.95)) for _ in range(4)]
         if k and k % 2000 == 0:                       # compare; now and then a reset
             drive(dut, 0, 0, 0, 0, 0, 0)
-            assert await read(dut) == (lr, own, late), f"clock {k}: {await read(dut)} expected {(lr, own, late)}"
+            assert await read(dut) == (lr, own, late, ext), f"clock {k}: {await read(dut)} expected {(lr, own, late, ext)}"
             if k % 6000 == 0:
                 dut.rst.value = 1; await FallingEdge(dut.clk); dut.rst.value = 0; await FallingEdge(dut.clk)
-                own, late, lr = [0] * TE, [0] * TE, 0
-                assert await read(dut) == (0, own, late)
+                own, late, ext, lr = [0] * TE, [0] * TE, [0] * TE, 0
+                assert await read(dut) == (0, own, late, ext)
         bits = [[rng.random() < p[i] for _ in range(TE)] for i in range(3)]
         start, idle, cur = rng.random() < 0.003, rng.random() < p[3], rng.randrange(TE)
         w = [sum(b << e for e, b in enumerate(v)) for v in bits]
-        drive(dut, int(start), w[0], w[1], w[2], cur, int(idle))
+        x = w[1] & rng.getrandbits(TE)                 # a part of the waits for room
+        drive(dut, int(start), w[0], w[1], w[2], cur, int(idle), x)
         await FallingEdge(dut.clk)
         old, olr = list(late), lr
         for e in range(TE):
             b, f, h = (v[e] for v in bits)
-            own[e] += b and not f and not h
+            own[e] += b and not f and not h; ext[e] += b and x >> e & 1
             if start: late[e] = olr
             elif b and not f and h: late[e] += 1
             elif b and f: late[e] = min(old[e] + 1, olr); seen["full<" if old[e] < olr else "full>="] = 1
@@ -141,7 +142,7 @@ async def pace_cnt_two_stages(dut):
             drive(dut, 0, busy, full, hungry, cur, idle); await FallingEdge(dut.clk)
             T += 1; asked += bool(hungry)
         drive(dut, 0, 0, 0, 0, 0, 0)
-        lr, own, late = await read(dut)
+        lr, own, late, _ = await read(dut)
         slack = 6 * TE + 0.02 * base                       # an event's grain at each change of the pacing side
         err = abs((T - base) - lr); worst = max(worst, err)
         kinds["nothing lost" if T - base < asked // 10 else "lost" if T - base > asked * 9 // 10 else "part"] += asked > 0

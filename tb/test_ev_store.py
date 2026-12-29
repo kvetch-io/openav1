@@ -2,7 +2,7 @@
 A producer that keeps the engine's contract (superblock starts and block records as pulses, at most one of each
 between two transform records, a transform record held until tx_ack) against a consumer that stalls, streams and
 dithers. Every event must come out once, in order, with its payload; a block record with its event part, its main word and
-its 0 to 4 extension words, in order and numbered (K60-274).
+its 0 to 4 extension words, in order and numbered (K60-291).
 The bench is built small (tb/runner.py: EVQ_DEPTH 16, BRQ_DEPTH 4, XRQ_DEPTH 8; ES_EVQ / ES_BRQ / ES_XRQ) and fails unless the event
 and main memories were full (in another shape: one of them), the pointers wrapped many times, a transform record waited for each
 memory and for a record's words still to come, events streamed one a clock, and a flush emptied a store that held events.
@@ -115,6 +115,9 @@ async def ev_store_fill_wrap(dut):
         ev["ev_full"] += int(evc == EVQ); ev["br_full"] += int(brc == BRQ); ev["x_full"] += int(xc == XRQ)
         if evc > EVQ or brc > BRQ or xc > XRQ:
             raise AssertionError(f"clock {cyc}: counts {evc} / {brc} / {xc} above the depths")
+        want = int(op is not None and op[0] == "tx" and evc < EVQ - 2 and brc < BRQ and xc > XRQ - 4)
+        if int(dut.x_wait.value) != want:
+            raise AssertionError(f"clock {cyc}: x_wait {int(dut.x_wait.value)} with {evc} events, {brc} block records, {xc} words")
         if op is not None:
             pushed = True
             if op[0] == "sb":

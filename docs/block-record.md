@@ -123,7 +123,7 @@ parameters, and the suites `tile_syntax_plain`, `tile_syntax_screen`, `tile_synt
 (`inter_obmc_8bit.ivf`), `dec_inter_argon`, `dec_host_inter_argon` and one TE > 1 suite (`dec_host_census15`), with
 the benches above moved to the new layout in the same commit.
 
-## 1,024 records in less memory than 512 took (K60-274, 2026-12-29)
+## 1,024 records in less memory than 512 took (K60-291, 2026-12-29)
 
 A record is cut in three. Nothing is derived or shortened: only nine bits nobody reads from the record go (`lossless`, `txsz`, `skip_mode`, `comp_group_idx`, `compound_idx`), and the fields only
 intra blocks have (34 bits) lie over those only inter blocks and block copy have (100 bits).
@@ -149,8 +149,17 @@ intra blocks have (34 bits) lie over those only inter blocks and block copy have
 
 Over the eight frames 0 to 7 % of the records need the extension in seven clips; `MINECRAFT` (screen) is the exception with 22 %, 0.45 words a record (chroma units and palettes). Single frames have more: the first inter frame has 15 and 16 % local
 warp in two encodes of `NocturneDance`, 39 % in `FoodMarket2-aom-hi-sb64` (0.78 words a record, but only 4,202 records). No frame had OBMC. "Fewest records in a full store"
-is 1,024 nearly everywhere and **555 at worst**, more than today's 512. The bound by construction: 512 where every block has two words (all warp or all palettes with chroma), 341 for nothing but
-4x4 blocks with chroma of their own (they are one in four of 4x4 blocks) or OBMC at 32, 256 for OBMC at 64.
+is 1,024 nearly everywhere and **555 at worst**, more than today's 512. The bounds by construction, for a store full of nothing else:
+
+| blocks | words a record | records in a full store |
+|---|---:|---:|
+| 4x4, inter, 4:2:0 | 3 for the one in four that carries chroma (four units), 0 for the others: 0.75 | 1,024 (the main memory; the words would do for 1,360) |
+| 4x8, 8x4, 4x16, 16x4 | 2 for one in two | about 1,020 |
+| OBMC, 8 wide or high | 1 | about 1,020 |
+| local warp; palettes with chroma; OBMC at 16 | 2 | 511 |
+| OBMC at 32 / 64 | 3 / 4 | 341 / 256 |
+
+So below today's 512 only by one record for warp and palettes, whose blocks have 64 pixels at least, and for OBMC blocks of 1,024 pixels and more.
 
 ### Rules
 
@@ -159,10 +168,13 @@ is 1,024 nearly everywhere and **555 at worst**, more than today's 512. The boun
 2. **A record is complete before anything behind it.** The first transform record behind a record waits until the record's last word is in. So no distance between records has to be assumed, and the record's register stands still
    for the words by the rule that is there already (it stands while a transform record waits).
 3. **No deadlock.** Whatever is in the store is complete: a record by rule 2, and the transform records of all blocks before the one the engine stands in. Reconstruction can work off everything ahead of the waiting transform record,
-   and that frees words. A store that has given everything away has room for four words, so the wait ends.
+   and that frees words. A store that has given everything away has room for four words, so the wait ends. **Proved** for the store itself (`tb/formal/ev_store_drain.py`, k-induction, any stream that keeps the contract, tile starts at any time, three small shapes): no push into a full memory, and a waiting transform record is taken after at most
+   `EVQ_DEPTH + XRQ_DEPTH + 4` clocks in which the reader takes. That the reader takes is not in the proof: `rec_fifo` does while its window has room, and reconstruction works off what is complete.
 4. **Out.** The words go straight into the window's entry (`rec_fifo`), one a clock, the last one in the clock the event itself is handed over: up to three clocks more than today for a record with four words, none for one with 0 or 1.
 5. **A pair that is not there** is not written, so the window's entry has old bits in its place: `xn` stands in the entry and clears the pair's two valid bits at the output.
 6. **Flush** (a tile starts, reset) clears both memories, the words still to come and the count of words handed over.
+
+**On the card** `P_ext<e>` (PERF_SEL 120 + e, docs/pace-counters.md) counts the clocks engine e waited for the extension memory and for nothing else.
 
 ### Cases, faults and suites
 

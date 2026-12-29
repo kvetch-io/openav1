@@ -503,7 +503,7 @@ module tile_syntax
     end
     logic [2:0] ck_n;                                        // the record's extension words still to go out
     // Two block records are at least four clocks apart: read in blk_syntax's states, not proven. The least seen in every run is printed, as
-    // evidence only: the store holds the transform records behind a record until its last word is in (ev_store, K60-274).
+    // evidence only: the store holds the transform records behind a record until its last word is in (ev_store, K60-291).
     int rg_n, rg, rg_min;                                    // records, clocks since the last one, the least there were
     initial begin rg_n = 0; rg = 1 << 20; rg_min = 1 << 20; end
     always @(posedge clk)

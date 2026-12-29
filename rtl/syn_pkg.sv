@@ -238,7 +238,7 @@ package syn_pkg;
         rec_sh_t     sh;                       // palette colours / chroma unit motion / OBMC neighbours / warp sums
     } blk_rec_t;
 
-    // How the record travels and is stored between a tile engine and reconstruction (K60-274, docs/block-record.md): a part that goes with
+    // How the record travels and is stored between a tile engine and reconstruction (K60-291, docs/block-record.md): a part that goes with
     // the block's event, a main word, and 0 to 4 extension words with the shared space. lossless, txsz, skip_mode, comp_group_idx and
     // compound_idx stay in the engine: nobody reads them from the record.
     typedef struct packed {                    // in the event memory: the payload of a block's event

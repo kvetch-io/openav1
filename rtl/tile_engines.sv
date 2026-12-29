@@ -164,7 +164,7 @@ module tile_engines
     logic [MIW-1:0] s_sb_r [TE], s_sb_c [TE];
     brec_e_t     s_blk_e [TE];
     brec_m_t     s_blk_m [TE];
-    logic [TE-1:0] s_xv;
+    logic [TE-1:0] s_xv, e_x_wait;
     logic [1:0]  s_xk [TE];
     logic [BREC_X-1:0] s_x [TE];
     tx_rec_t     s_tx [TE];
@@ -265,7 +265,7 @@ module tile_engines
             .pal_hold(e_pal_hold[e]), .blk_ack(e_blk_ack[e]), .pm_slot(pm_slot[e]), .pm_plane, .pm_x, .pm_y, .pm_idx(e_pm_idx[e]));
         ev_store #(.EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH), .XRQ_DEPTH(XRQ_DEPTH)) u_es (
                       .clk, .rst, .flush(e_start[e]), .sb_start(e_sb_start[e]), .sb_r(e_sb_r[e]), .sb_c(e_sb_c[e]),
-                      .blk_info(e_blk_info[e]), .rec_w(e_rec_w[e]), .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]),
+                      .blk_info(e_blk_info[e]), .rec_w(e_rec_w[e]), .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .x_wait(e_x_wait[e]),
                       .out_valid(s_valid[e]), .out_kind(s_kind[e]), .out_sb_r(s_sb_r[e]), .out_sb_c(s_sb_c[e]), .out_blk_e(s_blk_e[e]), .out_blk_m(s_blk_m[e]), .out_xv(s_xv[e]), .out_xk(s_xk[e]), .out_x(s_x[e]), .out_tx(s_tx[e]),
                       .out_ready(s_ready[e]), .any(s_any[e]), .ev_count(s_ev_count[e]), .br_count(s_br_count[e]), .x_count(s_x_count[e]));
         brec_m_t mw;                                         // the main word, with e_blk_info
@@ -427,7 +427,7 @@ module tile_engines
                 if (int'(s_br_count[e]) == BRQ_DEPTH) br_full[e] <= br_full[e] + 1;
                 if (e_tx_done[e] && !e_tx_ack[e]) tx_wait[e] <= tx_wait[e] + 1;
                 if (int'(s_x_count[e]) > x_max[e]) x_max[e] <= int'(s_x_count[e]);
-                if (e_tx_done[e] && int'(s_x_count[e]) > XRQ_DEPTH - BREC_XMAX) begin x_wait[e] <= x_wait[e] + 1; x_wait_all[e] <= x_wait_all[e] + 1; end
+                if (e_x_wait[e]) begin x_wait[e] <= x_wait[e] + 1; x_wait_all[e] <= x_wait_all[e] + 1; end
             end
             if (tile_done) begin
                 string l;
@@ -622,7 +622,7 @@ module tile_engines
         pc_full[e]   = (e_tx_done[e] && !e_tx_ack[e]) || e_cq_wait[e] || (e_pal_hold[e] && !e_blk_ack[e]) || e_sb_hold[e];
         pc_hungry[e] = |(in_ready[TPE * e +: TPE] & ~in_valid[TPE * e +: TPE] & ~in_eos[TPE * e +: TPE]);
     end
-    pace_cnt #(.TE(TE)) u_pace (.clk, .rst, .start(tile_start), .busy(e_busy & mask_e), .full(pc_full), .hungry(pc_hungry), .cur(cur_e),
+    pace_cnt #(.TE(TE)) u_pace (.clk, .rst, .start(tile_start), .busy(e_busy & mask_e), .full(pc_full), .ext(e_x_wait), .hungry(pc_hungry), .cur(cur_e),
                                 .idle(!ev_valid && !rc_busy && !exhausted[cur_e]), .sel(pace_sel), .val(pace_val));
     // tile_done: one pulse when the last engine finishes and every queue has drained (dec_top then waits for
     // reconstruction to drain as before)
