@@ -53,12 +53,14 @@
 > of 446 MHz: **1.87** within 40 Mbit/s, 1.70 over all, 3.36 on the two YouTube clips. Batch 34 (437 MHz): 1.81, 1.66, 3.00.
 > With estimated wire lengths (OpenROAD's placement, no routing) batch 35 reaches 418 MHz: 2.391 ns, `~/chip/decoder-nangate45-5c83038-rc16` timed again on
 > 2026-12-28 with the 74 net drivers OpenROAD's netlist had lost (416 MHz without them).
-> **Open (K60-288, 2026-12-29):** the chip flow maps 59 memories of batch 35 to macros without write-through, where the RTL means the new word when it is
+> **Two faults of the chip flow (K60-288):** the chip flow maps 59 memories of batch 35 to macros without write-through, where the RTL means the new word when it is
 > read in the clock it is written. The netlist lacks that bypass: up to 0.13 M NAND2 by estimate, and its delay is in neither clock figure. The RTL, the
 > simulations and the FPGA images are not affected. The netlist also failed
 > against the RTL for a second reason: Yosys' `arith_tree`, in the version the flow is pinned to, got 8 of the 2,220 sums it makes wrong (counted
 > exactly on f325a4e; all in the row address of chroma from luma's alpha). The step is removed; it brought next to nothing, and the 8 sums no measurable
-> difference in size or clock. **All sizes and clocks from this flow are provisional until a new netlist passes.**
+> difference in size or clock. **Closed on 2026-12-29:** the netlist of f325a4e with
+> both repaired ran beside the RTL for 1,640,258 clocks (29 frames, four streams) without a difference: 5.976 M NAND2, 2.212 ns (452 MHz) without wires, 2.362 ns (423 MHz) with
+> estimated ones. Figures of earlier netlists keep both faults.
 > For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
 > where the text below has 2.30, 2.00 and 3.005.
 > A head start of k means that picture p is due (1 + k + p) picture times after the decoder starts. The clocks are `T_tile_busy` less
