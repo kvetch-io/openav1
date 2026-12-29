@@ -200,7 +200,7 @@ module warp_setup
             if (sh >= 6'd16) begin dsh <= sh - 6'd16; dmask <= round_mask(sh - 6'd16); dnz <= sh != 6'd16; dfac <= 32'(signed'(rd[15:0])); end
             else begin dsh <= 6'd0; dmask <= '0; dnz <= 1'b0; dfac <= 32'(signed'(rd[15:0])) <<< (6'd16 - sh); end
 `ifndef SYNTHESIS
-            if (!(st == W_N2 && !pw && !rst)) $fatal(1, "warp_setup: the divisor's second half outside W_N2's product wait");
+            if (!rst && !(st == W_N2 && !pw)) $fatal(1, "warp_setup: the divisor's second half outside W_N2's product wait");
 `endif
         end
         if (rst) begin st <= W_IDLE; pw <= 1'b0; end

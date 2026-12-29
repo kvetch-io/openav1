@@ -22,7 +22,8 @@ until the next start, 0 right after it and at the next frame's end (AV1-21).
 TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
 it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_CFG[0] = 0; streams of one frame, or
 TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
-TS_NEED_WARP=stream:fits/falls,..: the fewest warped strips of 64x64 and of 64x64s cut to 32x32 a stream must bring (HW8=2, K60-275)
+TS_NEED_WARP=stream:fits/falls/global,..: the fewest warped strips of 64x64 and of 64x64s cut to 32x32 a stream must bring (HW8=2, K60-275), and
+the fewest valid set-ups of global motion parameters (rtl/warp_setup.sv, K60-290)
 TS_DRAM=<profile>[,key=value ..]: one DRAM in the chip's clocks behind all ports (tb/dram_model.py); [dram] lines at the end of a
 frame's state load, of the frame, and of its flush.
 TS_DRAM_FORK="41=today shared;18=lp5" (with TS_DRAM, one stream): one simulation a memory from one decode of the frames before. At each of
@@ -627,7 +628,7 @@ async def dec_host_inter_vs_model(dut):
     stats = dict(frames=0, inter_frames=0, model_only=0, tiles=0, bytes=0, pixels=0, ref_loads=0, stage="lr")
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     warp_needs = {e.partition(":")[0]: [int(v) for v in e.partition(":")[2].split("/")] for e in filter(None, os.environ.get("TS_NEED_WARP", "").split(","))}
-    warp_was = [0, 0, 0]
+    warp_was = [0, 0, 0, 0]
     # generated one-frame streams (tools/gen_stream.py through test_tile_syntax.gen, the format drawn from the seed as
     # test_dec_host did): TS_SEEDS=7,8 with TS_W / TS_H. They came through the whole-picture host test until 2026-11-21.
     gen_raw = {}
@@ -1006,9 +1007,9 @@ async def dec_host_inter_vs_model(dut):
         for m, v in ibc.items():
             stats[f"ibc_{m}"] = stats.get(f"ibc_{m}", 0) + v
         if warp_needs:
-            wn = [int(dut.u_dec.u_rc.warp_n[i].value) for i in range(3)]; got = [q - p for p, q in zip(warp_was, wn)]; warp_was = wn
-            dut._log.info(f"{name}: warped strips {got[0]}, of units over 32: 64x64 {got[1]}, cut to 32x32 {got[2]}; needed {warp_needs[name]}")
-            assert got[1] >= warp_needs[name][0] and got[2] >= warp_needs[name][1], f"TS_NEED_WARP: {name} brought {got[1]} strips of 64x64 and {got[2]} cut to 32x32, needed {warp_needs[name]}"
+            wn = [int(dut.u_dec.u_rc.warp_n[i].value) for i in range(4)]; got = [q - p for p, q in zip(warp_was, wn)]; warp_was = wn
+            dut._log.info(f"{name}: warped strips {got[0]}, of units over 32: 64x64 {got[1]}, cut to 32x32 {got[2]}; global set-ups {got[3]}; needed {warp_needs[name]}")
+            assert all(g >= n for g, n in zip(got[1:], warp_needs[name], strict=True)), f"TS_NEED_WARP: {name} brought {got[1]} strips of 64x64, {got[2]} cut to 32x32 and {got[3]} global set-ups, needed {warp_needs[name]}"
         if needs:
             dut._log.info(f"{name}: block copies on the RTL {ibc}, needed {needs[name]}")
             missing = [m for m in needs[name] if not ibc[m]]
