@@ -271,7 +271,7 @@ Plan for the stage around them (the luma part is built as described):
   window): it is filtered top to bottom when column 2C + 2 has arrived.
 - A block row needs two lines below it, which the deblock stage sends with the next band: the CDEF stage runs one
   more 8x8 row behind and carries the last 8x8 row plus two lines of each column (the model's 18 luma lines).
-- Per 8x8 block: skip flags and cdef_idx from `mi_store`, `cdef_dir` on the block, `cdef_str`, then its eight lines
+- Per 8x8 block: skip flags and cdef_idx from `cdef_info` (from `mi_store` until K60-266), `cdef_dir` on the block, `cdef_str`, then its eight lines
   through `cdef_row`, one a clock; a block that is not filtered is passed through.
 - Chroma: its own instances fed by the chroma deblock stages; the luma direction and the filter decision of every
   8x8 block go into a small memory that the chroma stages read (they wait for luma).

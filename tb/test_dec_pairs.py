@@ -257,22 +257,28 @@ async def rows_on_lanes(dut):
 
 @cocotb.test(skip=not os.environ.get("TS_LIMIT_ONLY"))
 async def columns_limit(dut):
-    """TS_LIMIT_ONLY=1, a window build (FRAME_WIN > 0): as many tile columns as lanes are taken, one more is refused."""
+    """TS_LIMIT_ONLY=1, a window build (FRAME_WIN > 0): as many tile columns as lanes are taken, one more is refused,
+    and so are columns that do not start together (superblocks would reach the filter chain out of raster order: K60-266)."""
     await start(dut)
     d, _ = TT.gen(3, 256, 64, "420")
     th = d.tiles[0][0]
-    for n, refused in ((NL, 0), (NL + 1, 1), (TE, 0)):
+    for n, started, refused in ((NL, NL, 0), (NL + 1, NL, 1), (TE, TE, 0), (NL, 1, 1)):
         dut.rst.value = 1
         await ClockCycles(dut.clk, 3)
         dut.rst.value = 0
         await TD.pipe_start(dut, th, n)
         dut.hdr.value = TT.pack(TT.HDR_FIELDS, dict(TT.hdr_vals(th), sb128=0))
+        dut.eng_mask.value = (1 << started) - 1
+        miw, lw = len(dut.col_start) // NL, max(1, (NL - 1).bit_length())
+        dut.col_start.value = sum((16 * l) << (miw * l) for l in range(NL)); dut.col_end.value = sum((16 * l + 16) << (miw * l) for l in range(NL))
+        if hasattr(dut, "lane_order"):
+            dut.lane_order.value = sum(l << (lw * l) for l in range(NL))
         await ClockCycles(dut.clk, 4)
         dut.tile_start.value = 1
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
         dut.tile_start.value = 0
         await ClockCycles(dut.clk, 200)
-        assert bool(int(dut.err.value)) == refused, f"{n} tile columns on {NL} lanes: err = {dut.err.value}"
-        dut._log.info(f"{n} tile columns on {NL} lanes: unsupported {refused}")
+        assert bool(int(dut.err.value)) == refused, f"{started} of {n} tile columns started, {NL} lanes: err = {dut.err.value}"
+        dut._log.info(f"{started} of {n} tile columns started, {NL} lanes: unsupported {refused}")
     dut._log.info(f"OK: {dict(lanes=NL)}")

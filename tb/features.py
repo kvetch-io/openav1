@@ -55,6 +55,8 @@ MEASURED = {
     "wait_ibc": "clocks an intra block copy waited for its source's rows to reach DRAM",
     "late": "clocks lost to tile bytes that came late (needs TS_PERF_RECON=1)",
     "reshown": "pictures shown again by show_existing_frame (model-free runs of test_dec_top)",
+    "rec_full": "clocks a transform record waited because the deep store's extension memory had no room for a whole record (ev_store)",
+    "rec_x1": "block records with one extension word", "rec_x2": "block records with two", "rec_x3": "block records with three", "rec_x4": "block records with four",
     "palpairs": "tile pairs of one engine with palette blocks in both"}
 # the rows of filters a bench does not run or compare
 NOT_COMPARED = {"lr": (), "recon": ("deblocking", "CDEF", "restoration", "frames: super-resolution"), "syntax": ("deblocking", "CDEF 64", "frames: super-resolution")}

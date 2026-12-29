@@ -78,8 +78,9 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | tile_fetch | 398 | 349 of 398 | 369 | 21 | 1 | 1 | 6 | 40 min |
 | rf_axi_mux | 299 | 276 of 299 | 290 | 3 | 0 | 6 | 0 | 5 min |
 | pic_ring | 199 | 171 of 199 | 175 | 8 | 0 | 10 | 6 | 20 min |
+| warp_setup | 200 | 151 of 200 | 167 | 16, and 17 by state | 0 | 0 | 0 | 11 min, and the states |
 | recon_top, by replay | 200 | 77, one stream | 150 | not asked | | | | hours, see its section; not in the sum |
-| all | 7990 | | 7329 | 388 | 29 | 160 | 84 | 348 min |
+| all | 8190 | | 7496 | 421 | 29 | 160 | 84 | 359 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
 "Before" is the bench as it was on 2026-12-26 with an earlier draw of faults for some blocks, so compare it roughly; for pic_flush it is the bench in batch 32.
@@ -111,6 +112,9 @@ No run showed a bug in the RTL. What the benches did not look at before, by bloc
 - **cdf_store / cdf_rows**, **ibc_here**, **mf_band** had no bench of their own: `tb/test_cdf_store.py`,
   `tb/test_ibc_here.py`, `tb/test_mf_band.py` are new, small, and in the nightly unit suites.
 - **reg_tap**: nothing.
+- **warp_setup**: `busy`; a reset in the middle; the inputs of the other mode (they were 0); determinants of 0, 1 to 3 and below 0; sums, vectors and
+  centres larger than its samples gave; parameters at the limits of the shear's validity. It looked at everything `done` gives, but only for matrices near the
+  identity. The new cases found no fault in the arithmetic, and one false alarm: a `$fatal` of the RTL's that did not except a reset.
 - **edge_line**: the select outputs in clocks without a request.
 - **lf_filt**: the two-stage build was looked at exactly one clock after the line, so a register that turned round at every clock was right
   again. Differences that are a threshold and one bit more, and steps across the edge of about `blimit`.
@@ -319,7 +323,18 @@ upper half of the above block's mode byte), or only the counters behind `perf_va
 
 The solver is no help here (the script does not ask it): with the whole block and a depth of 4 clocks it answered "unseen" to all six faults the replay had caught.
 
-## Cost, and when to run it
+## A state machine's unread values: `tools/fault_states.py` (K60-290)
+
+The induction above asks for registers that stay equal in both copies whatever the state. A sequential block has many values that nobody reads in a given state: the
+default of a multiplexer, a register before it is loaded, one bit of a held register that a fault turns round every clock and that is right again whenever it is
+used. For these faults the answer was "unseen", and a person had to read the RTL.
+
+    python tools/fault_states.py warp_setup --map-mem 8        # after tools/fault_run.py warp_setup, on what it left
+
+It keeps a set of equal registers for every state. `tb/faults/<block>.keys` names the state register and what else tells two situations apart (`key`), and gives facts
+about the block (`inv`), which are proven first. The start is a clock of reset from any state. It answers "harmless" or says where the proof failed, which is not
+a proof of a difference. Four faults that the bench caught are tried first, and none of them may come out harmless.
+
 
 A run costs the block's build and (faults x the bench's own time) / workers; a fault is mostly noticed early, so a check that is quick
 and wide belongs at the start of a bench (in pic_flush that and longer tests together brought the runs from 44 to 29 minutes). The table's times are with six workers on a

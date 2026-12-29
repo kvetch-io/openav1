@@ -22,7 +22,8 @@ until the next start, 0 right after it and at the next frame's end (AV1-21).
 TS_FS_BERR=n: the last sideband write of the n-th frame decoded here (from 0) is answered SLVERR; FS_STATUS bit 1 must show
 it at that frame's end and at no other. TS_FS_OFF=1: the sideband disabled (FS_CFG[0] = 0; streams of one frame, or
 TS_FRAMES=0, since later frames would want it): bit 0 must still fall and nothing may be written.
-TS_NEED_WARP=stream:fits/falls,..: the fewest warped strips of 64x64 and of 64x64s cut to 32x32 a stream must bring (HW8=2, K60-275)
+TS_NEED_WARP=stream:fits/falls/global,..: the fewest warped strips of 64x64 and of 64x64s cut to 32x32 a stream must bring (HW8=2, K60-275), and
+the fewest valid set-ups of global motion parameters (rtl/warp_setup.sv, K60-290)
 TS_DRAM=<profile>[,key=value ..]: one DRAM in the chip's clocks behind all ports (tb/dram_model.py); [dram] lines at the end of a
 frame's state load, of the frame, and of its flush.
 TS_DRAM_FORK="41=today shared;18=lp5" (with TS_DRAM, one stream): one simulation a memory from one decode of the frames before. At each of
@@ -80,6 +81,13 @@ async def high_clocks(sig, total):
         t0 = get_sim_time("ns")
         await FallingEdge(sig)
         total[0] += round((get_sim_time("ns") - t0) / CLK_NS)
+
+
+def rec_counts(dut):
+    """The engines' block records so far, by extension words (tile_engines)."""
+    ts = dut.u_dec.u_ts
+    e = range(len(ts.s_valid))
+    return [sum(int(ts.g_e[i].kx[n].value) for i in e) for n in range(1, 5)]
 
 
 def engine_waits(dut):
@@ -367,7 +375,7 @@ async def read_perf(ax):
     await ax.write(HR.R_PERF_SEL, HR.PACE_SEL)
     await ax.read(HR.R_PERF_VAL); await ax.read(HR.R_PERF_VAL)
     pace = HR.pace_sels(await ax.read(HR.R_PERF_VAL))
-    assert len(pace) == 1 + 2 * int(os.environ.get("TE") or 1), f"the pace counters: {pace}"
+    assert len(pace) == 1 + 3 * int(os.environ.get("TE") or 1), f"the pace counters: {pace}"
     for i, n in pace:
         await ax.write(HR.R_PERF_SEL, i)
         await ax.read(HR.R_PERF_VAL); await ax.read(HR.R_PERF_VAL)
@@ -448,7 +456,7 @@ def check_perf(p, tag, decs):
     for d in decs:
         k = 5 if d.h.use_128x128_superblock else 4
         n_sb += -(-(d.h.MiRowEnd - d.h.MiRowStart) >> k) * -(-(d.h.MiColEnd - d.h.MiColStart) >> k)
-    assert p["T_sb_events"] == n_sb, f"{tag}: {p['T_sb_events']} superblock events counted, the frame has {n_sb} superblocks (held by the window {p['H_fb0_window']} clocks, by the row store {p['H_row_store']})"
+    assert p["T_sb_events"] == n_sb, f"{tag}: {p['T_sb_events']} superblock events counted, the frame has {n_sb} superblocks (held for a superblock's place {p['H_superblocks']} clocks, by the row store {p['H_row_store']})"
     own = [v for n, v in p.items() if n.startswith("P_own")]
     assert 0 < max(own) and max(own) + p["P_late"] <= p["T_tile_busy"] + 16, f"{tag}: engines' own clocks {own} and {p['P_late']} late in {p['T_tile_busy']} of the tile rows"
     assert p["P_late"] <= max(v for n, v in p.items() if n.startswith("P_late") and n != "P_late"), f"{tag}: later than every engine"
@@ -627,7 +635,7 @@ async def dec_host_inter_vs_model(dut):
     stats = dict(frames=0, inter_frames=0, model_only=0, tiles=0, bytes=0, pixels=0, ref_loads=0, stage="lr")
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     warp_needs = {e.partition(":")[0]: [int(v) for v in e.partition(":")[2].split("/")] for e in filter(None, os.environ.get("TS_NEED_WARP", "").split(","))}
-    warp_was = [0, 0, 0]
+    warp_was = [0, 0, 0, 0]
     # generated one-frame streams (tools/gen_stream.py through test_tile_syntax.gen, the format drawn from the seed as
     # test_dec_host did): TS_SEEDS=7,8 with TS_W / TS_H. They came through the whole-picture host test until 2026-11-21.
     gen_raw = {}
@@ -642,7 +650,7 @@ async def dec_host_inter_vs_model(dut):
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
     needs = ibc_needs()
     need = features.Need()
-    fs_held, fs_before, hits_before, fold_before, ibc_before = [0], 0, 0, 0, 0
+    fs_held, fs_before, hits_before, fold_before, ibc_before, rec_before, ext_before = [0], 0, 0, 0, 0, [0] * 4, 0
     cocotb.start_soon(high_clocks(dut.u_dec.fs_hold, fs_held))
     forks, kids, child = dram_forks(), {}, None
     assert not forks or (dram and set(forks) == frames_sel and os.environ.get("TS_DRAM_FORK_DIR")), "TS_DRAM_FORK wants TS_DRAM, TS_DRAM_FORK_DIR and the same frames in TS_FRAMES"
@@ -900,6 +908,12 @@ async def dec_host_inter_vs_model(dut):
                 need.note(name, "wait_state", fs_held[0] - fs_before); fs_before = fs_held[0]
                 need.note(name, "cache_hits", AxiMem.cache_hits - hits_before); hits_before = AxiMem.cache_hits
                 need.note(name, "fold_hits", AxiMem.fold_hits - fold_before); fold_before = AxiMem.fold_hits
+                rec_now = rec_counts(dut)
+                for k, a, b in zip(("rec_x1", "rec_x2", "rec_x3", "rec_x4"), rec_now, rec_before):
+                    need.note(name, k, a - b)
+                rec_before = rec_now
+                ext_n = sum(int(x.value) for x in dut.u_dec.u_ts.u_pace.ext_n)      # the card's counter P_ext<e>
+                need.note(name, "rec_full", ext_n - (ext_before if NO_RST else 0)); ext_before = ext_n
                 w_ibc = int(dut.u_dec.u_rc.ib_st[8].value)
                 need.note(name, "wait_ibc", w_ibc - (ibc_before if NO_RST else 0)); ibc_before = w_ibc
                 ibc_census(decs, ibc)                        # flush_compare has read ERR as 0 behind them
@@ -996,7 +1010,8 @@ async def dec_host_inter_vs_model(dut):
                 pf = await read_perf(ax)
                 check_perf(pf, tag, decs)
                 stats["perf_frames"] = stats.get("perf_frames", 0) + 1
-                stats["hold_clocks"] = stats.get("hold_clocks", 0) + pf["H_fb0_window"] + pf["H_row_store"]
+                stats["hold_clocks"] = stats.get("hold_clocks", 0) + pf["H_superblocks"] + pf["H_row_store"]
+                stats["sb_hold_clocks"] = stats.get("sb_hold_clocks", 0) + pf["H_superblocks"]
                 stats["late_clocks"] = stats.get("late_clocks", 0) + pf["P_late"]
                 need.note(name, "late", pf["P_late"])
                 stats["perf_mc_frames"] = stats.get("perf_mc_frames", 0) + (1 if pf["B_MC_STRIP2"] else 0)
@@ -1006,9 +1021,9 @@ async def dec_host_inter_vs_model(dut):
         for m, v in ibc.items():
             stats[f"ibc_{m}"] = stats.get(f"ibc_{m}", 0) + v
         if warp_needs:
-            wn = [int(dut.u_dec.u_rc.warp_n[i].value) for i in range(3)]; got = [q - p for p, q in zip(warp_was, wn)]; warp_was = wn
-            dut._log.info(f"{name}: warped strips {got[0]}, of units over 32: 64x64 {got[1]}, cut to 32x32 {got[2]}; needed {warp_needs[name]}")
-            assert got[1] >= warp_needs[name][0] and got[2] >= warp_needs[name][1], f"TS_NEED_WARP: {name} brought {got[1]} strips of 64x64 and {got[2]} cut to 32x32, needed {warp_needs[name]}"
+            wn = [int(dut.u_dec.u_rc.warp_n[i].value) for i in range(4)]; got = [q - p for p, q in zip(warp_was, wn)]; warp_was = wn
+            dut._log.info(f"{name}: warped strips {got[0]}, of units over 32: 64x64 {got[1]}, cut to 32x32 {got[2]}; global set-ups {got[3]}; needed {warp_needs[name]}")
+            assert all(g >= n for g, n in zip(got[1:], warp_needs[name], strict=True)), f"TS_NEED_WARP: {name} brought {got[1]} strips of 64x64, {got[2]} cut to 32x32 and {got[3]} global set-ups, needed {warp_needs[name]}"
         if needs:
             dut._log.info(f"{name}: block copies on the RTL {ibc}, needed {needs[name]}")
             missing = [m for m in needs[name] if not ibc[m]]
@@ -1025,6 +1040,7 @@ async def dec_host_inter_vs_model(dut):
         ring = {k: int(getattr(dut.u_dec.g_fb2_ring.u_fb2, k).value) for k in ("n_rd", "n_wr", "n_both", "n_plane")}
         dut._log.info(f"TS_NEED_RING: clocks with a read {ring['n_rd']}, a write {ring['n_wr']}, both {ring['n_both']}, both in one plane {ring['n_plane']}")
         assert ring["n_both"] >= int(os.environ["TS_NEED_RING"]), f"TS_NEED_RING: only {ring['n_both']} clocks in which the ring of the final picture was read and written"
+    assert os.environ.get("TS_NEED_HOLD") != "2" or stats.get("sb_hold_clocks"), "TS_NEED_HOLD=2: no superblock waited for a place in the mode-info stores"
     assert os.environ.get("TS_NEED_HOLD") != "1" or stats.get("hold_clocks"), "TS_NEED_HOLD: no superblock was held by the window, the count of their events shows nothing"
     assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
     assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"

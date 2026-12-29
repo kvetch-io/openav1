@@ -152,12 +152,12 @@ if top in ("itx2d", "itx_unr", "itx_lvl") and os.environ.get("ITX_TW"):
     params["TW"] = int(os.environ["ITX_TW"])
 # SB128=1: the window build takes 128x128 superblocks (128-line window rows, deeper mode-info rings)
 # the per-engine stores between syntax and reconstruction (K60-201 / K60-202): CQ_DEPTH coefficients, EVQ_DEPTH events,
-# BRQ_DEPTH block records, each a power of two. Not in the build directory's name: give a sweep its TS_BUILD_TAG.
-for _p in ("CQ_DEPTH", "EVQ_DEPTH", "BRQ_DEPTH"):
+# BRQ_DEPTH block records, XRQ_DEPTH extension words of theirs, each a power of two. Not in the build directory's name: give a sweep its TS_BUILD_TAG.
+for _p in ("CQ_DEPTH", "EVQ_DEPTH", "BRQ_DEPTH", "XRQ_DEPTH"):
     if os.environ.get(_p) and (top in ("dec_top", "dec_host") or (top == "tile_syntax" and _p == "CQ_DEPTH")):
         params[_p] = int(os.environ[_p])
 if top == "ev_store":                                            # the unit bench: small, so that it fills and wraps
-    params = {"EVQ_DEPTH": int(os.environ.get("ES_EVQ", "16")), "BRQ_DEPTH": int(os.environ.get("ES_BRQ", "4"))}
+    params = {"EVQ_DEPTH": int(os.environ.get("ES_EVQ", "16")), "BRQ_DEPTH": int(os.environ.get("ES_BRQ", "4")), "XRQ_DEPTH": int(os.environ.get("ES_XRQ", "8"))}
 if top == "frame_state_w":                                       # the unit bench (test_frame_state_w): pictures up to 1024 wide
     params = {"FBX": 10, "SB128": int(os.environ.get("SB128") or 0)}
 if top == "pic_flush":                                           # the unit bench: PF_<parameter> in the environment
@@ -179,6 +179,9 @@ if top == "reg_tap":
     params = {"KEEP": int(os.environ.get("RT_KEEP") or "1FF", 16), "NL": int(os.environ.get("NL") or 8), "TPE": int(os.environ.get("TPE") or 2)}
 if top in ("dec_top", "dec_host") and os.environ.get("SB128"):
     params["SB128"] = int(os.environ["SB128"])
+# SB_HOLD=N: superblocks of 128 between reconstruction and the filter chain (docs/column-chain.md section 9, K60-266)
+if top in ("dec_top", "dec_host") and os.environ.get("SB_HOLD"):
+    params["SB_HOLD"] = int(os.environ["SB_HOLD"])
 # FRAME_WIN2=N (with FRAME_URAM=1): fb2 (the final picture) as a ring of N superblock rows (docs/picture-memory.md)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_WIN2"):
     params["FRAME_WIN2"] = int(os.environ["FRAME_WIN2"])

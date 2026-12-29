@@ -30,5 +30,7 @@ cdf_save.sv: cdf_wires_tb_top test_cdf_wires --block cdf_save -n 300 --depth 14 
 cdf_gather.sv: cdf_wires_tb_top test_cdf_wires --block cdf_gather -n 200 --depth 6 -- CW_ROUNDS=2
 cdf_pick.sv: cdf_wires_tb_top test_cdf_wires --block cdf_pick -n 200 --depth 5 -- CW_ROUNDS=1
 ev_store.sv: ev_store -n 300 --depth 8
+# what is left "unseen" here is for tools/fault_states.py warp_setup --map-mem 8 (docs/fault-runs.md)
+warp_setup.sv: warp_setup -n 200 --depth 6 --map-mem 8 -- WS_ITERS=10000
 # recon_top has no bench: a script of its own records its ports in decoder runs and replays them. Hours, not minutes (docs/fault-runs.md)
 recon_top.sv: tools/recon_replay.py -n 200

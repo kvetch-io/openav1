@@ -70,6 +70,7 @@ module lr_stream
     input  logic signed [8:0] in_y,          // the line, counted from the band's first line
     // unit records (mi_store), one clock after the address
     output logic [1:0]      lrr_plane,
+    output logic            lrr_re,                // the record is used in the next clock
     output logic [SBW-1:0]  lrr_row, lrr_col,
     input  lr_unit_t        lrr_rec,
     // deblocked lines around stripe boundary bl_k (the first line B of stripe bl_k): lines B - 2, B - 1, B, B + 1 of
@@ -229,6 +230,7 @@ module lr_stream
         u_r = (g_y + so) >> u_log2;
         u_c = (ssx ? YW'(g_col) << 2 : YW'(g_col) << 3) >> u_log2;
         lrr_plane = plane;
+        lrr_re = (gst == G_UNIT) || (gst == G_UNIT2);      // (G_UNIT2 waits for the engine and looks at the record in its last clock)
         lrr_row = (u_r >= YW'(u_rows)) ? u_rows - SBW'(1) : SBW'(u_r);
         lrr_col = (u_c >= YW'(u_cols)) ? u_cols - SBW'(1) : SBW'(u_c);
     end

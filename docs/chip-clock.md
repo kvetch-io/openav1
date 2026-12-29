@@ -649,6 +649,39 @@ but the old index arithmetic, 2.866 ns (`dfac` 2.841, from the state register th
 arithmetic); with a third form of Round2Signed (the shift first, then a carry from the bits shifted out), 3.028 ns
 (`q` 2.917 against 1.989): slower, so the add-first form stayed.
 
+### The multiplier's sums (K60-290, 2026-12-29)
+
+In batch 36 this block set the whole decoder's clock: `m_b[1]` -> `prod_l[56]`, 2.335 ns. That is `prod_l <= m_a * m_b[15:0]`: Booth recoding, nine
+partial products added up, then a 64-bit carry, the longest part. Alone, under six numberings (four different circuits), the same RTL needs 2.061 to
+2.173 ns, always at `prod_l` or `prod_h`.
+
+Now the low and the high 32 bits of `m_a` are multiplied apart. Their products overlap in 16 bits, for `prod_l` in bits 47 .. 32 and for `prod_h` in bits
+63 .. 48, so what is left to add fits one more register, `prod_c`. The additions that take the product a clock later (`rs`, `det`, `num2` .. `num5`, `prod`) had
+time for one addend more. No clock is added.
+
+With that alone the block still read 2.157 ns inside `recon_top`, on two paths a synthesis of the block alone cannot show, since they begin in
+`recon_top`: the global parameters, through the choice of the reference, to the shear divisor's floor log2 (`sh_n` 2.157), and the sum that makes the
+block's centre, through a multiplier (`t_yb` 2.116). So a global block takes that log2 from the registered `q[2]`, in a state of its own (`W_GS`, one
+clock more, for global blocks only), and the centre is registered on arrival (32 flip-flops, no clock).
+
+| alone, Nangate45, before any timing repair | before | after |
+|---|---:|---:|
+| needed ns, least and most of the numberings (4 and 6 circuits) | 2.061 / 2.173 | 1.931 / 2.022 |
+| `prod_l`, `prod_h`, `prod_c`, most | 2.173 | 2.018 |
+| the block inside `recon_top`, needed ns (one circuit each) | 2.203 | 1.988 |
+| kNAND2-eq / flip-flops | 42.0 / 1,333 | 43.0 / 1,397 |
+
+The worst path is now one of several of about equal length: the sums (`rs`, `det`, `num3`), and the determinant's magnitude and floor log2 (`det` -> `dv_n`).
+
+**What a clock here costs.** Reconstruction stands in `B_MC_WSET_W` until `warp_setup` is done, so every warped block waits, 41 clocks each on the two
+`inter_spin` streams (309 blocks, all local). For 239 of them the fetch and the filter still have work from the blocks before when it ends. The other 70 find them
+empty: only there a clock more is lost, 70 clocks on 400,166 of the 14 inter frames, 0.02 %. (Measured with one and eight clocks added.)
+
+`W_GS`'s clock, measured on two clips with global motion in every inter frame (`inter_gm_8bit`, `inter_gm_10bit`; 382 set-ups, all global): one waiting clock
+more a set-up, 2,040 -> 2,244 and 1,780 -> 1,958; tile clocks the same with and without it in all twelve frames (399,421 and 376,103). In 97 of the 382 the
+prediction pipeline was empty at the end, so at most 97 clocks of the 426,059 of these ten inter frames can be lost, 0.02 %. The suite `dec_host_warp64` runs both clips
+and fails without the global set-ups; with `W_GS` left out of the RTL the 8-bit clip fails in frame 1.
+
 **Bit-exactness.**
 
 | check | what it shows | line read |

@@ -100,8 +100,10 @@ Residual:
 `dec_top.sv` (796 lines) runs the filters behind reconstruction. When a superblock row is reconstructed in every tile
 column, the chain filters that row.
 
-- **`mi_store.sv`** (236) keeps what the filters must know of each 4x4 block: sizes, skip flags, filter levels. There are
-  three, one a plane.
+- **`mi_store.sv`** (236) keeps what the filters must know of each 4x4 block: sizes, reference and mode, filter deltas. There are
+  three, one a plane. Each has places for `SB_HOLD` = 16 superblocks of 128: reconstruction starts the next one only when all three planes
+  have read the one that lies in its place ([column-chain.md](column-chain.md), section 9).
+- **`cdef_info.sv`**, inside the luma chain, keeps the skip flags and `cdef_idx` from the deblock stage's reading until CDEF needs them.
 - **`fc_rstore.sv`** (160) is the row store. It takes every write of reconstruction, and the chain reads a whole 4x4 block a clock from it.
 - **`fc_top.sv`** (131 lines, 2,348 k with everything below) runs one **`fc_plane.sv`** (228) for luma (1,001 k) and one
   for each chroma plane (672 k each). The stages in a plane:

@@ -53,11 +53,11 @@ module warp_setup
     // loaded with dsh), and v + h - (v < 0) is then v + (h - 1) + (v >= 0): one addition with a carry in, where
     // r2s has the decoder of s and a three-operand addition in front of the shift. s = 0: the mask is 0 and the
     // carry is held off, so v comes back unchanged.
-    // v is the product in its two halves, v = a + b, and neg its sign, known from the operands' (the sign of a product
+    // v is the product in its three parts, v = a + b + c, and neg its sign, known from the operands' (the sign of a product
     // that is 0 does not matter: mask and mask + 1 both round to 0). Sums modulo 2^64: v and its rounding fit.
     // This is the addition alone; its sum is registered (rs) and the shift and the clamp follow in the next clock.
-    function automatic logic signed [63:0] r2s_sum(input logic [63:0] a, input logic [63:0] b, input logic neg, input logic nz, input logic [61:0] m);
-        return signed'(a + b + 64'(m) + 64'(!neg && nz));
+    function automatic logic signed [63:0] r2s_sum(input logic [63:0] a, input logic [63:0] b, input logic [63:0] c, input logic neg, input logic nz, input logic [61:0] m);
+        return signed'(a + b + c + 64'(m) + 64'(!neg && nz));
     endfunction
     function automatic logic [61:0] round_mask(input logic [5:0] s);      // 2^(s-1) - 1; 0 for s = 0 and 1
         logic [61:0] m;
@@ -103,7 +103,7 @@ module warp_setup
 
     // ---------------------------------------------------------------- state
     typedef enum logic [4:0] {W_IDLE, W_DET, W_DIV, W_DIVR, W_N2, W_N3, W_N4, W_N5, W_M2, W_M3, W_M4, W_M5,
-                              W_Q2, W_Q3, W_Q4, W_Q5, W_T, W_V, W_SH0, W_SG, W_SD1, W_SD2, W_SDR, W_FIN} st_t;
+                              W_Q2, W_Q3, W_Q4, W_Q5, W_T, W_V, W_GS, W_SH0, W_SG, W_SD1, W_SD2, W_SDR, W_FIN} st_t;
     st_t st;
     // The shared multiplier: 64 x 32 (every second operand is a 32-bit sum, divFactor, a parameter or a LUT factor; the
     // low 64 bits of the product are what the 64 x 64 version kept), its product REGISTERED: a state that consumes it
@@ -116,17 +116,31 @@ module warp_setup
     // shift -> clamp -> q[2] was 2.63 ns in the decoder, 0.16 more than in this module synthesised alone). No clock is
     // added: the state after the one that loads rs is a product wait, or does not need the result.
     logic signed [63:0] m_a, prod;
+    // Each half is itself two products, of the low and the high 32 bits of m_a, whose sum is left to the clock after (K60-290): the
+    // carry of the 64-bit sum behind the partial products was the block's worst path, m_b -> prod_l, 2.34 ns in the decoder. The two
+    // overlap in 16 bits only, bits 47 .. 32 for prod_l and 63 .. 48 for prod_h: together one more addend, prod_c.
     logic [63:0]        prod_l, prod_h;
+    logic [31:0]        prod_x;
+    logic [63:0]        prod_c;
+    assign prod_c = {prod_x, 32'd0};
     logic               prod_n;                           // the product is negative (or 0)
     logic signed [63:0] rs;                               // product + rounding constant, before the shift by dsh
     logic signed [31:0] m_b;
+    logic [47:0]        pl_l, pl_h;                       // m_a[31:0] times m_b[15:0], m_b[31:16]
+    logic [31:0]        ph_l;                             // m_a[63:32] times m_b[15:0], modulo 2^64 as the whole product
+    logic [15:0]        ph_h;                             // m_a[47:32] times m_b[31:16], likewise
+    assign pl_l = 48'(m_a[31:0]) * 48'(m_b[15:0]);
+    assign pl_h = 48'(signed'({1'b0, m_a[31:0]}) * 48'(signed'(m_b[31:16])));
+    assign ph_l = m_a[63:32] * 32'(m_b[15:0]);
+    assign ph_h = m_a[47:32] * m_b[31:16];
     logic               pw;
     always_ff @(posedge clk) begin
-        prod_l <= 64'(m_a * 64'(signed'({1'b0, m_b[15:0]})));
-        prod_h <= {48'(signed'(m_a[47:0]) * 48'(signed'(m_b[31:16]))), 16'd0};
+        prod_l <= {ph_l, pl_l[31:0]};
+        prod_h <= {ph_h, pl_h[31:0], 16'd0};
+        prod_x <= {pl_h[47:32], pl_l[47:32]};
         prod_n <= m_a[63] ^ m_b[31];
     end
-    assign prod = signed'(prod_l + prod_h);
+    assign prod = signed'(prod_l + prod_h + prod_c);
     logic signed [63:0] num2, num3, num4, num5;           // local numerators
     logic signed [63:0] det;
     logic [5:0]  dsh;                                     // divShift
@@ -146,6 +160,7 @@ module warp_setup
     // +- 8191, so the low 14 bits, read as signed, ARE q[2] - 65536, q[3], q[4] and q[5] - 65536 (65536 is 0 modulo
     // 2^14): 16 x 14 bits and no subtraction in front (it was 16 x 25 behind one, 2.42 ns in the decoder; K60-221).
     logic signed [30:0] t_xa, t_xb, t_ya, t_yb;
+    logic [15:0] mid_xr, mid_yr;                          // the block's centre, which recon_top adds up from the record: still from start to done
     logic p1_go;                                          // local: p1 is formed this clock (W_SH0)
     logic lvalid;
     logic [63:0] dv_a;                                    // |det| and its floor log2, registered in W_DIVR
@@ -154,8 +169,9 @@ module warp_setup
     (* fsm_encoding = "none" *) logic [5:0]  dv_n;
     logic        dv_neg, dv_go;                           // dv_go: finish the divisor this clock (W_N2's product wait)
     // The shear's divisor (resolve_divisor of p2) in the same two halves (K60-183): |p2| and its floor log2 are
-    // registered a clock before W_SH0, which finishes from them. Global: from gm_p in the clock of start (W_SH0 is
-    // the next). Local: in W_V, where q[2] has been final since W_Q2. No clock is added on either way.
+    // registered a clock before W_SH0, which finishes from them: both from q[2], local in W_V, global in W_GS, the clock
+    // after start. (Until K60-290 global took them from gm_p in the clock of start: with recon_top's choice of the reference
+    // in front, 2.16 ns to sh_n. W_GS is one clock more for a global block.)
     logic [23:0] sh_a;
     (* fsm_encoding = "none" *) logic [5:0]  sh_n;
     logic        sh_neg;
@@ -170,6 +186,7 @@ module warp_setup
         done <= 1'b0;
         dv_go <= 1'b0;
         p1_go <= 1'b0;
+        mid_xr <= mid_x; mid_yr <= mid_y;
         // p1, a clock after p0: q[5] is final in W_V only, and nothing reads q[1] before W_FIN
         if (p1_go) q[1] <= clip24((64'(mv_row) <<< 13) - (64'(t_ya) + 64'(t_yb)), -24'sd8388608, 24'sd8388607);
         // the second half of the local resolve_divisor, one clock after W_DIVR: that clock is W_N2's product wait (no
@@ -183,7 +200,7 @@ module warp_setup
             if (sh >= 6'd16) begin dsh <= sh - 6'd16; dmask <= round_mask(sh - 6'd16); dnz <= sh != 6'd16; dfac <= 32'(signed'(rd[15:0])); end
             else begin dsh <= 6'd0; dmask <= '0; dnz <= 1'b0; dfac <= 32'(signed'(rd[15:0])) <<< (6'd16 - sh); end
 `ifndef SYNTHESIS
-            if (!(st == W_N2 && !pw && !rst)) $fatal(1, "warp_setup: the divisor's second half outside W_N2's product wait");
+            if (!rst && !(st == W_N2 && !pw)) $fatal(1, "warp_setup: the divisor's second half outside W_N2's product wait");
 `endif
         end
         if (rst) begin st <= W_IDLE; pw <= 1'b0; end
@@ -204,13 +221,12 @@ module warp_setup
                 lvalid <= 1'b1;
                 if (mode) begin
                     for (int i = 0; i < 6; i++) q[i] <= 24'(signed'(gm_p[24 * i +: 24]));
-                    {sh_neg, sh_n, sh_a} <= shear_half(24'(signed'(gm_p[48 +: 24])));
-                    st <= W_SH0;
+                    st <= W_GS;
                 end else begin m_a <= 64'(ls_a00); m_b <= ls_a11; st <= W_DET; end
             end
             // determinant = a00 a11 - a01 a01, then the divisor
             W_DET: begin det <= prod; m_a <= 64'(ls_a01); m_b <= ls_a01; st <= W_DIV; end
-            W_DIV: begin det <= signed'(det - prod_l - prod_h); st <= W_DIVR; end
+            W_DIV: begin det <= signed'(det - prod_l - prod_h - prod_c); st <= W_DIVR; end
             W_DIVR: begin
                 logic [63:0] a;
                 a = resolve_abs(det);
@@ -220,35 +236,36 @@ module warp_setup
             end
             // numerators: each the difference of two products
             W_N2: begin num2 <= prod; m_a <= 64'(ls_a01); m_b <= ls_bx1; st <= W_N3; end
-            W_N3: begin num2 <= signed'(num2 - prod_l - prod_h); m_a <= 64'(ls_a00); m_b <= ls_bx1; st <= W_N4; end
+            W_N3: begin num2 <= signed'(num2 - prod_l - prod_h - prod_c); m_a <= 64'(ls_a00); m_b <= ls_bx1; st <= W_N4; end
             W_N4: begin num3 <= prod; m_a <= 64'(ls_a01); m_b <= ls_bx0; st <= W_N5; end
-            W_N5: begin num3 <= signed'(num3 - prod_l - prod_h); m_a <= 64'(ls_a11); m_b <= ls_by0; st <= W_M2; end
+            W_N5: begin num3 <= signed'(num3 - prod_l - prod_h - prod_c); m_a <= 64'(ls_a11); m_b <= ls_by0; st <= W_M2; end
             W_M2: begin num4 <= prod; m_a <= 64'(ls_a01); m_b <= ls_by1; st <= W_M3; end
-            W_M3: begin num4 <= signed'(num4 - prod_l - prod_h); m_a <= 64'(ls_a00); m_b <= ls_by1; st <= W_M4; end
+            W_M3: begin num4 <= signed'(num4 - prod_l - prod_h - prod_c); m_a <= 64'(ls_a00); m_b <= ls_by1; st <= W_M4; end
             W_M4: begin num5 <= prod; m_a <= 64'(ls_a01); m_b <= ls_by0; st <= W_M5; end
-            W_M5: begin num5 <= signed'(num5 - prod_l - prod_h); m_a <= num2; m_b <= dfac; st <= W_Q2; end
+            W_M5: begin num5 <= signed'(num5 - prod_l - prod_h - prod_c); m_a <= num2; m_b <= dfac; st <= W_Q2; end
             // the four parameters: numerator * divFactor, rounded by divShift, clamped (diag / nondiag)
             // (the sum here, the shift and the clamp in the next state's first clock)
-            W_Q2: begin rs <= r2s_sum(prod_l, prod_h, prod_n, dnz, dmask); m_a <= num3; m_b <= dfac; st <= W_Q3; end
-            W_Q3: begin rs <= r2s_sum(prod_l, prod_h, prod_n, dnz, dmask); m_a <= num4; m_b <= dfac; st <= W_Q4; end
-            W_Q4: begin rs <= r2s_sum(prod_l, prod_h, prod_n, dnz, dmask); m_a <= num5; m_b <= dfac; st <= W_Q5; end
-            W_Q5: begin rs <= r2s_sum(prod_l, prod_h, prod_n, dnz, dmask); st <= W_T; end
+            W_Q2: begin rs <= r2s_sum(prod_l, prod_h, prod_c, prod_n, dnz, dmask); m_a <= num3; m_b <= dfac; st <= W_Q3; end
+            W_Q3: begin rs <= r2s_sum(prod_l, prod_h, prod_c, prod_n, dnz, dmask); m_a <= num4; m_b <= dfac; st <= W_Q4; end
+            W_Q4: begin rs <= r2s_sum(prod_l, prod_h, prod_c, prod_n, dnz, dmask); m_a <= num5; m_b <= dfac; st <= W_Q5; end
+            W_Q5: begin rs <= r2s_sum(prod_l, prod_h, prod_c, prod_n, dnz, dmask); st <= W_T; end
             // p0 / p1 from Mv[0] and the block centre: the products in one clock, the sums and clamps in the next (timing
             // rung 5). q[5] is formed in W_T, so its product and with it p1 run a clock behind p0's (K60-221).
             W_T: begin
                 q[5] <= clip24(rs >>> dsh, 24'sd57345, 24'sd73727);
-                t_xa <= 31'(signed'({1'b0, mid_x})) * 31'(signed'(q[2][13:0]));
-                t_xb <= 31'(signed'({1'b0, mid_y})) * 31'(signed'(q[3][13:0]));
-                t_ya <= 31'(signed'({1'b0, mid_x})) * 31'(signed'(q[4][13:0]));
+                t_xa <= 31'(signed'({1'b0, mid_xr})) * 31'(signed'(q[2][13:0]));
+                t_xb <= 31'(signed'({1'b0, mid_yr})) * 31'(signed'(q[3][13:0]));
+                t_ya <= 31'(signed'({1'b0, mid_xr})) * 31'(signed'(q[4][13:0]));
                 st <= W_V;
             end
             W_V: begin
-                t_yb <= 31'(signed'({1'b0, mid_y})) * 31'(signed'(q[5][13:0]));
+                t_yb <= 31'(signed'({1'b0, mid_yr})) * 31'(signed'(q[5][13:0]));
                 q[0] <= clip24((64'(mv_col) <<< 13) - (64'(t_xa) + 64'(t_xb)), -24'sd8388608, 24'sd8388607);
                 p1_go <= 1'b1;
                 {sh_neg, sh_n, sh_a} <= shear_half(q[2]);
                 st <= W_SH0;
             end
+            W_GS: begin {sh_neg, sh_n, sh_a} <= shear_half(q[2]); st <= W_SH0; end
             // ---- setup_shear of q
             W_SH0: begin
                 logic [21:0] rd;
@@ -258,9 +275,9 @@ module warp_setup
                 dsh <= rd[21:16]; dmask <= round_mask(rd[21:16]); dnz <= rd[21:16] != 6'd0; dfac <= 32'(signed'(rd[15:0]));
                 m_a <= 64'(q[4]) <<< 16; m_b <= 32'(signed'(rd[15:0])); st <= W_SG;
             end
-            W_SG: begin rs <= r2s_sum(prod_l, prod_h, prod_n, dnz, dmask); st <= W_SD1; end
+            W_SG: begin rs <= r2s_sum(prod_l, prod_h, prod_c, prod_n, dnz, dmask); st <= W_SD1; end
             W_SD1: begin g0 <= clip16(rs >>> dsh); m_a <= prod; m_b <= dfac; st <= W_SD2; end   // prod = p3 p4 already
-            W_SD2: begin rs <= r2s_sum(prod_l, prod_h, prod_n, dnz, dmask); st <= W_SDR; end
+            W_SD2: begin rs <= r2s_sum(prod_l, prod_h, prod_c, prod_n, dnz, dmask); st <= W_SDR; end
             W_SDR: begin d_r <= clip26(rs >>> dsh); st <= W_FIN; end
             W_FIN: begin
                 logic signed [17:0] al, be, ga, de;

@@ -14,6 +14,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [code-tour.md](code-tour.md) | from a stream's bytes to the picture, one paragraph a block | current |
 | [datasheet.md](datasheet.md) | what the decoder supports, needs and measures | current, draft |
 | [4k60-budget.md](4k60-budget.md) | the clock 4K60 needs against the clock reached, and what sets it | current; parts of older date say so |
+| [decoder-model.md](decoder-model.md) | what AV1's level 5.1 and its decoder model ask, and our clocks held against them | current; batch 36's counters |
 | [checkpoints/](checkpoints/README.md) | figures of every milestone: `chip.csv` for the chip, the others for the card | `chip.csv` current; the card tables and the chart end 2026-12-03 |
 | [FUTURE.md](FUTURE.md) | deferred work and why | partly history: the product features are open, the timing items are done, the silicon sizing is a guess from an old FPGA image |
 | [history-2026-10.md](history-2026-10.md) | the README's progress log and status table of September and October | history |
