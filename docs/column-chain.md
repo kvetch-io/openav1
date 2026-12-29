@@ -553,6 +553,8 @@ The line needs two copies, by the band's parity: `lf_feed` passes a column befor
 | UEQSkaqrMZA frame 27 (superblocks of 64) | 1,556,485 | 1,556,485 | - | 1,556,485 | 64 of 64 |
 | 4thTTlsnjFo frame 41 (superblocks of 64) | 1,706,404 | 1,706,404 | = | = | 28 of 64 |
 
+On batch 36 (f325a4e) the split q35 frame takes 2,486,616 clocks, with F1 merged and the read enables 2,486,639.
+
 - "=": not run. No more superblocks were waiting than that hold allows, so nothing would be held and the run would be the same clock for clock.
 - Section 8's model gave up to +0.7 % at 16 and +1.4 % at 10 without restoration, and up to +5.4 % for split q35 with its map laid over another frame's times. On its own times the chain is what that frame waits for: the start waited for the
   row store for 1.12 M clocks before, and waits for a superblock's place for 1.17 M now. The wait has moved, not grown.
@@ -562,16 +564,19 @@ The line needs two copies, by the band's parity: `lf_feed` passes a column befor
 **Memory** (synthesis at the decoder's parameters, `mems.tsv`): the three stores go from 6,750,208 to 1,515,520 bits, `cdef_info` adds 2,816: **5.23 Mbit less**. 0.79 of what is left are the restoration records, which need the whole height.
 By the shapes about 6.1 mm2 less (modelled, Nangate45). 48 of the 55 macros are 5 bits wide; one masked macro a store would take about 0.12 mm2 less (estimated).
 
-**Clock and logic** (Nangate45, clock gates, `chip_check.py`, one numbering each):
+**Clock and logic** (Nangate45, clock gates, `chip_check.py`, b3aee4b against batch 36, f325a4e; one circuit each):
 
 | block | ns before / after | kNAND2 before / after |
 |---|---|---|
-| `mi_store`, luma | 1.149 / 1.136 | 24 / 4 (the `cdef_idx` array of 1,024 bits a copy has shrunk) |
-| `mi_store`, chroma, each | 1.105 / 1.044 | 2 / 2 |
-| `cdef_info` | - / 0.544 | in `fc_top` |
-| `lf_feed` | 1.845 / 1.844 | 11 / 11 |
-| `cdef_stream`, luma | 2.182 / 2.182 | 333 / 332 |
-| `fc_top` | 2.353 / 2.212 (numbering noise, not a gain) | 1,807 / 1,803 |
+| `mi_store`, luma | 1.149 / 1.049 | 24 / 4 (the `cdef_idx` array has shrunk with the rows) |
+| `mi_store`, chroma, U and V | 1.102, 1.105 / 1.012, 1.029 | 2 / 2 |
+| `cdef_info` | - / 0.544 | 2, in `fc_top` |
+| `lf_feed`, `cdef_stream` (against 717674e) | 1.845, 2.182 / 1.844, 2.182 | 11, 333 / 11, 332 |
+| `lr_stream`, luma and chroma | 1.943, 1.940 / 1.915, 1.987 | 246, 172 / 245, 170 |
+| `fc_top` | 2.241 / **2.284** | 1,786 / 1,788 |
+
+`fc_top` is 0.03 over the 2.25 asked for. The path lies inside `lf_stream`'s filter (`u_lf`, a register to `u_f`), which F1 does not touch and which is the longest on both sides; against 717674e the same comparison gave 2.353 before and 2.212 after.
+It is what the mapping of one circuit scatters by, and the block that sets the chain's clock.
 
 The glue in `dec_top` is not in these. Its longest ways, from separate parts: the hold's compare (three of 7 bits, from flip-flops, about 0.4 ns estimated) in front of `ev_valid` (0.82 ns inside `recon_top`) and `nb_valid` (0.54, both measured with
 OpenSTA on an earlier netlist); the place's 6-bit add behind `lf_feed`'s read address (0.37 ns). CDEF's late address to `mi_store` (`rd2_row`, 1.41 ns out of `fc_top`), the floorplan's long wire, is gone.
