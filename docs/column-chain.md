@@ -8,6 +8,9 @@ samples, 10 usable superblocks, no split beats, on the new flush engine (docs/co
 
 ## Result
 
+**Steps C to F against the tree of 2026-12-28 (717674e): section 8.** It changes three things below: the order (`mi_store` first), the depth of the store before the filters
+(16 slots proposed, not 10), and the block-copy rule (the DRAM hold must be one superblock tighter than the store).
+
 **Steps A and B are built, and B is a go** (2026-12-26). In whole 4K frames B takes 1.5 to 3.7 % fewer clocks than rows, pictures identical, also in three frames with restoration
 (simulated, section 7). It costs about 3 kNAND2 and no memory. **K60-32's faster restoration should come before steps C to F**: until then the small stores make a frame with
 self-guided units slower (section 5).
@@ -353,6 +356,151 @@ Measured before batch 32 and the end of `fb0` were merged in. On the merged RTL 
 
 **Chip check** (Nangate45, against batch 32 with `fb0` out): `fc_rstore` 0.742 to 0.691 ns, `lf_feed` 1.845 to 1.847, `fc_plane` luma 2.237 to 2.228 and chroma 2.208 to 2.241; none counts as slower. `sb_marker` 0.637 ns, 1.0 kNAND2.
 `dec_top` and `recon_top` were not synthesised for it.
+
+## 8. Steps C to F against today's tree (K60-266, 2026-12-28, on 717674e; no RTL)
+
+**Proposal: F in two halves, and `mi_store` first.** Order: F1 (`mi_store` and the hold by superblock), C + D (`fb2`), E (block copy), F2 (row store). F1 saves 5.2 Mbit by itself,
+needs neither C, D nor E, and puts the only step that can cost real clocks, the hold, on the real filter chain at once. All steps: **66.2 to 28.3 Mbit** with 16 slots (26.6 with 10).
+
+### Memory, from the real list
+
+Today: `mems.tsv` of `~/chip/decoder-nangate45-5c83038-rc16` (product options), 66.197 Mbit of SRAM. After: computed. N = slots before the filters, 16 (10 in brackets).
+
+| memory | today, Mbit (macros) | F1 | C | D | E | F2 | what is left |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `u_fb2` `pic_ring`, luma and chroma, two banks | 23.593 (144) | | same | **2.703** (66) | | | 11 slots of 245,760 bits |
+| `u_rs` `fc_rstore`, three planes | 15.729 (768) | | | | | **3.932** (2.458) | N slots of 245,760 bits |
+| `u_mi` lf_info (luma) | 3.539 (1) | **0.470** (0.304) | | | | | N + 1 superblocks of 27,648 bits |
+| `g_mi[1,2]` lf_info (chroma) | 1.311 (2) | **0.174** (0.113) | | | | | 10,240 bits each |
+| `u_mi` and `g_mi` `g_ph` (transform sizes) | 0.983 (48) | **0.131** (0.084) | | | | | 7,680 bits each |
+| `u_mi` `sk` (skip flags for CDEF) | 0.131 (1) | **0.023** (0.016) | | | | | N + 2 superblocks and a line of 4 rows, 4 kbit |
+| `u_mi` and `g_mi` `lr_units` | 0.786 (3) | same | | | | | whole height (BUG-76); 0.42 if numbered, own ticket |
+| `edge_line` | 0.164 (4) | | | | | same | **must stay**, see below |
+| line stores of the chain (`ctx_mem`, `cy_mem`, `u_bs`, `u_sra`, `u_srb`, directions, column buffers) | 5.81 | | | | | | as wide as the picture |
+| tile engines, motion stores, reference path, transforms, the rest | 14.15 | | | | | | not touched |
+| **sum** | **66.20** | **61.03** (60.75) | same | **40.14** (39.86) | same | **28.34** (26.59) | |
+
+- **Area by the shape model** (`synth/chip/sram_lib.py`, no compiler behind it), memories only, 57.7 mm2 today: `fb2` 14.2 to 1.6; row store 19.0 to 3.1 at 16 slots (2.0 at 10). Small macros are
+  worse per bit, and the row store's shape matters: today's one macro a sample lane would become 768 macros of 10 bits and 4.7 mm2. Words of four samples with a write mask make it 192 and 3.1.
+- **16 slots instead of 10 cost 1.75 Mbit and 1.1 mm2.** They also make the slot number the low bits of the superblock count (64 for superblocks of 64) and give four banks of four slots; 10 is not a multiple of 4.
+- **`edge_line` cannot go if F2 comes.** K60-274's note that it looks removable is right for today's store, which still holds the row above. A store of 10 or 16 superblocks does not.
+- C and E save nothing. E adds a few counters. D adds 50 samples a plane waiting for the next strip (they stay in the last slot, already counted).
+
+### One gap in the plan: who frees a slot of `mi_store`
+
+Section 4 frees it with `Rd`, the superblocks `lf_feed` has read. **Read in the RTL:** skip flags and `cdef_idx` are not read by `lf_feed` but by `cdef_stream` at its own, later column (`rd2_col`, `cdr_col64`).
+So `sk` and the `cdef_idx` registers need the CDEF's cursor or more slots (N + 2 at 128; the lag is up to 19 columns of 4, so 2 more of 64). The shadow of step A did not check this: it frees with `Rd` as well. `lf_info` and the transform
+sizes are read by `lf_feed` only, so `Rd` is right for them. A fault for it belongs in F1's suite.
+
+### Clocks
+
+`tools/column_steps.py` (new) replays a frame on its own times. **How good it is:** for eleven current runs with step B it is within 0.5 % of the measured frame (K60-281's frames, all with superblocks of 64 and no restoration);
+of the three frames with restoration two are 0.3 and 0.7 % below the measurement and **the split frame is 6.8 % below**, because its tile engine's waits are taken as reconstruction's work.
+
+Percent of step B's clocks, modelled, restoration at K60-32's measured speed (4.7 / 6.6 clocks a line). Seven frames with a probe / 25 older logs; mean, worst:
+
+| step | no restoration | maps of units laid over them (6 maps) | known how |
+|---|---|---|---|
+| F1, hold at 10 | +0.20, +1.4 / +0.10, +2.2 | +1.71, **+9.8** / +0.55, +5.5 | model; then measured by F1 itself |
+| F1, hold at 16 | +0.11, +0.7 / +0.04, +1.1 | +0.65, **+4.0** / +0.29, +4.3 | the same |
+| C | 0 to +0.5 | the same | the strips' read cost, 24,400 clocks a frame, an upper bound from the card's controller |
+| D, 11 slots | +0.77, +1.3 / +0.73, +1.5 (with C's) | +0.43, +1.3 / +0.37, +1.5 | model |
+| E | block-copy frames only, below | | counted and modelled |
+| F2 | 0 beyond the hold; bank conflicts not modelled | | today at most 1.4 % could be won back (section 7) |
+| **all, 16 slots** | +0.86, +1.5 / +0.75, +2.2 | +1.09, **+4.2** / +0.64, +4.8 | model |
+| **all, 10 slots** | +0.95, +2.1 / +0.80, +3.3 | +2.13, **+10.2** / +0.90, +6.0 | model |
+
+So C to F give back part of B's 1.5 to 3.7 %. The +10.2 % is the split frame (4.73 to 5.21 M in the model); without it the worst at 10 slots is +6.4 %.
+
+**On the shared LPDDR4X with the reference cache** D and the hold cost nothing in the replay of frames 18, 19 and 41 (superblocks of 64): reconstruction waits for its references there, and the flush of whole rows ran at full
+speed (measured). **Not known:** what strips cost on that memory. C measures it.
+
+### A row with all its restoration in one half
+
+**Step B's measurements do not cover it.** B still holds whole rows, and that evens a row out; and its frames had the first restoration engine. What is known now:
+
+- **The +23.9 % is gone as a figure.** It put all of a row's clocks, of any kind, into one half. With real unit costs a superblock in self-guided units takes at most 9,626 clocks (128 lines x 16 segments x 4.7), and the others keep their own time.
+- **The filter alone always keeps up:** 5.5 M clocks are 10,784 for each of 510 superblocks. One-sided rows cost clocks only where reconstruction is one-sided as well, or has no time to spare.
+- **Scaled to reconstruction at 5.4 M** (32 frames x 6 maps): all steps push 21 of 192 replays over 5.5 M at 10 slots, 18 at 16; most by a few hundredths, at 10 slots by up to 0.35 M, at 16 by up to 0.21 M. Six of the 21 go over by the
+  strips' charged read cost alone.
+- **Real unit maps** (census, on five borrowed frames, at 10 / 12 / 14 / 16 slots): split q35 frame 1 (43 self-guided units, all in the left half) up to +5.4 / 4.8 / 4.5 / 4.4 %; mixed q35 frame 1 (83 of 120 units) +10.4 / 5.1 / 4.2 / 3.7 %;
+  on their own times the three measured frames +0.2, +0.6 and +0.7 % at any depth.
+- **The depth before the filters is what helps, not the one behind:** 14 instead of 11 behind changes 0.1 %.
+
+**Hence 16 slots, and F1 first:** its hold runs on the real chain with `split_q35` frame 1 before anything else is rebuilt. If that says 12 is enough, the number is a parameter.
+
+### Block copy
+
+Frame 0 of the desktop clip, 3840 x 2160, 128, 23,331 copies. The frame takes 8.50 M clocks today (measured on 9da089f), so it misses 5.5 M with or without this.
+
+| | today, two rows | 10 slots | 16 slots |
+|---|---:|---:|---:|
+| copies that read DRAM (counted) | 13,191 (57 %) | 19,063 (82 %) | 18,936 (81 %) |
+| fetch clocks, a copy's planes one by one / three in flight (modelled) | 2.33 / 1.42 M | 2.96 / 1.64 M | 2.95 / 1.64 M |
+| 64-byte beats asked for (computed) | 292,373 | 431,574 | 429,082 |
+| of them to DRAM, with a 16 KB cache a port (replayed) | 165,629 | 232,789 | 231,539 |
+| copies that find every line in the cache (replayed) | 33 % | 35 % | 35 % |
+
+- **About +0.2 to 0.6 M clocks for the fetches, 3 to 7 % of this frame.** The cache takes 46 % of the beats, so DRAM sees fewer than today without it. It does not make up for the clocks: only a third of the copies avoid DRAM altogether.
+- **Against it** stands today's wait for old rows, 2.75 M clocks, 47 % of it from whole rows as pieces (docs/no-fb0.md). Strips shorten that; by how much is not modelled. The new hold on DRAM costs something, also not known for this frame. **E is judged on the
+  whole frame's clocks.**
+- **The rule in section 3 has a hole.** A copy up to 128 wide can lie half in superblock i - 10 (gone) and half in i - 9 (perhaps not in DRAM yet). `recon_top` can split a copy by rows (`ibc_mixed`), not by columns. So the DRAM hold must be one tighter than the
+  store: superblock i starts when i - (N - 1) is answered. Then a part that is not wholly on the chip is wholly in DRAM. At N = 10 that is a depth of 9, close to 8, where the old model had a worst frame of +23 %; at 16 it does not matter. A second reason for 16.
+- **Two rules now carry correctness, not only speed,** because the cache may keep a line of the picture being written: a strip never splits a 64-byte beat, and `Dn` counts answered writes. The bound check `ref_cache_shadow` sees a break of either.
+- Super-resolution and block copy never meet (AV1 allows block copy only when the upscaled width is the coded width).
+
+### What can go wrong
+
+| case | with C to F | answer |
+|---|---|---|
+| Four engines, two columns each | the arbiter gives one raster stream a superblock row; an engine that is ahead waits in its own queues, as today | nothing new. The hold counts that stream. A hold longer than the queues stops engines earlier: only F1's whole frames show it |
+| Tile columns whose engines end at different times; the tile row's end | the last superblock has no next start | `sb_marker` has `rows_end` for it, built in B |
+| Columns decoded one after the other | raster order is gone, the hold never ends | refuse several columns with `eng_mask` = 0 in **F1**, not in F2, with a test |
+| Super-resolution | one coded superblock fills up to two slots behind | count output columns; last band two slots each: 8 went through in the shadow, 7 stood still |
+| Frames without filters, lossless | samples pass the chain with the same shift | no special case; only block-copy frames get the unshifted form, in E |
+| The last band is 1 to 19 lines over a slot; pictures of 1 to 5 superblocks width | two slots, short strips | new streams, listed in section 6 |
+| Damaged stream | a tile that ends early still sends all its superblocks; one that never ends hangs today as well, and the host resets | counters cleared at reset and frame start |
+| Soft reset in a strip | `pic_flush` keeps its promise per burst, not per row | `dec_host_quit` steps through every clock of a row's flush; it needs the same for strips |
+| Context switch | only between frames, when the flush is empty (START is refused before) | the tail gets shorter: two strips instead of a row |
+| `DMA_STATUS` counts rows, `frame_state_w` too | a row counts when all strips holding its lines are answered | keep the register's meaning, or the host changes |
+| One port in `pic_ring` | its proof is about rows | the same three rules by slot: a strip is read only when every plane has left it, a slot is written only when its strip is read, and held samples keep the last slot. `tb/formal/ring_rules.py` again for slots |
+
+**The suites need less moving than section 6 says.** The streams with several columns have moved already. What is left of `argon_features`, `corpus_full_rtl` and `dec_inter_lr` has one column, so it is in raster order. Those benches build `FRAME_URAM = 0`,
+where the final picture goes into the simulation's own `frame_mem`, not into `pic_ring`; D does not touch them. They do need the gate by superblock that `FRAME_WIN = 0` switches off today, at F2. Proposed: leave them where they are, and run the 26 streams once on `dec_host` at D.
+
+### Order and what each step has to show
+
+| | change | saves alone | goes on if |
+|---|---|---:|---|
+| **1. F1** | the hold i - `Rd` < N for the start and the early take (the wires `col_hold_sb` / `col_hold_nb` are there); `mi_store` of N + 1 superblocks | **5.2 Mbit** | `split_q35` 1, split q50, natural q36 1 and the two YouTube frames, at 10, 12 and 16: 5.5 M held where it is held today |
+| **2. C + D** | strips on today's `fb2` as a first commit (picture the same, clocks on the card's memory and on the shared LPDDR4X), then 11 slots | **20.9** | C's strips cost no more than 0.5 % on either memory; packer's skip stage synthesised |
+| **3. E** | block copy unshifted, `Dn`, sources by slot | 0 | the desktop frame is not slower than 8.50 M |
+| **4. F2** | row store of N slots, banks by slot | **11.8** | all suites; clocks as after F1 |
+
+- **D does not need E.** As long as the row store holds whole rows, a copy that reads row r - 2 finds its last 19 lines in DRAM once band r - 1 is out, and nothing in that waits for the copy.
+- **If only one step is ever built, it is C + D:** more than half of the saving, and no hold on reconstruction.
+- F1 first costs little if the rest is dropped; it answers the open question before the large rebuild.
+
+### Files shared with others at work (their branches as of today)
+
+| file | our step | who else |
+|---|---|---|
+| `recon_top.sv` | **E** (`ibc_first`, `B_MC_STRIP2`, `B_MC_FETCH`, `rows_out`); F2 only if the left column gets a copy | **K60-274**: `k60-274-b36`, `-t`, now in the transform side and `rec_fifo`'s consumer (uncommitted). Different parts of the file, same file |
+| `fc_rstore.sv` | **F2** | K60-274's step b put `rc_col` there (on main). F2 has to keep it; its reads are one more user of the banks |
+| `edge_line.sv` | none | K60-274's idea of removing it: not with F2 |
+| `rec_fifo.sv`, `itx2d.sv` | none (the hold on the early take sits in `dec_top`) | K60-274 |
+| `tile_engines.sv` | F1: only the refusal of columns one by one, if not done in `dec_top` or `dec_host` | **K60-277**: `k60-277-narrow` rewrites the way of the restoration records there (`lr_send`, `lr_merge`, `lr_syntax`) |
+| `mi_store.sv` | **F1**; its `lr_units` port stays | K60-277's records arrive at that port |
+| `dec_top.sv` | F1, C, D, E, F2 | K60-277 (register copies); K60-274 when ports change |
+| `dec_host.sv` | C (flush), D | K60-277 (register copies). Whoever is second merges by hand |
+| `lf_feed`, `lf_stream`, `cdef_stream`, `lr_stream`, `lr_bconv`, `fc_plane`, `fc_top`, `pic_ring`, `pic_flush`, `sb_marker`, `ibc_here` | D (gate at restoration, `Out`), E (no shift) | nobody now |
+| `coef_rd`, `sym_path`, `msac`, `sym_seq`, `tile_syntax` | none | K60-286; we meet only in `tools/nightly.sh` |
+
+### Not known
+
+- What strips cost on the shared LPDDR4X (C), what the hold costs on real one-sided frames (F1), what the DRAM hold costs the desktop frame (E).
+- The replayed frames are older than K60-274's faster reconstruction. The faster it gets, the more often the filter chain sets the pace; the 5.4 M scaling covers the limit, not every mix.
+- No area of a real memory compiler for small macros with write masks.
 
 ## What could make it wrong
 
