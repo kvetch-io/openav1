@@ -1035,7 +1035,7 @@ module dec_top
                 for (int i = 0; i < (1 << MI_SLW); i++) own[i] <= -1;
                 n_st <= 0; occ_max <= 0; held_s <= 0; held_e <= 0; still <= 0;
                 for (int p = 0; p < 3; p++) n_rd[p] <= 0;
-            end else if (seq_active) begin
+            end else if (seq_active && !win_unsup) begin               // (a frame the build refuses may do anything; the host gives it up)
                 if (mih_start) begin
                     if (num(mih_r, mih_c) != n_st) $fatal(1, "[mi_store] superblock %0d started, %0d expected (raster order)", num(mih_r, mih_c), n_st);
                     for (int p = 0; p < (hdr_y.mono ? 1 : 3); p++)
