@@ -46,6 +46,14 @@ endmodule
 '''
 
 
+# the library's clock gate on the decoder's clock (rtl/clk_gate.sv, K60-289), an empty module in words.il
+GATE = '''module nl_CLKGATE_X1 (input CK, input E, output GCK);
+    reg q; /* verilator lint_off LATCH */ always_latch if (!CK) q = E;
+    assign GCK = CK & q;
+endmodule
+'''
+
+
 # key and inter frames of 8 and 10 bits, and what they must have brought (tb/features.py), or the run fails
 STREAMS = ('mf_small_8bit', 'inter_warp_8bit', 'inter_10bit', 'inter_masks_10bit')
 NEED = 'bd8:8,bd10:12,inter:15,cfl:8,local_warp:350,obmc:400,compound:100,wedge:20,deblock:8,cdef:100,wiener:4,sgr:2'
@@ -75,7 +83,7 @@ def netlist(chip, w, jobs):
     cp.sh([f'{cp.TC}/yosys', '-q', '-p', f'read_rtlil {w}/nl.il; maccmap -unmap; bwmuxmap; techmap -map {w}/arith.v; techmap -map {w}/shift.v; opt_clean; '
            f'select -assert-none t:$alu t:$lcu t:$fa t:$macc t:$macc_v2; write_verilog -noattr {w}/nl.v'], log=f'{w}/wv.out')
     # (the macros' empty modules are not written: write_verilog leaves blackboxes out)
-    open(f'{w}/nl_mems.sv', 'w').write(re.sub(r'^module ', 'module nl_', cp.mem_models(f'{chip}/mems.tsv', counters=False), flags=re.M))
+    open(f'{w}/nl_mems.sv', 'w').write(re.sub(r'^module ', 'module nl_', cp.mem_models(f'{chip}/mems.tsv', counters=False), flags=re.M) + (GATE if '\\CLKGATE_X1' in names else ''))
     cp.sh([cp.VER, '--cc', '-O3', '-fno-inline', '--lib-create', 'nl_lib', '--x-assign', 'fast', '--x-initial', 'fast', '--output-split', '20000', '--top-module', 'nl_dec_host', '-Wno-fatal', '-Wno-lint', '-Wno-style',
            '-Wno-UNOPTFLAT', '-Wno-MULTITOP', '-Wno-TIMESCALEMOD', '--no-assert-case', '--no-assert', '--Mdir', f'{w}/nlib', f'{w}/nl.v', f'{w}/nl_mems.sv'], log=f'{w}/ver.log')
     # (-fno-inline: a class a module. As one class, the header alone is 11 MB and each of 400 files took 20 s and more)
@@ -113,7 +121,9 @@ def main():
     elif subprocess.run(['git', '-C', ROOT, 'diff', '--quiet', sha, '--', 'rtl']).returncode:
         sys.exit(f"chip_lockstep: rtl/ here is not that of the run's commit {sha}")
     t0 = time.time(); netlist(chip, w, a.jobs); print(f'netlist built in {time.time() - t0:.0f} s', flush=True)
-    env = dict(os.environ, **params, CHIP_NETLIST=w, TS_BUILD_TAG=f"lockstep_{hashlib.sha1(w.encode()).hexdigest()[:6]}", TS_MAKE_JOBS=str(a.jobs), TS_POOL='10', TS_IVF=a.ivf, TS_TEST_DIR=f'{w}/t')
+    env = dict(os.environ, **params, CHIP_NETLIST=w, TS_BUILD_TAG=f"lockstep_{hashlib.sha1(w.encode()).hexdigest()[:6]}", TS_MAKE_JOBS=str(a.jobs), TS_POOL='10', TS_IVF=a.ivf, TS_PAUSE='300',
+               TS_PLUSARGS='+gate_hold=64',      # the netlist's hold (rtl/idle_gate.sv), and a host that pauses: the decoder's clock stops and starts in both
+               TS_TEST_DIR=f'{w}/t')
     env.update(TS_FRAMES=a.frames) if a.frames else None
     env.update(TS_NEED=NEED) if a.ivf == ap.get_default('ivf') and not a.frames else None
     shutil.rmtree(f'{w}/t', ignore_errors=True); log = f'{w}/run.log'
