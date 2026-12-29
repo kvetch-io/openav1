@@ -131,7 +131,7 @@ module dec_host
     parameter int IP_LANES = 4,              // the intra predictor's pixel lanes, 4 or 8 (dec_top IP_LANES, K60-172)
     parameter int FRAME_URAM = 1,
     parameter int FRAME_WIN = 0,             // the frame memory as a window of this many superblock rows (0: whole picture)
-    parameter int FRAME_WIN2 = 0,            // fb2 (the final picture) as a ring of this many superblock rows (dec_top; 0: whole picture)
+    parameter int FRAME_WIN2 = 0,            // not 0: fb2 (the final picture) is a ring of FB2_SLOTS slots (dec_top); 0: whole picture, simulation only
     parameter int TILE_BUFW = 32,            // tile bytes read ahead: 8-byte words a lane, a power of two, 16 or more (tile_fetch BUFW)
     parameter int SB128 = 0,                 // 1: the window build takes 128x128 superblocks (dec_top SB128; CFG bit 1)
     parameter int TE = 1,                     // tile engines (dec_top TE; CFG[27:24]): the tile columns of a tile row decoded at once
@@ -145,6 +145,7 @@ module dec_host
     parameter int PK10 = 0,                  // 1: packed 10-bit reference pictures (dec_top PK10, docs/packed-ref.md, K60-164; CFG bit 3)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)
     parameter int FL_STRIP = 512,            // the picture leaves its ring in strips of this many luma columns (rtl/pic_flush.sv, K60-266); without the ring: whole rows
+    parameter int FB2_SLOTS = 11,            // slots of that ring, 128 columns of a band each (rtl/pic_ring.sv)
     parameter int REF_CACHE = 0,             // KB of line cache in front of each reference fetch's read port (rtl/ref_cache.sv, K60-281; needs RCH2 = 1); 0: none
     parameter int CQ_DEPTH = 16384,          // per tile engine: coefficient store entries (dec_top CQ_DEPTH)
     parameter int EVQ_DEPTH = 4096,          // per tile engine: deep store events (dec_top EVQ_DEPTH)
@@ -391,6 +392,9 @@ module dec_host
     logic [1:0]        frd_plane;
     logic [FBX-1:0]    frd_x;
     logic [FBY-1:0]    frd_y;
+    logic [3:0]        frd_slot;
+    logic [6:0]        frd_line;
+    logic [2:0]        frd_free;
     logic [8*px_pkg::PW-1:0] frd_data8;
     logic           row_final, flush_done;
     logic           dma_busy, dma_err;
@@ -446,7 +450,7 @@ module dec_host
     hdr_t hdr_p; ihdr_t ihdr_p;
     assign hdr_p = CP ? reg_bus_pkg::reg_hdr(hdr, reg_bus_pkg::R_PORT) : hdr;
     assign ihdr_p = CP ? reg_bus_pkg::reg_ihdr(ihdr, reg_bus_pkg::R_PORT) : ihdr;
-    dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .SB_HOLD(SB_HOLD), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .REG_COPIES(REG_COPIES), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH), .XRQ_DEPTH(XRQ_DEPTH)) u_dec (
+    dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .FB2_SLOTS(FB2_SLOTS), .FL_STRIP(FL_STRIP), .SB128(SB128), .SB_HOLD(SB_HOLD), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .REG_COPIES(REG_COPIES), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH), .XRQ_DEPTH(XRQ_DEPTH)) u_dec (
         .clk, .rst, .reg_bus, .hdr(hdr_p), .ihdr(ihdr_p), .rh(CP ? '0 : rh), .lh(CP ? '0 : lh), .ch(CP ? '0 : ch),
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_grp, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_grp(sv_busy ? sv_rb_grp : def_grp), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
@@ -466,7 +470,7 @@ module dec_host
         .frame_start(go_frame), .n_tile_cols(CP ? '0 : ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
         .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
-        .fl_re(frd_re), .fl_plane(frd_plane), .fl_x(frd_x), .fl_y(frd_y), .fl_rdata8(frd_data8),
+        .fl_re(frd_re), .fl_plane(frd_plane), .fl_x(frd_x), .fl_y(frd_y), .fl_slot(frd_slot), .fl_line(frd_line), .fl_free(frd_free), .fl_rdata8(frd_data8),
         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
     );
     logic [CDF_AW-1:0] def_addr_r;
@@ -527,13 +531,13 @@ module dec_host
         always_ff @(posedge clk) lf <= !aresetn ? 16'hACE1 : {lf[14:0], lf[15] ^ lf[13] ^ lf[12] ^ lf[10]};
         assign frd_rdy = 32'(lf[3:0]) >= FL_RDSTALL;
     end endgenerate
-    pic_flush #(.FBX(FBX), .FBY(FBY), .SB128(SB128), .PK10(PK10), .STRIP((FRAME_URAM != 0 && FRAME_WIN2 > 0) ? FL_STRIP : 0)) u_flush (
+    pic_flush #(.FBX(FBX), .FBY(FBY), .SB128(SB128), .PK10(PK10), .STRIP((FRAME_URAM != 0 && FRAME_WIN2 > 0) ? FL_STRIP : 0), .NS(FB2_SLOTS)) u_flush (
         .clk, .aresetn, .quit(ctrl[0]), .frame_start(go_frame), .row_final,
         .en(dma_cfg[8]), .sb128(hdr.sb128), .fmt16, .pk10, .plane_n(dma_cfg[5:4]),
         .base({dma_base[2], dma_base[1], dma_base[0]}), .stride({dma_stride[2], dma_stride[1], dma_stride[0]}),
         .width({dma_w[2], dma_w[1], dma_w[0]}), .height({dma_h[2], dma_h[1], dma_h[0]}),
         .busy(dma_busy), .pending(dma_pend), .done(flush_done), .err(dma_err), .beats(dma_beats), .rows(fl_rows),
-        .rd_re(frd_req), .rd_rdy(frd_rdy), .rd_plane(frd_plane), .rd_x(frd_x), .rd_y(frd_y), .rd_data(frd_data8),
+        .rd_re(frd_req), .rd_rdy(frd_rdy), .rd_plane(frd_plane), .rd_x(frd_x), .rd_y(frd_y), .rd_slot(frd_slot), .rd_line(frd_line), .free(frd_free), .rd_data(frd_data8),
         .awvalid(m_rf_axi_awvalid), .awready(m_rf_axi_awready), .awaddr(m_rf_axi_awaddr), .awlen(m_rf_axi_awlen),
         .wvalid(m_rf_axi_wvalid), .wready(m_rf_axi_wready), .wdata(m_rf_axi_wdata), .wstrb(m_rf_axi_wstrb), .wlast(m_rf_axi_wlast),
         .bvalid(m_rf_axi_bvalid), .bready(m_rf_axi_bready), .berr(m_rf_axi_bresp[1])

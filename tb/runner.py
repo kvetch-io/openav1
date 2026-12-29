@@ -79,7 +79,7 @@ if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("ITX_LANES"):
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_URAM"):
     params["FRAME_URAM"] = int(os.environ["FRAME_URAM"])
 if top == "pic_ring":                                            # the picture ring's own bench (K60-265)
-    params = {k: int(os.environ.get(e, d)) for k, e, d in (("FBX", "FBX", "9"), ("FBY", "FBY", "10"), ("WIN", "FRAME_WIN2", "3"), ("SB128", "SB128", "0"))}
+    params = {k: int(os.environ.get(e, d)) for k, e, d in (("FBX", "FBX", "11"), ("NS", "FB2_SLOTS", "11"), ("STRIP", "FL_STRIP", "512"))}
 # TILE_BUFW=N: how far dec_host reads a tile's bytes ahead, in 8-byte words a lane (16 or more; 32 by default)
 if top == "dec_host" and os.environ.get("TILE_BUFW"):
     params["TILE_BUFW"] = int(os.environ["TILE_BUFW"])

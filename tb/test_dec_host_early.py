@@ -480,8 +480,7 @@ async def start_clock(dut):
         d.fs_mv_cur.value = MV; d.fs_seg_cur.value = SEG
         g.clear(); n = len(host.starts)
         if kind == "row":
-            fl.fq_w.value = (int(fl.fq_r.value) + 1) % 16
-            d.u_dec.flushed_cnt.value = 0; d.u_dec.rel_next.value = 1   # the sequencer has released row 0 and none has left: each job sends row 0
+            TH.flush_job(d, size[0][0])
         elif kind == "side":
             d.fs_row.value = 0; d.fs_pend.value = 1
         elif kind == "two":                                  # both row buffers of the sideband's writer full: it hands them over itself

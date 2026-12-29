@@ -1,36 +1,46 @@
-// The final picture's ring (fb2, K60-265): WIN superblock rows of the full width, written by the filter chain, read by the picture
-// flush. Single-port memories at clk, no arbiter and no queue: nothing ever waits.
+// The final picture's ring (fb2, K60-265; by strips since K60-266): NS slots for 128 columns of a band each, written by the filter chain, read by
+// the picture flush. Single-port memories at clk, no arbiter and no queue: nothing in here ever waits.
 //
-//   memories   a plane has its own; two banks, the even and the odd groups of four samples (x / 4); a word is one group. A slot, the
-//              place of one superblock row, is whole memories: up to 4,096 words each, 144 of them for a 4K ring of 128-line rows
+//   slot       128 x 128 luma samples and 64 x 64 of each chroma plane (4:2:0 or no colour: a window build has nothing else). Bands of 64-line
+//              superblocks use up to 83 of the lines. Which unit of the picture has which slot: rtl/pic_slots.sv
+//   memories   a slot has its own for each plane; two banks, the even and the odd groups of four samples (x / 4); a word is one group:
+//              2 x 2,048 words of luma, 2 x 512 of each chroma plane
 //   write      each plane's line segment as the chain sends it, in the same clock as the others': two groups of luma at an even
-//              column (both banks), one group of a 4:2:0 chroma plane (one bank)
+//              column (both banks), one group of a chroma plane (one bank)
 //   read       eight samples a clock, the groups at rd_x and rd_x + 4, rd_x a multiple of 8: one of each bank. On rd_data two clocks
-//              later, for that one clock
+//              later, for that one clock. The flush names the slot and the line in it itself (rtl/pic_flush.sv)
+//   lines      a band sends the lines from 19 (chroma 15) above its first one to 19 (15) above its end, the first band from its first, the last
+//              one to its end. Line 0 of a slot is the first of them
 //
 // WHY ONE PORT IS ENOUGH. The memories of a plane's slot share one address, so a slot must not be read and written in one clock. It never is:
-//   (1) a row is released to the flush only when no band writes it any more
-//   (2) a band starts only when the rows whose slots it writes have left (dec_top's hold_fc)
-//   (3) the flush reads only rows released and not yet reported flushed
-// So with f rows flushed and r released, reads are of rows f .. r - 1 and writes of rows r .. f + WIN - 1: two different rows less than
-// WIN apart, never one slot. dec_top checks the three rules in every simulation, tb/formal/ring_rules.py proves (1) and (2) of its
-// counters, and the check here stops the simulation if a slot is asked for both all the same (the write would win, the read be lost).
+// the flush reads a slot only when every plane has written the strip it belongs to, and it is written again only when the flush has read it for
+// the last time. rtl/pic_slots.sv keeps both rules and checks them, tb/formal/strip_slots.py proves them, and the check here stops the
+// simulation if a slot is asked for both all the same (the write would win, the read be lost).
 //
-// Latency: a segment is in its memory three clocks after the chain sent it, a read asked for after `busy` fell finds it.
+// Latency: a segment is in its memory three clocks after the chain sent it; the flush needs longer from a strip given to its first read.
 module pic_ring
   import px_pkg::*;
 #(
-    parameter int FBX = 12,                                  // log2 of the picture's width / height in samples
-    parameter int FBY = 12,
+    parameter int FBX = 12,                                  // log2 of the picture's width in samples
     parameter int CW = FBX - 2,
-    parameter int WIN = 3,                                   // superblock rows in the ring; 0: the whole picture
-    parameter int SB128 = 1                                  // 1: slots of 128 lines (rows of 64 use half of one), 0: of 64
+    parameter int NS = 11,                                   // slots
+    parameter int STRIP = 512
 ) (
     input  logic                    clk,
     input  logic                    rst,
-    input  logic                    sb128,                   // the stream's superblock size
-    // the chain's segments (fc_top's outputs); y0: the band's first line in each plane, in_y counts from it
-    input  logic [2:0][FBY-1:0]     y0,
+    input  logic                    start,                   // a frame starts: every slot is free
+    // the picture and the band: rtl/pic_slots.sv
+    input  logic                    mono,
+    input  logic [5:0]              n_unit,
+    input  logic                    use_sr,
+    input  logic [4:0]              sr_denom,
+    input  logic                    band_go, band_end, band_twos,
+    input  logic                    band_first,              // the picture's first band (stable from band_go to band_end)
+    input  logic [CW:0]             cd_col,
+    output logic                    hold,
+    output logic                    strip, closed,
+    input  logic [2:0]              free,
+    // the chain's segments (fc_top's outputs); in_y counts from the band's first line, negative above it
     input  logic [2:0]              in_valid,
     input  logic [2:0][8*PW-1:0]    in_line,
     input  logic [2:0][1:0]         in_n4,                   // groups in the segment: 2 in luma, 1 in chroma (checked)
@@ -40,62 +50,40 @@ module pic_ring
     // the flush
     input  logic                    rd_re,
     input  logic [1:0]              rd_plane,
-    input  logic [FBX-1:0]          rd_x,
-    input  logic [FBY-1:0]          rd_y,
+    input  logic [3:0]              rd_slot,
+    input  logic [6:0]              rd_line,                 // the line in the slot
+    input  logic [3:0]              rd_pair,                 // eight samples of 128 (64)
     output logic [8*PW-1:0]         rd_data
 );
-    localparam int LL  = (SB128 != 0) ? 7 : 6;               // log2 of a slot's luma lines
-    localparam int NS  = (WIN > 0) ? WIN : (1 << (FBY - LL));
-    localparam int SLW = (NS > 1) ? $clog2(NS) : 1;
-    localparam int PXW8 = FBX - 3;                           // a luma line's pairs of groups
-    localparam int NROW = 1 << (FBY - 6);                    // superblock rows of 64 lines a y can address
-
-    logic big;
-    assign big = (SB128 != 0) && sb128;
-    // the slot of a superblock row, as a table (a modulo by 3 is a divider to synthesis)
-    function automatic logic [SLW-1:0] slot_of(input logic [FBY-7:0] row);
-        slot_of = '0;
-        for (int r = 0; r < NROW; r++) if (row == (FBY-6)'(r)) slot_of = SLW'(r % NS);
-    endfunction
-    // y in luma's scale (chroma's doubled) -> superblock row
-    function automatic logic [SLW-1:0] y_slot(input logic chroma, input logic [FBY-1:0] y, input logic b);
-        logic [FBY-1:0] yl;
-        yl = chroma ? {y[FBY-2:0], 1'b0} : y;
-        return slot_of(b ? (FBY-6)'(yl >> 7) : yl[FBY-1:6]);
-    endfunction
-    // the line in the slot; a row of 64 lines leaves the slot's upper half alone
-    function automatic logic [6:0] y_line(input logic chroma, input logic [6:0] y, input logic b);
-        return chroma ? {1'b0, b & y[5], y[4:0]} : {b & y[6], y[5:0]};
-    endfunction
-
-    // ---------------------------------------------------------------- the segments, registered: picture line and data
+    // ---------------------------------------------------------------- the segments, registered: slot, line in the slot, data
+    logic [2:0][3:0]        in_slot;
     logic [2:0]             w_v;
-    logic [2:0][FBY-1:0]    w_y;
-    logic [2:0][CW-1:0]     w_col;
+    logic [2:0][3:0]        w_s0, w_s;                       // the unit's slot; the segment's
+    logic [2:0][7:0]        w_l;
+    logic [2:0][4:0]        w_col;                           // groups in the unit
     logic [2:0][8*PW-1:0]   w_d;
+    pic_slots #(.NS(NS), .STRIP(STRIP), .CW(CW)) u_slots (.clk, .rst(rst || start), .mono, .n_unit, .use_sr, .sr_denom,
+        .band_go, .band_end, .band_twos, .cd_col, .hold, .in_valid, .in_col, .in_slot, .strip, .closed, .free);
     always_ff @(posedge clk) begin
         w_v <= rst ? 3'b0 : in_valid;
         for (int p = 0; p < 3; p++) if (in_valid[p]) begin
-            w_y[p] <= y0[p] + FBY'($signed(in_y[p]));        // a slice of a packed array is unsigned: the sign is restored here
-            w_col[p] <= in_col[p]; w_d[p] <= in_line[p];
+            w_l[p] <= 8'(9'(in_y[p]) + (band_first ? 9'd0 : (p == 0) ? 9'd19 : 9'd15));
+            w_s0[p] <= in_slot[p]; w_col[p] <= in_col[p][4:0]; w_d[p] <= in_line[p];
         end
     end
     assign busy = |w_v;
+    always_comb for (int p = 0; p < 3; p++) begin            // lines past the slot: its neighbour's
+        w_s[p] = w_s0[p];
+        if ((p == 0) ? w_l[p][7] : w_l[p][6]) w_s[p] = (w_s0[p] == 4'(NS - 1)) ? 4'd0 : w_s0[p] + 4'd1;
+    end
 
-    // ---------------------------------------------------------------- a plane's slots
-    logic [2:0][SLW-1:0]    w_s;
-    logic [2:0][6:0]        w_l;
-    logic [SLW-1:0]         r_s, r_s1, r_s2;
-    logic [6:0]             r_l;
+    // ---------------------------------------------------------------- the memories
+    logic [3:0]             r_s1, r_s2;
     logic [1:0]             r_p1, r_p2;
     logic                   r_v1;                            // a read is in the request registers
-    always_comb begin
-        for (int p = 0; p < 3; p++) begin w_s[p] = y_slot(p != 0, w_y[p], big); w_l[p] = y_line(p != 0, w_y[p][6:0], big); end
-        r_s = y_slot(rd_plane != 2'd0, rd_y, big); r_l = y_line(rd_plane != 2'd0, rd_y[6:0], big);
-    end
     always_ff @(posedge clk) begin
         r_v1 <= rd_re && !rst;
-        if (rd_re) begin r_p1 <= rd_plane; r_s1 <= r_s; end
+        if (rd_re) begin r_p1 <= rd_plane; r_s1 <= rd_slot; end
         if (r_v1) begin r_p2 <= r_p1; r_s2 <= r_s1; end
     end
     logic [8*PW-1:0]        s_q [3][NS];
@@ -103,19 +91,17 @@ module pic_ring
     logic                   s_clash [3][NS];                 // the slot is asked for a write and a read
 `endif
     for (genvar p = 0; p < 3; p++) begin : g_p
-        localparam int XB = (p == 0) ? PXW8 : PXW8 - 1;      // pairs of groups in a line
-        localparam int LB = (p == 0) ? LL : LL - 1;
+        localparam int XB = (p == 0) ? 4 : 3;                // pairs of groups in a line
+        localparam int LB = (p == 0) ? 7 : 6;
         localparam int AW = XB + LB;                         // a bank's words in the slot: 1 << AW
-        localparam int MA = (AW < 12) ? AW : 12;             // of them in one memory
-        localparam int NM = 1 << (AW - MA);
         for (genvar s = 0; s < NS; s++) begin : g_s
-            // the slot's request register: one command for all its memories
+            // the slot's request register: one command for its two memories
             logic                wr, rd, c_we;
             logic [1:0]          c_en;
             logic [AW-1:0]       c_a;
             logic [((p == 0) ? 8 : 4)*PW-1:0] c_d;
-            assign wr = w_v[p] && (w_s[p] == SLW'(s));
-            assign rd = rd_re && (rd_plane == 2'(p)) && (r_s == SLW'(s));
+            assign wr = w_v[p] && (w_s[p] == 4'(s));
+            assign rd = rd_re && (rd_plane == 2'(p)) && (rd_slot == 4'(s));
 `ifndef SYNTHESIS
             assign s_clash[p][s] = wr && rd && !rst;
 `endif
@@ -123,33 +109,21 @@ module pic_ring
                 c_we <= wr;
                 c_en[0] <= !rst && ((wr && (p == 0 || !w_col[p][0])) || (rd && !wr));
                 c_en[1] <= !rst && ((wr && (p == 0 ||  w_col[p][0])) || (rd && !wr));
-                if (wr || rd) c_a <= wr ? {w_l[p][LB-1:0], w_col[p][XB:1]} : {r_l[LB-1:0], rd_x[XB+2:3]};
+                if (wr || rd) c_a <= wr ? {w_l[p][LB-1:0], w_col[p][XB:1]} : {rd_line[LB-1:0], rd_pair[XB-1:0]};
                 if (wr) c_d <= w_d[p][$bits(c_d)-1:0];
             end
-            logic [2*4*PW-1:0]   m_q [NM];
-            for (genvar m = 0; m < NM; m++) begin : g_m
-                logic hit;
-                if (NM > 1) begin : g_hit assign hit = (c_a[AW-1:MA] == (AW-MA)'(m)); end else begin : g_one assign hit = 1'b1; end
-                sram_1rw #(.DW(4*PW), .AW(MA)) u_even (.clk, .en(c_en[0] && hit), .we(c_we), .a(c_a[MA-1:0]), .d(c_d[0 +: 4*PW]), .q(m_q[m][0 +: 4*PW]));
-                sram_1rw #(.DW(4*PW), .AW(MA)) u_odd  (.clk, .en(c_en[1] && hit), .we(c_we), .a(c_a[MA-1:0]), .d(c_d[$bits(c_d)-1 -: 4*PW]), .q(m_q[m][4*PW +: 4*PW]));
-            end
-            if (NM > 1) begin : g_sel
-                logic [AW-MA-1:0] sel;                       // the memory read last
-                always_ff @(posedge clk) if (c_en[0] && !c_we) sel <= c_a[AW-1:MA];
-                assign s_q[p][s] = m_q[sel];
-            end else begin : g_q
-                assign s_q[p][s] = m_q[0];
-            end
+            sram_1rw #(.DW(4*PW), .AW(AW)) u_even (.clk, .en(c_en[0]), .we(c_we), .a(c_a), .d(c_d[0 +: 4*PW]), .q(s_q[p][s][0 +: 4*PW]));
+            sram_1rw #(.DW(4*PW), .AW(AW)) u_odd  (.clk, .en(c_en[1]), .we(c_we), .a(c_a), .d(c_d[$bits(c_d)-1 -: 4*PW]), .q(s_q[p][s][4*PW +: 4*PW]));
         end
     end
     logic [8*PW-1:0]        q;
     always_comb begin
         q = '0;
-        for (int p = 0; p < 3; p++) for (int s = 0; s < NS; s++) if (r_p2 == 2'(p) && r_s2 == SLW'(s)) q |= s_q[p][s];
+        for (int p = 0; p < 3; p++) for (int s = 0; s < NS; s++) if (r_p2 == 2'(p) && r_s2 == 4'(s)) q |= s_q[p][s];
     end
 `ifdef SYNTHESIS
     assign rd_data = q;
-    logic unused; assign unused = ^{in_n4, rd_x[2:0]};
+    logic unused; assign unused = ^in_n4;
 `else
     // a clock without a read's words shows noise, and so does a read that met a write in its slot (with +ring_clash_go, which lets the
     // simulation go on there, the written word is lost too)
@@ -159,13 +133,15 @@ module pic_ring
         noise <= $urandom; r_v2 <= r_v1 && !rst; bad1 <= 1'b0; bad2 <= bad1;
         for (int p = 0; p < 3; p++) for (int s = 0; s < NS; s++) if (s_clash[p][s]) begin
             bad1 <= 1'b1;
-            if (!clash_go) $fatal(1, "pic_ring: plane %0d, slot %0d read (line %0d) and written (line %0d) in one clock: one port is not enough", p, s, rd_y, w_y[p]);
+            if (!clash_go) $fatal(1, "pic_ring: plane %0d, slot %0d read (line %0d) and written (line %0d) in one clock: one port is not enough", p, s, rd_line, w_l[p]);
         end
         if (!rst) for (int p = 0; p < 3; p++) if (in_valid[p]) begin
             if (in_n4[p] != ((p == 0) ? 2'd2 : 2'd1)) $fatal(1, "pic_ring: a segment of %0d groups in plane %0d", in_n4[p], p);
             if (p == 0 && in_col[p][0]) $fatal(1, "pic_ring: a luma segment at the odd column %0d", in_col[p]);
         end
-        if (!rst && rd_re && rd_x[2:0] != 3'd0) $fatal(1, "pic_ring: a read at x %0d", rd_x);
+        if (!rst) for (int p = 0; p < 3; p++) if (w_v[p] && 32'(w_l[p]) >= ((u_slots.twos ? 256 : 128) >> int'(p != 0)))
+            $fatal(1, "pic_ring: plane %0d writes line %0d of a unit", p, w_l[p]);
+        if (!rst && rd_re && 32'(rd_slot) >= NS) $fatal(1, "pic_ring: a read of slot %0d", rd_slot);
     end
     // [ring]: how often the one port was close to not being enough
     longint n_rd, n_wr, n_both, n_plane;
