@@ -40,6 +40,11 @@ module lf_feed
     input  mi_lf_t          rd_info,
     output logic [MIW-1:0]  txr_row, txr_col,
     input  logic [4:0]      txr_sz,
+    // the reads as their data arrive (the clock rd_info is valid), and a pulse, two clocks after its last read went out, for every superblock read
+    output logic            mi_v,
+    output logic [5:0]      mi_row,          // block row in the band
+    output logic [CW:0]     mi_col,
+    output logic            sb_read,
     // row store: block (row, col) of the band, data the next clock
     output logic            bk_re,
     output logic [5:0]      bk_row,
@@ -79,6 +84,9 @@ module lf_feed
     assign rd_col = (MIW'(i_col) << sub_x) | MIW'(sub_x);
     assign txr_row = (row0 >> sub_y) + MIW'(i_row);
     assign txr_col = MIW'(i_col);
+    assign mi_v = rq_v; assign mi_row = rq_row; assign mi_col = rq_col;
+    logic [MIW-1:0]  nx_y;                          // the luma column after the last one read
+    assign nx_y = (MIW'(rq_col) + MIW'(1)) << sub_x;
     // ---------------------------------------------------------------- queue of blocks with their mode info
     logic [EW-1:0]   q_e [2];
     logic [7:0]      q_p [2];                       // the band above's entry of the block's column (read with the request)
@@ -121,10 +129,11 @@ module lf_feed
     always_ff @(posedge clk) begin
         if (rst) begin
             i_act <= 1'b0; i_row <= '0; i_col <= '0; rq_v <= 1'b0; rq_row <= '0; rq_col <= '0; q_n <= 2'd0; q_h <= 1'b0;
-            i_ok <= 1'b0; above_e <= '0; o_v <= 1'b0; in_blk <= '0; in_vpar <= '0; in_hpar <= '0;
+            i_ok <= 1'b0; sb_read <= 1'b0; above_e <= '0; o_v <= 1'b0; in_blk <= '0; in_vpar <= '0; in_hpar <= '0;
         end else begin
             if (band_start && !busy) begin i_act <= 1'b1; i_row <= '0; i_col <= '0; end
             i_ok <= lim_all || ((MIW'(n_i_col) << sub_x) < lim_col);
+            sb_read <= rq_v && (rq_row == n_blk - 6'd1) && (rq_col == n_col - 1'b1 || (hdr.sb128 ? nx_y[4:0] : {1'b0, nx_y[3:0]}) == 5'd0);
             rq_v <= issue; rq_row <= i_row; rq_col <= i_col;
             if (issue) begin
                 if (i_row == n_blk - 6'd1) begin

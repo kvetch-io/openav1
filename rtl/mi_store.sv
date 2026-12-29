@@ -1,13 +1,14 @@
 // Per-4x4 frame state for the in-loop filters of ONE plane (spec arrays MiSizes, Skips, SegmentIds, DeltaLFs and
-// LoopfilterTxSizes[plane]), a ring of 2^ML2R 4x4 luma rows. dec_top has three, written by the same requests, because the
-// chain's three planes read at the same time; each keeps only what its plane reads (docs/chip-memory-size.md, K60-242):
+// LoopfilterTxSizes[plane]), in 2^SLW places of a 64x64 superblock, or a quarter as many of 128x128. The user names the place with
+// every request (dec_top: the superblock's raster number modulo the places; docs/column-chain.md section 9, K60-266). dec_top has
+// three stores, written by the same requests, because the chain's three planes read at the same time; each keeps only what its
+// plane reads (docs/chip-memory-size.md, K60-242):
 //   lf_info : the block's mode info, written per block (blk_we iterates the block's bh4 x bw4 area). Of the four filter
 //             deltas only the plane's own: two for luma (vertical and horizontal edges), one for chroma.
 //             With SUB (4:2:0 only) a chroma plane keeps the odd rows and columns alone: deblocking reads (row | 1, col | 1)
-//   sk      : the skip flag again, for CDEF, which reads beside the deblocking filter (luma only: a chroma plane's CDEF
-//             takes luma's decision)
 //   lf_tx   : transform size, written per transform block of the plane (tx_we: a row of units a clock)
-//   cdef_idx per 64x64 unit (luma only) and the plane's loop-restoration unit records
+//   cdef_idx per 64x64 unit (luma only; read with lf_info, for rtl/cdef_info.sv) and the plane's loop-restoration unit records,
+//             which are the whole picture's
 // Both writers run as small FSMs with busy flags; reads are registered (1-cycle latency).
 // Storage is written so that synthesis maps it to block RAM: see the notes at each array.
 module mi_store
@@ -15,14 +16,16 @@ module mi_store
 #(
     parameter int PL   = 0,                 // the plane
     parameter int SUB  = 0,                 // 1: chroma is always 4:2:0 (the window build)
-    parameter int ML2R = 8,                 // 4x4 luma rows and columns (log2)
-    parameter int LRR  = ML2R - 4,          // loop-restoration unit rows (log2): of the whole picture, see lr_units below
-    parameter int ML2C = 8
+    parameter int SLW  = 8,                 // log2 of the places for a 64x64 superblock
+    parameter int LRR  = 4,                 // loop-restoration unit rows and columns (log2): of the whole picture, see lr_units below
+    parameter int LRC  = 4
 ) (
     input  logic        clk,
     input  logic        rst,
-    // block write: the block at (r, c), bw4 x bh4 units
+    input  logic        sb128,              // the places are of 128x128 superblocks (their numbers use the low SLW - 2 bits)
+    // block write: the block at (r, c), bw4 x bh4 units, in superblock place blk_slot
     input  logic        blk_we,
+    input  logic [SLW-1:0] blk_slot,
     input  logic [MIW-1:0] blk_r, blk_c,
     input  logic [5:0]  blk_bw4, blk_bh4,
     input  mi_lf_t      blk_data,
@@ -30,28 +33,26 @@ module mi_store
     output logic        blk_busy,
     // transform-block write: plane, position and size in 4x4 units of the plane
     input  logic        tx_we,
+    input  logic [SLW-1:0] tx_slot,
     input  logic [1:0]  tx_plane,
     input  logic [MIW-1:0] tx_row, tx_col,
     input  logic [4:0]  tx_w4, tx_h4,
     input  logic [4:0]  tx_sz,
     output logic        tx_busy,
-    // reads (registered)
+    // reads (registered), all in superblock place rd_slot
+    input  logic [SLW-1:0] rd_slot,
     input  logic [MIW-1:0] rd_row, rd_col,
     output mi_lf_t      rd_info,              // the deltas the plane does not use hold the one it does
-    input  logic [MIW-1:0] rd2_row, rd2_col,     // second read port (CDEF, concurrent with the deblocking filter)
-    output logic        rd2_skip,
+    output logic [3:0]  rd_cdef,              // {coded, cdef_idx} of the 64x64 unit rd_row, rd_col lies in
     input  logic [MIW-1:0] txr_row, txr_col,
     output logic [4:0]  txr_sz,
-    // cdef_idx per 64x64 unit: cleared per superblock (cd_clr: 1 or 4 units from the superblock's top-left
-    // unit), set per block (cd_we: units of the mask, relative to the superblock's top-left unit), read (registered)
+    // cdef_idx per 64x64 unit of superblock place cd_slot: cleared per superblock (cd_clr: its 1 or 4 units), set per block
+    // (cd_we: units of the mask, relative to the superblock's top-left unit)
     input  logic        cd_clr,
     input  logic        cd_we,
-    input  logic [SBW-1:0]  cd_row64, cd_col64,   // superblock top-left unit
-    input  logic        cd_sb128,
-    input  logic [3:0]  cd_mask,              // units (i*2+j) covered; ignored (unit 0) when !cd_sb128
+    input  logic [SLW-1:0] cd_slot,
+    input  logic [3:0]  cd_mask,              // units (i*2+j) covered; ignored (unit 0) when !sb128
     input  logic [2:0]  cd_idx,
-    input  logic [SBW-1:0]  cdr_row64, cdr_col64,
-    output logic [3:0]  cdr_val,              // {valid, idx}
     // loop-restoration unit records (from tile_syntax lr_done / lr_rec); read registered
     input  logic        lr_we,
     input  lr_rec_t     lr_rec,
@@ -60,17 +61,19 @@ module mi_store
 );
     // the mode info and transform memories' address bits: a 4:2:0 chroma plane has half the rows and half the columns
     localparam int HALF = (PL != 0 && SUB != 0) ? 1 : 0;
-    localparam int AR = ML2R - HALF, AC = ML2C - HALF;
+    localparam int K = 4 - HALF, AW = SLW + 2 * K;                // log2 of the plane's rows and columns in a 64x64 superblock
     // Each store is one always_ff holding only the write and the registered read of a flat vector array, with
     // plain address/data signals and the struct cast outside: the shape synthesis infers RAM from (never from an array
     // of structs). One write port, one read port.
     localparam int ND = (PL == 0) ? 2 : 1;                       // filter deltas kept
     localparam int IW = 13 + 7 * ND, LW = 64;
-    function automatic logic [AR+AC-1:0] idx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
-        idx = {AR'(row >> HALF), AC'(col >> HALF)};
+    /* verilator lint_off UNUSEDSIGNAL */                       // the rows and columns above the superblock are the place's
+    function automatic logic [AW-1:0] adr(input logic big, input logic [SLW-1:0] slot, input logic [MIW-1:0] row, input logic [MIW-1:0] col);
+        adr = big ? {slot[SLW-3:0], row[K:0], col[K:0]} : {slot, row[K-1:0], col[K-1:0]};
     endfunction
-    (* ram_style = "ultra" *) logic [IW-1:0] lf_info [0:(1 << (AR + AC)) - 1];
-    logic          i_we; logic [MIW-1:0] i_wr, i_wc; logic [AR+AC-1:0] i_waddr, i_raddr; logic [IW-1:0] i_wdata, i_rdata;
+    /* verilator lint_on UNUSEDSIGNAL */
+    (* ram_style = "ultra" *) logic [IW-1:0] lf_info [0:(1 << (AW)) - 1];
+    logic          i_we; logic [MIW-1:0] i_wr, i_wc; logic [AW-1:0] i_waddr, i_raddr; logic [IW-1:0] i_wdata, i_rdata;
     always_ff @(posedge clk) begin
         if (i_we && (HALF == 0 || (i_wr[0] && i_wc[0]))) lf_info[i_waddr] <= i_wdata;
         i_rdata <= lf_info[i_raddr];
@@ -80,13 +83,13 @@ module mi_store
     assign r_d0 = i_rdata[6:0]; assign r_d1 = i_rdata[7 * (ND - 1) +: 7];
     assign rd_info = '{bsize: i_rdata[IW-1 -: 5], skip: i_rdata[IW-6], seg: i_rdata[IW-7 -: 3], ref0: i_rdata[IW-10 -: 3],
                        mode_type: i_rdata[IW-13], delta_lf: {r_d0, r_d0, r_d1, r_d0}};
-    // lf_tx: 16 memories, one per column phase (col % 16) of the plane, each (rows) x (columns / 16) entries: the
+    // lf_tx: 16 memories, one per phase of the address, whose low bits are the column, each with a sixteenth of the units: the
     // same bits as one memory, and a transform block's row of units (at most 16, 64 pixels) is written in one
     // clock, every phase it covers with its own write enable. (Until 2026-11-30 one unit a clock: a 64x64 block held
     // the next transform block 256 clocks in recon_top's R_MIW, 31 % of the reconstruction stage's clocks on the inter
     // frames of the five 4K clips, docs/recon-whatif.md, K60-137.)
-    localparam int GW = AR + AC - 4;
-    logic t_wep; logic [15:0] t_ph; logic [GW-1:0] t_gwaddr, t_graddr; logic [4:0] t_wdata;
+    localparam int GW = AW - 4;
+    logic t_wep; logic [15:0] t_ph; logic [GW-1:0] t_gwaddr, t_graddr; logic [AW-1:0] t_wa, t_ra; logic [4:0] t_wdata;
     logic [4:0] t_rd [16]; logic [3:0] txr_ph_q;
     for (genvar gk = 0; gk < 16; gk++) begin : g_ph
         (* ram_style = "block" *) logic [4:0] mem [0:(1 << GW) - 1];
@@ -95,19 +98,20 @@ module mi_store
             t_rd[gk] <= mem[t_graddr];
         end
     end
-    always_ff @(posedge clk) txr_ph_q <= txr_col[3:0];
+    always_ff @(posedge clk) txr_ph_q <= t_ra[3:0];
     assign txr_sz = t_rd[txr_ph_q];
 
     // ---- block writer
     logic [5:0]  bi, bj;
     logic [MIW-1:0] b_r, b_c;
+    logic [SLW-1:0] b_s;
     logic [5:0]  b_w, b_h;
     mi_lf_t      b_d;
     always_ff @(posedge clk) begin
         if (rst) blk_busy <= 1'b0;
         else if (!blk_busy) begin
             if (blk_we) begin
-                blk_busy <= 1'b1; b_r <= blk_r; b_c <= blk_c; b_w <= blk_bw4; b_h <= blk_bh4; b_d <= blk_data; bi <= 6'd0; bj <= 6'd0;
+                blk_busy <= 1'b1; b_s <= blk_slot; b_r <= blk_r; b_c <= blk_c; b_w <= blk_bw4; b_h <= blk_bh4; b_d <= blk_data; bi <= 6'd0; bj <= 6'd0;
             end
         end else begin
             if (bj + 6'd1 < b_w) bj <= bj + 6'd1;
@@ -127,6 +131,7 @@ module mi_store
     logic [4:0]  t_n;                                            // how many units it writes
     logic [1:0]  t_p;
     logic [MIW-1:0] t_r, t_c;
+    logic [SLW-1:0] t_s;
     logic [4:0]  t_w, t_h, t_sz;
     logic        t_slow;                                         // simulation's +mi_slow: the writer stays busy 24 clocks longer, so that a
 `ifndef SYNTHESIS                                                // block waits for it that never does otherwise (docs/key-frames.md, step n)
@@ -140,7 +145,7 @@ module mi_store
         if (rst) tx_busy <= 1'b0;
         else if (!tx_busy) begin
             if (tx_we) begin
-                tx_busy <= 1'b1; t_p <= tx_plane; t_r <= tx_row; t_c <= tx_col; t_w <= tx_w4; t_h <= tx_h4; t_sz <= tx_sz; ti <= 5'd0; tj <= 5'd0;
+                tx_busy <= 1'b1; t_p <= tx_plane; t_s <= tx_slot; t_r <= tx_row; t_c <= tx_col; t_w <= tx_w4; t_h <= tx_h4; t_sz <= tx_sz; ti <= 5'd0; tj <= 5'd0;
             end
         end else begin
             if (tj + t_n < t_w) tj <= tj + t_n;
@@ -153,74 +158,43 @@ module mi_store
     end
 
     if (PL == 0) begin : g_luma
-        // ---- the skip flags for CDEF
-        (* ram_style = "block" *) logic sk [0:(1 << (AR + AC)) - 1];
-        logic [AR+AC-1:0] sk_ra;
-        assign sk_ra = idx(rd2_row, rd2_col);
-        always_ff @(posedge clk) begin
-            if (i_we) sk[i_waddr] <= i_wdata[IW-6];
-            rd2_skip <= sk[sk_ra];
-        end
-        // ---- cdef_idx per 64x64 unit, in four banks by the unit's (row, column) parity: the units a superblock writes in one
-        // clock (one, or a 2x2 square for 128x128) lie in different banks, so each bank has one write port and one read port,
-        // the shape of distributed RAM. (Until 2026-12-01 one flop array written from four lanes: on the card image
-        // u200-k4bx80-3a22c6e its 4,096 flops came with 18,066 LUTs of write decode and 1,092 of read mux, docs/footprint.md,
-        // K60-146.) Bank b = row parity * 2 + column parity; a unit's address in its bank is its index without those two bits.
-        // Needs ML2R, ML2C >= 6 (two or more unit-row and unit-column bits).
-        localparam int UR = ML2R - 4, UC = ML2C - 4;                 // unit row / column index bits
-        localparam int BAW = UR + UC - 2;                            // bank address bits
-        function automatic logic [UR+UC-1:0] uidx(input logic [SBW-1:0] r64, input logic [SBW-1:0] c64);
-            uidx = {UR'(r64), UC'(c64)};
-        endfunction
-        /* verilator lint_off UNUSEDSIGNAL */                       // u[UC] and u[0] pick the bank, not the address
-        function automatic logic [BAW-1:0] baddr(input logic [UR+UC-1:0] u);
-            baddr = {u[UR+UC-1:UC+1], u[UC-1:1]};
-        endfunction
-        /* verilator lint_on UNUSEDSIGNAL */
-        // The write is pipelined: cycle 1 registers the request (each bank's address, whether it writes, the value), cycle 2
-        // writes. The header's sb128 fan-out, the +1 adders and the 4-lane x 2^(ML2R+ML2C-8) enable decode in one
-        // cycle were 35 logic levels (-4.5 ns at 100 MHz, U200 inter build 2026-10-24). CDEF reads a unit a superblock row
-        // after the block that set it, so the extra cycle is invisible to the reader.
+        // ---- cdef_idx per 64x64 unit, in four banks: of a 128x128 superblock the unit's (row, column) in it, else the place's
+        // low two bits. The units a superblock writes in one clock (one, or a 2x2 square) lie in different banks, so each bank has
+        // one write port and one read port. (Until 2026-12-01 one flop array written from four lanes: 18,066 LUTs of write
+        // decode on the card, docs/footprint.md, K60-146.)
+        localparam int BAW = SLW - 2;                                // bank address bits
+        // The write is pipelined: clock 1 registers the request, clock 2 writes (35 logic levels in one, U200 inter build
+        // 2026-10-24). The reader comes when the superblock is complete, so the extra clock is invisible to it.
         logic              cdq_clr;
-        logic [3:0]        cdq_val;
-        logic [3:0]        cd_we_b;                                  // per bank: the request writes a unit there
-        logic [BAW-1:0]    cd_a_b [4];
-        logic [3:0]        cdq_we;
-        logic [BAW-1:0]    cdq_a [4];
-        logic [UR+UC-1:0]  cdr_u;
+        logic [3:0]        cdq_val, cd_we_b, cdq_we;                 // per bank: the request writes a unit there
+        logic [BAW-1:0]    cdq_a, cdr_a;
+        logic [1:0]        cdr_b;
         logic [3:0]        cd_q [4];                                 // each bank's entry at the read address
         always_comb
-            for (int b = 0; b < 4; b++) begin
-                logic [1:0] bb;
-                logic       i, j;                                    // the lane (unit row / column offset) that lands in bank b
-                bb = 2'(b);
-                i = bb[1] ^ cd_row64[0]; j = bb[0] ^ cd_col64[0];
-                cd_a_b[b] = baddr(uidx(cd_row64 + SBW'(i), cd_col64 + SBW'(j)));
-                cd_we_b[b] = (cd_clr || cd_we) && ((!i && !j) || cd_sb128) && (cd_clr || !cd_sb128 || cd_mask[{i, j}]);
-            end
-        assign cdr_u = uidx(cdr_row64, cdr_col64);
+            for (int b = 0; b < 4; b++)
+                cd_we_b[b] = (cd_clr || cd_we) && (sb128 ? (cd_clr || cd_mask[b]) : (cd_slot[1:0] == 2'(b)));
+        assign cdr_a = sb128 ? rd_slot[BAW-1:0] : rd_slot[SLW-1:2];
+        assign cdr_b = sb128 ? {rd_row[4], rd_col[4]} : rd_slot[1:0];
         always_ff @(posedge clk) begin
             cdq_clr <= cd_clr; cdq_val <= {1'b1, cd_idx};
-            cdq_we <= cd_we_b; cdq_a <= cd_a_b;
-            cdr_val <= cd_q[{cdr_u[UC], cdr_u[0]}];
+            cdq_we <= cd_we_b; cdq_a <= sb128 ? cd_slot[BAW-1:0] : cd_slot[SLW-1:2];
+            rd_cdef <= cd_q[cdr_b];
         end
         for (genvar gb = 0; gb < 4; gb++) begin : g_cdb
             (* ram_style = "distributed" *) logic [3:0] mem [0:(1 << BAW) - 1];
-            always_ff @(posedge clk) if (cdq_we[gb]) mem[cdq_a[gb]] <= cdq_clr ? 4'd0 : cdq_val;
-            assign cd_q[gb] = mem[baddr(cdr_u)];
+            always_ff @(posedge clk) if (cdq_we[gb]) mem[cdq_a] <= cdq_clr ? 4'd0 : cdq_val;
+            assign cd_q[gb] = mem[cdr_a];
         end
     end else begin : g_chroma
-        assign rd2_skip = 1'b0; assign cdr_val = 4'd0;
+        assign rd_cdef = 4'd0;
         logic unused_luma;                                       // the requests of luma's CDEF
-        assign unused_luma = &{1'b0, rd2_row, rd2_col, cd_clr, cd_we, cd_row64, cd_col64, cd_sb128, cd_mask, cd_idx, cdr_row64, cdr_col64};
+        assign unused_luma = &{1'b0, cd_clr, cd_we, cd_slot, cd_mask, cd_idx};
     end
 
-    // ---- loop-restoration units: [unitRow][unitCol], 2^LRR x 2^(ML2C-4) units of the plane, what the filter reads of a record
-    // Units are at least 64 px. The columns are bounded by ML2C; the rows by LRR, not by ML2R: the records come from the tile
-    // engines as they parse, and nothing holds a tile engine to the rows the per-4x4 arrays keep (recon writes those and is held
-    // by the picture window). With 2^(ML2R-4) = 16 rows a light picture's records were overwritten before the filter
-    // read them (BUG-76: 64x1088, 64-px units), so dec_top gives the unit rows of the tallest picture.
-    localparam int LUR = LRR, LUC = ML2C - 4;
+    // ---- loop-restoration units: [unitRow][unitCol], 2^LRR x 2^LRC units of the plane, what the filter reads of a record
+    // Units are at least 64 px. These are the whole picture's, not a place's: the records come from the tile engines as they
+    // parse, and nothing holds a tile engine to the superblocks the per-4x4 arrays keep (BUG-76: 64x1088, 64-px units).
+    localparam int LUR = LRR, LUC = LRC;
     // block RAM by attribute: Vivado chose block RAM in the card image and two UltraRAMs per store in a whole-decoder OOC
     // (K60-146); OOC (xcu200, ML2R 8 ML2C 10): block 7.5 tiles, ultra 2 URAM, LUTs within 6 of each other
     (* ram_style = "block" *) logic [LW-1:0] lr_units [0:(1 << (LUR + LUC)) - 1];
@@ -237,8 +211,8 @@ module mi_store
     // ---- store ports: the writers store one entry per cycle while busy (their FSMs step the indices)
     assign i_we = blk_busy && !rst;
     assign i_wr = b_r + MIW'(bi); assign i_wc = b_c + MIW'(bj);
-    assign i_waddr = idx(i_wr, i_wc);
-    assign i_raddr = idx(rd_row, rd_col);
+    assign i_waddr = adr(sb128, b_s, i_wr >> HALF, i_wc >> HALF);
+    assign i_raddr = adr(sb128, rd_slot, rd_row >> HALF, rd_col >> HALF);
     // the plane's deltas (7.14.4): delta_lf[pass] for luma, delta_lf[1 + plane] for chroma, delta_lf[0] without delta_lf_multi
     if (PL == 0) begin : g_wd0
         assign i_wdata = {b_d.bsize, b_d.skip, b_d.seg, b_d.ref0, b_d.mode_type, dlf_multi ? b_d.delta_lf[13:7] : b_d.delta_lf[6:0], b_d.delta_lf[6:0]};
@@ -249,16 +223,15 @@ module mi_store
     assign t_cc = t_c + MIW'(tj);
     always_comb begin
         logic [4:0] rem, room;
-        rem = t_w - tj; room = 5'd16 - {1'b0, t_cc[3:0]};
+        rem = t_w - tj; room = 5'd16 - {1'b0, t_wa[3:0]};
         t_n = (rem < room) ? rem : room;
-        for (int k = 0; k < 16; k++) t_ph[k] = (5'(k) >= {1'b0, t_cc[3:0]}) && (5'(k) < {1'b0, t_cc[3:0]} + t_n);
+        for (int k = 0; k < 16; k++) t_ph[k] = (5'(k) >= {1'b0, t_wa[3:0]}) && (5'(k) < {1'b0, t_wa[3:0]} + t_n);
     end
-    function automatic logic [GW-1:0] gidx(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
-        gidx = {AR'(row), col[AC-1:4]};
-    endfunction
-    assign t_gwaddr = gidx(t_r + MIW'(ti), t_cc);
+    assign t_wa = adr(sb128, t_s, t_r + MIW'(ti), t_cc);        // (a 4:2:0 plane has eight columns in a 64x64 superblock: phases 8 .. 15 are its odd rows)
+    assign t_ra = adr(sb128, rd_slot, txr_row, txr_col);
+    assign t_gwaddr = t_wa[AW-1:4];
     assign t_wdata = t_sz;
-    assign t_graddr = gidx(txr_row, txr_col);
+    assign t_graddr = t_ra[AW-1:4];
 `ifndef SYNTHESIS
     // a block or a transform block given while its writer is busy would be lost (AV1-22)
     always_ff @(posedge clk) if (!rst) begin
