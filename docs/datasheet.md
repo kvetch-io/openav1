@@ -58,8 +58,8 @@ clock at which no picture is late.
 - Each figure is the worst stream at that buffer. Within 40 Mbit/s that is Tango (36.1 Mbit/s) without a buffer and with 4, and
   MINECRAFT (screen content, 39.8 Mbit/s) with 8.
 - Corrected on 2026-12-28: 177 and 204 MHz stood here with 4 pictures. They spread hidden frames evenly over the shown ones; the hidden
-  frames of a clip's first group are all decoded before its second picture. The version of 2026-12-28 (7ef2451) needs **242 MHz**
-  within 40 Mbit/s and 263 MHz over all, and reaches 437 MHz. Rule and table: [4k60-budget.md](4k60-budget.md).
+  frames of a clip's first group are all decoded before its second picture. The version of 2026-12-28 (717674e) needs **238 MHz**
+  within 40 Mbit/s and 263 MHz over all, and reaches 446 MHz. Rule and table: [4k60-budget.md](4k60-budget.md).
 - The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1 at 2160p. All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
 - 4 pictures is a working assumption, not a rule of the standard.
