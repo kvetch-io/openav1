@@ -112,6 +112,7 @@ async def fuzz(dut):
                 reqs += [((b + max(0, y + k - top) * stride + x) & MASK, n) for k in range(rng.choice([4, 11, 23, 71]))]
         if kind != "reset":                                  # a long burst too, early enough to come before most failed beats
             reqs.insert(rng.randrange(30), (bases[0], (256, 40, 16, 200)[ep // 3 % 4]))
+            reqs[5:5] = [(bases[0] + 64 * k, n) for k, n in enumerate(rng.sample(range(5, 17), 4))]      # any length reference fetch sends (up to 16)
         if fast:                                             # a block again and again: all hits but its first round
             reqs = [(bases[0] + k * 77 & MASK, 2) for k in range(40)] * 15
         if kind == "error":                                  # hits right behind the beat that may fail
