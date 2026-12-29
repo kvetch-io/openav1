@@ -216,7 +216,7 @@ RECON_MC = ("M_strip_waits_run_queue M_strip_waits_fetch_engine M_run_waits_patc
 # side sets the pace, and the clocks lost to late tile bytes. Index 0 tells an image that has them: older ones show a
 # motion-compensation count there (PERF_SEL 64 + ..), which cannot reach PACE_ID << 16 (2.9 G clocks) within a frame.
 PACE_SEL, PACE_ID = 96, 0xACE5
-PACE_LATE, PACE_OWN, PACE_ENG_LATE = 1, 8, 16
+PACE_LATE, PACE_OWN, PACE_ENG_LATE, PACE_EXT = 1, 8, 16, 24          # PACE_EXT: waits for the extension memory (K60-291); an image before it reads 0
 
 
 def pace_sels(ident):
@@ -225,7 +225,8 @@ def pace_sels(ident):
         return []
     te = ident & 0xFFFF
     return ([(PACE_SEL + PACE_LATE, "P_late")] + [(PACE_SEL + PACE_OWN + e, f"P_own{e}") for e in range(te)]
-            + [(PACE_SEL + PACE_ENG_LATE + e, f"P_late{e}") for e in range(te)])
+            + [(PACE_SEL + PACE_ENG_LATE + e, f"P_late{e}") for e in range(te)]
+            + [(PACE_SEL + PACE_EXT + e, f"P_ext{e}") for e in range(te)])
 
 
 def pace_frame(rows):
@@ -842,18 +843,38 @@ class HostDecoder:
     # -- stages
     perf_tiles = None                                # a list: perf_note appends one record per tile (row); None = off
 
-    def perf_note(self, tag, nbytes, t_start):
+    def perf_note(self, tag, nbytes, t_start, last=True):
         """With perf_tiles set (decode.py --perf-tiles): the host's view of one tile row (seconds from the start to tile done) beside
         the card's own counters of that tile (PERF_SYN: cycles the syntax decoder waited for reconstruction; PERF_REC: cycles
-        reconstruction had nothing queued, i.e. waited for syntax). Two register reads per tile row, after tile done: nothing in the timed part."""
+        reconstruction had nothing queued, i.e. waited for syntax). Two register reads per tile row, after tile done: nothing in the timed part.
+        last=False: another tile row of the frame follows. The filter chain works on while the host reads, and what it catches up
+        reconstruction does not wait for in the next row: the pause shortens the frame's tile clocks. Reading all counters there
+        moved whole clips by 2 %, with the host's speed of the day (K60-294); so only the engines' own clocks are read
+        (pace_frame needs them after every row), the rest after the frame's last row. gap_s: the pause before this row, None for a frame's first."""
         if self.perf_tiles is None:
             return
-        rec = {"tag": tag, "bytes": nbytes, "tile_s": time.monotonic() - t_start, "syn_stall": self.rd(R_PERF_SYN), "rec_idle": self.rd(R_PERF_REC)}
+        rec = {"tag": tag, "bytes": nbytes, "tile_s": time.monotonic() - t_start, "syn_stall": self.rd(R_PERF_SYN), "rec_idle": self.rd(R_PERF_REC),
+               "gap_s": None if self._row_done is None else t_start - self._row_done}
         if self.perf_recon:                              # reconstruction's state histogram since the frame's reset
-            rec["recon"] = self.read_recon_hist()
+            rec["recon"] = self.read_recon_hist() if last else self.read_own()
         self.perf_tiles.append(rec)
 
     perf_recon = False
+    _row_done = None                                 # when the host saw the tile row before done; None before a frame's first
+    _own_sels = None                                 # [(PERF_SEL, P_own name)] of this image, read once
+
+    def read_own(self):
+        """{P_own<e>: clocks} alone, four register accesses an engine; {} for an image without the pace counters."""
+        if self._own_sels is None:
+            self.wr(R_PERF_SEL, PACE_SEL)
+            self.rd(R_PERF_VAL); self.rd(R_PERF_VAL)
+            self._own_sels = [(i, n) for i, n in pace_sels(self.rd(R_PERF_VAL)) if n.startswith("P_own")]
+        out = {}
+        for i, n in self._own_sels:
+            self.wr(R_PERF_SEL, i)
+            self.rd(R_PERF_VAL); self.rd(R_PERF_VAL)
+            out[n] = self.rd(R_PERF_VAL)
+        return out
 
     def read_recon_hist(self):
         """{state name: clocks since the decoder's last reset} for both of reconstruction's FSMs (PERF_SEL / PERF_VAL).
@@ -880,11 +901,9 @@ class HostDecoder:
             out[n] = self.rd(R_PERF_VAL)
         return out
 
-    def run_tile_row(self, tiles, tag, dec=None, rows=None):
-        """The tiles of one tile row ([(th, (address, bytes)), ...] in column order, their bytes in the card's memory) through TE engines
-        at once (rtl/tile_engines.sv): the headers once (the row's rows), the lanes' columns, order and mask (lanes_of), each lane's address
-        and length, the CDF rows (broadcast; rows=False: the card's loader wrote them), one start, tile done. The decoder reads the bytes
-        itself (docs/tile-bytes.md). Returns each tile's lane."""
+    def tile_row_seq(self, tiles, tag, dec=None):
+        """(each tile's lane, the register writes of a tile row up to its start), for run_tile_row's `ready`: worked out before the frame
+        starts, because packing the headers in Python between two rows is time the filter chain catches up in (perf_note)."""
         te, tpe = (getattr(self, "geom", {}).get(k, 1) for k in ("te", "tpe"))
         if len(tiles) > te * tpe:
             raise HostError(f"{tag}: {len(tiles)} tile columns on a {te}-engine build" + (f" of {tpe} columns an engine" if tpe > 1 else ""))
@@ -899,6 +918,15 @@ class HostDecoder:
         else:
             lanes, lseq = tile_row_regs([(th.MiColStart, th.MiColEnd) for th, _ in tiles], spans, te, tpe)
             seq += lseq
+        return lanes, seq
+
+    def run_tile_row(self, tiles, tag, dec=None, rows=None, ready=None, last=True):
+        """The tiles of one tile row ([(th, (address, bytes)), ...] in column order, their bytes in the card's memory) through TE engines
+        at once (rtl/tile_engines.sv): the headers once (the row's rows), the lanes' columns, order and mask (lanes_of), each lane's address
+        and length, the CDF rows (broadcast; rows=False: the card's loader wrote them), one start, tile done. The decoder reads the bytes
+        itself (docs/tile-bytes.md). ready: this row's tile_row_seq; last: no tile row of the frame follows. Returns each tile's lane."""
+        th0 = tiles[0][0]
+        lanes, seq = ready or self.tile_row_seq(tiles, tag, dec)
         self.write_seq(seq)
         if rows is None:
             self.write_seq(self.default_rows_seq(th0.base_q_idx))
@@ -910,9 +938,11 @@ class HostDecoder:
             self.write_seq(pairs)
         self.wr(R_START, START_TILE)
         t0 = time.monotonic()
-        nbytes = sum(n for _, n in spans)
         st = self.poll(R_STATUS, ST_TILE_DONE, ST_TILE_DONE, f"{tag}: tile done")
-        self.perf_note(tag, nbytes, t0)
+        t_done = time.monotonic()
+        nbytes = sum(n for _, (_, n) in tiles)
+        self.perf_note(tag, nbytes, t0, last)
+        self._row_done = t_done
         if len(tiles) > 1:
             self.wr(R_TILE_ENG, 0)
         if st & ST_UNSUP:
@@ -1044,26 +1074,30 @@ class HostDecoder:
             write(tile_off, b"".join(dec.tiles[ti][1] for ti in tile_idx))
             t["tile_write"] = time.monotonic() - t_wr
             self.stats["tw_time"] = self.stats.get("tw_time", 0.0) + t["tile_write"]
+            # every tile row's registers before the first one starts: (tiles, their ids, tag, tile_row_seq)
+            tile_rows = []
+            for k, ti in enumerate(tile_idx):
+                th = dec.tiles[ti][0]
+                if not tile_rows or th.MiRowStart != tile_rows[-1][0][0][0].MiRowStart:
+                    tile_rows.append(([], []))
+                tile_rows[-1][0].append((th, spans[k])); tile_rows[-1][1].append(k)
+            tile_rows = [(row, ks, tag_, self.tile_row_seq(row, tag_)) for row, ks in tile_rows
+                         for tag_ in [f"{tag} tile row {row[0][0].MiRowStart}"]]
+            self._row_done = None
             self.frame_pipe_start(hdr0, n_tile_cols)
             t["setup"] = time.monotonic() - t0
             t0 = time.monotonic()
             dis = getattr(ph, "disable_frame_end_update_cdf", 0)
 
-            def run_row(row, row_k):
+            def run_row(row, row_k, tag_, ready, last):
                 """The tiles of a tile row go to the engines together (run_tile_row). After the
                 context tile's row the card saves that tile's lane's CDF rows (unless the frame-end update is disabled,
                 when the slot keeps the rows the frame started with)."""
-                lanes = self.run_tile_row(row, f"{tag} tile row {row[0][0].MiRowStart}", dec=None, rows=False)   # the loader wrote the rows
+                lanes = self.run_tile_row(row, tag_, dec=None, rows=False, ready=ready, last=last)   # the loader wrote the rows
                 if ph.context_update_tile_id in row_k and not dis:
                     self.frame_state_save(fsL["cdf_base"], lanes[row_k.index(ph.context_update_tile_id)], tag)
-            pending, pending_k = [], []
-            for k, ti in enumerate(tile_idx):
-                th = dec.tiles[ti][0]
-                if pending and th.MiRowStart != pending[0][0].MiRowStart:
-                    run_row(pending, pending_k)
-                    pending, pending_k = [], []
-                pending.append((th, spans[k])); pending_k.append(k)
-            run_row(pending, pending_k)
+            for k, r in enumerate(tile_rows):
+                run_row(*r, last=k == len(tile_rows) - 1)
             t["tiles"] = time.monotonic() - t0
             t0 = time.monotonic()
             self.frame_pipe_finish(tag)

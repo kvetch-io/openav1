@@ -46,7 +46,7 @@ module tile_syntax
     input  logic [CDF_AW-1:0] def_row,
     input  logic [245:0]      def_q,
     // cdf read-back (host, between tiles): a group of 64 bits of an adapted working row, two clocks after rb_en (cdf_pick),
-    // on blk_half[63:0]: an engine that decodes is never read back, one that is read back has no block record (K60-277)
+    // on rec_w[63:0]: an engine that decodes is never read back, one that is read back has no block record (K60-277)
     input  logic              rb_en,
     input  logic [CDF_AW-1:0] rb_addr,
     input  logic [1:0]        rb_grp,
@@ -72,9 +72,9 @@ module tile_syntax
     input  logic              sb_hold,         // the superblock at sb_r_o may not start yet (its band of the motion field or segment map is not in)
     output logic              sb_start_o,      // superblock start (for the reconstruction stage's BlockDecoded flags)
     output logic [MIW-1:0]       sb_r_o, sb_c_o,
-    output logic              blk_info,        // the block record's first half is on blk_half, the second in the clock after; before the block's transform blocks
+    output logic              blk_info,        // the block record's event part and main word are on rec_w, its extension words in the clocks after; before the block's transform blocks
     output logic              blk_done,
-    output logic [BREC_H-1:0] blk_half,
+    output logic [BREC_1-1:0] rec_w,
     output logic              tx_done,
     output tx_rec_t           tx_rec,
     input  logic              tx_ack,
@@ -259,16 +259,18 @@ module tile_syntax
     end else begin : g_nobands
         assign mf_valid = 1'b0; assign mf_row = 16'sd0; assign mf_col = 16'sd0; assign sp_data = 48'd0;
     end endgenerate
-    // The record is blk_syntax's register, written in S_RBC alone, in the clock before blk_info. The next S_RBC is at least three clocks
-    // behind blk_info (a block has a transform record, posted from S_RES_TX or later, and starts in S_IDLE; 20 is the least
-    // seen), so the second half always has its clock and the register stands still for it.
-    blk_rec_t blk_rec;
+    // The record is blk_syntax's register, written in S_RBC alone, in the clock before blk_info, and goes out in pieces (syn_pkg brec_*): the event's
+    // part and the main word with blk_info, then its extension words, one a clock. The store takes no transform record before the last word
+    // is in, and the register stands still while a transform record waits (checked below), so it stands for the words.
+    blk_rec_t    blk_rec;
+    logic [1:0]  bx_k;                                       // the extension word on the wires
+    always_ff @(posedge clk) if (rst || blk_info) bx_k <= 2'd0; else if (bx_k != 2'd3) bx_k <= bx_k + 2'd1;
 `ifdef HELD_JUNK
-    logic h2; logic [BREC_H-1:0] junk;                       // nothing is taken from blk_half but in a record's two clocks and a group's one
-    always_ff @(posedge clk) begin h2 <= blk_info; for (int i = 0; i < BREC_H; i++) junk[i] <= 1'($urandom); end
-    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : rb_v ? BREC_H'(rb_q) : h2 ? BREC_H'(blk_rec[BREC_W-BREC_H-1:0]) : junk;
+    logic [2:0] bx_n; logic [BREC_1-1:0] junk;               // nothing is taken from rec_w but in a record's clocks and a read-back group's one
+    always_ff @(posedge clk) begin bx_n <= blk_info ? brec_xn(blk_rec) : (bx_n != 3'd0) ? bx_n - 3'd1 : 3'd0; for (int i = 0; i < BREC_1; i++) junk[i] <= 1'($urandom); end
+    assign rec_w = blk_info ? {brec_e(blk_rec), brec_m(blk_rec)} : rb_v ? BREC_1'(rb_q) : (bx_n != 3'd0) ? BREC_1'(brec_x(blk_rec, bx_k)) : junk;
 `else
-    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : rb_v ? BREC_H'(rb_q) : BREC_H'(blk_rec[BREC_W-BREC_H-1:0]);
+    assign rec_w = blk_info ? {brec_e(blk_rec), brec_m(blk_rec)} : rb_v ? BREC_1'(rb_q) : BREC_1'(brec_x(blk_rec, bx_k));
 `endif
     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
                       .blk_info, .blk_done, .blk_rec, .err_ibc, .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
@@ -499,9 +501,9 @@ module tile_syntax
         if (ck_w && !rst && (!tx_done || tx_rec != ck_tx || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a record changed before it was taken");
         if (!rst && blk_info && tx_done) $fatal(1, "tile_syntax %m: a block record beside the transform record of the block before");
     end
-    logic ck_h;                                              // the clock of the record's second half
+    logic [2:0] ck_n;                                        // the record's extension words still to go out
     // Two block records are at least four clocks apart: read in blk_syntax's states, not proven. The least seen in every run is printed, as
-    // evidence for sending the record in quarters some day (docs/chip-engine-wires.md, K60-277).
+    // evidence only: the store holds the transform records behind a record until its last word is in (ev_store, K60-291).
     int rg_n, rg, rg_min;                                    // records, clocks since the last one, the least there were
     initial begin rg_n = 0; rg = 1 << 20; rg_min = 1 << 20; end
     always @(posedge clk)
@@ -512,9 +514,9 @@ module tile_syntax
         end else if (rg < 1 << 20) rg <= rg + 1;
     final if (rg_n > 1) $display("[recgap] %m: %0d block records, at least %0d clocks from one to the next", rg_n, rg_min);
     always_ff @(posedge clk) begin
-        ck_h <= !rst && blk_info;
-        if (!rst && ck_h && (blk_info || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a block record changed between its halves");
-        if (!rst && rb_v && (blk_info || ck_h)) $fatal(1, "tile_syntax %m: a CDF group read back in the clock of a block record");
+        ck_n <= (rst || tile_start) ? 3'd0 : blk_info ? brec_xn(blk_rec) : (ck_n != 3'd0) ? ck_n - 3'd1 : 3'd0;
+        if (!rst && !tile_start && ck_n != 3'd0 && (blk_info || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a block record changed between its pieces");
+        if (!rst && rb_v && (blk_info || ck_n != 3'd0)) $fatal(1, "tile_syntax %m: a CDF group read back in the clock of a block record");
     end
     always_ff @(posedge clk)
         if (!rst && (lr_v || lr_hold) && (blk_info || tile_done || tile_start)) $fatal(1, "tile_syntax %m: a restoration unit's record is still being sent at a block record, a tile's start or its end");

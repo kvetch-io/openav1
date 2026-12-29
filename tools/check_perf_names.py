@@ -20,6 +20,7 @@ pc = (ROOT / "rtl" / "pace_cnt.sv").read_text()
 top = (ROOT / "rtl" / "dec_top.sv").read_text()
 want = {rf"sel == 5'd0\) *val <= \{{16'h{HR.PACE_ID:04X}, 16'\(TE\)\}}": pc, rf"sel == 5'd{HR.PACE_LATE}\) *val <= late_r;": pc,
         rf"sel == 5'\({HR.PACE_OWN} \+ e\)\) *val <= own\[e\];": pc, rf"sel == 5'\({HR.PACE_ENG_LATE} \+ e\)\) *val <= late\[e\];": pc,
+        rf"sel == 5'\({HR.PACE_EXT} \+ e\)\) *val <= ext_n\[e\];": pc,
         rf"perf_sel\[6:5\] == 2'b{HR.PACE_SEL >> 5:02b}\) \? pace_val": top}
 for pat, text in want.items():
     if not re.search(pat, text):

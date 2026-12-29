@@ -6,10 +6,17 @@
 // (flip-flops and muxes, counted as logic). One line per memory goes to the -report file:
 //   kind name module memid width depth bits rd_sync rd_async wr rd_rst ports_detail one_port (1: read and write share the address)
 // The macro's pins, per read port i: R<i>_CLK R<i>_EN R<i>_A R<i>_Q (an asynchronous read port has R<i>_A and
-// R<i>_Q only), per write port j: W<j>_CLK W<j>_EN (one enable a bit) W<j>_A W<j>_D. Output-register resets of a
-// read port (ARST / SRST) are dropped and counted in the report (column rd_rst).
+// R<i>_Q only), per write port j: W<j>_CLK W<j>_EN (one enable a bit) W<j>_A W<j>_D.
+// What the macro does (tools/chip_power.py's mem_models says it in Verilog): with R<i>_EN the clock edge takes the word as it was before that
+// edge's writes into R<i>_Q, which holds it until the next read; of two writes to one bit the port with the higher number wins. Nothing else.
+// What yosys has put into a port beyond that is built around the macro in logic (K60-288; until then it was dropped without a word):
+// - write-through (an array the RTL reads without a clock at a registered address, or a bypass beside the read): the written word in flip-flops, the
+//   comparison of the addresses, a multiplexer behind the read. Report column wt_bits: the bits so bypassed, over the ports;
+// - a reset or a start value of the read register: a flip-flop that says "reset", a multiplexer. Column rd_rst: the ports that had one.
+// A property that is still there afterwards, or cannot be built, ends the run with an error.
 #include "kernel/yosys.h"
 #include "kernel/mem.h"
+#include "kernel/ff.h"
 
 USING_YOSYS_NAMESPACE
 PRIVATE_NAMESPACE_BEGIN
@@ -52,18 +59,23 @@ struct ChipMemsPass : public Pass {
 		std::ofstream rf;
 		if (!report.empty()) {
 			rf.open(report);
-			rf << "kind\tname\tmodule\tmemid\twidth\tdepth\tbits\trd_sync\trd_async\twr\trd_rst\tports\tone_port\n";
+			rf << "kind\tname\tmodule\tmemid\twidth\tdepth\tbits\trd_sync\trd_async\twr\trd_rst\tports\tone_port\twt_bits\n";
 		}
-		int n = 0;
+		int n = 0, wt_macros = 0, wt_all = 0, rst_all = 0;
 		for (auto module : design->selected_modules()) {
 			if (module->get_blackbox_attribute()) continue;
+			SigMap sigmap(module);
+			FfInitVals initvals(&sigmap, module);
 			for (auto &mem : Mem::get_selected_memories(module)) {
 				int bits = mem.width * mem.size;
-				int rs = 0, ra = 0, rst = 0;
+				int rs = 0, ra = 0, rst = 0, wt = 0;
 				std::string detail;
 				for (auto &rp : mem.rd_ports) {
 					if (rp.clk_enable) rs++; else ra++;
-					if (rp.clk_enable && (!rp.arst.is_fully_const() || !rp.srst.is_fully_const() || !rp.arst.is_fully_zero() || !rp.srst.is_fully_zero())) rst++;
+					if (rp.clk_enable && (rp.arst != State::S0 || rp.srst != State::S0 || !rp.init_value.is_fully_undef())) rst++;
+					bool t = false;
+					for (int j = 0; j < (int)mem.wr_ports.size(); j++) t = t || (rp.clk_enable && rp.transparency_mask[j]);
+					if (t) wt += rp.data.size();
 					detail += stringf("%sR%dx%d", rp.clk_enable ? "s" : "a", (int)rp.addr.size(), (int)rp.data.size()) + " ";
 				}
 				for (auto &wp : mem.wr_ports)
@@ -81,10 +93,50 @@ struct ChipMemsPass : public Pass {
 				std::string kind = take ? (rom ? "ROM" : "SRAM") : rom ? "rom-logic" : (bits >= min_bits ? "flops-async" : "flops");
 				if (rf.is_open())
 					rf << kind << "\t" << name << "\t" << log_id(module) << "\t" << log_id(mem.memid) << "\t" << mem.width << "\t"
-					   << mem.size << "\t" << bits << "\t" << rs << "\t" << ra << "\t" << mem.wr_ports.size() << "\t" << rst << "\t" << detail << "\t" << (one ? 1 : 0) << "\n";
+					   << mem.size << "\t" << bits << "\t" << rs << "\t" << ra << "\t" << mem.wr_ports.size() << "\t" << rst << "\t" << detail << "\t" << (one ? 1 : 0) << "\t" << (take ? wt : 0) << "\n";
 				log("  %s %s %s: %d x %d = %d bits, %d sync read, %d async read, %d write -> %s\n", log_id(module), log_id(mem.memid),
 				    kind.c_str(), mem.width, mem.size, bits, rs, ra, (int)mem.wr_ports.size(), name.c_str());
 				if (!take) continue;
+				auto refuse = [&](const char *what) { log_error("chip_mems: %s %s: %s, which the macro does not have\n", log_id(module), log_id(mem.memid), what); };
+				if (mem.start_offset != 0) refuse("the first address is not 0");
+				if (!rom)
+					for (auto &in : mem.inits)
+						if (!in.data.is_fully_undef() && !in.en.is_fully_zero()) refuse("a start content in a memory that is written");
+				for (auto &wp : mem.wr_ports)
+					if (!wp.clk_enable) refuse("a write without a clock");
+				for (int j = 0; j < (int)mem.wr_ports.size(); j++)
+					for (int i = j + 1; i < (int)mem.wr_ports.size(); i++)
+						if (mem.wr_ports[j].priority_mask[i]) refuse("a lower write port with priority over a higher one");
+				// first the write-through, whose multiplexer lies inside the reset's
+				for (int i = 0; i < (int)mem.rd_ports.size(); i++) {
+					if (!mem.rd_ports[i].clk_enable) continue;
+					for (int j = 0; j < (int)mem.wr_ports.size(); j++)
+						if (mem.rd_ports[i].transparency_mask[j]) mem.emulate_transparency(j, i, &initvals);
+					mem.emulate_reset(i, true, true, true, &initvals);
+				}
+				for (auto &rp : mem.rd_ports) {
+					if (!rp.clk_enable) continue;
+					for (int j = 0; j < (int)mem.wr_ports.size(); j++)
+						if (rp.transparency_mask[j]) refuse("write-through");
+					if (rp.arst != State::S0 || rp.srst != State::S0) refuse("a reset of the read register");
+					if (!rp.init_value.is_fully_undef()) refuse("a start value of the read register");
+				}
+				if (wt) wt_macros++;
+				wt_all += wt; rst_all += rst;
+				// a ROM's content beside the report, for whoever simulates the netlist (tools/chip_lockstep.py): <name>.hex, a word a line
+				if (rom && !report.empty()) {
+					Const init = mem.get_init_data();
+					std::ofstream hf(report.substr(0, report.find_last_of('/') + 1) + name + ".hex");
+					for (int a = 0; a < mem.size; a++) {
+						std::string w;
+						for (int d = (mem.width - 1) / 4; d >= 0; d--) {
+							int v = 0;
+							for (int b = 0; b < 4 && 4 * d + b < mem.width; b++) v |= (init[a * mem.width + 4 * d + b] == State::S1) << b;
+							w += "0123456789abcdef"[v];
+						}
+						hf << w << "\n";
+					}
+				}
 				// the macro: a blackbox module of its own
 				RTLIL::IdString mname = RTLIL::escape_id(name);
 				RTLIL::Module *bb = design->addModule(mname);
@@ -121,7 +173,7 @@ struct ChipMemsPass : public Pass {
 				mem.remove();
 			}
 		}
-		log("chip_mems: %d memories replaced by macros\n", n);
+		log("chip_mems: %d memories replaced by macros; built around them: write-through of %d bits (%d macros), resets of %d read ports\n", n, wt_all, wt_macros, rst_all);
 	}
 } ChipMemsPass;
 

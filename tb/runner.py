@@ -152,12 +152,12 @@ if top in ("itx2d", "itx_unr", "itx_lvl") and os.environ.get("ITX_TW"):
     params["TW"] = int(os.environ["ITX_TW"])
 # SB128=1: the window build takes 128x128 superblocks (128-line window rows, deeper mode-info rings)
 # the per-engine stores between syntax and reconstruction (K60-201 / K60-202): CQ_DEPTH coefficients, EVQ_DEPTH events,
-# BRQ_DEPTH block records, each a power of two. Not in the build directory's name: give a sweep its TS_BUILD_TAG.
-for _p in ("CQ_DEPTH", "EVQ_DEPTH", "BRQ_DEPTH"):
+# BRQ_DEPTH block records, XRQ_DEPTH extension words of theirs, each a power of two. Not in the build directory's name: give a sweep its TS_BUILD_TAG.
+for _p in ("CQ_DEPTH", "EVQ_DEPTH", "BRQ_DEPTH", "XRQ_DEPTH"):
     if os.environ.get(_p) and (top in ("dec_top", "dec_host") or (top == "tile_syntax" and _p == "CQ_DEPTH")):
         params[_p] = int(os.environ[_p])
 if top == "ev_store":                                            # the unit bench: small, so that it fills and wraps
-    params = {"EVQ_DEPTH": int(os.environ.get("ES_EVQ", "16")), "BRQ_DEPTH": int(os.environ.get("ES_BRQ", "4"))}
+    params = {"EVQ_DEPTH": int(os.environ.get("ES_EVQ", "16")), "BRQ_DEPTH": int(os.environ.get("ES_BRQ", "4")), "XRQ_DEPTH": int(os.environ.get("ES_XRQ", "8"))}
 if top == "frame_state_w":                                       # the unit bench (test_frame_state_w): pictures up to 1024 wide
     params = {"FBX": 10, "SB128": int(os.environ.get("SB128") or 0)}
 if top == "pic_flush":                                           # the unit bench: PF_<parameter> in the environment
@@ -259,6 +259,10 @@ if os.environ.get("COL_SHADOW") == "1":
 # inputs and a random clock as well, before the bench has driven anything: a check that fires there says nothing (K60-32)
 if os.environ.get("TS_NOCHECK") == "1":
     build_args += ["-DSYNTHESIS"]
+# CHIP_NETLIST=<dir>: a chip run's netlist bound beside the RTL, every output compared at every clock (written and run by tools/chip_lockstep.py, K60-288)
+if os.environ.get("CHIP_NETLIST"):
+    _n = Path(os.environ["CHIP_NETLIST"]).resolve()
+    build_args += ["-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-MULTITOP", "-Wno-DECLFILENAME", str(_n / "nlib" / "libnl_lib.a")]
 # HELD_JUNK=1: data registers and memory outputs whose enable is off take random bits instead of keeping their value, so that a use
 # without its valid is seen (K60-283)
 if os.environ.get("HELD_JUNK") == "1":
@@ -279,6 +283,8 @@ except rtl_files.BadList as e:
 if ROOT / "rtl" / "tile_fetch.sv" in sources:
     sources.append(ROOT / "tb" / "tile_range_chk.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+if os.environ.get("CHIP_NETLIST"):
+    sources += [_n / "nl_chk.sv", _n / "nlib" / "nl_lib.sv"]
 # tools/fault_run.py (docs/fault-runs.md): TS_SHOW=1 prints what would be built and exits; TS_NETLIST=<module>=<file> builds with that
 # file in place of rtl/<module>.sv; TS_RUN_ONLY=1 runs what was built before without calling Verilator or make, so that many
 # runs can start beside each other from one build

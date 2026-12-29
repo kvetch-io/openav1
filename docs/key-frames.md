@@ -701,3 +701,48 @@ None of the suites run for t before had such a start: the check would have stopp
 Planted faults, all stopped by the check: a start while the add reads (xwide), one clock early (xwide1), no rule for the whole store (tboth) in
 dec_top_pair_wide64; a small transform behind the whole store does not wait (xafter) in dec_host_big_small; the halves' rule (tcount, xhalf, xhalf1) in
 dec_host_rb_any.
+
+### fi: filter-intra faster, case list (2026-12-29, no RTL)
+
+**Twice the rate is not possible, and what is possible is under 1 %.** The replay had assumed that filter-intra's clocks halve (-1.8 / -1.6 / -0.9 %). They cannot: the predictor hands
+over, and reconstruction writes, one row of at most 16 samples a clock, so a block up to 16 wide takes at least a clock a row whatever the filter does.
+
+Clocks in `S_FI` for one block, computed from the order of the patches. The column "today" is the measured count for the common sizes of three traced frames (`fi1.py`; often one less, where the next
+block is taken beside the end):
+
+| block | today | 2 patches a clock | rows leave a clock earlier | both, and a patch used in the next clock | bound: a row a clock |
+|---|---:|---:|---:|---:|---:|
+| 4x4 | 6 | 6 | 5 | 5 | 5 |
+| 8x8 | 13 | 12 | 12 | 10 | 9 |
+| 16x8 | 21 | 18 | 20 | 14 | 9 |
+| 16x16 | 37 | 26 | 36 | 22 | 17 |
+| 32x32 | 140 | 87 | 139 | 84 | 65 |
+
+Every filter-intra block of the two rt frames is 8x8 (47,794 and 29,226). The whole frame, replay with the engines, against step t:
+
+| | FoodMarket2-rt | NocturneDance-rt | FoodMarket2-hi-sb64 |
+|---|---:|---:|---:|
+| 2 patches a clock | -0.40 % | -0.33 % | -0.60 % |
+| rows leave a clock earlier | -0.40 % | -0.33 % | -0.07 % |
+| a patch used in the next clock, 2 a clock, rows earlier | -1.05 % | -0.93 % | -0.77 % |
+| bound | -1.33 % | -1.18 % | -0.94 % |
+| one more clock between a patch and its user | +1.95 % | +1.48 % | +0.35 % |
+
+- **2 patches a clock** is a second set of 56 products and 8 sums, and a second set of reads of the store. Estimated above 20 kNAND2 (not synthesised), over the limit of 10.
+- **A patch used in the next clock** puts products, sum, clip and the way back into one clock. Not with 2.25 ns.
+- **A plain register in the slow path** (patch row, store, tap multiplexer, products: 2.086 to 2.275 ns) is the last line of the table: not for free.
+
+**What is left, if the path has to be cut:** registers at the operands, not behind them. The next patch is known a clock ahead (`fi_nr`, `fi_nc`), so its seven samples are read a clock early into 70 flip-flops,
+and a sample the sum stage is just making is taken from `fi_next`. The order and the clocks stay. The sum stage gets one more multiplexer behind it; whether it has room is to be synthesised first.
+With it, rows could leave a clock earlier by the same way round (a multiplexer on 40 to 80 bits of the output register). Cases:
+
+| case | what must hold | fault to plant |
+|---|---|---|
+| neighbour stored earlier | from the store | read a clock too early without the way round |
+| neighbour in the sum stage (left, above or above-left; a diagonal's start) | from `fi_next`, the right one of three | way round off; left and above swapped |
+| `fi_hold` | the operands wait with the patch | operands move on in the hold |
+| first row or column | from the edges; their read select moves a clock earlier too (`rsel`) | edge read with the old patch's index |
+| the first patch after `S_SETUP` | operands loaded in `S_SETUP`; the edge set and `l_roff` are the new block's | the set of the block before |
+| 32 wide | two words a bank | column bit 2 left out |
+| `rd_end` | the edges are read a clock earlier, so today's time stays safe | none |
+| rows earlier: last pair, `en_near`, `done` | step n's end and the residual's meeting a clock earlier, `be_fi` with it | `done` late; `near_end` from the old count |

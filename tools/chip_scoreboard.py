@@ -161,6 +161,11 @@ def chip_reach(chip, sha):
         print(f"chip run of {cfg.get('commit')}, image of {sha}: the same RTL for synthesis ({len(a)} files)", file=sys.stderr)
     if cfg.get('async_macros', 'no') != 'no':
         die(f"{cfgf}: an --async-macros run (the bound, not the RTL as written)")
+    # a netlist that does not decode gives no figures (K60-288: every one before 767552d lacked memory bypasses)
+    lsf = os.path.join(chip, 'lockstep.txt')
+    ls = open(lsf).readline().split() if os.path.exists(lsf) else ['no lockstep.txt']
+    if ls[0] != 'PASS' or ls[2] != cfg.get('commit'):
+        die(f"{chip}: {ls[0]}: the netlist has not been seen to decode: tools/chip_lockstep.py {chip}, in a checkout of {cfg.get('commit')}, through ramq")
     params = dict(w.split('=', 1) for line in open(cfgf) if line.startswith('params ') for w in line.split()[1:] if '=' in w)
     period = int(cfg['clock_ps']) / 1000.0
     rows = by_block(os.path.join(chip, 'sta_ends.txt'), period, 'clk')
