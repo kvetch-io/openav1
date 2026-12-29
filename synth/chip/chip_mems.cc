@@ -37,7 +37,9 @@ struct ChipMemsPass : public Pass {
 		// an array that is mostly ports: fewer than -min_ratio stored bits for each data pin (reads and writes together, enables not counted). As a macro it would be
 		// a row of pins with nothing behind it (K60-297: itx2d's 32 x 32 valid bits with 1,600). A ROM is judged by its bits alone
 		auto pins = [](Mem &mem) { int n = 0; for (auto &rp : mem.rd_ports) n += rp.data.size(); for (auto &wp : mem.wr_ports) n += wp.data.size(); return n; };
-		auto too_wide = [&](Mem &mem) { return !mem.wr_ports.empty() && mem.width * mem.size < min_ratio * pins(mem); };
+		// (one read without a clock is no macro in any case and stays as it is, "flops-async")
+		auto clocked = [](Mem &mem) { for (auto &rp : mem.rd_ports) if (!rp.clk_enable) return false; return true; };
+		auto too_wide = [&](Mem &mem) { return !mem.wr_ports.empty() && clocked(mem) && mem.width * mem.size < min_ratio * pins(mem); };
 		bool async_macros = false, mark_small = false;
 		std::string report;
 		size_t argidx;

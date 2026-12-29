@@ -4,6 +4,8 @@
 set L(die) {793.25 1187.2}
 set L(pitch) 39.4            ;# of the power bars: both supplies cross every memory of both columns
 set L(tie) 1160             ;# um above the core's lower edge: between the last memory and the upper edge
+set L(arr) sides
+set L(base) 5.6
 proc place_macros {} {
     global L out; lassign $L(die) W H
     set f [open $out/mems.tsv]; foreach l [split [read $f] "\n"] { set c [split $l "\t"]; set what([lindex $c 1]) [lindex $c 3] }; close $f
@@ -12,17 +14,23 @@ proc place_macros {} {
         set at($kind,$n) $i
     }
     if {[array size at] != 48} { error "itx2d.tcl: [array size at] memories, not 48" }
-    foreach {side orient} {0 MY 1 R0} {
-        set y 5.6
-        foreach {kind num} {bank 16 res 8} {
+    # two columns at the edges, or four: at the edges and back to back in the middle ("spine"), each half as high
+    set mid [expr {$W / 2}]
+    set cols [expr {$L(arr) eq "sides" ? {{edge0 MY} {edge1 R0}} : {{edge0 MY} {mid0 R0} {mid1 MY} {edge1 R0}}}]; set nc [llength $cols]
+    set c 0
+    foreach col $cols {
+        lassign $col where orient; set y $L(base)
+        foreach {kind all} {bank 32 res 16} {
+            set num [expr {$all / $nc}]
             for {set k 0} {$k < $num} {incr k} {
-                set i $at($kind,[expr {$k + $side * $num}]); set m [$i getMaster]
+                set i $at($kind,[expr {$k + $c * $num}]); set m [$i getMaster]
                 set w [ord::dbu_to_microns [$m getWidth]]; set h [ord::dbu_to_microns [$m getHeight]]
-                put [$i getName] [expr {$side ? $W - 2.85 - $w : 2.85}] $y $orient
+                set x [dict get [list edge0 2.85 edge1 [expr {$W - 2.85 - $w}] mid0 [expr {$mid - 1.4 - $w}] mid1 [expr {$mid + 1.4}]] $where]
+                put [$i getName] [expr {round($x / 0.19) * 0.19}] $y $orient
                 set y [expr {$y + $h + 2.8}]
             }
         }
-        puts "LAY memories on side $side up to $y um of $H"
+        puts "LAY memories in column $c ($where) up to $y um of $H"; incr c
         if {$y > $H - 2.8} { error "itx2d.tcl: the column of memories does not fit" }
     }
 }

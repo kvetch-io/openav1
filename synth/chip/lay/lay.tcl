@@ -4,7 +4,7 @@
 # The block's own part is $LAY_BLOCK (synth/chip/lay/<block>.tcl): die, macro places, pin sides, margins, see there.
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # the block's settings and what they are when it says nothing
-array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 grt_iter 50 gpl {-routability_driven -timing_driven} pad 0 pins top pitch 40 tie {}}
+array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 grt_iter 50 keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pitch 40 tie {}}
 proc place_macros {} {}
 source $::env(LAY_BLOCK)
 array set L $::env(LAY_SET)          ;# --set 'name value ...' of a trial run
@@ -77,8 +77,8 @@ proc put {inst x y orient} {
 proc layers {} {
     global L
     set_routing_layers -signal metal2-metal6 -clock metal4-metal6
-    set_global_routing_layer_adjustment metal2-metal3 0.5
-    set_global_routing_layer_adjustment metal4-metal6 0.25
+    set_global_routing_layer_adjustment metal2-metal3 $L(keep23)
+    set_global_routing_layer_adjustment metal4-metal6 $L(keep456)
     if {$L(over_macros)} { foreach i [memories] {
         set b [$i getBBox]; set r [lmap v [list [$b xMin] [$b yMin] [$b xMax] [$b yMax]] { ord::dbu_to_microns $v }]
         foreach l {metal5 metal6} { set_global_routing_region_adjustment $r -layer $l -adjustment 1.0 }
@@ -175,7 +175,7 @@ if {$stage eq "plan"} {
 } elseif {$stage eq "grt"} {
     begin cts
     layers
-    pin_access
+    if {$L(grt_iter) >= 10} { pin_access }
     global_route -verbose -congestion_iterations $L(grt_iter) -allow_congestion -congestion_report_file $out/congestion0.rpt
     estimate_parasitics -global_routing; slacks global0
     write_db $out/grt0.odb

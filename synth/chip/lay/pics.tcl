@@ -21,3 +21,10 @@ if {$::env(LAY_FROM) eq "final"} {
     only "Layers/*" "Nets/*" "Instances/Macro" "Shape Types/*"; save_image -resolution $res $out/pic_routed.png
     only "Layers/*" "Nets/Clock" "Instances/Macro" "Shape Types/*"; save_image -resolution $res $out/pic_clock.png
 }
+# close up: the corner where the memory's pins meet the logic, 24 x 16 um around the middle of the pin side of the first memory
+if {$::env(LAY_FROM) eq "final"} {
+    foreach i [[ord::get_db_block] getInsts] { if {[[$i getMaster] isBlock]} { set b [$i getBBox]; set o [$i getOrient]; break } }
+    set x [ord::dbu_to_microns [expr {$o eq "MY" ? [$b xMax] : [$b xMin]}]]; set y [ord::dbu_to_microns [expr {([$b yMin] + [$b yMax]) / 2}]]
+    only "Layers/*" "Nets/*" "Instances/*" "Shape Types/*"
+    save_image -resolution 0.016 -area "[expr {$x - 10}] [expr {$y - 8}] [expr {$x + 14}] [expr {$y + 8}]" $out/pic_memory_edge.png
+}

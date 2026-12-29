@@ -41,6 +41,10 @@ Everything is computed by `tools/chip_floor.py` from `synth/chip/floor/`. When a
 | `tree-<state>.txt` | the floorplan: which parts share a side. Sizes follow from the areas |
 | `plan-<state>.svg`, `.tcl`, `.tsv` | results: drawing, OpenROAD coordinates, positions |
 
+The hardened figures were checked again on 2026-12-29 (K60-297): OpenROAD's clock tree step can leave a clock pin without any net, unreported (`mf_project` with `--cts`: a memory's write
+clock). The ten `block.v` of the step 1 runs have no clock gates and no register or memory without a clock, so these figures stand. Since then `synth/chip/clock_again.tcl` reconnects such a
+pin, and the run stops if any other pin lost its net.
+
     python3 tools/chip_floor.py cut --state now      # sums against the netlist, fails if they differ
     python3 tools/chip_floor.py plan --state s70     # positions, crossings, drawing, coordinates
     python3 tools/chip_floor.py search --state s70   # look for a better tree (minutes)

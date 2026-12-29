@@ -272,7 +272,7 @@ if [ "$from" = synth ]; then
   # qm_rom loads rtl/qm_rom.hex by the path ../../rtl/ (a simulation build directory's): run where that resolves
   mkdir -p "$out/run/d"; ln -sfn "$root/rtl" "$out/rtl"
   (cd "$out/run/d" && "$tc/yosys" ${autoidx:+--autoidx "$autoidx"} -l "$out/yosys.log" -q "$out/flow.ys" > /dev/null)
-  echo "min_bits_per_pin $perpin: $(tail -n +2 "$out/mems_wide.tsv" | awk -F'\t' '{n++; b+=$5; l=l sprintf("; %s %s %dx%d, %d pins", $1, $2, $3, $4, $6)} END {printf "%d arrays of %d bits to flip-flops%s", n, b, l}')" | tee -a "$out/config.txt"
+  echo "min_bits_per_pin $perpin: $({ tail -n +2 "$out/mems_wide.tsv"; awk -F'\t' '$1 == "flops-wide" {OFS = "\t"; print $3, $4, $5, $6, $7, "too many"}' "$out/mems.tsv"; } | awk -F'\t' '{n++; b+=$5; l=l sprintf("; %s %s %dx%d, %d pins", $1, $2, $3, $4, $6)} END {printf "%d arrays of %d bits to flip-flops%s", n, b, l}')" | tee -a "$out/config.txt"
   # no arith_tree: the pinned yosys' makes wrong sums, and a right one brings nothing here (K60-288, docs/chip-memories.md)
   if grep -q "Executing ARITH_TREE pass" "$out/yosys.log"; then
     echo "chip_synth.sh: $out/yosys.log: arith_tree ran: no figures from this netlist (K60-288)" >&2; exit 1
