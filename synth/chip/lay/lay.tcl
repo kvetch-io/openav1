@@ -1,0 +1,232 @@
+# One block laid out to the end: floorplan, power grid, placement, clock tree, global and detailed routing, wires extracted, timed (K60-297,
+# docs/chip-layout-itx.md). bin/chip_lay.sh runs it, a process a stage; every stage reads the database of the one before.
+# LAY_STAGE  plan | place | cts | grt | drt | final
+# The block's own part is $LAY_BLOCK (synth/chip/lay/<block>.tcl): die, macro places, pin sides, margins, see there.
+set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
+# the block's settings and what they are when it says nothing
+array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 gpl {-routability_driven -timing_driven} pad 0 pins top pitch 40 tie {}}
+proc place_macros {} {}
+source $::env(LAY_BLOCK)
+array set L $::env(LAY_SET)          ;# --set 'name value ...' of a trial run
+set_thread_count $::env(LAY_THREADS)
+set p $::env(LAY_PERIOD)
+set t0 [clock seconds]
+set DONT_USE {TAPCELL_X1 FILLCELL_X1 AOI211_X1 OAI211_X1}
+
+proc constrain {} {
+    global p L
+    create_clock -name clk -period $p [get_ports clk]
+    # the neighbours' registers: a clock without a source, as late as this block's own tree is on average (latency, after the tree)
+    create_clock -name io -period $p
+    set_clock_transition 0.05 [get_clocks clk]
+    set ins [list]; foreach q [all_inputs] { if {[get_full_name $q] ne "clk"} { lappend ins $q } }
+    set_input_delay -max $L(in_max) -clock io $ins; set_input_delay -min $L(in_min) -clock io $ins
+    set_output_delay -max $L(out_max) -clock io [all_outputs]; set_output_delay -min $L(out_min) -clock io [all_outputs]
+    set_input_transition 0.05 [all_inputs]; set_load 10 [all_outputs]
+    set_max_fanout 32 [current_design]
+}
+proc rc {} { set_cmd_units -time ns -capacitance fF -resistance kOhm -distance um; source $::P/setRC.tcl; set_dont_use $::DONT_USE }
+proc begin {from} {
+    global out p
+    foreach l $::env(LAY_LIBS) { read_liberty $l }
+    read_db $out/$from.odb
+    constrain; rc
+    if {[file exists $out/latency.txt] && $from ni {plan place}} { set_propagated_clock [get_clocks clk]; set f [open $out/latency.txt]; set_clock_latency [string trim [read $f]] [get_clocks io]; close $f }
+}
+proc hwm {} { set s [open /proc/self/status]; regexp {VmHWM:\s+(\d+)} [read $s] -> k; close $s; return [format %.1f [expr {$k / 1048576.0}]] }
+# one line a stage: worst slack, number of endpoints below 0 and their sum, for setup and hold, over all paths and between registers and memories
+proc slacks {tag} {
+    global out p t0
+    set s "$tag: period_ns $p"
+    foreach {n d} {setup max hold min} {
+        set k 0; set w 1e9; set sum 0.0
+        set e [open $out/ends_${tag}_$n.txt w]
+        foreach q [find_timing_paths -path_delay $d -group_path_count 1000000 -endpoint_path_count 1 -slack_max 0] {
+            set v [get_property $q slack]; if {$v < 0} { incr k; set sum [expr {$sum + $v}]; puts $e "$v [get_full_name [get_property $q endpoint]]" }
+        }
+        close $e
+        append s " ${n}_slack_ns [sta::format_time [sta::worst_slack_cmd $d] 3] ${n}_violations $k ${n}_sum_ns [format %.3f $sum]"
+    }
+    set i [lindex [find_timing_paths -from [get_clocks clk] -to [get_clocks clk] -group_path_count 1] 0]
+    append s " inside_setup_slack_ns [format %.3f [get_property $i slack]]"
+    # registers without a clock and ends without a constraint: 0, or the slacks do not say what they seem to
+    check_setup -unconstrained_endpoints -no_clock -verbose > $out/check_$tag.txt
+    set c [ord::get_db_block]; set r [$c getCoreArea]; set core [expr {[ord::dbu_to_microns [$r dx]] * [ord::dbu_to_microns [$r dy]]}]
+    set cells 0.0; set mac 0.0; set nc 0
+    foreach x [$c getInsts] {
+        set m [$x getMaster]; set a [expr {[ord::dbu_to_microns [$m getWidth]] * [ord::dbu_to_microns [$m getHeight]]}]
+        if {[$m isBlock]} { set mac [expr {$mac + $a}] } elseif {[string match FILL* [$m getName]] || [string match TAP* [$m getName]]} {} else { set cells [expr {$cells + $a}]; incr nc }
+    }
+    append s " cells $nc cells_um2 [format %.0f $cells] macros_um2 [format %.0f $mac] core_um2 [format %.0f $core] use_beside_macros [format %.3f [expr {$cells / ($core - $mac)}]]"
+    append s " elapsed_s [expr {[clock seconds] - $t0}] peak_gb [hwm]"
+    set f [open $out/summary.txt a]; puts $f $s; close $f; puts "LAY $s"
+    report_checks -path_delay max -group_path_count 5 -fields {slew cap input fanout net} -digits 3 > $out/path_${tag}_setup.txt
+    report_checks -path_delay min -group_path_count 5 -fields {slew cap input fanout net} -digits 3 > $out/path_${tag}_hold.txt
+    report_checks -from [get_clocks clk] -to [get_clocks clk] -group_path_count 5 -fields {slew cap input fanout net} -digits 3 > $out/path_${tag}_inside.txt
+}
+proc save {n} { if {[set k [llength [open_inputs]]]} { error "$k open inputs" }; write_db $::out/$n.odb; puts "LAY saved $n.odb after [expr {[clock seconds] - $::t0}] s, peak [hwm] GB" }
+proc settle {} { set_placement_padding -global -left 0 -right 0; detailed_placement; if {[catch {check_placement -verbose} e]} { puts "LAY check_placement: $e"; error $e } }
+# a memory: lower left corner on the grid of cell rows (y) and of metal4 (x); orient R0 has the pins on the left, MY on the right
+proc put {inst x y orient} {
+    set i [[ord::get_db_block] findInst $inst]; if {$i eq "NULL"} { error "no memory $inst" }
+    $i setOrient $orient
+    $i setLocation [ord::microns_to_dbu $x] [ord::microns_to_dbu $y]; $i setPlacementStatus FIRM
+}
+# signals on metal2 to metal6, clocks on 4 to 6; OpenROAD-flow-scripts' share kept back. Over the memories metal5 and 6 are the chip's (over_macros 1): the
+# global router gets none of them there; its guides are what keeps the detailed one off
+proc layers {} {
+    global L
+    set_routing_layers -signal metal2-metal6 -clock metal4-metal6
+    set_global_routing_layer_adjustment metal2-metal3 0.5
+    set_global_routing_layer_adjustment metal4-metal6 0.25
+    if {$L(over_macros)} { foreach i [memories] {
+        set b [$i getBBox]; set r [lmap v [list [$b xMin] [$b yMin] [$b xMax] [$b yMax]] { ord::dbu_to_microns $v }]
+        foreach l {metal5 metal6} { set_global_routing_region_adjustment $r -layer $l -adjustment 1.0 }
+    } }
+}
+# This OpenROAD's clock_tree_synthesis can leave a clock gate without a clock (mf_project: 1 of 36, with every option tried), and nothing after it says so: the
+# registers behind the gate are just not timed. Such a pin goes to the leaf of the tree whose nearest clock gate is nearest; the leaf is one more
+# sink larger. Any other open input ends the run. tools/chip_lay_same.py proves the result afterwards
+proc open_inputs {} {
+    set r {}
+    foreach i [[ord::get_db_block] getInsts] { foreach t [$i getITerms] { if {[$t isInputSignal] && [$t getNet] eq "NULL"} { lappend r $t } } }
+    return $r
+}
+proc clock_again {was} {
+    set lost [open_inputs]; array set from $was; set gates {}
+    if {![llength $lost]} { puts "LAY clock tree: no pin without a net"; return }
+    foreach i [[ord::get_db_block] getInsts] {
+        if {![string match CLKGATE* [[$i getMaster] getName]]} { continue }
+        set t [$i findITerm CK]; if {[$t getNet] ne "NULL"} { lappend gates [list [$i getName] [$t getNet] [[$i getBBox] xMin] [[$i getBBox] yMin]] }
+    }
+    foreach t $lost {
+        set i [$t getInst]; set n [$i getName]
+        if {![string match CLKGATE* [[$i getMaster] getName]] || [[$t getMTerm] getName] ne "CK"} { error "open input $n [[$t getMTerm] getName]" }
+        set x [[$i getBBox] xMin]; set y [[$i getBBox] yMin]; set best ""
+        foreach g $gates { lassign $g m net gx gy; if {$from($m) ne $from($n)} { continue }; set d [expr {abs($gx - $x) + abs($gy - $y)}]; if {$best eq "" || $d < $best} { set best $d; set to $net; set by $m } }
+        if {$best eq ""} { error "no clock for $n" }
+        $t connect $to; puts "LAY clock tree: $n CK had no net; now on [$to getName], as $by, $best dbu away of [llength $gates] gates; at $x $y"
+    }
+    if {[llength [open_inputs]]} { error "open inputs left" }
+}
+proc memories {} { set r {}; foreach i [[ord::get_db_block] getInsts] { if {[[$i getMaster] isBlock]} { lappend r $i } }; return $r }
+
+if {$stage eq "plan"} {
+    file delete $out/summary.txt $out/latency.txt
+    read_lef $::env(LAY_TECH); foreach l $::env(LAY_LEFS) { read_lef $l }
+    foreach l $::env(LAY_LIBS) { read_liberty $l }
+    read_verilog $::env(LAY_NETLIST); link_design $::env(LAY_TOP)
+    constrain; rc
+    lassign $L(die) W H; lassign $L(core) cx cy
+    initialize_floorplan -die_area "0 0 $W $H" -core_area "$cx $cy [expr {$W - $cx}] [expr {$H - $cy}]" -site FreePDK45_38x28_10R_NP_162NW_34O
+    source $P/make_tracks.tcl
+    insert_tiecells LOGIC0_X1/Z; insert_tiecells LOGIC1_X1/Z
+    place_macros
+    foreach i [memories] { if {![$i isFixed]} { error "memory [$i getName] has no place" } }
+    cut_rows -endcap_master TAPCELL_X1 -halo_width_x $L(halo) -halo_width_y $L(halo)
+    tapcell -distance 120 -tapcell_master TAPCELL_X1 -endcap_master TAPCELL_X1
+    source $P/global_connect.tcl; global_connect
+    # power: metal1 along the cell rows, bars on metal4, 5 and 6; those on metal6 are the block's supply pins. Widths below 0.9 um, where the rules ask for
+    # 0.9 um beside them; metal7 and above are the chip's
+    set_voltage_domain -name CORE -power VDD -ground VSS
+    define_pdn_grid -name grid -voltage_domains CORE -pins metal6
+    add_pdn_stripe -grid grid -layer metal1 -width 0.17 -followpins
+    add_pdn_stripe -grid grid -layer metal4 -width 0.48 -pitch $L(pitch) -offset 8
+    add_pdn_stripe -grid grid -layer metal5 -width 0.84 -pitch $L(pitch) -offset 8
+    add_pdn_stripe -grid grid -layer metal6 -width 0.84 -pitch $L(pitch) -offset 8
+    # one more pair across, over the memories' columns: it ties the bars on metal6 that stand on memories from end to end to the others
+    if {$L(tie) ne ""} { add_pdn_stripe -grid grid -layer metal5 -width 0.84 -pitch 100 -spacing 4 -number_of_straps 1 -offset $L(tie) }
+    add_pdn_connect -grid grid -layers {metal1 metal4}; add_pdn_connect -grid grid -layers {metal4 metal5}; add_pdn_connect -grid grid -layers {metal5 metal6}
+    if {[llength [memories]]} {
+        define_pdn_grid -name memory -voltage_domains CORE -macro -default -orient {R0 R180 MX MY} -halo {2 2 2 2}
+        add_pdn_stripe -grid memory -layer metal5 -width 0.84 -pitch 12 -offset 3
+        add_pdn_connect -grid memory -layers {metal4 metal5}; add_pdn_connect -grid memory -layers {metal5 metal6}
+    }
+    pdngen
+    write_def $out/plan.def
+    check_power_grid -net VDD; check_power_grid -net VSS
+    slacks unplaced
+    save plan
+} elseif {$stage eq "place"} {
+    begin plan
+    if {$L(pins) ne "any"} { set_io_pin_constraint -region $L(pins):* -pin_names [concat [list] {*}[lmap q [concat [all_inputs] [all_outputs]] { get_full_name $q }]] }
+    set_placement_padding -global -left $L(pad) -right $L(pad)
+    global_placement -density $L(density) -skip_io
+    place_pins -hor_layers metal5 -ver_layers metal6 -min_distance 2 -min_distance_in_tracks
+    layers
+    global_placement -density $L(density) {*}$L(gpl)
+    estimate_parasitics -placement; slacks placed0
+    repair_design -verbose
+    repair_timing -setup -setup_margin $L(margin_setup) -verbose
+    settle; estimate_parasitics -placement; slacks placed
+    save place
+} elseif {$stage eq "cts"} {
+    begin place
+    repair_clock_inverters
+    set was {}; foreach i [[ord::get_db_block] getInsts] { if {[string match CLKGATE* [[$i getMaster] getName]]} { lappend was [$i getName] [[[$i findITerm CK] getNet] getName] } }
+    clock_tree_synthesis -sink_clustering_enable -repair_clock_nets
+    clock_again $was
+    set_propagated_clock [get_clocks clk]
+    settle; estimate_parasitics -placement
+    # the neighbours' clock as late as this tree on average
+    set all [list]; set n 0
+    foreach q [all_registers -edge_triggered -clock_pins] {
+        if {[incr n] % 20} { continue }
+        sta::redirect_string_begin; report_arrival $q; set text [sta::redirect_string_end]
+        if {[regexp {\(clk \^\) r [-0-9.]+:([-0-9.]+)} $text -> v]} { lappend all $v } elseif {$n < 200} { puts "LAY? $text" }
+    }
+    if {![llength $all]} { error "no clock arrivals" }
+    set lat [format %.3f [expr {[tcl::mathop::+ {*}$all] / [llength $all]}]]; set f [open $out/latency.txt w]; puts $f $lat; close $f
+    puts "LAY clock tree: arrival at [llength $all] sampled registers mean $lat, [lindex [lsort -real $all] 0] to [lindex [lsort -real $all] end] ns"
+    set_clock_latency $lat [get_clocks io]
+    slacks tree0
+    repair_timing -setup -setup_margin $L(margin_setup) -verbose
+    repair_timing -hold -hold_margin $L(margin_hold) -verbose
+    settle; estimate_parasitics -placement; slacks tree
+    report_clock_skew > $out/skew.txt; report_cts -out_file $out/cts.txt
+    save cts
+} elseif {$stage eq "grt"} {
+    begin cts
+    layers
+    pin_access
+    global_route -verbose -congestion_iterations 50 -allow_congestion -congestion_report_file $out/congestion0.rpt
+    estimate_parasitics -global_routing; slacks global0
+    repair_design -verbose
+    global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -allow_congestion -congestion_report_file $out/congestion1.rpt
+    estimate_parasitics -global_routing
+    repair_timing -setup -setup_margin $L(margin_setup) -verbose
+    repair_timing -hold -hold_margin $L(margin_hold) -verbose
+    global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -verbose -allow_congestion -congestion_report_file $out/congestion.rpt
+    estimate_parasitics -global_routing; slacks global
+    write_guides $out/route.guide
+    save grt
+} elseif {$stage eq "drt"} {
+    begin grt
+    detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 -drc_report_iter_step 5 {*}[expr {$::env(LAY_DRT_END) ne "" ? "-droute_end_iter $::env(LAY_DRT_END)" : ""}]
+    check_antennas -report_file $out/antennas.rpt
+    save drt
+} elseif {$stage eq "final"} {
+    begin drt
+    filler_placement {FILLCELL_X1 FILLCELL_X2 FILLCELL_X4 FILLCELL_X8 FILLCELL_X16 FILLCELL_X32}
+    global_connect; check_placement -verbose
+    check_power_grid -net VDD; check_power_grid -net VSS
+    define_process_corner -ext_model_index 0 X
+    extract_parasitics -ext_model_file $P/rcx_patterns.rules
+    write_spef $out/$::env(LAY_TOP).spef; read_spef $out/$::env(LAY_TOP).spef
+    report_parasitic_annotation > $out/annotation.txt
+    slacks routed
+    report_clock_skew > $out/skew_routed.txt
+    report_check_types -violators > $out/limits.txt
+    set f [open $out/unwired.txt w]; set k 0
+    foreach n [[ord::get_db_block] getNets] {
+        if {[$n getSigType] in {POWER GROUND}} { continue }
+        if {[llength [$n getITerms]] + [llength [$n getBTerms]] > 1 && [$n getWire] eq "NULL"} { puts $f [$n getName]; incr k }
+    }
+    close $f; puts "LAY nets of two ends or more without a wire: $k"
+    report_wire_length -net * -detailed_route -file $out/wire.csv
+    foreach n {VDD VSS} { analyze_power_grid -net $n -voltage_file $out/ir_$n.txt }
+    report_power > $out/power.txt
+    write_verilog $out/$::env(LAY_TOP).v; write_def $out/$::env(LAY_TOP).def
+    write_abstract_lef -bloat_occupied_layers $out/$::env(LAY_TOP).lef; write_timing_model $out/$::env(LAY_TOP).lib
+    save final
+} else { error "LAY_STAGE is plan, place, cts, grt, drt or final, not $stage" }

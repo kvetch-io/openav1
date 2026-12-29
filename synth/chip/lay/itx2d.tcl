@@ -1,0 +1,28 @@
+# itx2d in the outline of docs/chip-floorplan.md (synth/chip/floor/plan-s70.tsv: 793.25 x 1187.2 um), all pins on the side that faces reconstruction.
+# The memories stand in a column at the left and at the right edge, their pins turned to the logic between: the residual store's 16 (g_res, 64 x 60)
+# above, next to the pins it is read through, the transpose memory's 32 (g_bank, 32 x 34) below; the lower half of the numbers left, the upper half right.
+set L(die) {793.25 1187.2}
+set L(pitch) 39.4            ;# of the power bars: both supplies cross every memory of both columns
+set L(tie) 1160             ;# um above the core's lower edge: between the last memory and the upper edge
+proc place_macros {} {
+    global L out; lassign $L(die) W H
+    set f [open $out/mems.tsv]; foreach l [split [read $f] "\n"] { set c [split $l "\t"]; set what([lindex $c 1]) [lindex $c 3] }; close $f
+    foreach i [memories] {
+        if {![regexp {^g_(res|bank)\[(\d+)\]} $what([[$i getMaster] getName]) -> kind n]} { error "itx2d.tcl: a memory it does not know: $what([[$i getMaster] getName])" }
+        set at($kind,$n) $i
+    }
+    if {[array size at] != 48} { error "itx2d.tcl: [array size at] memories, not 48" }
+    foreach {side orient} {0 MY 1 R0} {
+        set y 5.6
+        foreach {kind num} {bank 16 res 8} {
+            for {set k 0} {$k < $num} {incr k} {
+                set i $at($kind,[expr {$k + $side * $num}]); set m [$i getMaster]
+                set w [ord::dbu_to_microns [$m getWidth]]; set h [ord::dbu_to_microns [$m getHeight]]
+                put [$i getName] [expr {$side ? $W - 2.85 - $w : 2.85}] $y $orient
+                set y [expr {$y + $h + 2.8}]
+            }
+        }
+        puts "LAY memories on side $side up to $y um of $H"
+        if {$y > $H - 2.8} { error "itx2d.tcl: the column of memories does not fit" }
+    }
+}
