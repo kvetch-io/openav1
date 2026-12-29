@@ -65,6 +65,7 @@ module rec_fifo
     // record queues as flat vectors in distributed RAM (struct-typed arrays became 14k flops + read muxes)
     localparam int BW = $bits(blk_rec_t), TXW = $bits(tx_rec_t);
     (* ram_style = "distributed" *) logic [BW-1:0]  blk_q [0:DEPTH-1];
+    logic [BW-1:0] ev_q, nb_q;                             // its two read registers: the head's record, the next untaken one
     (* ram_style = "distributed" *) logic [TXW-1:0] tx_q  [0:DEPTH-1];
     logic [MIW-1:0] sbr_q  [0:DEPTH-1], sbc_q [0:DEPTH-1];
     localparam int SW = $clog2(NBQ);
@@ -91,7 +92,7 @@ module rec_fifo
     assign push_kind = in_kind;
     assign ev_valid = (count != '0);
     assign ev_kind = kind_q[rd];
-    assign ev_blk = blk_rec_t'(blk_q[rd]);
+    assign ev_blk = blk_rec_t'(ev_q);
     assign ev_tx = tx_rec_t'(tx_q[rd]);
     assign ev_slot = slot_q[rd];
     assign ev_taken = (kind_q[rd] == 2'd1) && taken_q[rd];
@@ -167,7 +168,7 @@ module rec_fifo
     assign nb_sb_r = sbr_q[nb_sbi];
     assign nb_sb_c = sbc_q[nb_sbi];
     assign ev_sb_early = (kind_q[rd] == 2'd2) && sbdone_q[rd];
-    assign nb_blk = blk_rec_t'(blk_q[nb_idx]);
+    assign nb_blk = blk_rec_t'(nb_q);
     assign nb_slot = slot_q[nb_idx];
     assign nb_at_head = nb_valid && (nb_idx == rd);
     logic [AW-1:0] n2_p1, n2_p2, n2_idx;
@@ -199,7 +200,26 @@ module rec_fifo
     always_ff @(posedge clk) if (!rst && flush && ev_valid) $fatal(1, "rec_fifo: a tile starts with %0d events left in the queue", count);
 `endif
     // the queue memories in their own processes (one write port each, no reset: the RAM template)
-    always_ff @(posedge clk) if (push && push_kind == 2'd1 && !(rst || flush)) blk_q[wr] <= BW'(in_blk);
+    // blk_q is read when its answer can change, not in every clock (K60-273: 638 bits, two ports, four engines), and the answer stands:
+    // the head's record when the head moves or is written, the record nb_idx points at in the clock after a block record or a superblock
+    // start came, went or was taken: nothing else moves the scan's answer (what it finds is in the queue then, never the word being written)
+    logic [AW-1:0] rd_nx;
+    logic          wr_blk, wr_hd, nb_chg;
+    assign rd_nx  = rd + AW'(ev_pop);
+    assign wr_blk = push && push_kind == 2'd1 && !(rst || flush);
+    assign wr_hd  = wr_blk && wr == rd_nx;
+    always_ff @(posedge clk) begin
+        if (wr_blk) blk_q[wr] <= BW'(in_blk);
+        if (ev_pop || wr_hd) ev_q <= wr_hd ? BW'(in_blk) : blk_q[rd_nx];
+        nb_chg <= rst || flush || (push && push_kind != 2'd0) || (ev_pop && kind_q[rd] != 2'd0) || nb_pop;
+        if (nb_chg) nb_q <= blk_q[nb_scan];
+    end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst && !flush) begin
+        if (ev_valid && kind_q[rd] == 2'd1 && ev_q != blk_q[rd]) $fatal(1, "rec_fifo: the head's record (slot %0d) is not the one held", rd);
+        if (nb_valid && nb_q != blk_q[nb_idx]) $fatal(1, "rec_fifo: the record offered (slot %0d) is not the one held", nb_idx);
+    end
+`endif
     always_ff @(posedge clk) if (push && push_kind == 2'd0 && !(rst || flush)) tx_q[wr] <= TXW'(in_tx);
     assign ev_sb_r = sbr_q[rd];
     assign ev_sb_c = sbc_q[rd];

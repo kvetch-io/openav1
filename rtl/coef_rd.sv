@@ -6,8 +6,8 @@
 //   context engine), signs, Golomb escapes. Produces the block's non-zero coefficients of Quant (pushed into the
 //   coefficient store below), their count, eob, culLevel and dcCategory for the caller's context-array update.
 //
-// Storage: lev[1024] 4-bit saturated levels for the context neighbourhood reads (distributed RAM behind a valid bit
-// per coefficient), the stack of the block's non-zero levels, and the coefficient store (K60-201): a first-in
+// Storage: lev, 1024 saturated levels of 4 bits for the context neighbourhood reads (distributed RAM, eight levels a word, behind a
+// valid bit a word), the stack of the block's non-zero levels, and the coefficient store (K60-201): a first-in
 // first-out memory of CQ_DEPTH entries {position, value}, one per non-zero coefficient, written by the sign pass
 // in scan order and popped by reconstruction, the blocks in decode order. The caller starts phase B only while
 // cq_room says the store can take the block's largest possible count, so a push never waits.
@@ -76,7 +76,7 @@ module coef_rd
     // ---------------------------------------------------------------- state
     typedef enum logic [4:0] {
         S_IDLE, A_W, B_EOBPT_W, B_EXTRA_W, B_XBIT_W,
-        L_SCAN, L_POS, L_POS2, L_CTX, L_BASE_W, L_BR_W, L_STORE,
+        L_SCAN, L_POS, L_POS2, L_CTX, L_BASE_W, L_BR_W, L_STORE,   // L_CTX, L_STORE: simulation only, with +range_slow
         P_SCAN, P_CHK, P_SIGN_W, P_GLEN_W, P_GDATA_W, P_STORE
     } st_t;
     st_t st;
@@ -128,10 +128,16 @@ module coef_rd
 
     // ---------------------------------------------------------------- level scratch and outputs
     // lev: the block's level map. Distributed RAM (one write per clock, several asynchronous reads for the
-    // neighbourhood) behind a valid bit per position that stands in for clearing the map at each block.
-    (* ram_style = "distributed" *) logic [3:0] lev [0:1023];
-    logic [1023:0] lev_ok;
-    function automatic logic [3:0] levv(input logic [9:0] a); levv = lev_ok[a] ? lev[a] : 4'd0; endfunction
+    // neighbourhood), eight levels a word, behind a valid bit a word that stands in for clearing the map at each block.
+    // The word of pos is written back in every clock of the level symbols, with the new level in it once it is there (K60-273). On a
+    // chip the map is flip-flops: so a word is one clock gate, and its enable comes from registers, not from the symbol that
+    // arrives in that clock. (A level a word was 4,096 flip-flops without a gate, 11 mW an engine, and 1,024 valid bits.)
+    (* ram_style = "distributed" *) logic [31:0] lev [0:127];
+    logic [127:0] lev_ok;
+    function automatic logic [31:0] levw(input logic [6:0] r); levw = lev[r] & {32{lev_ok[r]}}; endfunction
+    function automatic logic [3:0] levv(input logic [9:0] a); logic [31:0] w; w = levw(a[9:3]); levv = w[4 * a[2:0] +: 4]; endfunction
+    logic        lev_we, lev_set;            // the word of pos is written; the coefficient's level is in it
+    logic [31:0] lev_wd;
     // the coefficient store's write side (the memory and its pointers are at the end of the module)
     localparam int CQ_AW = $clog2(CQ_DEPTH);
     logic            cq_we;
@@ -150,10 +156,11 @@ module coef_rd
     //
     // Level pass (K60-186): a coefficient whose base symbol ends it (level 0..2) takes two clocks, the next base
     // symbol being requested in the clock this one arrives (fast). The context of a coefficient is therefore worked
-    // out a clock before its request, from the ROM output (the context engine below), and the visit reads two
+    // out before its request, from the ROM output (the context engine below), and the visit reads two
     // positions ahead: in the first clock after a base request (lfirst) the ROM output is the position of c - 1,
-    // which goes to q0, and from that clock on the ROM is addressed with c - 2; the range symbols (L_BR_W, at least
-    // two clocks) address c - 1 again, so L_STORE finds the position of c - 1 at the ROM output.
+    // which goes to q0, and from that clock on the ROM is addressed with c - 2.
+    // A coefficient with range symbols ends in the same way, with the last of them (K60-286; until then two clocks,
+    // L_STORE and L_CTX, lay between it and the next base symbol): level_end is then level + sq_sym.
     //
     // Sign pass (K60-195): only the coefficients that are not zero are visited. The level pass meets every one of
     // them, in reverse scan order, and pushes its position and level on a stack (u_stk, 1024 x 14 with a registered
@@ -161,36 +168,43 @@ module coef_rd
     // order the signs are coded in. (Until then the pass walked the scan from 0 to eob - 1 with one clock for every
     // zero and a sign behind another only when no zero lay between: 2.17 M of 4thTT frame 1's clocks.)
     // A coefficient without a Golomb part (level under 15) is stored in the clock its sign arrives (fin), with the
-    // sign straight from the sequencer, and the sign of the next coefficient is requested in that same clock: two
-    // clocks a coefficient. The stack is read two entries ahead and nothing in its address depends on the sequencer's
-    // answer: in the visit's first clock after the request (sgn_first) the memory's output is the entry after this
-    // one; it goes to nxt and the read pointer steps on. A visit that ends takes position and level from nxt.
+    // sign straight from the sequencer, and the sign of the next coefficient is requested in that same clock: one
+    // clock a coefficient (two until K60-286). The stack is read an entry ahead: the memory's output, which stands until
+    // the next read, is the entry after the one being visited. A visit that ends (step) takes position and level from it and
+    // reads the entry after that; the sequencer's answer is in the read's enable, not in its address.
     // The coefficient at scan index 0 is the one at position 0, in every scan: its sign is dc_sign.
     logic        in_l, p_last, lfirst;
     logic [3:0]  lv;                         // sign pass: the level of the coefficient at pos (from the stack, never 0)
     logic [10:0] sidx, sidx_q;
-    logic        fin, sgn_first;
+    logic        fin, step;
     logic [9:0]  q0;
     // the stack of the block's non-zero coefficients
     logic        sk_we;
-    logic [13:0] sk_wd, sk_q, tos, nxt;      // {position, level}
+    logic [13:0] sk_wd, sk_q, tos;           // {position, level}; sk_q: the entry after the one being visited
     logic [10:0] sp;                         // entries pushed (0..1024)
-    logic [9:0]  sk_ptr;                     // the entry the memory is read at: the one after nxt
+    logic [9:0]  sk_ptr;                     // the entry the memory is read at next: the one after sk_q
     logic [10:0] rem;                        // sign pass: entries after the one being visited
     logic [3:0] base_lv;                     // level after the base symbol (the eob coefficient's symbol is level - 1)
     always_comb base_lv = (c == eob - 11'd1) ? 4'(sq_sym) + 4'd1 : 4'(sq_sym);
+    logic       lend;                        // level pass: the last symbol of the coefficient at pos arrives
+    logic [3:0] level_end;                   // and the level it ends with (3 + four range symbols of 3 = 15 at most)
+    always_comb begin
+        lend = sq_done && ((st == L_BASE_W && base_lv <= 4'd2) || (st == L_BR_W && (sq_sym < 4'd3 || br_i == 2'd3)));
+        level_end = (st == L_BR_W) ? level + 4'(sq_sym) : base_lv;
+    end
     always_comb begin
         in_l   = (st == L_SCAN || st == L_POS || st == L_POS2 || st == L_CTX || st == L_BASE_W || st == L_BR_W || st == L_STORE);
         p_last = (rem == 11'd0);
         fin    = (st == P_SIGN_W) && sq_done && (lv != 4'd15);
+        step   = (st == P_STORE || fin) && !p_last;                                 // this visit ends and another follows
         if (st == L_SCAN) sidx = eob - 11'd1;
-        else if (st == L_POS2 || st == L_BASE_W || st == L_STORE) sidx = (c <= 11'd1) ? 11'd0 : c - 11'd2;
+        else if (st == L_POS2 || st == L_BASE_W || st == L_BR_W) sidx = (c <= 11'd1) ? 11'd0 : c - 11'd2;
         else sidx = (c == 11'd0) ? 11'd0 : c - 11'd1;
         // a level that is not zero is pushed in the clock it is written to the level map
-        sk_we = (st == L_STORE) || (st == L_BASE_W && sq_done && base_lv <= 4'd2 && base_lv != 4'd0);
-        sk_wd = {pos, (st == L_STORE) ? level : base_lv};
+        sk_we = lend && level_end != 4'd0;
+        sk_wd = {pos, level_end};
     end
-    sram_1r1w #(.DW(14), .AW(10), .COLLIDE(1'b0)) u_stk (.clk, .we(sk_we), .wa(sp[9:0]), .wd(sk_wd), .re(!in_l), .ra(sk_ptr), .rd(sk_q));
+    sram_1r1w #(.DW(14), .AW(10), .COLLIDE(1'b0)) u_stk (.clk, .we(sk_we), .wa(sp[9:0]), .wd(sk_wd), .re(st == P_SCAN || step), .ra(sk_ptr), .rd(sk_q));
     always_ff @(posedge clk) sidx_q <= sidx;
     assign scan_addr = scan_base(txq) + SCAN_ROM_AW'(sidx);
     scan_rom u_scan (.clk(clk), .addr(scan_addr), .data(scan_data));
@@ -204,27 +218,25 @@ module coef_rd
         if (tx_type == 4'd9) pos_now = scan_data;                                       // IDTX: default scan
     end
     always_ff @(posedge clk) begin
-        sgn_first <= (st == P_SCAN) || (st == P_CHK) || (fin && !p_last);                      // a sign is requested in this clock
         if (st == L_POS2 || (st == L_BASE_W && lfirst)) q0 <= pos_now;
         if (st == S_IDLE && start_b) sp <= 11'd0;
         else if (sk_we) begin sp <= sp + 11'd1; tos <= sk_wd; end
         if (in_l) sk_ptr <= sp[9:0] - (sk_we ? 10'd1 : 10'd2);                // P_SCAN finds it at the entry under tos (sp - 2)
+        else if (st == P_SCAN || step) sk_ptr <= sk_ptr - 10'd1;
         if (st == P_SCAN) rem <= sp - 11'd1;                                    // the first visit is tos (entry sp - 1)
-        else begin
-            if (sgn_first) begin nxt <= sk_q; sk_ptr <= sk_ptr - 10'd1; end
-            if ((st == P_STORE || fin) && !p_last) rem <= rem - 11'd1;
-        end
+        else if (step) rem <= rem - 11'd1;
     end
 
     // ---------------------------------------------------------------- context engine (combinational on lev)
-    // The contexts of the coefficient at the ROM output (pos_now), over two clocks. The clock before its base symbol
-    // is requested reads the five neighbours' levels and sums them (mag3, mag15, with the position's parts of the two
-    // contexts) into registers; the clock of the request adds what the level map did not hold yet and forms the row.
-    // One earlier coefficient may not be in the level map in the first clock: the one at pos, whose base symbol is
-    // in flight or whose level is written at the end of that clock (L_STORE). Its position reads as 0 (lev_ok), so
-    // where it is the neighbour to the right or the one below (hit) its level is added in the request's clock: the
-    // level register's value of L_STORE (r_fwd), and otherwise the level the base symbol arriving in that clock ends
-    // its coefficient with, 0, 1 or 2. The coefficient decoded before this one is the next in scan order, and in
+    // The contexts of the coefficient at the ROM output (pos_now), in two steps. The first clock of the base symbol
+    // before it reads the five neighbours' levels and sums them (mag3, mag15, with the position's parts of the two
+    // contexts) into registers; the clock of its request adds what the level map did not hold yet and forms the row.
+    // One earlier coefficient is not in the level map in the first clock: the one at pos, whose base symbol is
+    // in flight. Its position reads as 0 (not written yet), so where it is the neighbour to the right or the one below (hit)
+    // its level is added in the request's clock, in which its last symbol arrives (level_end). In the base context
+    // it counts 3 at most, and a coefficient with range symbols has 3 or more: 3 there, whatever the symbol says, so
+    // the way into the CDF memory's address does not go through the addition.
+    // The coefficient decoded before this one is the next in scan order, and in
     // every scan table that is the position to the right, the one below, or no neighbour at all
     // (tools/scan_next_neighbour.py), so only neighbours 0 and 1 are compared. For a pass's first coefficient
     // (L_POS) pos is the block before's and no coefficient is in flight: no hit.
@@ -283,23 +295,27 @@ module coef_rd
         else if (cls == CLS_H) br_off = (ncol == 5'd0) ? 5'd7 : 5'd14;
         else br_off = (nrow == 5'd0) ? 5'd7 : 5'd14;
     end
-    // the first clock's results (captured in the clock before a base request, L_STORE or the first clock of
-    // L_BASE_W; for a block's first two coefficients in L_POS and L_POS2) and the request clock's sums
+    // the first clock's results (captured in the first clock of L_BASE_W; for a block's first two coefficients in
+    // L_POS and L_POS2), held until the next base request, and the request clock's sums
     logic [4:0] r_mag3;
     logic [6:0] r_mag15;
     logic [5:0] r_pos_off;
     logic [4:0] r_br_off;
-    logic       r_pos_dc, r_hit, r_fix;      // r_fix: the level to add is r_fwd (after L_STORE), not the arriving symbol's
-    logic [3:0] r_fwd;
-    logic [3:0] fwd;                         // the level of the coefficient at pos that the level map did not hold
+    logic       r_pos_dc, r_hit;
+    logic [3:0] fwd;                         // the level of the coefficient at pos that the level map did not hold,
+    logic [1:0] fwd3;                        // and what it counts in the base context
     logic [4:0] m3;
     logic [6:0] m15;
     logic [2:0] ctx_m, ctx_b;
     logic [5:0] ctx_base_rq;
     logic [4:0] ctx_br_rq;
     always_comb begin
-        fwd     = !r_hit ? 4'd0 : r_fix ? r_fwd : base_lv;
-        m3      = r_mag3 + 5'(fwd > 4'd3 ? 4'd3 : fwd);
+        fwd     = !r_hit ? 4'd0 : level_end;
+        fwd3    = !r_hit ? 2'd0 : (st == L_BR_W) ? 2'd3 : base_lv[1:0];
+`ifndef SYNTHESIS
+        if (st == L_CTX && r_hit) begin fwd = level; fwd3 = 2'd3; end          // +range_slow: the level is in its register
+`endif
+        m3      = r_mag3 + 5'(fwd3);
         m15     = r_mag15 + 7'(fwd);
         ctx_m   = 3'((5'(m3 + 5'd1) >> 1) > 5'd4 ? 5'd4 : (5'(m3 + 5'd1) >> 1));
         ctx_base_rq = r_pos_dc ? 6'd0 : 6'(ctx_m) + r_pos_off;
@@ -350,13 +366,40 @@ module coef_rd
         a_dc_sign   = CDF_AW'(CDF_DC_SIGN + (cfg_ptype ? CDF_DC_SIGN_S0 : 0) + int'(dcs_ctx));
     end
 
-    logic fast;                              // the base symbol ends its coefficient and another follows: requested in this clock
-    always_comb fast = (st == L_BASE_W) && sq_done && (base_lv <= 4'd2) && (c != 11'd0);
+    logic range_slow;                        // simulation: two clocks between a range symbol and the next base symbol, as before K60-286
+`ifndef SYNTHESIS
+    initial range_slow = $test$plusargs("range_slow") != 0;
+`else
+    assign range_slow = 1'b0;
+`endif
+    logic fast;                              // a symbol ends its coefficient and another follows: its base symbol is requested in this clock
+    always_comb fast = lend && (c != 11'd0) && !(range_slow && st == L_BR_W);
+`ifndef SYNTHESIS
+    // What a request of the next base symbol rests on (K60-286): the position in q0 is that of coefficient c - 1, and the sums
+    // held since the first clock of this one, with its level added, are those of the level map as it will be.
+    logic        slow_last;                  // +range_slow: L_STORE was the block's last coefficient
+    logic [10:0] q0_i;                       // the scan index q0 was read at
+    logic [4:0]  k_m3; logic [6:0] k_m15; logic [3:0] k_v; logic [5:0] k_r, k_c; logic [9:0] k_a;
+    always_ff @(posedge clk) if (st == L_POS2 || (st == L_BASE_W && lfirst)) q0_i <= sidx_q;
+    always_comb begin
+        k_m3 = '0; k_m15 = '0;
+        for (int i = 0; i < 5; i++) begin
+            k_r = 6'(q0 >> bwl) + 6'(d_r[i]); k_c = 6'(q0 & ((10'd1 << bwl) - 10'd1)) + 6'(d_c[i]); k_a = 10'((16'(k_r) << bwl) + 16'(k_c));
+            k_v = (k_r >= (6'd1 << hlog) || k_c >= (6'd1 << bwl)) ? 4'd0 : (k_a == pos) ? level_end : levv(k_a);
+            k_m3 += 5'(k_v > 4'd3 ? 4'd3 : k_v); if (i < 3) k_m15 += 7'(k_v);
+        end
+    end
+    always_ff @(posedge clk) if (!rst && fast) begin
+        if (q0_i != c - 11'd1) $fatal(1, "coef_rd %m: the position held for coefficient %0d is that of %0d", c - 11'd1, q0_i);
+        if (m3 != k_m3 || m15 != k_m15) $fatal(1, "coef_rd %m: neighbour sums %0d and %0d for coefficient %0d at %0d, the level map has %0d and %0d", m3, m15, c - 11'd1, q0, k_m3, k_m15);
+    end
+    always_ff @(posedge clk) if (!rst && sq_done && st == L_BR_W && 5'(level) + 5'(sq_sym) > 5'd15) $fatal(1, "coef_rd %m: a level of %0d", 5'(level) + 5'(sq_sym));
+`endif
     always_ff @(posedge clk) begin
         lfirst <= (st == L_CTX) || fast;
-        if (st == L_POS || st == L_POS2 || st == L_STORE || (st == L_BASE_W && lfirst)) begin
+        if (st == L_POS || st == L_POS2 || (st == L_BASE_W && lfirst)) begin
             r_mag3 <= mag3; r_mag15 <= mag15; r_pos_off <= pos_off; r_br_off <= br_off; r_pos_dc <= pos_dc;
-            r_hit <= hit && (st != L_POS); r_fix <= (st == L_STORE); r_fwd <= level;
+            r_hit <= hit && (st != L_POS);
         end
     end
 `ifndef SYNTHESIS
@@ -372,7 +415,7 @@ module coef_rd
             L_POS:     prof_cls = 4'd4;
             L_CTX:     prof_cls = 4'd5;
             L_BASE_W:  prof_cls = fast ? 4'd5 : 4'd6;
-            L_BR_W:    prof_cls = 4'd6;
+            L_BR_W:    prof_cls = fast ? 4'd5 : 4'd6;
             P_SCAN:    prof_cls = (tos[13:4] == 10'd0) ? 4'd7 : 4'd8;
             P_CHK:     prof_cls = (pos == 10'd0) ? 4'd7 : 4'd8;
             P_SIGN_W:  prof_cls = (lv == 4'd15) ? 4'd9 : 4'd8;
@@ -389,7 +432,9 @@ module coef_rd
         case (st)
             S_IDLE:  begin sq_go = start_a || start_b; sq_addr = start_a ? a_txb_skip : a_eob_pt; sq_n = start_a ? 4'd1 : n_eob_pt; end
             L_POS:   begin sq_go = 1'b1; sq_addr = a_base_eob; sq_n = 4'd2; end
+`ifndef SYNTHESIS
             L_CTX:   begin sq_go = 1'b1; sq_addr = a_base_rq; sq_n = 4'd3; end
+`endif
             P_SCAN:  begin sq_go = 1'b1; if (tos[13:4] == 10'd0) begin sq_addr = a_dc_sign; sq_n = 4'd1; end else sq_kind = 2'd2; end
             P_CHK:   begin sq_go = 1'b1; if (pos == 10'd0) begin sq_addr = a_dc_sign; sq_n = 4'd1; end else sq_kind = 2'd2; end
             default: ;
@@ -397,7 +442,8 @@ module coef_rd
         // Equiprobable bits are requested in the clock the symbol before them arrives (K60-186; each had a request
         // state of its own, one clock more a bit): the eob bits behind eob_extra and behind each other, the first
         // Golomb length bit behind the sign, the length and data bits behind each other, and the sign of the
-        // coefficient after one finished here (never the first of the pass, so never dc_sign).
+        // coefficient after one finished here (never the first of the pass, so never dc_sign). The sequencer hands such a
+        // bit to msac in the same clock (sym_seq LIT, K60-286), so bits behind bits take one clock each.
         if (fast) begin sq_go = 1'b1; sq_addr = a_base_rq; sq_n = 4'd3; end   // never the eob coefficient
         // a range symbol in the clock the symbol before it arrives (the base symbol, or a range symbol of 3)
         if (sq_done && ((st == L_BASE_W && base_lv > 4'd2) || (st == L_BR_W && sq_sym == 4'd3 && br_i != 2'd3))) begin
@@ -434,6 +480,17 @@ module coef_rd
     logic sign_w;                            // the sign of the coefficient being stored
     always_comb sign_w = fin ? sq_sym[0] : sign;
 
+    assign lev_we  = (st == L_BASE_W) || (st == L_BR_W);
+    assign lev_set = lend;
+    always_comb begin
+        lev_wd = levw(pos[9:3]);
+        for (int k = 0; k < 8; k++) if (lev_set && pos[2:0] == 3'(k)) lev_wd[4*k +: 4] = level_end;
+    end
+    always_ff @(posedge clk) if (lev_we && !rst) lev[pos[9:3]] <= lev_wd;
+    always_ff @(posedge clk)
+        if (st == S_IDLE) begin if (start_b && !start_a) lev_ok <= '0; end
+        else if (lev_we) lev_ok[pos[9:3]] <= 1'b1;
+
     always_ff @(posedge clk) begin
         if (rst) begin
             st <= S_IDLE; nonconformant <= 1'b0;
@@ -445,7 +502,6 @@ module coef_rd
                         nonconformant <= 1'b0;
                     end else if (start_b) begin
                         st <= B_EOBPT_W;                   // eob_pt requested this cycle
-                        lev_ok <= '0;
                         cul <= 6'd0; dccat <= 2'd0; eob <= 11'd0;
                     end
                 end
@@ -474,29 +530,23 @@ module coef_rd
                 L_SCAN: begin c <= eob - 11'd1; st <= L_POS; end   // scan ROM addressed with eob - 1
                 L_POS:  st <= L_POS2;                              // coeff_base_eob requested; pos and the sums of c's contexts captured
                 L_POS2: begin ctx_br <= ctx_br_rq; st <= L_BASE_W; end   // the same for c - 1, whose neighbour c may be
-                L_CTX: begin                                       // the request
-                    ctx_br <= ctx_br_rq; st <= L_BASE_W;
-                end
-                L_BASE_W: if (sq_done) begin
-                    level <= base_lv;
-                    br_i <= 2'd0;
-                    if (base_lv > 4'd2) st <= L_BR_W;              // the first range symbol requested this cycle
-                    else begin                                     // no range symbols: the level is stored here
-                        lev[pos] <= base_lv; lev_ok[pos] <= 1'b1;
+                L_BASE_W, L_BR_W: if (sq_done) begin
+                    if (st == L_BASE_W) br_i <= 2'd0; else br_i <= br_i + 2'd1;
+                    level <= level_end;
+                    if (!lend) st <= L_BR_W;                       // a range symbol requested this cycle
+                    else begin                                     // the coefficient's last symbol: its level is stored here
                         if (c == 11'd0) st <= P_SCAN;
-                        else begin c <= c - 11'd1; ctx_br <= ctx_br_rq; end   // fast: the next base symbol requested this cycle
+                        else begin c <= c - 11'd1; ctx_br <= ctx_br_rq; st <= L_BASE_W; end   // fast: the next base symbol requested this cycle
+`ifndef SYNTHESIS
+                        if (range_slow && st == L_BR_W) st <= L_STORE;
+                        slow_last <= (c == 11'd0);
+`endif
                     end
                 end
-                L_BR_W: if (sq_done) begin
-                    level <= level + 4'(sq_sym);
-                    br_i <= br_i + 2'd1;
-                    if (sq_sym < 4'd3 || br_i == 2'd3) st <= L_STORE;   // else the next range symbol requested this cycle
-                end
-                L_STORE: begin
-                    lev[pos] <= level; lev_ok[pos] <= 1'b1;
-                    if (c == 11'd0) st <= P_SCAN;
-                    else begin c <= c - 11'd1; st <= L_CTX; end    // the next position is at the ROM output, its neighbour sums are captured here
-                end
+`ifndef SYNTHESIS
+                L_STORE: st <= slow_last ? P_SCAN : L_CTX;
+                L_CTX: begin ctx_br <= ctx_br_rq; st <= L_BASE_W; end
+`endif
                 // ---- sign / escape pass over the stack: the non-zero coefficients in scan order
                 P_SCAN, P_CHK: begin                               // the request of a visit's sign that is not behind another; P_SCAN: the first, of tos
                     sign <= 1'b0; gx <= 20'd1; glen <= 5'd0;
@@ -538,12 +588,12 @@ module coef_rd
 
     // pos: in the level pass the scan result, captured when leaving L_POS (the pass's first coefficient) and whenever
     // the pass moves to its next coefficient. In the sign pass pos and lv are a stack entry: the one pushed last for
-    // the first visit (P_SCAN), then nxt at the end of each visit.
+    // the first visit (P_SCAN), then the memory's output at the end of each visit.
     always_ff @(posedge clk)
         if (st == P_SCAN) {pos, lv} <= tos;
-        else if ((st == P_STORE || fin) && !p_last) {pos, lv} <= nxt;
-        else if (st == L_BASE_W && sq_done && base_lv <= 4'd2) pos <= q0;   // level pass, two positions read ahead
-        else if (st == L_POS || st == L_STORE) pos <= pos_now;
+        else if (step) {pos, lv} <= sk_q;
+        else if (lend) pos <= q0;                                           // level pass, two positions read ahead
+        else if (st == L_POS) pos <= pos_now;
 
     assign eob_o = eob;
     assign cul_level = cul;
@@ -581,6 +631,11 @@ module coef_rd
     assign nnz_o = sp;
 `ifndef SYNTHESIS
     initial if (CQ_DEPTH < 1024 || (1 << CQ_AW) != CQ_DEPTH) $fatal(1, "coef_rd: CQ_DEPTH %0d is not a power of two of at least 1024", CQ_DEPTH);
+    logic [13:0] k_stk [0:1023];             // the stack as pushed: every visit is the entry it should be, whatever the read's pace
+    always_ff @(posedge clk) begin
+        if (sk_we) k_stk[sp[9:0]] <= sk_wd;
+        if (!rst && (st == P_STORE || fin) && ({pos, lv} != k_stk[10'(rem)] || lv == 4'd0)) $fatal(1, "coef_rd %m: visit of {%0d, %0d}, entry %0d of the stack is {%0d, %0d}", pos, lv, rem, k_stk[10'(rem)][13:4], k_stk[10'(rem)][3:0]);
+    end
     logic [10:0] cq_blk;                     // pushes of the block being decoded
     always_ff @(posedge clk) if (!rst) begin
         if (cq_we && cq_count == (CQ_AW + 1)'(CQ_DEPTH)) $fatal(1, "coef_rd %m: push into a full coefficient store");

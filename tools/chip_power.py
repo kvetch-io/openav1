@@ -171,16 +171,18 @@ def sh(cmd, log=None, **kw):
         sys.exit(f"chip_power: rc {p.returncode}: {' '.join(map(str, cmd))[:300]}" + (f"\n{open(log).read()[-1500:]}" if log else ''))
 
 
-def mem_models(tsv, counters=True):
+def mem_models(tsv, counters=True, through=()):
     """behavioural models of the memory macros (chip_mems.cc's pins): a synchronous read gives the old content, zero at the start.
-    counters: a line a port for the census, how often it was accessed (they need pow_top)"""
+    counters: a line a port for the census, how often it was accessed (they need pow_top). through: (macro, read port) that gives what is written in
+    the same clock (an array the RTL reads without a clock from a registered address, or a bypass beside the read: yosys takes both into the port)"""
     s = ''
     for line in open(tsv).read().splitlines()[1:]:
         f = line.split('\t')
         if f[1] == '-':
             continue
-        if f[0] != 'SRAM':
-            sys.exit(f"chip_power: macro {f[1]} is a {f[0]}: its content is not modelled")
+        hexf = os.path.join(os.path.dirname(os.path.abspath(tsv)), f[1] + '.hex')
+        if f[0] != 'SRAM' and not os.path.exists(hexf):
+            sys.exit(f"chip_power: macro {f[1]} is a {f[0]}: its content is not in {hexf} ({f[5]} words of {f[4]} bits for $readmemh)")
         width, depth, pins = int(f[4]), int(f[5]), f[11].split()
         pl, body, wr, i, j = [], '', '', 0, 0
         for p in pins:
@@ -202,21 +204,23 @@ def mem_models(tsv, counters=True):
                     wr += f"        if (|{e}) m[{aa}] = (m[{aa}] & ~{e}) | ({d} & {e});\n"
                 j += 1
         # the reads take their word first (Q <= m[..] in the same block, before the writes)
-        rd = ''.join(re.findall(r'^    always @\(posedge R\d+_CLK\) (.*\n)', body, re.M)); body = re.sub(r'^    always @.*\n', '', body, flags=re.M)
+        rds = re.findall(r'^    always @\(posedge R(\d+)_CLK\) (.*\n)', body, re.M); body = re.sub(r'^    always @.*\n', '', body, flags=re.M)
+        rd, rd_new = (''.join('        ' + x for n, x in rds if ((f[1], int(n)) in through) == t) for t in (False, True))
         if ' assign ' in body:
             sys.exit(f'chip_power: {f[1]}: an asynchronous read')
-        body += f'    always @(posedge W0_CLK) begin\n        {rd.replace(chr(10), chr(10) + "        ").rstrip(" ")}{wr}    end\n'
+        clk = 'W0' if j else 'R0'; body += f'    always @(posedge {clk}_CLK) begin\n{rd}{wr}{rd_new}    end\n'
         mon = '' if not counters else ''.join(f"    longint r{x}b = 0, r{x}i = 0; always @(posedge R{x}_CLK) if (pow_top.cnt_on && R{x}_EN) if (pow_top.idle16) r{x}i <= r{x}i + 1; else r{x}b <= r{x}b + 1;\n"
                       f"    final $fdisplay(pow_top.fd, \"M {f[1]} R{x} %0d %0d\", r{x}b, r{x}i);\n" for x in range(i) if f'R{x}_CLK' in ' '.join(pl)) + ''.join(
                       f"    longint w{x}b = 0, w{x}i = 0; always @(posedge W{x}_CLK) if (pow_top.cnt_on && |W{x}_EN) if (pow_top.idle16) w{x}i <= w{x}i + 1; else w{x}b <= w{x}b + 1;\n"
                       f"    final $fdisplay(pow_top.fd, \"M {f[1]} W{x} %0d %0d\", w{x}b, w{x}i);\n" for x in range(j))
-        s += f"module {f[1]} ({', '.join(pl)});\n    logic [{width-1}:0] m [0:{depth-1}];\n    initial for (int i = 0; i < {depth}; i++) m[i] = '0;\n{body}{mon}endmodule\n"
+        init = f"for (int i = 0; i < {depth}; i++) m[i] = '0" if f[0] == 'SRAM' else f'$readmemh("{hexf}", m)'
+        s += f"module {f[1]} ({', '.join(pl)});\n    logic [{width-1}:0] m [0:{depth-1}];\n    initial {init};\n{body}{mon}endmodule\n"
     return s
 
 
 def netlist(syn):
-    """netlist_rd.v for a simulator: OpenROAD writes a constant at a macro's pin as a net `one_` or `zero_` that nothing drives"""
-    return re.sub(r'\bone_(?=[),])', "1'b1", re.sub(r'\bzero_(?=[),}])', "1'b0", open(f'{syn}/netlist_rd.v').read().replace('one_}', "1'b1}")))
+    """netlist_rd.v for a simulator (since K60-273 bin/chip_synth.sh gives every net in it a driver; an older one floats here)"""
+    return open(f'{syn}/netlist_rd.v').read()
 
 
 def top(block):
@@ -231,7 +235,7 @@ def top(block):
     return ni, no, f'''module pow_top (input clk, input cnt_on, input idle16, input [{pad(ni)-1}:0] v, output [{pad(no)-1}:0] q, output idle);
 {d}    assign {{{', '.join(n for n, _ in ins)}}} = v[{ni-1}:0];
     assign q = {pad(no)}'({{{', '.join(n for n, _ in outs)}}});
-    assign idle = {IDLE[block]};
+    assign idle = {IDLE.get(block, chr(49) + chr(39) + 'b0')};
     int fd; initial fd = $fopen("census.raw", "w");
 `ifdef CENSUS
 {probes}`endif

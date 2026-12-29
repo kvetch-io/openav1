@@ -91,7 +91,6 @@ module dec_top
     output logic [2:0]        m_axi_arsize,
     output logic [1:0]        m_axi_arburst,
     output logic [3:0]        m_axi_arcache,
-    output logic [2:0]        m_axi_arprot,
     output logic              m_axi_arvalid,
     input  logic              m_axi_arready,
     input  logic [63:0]       m_axi_rdata,
@@ -105,7 +104,6 @@ module dec_top
     output logic [2:0]        m_rf_axi_arsize,
     output logic [1:0]        m_rf_axi_arburst,
     output logic [3:0]        m_rf_axi_arcache,
-    output logic [2:0]        m_rf_axi_arprot,
     output logic              m_rf_axi_arvalid,
     input  logic              m_rf_axi_arready,
     input  logic [511:0]     m_rf_axi_rdata,
@@ -119,7 +117,6 @@ module dec_top
     output logic [2:0]        m_rf2_axi_arsize,
     output logic [1:0]        m_rf2_axi_arburst,
     output logic [3:0]        m_rf2_axi_arcache,
-    output logic [2:0]        m_rf2_axi_arprot,
     output logic              m_rf2_axi_arvalid,
     input  logic              m_rf2_axi_arready,
     input  logic [511:0]     m_rf2_axi_rdata,
@@ -352,7 +349,6 @@ module dec_top
     assign m_axi_arsize  = 3'b011;                            // 8 bytes
     assign m_axi_arburst = 2'b01;                             // INCR
     assign m_axi_arcache = 4'b0011;
-    assign m_axi_arprot  = 3'b000;
     assign def_we_i   = def_we | ld_def_we;
     assign def_addr_i = ld_def_we ? ld_def_addr : def_addr;
     assign def_grp_i  = ld_def_we ? ld_def_grp : def_grp;
@@ -444,9 +440,9 @@ module dec_top
                                             .fb16_we, .fb16_plane, .fb16_x, .fb16_y, .fb16_wdata, .fb16_be, .fb4_we, .fb4_plane, .fb4_x, .fb4_y, .fb4_wdata, .fb4_be,
                                             .fb4c_we, .fb4c_plane, .fb4c_x, .fb4c_y, .fb4c_wdata, .fb4c_be, .fb4d_we, .fb4d_x, .fb4d_wdata,
                                             .ihdr(ihdr_r), .ref_slot(ref_slot_r), .ref_planes(ref_planes_r), .ref_dims(ref_dims_r), .ref_scales(ref_scales_r), .ref_fmt16(ref_cfg_r[0]), .ref_pk10(ref_cfg_r[1]), .cur_planes(cur_planes_r), .cur_fmt16(cur_cfg_r[0]), .cur_pk10(cur_cfg_r[1]), .frame_start, .mc_unsup, .mem_err,
-                                            .m_axi_araddr(m_rf_axi_araddr), .m_axi_arlen(m_rf_axi_arlen), .m_axi_arsize(m_rf_axi_arsize), .m_axi_arburst(m_rf_axi_arburst), .m_axi_arcache(m_rf_axi_arcache), .m_axi_arprot(m_rf_axi_arprot),
+                                            .m_axi_araddr(m_rf_axi_araddr), .m_axi_arlen(m_rf_axi_arlen), .m_axi_arsize(m_rf_axi_arsize), .m_axi_arburst(m_rf_axi_arburst), .m_axi_arcache(m_rf_axi_arcache),
                                             .m_axi_arvalid(m_rf_axi_arvalid), .m_axi_arready(m_rf_axi_arready), .m_axi_rdata(m_rf_axi_rdata), .m_axi_rresp(m_rf_axi_rresp), .m_axi_rlast(m_rf_axi_rlast), .m_axi_rvalid(m_rf_axi_rvalid), .m_axi_rready(m_rf_axi_rready),
-                                            .m_axi2_araddr(m_rf2_axi_araddr), .m_axi2_arlen(m_rf2_axi_arlen), .m_axi2_arsize(m_rf2_axi_arsize), .m_axi2_arburst(m_rf2_axi_arburst), .m_axi2_arcache(m_rf2_axi_arcache), .m_axi2_arprot(m_rf2_axi_arprot),
+                                            .m_axi2_araddr(m_rf2_axi_araddr), .m_axi2_arlen(m_rf2_axi_arlen), .m_axi2_arsize(m_rf2_axi_arsize), .m_axi2_arburst(m_rf2_axi_arburst), .m_axi2_arcache(m_rf2_axi_arcache),
                                             .m_axi2_arvalid(m_rf2_axi_arvalid), .m_axi2_arready(m_rf2_axi_arready), .m_axi2_rdata(m_rf2_axi_rdata), .m_axi2_rresp(m_rf2_axi_rresp), .m_axi2_rlast(m_rf2_axi_rlast), .m_axi2_rvalid(m_rf2_axi_rvalid), .m_axi2_rready(m_rf2_axi_rready));
 
     // ---- the streaming filter chain's side of the shared stores (the chain itself is instantiated after the frame sequencer)

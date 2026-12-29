@@ -46,10 +46,10 @@ reconstruction in raster order.
 
 **`tile_syntax.sv`** (682 lines, about 454 k an engine) is one engine. It walks the partition tree and holds the blocks below.
 
-- **`msac.sv`** (281 lines) is the arithmetic decoder of specification section 8.2. It has two stages, so it gives one
-  symbol every two clocks at most.
+- **`msac.sv`** (331 lines) is the arithmetic decoder of specification section 8.2. It has two stages, so it gives one
+  symbol every two clocks at most; a literal's bit, which has half the range and no row, takes one (K60-286).
 - **`cdf_store.sv`** (104) holds the adaptive probabilities. Its rows lie in three memories by width, for up to 2, 4 and 16
-  symbols (**`cdf_rows.sv`**, 66); the row's number says which. **`sym_seq.sv`** (123) does one symbol from
+  symbols (**`cdf_rows.sv`**, 66); the row's number says which. **`sym_seq.sv`** (136) does one symbol from
   start to end: read the row, ask `msac`, write the adapted row back.
 - **`blk_syntax.sv`** (2,003 lines, about 178 k) is the state machine for a block: modes, references, motion vectors,
   transform sizes and types.
@@ -57,7 +57,7 @@ reconstruction in raster order.
   probabilities by it.
 - **`mv_stack.sv`** (771) builds the list of motion vector candidates. It reads the neighbours from `mv_mem.sv` (139) and
   the previous frames' motion from `mf_band.sv` (113).
-- **`coef_rd.sv`** (591 lines, 110 k) reads the coefficients of a transform block. It stores only those that are not zero.
+- **`coef_rd.sv`** (635 lines, 110 k) reads the coefficients of a transform block. It stores only those that are not zero.
 - **`pal_syntax.sv`** (518) and `pal_ctx.sv` (55) read palettes and their index maps. `lr_syntax.sv` (353) reads the
   restoration units. `seg_band.sv` (32) holds the previous segmentation map.
 
@@ -142,7 +142,7 @@ More: [frame-state.md](frame-state.md).
   holds is printed by `tools/stream_features.py`. A new suite needs one of the two; set it at about half of what is there.
 - Cases a night has stopped reaching: `python tools/suite_counts.py <old worktree>/logs/nightly-<tag>.txt <new worktree>/logs/nightly-<tag>.txt`
   compares every counter two nights printed, suite by suite, and lists those at 0 now or under a tenth, with the suites that still
-  have them. To be run after a change that makes a block faster: what used to wait behind it may never fill again.
+  have them; first each counter once, with the number of suites. A reworded line is listed apart (`text`) and is no loss. To be run after a change that makes a block faster: what used to wait behind it may never fill again.
 - The netlist: `bin/gate.sh` replays recorded clocks through what Vivado made.
 - The card against dav1d: `fpga/u200/stream_to_video.sh`, or `tools/host/decode.py <stream> --ref <dav1d's .yuv>`.
 - Where the clocks go: the counters `PERF_SEL` / `PERF_VAL` (`tools/host/decode.py --perf-tiles`, `--perf-recon`), and

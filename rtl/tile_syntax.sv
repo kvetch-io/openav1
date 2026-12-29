@@ -45,12 +45,12 @@ module tile_syntax
     output logic              def_rq,
     input  logic [CDF_AW-1:0] def_row,
     input  logic [245:0]      def_q,
-    // cdf read-back (host, between tiles): a group of 64 bits of an adapted working row, two clocks after rb_en (cdf_pick)
+    // cdf read-back (host, between tiles): a group of 64 bits of an adapted working row, two clocks after rb_en (cdf_pick),
+    // on blk_half[63:0]: an engine that decodes is never read back, one that is read back has no block record (K60-277)
     input  logic              rb_en,
     input  logic [CDF_AW-1:0] rb_addr,
     input  logic [1:0]        rb_grp,
     input  logic              rb_tile,         // whose working store (TPE = 2: 1 is the second tile's; else 0)
-    output logic [63:0]       rb_data,
     // motion field band (spec 7.9 MotionFieldMvs): written by the projection engine, read by the MV stacks
     input  logic              mf_we,
     input  logic [MIW-2:0]    mf_wy8, mf_wx8,
@@ -78,8 +78,8 @@ module tile_syntax
     output logic              tx_done,
     output tx_rec_t           tx_rec,
     input  logic              tx_ack,
-    output logic              lr_done,
-    output lr_rec_t           lr_rec,
+    output logic              lr_v,            // restoration units' records, 8 bits a clock (lr_send, lr_merge)
+    output logic [7:0]        lr_d,
     // the coefficient store (coef_rd): a transform block's tx_rec.nnz entries, the blocks in record order
     input  logic              cq_pop,          // take the oldest entry: on cq_data in the next clock
     output logic [30:0]       cq_data,         // {position[9:0], value[20:0]}
@@ -129,15 +129,16 @@ module tile_syntax
     end
 
     // ------------------------------------------------------------------ shared decode resources
-    logic req_valid, req_ready, resp_valid;
+    logic req_valid, req_lit, req_ready, resp_valid;
     logic [1:0] req_kind; logic [3:0] req_n; logic [239:0] req_cdf; logic [5:0] req_cnt;
     logic [3:0] resp_sym; logic [239:0] resp_cdf; logic [5:0] resp_cnt;
     logic msac_init;
     msac #(.TPE(TPE)) u_msac (.clk, .rst, .in_data(m_data), .in_valid(m_valid), .in_ready(m_ready), .in_eos(m_eos), .init(msac_init), .swap(tile_swap), .cdf_update_en(!hdr.disable_cdf_update),
-                 .req_valid, .req_ready, .req_kind, .req_n, .req_cdf, .req_cnt,
+                 .req_valid, .req_ready, .req_kind, .req_lit, .req_n, .req_cdf, .req_cnt,
                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt, .past_end(err_pad));
 
     logic cdf_tile;
+    logic rb_v; logic [63:0] rb_q;                            // a group read back
     assign cdf_tile = (rb_en && !tile_busy) ? rb_tile : tile;
     logic rd_en, wb_we, wb_pre, cdf_init, cdf_busy; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, rd_raw, rd_alt, wb_data; logic rd_hit;
     cdf_store #(.TPE(TPE)) u_cdf (.clk, .rst, .def_rq, .def_row, .def_q, .init(cdf_init), .two, .busy(cdf_busy), .tile(cdf_tile),
@@ -146,30 +147,30 @@ module tile_syntax
     // two sequencer masters: 'c' = coef_rd, 'k' = control (partition FSM + blk_syntax)
     logic c_go, c_done, k_go, k_done, k_busy; logic [CDF_AW-1:0] c_addr, k_addr; logic [3:0] c_n, k_n, c_sym, k_sym; logic [1:0] c_kind, k_kind;
     logic [15:0] k_f; logic [245:0] k_row;
-    logic c_rd_en, k_rd_en, c_wb_we, k_wb_we, c_wb_pre, k_wb_pre, c_req_valid, k_req_valid;
+    logic c_rd_en, k_rd_en, c_wb_we, k_wb_we, c_wb_pre, k_wb_pre, c_req_valid, k_req_valid, c_req_lit;
     logic [CDF_AW-1:0] c_rd_addr, k_rd_addr, c_wb_addr, k_wb_addr, c_wb_pre_addr, k_wb_pre_addr;
     logic [245:0] c_wb_data, k_wb_data;
     logic [1:0] c_req_kind, k_req_kind; logic [3:0] c_req_n, k_req_n; logic [239:0] c_req_cdf, k_req_cdf; logic [5:0] c_req_cnt, k_req_cnt;
     logic sel_k, c_busy, c_req_raw, k_req_raw, req_raw;
     assign sel_k = k_busy || k_go;            // the CDF read, which goes out with the go. Control never issues while coef_rd has a symbol in flight (checked below)
-    // msac's side is chosen by k_busy alone (K60-221): control's sequencer asks msac only from S_REQ, where it is busy, and
+    // msac's side is chosen by k_busy alone (K60-221): control's sequencer (LIT = 0) asks msac only from S_REQ, where it is busy, and
     // coef_rd's has nothing in flight at a control go. With k_go in it every path into a go went on into msac: the chip's
     // slowest path (376 MHz, d4ed796)
 
-    sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
+    sym_seq #(.LIT(1'b1)) u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
                     .cdf_rd_en(c_rd_en), .cdf_rd_addr(c_rd_addr), .cdf_rd_data(rd_data), .cdf_rd_alt(rd_alt), .cdf_rd_hit(rd_hit),
                     .cdf_wb_we(c_wb_we), .cdf_wb_addr(c_wb_addr), .cdf_wb_data(c_wb_data), .cdf_wb_pre(c_wb_pre), .cdf_wb_pre_addr(c_wb_pre_addr),
-                    .req_valid(c_req_valid), .req_ready(req_ready && !k_busy), .req_kind(c_req_kind), .req_n(c_req_n), .req_cdf(c_req_cdf), .req_cnt(c_req_cnt), .req_raw(c_req_raw),
+                    .req_valid(c_req_valid), .req_lit(c_req_lit), .req_ready(req_ready && !k_busy), .req_kind(c_req_kind), .req_n(c_req_n), .req_cdf(c_req_cdf), .req_cnt(c_req_cnt), .req_raw(c_req_raw),
                     .resp_valid(resp_valid && !k_busy), .resp_sym, .resp_cdf, .resp_cnt);
     sym_seq u_sq_k (.clk, .rst, .go(k_go), .addr(k_addr), .n(k_n), .kind(k_kind), .f_in(k_f), .row_out(k_row), .busy(k_busy), .done(k_done), .sym(k_sym),
                     .cdf_rd_en(k_rd_en), .cdf_rd_addr(k_rd_addr), .cdf_rd_data(rd_data), .cdf_rd_alt(rd_alt), .cdf_rd_hit(rd_hit),
                     .cdf_wb_we(k_wb_we), .cdf_wb_addr(k_wb_addr), .cdf_wb_data(k_wb_data), .cdf_wb_pre(k_wb_pre), .cdf_wb_pre_addr(k_wb_pre_addr),
-                    .req_valid(k_req_valid), .req_ready(req_ready && k_busy), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt), .req_raw(k_req_raw),
+                    .req_valid(k_req_valid), .req_lit(), .req_ready(req_ready && k_busy), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt), .req_raw(k_req_raw),
                     // k_busy, not sel_k: the sequencer looks at resp_valid only with a symbol in flight (S_RESP), where
                     // the two are the same; with sel_k its done would depend on its own go, and a requester that asks
                     // for the next symbol in the clock of a done (pal_syntax pix_fast, K60-211) closes that into a loop
                     .resp_valid(resp_valid && k_busy), .resp_sym, .resp_cdf, .resp_cnt);
-    cdf_pick u_pick (.clk, .en(rb_en && !tile_busy), .addr(rb_addr), .grp(rb_grp), .row(rd_data), .q(rb_data));
+    cdf_pick u_pick (.clk, .en(rb_en && !tile_busy), .addr(rb_addr), .grp(rb_grp), .row(rd_data), .q(rb_q), .qv(rb_v));
     always_comb begin
         rd_en   = sel_k ? k_rd_en   : c_rd_en;
         rd_addr = sel_k ? k_rd_addr : c_rd_addr;
@@ -181,6 +182,7 @@ module tile_syntax
         wb_pre  = k_wb_pre | c_wb_pre;
         wb_pre_addr = k_wb_pre ? k_wb_pre_addr : c_wb_pre_addr;
         req_valid = k_busy ? k_req_valid : c_req_valid;
+        req_lit   = !k_busy && c_req_lit;
         req_kind  = k_busy ? k_req_kind  : c_req_kind;
         req_n     = k_busy ? k_req_n     : c_req_n;
         // the memory's word comes last of all, straight into msac's compare: the chip's longest path starts there
@@ -239,13 +241,13 @@ module tile_syntax
     logic sb_start;
     logic bq_go; logic [CDF_AW-1:0] bq_addr; logic [3:0] bq_n; logic [1:0] bq_kind;
     // motion info of the frame (intra block copy)
-    logic mvm_we, mvm_busy, mvr_written; logic [MIW-1:0] mvm_r, mvm_c, mvr_row, mvr_col; logic [5:0] mvm_bw4, mvm_bh4; mv_ent_t mvm_data, mvr_ent;
+    logic mvm_we, mvm_busy, mvr_written; logic mvr_rd; logic [MIW-1:0] mvm_r, mvm_c, mvr_row, mvr_col; logic [5:0] mvm_bw4, mvm_bh4; mv_ent_t mvm_data, mvr_ent;
     // declared ahead of their first use: Vivado makes an implicit 1-bit net of an identifier used before its declaration
     logic [MIW-1:0] sb_r, sb_c;
     logic [5:0]  sb4;                          // 16 or 32
     mv_mem #(.ML2C(ML2C)) u_mvm (.clk, .rst, .sb128(hdr.sb128), .sb_new(sb_start), .sb_r, .sb_c, .we(mvm_we), .w_r(mvm_r), .w_c(mvm_c), .w_bw4(mvm_bw4), .w_bh4(mvm_bh4),
                                               .w_data(mvm_data), .busy(mvm_busy),
-                                              .rd_row(mvr_row), .rd_col(mvr_col), .rd_ent(mvr_ent), .rd_written(mvr_written));
+                                              .rd(mvr_rd), .rd_row(mvr_row), .rd_col(mvr_col), .rd_ent(mvr_ent), .rd_written(mvr_written));
     logic mf_re; logic [2:0] mf_ref; logic [MIW-2:0] mf_y8, mf_x8; logic mf_valid; logic signed [15:0] mf_row, mf_col;
     logic [MIW-1:0] sp_row; logic [MIW-5:0] sp_wc; logic [47:0] sp_data;
     // the motion field (temporal MV candidates) and the previous segment ids (inter frames)
@@ -261,7 +263,13 @@ module tile_syntax
     // behind blk_info (a block has a transform record, posted from S_RES_TX or later, and starts in S_IDLE; 20 is the least
     // seen), so the second half always has its clock and the register stands still for it.
     blk_rec_t blk_rec;
-    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : BREC_H'(blk_rec[BREC_W-BREC_H-1:0]);
+`ifdef HELD_JUNK
+    logic h2; logic [BREC_H-1:0] junk;                       // nothing is taken from blk_half but in a record's two clocks and a group's one
+    always_ff @(posedge clk) begin h2 <= blk_info; for (int i = 0; i < BREC_H; i++) junk[i] <= 1'($urandom); end
+    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : rb_v ? BREC_H'(rb_q) : h2 ? BREC_H'(blk_rec[BREC_W-BREC_H-1:0]) : junk;
+`else
+    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : rb_v ? BREC_H'(rb_q) : BREC_H'(blk_rec[BREC_W-BREC_H-1:0]);
+`endif
     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
                       .blk_info, .blk_done, .blk_rec, .err_ibc, .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
@@ -272,7 +280,7 @@ module tile_syntax
                       .seg_ul, .seg_u, .seg_l, .ctx_we, .w_ymode, .w_skip, .w_seg, .w_txsz, .w_is_inter, .w_vartx, .w_txsz_col, .w_txsz_row,
                       .tx_req, .tx_plane, .tx_x4, .tx_y4, .tx_sz_o(tx_sz), .tx_bsize, .tx_valid, .az_ctx, .dcs_ctx, .tx_we, .w_cul, .w_dccat, .rbc_we,
                       .cf_tx, .cf_ptype, .cf_start_a, .cf_az_ctx, .cf_done_a, .cf_all_zero, .cf_start_b, .cf_tx_type, .cf_dcs_ctx, .cf_done_b, .cf_nnz, .cf_room, .cf_wait(cq_wait), .cf_cul, .cf_dccat,
-                      .mvm_we, .mvm_r, .mvm_c, .mvm_bw4, .mvm_bh4, .mvm_data, .mvm_busy, .mvr_row, .mvr_col, .mvr_ent, .mvr_written,
+                      .mvm_we, .mvm_r, .mvm_c, .mvm_bw4, .mvm_bh4, .mvm_data, .mvm_busy, .mvr_rd, .mvr_row, .mvr_col, .mvr_ent, .mvr_written,
                       .mf_re, .mf_ref, .mf_y8, .mf_x8, .mf_valid, .mf_row, .mf_col, .sp_row, .sp_wc, .sp_data);
 
     // ------------------------------------------------------------------ partition / superblock FSM
@@ -347,9 +355,11 @@ module tile_syntax
 
     // loop-restoration unit syntax at superblock start
     logic lr_start, lr_fin, lr_active;
+    logic lr_done, lr_hold; lr_rec_t lr_rec;                 // a unit's record, whole
     logic lq_go; logic [CDF_AW-1:0] lq_addr; logic [3:0] lq_n; logic [1:0] lq_kind;
     lr_syntax #(.TPE(TPE)) u_lr (.clk, .rst, .hdr(ht), .tile_start(tile_start || tile_first), .tile_swap, .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
-                    .lr_done, .lr_rec, .sq_go(lq_go), .sq_addr(lq_addr), .sq_n(lq_n), .sq_kind(lq_kind), .sq_done(k_done), .sq_sym(k_sym));
+                    .lr_done, .lr_rec, .hold(lr_hold), .sq_go(lq_go), .sq_addr(lq_addr), .sq_n(lq_n), .sq_kind(lq_kind), .sq_done(k_done), .sq_sym(k_sym));
+    lr_send u_lrs (.clk, .rst, .v(lr_done), .rec(lr_rec), .hold(lr_hold), .lr_v, .lr_d);
 
     // control sequencer mux: blk_syntax when a block is active, lr_syntax at superblock start, else the partition FSM
     logic pq_go; logic [CDF_AW-1:0] pq_addr; logic [3:0] pq_n; logic [1:0] pq_kind;
@@ -450,7 +460,7 @@ module tile_syntax
         if (!rst && k_go && !k_busy && c_busy && !c_done) $fatal(1, "tile_syntax %m: a control symbol while coef_rd has one in flight");
     // a switch finds no symbol, write-back or block under way (what cdf_store and msac rest on)
     always_ff @(posedge clk)
-        if (!rst && tile_swap && (k_busy || k_go || c_go || req_valid || wb_pre || wb_we || blk_active || lr_active))
+        if (!rst && tile_swap && (k_busy || k_go || c_go || req_valid || req_lit || wb_pre || wb_we || blk_active || lr_active))
             $fatal(1, "tile_syntax %m: a tile switch with a symbol or a block under way");
     // Work that goes on in the background and what must not meet it (K60-231: the walk, the queries and a block's end overlap
     // what used to be behind them). Each line is an order that the code rests on without waiting for it, or a wait that a
@@ -490,10 +500,24 @@ module tile_syntax
         if (!rst && blk_info && tx_done) $fatal(1, "tile_syntax %m: a block record beside the transform record of the block before");
     end
     logic ck_h;                                              // the clock of the record's second half
+    // Two block records are at least four clocks apart: read in blk_syntax's states, not proven. The least seen in every run is printed, as
+    // evidence for sending the record in quarters some day (docs/chip-engine-wires.md, K60-277).
+    int rg_n, rg, rg_min;                                    // records, clocks since the last one, the least there were
+    initial begin rg_n = 0; rg = 1 << 20; rg_min = 1 << 20; end
+    always @(posedge clk)
+        if (rst) rg <= 1 << 20;
+        else if (blk_info) begin
+            rg_n <= rg_n + 1; rg <= 1; if (rg < rg_min) rg_min <= rg;
+            if (rg < 4) $fatal(1, "tile_syntax %m: two block records %0d clocks apart", rg);
+        end else if (rg < 1 << 20) rg <= rg + 1;
+    final if (rg_n > 1) $display("[recgap] %m: %0d block records, at least %0d clocks from one to the next", rg_n, rg_min);
     always_ff @(posedge clk) begin
         ck_h <= !rst && blk_info;
         if (!rst && ck_h && (blk_info || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a block record changed between its halves");
+        if (!rst && rb_v && (blk_info || ck_h)) $fatal(1, "tile_syntax %m: a CDF group read back in the clock of a block record");
     end
+    always_ff @(posedge clk)
+        if (!rst && (lr_v || lr_hold) && (blk_info || tile_done || tile_start)) $fatal(1, "tile_syntax %m: a restoration unit's record is still being sent at a block record, a tile's start or its end");
     initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_syntax: TPE %0d: 1 or 2", TPE);
 `endif
 
@@ -639,10 +663,10 @@ module tile_syntax
     logic        padp_c, padp_k, padp_prev, padp_now, p_acc, p_own;
     logic [31:0] pgap, pgap_now;
     always_comb begin
-        p_acc     = req_valid && req_ready;
-        pcls_now  = k_req_valid ? pcls_k : pcls_c;
+        p_acc     = (req_valid || req_lit) && req_ready;
+        pcls_now  = k_req_valid ? pcls_k : u_sq_c.lit_now ? u_coef.prof_cls : pcls_c;
         paddr_now = k_req_valid ? paddr_k : paddr_c;
-        padp_now  = k_req_valid ? padp_k : padp_c;
+        padp_now  = k_req_valid ? padp_k : padp_c && !u_sq_c.lit_now;
         if (st == T_INIT) pclk = 4'd1;
         else if (st == T_DONE) pclk = 4'd9;
         else if (st == T_SB && sb_hold) pclk = 4'd2;

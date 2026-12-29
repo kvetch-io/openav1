@@ -83,7 +83,7 @@ async def mv_mem_vs_frame(dut):
     ev = {k: 0 for k in ("blocks", "reads", "far reads", "unwritten", "reads while a fill runs", "fill of a superblock's last block runs into the next",
                          "the same over a change of tile", "the same over the end of a superblock row", "top-left at a superblock's left edge",
                          "unwritten top-right after such a fill")}
-    for s in ("rst", "sb_new", "we", "sb128", "sb_r", "sb_c", "w_r", "w_c", "w_bw4", "w_bh4", "w_data", "rd_row", "rd_col"):
+    for s in ("rst", "sb_new", "we", "sb128", "sb_r", "sb_c", "w_r", "w_c", "w_bw4", "w_bh4", "w_data", "rd", "rd_row", "rd_col"):
         getattr(dut, s).value = 0
     st = dict(left=0)                                            # the fill's clocks to go
     at = [0, 0]                                                  # where in the largest picture the walk's row 0, column 0 lies
@@ -94,6 +94,7 @@ async def mv_mem_vs_frame(dut):
         if we is not None:
             dut.w_r.value, dut.w_c.value, dut.w_bw4.value, dut.w_bh4.value, dut.w_data.value = we[0] + at[0], we[1] + at[1], *we[2:]
         dut.rd_row.value, dut.rd_col.value = (rd[0] + at[0], rd[1] + at[1]) if rd else (rng.randrange(0, 1 << 13), rng.randrange(0, 1 << 13))
+        dut.rd.value = int(rd is not None)                       # without it the answer is junk (rtl/mv_mem.sv), and nothing here looks at it
         pipe.append(rd)
         st["left"] = st["left"] - 1 if st["left"] else (we[2] * we[3] if we is not None else st["left"])
         await RisingEdge(dut.clk)

@@ -58,8 +58,8 @@ clock at which no picture is late.
 - Each figure is the worst stream at that buffer. Within 40 Mbit/s that is Tango (36.1 Mbit/s) without a buffer and with 4, and
   MINECRAFT (screen content, 39.8 Mbit/s) with 8.
 - Corrected on 2026-12-28: 177 and 204 MHz stood here with 4 pictures. They spread hidden frames evenly over the shown ones; the hidden
-  frames of a clip's first group are all decoded before its second picture. The version of 2026-12-28 (7ef2451) needs **242 MHz**
-  within 40 Mbit/s and 263 MHz over all, and reaches 437 MHz. Rule and table: [4k60-budget.md](4k60-budget.md).
+  frames of a clip's first group are all decoded before its second picture. The version of 2026-12-28 (717674e) needs **238 MHz**
+  within 40 Mbit/s and 263 MHz over all, and reaches 446 MHz. Rule and table: [4k60-budget.md](4k60-budget.md).
 - The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1 at 2160p. All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
 - 4 pictures is a working assumption, not a rule of the standard.
@@ -142,6 +142,23 @@ pictures were compared in a separate pass, all identical to dav1d's.
 
 This includes the host software and PCIe. It is not real time for 60 fps video. Source:
 `~/measure4k/clips4k_u250-k8b29m90-32dbc94.txt` on the build machine.
+
+## Secure and non-secure accesses
+
+All five AXI address channels of `dec_host` (`m_axi` read and write, `m_rf_axi` read and write, `m_rf2_axi` read) carry the same constant on `ARPROT` / `AWPROT`,
+the parameter `AXI_PROT`, by default `3'b010`: bit 0 = 0 unprivileged, **bit 1 = 1 non-secure**, bit 2 = 0 data. Until 2026-12-28 it was `3'b000`, a secure access:
+behind a firewall that goes by this bit (TrustZone) the decoder would have passed for a trusted master. No module inside `dec_host` has the signal.
+
+What the surroundings do with it, by reading:
+
+- **Card.** Nothing looks at it. The SmartConnect in front of the memory hands it on and is generated with `C_SEG_SECURE_READ_ARRAY` and
+  `C_SEG_SECURE_WRITE_ARRAY` 0, so it refuses no access for it. `rf_ddr_bridge` hands on `AWPROT` of the SmartConnect's writes, gives its own `3'b000` with the
+  picture flush's writes and reads no `ARPROT`. The DDR4 controller has the inputs `awprot` and `arprot` and uses neither.
+- **Memory twin** (`tools/memtwin`): ties it to 0 or leaves it open.
+- **Simulation** (`tb/axi_mem.py`): compares it with `3'b010` on every burst of every port of `dec_host`; another value is an AXI error, and the suite fails.
+- **Chip.** There is no integration of the decoder into a system yet, so nothing there reads it. Where one has a firewall, the decoder's memory must be open to
+  non-secure masters, or `AXI_PROT` is set to `3'b000` for a decoder that works on secure memory only. The bit says how the decoder presents itself. It
+  protects nothing by itself: the host still chooses every address, and registers can be read back ([bitstream-reader.md](bitstream-reader.md), section 3).
 
 ## Open
 

@@ -325,10 +325,11 @@ async def monitor_syms(dut, log):
         await ReadOnly()
         if int(dut.resp_valid.value) and pend:
             log.append(pend.pop(0) + (int(dut.resp_sym.value), int(dut.resp_rng.value)))
-        if int(dut.req_valid.value) and int(dut.req_ready.value):
+        if (int(dut.req_valid.value) or int(dut.req_lit.value)) and int(dut.req_ready.value):
             k = int(dut.sel_k.value)
             addr = int(dut.u_sq_k.l_addr.value) if k else int(dut.u_sq_c.l_addr.value)
-            pend.append(("k" if k else "c", addr, int(dut.req_n.value), int(dut.req_kind.value)))
+            kind = 2 if int(dut.req_lit.value) else int(dut.req_kind.value)               # an equiprobable bool has no row, and goes out before the sequencer's registers know it
+            pend.append(("k" if k else "c", 0 if kind == 2 else addr, 1 if kind == 2 else int(dut.req_n.value), kind))
 
 
 async def monitor_tile_syms(dut, logs):
@@ -337,14 +338,15 @@ async def monitor_tile_syms(dut, logs):
     while True:
         await RisingEdge(dut.clk)
         await ReadOnly()
-        if int(dut.u_msac.resp_wb_valid.value):
-            t, rec = pend.pop(0)
-            logs[t].append(rec + (int(dut.u_msac.resp_rng.value),))
         if int(dut.resp_valid.value):
             pend[-1] = (pend[-1][0], pend[-1][1] + (int(dut.resp_sym.value),))
-        if int(dut.req_valid.value) and int(dut.req_ready.value):
+        if int(dut.u_msac.resp_wb_valid.value):          # with the symbol for an equiprobable bool, a clock later for the others
+            t, rec = pend.pop(0)
+            logs[t].append(rec + (int(dut.u_msac.resp_rng.value),))
+        if (int(dut.req_valid.value) or int(dut.req_lit.value)) and int(dut.req_ready.value):
             sq = dut.u_sq_k if int(dut.sel_k.value) else dut.u_sq_c
-            pend.append((int(dut.tile.value), (int(sq.l_addr.value), int(dut.req_n.value), int(dut.req_kind.value))))
+            kind = 2 if int(dut.req_lit.value) else int(dut.req_kind.value)
+            pend.append((int(dut.tile.value), (0, 1, 2) if kind == 2 else (int(sq.l_addr.value), int(dut.req_n.value), kind)))
 
 
 async def monitor_nb(dut, log):
@@ -737,9 +739,32 @@ async def tile_vs_model(dut):
     dut._log.info(f"OK: {stats}")
 
 
+class LrWire:
+    """A restoration unit's record from its bytes, as rtl/lr_send.sv describes them: the bench's own reading of the wires."""
+    def __init__(self):
+        self.got = []
+
+    def clock(self, v, d):
+        """The whole record (lr_rec_t's bits) in the clock of its last byte, else None."""
+        if not v:
+            return None
+        self.got.append(d)
+        kind = self.got[0] >> 6
+        if len(self.got) < {1: 8, 2: 6}.get(kind, 3):
+            return None
+        w = int.from_bytes(bytes(self.got + [0] * (8 - len(self.got))), "big"); self.got = []
+        pos = w >> 42                                        # {lr_type 2, plane 2, unit_row 9, unit_col 9}
+        f = dict(plane=pos >> 18 & 3, unit_row=pos >> 9 & 511, unit_col=pos & 511, lr_type=kind, wiener=0, sgr_set=0, xqd=0)
+        if kind == 1:
+            f["wiener"] = w & (1 << 42) - 1
+        elif kind == 2:
+            f["sgr_set"], f["xqd"] = w >> 38 & 15, w >> 22 & 0xFFFF
+        return pack(LR_FIELDS, f)
+
+
 async def read_rows(dut):
     """Every row of a working CDF store through the read-back port (dec_top's lane rb_sel, or tile_syntax's rb_tile), a group
-    asked for every clock, each on rb_data two clocks after its request."""
+    asked for every clock, each on rb_data (tile_syntax: blk_half's lower 64 bits) two clocks after its request."""
     asks = [(i, g) for i in range(M.ROWS) for g, _ in M.row_groups(i, 0)]
     got = [[] for _ in range(M.ROWS)]
     await RisingEdge(dut.clk)
@@ -750,7 +775,7 @@ async def read_rows(dut):
             dut.rb_addr.value, dut.rb_grp.value = M.RTL_ROW[asks[n][0]], asks[n][1]
         await ReadOnly()
         if n >= 2:
-            got[asks[n - 2][0]].append(int(dut.rb_data.value))
+            got[asks[n - 2][0]].append(int(dut.rb_data.value) if hasattr(dut, "rb_data") else int(dut.blk_half.value) & (1 << 64) - 1)
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
     return [M.row_of_groups(i, g) for i, g in enumerate(got)]
@@ -823,10 +848,20 @@ def own_clocks(dut):
 
 
 async def watch_blocks(dut, tile_of, seen):
+    """The block records at each block's end (compared with the model by the caller), and that the wires carry the same: blk_half's two clocks."""
+    hi, sent, ended, bh = None, 0, 0, len(dut.blk_half)
     while True:
         await RisingEdge(dut.clk)
         await ReadOnly()
+        if hi is not None:
+            rec = int(dut.blk_rec.value); low = len(dut.blk_rec) - bh
+            wire = hi << low | int(dut.blk_half.value) & (1 << low) - 1
+            assert wire == rec, f"block record {sent}: on the wires {wire:x}, in the engine {rec:x}"
+            sent += 1
+        hi = int(dut.blk_half.value) if int(dut.blk_info.value) else None
         if int(dut.blk_done.value):
+            ended += 1
+            assert sent == ended, f"{ended} blocks have ended, {sent} records have been on the wires"
             seen.append((tile_of(), int(dut.blk_rec.value)))
 
 
@@ -962,6 +997,7 @@ async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
             blk_i = 0
             tx_i = 0
             lr_i = 0
+            lr_wire = LrWire()
             cq_popped = 0
             own0 = own_clocks(dut)
             cycles = 0
@@ -1091,9 +1127,10 @@ async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
                     # inter blocks over 64 samples with a residual: the only ones with several max-tx units in the transform-size walk
                     if m.get("inter") and not m["skip"] and max(T.Block_Width[m["size"]], T.Block_Height[m["size"]]) > 64:
                         stats["wide_inter"] = stats.get("wide_inter", 0) + 1
-                if int(dut.lr_done.value):
+                lr_bits = lr_wire.clock(int(dut.lr_v.value), int(dut.lr_d.value))
+                if lr_bits is not None:
                     idle = 0
-                    got = unpack(LR_FIELDS, int(dut.lr_rec.value))
+                    got = unpack(LR_FIELDS, lr_bits)
                     assert lr_i < len(dec.lr_recs), f"{tag0}: RTL produced extra LR unit {got}"
                     m = dec.lr_recs[lr_i]
                     gw = [[to_signed((got["wiener"] >> (7 * (3 * p + j))) & 0x7F, 7) for j in range(3)] for p in range(2)]
@@ -1102,7 +1139,7 @@ async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
                     bad = {k: (g[k], m[k]) for k in m if g[k] != m[k]}
                     assert not bad, f"{tag0} LR unit {lr_i}: mismatches (rtl, model) {bad}"
                     if raw is not None:
-                        raw[tile_of()].append(("lr", int(dut.lr_rec.value)))
+                        raw[tile_of()].append(("lr", lr_bits))
                     lr_i += 1
                     stats["lrunits"] += 1
                 if DBG_TX is not None and DBG_TX - 18 <= tx_i <= DBG_TX:

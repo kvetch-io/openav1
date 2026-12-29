@@ -93,7 +93,6 @@ module mc_lane
     output logic [2:0]    m_axi_arsize,
     output logic [1:0]    m_axi_arburst,
     output logic [3:0]    m_axi_arcache,
-    output logic [2:0]    m_axi_arprot,
     output logic          m_axi_arvalid,
     input  logic          m_axi_arready,
     input  logic [511:0]  m_axi_rdata,
@@ -235,7 +234,7 @@ module mc_lane
         .req_valid((sq_n != '0) && !pq_full), .req_ready(rf_req_ready), .req_lst(sh_.lst), .req_fmt16(sh_.fmt16), .req_pk10(sh_.pk10), .req_base(sh_.base), .req_stride(sh_.stride),
         .req_lastx(sh_.lastx), .req_lasty(sh_.lasty), .req_x0(sh_.x0), .req_y0(sh_.y0), .req_w(sh_.w), .req_h(sh_.h), .req_r_lo(sh_.r_lo), .req_r_hi(sh_.r_hi), .req_trim_x(sh_.trim[0]), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(h_chase), .chase_seq(h_seq),
         .buf_busy, .done(rf_done), .err, .perf_flags(rf_pf),
-        .m_axi_araddr, .m_axi_arlen, .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid, .m_axi_arready,
+        .m_axi_araddr, .m_axi_arlen, .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arvalid, .m_axi_arready,
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid, .m_axi_rready,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq));
     logic unused_wide; logic [1:0] unused_n; logic [16*PW-1:0] unused_pix16;   // the wide output is for recon_top's own lane (K60-175)

@@ -5,7 +5,8 @@
 //   frame uses super-resolution): line segments column by column, wr_last on a column's last line, the tag
 //   {boundary k modulo 4, line 0 .. 3}. The store counts the segment columns from band_start.
 //   Read: boundary bl_k at 4x4 column bl_col, the first column of a segment of 8 samples (4 in a horizontally
-//   subsampled plane); one clock later the lines B - 2, B - 1, B, B + 1 of the segment, line i at bits i * 8 PW.
+//   subsampled plane) in a clock with bl_re; in the next clock, and only there, the lines B - 2, B - 1, B, B + 1 of the segment, line i at
+//   bits i * 8 PW.
 // Four boundaries are kept (bl_k modulo 4). In a band of 128 lines restoration reads boundaries k and k + 1 while the
 // deblock stage of the same band writes into k, k + 1 and k + 2 (the two lines above k + 2 are final by then), so
 // three are alive at once; the deblock stage must not be a band ahead of restoration's reads.
@@ -28,6 +29,7 @@ module lr_bstore
     input  logic [8*PW-1:0]     wr_line,
     input  logic [8:0]      wr_tag,
     input  logic            wr_last,
+    input  logic            bl_re,
     input  logic [SBW:0]    bl_k,
     input  logic [CW-1:0]   bl_col,
     output logic [32*PW-1:0]    bl_rd
@@ -46,7 +48,10 @@ module lr_bstore
         logic [LW-1:0] q;
         always_ff @(posedge clk) begin
             if (wr_valid && wr_tag[1:0] == 2'(l)) mem[{wr_tag[3:2], w_seg[CW-2:0]}] <= wr_line[LW-1:0];
-            q <= mem[{bl_k[1:0], r_seg}];
+            if (bl_re) q <= mem[{bl_k[1:0], r_seg}];
+`ifndef SYNTHESIS
+            else q <= ~q;                      // an answer nobody asked for is wrong in every bit
+`endif
         end
         assign bl_rd[8*PW * l +: 8*PW] = (8*PW)'(q);
     end endgenerate

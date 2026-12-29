@@ -194,6 +194,7 @@ compares each context in the first clock it is announced. The look-ahead in a bl
 
 - **The arithmetic decoder's two clocks a symbol** are what is left of coefficients, palette indices and most mode
   symbols; `S_RFS_W` is at that floor. Only a second symbol a clock pair (docs/entropy-floor.md) goes below it.
+  Since K60-286 `coef_rd`'s literal bits do, at one clock each; palette and block syntax still take two (docs/worst-frames.md).
 - The wait for the MV stack that is left (S_MVS, S_MVS_W, S_DRL_IT, S_AMV): 13 / 9 / 3 %, of which part
   is the scans and the sort.
 - `S_SKM` and `S_VTX_NODE`, a clock a block (`S_VTX_NODE`: a maximal transform unit): 1 / 0.8 / 0.3 % each.

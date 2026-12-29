@@ -51,6 +51,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [tile-engine-loop.md](tile-engine-loop.md) | the tile engine's idle clocks, two rounds | record, newest of the syntax notes |
 | [block-syntax-clocks.md](block-syntax-clocks.md) | the block state machine's clocks | record; continued in tile-engine-loop.md |
 | [mv-stack-clocks.md](mv-stack-clocks.md) | what a motion vector candidate list costs | record; continued in tile-engine-loop.md |
+| [worst-frames.md](worst-frames.md) | the frames over 5.5 M clocks, their levers, and the engine lever being built | 2026-12-28, batch 34; gains modelled unless marked measured |
 | [entropy-floor.md](entropy-floor.md) | what bounds the syntax side | record of 2026-12-06; the bounds are still used, the clocks are old |
 | [mc-floor.md](mc-floor.md) | what bounds inter prediction | record of 2026-12-05, one section newer |
 | [batch8-ranking.md](batch8-ranking.md) | what limited two clips on 2026-12-04 | history; superseded by 4k60-budget.md |

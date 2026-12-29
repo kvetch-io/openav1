@@ -107,7 +107,6 @@ module ref_fetch
     output logic [2:0]    m_axi_arsize,
     output logic [1:0]    m_axi_arburst,
     output logic [3:0]    m_axi_arcache,
-    output logic [2:0]    m_axi_arprot,
     output logic          m_axi_arvalid,
     input  logic          m_axi_arready,
     input  logic [511:0]  m_axi_rdata,          // 64 bytes a beat (2026-11-22: the DDR4 controller's own width; 8 bytes a beat set the fetch's pace)
@@ -250,7 +249,6 @@ module ref_fetch
                           : 16'((16'(row_a[5:0]) + q_nbytes + 16'd63) >> 6);
     assign m_axi_arburst = 2'b01;                         // INCR
     assign m_axi_arcache = 4'b0011;
-    assign m_axi_arprot  = 3'b000;
     assign m_axi_araddr  = cur_addr;
     assign m_axi_arvalid = (ast == A_AR);
     assign m_axi_rready  = 1'b1;                          // every response belongs to a row that owns a line buffer
@@ -470,7 +468,7 @@ module ref_fetch
     end
 
     // The ring keeps a row as it arrived: beat b of the row in slot s is word s of memory b (512 bits, distributed RAM:
-    // 16 words deep, read without a clock by the writer's slot), and the samples are cut from the beats on the way out
+    // 16 words deep, read when the writer takes a row, the beats the row has, and held until the next one: K60-273), and the samples are cut from the beats on the way out
     // (row_w). Until 2026-11-30 every slot was 2,304 flip-flops with the format applied on the way in: 36,864
     // flip-flops and a 16:1 select of 2,304 bits a fetcher, two fetchers a reconstruction stage (K60-134), and write
     // enables with 11 ns of wire to them (u200-k4fl90-4045218 missed 90 MHz there, K60-102; congestion census of
@@ -491,7 +489,16 @@ module ref_fetch
             wa_q <= slot_rx;
         end
         always_ff @(posedge clk) if (we_q) mem[wa_q] <= rd_q;
-        assign row_raw[gb*512 +: 512] = mem[slot_wr];
+        logic         rd_en;                              // (the row is all in the memory by then: rows_ready follows its last beat's write)
+        logic [511:0] rd_r;
+        assign rd_en = wr_take && row_beats[slot_tk] > 16'(gb);
+        always_ff @(posedge clk) begin
+            if (rd_en) rd_r <= mem[slot_tk];
+`ifndef SYNTHESIS
+            else if (wr_take || wr_last) rd_r <= ~rd_r;   // a beat the row does not have, or no row: wrong in every bit
+`endif
+        end
+        assign row_raw[gb*512 +: 512] = rd_r;
     end
 
     // ---- writer: the patch words of each completed row, in row order ----

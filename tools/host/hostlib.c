@@ -1,6 +1,6 @@
 // Bulk register traffic for the host driver (tools/host/decode.py): the per-access cost from Python
 // through a device mapping is ~7 us, from here ~0.1 us, and a frame is tens of thousands of accesses (1269 CDF default
-// rows x 9 words, the picture). Built as a shared object (tools/host/build_hostlib.sh) and
+// rows x 9 words). Built as a shared object (tools/host/build_hostlib.sh) and
 // called through ctypes; the Python HostDecoder keeps the protocol, this only moves words. Every access is one
 // aligned 32-bit volatile load or store on a device mapping.
 #include <fcntl.h>
@@ -8,11 +8,6 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
-
-#define R_HADDR  0x024
-#define R_HDATA  0x028
-#define R_HDATA2 0x030
-#define R_HDATA4 0x034
 
 static volatile uint32_t *regs;
 
@@ -48,36 +43,4 @@ uint32_t hl_poll(uint32_t a, uint32_t mask, uint32_t val, double timeout_s) {
         if ((v & mask) == val) return v;
         if (now() - t0 > timeout_s) return 0xFFFFFFFFu;
     }
-}
-
-static int set_haddr(uint32_t a) {
-    wr(R_HADDR, a);
-    for (int i = 0; i < 1000; i++) if (rd(R_HADDR) == a) return 0;    // the read can overtake the posted write
-    return -1;
-}
-
-// one plane, W x H samples from (0, y0), packed reads (HDATA4 for 8-bit pictures, HDATA2 otherwise), the odd
-// tail sample by sample. Returns 0, or -1 when HADDR never read back.
-int hl_read_plane(int plane, int W, int H, int bd8, uint16_t *out) {
-    for (int y = 0; y < H; y++) {
-        uint16_t *row = out + (long)y * W;
-        int x = 0;
-        if (set_haddr((uint32_t)plane << 28 | (uint32_t)y << 14)) return -1;
-        if (bd8) {
-            for (; x + 4 <= W; x += 4) {
-                uint32_t v = rd(R_HDATA4);
-                row[x] = v & 0xFF; row[x + 1] = v >> 8 & 0xFF; row[x + 2] = v >> 16 & 0xFF; row[x + 3] = v >> 24;
-            }
-        } else {
-            for (; x + 2 <= W; x += 2) {
-                uint32_t v = rd(R_HDATA2);
-                row[x] = v & 0xFFF; row[x + 1] = v >> 16 & 0xFFF;
-            }
-        }
-        for (; x < W; x++) {
-            if (set_haddr((uint32_t)plane << 28 | (uint32_t)y << 14 | (uint32_t)x)) return -1;
-            row[x] = rd(R_HDATA) & 0xFFF;
-        }
-    }
-    return 0;
 }

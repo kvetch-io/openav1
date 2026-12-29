@@ -133,7 +133,7 @@ module tile_engines
     endfunction
     // ---------------------------------------------------------------- the engines and their queues
     hdr_t        hdr_e [TE];
-    logic [TE-1:0] e_busy, e_done, e_pad, e_golomb, e_ibc, e_blk_done, e_tx_done, e_tx_ack, e_pal_hold, e_blk_ack, e_lr_done;
+    logic [TE-1:0] e_busy, e_done, e_pad, e_golomb, e_ibc, e_blk_done, e_tx_done, e_tx_ack, e_pal_hold, e_blk_ack, e_lr_v;
     logic [TE-1:0] e_sb_start, e_blk_info;
     logic [MIW-1:0] e_sb_r [TE], e_sb_c [TE];
     logic [TE-1:0] e_sb_hold;
@@ -143,13 +143,12 @@ module tile_engines
     blk_rec_t    e_blk_rec [TE];                              // the engines' whole records, for the benches and the checks
 `endif
     tx_rec_t     e_tx_rec [TE];
-    lr_rec_t     e_lr_rec [TE];
+    logic [7:0]  e_lr_d [TE];
     logic [30:0] e_cq_data [TE];
     logic [$clog2(CQ_DEPTH):0] e_cq_count [TE];
     logic [TE-1:0] e_cq_pop, e_cq_wait;
     logic [2:0]  e_pm_idx [TE];
     logic [1:0]  pm_slot [TE];                                // the colour-map slot reconstruction reads, per engine
-    logic [63:0] e_rb_data [TE];
     logic [TE-1:0]     def_rq;               // the frame's default CDFs, one copy for the engines
     logic [CDF_AW-1:0] def_row;
     logic [245:0]      def_q;
@@ -251,11 +250,11 @@ module tile_engines
         tile_syntax #(.ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH), .TPE(TPE)) u_ts (
             .clk, .rst, .hdr(hdr_e[e]), .ihdr(ihdr_c[e]),
             .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
-            .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
+            .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]),
             .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist(mf_dst_dist[e]), .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .err_pad(e_pad[e]), .err_golomb(e_golomb[e]), .err_ibc(e_ibc[e]),
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_half(e_blk_half[e]),
-            .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_done(e_lr_done[e]), .lr_rec(e_lr_rec[e]),
+            .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_v(e_lr_v[e]), .lr_d(e_lr_d[e]),
             .cq_pop(e_cq_pop[e]), .cq_data(e_cq_data[e]), .cq_count(e_cq_count[e]), .cq_wait(e_cq_wait[e]),
             .pal_hold(e_pal_hold[e]), .blk_ack(e_blk_ack[e]), .pm_slot(pm_slot[e]), .pm_plane, .pm_x, .pm_y, .pm_idx(e_pm_idx[e]));
         ev_store #(.EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_es (
@@ -285,12 +284,17 @@ module tile_engines
                       .nb_valid(h_nb_valid[e]), .nb_blk(h_nb_blk[e]), .nb_slot(h_nb_slot[e]), .nb_at_head(h_nb_at_head[e]), .nb_pop(h_nb_pop[e]),
                       .nb_sb(h_nb_sb[e]), .nb_sb_r(h_nb_sb_r[e]), .nb_sb_c(h_nb_sb_c[e]), .nb_sb_ack(h_nb_sb_ack[e]), .ev_sb_early(h_sb_early[e]));
     end
-    assign rb_data  = e_rb_data[eng_of(rb_sel)];
+    assign rb_data  = e_blk_half[eng_of(rb_sel)][63:0];       // over the block record's wires
 `ifndef SYNTHESIS
     // the host's order (dec_host): no row is written while an engine copies them, none read back from an engine at work
+    logic [TE-1:0] rb_ck1, rb_ck2;
     always_ff @(posedge clk) if (!rst) begin
         if (def_we && |def_rq) $fatal(1, "tile_engines: default CDF row %0d written while an engine copies the rows", def_addr);
         if (rb_en && e_busy[eng_of(rb_sel)]) $fatal(1, "tile_engines: CDF row %0d read back from engine %0d, which is decoding", rb_addr, eng_of(rb_sel));
+        // the read-back's data comes over the block record's wires: none is offered from the request to the data
+        rb_ck1 <= rb_en ? TE'(1) << eng_of(rb_sel) : '0; rb_ck2 <= rb_ck1;
+        if (|(((rb_en ? TE'(1) << eng_of(rb_sel) : '0) | rb_ck1 | rb_ck2) & e_blk_info)) $fatal(1, "tile_engines: a block record from an engine whose CDF rows are read back");
+        if (|rb_ck2 && rb_ck2 != TE'(1) << eng_of(rb_sel)) $fatal(1, "tile_engines: the engine read back changes before its data is there");
     end
 `endif
 
@@ -591,59 +595,14 @@ module tile_engines
         else if (!done_sent && all_done && !tile_busy && (|done_lvl)) begin tile_done <= 1'b1; done_sent <= 1'b1; end
     end
 
-    // ---------------------------------------------------------------- loop-restoration records: per-engine queue, one out per cycle
-    // (an engine emits at most one record per cycle; several engines may in the same cycle)
-    if (TE == 1) begin : g_lr1
-        assign lr_done = e_lr_done[0];
-        assign lr_rec  = e_lr_rec[0];
-    end else begin : g_lrn
-        // Never more than one record waits in a queue, for every stream: an engine's records come at least 4 clocks apart
-        // (lr_syntax: S_EMIT, S_NEXT, S_UNIT, S_TYPE_W; one lr_syntax an engine, also with TPE = 2), so up to four engines give
-        // no more than the one record a clock that leaves. Proved for 2 and 4 engines by tb/formal/lr_queue.py.
-        if (TE > 4) begin : g_lq_te
-            $error("tile_engines: the restoration record queues are proved for at most 4 engines");
-        end
-        localparam int LQ = 8;
-        localparam int LRW = $bits(lr_rec_t);
-        logic [$clog2(LQ):0] lq_w [TE], lq_r [TE];
-        logic [TE-1:0] lq_nonempty;
-        lr_rec_t   lq_head [TE];                              // each queue's oldest record (read asynchronously)
-        // Each engine's queue in distributed RAM: one write (the engine's record) and one asynchronous read (the head) a
-        // clock, as the flip-flop array before (TE x 8 records: 2,496 flip-flops and a 32-way read mux in the routed
-        // census of u200-k4bx80-3a22c6e). The read returns the entry as it was before a write in the same clock, as the
-        // flip-flops did.
-        for (genvar e = 0; e < TE; e++) begin : g_lq
-            (* ram_style = "distributed" *) logic [LRW-1:0] lq [0:LQ-1];
-            always_ff @(posedge clk) if (!rst && e_lr_done[e]) lq[lq_w[e][$clog2(LQ)-1:0]] <= LRW'(e_lr_rec[e]);
-            assign lq_head[e] = lr_rec_t'(lq[lq_r[e][$clog2(LQ)-1:0]]);
-            assign lq_nonempty[e] = (lq_w[e] != lq_r[e]);
-        end
-        logic [EW-1:0] lsel; logic lany;
-        always_comb begin
-            lsel = '0; lany = 1'b0;
-            for (int e = TE - 1; e >= 0; e--) if (lq_nonempty[e]) begin lsel = EW'(e); lany = 1'b1; end
-        end
-        always_ff @(posedge clk) begin
-            lr_done <= 1'b0;
-            if (rst) begin
-                for (int e = 0; e < TE; e++) begin lq_w[e] <= '0; lq_r[e] <= '0; end
-            end else begin
-                for (int e = 0; e < TE; e++) if (e_lr_done[e]) lq_w[e] <= lq_w[e] + 1'b1;
-                if (lany) begin lr_done <= 1'b1; lr_rec <= lq_head[lsel]; lq_r[lsel] <= lq_r[lsel] + 1'b1; end
-            end
-        end
+    // ---------------------------------------------------------------- loop-restoration records: a byte a clock from each engine, one record out a clock
+    logic [TE-1:0] lr_idle;
+    lr_merge #(.TE(TE)) u_lrm (.clk, .rst, .lr_v(e_lr_v), .lr_d(e_lr_d), .lr_done, .lr_rec, .idle(lr_idle));
 `ifndef SYNTHESIS
-        // no record is lost, though nothing holds an engine whose queue is full (tb/formal/lr_queue.py proves it)
-        int lq_max [TE];                                      // the most records each queue has held
-        initial for (int e = 0; e < TE; e++) lq_max[e] = 0;
-        always_ff @(posedge clk) if (!rst)
-            for (int e = 0; e < TE; e++) begin
-                logic [$clog2(LQ):0] fill;
-                fill = lq_w[e] - lq_r[e];
-                if (int'(fill) > LQ) $fatal(1, "tile_engines: engine %0d's restoration record queue holds %0d of %0d", e, fill, LQ);
-                if (int'(fill) > lq_max[e]) lq_max[e] <= int'(fill);
-            end
-        final for (int e = 0; e < TE; e++) $display("[lrq] engine %0d: at most %0d restoration records waiting, of %0d", e, lq_max[e], LQ);
+    // Nothing downstream can meet the record of an earlier unit in this one's place: a superblock's records have all left here before
+    // its first block record comes, so before anything of it can be reconstructed or filtered; and none is left at a tile's start or end.
+    always_ff @(posedge clk) if (!rst)
+        for (int e = 0; e < TE; e++)
+            if (!lr_idle[e] && (e_blk_info[e] || e_done[e] || e_start[e])) $fatal(1, "tile_engines: engine %0d: a restoration unit's record is still on its way at a block record, a tile's start or its end", e);
 `endif
-    end
 endmodule
