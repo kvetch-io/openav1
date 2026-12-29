@@ -17,7 +17,7 @@ The chip scoreboard of a commit as one row (WF-49, K60-180; docs/checkpoints/REA
          size without them is 7 % larger (docs/chip-power.md): compare sizes within one kind
 The card run is main Claw's; this reads its files. Everything it reads is checked: the chip run must be the decoder
 target at the image's commit, the counters must have one row per coded frame of the clip, and the clip's checked pass
-must have shown every picture identical. Any miss aborts with the reason (exit 1); a chip run that is missing aborts
+must have shown every picture identical (another commit's chip run is taken when synthesis reads the same RTL in both). Any miss aborts with the reason (exit 1); a chip run that is missing aborts
 with the command that makes it (exit 2). Without --append the row is printed only."""
 import argparse
 import csv
@@ -98,6 +98,51 @@ def clip_need(image, clip):
             'need': [need_mhz(ops, c, 60.0, k) for k in KS], 'worst': max(c), 'mean': sum(c) / len(c), 'file': f}
 
 
+def synthesised(sha):
+    """rtl/ of a commit as synthesis reads it: {file: lines}, without comments, blank lines and what stands under `ifndef SYNTHESIS"""
+    root = os.path.dirname(here)
+
+    def git(*a):
+        r = subprocess.run(['git', '-C', root, *a], capture_output=True, text=True)
+        if r.returncode:
+            die(f"git {' '.join(a)}: {r.stderr.strip()}")
+        return r.stdout
+    out = {}
+    for f in git('ls-tree', '-r', '--name-only', sha, 'rtl/').split():
+        stack, keep = [], []                     # stack: True / False for a SYNTHESIS branch taken or not, None for another macro's
+        text = git('show', f'{sha}:{f}')
+        if '`elsif' in text:                     # not followed here: the file is compared whole, which only refuses more
+            out[f] = text.splitlines()
+            continue
+        for line in text.splitlines():
+            m = re.match(r'\s*`(ifdef|ifndef|else|endif)\b\s*(\w*)', line)
+            if m:
+                kind, name = m.groups()
+                if kind in ('ifdef', 'ifndef'):
+                    stack.append((kind == 'ifdef') if name == 'SYNTHESIS' else None)
+                    if name == 'SYNTHESIS':
+                        continue
+                elif not stack:
+                    die(f"{sha}:{f}: `{kind} without an `ifdef")
+                elif stack[-1] is not None:
+                    if kind == 'else':
+                        stack[-1] = not stack[-1]
+                    else:
+                        stack.pop()
+                    continue
+                elif kind == 'endif':
+                    stack.pop()
+            if False in stack:
+                continue
+            line = ' '.join(re.sub(r'//.*', '', line).split())
+            if line:
+                keep.append(line)
+        if stack:
+            die(f"{sha}:{f}: an `ifdef without its `endif")
+        out[f] = keep
+    return out
+
+
 def chip_reach(chip, sha):
     cfgf = os.path.join(chip, 'config.txt')
     if not os.path.exists(os.path.join(chip, 'sta_ends.txt')):
@@ -109,7 +154,11 @@ def chip_reach(chip, sha):
     if cfg.get('target') != 'decoder':
         die(f"{cfgf}: target {cfg.get('target')}, not decoder")
     if not sha.startswith(cfg.get('commit', '?')) and not cfg.get('commit', '?').startswith(sha):
-        die(f"{cfgf}: commit {cfg.get('commit')}, the image is {sha}")
+        a, b = synthesised(cfg.get('commit')), synthesised(sha)   # another commit is fine when synthesis reads the same RTL
+        diff = sorted(f for f in a.keys() | b.keys() if a.get(f) != b.get(f))
+        if diff:
+            die(f"{cfgf}: commit {cfg.get('commit')}, the image is {sha}, and synthesis reads different RTL: {' '.join(diff)}")
+        print(f"chip run of {cfg.get('commit')}, image of {sha}: the same RTL for synthesis ({len(a)} files)", file=sys.stderr)
     if cfg.get('async_macros', 'no') != 'no':
         die(f"{cfgf}: an --async-macros run (the bound, not the RTL as written)")
     params = dict(w.split('=', 1) for line in open(cfgf) if line.startswith('params ') for w in line.split()[1:] if '=' in w)
