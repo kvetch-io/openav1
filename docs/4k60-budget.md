@@ -22,6 +22,10 @@
 > | 32dbc94, the image of the text below: within 40 Mbit/s | 815 | 543 | 407 | 326 | 272 | 166 |
 > | 32dbc94, all 165 | 990 | 660 | 495 | 396 | 330 | 198 |
 >
+> The UVG clips, 176 encodes of 60 pictures, batch 35 (`~/ctc/uvg-u250-b35-717674e`, all bit-exact): within 40 Mbit/s (168 encodes) 82 are late at 330 MHz
+> without a head start, 15 with one picture, 2 with two; the worst needs 240 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
+> 176: 90, 17 and 3 late, worst 292 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s, 50 pictures a second).
+>
 > The UVG clips in full length (300 or 600 pictures, 48 encodes, 50 or 60 pictures a second, image u250-b33-30984c4,
 > `~/ctc/uvg-whole-u250-b33-30984c4`): within 40 Mbit/s (30 encodes) 21 are late at 330 MHz without a head start, one with one picture, none
 > with two; the worst needs 209 MHz at k = 4 (ShakeNDry-aom-hi-sb64, 38.1 Mbit/s). Over all 48: 39, 15 and 4 late, worst 364 MHz
