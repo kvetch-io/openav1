@@ -227,10 +227,12 @@ module recon_top
     xst_t xs;
     // Its block is xt (K60-212), latched from the event at the queue's head as soon as the path is free: while the block before
     // is predicted or added, or while the event waits for its prediction. itx2d keeps two residuals (K60-218), the one t's add
-    // reads or is waiting to read, and the next. x_ahead: xt is still at the head (tx_take makes it t, the block FSM's
-    // block). x_owed: t has coefficients and was taken without: a palette block, whose colour map read comes first (R_PAL).
+    // reads or is waiting to read, and the next. x_u: how many of the events not taken yet the path has started or passed (a block
+    // without coefficients is passed): 0, 1 (the head) or 2 (the one behind it too, K60-274 step t); tx_take makes the head t, the
+    // block FSM's block. x_owed: t has coefficients and was taken without: a palette block, whose colour map read comes first (R_PAL).
     tx_rec_t     xt;
-    logic        x_ahead, x_owed, x_go_ev, x_go_t, x_free, x_rdy;
+    logic [1:0]  x_u;
+    logic        x_owed, x_go_ev, x_go_t, x_free, x_rdy;
     logic        x_buf, a_buf;                               // the half of itx2d's residual store of xt, of the next block to be added
     logic [1:0]  x_done_n, x_done_nx;                        // finished residuals the add has not read; after this clock's
     logic        x_both, x_both_q, x_pos0;                   // xt's residual takes the whole store; the one before did; xt's last coefficient popped is (0, 0)
@@ -2022,15 +2024,31 @@ module recon_top
     assign tx_pop = tx_take;                                 // popped at take since 2026-11-08 (was at R_MIW: it kept the next block behind the adds)
     assign ev_pop = sb_start || (blk_take && nb_at_head) || tx_pop || (ev_valid && ev_taken);   // a taken block record at the head pops as a no-op
     logic [6:0]  ci, cj;                                   // generic pixel / coefficient counters (row, col)
-    // The residual path starts on the event at the head as soon as it has finished the block before (K60-212, K60-218). At
-    // most one block is ahead of t, so of the two halves of itx2d's residual store one is t's and the other is free, with one
-    // exception: a block 64 wide with more than (0, 0) takes both. It, and the block after it, are dequantised but not
-    // transformed before the residuals ahead of them have been read. (The add reads its last run the clock after
-    // R_ADD_LAST; a transform started there stores its first column many clocks later.) A palette block waits for its
-    // colour map read, as before.
+    // The residual path starts on the event at the head as soon as it has finished the block before (K60-212, K60-218), and
+    // then on the one behind it (K60-274 step t: xc_*, the path's next block; x_u says which). A block without coefficients is
+    // passed. A palette block waits for its colour map read, as before, and is not passed: coefficients leave the store in the
+    // order of the events. itx2d keeps two residuals. A block is dequantised at once but not transformed (x_hold) while two
+    // finished ones are unread; a block 64 wide with more than (0, 0) takes the whole store: it, and the block after it, wait
+    // until every residual ahead has been read. (The add reads its last run the clock after R_ADD_LAST. A transform started
+    // there stores its first column many clocks later, but a lone (0, 0) does not: with two unread the wait lasts until a_buf turns.)
     logic ev_coded, ev_pal;
     assign ev_coded = ev_valid && (ev_kind == 2'd0) && !(ev_tx.skip || (ev_tx.nnz == 11'd0));
     assign ev_pal = !(bq[ev_slot].is_inter || bq[ev_slot].intrabc) && ((ev_tx.plane == 2'd0) ? (bq[ev_slot].pal_y != 4'd0) : (bq[ev_slot].pal_uv != 4'd0));
+    tx_rec_t       xc_tx;
+    logic [SW-1:0] xc_slot;
+    logic          xc_v, xc_coded, xc_pal, x_pass, x_hold, x_h2;
+    logic          t_off;
+`ifndef SYNTHESIS
+    initial t_off = $test$plusargs("t_off");                 // the clocks of before, to tell whose a wrong picture is
+`else
+    assign t_off = 1'b0;
+`endif
+    assign xc_tx    = x_u[0] ? n2_tx : ev_tx;
+    assign xc_slot  = x_u[0] ? n2_slot : ev_slot;
+    assign xc_v     = (x_u == 2'd0) ? (ev_valid && (ev_kind == 2'd0)) : (x_u == 2'd1) && n2_valid && !t_off;
+    assign xc_coded = !(xc_tx.skip || (xc_tx.nnz == 11'd0));
+    assign xc_pal   = !(bq[xc_slot].is_inter || bq[xc_slot].intrabc) && ((xc_tx.plane == 2'd0) ? (bq[xc_slot].pal_y != 4'd0) : (bq[xc_slot].pal_uv != 4'd0));
+    assign x_pass   = xc_v && !xc_coded;
     // The loader's next block (c_*): the event at the head, or, with that one loaded and not taken, the one after it. Ahead of its
     // take a block is loaded only behind blocks that went through the loader too (t_ld; the head, if it is loaded, did). Across a
     // superblock's start it cannot be: that event is then the head, or n2 is not valid.
@@ -2050,7 +2068,7 @@ module recon_top
     assign ld_beg = ld_can || ld_take || ld_ii_go;
     assign ld_nset = !ld_set && ld_small;                                   // the other set, if the block fits set 1; a larger one starts when the blocks before are done
     assign x_free  = (xs == X_IDLE) || ((xs == X_W) && itx_done);
-    assign x_go_ev = x_free && ev_coded && !ev_pal && !x_owed && !x_ahead;
+    assign x_go_ev = x_free && xc_v && xc_coded && !xc_pal && !x_owed;
     assign x_go_t  = x_owed && (rs == R_PAL_LAST);
     assign x_done_nx = x_done_n + 2'(itx_done) - 2'(rs == R_ADD_LAST || dir_last);
     assign x_both  = (xt.txsz == 5'd4 || xt.txsz == 5'd12 || xt.txsz == 5'd18)        // TX_64X64, 64X32, 64X16
@@ -2104,8 +2122,9 @@ module recon_top
 `else
     assign rb_any = 1'b0;
 `endif
-    logic        x_stall;                                    // the transform waits until the residual before it has been read (it or that one fills the store): the time stands
-    assign x_stall = (xs == X_DQ_LAST2) && (x_both || x_both_q) && (x_done_nx != 2'd0);
+    logic        x_stall;                                    // the transform waits until a residual before it has been read: the time stands
+    assign x_hold  = (x_both || x_both_q) ? (x_done_nx != 2'd0) : (x_done_n[1] && !dir_last) || x_h2;
+    assign x_stall = (xs == X_DQ_LAST2) && x_hold;
     // In the clock of the correction (x_corr) x_left is still the old bound: nobody decides on it, the choice comes a clock later.
     assign x_soon = (x_left <= t_thr) || x_corr;
     assign dir_go = dir_ok || !x_soon || rb_any;                       // CfL's start: t's threshold
@@ -2410,7 +2429,7 @@ module recon_top
     // K60-212: a block leaves with its bookkeeping done and the add pipeline at its last stage, and its residual read
     always_ff @(posedge clk) if (!rst && tx_take) begin
         if (mi_pend || (fin_on && !fin_l && !fin_last)) $fatal(1, "recon_top: a transform block taken over the bookkeeping of the one before (fin %b row %0d, mi %b)", fin_on, fy, mi_pend);
-        if (ev_coded && !x_ahead && !x_go_ev && !ev_pal) $fatal(1, "recon_top: a transform block with coefficients taken and its residual not started (xs %0d)", xs);
+        if (ev_coded && (x_u == 2'd0) && !x_go_ev && !ev_pal) $fatal(1, "recon_top: a transform block with coefficients taken and its residual not started (xs %0d)", xs);
         if (p_valid || p2_valid) $fatal(1, "recon_top: a transform block taken with a run of the one before still unread");
     end
     // K60-274, clocks only: a residual comes within its bound
@@ -2483,16 +2502,49 @@ module recon_top
     always_ff @(posedge clk) if (!rst) begin
         if (itx_start) begin x_tag[x_buf] <= xt; x_fin[x_buf] <= 1'b0; end else if (itx_done) x_fin[x_buf] <= 1'b1;   // at the start: the residual before it in this half may be read until then
         if (rs == R_ADD && ci == 7'd0 && !p_valid && (x_tag[a_buf] != t || x_done_n == 2'd0)) $fatal(1, "recon_top: the add starts on another block's residual (half %b, finished %0d)", a_buf, x_done_n);
-        if (rs == R_ADD && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the add reads (half %b, whole store %b)", x_buf, x_both_q);
+        if ((rs == R_ADD || rs == R_ADD_LAST || rs == R_ADD_LAST2) && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the add reads (half %b, whole store %b)", x_buf, x_both_q);
         if (dir_ov && !o.none && o.dir && (x_tag[a_buf] != ((rs == R_CFL_W) ? t : a_tag) || x_done_n == 2'd0)) $fatal(1, "recon_top: a prediction meets another block's residual (half %b, finished %0d)", a_buf, x_done_n);
         if (dir_ov && !o.none && o.dir && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the prediction meets (half %b, whole store %b)", x_buf, x_both_q);
         if (dir_ov && (p_valid || p2_valid)) $fatal(1, "recon_top: a predicted run meets a run read back in the adder");
         if (itx_start && !x_both_q && (xt.txsz == 5'd4 || xt.txsz == 5'd12 || xt.txsz == 5'd18) && !u_itx.dc_ok)
             $fatal(1, "recon_top: a transform 64 wide started in half of the residual store");
         if (x_go_t && !x_free) $fatal(1, "recon_top: a palette block's residual started over another (xs %0d)", xs);
-        if (x_ahead && ev_valid && ((ev_kind != 2'd0) || (ev_tx != xt))) $fatal(1, "recon_top: the event whose residual was started left the head");
         if (x_owed && !is_pal) $fatal(1, "recon_top: a residual owed by a block that is not a palette block");
     end
+    // Step t: the residual path's own list of the events it has started or passed, against the events as they are taken
+    typedef struct packed {tx_rec_t tx; logic [7:0] q; logic [2:0] s;} xl_t;
+    xl_t xl [$];
+    int tn_b, tn_p, tn_pb, tn_h, tn_hc, tn_h2, tn_t, tn_rs, tn_bt; logic tn_hq;
+    initial begin tn_b = 0; tn_p = 0; tn_pb = 0; tn_h = 0; tn_hc = 0; tn_h2 = 0; tn_t = 0; tn_rs = 0; tn_bt = 0; tn_hq = 1'b0; end
+    always @(posedge clk) begin                               // not always_ff: the counts run on over resets
+        if (rst) begin
+            if (x_u == 2'd2) tn_rs <= tn_rs + 1;
+            xl.delete(); tn_hq <= 1'b0;
+        end else begin
+            if (x_go_ev || x_pass) xl.push_back('{tx: xc_tx, q: 8'(bq[xc_slot].qidx), s: 3'(bq[xc_slot].seg)});
+            if (tx_take) begin
+                if (ev_pal && ev_coded) begin
+                    if (xl.size() != 0) $fatal(1, "recon_top: the residual path passed a palette block with coefficients (%0d ahead)", xl.size());
+                end else if (xl.size() == 0) $fatal(1, "recon_top: a block is taken that the residual path neither started nor passed");
+                else begin
+                    if (xl[0].tx != ev_tx) $fatal(1, "recon_top: the residual path's next event is not the one that is taken");
+                    if (xl[0].q != 8'(bq[ev_slot].qidx) || xl[0].s != 3'(bq[ev_slot].seg)) $fatal(1, "recon_top: a residual was started with another block's quantiser");
+                    xl.delete(0);
+                end
+            end
+            if (x_u > 2'd2 || (x_u != 2'd0 && x_owed && x_go_ev)) $fatal(1, "recon_top: the residual path is %0d events ahead", x_u);
+            if (x_go_ev && x_go_t) $fatal(1, "recon_top: two residuals start in one clock");
+            if (x_go_ev && x_u == 2'd1) begin tn_b <= tn_b + 1; if (tx_take) tn_t <= tn_t + 1; if (n2_slot != ev_slot) tn_bt <= tn_bt + 1; end
+            if (x_pass) begin if (x_u == 2'd0) tn_p <= tn_p + 1; else tn_pb <= tn_pb + 1; end
+            tn_hq <= x_stall && !(x_both || x_both_q);
+            if (x_stall && !(x_both || x_both_q)) begin tn_hc <= tn_hc + 1; if (!tn_hq) tn_h <= tn_h + 1; if (x_h2) tn_h2 <= tn_h2 + 1; end
+        end
+    end
+    // the list is as long as x_u says (looked at between the clocks)
+    always @(negedge clk) if (!rst && xl.size() != int'(x_u)) $fatal(1, "recon_top: the residual path is %0d events ahead and says %0d", xl.size(), x_u);
+    final if (tn_b + tn_p != 0)
+        $display("[rc] residual path: %0d started two ahead (%0d of another coding block, %0d in the clock of a take), %0d passed at the head, %0d behind it; %0d held %0d clocks for the store, %0d of them after an add; %0d resets with two ahead",
+                 tn_b, tn_bt, tn_t, tn_p, tn_pb, tn_h, tn_hc, tn_h2, tn_rs);
     // CfL: a group lies in one run of 16, and the luma region starts at a multiple of its width (of 16 if wider)
     always_ff @(posedge clk) if (!rst) begin
         if (rs == R_CFL_W && cl_ov && (32'(cl_wx[3:0]) + 32'($countones(cl_be16)) > 32'd16 || !cl_be16[cl_wx[3:0]]))
@@ -2792,7 +2844,7 @@ module recon_top
         cq2_v <= cq_v && !rst; cq2_i <= cq_i; cq2_k <= cq_k; cq2_dy <= cq_dy;
         if (rst) begin
             lst <= L_IDLE; ld_ii <= 1'b0; ld_set <= 1'b0; ld_u <= '0; ld_o <= '0; land <= '0; w_v <= 1'b0; w_set <= 1'b0; s_busy <= '0; p_run <= 1'b0; t_ld <= 1'b0; fin_l <= 1'b0;
-            rs <= R_IDLE; xs <= X_IDLE; x_first <= 1'b0; x_buf <= 1'b1; a_buf <= 1'b0; x_done_n <= '0; x_both_q <= 1'b0; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; t_dir <= 1'b0; t_rb <= 1'b0; x_left <= '0; t_thr <= '0; tx_quiet <= 1'b0; cq_v <= 1'b0; x_ahead <= 1'b0; x_owed <= 1'b0;
+            rs <= R_IDLE; xs <= X_IDLE; x_first <= 1'b0; x_buf <= 1'b1; a_buf <= 1'b0; x_done_n <= '0; x_both_q <= 1'b0; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; t_dir <= 1'b0; t_rb <= 1'b0; x_left <= '0; t_thr <= '0; tx_quiet <= 1'b0; cq_v <= 1'b0; x_u <= 2'd0; x_h2 <= 1'b0; x_owed <= 1'b0;
             bdf_wr <= '0; fin_on <= 1'b0; mi_pend <= 1'b0; fy <= '0; l_sb_r <= '0; l_sb_c <= '0;
         end else begin
             // 5.11.3 clear_block_decoded_flags at each superblock start
@@ -2956,7 +3008,7 @@ module recon_top
             // add has read it. It reads nothing of the picture or the prediction.
             x_first <= 1'b0;
             x_done_n <= x_done_nx;
-            if (x_go_ev || x_go_t) x_left <= $signed({1'b0, x_go_ev ? ev_tx.nnz : t.nnz}); 
+            if (x_go_ev || x_go_t) x_left <= $signed({1'b0, x_go_ev ? xc_tx.nnz : t.nnz}); 
             else if (x_corr && x_dc) x_left <= -12'sd64;
             else if (x_left > -12'sd128 && !x_stall) x_left <= x_left - (x_corr ? $signed({5'd0, x_less}) + 12'sd1 : 12'sd1);
             x_corr <= itx_start; x_less <= itx_less; x_dc <= itx_dc;
@@ -2972,15 +3024,16 @@ module recon_top
                 end
                 X_DQ_LAST: begin d_valid <= 1'b0; xs <= X_DQ_LAST2; end
                 X_DQ_LAST2:                              // the last coefficient is on itx2d's write port in the first clock of this state
-                    if (!(x_both || x_both_q) || (x_done_nx == 2'd0)) begin itx_start <= 1'b1; xs <= X_W; x_both_q <= x_both; end
+                    if (!x_hold) begin itx_start <= 1'b1; xs <= X_W; x_both_q <= x_both; end
                 X_W: if (itx_done) xs <= X_IDLE;
                 default: xs <= X_IDLE;
             endcase
             if (x_go_ev || x_go_t) begin xs <= X_DQ; x_buf <= !x_buf; x_first <= 1'b1; d_valid <= 1'b0; sd_valid <= 1'b0; dq_n <= 11'd0; end
-            if (x_go_ev) begin xt <= ev_tx; x_qidx <= bq[ev_slot].qidx; x_seg <= bq[ev_slot].seg; x_ahead <= !tx_take; end
-            else if (tx_take) x_ahead <= 1'b0;
+            if (x_go_ev) begin xt <= xc_tx; x_qidx <= bq[xc_slot].qidx; x_seg <= bq[xc_slot].seg; end
+            x_u <= (x_u == 2'd0 && tx_take) ? 2'd0 : x_u + 2'(x_go_ev || x_pass) - 2'(tx_take);   // the head taken as it is started or passed: none is ahead
+            x_h2 <= x_done_n[1] && (rs == R_ADD_LAST);
             if (x_go_t) begin xt <= t; x_qidx <= bt.qidx; x_seg <= bt.seg; x_owed <= 1'b0; end
-            else if (tx_take) x_owed <= ev_coded && !x_ahead && !x_go_ev;
+            else if (tx_take) x_owed <= ev_coded && (x_u == 2'd0) && !x_go_ev;
         end
     end
 endmodule

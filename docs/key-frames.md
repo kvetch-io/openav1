@@ -242,50 +242,9 @@ The idle clocks will change when reconstruction is faster; by how much the model
     python3 tools/key_frames.py price  <prefix>:0 ... --card-dir <dir> --out all.json
     python3 tools/key_frames.py table  all.json ; python3 tools/key_frames.py over all.json --card-dir <dir>
 
-## Step t: the residual two blocks ahead (batch 34, case list before the RTL)
+## Step t: moved
 
-Today the residual of the event at the head (H) starts once block t before it is taken. The edge loader takes H while t is
-predicted; from then on the residual path could work on the transform block after H (N). 67 % (FoodMarket2) and 57 %
-(NocturneDance) of the coded blocks of the two slow key frames are the first of their coding block, so N mostly lies behind a
-block record: a look-ahead that stops there is worth 0.01 M clocks (modelled), one that passes it 0.21 M and 0.18 M.
-
-**Start of N's residual:** H is in the loader (`ld_ahead`) and is no palette block; H's own residual is finished or H has none; N is the
-next transform event, with at most one block record between, and that record is taken (`bq[slot]` holds its qidx and segment);
-N has coefficients and is no palette block.
-
-**The two halves of the residual store.** Coded blocks take them in turn. A half belongs to its block from the transform's start
-until the block's last run is read (`dir_last` or `R_ADD_LAST3`); then the next but one may write it.
-
-| | half 0 | half 1 | N's dequantiser and row pass | N's transform start |
-|---|---|---|---|---|
-| t coded, H coded | t, being read | H, finished | free | waits for t's last run |
-| t coded, H without residual | t, being read | N | free | at once |
-| t without residual, H coded | H, finished | N | free | at once |
-| one of them 64 wide or high with more than the DC | all of it | all of it | free | waits until every finished residual is read |
-
-The row pass and the dequantiser use the coefficient memory, not this store; the hold is where it is today for the 64s, before the
-transform's start (`X_DQ_LAST2`). `x_done_n` stays at most 2: a third block cannot start.
-
-| case | what could go wrong | rule | check or fault |
-|---|---|---|---|
-| H skipped or without coefficients | N's residual taken for H's | `x_rdy` counts only for a block with coefficients; the tag beside each half | assertion on the tag; fault: tag of H |
-| N found, then t ends and H is taken | N's start is lost or done twice | "started" flags move with the queue: N's becomes H's | fault: flag not moved |
-| H is a palette block | its coefficients are popped after its colour map; N's would come out of the store first | no start past a palette block | fault: rule removed; needs a stream |
-| N is a palette block | the same | its residual stays owed, as today | the same stream |
-| H is a block copy or motion compensated | the loader never takes it | no look-ahead | inter suites |
-| N is a block copy or motion compensated | none: the residual reads nothing of the picture | allowed | inter suites, key frame with block copy |
-| block record between H and N not taken yet | old qidx or segment | wait for it | fault: record's flag ignored; stream with delta q |
-| superblock start, tile end between | another engine's coefficient store; context of the next tile | no look-ahead across either | two tile columns; fault |
-| lossless | the 4x4 Walsh-Hadamard goes the same way, the flag is the record's | none | lossless stream |
-| t is read back | its half is read later | the hold waits for `R_ADD_LAST3` | dec_host_cfl_late, fault: hold on `dir_last` only |
-| N finished before H is predicted | the bound counter `x_left` describes N, not H | `x_left` decides only while H's own residual is running; else it is there | assertion |
-| 64s: N takes the whole store, H is finished and not read | deadlock | H is read without N: no cycle; N holds before its start | stream with 64x64 beside coded 4x4 |
-| soft reset with t reading, H finished, N dequantising | a stale flag, tag or half; entries left in the coefficient store | flags, counts and halves reset; the engines' stores reset by the same signal | reset at 20 clocks spread over that state, then a clean frame |
-
-**Read-backs.** The first model had 45 k read-backs on FoodMarket2 where 71,794 were measured: it asked for the residual at the
-first predicted samples, the RTL asks at the predictor's start. With that rule and the clocks of a block trace (loader 2 clocks after
-the start before, 2 clocks between predictions, 5 clocks from the last coefficient to the transform's start): 72,100 read-backs and 7.74 M
-clocks (7.88 M measured).
+The case list of batch 34 for t is part of the one under batch 35, "t: a second residual ahead".
 
 ### The look past the queue's head: one interface for t and l
 
@@ -636,3 +595,82 @@ Measured: FoodMarket2 6,170,551 clocks (6,288,110 without; replay 6.16 M). recon
 2.089 ns and 453.0 kNAND2 as before. Faults, all caught in dec_host_gen_unroll: `t_lv` 4 too large and the shortening given to other column
 transforms (a residual took more than its bound), the choice in the clock of the correction (its own assertion, off under `+rb_any`).
 With step t the fix is worth less than 0.1 % (replay).
+
+### t: a second residual ahead, case list
+
+**What it does.** The residual path (`xs`) works on one block at a time and may be one block ahead of the prediction: it starts on the event at the
+head and then idles until that event is taken. With t it goes on with the event after the head (`n2`, the one the edge loader uses). A head without
+coefficients no longer stops it either. Nothing is transformed faster: the same work starts earlier, and fewer blocks wait or are read back.
+Modelled with the replay as checked on 2026-12-29 (tools/recon_trace/rp6.py on k60-274-trace), against the frames before batch 35, from w + n + b + f
+to that with t: FoodMarket2 -18.1 to -24.6 %, NocturneDance -12.9 to -19.5 %, BoxingPractice -9.0 to -10.0 %. After t the wait rule's correction
+clock is worth less than 0.1 %.
+
+t is the block being predicted, A the event at the head, B the event behind it. A block record that has been taken may lie between A and B; without that most of
+the gain is lost (batch 34's model: 0.01 against 0.2 M clocks), because more than half of the coded blocks are the first of their coding block. Names: `x_u` (0 to 2) counts the untaken events the path is through
+with or has begun, so the path's next candidate is A at 0 and B at 1. It takes the place of `x_ahead`.
+
+| signal | today | with t |
+|---|---|---|
+| candidate | the head, if `x_ahead` is 0 | `x_u` = 0: the head; 1: `n2`, if `n2_valid`; 2: none |
+| candidate without coefficients | nothing happens until it is taken | passed: `x_u` + 1, no start |
+| `tx_take` | clears `x_ahead` | `x_u` - 1 if it was not 0; with a start in the same clock both count |
+| `xt`, `x_qidx`, `x_seg` | from `ev_tx` and its block record | from the candidate and the candidate's block record |
+| start of the transform | held only for blocks that need the whole store (`x_both`, `x_both_q`), until no finished residual is unread | the same, and every other block is held while two finished residuals are unread (`x_done_nx` = 2) |
+| `x_rdy`, `x_done_n`, `a_buf` | the oldest unread residual is t's | unchanged: residuals finish in the order in which they are added |
+| `x_left` | the time left of the block in `xt` | unchanged. It is asked only by a block whose residual is not finished. All before it in the path are, so the block in `xt` is that one |
+
+**What must not happen**
+
+| case | rule | check, and the fault that must be caught |
+|---|---|---|
+| B's transform writes the half t's residual is still read from | start held while `x_done_nx` = 2, and for a block that is read back until `R_ADD_LAST3`: its count drops in `R_ADD_LAST`, two clocks before `a_buf` turns | the existing assertions "a transform writes the residual the add reads / the prediction meets". They look only at R_ADD and `dir_ov`: extended to the last run's clock. Faults: hold left out; hold on the count alone, with dec_host_cfl_late |
+| `vflat` (every row is row 0) of a half is cleared at a start while the half is read | the same hold. The flag goes a clock after the start | the assertion of the row above: it holds from the clock of the start to the last read. Fault: the same |
+| B needs the whole store, or stands behind a block that does | held until `x_done_nx` = 0, as today | existing assertion. Fault: the new hold used for these too |
+| A is a palette block with coefficients | its residual waits for the colour map after its take (`x_owed`). The path may not pass it: coefficients leave the store in the order of the events | B is no candidate. Assertion: coefficients are popped for events in order (the tag of the start against a list of the events). Fault: palette not looked at |
+| B is a palette block | no candidate: its residual stays owed until its colour map is read, as today | the same assertion and stream |
+| t is a palette block and owes its residual | nobody starts (`!x_owed`), as today | the same assertion |
+| A is taken in the clock B starts | B is the head from the next clock on; `x_u` stays 1 | assertion: what the path holds is the event `x_u` says. Fault: take ignored in that clock |
+| a second start for one event, or an event passed over | `x_u` is the only record of it | assertion: every coded block has exactly one start before its residual is read. Fault: uncoded head not counted |
+| a block is taken whose residual has not started | A is begun or passed before B, so only a palette block can be | the existing assertion, unchanged |
+| `n2` is not valid for a clock after a pop | the path waits a clock | clocks only |
+| B's block record | `n2` is offered behind a block record only when that has been taken, so `bq` holds it | assertion: the record used at the start equals the one at the block's take. Fault: the head's slot used for B; needs a stream with a quantiser that changes from block to block |
+| B is an inter block or a block copy | allowed: the path reads nothing of the picture | suites with inter blocks behind intra blocks (dec_host_inter_wait, dec_host_mc_ahead) |
+| A is an inter block or a block copy | allowed too: batch 34's list asked for A in the edge loader, but nothing in the path needs that | the same suites, and a key frame with block copies |
+| lossless | the 4x4 Walsh-Hadamard goes the same way, the flag is in the record | lossless stream |
+| 64 wide blocks: B wants the whole store while A's residual is finished and unread | A is read without B, so there is no circle | a stream with 64x64 beside coded 4x4 blocks |
+| a superblock, a tile or another engine between A and B | `n2` is not valid across a superblock's start; the engine changes only when reconstruction is not busy, and `busy` holds while a residual is unread | existing assertions of tile_engines. Fault `nlane` again |
+| soft reset with two residuals ahead | `x_u`, `x_done_n` and `xs` are cleared | dec_host_bad_load, with resets aimed at `x_u` = 2 and counted |
+| nobody can go on | B held needs t's or A's residual read. Those are finished and wait for no one behind them | the host's time limit in all suites; `+te_slow` and `+mc_ahead` runs |
+
+**Seen in the suites or it does not count.** recon_top counts: starts on B, uncoded heads passed, starts held for the store, takes in a start's clock,
+resets with two ahead. A nightly line fails if one of them is 0. `+t_off` (simulation) gives today's clocks and tells whose a wrong picture is.
+
+**Room for T (K60-285).** T reads B's coefficients while A is still in its column pass. It needs a record for the block whose coefficients are read (`xr`)
+and one for the block that is transformed (`xt`), and the time left for each. In t `xr` and `xt` are two names of one register. The signals are divided now:
+
+| belongs to the block that is read, `xr` | belongs to the block that is transformed, `xt` |
+|---|---|
+| `x_qidx`, `x_seg`, `dq_n`, `x_first`, `x_pos0`, the dequantiser's stages, `x_u` | the start's size, type and lossless flag, `x_buf`, `x_both_q`, `x_corr`, `x_less`, `x_dc`, `x_done_n` |
+
+`x_left` counts for the block a prediction may ask about; T gives B a count of its own. The rule "a residual never starts in the clock of a
+correction" holds in t (a transform takes 3 clocks or more) and does not in T.
+
+**Limits.** Every part at most 2.25 ns in both numberings. Expected cost is small: a second read of a block record's quantiser fields and a second
+input on `xt`. No memory.
+
+**Built (2026-12-29).** Forecast with the corrected replay (step f halves the edge filter's phase, it was modelled as a third): FoodMarket2 -22.2 %,
+NocturneDance -18.2 %, BoxingPractice -8.9 %, against -15.6, -11.5 and -7.7 % without t; these replace the figures above.
+recon_top 2.203 / 2.217 ns (2.203 / 2.239 without) and 2110.0 kNAND2 (2115.0), Nangate45 before wires.
+
+| fault | caught by | in |
+|---|---|---|
+| no hold | a prediction meets another block's residual | dec_host_gen_unroll |
+| hold on the count alone | a transform writes the residual the add reads | dec_host_rb_any |
+| the new hold for 64 wide blocks too | a transform writes the residual the prediction meets | dec_host_gen_unroll |
+| palette block passed | the residual path passed a palette block with coefficients | dec_host_gen_unroll (dec_host_palslots does not see it) |
+| take ignored in a start's clock | the path's list against `x_u` | dec_host_gen_unroll |
+| uncoded block not counted | the same | dec_host_gen_unroll |
+| the head's quantiser for the block behind it | a residual was started with another block's quantiser | dec_top_small_unroll (the only one so far) |
+| residual owed though it was started | a residual owed by a block that is not a palette block | dec_host_palslots |
+
+dec_host_rb_any fails if no start beside a take or no hold after an add was seen, dec_host_bad_load if no reset fell with two residuals ahead.
