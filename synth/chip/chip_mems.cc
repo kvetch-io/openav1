@@ -38,6 +38,11 @@ struct ChipMemsPass : public Pass {
 		// a row of pins with nothing behind it (K60-297: itx2d's 32 x 32 valid bits with 1,600). A ROM is judged by its bits alone
 		auto pins = [](Mem &mem) { int n = 0; for (auto &rp : mem.rd_ports) n += rp.data.size(); for (auto &wp : mem.wr_ports) n += wp.data.size(); return n; };
 		// (one read without a clock is no macro in any case and stays as it is, "flops-async")
+		auto ports = [](Mem &mem) {
+			std::string d;
+			for (auto &rp : mem.rd_ports) d += stringf("sR%dx%d ", (int)rp.addr.size(), (int)rp.data.size());
+			for (auto &wp : mem.wr_ports) d += stringf("W%dx%d ", (int)wp.addr.size(), (int)wp.data.size());
+			return d; };
 		auto clocked = [](Mem &mem) { for (auto &rp : mem.rd_ports) if (!rp.clk_enable) return false; return true; };
 		auto too_wide = [&](Mem &mem) { return !mem.wr_ports.empty() && clocked(mem) && mem.width * mem.size < min_ratio * pins(mem); };
 		bool async_macros = false, mark_small = false;
@@ -61,7 +66,7 @@ struct ChipMemsPass : public Pass {
 			// the registers are flip-flops and the read becomes synchronous
 			int k = 0, k2 = 0;
 			std::ofstream wf;
-			if (!wide.empty()) { wf.open(wide); wf << "module\tmemid\twidth\tdepth\tbits\tdata_pins\n"; }
+			if (!wide.empty()) { wf.open(wide); wf << "module\tmemid\twidth\tdepth\tbits\tdata_pins\tports\n"; }
 			for (auto module : design->selected_modules())
 				for (auto &mem : Mem::get_selected_memories(module)) {
 					int bits = mem.width * mem.size;
@@ -69,7 +74,7 @@ struct ChipMemsPass : public Pass {
 					mem.cell->set_bool_attribute(ID(chip_small)); k++;
 					if (bits < min_bits) continue;
 					k2++;
-					if (wf.is_open()) wf << log_id(module) << "\t" << log_id(mem.memid) << "\t" << mem.width << "\t" << mem.size << "\t" << bits << "\t" << pins(mem) << "\n";
+					if (wf.is_open()) wf << log_id(module) << "\t" << log_id(mem.memid) << "\t" << mem.width << "\t" << mem.size << "\t" << bits << "\t" << pins(mem) << "\t" << ports(mem) << "\n";
 				}
 			log("chip_mems -mark_small: %d memories marked, %d of them of %d bits or more with fewer than %g bits for each data pin\n", k, k2, min_bits, min_ratio);
 			return;

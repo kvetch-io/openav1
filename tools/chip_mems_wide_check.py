@@ -29,10 +29,12 @@ def main():
         open(w + '/t.v', 'w').write(V); flags = subprocess.run([tc + '/yosys-config', '--cxxflags'], capture_output=True, text=True, check=True).stdout.split()
         subprocess.run(['g++', *flags, '-O1', '-shared', '-o', w + '/m.so', ROOT + '/synth/chip/chip_mems.cc'], check=True)
         for ratio, wide, macros in ((4, {'under4', 'valid'}, {'at4', 'rom'}), (0, set(), {'at4', 'rom', 'under4', 'valid'})):
-            subprocess.run([tc + '/yosys', '-q', '-p', f'plugin -i {w}/m.so; read_verilog {w}/t.v; hierarchy -top t; proc; opt; memory -nomap; chip_mems -mark_small -min_bits 1024 -min_ratio {ratio} -wide {w}/wide.tsv; '
+            subprocess.run([tc + '/yosys', '-q', '-p', f'plugin -i {w}/m.so; read_verilog {w}/t.v; hierarchy -top t; proc; opt; memory -nomap; chip_mems -mark_small -min_bits 1024 -min_ratio {ratio} -wide {w}/mems_wide.tsv; '
                             f'memory_map a:chip_small; opt_clean; chip_mems -min_bits 1024 -min_ratio {ratio} -report {w}/mems.tsv'], check=True)
-            took = {l.split('\t')[1] for l in open(w + '/wide.tsv').read().splitlines()[1:]}; left = {l.split('\t')[3] for l in open(w + '/mems.tsv').read().splitlines()[1:] if l.split('\t')[1] != '-'}
+            took = {l.split('\t')[1] for l in open(w + '/mems_wide.tsv').read().splitlines()[1:]}; left = {l.split('\t')[3] for l in open(w + '/mems.tsv').read().splitlines()[1:] if l.split('\t')[1] != '-'}
             ok = took == wide and left == macros; bad += not ok
+            line = subprocess.run([sys.executable, ROOT + '/tools/chip_mems_wide.py', w, str(ratio)], capture_output=True, text=True).stdout
+            if ratio: ok2 = '2 arrays of 2816 bits' in line and 'valid 32x32' in line; bad += not ok2; print(line.strip())
             print(f"{'ok  ' if ok else 'FAIL'} limit {ratio}: to flip-flops {sorted(took)}, macros {sorted(left)}")
     sys.exit(bool(bad))
 

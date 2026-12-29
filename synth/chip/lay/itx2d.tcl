@@ -6,6 +6,8 @@ set L(pitch) 39.4            ;# of the power bars: both supplies cross every mem
 set L(tie) 1160             ;# um above the core's lower edge: between the last memory and the upper edge
 set L(arr) sides
 set L(base) 5.6
+set L(second) 5
+set L(channel) 22.8
 proc place_macros {} {
     global L out; lassign $L(die) W H
     set f [open $out/mems.tsv]; foreach l [split [read $f] "\n"] { set c [split $l "\t"]; set what([lindex $c 1]) [lindex $c 3] }; close $f
@@ -14,25 +16,33 @@ proc place_macros {} {
         set at($kind,$n) $i
     }
     if {[array size at] != 48} { error "itx2d.tcl: [array size at] memories, not 48" }
-    # two columns at the edges, or four: at the edges and back to back in the middle ("spine"), each half as high
-    set mid [expr {$W / 2}]
-    set cols [expr {$L(arr) eq "sides" ? {{edge0 MY} {edge1 R0}} : {{edge0 MY} {mid0 R0} {mid1 MY} {edge1 R0}}}]; set nc [llength $cols]
-    set c 0
+    # sides: two columns at the edges. spine: four, at the edges and back to back in the middle, each half as high (a wall for the wires across:
+    # only metal5 passes over it). corner: two at the edges, and what does not fit under the upper edge of a lower outline stands
+    # before their lower ends, L(second) banks a side with L(channel) um between
+    set mid [expr {$W / 2}]; set s [expr {$L(arr) eq "corner" ? $L(second) : 0}]
+    set span {{b n} { set r {}; for {set k 0} {$k < $n} {incr k} { lappend r [expr {$b + $k}] }; return $r }}
+    if {$L(arr) eq "spine"} {
+        set cols {}; set c 0; foreach {w o} {edge0 MY mid0 R0 mid1 MY edge1 R0} { lappend cols [list $w $o [apply $span [expr {8 * $c}] 8] [apply $span [expr {4 * $c}] 4]]; incr c }
+    } else {
+        set cols [list [list edge0 MY [apply $span $s [expr {16 - $s}]] [apply $span 0 8]] [list edge1 R0 [apply $span [expr {16 + $s}] [expr {16 - $s}]] [apply $span 8 8]]]
+        if {$s} { lappend cols [list front0 MY [apply $span 0 $s] {}] [list front1 R0 [apply $span 16 $s] {}] }
+    }
+    set wb [ord::dbu_to_microns [[$at(bank,0) getMaster] getWidth]]; set f [expr {2.85 + $wb + $L(channel)}]; set placed 0
     foreach col $cols {
-        lassign $col where orient; set y $L(base)
-        foreach {kind all} {bank 32 res 16} {
-            set num [expr {$all / $nc}]
-            for {set k 0} {$k < $num} {incr k} {
-                set i $at($kind,[expr {$k + $c * $num}]); set m [$i getMaster]
+        lassign $col where orient banks ress; set y $L(base)
+        foreach {kind ns} [list bank $banks res $ress] {
+            foreach n $ns {
+                set i $at($kind,$n); set m [$i getMaster]
                 set w [ord::dbu_to_microns [$m getWidth]]; set h [ord::dbu_to_microns [$m getHeight]]
-                set x [dict get [list edge0 2.85 edge1 [expr {$W - 2.85 - $w}] mid0 [expr {$mid - 1.4 - $w}] mid1 [expr {$mid + 1.4}]] $where]
-                put [$i getName] [expr {round($x / 0.19) * 0.19}] $y $orient
+                set x [dict get [list edge0 2.85 edge1 [expr {$W - 2.85 - $w}] mid0 [expr {$mid - 1.4 - $w}] mid1 [expr {$mid + 1.4}] front0 $f front1 [expr {$W - $f - $w}]] $where]
+                put [$i getName] [expr {round($x / 0.19) * 0.19}] $y $orient; incr placed
                 set y [expr {$y + $h + 2.8}]
             }
         }
-        puts "LAY memories in column $c ($where) up to $y um of $H"; incr c
+        puts "LAY memories in column $where up to $y um of $H"
         if {$y > $H - 2.8} { error "itx2d.tcl: the column of memories does not fit" }
     }
+    if {$placed != 48} { error "itx2d.tcl: $placed memories placed, not 48" }
 }
 # timing-driven global placement does not come back from its first buffer repair on this block (no line in over 15 minutes, twice; OpenROAD 2026-02-17); without it 8 minutes
 set L(gpl) {-routability_driven}
