@@ -17,7 +17,7 @@ the script stops if they differ by more than 20,000 clocks). The buckets:
           prediction has not landed, or whose MC output has not drained)
   syn   = PERF_REC (dec_top: tile busy, the current engine's event queue empty, reconstruction not busy: waiting for
           the syntax engine the arbiter is on, including any wait of that engine for bytes)
-  hold  = H_frame_state + H_fb0_window + H_row_store (reconstruction held from outside)
+  hold  = H_frame_state + H_superblocks (H_fb0_window in old files) + H_row_store (reconstruction held from outside)
   tail  = C - T_tile_busy (the host's register writes before the tile row starts, the reading after)
   rest  = R_IDLE - pred - syn - hold - tail: idle clocks no counter names (queue empty while the block FSM is busy,
           i.e. a block's prediction running with none of its transform blocks offered yet; a superblock start at the
@@ -57,7 +57,7 @@ def frames(perf, recon):
         d["work"] = rs - g("R_IDLE") - g("R_MIW"); d["miw"] = g("R_MIW")
         d["pred"] = g("W_tx_waits_prediction") + g("W_tx_waits_mc_drain")
         d["syn"] = int(x["rec_idle_cycles"] or 0)
-        d["hold"] = g("H_frame_state") + g("H_fb0_window") + g("H_row_store")
+        d["hold"] = g("H_frame_state") + g("H_superblocks") + g("H_fb0_window") + g("H_row_store")
         d["tail"] = c - g("T_tile_busy")
         # C is read later than the transform FSM's counters (c - rs, about 10,000 clocks over PCIe), and tail = C - T_tile_busy
         # holds that gap while R_IDLE does not: the gap belongs in the sum before the check (K60-220)

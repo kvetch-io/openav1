@@ -684,7 +684,7 @@ module dec_top
                     hold_fc,                                         // 58: the chain held by fb2's ring (the flush behind)
                     ev_valid && fs_hold,                             // 57: held by the frame-state sideband writer
                     hold_rs,                                         // 56: held by the chain's row store
-                    1'b0};                                           // 55: reads 0 since K60-256 (was: held by fb0's window); the indices are the host's
+                    mih_sb || (mih_nb && nb_valid)};                 // 55: the next superblock, or an early block of it, has no place in the mode-info stores yet
         if (rst) for (int i = 0; i < 9; i++) perf_top[i] <= 32'd0;
         else for (int i = 0; i < 9; i++) if (perf_tc[i]) perf_top[i] <= perf_top[i] + 32'd1;
         perf_val <= (perf_sel[6:5] == 2'b11) ? pace_val : (perf_sel[6:5] == 2'b01 && perf_sel[4:0] >= 5'd23) ? perf_top[4'(perf_sel[4:0] - 5'd23)] : rc_perf_val;
