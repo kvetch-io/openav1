@@ -956,7 +956,11 @@ module dec_top
 `ifdef SYNTHESIS
     assign bk_hold_c = bk_hold;
 `else
-    assign bk_hold_c = (u_rs.sh_fault == 5) ? 3'b0 : bk_hold;    // +sh_fault=5: the chain does not give way (the check above must stop it)
+    // +sh_fault=5: the chain does not give way (the check above must stop it). +bk_slow=n (simulation): the chain's reads pause in n of 16 of the
+    // 64-clock stretches, so that it is the slow side and reconstruction waits for places in the mode-info stores (bin/sb_hold.sh)
+    int bk_slow; logic bk_pause; logic [5:0] bk_t; initial if (!$value$plusargs("bk_slow=%d", bk_slow)) bk_slow = 0;
+    always_ff @(posedge clk) if (rst) begin bk_t <= '0; bk_pause <= 1'b0; end else begin bk_t <= bk_t + 6'd1; if (bk_t == '1) bk_pause <= $urandom_range(15) < bk_slow; end
+    assign bk_hold_c = (u_rs.sh_fault == 5) ? 3'b0 : bk_hold | {3{bk_pause}};
 `endif
     fc_top #(.NBMAX(32), .CW(FCW), .SUB(FRAME_WIN > 0 ? 1 : 0)) u_fc (.clk, .rst, .hdr(hdr_y), .lh(lh_c), .ch(ch_c), .lf_on(fc_lf_on), .cdef_on(fc_cdef_on),
         .band_start(fc_go), .row0(fc_row_first), .n_blk(fc_n_blk), .first_band(fc_next == SBW'(0)), .last_band(fc_next + SBW'(1) >= n_rows), .lim_all(fc_lim_all), .lim_col(fc_lim_col),
