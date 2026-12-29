@@ -140,7 +140,7 @@ More: [frame-state.md](frame-state.md).
   holds is printed by `tools/stream_features.py`. A new suite needs one of the two; set it at about half of what is there.
 - Cases a night has stopped reaching: `python tools/suite_counts.py <old worktree>/logs/nightly-<tag>.txt <new worktree>/logs/nightly-<tag>.txt`
   compares every counter two nights printed, suite by suite, and lists those at 0 now or under a tenth, with the suites that still
-  have them. To be run after a change that makes a block faster: what used to wait behind it may never fill again.
+  have them; first each counter once, with the number of suites. A reworded line is listed apart (`text`) and is no loss. To be run after a change that makes a block faster: what used to wait behind it may never fill again.
 - The netlist: `bin/gate.sh` replays recorded clocks through what Vivado made.
 - The card against dav1d: `fpga/u200/stream_to_video.sh`, or `tools/host/decode.py <stream> --ref <dav1d's .yuv>`.
 - Where the clocks go: the counters `PERF_SEL` / `PERF_VAL` (`tools/host/decode.py --perf-tiles`, `--perf-recon`), and

@@ -20,7 +20,6 @@ class HostLib:
         lib.hl_write_seq.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32), ctypes.c_int]
         lib.hl_poll.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_double]
         lib.hl_poll.restype = ctypes.c_uint32
-        lib.hl_read_plane.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_uint16)]
         rc = lib.hl_open_dev(str(dev).encode(), base)
         if rc:
             raise OSError(f"hostlib: cannot map 0x{base:08x} of {dev} (rc {rc})")
@@ -48,10 +47,3 @@ class HostLib:
     def poll(self, a, mask, value, timeout):
         v = self.lib.hl_poll(a, mask, value, timeout)
         return None if v == 0xFFFFFFFF else v
-
-    def read_plane(self, plane, W, H, bd8):
-        buf = (ctypes.c_uint16 * (W * H))()
-        if self.lib.hl_read_plane(plane, W, H, 1 if bd8 else 0, buf):
-            raise OSError("hostlib: HADDR never read back")
-        flat = memoryview(buf).cast("B").cast("H").tolist()      # list(buf) on a ctypes array is 25x slower
-        return [flat[y * W:(y + 1) * W] for y in range(H)]
