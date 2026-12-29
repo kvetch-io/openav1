@@ -144,6 +144,7 @@ module dec_host
     parameter int REG_COPIES = 0,            // 1: the parts of the decoder take the frame registers from copies on the register bus (dec_top REG_COPIES; the chip)
     parameter int PK10 = 0,                  // 1: packed 10-bit reference pictures (dec_top PK10, docs/packed-ref.md, K60-164; CFG bit 3)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (dec_top RCH2, K60-162)
+    parameter int FL_STRIP = 0,              // the picture leaves in strips of this many luma columns (rtl/pic_flush.sv, K60-266); 0: whole rows
     parameter int REF_CACHE = 0,             // KB of line cache in front of each reference fetch's read port (rtl/ref_cache.sv, K60-281; needs RCH2 = 1); 0: none
     parameter int CQ_DEPTH = 16384,          // per tile engine: coefficient store entries (dec_top CQ_DEPTH)
     parameter int EVQ_DEPTH = 4096,          // per tile engine: deep store events (dec_top EVQ_DEPTH)
@@ -525,7 +526,7 @@ module dec_host
         always_ff @(posedge clk) lf <= !aresetn ? 16'hACE1 : {lf[14:0], lf[15] ^ lf[13] ^ lf[12] ^ lf[10]};
         assign frd_rdy = 32'(lf[3:0]) >= FL_RDSTALL;
     end endgenerate
-    pic_flush #(.FBX(FBX), .FBY(FBY), .SB128(SB128), .PK10(PK10)) u_flush (
+    pic_flush #(.FBX(FBX), .FBY(FBY), .SB128(SB128), .PK10(PK10), .STRIP(FL_STRIP)) u_flush (
         .clk, .aresetn, .quit(ctrl[0]), .frame_start(go_frame), .row_final,
         .en(dma_cfg[8]), .sb128(hdr.sb128), .fmt16, .pk10, .plane_n(dma_cfg[5:4]),
         .base({dma_base[2], dma_base[1], dma_base[0]}), .stride({dma_stride[2], dma_stride[1], dma_stride[0]}),

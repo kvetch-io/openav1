@@ -10,8 +10,11 @@
 //   sender   bursts of up to 64 beats that do not cross 4 KB, OUTN of them unanswered at most, AW and W independent. A burst's
 //            address leaves when GROUP of its beats (or all) are in the beat buffer
 //
-// A strip of superblock columns instead of whole rows is another first pair, count and address in the walker's entries (and, packed,
-// samples to skip in the first pair: a beat begins at a multiple of 51). Whole rows are the only walk built and tested.
+// Strips (K60-266): with STRIP = N the walker takes a row in strips of N luma columns, each with all its planes, from left to right; the
+// last one takes what is left. 0: whole rows. A beat is never cut: a strip of plane p ends behind its last beat that lies whole in the
+// strip's samples. 8- and 16-bit beats end with the strip. A packed beat holds 51 samples, no divisor of N: up to 50 samples at a strip's
+// right edge are left to the next strip, which then begins inside a pair; the packer drops the samples of that pair already written.
+// So every byte is written once, and a strip reads nothing right of its edge. A row is done with the answer to its last strip's last burst.
 //
 // Soft reset (quit, AV1-21): nothing offered on AW or W is withdrawn or changed; a burst whose address is on the channel gets all its
 // beats, those not offered yet with no byte enabled; no new address; the rows queued or in hand are dropped without `done`; busy
@@ -28,7 +31,8 @@ module pic_flush
     parameter int PFA  = 2,                                  // log2 of the pairs held between reader and packer: RLAT + 2 lose nothing
     parameter int BUFN = 4,                                  // beats held between packer and sender
     parameter int GROUP = 1,                                 // beats of a burst (or all of it) in the buffer before its address leaves
-    parameter int OUTA = 4                                   // log2 of the bursts unanswered at most
+    parameter int OUTA = 4,                                  // log2 of the bursts unanswered at most
+    parameter int STRIP = 0                                  // luma columns of a strip, a power of two from 128; 0: whole rows
 ) (
     input  wire logic              clk,
     input  wire logic              aresetn,
@@ -77,7 +81,12 @@ module pic_flush
     localparam int PFN  = 1 << PFA;
     localparam int BCW  = $clog2(BUFN + 1);
     localparam int BIW  = (BUFN > 1) ? $clog2(BUFN) : 1;
-    generate if (GROUP < 1 || GROUP > 64 || GROUP > BUFN) begin : g_bad $error("pic_flush: GROUP beats must fit the buffer"); end endgenerate
+    generate if (GROUP < 1 || GROUP > 64 || GROUP > BUFN) begin : g_bad $error("pic_flush: GROUP beats must fit the buffer"); end
+             if (STRIP != 0 && (STRIP < 128 || (STRIP & (STRIP - 1)) != 0)) begin : g_bads $error("pic_flush: STRIP is 0 or a power of two from 128"); end endgenerate
+`ifndef SYNTHESIS
+    int fault;                                               // +pf_fault=n: errors planted for the tests (tb/test_pic_flush.py)
+    initial if (!$value$plusargs("pf_fault=%d", fault)) fault = 0;
+`endif
 
     logic stop, quit_q, idle;                                // giving up: now, since an earlier clock
     assign stop = quit || quit_q;
@@ -88,7 +97,7 @@ module pic_flush
     assign fq_empty = (fq_w == fq_r);
     logic [39:0]    fl_addr [3];                             // the next row's first address and line, a plane (no multiply)
     logic [15:0]    fl_y [3];
-    typedef enum logic [1:0] {W_IDLE, W_PLANE, W_LINE, W_END} wstate_t;
+    typedef enum logic [2:0] {W_IDLE, W_PLANE, W_CUT, W_LINE, W_END} wstate_t;
     wstate_t        ws;
     logic [1:0]     wp;
     logic [39:0]    w_addr;
@@ -103,11 +112,34 @@ module pic_flush
     assign p_bytes = fmt16 ? {p_w[14:0], 1'b0} : p_w;
     logic           pk;
     assign pk = (PK10 != 0) && pk10 && fmt16;
+    // strips: where strip k of a plane begins, a table (k and the format are all it depends on)
+    localparam int KW = (STRIP != 0 && (STRIP >> FBX) == 0) ? $clog2((1 << FBX) / STRIP) + 1 : 1;   // strips of the widest picture, and one
+    logic [KW-1:0]  w_k;                                     // the strip in hand
+    logic           k_last;                                  // it is the row's last
+    logic [15:0]    k_b0, k_b1, k_x0, k_x1;                  // its first beat and the next strip's; its first sample, the sample past its end
+    logic [15:0]    w_b0;                                    // beats of the line left of the strip
+    logic [FBX-4:0] w_x;                                     // its first pair
+    logic [2:0]     w_skip;                                  // samples of the first pair that the strip before has written
+    function automatic logic [15:0] cut(input logic [KW-1:0] k, input logic chroma, input logic f16, input logic p10);
+        cut = '0;
+        for (int i = 0; i < (1 << KW); i++) if (k == KW'(i))
+            cut = 16'((i * (chroma ? STRIP / 2 : STRIP)) / (p10 ? 51 : f16 ? 32 : 64));
+    endfunction
+    assign k_last = (STRIP == 0) || 32'(w_k) == ((32'(width[15:0]) - 32'd1) / 32'((STRIP == 0) ? 1 : STRIP));
+    always_comb begin
+        k_b0 = cut(w_k, wp != 2'd0, fmt16, pk); k_b1 = cut(w_k + 1'b1, wp != 2'd0, fmt16, pk);
+`ifndef SYNTHESIS
+        if (fault == 1 && w_k != '0 && pk) k_b0 = k_b0 - 16'd1;        // the last beat left of an edge is sent by both strips
+        if (fault == 2 && pk) begin k_b0 = k_b0 + 16'(w_k != '0); k_b1 = k_b1 + 16'd1; end   // the beat that crosses the edge goes with the left strip
+`endif
+        k_x0 = pk ? 16'(k_b0 * 16'd51) : fmt16 ? {k_b0[10:0], 5'd0} : {k_b0[9:0], 6'd0};
+        k_x1 = k_last ? p_w : pk ? 16'(k_b1 * 16'd51) : fmt16 ? {k_b1[10:0], 5'd0} : {k_b1[9:0], 6'd0};
+    end
     logic           lq_full, aq_full, w_push, w_last;
     assign w_last = (w_y + 16'd1 >= w_y1);
     assign w_push = (ws == W_LINE) && !lq_full && !aq_full;
     // to the reader: 2 lines; to the sender: 4 (a line is with the sender until its last address has left)
-    typedef struct packed {logic [1:0] plane; logic [FBY-1:0] y; logic [FBX-4:0] x; logic [12:0] pairs; logic [3:0] nv;} rline_t;
+    typedef struct packed {logic [1:0] plane; logic [FBY-1:0] y; logic [FBX-4:0] x; logic [12:0] pairs; logic [3:0] nv; logic [2:0] skip;} rline_t;
     typedef struct packed {logic [39:0] addr; logic [15:0] beats; logic last;} sline_t;
     rline_t         lq [2];
     sline_t         aq [4];
@@ -121,38 +153,50 @@ module pic_flush
     always_ff @(posedge clk) begin
         if (!aresetn) begin
             fq_w <= '0; fq_r <= '0; ws <= W_IDLE; wp <= '0; w_addr <= '0; w_y <= '0; w_y1 <= '0; w_beats <= '0; w_pairs <= '0; w_nv <= '0;
+            w_k <= '0; w_b0 <= '0; w_x <= '0; w_skip <= '0;
             lq_w <= '0; aq_w <= '0; rows_out <= '0;
             for (int p = 0; p < 3; p++) begin fl_addr[p] <= '0; fl_y[p] <= '0; end
         end else begin
             if (row_final) fq_w <= fq_w + 4'd1;
             case (ws)
                 W_IDLE: if (en && !fq_empty && rows_out < 2'd2) begin
-                    fq_r <= fq_r + 4'd1; wp <= 2'd0; ws <= W_PLANE;
+                    fq_r <= fq_r + 4'd1; wp <= 2'd0; w_k <= '0; ws <= W_PLANE;
                 end
-                W_PLANE: begin                               // a plane's lines of this row
+                W_PLANE: begin                               // a plane's lines of this row, whole
                     w_addr <= fl_addr[wp]; w_y <= p_y;
                     w_y1 <= (p_y + p_lines < p_h) ? p_y + p_lines : p_h;
                     // packed: ceil(W / 51) = floor((W + 50) x 41,121 / 2^21), exact below 2^16 (ref_fetch's divide)
                     w_beats <= pk ? 16'(((32'(p_w) + 32'd50) * 32'd41121) >> 21) : 16'((17'(p_bytes) + 17'd63) >> 6);
                     w_pairs <= 13'((17'(p_w) + 17'd7) >> 3);
                     w_nv <= {1'b0, p_w[2:0] - 3'd1} + 4'd1;
-                    if (p_y < p_h) ws <= W_LINE;
-                    else if (wp == plane_n) ws <= W_END;
-                    else wp <= wp + 2'd1;
+                    if (p_y < p_h) ws <= (STRIP != 0) ? W_CUT : W_LINE;
+                    else if (wp != plane_n) wp <= wp + 2'd1;
+                    else if (k_last) ws <= W_END;
+                    else begin wp <= 2'd0; w_k <= w_k + 1'b1; end
+                end
+                W_CUT: begin                                 // the strip's part of a line
+                    w_b0 <= k_b0; w_beats <= (k_last ? w_beats : k_b1) - k_b0;
+                    w_x <= k_x0[FBX-1:3]; w_skip <= k_x0[2:0];
+                    w_pairs <= 13'((17'(k_x1) + 17'd7) >> 3) - k_x0[15:3];
+                    w_nv <= {1'b0, k_x1[2:0] - 3'd1} + 4'd1;
+                    ws <= W_LINE;
                 end
                 W_LINE: if (w_push) begin
-                    lq[lq_w[0]] <= '{plane: wp, y: FBY'(w_y), x: '0, pairs: w_pairs, nv: w_nv};
-                    aq[aq_w[1:0]] <= '{addr: w_addr, beats: w_beats, last: w_last && wp == plane_n};
+                    lq[lq_w[0]] <= '{plane: wp, y: FBY'(w_y), x: w_x, pairs: w_pairs, nv: w_nv, skip: w_skip};
+                    aq[aq_w[1:0]] <= '{addr: w_addr + 40'({w_b0, 6'd0}), beats: w_beats, last: w_last && wp == plane_n && k_last};
                     lq_w <= lq_w + 2'd1; aq_w <= aq_w + 3'd1;
                     w_addr <= w_addr + 40'(p_stride); w_y <= w_y + 16'd1;
                     if (w_last) begin
-                        fl_addr[wp] <= w_addr + 40'(p_stride); fl_y[wp] <= w_y1;
-                        if (wp == plane_n) ws <= W_IDLE; else begin wp <= wp + 2'd1; ws <= W_PLANE; end
+                        if (k_last) begin fl_addr[wp] <= w_addr + 40'(p_stride); fl_y[wp] <= w_y1; end
+                        if (wp != plane_n) begin wp <= wp + 2'd1; ws <= W_PLANE; end
+                        else if (k_last) ws <= W_IDLE;
+                        else begin wp <= 2'd0; w_k <= w_k + 1'b1; ws <= W_PLANE; end
                     end
                 end
                 W_END: if (!aq_full) begin
                     aq[aq_w[1:0]] <= '{addr: '0, beats: '0, last: 1'b1}; aq_w <= aq_w + 3'd1; ws <= W_IDLE;
                 end
+                default: ws <= W_IDLE;
             endcase
             rows_out <= rows_out + 2'(ws == W_IDLE && en && !fq_empty && rows_out < 2'd2) - 2'(row_in || tok_in);
             if (frame_start) for (int p = 0; p < 3; p++) begin fl_addr[p] <= base[40 * p +: 40]; fl_y[p] <= '0; end
@@ -164,8 +208,10 @@ module pic_flush
     // ================================================================ reader
     logic           r_act, r_take;
     rline_t         rl;                                      // the line being read: x and pairs count along
+    logic           r_first;                                 // its first pair
     logic [RLAT-1:0] t_v, t_last;                            // the reads on their way
     logic [3:0]     t_nv [RLAT];
+    logic [2:0]     t_skip [RLAT];
     logic [PFA:0]   pf_w, pf_r, pf_cnt, fly;
     assign pf_cnt = pf_w - pf_r;
     always_comb begin fly = '0; for (int i = 0; i < RLAT; i++) fly += (PFA+1)'(t_v[i]); end
@@ -176,16 +222,19 @@ module pic_flush
     always_ff @(posedge clk) begin
         if (!aresetn || stop) begin r_act <= 1'b0; lq_r <= '0; end
         else begin
-            if (r_take) begin rl.x <= rl.x + 1'b1; rl.pairs <= rl.pairs - 13'd1; if (rl.pairs == 13'd1) r_act <= 1'b0; end
-            if (lq_pop) begin rl <= lq[lq_r[0]]; lq_r <= lq_r + 2'd1; r_act <= 1'b1; end
+            if (r_take) begin r_first <= 1'b0; rl.x <= rl.x + 1'b1; rl.pairs <= rl.pairs - 13'd1; if (rl.pairs == 13'd1) r_act <= 1'b0; end
+            if (lq_pop) begin rl <= lq[lq_r[0]]; lq_r <= lq_r + 2'd1; r_act <= 1'b1; r_first <= 1'b1; end
         end
-        t_v[0] <= r_take && aresetn; t_last[0] <= (rl.pairs == 13'd1); t_nv[0] <= rl.nv;
-        for (int i = 1; i < RLAT; i++) begin t_v[i] <= t_v[i-1] && aresetn; t_last[i] <= t_last[i-1]; t_nv[i] <= t_nv[i-1]; end
+        t_v[0] <= r_take && aresetn; t_last[0] <= (rl.pairs == 13'd1); t_nv[0] <= rl.nv; t_skip[0] <= r_first ? rl.skip : 3'd0;
+        for (int i = 1; i < RLAT; i++) begin t_v[i] <= t_v[i-1] && aresetn; t_last[i] <= t_last[i-1]; t_nv[i] <= t_nv[i-1]; t_skip[i] <= t_skip[i-1]; end
     end
 
     // ================================================================ packer
-    logic [8*PW+4:0] pf [PFN];                                // {last pair of its line, its samples if so, the pair}
-    logic [8*PW+4:0] hd;
+    logic [8*PW+7:0] pf [PFN];                                // {samples to drop, last pair of its line, its samples if so, the pair}
+    logic [8*PW+7:0] hd;
+    logic [2:0]     h_skip;                                  // samples of the pair already written: packed, a strip's first pair only (asm_n is 0)
+    logic [5:0]     h_at;                                    // the pair's place, counted from seven samples before ext's first; those seven are dropped
+    logic [3:0]     h_n;                                     // samples it brings
     logic           h_last;
     logic [3:0]     h_nv;
     logic [8*PW-1:0] h_p;                                    // the pair: sample s at PW s
@@ -199,10 +248,12 @@ module pic_flush
     logic           full, p_take, b_push, b_pop, b_room;
     logic [6:0]     bt_n;                                    // bytes of the beat
     logic [BCW-1:0] bq_n;                                    // beats in the sender's buffer
+    assign h_skip = (PK10 != 0 && STRIP != 0) ? hd[8*PW+5 +: 3] : 3'd0;
+    assign h_at = (h_skip != 3'd0) ? {3'd0, ~h_skip} : asm_n + 6'd7; assign h_n = h_nv - {1'b0, h_skip};
     always_comb begin
         for (int s = 0; s < 8; s++)
             pair10[10 * s +: 10] = (4'(s) >= h_nv) ? 10'd0 : 10'(h_p[PW * s +: PW]);
-        ext = 590'(asm[509:0]) | (590'(pair10) << (10 * 32'(asm_n)));
+        ext = 590'(asm[509:0]) | 590'((660'(pair10) << (10 * 32'(h_at))) >> 70);
         asm_in = asm;
         if (pk) asm_in = {2'b00, ext[509:0]};
         else if (fmt16) for (int s = 0; s < 8; s++) asm_in[128 * asm_n[1:0] + 16 * s +: 16] = 16'(h_p[PW * s +: PW]);
@@ -217,15 +268,15 @@ module pic_flush
     always_ff @(posedge clk) begin
         if (!aresetn || stop) begin pf_w <= '0; pf_r <= '0; asm <= '0; asm_n <= '0; tl_v <= 1'b0; end
         else begin
-            if (t_v[RLAT-1]) begin pf[pf_w[PFA-1:0]] <= {t_last[RLAT-1], t_nv[RLAT-1], rd_data}; pf_w <= pf_w + 1'b1; end
+            if (t_v[RLAT-1]) begin pf[pf_w[PFA-1:0]] <= {t_skip[RLAT-1], t_last[RLAT-1], t_nv[RLAT-1], rd_data}; pf_w <= pf_w + 1'b1; end
             if (tl_v && b_room) tl_v <= 1'b0;
             if (p_take) begin
                 pf_r <= pf_r + 1'b1;
-                if (!full) begin asm <= asm_in; asm_n <= asm_n + (pk ? 6'd8 : 6'd1); end
+                if (!full) begin asm <= asm_in; asm_n <= asm_n + (pk ? 6'(h_n) : 6'd1); end
                 else begin
                     asm <= '0; asm_n <= '0;
                     if (pk && !h_last) begin asm <= 512'(ext[589:510]); asm_n <= asm_n - 6'd43; end
-                    if (pk && h_last && 32'(asm_n) + 32'(h_nv) > 51) begin tl <= ext[579:510]; tl_v <= 1'b1; end
+                    if (pk && h_last && 32'(asm_n) + 32'(h_n) > 51) begin tl <= ext[579:510]; tl_v <= 1'b1; end
                 end
             end
         end
@@ -302,6 +353,8 @@ module pic_flush
         end
     end
 `ifndef SYNTHESIS
+    always_ff @(posedge clk) if (aresetn && !stop && ws == W_LINE && STRIP != 0 && (w_beats == '0 || w_beats[15] || w_pairs == '0 || w_pairs[12]))
+        $fatal(1, "pic_flush: strip %0d of plane %0d has %0d beats and %0d pairs", w_k, wp, $signed(w_beats), $signed(w_pairs));
     logic started;                                           // a frame has started since the reset
     always_ff @(posedge clk) started <= aresetn && (started || frame_start);
     always_ff @(posedge clk) if (aresetn) begin

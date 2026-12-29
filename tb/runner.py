@@ -161,7 +161,7 @@ if top == "ev_store":                                            # the unit benc
 if top == "frame_state_w":                                       # the unit bench (test_frame_state_w): pictures up to 1024 wide
     params = {"FBX": 10, "SB128": int(os.environ.get("SB128") or 0)}
 if top == "pic_flush":                                           # the unit bench: PF_<parameter> in the environment
-    params = {k: int(os.environ.get("PF_" + k, d)) for k, d in dict(PK10=1, SB128=0, RLAT=2, PFA=2, BUFN=4, GROUP=1, OUTA=4).items()}
+    params = {k: int(os.environ.get("PF_" + k, d)) for k, d in dict(PK10=1, SB128=0, RLAT=2, PFA=2, BUFN=4, GROUP=1, OUTA=4, STRIP=0).items()}
 if top == "tile_fetch":                                          # the unit bench: TF_NL lanes, TF_BUFW words of 8 bytes a lane
     params = {"NL": int(os.environ.get("TF_NL") or 8), "BUFW": int(os.environ.get("TF_BUFW") or 32)}
 if top == "ibc_fetch":                                           # the unit bench: a picture of the card's size
@@ -179,6 +179,9 @@ if top == "reg_tap":
     params = {"KEEP": int(os.environ.get("RT_KEEP") or "1FF", 16), "NL": int(os.environ.get("NL") or 8), "TPE": int(os.environ.get("TPE") or 2)}
 if top in ("dec_top", "dec_host") and os.environ.get("SB128"):
     params["SB128"] = int(os.environ["SB128"])
+# FL_STRIP=N: the picture leaves in strips of N luma columns (rtl/pic_flush.sv, K60-266)
+if top == "dec_host" and os.environ.get("FL_STRIP"):
+    params["FL_STRIP"] = int(os.environ["FL_STRIP"])
 # SB_HOLD=N: superblocks of 128 between reconstruction and the filter chain (docs/column-chain.md section 9, K60-266)
 if top in ("dec_top", "dec_host") and os.environ.get("SB_HOLD"):
     params["SB_HOLD"] = int(os.environ["SB_HOLD"])

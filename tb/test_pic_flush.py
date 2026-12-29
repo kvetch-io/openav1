@@ -2,6 +2,8 @@
 docs/packed-ref.md; widths, heights, formats, plane counts and bases near 4 KB pages; memories that take addresses and beats late and answer
 late; the picture memory refusing reads; writes answered with an error; soft resets at any clock. PF_N pictures, PF_RESETS resets.
 On the bus an offer stands still until taken; a burst keeps to its 4 KB page and gets the beats it was promised, `last` on the last.
+PF_STRIP=N (K60-266): rows leave in strips of N luma columns. Then the reads are compared too, one by one, with an order written from the
+rule (a strip has the beats that lie whole left of its right edge; the last one all): nothing is read right of a strip's edge.
 PF_RATE=<width>: no checks of content; clocks of a 64-line row of that width in every memory of RATES (one line each)."""
 import os
 import random
@@ -12,6 +14,7 @@ from cocotb.triggers import ReadOnly, RisingEdge, Timer
 
 E = os.environ
 RLAT, OUTN = int(E.get("PF_RLAT", "2")), 1 << int(E.get("PF_OUTA", "4"))
+STRIP = int(E.get("PF_STRIP", "0"))
 # P(awready), P(wready), clocks to an answer (from, to), a stop of all of it every .. clocks for .. clocks
 FAST = (1.0, 1.0, 1, 3, 0, 0)
 SPEEDS = [FAST, (0.7, 0.12, 1, 20, 0, 0), (0.9, 0.8, 30, 90, 0, 0), (0.05, 0.9, 5, 10, 0, 0), (1.0, 1.0, 200, 200, 0, 0), (0.5, 0.5, 1, 300, 400, 60)]
@@ -28,7 +31,7 @@ class Bench:
         s.pipe, s.aws, s.beat, s.answers, s.mem, s.log = [None] * RLAT, [], 0, [], {}, []
         s.held_aw = s.held_w = s.held_rd = None
         s.n_w = s.n_aw = s.done = s.most = s.p_err = s.errs = s.late = 0
-        s.check = True; s.row = None; s.quiet = None
+        s.check = True; s.order = None; s.edges = 0; s.row = None; s.quiet = None
 
     async def start(s):
         d = s.dut
@@ -63,6 +66,8 @@ class Bench:
             s.held_rd = rd if rd and not rr else None
             if rd and rr:
                 x = int(d.rd_x.value); assert x % 8 == 0
+                if s.order is not None:
+                    want = next(s.order, None); assert rd == want, f"read (plane, line, sample) {rd}, {want} was next"
                 s.pipe.append((int(d.rd_plane.value), int(d.rd_y.value), x))
             else: s.pipe.append(None)
             aw = (int(d.awaddr.value), int(d.awlen.value)) if int(d.awvalid.value) else None
@@ -117,6 +122,7 @@ class Bench:
         flat = lambda v, n: sum(x << n * i for i, x in enumerate(v))
         d.base.value = flat(base, 40); d.stride.value = flat(stride, 32); d.width.value = flat(w, 16); d.height.value = flat(h, 16)
         d.fmt16.value = fmt != "8"; d.pk10.value = fmt == "10"; d.plane_n.value = planes - 1; d.sb128.value = sb == 128; d.en.value = 1
+        s.order = s.reads() if s.check else None
         d.frame_start.value = 1; await s.tick(); d.frame_start.value = 0
 
     async def release(s):
@@ -145,13 +151,29 @@ class Bench:
                 out.update(enumerate(b, a))
         return out
 
+    def strips(s):
+        """[strip][plane]: its first beat and the one past its last"""
+        a = {"8": 64, "16": 32, "10": 51}[s.fmt]; n = -(-s.w[0] // STRIP) if STRIP else 1
+        return [[(k * (STRIP >> (p > 0)) // a, -(-s.w[p] // a) if k == n - 1 else (k + 1) * (STRIP >> (p > 0)) // a) for p in range(s.planes)] for k in range(n)]
+
+    def reads(s):
+        """every read of the picture in its order: rows, strips, planes, lines, pairs"""
+        a = {"8": 64, "16": 32, "10": 51}[s.fmt]
+        for r in range(-(-s.h[0] // s.sb)):
+            for k, st in enumerate(s.strips()):
+                s.edges += k > 0 and s.fmt == "10"
+                for p, (b0, b1) in enumerate(st):
+                    x1 = min(b1 * a, s.w[p]); n = s.sb >> (p > 0)
+                    for y in range(n * r, min(n * (r + 1), s.h[p])):
+                        for x in range(b0 * a & ~7, x1, 8): yield p, y, x
+
     def bursts(s):
-        """as few as can be: a line's beats, cut at the 4 KB pages"""
+        """as few as can be: the beats of a strip's line, cut at the 4 KB pages"""
         n = 0
-        for p in range(s.planes):
-            b = -(-s.w[p] // 51) if s.fmt == "10" else -(-s.w[p] * (1 if s.fmt == "8" else 2) // 64)
-            for y in range(s.h[p]):
-                a = s.base[p] + y * s.stride[p]; n += (a + 64 * b - 1 >> 12) - (a >> 12) + 1
+        for st in s.strips():
+            for p, (b0, b1) in enumerate(st):
+                for y in range(s.h[p]):
+                    a = s.base[p] + y * s.stride[p]; n += (a + 64 * b1 - 1 >> 12) - (a + 64 * b0 >> 12) + 1
         return n
 
     def compare(s, want, what):
@@ -162,6 +184,7 @@ class Bench:
     def shape(s, k, fmts, size=None):
         r = s.rng; fmt = fmts[k % len(fmts)]; planes = 1 if r.random() < 0.15 else 3; sb = 128 if int(E.get("PF_SB128", "0")) and r.random() < 0.5 else 64
         W = r.choice([r.randint(1, 40), r.randint(1, 420), 51 * r.randint(1, 8) + r.randint(-2, 2), 64 * r.randint(1, 6) + r.randint(-1, 1)]); H = r.choice([r.randint(1, 8), r.randint(1, 150), r.randint(1, 150)])
+        if STRIP and size is None and r.random() < 0.5: W = max(1, min(4096, STRIP * r.randint(1, 4) + r.choice([-9, -2, -1, 0, 1, 2, 3, 8, 14, 50, 51, 52, r.randint(0, STRIP)]))); H = r.randint(1, 20)
         if size == "wide": W, H = r.randint(2048, 4096), r.randint(1, 3)
         if size == "tall": W, H = r.randint(1, 16), r.randint(2049, 4096)
         ss = r.random() < 0.85                                # 4:2:0, or three full planes with chroma's lines half as many a row
@@ -189,6 +212,24 @@ async def widths(dut):
     dut._log.info("OK: {pic_flush_widths}")
 
 
+@cocotb.test(skip=bool(E.get("PF_RATE")) or not STRIP)
+async def strips(dut):
+    """a strip's edge inside a beat, alone: every width of a last strip and of its beats, at every edge of the widest picture, in every format"""
+    s = Bench(dut, 4); await s.start(); n = 0; heads = set()
+    for fmt in formats(dut)[:3]:
+        ws = sorted({STRIP * k + d for k in range(1, 4096 // STRIP + 1) for d in (-2, -1, 0, 1, 2, 7, 8, 9, 16, 37, 50, 51, 52) if STRIP * k + d <= 4096}
+                    | {STRIP + d for d in range(1, min(STRIP, 2 * 64) + 1)} | {3840, 1920, 1026, 514, 520})
+        for w in ws:
+            sb = 128 if int(dut.SB128.value) and n % 2 else 64; c = (w + 1) // 2
+            st = [64 * (-(-x // (51 if fmt == "10" else 32 if fmt == "16" else 64)) + s.rng.randint(0, 3)) for x in (w, c, c)]
+            await s.picture([w, c, c], [2, 1, 1], fmt, 3, sb, [(p + 1 << 36) + 64 * s.rng.getrandbits(29) for p in range(3)], st)
+            await s.rows(1, 1.0); await s.tick(2); s.compare(s.expect(), f"{fmt} bit, width {w}")
+            assert next(s.order, None) is None, f"{fmt} bit, width {w}: reads missing"
+            if fmt == "10": heads |= {b[0] * 51 % 8 for x in s.strips()[1:] for b in x}
+            n += 1
+    dut._log.info(f"OK: {{pic_flush_strips: {n} pictures, {s.edges} strips of packed pictures that begin behind an edge, in place {sorted(heads)} of a pair}}")
+
+
 @cocotb.test(skip=bool(E.get("PF_RATE")))
 async def pictures(dut):
     s = Bench(dut, 1); await s.start(); F = formats(dut); n = int(E.get("PF_N", "300")); by = 0
@@ -202,7 +243,7 @@ async def pictures(dut):
         await s.rows(rows + extra, s.rng.choice([1.0, 0.01]))
         await s.tick(3)
         assert s.done == rows + extra and int(dut.rows.value) == rows + extra and not int(dut.busy.value) and not s.aws and not s.answers
-        s.compare(s.expect(), f"picture {k} {a}, memory {s.speed}")
+        s.compare(s.expect(), f"picture {k} {a}, memory {s.speed}"); assert next(s.order, None) is None, f"picture {k}: reads missing"
         assert int(dut.beats.value) == s.n_w, f"picture {k}: {int(dut.beats.value)} beats counted, {s.n_w} on the bus"
         assert s.n_aw == s.bursts(), f"picture {k} {a}: {s.n_aw} bursts, {s.bursts()} would do"
         assert int(dut.err.value) == (s.errs > 0), f"picture {k}: err {int(dut.err.value)} after {s.errs} bad answers"

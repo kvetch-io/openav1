@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""strip_slots.py <build dir>: the final picture's store by slots (docs/column-chain.md sections 4 and 10, K60-266 step D), its rules before
+their RTL. A unit is an output superblock column of one band, a slot its place; N slots in a ring; in a last band higher than a slot a unit
+takes two. Three questions, for pictures of any width and height the model reaches, every speed of reconstruction, filters, flush and DRAM:
+
+  no slot is written before every sample in it has been read            (cases 2, 4, 5)
+  no strip is read before every plane has written it                    (case 1)
+  before the picture is out something can always go on                  (case 9)
+
+The rules    reconstruction completes superblock i when i - Rd < H, Rd what the slowest plane has read (a block-copy frame: and i - Dn < H)
+             a plane reads superblock i when it is complete, luma has read it before chroma, and the plane has LAG at most in flight
+             a plane writes unit u when it has read NEED superblocks past it (or its band is read) and slots(Fl .. u) <= N
+             the flush reads a strip of K units (KL in a last band with two slots each) when all planes have written it. Then Fl is the
+             strip's end, less one unit if packed samples were left there for the next strip
+What is checked is kept apart from the rules: for one slot, any, who lies in it and whether his samples have all been read.
+
+1. sby: pdr, unbounded in time, every interleaving; small pictures (the parameters below), superblock columns = output columns.
+2. All shapes up to 4096 wide (64 columns of 64, 32 of 128), 1 to 4 bands, super-resolution 1 to 2: here one run a shape is enough. Every
+   counter only grows, and no rule that is met is ever lost by another counter's growth. So all orders end in the same state, and the run
+   that always does all it can stands still if and only if any does. That property is itself checked: random orders end where the full run does.
+Controls: each rule spoilt must be found, and with too few slots both parts must find the standstill."""
+import random, re, subprocess, sys
+from pathlib import Path
+B = Path(sys.argv[1]).resolve(); B.mkdir(parents=True, exist_ok=True); ok = True
+
+def check(what, got, want):
+    global ok; ok &= got == want; print(f"{'ok  ' if got == want else 'FAIL'} {what}: {got}", flush=True)
+
+SV = """module slots #(parameter int N = 11, H = 10, K = 4, KL = 2, CMAX = 6, NB = 3, NEED = 1, LAG = 2, FAULT = 0, W = 6)
+  (input logic clk, input logic go_rec, go_ans, go_fl, input logic [1:0] go_rd, go_wr);
+    typedef logic [W-1:0] u_t;
+    (* anyconst *) logic [3:0] c;  (* anyconst *) logic [1:0] nb;  (* anyconst *) logic twos, pk, ibc;  (* anyconst *) logic [3:0] x;
+    u_t n, lastb;                                            // units of the picture; the first of the last band
+    always_comb begin n = u_t'(c); lastb = '0; if (nb >= 2) begin n = n + u_t'(c); lastb = u_t'(c); end if (nb >= 3) begin n = n + u_t'(c); lastb = lastb + u_t'(c); end end
+    logic init = 1'b1;
+    u_t rn, band_e, fl, dn, sa, ans; u_t rd [2], wr [2], dw [2]; logic busy; u_t se;   // band_e: the end of the band the chain is in; dw: written whole
+    u_t rmin, s_e, sa_row_e; logic [W:0] occ [2];
+    logic e_rec, e_ans, e_fb, e_fe; logic [1:0] e_rd, e_wr, e_wd; logic e_band;
+    function automatic logic [W:0] slot_no(input u_t u); return (twos && u > lastb) ? {1'b0, u} + {1'b0, u_t'(u - lastb)} : {1'b0, u}; endfunction   // slots before unit u
+    u_t row_e;                                               // the end of the band the flush is in
+    logic [W:0] need_e [2];
+    always_comb begin
+        rmin = (rd[1] < rd[0]) ? rd[1] : rd[0];
+        row_e = (sa < u_t'(c)) ? u_t'(c) : (sa < u_t'(c) + u_t'(c)) ? u_t'(c) + u_t'(c) : n; if (row_e > n) row_e = n;
+        s_e = sa + ((twos && sa >= lastb) ? u_t'(KL) : u_t'(K)); if (s_e > row_e) s_e = row_e;
+        e_rec = rn < n && rn - rmin < u_t'(H) && (!ibc || rn - ans < u_t'(H));
+        for (int p = 0; p < 2; p++) begin
+            e_rd[p] = rd[p] < rn && rd[p] < band_e && (p == 0 || rd[0] > rd[1]) && rd[p] - dw[p] < u_t'(LAG);
+            need_e[p] = {1'b0, wr[p]} + (W+1)'(1) + (ibc ? '0 : (W+1)'(NEED)); if (need_e[p] > {1'b0, band_e}) need_e[p] = {1'b0, band_e};
+            occ[p] = slot_no(wr[p] + 1'b1) - slot_no(fl);
+            e_wr[p] = wr[p] == dw[p] && wr[p] < band_e && {1'b0, rd[p]} >= need_e[p] && occ[p] <= (W+1)'(N + ((FAULT == 3) ? 1 : 0));
+            e_wd[p] = wr[p] != dw[p];
+        end
+        e_band = band_e < n && dw[0] == band_e && dw[1] == band_e;
+        e_fb = !busy && sa < n && ((FAULT == 2) ? wr[0] : dw[0]) >= s_e && (FAULT == 1 || ((FAULT == 2) ? wr[1] : dw[1]) >= s_e);
+        e_fe = busy; e_ans = ans != dn;
+    end
+    // the slot x: its unit's samples still wanted; written whole by a plane
+    logic [W:0] own; logic want; logic [1:0] whole;
+    function automatic logic in_x(input u_t u); logic [W:0] a; a = slot_no(u); return a % (W+1)'(N) == (W+1)'(x) || (twos && u >= lastb && (a + 1'b1) % (W+1)'(N) == (W+1)'(x)); endfunction
+    u_t ou;                                                  // the unit in x
+    u_t keep; assign keep = (pk && se != row_e) ? se - 1'b1 : se;            // what the strip leaves behind: units from keep on are still wanted
+    always_ff @(posedge clk) begin
+        init <= 1'b0;
+        if (init) begin
+            assume (c >= 1 && c <= 4'(CMAX) && nb >= 1 && nb <= 2'(NB) && x < 4'(N));
+            rn <= '0; band_e <= u_t'(c); fl <= '0; dn <= '0; ans <= '0; sa <= '0; busy <= 1'b0; se <= '0; want <= 1'b0; whole <= '0; ou <= '0;
+            for (int p = 0; p < 2; p++) begin rd[p] <= '0; wr[p] <= '0; dw[p] <= '0; end
+        end else begin
+            if (go_rec && e_rec) rn <= rn + 1'b1;
+            for (int p = 0; p < 2; p++) begin
+                if (go_rd[p] && e_rd[p]) rd[p] <= rd[p] + 1'b1;
+                if (go_wr[p] && e_wr[p]) begin wr[p] <= wr[p] + 1'b1; if (in_x(wr[p])) begin ou <= wr[p]; want <= 1'b1; if (ou != wr[p] || !want) whole <= '0; end end
+                if (go_wr[p] && e_wd[p]) begin dw[p] <= wr[p]; if (in_x(dw[p]) && ou == dw[p]) whole[p] <= 1'b1; end
+            end
+            if (e_band) band_e <= band_e + u_t'(c);
+            if (go_fl && e_fb) begin busy <= 1'b1; se <= s_e; end
+            if (go_fl && e_fe) begin
+                busy <= 1'b0; sa <= se; fl <= (FAULT == 5) ? se : keep; dn <= keep;
+                if (want && ou < keep) want <= 1'b0;
+            end
+            if (go_ans && e_ans) ans <= dn;
+            // a unit already in the slot is overwritten: all its samples have been read
+            for (int p = 0; p < 2; p++) if (go_wr[p] && e_wr[p] && in_x(wr[p])) write: assert (!want || ou == wr[p]);
+            // a strip is read whose samples are not all there
+            if (go_fl && e_fb && want && ou >= fl && ou < s_e) read: assert (&whole);
+            if (busy && want && ou >= fl && ou < se) hold: assert (&whole);
+            still: assert (sa == n || e_rec || |e_rd || |e_wr || |e_wd || e_band || e_fb || e_fe || e_ans);
+            fin: cover (sa == n && n > u_t'(N) && twos && pk && fl + 1'b1 != sa);
+            full: cover (occ[0] == (W+1)'(N + 1) && wr[0] == dw[0]);
+        end
+    end
+endmodule
+"""
+def sby(name, mode, engine, depth=0, **par):
+    (B / f"{name}.sv").write_text(SV)
+    g = " ".join(f"-G {k}={v}" for k, v in par.items())
+    (B / f"{name}.sby").write_text(f"[options]\nmode {mode}\n" + (f"depth {depth}\n" if depth else "aigsmt none\n") + f"[engines]\n{engine}\n[script]\nplugin -i slang\n"
+                                   f"read_slang --top slots {g} {name}.sv\nprep -top slots\n[files]\n{B / name}.sv\n")
+    p = subprocess.run(["timeout", "3000", "sby", "-f", f"{name}.sby"], cwd=B, capture_output=True, text=True); (B / f"{name}.log").write_text(p.stdout + p.stderr)
+    v = re.findall(r"DONE \((\w+)", p.stdout); return v[-1] if v else f"NO VERDICT rc={p.returncode}"
+
+class Shape:
+    """one picture under the rules, all counters at once; step(rng): everything that can go on does, or a random part of it"""
+    def __init__(s, nc, nu, nb, N, H, K, KL, twos, pk, ibc, need, lag, carry=1):
+        s.nc, s.nu, s.nb, s.N, s.H, s.K, s.KL, s.twos, s.pk, s.ibc, s.need, s.lag, s.carry = nc, nu, nb, N, H, K, KL, twos, pk, ibc, 0 if ibc else need, lag, carry
+        s.n, s.un, s.lb = nc * nb, nu * nb, nu * (nb - 1); s.rn = s.fl = s.dn = s.sa = s.band = 0; s.rd = [0] * 3; s.wr = [0] * 3; s.most = 0
+    def sl(s, u): return u + max(0, u - s.lb) * s.twos
+    def moves(s):
+        nc, nu, b = s.nc, s.nu, s.band; m = []
+        ans = (s.dn // nu) * nc + (s.dn % nu) * nc // nu             # superblocks whose columns are all in DRAM
+        if s.rn < s.n and s.rn - min(s.rd) < s.H and (not s.ibc or s.rn - ans < s.H): m.append(("rec",))
+        if b < s.nb:
+            for p in range(3):
+                r, w = s.rd[p] - b * nc, s.wr[p] - b * nu                 # in the band
+                # in flight: the superblocks past the last written column's; a stage takes the next one when that is less than lag
+                if r < nc and s.rd[p] < s.rn and (p == 0 or s.rd[0] > s.rd[p]) and r - w * nc // nu < s.lag: m.append(("rd", p))
+                if w < nu and (r == nc or r * nu >= (w + 1) * nc + s.need * nu) and s.sl(s.wr[p] + 1) - s.sl(s.fl) <= s.N: m.append(("wr", p))
+            if all(w == (b + 1) * nu for w in s.wr): m.append(("band",))
+        if s.sa < s.un and min(s.wr) >= s.end(): m.append(("fl",))
+        return m
+    def end(s): return min(s.sa + (s.KL if s.twos and s.sa >= s.lb else s.K), (s.sa // s.nu + 1) * s.nu)
+    def do(s, m):
+        k = m[0]
+        if k == "rec": s.rn += 1
+        elif k == "rd": s.rd[m[1]] += 1
+        elif k == "wr": s.wr[m[1]] += 1; s.most = max(s.most, s.sl(s.wr[m[1]]) - s.sl(s.fl))
+        elif k == "band": s.band += 1
+        else:
+            e = s.end(); s.fl = s.dn = e - (min(s.carry, e - s.sa) if s.pk and e % s.nu else 0); s.sa = e
+    def run(s, rng=None):
+        while m := s.moves(): s.do(m[0] if rng is None else rng.choice(m))
+        return s.sa == s.un
+    def state(s): return s.rn, s.fl, s.sa, s.band, tuple(s.rd), tuple(s.wr)
+
+def shapes(size, strip, **over):
+    q = 128 // size; kw = dict(N=11 * q, H=10 * q, K=strip // size, KL=max(1, min(strip, 256) // size), need=1, lag=2); kw.update(over)
+    for nc in range(1, 4096 // size + 1):
+        for nu in sorted({nc, nc + 1, (3 * nc + 1) // 2, 2 * nc - 1, 2 * nc}):
+            if nu < nc or nu * size > 4096 + size - 1: continue
+            for nb in (1, 2, 3, 4):
+                for twos in (0, 1):
+                    for pk in (0, 1):
+                        for ibc in ((0, 1) if nu == nc else (0,)): yield nc, nu, nb, dict(kw, twos=twos, pk=pk, ibc=ibc, lag=kw["lag"] + (nu > nc))   # an output column ends inside a superblock: one more in flight
+def one(size, strip, **over): return next((a for a in shapes(size, strip, **over) if not Shape(*a[:3], **a[3]).run()), None)      # the first that stands
+def stands(size, strip, **over): return [a for a in shapes(size, strip, **over) if not Shape(*a[:3], **a[3]).run()]
+
+if __name__ == "__main__":
+    what = sys.argv[2:] or ["shapes", "sby"]
+    if "shapes" in what:
+        for strip in (512, 256):
+            for size in (128, 64):
+                for lag in (2, 3):
+                    q = 128 // size; bad = stands(size, strip, lag=lag); n = sum(1 for _ in shapes(size, strip))
+                    check(f"superblocks of {size}, strips of {strip}, {lag} in flight: {n} shapes without a standstill", len(bad), 0)
+                    if bad: print("     ", bad[:3])
+                least = next(N for N in range(1, 12 * q) if not one(size, strip, N=N)); held = next(H for H in range(1, 11 * q) if not one(size, strip, H=H))
+                print(f"      fewest that do: {least} slots behind the filters (there {11 * q}), {held} superblocks before them (there {10 * q})", flush=True)
+        r = random.Random(1); every = [(z, a) for z in (128, 64) for a in shapes(z, 512)] + [(z, a) for z in (128, 64) for a in shapes(z, 512, N=6)]; diff = 0
+        for z, a in r.sample(every, 1500):
+            f = Shape(*a[:3], **a[3]); f.run(); g = Shape(*a[:3], **a[3]); g.run(r); diff += f.state() != g.state()
+        check("random orders that end elsewhere than the full run, of 1500 (some shapes with too few slots)", diff, 0)
+        check("control: 4 slots stand still", bool(one(128, 512, N=4)), True)
+    if "sby" in what:
+        small = dict(N=11, H=10, K=4, KL=2, CMAX=int(sys.argv[3]) if len(sys.argv) > 3 else 6)
+        check("the store's rules and no standstill, any time, any order (pdr)", sby("prove", "prove", "abc pdr", **small), "PASS")
+        check("a picture larger than the store goes through, and the store is full (cover)", sby("cover", "cover", "smtbmc bitwuzla", 70, **small), "PASS")
+        for f, t in ((1, "a strip read when luma alone is there"), (2, "a unit counted when it begins"), (3, "one slot too many"), (5, "a slot freed with samples left in it")):
+            check(f"control: {t}", sby(f"fault{f}", "bmc", "smtbmc bitwuzla", 60, **small, FAULT=f), "FAIL")
+        check("control: 4 slots stand still", sby("few", "bmc", "smtbmc bitwuzla", 60, **dict(small, N=4)), "FAIL")
+    print("OK: {strip_slots: proved}" if ok else "strip_slots: FAILED"); sys.exit(0 if ok else 1)
