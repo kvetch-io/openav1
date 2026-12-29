@@ -12,7 +12,7 @@ Before: counted in the netlist of 75362db (four engines, two tiles each). After:
 
 | from, to | signal | before | after |
 |---|---|---:|---:|
-| engine, `teg` | block record: `blk_rec`, now `blk_half` | 637 | 319 |
+| engine, `teg` | block record: `blk_rec`, then `blk_half`, since K60-291 `rec_w` | 637 | 319, now 190 |
 | | CDF row read back, `rb_data` | 246 | 64 |
 | | everything else: restoration unit 84, transform record 54, coefficients 31, superblock 26, 14 more | 209 | 209 |
 | | **one engine** | **1,092** | **592** |

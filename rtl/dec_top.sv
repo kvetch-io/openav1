@@ -33,7 +33,8 @@ module dec_top
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (recon_top RCH2, K60-162)
     parameter int CQ_DEPTH = 16384,          // per tile engine: entries of the coefficient store (coef_rd, K60-201)
     parameter int EVQ_DEPTH = 4096,          // per tile engine: events of the deep store (ev_store, K60-202)
-    parameter int BRQ_DEPTH = 512,           // per tile engine: block records of the deep store
+    parameter int BRQ_DEPTH = 1024,          // per tile engine: block records of the deep store (main words)
+    parameter int XRQ_DEPTH = 1024,          // ... and their extension words (K60-291)
     parameter int SB_HOLD = 16,              // window builds: superblocks of 128 (four times as many of 64) reconstruction may have started and the
                                              // filter chain not read: the places of the mode-info stores (docs/column-chain.md section 9, K60-266); 2 or more
     parameter int REG_COPIES = 0,            // 1: every part takes the frame registers from a copy of its own on reg_bus (the chip; K60-277), 0: from the ports
@@ -386,7 +387,7 @@ module dec_top
     assign tx_rec   = u_ts.e_tx_rec[u_ts.cur_e];
 `endif
     tile_engines #(.TE(TE), .TPE(TPE), .NBQ(NBQ), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
-                   .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_ts (
+                   .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH), .XRQ_DEPTH(XRQ_DEPTH)) u_ts (
                    .clk, .rst, .hdr(hdr_q), .hdr_c, .ihdr_c, .eng_mask(eng_mask_q), .lane_order(lane_order_q), .band_en, .bands_ready, .bands_all, .band_lim, .col_start(col_start_q), .col_end(col_end_q),
                    .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_grp(def_grp_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_grp, .rb_sel, .rb_data,
 `ifndef SYNTHESIS

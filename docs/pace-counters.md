@@ -1,6 +1,6 @@
 # The pace counters: which side sets a frame's clocks, and what late bytes cost (K60-230, K60-232; 2026-12-25)
 
-`rtl/pace_cnt.sv`, nine counters with four tile engines, read through `PERF_SEL` 96 + index. They exist because the
+`rtl/pace_cnt.sv`, thirteen counters with four tile engines, read through `PERF_SEL` 96 + index. They exist because the
 counters before them misled: on MINECRAFT-aom-screen-noibc `W_tx_waits_prediction` read 104 M clocks (37.5 % of 59
 frames) and removing every one of them could have saved at most 0.26 % (K60-198). A wait counter says what a stage did, not what
 the frame waited for.
@@ -15,6 +15,7 @@ The decoder is two stages with a deep store between them: the tile engines, and 
 | 97 | `P_late` | clocks the tile rows end later than they would had every tile byte been there in time |
 | 104 + e | `P_own<e>` | clocks engine e worked for itself: busy, not waiting for room behind it, not out of bytes |
 | 112 + e | `P_late<e>` | how late engine e is for want of bytes; no later than reconstruction once it had to wait for it |
+| 120 + e | `P_ext<e>` | clocks engine e waited for room in the extension memory of its deep store and for nothing else (K60-291, docs/block-record.md): with a store for as many records but whole ones it would have gone on. It says that the memory was too small there, not that the frame lost these clocks. An image before it reads 0 |
 
 `decode.py` adds `P_engines`: over a frame's tile rows, the sum of the busiest engine's own clocks. `tools/host/pace.py
 recon.csv [--frames]` turns a file into the answer:

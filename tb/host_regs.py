@@ -216,7 +216,7 @@ RECON_MC = ("M_strip_waits_run_queue M_strip_waits_fetch_engine M_run_waits_patc
 # side sets the pace, and the clocks lost to late tile bytes. Index 0 tells an image that has them: older ones show a
 # motion-compensation count there (PERF_SEL 64 + ..), which cannot reach PACE_ID << 16 (2.9 G clocks) within a frame.
 PACE_SEL, PACE_ID = 96, 0xACE5
-PACE_LATE, PACE_OWN, PACE_ENG_LATE = 1, 8, 16
+PACE_LATE, PACE_OWN, PACE_ENG_LATE, PACE_EXT = 1, 8, 16, 24          # PACE_EXT: waits for the extension memory (K60-291); an image before it reads 0
 
 
 def pace_sels(ident):
@@ -225,7 +225,8 @@ def pace_sels(ident):
         return []
     te = ident & 0xFFFF
     return ([(PACE_SEL + PACE_LATE, "P_late")] + [(PACE_SEL + PACE_OWN + e, f"P_own{e}") for e in range(te)]
-            + [(PACE_SEL + PACE_ENG_LATE + e, f"P_late{e}") for e in range(te)])
+            + [(PACE_SEL + PACE_ENG_LATE + e, f"P_late{e}") for e in range(te)]
+            + [(PACE_SEL + PACE_EXT + e, f"P_ext{e}") for e in range(te)])
 
 
 def pace_frame(rows):

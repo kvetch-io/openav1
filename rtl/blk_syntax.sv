@@ -1353,7 +1353,7 @@ module blk_syntax
                         if (avail_u && ob_n < ob_lim && ob_x < hdr.mi_cols && ob_x < bc + MIW'(bw4)) begin
                             nb_row <= br - MIW'(1); nb_col <= ob_x | MIW'(1); st <= S_OB_A_W;
                         end else begin
-                            ob_x <= br; ob_n <= 3'd0; ob_lim <= ob_limit(bh4); ob_i <= 3'd4; st <= S_OB_L;
+                            ob_x <= br; ob_n <= 3'd0; ob_lim <= ob_limit(bh4); ob_i <= 3'd1; st <= S_OB_L;
                         end
                     end
                     S_OB_A_W: st <= S_OB_A_W2;
@@ -1363,7 +1363,7 @@ module blk_syntax
                         step4 = ob_step(num4x4w(nbr_ent.bsize));
                         if (nbr_ent.ref0 >= R_LAST && nbr_ent.ref0 <= R_ALTREF) begin
                             obmc[51 * int'(ob_i) +: 51] <= {nbr_ent.interp1, nbr_ent.interp0, nbr_ent.mv_col, nbr_ent.mv_row, nbr_ent.ref0, step4, 5'(ob_x - bc), 1'b1};
-                            ob_n <= ob_n + 3'd1; ob_i <= ob_i + 3'd1;
+                            ob_n <= ob_n + 3'd1; ob_i <= ob_i + 3'd2;
                         end
                         ob_x <= ob_x + MIW'(step4);
                         st <= S_OB_A;
@@ -1380,7 +1380,7 @@ module blk_syntax
                         step4 = ob_step(num4x4h(nbr_ent.bsize));
                         if (nbr_ent.ref0 >= R_LAST && nbr_ent.ref0 <= R_ALTREF) begin
                             obmc[51 * int'(ob_i) +: 51] <= {nbr_ent.interp1, nbr_ent.interp0, nbr_ent.mv_col, nbr_ent.mv_row, nbr_ent.ref0, step4, 5'(ob_x - br), 1'b1};
-                            ob_n <= ob_n + 3'd1; ob_i <= ob_i + 3'd1;
+                            ob_n <= ob_n + 3'd1; ob_i <= ob_i + 3'd2;
                         end
                         ob_x <= ob_x + MIW'(step4);
                         st <= S_OB_L;
@@ -1784,10 +1784,10 @@ module blk_syntax
                     blk_rec.interp0 <= interp[0]; blk_rec.interp1 <= interp[1];
                     blk_rec.cmv_intra <= cmv_intra;
                     // the shared space (syn_pkg rec_sh_t): the one group this block uses, else zero
-                    blk_rec.sh <= (is_inter_b && motion_mode == 2'd1) ? rec_sh_t'(obmc)
-                                : (is_inter_b && motion_mode == 2'd2) ? rec_sh_t'({184'd0, ls_rec})
-                                : is_inter_b ? rec_sh_t'({104'd0, cmv_intra ? 304'd0 : cmv})   // someUseIntra: one unit with the block's own motion
-                                : (pal_y != 4'd0 || pal_uv != 4'd0) ? rec_sh_t'({(408-24*PW)'(0), col_y, col_u, col_v}) : '0;
+                    blk_rec.sh <= (is_inter_b && motion_mode == 2'd1) ? rec_sh_t'({obmc[306 +: 102], 18'd0, obmc[204 +: 102], 18'd0, obmc[102 +: 102], 18'd0, obmc[0 +: 102]})
+                                : (is_inter_b && motion_mode == 2'd2) ? rec_sh_t'({238'd0, ls_rec})
+                                : is_inter_b ? rec_sh_t'({158'd0, cmv_intra ? 304'd0 : cmv})   // someUseIntra: one unit with the block's own motion
+                                : (pal_y != 4'd0 || pal_uv != 4'd0) ? rec_sh_t'({(462-24*PW)'(0), col_v, col_u, col_y}) : '0;
                     blk_rec.r <= br; blk_rec.c <= bc; blk_rec.bsize <= bs; blk_rec.skip <= skip; blk_rec.seg <= seg;
                     blk_rec.lossless <= lossless; blk_rec.has_chroma <= hc; blk_rec.ymode <= is_inter_b ? imode : {1'b0, ymode}; blk_rec.uvmode <= uvmode;
                     blk_rec.angle_y <= ang_y; blk_rec.angle_uv <= ang_uv; blk_rec.cfl_u <= cfl_u; blk_rec.cfl_v <= cfl_v;

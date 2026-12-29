@@ -20,8 +20,8 @@ import pace                # noqa: E402
 TWO_ROWS = HERE.parents[1] / "streams" / "synth2" / "big_sb128_tiles_8bit.ivf"      # two by two tiles, superblocks of 128
 STREAM = HERE.parents[1] / "streams" / "inter" / "inter2a_8bit.ivf"
 # a frame of two tile rows on four engines: own clocks and lateness after each row (cumulative), late_r after each
-ROWS = [dict(own=(700, 900, 100, 0), late=(5, 60, 0, 0), late_r=50, tile=1200),
-        dict(own=(1500, 1000, 300, 0), late=(50, 50, 55, 50), late_r=55, tile=2300)]
+ROWS = [dict(own=(700, 900, 100, 0), late=(5, 60, 0, 0), ext=(0, 0, 0, 0), late_r=50, tile=1200),
+        dict(own=(1500, 1000, 300, 0), late=(50, 50, 55, 50), ext=(0, 7, 0, 0), late_r=55, tile=2300)]
 
 
 class Regs:
@@ -41,7 +41,8 @@ class Regs:
         if i >= 96 and self.has:
             i -= 96
             return (HR.PACE_ID << 16 | 4 if i == 0 else self.row["late_r"] if i == 1 else self.row["own"][i - 8] if 8 <= i < 12
-                    else self.row["late"][i - 16] if 16 <= i < 20 else 0)
+                    else self.row["late"][i - 16] if 16 <= i < 20
+                    else self.row["ext"][i - 24] if 24 <= i < 28 else 0)
         if i >= 96: i -= 32                                  # an older image: recon_top answers for [6] = 1
         if i >= 64: return 1000 + i
         return self.row["tile"] if i == 59 else self.row["tile"] + 100 if i in (0, 32) else 300 if i == 30 else 0
@@ -127,7 +128,7 @@ def main():
         new, rows, path = run(True, Path(t))
         assert len(rows) == 2
         # row 0: engine 1 with 900; row 1: engine 0 with 800 more
-        want = dict(P_engines=1700, P_late=55, P_own0=1500, P_own1=1000, P_own2=300, P_own3=0, P_late0=50, P_late1=50, P_late2=55, P_late3=50)
+        want = dict(P_engines=1700, P_late=55, P_own0=1500, P_own1=1000, P_own2=300, P_own3=0, P_late0=50, P_late1=50, P_late2=55, P_late3=50, P_ext0=0, P_ext1=7, P_ext2=0, P_ext3=0)
         assert {k: int(v) for k, v in rows[0].items() if k.startswith("P_")} == want, rows[0]
         f = pace.read(str(path))[0]
         assert (f["tile"], f["late"], f["clean"], f["engines"], f["behind"], f["paced"]) == (2300, 55, 2245, 1700, 545, False), f
