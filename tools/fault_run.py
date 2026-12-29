@@ -508,4 +508,5 @@ def main():
     (out / "report.txt").write_text("\n".join(L) + "\n"); print("\n".join(L))
 
 
-main()
+if __name__ == "__main__":
+    main()

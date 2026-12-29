@@ -179,6 +179,9 @@ if top == "reg_tap":
     params = {"KEEP": int(os.environ.get("RT_KEEP") or "1FF", 16), "NL": int(os.environ.get("NL") or 8), "TPE": int(os.environ.get("TPE") or 2)}
 if top in ("dec_top", "dec_host") and os.environ.get("SB128"):
     params["SB128"] = int(os.environ["SB128"])
+# SB_HOLD=N: superblocks of 128 between reconstruction and the filter chain (docs/column-chain.md section 9, K60-266)
+if top in ("dec_top", "dec_host") and os.environ.get("SB_HOLD"):
+    params["SB_HOLD"] = int(os.environ["SB_HOLD"])
 # FRAME_WIN2=N (with FRAME_URAM=1): fb2 (the final picture) as a ring of N superblock rows (docs/picture-memory.md)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_WIN2"):
     params["FRAME_WIN2"] = int(os.environ["FRAME_WIN2"])

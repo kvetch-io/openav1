@@ -75,7 +75,7 @@ def today(f, loss=7.05, w2=3, tail=False):
             fp = fd[q] = max(cp, fp) + flush_clk(f, f["w"], min(f["sb"], f["h"] - q * f["sb"]), loss)
     return (max(fp, cp) if tail else cp)
 
-def columns(f, D, F, Kpx, loss, extra=0, even=False, ibc=None, tail=False, stat=None, lastK=None, carry=True):
+def columns(f, D, F, Kpx, loss, extra=0, even=False, ibc=None, tail=False, stat=None, lastK=None, carry=True, rows=None):
     nc, nr, sb = f["nc"], f["nr"], f["sb"]; n = nc * nr; m = 1 if sb == 128 else 4; D *= m; F *= m; K = max(1, Kpx // sb); add = extra / n
     b = [f["band"][r] / nc for r in range(nr) for _ in range(nc)] if even else f["b"]
     t = f["t0"]; rd = [0.0] * n; of = [0.0] * n; fr = [None] * n; dr = [None] * n; cp = fp = 0.0; nxt = 0; unit = []; open_ = [[], []]; held = wait = roomw = 0.0
@@ -99,7 +99,8 @@ def columns(f, D, F, Kpx, loss, extra=0, even=False, ibc=None, tail=False, stat=
             nxt += 1
     for i in range(n):
         r, c = divmod(i, nc); t0 = t
-        if i >= D: t = max(t, rd[i - D])
+        if rows is None: t = max(t, rd[i - D]) if i >= D else t
+        elif r >= rows: t = max(t, rd[(r - rows + 1) * nc - 1])   # the store before the filters still holds whole rows (tools/column_steps.py)
         if ibc is not None and i >= D:
             assert dr[i - D] is not None, "deadlock: block copy waits for a strip that waits for this superblock"
             t = max(t, dr[i - D])

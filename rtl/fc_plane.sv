@@ -53,13 +53,10 @@ module fc_plane
     // mode info for the deblock stage (mi_store, registered reads)
     output logic [MIW-1:0]  rd_row, rd_col,
     input  mi_lf_t          rd_info,
+    input  logic [3:0]      rd_cdef,         // luma: {coded, cdef_idx} of the 64x64 unit
     output logic [MIW-1:0]  txr_row, txr_col,
     input  logic [4:0]      txr_sz,
-    // mode info for the CDEF stage: a 4x4 unit's skip flag, a 64x64 unit's cdef_idx
-    output logic [MIW-1:0]  rd2_row, rd2_col,
-    input  logic            rd2_skip,
-    output logic [SBW-1:0]  cdr_row64, cdr_col64,
-    input  logic [3:0]      cdr_val,
+    output logic            sb_read,         // pulse: the plane has read a superblock's mode info for the last time
     // luma's CDEF decisions per 8x8 block {filtered, cdef_idx, direction}: written by the luma plane, read by chroma
     output logic [MIW-1:0]  yd_row, yd_col,
     input  logic [6:0]      yd,
@@ -70,6 +67,7 @@ module fc_plane
     output logic [CW:0]     cd_col,          // first 4x4 column of the block column CDEF filters next
     input  logic            cd_hold,
     // restoration unit records
+    output logic            lrr_re,
     output logic [SBW-1:0]  lrr_row, lrr_col,
     input  lr_unit_t        lrr_rec,
     output logic            out_valid,
@@ -121,8 +119,9 @@ module fc_plane
     logic [16*PW-1:0] lo_blk;
     logic [CW-1:0] lo_col;
     logic signed [6:0] lo_row;
+    logic         mi_v; logic [5:0] mi_row; logic [CW:0] mi_col;
     lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .lim_all, .lim_col, .busy(f_busy),
-        .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz,
+        .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz, .mi_v, .mi_row, .mi_col, .sb_read,
         .bk_re, .bk_row, .bk_col, .bk_data, .bk_hold, .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk), .in_vpar(fi_vpar), .in_hpar(fi_hpar));
     lf_stream #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW), .SUB(SUB)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0), .sharpness(lh.sharpness),
         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done(),
@@ -137,10 +136,23 @@ module fc_plane
     logic signed [8:0] co_y;
     logic [FAW:0] ff_free;
     logic         ff_in_ready;
+    // the skip flags and cdef_idx as lf_feed passed them, for luma's CDEF (a chroma plane's takes luma's decision)
+    logic            rd2_en, rd2_skip;
+    logic [MIW-1:0]  rd2_row, rd2_col;
+    logic [3:0]      cdr_val;
+    if (LUMA != 0) begin : g_ci
+        cdef_info #(.CW(CW)) u_ci (.clk, .rst, .sb128(hdr.sb128), .row0_lsb(hdr.sb128 ? row0[5] : row0[4]), .band_start, .last_band, .on(cdef_on),
+            .in_v(mi_v && plane == 2'd0), .in_row(mi_row[4:0]), .in_col(mi_col[CW-1:0]), .in_last_col(mi_col == n_col - 1'b1), .in_skip(rd_info.skip), .in_cdef(rd_cdef),
+            .rd_en(rd2_en), .rd_row(rd2_row), .rd_col(rd2_col), .rd_skip(rd2_skip), .rd_cdef(cdr_val));
+    end else begin : g_no_ci
+        assign rd2_skip = 1'b0; assign cdr_val = 4'd0;
+        logic unused_ci;
+        assign unused_ci = &{1'b0, rd2_en, rd2_row, rd2_col, mi_v, mi_row, mi_col, cdef_on, rd_cdef};
+    end
     cdef_stream #(.NBMAX(NBMAX), .CW(CW), .SUB(SUB), .NL((LUMA != 0) ? 8 : 4)) u_cdef (.clk, .rst, .bit_depth(hdr.bit_depth), .ch, .luma(plane == 2'd0), .ssx, .ssy,
         .mi_rows(hdr.mi_rows), .mi_cols(hdr.mi_cols), .band_start, .row0(prow0), .pic_rows, .n_blk, .n_col, .first_band, .last_band,
         .busy(c_busy), .band_done(), .in_valid(lo_valid && bc_ready), .in_ready(cd_ready), .in_blk(lo_blk),
-        .rd_row(rd2_row), .rd_col(rd2_col), .rd_skip(rd2_skip), .cdr_row64, .cdr_col64, .cdr_val(cdef_on ? cdr_val : 4'd0),
+        .rd_en(rd2_en), .rd_row(rd2_row), .rd_col(rd2_col), .rd_skip(rd2_skip), .cdr_row64(), .cdr_col64(), .cdr_val,
         .yd_row, .yd_col, .yd, .dw_we, .dw_row, .dw_col, .dw_info,
         .col_hold(cd_hold || ff_free < (FAW+1)'(160)),   // a column's lines: at most 4 (32 + 4), and four still on their way
         .col_next(cd_col),
@@ -195,7 +207,7 @@ module fc_plane
         .pl_w((MIW+2)'(fw_p)), .pl_h((MIW+2)'(fh_p)), .u_log2, .u_rows(SBW'(ur)), .u_cols(SBW'(uc)),
         .band_start, .row0(prow0), .pic_rows, .n_blk, .n_col(n_col_lr), .first_band, .last_band, .busy(r_busy), .band_done(r_done),
         .in_valid(su_valid), .in_ready(su_ready), .in_line(su_line), .in_y(su_tag),
-        .lrr_plane(), .lrr_row, .lrr_col, .lrr_rec, .bl_re, .bl_k, .bl_col, .bl_rd,
+        .lrr_plane(), .lrr_re, .lrr_row, .lrr_col, .lrr_rec, .bl_re, .bl_k, .bl_col, .bl_rd,
         .out_valid, .out_line, .out_n4, .out_col, .out_y);
 
     // ---------------------------------------------------------------- the band is done when restoration is and the stages before it are idle
