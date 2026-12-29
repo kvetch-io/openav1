@@ -74,7 +74,7 @@ Before batch 36 (which takes some of the first, below); mW over the 1/60 s.
 
 `ipred`'s and `msac`'s enables are not among them: all of their clocked registers together are 8.2 and 2.8 mW.
 
-Known gaps in the model of the memories: 58 macros of batch 35 are written and read at the same address in one clock and must give the new word (an array the RTL reads without a clock). The chip flow's macros
+Known gaps in the model of the memories: 59 macros of batch 35 are written and read at the same address in one clock and must give the new word (an array the RTL reads without a clock). The chip flow's macros
 are described without the bypass that needs: neither its area nor its delay is in the chip figures.
 
 Tool: `tools/chip_power_budget.py` (`build`, `run`, `report`, `budget`; recordings of the decoder's ports from `chip_power_rec.py`, block `dec_host`). The build takes 1.5 h and 7 GB, a run 27 min.

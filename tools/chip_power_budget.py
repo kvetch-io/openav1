@@ -190,10 +190,12 @@ def build(a):
         ffs += FF.replace('{name}', t).replace('{body}', b).replace('{clock}', 'clk2x' if t.endswith('_2x') else 'clk')
     open(f'{w}/ffs.sv', 'w').write(ffs); open(f'{w}/main.cpp', 'w').write(MAIN)
     # arrays read without a clock at a registered address: yosys takes the register into the port, whose read must then give what is written in the same
-    # clock. The macro of the chip flow does not say so (58 of batch 35's), the decoder needs it
-    late = set(re.findall(r"^Checking read port address `(\S+?)'\[\d+\] in module `(\S+?)': merged address FF", open(f'{w}/yosys.log').read(), re.M))
-    through = {f[1] for f in (l.split('\t') for l in open(f'{w}/mems.tsv')) if any((q + f[3], '\\' + f[2]) in late for q in ('', '\\'))}
-    print(len(through), 'memory macros read what is written in the same clock', flush=True)
+    # clock. The macro of the chip flow does not say so (59 of batch 35's), the decoder needs it
+    # (or a bypass written beside the read, which yosys makes the same port property of: "transparent")
+    log = open(f'{w}/yosys.log').read(); late = set(re.findall(r"^Checking read port address `(\S+?)'\[(\d+)\] in module `(\S+?)': merged address FF", log, re.M))
+    late |= set(re.findall(r"^Checking read port `(\S+?)'\[(\d+)\] in module `(\S+?)': merging output FF to cell\.\n(?:    Write port \d+: .*\n)*?    Write port \d+: transparent", log, re.M))
+    through = {(f[1], int(n)) for f in (l.split('\t') for l in open(f'{w}/mems.tsv')) for m, n, mod in late if mod == '\\' + f[2] and m in (f[3], '\\' + f[3])}
+    print(len({m for m, _ in through}), 'memory macros read what is written in the same clock', flush=True)
     fastm = {f[1] for f in (l.split('\t') for l in open(f'{w}/mems.tsv')) if f[2].startswith('chip_ram_2rw')}
     ms = re.split(r'(?=^module )', cp.mem_models(f'{w}/mems.tsv', counters=False, through=through), flags=re.M)
     open(f'{w}/mems.sv', 'w').write(''.join(re.sub(r'@\(posedge \w+\)', f"@(posedge pow_top.{'clk2x' if x.split()[1] in fastm else 'clk'})", x) for x in ms if x))
