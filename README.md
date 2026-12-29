@@ -20,8 +20,8 @@ Film grain is off on both sides, because the decoder does not add it.
 | 4K on the card, bit-exact | all 165 streams of our AOM test set, 60 frames a stream, and six YouTube clips of 240 or 250 pictures | [docs/4k60-budget.md](docs/4k60-budget.md) |
 | 4K on the card, speed | **46 to 52 pictures a second at 90 MHz** on the six YouTube clips. That is not yet real time for 60 fps video. Measured without the comparison running | [docs/datasheet.md](docs/datasheet.md) |
 | clock a chip needs for 4K60 | 238 MHz for the worst test stream within 40 Mbit/s, 263 MHz over all of them, with four pictures of buffer. Computed from clocks counted on the card. Corrected on 2026-12-28: the 177 and 204 MHz given here before were too low, because hidden frames were spread evenly | [docs/4k60-budget.md](docs/4k60-budget.md) |
-| clock the RTL reaches | 446 MHz in Nangate45, an open 45 nm library. **Synthesis before layout**: no wires, no clock tree | [chip.csv](docs/checkpoints/chip.csv) |
-| size | 6.04 million gates (NAND2 equivalents) and 66.2 Mbit of on-chip memory, same synthesis | [chip.csv](docs/checkpoints/chip.csv) |
+| clock the RTL reaches | 446 MHz in Nangate45, an open 45 nm library. **Synthesis before layout**: no wires, no clock tree, and without the bypass of some memories (next line) | [chip.csv](docs/checkpoints/chip.csv) |
+| size | 6.04 million gates (NAND2 equivalents) and 66.2 Mbit of on-chip memory, same synthesis. Found on 2026-12-29: 59 memories lack the logic that returns a word written in the same clock, estimated at up to 0.13 million gates more. It will be measured again | [chip.csv](docs/checkpoints/chip.csv) |
 | simulation | the nightly run on the same RTL (6df4f29): 257 suites passed, none failed; one suite added after it passes too | `tools/nightly.sh` |
 
 The [datasheet](docs/datasheet.md) still describes commit 32dbc94 of 2026-12-25, which was larger and slower. The memory

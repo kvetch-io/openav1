@@ -30,7 +30,10 @@
 > The worst stream within 40 Mbit/s is TimeLapse-aom-ra-1t (14.6 Mbit/s) up to k = 4. Margin (reach / need at k = 4), batch 35 with its reach
 > of 446 MHz: **1.87** within 40 Mbit/s, 1.70 over all, 3.36 on the two YouTube clips. Batch 34 (437 MHz): 1.81, 1.66, 3.00.
 > With estimated wire lengths (OpenROAD's placement, no routing) batch 35 reaches 418 MHz: 2.391 ns, `~/chip/decoder-nangate45-5c83038-rc16` timed again on
-> 2026-12-28 with the 74 net drivers OpenROAD's netlist had lost (416 MHz without them). For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
+> 2026-12-28 with the 74 net drivers OpenROAD's netlist had lost (416 MHz without them).
+> **Open (K60-288, 2026-12-29):** the chip flow maps 59 memories of batch 35 to macros without write-through, where the RTL means the new word when it is
+> read in the clock it is written. The netlist lacks that bypass: up to 0.13 M NAND2 by estimate, and its delay is in neither clock figure. The RTL, the
+> simulations and the FPGA images are not affected. For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
 > where the text below has 2.30, 2.00 and 3.005.
 > A head start of k means that picture p is due (1 + k + p) picture times after the decoder starts. The clocks are `T_tile_busy` less
 > `P_late` (32dbc94 has no `P_late`), without the host's gap between frames; the even-spread row has the gap in. On the same clocks
