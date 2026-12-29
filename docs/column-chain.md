@@ -543,16 +543,17 @@ The line needs two copies, by the band's parity: `lf_feed` passes a column befor
 
 ### F1 as measured (2026-12-29)
 
-**The hold costs nothing on the five frames.** `dec_host` at the chip's options, card-like memory, pictures identical; clocks a frame:
+**The hold costs nothing on the five frames** (at most 42 clocks). `dec_host` at the chip's options, card-like memory, pictures identical; clocks a frame:
 
 | frame | rows (717674e) | 16 superblocks | 12 | 10 | most waiting in the 16-superblock run |
 |---|---:|---:|---:|---:|---:|
-| split q35 frame 1, 43 self-guided units in the left half | 2,486,616 | 2,486,640 | @12a | 2,486,616 | 16 of 16 |
-| split q50 frame 0 | 5,268,667 | 5,268,667 | - | @10b | 6 of 16 |
-| waterfall q36 frame 1 | 3,626,004 | 3,626,004 | - | @10c | 9 of 16 |
-| UEQSkaqrMZA frame 27 (superblocks of 64) | 1,556,485 | 1,556,485 | - | @10d | 64 of 64 |
-| 4thTTlsnjFo frame 41 (superblocks of 64) | @0e | @16e | - | @10e | @oe |
+| split q35 frame 1, 43 self-guided units in the left half | 2,486,616 | 2,486,640 | 2,486,658 | 2,486,616 | 16 of 16 |
+| split q50 frame 0 | 5,268,667 | 5,268,667 | = | 5,268,667 | 6 of 16 |
+| waterfall q36 frame 1 | 3,626,004 | 3,626,004 | = | 3,626,004 | 9 of 16 |
+| UEQSkaqrMZA frame 27 (superblocks of 64) | 1,556,485 | 1,556,485 | - | 1,556,485 | 64 of 64 |
+| 4thTTlsnjFo frame 41 (superblocks of 64) | 1,706,404 | 1,706,404 | = | = | 28 of 64 |
 
+- "=": not run. No more superblocks were waiting than that hold allows, so nothing would be held and the run would be the same clock for clock.
 - Section 8's model gave up to +0.7 % at 16 and +1.4 % at 10 without restoration, and up to +5.4 % for split q35 with its map laid over another frame's times. On its own times the chain is what that frame waits for: the start waited for the
   row store for 1.12 M clocks before, and waits for a superblock's place for 1.17 M now. The wait has moved, not grown.
 - **Not covered:** a one-sided map on a frame that has no time to spare. Section 8's replays put it at +4 % (16) to +10 % (10). That is why `SB_HOLD` stays 16: the store has 16 places for 10 and 12 as well, so a smaller number saves nothing here.
