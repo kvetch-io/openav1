@@ -541,6 +541,48 @@ The line needs two copies, by the band's parity: `lf_feed` passes a column befor
 | 16 | the benches with a whole picture (`FRAME_WIN` = 0), columns one after another | a place for every superblock; no hold | all `dec_top` suites unchanged |
 | 17 | registers and memory outputs that hold | not used without their valid | `HELD_JUNK=1` on 2, 5, 9, 10 |
 
+### F1 as measured (2026-12-29)
+
+**The hold costs nothing on the five frames.** `dec_host` at the chip's options, card-like memory, pictures identical; clocks a frame:
+
+| frame | rows (717674e) | 16 superblocks | 12 | 10 | most waiting in the 16-superblock run |
+|---|---:|---:|---:|---:|---:|
+| split q35 frame 1, 43 self-guided units in the left half | 2,486,616 | 2,486,640 | @12a | 2,486,616 | 16 of 16 |
+| split q50 frame 0 | 5,268,667 | 5,268,667 | - | @10b | 6 of 16 |
+| waterfall q36 frame 1 | 3,626,004 | 3,626,004 | - | @10c | 9 of 16 |
+| UEQSkaqrMZA frame 27 (superblocks of 64) | 1,556,485 | 1,556,485 | - | @10d | 64 of 64 |
+| 4thTTlsnjFo frame 41 (superblocks of 64) | @0e | @16e | - | @10e | @oe |
+
+- Section 8's model gave up to +0.7 % at 16 and +1.4 % at 10 without restoration, and up to +5.4 % for split q35 with its map laid over another frame's times. On its own times the chain is what that frame waits for: the start waited for the
+  row store for 1.12 M clocks before, and waits for a superblock's place for 1.17 M now. The wait has moved, not grown.
+- **Not covered:** a one-sided map on a frame that has no time to spare. Section 8's replays put it at +4 % (16) to +10 % (10). That is why `SB_HOLD` stays 16: the store has 16 places for 10 and 12 as well, so a smaller number saves nothing here.
+- CDEF is at most 10 columns of 4x4 blocks behind the deblock stage; the ring of `cdef_info` allows 14.
+
+**Memory** (synthesis at the decoder's parameters, `mems.tsv`): the three stores go from 6,750,208 to 1,515,520 bits, `cdef_info` adds 2,816: **5.23 Mbit less**. 0.79 of what is left are the restoration records, which need the whole height.
+By the shapes about 6.1 mm2 less (modelled, Nangate45). 48 of the 55 macros are 5 bits wide; one masked macro a store would take about 0.12 mm2 less (estimated).
+
+**Clock and logic** (Nangate45, clock gates, `chip_check.py`, one numbering each):
+
+| block | ns before / after | kNAND2 before / after |
+|---|---|---|
+| `mi_store`, luma | 1.149 / 1.136 | 24 / 4 (the `cdef_idx` array of 1,024 bits a copy has shrunk) |
+| `mi_store`, chroma, each | 1.105 / 1.044 | 2 / 2 |
+| `cdef_info` | - / 0.544 | in `fc_top` |
+| `lf_feed` | 1.845 / 1.844 | 11 / 11 |
+| `cdef_stream`, luma | 2.182 / 2.182 | 333 / 332 |
+| `fc_top` | 2.353 / 2.212 (numbering noise, not a gain) | 1,807 / 1,803 |
+
+The glue in `dec_top` is not in these. Its longest ways, from separate parts: the hold's compare (three of 7 bits, from flip-flops, about 0.4 ns estimated) in front of `ev_valid` (0.82 ns inside `recon_top`) and `nb_valid` (0.54, both measured with
+OpenSTA on an earlier netlist); the place's 6-bit add behind `lf_feed`'s read address (0.37 ns). CDEF's late address to `mi_store` (`rd2_row`, 1.41 ns out of `fc_top`), the floorplan's long wire, is gone.
+
+**What the suites showed.** `bin/sb_hold.sh`: seven cases identical, all seven faults caught by the check they were planted for. Three things it took:
+
+- With `SB_HOLD=2` alone nothing was held: on small pictures the chain keeps up. `+bk_slow=n` (simulation) pauses the chain's reads; without a held superblock the cases now fail.
+- Fault 6 (a start counted early is held all the same) is harmless with superblocks of 64: eight places let the chain go on. With 128 and two places it stands still, as it should.
+- Case 11 gave wrong pictures silently on the tree before: tile columns one after another. It is refused now (`ERR` bit 2, `dec_host_bad_columns`).
+
+Suites for the nightly: `dec_host_hold2` (it asks for held clocks, counter 55 `H_superblocks`), `dec_host_bad_held` (soft resets while a superblock is held), `dec_host_bad_columns`.
+
 ## 10. Step C + D: strips, then `fb2` of 11 slots (K60-266)
 
 _Cases written before the RTL. Faults: `+cd_fault=n`. Two commits: **C** changes only the flush's walk and reads today's ring; **D** changes the ring. Every case of C runs again on D._

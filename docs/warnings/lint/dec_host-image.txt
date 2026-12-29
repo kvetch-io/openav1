@@ -114,20 +114,20 @@
 %Warning-PINCONNECTEMPTY: rtl/dec_top.sv:231:168: Instance pin connected by name with empty reference: 'rst'
   231 |             reg_tap #(.GO(0), .WHO(R_LUMA), .PL(p), .KEEP(K_LH | K_CH | (p == 0 ? K_HDR : 0)), .NL(NLQ), .TPE(TPE)) u_tap (.clk, .bus(reg_bus), .v(v_p[p]), .start(), .rst());
       |                                                                                                                                                                        ^~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:604:178: Instance pin connected by name with empty reference: 'rdata'
-  604 |         frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(2), .NWR(6)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:605:178: Instance pin connected by name with empty reference: 'rdata'
+  605 |         frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(2), .NWR(6)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
       |                                                                                                                                                                                  ^~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:604:188: Instance pin connected by name with empty reference: 'rdata16'
-  604 |         frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(2), .NWR(6)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:605:188: Instance pin connected by name with empty reference: 'rdata16'
+  605 |         frame_mem #(.FBX(FBX), .FBY(FBY), .NRD(2), .NWR(6)) u_fb2 (.clk, .re({fl_re, fl_re}), .r_plane({fl_plane, fl_plane}), .r_x({fl_x + FBX'(4), fl_x}), .r_y({fl_y, fl_y}), .rdata(), .rdata16(), .rdata4(fl_rdata8),
       |                                                                                                                                                                                            ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:833:138: Instance pin connected by name with empty reference: 'blk_busy'
-  833 |             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:834:138: Instance pin connected by name with empty reference: 'blk_busy'
+  834 |             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
       |                                                                                                                                          ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:834:150: Instance pin connected by name with empty reference: 'tx_busy'
-  834 |             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:835:150: Instance pin connected by name with empty reference: 'tx_busy'
+  835 |             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
       |                                                                                                                                                      ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:835:85: Instance pin connected by name with empty reference: 'rd_cdef'
-  835 |             .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd_cdef(),
+%Warning-PINCONNECTEMPTY: rtl/dec_top.sv:836:85: Instance pin connected by name with empty reference: 'rd_cdef'
+  836 |             .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd_cdef(),
       |                                                                                     ^~~~~~~
 %Warning-PINCONNECTEMPTY: rtl/dec_host.sv:277:160: Instance pin connected by name with empty reference: 'm_rready'
   277 |         .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid), .m_rready());
@@ -2162,4 +2162,4 @@
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
 - Verilator: Built from 107.257 MB sources in 99 modules, into 64.161 MB in 59 C++ files needing 0.000 MB
-- Verilator: Walltime 46.077 s (elab=3.297, cvt=38.392, bld=0.000); cpu 29.965 s on 1 threads; allocated 538.051 MB
+- Verilator: Walltime 69.936 s (elab=6.665, cvt=55.686, bld=0.000); cpu 28.970 s on 1 threads; allocated 537.902 MB

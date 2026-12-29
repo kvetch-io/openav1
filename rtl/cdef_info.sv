@@ -42,10 +42,11 @@ module cdef_info
     logic            f, f_v, bot;
     logic [2:0]      c8r;                    // the read's column in the ring
     logic            par_r;
+    int fault;
 `ifdef SYNTHESIS
-    localparam int fault = 0;
+    assign fault = 0;
 `else
-    int fault; initial if (!$value$plusargs("f1_fault=%d", fault)) fault = 0;       // 3: a ring of 8 columns, 4: one copy of the line
+    initial if (!$value$plusargs("f1_fault=%d", fault)) fault = 0;       // 3: a ring of 8 columns, 4: one copy of the line
 `endif
     assign r8 = in_row[4:1];
     assign c8 = (fault == 3) ? {1'b0, in_col[2:1]} : in_col[3:1];

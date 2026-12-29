@@ -484,10 +484,11 @@ module dec_top
     assign mih_start = nb_sb_ack || (ev_valid_rc && ev_pop && (ev_kind == 2'd2) && !ev_sb_early);
     assign mih_r = nb_sb_ack ? nb_sb_r : ev_sb_r; assign mih_c = nb_sb_ack ? nb_sb_c : ev_sb_c;
     assign mih_tr = mi_tx_row << ((mi_tx_plane != 2'd0) && hdr_y.ssy); assign mih_tc = mi_tx_col << ((mi_tx_plane != 2'd0) && hdr_y.ssx);
+    int f1_fault;
 `ifdef SYNTHESIS
-    localparam int f1_fault = 0;
+    assign f1_fault = 0;
 `else
-    int f1_fault; initial if (!$value$plusargs("f1_fault=%d", f1_fault)) f1_fault = 0;     // docs/column-chain.md section 9: planted faults
+    initial if (!$value$plusargs("f1_fault=%d", f1_fault)) f1_fault = 0;     // docs/column-chain.md section 9: planted faults
 `endif
     generate if (FRAME_WIN > 0) begin : g_mih
         localparam int OW = MI_SLW + 1;
