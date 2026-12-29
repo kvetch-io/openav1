@@ -15,8 +15,8 @@ async def up(dut):
               *(p + n for p in ("m_axi_", "m_rf_axi_", "m_rf2_axi_") for n in ("arready", "rvalid", "rdata", "rresp", "rlast")),
               *(p + n for p in ("m_axi_", "m_rf_axi_") for n in ("awready", "wready", "bvalid", "bresp"))):
         getattr(dut, s).value = 0
-    if os.environ.get("GATE_ASLEEP") == "1":
-        dut.u_gate.shut.value = 1; dut.u_gate.n.value = int(dut.u_gate.HOLD.value)
+    asleep = os.environ.get("GATE_ASLEEP") == "1"
+    dut.u_gate.shut.value = int(asleep); dut.u_gate.n.value = int(dut.u_gate.HOLD.value) if asleep else 0
     await Timer(5, "ns")
     seen = []
     for k in range(2 * R + IDLE):

@@ -6,6 +6,11 @@
 //   shut       1        0        so the block takes what is there at the end of t + 1
 // The reasons together must cover all of the work. What still moves after the last one fell must be named where they are made; HOLD is a
 // margin over it, not the way to cover it: +gate_hold=n shortens it in simulation, and tb/runner.py does so for dec_host.
+`ifndef SYNTHESIS
+    `define IDLE_GATE_SIM
+`elsif CLK_GATE_SIM
+    `define IDLE_GATE_SIM
+`endif
 module idle_gate #(
     parameter int N = 1,
     parameter int HOLD = 64                    // at least 2
@@ -20,7 +25,7 @@ module idle_gate #(
     logic [W-1:0] n, hold;
     logic [N-1:0] on;
     logic         now_i, shut_i;
-`ifdef SYNTHESIS
+`ifndef IDLE_GATE_SIM
     assign hold = W'(HOLD);
     assign on = awake; assign now_i = now; assign shut_i = shut;
 `else

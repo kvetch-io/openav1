@@ -255,7 +255,7 @@ if os.environ.get("COL_SHADOW") == "1":
 # TS_NOCHECK=1: the RTL as a synthesis reads it, without its own simulation checks. With TS_XINIT the first evaluation, at time 0, has random
 # inputs and a random clock as well, before the bench has driven anything: a check that fires there says nothing (K60-32)
 if os.environ.get("TS_NOCHECK") == "1":
-    build_args += ["-DSYNTHESIS"]
+    build_args += ["-DSYNTHESIS", "-UVERILATOR", "-DCLK_GATE_SIM"]                 # (the gate on the decoder's clock stays a real one, rtl/clk_gate.sv)
 # CHIP_NETLIST=<dir>: a chip run's netlist bound beside the RTL, every output compared at every clock (written and run by tools/chip_lockstep.py, K60-288)
 if os.environ.get("CHIP_NETLIST"):
     _n = Path(os.environ["CHIP_NETLIST"]).resolve()
