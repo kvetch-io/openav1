@@ -48,9 +48,10 @@
 > 2026-12-28 with the 74 net drivers OpenROAD's netlist had lost (416 MHz without them).
 > **Open (K60-288, 2026-12-29):** the chip flow maps 59 memories of batch 35 to macros without write-through, where the RTL means the new word when it is
 > read in the clock it is written. The netlist lacks that bypass: up to 0.13 M NAND2 by estimate, and its delay is in neither clock figure. The RTL, the
-> simulations and the FPGA images are not affected. The netlist also fails
-> against the RTL for a second reason: Yosys' `arith_tree`, in the version the flow is pinned to, gets some sums wrong (found by running the
-> finished netlist beside the RTL; how many sums is being counted). **All sizes and clocks from this flow are provisional until the netlist passes.**
+> simulations and the FPGA images are not affected. The netlist also failed
+> against the RTL for a second reason: Yosys' `arith_tree`, in the version the flow is pinned to, got 8 of the 2,220 sums it makes wrong (counted
+> exactly on f325a4e; all in the row address of chroma from luma's alpha). The step is removed; it brought next to nothing, and the 8 sums no measurable
+> difference in size or clock. **All sizes and clocks from this flow are provisional until a new netlist passes.**
 > For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
 > where the text below has 2.30, 2.00 and 3.005.
 > A head start of k means that picture p is due (1 + k + p) picture times after the decoder starts. The clocks are `T_tile_busy` less
