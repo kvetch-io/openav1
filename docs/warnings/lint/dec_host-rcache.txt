@@ -12,20 +12,23 @@
 %Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:138:61: Instance pin connected by name with empty reference: 'resp_rng'
   138 |                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt, .past_end(err_pad));
       |                                                             ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:159:98: Instance pin connected by name with empty reference: 'row_out'
-  159 |     sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
-      |                                                                                                  ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:231:54: Instance pin connected by name with empty reference: 'avail_u_chroma'
-  231 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:159:112: Instance pin connected by name with empty reference: 'row_out'
+  159 |     sym_seq #(.LIT(1'b1)) u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
+      |                                                                                                                ^~~~~~~
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:167:47: Instance pin connected by name with empty reference: 'req_lit'
+  167 |                     .req_valid(k_req_valid), .req_lit(), .req_ready(req_ready && k_busy), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt), .req_raw(k_req_raw),
+      |                                               ^~~~~~~
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:232:54: Instance pin connected by name with empty reference: 'avail_u_chroma'
+  232 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
       |                                                      ^~~~~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:231:73: Instance pin connected by name with empty reference: 'avail_l_chroma'
-  231 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:232:73: Instance pin connected by name with empty reference: 'avail_l_chroma'
+  232 |                    .avail_u, .avail_l, .has_chroma, .avail_u_chroma(), .avail_l_chroma(),
       |                                                                         ^~~~~~~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:265:217: Instance pin connected by name with empty reference: 'busy'
-  265 |     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:266:217: Instance pin connected by name with empty reference: 'busy'
+  266 |     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
       |                                                                                                                                                                                                                         ^~~~
-%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:351:165: Instance pin connected by name with empty reference: 'busy'
-  351 |     lr_syntax #(.TPE(TPE)) u_lr (.clk, .rst, .hdr(ht), .tile_start(tile_start || tile_first), .tile_swap, .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
+%Warning-PINCONNECTEMPTY: rtl/tile_syntax.sv:352:165: Instance pin connected by name with empty reference: 'busy'
+  352 |     lr_syntax #(.TPE(TPE)) u_lr (.clk, .rst, .hdr(ht), .tile_start(tile_start || tile_first), .tile_swap, .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
       |                                                                                                                                                                     ^~~~
 %Warning-PINCONNECTEMPTY: rtl/itx2d.sv:505:36: Instance pin connected by name with empty reference: 'busy'
   505 |                                   .busy(), .done(e_done), .out_vec(e_out));
@@ -529,10 +532,6 @@
                                           : ... note: In instance 'dec_host.u_dec.u_rc.u_itx'
   522 |     logic [6:0]       ri, ld_i, st_i;
       |                                 ^~~~
-%Warning-UNUSEDSIGNAL: rtl/coef_rd.sv:171:24: Bits of signal are not used: 'sidx_q'[10]
-                                            : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_coef'
-  171 |     logic [10:0] sidx, sidx_q;
-      |                        ^~~~~~
 %Warning-UNUSEDSIGNAL: rtl/blk_ctx.sv:281:27: Bits of signal are not used: 'wr_c'[12:10]
                                             : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.u_ctx'
   281 |     logic [MIW-1:0] wr_r, wr_c;
@@ -2178,5 +2177,5 @@
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
-- Verilator: Built from 105.556 MB sources in 98 modules, into 64.137 MB in 58 C++ files needing 0.000 MB
-- Verilator: Walltime 15.625 s (elab=1.507, cvt=12.681, bld=0.000); cpu 15.624 s on 1 threads; allocated 537.867 MB
+- Verilator: Built from 105.839 MB sources in 98 modules, into 64.242 MB in 58 C++ files needing 0.000 MB
+- Verilator: Walltime 25.982 s (elab=2.425, cvt=21.060, bld=0.000); cpu 25.867 s on 1 threads; allocated 539.027 MB

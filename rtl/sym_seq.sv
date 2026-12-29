@@ -8,9 +8,14 @@
 //                              cdf_store about it for any other requester)
 // kind: 0 adaptive symbol (row at addr), 1 fixed-probability bool with probability f_in (no CDF access),
 //       2 equiprobable bool (no CDF access), 3 peek: return the row at addr on row_out, no msac. n = N-1.
+// LIT = 1 (coef_rd's, K60-286): an equiprobable bool goes to msac in the clock of its `go`, and where msac takes it there
+// (no second stage running, bits at hand) done and sym come in the next clock: a bit a clock, each asked for in the clock the one
+// before it arrives. Then `go` and `kind` are in msac's path; the control side, whose go is late, keeps LIT = 0.
 module sym_seq
   import cdf_map_pkg::*;
-(
+#(
+    parameter bit LIT = 1'b0
+) (
     input  logic              clk,
     input  logic              rst,
     input  logic              go,
@@ -35,6 +40,7 @@ module sym_seq
     output logic [CDF_AW-1:0] cdf_wb_pre_addr,
     // msac
     output logic              req_valid,
+    output logic              req_lit,       // an equiprobable bool in the clock of its go (LIT = 1), beside req_valid / req_kind, which are registers' alone
     input  logic              req_ready,
     output logic [1:0]        req_kind,
     output logic [3:0]        req_n,
@@ -62,13 +68,21 @@ module sym_seq
     // symbols; the previous row's write-back and the new row's read happen together -- cdf_store forwards)
     wire accept_go = go && (st == S_IDLE || (st == S_RESP && resp_valid) || (st == S_REQ && l_kind == 2'd3));
 
+    logic lit_slow;                    // simulation: every bit through S_REQ, two clocks, as before K60-286
+`ifndef SYNTHESIS
+    initial lit_slow = $test$plusargs("lit_slow") != 0;
+`else
+    assign lit_slow = 1'b0;
+`endif
+    wire lit_now = LIT && accept_go && (kind == 2'd2) && !lit_slow;    // a bit asked of msac in this clock
+
     always_ff @(posedge clk) begin
         if (rst) begin
             st <= S_IDLE;
         end else begin
             if (accept_go) begin
                 l_addr <= addr; l_n <= n; l_kind <= kind; l_f <= f_in;
-                st <= S_REQ;
+                st <= (lit_now && req_ready) ? S_RESP : S_REQ;
             end else begin
                 case (st)
                     S_REQ:  if (l_kind == 2'd3) st <= S_IDLE;
@@ -96,6 +110,7 @@ module sym_seq
     assign req_raw   = first_req && !cdf_rd_hit && (l_kind != 2'd1);
 
     assign req_valid = (st == S_REQ) && (l_kind != 2'd3);
+    assign req_lit   = lit_now;
     assign req_kind  = l_kind;
     assign req_n     = l_n;
     assign req_cdf   = (l_kind == 2'd1) ? {224'd0, l_f} : row_now[239:0];
