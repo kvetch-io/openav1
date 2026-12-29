@@ -517,7 +517,7 @@ _Cases written before the RTL. "Fault" = a plusarg `+f1_fault=n` in simulation; 
 |---|---:|---|
 | CDEF's position frees the slot | 16 k + 0.3 k flip-flops | a second counter in the hold; and a line of 4 rows of flags for the band below, in two copies, 8 k more: that superblock left long ago |
 | more slots (N + 2 at 128, N + 8 at 64) | 18 to 24 k | the same line, places that are no power of two, two sizes of store |
-| **kept in the chain as `lf_feed` passes** (`cdef_info`) | **9.2 k** (a ring of 32 columns 1 k, the line 8 k), 544 flip-flops | nothing in the hold: `mi_store` has one reader and one rule. `sk` leaves `mi_store` |
+| **kept in the chain as `lf_feed` passes** (`cdef_info`) | **2.8 k** (the line, a flag per 8x8 block), about 190 flip-flops (a ring of 16 columns) | nothing in the hold: `mi_store` has one reader and one rule. `sk` leaves `mi_store` |
 
 The line needs two copies, by the band's parity: `lf_feed` passes a column before CDEF has read the old line there. Section 8 had missed that. `cdef_idx` goes the same way, a unit at a time.
 

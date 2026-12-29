@@ -2,7 +2,7 @@
 // block whether it is filtered (cdef_idx coded and not all four 4x4 units skipped) and per 64x64 unit its cdef_idx. lf_feed reads
 // every block's mode info once, column by column; CDEF works a few columns behind it, and for its first blocks in the band above.
 // So mi_store has one reader, and a superblock's place there is free as soon as lf_feed has passed.
-//   ring  the last 32 columns of 4x4 (16 of 8x8) over the band's rows, in flip-flops
+//   ring  the last 16 columns of 4x4 (8 of 8x8) over the band's rows, in flip-flops: CDEF is at most 11 behind (seen; a tag checks it)
 //   line  the band's last two rows of 8x8 for the band below, a word per 32 samples: {cdef_idx, 4 x 2 flags}. Two copies by the
 //         band's parity: lf_feed passes a column before CDEF has read the band above's flags there
 // The answer has the form of the reads it replaces (cdef_stream rd_skip, cdr_val), a clock after the address: every 4x4 unit of a
@@ -34,12 +34,13 @@ module cdef_info
 );
     logic            par;                    // the band's copy of the line
     logic [15:0]     acc;                    // the 8x8 column passing: units skipped so far
-    logic [15:0]     ring [16];              // [8x8 column][8x8 row]: filtered
-    logic [2:0]      ridx [4][2];            // [64 column][64 row of the band]
+    logic [15:0]     ring [8];               // [8x8 column][8x8 row]: filtered
+    logic [2:0]      ridx [2][2];            // [64 column][64 row of the band]
     logic [7:0]      lw, lw_n;               // the line's word being filled
-    logic [3:0]      r8, c8;
+    logic [3:0]      r8;
+    logic [2:0]      c8;
     logic            f, f_v, bot;
-    logic [3:0]      c8r;                    // the read's column in the ring
+    logic [2:0]      c8r;                    // the read's column in the ring
     logic            par_r;
 `ifdef SYNTHESIS
     localparam int fault = 0;
@@ -47,7 +48,7 @@ module cdef_info
     int fault; initial if (!$value$plusargs("f1_fault=%d", fault)) fault = 0;       // 3: a ring of 8 columns, 4: one copy of the line
 `endif
     assign r8 = in_row[4:1];
-    assign c8 = (fault == 3) ? {2'b00, in_col[2:1]} : in_col[4:1];
+    assign c8 = (fault == 3) ? {1'b0, in_col[2:1]} : in_col[3:1];
     assign f_v = in_v && in_row[0] && in_col[0];
     assign f = on && in_cdef[3] && !(acc[r8] && in_skip);
     assign bot = sb128 ? (r8[3:1] == 3'd7) : (r8[2:1] == 2'd3);
@@ -57,7 +58,7 @@ module cdef_info
         else if (band_start) par <= !par;
         if (in_v) acc[r8] <= in_skip && (acc[r8] || (!in_row[0] && !in_col[0]));
         if (f_v) ring[c8][r8] <= f;
-        if (in_v && in_row[3:0] == 4'd0 && in_col[3:0] == 4'd0) ridx[in_col[5:4]][in_row[4]] <= in_cdef[2:0];
+        if (in_v && in_row[3:0] == 4'd0 && in_col[3:0] == 4'd0) ridx[in_col[4]][in_row[4]] <= in_cdef[2:0];
         lw <= lw_n;
     end
     // ---------------------------------------------------------------- reads
@@ -65,7 +66,7 @@ module cdef_info
     logic [2:0]      l_sel, r_i;
     logic [10:0]     l_q;
     assign above = (sb128 ? rd_row[5] : rd_row[4]) != row0_lsb;
-    assign c8r = (fault == 3) ? {2'b00, rd_col[2:1]} : rd_col[4:1];
+    assign c8r = (fault == 3) ? {1'b0, rd_col[2:1]} : rd_col[3:1];
     assign par_r = (fault == 4) ? par : !par;
     sram_1r1w #(.DW(11), .AW(CW - 2), .COLLIDE(1'b0)) u_line (.clk, .we(f_v && bot && r8[0] && !last_band && (in_col[2:1] == 2'd3 || in_last_col)), .wa({par, in_col[CW-1:3]}),
         .wd({in_cdef[2:0], lw_n}), .re(rd_en && above), .ra({par_r, rd_col[CW-1:3]}), .rd(l_q));
@@ -73,7 +74,7 @@ module cdef_info
         if (rd_en) begin
             above_q <= above; l_sel <= {rd_col[2:1], rd_row[1]};
             r_f <= ring[c8r][{sb128 && rd_row[4], rd_row[3:1]}];
-            r_i <= ridx[rd_col[5:4]][sb128 && rd_row[4]];
+            r_i <= ridx[rd_col[4]][sb128 && rd_row[4]];
         end
 `ifdef HELD_JUNK
         else begin above_q <= 1'($urandom); l_sel <= 3'($urandom); r_f <= 1'($urandom); r_i <= 3'($urandom); end
@@ -83,12 +84,12 @@ module cdef_info
 `ifndef SYNTHESIS
     // every answer comes from the column and the band asked for: a tag a place, written with the column's last flag
     int band, c_in, c_rd, lag_max;
-    int rt_c [16], rt_b [16], lt_b [1 << (CW - 2)];
+    int rt_c [8], rt_b [8], lt_b [1 << (CW - 2)];
     assign c_in = int'(in_col) / 2; assign c_rd = int'(rd_col) / 2;
     always_ff @(posedge clk) begin
         if (rst) begin
             band <= 0; lag_max <= 0;
-            for (int i = 0; i < 16; i++) rt_b[i] <= -1;
+            for (int i = 0; i < 8; i++) rt_b[i] <= -1;
             for (int i = 0; i < (1 << (CW - 2)); i++) lt_b[i] <= -1;
         end else begin
             if (band_start) band <= band + 1;
