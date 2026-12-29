@@ -16,6 +16,7 @@ it has answered n reads of that tile row (TS_TILE_LAT makes that memory slow). T
 the host's own before the next frame; "abortload:k" (BAD_LOADS=n: k = 0 .. n - 1, each followed by the good clip) resets in a clock in which the edge
 loader holds one block that waits and is loading the next (K60-274), the k-th of n such clocks spread over the frame;
 with BAD_LOADS_AT=end in a clock in which a block ends in the predictor beside the start of the next (recon_top o_end).
+"abortheld:n" gives the frame up in the n-th clock in which a superblock waits for a place in the mode-info stores (SB_HOLD=2, +bk_slow=13; K60-266).
 "onebyone" is a good frame whose tile columns the host starts one after another, which the filter chain's schedule by superblocks cannot take: ERR bit 2
 must come during the first of them, and the host gives the frame up (K60-266).
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
@@ -182,7 +183,7 @@ def damage(case, tiles, rng):
         joined = b"".join(t); r = random.Random(n)
         cuts = sorted(r.randrange(len(joined) + 1) for _ in range(len(t) - 1))
         t = [bytearray(joined[a:b]) for a, b in zip([0] + cuts, cuts + [len(joined)])]
-    elif kind in ("abort", "abortdma", "abortowed", "abortibc", "abortload", "missing", "onebyone") or kind in HOST_ERR:
+    elif kind in ("abort", "abortdma", "abortowed", "abortheld", "abortibc", "abortload", "missing", "onebyone") or kind in HOST_ERR:
         pass
     else:
         raise ValueError(case)
@@ -204,6 +205,7 @@ class Host:
         self.locked = None; self.tail = self.tails = self.owed_at_done = 0; self.late = 20000
         self.pads = [0, 0]                                   # damaged frames compared with the model's padding: enough bytes, too few
         self.resets_in_copy = 0; self.reads_a_row = [0, 0]   # such resets seen at the clock edge; in copies with one read a row, with more
+        self.quit_held = self.resets_held = 0                # clocks with a held superblock until the reset; such resets
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
     def now(self):
@@ -327,6 +329,15 @@ class Host:
                 if (await ax.read(HR.R_STATUS)) & HR.ST_TILE_DONE:
                     break
                 await ax.write(HR.R_TILE_RD + 16 * lanes[k % len(lanes)] + 4 * (k % 3), 0x5A5A5A5A)
+        held = self.dut.u_dec
+        while self.quit_held:
+            assert self.now() - t0 < LIMIT, f"{tag}: superblocks waited for a place in too few clocks, {self.quit_held} missing"
+            self.quit_held -= int(held.mih_sb.value) or int(held.mih_nb.value)
+            if not self.quit_held:
+                await ax.write(HR.R_CTRL, HR.CTRL_RST)
+                self.resets_held += 1
+                raise InterruptedError("given up")
+            await RisingEdge(self.dut.clk)
         while abort or self.quit_owed:
             if self.now() - t0 > abort and (not self.quit_owed or (self.mem.read_bursts - r0 >= self.quit_after and self.mem.reads_owed(TH.TILE_BASE, TH.TILE_END))):
                 if self.quit_owed:                           # the reset at once: answers are on their way
@@ -421,6 +432,7 @@ class Host:
                 rows = sorted({d.tiles[t][0].MiRowStart for t in idx})
                 self.quit_dma, self.quit_owed = damaged and case == "abortdma", damaged and case.startswith("abortowed")
                 self.quit_after = int(case[10:] or 0) if self.quit_owed else 0
+                self.quit_held = int(case[10:]) if damaged and case.startswith("abortheld") else 0
                 if damaged and case.startswith("abortibc"):
                     cocotb.start_soon(self.reset_in_copy(int(case.partition(":")[2] or 1)))
                 if damaged and case == "missing":            # the last tile row never comes (a tile group lost)
@@ -684,6 +696,7 @@ async def bad_then_good(dut):
         dut._log.info(f"{hit} resets with {'a block ending beside the next' if AT_END else 'an edge set waiting and one half loaded'}, of {n_loads * len(clips)}")
         assert hit == n_loads * len(clips), f"{hit} resets met the state, not {n_loads * len(clips)}"
     assert host.resets_in_copy == sum(c.startswith("abortibc") for c in cases) * len(clips), f"{host.resets_in_copy} resets in a block copy"
+    assert host.resets_held == sum(c.startswith("abortheld") for c in cases) * len(clips), f"{host.resets_held} resets while a superblock was held"
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
         assert not host.found, f"{len(host.found)} findings, first {host.found[0]}"
