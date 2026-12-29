@@ -58,9 +58,11 @@ clock at which no picture is late.
 - Each figure is the worst stream at that buffer. Within 40 Mbit/s that is Tango (36.1 Mbit/s) without a buffer and with 4, and
   MINECRAFT (screen content, 39.8 Mbit/s) with 8.
 - Corrected on 2026-12-28: 177 and 204 MHz stood here with 4 pictures. They spread hidden frames evenly over the shown ones; the hidden
-  frames of a clip's first group are all decoded before its second picture. The version of 2026-12-28 (717674e) needs **238 MHz**
-  within 40 Mbit/s and 263 MHz over all, and reaches 446 MHz. Rule and table: [4k60-budget.md](4k60-budget.md).
-- The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1 at 2160p. All are bit-exact.
+  frames of a clip's first group are all decoded before its second picture. The version of 2026-12-29 (f325a4e) needs **220 MHz**
+  within 40 Mbit/s and 232 MHz over all; the one before (717674e) reaches 446 MHz
+  (provisional, K60-288: the synthesised netlist does not match the RTL yet). Rule and table: [4k60-budget.md](4k60-budget.md).
+- The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1: 88 at 3840x2160,
+  70 at 1920x1080 and 7 at 2048x858 (corrected 2026-12-29: "at 2160p" stood here). All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
 - 4 pictures is a working assumption, not a rule of the standard.
 - The clocks include the card's DRAM delay at 90 MHz. A faster chip waits more clocks for the same DRAM.

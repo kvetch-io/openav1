@@ -6,7 +6,13 @@
 >
 > | pictures of head start, k | 0 | 1 | 2 | 3 | 4 | 8 |
 > |---|---:|---:|---:|---:|---:|---:|
-> | **batch 35 (717674e), worst of 154 streams within 40 Mbit/s** | 715 | 477 | 357 | 286 | **238** | 167 |
+> | **batch 36 (f325a4e), worst of 154 streams within 40 Mbit/s** | 659 | 439 | 330 | 264 | **220** | 163 |
+> | streams of the 154 late at 330 MHz, batch 36 | 60 | 11 | 0 (the worst needs 329.6) | 0 | 0 | 0 |
+> | batch 36, worst of all 165 | 696 | 464 | 348 | 279 | 232 | 163 |
+> | streams of the 165 late at 330 MHz, batch 36 | 70 | 18 | 4 | 0 | 0 | 0 |
+> | batch 36, 4thTTlsnjFo | 351 | 234 | 175 | 140 | 117 | 108 |
+> | batch 36, taras-YGehldC-PA | 387 | 258 | 193 | 155 | 129 | 108 |
+> | batch 35 (717674e), worst of the 154 | 715 | 477 | 357 | 286 | **238** | 167 |
 > | streams of the 154 late at 330 MHz, batch 35 | 68 | 12 | 1 | 0 | 0 | 0 |
 > | batch 35, worst of all 165 | 788 | 525 | 394 | 315 | 263 | 171 |
 > | streams of the 165 late at 330 MHz, batch 35 | 78 | 21 | 5 | 0 | 0 | 0 |
@@ -21,6 +27,15 @@
 > | batch 34, taras-YGehldC-PA | 437 | 291 | 219 | 175 | 146 | 114 |
 > | 32dbc94, the image of the text below: within 40 Mbit/s | 815 | 543 | 407 | 326 | 272 | 166 |
 > | 32dbc94, all 165 | 990 | 660 | 495 | 396 | 330 | 198 |
+>
+> Batch 36 against batch 35, frame by frame over the 165 streams: 2.9 % fewer clocks, first frames 8.0 % fewer. **13 frames in 12 streams
+> are still above 5.5 M clocks** (25 in 22 before), 12 of them first frames; the largest is 10.78 M (PierSeaSide-aom-hi-sb64, 30 pictures a
+> second), the largest at 60 pictures a second 8.40 M (TimeLapse-svt-p8-crf35). Four streams read 1.0 to 1.5 % more clocks than in batch 35, all
+> of it waiting for the filters' row store; whether that is the design or the scatter between two runs is open (K60-294).
+>
+> The UVG clips, 176 encodes of 60 pictures, batch 36 (`~/ctc/uvg-u250-b36-f325a4e`, all bit-exact): within 40 Mbit/s (168 encodes) 76 are late at 330 MHz
+> without a head start, 10 with one picture, none with two; the worst needs 219 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
+> 176: 84, 12 and 1 late, worst 275 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s, 50 pictures a second).
 >
 > The UVG clips, 176 encodes of 60 pictures, batch 35 (`~/ctc/uvg-u250-b35-717674e`, all bit-exact): within 40 Mbit/s (168 encodes) 82 are late at 330 MHz
 > without a head start, 15 with one picture, 2 with two; the worst needs 240 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
@@ -37,7 +52,11 @@
 > 2026-12-28 with the 74 net drivers OpenROAD's netlist had lost (416 MHz without them).
 > **Open (K60-288, 2026-12-29):** the chip flow maps 59 memories of batch 35 to macros without write-through, where the RTL means the new word when it is
 > read in the clock it is written. The netlist lacks that bypass: up to 0.13 M NAND2 by estimate, and its delay is in neither clock figure. The RTL, the
-> simulations and the FPGA images are not affected. For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
+> simulations and the FPGA images are not affected. The netlist also failed
+> against the RTL for a second reason: Yosys' `arith_tree`, in the version the flow is pinned to, got 8 of the 2,220 sums it makes wrong (counted
+> exactly on f325a4e; all in the row address of chroma from luma's alpha). The step is removed; it brought next to nothing, and the 8 sums no measurable
+> difference in size or clock. **All sizes and clocks from this flow are provisional until a new netlist passes.**
+> For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
 > where the text below has 2.30, 2.00 and 3.005.
 > A head start of k means that picture p is due (1 + k + p) picture times after the decoder starts. The clocks are `T_tile_busy` less
 > `P_late` (32dbc94 has no `P_late`), without the host's gap between frames; the even-spread row has the gap in. On the same clocks
