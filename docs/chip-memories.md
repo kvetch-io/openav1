@@ -71,21 +71,30 @@ in the pinned version too; the decoder has no such case.
 
 The recordings' replay above could not see it: that model leaves the arithmetic as the RTL has it.
 
-The flow now runs the pass and its helper from Yosys f91aacab1 as a plugin of ours (`synth/chip/chip_arith_tree.cc`, `chip_compressor_tree.cc`, `.h`); the pinned Yosys is the same. A run whose log has the
-suite's own `arith_tree` ends with an error. The three files go when the pin moves past 2026-10-15 (WF-67).
+**The step is gone from the flow**, and a run whose log has `arith_tree` ends with an error. With pass and helper of a later Yosys (f91aacab1: right sums) three blocks were synthesised with and
+without it; f325a4e, slack at 1 ns with pin loads / with the wire-load model:
 
-`tools/chip_sums_check.py` compares every sum of the decoder before and after the pass, exactly (as polynomials of its bits, not by simulation):
+| | area with it, um2 | without | slack with it, ns | without |
+|---|---:|---:|---:|---:|
+| `blk_syntax` | 128,856 and 129,308 | 128,170 and 128,204 | -1.153 / -1.304 and -1.159 / -1.300 | -1.089 / -1.247 and -1.165 / -1.319 |
+| `mc_filt` | 365,599 | 366,267 | -0.954 / -1.087 | -0.964 / -1.074 |
+| `recon_top` | 1,686,681 | 1,670,603 | -1.248 / -1.395 | -1.281 / -1.439 |
 
-| f325a4e, 2,220 sums made in 14,053 groups | right | wrong | not decided |
-|---|---:|---:|---:|
-| the pinned Yosys' pass | 2,212 | 8 (`blk_syntax`, two in each of four engines) | 0 |
-| ours | 2,220 | 0 | 0 |
+(Two numberings of the cells for `blk_syntax`; `mc_filt` is the same in both; `recon_top` one only.)
 
-`--test` is the flow's permanent test of it (14 small sums; run it after a change to the pass or the pin). `--random N` puts small random expressions through `booth`, `alumacc` and `arith_tree`, each
-step against the one before with Yosys' SAT solver: 2,000 expressions, of which `booth` changed 729, `alumacc` 1,875 and `arith_tree` 206: all proven equal. `booth` on products larger than 7 x 7 bits is covered by the lockstep run only.
+`tools/chip_sums_check.py` compares sums before and after a step exactly, as polynomials of their bits, not by simulation. f325a4e, whole decoder:
 
-Still assumed, not checked: that the compiled memory gives the **old** word when a word is read and written in the same clock. Many two-port memories give nothing defined there. How many ports of the decoder
-rely on it is not known.
+| step | sums made | right | wrong | not decided |
+|---|---:|---:|---:|---:|
+| `arith_tree` of the pinned Yosys (until 0fa8791) | 2,220 | 2,212 | 8: `blk_syntax`, two in each of four engines | 0 |
+| `arith_tree` of f91aacab1 (tried, not used) | 2,220 | 2,220 | 0 | 0 |
+| `alumacc`, which merges the sums now | 11,153 | 11,153 | 0 | 0 |
+
+The 8 wrong sums did not move the old figures measurably: `blk_syntax` with them is 129,148 and 128,314 um2, -1.180 / -1.333 and -1.132 / -1.281 ns, inside the spread of the two numberings.
+
+`--test` is the flow's permanent test of it (14 small sums; run it after a change of the pin or of the steps). `--random N` puts small random expressions through `booth` and `alumacc`, each step against
+the one before with Yosys' SAT solver: 2,000 expressions, of which `booth` changed 729 and `alumacc` 1,875, all proven equal. `booth` on products larger than 7 x 7 bits is covered by the lockstep run
+only (K60-293).
 
 ## How the census was made
 

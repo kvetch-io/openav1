@@ -6,6 +6,8 @@
 The netlist of `bin/chip_synth.sh decoder` as it stands once the memories are cut out (<chip dir>/words.il, written by that run), bound beside the RTL in the
 decoder's own bench: the same inputs, every output compared at every clock while the bench decodes the streams and compares the pictures. No recording, so it
 holds for any commit and any -G; the RTL is this checkout's and has to be the run's. A memory macro does here what docs/chip-memories.md says and nothing more.
+Through ramq (--base-gb 12 --max-width 1), once for every decoder run whose figures are used: 1 h 40 min on 2026-12-29 (18 min to build the netlist with 3 compilers, 9.2 GB; most
+of the rest is the simulation, 1.64 M clocks).
 Result: <chip dir>/lockstep.txt (tools/chip_scoreboard.py takes no figures from a run without a PASS there), exit status 1 on a difference.
 Not covered: what comes after the memories (yosys' fine steps, ABC, clock gates, OpenROAD); hardware multipliers, adders and shifters are still words here."""
 import argparse

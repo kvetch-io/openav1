@@ -79,7 +79,7 @@ The macros of batch 35's chip runs lacked the write-through that 59 of them need
 
 Tool: `tools/chip_power_budget.py` (`build`, `run`, `report`, `budget`; recordings of the decoder's ports from `chip_power_rec.py`, block `dec_host`). The build takes 1.5 h and 7 GB, a run 27 min.
 
-> **No chip netlist made before 065071c (2026-12-29) decodes.** Two things were wrong in the flow. The memory macros were left without the new word when a word is read in the clock it is written, and
+> **No chip netlist made before 0fa8791 (2026-12-29) decodes.** Two things were wrong in the flow. The memory macros were left without the new word when a word is read in the clock it is written, and
 > without resets of read registers (59 macros in batch 35, 10 and 38 read ports in f325a4e); and the pinned Yosys' `arith_tree` made 8 sums wrong, the CfL alpha rows of `blk_syntax`. Shown on
 > f325a4e's netlist; the earlier ones have the same faults and were not each run. Their sizes and clocks are of a decoder with the first kind of logic missing. **The RTL, the simulations and every
 > result on the cards are not touched**: none of them uses this flow. Since then `tools/chip_lockstep.py` runs a decoder netlist beside the RTL, and `tools/chip_scoreboard.py` takes no figures

@@ -123,7 +123,7 @@ decoder needs that storage whatever builds it.
 
 ## Method
 
-> **No chip netlist made before 065071c (2026-12-29) decodes.** Two things were wrong in the flow. The memory macros were left without the new word when a word is read in the clock it is written, and
+> **No chip netlist made before 0fa8791 (2026-12-29) decodes.** Two things were wrong in the flow. The memory macros were left without the new word when a word is read in the clock it is written, and
 > without resets of read registers (59 macros in batch 35, 10 and 38 read ports in f325a4e); and the pinned Yosys' `arith_tree` made 8 sums wrong, the CfL alpha rows of `blk_syntax`. Shown on
 > f325a4e's netlist; the earlier ones have the same faults and were not each run. Their sizes and clocks are of a decoder with the first kind of logic missing. **The RTL, the simulations and every
 > result on the cards are not touched**: none of them uses this flow. Since then `tools/chip_lockstep.py` runs a decoder netlist beside the RTL, and `tools/chip_scoreboard.py` takes no figures
@@ -138,7 +138,7 @@ script for every option). Open-source tools only:
    ordinary-array stand-in for the Xilinx UltraRAM primitive (4096 x 72, two read/write ports, byte enables, optional
    output register) and `synth/chip/sanity.sv`. slang rejects `dec_host.sv:315`'s implicit port connections to signals
    declared later (`ref_planes`, `ref_dims`, `ref_scales`), which Vivado accepts: hence the flag.
-2. **Datapath as a synthesis tool builds it**: `synth -booth -arith_tree` (Booth multipliers, carry-save adder trees)
+2. **Datapath as a synthesis tool builds it**: `synth -booth -arith_tree` (Booth multipliers, carry-save adder trees) (without `arith_tree` since 2026-12-29, K60-288)
    and `-extra-map +/choices/kogge-stone.v` (parallel-prefix carries). Without these yosys builds ripple carries.
 3. **Memories** (`synth/chip/chip_mems.cc`, a yosys pass of ours, compiled on first use): after `memory -nomap`, every
    array of at least 1024 bits whose read ports are all synchronous becomes a blackbox macro (`csram_<n>` / `crom_<n>`)
