@@ -108,6 +108,7 @@ module blk_syntax
     output logic [5:0]  mvm_bw4, mvm_bh4,
     output mv_ent_t     mvm_data,
     input  logic        mvm_busy,
+    output logic        mvr_rd,                              // a read whose answer is used
     output logic [MIW-1:0] mvr_row, mvr_col,
     input  mv_ent_t     mvr_ent,
     input  logic        mvr_written,
@@ -304,7 +305,7 @@ module blk_syntax
     assign mvs_pre = mvs_due && st != S_IDLE && nb_k[1:0] == 2'd0;
     always_ff @(posedge clk) if (rst || mvs_pre) mvs_due <= 1'b0; else if (st == S_IDLE) mvs_due <= start && (ihdr.is_inter || hdr.allow_intrabc);
     logic        nb_rd;                                     // blk_syntax owns the mv_mem read port (else the stack)
-    logic [MIW-1:0] nb_row, nb_col, mvs_rd_row, mvs_rd_col;
+    logic [MIW-1:0] nb_row, nb_col, mvs_rd_row, mvs_rd_col; logic mvs_rd;
     mv_ent_t     nbr_ent;                                   // mv_mem's answer, or the last written block's entry (below)
     logic        nbr_written;
     // segment map band scan (get_segment_id: the minimum over the block)
@@ -495,7 +496,7 @@ module blk_syntax
                     .busy(mvs_busy), .done(mvs_done), .ctx_ok(mvs_ctx), .pred_row, .pred_col, .n_found(mvs_n),
                     .st0_row(mvs_st0_row), .st0_col(mvs_st0_col), .st1_row(mvs_st1_row), .st1_col(mvs_st1_col), .gmv_row(mvs_gmv_row), .gmv_col(mvs_gmv_col),
                     .new_mv_ctx(mvs_new_ctx), .ref_mv_ctx(mvs_ref_ctx), .zero_mv_ctx(mvs_zero_ctx), .zero_ok(mvs_zero_ok), .drl_ctx(mvs_drl),
-                    .rd_row(mvs_rd_row), .rd_col(mvs_rd_col), .rd_ent(nbr_ent), .rd_written(nbr_written),
+                    .rd(mvs_rd), .rd_row(mvs_rd_row), .rd_col(mvs_rd_col), .rd_ent(nbr_ent), .rd_written(nbr_written),
                     .mf_re, .mf_ref, .mf_y8, .mf_x8, .mf_valid, .mf_row, .mf_col);
     function automatic logic [2:0] ob_limit(input logic [5:0] n4);   // min(4, log2(n4)) for n4 in 1 .. 32
         if (n4 >= 6'd16) return 3'd4;
@@ -517,6 +518,8 @@ module blk_syntax
         else if (nb_rd) begin mvr_row = nb_row; mvr_col = nb_col; end
         else begin mvr_row = mvs_rd_row; mvr_col = mvs_rd_col; end
     end
+    // a read of its own is one clock (the _W state; its answer is taken two clocks later, the address stands meanwhile)
+    assign mvr_rd = nb_k[1:0] != 2'd0 || (st == S_OV_W) || (st == S_WS_W) || (st == S_CMV_W) || (st == S_OB_A_W) || (st == S_OB_L_W) || mvs_rd;
     // The entry of the block before this one, kept until its fill of mv_mem is done and beyond (K60-211): a read inside
     // that block is answered from here, so no read waits for the fill, a clock for every 4x4 of the block. mv_mem holds the
     // same entry there once the fill has passed, so it does not matter whether it has. Only the next write waits (S_RBC).

@@ -154,7 +154,7 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
             await FallingEdge(dut.clk)
             pl = int(dut.lrr_plane.value); ur = int(dut.lrr_row.value); uc = int(dut.lrr_col.value)
             if not store:
-                k = int(dut.bl_k.value); c4 = int(dut.bl_col.value)
+                k = int(dut.bl_k.value); c4 = int(dut.bl_col.value); re = int(dut.bl_re.value)
             await RisingEdge(dut.clk)
             await Timer(1, "ns")
             key = (pl, ur, uc)
@@ -169,7 +169,7 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
             v = 0
             for i in range(4):
                 yy = b - 2 + i
-                if 0 <= yy < ch:
+                if re and 0 <= yy < ch:
                     v |= pack_line(dbl[p][yy], c4 * 4, segw) << (8 * PW * i)
                 else:
                     v |= rng.getrandbits(8 * PW) << (8 * PW * i)       # never a line of the picture: must not be used

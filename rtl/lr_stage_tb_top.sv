@@ -48,6 +48,7 @@ module lr_stage_tb_top
     output logic [CW-1:0]   out_col,
     output logic signed [8:0] out_y
 );
+    logic           bl_re;
     logic [SBW:0]   bl_k;
     logic [CW-1:0]  bl_col;
     logic [32*PW-1:0]   bl_rd;
@@ -59,5 +60,5 @@ module lr_stage_tb_top
                               .in_valid(wr_valid), .in_ready(wr_ready), .in_blk(wr_blk), .in_col(wr_col), .in_row(wr_row),
                               .out_valid(bc_v), .out_ready(1'b1), .out_line(bc_line), .out_tag(bc_tag), .out_last(bc_last));
     lr_bstore #(.CW(CW)) u_bs (.clk, .rst, .ssx, .band_start(wr_start), .wr_valid(bc_v), .wr_line(bc_line), .wr_tag(bc_tag), .wr_last(bc_last),
-                               .bl_k, .bl_col, .bl_rd);
+                               .bl_re, .bl_k, .bl_col, .bl_rd);
 endmodule

@@ -1,6 +1,6 @@
 // Motion information of the tile being decoded, per 4x4 luma unit (spec IsInters / RefFrames / Mvs / MiSizes as the MV
 // stack needs them): written per block by the syntax stage as soon as the block's mode info is complete (area fill, one unit
-// a clock, `busy` while it runs), read one position a clock. rd_ent / rd_written answer TWO clocks after rd_row / rd_col:
+// a clock, `busy` while it runs), read one position a clock with rd. rd_ent / rd_written answer TWO clocks after it, for that clock only:
 // the memories' output registers, then the choice between them registered.
 //
 // Only what can be read again is kept (K60-252; the rules and the proof: docs/motion-stores.md). For a block of the superblock
@@ -31,6 +31,7 @@ module mv_mem
     input  logic [5:0]  w_bw4, w_bh4,
     input  mv_ent_t     w_data,
     output logic        busy,
+    input  logic        rd,                       // a read whose answer is used
     input  logic [MIW-1:0] rd_row, rd_col,
     output mv_ent_t     rd_ent,
     output logic        rd_written
@@ -108,15 +109,24 @@ module mv_mem
     assign b_far = b_d.scan;
     always_ff @(posedge clk) begin
         if (fill) m_sb[{w_rr[4:0], w_cc[5:0]}] <= b_d;
-        sb_q <= m_sb[{rd_row[4:0], rd_col[5:0]}];
+        if (rd) sb_q <= m_sb[{rd_row[4:0], rd_col[5:0]}];
+`ifndef SYNTHESIS
+        else sb_q <= ~sb_q;                       // an answer nobody asked for is wrong in every bit
+`endif
     end
     always_ff @(posedge clk) begin
         if (w_l1) m_l1[{w_par, w_cc[ML2C-1:0]}] <= b_d;
-        l1_q <= m_l1[{r_par, rd_col[ML2C-1:0]}];
+        if (rd && rd_row[3:0] == 4'd15) l1_q <= m_l1[{r_par, rd_col[ML2C-1:0]}];
+`ifndef SYNTHESIS
+        else l1_q <= ~l1_q;
+`endif
     end
     always_ff @(posedge clk) begin
         if (w_lf) m_lf[{w_rr[2], w_cc[ML2C-1:1]}] <= b_far;
-        lf_q <= m_lf[{rd_row[2], rd_col[ML2C-1:1]}];
+        if (rd && (rd_row[3:0] == 4'd13 || rd_row[3:0] == 4'd11)) lf_q <= m_lf[{rd_row[2], rd_col[ML2C-1:1]}];
+`ifndef SYNTHESIS
+        else lf_q <= ~lf_q;
+`endif
     end
 
     // ---------------------------------------------------------------- the rows decoded in each column of the superblock
@@ -134,16 +144,22 @@ module mv_mem
     // Where the position lies is decided in the memories' clock. b_new delays the counts' change by a clock, so a read
     // in the clock of `we` sees them without that block, as it always did.
     logic [MIW-1:0] r1, c1;
-    logic        above, left, in_sb;
+    logic        above, left, in_sb, rd1;
     always_comb begin
         above  = r1[MIW-1:4] < sb_r[MIW-1:4];
         left   = c1[MIW-1:4] < sb_c[MIW-1:4];
         in_sb  = c1[MIW-1:5] == sb_c[MIW-1:5] && (sb128 || c1[4] == sb_c[4]);
     end
     always_ff @(posedge clk) begin
-        r1 <= rd_row; c1 <= rd_col;
-        rd_written <= above || left || (in_sb && {1'b0, r1[4:0] & m} < dep[c1[4:0] & m]);
-        rd_ent <= unpack(!above ? sb_q : (r1[3:0] == 4'd15) ? l1_q : {lf_q, {(NW - FW){1'b0}}});
+        rd1 <= rd && !rst;
+        if (rd) begin r1 <= rd_row; c1 <= rd_col; end
+        if (rd1) begin
+            rd_written <= above || left || (in_sb && {1'b0, r1[4:0] & m} < dep[c1[4:0] & m]);
+            rd_ent <= unpack(!above ? sb_q : (r1[3:0] == 4'd15) ? l1_q : {lf_q, {(NW - FW){1'b0}}});
+        end
+`ifndef SYNTHESIS
+        else begin rd_written <= ~rd_written; rd_ent <= ~rd_ent; end
+`endif
     end
 
 `ifndef SYNTHESIS

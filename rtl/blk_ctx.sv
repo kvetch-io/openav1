@@ -120,7 +120,7 @@ module blk_ctx
     (* ram_style = "distributed" *) logic [8*PW-1:0] a_pal_u_m [0:31];
     (* ram_style = "distributed" *) logic [8*PW-1:0] l_pal_y_m [0:31];
     (* ram_style = "distributed" *) logic [8*PW-1:0] l_pal_u_m [0:31];
-    logic [127:0]        l_lvl [0:2][0:1];
+    logic [2:0][1:0][127:0] l_lvl;              // (packed: 768 flip-flops. As an array of words it passed for a memory of 4 x 256 on the chip, read three times a clock: K60-273)
 
     // ------------------------------------------------------------------ helpers
     function automatic logic is_inside(input logic [MIW-1:0] r, input logic [MIW-1:0] c,

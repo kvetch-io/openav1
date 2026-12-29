@@ -74,6 +74,7 @@ module lr_stream
     input  lr_unit_t        lrr_rec,
     // deblocked lines around stripe boundary bl_k (the first line B of stripe bl_k): lines B - 2, B - 1, B, B + 1 of
     // the segment at 4x4 column bl_col, line i at bits i * 8 PW, one clock after the address
+    output logic            bl_re,           // read: its answer is used in the next clock
     output logic [SBW:0]    bl_k,
     output logic [CW-1:0]   bl_col,
     input  logic [32*PW-1:0]    bl_rd,
@@ -156,6 +157,7 @@ module lr_stream
             cb_wa = BL0 + {4'd0, 2'(a_k - kf), a_i};
             cb_wd = bl_rd[a_i * 8*PW +: 8*PW];
         end
+        bl_re = (ast == A_BRD) || (ast == A_BWR && a_i != 2'd3);     // each of A_BWR's four clocks takes a line of the answer
         bl_k = a_k;
         bl_col = ssx ? a_col[CW-1:0] : CW'(a_col << 1);
     end

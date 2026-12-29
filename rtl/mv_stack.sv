@@ -42,6 +42,7 @@ module mv_stack
     output logic        zero_ok,              // zero_mv_ctx is final (from then until the next start)
     output logic [1:0]  drl_ctx [3],          // DrlCtxStack[0..2]
     // mv_mem read port (entry and its written-this-frame bit valid the cycle after the address)
+    output logic        rd,                   // this clock's read is used (ent_a takes its answer)
     output logic [MIW-1:0] rd_row, rd_col,
     input  mv_ent_t     rd_ent,
     input  logic        rd_written,
@@ -342,6 +343,7 @@ module mv_stack
         for (int k = 0; k < 7; k++)
             s_inv[k] = (weight[k] < weight[k + 1]) && (4'(k) + 4'd1 < n_found) && (4'(k) + 4'd1 != n_nearest);
         s_swap = ((s_inv & 7'b1010101) != 7'd0) ? (s_inv & 7'b1010101) : (s_inv & 7'b0101010);
+        rd = sg_issue || st == M_EX_ISSUE;
         // mv_mem address: the extra search holds its own
         if (st == M_EX_ISSUE || st == M_EX_WAIT || st == M_EX_WAIT2 || st == M_EX_P0 || st == M_EX_P1) begin
             rd_row = MIW'(ex_row); rd_col = MIW'(ex_col);
