@@ -123,6 +123,20 @@ struct ChipMemsPass : public Pass {
 				}
 				if (wt) wt_macros++;
 				wt_all += wt; rst_all += rst;
+				// a ROM's content beside the report, for whoever simulates the netlist (tools/chip_replay.py): <name>.hex, a word a line
+				if (rom && !report.empty()) {
+					Const init = mem.get_init_data();
+					std::ofstream hf(report.substr(0, report.find_last_of('/') + 1) + name + ".hex");
+					for (int a = 0; a < mem.size; a++) {
+						std::string w;
+						for (int d = (mem.width - 1) / 4; d >= 0; d--) {
+							int v = 0;
+							for (int b = 0; b < 4 && 4 * d + b < mem.width; b++) v |= (init[a * mem.width + 4 * d + b] == State::S1) << b;
+							w += "0123456789abcdef"[v];
+						}
+						hf << w << "\n";
+					}
+				}
 				// the macro: a blackbox module of its own
 				RTLIL::IdString mname = RTLIL::escape_id(name);
 				RTLIL::Module *bb = design->addModule(mname);

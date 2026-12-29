@@ -6,7 +6,8 @@ with POW_REC=<out.sv>. In the run directory every block gets pow_<block>.rle: a 
 clocks with the same values, as the registers see them at the rising edge, from the first clock on. Make a FIFO of that
 name first to compress on the way. Plusargs: +pow_from=<clock> +pow_to=<clock>: that part only (a replay then starts in the middle:
 its registers are wrong until they have been loaded); +pow_stop=<clock>: end the simulation there (the bench then reports a failure).
-The port lists come from tools/gen_replay.py; a block with struct or unpacked ports is refused."""
+For the whole decoder at the chip's parameters give the bench REG_COPIES=1 as well: bit 23 of register 1 says so, and a recording without it differs from the chip's
+build in the clocks that read it. The port lists come from tools/gen_replay.py; a block with struct or unpacked ports is refused."""
 import os
 import re
 import subprocess

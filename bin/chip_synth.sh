@@ -179,6 +179,10 @@ if [ "$from" = synth ]; then
     mkdir -p "$(dirname "$plug")"
     g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$plug.$$" "$root/synth/chip/chip_mems.cc" && mv "$plug.$$" "$plug"   # whole or not there: several runs start at once
   fi
+  # yosys' arith_tree with its helper, from a later commit than the pinned suite's, whose own gives wrong sums (K60-288; the files say which and why)
+  at=("$root"/synth/chip/chip_arith_tree.cc "$root"/synth/chip/chip_compressor_tree.cc "$root"/synth/chip/chip_compressor_tree.h)
+  aplug=$HOME/chip/build/chip_arith_tree-$(cat "${at[@]}" | sha1sum | cut -c1-8).so
+  if [ ! -f "$aplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$aplug.$$" "${at[0]}" "${at[1]}"; mv "$aplug.$$" "$aplug"; fi
   gplug=$HOME/chip/build/chip_gates-$(sha1sum "$root/synth/chip/chip_gates.cc" | cut -c1-8).so
   if [ $gates = 1 ] && [ ! -f "$gplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$gplug.$$" "$root/synth/chip/chip_gates.cc"; mv "$gplug.$$" "$gplug"; fi
   lflags=; for f in $ulibs; do lflags="$lflags -liberty $f"; done
@@ -190,6 +194,7 @@ if [ "$from" = synth ]; then
   {
     echo "# written by bin/chip_synth.sh $target --lib $lib --clock-ps $clock --min-bits $minbits"
     echo "plugin -i $plug"
+    echo "plugin -i $aplug"
     echo "read_slang -D SYNTHESIS -D CHIP --allow-use-before-declare --keep-hierarchy $gargs --top $top $srcs"
     echo "hierarchy -top $top"
     # synth's begin and coarse steps written out, less its two "check" passes: on the decoder the first of them
@@ -206,7 +211,7 @@ if [ "$from" = synth ]; then
     echo "opt_clean"
     echo "booth"
     echo "alumacc"
-    echo "arith_tree"
+    echo "chip_arith_tree"
     echo "share"
     echo "opt"
     # memory -nomap written out, less opt_mem_priority and memory_share's SAT step: arrays written element by
@@ -230,6 +235,7 @@ if [ "$from" = synth ]; then
     echo "memory_dff"
     echo "opt_clean"
     echo "chip_mems -min_bits $minbits${am:+ -async_macros} -report $out/mems.tsv"
+    [ "$target" != decoder ] || echo "write_rtlil $out/words.il"      # the decoder in words with its macros cut out: tools/chip_replay.py runs it
     echo "synth -top $top -extra-map +/choices/kogge-stone.v -run fine:check -noabc"
     if [ $gates = 1 ]; then
       # not the clk2x flip-flops: fm_edge_flops.py knows those that load at the clk-aligned edge by their hold muxes (WF-84). They get
@@ -265,11 +271,16 @@ if [ "$from" = synth ]; then
     [ $gates = 0 ] || echo "clock_gates $GATE_CELL min $GATE_MIN max $GATE_MAX"
     echo "macro_model clk_to_q_ns $c2q setup_ns $setup"
     echo "yosys $("$tc/yosys" -V)"
+    echo "arith_tree $(basename "$aplug") yosys commit $(grep -om1 'commit [0-9a-f]\{40\}' "${at[0]}" | cut -d' ' -f2)"
   } > "$out/config.txt"
   echo "chip_synth $target ($top) on $lib at $clock ps -> $out"
   # qm_rom loads rtl/qm_rom.hex by the path ../../rtl/ (a simulation build directory's): run where that resolves
   mkdir -p "$out/run/d"; ln -sfn "$root/rtl" "$out/rtl"
   (cd "$out/run/d" && "$tc/yosys" ${autoidx:+--autoidx "$autoidx"} -l "$out/yosys.log" -q "$out/flow.ys" > /dev/null)
+  # the suite's own arith_tree must not run, from whatever pass or option it might be called
+  if grep -q "Executing ARITH_TREE pass" "$out/yosys.log" || ! grep -q "Executing CHIP_ARITH_TREE pass" "$out/yosys.log"; then
+    echo "chip_synth.sh: $out/yosys.log: yosys' own arith_tree ran, or ours did not: no figures from this netlist (K60-288)" >&2; exit 1
+  fi
   from=repair
 fi
 if [ "$from" = repair ]; then

@@ -48,7 +48,7 @@ def synth(plug, name, body, w):
         sys.exit('chip_mems_check: no chip_mems among the steps read from bin/chip_synth.sh')
     ys = [f'plugin -i {plug}', f'read_slang -D SYNTHESIS --top {name} {name}.sv']
     for x in steps:
-        if x not in ('booth', 'alumacc', 'arith_tree'):
+        if x not in ('booth', 'alumacc', 'arith_tree', 'chip_arith_tree'):
             ys.append(re.sub(r'\$\{am:[^}]*\}', '', x).replace('$top', name).replace('$minbits', '1024').replace('$out/mems.tsv', f'{name}.tsv'))
     ys += ['memory_map', 'opt_clean', f'rename {name} {name}_n', f'write_verilog -noattr {name}_n.v']
     open(f'{w}/{name}.ys', 'w').write('\n'.join(ys) + '\n')
@@ -61,8 +61,6 @@ def differ(name, w):
     macro = open(f'{w}/{name}.tsv').read().splitlines()[1].split('\t')[1]
     if macro == '-':
         sys.exit(f'chip_mems_check: {name} did not become a macro')
-    if macro.startswith('crom'):
-        open(f'{w}/{macro}.hex', 'w').write(open(f'{w}/rom.hex').read())
     v = re.sub(r'\bcs?rom?_0|\bcsram_0', lambda m: f'{name}_{m[0]}', open(f'{w}/{name}_n.v').read())
     open(f'{w}/{name}_n.v', 'w').write(v)
     open(f'{w}/{name}_m.sv', 'w').write(re.sub(r'(?<=module )(\S+)', lambda m: f'{name}_{m[0]}', cp.mem_models(f'{w}/{name}.tsv', counters=False)))
