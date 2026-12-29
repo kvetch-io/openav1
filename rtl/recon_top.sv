@@ -2432,6 +2432,7 @@ module recon_top
     tx_rec_t a_tag; logic a_dir, a_set, a_v1; o_rec_t a_o;
     logic [FBY-1:0] a_y0, q_y0;
     assign o_chl = o_tail && (o.plane != 2'd0) && (t.plane == 2'd0);   // a chroma block ends beside a luma block (also for +mc_ahead)
+    logic [2*MIW-1:0] nn_cb;
     int nn_n [2][3], nn_64, nn_ch, nn_cl, nn_lh, nn_bk, nn_rs, nn_t2;       // blocks taken 3 (2, 1) clocks before the end, by bit depth; the rare pairs; resets within
     always    @(posedge clk) begin                              // not always_ff: the counts run on over resets
         a_v1 <= ip_start && !rst;
@@ -2448,6 +2449,10 @@ module recon_top
             end
             if (lb_mc_pf[3] && o_chl && !tx_quiet && !tx_want_ch && ach_n == 3'd0 && out_drained && !ach_head) nn_lh <= nn_lh + 1;
             if (o_open && !bk_ok && !tx_stop && ev_valid && ev_kind == 2'd0 && blk_ready_q[ev_slot] && (tx_nowr || tx_drained)) nn_bk <= nn_bk + 1;
+            // no superblock, and so no tile, starts beside the end of a block (sb_start waits for R_IDLE, tile_engines changes the lane when !busy)
+            nn_cb <= {hdr.mi_col_start, hdr.mi_col_end};
+            if (sb_start && o_tail) $fatal(1, "recon_top: a superblock starts beside the end of a block");
+            if (o_tail && nn_cb != {hdr.mi_col_start, hdr.mi_col_end}) $fatal(1, "recon_top: the tile columns change beside the end of a block");
             if (tx_take && o_end) $fatal(1, "recon_top: a block is taken while the one before the last still ends");
             if (o_go && (!ev_intra || is_cfl || ii_run || t_rb || !t_dir)) $fatal(1, "recon_top: a block is taken beside the end of one that does not allow it (next intra %b, cfl %b, inter-intra %b, read back %b)", ev_intra, is_cfl, ii_run, t_rb);
             if (o_end && nn_t2 > 2) $fatal(1, "recon_top: a block ends more than 3 clocks after the next one was taken");

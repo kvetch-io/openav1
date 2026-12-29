@@ -573,8 +573,16 @@ Block synthesis of recon_top right after the first correct picture: it stands at
 Both switches change clocks only, and are constant 0 in synthesis. The suite fails if either rule never held anything back alone.
 
 A third fault, `nearlyfi`, survives because it changes nothing: it drops `fe_v && fe_b` from filter-intra's `near_end`. A filter-intra block's clocks
-depend on its size alone, and a replay of its counters for the 12 sizes up to 16 wide gives the same `near_end` with and without the term. Should
+depend on its size alone, and a replay of its counters for the 12 sizes up to 16 wide (`tb/formal/fi_near_end.py`) gives the same `near_end` with and without the term. Should
 that timing change, the assertion "near_end comes more than 3 clocks before done" watches it.
+
+**No tile starts beside the end of a block.** A tile's first event is a superblock's, and `sb_start` waits for `R_IDLE`, which reconstruction never
+is while a block ends beside the next. The engine and the tile columns (`tile_engines`, TPE = 2 too) change only when it is not busy. Two assertions
+in recon_top hold both, with a planted fault each: `nsb` (a superblock may start there; dec_top_small_unroll) and `nlane` (the lane changes while
+reconstruction is busy; caught by dec_top_pairs_screen, not by dec_top_pairs_tall).
+
+**Planted faults, 2026-12-29.** n: 15 of 16 caught, the 16th (`nearlyfi`) changes nothing. b: 10 of 10 and f: 10 of 10, on 1ee7d95. The rule for a
+block ending beside a superblock's start: 2 of 2. `res_re` with today's condition: caught (HELD_JUNK=1, dec_top_small_unroll).
 
 **The residual store's read enable (K60-283, `res_re`), for the integration.** That branch reads the store only when
 `p2_valid || (dir_ov && t_dir && !tx_none)`. What this batch changes about it:
