@@ -258,8 +258,15 @@ if os.environ.get("TS_NOCHECK") == "1":
 if os.environ.get("HELD_JUNK") == "1":
     build_args += ["-DHELD_JUNK"]
     build_dir = build_dir.parent / (build_dir.name + "_junk")
+# RECON_REC=<file>: tools/recon_replay.py's recorder bound into recon_top: its ports clock by clock, recon_ports.bin in the run directory (AV1-31).
+# recon_replay: recon_top alone on such a recording; the top is a file the tool writes (RR_SV)
+if os.environ.get("RECON_REC"):
+    probes.append(Path(os.environ["RECON_REC"]))
+    build_args += ["-Wno-BLKSEQ", "-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+if top == "recon_replay":
+    params = {}; build_args += ["-Wno-lint", "-Wno-style", "-Wno-BLKSEQ", "-Wno-MULTITOP", "-Wno-DECLFILENAME"] + (["-DFLAT_PORTS"] if os.environ.get("TS_NETLIST") else [])
 try:
-    sources = rtl_files.Tree(ROOT).files(top, *probes) + probes
+    sources = rtl_files.Tree(ROOT).files(top, *probes) + probes if top != "recon_replay" else [*rtl_files.Tree(ROOT).files("recon_top"), Path(os.environ["RR_SV"])]
 except rtl_files.BadList as e:
     sys.exit(f"%Error: tb/runner.py: {e}")
 # tb/tile_range_chk.sv is in every build that has a tile_fetch: no read outside the beats of the ranges the lanes were given (K60-121)

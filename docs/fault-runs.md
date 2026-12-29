@@ -78,6 +78,7 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | tile_fetch | 398 | 349 of 398 | 369 | 21 | 1 | 1 | 6 | 40 min |
 | rf_axi_mux | 299 | 276 of 299 | 290 | 3 | 0 | 6 | 0 | 5 min |
 | pic_ring | 199 | 171 of 199 | 175 | 8 | 0 | 10 | 6 | 20 min |
+| recon_top, by replay | 200 | 77, one stream | 150 | not asked | | | | hours, see its section; not in the sum |
 | all | 7990 | | 7329 | 388 | 29 | 160 | 84 | 348 min |
 
 \* the full run, and then the last few faults with `--again` after one more change of the bench.
@@ -258,22 +259,71 @@ nobody reads it.
 
 ## recon_top
 
-It has no bench of its own, and a decoder run a fault is too slow: 11 frames of 88x88 took about 16 minutes with the build, on a loaded machine.
-What works is a replay: recon_top's ports are written down clock by clock in one decoder run, and then recon_top alone is driven with the
-recorded inputs, and every output compared in every clock (data only with its enable). That is stricter than the picture. Measured on
-`test8012` of the Argon profile 0 set (four frames, 51,360 samples, 116,409 clocks): 336 s for the recording with its build, 23 MB; 12 s a replay as RTL; as a
-netlist with faults 141 s for Yosys, 311 s for the build, 61 s a run; 200 faults in 60 minutes with three workers, 1.8 GB.
+It has no bench of its own, and a decoder run for every fault is too slow. So `tools/recon_replay.py` (AV1-31) replays its ports: one decoder run a stream writes
+them down clock by clock, and recon_top alone is driven with the recorded inputs, every output compared in every clock (an address or data only
+with its enable). That is stricter than the picture: a word one clock late counts as caught.
 
-**77 of 200 caught**. That figure is about the stream, not about recon_top: the missed lines are largely the tools four frames do not use
-(wedge and difference masks, inter-intra, global motion, palette, segmentation, the counters). More recordings with `--again` would show what no stream reaches.
-The prototype is on the branch `av1-30-recon-replay` and in no suite.
+    python tools/recon_replay.py                 # record every stream of tb/faults/recon_streams.json, then 200 faults, the missed ones on the next recording
+    python tools/recon_replay.py --record        # the recordings only
+    python tools/recon_replay.py --faults        # the faults only
+
+**The recordings are not in git and are void after any change of recon_top**, whose clocks they hold: the script makes them again and refuses
+old ones. The list of streams says what each one is for. The faults are drawn anew as well, so the numbers below belong to 7ef2451.
+
+Costs, on a busy machine: all 19 recordings 12 minutes with five workers (400 MB, build not counted); the netlist 2.5 and its build 7.6 minutes; 200 faults on the
+first recording 57 minutes with three workers; 52 faults on one of the last ones 6 minutes with five. The whole has not been run in one go.
+
+200 faults (seed 1): **150 caught, 50 left**, none of which can give a wrong picture as far as reading shows. Nine recordings chosen by the tools they use
+caught 136 (the first one alone 81). Of the 64 others, reading said that 14 could show, each by a stimulus those recordings did not have; a search through
+the Argon streams with the syntax model found a frame for each, and ten more recordings catch all 14. The 14 were run on these; the 50 only on the last of them.
+(The first reading had said 17. For three no frame turned up, and a second reading showed why: they are among the 35 below.)
+
+What could show, and the stimulus it took. These were gaps in the recordings; the RTL without a fault passes them all:
+
+| what the fault changes | stimulus | caught by |
+|---|---|---|
+| motion of the fourth neighbour above of an overlapped block (`b.sh.obmc`) | such a block, 64 wide | obmc4 |
+| order hint of BWDREF, bit 5; a distance, bit 1 | distance weights with BWDREF, hints of more than 5 bits | distance |
+| the distance to a picture in the past | distance weights with one reference in the past, two different predictions | past |
+| level of V's quantiser matrix in segment 4 | segments with levels of their own | qmseg |
+| `gm_params` of LAST2, GOLDEN (2) and BWDREF, four bits | a global warp from each, whose position lies inside the picture | globals, golden, gmrefs |
+| list 1's warp parameter 1 | a compound block whose second reference is warped by global motion | list1 |
+| `wr_n[3]`: the mode map is not written for a block 32 wide | a directional block beside a smooth one of that width | smooth32 |
+| column 19 always available above right | 128 superblocks, 4 wide directional blocks | smooth32 |
+| column 27 never available; the last column of the picture never available above right | a 4 wide directional block there, on the first row of a superblock that is not the picture's first | col27 |
+
+**Cannot show, by the netlist** (11): no output is behind the bit (5: a palette size bit and two record bits in copies nobody reads them from, the
+upper half of the above block's mode byte), or only the counters behind `perf_val` are (6).
+
+**Cannot show, by reading** (35; not proven, and not asserted in the RTL):
+
+| what the fault changes | why it cannot show |
+|---|---|
+| a bank's address bit and a compare in loops that Yosys unrolled: `mk_waddr` line 1459, `obmc_mask`'s i = 5 in lane 0 | that copy of the loop never selects the bank; lane 0 of a group of 4 has positions that are multiples of 4 |
+| bit 1 of `aro`, 3 of `qadd_x_r`, 0 of `mk_yoff` and `yb`, 3 of a reference's stride | always 0: runs of 16 samples start at multiples of 4 and 16, the wedge offsets are even, a copy's first line is a multiple of 32, a stride is a multiple of 64 (the driver's rule, rtl/dec_host.sv) |
+| bit 3 of `mc_sr`, 5 of `sc_ci`, 5 of `ld_col_p`, 5 of `lim_x`, 10 of a row above row 0 | out of range: at most 4 strips, 32 coefficient rows, 32 columns; a flag beyond a superblock's limit is never asked for |
+| `b.uvmode` in the states of motion compensation, `ci` in R_IP_W, `t` in R_IDLE, `cq_k` outside R_CFL_L, `sc_mb0` in a strip that is neither warped nor scaled, `w_delta` after the start, `ep_side` without `ep_valid`, `ob_a3_m` during reset | nobody reads it there, or it is loaded again before it is read |
+| `cur_slot` against slot 2 and slot 1 in `prev_done` | 2 differs from 0 and 1 whichever way bit 0 is; a block that also waits for its own slot finds it empty |
+| `mm_we` inverted, `ftq_uv` written in row 1 as well | the same value is written a clock later, before anyone reads it; the same value twice |
+| `mk_wdata` of a bank that the same clock does not write | not written |
+| B_MC_II for B_MC_PL when bit 1 of the state is 0 | both have it set |
+| `patch_n` of the block copy's loader 2 more | words behind the row's end, which the filter does not read |
+| `r_l` as 1, and the direct write of 4 samples off | the first list of a masked pair has no output; in 4:2:0 every direct run is wide (chroma units of 2 samples go through the chroma lane) |
+| bit 5 of the mode byte at column 4 | the chroma modes are read at odd columns only (4:2:0) |
+| list 1's warp parameters flipped while list 0's are written, or while the set-up runs (2) | they are loaded again before the block's second list is used, or it is not used |
+| list 0's parameter 2 flipped while bit 8 of list 1's parameter 0 is set | never set: list 1 is warped by global motion only, whose translation is a multiple of 1024 |
+| a constant bit tied to the same constant (2) | the same circuit |
+
+**Cannot show in what the decoder takes** (4): two bits in the 4:2:2 branch of the masked blend (4:2:2 is flagged as unsupported), and `mc_ibad` stuck at 0
+(2), which only turns the picture grey for a block copy the format forbids.
+
+The solver is no help here (the script does not ask it): with the whole block and a depth of 4 clocks it answered "unseen" to all six faults the replay had caught.
 
 ## Cost, and when to run it
 
 A run costs the block's build and (faults x the bench's own time) / workers; a fault is mostly noticed early, so a check that is quick
 and wide belongs at the start of a bench (in pic_flush that and longer tests together brought the runs from 44 to 29 minutes). The table's times are with six workers on a
-busy machine, solver included: about 3.0 hours for all 16 blocks, from one minute to three quarters of an hour.
-busy machine, solver included: about three hours for the first thirteen blocks, from one minute to three quarters of an hour.
+busy machine, solver included: about three hours for the first 16 blocks, from one minute to three quarters of an hour (recon_top: see there).
 The most memory six workers took was 8.5 GB (`--base-gb 10` for ramq).
 
 **When: once for every changed block, before it is merged.**

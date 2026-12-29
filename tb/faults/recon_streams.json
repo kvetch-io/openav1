@@ -1,0 +1,21 @@
+{
+"base":     {"stream": "test8012.obu", "for": "scaled references, OBMC, super-resolution"},
+"wedge":    {"stream": "test9885.obu", "env": {"TS_FRAMES": "2,5"}, "for": "wedge and difference masks, inter-intra, global motion, segments, quantiser matrices"},
+"warp":     {"stream": "test5386.obu", "env": {"TS_FRAMES": "1"}, "for": "local warp, inter-intra smooth and wedge, OBMC"},
+"lossless": {"stream": "test5435_8737_9727.obu", "env": {"TS_FRAMES": "9,10,16"}, "for": "lossless, segments, palette in 8 bit, scaled"},
+"superres": {"stream": "test1057_6368.obu", "env": {"TS_FRAMES": "4,15"}, "for": "distance weights, scaled inter-intra, super-resolution"},
+"spin":     {"stream": "streams/inter/inter_spin_10bit.ivf", "env": {"TS_FRAMES": "0,1,2"}, "for": "warped 64x64 blocks, whole and in strips"},
+"odd":      {"stream": "streams/synth2/odd_8bit.ivf", "env": {"TS_PERF_RECON": "1"}, "for": "filter intra, CfL, an odd size; the counters read"},
+"errors":   {"stream": "test5439.obu", "env": {"TS_RD_BERR": "1,2,3,5"}, "for": "failed reference reads, frames without a reset between them"},
+"screen":   {"stream": "test4592.obu", "for": "palette, intra block copy with half-sample chroma"},
+"globals":  {"stream": "test2904.obu", "env": {"TS_FRAMES": "2"}, "for": "global warps from LAST2, GOLDEN, BWDREF and ALTREF"},
+"distance": {"stream": "test4208.obu", "env": {"TS_FRAMES": "1"}, "for": "distance weights with BWDREF, order hints of more than 5 bits"},
+"qmseg":    {"stream": "test8337.obu", "env": {"TS_FRAMES": "0"}, "for": "a quantiser matrix level of its own in segments 4 and 5"},
+"obmc4":    {"stream": "test8940.obu", "env": {"TS_FRAMES": "5"}, "for": "an overlapped block with four neighbours above"},
+"past":     {"stream": "test9647.obu", "env": {"TS_FRAMES": "4"}, "for": "distance weights with a reference in the past, two different predictions"},
+"gmrefs":   {"stream": "test7352.obu", "env": {"TS_FRAMES": "3"}, "for": "global warps from BWDREF"},
+"golden":   {"stream": "test5400_3508_9920.obu", "env": {"TS_FRAMES": "12,13"}, "for": "large global warps from GOLDEN"},
+"list1":    {"stream": "test656.obu", "env": {"TS_FRAMES": "1"}, "for": "a compound block whose second reference is warped by global motion"},
+"smooth32": {"stream": "test8010.obu", "env": {"TS_FRAMES": "6"}, "for": "directional blocks beside 32 wide smooth ones"},
+"col27":    {"stream": "test6536.obu", "env": {"TS_FRAMES": "0"}, "for": "128 superblocks: a 4 wide directional transform block at column 26, first row"}
+}
