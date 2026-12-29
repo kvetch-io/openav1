@@ -541,6 +541,37 @@ The line needs two copies, by the band's parity: `lf_feed` passes a column befor
 | 16 | the benches with a whole picture (`FRAME_WIN` = 0), columns one after another | a place for every superblock; no hold | all `dec_top` suites unchanged |
 | 17 | registers and memory outputs that hold | not used without their valid | `HELD_JUNK=1` on 2, 5, 9, 10 |
 
+## 10. Step C + D: strips, then `fb2` of 11 slots (K60-266)
+
+_Cases written before the RTL. Faults: `+cd_fault=n`. Two commits: **C** changes only the flush's walk and reads today's ring; **D** changes the ring. Every case of C runs again on D._
+
+**The unit.** The chain's output of band r is the picture's lines from 19 above the band to 19 above its end (chroma 15). A strip is that band's lines over 512 luma columns, or fewer at the right edge, all planes. In D a slot holds one superblock
+column of a band, addressed by the band's own line, so the shift costs no address arithmetic. The last band has up to 19 lines more than a slot: two slots for each superblock column there.
+
+| # | case | held by | shown by |
+|---|---|---|---|
+| 1 | a strip is read before every plane has left it: chroma is up to a superblock behind luma, restoration behind both | a strip goes when the slowest plane's output column is past its right edge | a tag a segment (band, column) in the ring, written by the chain, read by the flush. Fault 1 (luma alone counted), fault 2 (one segment early) |
+| 2 | a slot is written before its strip is read | the chain's hold: slots begun less slots read < 11 | the same tag from the writer's side. Fault 3 (one slot too many) |
+| 3 | **a strip's edge inside a beat.** Packed 10-bit beats hold 51 samples, and 512 is no multiple of 51 (chroma's 256 neither): a strip ends at the last whole beat, up to 50 samples stay for the next one | the walker counts beats, not samples | the bench's memory notes every byte written: once a frame, no more. All three formats (8 bit, 16, packed). Fault 4 (the edge at 512 samples) |
+| 4 | the samples that stay lie in a slot counted as read | the slot is free only when the next strip has read them | fault 5 (freed with its own strip): the writer's tag |
+| 5 | the last band: 1 to 19 lines over a slot, or a last band of 8 lines that brings 27 | two slots each, from the band's height, not from its number | heights 128 k + 8, + 16, + 24, + 120 and 128 k; both superblock sizes. Fault 6 (one slot each) |
+| 6 | first and last band in one: pictures of one superblock row | both rules at once | 64, 72 and 128 lines high |
+| 7 | pictures 1 to 5 superblocks wide, odd widths, a strip of less than a beat | the right edge ends a strip, whatever it holds | widths 8, 66, 130, 226, 514, 520, 1026; `mf_tall`, `mf_tall128` |
+| 8 | super-resolution: a coded superblock gives up to two slots | output columns are counted, not coded ones | `sr2048x240_b128_10bit`, `dec_host_superres_ref*`; 8 slots must go, 7 must stand still, as in the shadow |
+| 9 | standstill: luma waits for a slot, the flush for chroma, chroma for luma's directions | the proof in section 4 | 200,000 clocks without a segment or a beat end the run; the fewest slots of section 4 as a suite |
+| 10 | monochrome: no chroma output to wait for | planes in use only | `dec_host_ring_mono` |
+| 11 | one port: a slot read and written in one clock | (1) and (2) | `pic_ring`'s own check; `tb/formal/ring_rules.py` rewritten for slots |
+| 12 | `DMA_STATUS`, `rows_out` for block copy, the end of the frame | a row counts when the last strip of the band below is **answered**, so its meaning stays | a copy reads DRAM only behind the count (`[nofb0]` compares every sample); fault 7 (counted when sent), with slow answers |
+| 13 | the reference cache keeps a line of the picture being written | case 3: no line is written twice | `ref_cache_shadow`, `dec_host_rcache_ibc` |
+| 14 | soft reset at any clock of a strip | as today: a burst on the channel gets its beats | `dec_host_quit` steps through a strip instead of a row, in D also between two strips of a band |
+| 15 | write error, slow writes, refused reads | as today | `dec_host_picberr`, `dec_host_flushslow*` |
+| 16 | short bursts: 8 beats a luma line of a strip, 11 packed, 6 a chroma line | up to 16 unanswered | **clocks**, on the card-like and the shared memory; limit 0.5 % for C |
+| 17 | frame after frame without a reset, another stream between them | cursors go to zero at the frame's start | `TS_NO_RST=1`, the stream-switching suites |
+| 18 | the builds that keep whole pictures (`FRAME_WIN2` = 0, `FRAME_URAM` = 0) | row walk for them, as today | the `dec_top` suites unchanged |
+| 19 | registers and memory outputs that hold | not used without their valid | `HELD_JUNK=1` on 3, 5, 8 |
+
+**Open before D's RTL:** whether a strip of 512 or of 256 columns is better on the shared LPDDR4X (C measures both; the 11 slots allow either), and whether F1's hold of 16 changes how far the planes are apart (F1's runs print it).
+
 ## What could make it wrong
 
 - The small stores (steps C to F) exist only as a model. B's own forecast was wrong once: -12 % for the split frame, because waits for the tile engine were counted as work that can overlap.
