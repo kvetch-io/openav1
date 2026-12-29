@@ -30,6 +30,12 @@ async def dec_host_warm_reset(dut):
         t = start(c)
         (bus if getattr(c, "__qualname__", "").startswith("AxiMem") else bench).append(t)
         return t
+
+    def drop(tasks):
+        for t in tasks:
+            if not t.done():
+                t.cancel()
+        tasks.clear()
     for pt in points:
         n = int(pt.rstrip("prws")); marks = pt[len(str(n)):]
         cocotb.start_soon = split
@@ -48,14 +54,11 @@ async def dec_host_warm_reset(dut):
         dut._log.info(f"TS_WARM {pt}: {'soft reset' if soft else 'aresetn'} {k - seen} clocks after the frame's start; p_valid {v(rc.p_valid)} (1 in {adds} of these clocks), recon_top in state {v(rc.rs)}, "
                       f"reads owed {[v(g.owed) for g in guards]}, flush beat {v(dut.m_rf_axi_wvalid)}")
         await Timer(1, "ns"); run.cancel(); cocotb.start_soon = start
-        for t in bench + ([] if soft else bus):
-            if not t.done():
-                t.cancel()
-        bench.clear()
         for s in ("s_axi_awvalid", "s_axi_wvalid", "s_axi_arvalid"):
             getattr(dut, s).value = 0
         if not soft:
-            bus.clear(); dut.aresetn.value = 0
+            dut.aresetn.value = 0
+            drop(bench); drop(bus)
             continue
         ax = AxiLite(dut, dut.clk)
         await ax.write(HR.R_CTRL, HR.CTRL_RST); await ax.read(HR.R_CTRL); await ax.write(HR.R_CTRL, 0)
@@ -68,6 +71,7 @@ async def dec_host_warm_reset(dut):
             else:
                 raise AssertionError(f"TS_WARM {pt}: register 0x{reg:x} does not come to rest")
         dut._log.info(f"TS_WARM {pt}: reads owed {owed} when CTRL bit 0 fell, {[v(g.owed) for g in guards]} when the host goes on")
+        drop(bench)                                          # only now: the clock is one of them
     cocotb.start_soon = start
     dut._log.info(f"TS_WARM: {len(points)} resets; now the whole run")
     await M.decode_streams(dut, reset=not soft)
