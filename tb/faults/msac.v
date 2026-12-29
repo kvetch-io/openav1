@@ -8,16 +8,16 @@
   // between symbols of a tile that has begun, with nothing asked in that clock
   reg e, ew, go, gow, acc, st, stw;                         // st: the tile has had its init; go: and was ready since
   always @(posedge clk) begin
-    acc <= req_valid && req_ready;
+    acc <= (req_valid || req_lit) && req_ready;
     if (rst) begin e <= 0; ew <= 0; go <= 0; gow <= 0; st <= 0; stw <= 0; end
     else if (init) begin e <= 0; go <= 0; st <= 1; end
     else if (swap) begin e <= ew; ew <= e; go <= gow; gow <= go; st <= stw; stw <= st; end
     else begin e <= e || in_eos; go <= go || (st && req_ready); end
   end
-  assign ok = (!req_valid || (req_n != 0 && req_cnt <= 6'd32 && req_kind != 2'd3 && &good)) && (!in_eos || !in_valid) && (!e || in_eos || init || swap)
-           && !(init && in_valid) && (st || (!in_valid && !req_valid)) && (!swap || (go && !acc && !req_valid && !init && !in_eos));
+  assign ok = (!req_valid || (req_n != 0 && req_cnt <= 6'd32 && req_kind != 2'd3 && &good)) && !(req_valid && req_lit) && (!in_eos || !in_valid) && (!e || in_eos || init || swap)
+           && !(init && in_valid) && (st || (!in_valid && !req_valid && !req_lit)) && (!swap || (go && !acc && !req_valid && !req_lit && !init && !in_eos));
   // an answer counts with its valid, the row's entries up to req_n and only when adapted (the reader takes those)
-  reg [3:0] n1, n2; always @(posedge clk) begin if (req_ready) n1 <= req_kind == 0 ? req_n : 4'd0; n2 <= n1; end
+  reg [3:0] n1, n2; always @(posedge clk) begin if (req_ready) n1 <= (req_kind == 0 && req_valid) ? req_n : 4'd0; n2 <= n1; end
   assign see_resp_sym = resp_valid ? resp_sym : 4'd0;
   assign see_resp_rng = resp_wb_valid ? resp_rng : 16'd0;
   assign see_resp_cnt = (resp_wb_valid && n2 != 0) ? resp_cnt : 6'd0;

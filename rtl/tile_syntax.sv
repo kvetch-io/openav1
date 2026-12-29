@@ -129,12 +129,12 @@ module tile_syntax
     end
 
     // ------------------------------------------------------------------ shared decode resources
-    logic req_valid, req_ready, resp_valid;
+    logic req_valid, req_lit, req_ready, resp_valid;
     logic [1:0] req_kind; logic [3:0] req_n; logic [239:0] req_cdf; logic [5:0] req_cnt;
     logic [3:0] resp_sym; logic [239:0] resp_cdf; logic [5:0] resp_cnt;
     logic msac_init;
     msac #(.TPE(TPE)) u_msac (.clk, .rst, .in_data(m_data), .in_valid(m_valid), .in_ready(m_ready), .in_eos(m_eos), .init(msac_init), .swap(tile_swap), .cdf_update_en(!hdr.disable_cdf_update),
-                 .req_valid, .req_ready, .req_kind, .req_n, .req_cdf, .req_cnt,
+                 .req_valid, .req_ready, .req_kind, .req_lit, .req_n, .req_cdf, .req_cnt,
                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt, .past_end(err_pad));
 
     logic cdf_tile;
@@ -146,25 +146,25 @@ module tile_syntax
     // two sequencer masters: 'c' = coef_rd, 'k' = control (partition FSM + blk_syntax)
     logic c_go, c_done, k_go, k_done, k_busy; logic [CDF_AW-1:0] c_addr, k_addr; logic [3:0] c_n, k_n, c_sym, k_sym; logic [1:0] c_kind, k_kind;
     logic [15:0] k_f; logic [245:0] k_row;
-    logic c_rd_en, k_rd_en, c_wb_we, k_wb_we, c_wb_pre, k_wb_pre, c_req_valid, k_req_valid;
+    logic c_rd_en, k_rd_en, c_wb_we, k_wb_we, c_wb_pre, k_wb_pre, c_req_valid, k_req_valid, c_req_lit;
     logic [CDF_AW-1:0] c_rd_addr, k_rd_addr, c_wb_addr, k_wb_addr, c_wb_pre_addr, k_wb_pre_addr;
     logic [245:0] c_wb_data, k_wb_data;
     logic [1:0] c_req_kind, k_req_kind; logic [3:0] c_req_n, k_req_n; logic [239:0] c_req_cdf, k_req_cdf; logic [5:0] c_req_cnt, k_req_cnt;
     logic sel_k, c_busy, c_req_raw, k_req_raw, req_raw;
     assign sel_k = k_busy || k_go;            // the CDF read, which goes out with the go. Control never issues while coef_rd has a symbol in flight (checked below)
-    // msac's side is chosen by k_busy alone (K60-221): control's sequencer asks msac only from S_REQ, where it is busy, and
+    // msac's side is chosen by k_busy alone (K60-221): control's sequencer (LIT = 0) asks msac only from S_REQ, where it is busy, and
     // coef_rd's has nothing in flight at a control go. With k_go in it every path into a go went on into msac: the chip's
     // slowest path (376 MHz, d4ed796)
 
-    sym_seq u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
+    sym_seq #(.LIT(1'b1)) u_sq_c (.clk, .rst, .go(c_go), .addr(c_addr), .n(c_n), .kind(c_kind), .f_in(16'd0), .row_out(), .busy(c_busy), .done(c_done), .sym(c_sym),
                     .cdf_rd_en(c_rd_en), .cdf_rd_addr(c_rd_addr), .cdf_rd_data(rd_data), .cdf_rd_alt(rd_alt), .cdf_rd_hit(rd_hit),
                     .cdf_wb_we(c_wb_we), .cdf_wb_addr(c_wb_addr), .cdf_wb_data(c_wb_data), .cdf_wb_pre(c_wb_pre), .cdf_wb_pre_addr(c_wb_pre_addr),
-                    .req_valid(c_req_valid), .req_ready(req_ready && !k_busy), .req_kind(c_req_kind), .req_n(c_req_n), .req_cdf(c_req_cdf), .req_cnt(c_req_cnt), .req_raw(c_req_raw),
+                    .req_valid(c_req_valid), .req_lit(c_req_lit), .req_ready(req_ready && !k_busy), .req_kind(c_req_kind), .req_n(c_req_n), .req_cdf(c_req_cdf), .req_cnt(c_req_cnt), .req_raw(c_req_raw),
                     .resp_valid(resp_valid && !k_busy), .resp_sym, .resp_cdf, .resp_cnt);
     sym_seq u_sq_k (.clk, .rst, .go(k_go), .addr(k_addr), .n(k_n), .kind(k_kind), .f_in(k_f), .row_out(k_row), .busy(k_busy), .done(k_done), .sym(k_sym),
                     .cdf_rd_en(k_rd_en), .cdf_rd_addr(k_rd_addr), .cdf_rd_data(rd_data), .cdf_rd_alt(rd_alt), .cdf_rd_hit(rd_hit),
                     .cdf_wb_we(k_wb_we), .cdf_wb_addr(k_wb_addr), .cdf_wb_data(k_wb_data), .cdf_wb_pre(k_wb_pre), .cdf_wb_pre_addr(k_wb_pre_addr),
-                    .req_valid(k_req_valid), .req_ready(req_ready && k_busy), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt), .req_raw(k_req_raw),
+                    .req_valid(k_req_valid), .req_lit(), .req_ready(req_ready && k_busy), .req_kind(k_req_kind), .req_n(k_req_n), .req_cdf(k_req_cdf), .req_cnt(k_req_cnt), .req_raw(k_req_raw),
                     // k_busy, not sel_k: the sequencer looks at resp_valid only with a symbol in flight (S_RESP), where
                     // the two are the same; with sel_k its done would depend on its own go, and a requester that asks
                     // for the next symbol in the clock of a done (pal_syntax pix_fast, K60-211) closes that into a loop
@@ -181,6 +181,7 @@ module tile_syntax
         wb_pre  = k_wb_pre | c_wb_pre;
         wb_pre_addr = k_wb_pre ? k_wb_pre_addr : c_wb_pre_addr;
         req_valid = k_busy ? k_req_valid : c_req_valid;
+        req_lit   = !k_busy && c_req_lit;
         req_kind  = k_busy ? k_req_kind  : c_req_kind;
         req_n     = k_busy ? k_req_n     : c_req_n;
         // the memory's word comes last of all, straight into msac's compare: the chip's longest path starts there
@@ -450,7 +451,7 @@ module tile_syntax
         if (!rst && k_go && !k_busy && c_busy && !c_done) $fatal(1, "tile_syntax %m: a control symbol while coef_rd has one in flight");
     // a switch finds no symbol, write-back or block under way (what cdf_store and msac rest on)
     always_ff @(posedge clk)
-        if (!rst && tile_swap && (k_busy || k_go || c_go || req_valid || wb_pre || wb_we || blk_active || lr_active))
+        if (!rst && tile_swap && (k_busy || k_go || c_go || req_valid || req_lit || wb_pre || wb_we || blk_active || lr_active))
             $fatal(1, "tile_syntax %m: a tile switch with a symbol or a block under way");
     // Work that goes on in the background and what must not meet it (K60-231: the walk, the queries and a block's end overlap
     // what used to be behind them). Each line is an order that the code rests on without waiting for it, or a wait that a
@@ -639,10 +640,10 @@ module tile_syntax
     logic        padp_c, padp_k, padp_prev, padp_now, p_acc, p_own;
     logic [31:0] pgap, pgap_now;
     always_comb begin
-        p_acc     = req_valid && req_ready;
-        pcls_now  = k_req_valid ? pcls_k : pcls_c;
+        p_acc     = (req_valid || req_lit) && req_ready;
+        pcls_now  = k_req_valid ? pcls_k : u_sq_c.lit_now ? u_coef.prof_cls : pcls_c;
         paddr_now = k_req_valid ? paddr_k : paddr_c;
-        padp_now  = k_req_valid ? padp_k : padp_c;
+        padp_now  = k_req_valid ? padp_k : padp_c && !u_sq_c.lit_now;
         if (st == T_INIT) pclk = 4'd1;
         else if (st == T_DONE) pclk = 4'd9;
         else if (st == T_SB && sb_hold) pclk = 4'd2;

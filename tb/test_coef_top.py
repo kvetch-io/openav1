@@ -13,6 +13,10 @@ in bursts and pauses, beside the pushes of the blocks decoded after, and each bl
 in pop order) must be the model's non-zero coefficients in scan order, positions and values. coef_top's store is
 2048 entries, so the run wraps its pointers and meets a store without room (both asserted at the end).
 
+Before the first tile, resets in the middle of a block (COEF_RESETS, default 60), at any clock of either phase and with bytes that come late:
+what follows must not see them. The cases of K60-286 are counted (a base symbol asked for in the clock of a range symbol, with and
+without its coefficient as a neighbour; bits behind bits; stack visits a clock apart) and asserted at the end.
+
 Env: COEF_TRIALS (default 8), COEF_BLOCKS (default 40), COEF_SEED (default 1).
 """
 import os
@@ -218,11 +222,11 @@ async def monitor_syms(dut, log):
     while True:
         await RisingEdge(dut.clk)
         await ReadOnly()
-        if int(dut.req_valid.value) and int(dut.req_ready.value):
+        if (int(dut.req_valid.value) or int(dut.req_lit.value)) and int(dut.req_ready.value):
             cdf = int(dut.req_cdf.value)
             n = int(dut.req_n.value)
             ents = [32768 - ((cdf >> (16 * k)) & 0xFFFF) for k in range(n)]
-            pend = (int(dut.u_sq_c.l_addr.value) if not int(dut.sel_t.value) else "tb", n, int(dut.req_kind.value), ents, int(dut.req_cnt.value))
+            pend = (int(dut.u_sq_c.l_addr.value) if not int(dut.sel_t.value) else "tb", n, 2 if int(dut.req_lit.value) else int(dut.req_kind.value), ents, int(dut.req_cnt.value))
         if int(dut.resp_valid.value) and pend is not None:
             log.append(pend + (int(dut.resp_sym.value),))
             pend = None
@@ -259,6 +263,57 @@ async def store_consumer(dut, ctl, rng):
             ctl["pop_beside_push"] += 1
 
 
+async def case_counter(dut, n):
+    """The clocks in which the coefficient reader does what K60-286 added."""
+    c, q = dut.u_coef, dut.u_sq_c
+    last_step = False
+    while True:
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        fast, step, lit = int(c.fast.value), int(c.step.value), int(q.lit_now.value) and int(q.req_ready.value)
+        if fast and int(c.br_i.value) == 3 and int(c.level_end.value) >= 12: n["base_behind_4th"] += 1
+        if fast and int(c.level_end.value) >= 3: n["base_behind_range_nb" if int(c.r_hit.value) else "base_behind_range"] += 1
+        if fast and int(c.level_end.value) >= 3 and int(c.c.value) + 1 == int(c.eob.value): n["behind_last_coef"] += 1
+        if step and last_step: n["visits_in_a_row"] += 1
+        if lit and int(q.done.value): n["bit_behind_bit"] += 1
+        if lit and not int(q.busy.value): n["bit_from_idle"] += 1
+        if int(q.lit_now.value) and not lit: n["bit_waits"] += 1
+        last_step = step
+
+
+async def resets(dut, rng, times, blocks, data):
+    """Starts the tile, a block or a few, and pulls the reset somewhere in it."""
+    states = set()
+    for _ in range(times):
+        dut.cdf_update_en.value = rng.randint(0, 1)
+        dut.init.value = 1
+        await RisingEdge(dut.clk); await Timer(1, "ns")
+        dut.init.value = 0
+        feed = cocotb.start_soon(feed_bytes(dut, data, rng.choice([0, 0, 20])))
+        left = rng.randrange(20, 900)
+        while left > 0:
+            b = rng.choice(blocks)
+            dut.cfg_tx.value = b["txSz"]; dut.cfg_ptype.value = int(b["plane"] > 0); dut.az_ctx.value = b["az_ctx"]
+            dut.tx_type.value = b["tx_type"]; dut.dcs_ctx.value = b["dcs_ctx"]
+            for start, done in ((dut.start_a, dut.done_a), (dut.start_b, dut.done_b)):
+                if start is dut.start_b and not int(dut.cq_room.value):
+                    left = 0
+                start.value = int(left > 0)
+                while left > 0:
+                    await RisingEdge(dut.clk); await Timer(1, "ns")
+                    start.value = 0; left -= 1
+                    if int(done.value):
+                        await RisingEdge(dut.clk); await Timer(1, "ns")
+                        break
+        states.add(int(dut.u_coef.st.value))
+        dut.start_a.value = 0; dut.start_b.value = 0; dut.rst.value = 1
+        feed.cancel(); dut.in_valid.value = 0; dut.in_eos.value = 0
+        await ClockCycles(dut.clk, rng.choice([1, 1, 3])); await Timer(1, "ns")
+        dut.rst.value = 0
+        assert int(dut.u_coef.st.value) == 0 and not int(dut.u_sq_c.busy.value) and int(dut.u_coef.cq_count.value) == 0, "not idle after a reset"
+    return len(states)
+
+
 def model_syms(rec, idmap, lo, hi):
     out = []
     for (kind, cdf, v, na), (name, cid) in zip(rec.events[lo:hi], rec.meta[lo:hi]):
@@ -284,9 +339,10 @@ async def coef_vs_model(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
+    cases = dict(base_behind_range=0, base_behind_range_nb=0, base_behind_4th=0, behind_last_coef=0, visits_in_a_row=0, bit_behind_bit=0, bit_from_idle=0, bit_waits=0)
+    counter = None
     stats = dict(blocks=0, all_zero=0, txtype=0, coefs=0, syms=0)
     cq = dict(got=[], pushes=0, pop_beside_push=0, max_count=0, room_waits=0, checked=0, waiting=False, drain=False)
-    cocotb.start_soon(store_consumer(dut, cq, random.Random(201)))   # its own generator: the blocks stay the ones they were
     owed = []                                              # blocks whose entries are not all popped yet: (tag, nnz, block)
     taken = 0                                              # entries of cq["got"] already compared
 
@@ -322,6 +378,16 @@ async def coef_vs_model(dut):
             if not b:
                 break
         await Timer(1, "ns")
+        if t == 0:
+            rr = random.Random(286); nst = await resets(dut, rr, int(os.environ.get("COEF_RESETS", "60")), blocks, data)
+            stats["reset_states"] = nst
+            dut.cdf_init.value = 1                          # the resets' blocks adapted the rows
+            await RisingEdge(dut.clk); await Timer(1, "ns")
+            dut.cdf_init.value = 0
+            while int(dut.cdf_busy.value):
+                await RisingEdge(dut.clk); await Timer(1, "ns")
+            cocotb.start_soon(store_consumer(dut, cq, random.Random(201)))   # its own generator: the blocks stay the ones they were
+            counter = cocotb.start_soon(case_counter(dut, cases))
         dut.cdf_update_en.value = 0 if th.disable_cdf_update else 1
         dut.init.value = 1
         await RisingEdge(dut.clk)
@@ -442,5 +508,8 @@ async def coef_vs_model(dut):
         assert cq["pushes"] > depth, f"coefficient store: {cq['pushes']} pushes do not wrap its {depth} entries"
         assert cq["room_waits"] > 0, "coefficient store: no block waited for room"
     assert stats.get("nonconformant"), "no block broke the rule"
+    if trials * nblocks >= 240 and "_slow" not in os.environ.get("TS_PLUSARGS", ""):
+        assert all(v >= 50 for v in cases.values()) and stats["reset_states"] >= 8, f"cases hardly met: {cases}, resets in {stats['reset_states']} states"
+    stats.update(cases)
     dut._log.info(f"OK: {stats}; coefficient store ({depth} entries): {cq['pushes']} pushes, {cq['checked']} entries compared, "
                   f"{cq['pop_beside_push']} pops in the clock of a push, most held {cq['max_count']}, {cq['room_waits']} blocks waited for room")
