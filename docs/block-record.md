@@ -200,8 +200,10 @@ Frame 0 of two clips, simulated in the card's form, clocks of the tile engines (
 | `FoodMarket2-aom-rt-ld` | 5,881,627 | 5,719,099 | **-2.8 %** |
 | `NocturneDance-aom-rt-ld` | 4,723,995 | 4,665,855 | **-1.2 %** |
 
-The card (image b36, 512 records) took 5,881,489 clocks for the first: 138 fewer than the simulation. **The -4.0 % and -1.8 % given for these two frames earlier in K60-291 were measured on an old base** (3665b24, before
+The card (image b36, 512 records) counted the same 5,881,627 clocks for the first (5,881,489 in lists that leave out its `P_late`, 138). **The -4.0 % and -1.8 % given for these two frames earlier in K60-291 were measured on an old base** (3665b24, before
 K60-286's faster engines) and no longer hold; that the faster engines are the reason for the smaller gain is likely, not tested. `FoodMarket2` stays above 5.5 M clocks.
+
+No gain on frame 0 of `Crosswalk-aom-hi-sb64` (5,700,049 clocks) and of `Neon1224-aom-hi-sb64` (5,506,476): simulated with 1,024 records (d8ef43d), each takes exactly the clocks the card counted with 512.
 
 Timing and size, Nangate45 by `tools/chip_check.py`, the worse of the numberings; before / after:
 
