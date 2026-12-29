@@ -12,12 +12,13 @@ module cdf_pick
     input  logic [CDF_AW-1:0] addr,
     input  logic [1:0]        grp,
     input  logic [245:0]      row,            // the store's word, a clock later
-    output logic [63:0]       q               // two clocks later, in that clock
+    output logic [63:0]       q,              // two clocks later, in that clock
+    output logic              qv              // that clock
 );
     logic       v, wide;
     logic [1:0] g;
     always_ff @(posedge clk) begin
-        v <= en; g <= grp; wide <= addr[CDF_AW-1] && addr[CDF_AW-2];
+        v <= en; qv <= v; g <= grp; wide <= addr[CDF_AW-1] && addr[CDF_AW-2];
         if (v)
             case (g)
                 2'd0: q <= row[63:0];
