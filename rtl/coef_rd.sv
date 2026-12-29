@@ -6,8 +6,8 @@
 //   context engine), signs, Golomb escapes. Produces the block's non-zero coefficients of Quant (pushed into the
 //   coefficient store below), their count, eob, culLevel and dcCategory for the caller's context-array update.
 //
-// Storage: lev[1024] 4-bit saturated levels for the context neighbourhood reads (distributed RAM behind a valid bit
-// per coefficient), the stack of the block's non-zero levels, and the coefficient store (K60-201): a first-in
+// Storage: lev, 1024 saturated levels of 4 bits for the context neighbourhood reads (distributed RAM, eight levels a word, behind a
+// valid bit a word), the stack of the block's non-zero levels, and the coefficient store (K60-201): a first-in
 // first-out memory of CQ_DEPTH entries {position, value}, one per non-zero coefficient, written by the sign pass
 // in scan order and popped by reconstruction, the blocks in decode order. The caller starts phase B only while
 // cq_room says the store can take the block's largest possible count, so a push never waits.
@@ -128,10 +128,16 @@ module coef_rd
 
     // ---------------------------------------------------------------- level scratch and outputs
     // lev: the block's level map. Distributed RAM (one write per clock, several asynchronous reads for the
-    // neighbourhood) behind a valid bit per position that stands in for clearing the map at each block.
-    (* ram_style = "distributed" *) logic [3:0] lev [0:1023];
-    logic [1023:0] lev_ok;
-    function automatic logic [3:0] levv(input logic [9:0] a); levv = lev_ok[a] ? lev[a] : 4'd0; endfunction
+    // neighbourhood), eight levels a word, behind a valid bit a word that stands in for clearing the map at each block.
+    // The word of pos is written back in every clock of the level symbols, with the new level in it once it is there (K60-273). On a
+    // chip the map is flip-flops: so a word is one clock gate, and its enable comes from registers, not from the symbol that
+    // arrives in that clock. (A level a word was 4,096 flip-flops without a gate, 11 mW an engine, and 1,024 valid bits.)
+    (* ram_style = "distributed" *) logic [31:0] lev [0:127];
+    logic [127:0] lev_ok;
+    function automatic logic [31:0] levw(input logic [6:0] r); levw = lev[r] & {32{lev_ok[r]}}; endfunction
+    function automatic logic [3:0] levv(input logic [9:0] a); logic [31:0] w; w = levw(a[9:3]); levv = w[4 * a[2:0] +: 4]; endfunction
+    logic        lev_we, lev_set;            // the word of pos is written; the coefficient's level is in it
+    logic [31:0] lev_wd;
     // the coefficient store's write side (the memory and its pointers are at the end of the module)
     localparam int CQ_AW = $clog2(CQ_DEPTH);
     logic            cq_we;
@@ -226,7 +232,7 @@ module coef_rd
     // before it reads the five neighbours' levels and sums them (mag3, mag15, with the position's parts of the two
     // contexts) into registers; the clock of its request adds what the level map did not hold yet and forms the row.
     // One earlier coefficient is not in the level map in the first clock: the one at pos, whose base symbol is
-    // in flight. Its position reads as 0 (lev_ok), so where it is the neighbour to the right or the one below (hit)
+    // in flight. Its position reads as 0 (not written yet), so where it is the neighbour to the right or the one below (hit)
     // its level is added in the request's clock, in which its last symbol arrives (level_end). In the base context
     // it counts 3 at most, and a coefficient with range symbols has 3 or more: 3 there, whatever the symbol says, so
     // the way into the CDF memory's address does not go through the addition.
@@ -474,6 +480,17 @@ module coef_rd
     logic sign_w;                            // the sign of the coefficient being stored
     always_comb sign_w = fin ? sq_sym[0] : sign;
 
+    assign lev_we  = (st == L_BASE_W) || (st == L_BR_W);
+    assign lev_set = lend;
+    always_comb begin
+        lev_wd = levw(pos[9:3]);
+        for (int k = 0; k < 8; k++) if (lev_set && pos[2:0] == 3'(k)) lev_wd[4*k +: 4] = level_end;
+    end
+    always_ff @(posedge clk) if (lev_we && !rst) lev[pos[9:3]] <= lev_wd;
+    always_ff @(posedge clk)
+        if (st == S_IDLE) begin if (start_b && !start_a) lev_ok <= '0; end
+        else if (lev_we) lev_ok[pos[9:3]] <= 1'b1;
+
     always_ff @(posedge clk) begin
         if (rst) begin
             st <= S_IDLE; nonconformant <= 1'b0;
@@ -485,7 +502,6 @@ module coef_rd
                         nonconformant <= 1'b0;
                     end else if (start_b) begin
                         st <= B_EOBPT_W;                   // eob_pt requested this cycle
-                        lev_ok <= '0;
                         cul <= 6'd0; dccat <= 2'd0; eob <= 11'd0;
                     end
                 end
@@ -519,7 +535,6 @@ module coef_rd
                     level <= level_end;
                     if (!lend) st <= L_BR_W;                       // a range symbol requested this cycle
                     else begin                                     // the coefficient's last symbol: its level is stored here
-                        lev[pos] <= level_end; lev_ok[pos] <= 1'b1;
                         if (c == 11'd0) st <= P_SCAN;
                         else begin c <= c - 11'd1; ctx_br <= ctx_br_rq; st <= L_BASE_W; end   // fast: the next base symbol requested this cycle
 `ifndef SYNTHESIS
