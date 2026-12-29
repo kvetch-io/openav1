@@ -166,6 +166,7 @@ run perf_names         bash -c 'python3 tools/check_perf_names.py && echo "OK: {
 # the loop-restoration record queues of the tile engines never overflow: a proof on the RTL text, and a stress bench (K60-242)
 run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
 run ring_rules         bash -c 'python3 tb/formal/ring_rules.py build/ring_rules'   # why one port is enough for the ring of the final picture: dec_top's row counters, proved for any time (K60-265)
+run fi_near_end        python3 tb/formal/fi_near_end.py   # why a term of ipred's near_end for filter-intra changes nothing (K60-274, fault nearlyfi)
 # the intra predictor vs tb/intra_model.py: every mode, size, angle, 8/10 bit, edge filter / upsampling, groups placed in
 # the run of 16 samples, each block held to the R_IP_W rule of tools/recon_candidates/ip/built_ip<lanes>.json (K60-172;
 # the bench was in no suite until 2026-12-05). _ip8: the eight-lane build (IP_LANES = 8)
