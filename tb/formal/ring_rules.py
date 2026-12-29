@@ -94,7 +94,9 @@ def sby(name, text, mode, engine, depth=0):
     (B / f"{name}.sby").write_text(f"[options]\nmode {mode}\n" + (f"depth {depth}\n" if depth else "aigsmt none\n") + f"[engines]\n{engine}\n[script]\nplugin -i slang\n"
                                    f"read_slang -D SYNTHESIS --top ring {name}.sv\nprep -top ring\n[files]\n{B / name}.sv\n")
     p = subprocess.run(["sby", "-f", f"{name}.sby"], cwd=B, capture_output=True, text=True); (B / f"{name}.log").write_text(p.stdout + p.stderr)
-    v = re.findall(r"DONE \((\w+)", p.stdout); return v[-1] if v else f"NO VERDICT rc={p.returncode}"
+    v = re.findall(r"DONE \((\w+)", p.stdout)
+    if v and v[-1] == "FAIL" and not re.search(r"was asserted in frame \d+|counterexample trace", p.stdout): return "FAIL WITHOUT A COUNTEREXAMPLE"   # a solver that died finds nothing
+    return v[-1] if v else f"NO VERDICT rc={p.returncode}"
 def check(what, got, want):
     global ok; ok &= got == want; print(f"{'ok  ' if got == want else 'FAIL'} {what}: {got}", flush=True)
 def planted(a, b):

@@ -1035,7 +1035,8 @@ module dec_host
     // 0 the chain has not done band r yet; 1 it is at band r + 1, which has the lines the copy reads; 2 it is at band r + 1, but
     // the lines are in fb2 already; 3 r is final, the flush has not come to it; 4 the flush reads r, not the copy's last
     // line yet; 5 it is past that line (read; the beats and answers follow); 6 all counted, the wait ends. iw_idle: the clocks of 0 .. 2 without the chain at work
-    // Where the flush is: the row, plane and line pic_flush's reader is on (it may have two rows in hand), -1 before the first
+    // Where the flush is: the row, plane and line pic_flush's reader is on (it may have two rows in hand), -1 before the first. With strips (FL_STRIP) the
+    // line is that of the strip in hand, so 5 may still have strips to come: 4 + 5 together stand
     int iw_fr, iw_fp, iw_fy;
     always_ff @(posedge clk)
         if (!aresetn || go_frame) begin iw_fr <= -1; iw_fp <= 0; iw_fy <= 0; end

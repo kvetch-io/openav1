@@ -88,7 +88,7 @@ SV = """module slots #(parameter int N = 11, H = 10, K = 4, KL = 2, CMAX = 6, NB
             end
             if (go_ans && e_ans) ans <= dn;
             // a unit already in the slot is overwritten: all its samples have been read
-            for (int p = 0; p < 2; p++) if (go_wr[p] && e_wr[p] && in_x(wr[p])) assert (!want || ou == wr[p]);
+            write: assert (!want || !((go_wr[0] && e_wr[0] && in_x(wr[0]) && ou != wr[0]) || (go_wr[1] && e_wr[1] && in_x(wr[1]) && ou != wr[1])));
             // a strip is read whose samples are not all there
             if (go_fl && e_fb && want && ou >= fl && ou < s_e) read: assert (&whole);
             if (busy && want && ou >= fl && ou < se) hold: assert (&whole);
@@ -121,7 +121,12 @@ def sby(name, mode, engine, depth=0, defs="", **par):
     (B / f"{name}.sby").write_text(f"[options]\nmode {mode}\n" + (f"depth {depth}\n" if depth else "aigsmt none\n") + f"[engines]\n{engine}\n[script]\nplugin -i slang\n"
                                    f"read_slang {defs} --top slots {g} {name}.sv\nprep -top slots\n[files]\n{B / name}.sv\n")
     p = subprocess.run(["timeout", "3000", "sby", "-f", f"{name}.sby"], cwd=B, capture_output=True, text=True); (B / f"{name}.log").write_text(p.stdout + p.stderr)
-    v = re.findall(r"DONE \((\w+)", p.stdout); return v[-1] if v else f"NO VERDICT rc={p.returncode}"
+    v = re.findall(r"DONE \((\w+)", p.stdout)
+    if not v: return f"NO VERDICT rc={p.returncode}"
+    if v[-1] != "FAIL": return v[-1]
+    # a fault is found only by a counterexample, and by the assertion made for it: a solver that dies must not count
+    a = re.search(r"failed assertion slots\.(\w+)", p.stdout); t = re.search(r"counterexample trace: (\S+)", p.stdout)
+    return f"found by {a[1]}" if a and t and (B / t[1]).stat().st_size else "FAIL WITHOUT A TRACE"
 
 class Shape:
     """one picture under the rules, all counters at once; step(rng): everything that can go on does, or a random part of it"""
@@ -192,7 +197,7 @@ if __name__ == "__main__":
         tiny = dict(N=6, H=5, K=2, KL=1, CMAX=4)               # the same rules at half the size, for what has to be reached clock by clock
         check("half the size: proved too", sby("tiny", "prove", "smtbmc bitwuzla", 2, "-D BOOKS", **tiny), "PASS")
         check("half the size: a picture larger than the store goes through, and the store is full (cover)", sby("cover", "cover", "smtbmc bitwuzla", 40, **tiny), "PASS")
-        for f, t in ((1, "a strip read when luma alone is there"), (2, "a unit counted when it begins"), (3, "one slot too many"), (5, "a slot freed with samples left in it")):
-            check(f"control: {t}", sby(f"fault{f}", "bmc", "smtbmc bitwuzla", 40, **tiny, FAULT=f), "FAIL")
-        check("control: 2 slots stand still", sby("few", "bmc", "smtbmc bitwuzla", 40, **dict(tiny, N=2)), "FAIL")
+        for f, t, by in ((1, "a strip read when luma alone is there", "read"), (2, "a unit counted when it begins", "read"), (3, "one slot too many", "write"), (5, "a slot freed with samples left in it", "write")):
+            check(f"control: {t}", sby(f"fault{f}", "bmc", "smtbmc bitwuzla", 40, **tiny, FAULT=f), f"found by {by}")
+        check("control: 2 slots stand still", sby("few", "bmc", "smtbmc bitwuzla", 40, **dict(tiny, N=2)), "found by still")
     print("OK: {strip_slots: proved}" if ok else "strip_slots: FAILED"); sys.exit(0 if ok else 1)
