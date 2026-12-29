@@ -26,3 +26,5 @@ proc place_macros {} {
         if {$y > $H - 2.8} { error "itx2d.tcl: the column of memories does not fit" }
     }
 }
+# timing-driven global placement does not come back from its first buffer repair on this block (no line in over 15 minutes, twice; OpenROAD 2026-02-17); without it 8 minutes
+set L(gpl) {-routability_driven}

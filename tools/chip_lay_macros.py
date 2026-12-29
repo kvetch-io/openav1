@@ -10,6 +10,7 @@ floorplan and in chip_synth.sh --macro-shape. The rest follows the 26 fakeram45 
   power pins  metal4 bars 0.28 um wide, VSS and VDD by turns every 2.24 um, over the height less 2.8 um at both ends
   blocked     metal1 to metal4 over the whole outline but for the pins; metal5 and above are open
   timing      clock to output by shape_model, no load in it, output slew 9 to 227 ps from 5 to 500 fF; setup by shape_model, hold 0.05 ns; pins 5 fF, clocks 25 fF
+  antennas    an input is the gate of a NAND2_X1 (0.052 um2), an output has the diffusion of its output (0.13 um2)
 ASSUMED throughout: nothing here was measured on a memory."""
 import argparse
 import math
@@ -70,7 +71,7 @@ def main():
         ys = []
         for i, (n, d, k) in enumerate(order):
             y = y0 + i * STEP; ys.append(y)
-            lef.write(f'  PIN {n}\n    DIRECTION {d} ;\n    USE {"CLOCK" if k == "clk" else "SIGNAL"} ;\n    PORT\n      LAYER metal3 ;\n        RECT 0 {y - 0.035:.3f} 0.070 {y + 0.035:.3f} ;\n    END\n  END {n}\n')
+            lef.write(f'  PIN {n}\n    DIRECTION {d} ;\n    USE {"CLOCK" if k == "clk" else "SIGNAL"} ;\n    {"ANTENNADIFFAREA 0.13" if k == "q" else "ANTENNAGATEAREA 0.052"} ;\n    PORT\n      LAYER metal3 ;\n        RECT 0 {y - 0.035:.3f} 0.070 {y + 0.035:.3f} ;\n    END\n  END {n}\n')
         bars = {'VSS': [], 'VDD': []}; x = 1.4; i = 0
         while x + 1.4 <= w:
             bars[('VSS', 'VDD')[i % 2]].append(x); x += 2.24; i += 1

@@ -87,6 +87,14 @@ proc layers {} {
 # This OpenROAD's clock_tree_synthesis can leave a clock gate without a clock (mf_project: 1 of 36, with every option tried), and nothing after it says so: the
 # registers behind the gate are just not timed. Such a pin goes to the leaf of the tree whose nearest clock gate is nearest; the leaf is one more
 # sink larger. Any other open input ends the run. tools/chip_lay_same.py proves the result afterwards
+# where a net gets its driver from outside the drawing: the block's input pins and the outputs of the memories, for the antenna rules of KLayout, which sees neither
+proc hidden_drivers {} {
+    global out; set f [open $out/hidden_drivers.txt w]; set b [ord::get_db_block]
+    set put [list apply {{f l r} { puts $f "[$l getName] [lmap v [list [$r xMin] [$r yMin] [$r xMax] [$r yMax]] { ord::dbu_to_microns $v }]" }} $f]
+    foreach t [$b getBTerms] { if {[$t getIoType] eq "INPUT" && [$t getSigType] ni {POWER GROUND}} { foreach p [$t getBPins] { foreach x [$p getBoxes] { {*}$put [$x getTechLayer] $x } } } }
+    foreach i [memories] { foreach t [$i getITerms] { if {[$t isOutputSignal] && [$t getNet] ne "NULL"} { foreach g [$t getGeometries] { {*}$put [lindex $g 0] [lindex $g 1] } } } }
+    close $f
+}
 proc open_inputs {} {
     set r {}
     foreach i [[ord::get_db_block] getInsts] { foreach t [$i getITerms] { if {[$t isInputSignal] && [$t getNet] eq "NULL"} { lappend r $t } } }
@@ -197,13 +205,19 @@ if {$stage eq "plan"} {
     repair_timing -setup -setup_margin $L(margin_setup) -verbose
     repair_timing -hold -hold_margin $L(margin_hold) -verbose
     global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -verbose -allow_congestion -congestion_report_file $out/congestion.rpt
+    repair_antennas ANTENNA_X1 -iterations 5; check_antennas -report_file $out/antennas_global.rpt; check_placement -verbose
     estimate_parasitics -global_routing; slacks global
     write_guides $out/route.guide
     save grt
 } elseif {$stage eq "drt"} {
     begin grt
     detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 -drc_report_iter_step 5 {*}[expr {$::env(LAY_DRT_END) ne "" ? "-droute_end_iter $::env(LAY_DRT_END)" : ""}]
-    check_antennas -report_file $out/antennas.rpt
+    for {set k 1} {[check_antennas -report_file $out/antennas.rpt] && $k <= 5} {incr k} {
+        puts "LAY antennas: round $k of repair after detailed routing"
+        repair_antennas ANTENNA_X1; detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1
+    }
+    check_placement -verbose
+    puts "LAY antennas: [check_antennas -report_file $out/antennas.rpt] nets over the limit; diodes [llength [get_cells -quiet -filter ref_name==ANTENNA_X1 *]]"
     save drt
 } elseif {$stage eq "final"} {
     begin drt
@@ -223,6 +237,7 @@ if {$stage eq "plan"} {
         if {[llength [$n getITerms]] + [llength [$n getBTerms]] > 1 && [$n getWire] eq "NULL"} { puts $f [$n getName]; incr k }
     }
     close $f; puts "LAY nets of two ends or more without a wire: $k"
+    hidden_drivers
     report_wire_length -net * -detailed_route -file $out/wire.csv
     foreach n {VDD VSS} { analyze_power_grid -net $n -voltage_file $out/ir_$n.txt }
     report_power > $out/power.txt

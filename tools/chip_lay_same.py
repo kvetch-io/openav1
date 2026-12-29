@@ -121,8 +121,8 @@ def main():
         if l:
             nn = json.load(open(f'{work}/{t}.json'))['modules'][top]['netnames']; print(f'  {t}: ' + ' '.join(k for k, v in nn.items() if any(f'n{x}' in l for x in v['bits']))[:400])
     r = subprocess.run([f'{TC}/yosys-abc', '-c', f'cec -n {work}/before.blif {work}/after.blif'], capture_output=True, text=True); t = r.stdout + r.stderr
-    open(f'{work}/abc.log', 'w').write(t); ok = 'Networks are equivalent' in t and not la and not lb
-    print(' '.join(t.split('\n')[-2:]).strip()[-300:]); print('SAME LOGIC' if ok else 'NOT SHOWN TO BE THE SAME'); sys.exit(not ok)
+    open(f'{work}/abc.log', 'w').write(t); eq = 'Networks are equivalent' in t; ok = eq and not la and not lb
+    print(' '.join(t.split('\n')[-2:]).strip()[-300:]); print('SAME LOGIC' if ok else 'SAME LOGIC, but nets without a driver in both netlists: a fault of the netlist given, not of the layout' if eq and len(la) == len(lb) else 'NOT SHOWN TO BE THE SAME'); sys.exit(not ok)
 
 
 if __name__ == '__main__':
