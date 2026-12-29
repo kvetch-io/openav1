@@ -499,6 +499,17 @@ module tile_syntax
         if (!rst && blk_info && tx_done) $fatal(1, "tile_syntax %m: a block record beside the transform record of the block before");
     end
     logic ck_h;                                              // the clock of the record's second half
+    // Two block records are at least four clocks apart: read in blk_syntax's states, not proven. The least seen in every run is printed, as
+    // evidence for sending the record in quarters some day (docs/chip-engine-wires.md, K60-277).
+    int rg_n, rg, rg_min;                                    // records, clocks since the last one, the least there were
+    initial begin rg_n = 0; rg = 1 << 20; rg_min = 1 << 20; end
+    always @(posedge clk)
+        if (rst) rg <= 1 << 20;
+        else if (blk_info) begin
+            rg_n <= rg_n + 1; rg <= 1; if (rg < rg_min) rg_min <= rg;
+            if (rg < 4) $fatal(1, "tile_syntax %m: two block records %0d clocks apart", rg);
+        end else if (rg < 1 << 20) rg <= rg + 1;
+    final if (rg_n > 1) $display("[recgap] %m: %0d block records, at least %0d clocks from one to the next", rg_n, rg_min);
     always_ff @(posedge clk) begin
         ck_h <= !rst && blk_info;
         if (!rst && ck_h && (blk_info || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a block record changed between its halves");
