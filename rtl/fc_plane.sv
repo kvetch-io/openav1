@@ -150,6 +150,7 @@ module fc_plane
     logic         ri_valid, ri_ready;
     logic [8*PW-1:0]  ri_line;
     logic signed [8:0] ri_y;
+    logic           bl_re;
     logic [SBW:0]   bl_k;
     logic [CW-1:0]  bl_col;
     logic [32*PW-1:0]   bl_rd;
@@ -189,12 +190,12 @@ module fc_plane
         .in_valid(bc_v), .in_ready(bc_rdy), .in_line(bc_line), .in_tag(bc_tag), .in_last(bc_last),
         .out_valid(bu_v), .out_ready(1'b1), .out_line(bu_line), .out_tag(bu_tag), .out_last(bu_last));
     lr_bstore #(.CW(CW), .SUB(SUB)) u_bs (.clk, .rst, .ssx, .band_start, .wr_valid(bu_v), .wr_line(bu_line), .wr_tag(bu_tag), .wr_last(bu_last),
-        .bl_k, .bl_col, .bl_rd);
+        .bl_re, .bl_k, .bl_col, .bl_rd);
     lr_stream #(.LUMA(LUMA), .CW(CW), .SUB(SUB)) u_lr (.clk, .rst, .bit_depth(hdr.bit_depth), .en(hdr.lr_type[2 * plane +: 2] != 2'd0), .plane, .ssx, .ssy,
         .pl_w((MIW+2)'(fw_p)), .pl_h((MIW+2)'(fh_p)), .u_log2, .u_rows(SBW'(ur)), .u_cols(SBW'(uc)),
         .band_start, .row0(prow0), .pic_rows, .n_blk, .n_col(n_col_lr), .first_band, .last_band, .busy(r_busy), .band_done(r_done),
         .in_valid(su_valid), .in_ready(su_ready), .in_line(su_line), .in_y(su_tag),
-        .lrr_plane(), .lrr_row, .lrr_col, .lrr_rec, .bl_k, .bl_col, .bl_rd,
+        .lrr_plane(), .lrr_row, .lrr_col, .lrr_rec, .bl_re, .bl_k, .bl_col, .bl_rd,
         .out_valid, .out_line, .out_n4, .out_col, .out_y);
 
     // ---------------------------------------------------------------- the band is done when restoration is and the stages before it are idle

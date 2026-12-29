@@ -1,10 +1,114 @@
-# Chip power: what the registers burn for nothing (K60-273)
+# Chip power: where it goes, and what is burnt for nothing (K60-273, K60-283)
 
-A first power figure from real activity, taken to find registers that are clocked without need. Measured 2026-12-28 on
-af587c9: five blocks of the 4K configuration, on a clip's key frame and one of its inter frames, at 330 MHz.
+Power figures from real activity: a budget of the whole decoder, then what led to it: the registers of five blocks that were clocked without need (2026-12-28,
+af587c9) and the enables and gates put in since. 4K configuration, a clip's key frame and one of its inter frames, 330 MHz.
 **Nangate45 is a research library: compare the figures with each other, and take the absolute ones only as rough.**
 
-## Result
+## The whole decoder: a budget at 330 MHz and 4K60
+
+**About 1.0 W with batch 35, 2.1 W with batch 34, for the key frame and for the inter frame alike.** Nangate45, typical corner, no wires. A frame has 1/60 s = 5.5 M clocks:
+the key frame works in 82 % of them, the inter frame in 31 %, the rest stands with its inputs held. The two cost the same because most of it does not depend on the work:
+idle, batch 35 still takes 0.90 W.
+
+mW over the 1/60 s (batch 34 = 7ef2451, before the enables and gates; batch 35 = 32efb70 with both):
+
+| kind | batch 34, key / inter | batch 35, key / inter | batch 35 while it works, key / inter | what the figure rests on |
+|---|---:|---:|---:|---|
+| registers' clock | 922 / 922 | 248 / 253 | 250 / 288 | **measured** activity x library energy |
+| clock tree | 426 / 426 | 114 / 117 | 115 / 133 | **assumed**: 0.46 x the row above (`msac` placed, the only tree there is) |
+| logic, glitches in | 104 / 92 | 80 / 79 | 95 / 234 | **scaled**: mW a toggling register bit, from gate windows of seven blocks |
+| memories, reads and writes | 386 / 390 | 314 / 321 | 319 / 391 | **measured** accesses x a **modelled** energy (CACTI 7) |
+| leakage, logic | 134 / 134 | 123 / 123 | 123 / 123 | library, every cell of the netlist |
+| leakage, memories | 148 / 148 | 139 / 139 | 139 / 139 | **modelled** (CACTI 7, low-power cells) |
+| **all** | **2,120 / 2,111** | **1,017 / 1,031** | 1,041 / 1,308 | |
+
+By block, batch 35, over the 1/60 s:
+
+| block (copies) | registers + tree | logic | memory accesses | leakage | key | inter |
+|---|---:|---:|---:|---:|---:|---:|
+| tile engines, rest (4) | 35.1 | 3.0 | 81.2 | 18.6 | 137.8 | 132.8 |
+| `dec_top`, `dec_host`, rest | 28.8 | 3.2 | 52.6 | 23.0 | 107.6 | 108.5 |
+| `lr_stream` (3) | 47.5 | 20.2 | 12.0 | 14.6 | 94.4 | 99.4 |
+| `coef_rd` (4) | 71.0 | 2.1 | 5.2 | 12.7 | 91.0 | 87.6 |
+| `fc_top`, rest | 28.8 | 1.7 | 43.9 | 7.2 | 81.6 | 82.2 |
+| `recon_top`, rest | 19.1 | 8.8 | 36.9 | 11.2 | 76.0 | 75.0 |
+| row store | 5.7 | 2.1 | 11.8 | 53.2 | 72.8 | 69.2 |
+| `blk_syntax` (4) | 39.6 | 0.2 | 1.9 | 15.6 | 57.2 | 57.3 |
+| `blk_ctx` (4) | 5.2 | 0.2 | 44.8 | 6.5 | 56.6 | 56.2 |
+| `sr_stream` (3), not used in this clip | 34.5 | 0.0 | 15.7 | 5.8 | 55.9 | 55.9 |
+| `cdef_stream` (3) | 9.2 | 15.7 | 1.9 | 13.7 | 40.5 | 44.5 |
+| picture ring | 0.6 | 0.8 | 1.4 | 32.7 | 35.6 | 36.1 |
+| `mc_filt` (2) | 7.2 | 0.0 | 0.0 | 22.3 | 29.5 | 66.6 |
+| `ipred` | 11.8 | 6.7 | 0.0 | 7.0 | 25.5 | 18.3 |
+| `lf_stream` (3) | 9.5 | 6.1 | 0.9 | 5.9 | 22.5 | 22.9 |
+| `itx2d` | 4.7 | 3.3 | 3.3 | 9.6 | 20.9 | 13.7 |
+| `msac` (4) | 3.7 | 5.6 | 0.0 | 2.3 | 11.5 | 4.6 |
+
+(The four columns in the middle are the key frame's. The second super-resolution stage of each plane, for the boundary lines, is in `fc_top`, rest.)
+
+Of the memory accesses, **285 mW are 259 ports that are read in every clock** whether the answer is used or not; all other accesses together are 34 mW (key) and 105 mW (inter) while the decoder works.
+
+### How far to trust it
+
+- **Measured**: how often every register word is clocked and every memory port accessed, in the whole decoder at the chip's parameters, on recorded inputs: the first 2,000,000 clocks of the key frame and the whole inter frame
+  (1,729,487 clocks), a random clock in eight; idle is 40,000 clocks with the inputs held. The model's outputs equal the recording in every clock. The key frame's other 2.5 M working clocks are taken to be like its first 2.0 M.
+- **Energies** are the library's for flip-flops and gates (within 10 % for the registers: the model has a few more than the netlist). CACTI's for the memories are the weakest figure: with fast
+  periphery instead of low-power the accesses are 699 mW, not 314, and the leakage 2.2 W, not 0.14. The figure assumes low-power memories, which at 330 MHz are fast enough.
+- **Logic** is scaled. mW a register bit that toggles in a clock, from 1,500 clocks of the gates with their delays:
+  `mc_filt` 0.022, `itx2d` 0.029, `cdef_stream` 0.082, `blk_syntax` 0.084, `msac` 0.097, `lr_stream` 0.137, `coef_rd` 0.19. The others get 0.08; with 0.02 or 0.19 for them the sum is 55 to 124 mW, not 80.
+  New windows: `cdef_stream` 33.3 mW (18.6 without glitches) and `lr_stream` 41.9 (15.6) on the inter frame, no output different from the recording. `coef_rd` (1.07 mW) and `blk_syntax` (0.48) differ in a constant output bit.
+- **Clock tree**: a factor of two either way (57 to 230 mW). **Wires** are not in: a wire-load model adds 25 % to `msac`'s switching power, 10 % to its logic. DDR and its controller, pads and the SoC's fabric are not in either.
+- Together: **0.75 to 1.6 W** for batch 35, as long as the memories are low-power ones. The ratio between the batches is better known than either.
+
+### The five largest items that are left
+
+Before batch 36 (which takes some of the first, below); mW over the 1/60 s.
+
+| # | item | mW | what it would take |
+|---|---|---:|---|
+| 1 | memories read in every clock | 285 | a read enable for each: 259 ports. The nine largest groups are 211 of it. RTL, a reader at a time, no clock lost |
+| 2 | leakage of the memories | 139 | the row store is 52 of it, the picture ring 31, `dec_host`'s 19: fewer bits (one band less in the row store), or memories with a sleep mode for the 18 to 69 % of a frame that is idle |
+| 3 | leakage of the logic | 123 | nothing in RTL. A library with high-threshold cells for the paths that have time, and power gating; Nangate45 has neither |
+| 4 | registers with an enable of fewer than 8 bits | 88 + 41 tree | `coef_rd`'s level map is 46 of it: words of eight levels. `blk_syntax` has 16, `dec_top` 13, in many small registers |
+| 5 | registers without an enable | 80 + 37 tree | `lr_stream` 30, the tile engines 12, `recon_top` 9, `fc_top` 8: valid bits as in K60-283. Super-resolution's 32 (+ 15 tree) have an enable that is on when nothing comes: stop it when the frame has none |
+
+`ipred`'s and `msac`'s enables are not among them: all of their clocked registers together are 8.2 and 2.8 mW.
+
+Known gaps in the model of the memories: 59 macros of batch 35 are written and read at the same address in one clock and must give the new word (an array the RTL reads without a clock). The chip flow's macros
+are described without the bypass that needs: neither its area nor its delay is in the chip figures.
+
+Tool: `tools/chip_power_budget.py` (`build`, `run`, `report`, `budget`; recordings of the decoder's ports from `chip_power_rec.py`, block `dec_host`). The build takes 1.5 h and 7 GB, a run 27 min.
+
+## Batch 36: memories read when used, super-resolution standing still, the level map in words
+
+Same method, same recordings, mW over 1/60 s with gates, low-power memories (CACTI-based, no wires). Measured on batch 35's RTL with the seven changes put in, so
+that every output can be compared with the recording: **0 of 1,999,998 clocks of the key frame and 0 of 1,729,485 of the inter frame differ; no clock is lost.**
+
+| | registers | clock tree | logic | memories | leakage | all |
+|---|---:|---:|---:|---:|---:|---:|
+| key frame, batch 35 | 247.5 | 114.3 | 79.6 | 313.7 | 261.8 | 1016.9 |
+| key frame, with the changes | 177.0 | 81.7 | 79.7 | 143.8 | 261.5 | **743.7** |
+| inter frame, batch 35 | 252.9 | 116.7 | 79.0 | 320.5 | 261.8 | 1030.9 |
+| inter frame, with the changes | 182.9 | 84.4 | 79.0 | 151.3 | 261.5 | **759.1** |
+
+| change | before, key frame | after |
+|---|---|---|
+| super-resolution (`sr_stream`, six stages) | buffers 30.2, line tags 0.6 or more, registers 23.6 in three of the stages | buffers 0, registers 1.1 |
+| `rec_fifo` blk_q | 32.4 | 0.2 |
+| `mv_mem`, three stores | 35.7 | 0.1 |
+| `lr_bstore`, boundary lines | 26.0 | 0.4 |
+| `blk_ctx` l_lvl | 22.7 as a memory | no memory: registers 3.6 -> 12.5, gated |
+| `ref_fetch` g_beat | 21.9 | 0 (inter frame 2.0) |
+| `coef_rd` lev | registers of the block 48.6 | 3.1 |
+
+Area by part, kNAND2 (against 7a22535): `tile_syntax` 412 -> 407 (in it `coef_rd` 109 -> 91, `blk_ctx` 67 -> 79), `sr_stream` 80 -> 77 and 39 -> 35, `fc_plane` 828 -> 831;
+`rec_fifo`, `ref_fetch` and `mv_mem` as before. Needed clock: `tile_syntax` 2.242 -> 2.283 ns, its worst paths in `blk_syntax` and the symbol decoder; no other part is slower beyond the scatter.
+
+**The enable in the RTL is not yet the enable of the memory.** The first form of `sr_stream` had `if (rd)` on six processes that wrote slices of one array; yosys did not find the memories'
+output registers, moved the address register into the port and read in every clock. Only this count showed it. Give each memory a read register of its own, and look for "merging output FF" in
+yosys.log. `rec_fifo`'s bypass, on the other hand, goes into the port as a write-through read, which the chip flow's macro does not have: 11 macros need it now, 59 in batch 35.
+
+## The first five blocks
 
 Clock power of the flip-flops alone, mW. "Now" is the netlist as `bin/chip_synth.sh` makes it: it has no clock gates, an enable
 is a multiplexer in front of a flip-flop that is clocked every cycle.
@@ -27,7 +131,7 @@ is a multiplexer in front of a flip-flop that is clocked every cycle.
 (The rest of a row is the cost of the gates and groups too small for one.)
 
 - **(a) is the largest single item, and needs no RTL work.** (b) is almost as large, and it is all in the pipelines: `itx2d`, `mc_filt`, `cdef_stream`.
-- These five hold 65 k of the decoder's 386,601 flip-flops. `recon_top` and the other large holders were not measured.
+- These five hold 65 k of the decoder's 308,625 flip-flops.
 - A gate pays from **2 bits** on when the enable is on up to a third of the time, from 7 bits at 80 %, from 13 at 90 % (CLKGATE_X1, 7.5 fJ
   a clock off and 11.2 on; a flip-flop with its clock pin 8.49 fJ; one gate for 32 bits).
 - yosys has a `clockgate` pass that does (a): tried in K60-283, below.
@@ -175,6 +279,7 @@ At a faster clock than 330 MHz the super-resolution enables are the first to mis
 2. **Census** (`chip_power.py build`, `census`): the flow's own yosys script up to the memories, flip-flops with their enables, each replaced by one that counts the clocks in which it is
    clocked, in which its word changes, and its bits' toggles. Replayed over the whole recording; every output is compared: 0 mismatches in all ten runs.
 3. **Gates** (`chip_power_glitch.py`): `netlist_rd.v` in Icarus with one delay a cell (OpenSTA's, the mean of its arcs), then without delays; the activity goes to OpenSTA. `chip_power.py gates` and `power` do the same without delays through Verilator, for small blocks.
+   Start the gates where the block is idle and nothing is under way, and trace from its first activity on: a run that starts in mid-block has wrong states and counts nothing real.
    Every pin must be annotated: OpenSTA silently puts its default activity where it finds none, and the tool stops then.
 
 Limits:

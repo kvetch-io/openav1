@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""net_drivers.py: no net of a chip netlist may have loads and no driver (K60-273, AV1-19)
+
+  net_drivers.py check <netlist> <liberty>...                          ends with 1 and names the nets if there is one
+  net_drivers.py restore <yosys netlist> <netlist> <out> <liberty>...  writes <netlist> with the missing drivers put back, then checks it
+
+OpenROAD flattens the hierarchy when it links yosys' netlist and writes the result back. Two kinds of driver are lost on the way: a
+constant becomes a net `zero_` or `one_` that nothing drives, and a sub-block's output port that is a constant or one of the block's own
+inputs (`assign row_t[0] = half`) leaves the net outside without a driver. OpenSTA takes such a net for one that never switches: every
+path through it is missing from the reports. bin/chip_synth.sh runs `restore` between the repair and the timing. Each lost net is
+followed through yosys' hierarchy to its source and gets an `assign` to that, or a tie cell for a constant (OpenSTA never ends its
+link_design on an `assign zero_ = 1'b0`); one that cannot be followed is an error."""
+import re
+import sys
+
+NAME = re.compile(r"\\(\S+) ?(?:\[(\d+)(?::(\d+))?\])?|(\d+)'([bh])([0-9a-fA-FxzXZ]+)|([A-Za-z_][\w$]*)(?:\s*\[(\d+)(?::(\d+))?\])?")
+# the tie cells of the libraries: (cell, output) for 0, for 1
+TIES = [(('LOGIC0_X1', 'Z'), ('LOGIC1_X1', 'Z')), (('TIELOx1_ASAP7_75t_R', 'L'), ('TIEHIx1_ASAP7_75t_R', 'H')), (('sky130_fd_sc_hd__conb_1', 'LO'), ('sky130_fd_sc_hd__conb_1', 'HI'))]
+CONST = re.compile(r'(?:^|/)(one|zero)_$')
+
+
+def liberty_outputs(files):
+    """{(cell, pin)} of the output pins"""
+    out = set()
+    for f in files:
+        cell = pin = None
+        for l in open(f):
+            m = re.match(r'\s*(cell|pin|bus)\s*\(\s*"?([\w.\[\]]+)"?\s*\)', l)
+            if m:
+                if m[1] == 'cell':
+                    cell = m[2]
+                else:
+                    pin = m[2].split('[')[0]
+            m = re.search(r'\bdirection\s*:\s*"?(output|inout)', l)
+            if m:
+                out.add((cell, pin))
+    if not out:
+        sys.exit('net_drivers: no output pin in the liberty files')
+    return out
+
+
+def names(text):
+    """the nets of a pin's connection as written, `a/b[3]`; parts of a bus one by one, constants left out"""
+    for m in NAME.finditer(text):
+        n, a, b = (m[1], m[2], m[3]) if m[1] else (m[7], m[8], m[9])
+        if n is None:
+            continue
+        if b is not None:
+            for i in range(min(int(a), int(b)), max(int(a), int(b)) + 1):
+                yield f'{n}[{i}]'
+        else:
+            yield n if a is None else f'{n}[{a}]'
+
+
+def undriven(netlist, outputs):
+    """a flat netlist as OpenROAD writes it -> [nets with a load and without a driver], one load of each"""
+    driven, used, inputs, bus = set(), {}, set(), {}
+    cell = inst = pin = None; cells = {c for c, _ in outputs}; modules = 0; unknown = set()
+    for l in open(netlist):
+        s = l.strip()
+        if s.startswith(('wire ', 'module ', 'endmodule', '//')) or not s:
+            modules += s.startswith('module '); continue
+        m = re.match(r'(input|output|inout) (?:\[(\d+):(\d+)\] )?(\S+?) ?;', s)
+        if m:
+            n = m[4].lstrip('\\'); bits = [n] if m[2] is None else [n] + [f'{n}[{i}]' for i in range(min(int(m[2]), int(m[3])), max(int(m[2]), int(m[3])) + 1)]
+            if m[1] == 'input':
+                driven.update(bits)
+            if m[2] is not None:
+                bus[n] = bits[1:]
+            continue
+        if s.startswith('assign '):
+            a, b = s[7:].split(' = '); driven.update(names(a)); used.update((n, ('assign', a, '')) for n in names(b) if n not in used); continue
+        m = re.match(r'(\w+) (\\\S+ |[\w$]+)\s*\(', s)
+        if m:
+            cell, inst, pin = m[1], m[2], None; s = s[m.end():]
+            if cell not in cells:
+                unknown.add(cell)
+        for i, part in enumerate(re.split(r'\.(\w+)\s*\(', s)):
+            if i % 2:
+                pin = part; continue
+            if pin is None:
+                continue
+            if (cell, pin) in outputs:
+                driven.update(names(part))
+            else:
+                for n in names(part):
+                    if n not in used:
+                        used[n] = (cell, inst.strip().lstrip('\\'), pin)
+    if modules != 1:
+        sys.exit(f'net_drivers: {netlist} has {modules} modules, a flat one is expected')
+    if any(not re.match(r'(FILLCELL|TAPCELL|ANTENNA)', c) for c in unknown):
+        sys.exit(f'net_drivers: cells without an output in the liberty files: {sorted(unknown)[:8]}')
+    for n, bits in bus.items():        # a port used whole
+        if n in used and all(b in driven for b in bits):
+            driven.add(n)
+    return {n: u for n, u in used.items() if n not in driven}, driven
+
+
+class Module:
+    def __init__(self, text):
+        self.width, self.dir, self.assign, self.inst, self.out = {}, {}, {}, {}, {}
+        for s in re.split(r';\s*\n', text):
+            s = s.strip()
+            m = re.match(r'(input|output|inout|wire) (?:\[(\d+):(\d+)\] )?(\\\S+|\S+)$', s)
+            if m:
+                n = m[4].lstrip('\\'); self.width[n] = None if m[2] is None else (int(m[2]), int(m[3]))
+                if m[1] != 'wire':
+                    self.dir[n] = m[1]
+                continue
+            m = re.match(r'assign (.*?) = (.*)$', s, re.S)
+            if m:
+                a, b = self.bits(m[1]), self.bits(m[2])
+                if len(a) != len(b):
+                    sys.exit(f'net_drivers: {s[:200]}: {len(a)} bits on the left, {len(b)} on the right')
+                self.assign.update(zip(a, b)); continue
+            m = re.match(r'(\\\S+|[\w$]+) +(\\\S+|[\w$]+) +\((.*)\)$', s, re.S)
+            if m and not s.startswith('module '):
+                self.inst[m[2].lstrip('\\')] = (m[1].lstrip('\\'), m[3])
+
+    def bits(self, text):
+        """most significant first; a constant bit is '0', '1' or 'x'"""
+        r = []
+        for m in NAME.finditer(text):
+            if m[4]:
+                w = int(m[4]); v = ''.join(c if m[5] == 'b' else 'xxxx' if c in 'xzXZ' else f'{int(c, 16):04b}' for c in m[6]).replace('z', 'x'); r += list(v.rjust(w, '0')[-w:]); continue
+            n, a, b = (m[1], m[2], m[3]) if m[1] else (m[7], m[8], m[9])
+            if a is not None:
+                a, b = int(a), int(a if b is None else b); r += [(n, i) for i in range(a, b - 1 if b <= a else b + 1, -1 if b <= a else 1)]
+            elif self.width.get(n) is None:
+                r.append((n, None))
+            else:
+                a, b = self.width[n]; r += [(n, i) for i in range(a, b - 1 if b <= a else b + 1, -1 if b <= a else 1)]
+        return r
+
+    def ports(self, inst):
+        """port -> its bits here"""
+        if inst not in self.out:
+            self.out[inst] = {(m[1] or m[2]): self.bits(m[3]) for m in re.finditer(r'\.(?:\\(\S+) |([\w$]+))\s*\((.*?)\)(?=,\s*\.|\s*$)', self.inst[inst][1], re.S)}
+        return self.out[inst]
+
+
+class Design:
+    def __init__(self, path):
+        self.text = open(path).read(); self.at = {m[1].lstrip('\\'): m.start() for m in re.finditer(r'^module (\\\S+|\w+)', self.text, re.M)}; self.mods = {}
+        kids = {m[1].lstrip('\\') for m in re.finditer(r'^  (\\\S+|[\w$]+) +(?:\\\S+|[\w$]+) +\($', self.text, re.M)}; tops = [m for m in self.at if m not in kids]
+        if len(tops) != 1:
+            sys.exit(f'net_drivers: {path}: tops {tops[:5]}')
+        self.top = tops[0]
+
+    def mod(self, name):
+        if name not in self.mods:
+            i = self.at[name]; self.mods[name] = Module(self.text[i:self.text.index('\nendmodule', i) + 1])
+        return self.mods[name]
+
+    def source(self, net):
+        """a flat net name -> (the names of the same net on the way to its driver, or the constant '0', '1', 'x')"""
+        *path, last = net.split('/'); chain = [self.top]
+        for p in path:
+            chain.append(self.mod(chain[-1]).inst[p][0])
+        m = self.mod(chain[-1]); q = re.fullmatch(r'(.*)\[(\d+)\]', last)
+        bit = (last, None) if last in m.width else (q[1], int(q[2]))
+        if bit[0] not in m.width:
+            sys.exit(f'net_drivers: {net}: not in the yosys netlist')
+        seen = []
+        for _ in range(1000):
+            m = self.mod(chain[-1]); seen.append('/'.join([*path, bit[0]]) + ('' if bit[1] is None else f'[{bit[1]}]'))
+            if bit in m.assign:
+                bit = m.assign[bit]
+                if isinstance(bit, str):
+                    return seen, bit
+                continue
+            if m.dir.get(bit[0]) == 'input':
+                if not path:
+                    return seen, None
+                inst = path.pop(); chain.pop(); up = self.mod(chain[-1]).ports(inst); port = m.width[bit[0]]
+                conn = up[bit[0]]; bit = conn[0 if port is None else abs(port[0] - bit[1])]
+                if isinstance(bit, str):
+                    return seen, bit
+                continue
+            for i, (t, conns) in m.inst.items():
+                if t not in self.at or bit[0] not in conns:
+                    continue
+                child = self.mod(t); hit = next(((p, k) for p, b in m.ports(i).items() if child.dir.get(p) == 'output' and bit in b for k in [b.index(bit)]), None)
+                if hit:
+                    w = child.width[hit[0]]; path.append(i); chain.append(t); bit = (hit[0], None if w is None else w[0] - hit[1] if w[0] >= w[1] else w[0] + hit[1]); break
+            else:
+                return seen, None          # a cell of this module drives it
+        sys.exit(f'net_drivers: {net}: a loop')
+
+
+def written(net):
+    """as Verilog; the nets of the top module are buses there, those of a flattened block are names with the bit in them"""
+    return net if '/' not in net and re.fullmatch(r'[A-Za-z_]\w*(\[\d+\])?', net) else f'\\{net} '
+
+
+def check(netlist, outputs):
+    un, _ = undriven(netlist, outputs)
+    if un:
+        print(f'net_drivers: {len(un)} nets of {netlist} have loads and no driver:')
+        for n, u in list(un.items())[:20]:
+            print(f'  {n}   load {" ".join(u)}')
+        sys.exit(1)
+    print(f'net_drivers: {netlist}: every net with a load has a driver')
+
+
+def restore(yosys, netlist, out, outputs):
+    un, driven = undriven(netlist, outputs); d = None; new, bad, kinds = [], [], {'constant net': 0, 'port that is a constant': 0, 'port that is an input': 0}
+    for n in un:
+        m = CONST.search(n)
+        if m:
+            new.append((n, int(m[1] == 'one'))); kinds['constant net'] += 1; continue
+        d = d or Design(yosys); seen, c = d.source(n)
+        if c in ('0', '1', 'x'):
+            new.append((n, int(c == '1'))); kinds['port that is a constant'] += 1; continue
+        src = next((s for s in seen[1:] if s in driven), None)
+        if src is None:
+            bad.append((n, seen)); continue
+        new.append((n, written(src))); kinds['port that is an input'] += 1
+    for n, s in bad:
+        print(f'net_drivers: {n}: followed to {s[-1]}, which nothing drives in {netlist} either')
+    if bad:
+        sys.exit(1)
+    ties = next((t for t in TIES if t[0] in outputs and t[1] in outputs), None)
+    if not ties and any(isinstance(s, int) for _, s in new):
+        sys.exit('net_drivers: no tie cell known in this library')
+    with open(netlist) as f, open(out, 'w') as g:
+        for l in f:
+            if l.startswith('endmodule'):
+                for i, (n, s) in enumerate(new):
+                    g.write(f' {ties[s][0]} restored_tie_{i} (.{ties[s][1]}({written(n)}));\n' if isinstance(s, int) else f' assign {written(n)} = {s};\n')
+            g.write(l)
+    print(f'net_drivers: {len(new)} drivers put back: ' + ', '.join(f'{v} {k}' for k, v in kinds.items()))
+    for n, s in new:
+        if not CONST.search(n):
+            print(f'  {n} = {s}')
+    check(out, outputs)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 3 and sys.argv[1] == 'check':
+        check(sys.argv[2], liberty_outputs(sys.argv[3:]))
+    elif len(sys.argv) > 5 and sys.argv[1] == 'restore':
+        restore(sys.argv[2], sys.argv[3], sys.argv[4], liberty_outputs(sys.argv[5:]))
+    else:
+        sys.exit(__doc__)

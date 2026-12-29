@@ -68,7 +68,8 @@
 # with the library's wire-load model. Libraries under ~/chiplib (OpenROAD-flow-scripts' platforms: nangate45,
 # asap7) and ~/pdk/sky130A. The whole decoder is heavy: run it through ramq.
 # Output in --out: yosys.log, mems.tsv (every array), stat.txt / stat.json (cells and area by module, hierarchical),
-# netlist.v (yosys), netlist_rd.v / netlist_rt.v (after repair_design / repair_timing), area_*.txt,
+# netlist.v (yosys), netlist_rd.v / netlist_rt.v (after repair_design / repair_timing, with the drivers that OpenROAD
+# loses put back: synth/chip/net_drivers.py, net_drivers_*.txt), area_*.txt,
 # repair_summary.txt, macros.lib / macros.lef (the memory macros' timing model and abstract), sta_*.txt (paths,
 # every endpoint's slack, summary; _wlm with the wire-load model); then tools/chip_figures.py <out> prints the tables.
 set -euo pipefail
@@ -305,9 +306,21 @@ if [ "$from" = repair ]; then
     exit 3
   fi
   [ $rrc = 0 ] || { echo "chip_synth.sh: OpenROAD failed (rc $rrc), see $out/repair.log" >&2; exit 1; }
+  # OpenROAD loses the driver of a constant and of a sub-block's port that only passes an input on: put back from yosys' netlist
+  # (AV1-19, K60-273). A net with loads that still has none ends the run
+  for f in netlist_rd netlist_rt; do
+    [ -f "$out/$f.v" ] || continue
+    python3 "$root/synth/chip/net_drivers.py" restore "$out/netlist.v" "$out/$f.v" "$out/$f.tmp" $ulibs "$out/macros.lib" > "$out/net_drivers_$f.txt" \
+      || { echo "chip_synth.sh: NETS WITHOUT A DRIVER in $out/$f.v:" >&2; tail -n 25 "$out/net_drivers_$f.txt" >&2; exit 1; }
+    mv "$out/$f.tmp" "$out/$f.v"; grep "put back" "$out/net_drivers_$f.txt"
+  done
 fi
 nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
 [ -f "$out/$nl" ] || { echo "chip_synth.sh: no $out/$nl to start --from $from" >&2; exit 1; }
+if [ "$from" != repair ]; then      # (a netlist of an earlier run, perhaps of one before the repair stage put lost drivers back)
+  python3 "$root/synth/chip/net_drivers.py" check "$out/$nl" $ulibs "$out/macros.lib" \
+    || { echo "chip_synth.sh: nets without a driver: run --from repair, or synth/chip/net_drivers.py restore on $out/$nl" >&2; exit 1; }
+fi
 if [ "$from" != place ]; then
   echo "sta (OpenSTA) on $nl at $period ns"
   dock "${mnt[@]}" -e STA_LIBS="$clibs /w/macros.lib" -e STA_NETLIST=/w/$nl -e STA_TOP="$top" -e STA_PERIOD="$period" -e STA_CLK_SLEW=$clkslew \

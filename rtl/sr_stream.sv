@@ -139,7 +139,7 @@ module sr_stream
     logic [8*PW-1:0] o_line;
     logic        o_v, o_l;
     logic [8:0]  o_t;
-    assign adv = !o_v || out_ready;
+    assign adv = use_sr && (!o_v || out_ready);   // a frame without super-resolution: nothing here moves, nothing is read (K60-273)
     // the window's columns: the buffers from w_slot on (named signals: no arithmetic inside an array index)
     logic [2:0]  ws [4];
     logic [8*PW-1:0] wq [4];
@@ -189,9 +189,14 @@ module sr_stream
     // registers in the first card build with the chain, 2026-11-14)
     generate for (genvar b = 0; b < 6; b++) begin : g_cb
         (* ram_style = "block" *) logic [8*PW-1:0] mem [256];
+        logic [8*PW-1:0] rq;                   // (a register of its own: written as q[b] <= mem[..], yosys did not take it into the memory and read in every clock)
+        assign q[b] = rq;
         always_ff @(posedge clk) begin
             if (a_step && a_slot == 3'(b)) mem[a_ln] <= in_line;
-            if (adv) q[b] <= mem[r_j[7:0]];
+            if (rd) rq <= mem[r_j[7:0]];
+`ifndef SYNTHESIS
+            else if (adv) rq <= ~rq;           // a beat without a line: wrong in every bit, r1_v is 0
+`endif
         end
     end endgenerate
     always_ff @(posedge clk) begin
