@@ -47,14 +47,15 @@ block = f'''
 {chr(10).join(decl)}
 {twin}
     logic [1:0] tw_fl; always_ff @(posedge clk) tw_fl <= rst ? 2'b0 : {{tw_fl[0], frd_re}};
-    logic tw_up; logic [3:0] tw_r; longint tw_n; int tw_shut; initial begin tw_up = 1'b0; tw_n = 0; tw_shut = 0; end
+    logic tw_up; logic [3:0] tw_r; longint tw_n; int tw_shut, tw_old; initial begin tw_old = 0; tw_r = '0; tw_up = 1'b0; tw_n = 0; tw_shut = 0; end
     always @(posedge clk) begin
         if (!aresetn) tw_up <= 1'b1;
-        tw_r <= {{tw_r[2:0], rst}}; tw_shut <= tw_r[3] ? 0 : tw_shut + 32'(dec_shut);     // (PERF_VAL shows a reset some clocks late; the gate is open then)
+        tw_r <= {{tw_r[2:0], rst}}; if (rst && !tw_r[0]) tw_old <= tw_shut;     // (PERF_VAL shows a reset some clocks late: until then the clocks from before it count as well)
+        tw_shut <= rst ? 0 : tw_shut + 32'(dec_shut);
         if (tw_up && aresetn) begin
             tw_n <= tw_n + 1;
 {lines}
-            if (perf_val !== tw_perf_val && !dec_shut && (tw_perf_val - perf_val > 32'(tw_shut)))
+            if (perf_val !== tw_perf_val && !dec_shut && (tw_perf_val - perf_val > 32'(tw_shut + (|tw_r ? tw_old : 0))))
                 $fatal(1, "gate_twin: t=%0t PERF_VAL of counter %0d is %0d, on the clock that never stops %0d, and the clock stood still for %0d", $time, perf_sel, perf_val, tw_perf_val, tw_shut);
         end
     end

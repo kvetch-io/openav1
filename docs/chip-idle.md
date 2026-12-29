@@ -233,31 +233,52 @@ That is not needed if the gate stays open until the picture has left, not only u
 | gate 1 | saves, key | saves, inter | changes while shut |
 |---|---:|---:|---|
 | shut after the frame, ring and row counts outside (section 3) | 98.5 mW | 241.3 mW | 4 / 6 clocks, in the row counts |
-| **shut when the last row is in DRAM, nothing outside** | **94.4 mW** | **236.1 mW** | 1 / 1, one clock after the last row: covered by the hold |
+| **shut when the last row is in DRAM, nothing outside** | **94.4 mW** | **236.1 mW** | 1 / 1: `fb2_free`, two clocks after the last row's answer |
 
 The simpler form costs 4.2 and 5.2 mW, and all of `dec_top` has one clock. This is the one to build.
 
-    reload = reset | write | frame | flush | state | tile | load         each one a register, or an OR of registers, on the free clock
-    count  = 0 with reload, else one more, up to 64                      shut: the count is at its end, a register
-    enable = reset | not shut
+    awake  = write | rows | frame | flush | state | tile | load         each an OR of registers on the free clock (rtl/dec_host.sv)
+    count  = 0 with reset or awake, else one more, up to the hold       shut: the count is at its end, a register
+    enable = reset | not shut                                           (rtl/idle_gate.sv; the gate itself: rtl/clk_gate.sv)
 
-| reason to stay awake | signal in `dec_host` | what it covers |
+| reason to stay awake | signal in `dec_host` | from, to |
 |---|---|---|
 | reset | `rst` = `!aresetn` or CTRL bit 0. The only one that goes straight into the enable | every flip-flop has a synchronous reset. A soft reset comes by a register write, so `write` has opened the gate already; `aresetn` has no such herald |
-| write | `aw_v` | a write at the door. It reaches the bus one clock after `take` at the earliest, the first register of `dec_top` two clocks after; `shut` falls one clock after `aw_v` rises. One clock to spare, so it need not be in the enable. `w_v` is not needed: nothing is taken without `aw_v` |
+| write | `aw_v`, or `reg_bus_src` not idle | from the address at the door until four clocks after the write was taken. A start's pulse and the first clock of what it starts lie inside. `w_v` is not needed: nothing is taken without `aw_v` |
+| rows | `hs_busy` | a CDF row between DEF_DATA and the engines, out or back: up to 7 clocks behind the write |
 | frame | `frame_busy` | from the frame start to the last row's release |
-| flush | `dma_pend` | the picture ring's reads, `flushed_cnt`, `fb2_free` |
+| flush | `dma_pend` | from a row's release to its last B answer: the picture ring's reads |
 | state | `fs_busy` | motion vectors and segment ids that are still in the writer (`fs_owed`) or on the bus, and the CDF save, from its START on |
-| tile | `tile_row` | a tile started outside a frame: `frame_busy` is 0 then |
-| load | `ld_busy`, and the projection's state (a new output) | a state load runs before the frame start; the projection goes on after `ld_done`, while the host may pause |
+| tile | `tile_row` | a tile row. Alone only when it has no frame: `frame_busy` is 0 then |
+| load | `ld_busy`, and the projection at work (`pj_busy`, a new output) | a state load runs before the frame start; the projection goes on after `ld_done`, while the host may pause |
+
+**What the hold is for.** The reasons follow each other without a gap: a write's four clocks reach to the clock in which `frame_busy`, `tile_row`, the loader's state or `fs_busy` is up. What still moves after the last reason fell is known by name:
+
+| register | clocks after the reason |
+|---|---|
+| `flushed_cnt`, then `fb2_free` (this is the clock the recordings showed) | 1 and 2 after `flush`. Nothing reads them until the next frame start clears them |
+| the header in the filter chain: `hq` in `fc_top`, then the planes' copies | 0 and 1 after `write` |
+
+So a hold of 2 is enough by this list, and the hold is 64. The tests run with 2 as well. The other 62 are for what nobody has seen, and cost nothing (64 clocks of 5.5 million).
+
+**A write at a shut gate loses no clock.** The AXI-Lite slave is on the free clock: `awready` and `wready` do not know of the gate, and the response comes 2 clocks after the offer, shut or open.
+
+    clock        t              t + 1                   t + 2
+    aw_v         1 (taken)      0
+    shut         1              0
+    bus          -              the write               -
+    dec_top      stands still   takes the bus at its end (the gate is open)
+
+If the address arrives in the very clock in which the count ends, `shut` rises together with `aw_v`: this is the row above, with the gate shut for one clock. One clock earlier, the count goes back to 0 and the gate stays open.
+The path from `shut` to the gate has the whole clock; there is no spare clock for a second register in it (the chip's register copies take the bus at the end of t + 1).
 
 The cases:
 
 | case | what happens | kept awake by |
 |---|---|---|
-| first register write while shut | `aw_v` at clock t, `shut` = 0 at t + 1, the bus holds the write at t + 1 or later, `reg_tap` takes it at t + 2 or later | write |
-| a register that follows another (`hq` in `fc_top`, the planes' copies, `perf_val` after PERF_SEL) | 2 to 3 clocks after the write | the hold |
-| CDF default row written, or read back (DEF_ADDR) | at most four groups and two clocks: under 10 clocks. No register write is taken meanwhile (`hs_busy`), one that waits holds `aw_v` up | the hold |
+| first register write while shut | see above | write |
+| a register that follows another (`hq` in `fc_top`, the planes' copies, `perf_val` after PERF_SEL) | 2 to 3 clocks after the bus | write, the hold (1 clock) |
+| CDF default row written, or read back (DEF_ADDR) | at most four groups and two clocks. No register write is taken meanwhile, one that waits holds `aw_v` up | rows |
 | a start beside the shut-off | START is a write like the others: `aw_v` in the clock in which the count ends, one before or one after, gives `shut` = 0 before the pulse, which comes 3 clocks after `take` | write, then frame / tile / load / state |
 | frames back to back, with and without a soft reset between them | the headers of the next frame come while the last one is at work: open anyway. The gate shuts only if 64 clocks pass with no write | frame, flush, state, write |
 | the host pauses between the headers and START, or between load and START | shuts and opens again. All it wrote is held. The projection must go on | write, load |
@@ -269,7 +290,7 @@ The cases:
 | a damaged stream | the tile ends, zeros are decoded; or, with a tile missing, the frame never ends: open until the soft reset, as now | frame |
 | an error interrupt | **there is none**: `rtl/` has no interrupt output, the host polls. The causes in `dec_top` are levels that stand still when it stops, or pulses that can only come while it works; `dec_host` collects them on the free clock | - |
 | CDF save, frame-state and motion-vector writes that end after the last row | `fs_busy` has no gap (AV1-22): it falls one clock after the last `fs_done` | state |
-| the last picture rows | `dma_pend` falls with the last B answer; `flush_done` and `fb2_free` follow in 1 to 2 clocks | flush, the hold |
+| the last picture rows | `dma_pend` falls with the last B answer; `flushed_cnt` and `fb2_free` follow | flush, the hold (2 clocks) |
 | the flush is off (DMA_CFG bit 8 = 0) | released rows stay queued, `dma_pend` stays up: never shut. No such host exists, and the next frame would be refused as well | flush |
 | the host reads a register while shut | the AXI-Lite slave is outside. Values from `dec_top` (PERF_SYN, PERF_REC, PERF_VAL, `mem_err`, the levels in STATUS) stand still at what they had | - |
 | the counters inside `dec_top` | they keep their value. **But the counters of idle clocks stop with the decoder**: `R_IDLE`, `B_IDLE`, `W_nothing_offered` and the idle ones of motion compensation. Until now they went on between the frame's end and the read, so they depended on when the host looked. No counter of work changes. To be said in the register map | - |
@@ -279,9 +300,7 @@ The cases:
 | the reference caches' invalidation at the frame start | the caches and `clear` (`go_frame`) are in `dec_host`, outside | - |
 | the last bands of the projection | if the engines never let it go on (`band_go`), its state never rests and the gate stays open: power, no error. In whole frames it ends, since no engine can finish without its bands. The suites must count shut clocks, so that this would be seen | load |
 
-**Proof of the list.** Each reason can be taken out by a plusarg. Each must then be caught by a suite, or it goes. Expected: `write` by any clip; `frame`, `flush` by any clip with a slow memory;
-`state` by a slow frame-state write or a CDF save; `tile` by a tile outside a frame; `load` by any inter clip, and its projection part by a pause between load and START; `reset` by the soft-reset suites, which set CTRL directly. The hold is tried at 2 clocks.
-Which of these cases a suite already has, and which must be written, is found with the RTL.
+@@PROOF@@
 
 ## Limits
 
