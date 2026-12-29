@@ -576,6 +576,9 @@ By the shapes about 6.1 mm2 less (modelled, Nangate45). 48 of the 55 macros are 
 The glue in `dec_top` is not in these. Its longest ways, from separate parts: the hold's compare (three of 7 bits, from flip-flops, about 0.4 ns estimated) in front of `ev_valid` (0.82 ns inside `recon_top`) and `nb_valid` (0.54, both measured with
 OpenSTA on an earlier netlist); the place's 6-bit add behind `lf_feed`'s read address (0.37 ns). CDEF's late address to `mi_store` (`rd2_row`, 1.41 ns out of `fc_top`), the floorplan's long wire, is gone.
 
+**Reads only when asked** (since the merge with batch 36, as K60-273 does it). `mi_store` answers in a clock with `rd_re`, which is `lf_feed`'s `bk_re`: a block and its mode info are read together. Of the 16 phases of the transform sizes only the
+one asked for is read. The restoration records are read in the two states of `lr_stream` that look at them (`lrr_re`). `cdef_info`'s line had an enable from the start. In simulation an answer nobody asked for is wrong in every bit.
+
 **What the suites showed.** `bin/sb_hold.sh`: seven cases identical, all seven faults caught by the check they were planted for. Three things it took:
 
 - With `SB_HOLD=2` alone nothing was held: on small pictures the chain keeps up. `+bk_slow=n` (simulation) pauses the chain's reads; without a held superblock the cases now fail.

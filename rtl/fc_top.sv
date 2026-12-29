@@ -47,6 +47,7 @@ module fc_top
     output logic [2:0][MIW-1:0]   txr_row, txr_col,
     input  logic [2:0][4:0]       txr_sz,
     // per plane: restoration unit records
+    output logic [2:0]            lrr_re,
     output logic [2:0][SBW-1:0]   lrr_row, lrr_col,
     input  lr_unit_t [2:0]        lrr_rec,
     // per plane: the final line segments
@@ -89,7 +90,7 @@ module fc_top
             .txr_sz(txr_sz[p]), .rd_cdef, .sb_read(sb_read[p]),
             .yd_row(yd_row[p]), .yd_col(yd_col[p]), .yd(yd[p]), .dw_we(dw_we[p]), .dw_row(dw_row[p]), .dw_col(dw_col[p]), .dw_info(dw_info[p]),
             .cd_col(cd_col[p]), .cd_hold(cd_hold[p]),
-            .lrr_row(lrr_row[p]), .lrr_col(lrr_col[p]), .lrr_rec(lrr_rec[p]),
+            .lrr_re(lrr_re[p]), .lrr_row(lrr_row[p]), .lrr_col(lrr_col[p]), .lrr_rec(lrr_rec[p]),
             .out_valid(out_valid[p]), .out_line(out_line[p]), .out_n4(out_n4[p]), .out_col(out_col[p]), .out_y(out_y[p]));
     end endgenerate
 

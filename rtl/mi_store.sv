@@ -39,7 +39,8 @@ module mi_store
     input  logic [4:0]  tx_w4, tx_h4,
     input  logic [4:0]  tx_sz,
     output logic        tx_busy,
-    // reads (registered), all in superblock place rd_slot
+    // reads (registered), all in superblock place rd_slot, in a clock with rd_re; the answers hold for the next clock only
+    input  logic        rd_re,
     input  logic [SLW-1:0] rd_slot,
     input  logic [MIW-1:0] rd_row, rd_col,
     output mi_lf_t      rd_info,              // the deltas the plane does not use hold the one it does
@@ -56,6 +57,7 @@ module mi_store
     // loop-restoration unit records (from tile_syntax lr_done / lr_rec); read registered
     input  logic        lr_we,
     input  lr_rec_t     lr_rec,
+    input  logic        lrr_re,
     input  logic [SBW-1:0] lrr_row, lrr_col,
     output lr_unit_t    lrr_rec
 );
@@ -76,7 +78,10 @@ module mi_store
     logic          i_we; logic [MIW-1:0] i_wr, i_wc; logic [AW-1:0] i_waddr, i_raddr; logic [IW-1:0] i_wdata, i_rdata;
     always_ff @(posedge clk) begin
         if (i_we && (HALF == 0 || (i_wr[0] && i_wc[0]))) lf_info[i_waddr] <= i_wdata;
-        i_rdata <= lf_info[i_raddr];
+        if (rd_re) i_rdata <= lf_info[i_raddr];
+`ifndef SYNTHESIS
+        else i_rdata <= ~i_rdata;                       // an answer nobody asked for is wrong in every bit
+`endif
     end
     // entry: {bsize 5, skip 1, seg 3, ref0 3, mode_type 1, the plane's deltas}
     logic [6:0] r_d0, r_d1;
@@ -95,10 +100,13 @@ module mi_store
         (* ram_style = "block" *) logic [4:0] mem [0:(1 << GW) - 1];
         always_ff @(posedge clk) begin
             if (t_wep && t_ph[gk]) mem[t_gwaddr] <= t_wdata;
-            t_rd[gk] <= mem[t_graddr];
+            if (rd_re && t_ra[3:0] == 4'(gk)) t_rd[gk] <= mem[t_graddr];          // one phase of the sixteen
+`ifndef SYNTHESIS
+            else t_rd[gk] <= ~t_rd[gk];                       // an answer nobody asked for is wrong in every bit
+`endif
         end
     end
-    always_ff @(posedge clk) txr_ph_q <= t_ra[3:0];
+    always_ff @(posedge clk) if (rd_re) txr_ph_q <= t_ra[3:0];
     assign txr_sz = t_rd[txr_ph_q];
 
     // ---- block writer
@@ -178,7 +186,10 @@ module mi_store
         always_ff @(posedge clk) begin
             cdq_clr <= cd_clr; cdq_val <= {1'b1, cd_idx};
             cdq_we <= cd_we_b; cdq_a <= sb128 ? cd_slot[BAW-1:0] : cd_slot[SLW-1:2];
-            rd_cdef <= cd_q[cdr_b];
+            if (rd_re) rd_cdef <= cd_q[cdr_b];
+`ifndef SYNTHESIS
+            else rd_cdef <= ~rd_cdef;                       // an answer nobody asked for is wrong in every bit
+`endif
         end
         for (genvar gb = 0; gb < 4; gb++) begin : g_cdb
             (* ram_style = "distributed" *) logic [3:0] mem [0:(1 << BAW) - 1];
@@ -204,7 +215,10 @@ module mi_store
     assign u_raddr = {LUR'(lrr_row), LUC'(lrr_col)};
     always_ff @(posedge clk) begin
         if (lr_we && lr_rec.plane == 2'(PL)) lr_units[u_waddr] <= u_wdata;
-        u_rdata <= lr_units[u_raddr];
+        if (lrr_re) u_rdata <= lr_units[u_raddr];
+`ifndef SYNTHESIS
+        else u_rdata <= ~u_rdata;                       // an answer nobody asked for is wrong in every bit
+`endif
     end
     assign lrr_rec = lr_unit_t'(u_rdata);
 

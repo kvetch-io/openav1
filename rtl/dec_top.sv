@@ -448,7 +448,7 @@ module dec_top
     // ---- the streaming filter chain's side of the shared stores (the chain itself is instantiated after the frame sequencer)
     localparam int FCW = FBX - 2;
     logic [2:0][MIW-1:0] fc_rd_row, fc_rd_col, fc_txr_row, fc_txr_col;
-    logic [2:0][SBW-1:0] fc_lrr_row, fc_lrr_col;
+    logic [2:0][SBW-1:0] fc_lrr_row, fc_lrr_col; logic [2:0] fc_lrr_re, fc_bk_re;
     logic [2:0]          fc_sb_read;                   // a plane has read a superblock's mode info for the last time
     logic                fc_busy, fc_done;             // the chain as the sequencer's per-row stage
     // its output: a line segment a plane, any of them in one clock, from the band's first line fc_y0 on
@@ -539,10 +539,10 @@ module dec_top
     logic [3:0] rd_cdef;
     mi_store #(.PL(0), .SLW(MI_SLW), .LRR(MI_LRR), .LRC(FBX - 6)) u_mi (.clk, .rst, .sb128(hdr_y.sb128), .blk_slot(mi_blk_slot), .tx_slot(mi_tx_slot), .rd_slot(fc_rd_slot[0]), .cd_slot(mi_cd_slot), .dlf_multi(lh_c[0].delta_lf_multi), .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(mi_blk_busy),
                    .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(mi_tx_busy),
-                   .rd_row(fc_rd_row[0]), .rd_col(fc_rd_col[0]), .rd_info, .rd_cdef,
+                   .rd_re(fc_bk_re[0]), .rd_row(fc_rd_row[0]), .rd_col(fc_rd_col[0]), .rd_info, .rd_cdef,
                    .txr_row(fc_txr_row[0]), .txr_col(fc_txr_col[0]), .txr_sz,
                    .cd_clr(mi_cd_clr), .cd_we(mi_cd_we), .cd_mask(mi_cd_mask), .cd_idx(mi_cd_idx),
-                   .lr_we(lr_done), .lr_rec, .lrr_row(fc_lrr_row[0]), .lrr_col(fc_lrr_col[0]), .lrr_rec);
+                   .lr_we(lr_done), .lr_rec, .lrr_re(fc_lrr_re[0]), .lrr_row(fc_lrr_row[0]), .lrr_col(fc_lrr_col[0]), .lrr_rec);
     logic [PW-1:0] h_rdata0, h_rdata2; logic [4*PW-1:0] h_rdata40, h_rdata42; logic h_ok0, h_ok2;
     // ---- frame buffers
     // fb0 = the reconstruction, unfiltered. One reader and one writer, reconstruction: the chain reads its own row store
@@ -804,7 +804,7 @@ module dec_top
     logic [2:0]            fc_lf_on;
     logic                  fcb_busy, fcb_done, fc_ovf, fc_dn_l;
     logic [2:0]            bk_hold;                          // reconstruction has the bank: the chain asks again
-    logic [2:0]            bk_re;
+    logic [2:0]            bk_re; assign fc_bk_re = bk_re;      // lf_feed reads a block and its mode info together
     logic [2:0][5:0]       bk_row;
     logic [2:0][FCW-1:0]   bk_col;
     logic [2:0][16*PW-1:0] bk_data;
@@ -829,10 +829,10 @@ module dec_top
         mi_store #(.PL(p), .SUB(FRAME_WIN > 0 ? 1 : 0), .SLW(MI_SLW), .LRR(MI_LRR), .LRC(FBX - 6)) u_mi (.clk, .rst, .sb128(hdr_y.sb128), .blk_slot(mi_blk_slot), .tx_slot(mi_tx_slot), .rd_slot(fc_rd_slot[p]), .cd_slot('0), .dlf_multi(lh_c[p].delta_lf_multi),
             .blk_we(mi_blk_we), .blk_r(mi_blk_r), .blk_c(mi_blk_c), .blk_bw4(mi_blk_bw4), .blk_bh4(mi_blk_bh4), .blk_data(mi_blk_data), .blk_busy(),
             .tx_we(mi_tx_we), .tx_plane(mi_tx_plane), .tx_row(mi_tx_row), .tx_col(mi_tx_col), .tx_w4(mi_tx_w4), .tx_h4(mi_tx_h4), .tx_sz(mi_tx_sz), .tx_busy(),
-            .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd_cdef(),
+            .rd_re(fc_bk_re[p]), .rd_row(fc_rd_row[p]), .rd_col(fc_rd_col[p]), .rd_info(fc_rd_info[p]), .rd_cdef(),
             .txr_row(fc_txr_row[p]), .txr_col(fc_txr_col[p]), .txr_sz(fc_txr_sz[p]),
             .cd_clr(1'b0), .cd_we(1'b0), .cd_mask(4'd0), .cd_idx(3'd0),
-            .lr_we(lr_done), .lr_rec, .lrr_row(fc_lrr_row[p]), .lrr_col(fc_lrr_col[p]), .lrr_rec(fc_lrr_rec[p]));
+            .lr_we(lr_done), .lr_rec, .lrr_re(fc_lrr_re[p]), .lrr_row(fc_lrr_row[p]), .lrr_col(fc_lrr_col[p]), .lrr_rec(fc_lrr_rec[p]));
     end
     // (the window build is 4:2:0 only: its chroma planes need half the rows and half the columns)
     // (its band row through a register here: it holds still for the whole band, and the read address is formed from it)
@@ -966,7 +966,7 @@ module dec_top
         .bk_re, .bk_row, .bk_col, .bk_data, .bk_hold(bk_hold_c),
         .rd_row(fc_rd_row), .rd_col(fc_rd_col), .rd_info(fc_rd_info), .txr_row(fc_txr_row), .txr_col(fc_txr_col), .txr_sz(fc_txr_sz),
         .rd_cdef, .sb_read(fc_sb_read),
-        .lrr_row(fc_lrr_row), .lrr_col(fc_lrr_col), .lrr_rec(fc_lrr_rec),
+        .lrr_re(fc_lrr_re), .lrr_row(fc_lrr_row), .lrr_col(fc_lrr_col), .lrr_rec(fc_lrr_rec),
         .out_valid(fc_out_valid), .out_line(fc_out_line), .out_n4(fc_out_n4), .out_col(fc_out_col), .out_y(fc_out_y));
     // the stage is done for the sequencer when the band is and its last segments are in fb2
     always_ff @(posedge clk) begin

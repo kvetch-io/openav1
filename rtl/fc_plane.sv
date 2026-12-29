@@ -67,6 +67,7 @@ module fc_plane
     output logic [CW:0]     cd_col,          // first 4x4 column of the block column CDEF filters next
     input  logic            cd_hold,
     // restoration unit records
+    output logic            lrr_re,
     output logic [SBW-1:0]  lrr_row, lrr_col,
     input  lr_unit_t        lrr_rec,
     output logic            out_valid,
@@ -206,7 +207,7 @@ module fc_plane
         .pl_w((MIW+2)'(fw_p)), .pl_h((MIW+2)'(fh_p)), .u_log2, .u_rows(SBW'(ur)), .u_cols(SBW'(uc)),
         .band_start, .row0(prow0), .pic_rows, .n_blk, .n_col(n_col_lr), .first_band, .last_band, .busy(r_busy), .band_done(r_done),
         .in_valid(su_valid), .in_ready(su_ready), .in_line(su_line), .in_y(su_tag),
-        .lrr_plane(), .lrr_row, .lrr_col, .lrr_rec, .bl_re, .bl_k, .bl_col, .bl_rd,
+        .lrr_plane(), .lrr_re, .lrr_row, .lrr_col, .lrr_rec, .bl_re, .bl_k, .bl_col, .bl_rd,
         .out_valid, .out_line, .out_n4, .out_col, .out_y);
 
     // ---------------------------------------------------------------- the band is done when restoration is and the stages before it are idle
