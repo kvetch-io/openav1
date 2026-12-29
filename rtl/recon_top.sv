@@ -509,6 +509,7 @@ module recon_top
     // run queue and write streams when the block has no overlapped-block pass, no inter-intra and no mask (those
     // read-modify-write what the plane's own prediction wrote, or blend outside the filter: such a block stays whole on
     // this lane) and is not an intra block copy. lb_ok is the block's rule, lb_req_valid the strip's request.
+    logic        lb_slow_h, tx_stop, o_chl;                         // simulation's +mc_ahead (below)
     logic        lb_ok, lb_req_valid, lb_acc, lb_start, lb_done, lb_v_active, lb_v_hold;
     logic [SW-1:0] lb_start_slot, lb_done_slot;
     logic [NBQ-1:0] lb_pend;
@@ -519,6 +520,7 @@ module recon_top
     // holds them too, and starts once the lane's last word is out (lb_out). Both filters go on computing into their output
     // FIFOs meanwhile (mc_o_hold, above), so neither lane's runs wait for the other's to finish.
     logic [2:0]  ach_n;
+    logic        o_tail;                                     // samples of the block before t may still be on their way to the picture (step n, below)
     logic        ach_head;                                   // the head of this lane's queue is a chroma run
     assign pq_n = pq_t - pq_h;
     assign pq_empty = (pq_n == 2'd0); assign pq_full = (pq_n == 2'd2);
@@ -611,7 +613,21 @@ module recon_top
     logic [SW-1:0] mc_tag_slot;                              // the block slot of the run being started (declared before its use:
     assign mc_tag_slot = rq_slot[mc_tag];                    // Vivado binds an identifier used before its declaration to an implicit net, Synth 8-6901)
     assign ach_head = !pq_empty && (pq_pl[pq_h[0]] != 2'd0);
-    assign lb_v_hold = ((rs != R_IDLE) && !tx_quiet && tx_ch) || tx_want_ch || (ach_n != 3'd0) || !out_drained || ach_head;
+    assign lb_v_hold = ((rs != R_IDLE) && !tx_quiet && tx_ch) || tx_want_ch || (ach_n != 3'd0) || !out_drained || ach_head || lb_slow_h;
+    // +mc_ahead (simulation): reconstruction takes no block in 512 of 1024 clocks, so the parser and motion compensation get ahead of it, and
+    // the chroma lane's words wait up to 3000 clocks more, but not where a chroma block ends beside a luma block. Either may happen at any
+    // time, so the pictures are the same; words that wait there on their own are rare (docs/key-frames.md, step n)
+`ifndef SYNTHESIS
+    logic mc_ahead; int ma_n, ma_c; initial mc_ahead = $test$plusargs("mc_ahead");
+    always_ff @(posedge clk) begin
+        ma_n <= (rst || !lb_mc_pf[3]) ? 0 : (ma_n < 3000) ? ma_n + 1 : ma_n;
+        ma_c <= rst ? 0 : ma_c + 1;
+    end
+    assign lb_slow_h = mc_ahead && !o_chl && (ma_n < 3000);
+    assign tx_stop = mc_ahead && ma_c[9];
+`else
+    assign lb_slow_h = 1'b0; assign tx_stop = 1'b0;
+`endif
     assign mc_o_hold = ((rs != R_IDLE) && !tx_quiet) || tx_want;
     assign lb_out = fb4c_we;
     // a run in its start cycle has left the queue (pq_pend) but is not counted yet (runs_started follows mc_start): without
@@ -1812,6 +1828,8 @@ module recon_top
     end
 
     // ================================================================ sub-blocks
+    typedef struct packed { logic [PXW-1:0] x, y; logic [1:0] plane; logic [6:0] tw, th; logic fud, flr, dir, none; } o_rec_t;
+    o_rec_t o, o_t;                                     // the block whose samples are added (step n, below)
     // itx2d
     logic res_re;                                       // the residual is read: a run read back, or one of an intra block with coefficients (K60-283)
     logic [6:0] itx_less; logic itx_dc;                      // how much shorter the transform that starts is than its size's bound
@@ -1878,9 +1896,7 @@ module recon_top
     // while the predictor still hands over the old one's last runs. o_end: that is so, to the old block's ip_done. The adder's side works
     // from o, which follows t a clock behind and stands still meanwhile. o_res: the oldest finished residual is the old block's.
     // o_tail: samples of the old block may still be on their way to the picture.
-    typedef struct packed { logic [PXW-1:0] x, y; logic [1:0] plane; logic [6:0] tw, th; logic fud, flr, dir, none; } o_rec_t;
-    o_rec_t o, o_t;
-    logic   o_end, o_res, o_tail, o_go, o_open, ip_end;
+    logic   o_end, o_res, o_go, o_open, ip_end;
 `ifndef SYNTHESIS
     logic n_off; initial n_off = $test$plusargs("n_off");     // the clocks of before, to tell whose a wrong picture is
 `else
@@ -1967,7 +1983,7 @@ module recon_top
     // Only a transform event is taken this way: everything else that waits for R_IDLE finds all samples written.
     logic tx_open, tx_none;
     assign tx_none = t.skip || (t.nnz == 11'd0);
-    assign tx_open = (rs == R_IDLE) || (bk_ok && ((rs == R_RESID && (tx_none || t_dir) && !ii_run) || rs == R_ADD_LAST3 || rs == R_ADD_LAST4 || rs == R_MIW || o_open));
+    assign tx_open = tx_stop ? 1'b0 : (rs == R_IDLE) || (bk_ok && ((rs == R_RESID && (tx_none || t_dir) && !ii_run) || rs == R_ADD_LAST3 || rs == R_ADD_LAST4 || rs == R_MIW || o_open));
     // ... or beside its last clocks in the predictor: this one is added on the way (t_dir), the next one is loaded or being loaded
     assign o_open = (rs == R_IP_W) && ip_near && !o_end && t_dir && (ld_u != 2'd0) && !n_off;
     assign o_go   = tx_take && (rs == R_IP_W) && !ip_done;
@@ -2415,7 +2431,8 @@ module recon_top
     // after it anything that leaves the predictor is still the block before.
     tx_rec_t a_tag; logic a_dir, a_set, a_v1; o_rec_t a_o;
     logic [FBY-1:0] a_y0, q_y0;
-    int nn_n [2][3], nn_64, nn_ch, nn_cl, nn_lh, nn_rs, nn_t2;       // blocks taken 3 (2, 1) clocks before the end, by bit depth; the rare pairs; resets within
+    assign o_chl = o_tail && (o.plane != 2'd0) && (t.plane == 2'd0);   // a chroma block ends beside a luma block (also for +mc_ahead)
+    int nn_n [2][3], nn_64, nn_ch, nn_cl, nn_lh, nn_bk, nn_rs, nn_t2;       // blocks taken 3 (2, 1) clocks before the end, by bit depth; the rare pairs; resets within
     always    @(posedge clk) begin                              // not always_ff: the counts run on over resets
         a_v1 <= ip_start && !rst;
         if (a_v1) begin a_tag <= t; a_dir <= t_dir; a_set <= p_run; a_o <= o_t; end
@@ -2429,7 +2446,8 @@ module recon_top
                 if (t.plane == 2'd0 && ev_tx.plane != 2'd0) nn_ch <= nn_ch + 1;
                 if (t.plane != 2'd0 && ev_tx.plane == 2'd0) nn_cl <= nn_cl + 1;
             end
-            if (lb_mc_pf[3] && lb_v_hold && !tx_quiet && t.plane == 2'd0 && !tx_want_ch && ach_n == 3'd0 && out_drained && !ach_head) nn_lh <= nn_lh + 1;
+            if (lb_mc_pf[3] && o_chl && !tx_quiet && !tx_want_ch && ach_n == 3'd0 && out_drained && !ach_head) nn_lh <= nn_lh + 1;
+            if (o_open && !bk_ok && !tx_stop && ev_valid && ev_kind == 2'd0 && blk_ready_q[ev_slot] && (tx_nowr || tx_drained)) nn_bk <= nn_bk + 1;
             if (tx_take && o_end) $fatal(1, "recon_top: a block is taken while the one before the last still ends");
             if (o_go && (!ev_intra || is_cfl || ii_run || t_rb || !t_dir)) $fatal(1, "recon_top: a block is taken beside the end of one that does not allow it (next intra %b, cfl %b, inter-intra %b, read back %b)", ev_intra, is_cfl, ii_run, t_rb);
             if (o_end && nn_t2 > 2) $fatal(1, "recon_top: a block ends more than 3 clocks after the next one was taken");
@@ -2444,10 +2462,10 @@ module recon_top
             if ((ld_can || ld_take) && ld_o1 == 2'd3) $fatal(1, "recon_top: a fourth block is loaded with three not written");
         end
     end
-    initial begin nn_n = '{default: 0}; nn_64 = 0; nn_ch = 0; nn_cl = 0; nn_lh = 0; nn_rs = 0; end
+    initial begin nn_n = '{default: 0}; nn_64 = 0; nn_ch = 0; nn_cl = 0; nn_lh = 0; nn_bk = 0; nn_rs = 0; end
     final if (nn_n[0][0] + nn_n[0][1] + nn_n[0][2] + nn_n[1][0] + nn_n[1][1] + nn_n[1][2] != 0)
-        $display("[rc] taken beside the end of the block before, 3/2/1 clocks: 8 bit %0d/%0d/%0d, 10-12 bit %0d/%0d/%0d; 4x4 after 64 wide %0d, chroma after luma %0d, luma after chroma %0d; motion compensation's chroma held by the ending block alone %0d clocks; %0d resets within",
-                 nn_n[0][2], nn_n[0][1], nn_n[0][0], nn_n[1][2], nn_n[1][1], nn_n[1][0], nn_64, nn_ch, nn_cl, nn_lh, nn_rs);
+        $display("[rc] taken beside the end of the block before, 3/2/1 clocks: 8 bit %0d/%0d/%0d, 10-12 bit %0d/%0d/%0d; 4x4 after 64 wide %0d, chroma after luma %0d, luma after chroma %0d; motion compensation's chroma waiting for the ending block alone %0d clocks; the next block for the bookkeeping alone %0d clocks; %0d resets within",
+                 nn_n[0][2], nn_n[0][1], nn_n[0][0], nn_n[1][2], nn_n[1][1], nn_n[1][0], nn_64, nn_ch, nn_cl, nn_lh, nn_bk, nn_rs);
     always_ff @(posedge clk) if (!rst) begin
         if (itx_start) begin x_tag[x_buf] <= xt; x_fin[x_buf] <= 1'b0; end else if (itx_done) x_fin[x_buf] <= 1'b1;   // at the start: the residual before it in this half may be read until then
         if (rs == R_ADD && ci == 7'd0 && !p_valid && (x_tag[a_buf] != t || x_done_n == 2'd0)) $fatal(1, "recon_top: the add starts on another block's residual (half %b, finished %0d)", a_buf, x_done_n);

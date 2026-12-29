@@ -561,6 +561,17 @@ have them: a block 64 wide before a 4x4, chroma after the luma of another block,
 recon_top counts them ("taken beside the end of the block before"). The switch is the simulation's `+n_off`; synthesis has n always on.
 Block synthesis of recon_top right after the first correct picture: it stands at 2.215 ns of 2.25.
 
+**Two rules of n that nothing but a suite of their own reaches (`dec_host_mc_ahead`).**
+
+- *The chroma lane waits for the ending block too* (`tx_ch` looks at `o` while it ends; fault `nch`). Its words are held while a chroma block is added.
+  With a chroma block ending beside a luma block, only `o` tells. An inter block's chroma can wait there: two intra blocks stand in front of it, and
+  it may be predicted while the first of them runs. In the test clips the parser is too late for that. `+mc_ahead` stops reconstruction in 512 of 1024 clocks,
+  so the parser gets ahead, and holds the lane's words up to 3000 clocks for such an end.
+- *The next block waits for the bookkeeping* (`bk_ok` in `tx_open`; fault `nbk`). The mode-info writer is through long before a block nears its end.
+  `+mi_slow` keeps it busy 24 clocks longer.
+
+Both switches change clocks only, and are constant 0 in synthesis. The suite fails if either rule never held anything back alone.
+
 **The residual store's read enable (K60-283, `res_re`), for the integration.** That branch reads the store only when
 `p2_valid || (dir_ov && t_dir && !tx_none)`. What this batch changes about it:
 
