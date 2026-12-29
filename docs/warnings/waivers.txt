@@ -26,7 +26,7 @@ decoder  Synth 8-3332   ^Sequential element \(lr_units_reg_mux_sel_b_pos_0\) is 
 decoder  Synth 8-3917   ^design ref_fetch has port m_axi_(arburst\[0\] driven by constant 1|arburst\[1\] driven by constant 0|arcache\[[01]\] driven by constant 1|arcache\[[23]\] driven by constant 0|arsize\[0\] driven by constant 0|arsize\[[12]\] driven by constant 1|rready driven by constant 1)$   # the AXI constants ref_fetch.sv assigns: INCR, 64-byte beats, always ready
 decoder  Synth 8-3917   ^design (blk_syntax|recon_top)__\w+ has port (P|O\d+)\[\d+\] driven by constant [01]$   # nets synthesis named at its own partition borders; recon_top not identified, rests on the bit-exact card runs (README)
 decoder  Synth 8-3917   ^design mv_stack__\w+ has port cand_w\[[07]\] driven by constant 0$   # twice a 5-bit length: even, below 64
-decoder  Synth 8-3917   ^design blk_ctx__\w+ has port u_[wh]4\[5\] driven by constant 0$   # a transform side in 4-sample units is at most 16
+decoder  Synth 8-3917   ^design blk_ctx__\w+ has port [tu]_[wh]4\[5\] driven by constant 0$   # a transform side in 4-sample units is at most 16
 decoder  Synth 8-3917   ^design blk_ctx__\w+ has port [al]_msk2\[6\] driven by constant 0$   # synthesis' name for the sum in a_msk_c / l_msk_c (at most 15 + 16), not a mask bit: all 128 mask registers of the netlist have a live input
 
 # ---- decoder: performance and area advice, no fault possible (README, "Decoder: advice")
@@ -272,3 +272,4 @@ decoder  Synth 8-3936  '(a_)?o_reg\[y\]' and it is trimmed from '15' to '12' bit
 decoder  Synth 8-4767  RAM 'TL_in_reg' in registers.*rtl/ipred\.sv   # two entries (one an edge set), written from two places: flip-flops
 vendor   TIMING-16     sys_xdma_0_pcie4_ip.*/CORECLK .*udma_wrapper/dma_top/dma_pcie_req/dma_pcie_rq/   # inside AMD's XDMA; printed with values from before the final routing: the four named paths timed in the routed design have +2.707 to +2.933 ns, the clock pair +0.206 (report_timing, 2026-12-28)
 decoder  Synth 8-3936  'o_reg\[th\]' and it is trimmed from '7' to '6' bits.*rtl/recon_top\.sv   # read once, in res_row = 6'(th - 1 - dir_y): modulo 64 the top bit has no effect (64 -> 0 -> row 63)
+decoder  Synth 8-3917  ^design mc_filt__GBM0 has port O232\[[015679]\] driven by constant 0$   # u250-b36-f325a4e: a net Vivado names at its own partition border, NOT identified in the source (mc_filt.sv unchanged since batch 35). Accepted on evidence: gate b36 8 of 8 replays without a mismatch, card 165 of 165 clips bit-exact; README.md, 2026-12-29
