@@ -113,7 +113,9 @@ level it signals, with ten frame buffers and no delay of our own added. Clocks a
 - **k = 4 (`tools/head_start.py`) is close to the signalled case**, four picture intervals, and half of what the standard
   gives a stream that signals nothing (8.18).
 - **What this does not show:** these are the streams we have. The strict reading above (every legal frame in 15.152 ms,
-  5.0 M clocks at 330 MHz) is not met: the heaviest frame in the set took 8.65 M clocks.
+  5.0 M clocks at 330 MHz) is not met: the heaviest frame in
+  the set took 12.7 M clocks (PierSeaSide-aom-hi-sb64, 30 pictures a second), the heaviest at 60 pictures 9.8 M
+  (TimeLapse-svt-p8-crf35). The delay before the first picture absorbs them.
 
 ## What real 4K streams signal (measured, nine YouTube clips, 240 pictures each)
 
