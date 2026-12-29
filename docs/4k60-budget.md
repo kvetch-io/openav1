@@ -30,8 +30,11 @@
 >
 > Batch 36 against batch 35, frame by frame over the 165 streams: 2.9 % fewer clocks, first frames 8.0 % fewer. **13 frames in 12 streams
 > are still above 5.5 M clocks** (25 in 22 before), 12 of them first frames; the largest is 10.78 M (PierSeaSide-aom-hi-sb64, 30 pictures a
-> second), the largest at 60 pictures a second 8.40 M (TimeLapse-svt-p8-crf35). Four streams read 1.0 to 1.5 % more clocks than in batch 35, all
-> of it waiting for the filters' row store; whether that is the design or the scatter between two runs is open (K60-294).
+> second), the largest at 60 pictures a second 8.40 M (TimeLapse-svt-p8-crf35). **Corrected on 2026-12-29 (K60-294):** four
+> streams seemed 1.0 to 1.5 % slower than in batch 35. That was the measurement: between two tile rows of a frame the host read all counters, the filters caught
+> up in that pause, and the pause is not in `T_tile_busy`. All 165 streams were measured again with a host that does not pause: the 79 streams
+> with one tile row are the same, the 86 with several take 1.1 % more clocks (single streams up to 8 %, single small frames up to a third). Every figure in the table above and the 13 frames
+> are unchanged. Older figures of streams with several tile rows, batch 35 and the 2.9 % here among them, still have the pause in them.
 >
 > The UVG clips, 176 encodes of 60 pictures, batch 36 (`~/ctc/uvg-u250-b36-f325a4e`, all bit-exact): within 40 Mbit/s (168 encodes) 76 are late at 330 MHz
 > without a head start, 10 with one picture, none with two; the worst needs 219 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
