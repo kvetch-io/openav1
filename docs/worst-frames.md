@@ -8,7 +8,7 @@ measured; every gain is modelled until its "measured" line is filled in.
 
 1. The engine lever is built for batch 36: a base symbol right behind a range symbol, then literal bits at one a clock (below).
 2. One-clock base symbols: no. The timing piece closes at 2.61 ns, which would eat the margin for layout.
-3. The store of 32,768 x 16 bits: K60-287, its simulation is in (below), to be decided.
+3. The store of 32,768 x 16 bits: K60-287, simulated (below); not in batch 36 (2026-12-29).
 
 ## Head start
 
@@ -71,7 +71,13 @@ Cost: + 65 kbit in all, + 0.8 kNAND2 an engine, about + 0.44 mm2 by the memory s
 Modelled: EuroTruck-rt 0 6.42 -> 5.21 M, PierSeaSide-hi 0 12.85 -> 9.4 .. 9.8 M, PierSeaSide-hi 1 8.60 -> 7.54 M.
 Measured in simulation (2026-12-29, batch 34's image with `CQ_DEPTH=32768`, 31-bit words, so without the second words of large values): PierSeaSide-hi 0
 9,406,471 clocks, card 12,852,872 (-26.8 %; modelled 9.44 M). Reconstruction idles 1.61 M instead of 4.93 M; the engines' own clocks are the same (7,181,325).
+The same simulation with today's 16,384 words takes 12,852,872, the card's figure to the clock (37 of 37 counters within 15 %).
 In the frame's second tile row the store is still full on all four engines (32,161 or more held of 32,768), and the 512 block records on three.
+That simulation held 31-bit words: the 16-bit format, with its escape for larger values, is modelled and synthesised as a piece, not simulated.
+Not in batch 36: PierSeaSide is out of level and still far over 5.5 M with the store; EuroTruck-rt 0 is a first frame, which the head start covers.
+Reconstruction's own steps do little here, for it waits for the engines (replay of this frame's trace with today's store and its idle clocks as measured;
+12.82 M against 12.85 M measured): w -0.1 %, with n -0.4 %, with b -0.8 %, with f -1.8 %, with t -1.4 %, with t and T -6.3 %. With the larger store: not replayed.
+The rows from f on are slightly too good: this replay cut the edge filter's phase to a third, measured it halves (corrected in fdb9bde, not rerun here).
 
 ## The frames that reconstruction sets
 
@@ -85,14 +91,18 @@ FoodMarket2-rt, Crosswalk-hi. (Since measured by K60-274: w + n + b gives Boxing
 `tile_syntax` alone on the six tiles, every block record equal to the model's; own clocks. The base with batch 35's RTL is the profile of batch 34 to
 the clock (FoodMarket2-aom-ra-1t 31: 5,716,057). `+range_slow +lit_slow` gives the base's clocks on this RTL.
 
-| tile | before | both steps | measured | model |
-|---|---:|---:|---:|---:|
-| TimeLapse-svt 0 | 9,805,002 | 8,327,435 | x0.849 | x0.846 |
-| TimeLapse-svt 17 | 6,205,891 | 5,465,986 | x0.881 | x0.879 |
-| DOTA2-svt-scm 0 | 7,363,946 | 6,245,978 | x0.848 | x0.844 |
-| FoodMarket2-svt 33 | 6,423,737 | 5,227,810 | x0.814 | x0.815 |
-| FoodMarket2-aom-ra-1t 31 | 5,716,057 | 5,082,367 | x0.889 | x0.883 |
-| BoxingPractice-svt 0 | 6,793,256 | 5,920,116 | x0.872 | x0.868 |
+| tile | before | step 1 alone | both steps | measured | model |
+|---|---:|---:|---:|---:|---:|
+| TimeLapse-svt 0 | 9,805,002 | 9,367,932 (x0.955) | 8,327,435 | x0.849 | x0.846 |
+| TimeLapse-svt 17 | 6,205,891 | 6,061,566 (x0.977) | 5,465,986 | x0.881 | x0.879 |
+| DOTA2-svt-scm 0 | 7,363,946 | 7,010,031 (x0.952) | 6,245,978 | x0.848 | x0.844 |
+| FoodMarket2-svt 33 | 6,423,737 | 6,055,334 (x0.943) | 5,227,810 | x0.814 | x0.815 |
+| FoodMarket2-aom-ra-1t 31 | 5,716,057 | 5,549,419 (x0.971) | 5,082,367 | x0.889 | x0.883 |
+| BoxingPractice-svt 0 | 6,793,256 | 6,535,966 (x0.962) | 5,920,116 | x0.872 | x0.868 |
+
+**The whole frame** (`dec_host` in the configuration of the card image u250-b34-7ef2451, this RTL merged onto batch 35, 717674e): TimeLapse-svt 17 decodes
+bit-exact in 5,450,994 clocks (tile busy; 5,458,171 with the clocks around the tile), card with batch 34 6,188,741 (6,268,025): x0.881. That is 0.9 % (0.8 %)
+under 5.5 M. The engine's own clocks are 5,447,215 of them, 99.9 %: nothing but the engine sets this frame.
 
 The first bit behind an ordinary symbol still waits for that symbol's second stage: a run of n bits takes n + 1 clocks, not n (`sign` 1.12 clocks a symbol).
 
