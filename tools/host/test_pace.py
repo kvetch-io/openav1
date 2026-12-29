@@ -13,9 +13,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[1] / "tb"), str(HERE)]
 import host_regs as HR     # noqa: E402
+import obu_parser          # noqa: E402
 import decode              # noqa: E402
 import pace                # noqa: E402
 
+TWO_ROWS = HERE.parents[1] / "streams" / "synth2" / "big_sb128_tiles_8bit.ivf"      # two by two tiles, superblocks of 128
 STREAM = HERE.parents[1] / "streams" / "inter" / "inter2a_8bit.ivf"
 # a frame of two tile rows on four engines: own clocks and lateness after each row (cumulative), late_r after each
 ROWS = [dict(own=(700, 900, 100, 0), late=(5, 60, 0, 0), late_r=50, tile=1200),
@@ -58,7 +60,7 @@ def run(has, tmp):
             for fi in range(2):
                 for r, row in enumerate(ROWS):
                     regs.row = row
-                    self.perf_note(f"{name} frame {fi} tile row {r}", 10, 0.0)
+                    self.perf_note(f"{name} frame {fi} tile row {r}", 10, 0.0, last=r == len(ROWS) - 1)
                 yield fi, d.tiles[d.frames[fi][0]][0], None, {}
     decode.HostDecoder = Host
     p, r = tmp / f"perf{has}.csv", tmp / f"recon{has}.csv"
@@ -69,6 +71,53 @@ def run(has, tmp):
         except SystemExit as e: assert not e.code, e.code
     assert {a for a, _ in regs.writes} == {HR.R_PERF_SEL}
     return out.getvalue(), list(csv.DictReader(open(r))), r
+
+
+def rows_of_a_clip():
+    """decode_frames_inter on frames of several tile rows with the counters on. Between a row's end and the next START_TILE the
+    filter chain catches up, so the pause must be short (K60-294): the host reads the engines' own clocks and PERF_SYN / PERF_REC
+    there, no other counter, and has the next row's registers ready."""
+    import test_recover as TR
+    log, frames = [], [0]
+
+    class Card(TR.Regs):
+        sel = 0
+
+        def tile(self, reg): pass
+
+        def wr(self, a, v):
+            super().wr(a, v); log.append(("w", a, v))
+            if a == HR.R_PERF_SEL: self.sel = v
+
+        def rd(self, a):
+            log.append(("r", a, self.sel))
+            if a == HR.R_CFG: return 0x840A0A23                  # four engines, sb128
+            return (HR.PACE_ID << 16 | 4 if self.sel == 96 else self.sel) if a == HR.R_PERF_VAL else super().rd(a)
+
+    class Host(HR.HostDecoder):
+        def tile_row_seq(self, *a, **k):
+            log.append(("pack",)); return super().tile_row_seq(*a, **k)
+    d = obu_parser.Decoder()
+    d.feed_ivf(TWO_ROWS.read_bytes())
+    h = Host(Card(), poll_timeout=0.05); h.identify(); h.perf_tiles, h.perf_recon = [], True
+    pauses = most = 0
+    for fi, _, _, _ in h.decode_frames_inter(d, (0, 1 << 28, None, lambda a, b: None), pool=12, want_planes=False):
+        own = {96, 104, 105, 106, 107}
+        starts = [i for i, x in enumerate(log) if x == ("w", HR.R_START, HR.START_TILE)]
+        for a, b in zip(starts, starts[1:]):
+            part = log[a:b]
+            sels = {x[2] for x in part if x[:2] == ("w", HR.R_PERF_SEL)}
+            n = sum(x[1] in (HR.R_PERF_SEL, HR.R_PERF_VAL, HR.R_PERF_SYN, HR.R_PERF_REC) for x in part if x[0] != "pack")
+            assert sels <= own and {104, 105, 106, 107} <= sels, f"counters read between two tile rows of frame {fi}: {sorted(sels)}"
+            assert ("pack",) not in part, f"frame {fi}: a tile row's registers worked out between two rows"
+            pauses += 1; most = max(most, n)
+        assert {x[2] for x in log[starts[-1]:] if x[:2] == ("w", HR.R_PERF_SEL)} >= {59, 97, 104}, "the frame's last reading is not whole"
+        recs = h.perf_tiles[-len(starts):]
+        assert [r["gap_s"] is None for r in recs] == [True] + [False] * (len(starts) - 1), recs
+        assert "T_tile_busy" in recs[-1]["recon"] and HR.pace_frame([r["recon"] for r in recs])["P_engines"] == 107
+        frames[0] += 1; log.clear()
+    assert pauses >= 2 and most <= 22, (pauses, most)
+    return frames[0], pauses, most
 
 
 def main():
@@ -88,7 +137,8 @@ def main():
         assert {k: v for k, v in rows[0].items() if not k.startswith("P_")} == orows[0]      # nothing else moved
         try: pace.read(str(opath)); raise AssertionError("pace.py took a file without the counters")
         except SystemExit as e: assert "no pace counters" in str(e)
-    print("OK: {host_pace: decode.py with and without the pace counters}")
+    f, p, m = rows_of_a_clip()
+    print(f"OK: {{host_pace: decode.py with and without the pace counters; {p} pauses between tile rows in {f} frames, at most {m} counter accesses in one}}")
 
 
 if __name__ == "__main__":
