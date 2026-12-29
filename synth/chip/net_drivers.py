@@ -3,10 +3,12 @@
 
   net_drivers.py check <netlist> <liberty>...                          ends with 1 and names the nets if there is one
   net_drivers.py restore <yosys netlist> <netlist> <out> <liberty>...  writes <netlist> with the missing drivers put back, then checks it
+  net_drivers.py test                                                  its own cases
 
 OpenROAD flattens the hierarchy when it links yosys' netlist and writes the result back. Two kinds of driver are lost on the way: a
 constant becomes a net `zero_` or `one_` that nothing drives, and a sub-block's output port that is a constant or one of the block's own
-inputs (`assign row_t[0] = half`) leaves the net outside without a driver. OpenSTA takes such a net for one that never switches: every
+inputs (`assign row_t[0] = half`) leaves the net outside without a driver; so does such an output of the top itself (K60-297), whose reader is outside: every
+output port of the top counts as a load. OpenSTA takes such a net for one that never switches: every
 path through it is missing from the reports. bin/chip_synth.sh runs `restore` between the repair and the timing. Each lost net is
 followed through yosys' hierarchy to its source and gets an `assign` to that, or a tie cell for a constant (OpenSTA never ends its
 link_design on an `assign zero_ = 1'b0`); one that cannot be followed is an error."""
@@ -67,6 +69,8 @@ def undriven(netlist, outputs):
                 driven.update(bits)
             if m[2] is not None:
                 bus[n] = bits[1:]
+            if m[1] == 'output':        # what reads a port of the top is outside
+                used.update((b, ('port', n, '')) for b in bits[m[2] is not None:] if b not in used)
             continue
         if s.startswith('assign '):
             a, b = s[7:].split(' = '); driven.update(names(a)); used.update((n, ('assign', a, '')) for n in names(b) if n not in used); continue
@@ -86,6 +90,9 @@ def undriven(netlist, outputs):
                 for n in names(part):
                     if n not in used:
                         used[n] = (cell, inst.strip().lstrip('\\'), pin)
+    for n, bits in bus.items():        # a bus driven whole
+        if n in driven:
+            driven.update(bits)
     if modules != 1:
         sys.exit(f'net_drivers: {netlist} has {modules} modules, a flat one is expected')
     if any(not re.match(r'(FILLCELL|TAPCELL|ANTENNA)', c) for c in unknown):
@@ -236,7 +243,84 @@ def restore(yosys, netlist, out, outputs):
     check(out, outputs)
 
 
+def test():
+    """a small design as yosys writes it and as OpenROAD writes it back; every kind of lost driver, and nets that are in order"""
+    import contextlib
+    import io
+    import os
+    import tempfile
+    lib = 'cell (BUF_X1) {\n pin (A) {\n direction : input;\n }\n pin (Z) {\n direction : output;\n }\n}\n' + ''.join(f'cell ({c}) {{\n pin (Z) {{\n direction : output;\n }}\n}}\n' for c in ('LOGIC0_X1', 'LOGIC1_X1'))
+    ys = '''module sub(i, k, t);
+  input i;
+  wire i;
+  output k;
+  wire k;
+  output t;
+  wire t;
+  assign k = 1'h1;
+  assign t = i;
+endmodule
+module top(a, ready, bus, thru, y, z);
+  input a;
+  wire a;
+  output ready;
+  wire ready;
+  output [2:0] bus;
+  wire [2:0] bus;
+  output thru;
+  wire thru;
+  output y;
+  wire y;
+  output z;
+  wire z;
+  wire k;
+  wire t;
+  assign ready = 1'h1;
+  assign bus[2:1] = 2'h2;
+  assign thru = a;
+  BUF_X1 _0_ (
+    .A(a),
+    .Z(bus[0])
+  );
+  BUF_X1 _1_ (
+    .A(k),
+    .Z(y)
+  );
+  BUF_X1 _2_ (
+    .A(t),
+    .Z(z)
+  );
+  sub u (
+    .i(a),
+    .k(k),
+    .t(t)
+  );
+endmodule
+'''
+    head = 'module top (a,\n    ready,\n    bus,\n    thru,\n    y,\n    z);\n input a;\n output ready;\n output [2:0] bus;\n output thru;\n output y;\n output z;\n\n'
+    cells = ' BUF_X1 _0_ (.A(a),\n    .Z(bus[0]));\n BUF_X1 _1_ (.A(k),\n    .Z(y));\n BUF_X1 _2_ (.A(t),\n    .Z(z));\n'
+    lost = {'ready': 1, 'bus[1]': 0, 'bus[2]': 1, 'thru': 'a', 'k': 1, 't': 'a'}; bad = 0
+    with tempfile.TemporaryDirectory() as w:
+        f = lambda n: os.path.join(w, n)
+        for n, text in (('l.lib', lib), ('y.v', ys), ('n.v', head + cells + 'endmodule\n'), ('whole.v', head + cells.replace('.Z(bus[0])', '.Z(q)') + ' assign bus = {q, q, q};\nendmodule\n')):
+            open(f(n), 'w').write(text)
+        out = liberty_outputs([f('l.lib')])
+        def ok(what, right):
+            nonlocal bad
+            bad += not right; print('ok   ' if right else 'BAD  ', what)
+        ok('every lost driver is seen, those of the top\'s ports too', set(undriven(f('n.v'), out)[0]) == set(lost))
+        ok('a port driven as a whole bus is not one', not any(n.startswith('bus') for n in undriven(f('whole.v'), out)[0]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            restore(f('y.v'), f('n.v'), f('o.v'), out)
+        o = open(f('o.v')).read()
+        for n, v in lost.items():
+            ok(f'{n} = {v}', f' assign {n} = {v};' in o if isinstance(v, str) else re.search(rf'LOGIC{v}_X1 restored_tie_\d+ \(\.Z\({re.escape(n)}\)\);', o) is not None)
+    return bad
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['test']:
+        sys.exit(bool(test()))
     if len(sys.argv) > 3 and sys.argv[1] == 'check':
         check(sys.argv[2], liberty_outputs(sys.argv[3:]))
     elif len(sys.argv) > 5 and sys.argv[1] == 'restore':

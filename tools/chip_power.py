@@ -171,10 +171,10 @@ def sh(cmd, log=None, **kw):
         sys.exit(f"chip_power: rc {p.returncode}: {' '.join(map(str, cmd))[:300]}" + (f"\n{open(log).read()[-1500:]}" if log else ''))
 
 
-def mem_models(tsv, counters=True, through=()):
+def mem_models(tsv, counters=True):
     """behavioural models of the memory macros (chip_mems.cc's pins): a synchronous read gives the old content, zero at the start.
-    counters: a line a port for the census, how often it was accessed (they need pow_top). through: (macro, read port) that gives what is written in
-    the same clock (an array the RTL reads without a clock from a registered address, or a bypass beside the read: yosys takes both into the port)"""
+    counters: a line a port for the census, how often it was accessed (they need pow_top).
+    Nothing else is in a macro: chip_mems.cc builds write-through and resets around it (K60-288)"""
     s = ''
     for line in open(tsv).read().splitlines()[1:]:
         f = line.split('\t')
@@ -204,11 +204,10 @@ def mem_models(tsv, counters=True, through=()):
                     wr += f"        if (|{e}) m[{aa}] = (m[{aa}] & ~{e}) | ({d} & {e});\n"
                 j += 1
         # the reads take their word first (Q <= m[..] in the same block, before the writes)
-        rds = re.findall(r'^    always @\(posedge R(\d+)_CLK\) (.*\n)', body, re.M); body = re.sub(r'^    always @.*\n', '', body, flags=re.M)
-        rd, rd_new = (''.join('        ' + x for n, x in rds if ((f[1], int(n)) in through) == t) for t in (False, True))
+        rd = ''.join('        ' + x for x in re.findall(r'^    always @\(posedge R\d+_CLK\) (.*\n)', body, re.M)); body = re.sub(r'^    always @.*\n', '', body, flags=re.M)
         if ' assign ' in body:
             sys.exit(f'chip_power: {f[1]}: an asynchronous read')
-        clk = 'W0' if j else 'R0'; body += f'    always @(posedge {clk}_CLK) begin\n{rd}{wr}{rd_new}    end\n'
+        clk = 'W0' if j else 'R0'; body += f'    always @(posedge {clk}_CLK) begin\n{rd}{wr}    end\n'
         mon = '' if not counters else ''.join(f"    longint r{x}b = 0, r{x}i = 0; always @(posedge R{x}_CLK) if (pow_top.cnt_on && R{x}_EN) if (pow_top.idle16) r{x}i <= r{x}i + 1; else r{x}b <= r{x}b + 1;\n"
                       f"    final $fdisplay(pow_top.fd, \"M {f[1]} R{x} %0d %0d\", r{x}b, r{x}i);\n" for x in range(i) if f'R{x}_CLK' in ' '.join(pl)) + ''.join(
                       f"    longint w{x}b = 0, w{x}i = 0; always @(posedge W{x}_CLK) if (pow_top.cnt_on && |W{x}_EN) if (pow_top.idle16) w{x}i <= w{x}i + 1; else w{x}b <= w{x}b + 1;\n"

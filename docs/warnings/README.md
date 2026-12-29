@@ -353,3 +353,9 @@ Lint of the image and of the defaults against batch 34's records, and of the mer
 - `tile_engines` `hdr`: it reads `sb128` alone, the engines have a header each (`hdr_c`).
 
 With `REG_COPIES=1` (by hand) 20 more: the ports of `dec_top` that `dec_host` ties, and the fields a copy leaves out. `reg_read_prove` checks the same on the elaborated design.
+
+## Batch 36's image (u250-b36-f325a4e, 2026-12-29)
+
+Seven warnings were open, all Synth 8-3917 (a port driven by a constant). `blk_ctx` `t_w4[5]`: a transform's width in 4-sample units is at most 16, so
+the top bit of the 6 is always 0; the waiver for `u_w4` now names `t_w4` too. `mc_filt__GBM0` `O232`, six bits: a net Vivado named at the border of its own
+partition, **not identified**. It is waived on evidence and for this name only: gate b36, 8 of 8 replays without a mismatch, and 165 of 165 streams bit-exact on the card.
