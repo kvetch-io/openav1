@@ -168,6 +168,7 @@ run perf_names         bash -c 'python3 tools/check_perf_names.py && echo "OK: {
 # the loop-restoration record queues of the tile engines never overflow: a proof on the RTL text, and a stress bench (K60-242)
 run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
 run ring_rules         bash -c 'python3 tb/formal/ring_rules.py build/ring_rules'   # why one port is enough for the ring of the final picture: dec_top's row counters, proved for any time (K60-265)
+run strip_slots bash -c 'python3 tb/formal/strip_slots.py build/strip_slots'   # the final picture by slots of a superblock column: no slot lost, no strip early, no standstill, any order (K60-266)
 run fi_near_end        python3 tb/formal/fi_near_end.py   # why a term of ipred's near_end for filter-intra changes nothing (K60-274, fault nearlyfi)
 # the intra predictor vs tb/intra_model.py: every mode, size, angle, 8/10 bit, edge filter / upsampling, groups placed in
 # the run of 16 samples, each block held to the R_IP_W rule of tools/recon_candidates/ip/built_ip<lanes>.json (K60-172;
@@ -292,6 +293,8 @@ run frame_state_w_unit    FSW_SEED=1 python tb/runner.py frame_state_w          
 run frame_state_w_unit128 SB128=1 FSW_SEED=2 python tb/runner.py frame_state_w
 run pic_flush_unit     PF_N=300 PF_RESETS=800 TS_BUILD_TAG=n1 python tb/runner.py pic_flush test_pic_flush   # every byte of random pictures, slow memories, error answers, soft resets (K60-263)
 run pic_flush_8bit     PF_PK10=0 PF_SB128=1 PF_N=150 PF_RESETS=300 TS_BUILD_TAG=n2 python tb/runner.py pic_flush test_pic_flush   # the build without packed pictures, 128-line rows
+run pic_flush_strip    PF_STRIP=512 PF_SB128=1 PF_N=150 PF_RESETS=300 TS_BUILD_TAG=n3 python tb/runner.py pic_flush test_pic_flush   # strips of 512 columns: every edge, every width of a last strip, every read in its order (K60-266)
+run pic_flush_faults   bin/strip_faults.sh build/strip_faults
 # the tiles' bytes from DRAM (K60-121, docs/tile-bytes.md; not in the decoder yet): every byte, every read, errors, resets, the buffer given back
 run tile_fetch_unit    OK_NEED=corners:500,bytes:180000,writes_refused:8000,bus_errors:120,starts_owed:200,resets:30,junked:250,powers:23,emptied:24,alone:8,dead:8,queue:1,long_bytes:1000000 TF_LONG=1 TS_BUILD_TAG=n1 python tb/runner.py tile_fetch test_tile_fetch
 run tile_fetch_4lanes  OK_NEED=corners:500,bytes:120000,bus_errors:80,powers:23,emptied:12,alone:4,dead:4,queue:1 TF_NL=4 TF_BUFW=64 TF_SEED=2 TS_BUILD_TAG=n2 python tb/runner.py tile_fetch test_tile_fetch

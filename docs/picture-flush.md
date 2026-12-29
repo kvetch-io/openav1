@@ -135,14 +135,24 @@ needs 2.31 with the decoder's parameters (537943f) and is not changed here. The 
 - **A row is done** when the last burst's answer is in. The next row starts without waiting for it; two rows at most are open.
 - **An error answer** sets `dma_err` until the next frame start. The row is still written and counted.
 
-## Strips later
+## Strips (`STRIP`, K60-266)
 
-A strip of superblock columns is another first pair, count and address in the walker's entries. Packed pictures also need samples skipped
-in a line's first pair, since a beat begins at a multiple of 51. Neither is built. See `docs/column-flush.md`.
+With `STRIP` = N a row leaves in strips of N luma columns, from left to right, each with all its planes. 0 is the walk by whole rows. Why: the ring behind the
+filters can then be shorter than a row (docs/column-chain.md, section 10).
+
+- **No beat is cut.** In every plane a strip ends behind its last beat that lies whole in the strip's samples; the last strip takes what is left. 8- and 16-bit beats end with
+  the strip. A packed beat holds 51 samples: at 512 columns a strip has 10 luma and 5 chroma beats a line, and 2 samples more stay behind at every edge (16 at the last edge of a
+  4096-wide picture). At 256 it has 5 luma beats and 2 or 3 chroma beats, and up to 50 samples stay.
+- So **every byte is written once**, and a strip reads nothing right of its edge.
+- A packed strip begins inside a pair. The packer drops the samples of that pair which the strip before has written: the shifter that puts a pair behind the samples held starts
+  seven samples lower, and one 2:1 choice sets its amount. No second shifter.
+- A strip costs 6 clocks in the walker, hidden by its queues, and at most one pair a line in the reader.
+- A row is done with the answer to its **last** strip's last burst. `busy`, `pending`, `done` and the soft reset mean what they meant.
 
 ## Tests
 
 - `tb/test_pic_flush.py`: every byte of random pictures, six memories, refused reads, error answers, soft resets at any clock.
-  Suites `pic_flush_unit` and `pic_flush_8bit`.
+  Suites `pic_flush_unit` and `pic_flush_8bit`. With `PF_STRIP`: every width of a last strip in every format, every edge up to 4096, and every read in its order.
+- `bin/strip_faults.sh`: four planted faults (`+pf_fault=1..4`), each found by its check.
 - `dec_host_quit`: a reset at every clock, now on this module's parts. `dec_host_picberr`: a picture write answered with an error, seen in ERR bit 7.
 - `dec_host_flushslow` and `dec_host_flushslow_pk10`: DRAM that is slow to take writes, and `fb2` refusing reads; the suite fails if either did not really happen.
