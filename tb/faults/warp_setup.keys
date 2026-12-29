@@ -1,0 +1,12 @@
+# the state, the product's wait clock, and the two steps that finish beside the next state (p1_go tells the local way into W_SH0 from the global one),
+# and done (after a reset the parameters may be anything, but done is low)
+key st pw p1_go dv_go see_done
+inv (bvule |st| #b11000)
+inv (=> |dv_go| (and (= |st| #b00100) (not |pw|)))
+inv (=> |p1_go| (and (= |st| #b10011) (not |pw|)))
+inv (=> |see_done| (and (= |st| #b00000) (not |pw|)))
+inv (=> |pw| (and (not (= |st| #b00000)) (not (= |st| #b00011)) (not (= |st| #b10000)) (not (= |st| #b10001)) (not (= |st| #b10010)) (not (= |st| #b10011)) (not (= |st| #b10101)) (not (= |st| #b10111)) (not (= |st| #b11000))))
+# q[2] is 65536 +- 8192 from the clock it is written (W_Q3's wait clock, or the start of a global block) until the shear's divisor is taken from it, so
+# that divisor's floor log2 is 15 or 16 in W_SH0. (q as one vector of eight words: --map-mem 8)
+inv (=> (or (and (= |st| #b01101) |pw|) (and (bvuge |st| #b01110) (bvule |st| #b10011))) (and (bvuge ((_ extract 71 48) |q[0]|) #x00e000) (bvule ((_ extract 71 48) |q[0]|) #x012000)))
+inv (=> (= |st| #b10011) (or (= |sh_n| #b001111) (= |sh_n| #b010000)))
