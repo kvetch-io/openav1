@@ -846,10 +846,20 @@ def own_clocks(dut):
 
 
 async def watch_blocks(dut, tile_of, seen):
+    """The block records at each block's end (compared with the model by the caller), and that the wires carry the same: blk_half's two clocks."""
+    hi, sent, ended, bh = None, 0, 0, len(dut.blk_half)
     while True:
         await RisingEdge(dut.clk)
         await ReadOnly()
+        if hi is not None:
+            rec = int(dut.blk_rec.value); low = len(dut.blk_rec) - bh
+            wire = hi << low | int(dut.blk_half.value) & (1 << low) - 1
+            assert wire == rec, f"block record {sent}: on the wires {wire:x}, in the engine {rec:x}"
+            sent += 1
+        hi = int(dut.blk_half.value) if int(dut.blk_info.value) else None
         if int(dut.blk_done.value):
+            ended += 1
+            assert sent == ended, f"{ended} blocks have ended, {sent} records have been on the wires"
             seen.append((tile_of(), int(dut.blk_rec.value)))
 
 
