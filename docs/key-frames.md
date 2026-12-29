@@ -572,6 +572,10 @@ Block synthesis of recon_top right after the first correct picture: it stands at
 
 Both switches change clocks only, and are constant 0 in synthesis. The suite fails if either rule never held anything back alone.
 
+A third fault, `nearlyfi`, survives because it changes nothing: it drops `fe_v && fe_b` from filter-intra's `near_end`. A filter-intra block's clocks
+depend on its size alone, and a replay of its counters for the 12 sizes up to 16 wide gives the same `near_end` with and without the term. Should
+that timing change, the assertion "near_end comes more than 3 clocks before done" watches it.
+
 **The residual store's read enable (K60-283, `res_re`), for the integration.** That branch reads the store only when
 `p2_valid || (dir_ov && t_dir && !tx_none)`. What this batch changes about it:
 
