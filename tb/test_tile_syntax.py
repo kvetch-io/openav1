@@ -120,7 +120,7 @@ BLK_FIELDS = [
     ("is_inter", 1), ("intrabc", 1), ("mv_row", 18), ("mv_col", 18),
     ("skip_mode", 1), ("ref0", 4), ("ref1", 4), ("mv1_row", 18), ("mv1_col", 18), ("motion_mode", 2), ("compound_type", 3),
     ("interintra", 1), ("interintra_mode", 2), ("wedge_interintra", 1), ("wedge_index", 4), ("wedge_sign", 1), ("mask_type", 1),
-    ("comp_group_idx", 1), ("compound_idx", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1), ("sh", 408)]
+    ("comp_group_idx", 1), ("compound_idx", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1), ("sh", 462)]
 TX_FIELDS = [("plane", 2), ("x", PXW), ("y", PXW), ("txsz", 5), ("txtype", 4), ("skip", 1), ("lossless", 1), ("nnz", 11)]
 LR_FIELDS = [("plane", 2), ("unit_row", SBW), ("unit_col", SBW), ("lr_type", 2), ("wiener", 42), ("sgr_set", 4), ("xqd", 16)]
 
@@ -131,7 +131,7 @@ def blk_views(d):
     unit motion, OBMC neighbours, warp sums. Which one holds data follows from the record (see syn_pkg)."""
     sh, w = d["sh"], 8 * PW
     m = (1 << w) - 1
-    d.update(col_y=(sh >> 2 * w) & m, col_u=(sh >> w) & m, col_v=sh & m, cmv=sh & ((1 << 304) - 1), obmc=sh,
+    d.update(col_v=(sh >> 2 * w) & m, col_u=(sh >> w) & m, col_y=sh & m, cmv=sh & ((1 << 304) - 1), obmc=sh,
              ls=sh & ((1 << 224) - 1))
     return d
 
@@ -163,14 +163,14 @@ def pack_ls(ls):
 
 
 def pack_obmc(ob):
-    """blk_rec_t.obmc from the model's obmc_neighbours: above entries 0..3, left 4..7, entry k at [51k +: 51]."""
+    """blk_rec_t.obmc from the model's obmc_neighbours, in pairs: above k at [120k +: 51], left k at [120k + 51 +: 51]."""
     v = 0
     if ob:
-        for base, lst in ((0, ob["above"]), (4, ob["left"])):
+        for base, lst in ((0, ob["above"]), (1, ob["left"])):
             for k, e in enumerate(lst):
                 w = 1 | (e["off"] << 1) | (e["step4"] << 6) | (e["ref"] << 11) | ((e["mv"][0] & 0xFFFF) << 15) \
                     | ((e["mv"][1] & 0xFFFF) << 31) | (e["interp"][0] << 47) | (e["interp"][1] << 49)
-                v |= w << (51 * (base + k))
+                v |= w << (120 * k + 51 * base)
     return v
 
 
@@ -764,7 +764,7 @@ class LrWire:
 
 async def read_rows(dut):
     """Every row of a working CDF store through the read-back port (dec_top's lane rb_sel, or tile_syntax's rb_tile), a group
-    asked for every clock, each on rb_data (tile_syntax: blk_half's lower 64 bits) two clocks after its request."""
+    asked for every clock, each on rb_data (tile_syntax: rec_w's lower 64 bits) two clocks after its request."""
     asks = [(i, g) for i in range(M.ROWS) for g, _ in M.row_groups(i, 0)]
     got = [[] for _ in range(M.ROWS)]
     await RisingEdge(dut.clk)
@@ -775,7 +775,7 @@ async def read_rows(dut):
             dut.rb_addr.value, dut.rb_grp.value = M.RTL_ROW[asks[n][0]], asks[n][1]
         await ReadOnly()
         if n >= 2:
-            got[asks[n - 2][0]].append(int(dut.rb_data.value) if hasattr(dut, "rb_data") else int(dut.blk_half.value) & (1 << 64) - 1)
+            got[asks[n - 2][0]].append(int(dut.rb_data.value) if hasattr(dut, "rb_data") else int(dut.rec_w.value) & (1 << 64) - 1)
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
     return [M.row_of_groups(i, g) for i, g in enumerate(got)]
@@ -836,8 +836,8 @@ def as_raw(kind, bits):
         r = unpack(BLK_FIELDS, bits)
         if not r["cdef_valid"]:
             r["cdef_idx"] = 0
-        if not r["is_inter"] and not r["intrabc"]:                   # sh = {col_y, col_u, col_v}, colour k at [PW k +: PW]
-            for at, n in ((16 * PW, r["pal_y"]), (8 * PW, r["pal_uv"]), (0, r["pal_uv"])):
+        if not r["is_inter"] and not r["intrabc"]:                   # sh = {col_v, col_u, col_y}, colour k at [PW k +: PW]
+            for at, n in ((0, r["pal_y"]), (8 * PW, r["pal_uv"]), (16 * PW, r["pal_uv"])):
                 r["sh"] &= ~(((1 << 8 * PW) - (1 << PW * n)) << at)
         return tuple(sorted(r.items()))
     return bits
@@ -847,18 +847,49 @@ def own_clocks(dut):
     return sum(int(dut.prof_clk[i].value) for i in range(3, len(PROF_CLK)) if i != 9)     # as tile_syntax's p_own: no wait, no tile start or end
 
 
+# how a record travels (syn_pkg brec_*): with blk_info its event part and main word, then the extension words
+REC_E = [("qidx", 8), ("delta_lf", 28), ("c", MIW), ("bsize", 5)]
+REC_M = [("xn", 3), ("r", MIW), ("skip", 1), ("seg", 3), ("has_chroma", 1), ("is_inter", 1), ("intrabc", 1), ("ymode", 5), ("cdef_valid", 1), ("cdef_idx", 3), ("cdef_units", 4)]
+REC_P = [("mv_row", 18), ("mv_col", 18), ("mv1_row", 18), ("mv1_col", 18), ("ref0", 4), ("ref1", 4), ("motion_mode", 2), ("compound_type", 3), ("interintra", 1),
+         ("interintra_mode", 2), ("wedge_interintra", 1), ("wedge_index", 4), ("wedge_sign", 1), ("mask_type", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1)]
+REC_I = [("unused", 66), ("uvmode", 4), ("angle_y", 3), ("angle_uv", 3), ("cfl_u", 6), ("cfl_v", 6), ("use_fi", 1), ("fi_mode", 3), ("pal_y", 4), ("pal_uv", 4)]
+REC_X = 120
+
+
+def rec_pieces(bits):
+    """What the wires must carry for a block record: the value beside blk_info, and the extension words."""
+    d = unpack(BLK_FIELDS, bits); sh = d["sh"]
+    inter, n = d["is_inter"] and not d["intrabc"], 0
+    if inter and d["motion_mode"] == 1:
+        n = max([k + 1 for k in range(4) if sh >> REC_X * k & 1 or sh >> REC_X * k + 51 & 1], default=0)
+    elif inter and d["motion_mode"] == 2:
+        n = 2
+    elif inter:
+        n = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3}[max([k + 1 for k in range(4) if sh >> 76 * k & 15], default=0)]
+    elif not d["intrabc"]:
+        n = 2 if d["pal_uv"] else 1 if d["pal_y"] else 0
+    d.update(xn=n, unused=0)
+    first = pack(REC_E + REC_M + (REC_P if d["is_inter"] or d["intrabc"] else REC_I), {k: v for k, v in d.items() if k in REC_NAMES})
+    return first, [sh >> REC_X * k & (1 << REC_X) - 1 for k in range(n)]
+
+
+REC_NAMES = {k for k, _ in REC_E + REC_M + REC_P + REC_I}
+
+
 async def watch_blocks(dut, tile_of, seen):
-    """The block records at each block's end (compared with the model by the caller), and that the wires carry the same: blk_half's two clocks."""
-    hi, sent, ended, bh = None, 0, 0, len(dut.blk_half)
+    """The block records at each block's end (compared with the model by the caller), and that the wires carry the same."""
+    words, sent, ended = [], 0, 0
     while True:
         await RisingEdge(dut.clk)
         await ReadOnly()
-        if hi is not None:
-            rec = int(dut.blk_rec.value); low = len(dut.blk_rec) - bh
-            wire = hi << low | int(dut.blk_half.value) & (1 << low) - 1
-            assert wire == rec, f"block record {sent}: on the wires {wire:x}, in the engine {rec:x}"
+        if words:
+            w, got = words.pop(0), int(dut.rec_w.value) & (1 << REC_X) - 1
+            assert got == w, f"block record {sent - 1}: extension word on the wires {got:x}, in the engine {w:x}"
+        if int(dut.blk_info.value):
+            assert not words, f"block record {sent} before the last word of the one ahead"
+            first, words = rec_pieces(int(dut.blk_rec.value))
+            assert int(dut.rec_w.value) == first, f"block record {sent}: on the wires {int(dut.rec_w.value):x}, in the engine {first:x}"
             sent += 1
-        hi = int(dut.blk_half.value) if int(dut.blk_info.value) else None
         if int(dut.blk_done.value):
             ended += 1
             assert sent == ended, f"{ended} blocks have ended, {sent} records have been on the wires"

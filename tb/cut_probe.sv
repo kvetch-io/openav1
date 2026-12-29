@@ -90,7 +90,7 @@ endmodule
 `ifdef CUT_PROBE_HOST
 `define WP(I, N, E, S) bind tile_engines wire_probe #(.W($bits(S)), .NAME(N)) I (.clk, .rst, .busy(e_busy[E]), .d(S));
 `define WPE(I, E) \
-    `WP(I``_blk, "blk_half", E, e_blk_half[E]) `WP(I``_tx, "tx_rec", E, e_tx_rec[E]) `WP(I``_lr, "lr_d", E, e_lr_d[E]) \
+    `WP(I``_blk, "rec_w", E, e_rec_w[E]) `WP(I``_tx, "tx_rec", E, e_tx_rec[E]) `WP(I``_lr, "lr_d", E, e_lr_d[E]) \
     `WP(I``_cq, "cq_data", E, e_cq_data[E]) `WP(I``_sbr, "sb_r", E, e_sb_r[E]) `WP(I``_sbc, "sb_c", E, e_sb_c[E]) `WP(I``_pm, "pm_idx", E, e_pm_idx[E]) \
     `WP(I``_info, "blk_info", E, e_blk_info[E]) `WP(I``_txd, "tx_done", E, e_tx_done[E]) `WP(I``_txa, "tx_ack", E, e_tx_ack[E]) \
     `WP(I``_hdr, "hdr_e", E, hdr_e[E]) `WP(I``_slot, "pm_slot", E, pm_slot[E])

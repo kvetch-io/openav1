@@ -36,7 +36,8 @@ module tile_engines
     parameter int SPL2W = 5,
     parameter int CQ_DEPTH = 16384,           // entries of each engine's coefficient store (coef_rd)
     parameter int EVQ_DEPTH = 4096,           // events of each engine's deep store (ev_store)
-    parameter int BRQ_DEPTH = 512,            // block records of each engine's deep store
+    parameter int BRQ_DEPTH = 1024,           // block records of each engine's deep store
+    parameter int XRQ_DEPTH = 1024,           // and their extension words
     parameter int NBQ = 4,                    // block records the reconstruction stage holds (rec_fifo NBQ, K60-208)
     localparam int NL = TE * TPE,             // lanes: tile columns of a tile row at once
     localparam int LW = $clog2(NL > 1 ? NL : 2)
@@ -137,7 +138,7 @@ module tile_engines
     logic [TE-1:0] e_sb_start, e_blk_info;
     logic [MIW-1:0] e_sb_r [TE], e_sb_c [TE];
     logic [TE-1:0] e_sb_hold;
-    logic [BREC_H-1:0] e_blk_half [TE];                       // a block record in two clocks, from e_blk_info's on
+    logic [BREC_1-1:0] e_rec_w [TE];                          // a block record: event part and main word with e_blk_info, its extension words behind it
     logic [TE-1:0] e_pal;                                     // with e_blk_info: a palette block
 `ifndef SYNTHESIS
     blk_rec_t    e_blk_rec [TE];                              // the engines' whole records, for the benches and the checks
@@ -161,10 +162,15 @@ module tile_engines
     logic [TE-1:0] s_valid, s_ready, s_any;
     logic [1:0]  s_kind [TE];
     logic [MIW-1:0] s_sb_r [TE], s_sb_c [TE];
-    blk_rec_t    s_blk [TE];
+    brec_e_t     s_blk_e [TE];
+    brec_m_t     s_blk_m [TE];
+    logic [TE-1:0] s_xv, e_x_wait;
+    logic [1:0]  s_xk [TE];
+    logic [BREC_X-1:0] s_x [TE];
     tx_rec_t     s_tx [TE];
     logic [$clog2(EVQ_DEPTH):0] s_ev_count [TE];
     logic [$clog2(BRQ_DEPTH):0] s_br_count [TE];
+    logic [$clog2(XRQ_DEPTH):0] s_x_count [TE];
     logic [TE-1:0] q_any;                                     // the engine has an event not yet consumed (store or queue)
     // queue heads
     logic [TE-1:0] h_valid;
@@ -253,38 +259,63 @@ module tile_engines
             .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]),
             .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist(mf_dst_dist[e]), .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .err_pad(e_pad[e]), .err_golomb(e_golomb[e]), .err_ibc(e_ibc[e]),
-            .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_half(e_blk_half[e]),
+            .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .rec_w(e_rec_w[e]),
             .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .lr_v(e_lr_v[e]), .lr_d(e_lr_d[e]),
             .cq_pop(e_cq_pop[e]), .cq_data(e_cq_data[e]), .cq_count(e_cq_count[e]), .cq_wait(e_cq_wait[e]),
             .pal_hold(e_pal_hold[e]), .blk_ack(e_blk_ack[e]), .pm_slot(pm_slot[e]), .pm_plane, .pm_x, .pm_y, .pm_idx(e_pm_idx[e]));
-        ev_store #(.EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_es (
+        ev_store #(.EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH), .XRQ_DEPTH(XRQ_DEPTH)) u_es (
                       .clk, .rst, .flush(e_start[e]), .sb_start(e_sb_start[e]), .sb_r(e_sb_r[e]), .sb_c(e_sb_c[e]),
-                      .blk_info(e_blk_info[e]), .blk_half(e_blk_half[e]), .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]),
-                      .out_valid(s_valid[e]), .out_kind(s_kind[e]), .out_sb_r(s_sb_r[e]), .out_sb_c(s_sb_c[e]), .out_blk(s_blk[e]), .out_tx(s_tx[e]),
-                      .out_ready(s_ready[e]), .any(s_any[e]), .ev_count(s_ev_count[e]), .br_count(s_br_count[e]));
-        blk_rec_t first;                                     // its first half (the rest reads 0)
-        assign first = blk_rec_t'({e_blk_half[e], (BREC_W - BREC_H)'(0)});
-        assign e_pal[e] = (first.pal_y != 4'd0) || (first.pal_uv != 4'd0);
+                      .blk_info(e_blk_info[e]), .rec_w(e_rec_w[e]), .tx_done(e_tx_done[e]), .tx_rec(e_tx_rec[e]), .tx_ack(e_tx_ack[e]), .x_wait(e_x_wait[e]),
+                      .out_valid(s_valid[e]), .out_kind(s_kind[e]), .out_sb_r(s_sb_r[e]), .out_sb_c(s_sb_c[e]), .out_blk_e(s_blk_e[e]), .out_blk_m(s_blk_m[e]), .out_xv(s_xv[e]), .out_xk(s_xk[e]), .out_x(s_x[e]), .out_tx(s_tx[e]),
+                      .out_ready(s_ready[e]), .any(s_any[e]), .ev_count(s_ev_count[e]), .br_count(s_br_count[e]), .x_count(s_x_count[e]));
+        brec_m_t mw;                                         // the main word, with e_blk_info
+        assign mw = brec_m_t'(e_rec_w[e][$bits(brec_m_t)-1:0]);
+        assign e_pal[e] = !mw.is_inter && !mw.intrabc && ((mw.k.i.pal_y != 4'd0) || (mw.k.i.pal_uv != 4'd0));
 `ifndef SYNTHESIS
         assign e_blk_rec[e] = u_ts.blk_rec;
-        // what the event store holds of the last record is the engine's record
-        logic ck_r1, ck_r2;
+        // what reconstruction takes is the engine's record (but for the fields that stay there), record by record. By kind: records, and
+        // with 0 .. 4 extension words
+        blk_rec_t bk [$]; int kd [6], kx [5];
+        initial begin for (int i = 0; i < 6; i++) kd[i] = 0; for (int i = 0; i < 5; i++) kx[i] = 0; end
         always_ff @(posedge clk) begin
-            ck_r1 <= !rst && !e_start[e] && e_blk_info[e]; ck_r2 <= !rst && !e_start[e] && ck_r1;
-            if (!rst && e_blk_info[e] && e_pal[e] != (e_blk_rec[e].pal_y != 4'd0 || e_blk_rec[e].pal_uv != 4'd0)) $fatal(1, "tile_engines: engine %0d: palette sizes not in the block record's first half", e);
-            if (!rst && ck_r2 && {u_es.u_br0.g_b.mem[u_es.bwp - 1'b1], u_es.u_br1.g_b.mem[u_es.bwp - 1'b1]} != e_blk_rec[e]) $fatal(1, "tile_engines: engine %0d: the stored block record is not the engine's", e);
+            if (rst || e_start[e]) bk.delete();
+            else begin
+                // a record is taken early (nb_pop) or as the head, with its event
+                if (h_pop[e] && h_kind[e] == 2'd1 && !h_taken[e] && !(h_nb_valid[e] && h_nb_at_head[e])) $fatal(1, "tile_engines: engine %0d: a record popped at the head that is not the one offered", e);
+                if (h_nb_pop[e] || (h_pop[e] && h_kind[e] == 2'd1 && !h_taken[e])) begin
+                    automatic blk_rec_t a, b = h_nb_blk[e];
+                    automatic int n;
+                    automatic logic ob;
+                    if (bk.size() == 0) $fatal(1, "tile_engines: engine %0d: a record taken that the engine has not sent", e);
+                    a = bk.pop_front(); n = int'(brec_xn(a)); ob = a.is_inter && !a.intrabc && a.motion_mode == 2'd1;
+                    a.lossless = 1'b0; a.txsz = '0; a.skip_mode = 1'b0; a.comp_group_idx = 1'b0; a.compound_idx = 1'b0;
+                    for (int i = 0; i < $bits(rec_sh_t); i++) if (i / BREC_X >= n && !(ob && (i % BREC_X == 0 || i % BREC_X == 51))) begin a.sh[i] = 1'b0; b.sh[i] = 1'b0; end
+                    if (a != b) $fatal(1, "tile_engines: engine %0d: the record taken, block (%0d,%0d) size %0d, is not the engine's: differing bits %h", e, a.r, a.c, a.bsize, a ^ b);
+                end
+                if (e_blk_info[e]) begin
+                    automatic blk_rec_t a = e_blk_rec[e];
+                    bk.push_back(a);
+                    kx[int'(brec_xn(a))] <= kx[int'(brec_xn(a))] + 1;
+                    if (a.intrabc) kd[1] <= kd[1] + 1;
+                    else if (!a.is_inter) begin if (a.pal_y != 0 || a.pal_uv != 0) kd[0] <= kd[0] + 1; end
+                    else if (a.motion_mode == 2'd1) kd[2] <= kd[2] + 1;
+                    else if (a.motion_mode == 2'd2) kd[3] <= kd[3] + 1;
+                    else if (brec_xn(a) != 3'd0) kd[4] <= kd[4] + 1;
+                    else kd[5] <= kd[5] + 1;
+                end
+            end
         end
 `endif
         assign q_any[e] = h_valid[e] || s_any[e];
         rec_fifo #(.NBQ(NBQ)) u_q (.clk, .rst, .flush(e_start[e]), .in_valid(s_valid[e]), .in_kind(s_kind[e]), .in_tile(s_tile), .in_sb_r(s_sb_r[e]), .in_sb_c(s_sb_c[e]),
-                      .in_blk(s_blk[e]), .in_tx(s_tx[e]), .in_ready(s_ready[e]),
+                      .in_blk_e(s_blk_e[e]), .in_blk_m(s_blk_m[e]), .in_xv(s_xv[e]), .in_xk(s_xk[e]), .in_x(s_x[e]), .in_tx(s_tx[e]), .in_ready(s_ready[e]),
                       .ev_valid(h_valid[e]), .ev_kind(h_kind[e]), .ev_sb_r(h_sb_r[e]), .ev_sb_c(h_sb_c[e]), .ev_blk(h_blk[e]), .ev_tx(h_tx[e]),
                       .ev_pop(h_pop[e]), .ev_slot(h_slot[e]), .ev_taken(h_taken[e]),
                       .n2_valid(h_n2_valid[e]), .n2_tx(h_n2_tx[e]), .n2_slot(h_n2_slot[e]),
                       .nb_valid(h_nb_valid[e]), .nb_blk(h_nb_blk[e]), .nb_slot(h_nb_slot[e]), .nb_at_head(h_nb_at_head[e]), .nb_pop(h_nb_pop[e]),
                       .nb_sb(h_nb_sb[e]), .nb_sb_r(h_nb_sb_r[e]), .nb_sb_c(h_nb_sb_c[e]), .nb_sb_ack(h_nb_sb_ack[e]), .ev_sb_early(h_sb_early[e]));
     end
-    assign rb_data  = e_blk_half[eng_of(rb_sel)][63:0];       // over the block record's wires
+    assign rb_data  = e_rec_w[eng_of(rb_sel)][63:0];       // over the block record's wires
 `ifndef SYNTHESIS
     // the host's order (dec_host): no row is written while an engine copies them, none read back from an engine at work
     logic [TE-1:0] rb_ck1, rb_ck2;
@@ -373,7 +404,8 @@ module tile_engines
 `ifndef SYNTHESIS
     // the arbiter's trace, flushed line by line into te_trace.txt (stdout is lost when a run is killed)
     int te_fd;
-    int ph_clk [TE], ev_max [TE], br_max [TE], cq_max [TE], ev_full [TE], br_full [TE], tx_wait [TE];
+    int ph_clk [TE], ev_max [TE], br_max [TE], cq_max [TE], ev_full [TE], br_full [TE], tx_wait [TE], x_max [TE], x_wait [TE], x_wait_all [TE];
+    initial for (int e = 0; e < TE; e++) x_wait_all[e] = 0;
     logic te_stats;                                           // +te_stats: the tile-row lines on stdout too
     initial te_stats = $test$plusargs("te_stats") != 0;
     initial te_fd = $fopen("te_trace.txt", "w");
@@ -385,7 +417,7 @@ module tile_engines
         // per engine and tile row: clocks on a palette block (pal_hold), each store's largest fill and depth, clocks
         // the event / block-record memory was full, clocks a transform record waited for the deep store
         for (int e = 0; e < TE; e++) begin
-            if (tile_start) begin ph_clk[e] <= 0; ev_max[e] <= 0; br_max[e] <= 0; cq_max[e] <= 0; ev_full[e] <= 0; br_full[e] <= 0; tx_wait[e] <= 0; end
+            if (tile_start) begin ph_clk[e] <= 0; ev_max[e] <= 0; br_max[e] <= 0; cq_max[e] <= 0; ev_full[e] <= 0; br_full[e] <= 0; tx_wait[e] <= 0; x_max[e] <= 0; x_wait[e] <= 0; end
             else begin
                 if (e_pal_hold[e]) ph_clk[e] <= ph_clk[e] + 1;
                 if (int'(s_ev_count[e]) > ev_max[e]) ev_max[e] <= int'(s_ev_count[e]);
@@ -394,17 +426,23 @@ module tile_engines
                 if (int'(s_ev_count[e]) == EVQ_DEPTH) ev_full[e] <= ev_full[e] + 1;
                 if (int'(s_br_count[e]) == BRQ_DEPTH) br_full[e] <= br_full[e] + 1;
                 if (e_tx_done[e] && !e_tx_ack[e]) tx_wait[e] <= tx_wait[e] + 1;
+                if (int'(s_x_count[e]) > x_max[e]) x_max[e] <= int'(s_x_count[e]);
+                if (e_x_wait[e]) begin x_wait[e] <= x_wait[e] + 1; x_wait_all[e] <= x_wait_all[e] + 1; end
             end
             if (tile_done) begin
                 string l;
-                l = $sformatf("t=%0t e%0d tile row: pal_hold %0d clocks, most held: events %0d of %0d, block records %0d of %0d, coefficients %0d of %0d; clocks full: events %0d, block records %0d; transform record waiting for the store %0d clocks",
-                              $time, e, ph_clk[e], ev_max[e], EVQ_DEPTH, br_max[e], BRQ_DEPTH, cq_max[e], CQ_DEPTH, ev_full[e], br_full[e], tx_wait[e]);
+                l = $sformatf("t=%0t e%0d tile row: pal_hold %0d clocks, most held: events %0d of %0d, block records %0d of %0d, extension words %0d of %0d, coefficients %0d of %0d; clocks full: events %0d, block records %0d; transform record waiting for the store %0d clocks, of them for the extension %0d",
+                              $time, e, ph_clk[e], ev_max[e], EVQ_DEPTH, br_max[e], BRQ_DEPTH, x_max[e], XRQ_DEPTH, cq_max[e], CQ_DEPTH, ev_full[e], br_full[e], tx_wait[e], x_wait[e]);
                 $fdisplay(te_fd, "%s", l); $fflush(te_fd);
                 if (te_stats && mask_e[e]) $display("[te] %s", l);
             end
         end
         if (ev_valid && ev_pop && ev_kind == 2'd2) begin $fdisplay(te_fd, "t=%0t pop SB row %0d col %0d from lane %0d", $time, ev_sb_r, ev_sb_c, cur); $fflush(te_fd); end
     end
+    generate for (genvar e = 0; e < TE; e++) begin : g_xl
+        final $display("[rec] engine %0d: records palette %0d, block copy %0d, OBMC %0d, warp %0d, chroma units %0d, plain inter %0d; with 0 .. 4 extension words %0d / %0d / %0d / %0d / %0d; %0d clocks a transform record waited for the extension",
+                       e, g_e[e].kd[0], g_e[e].kd[1], g_e[e].kd[2], g_e[e].kd[3], g_e[e].kd[4], g_e[e].kd[5], g_e[e].kx[0], g_e[e].kx[1], g_e[e].kx[2], g_e[e].kx[3], g_e[e].kx[4], x_wait_all[e]);
+    end endgenerate
     // The hand-off wait (K60-179): the arbiter leaves a lane when it sees what follows the lane's row in the queue. A
     // clock counts when reconstruction is still and the current engine has nothing for it, in the run of such clocks that
     // ends with the hand-off itself (a pop or a busy clock starts the run anew, so gaps inside a row are not in it).
@@ -584,7 +622,7 @@ module tile_engines
         pc_full[e]   = (e_tx_done[e] && !e_tx_ack[e]) || e_cq_wait[e] || (e_pal_hold[e] && !e_blk_ack[e]) || e_sb_hold[e];
         pc_hungry[e] = |(in_ready[TPE * e +: TPE] & ~in_valid[TPE * e +: TPE] & ~in_eos[TPE * e +: TPE]);
     end
-    pace_cnt #(.TE(TE)) u_pace (.clk, .rst, .start(tile_start), .busy(e_busy & mask_e), .full(pc_full), .hungry(pc_hungry), .cur(cur_e),
+    pace_cnt #(.TE(TE)) u_pace (.clk, .rst, .start(tile_start), .busy(e_busy & mask_e), .full(pc_full), .ext(e_x_wait), .hungry(pc_hungry), .cur(cur_e),
                                 .idle(!ev_valid && !rc_busy && !exhausted[cur_e]), .sel(pace_sel), .val(pace_val));
     // tile_done: one pulse when the last engine finishes and every queue has drained (dec_top then waits for
     // reconstruction to drain as before)

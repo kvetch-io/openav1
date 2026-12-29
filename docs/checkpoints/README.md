@@ -37,7 +37,10 @@ It reads what main Claw's card run and one whole-decoder chip run left behind, a
   [chip-power.md](../chip-power.md)). A gate replaces a multiplexer a bit: the decoder of batch 34 has 6.500 M NAND2 equivalents without
   them, with batch 35's enables and gates 6.054. **Compare sizes only between rows of one kind.**
 - **Known gap of the rows up to 717674e** (K60-288): memories whose word may be read in the clock it is written are timed and sized without the bypass
-  (59 macros in 717674e, estimated at up to 0.13 M NAND2; earlier rows not counted).
+  (59 macros in 717674e, estimated at up to 0.13 M NAND2; earlier rows not counted). The netlist also failed
+  against the RTL for a second reason: Yosys' `arith_tree`, in the version the flow is pinned to, got 8 of the 2,220 sums it makes wrong (counted
+  exactly on f325a4e; all in the row address of chroma from luma's alpha). The step is removed; it brought next to nothing, and the 8 sums no measurable
+  difference in size or clock. **All sizes and clocks from this flow are provisional until a new netlist passes.**
 - **margin_k4**: reach / the larger need at k = 4. Above 1 the RTL before layout is fast enough for both clips with
   four pictures of buffer; the target Claw proposed to Jonah (not confirmed by him) is 30 % to spare after layout.
 - **tpe** (last column): the tile columns an engine takes in turn in the *chip run*. All rows up to 32dbc94 are 1. The
