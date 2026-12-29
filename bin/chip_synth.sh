@@ -61,7 +61,7 @@
 #               docs/chip-layout.md's table
 # Tools: yosys and its slang front end from toolchain/oss-cad-suite; a pass of our own (synth/chip/chip_mems.cc,
 # compiled on first use) that replaces each large memory by a macro and lists every array; datapath as a synthesis
-# tool would build it (Booth multipliers, carry-save adder trees, Kogge-Stone carry chains); ABC for mapping (for
+# tool would build it (Booth multipliers, sums merged into one cell each, Kogge-Stone carry chains); ABC for mapping (for
 # delay at --clock-ps, with ABC's buffering and sizing); then from the LibreLane container (docker): OpenROAD's
 # repair_design (fanout <= 16, slew, capacitance: buffers) and repair_timing (sizing and buffering against the
 # clock), with pin loads only (no placement), then OpenSTA on the repaired netlist, without wires and, for nangate45,
@@ -206,7 +206,6 @@ if [ "$from" = synth ]; then
     echo "opt_clean"
     echo "booth"
     echo "alumacc"
-    echo "arith_tree"
     echo "share"
     echo "opt"
     # memory -nomap written out, less opt_mem_priority and memory_share's SAT step: arrays written element by
@@ -230,6 +229,7 @@ if [ "$from" = synth ]; then
     echo "memory_dff"
     echo "opt_clean"
     echo "chip_mems -min_bits $minbits${am:+ -async_macros} -report $out/mems.tsv"
+    [ "$target" != decoder ] || echo "write_rtlil $out/words.il"      # the decoder in words with its macros cut out: tools/chip_lockstep.py runs it
     echo "synth -top $top -extra-map +/choices/kogge-stone.v -run fine:check -noabc"
     if [ $gates = 1 ]; then
       # not the clk2x flip-flops: fm_edge_flops.py knows those that load at the clk-aligned edge by their hold muxes (WF-84). They get
@@ -270,6 +270,10 @@ if [ "$from" = synth ]; then
   # qm_rom loads rtl/qm_rom.hex by the path ../../rtl/ (a simulation build directory's): run where that resolves
   mkdir -p "$out/run/d"; ln -sfn "$root/rtl" "$out/rtl"
   (cd "$out/run/d" && "$tc/yosys" ${autoidx:+--autoidx "$autoidx"} -l "$out/yosys.log" -q "$out/flow.ys" > /dev/null)
+  # no arith_tree: the pinned yosys' makes wrong sums, and a right one brings nothing here (K60-288, docs/chip-memories.md)
+  if grep -q "Executing ARITH_TREE pass" "$out/yosys.log"; then
+    echo "chip_synth.sh: $out/yosys.log: arith_tree ran: no figures from this netlist (K60-288)" >&2; exit 1
+  fi
   from=repair
 fi
 if [ "$from" = repair ]; then

@@ -283,13 +283,16 @@ def main():
     if args.perf_tiles and host.perf_tiles:
         pt = host.perf_tiles
         with open(args.perf_tiles, "w") as f:
-            f.write("tag,bytes,tile_ms,syn_stall_cycles,rec_idle_cycles\n")
+            f.write("tag,bytes,tile_ms,syn_stall_cycles,rec_idle_cycles,gap_ms\n")
             for r in pt:
-                f.write(f"{r['tag']},{r['bytes']},{1000 * r['tile_s']:.3f},{r['syn_stall']},{r['rec_idle']}\n")
+                f.write(f"{r['tag']},{r['bytes']},{1000 * r['tile_s']:.3f},{r['syn_stall']},{r['rec_idle']},{'' if r['gap_s'] is None else format(1000 * r['gap_s'], '.3f')}\n")
         n = len(pt); tile = sum(r["tile_s"] for r in pt); tw = host.stats.get("tw_time", 0.0)
         print(f"tiles ({n}): {1000 * tile / n:.1f} ms a tile row on the host, {1000 * tw / n:.2f} ms before it to write its bytes to the card; card counters a tile row: "
               f"syntax waited for reconstruction {sum(r['syn_stall'] for r in pt) / n:,.0f} cycles, reconstruction idle "
               f"{sum(r['rec_idle'] for r in pt) / n:,.0f} cycles; {sum(r['bytes'] for r in pt) / n:,.0f} bytes a tile -> {args.perf_tiles}")
+        gaps = sorted(1000 * r["gap_s"] for r in pt if r["gap_s"] is not None)
+        if gaps:                                         # the filter chain catches up in them: HostDecoder.perf_note
+            print(f"pauses between the tile rows of a frame ({len(gaps)}): median {gaps[len(gaps) // 2]:.3f} ms, longest {gaps[-1]:.3f} ms; not in the tile clocks")
     if args.perf_recon and host.perf_tiles:
         # a frame's histogram is its last tile row's reading (the counters run from the frame's reset)
         rows = {}

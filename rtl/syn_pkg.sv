@@ -151,19 +151,19 @@ package syn_pkg;
     } lr_unit_t;
 
     // The block record's shared space (K60-146, docs/block-record.md): four field groups that no block uses together
-    // share 408 bits. The palette colours belong to an intra block that is not block copy (5.11.46 palette_mode_info is
+    // share 462 bits. The palette colours belong to an intra block that is not block copy (5.11.46 palette_mode_info is
     // read from intra_frame_mode_info / intra_block_mode_info only, not with use_intrabc); cmv to an inter block 4 samples
     // wide (4:2:x) or high (x:2:0); obmc and ls to motion_mode OBMC and LOCALWARP, which read_motion_mode (5.11.27)
     // allows only when Min(Block_Width, Block_Height) >= 8, so never with cmv. Which view holds data is decided by
     // fields of the record itself (blk_syntax S_RBC writes one view or zero): read a view only under its condition.
     typedef struct packed {                    // pal_y != 0 || pal_uv != 0 (intra, not block copy)
-        logic [408-24*PW-1:0] unused;
-        logic [8*PW-1:0] col_y;                // sorted palette colours, colour k at [PW k +: PW]
-        logic [8*PW-1:0] col_u;
-        logic [8*PW-1:0] col_v;                    // (not sorted)
+        logic [462-24*PW-1:0] unused;
+        logic [8*PW-1:0] col_v;                // palette colours, colour k at [PW k +: PW] (not sorted)
+        logic [8*PW-1:0] col_u;                // sorted
+        logic [8*PW-1:0] col_y;                // lowest: a luma palette alone is one extension word (brec_x)
     } rec_pal_t;
     typedef struct packed {                    // inter (not block copy), motion_mode SIMPLE, cmv_intra clear
-        logic [103:0] unused;
+        logic [157:0] unused;
         // chroma of a sub-8x8 luma block (7.11.3.1 / compute_prediction: a 4-wide block with 4:2:x or a 4-high block
         // with x:2:0): the motion of the luma 4x4 each chroma prediction unit takes (unit k at [76k +: 76]: ref0[3:0],
         // ref1[7:4], mv0 row[23:8] col[39:24], mv1 row[55:40] col[71:56] (signed 16), interp0[73:72], interp1[75:74]);
@@ -171,7 +171,7 @@ package syn_pkg;
         logic [303:0] units;
     } rec_cmv_t;
     typedef struct packed {                    // inter (not block copy), motion_mode LOCALWARP
-        logic [183:0] unused;
+        logic [237:0] unused;
         // the least-squares sums of 7.11.3.8 over the warp samples (A00, A01, A11, Bx0, Bx1, By0, By1, signed 32 bits
         // each, A00 at [31:0])
         logic [223:0] sums;
@@ -179,10 +179,10 @@ package syn_pkg;
     typedef union packed {
         rec_pal_t     pal;
         rec_cmv_t     cmv;
-        // inter (not block copy), motion_mode OBMC (7.11.3.10): the overlap neighbours, above entries 0 .. 3 then left
-        // 4 .. 7, entry k at [51k +: 51]: valid[0], offset from the block in 4x4s[5:1], step4[10:6], ref0[14:11], mv row
+        // inter (not block copy), motion_mode OBMC (7.11.3.10): the overlap neighbours in pairs, a pair an extension word (brec_x):
+        // above k at [120k +: 51], left k at [120k + 51 +: 51], k = 0 .. 3, zero between, each: valid[0], offset from the block in 4x4s[5:1], step4[10:6], ref0[14:11], mv row
         // [30:15] col[46:31] (signed 16), interp0[48:47], interp1[50:49]
-        logic [407:0] obmc;
+        logic [461:0] obmc;
         rec_ls_t      ls;
     } rec_sh_t;                                // zero for a block that uses none of the four
 
@@ -237,10 +237,110 @@ package syn_pkg;
         logic        cmv_intra;
         rec_sh_t     sh;                       // palette colours / chroma unit motion / OBMC neighbours / warp sums
     } blk_rec_t;
-    // From a tile engine to its event store the record goes in two halves (K60-264, docs/chip-wires.md): the upper BREC_H bits in the
-    // clock of blk_info, the rest in the clock after. pal_y and pal_uv are in the upper half (tile_engines counts colour maps by them).
-    localparam int BREC_W = $bits(blk_rec_t);
-    localparam int BREC_H = (BREC_W + 1) / 2;
+
+    // How the record travels and is stored between a tile engine and reconstruction (K60-291, docs/block-record.md): a part that goes with
+    // the block's event, a main word, and 0 to 4 extension words with the shared space. lossless, txsz, skip_mode, comp_group_idx and
+    // compound_idx stay in the engine: nobody reads them from the record.
+    typedef struct packed {                    // in the event memory: the payload of a block's event
+        logic [7:0]     qidx;
+        logic [27:0]    delta_lf;
+        logic [MIW-1:0] c;
+        logic [4:0]     bsize;
+    } brec_e_t;
+    typedef struct packed {                    // only an inter block or block copy has these
+        logic [17:0] mv_row, mv_col, mv1_row, mv1_col;
+        logic [3:0]  ref0, ref1;
+        logic [1:0]  motion_mode;
+        logic [2:0]  compound_type;
+        logic        interintra;
+        logic [1:0]  interintra_mode;
+        logic        wedge_interintra;
+        logic [3:0]  wedge_index;
+        logic        wedge_sign, mask_type;
+        logic [1:0]  interp0, interp1;
+        logic        cmv_intra;
+    } brec_inter_t;
+    typedef struct packed {                    // only an intra block has these
+        logic [$bits(brec_inter_t)-35:0] unused;
+        logic [3:0]  uvmode;
+        logic [2:0]  angle_y, angle_uv;
+        logic [5:0]  cfl_u, cfl_v;
+        logic        use_fi;
+        logic [2:0]  fi_mode;
+        logic [3:0]  pal_y, pal_uv;
+    } brec_intra_t;
+    typedef union packed { brec_inter_t p; brec_intra_t i; } brec_kind_t;
+    typedef struct packed {
+        logic [2:0]     xn;                    // extension words
+        logic [MIW-1:0] r;
+        logic           skip;
+        logic [2:0]     seg;
+        logic           has_chroma, is_inter, intrabc;
+        logic [4:0]     ymode;
+        logic           cdef_valid;
+        logic [2:0]     cdef_idx;
+        logic [3:0]     cdef_units;
+        brec_kind_t     k;                     // .p with is_inter or intrabc, else .i
+    } brec_m_t;
+    localparam int BREC_X = 120;               // an extension word: palettes with chroma and warp sums are two
+    localparam int BREC_XMAX = 4;              // words a record can have
+    localparam int BREC_1 = $bits(brec_e_t) + $bits(brec_m_t);   // on the wires in the clock of blk_info; the words follow, one a clock
+    function automatic logic [2:0] brec_xn(input blk_rec_t b);
+        logic [2:0] n;
+        n = 3'd0;
+        if (b.is_inter && !b.intrabc) begin
+            if (b.motion_mode == 2'd1) begin                       // the neighbours of a side come without a gap from pair 0 on
+                for (int k = 0; k < 4; k++) if (b.sh.obmc[BREC_X * k] || b.sh.obmc[BREC_X * k + 51]) n = 3'(k + 1);
+            end else if (b.motion_mode == 2'd2) n = 3'd2;
+            else n = (b.sh.cmv.units[76 * 3 +: 4] != 4'd0) ? 3'd3 : (b.sh.cmv.units[76 +: 4] != 4'd0) ? 3'd2 : (b.sh.cmv.units[0 +: 4] != 4'd0) ? 3'd1 : 3'd0;   // a unit's ref0 is 1 .. 7
+        end else if (!b.intrabc) n = (b.pal_uv != 4'd0) ? 3'd2 : (b.pal_y != 4'd0) ? 3'd1 : 3'd0;
+        return n;
+    endfunction
+    function automatic logic [BREC_X-1:0] brec_x(input blk_rec_t b, input logic [1:0] k);
+        logic [BREC_X*4-1:0] a;
+        a = (BREC_X*4)'(b.sh);
+        return a[BREC_X * int'(k) +: BREC_X];
+    endfunction
+    function automatic brec_e_t brec_e(input blk_rec_t b);
+        return '{qidx: b.qidx, delta_lf: b.delta_lf, c: b.c, bsize: b.bsize};
+    endfunction
+    function automatic brec_m_t brec_m(input blk_rec_t b);
+        brec_m_t m;
+        m = '0;
+        m.xn = brec_xn(b); m.r = b.r; m.skip = b.skip; m.seg = b.seg; m.has_chroma = b.has_chroma; m.is_inter = b.is_inter; m.intrabc = b.intrabc; m.ymode = b.ymode;
+        m.cdef_valid = b.cdef_valid; m.cdef_idx = b.cdef_idx; m.cdef_units = b.cdef_units;
+        if (b.is_inter || b.intrabc)
+            m.k.p = '{mv_row: b.mv_row, mv_col: b.mv_col, mv1_row: b.mv1_row, mv1_col: b.mv1_col, ref0: b.ref0, ref1: b.ref1, motion_mode: b.motion_mode,
+                      compound_type: b.compound_type, interintra: b.interintra, interintra_mode: b.interintra_mode, wedge_interintra: b.wedge_interintra,
+                      wedge_index: b.wedge_index, wedge_sign: b.wedge_sign, mask_type: b.mask_type, interp0: b.interp0, interp1: b.interp1, cmv_intra: b.cmv_intra};
+        else
+            m.k.i = '{unused: '0, uvmode: b.uvmode, angle_y: b.angle_y, angle_uv: b.angle_uv, cfl_u: b.cfl_u, cfl_v: b.cfl_v, use_fi: b.use_fi, fi_mode: b.fi_mode,
+                      pal_y: b.pal_y, pal_uv: b.pal_uv};
+        return m;
+    endfunction
+    // The record again. x: the shared space as it stands in the window; a pair of neighbours that did not come has old bits there and is
+    // made invalid. The fields of the other kind are what an engine writes for a block without them.
+    function automatic blk_rec_t brec_whole(input brec_e_t e, input brec_m_t m, input rec_sh_t x);
+        blk_rec_t b;
+        b = '0;
+        b.qidx = e.qidx; b.delta_lf = e.delta_lf; b.c = e.c; b.bsize = e.bsize;
+        b.r = m.r; b.skip = m.skip; b.seg = m.seg; b.has_chroma = m.has_chroma; b.is_inter = m.is_inter; b.intrabc = m.intrabc; b.ymode = m.ymode;
+        b.cdef_valid = m.cdef_valid; b.cdef_idx = m.cdef_idx; b.cdef_units = m.cdef_units;
+        b.ref1 = 4'd15; b.compound_type = 3'd2;
+        b.sh = x;
+        if (m.is_inter || m.intrabc) begin
+            b.mv_row = m.k.p.mv_row; b.mv_col = m.k.p.mv_col; b.mv1_row = m.k.p.mv1_row; b.mv1_col = m.k.p.mv1_col; b.ref0 = m.k.p.ref0; b.ref1 = m.k.p.ref1;
+            b.motion_mode = m.k.p.motion_mode; b.compound_type = m.k.p.compound_type; b.interintra = m.k.p.interintra; b.interintra_mode = m.k.p.interintra_mode;
+            b.wedge_interintra = m.k.p.wedge_interintra; b.wedge_index = m.k.p.wedge_index; b.wedge_sign = m.k.p.wedge_sign; b.mask_type = m.k.p.mask_type;
+            b.interp0 = m.k.p.interp0; b.interp1 = m.k.p.interp1; b.cmv_intra = m.k.p.cmv_intra;
+        end else begin
+            b.uvmode = m.k.i.uvmode; b.angle_y = m.k.i.angle_y; b.angle_uv = m.k.i.angle_uv; b.cfl_u = m.k.i.cfl_u; b.cfl_v = m.k.i.cfl_v;
+            b.use_fi = m.k.i.use_fi; b.fi_mode = m.k.i.fi_mode; b.pal_y = m.k.i.pal_y; b.pal_uv = m.k.i.pal_uv;
+        end
+        if (m.is_inter && !m.intrabc && m.k.p.motion_mode == 2'd1)
+            for (int k = 0; k < 4; k++) if (3'(k) >= m.xn) begin b.sh.obmc[BREC_X * k] = 1'b0; b.sh.obmc[BREC_X * k + 51] = 1'b0; end
+        return b;
+    endfunction
 
     // Per-4x4 motion information of the current frame (spec IsInters / RefFrames / Mvs / MiSizes as the MV
     // stack needs them); mv_mem keeps the part that is read again

@@ -1,6 +1,6 @@
 # The pace counters: which side sets a frame's clocks, and what late bytes cost (K60-230, K60-232; 2026-12-25)
 
-`rtl/pace_cnt.sv`, nine counters with four tile engines, read through `PERF_SEL` 96 + index. They exist because the
+`rtl/pace_cnt.sv`, thirteen counters with four tile engines, read through `PERF_SEL` 96 + index. They exist because the
 counters before them misled: on MINECRAFT-aom-screen-noibc `W_tx_waits_prediction` read 104 M clocks (37.5 % of 59
 frames) and removing every one of them could have saved at most 0.26 % (K60-198). A wait counter says what a stage did, not what
 the frame waited for.
@@ -15,6 +15,7 @@ The decoder is two stages with a deep store between them: the tile engines, and 
 | 97 | `P_late` | clocks the tile rows end later than they would had every tile byte been there in time |
 | 104 + e | `P_own<e>` | clocks engine e worked for itself: busy, not waiting for room behind it, not out of bytes |
 | 112 + e | `P_late<e>` | how late engine e is for want of bytes; no later than reconstruction once it had to wait for it |
+| 120 + e | `P_ext<e>` | clocks engine e waited for room in the extension memory of its deep store and for nothing else (K60-291, docs/block-record.md): with a store for as many records but whole ones it would have gone on. It says that the memory was too small there, not that the frame lost these clocks. An image before it reads 0 |
 
 `decode.py` adds `P_engines`: over a frame's tile rows, the sum of the busiest engine's own clocks. `tools/host/pace.py
 recon.csv [--frames]` turns a file into the answer:
@@ -138,3 +139,24 @@ far less) starved an engine.
 **Since K60-121** the decoder reads the bytes itself, 256 of them ahead a lane ([tile-bytes.md](tile-bytes.md)). The host's loop is gone.
 
 On images of batch 33 and older compare runs and images by `clean`, not by `T_tile_busy`.
+
+## The pause between two tile rows (K60-294, 2026-12-29)
+
+`T_tile_busy` runs from a tile row's start to its end, not between rows. The filter chain does work between them, and what
+it catches up there reconstruction does not wait for in the next row (`H_row_store`). So in a frame of several tile rows
+that the filters hold, **a longer pause by the host gives fewer tile clocks**. Until this date the host read all counters
+(some 370 register accesses) and packed the next row's headers in that pause.
+
+Measured on the U250, five clips of two tile rows, the same image twice (batch 36): where the time outside the tile rows
+differs by more than 30,000 clocks (71 frames), the tile clocks differ by 26,300 the other way, all of it in the second
+row; where it is within 8,000 (98 frames), by 600. It changes with the speed of the host's register accesses, for
+many frames in a row, and looked like a slower image: 309 of 728 such frames read more than 0.5 % slower on batch 36 than on
+batch 35, none of the 849 filter-held frames of one tile row. In simulation, with next to no pause, Crosswalk-svt-p5-4x2 frame 10
+takes 1,403,944 tile clocks on batch 35's RTL and 1,403,964 on batch 36's; the card had read 1,302,379 and 1,337,020.
+
+- Tile clocks of filter-held frames of several tile rows read before this change are **too low** (that frame: by 5 to 7 %), and differ
+  between runs by up to 40,000. Frames of one tile row are not touched.
+- Now `HostDecoder` has every row's registers ready before the frame starts, and reads the engines' own clocks, `PERF_SYN` and `PERF_REC`
+  between rows (18 accesses with four engines, 22 the first time); the other counters after the frame's last row.
+- `gap_ms` in the `--perf-tiles` file is the pause before a row as the host saw it (empty for a frame's first row), and decode.py
+  prints the median and the longest. Look there before comparing two runs.

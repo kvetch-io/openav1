@@ -83,6 +83,13 @@ async def high_clocks(sig, total):
         total[0] += round((get_sim_time("ns") - t0) / CLK_NS)
 
 
+def rec_counts(dut):
+    """The engines' block records so far, by extension words (tile_engines)."""
+    ts = dut.u_dec.u_ts
+    e = range(len(ts.s_valid))
+    return [sum(int(ts.g_e[i].kx[n].value) for i in e) for n in range(1, 5)]
+
+
 def engine_waits(dut):
     """(clocks in T_SB, clocks in S_HOLD) of all tile engines since the reset: a superblock's start and the end of a block with
     a palette take one clock each there unless they wait, for a band of the frame state or for a free colour-map slot."""
@@ -368,7 +375,7 @@ async def read_perf(ax):
     await ax.write(HR.R_PERF_SEL, HR.PACE_SEL)
     await ax.read(HR.R_PERF_VAL); await ax.read(HR.R_PERF_VAL)
     pace = HR.pace_sels(await ax.read(HR.R_PERF_VAL))
-    assert len(pace) == 1 + 2 * int(os.environ.get("TE") or 1), f"the pace counters: {pace}"
+    assert len(pace) == 1 + 3 * int(os.environ.get("TE") or 1), f"the pace counters: {pace}"
     for i, n in pace:
         await ax.write(HR.R_PERF_SEL, i)
         await ax.read(HR.R_PERF_VAL); await ax.read(HR.R_PERF_VAL)
@@ -643,7 +650,7 @@ async def dec_host_inter_vs_model(dut):
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
     needs = ibc_needs()
     need = features.Need()
-    fs_held, fs_before, hits_before, fold_before, ibc_before = [0], 0, 0, 0, 0
+    fs_held, fs_before, hits_before, fold_before, ibc_before, rec_before, ext_before = [0], 0, 0, 0, 0, [0] * 4, 0
     cocotb.start_soon(high_clocks(dut.u_dec.fs_hold, fs_held))
     forks, kids, child = dram_forks(), {}, None
     assert not forks or (dram and set(forks) == frames_sel and os.environ.get("TS_DRAM_FORK_DIR")), "TS_DRAM_FORK wants TS_DRAM, TS_DRAM_FORK_DIR and the same frames in TS_FRAMES"
@@ -901,6 +908,12 @@ async def dec_host_inter_vs_model(dut):
                 need.note(name, "wait_state", fs_held[0] - fs_before); fs_before = fs_held[0]
                 need.note(name, "cache_hits", AxiMem.cache_hits - hits_before); hits_before = AxiMem.cache_hits
                 need.note(name, "fold_hits", AxiMem.fold_hits - fold_before); fold_before = AxiMem.fold_hits
+                rec_now = rec_counts(dut)
+                for k, a, b in zip(("rec_x1", "rec_x2", "rec_x3", "rec_x4"), rec_now, rec_before):
+                    need.note(name, k, a - b)
+                rec_before = rec_now
+                ext_n = sum(int(x.value) for x in dut.u_dec.u_ts.u_pace.ext_n)      # the card's counter P_ext<e>
+                need.note(name, "rec_full", ext_n - (ext_before if NO_RST else 0)); ext_before = ext_n
                 w_ibc = int(dut.u_dec.u_rc.ib_st[8].value)
                 need.note(name, "wait_ibc", w_ibc - (ibc_before if NO_RST else 0)); ibc_before = w_ibc
                 ibc_census(decs, ibc)                        # flush_compare has read ERR as 0 behind them

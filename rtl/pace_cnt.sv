@@ -9,6 +9,8 @@
 //            engines is; T_tile_busy less that (and less late_r) is the most a faster reconstruction could save.
 //   late[e]  how many clocks earlier engine e would be where it is, had its bytes always been there. A clock without
 //            bytes adds one. While it waits for reconstruction it is as late as reconstruction and no later.
+//   ext[e]   clocks engine e waited for room in the extension memory of its deep store and for nothing else (ev_store x_wait,
+//            K60-291): a part of what own[e] leaves out. They cost the frame nothing by themselves
 //   late_r   the same of reconstruction: while it stands still for want of an event it becomes, clock by clock, as late as
 //            the engine it waits for. At the end of the tile row: the clocks the frame lost to late bytes. (An engine
 //            without bytes while reconstruction has work in store costs the frame nothing, and nothing is counted.)
@@ -23,31 +25,34 @@ module pace_cnt #(
     input  logic          start,              // a tile row starts: its engines are as late as the row's start is
     input  logic [TE-1:0] busy,               // engine e is in its tile
     input  logic [TE-1:0] full,               // ... and waits for room behind it
+    input  logic [TE-1:0] ext,                // ... and that room is in the deep store's extension memory alone
     input  logic [TE-1:0] hungry,             // ... and asks for a byte that is not there
     input  logic [$clog2(TE > 1 ? TE : 2)-1:0] cur,   // the engine that feeds reconstruction
     input  logic          idle,               // reconstruction has finished all it was given, the engine at cur has more to give
     input  logic [4:0]    sel,
-    output logic [31:0]   val                 // 0: {16'hACE5, engines}  1: late_r  8 + e: own[e]  16 + e: late[e]  else 0
+    output logic [31:0]   val                 // 0: {16'hACE5, engines}  1: late_r  8 + e: own[e]  16 + e: late[e]  24 + e: ext[e]  else 0
 );
     localparam int EW = $clog2(TE > 1 ? TE : 2);
-    logic [TE-1:0] work_q, full_q, dry_q;
+    logic [TE-1:0] work_q, full_q, dry_q, ext_q;
     logic [EW-1:0] cur_q;
     logic          idle_q, start_q;
     always_ff @(posedge clk) begin
         work_q  <= busy & ~full & ~hungry;
         full_q  <= busy & full;
+        ext_q   <= busy & ext;
         dry_q   <= busy & ~full & hungry;     // waiting for room comes first: bytes are not what holds it then
         cur_q   <= cur;
         idle_q  <= idle && !rst;
         start_q <= start && !rst;
     end
-    logic [31:0] own [TE], late [TE], late_r, late_c;
+    logic [31:0] own [TE], late [TE], ext_n [TE], late_r, late_c;
     assign late_c = late[cur_q];
     always_ff @(posedge clk) begin
         for (int e = 0; e < TE; e++) begin
-            if (rst) begin own[e] <= 32'd0; late[e] <= 32'd0; end
+            if (rst) begin own[e] <= 32'd0; late[e] <= 32'd0; ext_n[e] <= 32'd0; end
             else begin
                 if (work_q[e]) own[e] <= own[e] + 32'd1;
+                if (ext_q[e]) ext_n[e] <= ext_n[e] + 32'd1;
                 if (start_q)        late[e] <= late_r;
                 else if (dry_q[e])  late[e] <= late[e] + 32'd1;
                 else if (full_q[e]) late[e] <= (late[e] < late_r) ? late[e] + 32'd1 : late_r;
@@ -63,6 +68,7 @@ module pace_cnt #(
         for (int e = 0; e < TE; e++) begin
             if (sel == 5'(8 + e))  val <= own[e];
             if (sel == 5'(16 + e)) val <= late[e];
+            if (sel == 5'(24 + e)) val <= ext_n[e];
         end
     end
 endmodule

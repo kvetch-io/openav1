@@ -122,3 +122,106 @@ before / after belongs to the change itself: OOC of `blk_syntax`, `rec_fifo` (DE
 parameters, and the suites `tile_syntax_plain`, `tile_syntax_screen`, `tile_syntax_inter`, `dec_host_inter`
 (`inter_obmc_8bit.ivf`), `dec_inter_argon`, `dec_host_inter_argon` and one TE > 1 suite (`dec_host_census15`), with
 the benches above moved to the new layout in the same commit.
+
+## 1,024 records in less memory than 512 took (K60-291, 2026-12-29)
+
+A record is cut in three. Nothing is derived or shortened: only nine bits nobody reads from the record go (`lossless`, `txsz`, `skip_mode`, `comp_group_idx`, `compound_idx`), and the fields only
+intra blocks have (34 bits) lie over those only inter blocks and block copy have (100 bits).
+
+| part | bits | where | what |
+|---|---:|---|---|
+| event payload | 54 | the event memory, whose word a block's event left empty | `qidx`, `delta_lf`, `c`, `bsize` |
+| main word | 136 | 1,024 x 136 | `r`, `skip`, `seg`, `has_chroma`, `is_inter`, `intrabc`, `ymode`, `cdef_*`; the overlay; `xn`, the number of extension words |
+| extension | 0 to 4 words of 120 | 1,024 x 120 | the shared space `sh` |
+
+262,144 bits an engine, against 326,656 (512 x 638): **20 % less, 0.26 Mbit over four engines, for twice the plain records.** The event memory needs nothing: a 4:2:0 block has at least four events, so
+4,096 events are at most 1,024 records.
+
+| block | words | cut |
+|---|---:|---|
+| intra, block copy, plain inter | 0 | |
+| palette: luma only / with chroma | 1 / 2 | from bit 0, 120 bits a word; `col_y` moves to the lowest place |
+| local warp | 2 | the same |
+| chroma of a block 4 wide or high: 1 / 2 / 4 units | 1 / 2 / 3 | the same |
+| OBMC, 8 / 16 / 32 / 64 wide or high | 1 / 2 / 3 / 4 | neighbour k above and neighbour k to the left are a pair of 102 bits, a pair a word (from bit 120 k: the space is 462 bits for it, 408 before) |
+
+### How often (the syntax model, `tools/rec_census.py`, first 8 frames of eight 4K clips)
+
+Over the eight frames 0 to 7 % of the records need the extension in seven clips; `MINECRAFT` (screen) is the exception with 22 %, 0.45 words a record (chroma units and palettes). Single frames have more: the first inter frame has 15 and 16 % local
+warp in two encodes of `NocturneDance`, 39 % in `FoodMarket2-aom-hi-sb64` (0.78 words a record, but only 4,202 records). No frame had OBMC. "Fewest records in a full store"
+is 1,024 nearly everywhere and **555 at worst**, more than today's 512. The bounds by construction, for a store full of nothing else:
+
+| blocks | words a record | records in a full store |
+|---|---:|---:|
+| 4x4, inter, 4:2:0 | 3 for the one in four that carries chroma (four units), 0 for the others: 0.75 | 1,024 (the main memory; the words would do for 1,360) |
+| 4x8, 8x4, 4x16, 16x4 | 2 for one in two | about 1,020 |
+| OBMC, 8 wide or high | 1 | about 1,020 |
+| local warp; palettes with chroma; OBMC at 16 | 2 | 511 |
+| OBMC at 32 / 64 | 3 / 4 | 341 / 256 |
+
+So below today's 512 only by one record for warp and palettes, whose blocks have 64 pixels at least, and for OBMC blocks of 1,024 pixels and more.
+
+### Rules
+
+1. **Room.** A transform record is taken only with room for one more main word **and four more extension words**. An engine pushes at most one record between two transform records, so a record, once begun, always finds room for all of
+   it. The engine stands at the transform record, exactly where a full store stops it today.
+2. **A record is complete before anything behind it.** The first transform record behind a record waits until the record's last word is in. So no distance between records has to be assumed, and the record's register stands still
+   for the words by the rule that is there already (it stands while a transform record waits).
+3. **No deadlock.** Whatever is in the store is complete: a record by rule 2, and the transform records of all blocks before the one the engine stands in. Reconstruction can work off everything ahead of the waiting transform record,
+   and that frees words. A store that has given everything away has room for four words, so the wait ends. **Proved** for the store itself (`tb/formal/ev_store_drain.py`, k-induction, any stream that keeps the contract, tile starts at any time, three small shapes): no push into a full memory, and a waiting transform record is taken after at most
+   `EVQ_DEPTH + XRQ_DEPTH + 4` clocks in which the reader takes. That the reader takes is not in the proof: `rec_fifo` does while its window has room, and reconstruction works off what is complete.
+4. **Out.** The words go straight into the window's entry (`rec_fifo`), one a clock, the last one in the clock the event itself is handed over: up to three clocks more than today for a record with four words, none for one with 0 or 1.
+5. **A pair that is not there** is not written, so the window's entry has old bits in its place: `xn` stands in the entry and clears the pair's two valid bits at the output.
+6. **Flush** (a tile starts, reset) clears both memories, the words still to come and the count of words handed over.
+
+**On the card** `P_ext<e>` (PERF_SEL 120 + e, docs/pace-counters.md) counts the clocks engine e waited for the extension memory and for nothing else.
+
+### Cases, faults and suites
+
+| case | fault | caught by |
+|---|---|---|
+| extension full, main memory not | `xroom`: rule 1 counts one word instead of four | `ev_store_unit`, `dec_host_rec_ext` (extension of 8 words) |
+| transform record right behind the record | `xdue`: rule 2 left out | `ev_store_unit` |
+| length wrong for one kind | `xnobmc`, `xncmv`, `xnpal`, `xnwarp`: one word too few | `dec_host_rec_ext` |
+| words of the next record taken for this one's | `xkhold`: the count of words handed over is not cleared | `ev_store_unit` |
+| absent pair | `xmask`: rule 5 left out | `dec_host_rec_ext` |
+| flush in the middle of a record | `xflush`: words still to come survive | `ev_store_unit` |
+| the window's place for the fourth word is never written | `xplace` | `dec_host_rec_ext` |
+| overlay read by the wrong kind | `kind`: block copy unpacked as intra | `dec_host_rec_ext` (its stream with block copy) |
+
+`dec_host_rec_ext` fails unless every kind was sent and the extension was full with a transform record waiting.
+
+### Measured (2026-12-29)
+
+Frame 0 of two clips, simulated in the card's form, clocks of the tile engines (`T_tile_busy`), without K60-266's F1:
+
+| frame 0 of | 512 records (197ee32) | 1,024 records (06e49e6) | |
+|---|---:|---:|---:|
+| `FoodMarket2-aom-rt-ld` | 5,881,627 | 5,719,099 | **-2.8 %** |
+| `NocturneDance-aom-rt-ld` | 4,723,995 | 4,665,855 | **-1.2 %** |
+
+The card (image b36, 512 records) counted the same 5,881,627 clocks for the first (5,881,489 in lists that leave out its `P_late`, 138). **The -4.0 % and -1.8 % given for these two frames earlier in K60-291 were measured on an old base** (3665b24, before
+K60-286's faster engines) and no longer hold; that the faster engines are the reason for the smaller gain is likely, not tested. `FoodMarket2` stays above 5.5 M clocks.
+
+No gain on frame 0 of `Crosswalk-aom-hi-sb64` (5,700,049 clocks) and of `Neon1224-aom-hi-sb64` (5,506,476): simulated with 1,024 records (d8ef43d), each takes exactly the clocks the card counted with 512.
+Nor on the other three frames over 5.5 M clocks that were tried (512 records on the card, 1,024 simulated, `P_late` included): `TimeLapse-aom-hi-sb64` frame 0
+7,170,664 and 7,170,664, `PierSeaSide-aom-hi-sb64` frame 0 10,783,773 and 10,783,773, frame 1 7,459,456 and 7,459,536. No engine waited for the extension memory in any of them.
+
+Timing and size, Nangate45 by `tools/chip_check.py`, the worse of the numberings; before / after:
+
+| part | commits | needed ns | kNAND2 |
+|---|---|---:|---:|
+| `recon_top` | 8fab5b5 / 766513d | 2.173 / 2.173 | 2115 / 2118 |
+| `tile_syntax` | the same | 2.202 / 2.178 | 408 / 406 |
+| `blk_syntax` | the same | 2.180 / 2.203 | 162 / 162 |
+| `rec_fifo` | the same | 1.519 / 1.580 | 15 / 15 |
+| `ev_store` | 197ee32 / d8ef43d | 0.826 / 0.967 | 1 / 2 |
+| `pace_cnt` | the same | 0.856 / 0.791 | 6 / 7 |
+
+`tile_engines` alone (two engines, memories with areas by their shape) is 120,700 um2 smaller, about 60,000 an engine; its slowest path, in `msac`, stays (2.446 / 2.447 ns in that run). The slowest path of `ev_store` starts at the
+main memory's output: the record's number of words decides whether the next entry may go.
+
+### Next to other work
+
+- **K60-266** does not touch the engines' memories ("tile engines ... not touched"). Its F1 holds superblocks back; the engine waits in this store then.
+- **K60-264 / K60-277:** 319 wires in two clocks become 190 in one and 120 in up to four more. The CDF read-back keeps the lower 64.

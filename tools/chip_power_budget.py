@@ -10,6 +10,7 @@
 The difference to chip_power.py's census: the hierarchy stays (one model of a module, however many copies), so that 300,000 flip-flops can be built.
 <rle>: the decoder's ports from chip_power_rec.py (block dec_host). Every output of every clock is compared with it."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -95,11 +96,15 @@ int main(int argc, char** argv) {
 def script(root, w):
     """bin/chip_synth.sh's own yosys steps up to the memories, less those that turn arithmetic into gates"""
     src = open(f'{root}/bin/chip_synth.sh').read()
-    params = re.search(r'^  params=\((.*)\)$', src, re.M)[1].split()
+    params = [x for y in re.findall(r'^  params\+?=\((\w+=\w+(?: \w+=\w+)*)\)', src, re.M) for x in y.split()]
     srcs = [f for f in subprocess.run([f'{root}/fpga/u200/build.sh', '--sources'], capture_output=True, text=True, check=True).stdout.split() if '/fpga/u200/' not in f]
     srcs += [f for f in (f'{root}/synth/chip/chip_ram_2rw.sv',) if os.path.exists(f)]        # (up to batch 34: the picture memory's stand-in)
     body = re.findall(r'^    echo "([^"]*)"$', src[src.index('echo "hierarchy -top $top"'):src.index('echo "synth -top $top')], re.M)
-    plug = subprocess.run(f'ls -t {os.path.expanduser("~/chip/build")}/chip_mems-*.so | head -1', shell=True, capture_output=True, text=True).stdout.strip()
+    # the pass of this checkout, also for an older one: it builds write-through and resets around the macros, whose models have neither (K60-288)
+    cc = f'{ROOT}/synth/chip/chip_mems.cc'; plug = os.path.expanduser(f"~/chip/build/chip_mems-{hashlib.sha1(open(cc, 'rb').read()).hexdigest()[:8]}.so"); os.makedirs(os.path.dirname(plug), exist_ok=True)
+    if not os.path.exists(plug):
+        fl = subprocess.run([f'{cp.TC}/yosys-config', '--cxxflags'], capture_output=True, text=True, check=True).stdout.split()
+        subprocess.run(['g++', *fl, '-O1', '-shared', '-o', f'{plug}.{os.getpid()}', cc], check=True); os.replace(f'{plug}.{os.getpid()}', plug)
     out = [f'plugin -i {plug}', f"read_slang -D SYNTHESIS -D CHIP --allow-use-before-declare --keep-hierarchy {' '.join('-G ' + x for x in params)} --top dec_host {' '.join(srcs)}"]
     for x in body:
         x = x.replace('$top', 'dec_host').replace('$minbits', '1024')
@@ -189,15 +194,8 @@ def build(a):
         b = re.sub(r'\bSRST\b', '(~SRST)', b) if '_ns' in t else b
         ffs += FF.replace('{name}', t).replace('{body}', b).replace('{clock}', 'clk2x' if t.endswith('_2x') else 'clk')
     open(f'{w}/ffs.sv', 'w').write(ffs); open(f'{w}/main.cpp', 'w').write(MAIN)
-    # arrays read without a clock at a registered address: yosys takes the register into the port, whose read must then give what is written in the same
-    # clock. The macro of the chip flow does not say so (59 of batch 35's), the decoder needs it
-    # (or a bypass written beside the read, which yosys makes the same port property of: "transparent")
-    log = open(f'{w}/yosys.log').read(); late = set(re.findall(r"^Checking read port address `(\S+?)'\[(\d+)\] in module `(\S+?)': merged address FF", log, re.M))
-    late |= set(re.findall(r"^Checking read port `(\S+?)'\[(\d+)\] in module `(\S+?)': merging output FF to cell\.\n(?:    Write port \d+: .*\n)*?    Write port \d+: transparent", log, re.M))
-    through = {(f[1], int(n)) for f in (l.split('\t') for l in open(f'{w}/mems.tsv')) for m, n, mod in late if mod == '\\' + f[2] and m in (f[3], '\\' + f[3])}
-    print(len({m for m, _ in through}), 'memory macros read what is written in the same clock', flush=True)
     fastm = {f[1] for f in (l.split('\t') for l in open(f'{w}/mems.tsv')) if f[2].startswith('chip_ram_2rw')}
-    ms = re.split(r'(?=^module )', cp.mem_models(f'{w}/mems.tsv', counters=False, through=through), flags=re.M)
+    ms = re.split(r'(?=^module )', cp.mem_models(f'{w}/mems.tsv', counters=False), flags=re.M)
     open(f'{w}/mems.sv', 'w').write(''.join(re.sub(r'@\(posedge \w+\)', f"@(posedge pow_top.{'clk2x' if x.split()[1] in fastm else 'clk'})", x) for x in ms if x))
     sys.path.insert(0, f'{root}/tools'); ins, outs = cp.ports('dec_host') if root == ROOT else ports_of(root)
     two = 'clk2x' in dict(ins); ni, no = sum(x for _, x in ins), sum(x for _, x in outs); pad = lambda n: (n + 31) // 32 * 32
