@@ -6,6 +6,12 @@ tracks without this change, 7,481 with it, 2,047 with one more arrangement. Two 
 - **A. CDF rows** (246 bits) cross in groups of 64 bits, a clock each.
 - **B. The block record** (637 bits) goes from an engine to its event store in two halves, a clock each.
 
+> **No chip netlist made before 065071c (2026-12-29) decodes.** Two things were wrong in the flow. The memory macros were left without the new word when a word is read in the clock it is written, and
+> without resets of read registers (59 macros in batch 35, 10 and 38 read ports in f325a4e); and the pinned Yosys' `arith_tree` made 8 sums wrong, the CfL alpha rows of `blk_syntax`. Shown on
+> f325a4e's netlist; the earlier ones have the same faults and were not each run. Their sizes and clocks are of a decoder with the first kind of logic missing. **The RTL, the simulations and every
+> result on the cards are not touched**: none of them uses this flow. Since then `tools/chip_lockstep.py` runs a decoder netlist beside the RTL, and `tools/chip_scoreboard.py` takes no figures
+> from one that has not passed ([chip-memories.md](chip-memories.md), K60-288).
+
 ## Wires
 
 Before: counted in the netlist of 75362db (four engines, two tiles each). After: the same count with the widths in the RTL now, no new netlist yet.

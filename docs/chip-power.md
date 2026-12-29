@@ -74,22 +74,30 @@ Before batch 36 (which takes some of the first, below); mW over the 1/60 s.
 
 `ipred`'s and `msac`'s enables are not among them: all of their clocked registers together are 8.2 and 2.8 mW.
 
-Known gaps in the model of the memories: 59 macros of batch 35 are written and read at the same address in one clock and must give the new word (an array the RTL reads without a clock). The chip flow's macros
-are described without the bypass that needs: neither its area nor its delay is in the chip figures.
+The macros of batch 35's chip runs lacked the write-through that 59 of them need: neither its area nor its delay nor its power is in the figures above. Since K60-288 the flow builds it
+([chip-memories.md](chip-memories.md)).
 
 Tool: `tools/chip_power_budget.py` (`build`, `run`, `report`, `budget`; recordings of the decoder's ports from `chip_power_rec.py`, block `dec_host`). The build takes 1.5 h and 7 GB, a run 27 min.
+
+> **No chip netlist made before 065071c (2026-12-29) decodes.** Two things were wrong in the flow. The memory macros were left without the new word when a word is read in the clock it is written, and
+> without resets of read registers (59 macros in batch 35, 10 and 38 read ports in f325a4e); and the pinned Yosys' `arith_tree` made 8 sums wrong, the CfL alpha rows of `blk_syntax`. Shown on
+> f325a4e's netlist; the earlier ones have the same faults and were not each run. Their sizes and clocks are of a decoder with the first kind of logic missing. **The RTL, the simulations and every
+> result on the cards are not touched**: none of them uses this flow. Since then `tools/chip_lockstep.py` runs a decoder netlist beside the RTL, and `tools/chip_scoreboard.py` takes no figures
+> from one that has not passed ([chip-memories.md](chip-memories.md), K60-288).
 
 ## Batch 36: memories read when used, super-resolution standing still, the level map in words
 
 Same method, same recordings, mW over 1/60 s with gates, low-power memories (CACTI-based, no wires). Measured on batch 35's RTL with the seven changes put in, so
-that every output can be compared with the recording: **0 of 1,999,998 clocks of the key frame and 0 of 1,729,485 of the inter frame differ; no clock is lost.**
+that every output can be compared with the recording: **0 of the key frame's first 1,999,998 clocks and 0 of 1,729,485 of the inter frame differ; no clock is lost.**
 
 | | registers | clock tree | logic | memories | leakage | all |
 |---|---:|---:|---:|---:|---:|---:|
 | key frame, batch 35 | 247.5 | 114.3 | 79.6 | 313.7 | 261.8 | 1016.9 |
-| key frame, with the changes | 177.0 | 81.7 | 79.7 | 143.8 | 261.5 | **743.7** |
+| key frame, with the changes (*) | 177.0 | 81.7 | 79.7 | 143.8 | 261.5 | **743.7** |
 | inter frame, batch 35 | 252.9 | 116.7 | 79.0 | 320.5 | 261.8 | 1030.9 |
 | inter frame, with the changes | 182.9 | 84.4 | 79.0 | 151.3 | 261.5 | **759.1** |
+
+(*) Both key frame rows: the replay covers the first 2.0 M of the frame's 4.52 M working clocks; the other 2.5 M are taken to be like them.
 
 | change | before, key frame | after |
 |---|---|---|
@@ -106,7 +114,7 @@ Area by part, kNAND2 (against 7a22535): `tile_syntax` 412 -> 407 (in it `coef_rd
 
 **The enable in the RTL is not yet the enable of the memory.** The first form of `sr_stream` had `if (rd)` on six processes that wrote slices of one array; yosys did not find the memories'
 output registers, moved the address register into the port and read in every clock. Only this count showed it. Give each memory a read register of its own, and look for "merging output FF" in
-yosys.log. `rec_fifo`'s bypass, on the other hand, goes into the port as a write-through read, which the chip flow's macro does not have: 11 macros need it now, 59 in batch 35.
+yosys.log. `rec_fifo`'s bypass, on the other hand, goes into the port as a write-through read, which the chip flow's macro does not have: 11 macros need it now, 59 in batch 35 (K60-288 builds it).
 
 ## The first five blocks
 

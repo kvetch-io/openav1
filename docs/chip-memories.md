@@ -22,6 +22,71 @@ a registered read on branch `k60-mem`, with the measurements.
   which this work did not measure separately.
 - Six entries need a decision (below). The largest is the inverse transform's transpose memory, 0.93 M.
 
+## What a macro does, and what is built around it (K60-288)
+
+A `csram_<n>` reads at the clock edge, when its enable is on, the word as it was before that edge's writes, and holds it. Nothing else. yosys takes more than that into a memory port: the
+register of an address, a bypass or a reset beside the read. Until batch 36 `chip_mems.cc` left those out without a word, and the netlist was not the decoder: replayed with such macros,
+f325a4e leaves the recorded key frame at clock 89,077 and does not come back. Now the pass builds them around the macro with yosys' own functions, before the macro is cut out:
+
+| f325a4e, Nangate45, `REF_CACHE=16` | macros dropping it | which |
+|---|---:|---|
+| write-through | 10, 3,378 bits | `rec_fifo` blk_q (4) and tx_q (4), `mf_project` bq, `pic_flush` bq |
+| reset of the read register | 38 | `mc_filt`'s coefficient ROMs (32), `cdef_stream` sv (3), `lf_stream` ctx_mem (3) |
+
+(59 macros lacked the write-through in batch 35: the super-resolution buffers, g_beat and l_lvl no longer need it, K60-273.)
+
+| | size, NAND2-eq | flip-flops | worst slack at 1 ns | with the wire-load model |
+|---|---:|---:|---:|---:|
+| f325a4e as it was | 5.980 M | 296,864 | -1.335 (428 MHz) | -1.496 (401 MHz) |
+| with what was missing | 6.012 M | 300,256 | -1.335 (428 MHz) | -1.496 (401 MHz) |
+
++0.032 M, of it 0.023 in the four `rec_fifo`; the clock is the same, its worst path (`warp_setup`) has nothing to do with these memories.
+
+It is in the flow, not the RTL: the RTL says what it means and is right, and the next array written that way is covered too. What the macro cannot do and the pass cannot build ends the run with an
+error: a start content in a written memory, a write without a clock, a lower write port with priority, a first address other than 0; and any write-through or reset still there afterwards. `mems.tsv` has the bits in column `wt_bits`,
+the resets in `rd_rst`.
+
+Proof: `tools/chip_mems_check.py` (40 s; run it after a change to the pass) puts a memory for each property through the flow's steps and runs it beside its RTL; with the building taken out each of them
+differs, and with the check left in the run is refused. The whole decoder: the ports of the RTL recorded while it decoded two 4K frames,
+and the netlist (without the reference cache) run on the inputs, every output compared:
+
+| | with what is built around the macros | without |
+|---|---|---|
+| key frame, the first 1,999,998 clocks | 0 differ | wrong from clock 89,077 |
+| inter frame, 1,714,196 clocks | 0 differ | wrong from clock 43,831 |
+
+(In the recordings one bit was set by hand: register 1, bit 23, in the 164 and 209 clocks that read it: they were made without `REG_COPIES`.)
+
+**The lasting check: `tools/chip_lockstep.py <chip dir>`.** It binds the run's netlist, as it stands once the memories are cut out (`words.il`), beside the RTL in the decoder's
+bench and compares every output at every clock, while the bench checks the pictures. No recording, so it holds for any commit and any `-G`. Its clips have key and inter frames of 8 and 10 bits with
+CfL, warped blocks, OBMC, compound prediction, deblocking, CDEF and both restorations; the run fails if one of them is missing, and `lockstep.txt` says what was there. It is a job of its own in each
+batch (see the head of the tool for time and memory). It does not cover what comes after the memories: Yosys' fine steps, ABC, the clock gates, OpenROAD.
+
+## The sums (K60-288)
+
+The first lockstep run failed with the memories repaired. `arith_tree`, which turns sums into carry-save trees, builds the products inside a sum itself. For a signed product of a x b bits in a wider sum
+it has to add -2^(a+b-1), sign-extended to the sum's width; the pinned Yosys (30d62572e) sets that one bit only, and the sum is 2^(a+b) too high. In `blk_syntax` the row
+`CDF_CFL_ALPHA + (sign_u - 1) * 3 + sign_v` came out 64 too high. Fixed upstream in a1e8a7307 (2026-10-07). A second fault, sums linked by a shifted or partial result (8660eeb61, 2026-10-15), is
+in the pinned version too; the decoder has no such case.
+
+The recordings' replay above could not see it: that model leaves the arithmetic as the RTL has it.
+
+The flow now runs the pass and its helper from Yosys f91aacab1 as a plugin of ours (`synth/chip/chip_arith_tree.cc`, `chip_compressor_tree.cc`, `.h`); the pinned Yosys is the same. A run whose log has the
+suite's own `arith_tree` ends with an error. The three files go when the pin moves past 2026-10-15 (WF-67).
+
+`tools/chip_sums_check.py` compares every sum of the decoder before and after the pass, exactly (as polynomials of its bits, not by simulation):
+
+| f325a4e, 2,220 sums made in 14,053 groups | right | wrong | not decided |
+|---|---:|---:|---:|
+| the pinned Yosys' pass | 2,212 | 8 (`blk_syntax`, two in each of four engines) | 0 |
+| ours | 2,220 | 0 | 0 |
+
+`--test` is the flow's permanent test of it (14 small sums; run it after a change to the pass or the pin). `--random N` puts small random expressions through `booth`, `alumacc` and `arith_tree`, each
+step against the one before with Yosys' SAT solver: 2,000 expressions, of which `booth` changed 729, `alumacc` 1,875 and `arith_tree` 206: all proven equal. `booth` on products larger than 7 x 7 bits is covered by the lockstep run only.
+
+Still assumed, not checked: that the compiled memory gives the **old** word when a word is read and written in the same clock. Many two-port memories give nothing defined there. How many ports of the decoder
+rely on it is not known.
+
 ## How the census was made
 
 `tools/chip_memories.py <as-written run> <async-macros run> --notes docs/chip-memories-notes.tsv` (new), from the two

@@ -44,6 +44,11 @@ endmodule
 '''
 
 
+# key and inter frames of 8 and 10 bits, and what they must have brought (tb/features.py), or the run fails
+STREAMS = ('mf_small_8bit', 'inter_warp_8bit', 'inter_10bit', 'inter_masks_10bit')
+NEED = 'bd8:8,bd10:12,inter:15,cfl:8,local_warp:350,obmc:400,compound:100,wedge:20,deblock:8,cdef:100,wiener:4,sgr:2'
+
+
 def netlist(chip, w, jobs):
     """words.il -> w/nl.v, w/nl_mems.sv -> the netlist as a Verilator library (w/nlib/nl_lib.sv, libnl_lib.a; within the bench's own build cocotb makes every
     signal public, and the compilation takes hours); w/nl_chk.sv. Every module gets the prefix nl_, the RTL's stand beside them"""
@@ -95,7 +100,7 @@ bind dec_host chip_lockstep u_chip_lockstep (.*);
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('chip'); ap.add_argument('--ivf', default=','.join(f'{ROOT}/streams/{x}' for x in ('inter/mf_small_8bit.ivf', 'synth/natural_lf_cdef_lr_10bit.ivf')))
+    ap.add_argument('chip'); ap.add_argument('--ivf', default=','.join(f'{ROOT}/streams/inter/{x}.ivf' for x in STREAMS))
     ap.add_argument('--frames'); ap.add_argument('--jobs', type=int, default=4); ap.add_argument('--work')
     a = ap.parse_args(); chip = os.path.abspath(a.chip); w = os.path.abspath(a.work or f'{chip}/lockstep'); os.makedirs(w, exist_ok=True)
     if not os.path.exists(f'{chip}/words.il'):
@@ -108,12 +113,13 @@ def main():
     t0 = time.time(); netlist(chip, w, a.jobs); print(f'netlist built in {time.time() - t0:.0f} s', flush=True)
     env = dict(os.environ, **params, CHIP_NETLIST=w, TS_BUILD_TAG=f"lockstep_{hashlib.sha1(w.encode()).hexdigest()[:6]}", TS_MAKE_JOBS=str(a.jobs), TS_POOL='10', TS_IVF=a.ivf, TS_TEST_DIR=f'{w}/t')
     env.update(TS_FRAMES=a.frames) if a.frames else None
+    env.update(TS_NEED=NEED) if a.ivf == ap.get_default('ivf') and not a.frames else None
     shutil.rmtree(f'{w}/t', ignore_errors=True); log = f'{w}/run.log'
     with open(log, 'w') as f:
         rc = subprocess.run([sys.executable, 'tb/runner.py', 'dec_host', 'test_dec_host_inter'], cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
-    lines = [l for l in open(log, errors='replace').read().splitlines() if 'LOCKSTEP: ' in l]; ok = rc == 0 and any(l.endswith('-> PASS') for l in lines) and not any('differences' in l and not l.endswith('-> PASS') for l in lines)
+    text = open(log, errors='replace').read(); lines = [l for l in text.splitlines() if 'LOCKSTEP: ' in l]; cov = re.findall(r'\[features\].*', text)[-1:]; ok = rc == 0 and any(l.endswith('-> PASS') for l in lines) and not any('differences' in l and not l.endswith('-> PASS') for l in lines)
     il = hashlib.sha1(open(f'{chip}/words.il', 'rb').read()).hexdigest()[:12]
-    text = f"{'PASS' if ok else 'FAIL'} commit {sha} words.il {il} streams {','.join(os.path.basename(x) for x in a.ivf.split(','))} frames {a.frames or 'all'} bench rc {rc}\n" + ''.join(l[l.index('LOCKSTEP'):] + '\n' for l in lines[:8])
+    text = f"{'PASS' if ok else 'FAIL'} commit {sha} words.il {il} streams {','.join(os.path.basename(x) for x in a.ivf.split(','))} frames {a.frames or 'all'} bench rc {rc}\n" + ''.join(l[l.index('LOCKSTEP'):] + '\n' for l in lines[:8]) + 'covered: ' + (cov[0] if cov else '(nothing: it did not get to the end)') + '\n'
     open(f'{chip}/lockstep.txt', 'w').write(text); print(text, end=''); print(f'{time.time() - t0:.0f} s in all')
     if ok:
         [shutil.rmtree(d, ignore_errors=True) for d in glob.glob(f"{ROOT}/build/*_{env['TS_BUILD_TAG']}") + ([w] if not a.work else [])]
