@@ -10,7 +10,7 @@ Raspberry Pi 5 in Berkeley). Every line here was written from the
 [AV1 specification](https://aomediacodec.github.io/av1-spec/), not from any existing decoder's source. dav1d and libaom
 are used only as judges.
 
-## Where it stands (2026-12-28, commit 717674e)
+## Where it stands (2026-12-29, commit f325a4e)
 
 "Bit-exact" below means: every picture the card gave out was compared with dav1d's, byte for byte, and none differed.
 Film grain is off on both sides, because the decoder does not add it.
@@ -18,11 +18,11 @@ Film grain is off on both sides, because the decoder does not add it.
 | | result | source |
 |---|---|---|
 | on the card, bit-exact | all 165 streams of our AOM test set (88 in 4K, 70 in 1080p, 7 in 2048x858) and 176 encodes of the UVG sequences, 60 frames a stream, and six YouTube clips of 240 or 250 pictures | [docs/4k60-budget.md](docs/4k60-budget.md) |
-| 4K on the card, speed | **46 to 52 pictures a second at 90 MHz** on the six YouTube clips. That is not yet real time for 60 fps video. Measured without the comparison running | [docs/datasheet.md](docs/datasheet.md) |
-| clock a chip needs for 4K60 | 238 MHz for the worst test stream within 40 Mbit/s, 263 MHz over all of them, with four pictures of buffer. Computed from clocks counted on the card. Corrected on 2026-12-28: the 177 and 204 MHz given here before were too low, because hidden frames were spread evenly | [docs/4k60-budget.md](docs/4k60-budget.md) |
-| clock the RTL reaches | 446 MHz in Nangate45, an open 45 nm library. **Synthesis before layout**: no wires, no clock tree, and provisional (next line) | [chip.csv](docs/checkpoints/chip.csv) |
-| size | 6.04 million gates (NAND2 equivalents) and 66.2 Mbit of on-chip memory, same synthesis. Found on 2026-12-29: 59 memories lack the logic that returns a word written in the same clock, estimated at up to 0.13 million gates more. **The synthesised netlist also does not decode correctly yet**: a step of the open-source synthesis (Yosys' `arith_tree`, in the version used here) gets some sums wrong. The RTL, its simulation and the FPGA builds do not use that flow. Size and clock are provisional until the netlist passes against the RTL | [chip.csv](docs/checkpoints/chip.csv) |
-| simulation | the nightly run on the same RTL (6df4f29): 257 suites passed, none failed; one suite added after it passes too | `tools/nightly.sh` |
+| 4K on the card, speed | **47 to 53 pictures a second at 90 MHz** on the six YouTube clips. That is not yet real time for 60 fps video. Measured without the comparison running | [docs/datasheet.md](docs/datasheet.md) |
+| clock a chip needs for 4K60 | 220 MHz for the worst test stream within 40 Mbit/s, 232 MHz over all of them, with four pictures of buffer. Computed from clocks counted on the card. Corrected on 2026-12-28: the 177 and 204 MHz given here before were too low, because hidden frames were spread evenly | [docs/4k60-budget.md](docs/4k60-budget.md) |
+| clock the RTL reaches | 446 MHz for the version before this one (717674e), in Nangate45, an open 45 nm library. **Synthesis before layout**: no wires, no clock tree, and provisional (next line) | [chip.csv](docs/checkpoints/chip.csv) |
+| size | 6.04 million gates (NAND2 equivalents) and 66.2 Mbit of on-chip memory, same version, same synthesis. Found on 2026-12-29: 59 memories lack the logic that returns a word written in the same clock, estimated at up to 0.13 million gates more. **The synthesised netlist also does not decode correctly yet**: a step of the open-source synthesis (Yosys' `arith_tree`, in the version used here) gets some sums wrong. The RTL, its simulation and the FPGA builds do not use that flow. Size and clock are provisional until the netlist passes against the RTL | [chip.csv](docs/checkpoints/chip.csv) |
+| simulation | the nightly run on f325a4e: 261 suites passed, none failed | `tools/nightly.sh` |
 
 The [datasheet](docs/datasheet.md) still describes commit 32dbc94 of 2026-12-25, which was larger and slower. The memory
 came down from 276.7 Mbit there; making the chip smaller goes on. No layout of the whole decoder exists, and no chip.
