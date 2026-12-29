@@ -21,7 +21,7 @@
 //       mode 0 (single): out = clip(p)                   (InterPostRound is 0 for a single prediction)
 //       mode 1 (park):   pred[i][c] = p                  (list 0 of a compound block)
 //       mode 2 (avg):    out = clip(Round2(pred + p, 1 + InterPostRound))
-//       mode 3 (dist):   out = clip(Round2(wt0 * pred + wt1 * p, 4 + InterPostRound))
+//       mode 3 (dist):   out = clip(Round2(wt0 * pred + wt1 * p, 4 + InterPostRound)), with wt0 + wt1 = 16
 //       mode 4 (pair):   out_pair = {p (list 1), pred (list 0)} unblended, 17-bit signed lanes, for a masked blend outside
 //       (compound intermediates exceed 16 bits for extreme 10-bit content: up to ~40000 with the sharp filter)
 // Filters: interp_x / interp_y are the block's interp_filter[1] / [0] (0 EIGHTTAP, 1 SMOOTH, 2 SHARP, 3 BILINEAR);
@@ -270,7 +270,7 @@ module mc_filt
     logic [2:0]  p_mode;
     logic        p_direct, q_direct, v_direct;           // two output words a cycle (direct, not a pair run, not 2 wide)
     logic        p_wide, q_wide, v_wide;                 // ... and its entries whole (wide)
-    logic [4:0]  p_wt0, p_wt1;
+    logic [4:0]  p_wt0;
     logic [3:0]  p_mask;
     logic [2:0]  p_fidx, p_fidy;                         // filter rows of the two passes
     logic [9:0]  p_yf0;
@@ -294,7 +294,7 @@ module mc_filt
     logic [6:0]  q_h, v_h, q_nrow, v_nrow;
     logic [3:0]  q_bd, v_bd;
     logic [2:0]  q_mode, v_mode;
-    logic [4:0]  q_wt0, q_wt1, v_wt0, v_wt1;
+    logic [4:0]  q_wt0, v_wt0;
     logic [3:0]  q_mask, v_mask;
     logic [2:0]  q_fidy, v_fidy;
     logic [9:0]  q_yf0, v_yf0;
@@ -623,6 +623,33 @@ module mc_filt
         endcase
     endfunction
 
+    // Sample x tap, the tap only as wide as its place in the filter needs (K60-292; until then every multiplier took 9 bits). The
+    // subpel taps are even, and lie in -4 .. 0, -2 .. 12, -24 .. 30, 8 .. 128 and mirrored (tap 4 at most 126: phase 0 has its 128 on tap 3);
+    // the warp taps in -2 .. 4, -18 .. 8, -22 .. 127, -18 .. 127. wp: the lane set also filters warp runs. A trimmed pass has 128 on tap 0
+    // (horizontal) or 7 (vertical), which none of these ranges hold: a bit of its own (copy), an AND and an OR behind the product, which is 0 then.
+    // That every tap is in its range is proven from the tables (tools/equiv_width.py mc_filt_taps) and checked in simulation (tap_ok)
+    function automatic logic signed [8:0] tap_n(input logic signed [8:0] v, input logic wp, input int t);
+        if (wp) case (t)
+            0, 7: tap_n = 9'(signed'(v[3:0]));
+            1, 6: tap_n = 9'(signed'(v[5:0]));
+            2, 5: tap_n = 9'(signed'(v[7:0]));
+            default: tap_n = v;
+        endcase
+        else case (t)
+            0, 7: tap_n = 9'(signed'({v[2:1], 1'b0}));
+            1, 6: tap_n = 9'(signed'({v[4:1], 1'b0}));
+            2, 5: tap_n = 9'(signed'({v[5:1], 1'b0}));
+            3: tap_n = {1'b0, v[7:1], 1'b0};
+            default: tap_n = {2'b0, v[6:1], 1'b0};
+        endcase
+    endfunction
+    function automatic logic copy(input logic signed [8:0] v, input logic on); copy = on && !v[8] && v[7]; endfunction
+    localparam int WPN = (HW8 == 2) ? 2 : NS;            // lane sets that filter warp runs: 0, 1 with HW8 = 2 (vertically always)
+`ifndef SYNTHESIS
+    function automatic logic tap_ok(input logic signed [8:0] v, input logic wp, input int t, input logic on);
+        tap_ok = copy(v, on) ? (v == 9'sd128) : (v == tap_n(v, wp, t));
+    endfunction
+`endif
     // warp filter row for lane l of group g (i2 = 4 g + l - 4) at row i1 (horizontal: patch row - 7; vertical:
     // output row - 4): Round2(base + a i2 + b i1, 10) + 64, in 0 .. 192 when the shear is valid
     // The row term base + b i1 is the same for every lane of a pass row, so it is computed once a row (h_wrow, v_wrow: a
@@ -666,22 +693,22 @@ module mc_filt
     logic [3:0]  x_bd, x_mask;
     logic        x_comp;                                 // a run of a compound block: InterRound1 is 7, not 11
     logic [2:0]  x_mode;
-    logic [4:0]  x_wt0, x_wt1;
+    logic [4:0]  x_wt0;
     logic        v0_l, v1_l, v2_l, v3_l, v4_l, v5_l;     // the run's last strip read; v5_l: its last word went to the FIFO last clock
     logic [PW-1:0] pix_max;
     assign pix_max = PW'((13'd1 << x_bd) - 13'd1);      // the vertical side clips
     // v5: the output word of a group: the blend of the parked word (modes 2, 3) with this list's sums, clipped
     function automatic logic [4*PW-1:0] blend4(input logic [67:0] vsum, input logic [67:0] pred, input logic [2:0] md,
-                                               input logic [4:0] w0, input logic [4:0] w1, input logic [PW-1:0] pmax);
+                                               input logic [4:0] w0, input logic [PW-1:0] pmax);
         logic [4*PW-1:0] o;
         for (int l = 0; l < 4; l++) begin
-            logic signed [21:0] b, p0, p1, w0s, w1s;
-            w0s = 22'(signed'({1'b0, w0})); w1s = 22'(signed'({1'b0, w1}));
+            logic signed [21:0] b, p0, p1, w0s;
+            w0s = 22'(signed'({1'b0, w0}));
             p0 = 22'(signed'(pred[l*17 +: 17]));
             p1 = 22'(signed'(vsum[l*17 +: 17]));
             case (md)
                 3'd2: b = (p0 + p1 + 22'sd16) >>> 5;
-                3'd3: b = (w0s * p0 + w1s * p1 + 22'sd128) >>> 8;   // weights as signed: an unsigned operand would make the product unsigned
+                3'd3: b = ((p1 <<< 4) + w0s * (p0 - p1) + 22'sd128) >>> 8;   // the weights add up to 16. As signed: an unsigned operand would make the product unsigned
                 default: b = p1;
             endcase
             o[l*PW +: PW] = (b < 22'sd0) ? PW'(0) : (b > 22'(pmax)) ? pmax : PW'(b);
@@ -716,6 +743,15 @@ module mc_filt
             if (start && warp && (HW8 == 2) && ((w[2:0] != 3'd0) || (h[2:0] != 3'd0) || (w == 7'd0) || (h == 7'd0) || (w > 7'd64) || (h > 7'd64))) $fatal(1, "mc_filt: a warp strip of %0d x %0d", w, h);
             if (start && warp && (HW8 != 2) && ((w_x[21:16] != 6'd0) || (w_y[21:16] != 6'd0))) $fatal(1, "mc_filt: a warp run that does not start at its patch's corner");
             if (hst == H_RUN4 && h_go && p_warp && ((8'(p_wx[21:16]) + 8'd14 >= 8'd72) || (hr >= 7'd72))) $fatal(1, "mc_filt: a warp strip's 8 x 8 (%0d, %0d) needs patch column %0d, row %0d: more than the patch holds", p_bx, p_by, 8'(p_wx[21:16]) + 8'd14, hr);
+            if (start && mode == 3'd3 && {1'b0, wt0} + {1'b0, wt1} != 6'd16) $fatal(1, "mc_filt: distance weights %0d and %0d", wt0, wt1);
+            for (int j = 0; j < 2; j++) for (int l = 0; l < 4; l++) begin          // the table has 193 rows
+                if (HW8 == 2 && h1_v && h1_em && h1_gv[j] && p_warp && warp_offs(h_wrow, p_wa, 5'(j), l) > 8'd192) $fatal(1, "mc_filt: horizontal warp filter %0d", warp_offs(h_wrow, p_wa, 5'(j), l));
+                if (v1_v && v1_c && v1_gv[j] && v_warp && warp_offs(v_wrow, v_wg, 5'(j), l) > 8'd192) $fatal(1, "mc_filt: vertical warp filter %0d", warp_offs(v_wrow, v_wg, 5'(j), l));
+            end
+            for (int l = 0; l < 4; l++) for (int t = 0; t < 8; t++) begin
+                for (int j = 0; j < NS; j++) if (h2_v && h2_gv[j] && !tap_ok(htap[j][l][t], j < WPN, t, t == 0)) $fatal(1, "mc_filt: horizontal tap %0d of lane set %0d is %0d, out of its range", t, j, htap[j][l][t]);
+                for (int j = 0; j < 4; j++) if (v2_v && v2_gv[j] && !tap_ok(vtap[j][l][t], j < WPN, t, t == 7)) $fatal(1, "mc_filt: vertical tap %0d of lane set %0d is %0d, out of its range", t, j, vtap[j][l][t]);
+            end
             if (start && alive == 3'd4 && !done) $fatal(1, "mc_filt: a fifth run started while four are alive");
             if (start && (trim != 2'b00) && (warp || (x_step != 12'd1024) || (y_step != 12'd1024))) $fatal(1, "mc_filt: a trimmed run that is warp or scaled");
             if (start && ((trim[0] && (x_frac0[9:6] != 4'd0)) || (trim[1] && (y_frac0[9:6] != 4'd0)))) $fatal(1, "mc_filt: trimmed in a direction whose phase is not 0");
@@ -736,7 +772,7 @@ module mc_filt
                     p_ngrp <= warp ? 5'd2 : 5'((w + 7'd3) >> 2); p_h <= warp ? 7'd8 : h;
                     p_nrow <= warp ? 7'd15 : trim[1] ? h + 7'd3 : 7'(nrow_calc[18:10] + 9'd8);   // the row after the last one (trimmed in y: rows 3 .. h + 2)
                     p_bd <= bit_depth; p_mode <= mode; p_direct <= direct && (mode != 3'd4) && !(w == 7'd2 && !warp);
-                    p_wide <= wide && direct && (mode != 3'd4) && !(w == 7'd2 && !warp); p_wt0 <= wt0; p_wt1 <= wt1;
+                    p_wide <= wide && direct && (mode != 3'd4) && !(w == 7'd2 && !warp); p_wt0 <= wt0;
                     p_mask <= (w == 7'd2 && !warp) ? 4'b0011 : 4'b1111;
                     p_fidx <= filt_id(interp_x, w <= 7'd4); p_fidy <= filt_id(interp_y, h <= 7'd4);
                     p_yf0 <= y_frac0; p_xs <= x_step; p_ys <= y_step;
@@ -813,7 +849,7 @@ module mc_filt
                 pend <= 1'b1; hb <= !hb; q_sb <= hb; q_tag <= p_tag;
                 q_ty <= p_ty;
                 q_scaled <= p_scaled; q_warp <= p_warp; q_wg <= p_wg; q_wd <= p_wd; q_wsy <= p_wy[15:0]; q_bx <= p_bx; q_by <= p_by; q_cont <= !p_first; q_lastb <= p_lastb;
-                q_ngrp <= p_ngrp; q_h <= p_h; q_nrow <= p_nrow; q_bd <= p_bd; q_mode <= p_mode; q_direct <= p_direct; q_wide <= p_wide; q_wt0 <= p_wt0; q_wt1 <= p_wt1;
+                q_ngrp <= p_ngrp; q_h <= p_h; q_nrow <= p_nrow; q_bd <= p_bd; q_mode <= p_mode; q_direct <= p_direct; q_wide <= p_wide; q_wt0 <= p_wt0;
                 q_mask <= p_mask; q_fidy <= p_fidy; q_yf0 <= p_yf0; q_ys <= p_ys;
                 for (int t = 0; t < 8; t++) qty[t] <= ty[t];
             end
@@ -858,7 +894,7 @@ module mc_filt
                 pend <= 1'b0; vb <= q_sb; v_tag <= q_tag;
                 v_ty <= q_ty;
                 v_scaled <= q_scaled; v_warp <= q_warp; v_wg <= q_wg; v_wd <= q_wd; v_wsy <= q_wsy; v_bx <= q_bx; v_by <= q_by; v_lastb <= q_lastb;
-                v_ngrp <= q_ngrp; v_h <= q_h; v_nrow <= q_nrow; v_bd <= q_bd; v_mode <= q_mode; v_direct <= q_direct; v_wide <= q_wide; v_wt0 <= q_wt0; v_wt1 <= q_wt1;
+                v_ngrp <= q_ngrp; v_h <= q_h; v_nrow <= q_nrow; v_bd <= q_bd; v_mode <= q_mode; v_direct <= q_direct; v_wide <= q_wide; v_wt0 <= q_wt0;
                 v_mask <= q_mask; v_fidy <= q_fidy; v_yf0 <= q_yf0; v_ys <= q_ys;
                 for (int t = 0; t < 8; t++) vty[t] <= qty[t];
                 vg <= 5'd0; vk <= q_ty ? 7'd3 : 7'd0; vi <= 7'd0; vt <= 3'd0; vpos <= 17'(q_yf0);
@@ -913,7 +949,8 @@ module mc_filt
             for (int j = 0; j < NS; j++) if (h2_v && h2_gv[j])
                 for (int l = 0; l < 4; l++)
                     for (int t = 0; t < 8; t++)
-                        hp[j][l][t] <= (PW+9)'(signed'({1'b0, hsamp[j][l][t]})) * (PW+9)'(htap[j][l][t]);
+                        hp[j][l][t] <= ((PW+9)'(signed'({1'b0, hsamp[j][l][t]})) * (PW+9)'(copy(htap[j][l][t], t == 0) ? 9'sd0 : tap_n(htap[j][l][t], j < WPN, t)))
+                                       | (copy(htap[j][l][t], t == 0) ? {2'b00, hsamp[j][l][t], 7'd0} : '0);
             h4_v <= h3_v; h4_r <= h3_r; h4_g <= h3_g; h4_k <= h3_k; h4_q <= h3_q; h4_gv <= h3_gv;
             for (int j = 0; j < NS; j++) if (h3_v && h3_gv[j])
                 for (int l = 0; l < 4; l++) begin
@@ -955,7 +992,7 @@ module mc_filt
             v1_l <= v0_l; v2_l <= v1_l; v3_l <= v2_l; v4_l <= v3_l; v5_l <= v4_l;
             x_ld <= {x_ld[1:0], v_take};
             if (x_ld[2]) begin
-                x_tag <= v_tag; x_direct <= v_direct; x_wide <= v_wide; x_bd <= v_bd; x_mode <= v_mode; x_wt0 <= v_wt0; x_wt1 <= v_wt1;
+                x_tag <= v_tag; x_direct <= v_direct; x_wide <= v_wide; x_bd <= v_bd; x_mode <= v_mode; x_wt0 <= v_wt0;
                 x_comp <= v_mode != 3'd0; x_mask <= v_mask;
             end
             v1_v <= v0_v; v1_c <= v0_c; v1_i <= v0_i; v1_g <= v0_g; v1_ph <= v0_ph; v1_q <= v0_q; v1_gv <= v0_gv;
@@ -983,7 +1020,8 @@ module mc_filt
                 if (v2_p) v3_pred[j] <= v2_pred[j];
                 for (int l = 0; l < 4; l++)
                     for (int t = 0; t < 8; t++)
-                        vp[j][l][t] <= 25'(vsamp[j][l][t]) * 25'(vtap[j][l][t]);
+                        vp[j][l][t] <= (25'(vsamp[j][l][t]) * 25'(copy(vtap[j][l][t], t == 7) ? 9'sd0 : tap_n(vtap[j][l][t], j < WPN, t)))
+                                       | (copy(vtap[j][l][t], t == 7) ? {{2{vsamp[j][l][t][15]}}, vsamp[j][l][t], 7'd0} : '0);
             end
             v4_v <= v3_v; v4_i <= v3_i; v4_g <= v3_g; v4_q <= v3_q; v4_gv <= v3_gv;
             for (int j = 0; j < 4; j++) if (v3_v && v3_gv[j]) begin
@@ -1021,7 +1059,7 @@ module mc_filt
                     f_d.fin <= 1'b0; f_d.tag <= x_tag; f_d.mask <= x_mask; f_d.two <= x_direct; f_d.four <= x_wide;
                     f_d.y <= v4_i; f_d.g <= v4_g;
                     for (int j = 0; j < 4; j++) begin
-                        f_d.pix[j*4*PW +: 4*PW] <= blend4({vs[j][3], vs[j][2], vs[j][1], vs[j][0]}, v4_pred[j], x_mode, x_wt0, x_wt1, pix_max);
+                        f_d.pix[j*4*PW +: 4*PW] <= blend4({vs[j][3], vs[j][2], vs[j][1], vs[j][0]}, v4_pred[j], x_mode, x_wt0, pix_max);
                         f_d.pair[j*136 +: 136]  <= {vs[j][3], vs[j][2], vs[j][1], vs[j][0], v4_pred[j]};
                     end
                 end

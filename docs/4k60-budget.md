@@ -36,9 +36,10 @@
 > with one tile row are the same, the 86 with several take 1.1 % more clocks (single streams up to 8 %, single small frames up to a third). Every figure in the table above and the 13 frames
 > are unchanged. Older figures of streams with several tile rows, batch 35 and the 2.9 % here among them, still have the pause in them.
 >
-> The UVG clips, 176 encodes of 60 pictures, batch 36 (`~/ctc/uvg-u250-b36-f325a4e`, all bit-exact): within 40 Mbit/s (168 encodes) 76 are late at 330 MHz
+> The UVG clips, 176 encodes of 60 pictures, batch 36 (`~/ctc/uvg-u250-b36-f325a4e-short`, all bit-exact): within 40 Mbit/s (168 encodes) 78 are late at 330 MHz
 > without a head start, 10 with one picture, none with two; the worst needs 219 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
-> 176: 84, 12 and 1 late, worst 275 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s, 50 pictures a second).
+> 176: 86, 12 and 1 late, worst 275 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s, 50 pictures a second).
+> Measured without the host's pause between tile rows (K60-294); with it 76 and 84 stood here, the 128 encodes with several tile rows read 1.7 % fewer clocks, and the frequencies were the same.
 >
 > The UVG clips, 176 encodes of 60 pictures, batch 35 (`~/ctc/uvg-u250-b35-717674e`, all bit-exact): within 40 Mbit/s (168 encodes) 82 are late at 330 MHz
 > without a head start, 15 with one picture, 2 with two; the worst needs 240 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all

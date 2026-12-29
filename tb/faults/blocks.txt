@@ -11,7 +11,7 @@ reg_tap.sv reg_bus_pkg.sv: reg_tap -n 300 --depth 6
 msac.sv: msac test_msac_fuzz --depth 12 -- TPE=2
 cdf_rows.sv cdf_store.sv: cdf_store --depth 8 -- TPE=2
 ibc_here.sv: ibc_here -n 200 --depth 2
-coef_rd.sv scan_rom.sv: coef_top --block coef_rd --keep cq_count --keep cq_we --depth 12
+coef_rd.sv scan_rom.sv: coef_top --block coef_rd --keep cq_count --keep cq_we --keep st --keep fast --keep step --keep br_i --keep level_end --keep r_hit --keep c --keep eob --depth 12
 fc_rstore.sv: fc_rstore -n 300 --depth 8
 mv_mem.sv: mv_mem -n 300 --depth 12
 mf_band.sv: mf_band --depth 8

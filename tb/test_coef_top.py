@@ -341,6 +341,7 @@ async def coef_vs_model(dut):
     await RisingEdge(dut.clk)
     cases = dict(base_behind_range=0, base_behind_range_nb=0, base_behind_4th=0, behind_last_coef=0, visits_in_a_row=0, bit_behind_bit=0, bit_from_idle=0, bit_waits=0)
     counter = None
+    seen = set()                                           # (transform size, class) of the blocks with coefficients
     stats = dict(blocks=0, all_zero=0, txtype=0, coefs=0, syms=0)
     cq = dict(got=[], pushes=0, pop_beside_push=0, max_count=0, room_waits=0, checked=0, waiting=False, drain=False)
     owed = []                                              # blocks whose entries are not all popped yet: (tag, nnz, block)
@@ -414,6 +415,7 @@ async def coef_vs_model(dut):
             if az:
                 stats["all_zero"] += 1
                 continue
+            seen.add((b["txSz"], 0 if b["tx_type"] < 10 else 1 + b["tx_type"] % 2))                    # the scan: 2D, by rows, by columns
             k = 1
             if meta[k][0] in ("intra_tx_type", "inter_tx_type"):
                 addr, N = idmap[meta[k][1]]
@@ -510,6 +512,6 @@ async def coef_vs_model(dut):
     assert stats.get("nonconformant"), "no block broke the rule"
     if trials * nblocks >= 240 and "_slow" not in os.environ.get("TS_PLUSARGS", ""):
         assert all(v >= 50 for v in cases.values()) and stats["reset_states"] >= 8, f"cases hardly met: {cases}, resets in {stats['reset_states']} states"
-    stats.update(cases)
+    stats.update(cases); stats["scans"] = len(seen)           # of 37: 19 sizes in 2D, the nine up to 16x16 by rows and by columns too (OK_NEED)
     dut._log.info(f"OK: {stats}; coefficient store ({depth} entries): {cq['pushes']} pushes, {cq['checked']} entries compared, "
                   f"{cq['pop_beside_push']} pops in the clock of a push, most held {cq['max_count']}, {cq['room_waits']} blocks waited for room")
