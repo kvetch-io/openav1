@@ -737,6 +737,29 @@ async def tile_vs_model(dut):
     dut._log.info(f"OK: {stats}")
 
 
+class LrWire:
+    """A restoration unit's record from its bytes, as rtl/lr_send.sv describes them: the bench's own reading of the wires."""
+    def __init__(self):
+        self.got = []
+
+    def clock(self, v, d):
+        """The whole record (lr_rec_t's bits) in the clock of its last byte, else None."""
+        if not v:
+            return None
+        self.got.append(d)
+        kind = self.got[0] >> 6
+        if len(self.got) < {1: 8, 2: 6}.get(kind, 3):
+            return None
+        w = int.from_bytes(bytes(self.got + [0] * (8 - len(self.got))), "big"); self.got = []
+        pos = w >> 42                                        # {lr_type 2, plane 2, unit_row 9, unit_col 9}
+        f = dict(plane=pos >> 18 & 3, unit_row=pos >> 9 & 511, unit_col=pos & 511, lr_type=kind, wiener=0, sgr_set=0, xqd=0)
+        if kind == 1:
+            f["wiener"] = w & (1 << 42) - 1
+        elif kind == 2:
+            f["sgr_set"], f["xqd"] = w >> 38 & 15, w >> 22 & 0xFFFF
+        return pack(LR_FIELDS, f)
+
+
 async def read_rows(dut):
     """Every row of a working CDF store through the read-back port (dec_top's lane rb_sel, or tile_syntax's rb_tile), a group
     asked for every clock, each on rb_data two clocks after its request."""
@@ -962,6 +985,7 @@ async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
             blk_i = 0
             tx_i = 0
             lr_i = 0
+            lr_wire = LrWire()
             cq_popped = 0
             own0 = own_clocks(dut)
             cycles = 0
@@ -1091,9 +1115,10 @@ async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
                     # inter blocks over 64 samples with a residual: the only ones with several max-tx units in the transform-size walk
                     if m.get("inter") and not m["skip"] and max(T.Block_Width[m["size"]], T.Block_Height[m["size"]]) > 64:
                         stats["wide_inter"] = stats.get("wide_inter", 0) + 1
-                if int(dut.lr_done.value):
+                lr_bits = lr_wire.clock(int(dut.lr_v.value), int(dut.lr_d.value))
+                if lr_bits is not None:
                     idle = 0
-                    got = unpack(LR_FIELDS, int(dut.lr_rec.value))
+                    got = unpack(LR_FIELDS, lr_bits)
                     assert lr_i < len(dec.lr_recs), f"{tag0}: RTL produced extra LR unit {got}"
                     m = dec.lr_recs[lr_i]
                     gw = [[to_signed((got["wiener"] >> (7 * (3 * p + j))) & 0x7F, 7) for j in range(3)] for p in range(2)]
@@ -1102,7 +1127,7 @@ async def collect_(dut, dec, tag0, stats, raw=None, bp=None):
                     bad = {k: (g[k], m[k]) for k in m if g[k] != m[k]}
                     assert not bad, f"{tag0} LR unit {lr_i}: mismatches (rtl, model) {bad}"
                     if raw is not None:
-                        raw[tile_of()].append(("lr", int(dut.lr_rec.value)))
+                        raw[tile_of()].append(("lr", lr_bits))
                     lr_i += 1
                     stats["lrunits"] += 1
                 if DBG_TX is not None and DBG_TX - 18 <= tx_i <= DBG_TX:

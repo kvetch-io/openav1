@@ -78,8 +78,8 @@ module tile_syntax
     output logic              tx_done,
     output tx_rec_t           tx_rec,
     input  logic              tx_ack,
-    output logic              lr_done,
-    output lr_rec_t           lr_rec,
+    output logic              lr_v,            // restoration units' records, 8 bits a clock (lr_send, lr_merge)
+    output logic [7:0]        lr_d,
     // the coefficient store (coef_rd): a transform block's tx_rec.nnz entries, the blocks in record order
     input  logic              cq_pop,          // take the oldest entry: on cq_data in the next clock
     output logic [30:0]       cq_data,         // {position[9:0], value[20:0]}
@@ -347,9 +347,11 @@ module tile_syntax
 
     // loop-restoration unit syntax at superblock start
     logic lr_start, lr_fin, lr_active;
+    logic lr_done, lr_hold; lr_rec_t lr_rec;                 // a unit's record, whole
     logic lq_go; logic [CDF_AW-1:0] lq_addr; logic [3:0] lq_n; logic [1:0] lq_kind;
     lr_syntax #(.TPE(TPE)) u_lr (.clk, .rst, .hdr(ht), .tile_start(tile_start || tile_first), .tile_swap, .start(lr_start), .r(sb_r), .c(sb_c), .sb128(hdr.sb128), .busy(), .done(lr_fin),
-                    .lr_done, .lr_rec, .sq_go(lq_go), .sq_addr(lq_addr), .sq_n(lq_n), .sq_kind(lq_kind), .sq_done(k_done), .sq_sym(k_sym));
+                    .lr_done, .lr_rec, .hold(lr_hold), .sq_go(lq_go), .sq_addr(lq_addr), .sq_n(lq_n), .sq_kind(lq_kind), .sq_done(k_done), .sq_sym(k_sym));
+    lr_send u_lrs (.clk, .rst, .v(lr_done), .rec(lr_rec), .hold(lr_hold), .lr_v, .lr_d);
 
     // control sequencer mux: blk_syntax when a block is active, lr_syntax at superblock start, else the partition FSM
     logic pq_go; logic [CDF_AW-1:0] pq_addr; logic [3:0] pq_n; logic [1:0] pq_kind;
@@ -494,6 +496,8 @@ module tile_syntax
         ck_h <= !rst && blk_info;
         if (!rst && ck_h && (blk_info || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a block record changed between its halves");
     end
+    always_ff @(posedge clk)
+        if (!rst && (lr_v || lr_hold) && (blk_info || tile_done || tile_start)) $fatal(1, "tile_syntax %m: a restoration unit's record is still being sent at a block record, a tile's start or its end");
     initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_syntax: TPE %0d: 1 or 2", TPE);
 `endif
 
