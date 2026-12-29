@@ -138,3 +138,24 @@ far less) starved an engine.
 **Since K60-121** the decoder reads the bytes itself, 256 of them ahead a lane ([tile-bytes.md](tile-bytes.md)). The host's loop is gone.
 
 On images of batch 33 and older compare runs and images by `clean`, not by `T_tile_busy`.
+
+## The pause between two tile rows (K60-294, 2026-12-29)
+
+`T_tile_busy` runs from a tile row's start to its end, not between rows. The filter chain does work between them, and what
+it catches up there reconstruction does not wait for in the next row (`H_row_store`). So in a frame of several tile rows
+that the filters hold, **a longer pause by the host gives fewer tile clocks**. Until this date the host read all counters
+(some 370 register accesses) and packed the next row's headers in that pause.
+
+Measured on the U250, five clips of two tile rows, the same image twice (batch 36): where the time outside the tile rows
+differs by more than 30,000 clocks (71 frames), the tile clocks differ by 26,300 the other way, all of it in the second
+row; where it is within 8,000 (98 frames), by 600. It changes with the speed of the host's register accesses, for
+many frames in a row, and looked like a slower image: 309 of 728 such frames read more than 0.5 % slower on batch 36 than on
+batch 35, none of the 849 filter-held frames of one tile row. In simulation, with next to no pause, Crosswalk-svt-p5-4x2 frame 10
+takes 1,403,944 tile clocks on batch 35's RTL and 1,403,964 on batch 36's; the card had read 1,302,379 and 1,337,020.
+
+- Tile clocks of filter-held frames of several tile rows read before this change are **too low** (that frame: by 5 to 7 %), and differ
+  between runs by up to 40,000. Frames of one tile row are not touched.
+- Now `HostDecoder` has every row's registers ready before the frame starts, and reads the engines' own clocks, `PERF_SYN` and `PERF_REC`
+  between rows (18 accesses with four engines, 22 the first time); the other counters after the frame's last row.
+- `gap_ms` in the `--perf-tiles` file is the pause before a row as the host saw it (empty for a frame's first row), and decode.py
+  prints the median and the longest. Look there before comparing two runs.
