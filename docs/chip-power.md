@@ -79,6 +79,35 @@ are described without the bypass that needs: neither its area nor its delay is i
 
 Tool: `tools/chip_power_budget.py` (`build`, `run`, `report`, `budget`; recordings of the decoder's ports from `chip_power_rec.py`, block `dec_host`). The build takes 1.5 h and 7 GB, a run 27 min.
 
+## Batch 36: memories read when used, super-resolution standing still, the level map in words
+
+Same method, same recordings, mW over 1/60 s with gates, low-power memories (CACTI-based, no wires). Measured on batch 35's RTL with the seven changes put in, so
+that every output can be compared with the recording: **0 of 1,999,998 clocks of the key frame and 0 of 1,729,485 of the inter frame differ; no clock is lost.**
+
+| | registers | clock tree | logic | memories | leakage | all |
+|---|---:|---:|---:|---:|---:|---:|
+| key frame, batch 35 | 247.5 | 114.3 | 79.6 | 313.7 | 261.8 | 1016.9 |
+| key frame, with the changes | 177.0 | 81.7 | 79.7 | 143.8 | 261.5 | **743.7** |
+| inter frame, batch 35 | 252.9 | 116.7 | 79.0 | 320.5 | 261.8 | 1030.9 |
+| inter frame, with the changes | 182.9 | 84.4 | 79.0 | 151.3 | 261.5 | **759.1** |
+
+| change | before, key frame | after |
+|---|---|---|
+| super-resolution (`sr_stream`, six stages) | buffers 30.2, line tags 0.6 or more, registers 23.6 in three of the stages | buffers 0, registers 1.1 |
+| `rec_fifo` blk_q | 32.4 | 0.2 |
+| `mv_mem`, three stores | 35.7 | 0.1 |
+| `lr_bstore`, boundary lines | 26.0 | 0.4 |
+| `blk_ctx` l_lvl | 22.7 as a memory | no memory: registers 3.6 -> 12.5, gated |
+| `ref_fetch` g_beat | 21.9 | 0 (inter frame 2.0) |
+| `coef_rd` lev | registers of the block 48.6 | 3.1 |
+
+Area by part, kNAND2 (against 7a22535): `tile_syntax` 412 -> 407 (in it `coef_rd` 109 -> 91, `blk_ctx` 67 -> 79), `sr_stream` 80 -> 77 and 39 -> 35, `fc_plane` 828 -> 831;
+`rec_fifo`, `ref_fetch` and `mv_mem` as before. Needed clock: `tile_syntax` 2.242 -> 2.283 ns, its worst paths in `blk_syntax` and the symbol decoder; no other part is slower beyond the scatter.
+
+**The enable in the RTL is not yet the enable of the memory.** The first form of `sr_stream` had `if (rd)` on six processes that wrote slices of one array; yosys did not find the memories'
+output registers, moved the address register into the port and read in every clock. Only this count showed it. Give each memory a read register of its own, and look for "merging output FF" in
+yosys.log. `rec_fifo`'s bypass, on the other hand, goes into the port as a write-through read, which the chip flow's macro does not have: 11 macros need it now, 59 in batch 35.
+
 ## The first five blocks
 
 Clock power of the flip-flops alone, mW. "Now" is the netlist as `bin/chip_synth.sh` makes it: it has no clock gates, an enable
