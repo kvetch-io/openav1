@@ -596,7 +596,7 @@ Measured: FoodMarket2 6,170,551 clocks (6,288,110 without; replay 6.16 M). recon
 transforms (a residual took more than its bound), the choice in the clock of the correction (its own assertion, off under `+rb_any`).
 With step t the fix is worth less than 0.1 % (replay).
 
-### t: a second residual ahead, case list (before its RTL)
+### t: a second residual ahead, case list
 
 **What it does.** The residual path (`xs`) works on one block at a time and may be one block ahead of the prediction: it starts on the event at the
 head and then idles until that event is taken. With t it goes on with the event after the head (`n2`, the one the edge loader uses). A head without
@@ -624,7 +624,7 @@ with or has begun, so the path's next candidate is A at 0 and B at 1. It takes t
 | case | rule | check, and the fault that must be caught |
 |---|---|---|
 | B's transform writes the half t's residual is still read from | start held while `x_done_nx` = 2, and for a block that is read back until `R_ADD_LAST3`: its count drops in `R_ADD_LAST`, two clocks before `a_buf` turns | the existing assertions "a transform writes the residual the add reads / the prediction meets". They look only at R_ADD and `dir_ov`: extended to the last run's clock. Faults: hold left out; hold on the count alone, with dec_host_cfl_late |
-| `vflat` (every row is row 0) of a half is cleared at a start while the half is read | the same hold. The flag goes a clock after the start | new assertion in itx2d: no clear of a half in a clock with `res_re` on it. Fault: hold released a clock early |
+| `vflat` (every row is row 0) of a half is cleared at a start while the half is read | the same hold. The flag goes a clock after the start | the assertion of the row above: it holds from the clock of the start to the last read. Fault: the same |
 | B needs the whole store, or stands behind a block that does | held until `x_done_nx` = 0, as today | existing assertion. Fault: the new hold used for these too |
 | A is a palette block with coefficients | its residual waits for the colour map after its take (`x_owed`). The path may not pass it: coefficients leave the store in the order of the events | B is no candidate. Assertion: coefficients are popped for events in order (the tag of the start against a list of the events). Fault: palette not looked at |
 | B is a palette block | no candidate: its residual stays owed until its colour map is read, as today | the same assertion and stream |
@@ -656,4 +656,21 @@ and one for the block that is transformed (`xt`), and the time left for each. In
 correction" holds in t (a transform takes 3 clocks or more) and does not in T.
 
 **Limits.** Every part at most 2.25 ns in both numberings. Expected cost is small: a second read of a block record's quantiser fields and a second
-input on `xt`. No memory. Not measured yet.
+input on `xt`. No memory.
+
+**Built (2026-12-29).** Forecast with the corrected replay (step f halves the edge filter's phase, it was modelled as a third): FoodMarket2 -22.2 %,
+NocturneDance -18.2 %, BoxingPractice -8.9 %, against -15.6, -11.5 and -7.7 % without t; these replace the figures above.
+recon_top 2.203 / 2.217 ns (2.203 / 2.239 without) and 2110.0 kNAND2 (2115.0), Nangate45 before wires.
+
+| fault | caught by | in |
+|---|---|---|
+| no hold | a prediction meets another block's residual | dec_host_gen_unroll |
+| hold on the count alone | a transform writes the residual the add reads | dec_host_rb_any |
+| the new hold for 64 wide blocks too | a transform writes the residual the prediction meets | dec_host_gen_unroll |
+| palette block passed | the residual path passed a palette block with coefficients | dec_host_gen_unroll (dec_host_palslots does not see it) |
+| take ignored in a start's clock | the path's list against `x_u` | dec_host_gen_unroll |
+| uncoded block not counted | the same | dec_host_gen_unroll |
+| the head's quantiser for the block behind it | a residual was started with another block's quantiser | dec_top_small_unroll (the only one so far) |
+| residual owed though it was started | a residual owed by a block that is not a palette block | dec_host_palslots |
+
+dec_host_rb_any fails if no start beside a take or no hold after an add was seen, dec_host_bad_load if no reset fell with two residuals ahead.
