@@ -95,15 +95,15 @@ e. The clocks are the card's per-frame counters, the ones `chip_buffer.py` reads
 
 ## Our decoder in the model's place (2026-12-29)
 
-Batch 35's card counters (717674e, U250) of all 165 clips of the test set, each clip run against the schedule of the
+Batch 36's card counters (f325a4e, U250, measured without the host's pause between tile rows, K60-294) of all 165 clips of the test set, each clip run against the schedule of the
 level it signals, with ten frame buffers and no delay of our own added. Clocks are `T_tile_busy` less `P_late`.
 **At 330 MHz no picture of any clip is late.** The smallest clock with none late:
 
 | clips | how many | highest need |
 |---|---:|---|
-| inside their level's limits, and the model itself shows every picture on time | 85 | 156 MHz, TimeLapse-aom-ra-1t |
-| inside the limits, but the model itself is late | 41 | 246 MHz, TimeLapse-svt-p8-crf35 |
-| over a limit of their level (bitrate or compression ratio) | 39 | 316 MHz, MINECRAFT-svt-scm (65.9 Mbit/s, 1920x1080, level 4.1 allows 20) |
+| inside their level's limits, and the model itself shows every picture on time | 85 | 144 MHz, TimeLapse-aom-ra-1t |
+| inside the limits, but the model itself is late | 41 | 223 MHz, TimeLapse-svt-p8-crf35 |
+| over a limit of their level (bitrate or compression ratio) | 39 | 279 MHz, MINECRAFT-svt-scm (65.9 Mbit/s, 1920x1080, level 4.1 allows 20) |
 
 88 of the clips are 3840x2160, 70 are 1920x1080 and 7 are 2048x858.
 
@@ -114,7 +114,7 @@ level it signals, with ten frame buffers and no delay of our own added. Clocks a
   gives a stream that signals nothing (8.18).
 - **What this does not show:** these are the streams we have. The strict reading above (every legal frame in 15.152 ms,
   5.0 M clocks at 330 MHz) is not met: the heaviest frame in
-  the set took 12.7 M clocks (PierSeaSide-aom-hi-sb64, 30 pictures a second), the heaviest at 60 pictures 9.8 M
+  the set took 10.8 M clocks (PierSeaSide-aom-hi-sb64, 30 pictures a second), the heaviest at 60 pictures 8.4 M
   (TimeLapse-svt-p8-crf35). The delay before the first picture absorbs them.
 
 ## What real 4K streams signal (measured, nine YouTube clips, 240 pictures each)
