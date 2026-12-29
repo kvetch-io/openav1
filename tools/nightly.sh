@@ -224,8 +224,10 @@ for c in "64 FBX=9 FBY=10 SB128=0" "128 FBX=11 FBY=11 SB128=1" "64in128 FBX=10 F
   run pic_ring_${c%% *} OK_NEED=reads:5000,both:4000,same_plane:3000,frames:4,clash:60 TS_PLUSARGS=+ring_clash_go TS_BUILD_TAG=pr_${c%% *} ${c#* } python tb/runner.py pic_ring
 done
 run pic_ring_fatal     RING_FATAL=1 PR_N=300 TS_BUILD_TAG=pr_fatal L=logs/pic-ring-fatal.txt bash -c 'python tb/runner.py pic_ring > $L 2>&1; rc=$?; grep -q "RING_FATAL: the clash comes now" $L && grep -q "read (line .*) and written (line .*) in one clock: one port is not enough" $L && ! grep -q "NO STOP" $L && [ $rc != 0 ] && echo "OK: {stopped: 1}"'
-run sr_stream_unit     OK_NEED=samples:250000,bypass:10 SR_BANDS=200 python tb/runner.py sr_stream   # super-resolution for the chain (line segments upscaled column by column) vs superres_model: every denominator, both segment widths, back-pressure
-run sr_stream_nl2      OK_NEED=samples:230000,bypass:10 SR_NL=2 SR_BANDS=200 SR_SEED=3 python tb/runner.py sr_stream   # the upscaler of the boundary lines: two samples a clock
+run sr_stream_unit     OK_NEED=samples:250000,bypass:10 SR_NL=4 SR_BANDS=200 python tb/runner.py sr_stream   # super-resolution for the chain (line segments upscaled column by column) vs superres_model: every denominator, both segment widths, back-pressure
+run sr_stream_nl2      OK_NEED=samples:230000,bypass:10 SR_NL=2 SR_BANDS=200 SR_SEED=3 python tb/runner.py sr_stream   # a chroma plane's upscaler: two samples a clock
+run sr_stream_nl1      OK_NEED=samples:230000,bypass:10 SR_NL=1 SR_BANDS=200 SR_SEED=4 python tb/runner.py sr_stream   # the upscaler of the boundary lines: one sample a clock
+run sr_stream_wide     OK_NEED=samples:230000 SR_NL=4 SR_WIDE=3840 SR_BANDS=48 SR_SEED=5 python tb/runner.py sr_stream   # pictures up to 3,840 samples wide
 run fc_plane_sr        OK_NEED=sr_frames:8,by_lr:800,by_cdef:330 FC_SR=1 TS_SEEDS=3,5,7,403,11,13,41,42,218 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain on frames taken as super-resolution frames (a denominator and fresh restoration units drawn per frame)
 run fc_top_sr          OK_NEED=sr_frames:8,by_lr:800,by_cdef:230,mono:1 FC_SR=1 TS_SEEDS=2,3,4,5,254,7,8,278,218 python tb/runner.py fc_top_tb_top test_fc_top
 run fc_top_sr_odd      OK_NEED=sr_frames:6,by_lr:800,by_cdef:480 FC_SR=1 TS_SEEDS=41,42,43,44,45,46 TS_W=133 TS_H=99 python tb/runner.py fc_top_tb_top test_fc_top
