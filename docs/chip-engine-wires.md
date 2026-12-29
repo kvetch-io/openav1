@@ -1,7 +1,10 @@
 # The over-full strip beside the tile engines (K60-277, 2026-12-29)
 
 **Recommendation: leave the parts where they are, plan one pin layout for all four engines, and send two groups of wires more slowly: the restoration record 8 bits at a time, and the CDF
-read-back over the block record's wires.** In the model that empties the strip (525 tracks short to 11) and takes the router's total from 5,284 to 1,953. No RTL has been changed for this page.
+read-back over the block record's wires.** In the model that empties the strip (525 tracks short to 11) and takes the router's total from 5,284 to 1,953.
+
+**Both are built (batch 36, section 5).** On the real netlists of batch 35, before and after, the shortage by place falls from about 5,600 to about 590 tracks, the total from about 9,800 to 4,700, and the decoder is
+13.8 kNAND2 smaller at the same clock. Sections 1 to 4 are the study as it was, before any RTL.
 
 The strip is y 1,600 to 1,750 um, between engines 0 and 1 and in the 101 um channel (`way0`) between the engines and `lb`: engine 0 stands below `teg`, and all its wires go up through that channel.
 
@@ -60,7 +63,7 @@ A register in the way shortens a wire and saves none. Only the slow groups can b
 | | change | wires saved | clocks per block | area |
 |---|---|---:|---|---:|
 | r | CDF read-back on the block record's wires | 64 an engine | 0 | under 1 kNAND2 |
-| l | restoration record, 8 bits a clock | 76 an engine | 0; the record is there about 10 clocks later | about 3 kNAND2 |
+| l | restoration record, 8 bits a clock | 76 an engine | 0 (**too good: built, it is 0.28 clocks a record**, section 5); the record is there about 10 clocks later | about 3 kNAND2 (**built: 13.8 kNAND2 less**) |
 | b | block record in four quarters | 160 an engine | 0; 2 clocks later when the store is empty. Two records are at least 4 clocks apart by the states of `blk_syntax`: it just fits | about 6 kNAND2 |
 | d | default CDF rows in groups of 64 | 182, one set | 0; a tile's start takes up to 2,311 clocks, not 1,501. Two tiles an engine: 0.1 % of the shortest 4K frame we have | about 8 kNAND2 |
 
@@ -81,4 +84,45 @@ With bad pins b + l + r gives 6,125 and 505 (random, one seed) and 8,518 and 853
 3. **b only if the next real netlist still needs it.** It rests on the 4 clocks between two records, which are read and not proven; that proof comes first.
 4. **Not d, not a wider channel, not another place for `teg`.** What is left after b + l + r is mostly `lb`'s wires to the die's edge, another matter.
 
-After l + r: synthesis and routing of the real netlist again, on batch 35 and with outlines of its own.
+After l + r: synthesis and routing of the real netlist again, on batch 35 and with outlines of its own. Done, below.
+
+## 5. l + r built and routed (2026-12-29)
+
+**Restoration record.** `lr_send` in `tile_syntax` sends it on 9 wires instead of 85, a byte a clock: 3, 6 or 8 bytes by its type. `lr_merge` in `tile_engines` collects it and keeps one waiting record an engine; the queue of
+eight records an engine is gone. **`lr_syntax` waits when a record is ready while the one before is still being sent.** Measured: 1,092 clocks for 3,949 records in the suite with the most of them (`tile_pair`), 4 for 38 in
+`dec_host_inter`; section 3 had said none. That one waiting record is enough is proven for one, two and four engines (`tb/formal/lr_queue.py`): records end at least 4 clocks apart. No record is on its
+way at a block record, a tile's start or its end: asserted in `tile_syntax` and `tile_engines`.
+
+**CDF read-back.** The group stands on `blk_half[63:0]`. Asserted: an engine that is read back does not decode, no block record meets a group, and the engine selected stays the same until its data has come.
+
+**Block records are at least 20 clocks apart** in every suite run so far; `tile_syntax` prints the least (`[recgap]`) and stops the simulation below 4. That is evidence for b, not a proof.
+
+| whole decoder, Nangate45, reference caches in, wires estimated | a5fbbf9 | 4bcf29b |
+|---|---:|---:|
+| needed period, no wires / wire-load model | 2.217 / 2.406 ns | 2.217 / 2.406 ns |
+| the engines' worst | 2.212 ns | 2.212 ns |
+| `teg`'s worst | 1.871 ns | 1.916 ns |
+| cell area after `repair_design` | 5,422,879 um2 | 5,411,866 um2 (-13.8 kNAND2) |
+| signals between units | 29,392 | 28,832 |
+
+**Routing.** Batch 35's own cell and memory areas, the same outlines and one pin layout for all engines on both sides. The seed is OpenROAD's `set_global_routing_random -seed`, with the tracks' numbers left as they are.
+
+| | before, seed 1 | seed 2 | after, seed 1 | seed 2 |
+|---|---:|---:|---:|---:|
+| total | 9,631 | 9,986 | **4,876** | **4,573** |
+| by place | 5,357 | 5,894 | **650** | **523** |
+| of it, wires from an engine to `teg` | 4,046 | 4,282 | 136 | 134 |
+| of it, wires from `teg` to an engine | 674 | 762 | 61 | 25 |
+| wires from an engine to `teg`: number | 2,380 | 2,380 | 1,820 | 1,820 |
+| their length | 4,895 mm | 4,903 mm | 3,389 mm | 3,386 mm |
+
+The gain is many times the difference between two seeds. The strip of section 1 (y 1,600 to 1,750) no longer says much: with `teg` beside engine 0 it has 30 and 37 short before, 1 and 3 after.
+
+**These totals do not compare with the 5,284 and 1,953 above**: other netlist, other outlines, other floorplan. The old tree with batch 35's areas gave 29,277 and 30,345 before the change, most of it from two faults of the model that have
+nothing to do with the engines' wires: the 1,072 ports of `hst` were packed at the finest pitch on the far side of engine 3, and `teg` ended 680 um above engine 0. Put right for both sides: every port on the bottom edge below its part, 1 um
+apart (I know of no chip constraint against it: no document here fixes the ports' side); `hst` at the bottom, `teg` above it and beside all four engines; each reference cache with the fetch that reads through it.
+A first attempt gave 23,042 and 19,807, with `ip` cut off below `itx`; the tree used:
+
+    (H (V ts:1 miy) (V (H (H (V (V hst (H way0 teg)) ycdef) (V (H lb (H way1 mc)) (V rcg (V (H ip itx) (V (H ysr yg) (H ylr ylf)))))) (V rs (H uch:1 miu:1))) fb2))
+
+What is left after the change is mostly metal7, by layer only, and no longer the engines. As before: no cells, no clock, no power grid; it compares variants and does not say what a finished chip will have.
