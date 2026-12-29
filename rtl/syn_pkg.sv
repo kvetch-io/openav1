@@ -151,19 +151,19 @@ package syn_pkg;
     } lr_unit_t;
 
     // The block record's shared space (K60-146, docs/block-record.md): four field groups that no block uses together
-    // share 408 bits. The palette colours belong to an intra block that is not block copy (5.11.46 palette_mode_info is
+    // share 462 bits. The palette colours belong to an intra block that is not block copy (5.11.46 palette_mode_info is
     // read from intra_frame_mode_info / intra_block_mode_info only, not with use_intrabc); cmv to an inter block 4 samples
     // wide (4:2:x) or high (x:2:0); obmc and ls to motion_mode OBMC and LOCALWARP, which read_motion_mode (5.11.27)
     // allows only when Min(Block_Width, Block_Height) >= 8, so never with cmv. Which view holds data is decided by
     // fields of the record itself (blk_syntax S_RBC writes one view or zero): read a view only under its condition.
     typedef struct packed {                    // pal_y != 0 || pal_uv != 0 (intra, not block copy)
-        logic [408-24*PW-1:0] unused;
+        logic [462-24*PW-1:0] unused;
         logic [8*PW-1:0] col_v;                // palette colours, colour k at [PW k +: PW] (not sorted)
         logic [8*PW-1:0] col_u;                // sorted
         logic [8*PW-1:0] col_y;                // lowest: a luma palette alone is one extension word (brec_x)
     } rec_pal_t;
     typedef struct packed {                    // inter (not block copy), motion_mode SIMPLE, cmv_intra clear
-        logic [103:0] unused;
+        logic [157:0] unused;
         // chroma of a sub-8x8 luma block (7.11.3.1 / compute_prediction: a 4-wide block with 4:2:x or a 4-high block
         // with x:2:0): the motion of the luma 4x4 each chroma prediction unit takes (unit k at [76k +: 76]: ref0[3:0],
         // ref1[7:4], mv0 row[23:8] col[39:24], mv1 row[55:40] col[71:56] (signed 16), interp0[73:72], interp1[75:74]);
@@ -171,7 +171,7 @@ package syn_pkg;
         logic [303:0] units;
     } rec_cmv_t;
     typedef struct packed {                    // inter (not block copy), motion_mode LOCALWARP
-        logic [183:0] unused;
+        logic [237:0] unused;
         // the least-squares sums of 7.11.3.8 over the warp samples (A00, A01, A11, Bx0, Bx1, By0, By1, signed 32 bits
         // each, A00 at [31:0])
         logic [223:0] sums;
@@ -179,10 +179,10 @@ package syn_pkg;
     typedef union packed {
         rec_pal_t     pal;
         rec_cmv_t     cmv;
-        // inter (not block copy), motion_mode OBMC (7.11.3.10): the overlap neighbours in pairs: above k at
-        // [102k +: 51], left k at [102k + 51 +: 51], k = 0 .. 3, each: valid[0], offset from the block in 4x4s[5:1], step4[10:6], ref0[14:11], mv row
+        // inter (not block copy), motion_mode OBMC (7.11.3.10): the overlap neighbours in pairs, a pair an extension word (brec_x):
+        // above k at [120k +: 51], left k at [120k + 51 +: 51], k = 0 .. 3, zero between, each: valid[0], offset from the block in 4x4s[5:1], step4[10:6], ref0[14:11], mv row
         // [30:15] col[46:31] (signed 16), interp0[48:47], interp1[50:49]
-        logic [407:0] obmc;
+        logic [461:0] obmc;
         rec_ls_t      ls;
     } rec_sh_t;                                // zero for a block that uses none of the four
 
@@ -283,18 +283,14 @@ package syn_pkg;
         brec_kind_t     k;                     // .p with is_inter or intrabc, else .i
     } brec_m_t;
     localparam int BREC_X = 120;               // an extension word: palettes with chroma and warp sums are two
-    localparam int BREC_P = 102;               // OBMC: a pair of neighbours a word
     localparam int BREC_XMAX = 4;              // words a record can have
     localparam int BREC_1 = $bits(brec_e_t) + $bits(brec_m_t);   // on the wires in the clock of blk_info; the words follow, one a clock
-    function automatic logic brec_obmc(input logic is_inter, input logic intrabc, input logic [1:0] motion_mode);
-        return is_inter && !intrabc && (motion_mode == 2'd1);
-    endfunction
     function automatic logic [2:0] brec_xn(input blk_rec_t b);
         logic [2:0] n;
         n = 3'd0;
         if (b.is_inter && !b.intrabc) begin
             if (b.motion_mode == 2'd1) begin                       // the neighbours of a side come without a gap from pair 0 on
-                for (int k = 0; k < 4; k++) if (b.sh.obmc[BREC_P * k] || b.sh.obmc[BREC_P * k + 51]) n = 3'(k + 1);
+                for (int k = 0; k < 4; k++) if (b.sh.obmc[BREC_X * k] || b.sh.obmc[BREC_X * k + 51]) n = 3'(k + 1);
             end else if (b.motion_mode == 2'd2) n = 3'd2;
             else n = (b.sh.cmv.units[76 * 3 +: 4] != 4'd0) ? 3'd3 : (b.sh.cmv.units[76 +: 4] != 4'd0) ? 3'd2 : (b.sh.cmv.units[0 +: 4] != 4'd0) ? 3'd1 : 3'd0;   // a unit's ref0 is 1 .. 7
         end else if (!b.intrabc) n = (b.pal_uv != 4'd0) ? 3'd2 : (b.pal_y != 4'd0) ? 3'd1 : 3'd0;
@@ -303,7 +299,7 @@ package syn_pkg;
     function automatic logic [BREC_X-1:0] brec_x(input blk_rec_t b, input logic [1:0] k);
         logic [BREC_X*4-1:0] a;
         a = (BREC_X*4)'(b.sh);
-        return brec_obmc(b.is_inter, b.intrabc, b.motion_mode) ? BREC_X'(b.sh.obmc[BREC_P * int'(k) +: BREC_P]) : a[BREC_X * int'(k) +: BREC_X];
+        return a[BREC_X * int'(k) +: BREC_X];
     endfunction
     function automatic brec_e_t brec_e(input blk_rec_t b);
         return '{qidx: b.qidx, delta_lf: b.delta_lf, c: b.c, bsize: b.bsize};
@@ -324,7 +320,7 @@ package syn_pkg;
     endfunction
     // The record again. x: the shared space as it stands in the window; a pair of neighbours that did not come has old bits there and is
     // made invalid. The fields of the other kind are what an engine writes for a block without them.
-    function automatic blk_rec_t brec_whole(input brec_e_t e, input brec_m_t m, input logic [407:0] x);
+    function automatic blk_rec_t brec_whole(input brec_e_t e, input brec_m_t m, input rec_sh_t x);
         blk_rec_t b;
         b = '0;
         b.qidx = e.qidx; b.delta_lf = e.delta_lf; b.c = e.c; b.bsize = e.bsize;
@@ -341,8 +337,8 @@ package syn_pkg;
             b.uvmode = m.k.i.uvmode; b.angle_y = m.k.i.angle_y; b.angle_uv = m.k.i.angle_uv; b.cfl_u = m.k.i.cfl_u; b.cfl_v = m.k.i.cfl_v;
             b.use_fi = m.k.i.use_fi; b.fi_mode = m.k.i.fi_mode; b.pal_y = m.k.i.pal_y; b.pal_uv = m.k.i.pal_uv;
         end
-        if (brec_obmc(m.is_inter, m.intrabc, m.k.p.motion_mode))
-            for (int k = 0; k < 4; k++) if (3'(k) >= m.xn) begin b.sh.obmc[BREC_P * k] = 1'b0; b.sh.obmc[BREC_P * k + 51] = 1'b0; end
+        if (m.is_inter && !m.intrabc && m.k.p.motion_mode == 2'd1)
+            for (int k = 0; k < 4; k++) if (3'(k) >= m.xn) begin b.sh.obmc[BREC_X * k] = 1'b0; b.sh.obmc[BREC_X * k + 51] = 1'b0; end
         return b;
     endfunction
 

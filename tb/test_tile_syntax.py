@@ -120,7 +120,7 @@ BLK_FIELDS = [
     ("is_inter", 1), ("intrabc", 1), ("mv_row", 18), ("mv_col", 18),
     ("skip_mode", 1), ("ref0", 4), ("ref1", 4), ("mv1_row", 18), ("mv1_col", 18), ("motion_mode", 2), ("compound_type", 3),
     ("interintra", 1), ("interintra_mode", 2), ("wedge_interintra", 1), ("wedge_index", 4), ("wedge_sign", 1), ("mask_type", 1),
-    ("comp_group_idx", 1), ("compound_idx", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1), ("sh", 408)]
+    ("comp_group_idx", 1), ("compound_idx", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1), ("sh", 462)]
 TX_FIELDS = [("plane", 2), ("x", PXW), ("y", PXW), ("txsz", 5), ("txtype", 4), ("skip", 1), ("lossless", 1), ("nnz", 11)]
 LR_FIELDS = [("plane", 2), ("unit_row", SBW), ("unit_col", SBW), ("lr_type", 2), ("wiener", 42), ("sgr_set", 4), ("xqd", 16)]
 
@@ -163,14 +163,14 @@ def pack_ls(ls):
 
 
 def pack_obmc(ob):
-    """blk_rec_t.obmc from the model's obmc_neighbours, in pairs: above k at [102k +: 51], left k at [102k + 51 +: 51]."""
+    """blk_rec_t.obmc from the model's obmc_neighbours, in pairs: above k at [120k +: 51], left k at [120k + 51 +: 51]."""
     v = 0
     if ob:
         for base, lst in ((0, ob["above"]), (1, ob["left"])):
             for k, e in enumerate(lst):
                 w = 1 | (e["off"] << 1) | (e["step4"] << 6) | (e["ref"] << 11) | ((e["mv"][0] & 0xFFFF) << 15) \
                     | ((e["mv"][1] & 0xFFFF) << 31) | (e["interp"][0] << 47) | (e["interp"][1] << 49)
-                v |= w << (51 * (2 * k + base))
+                v |= w << (120 * k + 51 * base)
     return v
 
 
@@ -853,16 +853,15 @@ REC_M = [("xn", 3), ("r", MIW), ("skip", 1), ("seg", 3), ("has_chroma", 1), ("is
 REC_P = [("mv_row", 18), ("mv_col", 18), ("mv1_row", 18), ("mv1_col", 18), ("ref0", 4), ("ref1", 4), ("motion_mode", 2), ("compound_type", 3), ("interintra", 1),
          ("interintra_mode", 2), ("wedge_interintra", 1), ("wedge_index", 4), ("wedge_sign", 1), ("mask_type", 1), ("interp0", 2), ("interp1", 2), ("cmv_intra", 1)]
 REC_I = [("unused", 66), ("uvmode", 4), ("angle_y", 3), ("angle_uv", 3), ("cfl_u", 6), ("cfl_v", 6), ("use_fi", 1), ("fi_mode", 3), ("pal_y", 4), ("pal_uv", 4)]
-REC_X, REC_PAIR = 120, 102
+REC_X = 120
 
 
 def rec_pieces(bits):
     """What the wires must carry for a block record: the value beside blk_info, and the extension words."""
     d = unpack(BLK_FIELDS, bits); sh = d["sh"]
-    inter, step, n = d["is_inter"] and not d["intrabc"], REC_X, 0
+    inter, n = d["is_inter"] and not d["intrabc"], 0
     if inter and d["motion_mode"] == 1:
-        step = REC_PAIR
-        n = max([k + 1 for k in range(4) if sh >> REC_PAIR * k & 1 or sh >> REC_PAIR * k + 51 & 1], default=0)
+        n = max([k + 1 for k in range(4) if sh >> REC_X * k & 1 or sh >> REC_X * k + 51 & 1], default=0)
     elif inter and d["motion_mode"] == 2:
         n = 2
     elif inter:
@@ -871,7 +870,7 @@ def rec_pieces(bits):
         n = 2 if d["pal_uv"] else 1 if d["pal_y"] else 0
     d.update(xn=n, unused=0)
     first = pack(REC_E + REC_M + (REC_P if d["is_inter"] or d["intrabc"] else REC_I), {k: v for k, v in d.items() if k in REC_NAMES})
-    return first, [sh >> step * k & (1 << step) - 1 for k in range(n)]
+    return first, [sh >> REC_X * k & (1 << REC_X) - 1 for k in range(n)]
 
 
 REC_NAMES = {k for k, _ in REC_E + REC_M + REC_P + REC_I}

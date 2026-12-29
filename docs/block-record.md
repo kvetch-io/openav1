@@ -143,7 +143,7 @@ intra blocks have (34 bits) lie over those only inter blocks and block copy have
 | palette: luma only / with chroma | 1 / 2 | from bit 0, 120 bits a word; `col_y` moves to the lowest place |
 | local warp | 2 | the same |
 | chroma of a block 4 wide or high: 1 / 2 / 4 units | 1 / 2 / 3 | the same |
-| OBMC, 8 / 16 / 32 / 64 wide or high | 1 / 2 / 3 / 4 | neighbour k above and neighbour k to the left are a pair of 102 bits, a pair a word |
+| OBMC, 8 / 16 / 32 / 64 wide or high | 1 / 2 / 3 / 4 | neighbour k above and neighbour k to the left are a pair of 102 bits, a pair a word (from bit 120 k: the space is 462 bits for it, 408 before) |
 
 ### How often (the syntax model, `tools/rec_census.py`, first 8 frames of eight 4K clips)
 

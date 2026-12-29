@@ -97,9 +97,9 @@ module rec_fifo
     assign ev_valid = (count != '0);
     assign ev_kind = kind_q[rd];
     brec_e_t ev_e, nb_e; brec_m_t ev_m, nb_m;
-    logic [407:0] nb_x;                                    // the shared space of the record offered
+    rec_sh_t nb_x;                                    // the shared space of the record offered
     assign {ev_e, ev_m} = ev_q; assign {nb_e, nb_m} = nb_q;
-    assign ev_blk = brec_whole(ev_e, ev_m, 408'd0);
+    assign ev_blk = brec_whole(ev_e, ev_m, '0);
     assign ev_tx = tx_rec_t'(tx_q[rd]);
     assign ev_slot = slot_q[rd];
     assign ev_taken = (kind_q[rd] == 2'd1) && taken_q[rd];
@@ -221,18 +221,13 @@ module rec_fifo
         nb_chg <= rst || flush || (push && push_kind != 2'd0) || (ev_pop && kind_q[rd] != 2'd0) || nb_pop;
         if (nb_chg) nb_q <= blk_q[nb_scan];
     end
-    // The shared space, beside blk_q and read with it for the record offered. Its words go straight to their place in the entry being
-    // filled (wr stands until the event is pushed): word k at 120 k, or with OBMC pair k at 102 k. Seven pieces, each within one word of either.
-    logic in_ob;
-    assign in_ob = brec_obmc(in_blk_m.is_inter, in_blk_m.intrabc, in_blk_m.k.p.motion_mode);
-    localparam int XB [8] = '{0, 102, 120, 204, 240, 306, 360, 408};
-    generate for (genvar g = 0; g < 7; g++) begin : g_x
-        localparam int L = XB[g], N = XB[g + 1] - XB[g], KN = L / BREC_X, KO = L / BREC_P;
+    // The shared space, beside blk_q and read with it for the record offered: a memory a word, each written straight from the store into the
+    // entry being filled (wr stands until the event is pushed)
+    generate for (genvar g = 0; g < BREC_XMAX; g++) begin : g_x
+        localparam int L = BREC_X * g, N = (g == BREC_XMAX - 1) ? $bits(rec_sh_t) - L : BREC_X;
         (* ram_style = "distributed" *) logic [N-1:0] q [0:DEPTH-1];
-        logic we;
-        assign we = in_xv && in_ready && !(rst || flush) && (in_xk == (in_ob ? 2'(KO) : 2'(KN)));
         always_ff @(posedge clk) begin
-            if (we) q[wr] <= in_ob ? in_x[L - KO * BREC_P +: N] : in_x[L - KN * BREC_X +: N];
+            if (in_xv && in_ready && !(rst || flush) && in_xk == 2'(g)) q[wr] <= in_x[N-1:0];
             if (nb_chg) nb_x[L +: N] <= q[nb_scan];
         end
 `ifndef SYNTHESIS

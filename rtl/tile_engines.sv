@@ -287,9 +287,9 @@ module tile_engines
                     automatic int n;
                     automatic logic ob;
                     if (bk.size() == 0) $fatal(1, "tile_engines: engine %0d: a record taken that the engine has not sent", e);
-                    a = bk.pop_front(); n = int'(brec_xn(a)); ob = brec_obmc(a.is_inter, a.intrabc, a.motion_mode);
+                    a = bk.pop_front(); n = int'(brec_xn(a)); ob = a.is_inter && !a.intrabc && a.motion_mode == 2'd1;
                     a.lossless = 1'b0; a.txsz = '0; a.skip_mode = 1'b0; a.comp_group_idx = 1'b0; a.compound_idx = 1'b0;
-                    for (int i = 0; i < 408; i++) if (i / (ob ? BREC_P : BREC_X) >= n && !(ob && i % 51 == 0)) begin a.sh[i] = 1'b0; b.sh[i] = 1'b0; end
+                    for (int i = 0; i < $bits(rec_sh_t); i++) if (i / BREC_X >= n && !(ob && (i % BREC_X == 0 || i % BREC_X == 51))) begin a.sh[i] = 1'b0; b.sh[i] = 1'b0; end
                     if (a != b) $fatal(1, "tile_engines: engine %0d: the record taken, block (%0d,%0d) size %0d, is not the engine's: differing bits %h", e, a.r, a.c, a.bsize, a ^ b);
                 end
                 if (e_blk_info[e]) begin

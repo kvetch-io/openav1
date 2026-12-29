@@ -1784,10 +1784,10 @@ module blk_syntax
                     blk_rec.interp0 <= interp[0]; blk_rec.interp1 <= interp[1];
                     blk_rec.cmv_intra <= cmv_intra;
                     // the shared space (syn_pkg rec_sh_t): the one group this block uses, else zero
-                    blk_rec.sh <= (is_inter_b && motion_mode == 2'd1) ? rec_sh_t'(obmc)
-                                : (is_inter_b && motion_mode == 2'd2) ? rec_sh_t'({184'd0, ls_rec})
-                                : is_inter_b ? rec_sh_t'({104'd0, cmv_intra ? 304'd0 : cmv})   // someUseIntra: one unit with the block's own motion
-                                : (pal_y != 4'd0 || pal_uv != 4'd0) ? rec_sh_t'({(408-24*PW)'(0), col_v, col_u, col_y}) : '0;
+                    blk_rec.sh <= (is_inter_b && motion_mode == 2'd1) ? rec_sh_t'({obmc[306 +: 102], 18'd0, obmc[204 +: 102], 18'd0, obmc[102 +: 102], 18'd0, obmc[0 +: 102]})
+                                : (is_inter_b && motion_mode == 2'd2) ? rec_sh_t'({238'd0, ls_rec})
+                                : is_inter_b ? rec_sh_t'({158'd0, cmv_intra ? 304'd0 : cmv})   // someUseIntra: one unit with the block's own motion
+                                : (pal_y != 4'd0 || pal_uv != 4'd0) ? rec_sh_t'({(462-24*PW)'(0), col_v, col_u, col_y}) : '0;
                     blk_rec.r <= br; blk_rec.c <= bc; blk_rec.bsize <= bs; blk_rec.skip <= skip; blk_rec.seg <= seg;
                     blk_rec.lossless <= lossless; blk_rec.has_chroma <= hc; blk_rec.ymode <= is_inter_b ? imode : {1'b0, ymode}; blk_rec.uvmode <= uvmode;
                     blk_rec.angle_y <= ang_y; blk_rec.angle_uv <= ang_uv; blk_rec.cfl_u <= cfl_u; blk_rec.cfl_v <= cfl_v;
