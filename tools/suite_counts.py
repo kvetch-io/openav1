@@ -99,7 +99,7 @@ def counters(log):
                     if isinstance(v, (int, float)): c.show[f"OK{k}"] = f"OK {k}"; c.add(f"OK{k}", v, None)
         elif " hb: " in l or re.search(r"\bt=(?!\d)", l):       # a sign of life with the state at that clock, no count; a torn line
             continue
-        elif m := re.match(r"(\[[a-z_0-9]+(?: [\w.]+)?\] .*)", l):
+        elif m := re.match(r"(\[[a-z_][a-z_0-9]*(?: [\w.]+)?\] .*)", l):
             parts = re.split(f"({NUM})", DROP.sub(lambda x: x[1] + " N" if x[1] else "", m[1])); t = tuple(parts[::2])
             if t not in known: known[t] = names(t, c.show)
             for (k, at), v in zip(known[t], ["1", *parts[1::2]]): c.add(k, float(v), at)
@@ -187,6 +187,7 @@ def selftest():
            "b": old["b"]}
     good = lambda t: t                                          # what is planted, what must be found (but for text)
     cases = [("reworded only", good, []),
+             ("a suite that stopped at an assertion", lambda t: t + "[629160000] %Fatal: recon_top.sv:2505: Assertion failed in dec_top.u_rc: half 1\n", []),
              ("a number of a line at 0", lambda t: re.sub(r"row store \d+", "row store 0", t), [("GONE", "a", "rowstore")]),
              ("a reworded number at 0", lambda t: re.sub(r"hdr_y.mi_rows \d+", "hdr_y.mi_rows 0", t), [("GONE", "a", "hdr.mi_rows")]),
              ("an event that no longer comes", lambda t: re.sub(r"(?m)^.*hold band.*\n", "", t), [("GONE", "a", "holdbandN:lines")]),
