@@ -576,6 +576,9 @@ A third fault, `nearlyfi`, survives because it changes nothing: it drops `fe_v &
 depend on its size alone, and a replay of its counters for the 12 sizes up to 16 wide (`tb/formal/fi_near_end.py`) gives the same `near_end` with and without the term. Should
 that timing change, the assertion "near_end comes more than 3 clocks before done" watches it.
 
+**A 4x4 beside the end of a block 64 wide** needs a picture without chroma, which would stand between the two (or a 128 wide block, whose chroma is 64
+wide). `dec_host_big_small` has monochrome key frames of 64x64 squares, a ramp and 4x4 cells by turns, and fails if the pair never came.
+
 **No tile starts beside the end of a block.** A tile's first event is a superblock's, and `sb_start` waits for `R_IDLE`, which reconstruction never
 is while a block ends beside the next. The engine and the tile columns (`tile_engines`, TPE = 2 too) change only when it is not busy. Two assertions
 in recon_top hold both, with a planted fault each: `nsb` (a superblock may start there; dec_top_small_unroll) and `nlane` (the lane changes while
