@@ -63,7 +63,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 
 | document | what it is | state |
 |---|---|---|
-| [gate-census.md](gate-census.md) | where the 6 M gates go by function, and a ranked list of cuts (K60-292) | study of 2026-12-29; nothing of it is built |
+| [gate-census.md](gate-census.md) | where the 6 M gates go by function, and a ranked list of cuts (K60-292) | cuts 1, 2, 5, 6 built |
 | [chip-figures.md](chip-figures.md) | the first synthesis (143 MHz, 21.9 million gates), and the method | figures are history; the method is current |
 | [chip-dram.md](chip-dram.md) | 4K frames with the memory a 330 MHz chip has: which DRAM it needs, what waits, a cache what-if | record |
 | [ref-cache.md](ref-cache.md) | the cache in front of the reference fetchers: figures, and the proof against stale data | current; `REF_CACHE = 0` is the default |

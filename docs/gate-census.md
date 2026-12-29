@@ -1,6 +1,10 @@
-# Where the decoder's 6 M gates go, and which are not needed (K60-292, step 1)
+# Where the decoder's 6 M gates go, and which are not needed (K60-292)
 
-_Study, 2026-12-29, on batch-37 (605d263). No RTL has changed. The next step is a choice from the list below._
+_Study of 2026-12-29 on batch-37 (605d263), the list, and what has been built from it. Chosen: 1, 2, 5, 6, then 3, 4, 7. Waiting until the slowest frames have
+more room: 8, 9, 10._
+
+**The figures of the census and of the list are provisional.** They were synthesised with the adder trees that K60-288 found faulty (`arith_tree`). Their differences hold,
+absolute sizes and clocks do not. The tables under "Built" are newer and free of it.
 
 **About 740 k of the 5,980 kNAND2 can go without costing a clock, and about 1.4 M in all without a frame limit getting clearly worse.**
 The largest single piece is the level map of the coefficient reader: 1,024 entries are built where 128 are enough, 300 k over the four engines.
@@ -59,9 +63,37 @@ self-guided tables. They count as macros, not gates. The four scan ROMs could be
 
 **Not examined**: pipeline registers with constant or unread bits (beyond the multiplier inputs above), `recon_top`'s own registers, `ref_fetch`.
 
+## Built: cuts 1, 2, 5 and 6
+
+Same clocks, same outputs. Measured with `tools/chip_check.py` against a090107, so with the right adders: each block alone in Nangate45, without wires. The needed
+clock is the worst of two to four numberings, the size that of the first.
+
+| block | cut | instances | kNAND2 | saved in the decoder | needed clock, ns |
+|---|---|---:|---|---:|---|
+| `coef_rd` | 1 | 4 | 90.6 -> 15.8 | 299 | 1.85 -> 1.72 |
+| `mc_filt` | 2 | 2 | 459.0 -> 375.8 | 166 | 1.96 -> 2.06 |
+| `blk_syntax` | 5 | 4 | 162.0 -> 147.8 | 57 | 2.20 -> 2.02 |
+| `mv_stack` | 5 | 4 | 57.1 -> 51.2 | 24 | 1.77 -> 1.80 |
+| `lf_filt`, luma | 6 | 4 | 17.0 -> 13.9 | 12 | 1.67 -> 1.66 |
+| `lf_filt`, chroma | 6 | 8 | 6.5 -> 4.9 | 13 | 1.67 -> 1.30 |
+
+**Together 571 k in the decoder.** `mc_filt` is 4.9 % slower, over the 4 % at which `chip_check.py` says so, and below 2.30 ns. Cut 6 gives 25 k, not the 39 of the list.
+Proofs in [fault-runs.md](fault-runs.md); the frames below ran on the whole decoder:
+
+| frame of `4thTTlsnjFo` | clocks in the tile engines, old = new | all counters |
+|---|---:|---|
+| 0, key frame | 3,731,024 | equal |
+| 1, inter frame | 3,132,998 | equal |
+
+- **1, level map.** 128 places in 16 words. The coefficient in flight is masked. `tools/level_window.py` goes through all scan tables; every simulation compares with the whole map.
+- **2, motion filters.** Taps as wide as their place in the filter needs. A copied sample (tap 128) goes round the multiplier. One product in the distance blend.
+- **5, warp.** Sample positions differ by 12 bits at most, and a global-motion parameter has 14 free bits. The bench of `mv_stack` drew parameters no stream can hold (odd ones); it now draws legal ones with the extremes.
+- **6, deblocking.** The wide filters are put together from shared sums, and the narrow filter works without the offset the specification adds and takes away again.
+
 ## The cuts, ranked
 
 Gain against risk. "Clock" is the longest path inside the block before -> after, without wires; up to 2.30 ns is fine. Lines are the trial's changed lines, or a guess (~).
+The figures are the trial's; for 1, 2, 5 and 6 those of the finished design are above.
 
 | # | cut | kNAND2 saved | basis | clocks lost | clock, ns | lines | risk |
 |---:|---|---:|---|---|---|---:|---|
@@ -78,7 +110,8 @@ Gain against risk. "Clock" is the longest path inside the block before -> after,
 
 1 to 6 save 741 k. With 7 to 9 it is 1,095 k, with 10 about 1,445 k: **5,980 -> about 4,535 k**.
 
-**A setting, not a design change: the adders.** `chip_synth.sh` builds every carry chain as Kogge-Stone. Without that option seven blocks lose 82 k of 1,956:
+**A setting, not a design change: the adders.** To be tried once K60-288 is through, for whole blocks, with the fast adders only where a block is above 2.15 ns.
+`chip_synth.sh` builds every carry chain as Kogge-Stone. Without that option seven blocks lose 82 k of 1,956:
 
 | block | kNAND2 | clock, ns |
 |---|---|---|
