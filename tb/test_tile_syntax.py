@@ -762,7 +762,7 @@ class LrWire:
 
 async def read_rows(dut):
     """Every row of a working CDF store through the read-back port (dec_top's lane rb_sel, or tile_syntax's rb_tile), a group
-    asked for every clock, each on rb_data two clocks after its request."""
+    asked for every clock, each on rb_data (tile_syntax: blk_half's lower 64 bits) two clocks after its request."""
     asks = [(i, g) for i in range(M.ROWS) for g, _ in M.row_groups(i, 0)]
     got = [[] for _ in range(M.ROWS)]
     await RisingEdge(dut.clk)
@@ -773,7 +773,7 @@ async def read_rows(dut):
             dut.rb_addr.value, dut.rb_grp.value = M.RTL_ROW[asks[n][0]], asks[n][1]
         await ReadOnly()
         if n >= 2:
-            got[asks[n - 2][0]].append(int(dut.rb_data.value))
+            got[asks[n - 2][0]].append(int(dut.rb_data.value) if hasattr(dut, "rb_data") else int(dut.blk_half.value) & (1 << 64) - 1)
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
     return [M.row_of_groups(i, g) for i, g in enumerate(got)]

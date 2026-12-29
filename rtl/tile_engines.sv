@@ -149,7 +149,6 @@ module tile_engines
     logic [TE-1:0] e_cq_pop, e_cq_wait;
     logic [2:0]  e_pm_idx [TE];
     logic [1:0]  pm_slot [TE];                                // the colour-map slot reconstruction reads, per engine
-    logic [63:0] e_rb_data [TE];
     logic [TE-1:0]     def_rq;               // the frame's default CDFs, one copy for the engines
     logic [CDF_AW-1:0] def_row;
     logic [245:0]      def_q;
@@ -251,7 +250,7 @@ module tile_engines
         tile_syntax #(.ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH), .TPE(TPE)) u_ts (
             .clk, .rst, .hdr(hdr_e[e]), .ihdr(ihdr_c[e]),
             .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
-            .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]), .rb_data(e_rb_data[e]),
+            .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]),
             .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist(mf_dst_dist[e]), .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,
             .tile_start(e_start[e]), .tile_busy(e_busy[e]), .tile_done(e_done[e]), .err_pad(e_pad[e]), .err_golomb(e_golomb[e]), .err_ibc(e_ibc[e]),
             .sb_hold(e_sb_hold[e]), .sb_start_o(e_sb_start[e]), .sb_r_o(e_sb_r[e]), .sb_c_o(e_sb_c[e]), .blk_info(e_blk_info[e]), .blk_done(e_blk_done[e]), .blk_half(e_blk_half[e]),
@@ -285,12 +284,17 @@ module tile_engines
                       .nb_valid(h_nb_valid[e]), .nb_blk(h_nb_blk[e]), .nb_slot(h_nb_slot[e]), .nb_at_head(h_nb_at_head[e]), .nb_pop(h_nb_pop[e]),
                       .nb_sb(h_nb_sb[e]), .nb_sb_r(h_nb_sb_r[e]), .nb_sb_c(h_nb_sb_c[e]), .nb_sb_ack(h_nb_sb_ack[e]), .ev_sb_early(h_sb_early[e]));
     end
-    assign rb_data  = e_rb_data[eng_of(rb_sel)];
+    assign rb_data  = e_blk_half[eng_of(rb_sel)][63:0];       // over the block record's wires
 `ifndef SYNTHESIS
     // the host's order (dec_host): no row is written while an engine copies them, none read back from an engine at work
+    logic [TE-1:0] rb_ck1, rb_ck2;
     always_ff @(posedge clk) if (!rst) begin
         if (def_we && |def_rq) $fatal(1, "tile_engines: default CDF row %0d written while an engine copies the rows", def_addr);
         if (rb_en && e_busy[eng_of(rb_sel)]) $fatal(1, "tile_engines: CDF row %0d read back from engine %0d, which is decoding", rb_addr, eng_of(rb_sel));
+        // the read-back's data comes over the block record's wires: none is offered from the request to the data
+        rb_ck1 <= rb_en ? TE'(1) << eng_of(rb_sel) : '0; rb_ck2 <= rb_ck1;
+        if (|(((rb_en ? TE'(1) << eng_of(rb_sel) : '0) | rb_ck1 | rb_ck2) & e_blk_info)) $fatal(1, "tile_engines: a block record from an engine whose CDF rows are read back");
+        if (|rb_ck2 && rb_ck2 != TE'(1) << eng_of(rb_sel)) $fatal(1, "tile_engines: the engine read back changes before its data is there");
     end
 `endif
 

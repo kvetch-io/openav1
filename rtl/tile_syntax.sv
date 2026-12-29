@@ -45,12 +45,12 @@ module tile_syntax
     output logic              def_rq,
     input  logic [CDF_AW-1:0] def_row,
     input  logic [245:0]      def_q,
-    // cdf read-back (host, between tiles): a group of 64 bits of an adapted working row, two clocks after rb_en (cdf_pick)
+    // cdf read-back (host, between tiles): a group of 64 bits of an adapted working row, two clocks after rb_en (cdf_pick),
+    // on blk_half[63:0]: an engine that decodes is never read back, one that is read back has no block record (K60-277)
     input  logic              rb_en,
     input  logic [CDF_AW-1:0] rb_addr,
     input  logic [1:0]        rb_grp,
     input  logic              rb_tile,         // whose working store (TPE = 2: 1 is the second tile's; else 0)
-    output logic [63:0]       rb_data,
     // motion field band (spec 7.9 MotionFieldMvs): written by the projection engine, read by the MV stacks
     input  logic              mf_we,
     input  logic [MIW-2:0]    mf_wy8, mf_wx8,
@@ -138,6 +138,7 @@ module tile_syntax
                  .resp_valid, .resp_sym, .resp_wb_valid(), .resp_rng(), .resp_cdf, .resp_cnt, .past_end(err_pad));
 
     logic cdf_tile;
+    logic rb_v; logic [63:0] rb_q;                            // a group read back
     assign cdf_tile = (rb_en && !tile_busy) ? rb_tile : tile;
     logic rd_en, wb_we, wb_pre, cdf_init, cdf_busy; logic [CDF_AW-1:0] rd_addr, wb_addr, wb_pre_addr; logic [245:0] rd_data, rd_raw, rd_alt, wb_data; logic rd_hit;
     cdf_store #(.TPE(TPE)) u_cdf (.clk, .rst, .def_rq, .def_row, .def_q, .init(cdf_init), .two, .busy(cdf_busy), .tile(cdf_tile),
@@ -169,7 +170,7 @@ module tile_syntax
                     // the two are the same; with sel_k its done would depend on its own go, and a requester that asks
                     // for the next symbol in the clock of a done (pal_syntax pix_fast, K60-211) closes that into a loop
                     .resp_valid(resp_valid && k_busy), .resp_sym, .resp_cdf, .resp_cnt);
-    cdf_pick u_pick (.clk, .en(rb_en && !tile_busy), .addr(rb_addr), .grp(rb_grp), .row(rd_data), .q(rb_data));
+    cdf_pick u_pick (.clk, .en(rb_en && !tile_busy), .addr(rb_addr), .grp(rb_grp), .row(rd_data), .q(rb_q), .qv(rb_v));
     always_comb begin
         rd_en   = sel_k ? k_rd_en   : c_rd_en;
         rd_addr = sel_k ? k_rd_addr : c_rd_addr;
@@ -261,7 +262,13 @@ module tile_syntax
     // behind blk_info (a block has a transform record, posted from S_RES_TX or later, and starts in S_IDLE; 20 is the least
     // seen), so the second half always has its clock and the register stands still for it.
     blk_rec_t blk_rec;
-    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : BREC_H'(blk_rec[BREC_W-BREC_H-1:0]);
+`ifdef HELD_JUNK
+    logic h2; logic [BREC_H-1:0] junk;                       // nothing is taken from blk_half but in a record's two clocks and a group's one
+    always_ff @(posedge clk) begin h2 <= blk_info; for (int i = 0; i < BREC_H; i++) junk[i] <= 1'($urandom); end
+    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : rb_v ? BREC_H'(rb_q) : h2 ? BREC_H'(blk_rec[BREC_W-BREC_H-1:0]) : junk;
+`else
+    assign blk_half = blk_info ? blk_rec[BREC_W-1 -: BREC_H] : rb_v ? BREC_H'(rb_q) : BREC_H'(blk_rec[BREC_W-BREC_H-1:0]);
+`endif
     blk_syntax #(.TPE(TPE)) u_blk (.clk, .rst, .hdr(ht), .ihdr, .sb_start, .tile_start, .tile_swap, .tile_first, .start(b_start), .r(b_r), .c(b_c), .bsize(b_bs), .nq(nb_go), .nq_r(p_r), .nq_c(p_c), .nq_ok, .ent_ok, .busy(),
                       .blk_info, .blk_done, .blk_rec, .err_ibc, .tx_done, .tx_rec, .tx_ack, .blk_ack, .pal_hold, .pm_slot,
                       .a_pal_y, .l_pal_y, .a_pal_uv, .l_pal_uv, .a_col_y, .l_col_y, .a_col_u, .l_col_u, .w_pal_y, .w_pal_uv, .w_col_y, .w_col_u,
@@ -495,6 +502,7 @@ module tile_syntax
     always_ff @(posedge clk) begin
         ck_h <= !rst && blk_info;
         if (!rst && ck_h && (blk_info || blk_rec != ck_blk)) $fatal(1, "tile_syntax %m: a block record changed between its halves");
+        if (!rst && rb_v && (blk_info || ck_h)) $fatal(1, "tile_syntax %m: a CDF group read back in the clock of a block record");
     end
     always_ff @(posedge clk)
         if (!rst && (lr_v || lr_hold) && (blk_info || tile_done || tile_start)) $fatal(1, "tile_syntax %m: a restoration unit's record is still being sent at a block record, a tile's start or its end");
