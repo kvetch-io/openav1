@@ -449,8 +449,8 @@ module dec_host
     assign ihdr_p = CP ? reg_bus_pkg::reg_ihdr(ihdr, reg_bus_pkg::R_PORT) : ihdr;
     // The decoder's clock stops between two frames (K60-289, docs/chip-idle.md "Gate 1"). All that is outside dec_top runs on: the registers and their
     // bus, the read guards and caches, the two writers. The reasons to run, each up from the clock its work can begin to the one it ends:
-    //   write   a register write at the door or on its way to the parts, a start's pulse included (reg_bus_src: four clocks)
-    //   rows    a CDF row between DEF_DATA and the engines, either way
+    //   write   a register write at the door or on its way to the parts (reg_bus_src: four clocks), with a start's pulse, and a CDF row between
+    //           DEF_DATA and the engines, either way (checked below)
     //   frame   from the frame start to the last row's release
     //   flush   released rows are read from the picture's ring, and counted when they are in DRAM
     //   state   motion vectors, segment ids and CDF rows are read out and written
@@ -459,13 +459,14 @@ module dec_host
     // What still moves after the last of them fell: flushed_cnt and fb2_free, one and two clocks after `flush`, and registers behind the frame
     // registers (fc_top hq, the planes' copies, the mode-info stores' n_wide). HOLD is there for what nobody has seen
     logic       dclk, dec_shut, tile_row, pj_busy;
-    logic [6:0] awake;
-    assign awake = {ld_busy || pj_busy, tile_row, fs_busy, dma_pend, frame_busy, hs_busy, aw_v || !bus_idle};
-    idle_gate #(.N(7), .HOLD(64)) u_gate (.clk, .now(rst), .awake, .shut(dec_shut), .gclk(dclk));
+    logic [5:0] awake;
+    assign awake = {ld_busy || pj_busy, tile_row, fs_busy, dma_pend, frame_busy, aw_v || !bus_idle};
+    idle_gate #(.N(6), .HOLD(64)) u_gate (.clk, .now(rst), .awake, .shut(dec_shut), .gclk(dclk));
 `ifndef SYNTHESIS
     // no read beat comes to the decoder while its clock stands still: it would be lost
     always_ff @(posedge clk) if (!rst && dec_shut && (ls_rvalid || d_rf_rvalid || d_rf2_rvalid))
         $fatal(1, "dec_host: a read beat for the decoder while its clock stands still (loads %b, luma %b, chroma %b)", ls_rvalid, d_rf_rvalid, d_rf2_rvalid);
+    always_ff @(posedge clk) if (!rst && dec_shut && hs_busy) $fatal(1, "dec_host: a CDF row on its way while the decoder's clock stands still");
 `else
     logic unused_shut; assign unused_shut = &{1'b0, dec_shut};
 `endif

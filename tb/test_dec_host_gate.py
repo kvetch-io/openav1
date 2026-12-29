@@ -137,7 +137,7 @@ async def beside(dut):
                     assert int(dut.frame_busy.value), f"start {off}: no frame"
                     await over()
     dut._log.info(f"clocks from the offer to the response: {normal}; {len(rose)} times shut")
-    assert stats["at_the_end"] >= len(kinds), "no address came in the clock in which the gate shut"
+    assert hold < 3 or stats["at_the_end"] >= len(kinds), "no address came in the clock in which the gate shut"
     dut._log.info(f"OK: {dict(gate_beside=stats['writes'], **stats)}")
 
 

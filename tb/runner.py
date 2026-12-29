@@ -340,6 +340,10 @@ if os.environ.get("TS_XINIT"):
     plusargs += ["+verilator+rand+reset+2", f"+verilator+seed+{int(os.environ['TS_XINIT'])}"]   # decode-progress trace (docs/vis-trace.md)
 # TS_PLUSARGS="+a +b": extra plusargs for the simulation (e.g. +ring_clash_go: rtl/pic_ring.sv)
 plusargs += os.environ.get("TS_PLUSARGS", "").split()
+# the gate on the decoder's clock (rtl/idle_gate.sv) shuts 4 clocks after the last reason to run, the fewest that work, and not after the chip's 64:
+# so every suite of dec_host shuts it in the short gaps too, and 64 is a margin. TS_PLUSARGS=+gate_hold=64 is the chip's
+if top == "dec_host" and not any(a.startswith("+gate_hold") for a in plusargs):
+    plusargs.append("+gate_hold=4")
 results = r.test(hdl_toplevel=top, test_module=mod, build_dir=build_dir, test_dir=test_dir, waves=waves, plusargs=plusargs)
 # The exit status is the tests' (WF-95): cocotb's runner checks its results file only under pytest and returns normally after
 # a failed test, so until 2026-12-25 a bench that failed, or never ran, ended with status 0. A bench whose streams gave it
