@@ -476,6 +476,7 @@ async def start_clock(dut):
     async def job(kind, k):
         """One job; START's write begins k clocks behind its own beginning (None: no START). Its clocks, and was START taken."""
         await over()
+        await ax.write(HR.R_PERF_SEL, 0)                     # the decoder's clock runs: it must see what is put into its registers below (K60-289)
         for p in range(3):
             fl.fl_addr[p].value = PIC + 0x10_0000 * p; fl.fl_y[p].value = 0
         d.fs_mv_cur.value = MV; d.fs_seg_cur.value = SEG

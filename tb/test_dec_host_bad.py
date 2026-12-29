@@ -420,7 +420,9 @@ class Host:
                 if HR.cdef_on(th0):
                     await TH.write_wide(ax, HR.R_CH, TT.pack(HR.CDEF_FIELDS, HR.cdef_vals(th0)), HR.CH_WORDS)
                 await ax.write(HR.R_CTRL, HR.CTRL_PIPE | (cols << 16))
-                if not (damaged and case == "noframe"):
+                if damaged and case == "noframe":            # (its motion vector rows would go one row beyond the frame's area: seen 2026-12-29, with and without the gate)
+                    await ax.write(HR.R_FS_CFG, 0)
+                else:
                     await ax.write(HR.R_START, HR.START_FRAME)
                 self.t0 = self.now(); self.uns = 0; saved = False
                 if refuse:
