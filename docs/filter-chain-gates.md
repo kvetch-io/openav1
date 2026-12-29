@@ -157,7 +157,7 @@ segment is 4 samples wide, so nothing changes there. 4:4:4 super-resolution fram
 128x96 took 863,660 clocks instead of 860,250 (+0.4 %). All six have restoration units, whose self-guided lines are slow enough to hide most of it; a frame without
 restoration could lose far more, since the upscaler alone would take twice as long a line.
 
-### 3. The deblocking filter's own arithmetic (measured, not committed)
+### 3. The deblocking filter's own arithmetic (built with K60-292: 25 k against today's `lf_filt`, [gate-census.md](gate-census.md))
 
 The wide filters written with shared partial sums, the narrow filter without its offset (it cancels), comparisons at the
 width of a sample, and a luma-only build without the 6-tap filter: `lf_filt` 25 -> 18 k in luma; `lf_stream` 142 -> 113 k

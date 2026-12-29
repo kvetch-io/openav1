@@ -127,15 +127,30 @@ module coef_rd
     logic [1:0]  dccat;
 
     // ---------------------------------------------------------------- level scratch and outputs
-    // lev: the block's level map. Distributed RAM (one write per clock, several asynchronous reads for the
+    // lev: the block's levels that can still be read, 128 of them (K60-292; until then all 1,024). A level is read by the contexts of
+    // the positions up to two diagonals (2D) or four rows / columns (V / H) after its own in the scan. Its place (lwa) is made
+    // of the diagonal mod 4 and the row, or of the row (column) mod 8 and the column (row): a later level that takes the place comes
+    // after the last read of the one before, with every scan table and any number of coefficients (tools/level_window.py goes through them all).
+    // One place holds an old level when it is read: that of the coefficient in flight, whose level is not there yet. It reads as 0 (cur).
+    // Distributed RAM (one write per clock, several asynchronous reads for the
     // neighbourhood), eight levels a word, behind a valid bit a word that stands in for clearing the map at each block.
     // The word of pos is written back in every clock of the level symbols, with the new level in it once it is there (K60-273). On a
     // chip the map is flip-flops: so a word is one clock gate, and its enable comes from registers, not from the symbol that
-    // arrives in that clock. (A level a word was 4,096 flip-flops without a gate, 11 mW an engine, and 1,024 valid bits.)
-    (* ram_style = "distributed" *) logic [31:0] lev [0:127];
-    logic [127:0] lev_ok;
-    function automatic logic [31:0] levw(input logic [6:0] r); levw = lev[r] & {32{lev_ok[r]}}; endfunction
-    function automatic logic [3:0] levv(input logic [9:0] a); logic [31:0] w; w = levw(a[9:3]); levv = w[4 * a[2:0] +: 4]; endfunction
+    // arrives in that clock. (A level a word, of the whole map, was 4,096 flip-flops without a gate, 11 mW an engine, and 1,024 valid bits.)
+    (* ram_style = "distributed" *) logic [31:0] lev [0:15];
+    logic [15:0] lev_ok;
+    function automatic logic [31:0] levw(input logic [3:0] r); levw = lev[r] & {32{lev_ok[r]}}; endfunction
+    function automatic logic [3:0] levv(input logic [6:0] a); logic [31:0] w; w = levw(a[6:3]); levv = w[4 * a[2:0] +: 4]; endfunction
+`ifndef SYNTHESIS
+    int lw_fault; initial if (!$value$plusargs("lw_fault=%d", lw_fault)) lw_fault = 0;     // planted (docs/fault-runs.md): each must stop at LEVEL WINDOW
+`else
+    localparam int lw_fault = 0;
+`endif
+    function automatic logic [6:0] lwa(input logic [4:0] r, input logic [4:0] col);
+        lwa = (cls == CLS_2D) ? {2'(r + col) & ((lw_fault == 2) ? 2'd1 : 2'd3), r} : (cls == CLS_V) ? {r[2:0], col[3:0]} : {col[2:0], r[3:0]};      // V and H are 16 wide and high at most
+    endfunction
+    logic [6:0]  lpos;                       // the place of pos
+    assign lpos = lwa(5'(pos >> bwl), 5'(pos & ((10'd1 << bwl) - 10'd1)));
     logic        lev_we, lev_set;            // the word of pos is written; the coefficient's level is in it
     logic [31:0] lev_wd;
     // the coefficient store's write side (the memory and its pointers are at the end of the module)
@@ -232,7 +247,7 @@ module coef_rd
     // before it reads the five neighbours' levels and sums them (mag3, mag15, with the position's parts of the two
     // contexts) into registers; the clock of its request adds what the level map did not hold yet and forms the row.
     // One earlier coefficient is not in the level map in the first clock: the one at pos, whose base symbol is
-    // in flight. Its position reads as 0 (not written yet), so where it is the neighbour to the right or the one below (hit)
+    // in flight. Its position reads as 0 (cur; what lies in its place is older), so where it is the neighbour to the right or the one below (hit)
     // its level is added in the request's clock, in which its last symbol arrives (level_end). In the base context
     // it counts 3 at most, and a coefficient with range symbols has 3 or more: 3 there, whatever the symbol says, so
     // the way into the CDF memory's address does not go through the addition.
@@ -263,6 +278,7 @@ module coef_rd
     logic [9:0] nb_a [5];
     logic [3:0] nb_v [5];
     logic       hit;
+    logic       cur;                         // this neighbour is the coefficient in flight
     logic [4:0] mag3;                        // sum of min(lev,3) over 5 (<= 15)
     logic [6:0] mag15;                       // sum of min(lev,15) over 3 (<= 45)
     logic [2:0] pos_idx;
@@ -272,14 +288,15 @@ module coef_rd
     always_comb begin
         nrow = 5'(pos_now >> bwl);
         ncol = 5'(pos_now & ((10'd1 << bwl) - 10'd1));
-        mag3 = '0; mag15 = '0; hit = 1'b0;
+        mag3 = '0; mag15 = '0; hit = 1'b0; cur = 1'b0;
         for (int i = 0; i < 5; i++) begin
             nb_r[i]  = 6'(nrow) + 6'(d_r[i]);
             nb_c[i]  = 6'(ncol) + 6'(d_c[i]);
             nb_ok[i] = (nb_r[i] < (6'd1 << hlog)) && (nb_c[i] < (6'd1 << bwl));
             nb_a[i]  = pos_now + ((10'(d_r[i]) << bwl) + 10'(d_c[i]));
-            nb_v[i]  = nb_ok[i] ? levv(nb_a[i]) : 4'd0;
-            if (i < 2 && nb_ok[i] && nb_a[i] == pos) hit = 1'b1;
+            cur      = i < 2 && nb_ok[i] && nb_a[i] == pos;
+            nb_v[i]  = (nb_ok[i] && !(cur && lev_we && lw_fault != 1)) ? levv(lwa(nb_r[i][4:0], nb_c[i][4:0])) : 4'd0;
+            if (cur) hit = 1'b1;
             mag3 += 5'(nb_v[i] > 4'd3 ? 4'd3 : nb_v[i]);
             if (i < 3) mag15 += 7'(nb_v[i]);
         end
@@ -375,6 +392,25 @@ module coef_rd
     logic fast;                              // a symbol ends its coefficient and another follows: its base symbol is requested in this clock
     always_comb fast = lend && (c != 11'd0) && !(range_slow && st == L_BR_W);
 `ifndef SYNTHESIS
+    // The whole map, as it was built until K60-292: every level the contexts take from the window must be the one it has, in every run
+    logic [3:0]    full [0:1023];
+    logic [1023:0] full_ok;
+    logic [3:0]    f_v [5];
+    int            lw_n;                     // contexts compared
+    always_comb for (int i = 0; i < 5; i++) f_v[i] = (nb_ok[i] && full_ok[nb_a[i]]) ? full[nb_a[i]] : 4'd0;
+    always_ff @(posedge clk) begin
+        if (rst) lw_n <= 0;
+        if (lend) full[pos] <= level_end;
+        if (st == S_IDLE) begin if (start_b && !start_a) full_ok <= '0; end
+        else if (lend) full_ok[pos] <= 1'b1;
+        if (!rst && (st == L_POS || st == L_POS2 || (st == L_BASE_W && lfirst)) && c != 11'd0) begin
+            lw_n <= lw_n + 1;
+            for (int i = 0; i < 5; i++)
+                if (nb_v[i] != f_v[i]) $fatal(1, "coef_rd %m: LEVEL WINDOW: neighbour %0d of position %0d (tx %0d, class %0d) reads %0d, the whole map has %0d", i, pos_now, cfg_tx, cls, nb_v[i], f_v[i]);
+        end
+        if (!rst && lend && cls != CLS_2D && (bwl > 3'd4 || hlog > 3'd4)) $fatal(1, "coef_rd %m: LEVEL WINDOW: class %0d with a side over 16", cls);
+    end
+    final $display("[coef_rd] %m: level window equal to the whole map in %0d contexts", lw_n);
     // What a request of the next base symbol rests on (K60-286): the position in q0 is that of coefficient c - 1, and the sums
     // held since the first clock of this one, with its level added, are those of the level map as it will be.
     logic        slow_last;                  // +range_slow: L_STORE was the block's last coefficient
@@ -385,7 +421,7 @@ module coef_rd
         k_m3 = '0; k_m15 = '0;
         for (int i = 0; i < 5; i++) begin
             k_r = 6'(q0 >> bwl) + 6'(d_r[i]); k_c = 6'(q0 & ((10'd1 << bwl) - 10'd1)) + 6'(d_c[i]); k_a = 10'((16'(k_r) << bwl) + 16'(k_c));
-            k_v = (k_r >= (6'd1 << hlog) || k_c >= (6'd1 << bwl)) ? 4'd0 : (k_a == pos) ? level_end : levv(k_a);
+            k_v = (k_r >= (6'd1 << hlog) || k_c >= (6'd1 << bwl)) ? 4'd0 : (k_a == pos) ? level_end : full_ok[k_a] ? full[k_a] : 4'd0;
             k_m3 += 5'(k_v > 4'd3 ? 4'd3 : k_v); if (i < 3) k_m15 += 7'(k_v);
         end
     end
@@ -483,13 +519,13 @@ module coef_rd
     assign lev_we  = (st == L_BASE_W) || (st == L_BR_W);
     assign lev_set = lend;
     always_comb begin
-        lev_wd = levw(pos[9:3]);
-        for (int k = 0; k < 8; k++) if (lev_set && pos[2:0] == 3'(k)) lev_wd[4*k +: 4] = level_end;
+        lev_wd = levw(lpos[6:3]);
+        for (int k = 0; k < 8; k++) if (lev_set && lpos[2:0] == 3'(k)) lev_wd[4*k +: 4] = level_end;
     end
-    always_ff @(posedge clk) if (lev_we && !rst) lev[pos[9:3]] <= lev_wd;
+    always_ff @(posedge clk) if (lev_we && !rst) lev[lpos[6:3]] <= lev_wd;
     always_ff @(posedge clk)
-        if (st == S_IDLE) begin if (start_b && !start_a) lev_ok <= '0; end
-        else if (lev_we) lev_ok[pos[9:3]] <= 1'b1;
+        if (st == S_IDLE) begin if (start_b && !start_a && lw_fault != 3) lev_ok <= '0; end
+        else if (lev_we) lev_ok[lpos[6:3]] <= 1'b1;
 
     always_ff @(posedge clk) begin
         if (rst) begin
