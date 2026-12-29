@@ -186,9 +186,36 @@ So below today's 512 only by one record for warp and palettes, whose blocks have
 | words of the next record taken for this one's | `xkhold`: the count of words handed over is not cleared | `ev_store_unit` |
 | absent pair | `xmask`: rule 5 left out | `dec_host_rec_ext` |
 | flush in the middle of a record | `xflush`: words still to come survive | `ev_store_unit` |
-| overlay read by the wrong kind | `kind`: block copy unpacked as intra | the suites with block copy |
+| the window's place for the fourth word is never written | `xplace` | `dec_host_rec_ext` |
+| overlay read by the wrong kind | `kind`: block copy unpacked as intra | `dec_host_rec_ext` (its stream with block copy) |
 
 `dec_host_rec_ext` fails unless every kind was sent and the extension was full with a transform record waiting.
+
+### Measured (2026-12-29)
+
+Frame 0 of two clips, simulated in the card's form, clocks of the tile engines (`T_tile_busy`), without K60-266's F1:
+
+| frame 0 of | 512 records (197ee32) | 1,024 records (06e49e6) | |
+|---|---:|---:|---:|
+| `FoodMarket2-aom-rt-ld` | 5,881,627 | 5,719,099 | **-2.8 %** |
+| `NocturneDance-aom-rt-ld` | 4,723,995 | 4,665,855 | **-1.2 %** |
+
+The card (image b36, 512 records) took 5,881,489 clocks for the first: 138 fewer than the simulation. **The -4.0 % and -1.8 % given for these two frames earlier in K60-291 were measured on an old base** (3665b24, before
+K60-286's faster engines) and no longer hold; that the faster engines are the reason for the smaller gain is likely, not tested. `FoodMarket2` stays above 5.5 M clocks.
+
+Timing and size, Nangate45 by `tools/chip_check.py`, the worse of the numberings; before / after:
+
+| part | commits | needed ns | kNAND2 |
+|---|---|---:|---:|
+| `recon_top` | 8fab5b5 / 766513d | 2.173 / 2.173 | 2115 / 2118 |
+| `tile_syntax` | the same | 2.202 / 2.178 | 408 / 406 |
+| `blk_syntax` | the same | 2.180 / 2.203 | 162 / 162 |
+| `rec_fifo` | the same | 1.519 / 1.580 | 15 / 15 |
+| `ev_store` | 197ee32 / d8ef43d | 0.826 / 0.967 | 1 / 2 |
+| `pace_cnt` | the same | 0.856 / 0.791 | 6 / 7 |
+
+`tile_engines` alone (two engines, memories with areas by their shape) is 120,700 um2 smaller, about 60,000 an engine; its slowest path, in `msac`, stays (2.446 / 2.447 ns in that run). The slowest path of `ev_store` starts at the
+main memory's output: the record's number of words decides whether the next entry may go.
 
 ### Next to other work
 
