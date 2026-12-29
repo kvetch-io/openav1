@@ -208,7 +208,7 @@ def selftest():
             ok = len(got) == len(want) and all(g[0] == w[0] and g[2] == w[1] and w[2] in g[1] for g, w in zip(got, want)); bad += not ok
             print(f"{'ok   ' if ok else 'WRONG'} {what}: " + (", ".join(f"{g[0]} {g[2]} {g[1]}" for g in got) or "nothing"))
             if not ok: print(out.getvalue())
-    if not bad: print(f"OK: {{suite_counts: {len(cases)} cases}}")
+    if not bad: print(f"OK: {{'suite_counts': {len(cases)}}}")
     return bad
 
 
