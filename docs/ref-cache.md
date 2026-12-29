@@ -6,20 +6,20 @@ needs `RCH2 = 1`. **`REF_CACHE = 0` is the default** and leaves the netlist as i
 
 ## Result
 
-Measured before the second index and the last merges with batch 34 (the index is the same at these strides). Clocks of a frame (the `[rate] ... frame:` line), simulated, product options, every picture identical to the model's. The limit is 5.5 M (330 MHz, 60 frames).
+Clocks of a frame (the `[rate] ... frame:` line), simulated, product options, every picture identical to the model's. 19 and 41 with this cache: the RTL of a92a504 (batch 34, both indexes); the others before those merges. The limit is 5.5 M (330 MHz, 60 frames).
 
 | frame | today's bench memory, no cache | shared LPDDR4X, no cache | shared, `REF_RING=32`, no cache | shared, this cache |
 |---|---:|---:|---:|---:|
 | 4thTTlsnjFo 18 | 3,494,320 | 6,055,116 (batch 32) | not run | **4,648,277** |
-| 4thTTlsnjFo 19 | 2,747,381 | 6,765,537 | 5,980,183 | **4,452,078** |
-| 4thTTlsnjFo 41 | 1,671,430 | 4,651,096 (batch 32) | not run | 3,162,086 (ideal cache in the bench, not this RTL) |
+| 4thTTlsnjFo 19 | 2,747,381 | 6,765,537 | 5,980,183 | **4,455,258** |
+| 4thTTlsnjFo 41 | 1,671,430 | 4,651,096 (batch 32) | not run | **3,289,827** (3,162,086 with an ideal cache in the bench) |
 | UEQSkaqrMZA 27 | 1,584,409; with this cache 1,584,442 | 2,016,616 (batch 32) | 1,922,965 (batch 32) | not run |
 
 - Beats that still go to the DRAM, 16 KB a port: 0.48 (18), 0.40 (19), 0.49 (UEQ 27), 0.50 (41). 18 and 19 counted in the RTL, the others by
   `tools/cache_replay.cpp` over the recorded requests. 8 KB: 0.61, 0.58, 0.62, 0.69. 32 KB: 0.42, 0.31, 0.49, 0.40. A fully associative one of 16 KB is within 0.01.
 - Cost a port (Nangate45, block alone): 25.0 k NAND2, 2,272 flip-flops, 138,240 bits of SRAM (512 x 256 single-port data, 112 x 64 tags 1R1W), 1.152 ns needed.
 - `REF_RING = 32` as well: frame 19 on the shared memory took 3,669,365 clocks, with this organisation as a what-if in the bench's memory (a hit costs 4
-  clocks), not with this RTL. The nearest figure at ring 16 is the RTL's 4,452,078, so about 0.8 M less, part of it the what-if's. The ring costs
+  clocks), not with this RTL. The nearest figure at ring 16 is the RTL's 4,455,258, so about 0.8 M less, part of it the what-if's. The ring costs
   8.2 k NAND2, 807 flip-flops and 32,768 bits a fetcher. Not decided; not needed for the limit on these frames.
 
 ## The set index: two forms, picked by the stride
@@ -63,9 +63,8 @@ be OKAY. `tools/ref_cache_faults.sh <dir>` writes twelve broken versions; `TS_NE
 inter2a + obmc alone do **not** show a missing clear: they passed with `noclear`, `oneway` and `neither`, because no buffer is rewritten while one of its
 lines is still cached. Whoever changes the suite's streams should run `noclear` again.
 
-`tools/fault_run.py ref_cache` (400 faults): with 60 epochs 377 are caught and 8 of the 23 others are proven harmless. The other 15, by reading: a way or set
-number changed alike on write and read, registers changed while nobody reads them, a queue that stops one entry sooner or later. One is none of these: a
-write to one set also marks a way of one other set valid (fault 62), which shows only if that way is still empty and its old tag fits.
+`tools/fault_run.py ref_cache` (400 faults, 60 epochs): 383 are caught, 10 of the 17 others are proven harmless. The other 7, by reading: a set or way
+number changed one-to-one, alike on write and read (71, 104, 282, 332, 67), and bits of registers that hold while nobody reads them (188, 248).
 
 ## Not done
 
