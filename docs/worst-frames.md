@@ -8,7 +8,7 @@ measured; every gain is modelled until its "measured" line is filled in.
 
 1. The engine lever is built for batch 36: a base symbol right behind a range symbol, then literal bits at one a clock (below).
 2. One-clock base symbols: no. The timing piece closes at 2.61 ns, which would eat the margin for layout.
-3. The store of 32,768 x 16 bits: K60-287, decided when its simulation is in.
+3. The store of 32,768 x 16 bits: K60-287, its simulation is in (below), to be decided.
 
 ## Head start
 
@@ -69,12 +69,46 @@ check reserves two words a coefficient, so it cannot lock up; a tile full of lar
 Magnitudes above 16, counted over all tiles: 1.61 % (PierSeaSide-hi 0), 1.33 % (PierSeaSide-hi 1), 1.30 % (EuroTruck-rt 0); highest row 3.5 %.
 Cost: + 65 kbit in all, + 0.8 kNAND2 an engine, about + 0.44 mm2 by the memory shape model (two banks an engine); the piece: 1.17 ns.
 Modelled: EuroTruck-rt 0 6.42 -> 5.21 M, PierSeaSide-hi 0 12.85 -> 9.4 .. 9.8 M, PierSeaSide-hi 1 8.60 -> 7.54 M.
+Measured in simulation (2026-12-29, batch 34's image with `CQ_DEPTH=32768`, 31-bit words, so without the second words of large values): PierSeaSide-hi 0
+9,406,471 clocks, card 12,852,872 (-26.8 %; modelled 9.44 M). Reconstruction idles 1.61 M instead of 4.93 M; the engines' own clocks are the same (7,181,325).
+In the frame's second tile row the store is still full on all four engines (32,161 or more held of 32,768), and the 512 block records on three.
 
 ## The frames that reconstruction sets
 
 Under 5.5 M by the steps of K60-274 / K60-285, in their order (replays of traces; w measured at -0.9 %, f a little weaker than replayed):
 w Tango-hi; n NocturneDance-rt, FoodMarket2-hi 1; f TimeLapse-rt, BoxingPractice-hi, NocturneDance-hi; t FoodMarket2-hi 0; T Neon1224-hi; filter-intra
-FoodMarket2-rt, Crosswalk-hi. TimeLapse-hi stays over (its engines alone take 6.00 M).
+FoodMarket2-rt, Crosswalk-hi. (Since measured by K60-274: w + n + b gives BoxingPractice-hi -3.4 % for -3.3 % replayed, but FoodMarket2-rt -10.6 % for
+-12.7 %; its later steps here are too good by as much.) TimeLapse-hi stays over (its engines alone take 6.00 M).
+
+## The engine lever, built and measured (2026-12-29, branch k60-286-engine on a5fbbf9)
+
+`tile_syntax` alone on the six tiles, every block record equal to the model's; own clocks. The base with batch 35's RTL is the profile of batch 34 to
+the clock (FoodMarket2-aom-ra-1t 31: 5,716,057). `+range_slow +lit_slow` gives the base's clocks on this RTL.
+
+| tile | before | both steps | measured | model |
+|---|---:|---:|---:|---:|
+| TimeLapse-svt 0 | 9,805,002 | 8,327,435 | x0.849 | x0.846 |
+| TimeLapse-svt 17 | 6,205,891 | 5,465,986 | x0.881 | x0.879 |
+| DOTA2-svt-scm 0 | 7,363,946 | 6,245,978 | x0.848 | x0.844 |
+| FoodMarket2-svt 33 | 6,423,737 | 5,227,810 | x0.814 | x0.815 |
+| FoodMarket2-aom-ra-1t 31 | 5,716,057 | 5,082,367 | x0.889 | x0.883 |
+| BoxingPractice-svt 0 | 6,793,256 | 5,920,116 | x0.872 | x0.868 |
+
+The first bit behind an ordinary symbol still waits for that symbol's second stage: a run of n bits takes n + 1 clocks, not n (`sign` 1.12 clocks a symbol).
+
+| block (Nangate45, clock gates, worse of the numberings, before layout) | a5fbbf9 | with both steps | kNAND2 |
+|---|---:|---:|---:|
+| msac | 1.691 ns | 1.744 ns | 28.0 -> 28.0 |
+| coef_rd | 1.732 ns | 1.849 ns | 109.0 -> 109.0 |
+| sym_path | 2.116 ns | 2.149 ns | 36.0 -> 36.0 |
+| tile_syntax (the engine) | 2.144 ns | 2.242 ns | 411.0 -> 412.0 |
+
+The engine's 2.242 ns is a path inside `blk_syntax`, whose RTL did not change (the other numbering: 2.160 ns); the slowest path into `msac` is 2.13 ns, from
+the CDF row, as before. The first form asked for a bit over `req_kind`: that late decision then ran through the range multiply and the compare chain, 2.318 ns.
+A bit has a wire of its own since (`req_lit`).
+
+Planted faults: 26, all caught (`coef_top`, and `msac`'s fuzz bench for the count of padding). Two variants are not faults: the control side with `LIT = 1`
+decodes the same and only lengthens a path, and the adapted row may be overwritten behind a bit, for it has been read by then.
 
 ## The engine lever: the cases
 
