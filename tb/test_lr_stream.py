@@ -152,7 +152,7 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
     async def stores():                                      # registered reads: the address of one clock is answered in the next
         while True:
             await FallingEdge(dut.clk)
-            pl = int(dut.lrr_plane.value); ur = int(dut.lrr_row.value); uc = int(dut.lrr_col.value)
+            pl = int(dut.lrr_plane.value); ur = int(dut.lrr_row.value); uc = int(dut.lrr_col.value); asked = int(dut.lrr_re.value)
             if not store:
                 k = int(dut.bl_k.value); c4 = int(dut.bl_col.value); re = int(dut.bl_re.value)
             await RisingEdge(dut.clk)
@@ -162,7 +162,10 @@ async def one_plane(dut, hdr, state, dbl, cdef, post, p, sb_lines, rng, tag, sta
             wv = sum((v & 0x7F) << (7 * i) for i, v in enumerate(w[0])) | (sum((v & 0x7F) << (7 * i) for i, v in enumerate(w[1])) << 21)
             stats["unit_reads"] += 1
             w0, w1 = state.LrSgrXqd.get(key, (0, 0))
-            dut.lrr_rec.value = (t << 62) | (wv << 20) | (state.LrSgrSet.get(key, 0) << 16) | ((w1 & 0xFF) << 8) | (w0 & 0xFF)
+            rec = (t << 62) | (wv << 20) | (state.LrSgrSet.get(key, 0) << 16) | ((w1 & 0xFF) << 8) | (w0 & 0xFF)
+            if not asked:                                     # nobody asked: wrong in every bit, as mi_store answers
+                rec ^= (1 << 64) - 1
+            dut.lrr_rec.value = rec
             if store:                                         # the boundary lines come from lr_bstore
                 continue
             b = k * sh_stripe - so

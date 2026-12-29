@@ -449,7 +449,7 @@ def check_perf(p, tag, decs):
     for d in decs:
         k = 5 if d.h.use_128x128_superblock else 4
         n_sb += -(-(d.h.MiRowEnd - d.h.MiRowStart) >> k) * -(-(d.h.MiColEnd - d.h.MiColStart) >> k)
-    assert p["T_sb_events"] == n_sb, f"{tag}: {p['T_sb_events']} superblock events counted, the frame has {n_sb} superblocks (held by the window {p['H_fb0_window']} clocks, by the row store {p['H_row_store']})"
+    assert p["T_sb_events"] == n_sb, f"{tag}: {p['T_sb_events']} superblock events counted, the frame has {n_sb} superblocks (held for a superblock's place {p['H_superblocks']} clocks, by the row store {p['H_row_store']})"
     own = [v for n, v in p.items() if n.startswith("P_own")]
     assert 0 < max(own) and max(own) + p["P_late"] <= p["T_tile_busy"] + 16, f"{tag}: engines' own clocks {own} and {p['P_late']} late in {p['T_tile_busy']} of the tile rows"
     assert p["P_late"] <= max(v for n, v in p.items() if n.startswith("P_late") and n != "P_late"), f"{tag}: later than every engine"
@@ -997,7 +997,8 @@ async def dec_host_inter_vs_model(dut):
                 pf = await read_perf(ax)
                 check_perf(pf, tag, decs)
                 stats["perf_frames"] = stats.get("perf_frames", 0) + 1
-                stats["hold_clocks"] = stats.get("hold_clocks", 0) + pf["H_fb0_window"] + pf["H_row_store"]
+                stats["hold_clocks"] = stats.get("hold_clocks", 0) + pf["H_superblocks"] + pf["H_row_store"]
+                stats["sb_hold_clocks"] = stats.get("sb_hold_clocks", 0) + pf["H_superblocks"]
                 stats["late_clocks"] = stats.get("late_clocks", 0) + pf["P_late"]
                 need.note(name, "late", pf["P_late"])
                 stats["perf_mc_frames"] = stats.get("perf_mc_frames", 0) + (1 if pf["B_MC_STRIP2"] else 0)
@@ -1026,6 +1027,7 @@ async def dec_host_inter_vs_model(dut):
         ring = {k: int(getattr(dut.u_dec.g_fb2_ring.u_fb2, k).value) for k in ("n_rd", "n_wr", "n_both", "n_plane")}
         dut._log.info(f"TS_NEED_RING: clocks with a read {ring['n_rd']}, a write {ring['n_wr']}, both {ring['n_both']}, both in one plane {ring['n_plane']}")
         assert ring["n_both"] >= int(os.environ["TS_NEED_RING"]), f"TS_NEED_RING: only {ring['n_both']} clocks in which the ring of the final picture was read and written"
+    assert os.environ.get("TS_NEED_HOLD") != "2" or stats.get("sb_hold_clocks"), "TS_NEED_HOLD=2: no superblock waited for a place in the mode-info stores"
     assert os.environ.get("TS_NEED_HOLD") != "1" or stats.get("hold_clocks"), "TS_NEED_HOLD: no superblock was held by the window, the count of their events shows nothing"
     assert not RD_BERR or (stats["rd_wrong"] == 0 and len(stats["rd_err"]) > max(RD_BERR) + 1), f"TS_RD_BERR {RD_BERR}: ERR at the frames' ends {stats['rd_err']}"
     assert "TS_SV_BERR" not in os.environ or (stats.get("sv_bad") == 1 and len(stats["err_seq"]) == 4), f"TS_SV_BERR: no failed save followed by a frame: {stats.get('err_seq')}"

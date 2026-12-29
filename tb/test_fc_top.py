@@ -29,6 +29,9 @@ from test_fc_plane import load_units, models, with_superres    # noqa: E402
 import zlib                             # noqa: E402
 
 
+HV = {}                                                    # the frame's header fields
+
+
 async def one_size(dut, hdr, pre, post, sb_lines, tag, stats):
     n = hdr.NumPlanes
     sxy = [((hdr.subsampling_x if p else 0), (hdr.subsampling_y if p else 0)) for p in range(n)]
@@ -40,6 +43,7 @@ async def one_size(dut, hdr, pre, post, sb_lines, tag, stats):
         W = [((up_w[p] + (4 if sxy[p][0] else 8) - 1) // (4 if sxy[p][0] else 8)) * (4 if sxy[p][0] else 8) for p in range(n)]
     seen = [[[0] * W[p] for _ in range(H[p])] for p in range(n)]
     band = sb_lines // 4
+    dut.hdr.value = TT.pack(TT.HDR_FIELDS, {**HV, "sb128": int(sb_lines == 128)})
     out = [[] for _ in range(n)]
     prof = os.environ.get("FC_PROF") == "1"                  # FC_PROF=1: per plane and stage, the clocks from a band's start to the stage's last busy clock, summed (t_<plane>_<s|c|r>: deblock, CDEF, restoration)
     planes_h = [dut.u_fc.g_p[p].u_pl for p in range(n)] if prof else []
@@ -149,7 +153,8 @@ async def one_frame(dut, tiles, tag, stats):
     dbl, cdef, post, cd = models(hdr, state, pre)
     cdef_on = cd is not None
     lr_on = not all(t == 0 for t in hdr.FrameRestorationType[:hdr.NumPlanes])
-    dut.hdr.value = TT.pack(TT.HDR_FIELDS, TT.hdr_vals(hdr, decs[0]))
+    HV.clear(); HV.update(TT.hdr_vals(hdr, decs[0]))         # written again with sb128 by the band height below
+    dut.hdr.value = TT.pack(TT.HDR_FIELDS, HV)
     dut.lh.value = TT.pack(LF_FIELDS, lf_vals(hdr))
     dut.ch.value = TT.pack(CDEF_FIELDS, cdef_vals(hdr))
     dut.cdef_on.value = int(cdef_on)
