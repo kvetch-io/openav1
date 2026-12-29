@@ -120,6 +120,11 @@ module itx2d #(
     input  logic          lossless,
     output logic          busy,
     output logic          done,
+    // for the caller's estimate of the time left, valid in the clock of start (K60-274): by how many clocks this block is shorter
+    // than one of its size with every row filled and no shortcut (rows without a coefficient are left out; a column pass of
+    // row 0 alone does not walk the columns), and whether it is the scalar chain of a lone (0, 0), done within 5 clocks
+    output logic [6:0]    t_less,
+    output logic          t_dc,
 
     // residual read port: a row, from the THIRD clock after the one done is high in (K60-218: the last column is stored in the
     // clock after done, and lands in the one after that)
@@ -733,6 +738,12 @@ module itx2d #(
     assign dc_ok   = !dc_multi && !lossless && row_cls == 2'd0 && col_cls == 2'd0;          // at start, from the inputs
     assign flat_ok = col && rrows == 7'd1 && !l_lossless && col_cls_l == 2'd0 && l_log2w != 3'd6;   // in the column pass's S_GSZ
 
+    logic [6:0] rr0;                    // rrows, from the inputs at start
+    assign rr0    = (nzr == 6'd0) ? 7'd1 : (7'(nzr) > (7'd1 << log2h)) ? (7'd1 << log2h) : 7'(nzr);
+    assign t_dc   = dc_ok;
+    assign t_less = ((log2h == 3'd6) ? 7'd32 : (7'd1 << log2h)) - rr0
+                    + ((rr0 == 7'd1 && !lossless && col_cls == 2'd0 && log2w != 3'd6) ? (7'd1 << log2w) : 7'd0);
+
     always_ff @(posedge clk) begin
         done    <= 1'b0;
         e_start <= 1'b0;
@@ -754,7 +765,7 @@ module itx2d #(
                     l_lossless <= lossless;
                     l_log2w    <= log2w;
                     l_log2h    <= log2h;
-                    rrows      <= (nzr == 6'd0) ? 7'd1 : (7'(nzr) > (7'd1 << log2h)) ? (7'd1 << log2h) : 7'(nzr);
+                    rrows      <= rr0;
                     rect       <= rect_c;
                     l_rowshift <= lossless ? 2'd0 : row_shift_tab;
                     row_cls_l  <= row_cls;

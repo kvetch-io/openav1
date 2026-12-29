@@ -57,6 +57,7 @@ are applied first, then the rules (later ones override). Rules, each optional (d
   "ip_fi_diag":  1 = K60-212: a filter-intra block's 4x2 patches by anti-diagonals, one a clock (fi_diag_clocks)
   "ip_v_px":     pixels a clock of V_PRED at angle 90 (two edge reads a lane, both on the above row)
   "ip_fixed":    clocks of R_IP_W outside setup and pixels (6 today)
+  "ip_ef", "ip_up": K60-274 step f: samples the edge filter / the upsampler takes a clock (1 each; built: 4 and 2)
   "ip_dc_setup": clocks of the DC edge sum when an edge exists (today ceil(n / 8) + 1; 1 = the sum is formed while
                  the edges are loaded and only the division is left)
   "itx_rows":    "all" (today) or "extent": the row pass transforms only rows 0..rext-1 (rext = last row a scan
@@ -172,7 +173,7 @@ def load_candidate(path, seen=None):
     rules.update(c.get("rules", {}))
     known = {"ip_px", "ip_const_px", "itx_rows", "itx_pass_scale", "itx_dc_only", "itx_overlap", "edge_scale", "add_px", "miw",
              "itx_pipe", "itx_engines", "itx_engines_maxn", "itx_load_k", "itx_store_k", "itx_unrolled", "itx_col_flat",
-             "itx_dc", "itx_dc_rect", "itx_fixed", "itx_pass_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fi_diag", "ip_fixed", "ip_dc_setup", "cfl_el", "edge_need"}
+             "itx_dc", "itx_dc_rect", "itx_fixed", "itx_pass_fixed", "dq_tail", "itx_row_hidden", "cfl_scale", "ip_fi_px", "ip_v_px", "ip_fi_diag", "ip_fixed", "ip_dc_setup", "ip_ef", "ip_up", "cfl_el", "edge_need"}
     bad = set(rules) - known
     if bad:
         sys.exit(f"recon_whatif: {path}: unknown rules {sorted(bad)}")
@@ -312,10 +313,13 @@ def ip_w_clocks(w, h, mode, fi, ha, hl, pang, ft, apx, lpx, efe, rules, dc_only=
     s_a = edge_strength(wh, ft, d_a); s_l = edge_strength(wh, ft, d_l)
     ef_a = apx + np.where(pang < 90, h, 0) + 1
     ef_l = lpx + np.where(pang > 180, w, 0) + 1
+    f = int(rules.get("ip_ef", 1)); u = int(rules.get("ip_up", 1))        # K60-274 step f: filtered / upsampled samples a clock; the last group ends the pass
+    if f > 1:
+        ef_a = -(-(ef_a - 1) // f); ef_l = -(-(ef_l - 1) // f)
     ef = 1 + np.where(ha | hl, 1, 0) + np.where(ha, np.where(s_a > 0, ef_a, 1), 0) + np.where(hl, np.where(s_l > 0, ef_l, 1), 0)
     up_a = use_upsample(wh, ft, d_a); up_l = use_upsample(wh, ft, d_l)
     up_na = w + np.where(pang < 90, h, 0); up_nl = h + np.where(pang > 180, w, 0)
-    ef += np.where(up_a, up_na + 1, 1) + np.where(up_l, up_nl + 2, 1)
+    ef += np.where(up_a, -(-up_na // u) + 1, 1) + np.where(up_l, -(-up_nl // u) + 2, 1)
     setup += np.where(efp, ef, 0)
     px = rules.get("ip_px", 4)
     rowc = -(-w // px)

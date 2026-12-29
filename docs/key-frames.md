@@ -426,3 +426,164 @@ head, ld_u != 0) touches them.
 numberings, before wires): recon_top's own logic and ipred each at most 2.25 ns, a path between two parts counted for both; a part more than 0.10 ns
 slower than on 34139cd is looked at even below that. On 34139cd: inside recon_top's own logic 2.023, from it into the warp set-up 2.165, ipred 2.139.
 The whole block's worst path (2.300) lies in the motion compensation filter.
+
+## Batch 35: w, n + b, f, t, T, filter-intra
+
+Order decided on 2026-12-28 from the clocks by cause of three real key frames (ticket K60-274; the trace is on branch k60-274-trace). The two
+real-time clips came first; BoxingPractice, coded for quality with small blocks and many coefficients, was added as a frame that is not like them,
+and moved f before t. Modelled (the replay meets the measured clocks of the three within 0.5 %), clocks of the frame against 7ef2451:
+
+| steps | BoxingPractice | FoodMarket2 | NocturneDance |
+|---|---:|---:|---:|
+| measured before, T_tile_busy | 5,765,183 | 7,460,676 | 5,821,848 |
+| w | -0.2 % | -1.1 % | -1.0 % |
+| w + n | -1.6 % | -7.1 % | -7.3 % |
+| w + n + b | -3.3 % | -12.7 % | -12.1 % |
+| w + n + b + f | -9.0 % | -19.7 % | -14.1 % |
+| w + n + b + f + t | -10.0 % | -24.6 % | -19.5 % |
+| and filter-intra at twice the rate (without T) | -10.8 % | -27.6 % | -21.6 % |
+| bound: w + n + b + f, residuals free | -30.6 % | -35.0 % | -30.7 % |
+
+Step T (K60-285) was put between t and filter-intra on the same day: the next block's coefficients are read as soon as the running column pass has read
+its last column, through a coefficient write register of their own. Modelled there: BoxingPractice -7.0 %, NocturneDance -1.4 %, FoodMarket2 -0.2 %, about
+2 kNAND2. t and T both change the residual state machine (`xs`) and `x_left`, so t is to be designed with room for T: the block whose
+coefficients are read and the block that is transformed get records of their own, and the time left is counted for each of the two.
+
+### w: the wait rule knows the time left
+
+A block whose residual is late waits for it if it comes sooner than the add would take, and is read back otherwise. Until now "sooner" was judged by a
+bound that assumed every row of the block filled: 35 clocks for an 8x8, of which the blocks read back needed 30 (median). The transform knows the rest when it starts:
+
+| known at its start | shortens the bound by |
+|---|---|
+| rows without a coefficient below the last one that has any | one clock a row (of the first 32) |
+| only row 0 has coefficients, DCT columns, not 64 wide | one clock a column: the column pass is the 4-clock shortcut |
+| only (0, 0), DCT both ways, not lossless | everything: done within 5 clocks, so the block always waits |
+
+`x_left` takes the correction in the clock after the transform's start. Before that the old bound stands.
+
+| case | rule | fault, and what catches it |
+|---|---|---|
+| correction too large: a block waits for a residual that takes longer | `x_left` + the size's bound never below 0 when the transform ends | rows subtracted twice: "took more than its bound" |
+| correction missing or too small: read back for nothing | clocks only | not subtracted: the mean excess printed by recon_top, and its limit in the assertion |
+| (0, 0) alone | ended within 5 clocks | flag set for any block of one row: the same check |
+| a block 64 wide that waits before its start for the store | the correction comes with the start, the time stands until then | `x_stall` as before |
+| the next block's residual starts in the correction's clock | impossible: a transform takes 3 clocks or more | assertion |
+| soft reset between start and correction | the flag follows `itx_start`, which reset clears; `x_left` is loaded before it is used | dec_host_bad_load |
+| palette, block copy, motion compensation | they do not use the rule (`t_dir` is off) | none |
+
+### n: the next prediction starts beside the end of this one, case list (before its RTL)
+
+L is the clock of a block's last S_PIX. Today: L+1 drain, L+2 done and the last samples out, L+3 the next block is taken, L+4 R_SETUP, L+8 its first
+pixel. With n it is taken in L-1 and its first pixel comes in L+4: nothing in the predictor changes but one early signal, its start arrives in
+S_IDLE as today. From L to L+2 the old block (A) still delivers samples while `t` is already the new one (B).
+
+**Allowed only if** A is an intra block whose residual is added on the way (or that has none), not CfL, not inter-intra, not read back; and B is an
+intra block that the loader has loaded or is loading (`ld_u` not 0). Everything else is taken as today.
+
+| register | who still needs A's value until L+2 | rule |
+|---|---|---|
+| `t` (position, plane, size, flips, skip), `t_dir` | the adder's input: address, residual row, enables, end of row and of block | a copy `o`, which follows `t` a clock behind and stands still while A is ending; it is B's from L+4 on, B's first samples leave in L+6 |
+| `t.plane`, as the chroma lane's hold (`tx_ch`) | the chroma lane of motion compensation may not write beside A's chroma samples, the last of them in L+4 | the hold stands for `o.plane` too, to L+3 (`o_tail`). Found while writing the RTL, it was not in the first list |
+| `rs` | `ip_done` and `ip_ov` count only in R_IP_W; B is in R_SETUP, R_EDGE or R_IP_W | a flag "A is ending" from the early take to A's done; that done is A's, whatever `rs` says |
+| `x_done_n`, `a_buf` | A's residual is read until L+2 and counted until then | B's "my residual is there" is one more than A's; `a_buf` turns at A's end as today |
+| `p_run` | the predictor's `rd_end` of a block 32 or 64 wide comes in L+2 | the set to free is the predictor's own (`pset`), not `p_run` |
+| `ps[]`, the block record | nothing: the predictor has latched them at its start | B uses the other set; A's record may be reused from its last take on |
+| `max_luma_w/h` | A is never CfL | written in B's R_SETUP as today |
+| `x_left` | nothing | describes B's residual or is not asked |
+
+| case | answer |
+|---|---|
+| third residual while A's is still read | the block after B may start dequantising at L, its transform stores 6 clocks later at the earliest: A's half is free since L+2. Assertion: exists (a transform writes the residual the prediction meets) |
+| soft reset between L-1 and L+2 | the flag is cleared; `o_*` need none. dec_host_bad_load, with a reset aimed at these clocks |
+| B is CfL, A its luma | A's last sample is written in L+4, B's first luma read is in L+6 or later. Assertion: read before it was written |
+| A is CfL | no overlap: `cfl` still uses `t`, the luma limits and the memory port |
+| palette | not B (it would write beside A's adder), and not A (it does not come through the predictor) |
+| filter-intra as A | its end is known later: 3 clocks at most instead of 4 |
+| inter-intra | neither: requested and ended with reconstruction idle only |
+| intra block copy, motion compensation | neither: it starts with reconstruction idle, and its residual goes through R_ADD |
+| B behind a superblock start | the start is the head then, so there is no transform event to take; the start waits for R_IDLE |
+| last block of a tile | nothing to take; it ends as today |
+| B's edges late | B waits in R_EDGE, A ends beside it by the flag |
+| A read back | no overlap: R_ADD needs `t` and the port |
+| two overlaps in a row | the shortest block (4x4) has 7 clocks between two takes, A's end is over 3 after the take. Assertion: never taken while the flag is set |
+| B in the bookkeeping of A | the take waits for `bk_ok` as today |
+
+### b: four left samples a read, case list (before its RTL)
+
+The above row is loaded 4 samples a clock, the left column one. The row store keeps the four lines of a 4x4 block in four memories under one
+address, and the column x - 1 is always lane 3 of its group: a column read enables all four lines and selects lane 3 of each. The predictor keeps the
+left edge in four banks by index, so it takes four entries a clock as it does above.
+
+| case | rule |
+|---|---|
+| the group | a transform block starts at a multiple of 4, so entries 4 i .. 4 i + 3 are the four lines of one 4x4 row |
+| last line of a superblock row | the left column, to below left, lies in the superblock row being reconstructed, which the row store holds whole: the read is not marked for edge_line. (The plan of 2026-12-28 took that one sample from edge_line; the copy exists for the row above.) The samples from the row above, corner and `have_l` = 0, are read as today |
+| past the last available sample (`left_lim`) | it is the last line of a 4x4 row, so whole groups lie past it: the read goes to `left_lim`'s row, its one sample goes to all four |
+| nothing to the left, a row above | one sample of the row above goes to all four |
+| nothing on either side | the constant goes to all four |
+| samples not written yet (`ld_dep`) | the group's last line decides (`land` counts whole rows) |
+| the sums for DC | the left sum takes four samples a clock, as the above one |
+| the port | one read a clock as today: `ld_port` is unchanged, and so is `res_re` (K60-283) |
+| the chain in the same bank | as for any read of reconstruction: it asks again (`bk_hold`) |
+
+To be checked with the RTL: that no left read falls into another superblock row than its block (assertion), that all four samples were written in this
+frame (the row store's tags, today for one line), and one fault a row of this table.
+
+### f: four filtered samples a clock, two upsampled, case list (before its RTL)
+
+A side of the edge lies in four banks by index, one write port each. The filter writes one sample for each it reads, so four a clock; the
+upsampler writes two for each, so it takes two a clock. The clocks of today's passes follow exactly from a block's mode, size and smooth neighbours for
+99 % of the blocks of the three traces that have them; the same count with four and two gives, against the frames of 7ef2451: BoxingPractice -8.6 %,
+FoodMarket2 -5.7 %, NocturneDance -1.8 % (four upsampled a clock would have been -9.5, -6.9 and -2.1 %).
+
+| case | rule |
+|---|---|
+| the group | the filter's step k (1, 5, 9 ..) writes side[k-1 .. k+2]: a side filtered has a multiple of 4 samples (`ef_sz` - 1; assertion), so every group is whole and a lane always writes the same bank |
+| the filter reads what it has overwritten | the two samples before the group are kept (`o0`, `o1`) as they were read; the six from k on are not written yet |
+| the first group | the two before it are the corner, twice. It is taken from its register (`TL_in`), which the smoothed corner overwrites; the banks are not read for it |
+| past the last sample | positions are limited to the last one, as today |
+| strength 0 | nothing is written, one clock, as today |
+| the end of a pass | seen with its last group. The other side reads nothing this one wrote but the corner, which no filter pass writes. The upsampler reads the side the filter wrote only if both apply to it, and they never do: the filter needs 40 degrees or more where the upsampler needs less (assertion) |
+| the prediction after the last group | two clocks later at the earliest (`S_UP_A`, `S_UP_L`), as the write needs |
+| the upsampler's group | steps i, i+1 with i even, from the end of the side down: writes buf[2i-1 .. 2i+2], one a bank. numPx is a multiple of 4 |
+| the upsampler reads what it has written | it reads buf[i-2 .. i+2] and has written from buf[2i+3] on: never. buf[1] needs no copy any more |
+| buf[-2] | would meet buf[2] in its bank in the last step: written in the step before the first, in which the corner is read. Nobody reads it during the pass (positions are limited to -1) |
+| the corner of the directional modes | goes to both sides through the lane that belongs to its bank |
+| the next block's edges come in through the port | they go to the other set, whose banks have write ports of their own |
+
+One planted fault a row.
+
+**Agreed for n (2026-12-28).** Every row of the register table gets an assertion and one planted fault: the adder's copy equals `t` of the block the samples
+belong to; no `done` and no sample is taken for the wrong block while the flag is set; the set freed is the predictor's own; the residual counted
+is the block's own. A switch (off = today's clocks) lays a wrong picture at n's door at once. Pairs to bring about, since the real-time clips hardly
+have them: a block 64 wide before a 4x4, chroma after the luma of another block, a tile start and a reset in L to L+2, 10 bits and 8 bits.
+recon_top counts them ("taken beside the end of the block before"). The switch is the simulation's `+n_off`; synthesis has n always on.
+Block synthesis of recon_top right after the first correct picture: it stands at 2.215 ns of 2.25.
+
+**Two rules of n that nothing but a suite of their own reaches (`dec_host_mc_ahead`).**
+
+- *The chroma lane waits for the ending block too* (`tx_ch` looks at `o` while it ends; fault `nch`). Its words are held while a chroma block is added.
+  With a chroma block ending beside a luma block, only `o` tells. An inter block's chroma can wait there: two intra blocks stand in front of it, and
+  it may be predicted while the first of them runs. In the test clips the parser is too late for that. `+mc_ahead` stops reconstruction in 512 of 1024 clocks,
+  so the parser gets ahead, and holds the lane's words up to 3000 clocks for such an end.
+- *The next block waits for the bookkeeping* (`bk_ok` in `tx_open`; fault `nbk`). The mode-info writer is through long before a block nears its end.
+  `+mi_slow` keeps it busy 24 clocks longer.
+
+Both switches change clocks only, and are constant 0 in synthesis. The suite fails if either rule never held anything back alone.
+
+A third fault, `nearlyfi`, survives because it changes nothing: it drops `fe_v && fe_b` from filter-intra's `near_end`. A filter-intra block's clocks
+depend on its size alone, and a replay of its counters for the 12 sizes up to 16 wide gives the same `near_end` with and without the term. Should
+that timing change, the assertion "near_end comes more than 3 clocks before done" watches it.
+
+**The residual store's read enable (K60-283, `res_re`), for the integration.** That branch reads the store only when
+`p2_valid || (dir_ov && t_dir && !tx_none)`. What this batch changes about it:
+
+| step | when `res_row` is read | condition for `res_re` |
+|---|---|---|
+| w | as today | unchanged |
+| n | the ending block's last reads fall into L to L+2, when `t`, `t_dir` and `tx_none` are the next block's already. The next block reads nothing before L+6, so no reader is added | the adder's copy: `p2_valid || (dir_ov && o.dir && !o.none)`, with `dir_ov` true for the ending block's samples whatever `rs` says |
+| b | as today: it reads the picture, not the residual | unchanged |
+
+With `t_dir` and `tx_none` left in, n would lose the last rows of a block that has a residual before one that has none. HELD_JUNK=1 shows that.
+Merged so into batch 35 (k60-274-b35m).

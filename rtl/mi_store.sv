@@ -128,6 +128,14 @@ module mi_store
     logic [1:0]  t_p;
     logic [MIW-1:0] t_r, t_c;
     logic [4:0]  t_w, t_h, t_sz;
+    logic        t_slow;                                         // simulation's +mi_slow: the writer stays busy 24 clocks longer, so that a
+`ifndef SYNTHESIS                                                // block waits for it that never does otherwise (docs/key-frames.md, step n)
+    logic mi_slow; logic [4:0] slow_q; initial mi_slow = $test$plusargs("mi_slow");
+    always_ff @(posedge clk) slow_q <= (rst || !tx_busy) ? 5'd0 : slow_q + 5'(slow_q != 5'd24);
+    assign t_slow = mi_slow && (slow_q != 5'd24);
+`else
+    assign t_slow = 1'b0;
+`endif
     always_ff @(posedge clk) begin
         if (rst) tx_busy <= 1'b0;
         else if (!tx_busy) begin
@@ -139,7 +147,7 @@ module mi_store
             else begin
                 tj <= 5'd0;
                 if (ti + 5'd1 < t_h) ti <= ti + 5'd1;
-                else tx_busy <= 1'b0;
+                else if (!t_slow) tx_busy <= 1'b0;
             end
         end
     end
