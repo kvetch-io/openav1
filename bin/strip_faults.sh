@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# strip_faults.sh <output dir>: pic_flush's strips (K60-266, docs/column-chain.md section 10): every planted fault (+pf_fault=n) is stopped by the
+# unit bench, by the check made for it, and nothing else is. Through ramq (sim-small, width 1). When: after a change of pic_flush or its bench.
+cd "$(dirname "$0")/.." || exit 1; source env.sh >/dev/null 2>&1; out=${1:?output dir}; mkdir -p "$out"; bad=0
+one() { f=$1; test=$2; want=$3; for st in 512 256; do l=$out/f$f-$test-$st.log
+  PF_STRIP=$st PF_SB128=1 PF_N=40 TS_BUILD_TAG=sf$st TS_PLUSARGS="+pf_fault=$f" COCOTB_TEST_FILTER="$test" TS_TEST_DIR=$out/f$f-$test-$st timeout 1800 python tb/runner.py pic_flush test_pic_flush > "$l" 2>&1; r=$?
+  m=$(grep -a -o "AssertionError: .*" "$l" | head -1 | cut -c1-150); v=FAIL
+  if [ "$want" = ok ]; then [ $r = 0 ] && v=PASS; else [ $r != 0 ] && [[ "$m" == *$want* ]] && v=PASS; fi
+  [ $v = PASS ] || bad=1; echo "$v fault $f, $test, strips of $st: rc=$r $m"; done; }
+one 0 strips ok
+one 1 strips "was next"                   # the last beat left of an edge sent by both strips
+one 2 strips "was next"                   # the beat across an edge goes with the left strip
+one 3 pictures ""                         # a row counted with its first strip
+one 4 strips "bytes missing"              # a strip's first samples not dropped
+[ $bad = 0 ] && echo "OK: {strip_faults: 4 of 4 found}"; exit $bad

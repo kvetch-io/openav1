@@ -135,6 +135,12 @@ module pic_flush
         k_x0 = pk ? 16'(k_b0 * 16'd51) : fmt16 ? {k_b0[10:0], 5'd0} : {k_b0[9:0], 6'd0};
         k_x1 = k_last ? p_w : pk ? 16'(k_b1 * 16'd51) : fmt16 ? {k_b1[10:0], 5'd0} : {k_b1[9:0], 6'd0};
     end
+    logic           k_end;                                   // the row's last strip, as the sender hears it
+`ifdef SYNTHESIS
+    assign k_end = k_last;
+`else
+    assign k_end = k_last || fault == 3;                     // the row counted with its first strip
+`endif
     logic           lq_full, aq_full, w_push, w_last;
     assign w_last = (w_y + 16'd1 >= w_y1);
     assign w_push = (ws == W_LINE) && !lq_full && !aq_full;
@@ -183,7 +189,7 @@ module pic_flush
                 end
                 W_LINE: if (w_push) begin
                     lq[lq_w[0]] <= '{plane: wp, y: FBY'(w_y), x: w_x, pairs: w_pairs, nv: w_nv, skip: w_skip};
-                    aq[aq_w[1:0]] <= '{addr: w_addr + 40'({w_b0, 6'd0}), beats: w_beats, last: w_last && wp == plane_n && k_last};
+                    aq[aq_w[1:0]] <= '{addr: w_addr + 40'({w_b0, 6'd0}), beats: w_beats, last: w_last && wp == plane_n && k_end};
                     lq_w <= lq_w + 2'd1; aq_w <= aq_w + 3'd1;
                     w_addr <= w_addr + 40'(p_stride); w_y <= w_y + 16'd1;
                     if (w_last) begin
@@ -248,7 +254,11 @@ module pic_flush
     logic           full, p_take, b_push, b_pop, b_room;
     logic [6:0]     bt_n;                                    // bytes of the beat
     logic [BCW-1:0] bq_n;                                    // beats in the sender's buffer
+`ifdef SYNTHESIS
     assign h_skip = (PK10 != 0 && STRIP != 0) ? hd[8*PW+5 +: 3] : 3'd0;
+`else
+    assign h_skip = (PK10 != 0 && STRIP != 0 && fault != 4) ? hd[8*PW+5 +: 3] : 3'd0;   // 4: a strip's first samples are written again
+`endif
     assign h_at = (h_skip != 3'd0) ? {3'd0, ~h_skip} : asm_n + 6'd7; assign h_n = h_nv - {1'b0, h_skip};
     always_comb begin
         for (int s = 0; s < 8; s++)
