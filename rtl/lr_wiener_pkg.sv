@@ -10,7 +10,7 @@
 // (decode_signed_subexp_with_ref_bool returns a value from its low to its high - 1), so c0 is taken as 5 bits and c1
 // as 6, and tap 3 is 0 .. 218; the magnitudes of the seven taps never add up to more than 308, which gives the widths
 // of the sums. A chroma unit codes no c0 (firstCoeff = 1): it is 0, and a chroma plane's build (LUMA = 0) has two products a
-// position. lr_wiener_h and lr_wiener_v check the ranges, and the chroma build's c0, in simulation.
+// position. In simulation lr_wiener_h checks the ranges, and the chroma build's c0; lr_stream does for lr_wiener_v.
 // Rounding (8 and 10 bits): InterRound0 = 3, InterRound1 = 11.
 // An intermediate value is clamped to -(1 << (bd + 6 - InterRound0)) .. (1 << (bd + 8 - InterRound0)) - 1 less the
 // same offset: at most -8192 .. 24575 (10 bits).

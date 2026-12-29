@@ -36,7 +36,6 @@ module lr_wiener_v
             out[l * PW +: PW] <= v[14] ? PW'(0) : (v[13:0] > 14'(mx)) ? mx : v[PW-1:0];
         end
     end
-`ifndef SYNTHESIS
-    always_ff @(posedge clk) if (v_in && !rst && !(coef_ok(coef) && (LUMA != 0 || coef[6:0] == 7'd0))) $fatal(1, "lr_wiener_v: coefficients %h outside read_lr_unit's ranges", coef);
-`endif
+    // the coefficients' ranges are checked by the caller: only that one knows which lines belong to a Wiener unit
+    logic unused; assign unused = &{1'b0, coef[13], coef[6:5]};
 endmodule

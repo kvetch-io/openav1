@@ -388,7 +388,7 @@ module lr_stream
 
     // ---------------------------------------------------------------- horizontal pass, the last lines, vertical pass
     logic [127:0] h_out;
-    lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
+    lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && p2.wien), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
 
     // ---------------------------------------------------------------- self-guided: the engine
     localparam int SGN = (SUB != 0) ? 4 : 8, SGPW = (SGN + 6) * PW;
@@ -463,6 +463,22 @@ module lr_stream
             $fatal(1, "lr_stream: %0d segment columns, the carried lines hold %0d", n_seg, 1 << (CW - 1));
     always_ff @(posedge clk)
         if (!rst && sr_ld && p4.v && p4.col == p3.col) $fatal(1, "lr_stream: a column's carried lines come after its first line");
+`endif
+`ifndef SYNTHESIS
+    // the horizontal pass filters a unit without restoration too, with whatever its record holds, and out_line below takes the source samples instead.
+    // So that such lines never get into a Wiener unit's vertical pass: a line of a column that neither starts afresh (seed) nor continues the band
+    // above (load) has its predecessor's kind and coefficients, and one that continues has those the column was left with (K60-293)
+    logic [21:0] ck_u, ck_u3, ck_u4, ck_m [1 << (CW - 1)];
+    always_ff @(posedge clk) begin
+        ck_u3 <= {p2.wien, p2_hc}; ck_u4 <= ck_u3;
+        if (!rst && fire && ev.wien && !(lr_wiener_pkg::coef_ok(ev.vc) && (LUMA != 0 || ev.vc[6:0] == 7'd0))) $fatal(1, "lr_stream: the vertical filter's coefficients %h outside read_lr_unit's ranges", ev.vc);
+        if (ev_v && !ev.sgr) begin
+            if (!rst && ev.wien && !ev.seed && ck_u4 != (ev.load ? ck_m[ev.col[CW-2:0]] : ck_u))
+                $fatal(1, "lr_stream: a Wiener unit's line follows one filtered with other coefficients");
+            ck_u <= ck_u4;
+        end
+        if (cy_we) ck_m[ev.col[CW-2:0]] <= ck_u4;
+    end
 `endif
     typedef struct packed {
         logic          wien;
