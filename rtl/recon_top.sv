@@ -2097,15 +2097,24 @@ module recon_top
         zw = tx_width(z); zh = tx_height(z);
         rb_thr = $signed(12'(zw[6] ? {zh, 2'b00} : zw[5] ? {1'b0, zh, 1'b0} : {2'b00, zh})) + 12'sd3 - itx_k(z);
     endfunction
+    // simulation: +rb_any lets one block in eight that should wait be read back, a clock drawn at random. The wait rule is about clocks only, so
+    // the picture must be the same; without this no suite has a residual that comes one clock behind the decision (K60-274)
+    logic        rb_any;
+`ifndef SYNTHESIS
+    logic        rb_on; initial begin rb_on = $test$plusargs("rb_any"); rb_any = 1'b0; end
+    always @(posedge clk) rb_any <= rb_on && ($urandom_range(7) == 0);
+`else
+    assign rb_any = 1'b0;
+`endif
     logic        x_stall;                                    // the transform waits until the residual before it has been read (it or that one fills the store): the time stands
     assign x_stall = (xs == X_DQ_LAST2) && (x_both || x_both_q) && (x_done_nx != 2'd0);
     assign x_soon = (x_left <= t_thr);
-    assign dir_go = dir_ok || !x_soon;                       // CfL's start: t's threshold
+    assign dir_go = dir_ok || !x_soon || rb_any;                       // CfL's start: t's threshold
     logic signed [11:0] l_thr;                               // the predictor's start: the threshold of the block that starts next
     assign f_set = w_v ? w_set : ld_set;
     assign l_thr = ps[f_set].thr;
     logic        dir_go_l;
-    assign dir_go_l = dir_ok || !(x_left <= l_thr);
+    assign dir_go_l = dir_ok || !(x_left <= l_thr) || rb_any;
     rst_t rs_add;
     assign rs_add = (!tx_none && x_rdy) ? R_ADD : R_RESID;
     logic [8:0]  ek, n_edges;                              // edge entry counter: 0 .. n_edges (the corner)
@@ -2377,10 +2386,10 @@ module recon_top
     // K60-274: which way the intra blocks with a residual go, by prediction kind, and in which clock the residual came
     // (dec_top's and dec_host's logs; the suites must have seen both ways of every kind that has them)
     int ch_n [2][8][2]; int ch_at [2][5]; logic x_dn_q, x_dn_qq;
-    always_ff @(posedge clk) begin
+    initial begin ch_n = '{default: 0}; ch_at = '{default: 0}; end
+    always @(posedge clk) begin                               // not always_ff: the counts run on over resets (until 2026-12-29 the lines spoke of a run's last stream only)
         x_dn_q <= itx_done && !rst; x_dn_qq <= x_dn_q && !rst;
-        if (rst) begin ch_n <= '{default: 0}; ch_at <= '{default: 0}; end
-        else begin
+        if (!rst) begin
             if (((ip_start && !is_cfl) || cl_start) && !ii_run && !tx_none) begin      // the clock after the decision
                 automatic int k = is_cfl ? 6 : (t.plane == 2'd0 && bt.use_fi) ? 7 : (mode == 4'd0) ? 0 : (mode == 4'd1 || mode == 4'd2) ? ((((t.plane == 2'd0) ? bt.angle_y : bt.angle_uv) == 3'sd0) ? 1 : 2)
                                   : (mode <= 4'd8) ? 3 : (mode <= 4'd11) ? 4 : 5;

@@ -610,3 +610,15 @@ patch; a fault in the row and one in the column (the register one patch late) ar
 
 Measured, Nangate45 before wires, both numberings: ipred alone 2.055 / 2.094 ns (2.205 / 2.189 before) and 8 kNAND2 larger;
 recon_top, which holds it, 2.203 / 2.229 ns (2.203 / 2.244) and the same 2116.0 kNAND2, 17 flip-flops more.
+
+### dec_host_rb_any: a residual one clock behind the decision (2026-12-29)
+
+With the wait rule (w) a residual ends in the clock after its block was sent to be read back only if the bound on its time was too long by the
+read-back's cost (the add's clocks + 3) or more. The excess is largest for identity transforms: 8 clocks at 16x4 (cost 7) and 11 at 16x8 (cost 11);
+at 4x4, 8x4 and 8x8 it is 3, 6 and 9 against 7, 7 and 11, and every other size has more room. So a luma 16x4 or 16x8 block with an identity
+transform can still do it, in one clock's alignment, and no suite did: batch 35's nightly has the "+1" count at 0 everywhere. It is legal, so it is not asserted away.
+
+`+rb_any` (simulation) sends a block that should wait to be read back all the same, in one clock of eight at random. The rule is about clocks only,
+so the picture must be the same. The suite runs four streams with it and fails if the "+1" count is 0. Clean: 13 frames identical, 16 blocks at "+1".
+Fault: a residual that ends in the first clock of a block that is read back is not counted; reconstruction stands still in the first frame.
+The two lines about the residual's way and clock spoke of a run's last stream only (cleared by the reset); they count over resets now.
