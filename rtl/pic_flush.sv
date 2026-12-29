@@ -120,20 +120,27 @@ module pic_flush
     logic [15:0]    w_b0;                                    // beats of the line left of the strip
     logic [FBX-4:0] w_x;                                     // its first pair
     logic [2:0]     w_skip;                                  // samples of the first pair that the strip before has written
-    function automatic logic [15:0] cut(input logic [KW-1:0] k, input logic chroma, input logic f16, input logic p10);
+    // samples = 0: whole beats left of strip k's left edge; 1: the samples in them
+    function automatic logic [15:0] cut(input logic samples, input logic [KW-1:0] k, input logic chroma, input logic f16, input logic p10);
         cut = '0;
-        for (int i = 0; i < (1 << KW); i++) if (k == KW'(i))
-            cut = 16'((i * (chroma ? STRIP / 2 : STRIP)) / (p10 ? 51 : f16 ? 32 : 64));
+        for (int i = 0; i < (1 << KW); i++) if (k == KW'(i)) begin
+            automatic int x = i * (chroma ? STRIP / 2 : STRIP), a = p10 ? 51 : f16 ? 32 : 64;
+            cut = 16'(samples ? x / a * a : x / a);
+        end
     endfunction
     assign k_last = (STRIP == 0) || 32'(w_k) == ((32'(width[15:0]) - 32'd1) / 32'((STRIP == 0) ? 1 : STRIP));
-    always_comb begin
-        k_b0 = cut(w_k, wp != 2'd0, fmt16, pk); k_b1 = cut(w_k + 1'b1, wp != 2'd0, fmt16, pk);
+    always_ff @(posedge clk) if (STRIP != 0 && ws == W_PLANE) begin          // read in W_CUT and W_LINE: a clock behind w_k and wp
+        k_b0 <= cut(1'b0, w_k, wp != 2'd0, fmt16, pk); k_b1 <= cut(1'b0, w_k + 1'b1, wp != 2'd0, fmt16, pk);
+        k_x0 <= cut(1'b1, w_k, wp != 2'd0, fmt16, pk); k_x1 <= k_last ? p_w : cut(1'b1, w_k + 1'b1, wp != 2'd0, fmt16, pk);
 `ifndef SYNTHESIS
-        if (fault == 1 && w_k != '0 && pk) k_b0 = k_b0 - 16'd1;        // the last beat left of an edge is sent by both strips
-        if (fault == 2 && pk) begin k_b0 = k_b0 + 16'(w_k != '0); k_b1 = k_b1 + 16'd1; end   // the beat that crosses the edge goes with the left strip
+        if (fault == 1 && w_k != '0 && pk) begin                               // the last beat left of an edge is sent by both strips
+            k_b0 <= cut(1'b0, w_k, wp != 2'd0, fmt16, pk) - 16'd1; k_x0 <= cut(1'b1, w_k, wp != 2'd0, fmt16, pk) - 16'd51;
+        end
+        if (fault == 2 && pk) begin                                            // the beat that crosses the edge goes with the left strip
+            if (w_k != '0) begin k_b0 <= cut(1'b0, w_k, wp != 2'd0, fmt16, pk) + 16'd1; k_x0 <= cut(1'b1, w_k, wp != 2'd0, fmt16, pk) + 16'd51; end
+            k_b1 <= cut(1'b0, w_k + 1'b1, wp != 2'd0, fmt16, pk) + 16'd1; if (!k_last) k_x1 <= cut(1'b1, w_k + 1'b1, wp != 2'd0, fmt16, pk) + 16'd51;
+        end
 `endif
-        k_x0 = pk ? 16'(k_b0 * 16'd51) : fmt16 ? {k_b0[10:0], 5'd0} : {k_b0[9:0], 6'd0};
-        k_x1 = k_last ? p_w : pk ? 16'(k_b1 * 16'd51) : fmt16 ? {k_b1[10:0], 5'd0} : {k_b1[9:0], 6'd0};
     end
     logic           k_end;                                   // the row's last strip, as the sender hears it
 `ifdef SYNTHESIS
