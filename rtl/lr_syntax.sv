@@ -20,7 +20,8 @@ module lr_syntax
     output logic        busy,
     output logic        done,
     output logic        lr_done,               // one pulse per unit
-    output lr_rec_t     lr_rec,
+    output lr_rec_t     lr_rec,                // stands still until the next
+    input  logic        hold,                  // the record is still being sent (lr_send): the next one waits
     // symbol sequencer master
     output logic              sq_go,
     output logic [CDF_AW-1:0] sq_addr,
@@ -270,7 +271,7 @@ module lr_syntax
                     if (xi) st <= S_EMIT; else begin xi <= 1'b1; st <= S_SGR; end
                 end
                 // ---- emit the unit record, advance
-                S_EMIT: begin
+                S_EMIT: if (!hold) begin
                     lr_rec.plane <= plane; lr_rec.unit_row <= ur; lr_rec.unit_col <= uc; lr_rec.lr_type <= rtype;
                     lr_rec.wiener <= {coef[1][2], coef[1][1], coef[1][0], coef[0][2], coef[0][1], coef[0][0]};
                     lr_rec.sgr_set <= sgr_set; lr_rec.xqd <= {xqd[1], xqd[0]};
@@ -349,5 +350,11 @@ module lr_syntax
             $fatal(1, "lr_syntax %m: plane %0d of superblock (%0d,%0d): units %0d..%0d x %0d..%0d in the registers, %0d..%0d x %0d..%0d from the header",
                    plane, r, c, q_rs, q_re, q_cs, q_ce, rs, re, cs, ce);
     end
+`endif
+`ifndef SYNTHESIS
+    int ck_n, ck_w;                            // records, and clocks a record waited for the one before (lr_send)
+    initial begin ck_n = 0; ck_w = 0; end
+    always @(posedge clk) if (!rst) begin ck_n <= ck_n + 32'(lr_done); ck_w <= ck_w + 32'(st == S_EMIT && hold); end
+    final $display("[lrw] %m: %0d restoration records, %0d clocks waited for the wires", ck_n, ck_w);
 `endif
 endmodule

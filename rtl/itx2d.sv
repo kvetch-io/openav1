@@ -741,8 +741,11 @@ module itx2d #(
     logic [6:0] rr0;                    // rrows, from the inputs at start
     assign rr0    = (nzr == 6'd0) ? 7'd1 : (7'(nzr) > (7'd1 << log2h)) ? (7'd1 << log2h) : 7'(nzr);
     assign t_dc   = dc_ok;
+    // a lone row 0 with DCT columns: the column pass is 4 clocks, so neither its columns nor its levels (recon_top's itx_lv) are waited for
+    logic [3:0] t_lv;
+    assign t_lv   = log2h[2] ? (log2h[1] ? 4'd10 : log2h[0] ? 4'd8 : 4'd7) : log2h[0] ? 4'd5 : 4'd2;
     assign t_less = ((log2h == 3'd6) ? 7'd32 : (7'd1 << log2h)) - rr0
-                    + ((rr0 == 7'd1 && !lossless && col_cls == 2'd0 && log2w != 3'd6) ? (7'd1 << log2w) : 7'd0);
+                    + ((rr0 == 7'd1 && !lossless && col_cls == 2'd0 && log2w != 3'd6) ? (7'd1 << log2w) + 7'(t_lv) : 7'd0);
 
     always_ff @(posedge clk) begin
         done    <= 1'b0;
