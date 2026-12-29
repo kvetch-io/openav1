@@ -598,3 +598,41 @@ block ending beside a superblock's start: 2 of 2. `res_re` with today's conditio
 
 With `t_dir` and `tx_none` left in, n would lose the last rows of a block that has a residual before one that has none. HELD_JUNK=1 shows that.
 Merged so into batch 35 (k60-274-b35m).
+
+## Batch 36: ipred's filter-intra address, the wait rule, t, T, filter-intra
+
+### ipred: the neighbours' address comes from a register (2026-12-29)
+
+ipred's slowest path is filter-intra's: the patch's row and column, less one, select the samples above and to the left in the store,
+then come the seven taps and the first product register. It is older than batch 35. The two subtractions are now done one clock earlier, beside
+`fi_r` and `fi_c`, and kept in `fi_ru` and `fi_cl`; no clock is added. An assertion compares both with `fi_r - 1` and `fi_c - 1` at every
+patch; a fault in the row and one in the column (the register one patch late) are both caught by it.
+
+Measured, Nangate45 before wires, both numberings: ipred alone 2.055 / 2.094 ns (2.205 / 2.189 before) and 8 kNAND2 larger;
+recon_top, which holds it, 2.203 / 2.229 ns (2.203 / 2.244) and the same 2116.0 kNAND2, 17 flip-flops more.
+
+### dec_host_rb_any: a residual one clock behind the decision (2026-12-29)
+
+With the wait rule (w) a residual ends in the clock after its block was sent to be read back only if the bound on its time was too long by the
+read-back's cost (the add's clocks + 3) or more. The excess is largest for identity transforms: 8 clocks at 16x4 (cost 7) and 11 at 16x8 (cost 11);
+at 4x4, 8x4 and 8x8 it is 3, 6 and 9 against 7, 7 and 11, and every other size has more room. So a luma 16x4 or 16x8 block with an identity
+transform can still do it, in one clock's alignment, and no suite did: batch 35's nightly has the "+1" count at 0 everywhere. It is legal, so it is not asserted away.
+
+`+rb_any` (simulation) sends a block that should wait to be read back all the same, in one clock of eight at random. The rule is about clocks only,
+so the picture must be the same. The suite runs four streams with it and fails if the "+1" count is 0. Clean: 13 frames identical, 16 blocks at "+1".
+Fault: a residual that ends in the first clock of a block that is read back is not counted; reconstruction stands still in the first frame.
+The two lines about the residual's way and clock spoke of a run's last stream only (cleared by the reset); they count over resets now.
+
+### The wait rule decides on the corrected bound (2026-12-29)
+
+A block waits for its residual if the bound on the time left is at most the read-back's cost, the add's clocks + 3. That cost is right for every
+size (measured 7, 11 and 19 clocks at 4x4, 8x8 and 16x16), so it stays. The bound was wrong twice:
+* The transform reports at its start how much shorter it will be, and `x_left` is corrected a clock later. A block that chose in that clock (`x_corr`)
+  saw the old bound. Nobody chooses in it now (`x_soon`, `dir_go_l`); the choice comes a clock later.
+* A block with only row 0 and DCT columns takes 4 clocks for its column pass. The report left out the pass's columns, but not its levels: 2 clocks too
+  long at 4x4, 5 at 8x8, 7, 8 and 10 above (`t_lv` in itx2d).
+
+Measured: FoodMarket2 6,170,551 clocks (6,288,110 without; replay 6.16 M). recon_top 2.227 / 2.203 ns (2.203 / 2.229) at the same 2116.0 kNAND2, itx2d
+2.089 ns and 453.0 kNAND2 as before. Faults, all caught in dec_host_gen_unroll: `t_lv` 4 too large and the shortening given to other column
+transforms (a residual took more than its bound), the choice in the clock of the correction (its own assertion, off under `+rb_any`).
+With step t the fix is worth less than 0.1 % (replay).

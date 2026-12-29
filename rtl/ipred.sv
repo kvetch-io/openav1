@@ -557,11 +557,9 @@ module ipred
     // second row of every patch: caught by the gate-level replay.)
     logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
     logic [8*PW-1:0] fe_w [4];
-    logic [3:0]      fi_ru;
-    logic [2:0]      fi_cl;
+    logic [3:0]      fi_ru;                  // fi_r - 1 and fi_c - 1, the row pair above and the column to the left: registers beside fi_r and fi_c,
+    logic [2:0]      fi_cl;                  // they head the reads of the store in ipred's slowest path (K60-274)
     logic [1:0]      fi_bk, fi_bkl, fq_bk;
-    assign fi_ru = fi_r - 4'd1;              // the row pair above, the column to the left
-    assign fi_cl = fi_c - 3'd1;
     assign fi_bk = fi_c[1:0] + l_roff; assign fi_bkl = fi_cl[1:0] + l_roff; assign fq_bk = fq_c[1:0] + l_roff;
     always_comb begin
         case (fi_bk)
@@ -1025,7 +1023,7 @@ module ipred
                 idx_i_r <= 17'(dx);                                     // (0+1)*dx, (j+1)*dy for the first row
                 for (int l = 0; l < NL; l++) idx_j_r[l] <= 17'((lj(l, lm_c) + 1) * int'(dy));
                 if (!is_dir && !l_fi && l_mode == DC_PRED && !l_hl && !l_ha) dc_val <= PW'(1 << (l_bd - 1));
-                fi_r <= '0; fi_c <= '0; fi_sr <= '0; fi_sc <= '0; fi_iss <= 1'b1; fi_hold <= 1'b0; fi_done <= '0;
+                fi_r <= '0; fi_c <= '0; fi_ru <= '1; fi_cl <= '1; fi_sr <= '0; fi_sc <= '0; fi_iss <= 1'b1; fi_hold <= 1'b0; fi_done <= '0;
                 fe_r <= '0; fe_b <= 1'b0; fe_u <= 1'b0;
             end
             S_CORNER: begin
@@ -1106,6 +1104,7 @@ module ipred
                 if (fi_iss && !fi_hold) begin                       // the products of patch (fi_r, fi_c)
                     fq_v <= 1'b1; fq_r <= fi_r; fq_c <= fi_c;
                     fi_r <= fi_nr; fi_c <= fi_nc; fi_hold <= fi_nhold;
+                    fi_ru <= fi_nr - 4'd1; fi_cl <= fi_nc - 3'd1;
                     if (fi_dend) begin fi_sr <= fi_nr; fi_sc <= fi_nc; end
                     if (fi_r == fi_rm1 && fi_c == fi_cm1) fi_iss <= 1'b0;
                 end
@@ -1146,6 +1145,7 @@ module ipred
                       && (ck_l[start_set_q] == (9'd1 << log2h) || (pa_c > 180 && ck_l[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))))
             $fatal(1, "ipred: a block of 2^%0d x 2^%0d, mode %0d, starts on %0d samples above and %0d to the left", log2w, log2h, mode, ck_a[start_set_q], ck_l[start_set_q]);
         ck_ne <= (near_end && !done) ? ck_ne + 1 : 0;
+        if (state == S_FI && fi_iss && (fi_ru != fi_r - 4'd1 || fi_cl != fi_c - 3'd1)) $fatal(1, "ipred: filter-intra reads the neighbours of another patch");
         if (near_end && !done && ck_ne > 2) $fatal(1, "ipred: near_end comes more than 3 clocks before done");
         if (done && !l_dconly && !near_end) $fatal(1, "ipred: a block ends without near_end");
         if (done && !rd_seen) $fatal(1, "ipred: a block ends without rd_end");
