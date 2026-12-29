@@ -95,28 +95,7 @@ proc hidden_drivers {} {
     foreach i [memories] { foreach t [$i getITerms] { if {[$t isOutputSignal] && [$t getNet] ne "NULL"} { foreach g [$t getGeometries] { {*}$put [lindex $g 0] [lindex $g 1] } } } }
     close $f
 }
-proc open_inputs {} {
-    set r {}
-    foreach i [[ord::get_db_block] getInsts] { foreach t [$i getITerms] { if {[$t isInputSignal] && [$t getNet] eq "NULL"} { lappend r $t } } }
-    return $r
-}
-proc clock_again {was} {
-    set lost [open_inputs]; array set from $was; set gates {}
-    if {![llength $lost]} { puts "LAY clock tree: no pin without a net"; return }
-    foreach i [[ord::get_db_block] getInsts] {
-        if {![string match CLKGATE* [[$i getMaster] getName]]} { continue }
-        set t [$i findITerm CK]; if {[$t getNet] ne "NULL"} { lappend gates [list [$i getName] [$t getNet] [[$i getBBox] xMin] [[$i getBBox] yMin]] }
-    }
-    foreach t $lost {
-        set i [$t getInst]; set n [$i getName]
-        if {![string match CLKGATE* [[$i getMaster] getName]] || [[$t getMTerm] getName] ne "CK"} { error "open input $n [[$t getMTerm] getName]" }
-        set x [[$i getBBox] xMin]; set y [[$i getBBox] yMin]; set best ""
-        foreach g $gates { lassign $g m net gx gy; if {$from($m) ne $from($n)} { continue }; set d [expr {abs($gx - $x) + abs($gy - $y)}]; if {$best eq "" || $d < $best} { set best $d; set to $net; set by $m } }
-        if {$best eq ""} { error "no clock for $n" }
-        $t connect $to; puts "LAY clock tree: $n CK had no net; now on [$to getName], as $by, $best dbu away of [llength $gates] gates; at $x $y"
-    }
-    if {[llength [open_inputs]]} { error "open inputs left" }
-}
+source [file join [file dirname [info script]] clock_again.tcl]
 proc memories {} { set r {}; foreach i [[ord::get_db_block] getInsts] { if {[[$i getMaster] isBlock]} { lappend r $i } }; return $r }
 
 if {$stage eq "plan"} {
@@ -171,7 +150,7 @@ if {$stage eq "plan"} {
 } elseif {$stage eq "cts"} {
     begin place
     repair_clock_inverters
-    set was {}; foreach i [[ord::get_db_block] getInsts] { if {[string match CLKGATE* [[$i getMaster] getName]]} { lappend was [$i getName] [[[$i findITerm CK] getNet] getName] } }
+    set was [clock_before]
     clock_tree_synthesis -sink_clustering_enable -repair_clock_nets
     clock_again $was
     set_propagated_clock [get_clocks clk]

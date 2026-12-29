@@ -32,7 +32,7 @@ if [[ ,$stages, = *,plan,* ]]; then
   python3 "$root/tools/chip_lay_antenna.py" "$P/lef/NangateOpenCellLibrary".{tech,macro.mod,macro}.lef "$out/tech.lef" "$out/cells.lef" | tee -a "$out/macros.txt"
 fi
 # the scripts as they are now: OpenROAD reads its script line by line while it runs, and a job must not see an edit
-sha1sum "$root"/synth/chip/lay/{lay,$block}.tcl | sed "s|$root/||" > "$out/scripts.txt"; run=$out/scripts-$$; mkdir -p "$run"; trap 'rm -rf "$run"' EXIT; cp "$root"/synth/chip/lay/{lay,$block}.tcl "$run/"
+sha1sum "$root"/synth/chip/lay/{lay,$block}.tcl | sed "s|$root/||" > "$out/scripts.txt"; run=$out/scripts-$$; mkdir -p "$run"; trap 'rm -rf "$run"' EXIT; cp "$root"/synth/chip/lay/{lay,$block}.tcl "$root/synth/chip/clock_again.tcl" "$run/"
 for s in ${stages//,/ }; do
   echo "$(date +%T) $s"
   if [ "$s" = drc ]; then

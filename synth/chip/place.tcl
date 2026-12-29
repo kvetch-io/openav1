@@ -160,7 +160,10 @@ estimate_parasitics -placement
 stage placed "placed, after repair_design + repair_timing" [areas]
 if {$::env(PL_CTS) eq "1"} {
     # OpenROAD-flow-scripts' nangate45 clock buffer; sinks clustered as its cts.tcl does
+    source [file join [file dirname [info script]] clock_again.tcl]
+    set was [clock_before]
     clock_tree_synthesis -root_buf BUF_X4 -buf_list BUF_X4 -sink_clustering_enable
+    clock_again $was
     set_propagated_clock [all_clocks]
     repair_clock_nets
     detailed_placement

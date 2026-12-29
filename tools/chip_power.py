@@ -464,20 +464,27 @@ def replay_netlist(syn, block, path):
     open(path, 'w').write(f'N {len(num)}\n' + '\n'.join(out) + '\n'); return sorted(ids)
 
 
+# outputs that mean something only under a valid: (input, clocks later). Who reads them: recon_top takes t_less and t_dc in the clock of start (x_corr <= itx_start), and the
+# residual in the clock after res_re (stage q, masked by q_zero for a block without coefficients)
+VALID = {'itx2d': {'t_less': ('start', 0), 't_dc': ('start', 0), 'res_data16': ('res_re', 1), 'res_be16': ('res_re', 1)}}
+
+
 def function(a):
     """every output of every clock of the recording from the netlist: its registers at 0 before the first clock, as in the recording's
     simulation, then at random values, where a register without a reset may show until it is loaded: which ports, until when.
     --against: another netlist of the block (without the clock gates) must give the same outputs in every clock from every start"""
     w = os.path.abspath(a.work); os.makedirs(w, exist_ok=True); exe = f'{w}/netlist_replay'; res = []; bad = False
     sh(['g++', '-O2', '-o', exe, f'{ROOT}/tools/netlist_replay.cpp'], log=f'{w}/gxx.log')
+    pi, po = ports(a.block); low = lambda ps: {n: sum(b for _, b in ps[i + 1:]) for i, (n, _) in enumerate(ps)}; li, lo = low(pi), low(po)
+    val = [f'{lo[n]}:{dict(po)[n]}:{li[v]}:{d}' for n, (v, d) in VALID.get(a.block, {}).items()]
     for syn in [a.synth] + ([a.against] if a.against else []):
         x = f'{w}/net{len(res)}'; names = replay_netlist(os.path.abspath(syn), a.block, x); runs = []
-        for seed in (0, 1, 2):
+        for seed in (0, 1, 2, 'x'):
             p = subprocess.Popen(['zstdcat', a.rle], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            o = subprocess.run([exe, x, str(seed), str(min(a.clocks, a.random_clocks) if seed else a.clocks)], stdin=p.stdout, capture_output=True, text=True); p.kill()
+            o = subprocess.run([exe, x, str(seed), str(min(a.clocks, a.random_clocks) if seed else a.clocks), *val], stdin=p.stdout, capture_output=True, text=True); p.kill()
             if 'DIGEST' not in o.stdout:
                 sys.exit(f'chip_power: {o.stderr}')
-            r = dict(l.split(' ', 1) for l in o.stdout.splitlines()); l = f"{syn}, start {seed or 'zero'}: {r['REPLAY:']}"
+            r = dict(l.split(' ', 1) for l in o.stdout.splitlines()); l = f"{syn}, start {'unknown' if seed == 'x' else seed or 'zero'}: {r['REPLAY:']}"; l += f"; under their valid {r['VALID']}" if val else ''
             if 'DIFFER' in r:
                 m = re.search(r'until clock (\d+) bits (\S+)', r['DIFFER']); v, ns = int(m[2], 16), []
                 for n, b in reversed(ports(a.block)[1]):
