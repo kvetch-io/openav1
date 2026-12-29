@@ -265,3 +265,10 @@ decoder  Synth 8-7129  ^Port in_line\[[12]\]\[([4-7][0-9])\] in module pic_ring 
 decoder  Synth 8-7129  ^Port (in_n4\[[0-2]\]\[[01]\]|rd_x\[[0-2]\]) in module pic_ring is   # always 2 groups in luma, 1 in chroma, and rd_x a multiple of 8: checked in simulation, a miss stops it
 decoder  Synth 8-7129  ^Port (in_col\[[12]\]\[9\]|y0\[[12]\]\[11\]) in module pic_ring is   # chroma 4:2:0 has half the columns and half the lines
 decoder  Synth 8-3936  'w_(col_reg\[[12]\]' and it is trimmed from '10' to '9'|d_reg\[[12]\]' and it is trimmed from '80' to '40'|l_reg\[[12]\]' and it is trimmed from '7' to '6'|y_reg\[[12]\]' and it is trimmed from '12' to '11') bits.*rtl/pic_ring\.sv   # chroma 4:2:0: the same three reasons
+
+# ---- read 2026-12-28 on u250-b35-717674e (batch 35)
+decoder  Synth 8-6014  ^Unused sequential element aw_x_r_reg\[3\] was removed.*rtl/ipred\.sv   # loaded with the same aw_lo as aw_x_r[2] in every clock: merged with it
+decoder  Synth 8-3936  '(a_)?o_reg\[y\]' and it is trimmed from '15' to '12' bits.*rtl/recon_top\.sv   # used as FBY'(o.y), 12 bits, and in the check o != a_o, which is simulation only
+decoder  Synth 8-4767  RAM 'TL_in_reg' in registers.*rtl/ipred\.sv   # two entries (one an edge set), written from two places: flip-flops
+vendor   TIMING-16     sys_xdma_0_pcie4_ip.*/CORECLK .*udma_wrapper/dma_top/dma_pcie_req/dma_pcie_rq/   # inside AMD's XDMA; printed with values from before the final routing: the four named paths timed in the routed design have +2.707 to +2.933 ns, the clock pair +0.206 (report_timing, 2026-12-28)
+decoder  Synth 8-3936  'o_reg\[th\]' and it is trimmed from '7' to '6' bits.*rtl/recon_top\.sv   # read once, in res_row = 6'(th - 1 - dir_y): modulo 64 the top bit has no effect (64 -> 0 -> row 63)

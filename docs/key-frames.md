@@ -674,3 +674,30 @@ recon_top 2.203 / 2.217 ns (2.203 / 2.239 without) and 2110.0 kNAND2 (2115.0), N
 | residual owed though it was started | a residual owed by a block that is not a palette block | dec_host_palslots |
 
 dec_host_rb_any fails if no start beside a take or no hold after an add was seen, dec_host_bad_load if no reset fell with two residuals ahead.
+
+**A start behind an add (2026-12-29, batch 36's nightly).** Five suites stopped on "a transform writes the residual the add reads" (dec_top_pairs_inter,
+dec_host_rcache_ibc, dec_host_rcache_bad, dec_host_ibc, argon_features), each time a transform of the whole store. The check was too strict, the residual was not overwritten. R_ADD_LAST2 is the clock the add reads its last run
+in (`p2_valid`). The count of unread residuals drops in R_ADD_LAST, so a transform of the whole store that waited for it starts in R_ADD_LAST2. In that
+clock it changes nothing in the store: itx2d clears the half's `vflat` at its end, and the first column is written many clocks later. It was so before
+t; t's check had been widened to R_ADD_LAST2 for the two halves' rule, which holds a clock longer. Now it looks at the read itself (`p2_valid`)
+and lets a transform of the whole store, or one behind such a block, start in the clock of the last one; for the halves it is as strict as before
+(fault tcount). New in the check: `x_wh`, the residual being read has the whole store, so that a small transform started too early behind it is seen
+(fault xafter; `x_both_q` is the new transform's by then).
+
+Who reads a residual, and what holds the next writer:
+
+| reader | when it reads | next writer in the same half | next writer of the whole store |
+|---|---|---|---|
+| add behind motion compensation, block copy or a palette block (from R_SETUP) | R_ADD to R_ADD_LAST2 | held until R_ADD_LAST3 (`x_done_n` = 2, `x_h2`) | held until the count is 0: starts in R_ADD_LAST2 at the earliest |
+| add of an intra block that is read back, CfL too | the same | the same | the same |
+| inter-intra | its intra part has no residual (`ii_run`, never `t_dir`); the block's residual is added by the first row's add | the same | the same |
+| intra block added on the way | `dir_ov`, the last one in `ip_done` or `cl_done` (`dir_last`) | starts in the clock after | starts in the clock after, if nothing else is unread |
+| intra block that ends beside the next one's start (`o_end`) | `dir_ov` with `rs` already the next block's | the same (`dir_last` follows `o_res`) | the count is 0 only when both are read |
+| palette block that owes its residual | after its own transform | none can start: the path does not pass it | the same |
+| behind a block with the whole store (`x_both_q`) | either of the above | the next start waits for count 0, whatever its size | the same |
+
+Suite: `dec_top_pair_wide64`, one pairing of dec_top_pairs_inter; it fails if no transform of the whole store started as an add read its last run.
+None of the suites run for t before had such a start: the check would have stopped them.
+Planted faults, all stopped by the check: a start while the add reads (xwide), one clock early (xwide1), no rule for the whole store (tboth) in
+dec_top_pair_wide64; a small transform behind the whole store does not wait (xafter) in dec_host_big_small; the halves' rule (tcount, xhalf, xhalf1) in
+dec_host_rb_any.

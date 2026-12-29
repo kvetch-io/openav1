@@ -2454,7 +2454,7 @@ module recon_top
     end
     final if (ch_wn != 0) $display("[rc] waited for a late residual: %0d blocks, %0d clocks", ch_wn, ch_wt);
     // ... and an add runs on its own block's residual, finished and in a half no transform is writing
-    tx_rec_t x_tag [2]; logic x_fin [2];                     // the block whose residual a half holds or gets; it is finished
+    tx_rec_t x_tag [2]; logic x_fin [2], x_wh [2];                   // the block whose residual a half holds or gets; it is finished; it has the whole store
     // Step n: whose samples the predictor hands over, noted apart from the rules above. Its start is 2 clocks after p_start, and so long
     // after it anything that leaves the predictor is still the block before.
     tx_rec_t a_tag; logic a_dir, a_set, a_v1; o_rec_t a_o;
@@ -2500,11 +2500,12 @@ module recon_top
         $display("[rc] taken beside the end of the block before, 3/2/1 clocks: 8 bit %0d/%0d/%0d, 10-12 bit %0d/%0d/%0d; 4x4 after 64 wide %0d, chroma after luma %0d, luma after chroma %0d; motion compensation's chroma waiting for the ending block alone %0d clocks; the next block for the bookkeeping alone %0d clocks; %0d resets within",
                  nn_n[0][2], nn_n[0][1], nn_n[0][0], nn_n[1][2], nn_n[1][1], nn_n[1][0], nn_64, nn_ch, nn_cl, nn_lh, nn_bk, nn_rs);
     always_ff @(posedge clk) if (!rst) begin
-        if (itx_start) begin x_tag[x_buf] <= xt; x_fin[x_buf] <= 1'b0; end else if (itx_done) x_fin[x_buf] <= 1'b1;   // at the start: the residual before it in this half may be read until then
+        if (itx_start) begin x_tag[x_buf] <= xt; x_fin[x_buf] <= 1'b0; x_wh[x_buf] <= x_both_q; end else if (itx_done) x_fin[x_buf] <= 1'b1;   // at the start: the residual before it in this half may be read until then
         if (rs == R_ADD && ci == 7'd0 && !p_valid && (x_tag[a_buf] != t || x_done_n == 2'd0)) $fatal(1, "recon_top: the add starts on another block's residual (half %b, finished %0d)", a_buf, x_done_n);
-        if ((rs == R_ADD || rs == R_ADD_LAST || rs == R_ADD_LAST2) && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the add reads (half %b, whole store %b)", x_buf, x_both_q);
+        // the add's last run is read in R_ADD_LAST2 (p2_valid). A transform of the whole store, or behind one (x_wh), may start in that very clock: it clears vflat at its end and writes later (K60-274)
+        if ((rs == R_ADD || rs == R_ADD_LAST || (p2_valid && !(itx_start && (x_both_q || x_wh[a_buf])))) && xs == X_W && (x_buf == a_buf || x_both_q || x_wh[a_buf])) $fatal(1, "recon_top: a transform writes the residual the add reads (half %b, whole store %b)", x_buf, x_both_q);
         if (dir_ov && !o.none && o.dir && (x_tag[a_buf] != ((rs == R_CFL_W) ? t : a_tag) || x_done_n == 2'd0)) $fatal(1, "recon_top: a prediction meets another block's residual (half %b, finished %0d)", a_buf, x_done_n);
-        if (dir_ov && !o.none && o.dir && xs == X_W && (x_buf == a_buf || x_both_q)) $fatal(1, "recon_top: a transform writes the residual the prediction meets (half %b, whole store %b)", x_buf, x_both_q);
+        if (dir_ov && !o.none && o.dir && xs == X_W && (x_buf == a_buf || x_both_q || x_wh[a_buf])) $fatal(1, "recon_top: a transform writes the residual the prediction meets (half %b, whole store %b)", x_buf, x_both_q);
         if (dir_ov && (p_valid || p2_valid)) $fatal(1, "recon_top: a predicted run meets a run read back in the adder");
         if (itx_start && !x_both_q && (xt.txsz == 5'd4 || xt.txsz == 5'd12 || xt.txsz == 5'd18) && !u_itx.dc_ok)
             $fatal(1, "recon_top: a transform 64 wide started in half of the residual store");
@@ -2514,8 +2515,8 @@ module recon_top
     // Step t: the residual path's own list of the events it has started or passed, against the events as they are taken
     typedef struct packed {tx_rec_t tx; logic [7:0] q; logic [2:0] s;} xl_t;
     xl_t xl [$];
-    int tn_b, tn_p, tn_pb, tn_h, tn_hc, tn_h2, tn_t, tn_rs, tn_bt; logic tn_hq;
-    initial begin tn_b = 0; tn_p = 0; tn_pb = 0; tn_h = 0; tn_hc = 0; tn_h2 = 0; tn_t = 0; tn_rs = 0; tn_bt = 0; tn_hq = 1'b0; end
+    int tn_b, tn_p, tn_pb, tn_h, tn_hc, tn_h2, tn_t, tn_rs, tn_bt, tn_w; logic tn_hq;
+    initial begin tn_b = 0; tn_p = 0; tn_pb = 0; tn_h = 0; tn_hc = 0; tn_h2 = 0; tn_t = 0; tn_rs = 0; tn_bt = 0; tn_w = 0; tn_hq = 1'b0; end
     always @(posedge clk) begin                               // not always_ff: the counts run on over resets
         if (rst) begin
             if (x_u == 2'd2) tn_rs <= tn_rs + 1;
@@ -2535,6 +2536,7 @@ module recon_top
             if (x_u > 2'd2 || (x_u != 2'd0 && x_owed && x_go_ev)) $fatal(1, "recon_top: the residual path is %0d events ahead", x_u);
             if (x_go_ev && x_go_t) $fatal(1, "recon_top: two residuals start in one clock");
             if (x_go_ev && x_u == 2'd1) begin tn_b <= tn_b + 1; if (tx_take) tn_t <= tn_t + 1; if (n2_slot != ev_slot) tn_bt <= tn_bt + 1; end
+            if (itx_start && p2_valid && x_both_q) tn_w <= tn_w + 1;
             if (x_pass) begin if (x_u == 2'd0) tn_p <= tn_p + 1; else tn_pb <= tn_pb + 1; end
             tn_hq <= x_stall && !(x_both || x_both_q);
             if (x_stall && !(x_both || x_both_q)) begin tn_hc <= tn_hc + 1; if (!tn_hq) tn_h <= tn_h + 1; if (x_h2) tn_h2 <= tn_h2 + 1; end
@@ -2542,9 +2544,9 @@ module recon_top
     end
     // the list is as long as x_u says (looked at between the clocks)
     always @(negedge clk) if (!rst && xl.size() != int'(x_u)) $fatal(1, "recon_top: the residual path is %0d events ahead and says %0d", xl.size(), x_u);
-    final if (tn_b + tn_p != 0)
-        $display("[rc] residual path: %0d started two ahead (%0d of another coding block, %0d in the clock of a take), %0d passed at the head, %0d behind it; %0d held %0d clocks for the store, %0d of them after an add; %0d resets with two ahead",
-                 tn_b, tn_bt, tn_t, tn_p, tn_pb, tn_h, tn_hc, tn_h2, tn_rs);
+    final if (tn_b + tn_p + tn_w != 0)
+        $display("[rc] residual path: %0d started two ahead (%0d of another coding block, %0d in the clock of a take), %0d passed at the head, %0d behind it; %0d held %0d clocks for the store, %0d of them after an add; %0d resets with two ahead; %0d whole-store transforms started as an add read its last run",
+                 tn_b, tn_bt, tn_t, tn_p, tn_pb, tn_h, tn_hc, tn_h2, tn_rs, tn_w);
     // CfL: a group lies in one run of 16, and the luma region starts at a multiple of its width (of 16 if wider)
     always_ff @(posedge clk) if (!rst) begin
         if (rs == R_CFL_W && cl_ov && (32'(cl_wx[3:0]) + 32'($countones(cl_be16)) > 32'd16 || !cl_be16[cl_wx[3:0]]))
