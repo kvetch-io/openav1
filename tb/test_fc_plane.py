@@ -117,6 +117,9 @@ async def load_units(dut, hdr, state):
     await RisingEdge(dut.clk); await Timer(1, "ns")
 
 
+HV = {}                                                    # the frame's header fields
+
+
 async def one_plane(dut, hdr, pre, post, plane, sb_lines, ydir, tag, stats, force_off=False, state=None):
     sx = hdr.subsampling_x if plane else 0
     sy = hdr.subsampling_y if plane else 0
@@ -135,6 +138,7 @@ async def one_plane(dut, hdr, pre, post, plane, sb_lines, ydir, tag, stats, forc
     stats["lf_off_planes"] += not lf_on
     stats["lr_off_planes"] += hdr.FrameRestorationType[plane] == 0
     band = sb_lines // 4
+    dut.hdr.value = TT.pack(TT.HDR_FIELDS, {**HV, "sb128": int(sb_lines == 128)})
     out = []
     sh = 12 if sy else 16
 
@@ -243,7 +247,8 @@ async def one_frame(dut, tiles, tag, stats):
         if (r, c) not in dirs:
             dirs[(r, c)] = cd.direction(r, c)[0]
         return dirs[(r, c)]
-    dut.hdr.value = TT.pack(TT.HDR_FIELDS, TT.hdr_vals(hdr, decs[0]))
+    HV.clear(); HV.update(TT.hdr_vals(hdr, decs[0]))         # written again with sb128 by the band height below
+    dut.hdr.value = TT.pack(TT.HDR_FIELDS, HV)
     dut.lh.value = TT.pack(LF_FIELDS, lf_vals(hdr))
     dut.ch.value = TT.pack(CDEF_FIELDS, cdef_vals(hdr))
     dut.cdef_on.value = int(cdef_on)
