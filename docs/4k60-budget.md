@@ -33,6 +33,10 @@
 > second), the largest at 60 pictures a second 8.40 M (TimeLapse-svt-p8-crf35). Four streams read 1.0 to 1.5 % more clocks than in batch 35, all
 > of it waiting for the filters' row store; whether that is the design or the scatter between two runs is open (K60-294).
 >
+> The UVG clips, 176 encodes of 60 pictures, batch 36 (`~/ctc/uvg-u250-b36-f325a4e`, all bit-exact): within 40 Mbit/s (168 encodes) 76 are late at 330 MHz
+> without a head start, 10 with one picture, none with two; the worst needs 219 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
+> 176: 84, 12 and 1 late, worst 275 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s, 50 pictures a second).
+>
 > The UVG clips, 176 encodes of 60 pictures, batch 35 (`~/ctc/uvg-u250-b35-717674e`, all bit-exact): within 40 Mbit/s (168 encodes) 82 are late at 330 MHz
 > without a head start, 15 with one picture, 2 with two; the worst needs 240 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
 > 176: 90, 17 and 3 late, worst 292 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s, 50 pictures a second).
