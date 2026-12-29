@@ -144,6 +144,9 @@ clocks (`all_zero` 15.07 clocks a symbol, `blk_adaptive` 10.06, `partition` 26.6
 
 ## 3. The floor
 
+(Since K60-286, 2026-12-29, equiprobable bits, signs and Golomb and eob bits, take one clock each when they follow each other: they have half the
+range, no row and no context, so none of the three recurrences below holds for them. `docs/worst-frames.md`.)
+
 `msac` answers a request in two clocks and accepts one every other clock at most
 (`req_ready = (state == S_READY) && !s1_v && (wcnt >= 15 || eos)`). The sequencer (`sym_seq`) takes a new request
 in the clock the answer arrives. So two clocks a symbol is what the present structure can do, and three recurrences

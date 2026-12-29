@@ -293,9 +293,9 @@ run rf_axi_mux_unit    OK_NEED=bursts:12000 python tb/runner.py rf_axi_mux test_
 run axi_rd_guard_unit  python tb/runner.py axi_rd_guard test_axi_rd_guard   # reads offered or in flight at a soft reset (AV1-21)
 run ref_cache_unit     python tb/runner.py ref_cache test_ref_cache         # order, data, misses against a model of the organisation, failed beats, resets (K60-281)
 run ibc_valid_unit     python tb/runner.py ibc_valid test_ibc_valid   # the block copy vector's rule against the specification's text (AV1-21)
-# TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-231: 45,459, 308,399 and, inter, 1,901,475; K60-41: 53,884, 348,723, 2,460,038)
-run tile_syntax_plain  TS_NEED=lossless:1,qmatrix:10,restored:5,tile_rows:1 TS_CLK_MAX=47000 TS_SCREEN=0 TS_SEEDS=1,2,3,4,5,6,7,8,9,10,11,12 python tb/runner.py tile_syntax
-run tile_syntax_screen TS_NEED=palette:80,restored:10,tile_rows:2 TS_CLK_MAX=316000 TS_SCREEN=1 TS_SEEDS=1,2,3,4,5,241,7,8,9,10,11,12,13,14,15,16,228,18,19,477,21,22,23,24 python tb/runner.py tile_syntax
+# TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-286: 42,651, 309,957 and, inter, 1,775,017; K60-231: 45,459, 308,399 and, inter, 1,901,475; K60-41: 53,884, 348,723, 2,460,038)
+run tile_syntax_plain  TS_NEED=lossless:1,qmatrix:10,restored:5,tile_rows:1 TS_CLK_MAX=44000 TS_SCREEN=0 TS_SEEDS=1,2,3,4,5,6,7,8,9,10,11,12 python tb/runner.py tile_syntax
+run tile_syntax_screen TS_NEED=palette:80,restored:10,tile_rows:2 TS_CLK_MAX=312000 TS_SCREEN=1 TS_SEEDS=1,2,3,4,5,241,7,8,9,10,11,12,13,14,15,16,228,18,19,477,21,22,23,24 python tb/runner.py tile_syntax
 # the whole decoder: every frame under the frame sequencer, the streaming filter chain behind the tiles (docs/filter-chain.md)
 run dec_top_small      TS_NEED=palette:20,sb128:2,lossless:2,tile_rows:1 TS_SEEDS=1,2,3,4,5,254,7,8,278,226,11,12,201 python tb/runner.py dec_top
 run dec_top_large      TS_NEED=palette:15,cfl:8,tx64:6,qmatrix:10 TS_SEEDS=101,102,103,104,105,106 TS_W=256 TS_H=160 python tb/runner.py dec_top
@@ -406,7 +406,7 @@ runsh argon_features   TS_NEED=ibc:9000,ibc_half:40,superres:2,reshown:1 SHARDS=
 IIVFS=$(for s in 10046 10001 10041 8854; do echo -n "$ARGON/test$s.obu,"; done; echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf,$PWD/streams/inter/inter_mask2_8bit.ivf")
 # MVW=1: every read of the motion stores against their window and against the full-size store of before K60-252
 # (tb/mv_win_check.sv, docs/motion-stores.md); no measurable time (inter 375 s of processor time with it, 381 without)
-run tile_syntax_inter  TS_NEED=local_warp:500,wedge:60,ii_wedge:160,ii_smooth:160,distance:40,obmc:20,motion_field:8 MVW=1 TS_CLK_MAX=1960000 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
+run tile_syntax_inter  TS_NEED=local_warp:500,wedge:60,ii_wedge:160,ii_smooth:160,distance:40,obmc:20,motion_field:8 MVW=1 TS_CLK_MAX=1830000 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
 # one engine takes two tiles in turn (TPE = 2, docs/eight-columns.md, K60-179): each pair against its tiles alone, record
 # by record; then with a starved byte feed and every register that is not listed as kept overwritten at each switch
 PIVFS="$ARGON/test1350_10519_8249.obu@0-1,$ARGON/test10111.obu@3,$ARGON/test10299.obu@4"
