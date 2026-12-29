@@ -222,7 +222,7 @@ itself should still be built there, with a counter of the shut clocks and check 
 **Gate-level replay.** The Vivado netlists have no gates, so `vgate` stays as it is. The chip netlist replay (`chip_power.py function`) knows `CLKGATE_X1` as latch and AND, and is the place where the gates in series (root, then register) are proven. It must be run
 with a recording that has at least one shut and one wake of each gate: gate 1 needs two frames, or a recording that begins before the host's writes, as these do.
 
-## Gate 1, the case list (before the RTL)
+## Gate 1: the case list, and the proof
 
 Read at 197ee32 (batch 37). "Read" means read in the RTL, not run. The suites have to confirm it.
 
@@ -237,15 +237,14 @@ That is not needed if the gate stays open until the picture has left, not only u
 
 The simpler form costs 4.2 and 5.2 mW, and all of `dec_top` has one clock. This is the one to build.
 
-    awake  = write | rows | frame | flush | state | tile | load         each an OR of registers on the free clock (rtl/dec_host.sv)
+    awake  = write | frame | flush | state | tile | load         each an OR of registers on the free clock (rtl/dec_host.sv)
     count  = 0 with reset or awake, else one more, up to the hold       shut: the count is at its end, a register
     enable = reset | not shut                                           (rtl/idle_gate.sv; the gate itself: rtl/clk_gate.sv)
 
 | reason to stay awake | signal in `dec_host` | from, to |
 |---|---|---|
 | reset | `rst` = `!aresetn` or CTRL bit 0. The only one that goes straight into the enable | every flip-flop has a synchronous reset. A soft reset comes by a register write, so `write` has opened the gate already; `aresetn` has no such herald |
-| write | `aw_v`, or `reg_bus_src` not idle | from the address at the door until four clocks after the write was taken. A start's pulse and the first clock of what it starts lie inside. `w_v` is not needed: nothing is taken without `aw_v` |
-| rows | `hs_busy` | a CDF row between DEF_DATA and the engines, out or back: up to 7 clocks behind the write |
+| write | `aw_v`, or `reg_bus_src` not idle | from the address at the door until four clocks after the write was taken. A start's pulse and the first clock of what it starts lie inside. `w_v` is not needed: nothing is taken without `aw_v`. A CDF row between DEF_DATA and the engines, either way (`hs_busy`), is over in time: a reason of its own was built, nothing failed without it even with a hold of 1, so it was taken out. A check stops the simulation if a row is on its way while the gate is shut |
 | frame | `frame_busy` | from the frame start to the last row's release |
 | flush | `dma_pend` | from a row's release to its last B answer: the picture ring's reads |
 | state | `fs_busy` | motion vectors and segment ids that are still in the writer (`fs_owed`) or on the bus, and the CDF save, from its START on |
@@ -257,9 +256,11 @@ The simpler form costs 4.2 and 5.2 mW, and all of `dec_top` has one clock. This 
 | register | clocks after the reason |
 |---|---|
 | `flushed_cnt`, then `fb2_free` (this is the clock the recordings showed) | 1 and 2 after `flush`. Nothing reads them until the next frame start clears them |
-| the header in the filter chain: `hq` in `fc_top`, then the planes' copies | 0 and 1 after `write` |
+| the header's followers: `hq` in `fc_top`, then the planes' copies; `n_wide` of the mode-info stores (K60-266) | 0 and 1 after `write` |
+| the same after a reset of a single clock, which no host gives | up to 4 after the reset |
 
-So a hold of 2 is enough by this list, and the hold is 64. The tests run with 2 as well. The other 62 are for what nobody has seen, and cost nothing (64 clocks of 5.5 million).
+So 2 clocks are enough after a register write (tested), and 4 after a one-clock reset (3 fail). **Every simulation of `dec_host` runs with a hold of 4** (`tb/runner.py`), the chip has 64. The other 60 are for what nobody has seen, and cost nothing (64 clocks of 5.5 million).
+With 64 the suites proved little: most benches never leave a gap of 64 clocks, and in 19 of 28 suites the gate did not shut once. With 4 it shuts in every gap.
 
 **A write at a shut gate loses no clock.** The AXI-Lite slave is on the free clock: `awready` and `wready` do not know of the gate, and the response comes 2 clocks after the offer, shut or open.
 
@@ -278,7 +279,7 @@ The cases:
 |---|---|---|
 | first register write while shut | see above | write |
 | a register that follows another (`hq` in `fc_top`, the planes' copies, `perf_val` after PERF_SEL) | 2 to 3 clocks after the bus | write, the hold (1 clock) |
-| CDF default row written, or read back (DEF_ADDR) | at most four groups and two clocks. No register write is taken meanwhile, one that waits holds `aw_v` up | rows |
+| CDF default row written, or read back (DEF_ADDR) | at most four groups and two clocks. No register write is taken meanwhile, one that waits holds `aw_v` up | write |
 | a start beside the shut-off | START is a write like the others: `aw_v` in the clock in which the count ends, one before or one after, gives `shut` = 0 before the pulse, which comes 3 clocks after `take` | write, then frame / tile / load / state |
 | frames back to back, with and without a soft reset between them | the headers of the next frame come while the last one is at work: open anyway. The gate shuts only if 64 clocks pass with no write | frame, flush, state, write |
 | the host pauses between the headers and START, or between load and START | shuts and opens again. All it wrote is held. The projection must go on | write, load |
@@ -300,7 +301,51 @@ The cases:
 | the reference caches' invalidation at the frame start | the caches and `clear` (`go_frame`) are in `dec_host`, outside | - |
 | the last bands of the projection | if the engines never let it go on (`band_go`), its state never rests and the gate stays open: power, no error. In whole frames it ends, since no engine can finish without its bands. The suites must count shut clocks, so that this would be seen | load |
 
-@@PROOF@@
+**What batch 37's later parts add** (read at a090107, then in the suites). The mode-info stores' place counters (`occ`, `n_start`, `rbase`) move with a superblock's start and with the chain's bands: under `tile` and `frame`.
+`cdef_info` moves only while the chain reads. The new refusal (tile columns one after another, ERR bit 2) is raised in `dec_top` while the tile runs; a decoder that then waits for ever stays awake until the soft reset, as before. The block records' extension is part of the engines.
+
+**The reset reaches a sleeping decoder.** All resets are synchronous, so the clock must run while `rst` is up, whatever the gate's two registers hold at power-up. `rst` goes into the enable past them. `tools/gate_powerup.py` starts every register at random, puts the gate to "asleep" at time 0, holds the reset, lets the decoder fall asleep, and resets it again. It compares 24,728 traced signals of `dec_top` (memories are not traced):
+
+| question | read |
+|---|---|
+| asleep at time 0, against a gate that is open, same random start | every signal equal before every clock edge: no edge is lost |
+| after how many clocks of reset does nothing that a reset sets depend on the start? (6 random starts) | **9** at most, nearly all after 6. The last: `fire_nv` in the self-guided filter |
+| a reset of a sleeping decoder: when is it like one that was awake? | after 3 clocks |
+| planted: the gate does not see the reset | caught before clock 1 |
+
+So 9 clocks of `rst` are enough at power-up; that is a property of the decoder, not of the gate. The tool also lists what has **no** reset (15,462 signals, nearly all data). `recon_top`'s `p_valid` is among them (K60-293).
+
+**The proof.** `GATE_TWIN=1` builds a second `dec_top` beside the first, on the clock that never stops (`tools/gate_twin.py`): its 43 outputs that `dec_host` uses, and 14 registers inside, are compared in every clock. An output that comes a clock later is a difference, so no frame can be longer.
+PERF_VAL alone may differ, by no more than the clocks the gate was shut.
+
+| planted fault | caught by, first |
+|---|---|
+| without write | the register copies' check |
+| without frame | `rel_upto` in the twin |
+| without flush | the picture ring's samples in the twin |
+| without state | `fs_row_ready` in the twin |
+| without tile (a tile with no frame) | an engine's idle count in the twin |
+| without load | the check for a read beat while shut |
+| without the reset | `frame_done_lvl` in the twin |
+| the gate opens a clock late | a counter in the twin |
+| a hold of 2, or of 3, over a one-clock reset | `hq`, a plane's header copy |
+
+With the chip's hold of 64 all of these are caught as well, but for "without state" @@STATE@@
+
+| suite | what it does |
+|---|---|
+| `dec_host_gate` | 169 register writes, the address at every clock from 5 before to 5 after the shut-off and 40 later; 13 in the very clock. No wait state: each answered as with the gate open. Resets while shut. Four of the faults |
+| `dec_host_gate_up` | the reset, above |
+| `dec_host_gate_hold` | two clips with the twin and a host that pauses |
+| `dec_host_gate_tile` | tiles without a frame |
+
+@@SUITES@@
+
+**The idle counters.** `R_IDLE`, `B_IDLE`, `W_nothing_offered` and the idle ones of motion compensation stop with the decoder on the chip, so they no longer count the clocks between the frame's end and the read. The sums still hold: `tools/perf_budget.py` and `tools/chip_budget.py` take the frame's clocks from the sum of the block FSM's states, which stands still in the same clocks,
+and the difference is only in their "tail". `tools/host/pace.py` uses the tile's clocks alone. On the card nothing changes: the gate is a wire there.
+
+**Which of the three a build has:** the chip's `config.txt` says `CLK_GATE CLKGATE_X1` (or `wire`), the image's `decoder:` line `CLK_GATE wire`, a simulation prints `[clk_gate] ... a real gate, latch and AND`.
+
 
 ## Limits
 
