@@ -134,7 +134,7 @@ class Shape:
     def state(s): return s.rn, s.fl, s.sa, s.band, tuple(s.rd), tuple(s.wr)
 
 def shapes(size, strip, **over):
-    q = 128 // size; kw = dict(N=11 * q, H=10 * q, K=strip // size, KL=max(1, min(strip, 256) // size), need=1, lag=2); kw.update(over)
+    q = 128 // size; kw = dict(N=11 * q * q, H=10 * q * q, K=strip // size, KL=max(1, min(strip, 256) // size), need=1, lag=2); kw.update(over)
     for nc in range(1, 4096 // size + 1):
         for nu in sorted({nc, nc + 1, (3 * nc + 1) // 2, 2 * nc - 1, 2 * nc}):
             if nu < nc or nu * size > 4096 + size - 1: continue
@@ -154,8 +154,8 @@ if __name__ == "__main__":
                     q = 128 // size; bad = stands(size, strip, lag=lag); n = sum(1 for _ in shapes(size, strip))
                     check(f"superblocks of {size}, strips of {strip}, {lag} in flight: {n} shapes without a standstill", len(bad), 0)
                     if bad: print("     ", bad[:3])
-                least = next(N for N in range(1, 12 * q) if not one(size, strip, N=N)); held = next(H for H in range(1, 11 * q) if not one(size, strip, H=H))
-                print(f"      fewest that do: {least} slots behind the filters (there {11 * q}), {held} superblocks before them (there {10 * q})", flush=True)
+                least = next(N for N in range(1, 11 * q * q + 1) if not one(size, strip, N=N)); held = next(H for H in range(1, 10 * q * q + 1) if not one(size, strip, H=H))
+                print(f"      fewest that do: {least} slots behind the filters (there {11 * q * q}), {held} superblocks before them (there {10 * q * q})", flush=True)
         r = random.Random(1); every = [(z, a) for z in (128, 64) for a in shapes(z, 512)] + [(z, a) for z in (128, 64) for a in shapes(z, 512, N=6)]; diff = 0
         for z, a in r.sample(every, 1500):
             f = Shape(*a[:3], **a[3]); f.run(); g = Shape(*a[:3], **a[3]); g.run(r); diff += f.state() != g.state()
