@@ -189,11 +189,13 @@ module sr_stream
     // registers in the first card build with the chain, 2026-11-14)
     generate for (genvar b = 0; b < 6; b++) begin : g_cb
         (* ram_style = "block" *) logic [8*PW-1:0] mem [256];
+        logic [8*PW-1:0] rq;                   // (a register of its own: written as q[b] <= mem[..], yosys did not take it into the memory and read in every clock)
+        assign q[b] = rq;
         always_ff @(posedge clk) begin
             if (a_step && a_slot == 3'(b)) mem[a_ln] <= in_line;
-            if (rd) q[b] <= mem[r_j[7:0]];
+            if (rd) rq <= mem[r_j[7:0]];
 `ifndef SYNTHESIS
-            else if (adv) q[b] <= ~q[b];       // a beat without a line: wrong in every bit, r1_v is 0
+            else if (adv) rq <= ~rq;           // a beat without a line: wrong in every bit, r1_v is 0
 `endif
         end
     end endgenerate
