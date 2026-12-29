@@ -69,12 +69,15 @@ module fc_top_tb_top
     logic [2:0][16*PW-1:0]   bk_data;
     localparam int RW = $clog2(NBMAX);
     assign blk_busy = b_busy[0]; assign tx_busy = t_busy[0];
+    // a superblock's place in mi_store: its column whole for a picture as wide as CW allows, the rest of the 8 bits its row's
+    localparam int SC = (CW > 8) ? CW - 4 : 4;
+    function automatic logic [7:0] slot(input logic [31:0] r64, input logic [31:0] c64); slot = {r64[7-SC:0], c64[SC-1:0]}; endfunction
     generate for (genvar p = 0; p < 3; p++) begin : g_p
-        mi_store #(.PL(p)) u_mi (.clk, .rst, .sb128(1'b0), .blk_slot({blk_r[7:4], blk_c[7:4]}), .tx_slot({4'((tx_row << (tx_plane != 2'd0 && hdr.ssy)) >> 4), 4'((tx_col << (tx_plane != 2'd0 && hdr.ssx)) >> 4)}), .dlf_multi(lh.delta_lf_multi), .blk_we, .blk_r, .blk_c, .blk_bw4, .blk_bh4, .blk_data, .blk_busy(b_busy[p]),
+        mi_store #(.PL(p), .LRC(SC)) u_mi (.clk, .rst, .sb128(1'b0), .blk_slot(slot(32'(blk_r >> 4), 32'(blk_c >> 4))), .tx_slot(slot(32'((tx_row << (tx_plane != 2'd0 && hdr.ssy)) >> 4), 32'((tx_col << (tx_plane != 2'd0 && hdr.ssx)) >> 4))), .dlf_multi(lh.delta_lf_multi), .blk_we, .blk_r, .blk_c, .blk_bw4, .blk_bh4, .blk_data, .blk_busy(b_busy[p]),
                        .tx_we, .tx_plane, .tx_row, .tx_col, .tx_w4, .tx_h4, .tx_sz, .tx_busy(t_busy[p]),
-                       .rd_re(bk_re[p]), .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_info(rd_info[p]), .rd_slot({rd_row[p][7:4], rd_col[p][7:4]}), .rd_cdef(cd_val[p]),
+                       .rd_re(bk_re[p]), .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_info(rd_info[p]), .rd_slot(slot(32'(rd_row[p] >> 4), 32'(rd_col[p] >> 4))), .rd_cdef(cd_val[p]),
                        .txr_row(txr_row[p]), .txr_col(txr_col[p]), .txr_sz(txr_sz[p]),
-                       .cd_clr, .cd_we, .cd_slot({cd_row64[3:0], cd_col64[3:0]}), .cd_mask, .cd_idx,
+                       .cd_clr, .cd_we, .cd_slot(slot(32'(cd_row64), 32'(cd_col64))), .cd_mask, .cd_idx,
                        .lr_we, .lr_rec, .lrr_re(lrr_re[p]), .lrr_row(lrr_row[p]), .lrr_col(lrr_col[p]), .lrr_rec(lrr_rec[p]));
         logic [16*PW-1:0] bmem [1 << (CW + RW)];
         always_ff @(posedge clk) begin
