@@ -39,6 +39,10 @@ f325a4e leaves the recorded key frame at clock 89,077 and does not come back. No
 |---|---:|---:|---:|---:|
 | f325a4e as it was | 5.980 M | 296,864 | -1.335 (428 MHz) | -1.496 (401 MHz) |
 | with what was missing | 6.012 M | 300,256 | -1.335 (428 MHz) | -1.496 (401 MHz) |
+| and without `arith_tree` (0fa8791, the flow now) | 5.976 M | 300,256 | -1.212 (452 MHz) | -1.362 (423 MHz) |
+
+The last row's clock is not a gain: leaving `arith_tree` out numbers the cells anew, and the figures move by that much on their own. The netlist of that row is the
+decoder: `tools/chip_lockstep.py` on it, 29 frames of `mf_small_8bit`, `inter_warp_8bit`, `inter_10bit` and `inter_masks_10bit`: "LOCKSTEP: 1640258 clocks, 0 with differences -> PASS".
 
 +0.032 M, of it 0.023 in the four `rec_fifo`; the clock is the same, its worst path (`warp_setup`) has nothing to do with these memories.
 
