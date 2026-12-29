@@ -680,4 +680,4 @@ async def bad_then_good(dut):
     if host.resets_in_copy:                                  # the nightly's minimum (OK_NEED) reads these
         dut._log.info(f"OK: {dict(good=good, cache_hits=hits, resets_in_copy=host.resets_in_copy, one_read_a_row=host.reads_a_row[0], more_reads_a_row=host.reads_a_row[1])}")
         return
-    dut._log.info(f"OK: {dict(dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1])}")
+    dut._log.info(f"OK: {dict(frames=good, dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1])}")

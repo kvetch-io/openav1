@@ -12,7 +12,7 @@ had; a suite in several processes (runsh of tools/nightly.sh) is judged on the s
     python tb/features.py "<needs>" <log>...
 
 A unit bench has no stream; what it must have done is asked of the counters in its own OK line: OK_NEED="changed:3000,by_lr:100" on a
-suite of tools/nightly.sh (python tb/features.py --ok "<needs>" <log>).
+suite of tools/nightly.sh (python tb/features.py --ok "<needs>" <log>..).
 
 A count says that a tool was used, not that a fault in it would be seen: that takes a deliberate fault (docs/mutation-survey.md)."""
 import collections
@@ -191,11 +191,13 @@ class Need:
             assert not missing, f"TS_NEED: on the frames the RTL ran there were only: {', '.join(missing)}"
 
 
-def ok_line(text, path):
-    """OK_NEED: the needs against the numbers 'name': n of the log's last OK line."""
-    with open(path, errors="replace") as fh:
-        lines = [ln for ln in fh if "OK: {" in ln]
-    got = {k: int(v) for k, v in re.findall(r"'(\w+)': (\d+)\b", lines[-1] if lines else "")}
+def ok_line(text, *paths):
+    """OK_NEED: the needs against the numbers 'name': n of the log's last OK line; of several logs (shards) the sum."""
+    got = collections.Counter()
+    for path in paths:
+        with open(path, errors="replace") as fh:
+            lines = [ln for ln in fh if "OK: {" in ln]
+        got.update({k: int(v) for k, v in re.findall(r"'(\w+)': (\d+)\b", lines[-1] if lines else "")})
     needs = [e.split(":") for e in text.split(",")]
     assert all(len(e) == 2 and int(e[1]) > 0 for e in needs), f"OK_NEED: {text}"
     missing = [f"{k} {got.get(k, 'not counted')} of {v}" for k, v in needs if got.get(k, 0) < int(v)]
@@ -206,7 +208,7 @@ def ok_line(text, path):
 
 def main(argv):
     if argv[0] == "--ok":
-        return ok_line(argv[1], argv[2])
+        return ok_line(argv[1], *argv[2:])
     needs, got = parse(argv[0]), {}
     assert needs and argv[1:], "features.py <needs> <log>..."
     for path in argv[1:]:
