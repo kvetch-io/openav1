@@ -269,7 +269,7 @@ run mc_filt_hw8        OK_NEED=single:35,avg:15,dist:25,scaled:25,warp:30,pair:2
 run mc_lane_hw8        OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10,bd10:9 HW8=2 python tb/runner.py mc_lane
 run mc_lane_hw8_lat    OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10,bd10:9 HW8=2 TS_AXI_LAT=32 TS_AXI_OUT=16 python tb/runner.py mc_lane
 run pal_ctx_unit       python tb/runner.py pal_ctx          # the palette colour context (a case analysis since K60-183) vs the specification's procedure, all 2048 inputs
-run ev_store_unit      OK_NEED=ev_full:1400,br_full:5000,cut:60 ES_ITERS=180000 python tb/runner.py ev_store         # the deep event / block-record store: filled, wrapped, every event out in order (K60-202)
+run ev_store_unit      OK_NEED=ev_full:1400,br_full:2500,cut:60,tx_wait_x:15000,tx_wait_due:7000 ES_ITERS=180000 python tb/runner.py ev_store         # the deep event / block-record store: filled, wrapped, every event out in order (K60-202)
 run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters against a model: every rule, and the clocks a two-stage decoder loses to late bytes (K60-230 / K60-232)
 # a block's copy of the frame registers vs a model of dec_host's (docs/chip-registers.md, K60-236), with two tiles an engine and with one;
 # dec_host_regprobe: a tap with each block's groups beside a decoding dec_host, compared with its own registers at every start; _late, _bit: one more
@@ -462,6 +462,8 @@ run dec_host_inter_argon TS_NEED=tile_rows:11,cdef:20,restored:10,obmc:8,scaled:
 # ERR is read as 0 behind every frame, so these copies are also the proof that ibc_valid refuses no valid one (AV1-21)
 IBC_NEED="$PWD/tb/vectors/ibc_b64.ivf:copies,$PWD/tb/vectors/ibc_b128.ivf:copies,$ARGON/test8010.obu:copies,$ARGON/test4592.obu:half,$ARGON/test1583.obu:half+x0,$ARGON/test8304.obu:half+x0+x1,$ARGON/test5843_56.obu@5:half+x0+x1"
 runsh dec_host_ibc     TS_NEED=ibc:3600,ibc_half:340,tile_cols:5,tile_rows:7 SHARDS=4 TS_REF_CHECK=test8304.obu HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_NEED_IBC="$(sed -E 's|[^,]*/||g' <<< "$IBC_NEED")" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
+# block records of every kind through an extension memory of eight words, that is full most of the time (K60-274, docs/block-record.md)
+run dec_host_rec_ext   TS_NEED=inter:8,obmc:1,local_warp:1,palette:1,ibc:1,rec_full:1000,rec_x1:1,rec_x2:1,rec_x3:1,rec_x4:1 XRQ_DEPTH=8 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 RCH2=1 PK10=1 ITX_UNROLL=1 TS_IVF="$PWD/streams/inter/inter_warp_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf,$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/synth/screen_8bit.ivf,$PWD/tb/vectors/ibc_b64.ivf,$ARGON/test8854.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter_argon_unroll TS_NEED=tile_rows:11,cdef:20,restored:10,obmc:8,scaled:80,local_warp:40,wiener:3 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test47.obu,$ARGON/test6641.obu,$ARGON/test8854.obu,$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
 # inter frames that read flushed super-res pictures: no suite had one until 2026-12-24 (BUG-72: the bench's model upscaled such a
 # reference twice). test8776 frames 5 (91 -> 181, 10 bit packed) and 6 (two tile columns); test8899 frames

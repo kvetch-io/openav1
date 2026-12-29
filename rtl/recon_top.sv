@@ -1270,7 +1270,7 @@ module recon_top
                     // the next overlap neighbour of this pass (above: entries 0 .. 3, needs the plane block >= BLOCK_8X8; left: 4 .. 7)
                     logic [50:0] e;
                     logic [7:0] pw, ph, sw4;
-                    e = b.sh.obmc[51 * (int'(ob_pass) * 4 + int'(ob_k)) +: 51];
+                    e = b.sh.obmc[51 * (int'(ob_k) * 2 + int'(ob_pass)) +: 51];
                     ob_active <= 1'b1;
                     if (ob_k == 3'd4 || !e[0] || (!ob_pass && mc_psz < 5'd3)) begin
                         if (!ob_pass) begin ob_pass <= 1'b1; ob_k <= 3'd0; end

@@ -147,7 +147,8 @@ intra blocks have (34 bits) lie over those only inter blocks and block copy have
 
 ### How often (the syntax model, `tools/rec_census.py`, first 8 frames of eight 4K clips)
 
-Six clips need the extension for under 5 % of their records. `MINECRAFT` (screen) needs 0.4 to 0.45 words a record; two encodes of `NocturneDance` have 15 and 16 % local warp in frame 1. "Fewest records in a full store"
+Over the eight frames 0 to 7 % of the records need the extension in seven clips; `MINECRAFT` (screen) is the exception with 22 %, 0.45 words a record (chroma units and palettes). Single frames have more: the first inter frame has 15 and 16 % local
+warp in two encodes of `NocturneDance`, 39 % in `FoodMarket2-aom-hi-sb64` (0.78 words a record, but only 4,202 records). No frame had OBMC. "Fewest records in a full store"
 is 1,024 nearly everywhere and **555 at worst**, more than today's 512. The bound by construction: 512 where every block has two words (all warp or all palettes with chroma), 341 for nothing but
 4x4 blocks with chroma of their own (they are one in four of 4x4 blocks) or OBMC at 32, 256 for OBMC at 64.
 

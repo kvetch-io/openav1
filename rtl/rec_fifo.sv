@@ -26,14 +26,18 @@ module rec_fifo
     input  logic [1:0]  in_kind,              // 0 transform block, 1 block record, 2 superblock start
     input  logic        in_tile,              // superblock start: of the engine's second tile (tile_engines TPE = 2; else 0)
     input  logic [MIW-1:0] in_sb_r, in_sb_c,
-    input  blk_rec_t    in_blk,
+    input  brec_e_t     in_blk_e,             // a block record but for its extension words ...
+    input  brec_m_t     in_blk_m,
+    input  logic        in_xv,                // ... which come before it and with it, one a clock: word in_xk, taken when in_ready
+    input  logic [1:0]  in_xk,
+    input  logic [BREC_X-1:0] in_x,
     input  tx_rec_t     in_tx,
     output logic        in_ready,
     // consumer (recon_top): head of the queue
     output logic        ev_valid,
     output logic [1:0]  ev_kind,              // 0 transform block, 1 block record, 2 superblock start
     output logic [MIW-1:0] ev_sb_r, ev_sb_c,
-    output blk_rec_t    ev_blk,
+    output blk_rec_t    ev_blk,               // without the shared space (sh reads 0): only frame_state_w reads the head's
     output tx_rec_t     ev_tx,
     input  logic        ev_pop,
     output logic [$clog2(NBQ)-1:0] ev_slot,   // the head record's block slot (a transform record: its block's)
@@ -63,7 +67,7 @@ module rec_fifo
     // without it Vivado tries a RAM first and reports Synth 8-4767)
     (* ram_style = "registers" *) logic [1:0] kind_q [0:DEPTH-1];
     // record queues as flat vectors in distributed RAM (struct-typed arrays became 14k flops + read muxes)
-    localparam int BW = $bits(blk_rec_t), TXW = $bits(tx_rec_t);
+    localparam int BW = BREC_1, TXW = $bits(tx_rec_t);      // blk_q: a record's event part and main word; the shared space is beside it (g_x)
     (* ram_style = "distributed" *) logic [BW-1:0]  blk_q [0:DEPTH-1];
     logic [BW-1:0] ev_q, nb_q;                             // its two read registers: the head's record, the next untaken one
     (* ram_style = "distributed" *) logic [TXW-1:0] tx_q  [0:DEPTH-1];
@@ -92,7 +96,10 @@ module rec_fifo
     assign push_kind = in_kind;
     assign ev_valid = (count != '0);
     assign ev_kind = kind_q[rd];
-    assign ev_blk = blk_rec_t'(ev_q);
+    brec_e_t ev_e, nb_e; brec_m_t ev_m, nb_m;
+    logic [407:0] nb_x;                                    // the shared space of the record offered
+    assign {ev_e, ev_m} = ev_q; assign {nb_e, nb_m} = nb_q;
+    assign ev_blk = brec_whole(ev_e, ev_m, 408'd0);
     assign ev_tx = tx_rec_t'(tx_q[rd]);
     assign ev_slot = slot_q[rd];
     assign ev_taken = (kind_q[rd] == 2'd1) && taken_q[rd];
@@ -168,7 +175,7 @@ module rec_fifo
     assign nb_sb_r = sbr_q[nb_sbi];
     assign nb_sb_c = sbc_q[nb_sbi];
     assign ev_sb_early = (kind_q[rd] == 2'd2) && sbdone_q[rd];
-    assign nb_blk = blk_rec_t'(nb_q);
+    assign nb_blk = brec_whole(nb_e, nb_m, nb_x);
     assign nb_slot = slot_q[nb_idx];
     assign nb_at_head = nb_valid && (nb_idx == rd);
     logic [AW-1:0] n2_p1, n2_p2, n2_idx;
@@ -209,11 +216,29 @@ module rec_fifo
     assign wr_blk = push && push_kind == 2'd1 && !(rst || flush);
     assign wr_hd  = wr_blk && wr == rd_nx;
     always_ff @(posedge clk) begin
-        if (wr_blk) blk_q[wr] <= BW'(in_blk);
-        if (ev_pop || wr_hd) ev_q <= wr_hd ? BW'(in_blk) : blk_q[rd_nx];
+        if (wr_blk) blk_q[wr] <= {in_blk_e, in_blk_m};
+        if (ev_pop || wr_hd) ev_q <= wr_hd ? {in_blk_e, in_blk_m} : blk_q[rd_nx];
         nb_chg <= rst || flush || (push && push_kind != 2'd0) || (ev_pop && kind_q[rd] != 2'd0) || nb_pop;
         if (nb_chg) nb_q <= blk_q[nb_scan];
     end
+    // The shared space, beside blk_q and read with it for the record offered. Its words go straight to their place in the entry being
+    // filled (wr stands until the event is pushed): word k at 120 k, or with OBMC pair k at 102 k. Seven pieces, each within one word of either.
+    logic in_ob;
+    assign in_ob = brec_obmc(in_blk_m.is_inter, in_blk_m.intrabc, in_blk_m.k.p.motion_mode);
+    localparam int XB [8] = '{0, 102, 120, 204, 240, 306, 360, 408};
+    generate for (genvar g = 0; g < 7; g++) begin : g_x
+        localparam int L = XB[g], N = XB[g + 1] - XB[g], KN = L / BREC_X, KO = L / BREC_P;
+        (* ram_style = "distributed" *) logic [N-1:0] q [0:DEPTH-1];
+        logic we;
+        assign we = in_xv && in_ready && !(rst || flush) && (in_xk == (in_ob ? 2'(KO) : 2'(KN)));
+        always_ff @(posedge clk) begin
+            if (we) q[wr] <= in_ob ? in_x[L - KO * BREC_P +: N] : in_x[L - KN * BREC_X +: N];
+            if (nb_chg) nb_x[L +: N] <= q[nb_scan];
+        end
+`ifndef SYNTHESIS
+        always_ff @(posedge clk) if (!rst && !flush && nb_valid && nb_x[L +: N] != q[nb_idx]) $fatal(1, "rec_fifo: the shared space offered (slot %0d) is not the one held", nb_idx);
+`endif
+    end endgenerate
 `ifndef SYNTHESIS
     always_ff @(posedge clk) if (!rst && !flush) begin
         if (ev_valid && kind_q[rd] == 2'd1 && ev_q != blk_q[rd]) $fatal(1, "rec_fifo: the head's record (slot %0d) is not the one held", rd);
