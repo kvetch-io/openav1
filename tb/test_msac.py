@@ -111,6 +111,7 @@ async def replay_trace(dut):
     dut.in_valid.value = 0
     dut.in_eos.value = 0
     dut.req_valid.value = 0
+    dut.req_lit.value = 0
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)

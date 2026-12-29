@@ -10,7 +10,7 @@
 //       2 equiprobable bool (no CDF access), 3 peek: return the row at addr on row_out, no msac. n = N-1.
 // LIT = 1 (coef_rd's, K60-286): an equiprobable bool goes to msac in the clock of its `go`, and where msac takes it there
 // (no second stage running, bits at hand) done and sym come in the next clock: a bit a clock, each asked for in the clock the one
-// before it arrives. Then `go` and `kind` are in msac's request path; the control side, whose go is late, keeps LIT = 0.
+// before it arrives. Then `go` and `kind` are in msac's path; the control side, whose go is late, keeps LIT = 0.
 module sym_seq
   import cdf_map_pkg::*;
 #(
@@ -40,6 +40,7 @@ module sym_seq
     output logic [CDF_AW-1:0] cdf_wb_pre_addr,
     // msac
     output logic              req_valid,
+    output logic              req_lit,       // an equiprobable bool in the clock of its go (LIT = 1), beside req_valid / req_kind, which are registers' alone
     input  logic              req_ready,
     output logic [1:0]        req_kind,
     output logic [3:0]        req_n,
@@ -108,8 +109,9 @@ module sym_seq
     wire [245:0] row_now = first_req ? cdf_rd_alt : row;      // where req_raw does not hold
     assign req_raw   = first_req && !cdf_rd_hit && (l_kind != 2'd1);
 
-    assign req_valid = ((st == S_REQ) && (l_kind != 2'd3)) || lit_now;
-    assign req_kind  = lit_now ? 2'd2 : l_kind;
+    assign req_valid = (st == S_REQ) && (l_kind != 2'd3);
+    assign req_lit   = lit_now;
+    assign req_kind  = l_kind;
     assign req_n     = l_n;
     assign req_cdf   = (l_kind == 2'd1) ? {224'd0, l_f} : row_now[239:0];
     assign req_cnt   = row_now[245:240];

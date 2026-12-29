@@ -120,6 +120,7 @@ async def fuzz_vs_spec_model(dut):
     dut.in_valid.value = 0
     dut.in_eos.value = 0
     dut.req_valid.value = 0
+    dut.req_lit.value = 0
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
@@ -207,7 +208,7 @@ async def in_turn_vs_spec_model(dut):
     rng = random.Random(int(os.environ.get("MSAC_FUZZ_SEED", "1")) + 100)
     total = int(os.environ.get("MSAC_FUZZ_SYMS", "12000")); tpe = int(dut.TPE.value)
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    for s in ("init", "swap", "in_valid", "in_data", "in_eos", "req_valid", "req_kind", "req_n", "req_cdf", "req_cnt"):
+    for s in ("init", "swap", "in_valid", "in_data", "in_eos", "req_valid", "req_lit", "req_kind", "req_n", "req_cdf", "req_cnt"):
         getattr(dut, s).value = 0
     dut.rst.value = 1
     await ClockCycles(dut.clk, 3); await Timer(1, "ns")
@@ -229,10 +230,11 @@ async def in_turn_vs_spec_model(dut):
         dut.init.value, dut.swap.value = init, swap
         dut.in_valid.value = int(give); dut.in_data.value = t["data"][t["pos"]] if give else rng.getrandbits(8)
         dut.in_eos.value = int(t is not None and not init and not more)
-        dut.req_valid.value = int(req is not None)
+        lit = req is not None and req[0] == 2 and rng.random() < 0.7        # over its own wire; req_kind may then say anything
+        dut.req_valid.value = int(req is not None and not lit); dut.req_lit.value = int(lit)
         if req:
             kind, N, cdf = req
-            dut.req_kind.value = kind; dut.req_n.value = N - 1 if kind == 0 else rng.randrange(16)
+            dut.req_kind.value = rng.randrange(3) if lit else kind; dut.req_n.value = N - 1 if kind == 0 else rng.randrange(16)
             dut.req_cdf.value = pack(to_icdf(cdf)) if kind < 2 else rng.getrandbits(240); dut.req_cnt.value = cdf[N] if kind == 0 else rng.randrange(33)
         await ReadOnly()
         assert int(dut.past_end.value) == (now in pads), f"past_end {int(dut.past_end.value)} in clock {now}, due {pads[-3:]}"

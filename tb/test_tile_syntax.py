@@ -325,10 +325,10 @@ async def monitor_syms(dut, log):
         await ReadOnly()
         if int(dut.resp_valid.value) and pend:
             log.append(pend.pop(0) + (int(dut.resp_sym.value), int(dut.resp_rng.value)))
-        if int(dut.req_valid.value) and int(dut.req_ready.value):
+        if (int(dut.req_valid.value) or int(dut.req_lit.value)) and int(dut.req_ready.value):
             k = int(dut.sel_k.value)
             addr = int(dut.u_sq_k.l_addr.value) if k else int(dut.u_sq_c.l_addr.value)
-            kind = int(dut.req_kind.value)               # an equiprobable bool has no row, and goes out before the sequencer's registers know it
+            kind = 2 if int(dut.req_lit.value) else int(dut.req_kind.value)               # an equiprobable bool has no row, and goes out before the sequencer's registers know it
             pend.append(("k" if k else "c", 0 if kind == 2 else addr, 1 if kind == 2 else int(dut.req_n.value), kind))
 
 
@@ -343,9 +343,9 @@ async def monitor_tile_syms(dut, logs):
         if int(dut.u_msac.resp_wb_valid.value):          # with the symbol for an equiprobable bool, a clock later for the others
             t, rec = pend.pop(0)
             logs[t].append(rec + (int(dut.u_msac.resp_rng.value),))
-        if int(dut.req_valid.value) and int(dut.req_ready.value):
+        if (int(dut.req_valid.value) or int(dut.req_lit.value)) and int(dut.req_ready.value):
             sq = dut.u_sq_k if int(dut.sel_k.value) else dut.u_sq_c
-            kind = int(dut.req_kind.value)
+            kind = 2 if int(dut.req_lit.value) else int(dut.req_kind.value)
             pend.append((int(dut.tile.value), (0, 1, 2) if kind == 2 else (int(sq.l_addr.value), int(dut.req_n.value), kind)))
 
 

@@ -222,11 +222,11 @@ async def monitor_syms(dut, log):
     while True:
         await RisingEdge(dut.clk)
         await ReadOnly()
-        if int(dut.req_valid.value) and int(dut.req_ready.value):
+        if (int(dut.req_valid.value) or int(dut.req_lit.value)) and int(dut.req_ready.value):
             cdf = int(dut.req_cdf.value)
             n = int(dut.req_n.value)
             ents = [32768 - ((cdf >> (16 * k)) & 0xFFFF) for k in range(n)]
-            pend = (int(dut.u_sq_c.l_addr.value) if not int(dut.sel_t.value) else "tb", n, int(dut.req_kind.value), ents, int(dut.req_cnt.value))
+            pend = (int(dut.u_sq_c.l_addr.value) if not int(dut.sel_t.value) else "tb", n, 2 if int(dut.req_lit.value) else int(dut.req_kind.value), ents, int(dut.req_cnt.value))
         if int(dut.resp_valid.value) and pend is not None:
             log.append(pend + (int(dut.resp_sym.value),))
             pend = None

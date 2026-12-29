@@ -51,6 +51,8 @@ module msac #(
     input  logic         req_valid,
     output logic         req_ready,
     input  logic [1:0]   req_kind,     // 0 = adaptive symbol, 1 = bool with fixed prob (icdf[0]), 2 = equiprobable bool
+    input  logic         req_lit,      // an equiprobable bool, in place of req_valid with req_kind 2: for a requester that decides late. A wire of its own,
+                                       // so that a late decision does not run through the range multiply and the compare chain (never with req_valid)
     input  logic [3:0]   req_n,        // N-1
     input  logic [239:0] req_cdf,      // 15 x 16-bit inverted CDF entries, entry k at [16k +: 16]
     input  logic [5:0]   req_cnt,      // adaptation counter (0..32)
@@ -107,10 +109,7 @@ module msac #(
         n_eff     = req_n;
         cnt_eff   = req_cnt;
         do_update = cdf_update_en;
-        case (req_kind)
-            2'd1: begin n_eff = 4'd1; do_update = 1'b0; end                   // fixed-probability bool, f = icdf[0]
-            default: ;
-        endcase
+        if (req_kind == 2'd1) begin n_eff = 4'd1; do_update = 1'b0; end       // fixed-probability bool, f = icdf[0]
     end
 
     // cur[k] for every candidate symbol, spec:
@@ -208,8 +207,8 @@ module msac #(
     // A symbol may consume up to 15 bits; require them present unless the tile is exhausted. No request while
     // the previous symbol's second stage runs (it updates the range / value the next one starts from).
     assign req_ready = (state == S_READY) && !s1_v && (wcnt >= 6'd15 || eos);
-    wire   accept    = req_valid && req_ready;
-    wire   lb_acc    = accept && (req_kind == 2'd2);        // an equiprobable bool: done with this clock
+    wire   accept    = req_valid && req_ready && (req_kind != 2'd2);                // a symbol for the two stages
+    wire   lb_acc    = req_ready && (req_lit || (req_valid && req_kind == 2'd2));   // an equiprobable bool: done with this clock
     wire   init_go   = (state == S_INIT) && (wcnt_r >= 6'd15 || eos || in_eos);
 
     // The waiting tile's state (TPE = 2). A tile waits only between superblock rows, so its `state` is S_READY.
@@ -288,11 +287,11 @@ module msac #(
                     state <= S_READY;
                 end
                 S_READY: begin
-                    if (accept) begin
+                    if (accept || lb_acc) begin
                         resp_valid <= 1'b1;
-                        resp_sym   <= (req_kind == 2'd2) ? 4'(lb_bit) : sym;
+                        resp_sym   <= lb_acc ? 4'(lb_bit) : sym;
                     end
-                    if (accept && !lb_acc) begin             // stage 1: the symbol
+                    if (accept) begin                        // stage 1: the symbol
                         s1_v <= 1'b1; s1_sym <= sym;
                         for (int k = 0; k < 16; k++) s1_cur[k]  <= cur[k];    // element-wise copies: yosys 0.55 (Tiny Tapeout/LibreLane) rejects whole unpacked-array assignment
                         for (int k = 0; k < 15; k++) s1_icdf[k] <= icdf[k];
@@ -320,12 +319,13 @@ module msac #(
     // a tile that ends with bytes left keeps asking for them: one given in the clock of init (the clock after tile_syntax's
     // tile_start) is taken and lost. dec_host empties its queues at the start and gets the new bytes later (K60-231)
     always_ff @(posedge clk) if (!rst && init && in_valid && in_ready) $fatal(1, "msac %m: a byte of the new tile taken in the clock of init: lost");
-    always_ff @(posedge clk) if (!rst && (TPE > 1) && swap && (s1_v || accept || state != S_READY)) $fatal(1, "msac %m: swap with a symbol under way or before the tile's start");
+    always_ff @(posedge clk) if (!rst && (TPE > 1) && swap && (s1_v || accept || lb_acc || state != S_READY)) $fatal(1, "msac %m: swap with a symbol under way or before the tile's start");
     // the clock of an equiprobable bool is its last: its range must be back in 32768 .. 65535, and the stage it borrows free
+    always_ff @(posedge clk) if (!rst && req_valid && req_lit) $fatal(1, "msac %m: two requests in one clock");
     always_ff @(posedge clk) if (!rst && !init && lb_acc) begin
         if (s1_v) $fatal(1, "msac %m: an equiprobable bool taken in the second stage of the symbol before");
         if (bits > 5'd2 || !rng[15]) $fatal(1, "msac %m: an equiprobable bool renormalised by %0d bits from range %0d", bits, rng);
     end
-    always_ff @(posedge clk) if (!rst && init && (accept || s1_v)) $fatal(1, "msac %m: a tile started with a symbol of the one before under way");
+    always_ff @(posedge clk) if (!rst && init && (accept || lb_acc || s1_v)) $fatal(1, "msac %m: a tile started with a symbol of the one before under way");
 `endif
 endmodule
