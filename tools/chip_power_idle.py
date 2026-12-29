@@ -316,7 +316,7 @@ def gate_table():
     def drained(p):       # a plane of the filter chain: no column to take, nothing in a stage
         f = pl(p); return (*[(f'{f}.{x}', (0,)) for x in ('u_feed/rq_v', 'u_feed/q_n', 'u_lf/v1', 'u_lf/v2', 'u_lf/out_valid', 'u_lf/b_pend', 'u_cdef/pst', 'u_cdef/tail', 'u_cdef.u_row/v_out', 'u_ff/m_v', 'u_ff/out_valid', 'u_lr.u_h/v1', 'u_lr.u_v/v1', 'u_lr.u_v/v_out')],
                            (f + '.u_lf/bst', ()), (f + '.u_lr/gst', ()), (f + '.u_lr/ast', ()), (f + '/band_start', (0,)), (f + '/band_done', (0,)))
-    return [('dec_top and below', frame, [], ring), ('picture ring', ['D.u_fc/busy'] + fl, [], ''), *[(f'engine {e}', *eng(e), bands) for e in range(4)], *[(f'engine {e} / tile only', eng(e)[0], [], bands + r'|\.u_coef\.u_cq|\.u_pick') for e in range(4)], ('4 engines together', sum((eng(e)[0] for e in range(4)), []), sum((eng(e)[1] for e in range(4)), []), bands),
+    return [('dec_top and below', frame, [], ring), ('dec_top and below / with the ring, until the picture has left', frame + fl, [('dec_host.u_flush/fq_w', 'dec_host.u_flush/fq_r')], ''), ('picture ring', ['D.u_fc/busy'] + fl, [], ''), *[(f'engine {e}', *eng(e), bands) for e in range(4)], *[(f'engine {e} / tile only', eng(e)[0], [], bands + r'|\.u_coef\.u_cq|\.u_pick') for e in range(4)], ('4 engines together', sum((eng(e)[0] for e in range(4)), []), sum((eng(e)[1] for e in range(4)), []), bands),
             ('reconstruction, all / but inter', rec, [(rc + '/acc_cnt', rc + '/done_cnt')], r'\.g_inter\.'), ('filter chain, all', chain, [], ''), *[(f'plane {p}', ['D/fc_go', pl(p) + '/busy', pl(p) + '/band_start'], [], '') for p in range(3)], *[(f'plane {p} / waits', [drained(p), lambda value, f=pl(p): (value(f + '.u_feed/i_ok') != 0) & (value(f + '.u_feed/i_act') != 0)], [], '') for p in range(3)], *[(f'engine {e} / waits', [lambda value, e=e: engine_stalls(value)[e]], [], bands + r'|\.u_coef\.u_cq|\.u_pick') for e in range(4)], *[(f'plane {p}: self-guided', sg(p), [], '') for p in range(3)],
             ('plane 0: restoration', [pl(0) + '/band_start', pl(0) + '.u_lr/busy'], [], ''), ('plane 0: cdef', [pl(0) + '/band_start', pl(0) + '.u_cdef/a_act', pl(0) + '.u_cdef/pst', pl(0) + '.u_cdef/done_pend'], [], ''),
             ('reconstruction, all', rec, [(rc + '/acc_cnt', rc + '/done_cnt')], ''), ('itx2d', [rc + '.u_itx/busy', rc + '/xs', rc + '/itx_start'], [], ''),
@@ -371,7 +371,7 @@ def gates(a):
         for g0, f0 in taken:       # what this gate adds to those before it (the ones to be built) that cover all of its groups
             if set(g) <= set(g0):
                 more &= ~f0; under = True
-        add = sum(of(more, 0. if under else tw)); built = re.search(r'^dec_top|waits|self-guided|^inter, both', name); word = 'adds' if built else 'would add'
+        add = sum(of(more, 0. if under else tw)); built = re.search(r'^dec_top(?!.*ring)|waits|self-guided|^inter, both', name); word = 'adds' if built else 'would add'
         if built:
             taken.append((g, f)); total += add
         if whole is None:
