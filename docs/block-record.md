@@ -123,65 +123,61 @@ parameters, and the suites `tile_syntax_plain`, `tile_syntax_screen`, `tile_synt
 (`inter_obmc_8bit.ivf`), `dec_inter_argon`, `dec_host_inter_argon` and one TE > 1 suite (`dec_host_census15`), with
 the benches above moved to the new layout in the same commit.
 
-## 1,024 records in today's memory (K60-274, 2026-12-29; text, no RTL)
+## 1,024 records in less memory than 512 took (K60-274, 2026-12-29)
 
-**It fits.** A record without the shared space needs at most 124 bits, and most blocks need nothing else. A main memory of 1,024 x 136 and an extension of 1,024 x 136 are 278,528 bits an engine, against
-326,656 today (512 x 638): 1,024 plain records for 15 % less, 0.19 Mbit over four engines. Measured gain of 1,024 records (frame 0, step t): FoodMarket2-rt -4.0 %, NocturneDance-rt -1.8 % of the clocks.
+A record is cut in three. Nothing is derived or shortened: only nine bits nobody reads from the record go (`lossless`, `txsz`, `skip_mode`, `comp_group_idx`, `compound_idx`), and the fields only
+intra blocks have (34 bits) lie over those only inter blocks and block copy have (100 bits).
 
-### What is in the 638 bits
+| part | bits | where | what |
+|---|---:|---|---|
+| event payload | 54 | the event memory, whose word a block's event left empty | `qidx`, `delta_lf`, `c`, `bsize` |
+| main word | 136 | 1,024 x 136 | `r`, `skip`, `seg`, `has_chroma`, `is_inter`, `intrabc`, `ymode`, `cdef_*`; the overlay; `xn`, the number of extension words |
+| extension | 0 to 4 words of 120 | 1,024 x 120 | the shared space `sh` |
 
-| field | bits | needed | why |
-|---|---:|---:|---|
-| `r`, `c` | 26 | 10 | the place in the superblock; the store's output has just passed the superblock's start and adds it |
-| `qidx`, `delta_lf` | 36 | 0 (36 once) | change only at a superblock's first block (`read_deltas`): once a superblock, as an extension, and only with `delta_q_present`; else the frame header's value and 0 |
-| `lossless`, `txsz`, `skip_mode`, `comp_group_idx`, `compound_idx` | 9 | 0 | nobody reads them from the record (searched in `rtl/`; the benches compare them) |
-| `cdef_valid`, `cdef_idx`, `cdef_units` | 8 | 4 | the units follow from size and place |
-| `bsize`, `skip`, `seg`, `has_chroma`, `is_inter`, `intrabc`, `ymode` | 17 | 17 | |
-| intra: `uvmode`, `angle_y`, `angle_uv`, `cfl_u`, `cfl_v`, `use_fi`, `fi_mode`, `pal_y`, `pal_uv` | 34 | 28 | `fi_mode` only with DC, `angle_y` only without; `angle_uv` never with `cfl` |
-| `mv_row`, `mv_col`, `mv1_row`, `mv1_col` | 72 | 64 | 15 bits by conformance (6.10.25), 16 in `cmv` and `obmc` already. **To check:** what a damaged stream's longer vector does today |
-| inter: `ref0`, `ref1`, `motion_mode`, `compound_type`, `interintra` and its mode, `wedge_*`, `mask_type`, `interp0/1`, `cmv_intra` | 28 | 28 | could be packed tighter, not needed |
-| `sh` | 408 | 0 to 408 | by kind, below |
+262,144 bits an engine, against 326,656 (512 x 638): **20 % less, 0.26 Mbit over four engines, for twice the plain records.** The event memory needs nothing: a 4:2:0 block has at least four events, so
+4,096 events are at most 1,024 records.
 
-The main part, with one bit for "the superblock's deltas follow" (32 bits every block has, then by kind):
+| block | words | cut |
+|---|---:|---|
+| intra, block copy, plain inter | 0 | |
+| palette: luma only / with chroma | 1 / 2 | from bit 0, 120 bits a word; `col_y` moves to the lowest place |
+| local warp | 2 | the same |
+| chroma of a block 4 wide or high: 1 / 2 / 4 units | 1 / 2 / 3 | the same |
+| OBMC, 8 / 16 / 32 / 64 wide or high | 1 / 2 / 3 / 4 | neighbour k above and neighbour k to the left are a pair of 102 bits, a pair a word |
 
-| block | bits |
-|---|---:|
-| intra | 60 |
-| block copy | 64 |
-| inter, one reference | 92 |
-| inter, two references | 124 |
+### How often (the syntax model, `tools/rec_census.py`, first 8 frames of eight 4K clips)
 
-### The extension, in words of 136 bits
+Six clips need the extension for under 5 % of their records. `MINECRAFT` (screen) needs 0.4 to 0.45 words a record; two encodes of `NocturneDance` have 15 and 16 % local warp in frame 1. "Fewest records in a full store"
+is 1,024 nearly everywhere and **555 at worst**, more than today's 512. The bound by construction: 512 where every block has two words (all warp or all palettes with chroma), 341 for nothing but
+4x4 blocks with chroma of their own (they are one in four of 4x4 blocks) or OBMC at 32, 256 for OBMC at 64.
 
-| block | bits | words |
-|---|---:|---:|
-| intra without palette, block copy, plain inter | 0 | 0 |
-| first block of a superblock with deltas | 36 | 1 |
-| palette, 8 colours in each plane / luma only | 240 / 80 | 2 / 1 |
-| OBMC, 8x8 / 16x16 / 32x32 / 64 and more (1, 2, 3, 4 neighbours a side, 51 bits each) | 102 / 204 / 306 / 408 | 1 / 2 / 3 / 3 |
-| chroma of blocks 4 wide or high: 4x4 / 4x8, 8x4 and the like | 304 / 152 | 3 / 2; only the block that has the chroma, one in four / in two |
-| local warp | 224 | 2 |
+### Rules
 
-- **Worst case for small blocks: 512 records,** all of them palettes with 8 colours a plane or all local warp: as many as today. OBMC on 32x32 and larger: 341, fewer than today, but each is at least 1,024 luma samples of work.
-- **An average record:** in the three traced key frames every block is intra, 60 bits of information in 638. For inter frames the share of OBMC, warp and small chroma blocks **has not been counted**; the main part covers every other inter block.
-- `sh` in the chip is 408 bits wide everywhere behind the store (`rec_fifo` 32 x 638, `bq`). Vivado trims there what nobody reads through that copy (`bq`: the palette colours, 240 bits). The chip needs the other kinds in `b`, so that is not a saving of the store.
-- The event memory needs nothing: a 4:2:0 block has at least four events (record, luma, two chroma), so 4,096 events are 1,024 records exactly. The traced frames have exactly four.
+1. **Room.** A transform record is taken only with room for one more main word **and four more extension words**. An engine pushes at most one record between two transform records, so a record, once begun, always finds room for all of
+   it. The engine stands at the transform record, exactly where a full store stops it today.
+2. **A record is complete before anything behind it.** The first transform record behind a record waits until the record's last word is in. So no distance between records has to be assumed, and the record's register stands still
+   for the words by the rule that is there already (it stands while a transform record waits).
+3. **No deadlock.** Whatever is in the store is complete: a record by rule 2, and the transform records of all blocks before the one the engine stands in. Reconstruction can work off everything ahead of the waiting transform record,
+   and that frees words. A store that has given everything away has room for four words, so the wait ends.
+4. **Out.** The words go straight into the window's entry (`rec_fifo`), one a clock, the last one in the clock the event itself is handed over: up to three clocks more than today for a record with four words, none for one with 0 or 1.
+5. **A pair that is not there** is not written, so the window's entry has old bits in its place: `xn` stands in the entry and clears the pair's two valid bits at the output.
+6. **Flush** (a tile starts, reset) clears both memories, the words still to come and the count of words handed over.
 
-### Cases
+### Cases, faults and suites
 
-| case | what must hold | fault to plant |
+| case | fault | caught by |
 |---|---|---|
-| room | a transform record is taken only with room for one more record and 3 more words | count records only |
-| a record's words | the event is offered when all its words are in; the length comes from the record's own fields on both sides | one word too few for OBMC 32x32 |
-| write | main part, then up to 3 words, one a clock. Records are never in neighbouring clocks today; **not known:** the shortest distance behind a record with 3 words. If it can be under 4 clocks, the engine must wait | shortened distance |
-| read | a record with n words takes n reads: up to 2 clocks more than today at the store's output | next record's words read with this one |
-| deltas and a palette in the superblock's first block | both follow, deltas first (240 + 36 = 276: 3 words) | order |
-| superblock 1: deltas kept | the values stay to the next superblock's start, for each of an engine's two tiles | values of the other tile |
-| early take past a superblock's start (`nb_*`) | place and deltas are put in at the store's output, in order, before the window | put in at the window's head |
-| damaged stream | flush clears both memories' counters; long vectors as decided above | flush clears one |
+| extension full, main memory not | `xroom`: rule 1 counts one word instead of four | `ev_store_unit`, `dec_host_rec_ext` (extension of 8 words) |
+| transform record right behind the record | `xdue`: rule 2 left out | `ev_store_unit` |
+| length wrong for one kind | `xnobmc`, `xncmv`, `xnpal`, `xnwarp`: one word too few | `dec_host_rec_ext` |
+| words of the next record taken for this one's | `xkhold`: the count of words handed over is not cleared | `ev_store_unit` |
+| absent pair | `xmask`: rule 5 left out | `dec_host_rec_ext` |
+| flush in the middle of a record | `xflush`: words still to come survive | `ev_store_unit` |
+| overlay read by the wrong kind | `kind`: block copy unpacked as intra | the suites with block copy |
+
+`dec_host_rec_ext` fails unless every kind was sent and the extension was full with a transform record waiting.
 
 ### Next to other work
 
-- **K60-266** does not touch the engines' memories (its table: "tile engines ... not touched"). Its F1 holds a superblock back until the filters are through; an engine waits in this store then, so a deeper store helps it.
-- **K60-264 / K60-277:** the record's two halves of 319 wires become one word of 136 for up to four clocks, 183 wires fewer an engine. The restoration read-back uses the lower 64 of the same wires and keeps them.
-- Not known: area of 2 x (1,024 x 136) against 2 x (512 x 319) macros from a real compiler; logic for packing and unpacking.
+- **K60-266** does not touch the engines' memories ("tile engines ... not touched"). Its F1 holds superblocks back; the engine waits in this store then.
+- **K60-264 / K60-277:** 319 wires in two clocks become 190 in one and 120 in up to four more. The CDF read-back keeps the lower 64.
