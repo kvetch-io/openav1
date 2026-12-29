@@ -24,19 +24,27 @@ PRIVATE_NAMESPACE_BEGIN
 struct ChipMemsPass : public Pass {
 	ChipMemsPass() : Pass("chip_mems", "replace large memories by blackbox macros and report every memory") {}
 	void help() override {
-		log("\n    chip_mems [-min_bits N] [-async_macros] [-report FILE] [selection]\n");
-		log("    chip_mems -mark_small [-min_bits N]   only mark the small ones (attribute chip_small)\n\n");
+		log("\n    chip_mems [-min_bits N] [-min_ratio R] [-async_macros] [-report FILE] [selection]\n");
+		log("    chip_mems -mark_small [-min_bits N] [-min_ratio R] [-wide FILE]   only mark the small ones (attribute chip_small)\n\n");
 		log("Memories ($mem_v2) of at least N bits (default 1024) become blackbox macros csram_<n> / crom_<n>.\n");
 		log("An array with an asynchronous read port stays logic unless -async_macros.\n");
 		log("Every memory, kept or replaced, is written as one line of FILE.\n\n");
 	}
 	void execute(std::vector<std::string> args, RTLIL::Design *design) override {
 		int min_bits = 1024;
+		double min_ratio = 0;
+		std::string wide;
+		// an array that is mostly ports: fewer than -min_ratio stored bits for each data pin (reads and writes together, enables not counted). As a macro it would be
+		// a row of pins with nothing behind it (K60-297: itx2d's 32 x 32 valid bits with 1,600). A ROM is judged by its bits alone
+		auto pins = [](Mem &mem) { int n = 0; for (auto &rp : mem.rd_ports) n += rp.data.size(); for (auto &wp : mem.wr_ports) n += wp.data.size(); return n; };
+		auto too_wide = [&](Mem &mem) { return !mem.wr_ports.empty() && mem.width * mem.size < min_ratio * pins(mem); };
 		bool async_macros = false, mark_small = false;
 		std::string report;
 		size_t argidx;
 		for (argidx = 1; argidx < args.size(); argidx++) {
 			if (args[argidx] == "-min_bits" && argidx + 1 < args.size()) { min_bits = atoi(args[++argidx].c_str()); continue; }
+			if (args[argidx] == "-min_ratio" && argidx + 1 < args.size()) { min_ratio = atof(args[++argidx].c_str()); continue; }
+			if (args[argidx] == "-wide" && argidx + 1 < args.size()) { wide = args[++argidx]; continue; }
 			if (args[argidx] == "-report" && argidx + 1 < args.size()) { report = args[++argidx]; continue; }
 			if (args[argidx] == "-async_macros") { async_macros = true; continue; }
 			if (args[argidx] == "-mark_small") { mark_small = true; continue; }
@@ -49,11 +57,19 @@ struct ChipMemsPass : public Pass {
 			// array of output registers (q[c][i] <= mem[ra]) is itself a memory to yosys, and the large memory's read
 			// is then registered by a memory write, which memory_dff does not merge; mapped to flip-flops first,
 			// the registers are flip-flops and the read becomes synchronous
-			int k = 0;
+			int k = 0, k2 = 0;
+			std::ofstream wf;
+			if (!wide.empty()) { wf.open(wide); wf << "module\tmemid\twidth\tdepth\tbits\tdata_pins\n"; }
 			for (auto module : design->selected_modules())
-				for (auto &mem : Mem::get_selected_memories(module))
-					if (mem.width * mem.size < min_bits && mem.cell) { mem.cell->set_bool_attribute(ID(chip_small)); k++; }
-			log("chip_mems -mark_small: %d memories under %d bits marked\n", k, min_bits);
+				for (auto &mem : Mem::get_selected_memories(module)) {
+					int bits = mem.width * mem.size;
+					if (!mem.cell || (bits >= min_bits && !too_wide(mem))) continue;
+					mem.cell->set_bool_attribute(ID(chip_small)); k++;
+					if (bits < min_bits) continue;
+					k2++;
+					if (wf.is_open()) wf << log_id(module) << "\t" << log_id(mem.memid) << "\t" << mem.width << "\t" << mem.size << "\t" << bits << "\t" << pins(mem) << "\n";
+				}
+			log("chip_mems -mark_small: %d memories marked, %d of them of %d bits or more with fewer than %g bits for each data pin\n", k, k2, min_bits, min_ratio);
 			return;
 		}
 		std::ofstream rf;
@@ -88,9 +104,9 @@ struct ChipMemsPass : public Pass {
 				// what a compiled SRAM or ROM does, so such an array stays logic (flip-flops and read muxes, or the
 				// ROM's function as gates) at its full cost, and is listed apart ("flops-async" / "rom-logic")
 				// (-async_macros: those too, as if the RTL were changed to read them synchronously: the other bound)
-				bool take = bits >= min_bits && (ra == 0 || async_macros);
+				bool take = bits >= min_bits && (ra == 0 || async_macros) && !too_wide(mem);
 				std::string name = take ? stringf("%s_%d", rom ? "crom" : "csram", n++) : std::string("-");
-				std::string kind = take ? (rom ? "ROM" : "SRAM") : rom ? "rom-logic" : (bits >= min_bits ? "flops-async" : "flops");
+				std::string kind = take ? (rom ? "ROM" : "SRAM") : rom ? "rom-logic" : (bits < min_bits ? "flops" : too_wide(mem) ? "flops-wide" : "flops-async");
 				if (rf.is_open())
 					rf << kind << "\t" << name << "\t" << log_id(module) << "\t" << log_id(mem.memid) << "\t" << mem.width << "\t"
 					   << mem.size << "\t" << bits << "\t" << rs << "\t" << ra << "\t" << mem.wr_ports.size() << "\t" << rst << "\t" << detail << "\t" << (one ? 1 : 0) << "\t" << (take ? wt : 0) << "\n";
