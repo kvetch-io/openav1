@@ -223,7 +223,7 @@ module mi_store
     assign t_cc = t_c + MIW'(tj);
     always_comb begin
         logic [4:0] rem, room;
-        rem = t_w - tj; room = 5'd16 - {1'b0, t_wa[3:0]};
+        rem = t_w - tj; room = 5'd16 - {1'b0, t_cc[3:0]};      // by the plane's column, whatever plane it is: the three stores' writers keep step (dec_top looks at one busy flag)
         t_n = (rem < room) ? rem : room;
         for (int k = 0; k < 16; k++) t_ph[k] = (5'(k) >= {1'b0, t_wa[3:0]}) && (5'(k) < {1'b0, t_wa[3:0]} + t_n);
     end
@@ -236,6 +236,7 @@ module mi_store
     // a block or a transform block given while its writer is busy would be lost (AV1-22)
     always_ff @(posedge clk) if (!rst) begin
         if (blk_we && blk_busy) $fatal(1, "mi_store: a block at row %0d column %0d while the writer is busy", blk_r, blk_c);
+        if (t_wep && 32'(t_wa[3:0]) + 32'(t_n) > 32'd16) $fatal(1, "mi_store: a transform block's row at column %0d, %0d units, leaves its group", t_cc, t_n);
         if (tx_we && tx_busy) $fatal(1, "mi_store: a transform block at row %0d column %0d while the writer is busy", tx_row, tx_col);
     end
 `endif
