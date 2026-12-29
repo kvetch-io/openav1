@@ -391,6 +391,9 @@ module dec_host
     logic [8*px_pkg::PW-1:0] frd_data8;
     logic           row_final, flush_done;
     logic           dma_busy, dma_err;
+    logic           dma_pend;                                // a row in hand or queued, or answers owed
+    logic           fs_busy;                                 // FS_STATUS bit 0 (below)
+    logic           aw_v, bus_idle;                          // a write's address has arrived; none is on its way to the parts
     logic [39:0]    rs_base [8][3];                          // reference slot table (declared ahead of the dec_top instance below:
     logic [31:0]    rs_stride [8][3];                        // Vivado makes an implicit 1-bit wire of a name used before its declaration)
     logic [15:0]    rs_w [8], rs_h [8];
@@ -443,11 +446,33 @@ module dec_host
     hdr_t hdr_p; ihdr_t ihdr_p;
     assign hdr_p = CP ? reg_bus_pkg::reg_hdr(hdr, reg_bus_pkg::R_PORT) : hdr;
     assign ihdr_p = CP ? reg_bus_pkg::reg_ihdr(ihdr, reg_bus_pkg::R_PORT) : ihdr;
+    // The decoder's clock stops between two frames (K60-289, docs/chip-idle.md "Gate 1"). All that is outside dec_top runs on: the registers and their
+    // bus, the read guards and caches, the two writers. The reasons to run, each up from the clock its work can begin to the one it ends:
+    //   write   a register write at the door or on its way to the parts, a start's pulse included (reg_bus_src: four clocks)
+    //   rows    a CDF row between DEF_DATA and the engines, either way
+    //   frame   from the frame start to the last row's release
+    //   flush   released rows are read from the picture's ring, and counted when they are in DRAM
+    //   state   motion vectors, segment ids and CDF rows are read out and written
+    //   tile    a tile row; alone when it has no frame (ERR bit 2)
+    //   load    the frame-state loads, and the projection, which goes on while the host may wait with the frame start
+    // What still moves after the last of them fell: flushed_cnt and fb2_free, one and two clocks after `flush`, and registers behind the frame
+    // registers (fc_top hq, the planes' copies). HOLD is there for what nobody has seen
+    logic       dclk, dec_shut, tile_row, pj_busy;
+    logic [6:0] awake;
+    assign awake = {ld_busy || pj_busy, tile_row, fs_busy, dma_pend, frame_busy, hs_busy, aw_v || !bus_idle};
+    idle_gate #(.N(7), .HOLD(64)) u_gate (.clk, .now(rst), .awake, .shut(dec_shut), .gclk(dclk));
+`ifndef SYNTHESIS
+    // no read beat comes to the decoder while its clock stands still: it would be lost
+    always_ff @(posedge clk) if (!rst && dec_shut && (ls_rvalid || d_rf_rvalid || d_rf2_rvalid))
+        $fatal(1, "dec_host: a read beat for the decoder while its clock stands still (loads %b, luma %b, chroma %b)", ls_rvalid, d_rf_rvalid, d_rf2_rvalid);
+`else
+    logic unused_shut; assign unused_shut = &{1'b0, dec_shut};
+`endif
     dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .REG_COPIES(REG_COPIES), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH)) u_dec (
-        .clk, .rst, .reg_bus, .hdr(hdr_p), .ihdr(ihdr_p), .rh(CP ? '0 : rh), .lh(CP ? '0 : lh), .ch(CP ? '0 : ch),
+        .clk(dclk), .rst, .reg_bus, .hdr(hdr_p), .ihdr(ihdr_p), .rh(CP ? '0 : rh), .lh(CP ? '0 : lh), .ch(CP ? '0 : ch),
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_grp, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_grp(sv_busy ? sv_rb_grp : def_grp), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
-        .ld_start(start[6]), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err,
+        .ld_start(start[6]), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err, .pj_busy,
         .mf_nsrc(mf_nsrc_r[2:0]), .mf_src_base, .mf_src_rowb, .mf_src_sign, .mf_src_tocur, .mf_src_off, .mf_dst_dist(CP ? '0 : mf_dst_dist),
         // the segment-map write port is the dec_top testbenches' (builds without the loader); here the card loads it
         .sp_we(1'b0), .sp_wrow('0), .sp_wwc('0), .sp_wdata('0),
@@ -459,7 +484,7 @@ module dec_host
         .m_rf_axi_rdata(d_rf_rdata), .m_rf_axi_rresp(d_rf_rresp), .m_rf_axi_rlast(d_rf_rlast), .m_rf_axi_rvalid(d_rf_rvalid), .m_rf_axi_rready(d_rf_rready),
         .m_rf2_axi_araddr(d_rf2_araddr), .m_rf2_axi_arlen(d_rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arvalid(d_rf2_arvalid), .m_rf2_axi_arready(d_rf2_arready),
         .m_rf2_axi_rdata(d_rf2_rdata), .m_rf2_axi_rresp(d_rf2_rresp), .m_rf2_axi_rlast(d_rf2_rlast), .m_rf2_axi_rvalid(d_rf2_rvalid), .m_rf2_axi_rready(d_rf2_rready),
-        .tile_start(go_tile), .eng_mask(CP ? '0 : eng_mask_r), .col_start(CP ? '0 : col_start_r), .col_end(CP ? '0 : col_end_r), .lane_order(CP ? '0 : lane_order), .tile_busy, .tile_done(row_done), .tile_done_lvl, .err(dec_err), .err_pad(dec_pad), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
+        .tile_start(go_tile), .eng_mask(CP ? '0 : eng_mask_r), .col_start(CP ? '0 : col_start_r), .col_end(CP ? '0 : col_end_r), .lane_order(CP ? '0 : lane_order), .tile_busy, .tile_row, .tile_done(row_done), .tile_done_lvl, .err(dec_err), .err_pad(dec_pad), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(go_frame), .n_tile_cols(CP ? '0 : ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
         .row_final, .row_final_idx(), .flush_done,
         .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
@@ -509,7 +534,6 @@ module dec_host
     // The flush itself is rtl/pic_flush.sv (K60-263): it reads the final-picture memory eight samples a clock and writes 64-byte beats
     // on m_rf_axi's write channel. DMA_CFG bit 8 lets the rows out as the sequencer releases them.
     logic [7:0]     fl_rows;                                 // rows flushed since the last frame start
-    logic           dma_pend;                                // a row in hand or queued, or answers owed
     assign fmt16 = dma_cfg[0];
     assign pk10 = (PK10 != 0) && dma_cfg[1] && dma_cfg[0];
     logic           frd_req, frd_rdy;
@@ -585,7 +609,6 @@ module dec_host
     assign fs_quit = ctrl[0] || fs_quit_q;
     // FS_STATUS bit 0: a row on its way or still in frame_state_w, or a CDF save from its START on (sv_pend: the save asked
     // for and not begun, one clock with nothing else to show for it)
-    logic           fs_busy;
     assign fs_busy = fs_owed || fs_active || fs_pend || sv_pend;
     assign fs_go = (fss == FS_IDLE) && (fs_pend || sv_pend) && (fs_cfg[0] || sv_pend);
     assign fs_rows_total = fs_sel ? 16'(hdr.mi_rows) : 16'(hdr.mi_rows >> 1);
@@ -706,11 +729,11 @@ module dec_host
     end
 
     // ---------------------------------------------------------------- AXI4-Lite slave
-    logic        aw_v, w_v, ar_v;
+    logic        w_v, ar_v;
     logic [11:0] aw_a, ar_a;
     logic [31:0] ax_d, w_d;                                  // the write as it arrived; the one done in this clock
     logic [3:0]  ax_s, w_s;
-    logic        take, bus_idle;                             // the write goes on the bus; none is on the way
+    logic        take;                                       // the write goes on the bus
     logic        do_write, do_read;
     assign s_axi_awready = !aw_v;
     assign s_axi_wready  = !w_v;

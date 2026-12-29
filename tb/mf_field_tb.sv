@@ -11,7 +11,7 @@ module mf_field_tb;
     logic [39:0] araddr; logic [7:0] arlen; logic arv, rl, rv; logic [63:0] rd;
     logic we; logic [MIW-2:0] wy, wx; mf_ent_t we_ent;
     logic re = 0; logic [2:0] rf; logic [MIW-2:0] ry, rx; logic val; logic signed [15:0] rr, rc;
-    mf_project u_pj (.clk, .rst, .hdr, .mf_start(start), .src_go(1'b1), .rd_req(), .rd_busy(), .band_go, .bands_done(done), .bands_all(all), .mf_nsrc(nsrc),
+    mf_project u_pj (.clk, .rst, .hdr, .mf_start(start), .src_go(1'b1), .busy(), .rd_req(), .rd_busy(), .band_go, .bands_done(done), .bands_all(all), .mf_nsrc(nsrc),
         .src_base('0), .src_rowb(rowb), .src_sign(sign), .src_tocur(tocur), .src_off(off), .mf_err(),
         .m_axi_araddr(araddr), .m_axi_arlen(arlen), .m_axi_arvalid(arv), .m_axi_arready(qn < 6), .m_axi_rdata(rd), .m_axi_rresp(2'd0), .m_axi_rlast(rl), .m_axi_rvalid(rv), .m_axi_rready(),
         .mf_we(we), .mf_wy8(wy), .mf_wx8(wx), .mf_went(we_ent));

@@ -273,6 +273,13 @@ except rtl_files.BadList as e:
 if ROOT / "rtl" / "tile_fetch.sv" in sources:
     sources.append(ROOT / "tb" / "tile_range_chk.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# GATE_TWIN=1: a second dec_top on the clock that never stops beside dec_host's, every output compared in every clock (tools/gate_twin.py, K60-289)
+if top == "dec_host" and os.environ.get("GATE_TWIN") == "1":
+    build_dir = build_dir.parent / (build_dir.name + "_twin")
+    _tw = build_dir.parent / (build_dir.name + ".src") / "dec_host.sv"
+    subprocess.run([sys.executable, str(ROOT / "tools" / "gate_twin.py"), str(ROOT / "rtl"), str(_tw)], check=True)
+    sources = [_tw if s == ROOT / "rtl" / "dec_host.sv" else s for s in sources]
+    build_args += ["-Wno-DECLFILENAME", "--x-initial", "0"]          # (random starts would differ between the two)
 # tools/fault_run.py (docs/fault-runs.md): TS_SHOW=1 prints what would be built and exits; TS_NETLIST=<module>=<file> builds with that
 # file in place of rtl/<module>.sv; TS_RUN_ONLY=1 runs what was built before without calling Verilator or make, so that many
 # runs can start beside each other from one build
