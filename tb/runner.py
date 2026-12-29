@@ -252,6 +252,10 @@ if os.environ.get("COL_SHADOW") == "1":
     probes.append(ROOT / "tb" / "col_shadow.sv")
     build_args += ["-DCOL_SHADOW", "-Wno-DECLFILENAME", "-Wno-MULTITOP"]
     build_dir = build_dir.parent / (build_dir.name + "_cols")
+# TS_XINIT with the whole decoder's bench: the RTL's checks are built in, and count from the end of the reset on (tb/xinit_stop.cpp, K60-293)
+if (os.environ.get("TS_XINIT") and mod == "test_dec_host_inter") or os.environ.get("TS_CHECKS_COUNT") == "1":   # the second: never armed, so that a planted fault shows what it does to the pictures
+    os.environ.pop("TS_XINIT_ARMED", None)
+    build_args += ["-CFLAGS", "-DVL_USER_STOP", str(ROOT / "tb" / "xinit_stop.cpp")]
 # TS_NOCHECK=1: the RTL as a synthesis reads it, without its own simulation checks. With TS_XINIT the first evaluation, at time 0, has random
 # inputs and a random clock as well, before the bench has driven anything: a check that fires there says nothing (K60-32)
 if os.environ.get("TS_NOCHECK") == "1":
