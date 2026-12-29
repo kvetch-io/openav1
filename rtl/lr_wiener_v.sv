@@ -37,5 +37,7 @@ module lr_wiener_v
         end
     end
     // the coefficients' ranges are checked by the caller: only that one knows which lines belong to a Wiener unit
+`ifndef SYNTHESIS
     logic unused; assign unused = &{1'b0, coef[13], coef[6:5]};
+`endif
 endmodule

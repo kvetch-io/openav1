@@ -388,7 +388,7 @@ module lr_stream
 
     // ---------------------------------------------------------------- horizontal pass, the last lines, vertical pass
     logic [127:0] h_out;
-    lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && p2.wien), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
+    lr_wiener_h #(.LUMA(LUMA), .N(8)) u_h (.clk, .rst, .v_in(p2.v && !p2.sgr), .bd(bit_depth), .coef(p2_hc), .px(px2), .v_out(), .out(h_out));
 
     // ---------------------------------------------------------------- self-guided: the engine
     localparam int SGN = (SUB != 0) ? 4 : 8, SGPW = (SGN + 6) * PW;
@@ -471,6 +471,7 @@ module lr_stream
     logic [21:0] ck_u, ck_u3, ck_u4, ck_m [1 << (CW - 1)];
     always_ff @(posedge clk) begin
         ck_u3 <= {p2.wien, p2_hc}; ck_u4 <= ck_u3;
+        if (!rst && p2.v && p2.wien && !(lr_wiener_pkg::coef_ok(p2_hc) && (LUMA != 0 || p2_hc[6:0] == 7'd0))) $fatal(1, "lr_stream: the horizontal filter's coefficients %h outside read_lr_unit's ranges", p2_hc);
         if (!rst && fire && ev.wien && !(lr_wiener_pkg::coef_ok(ev.vc) && (LUMA != 0 || ev.vc[6:0] == 7'd0))) $fatal(1, "lr_stream: the vertical filter's coefficients %h outside read_lr_unit's ranges", ev.vc);
         if (ev_v && !ev.sgr) begin
             if (!rst && ev.wien && !ev.seed && ck_u4 != (ev.load ? ck_m[ev.col[CW-2:0]] : ck_u))
