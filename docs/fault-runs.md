@@ -89,6 +89,9 @@ four workers; for the last three "before" is the bench on 34139cd. Part of the c
 `tb/faults/`: a mask still counted 12 bits a sample, and rules were missing.
 The five arithmetic blocks (cfl to itx_unr) are built as the decoder builds them (`blocks.txt`), with three workers on a machine under load.
 
+**After K60-292** (new RTL, so other faults were drawn): `lf_filt` 190 of 200 caught, 9 harmless, 1 visible; `mc_filt` 170 of 199, 25 unseen, 4 harmless. The visible one is the lowest bit
+of the narrow filter's upper clamp at 10 bits. The bench does not draw samples that reach it; that the RTL is right there is proven ("Narrowed arithmetic").
+
 ## The gaps, and what closed them
 
 No run showed a bug in the RTL. What the benches did not look at before, by block:
