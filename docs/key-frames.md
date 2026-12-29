@@ -598,3 +598,15 @@ block ending beside a superblock's start: 2 of 2. `res_re` with today's conditio
 
 With `t_dir` and `tx_none` left in, n would lose the last rows of a block that has a residual before one that has none. HELD_JUNK=1 shows that.
 Merged so into batch 35 (k60-274-b35m).
+
+## Batch 36: ipred's filter-intra address, the wait rule, t, T, filter-intra
+
+### ipred: the neighbours' address comes from a register (2026-12-29)
+
+ipred's slowest path is filter-intra's: the patch's row and column, less one, select the samples above and to the left in the store,
+then come the seven taps and the first product register. It is older than batch 35. The two subtractions are now done one clock earlier, beside
+`fi_r` and `fi_c`, and kept in `fi_ru` and `fi_cl`; no clock is added. An assertion compares both with `fi_r - 1` and `fi_c - 1` at every
+patch; a fault in the row and one in the column (the register one patch late) are both caught by it.
+
+Measured, Nangate45 before wires, both numberings: ipred alone 2.055 / 2.094 ns (2.205 / 2.189 before) and 8 kNAND2 larger;
+recon_top, which holds it, 2.203 / 2.229 ns (2.203 / 2.244) and the same 2116.0 kNAND2, 17 flip-flops more.
