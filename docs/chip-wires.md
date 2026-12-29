@@ -24,6 +24,8 @@ Before: counted in the netlist of 75362db (four engines, two tiles each). After:
 
 The last line stays: every tile copies all rows before its first symbol, and at 64 bits a clock its start would wait up to four times as long.
 
+Since batch 36 the 64 wires of the read-back out of an engine are the block record's own, and a restoration unit takes 9 wires instead of 85 (docs/chip-engine-wires.md, section 5).
+
 ## Clocks
 
 | | before | after |

@@ -23,11 +23,17 @@ module cdf_wires_tb_top
     output logic [CDF_AW-1:0] rb_addr,
     output logic [1:0]        rb_grp
 );
-    logic row_we, rq; logic [245:0] row_d, q, rd_data; logic [CDF_AW-1:0] row; logic [63:0] rb_data;
+    logic row_we, rq; logic [245:0] row_d, q, rd_data; logic [CDF_AW-1:0] row; logic [63:0] rb_data; logic rb_v;
     cdf_gather u_gather (.clk, .rst, .we(def_we), .addr(def_addr), .grp(def_grp), .d(def_data), .row_we, .row(row_d));
     cdf_def u_def (.clk, .rst, .def_we(row_we), .def_addr, .def_data(row_d), .rq, .row, .q);
     cdf_store #(.TPE(2)) u_store (.clk, .rst, .def_rq(rq), .def_row(row), .def_q(q), .init, .two, .busy, .tile, .rd_en(rb_en), .rd_addr(rb_addr), .rd_data,
         .rd_raw(), .rd_alt(), .rd_hit(), .wb_we, .wb_addr, .wb_data, .wb_pre(1'b0), .wb_pre_addr('0));
-    cdf_pick u_pick (.clk, .en(rb_en), .addr(rb_addr), .grp(rb_grp), .row(rd_data), .q(rb_data));
+    cdf_pick u_pick (.clk, .en(rb_en), .addr(rb_addr), .grp(rb_grp), .row(rd_data), .q(rb_data), .qv(rb_v));
     cdf_save u_save (.clk, .rst, .start, .stop, .rb_en, .rb_addr, .rb_grp, .rb_data, .beat_v, .beat, .take);
+    // the pick says itself when its data is there: tile_syntax puts it on the block record's wires by that (K60-277)
+    logic [1:0] asked; initial asked = '0;
+    always @(posedge clk) begin
+        asked <= {asked[0], rb_en};
+        if (!rst && rb_v != asked[1]) $fatal(1, "cdf_wires_tb_top: cdf_pick's qv %0d, a request two clocks ago %0d", rb_v, asked[1]);
+    end
 endmodule
