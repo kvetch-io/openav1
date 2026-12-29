@@ -502,6 +502,45 @@ where the final picture goes into the simulation's own `frame_mem`, not into `pi
 - The replayed frames are older than K60-274's faster reconstruction. The faster it gets, the more often the filter chain sets the pace; the 5.4 M scaling covers the limit, not every mix.
 - No area of a real memory compiler for small macros with write masks.
 
+## 9. Step F1: the hold by superblock and the small `mi_store` (K60-266)
+
+_Cases written before the RTL. "Fault" = a plusarg `+f1_fault=n` in simulation; it must end the run at the check named._
+
+**What changes.** `mi_store` keeps N superblocks of 128 (4 N of 64) instead of 128 rows; a superblock's place is its raster number modulo N. Reconstruction starts superblock i, or takes a block of it early, only when every plane's
+`lf_feed` has read superblock i - N. `SB_HOLD` = N, 16; the store has the next power of two of places, so 10 and 12 can be measured in it. The hold by rows (`hold_rs`) stays for the row store until F2.
+
+**N places, not N + 1.** Section 4 wanted one more because an early block could write before the hold sees it. The early take is held by the same condition, so nothing of superblock i is written before it may start.
+
+**The skip flags and `cdef_idx`: neither CDEF's own position nor more slots, but a third way.** `lf_feed` already reads every block's skip flag, with the mode info. The luma plane keeps it for its own CDEF:
+
+| | bits | what it needs |
+|---|---:|---|
+| CDEF's position frees the slot | 16 k + 0.3 k flip-flops | a second counter in the hold; and a line of 4 rows of flags for the band below, in two copies, 8 k more: that superblock left long ago |
+| more slots (N + 2 at 128, N + 8 at 64) | 18 to 24 k | the same line, places that are no power of two, two sizes of store |
+| **kept in the chain as `lf_feed` passes** (`cdef_info`) | **9.2 k** (a ring of 32 columns 1 k, the line 8 k), 544 flip-flops | nothing in the hold: `mi_store` has one reader and one rule. `sk` leaves `mi_store` |
+
+The line needs two copies, by the band's parity: `lf_feed` passes a column before CDEF has read the old line there. Section 8 had missed that. `cdef_idx` goes the same way, a unit at a time.
+
+| # | case | held by | shown by |
+|---|---|---|---|
+| 1 | a superblock's place is written before a plane has read the one there | `full`: starts less the slowest plane's reads = N | owner table in `dec_top` (simulation): every start, block, transform and `cdef_idx` write. Faults 1 (one place too many), 2 (only luma's reads counted) |
+| 2 | **CDEF reads skip or `cdef_idx` after the place is given away** | `cdef_info` has its own copy | a tag a place in `cdef_info`: column and band. Faults 3 (ring of 8 columns), 4 (one copy of the line) |
+| 3 | a block of superblock i taken early while i is held | `nb_valid` is withheld when it lies behind an uncounted start | fault 5 (early take not held): owner table |
+| 4 | a start already counted by the early take is held at the head | the hold looks at `ev_sb_early` | would stand still: fault 6 (held all the same) ends in the standstill check |
+| 5 | the chain reads a superblock that is not the one in the place | the read's own number against the owner | owner table, chain side. Fault 7 (the reader's row base is one band late) |
+| 6 | standstill: chain waits for a superblock that is complete only when the next has started | N of 2 is enough: i - 1 started, i - 2 complete | `SB_HOLD=2` as a suite; 200,000 clocks without a start, a read or a flush end the run |
+| 7 | monochrome: chroma planes never read | only planes in use are counted | `dec_host_ring_mono` and one mono stream at `SB_HOLD=2` |
+| 8 | pictures 1 to 5 superblocks wide; the last superblock of a row cut by the picture's edge | reads counted at a superblock's last column **or the picture's last** | tall and narrow streams (`mf_tall`, `mf_tall128`), both sizes |
+| 9 | superblocks of 64 with an odd number in a row: a chroma row of transform sizes | the memory's column phase comes from the place, not from the picture's column | same streams, owner table; unit bench of the deblock stage |
+| 10 | several engines, two columns each | the stream is in raster order | `dec_host_tilecols`, `dec_host_te4_holds`, `dec_host_gen_holds` at `SB_HOLD` 2 and 16 |
+| 11 | tile columns sent one after another | never in raster order: the hold would not end | `win_unsup` when the lanes given are not all columns of the frame; a test that sees `ERR` |
+| 12 | a tile row's end: the last superblock has no successor yet | `sb_marker`'s `rows_end`; the count is of starts, not of rows | streams with several tile rows (`tile_rows` in `dec_host_inter_argon`) |
+| 13 | damaged stream, abort, soft reset, next frame | counters cleared by `rst` and the frame's start | `dec_host_bad_*`, `dec_host_quit`; frames back to back without a reset (`TS_NO_RST=1`) |
+| 14 | another stream's frame between two frames | nothing in these stores outlives a frame | the suites that switch streams |
+| 15 | block copy: a copy waits for an old row while its superblock is held | the hold is at the start, the chain needs nothing from the copy | `dec_host_ibc` at `SB_HOLD` 2 and 16 |
+| 16 | the benches with a whole picture (`FRAME_WIN` = 0), columns one after another | a place for every superblock; no hold | all `dec_top` suites unchanged |
+| 17 | registers and memory outputs that hold | not used without their valid | `HELD_JUNK=1` on 2, 5, 9, 10 |
+
 ## What could make it wrong
 
 - The small stores (steps C to F) exist only as a model. B's own forecast was wrong once: -12 % for the split frame, because waits for the tile engine were counted as work that can overlap.
