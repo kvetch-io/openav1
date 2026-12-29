@@ -85,6 +85,7 @@ FBX in CFG is bits 22:16 now; without the copies the word is what it was, bit fo
 The copies are not that cheap by themselves. `dec_host` fell from 13,657 to 7,177 flip-flops, and part of that has nothing to do with them: words of the header windows that no field uses, which were built only to be read back.
 
 **Whether it routes.** The real netlist, every net from it, the plan with positions unchanged and the engine pairs' copies in the channels between the engines: the router **finishes, 2,882 over-full** (2,060 of 14,927 nets at `hst`, 6,835 of 17,566 before).
+Where it is over-full, what the pins do to the figure (5,284 with one pin layout for all four engines) and what would help: docs/chip-engine-wires.md.
 This figure replaces the 2,047 of batch 33. That one is lower, but it is another netlist (one tile an engine). The outlines are those of batch 33, the pins stand where the model puts them, there are no cells, no clock and no power grid in it, and the second engine of a pair is taken as mirrored.
 
 ## What goes where

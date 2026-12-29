@@ -67,3 +67,35 @@ bind dec_host cdf_probe u_cdf_probe (.clk, .rst(u_dec.rst), .sv_busy, .sv_rb_en,
 bind dec_host frame_probe u_frame_probe (.clk, .rst(u_dec.rst), .ld_go(start[6]), .f_go(start[1]), .t_go(start[0]), .t_done(tile_done_lvl), .f_done(frame_done_lvl),
     .sv_go(start[7]), .sv_done(sv_done_s));
 `endif
+
+// wire_probe, in tile_engines (K60-277): how often a group of wires between an engine and the merge changes, while the engine decodes and while it does not,
+// and the least clocks between two changes. For engine 0 and the last one, and for what goes to all engines.
+module wire_probe #(parameter int W = 1, parameter string NAME = "") (input logic clk, rst, busy, input logic [W-1:0] d);
+    logic [W-1:0] q; longint n, n_b, c_b, c_i, bits, last, h [5]; int least;
+    initial begin q = '0; n = 0; n_b = 0; c_b = 0; c_i = 0; bits = 0; last = -1; h = '{default: 0}; least = 1 << 30; end
+    always @(posedge clk) if (!rst) begin
+        n <= n + 1; q <= d; n_b <= n_b + 64'(busy);
+        if (d != q) begin
+            if (busy) c_b <= c_b + 1; else c_i <= c_i + 1;
+            bits <= bits + 64'($countones(d ^ q)); last <= n;
+            if (last >= 0) begin
+                if (int'(n - last) < least) least <= int'(n - last);
+                h[n - last == 1 ? 0 : n - last < 4 ? 1 : n - last < 16 ? 2 : n - last < 64 ? 3 : 4] <= h[n - last == 1 ? 0 : n - last < 4 ? 1 : n - last < 16 ? 2 : n - last < 64 ? 3 : 4] + 1;
+            end
+        end
+    end
+    final $display("CUT_PROBE wires %s %m: %0d wide, %0d clocks, busy %0d, changes busy %0d idle %0d, bits %0d, least gap %0d, gaps 1/2-3/4-15/16-63/more %0d %0d %0d %0d %0d",
+                   NAME, W, n, n_b, c_b, c_i, bits, least, h[0], h[1], h[2], h[3], h[4]);
+endmodule
+`ifdef CUT_PROBE_HOST
+`define WP(I, N, E, S) bind tile_engines wire_probe #(.W($bits(S)), .NAME(N)) I (.clk, .rst, .busy(e_busy[E]), .d(S));
+`define WPE(I, E) \
+    `WP(I``_blk, "blk_half", E, e_blk_half[E]) `WP(I``_tx, "tx_rec", E, e_tx_rec[E]) `WP(I``_lr, "lr_rec", E, e_lr_rec[E]) `WP(I``_rb, "rb_data", E, e_rb_data[E]) \
+    `WP(I``_cq, "cq_data", E, e_cq_data[E]) `WP(I``_sbr, "sb_r", E, e_sb_r[E]) `WP(I``_sbc, "sb_c", E, e_sb_c[E]) `WP(I``_pm, "pm_idx", E, e_pm_idx[E]) \
+    `WP(I``_info, "blk_info", E, e_blk_info[E]) `WP(I``_txd, "tx_done", E, e_tx_done[E]) `WP(I``_txa, "tx_ack", E, e_tx_ack[E]) \
+    `WP(I``_hdr, "hdr_e", E, hdr_e[E]) `WP(I``_slot, "pm_slot", E, pm_slot[E])
+`WPE(wp0, 0)
+`WPE(wpl, TE - 1)
+`WP(wpa_def, "def_q", 0, def_q) `WP(wpa_row, "def_row", 0, def_row)
+`WP(wpa_mf, "mf write", 0, {mf_we, mf_wy8, mf_wx8, mf_went}) `WP(wpa_sp, "sp write", 0, {sp_we, sp_wrow, sp_wwc, sp_wdata})
+`endif
