@@ -107,7 +107,6 @@ module ref_fetch
     output logic [2:0]    m_axi_arsize,
     output logic [1:0]    m_axi_arburst,
     output logic [3:0]    m_axi_arcache,
-    output logic [2:0]    m_axi_arprot,
     output logic          m_axi_arvalid,
     input  logic          m_axi_arready,
     input  logic [511:0]  m_axi_rdata,          // 64 bytes a beat (2026-11-22: the DDR4 controller's own width; 8 bytes a beat set the fetch's pace)
@@ -250,7 +249,6 @@ module ref_fetch
                           : 16'((16'(row_a[5:0]) + q_nbytes + 16'd63) >> 6);
     assign m_axi_arburst = 2'b01;                         // INCR
     assign m_axi_arcache = 4'b0011;
-    assign m_axi_arprot  = 3'b000;
     assign m_axi_araddr  = cur_addr;
     assign m_axi_arvalid = (ast == A_AR);
     assign m_axi_rready  = 1'b1;                          // every response belongs to a row that owns a line buffer

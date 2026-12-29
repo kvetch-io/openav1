@@ -168,7 +168,6 @@ module recon_top
     output logic [2:0]  m_axi_arsize,
     output logic [1:0]  m_axi_arburst,
     output logic [3:0]  m_axi_arcache,
-    output logic [2:0]  m_axi_arprot,
     output logic        m_axi_arvalid,
     input  logic        m_axi_arready,
     input  logic [511:0] m_axi_rdata,          // reference fetch's channel: 64 bytes a beat
@@ -182,7 +181,6 @@ module recon_top
     output logic [2:0]  m_axi2_arsize,
     output logic [1:0]  m_axi2_arburst,
     output logic [3:0]  m_axi2_arcache,
-    output logic [2:0]  m_axi2_arprot,
     output logic        m_axi2_arvalid,
     input  logic        m_axi2_arready,
     input  logic [511:0] m_axi2_rdata,
@@ -752,20 +750,20 @@ module recon_top
     // the two lanes' reference fetches share the read master (rtl/rf_axi_mux.sv): lane 0 this module's, lane 1 the chroma lane's;
     // with RCH2 each has its own (K60-162): lane 0 m_axi_*, lane 1 m_axi2_*, no mux and no register stage between
     logic [39:0] la_araddr [2]; logic [7:0] la_arlen [2]; logic [1:0] la_arvalid, la_arready, la_rvalid;
-    logic [2:0] lb_arsize; logic [1:0] lb_arburst; logic [3:0] lb_arcache; logic [2:0] lb_arprot; logic lb_rready;   // as lane 0's (constants)
+    logic [2:0] lb_arsize; logic [1:0] lb_arburst; logic [3:0] lb_arcache; logic lb_rready;   // as lane 0's (constants)
     logic [511:0] lb_rdata; logic [1:0] lb_rresp; logic lb_rlast;                                                    // lane 1's read data
     if (RCH2 == 0) begin : g_rmux
         rf_axi_mux u_rmux (.clk, .rst, .s_araddr(la_araddr), .s_arlen(la_arlen), .s_arvalid(la_arvalid), .s_arready(la_arready), .s_rvalid(la_rvalid),
             .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid));
         assign lb_rdata = m_axi_rdata; assign lb_rresp = m_axi_rresp; assign lb_rlast = m_axi_rlast;
         assign m_axi2_araddr = '0; assign m_axi2_arlen = '0; assign m_axi2_arsize = '0; assign m_axi2_arburst = '0;
-        assign m_axi2_arcache = '0; assign m_axi2_arprot = '0; assign m_axi2_arvalid = 1'b0; assign m_axi2_rready = 1'b0;
+        assign m_axi2_arcache = '0; assign m_axi2_arvalid = 1'b0; assign m_axi2_rready = 1'b0;
     end else begin : g_rch2
         assign m_axi_araddr = la_araddr[0]; assign m_axi_arlen = la_arlen[0]; assign m_axi_arvalid = la_arvalid[0];
         assign la_arready[0] = m_axi_arready; assign la_rvalid[0] = m_axi_rvalid;
         assign m_axi2_araddr = la_araddr[1]; assign m_axi2_arlen = la_arlen[1]; assign m_axi2_arvalid = la_arvalid[1];
         assign la_arready[1] = m_axi2_arready; assign la_rvalid[1] = m_axi2_rvalid;
-        assign m_axi2_arsize = lb_arsize; assign m_axi2_arburst = lb_arburst; assign m_axi2_arcache = lb_arcache; assign m_axi2_arprot = lb_arprot;
+        assign m_axi2_arsize = lb_arsize; assign m_axi2_arburst = lb_arburst; assign m_axi2_arcache = lb_arcache;
         assign m_axi2_rready = lb_rready;
         assign lb_rdata = m_axi2_rdata; assign lb_rresp = m_axi2_rresp; assign lb_rlast = m_axi2_rlast;
     end
@@ -778,7 +776,7 @@ module recon_top
         .start(lb_start), .start_slot(lb_start_slot), .done(lb_done), .done_slot(lb_done_slot), .pend(lb_pend), .v_hold(lb_v_hold), .v_active(lb_v_active), .err(lb_err),
         .mc_pf(lb_mc_pf), .rf_pf(),
         .w_we(fb4c_we), .w_plane(fb4c_plane), .w_x(fb4c_x), .w_y(fb4c_y), .w_data(fb4c_wdata), .w_be(fb4c_be), .wb_we(fb4d_we), .wb_x(fb4d_x), .wb_data(fb4d_wdata),
-        .m_axi_araddr(la_araddr[1]), .m_axi_arlen(la_arlen[1]), .m_axi_arsize(lb_arsize), .m_axi_arburst(lb_arburst), .m_axi_arcache(lb_arcache), .m_axi_arprot(lb_arprot),
+        .m_axi_araddr(la_araddr[1]), .m_axi_arlen(la_arlen[1]), .m_axi_arsize(lb_arsize), .m_axi_arburst(lb_arburst), .m_axi_arcache(lb_arcache),
         .m_axi_arvalid(la_arvalid[1]), .m_axi_arready(la_arready[1]), .m_axi_rdata(lb_rdata), .m_axi_rresp(lb_rresp), .m_axi_rlast(lb_rlast), .m_axi_rvalid(la_rvalid[1]), .m_axi_rready(lb_rready));
     logic rf_pw_we, ff_pw_we, rf_pw_list; logic [6:0] rf_pw_row, ff_pw_row; logic [4:0] rf_pw_w4, ff_pw_w4; logic [16*PW-1:0] ff_pw_dq;
     logic [$bits(pw_n)-1:0] ff_pw_n;
@@ -794,7 +792,7 @@ module recon_top
         .req_stride(rf_stride), .req_lastx(rf_lastx), .req_lasty(rf_lasty), .req_x0(rf_x0), .req_y0(rf_y0),
         .req_w(rf_w), .req_h(rf_h), .req_r_lo(rf_r_lo), .req_r_hi(rf_r_hi), .req_trim_x(mc_trim[0]), .req_buf(pbuf), .req_seq(acc_cnt), .chase_v(mc_h_chase), .chase_seq(mc_h_seq),
         .buf_busy(mc_buf_busy), .done(rf_done), .err(rf_err), .perf_flags(rf_pf),
-        .m_axi_araddr(la_araddr[0]), .m_axi_arlen(la_arlen[0]), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid(la_arvalid[0]), .m_axi_arready(la_arready[0]),
+        .m_axi_araddr(la_araddr[0]), .m_axi_arlen(la_arlen[0]), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arvalid(la_arvalid[0]), .m_axi_arready(la_arready[0]),
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(la_rvalid[0]), .m_axi_rready,
         .patch_we(rf_pw_we), .patch_buf(rf_pw_buf), .patch_list(rf_pw_list), .patch_seq(rf_pw_seq), .patch_row(rf_pw_row), .patch_w4(rf_pw_w4), .patch_n(rf_pw_n), .patch_dq(rf_pw_dq));
     ibc_fetch #(.FBX(FBX), .FBY(FBY), .NW($bits(pw_n))) u_ff (.clk, .rst,
@@ -816,9 +814,9 @@ module recon_top
         assign rf_req_ready = 1'b1; assign rf_done = 1'b0; assign rf_err = 1'b0;
         assign ff_req_ready = 1'b1; assign ff_done = 1'b0; assign ff_fb_re = 1'b0; assign ff_fb_plane = 2'd0; assign ff_fb_x = '0; assign ff_fb_y = '0;
         assign m_axi_araddr = '0; assign m_axi_arlen = '0; assign m_axi_arsize = '0; assign m_axi_arburst = '0;
-        assign m_axi_arcache = '0; assign m_axi_arprot = '0; assign m_axi_arvalid = 1'b0; assign m_axi_rready = 1'b0;
+        assign m_axi_arcache = '0; assign m_axi_arvalid = 1'b0; assign m_axi_rready = 1'b0;
         assign m_axi2_araddr = '0; assign m_axi2_arlen = '0; assign m_axi2_arsize = '0; assign m_axi2_arburst = '0;
-        assign m_axi2_arcache = '0; assign m_axi2_arprot = '0; assign m_axi2_arvalid = 1'b0; assign m_axi2_rready = 1'b0;
+        assign m_axi2_arcache = '0; assign m_axi2_arvalid = 1'b0; assign m_axi2_rready = 1'b0;
         assign pw_we = 1'b0; assign pw_buf = 1'b0; assign pw_list = 1'b0; assign pw_row = '0; assign pw_w4 = '0; assign pw_n = '0; assign pw_dq = '0;
         assign lb_acc = 1'b0; assign lb_start = 1'b0; assign lb_start_slot = '0; assign lb_done = 1'b0; assign lb_done_slot = '0; assign lb_v_active = 1'b0; assign lb_err = 1'b0;
         assign lb_pend = '0; assign lb_mc_pf = '0; assign fb4c_we = 1'b0; assign fb4c_plane = '0; assign fb4c_x = '0; assign fb4c_y = '0; assign fb4c_wdata = '0; assign fb4c_be = '0;

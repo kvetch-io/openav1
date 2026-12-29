@@ -133,6 +133,7 @@ class ReadRate:
 
 
 class AxiMem:
+    PROT = "010"                                             # non-secure, unprivileged, data: dec_host's AXI_PROT
     fold_hits = 0                                            # of these, with the caches' second index
     cache_hits = 0                                           # lines the reference caches delivered and watch_cache found right
     import os as _os
@@ -212,6 +213,14 @@ class AxiMem:
     def sig(self, name):
         return getattr(self.dut, self.p + name)
 
+    def check_prot(self, ch, addr):
+        """dec_host's AxPROT on this burst: PROT on every port (AV1-32). The modules inside it have no such ports."""
+        if not hasattr(self.dut, "s_axi_awaddr"):
+            return
+        v = str(self.sig(ch + "prot").value)
+        if v != self.PROT:
+            self.errors.append(f"{self.p}{ch}prot {v} at 0x{addr:x}, not {self.PROT}")
+
     async def held(self, ch):
         """TS_AXI_HOLD: the pause of channel ch, if this one is held."""
         if ch in self.hold and self.hrng.random() < self.hold[ch][0]:
@@ -272,6 +281,7 @@ class AxiMem:
                     length = int(s("awlen").value) + 1
                     size = int(s("awsize").value)
                     burst = int(s("awburst").value)
+                    self.check_prot("aw", addr)
                     break
                 await RisingEdge(self.clk)
             await RisingEdge(self.clk)
@@ -378,6 +388,7 @@ class AxiMem:
                         length = int(s("arlen").value) + 1
                         size = int(s("arsize").value)
                         burst = int(s("arburst").value)
+                        self.check_prot("ar", addr)
                         break
                     await RisingEdge(self.clk)
                 await RisingEdge(self.clk)

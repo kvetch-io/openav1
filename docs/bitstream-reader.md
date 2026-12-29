@@ -69,11 +69,11 @@ sideband, the CDF and segment areas, the motion field sources. Software that is 
 open memory. For DRM:
 
 1. The chip's memory firewall must bind **all** our ports, writes above all. That is outside the decoder, and it makes the window here a second lock.
-2. **`ARPROT` and `AWPROT` are constants, `3'b000`** (`dec_top.sv:306`, `ref_fetch.sv:253`, `dec_host.sv:472`, `:479`). In AXI bit 1 = 0 means a *secure* access. On a chip
-   with TrustZone the decoder would present itself as trusted always. It needs an input or a locked register for this bit. Found by reading.
+2. `ARPROT` and `AWPROT` say non-secure on every port since AV1-32 (`dec_host`'s parameter `AXI_PROT`; [datasheet.md](datasheet.md), "Secure and
+   non-secure accesses"). A decoder that is to work on protected memory at times needs an input or a locked register for bit 1 in place of the parameter.
 3. Read-back of adapted CDF rows through registers (0x02C bit 31) and the performance counters say something about the content; they need a switch that can be fused off, as FUTURE.md asks for pixels.
 
-I would make 2 and 3 a ticket of their own.
+I would make 3 a ticket of its own.
 
 ## 4. A tile that needs more bytes than it has
 
@@ -150,5 +150,5 @@ K60-121 has the reader's own bench (random memory timing, bus errors, resets, 37
 ## Decisions wanted
 
 1. Window and padding count as one change on top of K60-121: yes or no?
-2. `PROT` and the read-back switch as a ticket of their own?
+2. The read-back switch as a ticket of its own?
 3. The table in DRAM: wait for the measured pause between tile rows?

@@ -147,6 +147,7 @@ module dec_host
     parameter int CQ_DEPTH = 16384,          // per tile engine: coefficient store entries (dec_top CQ_DEPTH)
     parameter int EVQ_DEPTH = 4096,          // per tile engine: deep store events (dec_top EVQ_DEPTH)
     parameter int BRQ_DEPTH = 512,           // per tile engine: deep store block records (dec_top BRQ_DEPTH)
+    parameter logic [2:0] AXI_PROT = 3'b010, // AxPROT of all five address channels: [0] privileged, [1] non-secure, [2] instruction
     parameter int NBQ = 4                    // block records the reconstruction stage holds (dec_top NBQ, K60-208)
 ) (
     input  logic        clk,
@@ -452,11 +453,11 @@ module dec_host
         .sp_we(1'b0), .sp_wrow('0), .sp_wwc('0), .sp_wdata('0),
         .ref_slot(CP ? '0 : ref_slot_r), .ref_planes(CP ? '0 : ref_planes), .ref_dims(CP ? '0 : ref_dims), .ref_scales(CP ? '0 : ref_scales), .ref_fmt16(!CP && ref_cfg_r[0]), .ref_pk10(!CP && ref_cfg_r[1]),
         .cur_planes(CP ? '0 : cur_planes), .cur_fmt16(!CP && fmt16), .cur_pk10(!CP && pk10),
-        .m_axi_araddr(ls_araddr), .m_axi_arlen(ls_arlen), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arprot, .m_axi_arvalid(ls_arvalid), .m_axi_arready(ls_arready),
+        .m_axi_araddr(ls_araddr), .m_axi_arlen(ls_arlen), .m_axi_arsize, .m_axi_arburst, .m_axi_arcache, .m_axi_arvalid(ls_arvalid), .m_axi_arready(ls_arready),
         .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(ls_rvalid), .m_axi_rready(),
-        .m_rf_axi_araddr(d_rf_araddr), .m_rf_axi_arlen(d_rf_arlen), .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arprot, .m_rf_axi_arvalid(d_rf_arvalid), .m_rf_axi_arready(d_rf_arready),
+        .m_rf_axi_araddr(d_rf_araddr), .m_rf_axi_arlen(d_rf_arlen), .m_rf_axi_arsize, .m_rf_axi_arburst, .m_rf_axi_arcache, .m_rf_axi_arvalid(d_rf_arvalid), .m_rf_axi_arready(d_rf_arready),
         .m_rf_axi_rdata(d_rf_rdata), .m_rf_axi_rresp(d_rf_rresp), .m_rf_axi_rlast(d_rf_rlast), .m_rf_axi_rvalid(d_rf_rvalid), .m_rf_axi_rready(d_rf_rready),
-        .m_rf2_axi_araddr(d_rf2_araddr), .m_rf2_axi_arlen(d_rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arprot, .m_rf2_axi_arvalid(d_rf2_arvalid), .m_rf2_axi_arready(d_rf2_arready),
+        .m_rf2_axi_araddr(d_rf2_araddr), .m_rf2_axi_arlen(d_rf2_arlen), .m_rf2_axi_arsize, .m_rf2_axi_arburst, .m_rf2_axi_arcache, .m_rf2_axi_arvalid(d_rf2_arvalid), .m_rf2_axi_arready(d_rf2_arready),
         .m_rf2_axi_rdata(d_rf2_rdata), .m_rf2_axi_rresp(d_rf2_rresp), .m_rf2_axi_rlast(d_rf2_rlast), .m_rf2_axi_rvalid(d_rf2_rvalid), .m_rf2_axi_rready(d_rf2_rready),
         .tile_start(go_tile), .eng_mask(CP ? '0 : eng_mask_r), .col_start(CP ? '0 : col_start_r), .col_end(CP ? '0 : col_end_r), .lane_order(CP ? '0 : lane_order), .tile_busy, .tile_done(row_done), .tile_done_lvl, .err(dec_err), .err_pad(dec_pad), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(go_frame), .n_tile_cols(CP ? '0 : ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
@@ -542,14 +543,14 @@ module dec_host
     assign m_rf_axi_awsize  = 3'b110;                        // 64 bytes
     assign m_rf_axi_awburst = 2'b01;                         // INCR
     assign m_rf_axi_awcache = 4'b0011;                       // normal, non-cacheable, bufferable
-    assign m_rf_axi_awprot  = 3'b000;
+    // every access of every port: one constant, and no other module has the signal (docs/datasheet.md, "Secure and non-secure accesses")
+    assign m_axi_arprot = AXI_PROT; assign m_axi_awprot = AXI_PROT; assign m_rf_axi_arprot = AXI_PROT; assign m_rf_axi_awprot = AXI_PROT; assign m_rf2_axi_arprot = AXI_PROT;
     // the 64-bit master's write channel: the frame-state sideband and the CDF save alone
     assign m_axi_awaddr  = fs_addr;
     assign m_axi_awlen   = 8'(fs_len - 5'd1);
     assign m_axi_awsize  = 3'b011;                           // 8 bytes
     assign m_axi_awburst = 2'b01;                            // INCR
     assign m_axi_awcache = 4'b0011;                          // normal, non-cacheable, bufferable
-    assign m_axi_awprot  = 3'b000;
     assign m_axi_awvalid = fs_awvalid;
     assign m_axi_wdata   = sv_busy ? sv_beat : fs_rd_data;
     assign m_axi_wstrb   = 8'hFF;
