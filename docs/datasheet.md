@@ -156,6 +156,7 @@ register (the soft reset): the same for the decoder, but not for the engines tha
 | Before the first edge | **every output is undefined**, the AXI valids too, from power-on until the first rising edge with `aresetn` low. The bus must ignore the decoder until then. After that one edge every `valid` and `ready` is known, and stays so when the reset ends with the bus idle (300 clocks simulated) |
 | `aresetn` later, in the middle of a frame | the bus must be quiet or be reset with the decoder: `aresetn` also clears the count of reads still owed, so an old answer would be taken for a new one |
 | CTRL bit 0, at any time | the bus needs nothing: an address on offer stays until it is taken, a write burst on the channel gets its beats, answers to old reads are thrown away, and no new address goes out on a port before its last old answer (`rtl/axi_rd_guard.sv`, `docs/damaged-streams.md`) |
+| How long CTRL bit 0 | 16 clocks as well: the same pipelines empty themselves |
 | The host after CTRL bit 0 | before it sets up the next frame it waits for the picture flush (DMA_STATUS bit 3 = 0) and the frame-state writer (FS_STATUS bit 0 = 0); before it writes the tile buffer again, for STATUS bit 5 = 0. `HostDecoder.reset` (`tb/host_regs.py`) does all three |
 
 **What stays random after the reset.** Data registers and memories have no reset. In the netlist of 0fa8791, 263,512 of 300,256 flip-flops, and all
