@@ -398,6 +398,8 @@ run dec_host_gen_pk10  TS_NEED=bd8:1,bd10:1,restored:2,cdef:6,palette:10 PK10=1 
 # the options of one image together (batch 7, 2026-12-03): packed 10-bit, a read channel per fetcher and the unrolled
 # transform were each proven alone on their branches; this is the first run of all three in one decoder
 run dec_host_inter_bd10_pk10_rch2_unroll TS_NEED=bd10:11,inter:9,obmc:9,compound:31,wedge:8,diffwtd:4,distance:7 PK10=1 RCH2=1 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf,$ARGON/test1493.obu" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_strip FL_STRIP=128 TS_NEED=bd10:11,inter:9,obmc:9,compound:31,wedge:8,diffwtd:4,distance:7 PK10=1 RCH2=1 ITX_UNROLL=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf,$ARGON/test1493.obu" python tb/runner.py dec_host test_dec_host_inter   # strips of 128 columns: up to 8 edges a line in small pictures, packed 10-bit (K60-266)
+run dec_host_strip_quit FL_STRIP=128 QUIT_STEP=5 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 python tb/runner.py dec_host test_dec_host_quit   # a soft reset at the phases of a flush with several strips
 run dec_host_inter_pk10 TS_NEED=inter:8,obmc:35,restored:15 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # git's list, not the directory's: a stream that is gone from the disk is a missing input, not a shorter corpus
 # (big_sb128_tiles has two tile columns: dec_host_tilecols; c420_12bit is refused: dec_host_bad_12bit)
