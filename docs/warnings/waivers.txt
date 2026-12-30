@@ -204,7 +204,7 @@ decoder  Synth 8-3936  'dq_c[ij][23]_reg' and it is trimmed from '7' to '5' bits
 decoder  Synth 8-3936  '(ob_(a|a2|a3|b)|mb_[ab])_[xy]_reg' and it is trimmed from '15' to '12' bits.*rtl/recon_top\.sv   # 4096 x 4096
 decoder  Synth 8-3936  'nb_[al]y_reg' and it is trimmed from '8' to '4' bits.*rtl/recon_top\.sv   # the low four bits of two modes: enough for the smooth test
 decoder  Synth 8-3936  'bq_reg\[\d\]\[ymode\]' and it is trimmed from '5' to '4' bits.*rtl/recon_top\.sv   # the transform stage reads intra modes only
-decoder  Synth 8-3936  'bq_reg\[\d\]\[sh\]' and it is trimmed from '408' to '240' bits.*rtl/recon_top\.sv   # the part of the shared fields that holds the palette
+decoder  Synth 8-3936  'bq_reg\[\d\]\[sh\]' and it is trimmed from '(408|462)' to '240' bits.*rtl/recon_top\.sv   # the part of the shared fields that holds the palette
 decoder  Synth 8-3936  'b_reg\[mv1?_(row|col)\]' and it is trimmed from '18' to '16' bits.*rtl/recon_top\.sv   # a vector is a 16-bit value
 decoder  Synth 8-3936  'w_x0_reg' and it is trimmed from '15' to '4' bits.*rtl/sr_stream\.sv   # the position in the window
 decoder  Synth 8-3936  'wq_reg\[\d\]' and it is trimmed from '80' to '(40|70)' bits.*rtl/sr_stream\.sv   # the filter window ends before
@@ -273,3 +273,16 @@ decoder  Synth 8-4767  RAM 'TL_in_reg' in registers.*rtl/ipred\.sv   # two entri
 vendor   TIMING-16     sys_xdma_0_pcie4_ip.*/CORECLK .*udma_wrapper/dma_top/dma_pcie_req/dma_pcie_rq/   # inside AMD's XDMA; printed with values from before the final routing: the four named paths timed in the routed design have +2.707 to +2.933 ns, the clock pair +0.206 (report_timing, 2026-12-28)
 decoder  Synth 8-3936  'o_reg\[th\]' and it is trimmed from '7' to '6' bits.*rtl/recon_top\.sv   # read once, in res_row = 6'(th - 1 - dir_y): modulo 64 the top bit has no effect (64 -> 0 -> row 63)
 decoder  Synth 8-3917  ^design mc_filt__GBM0 has port O232\[[015679]\] driven by constant 0$   # u250-b36-f325a4e: a net Vivado names at its own partition border, NOT identified in the source (mc_filt.sv unchanged since batch 35). Accepted on evidence: gate b36 8 of 8 replays without a mismatch, card 165 of 165 clips bit-exact; README.md, 2026-12-29
+# ---- batch 37's image u250-b37-df569ef (README, "Batch 37's image"): mc_filt's narrower multipliers (K60-292), the per-superblock mi_store (K60-266 F1), lf_filt without 12 bit
+decoder  Synth 8-3936  'vp_reg\[\d\]\[\d\]\[[0-7]\]' and it is trimmed from '(9|25|48)' to '(8|17|18)' bits.*rtl/mc_filt\.sv   # products of the vertical filter in DSP registers: a tap has 3 to 9 bits by its place (tap_n; every tap proven in its range from the tables, tools/equiv_width.py mc_filt_taps), so the upper bits are sign copies. How Vivado splits a product over its registers is not identified bit by bit: rests on mc_filt's netlist replays and the card
+decoder  Synth 8-6014  ^Unused sequential element vp_reg\[\d\]\[\d\]\[[01256]\] was removed.*rtl/mc_filt\.sv   # the same products: the register went into the DSP; same evidence
+decoder  Synth 8-3936  'hp_reg\[\d\]\[\d\]\[\d\]' and it is trimmed from '19' to '18' bits.*rtl/mc_filt\.sv   # horizontal product, sample x tap: upper bits are sign copies with the narrower taps
+decoder  Synth 8-3936  '(qty|vty)_reg\[0\]' and it is trimmed from '9' to '4' bits.*rtl/mc_filt\.sv   # tap 0 of an unscaled vertical pass: -4 .. 0; tap 7 can be 128 and keeps its bits
+decoder  Synth 8-3936  '[bt]_[rc]_reg' and it is trimmed from '13' to '[45]' bits.*rtl/mi_store\.sv   # the store holds superblocks by place (slot): only the position inside one is used, 32 luma or 16 chroma units
+decoder  Synth 8-7129  ^Port (blk_r|blk_c|tx_row|tx_col|rd_row|rd_col|txr_row|txr_col)\[([5-9]|1[0-2])\] in module mi_store   # the same: the bits above the position in the superblock
+decoder  Synth 8-7129  ^Port (tx_row|tx_col|txr_row|txr_col)\[4\] in module mi_store(__parameterized0)? is   # a chroma store's transform units: 16 a superblock and side
+decoder  Synth 8-7129  ^Port (rd_row|rd_col)\[0\] in module mi_store(__parameterized0)? is   # a chroma store is read at the luma position halved
+decoder  Synth 8-7129  ^Port cd_slot\[\d+\] in module mi_store(__parameterized0)? is   # the chroma stores have no CDEF index
+decoder  Synth 8-7129  ^Port bit_depth\[[023]\] in module lf_filt   # 8 or 10 only: bit 1 tells them apart
+decoder  Synth 8-6014  ^Unused sequential element cdef_on_reg was removed.*rtl/fc_plane\.sv   # read by the plane that holds cdef_info only
+decoder  Synth 8-12182 ^Small sized RAM ".*lf_info_reg ?" will be implemented using URAM   # ram_style = "ultra" is wanted: the card has UltraRAM to spare

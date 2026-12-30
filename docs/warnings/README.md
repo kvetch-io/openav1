@@ -354,6 +354,20 @@ Lint of the image and of the defaults against batch 34's records, and of the mer
 
 With `REG_COPIES=1` (by hand) 20 more: the ports of `dec_top` that `dec_host` ties, and the fields a copy leaves out. `reg_read_prove` checks the same on the elaborated design.
 
+## Batch 37's image (u250-b37-df569ef, 2026-12-29)
+
+519 warnings were open in the decoder, none in the shell and AMD's IP. Each kind was read against the source; ten lines were added to `waivers.txt`, one of the old ones takes a new width.
+
+| what | how many | why it is no fault |
+|---|---:|---|
+| `mc_filt`: product registers `vp`, `hp`, tap registers `qty[0]`, `vty[0]` trimmed or moved into DSP blocks | 386 | the multipliers take a tap only as wide as its place needs (K60-292); every tap is proven in its range from the tables (`tools/equiv_width.py`, `mc_filt_taps`) |
+| `mi_store`: upper bits of rows and columns, `cd_slot` in the chroma stores | 108 | the store holds superblocks by place (K60-266): only the position inside one is used, and the CDEF index is luma's |
+| `recon_top`: the block queue's shared field, 240 of 462 bits kept | 4 | the transform stage reads only the palettes from it, 3 x 8 colours of 10 bits |
+| `lf_filt`: `bit_depth` bits 0, 2, 3 | 12 | 8 and 10 bits differ in bit 1 |
+| `lf_info` in UltraRAM although small; `cdef_on` in the planes that do not read it | 9 | wanted on the card; no reader |
+
+**Not identified:** how Vivado splits the products `vp` over its DSP registers, bit by bit. That rests on evidence: gate b37, 8 of 8 replays without a mismatch, and the bit-exact card runs.
+
 ## Batch 36's image (u250-b36-f325a4e, 2026-12-29)
 
 Seven warnings were open, all Synth 8-3917 (a port driven by a constant). `blk_ctx` `t_w4[5]`: a transform's width in 4-sample units is at most 16, so
