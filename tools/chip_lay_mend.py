@@ -111,16 +111,16 @@ def mend(marks, gates, nets, old=()):
 
 def sizes(limits, master, cells):
     """the next size for every output over its capacitance"""
-    out = []; kind = None
+    out = []; kind = None; full = {i.replace('\\', ''): i for i in master}         # OpenSTA writes the names without the DEF's backslashes
     for l in limits.split('\n'):
         if re.match(r'(max|min) \w+', l): kind = l.strip()
         m = re.match(r'(\S+)/(\w+)\s+[\d.]+\s+[\d.]+\s+-[\d.]+ \(VIOLATED\)', l)
         if not m:
             if 'VIOLATED' in l: raise SystemExit(f'chip_lay_mend: limits.txt: not understood: {l}')
             continue
-        c = re.fullmatch(r'(\w+_X)(\d+)', master.get(m[1], '')); n = c and c[1] + str(2 * int(c[2]))
-        if kind != 'max capacitance' or n not in cells: raise SystemExit(f'chip_lay_mend: {kind} at {m[1]}/{m[2]} ({master.get(m[1])}): no repair known')
-        out.append(('size', m[1], n))
+        i = full.get(m[1].replace('\\', '')); c = re.fullmatch(r'(\w+_X)(\d+)', master.get(i, '')); n = c and c[1] + str(2 * int(c[2]))
+        if kind != 'max capacitance' or n not in cells: raise SystemExit(f'chip_lay_mend: {kind} at {m[1]}/{m[2]} ({master.get(i)}): no repair known')
+        out.append(('size', i, n))
     return sorted(set(out))
 
 def main():

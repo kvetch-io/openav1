@@ -44,7 +44,7 @@ assert run(item('METAL4_ANTENNA', 'polygon: (14.93,14.93;14.93,15.07;15.07,15.07
 assert 'no repair known' in refused(item('METAL3.2', 'edge-pair: (1,1;1,2)|(2,2;2,1)'))
 assert 'no net found' in refused(item('METAL3_ANTENNA', 'polygon: (40,40;40,40.07;50,40.07;50,40)', .02))
 LIM = 'max slew\n\nmax capacitance\n\nPin   Limit  Cap  Slack\n----\n%s/Z   60.65   74.80  -14.15 (VIOLATED)\n'
-assert M.sizes(LIM % r'a\/g', {r'a\/g': 'BUF_X1'}, {'BUF_X1', 'BUF_X2'}) == [('size', r'a\/g', 'BUF_X2')]
+assert M.sizes(LIM % 'a/g', {r'a\/g': 'BUF_X1'}, {'BUF_X1', 'BUF_X2'}) == [('size', r'a\/g', 'BUF_X2')]
 assert M.sizes('max capacitance\n\n', {}, set()) == []
 for lim, m in ((LIM % 'b', {'b': 'BUF_X32'}), (LIM.replace('max capacitance', 'max fanout') % 'b', {'b': 'BUF_X1'})):
     try: M.sizes(lim, m, {'BUF_X1', 'BUF_X2'})
