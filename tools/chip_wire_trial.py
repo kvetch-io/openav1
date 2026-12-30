@@ -29,7 +29,7 @@ import chip_wire  # noqa: E402
 GRID, SLEW, SHORT = 50.0, 0.25, 400
 TILE, GAP = 226.0, 24.0
 CAP = {'BUF_X4': 242, 'BUF_X8': 484, 'BUF_X16': 968, 'BUF_X32': 1937}
-BIG = {'BUF_X16', 'BUF_X8', 'BUF_X32'}
+SHARE = 12                                                    # repeaters (and ends in a field of memories) at one place: more, and the router finds no tracks between them
 
 
 def rows(p):
@@ -109,19 +109,22 @@ def plan(floor, state, cut, sel, out):
 
     def outside(p):                                           # a cell just outside the edge the pin is on
         x, y, k = p; return {'L': (x - 6, y), 'R': (x + 6, y), 'B': (x, y - 4), 'T': (x, y + 4), 'A': (x, y)}[k]
+    used, ends = collections.Counter(), collections.Counter()
+
     def end(n, q, other, far):                                     # where the wire of net n ends in part q
         if q not in opens or not far:
             return outside(at[n][q])
-        ox, oy = at[n][other][:2]; x, y = max(tiles[q], key=lambda t: abs(t[0] - ox) + abs(t[1] - oy)); return x + TILE / 2, y - 4 if y > oy else y + TILE + 4
+        ox, oy = at[n][other][:2]; x, y = sorted(tiles[q], key=lambda t: -abs(t[0] - ox) - abs(t[1] - oy))[ends[q] // SHARE]; ends[q] += 1; return x + TILE / 2, y - 4 if y > oy else y + TILE + 4
     for cr, a, b, rx, *far in [l for l in rows(sel) if not l[0].startswith('open')]:
         mine = [n for n, e in nets.items() if e[0] == a and b in e[1:] and re.fullmatch(rx, name[n])]
         if not mine:
             raise SystemExit(f'{cr}: no signal of {a} to {b} matches {rx}')
-        for n in mine:
-            p, q = end(n, a, b, far), end(n, b, a, far); key = tuple(round(z / GRID) for z in p + q)
+        many = collections.Counter(); ends.clear()
+        for n in sorted(mine, key=lambda n: at[n][a]):
+            p, q = end(n, a, b, far), end(n, b, a, far); key = tuple(round(z / GRID) for z in p + q); many[key] += 1; key += (cr, many[key] // SHARE)
             if key not in memo:
-                memo[key] = way(p, q, legal, st)
-            rep, ns = memo[key]; k = f'{cr}__{n}'
+                memo[key] = way(p, q, [x for x in legal if used[x] < SHARE], st)
+            rep, ns = memo[key]; used.update(rep); k = f'{cr}__{n}'
             pts = [p] + rep + [q]; um = sum(abs(s[0] - t[0]) + abs(s[1] - t[1]) for s, t in zip(pts, pts[1:]))
             v.append(f'  DFF_X1 {k}__from (.CK(clk), .D({k}_t), .Q({k}_0), .QN({k}_t));'); put.append((f'{k}__from', *p)); wires += [f'{k}_t', f'{k}_0']
             for i, s in enumerate(pts[:-1]):

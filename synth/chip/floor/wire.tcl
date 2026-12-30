@@ -36,10 +36,10 @@ set_global_routing_layer_adjustment metal7-metal8 0.2
 [$b findNet clk] setSpecial
 # nor the few um from the launching register to the first buffer: not measured, and they would take metal7 from the wires
 foreach n [$b getNets] { if {[regexp {__n\d+_(t|0)$} [$n getName]]} { $n setSpecial } }
-global_route -verbose -congestion_iterations 8 -allow_congestion -congestion_report_file /w/congestion.rpt
+global_route -verbose -congestion_iterations 3 -allow_congestion -congestion_report_file /w/congestion.rpt
 puts "WIRE global route done after [expr {[clock seconds] - $t0}] s"
 write_db /w/grt.odb
-detailed_route -output_drc /w/drc.rpt -output_maze /w/maze.log -verbose 1
+detailed_route -output_drc /w/drc.rpt -output_maze /w/maze.log -verbose 1 -drc_report_iter_step 3
 set f [open /w/drc.rpt]; puts "WIRE detailed route: [regexp -all {violation type} [read $f]] violations, after [expr {[clock seconds] - $t0}] s"; close $f
 write_db /w/drt.odb
 define_process_corner -ext_model_index 0 X

@@ -15,6 +15,7 @@ And from ends_routed_hold.txt, the ends whose data comes too early by the extrac
 Anything else, or a mark whose net is not found, ends with an error: nothing is left out silently."""
 import math, os, re, sys
 
+PLACE = {}            # lower left corners of the instances, um
 WIDTH = {1: .07, 2: .07, 3: .07, 4: .14, 5: .14, 6: .14}
 
 def pins(text):
@@ -37,6 +38,8 @@ def wires(path):
         elif part == 'c':
             m = re.match(r'\s*- (\S+) (\S+)', l)
             if m: master[m[1]] = m[2]
+            m = m and re.search(r'(?:PLACED|FIXED) \( (\S+) (\S+) \)', l)
+            if m: PLACE[re.match(r'\s*- (\S+)', l)[1]] = (int(m[1]) / unit, int(m[2]) / unit)
         elif part == 'n':
             buf.append(l)
             if l.rstrip().endswith(';'): yield net(' '.join(buf), unit); buf = []
@@ -106,6 +109,8 @@ def mend(marks, gates, nets, old=()):
                 g = [(i, p) for i, p in ends if i != 'PIN' and abs(gates.get((master[i], p), -1) - a[3]) < 1e-6]
                 if not g:       # several gates together: the smallest of them
                     q = [(gates[master[i], p], i, p) for i, p in ends if i != 'PIN' and (master[i], p) in gates]; g = [min(q)[1:]] if q else []
+                if len(g) > 1:  # equal gates on one net (a clock's trunk has 16): the one nearest to the mark, not a diode at each
+                    g = [min(g, key=lambda q: abs(PLACE.get(q[0], (0, 0))[0] - a[1]) + abs(PLACE.get(q[0], (0, 0))[1] - a[2]))]
                 for i, p in g: out.add(('diode', name, i, p)); found.add(a)
     lost = [c for c in list(corner) + ant if c not in found]
     if lost: raise SystemExit(f'chip_lay_mend: no net found for {len(lost)} marks: {lost[:4]}')

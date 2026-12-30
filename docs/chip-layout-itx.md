@@ -217,12 +217,13 @@ Each finished block's `.tcl` holds the settings its finished run used; `calls.tx
 | block | finished run | again |
 |---|---:|---:|
 | `itx2d` | 263,367 | 263,367 |
+| `ipred` | 143,739 | 143,739 |
 | `cdef_dir` | 109,390 | 109,390 |
 | `blk_syntax` | 79,201 | 79,201 |
 | `sr_stream` | 28,355 | 28,355 |
 | `msac` | 16,372 | 16,372 |
 
-Routing was not repeated.
+Routing was not repeated. `ipred` was placed before the rule that keeps pins off the memories at the edge, so it has pins there (`pins_clear 0` in its `.tcl`); it routed all the same. With the rule it comes to 143,707 cells and +0.340 ns after the clock tree instead of +0.366.
 
 ## The chain
 

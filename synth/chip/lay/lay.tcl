@@ -5,7 +5,7 @@
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # the block's settings and what they are when it says nothing. cap_margin: % the repair keeps free of a cell's largest load, because an estimate by length misses a single net
 # (itx2d: 1,516 outputs over their limit after extraction, half of them by 9 % or less; the estimate with the measured capacitances shows 918 of them)
-array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 out_min_of {} unread {} drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
+array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 out_min_of {} unread {} drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pins_clear 1 pin_span * pitch 40 tie {}}
 proc place_macros {} {}
 # memories in columns at the edges, their pins turned to the logic between: the largest first, each onto the lower of the columns. where: left, right
 proc columns {where} {
@@ -198,7 +198,7 @@ if {$stage eq "plan"} {
         close $f; puts "LAY pins taken from $L(pins_from): $k"
     } else {
         # pins on any side: not where a memory stands at the edge. Its metal5 and 6 are the chip's, a pin there has no way in (mc_filt: 28,000 of 29,290 wires over the tracks were these pins')
-        set no {}; if {$L(pins) eq "any" && $L(over_macros)} { lassign $L(die) W H; foreach i [memories] {
+        set no {}; if {$L(pins) eq "any" && $L(over_macros) && $L(pins_clear)} { lassign $L(die) W H; foreach i [memories] {
             set b [$i getBBox]; lassign [lmap v [list [$b xMin] [$b yMin] [$b xMax] [$b yMax]] { ord::dbu_to_microns $v }] x0 y0 x1 y1
             foreach {side near lo hi} [list left [expr {$x0 < 15}] $y0 $y1 right [expr {$x1 > $W - 15}] $y0 $y1 bottom [expr {$y0 < 15}] $x0 $x1 top [expr {$y1 > $H - 15}] $x0 $x1] {
                 if {$near} { lappend no -exclude $side:[format %.2f [expr {max(0, $lo - 3)}]]-[format %.2f [expr {min($hi + 3, $side in {left right} ? $H : $W)}]] }
@@ -355,7 +355,7 @@ if {$stage eq "plan"} {
     }
     foreach n $touched { guides_near $n }                        ;# the new nets have no guides, and the old ones end elsewhere now
     global_connect; check_placement -verbose
-    if {$k} { detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 }
+    if {$k} { detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 -drc_report_iter_step 1 }
     puts "LAY mend: antennas after $k diodes and sizes: [check_antennas -report_file $out/antennas.rpt] nets over the limit"
     save drt
 } elseif {$stage eq "wires"} {       ;# the finished netlist timed with every model of its wires we use, so that only the wires differ: wires.txt
