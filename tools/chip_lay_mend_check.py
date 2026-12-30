@@ -50,4 +50,5 @@ for lim, m in ((LIM % 'b', {'b': 'BUF_X32'}), (LIM.replace('max capacitance', 'm
     try: M.sizes(lim, m, {'BUF_X1', 'BUF_X2'})
     except SystemExit as e: assert 'no repair known' in str(e)
     else: raise AssertionError('not refused')
+assert M.delays('-0.003 _1_/W0_D[13]\n-0.028 q[2]\n-0.039 a/b/D\n0.01 x\n') == [('delay', '_1_/W0_D[13]', '1'), ('delay', 'q[2]', '2'), ('delay', 'a/b/D', '3')]
 print('chip_lay_mend: ok')

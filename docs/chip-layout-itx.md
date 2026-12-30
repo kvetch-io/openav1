@@ -5,6 +5,8 @@ logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corne
 
 **Finished means all of:** 0 marks of the second rule checker (KLayout), setup and hold met on extracted wires with the real clock tree, no output over its maximum capacitance, and the final netlist shown to be the same logic.
 
+**Hold met inside the block; between blocks it is shown at the top.** A block's outputs are held for a reader that needs no hold time; a memory needs some ([below](#hold-between-blocks-to-be-shown-at-the-top)).
+
 **State, 2026-12-30.** Finished at 3.03 ns: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, and `mf_project`, the small one the chain was proven on. `itx2d` has the least to spare: +0.109 ns.
 `mc_filt` is in detailed routing.
 
@@ -151,10 +153,91 @@ wires to extracted ones; 1.32 times 2.138 is 2.82 ns, within 3.03. The long wire
 - **Memories** (`tools/chip_lay_macros.py`): outline from the area model of `synth/chip/sram_lib.py`, the one behind area and timing, rounded up to rows and tracks. Signal pins on one long side,
   on metal3; metal1 to metal4 blocked inside. Supplies on metal4. The macro has no contents: nothing inside it is checked.
 - **Metal**: a block uses metal1 to metal6; metal7 and up are the top level's. Metal5 and 6 over a block's memories are the top's too (`over_macros 1`), except in `blk_syntax`, which is itself a part of a larger block.
+- **A memory's hold time, 0.05 ns**: a value put in by hand, on every input. Setup and access time come from the area and timing model, this one from nowhere. The real process' memory compiler replaces it. The skew of 0.10 ns between blocks is assumed as well, until the chip has a clock tree.
 - **Clock**: ideal at the block's pin, no uncertainty, no variation between cells. One corner.
 - **Antennas**: 300:1 in each metal, no limit once a diffusion is connected, FreePDK45's rule. Nangate45's files carry no antenna data, so OpenROAD's own "0 violations" was empty. Gate and
   diffusion areas come from the cells' drawings; 0.1 um2 for the diode cell, 0.052 and 0.13 um2 for a memory's pins are assumed.
 - **Not checked**: the transistor layers' rules (the cells are the library's), voltage drop, other corners, crosstalk.
+
+## Hold between blocks, to be shown at the top
+
+A block's outputs are held to the clock's edge at the mean arrival of its own tree: the reader has the same clock, no hold time and nothing in front of its register. Where that fails and the reader is known, the block's `.tcl` names
+what the reader really adds (`out_min_of`), and pins nobody reads (`unread`). Skew between two blocks, 0.10 ns assumed, is in neither; the wire between them helps and is not counted. These ends therefore wait for the top:
+
+| block | pins | early by, on extracted wires | behind the pin, over the register's hold time | left at equal clock | with 0.10 ns of skew, before any wire |
+|---|---|---:|---:|---:|---:|
+| `mc_filt` | `h_buf_busy[1:0]` to the reference fetches | 0.039 | 0.058 | 0.02 | **-0.08** |
+| `mc_filt` | `h_seq[2:0]` to the luma reference fetch | 0.019 | 0.102 | 0.08 | **-0.02** |
+| the engine, flat | 24 of `rec_w` to the event stores | 0.034 | -0.050 | **-0.065** | **-0.165** |
+| the engine, flat | 20 of `tx_rec` to the event stores | 0.020 | -0.020 | **-0.038** | **-0.138** |
+
+The engine's readers are memories, which want their inputs held for 0.05 ns (assumed in the memories' models). **"No hold time" is therefore too kind for any output that ends in a memory.** Which outputs of the finished blocks do (`bin/chip_hold_out.sh`, netlist of e73c0fad, before the last changes of the RTL; no wires; one of the four engines, the others are copies):
+
+| block | output signals | with less than nothing in front of the reader | of them into a memory | the worst, ns | where |
+|---|---:|---:|---:|---:|---|
+| `blk_syntax` | 1,479 | 923 | 248 | -0.050 | addresses of the motion field, vector and saved-context memories |
+| `sr_stream`, first of each plane | 101, 102, 102 | 3, 3, 3 | 3, 3, 3 | -0.027 | |
+| `sr_stream`, second of each plane | 88, 48, 48 | 82, 44, 44 | 82, 44, 44 | -0.050 | line and tag of the strip buffer |
+| `cdef_dir` | 30 | 3 | 3 | -0.050 | `dw_info` |
+| `mc_filt`, two instances | 116, 374 | 43, 19 | 0 | -0.023 | registers right behind the pin |
+| `ipred` | 203 | 10 | 0 | -0.020 | registers right behind the pin |
+| `itx2d` | 313 | 8 | 0 | -0.021 | registers right behind the pin |
+| `msac` | 254 | 0 | 0 | +0.013 | |
+
+"In front" is the delay of the gates behind the block's pin, less what the register or memory wants its input held for. How late the pin itself is, and the wire, come on top and help: the table names candidates, not violations.
+Hold is met inside those blocks; between blocks it is shown at the top.
+
+**Rule for the top.** A signal that goes from a block's pin into a memory reaches the memory no earlier than 0.18 ns after the clock's edge: 0.10 ns of skew, 0.05 ns of hold time of the memory, 0.03 ns of margin (the margin every block is repaired with). What the pin and
+the wire do not bring, small buffers at the top do, where the distance is known; none go into the blocks for it. For a register instead of a memory: skew, the register's own hold time and the same margin.
+
+`mc_filt`'s `out_pix4_b` (40 pins, 34 of them early by up to 0.029) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires.
+
+## The reset
+
+One gate drives the reset of the whole decoder: `rst = !aresetn || ctrl[0]` in `dec_host`, no register behind it, no copy in any block. It leaves the host 0.187 ns after the clock and goes to 38 units of the cut. All but the engines need 0.93 ns or less
+of the clock and have at least +1.22 ns left on slow wires. The engines need 1.8 ns in the netlist, 2.06 ns in the layout of the engine below.
+
+| engine 0, 6.3 mm from the host, 0.10 ns of skew | slack ns |
+|---|---:|
+| slow wires around the blocks | **-0.44** |
+| metal7/8 over the blocks, wire assumed | +0.23 |
+| a register near the engine, `rst_e <= !aresetn \|\| next ctrl[0]`, slow wires | about +0.7 |
+
+These are sums of the layout's path and the plan's wire, not a timing run of both together. The register keeps every clock of `ctrl[0]`; after power-on the decoder leaves `aresetn` one clock later than the host. It is to go into the RTL (K60-289).
+**`aresetn` itself is not timed in any of these figures**: no port has an input delay. At 0 ns and without wires it has 1.26 ns left through the gate, so it has to come from a register beside the host.
+
+## A whole tile engine, laid out flat
+
+`tile_syntax` with its memories in one piece, to see what the parts leave open. **Flat, and not a finished block**: 10 KLayout marks and 3 outputs over their capacitance are left, and it was not mended.
+
+| | |
+|---|---:|
+| outline um | 2,157 x 1,523 |
+| cells | 150,271, 0.246 mm2 |
+| memories mm2 | 1.925 |
+| used beside the memories | 18.3 % |
+| longest path from register to register, extracted | 2.698 ns = 371 MHz |
+| setup ns, late ends | -0.034, 1: from `rst`, assumed at 1.0 ns |
+| hold ns, early ends | -0.034, 44: outputs `rec_w` (24) and `tx_rec` (20) |
+| same logic | yes |
+
+Four of the ten marks are one via of the power grid (`via4_5_560_40`): a strap of metal5 covers 0.04 um of a memory's supply, and the via made for it breaks its own rules. The memory has to move, or the strap.
+
+## Repeating a layout
+
+Each finished block's `.tcl` holds the settings its finished run used; `calls.txt` and `used/` in a run's folder keep each stage's whole call and its scripts. Plan, placement and clock tree were run again from the repository alone; cells after the clock tree:
+
+| block | finished run | again |
+|---|---:|---:|
+| `itx2d` | 263,367 | 263,367 |
+| `mc_filt` | 212,692 | 212,692 |
+| `ipred` | 143,739 | 143,739 |
+| `cdef_dir` | 109,390 | 109,390 |
+| `blk_syntax` | 79,201 | 79,201 |
+| `sr_stream` | 28,355 | 28,355 |
+| `msac` | 16,372 | 16,372 |
+
+Routing was not repeated. `ipred` was placed before the rule that keeps pins off the memories at the edge, so it has pins there (`pins_clear 0` in its `.tcl`); it routed all the same. With the rule it comes to 143,707 cells and +0.340 ns after the clock tree instead of +0.366.
 
 ## The chain
 

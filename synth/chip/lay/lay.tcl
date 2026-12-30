@@ -5,7 +5,7 @@
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # the block's settings and what they are when it says nothing. cap_margin: % the repair keeps free of a cell's largest load, because an estimate by length misses a single net
 # (itx2d: 1,516 outputs over their limit after extraction, half of them by 9 % or less; the estimate with the measured capacitances shows 918 of them)
-array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
+array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 out_min_of {} unread {} drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pins_clear 1 pin_span * pitch 40 tie {}}
 proc place_macros {} {}
 # memories in columns at the edges, their pins turned to the logic between: the largest first, each onto the lower of the columns. where: left, right
 proc columns {where} {
@@ -34,6 +34,9 @@ proc constrain {} {
     set ins [list]; foreach q [all_inputs] { if {[get_full_name $q] ne "clk"} { lappend ins $q } }
     set_input_delay -max $L(in_max) -clock io $ins; set_input_delay -min $L(in_min) -clock io $ins
     set_output_delay -max $L(out_max) -clock io [all_outputs]; set_output_delay -min $L(out_min) -clock io [all_outputs]
+    # outputs whose readers are known: what the shortest way behind the pin adds, less the reader's hold time (from the decoder's netlist); and outputs nobody reads
+    foreach {q v} $L(out_min_of) { set_output_delay -min $v -clock io [get_ports $q] }
+    foreach q $L(unread) { set_false_path -to [get_ports $q] }
     set_input_transition 0.05 [all_inputs]; set_load 10 [all_outputs]
     set_max_fanout 32 [current_design]
 }
@@ -88,7 +91,7 @@ proc slacks {tag} {
     report_checks -from [get_clocks clk] -to [get_clocks clk] -group_path_count 5 -fields {slew cap input fanout net} -digits 3 > $out/path_${tag}_inside.txt
 }
 proc save {n} { if {[set k [llength [open_inputs]]]} { error "$k open inputs" }; write_db $::out/$n.odb; puts "LAY saved $n.odb after [expr {[clock seconds] - $::t0}] s, peak [hwm] GB" }
-proc settle {} { set_placement_padding -global -left 0 -right 0; detailed_placement; if {[catch {check_placement -verbose} e]} { puts "LAY check_placement: $e"; error $e } }
+proc settle {} { set_placement_padding -global -left 0 -right 0; detailed_placement -max_displacement {1500 300}; if {[catch {check_placement -verbose} e]} { puts "LAY check_placement: $e"; error $e } }
 # a memory: lower left corner on the grid of cell rows (y) and of metal4 (x); orient R0 has the pins on the left, MY on the right
 proc put {inst x y orient} {
     set i [[ord::get_db_block] findInst $inst]; if {$i eq "NULL"} { error "no memory $inst" }
@@ -136,6 +139,12 @@ proc free_site {d q} {
     }
     if {$best eq ""} { error "mend: no free place within 15 um" }
     return [lrange $best 1 3]
+}
+# a net's guides anew: everything within 6 um of the box around its pins, metal2 to metal4 (metal5 and metal6 over a memory are the top's)
+proc guides_near {n} {
+    $n clearGuides; set b [ord::get_db_block]; set e [ord::microns_to_dbu 6]; set r [$n getTermBBox]; set c [$b getCoreArea]
+    set q [odb::Rect]; $q init [expr {max([$c xMin], [$r xMin] - $e)}] [expr {max([$c yMin], [$r yMin] - $e)}] [expr {min([$c xMax], [$r xMax] + $e)}] [expr {min([$c yMax], [$r yMax] + $e)}]
+    foreach k {2 3 4} { set l [[ord::get_db_tech] findLayer metal$k]; odb::dbGuide_create $n $l $l $q 0 }
 }
 proc memories {} { set r {}; foreach i [[ord::get_db_block] getInsts] { if {[[$i getMaster] isBlock]} { lappend r $i } }; return $r }
 
@@ -189,7 +198,7 @@ if {$stage eq "plan"} {
         close $f; puts "LAY pins taken from $L(pins_from): $k"
     } else {
         # pins on any side: not where a memory stands at the edge. Its metal5 and 6 are the chip's, a pin there has no way in (mc_filt: 28,000 of 29,290 wires over the tracks were these pins')
-        set no {}; if {$L(pins) eq "any" && $L(over_macros)} { lassign $L(die) W H; foreach i [memories] {
+        set no {}; if {$L(pins) eq "any" && $L(over_macros) && $L(pins_clear)} { lassign $L(die) W H; foreach i [memories] {
             set b [$i getBBox]; lassign [lmap v [list [$b xMin] [$b yMin] [$b xMax] [$b yMax]] { ord::dbu_to_microns $v }] x0 y0 x1 y1
             foreach {side near lo hi} [list left [expr {$x0 < 15}] $y0 $y1 right [expr {$x1 > $W - 15}] $y0 $y1 bottom [expr {$y0 < 15}] $x0 $x1 top [expr {$y1 > $H - 15}] $x0 $x1] {
                 if {$near} { lappend no -exclude $side:[format %.2f [expr {max(0, $lo - 3)}]]-[format %.2f [expr {min($hi + 3, $side in {left right} ? $H : $W)}]] }
@@ -305,7 +314,7 @@ if {$stage eq "plan"} {
     save final
 } elseif {$stage eq "mend"} {        ;# what KLayout found and OpenROAD does not see, from mend.txt; then final, drc and same again
     begin drt; layers
-    set b [ord::get_db_block]; set f [open $out/mend.txt]; set todo [split [string trim [read $f]] "\n"]; close $f; set k 0
+    set b [ord::get_db_block]; set f [open $out/mend.txt]; set todo [split [string trim [read $f]] "\n"]; close $f; set k 0; set touched {}
     foreach l $todo { lassign [split $l " "] kind n i pin
         if {$kind ne "diode"} { continue }
         set net [$b findNet $n]; set t [[$b findInst $i] findITerm $pin]; set m [[ord::get_db] findMaster ANTENNA_X1]
@@ -324,8 +333,29 @@ if {$stage eq "plan"} {
         foreach t [$d getITerms] { set net [$t getNet]; if {$net ne "NULL" && [$net getSigType] ni {POWER GROUND} && [$net getWire] ne "NULL"} { odb::dbWire_destroy [$net getWire] } }
         puts "LAY mend: $i from $old to $m at [ord::dbu_to_microns $x] [ord::dbu_to_microns $y]"; incr k
     }
+    foreach l $todo { lassign [split $l " "] kind end n            ;# an end whose data comes too early by the extracted wires: n small buffers right before it
+        if {$kind ne "delay"} { continue }
+        # a port's net keeps the port's name, so its driver moves to the new net; a cell's pin moves itself
+        if {[set t [$b findBTerm $end]] ne "NULL"} {
+            set net [$t getNet]; set from [odb::dbNet_create $b mend_n[incr k]_[clock seconds]]; set last $net; set q [$t getBBox]
+            foreach i [$net getITerms] { $i disconnect; $i connect $from }
+        } else {
+            set c [string last / $end]; set i [$b findInst [string range $end 0 $c-1]]; set t [$i findITerm [string range $end $c+1 end]]; set q [$t getBBox]
+            set from [$t getNet]; $t disconnect; set last [odb::dbNet_create $b mend_n[incr k]_[clock seconds]]; $t connect $last; set net $from
+        }
+        if {[$net getWire] ne "NULL"} { odb::dbWire_destroy [$net getWire] }
+        lappend touched $from $net $last
+        for {set j 1} {$j <= $n} {incr j} {
+            set d [odb::dbInst_create $b [[ord::get_db] findMaster CLKBUF_X1] mend_[incr k]_[clock seconds]]; [$d findITerm A] connect $from
+            if {$j == $n} { set from $last } else { set from [odb::dbNet_create $b mend_n[incr k]_[clock seconds]]; lappend touched $from }
+            [$d findITerm Z] connect $from
+            lassign [free_site $d $q] x y o; $d setOrient $o; $d setLocation $x $y; $d setPlacementStatus PLACED
+        }
+        puts "LAY mend: $n buffers before $end, the last at [ord::dbu_to_microns $x] [ord::dbu_to_microns $y]"
+    }
+    foreach n $touched { guides_near $n }                        ;# the new nets have no guides, and the old ones end elsewhere now
     global_connect; check_placement -verbose
-    if {$k} { detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 }
+    if {$k} { detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 -drc_report_iter_step 1 }
     puts "LAY mend: antennas after $k diodes and sizes: [check_antennas -report_file $out/antennas.rpt] nets over the limit"
     save drt
 } elseif {$stage eq "wires"} {       ;# the finished netlist timed with every model of its wires we use, so that only the wires differ: wires.txt

@@ -9,14 +9,14 @@ Every net is followed through the hierarchy bit by bit, so a wire that passes th
 engine through tile_engines and dec_top into recon_top) counts once, between the units its real driver and loads are in.
 Writes <out>/
     units.tsv      unit, cells, flip-flops, cell area um2, SRAM macros and bits, ROM macros and bits
-    macros.tsv     unit, macro cell, module, array, width, depth, bits, ports
+    macros.tsv     unit, macro cell, module, array, width, depth, bits, ports, 1 if reads and writes share one port
     wires.tsv      driving unit, receiving unit, signals (bits), how many of them a flip-flop or a macro drives
     nets.tsv       a line a crossing signal: name, driver unit and pin, 1 if a flip-flop or macro, the receiving units
     bundles.tsv    the same signals counted: how many, driver unit, 1 if a flip-flop or macro drives, the receiving units
                    (tools/chip_floor.py's input: a signal to three units is one line here, three in wires.tsv)
     pins.tsv       with --pins: a line a crossing signal and receiving unit: driver unit, unit, signal, the loads' pins as
                    the flat repaired netlist names them (synth/chip/floor/cross.tcl reads it)
-The chip's own pins are the unit "die". Constants are not wires; clk and rst are left out (they go to every unit). A loaded net without a driver is
+The chip's own pins are the unit "die". Constants are not wires; clk and rst are left out (they go to every unit), and what a clock gate drives. A loaded net without a driver is
 counted in the last line; a net with two drivers ends the run."""
 import argparse
 import collections
@@ -227,7 +227,7 @@ def main():
         for n, t, c in m.macros:
             r = macs[t]; k = 3 if r[0] == 'SRAM' else 5
             s[k] += 1; s[k + 1] += int(r[6])
-            mrows.append((u, t, r[2].split('$')[0], r[3], r[4], r[5], r[6], r[11].strip()))
+            mrows.append((u, t, r[2].split('$')[0], r[3], r[4], r[5], r[6], r[11].strip(), r[12] if len(r) > 12 else '0'))
             for p, bs in c.items():
                 for i, x in enumerate(bs):
                     g = gid(x)
@@ -292,6 +292,8 @@ def main():
         to = sorted(u for u in us if u != d[0])
         if not to:
             continue
+        if d[1].endswith('/GCK'):                             # behind a clock gate: a clock, with a tree of its own
+            continue
         crossing += 1
         fn.write(f'{name[g]}\t{d[0]}\t{d[1]}\t{int(d[2])}\t{",".join(to)}\n')
         for u in to:
@@ -309,7 +311,7 @@ def main():
         for u, s in [(x[0], size[x[0]]) for x in units] + [('total', t)]:
             o.write(f'{u}\t{s[0]}\t{s[1]}\t{s[2]:.0f}\t' + '\t'.join(map(str, s[3:])) + '\n')
     with open(os.path.join(a.out, 'macros.tsv'), 'w') as o:
-        o.write('unit\tmacro\tmodule\tarray\twidth\tdepth\tbits\tports\n')
+        o.write('unit\tmacro\tmodule\tarray\twidth\tdepth\tbits\tports\tone_port\n')
         for r in mrows:
             o.write('\t'.join(r) + '\n')
     with open(os.path.join(a.out, 'wires.tsv'), 'w') as o:
