@@ -72,6 +72,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [chip-clock.md](chip-clock.md) | the three longest paths, shortened | record |
 | [chip-power.md](chip-power.md) | register clock power from real activity: missing enables, clock gates in the chip flow | five blocks at af587c9, gates at 32efb70 |
 | [chip-idle.md](chip-idle.md) | when each block has nothing to do, what it burns then, and which gates on whole blocks are worth building | study at 97021eb; the first gate (`dec_top` between frames) is built, K60-289 |
+| [chip-state-codes.md](chip-state-codes.md) | state registers that synthesis makes one-hot: which, their reset, the two that keep the RTL's codes, what stays an assumption | batches 36 and 37, flow since ac61852 |
 | [chip-wires.md](chip-wires.md) | CDF rows and block records over fewer wires | current |
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |

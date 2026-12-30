@@ -114,9 +114,21 @@ It now lets blocks of every size wait at a store as full as it may be, and check
 | `sram_1r1w` 29 | the output changes after its clock; recon_top reads it only in the clock after the pop |
 
 **Cuts 3, 4 and 7.** `ipred`: 197 faults, 162 caught, 20 harmless, 11 open, 4 unseen. Two of the unseen are in the upper half of the new store's bypass, which
-nobody reads: that row leaves a clock later, when the memory has the word. The visible one was a gap: the bench never changed the parameters while a block ran, as recon_top does when the next block waits. It does now, two clocks after every start, and catches it. `sr_stream` (NL = 2, the first run of it): 200 faults,
-156 caught, 16 harmless, 19 open, 3 unseen, 6 visible; there is no wrapper that keeps the solver to
-the plane's inputs yet, and its examples start a band inside a band or have a width of 0. They have not been looked into one by one.
+nobody reads: that row leaves a clock later, when the memory has the word. The visible one was a gap: the bench never changed the parameters while a block ran, as recon_top does when the next block waits. It does now, two clocks after every start, and catches it. `sr_stream`: below.
+
+**`sr_stream`**, 200 faults (NL = 2, a chroma plane's build): the first run caught 156 and left six the solver could show. All six are caught now:
+
+| fault | what it does | why the bench missed it | could it change a picture? |
+|---|---|---|---|
+| 28, 149, 178, in `busy` | busy is low while lines are inside, or high without one | the bench never read `busy` | yes: `fc_plane` ends a band by it. The boundary lines' upscaler has nothing else that waits for it; too early and the next band's start drops its lines, never low and the band does not end |
+| 148, `act` stuck at 1 | the stage stays busy after a band | the same | the band does not end |
+| 46, `w_lo + 6` without bit 7 | no more columns are taken from the 123rd on: the stage stops | NL = 2 and 1 only had pictures up to 320 samples; `sr_stream_wide` is luma's build | the decoder hangs |
+| 186, a bit in the upper half of a 4-sample segment | that half should be 0 | not compared | no: `lr_bstore` does not store it, `lr_stream` passes it on with `out_n4` = 1. Checked all the same |
+
+The bench now compares `busy` in every clock, runs bands that bring no line, has a picture of 2,100 to 4,096 samples in every 20th band at every rate, and compares the step and the first position with the model for 600 widths
+(the division takes 64 clocks, far beyond the solver's 8). The RTL passed all of it as it is. With the inputs held to what the plane gives (`tb/faults/sr_stream.v`): 171 caught, 17 harmless, 12 unseen, none visible.
+Luma's build (NL = 4, other faults, seed 2): 163 caught, 22 harmless, 15 unseen. Two of its faults would have changed a picture and were missed at first: they sit on the window's sample 21, which only a step near 1 (denominator 9)
+reads with a tap that is not 0. The first wide band is that case now. The unseen ones have not been proven harmless.
 
 **A fault run that cannot start** ends with an error, but three (`cdf_save`, `cdf_gather`, `cdf_pick`) had not started since K60-277 and nobody had asked: yosys does not read a `$fatal` in a clocked
 block of their bench's top. `tools/fault_run.py --benches` starts every line of `blocks.txt` as far as fault 0; it is the nightly suite `fault_benches`, five minutes with four at a time.
