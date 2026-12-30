@@ -281,7 +281,8 @@ run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters 
 run reg_tap_unit       python tb/runner.py reg_tap
 run reg_tap_unit_tpe1  NL=4 TPE=1 python tb/runner.py reg_tap
 run level_window       bash -c 'python3 tools/level_window.py && echo "OK: {level_window: no read finds another level than its own}"'   # coef_rd's 128 places for the levels: every scan table and every number of coefficients (K60-292)
-run coef_top_unit      COEF_TRIALS=24 OK_NEED=coefs:3500,all_zero:30,scans:37 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
+run fault_benches      OK_NEED=started:30 python tools/fault_run.py --benches 4   # every block's fault run can start: its files read, its bench passes on the netlist (docs/fault-runs.md)
+run coef_top_unit      COEF_TRIALS=25 OK_NEED=coefs:3500,all_zero:30,scans:37,room_near_full:200 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run cdf_wires_unit     OK_NEED=saves:15,given_up:20,stops:100,held:100000,waits:300 python tb/runner.py cdf_wires_tb_top test_cdf_wires   # a CDF row over 64 wires, there and back: gaps, slow writes, saves and rows given up in the middle (K60-264)
 run cdf_store_unit     python tb/runner.py cdf_store   # the CDF rows' store, two tiles' copies, against a table (AV1-28)
 run ibc_here_unit      python tb/runner.py ibc_here    # the first line the row store still holds, every input (AV1-28)

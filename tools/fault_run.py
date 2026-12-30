@@ -6,6 +6,7 @@
     python tools/fault_run.py mv_mem --again                     # the bench was changed: only the faults it missed
     python tools/fault_run.py --changed main -j 8                # before a merge: every block of tb/faults/blocks.txt whose
                                                                  # RTL differs from main; names the changed files with no entry
+    python tools/fault_run.py --benches 4                        # does every line of blocks.txt still start (fault 0 passes)? 4 at a time; exit 1 if not
 
 Yosys puts N single faults (an inverted, stuck or swapped bit at a cell's pin) into one netlist of the block; the
 environment variable MUT names the one that is live, 0 is none. One Verilator build; the bench runs unchanged, once a
@@ -370,22 +371,47 @@ def solve(a, M, out, i):
     return ("unseen" if w == "unsat" else "open"), clear, "", ""
 
 
+def entries():
+    """blocks.txt: (files of rtl/, arguments) of every line"""
+    for l in (ROOT / "tb" / "faults" / "blocks.txt").read_text().splitlines():
+        if l.strip() and l[0] != "#":
+            f, args = l.split(":", 1); yield f, args.split()
+
+
+def benches(workers):
+    """Every line of blocks.txt as far as fault 0 and one fault. A run that cannot start says so and ends with 1, but only to whoever starts it:
+    three of them could not for weeks (K60-292)"""
+    def one(i, f, r):
+        k = r.index("--") if "--" in r else len(r)
+        cmd = [sys.executable, __file__, *r[:k], "-n", "1", "-j", "1", "--no-solve", "--tag", f"bench{i}", *r[k:]]
+        p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True); CHILDREN.add(p)
+        o = p.communicate()[0]; CHILDREN.discard(p)
+        good = p.returncode == 0 and "fault 0 passed" in o
+        print(f"{'ok  ' if good else 'FAIL'} {f}: " + (next(l for l in o.splitlines() if "fault 0 passed" in l) if good else "\n     ".join(o.strip().splitlines()[-6:])), flush=True)
+        return good
+    runs = [e for e in entries() if not e[1][0].endswith(".py")]; own = [f for f, r in entries() if r[0].endswith(".py")]
+    with cf.ThreadPoolExecutor(workers) as ex:
+        got = list(ex.map(lambda x: one(x[0], *x[1]), enumerate(runs)))
+    print(f"not tried, a script of its own: {', '.join(own) or 'none'}\n{'OK' if all(got) else '%Error'}: {{entries: {len(got)}, started: {sum(got)}}}")
+    sys.exit(not all(got))
+
+
 def changed(ref, rest):
     """The runs blocks.txt has for the files of rtl/ that differ from ref"""
     files = {Path(f).name for f in sh(["git", "diff", "--name-only", ref, "--", "rtl"], cwd=ROOT).split()}
     runs, known = [], set()
-    for l in (ROOT / "tb" / "faults" / "blocks.txt").read_text().splitlines():
-        if l.strip() and l[0] != "#":
-            f, args = l.split(":", 1); known |= set(f.split())
-            if files & set(f.split()):
-                runs.append(args.split())
+    for f, args in entries():
+        known |= set(f.split())
+        if files & set(f.split()):
+            runs.append(args)
     print(f"{len(files)} files of rtl/ differ from {ref}; no fault run for: {' '.join(sorted(files - known)) or 'none of them'}", flush=True)
-    rc = 0
+    bad = []
     for r in runs:
         k = r.index("--") if "--" in r else len(r)
         tool = [] if r[0].endswith(".py") else [__file__]           # a block with a script of its own around this one (tools/recon_replay.py)
-        rc |= subprocess.run([sys.executable, *tool, *r[:k], *rest, *r[k:]], cwd=ROOT).returncode
-    sys.exit(rc)
+        if subprocess.run([sys.executable, *tool, *r[:k], *rest, *r[k:]], cwd=ROOT).returncode:
+            bad.append(" ".join(r))
+    sys.exit("fault_run: NO RESULT from " + "; ".join(bad) if bad else 0)
 
 
 def ended(*_):
@@ -402,6 +428,8 @@ def main():
     signal.signal(signal.SIGTERM, ended); signal.signal(signal.SIGINT, ended)
     if len(sys.argv) > 2 and sys.argv[1] == "--changed":
         changed(sys.argv[2], sys.argv[3:])
+    if sys.argv[1:2] == ["--benches"]:
+        benches(int(sys.argv[2]) if len(sys.argv) > 2 else 4)
     argv, envs = (sys.argv[1:sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1:]) if "--" in sys.argv else (sys.argv[1:], [])
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("bench", help="the top tb/runner.py builds"); p.add_argument("module", nargs="?", help="its test module (default test_<bench>)")
