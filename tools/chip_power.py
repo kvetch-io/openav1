@@ -503,7 +503,7 @@ def function(a):
     pi, po = ports(a.block); low = lambda ps: {n: sum(b for _, b in ps[i + 1:]) for i, (n, _) in enumerate(ps)}; li, lo = low(pi), low(po)
     val = [f'{lo[n]}:{dict(po)[n]}:{li[v]}:{d}' for n, (v, d) in VALID.get(a.block, {}).items()]
     for syn in [a.synth] + ([a.against] if a.against else []):
-        x = f'{w}/net{len(res)}'; names = replay_netlist(os.path.abspath(syn), a.block, x, a.no_reset); runs = []
+        x = f'{w}/net{len(res)}'; names = replay_netlist(os.path.abspath(syn), a.block, x, noreset=a.no_reset); runs = []
         for seed in ([t if t == 'x' else int(t) for t in a.starts.split(',')] if a.starts else (0, 1, 2, 'x')):
             p = subprocess.Popen(['zstdcat', a.rle], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             o = subprocess.run([exe, x, str(seed), str(min(a.clocks, a.random_clocks) if seed else a.clocks), *val], stdin=p.stdout, capture_output=True, text=True); p.kill()
