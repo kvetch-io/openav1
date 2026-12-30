@@ -319,7 +319,7 @@ module tile_engines
 `ifndef SYNTHESIS
     // the host's order (dec_host): no row is written while an engine copies them, none read back from an engine at work
     logic [TE-1:0] rb_ck1, rb_ck2;
-    always_ff @(posedge clk) if (!rst) begin
+    always_ff @(posedge clk) if (rst) begin rb_ck1 <= '0; rb_ck2 <= '0; end else begin
         if (def_we && |def_rq) $fatal(1, "tile_engines: default CDF row %0d written while an engine copies the rows", def_addr);
         if (rb_en && e_busy[eng_of(rb_sel)]) $fatal(1, "tile_engines: CDF row %0d read back from engine %0d, which is decoding", rb_addr, eng_of(rb_sel));
         // the read-back's data comes over the block record's wires: none is offered from the request to the data

@@ -147,7 +147,7 @@ Arrays of at least 1,024 bits in total; "a" = asynchronous read ports. Sorted by
 | pal_syntax | cmap_uv | 3 x 4096 | 1a / 1 | 4 | 49,152 | 527.3 | 3.9 | 77.1 | palette colour-index map | a | CONVERTED (see cmap_y) |
 | pal_syntax | cmap_y | 3 x 4096 | 1a / 1 | 4 | 49,152 | 527.3 | 3.9 | 81.0 | palette colour-index map, registered read behind a multiplexer | a: one array, plane in the address | CONVERTED: with cmap_uv one 3 x 8192 memory |
 | coef_rd | nz_mem | 32 x 256 | 2a / 1 | 4 | 32,768 | 516.8 | 3.8 | 84.9 | bitmap of non-zero coefficients (rows of 32), read-modify-write + lookup | a: address known a clock before the store | CONVERTED: two 32 x 256 memories |
-| coef_rd | lev | 4 x 1024 | 6a / 1 | 4 | 16,384 | 258.4 | 1.9 | 86.8 | level map of the block, six neighbours read in one clock | b: six read ports | NEEDS A DECISION (2) |
+| coef_rd | lev | 4 x 1024 | 6a / 1 | 4 | 16,384 | 258.4 | 1.9 | 86.8 | level map of the block, six neighbours read in one clock | b: six read ports | GONE (K60-292): 128 places, registers |
 | cfl | Lbuf | 15 x 1024 | 1a / 1 | 1 | 15,360 | 163.5 | 1.2 | 88.0 | luma region store (replaced on the head by two 120 x 64 arrays H0 / H1) | not classified: changed since the measured commit | NEEDS A DECISION (3) |
 | blk_ctx | seg_prev | 48 x 64 | 1a / 1 | 4 | 12,288 | 155.1 | 1.1 | 89.1 | line buffer of segment ids (48-bit words), two words read in one clock | a with two copies; 3,072 bits an engine | NEEDS A DECISION (4) |
 | cdef_stream | win | 768 x 4 | 6a / 12 | 3 | 9,216 | 136.7 | 1.0 | 90.1 | the 4 x 4 block window, every entry read every clock | c: registers, not a memory (depth 4) | stays flip-flops |
@@ -361,9 +361,8 @@ kind in any run.
    Not measured. And 64 macros of 1,408 bits are small for a compiler. Choose between: 64 small macros with the
    rotator after them (a timing run first), a different arrangement of the transpose memory for the chip, or
    flip-flops.
-2. **`coef_rd.lev` (0.26 M).** The level map: six neighbours read in one clock for the coefficient context. Not a
-   memory with six ports; a chip form would keep the neighbourhood in registers that follow the scan and the rest
-   in a macro. A design change in the coefficient loop.
+2. **`coef_rd.lev` (0.26 M).** Done with K60-292: a coefficient's context reads only levels of the last few diagonals (rows, columns), so
+   128 places of 4 bits hold all that is read ([gate-census.md](gate-census.md)).
 3. **`cfl`.** The arrays measured (0.43 M at fad07b1) no longer exist on the head; `H0` / `H1` (120 x 64 each,
    7,680 bits) replaced them. Classify after a block run of the current `cfl`.
 4. **`blk_ctx.seg_prev` (0.16 M).** 48 x 64 an engine, two words read in one clock into registers: two 3-kbit
