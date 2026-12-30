@@ -1,10 +1,10 @@
 # One block laid out to the end: floorplan, power grid, placement, clock tree, global and detailed routing, wires extracted, timed (K60-297,
 # docs/chip-layout-itx.md). bin/chip_lay.sh runs it, a process a stage; every stage reads the database of the one before.
-# LAY_STAGE  plan | place | cts | grt | drt | final
+# LAY_STAGE  plan | place | cts | grt | drt | final | mend (after drc: tools/chip_lay_mend.py) | wires | late
 # The block's own part is $LAY_BLOCK (synth/chip/lay/<block>.tcl): die, macro places, pin sides, margins, see there.
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # the block's settings and what they are when it says nothing
-array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 drop_buffers 0 pins_from {} grt_iter 50 clock_space {} drt_from grt keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
+array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 drop_buffers 0 pins_from {} rc_measured 1 grt_iter 50 clock_space {} drt_from grt keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
 proc place_macros {} {}
 source $::env(LAY_BLOCK)
 array set L $::env(LAY_SET)          ;# --set 'name value ...' of a trial run
@@ -32,7 +32,11 @@ proc write_pins {} {
         puts $f [join [concat [list [$t getName] [$q getName]] [lmap v [list [expr {([$b xMin] + [$b xMax]) / 2}] [expr {([$b yMin] + [$b yMax]) / 2}] [$b dx] [$b dy]] { ord::dbu_to_microns $v }]] "\t"] }
     close $f
 }
-proc rc {} { set_cmd_units -time ns -capacitance fF -resistance kOhm -distance um; source $::P/setRC.tcl; set_dont_use $::DONT_USE }
+proc rc {} { set_cmd_units -time ns -capacitance fF -resistance kOhm -distance um; source $::P/setRC.tcl
+    # the platform's capacitances are too small for a crowded block: measured on itx2d's routed and extracted wires (125,120 nets over 5 um, least squares by layer), 1.22 times the platform's in all
+    foreach {l r c} {metal2 3.57167e-3 0.103 metal3 3.57147e-3 0.129 metal4 1.50001e-3 0.150 metal5 1.5e-3 0.128 metal6 1.5e-3 0.123} { if {$::L(rc_measured)} { set_layer_rc -layer $l -resistance $r -capacitance $c } }     ;# the platform's resistances: right to 1.3 % on the same block; left out they become 0
+    set_wire_rc -signal -layer metal3; set_wire_rc -clock -layer metal5         ;# again: it copies the layer's values as they are when it is called
+    set_dont_use $::DONT_USE }
 proc begin {from} {
     global out p
     foreach l $::env(LAY_LIBS) { read_liberty $l }
@@ -103,6 +107,24 @@ proc hidden_drivers {} {
     close $f
 }
 source [file join [file dirname [info script]] clock_again.tcl]
+# the free place of a cell nearest to a box, in the rows of cells: {x y orient}
+proc free_site {d q} {
+    set b [ord::get_db_block]; set w [[$d getMaster] getWidth]; set far [ord::microns_to_dbu 15]; set near {}
+    set x0 [expr {([$q xMin] + [$q xMax]) / 2}]; set y0 [$q yMin]
+    foreach i [$b getInsts] { if {![$i isPlaced]} { continue }; set c [$i getBBox]; if {[$c xMax] > $x0 - $far && [$c xMin] < $x0 + $far && [$c yMax] > $y0 - $far && [$c yMin] < $y0 + $far} { lappend near [list [$c xMin] [$c yMin] [$c xMax] [$c yMax]] } }
+    set best {}
+    foreach r [$b getRows] { set c [$r getBBox]; set y [$c yMin]; if {abs($y - $y0) > $far} { continue }
+        set step [[$r getSite] getWidth]; set x [expr {[$c xMin] + (max($x0 - $far, [$c xMin]) - [$c xMin]) / $step * $step}]
+        set here [lmap n $near { if {[lindex $n 1] >= [$c yMax] || [lindex $n 3] <= $y} { continue }; set n }]
+        for {} {$x + $w <= min([$c xMax], $x0 + $far)} {incr x $step} {
+            set far1 [expr {abs($x - $x0) + abs($y - $y0)}]; if {$best ne "" && $far1 >= [lindex $best 0]} { continue }
+            set ok 1; foreach n $here { if {[lindex $n 0] < $x + $w && [lindex $n 2] > $x} { set ok 0; break } }
+            if {$ok} { set best [list $far1 $x $y [$r getOrient]] }
+        }
+    }
+    if {$best eq ""} { error "mend: no free place within 15 um" }
+    return [lrange $best 1 3]
+}
 proc memories {} { set r {}; foreach i [[ord::get_db_block] getInsts] { if {[[$i getMaster] isBlock]} { lappend r $i } }; return $r }
 
 if {$stage eq "plan"} {
@@ -243,6 +265,48 @@ if {$stage eq "plan"} {
     write_verilog $out/$::env(LAY_TOP).v; write_def $out/$::env(LAY_TOP).def
     write_abstract_lef -bloat_occupied_layers $out/$::env(LAY_TOP).lef; write_timing_model $out/$::env(LAY_TOP).lib
     save final
+} elseif {$stage eq "mend"} {        ;# what KLayout found and OpenROAD does not see, from mend.txt; then final, drc and same again
+    begin drt; layers
+    set b [ord::get_db_block]; set f [open $out/mend.txt]; set todo [split [string trim [read $f]] "\n"]; close $f; set k 0
+    foreach l $todo { lassign [split $l " "] kind n i pin
+        if {$kind ne "diode"} { continue }
+        set net [$b findNet $n]; set t [[$b findInst $i] findITerm $pin]; set m [[ord::get_db] findMaster ANTENNA_X1]
+        if {[$t getNet] ne $net} { error "mend: $i/$pin is not on $n" }
+        set d [odb::dbInst_create $b $m mend_[incr k]_[clock seconds]]; [$d findITerm A] connect $net
+        lassign [free_site $d [[$t getInst] getBBox]] x y o; $d setOrient $o; $d setLocation $x $y; $d setPlacementStatus PLACED
+        if {[$net getWire] ne "NULL"} { odb::dbWire_destroy [$net getWire] }
+        puts "LAY mend: diode for $n at [ord::dbu_to_microns $x] [ord::dbu_to_microns $y], its pin's cell at [ord::dbu_to_microns [[[$t getInst] getBBox] xMin]] [ord::dbu_to_microns [[[$t getInst] getBBox] yMin]]"
+    }
+    global_connect; check_placement -verbose
+    if {$k} { detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 }
+    foreach l $todo { lassign [split $l " "] kind n lay x y
+        if {$kind ne "corner"} { continue }
+        set q [[ord::get_db_tech] findLayer $lay]; set h [expr {[$q getWidth] / 2}]
+        set e [odb::dbWireEncoder]; $e append [[$b findNet $n] getWire]; $e newPath $q ROUTED; $e addPoint [ord::microns_to_dbu $x] [ord::microns_to_dbu $y]; $e addRect -$h -$h $h $h; $e end
+    }
+    puts "LAY mend: antennas: [check_antennas -report_file $out/antennas.rpt] nets over the limit"
+    save drt
+} elseif {$stage eq "wires"} {       ;# the finished netlist timed with every model of its wires we use, so that only the wires differ: wires.txt
+    begin final
+    set w [open $out/wires.txt w]; puts $w "wires\tclock\tworst register to register, ns\tMHz\tlate ends at the period\toutputs over their capacitance\tfrom\tto"
+    foreach m {none wire_load_model setRC measured extracted} {
+        switch $m {
+            none {}
+            wire_load_model { set_wire_load_mode top; set_wire_load_model -name 5K_hvratio_1_1 }
+            setRC { set L(rc_measured) 0; rc; estimate_parasitics -placement }
+            measured { set L(rc_measured) 1; rc; estimate_parasitics -placement }
+            extracted { read_spef $out/$::env(LAY_TOP).spef }
+        }
+        report_check_types -max_capacitance -violators > $out/wires_cap_$m.txt; set f [open $out/wires_cap_$m.txt]; set k [regexp -all {VIOLATED} [read $f]]; close $f
+        foreach c {ideal tree} {
+            if {$c eq "ideal"} { unset_propagated_clock [get_clocks clk]; set_clock_latency 0 [get_clocks clk] } else { set_propagated_clock [get_clocks clk] }
+            set q [lindex [find_timing_paths -from [get_clocks clk] -to [get_clocks clk] -group_path_count 1] 0]; set d [expr {$p - [get_property $q slack]}]; set ends [list [get_full_name [get_property $q startpoint]] [get_full_name [get_property $q endpoint]]]   ;# (a path is gone with the next search)
+            set late [llength [find_timing_paths -from [get_clocks clk] -to [get_clocks clk] -group_path_count 1000000 -endpoint_path_count 1 -slack_max 0]]
+            puts $w [join [list $m $c [format %.3f $d] [format %.0f [expr {1000 / $d}]] $late $k {*}$ends] "\t"]
+            report_checks -from [get_clocks clk] -to [get_clocks clk] -fields {slew cap input fanout net} -digits 3 > $out/wires_path_${m}_$c.txt
+        }
+    }
+    close $w; set f [open $out/wires.txt]; puts "LAY wires:\nLAY   [string map {\n "\nLAY   "} [string trim [read $f]]]"; close $f
 } elseif {$stage eq "late"} {        ;# every end that comes too late after the first global route, its path in full: tools/chip_lay_late.py sorts them
     begin grt0; layers
     estimate_parasitics -global_routing

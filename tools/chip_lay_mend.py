@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""What KLayout's design rules still find on a routed block, turned into a list of repairs for the stage mend of synth/chip/lay/lay.tcl (K60-297).
+
+  tools/chip_lay_mend.py <out dir> <block>      reads drc_klayout.lyrdb, <block>.def, cells.lef and macros.lef; writes <out dir>/mend.txt
+
+Two kinds are known, both things OpenROAD's own checks pass:
+  METALn.1        two pieces of one wire meet at a corner with neither carried on by half its width, so only their corner halves overlap. Mended with a square of the
+                  wire's width on the corner:                        corner <net> <layer> <x> <y>
+  METALn_ANTENNA  the metal of one layer that hangs on a gate before a diffusion is connected. OpenROAD counts every piece of that layer alone, KLayout all pieces that are
+                  joined below or in it (the stricter reading). Mended with a diode at the pin whose gate it is:  diode <net> <instance> <pin>
+Anything else, or a mark whose net is not found, ends with an error: nothing is left out silently."""
+import re, sys
+
+WIDTH = {1: .07, 2: .07, 3: .07, 4: .14, 5: .14, 6: .14}
+
+def pins(text):
+    """gate area of every pin of a LEF"""
+    r = {}
+    for m in re.finditer(r'^MACRO (\S+)\n(.*?)^END \1$', text, re.S | re.M):
+        for p in re.finditer(r'^\s+PIN (\S+)\n(.*?)^\s+END \1$', m[2], re.S | re.M):
+            g = re.search(r'ANTENNAGATEAREA ([\d.]+)', p[2])
+            if g: r[m[1], p[1]] = float(g[1])
+    return r
+
+def wires(path):
+    """(net, ends, [(layer, x0, y0, x1, y1)]) of every net of a DEF, in um; masters of the instances first"""
+    unit = 2000; part = None; buf = []; master = {}
+    for l in open(path):
+        if l.startswith('UNITS'): unit = int(l.split()[3])
+        elif l.startswith('COMPONENTS'): part = 'c'
+        elif l.startswith('NETS'): part = 'n'; yield master, None, None
+        elif l.startswith('END '): part = None
+        elif part == 'c':
+            m = re.match(r'\s*- (\S+) (\S+)', l)
+            if m: master[m[1]] = m[2]
+        elif part == 'n':
+            buf.append(l)
+            if l.rstrip().endswith(';'): yield net(' '.join(buf), unit); buf = []
+
+def net(t, unit):
+    head, _, body = t.partition('ROUTED'); seg = []
+    name = re.match(r'\s*- (\S+)', head)[1]; ends = re.findall(r'\( (\S+) (\S+) \)', head)
+    for path in re.split(r'\sNEW\s', body):
+        m = re.match(r'\s*metal(\d+)', path)
+        if not m: continue
+        k = int(m[1]); x = y = None
+        for q in re.finditer(r'\(\s*(\S+)\s+(\S+)(?:\s+\d+)?\s*\)|\bvia(\d+)_\S+', re.sub(r'RECT\s*\([^)]*\)', '', path[m.end():])):
+            if q[3]:
+                v = int(q[3]); k = v + 1 if k == v else v
+                if x is not None: seg += [(v, x, y, x, y), (v + 1, x, y, x, y)]     # a via's own metal
+                continue
+            a = x if q[1] == '*' else int(q[1]) / unit; b = y if q[2] == '*' else int(q[2]) / unit
+            if x is not None: seg.append((k, x, y, a, b))
+            x, y = a, b
+    return name, ends, seg
+
+def marks(text):
+    for i in re.findall(r'<item>(.*?)</item>', text, re.S):
+        kind = re.search(r'<category>(.*?)</category>', i)[1].strip("'")
+        v = re.findall(r'<value>(.*?)</value>', i, re.S)
+        xy = [tuple(map(float, q)) for q in re.findall(r'(-?[\d.]+),(-?[\d.]+)', v[0])]
+        g = [float(q) for s in v for q in re.findall(r'\[#agate\] float: ([\d.e-]+)', s)]
+        yield kind, xy, g[0] if g else None
+
+def inside(s, k, x, y, e):
+    return s[0] == k and min(s[1], s[3]) - e <= x <= max(s[1], s[3]) + e and min(s[2], s[4]) - e <= y <= max(s[2], s[4]) + e
+
+def mend(marks, gates, nets):
+    """the repairs; nets is read once, so all marks are looked for together"""
+    corner = {}; ant = []
+    for kind, xy, g in marks:
+        m = re.fullmatch(r'METAL(\d+)(\.1|_ANTENNA)', kind)
+        if not m: raise SystemExit(f'chip_lay_mend: {kind} at {xy[0]}: no repair known')
+        k = int(m[1])
+        # both edges of a pair touch the square of half a width by half a width where the pieces overlap: the marks of one corner are together
+        if m[2] == '.1': corner.setdefault((k, round(sum(p[0] for p in xy) / len(xy), 1), round(sum(p[1] for p in xy) / len(xy), 1)), []).extend(xy)
+        else:       # a point inside the piece of metal: next to the middle of its first edge
+            (x0, y0), (x1, y1) = xy[0], xy[1]; w = WIDTH[k] / 2; ant.append((k, x0 + (w if x1 == x0 else 0), (y0 + y1) / 2, g) if x0 == x1 else (k, (x0 + x1) / 2, y0 + w, g))
+    out = set(); found = set(); master = None
+    for name, ends, seg in nets:
+        if ends is None: master = name; continue
+        for c, xy in corner.items():
+            for s in seg:
+                if s[0] != c[0] or s[1:3] == s[3:5]: continue
+                # the corner itself: an end of a piece among the marks' own points, where a piece along x and one along y meet
+                for p in ((s[1], s[2]), (s[3], s[4])):
+                    if any(abs(p[0] - q[0]) < 2e-3 and abs(p[1] - q[1]) < 2e-3 for q in xy):
+                        dirs = {(t[1] == t[3]) for t in seg if t[0] == c[0] and t[1:3] != t[3:5] and any(abs(p[0] - a) < .021 and abs(p[1] - b) < .021 for a, b in ((t[1], t[2]), (t[3], t[4])))}
+                        if dirs == {True, False}: out.add(('corner', name, f'metal{c[0]}', f'{p[0]:.4f}', f'{p[1]:.4f}')); found.add(c)
+        for a in ant:
+            if any(inside(s, a[0], a[1], a[2], WIDTH[a[0]] / 2 + 1e-3) for s in seg):
+                g = [(i, p) for i, p in ends if i != 'PIN' and abs(gates.get((master[i], p), -1) - a[3]) < 1e-6]
+                if not g:       # several gates together: the smallest of them
+                    q = [(gates[master[i], p], i, p) for i, p in ends if i != 'PIN' and (master[i], p) in gates]; g = [min(q)[1:]] if q else []
+                for i, p in g: out.add(('diode', name, i, p)); found.add(a)
+    lost = [c for c in list(corner) + ant if c not in found]
+    if lost: raise SystemExit(f'chip_lay_mend: no net found for {len(lost)} marks: {lost[:4]}')
+    return sorted(out)
+
+def main():
+    w, block = sys.argv[1:]
+    m = list(marks(open(f'{w}/drc_klayout.lyrdb').read()))
+    g = pins(open(f'{w}/cells.lef').read()); g.update(pins(open(f'{w}/macros.lef').read()))
+    r = mend(m, g, wires(f'{w}/{block}.def'))
+    open(f'{w}/mend.txt', 'w').writelines(' '.join(x) + '\n' for x in r)
+    print(f'LAY mend: {len(m)} marks, {sum(x[0] == "corner" for x in r)} corners and {sum(x[0] == "diode" for x in r)} diodes to add')
+
+if __name__ == '__main__': main()

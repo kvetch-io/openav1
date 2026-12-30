@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # One block to a finished layout in Nangate45: floorplan, power grid, placement, clock tree, global and detailed routing, extraction, timing (K60-297,
 # docs/chip-layout-itx.md):
-#   bin/chip_lay.sh <block> <synthesis dir> <out dir> [--stages plan,place,cts,grt,drt,final,drc,same,pics,late] [--period 3.03] [--threads 8] [--netlist FILE] [--gb N] [--drt-end N] [--set 'NAME VALUE ...']
+#   bin/chip_lay.sh <block> <synthesis dir> <out dir> [--stages plan,place,cts,grt,drt,final,drc,same,mend,wires,pics,late] [--period 3.03] [--threads 8] [--netlist FILE] [--gb N] [--drt-end N] [--set 'NAME VALUE ...']
 #   <block>          synth/chip/lay/<block>.tcl holds its outline, the places of its memories and its pin sides
 #   <synthesis dir>  a run of bin/chip_synth.sh <block>: netlist_rt.v (or --netlist, from there) and mems.tsv are read
 #   drc, same        KLayout's design rules on the finished drawing (synth/chip/lay/gds_drc.sh); the proof that the netlist is still the same logic (tools/chip_lay_same.py)
+#   mend             after a drc that found something: the repairs OpenROAD's own checks do not ask for (tools/chip_lay_mend.py); then --stages mend,final,drc,same
 #   --set            settings of lay.tcl's array L over the block's own, for a trial
 #   --gb             the containers' memory limit
 # Every stage is a process of its own and leaves <stage>.odb, so a later stage can be run again alone. summary.txt has a line a measurement; <stage>.log the tool's output.
@@ -18,7 +19,7 @@ while [ $# -gt 0 ]; do
     -*) echo "chip_lay.sh: unknown option $1" >&2; exit 2;; *) args+=("$1"); shift;;
   esac
 done
-[ ${#args[@]} = 3 ] || { sed -n '2,10p' "$0" >&2; exit 2; }
+[ ${#args[@]} = 3 ] || { sed -n '2,11p' "$0" >&2; exit 2; }
 block=${args[0]}; syn=$(cd "${args[1]}" && pwd); mkdir -p "${args[2]}"; out=$(cd "${args[2]}" && pwd)
 P=$HOME/chiplib/orfs/flow/platforms/nangate45; Q=$HOME/chiplib/nangate45-lay      # the second: the platform's routing, extraction and drawing files, of the same commit (Q/COMMIT)
 for f in "$root/synth/chip/lay/$block.tcl" "$syn/$netlist" "$Q/rcx_patterns.rules"; do [ -f "$f" ] || { echo "chip_lay.sh: no $f" >&2; exit 1; }; done
@@ -40,6 +41,7 @@ for s in ${stages//,/ }; do
     dock --memory "${gb}g" --memory-swap "${gb}g" -v "$out:/w" -v "$root/synth/chip/lay:/s:ro" -v "$P:/n:ro" -v "$Q:/p:ro" -- sh /s/gds_drc.sh "$block" > "$out/drc_klayout.log" 2>&1 || { tail -5 "$out/drc_klayout.log" >&2; exit 1; }
     grep -E "^LAY|ERROR" "$out/drc_klayout.log"; continue
   fi
+  if [ "$s" = mend ]; then python3 "$root/tools/chip_lay_mend.py" "$out" "$block"; fi       # the list of repairs, from the drc before; the stage itself follows below
   if [ "$s" = pics ]; then
     for from in place grt final; do
       dock --memory "${gb}g" --memory-swap "${gb}g" -v "$out:/w" -v "$root/synth/chip/lay:/s:ro" -e QT_QPA_PLATFORM=offscreen -e HOME=/tmp -e XDG_RUNTIME_DIR=/tmp -e LAY_OUT=/w -e LAY_FROM=$from -e LAY_LIBS="/w/cells.lib /w/macros.lib" \
