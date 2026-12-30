@@ -365,19 +365,31 @@ At the chip's hold of 64: `dec_host_gate_64` and `dec_host_gate_64rc`, whole cli
 
 **The clocks are the same.** `dec_host_cp_inter` (ten frames, a host that pauses) from one build, with the gate shutting (13 times) and with `+gate_open`: 774,544 clocks both times, and the two logs are the same line for line, times and counters included. Only the seconds of the machine differ.
 
-**The chip run** (`bin/chip_synth.sh decoder -G REF_CACHE=16`, b669782, Nangate45, 1.0 ns, against 0fa8791 without the gate; the RTL of batch 37 lies between them as well):
+**The chip run** (`bin/chip_synth.sh decoder -G REF_CACHE=16`, 928c6df, Nangate45, 1.0 ns). It is batch 38 up to ac61852 with the gate. There is no run of the same RTL without it; batch 38's own chip run is the one to compare.
 
-| | without | with |
-|---|---|---|
-| worst slack at 1.0 ns | -1.212 ns | -1.212 ns |
-| area after repair | 5,380,150 um2 | 5,368,642 um2 |
-| enable of the decoder's gate arrives | | 0.465 ns after the edge, 0.499 ns to spare |
-| its hold | | 0.092 ns to spare |
+| | 928c6df |
+|---|---|
+| worst slack at 1.0 ns | -1.246 ns |
+| area after repair | 4,589,534 um2 |
+| enable of the decoder's gate arrives | 0.492 ns after the edge, 0.471 ns to spare |
+| its hold | 0.092 ns to spare |
 
-The gate is one CLKGATE_X1. 53,820 clock pins hang on its output, the library's gates of the registers' own enables among them, so those sit behind it, two gates in a row. No buffer was put into the clock (it is ideal here).
+**Which file each check reads.** "The netlist" means different files here:
+
+| check | file |
+|---|---|
+| replay in lockstep (`tools/chip_lockstep.py`) | `words.il`: after yosys, in words, the memories cut out, before mapping |
+| one-hot states under reset (`tools/gate_powerup_net.py`) | `netlist_rd.v`: mapped cells, after OpenROAD's repair |
+| timing and area above | `netlist_rd.v` |
+| power (`tools/chip_power_idle.py`) | none of them: yosys' word-level model, made from the RTL |
+
+`netlist_rd.v` of this run had 67 nets without a driver (`net_drivers.py` had put their constants on new nets of nearly the same name, repaired in 162caca). The one-hot check ran again on the repaired file. **The timing figures come from the file before the repair** and were not repeated; none of the 67 nets lies in `u_gate`.
+
+The gate is one CLKGATE_X1. 52,291 clock pins hang on its output, the library's gates of the registers' own enables among them, so those sit behind it, two gates in a row. No buffer was put into the clock (it is ideal here).
 **What this does not show:** the decoder's gate sits at the root of the tree, so its clock comes earlier than a register's by the delay of the tree below it. At 330 MHz the enable has about 2.5 ns for that (scaled from the figure above). The layout has to confirm it.
 
-**The netlist over the shut-off and the wake-up.** @@LOCK@@
+**The netlist over the shut-off and the wake-up.** `tools/chip_lockstep.py` runs `words.il` of 928c6df beside the RTL, both with the chip's hold of 64 and a host that pauses 300 clocks (2026-12-30): `mf_small_8bit`, `inter_warp_8bit`, `inter_10bit`, `inter_masks_10bit`, all frames.
+**1,657,501 clocks, 0 with a difference, the gate shut 35 times.** `lockstep.txt` in the run's folder keeps that number, and a replay in which the gate never shuts fails.
 
 **Measured power.** @@MW@@
 
