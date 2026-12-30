@@ -62,7 +62,7 @@ clock at which no picture is late.
   within 40 Mbit/s and 232 MHz over all on these 165 streams, 260 MHz on a stream of libaom's speed 1 (measured 2026-12-29; about 9 MHz
   more in each case with the time after the last tile, which these figures leave out), and misses
   4K60 where the resolution changes in mid-stream ([4k60-budget.md](4k60-budget.md)); it reaches 452 MHz
-  without wires and 423 MHz with estimated ones (synthesis before layout; netlist checked against the RTL, K60-288). Rule and table: [4k60-budget.md](4k60-budget.md).
+  without wires and 423 MHz with estimated ones (synthesis before layout; netlist checked against the RTL before mapping to gates, K60-288). Rule and table: [4k60-budget.md](4k60-budget.md).
 - The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1: 88 at 3840x2160,
   70 at 1920x1080 and 7 at 2048x858 (corrected 2026-12-29: "at 2160p" stood here). All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
@@ -90,7 +90,10 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 - 5.417 M NAND2 is the netlist as mapped, before any repair for load. It contains 126,579 buffers of the mapping (0.135 M NAND2, 2.5 %).
 - **The clock figures are of the repaired netlist, which is larger: 5.951 M NAND2.** The repair adds 226,564 more buffers and larger gates, together
   0.534 M NAND2; none of that is in the 5.417 M. A layout replaces both kinds of buffers with its own.
-- The netlist ran beside the RTL for 1,640,258 clocks, 29 frames of four streams, without a difference (`tools/chip_lockstep.py`).
+- The netlist as it stands once the memories are cut out, with arithmetic still as words, ran beside the RTL for 1,640,258 clocks, 29 frames of four streams, without a difference
+  (`tools/chip_lockstep.py`). **The later stages, mapping to gates and repair for load, are not covered by that**; their proof is in work (K60-293).
+- The repaired netlist of this version has 67 nets without a driver, seven of which should be 1: `synth/chip/net_drivers.py` put the lost drivers onto new nets. Found on 2026-12-30
+  and fixed for the next version. For size and clock 67 nets of this size do not matter; as a chip this netlist would be wrong.
 - The area of the memories is in none of these figures.
 - **After layout: not known.** Single blocks are being placed and routed; the whole decoder has not been.
 - Five batches earlier (32dbc94, 2026-12-25) it was 7.734 M NAND2 and 276.7 Mbit; the steps are rows of
