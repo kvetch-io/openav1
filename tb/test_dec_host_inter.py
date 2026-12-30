@@ -63,6 +63,7 @@ from axil import AxiLite                                     # noqa: E402
 from axi_mem import AxiMem, ReadRate                                   # noqa: E402
 
 NO_RST = os.environ.get("TS_NO_RST") == "1"
+PAUSE = int(os.environ.get("TS_PAUSE", "0"))                  # clocks the host does nothing behind a frame's load, and once its picture and state are out: the decoder's clock stops (K60-289)
 FLUSH_BASE = 0x80_0000_0000                                  # frame fi's picture at FLUSH_BASE + fi * FLUSH_STRIDE (40-bit space), or buffer k of TS_POOL
 FLUSH_STRIDE = TI.SLOT_STRIDE
 DEF_BASE = 0x7F_F000_0000                                    # the default CDF rows, one area per M.default_class (below the flush region, above the slots)
@@ -788,6 +789,7 @@ async def decode_streams(dut, reset=True):
                     raise AssertionError(f"{tag}: the frame-state loader never finished (FS_STATUS 0x{stv:08x})")
                 stats["ld_cycles"] = stats.get("ld_cycles", 0) + int((get_sim_time("ns") - t_ld) / CLK_NS)   # the loader group's wait, polled every ~20 cycles
                 assert not (stv & HR.FS_LD_ERR), f"{tag}: the frame-state loader reported a read error"
+                await ClockCycles(dut.clk, PAUSE)                # the projection goes on, the host does nothing
                 if dram:
                     dram.report(f"{tag} state load")
                 loaded_cdf = cdf_ld is not None
@@ -893,6 +895,11 @@ async def decode_streams(dut, reset=True):
             layout = None
             if not model_only:
                 await TH.pipe_finish(ax, tag)
+                for _ in range(100000):
+                    if not int(dut.awake.value):
+                        break
+                    await ClockCycles(dut.clk, 1)
+                await ClockCycles(dut.clk, PAUSE)
                 if dram:
                     dram.report(f"{tag} frame")
                 hold_fc = int(dut.u_dec.rate_hold_fc.value)              # before the next frame start clears it

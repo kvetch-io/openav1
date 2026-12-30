@@ -49,6 +49,9 @@ runsh() {
   if [[ $PAR -gt 1 ]]; then local n="$1"; shift; ( runsh_one "$n" TS_BUILD_TAG="$n" "$@" ) &
   else runsh_one "$@"; fi
 }
+# how often the gate on the decoder's clock shut in these logs (rtl/idle_gate.sv prints it; nothing without one): on every PASS line. A suite in which it never
+# shut says nothing about the gate; GATE_NEED=n among a suite's variables: fewer is a FAIL (K60-289)
+gate_shut() { grep -ahoE "\[idle_gate\] [^ ]+ shut in [0-9]+ of [0-9]+ clocks, [0-9]+ times" "$@" 2>/dev/null | awk '{s += $(NF - 1)} END {if (NR) print s}' || true; }
 run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the suites whose name matches: reruns after a fix)
   local name="$1" okneed=""; shift
   [[ "$1" == OK_NEED=* ]] && { okneed="${1#OK_NEED=}"; shift; }
@@ -66,8 +69,10 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
   grep -qE "TESTS=[0-9]+ PASS=[0-9]+ FAIL=[1-9]" "$log" && step_rc=1
   # OK_NEED=counter:n,.. (first word after the name): what the bench's own OK line must count (tb/features.py, AV1-27)
   if [[ $step_rc -eq 0 && -n "$okneed" ]]; then python3 tb/features.py --ok "$okneed" "$log" > "$log.need" 2>&1 || { step_rc=1; cat "$log.need" >> "$log"; }; rm -f "$log.need"; fi
+  local shut need w; shut=$(gate_shut "$log"); need=""; for w in "$@"; do [[ "$w" == GATE_NEED=* ]] && need="${w#GATE_NEED=}"; done
+  if [[ $step_rc -eq 0 && -n "$need" && "${shut:-0}" -lt "$need" ]]; then step_rc=1; echo "%Error: the gate on the decoder's clock shut ${shut:-0} times, GATE_NEED=$need" >> "$log"; fi
   local rec_rc=$step_rc; grep -q "OK:" "$log" || rec_rc=1
-  local how="ran $(( $(date +%s) - t1 ))s, waited $(( t1 - t0 ))s"
+  local how="ran $(( $(date +%s) - t1 ))s, waited $(( t1 - t0 ))s${shut:+, gate shut ${shut}x}"
   tok_put; record "$name" - $(( $(date +%s) - t1 )) $rec_rc
   if [[ $step_rc -eq 0 ]] && grep -q "OK:" "$log"; then
     printf "PASS %-22s %5ss  %s  %s\n" "$name" "$(( $(date +%s) - t0 ))" "$how" "$(grep -o 'OK: {.*}' "$log" | tail -1 | cut -c1-140)" >> "$out"
@@ -144,6 +149,7 @@ runsh_one() {
     oks="$oks $i:${nf:-FAIL}"; total=$((total + ${nf:-0}))
   done
   how=$(awk -v w="$waited" '{s += $1; if ($1 > m) m = $1} END {printf "ran %ds in %d processes, longest %ds, waited %ds", s, NR, m, w}' "$pool/ran.$name")
+  local shut; shut=$(gate_shut $(for ((i = 0; i < n; i++)); do echo "$log.$i"; done)); how="$how${shut:+, gate shut ${shut}x}"
   local short=""
   if [[ $fails -eq 0 && -n "$need" ]]; then short=$(python3 tb/features.py "$need" $(for ((i = 0; i < n; i++)); do echo "$log.$i"; done) 2>&1) || { fails=1; failed="the sum"; [[ -n "$short" ]] || short="tb/features.py failed"; echo "$short" >> "$log"; }; fi
   if [[ $fails -eq 0 && -n "$okneed" ]]; then short=$(python3 tb/features.py --ok "$okneed" $(for ((i = 0; i < n; i++)); do echo "$log.$i"; done) 2>&1) || { fails=1; failed="the sum"; [[ -n "$short" ]] || short="tb/features.py failed"; echo "$short" >> "$log"; }; fi
@@ -596,6 +602,19 @@ run dec_host_early_last   OK_NEED=refused:3,good:3,last:1,ready:1,spins:3 SIM_FA
 run dec_host_early_quit   OK_NEED=refused:4,good:1,damaged:1,short:1,reset:1 SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 EARLY_FRAMES=2 COCOTB_TEST_FILTER=early_start EARLY_IVF="$PWD/streams/inter/state_late_8bit.ivf" EARLY_CASES=damaged,short,reset python tb/runner.py dec_host test_dec_host_early
 run dec_host_early_owed   OK_NEED=refused:1,good:3,rows2:1,owed:1 SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 EARLY_FRAMES=2 COCOTB_TEST_FILTER=early_start EARLY_IVF="$PWD/streams/inter/state_late_8bit.ivf" EARLY_CASES=owed,plain python tb/runner.py dec_host test_dec_host_early
 run dec_host_early_clock SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 COCOTB_TEST_FILTER=start_clock python tb/runner.py dec_host test_dec_host_early   # START at every clock around the end of a picture row, a sideband row and a CDF save
+# The gate on the decoder's clock between two frames (K60-289, docs/chip-idle.md "Gate 1"). Every suite of dec_host runs with it; these have a second decoder on the
+# clock that never stops beside it (GATE_TWIN=1), every output compared in every clock. _gate, with the chip's hold of 64: register writes around the clock in which it shuts, resets while it is shut,
+# and planted faults. _gate_hold: clips and a host that pauses (tb/runner.py: a hold of 4, the fewest clocks that work). _gate_tile: tiles without a frame
+BENCH_CFG="REG_COPIES=1 TE=2 TPE=2 SB128=1 HW8=2 REF_RING=8 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3"
+run dec_host_gate      TS_PLUSARGS=+gate_hold=64 OK_NEED=gate_faults:4 $BENCH_CFG bash tools/gate_faults.sh "write +gate_drop=1" "reset +gate_drop=7" "late +gate_late" "hold +gate_hold=2"
+run dec_host_gate_up   OK_NEED=powerup_clocks:1 bash -c 'python tools/gate_powerup.py --out build/gate_up || exit 1; ! python tools/gate_powerup.py --out build/gate_up_fault --fault +gate_drop=7 > logs/gate-up-fault.txt && grep -q "^1 .*DIFFERENT" logs/gate-up-fault.txt || { echo "%Error: a gate that does not see the reset was not caught"; exit 1; }'   # power-up with random registers and the gate asleep: the reset reaches all of dec_top
+run dec_host_gate_hold GATE_NEED=10 GATE_TWIN=1 TS_PAUSE=300 REG_COPIES=1 TS_NEED=inter:8,obmc:35 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+# the chip's hold of 64 with a host that waits longer than that: the chip's register copies, and the card's form with caches and packed 10-bit references
+run dec_host_gate_64   GATE_NEED=10 GATE_TWIN=1 TS_PLUSARGS=+gate_hold=64 TS_PAUSE=300 REG_COPIES=1 TS_NEED=inter:8,obmc:35 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gate_64rc GATE_NEED=3 GATE_TWIN=1 TS_PLUSARGS=+gate_hold=64 TS_PAUSE=300 TS_NO_RST=1 TS_NEED=bd10:3,inter:2 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=2 TPE=2 REF_RING=16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" TS_FRAMES=0,1,2 python tb/runner.py dec_host test_dec_host_inter
+# frames with segment ids and with filter-intra blocks: their stores are read one clock and used in the next (K60-292's cut 4)
+run dec_host_gate_seg  GATE_NEED=4 GATE_TWIN=1 TS_PAUSE=300 TS_NEED=seg_temporal:1,filter_intra:20 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TS_IVF="$PWD/streams/inter/seg_tall_8bit.ivf,$PWD/streams/inter/inter_warp_8bit.ivf" TS_FRAMES=0,1,2 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gate_tile GATE_NEED=5 GATE_TWIN=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=6 BAD_W=128 BAD_H=64 BAD_CASES=noframe,flip:1 BAD_NEED_ERR=0x4 python tb/runner.py dec_host test_dec_host_bad
 run dec_host_rdberr    TS_NEED=inter:5 TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # failed reference reads in frames one behind the other, no soft reset: ERR bit 4 for each, and only for them (AV1-21)
 run features_unit       python3 tools/test_features.py     # the feature counts behind TS_NEED against another decoder's (K60-299)
 run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)

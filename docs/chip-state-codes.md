@@ -7,7 +7,8 @@ several. The RTL has no such state, so no simulation of the RTL shows what happe
 - The synthesis stops when any other register that is to be re-coded has no reset (`synth/chip/chip_fsm.cc`). It also stops when a register named in `--keep-codes` is no longer there. `fsm.tsv` in the run's folder lists them all.
 
 **How "has a reset" is decided.** The module's `rst` is 1 (`aresetn` 0), all other inputs, registers and memories are unknown: what the register takes at the next clock must be known in every bit. So
-each of them needs **one clock edge while reset is on**. A gated clock has to run during reset for that (K60-289). That is not shown yet on a gated netlist, and until it is, the one-hot codes of the 15 registers below are an assumption.
+each of them needs **one clock edge while reset is on**. A gated clock has to run during reset for that, and it does: with K60-289's gate all 16 clocks of the shortest reset get through, and 40 of 40 are in one of their codes after the first (`tools/gate_powerup_net.py`, on `netlist_rd.v` of 928c6df; `docs/chip-idle.md`).
+**With the gate it is 40 and not 41**: `mf_project`'s `as` drives a new output, `busy`, and yosys keeps its code.
 
 **Checked** (2026-12-30, RTL of ac61852):
 
