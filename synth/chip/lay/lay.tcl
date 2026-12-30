@@ -187,7 +187,17 @@ if {$stage eq "plan"} {
         set f [open $out/$L(pins_from)]; set k 0
         foreach l [split [string trim [read $f]] "\n"] { lassign [split $l "\t"] n lay x y w h; place_pin -pin_name $n -layer $lay -location [list $x $y] -pin_size [list $w $h]; incr k }
         close $f; puts "LAY pins taken from $L(pins_from): $k"
-    } else { place_pins -hor_layers metal5 -ver_layers metal6 -min_distance 2 -min_distance_in_tracks }
+    } else {
+        # pins on any side: not where a memory stands at the edge. Its metal5 and 6 are the chip's, a pin there has no way in (mc_filt: 28,000 of 29,290 wires over the tracks were these pins')
+        set no {}; if {$L(pins) eq "any" && $L(over_macros)} { lassign $L(die) W H; foreach i [memories] {
+            set b [$i getBBox]; lassign [lmap v [list [$b xMin] [$b yMin] [$b xMax] [$b yMax]] { ord::dbu_to_microns $v }] x0 y0 x1 y1
+            foreach {side near lo hi} [list left [expr {$x0 < 15}] $y0 $y1 right [expr {$x1 > $W - 15}] $y0 $y1 bottom [expr {$y0 < 15}] $x0 $x1 top [expr {$y1 > $H - 15}] $x0 $x1] {
+                if {$near} { lappend no -exclude $side:[format %.2f [expr {max(0, $lo - 3)}]]-[format %.2f [expr {min($hi + 3, $side in {left right} ? $H : $W)}]] }
+            }
+        } }
+        puts "LAY pins kept away from [expr {[llength $no] / 2}] stretches of the edges"
+        place_pins -hor_layers metal5 -ver_layers metal6 -min_distance 2 -min_distance_in_tracks {*}$no
+    }
     write_pins
     layers
     global_placement -density $L(density) {*}$L(gpl)
