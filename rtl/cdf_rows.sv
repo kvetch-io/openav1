@@ -63,4 +63,13 @@ module cdf_rows
     assign q[47:16]   = ({32{s4}} & q4[47:16]) | ({32{s16}} & q16[47:16]);
     assign q[239:48]  = {192{s16}} & q16[239:48];
     assign q[245:240] = ({6{s4}} & q4[53:48])  | ({6{s2}} & q2[21:16])  | ({6{s16}} & q16[245:240]);
+`ifndef SYNTHESIS
+    // the memories' depths are no powers of two: past the end a netlist may do another thing than the RTL (K60-303)
+    always_ff @(posedge clk) begin
+        if (we && ((w4 && 32'(wa4) >= COPIES * CDF_ROWS4) || (w2 && 32'(wax) >= COPIES * CDF_ROWS2) || (w16 && 32'(wax) >= COPIES * CDF_ROWS16)))
+            $fatal(1, "cdf_rows %m: row %0d is written, past its memory's end", wa);
+        if (re && ((r4 && 32'(ra4) >= COPIES * CDF_ROWS4) || (r2 && 32'(rax) >= COPIES * CDF_ROWS2) || (r16 && 32'(rax) >= COPIES * CDF_ROWS16)))
+            $fatal(1, "cdf_rows %m: row %0d is read, past its memory's end", ra);
+    end
+`endif
 endmodule

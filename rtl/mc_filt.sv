@@ -498,6 +498,17 @@ module mc_filt
 `endif
         end
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst) begin               // neither depth is a power of two (K60-303)
+        for (int j = 0; j < NP; j++) begin
+            if (patch_lwe[j] && 32'(patch_waddr) >= PATCH_QN) $fatal(1, "mc_filt: patch memory %0d is written at %0d, past its end", j, patch_waddr);
+            if (prd_re && 32'(prd_al[j]) >= PATCH_QN) $fatal(1, "mc_filt: patch memory %0d is read at %0d, past its end", j, prd_al[j]);
+        end
+        for (int j = 0; j < NS; j++)
+            if (sw_we[j] && 32'((j < NS - 2) ? swr_a01 : swr_a23) >= 2 * STRIP_LQ) $fatal(1, "mc_filt: strip memory %0d is written at %0d, past its end", j, (j < NS - 2) ? swr_a01 : swr_a23);
+        if (srd_re && 32'(srd_addr) >= 2 * STRIP_LQ) $fatal(1, "mc_filt: the strip memories are read at %0d, past their end", srd_addr);
+    end
+`endif
     // the quad the vertical pass reads: the four lanes, or (HW8) the half of the octet that vg[2] named with the read
     if (NS == 8) begin : g_so
         logic srd_hi;

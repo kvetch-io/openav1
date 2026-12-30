@@ -100,7 +100,7 @@ module reg_tap
         if (!q.rstn) begin
             r.mf_nsrc <= '0; r.mf_src_base <= '0; r.mf_src_rowb <= '0; r.mf_src_sign <= '0; r.mf_src_tocur <= '0; r.mf_src_off <= '0; r.mf_dst_dist <= '0;
         end else if (w_mf) begin
-            if (q.a[5:0] == 6'h09 && q.be[0]) r.mf_nsrc <= q.d[2:0];
+            if (q.a[5:0] == 6'h09 && q.be[0]) r.mf_nsrc <= mf_nsrc_of(q.d[2:0]);
             for (int b = 0; b < 32; b++) if (q.a[5:0] == 6'h0A && bm[b]) r.mf_dst_dist[b] <= q.d[b];
             if (q.a[5:0] == 6'h0B) r.mf_dst_dist[55:32] <= q.d[23:0];
             for (int s = 0; s < 5; s++)
