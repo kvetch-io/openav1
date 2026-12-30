@@ -1,8 +1,8 @@
 # The cut (docs/chip-floorplan.md, K60-236). part	kind (hard: laid out by itself, a macro at the top; loose: cells and macros of the top)	module hardened (parts with the same one share a layout)	units of units.tsv	what
-ts0	hard	tile_syntax	ts0	tile engine 0
-ts1	hard	tile_syntax	ts1	tile engine 1
-ts2	hard	tile_syntax	ts2	tile engine 2
-ts3	hard	tile_syntax	ts3	tile engine 3
+ts0	hard	tile_syntax	ts0,rff0	tile engine 0
+ts1	hard	tile_syntax	ts1,rff1	tile engine 1
+ts2	hard	tile_syntax	ts2,rff2	tile engine 2
+ts3	hard	tile_syntax	ts3,rff3	tile engine 3
 itx	hard	itx2d	itx	inverse transform
 ip	hard	ipred	ip	intra prediction
 mc	hard	mc_filt	mc	luma motion compensation filter
@@ -20,7 +20,7 @@ miy	hard	mi_store (luma)	mi_y	block information, luma
 miu	hard	mi_store (chroma)	mi_u	block information, U
 miv	hard	mi_store (chroma)	mi_v	block information, V
 fb0	hard	frame_mem_uram_w	fb0	reconstruction's picture ring; gone in s70
-rcg	loose	-	rc,cfl,ws,rf,ff,qm,el,wrc	reconstruction: glue, small units, line above a row
+rcg	loose	-	rc,cfl,ws,rf,ff,qm,el,wrc,rff4	reconstruction: glue, small units, line above a row
 yg	loose	-	yglue,yfeed,ybc,ybs,yff,ysrb,fc,fo	luma chain: feed, boundary lines, output; what the planes share
 teg	loose	-	te,eq0,eq1,eq2,eq3	merge of the tile engines, their event stores and queues
 hst	loose	-	host,top,fsl,fsw	registers, stream and DRAM ports, frame state, sequencer

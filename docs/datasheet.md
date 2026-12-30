@@ -80,7 +80,7 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 | | |
 |---|---|
 | clock | **451 MHz** without wires, **424 MHz** with estimated wire lengths (the direction search of CDEF is the slowest) |
-| after layout | **of the chip: not known.** Six blocks are laid out to finished metal and meet 330 MHz with extracted wires (2026-12-30, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 415, `blk_syntax` 430, `msac` 506, `sr_stream` 592; repaired for 330 MHz only, so not their limits. `mc_filt` is still open. **Hold is met inside the blocks; between blocks it is shown at the top**, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 424 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
+| after layout | **of the chip: not known.** Seven blocks are laid out to finished metal and meet 330 MHz with extracted wires (2026-12-30, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 415, `blk_syntax` 430, `msac` 506, `sr_stream` 592, `mc_filt` 402 (its version before K60-300, which changes it); repaired for 330 MHz only, so not their limits. **Hold is met inside the blocks; between blocks it is shown at the top**, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 424 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
 | planned | 330 MHz |
 | logic | 5.417 million NAND2 equivalents |
 | flip-flops | 280,881 |

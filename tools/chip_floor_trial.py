@@ -1,6 +1,7 @@
 """The empty floorplan as something OpenROAD can route (tools/chip_floor.py trial <dir>, K60-236): every part of the plan a black
 box of its size, every signal between parts a net with a pin on each part's edge where the plan wants it. No cells, no
-buffers, no clock, no power grid. It answers: do the outlines and pins fit, does the global router find room, how long do the
+buffers, no clock; the top's power bars on metal7 and 8 as in synth/chip/floor/wire.tcl. With --cut the nets are the signals of that cut by name
+(names.tsv), and those of --late, a table of bin/chip_cross.sh with the lower layers' wires, stay on metal7 and 8 where their slack is below 0. It answers: do the outlines and pins fit, does the global router find room, how long do the
 wires get. It also prints an estimate of its own of where wires crowd (crowd), which must not decide between placements: see there. Written to <dir>: trial.lef, trial.v, trial.tcl, nets.tsv (net, driver, receivers).
 
 Pins: copies of one layout all have theirs on one side, except the wires to a neighbour that every copy has on the same side. On metal5 (left and right edges) and metal6 (top and bottom), one every PITCH um, each as near as the others leave it to
@@ -187,19 +188,34 @@ def pins_of(f, nets):
     return box, die, at, pins
 
 
-def trial(f, d):
+def trial(f, d, cut=None, late=None):
     os.makedirs(d, exist_ok=True)
-    nets, i = {}, 0
-    for n, a, reg, to in f.bundles:
-        for _ in range(n):
-            nets[f'n{i}'] = [a] + to; i += 1
+    nets, i, name = {}, 0, {}
+    read = lambda p: [l.rstrip('\n').split('\t') for l in open(p) if l.strip() and l[0] != '#']
+    if cut:
+        for i, (sig, a, pin, reg, to) in enumerate(read(os.path.join(cut, 'nets.tsv'))):
+            a = f.of.get(a, a); t = [x for x in sorted({f.of.get(u, u) for u in to.split(',')} - {a}) if x == 'die' or x in f.parts]
+            if t and (a == 'die' or a in f.parts):
+                nets[f'n{i}'] = [a] + t; name[f'n{i}'] = sig
+    else:
+        for n, a, reg, to in f.bundles:
+            for _ in range(n):
+                nets[f'n{i}'] = [a] + to; i += 1
+    under = {}
+    for a, b, sig, t in read(late) if late else []:
+        if t != 'none' and float(t) < 0 and f.of.get(a, a) != f.of.get(b, b): under[sig] = min(float(t), under.get(sig, 0))
+    high = [n for n in nets if name.get(n) in under]
+    with open(os.path.join(d, 'names.tsv'), 'w') as o:
+        o.write('net\tsignal\tslack_low_ns\n' + ''.join(f'{n}\t{s}\t{under.get(s, "")}\n' for n, s in name.items()))
     box, die, at, pins = pins_of(f, nets); edge = f.par['edge_um']
     g = lambda v, p: round(round(v / p) * p, 3)
     with open(os.path.join(d, 'trial.lef'), 'w') as o:
         o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
         for q, (x, y, w, h) in box.items():
             o.write(f'MACRO b_{q}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n  SIZE {w:.3f} BY {h:.3f} ;\n  SYMMETRY X Y ;\n')
-            for n, px, py, k in pins[q]:
+            for i, (n, px, py, k) in enumerate(sorted(pins[q], key=lambda t: t[1:3])):
+                deep = i % 5 * 3.0                            # five rows of pins, 12 um deep: the router's first draft runs every wire along its pin's row, and stops for good at 1,300 in one cell (engine 0's lower edge)
+                px += {'L': deep, 'R': -deep}.get(k, 0); py += {'B': deep, 'T': -deep}.get(k, 0)
                 px, py = g(min(max(px - x, 0.5), w - 0.5), 0.005), g(min(max(py - y, 0.5), h - 0.5), 0.005)
                 r = (px - 0.5, py - 0.07, px + 0.5, py + 0.07) if k in 'LRA' else (px - 0.07, py - 0.5, px + 0.07, py + 0.5)
                 way = 'OUTPUT' if nets[n][0] == q else 'INPUT'
@@ -239,13 +255,27 @@ proc put {{n x y}} {{ set i [[ord::get_db_block] findInst $n]; $i setLocation [o
             o.write(f'put {q} {x} {y}\n')
         for n, x, y, k in pins['die']:
             o.write(f'place_pin -pin_name {n} -layer metal{5 if k in "LR" else 6} -location {{{g(x, 0.005)} {g(y, 0.005)}}} -force_to_die_boundary\n')
+        o.write('set HIGH {' + ' '.join(f'{nets[n][0]}/{n}' for n in high if nets[n][0] != 'die') + '}\n')
         o.write('''note floorplan
-set_routing_layers -signal metal5-metal8
+add_global_connection -net VDD -pin_pattern ^VDD$ -power
+add_global_connection -net VSS -pin_pattern ^VSS$ -ground
+set_voltage_domain -name CORE -power VDD -ground VSS
+define_pdn_grid -name grid -voltage_domains CORE -pins metal8
+add_pdn_stripe -grid grid -layer metal7 -width 1.4 -pitch 30 -offset 2
+add_pdn_stripe -grid grid -layer metal8 -width 1.4 -pitch 30 -offset 2
+add_pdn_connect -grid grid -layers {metal7 metal8}
+pdngen
+note power
+set_routing_layers -signal metal5-metal8 -clock metal7-metal8
 set_global_routing_layer_adjustment metal5-metal6 0.5
-set_global_routing_layer_adjustment metal7-metal8 0.4
+set_global_routing_layer_adjustment metal7-metal8 0.2
+# this router knows a layer range for clocks only: the late signals are called clocks at their drivers (room.txt counts whether they stayed up)
+if {[llength $HIGH]} { create_clock -name high -period 3 [get_pins $HIGH] }
+puts "TRIAL signals held to metal7 and 8: [llength $HIGH]"
 global_route -verbose -allow_congestion -congestion_iterations 3 -congestion_report_file /w/congestion.rpt
 note routed
 report_wire_length -net * -global_route -file /w/wirelength.csv
+write_guides /w/route.guide
 write_def /w/trial.def
 note done
 ''')
