@@ -315,6 +315,22 @@ The cases:
 
 So 9 clocks of `rst` are enough at power-up; that is a property of the decoder, not of the gate. The tool also lists what has **no** reset (15,462 signals, nearly all data). `recon_top`'s `p_valid` is among them (K60-293).
 
+**The same on the netlist, for the one-hot states.** The RTL has no such states, so the tool above cannot see them: synthesis codes 56 state registers of 17 kinds one-hot, and with no bit set, or several, most never return to a valid state by themselves. Only an edge with the reset up puts them right.
+`tools/gate_powerup_net.py <chip dir>` runs the mapped netlist (928c6df, 254,774 registers, 242,525 of them behind the gate) for **the shortest reset of the data sheet, 16 clocks**. Every register, the gate's own included, every memory and every input is unknown at the start, a third value that spreads. What is known at the end is the same from every start.
+
+| | `aresetn` low (power-up, or later) | CTRL bit 0, a decoder in any state, asleep or not |
+|---|---|---|
+| edges the gate lets through in the 16 clocks | **16** | **16** |
+| one-hot registers with a reset, in one of their codes | 40 of 40, **after the first edge** | 40 of 40, **after the first edge** |
+| `fmode_s` (12), no reset of its own | right after 6 clocks, through the pipeline | not cleared |
+| `ws_ph` (4), no reset | not cleared | not cleared |
+| the last register that a reset clears | after 11 clocks | after 7 clocks |
+| registers that take longer than with the gate held open | 0 | 0 |
+| registers that only a longer reset (64 clocks) would clear | 0 | 0 |
+| planted: the gate held shut during the reset | caught: none of the 51 behind the gate is put right | caught: none of the 39 |
+
+`ws_ph` and `fmode_s` hold data and are the same without the gate; for them the chip's flow is to keep the RTL's code (K60-293). Any other one-hot register that is not put right fails the tool. It needs 29 GB and 11 minutes, once for every decoder run.
+
 **The proof.** `GATE_TWIN=1` builds a second `dec_top` beside the first, on the clock that never stops (`tools/gate_twin.py`): its 43 outputs that `dec_host` uses, and 14 registers inside, are compared in every clock. An output that comes a clock later is a difference, so no frame can be longer.
 PERF_VAL alone may differ, by no more than the clocks the gate was shut.
 
