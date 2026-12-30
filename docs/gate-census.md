@@ -1,7 +1,7 @@
 # Where the decoder's 6 M gates go, and which are not needed (K60-292)
 
-_Study of 2026-12-29 on batch-37 (605d263), the list, and what has been built from it. Chosen: 1, 2, 5, 6, then 3, 4, 7. Waiting until the slowest frames have
-more room: 8, 9, 10._
+_Study of 2026-12-29 on batch-37 (605d263), the list, and what has been built from it. 1 to 7 are built. 8, 9 and 10 are not and will
+not be for this chip: they cost clocks in the frames that have none to give, and size work ends with batch 38. Their figures stay in the table below._
 
 **The figures of the census and of the list are provisional.** They were synthesised with the adder trees that K60-288 found faulty (`arith_tree`). Their differences hold,
 absolute sizes and clocks do not. The tables under "Built" are newer and free of it.
@@ -85,10 +85,37 @@ Proofs in [fault-runs.md](fault-runs.md); the frames below ran on the whole deco
 | 0, key frame | 3,731,024 | equal |
 | 1, inter frame | 3,132,998 | equal |
 
-- **1, level map.** 128 places in 16 words. The coefficient in flight is masked. `tools/level_window.py` goes through all scan tables; every simulation compares with the whole map.
+- **1, level map.** 128 places in 16 words. The coefficient in flight is masked. `tools/level_window.py` goes through all scan tables; every simulation compares with the whole map. The fault run of the block found a hole in its bench (`cq_room`), closed since ([fault-runs.md](fault-runs.md)).
 - **2, motion filters.** Taps as wide as their place in the filter needs. A copied sample (tap 128) goes round the multiplier. One product in the distance blend.
 - **5, warp.** Sample positions differ by 12 bits at most, and a global-motion parameter has 14 free bits. The bench of `mv_stack` drew parameters no stream can hold (odd ones); it now draws legal ones with the extremes.
 - **6, deblocking.** The wide filters are put together from shared sums, and the narrow filter works without the offset the specification adds and takes away again.
+
+## Built: cuts 3, 4 and 7
+
+Measured as above, each block alone with two numberings.
+
+| block | cut | instances | kNAND2 | memory added, kNAND2 | saved in the decoder | needed clock, ns |
+|---|---|---:|---|---:|---:|---|
+| `blk_ctx` | 3 | 4 | 79 -> 47 | 4 each | 112 | 1.36 -> 1.34 |
+| `ipred` | 4 | 1 | 345 -> 249 | 19 | 77 | 2.09 -> 2.09 |
+| `sr_stream`, luma | 7 | 1 | 77 -> 50 | none | 27 | 1.44 -> 1.44 |
+| `sr_stream`, chroma | 7 | 2 | 77 -> 35 | none | 84 | 1.44 -> 1.44 |
+| `sr_stream`, boundary lines | 7 | 3 | 35 -> 28 | none | 21 | 1.44 -> 1.60 |
+
+**Together 321 k, with the first four 885 k.** The memories' sizes are the estimate of `synth/chip/sram_lib.py`.
+
+- **3, segment ids of the row above.** A memory of 48 x 64 with a registered read. The address is there a clock early, so no clock is lost.
+- **4, filter-intra store.** A memory with a registered read. The neighbours of a patch come from registers. No clock is lost: the row that leaves is read a clock ahead, with a bypass for a word written in that clock.
+- **7, super-resolution.** 4 samples a clock for luma's picture lines, 2 for each chroma plane, 1 for the boundary lines. This is for 4:2:0.
+
+**The filter pass of a 4K frame with super-resolution**, from bands of 192 lines, 3840 wide after upscaling, three planes at once, scaled to 2,160 lines:
+
+| restoration | before, M clocks | now, M clocks |
+|---|---:|---:|
+| Wiener everywhere | 1.29 | 2.29 |
+| self-guided everywhere | 4.85 | 4.85 |
+
+The denominator (9, 12, 16) does not matter: the pass goes by the samples that leave. The limit is 5.5 M clocks a frame.
 
 ## The cuts, ranked
 
