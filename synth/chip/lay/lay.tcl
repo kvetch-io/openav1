@@ -4,7 +4,7 @@
 # The block's own part is $LAY_BLOCK (synth/chip/lay/<block>.tcl): die, macro places, pin sides, margins, see there.
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # the block's settings and what they are when it says nothing
-array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 drop_buffers 0 grt_iter 50 clock_space {} drt_from grt keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
+array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 drop_buffers 0 pins_from {} grt_iter 50 clock_space {} drt_from grt keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
 proc place_macros {} {}
 source $::env(LAY_BLOCK)
 array set L $::env(LAY_SET)          ;# --set 'name value ...' of a trial run
@@ -24,6 +24,13 @@ proc constrain {} {
     set_output_delay -max $L(out_max) -clock io [all_outputs]; set_output_delay -min $L(out_min) -clock io [all_outputs]
     set_input_transition 0.05 [all_inputs]; set_load 10 [all_outputs]
     set_max_fanout 32 [current_design]
+}
+proc write_pins {} {
+    global out; set f [open $out/pins.txt w]
+    foreach t [[ord::get_db_block] getBTerms] { if {[$t getSigType] in {POWER GROUND}} { continue }
+        set b [$t getBBox]; set q [[lindex [[lindex [$t getBPins] 0] getBoxes] 0] getTechLayer]
+        puts $f [join [concat [list [$t getName] [$q getName]] [lmap v [list [expr {([$b xMin] + [$b xMax]) / 2}] [expr {([$b yMin] + [$b yMax]) / 2}] [$b dx] [$b dy]] { ord::dbu_to_microns $v }]] "\t"] }
+    close $f
 }
 proc rc {} { set_cmd_units -time ns -capacitance fF -resistance kOhm -distance um; source $::P/setRC.tcl; set_dont_use $::DONT_USE }
 proc begin {from} {
@@ -141,7 +148,13 @@ if {$stage eq "plan"} {
     if {$L(pins) ne "any"} { set_io_pin_constraint -region $L(pins):$L(pin_span) -pin_names [concat [list] {*}[lmap q [concat [all_inputs] [all_outputs]] { get_full_name $q }]] }
     set_placement_padding -global -left $L(pad) -right $L(pad)
     global_placement -density $L(density) -skip_io
-    place_pins -hor_layers metal5 -ver_layers metal6 -min_distance 2 -min_distance_in_tracks
+    # pins_from: the pins of another run of the same outline ($out/<file>, written by its place stage as pins.txt). Without it every run places them anew, and two runs differ in more than their settings
+    if {$L(pins_from) ne ""} {
+        set f [open $out/$L(pins_from)]; set k 0
+        foreach l [split [string trim [read $f]] "\n"] { lassign [split $l "\t"] n lay x y w h; place_pin -pin_name $n -layer $lay -location [list $x $y] -pin_size [list $w $h]; incr k }
+        close $f; puts "LAY pins taken from $L(pins_from): $k"
+    } else { place_pins -hor_layers metal5 -ver_layers metal6 -min_distance 2 -min_distance_in_tracks }
+    write_pins
     layers
     global_placement -density $L(density) {*}$L(gpl)
     estimate_parasitics -placement; slacks placed0
