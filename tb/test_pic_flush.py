@@ -276,7 +276,8 @@ async def pictures(dut):
         extra = 1 if k % 3 == 2 and not STRIP else 0                        # one row released past the picture's end: done at once, nothing written
         await s.rows(rows + extra, s.rng.choice([1.0, 0.01]))
         await s.tick(3)
-        assert s.done == rows + extra and int(dut.rows.value) == rows + extra and not int(dut.busy.value) and not s.aws and not s.answers
+        assert s.done == rows + extra and int(dut.rows.value) == rows + extra, f"{s.done} rows done, {int(dut.rows.value)} counted, of {rows + extra}"
+        assert not int(dut.busy.value) and not s.aws and not s.answers
         s.compare(s.expect(), f"picture {k} {a}, memory {s.speed}"); assert next(s.order, None) is None, f"picture {k}: reads missing"
         assert int(dut.beats.value) == s.n_w, f"picture {k}: {int(dut.beats.value)} beats counted, {s.n_w} on the bus"
         assert s.n_aw == s.bursts(), f"picture {k} {a}: {s.n_aw} bursts, {s.bursts()} would do"

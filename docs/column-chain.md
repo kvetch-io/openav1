@@ -193,7 +193,7 @@ The conditions behind it, in superblocks. "Enough" is an upper bound: it counts 
 | store before the filters | 3 | 10 | 4 | 40 |
 | the same, block copy: strip + lag + 1 | 6 | 10 | 11 | 40 |
 
-**In the shadow of step A the last band needs less** (simulated, `bin/col_shadow.sh`). With super-resolution by two at 128, 8 slots (4 superblocks) go through and 7 stand still: luma has to be less than
+**In the shadow of step A the last band needs less** (simulated with a shadow that is gone since D; the ring itself now shows it, `bin/slot_ring.sh`). With super-resolution by two at 128, 8 slots (4 superblocks) go through and 7 stand still: luma has to be less than
 one superblock ahead of chroma, not two. In a picture two superblocks wide 4 slots go through and 3 stand still. The real chain's lag can differ from the shadow's, so the 11 slots stay.
 The frame-state writer and the reference reads wait for nothing in this
 list. **The proof is on paper; step A below puts the counters and these conditions into every simulation.**
@@ -463,7 +463,7 @@ Frame 0 of the desktop clip, 3840 x 2160, 128, 23,331 copies. The frame takes 8.
 | Soft reset in a strip | `pic_flush` keeps its promise per burst, not per row | `dec_host_quit` steps through every clock of a row's flush; it needs the same for strips |
 | Context switch | only between frames, when the flush is empty (START is refused before) | the tail gets shorter: two strips instead of a row |
 | `DMA_STATUS` counts rows, `frame_state_w` too | a row counts when all strips holding its lines are answered | keep the register's meaning, or the host changes |
-| One port in `pic_ring` | its proof is about rows | the same three rules by slot: a strip is read only when every plane has left it, a slot is written only when its strip is read, and held samples keep the last slot. `tb/formal/ring_rules.py` again for slots |
+| One port in `pic_ring` | its proof is about rows | the same three rules by slot: a strip is read only when every plane has left it, a slot is written only when its strip is read, and held samples keep the last slot. `tb/formal/strip_slots.py` and `pic_slots.py` |
 
 **The suites need less moving than section 6 says.** The streams with several columns have moved already. What is left of `argon_features`, `corpus_full_rtl` and `dec_inter_lr` has one column, so it is in raster order. Those benches build `FRAME_URAM = 0`,
 where the final picture goes into the simulation's own `frame_mem`, not into `pic_ring`; D does not touch them. They do need the gate by superblock that `FRAME_WIN = 0` switches off today, at F2. Proposed: leave them where they are, and run the 26 streams once on `dec_host` at D.
@@ -596,8 +596,9 @@ Suites for the nightly: `dec_host_hold2` (it asks for held clocks, counter 55 `H
 
 _Cases written before the RTL. Faults: `+cd_fault=n`. Two commits: **C** changes only the flush's walk and reads today's ring; **D** changes the ring. Every case of C runs again on D._
 
-**The unit.** The chain's output of band r is the picture's lines from 19 above the band to 19 above its end (chroma 15). A strip is that band's lines over 512 luma columns, or fewer at the right edge, all planes. In D a slot holds one superblock
-column of a band, addressed by the band's own line, so the shift costs no address arithmetic. The last band has up to 19 lines more than a slot: two slots for each superblock column there.
+**The unit.** The chain's output of band r is the picture's lines from 19 above the band to 19 above its end (chroma 15). A strip is that band's lines over 512 luma columns, or fewer at the right edge, all planes. In D a slot holds 128
+output columns of a band, whatever the superblock size, addressed by the band's own line, so the shift costs no address arithmetic. A last band of more than 96 lines of its superblock row has more lines than a slot (up to 19 more): each 128 columns
+have two slots there, and a strip is half as wide.
 
 | # | case | held by | shown by |
 |---|---|---|---|
@@ -611,7 +612,7 @@ column of a band, addressed by the band's own line, so the shift costs no addres
 | 8 | super-resolution: a coded superblock gives up to two slots | output columns are counted, not coded ones | `sr2048x240_b128_10bit`, `dec_host_superres_ref*`; 8 slots must go, 7 must stand still, as in the shadow |
 | 9 | standstill: luma waits for a slot, the flush for chroma, chroma for luma's directions | the proof in section 4 | 200,000 clocks without a segment or a beat end the run; the fewest slots of section 4 as a suite |
 | 10 | monochrome: no chroma output to wait for | planes in use only | `dec_host_ring_mono` |
-| 11 | one port: a slot read and written in one clock | (1) and (2) | `pic_ring`'s own check; `tb/formal/ring_rules.py` rewritten for slots |
+| 11 | one port: a slot read and written in one clock | (1) and (2) | `pic_ring`'s own check; `tb/formal/strip_slots.py` (the rules), `tb/formal/pic_slots.py` (the RTL's books) |
 | 12 | `DMA_STATUS`, `rows_out` for block copy, the end of the frame | a row counts when the last strip of the band below is **answered**, so its meaning stays | a copy reads DRAM only behind the count (`[nofb0]` compares every sample); fault 7 (counted when sent), with slow answers |
 | 13 | the reference cache keeps a line of the picture being written | case 3: no line is written twice | `ref_cache_shadow`, `dec_host_rcache_ibc` |
 | 14 | soft reset at any clock of a strip | as today: a burst on the channel gets its beats | `dec_host_quit` steps through a strip instead of a row, in D also between two strips of a band |
@@ -622,6 +623,40 @@ column of a band, addressed by the band's own line, so the shift costs no addres
 | 19 | registers and memory outputs that hold | not used without their valid | `HELD_JUNK=1` on 3, 5, 8 |
 
 **Open before D's RTL:** whether a strip of 512 or of 256 columns is better on the shared LPDDR4X (C measures both; the 11 slots allow either), and whether F1's hold of 16 changes how far the planes are apart (F1's runs print it).
+
+### What counts as a clock lost (the rule, 2026-12-30)
+
+**Judged is START to the last flush answered, not the filters' end.** The next picture cannot start earlier: `dec_host` refuses START.frame while `prev_open` is up, and `prev_open = frame_busy || dma_pend || fs_busy` (`rtl/dec_host.sv`, K60-280).
+`frame_busy` falls when the filters are done, `dma_pend` when the picture's last write is answered, `fs_busy` with the frame state's sideband. For 4K60 the time from start to start counts.
+The first form of the rule for D was "no frame above 4.5 M clocks more than 0.5 % slower, the sum within 0.5 %, one light frame up to 2 %", on the clocks up to the filters' end. **On those clocks D fails it**: the light frame loses 2.4 to 2.7 %, the sums 0.6 and 0.9 %. On the whole picture every frame measured gets shorter.
+Tile clocks (`T_tile_busy`) serve for frames that the tile part sets the pace of. Where the filters do, a hold only moves the wait from behind the tiles into them: F1 showed it on the card, below.
+
+### D as measured (2026-12-30)
+
+`dec_host` at the chip's options, 11 slots, strips of 512, pictures identical in every run (simulated). "Before" is today's ring of rows; its flush sends whole rows. Clocks from START:
+
+| memory | frame | filters' end before / D | | last flush before / D | |
+|---|---|---:|---:|---:|---:|
+| card-like | **split q50 frame 0** (heavy) | 4,881,110 / 4,890,905 | +0.20 % | 5,053,979 / 4,901,018 | **-3.0 %** |
+| | natural q36 frame 1 | 3,588,021 / 3,588,018 | 0.00 % | 3,760,890 / 3,597,384 | **-4.3 %** |
+| | split q35 frame 1 | 2,486,640 / 2,513,075 | +1.06 % | 2,659,509 / 2,523,188 | **-5.1 %** |
+| | UEQSkaqrMZA frame 27 (light, 64) | 1,556,486 / 1,593,526 | +2.38 % | 1,643,518 / 1,605,621 | **-2.3 %** |
+| shared LPDDR4X | **split q50 frame 0** (heavy) | 4,881,110 / 4,890,905 | +0.20 % | 5,053,953 / 4,900,992 | **-3.0 %** |
+| | **natural q36 frame 1** (heavy here) | 4,394,960 / 4,450,697 | +1.27 % | 4,567,803 / 4,459,118 | **-2.4 %** |
+| | 4thTTlsnjFo frame 41 (64) | 3,284,303 / 3,300,635 | +0.50 % | 3,364,986 / 3,309,531 | **-1.6 %** |
+| | split q35 frame 1 | 2,488,212 / 2,514,791 | +1.07 % | 2,661,055 / 2,524,878 | **-5.1 %** |
+| | UEQSkaqrMZA frame 27 (light, 64) | 1,563,630 / 1,606,438 | +2.74 % | 1,650,662 / 1,618,507 | **-1.9 %** |
+
+- **The gain is D's.** C alone (strips of 512 out of the ring of rows) moves the last flush by 0.00 to +0.13 % on the three split and natural frames. There the flush still begins when a whole band is final, so the last band's lines (about 170,000 clocks with superblocks of 128,
+  81,000 to 87,000 with 64) come behind the filters. With slots a strip goes out while its band is still filtered; 8,000 to 12,000 clocks are left behind the filters.
+- **What it costs** is luma's CDEF waiting for a slot, 3,000 to 194,000 clocks a frame, most of it in frames whose reconstruction runs ahead of the filters. On the shared memory the picture's writes also meet the reference reads of the same time.
+- The memory: `fb2` 23.59 -> 2.70 Mbit (computed). A slot is 0.246.
+
+### F1 on the card, by the same measure
+
+Batch 37's image (F1) against batch 36's: 165 of 165 clips bit-exact, frames over 3 M clocks unchanged, the same 13 over 5.5 M. **But all clips together took 1.75 % more tile clocks**, NocturneDance-svt-ld 7.3 %, frames of 1.0 to 1.5 M clocks 5.3 %
+(`H_superblocks` 26 % of their clocks; `H_row_store`, which F1 replaces, had 9 %). The tile engines of such a frame are done early (after 0.19 of 1.49 M clocks). Reconstruction used to run up to two superblock rows ahead of the filters and now runs 16 superblocks ahead.
+F1_WHOLE_PICTURE
 
 ## What could make it wrong
 

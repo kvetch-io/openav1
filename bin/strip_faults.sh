@@ -11,7 +11,7 @@ one() { f=$1; test=$2; want=$3; for st in 512 256; do l=$out/${A:1:2}$f-$test-$s
 one 0 strips ok
 one 1 strips "was next"                   # the last beat left of an edge sent by both strips
 one 2 strips "was next"                   # the beat across an edge goes with the left strip
-one 3 pictures "not busy with"            # a row counted with its first strip
+one 3 pictures "rows done,"            # a row counted with its first strip
 one 4 strips "bytes missing"              # a strip's first samples not dropped
 A=+cd_fault
 one 4 pictures "are given back"            # the slot of the samples left for the next strip given back with this one
