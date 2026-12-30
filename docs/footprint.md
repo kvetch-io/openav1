@@ -223,7 +223,7 @@ Flip-flops by array from `cells.tsv` (`tools/footprint_mem.py`), LUT RAM depth x
 | `left_rec` | `u_ctx` (blk_ctx), per engine | 2 x 384 LUT RAM | 1,536 LUT x4 | 768 bits read three ways: RAM16X1D duplicated; reduction 3 |
 | transpose banks | `u_itx` (itx2d) | 64 banks of 64 x 20 LUT RAM (80 kbit) | 1,664 LUT | a whole row or column a clock, skewed over 64 banks (itx2d.sv header, v3) |
 | `luma`, `dc`, `Lbuf` | `u_cfl` (cfl) | 1K x 12, 1K x 12, 1K x 15 LUT RAM | 1,504 LUT | four luma reads a clock for the 4:2:0 sum (cfl.sv:84) |
-| `fi_buf` | `u_ip` (ipred) | 128 x 96 LUT RAM | 832 (synth) | "one write, four lane reads: LUT RAM" (ipred.sv:399) |
+| `fi_buf` | `u_ip` (ipred) | 128 x 96 LUT RAM | 832 (synth) | one write, four lane reads; four memories with a registered read since K60-292, not measured on the FPGA |
 | `cmap_y`, `cmap_uv` | `u_pal` (pal_syntax), per engine | 4K x 3 each, LUT RAM | 528 LUT (routed u_pal) | not checked this run |
 | `nz_mem`, `lev` | `u_coef` (coef_rd), per engine | 256 x 32, 1K x 4 LUT RAM | 1,024 LUT | not checked this run |
 | `g_beat[0..3].mem` | `u_rf` (ref_fetch), per lane | 4 x 16 x 512 LUT RAM | 1,228 LUT x2 | `ram_style = "distributed"` (ref_fetch.sv:357): 64-byte beats written and read a beat a clock |

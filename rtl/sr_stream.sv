@@ -16,8 +16,8 @@
 //   - then its lines run: the window columns' line is read, each sample's 8 taps are picked and multiplied by the
 //     phase's taps, summed, rounded by 7 bits and clamped to the bit depth.
 // NL is the number of samples multiplied a clock (8 taps each, so 8 NL multipliers): a line of 8 (4) samples takes
-// 8 / NL (4 / NL) clocks, at least one. A plane's picture lines need a line a clock, its boundary lines (four of every
-// stripe's 64, or 32 in a vertically subsampled plane) do not (K60-29, fc_plane).
+// 8 / NL (4 / NL) clocks, at least one. fc_plane takes 4 for luma's picture lines, 2 for a chroma plane's (two clocks a line, K60-292) and
+// 1 for the boundary lines, four of every stripe's 64, or 32 in a vertically subsampled plane.
 // stepX and initialSubpelX are two divisions (a sequential divider, 64 clocks), redone at every band_start.
 // Lines below the picture are filtered like the others (nothing reads them).
 module sr_stream
@@ -26,7 +26,7 @@ module sr_stream
   import blk_tables_pkg::*;
 #(
     parameter int CW = 10,                   // log2 of the most segment columns
-    parameter int NL = 8                     // samples filtered a clock: 8, 4 or 2
+    parameter int NL = 8                     // samples filtered a clock: 8, 4, 2 or 1
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -303,7 +303,7 @@ module sr_stream
         end
     end
 `ifndef SYNTHESIS
-    initial if (NL != 8 && NL != 4 && NL != 2) $fatal(1, "sr_stream: NL must be 8, 4 or 2");
+    initial if (NL != 8 && NL != 4 && NL != 2 && NL != 1) $fatal(1, "sr_stream: NL must be 8, 4, 2 or 1");
     // the bound rel relies on
     always_ff @(posedge clk)
         if (!rst && !(band_start && use_sr) && pst == P_SET)
