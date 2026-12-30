@@ -127,7 +127,7 @@ async def dec_host_warm_reset(dut):
         if set(marks) - set("aprws"):
             dut.ctrl.value = v(dut.ctrl) | HR.CTRL_RST
         ax = AxiLite(dut, dut.clk)
-        await ax.write(HR.R_CTRL, HR.CTRL_RST); await ax.read(HR.R_CTRL); await ax.write(HR.R_CTRL, 0)
+        await HR.soft_reset(ax)
         owed = [v(g.owed) for g in guards]
         assert ("r" not in marks or any(owed[1:])) and ("m" not in marks or owed[0]), f"TS_WARM {pt}: no read is owed any more when the reset is over: the point shows nothing (TS_AXI_LAT)"
         for reg, bit in ((HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY), (HR.R_FS_STATUS, 1), (HR.R_STATUS, HR.ST_TILE_OWED)):

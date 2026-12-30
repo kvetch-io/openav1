@@ -44,6 +44,8 @@ def main():
             r = Regs(dma, fs, owed)
             HR.HostDecoder(r, poll_timeout=5, fast=SimpleNamespace(poll=r.poll) if fast else None).reset()
             assert [e for e in r.log if e[0] == "w"] == [("w", HR.R_CTRL, HR.CTRL_RST), ("w", HR.R_CTRL, 0)], r.log
+            n = len(r.log[1:r.log.index(("w", HR.R_CTRL, 0))])
+            assert n * HR.RST_READ_CLOCKS >= HR.RST_CLOCKS, f"{n} reads hold the reset for {n * HR.RST_READ_CLOCKS} clocks, {HR.RST_CLOCKS} are asked for"
             done = r.log.index(("w", HR.R_CTRL, 0))
             assert not any(r.left.values()), "went on with one of them busy"
             assert {e[1] for e in r.log[done + 1:]} == {HR.R_DMA_STATUS, HR.R_FS_STATUS, HR.R_STATUS}, r.log

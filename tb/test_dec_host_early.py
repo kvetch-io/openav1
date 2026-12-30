@@ -214,7 +214,7 @@ class Host(B.Host):
         await self.wait(HR.R_FS_STATUS, 1, 0, f"{self.tag}: sideband")
 
     async def reset(self):
-        await self.ax.write(HR.R_CTRL, HR.CTRL_RST); await ClockCycles(self.dut.clk, 4); await self.ax.write(HR.R_CTRL, 0)
+        await HR.soft_reset(self.ax)
 
     @staticmethod
     def md5(f, got):
