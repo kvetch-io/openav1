@@ -19,7 +19,12 @@ one sr_eight  ok $S FB2_SLOTS=8
 one sr_seven  "STANDSTILL" $S FB2_SLOTS=7
 one sr256_six ok $S FL_STRIP=256 FB2_SLOTS=6
 one sr256_five "STANDSTILL" $S FL_STRIP=256 FB2_SLOTS=5
-one chroma_early "the flush reads plane [12]|one port is not enough" $S FL_STRIP=128 TS_PLUSARGS=+cd_fault=1   # a strip given when luma has written it; 128 wide, or its luma takes the flush so long that chroma is there
+# a strip given when luma alone has written it. In the decoder nothing shows: the flush reads a strip's luma first, and chroma is there by then. The ring's
+# bench reads in any order
+n=chroma_early; if [ "$only" = "  " ] || [[ "$only" == *" $n "* ]]; then d=$out/$n; mkdir -p "$d"
+  PR_N=20 TS_PLUSARGS="+cd_fault=1" TS_BUILD_TAG=slot_ring_unit TS_TEST_DIR="$d" timeout 3600 python tb/runner.py pic_ring > "$d/log" 2>&1 < /dev/null; r=$?
+  m=$(grep -a -o "AssertionError: plane, slot, line, pair .*\|pic_ring: .*\|pic_slots: .*" "$d/log" | head -1 | cut -c1-200); v=FAIL
+  [ $r != 0 ] && [[ "$m" =~ "plane, slot, line, pair"|"one port is not enough" ]] && v=PASS; [ $v = PASS ] || bad=1; echo "$v $n rc=$r; $m"; fi
 one slot_early   "the flush reads plane|one port is not enough" $S FB2_SLOTS=8 $SLOW TS_PLUSARGS=+cd_fault=2  # a slot given out one too early
 one carry_freed  "the flush reads plane|one port is not enough" $S FB2_SLOTS=8 $SLOW TS_PLUSARGS=+cd_fault=4  # the slot of samples left for the next strip freed at once
 one low_slot     "the flush reads plane" $S TS_PLUSARGS=+cd_fault=5                                           # the second slot of the last band's units forgotten
