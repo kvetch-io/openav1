@@ -24,6 +24,8 @@ block=${args[0]}; syn=$(cd "${args[1]}" && pwd); mkdir -p "${args[2]}"; out=$(cd
 P=$HOME/chiplib/orfs/flow/platforms/nangate45; Q=$HOME/chiplib/nangate45-lay      # the second: the platform's routing, extraction and drawing files, of the same commit (Q/COMMIT)
 for f in "$root/synth/chip/lay/$block.tcl" "$syn/$netlist" "$Q/rcx_patterns.rules"; do [ -f "$f" ] || { echo "chip_lay.sh: no $f" >&2; exit 1; }; done
 source "$root/bin/dock.sh"
+mkdir -p "$out"
+echo "$(date -u +%F\ %T) stages $stages commit $(git -C "$root" rev-parse --short HEAD) set: $setting" >> "$out/runs.txt"      # config.txt is the first run's; a figure without its settings cannot be repeated
 if [[ ,$stages, = *,plan,* ]]; then
   # OpenROAD takes nets called one_ and zero_ for its own constants and gives them a second driver beside the tie cell that chip_synth.sh put back
   sed -E 's/\b(one|zero)_\b/tied_\1/g' "$syn/$netlist" > "$out/netlist_in.v"; cp "$syn/mems.tsv" "$out/mems.tsv"
