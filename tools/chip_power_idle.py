@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
     act.assign((mods.size() + 7) / 8, 0); en.assign(3 * NG, 0); grp.assign(NG, G{0, {}, 0}); size_t nk = ids.size() + mods.size(); few.assign(nk, 0); firsts.assign(nk, 0); alone.assign(nk, 0);
     fa = popen("zstd -q -1 -f -o act.zst", "w"); fe = popen("zstd -q -1 -f -o en.zst", "w"); ft = popen("zstd -q -1 -f -o trc.zst", "w");
     VerilatedContext* ctx = new VerilatedContext; Vpow_top* tp = new Vpow_top(ctx); auto key = [&](int id) { return id >= 0 ? (size_t)id : ids.size() + (size_t)(-1 - id); };
-    const int WI = (NI + 31) / 32, WO = (NO + 31) / 32; std::vector<uint32_t> v(WI), q(WO); std::string a, b; long n, k = 0, errs = 0, cmp = 0;
+    const int WI = (NI + 31) / 32, WO = (NO + 31) / 32; std::vector<uint32_t> v(WI), q(WO); std::string a, b; long n, k = 0, errs = 0, cmp = 0; std::map<std::pair<int, uint32_t>, long> diff;
     tp->clk = 0; tp->clk2x = 0; tp->phase = 0; tp->cnt_on = 0;
     auto cycle = [&](bool check) {
 #ifdef TWO_CLOCKS
@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
 #else
         tp->clk = 0; tp->eval();
 #endif
-        if (check) { cmp++; for (int i = 0; i < WO; i++) if (tp->q[i] != q[i]) { if (errs++ < 5) printf("MISMATCH clock %ld word %d got %08x want %08x\n", k, i, tp->q[i], q[i]); break; } }
+        if (check) { cmp++; for (int i = 0; i < WO; i++) if (tp->q[i] != q[i]) { diff[{i, tp->q[i] ^ q[i]}]++; if (errs++ < 5) printf("MISMATCH clock %ld word %d got %08x want %08x\n", k, i, tp->q[i], q[i]); break; } }
         tp->clk = 1; tp->clk2x = 1; tp->eval();
         fwrite(act.data(), 1, act.size(), fa); fwrite(en.data(), 4, en.size(), fe); std::fill(act.begin(), act.end(), 0); std::fill(en.begin(), en.end(), 0.f);
         for (G& x : grp) {
@@ -112,6 +112,7 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < nk; i++) if (few[i] || firsts[i]) fprintf(f, "%zu %ld %ld %ld\n", i, alone[i], few[i], firsts[i]);
     fclose(f);
     printf("REPLAY: %ld clocks, %ld compared, %ld with differences -> %s; tail %ld\n", k, cmp, errs, errs == 0 && cmp ? "PASS" : "FAIL", tail);
+    for (auto &d : diff) printf("differs: word %d bits %08x in %ld clocks\n", d.first.first, d.first.second, d.second);      // (a clock counts for its first word)
     return errs != 0;
 }
 '''
