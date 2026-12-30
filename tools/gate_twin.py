@@ -111,11 +111,11 @@ block = f'''
         always @(posedge clk) if (tw_up && aresetn && !rst) begin
 {ring_checks}
         end
-        for (genvar p = 0; p < 3; p++) for (genvar s = 0; s < FB2_SLOTS; s++) begin : g_s
+        for (genvar p = 0; p < 3; p++) begin : g_tw_p for (genvar s = 0; s < FB2_SLOTS; s++) begin : g_tw_s
             always @(posedge clk) if (tw_up && aresetn && !rst) begin
 {slot_checks}
             end
-        end
+        end end
     end endgenerate
     final $display("[gate_twin] %0d clocks compared, {len(cmp)} outputs, {len(INNER) + len(IP)} registers, {len(CTX)} an engine, {len(SLOTS) + len(RING) + len(RING_P) + 1} of the picture's ring and 3 a slot and plane", tw_n);
 '''

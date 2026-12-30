@@ -418,7 +418,7 @@ This also showed that the bench's own row number (0x605) was past the last row, 
 And no such read is under way when the clock stops: `ipred` reads for a block inside a tile, and the copy of the segment row behind the last superblock row (128 clocks, more than the hold) keeps `wbusy` up, on which the tile's end waits.
 The twin tests both: the FSMs and read registers of `ipred` and of every engine's `blk_ctx` are compared in every clock, and a clock that stops with one of these FSMs not at rest ends the run. `GATE_TWIN_READS=ip` or `ctx` compares these alone. With the reason `tile` taken out (`dec_host_gate_tile`) each catches it by itself: `blk_ctx` in the clock of its first read, `ipred` in its first state.
 
-**The ring of slots** (K60-266: `pic_ring` with its books `pic_slots`, both on the gated clock; `pic_flush`, which reads them, on the clock that never stops). Read in the RTL of b8b1f707, not run yet:
+**The ring of slots** (K60-266: `pic_ring` with its books `pic_slots`, both on the gated clock; `pic_flush`, which reads them, on the clock that never stops). Read in the RTL of b8b1f707, then run with the strips merged into batch 38 (123eb31a; results below):
 
 | question | answer |
 |---|---|
@@ -446,10 +446,20 @@ Suites for the pair, with the twin and a host that pauses (`GATE_TWIN=1 TS_PAUSE
 | `dec_host_strip_quit`, `dec_host_quit` | a soft reset at every phase of a strip |
 | `dec_host_early_first`, `dec_host_early_rows` | the next frame's start with strips still in the ring |
 | `dec_host_picberr`, `dec_host_bad_abort` | writes answered with an error; a reset with writes owed |
-| `dec_host_warm` | resets around a frame, the chip's sizes |
+| `dec_host_warm`, `dec_host_warm_mf`, `dec_host_warm_pf`, `dec_host_warm_sr` | warm resets around a frame, in the motion field, the filters and super-resolution, the chip's sizes |
 | `dec_host_gate_64rc`, `dec_host_gate_tile`, `dec_host_gate_strips` | the hold of 64; no frame; the planted fault |
 
 Without the twin: `dec_host_hold2` (random hold-ups inside `dec_top`), `dec_host_poweron_10` (random start values).
+
+Results (simulated, 2026-12-30):
+
+| what | result |
+|---|---|
+| the 19 suites with the twin and the 4 cases of `slot_ring.sh` | all pass, 11,799,294 clocks compared, no difference; the gate shut in every one, 1 to 224 times |
+| `dec_host_hold2`, `dec_host_poweron_10`, without the twin | pass |
+| planted, `flush` taken out as a reason (`dec_host_gate_strips`) | caught by the twin's check of the books: "the clock stands still with slots not read yet: 12 given, 9 free again" |
+
+The planted fault needs slow writes. With fast ones the ring is empty before the hold of 64 is over, and the fault would do no harm.
 
 **The idle counters.** `R_IDLE`, `B_IDLE`, `W_nothing_offered` and the idle ones of motion compensation stop with the decoder on the chip, so they no longer count the clocks between the frame's end and the read. The sums still hold: `tools/perf_budget.py` and `tools/chip_budget.py` take the frame's clocks from the sum of the block FSM's states, which stands still in the same clocks,
 and the difference is only in their "tail". `tools/host/pace.py` uses the tile's clocks alone. On the card nothing changes: the gate is a wire there.
