@@ -1,4 +1,4 @@
-# Blocks laid out: `itx2d` and five more (K60-297)
+# Blocks laid out: `itx2d` and six more (K60-297)
 
 A block is taken from its synthesised netlist to finished metal: memories with an outline, power, placement, clock tree, wires, design rules, timing with the real wires, and a check that the
 logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corner. A trial: Nangate45 is not a process anybody makes chips in.
@@ -7,8 +7,8 @@ logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corne
 
 **Hold met inside the block; between blocks it is shown at the top.** A block's outputs are held for a reader that needs no hold time; a memory needs some ([below](#hold-between-blocks-to-be-shown-at-the-top)).
 
-**State, 2026-12-30.** Finished at 3.03 ns: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, and `mf_project`, the small one the chain was proven on. `itx2d` has the least to spare: +0.109 ns.
-`mc_filt` is in detailed routing.
+**State, 2026-12-30.** Finished at 3.03 ns: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, `mc_filt`, and `mf_project`, the small one the chain was proven on. `itx2d` has the least to spare: +0.109 ns.
+
 
 **None of this is a figure for the whole decoder.** Each block stands alone, with assumed times at its pins (table below). The long wires between blocks are not in it; docs/chip-floorplan.md estimates those.
 
@@ -38,6 +38,7 @@ Setup and hold from extracted wires (OpenRCX) and the real clock tree. "Inside" 
 |---|---|---|---:|---:|---:|---:|---:|---:|---|
 | **`itx2d`** | 793 x 1,187 | 0.396, 0.109 | 48.2 % | 8.06 | **+0.109** | +0.033 | 2.921 / 342 | 0, 0, 0 | yes |
 | `ipred` | 793 x 799 | 0.205, 0.015 | 33.6 % | 3.25 | +0.367 | +0.042 | 2.638 / 379 | 0, 0, 0 | yes |
+| `mc_filt` | 832 x 2,087 | 0.323, 0.674 | 30.8 % | 5.74 | +0.253 | +0.001 | 2.491 / 402 | 0, 0, 0 | yes |
 | `sr_stream` | 316 x 764 | 0.042, 0.099 | 30.6 % | 0.65 | +0.970 | +0.030 | 1.689 / 592 | 0, 0, 0 | yes |
 | `cdef_dir` | 532 x 532 | 0.147, none | 53.0 % | 1.63 | +0.122 | +0.024 | 2.408 / 415 | 0, 0, 0 | yes |
 | `msac` | 219 x 218 | 0.024, none | 52.2 % | 0.19 | +0.573 | +0.067 | 1.977 / 506 | 0, 0, 0 | yes |
@@ -73,6 +74,7 @@ Before layout, the same blocks (ns, no wires / with the wire-load model):
 |---|---:|---:|---:|---:|
 | `itx2d` | 0.122 | 1.338 (20) | 1.180 (18) | 0.172 |
 | `ipred` | 0.147 | 1.587 (28) | 0.753 (12) | 0.116 |
+| `mc_filt` | 0.141 | 1.647 (30) | 0.434 (6) | 0.031 |
 | `sr_stream` | 0.175 | 1.056 (21) | 0.317 (4) | 0.015 |
 | `cdef_dir` | | 2.062 (34) | 0.079 | 0.024 |
 | `msac` | | 1.424 | 0.369 | 0.013 |
@@ -190,6 +192,7 @@ Hold is met inside those blocks; between blocks it is shown at the top.
 **Rule for the top.** A signal that goes from a block's pin into a memory reaches the memory no earlier than 0.18 ns after the clock's edge: 0.10 ns of skew, 0.05 ns of hold time of the memory, 0.03 ns of margin (the margin every block is repaired with). What the pin and
 the wire do not bring, small buffers at the top do, where the distance is known; none go into the blocks for it. For a register instead of a memory: skew, the register's own hold time and the same margin.
 
+`mc_filt`'s hold of +0.001 ns counts the two readers above with what is behind their pins; at an output held like all others these five pins would be early by up to 0.039.
 `mc_filt`'s `out_pix4_b` (40 pins, 34 of them early by up to 0.029) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires.
 
 ## The reset
@@ -221,12 +224,13 @@ Power bars as in OpenROAD-flow-scripts on metal7, the same assumed on metal8: wi
 | the row store to the V chain | 160 | 8.86 | 0.593 | 0.383 | +2.062 | +1.852 |
 | reset to engine 0, need from the netlist | 1 | 4.95 | 0.212 | 0.422 | +0.722 | +0.932 |
 
-At 3.03 ns, 0.10 ns of skew taken off, the other wires of a path as the plan has them on metal7/8. The rest of the fourteen have more. Around the blocks on the lower layers the same paths missed by up to 0.28 ns; **on metal7 and 8 all of these are met.** A wire with its repeaters takes 0.043 to 0.051 ns a mm in the median, the plan
+At 3.03 ns, 0.10 ns of skew taken off, the other wires of a path as the plan has them on metal7/8. The rest of the fourteen have more. Around the blocks on the lower layers the same paths missed by up to 0.28 ns; **on metal7 and 8 all of these are met, the thinnest by +0.51 ns. That is with 2,239 signals routed, of 15,702 that cross between parts; with every neighbouring track taken it would be about +0.3 ns (an estimate, below).** A wire with its repeaters takes 0.043 to 0.051 ns a mm in the median, the plan
 assumed 0.067.
 
 **What this does not show:** the neighbours are only these 2,239 signals, not all 15,702. Extracted, the wires have 0.108 fF/um with their repeaters' inputs; with every track of the layer taken it is 0.168 to 0.197. Were every wire slower in that proportion (1.7 times, an estimate), the worst path would keep about +0.3 ns.
 
-**What it asks of the floorplan:** a wire that goes up to metal7/8 at a block's edge needs 3 um of that edge (engine 0: 352 signals, 1.1 of its 1.93 mm). Repeaters must stand apart, not in neighbouring rows: their vias want more of metal7's tracks than there are. And they need metal5 and 6 free around them to step aside from the power bars.
+**What it asks of the floorplan.** The trial routed with 3 um of a block's edge for each wire that goes up to metal7/8 (engine 0: 352 signals, 1.1 of its 1.93 mm) and with repeaters two abreast, 5.6 um between rows. Packed 1.4 um apart it kept thousands of violations; how close they may really stand was not
+measured. Repeaters need metal5 and 6 free around them, to step aside from the power bars: without that about half of the violations left were pins under a bar.
 
 ## A whole tile engine, laid out flat
 
@@ -328,9 +332,9 @@ Same logic: proven. The whole chain takes 9 minutes 16 seconds and 0.9 GB with 8
 ## Hours and memory, and the whole decoder
 
 8 threads, from the netlist to the checked drawing. `itx2d` 3.9 hours and 12.8 GB (detailed routing 1.9 h, KLayout 25 to 30 min each time, mending 0.9 h); `ipred` 3.5 h, 7.4 GB; `blk_syntax` 1.6 h, 4.4 GB; `cdef_dir` 1.2 h, 4.7 GB;
-`sr_stream` 0.7 h, 2.4 GB; `msac` 0.2 h, 1.3 GB.
+`sr_stream` 0.7 h, 2.4 GB; `msac` 0.2 h, 1.3 GB; `mc_filt` about 6 h, 11.9 GB, half of it three repairs.
 
-**The decoder, estimated:** its cells are 5.417 M NAND2 or 4.3 mm2, 4.6 times those of the six blocks (0.94 mm2, 11 hours). Block by block that is about 50 hours of 8 threads, half a day with four blocks at a time, at most about 15 GB each. As one flat
+**The decoder, estimated:** its cells are 5.417 M NAND2 or 4.3 mm2, 3.4 times those of the seven blocks (1.27 mm2, 17 hours). Block by block that is about 60 hours of 8 threads, 15 hours with four blocks at a time, at most about 15 GB each. As one flat
 piece it was not tried. Not in it: the top level, whose wires on metal7 and up are a task of their own, and repeats.
 
 ## Other blocks: how many wires fit
@@ -342,6 +346,7 @@ Metal2 to metal6 have 23.1 m of track in a mm2 (12.4 up, 10.7 across). Routed wi
 | `itx2d` | 9.8 | fits, tightest |
 | `blk_syntax` | 8.9 | fits |
 | `cdef_dir` | 5.9 | fits |
+| `mc_filt` | 5.5 | fits |
 | `ipred` | 5.3 | fits |
 | `sr_stream` | 4.7 | fits |
 | `msac` | 4.2 | fits |

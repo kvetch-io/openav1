@@ -540,6 +540,7 @@ def main():
     ap.add_argument('--near', action='store_true', help='search: start from the tree there is')
     ap.add_argument('--split-rs', action='store_true', help='the row store as a block a plane')
     ap.add_argument('--pairs', action='store_true', help='the tile engines in two stacks of two')
+    ap.add_argument('--cut', help='trial: the signals by name, from this directory of tools/chip_cut_wires.py'); ap.add_argument('--late', help='trial: a table of bin/chip_cross.sh; signals below 0 stay on metal7 and 8')
     ap.add_argument('--copies', action='store_true', help='trial: the frame registers copied into each part, over one bus (request 5)')
     ap.add_argument('--fewer', type=int, default=0, choices=[0, 1, 2], help='trial: 1 CDF rows over 62 wires, 2 also the block record over 319')
     ap.add_argument('--least', type=int, default=30, help='pairs with fewer signals are left out of the tables')
@@ -548,7 +549,7 @@ def main():
     f = Floor(a.floor, a.state or states(a.floor)[1], a.split_rs, a.copies, a.pairs, a.fewer)
     if a.cmd == 'trial':
         from chip_floor_trial import trial
-        cmd = lambda f, a: trial(f, a.dir)
+        cmd = lambda f, a: trial(f, a.dir, a.cut, a.late)
     else:
         cmd = globals()['cmd_' + a.cmd]
     cmd(f, a)

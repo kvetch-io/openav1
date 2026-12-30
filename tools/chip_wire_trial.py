@@ -75,11 +75,11 @@ def way(a, b, legal, st):
         p.append((float(pts[i][0]), float(pts[i][1]))); i = prev[i]
     return p[::-1], float(dist[n - 1])
 
-PINS = 16                                                     # wires that end on 50 um of a block's edge: metal7 (or 8) has 31 tracks there, 22 beside power and the router's reserve
+PINS = 16                                                     # wires that end on 50 um of a block's edge: metal7 (or 8) has 62 tracks there, 44 beside power and the router's reserve; packed one a row (1.4 um) it did not route, closer than this not tried
 
 
 def apart(i):
-    """the i-th cell at one place, um from its middle: two columns, rows 5.6 um apart. Side by side in rows of 1.4 um their vias want more of metal7's tracks (1.6 um) than there are"""
+    """the i-th cell at one place, um from its middle: two columns, rows 5.6 um apart. In neighbouring rows of 1.4 um they left thousands of shorts between their vias on metal7 (pitch 0.8 um)"""
     i %= SHARE; return (-6.0 if i % 2 else 6.0), (i // 2 - 1.5) * 5.6
 
 

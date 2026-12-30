@@ -52,3 +52,8 @@ eq0	u_dec.u_ts.g_e[0]	event store and record queue 0
 eq1	u_dec.u_ts.g_e[1]	event store and record queue 1
 eq2	u_dec.u_ts.g_e[2]	event store and record queue 2
 eq3	u_dec.u_ts.g_e[3]	event store and record queue 3
+rff0	g_rst[0].u_ff	the decoder's reset register for tile engine 0 (rst_ff, K60-304)
+rff1	g_rst[1].u_ff	the decoder's reset register for tile engine 1 (rst_ff, K60-304)
+rff2	g_rst[2].u_ff	the decoder's reset register for tile engine 2 (rst_ff, K60-304)
+rff3	g_rst[3].u_ff	the decoder's reset register for tile engine 3 (rst_ff, K60-304)
+rff4	g_rst[4].u_ff	the decoder's reset register for everything but the engines (rst_ff, K60-304)
