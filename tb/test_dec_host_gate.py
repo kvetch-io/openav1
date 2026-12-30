@@ -20,6 +20,7 @@ from axil import AxiLite
 from test_dec_host_quit import write_depth
 
 HOLD = 64
+WIDE = 1450                  # a CDF row of more than 4 symbols: it goes over the bus in four groups (rtl/cdf_map_pkg.sv, cdf_row_of)
 
 
 async def fresh(dut):
@@ -92,7 +93,7 @@ async def beside(dut):
         for u in TH.decoders(dut):
             u.frame_busy.value = 0; u.seq_active.value = 0
 
-    kinds = dict(header=(HR.R_HDR, None), filters=(HR.R_LH, None), perf_sel=(HR.R_PERF_SEL, None), row_out=(HR.R_DEF_ADDR, 0x605), row_back=(HR.R_DEF_ADDR, 1 << 31 | 0x605), no_row=(HR.R_DEF_ADDR, 1501),
+    kinds = dict(header=(HR.R_HDR, None), filters=(HR.R_LH, None), perf_sel=(HR.R_PERF_SEL, None), row_out=(HR.R_DEF_ADDR, WIDE), row_back=(HR.R_DEF_ADDR, 1 << 31 | WIDE), no_row=(HR.R_DEF_ADDR, 1501),
                  reset=(HR.R_CTRL, HR.CTRL_RST), start=(HR.R_START, HR.START_FRAME))
     first = int(dut.hdr_w[0].value)
     stats = dict(writes=0, while_shut=0, at_the_end=0)
@@ -175,13 +176,13 @@ async def refused(dut):
     plain = await cost((HR.R_PERF_SEL, 5)); n = 0
     assert plain["wakes"] == 1 and plain["row"] == 0 and plain["open"] >= hold, plain
     for up in (0, 1 << 31):
-        row = await cost((HR.R_DEF_ADDR, up | 0x605)); last = await cost((HR.R_DEF_ADDR, up | 1500))
-        assert row["row"] and last["row"], f"a row that exists did not move: {row} {last}"
-        two = await cost((HR.R_DEF_ADDR, up | 0x605), (HR.R_PERF_SEL, 6))
+        row = await cost((HR.R_DEF_ADDR, up | WIDE)); last = await cost((HR.R_DEF_ADDR, up | 1500))
+        assert (row["row"], last["row"]) == (4, 1), f"a row that exists did not move: {row} {last}"
+        two = await cost((HR.R_DEF_ADDR, up | WIDE), (HR.R_PERF_SEL, 6))
         for i in (1501, 1502, 1535, 1536, 1791, 2047, 2047 | 1 << 11, 1501 | 1 << 30):
             got = await cost((HR.R_DEF_ADDR, up | i))
             assert got == plain, f"DEF_ADDR {up | i:#x}: {got}, a plain register {plain}"
-            got = await cost((HR.R_DEF_ADDR, up | 0x605), (HR.R_DEF_ADDR, up | i))
+            got = await cost((HR.R_DEF_ADDR, up | WIDE), (HR.R_DEF_ADDR, up | i))
             assert got == two and got["row"] == row["row"], f"DEF_ADDR {up | i:#x} behind a row: {got}, a plain register there {two}"
             n += 2
     dut._log.info(f"a plain write: {plain}")

@@ -2,7 +2,7 @@
 
 Batch 35 and 36 gave single registers clock gates and memories read enables ([chip-power.md](chip-power.md)). An idle block still burns its small registers,
 its clock tree, and the memories that are read in every clock. This page measures when each part of the decoder has nothing to do, what it burns then, and what
-a gate on its whole clock would save. It is a study: no RTL has changed.
+a gate on its whole clock would save. Sections 1 to 4 are that study. "Gate 1" below is what was built from it.
 
 **The answer: build one gate for all of `dec_top`, open from the host's first register write to the last row.** It takes 99 mW of a key frame's 744 mW and 241 mW
 of an inter frame's 759. Gates inside the frame come second: the tile engines (33 / 24 mW), the three planes of the filter chain (35 / 3) and the self-guided
@@ -391,7 +391,27 @@ The gate is one CLKGATE_X1. 52,291 clock pins hang on its output, the library's 
 **The netlist over the shut-off and the wake-up.** `tools/chip_lockstep.py` runs `words.il` of 928c6df beside the RTL, both with the chip's hold of 64 and a host that pauses 300 clocks (2026-12-30): `mf_small_8bit`, `inter_warp_8bit`, `inter_10bit`, `inter_masks_10bit`, all frames.
 **1,657,501 clocks, 0 with a difference, the gate shut 35 times.** `lockstep.txt` in the run's folder keeps that number, and a replay in which the gate never shuts fails.
 
-**Measured power.** @@MW@@
+**Measured power** (2026-12-30, RTL 928c6df, the two frames of section 1, the same tool). The gate's own signal `shut` is taken from the run, so hold and wake-up are in it. mW over 1/60 s, registers with their clock tree, and memories:
+
+| | key frame | inter frame |
+|---|---:|---:|
+| the frame's clocks | 3,819,329 (69 %) | 1,728,680 (31 %) |
+| whole decoder, gate open all the time | 248.0 + 109.5 = 357.5 mW | 256.1 + 116.2 = 372.4 mW |
+| **saved by the gate** (registers and tree + memories) | 68.5 + 24.5 = **93.0 mW** | 153.7 + 55.1 = **208.7 mW** |
+| **whole decoder with the gate** | **264.5 mW** | **163.6 mW** |
+| expected before it was built (97021eb, above) | 94.4 mW | 236.1 mW |
+| after the frame the gate is shut | 100 % of the clocks | 100 % |
+| registers or memories that change while it is shut | 0 clocks | 0 clocks |
+
+- The inter frame saves 27 mW less than expected because there is less to save: what the memories of `dec_top` take while it waits went from 78.1 to 55.1 mW between 97021eb and 928c6df, the registers and their tree from 158.0 to 153.7.
+- **Not measured again**: logic and leakage, 341 mW in both frames on 97021eb (744 and 759 less the 403 and 418 of registers and memories). The gate does not touch leakage. So there is no new total for the whole chip here.
+- The clock tree is assumed and the memories' energy is modelled, as in the table of section 1.
+- The model and the recordings differ in one bit, bit 23 of CFG (`WRITE_ONLY`: the model is the chip's build, the recording is not), in the 164 and 209 clocks in which it is on the read bus. All other outputs are the same in 3,819,326 and 1,728,677 clocks.
+
+**A refused DEF_ADDR write** (K60-303: a number past row 1500 does nothing). Read: the write itself is the only reason to run. `hs_run` stays 0, so no row is on its way, `bus_idle` comes back, and reads do not wait.
+Tested by name in `test_dec_host_gate.py`, `refused`: eight such numbers in both directions, into a sleeping decoder and right behind a row that is on its way. **Each costs what a write to a plain register costs: 5 clocks awake, 68 with the clock running (the hold of 64 in them), one wake-up, then shut again.** The row before it goes out whole.
+The twin saw no difference. Planted: without the limit in the RTL number 1501 moves a row, and the test says so.
+This also showed that the bench's own row number (0x605) was past the last row, so since K60-303 its two cases with a row would have moved none. They use row 1450 now, four groups on the bus.
 
 **A read on its way when the clock stops** (K60-292's cut 4 reads the filter-intra store in `ipred` and the kept row of segment ids in `blk_ctx` through a register). Nothing can be lost: the address, the memory, its output register and all who use it have the same clock, and stop and go on together.
 And no such read is under way when the clock stops: `ipred` reads for a block inside a tile, and the copy of the segment row behind the last superblock row (128 clocks, more than the hold) keeps `wbusy` up, on which the tile's end waits.
