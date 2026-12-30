@@ -606,8 +606,8 @@ module dec_top
         initial begin tg_f = 0; tg_off = 1'b0; end
         logic [2:0][FBY-1:0] tg_y; logic [2:0][FCW-1:0] tg_x;
         typedef struct packed {logic [15:0] f; logic [FBY-1:0] y; logic [FCW-1:0] x;} tag_t;
-        tag_t tag [3][FB2_SLOTS][128][32];
-        initial for (int p = 0; p < 3; p++) for (int s = 0; s < FB2_SLOTS; s++) for (int l = 0; l < 128; l++) for (int x = 0; x < 32; x++) tag[p][s][l][x] = '0;
+        tag_t tag [3][16][128][32];                            // 16: every number fl_slot can have
+        initial for (int p = 0; p < 3; p++) for (int s = 0; s < 16; s++) for (int l = 0; l < 128; l++) for (int x = 0; x < 32; x++) tag[p][s][l][x] = '0;
         always @(posedge clk) begin
             if (frame_start || rst) begin tg_f <= (tg_f + 1) & 'hFFFF; tg_n <= 0; end
             if (!rst && fl_re) for (int g = 0; g < 2; g++) if (32'(fl_x) + 4 * g < ((32'(hdr_y.upscaled_width) + (fl_plane != 2'd0 ? 1 : 0)) >> int'(fl_plane != 2'd0))) begin
