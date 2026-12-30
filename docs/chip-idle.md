@@ -351,7 +351,7 @@ With the chip's hold of 64, `frame`, `flush`, `tile` and `load` are caught in `d
 
 | suite | what it does |
 |---|---|
-| `dec_host_gate` | 169 register writes, the address at every clock from 5 before to 5 after the shut-off and 40 later; 13 in the very clock. No wait state: each answered as with the gate open. Resets while shut. Four of the faults |
+| `dec_host_gate` | 182 register writes, the address at every clock from 5 before to 5 after the shut-off and 40 later; 14 in the very clock. No wait state: each answered as with the gate open. Refused CDF rows. Resets while shut. Four of the faults |
 | `dec_host_gate_up` | the reset, above |
 | `dec_host_gate_hold` | two clips with the twin and a host that pauses |
 | `dec_host_gate_tile` | tiles without a frame |
@@ -361,6 +361,7 @@ With the chip's hold of 64, `frame`, `flush`, `tile` and `load` are caught in `d
 **40 whole-decoder suites passed with the twin** (2026-12-30, 928c6df, batch 38's RTL up to ac61852, hold 4, a host that pauses 300 clocks): every broken-stream suite, the refused starts (`dec_host_early_*`), `dec_host_quit`, late and failing AXI answers, the caches, held tiles, and clips of inter frames.
 The gate shut in every one, between 2 times (`dec_host_cp_read`) and 2,689 (`dec_host_gen`). The nightly prints that number on each PASS line, and `GATE_NEED=n` fails a suite with fewer.
 Two suites cannot run with the twin, because the bench's own random hold-ups inside `dec_top` differ in the two copies: `dec_host_hold2` and `dec_host_bad_held`. They run with the gate alone: 635 and 22 shut-offs, both pass.
+After the merge with batch 38 at 9fbf6996 (K60-303, 2026-12-30) these ran again and pass: with the twin `dec_host_bad_values`, `dec_host_warm`, `dec_host_cp_inter` (8 bits), `dec_host_inter_bd10_pk10` (10 bits) and `dec_host_gate_tile`, 10 to 30 shut-offs each; `dec_host_gate`; and `dec_host_hold2` with the gate alone, 635.
 At the chip's hold of 64: `dec_host_gate_64` and `dec_host_gate_64rc`, whole clips with a host that waits long enough. They shut 12 and 4 times, no difference.
 
 **The clocks are the same.** `dec_host_cp_inter` (ten frames, a host that pauses) from one build, with the gate shutting (13 times) and with `+gate_open`: 774,544 clocks both times, and the two logs are the same line for line, times and counters included. Only the seconds of the machine differ.
