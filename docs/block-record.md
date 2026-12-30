@@ -204,6 +204,8 @@ The card (image b36, 512 records) counted the same 5,881,627 clocks for the firs
 K60-286's faster engines) and no longer hold; that the faster engines are the reason for the smaller gain is likely, not tested. `FoodMarket2` stays above 5.5 M clocks.
 
 No gain on frame 0 of `Crosswalk-aom-hi-sb64` (5,700,049 clocks) and of `Neon1224-aom-hi-sb64` (5,506,476): simulated with 1,024 records (d8ef43d), each takes exactly the clocks the card counted with 512.
+Nor on the other three frames over 5.5 M clocks that were tried (512 records on the card, 1,024 simulated, `P_late` included): `TimeLapse-aom-hi-sb64` frame 0
+7,170,664 and 7,170,664, `PierSeaSide-aom-hi-sb64` frame 0 10,783,773 and 10,783,773, frame 1 7,459,456 and 7,459,536. No engine waited for the extension memory in any of them.
 
 Timing and size, Nangate45 by `tools/chip_check.py`, the worse of the numberings; before / after:
 

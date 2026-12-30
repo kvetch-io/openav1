@@ -102,7 +102,9 @@ if top in ("lr_stream", "lr_stage_tb_top"):                       # the restorat
         params["SG1"], params["SG0"] = (int(x) for x in os.environ["LR_SG"].split(","))
 if top == "cdef_row" and os.environ.get("CR_N"):                # lanes of the CDEF line filter
     params["N"] = int(os.environ["CR_N"])
-if top == "sr_stream" and os.environ.get("SR_NL"):                # samples the upscaler filters a clock (8, 4, 2)
+if top == "fc_top_tb_top" and os.environ.get("FC_CW"):           # log2 of the most 4x4 columns: 10 for a picture 4096 wide
+    params["CW"] = int(os.environ["FC_CW"])
+if top == "sr_stream" and os.environ.get("SR_NL"):                # samples the upscaler filters a clock (8, 4, 2, 1)
     params["NL"] = int(os.environ["SR_NL"])
 if top == "cdef_stream" and os.environ.get("CDEF_NL"):           # lanes of the CDEF stage's line filter (4: the chroma planes' build)
     params["NL"] = int(os.environ["CDEF_NL"])
@@ -252,6 +254,10 @@ if os.environ.get("COL_SHADOW") == "1":
     probes.append(ROOT / "tb" / "col_shadow.sv")
     build_args += ["-DCOL_SHADOW", "-Wno-DECLFILENAME", "-Wno-MULTITOP"]
     build_dir = build_dir.parent / (build_dir.name + "_cols")
+# TS_XINIT with the whole decoder's bench: the RTL's checks are built in, and count from the end of the reset on (tb/xinit_stop.cpp, K60-293)
+if (os.environ.get("TS_XINIT") and mod == "test_dec_host_inter") or os.environ.get("TS_CHECKS_COUNT") == "1":   # the second: never armed, so that a planted fault shows what it does to the pictures
+    os.environ.pop("TS_XINIT_ARMED", None)
+    build_args += ["-CFLAGS", "-DVL_USER_STOP", str(ROOT / "tb" / "xinit_stop.cpp")]
 # TS_NOCHECK=1: the RTL as a synthesis reads it, without its own simulation checks. With TS_XINIT the first evaluation, at time 0, has random
 # inputs and a random clock as well, before the bench has driven anything: a check that fires there says nothing (K60-32)
 if os.environ.get("TS_NOCHECK") == "1":

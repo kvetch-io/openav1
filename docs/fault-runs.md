@@ -73,7 +73,7 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | itx_unr | 200 | 183 of 200 | 185 | 11 | 3 | 0 | 1 | 7 min |
 | cdf_save | 300 | new, 281 | 283 | 15 | 0 | 2 | 0 | 4 min |
 | cdf_gather | 200 | new | 177 | 4 | 0 | 19 | 0 | 5 min |
-| cdf_pick | 200 | new | 164 | 4 | 2 | 30 | 0 | 3 min |
+| cdf_pick | 200 | new | 174 | 4 | 2 | 20 | 0 | 3 min |
 | ev_store | 300 | 291 of 300 | 294 | 5 | 0 | 1 | 0 | 2 min |
 | tile_fetch | 398 | 349 of 398 | 369 | 21 | 1 | 1 | 6 | 40 min |
 | rf_axi_mux | 299 | 276 of 299 | 290 | 3 | 0 | 6 | 0 | 5 min |
@@ -88,6 +88,50 @@ fc_out, pic_flush, ibc_fetch, fc_rstore, edge_line, cdef_row and lf_filt were ru
 four workers; for the last three "before" is the bench on 34139cd. Part of the change in fc_out, pic_flush, ibc_fetch and fc_rstore is in
 `tb/faults/`: a mask still counted 12 bits a sample, and rules were missing.
 The five arithmetic blocks (cfl to itx_unr) are built as the decoder builds them (`blocks.txt`), with three workers on a machine under load.
+
+**After K60-292** (new RTL, so other faults were drawn): `lf_filt` 190 of 200 caught, 9 harmless, 1 visible; `mc_filt` 170 of 199, 25 unseen, 4 harmless. The visible one is the lowest bit
+of the narrow filter's upper clamp at 10 bits. The bench does not draw samples that reach it; that the RTL is right there is proven ("Narrowed arithmetic").
+None of `mc_filt`'s 25 lies on a line K60-292 changed. Five are in the tap registers in front of the changed multipliers, one in the clamp behind the blend; that the new ones do what the old ones did for every
+register content is proven (`mc_filt_taps_hw8_2`). The rest are run control, scaled and warp positions, the sample picks and valid bits.
+
+**coef_rd after K60-292**, 399 faults: 354 caught, 18 harmless, 26 unseen, 1 visible. That one was a 64x64 transform with a one-dimensional type, which the syntax does not have; the solver's
+wrapper now knows (`tb/faults/coef_rd.v`). Two of the unseen were a hole: the bench never had a small block wait at a nearly full coefficient store, so `cq_room` could promise too much.
+It now lets blocks of every size wait at a store as full as it may be, and checks `cq_room` in every clock before phase B: 356 of 399 caught, 18 harmless, 25 unseen, and of 40 faults on `cq_room` alone all but
+12, which only change bits that are shifted out or that another bit covers. By reading the code the others change no coefficient:
+
+| line | why nobody sees it |
+|---|---|
+| 160 `cq_free` bit 2 | shifted out: a block has 16 entries at least |
+| 203, 241, 295 (two) | a bit that is never set |
+| 211 | written again in the next state |
+| 217 | not read: no coefficient follows the last |
+| 230 (two), 295, 435 | a size or a state that does not exist |
+| 237, 531, 536, 539, 548, 593, 602 | a register that is written again before it is read |
+| 295 (two), neighbours 2 and 3 | the place of a neighbour outside the block never holds a level: `tools/level_window.py` counts it. Neighbours 0 and 1 do need the check |
+| 318 | saturated: the context ends at 6 |
+| 475 | unreachable: the DC sign is always the first visit |
+| 525, a write during reset | `lev_ok` says which words count, and `start_b` clears it before the first read; after a reset the state is idle, so `start_b` comes first |
+| `sram_1r1w` 29 | the output changes after its clock; recon_top reads it only in the clock after the pop |
+
+**Cuts 3, 4 and 7.** `ipred`: 197 faults, 162 caught, 20 harmless, 11 open, 4 unseen. Two of the unseen are in the upper half of the new store's bypass, which
+nobody reads: that row leaves a clock later, when the memory has the word. The visible one was a gap: the bench never changed the parameters while a block ran, as recon_top does when the next block waits. It does now, two clocks after every start, and catches it. `sr_stream`: below.
+
+**`sr_stream`**, 200 faults (NL = 2, a chroma plane's build): the first run caught 156 and left six the solver could show. All six are caught now:
+
+| fault | what it does | why the bench missed it | could it change a picture? |
+|---|---|---|---|
+| 28, 149, 178, in `busy` | busy is low while lines are inside, or high without one | the bench never read `busy` | yes: `fc_plane` ends a band by it. The boundary lines' upscaler has nothing else that waits for it; too early and the next band's start drops its lines, never low and the band does not end |
+| 148, `act` stuck at 1 | the stage stays busy after a band | the same | the band does not end |
+| 46, `w_lo + 6` without bit 7 | no more columns are taken from the 123rd on: the stage stops | NL = 2 and 1 only had pictures up to 320 samples; `sr_stream_wide` is luma's build | the decoder hangs |
+| 186, a bit in the upper half of a 4-sample segment | that half should be 0 | not compared | no: `lr_bstore` does not store it, `lr_stream` passes it on with `out_n4` = 1. Checked all the same |
+
+The bench now compares `busy` in every clock, runs bands that bring no line, has a picture of 2,100 to 4,096 samples in every 20th band at every rate, and compares the step and the first position with the model for 600 widths
+(the division takes 64 clocks, far beyond the solver's 8). The RTL passed all of it as it is. With the inputs held to what the plane gives (`tb/faults/sr_stream.v`): 171 caught, 17 harmless, 12 unseen, none visible.
+Luma's build (NL = 4, other faults, seed 2): 163 caught, 22 harmless, 15 unseen. Two of its faults would have changed a picture and were missed at first: they sit on the window's sample 21, which only a step near 1 (denominator 9)
+reads with a tap that is not 0. The first wide band is that case now. The unseen ones have not been proven harmless.
+
+**A fault run that cannot start** ends with an error, but three (`cdf_save`, `cdf_gather`, `cdf_pick`) had not started since K60-277 and nobody had asked: yosys does not read a `$fatal` in a clocked
+block of their bench's top. `tools/fault_run.py --benches` starts every line of `blocks.txt` as far as fault 0; it is the nightly suite `fault_benches`, five minutes with four at a time.
 
 ## The gaps, and what closed them
 
@@ -249,7 +293,40 @@ Resets are free inputs in every case. **What is assumed and not proven by the to
 | `ipred` | the DC sum is at most that of full-scale samples on the sides the block has; an edge sum at most that of the samples read so far; two weights add up to 256 or 32 | 7.11.2.5, 7.11.2.4, 7.11.2.6 |
 | `cfl` | block size 16 to 1024 samples; the running sum at most 1024 values of 4092 | 7.11.5: a value is at most 4 times a sample |
 | `itx_unr` | a rotation of two 18-bit values is never -2^18 | the rotation's gain is at most 1.42; calculated |
+| `mc_filt_taps_*` | the two distance weights add up to 16; a warp filter is one of the 193 | 7.11.3.15; 7.11.3.5. Both stop a simulation where they do not hold |
+| `mv_stack_gm*` | elements 2 to 5 of a global-motion model are even and at most 8,192 from their default | 5.9.25 |
+| `blk_warp_sample*` | the block's size and that of the neighbour's record are among the 22 | the bitstream has no other |
 | `lf_filt`, `cdef_row`, `lr_wiener_*`, `itx_row` | only the ranges of the inputs (`legal`) | the sections named in the cases |
+
+**What it gave for K60-292** (the cuts of [gate-census.md](gate-census.md); old ea0157c). Each case again with planted errors, all found:
+
+| case | registers | outputs | memories | result | planted errors |
+|---|---|---|---|---|---|
+| `blk_warp_sample` | 11 / 11 / 460 | 0 / 0 / 61 | 0 / 0 / 10 | equal where asked | the position above right four times as far: found (by the rule of the scan); one bit less for `ls_dx`: found |
+| `blk_warp_sample_products` | 14 / 14 / 457 | 0 / 0 / 61 | 0 / 0 / 10 | equal where asked | the wrong factor: found |
+| `blk_warp_sample_dropped` | 14 / 14 / 457 | 0 / 0 / 61 | 0 / 0 / 10 | equal where asked | none planted: nothing is taken from the sample |
+| `mv_stack_gm` | 156 / 156 / 4 | 24 / 24 / 0 | none | equal where asked | a sum off by one: found |
+| `mv_stack_gm_products` | 4 / 4 / 156 | 0 / 0 / 24 | none | equal where asked | a factor off by one: found |
+| `lf_filt_luma_pipe0` | 22 / 22 / 0 | 2 / 2 / 0 | none | equal | rounding: found; `mod` flag: found |
+| `lf_filt_luma_pipe1` | 27 / 27 / 0 | 2 / 2 / 0 | none | equal | rounding: found; `mod` flag: found |
+| `lf_filt_chroma_pipe0` | 4 / 4 / 0 | 2 / 2 / 0 | none | equal | rounding: found; `mod` flag: found |
+| `lf_filt_chroma_pipe1` | 9 / 9 / 0 | 2 / 2 / 0 | none | equal | rounding: found; `mod` flag: found |
+| `mc_filt_taps_hw8_2` | 622 / 622 / 0 | 21 / 21 / 0 | 20 / 20 / 0 | equal | rounding of the blend: found; a subpel tap one bit narrower: found; the copy on a negative tap: found |
+
+`mc_filt` is built with HW8=2: that case is proven whole, the blend included. HW8=0 is proven without the blend, whose text is the same. HW8=1 was not asked; its unit suites pass.
+
+Three things were needed that K60-247 did not need, all described at the head of the script:
+
+- **Sums put together in another way** (`lf_filt`) are asked about one word at a time (`wires`), and alone: between `push` and `pop` the solver does not simplify
+  first, and `opt -full` had cut the adders into pieces. What had no answer in 90 seconds then takes a few.
+- **A product with a narrower operand** (`mv_stack`) is decided at once when the register is written with its free bits only (`form`). That it has this form is
+  the proven `hold` of the case before it.
+- **A table read past its end** (`mc_filt`, warp filters 193 to 255) is any value, and another one in each copy. Both copies get 0 there (`same`); the RTL stops a
+  simulation that reads there.
+
+`coef_rd`'s 128 places for the levels instead of 1,024 are another design, not narrower arithmetic. There the proof is an enumeration, `tools/level_window.py`: all scan tables, every
+number of coefficients, every read. In simulation the whole map runs beside it and every read is compared (`$fatal` LEVEL WINDOW). Three planted
+faults, each stopped by it: `TS_PLUSARGS="+lw_fault=1"` (the coefficient being decoded is not masked), `2` (half the places), `3` (old levels not cleared).
 
 Two differences the solver reported were none, and show how to read it. `itx_unr` keeps a 19th bit for an ADST's negated value and a DCT ignores it;
 the solver set it against the sign, which a DCT cannot. `ipred`'s `wh` was free, though it is loaded with `w` and `h`. Both are rules now that the tool

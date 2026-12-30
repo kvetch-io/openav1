@@ -190,14 +190,14 @@ module fc_plane
         n_col_lr = ssx ? n_seg_up : (CW+1)'(n_seg_up << 1);
         y_last = last_band ? 9'({n_blk, 2'b00}) - 9'sd1 : 9'({n_blk, 2'b00}) - (ssy ? 9'sd13 : 9'sd17);
     end
-    sr_stream #(.CW(CW)) u_sra (.clk, .rst, .bit_depth(hdr.bit_depth), .use_sr(hdr.use_superres), .ssx, .down_w(dw_p), .up_w(fw_p), .max_x(max_x_p),
+    sr_stream #(.CW(CW), .NL((LUMA != 0) ? 4 : 2)) u_sra (.clk, .rst, .bit_depth(hdr.bit_depth), .use_sr(hdr.use_superres), .ssx, .down_w(dw_p), .up_w(fw_p), .max_x(max_x_p),
         .band_start, .n_seg_in(n_seg), .n_seg_out(n_seg_up), .busy(sa_busy),
         .in_valid(ri_valid), .in_ready(ri_ready), .in_line(ri_line), .in_tag(ri_y), .in_last(ri_y == y_last),
         .out_valid(su_valid), .out_ready(su_ready), .out_line(su_line), .out_tag(su_tag), .out_last());
     lr_bconv #(.CW(CW)) u_bc (.clk, .rst, .ssx, .ssy, .band_start, .row0(prow0), .n_blk, .last_band,
         .in_valid(lo_valid && cd_ready), .in_ready(bc_ready), .in_blk(lo_blk), .in_col(lo_col), .in_row(lo_row),
         .out_valid(bc_v), .out_ready(bc_rdy), .out_line(bc_line), .out_tag(bc_tag), .out_last(bc_last));
-    sr_stream #(.CW(CW), .NL(2)) u_srb (.clk, .rst, .bit_depth(hdr.bit_depth), .use_sr(hdr.use_superres), .ssx, .down_w(dw_p), .up_w(fw_p), .max_x(max_x_p),
+    sr_stream #(.CW(CW), .NL(1)) u_srb (.clk, .rst, .bit_depth(hdr.bit_depth), .use_sr(hdr.use_superres), .ssx, .down_w(dw_p), .up_w(fw_p), .max_x(max_x_p),
         .band_start, .n_seg_in(n_seg), .n_seg_out(), .busy(sb_busy),
         .in_valid(bc_v), .in_ready(bc_rdy), .in_line(bc_line), .in_tag(bc_tag), .in_last(bc_last),
         .out_valid(bu_v), .out_ready(1'b1), .out_line(bu_line), .out_tag(bu_tag), .out_last(bu_last));

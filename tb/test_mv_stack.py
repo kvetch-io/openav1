@@ -120,10 +120,11 @@ def rand_header(rnd, seed):
         elif t >= 2:
             h.gm_params[ref][0] = rnd.randint(-(1 << 15), 1 << 15)
             h.gm_params[ref][1] = rnd.randint(-(1 << 15), 1 << 15)
-            h.gm_params[ref][2] = (1 << 16) + rnd.randint(-4000, 4000)
-            h.gm_params[ref][3] = rnd.randint(-4000, 4000) if t == 3 or True else 0
-            h.gm_params[ref][4] = rnd.randint(-4000, 4000)
-            h.gm_params[ref][5] = (1 << 16) + rnd.randint(-4000, 4000)
+            # 5.9.25: elements 2 .. 5 are even and at most 8192 from their default (the RTL multiplies by the half, K60-292)
+            h.gm_params[ref][2] = (1 << 16) + 2 * rnd.choice([-4096, 4096, rnd.randint(-4096, 4096)])
+            h.gm_params[ref][3] = 2 * rnd.choice([-4096, 4096, rnd.randint(-4096, 4096)]) if t == 3 or True else 0
+            h.gm_params[ref][4] = 2 * rnd.choice([-4096, 4096, rnd.randint(-4096, 4096)])
+            h.gm_params[ref][5] = (1 << 16) + 2 * rnd.choice([-4096, 4096, rnd.randint(-4096, 4096)])
     return h
 
 

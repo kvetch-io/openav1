@@ -24,6 +24,10 @@
 #   --out       default ~/chip/<target>-<lib>-<commit>[-am][-nocg]
 #   --autoidx N  yosys numbers its cells from N on. The logic is the same, the mapping is not: the cells' names order them,
 #               and the needed ns of one block moves by several percent (K60-221; tools/chip_check.py runs two numberings)
+#   --keep-codes 'MODULE.REGISTER ...'  state registers that keep the RTL's codes instead of yosys' one-hot ones (default:
+#               blk_syntax.ws_ph lf_filt.fmode_s, the two without a reset; '' for none). In every run synth/chip/chip_fsm.cc
+#               stops the synthesis when a register that is to be re-coded has no reset, when a module named here lacks its
+#               register, and on the decoder when the module is not there. fsm.tsv lists them (K60-293, docs/chip-state-codes.md)
 #   --from      start at a later stage of an earlier run in the same --out: repair (OpenROAD), sta (OpenSTA) or
 #               place (the placement alone, on that run's repaired netlist)
 #   --no-repair-timing   buffering and slew repair only (repair_design), no setup repair (repair_timing)
@@ -71,17 +75,18 @@
 # asap7) and ~/pdk/sky130A. The whole decoder is heavy: run it through ramq.
 # Output in --out: yosys.log, mems.tsv (every array), stat.txt / stat.json (cells and area by module, hierarchical),
 # netlist.v (yosys), netlist_rd.v / netlist_rt.v (after repair_design / repair_timing, with the drivers that OpenROAD
-# loses put back: synth/chip/net_drivers.py, net_drivers_*.txt), area_*.txt,
+# loses put back: synth/chip/net_drivers.py, net_drivers_*.txt; the run ends if they are not netlist.v's logic by module:
+# synth/chip/net_same.py, net_same_*.txt / .tsv), area_*.txt,
 # repair_summary.txt, macros.lib / macros.lef (the memory macros' timing model and abstract), sta_*.txt (paths,
 # every endpoint's slack, summary; _wlm with the wire-load model); then tools/chip_figures.py <out> prints the tables.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-target=; lib=nangate45; clock=; minbits=1024; perpin=4; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; autoidx=; td=1; tdopts=; keep=; gparams=()
+target=; lib=nangate45; clock=; minbits=1024; perpin=4; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; autoidx=; keepcodes='blk_syntax.ws_ph lf_filt.fmode_s'; td=1; tdopts=; keep=; gparams=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --min-bits-per-pin) perpin=$2; shift 2;; --out) out=$2; shift 2;;
-    --autoidx) autoidx=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --no-clock-gates) gates=0; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
+    --autoidx) autoidx=$2; shift 2;; --keep-codes) keepcodes=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --no-clock-gates) gates=0; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
   esac
@@ -183,6 +188,10 @@ if [ "$from" = synth ]; then
   fi
   gplug=$HOME/chip/build/chip_gates-$(sha1sum "$root/synth/chip/chip_gates.cc" | cut -c1-8).so
   if [ $gates = 1 ] && [ ! -f "$gplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$gplug.$$" "$root/synth/chip/chip_gates.cc"; mv "$gplug.$$" "$gplug"; fi
+  fplug=$HOME/chip/build/chip_fsm-$(sha1sum "$root/synth/chip/chip_fsm.cc" | cut -c1-8).so
+  if [ ! -f "$fplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$fplug.$$" "$root/synth/chip/chip_fsm.cc"; mv "$fplug.$$" "$fplug"; fi
+  kflags=; for k in $keepcodes; do kflags="$kflags -keep $k"; done
+  [ "$target" != decoder ] || kflags="$kflags -all"
   lflags=; for f in $ulibs; do lflags="$lflags -liberty $f"; done
   duflags=; for d in $dontuse; do duflags="$duflags -dont_use $d"; done
   # ABC's script: mapping for delay, then fanout buffering and gate sizing ({D} = the clock; yosys does not fill
@@ -192,6 +201,7 @@ if [ "$from" = synth ]; then
   {
     echo "# written by bin/chip_synth.sh $target --lib $lib --clock-ps $clock --min-bits $minbits --min-bits-per-pin $perpin"
     echo "plugin -i $plug"
+    echo "plugin -i $fplug"
     echo "read_slang -D SYNTHESIS -D CHIP --allow-use-before-declare --keep-hierarchy $gargs --top $top $srcs"
     echo "hierarchy -top $top"
     # synth's begin and coarse steps written out, less its two "check" passes: on the decoder the first of them
@@ -201,7 +211,10 @@ if [ "$from" = synth ]; then
     echo "opt_expr"
     echo "opt_clean"
     echo "opt -nodffe -nosdff"
-    echo "fsm"
+    # fsm in two steps: chip_fsm between them (K60-293)
+    echo "fsm_detect"
+    echo "chip_fsm$kflags -report $out/fsm.tsv"
+    echo "fsm -nodetect"
     echo "opt"
     echo "wreduce"
     echo "peepopt"
@@ -265,6 +278,7 @@ if [ "$from" = synth ]; then
     echo "dont_use $dontuse"
     echo "abc_constr driver $driver load $load"
     [ $gates = 0 ] || echo "clock_gates $GATE_CELL min $GATE_MIN max $GATE_MAX"
+    echo "keep_codes ${keepcodes:-none}"
     echo "macro_model clk_to_q_ns $c2q setup_ns $setup"
     echo "yosys $("$tc/yosys" -V)"
   } > "$out/config.txt"
@@ -320,6 +334,10 @@ if [ "$from" = repair ]; then
     python3 "$root/synth/chip/net_drivers.py" restore "$out/netlist.v" "$out/$f.v" "$out/$f.tmp" $ulibs "$out/macros.lib" > "$out/net_drivers_$f.txt" \
       || { echo "chip_synth.sh: NETS WITHOUT A DRIVER in $out/$f.v:" >&2; tail -n 25 "$out/net_drivers_$f.txt" >&2; exit 1; }
     mv "$out/$f.tmp" "$out/$f.v"; grep "put back" "$out/net_drivers_$f.txt"
+    # and nothing else may have changed since yosys: the same cells with the same drivers behind the buffers (K60-293)
+    python3 "$root/synth/chip/net_same.py" check "$top" "$out/netlist.v" "$out/$f.v" "$out/net_same_$f.tsv" $ulibs "$out/macros.lib" > "$out/net_same_$f.txt" \
+      || { echo "chip_synth.sh: $out/$f.v IS NOT THE LOGIC OF netlist.v:" >&2; tail -n 25 "$out/net_same_$f.txt" >&2; exit 1; }
+    tail -n 1 "$out/net_same_$f.txt"
   done
 fi
 nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
@@ -327,6 +345,8 @@ nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
 if [ "$from" != repair ]; then      # (a netlist of an earlier run, perhaps of one before the repair stage put lost drivers back)
   python3 "$root/synth/chip/net_drivers.py" check "$out/$nl" $ulibs "$out/macros.lib" \
     || { echo "chip_synth.sh: nets without a driver: run --from repair, or synth/chip/net_drivers.py restore on $out/$nl" >&2; exit 1; }
+  python3 "$root/synth/chip/net_same.py" check "$top" "$out/netlist.v" "$out/$nl" "$out/net_same_${nl%.v}.tsv" $ulibs "$out/macros.lib" > "$out/net_same_${nl%.v}.txt" \
+    || { echo "chip_synth.sh: $out/$nl IS NOT THE LOGIC OF netlist.v: run --from repair" >&2; tail -n 25 "$out/net_same_${nl%.v}.txt" >&2; exit 1; }
 fi
 if [ "$from" != place ]; then
   echo "sta (OpenSTA) on $nl at $period ns"

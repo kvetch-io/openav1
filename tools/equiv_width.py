@@ -30,20 +30,31 @@ A case: mod, src (files of rtl/ without .sv), par (parameters of both), and
   inv    with cut: what is known of the registers and assumed, Verilog with @name@ for a register of the new module. It is not proven: say
          in the case why it holds
   hold   the same, but proven: assumed before the clock, and one of the questions after it
-  dead   registers that are not read under a condition: a list and the condition. Under it the two copies hold values of their own there and
+  dead   registers that are not read under a condition: a list and the condition, or a dictionary with one for each. Under it the two copies hold values of their own there and
          need not agree. That nobody reads them is thereby proven: everything else must still be equal
-  only   the registers and outputs to prove (a regular expression); all are still taken as equal before
+  only   the registers, outputs and memories ("memory <name>") to prove (a regular expression); all are still taken as equal before
   mem    memories and tables of more words than this stay memories. Large tables need it. A memory both copies have
          in the same shape holds the same in both to start with, and that it still does a clock later is asked like the rest. What is read from
          one of another width cannot be proven without `tie`
   tie    memories of another width: name and read address (a register or a wire). For any one address, and for the one that is read, the old
          one holds the new one's word widened (`ext`); that it still does a clock later is asked
+  wires  with cut: names of internal wires (a regular expression) both copies have. Each is proven equal and then taken as equal by what comes after
+         it, so sums that are put together in another way are asked about one at a time. Needs `names`
+  form   with cut: a register written with fewer free bits, name: (bits, expression of @@). For products, where a solver needs the sign bits to be one bit;
+         that the register has this form must be the `hold` of this case or of another
+  split  with cut: {registers (a regular expression): bits, or a list of bits from the lowest up}: one question for each piece
+  by     with cut: (registers, conditions over the registers): what is not answered at once is asked under each condition by itself, and that one
+         of them always holds. For a product with a narrow factor, whose values are the conditions
+  quick  seconds for a question among the others, before it is asked alone (--each otherwise): for a case whose sums are mostly decided alone
+  names  1: every name of a net is kept. A register that is an output port is known by its port alone otherwise, and not compared as a register
+  same   (file, text, other text) put into both copies: for a table read past its end, which is any value and another one in each
   plant  for --plant, pairs of a text of the new module and what to put in its place: the first in the arithmetic, the second far from it (a
          valid, a select, a reset), so that it is the breadth of the question that is tested and not only its centre
 A result line says for registers, outputs and memories how many there are and how many of them were asked about; "left out" are the ones `only`
 passes over and those the two copies do not have in common. "equal" is said only when nothing is left out, otherwise "equal where asked".
 """
 import argparse, json, os, pathlib, re, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN = ROOT / "toolchain" / "oss-cad-suite" / "bin"
 
@@ -70,8 +81,9 @@ DC = "@dc_sum@ <= ((@l_ha@ ? 20'd1023 << @l_log2w@ : 20'd0) + (@l_hl@ ? 20'd1023
 CASES = {}
 for luma in (1, 0):
     for pipe in (0, 1):
-        CASES[f"lf_filt_{'luma' if luma else 'chroma'}_pipe{pipe}"] = dict(mod="lf_filt", src=["px_pkg", "lf_filt"], par=f"-G PIPE={pipe} -G LUMA={luma}", lat=pipe, legal=LF + " && ce",
-            plant=[("(PW+3)'(filt) + (PW+3)'(3), lo_s", "(PW+3)'(filt) + (PW+3)'(2), lo_s"), ('mod[k + 6] = v;', 'mod[k + 6] = v && k != -2;')])
+        CASES[f"lf_filt_{'luma' if luma else 'chroma'}_pipe{pipe}"] = dict(mod="lf_filt", src=["px_pkg", "lf_filt"], par=f"-G PIPE={pipe} -G LUMA={luma}", cut=1, names=1, quick=3, legal=LF + " && ce", wires="w16|w8|w6",
+            hold="1" + (f" && {samples('@pix_s@', 14)} && (bd == 10 || ($signed(@filt_a_s@) >= -128 && $signed(@filt_a_s@) < 128))" if pipe else ""),
+            ext=dict.fromkeys(("filt_a_s", "filt_a", "filter1", "filter2"), "s"), plant=[("(PW+3)'(filt_a_s) + (PW+3)'(3)", "(PW+3)'(filt_a_s) + (PW+3)'(2)"), ('mod[k + 6] = v;', 'mod[k + 6] = v && k != -2;')])
 CASES["cdef_row"] = dict(mod="cdef_row", src=["px_pkg", "cdef_pkg", "cdef_row"], par="-G N=1", lat=4, ext={"termC": "12s", "partD": "3s"}, legal=f"{CDEF} && {samples('nb', 25)}", plant=[("~7'(v)", "~7'(v >> 1)"), ('v_out <= vD &&', 'v_out <= vC &&')])
 CASES["lr_wiener_h"] = dict(mod="lr_wiener_h", src=["px_pkg", "lr_wiener_pkg", "lr_wiener_h"], par="-G N=1", lat=2, legal=f"{COEF} && {samples('px', 7)}", plant=[("(PW+11)'(4)", "(PW+11)'(3)"), ('v_out <= v1 && !rst', 'v_out <= v1')])
 CASES["lr_wiener_v"] = dict(mod="lr_wiener_v", src=["px_pkg", "lr_wiener_pkg", "lr_wiener_v"], par="-G N=1", lat=2, plant=[("24'sd1024", "24'sd1023"), ('v_out <= v1 && !rst', 'v_out <= v1')],
@@ -130,6 +142,84 @@ CASES["mc_filt"] = dict(mod="mc_filt", src=["px_pkg", "mc_tables_pkg", "mc_filt"
     plant=[("(PW+9)'(4)) >>> 3", "(PW+9)'(3)) >>> 3"), ('h3_v <= h2_v;', 'h3_v <= h2_v || h2_q;')])
 
 
+
+# K60-292: a tap only as wide as its place needs, a 128 on tap 0 (horizontal) or 7 (vertical) copied, one product in the blend. That the taps are in
+# these ranges is the `hold`: proven for every clock from the tables, which are part of the block, and for every phase, filter and warp offset
+def tap_range(r, n, wide, copy):                       # @r@ holds n x 8 taps of 9 bits, the last one lowest (n = 0: @r[t]@ one each); copy: the tap that may be 128 instead
+    lim = [(-8, 7), (-32, 31), (-128, 127), (-256, 255), (-256, 255), (-128, 127), (-32, 31), (-8, 7)] if wide else [(-4, 2), (-16, 14), (-32, 30), (0, 254), (0, 126), (-32, 30), (-16, 14), (-4, 2)]
+    at_ = lambda k: 9 * (8 * n - 1 - k)
+    w = lambda k: f"@{r}@[{at_(k) + 8}:{at_(k)}]" if n else f"@{r}[{k}]@"
+    low = lambda k: f"@{r}@[{at_(k)}]" if n else f"@{r}[{k}]@[0]"
+    return " && ".join(f"(($signed({w(8 * l + t)}) >= {a} && $signed({w(8 * l + t)}) <= {b}" + ("" if wide else f" && !{low(8 * l + t)}") + ")" + (f" || {w(8 * l + t)} == 128)" if t == copy else ")") for l in range(n or 1) for t, (a, b) in enumerate(lim))
+
+
+def tap_form(n, wide, copy):                           # the same as free bits: n x 8 taps, the last one lowest. (width, text) for `form`
+    bits = [(4, 0), (6, 0), (8, 0), (9, 0), (9, 0), (8, 0), (6, 0), (4, 0)] if wide else [(2, 1), (4, 1), (5, 1), (7, 1), (6, 1), (5, 1), (4, 1), (2, 1)]      # free bits, and a 0 below them
+    out, b = [], 0
+    for _ in range(n):
+        for t in range(7, -1, -1):
+            k, z = bits[t]; sign = "1'b0" if not wide and t in (3, 4) else f"@@[{b + k - 1}]"
+            x = f"{{{{{9 - k - z}{{{sign}}}}}, @@[{b + k - 1}:{b}]{', ' + str(z) + chr(39) + 'b0' if z else ''}}}" if k + z < 9 or z else f"@@[{b + k - 1}:{b}]"
+            b += k
+            if t == copy:
+                x = f"(@@[{b}] ? 9'd128 : {x})"; b += 1
+            out.insert(0, x)
+    return b, "{" + ", ".join(out) + "}"
+
+
+for hw8 in (2, 0, 1):
+    ns = 8 if hw8 == 1 else 4
+    CASES[f"mc_filt_taps_hw8_{hw8}"] = dict(mod="mc_filt", src=["px_pkg", "mc_tables_pkg", "mc_filt"], par=f"-G HW8={hw8}", cut=1, quick=5, mem=8, legal="{1'b0, wt0} + {1'b0, wt1} == 6'd16",
+        gone={f"{x}_wt1": f"5'd16 - @{x}_wt0@" for x in "pqvx"},
+        same=[("mc_tables_pkg", "return WARPED_FILTERS[{offs, t}];", "return (offs <= 8'd192) ? WARPED_FILTERS[{offs, t}] : 8'sd0;")],      # never read there: mc_filt's own check in simulation
+        hold=" && ".join([f"@{x}@ <= 5" for x in ("p_fidx", "p_fidy", "q_fidy", "v_fidy")] + [f"@{x}_wt0@ <= 16" for x in "pqvx"] + [tap_range("tx", 0, False, 0), tap_range("ty", 0, False, 7), tap_range("qty", 0, False, 7), tap_range("vty", 0, False, 7)]
+                         + [tap_range(f"htap[{j}]", 4, j < 2 or hw8 != 2, 0) for j in range(ns)] + [tap_range(f"vtap[{j}]", 4, j < 2 or hw8 != 2, 7) for j in range(4)]),
+        # the blend, f_d, is the same text in every build: asked in one
+        split={r"hp\[\d\]": 19, r"vp\[\d\]": 25, "f_d": [544] + [10] * 16 + [23]}, only="" if hw8 == 2 else r"^(?!f_d$)", by=("f_d", [f"@x_wt0@ == {k}" for k in range(17)]),
+        form={**{f"htap[{j}]": tap_form(4, j < 2 or hw8 != 2, 0) for j in range(ns)}, **{f"vtap[{j}]": tap_form(4, j < 2 or hw8 != 2, 7) for j in range(4)}},      # what `hold` proves of them
+        plant=[("w0s * (p0 - p1) + 22'sd128", "w0s * (p0 - p1) + 22'sd127"), ("1, 6: tap_n = 9'(signed'({v[4:1], 1'b0}))", "1, 6: tap_n = 9'(signed'({v[3:1], 1'b0}))"), ("copy = on && !v[8] && v[7]", "copy = on && v[7]")][hw8 != 2:])
+
+
+
+# K60-292: the global motion products take the 14 bits of 5.9.25 (reg_bus_pkg::reg_gm gives such a header back unchanged). With type IDENTITY the
+# products and sums are not read: g_p* when they are added (gv[2]), g_xc and g_yc when they are rounded (gv[3])
+SYN = (ROOT / "rtl" / "syn_pkg.sv").read_text()
+GM = sum(int(m[1] or 0) + 1 for m in re.finditer(r"^\s*logic\s*(?:signed\s*)?(?:\[(\d+):0\])?\s*\w+;", SYN[SYN.index("gm_params;") + 10:SYN.index("} ihdr_t;")], re.M))      # its lowest bit in ihdr
+
+
+def gm_ok(typ, word, low, j):                          # element j of a model: 5.9.25, or anything where the type is IDENTITY (an intra frame's cleared header)
+    one = 65536 if j in (2, 5) else 0
+    return f"({typ} == 0 || ($signed({word}) >= {one - 8192} && $signed({word}) <= {one + 8192} && !{low}))"
+
+
+GT = GM + 1008                                         # gm_type lies above it
+CASES["mv_stack_gm"] = dict(mod="mv_stack", src=["px_pkg", "syn_pkg", "blk_tables_pkg", "cdf_map_pkg", "mv_stack"], par="", cut=1, names=1,
+    legal=" && ".join(gm_ok(f"ihdr[{GT + 2 * r} +: 2]", f"ihdr[{k} +: 24]", f"ihdr[{k}]", j) for r in range(7) for j in range(2, 6) for k in [GM + 24 * (6 * r + j)]),
+    hold="!(@gv@[0] && @gv@[1]) && " + " && ".join(gm_ok("@g_typ@", f"@gp[{j}]@", f"@gp[{j}]@[0]", j) for j in range(2, 6)),
+    dead={**{f"g_p{k}": "!(@gv@[2] && @g_typ@ != 0)" for k in (1, 2, 3, 4)}, **{k: "!(@gv@[3] && @g_typ_d@ != 0)" for k in ("g_xc", "g_yc")}},
+    plant=[("gm_half(gp[3]) * 31'(g_y)", "gm_half(gp[3]) * 31'(g_y - 17'sd1)"), ("signed'(v[14:1])", "signed'(v[13:1])")])
+CASES["mv_stack_gm"]["only"] = r"^(?!g_p[1-4]$)"          # the products by themselves, with the models written as `hold` above proves them (where the type is IDENTITY they are dead)
+CASES["mv_stack_gm_products"] = {**CASES["mv_stack_gm"], "only": r"^g_p[1-4]$", "hold": "!(@gv@[0] && @gv@[1])",
+    "form": {f"gp[{j}]": (14, "{{9{@@[13]}}, @@, 1'b0}" + (" + 24'd65536" if j in (2, 5) else "")) for j in range(2, 6)}, "plant": CASES["mv_stack_gm"]["plant"][:1]}
+CASES["mv_stack_gm"]["plant"] = [("g_xc <= ", "g_xc <= 44'd1 + ")]
+# K60-292: a warp sample in 12 bits. `hold` is the scan (S_WS to S_WS_P): the position asked about is beside the block, never farther than its width to the right
+_e = re.search(r"typedef enum logic \[7:0\] \{(.*?)\}", re.sub(r"//[^\n]*", "", (ROOT / "rtl" / "blk_syntax.sv").read_text()), re.S)[1]
+_st = {n.strip(): k for k, n in enumerate(_e.split(","))}
+_bs = [(1, 1), (1, 2), (2, 1), (2, 2), (2, 4), (4, 2), (4, 4), (4, 8), (8, 4), (8, 8), (8, 16), (16, 8), (16, 16), (16, 32), (32, 16), (32, 32), (1, 4), (4, 1), (2, 8), (8, 2), (4, 16), (16, 4)]      # in 4x4, by bsize
+_w, _h = (" : ".join(f"@bs@ == {k} ? {x[i]}" for k, x in enumerate(_bs)) + " : 1" for i in (0, 1))
+_ws = lambda r: "(" + " || ".join(f"@{r}@ == {_st[x]}" for x in ("S_WS_W", "S_WS_W2", "S_WS_R", "S_WS_P")) + ")"
+WS_AT = (f"@bs@ <= 21 && @bw4@ == ({_w}) && @bh4@ == ({_h}) && !{_ws('lit_ret')} && !{_ws('seg_ret')} && (!{_ws('st')} || (((@br@ - @nb_row@) & 8191) == 1 && ((@nb_col@ - @bc@ + 1) & 8191) <= ({_w}) + 1)"
+         f" || (((@bc@ - @nb_col@) & 8191) == 1 && ((@nb_row@ - @br@) & 8191) < ({_h})))")
+CASES["blk_warp_sample"] = dict(mod="blk_syntax", names=1, src=["px_pkg", "syn_pkg", "cdf_map_pkg", "blk_tables_pkg", "tx_tables_pkg", "*"], par="", cut=1, mem=16, legal="bsize <= 21", hold=WS_AT, ext={k: "s" for k in ("ls_sx", "ls_sy", "ls_dx", "ls_dy")},
+    inv="@ws_ent@[12:8] <= 5'd21",                      # the neighbour's record: its block size is one of the 22
+    dead={k: "!@ls_go@ || @ls_z@" for k in ("ls_sx", "ls_sy", "ls_dx", "ls_dy")}, only=r"^(hold|ls_(?!1|v).*|nb_row|nb_col|st)$",
+    plant=[("nb_col <= bc + MIW'(bw4); end", "nb_col <= bc + MIW'({bw4, 2'b00}); end"), ("ls_dx <= 12'(dx)", "ls_dx <= 12'(11'(dx))")])
+# the products by themselves, when the sample is taken and when it is not (its difference is dead then)
+_wp = {**CASES["blk_warp_sample"], "only": r"^ls_(1|v)\["}
+CASES["blk_warp_sample_products"] = {**_wp, "legal": "bsize <= 21 && @ls_go@ && !@ls_z@", "dead": {}, "plant": [("ls_product(ls_sx, ls_dy)", "ls_product(ls_sx, ls_dx)")]}
+CASES["blk_warp_sample_dropped"] = {**_wp, "legal": "bsize <= 21 && !(@ls_go@ && !@ls_z@)", "plant": []}
+
+
 def sh(cmd, cwd, limit=None):
     return subprocess.run([str(c) for c in cmd], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=limit)
 
@@ -141,22 +231,27 @@ def yosys(d, name, script):
         sys.exit(f"equiv_width: yosys, {d / name}.ys: {r.stdout[-1500:]}")
 
 
-def side(d, c, k, texts):
+def side(d, c, k, texts, common):
     """One copy: elaborated, its registers found. -> ports, registers (name: width, signed)"""
     for n, t in texts.items():
         (d / f"{k}_{n}.sv").write_text(t.replace('(* keep_hierarchy = "yes" *)', ""))       # for the proof the block is one module
     m = c["mod"]
-    yosys(d, k, f"read_slang -D SYNTHESIS --top {m} {c['par']} {' '.join(f'{k}_{n}.sv' for n in texts)}\nhierarchy -top {m}\nproc; flatten; opt_clean -purge; {'opt_mem; opt_mem_priority; memory_share; memory_collect; memory_map t:$mem_v2 r:SIZE<=%d %%i; ' % c['mem'] if c.get('mem') else 'memory_map; '}opt_clean\n"
+    yosys(d, k, f"read_slang -D SYNTHESIS --top {m} {c['par']} {' '.join(f'{k}_{n}.sv' for n in texts)}\nhierarchy -top {m}\nproc; flatten; opt_clean {'' if c.get('names') else '-purge'}; {'opt_mem; opt_mem_priority; memory_share; memory_collect; memory_map t:$mem_v2 r:SIZE<=%d %%i; ' % c['mem'] if c.get('mem') else 'memory_map; '}opt_clean\n"
                 f"rename {m} {k}_m\nwrite_rtlil {k}.il\nwrite_json {k}.json\n")
     j = json.loads((d / f"{k}.json").read_text())["modules"][f"{k}_m"]
     q = {b: k for k, x in enumerate(j["cells"].values()) if "dff" in x["type"] for b in x["connections"]["Q"]}      # bit: its register
     ports = {n: (len(p["bits"]), p["direction"], j["netnames"][n].get("signed", 0)) for n, p in j["ports"].items()}
     nets = [(n, v) for n, v in j["netnames"].items() if not v.get("hide_name") and n not in ports and all(b in q for b in v["bits"])]
-    # a net may be another name for bits of several registers: every bit once, under the name with the fewest registers and the most bits
+    # a net may be another name for bits of several registers: every bit once, under the name with the fewest registers and the most bits, of two equal ones that both copies use
     regs, seen = {}, set()
-    for n, v in sorted(nets, key=lambda x: (len({q[b] for b in x[1]["bits"]}), -len(x[1]["bits"]), x[0])):
+    for n, v in sorted(nets, key=lambda x: (len({q[b] for b in x[1]["bits"]}), -len(x[1]["bits"]), x[0].split("[")[0].split(".")[-1] not in common, x[0])):
         if not seen & set(v["bits"]):
             regs[n] = (len(v["bits"]), v.get("signed", 0)); seen |= set(v["bits"])
+    for n, v in j["netnames"].items():                       # wires of the case, compared and cut like registers
+        if re.fullmatch(c.get("wires", "(?!)"), n):
+            if len(set(v["bits"])) != len(v["bits"]) or any(b in seen or not isinstance(b, int) for b in v["bits"]):      # cut, such a net would have several values at once
+                sys.exit(f"equiv_width: {k}: the wire {n} has a constant bit, a bit twice, or one of a register: it cannot be cut")
+            seen |= set(v["bits"]); regs[n] = (len(v["bits"]), v.get("signed", 0))
     lost = len(set(q) - seen - {b for x in j["ports"].values() for b in x["bits"]})
     if lost:
         print(f"  {k}: {lost} register bits without a name of their own: not asked about, free in both copies", flush=True)
@@ -210,14 +305,21 @@ def prove(name, c, a, plant):
         r = subprocess.run(["git", "show", f"{a.old}:rtl/{s}.sv"], cwd=ROOT, capture_output=True, text=True)
         if r.returncode == 0:
             old[s] = r.stdout
+    for m, x, y in c.get("same", []):
+        for k in (old, new):
+            if k[m].count(x) != 1:
+                sys.exit(f"equiv_width: {name}: the text to replace in both copies is not there once: {x}")
+            k[m] = k[m].replace(x, y)
     if plant:
         x, y = c["plant"][plant - 1]
         if new[c["mod"]].count(x) < 1:
             sys.exit(f"equiv_width: {name}: the text to plant the error in is gone: {x}")
         new[c["mod"]] = new[c["mod"]].replace(x, y)
-    po, ro = side(d, c, "old", old); pn, rn = side(d, c, "new", new)
+    common = set(re.findall(r"\w+", old.get(c["mod"], ""))) & set(re.findall(r"\w+", new[c["mod"]]))
+    po, ro = side(d, c, "old", old, common); pn, rn = side(d, c, "new", new, common)
     sgn = signed_names(new[c["mod"]])
     rn = {r: (w, r.split("[")[0].split(".")[-1] in sgn) for r, (w, _) in rn.items()}
+    dead = c.get("dead", {}); dead = dead if isinstance(dead, dict) else dict.fromkeys(*dead)
     ext = c.get("ext", {}); eq = []; decl = []; co = []; cn = []; skipped = []
     if set(po) != set(pn):
         sys.exit(f"equiv_width: {name}: other ports: {set(po) ^ set(pn)}")
@@ -253,11 +355,20 @@ def prove(name, c, a, plant):
         decl.append(f"  wire [{wo - 1}:0] o_q{i};" + (f" wire [{wn - 1}:0] n_q{i};" if r not in top else "")); co.append(f".q{i}_(o_q{i})"); cn.append(f".q{i}_(n_q{i})")
         wj = wn + (wt if r in top else 0); sg = sg or r in top
         w = widen(r, new_q, wo, wj, sg, ext); eq.append((r, f"o_q{i} == {w}"))
+        if re.fullmatch(c.get("wires", "(?!)"), r) and wo == wn and wn > 10:                          # an array of samples: one question each
+            eq[-1:] = [(r, f"o_q{i}[{k} +: 10] == n_q{i}[{k} +: 10]") for k in range(0, wn, 10)]
+        for x, k in c.get("split", {}).items():
+            if re.fullmatch(x, r) and wo == wn:
+                k = k if isinstance(k, list) else [k] * (wn // k)
+                if sum(k) != wn:
+                    sys.exit(f"equiv_width: {name}: {r} has {wn} bits, the pieces {sum(k)}")
+                eq[-1:] = [(r, f"o_q{i}[{sum(k[:j])} +: {z}] == n_q{i}[{sum(k[:j])} +: {z}]") for j, z in enumerate(k)]
         if "cut" in c:
             wide = widen(r, new_c, wo, wj, sg, ext)
-            if "dead" in c and r in c["dead"][0]:
-                decl.append(f"  (* anyseq *) wire [{wo - 1}:0] f{i};"); wide = f"({at(c['dead'][1], 'c')}) ? f{i} : {wide}"; eq[-1] = (r, f"({at(c['dead'][1], 'n_q')}) || o_q{i} == {w}")
-            decl.append(f"  (* anyseq *) wire [{wn - 1}:0] c{i};" if r not in top else ""); cn.append(f".\\q{i}_.i (c{i})"); co.append(f".\\q{i}_.i ({wide})")
+            if r in dead:
+                decl.append(f"  (* anyseq *) wire [{wo - 1}:0] f{i};"); wide = f"({at(dead[r], 'c')}) ? f{i} : {wide}"; eq[-1] = (r, f"({at(dead[r], 'n_q')}) || o_q{i} == {w}")
+            fw, fx = c.get("form", {}).get(r, (wn, "@@"))
+            decl.append("" if r in top else f"  (* anyseq *) wire [{wn - 1}:0] c{i};" if fx == "@@" else f"  (* anyseq *) wire [{fw - 1}:0] h{i}; wire [{wn - 1}:0] c{i} = {fx.replace('@@', f'h{i}')};"); cn.append(f".\\q{i}_.i (c{i})"); co.append(f".\\q{i}_.i ({wide})")
     for i, (r, x) in enumerate((r, x) for r, x in c.get("gone", {}).items() if r in ro):        # an older change may have dropped it before `--old`
         w = ro[r][0]; renames["old"] += f"rename \\{r} \\qg{i}_\n"
         decl.append(f"  wire [{w - 1}:0] o_g{i}; wire [{w - 1}:0] g{i} = {at(x, 'c')};"); co.append(f".qg{i}_(o_g{i})"); co.append(f".\\qg{i}_.i (g{i})")
@@ -277,21 +388,33 @@ def prove(name, c, a, plant):
         asm += "    assume(" + at(c["inv"], "c") + ");\n"
     (d / "top.sv").write_text("module top(input clk);\n  (* anyconst *) wire b10; wire [3:0] bd = b10 ? 4'd10 : 4'd8; reg [5:0] t = 0; always @(posedge clk) t <= t + (t != 63);\n"
         + "\n".join(decl) + f"\n  old_m u_old({', '.join(co)});\n  new_m u_new({', '.join(cn)});\n"
-        + "\n".join(f"  (* keep *) wire e{k} = {e};    // {r}" for k, (r, e) in enumerate(eq)) + f"\n  always @* begin\n{asm}  end\nendmodule\n")
-    yosys(d, "top", "read_rtlil old_x.il\nread_rtlil new_x.il\nread_verilog -sv -formal top.sv\nhierarchy -top top\nproc; flatten; async2sync; opt -full; "
+        + "\n".join(f"  (* keep *) wire e{k} = {e};    // {r}" for k, (r, e) in enumerate(eq))
+        + "".join(f"\n  (* keep *) wire by{j} = {at(x, 'c')};" for j, x in enumerate(c.get("by", ("", []))[1])) + f"\n  always @* begin\n{asm}  end\nendmodule\n")
+    yosys(d, "top", "read_rtlil old_x.il\nread_rtlil new_x.il\nread_verilog -sv -formal top.sv\nhierarchy -top top\nproc; flatten; async2sync; " + ("opt; " if c.get("names") else "opt -full; ")
           + ("setundef -init -zero; opt -full; " if "lat" in c else "") + "dffunmap; setundef -undriven -zero; opt_clean\nwrite_smt2 " + ("-wires " if a.show or "tie" in c else "") + "top.smt2\n")
     # one question for each register or output and clock; what is answered is known in the questions after it
     t0 = time.time(); end = t0 + a.minutes * 60; bad, open_ = [], []
-    q = subprocess.Popen([str(BIN / "bitwuzla"), "--time-limit-per", str(int(a.each * 1000))] + (["--produce-models"] if a.show else []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1 << 20)
-    say = lambda x: q.stdin.write(x + "\n")
+    q = subprocess.Popen([str(BIN / "bitwuzla"), "--time-limit-per", str(int(min(a.each, c.get("quick", a.each)) * 1000))] + (["--produce-models"] if a.show else []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1 << 20)
+    said = []                                            # everything but the questions
+    def say(x, keep=True):
+        q.stdin.write(x + "\n")
+        if keep:
+            said.append(x)
+    def alone_(x, *also):                                       # the question alone, first to yices, then to bitwuzla: rearranged sums are decided there, not between push and pop
+        for prog in (["yices-smt2", f"--timeout={int(a.each) or 1}"], ["bitwuzla", "--time-limit-per", str(int(a.each * 1000))]):
+            r = subprocess.run([str(BIN / prog[0]), *prog[1:]], input="\n".join(said + [f"(assert {y})" for y in also] + [f"(assert (not {x}))", "(check-sat)"]), capture_output=True, text=True).stdout.strip()
+            if r in ("sat", "unsat"):
+                return r
+        return "unknown"
     def ask():
-        say("(check-sat)"); q.stdin.flush(); x = q.stdout.readline().strip()
+        say("(check-sat)", False); q.stdin.flush(); x = q.stdout.readline().strip()
         if x not in ("sat", "unsat", "unknown"):
             sys.exit(f"equiv_width: {name}: the solver answered {x!r}")
         return x
+    comb = lambda r: r == "hold" and "wires" in c or bool(re.fullmatch(c.get("wires", "(?!)"), r))   # no register: a function of the same clock
     arr = dict(re.findall(r"\(define-fun \|top_m (u_(?:old|new)\.[^|]*)\| \(\(state \|top_s\|\)\) (\(Array .*?\)\)) ", (d / "top.smt2").read_text()))
     arr = [m[6:] for m, w in arr.items() if m.startswith("u_old.") and arr.get("u_new." + m[6:]) == w]
-    todo += [f"memory {m}" for m in arr]
+    todo += [f"memory {m}" for m in arr if re.search(c.get("only", ""), f"memory {m}")]
     def word(m, side_, t, adr):
         return f"(select (|top_m u_{side_}.{m}| s{t}) {adr})"
     def tied(m, t, adr):
@@ -314,24 +437,33 @@ def prove(name, c, a, plant):
                 read = at(f"@{x}@", "c") if x in both else f"u_new.{x}"
                 say(f"(assert {tied(m, 0, f'(|top_n {read}| s0)')[1]})")
             continue
-        if ask() != "sat":                               # nothing legal: everything would be "equal"
+        if ask() != "sat" and alone_("false") != "sat":                               # nothing legal: everything would be "equal"
             sys.exit(f"equiv_width: {name}: no legal input at clock {t}, or none found in time")
         for k in todo:
             if time.time() > end:
                 open_.append((called(k), t)); continue
-            say(f"(push 1)\n(assert (not {E(k, t)}))"); x = ask()
+            say(f"(push 1)\n(assert (not {E(k, t)}))", False); x = ask()
             if x == "sat" and a.show:                    # the example: the inputs and the registers `inv` and `hold` name
                 see = [(p, p) for p, v in pn.items() if v[1] == "input" and p != "clk"] + [(q, at(f"@{q}@", "c")) for q in dict.fromkeys(re.findall(r"@([^@]+)@", c.get("inv", "") + c.get("hold", "")))]
                 see = [(i, w) for i, w in see if f"|top_n {w}|" in smt]
-                for at_t in ([t - 1, t] if pn.get(called(k), (0, ""))[1] == "output" and t else [max(t - 1, 0)]):      # an output: from the registers of its own clock, or a register itself
-                    say("(get-value (" + " ".join(f"(|top_n {w}| s{at_t})" for _, w in see) + '))\n(echo "end")'); q.stdin.flush()
+                for at_t in ([t - 1, t] if pn.get(called(k), (0, ""))[1] == "output" and t else [t] if comb(called(k)) else [max(t - 1, 0)]):      # an output: from the registers of its own clock, or a register itself
+                    say("(get-value (" + " ".join(f"(|top_n {w}| s{at_t})" for _, w in see) + '))\n(echo "end")', False); q.stdin.flush()
                     val = re.findall(r" (?:#b([01]+)|(true|false))\)", "".join(iter(lambda: q.stdout.readline().strip('"\n'), "end")))
                     print(f"  {called(k)} at clock {t}, the values of clock {at_t}: " + " ".join(f"{i}={int(v or str(int(b == 'true')), 2):x}" for (i, _), (v, b) in zip(see, val) if v.strip("0") or b == "true"))
-            say("(pop 1)")
+            say("(pop 1)", False)
+            if x == "unknown" and "by" in c and t and re.fullmatch(c["by"][0], called(k)):      # under one condition after the other, and that there is no other case
+                each = [f"(|top_n by{j}| s{t - 1})" for j in range(len(c["by"][1]))]
+                with ThreadPoolExecutor(3) as pool:
+                    r = list(pool.map(lambda y: alone_(E(k, t), y), each)) + [alone_("false", *(f"(not {z})" for z in each))]
+                x = "sat" if "sat" in r else "unknown" if "unknown" in r else "unsat"
+            elif x == "unknown":
+                x = alone_(E(k, t))
             if x == "unsat":
                 say(f"(assert {E(k, t)})")
             else:
                 (bad if x == "sat" else open_).append((called(k), t))
+                if plant and bad:                        # one is enough
+                    break
         if bad:
             break
     q.kill()

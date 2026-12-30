@@ -2847,6 +2847,7 @@ module recon_top
         ep2_xb <= ep_xb; ep2_side <= ep_side; ep2_idx <= ep_idx; ep2_val <= ep_val;
         cq2_v <= cq_v && !rst; cq2_i <= cq_i; cq2_k <= cq_k; cq2_dy <= cq_dy;
         if (rst) begin
+            p_valid <= 1'b0; ep_valid <= 1'b0;                   // left at 1 by a reset in the middle of an add, or by the power-up, p_valid went on writing until the first block's own add (K60-293)
             lst <= L_IDLE; ld_ii <= 1'b0; ld_set <= 1'b0; ld_u <= '0; ld_o <= '0; land <= '0; w_v <= 1'b0; w_set <= 1'b0; s_busy <= '0; p_run <= 1'b0; t_ld <= 1'b0; fin_l <= 1'b0;
             rs <= R_IDLE; xs <= X_IDLE; x_first <= 1'b0; x_buf <= 1'b1; a_buf <= 1'b0; x_done_n <= '0; x_both_q <= 1'b0; d_valid <= 1'b0; max_luma_w <= PXW'(0); max_luma_h <= PXW'(0); ii_run <= 1'b0; t_dir <= 1'b0; t_rb <= 1'b0; x_left <= '0; t_thr <= '0; tx_quiet <= 1'b0; cq_v <= 1'b0; x_u <= 2'd0; x_h2 <= 1'b0; x_owed <= 1'b0;
             bdf_wr <= '0; fin_on <= 1'b0; mi_pend <= 1'b0; fy <= '0; l_sb_r <= '0; l_sb_c <= '0;

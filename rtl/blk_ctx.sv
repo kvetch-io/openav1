@@ -9,7 +9,7 @@
 // Reads are one-shot requests (blk_req / tx_req) answered a few cycles later; writes are multi-cycle
 // with a busy flag. Word packing: 16 4x4 units per word so any aligned block or transform block touches at
 // most 2 words per row.
-// Storage (v2, mappable): the three big arrays (segment strip, above records, above level contexts) are
+// Storage (v2, mappable): the four big arrays (segment strip and its kept last row, above records, above level contexts) are
 // block RAMs with one write port and one registered read port; every access is sequenced (a query reads
 // its words one per clock, a partial-word update is read-then-write over two clocks) and the tile-start
 // clear of the level contexts is a valid bit per word. The small per-superblock arrays stay registers.
@@ -107,12 +107,19 @@ module blk_ctx
         if (clear_above) al_ok <= '0;
         else if (al_we) al_ok[al_waddr] <= 1'b1;
     end
-    // registers: left records, segment ids of the previous superblock row's last row, palettes, left levels
+    // segment ids of the previous superblock row's last row: read in Q_RD and Q_RD1 beside the strip, written by the copy at a superblock row's
+    // end, which no query overlaps (until K60-292 3,072 flip-flops)
+    logic [47:0]         seg_prev [0:WORDS-1];
+    logic                sp_we; logic [CAW-1:0] sp_raddr, cp_i; logic [47:0] sp_rdata;
+    always_ff @(posedge clk) begin
+        if (sp_we) seg_prev[cp_i] <= sg_rdata;
+        sp_rdata <= seg_prev[sp_raddr];
+    end
+    // registers: left records, palettes, left levels
     // left_rec is flops by attribute: two words of 384 bits read three ways (both words in Q_RD, the merged one in
     // W_RUN). Left to itself Vivado made distributed RAM of it, 768 RAM16X1D = 1,536 LUTs a tile engine for 768 bits
     // (card image u200-k4bx80-3a22c6e, docs/footprint.md, K60-146).
     (* ram_style = "registers" *) logic [16*REC_W-1:0] left_rec [0:1];
-    logic [47:0]         seg_prev  [0:WORDS-1];
     // palette colour caches: one entry per 4x4 column (above) / row (left), written one entry per clock at block
     // end, read one entry per query. Four 1-D arrays so Vivado infers distributed RAM (as a 2-D array with two
     // writes per clock it built 32:1 muxes of 96 bits and 12k flip-flops, 2026-10-13).
@@ -159,7 +166,7 @@ module blk_ctx
             end
             Q_WAIT: if (w_idle || w_ends) qst <= Q_RD;      // the write's last clock: the reads follow it
             // RAM reads one word per clock (addresses in the port mux below), landing the clock after:
-            //   Q_RD: strip(u), above(c)     Q_RD1: strip(ul), above(c+1)     Q_RD2: strip(l)     Q_RD3: last lands
+            //   Q_RD: strip(u) or seg_prev(u), above(c)     Q_RD1: strip(ul) or seg_prev(ul), above(c+1)     Q_RD2: strip(l)     Q_RD3: last lands
             // The answer is given as soon as the records of the block's own row and column are there (K60-211): with
             // nb_valid come the availability, both records, the palettes, the left words and seg_u; a_recs' second word
             // and seg_ul follow one clock later and seg_l two. Their readers come later than that: blk_syntax reads the
@@ -167,13 +174,12 @@ module blk_ctx
             Q_RD: begin
                 l_word  <= left_rec[q_r[4]];
                 l_word1 <= left_rec[~q_r[4]];
-                if (q_top) begin seg_w_u <= seg_prev[q_c[CAW+3:4]]; seg_w_ul <= seg_prev[cm1[CAW+3:4]]; end
                 ap_y <= a_pal_y_m[q_c[4:0]]; ap_u <= a_pal_u_m[q_c[4:0]];
                 lp_y <= l_pal_y_m[q_r[4:0]]; lp_u <= l_pal_u_m[q_r[4:0]];
                 qst <= Q_RD1;
             end
-            Q_RD1: begin if (!q_top) seg_w_u <= sg_rdata; a_word <= ar_rdata; nb_valid <= 1'b1; qst <= Q_RD2; end
-            Q_RD2: begin if (!q_top) seg_w_ul <= sg_rdata; a_word1 <= ar_rdata; qst <= Q_RD3; end
+            Q_RD1: begin seg_w_u <= q_top ? sp_rdata : sg_rdata; a_word <= ar_rdata; nb_valid <= 1'b1; qst <= Q_RD2; end
+            Q_RD2: begin seg_w_ul <= q_top ? sp_rdata : sg_rdata; a_word1 <= ar_rdata; qst <= Q_RD3; end
             Q_RD3: begin seg_w_l <= sg_rdata; qst <= Q_IDLE; end
             default: qst <= Q_IDLE;
         endcase
@@ -183,6 +189,8 @@ module blk_ctx
     // the answer comes before the query's last reads: the next query must not come before they are done
     always_ff @(posedge clk) if (!rst && blk_req && blk_same && (blk_r != q_r || blk_c != q_c)) $fatal(1, "blk_ctx: not the position asked for last");
     always_ff @(posedge clk) if (!rst && blk_req && qst != Q_IDLE) $fatal(1, "blk_ctx: a query while the one before is in state %0d", qst);
+    // the copy into seg_prev and a query's two reads of it exclude each other: a query waits for the copy (w_idle), the copy for the query
+    always_ff @(posedge clk) if (!rst && sp_we && (qst == Q_RD || qst == Q_RD1)) $fatal(1, "blk_ctx: seg_prev is written during a query's reads");
 `endif
     // availability (spec is_inside on the tile bounds)
     // au, al: registered in Q_RD, so they are there with nb_valid and no context starts at the position's comparisons (K60-41)
@@ -245,7 +253,6 @@ module blk_ctx
     logic [159:0] wtx_col, wtx_row;
     logic [2:0]  wseg;
     logic [8*PW-1:0] wcol_y, wcol_u;
-    logic [CAW-1:0] cp_i;
     logic sbrow_go, sbrow_pend;                // the strip's last row is to be kept; asked for while a block write was in flight
     assign sbrow_go = sbrow_end && seg_en;
     logic rst_busy;                            // the reset engine is at work, or about to
@@ -339,10 +346,9 @@ module blk_ctx
                 if (w_last) wst <= W_IDLE;
             end
             W_SBROW: begin                                 // seg_prev := last row of the superblock row: read word cp_i,
-                wst <= W_SBROW_W;                          // it lands next clock
+                wst <= W_SBROW_W;                          // it lands next clock and is written (sp_we)
             end
             W_SBROW_W: begin
-                seg_prev[cp_i] <= sg_rdata;
                 if (cp_i == CAW'(WORDS - 1)) wst <= W_IDLE; else wst <= W_SBROW;
                 cp_i <= cp_i + 1'b1;
             end
@@ -350,6 +356,8 @@ module blk_ctx
         endcase
     end
 
+    assign sp_we = (wst == W_SBROW_W);
+    assign sp_raddr = (qst == Q_RD) ? q_c[CAW+3:4] : cm1[CAW+3:4];
     // ---- segment strip and above record RAM ports: the write FSM owns them while busy, queries otherwise
     always_comb begin
         sg_we = 1'b0; sg_waddr = {s2row[4:0] & sbm, wr_c[CAW+3:4] + CAW'(s2j)}; sg_wdata = merge_seg(sg_rdata, s2j ? 4'd0 : wr_c[3:0], m_cols_word, wseg);

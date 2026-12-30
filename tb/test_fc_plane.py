@@ -50,15 +50,19 @@ def lr_rec_vals(plane, row, col, state):
 def with_superres(hdr, state, rng):
     """The frame's header as if the frame had been coded with super-resolution (FC_SR=1): the decoded picture is the
     downscaled one, UpscaledWidth is a width that scales down to it by a denominator drawn here, and the restoration
-    units (which live in the upscaled picture, so there are more of them) are drawn afresh for every plane."""
+    units (which live in the upscaled picture, so there are more of them) are drawn afresh for every plane.
+    For the clocks of a kind of frame: FC_SR_DENOM fixes the denominator, FC_SR_LR=0 / 1 / 2 every unit's type (none, Wiener, self-guided)."""
     h = copy.copy(hdr)
     for _ in range(200):
-        d = rng.randint(9, 16)
+        d = int(os.environ.get("FC_SR_DENOM") or rng.randint(9, 16))
         uw = [u for u in range(hdr.FrameWidth * d // 8 - 2, hdr.FrameWidth * d // 8 + 3) if (u * 8 + d // 2) // d == hdr.FrameWidth]
         if uw:
             break
     h.use_superres = 1; h.SuperresDenom = d; h.UpscaledWidth = rng.choice(uw)
     h.FrameRestorationType = [rng.choice([1, 2, 3, 3]) if rng.random() < 0.85 else 0 for _ in range(3)]
+    one = os.environ.get("FC_SR_LR")
+    if one:
+        h.FrameRestorationType = [int(one)] * 3
     lr_type = {}; wien = {}; sgr_set = {}; sgr_xqd = {}
     for p in range(h.NumPlanes):
         sx = h.subsampling_x if p else 0; sy = h.subsampling_y if p else 0
@@ -66,7 +70,7 @@ def with_superres(hdr, state, rng):
         for ur in range(lrm.count_units_in_frame(usz, lrm.round2(h.FrameHeight, sy))):
             for uc in range(lrm.count_units_in_frame(usz, lrm.round2(h.UpscaledWidth, sx))):
                 k = (p, ur, uc)
-                lr_type[k] = rng.choice([0, 1, 1, 1, 2, 2]) if h.FrameRestorationType[p] else 0
+                lr_type[k] = int(one) if one else rng.choice([0, 1, 1, 1, 2, 2]) if h.FrameRestorationType[p] else 0
                 wien[k] = [[rng.randint(-5, 10), rng.randint(-23, 8), rng.randint(-17, 46)] for _ in range(2)]
                 if p:
                     wien[k][0][0] = wien[k][1][0] = 0      # read_lr_unit: chroma codes no c0

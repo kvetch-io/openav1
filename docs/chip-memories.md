@@ -39,6 +39,10 @@ f325a4e leaves the recorded key frame at clock 89,077 and does not come back. No
 |---|---:|---:|---:|---:|
 | f325a4e as it was | 5.980 M | 296,864 | -1.335 (428 MHz) | -1.496 (401 MHz) |
 | with what was missing | 6.012 M | 300,256 | -1.335 (428 MHz) | -1.496 (401 MHz) |
+| and without `arith_tree` (0fa8791, the flow now) | 5.976 M | 300,256 | -1.212 (452 MHz) | -1.362 (423 MHz) |
+
+The last row's clock is not a gain: leaving `arith_tree` out numbers the cells anew, and the figures move by that much on their own. The netlist of that row is the
+decoder: `tools/chip_lockstep.py` on it, 29 frames of `mf_small_8bit`, `inter_warp_8bit`, `inter_10bit` and `inter_masks_10bit`: "LOCKSTEP: 1640258 clocks, 0 with differences -> PASS".
 
 +0.032 M, of it 0.023 in the four `rec_fifo`; the clock is the same, its worst path (`warp_setup`) has nothing to do with these memories.
 
@@ -143,14 +147,14 @@ Arrays of at least 1,024 bits in total; "a" = asynchronous read ports. Sorted by
 | pal_syntax | cmap_uv | 3 x 4096 | 1a / 1 | 4 | 49,152 | 527.3 | 3.9 | 77.1 | palette colour-index map | a | CONVERTED (see cmap_y) |
 | pal_syntax | cmap_y | 3 x 4096 | 1a / 1 | 4 | 49,152 | 527.3 | 3.9 | 81.0 | palette colour-index map, registered read behind a multiplexer | a: one array, plane in the address | CONVERTED: with cmap_uv one 3 x 8192 memory |
 | coef_rd | nz_mem | 32 x 256 | 2a / 1 | 4 | 32,768 | 516.8 | 3.8 | 84.9 | bitmap of non-zero coefficients (rows of 32), read-modify-write + lookup | a: address known a clock before the store | CONVERTED: two 32 x 256 memories |
-| coef_rd | lev | 4 x 1024 | 6a / 1 | 4 | 16,384 | 258.4 | 1.9 | 86.8 | level map of the block, six neighbours read in one clock | b: six read ports | NEEDS A DECISION (2) |
+| coef_rd | lev | 4 x 1024 | 6a / 1 | 4 | 16,384 | 258.4 | 1.9 | 86.8 | level map of the block, six neighbours read in one clock | b: six read ports | GONE (K60-292): 128 places, registers |
 | cfl | Lbuf | 15 x 1024 | 1a / 1 | 1 | 15,360 | 163.5 | 1.2 | 88.0 | luma region store (replaced on the head by two 120 x 64 arrays H0 / H1) | not classified: changed since the measured commit | NEEDS A DECISION (3) |
-| blk_ctx | seg_prev | 48 x 64 | 1a / 1 | 4 | 12,288 | 155.1 | 1.1 | 89.1 | line buffer of segment ids (48-bit words), two words read in one clock | a with two copies; 3,072 bits an engine | NEEDS A DECISION (4) |
+| blk_ctx | seg_prev | 48 x 64 | 1a / 1 | 4 | 12,288 | 155.1 | 1.1 | 89.1 | line buffer of segment ids (48-bit words), two words read in one clock | a with two copies; 3,072 bits an engine | a memory with K60-292 (4) |
 | cdef_stream | win | 768 x 4 | 6a / 12 | 3 | 9,216 | 136.7 | 1.0 | 90.1 | the 4 x 4 block window, every entry read every clock | c: registers, not a memory (depth 4) | stays flip-flops |
 | cfl | dc | 12 x 1024 | 1a / 1 | 1 | 12,288 | 130.8 | 1.0 | 91.1 | luma region store (replaced on the head by two 120 x 64 arrays H0 / H1) | not classified: changed since the measured commit | NEEDS A DECISION (3) |
 | cfl | luma | 12 x 1024 | 4a / 1 | 1 | 12,288 | 130.8 | 1.0 | 92.1 | luma region store (replaced on the head by two 120 x 64 arrays H0 / H1) | not classified: changed since the measured commit | NEEDS A DECISION (3) |
 | mi_store | g_cdb[*].mem | 4 x 256 | 1a / 1 | 12 | 12,288 | 130.6 | 1.0 | 93.1 | CDEF index store, 256 x 4 | c: 1,024 bits each | stays flip-flops; decision 6 |
-| ipred | fi_buf | 96 x 128 | 3a / 1 | 1 | 12,288 | 118.6 | 0.9 | 93.9 | filter-intra patch store, four neighbours read in one clock | b: four read ports | NEEDS A DECISION (5) |
+| ipred | fi_buf | 96 x 128 | 3a / 1 | 1 | 12,288 | 118.6 | 0.9 | 93.9 | filter-intra patch store, four neighbours read in one clock | b: four read ports | a memory with K60-292 (5) |
 | cdef_stream | ctxw | 576 x 4 | 6a / 3 | 3 | 6,912 | 102.5 | 0.8 | 94.7 | carried rows of four window columns | c: depth 4 | stays flip-flops |
 | sr_stream | prod | 704 x 2 | 2a / 2 | 6 | 8,448 | 68.7 | 0.5 | 95.2 | pipeline registers (depth 2) | c: depth 2 | stays flip-flops |
 | mc_filt | vp | 1600 x 2 | 1a / 2 | 2 | 6,400 | 59.7 | 0.4 | 95.6 | filter pipeline registers and windows (depth 2 to 4) | c: depth 2-4 | stays flip-flops |
@@ -357,14 +361,12 @@ kind in any run.
    Not measured. And 64 macros of 1,408 bits are small for a compiler. Choose between: 64 small macros with the
    rotator after them (a timing run first), a different arrangement of the transpose memory for the chip, or
    flip-flops.
-2. **`coef_rd.lev` (0.26 M).** The level map: six neighbours read in one clock for the coefficient context. Not a
-   memory with six ports; a chip form would keep the neighbourhood in registers that follow the scan and the rest
-   in a macro. A design change in the coefficient loop.
+2. **`coef_rd.lev` (0.26 M).** Done with K60-292: a coefficient's context reads only levels of the last few diagonals (rows, columns), so
+   128 places of 4 bits hold all that is read ([gate-census.md](gate-census.md)).
 3. **`cfl`.** The arrays measured (0.43 M at fad07b1) no longer exist on the head; `H0` / `H1` (120 x 64 each,
    7,680 bits) replaced them. Classify after a block run of the current `cfl`.
-4. **`blk_ctx.seg_prev` (0.16 M).** 48 x 64 an engine, two words read in one clock into registers: two 3-kbit
-   copies would do it. Worth it only if macros that small are.
-5. **`ipred.fi_buf` (0.12 M).** 96 x 128, four neighbour patches read in one clock: as 2.
+4. **`blk_ctx.seg_prev` (0.16 M).** Done with K60-292: one copy of 48 x 64 an engine with a registered read; the second word is kept from the read before it.
+5. **`ipred.fi_buf` (0.12 M).** Done with K60-292: the neighbours' samples come from registers, and four memories of 32 x 80 with a registered read hold the store.
 6. **Where the flip-flop line is.** `mi_store.g_cdb` (12 arrays of exactly 1,024 bits), `recon_top.bdf_m`
    (4,352 bits), `lf_feed.left_e` (1,472 bits) and the 960-bit strength buffers of `lf_stream` sit at the line.
    They need a memory compiler's area for 1-4 kbit to decide, which is not available here.

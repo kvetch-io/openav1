@@ -299,6 +299,17 @@ async def fuzz_ahead(dut):
         await Timer(1, "ns")
         dut.edge_we.value = 0; dut.edge_we4.value = 0
 
+    rng_p = random.Random(292)
+
+    async def next_params():
+        """Two clocks after the start the ports may hold another block's parameters (recon_top's run pointer has moved on): the running one must not see them"""
+        while True:
+            await RisingEdge(dut.clk)
+            if int(dut.start.value):
+                break
+        await RisingEdge(dut.clk); await Timer(1, "ns")
+        params(gen_case(rng_p), rng_p.randint(0, 1))
+
     c = gen_case(rng); st = 0
     await load(c, 0, 0)
     for it in range(iters):
@@ -314,6 +325,7 @@ async def fuzz_ahead(dut):
             await Timer(1, "ns"); n_wait += 1
         params(c, st)
         scr = cocotb.start_soon(scribble(st)) if ld is None else None
+        cocotb.start_soon(next_params())
         got, cycles = await run_block(dut, c["w"], c["h"], c["roff"], c["dc_only"])
         what = f"case {it} mode {c['mode']}/{c['delta']} fi{int(c['use_fi'])} {c['w']}x{c['h']} set {st}, next {nx['w']}x{nx['h']}"
         if got != exp:

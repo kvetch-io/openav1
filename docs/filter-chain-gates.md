@@ -150,14 +150,16 @@ What has to be decided first:
 Worth: up to 867 k, less the multiplexers and the second plane's control, which are not measured.
 Recommendation: not now.
 
-### 2. Picture-line upscaler of the chroma planes at 4 samples a clock (measured, not taken: it costs clocks in 4:4:4)
+### 2. Picture-line upscaler of the chroma planes at 4 samples a clock (overtaken by K60-292)
+
+Today it is 4 samples a clock in luma, 2 in chroma and 1 for the boundary lines ([gate-census.md](gate-census.md)). What was measured here on 2026-12-23:
 
 `sr_stream` with NL = 4 is 67.5 k against 102.9 k: 71 k over two planes, one parameter in `fc_plane`. A 4:2:0 or 4:2:2
 segment is 4 samples wide, so nothing changes there. 4:4:4 super-resolution frames get slower: six generated frames of
 128x96 took 863,660 clocks instead of 860,250 (+0.4 %). All six have restoration units, whose self-guided lines are slow enough to hide most of it; a frame without
 restoration could lose far more, since the upscaler alone would take twice as long a line.
 
-### 3. The deblocking filter's own arithmetic (measured, not committed)
+### 3. The deblocking filter's own arithmetic (built with K60-292: 25 k against today's `lf_filt`, [gate-census.md](gate-census.md))
 
 The wide filters written with shared partial sums, the narrow filter without its offset (it cancels), comparisons at the
 width of a sample, and a luma-only build without the 6-tap filter: `lf_filt` 25 -> 18 k in luma; `lf_stream` 142 -> 113 k

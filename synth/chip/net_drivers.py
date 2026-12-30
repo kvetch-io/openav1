@@ -241,11 +241,12 @@ def restore(yosys, netlist, out, outputs):
     ties = next((t for t in TIES if t[0] in outputs and t[1] in outputs), None)
     if not ties and any(isinstance(s, int) for _, s in new):
         sys.exit('net_drivers: no tie cell known in this library')
+    first = max([int(x) for x in re.findall(r'\brestored_tie_(\d+)\b', open(netlist).read())], default=-1) + 1        # a file restored before has some already: go on counting
     with open(netlist) as f, open(out, 'w') as g:
         for l in f:
             if l.startswith('endmodule'):
                 for i, (n, s) in enumerate(new):
-                    g.write(f' {ties[s][0]} restored_tie_{i} (.{ties[s][1]}({written(n, bus)}));\n' if isinstance(s, int) else f' assign {written(n, bus)} = {s};\n')
+                    g.write(f' {ties[s][0]} restored_tie_{first + i} (.{ties[s][1]}({written(n, bus)}));\n' if isinstance(s, int) else f' assign {written(n, bus)} = {s};\n')
             g.write(l)
     print(f'net_drivers: {len(new)} drivers put back: ' + ', '.join(f'{v} {k}' for k, v in kinds.items()))
     for n, s in new:
@@ -326,6 +327,11 @@ endmodule
         o = open(f('o.v')).read()
         for n, v in lost.items():
             ok(f'{n} = {v}', f' assign {n} = {v};' in o if isinstance(v, str) else re.search(rf'LOGIC{v}_X1 restored_tie_\d+ \(\.Z\({re.escape(n)}\)\);', o) is not None)
+        # once more on its own result with one driver lost again: the new tie cell has a name of its own
+        open(f('p.v'), 'w').write(re.sub(r' LOGIC1_X1 restored_tie_\d+ \(\.Z\(k\)\);\n', '', o))
+        with contextlib.redirect_stdout(io.StringIO()):
+            restore(f('y.v'), f('p.v'), f('p2.v'), out)
+        t = re.findall(r'restored_tie_\d+', open(f('p2.v')).read()); ok('a file restored before: no name twice', len(t) == len(set(t)) == len(re.findall(r'restored_tie_\d+', o)))
         # a bus of a flattened block, declared as a bus: the driver must be on its bit, not on a new net of that name; and a bit written as a name stays one
         for what, decl, bit in (('a declared bus', ' wire [3:0] \\\\u/c ;\n', '\\\\u/c [3]'), ('a name with the bit in it', ' wire \\\\u/c[3] ;\n', '\\\\u/c[3] ')):
             decl, bit = decl.replace('\\\\', '\\'), bit.replace('\\\\', '\\'); open(f('b.v'), 'w').write(decl)

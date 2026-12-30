@@ -30,10 +30,12 @@ module cdf_wires_tb_top
         .rd_raw(), .rd_alt(), .rd_hit(), .wb_we, .wb_addr, .wb_data, .wb_pre(1'b0), .wb_pre_addr('0));
     cdf_pick u_pick (.clk, .en(rb_en), .addr(rb_addr), .grp(rb_grp), .row(rd_data), .q(rb_data), .qv(rb_v));
     cdf_save u_save (.clk, .rst, .start, .stop, .rb_en, .rb_addr, .rb_grp, .rb_data, .beat_v, .beat, .take);
+`ifndef SYNTHESIS    // the fault runs read this file with yosys, which has no $fatal in a clocked block
     // the pick says itself when its data is there: tile_syntax puts it on the block record's wires by that (K60-277)
     logic [1:0] asked; initial asked = '0;
     always @(posedge clk) begin
         asked <= {asked[0], rb_en};
         if (!rst && rb_v != asked[1]) $fatal(1, "cdf_wires_tb_top: cdf_pick's qv %0d, a request two clocks ago %0d", rb_v, asked[1]);
     end
+`endif
 endmodule

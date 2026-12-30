@@ -4,9 +4,12 @@
     ph <= rst ? 2'd0 : start_a ? 2'd1 : (ph == 1 && done_a) ? 2'd2 : start_b ? 2'd3 : (ph == 3 && done_b) ? 2'd0 : ph;
     cf <= {cfg_tx, cfg_ptype}; tt <= {tx_type, dcs_ctx};
   end
+  // a type by rows or columns (10 to 15) is read for sizes up to 16x16 only (get_tx_set: larger ones have DCT_DCT, or IDTX up to 32)
+  wire side16 = cfg_tx < 5'd3 || (cfg_tx > 5'd4 && cfg_tx < 5'd9) || cfg_tx == 5'd13 || cfg_tx == 5'd14;
   // the sequencer: one answer a request, a symbol of the row's size; a bit (kind 2) in the next clock at the earliest, a symbol with a row in the one after
   reg o, o1; reg [3:0] on; always @(posedge clk) begin o <= !rst && (sq_go || (o && !sq_done)); o1 <= sq_go && sq_kind != 2'd2; if (sq_go) on <= sq_n; end
   assign ok = cfg_tx < 5'd19 && az_ctx < 4'd13 && dcs_ctx < 2'd3 && (!start_a || ((ph == 0 || ph == 2) && !start_b)) && (!start_b || (ph == 2 && cq_room))
+           && (!start_b || tx_type < 5'd10 || side16)
            && (ph == 0 || start_a || {cfg_tx, cfg_ptype} == cf) && (ph != 3 || {tx_type, dcs_ctx} == tt) && (!sq_done || (o && !o1)) && sq_sym <= on && (!cq_pop || cq_count != 0) && !flush;
   // results count with their done, a request's fields with it
   assign see_all_zero = done_a && all_zero;

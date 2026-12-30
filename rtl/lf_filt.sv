@@ -90,59 +90,69 @@ module lf_filt
             flat2 = (fsize_c >= 5'd16) && !m;
         end
     end
-    // narrow filter (7.14.6.3): samples less the offset and everything clamped are PW bits signed (one more here, for the
-    // offset itself); what is clamped is at most 2^(PW-1) + 3 (2^PW - 1) in size, PW + 3 bits signed
-    logic signed [PW:0] ps1, ps0, qs0, qs1, filt, filter1, filter2, filt_r;
-    logic [PW-1:0] nq0, np0, nq1, np1;
-    logic signed [PW:0] off_s, lo_s, hi_s;
-    function automatic logic signed [PW:0] c4(input logic signed [PW+2:0] v, input logic signed [PW:0] lo, input logic signed [PW:0] hi);
-        c4 = (v < (PW+3)'(lo)) ? lo : (v > (PW+3)'(hi)) ? hi : (PW+1)'(v);
+    // Narrow filter (7.14.6.3). The specification takes the offset 128 << (bit_depth - 8) from every sample, clamps to a signed bit_depth-bit range and
+    // adds it again: in a difference of samples it cancels, and a sample plus or minus a filter value clamped with it is the plain sum
+    // clamped to 0 .. 2^bit_depth - 1 (K60-292). So both clamps are tests of the bits above.
+    logic        b10;                                   // 10 bits a sample, else 8
+    assign b10 = bit_depth[1];
+    function automatic logic signed [PW-1:0] cs(input logic signed [PW+2:0] v, input logic ten);      // to bit_depth bits, signed
+        logic over;
+        over = ten ? (v[PW+2:PW-1] != {4{v[PW+2]}}) : (v[PW+2:PW-3] != {6{v[PW+2]}});
+        cs = !over ? PW'(v) : ten ? {v[PW+2], {(PW-1){!v[PW+2]}}} : {{3{v[PW+2]}}, {(PW-3){!v[PW+2]}}};
     endfunction
-    logic signed [PW:0] dp1, dp0, dq0, dq1, filt_a, filt_a_s;
+    function automatic logic [PW-1:0] cu(input logic signed [PW+1:0] v, input logic ten);             // to bit_depth bits, unsigned
+        cu = v[PW+1] ? '0 : (v[PW] || (!ten && v[PW-1:PW-2] != 2'd0)) ? {{2{ten}}, {(PW-2){1'b1}}} : v[PW-1:0];
+    endfunction
+    logic signed [PW-1:0] filt_a, filt_a_s;             // the hev-gated difference and 3 (q0 - p0), clamped
+    logic signed [PW-1:0] filter1, filter2, filt_r;     // after the shift by 3: -2^(bit_depth - 4) .. 2^(bit_depth - 4) - 1
+    logic [PW-1:0] nq0, np0, nq1, np1;
     logic        hev_s;
-    always_comb begin
-        off_s = (PW+1)'(8'd128) << bd8;
-        lo_s = -((PW+1)'(1) <<< (bit_depth - 4'd1));
-        hi_s = ((PW+1)'(1) <<< (bit_depth - 4'd1)) - (PW+1)'(1);
-    end
-    always_comb begin                                   // decision stage: the hev-gated difference and the 3 * (q0 - p0) clamp chain
-        dp1 = signed'({1'b0, p[1]}) - off_s; dp0 = signed'({1'b0, p[0]}) - off_s; dq0 = signed'({1'b0, q[0]}) - off_s; dq1 = signed'({1'b0, q[1]}) - off_s;
-        filt_a = hev ? c4((PW+3)'(dp1) - (PW+3)'(dq1), lo_s, hi_s) : '0;
-        filt_a = c4((PW+3)'(filt_a) + (PW+3)'(3) * ((PW+3)'(dq0) - (PW+3)'(dp0)), lo_s, hi_s);
+    always_comb begin                                   // decision stage
+        logic signed [PW:0] d0;
+        d0 = signed'({1'b0, q[0]}) - signed'({1'b0, p[0]});
+        filt_a = hev ? cs((PW+3)'(signed'({1'b0, p[1]}) - signed'({1'b0, q[1]})), b10) : '0;
+        filt_a = cs((PW+3)'(filt_a) + ((PW+3)'(d0) <<< 1) + (PW+3)'(d0), b10);
     end
     always_comb begin                                   // output stage
-        ps1 = signed'({1'b0, ps[1]}) - off_s; ps0 = signed'({1'b0, ps[0]}) - off_s; qs0 = signed'({1'b0, qs[0]}) - off_s; qs1 = signed'({1'b0, qs[1]}) - off_s;
-        filt = filt_a_s;
-        filter1 = c4((PW+3)'(filt) + (PW+3)'(4), lo_s, hi_s) >>> 3;
-        filter2 = c4((PW+3)'(filt) + (PW+3)'(3), lo_s, hi_s) >>> 3;
-        nq0 = PW'(c4((PW+3)'(qs0) - (PW+3)'(filter1), lo_s, hi_s) + off_s);
-        np0 = PW'(c4((PW+3)'(ps0) + (PW+3)'(filter2), lo_s, hi_s) + off_s);
-        filt_r = (filter1 + (PW+1)'(1)) >>> 1;                                   // Round2(filter1, 1)
-        nq1 = PW'(c4((PW+3)'(qs1) - (PW+3)'(filt_r), lo_s, hi_s) + off_s);
-        np1 = PW'(c4((PW+3)'(ps1) + (PW+3)'(filt_r), lo_s, hi_s) + off_s);
+        filter1 = cs((PW+3)'(filt_a_s) + (PW+3)'(4), b10) >>> 3;
+        filter2 = cs((PW+3)'(filt_a_s) + (PW+3)'(3), b10) >>> 3;
+        filt_r = (filter1 + PW'(1)) >>> 1;                                       // Round2(filter1, 1)
+        nq0 = cu(signed'({2'b00, qs[0]}) - (PW+2)'(filter1), b10);
+        np0 = cu(signed'({2'b00, ps[0]}) + (PW+2)'(filter2), b10);
+        nq1 = cu(signed'({2'b00, qs[1]}) - (PW+2)'(filt_r), b10);
+        np1 = cu(signed'({2'b00, ps[1]}) + (PW+2)'(filt_r), b10);
     end
-    // wide filters (7.14.6.4): F[i] = Round2(sum_j pix[clip3(-(n+1), n, i+j)] * tap(j), log2Size), i in -n..n-1
-    function automatic logic [PW-1:0] wide_val(input int i, input int n, input int n2, input int log2sz);
-        logic [PW+3:0] t;                                   // the taps sum to 16 at most
-        int pidx;
-        t = '0;
-        for (int j = -6; j <= 6; j++) begin
-            if (j >= -n && j <= n) begin
-                pidx = i + j;
-                if (pidx < -(n + 1)) pidx = -(n + 1);
-                if (pidx > n) pidx = n;
-                t = t + (((j < 0 ? -j : j) <= n2) ? (PW+4)'({pix_s[(7 + pidx) * PW +: PW], 1'b0}) : (PW+4)'(pix_s[(7 + pidx) * PW +: PW]));
-            end
-        end
-        wide_val = PW'((t + ((PW+4)'(1) << (log2sz - 1))) >> log2sz);
-    endfunction
-    logic [PW-1:0] w16 [0:11];                            // luma 16: n=6, n2=1, log2 4: i = -6..5
-    logic [PW-1:0] w8  [0:5];                             // luma 8 : n=3, n2=0, log2 3: i = -3..2
-    logic [PW-1:0] w6  [0:3];                             // chroma : n=2, n2=1, log2 3: i = -2..1
+    // Wide filters (7.14.6.4): F[i] = Round2(sum_j pix[clip3(-(n+1), n, i+j)] * tap(j), log2Size), i in -n..n-1. The windows of one filter lie a sample
+    // apart: their sums are put together from shared ones (K60-292). x[k]: p6 .. p0 are x[0 .. 6], q0 .. q6 x[7 .. 13].
+    logic [PW-1:0] w16 [0:11];                            // luma 16: n=6, tap 2 for |j| <= 1, log2 4: i = -6..5
+    logic [PW-1:0] w8  [0:5];                             // luma 8 : n=3, tap 2 for j = 0, log2 3: i = -3..2
+    logic [PW-1:0] w6  [0:3];                             // chroma : n=2, tap 2 for |j| <= 1, log2 3: i = -2..1
     always_comb begin
-        for (int i = -6; i <= 5; i++) w16[i + 6] = wide_val(i, 6, 1, 4);
-        for (int i = -3; i <= 2; i++) w8[i + 3] = wide_val(i, 3, 0, 3);
-        for (int i = -2; i <= 1; i++) w6[i + 2] = wide_val(i, 2, 1, 3);
+        logic [PW+3:0] x [14], up, dn, lo, hi, mid;   // a sum has at most 16 samples
+        for (int k = 0; k < 14; k++) x[k] = (PW+4)'(pix_s[k * PW +: PW]);
+        // 14 taps, the sample at x[c]: the 13 around it, those outside the 14 replaced by the end one, and x[c-1] + x[c] + x[c+1]
+        lo = (x[1] + x[2]) + (x[3] + x[4]) + (x[5] + x[6]);
+        hi = (x[7] + x[8]) + (x[9] + x[10]) + (x[11] + x[12]);
+        up = '0; dn = '0;                                 // the first c of x[7 ..], the last c of x[.. 6]
+        for (int c = 1; c <= 6; c++) begin
+            up = up + x[6 + c]; dn = dn + x[7 - c];
+            w16[c - 1]  = PW'((lo + up + (PW+4)'(3'(7 - c) * x[0]) + (x[c - 1] + x[c] + x[c + 1]) + (PW+4)'(8)) >> 4);
+            w16[12 - c] = PW'((hi + dn + (PW+4)'(3'(7 - c) * x[13]) + (x[14 - c] + x[13 - c] + x[12 - c]) + (PW+4)'(8)) >> 4);
+        end
+        // 8 taps: the seven around x[c], c = 4 .. 9, between x[3] and x[10], and x[c]
+        lo = x[4] + x[5] + x[6]; hi = x[7] + x[8] + x[9]; mid = lo + hi + (PW+4)'(4);
+        w8[0] = PW'((lo + x[7] + (x[3] << 1) + x[3] + x[4] + (PW+4)'(4)) >> 3);
+        w8[1] = PW'((lo + (x[7] + x[8]) + (x[3] << 1) + x[5] + (PW+4)'(4)) >> 3);
+        w8[2] = PW'((mid + x[3] + x[6]) >> 3);
+        w8[3] = PW'((mid + x[10] + x[7]) >> 3);
+        w8[4] = PW'((hi + (x[6] + x[5]) + (x[10] << 1) + x[8] + (PW+4)'(4)) >> 3);
+        w8[5] = PW'((hi + x[6] + (x[10] << 1) + x[10] + x[9] + (PW+4)'(4)) >> 3);
+        // 6 taps: 1 2 2 2 1 around x[c], c = 5 .. 8, between x[4] and x[9]
+        mid = x[6] + x[7];
+        w6[0] = PW'((((x[4] + x[5] + x[6]) << 1) + x[4] + x[7] + (PW+4)'(4)) >> 3);
+        w6[1] = PW'((((mid + x[5]) << 1) + x[4] + x[8] + (PW+4)'(4)) >> 3);
+        w6[2] = PW'((((mid + x[8]) << 1) + x[5] + x[9] + (PW+4)'(4)) >> 3);
+        w6[3] = PW'((((x[7] + x[8] + x[9]) << 1) + x[9] + x[6] + (PW+4)'(4)) >> 3);
     end
     typedef enum logic [1:0] {F_NONE, F_NARROW, F_WIDE8, F_WIDE16} fmode_t;
     fmode_t fmode, fmode_s;
