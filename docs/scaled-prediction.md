@@ -64,6 +64,81 @@ simulation. The clock in MHz at which no picture is late, with a head start of 0
 
 A video call cannot have a head start of 4: each picture of it is 17 ms of delay.
 
+## Super-resolution: the same path, another condition
+
+2026-12-30. The question: 4K inter frames with super-resolution took 9.0 and 14.9 M clocks in the whole-decoder simulation (K60-292, `docs/gate-census.md`). Does the change above cover them?
+
+**In short:** the cause is confirmed. With the change, the frame at denominator 16 comes to about 4.0 M clocks and holds 5.5 M. The frame at denominator 9 is **not
+shown to hold it**: 4.5 to 6.1 M, by how far ahead the model lets blocks run. For super-resolution alone a simpler condition does a little better.
+
+### The cause (read in the RTL, then simulated)
+
+The reference is stored upscaled, so the step across is 1024 x denominator / 8: 1152 at 9, 2048 at 16. The step down is exactly 1024. `mc_filt` takes a run as scaled when **either** step
+is not 1024 (`p_scaled`), and a scaled run always goes to `V_RUNS`. That state reads eight rows for each output row, though the rows need no scaling at all.
+
+One run at a time in a bench of the filter alone, samples equal to the model's. A 32x32 strip:
+
+| step across / down | horizontal side busy | vertical side busy | of it in `V_RUNS` |
+|---|---:|---:|---:|
+| 1024 / 1024 | 79 | 84 | 0 |
+| 1152 / 1024 (denominator 9) | 450 | 2,054 | 2,048 |
+| 1536 / 1024 (denominator 12) | 567 | 2,054 | 2,048 |
+| 2048 / 1024 (denominator 16) | 723 | 2,054 | 2,048 |
+
+In both frames every inter block (7,275 and 16,101) is predicted from a scaled reference.
+
+### Two ways out
+
+- **A, the change above** (keep the window): 7 clocks more than the output rows for each group. It covers size changes and super-resolution.
+- **B, a simpler condition**: when the step down is 1024, send the run to `V_RUN4`, the unscaled vertical pass, which takes four groups a clock. The filter's phase is then
+  the same for every row, the strips lie in the same memory in the same order, and that state already has the taps for it. It is a change of the condition, not of the window. It does nothing for a size
+  change, where both steps differ. Not simulated.
+
+### The model against the simulation, without a change
+
+Each strip's clocks by the rules the bench confirmed, for the frame's own blocks and vectors. Sums over the frame, **model = simulated counter to the clock**, on both frames:
+
+| counter | denominator 16 | denominator 9 |
+|---|---:|---:|
+| luma filter, horizontal side busy | 3,284,714 | 3,780,097 |
+| luma filter, vertical side busy | 8,209,600 | 13,214,958 |
+| chroma lane, horizontal side busy | 2,276,994 | 3,131,962 |
+| chroma lane, vertical side busy | 4,173,020 | 6,749,832 |
+| patch writes | 537,847 | 609,526 |
+| output words, luma | 1,019,384 | 1,638,192 |
+
+The frame's length needs the order of events too. It comes from the rules of `tools/mc_whatif.py events` with its standard constants, and two additions: a scaled run waits for its whole patch, and an intra block waits for all blocks before
+it. One setting is open: how many blocks run ahead. The tool's standard is 2. The simulated build holds 4 block records (`NBQ` = 4), but later ones wait behind transform records.
+
+| M clocks | denominator 16 | denominator 9 |
+|---|---:|---:|
+| **simulated** | **9.007** | **14.866** |
+| model, 2 blocks | 9.007 (+0.0 %) | 14.893 (+0.2 %) |
+| model, 4 blocks | 8.455 (-6.1 %) | 13.592 (-8.6 %) |
+
+So 2 fits both frames. Part of that fit may be chance, since the RTL allows more; the figures with 4 are therefore given as well.
+
+### With a change (modelled, not simulated)
+
+| M clocks a frame | denominator 16: 2 blocks / 4 blocks | denominator 9: 2 blocks / 4 blocks |
+|---|---:|---:|
+| A | 4.01 / 3.49 | **6.08** / 4.53 |
+| B | 3.82 / 3.43 | 5.55 / 4.35 |
+| B, and the horizontal side's 16 set-up clocks a strip cut to one a group | 3.73 / 3.31 | 5.39 / 4.14 |
+
+**5.5 M:** denominator 16 holds with either change. Denominator 9 does not in the setting that fits today's clocks best, with A by 0.6 M and with B by 0.05 M; with 4 blocks ahead it does.
+Only a simulation of the changed filter can settle it. These are two frames, each the first after a key frame, in one tile.
+
+### What remains after it
+
+- **The horizontal side** is then the longest: 3.28 and 3.78 M clocks busy, one word and one group a clock. Neither A nor B touches it.
+- **Small blocks:** the frame at 9 has 18,237 luma strips. Each pays 21 clocks of set-up and drain in the horizontal side, and each block about 60 in the block state machine.
+- **The fetch** is not the limit: its writer works 0.54 and 0.61 M clocks.
+- **Restoration** is a pass of its own: 2.29 M clocks with Wiener everywhere, 4.85 M self-guided (`docs/gate-census.md`).
+- **Key frames** have no motion filter, so nothing here helps them: 5.64 M (denominator 16, simulated) is over 5.5 M already; 4.60 M at denominator 9.
+
+The simulated streams are the 3-picture encodes `sr_TimeLapse_16.ivf` and `sr_NocturneDance_9.ivf`, not the 60-picture clips of `~/ctc/superres`, whose frame 1 has other blocks (5,240 and 15,148).
+
 ## How often it happens
 
 - **A size change in mid-stream.** `Boxing8-once-3of4` and `Nocturne8-once-1of2` (libaom, one-pass constant rate) go down once and come back once in 120
@@ -104,6 +179,7 @@ Beyond the comparison of samples:
   by two strip rows. A slip here is the gain lost, and no picture would show it.
 - **Mutations** that must each fail the bench: the window shifts on every clock; the "read" flag left out of `srd_q1`'s enable; the position not reset at a new group; the parked
   row read with the strip row; one row too few read at a step over 1024.
+- **Super-resolution** (step down 1024, across 1152 to 2048) is a case of its own under 1 and 9, also if only condition B is built; one frame of `sr_NocturneDance_9.ivf` in the whole decoder decides 5.5 M.
 - **Then:** `mc_filt_*` and `mc_lane_*` in all builds with ten times the usual iterations; `dec_host_inter_argon`; one picture of `Boxing8-once-3of4` and of
   `Nocturne8-L2T2` in the decoder bench; the netlist replay; Nangate45 synthesis of `mc_filt` before and after for gates and clock; on the card the 638 Argon
   streams, the six clips with scaled references, and clips without any, whose clocks may not rise.
