@@ -329,8 +329,8 @@ So 9 clocks of `rst` are enough at power-up; that is a property of the decoder, 
 | registers that only a longer reset (64 clocks) would clear | 0 | 0 |
 | planted: the gate held shut during the reset | caught: none of the 51 behind the gate is put right | caught: none of the 39 |
 
-`ws_ph` and `fmode_s` hold data and are the same without the gate; for them the chip's flow is to keep the RTL's code (K60-293). Any other one-hot register that is not put right fails the tool. So does a re-coded register that the log or the flow's `fsm.tsv` names and the tool does not read or find.
-Without the gate 57 registers are re-coded (`docs/chip-state-codes.md`). The one that is not here is `mf_project`'s `as`: the gate reads it through a new output, `busy`, and yosys then keeps its binary code ("users of register don't seem to benefit from recoding"). Its four bits are right after the first edge too, and stay unknown with the gate held shut. It needs 29 GB and 11 minutes, once for every decoder run.
+`ws_ph` and `fmode_s` hold data and are the same without the gate; the chip's flow now keeps the RTL's code for them (K60-293), so a run of today re-codes 40 and keeps 16 (seen in `fsm.tsv` on this branch). Any other one-hot register that is not put right fails the tool. So does a re-coded register that the log or the flow's `fsm.tsv` names and the tool does not read or find.
+Without the gate the flow of 928c6df re-codes 57 registers (`docs/chip-state-codes.md`). The one that is not here is `mf_project`'s `as`: the gate reads it through a new output, `busy`, and yosys then keeps its binary code ("users of register don't seem to benefit from recoding"). Its four bits are right after the first edge too, and stay unknown with the gate held shut. It needs 29 GB and 11 minutes, once for every decoder run.
 
 **The proof.** `GATE_TWIN=1` builds a second `dec_top` beside the first, on the clock that never stops (`tools/gate_twin.py`): its 43 outputs that `dec_host` uses, and 14 registers inside, are compared in every clock. An output that comes a clock later is a difference, so no frame can be longer.
 PERF_VAL alone may differ, by no more than the clocks the gate was shut.
@@ -358,7 +358,7 @@ With the chip's hold of 64, `frame`, `flush`, `tile` and `load` are caught in `d
 | `dec_host_gate_seg` | segment ids and filter-intra, a host that pauses |
 | `dec_host_gate_64`, `dec_host_gate_64rc` | the chip's hold of 64, a host that pauses longer |
 
-**37 whole-decoder suites passed with the twin** (2026-12-29, b669782's RTL, hold 4, a host that pauses 300 clocks): every broken-stream suite, the refused starts (`dec_host_early_*`), `dec_host_quit`, late and failing AXI answers, the caches, held tiles, and clips of inter frames.
+**40 whole-decoder suites passed with the twin** (2026-12-30, 928c6df, batch 38's RTL up to ac61852, hold 4, a host that pauses 300 clocks): every broken-stream suite, the refused starts (`dec_host_early_*`), `dec_host_quit`, late and failing AXI answers, the caches, held tiles, and clips of inter frames.
 The gate shut in every one, between 2 times (`dec_host_cp_read`) and 2,689 (`dec_host_gen`). The nightly prints that number on each PASS line, and `GATE_NEED=n` fails a suite with fewer.
 Two suites cannot run with the twin, because the bench's own random hold-ups inside `dec_top` differ in the two copies: `dec_host_hold2` and `dec_host_bad_held`. They run with the gate alone: 22 and 635 shut-offs, both pass.
 At the chip's hold of 64: `dec_host_gate_64` and `dec_host_gate_64rc`, whole clips with a host that waits long enough. They shut 12 and 4 times, no difference.
