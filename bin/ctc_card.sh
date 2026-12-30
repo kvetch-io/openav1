@@ -41,6 +41,8 @@ echo "# image $img, card $card, $N streams, $free MB free, $(date -Is)" >> "$T"
 if [ $dry = 0 ]; then
   H=$(mktemp -d); trap 'rm -rf "$H"' EXIT
   if [ -n "$host" ]; then src=$host
+    # a checkout whose library was never built fails every stream at once (2026-12-29: 165 of 165); a stub has no hostlib.py
+    [ ! -f "$host/tools/host/hostlib.py" ] || [ -f "$host/tools/host/libhostregs.so" ] || abort "no libhostregs.so in $host: bash $host/tools/host/build_hostlib.sh"
   else                                           # the image's own host software, as bin/card_measure.sh takes it
     sha=${img##*-}; git rev-parse -q --verify "$sha^{commit}" > /dev/null || abort "image $img: commit $sha is not in $W"
     git archive "$sha" tools tb | tar -x -C "$H" || abort "cannot extract tools/ and tb/ of $sha"
