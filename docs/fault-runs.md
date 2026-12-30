@@ -119,7 +119,7 @@ nobody reads: that row leaves a clock later, when the memory has the word. The v
 the plane's inputs yet, and its examples start a band inside a band or have a width of 0. They have not been looked into one by one.
 
 **A fault run that cannot start** ends with an error, but three (`cdf_save`, `cdf_gather`, `cdf_pick`) had not started since K60-277 and nobody had asked: yosys does not read a `$fatal` in a clocked
-block of their bench's top. `tools/fault_run.py --benches` starts every line of `blocks.txt` as far as fault 0; it is the nightly suite `fault_benches`.
+block of their bench's top. `tools/fault_run.py --benches` starts every line of `blocks.txt` as far as fault 0; it is the nightly suite `fault_benches`, five minutes with four at a time.
 
 ## The gaps, and what closed them
 

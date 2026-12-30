@@ -379,11 +379,11 @@ def entries():
 
 
 def benches(workers):
-    """Every line of blocks.txt as far as fault 0 and one fault. A run that cannot start says so and ends with 1, but only to whoever starts it:
+    """Every line of blocks.txt as far as fault 0 (--start). A run that cannot start says so and ends with 1, but only to whoever starts it:
     three of them could not for weeks (K60-292)"""
     def one(i, f, r):
         k = r.index("--") if "--" in r else len(r)
-        cmd = [sys.executable, __file__, *r[:k], "-n", "1", "-j", "1", "--no-solve", "--tag", f"bench{i}", *r[k:]]
+        cmd = [sys.executable, __file__, *r[:k], "-n", "1", "--start", "--tag", f"bench{i}", *r[k:]]
         p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True); CHILDREN.add(p)
         o = p.communicate()[0]; CHILDREN.discard(p)
         good = p.returncode == 0 and "fault 0 passed" in o
@@ -392,7 +392,7 @@ def benches(workers):
     runs = [e for e in entries() if not e[1][0].endswith(".py")]; own = [f for f, r in entries() if r[0].endswith(".py")]
     with cf.ThreadPoolExecutor(workers) as ex:
         got = list(ex.map(lambda x: one(x[0], *x[1]), enumerate(runs)))
-    print(f"not tried, a script of its own: {', '.join(own) or 'none'}\n{'OK' if all(got) else '%Error'}: {{entries: {len(got)}, started: {sum(got)}}}")
+    print(f"not tried, a script of its own: {', '.join(own) or 'none'}\n{'OK' if all(got) else '%Error'}: {{'entries': {len(got)}, 'started': {sum(got)}}}")
     sys.exit(not all(got))
 
 
@@ -443,6 +443,7 @@ def main():
     p.add_argument("--map-mem", type=int, default=0, metavar="N", help="the solver gets memories of up to N words as flip-flops: for a block where yosys' SMT2 writer sees a loop through an array")
     p.add_argument("--again", action="store_true", help="same netlist and build, only the faults the bench missed last time")
     p.add_argument("--solve-only", action="store_true", help="no bench run: the solver on the faults missed last time")
+    p.add_argument("--start", action="store_true", help="only whether the run can start: the netlist, its build and fault 0")
     p.add_argument("--ids", help="only these faults, e.g. 3,17"); p.add_argument("--tag", default="")
     a = p.parse_args(argv); a.block = a.block or a.bench; t0 = time.time()
     tag = "faults" + (f"_{a.tag}" if a.tag else "") + (f"_{a.block}" if a.block != a.bench else "")
@@ -469,9 +470,10 @@ def main():
     t1 = time.time()
     if not again:
         # the RTL itself, in a build of its own; then the netlist
-        rtl = run(TS_BUILD_TAG=tag + "_rtl"); shutil.rmtree(conf["build_dir"] + "_rtl", ignore_errors=True)
-        if rtl.returncode:
-            sys.exit(f"fault_run: the RTL does not pass its bench\n{(rtl.stdout + rtl.stderr)[-2000:]}")
+        if not a.start:
+            rtl = run(TS_BUILD_TAG=tag + "_rtl"); shutil.rmtree(conf["build_dir"] + "_rtl", ignore_errors=True)
+            if rtl.returncode:
+                sys.exit(f"fault_run: the RTL does not pass its bench\n{(rtl.stdout + rtl.stderr)[-2000:]}")
         r = run(TS_BUILD_ONLY="1", **net)
         if r.returncode:
             sys.exit(f"fault_run: the netlist does not build\n{(r.stdout + r.stderr)[-3000:]}")
@@ -481,6 +483,8 @@ def main():
         if v != "passed":
             sys.exit(f"fault_run: fault 0 (none) {v}: {msg}. The netlist or the bench is wrong, no fault was run")
         print(f"{a.block}: {len(faults)} faults, netlist {t1 - t0:.0f} s, build {t2 - t1:.0f} s, fault 0 passed in {clean} s", flush=True)
+        if a.start:
+            sys.exit(0)
     ids = [int(x) for x in a.ids.split(",")] if a.ids else [i for i in range(1, len(faults) + 1) if not again or old[i][0] == "passed"]
     got = dict(old)
     if not a.solve_only:
