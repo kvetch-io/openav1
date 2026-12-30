@@ -3,7 +3,8 @@ column) against superres_model.upscale_row. Bands of made-up lines: any upscaled
 10 bit, segments of 8 (luma, 4:4:4 chroma) and of 4 (subsampled chroma), 1 to 150 lines a column, the input with
 gaps and the output held back at random; every line of every output column must come once, in order, with its tag and
 its last flag, and equal the model inside the upscaled picture. A share of the bands runs with use_sr = 0 (wires).
-Env: SR_SEED, SR_BANDS (default 60)."""
+SR_WIDE=<n>: pictures up to n samples wide.
+Env: SR_SEED, SR_BANDS (default 60), SR_WIDE."""
 import os
 import random
 import types
@@ -18,7 +19,7 @@ import superres_model as srm
 @cocotb.test()
 async def sr_stream_vs_model(dut):
     rng = random.Random(int(os.environ.get("SR_SEED", "1")))
-    bands = int(os.environ.get("SR_BANDS", "60"))
+    bands = int(os.environ.get("SR_BANDS", "60")); wide = os.environ.get("SR_WIDE")
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("bit_depth", "use_sr", "ssx", "down_w", "up_w", "max_x", "band_start", "n_seg_in", "in_valid", "in_line", "in_tag", "in_last", "out_ready"):
         getattr(dut, s).value = 0
@@ -47,6 +48,8 @@ async def sr_stream_vs_model(dut):
         bd = rng.choice([8, 10, 10]); mx = (1 << bd) - 1
         denom = 9 + (b % 8) if use_sr else 8
         UW = rng.choice([rng.randint(16, 64), rng.randint(65, 320), rng.choice([64, 128, 200, 256])])
+        if wide:
+            UW = int(wide) - (0 if rng.random() < 0.5 else rng.randint(0, 200))
         FW = (UW * 8 + denom // 2) // denom
         hdr = types.SimpleNamespace(FrameWidth=FW, UpscaledWidth=UW, FrameHeight=4096, subsampling_x=int(ssx), subsampling_y=0,
                                     MiCols=2 * ((FW + 7) >> 3), BitDepth=bd, use_superres=int(use_sr))
@@ -55,7 +58,7 @@ async def sr_stream_vs_model(dut):
         cw_in = (hdr.MiCols >> ssx) * 4                       # decoded sample columns of the plane
         nseg_in = cw_in // segw
         down_w = (FW + ssx) >> ssx; up_w = (UW + ssx) >> ssx
-        nl = rng.choice([1, 2, 4, 8, rng.randint(3, 40), rng.randint(41, 150)])
+        nl = rng.choice([1, 2, 4, 8, rng.randint(3, 40), rng.randint(41, 150)]) if not wide else rng.randint(1, 4)
         kind = rng.random()
         lines = [[(rng.choice([0, mx]) if kind < 0.15 else rng.randint(0, mx)) for _ in range(cw_in)] for _ in range(nl)]
         tags = [rng.getrandbits(9) for _ in range(nl)]

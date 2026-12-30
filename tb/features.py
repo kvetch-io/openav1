@@ -119,19 +119,24 @@ def scaled(h, ref):
     return (h.RefUpscaledWidths[ref], h.RefFrameHeights[ref]) != (h.FrameWidth, h.FrameHeight)
 
 
+def has_chroma(h, r, c, w4, h4):
+    """HasChroma of the specification (5.11.5): with subsampling only the last block of an 8x8 carries its chroma."""
+    return h.NumPlanes > 1 and bool((r & 1 or not h4 & 1 or not h.subsampling_y) and (c & 1 or not w4 & 1 or not h.subsampling_x))
+
+
 def block(n, s, h, b):
     n["blocks"] += 1; n["blocks skipped"] += bool(b["skip"])
     w4, h4 = T.Num_4x4_Blocks_Wide[b["size"]], T.Num_4x4_Blocks_High[b["size"]]
     n[f"block size {4 * w4}x{4 * h4}"] += 1; s["segments used"].add(b["seg"]); n["blocks in a segment above 0"] += b["seg"] > 0
+    chroma = has_chroma(h, b["r"], b["c"], w4, h4)
     if b["intrabc"]:
         n["blocks: intra block copy"] += 1
-        chroma = (b["r"] & 1 or h4 > 1) and (b["c"] & 1 or w4 > 1)              # 4:2:0: this block carries the chroma of its 8x8
-        n["intra block copy: half-sample chroma"] += bool(h.NumPlanes > 1 and h.subsampling_x and chroma and b["mv"][1] & 15)
+        n["intra block copy: half-sample chroma"] += bool(chroma and h.subsampling_x and b["mv"][1] & 15)
         return
     if not b["inter"]:
         n["blocks: intra"] += 1; n[f"intra Y {MODES[b['ymode']]}"] += 1; n["intra: angle delta"] += bool(b["angle"][0])
         n["intra: filter intra"] += bool(b["fi"]); n["intra: palette Y"] += bool(b["pal"][0]); n["intra: palette UV"] += bool(b["pal"][1])
-        if b["uvmode"] is not None and 0 <= b["uvmode"] < len(MODES):
+        if chroma:                                                              # without chroma the record says DC, which is no mode of this block
             n[f"intra UV {MODES[b['uvmode']]}"] += 1
         return
     n["blocks: inter"] += 1; n[f"inter: reference {b['ref'][0]} first"] += 1

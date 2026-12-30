@@ -150,7 +150,9 @@ What has to be decided first:
 Worth: up to 867 k, less the multiplexers and the second plane's control, which are not measured.
 Recommendation: not now.
 
-### 2. Picture-line upscaler of the chroma planes at 4 samples a clock (measured, not taken: it costs clocks in 4:4:4)
+### 2. Picture-line upscaler of the chroma planes at 4 samples a clock (overtaken by K60-292)
+
+Today it is 4 samples a clock in luma, 2 in chroma and 1 for the boundary lines ([gate-census.md](gate-census.md)). What was measured here on 2026-12-23:
 
 `sr_stream` with NL = 4 is 67.5 k against 102.9 k: 71 k over two planes, one parameter in `fc_plane`. A 4:2:0 or 4:2:2
 segment is 4 samples wide, so nothing changes there. 4:4:4 super-resolution frames get slower: six generated frames of

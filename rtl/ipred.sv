@@ -552,36 +552,46 @@ module ipred
         // it uses the patch issued in this clock (to its left, above it or above-left): only at a diagonal's start
         fi_nhold = fi_dend && (((fi_nr == fi_r) && (fi_nc == fi_c + 3'd1)) || ((fi_nr == fi_r + 4'd1) && ((fi_nc == fi_c) || (fi_nc == fi_c + 3'd1))));
     end
-    // Buffer reads as fixed ports: the three neighbouring words the patch's taps come from, and a word of each bank for the
-    // row leaving. (Read through a function, Vivado dropped the buffer as unused and the hardware predicted zeros for the
-    // second row of every patch: caught by the gate-level replay.)
-    logic [8*PW-1:0] fi_wup, fi_wupl, fi_wleft;
+    // What a patch needs of its neighbours is kept in registers by place, not read from the store (K60-292): nb_up, the lower row of the
+    // column's last patch; nb_ul, the last sample of the lower row before that one, for the patch up and to the left once the patch below it is
+    // stored; nb_lf, the right column of the row pair's last patch. A place is written again only by the patch that has read it, or, nb_ul, by
+    // the one issued a clock before its reader, which stores a clock later.
+    logic [4*PW-1:0] nb_up [0:7];
+    logic [PW-1:0]   nb_ul [0:7];
+    logic [2*PW-1:0] nb_lf [0:15];
+    // fi_c - 1, fi_c + 1 and fi_r + 1: registers beside fi_c and fi_r. They head the reads in ipred's slowest path (K60-274), which begins without a sum
+    logic [2:0]      fi_cl;
+    logic [3:0]      fi_c1;
+    logic [4:0]      fi_r1;
+    logic [1:0]      fq_bk;
+    assign fq_bk = fq_c[1:0] + l_roff;
+    always_ff @(posedge clk) if (fq_v) begin
+        nb_up[fq_c] <= fi_next_packed[4*PW +: 4*PW]; nb_ul[fq_c] <= nb_up[fq_c][3*PW +: PW];
+        nb_lf[fq_r] <= {fi_next_packed[7*PW +: PW], fi_next_packed[3*PW +: PW]};
+    end
+    // The store's registered read, a word of each bank for the row leaving, with the address of the next clock (fe_rn, fe_un). A row pair may leave in
+    // the clock after its last patch is stored, so a word written while it is read comes from fe_byp.
+    logic [3:0]      fe_rn;
+    logic            fe_un;
+    logic [8*PW-1:0] fe_q0, fe_q1, fe_q2, fe_q3, fe_byp;
+    logic [3:0]      fe_hit;
     logic [8*PW-1:0] fe_w [4];
-    logic [3:0]      fi_ru;                  // fi_r - 1 and fi_c - 1, the row pair above and the column to the left: registers beside fi_r and fi_c,
-    logic [2:0]      fi_cl;                  // they head the reads of the store in ipred's slowest path (K60-274)
-    logic [1:0]      fi_bk, fi_bkl, fq_bk;
-    assign fi_bk = fi_c[1:0] + l_roff; assign fi_bkl = fi_cl[1:0] + l_roff; assign fq_bk = fq_c[1:0] + l_roff;
     always_comb begin
-        case (fi_bk)
-            2'd0: fi_wup = fi_b0[{fi_ru, fi_c[2]}];
-            2'd1: fi_wup = fi_b1[{fi_ru, fi_c[2]}];
-            2'd2: fi_wup = fi_b2[{fi_ru, fi_c[2]}];
-            default: fi_wup = fi_b3[{fi_ru, fi_c[2]}];
-        endcase
-        case (fi_bkl)
-            2'd0: begin fi_wupl = fi_b0[{fi_ru, fi_cl[2]}]; fi_wleft = fi_b0[{fi_r, fi_cl[2]}]; end
-            2'd1: begin fi_wupl = fi_b1[{fi_ru, fi_cl[2]}]; fi_wleft = fi_b1[{fi_r, fi_cl[2]}]; end
-            2'd2: begin fi_wupl = fi_b2[{fi_ru, fi_cl[2]}]; fi_wleft = fi_b2[{fi_r, fi_cl[2]}]; end
-            default: begin fi_wupl = fi_b3[{fi_ru, fi_cl[2]}]; fi_wleft = fi_b3[{fi_r, fi_cl[2]}]; end
-        endcase
-        fe_w[0] = fi_b0[{fe_r, fe_u}]; fe_w[1] = fi_b1[{fe_r, fe_u}]; fe_w[2] = fi_b2[{fe_r, fe_u}]; fe_w[3] = fi_b3[{fe_r, fe_u}];
+        fe_rn = fe_r; fe_un = fe_u;
+        if (state != S_FI) begin fe_rn = '0; fe_un = 1'b0; end
+        else if (fe_v) begin fe_un = !fe_lastu; if (fe_lastu && fe_b) fe_rn = fe_r + 4'd1; end
     end
     always_ff @(posedge clk) begin
         if (fq_v && fq_bk == 2'd0) fi_b0[{fq_r, fq_c[2]}] <= fi_next_packed;
         if (fq_v && fq_bk == 2'd1) fi_b1[{fq_r, fq_c[2]}] <= fi_next_packed;
         if (fq_v && fq_bk == 2'd2) fi_b2[{fq_r, fq_c[2]}] <= fi_next_packed;
         if (fq_v && fq_bk == 2'd3) fi_b3[{fq_r, fq_c[2]}] <= fi_next_packed;
+        fe_q0 <= fi_b0[{fe_rn, fe_un}]; fe_q1 <= fi_b1[{fe_rn, fe_un}]; fe_q2 <= fi_b2[{fe_rn, fe_un}]; fe_q3 <= fi_b3[{fe_rn, fe_un}];
+        if (fq_v) fe_byp <= fi_next_packed;
+        for (int b = 0; b < 4; b++) fe_hit[b] <= fq_v && fq_bk == 2'(b) && fq_r == fe_rn && fq_c[2] == fe_un;
     end
+    assign fe_w[0] = fe_hit[0] ? fe_byp : fe_q0; assign fe_w[1] = fe_hit[1] ? fe_byp : fe_q1;
+    assign fe_w[2] = fe_hit[2] ? fe_byp : fe_q2; assign fe_w[3] = fe_hit[3] ? fe_byp : fe_q3;
     assign fe_v     = (state == S_FI) && (5'(fe_r) < fi_done);
     assign fe_lastu = (w != 7'd32) || fe_u;
     assign fe_last  = fe_v && fe_lastu && fe_b && (fe_r == fi_rm1);
@@ -773,12 +783,12 @@ module ipred
             if (t < 5) begin
                 if (i2 == 0)                p[t] = int'(rpA_d[t]);                        // A[4*j4+t-1] (t=0: top-left)
                 else if (j4 == 0 && t == 0) p[t] = int'(rpL_d[0]);                        // L[2*i2-1]
-                else if (t == 0)            p[t] = int'(fi_wupl[7 * PW +: PW]);            // row 2*i2-1, col 4*j4-1
-                else                        p[t] = int'(fi_wup[(3 + t) * PW +: PW]);       // row 2*i2-1, col 4*j4+t-1
+                else if (t == 0)            p[t] = int'(nb_ul[fi_cl]);                       // row 2*i2-1, col 4*j4-1
+                else                        p[t] = int'(nb_up[fi_c][(t - 1) * PW +: PW]);  // row 2*i2-1, col 4*j4+t-1
             end else begin
                 if (j4 == 0) p[t] = int'(rpL_d[t - 4]);                                  // L[2*i2 + t-5]
-                else if (t == 5) p[t] = int'(fi_wleft[3 * PW +: PW]);                  // row 2*i2,   col 4*j4-1
-                else             p[t] = int'(fi_wleft[7 * PW +: PW]);                  // row 2*i2+1, col 4*j4-1
+                else if (t == 5) p[t] = int'(nb_lf[fi_r][0 +: PW]);                    // row 2*i2,   col 4*j4-1
+                else             p[t] = int'(nb_lf[fi_r][PW +: PW]);                   // row 2*i2+1, col 4*j4-1
             end
         end
         for (int i1 = 0; i1 < 2; i1++)
@@ -843,10 +853,10 @@ module ipred
                 {rp_eA[b][2 * l], rp_eA[b][2 * l + 1], rp_eL[b][2 * l], rp_eL[b][2 * l + 1]} = {9'(la_a0[l]), 9'(la_a1[l]), 9'(la_l0[l]), 9'(la_l1[l])};
             for (int q = 0; q < 6; q++) begin
                 // filter-intra: taps from the edges; S_EF, S_UP_A, S_UP_L: the lookahead (ef_la / up_la), set with k; S_CORNER: L[0], A[-1], A[0]
-                if (rsel[b][q / 4][2]) begin if (q < 5) rp_eA[b][q] = 9'((j4 << 2) + q - 1 + EOFF); end
+                if (rsel[b][q / 4][2]) begin if (q < 5) rp_eA[b][q] = (q < 3) ? 9'({fi_c, 2'(q + 1)}) : 9'({fi_c1, 2'(q - 3)}); end      // 4 j4 + q - 1 + EOFF
                 else if (rsel[b][q / 4][1]) rp_eA[b][q] = la_v[q * 10 +: 9];
                 else if (rsel[b][q / 4][0] && q < 2) rp_eA[b][q] = 9'(EOFF - 1 + q);
-                if (rsel[b][2 + q / 4][2]) begin if (q < 3) rp_eL[b][q] = 9'((i2 << 1) - 1 + q + EOFF); end
+                if (rsel[b][2 + q / 4][2]) begin if (q < 3) rp_eL[b][q] = (q == 0) ? 9'({fi_r, 1'b1}) : 9'({fi_r1, 1'(q - 1)}); end      // 2 i2 - 1 + q + EOFF
                 else if (rsel[b][2 + q / 4][1]) rp_eL[b][q] = la_v[q * 10 +: 9];
                 else if (rsel[b][2 + q / 4][0] && q == 0) rp_eL[b][q] = 9'(EOFF);
             end
@@ -994,6 +1004,7 @@ module ipred
         if (edge_we_q && edge_side_q[1]) TL_in[edge_set_q] <= edge_data_q;
         if (aw_both_r && !rst) TL_in[pset] <= aw_d[1];        // the smoothed corner: the first group of each filter pass takes it from here
         state <= state_n;
+        fe_r <= fe_rn; fe_u <= fe_un;
         if (rst) begin
             busy  <= 1'b0;
         end else begin
@@ -1023,8 +1034,8 @@ module ipred
                 idx_i_r <= 17'(dx);                                     // (0+1)*dx, (j+1)*dy for the first row
                 for (int l = 0; l < NL; l++) idx_j_r[l] <= 17'((lj(l, lm_c) + 1) * int'(dy));
                 if (!is_dir && !l_fi && l_mode == DC_PRED && !l_hl && !l_ha) dc_val <= PW'(1 << (l_bd - 1));
-                fi_r <= '0; fi_c <= '0; fi_ru <= '1; fi_cl <= '1; fi_sr <= '0; fi_sc <= '0; fi_iss <= 1'b1; fi_hold <= 1'b0; fi_done <= '0;
-                fe_r <= '0; fe_b <= 1'b0; fe_u <= 1'b0;
+                fi_r <= '0; fi_c <= '0; fi_cl <= '1; fi_c1 <= 4'd1; fi_r1 <= 5'd1; fi_sr <= '0; fi_sc <= '0; fi_iss <= 1'b1; fi_hold <= 1'b0; fi_done <= '0;
+                fe_b <= 1'b0;
             end
             S_CORNER: begin
                 // set up the above-edge filter pass (or the left one if there is no above)
@@ -1104,17 +1115,13 @@ module ipred
                 if (fi_iss && !fi_hold) begin                       // the products of patch (fi_r, fi_c)
                     fq_v <= 1'b1; fq_r <= fi_r; fq_c <= fi_c;
                     fi_r <= fi_nr; fi_c <= fi_nc; fi_hold <= fi_nhold;
-                    fi_ru <= fi_nr - 4'd1; fi_cl <= fi_nc - 3'd1;
+                    fi_cl <= fi_nc - 3'd1; fi_c1 <= 4'(fi_nc) + 4'd1; fi_r1 <= 5'(fi_nr) + 5'd1;
                     if (fi_dend) begin fi_sr <= fi_nr; fi_sc <= fi_nc; end
                     if (fi_r == fi_rm1 && fi_c == fi_cm1) fi_iss <= 1'b0;
                 end
                 if (fq_v && fq_c == fi_cm1) fi_done <= fi_done + 5'd1;   // the pair's last patch is stored (pairs end in order)
                 if (fe_v) begin                                     // a row (32 wide: half of one) goes to the output register
-                    fe_u <= !fe_lastu;
-                    if (fe_lastu) begin
-                        fe_b <= !fe_b;
-                        if (fe_b) fe_r <= fe_r + 4'd1;
-                    end
+                    if (fe_lastu) fe_b <= !fe_b;
                 end
                 if (fe_last) begin done <= 1'b1; busy <= 1'b0; end   // done is seen with the last row
             end
@@ -1145,7 +1152,12 @@ module ipred
                       && (ck_l[start_set_q] == (9'd1 << log2h) || (pa_c > 180 && ck_l[start_set_q] == (9'd1 << log2w) + (9'd1 << log2h)))))
             $fatal(1, "ipred: a block of 2^%0d x 2^%0d, mode %0d, starts on %0d samples above and %0d to the left", log2w, log2h, mode, ck_a[start_set_q], ck_l[start_set_q]);
         ck_ne <= (near_end && !done) ? ck_ne + 1 : 0;
-        if (state == S_FI && fi_iss && (fi_ru != fi_r - 4'd1 || fi_cl != fi_c - 3'd1)) $fatal(1, "ipred: filter-intra reads the neighbours of another patch");
+        if (state == S_FI && fi_iss && (fi_cl != fi_c - 3'd1 || fi_c1 != 4'(fi_c) + 4'd1 || fi_r1 != 5'(fi_r) + 5'd1)) $fatal(1, "ipred: filter-intra reads the neighbours of another patch");
+        // filter-intra: the neighbours' registers hold what the store has of those patches, and the row leaving what the store holds now (K60-292)
+        if (state == S_FI && fi_iss && !fi_hold && ((fi_r != 0 && nb_up[fi_c] != ck_fi(fi_r - 4'd1, fi_c)[4*PW +: 4*PW]) || (fi_r != 0 && fi_c != 0 && nb_ul[fi_cl] != ck_fi(fi_r - 4'd1, fi_c - 3'd1)[7*PW +: PW])
+            || (fi_c != 0 && {nb_lf[fi_r][PW +: PW], nb_lf[fi_r][0 +: PW]} != {ck_fi(fi_r, fi_c - 3'd1)[7*PW +: PW], ck_fi(fi_r, fi_c - 3'd1)[3*PW +: PW]})))
+            $fatal(1, "ipred: FI NEIGHBOURS of patch (%0d, %0d) are another patch's", fi_r, fi_c);
+        if (fe_v && {fe_w[3], fe_w[2], fe_w[1], fe_w[0]} != {fi_b3[{fe_r, fe_u}], fi_b2[{fe_r, fe_u}], fi_b1[{fe_r, fe_u}], fi_b0[{fe_r, fe_u}]}) $fatal(1, "ipred: FI ROW of pair %0d is not the store's", fe_r);
         if (near_end && !done && ck_ne > 2) $fatal(1, "ipred: near_end comes more than 3 clocks before done");
         if (done && !l_dconly && !near_end) $fatal(1, "ipred: a block ends without near_end");
         if (done && !rd_seen) $fatal(1, "ipred: a block ends without rd_end");
@@ -1158,6 +1170,9 @@ module ipred
         if (start_q && state != S_IDLE) $fatal(1, "ipred: started while busy (state %0d)", state);
         if (start_q && start_set_q && (log2w > 3'd4 || log2h > 3'd4)) $fatal(1, "ipred: a block over 16x16 in set 1");
     end
+    function automatic logic [8*PW-1:0] ck_fi(input logic [3:0] r, input logic [2:0] c);      // patch (r, c) in the store
+        case (2'(c[1:0] + l_roff)) 2'd0: ck_fi = fi_b0[{r, c[2]}]; 2'd1: ck_fi = fi_b1[{r, c[2]}]; 2'd2: ck_fi = fi_b2[{r, c[2]}]; default: ck_fi = fi_b3[{r, c[2]}]; endcase
+    endfunction
     // What the values are that arrive here (docs/fault-runs.md, "ipred, the run on the RTL of K60-274": faults no bench can show rest on it)
     // The reads of a lane its pixel depends on, {a0, a1, l0, l1}: with the others inverted the pixel must be the same.
     function automatic logic [3:0] ck_used(input int j, input int idx_i);

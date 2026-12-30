@@ -14,6 +14,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [code-tour.md](code-tour.md) | from a stream's bytes to the picture, one paragraph a block | current |
 | [datasheet.md](datasheet.md) | what the decoder supports, needs and measures | current, draft |
 | [4k60-budget.md](4k60-budget.md) | the clock 4K60 needs against the clock reached, and what sets it | current; parts of older date say so |
+| [tool-coverage.md](tool-coverage.md) | which AV1 tools have been decoded in simulation and on the card, by which streams; the Argon check for each batch | current; batch 36 |
 | [decoder-model.md](decoder-model.md) | what AV1's level 5.1 and its decoder model ask, and our clocks held against them | current; batch 36's counters |
 | [checkpoints/](checkpoints/README.md) | figures of every milestone: `chip.csv` for the chip, the others for the card | `chip.csv` current; the card tables and the chart end 2026-12-03 |
 | [FUTURE.md](FUTURE.md) | deferred work and why | partly history: the product features are open, the timing items are done, the silicon sizing is a guess from an old FPGA image |
@@ -53,6 +54,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [block-syntax-clocks.md](block-syntax-clocks.md) | the block state machine's clocks | record; continued in tile-engine-loop.md |
 | [mv-stack-clocks.md](mv-stack-clocks.md) | what a motion vector candidate list costs | record; continued in tile-engine-loop.md |
 | [worst-frames.md](worst-frames.md) | the frames over 5.5 M clocks, their levers, and the engine lever being built | 2026-12-28, batch 34; gains modelled unless marked measured |
+| [scaled-prediction.md](scaled-prediction.md) | why prediction from a picture of another size, or with super-resolution, is slow, and the smallest change | paper of 2026-12-30, not built |
 | [entropy-floor.md](entropy-floor.md) | what bounds the syntax side | record of 2026-12-06; the bounds are still used, the clocks are old |
 | [mc-floor.md](mc-floor.md) | what bounds inter prediction | record of 2026-12-05, one section newer |
 | [batch8-ranking.md](batch8-ranking.md) | what limited two clips on 2026-12-04 | history; superseded by 4k60-budget.md |
