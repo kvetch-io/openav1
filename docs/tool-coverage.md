@@ -23,7 +23,7 @@ clips, 17 of them 3840x2160, close most of these gaps:
 **On the card only in Argon streams, so without a figure at 4K:** distance-weighted compound; another interpolation filter across than down;
 restoration units of 64 and 128; the segment features other than the quantiser; still pictures; short reference signalling; the bilinear filter;
 block copy of blocks below 8x8; affine global motion; local warp without a usable matrix. A twentieth clip,
-`HoneyBee1080-aom33-c0` (1080p), has the first two: 31,730 blocks with distance weights and 7,325 blocks with two filters. It has not been on the card yet, and the table leaves it out. Its restoration units
+`HoneyBee1080-aom33-c0` (1080p), has the first two: 31,730 blocks with distance weights and 7,325 blocks with two filters. It is bit-exact on the card too (2026-12-29, batch 36's image), at 1080p only; the table of the tools counts the other 19 and leaves it out. Its restoration units
 are all of 256, so units of 64 and 128 stay without a clip.
 Super-resolution is in no clip either; three are planned (K60-292).
 
@@ -70,7 +70,7 @@ at which no picture is late with a head start of 4 (`tools/head_start.py`), at t
 | Crosswalk8-aom-c2-1x2 | libaom, speed 2, 8 bit, tile rows only | 3840x2160 | 59.94 | 14.8 | 16706 | 263 | bit-exact | 2.26 / 4.93 | 146 |
 | Boxing-svt-p2-2x1 | SVT-AV1, preset 2 | 3840x2160 | 59.94 | 26.5 | 61461 | 243 | bit-exact | 1.89 / 4.91 | 146 |
 | YachtRide8-svt-p3-1x2 | SVT-AV1, preset 3, 8 bit, tile rows only | 3840x2160 | 60 | 25.3 | 62664 | 0 | bit-exact | 2.52 / 3.62 | 152 |
-| HoneyBee1080-aom33-c0 | libaom 3.3.0, speed 0: dual filter, distance weights | 1920x1080 | 60 | 4.8 | 5729 | 1260 | not run yet | |  |
+| HoneyBee1080-aom33-c0 | libaom 3.3.0, speed 0: dual filter, distance weights | 1920x1080 | 60 | 4.8 | 5729 | 1260 | bit-exact | 0.54 / 3.73 | 60 |
 | Neon-svt-aq1 | segmentation by variance, deblocking sharpness | 3840x2160 | 29.97 | 14.9 | 0 | 0 | bit-exact | 1.92 / 3.31 | 75 |
 | RaceNight-aom-aq2-3x1 | segmentation by complexity, 3 tile columns | 3840x2160 | 50 | 8.7 | 0 | 0 | bit-exact | 1.60 / 2.92 | 85 |
 | Nocturne8-aom-call-aq3 | low delay at constant rate, cyclic refresh, 8 bit | 3840x2160 | 60 | 8.5 | 0 | 0 | bit-exact | 1.40 / 3.37 | 78 |
