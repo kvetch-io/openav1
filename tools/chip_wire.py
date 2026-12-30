@@ -3,7 +3,7 @@
 
 A long wire at the top is a chain of equal buffers. For each layer, buffer and spacing this follows the chain until its
 slew settles, with the library's own tables (cell delay and transition by input slew and load, the worse edge) and the
-wire as R and C a micron (place.tcl's values, OpenROAD-flow-scripts' setRC.tcl): the buffer drives all of the wire's C and
+wire as R and C a micron (place.tcl's values: R from OpenROAD-flow-scripts' setRC.tcl, C measured): the buffer drives all of the wire's C and
 the next input; the wire adds R x (C/2 + input) x 0.69; the slew at the far end is the root of the squares of the buffer's
 slew and 0.85 x R x (C/2 + input) (30 to 70 %, the library's thresholds). Prints ns/mm for each layer: the fastest, and
 the one the floorplan uses: the cheapest in buffers that stays within 15 % of it. A model: nothing is extracted, no
@@ -12,7 +12,9 @@ import os
 import re
 import sys
 
-LAYERS = {'metal3': (3.57147, 0.103981), 'metal5': (1.5, 0.109256), 'metal6': (1.5, 0.114168), 'metal7': (0.187501, 0.117491), 'metal8': (0.187501, 0.0945346)}
+# kOhm and fF a micron. Capacitance of metal3, 5 and 6: measured on itx2d's extracted wires (K60-297, docs/chip-layout-itx.md). ASSUMED for metal7 and 8: setRC.tcl's times 1.22, what it
+# lacked on the layers below in all; nothing was routed there. Until 2026-12-30 all five were setRC.tcl's: 0.104, 0.109, 0.114, 0.117, 0.095
+LAYERS = {'metal3': (3.57147, 0.129), 'metal5': (1.5, 0.128), 'metal6': (1.5, 0.123), 'metal7': (0.187501, 0.1433), 'metal8': (0.187501, 0.1153)}
 BUFS = ['BUF_X4', 'BUF_X8', 'BUF_X16', 'BUF_X32']
 
 

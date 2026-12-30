@@ -33,7 +33,7 @@ It reads what main Claw's card run and one whole-decoder chip run left behind, a
   select, a clk2x register that loads at the clk-aligned edge only, and was given half a period. From WF-84
   to K60-284 (`synth/chip/fm_edge_flops.py`, gone with the clock) such paths had the whole one; no `reach_mhz` so far was set by them.
 - **size**: NAND2-equivalents of logic, flip-flops, SRAM and ROM macro bits (`tools/chip_figures.py`'s total).
-- **clock_gates** (last column): `yes` where the chip run clocks its flip-flops through gates, which the flow does since batch 35 (K60-283,
+- **clock_gates**: `yes` where the chip run clocks its flip-flops through gates, which the flow does since batch 35 (K60-283,
   [chip-power.md](../chip-power.md)). A gate replaces a multiplexer a bit: the decoder of batch 34 has 6.500 M NAND2 equivalents without
   them, with batch 35's enables and gates 6.054. **Compare sizes only between rows of one kind.**
 - **Known gap of the rows up to 717674e** (K60-288): memories whose word may be read in the clock it is written are timed and sized without the bypass
@@ -44,9 +44,12 @@ It reads what main Claw's card run and one whole-decoder chip run left behind, a
   a row needs a netlist that ran beside the RTL without a difference (`tools/chip_lockstep.py`).
 - **margin_k4**: reach / the larger need at k = 4. Above 1 the RTL before layout is fast enough for both clips with
   four pictures of buffer; the target Claw proposed to Jonah (not confirmed by him) is 30 % to spare after layout.
-- **tpe** (last column): the tile columns an engine takes in turn in the *chip run*. All rows up to 32dbc94 are 1. The
+- **tpe**: the tile columns an engine takes in turn in the *chip run*. All rows up to 32dbc94 are 1. The
   card images were 1 as well, except the one of 32dbc94, which is 2: that row's need was counted with two and its reach
   and size were made with one. `bin/chip_synth.sh decoder` has `TPE=2` since 2026-12-25.
+- **rule_bits, rule_sram_um2, rule_nand2** (last columns): since batch 38 an array with fewer than 4 stored bits for each data pin is flip-flops and not SRAM (`--min-bits-per-pin`,
+  K60-297). That moves size from the memories into the logic, so it stands apart: the bits moved, the SRAM area saved (shape model) and the logic added (estimate, within 3 % of three blocks
+  synthesised both ways). It is inside nand2_eq_m, flip_flops and sram_mbit: to compare with an older row, take rule_nand2 off nand2_eq_m. Empty: a run without the rule.
 
 The two figures come from different places on purpose: the need is clocks per frame, which the card measures at any
 clock, and the reach is the chip netlist's. What the need ignores (DRAM latency in chip clocks, the host's byte

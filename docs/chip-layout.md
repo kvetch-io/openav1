@@ -12,6 +12,14 @@ Run directories: atium `~/chip/k185/<module>/` (synthesis, and the placement for
 `tdn-<module>/`, `td-<module>/` (timing-driven placement: with a clock tree, without, and without
 `--keep-nets`), and the experiments named in the text.
 
+> **Correction (K60-297, 2026-12-30): the wires behind these figures are too light.** Every "placed", "clock tree" and "routed" figure in this file
+> estimates its wires with OpenROAD-flow-scripts' `setRC.tcl` (through `synth/chip/place.tcl`; the "LEF-derived RC" columns with half of that). Against the
+> extracted wires of the first block routed to the end (`itx2d`, 125,120 nets over 5 um, [chip-layout-itx.md](chip-layout-itx.md)) its capacitance is too small: the real wires have
+> **1.22 times** as much in all, by layer 1.24 (metal2, 3), 1.26 (metal4), 1.17 (metal5), 1.08 (metal6). Its resistance is right: 1.3 % off at most (33,220 nets over 50 um).
+> Basis: one crowded block, one extraction rule set (the platform's own), typical corner. metal7 and above were not used there and are not measured.
+> So these periods are optimistic by the share of them that is wire load. The tables are left as they were measured. Not affected: every figure "before layout"
+> (pin loads only, or the library's wire-load model), cell areas, and the memories' shapes.
+
 ## Findings
 
 1. **Placed with timing-driven placement, the blocks keep their pre-layout clock: 0.95 to 1.09 times the

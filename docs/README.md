@@ -77,6 +77,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |
 | [chip-layout.md](chip-layout.md) | single blocks placed | record of 9a5a3ff; the only layout figures there are |
+| [chip-layout-itx.md](chip-layout-itx.md) | two blocks laid out: `mf_project` to the end, `itx2d` placed and globally routed (K60-297) | the chain, what is assumed, what it asks of floorplan and RTL |
 
 ## Memory and the FPGA cards
 

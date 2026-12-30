@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The decoder (or one module of it) synthesised for a chip standard-cell library with open-source tools, for gate
 # counts, memories and a pre-layout clock estimate (K60-178, docs/chip-figures.md):
-#   bin/chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR]
+#   bin/chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--min-bits-per-pin R] [--out DIR]
 #                     [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]]
 #                     [-G NAME=VALUE ...]
 #   decoder     dec_host (dec_top and the register shell) with the standing image's options (FBX/FBY 12, TE 4,
@@ -11,6 +11,8 @@
 #   --lib       nangate45 (default; FreePDK45 Open Cell Library, typical corner), asap7 (RVT, TT), sky130 (hd, tt 25C 1.8V)
 #   --clock-ps  the clock the mapper (ABC -D) and the repair aim at (default: 1000 nangate45, 400 asap7, 4000 sky130)
 #   --min-bits  arrays of at least this many bits are taken out as memory macros (default 1024); smaller ones are flip-flops
+#   --min-bits-per-pin  ... unless they store fewer than this many bits for each data pin of their reads and writes (default 4, 0: off): such an array is all pins
+#               and becomes flip-flops as well (K60-297). Those taken so are listed at the end of the run, in config.txt and in mems_wide.tsv
 #   --async-macros       arrays read asynchronously (the FPGA's LUT RAM) become macros too, as if the RTL read them
 #               synchronously; without it they are flip-flops and read muxes (the RTL as written)
 #               On nangate45 the flip-flops of an enable get their clock through CLKGATE_X1 cells (yosys clockgate, from GATE_MIN
@@ -80,10 +82,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-target=; lib=nangate45; clock=; minbits=1024; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; autoidx=; keepcodes='blk_syntax.ws_ph lf_filt.fmode_s'; td=1; tdopts=; keep=; gparams=()
+target=; lib=nangate45; clock=; minbits=1024; perpin=4; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; autoidx=; keepcodes='blk_syntax.ws_ph lf_filt.fmode_s'; td=1; tdopts=; keep=; gparams=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --out) out=$2; shift 2;;
+    --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --min-bits-per-pin) perpin=$2; shift 2;; --out) out=$2; shift 2;;
     --autoidx) autoidx=$2; shift 2;; --keep-codes) keepcodes=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --no-clock-gates) gates=0; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
@@ -197,7 +199,7 @@ if [ "$from" = synth ]; then
   sed "s/{D}/$clock/g" "$root/synth/chip/abc.script" > "$out/abc.script"
   printf 'set_driving_cell %s\nset_load %s\n' "$driver" "$load" > "$out/abc.constr"
   {
-    echo "# written by bin/chip_synth.sh $target --lib $lib --clock-ps $clock --min-bits $minbits"
+    echo "# written by bin/chip_synth.sh $target --lib $lib --clock-ps $clock --min-bits $minbits --min-bits-per-pin $perpin"
     echo "plugin -i $plug"
     echo "plugin -i $fplug"
     echo "read_slang -D SYNTHESIS -D CHIP$([ $gates = 1 ] || echo ' -D CHIP_NO_GATE') --allow-use-before-declare --keep-hierarchy $gargs --top $top $srcs"
@@ -236,12 +238,12 @@ if [ "$from" = synth ]; then
     echo "opt_clean"
     # the small arrays to flip-flops first, then memory_dff again: a large array read into an ARRAY of registers
     # (fc_rstore.sv: q[c][i] <= mem[ra]) only becomes a synchronous read once those registers are flip-flops
-    echo "chip_mems -mark_small -min_bits $minbits"
+    echo "chip_mems -mark_small -min_bits $minbits -min_ratio $perpin -wide $out/mems_wide.tsv"
     echo "memory_map a:chip_small"
     echo "opt"
     echo "memory_dff"
     echo "opt_clean"
-    echo "chip_mems -min_bits $minbits${am:+ -async_macros} -report $out/mems.tsv"
+    echo "chip_mems -min_bits $minbits -min_ratio $perpin${am:+ -async_macros} -report $out/mems.tsv"
     [ "$target" != decoder ] || echo "write_rtlil $out/words.il"      # the decoder in words with its macros cut out: tools/chip_lockstep.py runs it
     echo "synth -top $top -extra-map +/choices/kogge-stone.v -run fine:check -noabc"
     if [ $gates = 1 ]; then
@@ -285,6 +287,7 @@ if [ "$from" = synth ]; then
   # qm_rom loads rtl/qm_rom.hex by the path ../../rtl/ (a simulation build directory's): run where that resolves
   mkdir -p "$out/run/d"; ln -sfn "$root/rtl" "$out/rtl"
   (cd "$out/run/d" && "$tc/yosys" ${autoidx:+--autoidx "$autoidx"} -l "$out/yosys.log" -q "$out/flow.ys" > /dev/null)
+  python3 "$root/tools/chip_mems_wide.py" "$out" "$perpin" | tee -a "$out/config.txt"
   # no arith_tree: the pinned yosys' makes wrong sums, and a right one brings nothing here (K60-288, docs/chip-memories.md)
   if grep -q "Executing ARITH_TREE pass" "$out/yosys.log"; then
     echo "chip_synth.sh: $out/yosys.log: arith_tree ran: no figures from this netlist (K60-288)" >&2; exit 1
