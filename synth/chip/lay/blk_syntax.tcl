@@ -8,3 +8,5 @@ proc place_macros {} { set m [lindex [memories] 0]; put [$m getName] 2.85 2.8 MY
 # (to sq_addr) miss 3.03 ns by 0.32 ns before any wire, although no path of the decoder through this block needs more than 2.09 ns there: those budgets were invented.
 # What this layout can show is the paths inside; the ones across its border need the tile engine around it
 set L(in_max) 0.3; set L(out_max) 0.5
+# what the finished run used, so that it can be repeated (~/chip/lay-blk2-3.03; the share of the tracks kept back was 0.50 / 0.25 then, placement reads it)
+set L(margin_hold) 0.06; set L(keep23) 0.50; set L(keep456) 0.25

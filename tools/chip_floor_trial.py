@@ -133,16 +133,13 @@ def crowd(f, box, die, nets, at, rounds=6):
     return full
 
 
-def trial(f, d):
-    os.makedirs(d, exist_ok=True)
+def pins_of(f, nets):
+    """where the plan has its parts and every net its pins: part -> (x, y, w, h), the die's side, net -> {part: (x, y, edge)}, part -> [(net, x, y, edge)].
+    nets: name -> [driving part, receiving parts...]"""
     plan = [l.rstrip('\n').split('\t') for l in open(os.path.join(f.dir, f'plan-{f.name}.tsv'))][1:]
     box = {r[0]: tuple(map(float, r[2:6])) for r in plan}
     edge = f.par['edge_um']
     die = max(max(b[0] + b[2], b[1] + b[3]) for b in box.values()) + edge + f.par['channel_um'] / 2
-    nets, i = {}, 0
-    for n, a, reg, to in f.bundles:
-        for _ in range(n):
-            nets[f'n{i}'] = [a] + to; i += 1
     sides = {}                                                # copies of one layout have one pin side: the one towards most of their wires
     for v in f.arrays.values():
         if len(v) > 1:
@@ -183,11 +180,21 @@ def trial(f, d):
         s = seen[tuple(group[e])][role(e, ends)]
         return next(iter(s))[1] if len({q for q, _ in s}) == len(group[e]) and len({k for _, k in s}) == 1 else None
     at = spots(box, die, nets, [q for q in box if f.parts[q].kind == 'loose'], sides, own)
-    g = lambda v, p: round(round(v / p) * p, 3)
     pins = collections.defaultdict(list)
     for n, e in at.items():
         for q, (x, y, k) in e.items():
             pins[q].append((n, x, y, k))
+    return box, die, at, pins
+
+
+def trial(f, d):
+    os.makedirs(d, exist_ok=True)
+    nets, i = {}, 0
+    for n, a, reg, to in f.bundles:
+        for _ in range(n):
+            nets[f'n{i}'] = [a] + to; i += 1
+    box, die, at, pins = pins_of(f, nets); edge = f.par['edge_um']
+    g = lambda v, p: round(round(v / p) * p, 3)
     with open(os.path.join(d, 'trial.lef'), 'w') as o:
         o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
         for q, (x, y, w, h) in box.items():

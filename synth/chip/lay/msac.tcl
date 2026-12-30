@@ -6,3 +6,5 @@ set L(die) {218.5 218.4}; set L(pins) any
 set L(in_max) 0.85
 set L(drop_buffers) 1
 proc place_macros {} {}
+# what the finished run used, so that it can be repeated (~/chip/lay-msac-3.03; the share of the tracks kept back was 0.50 / 0.25 then, placement reads it)
+set L(keep23) 0.50; set L(keep456) 0.25

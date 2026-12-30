@@ -6,3 +6,8 @@ proc place_macros {} { columns {left right} }
 # from the netlist of the whole decoder (928c6df, OpenSTA, no wires; flip-flop to flip-flop): the longest path into the block has spent 0.102 ns when it enters, the longest out of it
 # needs 1.492 ns after it has left. Times 1.32, what real wires took over the wire-load model on itx2d, and rounded up
 set L(in_max) 0.2; set L(out_max) 2.0
+# recon_top leaves out_pix4_b open: 40 pins without a reader. Behind h_buf_busy and h_seq there are gates in reconstruction before the first register: the shortest way there
+# is 0.058 and 0.102 ns longer than that register's hold time (OpenSTA, netlist of e73c0fad, no wires; tools' run ~/chip/lay-rs). Same clock arrival on both sides: skew between the
+# blocks and the wire between them are the top's
+set L(unread) {out_pix4_b[*]}
+set L(out_min_of) {h_buf_busy[*] 0.058 h_seq[*] 0.102}
