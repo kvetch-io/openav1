@@ -59,20 +59,49 @@ groups, which save read/write turnarounds, are then the controller's job, from i
 
 ## What the host must keep to
 
-The RTL checks only the last line. The driver keeps them (`tb/host_regs.py`); the fault runs of `pic_flush` rely on them.
+The RTL checks only the last two lines. The driver keeps them (`tb/host_regs.py`); the fault runs of `pic_flush` rely on them.
 
 | register | limit | kept by |
 |---|---|---|
 | `DMA_CFG` [5:4], planes less one | 0 (4:0:0) or 2; bit 4 is not kept, so 1 counts as 0 and 3 as 2 ([datasheet.md](datasheet.md), Host values with a limit) | `dma_regs` writes `NumPlanes - 1`; `obu_parser.py` has 1 or 3 planes |
 | STRIDE, a plane | a multiple of 64, below 2 MB (2^21) | `dma_layout`; `window_ok` refuses pictures wider than `1 << FBX`. At 4096 samples it is at most 8,256 bytes, at any 16-bit width 131,136 |
-| SIZE, height | `FrameHeight`, or `4 MiRows` for a frame with block copies (chroma half of it, rounded up); it belongs to the `mi_rows` in the header words | `plane_size` |
 | all of them | only with `DMA_STATUS` bit 3 clear, or after a soft reset | `HostDecoder.reset` and the wait after each frame |
+| the picture's size, in the header words | next section but one | `hdr_vals` |
 | START.frame | only with `STATUS` bit 3, `DMA_STATUS` bit 3 and `FS_STATUS` bit 0 clear | the same; `dec_host` refuses it otherwise (next section) |
 
 With these no superblock row without a line of its own is ever released: the last one begins at most at line `4 MiRows - 8`, and
 `FrameHeight` is at least one more. (Computed for every height from 1 to 4096, both superblock sizes, luma and chroma: 802,816 rows, none empty.)
 A row before the first frame start cannot be: rows are released only while `seq_active` is up, and the same pulse that
 sets it loads the flush's cursors.
+
+## The picture's size comes from the header (K60-266)
+
+The flush writes `upscaled_width` x `frame_height` samples of the frame header, and `4 mi_cols` x `4 mi_rows` for a frame with block copies (its own
+copy source); chroma has half of that, rounded up. Until 2026-12-30 the host gave these numbers a second time, in a register SIZE a plane (0x19C, 0x1AC,
+0x1BC). The filter chain and the ring of slots count from the header and the flush counted from SIZE, so a wrong SIZE was more than a wrong picture. Of
+127 wrong values in simulation, 64 ended in a standstill and 63 in a wrong picture; 30 wrote outside the picture's buffer; ERR was 0 in all of them. The
+three addresses are reserved now: a write does nothing, a read gives 0. A host that still writes them works as before.
+
+What is left to go wrong is a header that contradicts itself. `dec_host` looks at it before every start (`size_bad`), and refuses the frame, its tiles and
+its CDF save with **ERR bit 2**, as it does a bit depth it has not (`docs/damaged-streams.md`): nothing is read or written, and nobody waits. Refused is:
+
+| | |
+|---|---|
+| `mi_rows` | not 2 x ((`frame_height` + 7) >> 3) |
+| `mi_cols` | not 2 x ((`upscaled_width` + 7) >> 3), in a frame without super-resolution or with block copies (AV1 has no frame with both) |
+| `upscaled_width`, `frame_height` | 0, or above the build's 1 << FBX, 1 << FBY (4096 in the chip) |
+
+**With super-resolution `mi_cols` is not compared**: it follows from the width before the scaling, and that takes a division by `superres_denom`. Tried
+on two clips with checks in the RTL switched off, 25 headers (`mi_cols` from 2 to 512 for 40, `superres_denom` 0 to 15 for 13, `upscaled_width` 1 to 1024 for 256,
+and super-resolution switched on for a clip without it): some give the right picture, some a wrong one, some stand still, with ERR 0 or bit 12. None wrote outside
+the rectangle of `upscaled_width` x `frame_height` samples at the base and stride it was given: the flush counts from nothing else. A frame that stands
+still ends with the soft reset at the driver's time limit ([datasheet.md](datasheet.md), "A frame that does not end").
+
+A header that fits itself but not the buffer still writes past its end: the decoder does not know how large the buffer is.
+
+Tests: `dec_host_bad_size` (an old host with a right SIZE and with wrong ones, and wrong headers with and without a soft reset behind them),
+`dec_host_bad_size_sr` (super-resolution: a header that stands still, and the good frame after it),
+`dec_host_size_faults` (each of the six conditions left out by a planted fault: the case made for it finds it).
 
 ## A frame started too early (K60-280)
 
@@ -96,7 +125,7 @@ frame needs a second set of the registers, not a wait.
 
 | what | why |
 |---|---|
-| STRIDE, SIZE, `DMA_CFG` or the header's superblock size written while rows are queued | the flush reads them at every line. Only the bases are taken at START. The same values do no harm |
+| STRIDE, `DMA_CFG`, or another picture size, superblock size or `allow_intrabc` in the header, written while rows are queued (DMA_STATUS bit 3) | the flush reads them at every line. Only the bases are taken at START. The same values do no harm |
 | the filter and frame headers written while STATUS bit 3 is up | the filters read them |
 | `FS_CFG`, the sideband's row bytes and `mi_rows` written while `FS_STATUS` bit 0 is up | the sideband writer reads them at every row |
 | START.load while `FS_STATUS` bit 0 is up | it may read motion vectors, segment ids or CDF rows that are not in DRAM yet, or, with STATUS bit 3 up, replace the ones in use |

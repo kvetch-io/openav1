@@ -401,13 +401,18 @@ def ref_seq(ph, store, fmt16, pk10=False):
     return seq
 
 
+def size_vals(w, h):
+    """The header fields that say how large a picture without super-resolution is: START refuses a frame in which they do not fit each other."""
+    return dict(mi_rows=h + 7 >> 3 << 1, mi_cols=w + 7 >> 3 << 1, frame_height=h, upscaled_width=w)
+
+
 def dma_regs(hdr, base, visible=True):
-    """The (address, value) register writes that program the DMA engine for the picture at base."""
+    """The (address, value) register writes that program the DMA engine for the picture at base. Its size is the header's."""
     planes, total = dma_layout(hdr, base, visible)
     seq = [(R_DMA_CFG, (0 if hdr.BitDepth == 8 else 1) | (DMA_CFG_PK10 if packed(hdr) else 0) | ((hdr.NumPlanes - 1) << 4))]
     for p, (b, stride, W, H) in enumerate(planes):
         r = R_DMA_PLANE + 0x10 * p
-        seq += [(r, b & 0xFFFFFFFF), (r + 4, b >> 32), (r + 8, stride), (r + 12, (H << 16) | W)]
+        seq += [(r, b & 0xFFFFFFFF), (r + 4, b >> 32), (r + 8, stride)]
     return seq, planes, total
 
 
@@ -953,6 +958,9 @@ class HostDecoder:
         self.geom = dict(fbx=cfg >> 16 & 0x7F, fby=cfg >> 8 & 0xFF, lanes=cfg >> 4 & 0xF, uram=cfg & 1, sb128=bool(cfg >> 1 & 1),
                          te=max(1, cfg >> 24 & 0xF), tpe=(cfg >> 28 & 7) + 1, pk10=bool(cfg & CFG_PK10))
         self.write_only = bool(cfg & CFG_WRITE_ONLY)
+        self.wr(R_DMA_PLANE + 12, 0x00080008)        # a register for the picture's size until 2026-12-30; it reads 0 since, and the size is the header's
+        if self.rd(R_DMA_PLANE + 12):
+            raise HostError("this image takes the picture's size through a register of its own (SIZE, batch 37 and older); drive it with the host software of its own commit")
         global PK10_BUILD
         PK10_BUILD = self.geom["pk10"]               # the layout, the DMA / REF format bits and the read-back follow the build
         return self.geom

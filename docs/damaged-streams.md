@@ -205,7 +205,7 @@ slots emptied, the next frame. If the reset does not end either, the program sto
 `tools/host/test_recover.py`: a fault in each frame of a clip, of each kind, and 400 bit flips in headers.
 
 **For integrators: a watchdog in hardware is possible and not built.** The decoder raises no error by itself when it waits for
-ever (a missing tile, a memory that does not answer). A driver must have the time limit above. A chip without one
+ever (a missing tile, a memory that does not answer). A driver must have the time limit above ([datasheet.md](datasheet.md), "A frame that does not end"). A chip without one
 could count clocks since the last superblock and set an error bit: a counter and a compare, about 350 gates by hand.
 
 ### A soft reset ends the DRAM writers (section 1)
@@ -279,6 +279,7 @@ does not wait for ever. A refused save ends as a failed one (FS_STATUS bits 6 an
 run and is not disturbed. The next START with 8 or 10 bits works as always, with or without a soft reset between. The software host does not come that far: it loses the frame with
 "12-bit video is not supported" before it writes a register. Tests: `dec_host_bad_12bit` (a stream of 10, 12, 8, 12 and 8 bits, played by a host that starts the 12-bit frames
 all the same, with and without a soft reset behind them), `host_recover_unit`.
+Since 2026-12-30 a picture size that contradicts itself is refused in the same way ([picture-flush.md](picture-flush.md), "The picture's size comes from the header", K60-266).
 
 STATUS bit 2 is the OR of bits 0 to 6 and 11 to 13. `HostDecoder` reads ERR when a frame's rows are written; any bit loses that frame, by
 name. The sideband may still be writing then: its error is taken from FS_STATUS bit 1 when it is idle, as before. It no longer waits for "done and no error", which could only end in the time limit. An image from before has 0 there.

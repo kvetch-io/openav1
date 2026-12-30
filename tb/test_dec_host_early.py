@@ -454,12 +454,12 @@ async def early_start(dut):
 async def start_clock(dut):
     host, ax, mem, g = await bring_up(dut, stall=0)          # no gaps: a job takes the same clocks each time
     d, fl = dut, dut.u_flush
-    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {n: dict(bit_depth=8, mi_rows=4, mi_cols=50).get(n, 0) for n, _ in HR.HDR_FIELDS}), HR.HDR_WORDS)
+    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {**{n: 0 for n, _ in HR.HDR_FIELDS}, "bit_depth": 8, **HR.size_vals(200, 16)}), HR.HDR_WORDS)
     PIC, MV, SEG, CDF = 0x1000_0F80, 0x4000_0FC0, 0x4100_0FC0, 0x4200_0FC0
     size = [(200, 16), (100, 8), (100, 8)]
     for p, (w, h) in enumerate(size):
         a = HR.R_DMA_PLANE + 0x10 * p
-        await host.seq([(a, PIC + 0x10_0000 * p), (a + 4, 0), (a + 8, 0x400), (a + 12, w | h << 16)])
+        await host.seq([(a, PIC + 0x10_0000 * p), (a + 4, 0), (a + 8, 0x400)])
     await host.seq([(HR.R_DMA_CFG, HR.DMA_CFG_AUTO | 2 << 4), (0x1C4, MV), (0x1C8, 0), (0x1CC, 160), (0x1D0, SEG), (0x1D4, 0), (0x1D8, 40),
                     (HR.R_FS_CFG, 1), (0x718, CDF), (0x71C, 0)])
     span = lambda a, n: set(range(a, a + n))
