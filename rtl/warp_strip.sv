@@ -42,8 +42,8 @@ module warp_strip (
         logic signed [18:0] a3, a4, ec, er;
         assign a3 = 19'(m[g][3][23] ? -m[g][3] : m[g][3]);
         assign a4 = 19'(m[g][4][23] ? -m[g][4] : m[g][4]);
-        assign ec = 19'(m[g][2]) - 19'sd65536 + (half ? ((a3 + 19'sd1) >>> 1) : a3);
-        assign er = 19'(m[g][5]) - 19'sd65536 + (half ? (a4 <<< 1) : a4);
+        assign ec = 19'(signed'(m[g][2])) - 19'sd65536 + (half ? ((a3 + 19'sd1) >>> 1) : a3);
+        assign er = 19'(signed'(m[g][5])) - 19'sd65536 + (half ? (a4 <<< 1) : a4);
         assign fit[g] = (ec <= 19'sd1170) && (er <= 19'sd1170);
     end
     // the spread, in 1/65536 sample: from the first 8 x 8 to the leftmost / topmost one (<= 0), and from there to the last
@@ -53,8 +53,8 @@ module warp_strip (
         logic signed [22:0] nc, nr, xc, xr, yc, yr;
         nc = 23'(signed'({1'b0, 3'(sw - 4'd1)}));
         nr = 23'(signed'({1'b0, 3'(sh - 4'd1)}));
-        xc = (nc * 23'(m[l][2])) <<< 3;
-        yr = (nr * 23'(m[l][5])) <<< 3;
+        xc = (nc * 23'(signed'(m[l][2]))) <<< 3;
+        yr = (nr * 23'(signed'(m[l][5]))) <<< 3;
         xr = (nr * 23'(dxr)) <<< 2;
         yc = (nc * 23'(dyc)) <<< 2;
         kx <= dxr[15] ? xr : 23'sd0;

@@ -517,7 +517,7 @@ module itx2d #(
     logic [32*TW-1:0] rw_out;
     logic [32*TW-1:0] ld_row_x, st_row;
     logic signed [MA-1:0] ld_row [32];
-    always_comb for (int j = 0; j < 32; j++) ld_row_x[j*TW +: TW] = TW'(ld_row[j]);
+    always_comb for (int j = 0; j < 32; j++) ld_row_x[j*TW +: TW] = TW'(signed'(ld_row[j]));
     logic             rd_v, ld_v, st_v;
     logic [6:0]       ri, ld_i, st_i;
     assign rk = l_lossless ? 2'd2 : (cls_l == 2'd2) ? 2'd1 : 2'd0;
@@ -626,7 +626,7 @@ module itx2d #(
             p = {1'b0, u, 7'd0} + (MA+8)'({u, 5'd0}) + (MA+8)'({u, 4'd0}) + (MA+8)'({u, 2'd0}) + (MA+8)'(u)
                 + ((MA+8)'(128) - ((MA+8)'(181) << (MA - 1)));
             ld_vec[k] = ((rect && !col) || fl) ? MA'($signed(p) >>> 8) : c;
-            ld_vec_f[k*TW +: TW] = TW'(ld_vec[k]);
+            ld_vec_f[k*TW +: TW] = TW'(signed'(ld_vec[k]));
         end
     end
     // read port select (in S_ENG always the next vector to load: a read has no effect until ldp_v shifts it in)
@@ -666,7 +666,7 @@ module itx2d #(
         if (netp && !fl) begin
             for (int j = 0; j < 64; j++) st_vec[j] = u_out[j*TW +: TW];
         end else if (state == S_STRM || fl) begin                           // S_FLAT stores straight from ld_row
-            for (int j = 0; j < 32; j++) st_vec[j] = fl ? TW'(ld_row[j]) : st_row[j*TW +: TW];
+            for (int j = 0; j < 32; j++) st_vec[j] = fl ? TW'(signed'(ld_row[j])) : st_row[j*TW +: TW];
         end else if (!UNR) begin
             case (n_l)
                 3'd2:    for (int j = 0; j < 4;  j++) st_vec[j] = pk_out[(60 + j)*TW +: TW];

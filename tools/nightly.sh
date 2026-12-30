@@ -160,6 +160,7 @@ ARGON=$PWD/streams/argon/profile0_core/streams
 # identifiers used before their declaration: Verilator accepts them, Vivado makes implicit 1-bit nets (2026-11-09: mc_filt's
 # v_hold was tied to 0 in three netlists while every suite and gate rung passed)
 run decl_order         bash -c 'python3 tools/check_decl_order.py rtl/*.sv && echo "OK: {decl_order: clean}" || { echo "%Error: identifiers used before their declaration"; exit 1; }'
+run size_casts         bash -c 'python3 tools/check_casts.py --test && python3 tools/check_casts.py rtl/*.sv && echo "OK: {size_casts: clean}" || { echo "%Error: a size cast that a reader may take for something else (tools/check_casts.py)"; exit 1; }'   # the RTL's second reading, sv2v (K60-293)
 run reset_check        bash -c 'python3 tools/reset_check.py --test && python3 tools/reset_check.py && echo "OK: {reset_check: clean}" || { echo "%Error: a valid, busy, state or pending without a reset (rtl/reset_waivers.txt)"; exit 1; }'   # BUG-103
 # the one list of RTL files (fpga/u200/build.sh) is whole, and a missing or doubled file is caught (WF-106)
 run rtl_files          bash -c 'tools/rtl_files_test.sh || { echo "%Error: the list of RTL files"; exit 1; }'
@@ -171,6 +172,8 @@ run batch_stop         bash -c 'tools/batch_stop_test.sh || { echo "%Error: bin/
 run head_start         bash -c 'python3 tools/head_start.py --selftest || { echo "%Error: tools/head_start.py"; exit 1; }'
 # what compares two nights' counters finds one planted at 0, and is not taken in by a reworded line (WF-111)
 run suite_counts       OK_NEED=suite_counts:10 bash -c 'python3 tools/suite_counts.py --selftest || { echo "%Error: tools/suite_counts.py"; exit 1; }'
+# the boundary lines' upscaler keeps ahead of the picture lines' in every picture; NL of both from the RTL, chroma at NL = 4 as the planted fault (K60-292)
+run boundary_room      OK_NEED=room_luma:1,room_chroma:1 python3 tools/boundary_room.py --selftest
 run perf_names         bash -c 'python3 tools/check_perf_names.py && echo "OK: {perf_names: match}" || { echo "%Error: host_regs state names differ from recon_top enums"; exit 1; }'
 # the loop-restoration record queues of the tile engines never overflow: a proof on the RTL text, and a stress bench (K60-242)
 run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
@@ -290,6 +293,8 @@ run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters 
 run reg_tap_unit       python tb/runner.py reg_tap
 run reg_tap_unit_tpe1  NL=4 TPE=1 python tb/runner.py reg_tap
 run level_window       bash -c 'python3 tools/level_window.py && echo "OK: {level_window: no read finds another level than its own}"'   # coef_rd's 128 places for the levels: every scan table and every number of coefficients (K60-292)
+# what may stop a fault run as "the wrapper is wrong", and a caught fault outside the build's own limits, which may not (K60-292)
+run fault_controls     OK_NEED=cases:5 python3 tools/fault_run.py --selftest
 run fault_benches      OK_NEED=started:30 python tools/fault_run.py --benches 4   # every block's fault run can start: its files read, its bench passes on the netlist (docs/fault-runs.md)
 run coef_top_unit      COEF_TRIALS=25 OK_NEED=coefs:3500,all_zero:30,scans:37,waits:7 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run cdf_wires_unit     OK_NEED=saves:15,given_up:20,stops:100,held:100000,waits:300 python tb/runner.py cdf_wires_tb_top test_cdf_wires   # a CDF row over 64 wires, there and back: gaps, slow writes, saves and rows given up in the middle (K60-264)

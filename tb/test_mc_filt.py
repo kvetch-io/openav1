@@ -218,6 +218,19 @@ async def watch(dut):
         before = active
 
 
+JUNK = random.Random(292)
+
+
+def junk(dut, more=False):
+    """The run's parameters are sampled at start: from the clock after it the ports say something else (K60-292). more: those too that only start_when_ready sets."""
+    r = JUNK
+    for p, v in dict(lst=r.randrange(2), w=r.choice([2, 4, 8, 16, 32, 64]), h=r.choice([2, 4, 8, 16, 32, 64]), trim=r.randrange(4),
+                     interp_x=r.randrange(4), interp_y=r.randrange(4), x_frac0=r.randrange(1024), y_frac0=r.randrange(1024), x_step=r.randint(64, 2048), y_step=r.randint(64, 2048),
+                     warp=r.randrange(2), bit_depth=r.choice([8, 10]), mode=r.randrange(5), wt0=r.randrange(17), wt1=r.randrange(17),
+                     **(dict(rbuf=r.randrange(2), run_tag=r.randrange(4), direct=r.randrange(2), wide=r.randrange(2)) if more else {})).items():
+        getattr(dut, p).value = v
+
+
 async def write_patch(dut, lst, ref, refW, refH, x0, y0, w, h, xs=1024, ys=1024, trim=0):
     """The clamped patch, the way the two writers deliver it: up to four words a cycle from a word that is a multiple
     of 4 (ref_fetch: patch_n + 1 words on patch_dq) or single words (the block-copy loader), chosen per row; the lanes
@@ -271,7 +284,7 @@ async def run(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode, wt0, wt1, xs
     dut.start.value = 1
     await RisingEdge(dut.clk)
     await Timer(1, "ns")
-    dut.start.value = 0
+    dut.start.value = 0; junk(dut)
     got = [[None] * w for _ in range(h)]
     n = 0
     cycles = 0
@@ -321,7 +334,10 @@ async def mc_filt_vs_model(dut):
     tr = port_trace(dut)
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
-    for it in range(iters):
+    for it in range(iters + 4):
+        # the last four: steps just under 2:1 with the sharp filter, unblended. Only there does a group's first lane reach back to the window's third
+        # word, and what its last tap adds is gone after the rounding of an ordinary block (K60-292)
+        steep = it >= iters
         bd = rng.choice([8, 10, 10])
         mx = (1 << bd) - 1
         w, h = rng.choice(SIZES), rng.choice(SIZES)
@@ -340,14 +356,16 @@ async def mc_filt_vs_model(dut):
         else:
             xs, ys = 1024, 1024
         kind = rng.choice(["single", "single", "avg", "dist", "pair"])
+        if steep: use_warp, w, h, xs, ys, kind = False, 32, 32, rng.randint(1800, 2047), rng.randint(512, 2048), "pair"
         compound = kind != "single"
         r0 = 3 + (2 if bd == 12 else 0)
         r1 = 7 if compound else (11 - (2 if bd == 12 else 0))
         post = 14 - r0 - r1
         refW, refH = rng.randint(8, 80), rng.randint(8, 80)
+        if steep: refW = 80
         preds = []
         for lst in range(2 if compound else 1):
-            ref = reference(rng, refW, refH, mx)
+            ref = [[rng.randint(0, mx) for _ in range(refW)] for _ in range(refH)] if steep else reference(rng, refW, refH, mx)
             # positions: inside, or crossing any edge (clamping = edge replication)
             x0 = rng.randint(-12, refW + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refW - w))
             y0 = rng.randint(-12, refH + 4) if rng.random() < 0.5 else rng.randint(0, max(0, refH - h))
@@ -360,6 +378,7 @@ async def mc_filt_vs_model(dut):
             else:
                 fx, fy = rng.randint(0, 1023), rng.randint(0, 1023)
             interp_x, interp_y = rng.randint(0, 3), rng.randint(0, 3)
+            if steep: x0, interp_x = 0, 2
             warp = None
             if use_warp:
                 ws = warp_strip(rng, ref, refW, refH, w, h, bd, compound)
@@ -442,7 +461,7 @@ async def start_when_ready(dut, lst, w, h, interp_x, interp_y, xf, yf, bd, mode,
     dut.start.value = 1
     await RisingEdge(dut.clk)
     await Timer(1, "ns")
-    dut.start.value = 0
+    dut.start.value = 0; junk(dut, True)
 
 
 class RunCollector:
@@ -661,6 +680,57 @@ async def mc_filt_overlap(dut):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# A scaled run behind a full output FIFO (K60-292): its vertical pass takes eight clocks a row and must stand still wherever in them the FIFO
+# is full. The other tests' holds never last until it is.
+
+@cocotb.test()
+async def scaled_run_stalls(dut):
+    rng = random.Random(int(os.environ.get("MC_SEED", "1")) + 292); random.seed(292)
+    cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
+    dut.rst.value = 1; dut.v_hold.value = 0; dut.out_wait.value = 0; dut.chase.value = 0
+    dut.patch_we.value = 0; dut.patch_n.value = 0; dut.start.value = 0; dut.direct.value = 0; dut.wide.value = 0; dut.patch_buf.value = 0; dut.rbuf.value = 0; dut.run_tag.value = 0
+    for _ in range(3):
+        await RisingEdge(dut.clk)
+    dut.rst.value = 0
+    await RisingEdge(dut.clk)
+    col = RunCollector(dut); cocotb.start_soon(col.run())
+    scaled_clocks, open_up = [0], [False]
+
+    async def hold():
+        """Words leave slower than the running pass makes them: a few clocks at a time, until the scaled run has been held up long enough."""
+        V_RUNS = 2
+        while True:
+            running = int(dut.vst.value) == V_RUNS; scaled_clocks[0] += running
+            shut = not open_up[0] and scaled_clocks[0] < 1500
+            for on, n in ((1, rng.randint(9, 30) if running else rng.randint(1, 12)), (0, rng.randint(1, 5))) if shut else ((0, 1),):
+                dut.v_hold.value = on
+                for _ in range(n):
+                    await RisingEdge(dut.clk); scaled_clocks[0] += int(dut.vst.value) == V_RUNS
+                await Timer(1, "ns")
+    cocotb.start_soon(hold())
+    runs, long_ones = 0, 0
+    for it in range(4):
+        scaled_clocks[0] = 0
+        for w, h, xs, ys in ((64, 64, 1024, 1024), (32, 32, rng.randint(512, 2048), rng.randint(512, 2047))):
+            ref = reference(rng, 80, 80, 1023); fx, fy = unscaled_phases(rng) if xs == 1024 else (rng.randint(0, 1023), rng.randint(0, 1023))
+            ix, iy, pb = rng.randint(0, 3), rng.randint(0, 2), runs & 1
+            pred = model_pred(ref, 80, 80, 3, 3, fx, fy, xs, ys, w, h, ix, iy, 10, False)
+            await write_patch_buf(dut, pb, 0, ref, 80, 80, 3, 3, w, h, xs, ys)
+            col.pending.append(dict(tag=runs & 3, label=f"round {it}: {w}x{h} step ({xs},{ys}) frac ({fx},{fy}) interp ({ix},{iy})", w=w, h=h, mode=0,
+                                    exp=[[min(1023, max(0, v)) for v in row] for row in pred]))
+            await start_when_ready(dut, 0, w, h, ix, iy, fx, fy, 10, 0, 0, 0, xs, ys, None, pb, runs & 3)
+            runs += 1
+        waited = 0
+        while col.dones < runs:
+            await RisingEdge(dut.clk); waited += 1
+            assert waited < 60000, "a run never finished"
+        await Timer(1, "ns")
+        assert not col.failures, col.failures[0]
+        long_ones += scaled_clocks[0] > 8 * 8 * 32 + 200        # eight clocks a row and group, and what it stood still
+    assert long_ones >= 3, f"only {long_ones} of 4 scaled runs were held up"
+    dut._log.info(f"OK: {runs} runs, {long_ones} scaled ones held up by a full output FIFO")
+
+
 # Chasing runs (2026-11-24, K60-94): recon_top starts an unscaled run with its request, before the patch is in, and
 # the horizontal pass follows ref_fetch's writer through the patch buffer. Here the writer (whole quads, as ref_fetch
 # delivers them, with idle cycles between) starts some cycles before or after the run, on alternating buffers and with
