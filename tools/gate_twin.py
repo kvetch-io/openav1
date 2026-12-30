@@ -40,6 +40,16 @@ def port(m):
 new = re.sub(r'\.(\w+)(\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?', port, ports)
 twin = inst[:k] + 'u_twin (' + new
 twin = twin.replace('.clk(dclk)', '.clk(clk)')
+# state and data of blocks that read a memory one clock and use it in the next (K60-292's cut 4: the filter-intra store, the kept row of segment ids): equal in every
+# clock, so nothing is lost between a read and its data; and with the clock stopped their FSMs are at rest, so no read is on its way at all. First in the list, so that a
+# planted fault shows here
+IP = ['state', 'fq_v', 'fe_q0', 'fe_q1', 'fe_q2', 'fe_q3', 'fe_hit', 'fe_byp']; CTX = ['qst', 'wst', 'cp_i', 'sp_rdata', 'sg_rdata', 'ar_rdata', 'wbusy']
+def same(at, regs, rest):
+    a, b = f'u_dec.{at}', f'u_twin.{at}'
+    r = [f'if ({a}.{x} !== {b}.{x}) $fatal(1, "gate_twin: t=%0t {at}.{x} is %h, on the clock that never stops %h (shut %b, awake %b)", $time, {a}.{x}, {b}.{x}, dec_shut, awake);' for x in regs]
+    return r + [f'if (dec_shut && ({b}.{x} != 0 || {a}.{x} != 0)) $fatal(1, "gate_twin: t=%0t the clock stops with {at}.{x} at %h, on the clock that never stops %h", $time, {a}.{x}, {b}.{x});' for x in rest]
+reads = '\n'.join('            ' + x for x in same('u_rc.u_ip', IP, ['state', 'fq_v']))
+engines = '\n'.join('            ' + x for x in same('u_ts.g_e[e].u_ts.u_ctx', CTX, ['qst', 'wbusy']))
 lines = '\n'.join(f'            if ({WHEN.get(p) or ""}{ex} !== tw_{p}) $fatal(1, "gate_twin: t=%0t {p} is %h, on the clock that never stops %h (shut %b, awake %b)", $time, {ex}, tw_{p}, dec_shut, awake);' for p, ex in cmp)
 lines += '\n' + '\n'.join(f'            if (u_dec.{x} !== u_twin.{x}) $fatal(1, "gate_twin: t=%0t {x} is not what it is on the clock that never stops (shut %b, awake %b)", $time, dec_shut, awake);' for x in INNER)
 block = f'''
@@ -54,12 +64,18 @@ block = f'''
         tw_shut <= rst ? 0 : tw_shut + 32'(dec_shut);
         if (tw_up && aresetn) begin
             tw_n <= tw_n + 1;
+{reads}
 {lines}
             if (perf_val !== tw_perf_val && !dec_shut && (tw_perf_val - perf_val > 32'(tw_shut + (|tw_r ? tw_old : 0))))
                 $fatal(1, "gate_twin: t=%0t PERF_VAL of counter %0d is %0d, on the clock that never stops %0d, and the clock stood still for %0d", $time, perf_sel, perf_val, tw_perf_val, tw_shut);
         end
     end
-    final $display("[gate_twin] %0d clocks compared, {len(cmp)} outputs, {len(INNER)} registers", tw_n);
+    for (genvar e = 0; e < TE; e++) begin : g_tw_e
+        always @(posedge clk) if (tw_up && aresetn) begin
+{engines}
+        end
+    end
+    final $display("[gate_twin] %0d clocks compared, {len(cmp)} outputs, {len(INNER) + len(IP)} registers and {len(CTX)} an engine", tw_n);
 '''
 out.parent.mkdir(parents=True, exist_ok=True)
 t = s[:j] + block + s[j:]
