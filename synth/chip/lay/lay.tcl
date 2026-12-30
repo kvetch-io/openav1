@@ -183,11 +183,11 @@ if {$stage eq "plan"} {
     write_db $out/grt0.odb
     if {$L(grt_iter) < 10} { exit }                 ;# a look at the crowding only
     repair_design -verbose
-    global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -allow_congestion -congestion_report_file $out/congestion1.rpt
+    global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -congestion_iterations [expr {max(10, $L(grt_iter) / 2)}] -allow_congestion -congestion_report_file $out/congestion1.rpt
     estimate_parasitics -global_routing
     repair_timing -setup -setup_margin $L(margin_setup) -verbose
     repair_timing -hold -hold_margin $L(margin_hold) -verbose
-    global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -verbose -allow_congestion -congestion_report_file $out/congestion.rpt
+    global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -congestion_iterations [expr {max(10, $L(grt_iter) / 2)}] -verbose -allow_congestion -congestion_report_file $out/congestion.rpt
     # (refused while wires are over the tracks: GRT-0232. The detailed router's stage repairs antennas again in any case)
     if {[catch {repair_antennas ANTENNA_X1 -iterations 5} e]} { puts "LAY antennas NOT repaired before detailed routing: $e" }
     check_antennas -report_file $out/antennas_global.rpt; check_placement -verbose
@@ -197,6 +197,7 @@ if {$stage eq "plan"} {
 } elseif {$stage eq "drt"} {
     begin $L(drt_from)          ;# grt0: the global router's own result, before the repairs that follow it
     detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 -drc_report_iter_step 5 {*}[expr {$::env(LAY_DRT_END) ne "" ? "-droute_end_iter $::env(LAY_DRT_END)" : ""}]
+    write_db $out/drt0.odb           ;# before the antennas: a run cut off by its time limit still has this
     for {set k 1} {[check_antennas -report_file $out/antennas.rpt] && $k <= 5} {incr k} {
         puts "LAY antennas: round $k of repair after detailed routing"
         repair_antennas ANTENNA_X1; detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1
