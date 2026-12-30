@@ -58,6 +58,19 @@
 > without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,
 > worst 276 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s). Frames above 5.5 M clocks: 24, batch 36 had 26.
 >
+> **What these figures leave out (added 2026-12-30): the time after a frame's last tile.** The next frame can start only when the filters are done and the last write is
+> answered (`prev_open` in `rtl/dec_host.sv`), and that tail is not in the clocks above. In 115 whole-frame simulations of various commits (`docs/chip-registers.md`) it is 133,440 clocks
+> in the median, 437,945 at most. With it added to every frame, MHz needed at k = 4:
+>
+> | set | tile clocks only (the tables) | + median tail | + largest tail on every frame |
+> |---|---:|---:|---:|
+> | 154 streams within 40 Mbit/s, batch 37 | 220 | 229 | 251 |
+> | all 165, batch 37 | 232 | 241 | 263 |
+> | UVG, all 176, batch 36 | 275 | 283 | 301 |
+> | ReadySetGo, libaom speed 1, the worst ordinary stream | 260 | **269** | 290 |
+>
+> So 330 MHz still holds with four pictures of head start. With two, the worst of the 154 streams needs 4 % more time than 330 MHz gives. This is computed; the tail is not counted on the card.
+>
 > **Batch 37 against batch 36, tile clocks of the same frames:** +1.75 % over the 165 streams, +3.4 % over the UVG clips. Only light frames rise: UVG frames of 1 to 2 M
 > clocks +4.3 %, 2 to 4 M +0.4 % and less, above 4 M 0.7 to 1.6 % fewer.
 >
