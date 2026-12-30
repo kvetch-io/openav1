@@ -6,7 +6,7 @@
 The twin has the same inputs in every clock. Every output of dec_top that dec_host uses is compared in every clock behind the first reset, and some registers
 (INNER); the first difference ends the run. perf_val is the exception: the counters of idle clocks stand still while the clock does. There the difference
 may be the clocks the gate was shut since the reset, or nothing. Written from the instance's text, so it follows dec_host by itself."""
-import re, sys
+import os, re, sys
 from pathlib import Path
 
 rtl, out = Path(sys.argv[1]), Path(sys.argv[2])
@@ -24,6 +24,7 @@ decl, cmp, n = [], [], 0
 WHEN = {'fl_rdata8': 'tw_fl[1] && '}                  # the ring's model gives random samples in the clocks nobody asked for (rtl/pic_ring.sv)
 # registers inside dec_top that move behind the last reason to run, by one clock or a few (rtl/dec_host.sv): the hold must not be what they need
 INNER = ['flushed_cnt', 'fb2_free', 'rel_next', 'rel_upto', 'u_fc.hq'] + [f'u_fc.g_p[{p}].u_pl.{x}' for p in range(3) for x in ('hdr', 'lh', 'ch')]
+READS = os.environ.get('GATE_TWIN_READS')             # ip or ctx: compare that block's reads alone (IP, CTX below): a planted fault shows that they catch it by themselves
 def port(m):
     global n
     name, tail = m[1], m[2]
@@ -52,6 +53,9 @@ reads = '\n'.join('            ' + x for x in same('u_rc.u_ip', IP, ['state', 'f
 engines = '\n'.join('            ' + x for x in same('u_ts.g_e[e].u_ts.u_ctx', CTX, ['qst', 'wbusy']))
 lines = '\n'.join(f'            if ({WHEN.get(p) or ""}{ex} !== tw_{p}) $fatal(1, "gate_twin: t=%0t {p} is %h, on the clock that never stops %h (shut %b, awake %b)", $time, {ex}, tw_{p}, dec_shut, awake);' for p, ex in cmp)
 lines += '\n' + '\n'.join(f'            if (u_dec.{x} !== u_twin.{x}) $fatal(1, "gate_twin: t=%0t {x} is not what it is on the clock that never stops (shut %b, awake %b)", $time, dec_shut, awake);' for x in INNER)
+if READS:
+    assert READS in ('ip', 'ctx')
+    lines = ''; reads = reads if READS == 'ip' else ''; engines = engines if READS == 'ctx' else ''
 block = f'''
     // ---- the twin (tools/gate_twin.py)
 {chr(10).join(decl)}
@@ -66,7 +70,7 @@ block = f'''
             tw_n <= tw_n + 1;
 {reads}
 {lines}
-            if (perf_val !== tw_perf_val && !dec_shut && (tw_perf_val - perf_val > 32'(tw_shut + (|tw_r ? tw_old : 0))))
+            if ({int(not READS)} && perf_val !== tw_perf_val && !dec_shut && (tw_perf_val - perf_val > 32'(tw_shut + (|tw_r ? tw_old : 0))))
                 $fatal(1, "gate_twin: t=%0t PERF_VAL of counter %0d is %0d, on the clock that never stops %0d, and the clock stood still for %0d", $time, perf_sel, perf_val, tw_perf_val, tw_shut);
         end
     end

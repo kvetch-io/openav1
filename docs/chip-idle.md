@@ -338,10 +338,12 @@ With the chip's hold of 64, `frame`, `flush`, `tile` and `load` are caught in `d
 | `dec_host_gate_up` | the reset, above |
 | `dec_host_gate_hold` | two clips with the twin and a host that pauses |
 | `dec_host_gate_tile` | tiles without a frame |
+| `dec_host_gate_seg` | segment ids and filter-intra, a host that pauses |
+| `dec_host_gate_64`, `dec_host_gate_64rc` | the chip's hold of 64, a host that pauses longer |
 
 **37 whole-decoder suites passed with the twin** (2026-12-29, b669782's RTL, hold 4, a host that pauses 300 clocks): every broken-stream suite, the refused starts (`dec_host_early_*`), `dec_host_quit`, late and failing AXI answers, the caches, held tiles, and clips of inter frames.
 The gate shut in every one, between 2 times (`dec_host_cp_read`) and 2,689 (`dec_host_gen`). The nightly prints that number on each PASS line, and `GATE_NEED=n` fails a suite with fewer.
-Two suites cannot run with the twin, because the bench's own random hold-ups inside `dec_top` differ in the two copies: `dec_host_hold2` and `dec_host_bad_held`. They run with the gate alone: @@HELD@@
+Two suites cannot run with the twin, because the bench's own random hold-ups inside `dec_top` differ in the two copies: `dec_host_hold2` and `dec_host_bad_held`. They run with the gate alone: 22 and 635 shut-offs, both pass.
 At the chip's hold of 64: `dec_host_gate_64` and `dec_host_gate_64rc`, whole clips with a host that waits long enough. They shut 12 and 4 times, no difference.
 
 **The clocks are the same.** `dec_host_cp_inter` (ten frames, a host that pauses) from one build, with the gate shutting (13 times) and with `+gate_open`: 774,544 clocks both times, and the two logs are the same line for line, times and counters included. Only the seconds of the machine differ.
@@ -361,6 +363,10 @@ The gate is one CLKGATE_X1. 53,820 clock pins hang on its output, the library's 
 **The netlist over the shut-off and the wake-up.** @@LOCK@@
 
 **Measured power.** @@MW@@
+
+**A read on its way when the clock stops** (K60-292's cut 4 reads the filter-intra store in `ipred` and the kept row of segment ids in `blk_ctx` through a register). Nothing can be lost: the address, the memory, its output register and all who use it have the same clock, and stop and go on together.
+And no such read is under way when the clock stops: `ipred` reads for a block inside a tile, and the copy of the segment row behind the last superblock row (128 clocks, more than the hold) keeps `wbusy` up, on which the tile's end waits.
+The twin tests both: the FSMs and read registers of `ipred` and of every engine's `blk_ctx` are compared in every clock, and a clock that stops with one of these FSMs not at rest ends the run. `GATE_TWIN_READS=ip` or `ctx` compares these alone. With the reason `tile` taken out (`dec_host_gate_tile`) each catches it by itself: `blk_ctx` in the clock of its first read, `ipred` in its first state.
 
 **The idle counters.** `R_IDLE`, `B_IDLE`, `W_nothing_offered` and the idle ones of motion compensation stop with the decoder on the chip, so they no longer count the clocks between the frame's end and the read. The sums still hold: `tools/perf_budget.py` and `tools/chip_budget.py` take the frame's clocks from the sum of the block FSM's states, which stands still in the same clocks,
 and the difference is only in their "tail". `tools/host/pace.py` uses the tile's clocks alone. On the card nothing changes: the gate is a wire there.
