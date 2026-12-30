@@ -226,8 +226,10 @@ for c in "512 PR_SEED=1" "4k FBX=12 PR_N=25 PR_SEED=6" "few FB2_SLOTS=8 PR_SEED=
   run pic_ring_${c%% *} OK_NEED=reads:50000,both:10000,same_plane:5000,held:50000,full:3,clash:60 TS_PLUSARGS=+ring_clash_go TS_BUILD_TAG=pr_${c%% *} ${c#* } python tb/runner.py pic_ring
 done
 run pic_ring_fatal     RING_FATAL=1 PR_N=2 TS_BUILD_TAG=pr_fatal L=logs/pic-ring-fatal.txt bash -c 'python tb/runner.py pic_ring > $L 2>&1; rc=$?; grep -q "RING_FATAL: the clash comes now" $L && grep -q "read (line .*) and written (line .*) in one clock: one port is not enough" $L && ! grep -q "NO STOP" $L && [ $rc != 0 ] && echo "OK: {stopped: 1}"'
-run sr_stream_unit     OK_NEED=samples:250000,bypass:10 SR_BANDS=200 python tb/runner.py sr_stream   # super-resolution for the chain (line segments upscaled column by column) vs superres_model: every denominator, both segment widths, back-pressure
-run sr_stream_nl2      OK_NEED=samples:230000,bypass:10 SR_NL=2 SR_BANDS=200 SR_SEED=3 python tb/runner.py sr_stream   # the upscaler of the boundary lines: two samples a clock
+run sr_stream_unit     OK_NEED=geometries:600,samples:250000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=4 SR_BANDS=200 python tb/runner.py sr_stream   # super-resolution for the chain (line segments upscaled column by column) vs superres_model: every denominator, both segment widths, back-pressure
+run sr_stream_nl2      OK_NEED=geometries:600,samples:230000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=2 SR_BANDS=200 SR_SEED=3 python tb/runner.py sr_stream   # a chroma plane's upscaler: two samples a clock
+run sr_stream_nl1      OK_NEED=geometries:600,samples:230000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=1 SR_BANDS=200 SR_SEED=4 python tb/runner.py sr_stream   # the upscaler of the boundary lines: one sample a clock
+run sr_stream_wide     OK_NEED=geometries:600,samples:230000,busy:200000 SR_NL=4 SR_WIDE=3840 SR_BANDS=48 SR_SEED=5 python tb/runner.py sr_stream   # pictures up to 3,840 samples wide
 run fc_plane_sr        OK_NEED=sr_frames:8,by_lr:800,by_cdef:330 FC_SR=1 TS_SEEDS=3,5,7,403,11,13,41,42,218 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain on frames taken as super-resolution frames (a denominator and fresh restoration units drawn per frame)
 run fc_top_sr          OK_NEED=sr_frames:8,by_lr:800,by_cdef:230,mono:1 FC_SR=1 TS_SEEDS=2,3,4,5,254,7,8,278,218 python tb/runner.py fc_top_tb_top test_fc_top
 run fc_top_sr_odd      OK_NEED=sr_frames:6,by_lr:800,by_cdef:480 FC_SR=1 TS_SEEDS=41,42,43,44,45,46 TS_W=133 TS_H=99 python tb/runner.py fc_top_tb_top test_fc_top
@@ -281,7 +283,8 @@ run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters 
 run reg_tap_unit       python tb/runner.py reg_tap
 run reg_tap_unit_tpe1  NL=4 TPE=1 python tb/runner.py reg_tap
 run level_window       bash -c 'python3 tools/level_window.py && echo "OK: {level_window: no read finds another level than its own}"'   # coef_rd's 128 places for the levels: every scan table and every number of coefficients (K60-292)
-run coef_top_unit      COEF_TRIALS=24 OK_NEED=coefs:3500,all_zero:30,scans:37 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
+run fault_benches      OK_NEED=started:30 python tools/fault_run.py --benches 4   # every block's fault run can start: its files read, its bench passes on the netlist (docs/fault-runs.md)
+run coef_top_unit      COEF_TRIALS=25 OK_NEED=coefs:3500,all_zero:30,scans:37,waits:7 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run cdf_wires_unit     OK_NEED=saves:15,given_up:20,stops:100,held:100000,waits:300 python tb/runner.py cdf_wires_tb_top test_cdf_wires   # a CDF row over 64 wires, there and back: gaps, slow writes, saves and rows given up in the middle (K60-264)
 run cdf_store_unit     python tb/runner.py cdf_store   # the CDF rows' store, two tiles' copies, against a table (AV1-28)
 run ibc_here_unit      python tb/runner.py ibc_here    # the first line the row store still holds, every input (AV1-28)
@@ -598,6 +601,7 @@ run dec_host_early_quit   OK_NEED=refused:4,good:1,damaged:1,short:1,reset:1 SIM
 run dec_host_early_owed   OK_NEED=refused:1,good:3,rows2:1,owed:1 SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 EARLY_FRAMES=2 COCOTB_TEST_FILTER=early_start EARLY_IVF="$PWD/streams/inter/state_late_8bit.ivf" EARLY_CASES=owed,plain python tb/runner.py dec_host test_dec_host_early
 run dec_host_early_clock SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 COCOTB_TEST_FILTER=start_clock python tb/runner.py dec_host test_dec_host_early   # START at every clock around the end of a picture row, a sideband row and a CDF save
 run dec_host_rdberr    TS_NEED=inter:5 TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # failed reference reads in frames one behind the other, no soft reset: ERR bit 4 for each, and only for them (AV1-21)
+run features_unit       python3 tools/test_features.py     # the feature counts behind TS_NEED against another decoder's (K60-299)
 run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)
 run host_recover_unit  python3 tools/host/test_recover.py # a frame the decoder gives up is lost, the next one is right (AV1-21)
 run host_pace_unit     python3 tools/host/test_pace.py    # decode.py --perf-recon over an image with the pace counters and one without (K60-230)

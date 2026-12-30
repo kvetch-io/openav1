@@ -13,6 +13,8 @@ The clip's own frame rate is the IVF header's.
       a count of finished pictures: how many are finished when the display starts depends on the hidden frames.
   Hidden frames (show_frame = 0) cost their clocks where they are decoded and are due when a later show_existing_frame
       puts them out; a picture put out twice is due the first time.
+  Spatial layers: the shown pictures of one temporal unit are one picture in several sizes and share a display time; a player
+      shows the highest. The lower ones cost their clocks like hidden frames. "shown" counts display times.
   Frame buffers (--pool): a frame takes one from its first clock until no reference slot holds it and its last showing is
       over; a frame that finds none free waits. The pool holds the 8 references, the frame being decoded, the picture
       on the display and the finished ones waiting: 10 + k is enough for any stream. Default: the larger of 12
@@ -30,12 +32,13 @@ import glob
 import os
 import re
 import sys
+import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def stream(path):
-    """(the clip's script, coded frames, shown pictures, frame rate of the IVF header, bytes)"""
+    """(the clip's script, coded frames, display times, frame rate of the IVF header, bytes)"""
     sys.path.insert(0, os.path.join(ROOT, 'tb'))
     import obu_parser
     data = open(path, 'rb').read()
@@ -43,7 +46,8 @@ def stream(path):
     ops, shown = script(d.frame_headers), d.shown_frames()
     if [s for _, _, s in ops if s is not None] != shown:
         raise ValueError(f'{path}: the order of the shown pictures differs from obu_parser.py')
-    return ops, len(d.frames), len(shown), int.from_bytes(data[16:20], 'little') / int.from_bytes(data[20:24], 'little'), len(data)
+    ops = layers(ops, d.frame_headers)
+    return ops, len(d.frames), sum(s is not None for _, _, s in ops), int.from_bytes(data[16:20], 'little') / int.from_bytes(data[20:24], 'little'), len(data)
 
 
 def frame_clocks(rows):
@@ -68,6 +72,15 @@ def script(headers):
             k += 1
         slots = [f if flags >> i & 1 else s for i, s in enumerate(slots)]
     return out
+
+
+def layers(ops, headers):
+    """The script with one display time a temporal unit: of its shown layers only the highest is put out (K60-299)."""
+    top = {}
+    for (_, _, s), h in zip(ops, headers):
+        if s is not None:
+            top[h.unit] = max(top.get(h.unit, 0), h.spatial_id)
+    return [(c, fl, s if s is not None and h.spatial_id == top[h.unit] else None) for (c, fl, s), h in zip(ops, headers)]
 
 
 def twice(ops, clocks):
@@ -164,6 +177,13 @@ def selftest():
     t('fewer buffers than references: never', float(need(plain, c, MF, 0, 1) == float('inf')), 1.0)
     o2, c2 = twice(one, [8.25] + [1.0] * 5)
     t('played twice, head start 1, 3 buffers: the second key frame has the time of one picture kept', need(o2, c2, MF, 1, 3), .75)
+    # two layers a temporal unit, both with show_frame = 1: three display times of 1 + 3 M, not six
+    head = [types.SimpleNamespace(frame_type=0 if i == 0 else 1, show_existing_frame=0, show_frame=1, refresh_frame_flags=1 << i % 2, unit=i // 2, spatial_id=i % 2) for i in range(6)]
+    two = layers(script(head), head)
+    t('two layers: the upper ones are put out', float([s for _, _, s in two] == [None, 1, None, 3, None, 5]), 1.0)
+    t('two layers of 1 and 3 M: 4 M a period', need(two, [1.0, 3.0] * 3, MF, 0, 32), 4 / 5.5)
+    for h in head: h.unit, h.spatial_id = h.unit * 2 + h.spatial_id, 0
+    t('the same frames without layers: six display times, the second is due after 4 M in two', need(layers(script(head), head), [1.0, 3.0] * 3, MF, 0, 32), 12 / 33)
     # a stream of the repository: frames 1 and 2 are hidden, frame 2 is put out after frame 4 (picture 3), 1 never
     ops, coded, shown, _, _ = stream(os.path.join(ROOT, 'streams/inter/mf_tall_8bit.ivf'))
     ok = [(c, s) for c, _, s in ops] == [(0, 0), (1, None), (2, None), (3, 3), (4, 4), (None, 2)] + [(i, i) for i in range(5, 9)]
@@ -178,7 +198,7 @@ def selftest():
     t('without P_late', frame_clocks([{'T_tile_busy': '10', 'B_IDLE': '20'}])[0], 10)
     t('without T_tile_busy', frame_clocks([{'B_IDLE': '20', 'B_WR': '1'}])[0], 21)
     if not bad:
-        print('OK: {head_start: 17 cases}')
+        print('OK: {head_start: 20 cases}')
     return bad
 
 

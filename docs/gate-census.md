@@ -1,7 +1,7 @@
 # Where the decoder's 6 M gates go, and which are not needed (K60-292)
 
-_Study of 2026-12-29 on batch-37 (605d263), the list, and what has been built from it. Chosen: 1, 2, 5, 6, then 3, 4, 7. Waiting until the slowest frames have
-more room: 8, 9, 10._
+_Study of 2026-12-29 on batch-37 (605d263), the list, and what has been built from it. 1 to 7 are built. 8, 9 and 10 are not and will
+not be for this chip: they cost clocks in the frames that have none to give, and size work ends with batch 38. Their figures stay in the table below._
 
 **The figures of the census and of the list are provisional.** They were synthesised with the adder trees that K60-288 found faulty (`arith_tree`). Their differences hold,
 absolute sizes and clocks do not. The tables under "Built" are newer and free of it.
@@ -85,10 +85,57 @@ Proofs in [fault-runs.md](fault-runs.md); the frames below ran on the whole deco
 | 0, key frame | 3,731,024 | equal |
 | 1, inter frame | 3,132,998 | equal |
 
-- **1, level map.** 128 places in 16 words. The coefficient in flight is masked. `tools/level_window.py` goes through all scan tables; every simulation compares with the whole map.
+- **1, level map.** 128 places in 16 words. The coefficient in flight is masked. `tools/level_window.py` goes through all scan tables; every simulation compares with the whole map. The fault run of the block found a hole in its bench (`cq_room`), closed since ([fault-runs.md](fault-runs.md)).
 - **2, motion filters.** Taps as wide as their place in the filter needs. A copied sample (tap 128) goes round the multiplier. One product in the distance blend.
 - **5, warp.** Sample positions differ by 12 bits at most, and a global-motion parameter has 14 free bits. The bench of `mv_stack` drew parameters no stream can hold (odd ones); it now draws legal ones with the extremes.
 - **6, deblocking.** The wide filters are put together from shared sums, and the narrow filter works without the offset the specification adds and takes away again.
+
+## Built: cuts 3, 4 and 7
+
+Measured as above, each block alone with two numberings.
+
+| block | cut | instances | kNAND2 | memory added, kNAND2 | saved in the decoder | needed clock, ns |
+|---|---|---:|---|---:|---:|---|
+| `blk_ctx` | 3 | 4 | 79 -> 47 | 4 each | 112 | 1.36 -> 1.34 |
+| `ipred` | 4 | 1 | 345 -> 249 | 19 | 77 | 2.09 -> 2.09 |
+| `sr_stream`, luma | 7 | 1 | 77 -> 50 | none | 27 | 1.44 -> 1.44 |
+| `sr_stream`, chroma | 7 | 2 | 77 -> 35 | none | 84 | 1.44 -> 1.44 |
+| `sr_stream`, boundary lines | 7 | 3 | 35 -> 28 | none | 21 | 1.44 -> 1.60 |
+
+**Together 321 k, with the first four 885 k.** The memories' sizes are the estimate of `synth/chip/sram_lib.py`.
+
+- **3, segment ids of the row above.** A memory of 48 x 64 with a registered read. The address is there a clock early, so no clock is lost.
+- **4, filter-intra store.** A memory with a registered read. The neighbours of a patch come from registers. No clock is lost: the row that leaves is read a clock ahead, with a bypass for a word written in that clock.
+- **7, super-resolution.** 4 samples a clock for luma's picture lines, 2 for each chroma plane, 1 for the boundary lines. This is for 4:2:0.
+
+**The filter pass of a 4K frame with super-resolution**, from bands of 192 lines, 3840 wide after upscaling, three planes at once, scaled to 2,160 lines:
+
+| restoration | before, M clocks | now, M clocks |
+|---|---:|---:|
+| Wiener everywhere | 1.29 | 2.29 |
+| self-guided everywhere | 4.85 | 4.85 |
+
+The denominator (9, 12, 16) does not matter: the pass goes by the samples that leave. The limit is 5.5 M clocks a frame.
+
+**Whole 4K frames with super-resolution** (3840 wide after upscaling, one tile, restoration on; made with aomenc, because none of the 484 test clips uses the tool), in the whole decoder, bit-exact:
+
+These are encodes of three pictures made for the simulation (atium `~/runs/k292/srclip/sr_TimeLapse_16.ivf` and `sr_NocturneDance_9.ivf`). The 60-picture clips for the card in `~/ctc/superres` are other
+encodes: their frames have other blocks and other clocks.
+
+| clip, denominator | frame | clocks in the tile engines, before = after cut 7 |
+|---|---|---:|
+| TimeLapse, 16 | 0, key | 5,639,846 |
+| | 1, inter | 9,006,739 |
+| NocturneDance, 9 | 0, key | 4,600,285 |
+| | 1, inter | 14,865,701 |
+
+Cut 7 costs these frames nothing. **The two inter frames are far over 5.5 M all the same**, with and without these cuts. The counters show the vertical motion filter busy in 8.2 of 9.0 M and 13.2 of 14.9 M clocks. The
+cause: the reference is stored upscaled, so every block of such a frame reads a scaled reference, and there the vertical pass reads eight rows again for each one: a 32x32 strip takes 2,054 clocks, not 84
+(K60-299, `docs/scaled-prediction.md`).
+
+**The filter-intra store, cut 4, on a whole 4K frame.** `FoodMarket2-aom-rt-ld`, frames 0 and 1 in the whole decoder, bit-exact, before and after cuts 3, 4 and 7. Its filter-intra blocks (47,794, `docs/key-frames.md`)
+are all 8x8, the case where a clock a block would show most. Frame 0: 5,719,644 clocks in the tile engines, frame 1: 2,584,290; both the same before and after, in every counter of reconstruction as well.
+Frame 0 is above 5.5 M with and without the cuts.
 
 ## The cuts, ranked
 
@@ -110,20 +157,23 @@ The figures are the trial's; for 1, 2, 5 and 6 those of the finished design are 
 
 1 to 6 save 741 k. With 7 to 9 it is 1,095 k, with 10 about 1,445 k: **5,980 -> about 4,535 k**.
 
-**A setting, not a design change: the adders.** To be tried once K60-288 is through, for whole blocks, with the fast adders only where a block is above 2.15 ns.
-`chip_synth.sh` builds every carry chain as Kogge-Stone. Without that option seven blocks lose 82 k of 1,956:
+**A setting, not a design change: the adders.** `chip_synth.sh` builds every carry chain as Kogge-Stone. Tried on this branch (75c4559) without that option, each block alone, no wires,
+one numbering only, so a clock can be some 0.1 ns off. A trial: nothing is changed.
 
-| block | kNAND2 | clock, ns |
-|---|---|---|
-| `itx_unr` | 321 -> 300 | 1.84 -> 2.38 |
-| `lr_stream`, luma | 246 -> 222 | 1.94 -> 2.03 |
-| `cdef_stream`, luma | 333 -> 315 | 2.18 -> 2.30 |
-| `blk_syntax` | 162 -> 154 | 2.18 -> 2.14 |
-| `mc_filt` | 459 -> 452 | 1.90 -> 2.00 |
-| `ipred`, `coef_rd` | 344 -> 341, 91 -> 90 | 2.05 -> 2.16, 1.81 -> 1.90 |
+| block | instances | kNAND2 | needed clock, ns | saved in the decoder |
+|---|---:|---|---|---:|
+| `lr_stream`, chroma | 2 | 171.0 -> 158.4 | 1.89 -> 1.96 | 25 |
+| `mc_filt` | 2 | 375.8 -> 364.1 | 2.06 -> 2.14 | 23 |
+| `blk_syntax` | 4 | 147.8 -> 142.5 | 2.02 -> 2.05 | 21 |
+| `itx_unr` | 1 | 320.5 -> 299.4 | 1.63 -> 1.84 | 21 |
+| `lr_stream`, luma | 1 | 243.6 -> 226.1 | 1.93 -> 2.00 | 18 |
+| `cdef_stream`, chroma | 2 | 117.5 -> 114.4 | 1.63 -> 1.55 | 6 |
+| `coef_rd` | 4 | 15.8 -> 15.6 | 1.72 -> 1.81 | 1 |
+| `cdef_stream`, luma | 1 | 336.3 -> 319.6 | 2.11 -> **2.18** | (17) |
+| `ipred` | 1 | 248.7 -> 251.0 | 2.08 -> 1.93 | (none) |
 
-These runs also aimed at 2.0 ns instead of 1.0; that alone changes next to nothing (`ipred` 343, `mc_filt` 458). Over the decoder it is roughly 150 k (estimated, and part of it lies in logic
-that the cuts remove). `itx_unr` goes over 2.30 ns, so it would keep the fast adders.
+By the rule "fast adders only where a block is above 2.15 ns without them", luma's `cdef_stream` keeps them, and `ipred` has nothing to gain. The other seven save **about 115 k**.
+`mc_filt` is 0.01 ns below the line, less than the numbering moves it; without it 92 k are left. The remaining blocks were not tried, nor the whole decoder.
 
 ## What the cuts do to the frames
 

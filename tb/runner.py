@@ -102,7 +102,9 @@ if top in ("lr_stream", "lr_stage_tb_top"):                       # the restorat
         params["SG1"], params["SG0"] = (int(x) for x in os.environ["LR_SG"].split(","))
 if top == "cdef_row" and os.environ.get("CR_N"):                # lanes of the CDEF line filter
     params["N"] = int(os.environ["CR_N"])
-if top == "sr_stream" and os.environ.get("SR_NL"):                # samples the upscaler filters a clock (8, 4, 2)
+if top == "fc_top_tb_top" and os.environ.get("FC_CW"):           # log2 of the most 4x4 columns: 10 for a picture 4096 wide
+    params["CW"] = int(os.environ["FC_CW"])
+if top == "sr_stream" and os.environ.get("SR_NL"):                # samples the upscaler filters a clock (8, 4, 2, 1)
     params["NL"] = int(os.environ["SR_NL"])
 if top == "cdef_stream" and os.environ.get("CDEF_NL"):           # lanes of the CDEF stage's line filter (4: the chroma planes' build)
     params["NL"] = int(os.environ["CDEF_NL"])

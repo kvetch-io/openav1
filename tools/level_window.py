@@ -17,13 +17,13 @@ if sys.argv[1:] and not plant:
     sys.exit(__doc__)
 D, L = (1, 1) if plant else (3, 7)
 # class: its scan tables, neighbours (Sig_Ref_Diff_Offset; the range contexts use the first three), place
-C = {'2D': ('Default', [(0, 1), (1, 0), (1, 1), (0, 2), (2, 0)], lambda r, c: ((r + c) & D) << 5 | r),
-     'V': ('Mrow', [(0, 1), (1, 0), (2, 0), (3, 0), (4, 0)], lambda r, c: (r & L) << 4 | c),
-     'H': ('Mcol', [(0, 1), (1, 0), (0, 2), (0, 3), (0, 4)], lambda r, c: (c & L) << 4 | r)}
+C = {'2D': ('Default', [(0, 1), (1, 0), (1, 1), (0, 2), (2, 0)], lambda r, c: ((r + c) & D) << 5 | r & 31),
+     'V': ('Mrow', [(0, 1), (1, 0), (2, 0), (3, 0), (4, 0)], lambda r, c: (r & L) << 4 | c & 15),
+     'H': ('Mcol', [(0, 1), (1, 0), (0, 2), (0, 3), (0, 4)], lambda r, c: (c & L) << 4 | r & 15)}
 total = 0
 for k, (kind, near, place) in C.items():
     tables = [n for n in dir(T) if re.fullmatch(kind + r'_Scan_\d+x\d+', n)]
-    reads = bad = 0
+    reads = bad = 0; outside = [0] * 5; found = [0] * 5
     for n in tables:
         w, h = map(int, re.findall(r'\d+', n))
         s = getattr(T, n)
@@ -33,8 +33,10 @@ for k, (kind, near, place) in C.items():
             window = {}                                          # place -> the position whose level it holds
             for i in range(eob - 1, -1, -1):
                 r, c = divmod(s[i], w)
-                for dr, dc in near:
-                    if r + dr < h and c + dc < w:
+                for i5, (dr, dc) in enumerate(near):
+                    if r + dr >= h or c + dc >= w:               # the RTL takes 0 (nb_ok): would the place say so too?
+                        outside[i5] += 1; found[i5] += place(r + dr, c + dc) in window
+                    else:
                         p = (r + dr) * w + c + dc
                         if at[p] == i + 1:
                             continue                             # in flight
@@ -44,6 +46,7 @@ for k, (kind, near, place) in C.items():
                     q = s[i + 1]
                     window[place(q // w, q % w)] = q
     print(f'{k}: {len(tables)} scan tables, {reads} neighbours read, {bad} find another level than their own')
+    print(f'    outside the block, by neighbour: {outside}, of them with a level in their place: {found}')
     total += bad
     if plant and not bad:
         sys.exit(f'level_window: the planted window of class {k} has no error')
