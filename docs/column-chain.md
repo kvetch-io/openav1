@@ -664,7 +664,7 @@ Batch 37's image (F1) against batch 36's: every picture bit-exact, 21,419 frames
 | YachtRide8-svt-p3-1x2 5, shared LPDDR4X | 3,114,625 / 3,283,715 (+5.4 %) | 3,226,969 / 3,395,664 | **+5.2 %** |
 
 **Why one loses and the other does not.** In the first the filters (and the flush: 8 samples a clock, 1.57 M for a 4K picture) set the pace from top to bottom. In YachtRide8 they do in the upper half, and reconstruction does in the lower half. Before F1 reconstruction built up a lead in the upper
-half, 348,000 clocks at row 14, and spent it in the lower one. F1 caps it at 64 superblocks of 64, about one row; it is gone at row 17, and from there the filters end each row 2,000 to 17,000 clocks behind reconstruction. The second tile row has nothing to do with it: the step between the tile rows
+half (the filters finish row 16 252,000 clocks behind its last superblock start) and spent it by row 22. F1 caps it at 64 superblocks of 64, about one row, 121,000 clocks at most; it is gone at row 17, and from there the filters end each row 2,000 to 17,000 clocks behind reconstruction. The second tile row has nothing to do with it: the step between the tile rows
 takes 3,400 clocks in both. **So the small stores cost a frame at most the lead it could have had, and only a frame with a fast part before a slow one.** Such a frame above 4 M is possible; the card's 281 have none.
 The counter of clocks waiting for a decoded row does not show it: the wait is inside a band.
 
