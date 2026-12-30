@@ -211,10 +211,11 @@ def flush_job(dut, w):
     """The state of a decoder whose filter chain has done a picture of one band, luma w columns wide, of which nothing is flushed yet: what
     rtl/pic_flush.sv finds in its queue and rtl/dec_top.sv checks its answers against, by deposit. Nothing was filtered, so what the flush
     reads is not compared with what was written."""
-    fl, dec = dut.u_flush, dut.u_dec
+    fl = dut.u_flush
     ring = int(dut.FRAME_URAM.value) != 0 and int(dut.FRAME_WIN2.value) != 0
     fl.fq_w.value = (int(fl.fq_r.value) + (-(-w // int(dut.FL_STRIP.value)) if ring else 1)) % 16
-    dec.flushed_cnt.value = 0; dec.fc_next.value = int(dec.n_rows.value); dec.rel_next.value = 1
-    if ring:
-        sl = dec.g_fb2_ring.u_fb2.u_slots
-        sl.base.value = -(-w // 128); sl.freed.value = 0; dec.g_fb2_ring.tg_off.value = 1
+    for dec in decoders(dut):
+        dec.flushed_cnt.value = 0; dec.fc_next.value = int(dec.n_rows.value); dec.rel_next.value = 1
+        if ring:
+            sl = dec.g_fb2_ring.u_fb2.u_slots
+            sl.base.value = -(-w // 128); sl.freed.value = 0; dec.g_fb2_ring.tg_off.value = 1

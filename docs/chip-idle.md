@@ -418,6 +418,39 @@ This also showed that the bench's own row number (0x605) was past the last row, 
 And no such read is under way when the clock stops: `ipred` reads for a block inside a tile, and the copy of the segment row behind the last superblock row (128 clocks, more than the hold) keeps `wbusy` up, on which the tile's end waits.
 The twin tests both: the FSMs and read registers of `ipred` and of every engine's `blk_ctx` are compared in every clock, and a clock that stops with one of these FSMs not at rest ends the run. `GATE_TWIN_READS=ip` or `ctx` compares these alone. With the reason `tile` taken out (`dec_host_gate_tile`) each catches it by itself: `blk_ctx` in the clock of its first read, `ipred` in its first state.
 
+**The ring of slots** (K60-266: `pic_ring` with its books `pic_slots`, both on the gated clock; `pic_flush`, which reads them, on the clock that never stops). Read in the RTL of b8b1f707, not run yet:
+
+| question | answer |
+|---|---|
+| who holds the clock behind the filters' end | `flush` (`dma_pend`) alone. A strip is in it from its token to its last write answer: queued (`fq_w != fq_r`), then in hand (`rows_out`) |
+| is there a clock between `frame` and `flush` | no. The last strip leaves `pic_slots` in the clock in which `closed` rises; `frame_busy` falls one clock later at the earliest, and in that clock the token is in the queue |
+| the last read and its data | the samples are on the bus two clocks after the read, the write answer comes later. `flush` is still up |
+| the last slots given back (`free`) | one clock after the strip's last read: also long before the answer. So the books are level (`base` = `freed`) before the clock stops |
+| what moves after `flush` fell | as before: `flushed_cnt` one clock later, `fb2_free` two. Also with the last strip, which counts two rows in two clocks: `flush` stays up for the second (`dn_r`) |
+| `n_unit`, a register behind the header | one clock behind the header's register, as the planes' copies: the reason `write` and the hold cover it |
+| a soft reset with strips unread | the reset opens the gate, ring and books are cleared; `flush` stays up until the bus has its answers |
+
+No new reason to run is needed, and none can go. `flush` is up longer than the ring needs (until the answers, not the last read); that costs power only with slow memory.
+
+What watches it: `dec_host` stops the simulation when the flush reads the ring or gives back a slot while the clock stands still. The twin compares the ring's request and read registers and all books in every clock, and stops when the clock has stood for three clocks with a slot not read.
+`GATE_TWIN_READS=ring` compares these alone. `dec_host_gate_strips` runs that with slow writes and four slots, then takes `flush` out: this must be found.
+
+Suites for the pair, with the twin and a host that pauses (`GATE_TWIN=1 TS_PAUSE=300`):
+
+| suites | why |
+|---|---|
+| `dec_host_flushslow`, `dec_host_flushslow_pk10` | four slots, strips of 128, slow writes, reads refused: the ring is full at the filters' end |
+| `dec_host_te4_holds`, `dec_host_gen_holds` | the ring full for long, eight and three slots |
+| `dec_host_strip`, `dec_host_inter_bd10_pk10` | many strips a band; strips of 512, one a band |
+| `bin/slot_ring.sh`: `sr`, `sr_slow`, `sr_eight`, `sr256_six` | two slots a unit, super-resolution, eleven, eight and six slots |
+| `dec_host_strip_quit`, `dec_host_quit` | a soft reset at every phase of a strip |
+| `dec_host_early_first`, `dec_host_early_rows` | the next frame's start with strips still in the ring |
+| `dec_host_picberr`, `dec_host_bad_abort` | writes answered with an error; a reset with writes owed |
+| `dec_host_warm` | resets around a frame, the chip's sizes |
+| `dec_host_gate_64rc`, `dec_host_gate_tile`, `dec_host_gate_strips` | the hold of 64; no frame; the planted fault |
+
+Without the twin: `dec_host_hold2` (random hold-ups inside `dec_top`), `dec_host_poweron_10` (random start values).
+
 **The idle counters.** `R_IDLE`, `B_IDLE`, `W_nothing_offered` and the idle ones of motion compensation stop with the decoder on the chip, so they no longer count the clocks between the frame's end and the read. The sums still hold: `tools/perf_budget.py` and `tools/chip_budget.py` take the frame's clocks from the sum of the block FSM's states, which stands still in the same clocks,
 and the difference is only in their "tail". `tools/host/pace.py` uses the tile's clocks alone. On the card nothing changes: the gate is a wire there.
 
