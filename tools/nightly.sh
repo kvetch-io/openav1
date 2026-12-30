@@ -570,6 +570,8 @@ run dec_host_warm       TS_NEED=inter:1 TS_WARM=200p,3000p,20000p,200ps,6000s,20
 # and a tile far longer than it needs, whose last reads are owed when the row is done
 run dec_host_bad_bytes FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=9,6 BAD_W=128 BAD_H=64 BAD_CASES=rderr:0,rderr:50,rderr:99,latewrite BAD_NEED_ERR=0xC00 python tb/runner.py dec_host test_dec_host_bad
 run dec_host_bad_regs  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=9,6 BAD_W=128 BAD_H=64 BAD_CASES=hugelen,pastend,unwritten,strobe BAD_NEED_ERR=0x400 python tb/runner.py dec_host test_dec_host_bad
+# host values outside their range (K60-303, docs/datasheet.md), in the chip's form: the picture is the good one; without a limit the RTL's own checks end the run
+run dec_host_bad_values OK_NEED=bad_values:1096,dec_host_bad:4 FBX=9 FBY=9 ITX_LANES=2 TE=2 TPE=2 REG_COPIES=1 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 BAD_LAST=3 BAD_FRAME=3 BAD_IVF="$PWD/streams/inter/mf_small_8bit.ivf" BAD_CASES=values:7 python tb/runner.py dec_host test_dec_host_bad
 run dec_host_bad_owed  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 TS_TILE_LAT=700 TS_AXI_OUT=8 BAD_SEEDS=15,6 BAD_W=128 BAD_H=128 BAD_CASES=abortowed:0,abortowed:1,abortowed:5,long:2000 BAD_NEED_OWED=6 python tb/runner.py dec_host test_dec_host_bad
 # the two safeguards of K60-282: the address window for tile bytes (outside by its first or last page: refused; locked: moved by nobody, a soft reset included), and
 # ERR bit 12, a tile that needs more bytes than it has: exactly when the syntax model counts more than 14 bits of padding (seed 15 whole: 14; seed 2 less a byte: 14; seed 12's is the second engine's)

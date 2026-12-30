@@ -17,6 +17,8 @@ the host's own before the next frame; "abortload:k" (BAD_LOADS=n: k = 0 .. n - 1
 loader holds one block that waits and is loading the next (K60-274), the k-th of n such clocks spread over the frame;
 with BAD_LOADS_AT=end in a clock in which a block ends in the predictor beside the start of the next (recon_top o_end).
 "abortheld:n" gives the frame up in the n-th clock in which a superblock waits for a place in the mode-info stores (SB_HOLD=2, +bk_slow=13; K60-266).
+"rows", "nsrc:n" and "planes:n" are good frames with host values outside their range, which must change nothing (K60-303): DEF_ADDR writes, both
+directions, for every row number from 1501 on; n in MF_NSRC, the sources behind the frame's own without an area; n in DMA_CFG [5:4]; "values:n" is all three at once, 3 for the planes.
 "onebyone" is a good frame whose tile columns the host starts one after another, which the filter chain's schedule by superblocks cannot take: ERR bit 2
 must come during the first of them, and the host gives the frame up (K60-266).
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
@@ -145,6 +147,10 @@ HOST_ERR = {"rderr": 1 << 11,         # rderr:n: the read of the 8 bytes at n pe
             "latewrite": 1 << 10}     # every lane's registers written again while the row runs: not taken, the picture is the good one
 
 
+# host values outside their range (K60-303): limited where they are registered, so the picture is the good one and ERR stays 0
+VALUES = ("rows", "nsrc", "planes", "values")
+
+
 def runs_out(hdr, data):
     """Does the tile take more than the 14 bits of padding the specification allows? From the syntax model; None: it cannot say (an
     inter frame, whose tile needs the frame's state, or a damaged tile it gives up on)."""
@@ -183,7 +189,7 @@ def damage(case, tiles, rng):
         joined = b"".join(t); r = random.Random(n)
         cuts = sorted(r.randrange(len(joined) + 1) for _ in range(len(t) - 1))
         t = [bytearray(joined[a:b]) for a, b in zip([0] + cuts, cuts + [len(joined)])]
-    elif kind in ("abort", "abortdma", "abortowed", "abortheld", "abortibc", "abortload", "missing", "onebyone") or kind in HOST_ERR:
+    elif kind in ("abort", "abortdma", "abortowed", "abortheld", "abortibc", "abortload", "missing", "onebyone") + VALUES or kind in HOST_ERR:
         pass
     else:
         raise ValueError(case)
@@ -206,6 +212,7 @@ class Host:
         self.pads = [0, 0]                                   # damaged frames compared with the model's padding: enough bytes, too few
         self.resets_in_copy = 0; self.reads_a_row = [0, 0]   # such resets seen at the clock edge; in copies with one read a row, with more
         self.quit_held = self.resets_held = 0                # clocks with a held superblock until the reset; such resets
+        self.values = 0                                      # host values outside their range that were written
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
     def now(self):
@@ -260,6 +267,29 @@ class Host:
     async def seq(self, s):
         for a, v in s:
             await self.ax.write(a, v)
+
+    async def bad_rows(self, tag):
+        """DEF_ADDR with every number that is no row's, both directions: no row is sent or fetched, DEF_DATA stays."""
+        junk = [0x5A5A0000 | k * 0x0101 for k in range(8)]
+        await self.seq((HR.R_DEF + 4 * k, v) for k, v in enumerate(junk))
+        first, runs_seen = M.ROWS, 0
+        for i in range(first, 2048):
+            for up in (0, 1 << 31):
+                await self.ax.write(HR.R_DEF_ADDR, i | up | (i & 1) << 11)
+                for _ in range(3):
+                    runs_seen += int(self.dut.hs_run.value)
+                    await RisingEdge(self.dut.clk)
+        got = [await self.ax.read(HR.R_DEF + 4 * k) for k in range(8)]
+        if runs_seen or got != junk:
+            self.found.append(("a row past the last one was taken", self.name, f"{tag}: {runs_seen} clocks, DEF_DATA {[hex(x) for x in got]}"))
+        self.values += 2 * (2048 - first)
+
+    async def kept(self, reg, want, tag):
+        """A register's value after the frame: what the decoder made of the bad one."""
+        got = await self.ax.read(reg)
+        if got != want:
+            self.found.append(("a bad value was kept", self.name, f"{tag}: register 0x{reg:03x} reads 0x{got:x}, not 0x{want:x}"))
+        self.values += 1
 
     async def unlock(self):
         """Behind the good frames after "winlock", each of which began with a soft reset: the window is as it was locked. aresetn opens it."""
@@ -390,6 +420,13 @@ class Host:
                     self.g.on = False; self.mem.load(cdf, HR.fs_pack_cdf(M.default_rows(q))); self.defs[cdf] = 1; self.g.on = True
             mf = HR.mf_table(ph, cs.slots, lambda s: getattr(s, "areas", {}).get("mv"), lambda a, b: sm.SequenceState.relative_dist(ph, a, b))
             dseq, layout, total = HR.dma_regs(th0, base, visible=not th0.allow_intrabc)
+            kind, _, bad_n = case.partition(":") if damaged else ("", "", "")
+            rows, nsrc, planes = kind in ("rows", "values"), int(bad_n) if kind in ("nsrc", "values") else 0, 3 if kind == "values" else int(bad_n) if kind == "planes" else 0
+            if nsrc:
+                assert mf is not None and 0 < len(mf["src"]) < nsrc, f"{tag}: the frame projects no motion field, the case proves nothing"
+            if planes:
+                cfg = dict(dseq)[HR.R_DMA_CFG]; good_cfg = cfg | HR.DMA_CFG_AUTO; assert cfg >> 4 & 3 == (planes & 2), f"{tag}: {cfg:#x}"
+                dseq = [(a, v | planes << 4 if a == HR.R_DMA_CFG else v) for a, v in dseq]
             self.area = (base, base + total)
             fseq, L = HR.fs_regs(th0, base + 0x80_0000)
             if not (self.no_rst and self.behind):
@@ -407,9 +444,14 @@ class Host:
             if refuse:
                 self.g.wr = []                               # any write is a stray one
             self.g.on = True
-            await self.seq(HR.load_seq(th0, seg=ld["seg"], cdf_base=cdf, zero_seg=(ld["seg"] is None and not ph.FrameIsIntra), mf=mf))
+            lseq = HR.load_seq(th0, seg=ld["seg"], cdf_base=cdf, zero_seg=(ld["seg"] is None and not ph.FrameIsIntra), mf=mf)
+            if nsrc:
+                lseq = [(HR.R_MF_SRC + 0x20 * s + 8, 0) for s in range(len(mf["src"]), 5)] + [(a, nsrc if a == HR.R_MF_NSRC else v) for a, v in lseq]
+            await self.seq(lseq)
             try:
                 await self.wait(HR.R_FS_STATUS, HR.FS_LD_DONE, HR.FS_LD_DONE, f"{tag}: load")
+                if rows:
+                    await self.bad_rows(tag)
                 if not ph.FrameIsIntra:
                     await self.seq(HR.ref_seq(ph, store, th0.BitDepth > 8, pk10=HR.packed(th0)))
                 await self.seq(fseq)
@@ -450,6 +492,12 @@ class Host:
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, f"{tag}: flush")
                 await self.wait(HR.R_FS_STATUS, 1, 0, f"{tag}: sideband")
                 self.note["err"] = await ax.read(HR.R_ERR); self.seen_err |= self.note["err"]
+                if nsrc:
+                    await self.kept(HR.R_MF_NSRC, 5, tag)
+                if planes:
+                    await self.kept(HR.R_DMA_CFG, good_cfg, tag)
+                if kind in VALUES and self.note["err"]:
+                    self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}, not 0"))
                 if NEED_COPY and self.note["err"] & 2:
                     self.copied = max(self.copied, int(self.dut.u_dec.sh_smp[4].value))
                 if refuse:                                   # a refused save is a failed one: bit 9
@@ -666,8 +714,9 @@ async def bad_then_good(dut):
                 diff = differ(hurt[badf], ref[badf], d.tiles[d.frames[badf][0]][0])
                 dut._log.info(f"BAD {name} {case}: the damaged frame against the good one: {diff or 'NO DIFFERENCE'}")
                 assert diff or case not in ("hugelen", "pastend", "unwritten", "strobe", "winlow", "winhigh"), f"{name} {case}: a tile that must be refused was decoded"
-                if case in ("latewrite", "winlock") and diff:
+                if (case in ("latewrite", "winlock") or case.partition(":")[0] in VALUES) and diff:
                     host.found.append(("a refused write changed the picture", name, f"{diff}"))
+            assert case.partition(":")[0] not in VALUES or (len(hurt) > badf and hurt[badf] is not None), f"{name} {case}: the frame did not end"
             again = await host.play(d, last, clean=clean)
             if host.locked:
                 await host.unlock()
@@ -705,4 +754,4 @@ async def bad_then_good(dut):
     if host.resets_in_copy:                                  # the nightly's minimum (OK_NEED) reads these
         dut._log.info(f"OK: {dict(good=good, cache_hits=hits, resets_in_copy=host.resets_in_copy, one_read_a_row=host.reads_a_row[0], more_reads_a_row=host.reads_a_row[1])}")
         return
-    dut._log.info(f"OK: {dict(frames=good, dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1])}")
+    dut._log.info(f"OK: {dict(frames=good, dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1], bad_values=host.values)}")
