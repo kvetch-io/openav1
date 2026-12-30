@@ -234,6 +234,10 @@ if params.get("REF_CACHE"):
 if os.environ.get("REF_TRACE") == "1":
     probes.append(ROOT / "tb" / "rf_trace.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ"]
+# UNIT_PROBE=1: tb/unit_probe.sv bound into dec_host: what each unit does over time, unit_probe.txt in the run directory, drawn by tools/unit_chart.py
+if os.environ.get("UNIT_PROBE") == "1":
+    probes.append(ROOT / "tb" / "unit_probe.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-WIDTH", "-Wno-UNUSED"]
 # BYTE_PROBE=1: tb/byte_probe.sv bound into msac: the clock of every tile byte taken, byte_probe.txt in the run directory, read by
 # tools/tile_bytes.py (K60-121)
 if os.environ.get("BYTE_PROBE") == "1":
