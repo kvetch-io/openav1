@@ -133,6 +133,10 @@ Cut 7 costs these frames nothing. **The two inter frames are far over 5.5 M all 
 cause: the reference is stored upscaled, so every block of such a frame reads a scaled reference, and there the vertical pass reads eight rows again for each one: a 32x32 strip takes 2,054 clocks, not 84
 (K60-299, `docs/scaled-prediction.md`).
 
+**The filter-intra store, cut 4, on a whole 4K frame.** `FoodMarket2-aom-rt-ld`, frames 0 and 1 in the whole decoder, bit-exact, before and after cuts 3, 4 and 7. Its filter-intra blocks (47,794, `docs/key-frames.md`)
+are all 8x8, the case where a clock a block would show most. Frame 0: 5,719,644 clocks in the tile engines, frame 1: 2,584,290; both the same before and after, in every counter of reconstruction as well.
+Frame 0 is above 5.5 M with and without the cuts.
+
 ## The cuts, ranked
 
 Gain against risk. "Clock" is the longest path inside the block before -> after, without wires; up to 2.30 ns is fine. Lines are the trial's changed lines, or a guess (~).
