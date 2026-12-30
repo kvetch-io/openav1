@@ -9,8 +9,14 @@
   reg [7:0] n; wire [7:0] n_now = aresetn ? n : 8'd0; always @(posedge clk) n <= n_now + (aresetn && wvalid && wready && wlast) - (aresetn && bvalid);
   reg [7:0] q; wire [7:0] q_now = aresetn ? q : 8'd0; always @(posedge clk) q <= frame_start ? 8'd0 : q_now + (aresetn && row_final) - (aresetn && free != 0);
   // one plane or three; dec_host starts the frame before its first row is final
-  reg on; always @(posedge clk) on <= aresetn && (on || frame_start);
-  assign ok = (!row_final || on) && still && fits && (!bvalid || (aresetn && n_now != 0)) && (!row_final || (aresetn && q_now < 8'd8)) && (!frame_start || !pending);
+  reg on; always @(posedge clk) on <= aresetn && !quit && (on || frame_start);
+  // as dec_host has it (K60-266): colour is 4:2:0, so a band has lines of every plane; and a picture gets the strips it has, no more: bands
+  // times strips of 512, in a last band of more than 96 lines of a superblock row of 128 strips of 256
+  wire c420 = width[31:16] == (width[15:0] + 16'd1) >> 1 && width[47:32] == width[31:16] && height[31:16] == (height[15:0] + 16'd1) >> 1 && height[47:32] == height[31:16];
+  wire [6:0] nb = sb128 ? (height[12:0] + 13'd127) >> 7 : (height[12:0] + 13'd63) >> 6; wire [4:0] s5 = (width[12:0] + 13'd511) >> 9; wire [4:0] s2 = (width[12:0] + 13'd255) >> 8;
+  wire tall = sb128 && nb > 1 && (height[6:0] == 0 || height[6:0] > 96); wire [11:0] all = (nb - 1) * s5 + (tall ? s2 : s5);
+  reg [11:0] tk; always @(posedge clk) tk <= frame_start ? 0 : tk + row_final;
+  assign ok = c420 && (!row_final || (on && tk < all)) && still && fits && (!bvalid || (aresetn && n_now != 0)) && (!row_final || (aresetn && q_now < 8'd8)) && (!frame_start || !pending);
   assign see_awaddr = awvalid ? awaddr : 40'd0; assign see_awlen = awvalid ? awlen : 8'd0;
   assign see_wlast = wvalid && wlast; assign see_wstrb = wvalid ? wstrb : 64'd0;
   genvar i; generate for (i = 0; i < 64; i = i + 1) begin : g_wd

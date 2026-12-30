@@ -18,9 +18,10 @@ E = os.environ
 RLAT, OUTN = int(E.get("PF_RLAT", "2")), 1 << int(E.get("PF_OUTA", "4"))
 STRIP = int(E.get("PF_STRIP", "0"))
 NS = int(E.get("PF_NS", "11"))
-# P(awready), P(wready), clocks to an answer (from, to), a stop of all of it every .. clocks for .. clocks
+# P(awready), P(wready), clocks to an answer (from, to), a stop of all of it every .. clocks for .. clocks. SHY: ready comes only once valid is up
 FAST = (1.0, 1.0, 1, 3, 0, 0)
 SPEEDS = [FAST, (0.7, 0.12, 1, 20, 0, 0), (0.9, 0.8, 30, 90, 0, 0), (0.05, 0.9, 5, 10, 0, 0), (1.0, 1.0, 200, 200, 0, 0), (0.5, 0.5, 1, 300, 400, 60)]
+SHY = (0.8, 0.8, 2, 9, 0, 0); SPEEDS.append(SHY)
 
 
 def sample(p, y, x):
@@ -53,6 +54,7 @@ class Bench:
             pa, pw, b0, b1, every, length = s.speed
             stopped = every and s.n % every < length
             ar, wr = not stopped and rng.random() < pa, not stopped and rng.random() < pw
+            if s.speed is SHY: ar, wr = ar and s.held_aw is not None, wr and s.held_w is not None
             b = bool(s.answers) and s.answers[0][0] <= s.n and not stopped
             bad = b and s.answers[0][1]
             rr = rng.random() < s.p_rd
