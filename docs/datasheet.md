@@ -74,39 +74,25 @@ Sources: `tools/head_start.py` on `~/ctc/all-u250-k8b29m90-32dbc94-merged/perf` 
 
 ## Clock reached and size
 
-Synthesis, Nangate45, typical corner, before layout. Source: `docs/checkpoints/chip.csv`, row 32dbc94.
+Synthesis, Nangate45, typical corner, before layout, with the reference cache of 16 KB a port (`REF_CACHE=16`, [ref-cache.md](ref-cache.md)). Source: `docs/checkpoints/chip.csv`, row df569ef (2026-12-29).
 
 | | |
 |---|---|
-| clock | **407 MHz** (the inverse transform is the slowest) |
-| reached / needed with 4 pictures of buffer | 1.50 within 40 Mbit/s, 1.23 over all test streams |
-| logic | 7.734 million NAND2 equivalents |
-| flip-flops | 386,601 |
-| on-chip SRAM | 276.7 Mbit |
+| clock | **451 MHz** without wires, **424 MHz** with estimated wire lengths (the direction search of CDEF is the slowest) |
+| planned | 330 MHz |
+| logic | 5.417 million NAND2 equivalents |
+| flip-flops | 280,881 |
+| on-chip SRAM | 60.7 Mbit |
 | ROM | 1.27 Mbit |
 
-- **This synthesis has one tile column an engine (`TPE = 1`). The clocks above were counted with two.** The whole decoder
-  has been synthesised both ways once, on a version one day older (from 17b163d): with `TPE = 2` it reached 391 MHz instead of 392,
-  with 0.3 % more logic (7.885 against 7.862 million) and 1.6 Mbit more memory ([eight-columns.md](eight-columns.md)).
-  A run of 32dbc94 with `TPE = 2` has not been made. `bin/chip_synth.sh decoder` uses `TPE = 2` since 2026-12-25, so later
-  figures will be of the measured configuration.
+- 5.417 M NAND2 is the netlist as mapped, before any repair for load. It contains 126,579 buffers of the mapping (0.135 M NAND2, 2.5 %).
+- **The clock figures are of the repaired netlist, which is larger: 5.951 M NAND2.** The repair adds 226,564 more buffers and larger gates, together
+  0.534 M NAND2; none of that is in the 5.417 M. A layout replaces both kinds of buffers with its own.
+- The netlist ran beside the RTL for 1,640,258 clocks, 29 frames of four streams, without a difference (`tools/chip_lockstep.py`).
 - The area of the memories is in none of these figures.
-- **After layout: not known.** Single blocks placed on an older commit took 0.95 to 1.09 times their period before layout
-  ([chip-layout.md](chip-layout.md)). The two largest did not close, and the whole decoder has not been placed.
-- Part of the picture memory runs at twice the clock. A chip version would remove that.
-
-## On-chip memory: the plan
-
-Today 276.7 Mbit (synthesis). The study is `docs/chip-memory-size.md`, which is not on the main branch yet. It counts
-from 274.3 Mbit, the figure of a slightly older commit.
-
-| after | Mbit | label |
-|---|---:|---|
-| trimming the filters' block store, a smaller picture ring, small stores | 171.7 | plan |
-| and line buffers for the motion stores | 133.9 | plan |
-| and no reconstruction picture ring | 91.5 | plan |
-| and 10-bit samples instead of 12 (built, K60-247) | 69.5 | plan |
-| and filters that follow by superblocks, not rows | about 29 | a guess; needs a redesign |
+- **After layout: not known.** Single blocks are being placed and routed; the whole decoder has not been.
+- Five batches earlier (32dbc94, 2026-12-25) it was 7.734 M NAND2 and 276.7 Mbit; the steps are rows of
+  `docs/checkpoints/chip.csv`, the memories in [chip-memory-size.md](chip-memory-size.md).
 
 ## DRAM traffic at 4K60
 
