@@ -4,7 +4,7 @@
 #   bin/chip_lay.sh <block> <synthesis dir> <out dir> [--stages plan,place,cts,grt,drt,final,drc,same,mend,wires,pics,late] [--period 3.03] [--threads 8] [--netlist FILE] [--gb N] [--drt-end N] [--set 'NAME VALUE ...']
 #   <block>          synth/chip/lay/<block>.tcl holds its outline, the places of its memories and its pin sides
 #   <synthesis dir>  a run of bin/chip_synth.sh <block>: netlist_rt.v (or --netlist, from there) and mems.tsv are read
-#   drc, same        KLayout's design rules on the finished drawing (synth/chip/lay/gds_drc.sh); the proof that the netlist is still the same logic (tools/chip_lay_same.py)
+#   drc, same        KLayout's design rules on the finished drawing (synth/chip/lay/gds_drc.sh); the netlist is still the same logic: synth/chip/net_same.py, and where that sees a difference the proof by tools/chip_lay_same.py; same.txt says which of them passed it
 #   mend             after a drc that found something: the repairs OpenROAD's own checks do not ask for (tools/chip_lay_mend.py); then --stages mend,final,drc,same
 #   --set            settings of lay.tcl's array L over the block's own, for a trial
 #   --gb             the containers' memory limit
@@ -48,8 +48,15 @@ for s in ${stages//,/ }; do
         -- openroad -no_init -no_splash -exit /s/pics.tcl > "$out/pics_$from.log" 2>&1 || { tail -5 "$out/pics_$from.log" >&2; exit 1; }
     done; ls "$out"/pic_*.png; continue
   fi
-  if [ "$s" = same ]; then
-    python3 "$root/tools/chip_lay_same.py" "$out/netlist_in.v" "$out/$block.v" "$block" "$out/cells.lib" "$out/same" | tee "$out/same.txt"; continue
+  if [ "$s" = same ]; then       # net_same.py takes sizes, buffers, copies and nothing else; what it calls different may still be the same function: chip_lay_same.py proves or refutes that
+    ml=; [ -s "$out/macros.lib" ] && ml=$out/macros.lib; rc=0
+    python3 "$root/synth/chip/net_same.py" check "$block" "$out/netlist_in.v" "$out/$block.v" "$out/net_same.tsv" "$out/cells.lib" $ml > "$out/net_same.txt" 2>&1 || rc=$?
+    tail -n 1 "$out/net_same.txt"
+    case $rc in
+      0) echo "LAY same logic: by net_same.py" | tee "$out/same.txt";;
+      1) python3 "$root/tools/chip_lay_same.py" "$out/netlist_in.v" "$out/$block.v" "$block" "$out/cells.lib" "$out/same" | tee "$out/same.txt"; echo "LAY same logic: by chip_lay_same.py, net_same.py says DIFFERENT (net_same.tsv)" | tee -a "$out/same.txt";;
+      *) echo "chip_lay.sh: net_same.py ended with $rc: $out/net_same.txt" >&2; exit 1;;
+    esac; continue
   fi
   dock --memory "${gb}g" --memory-swap "${gb}g" -v "$out:/w" -v "$run:/s:ro" -v "$P:/n:ro" -v "$Q:/p:ro" -e LAY_STAGE="$s" -e LAY_OUT=/w -e LAY_BLOCK="/s/$block.tcl" -e LAY_TOP="$block" -e LAY_PERIOD="$period" \
     -e LAY_THREADS="$threads" -e LAY_DRT_END="$drtend" -e "LAY_SET=$setting" -e LAY_NETLIST=/w/netlist_in.v -e LAY_TECH=/w/tech.lef -e LAY_LEFS="/w/cells.lef /w/macros.lef" -e LAY_LIBS="/w/cells.lib /w/macros.lib" \
