@@ -96,7 +96,8 @@ register content is proven (`mc_filt_taps_hw8_2`). The rest are run control, sca
 
 **coef_rd after K60-292**, 399 faults: 354 caught, 18 harmless, 26 unseen, 1 visible. That one was a 64x64 transform with a one-dimensional type, which the syntax does not have; the solver's
 wrapper now knows (`tb/faults/coef_rd.v`). Two of the unseen were a hole: the bench never had a small block wait at a nearly full coefficient store, so `cq_room` could promise too much.
-It now fills the store with small blocks and checks `cq_room` before every phase B, and catches both: 356 of 399, 18 harmless, 25 unseen. By reading the code the others change no coefficient:
+It now lets blocks of every size wait at a store as full as it may be, and checks `cq_room` in every clock before phase B: 356 of 399 caught, 18 harmless, 25 unseen, and of 40 faults on `cq_room` alone all but
+12, which only change bits that are shifted out or that another bit covers. By reading the code the others change no coefficient:
 
 | line | why nobody sees it |
 |---|---|
