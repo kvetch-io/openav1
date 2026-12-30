@@ -15,6 +15,7 @@ coef_rd.sv scan_rom.sv: coef_top --block coef_rd --keep cq_count --keep cq_we --
 fc_rstore.sv: fc_rstore -n 300 --depth 8
 mv_mem.sv: mv_mem -n 300 --depth 12
 mf_band.sv: mf_band --depth 8
+sr_stream.sv: sr_stream -n 200 --keep step_x --keep init_subpel --depth 8 -- SR_NL=2 SR_BANDS=60
 edge_line.sv: edge_line -n 200
 cdef_row.sv: cdef_row -n 200
 lf_filt.sv: lf_filt -n 200 -- LFF_PIPE=1
