@@ -1136,8 +1136,8 @@ module recon_top
                         // block_warp (7.11.3.5): the first 8x8's centre in luma units through the affine model (16.16);
                         // the region of the strip's 8x8s comes in B_MC_STRIP2
                         srcx = 22'((22'(px) + 22'd4) << mc_sx); srcy = 22'((22'(py) + 22'd4) << mc_sy);
-                        sc_ma0 <= w_p[mc_l][2]; sc_ma1 <= w_p[mc_l][3]; sc_cx <= 39'(w_p[mc_l][0]);
-                        sc_mb0 <= w_p[mc_l][4]; sc_mb1 <= w_p[mc_l][5]; sc_cy <= 39'(w_p[mc_l][1]);
+                        sc_ma0 <= w_p[mc_l][2]; sc_ma1 <= w_p[mc_l][3]; sc_cx <= 39'(signed'(w_p[mc_l][0]));
+                        sc_mb0 <= w_p[mc_l][4]; sc_mb1 <= w_p[mc_l][5]; sc_cy <= 39'(signed'(w_p[mc_l][1]));
                         sc_n0 <= srcx; sc_n1 <= srcy;
                         sc_xs <= 12'd1024; sc_ys <= 12'd1024; mc_xf0 <= 10'd32; mc_yf0 <= 10'd32;
                     end else if (!mc_scl) begin
@@ -2940,7 +2940,7 @@ module recon_top
                 R_ADD: begin                             // read the run at (row ci, offset aro); an earlier run is added and written this cycle
                     p_valid <= 1'b1; pci <= ci; p_ro <= aro;
                     padd_x_r <= FBX'(t.x + PXW'(aro));
-                    padd_y_r <= FBY'(t.y + PXW'(flip_ud ? 7'(th_px - 7'd1 - ci) : ci));
+                    padd_y_r <= FBY'(t.y + PXW'(flip_ud ? {th_px - 7'd1 - ci} : ci));
                     if (aro + 8'sd16 < $signed({1'b0, tw_px})) aro <= aro + 8'sd16;
                     else if (ci + 7'd1 < th_px) begin aro <= aro0; ci <= ci + 7'd1; end
                     else rs <= R_ADD_LAST;
