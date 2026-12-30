@@ -285,8 +285,9 @@ async def corners(dut):
         dut.quit.value = 1; await s.tick(); assert not int(dut.done.value), "a row done in a soft reset"; dut.quit.value = 0; await s.tick(20)
         assert s.done == 1 and not int(dut.pending.value)
         if int(dut.SB128.value):
-            for fmt, w in zip(formats(dut)[:3], (4096, 4096, 3900)):
-                h = 353 if fmt == "16" else 225; c, d = (w + 1) // 2, (h + 1) // 2
+            # 97 lines are left for the last band: half strips from here on; from 110 its units need their second slot
+            for fmt, w, h in zip(formats(dut)[:3], (4096, 4096, 3900), (225, 370, 250)):
+                c, d = (w + 1) // 2, (h + 1) // 2
                 await s.picture([w, c, c], [h, d, d], fmt, 3, 128, far(), [64 * (-(-x // (51 if fmt == "10" else 32 if fmt == "16" else 64)) + 1) for x in (w, c, c)])
                 s.n_w = 0; await s.rows(-(-h // 128), 1.0); await s.tick(2); s.compare(s.expect(), f"{fmt} bit, {w}x{h}, half strips")
                 assert int(dut.beats.value) == s.n_w and next(s.order, None) is None
