@@ -646,9 +646,13 @@ Tile clocks (`T_tile_busy`) serve for frames that the tile part sets the pace of
 | | 4thTTlsnjFo frame 41 (64) | 3,284,303 / 3,300,635 | +0.50 % | 3,364,986 / 3,309,531 | **-1.6 %** |
 | | split q35 frame 1 | 2,488,212 / 2,514,791 | +1.07 % | 2,661,055 / 2,524,878 | **-5.1 %** |
 | | UEQSkaqrMZA frame 27 (light, 64) | 1,563,630 / 1,606,438 | +2.74 % | 1,650,662 / 1,618,507 | **-1.9 %** |
+| | **FlowerKids-aom-hi-sb64 frame 1** (heavy, two tile rows) | 4,962,487 / 4,960,713 | -0.04 % | 5,043,170 / 4,964,363 | **-1.6 %** |
+| | YachtRide8-svt-p3-1x2 frame 5 | 3,314,981 / 3,334,031 | +0.57 % | 3,395,664 / 3,337,469 | **-1.7 %** |
+
+"Before" is F1 without C and D (df569ef in the last two rows). **No frame above 4 M clocks gets longer: met on the three there are here (split q50, natural q36, FlowerKids), not proven for others.** The whole step against the decoder before F1 is in the next section.
 
 - **The gain is D's.** C alone (strips of 512 out of the ring of rows) moves the last flush by 0.00 to +0.13 % on the three split and natural frames. There the flush still begins when a whole band is final, so the last band's lines (about 170,000 clocks with superblocks of 128,
-  81,000 to 87,000 with 64) come behind the filters. With slots a strip goes out while its band is still filtered; 8,000 to 12,000 clocks are left behind the filters.
+  81,000 to 87,000 with 64) come behind the filters. With slots a strip goes out while its band is still filtered; 3,000 to 12,000 clocks are left behind the filters.
 - **What it costs** is luma's CDEF waiting for a slot, 3,000 to 194,000 clocks a frame, most of it in frames whose reconstruction runs ahead of the filters. On the shared memory the picture's writes also meet the reference reads of the same time.
 - The memory: `fb2` 23.59 -> 2.70 Mbit (computed). A slot is 0.246.
 
@@ -662,6 +666,12 @@ Batch 37's image (F1) against batch 36's: every picture bit-exact, 21,419 frames
 | NocturneDance-svt-ld 5, card-like | 1,394,018 / 1,502,379 (+7.8 %) | 1,636,186 / 1,636,186 | 0 |
 | the same, shared LPDDR4X (nothing held) | 1,615,956 / 1,616,297 | 1,714,447 / 1,713,596 | -0.05 % |
 | YachtRide8-svt-p3-1x2 5, shared LPDDR4X | 3,114,625 / 3,283,715 (+5.4 %) | 3,226,969 / 3,395,664 | **+5.2 %** |
+| the same, card-like | 2,339,878 / 2,686,609 (+14.8 %) | 2,922,396 / 2,922,411 | 0 |
+
+**F1, C and D together** on YachtRide8 frame 5, shared memory: 3,337,469 clocks against 3,226,969, **+3.4 %**; D wins back a third of F1's loss. On card-like memory F1 loses nothing; D was not run there.
+
+**A hold of 32** (`SB_HOLD=32`, F1 alone) takes 3,312,882 clocks, +2.7 %: half of the loss back. It costs 729,088 bits in `mi_store`, with or without C and D, and 3.93 Mbit more in F2's row store if that is built with the same hold (both computed). It stays at 16: this frame needs
+3.34 M of the 5.5 M clocks, and no heavy frame on the card lost anything.
 
 **Why one loses and the other does not.** In the first the filters (and the flush: 8 samples a clock, 1.57 M for a 4K picture) set the pace from top to bottom. In YachtRide8 they do in the upper half, and reconstruction does in the lower half. Before F1 reconstruction built up a lead in the upper
 half (the filters finish row 16 252,000 clocks behind its last superblock start) and spent it by row 22. F1 caps it at 64 superblocks of 64, about one row, 121,000 clocks at most; it is gone at row 17, and from there the filters end each row 2,000 to 17,000 clocks behind reconstruction. The second tile row has nothing to do with it: the step between the tile rows
