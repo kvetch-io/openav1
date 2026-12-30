@@ -3,8 +3,9 @@
 # LAY_STAGE  plan | place | cts | grt | drt | final | mend (after drc: tools/chip_lay_mend.py) | wires | late
 # The block's own part is $LAY_BLOCK (synth/chip/lay/<block>.tcl): die, macro places, pin sides, margins, see there.
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
-# the block's settings and what they are when it says nothing
-array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 drop_buffers 0 pins_from {} rc_measured 1 grt_iter 50 clock_space {} drt_from grt keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
+# the block's settings and what they are when it says nothing. cap_margin: % the repair keeps free of a cell's largest load, because an estimate by length misses a single net
+# (itx2d: 1,516 outputs over their limit after extraction, half of them by 9 % or less; the estimate with the measured capacitances shows 918 of them)
+array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
 proc place_macros {} {}
 source $::env(LAY_BLOCK)
 array set L $::env(LAY_SET)          ;# --set 'name value ...' of a trial run
@@ -180,7 +181,7 @@ if {$stage eq "plan"} {
     layers
     global_placement -density $L(density) {*}$L(gpl)
     estimate_parasitics -placement; slacks placed0
-    repair_design -verbose
+    repair_design -cap_margin $L(cap_margin) -slew_margin $L(cap_margin) -verbose
     repair_timing -setup -setup_margin $L(margin_setup) -verbose
     settle; estimate_parasitics -placement; slacks placed
     save place
@@ -217,7 +218,7 @@ if {$stage eq "plan"} {
     estimate_parasitics -global_routing; slacks global0
     write_db $out/grt0.odb
     if {$L(grt_iter) < 10} { exit }                 ;# a look at the crowding only
-    repair_design -verbose
+    repair_design -cap_margin $L(cap_margin) -slew_margin $L(cap_margin) -verbose
     global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -congestion_iterations [expr {max(10, $L(grt_iter) / 2)}] -allow_congestion -congestion_report_file $out/congestion1.rpt
     estimate_parasitics -global_routing
     repair_timing -setup -setup_margin $L(margin_setup) -verbose

@@ -50,8 +50,9 @@ def main():
     used = set(re.findall(r'^\s+(c(?:sram|rom)_\d+)\s', open(a.netlist).read(), re.M))
     rows = [l.rstrip('\n').split('\t') for l in open(a.mems)][1:]
     rows = [r for r in rows if r[0] in ('SRAM', 'ROM') and r[1] in used]
-    if {r[1] for r in rows} != used or not used:
-        raise SystemExit(f'chip_lay_macros.py: {sorted(used - {r[1] for r in rows})} of the netlist are not in {a.mems}, or there is no memory')
+    if {r[1] for r in rows} != used:
+        raise SystemExit(f'chip_lay_macros.py: {sorted(used - {r[1] for r in rows})} of the netlist are not in {a.mems}')
+    if not used: print('no memory in this block')
     lef, lib = open(a.lef, 'w'), open(a.lib, 'w'); seen = {}
     lef.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
     lib.write('library (chip_lay_macros) {\n  delay_model : table_lookup;\n  time_unit : "1ns";\n  voltage_unit : "1V";\n  current_unit : "1mA";\n  capacitive_load_unit (1, ff);\n'
