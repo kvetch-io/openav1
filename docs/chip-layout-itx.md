@@ -171,7 +171,20 @@ what the reader really adds (`out_min_of`), and pins nobody reads (`unread`). Sk
 | the engine, flat | 24 of `rec_w` to the event stores | 0.034 | -0.050 | **-0.065** | **-0.165** |
 | the engine, flat | 20 of `tx_rec` to the event stores | 0.020 | -0.020 | **-0.038** | **-0.138** |
 
-The engine's readers are memories, which want their inputs held for 0.05 ns (assumed in the memories' models). **"No hold time" is therefore too kind for any output that ends in a memory; which outputs of the finished blocks do is not checked yet.**
+The engine's readers are memories, which want their inputs held for 0.05 ns (assumed in the memories' models). **"No hold time" is therefore too kind for any output that ends in a memory.** Which outputs of the finished blocks do (`bin/chip_hold_out.sh`, netlist of e73c0fad, before the last changes of the RTL; no wires; one of the four engines, the others are copies):
+
+| block | output signals | with less than nothing in front of the reader | of them into a memory | the worst, ns | where |
+|---|---:|---:|---:|---:|---|
+| `blk_syntax` | 1,479 | 923 | 248 | -0.050 | addresses of the motion field, vector and saved-context memories |
+| `sr_stream`, first of each plane | 101, 102, 102 | 3, 3, 3 | 3, 3, 3 | -0.027 | |
+| `sr_stream`, second of each plane | 88, 48, 48 | 82, 44, 44 | 82, 44, 44 | -0.050 | line and tag of the strip buffer |
+| `cdef_dir` | 30 | 3 | 3 | -0.050 | `dw_info` |
+| `mc_filt`, two instances | 116, 374 | 43, 19 | 0 | -0.023 | registers right behind the pin |
+| `ipred` | 203 | 10 | 0 | -0.020 | registers right behind the pin |
+| `itx2d` | 313 | 8 | 0 | -0.021 | registers right behind the pin |
+| `msac` | 254 | 0 | 0 | +0.013 | |
+
+"In front" is the delay of the gates behind the block's pin, less what the register or memory wants its input held for. How late the pin itself is, and the wire, come on top and help: the table names candidates, not violations.
 Hold is met inside those blocks; between blocks it is shown at the top.
 
 **Rule for the top.** A signal that goes from a block's pin into a memory reaches the memory no earlier than 0.18 ns after the clock's edge: 0.10 ns of skew, 0.05 ns of hold time of the memory, 0.03 ns of margin (the margin every block is repaired with). What the pin and
