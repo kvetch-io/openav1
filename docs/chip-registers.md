@@ -223,6 +223,8 @@ What the waiting costs, from 115 whole-frame simulations at 3840 wide (32 to 34 
 | share of all clocks in these frames | 3.6 % |
 | share in the fastest frame (1.72 M clocks) | 14.7 % |
 
+Since K60-302 the host software counts this for every frame (`docs/pace-counters.md`, "Whole pictures"); by the length of the frame: `docs/4k60-budget.md`.
+
 At 330 MHz a 60 Hz frame has 5.5 M clocks, so the tail is 2.4 % of it, 8 % in the worst. Writing the registers is about 230 writes, under 1,000 clocks on a fast bus.
 
 - **A second set of registers would win only those 1,000 clocks**, or the time of a slow host processor. For 12,000 flip-flops that is not worth it.

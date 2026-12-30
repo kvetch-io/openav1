@@ -18,7 +18,8 @@ the script stops if they differ by more than 20,000 clocks). The buckets:
   syn   = PERF_REC (dec_top: tile busy, the current engine's event queue empty, reconstruction not busy: waiting for
           the syntax engine the arbiter is on, including any wait of that engine for bytes)
   hold  = H_frame_state + H_superblocks (H_fb0_window in old files) + H_row_store (reconstruction held from outside)
-  tail  = C - T_tile_busy (the host's register writes before the tile row starts, the reading after)
+  tail  = C - T_tile_busy (the host's register writes before the tile row starts, the reading after; with host software since
+          K60-302 the counters are read when the picture is through, so the filters' and the flush's clocks after the last tile are in it)
   rest  = R_IDLE - pred - syn - hold - tail: idle clocks no counter names (queue empty while the block FSM is busy,
           i.e. a block's prediction running with none of its transform blocks offered yet; a superblock start at the
           head; the clock-late registration of the counters). The script stops if rest is negative on any frame

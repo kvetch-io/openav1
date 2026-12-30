@@ -28,6 +28,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tb'))
 import obu_parser  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from head_start import frame_clocks  # noqa: E402
 
 # A.3: level -> MaxPicSize, MaxHSize, MaxVSize, MaxDisplayRate, MaxDecodeRate, MaxHeaderRate, MainMbps, HighMbps,
 #               MaxTiles, MaxTileCols, MainCR, HighCR   (read from third_party/spec/av1-spec.txt, 2026-12-12)
@@ -281,10 +283,8 @@ def main():
 
     # our decoder in the model's place
     r = list(csv.DictReader(open(a.clocks)))
-    # what the frame took, less the clocks it waited for the host's bytes (as tools/head_start.py counts); older files
-    # have no such counter: then all clocks reconstruction was measured for
-    clocks = [int(x['T_tile_busy']) - int(x['P_late']) if x.get('T_tile_busy') and x.get('P_late') else
-              sum(int(v) for k, v in x.items() if k.startswith('B_')) for x in r]
+    # what the frame took, less the clocks it waited for the host's bytes: tools/head_start.py's rule, whole pictures where the file has them
+    clocks = frame_clocks(r)
     if len(clocks) != len(decoded):
         sys.exit(f"{a.clocks}: {len(clocks)} frames, the stream decodes {len(decoded)}")
     pools = [int(x) for x in a.pool.split(',')]

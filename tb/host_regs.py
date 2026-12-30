@@ -707,6 +707,94 @@ async def soft_reset(ax):
     return up[0]
 
 
+class PictureClocks:
+    """The clocks of a whole picture from the counters there are (K60-302, docs/pace-counters.md "Whole pictures"). Reconstruction's block FSM is in
+    one state in every clock, so the B_ counters together are the clocks since the soft reset, and outside the tile rows only B_IDLE moves. It is read
+    where something begins or ends; each method is a list of register accesses (a generator: ("r", address) or ("w", address, value)), so that the host
+    (HostDecoder.count) and a bench (count_on) make the same ones.
+      load, loaded    around START of the frame's loads (segment map, CDF rows); a projection goes on behind them and is not waited for
+      start, started  around START of the frame
+      resume, pause   before a tile row's start or the CDF save between two rows; at the row's end, or the save's. From pause to resume the decoder waits for the host
+      saving          behind START of the CDF save: the picture does not end before it
+      end             after the last tile row, until frame, picture flush and frame state are all through: the last write is answered
+    The host sees an end only by asking, so each is taken between two readings; what is given is the later one, never too few clocks, and `slack` is how many
+    too many it can be. On a decoder whose clock stops when it is idle the count stands still soon after the end, HOLD clocks and a few late."""
+    BUSY = ((R_STATUS, 1 << 3), (R_DMA_STATUS, 1 << 3), (R_FS_STATUS, 1))        # in the order in which they end for good
+
+    def __init__(self):
+        self.gaps = self.slack = self.load_clocks = self.lo = 0; self.frozen = False
+
+    @staticmethod
+    def park():
+        yield "w", R_PERF_SEL, 32                            # B_IDLE
+        yield "r", R_PERF_VAL; yield "r", R_PERF_VAL         # the registered read-out settles behind the select
+
+    def load(self):
+        yield from self.park()
+        self.l0 = yield "r", R_PERF_VAL
+
+    def loaded(self):
+        l1 = lo = yield "r", R_PERF_VAL
+        while True:
+            if (yield "r", R_FS_STATUS) & 1 << 3: break      # FS_LD_DONE
+            lo = yield "r", R_PERF_VAL
+        hi = yield "r", R_PERF_VAL
+        self.load_clocks, self.slack = hi - self.l0, hi - lo + l1 - self.l0
+
+    def start(self):
+        yield from self.park()
+        self.c0 = yield "r", R_PERF_VAL
+
+    def started(self):
+        self.c1 = self.since = yield "r", R_PERF_VAL
+        self.slack += self.c1 - self.c0
+
+    def resume(self):
+        self.gaps += (yield "r", R_PERF_VAL) - self.since
+
+    def pause(self):
+        self.since = yield "r", R_PERF_VAL
+
+    def saving(self):
+        lo = yield "r", R_PERF_VAL
+        while not (yield "r", R_FS_STATUS) & 1 << 6:         # FS_SV_DONE
+            lo = yield "r", R_PERF_VAL
+        self.lo = lo
+
+    def end(self):
+        lo = max(self.since, self.lo)
+        while True:
+            c = yield "r", R_PERF_VAL
+            for a, bit in self.BUSY:
+                if (yield "r", a) & bit: break
+            else: break
+            lo = c
+        self.hi = was = yield "r", R_PERF_VAL
+        for _ in range(48):                                  # HOLD is 64 clocks, a read four or more
+            c = yield "r", R_PERF_VAL
+            if c == was:
+                self.hi, self.frozen = c, True; break
+            was = c
+        self.slack += self.hi - lo
+
+    def columns(self, hist):
+        """What a frame's line gets; hist: the counters, read after end()."""
+        whole = self.hi - self.c0 + sum(v for n, v in hist.items() if n.startswith("B_") and n != "B_IDLE")
+        return dict(C_load=self.load_clocks, C_start_to_end=whole, C_host_gaps=self.gaps, C_picture=whole - self.gaps, C_sum=self.load_clocks + whole - self.gaps,
+                    C_tail=self.hi - self.since, C_slack=self.slack, C_frozen=int(self.frozen))
+
+
+async def count_on(ax, steps):
+    """PictureClocks' accesses on a tb/axil.py master."""
+    v = None
+    try:
+        while True:
+            op = steps.send(v)
+            v = await ax.read(op[1]) if op[0] == "r" else await ax.write(op[1], op[2])
+    except StopIteration:
+        pass
+
+
 class HostError(Exception):
     pass
 
@@ -773,8 +861,12 @@ class HostDecoder:
         """Stage B (docs/frame-state.md): the card loads the frame's segment map and / or CDF rows from a reference slot's
         areas and projects the motion field (rtl/fs_load.sv, rtl/mf_project.sv), before the frame's first tile. The frame
         header goes first: the loader and the projection engine take mi_rows / mi_cols from it."""
-        self.write_seq(load_seq(th, seg=seg, cdf_base=cdf_base, zero_seg=zero_seg, mf=mf))
+        seq = load_seq(th, seg=seg, cdf_base=cdf_base, zero_seg=zero_seg, mf=mf)
+        self.write_seq(seq[:-1])
+        self.count("load")
+        self.write_seq(seq[-1:])                         # START_LOAD
         t_ld = time.monotonic()
+        self.count("loaded")
         st = self.poll(R_FS_STATUS, FS_LD_DONE, FS_LD_DONE, f"{tag}: frame-state load")
         self.stats["ld_time"] = self.stats.get("ld_time", 0.0) + time.monotonic() - t_ld   # the host's wait on the loader group
         if st & FS_LD_ERR:
@@ -785,6 +877,7 @@ class HostDecoder:
         """Stage B: lane `engine`'s CDF rows (the context tile's, after its tile row) to cdf_base on the card."""
         t_sv = time.monotonic()
         self.write_seq(sv_regs(cdf_base, engine) + [(R_START, START_SAVE)])
+        self.count("saving")
         st = self.poll(R_FS_STATUS, FS_SV_DONE, FS_SV_DONE, f"{tag}: CDF save")
         self.stats["sv_time"] = self.stats.get("sv_time", 0.0) + time.monotonic() - t_sv   # the host's wait on the CDF save (between tile rows)
         if st & FS_SV_ERR:
@@ -885,10 +978,31 @@ class HostDecoder:
         rec = {"tag": tag, "bytes": nbytes, "tile_s": time.monotonic() - t_start, "syn_stall": self.rd(R_PERF_SYN), "rec_idle": self.rd(R_PERF_REC),
                "gap_s": None if self._row_done is None else t_start - self._row_done}
         if self.perf_recon:                              # reconstruction's state histogram since the frame's reset
-            rec["recon"] = self.read_recon_hist() if last else self.read_own()
+            if last and self.clocks is not None:
+                rec["recon"] = None                      # read when the picture is through (count_end)
+            else:
+                rec["recon"] = self.read_recon_hist() if last else self.read_own()
+                if not last and self.clocks is not None:
+                    self.wr(R_PERF_SEL, 32)              # B_IDLE again; it is read next behind the next row's registers
         self.perf_tiles.append(rec)
 
     perf_recon = False
+    clocks = None                                    # PictureClocks of the frame at work when the counters are wanted (perf_recon); a plain run makes none of its accesses
+
+    def count(self, step):
+        """One of PictureClocks' steps, on the frame at work."""
+        if self.clocks is None:
+            return
+        steps, v, t0 = getattr(self.clocks, step)(), None, time.monotonic()
+        try:
+            while True:
+                op = steps.send(v)
+                v = self.rd(op[1]) if op[0] == "r" else self.wr(op[1], op[2])
+                if time.monotonic() - t0 > self.poll_timeout:
+                    return                                   # the usual wait behind it says what did not end
+        except StopIteration:
+            pass
+
     _row_done = None                                 # when the host saw the tile row before done; None before a frame's first
     _own_sels = None                                 # [(PERF_SEL, P_own name)] of this image, read once
 
@@ -930,6 +1044,12 @@ class HostDecoder:
             out[n] = self.rd(R_PERF_VAL)
         return out
 
+    def count_end(self):
+        """The frame's last answer is in: its counters, with the whole picture's clocks."""
+        if self.clocks is not None and hasattr(self.clocks, "hi"):
+            hist = self.read_recon_hist()
+            self.perf_tiles[-1]["recon"] = {**hist, **self.clocks.columns(hist)}
+
     def tile_row_seq(self, tiles, tag, dec=None):
         """(each tile's lane, the register writes of a tile row up to its start), for run_tile_row's `ready`: worked out before the frame
         starts, because packing the headers in Python between two rows is time the filter chain catches up in (perf_note)."""
@@ -965,10 +1085,12 @@ class HostDecoder:
                 pairs += [(R_DEF + 4 * k, w) for k, w in enumerate(words(row, 8))]
                 pairs.append((R_DEF_ADDR, i))
             self.write_seq(pairs)
+        self.count("resume")
         self.wr(R_START, START_TILE)
         t0 = time.monotonic()
         st = self.poll(R_STATUS, ST_TILE_DONE, ST_TILE_DONE, f"{tag}: tile done")
         t_done = time.monotonic()
+        self.count("pause")
         nbytes = sum(n for _, (_, n) in tiles)
         self.perf_note(tag, nbytes, t0, last)
         self._row_done = t_done
@@ -996,7 +1118,9 @@ class HostDecoder:
         if cdef_on(hdr):
             self.write_wide(R_CH, pack(CDEF_FIELDS, cdef_vals(hdr)), CH_WORDS)
         self.wr(R_CTRL, CTRL_PIPE | (n_tile_cols << 16))
+        self.count("start")
         self.wr(R_START, START_FRAME)
+        self.count("started")
 
     def error_text(self):
         """ERR in words."""
@@ -1072,6 +1196,7 @@ class HostDecoder:
             if not self.window_ok(hdr0, n_tile_cols, **{k: v for k, v in getattr(self, "geom", {}).items() if k in ("fbx", "fby", "sb128", "te", "tpe")}):
                 raise HostError(f"{tag}: outside the image's limits (sb128 / non-4:2:0 / tile columns / intrabc / wider than 1 << FBX or taller than 1 << FBY)")
             t = {}
+            self.clocks = PictureClocks() if self.perf_recon and self.perf_tiles is not None else None
             t0 = time.monotonic()
             # the flush target: a frame buffer no live reference slot holds a picture or state areas in; a picture
             # still being read back (overlap_read) keeps its buffer until the read is done
@@ -1124,15 +1249,21 @@ class HostDecoder:
                 when the slot keeps the rows the frame started with)."""
                 lanes = self.run_tile_row(row, tag_, dec=None, rows=False, ready=ready, last=last)   # the loader wrote the rows
                 if ph.context_update_tile_id in row_k and not dis:
+                    if not last:                         # the next row waits for the save: its clocks are the picture's
+                        self.count("resume")
                     self.frame_state_save(fsL["cdf_base"], lanes[row_k.index(ph.context_update_tile_id)], tag)
+                    if not last:
+                        self.count("pause")
             for k, r in enumerate(tile_rows):
                 run_row(*r, last=k == len(tile_rows) - 1)
             t["tiles"] = time.monotonic() - t0
             t0 = time.monotonic()
+            self.count("end")
             self.frame_pipe_finish(tag)
             t["finish"] = time.monotonic() - t0                  # the trailing filter rows after the last tile
             self.flush_wait(tag)
             self.error_check(tag)
+            self.count_end()
             t["filters"] = time.monotonic() - t0                     # finish + the DDR flush of the released rows
             t0 = time.monotonic()
             if want_planes and getattr(self, "overlap_read", False):

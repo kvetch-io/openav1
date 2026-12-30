@@ -160,3 +160,36 @@ takes 1,403,944 tile clocks on batch 35's RTL and 1,403,964 on batch 36's; the c
   between rows (18 accesses with four engines, 22 the first time); the other counters after the frame's last row.
 - `gap_ms` in the `--perf-tiles` file is the pause before a row as the host saw it (empty for a frame's first row), and decode.py
   prints the median and the longest. Look there before comparing two runs.
+
+## Whole pictures (K60-302, 2026-12-30)
+
+`T_tile_busy` stops at the last tile. The next frame can start only when the filters are done, the last write is answered and the frame state is written, and before its
+START its CDF rows are loaded. `decode.py --perf-recon` counts all of it, with the counters there are: the block FSM is in one state in every clock, so the `B_` counters
+together are the clocks since the soft reset, and outside the tile rows only `B_IDLE` moves. The host reads it where something begins or ends (`PictureClocks` in `tb/host_regs.py`).
+
+| csv column | clocks |
+|---|---|
+| `C_load` | START of the loads until the CDF rows are in. A segment map and a motion projection go on beside the tiles, band by band: what they cost is in the tile clocks |
+| `C_start_to_end` | START of the frame until frame, flush and frame state are through |
+| `C_host_gaps` | in it, but the host's: START to the first tile row, and the pauses between rows without the CDF save |
+| `C_picture` | `C_start_to_end` - `C_host_gaps`: tile rows, the save between them, the tail |
+| `C_sum` | `C_load` + `C_picture`. **This, less `P_late`, is held against 5.5 M clocks**: nothing of it can overlap with another frame |
+| `C_tail` | the last tile row's end until the end |
+| `C_slack` | at most so many of the clocks above are the host's asking: it sees an end only by a register read. The columns are never too low |
+| `C_frozen` | 1 where the decoder's clock stops when idle (the chip, simulation), 0 on the card |
+
+- `tools/head_start.py` (and with it `ctc_card.sh`'s need.txt, `chip_scoreboard.py`, `decoder_model.py`) takes `C_sum` - `P_late` where a file has it and says "counted: n of m clips by
+  whole pictures". A file without it is read by its tile clocks, too low by the loads and the tail. `tools/host/pace.py` prints loads, picture, tail and their sum.
+- An image from before this has the counters but not the host software: `bin/ctc_card.sh --host <this checkout>`.
+- **Only with `--perf-recon`.** A run for the frame rate makes none of these accesses. With it the counters are now read behind the flush, not beside it, so its frame rate is lower than before (some
+  60,000 clocks a frame are no longer hidden in the tail), and `W_nothing_offered`, `H_fb2_ring` and the idle counters of the `M_` group hold the tail too. Six more accesses fall between two tile rows (28 at most).
+- `tools/gate_whatif.py` still bounds the tile clocks alone.
+
+**Checked in simulation** (`TS_CLOCKS=1`, suites `dec_host_clocks`, `_open`, `_bad`): every frame's signals give the truth, from the clock START is taken to the clock the last reason to run falls.
+With the gate on the decoder's clock the count stands still behind the end, and its reading less the gate's hold is the truth plus one constant (-1), in every frame: 8 frames of four streams with slow picture writes and a hold of 64 (tails up to 911,623), 15 more with a hold of 4, and
+three 4K frames in the image's configuration (tile clocks of two of them equal to the card's on batch 37, 5,711,644 and 2,922,698; the third 1.6 % more).
+With a clock that never stops, as on the card, the truth lies within `C_slack` below the figure. A host that forgets to wait for the flush is found.
+
+**The loads do not grow with the picture.** What the host waits for is the 1,501 CDF rows, 6,004 beats of 8 bytes: 6,045 clocks at 3840x2160 with the card's memory model (32 clocks a read, 16
+bursts ahead), 6,044 in a frame that also reads its segment map from a reference (RaceNight-aom-aq2-3x1 frame 3); about 8,750 on the bench's stalling memory, 10,690 at 200 clocks a read. A map of 128x704 was still being
+read 69,000 clocks after the CDF rows were in (bench memory, slow writes beside it): that is beside the tiles, and shows in the tile clocks if they have to wait.

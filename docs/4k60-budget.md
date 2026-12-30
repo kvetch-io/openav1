@@ -58,18 +58,28 @@
 > without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,
 > worst 276 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s). Frames above 5.5 M clocks: 24, batch 36 had 26.
 >
-> **What these figures leave out (added 2026-12-30): the time after a frame's last tile.** The next frame can start only when the filters are done and the last write is
-> answered (`prev_open` in `rtl/dec_host.sv`), and that tail is not in the clocks above. In 115 whole-frame simulations of various commits (`docs/chip-registers.md`) it is 133,440 clocks
-> in the median, 437,945 at most. With it added to every frame, MHz needed at k = 4:
+> **What these figures leave out (2026-12-30, K60-302): the loads before a frame and the time after its last tile.** The next frame can start only when the filters are done and
+> the last write is answered (`prev_open` in `rtl/dec_host.sv`), and its CDF rows are loaded before its START. Neither is in the clocks above. What a frame is held against, 5.5 M clocks at
+> 330 MHz, is **loads + START to the last answer**. MHz needed at k = 4 on batch 37's image, tile clocks only and whole:
 >
-> | set | tile clocks only (the tables) | + median tail | + largest tail on every frame |
+> | stream or set | tile clocks only (the tables) | whole | the median tail of 115 simulations on every frame (as first published) |
 > |---|---:|---:|---:|
-> | 154 streams within 40 Mbit/s, batch 37 | 220 | 229 | 251 |
-> | all 165, batch 37 | 232 | 241 | 263 |
-> | UVG, all 176, batch 36 | 275 | 283 | 301 |
-> | ReadySetGo, libaom speed 1, the worst ordinary stream | 260 | **269** | 290 |
+> | 154 streams within 40 Mbit/s: TimeLapse-aom-ra-1t | 220.0 | 233.6 | 229.4 |
+> | all 165: MINECRAFT-svt-scm | 232.1 | 238.3 | 241.5 |
+> | UVG within 40 Mbit/s, 168: RiverBank-aom-ra-1t | 220.1 | 231.3 | 227.9 |
+> | UVG, all 176: FlowerKids-aom-hi-sb64 | 276.5 | 282.7 | 284.3 |
+> | ReadySetGo, libaom speed 1, the worst ordinary stream | 259.7 | **266.3** | 269.0 |
+> | FoodMarket2, libaom speed 2 | 238.3 | 249.8 | 246.3 |
 >
-> So 330 MHz still holds with four pictures of head start. With two, the worst of the 154 streams needs 4 % more time than 330 MHz gives. This is computed; the tail is not counted on the card.
+> **Rebuilt from means per stream, about 1 MHz of rounding, loads from one small simulated frame (8,751 clocks; 4K frames read 6,045 since)**. A stream's mean tail is the host's logged wait (steps of 0.1 ms, 9,000 clocks) plus the time it
+> spent reading counters before that wait (62,000 clocks; for a stream that then hardly waits it is an upper limit), and every frame of the stream got that mean. The tails are 76,000 to 263,000 clocks a stream, 113,000
+> in the median of the 165. Frames over 5.5 M clocks within 40 Mbit/s: 9 become 11 of 9,318. So 330 MHz holds with four pictures of head start; with two, the worst of the 154 needs 350 MHz.
+> The figure for every frame comes with the first card run whose host software counts whole pictures (`docs/pace-counters.md`, "Whole pictures").
+>
+> **Heavy frames have the shorter tail, and they set the MHz.** Where a frame is light the filters are behind when its last tile ends and still have bands to do; a heavy frame has kept them waiting, and only the last
+> band and its flush are left. In simulation, batch 38's RTL in the image's configuration: ReadySetGo frame 0 (5.71 M tile clocks) has a tail of 81,736, RaceNight-aom-aq2-3x1 frame 0 (2.92 M) 86,064, its light frame 3
+> (1.65 M) 133,508. In the 20 different whole frames of 3840 wide with 32 to 34 bands whose logs are still there (various commits), the ten above 3.6 M clocks have 81,727 to 133,469, the ten below 105,660 to 436,137. So a stream's mean
+> gives its heavy frames too much rather than too little, and a "whole" above that rests on a mean over 133,000 is probably some MHz high (TimeLapse, RiverBank, FoodMarket2: means of 183,000 to 185,000).
 >
 > **What batch 37 costs (K60-266, F1).** It keeps reconstruction at most 64 superblocks of 64 (16 of 128) ahead of the filters, which saves 5.23 Mbit. Tile clocks of the same frames on the card, batch 36
 > without the host's pause against batch 37, 21,419 frames of 355 clips, by their clocks on batch 36:
@@ -132,7 +142,7 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
 
 - **Need**: the chip clock at which no picture of a clip is late, when the display starts k pictures after the
   decoder: output picture p is due (1 + k + p) picture times after the decoder starts (`tools/head_start.py`; its docstring has
-  the whole rule). A frame's clocks are the card's counters; the decoder runs flat out as long as a frame buffer is free. Hidden frames
+  the whole rule). A frame's clocks are the card's counters, its loads and from START to the last write's answer where the host software counts them, else the tile clocks; the decoder runs flat out as long as a frame buffer is free. Hidden frames
   cost their clocks where they are decoded, so the first group of a clip, whose hidden frames all come before its second
   picture, sets most needs at small k; with a large k it is the mean frame x 60. 10 + k frame buffers are enough for any stream.
   `bin/ctc_card.sh` prints the needs after every card run (`need.txt`).
