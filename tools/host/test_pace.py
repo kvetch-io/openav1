@@ -74,6 +74,16 @@ def run(has, tmp):
     return out.getvalue(), list(csv.DictReader(open(r))), r
 
 
+def whole_picture(log, rec, rows):
+    """A frame's C_ columns (PictureClocks), and that its counters are read when flush and frame state are through, not before."""
+    assert rec["C_start_to_end"] == sum(32 + i for i, n in enumerate(HR.RECON_BST) if n != "B_IDLE"), rec      # this register file's B_IDLE stands still
+    assert rec["C_sum"] == rec["C_load"] + rec["C_picture"] and rec["C_picture"] == rec["C_start_to_end"] - rec["C_host_gaps"] and rec["C_frozen"] == 1, rec
+    last = max(i for i, x in enumerate(log) if x == ("w", HR.R_START, HR.START_TILE))
+    busy = max(i for i, x in enumerate(log) if x[:2] == ("r", HR.R_DMA_STATUS))
+    hist = min(i for i, x in enumerate(log) if i > last and x == ("w", HR.R_PERF_SEL, 59))
+    assert last < busy and hist > min(i for i, x in enumerate(log) if i > last and x[:2] == ("r", HR.R_DMA_STATUS)), "the histogram was read before the picture's end"
+
+
 def rows_of_a_clip():
     """decode_frames_inter on frames of several tile rows with the counters on. Between a row's end and the next START_TILE the
     filter chain catches up, so the pause must be short (K60-294): the host reads the engines' own clocks and PERF_SYN / PERF_REC
@@ -103,7 +113,7 @@ def rows_of_a_clip():
     h = Host(Card(), poll_timeout=0.05); h.identify(); h.perf_tiles, h.perf_recon = [], True
     pauses = most = 0
     for fi, _, _, _ in h.decode_frames_inter(d, (0, 1 << 28, None, lambda a, b: None), pool=12, want_planes=False):
-        own = {96, 104, 105, 106, 107}
+        own = {32, 96, 104, 105, 106, 107}              # (32: B_IDLE, PictureClocks)
         starts = [i for i, x in enumerate(log) if x == ("w", HR.R_START, HR.START_TILE)]
         for a, b in zip(starts, starts[1:]):
             part = log[a:b]
@@ -116,8 +126,13 @@ def rows_of_a_clip():
         recs = h.perf_tiles[-len(starts):]
         assert [r["gap_s"] is None for r in recs] == [True] + [False] * (len(starts) - 1), recs
         assert "T_tile_busy" in recs[-1]["recon"] and HR.pace_frame([r["recon"] for r in recs])["P_engines"] == 107
+        whole_picture(log, recs[-1]["recon"], len(starts))
         frames[0] += 1; log.clear()
-    assert pauses >= 2 and most <= 22, (pauses, most)
+    h = Host(Card(), poll_timeout=0.05); h.identify(); h.perf_tiles = []                 # a run for the frame rate: --perf-tiles at most
+    log.clear()
+    assert len(list(h.decode_frames_inter(d, (0, 1 << 28, None, lambda a, b: None), pool=12, want_planes=False))) == frames[0]
+    assert h.clocks is None and not [x for x in log if x[1:2] in ((HR.R_PERF_SEL,), (HR.R_PERF_VAL,))], "a run without --perf-recon reads the counters"
+    assert pauses >= 2 and most <= 28, (pauses, most)
     return frames[0], pauses, most
 
 
@@ -133,6 +148,10 @@ def main():
         f = pace.read(str(path))[0]
         assert (f["tile"], f["late"], f["clean"], f["engines"], f["behind"], f["paced"]) == (2300, 55, 2245, 1700, 545, False), f
         assert "late bytes 110 (2.39 %" in new and "at most 1,090" in new, new
+        assert pace.pictures(pace.read(str(path))) is None                                  # no whole pictures in that file
+        r = [dict(rows[0], C_load="8000", C_picture=str(p), C_tail=str(p - 2300), C_sum=str(8000 + p), C_slack="9") for p in (102300, 5602300)]
+        g = [pace.split(str(i), x) for i, x in enumerate(r)]
+        assert [x["whole"] for x in g] == [110245, 5610245] and "1 over 5.5 M" in pace.pictures(g) and "most 5,610,245 in 1," in pace.pictures(g), pace.pictures(g)
         old, orows, opath = run(False, Path(t))
         assert len(orows) == 2 and not any(k.startswith("P_") for k in orows[0]) and "no pace counters" in old, old
         assert {k: v for k, v in rows[0].items() if not k.startswith("P_")} == orows[0]      # nothing else moved
