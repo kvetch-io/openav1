@@ -31,10 +31,17 @@ def run(clocks, *hold):
 
 # the re-coded state registers and their codes: from the log of the synthesis. "  011 -> 1----": the state's own bit is 1, the others are 0
 NO_RESET = ('ws_ph', 'fmode_s')               # they hold data, no reset clears them (K60-293: the chip's flow is to keep the RTL's code for them)
-fsm = {}
-for m in re.finditer(r"Recoding FSM `\$fsm\$\\([^$']+)\$\d+' from module `\\?([^']+)' using[^\n]*\n\s*mapping auto encoding to `one-hot`[^\n]*\n((?:  [01-]+ -> [01-]+\n)+)", open(f'{chip}/yosys.log', errors='replace').read()):
+fsm = {}; log = open(f'{chip}/yosys.log', errors='replace').read()
+for m in re.finditer(r"Recoding FSM `\$fsm\$\\([^$']+)\$\d+' from module `\\?([^']+)' using[^\n]*\n\s*mapping auto encoding to `one-hot`[^\n]*\n((?:  [01-]+ -> [01-]+\n)+)", log):
     mod, reg = m[2], m[1]; path = mod.split('$', 1)[1] if '$' in mod else mod      # <module>$dec_host.<path>
     fsm[re.sub(r'^dec_host\.?', '', path).replace('.', '/') + '/' + reg] = [l.split('-> ')[1][::-1].index('1') for l in m[3].splitlines()]
+said = log.count('Recoding FSM `')          # a register that this reading misses must not just be missing from the count
+if len(fsm) != said:
+    sys.exit(f'%Error: the log re-codes {said} state registers, {len(fsm)} of them were read')
+if os.path.exists(f'{chip}/fsm.tsv'):       # the flow's own list (synth/chip/chip_fsm.cc, K60-293)
+    want = sum(l.split('\t')[4] == 're-coded' for l in open(f'{chip}/fsm.tsv').read().splitlines()[1:])
+    if want != said:
+        sys.exit(f'%Error: fsm.tsv has {want} registers to be re-coded, the log re-codes {said}')
 flat = lambda n: re.sub(r'\[\d+\]$', '', n).replace('.', '/').lstrip('/')          # a register's name without its bit
 bits = collections.defaultdict(list)
 for i, (n, _) in enumerate(regs):

@@ -329,7 +329,8 @@ So 9 clocks of `rst` are enough at power-up; that is a property of the decoder, 
 | registers that only a longer reset (64 clocks) would clear | 0 | 0 |
 | planted: the gate held shut during the reset | caught: none of the 51 behind the gate is put right | caught: none of the 39 |
 
-`ws_ph` and `fmode_s` hold data and are the same without the gate; for them the chip's flow is to keep the RTL's code (K60-293). Any other one-hot register that is not put right fails the tool. It needs 29 GB and 11 minutes, once for every decoder run.
+`ws_ph` and `fmode_s` hold data and are the same without the gate; for them the chip's flow is to keep the RTL's code (K60-293). Any other one-hot register that is not put right fails the tool. So does a re-coded register that the log or the flow's `fsm.tsv` names and the tool does not read or find.
+Without the gate 57 registers are re-coded (`docs/chip-state-codes.md`). The one that is not here is `mf_project`'s `as`: the gate reads it through a new output, `busy`, and yosys then keeps its binary code ("users of register don't seem to benefit from recoding"). Its four bits are right after the first edge too, and stay unknown with the gate held shut. It needs 29 GB and 11 minutes, once for every decoder run.
 
 **The proof.** `GATE_TWIN=1` builds a second `dec_top` beside the first, on the clock that never stops (`tools/gate_twin.py`): its 43 outputs that `dec_host` uses, and 14 registers inside, are compared in every clock. An output that comes a clock later is a difference, so no frame can be longer.
 PERF_VAL alone may differ, by no more than the clocks the gate was shut.
