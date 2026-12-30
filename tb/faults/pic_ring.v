@@ -26,8 +26,9 @@
     wire st = in_valid[p] && iu != u; wire [3:0] s0 = st ? nxt(s, two) : s; wire [6:0] lead = bs + ((iu + 7'd1) << two) - fr;
     wire hi = p == 0 ? l[7] : l[6]; assign sl[4 * p +: 4] = hi ? nxt(s0, 1'b0) : s0;
     always @(posedge clk) if (r) begin u <= 0; s <= 0; end else if (band_end) begin u <= 0; if (on[p]) s <= nxt(s, two); end else if (st) begin u <= iu; s <= s0; end
+    reg [6:0] lc; always @(posedge clk) if (r || band_end) lc <= 0; else if (in_valid[p]) lc <= col;      // a plane goes from left to right: an even group of chroma writes both halves
     assign last[p] = !on[p] || u == n_unit - 1;
-    assign c[p] = !in_valid[p] || (run && on[p] && (iu == u || iu == u + 1) && iu < n_unit && lead <= NSL && (p == 0 ? !col[0] : !col[6])
+    assign c[p] = !in_valid[p] || (run && on[p] && (iu == u || iu == u + 1) && iu < n_unit && col >= lc && lead <= NSL && (p == 0 ? !col[0] : !col[6])
                   && in_n4[2 * p +: 2] == (p == 0 ? 2 : 1) && l >= 0 && l < (p == 0 ? (two ? 10'sd256 : 10'sd128) : (two ? 10'sd128 : 10'sd64)));
   end endgenerate
   // luma's CDEF: cd_col stands, or goes on by two columns, not twice in two clocks

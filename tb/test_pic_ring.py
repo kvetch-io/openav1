@@ -95,7 +95,7 @@ async def pic_ring_vs_picture(dut):
     for f in range(int(os.environ.get("PR_N", "60"))):
         # ---- the picture
         sb = 128 if os.environ.get("PR_SB128") != "0" and rng.random() < 0.6 else 64; mono = rng.random() < 0.15; pk = f % 2
-        denom = rng.choice([8, 8, 8, 9, 13, 16]); W = 8 * rng.choice([rng.randint(1, 1 << FBX - 3), rng.randint(1, 40), 16 * rng.randint(1, 1 << FBX - 7)])
+        denom = rng.choice([8, rng.randint(9, 16)]); W = 8 * rng.choice([rng.randint(1, 1 << FBX - 3), rng.randint(1, 40), 16 * rng.randint(1, 1 << FBX - 7)])
         ncol = 2 * -(-(W * 8 // denom) // 8); H = 8 * rng.choice([rng.randint(1, 60), 16 * rng.randint(1, 4) + rng.randint(12, 16)])
         nb = -(-H // sb); units = -(-W // 128); planes = 1 if mono else 3; ocol = 2 * -(-W // 8)
         rate = {k: rng.choice([1.0, 0.5, 0.05]) for k in ("cd", "seg", "rd")}
