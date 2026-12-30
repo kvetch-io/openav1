@@ -10,7 +10,7 @@ one() { n=$1; want=$2; shift 2; [ "$only" = "  " ] || [[ "$only" == *" $n "* ]] 
   m=$(grep -a -o "\(pic_slots\|pic_ring\|pic_flush\|dec_top\): .*" "$d/log" | head -1 | cut -c1-200); v=FAIL
   if [ "$want" = ok ]; then [ $r = 0 ] && v=PASS; else [ $r != 0 ] && [[ "$m" =~ $want ]] && v=PASS; fi; [ $v = PASS ] || bad=1
   echo "$v $n rc=$r $(( $(date +%s) - s )) s, $(grep -a -c identical "$d/log") identical; $m"; [ "$want" = ok ] && grep -a -o "\[slots\] .*" "$d/log" | tail -1; }
-V=$PWD/tb/vectors; SLOW="TS_AXI_HOLD=m_rf_axi_:w=0.5/700"
+V=$PWD/tb/vectors; SLOW="TS_AXI_HOLD=m_rf_axi_:w=0.5/100"        # a beat waits 50 clocks on average: the flush takes twice the chain's time
 # 2048 x 240, packed, superblocks of 128, super-resolution by two: the last band has 131 lines, so two slots a unit
 S="FBX=11 FBY=9 TS_IVF=$V/sr2048x240_b128_10bit.ivf TS_FRAMES=0"
 one sr        ok $S
