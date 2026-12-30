@@ -12,6 +12,14 @@ module chip_sanity_gate (input logic clk, input logic rst, input logic start, in
     always_ff @(posedge gclk) if (rst) begin r <= '0; q <= '0; n <= '0; busy <= 1'b0; end
         else begin if (en) r <= d; q <= r; n <= n + 8'd1; busy <= start || (busy && n != '1); end
 endmodule
+// the decoder's five reset registers (rtl/rst_ff.sv, K60-304): five flip-flops with one input, which must all be in the netlist
+module chip_sanity_rst (input logic clk, input logic rst, input logic [159:0] d, output logic [159:0] q);
+    logic [4:0] r;
+    for (genvar i = 0; i < 5; i++) begin : g_rst
+        rst_ff #(.ID(i)) u_ff (.clk, .d(rst), .q(r[i]));
+        always_ff @(posedge clk) q[32*i +: 32] <= r[i] ? '0 : d[32*i +: 32];
+    end
+endmodule
 module chip_sanity_mul16 (input logic clk, input logic [15:0] a, b, output logic [31:0] p);
     logic [15:0] ar, br;
     always_ff @(posedge clk) begin ar <= a; br <= b; p <= ar * br; end

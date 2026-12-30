@@ -40,11 +40,13 @@ module dec_top
     parameter int SB_HOLD = 16,              // window builds: superblocks of 128 (four times as many of 64) reconstruction may have started and the
                                              // filter chain not read: the places of the mode-info stores (docs/column-chain.md section 9, K60-266); 2 or more
     parameter int REG_COPIES = 0,            // 1: every part takes the frame registers from a copy of its own on reg_bus (the chip; K60-277), 0: from the ports
+    parameter int RST_E = 0,                 // 1: the engines take their reset from rst_e (dec_host), 0: from rst (the testbenches of dec_top)
     parameter int NBQ = 4                    // block records the reconstruction stage holds, 2 or more (recon_top / rec_fifo NBQ,
                                              //    docs/prediction-lookahead.md, K60-208)
 ) (
     input  logic              clk,
     input  logic              rst,
+    input  logic [TE-1:0]     rst_e,           // the tile engines' own copies of rst, equal to it in every clock (dec_host: registers near each); RST_E = 1
     input  reg_bus_t          reg_bus = '0,      // the host's register writes (rtl/reg_bus_src.sv; REG_COPIES = 1)
     input  hdr_t              hdr,
     input  ihdr_t             ihdr,
@@ -389,7 +391,7 @@ module dec_top
 `endif
     tile_engines #(.TE(TE), .TPE(TPE), .NBQ(NBQ), .ML2C(FBX - 2), .MFL2R(FRAME_WIN > 0 ? 5 : FBY - 3), .MFL2C(FBX - 3),
                    .SPL2R(FRAME_WIN > 0 ? 6 : FBY - 2), .SPL2W(FBX - 6), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH), .XRQ_DEPTH(XRQ_DEPTH)) u_ts (
-                   .clk, .rst, .hdr(hdr_q), .hdr_c, .ihdr_c, .eng_mask(eng_mask_q), .lane_order(lane_order_q), .band_en, .bands_ready, .bands_all, .band_lim, .col_start(col_start_q), .col_end(col_end_q),
+                   .clk, .rst, .rst_e(RST_E != 0 ? rst_e : {TE{rst}}), .hdr(hdr_q), .hdr_c, .ihdr_c, .eng_mask(eng_mask_q), .lane_order(lane_order_q), .band_en, .bands_ready, .bands_all, .band_lim, .col_start(col_start_q), .col_end(col_end_q),
                    .in_data, .in_valid, .in_ready, .in_eos, .def_we(def_we_i), .def_addr(def_addr_i), .def_grp(def_grp_i), .def_data(def_data_i), .rb_en, .rb_addr, .rb_grp, .rb_sel, .rb_data,
 `ifndef SYNTHESIS
                    .mf_we(mf_we | pj_we), .mf_wy8(pj_we ? pj_wy8 : mf_wy8), .mf_wx8(pj_we ? pj_wx8 : mf_wx8), .mf_went(pj_we ? pj_went : mf_went), .mf_dst_dist(dst_c),

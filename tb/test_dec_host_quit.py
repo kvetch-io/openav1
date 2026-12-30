@@ -232,7 +232,7 @@ async def quit_anywhere(dut):
                 was = busy(job)
                 at = (job, state(), int(port.s("awvalid").value), int(port.s("wvalid").value), bool(port.answers))
                 seen[at] = seen.get(at, 0) + 1
-                dut.ctrl.value = 1
+                HR.put_ctrl(dut, 1)
                 t0, hold = port.n, rng.choice((1, 2, 7))
                 again = rng.randint(1, 40) if k % 3 == 2 else 0
                 await ReadOnly()
@@ -240,7 +240,7 @@ async def quit_anywhere(dut):
                 beat = int(port.s("wvalid").value)
                 naw = port.n_aw                               # (this clock's address is counted later in it)
                 await ClockCycles(dut.clk, hold); await Timer(2, "ns")
-                dut.ctrl.value = 0
+                HR.put_ctrl(dut, 0)
                 n = 0
                 while True:
                     await ReadOnly()
@@ -248,7 +248,7 @@ async def quit_anywhere(dut):
                         break
                     await RisingEdge(dut.clk); await Timer(2, "ns")
                     n += 1
-                    dut.ctrl.value = 1 if again and again <= n < again + 2 else 0
+                    HR.put_ctrl(dut, 1 if again and again <= n < again + 2 else 0)
                     assert n < 8000, f"{what}: never idle (state {state()}, {port.owed()} bursts owed)"
                 assert not port.owed() and not port.err, f"{what}: idle with {port.owed()} bursts owed; {port.err[:3]}"
                 assert port.n_aw <= naw + shown, f"{what}: {port.n_aw - naw - shown} new bursts after the reset"
@@ -257,7 +257,7 @@ async def quit_anywhere(dut):
                 assert len(late) <= 64 * beat, f"{what}: {len(late)} bytes written after the reset"
                 await RisingEdge(dut.clk)
                 await Timer(2, "ns")
-                dut.ctrl.value = 0
+                HR.put_ctrl(dut, 0)
                 assert dict(done) == d0 or not was, f"{what}: reported done"
                 if job == "save" and was:
                     assert not int(dut.sv_done_s.value), f"{what}: save reported done"
@@ -345,9 +345,9 @@ async def load_after_load(dut):
             st["lat"] = 1500                                  # longer than the host needs to start the next load
             await ClockCycles(dut.clk, rng.randint(20, 400))
             over += st["owed"] > 0
-            dut.ctrl.value = 1
+            HR.put_ctrl(dut, 1)
             await ClockCycles(dut.clk, rng.choice((1, 3))); await Timer(2, "ns")
-            dut.ctrl.value = 0; st["old"] = st["owed"]
+            HR.put_ctrl(dut, 0); st["old"] = st["owed"]
             if k % 2 == 0 or k == n_resets - 1:
                 st["lat"] = 40
     for _ in range(4000):
@@ -448,9 +448,9 @@ async def err_after_start(dut):
         await ax.write(HR.R_START, HR.START_FRAME)
         v = await t
         seen[regs["read"] - wrote[-1]] = v
-        dut.ctrl.value = 1
+        HR.put_ctrl(dut, 1)
         await ClockCycles(dut.clk, 3); await Timer(2, "ns")
-        dut.ctrl.value = 0; dut.sv_err.value = 0
+        HR.put_ctrl(dut, 0); dut.sv_err.value = 0
         await ClockCycles(dut.clk, 200)
     dut._log.info("ERR by clocks after the write of START: " + ", ".join(f"{c}: 0x{v:x}" for c, v in sorted(seen.items())))
     assert {0, 5, 6, 7} <= set(seen), seen

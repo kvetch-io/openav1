@@ -44,6 +44,7 @@ module tile_engines
 ) (
     input  logic              clk,
     input  logic              rst,
+    input  logic [TE-1:0]     rst_e,          // the same for each tile_syntax: a register near each engine (dec_host)
     input  hdr_t              hdr,            // the frame header with the tile ROW's mi_row_start / end
     input  hdr_t  [TE-1:0]    hdr_c,          // the same, and the rest of the headers, a set for each engine (dec_top REG_COPIES: from the copy beside it)
     input  ihdr_t [TE-1:0]    ihdr_c,
@@ -254,7 +255,7 @@ module tile_engines
         end
         assign e_start[e] = tile_start && mask_e[e];
         tile_syntax #(.ML2C(ML2C), .MFL2R(MFL2R), .MFL2C(MFL2C), .SPL2R(SPL2R), .SPL2W(SPL2W), .CQ_DEPTH(CQ_DEPTH), .TPE(TPE)) u_ts (
-            .clk, .rst, .hdr(hdr_e[e]), .ihdr(ihdr_c[e]),
+            .clk, .rst(rst_e[e]), .hdr(hdr_e[e]), .ihdr(ihdr_c[e]),
             .two, .col_start_b(cs_b), .col_end_b(ce_b), .in_data(in_data[e * TPE * 8 +: TPE * 8]), .in_valid(in_valid[e * TPE +: TPE]), .in_ready(in_ready[e * TPE +: TPE]), .in_eos(in_eos[e * TPE +: TPE]),
             .def_rq(def_rq[e]), .def_row, .def_q, .rb_en(rb_en && (EW'(e) == eng_of(rb_sel))), .rb_addr, .rb_grp, .rb_tile((TPE > 1) && rb_sel[0]),
             .mf_we, .mf_wy8, .mf_wx8, .mf_went, .mf_dst_dist(mf_dst_dist[e]), .sp_we, .sp_wrow, .sp_wwc, .sp_wdata,

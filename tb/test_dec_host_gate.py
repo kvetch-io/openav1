@@ -200,11 +200,13 @@ async def in_reset(dut):
         await ClockCycles(dut.clk, HOLD + 20); await Timer(1, "ns")
         assert int(dut.dec_shut.value), "not shut"
         if k & 1:
-            dut.ctrl.value = 1
+            HR.put_ctrl(dut, 1)
         else:
             dut.aresetn.value = 0
         await ClockCycles(dut.clk, 1); await Timer(2, "ns")
-        dut.ctrl.value = 0; dut.aresetn.value = 1
+        if k & 1:
+            HR.put_ctrl(dut, 0)
+        dut.aresetn.value = 1                                # (dec_top's own registers have it for the clock that begins)
         await ClockCycles(dut.clk, 3)
         assert not int(dut.frame_done_lvl.value), f"{k}: the reset was not seen"
         n += 1

@@ -125,7 +125,7 @@ async def dec_host_warm_reset(dut):
             continue
         watched = [start(watch(pt, port, g)) for port, g in zip(("m_axi_", "m_rf_axi_", "m_rf2_axi_"), guards)]
         if set(marks) - set("aprws"):
-            dut.ctrl.value = v(dut.ctrl) | HR.CTRL_RST
+            HR.put_ctrl(dut, v(dut.ctrl) | HR.CTRL_RST)
         ax = AxiLite(dut, dut.clk)
         await HR.soft_reset(ax)
         owed = [v(g.owed) for g in guards]

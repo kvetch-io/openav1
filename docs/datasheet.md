@@ -142,9 +142,13 @@ This includes the host software and PCIe. It is not real time for 60 fps video. 
 One reset input, `aresetn`, active low and **synchronous**: it acts at a rising edge of `clk` and at no other moment. CTRL bit 0 is a reset by
 register (the soft reset): the same for the decoder, but not for the engines that write to DRAM, nor for the bus.
 
+`aresetn` must come from a register of `clk` near the block: it has the set-up time of one clock and goes to all of `dec_host`. Inside, `dec_top` takes its reset from
+registers of its own, one for each tile engine and one for the rest (`rst_e` in `rtl/dec_host.sv`, K60-304). So `aresetn` arrives there one clock later, when it falls and
+when it rises: `dec_top` is in reset for as many clocks as `aresetn` was low. CTRL bit 0 arrives in the same clocks as before.
+
 | Rule | |
 |---|---|
-| At power-up | hold `aresetn` low for **at least 16 clocks** with `clk` running. Measured on the mapped netlist with every register, memory and input unknown: what the reset can clear is clear after 11 clocks (it runs through pipelines) |
+| At power-up | hold `aresetn` low for **at least 16 clocks** with `clk` running. Measured on the mapped netlist with every register, memory and input unknown: what the reset can clear is clear after 11 clocks (it runs through pipelines; a netlist from before K60-304, which should add one clock: expected, to be measured) |
 | Before the first edge | **every output is undefined**, the AXI valids too, from power-on until the first rising edge with `aresetn` low. The bus must ignore the decoder until then. After that one edge every `valid` and `ready` is known, and stays so when the reset ends with the bus idle (300 clocks simulated) |
 | `aresetn` later, in the middle of a frame | at least 16 clocks as well. The bus must be quiet or be reset with the decoder: `aresetn` also clears the count of reads still owed, so an old answer would be taken for a new one. An address can still be on offer until the first clock edge with `aresetn` low; the bus must not take it then (a memory that does answers one burst nobody owes) |
 | CTRL bit 0, at any time | the bus needs nothing: an address on offer stays until it is taken, a write burst on the channel gets its beats, answers to old reads are thrown away, and no new address goes out on a port before its last old answer (`rtl/axi_rd_guard.sv`, `docs/damaged-streams.md`) |
