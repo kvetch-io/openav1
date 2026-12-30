@@ -125,6 +125,13 @@ module pic_slots #(
         if (band_go && (fin || band_end)) $fatal(1, "pic_slots: a band starts before the last one's strips are out");
         if (lead > 7'(NS) && lead < 7'd64) $fatal(1, "pic_slots: the counts are too far apart (%0d given, %0d free again)", base, freed);
     end
+    // the ring stands still: the hold is up, no strip is left to be read and nothing has moved for 50,000 clocks (tb/formal/strip_slots.py: never)
+    logic [6:0] owed; int still;
+    always_ff @(posedge clk) if (rst) begin owed <= '0; still <= 0; end else begin
+        owed <= owed + (st_go ? 7'(((st_n >= n_unit) ? n_unit - st_u : st_n - st_u)) << twos : 7'd0) - 7'(free);
+        still <= (hold && in_valid == '0 && free == '0 && !strip && owed <= (7'd1 << twos)) ? still + 1 : 0;
+        if (still == 50000) $fatal(1, "pic_slots: STANDSTILL: the bands before have %0d slots, %0d are free again, luma is in unit %0d", base, freed, u[0]);
+    end
     // [slots]: how full the ring was, and how long luma's CDEF was held
     int n_hold, most;
     always_ff @(posedge clk) if (rst) begin n_hold <= 0; most <= 0; end else begin

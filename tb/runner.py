@@ -180,12 +180,14 @@ if top == "reg_tap":
 if top in ("dec_top", "dec_host") and os.environ.get("SB128"):
     params["SB128"] = int(os.environ["SB128"])
 # FL_STRIP=N: the picture leaves in strips of N luma columns (rtl/pic_flush.sv, K60-266)
-if top == "dec_host" and os.environ.get("FL_STRIP"):
-    params["FL_STRIP"] = int(os.environ["FL_STRIP"])
+# FB2_SLOTS=N: the ring of the final picture has N slots (rtl/pic_ring.sv; 11 by default)
+for k in ("FL_STRIP", "FB2_SLOTS"):
+    if top == "dec_host" and os.environ.get(k):
+        params[k] = int(os.environ[k])
 # SB_HOLD=N: superblocks of 128 between reconstruction and the filter chain (docs/column-chain.md section 9, K60-266)
 if top in ("dec_top", "dec_host") and os.environ.get("SB_HOLD"):
     params["SB_HOLD"] = int(os.environ["SB_HOLD"])
-# FRAME_WIN2=N (with FRAME_URAM=1): fb2 (the final picture) as a ring of N superblock rows (docs/picture-memory.md)
+# FRAME_WIN2, not 0 (with FRAME_URAM=1): fb2 (the final picture) as a ring of slots (rtl/pic_ring.sv)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_WIN2"):
     params["FRAME_WIN2"] = int(os.environ["FRAME_WIN2"])
 # SIM_FAST=1: optimise for simulation speed (Verilator -O3, compiler -O2, N threads); default is Verilator's -Os,
@@ -249,12 +251,6 @@ if os.environ.get("REG_PROBE") in ("1", "2", "3"):
 if os.environ.get("COL_PROBE") == "1":
     probes.append(ROOT / "tb" / "col_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
-# COL_SHADOW=1: tb/col_shadow.sv, the filter chain by superblock columns as a shadow whose holds stop reconstruction (step A of
-# docs/column-chain.md, K60-257)
-if os.environ.get("COL_SHADOW") == "1":
-    probes.append(ROOT / "tb" / "col_shadow.sv")
-    build_args += ["-DCOL_SHADOW", "-Wno-DECLFILENAME", "-Wno-MULTITOP"]
-    build_dir = build_dir.parent / (build_dir.name + "_cols")
 # TS_NOCHECK=1: the RTL as a synthesis reads it, without its own simulation checks. With TS_XINIT the first evaluation, at time 0, has random
 # inputs and a random clock as well, before the bench has driven anything: a check that fires there says nothing (K60-32)
 if os.environ.get("TS_NOCHECK") == "1":

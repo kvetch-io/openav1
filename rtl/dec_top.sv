@@ -369,11 +369,6 @@ module dec_top
     logic ev_valid, ev_pop; logic [1:0] ev_kind; logic [MIW-1:0] ev_sb_r, ev_sb_c; blk_rec_t ev_blk; tx_rec_t ev_tx;
     logic [$clog2(NBQ)-1:0] ev_slot, nb_slot; logic n2_valid; tx_rec_t n2_tx; logic [$clog2(NBQ)-1:0] n2_slot; logic ev_taken, nb_valid, nb_at_head, nb_pop; blk_rec_t nb_blk;   // early block take (rec_fifo)
     logic u_rc_blk_take; logic u_rc_ready [0:NBQ-1];         // for the completion marker
-    // COL_SHADOW (simulation only, tb/col_shadow.sv, docs/column-chain.md step A): the column chain's holds, by superblock
-    logic col_hold_sb, col_hold_nb;
-`ifndef COL_SHADOW
-    assign col_hold_sb = 1'b0; assign col_hold_nb = 1'b0;
-`endif
     logic mih_sb, mih_nb;                           // the next superblock has no place in the mode-info stores yet
     logic nb_sb, nb_sb_ack, ev_sb_early; logic [MIW-1:0] nb_sb_r, nb_sb_c;            // ... across a superblock start
     logic rc_busy;
@@ -435,7 +430,7 @@ module dec_top
     always_comb begin hdr_rc = hdr_r; hdr_rc.mi_col_start = rc_col_start; hdr_rc.mi_col_end = rc_col_end; end
     recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh(rh_r),
                                             .ev_valid(ev_valid_rc), .ev_kind, .ev_sb_r, .ev_sb_c, .ev_tx, .ev_pop,
-                                            .n2_valid, .n2_tx, .n2_slot, .ev_slot, .ev_taken, .nb_valid(nb_valid && !col_hold_nb && !mih_nb), .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
+                                            .n2_valid, .n2_tx, .n2_slot, .ev_slot, .ev_taken, .nb_valid(nb_valid && !mih_nb), .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                                             .cq_pop, .cq_data, .pm_plane, .pm_x, .pm_y, .pm_idx, .busy(rc_busy), .perf_sel, .perf_val(rc_perf_val),
                                             .mi_blk_we, .mi_blk_r, .mi_blk_c, .mi_blk_bw4, .mi_blk_bh4, .mi_blk_data, .mi_blk_busy, .o_blk_take(u_rc_blk_take), .o_blk_ready(u_rc_ready),
                                             .mi_tx_we, .mi_tx_plane, .mi_tx_row, .mi_tx_col, .mi_tx_w4, .mi_tx_h4, .mi_tx_sz, .mi_tx_busy,
@@ -707,7 +702,7 @@ module dec_top
     assign hold_rs = ev_valid && (ev_kind == 2'd2) && (32'(sb_pop_row) >= rs_rows) && (32'(sb_pop_row) - rs_rows >= 32'(fc_next));
     assign hold_rc = hold_rs;
     logic fs_hold;
-    assign ev_valid_rc = ev_valid && !hold_rc && !fs_hold && !col_hold_sb && !mih_sb;
+    assign ev_valid_rc = ev_valid && !hold_rc && !fs_hold && !mih_sb;
     // what holds reconstruction from outside, and the read channel's traffic: counters behind the block FSM's unused
     // indices (PERF_SEL 32 + 23 .. 31), since the decoder's reset; conditions registered first
     logic [31:0] perf_top [0:8];
