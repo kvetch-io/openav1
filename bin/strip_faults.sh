@@ -15,5 +15,5 @@ one 3 pictures "rows done,"            # a row counted with its first strip
 one 4 strips "bytes missing"              # a strip's first samples not dropped
 A=+cd_fault
 one 4 pictures "are given back"            # the slot of the samples left for the next strip given back with this one
-one 5 pictures "was next"                  # the second slot of a high last band's units forgotten
+one 5 corners "was next"                   # the second slot of a high last band's units forgotten
 [ $bad = 0 ] && echo "OK: {strip_faults: 6 of 6 found}"; exit $bad
