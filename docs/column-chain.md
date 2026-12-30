@@ -629,7 +629,7 @@ have two slots there, and a strip is half as wide.
 **Judged is START to the last flush answered, not the filters' end.** The next picture cannot start earlier: `dec_host` refuses START.frame while `prev_open` is up, and `prev_open = frame_busy || dma_pend || fs_busy` (`rtl/dec_host.sv`, K60-280).
 `frame_busy` falls when the filters are done, `dma_pend` when the picture's last write is answered, `fs_busy` with the frame state's sideband. For 4K60 the time from start to start counts.
 The first form of the rule for D was "no frame above 4.5 M clocks more than 0.5 % slower, the sum within 0.5 %, one light frame up to 2 %", on the clocks up to the filters' end. **On those clocks D fails it**: the light frame loses 2.4 to 2.7 %, the sums 0.6 and 0.9 %. On the whole picture every frame measured gets shorter.
-Tile clocks (`T_tile_busy`) serve for frames that the tile part sets the pace of. Where the filters do, a hold only moves the wait from behind the tiles into them: F1 showed it on the card, below.
+Tile clocks (`T_tile_busy`) serve for frames that the tile part sets the pace of. Where the filters do, a hold moves the wait from behind the tiles into them, and tile clocks rise without the picture taking longer. **Not always:** see F1 below. Only the whole picture tells the two apart.
 
 ### D as measured (2026-12-30)
 
@@ -654,9 +654,19 @@ Tile clocks (`T_tile_busy`) serve for frames that the tile part sets the pace of
 
 ### F1 on the card, by the same measure
 
-Batch 37's image (F1) against batch 36's: 165 of 165 clips bit-exact, frames over 3 M clocks unchanged, the same 13 over 5.5 M. **But all clips together took 1.75 % more tile clocks**, NocturneDance-svt-ld 7.3 %, frames of 1.0 to 1.5 M clocks 5.3 %
-(`H_superblocks` 26 % of their clocks; `H_row_store`, which F1 replaces, had 9 %). The tile engines of such a frame are done early (after 0.19 of 1.49 M clocks). Reconstruction used to run up to two superblock rows ahead of the filters and now runs 16 superblocks ahead.
-F1_WHOLE_PICTURE
+Batch 37's image (F1) against batch 36's: every picture bit-exact, 21,419 frames of 355 clips. Tile clocks by the frame's size, and the list of what loses, are in [4k60-budget.md](4k60-budget.md): +4.9 % under 1.6 M clocks, +1.0 % to 2 M,
++0.4 % to 3 M, nothing from 4 M on (281 frames, the largest +2,335 clocks). Whole pictures, simulated, f325a4e (batch 36) and df569ef (F1), START to last flush, all bit-exact:
+
+| frame, memory | tiles done before / F1 | last flush before / F1 | |
+|---|---:|---:|---:|
+| NocturneDance-svt-ld 5, card-like | 1,394,018 / 1,502,379 (+7.8 %) | 1,636,186 / 1,636,186 | 0 |
+| the same, shared LPDDR4X (nothing held) | 1,615,956 / 1,616,297 | 1,714,447 / 1,713,596 | -0.05 % |
+| YachtRide8-svt-p3-1x2 5, shared LPDDR4X | 3,114,625 / 3,283,715 (+5.4 %) | 3,226,969 / 3,395,664 | **+5.2 %** |
+
+**Why one loses and the other does not.** In the first the filters (and the flush: 8 samples a clock, 1.57 M for a 4K picture) set the pace from top to bottom. In YachtRide8 they do in the upper half, and reconstruction does in the lower half. Before F1 reconstruction built up a lead in the upper
+half, 348,000 clocks at row 14, and spent it in the lower one. F1 caps it at 64 superblocks of 64, about one row; it is gone at row 17, and from there the filters end each row 2,000 to 17,000 clocks behind reconstruction. The second tile row has nothing to do with it: the step between the tile rows
+takes 3,400 clocks in both. **So the small stores cost a frame at most the lead it could have had, and only a frame with a fast part before a slow one.** Such a frame above 4 M is possible; the card's 281 have none.
+The counter of clocks waiting for a decoded row does not show it: the wait is inside a band.
 
 ## What could make it wrong
 
