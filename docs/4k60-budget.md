@@ -6,6 +6,10 @@
 >
 > | pictures of head start, k | 0 | 1 | 2 | 3 | 4 | 8 |
 > |---|---:|---:|---:|---:|---:|---:|
+> | **batch 37 (df569ef), worst of the 154** | 660 | 440 | 330 | - | **220** | 163 |
+> | streams of the 154 late at 330 MHz, batch 37 | 61 | 11 | 1 (needs 330.1) | - | 0 | 0 |
+> | batch 37, worst of all 165 | 696 | 464 | 348 | - | 232 | 163 |
+> | streams of the 165 late at 330 MHz, batch 37 | 71 | 19 | 5 | - | 0 | 0 |
 > | **batch 36 (f325a4e), worst of 154 streams within 40 Mbit/s** | 659 | 439 | 330 | 264 | **220** | 163 |
 > | streams of the 154 late at 330 MHz, batch 36 | 60 | 11 | 0 (the worst needs 329.6) | 0 | 0 | 0 |
 > | batch 36, worst of all 165 | 696 | 464 | 348 | 279 | 232 | 163 |
@@ -49,6 +53,13 @@
 >
 > At 330 MHz the first two need three pictures of head start. **4K60 is not met with references of another size (K60-300):** two streams whose resolution changes nearly every picture
 > (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. Streams that change once are not measured yet.
+>
+> The UVG clips, 176 encodes of 60 pictures, batch 37 (`~/ctc/uvg-u250-b37-df569ef`, all bit-exact): within 40 Mbit/s (168 encodes) 89 are late at 330 MHz
+> without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,
+> worst 276 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s). Frames above 5.5 M clocks: 24, batch 36 had 26.
+>
+> **Batch 37 against batch 36, tile clocks of the same frames:** +1.75 % over the 165 streams, +3.4 % over the UVG clips. Only light frames rise: UVG frames of 1 to 2 M
+> clocks +4.3 %, 2 to 4 M +0.4 % and less, above 4 M 0.7 to 1.6 % fewer.
 >
 > The UVG clips, 176 encodes of 60 pictures, batch 36 (`~/ctc/uvg-u250-b36-f325a4e-short`, all bit-exact): within 40 Mbit/s (168 encodes) 78 are late at 330 MHz
 > without a head start, 10 with one picture, none with two; the worst needs 219 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
