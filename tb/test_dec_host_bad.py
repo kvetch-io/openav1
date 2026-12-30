@@ -430,7 +430,7 @@ class Host:
             self.area = (base, base + total)
             fseq, L = HR.fs_regs(th0, base + 0x80_0000)
             if not (self.no_rst and self.behind):
-                await ax.write(HR.R_CTRL, HR.CTRL_RST); self.quit_now = False; await ClockCycles(self.dut.clk, 4); await ax.write(HR.R_CTRL, 0)
+                self.quit_now = False; await HR.soft_reset(ax)
                 await self.wait(HR.R_STATUS, HR.ST_TILE_OWED, 0, "tile reads owed")
                 self.buf.free(); self.mem.bad_range = None
             self.behind = refuse = th0.BitDepth not in (8, 10)

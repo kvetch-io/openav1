@@ -58,7 +58,7 @@ import cdf_map as M                                          # noqa: E402
 import ref_pics as ref_check
 import obu_parser as op                                      # noqa: E402
 import host_regs as HR                                       # noqa: E402
-from host_regs import (R_START, HostDecoder, R_ID, R_CTRL, R_CFG, R_DMA_STATUS, CTRL_RST, DMA_FLUSH_BUSY, DMA_ERR, dma_regs, unpack_dma, plane_size)   # noqa: E402
+from host_regs import (R_START, HostDecoder, R_ID, R_CFG, R_DMA_STATUS, DMA_FLUSH_BUSY, DMA_ERR, dma_regs, unpack_dma, plane_size)   # noqa: E402
 from axil import AxiLite                                     # noqa: E402
 from axi_mem import AxiMem, ReadRate                                   # noqa: E402
 
@@ -743,9 +743,7 @@ async def decode_streams(dut, reset=True):
             cdf_area = None
             if not model_only:
                 if stats["frames"] - 1 not in RD_BERR and not (NO_RST and stats["frames"]):       # (after a frame with failed reads: none, TS_RD_BERR)
-                    await ax.write(R_CTRL, CTRL_RST)
-                    await ClockCycles(dut.clk, 4)
-                    await ax.write(R_CTRL, 0)
+                    await HR.soft_reset(ax)
                 for r_ in RF_READERS:
                     r_.bad_reads = stats["frames"] in RD_BERR
                 fmt16 = th0.BitDepth > 8
