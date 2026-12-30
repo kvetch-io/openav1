@@ -10,6 +10,8 @@ The chip scoreboard of a commit as one row (WF-49, K60-180; docs/checkpoints/REA
          the worst block of path group clk (tools/chip_ends.py), the next ones and the endpoints that miss 400 MHz (the
          column clk2x_worst_ns is of the rows before K60-284, when the frame memory had a second clock; empty since)
   size   NAND2-equivalents of logic, flip-flops, SRAM and ROM macro bits (tools/chip_figures.py's total line)
+  rule_*  what the rule for arrays with too few bits for each data pin moved from SRAM to flip-flops (bin/chip_synth.sh --min-bits-per-pin, K60-297), apart because it is
+         inside nand2_eq_m, flip_flops and sram_mbit too: its bits, the logic it added in NAND2 (tools/chip_mems_wide.py's estimate) and the SRAM area it saved. Empty: a run without the rule
   margin reach / the larger need at k = 4
   tpe    tile columns an engine takes in turn in the chip run (config.txt's params line; none named: 1, the RTL's default).
          The image's own is not read: compare by hand (~/logs/u200-builds.log)
@@ -178,8 +180,12 @@ def chip_reach(chip, sha):
                   r'ROM macros (\d+) bits', p.stdout)
     if p.returncode or not m:
         die(f"tools/chip_figures.py {chip}: no total line (rc {p.returncode}): {(p.stderr or p.stdout)[-300:]}")
+    w = [re.match(r'min_bits_per_pin (\S+): (\d+) arrays of (\d+) bits to flip-flops; SRAM saved (\d+) um2 .*? = (\d+) NAND2', line) for line in open(cfgf)]; w = [x for x in w if x]
+    if len(w) > 1:
+        die(f"{cfgf}: {len(w)} lines min_bits_per_pin")
+    rule = tuple(int(x) for x in w[0].groups()[1:]) if w else None     # arrays, bits, um2 of SRAM, NAND2 of logic
     gates = any(line.startswith('clock_gates ') for line in open(cfgf))
-    return {'lib': cfg.get('lib'), 'gates': 'yes' if gates else 'no', 'tpe': int(params.get('TPE', 1)), 'commit': cfg.get('commit'), 'reach': 1000.0 / rows[0][0], 'reach_block': rows[0][1],
+    return {'rule': rule, 'lib': cfg.get('lib'), 'gates': 'yes' if gates else 'no', 'tpe': int(params.get('TPE', 1)), 'commit': cfg.get('commit'), 'reach': 1000.0 / rows[0][0], 'reach_block': rows[0][1],
             'next': rows[1:4], 'miss400': sum(r[2][i400] for r in rows),
             'nand2_m': float(m.group(2)), 'ff': int(m.group(3)), 'sram': int(m.group(4)), 'rom': int(m.group(5))}
 
@@ -220,10 +226,14 @@ def main():
     row['margin_k4'] = f"{r['reach'] / need4:.3f}"
     row['tpe'] = r['tpe']
     row['clock_gates'] = r['gates']
+    row['rule_bits'], row['rule_sram_um2'], row['rule_nand2'] = r['rule'][1:] if r['rule'] else ('', '', '')
     print(f"{a.image} / {row['chip_run']} ({r['lib']}, TPE {r['tpe']}, clock gates: {r['gates']}):")
     print(f"  reach {row['reach_mhz']} MHz before layout, worst block {r['reach_block']}; next {row['next_blocks']}; "
           f"{r['miss400']} endpoints miss 400 MHz")
     print(f"  size {row['nand2_eq_m']} M NAND2-eq, {r['ff']:,} flip-flops, SRAM {row['sram_mbit']} Mbit, ROM {row['rom_kbit']} kbit")
+    if r['rule']:
+        n, bits, sram, logic = r['rule']
+        print(f"  of it by the rule for wide shallow arrays: {n} arrays, {bits:,} bits from SRAM to flip-flops, +{logic / 1e6:.3f} M NAND2-eq of logic (estimate), -{sram:,} um2 of SRAM (shape model)")
     for c in cs:
         print(f"  need {c['clip']} ({c['coded']} coded, {c['shown']} shown, {c['identical']} identical on the card): "
               + ', '.join(f"k={k} {n:.0f}" for k, n in zip(KS, c['need']))

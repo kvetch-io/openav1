@@ -10,7 +10,7 @@ Raspberry Pi 5 in Berkeley). Every line here was written from the
 [AV1 specification](https://aomediacodec.github.io/av1-spec/), not from any existing decoder's source. dav1d and libaom
 are used only as judges.
 
-## Where it stands (2026-12-29, commit f325a4e)
+## Where it stands (2026-12-29, commit df569ef)
 
 "Bit-exact" below means: every picture the card gave out was compared with dav1d's, byte for byte, and none differed.
 Film grain is off on both sides, because the decoder does not add it.
@@ -19,14 +19,14 @@ Film grain is off on both sides, because the decoder does not add it.
 |---|---|---|
 | on the card, bit-exact | 638 streams of the Argon conformance set (profile 0, those that fit the image; small pictures); all 165 streams of our AOM test set (88 in 4K, 70 in 1080p, 7 in 2048x858) and 176 encodes of the UVG sequences, 60 frames a stream, and six YouTube clips of 240 or 250 pictures | [docs/4k60-budget.md](docs/4k60-budget.md) |
 | 4K on the card, speed | **47 to 53 pictures a second at 90 MHz** on the six YouTube clips. That is not yet real time for 60 fps video. Measured without the comparison running | [docs/datasheet.md](docs/datasheet.md) |
-| clock a chip needs for 4K60 | **260 MHz** for the worst stream within 40 Mbit/s, with four pictures of buffer; 330 MHz is planned. Computed from clocks counted on the card. Corrected on 2026-12-29: 220 MHz stood here, from streams of fast encoder presets; slow presets use more overlapped and wedge blocks. **Not met:** pictures predicted from a reference of another size (resolution changed in mid-stream) take up to 18 M clocks at 3840x2160, where 5.5 M are allowed | [docs/4k60-budget.md](docs/4k60-budget.md) |
-| clock the RTL reaches | 452 MHz without wires, 423 MHz with estimated wire lengths, in Nangate45, an open 45 nm library. **Synthesis before layout**: nothing is routed. The clock moves by a few per cent with the numbering of the cells alone | [chip.csv](docs/checkpoints/chip.csv) |
-| size | 5.98 million gates (NAND2 equivalents) and 66.2 Mbit of on-chip memory, same synthesis. This netlist decodes: it ran beside the RTL for 29 frames of four test streams, 1,640,258 clocks without a difference. The netlists of earlier versions had two faults of the synthesis flow and did not | [chip-memories.md](docs/chip-memories.md) |
-| known fault | found on 2026-12-29, not yet fixed here: after a reset in the middle of a frame, or from a random power-up state, the first picture can be wrong (a register without a reset in `rtl/recon_top.sv`, `p_valid`). The fix comes with the next version | |
-| simulation | the nightly run on f325a4e: 261 suites passed, none failed | `tools/nightly.sh` |
+| clock a chip needs for 4K60 | **about 270 MHz** for the worst stream within 40 Mbit/s, with four pictures of buffer; 330 MHz is planned. 260 MHz is computed from clocks counted on the card; the filters' and last writes' time after a frame's last tile is added from simulation (corrected on 2026-12-30, it was left out). Corrected on 2026-12-29: 220 MHz stood here, from streams of fast encoder presets; slow presets use more overlapped and wedge blocks. **Not met:** pictures predicted from a reference of another size (resolution changed in mid-stream) take up to 18 M clocks at 3840x2160, where 5.5 M are allowed. The same holds for inter pictures with super-resolution: 9.0 and 14.9 M in simulation, two pictures | [docs/4k60-budget.md](docs/4k60-budget.md) |
+| clock the RTL reaches | 451 MHz without wires, 424 MHz with estimated wire lengths, in Nangate45, an open 45 nm library. **Synthesis before layout**: nothing is routed, and **neither figure is a clock after layout of the chip**, which is not known. Six blocks are laid out to finished metal and meet 330 MHz with their extracted wires (2026-12-30), register to register: inverse transform 342 MHz, intra prediction 379, CDEF's direction search 415, block syntax 430, symbol decoder 506, super-resolution 592. They were repaired for 330 MHz only, so these are not their limits. The luma motion compensation filter is still open. **Wires between blocks are not covered**; one corner, times at the blocks' pins assumed. The wire model behind 424 MHz is up to 24 % too fast on these blocks, and the capacitances usual for estimates after placement were 1.22 times too small ([chip-layout-itx.md](docs/chip-layout-itx.md)). The clock moves by a few per cent with the numbering of the cells alone | [chip.csv](docs/checkpoints/chip.csv) |
+| size | 5.42 million gates (NAND2 equivalents) and 60.7 Mbit of on-chip memory, same synthesis, as mapped. The clock figures are of the netlist after its repair for load, which has 5.95 million: 226,564 more buffers and larger gates. **An early stage of the netlist decodes** (memories cut out, arithmetic still as words; the mapped gates are not simulated or proved yet): it ran beside the RTL for 29 frames of four test streams, 1,640,258 clocks without a difference. In the repaired netlist, which the clock figures are of, 67 nets had lost their driver through a fault in our flow (found and fixed on 2026-12-30, after this version) | [chip-memories.md](docs/chip-memories.md) |
+| simulation | the nightly run on df569ef: 271 suites passed, none failed | `tools/nightly.sh` |
+| reset | 13,800 resets in the middle of a frame on the card, every picture after them right. The version before hung in 27 and gave one wrong picture in 13,500 of them: a register without a reset, fixed | [docs/datasheet.md](docs/datasheet.md) |
 
-The [datasheet](docs/datasheet.md) still describes commit 32dbc94 of 2026-12-25, which was larger and slower. The memory
-came down from 276.7 Mbit there; making the chip smaller goes on. No layout of the whole decoder exists, and no chip.
+The [datasheet](docs/datasheet.md) has size and clock of this version; its DRAM traffic and card speeds are still those of
+2026-12-25. The memory came down from 276.7 Mbit then; making the chip smaller goes on. No layout of the whole decoder exists, and no chip.
 
 ![Decode speed on the Alveo U200 over time: the 1080p clip and the 4K clip](docs/checkpoints/fps.png)
 

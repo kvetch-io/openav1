@@ -407,10 +407,11 @@ def lut(expr, pins):
     return eval(expr.replace('!', '~'), {'__builtins__': {}}, env) & full
 
 
-def replay_netlist(syn, block, path, info=None):
+def replay_netlist(syn, block, path, info=None, noreset=None):
     """netlist_rd.v, flat, as tools/netlist_replay.cpp reads it. A register's start value belongs to the name of its net (crc32), so that two
     netlists of the same RTL start alike. Returns the names. A gate on a whole block's clock (rtl/clk_gate.sv) is one more condition on every
-    register, gate and memory port behind it. info: a dict that gets the registers' names and nets in the file's order, which are behind such a gate, the gates' enables and the inputs' nets"""
+    register, gate and memory port behind it. info: a dict that gets the registers' names and nets in the file's order, which are behind such a gate, the gates' enables and the inputs' nets.
+    noreset: a planted fault, the register with this net at its Q is not clocked while rst is 1"""
     ids = []
 
     def mark(m):
@@ -422,7 +423,10 @@ def replay_netlist(syn, block, path, info=None):
     num = {'0': 0, 'x': 0, '1': 1}; net = lambda b: num.setdefault(b, len(num) - 1); fun = {}; out = []; gate = {}
     kind = {f[1]: f for f in (l.split('\t') for l in open(f'{syn}/mems.tsv').read().splitlines()[1:]) if f[1] != '-'}
     bits = lambda c, p: [net(b) for b in c['connections'][p]]; vec = lambda v: f"{len(v)} {' '.join(map(str, v))}"
-    clk = m['ports']['clk']['bits'][0]
+    clk = m['ports']['clk']['bits'][0]; hit = []; bad = None
+    if noreset:
+        x = re.fullmatch(r'(.*?)(?:\[(\d+)\])?', noreset); names = m['netnames']
+        bad = net(names[noreset]['bits'][0]) if noreset in names else net(names[x[1]]['bits'][int(x[2] or 0)]) if x[1] in names else sys.exit(f'chip_power: no net {noreset}')
     icg = {n: c['connections'] for n, c in m['cells'].items() if c['type'].startswith('CLKGATE')}; block_en = {}; regs, behind = [], []
     for name, c in icg.items():                    # those on clk; the ones that clock other gates or memories are a block's
         if c['CK'] == [clk]:
@@ -446,7 +450,10 @@ def replay_netlist(syn, block, path, info=None):
             if ck != clk and ck not in gate:
                 sys.exit(f'chip_power: {name}: its clock is neither clk nor a gate')
             q = net(con['Q'][0]) if con.get('Q') else net(f'q of {name}'); regs.append((c['attributes']['regname'], q)); behind.append(ck in block_en or ck in inner)
-            out.append(f"F {net(con['D'][0])} {q} {1 if ck == clk else gate[ck]} {int(c['attributes']['start'], 2)}")
+            en = 1 if ck == clk else gate[ck]
+            if noreset and q == bad:
+                g = net('no reset'); out.append(f"C {g} 2 2 {en} {net(m['ports']['rst']['bits'][0])}"); en = g; hit.append(name)
+            out.append(f"F {net(con['D'][0])} {q} {en} {int(c['attributes']['start'], 2)}")
             if con.get('QN'):
                 out.append(f"C {net(con['QN'][0])} 1 1 {q}")
         elif t in kind:
@@ -473,11 +480,18 @@ def replay_netlist(syn, block, path, info=None):
                 fun[t] = ins, [(p, lut(f[1], ins)) for p, d, f in pins if d == 'output']
             ins, outs = fun[t]
             out += [f"C {net(con[p][0])} {tt:x} {vec([net(con[x][0]) for x in ins])}" for p, tt in outs if con.get(p)]
+    if noreset and len(hit) != 1:
+        sys.exit(f'chip_power: {noreset} is the output of {len(hit)} registers')
     pi, po = ports(block); pb = lambda ps: [net(b) for n, _ in reversed(ps) for b in m['ports'][n]['bits']]
     out += ['I ' + vec(pb(pi)), 'O ' + vec(pb(po))]
     if info is not None:
         info.update(regs=regs, behind=behind, block_gates=dict(block_en.values()), inputs={n: net(b) for n, _ in pi for b in m['ports'][n]['bits'][:1]})
     open(path, 'w').write(f'N {len(num)}\n' + '\n'.join(out) + '\n'); return sorted(ids)
+
+
+# outputs that mean something only under a valid: (input, clocks later). Who reads them: recon_top takes t_less and t_dc in the clock of start (x_corr <= itx_start), and the
+# residual in the clock after res_re (stage q, masked by q_zero for a block without coefficients)
+VALID = {'itx2d': {'t_less': ('start', 0), 't_dc': ('start', 0), 'res_data16': ('res_re', 1), 'res_be16': ('res_re', 1)}}
 
 
 def function(a):
@@ -486,14 +500,16 @@ def function(a):
     --against: another netlist of the block (without the clock gates) must give the same outputs in every clock from every start"""
     w = os.path.abspath(a.work); os.makedirs(w, exist_ok=True); exe = f'{w}/netlist_replay'; res = []; bad = False
     sh(['g++', '-O2', '-o', exe, f'{ROOT}/tools/netlist_replay.cpp'], log=f'{w}/gxx.log')
+    pi, po = ports(a.block); low = lambda ps: {n: sum(b for _, b in ps[i + 1:]) for i, (n, _) in enumerate(ps)}; li, lo = low(pi), low(po)
+    val = [f'{lo[n]}:{dict(po)[n]}:{li[v]}:{d}' for n, (v, d) in VALID.get(a.block, {}).items()]
     for syn in [a.synth] + ([a.against] if a.against else []):
-        x = f'{w}/net{len(res)}'; names = replay_netlist(os.path.abspath(syn), a.block, x); runs = []
-        for seed in (0, 1, 2):
+        x = f'{w}/net{len(res)}'; names = replay_netlist(os.path.abspath(syn), a.block, x, noreset=a.no_reset); runs = []
+        for seed in ([t if t == 'x' else int(t) for t in a.starts.split(',')] if a.starts else (0, 1, 2, 'x')):
             p = subprocess.Popen(['zstdcat', a.rle], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            o = subprocess.run([exe, x, str(seed), str(min(a.clocks, a.random_clocks) if seed else a.clocks)], stdin=p.stdout, capture_output=True, text=True); p.kill()
+            o = subprocess.run([exe, x, str(seed), str(min(a.clocks, a.random_clocks) if seed else a.clocks), *val], stdin=p.stdout, capture_output=True, text=True); p.kill()
             if 'DIGEST' not in o.stdout:
                 sys.exit(f'chip_power: {o.stderr}')
-            r = dict(l.split(' ', 1) for l in o.stdout.splitlines()); l = f"{syn}, start {seed or 'zero'}: {r['REPLAY:']}"
+            r = dict(l.split(' ', 1) for l in o.stdout.splitlines()); l = f"{syn}, start {'unknown' if seed == 'x' else seed or 'zero'}: {r['REPLAY:']}"; l += f"; under their valid {r['VALID']}" if val else ''
             if 'DIFFER' in r:
                 m = re.search(r'until clock (\d+) bits (\S+)', r['DIFFER']); v, ns = int(m[2], 16), []
                 for n, b in reversed(ports(a.block)[1]):
@@ -502,7 +518,7 @@ def function(a):
                     v >>= b
                 l += f"; the last at clock {m[1]}, in {' '.join(ns)}"
             print(f"{l}; ones {r['ONES']}, digest {r['DIGEST']}", flush=True); runs.append(r)
-        res.append((names, runs)); bad |= not a.against and 'PASS' not in runs[0]['REPLAY:']
+        res.append((names, runs)); bad |= any(r['VALID'] != '0' for r in runs) if val else not a.against and 'PASS' not in runs[0]['REPLAY:']
     if a.against:
         x, y = (collections.Counter(r[0]) for r in res); print(f'registers: {sum(x.values())} and {sum(y.values())}, {sum((x & y).values())} with the same name')
         for i, (p, q) in enumerate(zip(res[0][1], res[1][1])):
@@ -552,6 +568,8 @@ def main():
     q = s.add_parser('function'); q.set_defaults(f=function); q.add_argument('block', choices=BLOCKS); q.add_argument('synth'); q.add_argument('work'); q.add_argument('rle')
     q.add_argument('--against', help='a synthesis of the same RTL with bin/chip_synth.sh --no-clock-gates'); q.add_argument('--clocks', type=int, default=1 << 60)
     q.add_argument('--random-clocks', type=int, default=1 << 60, help='how many clocks from the random starts')
+    q.add_argument('--starts', help='of 0, 1, 2, x (unknown), by commas; default all')
+    q.add_argument('--no-reset', metavar='NET', help='a planted fault: the register with this output is not reset')
     q = s.add_parser('power'); q.set_defaults(f=power); q.add_argument('block', choices=BLOCKS); q.add_argument('synth'); q.add_argument('work'); q.add_argument('tag')
     q.add_argument('--mhz', type=float, default=330); q.add_argument('--scope', default='TOP/pow_top/dut'); q.add_argument('--wires', action='store_true', help='with the library\'s wire load model'); q.add_argument('--by-instance', action='store_true')
     a = p.parse_args(); a.f(a)

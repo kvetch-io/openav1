@@ -59,9 +59,10 @@ clock at which no picture is late.
   MINECRAFT (screen content, 39.8 Mbit/s) with 8.
 - Corrected on 2026-12-28: 177 and 204 MHz stood here with 4 pictures. They spread hidden frames evenly over the shown ones; the hidden
   frames of a clip's first group are all decoded before its second picture. The version of 2026-12-29 (f325a4e) needs **220 MHz**
-  within 40 Mbit/s and 232 MHz over all on these 165 streams, 260 MHz on a stream of libaom's speed 1 (measured 2026-12-29), and misses
+  within 40 Mbit/s and 232 MHz over all on these 165 streams, 260 MHz on a stream of libaom's speed 1 (measured 2026-12-29; about 9 MHz
+  more in each case with the time after the last tile, which these figures leave out), and misses
   4K60 where the resolution changes in mid-stream ([4k60-budget.md](4k60-budget.md)); it reaches 452 MHz
-  without wires and 423 MHz with estimated ones (synthesis before layout; netlist checked against the RTL, K60-288). Rule and table: [4k60-budget.md](4k60-budget.md).
+  without wires and 423 MHz with estimated ones (synthesis before layout; netlist checked against the RTL before mapping to gates, K60-288). Rule and table: [4k60-budget.md](4k60-budget.md).
 - The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1: 88 at 3840x2160,
   70 at 1920x1080 and 7 at 2048x858 (corrected 2026-12-29: "at 2160p" stood here). All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
@@ -74,39 +75,29 @@ Sources: `tools/head_start.py` on `~/ctc/all-u250-k8b29m90-32dbc94-merged/perf` 
 
 ## Clock reached and size
 
-Synthesis, Nangate45, typical corner, before layout. Source: `docs/checkpoints/chip.csv`, row 32dbc94.
+Synthesis, Nangate45, typical corner, before layout, with the reference cache of 16 KB a port (`REF_CACHE=16`, [ref-cache.md](ref-cache.md)). Source: `docs/checkpoints/chip.csv`, row df569ef (2026-12-29).
 
 | | |
 |---|---|
-| clock | **407 MHz** (the inverse transform is the slowest) |
-| reached / needed with 4 pictures of buffer | 1.50 within 40 Mbit/s, 1.23 over all test streams |
-| logic | 7.734 million NAND2 equivalents |
-| flip-flops | 386,601 |
-| on-chip SRAM | 276.7 Mbit |
+| clock | **451 MHz** without wires, **424 MHz** with estimated wire lengths (the direction search of CDEF is the slowest) |
+| after layout | **of the chip: not known.** Six blocks are laid out to finished metal and meet 330 MHz with extracted wires (2026-12-30, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 415, `blk_syntax` 430, `msac` 506, `sr_stream` 592; repaired for 330 MHz only, so not their limits. `mc_filt` is still open. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 424 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
+| planned | 330 MHz |
+| logic | 5.417 million NAND2 equivalents |
+| flip-flops | 280,881 |
+| on-chip SRAM | 60.7 Mbit |
 | ROM | 1.27 Mbit |
 
-- **This synthesis has one tile column an engine (`TPE = 1`). The clocks above were counted with two.** The whole decoder
-  has been synthesised both ways once, on a version one day older (from 17b163d): with `TPE = 2` it reached 391 MHz instead of 392,
-  with 0.3 % more logic (7.885 against 7.862 million) and 1.6 Mbit more memory ([eight-columns.md](eight-columns.md)).
-  A run of 32dbc94 with `TPE = 2` has not been made. `bin/chip_synth.sh decoder` uses `TPE = 2` since 2026-12-25, so later
-  figures will be of the measured configuration.
+- 5.417 M NAND2 is the netlist as mapped, before any repair for load. It contains 126,579 buffers of the mapping (0.135 M NAND2, 2.5 %).
+- **The clock figures are of the repaired netlist, which is larger: 5.951 M NAND2.** The repair adds 226,564 more buffers and larger gates, together
+  0.534 M NAND2; none of that is in the 5.417 M. A layout replaces both kinds of buffers with its own.
+- The netlist as it stands once the memories are cut out, with arithmetic still as words, ran beside the RTL for 1,640,258 clocks, 29 frames of four streams, without a difference
+  (`tools/chip_lockstep.py`). **The later stages, mapping to gates and repair for load, are not covered by that**; their proof is in work (K60-293).
+- The repaired netlist of this version has 67 nets without a driver, seven of which should be 1: `synth/chip/net_drivers.py` put the lost drivers onto new nets. Found on 2026-12-30
+  and fixed for the next version. For size and clock 67 nets of this size do not matter; as a chip this netlist would be wrong.
 - The area of the memories is in none of these figures.
-- **After layout: not known.** Single blocks placed on an older commit took 0.95 to 1.09 times their period before layout
-  ([chip-layout.md](chip-layout.md)). The two largest did not close, and the whole decoder has not been placed.
-- Part of the picture memory runs at twice the clock. A chip version would remove that.
-
-## On-chip memory: the plan
-
-Today 276.7 Mbit (synthesis). The study is `docs/chip-memory-size.md`, which is not on the main branch yet. It counts
-from 274.3 Mbit, the figure of a slightly older commit.
-
-| after | Mbit | label |
-|---|---:|---|
-| trimming the filters' block store, a smaller picture ring, small stores | 171.7 | plan |
-| and line buffers for the motion stores | 133.9 | plan |
-| and no reconstruction picture ring | 91.5 | plan |
-| and 10-bit samples instead of 12 (built, K60-247) | 69.5 | plan |
-| and filters that follow by superblocks, not rows | about 29 | a guess; needs a redesign |
+- **After layout: not known.** Single blocks are being placed and routed; the whole decoder has not been.
+- Five batches earlier (32dbc94, 2026-12-25) it was 7.734 M NAND2 and 276.7 Mbit; the steps are rows of
+  `docs/checkpoints/chip.csv`, the memories in [chip-memory-size.md](chip-memory-size.md).
 
 ## DRAM traffic at 4K60
 
@@ -157,15 +148,16 @@ register (the soft reset): the same for the decoder, but not for the engines tha
 | Before the first edge | **every output is undefined**, the AXI valids too, from power-on until the first rising edge with `aresetn` low. The bus must ignore the decoder until then. After that one edge every `valid` and `ready` is known, and stays so when the reset ends with the bus idle (300 clocks simulated) |
 | `aresetn` later, in the middle of a frame | at least 16 clocks as well. The bus must be quiet or be reset with the decoder: `aresetn` also clears the count of reads still owed, so an old answer would be taken for a new one. An address can still be on offer until the first clock edge with `aresetn` low; the bus must not take it then (a memory that does answers one burst nobody owes) |
 | CTRL bit 0, at any time | the bus needs nothing: an address on offer stays until it is taken, a write burst on the channel gets its beats, answers to old reads are thrown away, and no new address goes out on a port before its last old answer (`rtl/axi_rd_guard.sv`, `docs/damaged-streams.md`) |
-| How long CTRL bit 0 | 16 clocks as well: the same pipelines empty themselves |
+| How long CTRL bit 0 | **16 clocks**, for example **8 reads**: write CTRL bit 0 = 1 and wait for its answer, read any decoder register 8 times, each read only after the answer to the one before, write bit 0 = 0. The host guarantees the length; the decoder does not check it. One read holds the reset for at least 3 clocks on the fastest bus the register port allows, so 8 make at least 26, with the clocks the first write needs to get through (simulated). A clock crossing on the way or a slower bus only makes it longer (`tb/test_dec_host_reset.py`) |
 | While the decoder's clock is stopped (the chip, between frames) | nothing more: a reset starts it in its own clock, so all 16 edges arrive (`docs/chip-idle.md`) |
-| The host after CTRL bit 0 | before it sets up the next frame it waits for the picture flush (DMA_STATUS bit 3 = 0) and the frame-state writer (FS_STATUS bit 0 = 0); before it writes the tile buffer again, for STATUS bit 5 = 0. `HostDecoder.reset` (`tb/host_regs.py`) does all three |
+| The host after CTRL bit 0 | before it sets up the next frame it waits for the picture flush (DMA_STATUS bit 3 = 0) and the frame-state writer (FS_STATUS bit 0 = 0); before it writes the tile buffer again, for STATUS bit 5 = 0. `HostDecoder.reset` (`tb/host_regs.py`) does all three, and the 8 reads |
 
 **What stays random after the reset.** Data registers and memories have no reset. In the netlist of 0fa8791, 263,512 of 300,256 flip-flops, and all
 on-chip memories, keep their power-up values until the decoder first writes them. Each must be written before it is read. That is tested, not proven:
 suites `dec_host_poweron_8` and `_10` decode from random registers and memories, with the RTL's own checks on from the end of the reset,
 and `dec_host_warm` resets the decoder in the middle of a frame and decodes again from the start (`dec_host_warm_mf`: in the middle of the
-motion-field projection, which runs before the frame starts). They found BUG-103: `p_valid` in
+motion-field projection, which runs before the frame starts; `_pf` and `_sr`: with the in-loop filters, super-resolution, a palette, three tile engines and
+the second reference port at work). They found BUG-103: `p_valid` in
 `rtl/recon_top.sv`, "a run of samples is on its way through the residual add", had no reset, and could spoil the first picture after a reset.
 
 ## Host values with a limit

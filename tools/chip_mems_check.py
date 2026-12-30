@@ -48,8 +48,10 @@ def synth(plug, name, body, w):
         sys.exit('chip_mems_check: no chip_mems among the steps read from bin/chip_synth.sh')
     ys = [f'plugin -i {plug}', f'read_slang -D SYNTHESIS --top {name} {name}.sv']
     for x in steps:
-        if x not in ('booth', 'alumacc', 'arith_tree'):
-            ys.append(re.sub(r'\$\{am:[^}]*\}', '', x).replace('$top', name).replace('$minbits', '1024').replace('$out/mems.tsv', f'{name}.tsv'))
+        if x not in ('booth', 'alumacc', 'arith_tree') and not x.startswith('chip_fsm'):          # chip_fsm: a plugin of its own, and no case has a state register
+            ys.append(re.sub(r'\$\{am:[^}]*\}', '', x).replace('$top', name).replace('$minbits', '1024').replace('$perpin', '4').replace('$out/mems_wide.tsv', f'{name}_wide.tsv').replace('$out/mems.tsv', f'{name}.tsv'))
+    if '$' in ''.join(ys):
+        sys.exit(f"chip_mems_check: a variable of bin/chip_synth.sh it does not know: {[y for y in ys if '$' in y]}")
     ys += ['memory_map', 'opt_clean', f'rename {name} {name}_n', f'write_verilog -noattr {name}_n.v']
     open(f'{w}/{name}.ys', 'w').write('\n'.join(ys) + '\n')
     r = subprocess.run([f'{cp.TC}/yosys', '-q', '-l', f'{name}.log', f'{name}.ys'], cwd=w, capture_output=True, text=True)

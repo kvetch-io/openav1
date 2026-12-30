@@ -270,6 +270,9 @@ ST_TILE_BUSY, ST_TILE_DONE, ST_UNSUP = 1 << 0, 1 << 1, 1 << 2
 ST_TILE_OWED = 1 << 5                       # the memory still answers reads of tile bytes: their buffer is not free
 START_TILE, START_FRAME = 1, 2
 ST_FRAME_DONE = 1 << 4
+# The soft reset (docs/datasheet.md, Reset) lasts at least RST_CLOCKS decoder clocks. A host cannot count those: it reads a register RST_READS times, one after
+# another, before it clears the bit. One such read takes RST_READ_CLOCKS at least on the fastest bus there is (measured: tb/test_dec_host_reset.py).
+RST_CLOCKS, RST_READS, RST_READ_CLOCKS = 16, 8, 3
 CTRL_RST, CTRL_PIPE = 1, 1 << 1   # CTRL_PIPE: images built before 2026-11-18 run a frame under the sequencer only with it; later ones ignore it
 HDR_WORDS, RH_WORDS, LH_WORDS = 8, 7, 13     # words of each header window actually written
 IH_WORDS = (sum(w for _, w in IHDR_FIELDS) + 31) // 32
@@ -679,6 +682,31 @@ def plane_size(hdr, plane, visible=True):
     return (hdr.MiCols * 4) >> sx, (hdr.MiRows * 4) >> sy
 
 
+async def soft_reset(ax):
+    """The soft reset for a bench, on a tb/axil.py master, given as HostDecoder.reset gives it. Counts the clocks it lasts and returns them: under
+    RST_CLOCKS is an error."""
+    import cocotb
+    from cocotb.triggers import ReadOnly, RisingEdge, Timer
+    up = [0]
+
+    async def meter():
+        while True:
+            await RisingEdge(ax.clk); await ReadOnly()
+            up[0] += int(ax.dut.ctrl.value) & CTRL_RST
+    m = cocotb.start_soon(meter())
+    await ax.write(R_CTRL, CTRL_RST)
+    for _ in range(RST_READS):
+        await ax.read(R_CTRL)
+    await ax.write(R_CTRL, 0)
+    while int(ax.dut.ctrl.value) & CTRL_RST:                 # (the write is on its way)
+        await RisingEdge(ax.clk); await ReadOnly()
+    m.cancel()
+    await RisingEdge(ax.clk)
+    await Timer(1, "ns")                                     # where AxiLite leaves off too
+    assert up[0] >= RST_CLOCKS, f"the soft reset lasted {up[0]} clocks, {RST_CLOCKS} are asked for"
+    return up[0]
+
+
 class HostError(Exception):
     pass
 
@@ -830,7 +858,8 @@ class HostDecoder:
 
     def reset(self):
         self.wr(R_CTRL, CTRL_RST)
-        self.rd(R_CTRL)                 # a read behind the posted write: the reset is held a few cycles at least
+        for _ in range(RST_READS):      # each waited for: this is what holds the reset for RST_CLOCKS
+            self.rd(R_CTRL)
         self.wr(R_CTRL, 0)
         # The reset does not stop the two engines that write to DRAM (rtl/dec_host.sv: the picture flush, the frame-state and
         # CDF writer). After a frame that was given up they may still run, and would write the next frame's rows into the old
