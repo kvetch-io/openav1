@@ -339,7 +339,28 @@ With the chip's hold of 64 all of these are caught as well, but for "without sta
 | `dec_host_gate_hold` | two clips with the twin and a host that pauses |
 | `dec_host_gate_tile` | tiles without a frame |
 
-@@SUITES@@
+**37 whole-decoder suites passed with the twin** (2026-12-29, b669782's RTL, hold 4, a host that pauses 300 clocks): every broken-stream suite, the refused starts (`dec_host_early_*`), `dec_host_quit`, late and failing AXI answers, the caches, held tiles, and clips of inter frames.
+The gate shut in every one, between 2 times (`dec_host_cp_read`) and 2,689 (`dec_host_gen`). The nightly prints that number on each PASS line, and `GATE_NEED=n` fails a suite with fewer.
+Two suites cannot run with the twin, because the bench's own random hold-ups inside `dec_top` differ in the two copies: `dec_host_hold2` and `dec_host_bad_held`. They run with the gate alone: @@HELD@@
+At the chip's hold of 64: `dec_host_gate_64` and `dec_host_gate_64rc`, whole clips with a host that waits long enough. @@R64@@
+
+**The clocks are the same.** @@EQ@@
+
+**The chip run** (`bin/chip_synth.sh decoder -G REF_CACHE=16`, b669782, Nangate45, 1.0 ns, against 0fa8791 without the gate; the RTL of batch 37 lies between them as well):
+
+| | without | with |
+|---|---|---|
+| worst slack at 1.0 ns | -1.212 ns | -1.212 ns |
+| area after repair | 5,380,150 um2 | 5,368,642 um2 |
+| enable of the decoder's gate arrives | | 0.465 ns after the edge, 0.499 ns to spare |
+| its hold | | 0.092 ns to spare |
+
+The gate is one CLKGATE_X1. 53,820 clock pins hang on its output, the library's gates of the registers' own enables among them, so those sit behind it, two gates in a row. No buffer was put into the clock (it is ideal here).
+**What this does not show:** the decoder's gate sits at the root of the tree, so its clock comes earlier than a register's by the delay of the tree below it. At 330 MHz the enable has about 2.5 ns for that (scaled from the figure above). The layout has to confirm it.
+
+**The netlist over the shut-off and the wake-up.** @@LOCK@@
+
+**Measured power.** @@MW@@
 
 **The idle counters.** `R_IDLE`, `B_IDLE`, `W_nothing_offered` and the idle ones of motion compensation stop with the decoder on the chip, so they no longer count the clocks between the frame's end and the read. The sums still hold: `tools/perf_budget.py` and `tools/chip_budget.py` take the frame's clocks from the sum of the block FSM's states, which stands still in the same clocks,
 and the difference is only in their "tail". `tools/host/pace.py` uses the tile's clocks alone. On the card nothing changes: the gate is a wire there.
