@@ -330,7 +330,7 @@ PERF_VAL alone may differ, by no more than the clocks the gate was shut.
 | the gate opens a clock late | a counter in the twin |
 | a hold of 2, or of 3, over a one-clock reset | `hq`, a plane's header copy |
 
-With the chip's hold of 64 all of these are caught as well, but for "without state" @@STATE@@
+With the chip's hold of 64, `frame`, `flush`, `tile` and `load` are caught in `dec_host_gate_tile`, `state` in `dec_host_statelate` with a host that pauses, `write`, the reset and the late gate in `dec_host_gate`.
 
 | suite | what it does |
 |---|---|
@@ -342,9 +342,9 @@ With the chip's hold of 64 all of these are caught as well, but for "without sta
 **37 whole-decoder suites passed with the twin** (2026-12-29, b669782's RTL, hold 4, a host that pauses 300 clocks): every broken-stream suite, the refused starts (`dec_host_early_*`), `dec_host_quit`, late and failing AXI answers, the caches, held tiles, and clips of inter frames.
 The gate shut in every one, between 2 times (`dec_host_cp_read`) and 2,689 (`dec_host_gen`). The nightly prints that number on each PASS line, and `GATE_NEED=n` fails a suite with fewer.
 Two suites cannot run with the twin, because the bench's own random hold-ups inside `dec_top` differ in the two copies: `dec_host_hold2` and `dec_host_bad_held`. They run with the gate alone: @@HELD@@
-At the chip's hold of 64: `dec_host_gate_64` and `dec_host_gate_64rc`, whole clips with a host that waits long enough. @@R64@@
+At the chip's hold of 64: `dec_host_gate_64` and `dec_host_gate_64rc`, whole clips with a host that waits long enough. They shut 12 and 4 times, no difference.
 
-**The clocks are the same.** @@EQ@@
+**The clocks are the same.** `dec_host_cp_inter` (ten frames, a host that pauses) from one build, with the gate shutting (13 times) and with `+gate_open`: 774,544 clocks both times, and the two logs are the same line for line, times and counters included. Only the seconds of the machine differ.
 
 **The chip run** (`bin/chip_synth.sh decoder -G REF_CACHE=16`, b669782, Nangate45, 1.0 ns, against 0fa8791 without the gate; the RTL of batch 37 lies between them as well):
 
