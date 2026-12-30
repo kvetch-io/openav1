@@ -88,5 +88,7 @@ module fc_top_tb_top
     end endgenerate
     // +bk_rand: the block copy loader's bank conflicts at random, a third of the clocks a plane: a request in them is not taken and must come again
     always_ff @(posedge clk) for (int p = 0; p < 3; p++) bk_hold[p] <= !rst && (bk_rand != 0) && ($urandom_range(2) == 0);
-    fc_top #(.NBMAX(NBMAX), .CW(CW)) u_fc (.*, .lh({3{lh}}), .ch({3{ch}}), .lim_all(1'b1), .lim_col('0));
+    logic cd_hold_y;                                        // no place for luma's CDEF output (dec_top: the slots of pic_ring): with +bk_rand a quarter of the clocks
+    always_ff @(posedge clk) cd_hold_y <= !rst && (bk_rand != 0) && ($urandom_range(3) == 0);
+    fc_top #(.NBMAX(NBMAX), .CW(CW)) u_fc (.*, .cd_col_y(), .lh({3{lh}}), .ch({3{ch}}), .lim_all(1'b1), .lim_col('0));
 endmodule
