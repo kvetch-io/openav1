@@ -63,7 +63,7 @@ The RTL checks only the last line. The driver keeps them (`tb/host_regs.py`); th
 
 | register | limit | kept by |
 |---|---|---|
-| `DMA_CFG` [5:4], planes less one | 0 (4:0:0) or 2, never 1 or 3 | `dma_regs` writes `NumPlanes - 1`; `obu_parser.py` has 1 or 3 planes |
+| `DMA_CFG` [5:4], planes less one | 0 (4:0:0) or 2; bit 4 is not kept, so 1 counts as 0 and 3 as 2 ([datasheet.md](datasheet.md), Host values with a limit) | `dma_regs` writes `NumPlanes - 1`; `obu_parser.py` has 1 or 3 planes |
 | STRIDE, a plane | a multiple of 64, below 2 MB (2^21) | `dma_layout`; `window_ok` refuses pictures wider than `1 << FBX`. At 4096 samples it is at most 8,256 bytes, at any 16-bit width 131,136 |
 | SIZE, height | `FrameHeight`, or `4 MiRows` for a frame with block copies (chroma half of it, rounded up); it belongs to the `mi_rows` in the header words | `plane_size` |
 | all of them | only with `DMA_STATUS` bit 3 clear, or after a soft reset | `HostDecoder.reset` and the wait after each frame |

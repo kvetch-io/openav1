@@ -166,6 +166,22 @@ suites `dec_host_poweron_8` and `_10` decode from random registers and memories,
 and `dec_host_warm` resets the decoder in the middle of a frame and decodes again from the start. They found BUG-103: `p_valid` in
 `rtl/recon_top.sv`, "a run of samples is on its way through the residual add", had no reset, and could spoil the first picture after a reset.
 
+## Host values with a limit
+
+The registers are described in the header of `rtl/dec_host.sv`. Three values of the host's pick an entry of a memory or of a register array that has fewer entries
+than the value's bits can name. Past the end of an array RTL, FPGA and chip may each do something else, so the decoder limits these values where it takes them
+(since 2026-12-30, K60-303). None of them sets an ERR bit, none can hang the decoder.
+
+| Register | Allowed | Another value |
+|---|---|---|
+| `0x02C` DEF_ADDR [10:0], the row of the CDF tables | 0 .. 1500 | the write does nothing: with bit 31 clear no row is written, with bit 31 set DEF_DATA keeps what it holds |
+| `0x724` MF_NSRC [2:0], sources of the motion-field projection | 0 .. 5 | 6 and 7 count as 5, and read back as 5. A source whose ROWB is 0 is skipped |
+| `0x180` DMA_CFG [5:4], planes of the picture less one | 0 (one plane), 2 (three) | bit 4 is not kept and reads 0: 1 counts as 0, 3 as 2 |
+
+Suite `dec_host_bad_values` writes such values and compares the pictures of that frame and of the frames after it.
+The limits protect the arrays, not the picture: a value inside the range that is wrong for the frame gives a wrong picture. The other rules
+for the host are in [picture-flush.md](picture-flush.md) and in the header of `rtl/dec_host.sv`.
+
 ## Secure and non-secure accesses
 
 All five AXI address channels of `dec_host` (`m_axi` read and write, `m_rf_axi` read and write, `m_rf2_axi` read) carry the same constant on `ARPROT` / `AWPROT`,

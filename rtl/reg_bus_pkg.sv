@@ -44,6 +44,10 @@ package reg_bus_pkg;
         logic [5:0]    n_tile_cols;
     } reg_vals_t;
 
+    // MF_NSRC [2:0] as it is kept, in dec_host and in the copies: mf_project has five sources, 6 and 7 count as 5 (K60-303)
+    function automatic logic [2:0] mf_nsrc_of(input logic [2:0] n);
+        return (n > 3'd5) ? 3'd5 : n;
+    endfunction
     // gm_params as the syntax can make them, 14 bits of 24 (15 for the two diagonal elements, which stand around 1.0, or are 0 in an intra frame's
     // cleared header). AV1 specification 5.9.25 (read_global_param): decode_signed_subexp_with_ref gives -4096 .. 4096 (mx = 1 << GM_ABS_ALPHA_BITS =
     // GM_ABS_TRANS_BITS = 12), shifted left by 1 for elements 2 .. 5, plus 1 << 16 for 2 and 5, by 10 for elements 0 and 1 (by 13 or 14 with 9 or 8 bits when the type is

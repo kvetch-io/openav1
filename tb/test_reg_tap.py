@@ -69,7 +69,7 @@ class Model:
         v["cur_planes"] = sum((g(0x190 + 16 * p) | g(0x194 + 16 * p, 8) << 32 | g(0x198 + 16 * p) << 40) << 72 * p for p in range(3))
         v["cur_cfg"] = g(0x180, 2)
         src = lambda s, o, b=32, at=0: g(0x740 + 0x20 * s + o, b, at)
-        v["mf_nsrc"] = g(0x724, 3)
+        v["mf_nsrc"] = min(g(0x724, 3), 5)                    # 6 and 7 count as 5 (K60-303)
         v["mf_src_base"] = sum((src(s, 0) | src(s, 4, 8) << 32) << 40 * s for s in range(5))
         v["mf_src_rowb"] = sum(src(s, 8, 16) << 16 * s for s in range(5))
         v["mf_src_sign"] = sum(src(s, 12, 1, 8) << s for s in range(5))
@@ -178,6 +178,8 @@ async def reg_tap_random(dut):
         (full if be == 15 else part).add(a)
         softs += a == 8 and be & 1
         await b.clock((a, rng.getrandbits(32), be))
+    for n in range(16):                                      # MF_NSRC's eight values: the random writes above need not meet 6 and 7 (K60-303)
+        await b.clock((0x724, rng.getrandbits(29) << 3 | n % 8, 15 if n < 8 else 14))
     for _ in range(4):
         await b.clock()
     dut._log.info(f"{b.compared} clocks compared, {b.starts} starts, {resets} chip resets, {softs} writes to CTRL bit 0, KEEP {KEEP:03X} NL {NL} TPE {TPE}")
