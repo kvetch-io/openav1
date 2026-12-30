@@ -50,6 +50,19 @@
 > At 330 MHz the first two need three pictures of head start. **4K60 is not met with references of another size (K60-300):** two streams whose resolution changes nearly every picture
 > (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. Streams that change once are not measured yet.
 >
+> **What these figures leave out (added 2026-12-30): the time after a frame's last tile.** The next frame can start only when the filters are done and the last write is
+> answered (`prev_open` in `rtl/dec_host.sv`), and that tail is not in the clocks above. In 115 whole-frame simulations of various commits (`docs/chip-registers.md`) it is 133,440 clocks
+> in the median, 437,945 at most. With it added to every frame, MHz needed at k = 4 (batch 36):
+>
+> | set | tile clocks only (the tables) | + median tail | + largest tail on every frame |
+> |---|---:|---:|---:|
+> | 154 streams within 40 Mbit/s | 220 | 229 | 250 |
+> | all 165 | 232 | 241 | 263 |
+> | UVG, all 176 | 275 | 283 | 301 |
+>
+> ReadySetGo, the worst ordinary stream of the table above: 260, 269, 290 (measured on batch 37's image; batch 36's gave the same 260). So 330 MHz still holds with four pictures of head start. With two, the
+> worst of the 154 streams needs 4 % more time than 330 MHz gives. This is computed; the tail is not counted on the card.
+>
 > The UVG clips, 176 encodes of 60 pictures, batch 36 (`~/ctc/uvg-u250-b36-f325a4e-short`, all bit-exact): within 40 Mbit/s (168 encodes) 78 are late at 330 MHz
 > without a head start, 10 with one picture, none with two; the worst needs 219 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
 > 176: 86, 12 and 1 late, worst 275 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s, 50 pictures a second).
