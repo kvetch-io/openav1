@@ -13,6 +13,7 @@ tables, not laid out. What is measured and what is assumed is listed at the end.
   361 k cells. The parts add up to the netlist exactly: 3,952,580 cells, 1,186 macros, 277.93 Mbit.
 - **The die is 9.8 mm square (96 mm2) with the memories at 69 Mbit, and 7.2 mm square (52 mm2) at 29.** As built today
   (277 Mbit) the parts alone need 380 mm2. Cells are 5.8 mm2 of it in every case.
+- *(The next two points are of commit 32dbc94 and out of date: note at section 5.)*
 - **330 MHz: every crossing of weight fits, with ordinary wires.** The tightest of them is reconstruction reading the row store: 1.97 ns before
   any wire, 5.0 mm of wire, 2.91 ns against 3.03. It needs no register. The margin is thin: docs/no-fb0.md expects 2.10 ns in the whole
   decoder, and then it is 3.04 ns with ordinary wires, 2.56 with wires on the thick upper metals. Four address bits to `mi_store` are over by 0.09 ns.
@@ -343,6 +344,10 @@ The second pair over 3.03 ns is one signal of `hst` to `rcg`, at 3.04 ns. The ro
 with slow wires, not 3.04. The tables and `params.tsv` are left as they were. Wires at the top with more space between them would have less capacitance than inside a crowded block.
 
 ## 5. Crossings and the clock
+
+> **Out of date, do not quote (2026-12-30, K60-297).** This section's table, the clock lines of "In short" and the requests of section 6 are of commit **32dbc94**. The RTL has changed at the very crossings that were thin:
+> the row store to reconstruction needs 1.24 ns before wires and no longer 1.97 (75362db, [no-fb0.md](no-fb0.md)); `hst` to reconstruction is 50 wires and no longer 3,864
+> (`REG_COPIES=1`, [chip-registers.md](chip-registers.md)). The wires are too light as well (correction above). A table from the netlist of batch 38 replaces it.
 
 Two targets: 3.03 ns (330 MHz, the bar of docs/chip-clock.md) and 2.50 ns (400 MHz, about where the decoder stands before layout).
 
