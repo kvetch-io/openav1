@@ -197,13 +197,14 @@ async def quit_anywhere(dut):
 
     rng = random.Random(21)
     # the rows a save reads, put into engine 0's store
-    store, cd = [], dut.u_dec.u_ts.g_e[0].u_ts.u_cdf.u_mem
+    store, cds = [], [u.u_ts.g_e[0].u_ts.u_cdf.u_mem for u in TH.decoders(dut)]
     for i in range(HR.M.ROWS):
         r = HR.M.RTL_ROW[i]; cnt = rng.getrandbits(6)
         n_e = 48 if r < 1024 else 16 if r < 1536 else 240
         v = rng.getrandbits(n_e)
-        copies = len(cd.mem4) // HR.M.CLASS_ROWS[4]
-        (cd.mem4 if r < 1024 else cd.mem2 if r < 1536 else cd.mem16)[copies * (r & (1023 if r < 1024 else 511))].value = cnt << n_e | v
+        copies = len(cds[0].mem4) // HR.M.CLASS_ROWS[4]
+        for cd in cds:
+            (cd.mem4 if r < 1024 else cd.mem2 if r < 1536 else cd.mem16)[copies * (r & (1023 if r < 1024 else 511))].value = cnt << n_e | v
         store.append(cnt << 240 | v)
     total, seen = 0, {}
     for job in JOBS:
@@ -421,7 +422,9 @@ async def err_after_start(dut):
                 break
         else:
             raise AssertionError("the load does not end")
-        dut.sv_err.value = 1; dut.u_dec.g_fsl.u_pj.mf_err.value = 1
+        dut.sv_err.value = 1
+        for u in TH.decoders(dut):
+            u.g_fsl.u_pj.mf_err.value = 1
         await ClockCycles(dut.clk, 3)
         assert await ax.read(HR.R_ERR) == 0x260, "before the start"
 
@@ -514,14 +517,16 @@ async def err_twice(dut):
         dut._log.info(f"{what}: ERR 0x{e:x}, due 0x{want:x}; STATUS bit 2 {st >> 2 & 1}; FS_STATUS bit 8 {fst >> 8 & 1}")
 
     async def feature():
-        dut.u_dec.u_rc.mc_unsup.value = 1
+        for u in TH.decoders(dut):
+            u.u_rc.mc_unsup.value = 1
 
     async def strobe():
         await ax.write(HR.R_TILE_RD + 8, 0x1234, strb=3)
 
     async def start():
         """The frame before is over (no stream runs here to end it): on one that is not, the start would be refused (K60-280)."""
-        dut.u_dec.frame_busy.value = 0; dut.u_dec.seq_active.value = 0
+        for u in TH.decoders(dut):
+            u.frame_busy.value = 0; u.seq_active.value = 0
         await ClockCycles(dut.clk, 3)
         await ax.write(HR.R_START, HR.START_FRAME)
     for name, bit, make in (("feature", 0x8, feature), ("strobe", 0x400, strobe)):

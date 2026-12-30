@@ -48,6 +48,7 @@ module mf_project
     input  logic [39:0]   src_tocur,           // refToCur, signed 8 at [8s +: 8]
     input  logic [279:0]  src_off,             // refOffset of saved reference r (1..7) of source s: signed 8 at [8 (7s + r - 1) +: 8]
     output logic          mf_err,
+    output logic          busy,                // a projection is under way, its waits for the channel and for room included
     // AXI4 read master
     output logic [39:0]   m_axi_araddr,
     output logic [7:0]    m_axi_arlen,
@@ -89,6 +90,7 @@ module mf_project
     logic [BW:0]    resv;                                    // beats reserved in the beat FIFO
     assign m_axi_araddr = addr; assign m_axi_arlen = 8'(len - 5'd1); assign m_axi_arvalid = (as == A_AR);
     assign m_axi_rready = 1'b1;                              // room is reserved at issue
+    assign busy    = (as != A_IDLE);
     assign rd_req  = (as == A_WAIT);
     assign rd_busy = (as == A_SRC) || (as == A_LINE) || (as == A_LEN) || (as == A_AR) || (as == A_DRAIN);
     logic [4:0] burst_len;

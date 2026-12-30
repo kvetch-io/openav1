@@ -99,6 +99,7 @@ def script(root, w):
     params = [x for y in re.findall(r'^  params\+?=\((\w+=\w+(?: \w+=\w+)*)\)', src, re.M) for x in y.split()]
     srcs = [f for f in subprocess.run([f'{root}/fpga/u200/build.sh', '--sources'], capture_output=True, text=True, check=True).stdout.split() if '/fpga/u200/' not in f]
     srcs += [f for f in (f'{root}/synth/chip/chip_ram_2rw.sv',) if os.path.exists(f)]        # (up to batch 34: the picture memory's stand-in)
+    srcs += [f for f in (f'{root}/synth/chip/CLKGATE_X1.sv',) if os.path.exists(f)]          # (the gate on the decoder's clock: its name; the registers here run on the free clock, K60-289)
     body = re.findall(r'^    echo "([^"]*)"$', src[src.index('echo "hierarchy -top $top"'):src.index('echo "synth -top $top')], re.M)
     # the pass of this checkout, also for an older one: it builds write-through and resets around the macros, whose models have neither (K60-288)
     cc = f'{ROOT}/synth/chip/chip_mems.cc'; plug = os.path.expanduser(f"~/chip/build/chip_mems-{hashlib.sha1(open(cc, 'rb').read()).hexdigest()[:8]}.so"); os.makedirs(os.path.dirname(plug), exist_ok=True)
@@ -193,6 +194,7 @@ def build(a):
         b = re.sub(r'\bEN\b', '(~EN)', b) if '_ne' in t else b
         b = re.sub(r'\bSRST\b', '(~SRST)', b) if '_ns' in t else b
         ffs += FF.replace('{name}', t).replace('{body}', b).replace('{clock}', 'clk2x' if t.endswith('_2x') else 'clk')
+    ffs += 'module CLKGATE_X1 (input CK, E, output GCK); assign GCK = CK; endmodule\n'
     open(f'{w}/ffs.sv', 'w').write(ffs); open(f'{w}/main.cpp', 'w').write(MAIN)
     fastm = {f[1] for f in (l.split('\t') for l in open(f'{w}/mems.tsv')) if f[2].startswith('chip_ram_2rw')}
     ms = re.split(r'(?=^module )', cp.mem_models(f'{w}/mems.tsv', counters=False), flags=re.M)

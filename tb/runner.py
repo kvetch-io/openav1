@@ -260,7 +260,7 @@ if (os.environ.get("TS_XINIT") and mod == "test_dec_host_inter") or os.environ.g
 # TS_NOCHECK=1: the RTL as a synthesis reads it, without its own simulation checks. With TS_XINIT the first evaluation, at time 0, has random
 # inputs and a random clock as well, before the bench has driven anything: a check that fires there says nothing (K60-32)
 if os.environ.get("TS_NOCHECK") == "1":
-    build_args += ["-DSYNTHESIS"]
+    build_args += ["-DSYNTHESIS", "-UVERILATOR", "-DCLK_GATE_SIM"]                 # (the gate on the decoder's clock stays a real one, rtl/clk_gate.sv)
 # CHIP_NETLIST=<dir>: a chip run's netlist bound beside the RTL, every output compared at every clock (written and run by tools/chip_lockstep.py, K60-288)
 if os.environ.get("CHIP_NETLIST"):
     _n = Path(os.environ["CHIP_NETLIST"]).resolve()
@@ -285,6 +285,13 @@ except rtl_files.BadList as e:
 if ROOT / "rtl" / "tile_fetch.sv" in sources:
     sources.append(ROOT / "tb" / "tile_range_chk.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+# GATE_TWIN=1: a second dec_top on the clock that never stops beside dec_host's, every output compared in every clock (tools/gate_twin.py, K60-289)
+if top == "dec_host" and os.environ.get("GATE_TWIN") == "1":
+    build_dir = build_dir.parent / (build_dir.name + "_twin")
+    _tw = build_dir.parent / (build_dir.name + ".src") / "dec_host.sv"
+    subprocess.run([sys.executable, str(ROOT / "tools" / "gate_twin.py"), str(ROOT / "rtl"), str(_tw)], check=True)
+    sources = [_tw if s == ROOT / "rtl" / "dec_host.sv" else s for s in sources]
+    build_args += ["-Wno-DECLFILENAME", "--x-initial", "0"]          # (random starts would differ between the two)
 if os.environ.get("CHIP_NETLIST"):
     sources += [_n / "nl_chk.sv", _n / "nlib" / "nl_lib.sv"]
 # tools/fault_run.py (docs/fault-runs.md): TS_SHOW=1 prints what would be built and exits; TS_NETLIST=<module>=<file> builds with that
@@ -344,6 +351,10 @@ if os.environ.get("TS_XINIT"):
     plusargs += ["+verilator+rand+reset+2", f"+verilator+seed+{int(os.environ['TS_XINIT'])}"]   # decode-progress trace (docs/vis-trace.md)
 # TS_PLUSARGS="+a +b": extra plusargs for the simulation (e.g. +ring_clash_go: rtl/pic_ring.sv)
 plusargs += os.environ.get("TS_PLUSARGS", "").split()
+# the gate on the decoder's clock (rtl/idle_gate.sv) shuts 4 clocks after the last reason to run, the fewest that work, and not after the chip's 64:
+# so every suite of dec_host shuts it in the short gaps too, and 64 is a margin. TS_PLUSARGS=+gate_hold=64 is the chip's
+if top == "dec_host" and not any(a.startswith("+gate_hold") for a in plusargs):
+    plusargs.append("+gate_hold=4")
 results = r.test(hdl_toplevel=top, test_module=mod, build_dir=build_dir, test_dir=test_dir, waves=waves, plusargs=plusargs)
 # The exit status is the tests' (WF-95): cocotb's runner checks its results file only under pytest and returns normally after
 # a failed test, so until 2026-12-25 a bench that failed, or never ran, ended with status 0. A bench whose streams gave it

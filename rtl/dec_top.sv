@@ -134,6 +134,7 @@ module dec_top
     input  logic [TE*TPE*$clog2(TE * TPE > 1 ? TE * TPE : 2)-1:0] lane_order = '0,   // the lanes from left to right (tile_engines); 0: as
                                                    //    numbered, right for one tile an engine (dec_host LANE_ORDER, 0x340)
     output logic              tile_busy,
+    output logic              tile_row,            // a tile row in progress: tile_start until tile_done (reconstruction has taken the last event)
     output logic              tile_done,           // syntax finished and every block reconstructed (1-cycle pulse)
     output logic              tile_done_lvl,       // same, held until the next tile_start (for slow pollers)
     // what is wrong with the frame, by cause (AV1-21; dec_host holds the bits for ERR): [0] a Golomb length past the limit of
@@ -185,6 +186,7 @@ module dec_top
     output logic              ld_busy,
     output logic              ld_done,
     output logic              ld_err,
+    output logic              pj_busy,             // the motion projection is under way: it goes on behind ld_done, up to the frame's last band
     output logic              fs_row_ready,
     output logic [SBW-1:0]    fs_row_idx,
     input  logic              fs_done,
@@ -249,7 +251,6 @@ module dec_top
         assign eng_mask_q = eng_mask; assign col_start_q = col_start; assign col_end_q = col_end; assign lane_order_q = lane_order; assign n_tile_cols_q = n_tile_cols;
     end
     logic ts_done, tx_ack, pm_plane;
-    logic tile_row;     // a tile row in progress: tile_start until tile_done (reconstruction has taken the last event)
     logic cq_pop, cq_wait; logic [30:0] cq_data; logic [5:0] pm_x, pm_y; logic [2:0] pm_idx;
     logic ts_golomb, ts_ibc;
     // Window builds narrow the per-4x4 stores to the rows in play: motion info 32 rows (the MV stack looks one
@@ -279,7 +280,7 @@ module dec_top
             .m_axi_arvalid(ld_arvalid), .m_axi_arready(ld_arready), .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(ld_rvalid), .m_axi_rready(ld_rready),
             .sp_we(ld_sp_we), .sp_wrow(ld_sp_wrow), .sp_wwc(ld_sp_wwc), .sp_wdata(ld_sp_wdata), .def_we(ld_def_we), .def_addr(ld_def_addr), .def_grp(ld_def_grp), .def_data(ld_def_data));
         mf_project u_pj (.clk, .rst, .hdr, .mf_start(pj_start), .src_go(rd_own_pj), .rd_req(pj_rd_req), .rd_busy(pj_rd_busy), .band_go(mf_band_go), .bands_done(mf_bands_done), .bands_all(mf_bands_all), .mf_nsrc, .src_base(mf_src_base), .src_rowb(mf_src_rowb), .src_sign(mf_src_sign),
-            .src_tocur(mf_src_tocur), .src_off(mf_src_off), .mf_err(pj_err),
+            .src_tocur(mf_src_tocur), .src_off(mf_src_off), .mf_err(pj_err), .busy(pj_busy),
             .m_axi_araddr(pj_araddr), .m_axi_arlen(pj_arlen),   // (the burst attributes are ref_fetch's: every reader uses the same)
             .m_axi_arvalid(pj_arvalid), .m_axi_arready(pj_arready), .m_axi_rdata, .m_axi_rresp, .m_axi_rlast, .m_axi_rvalid(pj_rvalid), .m_axi_rready(pj_rready),
             .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_went(pj_went));
@@ -305,7 +306,7 @@ module dec_top
     end else begin : g_nofsl
         assign ld_busy = 1'b0; assign ld_done = 1'b0; assign ld_err = 1'b0; assign fsl_busy = 1'b0; assign fsl_done = 1'b0; assign fsl_err = 1'b0; assign fsl_bands_done = '0; assign fsl_bands_all = 1'b0; assign sg_band_en = 1'b0;
         assign ld_rd_req = 1'b0; assign ld_rd_busy = 1'b0; assign pj_rd_req = 1'b0; assign pj_rd_busy = 1'b0; assign rd_own_ld = 1'b0; assign rd_own_pj = 1'b0;
-        assign pj_err = 1'b0; assign pj_start = 1'b0;
+        assign pj_err = 1'b0; assign pj_busy = 1'b0; assign pj_start = 1'b0;
         assign mf_band_en = 1'b0; assign mf_bands_done = '0; assign mf_bands_all = 1'b0;
         assign ld_araddr = '0; assign ld_arlen = '0;
         assign ld_arvalid = 1'b0; assign ld_rready = 1'b0;

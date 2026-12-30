@@ -26,6 +26,11 @@ import xcheck_frame as xf               # noqa: E402
 
 
 
+def decoders(dut):
+    """dec_host's dec_top, and in a build with GATE_TWIN=1 the one beside it on the clock that never stops: what a bench deposits goes into both"""
+    return [dut.u_dec] + ([dut.u_twin] if hasattr(dut, "u_twin") else [])
+
+
 async def pipe_start(ax, hdr, n_tile_cols, base=None, mem=None, clear=True, visible=True):
     """Pipelined frame under the frame sequencer; the flush target (base) and auto-flush are programmed first.
     clear=False keeps the AXI memory's contents (inter streams: earlier frames' pictures are the references)."""

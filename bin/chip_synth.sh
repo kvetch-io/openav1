@@ -145,7 +145,7 @@ mkdir -p "$out"
 # the decoder's sources: the U200 build's list (fpga/u200/build.sh --sources) less the FPGA shell (fpga/u200/*: the
 # Verilog wrappers and the XPM-FIFO DDR bridge), plus the sanity circuits (synth/chip/sanity.sv)
 srcs=; for f in $("$root/fpga/u200/build.sh" --sources); do case "$f" in */fpga/u200/*) ;; *) srcs="$srcs $f";; esac; done
-srcs="$srcs $root/synth/chip/sanity.sv"
+srcs="$srcs $root/synth/chip/sanity.sv $root/synth/chip/CLKGATE_X1.sv"
 if [ "$target" = decoder ]; then
   top=dec_host
   # TPE=2 since 2026-12-25, as the card image since u250-k8b29m90-32dbc94; the runs before it have no TPE here and are
@@ -200,7 +200,7 @@ if [ "$from" = synth ]; then
     echo "# written by bin/chip_synth.sh $target --lib $lib --clock-ps $clock --min-bits $minbits"
     echo "plugin -i $plug"
     echo "plugin -i $fplug"
-    echo "read_slang -D SYNTHESIS -D CHIP --allow-use-before-declare --keep-hierarchy $gargs --top $top $srcs"
+    echo "read_slang -D SYNTHESIS -D CHIP$([ $gates = 1 ] || echo ' -D CHIP_NO_GATE') --allow-use-before-declare --keep-hierarchy $gargs --top $top $srcs"
     echo "hierarchy -top $top"
     # synth's begin and coarse steps written out, less its two "check" passes: on the decoder the first of them
     # ran for over 20 minutes without finishing (2026-12-05); check runs on the mapped netlist instead (below)
@@ -276,6 +276,7 @@ if [ "$from" = synth ]; then
     echo "dont_use $dontuse"
     echo "abc_constr driver $driver load $load"
     [ $gates = 0 ] || echo "clock_gates $GATE_CELL min $GATE_MIN max $GATE_MAX"
+    echo "CLK_GATE $([ $gates = 1 ] && echo "$GATE_CELL" || echo wire)"      # the gate on a whole block's clock, rtl/clk_gate.sv (K60-289)
     echo "keep_codes ${keepcodes:-none}"
     echo "macro_model clk_to_q_ns $c2q setup_ns $setup"
     echo "yosys $("$tc/yosys" -V)"

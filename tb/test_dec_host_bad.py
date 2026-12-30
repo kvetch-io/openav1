@@ -189,7 +189,7 @@ def damage(case, tiles, rng):
         joined = b"".join(t); r = random.Random(n)
         cuts = sorted(r.randrange(len(joined) + 1) for _ in range(len(t) - 1))
         t = [bytearray(joined[a:b]) for a, b in zip([0] + cuts, cuts + [len(joined)])]
-    elif kind in ("abort", "abortdma", "abortowed", "abortheld", "abortibc", "abortload", "missing", "onebyone") + VALUES or kind in HOST_ERR:
+    elif kind in ("abort", "abortdma", "abortowed", "abortheld", "abortibc", "abortload", "missing", "onebyone", "noframe") + VALUES or kind in HOST_ERR:
         pass
     else:
         raise ValueError(case)
@@ -462,7 +462,10 @@ class Host:
                 if HR.cdef_on(th0):
                     await TH.write_wide(ax, HR.R_CH, TT.pack(HR.CDEF_FIELDS, HR.cdef_vals(th0)), HR.CH_WORDS)
                 await ax.write(HR.R_CTRL, HR.CTRL_PIPE | (cols << 16))
-                await ax.write(HR.R_START, HR.START_FRAME)
+                if damaged and case == "noframe":            # (its motion vector rows would go one row beyond the frame's area: seen 2026-12-29, with and without the gate)
+                    await ax.write(HR.R_FS_CFG, 0)
+                else:
+                    await ax.write(HR.R_START, HR.START_FRAME)
                 self.t0 = self.now(); self.uns = 0; saved = False
                 if refuse:
                     st, e = await ax.read(HR.R_STATUS), await ax.read(HR.R_ERR)
@@ -488,6 +491,12 @@ class Host:
                         await self.seq(HR.sv_regs(L["cdf_base"], lanes[ks.index(ph.context_update_tile_id)]))
                         await ax.write(HR.R_START, HR.START_SAVE); saved = True
                         await self.wait(HR.R_FS_STATUS, HR.FS_SV_DONE, HR.FS_SV_DONE, f"{tag}: CDF save")
+                if damaged and case == "noframe":            # tiles without a frame: they run to their end, ERR bit 2 says so, nothing is filtered (K60-289)
+                    e = await ax.read(HR.R_ERR)
+                    if e & 4 == 0:
+                        self.found.append(("tiles without a frame, no error", self.name, f"{tag}: ERR 0x{e:x}"))
+                    self.seen_err |= e; self.noframe = getattr(self, "noframe", 0) + 1
+                    raise InterruptedError
                 self.note["status"] |= await self.wait(HR.R_STATUS, HR.ST_FRAME_DONE, HR.ST_FRAME_DONE, f"{tag}: frame done")
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, f"{tag}: flush")
                 await self.wait(HR.R_FS_STATUS, 1, 0, f"{tag}: sideband")
