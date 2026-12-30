@@ -71,8 +71,23 @@
 >
 > So 330 MHz still holds with four pictures of head start. With two, the worst of the 154 streams needs 4 % more time than 330 MHz gives. This is computed; the tail is not counted on the card.
 >
-> **Batch 37 against batch 36, tile clocks of the same frames:** +1.75 % over the 165 streams, +3.4 % over the UVG clips. Only light frames rise: UVG frames of 1 to 2 M
-> clocks +4.3 %, 2 to 4 M +0.4 % and less, above 4 M 0.7 to 1.6 % fewer.
+> **What batch 37 costs (K60-266, F1).** It keeps reconstruction at most 64 superblocks of 64 (16 of 128) ahead of the filters, which saves 5.23 Mbit. Tile clocks of the same frames on the card, batch 36
+> without the host's pause against batch 37, 21,419 frames of 355 clips, by their clocks on batch 36:
+>
+> | tile clocks of the frame | frames | sum | frames that lose over 1 % |
+> |---|---:|---:|---|
+> | under 1.6 M | 13,403 | +4.91 % | not counted |
+> | 1.6 to 2 M | 4,228 | +1.02 % | 187 lose over 5 % |
+> | 2 to 3 M | 3,083 | +0.42 % | 31 lose over 5 %, the largest +452,738 clocks |
+> | 3 to 4 M | 424 | +0.07 % | 10 |
+> | 4 to 5.5 M | 155 | -0.50 % | none |
+> | over 5.5 M | 126 | -0.29 % | none |
+>
+> Part of this is only counted elsewhere: the wait for the filters used to come after the last tile, where nobody counted it. Whole pictures, START to the last write answered, simulated on
+> f325a4e and df569ef: NocturneDance-svt-ld frame 5 takes the same time to the clock (1,636,186) although its tiles end 108,361 clocks later. **Part of it is a real loss:** YachtRide8-svt-p3-1x2 frame 5
+> takes 3,395,664 clocks instead of 3,226,969, 5.2 % more. Its upper half is limited by the filters and its lower half by reconstruction; before, reconstruction built up a lead in the
+> upper half and spent it in the lower one, and the lead is now capped. A frame near the 5.5 M limit could behave so too; none of the 281 above 4 M here does. The MHz needed in the tables above
+> are those of batch 36 within 1 MHz.
 >
 > The UVG clips, 176 encodes of 60 pictures, batch 36 (`~/ctc/uvg-u250-b36-f325a4e-short`, all bit-exact): within 40 Mbit/s (168 encodes) 78 are late at 330 MHz
 > without a head start, 10 with one picture, none with two; the worst needs 219 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
