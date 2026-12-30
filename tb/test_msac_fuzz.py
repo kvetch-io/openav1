@@ -218,7 +218,7 @@ async def in_turn_vs_spec_model(dut):
     now = 0
     due = [None, None]                               # the answers owed: accepted one clock ago, two clocks ago
     n = dict(close=0, symbols=0, tiles=0, swaps=0, two_clocks=0, unchanged=0, past_end=0, too_far=0, just_14=0, swap_in_pad=0, late_bytes=0,
-             one_clock=0, row_behind_bit=0, bit_by_0=0, bit_by_1=0, bit_by_2=0, swap_behind_bit=0)
+             one_clock=0, row_behind_bit=0, bit_by_0=0, bit_by_1=0, bit_by_2=0, swap_behind_bit=0, narrow_at_end=0)
     since, padded, bit_last = 99, False, False
 
     async def clock(req=None, init=0, swap=0):
@@ -291,7 +291,28 @@ async def in_turn_vs_spec_model(dut):
         cdf[:N - 1] = sorted(rng.sample(range(1, c), k)) + [c] + sorted(rng.sample(range(c + 1, 32768), N - 2 - k))
         return True
 
+    def narrow(cdf, N):
+        """The value the decoder holds now lies in a symbol so narrow that it takes 8 or 9 bits."""
+        m = lanes[cur]["model"]; r8 = m.range >> 8; at = []
+        for k in range(1, N - 1):
+            low = 4 * (N - k - 1); f = (m.value - low) * 2 // r8
+            at += [(k, g) for g in (f - 1, f) if 0 < g < 511 and (r8 * g >> 1) + low <= m.value < (r8 * (g + 1) >> 1) + low + 4]
+        if not at:
+            return False
+        k, f = rng.choice(at); c, b = 32768 - (f << 6 | rng.getrandbits(6)), 32768 - (f + 1 << 6 | rng.getrandbits(6))    # the symbol's upper and lower end
+        if b < k or b >= c or 32767 - c < N - 2 - k:
+            return False
+        cdf[:N - 1] = sorted(rng.sample(range(1, b), k - 1)) + [b, c] + sorted(rng.sample(range(c + 1, 32768), N - 2 - k))
+        return True
+
     def request():
+        t = lanes[cur]
+        if t["pos"] == len(t["data"]) and 9 <= t["model"].max_bits <= 12 and rng.random() < 0.8:      # as many bits as the tile has left, or a few less
+            for _ in range(20):
+                N = rng.randint(3, 16); cdf = random_cdf(rng, N)
+                if narrow(cdf, N):
+                    n["narrow_at_end"] += 1
+                    return 0, N, cdf
         kind = 2 if bit_last and rng.random() < 0.5 else rng.choice([0, 0, 0, 0, 1, 2])      # bits come in runs, as signs do
         if kind == 2:
             return 2, 2, [1 << 14, 1 << 15, 0]
@@ -318,16 +339,16 @@ async def in_turn_vs_spec_model(dut):
             if rng.random() < 0.1:
                 await clock()
 
-    async def fresh():
+    async def fresh(sizes=(0, 1, 2, 3, 5, 40, 200, 200), count=1):
         for _ in range(2):                               # the core is idle: no symbol under way
             await clock()
-        data = bytes(rng.getrandbits(8) for _ in range(rng.choice([0, 1, 2, 3, 5, 40, 200, 200])))
+        data = bytes(rng.getrandbits(8) for _ in range(rng.choice(sizes)))
         lanes[cur] = dict(data=data, pos=0, rate=rng.choice([1.0, 1.0, 0.3]), model=SpecDecoder(data, rng.random() < 0.3))
         dut.cdf_update_en.value = int(not lanes[cur]["model"].disable_cdf_update)
         await clock(init=1); n["tiles"] += 1
         if not data:                                     # the 15 bits of the start are all padding
             pads.append(now + 3); n["too_far"] += 1
-        await ask(1)
+        await ask(count)
 
     while n["symbols"] < total:
         t = lanes[cur]
@@ -348,8 +369,10 @@ async def in_turn_vs_spec_model(dut):
                 dut.cdf_update_en.value = int(not lanes[cur]["model"].disable_cdf_update)
             else:
                 await fresh()
+    for _ in range(60):                                  # short tiles, each through its end
+        await fresh((3, 4, 5, 6), 20)
     for _ in range(3):
         await clock()
-    low = dict(too_far=20, just_14=3, bit_by_0=4, bit_by_2=4, swaps=50 * (tpe > 1), swap_in_pad=8 * (tpe > 1), swap_behind_bit=20 * (tpe > 1))  # tiles that took a 15th bit of padding; symbols that took exactly the 14th; swaps right behind a symbol that took padding
+    low = dict(narrow_at_end=25, too_far=20, just_14=3, bit_by_0=4, bit_by_2=4, swaps=50 * (tpe > 1), swap_in_pad=8 * (tpe > 1), swap_behind_bit=20 * (tpe > 1))  # tiles that took a 15th bit of padding; symbols that took exactly the 14th; swaps right behind a symbol that took padding
     assert all(v >= low.get(k, 50) for k, v in n.items()), str(n)
     dut._log.info(f"OK: {n}")

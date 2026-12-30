@@ -28,13 +28,14 @@ sequence behind every "visible".
 | open | the solver ran out of time; the report says how many clocks it got through |
 
 Before its answers are used, the solver is asked about six faults the bench did catch. If it calls one of them harmless, the
-comparison is wrong and the tool stops. If it finds none of them visible, which happens with the large arithmetic blocks (too many clocks, or
+comparison is wrong and the tool stops (unless the fault acts only outside the wrapper's `used`, see below: then another one is asked). If it finds none of them visible, which happens with the large arithmetic blocks (too many clocks, or
 too hard), it is asked whether the wrapper's conditions can hold together at all, and the tool stops if they cannot. That is not a formality: the first
 version of `tb/faults/fc_out.v` had a condition no input could meet, and "proved" all 50 missed faults harmless in two seconds.
 
 `tb/faults/<block>.v` says what the block may assume of its inputs (`ok`) and what of an output counts (`see_<output>`: write
 data only with a write enable). A condition that is too strict hides a gap. Each one in there states a rule the RTL's
-header or its user gives.
+header or its user gives. `used` is for a rule the decoder keeps for one build of the block while the bench goes beyond it (`sr_stream`: the segment size that goes with NL).
+`tools/fault_run.py --selftest` (nightly: `fault_controls`) tries what may stop a run and what may not, with verdicts made up; `--controls 8,48` asks about faults of your choice.
 
 A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`, and usually a `tb/faults/<block>.v`.
 
@@ -68,8 +69,8 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | lf_filt | 200 | 167 of 200 | 184 | 16 | 0 | 0 | 0 | 3 min |
 | cfl | 200 | 180 of 200 | 183 | 9 | 1 | 2 | 5 | 8 min |
 | ipred | 200 | 160 of 200 | 163 | 22 | 0 | 3 | 12 | 27 min |
-| mc_filt* | 200 | 173 of 200 | 180 | 5 | 0 | 15 | 0 | 27 min |
-| itx2d, itx_row* | 200 | 175 of 200, bench half changed | 178 | 11 | 0 | 11 | 0 | 21 min |
+| mc_filt* (before K60-292; now below) | 200 | 173 of 200 | 180 | 5 | 0 | 15 | 0 | 27 min |
+| itx2d, itx_row* (now below) | 200 | 175 of 200, bench half changed | 178 | 11 | 0 | 11 | 0 | 21 min |
 | itx_unr | 200 | 183 of 200 | 185 | 11 | 3 | 0 | 1 | 7 min |
 | cdf_save | 300 | new, 281 | 283 | 15 | 0 | 2 | 0 | 4 min |
 | cdf_gather | 200 | new | 177 | 4 | 0 | 19 | 0 | 5 min |
@@ -91,7 +92,7 @@ The five arithmetic blocks (cfl to itx_unr) are built as the decoder builds them
 
 **After K60-292** (new RTL, so other faults were drawn): `lf_filt` 190 of 200 caught, 9 harmless, 1 visible; `mc_filt` 170 of 199, 25 unseen, 4 harmless. The visible one is the lowest bit
 of the narrow filter's upper clamp at 10 bits. The bench does not draw samples that reach it; that the RTL is right there is proven ("Narrowed arithmetic").
-None of `mc_filt`'s 25 lies on a line K60-292 changed. Five are in the tap registers in front of the changed multipliers, one in the clamp behind the blend; that the new ones do what the old ones did for every
+None of these 25 lies on a line K60-292 changed. Five are in the tap registers in front of the changed multipliers, one in the clamp behind the blend; that the new ones do what the old ones did for every
 register content is proven (`mc_filt_taps_hw8_2`). The rest are run control, scaled and warp positions, the sample picks and valid bits.
 
 **coef_rd after K60-292**, 399 faults: 354 caught, 18 harmless, 26 unseen, 1 visible. That one was a 64x64 transform with a one-dimensional type, which the syntax does not have; the solver's
@@ -149,7 +150,10 @@ The bench now compares `busy` in every clock, runs bands that bring no line, has
 **Fault 14, a clock less a column.** The end of a column waits for `r4_v` high instead of low, which is the clock before. The lines and their order are the same (the bench, with holds, does not see it; the next column's lines cannot
 overtake, one enable moves the whole pipeline, and the taps are read before `r4`). What could depend on the clock is `fc_plane`: restoration copies the boundary lines out of `lr_bstore` without asking whether they are there. So it was tried in the
 chain, with the fault in every upscaler: `fc_plane_sr`, `fc_top_sr` and `fc_top_sr_odd` pass. **How much room there is**, with the boundary lines' upscaler held back at the end of every column: 16 clocks a column pass in all three, 48 stop
-`fc_plane_sr`, 96 all three, each time by `fc_plane`'s own check ("before it is written"). One clock is far inside that. It is measured on these suites' pictures, not proven for all.
+`fc_plane_sr`, 96 all three, each time by `fc_plane`'s own check ("before it is written"). One clock is far inside that.
+**What bounds it in every picture**: nothing can hold back the boundary lines alone (a block goes to CDEF and to `lr_bconv` in the same clock, and `u_srb`'s output is never held), so only the two upscalers' rates count. `tools/boundary_room.py`
+(nightly: `boundary_room`) works them out for every height up to 2,304 from the NL in the RTL: at least 16 clocks a column in 4:2:0 chroma, 32 in luma; chroma's picture lines at NL = 4 would leave none. Measured in `fc_top` on pictures
+of 512 x 72, from the write of a line to its first read: at least 48 clocks in luma and 107 in chroma, more when the block copy's reads are refused at random. Held back by 16 clocks a column nothing changes, by 24 chroma has 49 left, 40 stop it.
 
 The bench also got bands whose input is slower than the output (85 % gaps): a fault in `w_hi` (52, NL = 4) that starts a column before its input is there had been caught or missed by the luck of the seed. The suite `sr_stream_widths`
 runs all pairs of widths. Now: NL = 2 173 caught, 23 harmless by the solver, 4 as above; NL = 4 164, 31 and 5.
@@ -158,8 +162,47 @@ runs all pairs of widths. Now: NL = 2 173 caught, 23 harmless by the solver, 4 a
 not read (`free_<register>`). `fault_run.py` proves `inv` first and stops if it does not hold; then a fault is harmless if two states that differ in free registers only stay so and give the same outputs. `sr_stream` is the first block with one.
 Tried against the faults the bench catches, all 337 of the two runs: the proof calls seven harmless, and all seven act only on the other segment size (the bench gives both builds both sizes, `fc_plane` gives luma's build only segments of 8 samples
 and a chroma plane's only 4). With the size left free it calls none of them harmless; with the bench held to the build's own size (154 and 160 caught) it calls none of the caught ones harmless. The bench keeps both sizes: held to one it misses 13 faults more.
-Should one of the seven be picked as a control, `fault_run.py` stops and blames the wrapper.
-The figures of the other blocks in this file are from before both changes; with AND-OR multiplexers a few of their missed faults may be caught.
+So the size is no longer part of `ok` but a rule of its own, `assign used = ...`: what the decoder keeps for this build and the bench does not. A control that is harmless with it and not without it is
+named as outside, and another caught fault is asked in its place; one that is harmless either way still stops the tool. Tried with all seven as controls: none stops it. An eighth turned up, 70 at NL = 2 (the upper half of a
+stored segment, which only 8-sample segments have; the plain induction finds it, the seven were counted with the state proof). Without the rule 164 is visible in 8 clocks, the others are only no longer proven harmless.
+
+**The other blocks with AND-OR multiplexers** (2026-12-30). The change can alter a verdict only for a fault at the select of a one-hot multiplexer or in the logic between it and the registers before it. `axi_rd_guard`, `ibc_fetch`, `ibc_valid`,
+`rf_axi_mux`, `cdf_store`, `cdf_rows`, `cdf_gather`, `ev_store`, `fc_rstore` and `pic_ring` have no such multiplexer, `msac` and `tile_fetch` no drawn fault in that place: their lists stand and were not rerun for it. Of `coef_rd`'s 8 such faults 7 are caught
+and one is harmless, `ipred`'s 10 are all caught: what those blocks missed is not among them. `pic_flush` has none there either; its faults are run with K60-266 D. The rest was run whole:
+
+| block | faults | caught | newly caught by the tool | newly caught by a new case | what is left |
+|---|---|---|---|---|---|
+| cdf_save | 300 | 283 | 0 | | 15 harmless, 2 unseen |
+| cdf_pick | 200 | 176 | 2 (39, 100: two words selected at once) | | 4 harmless, 20 unseen |
+| cfl | 200 | 183 | 0 | | 9 harmless, 1 visible, 2 unseen, 5 open |
+| msac | 400 | 357 | 0 | 400 | 20 harmless, 6 visible, 9 unseen, 8 open |
+| itx2d (ITX_UNROLL=1) | 200 | 183 | 1 (197) | 61, 99, 155, 190 | below |
+| mc_filt (HW8=2) | 199 | 173 | 0 | 115, 132, 152 | below |
+
+**Gaps closed.** The RTL passes every new case; each fault below fails the bench now and passed it before.
+
+| fault | what it does | the new case | could it change a picture? |
+|---|---|---|---|
+| itx2d 61 | row 12 is lost if the last row with a coefficient is 13 | the last coefficient in every row of the larger sizes, and one in the row before | yes |
+| itx2d 155 | a bit of a DC coefficient that stands alone | a lone coefficient for each of its bits | yes |
+| itx2d 99, 190 | `t_less`, the clocks a block saves | the bench never read `t_less` and `t_dc` | no, clocks only |
+| itx2d 13 | a bit of a product in ADST4 | twelve dense 4x4 blocks. It had been caught by the luck of the random stream, and the cases above moved the stream | yes |
+| msac 400 | "the data ran out" is raised a little early or not at all | a symbol that takes 8 or 9 bits with 9 to 12 left in the tile | a good stream could be refused, or a bad one not |
+| mc_filt 115 | the row counter of a scaled run goes on turning while the output FIFO is full | `scaled_run_stalls`: a scaled run behind a full FIFO | yes |
+| mc_filt 152 | a tap bit is taken from the ports after the start | the ports say something else from the clock after the start | yes: recon_top may set up the next run |
+| mc_filt 132 | a bit of the third word of a scaled run's window | steps just below 2:1 with the sharp filter, unblended | yes, by one before rounding in the case found |
+
+**What is left in these blocks.** None can change a picture or stop the decoder. *From reading*, but where it says otherwise:
+
+- **cdf_save**: bit 60, which `cdf_pick` always gives as 0 (118); a beat counter that runs on in wide rows and is back at 0 after four groups (226).
+- **cdf_pick**: all 20 are the held output in clocks without a request.
+- **cfl**: held read data (26, 42); bits that never change (65, 130, 145); `py` is 0 there (117); the visible one acts only during reset (162); only 4:4:4 has it, and the next run writes over it (167).
+- **msac**: `in_ready` and `in_eos` with no bytes on offer (219, 261); a start during S_INIT, or a reset (223, 250, 251); a lost end mark costs one clock, for `in_eos` stays up (332); the rest are held registers, constant bits and reset values. Five
+  "visible" ones about `resp_cdf` were the wrapper's fault: since K60-286 a literal raises `resp_wb_valid` with no table row (`tb/faults/msac.v`).
+- **itx2d**: a hold in one state (7); rows beyond the height (86, 97); held registers nobody reads (89, 91, 104); lanes beyond the width, which are 0 (115); a class that comes out the same (168); an index UNROLL does not use (171).
+- **mc_filt**: 65, 114 and 137 are samples of the scaled window that their lane and tap never pick: *shown* by going through every step up to 2,048, every start fraction and 16 groups (65: sample 16 on a read, lane 0 tap 6; 114: samples 0 to 3 on a read and 0 to 7 without, lane 1 tap 2; 137: 4 to 7 on a read and 8 to 11 without, lane 0 tap 7).
+  Tap bits the narrowed multipliers do not look at (21, 50, 169), or that a 6-bit warp tap or the last two bits of a warp position do not have (24, 182); a bit that drops out of a 5-bit offset (88); registers loaded while nobody uses them (19, 83, 110, 129, 193);
+  held outputs without their valid (118, 147, 177); a write during reset (5); a counter that ends at 15 all the same (153); a clip that decides the same at 255 and 1,023 (168). Two move clocks only (119, 190: 8x8 blocks not chained).
 
 **A fault run that cannot start** ends with an error, but three (`cdf_save`, `cdf_gather`, `cdf_pick`) had not started since K60-277 and nobody had asked: yosys does not read a `$fatal` in a clocked
 block of their bench's top. `tools/fault_run.py --benches` starts every line of `blocks.txt` as far as fault 0; it is the nightly suite `fault_benches`, five minutes with four at a time.

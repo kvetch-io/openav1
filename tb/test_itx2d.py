@@ -71,7 +71,10 @@ def directed(tx_sz):
       * rows that come out within a few hundred of the column range's two ends, one coefficient a column (V_DCT: identity along the rows),
         which is where one wrong bit of the clamp between the passes shows; for the 64-wide lanes square waves of DCT rows (AV1-30);
       * every coefficient the bitstream can code written, small values: a valid bit or a multiplier lane that is wrong for one
-        position, which the sparse blocks reach only by luck (AV1-30)."""
+        position, which the sparse blocks reach only by luck (AV1-30);
+      * 16x16, 32x32, 64x64: the last coefficient in every row there is and one in the row before: the column pass must not lose a row (K60-292);
+      * 4x4: twelve dense blocks with ADST4 both ways: one low bit of one of its products (K60-292);
+      * 4x4, 8x8, 4x8: (0, 0) alone, for every bit of it a value whose result depends on that bit (K60-292)."""
     w, h = 1 << m.TX_WIDTH_LOG2[tx_sz], 1 << m.TX_HEIGHT_LOG2[tx_sz]
     nw, nh = min(w, 32), min(h, 32)
     rng = random.Random(1000 + tx_sz)
@@ -106,6 +109,20 @@ def directed(tx_sz):
                 for k in range(1, 32):
                     d[i][k] = max(-(1 << 17), min((1 << 17) - 1, round(sum(x * math.cos(math.pi * (2 * j + 1) * k / 128) for j, x in enumerate(wave)) / 32 * 4096 / 2896)))
                 yield 0, 10, d
+    if tx_sz == 0:
+        for _ in range(12): yield 3, 10, [[rng.randint(-3000, 3000) for _ in range(4)] for _ in range(4)]
+    if tx_sz in (2, 3, 4):
+        for last in range(1, nh):
+            d = zero()
+            for i in (last - 1, last): d[i][rng.randrange(nw)] = rng.choice([-1, 1]) * rng.randint(1500, 3000)
+            yield 0, 8, d
+    if tx_sz in (0, 1, 5):
+        out = lambda v: m.inverse_transform_2d([[v] + [0] * (w - 1)] + zero()[1:], tx_sz, 0, 10, False)[0][0]
+        for b in range(17):
+            v = next((v for v in (rng.randint(-60000, 60000) for _ in range(300)) if out(v) != out(v ^ (1 << b))), None)
+            assert v is not None, f"tx_sz {tx_sz}: no coefficient (0, 0) found whose bit {b} matters"
+            d = zero(); d[0][0] = v
+            yield 0, 10, d
     for t in [t for t in (0, 9, 11) if t in allowed_types(tx_sz)]:
         yield t, 10, [[rng.choice([-1, 1]) * rng.randint(1, 60) if i < nh and j < nw else 0 for j in range(w)] for i in range(h)]
 
@@ -258,6 +275,7 @@ async def fuzz_vs_model(dut):
             dut.bit_depth.value = bd
             dut.lossless.value = 1 if lossless else 0
             dut.start.value = 1
+            await ReadOnly(); less, dc = int(dut.t_less.value), int(dut.t_dc.value)      # what the caller is told in this clock
             await RisingEdge(dut.clk)
             await Timer(1, "ns")
             dut.start.value = 0
@@ -280,6 +298,11 @@ async def fuzz_vs_model(dut):
             want = rule_clocks(tx_sz, tx_type, lossless, deq)
             nzrows = [i for i in range(h) if any(deq[i])]
             row_dct, col_dct = tx_type in m.ROW_DCT, tx_type in m.COL_DCT
+            # shorter by the rows left out, and by the column pass's walk and levels where row 0 is alone (recon_top's wait for a late residual, K60-274)
+            rows = max(nzrows, default=0) + 1
+            lone = rows == 1 and not lossless and col_dct and w <= 32
+            assert less == min(h, 32) - rows + (w + {4: 2, 8: 5, 16: 7, 32: 8, 64: 10}[h] if lone else 0), f"tx_sz {tx_sz} ({w}x{h}) type {tx_type}, rows up to {rows}: t_less {less}"
+            assert dc == (not lossless and row_dct and col_dct and not any(deq[i][j] for i in range(h) for j in range(w) if i or j)), f"tx_sz {tx_sz} type {tx_type}: t_dc {dc}"
             if not lossless and row_dct and col_dct and all(not deq[i][j] for i in range(h) for j in range(w) if (i, j) != (0, 0)):
                 paths["dc"] += 1
             elif not lossless and col_dct and nzrows in ([], [0]) and w <= 32:
