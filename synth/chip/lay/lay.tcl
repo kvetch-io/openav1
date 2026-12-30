@@ -88,7 +88,7 @@ proc slacks {tag} {
     report_checks -from [get_clocks clk] -to [get_clocks clk] -group_path_count 5 -fields {slew cap input fanout net} -digits 3 > $out/path_${tag}_inside.txt
 }
 proc save {n} { if {[set k [llength [open_inputs]]]} { error "$k open inputs" }; write_db $::out/$n.odb; puts "LAY saved $n.odb after [expr {[clock seconds] - $::t0}] s, peak [hwm] GB" }
-proc settle {} { set_placement_padding -global -left 0 -right 0; detailed_placement; if {[catch {check_placement -verbose} e]} { puts "LAY check_placement: $e"; error $e } }
+proc settle {} { set_placement_padding -global -left 0 -right 0; detailed_placement -max_displacement {1500 300}; if {[catch {check_placement -verbose} e]} { puts "LAY check_placement: $e"; error $e } }
 # a memory: lower left corner on the grid of cell rows (y) and of metal4 (x); orient R0 has the pins on the left, MY on the right
 proc put {inst x y orient} {
     set i [[ord::get_db_block] findInst $inst]; if {$i eq "NULL"} { error "no memory $inst" }
