@@ -8,6 +8,7 @@ set L(arr) sides
 set L(base) 5.6
 set L(second) 5
 set L(channel) 22.8
+set L(gap) 40
 proc place_macros {} {
     global L out; lassign $L(die) W H
     set f [open $out/mems.tsv]; foreach l [split [read $f] "\n"] { set c [split $l "\t"]; set what([lindex $c 1]) [lindex $c 3] }; close $f
@@ -17,8 +18,9 @@ proc place_macros {} {
     }
     if {[array size at] != 48} { error "itx2d.tcl: [array size at] memories, not 48" }
     # sides: two columns at the edges. spine: four, at the edges and back to back in the middle, each half as high (a wall for the wires across:
-    # only metal5 passes over it). corner: two at the edges, and what does not fit under the upper edge of a lower outline stands
-    # before their lower ends, L(second) banks a side with L(channel) um between
+    # metal5 and 6 over a memory are the chip's, so nothing of the block passes it). corner: two at the edges, and what does not fit under the upper edge of a lower outline stands
+    # before their lower ends, L(second) banks a side with L(channel) um between, and L(gap) um from one to the next: the wires of the memories behind
+    # them pass there (close together, that rank held three quarters of what the global router could not solve)
     set mid [expr {$W / 2}]; set s [expr {$L(arr) eq "corner" ? $L(second) : 0}]
     set span {{b n} { set r {}; for {set k 0} {$k < $n} {incr k} { lappend r [expr {$b + $k}] }; return $r }}
     if {$L(arr) eq "spine"} {
@@ -36,7 +38,7 @@ proc place_macros {} {
                 set w [ord::dbu_to_microns [$m getWidth]]; set h [ord::dbu_to_microns [$m getHeight]]
                 set x [dict get [list edge0 2.85 edge1 [expr {$W - 2.85 - $w}] mid0 [expr {$mid - 1.4 - $w}] mid1 [expr {$mid + 1.4}] front0 $f front1 [expr {$W - $f - $w}]] $where]
                 put [$i getName] [expr {round($x / 0.19) * 0.19}] $y $orient; incr placed
-                set y [expr {$y + $h + 2.8}]
+                set y [expr {$y + $h + ([string match front* $where] ? round($L(gap) / 1.4) * 1.4 : 2.8)}]
             }
         }
         puts "LAY memories in column $where up to $y um of $H"
@@ -46,3 +48,6 @@ proc place_macros {} {
 }
 # timing-driven global placement does not come back from its first buffer repair on this block (no line in over 15 minutes, twice; OpenROAD 2026-02-17); without it 8 minutes
 set L(gpl) {-routability_driven}
+# no double spacing of the clock's first level: as long as wires are over the tracks the global router takes it from five nets at a time and begins its iterations again each time
+set L(clock_space) none
+# the pins stand clear of the memories at both edges (with --set 'pin_span 80-890' for the outline of 970.9 um): above a memory they held the largest single knot of wires

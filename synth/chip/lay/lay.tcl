@@ -4,7 +4,7 @@
 # The block's own part is $LAY_BLOCK (synth/chip/lay/<block>.tcl): die, macro places, pin sides, margins, see there.
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # the block's settings and what they are when it says nothing
-array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 grt_iter 50 keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pitch 40 tie {}}
+array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 drop_buffers 0 grt_iter 50 clock_space {} drt_from grt keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
 proc place_macros {} {}
 source $::env(LAY_BLOCK)
 array set L $::env(LAY_SET)          ;# --set 'name value ...' of a trial run
@@ -136,7 +136,9 @@ if {$stage eq "plan"} {
     save plan
 } elseif {$stage eq "place"} {
     begin plan
-    if {$L(pins) ne "any"} { set_io_pin_constraint -region $L(pins):* -pin_names [concat [list] {*}[lmap q [concat [all_inputs] [all_outputs]] { get_full_name $q }]] }
+    # synthesis built its buffers before anything had a place: a net to many cells is a chain of them, one behind the other. Without them the repair after placement builds trees along the wires
+    if {$L(drop_buffers)} { set k [llength [get_cells *]]; remove_buffers; puts "LAY buffers of synthesis taken out: [expr {$k - [llength [get_cells *]]}] of $k cells" }
+    if {$L(pins) ne "any"} { set_io_pin_constraint -region $L(pins):$L(pin_span) -pin_names [concat [list] {*}[lmap q [concat [all_inputs] [all_outputs]] { get_full_name $q }]] }
     set_placement_padding -global -left $L(pad) -right $L(pad)
     global_placement -density $L(density) -skip_io
     place_pins -hor_layers metal5 -ver_layers metal6 -min_distance 2 -min_distance_in_tracks
@@ -151,7 +153,7 @@ if {$stage eq "plan"} {
     begin place
     repair_clock_inverters
     set was [clock_before]
-    clock_tree_synthesis -sink_clustering_enable -repair_clock_nets
+    clock_tree_synthesis -sink_clustering_enable -repair_clock_nets {*}[expr {$L(clock_space) ne "" ? "-apply_ndr $L(clock_space)" : ""}]
     clock_again $was
     set_propagated_clock [get_clocks clk]
     settle; estimate_parasitics -placement
@@ -176,7 +178,7 @@ if {$stage eq "plan"} {
     begin cts
     layers
     if {$L(grt_iter) >= 10} { pin_access }
-    global_route -verbose -congestion_iterations $L(grt_iter) -allow_congestion -congestion_report_file $out/congestion0.rpt
+    global_route -verbose -congestion_iterations $L(grt_iter) -allow_congestion -congestion_report_file $out/congestion0.rpt {*}[expr {$L(grt_iter) >= 10 ? "-congestion_report_iter_step 5" : ""}]
     estimate_parasitics -global_routing; slacks global0
     write_db $out/grt0.odb
     if {$L(grt_iter) < 10} { exit }                 ;# a look at the crowding only
@@ -186,12 +188,14 @@ if {$stage eq "plan"} {
     repair_timing -setup -setup_margin $L(margin_setup) -verbose
     repair_timing -hold -hold_margin $L(margin_hold) -verbose
     global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -verbose -allow_congestion -congestion_report_file $out/congestion.rpt
-    repair_antennas ANTENNA_X1 -iterations 5; check_antennas -report_file $out/antennas_global.rpt; check_placement -verbose
+    # (refused while wires are over the tracks: GRT-0232. The detailed router's stage repairs antennas again in any case)
+    if {[catch {repair_antennas ANTENNA_X1 -iterations 5} e]} { puts "LAY antennas NOT repaired before detailed routing: $e" }
+    check_antennas -report_file $out/antennas_global.rpt; check_placement -verbose
     estimate_parasitics -global_routing; slacks global
     write_guides $out/route.guide
     save grt
 } elseif {$stage eq "drt"} {
-    begin grt
+    begin $L(drt_from)          ;# grt0: the global router's own result, before the repairs that follow it
     detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 -drc_report_iter_step 5 {*}[expr {$::env(LAY_DRT_END) ne "" ? "-droute_end_iter $::env(LAY_DRT_END)" : ""}]
     for {set k 1} {[check_antennas -report_file $out/antennas.rpt] && $k <= 5} {incr k} {
         puts "LAY antennas: round $k of repair after detailed routing"
@@ -225,4 +229,8 @@ if {$stage eq "plan"} {
     write_verilog $out/$::env(LAY_TOP).v; write_def $out/$::env(LAY_TOP).def
     write_abstract_lef -bloat_occupied_layers $out/$::env(LAY_TOP).lef; write_timing_model $out/$::env(LAY_TOP).lib
     save final
+} elseif {$stage eq "late"} {        ;# every end that comes too late after the first global route, its path in full: tools/chip_lay_late.py sorts them
+    begin grt0; layers
+    estimate_parasitics -global_routing
+    report_checks -path_delay max -group_path_count 100000 -endpoint_path_count 1 -slack_max 0 -fields {slew cap input fanout net} -digits 3 > $out/late.txt
 } else { error "LAY_STAGE is plan, place, cts, grt, drt or final, not $stage" }
