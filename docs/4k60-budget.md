@@ -36,6 +36,20 @@
 > with one tile row are the same, the 86 with several take 1.1 % more clocks (single streams up to 8 %, single small frames up to a third). Every figure in the table above and the 13 frames
 > are unchanged. Older figures of streams with several tile rows, batch 35 and the 2.9 % here among them, still have the pause in them.
 >
+> **Streams of slow presets and rare tools (K60-299, 2026-12-29, batch 36's image, 60 pictures each, 15 of 15 bit-exact).** The 165 streams come from fast presets and hardly use
+> overlapped, wedge or scaled blocks. MHz needed with 2 / 4 / 8 pictures of head start, mean and worst frame in M clocks:
+>
+> | stream, 3840x2160 at 60 | Mbit/s | mean | worst | k=2 | k=4 | k=8 |
+> |---|---:|---:|---:|---:|---:|---:|
+> | ReadySetGo, libaom speed 1, 10 bit | 23.3 | 3.09 | 5.71 | 389 | **260** | 171 |
+> | FoodMarket2, libaom speed 2, 10 bit | 21.5 | 2.50 | 5.53 | 357 | 238 | 147 |
+> | YachtRide, SVT-AV1 preset 3 | 25.3 | 2.52 | 3.62 | 227 | 152 | 138 |
+> | Crosswalk, libaom speed 2 | 14.8 | 2.26 | 4.93 | 208 | 146 | 130 |
+> | BoxingPractice, SVT-AV1 preset 2, 10 bit | 26.5 | 1.89 | 4.91 | 219 | 146 | 103 |
+>
+> At 330 MHz the first two need three pictures of head start. **4K60 is not met with references of another size (K60-300):** two streams whose resolution changes nearly every picture
+> (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. Streams that change once are not measured yet.
+>
 > The UVG clips, 176 encodes of 60 pictures, batch 36 (`~/ctc/uvg-u250-b36-f325a4e-short`, all bit-exact): within 40 Mbit/s (168 encodes) 78 are late at 330 MHz
 > without a head start, 10 with one picture, none with two; the worst needs 219 MHz at k = 4 (RiverBank-aom-ra-1t, 21.3 Mbit/s, 50 pictures a second). Over all
 > 176: 86, 12 and 1 late, worst 275 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s, 50 pictures a second).
