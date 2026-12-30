@@ -153,20 +153,23 @@ The figures are the trial's; for 1, 2, 5 and 6 those of the finished design are 
 
 1 to 6 save 741 k. With 7 to 9 it is 1,095 k, with 10 about 1,445 k: **5,980 -> about 4,535 k**.
 
-**A setting, not a design change: the adders.** To be tried once K60-288 is through, for whole blocks, with the fast adders only where a block is above 2.15 ns.
-`chip_synth.sh` builds every carry chain as Kogge-Stone. Without that option seven blocks lose 82 k of 1,956:
+**A setting, not a design change: the adders.** `chip_synth.sh` builds every carry chain as Kogge-Stone. Tried on this branch (75c4559) without that option, each block alone, no wires,
+one numbering only, so a clock can be some 0.1 ns off. A trial: nothing is changed.
 
-| block | kNAND2 | clock, ns |
-|---|---|---|
-| `itx_unr` | 321 -> 300 | 1.84 -> 2.38 |
-| `lr_stream`, luma | 246 -> 222 | 1.94 -> 2.03 |
-| `cdef_stream`, luma | 333 -> 315 | 2.18 -> 2.30 |
-| `blk_syntax` | 162 -> 154 | 2.18 -> 2.14 |
-| `mc_filt` | 459 -> 452 | 1.90 -> 2.00 |
-| `ipred`, `coef_rd` | 344 -> 341, 91 -> 90 | 2.05 -> 2.16, 1.81 -> 1.90 |
+| block | instances | kNAND2 | needed clock, ns | saved in the decoder |
+|---|---:|---|---|---:|
+| `lr_stream`, chroma | 2 | 171.0 -> 158.4 | 1.89 -> 1.96 | 25 |
+| `mc_filt` | 2 | 375.8 -> 364.1 | 2.06 -> 2.14 | 23 |
+| `blk_syntax` | 4 | 147.8 -> 142.5 | 2.02 -> 2.05 | 21 |
+| `itx_unr` | 1 | 320.5 -> 299.4 | 1.63 -> 1.84 | 21 |
+| `lr_stream`, luma | 1 | 243.6 -> 226.1 | 1.93 -> 2.00 | 18 |
+| `cdef_stream`, chroma | 2 | 117.5 -> 114.4 | 1.63 -> 1.55 | 6 |
+| `coef_rd` | 4 | 15.8 -> 15.6 | 1.72 -> 1.81 | 1 |
+| `cdef_stream`, luma | 1 | 336.3 -> 319.6 | 2.11 -> **2.18** | (17) |
+| `ipred` | 1 | 248.7 -> 251.0 | 2.08 -> 1.93 | (none) |
 
-These runs also aimed at 2.0 ns instead of 1.0; that alone changes next to nothing (`ipred` 343, `mc_filt` 458). Over the decoder it is roughly 150 k (estimated, and part of it lies in logic
-that the cuts remove). `itx_unr` goes over 2.30 ns, so it would keep the fast adders.
+By the rule "fast adders only where a block is above 2.15 ns without them", luma's `cdef_stream` keeps them, and `ipred` has nothing to gain. The other seven save **about 115 k**.
+`mc_filt` is 0.01 ns below the line, less than the numbering moves it; without it 92 k are left. The remaining blocks were not tried, nor the whole decoder.
 
 ## What the cuts do to the frames
 
