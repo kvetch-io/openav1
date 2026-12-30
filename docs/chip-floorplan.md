@@ -320,6 +320,28 @@ resistance and capacitance for the wire, the spacing chosen for the least delay.
 
 Times 1.2 for detours (assumed). Fast wires still need places for their buffers: at 3 to 4 mm the channels are enough.
 
+**Correction (K60-297, 2026-12-30): these wires are too light.** The capacitance comes from the same `setRC.tcl` that turned out 1.22 times too small against extracted
+wires (one crowded block, `itx2d`; resistance checked and right; see the note in [chip-layout.md](chip-layout.md)). With the measured values `tools/chip_wire.py` gives:
+
+| layer | ns a mm as used | with the measured capacitance | |
+|---|---:|---:|---|
+| metal3 | 0.207 | 0.230 | measured |
+| metal5 / metal6 | 0.137 / 0.140 | 0.148 / 0.146 | measured |
+| metal7 / metal8 | 0.049 / 0.043 | 0.056 / 0.049 | ASSUMED: the same 1.22, nothing was routed there |
+
+A buffered wire gets slower by 4 to 14 %, less than its capacitance grows, because part of the delay is the buffers' own. What rests on it: the wire delays and "with the slow
+wire" columns of section 5, the pairs over a target there and in "In short", and the wire part of the requests in section 6. `plan` run again with 0.151 and 0.069 ns a mm (the
+parameters 0.140 and 0.060 times the ratios above; 0.151 is metal5's, the slower of the two) counts, at 69 Mbit:
+
+| | as printed | with the measured capacitance |
+|---|---:|---:|
+| pairs over 3.03 ns, slow / fast wires | 1 / 0 | 2 / 0 |
+| pairs over 2.50 ns, slow / fast wires | 22 / 5 | 25 / 6 |
+| row store to reconstruction, slow wires | 2.91 ns | 2.98 ns |
+
+The second pair over 3.03 ns is one signal of `hst` to `rcg`, at 3.04 ns. The row store's answer still fits, but with the 2.10 ns that docs/no-fb0.md expects it would be 3.11 ns
+with slow wires, not 3.04. The tables and `params.tsv` are left as they were. Wires at the top with more space between them would have less capacitance than inside a crowded block.
+
 ## 5. Crossings and the clock
 
 Two targets: 3.03 ns (330 MHz, the bar of docs/chip-clock.md) and 2.50 ns (400 MHz, about where the decoder stands before layout).
