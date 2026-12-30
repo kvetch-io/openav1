@@ -119,6 +119,9 @@ The denominator (9, 12, 16) does not matter: the pass goes by the samples that l
 
 **Whole 4K frames with super-resolution** (3840 wide after upscaling, one tile, restoration on; made with aomenc, because none of the 484 test clips uses the tool), in the whole decoder, bit-exact:
 
+These are encodes of three pictures made for the simulation (atium `~/runs/k292/srclip/sr_TimeLapse_16.ivf` and `sr_NocturneDance_9.ivf`). The 60-picture clips for the card in `~/ctc/superres` are other
+encodes: their frames have other blocks and other clocks.
+
 | clip, denominator | frame | clocks in the tile engines, before = after cut 7 |
 |---|---|---:|
 | TimeLapse, 16 | 0, key | 5,639,846 |
@@ -126,8 +129,9 @@ The denominator (9, 12, 16) does not matter: the pass goes by the samples that l
 | NocturneDance, 9 | 0, key | 4,600,285 |
 | | 1, inter | 14,865,701 |
 
-Cut 7 costs these frames nothing. **The two inter frames are far over 5.5 M all the same**, with and without these cuts. The counters show the vertical motion filter busy in 8.2 of 9.0 M and 13.2 of 14.9 M clocks. The likely
-cause, read from the counters and not tested: the reference is stored upscaled, so every block of such a frame reads a scaled reference, and that path is slower. K60-299 looks into it.
+Cut 7 costs these frames nothing. **The two inter frames are far over 5.5 M all the same**, with and without these cuts. The counters show the vertical motion filter busy in 8.2 of 9.0 M and 13.2 of 14.9 M clocks. The
+cause: the reference is stored upscaled, so every block of such a frame reads a scaled reference, and there the vertical pass reads eight rows again for each one: a 32x32 strip takes 2,054 clocks, not 84
+(K60-299, `docs/scaled-prediction.md`).
 
 ## The cuts, ranked
 
