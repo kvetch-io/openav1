@@ -117,6 +117,18 @@ Measured as above, each block alone with two numberings.
 
 The denominator (9, 12, 16) does not matter: the pass goes by the samples that leave. The limit is 5.5 M clocks a frame.
 
+**Whole 4K frames with super-resolution** (3840 wide after upscaling, one tile, restoration on; made with aomenc, because none of the 484 test clips uses the tool), in the whole decoder, bit-exact:
+
+| clip, denominator | frame | clocks in the tile engines, before = after cut 7 |
+|---|---|---:|
+| TimeLapse, 16 | 0, key | 5,639,846 |
+| | 1, inter | 9,006,739 |
+| NocturneDance, 9 | 0, key | 4,600,285 |
+| | 1, inter | 14,865,701 |
+
+Cut 7 costs these frames nothing. **The two inter frames are far over 5.5 M all the same**, with and without these cuts. The counters show the vertical motion filter busy in 8.2 of 9.0 M and 13.2 of 14.9 M clocks. The likely
+cause, read from the counters and not tested: the reference is stored upscaled, so every block of such a frame reads a scaled reference, and that path is slower. K60-299 looks into it.
+
 ## The cuts, ranked
 
 Gain against risk. "Clock" is the longest path inside the block before -> after, without wires; up to 2.30 ns is fine. Lines are the trial's changed lines, or a guess (~).
