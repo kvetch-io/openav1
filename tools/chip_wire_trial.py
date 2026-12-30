@@ -29,7 +29,7 @@ import chip_wire  # noqa: E402
 GRID, SLEW, SHORT = 50.0, 0.25, 400
 TILE, GAP = 226.0, 24.0
 CAP = {'BUF_X4': 242, 'BUF_X8': 484, 'BUF_X16': 968, 'BUF_X32': 1937}
-SHARE = 12                                                    # repeaters (and ends in a field of memories) at one place: more, and the router finds no tracks between them
+SHARE = 8                                                     # repeaters (and ends in a field of memories) at one place: more, and the router finds no tracks between them
 
 
 def rows(p):
@@ -75,6 +75,13 @@ def way(a, b, legal, st):
         p.append((float(pts[i][0]), float(pts[i][1]))); i = prev[i]
     return p[::-1], float(dist[n - 1])
 
+PINS = 16                                                     # wires that end on 50 um of a block's edge: metal7 (or 8) has 31 tracks there, 22 beside power and the router's reserve
+
+
+def apart(i):
+    """the i-th cell at one place, um from its middle: two columns, rows 5.6 um apart. Side by side in rows of 1.4 um their vias want more of metal7's tracks (1.6 um) than there are"""
+    i %= SHARE; return (-6.0 if i % 2 else 6.0), (i // 2 - 1.5) * 5.6
+
 
 def plan(floor, state, cut, sel, out):
     os.makedirs(out, exist_ok=True)
@@ -109,12 +116,24 @@ def plan(floor, state, cut, sel, out):
 
     def outside(p):                                           # a cell just outside the edge the pin is on
         x, y, k = p; return {'L': (x - 6, y), 'R': (x + 6, y), 'B': (x, y - 4), 'T': (x, y + 4), 'A': (x, y)}[k]
-    used, ends = collections.Counter(), collections.Counter()
+    used, stand, ends, slot, moved = [collections.Counter() for _ in range(4)] + [[0.0]]
+
+    def spread(p, q):                                         # the pin's place if 50 um of edge there still have room, else the nearest that have
+        x, y, k = p; bx, by, w, h = box[q]; along = k in 'TB'; lo, n = (bx, w) if along else (by, h); v = x if along else y
+        if k == 'A':                                          # a loose part, its pin anywhere inside: squares of 50 um
+            cx, cy = int((x - bx) // GRID), int((y - by) // GRID); nx, ny = max(1, int(w // GRID)), max(1, int(h // GRID))
+            i, j = min(((i, j) for i in range(nx) for j in range(ny) if slot[q, i, j] < PINS), key=lambda c: abs(c[0] - cx) + abs(c[1] - cy)); m = slot[q, i, j]; slot[q, i, j] += 1
+            if (i, j) == (cx, cy): return p
+            moved[0] = max(moved[0], (abs(i - cx) + abs(j - cy)) * GRID); return bx + (i + .5) * GRID, by + (j + (m + .5) / PINS) * GRID, k
+        room = [i for i in range(max(1, int(n // GRID))) if slot[q, k, i] < PINS]
+        if not room: raise SystemExit(f'{q}: more wires end on side {k} than its {n:.0f} um have tracks for')
+        c = int((v - lo) // GRID); i = min(room, key=lambda i: abs(i - c)); m = slot[q, k, i]; slot[q, k, i] += 1; t = lo + (i + (m + .5) / PINS) * GRID
+        moved[0] = max(moved[0], abs(t - v)); return (t, y, k) if along else (x, t, k)
 
     def end(n, q, other, far):                                     # where the wire of net n ends in part q
         if q not in opens or not far:
-            return outside(at[n][q])
-        ox, oy = at[n][other][:2]; x, y = sorted(tiles[q], key=lambda t: -abs(t[0] - ox) - abs(t[1] - oy))[ends[q] // SHARE]; ends[q] += 1; return x + TILE / 2, y - 4 if y > oy else y + TILE + 4
+            return outside(spread(at[n][q], q))
+        ox, oy = at[n][other][:2]; x, y = sorted(tiles[q], key=lambda t: -abs(t[0] - ox) - abs(t[1] - oy))[ends[q] // SHARE]; i = ends[q]; ends[q] += 1; return x + TILE / 2 + (i % SHARE - 3.5) * 14, y - 6 if y > oy else y + TILE + 6
     for cr, a, b, rx, *far in [l for l in rows(sel) if not l[0].startswith('open')]:
         mine = [n for n, e in nets.items() if e[0] == a and b in e[1:] and re.fullmatch(rx, name[n])]
         if not mine:
@@ -123,15 +142,17 @@ def plan(floor, state, cut, sel, out):
         for n in sorted(mine, key=lambda n: at[n][a]):
             p, q = end(n, a, b, far), end(n, b, a, far); key = tuple(round(z / GRID) for z in p + q); many[key] += 1; key += (cr, many[key] // SHARE)
             if key not in memo:
-                memo[key] = way(p, q, [x for x in legal if used[x] < SHARE], st)
+                memo[key] = way(p, q, [x for x in legal if not used[x]], st)
             rep, ns = memo[key]; used.update(rep); k = f'{cr}__{n}'
             pts = [p] + rep + [q]; um = sum(abs(s[0] - t[0]) + abs(s[1] - t[1]) for s, t in zip(pts, pts[1:]))
             v.append(f'  DFF_X1 {k}__from (.CK(clk), .D({k}_t), .Q({k}_0), .QN({k}_t));'); put.append((f'{k}__from', *p)); wires += [f'{k}_t', f'{k}_0']
+            put_at = [p] + [(s[0] + d[0], s[1] + d[1]) for s in rep for d in [apart(stand[s])] if not stand.update([s])]
             for i, s in enumerate(pts[:-1]):
                 m = abs(pts[i + 1][0] - s[0]) + abs(pts[i + 1][1] - s[1])
-                v.append(f'  {st[max(1, math.ceil(m / 25))][1]} {k}__b{i} (.A({k}_{i}), .Z({k}_{i + 1}));'); put.append((f'{k}__b{i}', *s)); wires.append(f'{k}_{i + 1}')
+                v.append(f'  {st[max(1, math.ceil(m / 25))][1]} {k}__b{i} (.A({k}_{i}), .Z({k}_{i + 1}));'); put.append((f'{k}__b{i}', *put_at[i])); wires.append(f'{k}_{i + 1}')
             v.append(f'  DFF_X1 {k}__to (.CK(clk), .D({k}_{len(pts) - 1}), .Q(), .QN());'); put.append((f'{k}__to', *q))
             tab.append((cr, k, name[n], f'{um:.0f}', str(len(rep)), f'{ns:.3f}'))
+    print(f'wire ends moved along their edge for room: up to {moved[0]:.0f} um')
     with open(os.path.join(out, 'trial.lef'), 'w') as o:
         o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
         for q, (x, y, w, h) in solid.items():
