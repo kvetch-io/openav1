@@ -223,6 +223,10 @@ module coef_rd
     always_ff @(posedge clk) sidx_q <= sidx;
     assign scan_addr = scan_base(txq) + SCAN_ROM_AW'(sidx);
     scan_rom u_scan (.clk(clk), .addr(scan_addr), .data(scan_data));
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst && in_l && ((cls != CLS_V && cls != CLS_H) || tx_type == 4'd9) && 32'(scan_addr) >= SCAN_ROM_ENTRIES)
+        $fatal(1, "coef_rd: scan_rom is read at %0d, past its end (tx %0d, index %0d)", scan_addr, txq, sidx);      // K60-303
+`endif
     logic [9:0] pos_now;
     always_comb begin
         case (cls)

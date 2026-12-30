@@ -2300,9 +2300,14 @@ module recon_top
     // of the quantiser-matrix multiply in every dequant clock (2.86 ns in the decoder to q_eff_r). They are constant
     // over the transform block, which is latched (xt, x_qidx, x_seg) two clocks before its first coefficient is
     // dequantised (the pop, its read, its position), so a register loaded every clock holds them by then.
+`ifndef SYNTHESIS
+    logic [16:0] qm_addr_q;                                   // the word in qm_data
+`endif
     always_ff @(posedge clk) begin
         dc_q_r <= dc_q; ac_q_r <= ac_q; use_qm_r <= use_qm;
 `ifndef SYNTHESIS
+        qm_addr_q <= qm_addr;
+        if (!rst && d_valid && (xs == X_DQ || xs == X_DQ_LAST) && use_qm_r && 32'(qm_addr_q) >= 30 * QM_PLANE_STRIDE) $fatal(1, "recon_top: qm_rom was read at %0d, past its end", qm_addr_q);     // K60-303
         if (!rst && d_valid && (xs == X_DQ || xs == X_DQ_LAST) && {dc_q_r, ac_q_r, use_qm_r} !== {dc_q, ac_q, use_qm})
             $fatal(1, "recon_top: the registered quantisers (%0d, %0d, qm %b) are not the transform block's (%0d, %0d, qm %b)", dc_q_r, ac_q_r, use_qm_r, dc_q, ac_q, use_qm);
 `endif

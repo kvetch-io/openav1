@@ -1173,6 +1173,9 @@ module ipred
     function automatic logic [8*PW-1:0] ck_fi(input logic [3:0] r, input logic [2:0] c);      // patch (r, c) in the store
         case (2'(c[1:0] + l_roff)) 2'd0: ck_fi = fi_b0[{r, c[2]}]; 2'd1: ck_fi = fi_b1[{r, c[2]}]; 2'd2: ck_fi = fi_b2[{r, c[2]}]; default: ck_fi = fi_b3[{r, c[2]}]; endcase
     endfunction
+    function automatic logic ck_past(input logic [6:0] a);          // a read port's bank address outside the bank of the block's set
+        ck_past = 32'(a) >= (pset ? BKS : BKD);
+    endfunction
     // What the values are that arrive here (docs/fault-runs.md, "ipred, the run on the RTL of K60-274": faults no bench can show rest on it)
     // The reads of a lane its pixel depends on, {a0, a1, l0, l1}: with the others inverted the pixel must be the same.
     function automatic logic [3:0] ck_used(input int j, input int idx_i);
@@ -1193,6 +1196,13 @@ module ipred
         // set 1's write addresses have four bits: 9 entries a bank
         for (int r = 0; r < NRQ; r++) if (rq_v[r] && rq_set[r] && rq_e[r] > 10'd35) $fatal(1, "ipred: entry %0d of set 1 is written", int'(rq_idx[r]));
         for (int b = 0; b < 4; b++) if (aw_en_r[b] && pset && aw_x_r[b] > 7'd8) $fatal(1, "ipred: address %0d of bank %0d in set 1 is written behind the filter", aw_x_r[b], b);
+        // no edge bank is written or read past its end: 65 entries in set 0, 9 in set 1 (K60-303)
+        for (int r = 0; r < NRQ; r++) if (rq_v[r] && 32'(rq_e[r][9:2]) >= (rq_set[r] ? BKS : BKD)) $fatal(1, "ipred: edge entry %0d of set %0d is written, past its bank's end", rq_idx[r], rq_set[r]);
+        for (int b = 0; b < 4; b++) if (aw_en_r[b] && 32'(aw_x_r[b]) >= BKD) $fatal(1, "ipred: address %0d of bank %0d is written behind the filter, past its end", aw_x_r[b], b);
+        for (int q = 0; q < 6; q++) begin
+            if ((state == S_UP_A || (state == S_EF && ef_str != 0 && !ef_side) || (state == S_FI && fi_iss && q < 5)) && ck_past(rp_eA[0][q][8:2])) $fatal(1, "ipred: above entry %0d is read in state %0d, past its bank's end", int'(rp_eA[0][q]) - 2, state);
+            if ((state == S_UP_L || (state == S_EF && ef_str != 0 && ef_side) || (state == S_FI && fi_iss && q < 3)) && ck_past(rp_eL[0][q][8:2])) $fatal(1, "ipred: left entry %0d is read in state %0d, past its bank's end", int'(rp_eL[0][q]) - 2, state);
+        end
         if ((edge_we_q && edge_side_q != 2'd2) || (edge_we4_q && edge_side_q[1])) $fatal(1, "ipred: a write to side %0d as a %s", edge_side_q, edge_we4_q ? "group" : "single sample");
         if (edge_we4_q && edge_idx_q[1:0] != 2'd0) $fatal(1, "ipred: a group of edge samples at index %0d", edge_idx_q);
         if (start_q && (log2w < 3'd2 || log2w > 3'd6 || log2h < 3'd2 || log2h > 3'd6 || 4'(log2w) > 4'(log2h) + 4'd2 || 4'(log2h) > 4'(log2w) + 4'd2)) $fatal(1, "ipred: a block of 2^%0d x 2^%0d", log2w, log2h);
@@ -1211,6 +1221,8 @@ module ipred
                 if (pred_fin(pred_prep(int'(py), int'(px) + lj(l, lm_r), int'(idx_i_r), int'(idx_j_r[l]), rpA_d[2 * l] ^ {PW{!u[3]}}, rpA_d[2 * l + 1] ^ {PW{!u[2]}},
                                        rpL_d[2 * l] ^ {PW{!u[1]}}, rpL_d[2 * l + 1] ^ {PW{!u[0]}})) != pred_fin(prep4[l]))
                     $fatal(1, "ipred: a pixel depends on a read its mode does not name (mode %0d, %0d degrees, x %0d y %0d lane %0d, reads %b)", l_mode, p_angle, px, py, l, u);
+                if ((u[3] && ck_past(rp_eA[0][2 * l][8:2])) || (u[2] && ck_past(rp_eA[0][2 * l + 1][8:2])) || (u[1] && ck_past(rp_eL[0][2 * l][8:2])) || (u[0] && ck_past(rp_eL[0][2 * l + 1][8:2])))
+                    $fatal(1, "ipred: lane %0d reads past an edge bank's end (set %0d, x %0d y %0d, reads %b)", l, pset, px, py, u);
                 if (skew && u[2] && e1 < (up_a ? -1 : 0)) $fatal(1, "ipred: the second above sample of lane %0d is entry %0d", l, e1);
                 if (px == 0 && py == 0) begin                 // the first position has a copy of pred_addr of its own
                     if ((u[1] && el0 > 63) || (u[0] && el1 > 63)) $fatal(1, "ipred: the first position reads left entries %0d, %0d", el0, el1);

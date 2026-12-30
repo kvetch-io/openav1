@@ -8,8 +8,9 @@ without super-resolution (fc_plane ends a band by it). Before some bands comes o
 lines' upscaler gets them. In a plane of 4-sample segments the upper half of a line that comes out is 0.
 Before all that, the step and the first position (step_x, init_subpel) of SR_GEOM pictures of 16 to 4,096 samples, without a line.
 Every 20th band is a picture of 2,100 to 4,096 samples, the first of them luma at denominator 9: only a step near 1 reads
-the window's sample 21 with a tap that is not 0. SR_WIDE=<n>: every picture about n samples wide.
-Env: SR_SEED, SR_BANDS (default 60), SR_WIDE, SR_GEOM (default 600)."""
+the window's sample 21 with a tap that is not 0. Every 7th band is a small picture that reads the furthest sample from one of the
+window's eight places (corner). SR_WIDE=<n>: every picture about n samples wide.
+Env: SR_SEED, SR_BANDS (default 60), SR_WIDE, SR_GEOM (default 600; all: every pair of widths, 37,552)."""
 import os
 import random
 import types
@@ -19,6 +20,33 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
 import superres_model as srm
+
+
+def widths():
+    """Every (upscaled width, denominator, subsampled) with a (decoded, upscaled) plane width of its own, pictures of 16 to 4,096 samples"""
+    seen = {}
+    for UW in range(16, 4097):
+        for d in range(9, 17):
+            FW = (UW * 8 + d // 2) // d
+            for s in (0, 1):
+                seen.setdefault(((FW + s) >> s, (UW + s) >> s), (UW, d, s))
+    return list(seen.values())
+
+
+def corner(o):
+    """The narrowest luma picture with a column that starts at sample o of the window and whose last sample's last tap, not 0, is the
+    window's furthest, 14 samples on: about one column in a hundred (K60-292)"""
+    for UW in range(16, 4097):
+        for d in (9, 10):
+            FW = (UW * 8 + d // 2) // d
+            hdr = types.SimpleNamespace(FrameWidth=FW, UpscaledWidth=UW, FrameHeight=64, subsampling_x=0, subsampling_y=0, MiCols=2 * ((FW + 7) >> 3))
+            _, _, step, first, max_x = srm._plane_params(hdr, 0)
+            for x in range(0, UW - 7, 8):
+                a = -(1 << 14) + first + x * step; b = a + 7 * step
+                lo = max((a >> 14) - 3, 0)
+                if lo % 8 == o and min((b >> 14) + 4, max_x) - lo == 14 and srm.T.Upscale_Filter[(b & 16383) >> 8][7]:
+                    return UW, d
+    raise AssertionError(f"no picture reads the window's sample {o + 14}")
 
 
 @cocotb.test()
@@ -32,7 +60,7 @@ async def sr_stream_vs_model(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk); await Timer(1, "ns")
-    stats = dict(geometries=0, busy=0, empty=0, wide=0, bands=0, bypass=0, lines_in=0, lines_out=0, samples=0, denoms=set(), stalls=0, max_ratio=0.0)
+    stats = dict(geometries=0, corners=0, slow=0, busy=0, empty=0, wide=0, bands=0, bypass=0, lines_in=0, lines_out=0, samples=0, denoms=set(), stalls=0, max_ratio=0.0)
     got = []
     stall = [0.0]
     band = dict(sr=False, taken=0, lines=0)                  # super-resolution on, lines taken so far, lines to come out in all
@@ -54,9 +82,10 @@ async def sr_stream_vs_model(dut):
             if int(dut.out_valid.value) and r:
                 got.append((int(dut.out_line.value), int(dut.out_tag.value), int(dut.out_last.value)))
     cocotb.start_soon(taker())
-    for i in range(int(os.environ.get("SR_GEOM", "600"))):    # what the two divisions give, for more widths than bands can have
-        ssx = i & 1; denom = 9 + (i >> 1) % 8
-        UW = rng.choice([rng.randint(16, 4096), rng.randint(16, 300), 4096 - rng.randint(0, 15), 3840])
+    geom = os.environ.get("SR_GEOM", "600")
+    geom = widths() if geom == "all" else [(rng.choice([rng.randint(16, 4096), rng.randint(16, 300), 4096 - rng.randint(0, 15), 3840]), 9 + (i >> 1) % 8, i & 1)
+                                           for i in range(int(geom))]
+    for UW, denom, ssx in geom:                              # what the two divisions give, for more widths than bands can have
         FW = (UW * 8 + denom // 2) // denom
         hdr = types.SimpleNamespace(FrameWidth=FW, UpscaledWidth=UW, FrameHeight=64, subsampling_x=ssx, subsampling_y=0, MiCols=2 * ((FW + 7) >> 3))
         up_w, _, step, first, max_x = srm._plane_params(hdr, ssx)
@@ -68,7 +97,11 @@ async def sr_stream_vs_model(dut):
         await ClockCycles(dut.clk, 67); await Timer(2, "ns")
         g = (int(dut.step_x.value), int(dut.init_subpel.value))
         assert g == (step, first), f"width {(FW + ssx) >> ssx} -> {up_w} (denom {denom}): step, first position {g}, model {(step, first)}"
+        # no sample of the picture has one of its first four taps right of the last decoded sample (what the clamp at max_x does there is
+        # never seen in a picture)
+        assert (-(1 << 14) + first + (up_w - 1) * step) >> 14 <= max_x
         stats["geometries"] += 1
+    corners = [corner(o) for o in range(8)]
     for b in range(bands):
         ssx = rng.random() < 0.4
         use_sr = rng.random() >= 0.12
@@ -76,12 +109,17 @@ async def sr_stream_vs_model(dut):
         big = bool(wide) or b % 20 == 19
         if big and not wide:
             use_sr = True; ssx = b % 40 == 39
+        far = not big and b % 7 == 3
+        if far:
+            use_sr = True; ssx = False; stats["corners"] += 1
         denom = 9 + ((b // 20 if big and not wide else b) % 8) if use_sr else 8
         UW = rng.choice([rng.randint(16, 64), rng.randint(65, 320), rng.choice([64, 128, 200, 256])])
         if big and not wide:
             UW = rng.randint(2100, 4096); stats["wide"] += 1
         if wide:
             UW = int(wide) - (0 if rng.random() < 0.5 else rng.randint(0, 200))
+        if far:
+            UW, denom = corners[b // 7 % 8]
         FW = (UW * 8 + denom // 2) // denom
         hdr = types.SimpleNamespace(FrameWidth=FW, UpscaledWidth=UW, FrameHeight=4096, subsampling_x=int(ssx), subsampling_y=0,
                                     MiCols=2 * ((FW + 7) >> 3), BitDepth=bd, use_superres=int(use_sr))
@@ -91,6 +129,8 @@ async def sr_stream_vs_model(dut):
         nseg_in = cw_in // segw
         down_w = (FW + ssx) >> ssx; up_w = (UW + ssx) >> ssx
         nl = rng.choice([1, 2, 4, 8, rng.randint(3, 40), rng.randint(41, 150)]) if not big else rng.randint(3, 4)
+        if far:
+            nl = 60
         kind = rng.random()
         lines = [[(rng.choice([0, mx]) if kind < 0.15 else rng.randint(0, mx)) for _ in range(cw_in)] for _ in range(nl)]
         tags = [rng.getrandbits(9) for _ in range(nl)]
@@ -110,7 +150,9 @@ async def sr_stream_vs_model(dut):
         dut.band_start.value = 1
         await RisingEdge(dut.clk); await Timer(2, "ns")
         dut.band_start.value = 0
-        gap = rng.choice([0.0, 0.0, 0.4])
+        gap = 0.85 if b % 10 == 6 else rng.choice([0.0, 0.0, 0.4])      # 0.85: slower than any rate, every column has to wait for its input
+        if gap > 0.8:
+            nl = min(nl, 24); lines = lines[:nl]; band["lines"] = nseg_out * nl; stats["slow"] += 1
         for c in range(nseg_in):
             for j in range(nl):
                 while rng.random() < gap:

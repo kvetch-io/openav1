@@ -407,14 +407,16 @@ def lut(expr, pins):
     return eval(expr.replace('!', '~'), {'__builtins__': {}}, env) & full
 
 
-def replay_netlist(syn, block, path, noreset=None):
+def replay_netlist(syn, block, path, info=None, noreset=None):
     """netlist_rd.v, flat, as tools/netlist_replay.cpp reads it. A register's start value belongs to the name of its net (crc32), so that two
-    netlists of the same RTL start alike. Returns the names. noreset: a planted fault, the register with this net at its Q is not clocked while rst is 1"""
+    netlists of the same RTL start alike. Returns the names. A gate on a whole block's clock (rtl/clk_gate.sv) is one more condition on every
+    register, gate and memory port behind it. info: a dict that gets the registers' names and nets in the file's order, which are behind such a gate, the gates' enables and the inputs' nets.
+    noreset: a planted fault, the register with this net at its Q is not clocked while rst is 1"""
     ids = []
 
     def mark(m):
         q = re.search(r'\.Q\s*\((.*?)\)\s*[,)]', m[0], re.S) or re.search(r'\.QN\s*\((.*?)\)\s*[,)]', m[0], re.S)
-        ids.append(re.sub(r'[\\\s]', '', q[1])); return f"(* start = 32'd{zlib.crc32(ids[-1].encode())} *) {m[0]}"
+        ids.append(re.sub(r'[\\\s]', '', q[1])); return f"(* start = 32'd{zlib.crc32(ids[-1].encode())}, regname = \"{ids[-1]}\" *) {m[0]}"
     open(f'{path}.v', 'w').write(re.sub(r'\bDFF_X\d+\s+(?:\\\S+|\w+)\s*\(.*?;', mark, netlist(syn), flags=re.S))
     sh([f'{TC}/yosys', '-q', '-p', f'read_verilog {path}.v; hierarchy -top {block}; flatten; write_json {path}.json'], log=f'{path}.out')
     m = json.load(open(f'{path}.json'))['modules'][block]; os.remove(f'{path}.json'); os.remove(f'{path}.v'); lib = open(f'{syn}/lib/NangateOpenCellLibrary_typical.lib').read()
@@ -425,11 +427,20 @@ def replay_netlist(syn, block, path, noreset=None):
     if noreset:
         x = re.fullmatch(r'(.*?)(?:\[(\d+)\])?', noreset); names = m['netnames']
         bad = net(names[noreset]['bits'][0]) if noreset in names else net(names[x[1]]['bits'][int(x[2] or 0)]) if x[1] in names else sys.exit(f'chip_power: no net {noreset}')
-    for name, c in m['cells'].items():
-        if c['type'].startswith('CLKGATE'):
-            if c['connections']['CK'] != [clk]:
-                sys.exit(f'chip_power: {name}: not on clk')
-            gate[c['connections']['GCK'][0]] = net(c['connections']['E'][0])
+    icg = {n: c['connections'] for n, c in m['cells'].items() if c['type'].startswith('CLKGATE')}; block_en = {}; regs, behind = [], []
+    for name, c in icg.items():                    # those on clk; the ones that clock other gates or memories are a block's
+        if c['CK'] == [clk]:
+            gate[c['GCK'][0]] = net(c['E'][0])
+    outer = {c['CK'][0] for c in icg.values()} | {b for c in m['cells'].values() if c['type'] in kind for p, v in c['connections'].items() if p.endswith('_CLK') for b in v}
+    for name, c in icg.items():
+        if c['CK'] == [clk]:
+            if c['GCK'][0] in outer:
+                block_en[c['GCK'][0]] = (name, gate[c['GCK'][0]])
+        elif c['CK'][0] in gate:
+            both = net(f'both enables of {name}'); out.append(f"C {both} 8 2 {net(c['E'][0])} {gate[c['CK'][0]]}"); gate[c['GCK'][0]] = both; behind.append(c['GCK'][0])
+        else:
+            sys.exit(f'chip_power: {name}: neither on clk nor on a gate of clk')
+    inner = set(behind); behind = []
     for name, c in m['cells'].items():
         t, con = c['type'], c['connections']
         if t.startswith('CLKGATE'):
@@ -438,7 +449,7 @@ def replay_netlist(syn, block, path, noreset=None):
             ck = con['CK'][0]
             if ck != clk and ck not in gate:
                 sys.exit(f'chip_power: {name}: its clock is neither clk nor a gate')
-            q = net(con['Q'][0]) if con.get('Q') else net(f'q of {name}')
+            q = net(con['Q'][0]) if con.get('Q') else net(f'q of {name}'); regs.append((c['attributes']['regname'], q)); behind.append(ck in block_en or ck in inner)
             en = 1 if ck == clk else gate[ck]
             if noreset and q == bad:
                 g = net('no reset'); out.append(f"C {g} 2 2 {en} {net(m['ports']['rst']['bits'][0])}"); en = g; hit.append(name)
@@ -447,14 +458,18 @@ def replay_netlist(syn, block, path, noreset=None):
                 out.append(f"C {net(con['QN'][0])} 1 1 {q}")
         elif t in kind:
             f = kind[t]
-            if f[0] != 'SRAM' or re.search(r'\baR', f[11]):
+            if (f[0] != 'SRAM' and not (info is not None and f[0] == 'ROM')) or re.search(r'\baR', f[11]):      # (info: tools/gate_powerup_net.py, a ROM's words count as unknown)
                 sys.exit(f'chip_power: {t}: a {f[0]}, {f[11]}: not handled')
-            out.append(f'M {f[4]} {f[5]}'); n = {'R': 0, 'W': 0}
+            out.append(f'M {f[4]} {f[5]}'); n = {'R': 0, 'W': 0}; mem_en = []
             for x in f[11].split():
                 k = 'R' if 'R' in x else 'W'; pin = f'{k}{n[k]}'; n[k] += 1
-                if con[f'{pin}_CLK'] != [clk]:
+                e = bits(c, f'{pin}_EN'); ck = con[f'{pin}_CLK'][0]
+                if ck in block_en:
+                    e2 = [net(f'{name} {pin} enable {i} and its clock') for i in range(len(e))]; mem_en += [f'C {y} 8 2 {x} {block_en[ck][1]}' for x, y in zip(e, e2)]; e = e2
+                elif ck != clk:
                     sys.exit(f'chip_power: {name}: {pin} not on clk')
-                out.append(' '.join([k, vec(bits(c, f'{pin}_EN')), vec(bits(c, f'{pin}_A')), vec(bits(c, f"{pin}_{'Q' if k == 'R' else 'D'}"))]))
+                out.append(' '.join([k, vec(e), vec(bits(c, f'{pin}_A')), vec(bits(c, f"{pin}_{'Q' if k == 'R' else 'D'}"))]))
+            out += mem_en
         else:
             if t not in fun:
                 i = re.search(rf'^\s*cell\s*\({t}\)\s*\{{(.*?)(?=^\s*cell\s*\(|\Z)', lib, re.S | re.M) or sys.exit(f'chip_power: cell {t}?'); body = i[1]
@@ -469,6 +484,8 @@ def replay_netlist(syn, block, path, noreset=None):
         sys.exit(f'chip_power: {noreset} is the output of {len(hit)} registers')
     pi, po = ports(block); pb = lambda ps: [net(b) for n, _ in reversed(ps) for b in m['ports'][n]['bits']]
     out += ['I ' + vec(pb(pi)), 'O ' + vec(pb(po))]
+    if info is not None:
+        info.update(regs=regs, behind=behind, block_gates=dict(block_en.values()), inputs={n: net(b) for n, _ in pi for b in m['ports'][n]['bits'][:1]})
     open(path, 'w').write(f'N {len(num)}\n' + '\n'.join(out) + '\n'); return sorted(ids)
 
 

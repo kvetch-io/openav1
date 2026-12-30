@@ -155,16 +155,35 @@ register (the soft reset): the same for the decoder, but not for the engines tha
 |---|---|
 | At power-up | hold `aresetn` low for **at least 16 clocks** with `clk` running. Measured on the mapped netlist with every register, memory and input unknown: what the reset can clear is clear after 11 clocks (it runs through pipelines) |
 | Before the first edge | **every output is undefined**, the AXI valids too, from power-on until the first rising edge with `aresetn` low. The bus must ignore the decoder until then. After that one edge every `valid` and `ready` is known, and stays so when the reset ends with the bus idle (300 clocks simulated) |
-| `aresetn` later, in the middle of a frame | the bus must be quiet or be reset with the decoder: `aresetn` also clears the count of reads still owed, so an old answer would be taken for a new one |
+| `aresetn` later, in the middle of a frame | at least 16 clocks as well. The bus must be quiet or be reset with the decoder: `aresetn` also clears the count of reads still owed, so an old answer would be taken for a new one. An address can still be on offer until the first clock edge with `aresetn` low; the bus must not take it then (a memory that does answers one burst nobody owes) |
 | CTRL bit 0, at any time | the bus needs nothing: an address on offer stays until it is taken, a write burst on the channel gets its beats, answers to old reads are thrown away, and no new address goes out on a port before its last old answer (`rtl/axi_rd_guard.sv`, `docs/damaged-streams.md`) |
 | How long CTRL bit 0 | 16 clocks as well: the same pipelines empty themselves |
+| While the decoder's clock is stopped (the chip, between frames) | nothing more: a reset starts it in its own clock, so all 16 edges arrive (`docs/chip-idle.md`) |
 | The host after CTRL bit 0 | before it sets up the next frame it waits for the picture flush (DMA_STATUS bit 3 = 0) and the frame-state writer (FS_STATUS bit 0 = 0); before it writes the tile buffer again, for STATUS bit 5 = 0. `HostDecoder.reset` (`tb/host_regs.py`) does all three |
 
 **What stays random after the reset.** Data registers and memories have no reset. In the netlist of 0fa8791, 263,512 of 300,256 flip-flops, and all
 on-chip memories, keep their power-up values until the decoder first writes them. Each must be written before it is read. That is tested, not proven:
 suites `dec_host_poweron_8` and `_10` decode from random registers and memories, with the RTL's own checks on from the end of the reset,
-and `dec_host_warm` resets the decoder in the middle of a frame and decodes again from the start. They found BUG-103: `p_valid` in
+and `dec_host_warm` resets the decoder in the middle of a frame and decodes again from the start (`dec_host_warm_mf`: in the middle of the
+motion-field projection, which runs before the frame starts; `_pf` and `_sr`: with the in-loop filters, super-resolution, a palette, three tile engines and
+the second reference port at work). They found BUG-103: `p_valid` in
 `rtl/recon_top.sv`, "a run of samples is on its way through the residual add", had no reset, and could spoil the first picture after a reset.
+
+## Host values with a limit
+
+The registers are described in the header of `rtl/dec_host.sv`. Three values of the host's pick an entry of a memory or of a register array that has fewer entries
+than the value's bits can name. Past the end of an array RTL, FPGA and chip may each do something else, so the decoder limits these values where it takes them
+(since 2026-12-30, K60-303). None of them sets an ERR bit, none can hang the decoder.
+
+| Register | Allowed | Another value |
+|---|---|---|
+| `0x02C` DEF_ADDR [10:0], the row of the CDF tables | 0 .. 1500 | the write does nothing: with bit 31 clear no row is written, with bit 31 set DEF_DATA keeps what it holds |
+| `0x724` MF_NSRC [2:0], sources of the motion-field projection | 0 .. 5 | 6 and 7 count as 5, and read back as 5. A source whose ROWB is 0 is skipped |
+| `0x180` DMA_CFG [5:4], planes of the picture less one | 0 (one plane), 2 (three) | bit 4 is not kept and reads 0: 1 counts as 0, 3 as 2 |
+
+Suite `dec_host_bad_values` writes such values and compares the pictures of that frame and of the frames after it.
+The limits protect the arrays, not the picture: a value inside the range that is wrong for the frame gives a wrong picture. The other rules
+for the host are in [picture-flush.md](picture-flush.md) and in the header of `rtl/dec_host.sv`.
 
 ## Secure and non-secure accesses
 

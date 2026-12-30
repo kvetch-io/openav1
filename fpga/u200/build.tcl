@@ -135,7 +135,7 @@ if {$twin} {
                              CONFIG.FRAME_WIN2 $win2 CONFIG.SB128 $sb128 CONFIG.TE $te CONFIG.REF_RING $ring CONFIG.HW8 $hw8 CONFIG.RCH2 $rch2 CONFIG.PK10 $pk10 CONFIG.ITX_UNROLL $itxu CONFIG.IP_LANES $ipl CONFIG.NBQ $nbq] $host
     # tile columns an engine takes in turn (K60-228): set and named only when it is not dec_host_v's own 1
     if {$tpe != 1} { set_property CONFIG.TPE $tpe $host }
-    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8 RCH2 $rch2 PK10 $pk10[expr {$itxu ? " ITX_UNROLL $itxu" : ""}][expr {$ipl != 4 ? " IP_LANES $ipl" : ""}][expr {$tpe != 1 ? " TPE $tpe" : ""}] NBQ $nbq"
+    puts "decoder: FBX $fbx FBY $fby FRAME_WIN $win fb2 $win2 SB128 $sb128 TE $te REF_RING $ring HW8 $hw8 RCH2 $rch2 PK10 $pk10[expr {$itxu ? " ITX_UNROLL $itxu" : ""}][expr {$ipl != 4 ? " IP_LANES $ipl" : ""}][expr {$tpe != 1 ? " TPE $tpe" : ""}] NBQ $nbq CLK_GATE wire"
     connect_bd_net [get_bd_pins clkgen/clk_out1] [get_bd_pins host/clk]
     connect_bd_net [get_bd_pins rst_dec/peripheral_aresetn] [get_bd_pins host/aresetn]
 }

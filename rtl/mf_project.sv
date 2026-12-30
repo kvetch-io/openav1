@@ -48,6 +48,7 @@ module mf_project
     input  logic [39:0]   src_tocur,           // refToCur, signed 8 at [8s +: 8]
     input  logic [279:0]  src_off,             // refOffset of saved reference r (1..7) of source s: signed 8 at [8 (7s + r - 1) +: 8]
     output logic          mf_err,
+    output logic          busy,                // a projection is under way, its waits for the channel and for room included
     // AXI4 read master
     output logic [39:0]   m_axi_araddr,
     output logic [7:0]    m_axi_arlen,
@@ -89,6 +90,7 @@ module mf_project
     logic [BW:0]    resv;                                    // beats reserved in the beat FIFO
     assign m_axi_araddr = addr; assign m_axi_arlen = 8'(len - 5'd1); assign m_axi_arvalid = (as == A_AR);
     assign m_axi_rready = 1'b1;                              // room is reserved at issue
+    assign busy    = (as != A_IDLE);
     assign rd_req  = (as == A_WAIT);
     assign rd_busy = (as == A_SRC) || (as == A_LINE) || (as == A_LEN) || (as == A_AR) || (as == A_DRAIN);
     logic [4:0] burst_len;
@@ -287,4 +289,8 @@ module mf_project
         else if (as == A_CLEAR) begin mf_we <= 1'b1; mf_wy8 <= c_y; mf_wx8 <= c_x; mf_went <= '0; end
         else if (v5) begin mf_we <= 1'b1; mf_wy8 <= p5_y; mf_wx8 <= p5_x; mf_went <= p5_e; end
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)                             // five sources (K60-303)
+        if (!rst && ((as == A_SRC && s < mf_nsrc && s > 3'd4) || (v0 && c0_src > 3'd4))) $fatal(1, "mf_project: source %0d of %0d", (v0 && c0_src > 3'd4) ? c0_src : s, mf_nsrc);
+`endif
 endmodule

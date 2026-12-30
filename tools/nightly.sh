@@ -49,6 +49,9 @@ runsh() {
   if [[ $PAR -gt 1 ]]; then local n="$1"; shift; ( runsh_one "$n" TS_BUILD_TAG="$n" "$@" ) &
   else runsh_one "$@"; fi
 }
+# how often the gate on the decoder's clock shut in these logs (rtl/idle_gate.sv prints it; nothing without one): on every PASS line. A suite in which it never
+# shut says nothing about the gate; GATE_NEED=n among a suite's variables: fewer is a FAIL (K60-289)
+gate_shut() { grep -ahoE "\[idle_gate\] [^ ]+ shut in [0-9]+ of [0-9]+ clocks, [0-9]+ times" "$@" 2>/dev/null | awk '{s += $(NF - 1)} END {if (NR) print s}' || true; }
 run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the suites whose name matches: reruns after a fix)
   local name="$1" okneed=""; shift
   [[ "$1" == OK_NEED=* ]] && { okneed="${1#OK_NEED=}"; shift; }
@@ -66,8 +69,10 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
   grep -qE "TESTS=[0-9]+ PASS=[0-9]+ FAIL=[1-9]" "$log" && step_rc=1
   # OK_NEED=counter:n,.. (first word after the name): what the bench's own OK line must count (tb/features.py, AV1-27)
   if [[ $step_rc -eq 0 && -n "$okneed" ]]; then python3 tb/features.py --ok "$okneed" "$log" > "$log.need" 2>&1 || { step_rc=1; cat "$log.need" >> "$log"; }; rm -f "$log.need"; fi
+  local shut need w; shut=$(gate_shut "$log"); need=""; for w in "$@"; do [[ "$w" == GATE_NEED=* ]] && need="${w#GATE_NEED=}"; done
+  if [[ $step_rc -eq 0 && -n "$need" && "${shut:-0}" -lt "$need" ]]; then step_rc=1; echo "%Error: the gate on the decoder's clock shut ${shut:-0} times, GATE_NEED=$need" >> "$log"; fi
   local rec_rc=$step_rc; grep -q "OK:" "$log" || rec_rc=1
-  local how="ran $(( $(date +%s) - t1 ))s, waited $(( t1 - t0 ))s"
+  local how="ran $(( $(date +%s) - t1 ))s, waited $(( t1 - t0 ))s${shut:+, gate shut ${shut}x}"
   tok_put; record "$name" - $(( $(date +%s) - t1 )) $rec_rc
   if [[ $step_rc -eq 0 ]] && grep -q "OK:" "$log"; then
     printf "PASS %-22s %5ss  %s  %s\n" "$name" "$(( $(date +%s) - t0 ))" "$how" "$(grep -o 'OK: {.*}' "$log" | tail -1 | cut -c1-140)" >> "$out"
@@ -144,6 +149,7 @@ runsh_one() {
     oks="$oks $i:${nf:-FAIL}"; total=$((total + ${nf:-0}))
   done
   how=$(awk -v w="$waited" '{s += $1; if ($1 > m) m = $1} END {printf "ran %ds in %d processes, longest %ds, waited %ds", s, NR, m, w}' "$pool/ran.$name")
+  local shut; shut=$(gate_shut $(for ((i = 0; i < n; i++)); do echo "$log.$i"; done)); how="$how${shut:+, gate shut ${shut}x}"
   local short=""
   if [[ $fails -eq 0 && -n "$need" ]]; then short=$(python3 tb/features.py "$need" $(for ((i = 0; i < n; i++)); do echo "$log.$i"; done) 2>&1) || { fails=1; failed="the sum"; [[ -n "$short" ]] || short="tb/features.py failed"; echo "$short" >> "$log"; }; fi
   if [[ $fails -eq 0 && -n "$okneed" ]]; then short=$(python3 tb/features.py --ok "$okneed" $(for ((i = 0; i < n; i++)); do echo "$log.$i"; done) 2>&1) || { fails=1; failed="the sum"; [[ -n "$short" ]] || short="tb/features.py failed"; echo "$short" >> "$log"; }; fi
@@ -224,10 +230,11 @@ for c in "64 FBX=9 FBY=10 SB128=0" "128 FBX=11 FBY=11 SB128=1" "64in128 FBX=10 F
   run pic_ring_${c%% *} OK_NEED=reads:5000,both:4000,same_plane:3000,frames:4,clash:60 TS_PLUSARGS=+ring_clash_go TS_BUILD_TAG=pr_${c%% *} ${c#* } python tb/runner.py pic_ring
 done
 run pic_ring_fatal     RING_FATAL=1 PR_N=300 TS_BUILD_TAG=pr_fatal L=logs/pic-ring-fatal.txt bash -c 'python tb/runner.py pic_ring > $L 2>&1; rc=$?; grep -q "RING_FATAL: the clash comes now" $L && grep -q "read (line .*) and written (line .*) in one clock: one port is not enough" $L && ! grep -q "NO STOP" $L && [ $rc != 0 ] && echo "OK: {stopped: 1}"'
-run sr_stream_unit     OK_NEED=geometries:600,samples:250000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=4 SR_BANDS=200 python tb/runner.py sr_stream   # super-resolution for the chain (line segments upscaled column by column) vs superres_model: every denominator, both segment widths, back-pressure
-run sr_stream_nl2      OK_NEED=geometries:600,samples:230000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=2 SR_BANDS=200 SR_SEED=3 python tb/runner.py sr_stream   # a chroma plane's upscaler: two samples a clock
-run sr_stream_nl1      OK_NEED=geometries:600,samples:230000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=1 SR_BANDS=200 SR_SEED=4 python tb/runner.py sr_stream   # the upscaler of the boundary lines: one sample a clock
+run sr_stream_unit     OK_NEED=geometries:600,corners:20,slow:20,samples:250000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=4 SR_BANDS=200 python tb/runner.py sr_stream   # super-resolution for the chain (line segments upscaled column by column) vs superres_model: every denominator, both segment widths, back-pressure
+run sr_stream_nl2      OK_NEED=geometries:600,corners:20,slow:20,samples:230000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=2 SR_BANDS=200 SR_SEED=3 python tb/runner.py sr_stream   # a chroma plane's upscaler: two samples a clock
+run sr_stream_nl1      OK_NEED=geometries:600,corners:20,slow:20,samples:230000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=1 SR_BANDS=200 SR_SEED=4 python tb/runner.py sr_stream   # the upscaler of the boundary lines: one sample a clock
 run sr_stream_wide     OK_NEED=geometries:600,samples:230000,busy:200000 SR_NL=4 SR_WIDE=3840 SR_BANDS=48 SR_SEED=5 python tb/runner.py sr_stream   # pictures up to 3,840 samples wide
+run sr_stream_widths   OK_NEED=geometries:37552 SR_GEOM=all SR_NL=2 SR_BANDS=60 SR_SEED=6 python tb/runner.py sr_stream   # the step and the first position of every pair of plane widths up to 4,096
 run fc_plane_sr        OK_NEED=sr_frames:8,by_lr:800,by_cdef:330 FC_SR=1 TS_SEEDS=3,5,7,403,11,13,41,42,218 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain on frames taken as super-resolution frames (a denominator and fresh restoration units drawn per frame)
 run fc_top_sr          OK_NEED=sr_frames:8,by_lr:800,by_cdef:230,mono:1 FC_SR=1 TS_SEEDS=2,3,4,5,254,7,8,278,218 python tb/runner.py fc_top_tb_top test_fc_top
 run fc_top_sr_odd      OK_NEED=sr_frames:6,by_lr:800,by_cdef:480 FC_SR=1 TS_SEEDS=41,42,43,44,45,46 TS_W=133 TS_H=99 python tb/runner.py fc_top_tb_top test_fc_top
@@ -561,14 +568,24 @@ run dec_host_quit      QUIT_STEP=4 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 F
 # the chip's build from a random start (TS_XINIT: registers and memories; the RTL's own checks count from the end of the reset), and reset in the
 # middle of a frame, then decoded from the start: by aresetn at three points, by CTRL bit 0 at three, at one with reference reads owed and at one with a
 # flush beat on the channel (docs/datasheet.md, Reset; K60-293, BUG-103)
-run dec_host_poweron_8  TS_NEED=inter:2 TS_XINIT=1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=16 REG_COPIES=1 FBX=12 FBY=12 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" TS_FRAMES=0,1,2 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_poweron_8  OK_NEED=mf_srcs:1 TS_NEED=inter:3 TS_XINIT=1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=16 REG_COPIES=1 FBX=12 FBY=12 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" TS_FRAMES=0,1,2,3 python tb/runner.py dec_host test_dec_host_inter
 run dec_host_poweron_10 TS_NEED=inter:1 TS_XINIT=2 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=16 REG_COPIES=1 FBX=12 FBY=12 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_masks_10bit.ivf" TS_FRAMES=0,1 python tb/runner.py dec_host test_dec_host_inter
-run dec_host_warm       TS_NEED=inter:1 TS_WARM=200p,3000p,20000p,200ps,6000s,20000ps,25000rs,1000ws,20000es TS_AXI_LAT=400 TS_AXI_OUT=8 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=16 REG_COPIES=1 FBX=12 FBY=12 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" TS_FRAMES=0,1 python tb/runner.py dec_host test_dec_host_warm
+run dec_host_warm       TS_NEED=inter:1 TS_DONE_MAX=4000 TS_WARM=200p,3000p,20000p,200ps,6000s,20000ps,25000rs,1000ws,20000es TS_AXI_LAT=400 TS_AXI_OUT=8 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=16 REG_COPIES=1 FBX=12 FBY=12 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" TS_FRAMES=0,1 python tb/runner.py dec_host test_dec_host_warm
+# the same in the motion-field projection (K60-303), which the points above never meet: reads of a source owed, a cell on its way into the band, between two
+# sources, each by aresetn and by CTRL bit 0. Frame 5 alone (its references come from the model): two sources, so the first load after each reset projects too
+run dec_host_warm_mf    OK_NEED=mf_reads:4,mf_cells:2,mf_between:2,mf_at_work:6,offer_ls:1,offer_rf:1,offer_rf2:1,rf2_reads:1,offers_held:3,bursts_dropped:15 TS_NEED=inter:1,motion_field:1 TS_DONE_MAX=4000 TS_WARM=0m,0c,0b,0ms,0cs,0bs,0aos,0js TS_AXI_LAT=400 TS_AXI_OUT=8 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=2 TPE=2 REF_RING=16 REG_COPIES=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" TS_FRAMES=5 python tb/runner.py dec_host test_dec_host_warm
+# and in the in-loop filters (K60-303): deblocking, CDEF, restoration and a self-guided filter handing on in the same clock, with three engines or more at work and a
+# palette being read, and later with the engines done; then an inter frame with super-resolution too, the second reference port owed reads. Each by aresetn and by CTRL bit 0.
+# Before that frame an 8-bit one without super-resolution: what a reset forgets to clear there may matter only to a frame that does not use it
+run dec_host_warm_pf    OK_NEED=filters:4,self_guided:4,lanes3:2,palette:2 TS_NEED=deblock:1,cdef:10,sgr:2,palette:30,tile_cols4:1 TS_DONE_MAX=4000 TS_WARM=0fgkl,0fgkls,60000fg,60000fgs TS_AXI_LAT=400 TS_AXI_OUT=8 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=8 REG_COPIES=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_SEEDS=8 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" python tb/runner.py dec_host test_dec_host_warm
+run dec_host_warm_sr    OK_NEED=filters:2,self_guided:2,superres:2,rf2_reads:2,bursts_dropped:2 TS_NEED=superres:1,inter:2,bd8:1,bd10:1,deblock:1,cdef:10,sgr:1 TS_DONE_MAX=20000 TS_WARM=0fguq,0fguqs TS_AXI_LAT=400 TS_AXI_OUT=8 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=8 REG_COPIES=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf,$PWD/tb/vectors/superres_tall_10bit.ivf" TS_FRAMES=1 python tb/runner.py dec_host test_dec_host_warm
 # the tile bytes' reads (K60-121): a failed one at the start, middle and end of a tile; a length, an address, a register that is refused;
 # registers written while the row runs (the picture stays). And a soft reset while the memory owes tile bytes, the buffer used again at once;
 # and a tile far longer than it needs, whose last reads are owed when the row is done
 run dec_host_bad_bytes FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=9,6 BAD_W=128 BAD_H=64 BAD_CASES=rderr:0,rderr:50,rderr:99,latewrite BAD_NEED_ERR=0xC00 python tb/runner.py dec_host test_dec_host_bad
 run dec_host_bad_regs  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=9,6 BAD_W=128 BAD_H=64 BAD_CASES=hugelen,pastend,unwritten,strobe BAD_NEED_ERR=0x400 python tb/runner.py dec_host test_dec_host_bad
+# host values outside their range (K60-303, docs/datasheet.md), in the chip's form: the picture is the good one; without a limit the RTL's own checks end the run
+run dec_host_bad_values OK_NEED=bad_values:1096,dec_host_bad:4 FBX=9 FBY=9 ITX_LANES=2 TE=2 TPE=2 REG_COPIES=1 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 BAD_LAST=3 BAD_FRAME=3 BAD_IVF="$PWD/streams/inter/mf_small_8bit.ivf" BAD_CASES=values:7 python tb/runner.py dec_host test_dec_host_bad
 run dec_host_bad_owed  FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 TS_TILE_LAT=700 TS_AXI_OUT=8 BAD_SEEDS=15,6 BAD_W=128 BAD_H=128 BAD_CASES=abortowed:0,abortowed:1,abortowed:5,long:2000 BAD_NEED_OWED=6 python tb/runner.py dec_host test_dec_host_bad
 # the two safeguards of K60-282: the address window for tile bytes (outside by its first or last page: refused; locked: moved by nobody, a soft reset included), and
 # ERR bit 12, a tile that needs more bytes than it has: exactly when the syntax model counts more than 14 bits of padding (seed 15 whole: 14; seed 2 less a byte: 14; seed 12's is the second engine's)
@@ -593,6 +610,19 @@ run dec_host_early_last   OK_NEED=refused:3,good:3,last:1,ready:1,spins:3 SIM_FA
 run dec_host_early_quit   OK_NEED=refused:4,good:1,damaged:1,short:1,reset:1 SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 EARLY_FRAMES=2 COCOTB_TEST_FILTER=early_start EARLY_IVF="$PWD/streams/inter/state_late_8bit.ivf" EARLY_CASES=damaged,short,reset python tb/runner.py dec_host test_dec_host_early
 run dec_host_early_owed   OK_NEED=refused:1,good:3,rows2:1,owed:1 SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 EARLY_FRAMES=2 COCOTB_TEST_FILTER=early_start EARLY_IVF="$PWD/streams/inter/state_late_8bit.ivf" EARLY_CASES=owed,plain python tb/runner.py dec_host test_dec_host_early
 run dec_host_early_clock SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 COCOTB_TEST_FILTER=start_clock python tb/runner.py dec_host test_dec_host_early   # START at every clock around the end of a picture row, a sideband row and a CDF save
+# The gate on the decoder's clock between two frames (K60-289, docs/chip-idle.md "Gate 1"). Every suite of dec_host runs with it; these have a second decoder on the
+# clock that never stops beside it (GATE_TWIN=1), every output compared in every clock. _gate, with the chip's hold of 64: register writes around the clock in which it shuts, resets while it is shut,
+# and planted faults. _gate_hold: clips and a host that pauses (tb/runner.py: a hold of 4, the fewest clocks that work). _gate_tile: tiles without a frame
+BENCH_CFG="REG_COPIES=1 TE=2 TPE=2 SB128=1 HW8=2 REF_RING=8 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3"
+run dec_host_gate      TS_PLUSARGS=+gate_hold=64 OK_NEED=gate_faults:4 $BENCH_CFG bash tools/gate_faults.sh "write +gate_drop=1" "reset +gate_drop=7" "late +gate_late" "hold +gate_hold=2"
+run dec_host_gate_up   OK_NEED=powerup_clocks:1 bash -c 'python tools/gate_powerup.py --out build/gate_up || exit 1; ! python tools/gate_powerup.py --out build/gate_up_fault --fault +gate_drop=7 > logs/gate-up-fault.txt && grep -q "^1 .*DIFFERENT" logs/gate-up-fault.txt || { echo "%Error: a gate that does not see the reset was not caught"; exit 1; }'   # power-up with random registers and the gate asleep: the reset reaches all of dec_top
+run dec_host_gate_hold GATE_NEED=10 GATE_TWIN=1 TS_PAUSE=300 REG_COPIES=1 TS_NEED=inter:8,obmc:35 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+# the chip's hold of 64 with a host that waits longer than that: the chip's register copies, and the card's form with caches and packed 10-bit references
+run dec_host_gate_64   GATE_NEED=10 GATE_TWIN=1 TS_PLUSARGS=+gate_hold=64 TS_PAUSE=300 REG_COPIES=1 TS_NEED=inter:8,obmc:35 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gate_64rc GATE_NEED=3 GATE_TWIN=1 TS_PLUSARGS=+gate_hold=64 TS_PAUSE=300 TS_NO_RST=1 TS_NEED=bd10:3,inter:2 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=2 TPE=2 REF_RING=16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf" TS_FRAMES=0,1,2 python tb/runner.py dec_host test_dec_host_inter
+# frames with segment ids and with filter-intra blocks: their stores are read one clock and used in the next (K60-292's cut 4)
+run dec_host_gate_seg  GATE_NEED=4 GATE_TWIN=1 TS_PAUSE=300 TS_NEED=seg_temporal:1,filter_intra:20 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TS_IVF="$PWD/streams/inter/seg_tall_8bit.ivf,$PWD/streams/inter/inter_warp_8bit.ivf" TS_FRAMES=0,1,2 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_gate_tile GATE_NEED=5 GATE_TWIN=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=6 BAD_W=128 BAD_H=64 BAD_CASES=noframe,flip:1 BAD_NEED_ERR=0x4 python tb/runner.py dec_host test_dec_host_bad
 run dec_host_rdberr    TS_NEED=inter:5 TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # failed reference reads in frames one behind the other, no soft reset: ERR bit 4 for each, and only for them (AV1-21)
 run features_unit       python3 tools/test_features.py     # the feature counts behind TS_NEED against another decoder's (K60-299)
 run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)

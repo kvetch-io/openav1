@@ -126,9 +126,40 @@ nobody reads: that row leaves a clock later, when the memory has the word. The v
 | 186, a bit in the upper half of a 4-sample segment | that half should be 0 | not compared | no: `lr_bstore` does not store it, `lr_stream` passes it on with `out_n4` = 1. Checked all the same |
 
 The bench now compares `busy` in every clock, runs bands that bring no line, has a picture of 2,100 to 4,096 samples in every 20th band at every rate, and compares the step and the first position with the model for 600 widths
-(the division takes 64 clocks, far beyond the solver's 8). The RTL passed all of it as it is. With the inputs held to what the plane gives (`tb/faults/sr_stream.v`): 171 caught, 17 harmless, 12 unseen, none visible.
-Luma's build (NL = 4, other faults, seed 2): 163 caught, 22 harmless, 15 unseen. Two of its faults would have changed a picture and were missed at first: they sit on the window's sample 21, which only a step near 1 (denominator 9)
-reads with a tap that is not 0. The first wide band is that case now. The unseen ones have not been proven harmless.
+(the division takes 64 clocks, far beyond the solver's 8). The RTL passed all of it as it is. Luma's first wide band is at denominator 9: two faults at the window's sample 21, read with a tap that is not 0 only by a step near 1, had been missed.
+
+**The 27 faults left "unseen", one by one** (12 of the 200 at NL = 2, seed 1; 15 of the 200 at NL = 4, luma's build, seed 2). Three are caught now, one of them a gap of the bench;
+15 are proven harmless by the solver; 7 are shown over every width; two (14 and 2) rest in part on reading. *Shown* is a solver's proof or every case tried with the fault in place; *from reading* is the code and nothing else.
+
+| faults (NL = 2) | faults (NL = 4) | verdict | reason |
+|---|---|---|---|
+| | 56 | **gap, caught now** | a sample of the window read only if a column starts at the window's sample 2 and its last tap is 14 samples on; there it changes the picture. Bench: `corner`, the smallest picture for each of the eight places |
+| 192, 23 | | caught now, the tool was at fault | they select two words of a one-hot multiplexer. The netlist's text let the first one win, which was the right one; gates give the OR of both. `fault_run.py` builds it as AND-OR now, for every block |
+| 72, 100 | 131, 138, 145 | shown, solver | a column number or `max_x` has no such bit: at most 512 columns, `max_x` below 4,096 |
+| | 55 | shown, solver | `dv_cnt` ends at 31 |
+| 60 | 66 | shown, solver | `sr_err`, `dv_num`: changed only after their last use |
+| 62, 105, 120 | 46 | shown, solver | `r_j`, `s_l`, `s_pos`: changed only in states that do not read them, and set again before one does |
+| | 143 | shown, solver | `r_b` is 0 already when it is set to 0 |
+| | 121 | shown, solver | the window's fourth column, which only 4-sample segments have; luma never does |
+| | 166 | shown, solver | a column's end does not look at `r3_v`; in luma a line is two beats, so `r4_v` is high whenever that would matter. No clock changes either |
+| 63, 137, 196 | 22, 51, 128, 190 | shown, all 37,552 pairs of widths | arithmetic of the step and the first position. The faulty netlist gives the model's values for every pair of plane widths of pictures 16 to 4,096 wide at every denominator. (That nothing else reads these registers is from reading) |
+| 14 | | order: from reading and tried; no clock-exact proof possible | the only one that moves clocks, below |
+| | 2 | half shown, half from reading | the first tap's clamp at `max_x`. Shown for all widths: no sample inside the picture has one of its first four taps beyond `max_x`. From reading: samples right of the picture are not used: `lr_stream` filters with the last one inside (`nv`), and what it leaves right of the picture in the frame memory `ref_fetch` replaces by the picture's edge |
+
+**Fault 14, a clock less a column.** The end of a column waits for `r4_v` high instead of low, which is the clock before. The lines and their order are the same (the bench, with holds, does not see it; the next column's lines cannot
+overtake, one enable moves the whole pipeline, and the taps are read before `r4`). What could depend on the clock is `fc_plane`: restoration copies the boundary lines out of `lr_bstore` without asking whether they are there. So it was tried in the
+chain, with the fault in every upscaler: `fc_plane_sr`, `fc_top_sr` and `fc_top_sr_odd` pass. **How much room there is**, with the boundary lines' upscaler held back at the end of every column: 16 clocks a column pass in all three, 48 stop
+`fc_plane_sr`, 96 all three, each time by `fc_plane`'s own check ("before it is written"). One clock is far inside that. It is measured on these suites' pictures, not proven for all.
+
+The bench also got bands whose input is slower than the output (85 % gaps): a fault in `w_hi` (52, NL = 4) that starts a column before its input is there had been caught or missed by the luck of the seed. The suite `sr_stream_widths`
+runs all pairs of widths. Now: NL = 2 173 caught, 23 harmless by the solver, 4 as above; NL = 4 164, 31 and 5.
+
+**How the solver got further.** From any state at all, a counter may stand where it never stands. `tb/faults/<block>.v` may now name signals inside the block (`// state:`), say what holds in every state (`inv`) and when a register is
+not read (`free_<register>`). `fault_run.py` proves `inv` first and stops if it does not hold; then a fault is harmless if two states that differ in free registers only stay so and give the same outputs. `sr_stream` is the first block with one.
+Tried against the faults the bench catches, all 337 of the two runs: the proof calls seven harmless, and all seven act only on the other segment size (the bench gives both builds both sizes, `fc_plane` gives luma's build only segments of 8 samples
+and a chroma plane's only 4). With the size left free it calls none of them harmless; with the bench held to the build's own size (154 and 160 caught) it calls none of the caught ones harmless. The bench keeps both sizes: held to one it misses 13 faults more.
+Should one of the seven be picked as a control, `fault_run.py` stops and blames the wrapper.
+The figures of the other blocks in this file are from before both changes; with AND-OR multiplexers a few of their missed faults may be caught.
 
 **A fault run that cannot start** ends with an error, but three (`cdf_save`, `cdf_gather`, `cdf_pick`) had not started since K60-277 and nobody had asked: yosys does not read a `$fatal` in a clocked
 block of their bench's top. `tools/fault_run.py --benches` starts every line of `blocks.txt` as far as fault 0; it is the nightly suite `fault_benches`, five minutes with four at a time.

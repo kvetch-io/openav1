@@ -469,26 +469,30 @@ async def start_clock(dut):
     gap = []                                                 # clocks behind a job's beginning at which fs_owed alone was up
 
     async def over():                                        # no stream runs here to end the frame a START has begun
-        d.u_dec.frame_busy.value = 0; d.u_dec.seq_active.value = 0
+        for u in TH.decoders(d):
+            u.frame_busy.value = 0; u.seq_active.value = 0
         await ClockCycles(d.clk, 4)
 
     async def job(kind, k):
         """One job; START's write begins k clocks behind its own beginning (None: no START). Its clocks, and was START taken."""
         await over()
+        await ax.write(HR.R_PERF_SEL, 0)                     # the decoder's clock runs: it must see what is put into its registers below (K60-289)
         for p in range(3):
             fl.fl_addr[p].value = PIC + 0x10_0000 * p; fl.fl_y[p].value = 0
         d.fs_mv_cur.value = MV; d.fs_seg_cur.value = SEG
         g.clear(); n = len(host.starts)
         if kind == "row":
             fl.fq_w.value = (int(fl.fq_r.value) + 1) % 16
-            d.u_dec.flushed_cnt.value = 0; d.u_dec.rel_next.value = 1   # the sequencer has released row 0 and none has left: each job sends row 0
+            for u in TH.decoders(d):
+                u.flushed_cnt.value = 0; u.rel_next.value = 1   # the sequencer has released row 0 and none has left: each job sends row 0
         elif kind == "side":
             d.fs_row.value = 0; d.fs_pend.value = 1
         elif kind == "two":                                  # both row buffers of the sideband's writer full: it hands them over itself
-            w = d.u_dec.g_fsw.u_fsw
-            w.dma_buf.value = 0
-            for b in range(2):
-                w.pend_row[b].value = 0; w.pend[b].value = 1
+            for u in TH.decoders(d):
+                w = u.g_fsw.u_fsw
+                w.dma_buf.value = 0
+                for b in range(2):
+                    w.pend_row[b].value = 0; w.pend[b].value = 1
         else:
             d.sv_pend.value = 1; d.sv_done_s.value = 0
         t0 = host.now()

@@ -32,9 +32,11 @@ set_dont_use $::env(RP_DONT_USE)
 set_max_fanout 16 [current_design]
 # Wire resistance and capacitance per micron of each layer: OpenROAD-flow-scripts' nangate45 setRC.tcl (master,
 # read 2026-12-06; there in kOhm and fF, here in the command units kOhm and pF). Without it OpenROAD derives them
-# from the technology LEF, which gives metal3 0.052 fF/um against 0.104 here: half the wire load.
-foreach {layer r c} {metal1 5.4286e-03 7.41819e-02  metal2 3.57167e-03 8.33611e-02  metal3 3.57147e-03 1.03981e-01
-                     metal4 1.50001e-03 1.19150e-01  metal5 1.50000e-03 1.09256e-01  metal6 1.50000e-03 1.14168e-01
+# from the technology LEF, which gives metal3 0.052 fF/um: far too little. The capacitance of metal2 to metal6 is measured (K60-297: itx2d's
+# routed and extracted wires, 125,120 nets over 5 um; docs/chip-layout-itx.md); setRC.tcl's is 1.22 times too small there. Metal7 up: setRC.tcl's, not measured.
+# Placed runs before 2026-12-30 used the smaller ones: do not compare their clocks with later ones.
+foreach {layer r c} {metal1 5.4286e-03 7.41819e-02  metal2 3.57167e-03 1.03000e-01  metal3 3.57147e-03 1.29000e-01
+                     metal4 1.50001e-03 1.50000e-01  metal5 1.50000e-03 1.28000e-01  metal6 1.50000e-03 1.23000e-01
                      metal7 1.87501e-04 1.17491e-01  metal8 1.87501e-04 9.45346e-02  metal9 3.74996e-05 1.06091e-01
                      metal10 3.75000e-05 7.37095e-01} {
     set_layer_rc -layer $layer -resistance $r -capacitance [expr {$c * 1e-3}]
