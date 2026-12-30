@@ -5,7 +5,8 @@ logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corne
 
 **State.** `mf_project` (one memory, 9,408 cells) is finished with no violation. `itx2d` (48 memories, 282,000 cells) is placed and has its clock tree within timing; its wires are the open question.
 
-Its overflow in global routing fell from 334,048 to 5,361 track pieces by the arrangement alone, at the same area. **It has not been through detailed routing, and its timing with those wires is not met** (setup -1.044 ns, 1,120 violations; 0.066 ns and none before routing).
+In global routing the arrangement cut the wires over the tracks from 125,044 to 52,918 at the same area and settings (first solution, 30 / 20 % kept back); 20 rounds of the router's repair
+leave 5,361. The plan's arrangement was not taken through those rounds to the end, so there is no such figure for it. **It has not been through detailed routing, and its timing with those wires is not met** (setup -1.044 ns, 1,120 violations; 0.066 ns and none before routing).
 
 ## The chain
 
