@@ -132,17 +132,31 @@ needs 2.31 with the decoder's parameters (537943f) and is not changed here. The 
 
 - **Soft reset:** as in AV1-21 (`rtl/pic_flush.sv`, head). New: the beat on the channel carries its strobes, so the plane registers may change
   as soon as the reset is given.
-- **A row is done** when the last burst's answer is in. The next row starts without waiting for it; two rows at most are open.
+- **A row is done** when the last burst's answer is in. The next row starts without waiting for it; two rows at most are open (seven strips).
 - **An error answer** sets `dma_err` until the next frame start. The row is still written and counted.
 
-## Strips later
+## Strips (`STRIP`, K60-266)
 
-A strip of superblock columns is another first pair, count and address in the walker's entries. Packed pictures also need samples skipped
-in a line's first pair, since a beat begins at a multiple of 51. Neither is built. See `docs/column-flush.md`.
+With `STRIP` = N the picture leaves in strips of N luma columns, from left to right, each with all its planes. 0 is the walk by whole rows, for builds that keep whole pictures. Why: the ring behind the
+filters is then 11 slots of 128 columns (docs/column-chain.md, section 10), and a strip leaves while its band is still being filtered.
+
+- **A strip is part of a band of the filter chain**, not of a superblock row: the lines from 19 (chroma 15) above the row to 19 (15) above its end; the first band from line 0, the last to the picture's end.
+- The flush names slot and line of the ring with every read, and says how many slots it has read for the last time (`free`). In a last band higher than a slot 128 columns have two slots and a strip is half as wide.
+- Up to seven strips are open at a time, their answers owed.
+
+- **No beat is cut.** In every plane a strip ends behind its last beat that lies whole in the strip's samples; the last strip takes what is left. 8- and 16-bit beats end with
+  the strip. A packed beat holds 51 samples: at 512 columns a strip has 10 luma and 5 chroma beats a line, and 2 samples more stay behind at every edge (16 at the last edge of a
+  4096-wide picture). At 256 it has 5 luma beats and 2 or 3 chroma beats, and up to 50 samples stay.
+- So **every byte is written once**, and a strip reads nothing right of its edge.
+- A packed strip begins inside a pair. The packer drops the samples of that pair which the strip before has written: the shifter that puts a pair behind the samples held starts
+  seven samples lower, and one 2:1 choice sets its amount. No second shifter.
+- A strip costs 6 clocks in the walker, hidden by its queues, and at most one pair a line in the reader.
+- `done` still counts superblock rows of the **picture**: row r is in DRAM when the last strip of band r + 1 is answered, the last row with its own band. So the first band brings no `done`, the last one two. `busy`, `pending`, `done` and the soft reset mean what they meant.
 
 ## Tests
 
 - `tb/test_pic_flush.py`: every byte of random pictures, six memories, refused reads, error answers, soft resets at any clock.
-  Suites `pic_flush_unit` and `pic_flush_8bit`.
+  Suites `pic_flush_unit` and `pic_flush_8bit`. With `PF_STRIP`: every width of a last strip in every format, every edge up to 4096, and every read in its order.
+- `bin/strip_faults.sh`: six planted faults (`+pf_fault=1..4`, `+cd_fault=4` and `5`), each found by its check.
 - `dec_host_quit`: a reset at every clock, now on this module's parts. `dec_host_picberr`: a picture write answered with an error, seen in ERR bit 7.
 - `dec_host_flushslow` and `dec_host_flushslow_pk10`: DRAM that is slow to take writes, and `fb2` refusing reads; the suite fails if either did not really happen.

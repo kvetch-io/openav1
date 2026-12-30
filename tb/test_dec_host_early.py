@@ -9,7 +9,7 @@ EARLY_IVF=clip, EARLY_CASES=case[,case..]: the clip's frames in turn, from the f
   plain      no early start
   owed       as rows:2, and the memory still owes reads of the tile's bytes (it has 2,000 too many): refused for the rows; once those
              are written it is taken, the reads still owed, and they do no harm (rtl/tile_fetch.sv throws them away)
-  rows:n     with n superblock rows of the picture not yet in DRAM (their writes are stopped); from 4 on the filters still run
+  rows:n     with n superblock rows of the picture not yet in DRAM (their writes are stopped); from 4 on the start comes at once: the filters still run if the ring is too short for what is left (FB2_SLOTS)
   last       with the answer to the picture's last burst alone owed
   side       with the picture written and the frame-state sideband not, a CDF save asked for behind it
   spin       START again and again from the last tile on, until one is taken; slow picture writes
@@ -482,9 +482,7 @@ async def start_clock(dut):
         d.fs_mv_cur.value = MV; d.fs_seg_cur.value = SEG
         g.clear(); n = len(host.starts)
         if kind == "row":
-            fl.fq_w.value = (int(fl.fq_r.value) + 1) % 16
-            for u in TH.decoders(d):
-                u.flushed_cnt.value = 0; u.rel_next.value = 1   # the sequencer has released row 0 and none has left: each job sends row 0
+            TH.flush_job(d, size[0][0])
         elif kind == "side":
             d.fs_row.value = 0; d.fs_pend.value = 1
         elif kind == "two":                                  # both row buffers of the sideband's writer full: it hands them over itself

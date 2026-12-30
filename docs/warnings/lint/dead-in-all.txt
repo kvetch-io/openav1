@@ -1,2 +1,2 @@
-rtl/dec_top.sv:46: Signal is not used: 'reg_bus'
+rtl/dec_top.sv:48: Signal is not used: 'reg_bus'
 rtl/ref_fetch.sv:114: Signal is not used: 'm_axi_rlast'

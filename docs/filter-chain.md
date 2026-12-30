@@ -11,7 +11,7 @@ reconstruction -> fc_rstore (the row store: 4 superblock rows of 64 lines or 2 o
                     -> fc_top: one fc_plane for each of Y, U, V
                          deblocking (lf_feed, lf_stream) -> CDEF (cdef_stream) -> super-resolution (sr_stream)
                          -> loop restoration (lr_stream; stripe borders in lr_bconv, sr_stream, lr_bstore)
-                    -> fb2 (pic_ring: ring of 3 superblock rows, one port a memory) -> flush to DRAM
+                    -> fb2 (pic_ring: ring of 11 slots of 128 columns, one port a memory) -> flush to DRAM
 ```
 
 - `dec_top.sv` starts the chain for a superblock row when every tile column has reconstructed it. The next row need not

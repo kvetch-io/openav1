@@ -163,9 +163,7 @@ async def quit_anywhere(dut):
         dut.fs_mv_cur.value = 0x4000_0000 * (b + 1) + 0xFC0; dut.fs_seg_cur.value = 0x4100_0000 * (b + 1) + 0xFC0
         fl.err.value = 0; dut.fs_err.value = 0
         if job.startswith("row"):
-            fl.fq_w.value = (int(fl.fq_r.value) + 1) % (1 << len(fl.fq_r))
-            for u in TH.decoders(dut):
-                u.flushed_cnt.value = 0; u.rel_next.value = 1   # the sequencer's counts: row 0 released, not flushed (dec_top checks the flush against them)
+            TH.flush_job(dut, WH[0][0])
         elif job == "side":
             dut.fs_row.value = 0; dut.fs_pend.value = 1
         else:

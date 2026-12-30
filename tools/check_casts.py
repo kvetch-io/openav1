@@ -7,8 +7,7 @@ the language says; Verilator, Icarus and slang agree against it. The RTL is writ
 Read from the text, so it is a net with holes: a narrow cast in a wider sum without a cast around it is not seen. What it misses shows up as DIFFERENT in tools/chip_equal.
 Usage: tools/check_casts.py rtl/*.sv | --test     (exit 1 if anything is reported, 2 without a file or with one that is not there)"""
 import os,re,sys
-WAIVED={('warp_setup.sv','inner'):(4,"the shear's al, be, ga, de are 16-bit values rounded to a multiple of 64: -(-2^17), the one that would wrap, cannot occur"),
-        ('pic_flush.sv','inner'):(1,'to be written as {nq_w - nq_r} once K60-266 D, which changes the file, is merged')}
+WAIVED={('warp_setup.sv','inner'):(4,"the shear's al, be, ga, de are 16-bit values rounded to a multiple of 64: -(-2^17), the one that would wrap, cannot occur")}
 W=r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"            # brackets, three deep
 def width(w,P):
     try: return int(eval(w,{},P))
