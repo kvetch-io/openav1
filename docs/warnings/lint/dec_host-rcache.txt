@@ -81,14 +81,14 @@
 %Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:159:63: Instance pin connected by name with empty reference: 'out_col'
   159 |         .out_valid(co_valid), .out_line(co_line), .out_n4(), .out_col(), .out_y(co_y));
       |                                                               ^~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:196:92: Instance pin connected by name with empty reference: 'out_last'
-  196 |         .out_valid(su_valid), .out_ready(su_ready), .out_line(su_line), .out_tag(su_tag), .out_last());
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:198:92: Instance pin connected by name with empty reference: 'out_last'
+  198 |         .out_valid(su_valid), .out_ready(su_ready), .out_line(su_line), .out_tag(su_tag), .out_last());
       |                                                                                            ^~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:201:41: Instance pin connected by name with empty reference: 'n_seg_out'
-  201 |         .band_start, .n_seg_in(n_seg), .n_seg_out(), .busy(sb_busy),
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:203:41: Instance pin connected by name with empty reference: 'n_seg_out'
+  203 |         .band_start, .n_seg_in(n_seg), .n_seg_out(), .busy(sb_busy),
       |                                         ^~~~~~~~~
-%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:210:10: Instance pin connected by name with empty reference: 'lrr_plane'
-  210 |         .lrr_plane(), .lrr_re, .lrr_row, .lrr_col, .lrr_rec, .bl_re, .bl_k, .bl_col, .bl_rd,
+%Warning-PINCONNECTEMPTY: rtl/fc_plane.sv:212:10: Instance pin connected by name with empty reference: 'lrr_plane'
+  212 |         .lrr_plane(), .lrr_re, .lrr_row, .lrr_col, .lrr_rec, .bl_re, .bl_k, .bl_col, .bl_rd,
       |          ^~~~~~~~~
 %Warning-PINCONNECTEMPTY: rtl/fc_top.sv:90:86: Instance pin connected by name with empty reference: 'busy'
    90 |             .first_band_i(first_band), .last_band_i(last_band), .lim_all, .lim_col, .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
@@ -2164,5 +2164,5 @@
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
-- Verilator: Built from 116.548 MB sources in 104 modules, into 69.073 MB in 61 C++ files needing 0.000 MB
-- Verilator: Walltime 17.696 s (elab=1.584, cvt=14.426, bld=0.000); cpu 17.694 s on 1 threads; allocated 558.285 MB
+- Verilator: Built from 116.552 MB sources in 104 modules, into 69.073 MB in 61 C++ files needing 0.000 MB
+- Verilator: Walltime 17.591 s (elab=1.508, cvt=14.327, bld=0.000); cpu 17.590 s on 1 threads; allocated 558.055 MB
