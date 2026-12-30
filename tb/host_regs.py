@@ -682,6 +682,14 @@ def plane_size(hdr, plane, visible=True):
     return (hdr.MiCols * 4) >> sx, (hdr.MiRows * 4) >> sy
 
 
+def put_ctrl(dut, v):
+    """CTRL set by a bench without the bus, in the clock that has just begun. Bit 0 stands in dec_top's reset registers in the same clocks (rtl/rst_ff.sv,
+    one for each tile engine and one for the rest), so they are set with it."""
+    dut.ctrl.value = v
+    for i in range(len(dut.rst_e)):
+        dut.g_rst[i].u_ff.r.value = v & CTRL_RST
+
+
 async def soft_reset(ax):
     """The soft reset for a bench, on a tb/axil.py master, given as HostDecoder.reset gives it. Counts the clocks it lasts and returns them: under
     RST_CLOCKS is an error."""

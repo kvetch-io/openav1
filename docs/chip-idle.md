@@ -243,7 +243,7 @@ The simpler form costs 4.2 and 5.2 mW, and all of `dec_top` has one clock. This 
 
 | reason to stay awake | signal in `dec_host` | from, to |
 |---|---|---|
-| reset | `rst` = `!aresetn` or CTRL bit 0. The only one that goes straight into the enable | every flip-flop has a synchronous reset. A soft reset comes by a register write, so `write` has opened the gate already; `aresetn` has no such herald |
+| reset | `rst` = `!aresetn` or CTRL bit 0. The only one that goes straight into the enable. `dec_top` has it from registers, `aresetn` one clock later (`rst_e`, K60-304): the clock in which only they are still up is covered, since the gate shuts at the earliest one clock after `rst` fell (checked in `dec_host`) | every flip-flop has a synchronous reset. A soft reset comes by a register write, so `write` has opened the gate already; `aresetn` has no such herald |
 | write | `aw_v`, or `reg_bus_src` not idle | from the address at the door until four clocks after the write was taken. A start's pulse and the first clock of what it starts lie inside. `w_v` is not needed: nothing is taken without `aw_v`. A CDF row between DEF_DATA and the engines, either way (`hs_busy`), is over in time: a reason of its own was built, nothing failed without it even with a hold of 1, so it was taken out. A check stops the simulation if a row is on its way while the gate is shut |
 | frame | `frame_busy` | from the frame start to the last row's release |
 | flush | `dma_pend` | from a row's release to its last B answer: the picture ring's reads |
@@ -328,6 +328,8 @@ So 9 clocks of `rst` are enough at power-up; that is a property of the decoder, 
 | registers that take longer than with the gate held open | 0 | 0 |
 | registers that only a longer reset (64 clocks) would clear | 0 | 0 |
 | planted: the gate held shut during the reset | caught: none of the 51 behind the gate is put right | caught: none of the 39 |
+
+These figures are from before `dec_top` had reset registers of its own (K60-304). `aresetn` now reaches it one clock later, so its column should read one clock more (12 of 16; expected, to be measured on the next chip netlist). The tool then also wants one reset register for each engine and one for the rest in the netlist, and holds each at 0 in turn: that must be caught.
 
 `ws_ph` and `fmode_s` hold data and are the same without the gate; the chip's flow now keeps the RTL's code for them (K60-293), so a run of today re-codes 40 and keeps 16 (seen in `fsm.tsv` on this branch). Any other one-hot register that is not put right fails the tool. So does a re-coded register that the log or the flow's `fsm.tsv` names and the tool does not read or find.
 Without the gate the flow of 928c6df re-codes 57 registers (`docs/chip-state-codes.md`). The one that is not here is `mf_project`'s `as`: the gate reads it through a new output, `busy`, and yosys then keeps its binary code ("users of register don't seem to benefit from recoding"). Its four bits are right after the first edge too, and stay unknown with the gate held shut. It needs 29 GB and 11 minutes, once for every decoder run.

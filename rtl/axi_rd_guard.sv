@@ -2,7 +2,8 @@
 // the fetch engines at once, but the bus is not reset with them: an address on offer must stay until it is taken, and every
 // burst taken is still answered. The engines would withdraw the address and take the late beats for their next frame's.
 // This holds the offer, throws the owed beats away, and lets the engines' next address through only when nothing is owed.
-// Outside a reset it is wires. One ID, answers in order. e_rready: the engines take the beat (1 for those that take every
+// Under aresetn it is cut off as well, from the first clock edge on, without an offer: the engines get that reset a clock later than this module
+// (dec_host rst_e), and at power-up their registers are not known before. Outside a reset it is wires. One ID, answers in order. e_rready: the engines take the beat (1 for those that take every
 // one; the reference cache lets a missed line's beat wait while it delivers hits, K60-281); owed beats are taken at once.
 module axi_rd_guard #(
     parameter int LN = 7                       // bursts that may be owed: fewer than 1 << LN
@@ -38,7 +39,7 @@ module axi_rd_guard #(
     assign e_rvalid  = m_rvalid && !drain;
     assign m_rready  = e_rready || drain;
     always_ff @(posedge clk) begin
-        if (!aresetn) begin drain <= 1'b0; held <= 1'b0; owed <= '0; h_addr <= '0; h_len <= '0; end
+        if (!aresetn) begin drain <= 1'b1; held <= 1'b0; owed <= '0; h_addr <= '0; h_len <= '0; end
         else begin
             owed  <= owed + LN'(m_arvalid && m_arready) - LN'(m_rvalid && m_rready && m_rlast);
             drain <= quit || (drain && (held || owed != '0));

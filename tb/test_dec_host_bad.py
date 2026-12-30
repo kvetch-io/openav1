@@ -228,7 +228,7 @@ class Host:
             await Timer(1, "ns")                                                 # the state of the clock that begins: the reset is set in it
             if int(rc.o_end.value) if AT_END else int(rc.w_v.value) and int(rc.lst.value) == 2:     # L_RUN
                 if self.nload == at:
-                    self.dut.ctrl.value = int(self.dut.ctrl.value) | HR.CTRL_RST
+                    HR.put_ctrl(self.dut, int(self.dut.ctrl.value) | HR.CTRL_RST)
                     self.quit_now = True
                     return
                 self.nload += 1
@@ -254,14 +254,14 @@ class Host:
                 n -= 1
                 if n == 0:
                     break
-        self.dut.ctrl.value = 1; self.quit_now = True
+        HR.put_ctrl(self.dut, 1); self.quit_now = True
         await Timer(1, "ns")                                 # what the next clock edge finds: the reset with the last read
         if int(ff.rst.value) and int(ff.act.value) and int(ff.req_end.value):
             two = int(ff.q_nr.value) > 0
             self.resets_in_copy += 1; self.reads_a_row[two] += 1
             self.dut._log.info(f"clock {self.now()}: reset on the last read of a block copy, row {int(ff.r.value)}, {1 + two} reads a row or more")
         while self.quit_now:
-            self.dut.ctrl.value = 1
+            HR.put_ctrl(self.dut, 1)
             await FallingEdge(clk)
 
     async def seq(self, s):

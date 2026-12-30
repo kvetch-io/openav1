@@ -264,6 +264,11 @@ module dec_host
     logic [31:0] ih_w [64];
     logic        rst;                                        // decoder reset
     assign rst = !aresetn || ctrl[0];
+    // dec_top is large: its reset comes from registers, one for each tile engine and one ([TE]) for the rest, each near its part (K60-304). CTRL bit 0
+    // is up there in the same clocks as here (they take its next value), aresetn one clock later, at both ends: as many clocks as it was low.
+    // The clock in which this module has aresetn already and dec_top has not: axi_rd_guard keeps dec_top's offers from the bus. The clock in which
+    // this module is out of reset and dec_top is not: no write can have arrived yet, so nothing starts (both checked below)
+    logic [TE:0] rst_e;
     // the read ports stand between two resets: the engines' side of each (axi_rd_guard.sv)
     logic [39:0] ls_araddr; logic [7:0] ls_arlen; logic ls_arvalid, ls_arready, ls_rvalid;
     logic [39:0] rf_araddr; logic [7:0] rf_arlen; logic rf_arvalid, rf_arready, rf_rvalid;
@@ -481,8 +486,8 @@ module dec_host
 `else
     logic unused_shut; assign unused_shut = &{1'b0, dec_shut};
 `endif
-    dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .FB2_SLOTS(FB2_SLOTS), .FL_STRIP(FL_STRIP), .SB128(SB128), .SB_HOLD(SB_HOLD), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .REG_COPIES(REG_COPIES), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH), .XRQ_DEPTH(XRQ_DEPTH)) u_dec (
-        .clk(dclk), .rst, .reg_bus, .hdr(hdr_p), .ihdr(ihdr_p), .rh(CP ? '0 : rh), .lh(CP ? '0 : lh), .ch(CP ? '0 : ch),
+    dec_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .FB2_SLOTS(FB2_SLOTS), .FL_STRIP(FL_STRIP), .SB128(SB128), .SB_HOLD(SB_HOLD), .TE(TE), .RST_E(1), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2), .REG_COPIES(REG_COPIES), .CQ_DEPTH(CQ_DEPTH), .EVQ_DEPTH(EVQ_DEPTH), .BRQ_DEPTH(BRQ_DEPTH), .XRQ_DEPTH(XRQ_DEPTH)) u_dec (
+        .clk(dclk), .rst(rst_e[TE]), .rst_e(rst_e[TE-1:0]), .reg_bus, .hdr(hdr_p), .ihdr(ihdr_p), .rh(CP ? '0 : rh), .lh(CP ? '0 : lh), .ch(CP ? '0 : ch),
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_grp, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_grp(sv_busy ? sv_rb_grp : def_grp), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
         .ld_start(start[6]), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err, .pj_busy,
@@ -784,6 +789,28 @@ module dec_host
         .start(go_tile), .lane_en((NL > 1 && eng_mask_r != '0) ? eng_mask_r : NL'(1)), .row_done, .win_on, .win_lo, .win_hi, .reg_ok(tr_ok), .owed(tr_owed), .err_reg(tr_err), .err_rd(tr_berr),
         .in_data, .in_valid, .in_ready, .in_eos, .araddr(tb_araddr), .arlen(tb_arlen), .arvalid(tb_arvalid), .arready(tb_arready),
         .rdata(m_axi_rdata), .rresp(m_axi_rresp), .rlast(m_axi_rlast), .rvalid(tb_rvalid));
+    logic rst_d;                                             // `rst` of the next clock, but for aresetn, which is this clock's
+    assign rst_d = !aresetn || ((do_write && wi == 10'h002 && w_s[0]) ? w_d[0] : ctrl[0]);
+    for (genvar i = 0; i <= TE; i++) begin : g_rst
+        rst_ff #(.ID(i)) u_ff (.clk, .d(rst_d), .q(rst_e[i]));
+    end
+`ifndef SYNTHESIS
+    // +rst_nochk: without the first check, so that a planted +rst_lost has to be found by what it does
+    logic rst_nochk, arst_q, arst_v; int rst_lost;
+    initial begin
+        rst_nochk = $test$plusargs("rst_nochk") != 0; arst_v = 1'b0;
+        if ($value$plusargs("rst_lost=%d", rst_lost) && (rst_lost < 1 || rst_lost > TE + 1)) $fatal(1, "dec_host: +rst_lost=%0d, there are %0d reset registers", rst_lost, TE + 1);
+    end
+    always @(posedge clk) begin
+        arst_q <= aresetn; arst_v <= 1'b1;
+        if (arst_v && !rst_nochk && rst_e != {(TE + 1){!arst_q || ctrl[0]}}) $fatal(1, "dec_host: dec_top's resets are %b, aresetn was %b, CTRL bit 0 is %b", rst_e, arst_q, ctrl[0]);
+        if (arst_v && arst_q && (|rst_e) && !rst) $fatal(1, "dec_host: dec_top is in reset and nobody asks for it");
+        if (arst_v && !arst_q && aresetn && (do_write || start != '0 || tile_busy || frame_busy || m_axi_arvalid || m_rf_axi_arvalid || m_rf2_axi_arvalid))
+            $fatal(1, "dec_host: something has started in the clock in which only dec_top is still in reset");
+        if (arst_v && !arst_q && (m_axi_arvalid || m_rf_axi_arvalid || m_rf2_axi_arvalid)) $fatal(1, "dec_host: an address on offer after a clock with aresetn low");
+        if (arst_v && (|rst_e) && !rst && dec_shut) $fatal(1, "dec_host: dec_top's clock stands still in its reset");
+    end
+`endif
     function automatic logic [31:0] strb(input logic [31:0] old, input logic [31:0] nw, input logic [3:0] s);
         logic [31:0] r;
         for (int b = 0; b < 4; b++) r[8*b +: 8] = s[b] ? nw[8*b +: 8] : old[8*b +: 8];

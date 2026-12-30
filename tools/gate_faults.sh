@@ -9,7 +9,7 @@ grep -E "^ *[0-9.]+ns.*OK: |^\[idle_gate\]|^\[gate_twin\]" "$L.txt"
 for f in "$@"; do
   k=${f%% *}; args=${f#* }
   if TS_RUN_ONLY=1 GATE_TWIN=1 TS_PLUSARGS="$args ${TS_PLUSARGS:-}" python tb/runner.py dec_host "$B" > "$L-$k.txt" 2>&1; then echo "%Error: fault $k ($args) was not caught"; exit 1; fi
-  w=$(grep -m1 -oE "gate_twin: t=.*|dec_host: .*(stands still|not what dec_host has).*" "$L-$k.txt") || { tail -20 "$L-$k.txt"; echo "%Error: fault $k ($args) ended the run, but not by the twin or a check"; exit 1; }
+  w=$(grep -m1 -oE "gate_twin: t=.*|dec_host: .*(stands still|not what dec_host has|dec_top's resets are).*" "$L-$k.txt") || { tail -20 "$L-$k.txt"; echo "%Error: fault $k ($args) ended the run, but not by the twin or a check"; exit 1; }
   echo "$k: ${w:0:200}"; n=$((n + 1))
 done
 echo "OK: {'gate_faults': $n}"
