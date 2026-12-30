@@ -165,7 +165,8 @@ register (the soft reset): the same for the decoder, but not for the engines tha
 on-chip memories, keep their power-up values until the decoder first writes them. Each must be written before it is read. That is tested, not proven:
 suites `dec_host_poweron_8` and `_10` decode from random registers and memories, with the RTL's own checks on from the end of the reset,
 and `dec_host_warm` resets the decoder in the middle of a frame and decodes again from the start (`dec_host_warm_mf`: in the middle of the
-motion-field projection, which runs before the frame starts). They found BUG-103: `p_valid` in
+motion-field projection, which runs before the frame starts; `_pf` and `_sr`: with the in-loop filters, super-resolution, a palette, three tile engines and
+the second reference port at work). They found BUG-103: `p_valid` in
 `rtl/recon_top.sv`, "a run of samples is on its way through the residual add", had no reset, and could spoil the first picture after a reset.
 
 ## Host values with a limit

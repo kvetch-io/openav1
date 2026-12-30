@@ -236,7 +236,9 @@ wires. The host has nothing to wait for: a load or a frame started at once waits
 
 Tests: `tb/test_axi_rd_guard.py` (4,000 resets, some while the one before still drains) and `load_after_load` in
 `dec_host_quit` (loads given up with bursts in flight, then one whose every row must be its own). `dec_host`'s check that an
-AXI offer stands until it is taken has no exception for a soft reset any more, on all seven channels.
+AXI offer stands until it is taken has no exception for a soft reset any more, on all seven channels. The `dec_host_warm` suites watch each read port in the whole
+decoder at every soft reset until its guard lets go (K60-303): the offer stays as it is, no other address goes out, the engines get no beat, every old burst is answered.
+`dec_host_warm_mf` resets with an address on offer and not taken on each of the three; the longest stood 388 clocks before the memory took it.
 
 **The tiles' bytes come through one of these ports (K60-121).** STATUS bit 5, "tile reads owed", is up while the memory still answers reads of them. The host
 may write their buffer again when the tile row is done and the bit is 0; after a soft reset it waits for the bit alone (`HostDecoder.reset`). After a reset it
