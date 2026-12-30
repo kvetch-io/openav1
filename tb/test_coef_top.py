@@ -97,8 +97,8 @@ def id_to_addr(dec):
     return m
 
 
-def gen_tile(rng, nblocks, bad=False):
-    """bad: behind the blocks one more that breaks the rule of 6.10.34 (20 Golomb length bits, none of them 1)"""
+def gen_tile(rng, nblocks, bad=False, small=False):
+    """small: transforms of 64 coefficients at most. bad: behind the blocks one more that breaks the rule of 6.10.34 (20 Golomb length bits, none of them 1)"""
     fmt = rng.choice(["420", "444", "mono", "422"])
     bd = rng.choice([8, 10, 10])
     if fmt == "422":
@@ -135,6 +135,8 @@ def gen_tile(rng, nblocks, bad=False):
         dec.Lossless = th.LosslessArray[dec.segment_id]
         while True:
             txSz = rng.choice([rng.randrange(19)] * 4 + [tm.TX_32X32])
+            if small and T.Tx_Width[txSz] * T.Tx_Height[txSz] > 64:
+                continue
             if one_d and max(T.Tx_Width[txSz], T.Tx_Height[txSz]) > 16:
                 continue
             if dec.Lossless:
@@ -234,7 +236,8 @@ async def monitor_syms(dut, log):
 
 async def store_consumer(dut, ctl, rng):
     """Reconstruction's side of the coefficient store: pops whenever it likes (never from an empty store), every
-    clock for a while, at random, or not at all (until a block has waited for room a few clocks, or 20000 clocks),
+    clock for a while, at random, not at all (until a block has waited for room a few clocks, or 20000 clocks), or only
+    while a block waits, so that every block starts with the store as full as it may be (cq_room's border, K60-292). One tile fills it with small blocks,
     and keeps the entries in pop order (ctl["got"]).
     Counts the pops that fall in the clock of a push and the pushes into the last free block's worth."""
     c = dut.u_coef
@@ -246,18 +249,20 @@ async def store_consumer(dut, ctl, rng):
         if popping:
             d = int(dut.cq_data.value)
             ctl["got"].append((d >> 21, to_signed(d & 0x1FFFFF, 21)))
-        cnt = int(c.cq_count.value)
+        ctl["held_before"] = ctl["held"]; ctl["held"] = cnt = int(c.cq_count.value)
         we = int(c.cq_we.value)
         ctl["max_count"] = max(ctl["max_count"], cnt)
         ctl["pushes"] += we
         await Timer(1, "ns")
         if left == 0:
-            mode = rng.choice([0, 0, 1, 2])
-            left = rng.randrange(1, 400) if mode != 2 else 20000
+            mode = rng.choice([0, 0, 1, 2, 3, 3])
+            left = rng.randrange(1, 400) if mode < 2 else 20000
+        if ctl["full"]:
+            mode, left = 3, 1
         if mode == 2 and (ctl["waiting"] or ctl["drain"]):
             left = min(left, 30)
         left -= 1
-        popping = cnt > 0 and (mode == 0 or (mode == 1 and rng.random() < 0.5))
+        popping = cnt > 0 and (mode == 0 or (mode == 1 and rng.random() < 0.5) or (mode == 3 and (ctl["waiting"] or ctl["drain"])))
         dut.cq_pop.value = 1 if popping else 0
         if popping and we:
             ctl["pop_beside_push"] += 1
@@ -342,8 +347,8 @@ async def coef_vs_model(dut):
     cases = dict(base_behind_range=0, base_behind_range_nb=0, base_behind_4th=0, behind_last_coef=0, visits_in_a_row=0, bit_behind_bit=0, bit_from_idle=0, bit_waits=0)
     counter = None
     seen = set()                                           # (transform size, class) of the blocks with coefficients
-    stats = dict(blocks=0, all_zero=0, txtype=0, coefs=0, syms=0)
-    cq = dict(got=[], pushes=0, pop_beside_push=0, max_count=0, room_waits=0, checked=0, waiting=False, drain=False)
+    stats = dict(room_near_full=0, blocks=0, all_zero=0, txtype=0, coefs=0, syms=0)
+    cq = dict(got=[], pushes=0, pop_beside_push=0, max_count=0, room_waits=0, checked=0, waiting=False, drain=False, held=0, held_before=0, full=False)
     owed = []                                              # blocks whose entries are not all popped yet: (tag, nnz, block)
     taken = 0                                              # entries of cq["got"] already compared
 
@@ -360,7 +365,8 @@ async def coef_vs_model(dut):
             assert err is None, f"{tag_}: coefficient store: {err}"
             cq["checked"] += n_
     for t in range(trials):
-        th, rec, idmap, blocks, data = gen_tile(rng, nblocks, t == trials - 1)
+        cq["full"] = trials > 8 and t == 5                  # small blocks, nothing popped until one waits: the store is full to the last entries
+        th, rec, idmap, blocks, data = gen_tile(random.Random(292) if cq["full"] else rng, 5 * nblocks if cq["full"] else nblocks, t == trials - 1, cq["full"])
         stats["syms"] += len(rec.events)
         # defaults for this frame's base_q_idx
         for i, row in enumerate(M.default_rows(th.base_q_idx)):
@@ -438,7 +444,12 @@ async def coef_vs_model(dut):
             dut.dcs_ctx.value = b["dcs_ctx"]
             waited = 0
             cq["waiting"] = True
-            while not int(dut.cq_room.value):              # as the block level does (blk_syntax S_TX_B)
+            need = min(32, T.Tx_Width[b["txSz"]]) * min(32, T.Tx_Height[b["txSz"]])
+            while True:                                    # as the block level does (blk_syntax S_TX_B)
+                free = (1 << (len(dut.u_coef.cq_count) - 1)) - cq["held_before"]                # cq_room is a clock late
+                assert int(dut.cq_room.value) == (free >= need), f"{tag}: cq_room {int(dut.cq_room.value)} with {free} entries free for {need}"
+                stats["room_near_full"] += free < 128
+                if free >= need: break
                 await RisingEdge(dut.clk)
                 await Timer(1, "ns")
                 waited += 1
