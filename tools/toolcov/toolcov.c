@@ -14,6 +14,8 @@ dav1d_tc_cell dav1d_tc[TC_N][TC_IX];
 uint32_t dav1d_tc_frame = 1;
 static struct { int w, h, rw, n; } sizes[256];
 static int n_sizes;
+static FILE *by_frame;                          /* $TOOLCOV_FRAMES: a line a frame, for how predictions from another picture size spread */
+static uint64_t fr_blocks, fr_scaled, fr_luma, fr_scaled_luma;    /* inter blocks, those with a scaled reference; luma samples predicted, those from a scaled one (two lists count twice) */
 static const char *const names[] = {
 #define X(g) #g,
     TC_GROUPS(X)
@@ -39,7 +41,12 @@ static void put(void) {
     fclose(o);
 }
 
-static __attribute__((constructor)) void start(void) { atexit(put); }
+static __attribute__((constructor)) void start(void) {
+    const char *const path = getenv("TOOLCOV_FRAMES");
+    atexit(put);
+    if (path && (by_frame = fopen(path, "w")))
+        fprintf(by_frame, "frame,type,shown,spatial_layer,width,height,inter_blocks,scaled_blocks,luma_predicted,luma_scaled,references_of_another_size\n");
+}
 
 static int log2_class(int v) { v = abs(v); int c = 0; while (v) { c++; v >>= 1; } return c; }
 
@@ -107,12 +114,14 @@ void dav1d_tc_block(const Dav1dTaskContext *const t, const Av1Block *const b, co
     for (int i = 0; i <= comp; i++) {
         const int r = b->ref[i], s = f->svc[r][0].scale || f->svc[r][1].scale;
         scaled |= s;
+        fr_luma += bw4 * bh4 * 16; if (s) fr_scaled_luma += bw4 * bh4 * 16;
         warp |= big && !s && !h->force_integer_mv && h->gmv[r].type > DAV1D_WM_TYPE_TRANSLATION &&
                 b->inter_mode == (comp ? (int) GLOBALMV_GLOBALMV : (int) GLOBALMV) && !b->skip_mode;
         if (!(b->motion_mode == MM_WARP && !comp)) vector(t, b->mv[i], bw4, bh4);
     }
     if (warp) tc(TC_gm_block, bs);
     if (scaled) tc(TC_scaled_block, comp * 32 + bs);
+    fr_blocks++; fr_scaled += scaled;
 }
 
 static void value(const int group, const int v) { tc(group, v < 0 ? 0 : v); }
@@ -205,5 +214,12 @@ void dav1d_tc_picture(const Dav1dFrameContext *const f) {
             tc(TC_lr_frame, p * 4 + h->restoration.type[p]);
             tc(TC_lr_unit_size, p * 16 + h->restoration.unit_size[!!p]);
         }
+    if (by_frame) {
+        int other = 0;
+        for (i = 0; inter && i < 7; i++) other += f->refp[i].p.p.w != h->width[0] || f->refp[i].p.p.h != h->height;
+        fprintf(by_frame, "%u,%d,%d,%d,%d,%d,%llu,%llu,%llu,%llu,%d\n", dav1d_tc_frame - 1, h->frame_type, h->show_frame, h->spatial_id, h->width[1], h->height,
+                (unsigned long long) fr_blocks, (unsigned long long) fr_scaled, (unsigned long long) fr_luma, (unsigned long long) fr_scaled_luma, other);
+    }
+    fr_blocks = fr_scaled = fr_luma = fr_scaled_luma = 0;
     dav1d_tc_frame++;
 }

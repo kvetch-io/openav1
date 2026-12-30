@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "tb"), str(ROOT / "tools"), str(ROOT / "tools/host")]
+sys.path[:0] = [str(ROOT / "tb"), str(ROOT / "tools/host")]          # not tools/: it has a decode.py of its own
 import obu_parser as op                                                  # noqa: E402
 from decode import frame_bytes                                           # noqa: E402
 from host_regs import HostDecoder                                        # noqa: E402

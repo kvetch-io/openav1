@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""tool_coverage_table.py --card <dir>.. --night <dir> --logs <nightly log prefix> [--new <dir>..]: the table of docs/tool-coverage.md
+"""tool_coverage_table.py --card <dir>.. --night <dir> --logs <nightly log prefix> [--more <title>=<dir>..]: the table of docs/tool-coverage.md
 (K60-299), from the json files of tools/tool_coverage.py and the "[features]" lines of one nightly's logs.
 
---card: streams that were decoded on the card bit-exact. --night: the nightly's streams. --new: clips not yet run on the card.
+--card: streams that were decoded on the card bit-exact. --night: the nightly's streams. --more: a column each, for other kinds of streams.
 Simulation: the suites that say so in their own "[features]" line (counted on the frames the RTL ran), where tb/features.py has
 the tool; else, marked "~", the suites with a stream that has the tool somewhere: such a suite may have run other frames of it."""
 import argparse
@@ -128,10 +128,11 @@ def num(n):
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--card", nargs="+", required=True); ap.add_argument("--night", required=True); ap.add_argument("--logs", required=True); ap.add_argument("--new", nargs="*", default=[])
+    ap.add_argument("--card", nargs="+", required=True); ap.add_argument("--night", required=True); ap.add_argument("--logs", required=True); ap.add_argument("--more", nargs="*", default=[], metavar="TITLE=DIR")
     a = ap.parse_args(argv)
     def load(dirs): return {p: tc.rows(p) for d in dirs for p in sorted(glob.glob(d + "/*.json"))}
-    card, new = load(a.card), load(a.new); night = {Path(p).stem: r for p, r in load([a.night]).items()}
+    card = load(a.card); more = {t: load([d]) for t, d in (m.split("=", 1) for m in a.more)}; assert all(more.values()), "an empty --more folder"
+    night = {Path(p).stem: r for p, r in load([a.night]).items()}
     suites = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
     for f in glob.glob(a.logs + "*.log*"):
         lines = [] if f.endswith(".need") else [ln for ln in open(f, errors="replace") if "[features] {" in ln]
@@ -139,10 +140,10 @@ def main(argv):
             suites[re.sub(r"\.log(\.\d+)?$", "", f[len(a.logs):])][s].update(c)
     assert card and night and suites, "nothing to count"
     print(f"{len(card)} card streams, {len(night)} nightly streams, {len(suites)} suites")
-    print("| tool | RTL | in simulation (suites; examples) | on the card: clips / uses |" + (" new clips: clips / uses |" if new else "")); print("|---|---|---|---|" + ("---|" if new else ""))
+    print("| tool | RTL | in simulation (suites; examples) | on the card: clips / uses |" + "".join(f" {t}: clips / uses |" for t in more)); print("|---|---|---|---|" + "---|" * len(more))
     for ln in T.strip().splitlines():
         if "|" not in ln:
-            print(f"| **{ln}** | | | |" + (" |" if new else "")); continue
+            print(f"| **{ln}** | | | |" + " |" * len(more)); continue
         tool, rx, rtl, short = (x.strip().replace("\0", "|") for x in ln.replace("\\|", "\0").split("|"))
         rx = re.compile(rx)
         if short:
@@ -152,8 +153,8 @@ def main(argv):
         got = {s: n for s, n in got.items() if n}; best = sorted(got, key=lambda s: (-got[s], s))[:2]
         sim = f"{mark}{len(got)}: {', '.join(best)}" if got else "**none**"
         n, k = find(card, rx); cells = [tool, rtl, sim, f"{n} / {num(k)}" if n else "**0**"]
-        if new:
-            n, k = find(new, rx); cells.append(f"{n} / {num(k)}" if n else "-")
+        for x in more.values():
+            n, k = find(x, rx); cells.append(f"{n} / {num(k)}" if n else "-")
         print("| " + " | ".join(cells) + " |")
     return 0
 

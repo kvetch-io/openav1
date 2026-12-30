@@ -8,7 +8,8 @@
 
 tools/stream_features.py does the same with the syntax model of the benches (27 to 60 s a 4K frame, and more detail about what the
 RTL computes); this one takes a 60-frame 4K clip in seconds, and counts block sizes, partitions, modes, vectors and transform
-types as well. The rows both have are compared in `tool_coverage.py selftest --dav1d <dir> <stream>...`.
+types as well. With TOOLCOV_FRAMES=<file> set, that dav1d writes a line a frame: how much of it is predicted from a picture of another size.
+The rows both have are compared in `tool_coverage.py selftest --dav1d <dir> <stream>...`.
 A count says that a tool was used, not that a fault in it would be seen. A stream that dav1d does not decode completely
 fails: a part of a census is not one."""
 import argparse
@@ -18,6 +19,7 @@ import multiprocessing
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -159,7 +161,7 @@ def selftest(dav1d, streams, tmp):
     import stream_features as sf
     bad = compared = nonzero = 0
     for s in streams:
-        out = Path(tmp) / (Path(s).name + ".json"); out.unlink(missing_ok=True); msg = count((dav1d, s, out)); assert msg.startswith("ok"), msg
+        out = Path(tmp) / (Path(s).name + ".json"); msg = count((dav1d, s, out)); assert msg.startswith("ok"), msg
         mine, model = as_features(rows(out)), sf.features(s)[0]
         for k, v in mine.items():
             compared += 1; nonzero += v > 0
@@ -177,7 +179,8 @@ def main(argv):
     if a.what == "build":
         build(a.arg[0]); return 0
     if a.what == "selftest":
-        return selftest(a.dav1d, a.arg, a.out)
+        with tempfile.TemporaryDirectory() as tmp:
+            return selftest(a.dav1d, a.arg, tmp)
     if a.what == "count":
         names = [Path(s).name for s in a.arg]; assert len(set(names)) == len(names), "two streams of one name"
         Path(a.out).mkdir(parents=True, exist_ok=True)

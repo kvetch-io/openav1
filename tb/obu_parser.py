@@ -484,6 +484,7 @@ class Decoder:
         h = self.cur
         self.skipping = False
         self.before = len(self.tiles), len(self.frames), len(self.frame_headers)
+        h.unit, h.spatial_id = self.unit, self.spatial_id     # its temporal unit (one display time) and layer
         self.frame_headers.append(h)
         if h.show_existing_frame:
             self.SeenFrameHeader = 0
