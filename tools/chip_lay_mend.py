@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """What KLayout's design rules still find on a routed block, turned into a list of repairs for the stage mend of synth/chip/lay/lay.tcl (K60-297).
 
-  tools/chip_lay_mend.py <out dir> <block>      reads drc_klayout.lyrdb, <block>.def, cells.lef and macros.lef; writes <out dir>/mend.txt
+  tools/chip_lay_mend.py <out dir> <block>      reads drc_klayout.lyrdb, limits.txt, <block>.def, cells.lef and macros.lef; writes <out dir>/mend.txt
 
 Two kinds are known, both things OpenROAD's own checks pass:
   METALn.1        two pieces of one wire meet at a corner with neither carried on by half its width, so only their corner halves overlap. Mended with a square of the
                   wire's width on the corner:                        corner <net> <layer> <x> <y>
   METALn_ANTENNA  the metal of one layer that hangs on a gate before a diffusion is connected. OpenROAD counts every piece of that layer alone, KLayout all pieces that are
                   joined below or in it (the stricter reading). Mended with a diode at the pin whose gate it is:  diode <net> <instance> <pin>
+And from limits.txt, the limits on extracted wires:
+  max capacitance an output whose wire came out longer than the repair took it for: the next size of its cell, near its place:  size <instance> <cell>
 Anything else, or a mark whose net is not found, ends with an error: nothing is left out silently."""
 import os, re, sys
 
@@ -107,13 +109,28 @@ def mend(marks, gates, nets, old=()):
     if lost: raise SystemExit(f'chip_lay_mend: no net found for {len(lost)} marks: {lost[:4]}')
     return sorted(out)
 
+def sizes(limits, master, cells):
+    """the next size for every output over its capacitance"""
+    out = []; kind = None
+    for l in limits.split('\n'):
+        if re.match(r'(max|min) \w+', l): kind = l.strip()
+        m = re.match(r'(\S+)/(\w+)\s+[\d.]+\s+[\d.]+\s+-[\d.]+ \(VIOLATED\)', l)
+        if not m:
+            if 'VIOLATED' in l: raise SystemExit(f'chip_lay_mend: limits.txt: not understood: {l}')
+            continue
+        c = re.fullmatch(r'(\w+_X)(\d+)', master.get(m[1], '')); n = c and c[1] + str(2 * int(c[2]))
+        if kind != 'max capacitance' or n not in cells: raise SystemExit(f'chip_lay_mend: {kind} at {m[1]}/{m[2]} ({master.get(m[1])}): no repair known')
+        out.append(('size', m[1], n))
+    return sorted(set(out))
+
 def main():
     w, block = sys.argv[1:]
     m = list(marks(open(f'{w}/drc_klayout.lyrdb').read()))
     g = pins(open(f'{w}/cells.lef').read()); g.update(pins(open(f'{w}/macros.lef').read()))
     old = [tuple(l.split()) for l in open(f'{w}/mend.txt') if l.startswith('corner')] if os.path.exists(f'{w}/mend.txt') else []
     r = mend(m, g, wires(f'{w}/{block}.def'), old)
+    lef = open(f'{w}/cells.lef').read(); z = sizes(open(f'{w}/limits.txt').read(), next(wires(f'{w}/{block}.def'))[0], set(re.findall(r'^MACRO (\S+)', lef, re.M))); r += z
     open(f'{w}/mend.txt', 'w').writelines(' '.join(x) + '\n' for x in r)
-    print(f'LAY mend: {len(m)} marks, {sum(x[0] == "corner" for x in r)} corners and {sum(x[0] == "diode" for x in r)} diodes to add')
+    print(f'LAY mend: {len(m)} marks, {sum(x[0] == "corner" for x in r)} corners and {sum(x[0] == "diode" for x in r)} diodes to add, {len(z)} cells one size up')
 
 if __name__ == '__main__': main()

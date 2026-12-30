@@ -305,9 +305,18 @@ if {$stage eq "plan"} {
         if {[$net getWire] ne "NULL"} { odb::dbWire_destroy [$net getWire] }
         puts "LAY mend: diode for $n at [ord::dbu_to_microns $x] [ord::dbu_to_microns $y], its pin's cell at [ord::dbu_to_microns [[[$t getInst] getBBox] xMin]] [ord::dbu_to_microns [[[$t getInst] getBBox] yMin]]"
     }
+    foreach l $todo { lassign [split $l " "] kind i m            ;# an output over its largest load: its cell one size up, at the nearest free place, its wires anew
+        if {$kind ne "size"} { continue }
+        set d [$b findInst $i]; set old [[$d getMaster] getName]
+        if {![$d swapMaster [[ord::get_db] findMaster $m]]} { error "mend: $i does not turn from $old into $m" }
+        set box [$d getBBox]; $d setPlacementStatus NONE
+        lassign [free_site $d $box] x y o; $d setOrient $o; $d setLocation $x $y; $d setPlacementStatus PLACED
+        foreach t [$d getITerms] { set net [$t getNet]; if {$net ne "NULL" && [$net getSigType] ni {POWER GROUND} && [$net getWire] ne "NULL"} { odb::dbWire_destroy [$net getWire] } }
+        puts "LAY mend: $i from $old to $m at [ord::dbu_to_microns $x] [ord::dbu_to_microns $y]"; incr k
+    }
     global_connect; check_placement -verbose
     if {$k} { detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 }
-    puts "LAY mend: antennas after $k diodes: [check_antennas -report_file $out/antennas.rpt] nets over the limit"
+    puts "LAY mend: antennas after $k diodes and sizes: [check_antennas -report_file $out/antennas.rpt] nets over the limit"
     save drt
 } elseif {$stage eq "wires"} {       ;# the finished netlist timed with every model of its wires we use, so that only the wires differ: wires.txt
     begin final
