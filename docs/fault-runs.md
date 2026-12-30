@@ -77,7 +77,8 @@ A new block needs a bench `tb/runner.py` knows, a line in `tb/faults/blocks.txt`
 | ev_store | 300 | 291 of 300 | 294 | 5 | 0 | 1 | 0 | 2 min |
 | tile_fetch | 398 | 349 of 398 | 369 | 21 | 1 | 1 | 6 | 40 min |
 | rf_axi_mux | 299 | 276 of 299 | 290 | 3 | 0 | 6 | 0 | 5 min |
-| pic_ring | 199 | 171 of 199 | 175 | 8 | 0 | 10 | 6 | 20 min |
+| pic_ring with pic_slots (2026-12-30) | 299 | 240 of 299 | 253 | 15 | 0 | 22 | 9 | |
+| pic_ring, rows (until K60-266) | 199 | 171 of 199 | 175 | 8 | 0 | 10 | 6 | 20 min |
 | warp_setup | 200 | 151 of 200 | 167 | 16, and 17 by state | 0 | 0 | 0 | 11 min, and the states |
 | recon_top, by replay | 200 | 77, one stream | 150 | not asked | | | | hours, see its section; not in the sum |
 | all | 8190 | | 7496 | 421 | 29 | 160 | 84 | 359 min |
@@ -168,7 +169,8 @@ block of their bench's top. `tools/fault_run.py --benches` starts every line of 
 
 No run showed a bug in the RTL. What the benches did not look at before, by block:
 
-- **pic_ring**: `busy`, also in a reset; and rows of 64 lines in the slots of 128, which the decoder's build has when the stream is so. The
+- **pic_ring, pic_slots** (K60-266): `hold`, `strip`, `closed` in every clock, noise on inputs that do not count, all denominators; its own section below.
+- **pic_ring** (rows): `busy`, also in a reset; and rows of 64 lines in the slots of 128, which the decoder's build has when the stream is so. The
   superblock size now changes with every picture (`PR_SB128=2`). The misses of the first run are read below, one by one.
 - **fc_out** (gone since K60-265): positions of the output bursts, `busy`, the exact clock of the hold, the overflow flag, reset in the middle.
 - **pic_flush**: the `beats` counter, `busy` and `pending` while rows are in hand, address bits 12 to 27 and carries into them,
@@ -461,6 +463,32 @@ Not in the nightly: a block that did not change gives the same answer every nigh
 
 A block without a bench of its own is better given a small one than run through the whole decoder, where every fault costs a
 decoder simulation: the three new benches take seconds, and their fault runs one to four minutes.
+
+## pic_ring with slots, and pic_slots: gaps and what is left (K60-266, 2026-12-30)
+
+The ring of 128-column slots and the books in `rtl/pic_slots.sv` are new RTL: 299 faults, seed 1, at FBX=9 with 6 slots and strips of 128 (`tb/faults/blocks.txt`). First run: 240 caught, 59 missed.
+
+**Gaps in the bench, closed:**
+- **`hold`, `strip` and `closed` were only used, never compared.** A hold raised in every second clock, or a unit too early, cost time and passed. The bench now has a model of the books and compares all three in every clock.
+- `band_twos` stood still behind the band's start, so taking it at any clock passed; it carries noise now. So do chroma's unused upper samples and the planes that send nothing.
+- Denominators of super-resolution: 9, 13 and 16 only. Now all from 9 to 16; one rounding fault shows at 15 alone.
+
+**Gaps in the solver's wrapper, closed:** segments in the clock of a start, and a chroma group written before the one to its left. The first cannot come (`dec_host` takes no start while a frame is busy), the second is not the chain's order. Both had made faults "visible" that no decoder can meet.
+
+Now **253 caught, 46 missed: 0 visible, 15 proven harmless, 22 without a difference in 14 clocks, 9 in 6**. The last two are no proofs, so all 31 were read in the netlist. None can change a picture:
+
+| fault | what it does | why no picture changes |
+|---|---|---|
+| 12, 31, 114, 217, 237, 274 | an address bit of one slot flipped | write and read share the address register and the flip is one-to-one |
+| 256 | `c_a` loads in every clock | no memory is enabled in the extra ones |
+| 2, 76, 131, 186, 188, 203 | a slot is read without a request | the word asked for has been taken by then; a write still goes first |
+| 268 | an even group of chroma is written into the odd half too | the odd group comes after it and overwrites it |
+| 7, 120 | `r_s1` changes while it holds | it is used one clock after it is loaded, never later |
+| 127, 152 | the reset does not stop a write (127) or a read (152) already on its way | nothing written before a reset is read behind it |
+| 104, 160, 238 | need bit 7 of a chroma line or bit 3 of a slot | a chroma line in a unit ends at 127, a slot at 5 |
+| 78, 116 | `next_slot`: bit 4 of the sum; bit 2 of the subtraction's input when bit 1 is 0 | the sum ends at 7, and the subtraction counts for 6 and 7 only |
+| 1, 24, 54, 84, 200, 275 | upper bits of unit numbers and of `need` | four units at this width; `need` ends at 14. **At 4K they do count:** the suite `pic_ring_4k` runs there, without faults |
+| 100, 183 | `fin` falls with the first strip behind a band's end; or a strip up to the band's end clears it early | one strip is left at a band's end, never two: the others went when the last plane passed them |
 
 ## pic_ring: the misses of the first run, each one (K60-284, 2026-12-28)
 
