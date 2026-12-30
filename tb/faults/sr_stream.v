@@ -7,7 +7,7 @@
   wire fig = (bit_depth == 4'd8 || bit_depth == 4'd10) && down_w >= 15'd8 && up_w > down_w && {1'b0, up_w} <= {down_w, 1'b0} + 16'd1
           && max_x[1:0] == 2'd3 && (ssx || max_x[2]) && {1'b0, max_x} >= {1'b0, down_w} - 16'd1 && {1'b0, max_x} <= {1'b0, down_w} + 16'd7
           && {1'b0, down_w, 3'd0} + {4'd0, down_w} <= {1'b0, up_w, 3'd0} + 19'd16       // the denominator is 9 at least
-          && up_w <= (ssx ? 15'd2048 : 15'd4096) && (P_NL != 4 || !ssx) && (P_NL != 2 || ssx)       // pictures up to 4,096 samples (lr_bstore); 4 is luma's build, 2 a chroma plane's
+          && up_w <= (ssx ? 15'd2048 : 15'd4096)       // pictures up to 4,096 samples (lr_bstore)
           && {5'd0, n_seg_in} == (ssx ? cw >> 2 : cw >> 3);
   // a band starts when the stage is idle and brings its lines after that: every column as many as the first
   reg open = 1'b0, first; reg [8:0] ln, nl; reg [10:0] col;
@@ -25,6 +25,8 @@
   wire held = (u_act && (u_a_col != 0 || u_a_ln != 0)) || u_r1_v || u_r2_v || u_r3_v || u_r4_v || u_o_v;
   assign ok = fig && (band_start || rst || !on || (p == p1 && n_seg_in == n1)) && !(band_start && (rst || busy || (p1[51] && held) || in_valid))
            && !(in_valid && (rst || !open || col >= n_seg_in || !last_ok));
+  // 4 is luma's build, 2 a chroma plane's. The bench gives both segment sizes to both
+  assign used = (P_NL != 4 || !ssx) && (P_NL != 2 || ssx);
   // a line counts when there is one, and ready when a line waits for it
   assign see_in_ready = in_valid && in_ready;
   assign see_out_line = out_valid ? out_line : 80'd0; assign see_out_tag = out_valid ? out_tag : 9'd0; assign see_out_last = out_valid && out_last;

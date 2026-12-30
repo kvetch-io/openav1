@@ -21,6 +21,8 @@ is run. A solver then looks for a difference at the block's ports for every faul
 tb/faults/<block>.v, if there is one, is put into the solver's wrapper: `assign ok = ...` restricts the inputs, `assign
 see_<output> = ...` says what of an output counts (write data only with a write). Before the solver's word is taken it is
 asked about CONTROLS faults the bench did catch: were one of them "harmless", the wrapper would be wrong, and the tool stops.
+`assign used = ...` is a rule the decoder keeps for this build and the bench does not (sr_stream: which segment size goes with NL). A caught
+fault that is harmless with it and not without it acts only outside the rule: it is named, and another one is asked in its place.
 
 A fault can be harmless only because some states are never reached, or because a register is not read then. The file may say so, and the
 solver proves it (K60-292): a line `// state: a b ...` makes the block's signals a, b, ... readable in the wrapper as u_a, u_b, ...;
@@ -199,11 +201,11 @@ def solver_model(a, out):
     if state:
         yosys(pre + "".join(f"select -assert-any w:{x}\n" for x in state) + "expose " + " ".join(f"w:{x}" for x in state) + "\nwrite_rtlil state.il\nwrite_json state.json\n", out / "state.log")
         pre = "read_rtlil state.il\n"; j = json.loads((out / "state.json").read_text())["modules"][a.block]["ports"]
-    inv = state and re.search(r"\bassign\s+inv\b", body)
-    s = f"module chk({', '.join([*ins, *('see_' + o for o in outs), 'ok', *(['inv', *('free_' + x for x in free)] if inv else [])])});\n"
+    inv = state and re.search(r"\bassign\s+inv\b", body); used = bool(re.search(r"\bassign\s+used\b", body))
+    s = f"module chk({', '.join([*ins, *('see_' + o for o in outs), 'ok', *(['used'] if used else []), *(['inv', *('free_' + x for x in free)] if inv else [])])});\n"
     s += (out / "params.v").read_text() + "".join(f"  wire [{len(j[x]['bits']) - 1}:0] u_{x};\n" for x in state) + ("  output inv;\n" + "".join(f"  output free_{x};\n" for x in free) if inv else "")
     s += "".join(f"  input [{w - 1}:0] {k};\n" for k, w in ins.items()) + "".join(f"  wire [{w - 1}:0] {k}; output [{w - 1}:0] see_{k};\n" for k, w in outs.items())
-    s += f"  output ok;\n  {a.block} u({', '.join([*(f'.{k}({k})' for k in [*ins, *outs]), *(f'.{x}(u_{x})' for x in state)])});\n{body}\n"
+    s += ("  output used;\n" if used else "") + f"  output ok;\n  {a.block} u({', '.join([*(f'.{k}({k})' for k in [*ins, *outs]), *(f'.{x}(u_{x})' for x in state)])});\n{body}\n"
     s += "".join(f"  assign see_{k} = {k};\n" for k in outs if not re.search(rf"assign\s+see_{k}\b", body))
     s += ("" if re.search(r"assign\s+ok\b", body) else "  assign ok = 1'b1;\n") + "endmodule\n"
     (out / "chk.v").write_text(s)
@@ -240,7 +242,7 @@ def solver_model(a, out):
             if n in nxt: got.add(n)
             elif n in defs: todo += re.findall(r"\((\|[^|]*\|) state\)", defs[n][1])
         return got
-    return dict(state=["u." + x for x in state], inv=bool(inv), free={x: inside(x) for x in free} if inv else {}, rom=rom, decl=decl, defs=defs, nxt=nxt, ins=ins, outs=outs, regs=sorted(nxt), sel=re.fullmatch(r"\((\|.*\|) state\)", defs["|chk_n mutsel|"][1])[1])
+    return dict(state=["u." + x for x in state], inv=bool(inv), used=used, free={x: inside(x) for x in free} if inv else {}, rom=rom, decl=decl, defs=defs, nxt=nxt, ins=ins, outs=outs, regs=sorted(nxt), sel=re.fullmatch(r"\((\|.*\|) state\)", defs["|chk_n mutsel|"][1])[1])
 
 
 class State:
@@ -300,6 +302,9 @@ class Query:
     def port(s, n, st):
         return s(f"|chk_n {n}|", st)
 
+    def given(s, st):                                   # what the inputs keep to
+        return f"(and {s.port('ok', st)} {s.port('used', st)})" if s.M["used"] else s.port("ok", st)
+
     def differ(s, x, y):
         return [(k, f"(distinct {s.port('see_' + k, x)} {s.port('see_' + k, y)})") for k in s.M["outs"]]
 
@@ -327,7 +332,7 @@ def legal(a, M, out):
     """Can the wrapper's `ok` hold for the whole depth after a reset? One that cannot makes every answer "no difference"."""
     rst = next((r for r in RESETS if r in M["ins"]), None); q = Query(M); x = None
     for k in range(a.depth + a.reset_clocks):
-        x = State(f"a{k}", 0, x); q.asserts.append(f"(assert {q.port('ok', x)})")
+        x = State(f"a{k}", 0, x); q.asserts.append(f"(assert {q.given(x)})")
         if rst:
             q.asserts.append(f"(assert (= {q.port(rst, x)} {'true' if RESETS[rst] == (k < a.reset_clocks) else 'false'}))")
     return ask(a, q.text(["true"]), "legal", out)[0]
@@ -338,7 +343,7 @@ def reset_run(a, M, q, i):
     rst = next(r for r in RESETS if r in M["ins"]); x = y = None
     for k in range(a.reset_clocks + 1):
         x = State(f"r{k}", 0, x); y = State(f"s{k}", i, y, x, () if k else M["regs"])
-        q.asserts.append(f"(assert {q.port('ok', x)})")
+        q.asserts.append(f"(assert {q.given(x)})")
         if k < a.reset_clocks:
             q.asserts.append(f"(assert (= {q.port(rst, x)} {'true' if RESETS[rst] else 'false'}))")
     return x, y
@@ -349,7 +354,7 @@ def inv_holds(a, M, out):
     q = Query(M); x, _ = reset_run(a, M, q, 0)
     if ask(a, q.text([f"(not {q.port('inv', x)})"]), "inv0", out)[0] != "unsat":
         return "after a reset"
-    q = Query(M); x = State("a", 0); n = State("an", 0, x); q.asserts += [f"(assert {q.port('ok', x)})", f"(assert {q.port('inv', x)})", f"(assert {q.port('ok', n)})"]
+    q = Query(M); x = State("a", 0); n = State("an", 0, x); q.asserts += [f"(assert {q.given(x)})", f"(assert {q.port('inv', x)})", f"(assert {q.given(n)})"]
     w, r = ask(a, q.text([f"(not {q.port('inv', n)})"], v := [q(f"|chk_n {k}|", s) for s in (x, n) for k in [*M["ins"], *M["state"]] if k not in ("mutsel", "clk")]), "inv1", out)
     return "" if w == "unsat" else f"from one clock to the next ({w}): " + " ".join(f"{n}={v}" for n, v in re.findall(r"\(\|chk_n ([^|]*)\| ([^()\s]+)\)", r))[:3000]
 
@@ -367,7 +372,7 @@ def by_state(a, M, out, i):
         return False
     q = Query(M); x = State("a", 0); y = State("b", i, None, x, [r for r in M["regs"] if r not in of]); xn, yn = State("an", 0, x), State("bn", i, y)
     yn.twin = xn
-    q.asserts += [f"(assert {q.port('ok', x)})", f"(assert {q.port('inv', x)})", f"(assert {q.port('ok', xn)})"]
+    q.asserts += [f"(assert {q.given(x)})", f"(assert {q.port('inv', x)})", f"(assert {q.given(xn)})"]
     q.asserts += [f"(assert (or (= {q(r, x)} {q(r, y)}) {fr(q, r, x)}))" for r in of]
     w, r = ask(a, q.text([g for _, g in q.differ(x, y)] + apart(q, xn, yn)), f"{i}s1", out)
     return w == "unsat"
@@ -385,9 +390,9 @@ def solve(a, M, out, i):
         while time.time() < end:
             q = Query(M); x = None
             for k in range(pre):
-                x = State(f"p{k}", 0, x); q.asserts.append(f"(assert {q.port('ok', x)})")
+                x = State(f"p{k}", 0, x); q.asserts.append(f"(assert {q.given(x)})")
             x = State("a", 0, x); y = State("b", i, None, x, regs); xn, yn = State("an", 0, x), State("bn", i, y)
-            q.asserts.append(f"(assert {q.port('ok', x)})")
+            q.asserts.append(f"(assert {q.given(x)})")
             goal = [f"(or false {' '.join(g for _, g in q.differ(x, y))})"] + [f"(distinct {q(r, xn)} {q(r, yn)})" for r in regs]
             w, v = ask(a, q.text(goal, goal), f"{i}p{pre}", out)
             if w == "unsat":
@@ -403,7 +408,7 @@ def solve(a, M, out, i):
         q = Query(M); x = y = None; xs, ys = [], []
         for k in range(n):
             x = State(f"a{k}", 0, x); y = State(f"b{k}", i, y, x, () if k else M["regs"]); xs.append(x); ys.append(y)
-            q.asserts.append(f"(assert {q.port('ok', x)})")
+            q.asserts.append(f"(assert {q.given(x)})")
             if rst:
                 q.asserts.append(f"(assert (= {q.port(rst, x)} {'true' if RESETS[rst] == (k < a.reset_clocks) else 'false'}))")
         return q, xs, ys
@@ -444,6 +449,38 @@ def solve(a, M, out, i):
     if w == "sat":
         return found
     return ("unseen" if w == "unsat" else "open"), clear, "", ""
+
+
+def controls(caught, inside, anywhere, workers=4):
+    """The solver's word on CONTROLS of the faults the bench caught, evenly spaced: (those that count, those outside the file's `used`, the
+    wrong ones: harmless whatever `used` says). inside, anywhere: a fault's verdict with and without `used` (anywhere None: there is none)"""
+    first = caught[::max(1, len(caught) // CONTROLS)][:CONTROLS]; rest = [i for i in caught if i not in first]
+    ctl, out, bad, ids = {}, {}, [], first
+    with cf.ThreadPoolExecutor(workers) as ex:
+        while ids:
+            got = dict(zip(ids, ex.map(inside, ids))); again = [i for i in ids if got[i] == "harmless"]
+            free = dict(zip(again, ex.map(anywhere, again))) if anywhere else {}
+            out.update({i: v for i, v in free.items() if v != "harmless"}); ctl.update({i: v for i, v in got.items() if i not in out})
+            bad += [i for i in again if i not in out]
+            if bad or len(out) > CONTROLS: break        # (a `used` that shuts out more than it lets in is no rule: main)
+            ids = [rest.pop(len(rest) // 2) for _ in range(min(len(rest), len(first) - len(ctl)))]
+    return ctl, out, bad
+
+
+def selftest():
+    """controls() with verdicts made up: what must stop the tool does, and a fault outside `used` does not"""
+    caught = list(range(1, 61)); n = 0
+    def case(what, want, inside, anywhere):
+        nonlocal n
+        ctl, out, bad = controls(caught, inside, anywhere); got = (len(ctl), len(out), len(bad)); n += got == want
+        print(f"{'ok  ' if got == want else 'FAIL'} {what}: (count, outside, wrong) {got}, expected {want}")
+    vis = lambda i: "visible"; harm = lambda i: "harmless"; one = lambda i: "harmless" if i == 11 else "visible"
+    case("all visible", (6, 0, 0), vis, None)
+    case("one harmless, the file has no `used`", (6, 0, 1), one, None)
+    case("one harmless with `used`, visible without it: another in its place", (6, 1, 0), one, vis)
+    case("one harmless with `used` and without it", (6, 0, 1), one, one)
+    case("`used` shuts everything out", (0, 12, 0), harm, vis)
+    sys.exit(print(f"{'OK' if n == 5 else '%Error'}: {{'cases': {n}}}") or n != 5)
 
 
 def entries():
@@ -505,6 +542,8 @@ def main():
         changed(sys.argv[2], sys.argv[3:])
     if sys.argv[1:2] == ["--benches"]:
         benches(int(sys.argv[2]) if len(sys.argv) > 2 else 4)
+    if sys.argv[1:] == ["--selftest"]:
+        selftest()
     argv, envs = (sys.argv[1:sys.argv.index("--")], sys.argv[sys.argv.index("--") + 1:]) if "--" in sys.argv else (sys.argv[1:], [])
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("bench", help="the top tb/runner.py builds"); p.add_argument("module", nargs="?", help="its test module (default test_<bench>)")
@@ -519,6 +558,7 @@ def main():
     p.add_argument("--again", action="store_true", help="same netlist and build, only the faults the bench missed last time")
     p.add_argument("--solve-only", action="store_true", help="no bench run: the solver on the faults missed last time")
     p.add_argument("--start", action="store_true", help="only whether the run can start: the netlist, its build and fault 0")
+    p.add_argument("--controls", help="ask the solver first about these caught faults, not about some evenly spaced ones")
     p.add_argument("--ids", help="only these faults, e.g. 3,17"); p.add_argument("--tag", default="")
     a = p.parse_args(argv); a.block = a.block or a.bench; t0 = time.time()
     tag = "faults" + (f"_{a.tag}" if a.tag else "") + (f"_{a.block}" if a.block != a.bench else "")
@@ -576,14 +616,14 @@ def main():
         M = solver_model(a, out)
         if M["inv"] and (e := inv_holds(a, M, out)):
             sys.exit(f"fault_run: inv of tb/faults/{a.block}.v does not hold {e}")
-        caught = [i for i in sorted(got) if got[i][0] == "failed"]; caught = caught[::max(1, len(caught) // CONTROLS)][:CONTROLS]
-        with cf.ThreadPoolExecutor(a.workers) as ex:
-            ctl = dict(zip(caught, ex.map(lambda i: solve(a, M, out, i)[0], caught)))
-        bad = [i for i in caught if ctl[i] == "harmless"]
+        caught = [int(x) for x in a.controls.split(",")] if a.controls else [i for i in sorted(got) if got[i][0] == "failed"]
+        ctl, outside, bad = controls(caught, lambda i: solve(a, M, out, i)[0], (lambda i: solve(a, dict(M, used=False), out, i)[0]) if M["used"] else None, a.workers)
+        if outside:
+            print("caught by the bench outside the file's `used`: " + ", ".join(f"{i} ({v} without it)" for i, v in outside.items()), flush=True)
         # a difference the solver finds says that the wrapper lets something through; where it finds none (too deep, or too hard for it),
         # at least the wrapper's rules must not contradict each other
-        if bad or not any(v == "visible" for v in ctl.values()) and legal(a, M, out) != "sat":
-            sys.exit(f"fault_run: the solver's wrapper is wrong (tb/faults/{a.block}.v, build/faults_{a.block}/chk.v): of faults the bench caught it says {ctl}")
+        if bad or len(outside) > CONTROLS or not any(v == "visible" for v in ctl.values()) and legal(a, M, out) != "sat":
+            sys.exit(f"fault_run: the solver's wrapper is wrong (tb/faults/{a.block}.v, build/faults_{a.block}/chk.v): of faults the bench caught it says {ctl}, outside `used` {outside}")
         print("controls, caught by the bench: " + ", ".join(f"{i} {v}" for i, v in ctl.items()), flush=True)
         with cf.ThreadPoolExecutor(a.workers) as ex:
             for i, (v, k, o, tr) in zip(miss, ex.map(lambda i: solve(a, M, out, i), miss)):

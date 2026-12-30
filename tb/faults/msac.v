@@ -16,8 +16,9 @@
   end
   assign ok = (!req_valid || (req_n != 0 && req_cnt <= 6'd32 && req_kind != 2'd3 && &good)) && !(req_valid && req_lit) && (!in_eos || !in_valid) && (!e || in_eos || init || swap)
            && !(init && in_valid) && (st || (!in_valid && !req_valid && !req_lit)) && (!swap || (go && !acc && !req_valid && !req_lit && !init && !in_eos));
-  // an answer counts with its valid, the row's entries up to req_n and only when adapted (the reader takes those)
-  reg [3:0] n1, n2; always @(posedge clk) begin if (req_ready) n1 <= (req_kind == 0 && req_valid) ? req_n : 4'd0; n2 <= n1; end
+  // an answer counts with its valid, the row's entries up to req_n and only when adapted (the reader takes those), two clocks after
+  // the request; a literal's bit answers one clock after it and has no row (K60-286)
+  reg [3:0] n1, n2; always @(posedge clk) begin n1 <= (req_ready && req_valid && req_kind == 0) ? req_n : 4'd0; n2 <= n1; end
   assign see_resp_sym = resp_valid ? resp_sym : 4'd0;
   assign see_resp_rng = resp_wb_valid ? resp_rng : 16'd0;
   assign see_resp_cnt = (resp_wb_valid && n2 != 0) ? resp_cnt : 6'd0;

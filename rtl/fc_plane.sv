@@ -171,9 +171,11 @@ module fc_plane
         .out_valid(ri_valid), .out_ready(ri_ready), .out_data({ri_y, ri_line}), .free(ff_free));
     // super-resolution (7.16) sits in front of restoration: on CDEF's lines and on the deblocked boundary lines.
     // Behind it everything is in the upscaled picture's columns. Without super-resolution both upscalers are wires.
-    // The picture lines are upscaled a whole segment a clock. The boundary lines are four of every stripe's 64 (32)
-    // lines and take 2 samples a clock (K60-29): a column of them, at most four clocks a line, is done before the
-    // column's picture lines are, so the line store is written before restoration reads it (checked at the end of this file).
+    // NL of the two upscalers belongs together. Restoration reads a boundary line without asking whether it is written, so u_srb must need fewer
+    // clocks a column than u_sra: a picture line takes 8 / 4 (4 / 2 in chroma) clocks, a boundary line 8 / 1 (4 / 1). Least room in any picture:
+    // 16 clocks a column (4:2:0 chroma, a last band of 8 luma rows: 16 lines against 4 boundary lines), 32 in luma. Chroma at NL = 4 would have none.
+    // Checked by tools/boundary_room.py (nightly: boundary_room), which reads both NL here; and in every simulation at the end of this file.
+    // A stall cannot break it: a block goes to CDEF and to u_bc in the same clock, and nothing holds u_srb's output (K60-29, K60-292).
     logic [PXW-1:0] dw_p, max_x_p;
     logic [CW:0]    n_seg, n_seg_up, n_col_lr;
     logic signed [8:0] y_last;               // a column's last line from CDEF, counted from the band's first line
