@@ -34,7 +34,7 @@ class Bench:
         s.speed, s.p_rd, s.n = FAST, 1.0, 0
         s.pipe, s.aws, s.beat, s.answers, s.mem, s.log = [None] * RLAT, [], 0, [], {}, []
         s.held_aw = s.held_w = s.held_rd = None
-        s.n_w = s.n_aw = s.done = s.most = s.p_err = s.errs = s.late = 0
+        s.n_w = s.n_aw = s.done = s.most = s.deep = s.p_err = s.errs = s.late = 0
         s.check = True; s.order = None; s.edges = 0; s.row = None; s.quiet = None
 
     async def start(s):
@@ -86,6 +86,7 @@ class Bench:
             if aw and ar:
                 assert (aw[0] & 0xFFF) + 64 * (aw[1] + 1) <= 0x1000 and aw[0] % 64 == 0, f"burst {aw} leaves its page"
                 s.aws.append(aw); s.n_aw += 1
+                s.deep = max(s.deep, len(s.aws))
                 s.most = max(s.most, len(s.aws) + len(s.answers)); assert len(s.aws) + len(s.answers) <= OUTN
             w = None
             if int(d.wvalid.value):
@@ -264,6 +265,32 @@ async def strips(dut):
             if fmt == "10": heads |= {b[0] * 51 % 8 for x in s.bands() if x[5] for b in x[0]}
             n += 1
     dut._log.info(f"OK: {{pic_flush_strips: {n} pictures, {s.edges} strips of packed pictures that begin behind an edge, in place {sorted(heads)} of a pair}}")
+
+
+@cocotb.test(skip=bool(E.get("PF_RATE")))
+async def corners(dut):
+    """what random pictures do not reach (fault run, K60-266): a last beat of its own while the beat buffer is full; addresses as far ahead of the
+    beats as they may be; a soft reset between the two rows a last strip answers for; the widest picture with a last band in half strips"""
+    s = Bench(dut, 5); await s.start(); pk = bool(int(dut.PK10.value)); far = lambda: [(p + 1 << 36) + 64 * s.rng.getrandbits(29) for p in range(3)]
+    s.speed = (1.0, 0.08, 1, 20, 0, 0)
+    for w in range(48, 58):
+        await s.picture([w, w, w], [12, 6, 6], "10" if pk else "8", 3, 64, far(), [448] * 3); await s.rows(1, 1.0); await s.tick(2); s.compare(s.expect(), f"slow beats, width {w}")
+    assert s.deep >= 5, f"{s.deep} addresses ahead of the beats at most: four queued and one at work are allowed"
+    s.speed = FAST
+    if STRIP:
+        await s.picture([64, 32, 32], [80, 40, 40], "8", 3, 64, far(), [448] * 3)
+        for _ in s.tok: await s.release()
+        while not s.done: await s.tick()
+        assert int(dut.done.value) and s.done == 1, "the last strip answers for two rows, in two clocks"
+        dut.quit.value = 1; await s.tick(); assert not int(dut.done.value), "a row done in a soft reset"; dut.quit.value = 0; await s.tick(20)
+        assert s.done == 1 and not int(dut.pending.value)
+        if int(dut.SB128.value):
+            for fmt, w in zip(formats(dut)[:3], (4096, 4096, 3900)):
+                h = 353 if fmt == "16" else 225; c, d = (w + 1) // 2, (h + 1) // 2
+                await s.picture([w, c, c], [h, d, d], fmt, 3, 128, far(), [64 * (-(-x // (51 if fmt == "10" else 32 if fmt == "16" else 64)) + 1) for x in (w, c, c)])
+                s.n_w = 0; await s.rows(-(-h // 128), 1.0); await s.tick(2); s.compare(s.expect(), f"{fmt} bit, {w}x{h}, half strips")
+                assert int(dut.beats.value) == s.n_w and next(s.order, None) is None
+    dut._log.info(f"OK: {{pic_flush_corners: {s.deep} addresses ahead of the beats}}")
 
 
 @cocotb.test(skip=bool(E.get("PF_RATE")))
