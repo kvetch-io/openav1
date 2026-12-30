@@ -7,6 +7,17 @@ set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # (itx2d: 1,516 outputs over their limit after extraction, half of them by 9 % or less; the estimate with the measured capacitances shows 918 of them)
 array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.5 keep456 0.25 gpl {-routability_driven -timing_driven} pad 0 pins top pin_span * pitch 40 tie {}}
 proc place_macros {} {}
+# memories in columns at the edges, their pins turned to the logic between: the largest first, each onto the lower of the columns. where: left, right
+proc columns {where} {
+    global L; lassign $L(die) W H; set um {{v} { ord::dbu_to_microns $v }}
+    foreach w $where { set top($w) 5.6 }
+    set list [lsort -decreasing -index 0 -real [lmap i [memories] { set m [$i getMaster]; list [expr {[apply $um [$m getWidth]] * [apply $um [$m getHeight]]}] [$i getName] [apply $um [$m getWidth]] [apply $um [$m getHeight]] }]]
+    foreach l $list {
+        lassign $l - name w h; set c [lindex [lsort -real -index 1 [lmap q $where { list $q $top($q) }]] 0 0]
+        put $name [expr {$c eq "left" ? 2.85 : round(($W - 2.85 - $w) / 0.19) * 0.19}] $top($c) [expr {$c eq "left" ? "MY" : "R0"}]; set top($c) [expr {$top($c) + $h + 2.8}]
+    }
+    foreach w $where { puts "LAY memories in the $w column up to $top($w) um of $H"; if {$top($w) > $H - 2.8} { error "columns: the $w column does not fit" } }
+}
 source $::env(LAY_BLOCK)
 array set L $::env(LAY_SET)          ;# --set 'name value ...' of a trial run
 set_thread_count $::env(LAY_THREADS)
