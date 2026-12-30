@@ -4,7 +4,7 @@
   // written, until a unit takes the slot again; a clock nobody reads for counts for nothing.
   localparam NSL = 6;
   function [3:0] nxt(input [3:0] s, input two); reg [4:0] n; begin n = s + (two ? 5'd2 : 5'd1); nxt = n >= NSL ? n - NSL : n; end endfunction
-  wire r = rst || start;
+  wire r = rst || start; reg [2:0] w1; always @(posedge clk) w1 <= r ? 0 : in_valid;   // the segments a clock later: when the ring writes
   // the picture's registers stand still from the start on
   reg [12:0] cfg; always @(posedge clk) cfg <= {mono, n_unit, use_sr, sr_denom};
   wire still = r || {mono, n_unit, use_sr, sr_denom} == cfg;
@@ -18,7 +18,7 @@
   end
   wire band = !(band_go && (run || band_end || age < 3 || !closed)) && !(band_end && (!run || age < 3 || in_valid != 0 || w1 != 0)) && (!run || band_first == bf);
   // the segments: each plane goes through the units one by one, its slot with it
-  wire [2:0] on = mono ? 3'b001 : 3'b111; wire [2:0] c; wire [2:0] last; reg [2:0] w1; always @(posedge clk) w1 <= r ? 0 : in_valid;
+  wire [2:0] on = mono ? 3'b001 : 3'b111; wire [2:0] c; wire [2:0] last;
   wire [11:0] sl; reg [11:0] slq; always @(posedge clk) slq <= sl;
   genvar p; generate for (p = 0; p < 3; p = p + 1) begin : g_c
     reg [5:0] u; reg [3:0] s; wire [6:0] col = in_col[7 * p +: 7]; wire [5:0] iu = p == 0 ? col[6:5] : col[5:4];
