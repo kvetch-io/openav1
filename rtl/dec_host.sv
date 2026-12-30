@@ -459,7 +459,8 @@ module dec_host
     //   write   a register write at the door or on its way to the parts (reg_bus_src: four clocks), with a start's pulse, and a CDF row between
     //           DEF_DATA and the engines, either way (checked below)
     //   frame   from the frame start to the last row's release
-    //   flush   released rows are read from the picture's ring, and counted when they are in DRAM
+    //   flush   released strips are read from the picture's ring and its slots given back, and rows counted when they are in DRAM. Behind the filters' end it
+    //           is the only one that holds the clock for the ring and its books (pic_ring, pic_slots)
     //   state   motion vectors, segment ids and CDF rows are read out and written
     //   tile    a tile row; alone when it has no frame (ERR bit 2)
     //   load    the frame-state loads, and the projection, which goes on while the host may wait with the frame start
@@ -474,6 +475,9 @@ module dec_host
     always_ff @(posedge clk) if (!rst && dec_shut && (ls_rvalid || d_rf_rvalid || d_rf2_rvalid))
         $fatal(1, "dec_host: a read beat for the decoder while its clock stands still (loads %b, luma %b, chroma %b)", ls_rvalid, d_rf_rvalid, d_rf2_rvalid);
     always_ff @(posedge clk) if (!rst && dec_shut && hs_busy) $fatal(1, "dec_host: a CDF row on its way while the decoder's clock stands still");
+    // the flush runs on this clock and reads the picture's ring on that one: a read or a slot given back would be lost
+    always_ff @(posedge clk) if (!rst && dec_shut && (frd_re || frd_free != '0 || flush_done))
+        $fatal(1, "dec_host: the flush reads the picture's ring (read %b, slots free %0d, row done %b) while the decoder's clock stands still", frd_re, frd_free, flush_done);
 `else
     logic unused_shut; assign unused_shut = &{1'b0, dec_shut};
 `endif

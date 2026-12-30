@@ -24,7 +24,7 @@ decl, cmp, n = [], [], 0
 WHEN = {'fl_rdata8': 'tw_fl[1] && '}                  # the ring's model gives random samples in the clocks nobody asked for (rtl/pic_ring.sv)
 # registers inside dec_top that move behind the last reason to run, by one clock or a few (rtl/dec_host.sv): the hold must not be what they need
 INNER = ['flushed_cnt', 'fb2_free', 'rel_next', 'rel_upto', 'u_fc.hq'] + [f'u_fc.g_p[{p}].u_pl.{x}' for p in range(3) for x in ('hdr', 'lh', 'ch')]
-READS = os.environ.get('GATE_TWIN_READS')             # ip or ctx: compare that block's reads alone (IP, CTX below): a planted fault shows that they catch it by themselves
+READS = os.environ.get('GATE_TWIN_READS')             # ip, ctx or ring: compare that block alone (IP, CTX, RING below): a planted fault shows that they catch it by themselves
 def port(m):
     global n
     name, tail = m[1], m[2]
@@ -45,6 +45,29 @@ twin = twin.replace('.clk(dclk)', '.clk(clk)')
 # clock, so nothing is lost between a read and its data; and with the clock stopped their FSMs are at rest, so no read is on its way at all. First in the list, so that a
 # planted fault shows here
 IP = ['state', 'fq_v', 'fe_q0', 'fe_q1', 'fe_q2', 'fe_q3', 'fe_hit', 'fe_byp']; CTX = ['qst', 'wst', 'cp_i', 'sp_rdata', 'sg_rdata', 'ar_rdata', 'wbusy']
+# the final picture's ring (rtl/pic_ring.sv, rtl/pic_slots.sv, K60-266): the flush, on the clock that never stops, reads it and gives its slots back long after the filters'
+# last segment. (register, when it means something: these have no reset). At rest, with the clock stopped for RING_LATE clocks: no strip to give, no segment and no read
+# on its way, and every slot free, that is every strip read for the last time. The clock may be stopped for a clock or two when a reason has just risen
+RING_LATE = 3
+SLOTS = ['twos', 'u', 's', 'base', 'freed', 'st_u', 'fin', 'k_end', 'hold', 'strip']
+RING = [('w_v', ''), ('r_v1', ''), ('r_v2', ''), *((x, 'r_v1') for x in ('r_p1', 'r_s1')), *((x, 'r_v2') for x in ('r_p2', 'r_s2'))]
+RING_P = [(x, f'w_v[{p}]', p) for p in range(3) for x in ('w_l', 'w_s0', 'w_col', 'w_d')]
+def ring():
+    q = 'g_fb2_ring'; f = f'{q}.u_fb2'; b = f'{f}.u_slots'; r = []
+    def eq(x, when=''):
+        w = f'u_twin.{f}.{when} && ' if when else ''
+        r.append(f'if ({w}u_dec.{x} !== u_twin.{x}) $fatal(1, "gate_twin: t=%0t ring: {x} is %h, on the clock that never stops %h (shut %b, awake %b)", $time, u_dec.{x}, u_twin.{x}, dec_shut, awake);')
+    for x in SLOTS: eq(f'{b}.{x}')
+    for x, when in RING: eq(f'{f}.{x}', when)
+    for x, when, p in RING_P: eq(f'{f}.{x}[{p}]', when)
+    eq(f'{q}.n_unit')
+    for t in ('u_dec', 'u_twin'):
+        r.append(f'if (tw_late && ({t}.{b}.fin || {t}.{b}.strip || {t}.{f}.w_v != 0 || {t}.{f}.r_v1)) $fatal(1, "gate_twin: t=%0t ring: the clock stands still with a strip to give, a segment or a read on its way ({t})", $time);')
+        r.append(f'if (tw_late && {t}.{b}.base != {t}.{b}.freed) $fatal(1, "gate_twin: t=%0t ring: the clock stands still with slots not read yet: %0d given, %0d free again ({t})", $time, {t}.{b}.base, {t}.{b}.freed);')
+    return '\n'.join('            ' + x for x in r)
+def ring_slot():        # a slot's request register: what it asks its two memories for
+    a, b = (f'{t}.g_fb2_ring.u_fb2.g_p[p].g_s[s]' for t in ('u_dec', 'u_twin'))
+    return f'            if ({a}.c_en !== {b}.c_en || ({b}.c_en != 0 && ({a}.c_we !== {b}.c_we || {a}.c_a !== {b}.c_a))) $fatal(1, "gate_twin: t=%0t ring: plane %0d, slot %0d asks its memories for something else than on the clock that never stops (shut %b, awake %b)", $time, p, s, dec_shut, awake);'
 def same(at, regs, rest):
     a, b = f'u_dec.{at}', f'u_twin.{at}'
     r = [f'if ({a}.{x} !== {b}.{x}) $fatal(1, "gate_twin: t=%0t {at}.{x} is %h, on the clock that never stops %h (shut %b, awake %b)", $time, {a}.{x}, {b}.{x}, dec_shut, awake);' for x in regs]
@@ -53,9 +76,11 @@ reads = '\n'.join('            ' + x for x in same('u_rc.u_ip', IP, ['state', 'f
 engines = '\n'.join('            ' + x for x in same('u_ts.g_e[e].u_ts.u_ctx', CTX, ['qst', 'wbusy']))
 lines = '\n'.join(f'            if ({WHEN.get(p) or ""}{ex} !== tw_{p}) $fatal(1, "gate_twin: t=%0t {p} is %h, on the clock that never stops %h (shut %b, awake %b)", $time, {ex}, tw_{p}, dec_shut, awake);' for p, ex in cmp)
 lines += '\n' + '\n'.join(f'            if (u_dec.{x} !== u_twin.{x}) $fatal(1, "gate_twin: t=%0t {x} is not what it is on the clock that never stops (shut %b, awake %b)", $time, dec_shut, awake);' for x in INNER)
+ring_checks, slot_checks = ring(), ring_slot()
 if READS:
-    assert READS in ('ip', 'ctx')
+    assert READS in ('ip', 'ctx', 'ring')
     lines = ''; reads = reads if READS == 'ip' else ''; engines = engines if READS == 'ctx' else ''
+    if READS != 'ring': ring_checks = slot_checks = ''
 block = f'''
     // ---- the twin (tools/gate_twin.py)
 {chr(10).join(decl)}
@@ -79,7 +104,20 @@ block = f'''
 {engines}
         end
     end
-    final $display("[gate_twin] %0d clocks compared, {len(cmp)} outputs, {len(INNER) + len(IP)} registers and {len(CTX)} an engine", tw_n);
+    logic [{RING_LATE - 1}:0] tw_sh; logic tw_late; initial tw_sh = '0;                    // the clock has stood still for so long
+    always @(posedge clk) tw_sh <= rst ? '0 : {{tw_sh[{RING_LATE - 2}:0], dec_shut}};
+    assign tw_late = dec_shut && (&tw_sh);
+    generate if (FRAME_URAM != 0 && FRAME_WIN2 > 0) begin : g_tw_ring
+        always @(posedge clk) if (tw_up && aresetn && !rst) begin
+{ring_checks}
+        end
+        for (genvar p = 0; p < 3; p++) begin : g_tw_p for (genvar s = 0; s < FB2_SLOTS; s++) begin : g_tw_s
+            always @(posedge clk) if (tw_up && aresetn && !rst) begin
+{slot_checks}
+            end
+        end end
+    end endgenerate
+    final $display("[gate_twin] %0d clocks compared, {len(cmp)} outputs, {len(INNER) + len(IP)} registers, {len(CTX)} an engine, {len(SLOTS) + len(RING) + len(RING_P) + 1} of the picture's ring and 3 a slot and plane", tw_n);
 '''
 out.parent.mkdir(parents=True, exist_ok=True)
 t = s[:j] + block + s[j:]
