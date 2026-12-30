@@ -22,6 +22,12 @@ tb/faults/<block>.v, if there is one, is put into the solver's wrapper: `assign 
 see_<output> = ...` says what of an output counts (write data only with a write). Before the solver's word is taken it is
 asked about CONTROLS faults the bench did catch: were one of them "harmless", the wrapper would be wrong, and the tool stops.
 
+A fault can be harmless only because some states are never reached, or because a register is not read then. The file may say so, and the
+solver proves it (K60-292): a line `// state: a b ...` makes the block's signals a, b, ... readable in the wrapper as u_a, u_b, ...;
+`assign inv = ...` is what holds in every state after a reset; `assign free_<a> = ...` is when register a may differ between the sound and
+the faulted block. inv is proven for the sound block (else the tool stops); a fault is harmless if from two states that are equal but for the free registers
+no output differs and the next two are such states again. P_<name> are the parameters of the top.
+
 Arguments after -- go to the environment (NAME=VALUE), as for tb/runner.py. Results: build/faults_<block>[_tag]/ (results.tsv, report.txt).
 The RTL's own $fatal checks are not in the netlist (SYNTHESIS is defined): a fault only they would see counts as missed."""
 import argparse, collections, concurrent.futures as cf, json, os, re, shutil, signal, subprocess, sys, time
@@ -74,6 +80,17 @@ SHIFT = "".join(f"""module \\{c} (A, B, Y);
   else begin wire [W-1:0] y = a >> B; assign Y = y; end endgenerate
 endmodule
 """ for c in ("$shift", "$shiftx"))
+# a multiplexer with one select a word: gates are AND-OR, so two selects at once give both words. Left as it is, the word that comes first in
+# the text wins, and a fault that selects a second one is not seen (K60-292)
+PMUX = """module \\$pmux (A, B, S, Y);
+  parameter WIDTH = 1; parameter S_WIDTH = 1;
+  input [WIDTH-1:0] A; input [WIDTH*S_WIDTH-1:0] B; input [S_WIDTH-1:0] S; output [WIDTH-1:0] Y;
+  wire [WIDTH*S_WIDTH-1:0] w; wire [WIDTH-1:0] o; genvar i, j;
+  generate for (i = 0; i < S_WIDTH; i = i + 1) begin : g_s assign w[WIDTH*i +: WIDTH] = B[WIDTH*i +: WIDTH] & {WIDTH{S[i]}}; end
+  for (j = 0; j < WIDTH; j = j + 1) begin : g_b wire [S_WIDTH-1:0] c; for (i = 0; i < S_WIDTH; i = i + 1) begin : g_c assign c[i] = w[WIDTH*i + j]; end assign o[j] = |c; end endgenerate
+  assign Y = |S ? o : A;
+endmodule
+"""
 
 
 def build_netlist(a, conf, out):
@@ -98,8 +115,9 @@ def build_netlist(a, conf, out):
     # a memory's read port without a clock has pins for enable and reset all the same: tied off, nothing to break there
     f = [l for l in (out / "faults.txt").read_text().splitlines() if not re.search(r" -port RD_(EN|CLK|ARST|SRST) ", l)]
     (out / "faults.txt").write_text("".join(re.sub(r"mutsel 16 \d+", f"mutsel 16 {k}", l) + "\n" for k, l in enumerate(f, 1)))
-    (out / "shift.v").write_text(SHIFT)
-    yosys(f"read_rtlil base.il\nscript faults.txt\nwrite_rtlil mut.il\nwrite_json ports.json\n"
+    (out / "shift.v").write_text(SHIFT); (out / "pmux.v").write_text(PMUX)
+    (out / "params.v").write_text("".join(f"  localparam P_{k} = {v};\n" for k, v in conf["parameters"].items()))
+    yosys(f"read_rtlil base.il\nscript faults.txt\ntechmap -map pmux.v t:$pmux\nwrite_rtlil mut.il\nwrite_json ports.json\n"
           # cells the Verilog writer has no words Verilator takes for
           "bwmuxmap\ntechmap -map shift.v\nopt_clean\nwrite_verilog -noattr mut.v\n", out / "faults.log")
     s = (out / "mut.v").read_text()
@@ -175,14 +193,22 @@ def solver_model(a, out):
     ins = {k: len(p["bits"]) for k, p in j.items() if p["direction"] == "input"}
     outs = {k: len(p["bits"]) for k, p in j.items() if p["direction"] == "output"}
     f = ROOT / "tb" / "faults" / f"{a.block}.v"; body = f.read_text() if f.exists() else ""
-    s = f"module chk({', '.join([*ins, *('see_' + o for o in outs), 'ok'])});\n"
+    # the signals the file reads inside the block become ports of it
+    state = m[1].split() if (m := re.search(r"^\s*// state: (.*)$", body, re.M)) else []; free = re.findall(r"\bfree_(\w+)\s*=", body)
+    pre = "read_rtlil mut.il\n"
+    if state:
+        yosys(pre + "".join(f"select -assert-any w:{x}\n" for x in state) + "expose " + " ".join(f"w:{x}" for x in state) + "\nwrite_rtlil state.il\nwrite_json state.json\n", out / "state.log")
+        pre = "read_rtlil state.il\n"; j = json.loads((out / "state.json").read_text())["modules"][a.block]["ports"]
+    inv = state and re.search(r"\bassign\s+inv\b", body)
+    s = f"module chk({', '.join([*ins, *('see_' + o for o in outs), 'ok', *(['inv', *('free_' + x for x in free)] if inv else [])])});\n"
+    s += (out / "params.v").read_text() + "".join(f"  wire [{len(j[x]['bits']) - 1}:0] u_{x};\n" for x in state) + ("  output inv;\n" + "".join(f"  output free_{x};\n" for x in free) if inv else "")
     s += "".join(f"  input [{w - 1}:0] {k};\n" for k, w in ins.items()) + "".join(f"  wire [{w - 1}:0] {k}; output [{w - 1}:0] see_{k};\n" for k, w in outs.items())
-    s += f"  output ok;\n  {a.block} u({', '.join(f'.{k}({k})' for k in [*ins, *outs])});\n{body}\n"
+    s += f"  output ok;\n  {a.block} u({', '.join([*(f'.{k}({k})' for k in [*ins, *outs]), *(f'.{x}(u_{x})' for x in state)])});\n{body}\n"
     s += "".join(f"  assign see_{k} = {k};\n" for k in outs if not re.search(rf"assign\s+see_{k}\b", body))
     s += ("" if re.search(r"assign\s+ok\b", body) else "  assign ok = 1'b1;\n") + "endmodule\n"
     (out / "chk.v").write_text(s)
     # memory_collect: chk.v may have an array of its own, and setundef breaks a read port that is not collected (open-fpga-flow, cases/enx.v)
-    yosys("read_rtlil mut.il\nread_slang --top chk chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_collect; memory_nordff" + (f"; memory_map r:SIZE<={a.map_mem}" if a.map_mem else "") + "; async2sync\n"
+    yosys(pre + "read_slang --top chk chk.v\nhierarchy -top chk\nproc; flatten; opt_clean -purge\nmemory_collect; memory_nordff" + (f"; memory_map r:SIZE<={a.map_mem}" if a.map_mem else "") + "; async2sync\n"
           "setundef -undriven -zero; opt -fast; dffunmap; splitcells t:$dff; opt_clean -purge\nwrite_smt2 -wires chk.smt2\n", out / "smt.log")
     # Yosys' text has a function of the state for every signal; Query below writes them out a state at a time
     decl, defs, nxt, rom = {}, {}, {}, collections.defaultdict(list)
@@ -205,7 +231,16 @@ def solver_model(a, out):
     rom = {k: v for k, v in rom.items() if k[:-2] + "1|" not in defs}      # those nobody writes are tables: no part of the state
     nxt = {k: v for k, v in nxt.items() if k not in rom}
     assert "|chk_n ok|" in defs and (nxt or not any(k in RESETS or k == "clk" for k in ins)), "the solver's model was not understood"
-    return dict(rom=rom, decl=decl, defs=defs, nxt=nxt, ins=ins, outs=outs, regs=sorted(nxt), sel=re.fullmatch(r"\((\|.*\|) state\)", defs["|chk_n mutsel|"][1])[1])
+    def inside(x):                                      # the registers behind a signal of the block
+        seen, todo, got = set(), [f"|chk_n u.{x}|"], set()
+        while todo:
+            n = todo.pop()
+            if n in seen: continue
+            seen.add(n)
+            if n in nxt: got.add(n)
+            elif n in defs: todo += re.findall(r"\((\|[^|]*\|) state\)", defs[n][1])
+        return got
+    return dict(state=["u." + x for x in state], inv=bool(inv), free={x: inside(x) for x in free} if inv else {}, rom=rom, decl=decl, defs=defs, nxt=nxt, ins=ins, outs=outs, regs=sorted(nxt), sel=re.fullmatch(r"\((\|.*\|) state\)", defs["|chk_n mutsel|"][1])[1])
 
 
 class State:
@@ -298,6 +333,46 @@ def legal(a, M, out):
     return ask(a, q.text(["true"]), "legal", out)[0]
 
 
+def reset_run(a, M, q, i):
+    """The states after a reset, from any state before it, the same in both copies"""
+    rst = next(r for r in RESETS if r in M["ins"]); x = y = None
+    for k in range(a.reset_clocks + 1):
+        x = State(f"r{k}", 0, x); y = State(f"s{k}", i, y, x, () if k else M["regs"])
+        q.asserts.append(f"(assert {q.port('ok', x)})")
+        if k < a.reset_clocks:
+            q.asserts.append(f"(assert (= {q.port(rst, x)} {'true' if RESETS[rst] else 'false'}))")
+    return x, y
+
+
+def inv_holds(a, M, out):
+    """'' if the file's inv holds after a reset and from one clock to the next, else what fails"""
+    q = Query(M); x, _ = reset_run(a, M, q, 0)
+    if ask(a, q.text([f"(not {q.port('inv', x)})"]), "inv0", out)[0] != "unsat":
+        return "after a reset"
+    q = Query(M); x = State("a", 0); n = State("an", 0, x); q.asserts += [f"(assert {q.port('ok', x)})", f"(assert {q.port('inv', x)})", f"(assert {q.port('ok', n)})"]
+    w, r = ask(a, q.text([f"(not {q.port('inv', n)})"], v := [q(f"|chk_n {k}|", s) for s in (x, n) for k in [*M["ins"], *M["state"]] if k not in ("mutsel", "clk")]), "inv1", out)
+    return "" if w == "unsat" else f"from one clock to the next ({w}): " + " ".join(f"{n}={v}" for n, v in re.findall(r"\(\|chk_n ([^|]*)\| ([^()\s]+)\)", r))[:3000]
+
+
+def by_state(a, M, out, i):
+    """Harmless by the file's inv and free registers?"""
+    of = collections.defaultdict(list)                  # register: the names it is behind
+    for x, rs in M["free"].items():
+        for r in rs: of[r].append(x)
+    fr = lambda q, r, s: f"(or false false {' '.join(q.port('free_' + x, s) for x in of[r])})"
+    def apart(q, x, y):                                 # what must not be: a register that differs and is not free
+        return [f"(and (distinct {q(r, x)} {q(r, y)}) (not {fr(q, r, x)}))" if r in of else f"(distinct {q(r, x)} {q(r, y)})" for r in M["regs"]]
+    q = Query(M); x, y = reset_run(a, M, q, i)
+    if ask(a, q.text(apart(q, x, y)), f"{i}s0", out)[0] != "unsat":
+        return False
+    q = Query(M); x = State("a", 0); y = State("b", i, None, x, [r for r in M["regs"] if r not in of]); xn, yn = State("an", 0, x), State("bn", i, y)
+    yn.twin = xn
+    q.asserts += [f"(assert {q.port('ok', x)})", f"(assert {q.port('inv', x)})", f"(assert {q.port('ok', xn)})"]
+    q.asserts += [f"(assert (or (= {q(r, x)} {q(r, y)}) {fr(q, r, x)}))" for r in of]
+    w, r = ask(a, q.text([g for _, g in q.differ(x, y)] + apart(q, xn, yn)), f"{i}s1", out)
+    return w == "unsat"
+
+
 def solve(a, M, out, i):
     """(verdict, clock, outputs that differ, inputs clock by clock)"""
     rst = next((r for r in RESETS if r in M["ins"]), None)
@@ -322,7 +397,7 @@ def solve(a, M, out, i):
                 return None
             regs = [r for r, d in zip(regs, v[1:]) if d == "false"]
         return None
-    if unseen_by(0) is not None:
+    if unseen_by(0) is not None or M["inv"] and by_state(a, M, out, i):
         return "harmless", 0, "", ""
     def unroll(n):                                      # both copies for n clocks from one state, reset in the first of them
         q = Query(M); x = y = None; xs, ys = [], []
@@ -499,6 +574,8 @@ def main():
     miss = [i for i in ids if got[i][0] == "passed"]
     if miss and not a.no_solve:
         M = solver_model(a, out)
+        if M["inv"] and (e := inv_holds(a, M, out)):
+            sys.exit(f"fault_run: inv of tb/faults/{a.block}.v does not hold {e}")
         caught = [i for i in sorted(got) if got[i][0] == "failed"]; caught = caught[::max(1, len(caught) // CONTROLS)][:CONTROLS]
         with cf.ThreadPoolExecutor(a.workers) as ex:
             ctl = dict(zip(caught, ex.map(lambda i: solve(a, M, out, i)[0], caught)))

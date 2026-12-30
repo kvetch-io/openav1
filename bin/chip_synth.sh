@@ -73,7 +73,8 @@
 # asap7) and ~/pdk/sky130A. The whole decoder is heavy: run it through ramq.
 # Output in --out: yosys.log, mems.tsv (every array), stat.txt / stat.json (cells and area by module, hierarchical),
 # netlist.v (yosys), netlist_rd.v / netlist_rt.v (after repair_design / repair_timing, with the drivers that OpenROAD
-# loses put back: synth/chip/net_drivers.py, net_drivers_*.txt), area_*.txt,
+# loses put back: synth/chip/net_drivers.py, net_drivers_*.txt; the run ends if they are not netlist.v's logic by module:
+# synth/chip/net_same.py, net_same_*.txt / .tsv), area_*.txt,
 # repair_summary.txt, macros.lib / macros.lef (the memory macros' timing model and abstract), sta_*.txt (paths,
 # every endpoint's slack, summary; _wlm with the wire-load model); then tools/chip_figures.py <out> prints the tables.
 set -euo pipefail
@@ -331,6 +332,10 @@ if [ "$from" = repair ]; then
     python3 "$root/synth/chip/net_drivers.py" restore "$out/netlist.v" "$out/$f.v" "$out/$f.tmp" $ulibs "$out/macros.lib" > "$out/net_drivers_$f.txt" \
       || { echo "chip_synth.sh: NETS WITHOUT A DRIVER in $out/$f.v:" >&2; tail -n 25 "$out/net_drivers_$f.txt" >&2; exit 1; }
     mv "$out/$f.tmp" "$out/$f.v"; grep "put back" "$out/net_drivers_$f.txt"
+    # and nothing else may have changed since yosys: the same cells with the same drivers behind the buffers (K60-293)
+    python3 "$root/synth/chip/net_same.py" check "$top" "$out/netlist.v" "$out/$f.v" "$out/net_same_$f.tsv" $ulibs "$out/macros.lib" > "$out/net_same_$f.txt" \
+      || { echo "chip_synth.sh: $out/$f.v IS NOT THE LOGIC OF netlist.v:" >&2; tail -n 25 "$out/net_same_$f.txt" >&2; exit 1; }
+    tail -n 1 "$out/net_same_$f.txt"
   done
 fi
 nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
@@ -338,6 +343,8 @@ nl=netlist_rd.v; [ -f "$out/netlist_rt.v" ] && nl=netlist_rt.v
 if [ "$from" != repair ]; then      # (a netlist of an earlier run, perhaps of one before the repair stage put lost drivers back)
   python3 "$root/synth/chip/net_drivers.py" check "$out/$nl" $ulibs "$out/macros.lib" \
     || { echo "chip_synth.sh: nets without a driver: run --from repair, or synth/chip/net_drivers.py restore on $out/$nl" >&2; exit 1; }
+  python3 "$root/synth/chip/net_same.py" check "$top" "$out/netlist.v" "$out/$nl" "$out/net_same_${nl%.v}.tsv" $ulibs "$out/macros.lib" > "$out/net_same_${nl%.v}.txt" \
+    || { echo "chip_synth.sh: $out/$nl IS NOT THE LOGIC OF netlist.v: run --from repair" >&2; tail -n 25 "$out/net_same_${nl%.v}.txt" >&2; exit 1; }
 fi
 if [ "$from" != place ]; then
   echo "sta (OpenSTA) on $nl at $period ns"

@@ -6,6 +6,8 @@ beside: a register write whose address arrives at every clock around the one in 
 together, the address up to three clocks ahead, the data ahead. For each: the clocks from the offer to the response are those of a write with the
 gate open, and `shut` falls one clock behind the address. The writes: a header word, a filter header word, PERF_SEL, a CDF row out and
 back, a soft reset, START of a frame.
+refused: DEF_ADDR with a number that is no row (K60-303), both directions, while the gate is shut and right behind a row that is on its way: no
+row goes out or is asked for, and the decoder is awake exactly as long as for a write to a plain register, then its clock stops again.
 in_reset: aresetn for one clock, and the soft reset's register set without the bus, while the gate is shut.
 The writers' ends (a picture row, sideband rows, a CDF save, with the gate shutting behind each) are test_dec_host_quit's and test_dec_host_early's."""
 import cocotb
@@ -90,7 +92,7 @@ async def beside(dut):
         for u in TH.decoders(dut):
             u.frame_busy.value = 0; u.seq_active.value = 0
 
-    kinds = dict(header=(HR.R_HDR, None), filters=(HR.R_LH, None), perf_sel=(HR.R_PERF_SEL, None), row_out=(HR.R_DEF_ADDR, 0x605), row_back=(HR.R_DEF_ADDR, 1 << 31 | 0x605),
+    kinds = dict(header=(HR.R_HDR, None), filters=(HR.R_LH, None), perf_sel=(HR.R_PERF_SEL, None), row_out=(HR.R_DEF_ADDR, 0x605), row_back=(HR.R_DEF_ADDR, 1 << 31 | 0x605), no_row=(HR.R_DEF_ADDR, 1501),
                  reset=(HR.R_CTRL, HR.CTRL_RST), start=(HR.R_START, HR.START_FRAME))
     first = int(dut.hdr_w[0].value)
     stats = dict(writes=0, while_shut=0, at_the_end=0)
@@ -139,6 +141,51 @@ async def beside(dut):
     dut._log.info(f"clocks from the offer to the response: {normal}; {len(rose)} times shut")
     assert hold < 3 or stats["at_the_end"] >= len(kinds), "no address came in the clock in which the gate shut"
     dut._log.info(f"OK: {dict(gate_beside=stats['writes'], **stats)}")
+
+
+@cocotb.test()
+async def refused(dut):
+    ax = await fresh(dut)
+    hold = int(dut.u_gate.f_hold.value); c = dict(awake=0, open=0, row=0, wakes=0); was = [1]
+
+    async def watch():
+        while True:
+            await RisingEdge(dut.clk); await ReadOnly()
+            sh = int(dut.dec_shut.value)
+            c["awake"] += int(dut.awake.value) != 0; c["open"] += not sh; c["row"] += int(dut.hs_run.value); c["wakes"] += was[0] and not sh
+            was[0] = sh
+
+    async def asleep():
+        for _ in range(4 * hold + 200):
+            await RisingEdge(dut.clk); await Timer(1, "ns")
+            if int(dut.dec_shut.value):
+                return
+        raise AssertionError(f"the decoder's clock does not stop again: awake {dut.awake.value}, hs_run {dut.hs_run.value}")
+
+    async def cost(*writes):
+        """the writes one behind the other into a sleeping decoder -> clocks with a reason to run, clocks its clock ran, clocks a row moved, times it woke"""
+        await asleep(); await ClockCycles(dut.clk, 5); await Timer(1, "ns")
+        for k in c:
+            c[k] = 0
+        for a, d in writes:
+            await ax.write(a, d)
+        await asleep(); await ClockCycles(dut.clk, 20); await Timer(1, "ns")
+        return dict(c)
+    cocotb.start_soon(watch())
+    plain = await cost((HR.R_PERF_SEL, 5)); n = 0
+    assert plain["wakes"] == 1 and plain["row"] == 0 and plain["open"] >= hold, plain
+    for up in (0, 1 << 31):
+        row = await cost((HR.R_DEF_ADDR, up | 0x605)); last = await cost((HR.R_DEF_ADDR, up | 1500))
+        assert row["row"] and last["row"], f"a row that exists did not move: {row} {last}"
+        two = await cost((HR.R_DEF_ADDR, up | 0x605), (HR.R_PERF_SEL, 6))
+        for i in (1501, 1502, 1535, 1536, 1791, 2047, 2047 | 1 << 11, 1501 | 1 << 30):
+            got = await cost((HR.R_DEF_ADDR, up | i))
+            assert got == plain, f"DEF_ADDR {up | i:#x}: {got}, a plain register {plain}"
+            got = await cost((HR.R_DEF_ADDR, up | 0x605), (HR.R_DEF_ADDR, up | i))
+            assert got == two and got["row"] == row["row"], f"DEF_ADDR {up | i:#x} behind a row: {got}, a plain register there {two}"
+            n += 2
+    dut._log.info(f"a plain write: {plain}")
+    dut._log.info(f"OK: {{gate_refused: {n}}}")
 
 
 @cocotb.test()

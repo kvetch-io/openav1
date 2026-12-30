@@ -558,6 +558,10 @@ module blk_ctx
         end
     end
 `ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst) begin      // a_lvl holds three planes (K60-303)
+        if (al_we && 32'(al_waddr) >= 3 * WORDS) $fatal(1, "blk_ctx: a_lvl is written at %0d, past its end", al_waddr);
+        if ((rstt == R_A || lw_go || tst == T_RD) && 32'(al_raddr) >= 3 * WORDS) $fatal(1, "blk_ctx: a_lvl is read at %0d, past its end", al_raddr);
+    end
     logic ck_clr;                              // a clear leaves nothing behind (BUG-78)
     always_ff @(posedge clk) begin
         ck_clr <= clear_left && !rst;

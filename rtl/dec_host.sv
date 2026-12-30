@@ -66,6 +66,7 @@
 //   0x02C DEF_ADDR  W   CDF default row address; the write sends DEF_DATA there as the row. Bit 31 set: read back
 //                       that row of the tile's working store into DEF_DATA[0..7] instead (the adapted CDFs after a tile;
 //                       only between tiles: a decoding tile owns the store). Reads wait until the row is in.
+//                       Rows 0 .. 1500; the write of another number (bits 10:0) does nothing, in both directions (K60-303)
 //   0x040-0x05C DEF_DATA[0..7]  RW  246-bit default row
 //   0x080-0x0BC HDR[0..15]  RW  syn_pkg::hdr_t     0x0C0-0x0FC RH[0..15]  RW  rec_hdr_t
 //   0x100-0x13C LH[0..15]   RW  lf_hdr_t           0x140-0x17C CH[0..15]  RW  cdef_hdr_t
@@ -85,7 +86,7 @@
 //   0x180 DMA_CFG   RW  bit 0 fmt16 (16-bit little-endian samples; else one byte per sample, 8-bit pictures),
 //                       bit 1 with bit 0 in a PK10 build (CFG bit 3): the picture is written packed, 51 10-bit samples a
 //                       64-byte beat, every row on whole beats (docs/packed-ref.md; for 10-bit pictures only),
-//                       [5:4] number of planes - 1: 0 or 2, no other value; bit 8 auto-flush (window builds, FRAME_WIN > 0: every superblock
+//                       [5:4] number of planes - 1: 0 or 2 (bit 4 is not kept: 1 counts as 0, 3 as 2; K60-303); bit 8 auto-flush (window builds, FRAME_WIN > 0: every superblock
 //                       row the decoder releases is written to the plane bases / strides as it becomes final; program
 //                       the planes before START.frame and wait for DMA_STATUS bit 3 to clear after frame_done)
 //   0x188 DMA_STATUS R  bit 0 busy (a row is being written), 2 error (a BRESP other than OKAY, sticky until the
@@ -105,7 +106,7 @@
 //   (after the context tile's row, before the next tile row starts):
 //   0x700 LD_CFG     RW  bit 0 load the segment map, bit 1 load the CDF rows, bit 2 zero the segment map (PrevSegmentIds = 0),
 //                       bit 3 project the motion field after the loads (rtl/mf_project.sv, spec 7.9) from the table below:
-//   0x724 MF_NSRC    RW  sources to project, 0..5, in the spec's order;  0x728 / 0x72C MF_DST  RW  refToDst for destinations
+//   0x724 MF_NSRC    RW  sources to project, 0..5 (bits 2:0; 6 and 7 count as 5: K60-303), in the spec's order;  0x728 / 0x72C MF_DST  RW  refToDst for destinations
 //                       1..4 / 5..7 (signed bytes, destination d at byte (d - 1) % 4)
 //   0x740 + 0x20 s   source s (0..4): +0 BASE_LO, +4 BASE_HI (its MV sideband area), +8 ROWB (bytes per 8x8 line),
 //                       +C {sign[8] (1: dstSign = +1), refToCur[7:0] signed}, +10 OFF0 (refOffset of saved references
@@ -820,7 +821,7 @@ module dec_host
                 case (wi)
                     10'h002: ctrl <= strb(ctrl, w_d, w_s);
                     10'h003: begin start <= sq_raw; st_fmt <= sq_fmt; st_open <= sq_open; end
-                    10'h00B: begin def_addr_r <= cdf_row_of(w_d[CDF_AW-1:0]); hs_run <= 1'b1; hs_rb <= w_d[31]; hs_g <= '0; end
+                    10'h00B: if (w_d[CDF_AW-1:0] < CDF_AW'(CDF_ROWS)) begin def_addr_r <= cdf_row_of(w_d[CDF_AW-1:0]); hs_run <= 1'b1; hs_rb <= w_d[31]; hs_g <= '0; end
                     10'h00E: eng_mask_r <= w_d[NL-1:0];
                     default: ;
                 endcase
@@ -836,7 +837,7 @@ module dec_host
                             col_end_r[e * MIW +: MIW] <= w_d[16 +: MIW];
                         end
                 case (wi)
-                    10'h060: dma_cfg <= strb(dma_cfg, w_d, w_s);                                              // 0x180
+                    10'h060: dma_cfg <= strb(dma_cfg, w_d & ~32'h10, w_s);                                   // 0x180
                     10'h070: fs_cfg <= strb(fs_cfg, w_d, w_s);                                                // 0x1C0
                     10'h078: perf_sel <= w_d[6:0];                                                            // 0x1E0
                     10'h071: fs_mv_base[31:0] <= strb(fs_mv_base[31:0], w_d, w_s);                            // 0x1C4
@@ -854,7 +855,7 @@ module dec_host
                     10'h1C6: sv_cdf_base[31:0] <= strb(sv_cdf_base[31:0], w_d, w_s);                          // 0x718
                     10'h1C7: sv_cdf_base[39:32] <= w_d[7:0];                                                  // 0x71C
                     10'h1C8: sv_eng <= LW'(w_d);                                                              // 0x720
-                    10'h1C9: mf_nsrc_r <= strb(mf_nsrc_r, w_d, w_s);                                          // 0x724
+                    10'h1C9: begin mf_nsrc_r <= strb(mf_nsrc_r, w_d, w_s); if (w_s[0]) mf_nsrc_r[2:0] <= reg_bus_pkg::mf_nsrc_of(w_d[2:0]); end   // 0x724
                     10'h1CA: mf_dst_dist[31:0] <= strb(mf_dst_dist[31:0], w_d, w_s);                          // 0x728
                     10'h1CB: mf_dst_dist[55:32] <= w_d[23:0];                                                 // 0x72C
                     10'h180: ref_slot_r <= 21'(strb({11'd0, ref_slot_r}, w_d, w_s));             // 0x600 (no select on a function call: Vivado Synth 8-12513)

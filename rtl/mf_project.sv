@@ -289,4 +289,8 @@ module mf_project
         else if (as == A_CLEAR) begin mf_we <= 1'b1; mf_wy8 <= c_y; mf_wx8 <= c_x; mf_went <= '0; end
         else if (v5) begin mf_we <= 1'b1; mf_wy8 <= p5_y; mf_wx8 <= p5_x; mf_went <= p5_e; end
     end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)                             // five sources (K60-303)
+        if (!rst && ((as == A_SRC && s < mf_nsrc && s > 3'd4) || (v0 && c0_src > 3'd4))) $fatal(1, "mf_project: source %0d of %0d", (v0 && c0_src > 3'd4) ? c0_src : s, mf_nsrc);
+`endif
 endmodule
