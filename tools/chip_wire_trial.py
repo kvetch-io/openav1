@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """chip_wire_trial.py plan <floor directory> <state> <cut directory> <crossings.tsv> <out directory>
-chip_wire_trial.py report <cut directory> <name> <crossings.tsv> <out directory>
+chip_wire_trial.py report <floor directory> <state> <cut directory> <name> <crossings.tsv> <out directory>
 
 A few crossings of the floorplan as real wires (K60-297): the parts of the plan as blocks nothing can stand in, the crossing's
 signals from their pins on one part's edge to those on the other's, repeaters where cells can stand (the channels between
@@ -10,8 +10,8 @@ crossings.tsv: name, driving part, receiving part, a regular expression of signa
         that is an array of memories (the row store) a field of tiles of TILE um with gaps of GAP um where repeaters stand, and
         the wires of a crossing with "far" in a fifth column end at the tile farthest from their other end, not at the part's edge.
 plan    writes trial.lef (the blocks), wires.v, wires.tcl (places), nets.tsv (crossing, net, signal, um, repeaters, ns by the model)
-report  puts the measured delay of every signal beside the slack its path had without that wire: needs <cut>/<name>.tsv, made with
-        no wire at all (bin/chip_cross.sh with a wires.tsv of the other crossings only, or cross.tsv)
+report  puts the measured delay of every signal into its path in place of the plan's: needs <cut>/<name>.tsv and <name>-wires.tsv, a run of
+        bin/chip_cross.sh with the plan's wires and skew at the period wanted
 
 Repeaters: the shortest way in time over a grid of 50 um of the places where a cell can stand, a stage timed as in tools/chip_wire.py
 (library tables, wire as R and C a micron); metal5 and metal6 for stages up to 400 um, metal7 and metal8 above. A stage's slew stays under SLEW."""
@@ -178,18 +178,24 @@ def plan(floor, state, cut, sel, out):
         print(f'{cr}: {len(l)} signals, longest {max(float(t[3]) for t in l) / 1000:.2f} mm, repeaters up to {max(int(t[4]) for t in l)}, by the model up to {w[5]} ns ({w[2]})')
 
 
-def report(cut, name, sel, out):
-    """measured.tsv (from wire.tcl): net, ns from the first buffer's input to the receiver, um of metal1..8, fF"""
-    slack = {(r[2]): r for r in rows(os.path.join(cut, f'{name}.tsv'))}
-    ns = {r[0]: r[1:] for r in rows(os.path.join(out, 'measured.tsv'))}
-    print('| crossing | signals | mm, longest | repeaters | wire by the model, ns | wire measured, ns | slack without this wire | slack with it | signals under 0 |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+def report(floor, state, cut, name, sel, out):
+    """measured.tsv (from wire.tcl: net, ns from the first buffer's input to the receiver) beside the plan. <cut>/<name>.tsv and <name>-wires.tsv are a run of
+    bin/chip_cross.sh with the plan's wires: its slack holds every wire and the skew at that run's period; here this one wire is taken out and the measured one put in"""
+    ns = {r[0]: float(r[1]) for r in rows(os.path.join(out, 'measured.tsv'))}
+    wire = {(a, b): float(t) for a, b, t in rows(os.path.join(cut, f'{name}-wires.tsv'))}; slack = collections.defaultdict(list)
+    f = chip_floor.Floor(floor, state)
+    part = lambda u: f.of.get(u, u)
+    for a, b, s, t in rows(os.path.join(cut, f'{name}.tsv')):
+        if t != 'none': slack[s, part(a), part(b)].append((float(t), wire.get((a, b), 0.)))
+    ends = {r[0]: r[1:3] for r in rows(sel) if r[0] != 'open'}
+    print('| crossing | signals | longest mm | wire measured, longest ns | ns per mm over 2 mm | by the model, longest ns | assumed in the plan ns | slack in the plan ns | slack with the wire measured ns | signal |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---|')
     by = collections.defaultdict(list)
     for r in rows(os.path.join(out, 'nets.tsv'))[1:]:
-        by[r[0]].append(r)
+        by[r[0]].append((ns[r[1]], float(r[3]) / 1000, float(r[5]), r[2]))
     for cr, l in by.items():
-        t = [(float(slack[r[2]][3]) - float(ns[r[1]][0]), r) for r in l if r[2] in slack and slack[r[2]][3] != 'none']
-        s, r = min(t); m = ns[r[1]]
-        print(f'| {cr} | {len(l)} | {max(float(q[3]) for q in l) / 1000:.2f} | {r[4]} | {float(r[5]):.3f} | {float(m[0]):.3f} | {float(slack[r[2]][3]):.3f} | {s:.3f} | {sum(x < 0 for x, _ in t)} | {r[2]}')
+        a, b = ends[cr]; t = [(sl + w - m, sl, w, s) for m, _, _, s in l for sl, w in slack.get((s, a, b), [])]
+        long = sorted(m / mm for m, mm, _, _ in l if mm > 2); w = min(t) if t else ('-',) * 4; g = lambda v: v if v == '-' else f'{v:+.3f}'
+        print(f'| {cr} | {len(l)} | {max(q[1] for q in l):.2f} | {max(q[0] for q in l):.3f} | {f"{long[len(long) // 2]:.3f}" if long else "-"} | {max(q[2] for q in l):.3f} | {w[2]} | {g(w[1])} | {g(w[0])} | {w[3]} |')
 
 
 if __name__ == '__main__':

@@ -356,6 +356,12 @@ if {$stage eq "plan"} {
     foreach n $touched { guides_near $n }                        ;# the new nets have no guides, and the old ones end elsewhere now
     global_connect; check_placement -verbose
     if {$k} { detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 -drc_report_iter_step 1 }
+    # the wires laid anew may be antennas themselves (mc_filt: 12 marks, then 8, then 1): repaired here as after the first routing, not left to another round of KLayout
+    for {set r 1} {$r <= 5 && [check_antennas -report_file $out/antennas.rpt]} {incr r} {
+        puts "LAY mend: round $r of antenna repair"
+        if {[catch {repair_antennas ANTENNA_X1} e]} { puts "LAY mend: repair_antennas: $e"; break }
+        detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1
+    }
     puts "LAY mend: antennas after $k diodes and sizes: [check_antennas -report_file $out/antennas.rpt] nets over the limit"
     save drt
 } elseif {$stage eq "wires"} {       ;# the finished netlist timed with every model of its wires we use, so that only the wires differ: wires.txt

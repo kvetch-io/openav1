@@ -200,11 +200,33 @@ of the clock and have at least +1.22 ns left on slow wires. The engines need 1.8
 | engine 0, 6.3 mm from the host, 0.10 ns of skew | slack ns |
 |---|---:|
 | slow wires around the blocks | **-0.44** |
-| metal7/8 over the blocks, wire assumed | +0.23 |
+| metal7/8 over the blocks, wire assumed in the plan | +0.23 |
+| metal7/8, wire routed and extracted (0.212 ns) | **about +0.47** |
 | a register near the engine, `rst_e <= !aresetn \|\| next ctrl[0]`, slow wires | about +0.7 |
 
 These are sums of the layout's path and the plan's wire, not a timing run of both together. The register keeps every clock of `ctrl[0]`; after power-on the decoder leaves `aresetn` one clock later than the host. It is to go into the RTL (K60-289).
 **`aresetn` itself is not timed in any of these figures**: no port has an input delay. At 0 ns and without wires it has 1.26 ns left through the gate, so it has to come from a register beside the host.
+
+## Fourteen crossings of the floorplan, as real wires
+
+2,239 signals between the parts of the plan (netlist of e73c0fad), 0.4 to 8.9 mm long, with repeaters where cells can stand, routed in detail over the plan and extracted (`bin/chip_wire_trial.sh`). 0 violations, 0 cells over a limit. 98 % of the 7.38 m of wire is on metal7 and 8, the rest are stubs on metal5 and 6.
+Power bars as in OpenROAD-flow-scripts on metal7, the same assumed on metal8: with the 20 % kept back they take 30 % of the two layers.
+
+| crossing | signals | longest mm | wire measured, longest ns | assumed in the plan ns | least slack in the plan ns | the same with this wire measured ns |
+|---|---:|---:|---:|---:|---:|---:|
+| engine 0 to the merge | 352 | 3.61 | 0.215 | 0.243 | +0.512 | +0.597 |
+| merge to reconstruction | 881 | 3.83 | 0.269 | 0.122 | +0.558 | **+0.511** |
+| to the luma motion fetch (`mi_store`) | 103 | 3.76 | 0.161 | 0.187 | +0.567 | +0.701 |
+| the row store's answer | 250 | 8.73 | 0.464 | 0.444 | +1.179 | +1.243 |
+| the row store to the V chain | 160 | 8.86 | 0.593 | 0.383 | +2.062 | +1.852 |
+| reset to engine 0, need from the netlist | 1 | 4.95 | 0.212 | 0.422 | +0.722 | +0.932 |
+
+At 3.03 ns, 0.10 ns of skew taken off, the other wires of a path as the plan has them on metal7/8. The rest of the fourteen have more. Around the blocks on the lower layers the same paths missed by up to 0.28 ns; **on metal7 and 8 all of these are met.** A wire with its repeaters takes 0.043 to 0.051 ns a mm in the median, the plan
+assumed 0.067.
+
+**What this does not show:** the neighbours are only these 2,239 signals, not all 15,702. Extracted, the wires have 0.108 fF/um with their repeaters' inputs; with every track of the layer taken it is 0.168 to 0.197. Were every wire slower in that proportion (1.7 times, an estimate), the worst path would keep about +0.3 ns.
+
+**What it asks of the floorplan:** a wire that goes up to metal7/8 at a block's edge needs 3 um of that edge (engine 0: 352 signals, 1.1 of its 1.93 mm). Repeaters must stand apart, not in neighbouring rows: their vias want more of metal7's tracks than there are. And they need metal5 and 6 free around them to step aside from the power bars.
 
 ## A whole tile engine, laid out flat
 
@@ -222,6 +244,16 @@ These are sums of the layout's path and the plan's wire, not a timing run of bot
 | same logic | yes |
 
 Four of the ten marks are one via of the power grid (`via4_5_560_40`): a strap of metal5 covers 0.04 um of a memory's supply, and the via made for it breaks its own rules. The memory has to move, or the strap.
+
+## Which RTL each layout is of
+
+| block | laid out from | since then, up to batch 38 (7326f0f7) |
+|---|---|---|
+| `itx2d` | 7b2b6d4 | casts written out (22e4ae45); the netlist before and after them is byte for byte the same (K60-293) |
+| `ipred` | 162cacac | checks for simulation only (2504e58f) |
+| `mc_filt` | 162cacac | checks for simulation only (2504e58f). **It changes next: K60-300, scaled prediction keeps its rows, two registers and about 1 kNAND2 more or less. The layout here is of the version before that** |
+| `sr_stream` | 162cacac | nothing |
+| `blk_syntax`, `cdef_dir`, `msac` | 928c6df | nothing |
 
 ## Repeating a layout
 

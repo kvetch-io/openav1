@@ -30,8 +30,10 @@ check_placement -verbose
 set far 0; foreach l $CELLS { lassign $l i x y; set c [[$b findInst $i] getBBox]; set m [expr {abs([ord::dbu_to_microns [$c xMin]] - $x) + abs([ord::dbu_to_microns [$c yMin]] - $y)}]; if {$m > $far} { set far $m; set who $i } }
 puts "WIRE cells placed; farthest from where it was wanted: $who, [format %.1f $far] um"
 source $P/setRC.tcl
-# every wire of the trial on metal7 and metal8, or the global router takes the lower layers as far as they are free
-set_routing_layers -signal metal7-metal8 -clock metal7-metal8
+# every wire of the trial on metal7 and metal8, or the global router takes the lower layers as far as they are free. metal5 and 6 stay open for the few um a pin under a power
+# bar has to step aside (without them 1,500 of 2,950 violations were such pins): no capacity in the global route, so that no wire runs there (at 0.98 half of the wire did). report counts what did
+set_routing_layers -signal metal5-metal8 -clock metal5-metal8
+set_global_routing_layer_adjustment metal5-metal6 1.0
 set_global_routing_layer_adjustment metal7-metal8 0.2
 [$b findNet clk] setSpecial
 # nor the few um from the launching register to the first buffer: not measured, and they would take metal7 from the wires
