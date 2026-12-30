@@ -96,6 +96,8 @@ module mv_stack
         for (int i = 1; i <= 7; i++) if (rf == 4'(i)) gmp = signed'(ihdr.gm_params[24 * (6 * (i - 1) + j) +: 24]);
     endfunction
 
+    function automatic logic signed [30:0] gm_half(input logic signed [23:0] v); gm_half = 31'(signed'(v[14:1])); endfunction
+
     // lower_mv_precision (7.10.2.10)
     function automatic logic signed [17:0] lower_prec(input logic signed [17:0] v);
         logic [17:0] a, a_int;
@@ -561,10 +563,16 @@ module mv_stack
                 g_y <= 17'(signed'({2'b0, r, 2'b0})) + 17'(signed'({10'b0, blk_h(bs) >> 1})) - 17'sd1;
             end
             if (gv[1]) begin
-                g_p1 <= 44'(gp[2] - 24'sd65536) * 44'(g_x);
-                g_p2 <= 44'(gp[3]) * 44'(g_y);
-                g_p3 <= 44'(gp[4]) * 44'(g_x);
-                g_p4 <= 44'(gp[5] - 24'sd65536) * 44'(g_y);
+                // elements 2 .. 5 are 2 x a number of 14 bits, 2 and 5 around 65536 (5.9.25; reg_bus_pkg::reg_gm): products of 14 x 17 bits (K60-292,
+                // until then 24 x 17). A cleared header's 0 in 2 and 5 comes out otherwise, but then the type is IDENTITY and nobody reads the sums
+                g_p1 <= 44'(gm_half(gp[2]) * 31'(g_x)) <<< 1;
+                g_p2 <= 44'(gm_half(gp[3]) * 31'(g_y)) <<< 1;
+                g_p3 <= 44'(gm_half(gp[4]) * 31'(g_x)) <<< 1;
+                g_p4 <= 44'(gm_half(gp[5]) * 31'(g_y)) <<< 1;
+`ifndef SYNTHESIS
+                if (!rst && g_typ != 2'd0) for (int j = 2; j < 6; j++)
+                    if (24'(gm_half(gp[j])) * 24'sd2 + ((j == 2 || j == 5) ? 24'sd65536 : 24'sd0) != gp[j]) $fatal(1, "mv_stack: gm_params element %0d is %0d, not a value of 5.9.25", j, gp[j]);
+`endif
             end
             if (gv[2]) begin
                 g_typ_d <= g_typ;

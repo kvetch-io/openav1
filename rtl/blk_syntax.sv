@@ -331,7 +331,10 @@ module blk_syntax
     // through the centre and difference adders, a 16 x 16 product and the accumulator in one clock was the longest
     // path left in the block: 2.57 ns in Nangate45, 2.89 ns in the decoder.)
     logic        ls_go, ls_first, ls_ok, ls_z;
-    logic signed [15:0] ls_sx, ls_sy, ls_dx, ls_dy;
+    // 12 bits: a scanned neighbour's block holds a position beside this block and is at most 128 wide, so the two centres are at most 128
+    // samples apart (1,024 in eighths), and a sample whose vector differs by 256 or more has zero terms (ls_z). The scan's positions and
+    // these widths are proven together (tools/equiv_width.py blk_warp_sample; K60-292, until then 16 bits)
+    logic signed [11:0] ls_sx, ls_sy, ls_dx, ls_dy;
     mv_ent_t     ws_ent;                                 // the scanned neighbour's entry, registered (S_WS_R)
     logic        ws_wr;
     logic [223:0] ls_rec;
@@ -341,8 +344,8 @@ module blk_syntax
     logic        warp_ok;
     assign warp_ok = !ihdr.force_integer_mv && ihdr.allow_warped_motion && !ihdr.ref_scaled[3'(rf0 - 4'd1)];
     always_comb for (int i = 0; i < 7; i++) ls_rec[32 * i +: 32] = (ws_nv != 4'd0) ? ls_v[i] : ls_1[i];
-    function automatic logic signed [31:0] ls_product(input logic signed [15:0] a, input logic signed [15:0] b);
-        return ((32'(a) * 32'(b)) >>> 2) + 32'(a) + 32'(b);          // the shift binds looser than +: parenthesised
+    function automatic logic signed [31:0] ls_product(input logic signed [11:0] a, input logic signed [11:0] b);
+        return 32'(((24'(a) * 24'(b)) >>> 2) + 24'(a) + 24'(b));          // the shift binds looser than +: parenthesised
     endfunction
     // transform-size tree (read_var_tx_size) walked with an explicit node stack, leaves listed in decode
     // order (= transform_tree order: both are z-order over the same quadtree)
@@ -1311,7 +1314,11 @@ module blk_syntax
                             // are formed and added in the next clock, from these registers
                             ls_go <= 1'b1; ls_first <= (ws_n == 4'd0); ls_ok <= valid;
                             ls_z <= !((dmr < 16'sd256 && dmr > -16'sd256) && (dmc < 16'sd256 && dmc > -16'sd256));
-                            ls_sx <= 16'(sx); ls_sy <= 16'(sy); ls_dx <= 16'(dx); ls_dy <= 16'(dy);
+                            ls_sx <= 12'(sx); ls_sy <= 12'(sy); ls_dx <= 12'(dx); ls_dy <= 12'(dy);
+`ifndef SYNTHESIS
+                            if (dmr < 16'sd256 && dmr > -16'sd256 && dmc < 16'sd256 && dmc > -16'sd256 && (20'(12'(sx)) != sx || 20'(12'(sy)) != sy || 20'(12'(dx)) != dx || 20'(12'(dy)) != dy))
+                                $fatal(1, "blk_syntax: a warp sample at (%0d, %0d) to (%0d, %0d) does not fit 12 bits", sx, sy, dx, dy);
+`endif
                             ws_n <= ws_n + 4'd1;
                             if (valid) ws_nv <= ws_nv + 4'd1;
                         end

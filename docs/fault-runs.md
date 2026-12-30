@@ -89,6 +89,9 @@ four workers; for the last three "before" is the bench on 34139cd. Part of the c
 `tb/faults/`: a mask still counted 12 bits a sample, and rules were missing.
 The five arithmetic blocks (cfl to itx_unr) are built as the decoder builds them (`blocks.txt`), with three workers on a machine under load.
 
+**After K60-292** (new RTL, so other faults were drawn): `lf_filt` 190 of 200 caught, 9 harmless, 1 visible; `mc_filt` 170 of 199, 25 unseen, 4 harmless. The visible one is the lowest bit
+of the narrow filter's upper clamp at 10 bits. The bench does not draw samples that reach it; that the RTL is right there is proven ("Narrowed arithmetic").
+
 ## The gaps, and what closed them
 
 No run showed a bug in the RTL. What the benches did not look at before, by block:
@@ -249,7 +252,40 @@ Resets are free inputs in every case. **What is assumed and not proven by the to
 | `ipred` | the DC sum is at most that of full-scale samples on the sides the block has; an edge sum at most that of the samples read so far; two weights add up to 256 or 32 | 7.11.2.5, 7.11.2.4, 7.11.2.6 |
 | `cfl` | block size 16 to 1024 samples; the running sum at most 1024 values of 4092 | 7.11.5: a value is at most 4 times a sample |
 | `itx_unr` | a rotation of two 18-bit values is never -2^18 | the rotation's gain is at most 1.42; calculated |
+| `mc_filt_taps_*` | the two distance weights add up to 16; a warp filter is one of the 193 | 7.11.3.15; 7.11.3.5. Both stop a simulation where they do not hold |
+| `mv_stack_gm*` | elements 2 to 5 of a global-motion model are even and at most 8,192 from their default | 5.9.25 |
+| `blk_warp_sample*` | the block's size and that of the neighbour's record are among the 22 | the bitstream has no other |
 | `lf_filt`, `cdef_row`, `lr_wiener_*`, `itx_row` | only the ranges of the inputs (`legal`) | the sections named in the cases |
+
+**What it gave for K60-292** (the cuts of [gate-census.md](gate-census.md); old ea0157c). Each case again with planted errors, all found:
+
+| case | registers | outputs | memories | result | planted errors |
+|---|---|---|---|---|---|
+| `blk_warp_sample` | 11 / 11 / 460 | 0 / 0 / 61 | 0 / 0 / 10 | equal where asked | the position above right four times as far: found (by the rule of the scan); one bit less for `ls_dx`: found |
+| `blk_warp_sample_products` | 14 / 14 / 457 | 0 / 0 / 61 | 0 / 0 / 10 | equal where asked | the wrong factor: found |
+| `blk_warp_sample_dropped` | 14 / 14 / 457 | 0 / 0 / 61 | 0 / 0 / 10 | equal where asked | none planted: nothing is taken from the sample |
+| `mv_stack_gm` | 156 / 156 / 4 | 24 / 24 / 0 | none | equal where asked | a sum off by one: found |
+| `mv_stack_gm_products` | 4 / 4 / 156 | 0 / 0 / 24 | none | equal where asked | a factor off by one: found |
+| `lf_filt_luma_pipe0` | 22 / 22 / 0 | 2 / 2 / 0 | none | equal | rounding: found; `mod` flag: found |
+| `lf_filt_luma_pipe1` | 27 / 27 / 0 | 2 / 2 / 0 | none | equal | rounding: found; `mod` flag: found |
+| `lf_filt_chroma_pipe0` | 4 / 4 / 0 | 2 / 2 / 0 | none | equal | rounding: found; `mod` flag: found |
+| `lf_filt_chroma_pipe1` | 9 / 9 / 0 | 2 / 2 / 0 | none | equal | rounding: found; `mod` flag: found |
+| `mc_filt_taps_hw8_2` | 622 / 622 / 0 | 21 / 21 / 0 | 20 / 20 / 0 | equal | rounding of the blend: found; a subpel tap one bit narrower: found; the copy on a negative tap: found |
+
+`mc_filt` is built with HW8=2: that case is proven whole, the blend included. HW8=0 is proven without the blend, whose text is the same. HW8=1 was not asked; its unit suites pass.
+
+Three things were needed that K60-247 did not need, all described at the head of the script:
+
+- **Sums put together in another way** (`lf_filt`) are asked about one word at a time (`wires`), and alone: between `push` and `pop` the solver does not simplify
+  first, and `opt -full` had cut the adders into pieces. What had no answer in 90 seconds then takes a few.
+- **A product with a narrower operand** (`mv_stack`) is decided at once when the register is written with its free bits only (`form`). That it has this form is
+  the proven `hold` of the case before it.
+- **A table read past its end** (`mc_filt`, warp filters 193 to 255) is any value, and another one in each copy. Both copies get 0 there (`same`); the RTL stops a
+  simulation that reads there.
+
+`coef_rd`'s 128 places for the levels instead of 1,024 are another design, not narrower arithmetic. There the proof is an enumeration, `tools/level_window.py`: all scan tables, every
+number of coefficients, every read. In simulation the whole map runs beside it and every read is compared (`$fatal` LEVEL WINDOW). Three planted
+faults, each stopped by it: `TS_PLUSARGS="+lw_fault=1"` (the coefficient being decoded is not masked), `2` (half the places), `3` (old levels not cleared).
 
 Two differences the solver reported were none, and show how to read it. `itx_unr` keeps a 19th bit for an ADST's negated value and a DCT ignores it;
 the solver set it against the sign, which a DCT cannot. `ipred`'s `wh` was free, though it is loaded with `w` and `h`. Both are rules now that the tool

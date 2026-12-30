@@ -1,0 +1,22 @@
+# registers named like a valid that no reset clears, and why that is safe (tools/reset_check.py; K60-293). One a line: file name reason
+# -- not valids: the v of chroma, or a value
+blk_syntax.sv ls_v        data: the warp samples' sums, cleared when a block's samples start
+blk_syntax.sv cfl_v       data: chroma-from-luma alpha of V, cleared at each block's start
+blk_syntax.sv sign_v      data: the sign of that alpha, written by the state before those that read it
+ipred.sv la_v             data: samples of the left edge
+itx2d.sv dc_v             data: the DC value, loaded when a DC-only block starts
+lr_syntax.sv se_v         data: the value of a coefficient being read
+pal_syntax.sv col_v       data: the palette's V colours, written before the plane's done
+pal_syntax.sv ns_v        data: bits of a non-symmetric literal, read one state after they are written
+# -- valids that only a state reads, and that are written on the way into it (the states themselves are reset)
+blk_syntax.sv cdef_valid  cleared at each block's start, copied into the block's record at its end
+itx2d.sv rd_v             cleared on both ways into S_STRM, the only state that lets it store
+itx2d.sv ld_v             as rd_v
+itx2d.sv st_v             as rd_v; outside S_STRM it only moves registers of the engine
+mv_stack.sv h_v0          written for list 0, read for list 1 of the same position
+pal_syntax.sv n1_v        set when the index map starts, read in its states only
+recon_top.sv px_valid     cleared on the way into R_PAL, read in R_PAL and R_PAL_LAST only
+recon_top.sv sd_valid     cleared at each transform's start (x_go), read in X_DQ only
+warp_setup.sv lvalid      set at each start, read at the end
+warp_setup.sv valid       written with done, read with it
+cdf_store.sv fwd_v         written with each read of a row, looked at until the next one: nothing takes a row before it has asked for one

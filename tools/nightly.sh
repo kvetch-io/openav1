@@ -160,6 +160,7 @@ ARGON=$PWD/streams/argon/profile0_core/streams
 # identifiers used before their declaration: Verilator accepts them, Vivado makes implicit 1-bit nets (2026-11-09: mc_filt's
 # v_hold was tied to 0 in three netlists while every suite and gate rung passed)
 run decl_order         bash -c 'python3 tools/check_decl_order.py rtl/*.sv && echo "OK: {decl_order: clean}" || { echo "%Error: identifiers used before their declaration"; exit 1; }'
+run reset_check        bash -c 'python3 tools/reset_check.py --test && python3 tools/reset_check.py && echo "OK: {reset_check: clean}" || { echo "%Error: a valid, busy, state or pending without a reset (rtl/reset_waivers.txt)"; exit 1; }'   # BUG-103
 # the one list of RTL files (fpga/u200/build.sh) is whole, and a missing or doubled file is caught (WF-106)
 run rtl_files          bash -c 'tools/rtl_files_test.sh || { echo "%Error: the list of RTL files"; exit 1; }'
 run nightly_inputs     bash -c 'tools/nightly_inputs_test.sh || { echo "%Error: tools/nightly_inputs.sh"; exit 1; }'
@@ -283,7 +284,8 @@ run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters 
 # register in the bus of one tap, one wrong bit in one of its registers: each must end the run with the check's message
 run reg_tap_unit       python tb/runner.py reg_tap
 run reg_tap_unit_tpe1  NL=4 TPE=1 python tb/runner.py reg_tap
-run coef_top_unit      OK_NEED=coefs:3500,all_zero:30 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
+run level_window       bash -c 'python3 tools/level_window.py && echo "OK: {level_window: no read finds another level than its own}"'   # coef_rd's 128 places for the levels: every scan table and every number of coefficients (K60-292)
+run coef_top_unit      COEF_TRIALS=24 OK_NEED=coefs:3500,all_zero:30,scans:37 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run cdf_wires_unit     OK_NEED=saves:15,given_up:20,stops:100,held:100000,waits:300 python tb/runner.py cdf_wires_tb_top test_cdf_wires   # a CDF row over 64 wires, there and back: gaps, slow writes, saves and rows given up in the middle (K60-264)
 run cdf_store_unit     python tb/runner.py cdf_store   # the CDF rows' store, two tiles' copies, against a table (AV1-28)
 run ibc_here_unit      python tb/runner.py ibc_here    # the first line the row store still holds, every input (AV1-28)
@@ -559,6 +561,12 @@ run dec_host_bad_load  ITX_UNROLL=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_W
 run dec_host_bad_end   ITX_UNROLL=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_LOADS=24 BAD_LOADS_AT=end BAD_SEEDS=7 BAD_W=128 BAD_H=96 python tb/runner.py dec_host test_dec_host_bad   # a soft reset while one block ends in the predictor and the next has been taken, 24 times (K60-274 step n)
 run dec_host_bad_nowait FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_CLEAN=0 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad   # the same with a host that does not wait
 run dec_host_quit      QUIT_STEP=4 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 python tb/runner.py dec_host test_dec_host_quit   # a soft reset at every phase of the writers' bursts
+# the chip's build from a random start (TS_XINIT: registers and memories; the RTL's own checks count from the end of the reset), and reset in the
+# middle of a frame, then decoded from the start: by aresetn at three points, by CTRL bit 0 at three, at one with reference reads owed and at one with a
+# flush beat on the channel (docs/datasheet.md, Reset; K60-293, BUG-103)
+run dec_host_poweron_8  TS_NEED=inter:2 TS_XINIT=1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=16 REG_COPIES=1 FBX=12 FBY=12 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" TS_FRAMES=0,1,2 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_poweron_10 TS_NEED=inter:1 TS_XINIT=2 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=16 REG_COPIES=1 FBX=12 FBY=12 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_masks_10bit.ivf" TS_FRAMES=0,1 python tb/runner.py dec_host test_dec_host_inter
+run dec_host_warm       TS_NEED=inter:1 TS_WARM=200p,3000p,20000p,200ps,6000s,20000ps,25000rs,1000ws TS_AXI_LAT=400 TS_AXI_OUT=8 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 SB128=1 TE=4 TPE=2 REF_RING=16 REG_COPIES=1 FBX=12 FBY=12 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" TS_FRAMES=0,1 python tb/runner.py dec_host test_dec_host_warm
 # the tile bytes' reads (K60-121): a failed one at the start, middle and end of a tile; a length, an address, a register that is refused;
 # registers written while the row runs (the picture stays). And a soft reset while the memory owes tile bytes, the buffer used again at once;
 # and a tile far longer than it needs, whose last reads are owed when the row is done

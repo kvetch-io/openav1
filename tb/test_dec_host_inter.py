@@ -586,6 +586,14 @@ def perf_write(frame_tag, rows_):
 
 @cocotb.test()
 async def dec_host_inter_vs_model(dut):
+    await decode_streams(dut)
+
+
+BUS = {}                                                     # the memories behind the ports: a soft reset does not reset them
+
+
+async def decode_streams(dut, reset=True):
+    """the whole run, from the reset on (reset False: tb/test_dec_host_warm.py has just given a soft one; the memories go on, with what they still owe)"""
     debug = bool(os.environ.get("TD_DEBUG"))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     if os.environ.get("TD_MCTRACE"):
@@ -603,7 +611,7 @@ async def dec_host_inter_vs_model(dut):
     ax = AxiLite(dut, dut.clk)
     # TS_AXI_STALL: the chance that the memory model holds an address or a beat back for a clock (0.2 as always; 0 is
     # the nearest to the card since rf_ddr_bridge, with TS_AXI_LAT / TS_AXI_OUT for its latency: tools/perf_compare.py)
-    mem = AxiMem(dut, dut.clk, seed=1, stall=float(os.environ.get("TS_AXI_STALL", "0.2")))
+    mem = BUS["mem"] if not reset else AxiMem(dut, dut.clk, seed=1, stall=float(os.environ.get("TS_AXI_STALL", "0.2")))
     seg_ranges = []                                          # the segment-id areas the loads read, as [first, past the last) addresses
     if MF_SLOW or SEG_SLOW:
         def slow(adr):
@@ -616,18 +624,20 @@ async def dec_host_inter_vs_model(dut):
     # reference fetch's channel; with RCH2=1 (K60-162) the chroma lane's fetch has its own, and TS_AXI_RATE=<beats a
     # clock> puts the controller's rate behind them (tb/axi_mem.py ReadRate)
     global RF_READERS
-    RF_READERS = [mem.reader("m_rf_axi_")] + ([mem.reader("m_rf2_axi_", seed=4)] if int(os.environ.get("RCH2", "0")) else [])
-    ReadRate.share(RF_READERS)
-    flush_w = mem.writer("m_rf_axi_")                        # the picture flush's 64-byte write channel (K60-101)
+    RF_READERS = BUS["readers"] if not reset else [mem.reader("m_rf_axi_")] + ([mem.reader("m_rf2_axi_", seed=4)] if int(os.environ.get("RCH2", "0")) else [])
+    if reset:
+        ReadRate.share(RF_READERS)
+    flush_w = BUS["flush"] if not reset else mem.writer("m_rf_axi_")                        # the picture flush's 64-byte write channel (K60-101)
     dram = AxiMem.dram_behind([mem, flush_w] + RF_READERS, dut._log.info)      # TS_DRAM: one DRAM behind them all (K60-272)
-    cocotb.start_soon(mem.run())
-    cocotb.start_soon(mem.run_read())
-    for r_ in RF_READERS:
-        cocotb.start_soon(r_.run_read())
-    cocotb.start_soon(flush_w.run())
-    dut.aresetn.value = 0
+    dut.aresetn.value = int(not reset)
+    if os.environ.get("TS_XINIT"):                           # the outputs are random until the first clock edge in reset: what is behind the ports waits
+        await ClockCycles(dut.clk, 2)
+    if reset:
+        BUS.update(mem=mem, readers=RF_READERS, flush=flush_w, tasks=[cocotb.start_soon(c) for c in
+                   [mem.run(), mem.run_read(), flush_w.run()] + [r_.run_read() for r_ in RF_READERS]])
     await ClockCycles(dut.clk, 4)
     dut.aresetn.value = 1
+    os.environ["TS_XINIT_ARMED"] = "1"                       # (tb/xinit_stop.cpp: with TS_XINIT the RTL's checks count from here on)
     await ClockCycles(dut.clk, 2)
     ident = await ax.read(R_ID, expect=0xA71D0001)
     assert ident == 0xA71D0001, f"ID register reads 0x{ident:08x}"

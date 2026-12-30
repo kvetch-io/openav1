@@ -208,7 +208,7 @@ With nothing to do (inputs held) the logic's switching power is zero and the who
 ## Enables and clock gates (K60-283)
 
 The missing enables of the table above were put in, but for `ipred`'s and `msac`'s (`itx_unr`, `itx2d`, `mc_filt`, `cdef_dir`, `cdef_row`, and the memories' read enables), and
-`bin/chip_synth.sh` makes clock gates on nangate45, by default since batch 35 (`tools/chip_check.py` too; its record keeps gated runs apart as `nangate45+cg`). The two belong together: **without gates an enable is a hold multiplexer a bit, the
+`bin/chip_synth.sh` makes clock gates on nangate45, by default since batch 35 (`tools/chip_check.py` too; its record keeps gated runs apart as `nangate45+cg`, and since 0fa8791 the flow's number behind it, `+f2`). The two belong together: **without gates an enable is a hold multiplexer a bit, the
 flip-flop is clocked all the same, and `itx2d` grows by 33 kNAND2 (456 -> 489); with gates it is as large as before the enables (455).**
 
 Register clock power that is left when every enable drives gates, mW, same recordings (net of the gates' own cost):

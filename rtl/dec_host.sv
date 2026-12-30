@@ -1047,7 +1047,7 @@ module dec_host
     // FS_STATUS bit 0 stays up from a CDF save's START until bit 6 says it is done (AV1-22)
     logic sv_asked;
     always_ff @(posedge clk)
-        if (!aresetn) sv_asked <= 1'b0;
+        if (!aresetn || ctrl[0]) sv_asked <= 1'b0;           // a soft reset gives the save up: it is never done
         else begin
             if (go_save) sv_asked <= 1'b1;
             if (sv_asked && !sv_done_s && !fs_busy) $fatal(1, "dec_host: FS_STATUS shows an idle sideband with a CDF save under way");
