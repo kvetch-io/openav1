@@ -393,7 +393,7 @@ module pic_flush
     assign s_need = (32'(s_len) < GROUP) ? s_len : 7'(GROUP);
     assign aw_hs = awvalid && awready;
     assign aw_go = s_act && !stop && sl.beats != '0 && (!awvalid || awready) && (32'(bq_n) >= 32'(owed) + 32'(s_need))
-                   && (32'(b_out) + 32'(awvalid) < OUTN) && (32'(3'(nq_w - nq_r)) + 32'(awvalid) < 4);
+                   && (32'(b_out) + 32'(awvalid) < OUTN) && (32'({nq_w - nq_r}) + 32'(awvalid) < 4);
     assign tok_in = s_act && !stop && sl.beats == '0 && !awvalid && b_out == '0;
     assign aq_pop = (aq_w != aq_r) && !stop && (!s_act || tok_in || (aw_go && sl.beats == 16'(s_len)));
     assign w_go   = w_act && (!wvalid || wready) && (stop || bq_n != '0);
@@ -451,7 +451,7 @@ module pic_flush
     always_ff @(posedge clk) if (aresetn) begin
         if (!frame_start && row_final && !started) $fatal(1, "pic_flush: a row is final before the frame has started");
         if (row_final && en && plane_n[0]) $fatal(1, "pic_flush: %0d planes: a picture has one or three", 32'(plane_n) + 1);
-        if (row_final && 32'(4'(fq_w - fq_r)) == QN) $fatal(1, "pic_flush: a released row found the queue full and is lost");
+        if (row_final && 32'({fq_w - fq_r}) == QN) $fatal(1, "pic_flush: a released row found the queue full and is lost");
         if (STRIP != 0 && ws == W_END) $fatal(1, "pic_flush: a band without a line of plane %0d", wp);
         if (row_in && rows_out == '0) $fatal(1, "pic_flush: a row done that was never begun");
         if (!stop && ((t_v[RLAT-1] && 32'(pf_cnt) == PFN && !p_take) || (b_push && 32'(bq_n) == BUFN && !b_pop))) $fatal(1, "pic_flush: a queue ran over");
