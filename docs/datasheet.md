@@ -59,7 +59,8 @@ clock at which no picture is late.
   MINECRAFT (screen content, 39.8 Mbit/s) with 8.
 - Corrected on 2026-12-28: 177 and 204 MHz stood here with 4 pictures. They spread hidden frames evenly over the shown ones; the hidden
   frames of a clip's first group are all decoded before its second picture. The version of 2026-12-29 (f325a4e) needs **220 MHz**
-  within 40 Mbit/s and 232 MHz over all; it reaches 452 MHz
+  within 40 Mbit/s and 232 MHz over all on these 165 streams, 260 MHz on a stream of libaom's speed 1 (measured 2026-12-29), and misses
+  4K60 where the resolution changes in mid-stream ([4k60-budget.md](4k60-budget.md)); it reaches 452 MHz
   without wires and 423 MHz with estimated ones (synthesis before layout; netlist checked against the RTL, K60-288). Rule and table: [4k60-budget.md](4k60-budget.md).
 - The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1: 88 at 3840x2160,
   70 at 1920x1080 and 7 at 2048x858 (corrected 2026-12-29: "at 2160p" stood here). All are bit-exact.
