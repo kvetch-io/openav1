@@ -89,10 +89,14 @@ def mend(marks, gates, nets, old=()):
         for c, xy in corner.items():
             for s in seg:
                 if s[0] != c[0] or s[1:3] == s[3:5]: continue
-                # the corner itself: an end of a piece among the marks' own points, where a piece along x and one along y meet
+                # the corner itself: an end of a piece next to the middle of the marks, where a piece along x and one along y meet
                 for p in ((s[1], s[2]), (s[3], s[4])):
-                    if any(abs(p[0] - q[0]) < 2e-3 and abs(p[1] - q[1]) < 2e-3 for q in xy):
-                        if meets(seg, c[0], p): out.add(('corner', name, f'metal{c[0]}', f'{p[0]:.4f}', f'{p[1]:.4f}')); found.add(c)
+                    if all(abs(p[i] - sum(q[i] for q in xy) / len(xy)) < .045 for i in (0, 1)):
+                        if meets(seg, c[0], p):       # where the two pieces miss each other by a hair, a square for each
+                            found.add(c)
+                            for t in seg:
+                                for a, b in ((t[1], t[2]), (t[3], t[4])):
+                                    if t[0] == c[0] and t[1:3] != t[3:5] and abs(p[0] - a) < .021 and abs(p[1] - b) < .021: out.add(('corner', name, f'metal{c[0]}', f'{a:.4f}', f'{b:.4f}'))
         for a in ant:
             if any(inside(s, a[0], a[1], a[2], WIDTH[a[0]] / 2 + 1e-3) for s in seg):
                 g = [(i, p) for i, p in ends if i != 'PIN' and abs(gates.get((master[i], p), -1) - a[3]) < 1e-6]

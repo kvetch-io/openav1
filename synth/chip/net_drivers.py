@@ -41,12 +41,15 @@ def liberty_outputs(files):
     return out
 
 
-def names(text):
-    """the nets of a pin's connection as written, `a/b[3]`; parts of a bus one by one, constants left out"""
+def names(text, bus=()):
+    """the nets of a pin's connection as written, `a/b[3]`; parts of a bus one by one, constants left out. bus: the declared buses of flattened blocks; the name `\\a/b[3] ` beside
+    the bus `\\a/b ` is not its bit 3 and comes out as `a/b[3] (not the bus's)`"""
     for m in NAME.finditer(text):
         n, a, b = (m[1], m[2], m[3]) if m[1] else (m[7], m[8], m[9])
         if n is None:
             continue
+        q = re.fullmatch(r'(.*)\[\d+\]', n)
+        if q and q[1] in bus: n += " (not the bus's)"
         if b is not None:
             for i in range(min(int(a), int(b)), max(int(a), int(b)) + 1):
                 yield f'{n}[{i}]'
@@ -56,7 +59,7 @@ def names(text):
 
 def undriven(netlist, outputs):
     """a flat netlist as OpenROAD writes it -> [nets with a load and without a driver], one load of each"""
-    driven, used, inputs, bus = set(), {}, set(), {}
+    driven, used, inputs, bus, flat = set(), {}, set(), {}, buses(netlist)
     cell = inst = pin = None; cells = {c for c, _ in outputs}; modules = 0; unknown = set()
     for l in open(netlist):
         s = l.strip()
@@ -73,7 +76,7 @@ def undriven(netlist, outputs):
                 used.update((b, ('port', n, '')) for b in bits[m[2] is not None:] if b not in used)
             continue
         if s.startswith('assign '):
-            a, b = s[7:].split(' = '); driven.update(names(a)); used.update((n, ('assign', a, '')) for n in names(b) if n not in used); continue
+            a, b = s[7:].split(' = '); driven.update(names(a, flat)); used.update((n, ('assign', a, '')) for n in names(b, flat) if n not in used); continue
         m = re.match(r'(\w+) (\\\S+ |[\w$]+)\s*\(', s)
         if m:
             cell, inst, pin = m[1], m[2], None; s = s[m.end():]
@@ -85,9 +88,9 @@ def undriven(netlist, outputs):
             if pin is None:
                 continue
             if (cell, pin) in outputs:
-                driven.update(names(part))
+                driven.update(names(part, flat))
             else:
-                for n in names(part):
+                for n in names(part, flat):
                     if n not in used:
                         used[n] = (cell, inst.strip().lstrip('\\'), pin)
     for n, bits in bus.items():        # a bus driven whole
@@ -195,8 +198,16 @@ class Design:
         sys.exit(f'net_drivers: {net}: a loop')
 
 
-def written(net):
-    """as Verilog; the nets of the top module are buses there, those of a flattened block are names with the bit in them"""
+def buses(netlist):
+    """the escaped names that the netlist declares as buses: since OpenROAD writes a flattened block's buses so (`wire [26:0] \\u_pal/cc_n ;`), a bit of one is `\\u_pal/cc_n [11]`"""
+    return {m[1] for m in re.finditer(r'^\s*(?:wire|input|output|inout)\s*\[-?\d+:-?\d+\]\s*\\(\S+)', open(netlist).read(), re.M)}
+
+
+def written(net, bus=()):
+    """as Verilog; the nets of the top module are buses there. Those of a flattened block are names with the bit in them, unless the netlist declares the bus: the bit stands
+    after the escaped name's blank then. `\\a/b[3] ` beside a bus `\\a/b ` is another net, a new one, and the bit stays without its driver (K60-297)"""
+    m = re.fullmatch(r'(.*)(\[\d+\])', net)
+    if m and m[1] in bus: return f'\\{m[1]} {m[2]}'
     return net if '/' not in net and re.fullmatch(r'[A-Za-z_]\w*(\[\d+\])?', net) else f'\\{net} '
 
 
@@ -211,7 +222,7 @@ def check(netlist, outputs):
 
 
 def restore(yosys, netlist, out, outputs):
-    un, driven = undriven(netlist, outputs); d = None; new, bad, kinds = [], [], {'constant net': 0, 'port that is a constant': 0, 'port that is an input': 0}
+    un, driven = undriven(netlist, outputs); d = None; bus = buses(netlist); new, bad, kinds = [], [], {'constant net': 0, 'port that is a constant': 0, 'port that is an input': 0}
     for n in un:
         m = CONST.search(n)
         if m:
@@ -222,7 +233,7 @@ def restore(yosys, netlist, out, outputs):
         src = next((s for s in seen[1:] if s in driven), None)
         if src is None:
             bad.append((n, seen)); continue
-        new.append((n, written(src))); kinds['port that is an input'] += 1
+        new.append((n, written(src, bus))); kinds['port that is an input'] += 1
     for n, s in bad:
         print(f'net_drivers: {n}: followed to {s[-1]}, which nothing drives in {netlist} either')
     if bad:
@@ -234,7 +245,7 @@ def restore(yosys, netlist, out, outputs):
         for l in f:
             if l.startswith('endmodule'):
                 for i, (n, s) in enumerate(new):
-                    g.write(f' {ties[s][0]} restored_tie_{i} (.{ties[s][1]}({written(n)}));\n' if isinstance(s, int) else f' assign {written(n)} = {s};\n')
+                    g.write(f' {ties[s][0]} restored_tie_{i} (.{ties[s][1]}({written(n, bus)}));\n' if isinstance(s, int) else f' assign {written(n, bus)} = {s};\n')
             g.write(l)
     print(f'net_drivers: {len(new)} drivers put back: ' + ', '.join(f'{v} {k}' for k, v in kinds.items()))
     for n, s in new:
@@ -315,6 +326,13 @@ endmodule
         o = open(f('o.v')).read()
         for n, v in lost.items():
             ok(f'{n} = {v}', f' assign {n} = {v};' in o if isinstance(v, str) else re.search(rf'LOGIC{v}_X1 restored_tie_\d+ \(\.Z\({re.escape(n)}\)\);', o) is not None)
+        # a bus of a flattened block, declared as a bus: the driver must be on its bit, not on a new net of that name; and a bit written as a name stays one
+        for what, decl, bit in (('a declared bus', ' wire [3:0] \\\\u/c ;\n', '\\\\u/c [3]'), ('a name with the bit in it', ' wire \\\\u/c[3] ;\n', '\\\\u/c[3] ')):
+            decl, bit = decl.replace('\\\\', '\\'), bit.replace('\\\\', '\\'); open(f('b.v'), 'w').write(decl)
+            ok(f'the driver of a bit of {what}', written('u/c[3]', buses(f('b.v'))) == bit)
+        n2 = 'module top (y);\n output y;\n wire [3:0] \\u/c ;\n BUF_X1 _0_ (.A(\\u/c [3]),\n    .Z(y));\n LOGIC1_X1 t (.Z(%s));\nendmodule\n'
+        for what, z, lost2 in (('a driver on the bit of a bus is one', '\\u/c [3]', set()), ("a driver on a net named like the bit is none", '\\u/c[3] ', {'u/c[3]'})):
+            open(f('c.v'), 'w').write(n2 % z); ok(what, set(undriven(f('c.v'), out)[0]) == lost2)
     return bad
 
 

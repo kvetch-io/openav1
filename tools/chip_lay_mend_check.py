@@ -11,7 +11,9 @@ COMPONENTS 3 ;
 END COMPONENTS
 NETS 3 ;
     - bent ( d A ) + USE SIGNAL
-      + ROUTED metal3 ( 2000 2000 ) ( 3000 * 0 ) ( * 4000 ) via3_2 ;
+      + ROUTED metal3 ( 2000 2000 ) ( 3000 * 0 ) ( * 4000 ) via3_2
+      NEW metal3 ( 60000 60000 ) ( 61000 * 0 )
+      NEW metal3 ( 60980 60000 0 ) ( * 62000 ) ;
     - n[3] ( b A ) ( a\/g A ) + USE SIGNAL
       + ROUTED metal2 ( 8000 8000 ) via2_5
      ( 18000 * ) via3_2 ;
@@ -32,6 +34,8 @@ def refused(*items):
 
 c1 = item('METAL3.1', 'edge-pair: (1.5,0.9744;1.5,1)|(1.465,1.0606;1.465,1.035)'); c2 = item('METAL3.1', 'edge-pair: (1.5,1;1.5256,1)|(1.465,1.035;1.4394,1.035)')
 assert run(c1, c2) == [('corner', 'bent', 'metal3', '1.5000', '1.0000')], run(c1, c2)
+c3 = item('METAL3.1', 'edge-pair: (30.5,29.9744;30.5,30)|(30.455,30.0606;30.455,30.035)')
+assert run(c3) == [('corner', 'bent', 'metal3', '30.4900', '30.0000'), ('corner', 'bent', 'metal3', '30.5000', '30.0000')], run(c3)
 kept, moved = ('corner', 'bent', 'metal3', '1.5000', '1.0000'), ('corner', 'bent', 'metal3', '1.5000', '1.3000')
 assert run(old=(kept, moved)) == [kept]
 assert run(item('METAL3_ANTENNA', 'polygon: (4,3.965;4,4.035;9,4.035;9,3.965)', .02)) == [('diode', 'n[3]', r'a\/g', 'A')]

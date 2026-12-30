@@ -220,10 +220,16 @@ if {$stage eq "plan"} {
     if {$L(grt_iter) < 10} { exit }                 ;# a look at the crowding only
     repair_design -cap_margin $L(cap_margin) -slew_margin $L(cap_margin) -verbose
     global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -congestion_iterations [expr {max(10, $L(grt_iter) / 2)}] -allow_congestion -congestion_report_file $out/congestion1.rpt
-    estimate_parasitics -global_routing
-    repair_timing -setup -setup_margin $L(margin_setup) -verbose
-    repair_timing -hold -hold_margin $L(margin_hold) -verbose
-    global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -congestion_iterations [expr {max(10, $L(grt_iter) / 2)}] -verbose -allow_congestion -congestion_report_file $out/congestion.rpt
+    # moving the cells apart and routing them again undoes a part of a repair (blk_syntax: hold 0.000 after the repair, -0.032 ns at 18 ends after it): up to three rounds
+    for {set k 1} {$k <= 3} {incr k} {
+        estimate_parasitics -global_routing
+        repair_timing -setup -setup_margin $L(margin_setup) -verbose
+        repair_timing -hold -hold_margin $L(margin_hold) -verbose
+        global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -congestion_iterations [expr {max(10, $L(grt_iter) / 2)}] -verbose -allow_congestion -congestion_report_file $out/congestion.rpt
+        estimate_parasitics -global_routing; set v [list [sta::worst_slack_cmd max] [sta::worst_slack_cmd min]]
+        puts "LAY round $k of the repair on routed wires: setup and hold slack [lmap x $v { sta::format_time $x 3 }]"
+        if {[tcl::mathfunc::min {*}$v] >= 0} { break }
+    }
     # (refused while wires are over the tracks: GRT-0232. The detailed router's stage repairs antennas again in any case)
     if {[catch {repair_antennas ANTENNA_X1 -iterations 5} e]} { puts "LAY antennas NOT repaired before detailed routing: $e" } else { check_antennas -report_file $out/antennas_global.rpt }
     check_placement -verbose
