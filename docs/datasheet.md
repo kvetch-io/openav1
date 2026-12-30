@@ -80,6 +80,7 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 | | |
 |---|---|
 | clock | **451 MHz** without wires, **424 MHz** with estimated wire lengths (the direction search of CDEF is the slowest) |
+| after layout | **not known.** The wire-length model behind 424 MHz is too kind: on the one block laid out so far (`itx2d`, K60-297) the same netlist takes 2.32 ns with it and 3.06 ns with extracted wires |
 | planned | 330 MHz |
 | logic | 5.417 million NAND2 equivalents |
 | flip-flops | 280,881 |
