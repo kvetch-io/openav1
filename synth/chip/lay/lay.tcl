@@ -263,6 +263,16 @@ if {$stage eq "plan"} {
     report_wire_length -net * -detailed_route -file $out/wire.csv
     foreach n {VDD VSS} { analyze_power_grid -net $n -voltage_file $out/ir_$n.txt }
     report_power > $out/power.txt
+    # corners of wires, from mend.txt: only now, for the antenna check and the extraction put every wire into order and lose such a square
+    if {[file exists $out/mend.txt]} {
+        set f [open $out/mend.txt]; set k 0
+        foreach l [split [string trim [read $f]] "\n"] { lassign [split $l " "] kind n lay x y
+            if {$kind ne "corner"} { continue }
+            set q [[ord::get_db_tech] findLayer $lay]; set h [expr {[$q getWidth] / 2}]
+            set e [odb::dbWireEncoder]; $e append [[[ord::get_db_block] findNet $n] getWire]; $e newPath $q ROUTED; $e addPoint [ord::microns_to_dbu $x] [ord::microns_to_dbu $y]; $e addRect -$h -$h $h $h; $e end; incr k
+        }
+        close $f; puts "LAY corners filled: $k"
+    }
     write_verilog $out/$::env(LAY_TOP).v; write_def $out/$::env(LAY_TOP).def
     write_abstract_lef -bloat_occupied_layers $out/$::env(LAY_TOP).lef; write_timing_model $out/$::env(LAY_TOP).lib
     save final
@@ -280,12 +290,7 @@ if {$stage eq "plan"} {
     }
     global_connect; check_placement -verbose
     if {$k} { detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 }
-    foreach l $todo { lassign [split $l " "] kind n lay x y
-        if {$kind ne "corner"} { continue }
-        set q [[ord::get_db_tech] findLayer $lay]; set h [expr {[$q getWidth] / 2}]
-        set e [odb::dbWireEncoder]; $e append [[$b findNet $n] getWire]; $e newPath $q ROUTED; $e addPoint [ord::microns_to_dbu $x] [ord::microns_to_dbu $y]; $e addRect -$h -$h $h $h; $e end
-    }
-    puts "LAY mend: antennas: [check_antennas -report_file $out/antennas.rpt] nets over the limit"
+    puts "LAY mend: antennas after $k diodes: [check_antennas -report_file $out/antennas.rpt] nets over the limit"
     save drt
 } elseif {$stage eq "wires"} {       ;# the finished netlist timed with every model of its wires we use, so that only the wires differ: wires.txt
     begin final

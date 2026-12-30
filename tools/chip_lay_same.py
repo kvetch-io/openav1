@@ -5,6 +5,10 @@ A proof, not a simulation. Layout keeps every flip-flop, clock gate and memory u
 So both netlists are cut there: what a flip-flop, gate or memory puts out is a free input, what it receives (data, enables, addresses AND ITS CLOCK) is an output, beside
 the block's ports. The two combinational circuits left must have the same outputs for all inputs: ABC's cec decides it. The set of flip-flops, gates and memories, and the kind
 of each but for its drive strength, must be the same too. A clock must be the same function of the clock port and the clock gates' outputs: buffers only.
+A clock gate that only the netlist after has must be a copy of one before (the repair clones a gate with too many flip-flops). Its name says of which one; that is only where to
+look, not a reason to believe it. Its enable, its clock and any other input are compared with those of the original in the netlist BEFORE, for all inputs, like every other output. Equal
+inputs give the two gates' latches the same value in every low half of the clock, so both put out the same clock, and only on that ground the copy's output counts as the
+original's: a flip-flop behind the copy then needs the clock it had. A copy with another enable or clock fails the proof; a gate without an original is a difference.
 Not covered: whether the wires in the metal are the netlist (OpenROAD's router checks opens and shorts), and whether the netlist before is the RTL
 (tools/chip_power.py function). Exit status 0 only if ABC says the networks are equivalent."""
 import json
@@ -105,9 +109,37 @@ def write(path, order_in, order_out, d):
     return loose
 
 
+def original(name, before):
+    """of which gate before is this one named as a copy? clone_<n>_<name>, also of a copy, also below a module"""
+    while True:
+        m = re.fullmatch(r'(.*/)?clone_\d+_(.+)', name)
+        if not m: return None
+        name = (m[1] or '') + m[2]
+        if name in before: return name
+
+
+def pair(da, db):
+    """copies of clock gates: their inputs join the comparison against the original's before, their output becomes the original's. Returns {copy: original}"""
+    ka, kb = da[3], db[3]; pairs = {}
+    for c in sorted(set(kb) - set(ka)):
+        o = original(c, ka)
+        if o is None or not ka[o].startswith('CLKGATE') or kb[c] != ka[o] or kb.get(o) != ka[o]: continue
+        pins = lambda d, n: {k[len(n) + 1:]: v for k, v in d if k.startswith(n + ' ')}
+        ia, xa, xb = pins(da[1], o), pins(db[1], c), pins(db[0], c)
+        if set(ia) != set(xa) or set(xb) != {'GCK'}: continue
+        q = pins(db[0], o).get('GCK')
+        if q is None: continue
+        for p, w in ia.items(): da[1].append((f'{c} {p}', w))
+        db[0].remove((f'{c} GCK', xb['GCK'])); db[2].append(f'.names {q} {xb["GCK"]}\n1 1'); db[4].add(xb['GCK'])
+        del kb[c]; pairs[c] = o
+    return pairs
+
+
 def main():
     a, b, top, lib, work = sys.argv[1:6]; os.makedirs(work, exist_ok=True); cells = library(lib)
     da, db = (blif(flat(n, top, lib, work, t), cells, t) for n, t in ((a, 'before'), (b, 'after')))
+    pairs = pair(da, db)
+    if pairs: print(f'copies of clock gates, each compared with its original: {len(pairs)}: ' + ', '.join(f'{c} of {o}' for c, o in list(pairs.items())[:6]))
     ka, kb = da[3], db[3]; bad = [f'{n}: {ka.get(n)} before, {kb.get(n)} after' for n in sorted(set(ka) | set(kb)) if ka.get(n) != kb.get(n)]
     ia, ib, oa, ob = dict(da[0]), dict(db[0]), dict(da[1]), dict(db[1])
     bad += [f'output {n} in one netlist only' for n in sorted(set(oa) ^ set(ob))]

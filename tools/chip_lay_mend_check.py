@@ -22,9 +22,9 @@ END NETS
 LEF = 'MACRO INV_X1\n  PIN A\n ANTENNAGATEAREA 0.02 ;\n  END A\nEND INV_X1\nMACRO BIG_X4\n  PIN A\n ANTENNAGATEAREA 0.2 ;\n  END A\nEND BIG_X4\n'
 
 def item(kind, value, gate=None): return f"<item><category>'{kind}'</category><values><value>{value}</value>" + (f'<value>[#agate] float: {gate}</value>' if gate else '') + '</values></item>'
-def run(*items):
+def run(*items, old=()):
     with tempfile.NamedTemporaryFile('w', suffix='.def') as f:
-        f.write(DEF); f.flush(); return M.mend(M.marks(''.join(items)), M.pins(LEF), M.wires(f.name))
+        f.write(DEF); f.flush(); return M.mend(M.marks(''.join(items)), M.pins(LEF), M.wires(f.name), old)
 def refused(*items):
     try: run(*items)
     except SystemExit as e: return str(e)
@@ -32,6 +32,8 @@ def refused(*items):
 
 c1 = item('METAL3.1', 'edge-pair: (1.5,0.9744;1.5,1)|(1.465,1.0606;1.465,1.035)'); c2 = item('METAL3.1', 'edge-pair: (1.5,1;1.5256,1)|(1.465,1.035;1.4394,1.035)')
 assert run(c1, c2) == [('corner', 'bent', 'metal3', '1.5000', '1.0000')], run(c1, c2)
+kept, moved = ('corner', 'bent', 'metal3', '1.5000', '1.0000'), ('corner', 'bent', 'metal3', '1.5000', '1.3000')
+assert run(old=(kept, moved)) == [kept]
 assert run(item('METAL3_ANTENNA', 'polygon: (4,3.965;4,4.035;9,4.035;9,3.965)', .02)) == [('diode', 'n[3]', r'a\/g', 'A')]
 assert run(item('METAL3_ANTENNA', 'polygon: (4,3.965;4,4.035;9,4.035;9,3.965)', .22)) == [('diode', 'n[3]', r'a\/g', 'A')]     # both gates together: the smaller
 assert run(item('METAL4_ANTENNA', 'polygon: (14.93,14.93;14.93,15.07;15.07,15.07;15.07,14.93)', .02)) == [('diode', 'square', 'd', 'A')]

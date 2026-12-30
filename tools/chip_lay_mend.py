@@ -9,7 +9,7 @@ Two kinds are known, both things OpenROAD's own checks pass:
   METALn_ANTENNA  the metal of one layer that hangs on a gate before a diffusion is connected. OpenROAD counts every piece of that layer alone, KLayout all pieces that are
                   joined below or in it (the stricter reading). Mended with a diode at the pin whose gate it is:  diode <net> <instance> <pin>
 Anything else, or a mark whose net is not found, ends with an error: nothing is left out silently."""
-import re, sys
+import os, re, sys
 
 WIDTH = {1: .07, 2: .07, 3: .07, 4: .14, 5: .14, 6: .14}
 
@@ -65,7 +65,11 @@ def marks(text):
 def inside(s, k, x, y, e):
     return s[0] == k and min(s[1], s[3]) - e <= x <= max(s[1], s[3]) + e and min(s[2], s[4]) - e <= y <= max(s[2], s[4]) + e
 
-def mend(marks, gates, nets):
+def meets(seg, k, p):
+    """does a piece along x end at this point of layer k, and one along y?"""
+    return {(t[1] == t[3]) for t in seg if t[0] == k and t[1:3] != t[3:5] and any(abs(p[0] - a) < .021 and abs(p[1] - b) < .021 for a, b in ((t[1], t[2]), (t[3], t[4])))} == {True, False}
+
+def mend(marks, gates, nets, old=()):
     """the repairs; nets is read once, so all marks are looked for together"""
     corner = {}; ant = []
     for kind, xy, g in marks:
@@ -79,14 +83,16 @@ def mend(marks, gates, nets):
     out = set(); found = set(); master = None
     for name, ends, seg in nets:
         if ends is None: master = name; continue
+        # corners of an earlier round: still wanted where the wire has not moved, metal hanging in the air where it has
+        for o in old:
+            if o[1] == name and meets(seg, int(o[2][5:]), (float(o[3]), float(o[4]))): out.add(o)
         for c, xy in corner.items():
             for s in seg:
                 if s[0] != c[0] or s[1:3] == s[3:5]: continue
                 # the corner itself: an end of a piece among the marks' own points, where a piece along x and one along y meet
                 for p in ((s[1], s[2]), (s[3], s[4])):
                     if any(abs(p[0] - q[0]) < 2e-3 and abs(p[1] - q[1]) < 2e-3 for q in xy):
-                        dirs = {(t[1] == t[3]) for t in seg if t[0] == c[0] and t[1:3] != t[3:5] and any(abs(p[0] - a) < .021 and abs(p[1] - b) < .021 for a, b in ((t[1], t[2]), (t[3], t[4])))}
-                        if dirs == {True, False}: out.add(('corner', name, f'metal{c[0]}', f'{p[0]:.4f}', f'{p[1]:.4f}')); found.add(c)
+                        if meets(seg, c[0], p): out.add(('corner', name, f'metal{c[0]}', f'{p[0]:.4f}', f'{p[1]:.4f}')); found.add(c)
         for a in ant:
             if any(inside(s, a[0], a[1], a[2], WIDTH[a[0]] / 2 + 1e-3) for s in seg):
                 g = [(i, p) for i, p in ends if i != 'PIN' and abs(gates.get((master[i], p), -1) - a[3]) < 1e-6]
@@ -101,7 +107,8 @@ def main():
     w, block = sys.argv[1:]
     m = list(marks(open(f'{w}/drc_klayout.lyrdb').read()))
     g = pins(open(f'{w}/cells.lef').read()); g.update(pins(open(f'{w}/macros.lef').read()))
-    r = mend(m, g, wires(f'{w}/{block}.def'))
+    old = [tuple(l.split()) for l in open(f'{w}/mend.txt') if l.startswith('corner')] if os.path.exists(f'{w}/mend.txt') else []
+    r = mend(m, g, wires(f'{w}/{block}.def'), old)
     open(f'{w}/mend.txt', 'w').writelines(' '.join(x) + '\n' for x in r)
     print(f'LAY mend: {len(m)} marks, {sum(x[0] == "corner" for x in r)} corners and {sum(x[0] == "diode" for x in r)} diodes to add')
 
