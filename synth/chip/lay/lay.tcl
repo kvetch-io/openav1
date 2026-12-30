@@ -189,8 +189,8 @@ if {$stage eq "plan"} {
     repair_timing -hold -hold_margin $L(margin_hold) -verbose
     global_route -start_incremental -allow_congestion; settle; global_route -end_incremental -congestion_iterations [expr {max(10, $L(grt_iter) / 2)}] -verbose -allow_congestion -congestion_report_file $out/congestion.rpt
     # (refused while wires are over the tracks: GRT-0232. The detailed router's stage repairs antennas again in any case)
-    if {[catch {repair_antennas ANTENNA_X1 -iterations 5} e]} { puts "LAY antennas NOT repaired before detailed routing: $e" }
-    check_antennas -report_file $out/antennas_global.rpt; check_placement -verbose
+    if {[catch {repair_antennas ANTENNA_X1 -iterations 5} e]} { puts "LAY antennas NOT repaired before detailed routing: $e" } else { check_antennas -report_file $out/antennas_global.rpt }
+    check_placement -verbose
     estimate_parasitics -global_routing; slacks global
     write_guides $out/route.guide
     save grt

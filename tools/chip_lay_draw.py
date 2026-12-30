@@ -53,7 +53,7 @@ def main():
     d.rectangle([X0, Y0, X0 + w, Y0 + h], None, INK, 2); y = Y0 + h + 24; x = X0
     for c, t in items + [((0, 150, 100), 'pins')]:
         d.rectangle([x, y, x + 24, y + 24], c, INK); d.text((x + 32, y), t, INK, font(20)); x += 60 + d.textlength(t, font(20))
-    n = next(s for s in (10, 20, 50, 100, 200) if s * S > 120); d.line([X0, y + 60, X0 + n * S, y + 60], INK, 4); d.text((X0 + n * S + 12, y + 48), f'{n} um', INK, font(20)); im.save(out)
+    n = next(s for s in (10, 20, 50, 100, 200) if s * S > 120); d.line([X0, y + 60, X0 + n * S, y + 60], INK, 4); d.text((X0 + n * S + 12, y + 48), f'{n} um', INK, font(20)); im.save(out, dpi=(150, 150))
 
 
 main()
