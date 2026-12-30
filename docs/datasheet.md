@@ -35,7 +35,7 @@ Not supported:
 - A tile of 64 MB or more, or past the 40-bit address. Not read, ERR bit 10. The same for a tile outside the address window, if one is set (4 KB pages, can be
   locked until reset). The window is for tile bytes alone: nothing checks the other addresses the host gives, those of the references, the
   picture, the sideband and the CDFs. A read of tile bytes that fails sets ERR bit 11, a tile that needs more bytes than it has ERR bit 12.
-- 12 bits. Refused at the frame's start with ERR bit 2; nothing is written.
+- 12 bits. Refused at the frame's start with ERR bit 2; nothing is written. So is a header whose sizes contradict each other ("Host values with a limit").
 - Film grain. The output is the picture before grain.
 - Metadata and `render_size`. Skipped or ignored by the host software.
 - Layers outside operating point 0; large-scale tile mode; more than 8 tile columns.
@@ -177,8 +177,29 @@ than the value's bits can name. Past the end of an array RTL, FPGA and chip may 
 | `0x180` DMA_CFG [5:4], planes of the picture less one | 0 (one plane), 2 (three) | bit 4 is not kept and reads 0: 1 counts as 0, 3 as 2 |
 
 Suite `dec_host_bad_values` writes such values and compares the pictures of that frame and of the frames after it.
+**The picture's size** comes from the frame header alone (since 2026-12-30, K60-266). A header that contradicts itself is refused at the start with ERR bit 2,
+like 12 bits: nothing is written, STATUS shows tile and frame done, and the next good frame starts as always. Refused are a width or height of 0 or above 4096, `mi_rows` that
+is not the `frame_height`'s, and `mi_cols` that is not the `upscaled_width`'s in a frame without super-resolution.
+`0x19C`, `0x1AC` and `0x1BC` (SIZE until then) are reserved: a write does nothing, a read gives 0.
+With super-resolution `mi_cols` and `superres_denom` are not compared with the width. Wrong ones write nothing outside the picture, but the frame may never end: only the soft reset ends it then.
+
+**Base addresses and strides are not checked.** The decoder writes where they say. Keeping it to its own memory is the integrator's address window (AV1-33).
+
 The limits protect the arrays, not the picture: a value inside the range that is wrong for the frame gives a wrong picture. The other rules
 for the host are in [picture-flush.md](picture-flush.md) and in the header of `rtl/dec_host.sv`.
+
+## A frame that does not end
+
+The decoder has no watchdog. It waits for ever when a tile never comes, when the memory does not answer, or when host values contradict each other in a way it does not refuse. So:
+
+- **The driver sets a time limit for every frame**, from START to the last row written (STATUS bit 4, then DMA_STATUS bit 3 = 0). At 60 pictures a second a frame has 16.7 ms;
+  a limit of a few times that is safe unless the memory can be blocked for longer.
+- **When it runs out the driver gives CTRL bit 0**, as long as "Reset" above says, and waits for the three idle bits named there. The frame is lost, and so is every frame that
+  refers to it. If the idle bits do not come either, the memory does not answer, and only `aresetn` helps.
+- The next frame is right. Simulated: 127 frames with wrong sizes, of which 64 stood still and 63 ended wrong (the decoder before 2026-12-30, which took the size from the host as well):
+  after CTRL bit 0 the next good frame was bit-exact in all 127. Suites `dec_host_bad*` and `dec_host_warm*` do the same with damaged streams and resets at many moments.
+
+A driver sees damage to the stream sooner than by the limit: ERR is read when the frame has ended ([damaged-streams.md](damaged-streams.md)).
 
 ## Secure and non-secure accesses
 

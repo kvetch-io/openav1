@@ -38,7 +38,8 @@
 //   0x1E8 ERR       R   what went wrong since the last frame start (or reset), one sticky bit a cause; the host reads it when
 //                       the frame has ended and its rows are written (AV1-21, docs/damaged-streams.md). The stream: 0 a Golomb
 //                       length past the specification's 20, 1 an intra block copy vector it forbids, 2 a tile outside the build's limits (superblock size, chroma
-//                       format, tile columns) or outside a frame, or a start with a bit depth other than 8 and 10 in the header (nothing is started then: below), 3 an inter feature reconstruction does not have. The bus:
+//                       format, tile columns) or outside a frame, or a start with a header the decoder does not take: a bit depth other than 8 and 10, a picture size
+//                       that is 0, above the build's or not the one of mi_rows and mi_cols (nothing is started then: below), 3 an inter feature reconstruction does not have. The bus:
 //                       4 a reference read, 5 a frame-state load, 6 a motion-projection read, 7 a picture row's write,
 //                       8 a sideband write, 9 a CDF save's write. 11 a read of tile bytes (that tile ends
 //                       there). 12 a tile that needed more bytes than it has (more than 14 bits of padding, specification 8.2.4): the
@@ -115,8 +116,8 @@
 //   0x710 LD_CDF_LO / 0x714 LD_CDF_HI  RW  CDF area to load (CDF_ROWS x 32 bytes)
 //   0x718 SV_CDF_LO / 0x71C SV_CDF_HI  RW  CDF area to save into;  0x720 SV_ENG RW the lane whose rows are saved
 //   0x190 + 0x10 p  plane p (0..2): +0 BASE_LO (bits 31:0), +4 BASE_HI (bits 39:32), +8 STRIDE (bytes),
-//                       +C SIZE {height[31:16], width[15:0]} in samples. Base and stride are multiples of 64 (the
-//                       driver rounds the stride up), the stride below 2 MB; the height fits the header's mi_rows
+//                       +C reserved: a write does nothing, a read gives 0 (until 2026-12-30 SIZE; the picture's size is the header's
+//                       now). Base and stride are multiples of 64 (the driver rounds the stride up), the stride below 2 MB
 //                       (docs/picture-flush.md, "What the host must keep to"); a row goes out as 64-byte beats, the last with the byte strobes
 //                       of the samples that exist, in INCR bursts of up to 64 beats that never cross 4 KB.
 // Reads of other words return 0; writes are ignored. (tb/host_regs.py holds this map for the tests and for
@@ -373,7 +374,9 @@ module dec_host
     // Nor does a frame start before the one before it has left (K60-280): the row counts, the flush's cursors and the sideband's are one
     // set, and a start reloads them under the rows still queued. ERR bit 13 is that refusal, and it stands until a frame start is taken:
     // the tiles that come behind the refused start would go into the frame before.
-    logic              fmt_bad, refused;
+    // The same for a picture size that is 0, larger than the build's, or not the one mi_rows and mi_cols stand for: chain, ring and flush count
+    // from both, and a wrong count is a standstill (K60-266, docs/picture-flush.md)
+    logic              fmt_bad, size_bad, refused;
     logic              prev_open;                            // the frame before has not left (a clock late; set below)
     logic              early;                                // the last frame start came too early, this clock's included
     logic [13:0]       err;                                  // ERR: held from the frame start on
@@ -381,7 +384,7 @@ module dec_host
     // Both are decided where the write goes on the bus (reg_bus_src): st_fmt and st_open are what it saw, start is the word as written
     logic              st_fmt, st_open;
     always_ff @(posedge clk) begin
-        fmt_bad <= (hdr.bit_depth != 4'd8) && (hdr.bit_depth != 4'd10);
+        fmt_bad <= ((hdr.bit_depth != 4'd8) && (hdr.bit_depth != 4'd10)) || size_bad;
         if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= st_fmt || early;
     end
     assign early = start[1] ? st_open : err[13];
@@ -547,7 +550,25 @@ module dec_host
     always_comb for (int p = 0; p < 3; p++) cur_planes[72 * p +: 72] = {dma_stride[p], dma_base[p]};   // the picture being decoded: intra block copy
     // the strides of the picture being decoded stand for its references': the host has one rule for all. Were they not, only hits would be lost
     always_comb for (int p = 0; p < 2; p++) rc_fold[p] = dma_stride[p][8:0] == '0;
-    logic [15:0]    dma_w [3], dma_h [3];
+`ifndef SYNTHESIS
+    int size_fault;                                          // +size_fault=1..6: planted for the tests (bin/size_faults.sh)
+    initial if (!$value$plusargs("size_fault=%d", size_fault)) size_fault = 0;
+`endif
+    // The size of the picture the flush writes, from the header alone: the visible one, or all that is decoded for a frame with block copies. 4:2:0
+    // A clock behind the header: the flush starts hundreds of clocks after it, and has a multiplication behind these
+    logic [15:0]    now_w, now_h, pic_w, pic_h, pic_wc, pic_hc;
+    logic [5:0]     size_why;
+    assign now_w = hdr.allow_intrabc ? 16'({hdr.mi_cols, 2'b00}) : 16'(hdr.upscaled_width);
+    assign now_h = hdr.allow_intrabc ? 16'({hdr.mi_rows, 2'b00}) : 16'(hdr.frame_height);
+    always_ff @(posedge clk) begin pic_w <= now_w; pic_h <= now_h; pic_wc <= (now_w + 16'd1) >> 1; pic_hc <= (now_h + 16'd1) >> 1; end
+    always_comb begin
+        size_why = {32'(hdr.frame_height) > (1 << FBY), 32'(hdr.upscaled_width) > (1 << FBX), hdr.frame_height == '0, hdr.upscaled_width == '0,
+                    (!hdr.use_superres || hdr.allow_intrabc) && 16'(hdr.mi_cols) != {(hdr.upscaled_width + PXW'(7)) >> 3, 1'b0}, 16'(hdr.mi_rows) != {(hdr.frame_height + PXW'(7)) >> 3, 1'b0}};
+`ifndef SYNTHESIS
+        if (size_fault != 0) size_why[size_fault - 1] = 1'b0;   // one of the six not looked at
+`endif
+        size_bad = |size_why;
+    end
     logic [31:0]    dma_beats;
     // The flush itself is rtl/pic_flush.sv (K60-263): it reads the final-picture memory eight samples a clock and writes 64-byte beats
     // on m_rf_axi's write channel. DMA_CFG bit 8 lets the rows out as the sequencer releases them.
@@ -570,7 +591,7 @@ module dec_host
         .clk, .aresetn, .quit(ctrl[0]), .frame_start(go_frame), .row_final,
         .en(dma_cfg[8]), .sb128(hdr.sb128), .fmt16, .pk10, .plane_n(dma_cfg[5:4]),
         .base({dma_base[2], dma_base[1], dma_base[0]}), .stride({dma_stride[2], dma_stride[1], dma_stride[0]}),
-        .width({dma_w[2], dma_w[1], dma_w[0]}), .height({dma_h[2], dma_h[1], dma_h[0]}),
+        .width({pic_wc, pic_wc, pic_w}), .height({pic_hc, pic_hc, pic_h}),
         .busy(dma_busy), .pending(dma_pend), .done(flush_done), .err(dma_err), .beats(dma_beats), .rows(fl_rows),
         .rd_re(frd_req), .rd_rdy(frd_rdy), .rd_plane(frd_plane), .rd_x(frd_x), .rd_y(frd_y), .rd_slot(frd_slot), .rd_line(frd_line), .free(frd_free), .rd_data(frd_data8),
         .awvalid(m_rf_axi_awvalid), .awready(m_rf_axi_awready), .awaddr(m_rf_axi_awaddr), .awlen(m_rf_axi_awlen),
@@ -580,7 +601,7 @@ module dec_host
 `ifndef SYNTHESIS
     // a released superblock row has lines in every plane: the last one begins at or before 4 mi_rows - 8, the height is more
     always_ff @(posedge clk) if (aresetn && !ctrl[0] && u_flush.ws == u_flush.W_PLANE && u_flush.p_y >= u_flush.p_h)
-        $fatal(1, "dec_host: a superblock row without a line of plane %0d (line %0d of %0d): SIZE does not fit the header", u_flush.wp, u_flush.p_y, u_flush.p_h);
+        $fatal(1, "dec_host: a superblock row without a line of plane %0d (line %0d of %0d): the header's sizes do not fit each other", u_flush.wp, u_flush.p_y, u_flush.p_h);
 `endif
     assign m_rf_axi_awsize  = 3'b110;                        // 64 bytes
     assign m_rf_axi_awburst = 2'b01;                         // INCR
@@ -828,7 +849,7 @@ module dec_host
             fs_cfg <= '0; fs_mv_base <= '0; fs_seg_base <= '0; fs_mv_rowb <= '0; fs_seg_rowb <= '0; perf_sel <= 7'd0;
             ld_cfg_r <= '0; ld_seg_base <= '0; ld_seg_rowb <= '0; ld_cdf_base <= '0; sv_cdf_base <= '0; sv_eng <= '0;
             mf_nsrc_r <= '0; mf_src_base <= '0; mf_src_rowb <= '0; mf_src_sign <= '0; mf_src_tocur <= '0; mf_src_off <= '0; mf_dst_dist <= '0;
-            for (int p = 0; p < 3; p++) begin dma_base[p] <= '0; dma_stride[p] <= '0; dma_w[p] <= '0; dma_h[p] <= '0; end
+            for (int p = 0; p < 3; p++) begin dma_base[p] <= '0; dma_stride[p] <= '0; end
             for (int sl = 0; sl < 8; sl++) begin rs_w[sl] <= '0; rs_h[sl] <= '0; rs_xs[sl] <= 16'd16384; rs_ys[sl] <= 16'd16384; for (int pl = 0; pl < 3; pl++) begin rs_base[sl][pl] <= '0; rs_stride[sl][pl] <= '0; end end
             ref_slot_r <= '0; ref_cfg_r <= '0;
         end else begin
@@ -932,7 +953,7 @@ module dec_host
                                 2'd0: dma_base[wi[3:2] - 2'd1][31:0]  <= strb(dma_base[wi[3:2] - 2'd1][31:0], w_d, w_s);
                                 2'd1: dma_base[wi[3:2] - 2'd1][39:32] <= w_d[7:0];
                                 2'd2: dma_stride[wi[3:2] - 2'd1]      <= strb(dma_stride[wi[3:2] - 2'd1], w_d, w_s);
-                                default: begin dma_w[wi[3:2] - 2'd1] <= w_d[15:0]; dma_h[wi[3:2] - 2'd1] <= w_d[31:16]; end
+                                default: ;                   // +C, once SIZE
                             endcase
                         end
                     end
@@ -1001,7 +1022,7 @@ module dec_host
                                 2'd0: s_axi_rdata <= dma_base[ri[3:2] - 2'd1][31:0];
                                 2'd1: s_axi_rdata <= {24'd0, dma_base[ri[3:2] - 2'd1][39:32]};
                                 2'd2: s_axi_rdata <= dma_stride[ri[3:2] - 2'd1];
-                                default: s_axi_rdata <= {dma_h[ri[3:2] - 2'd1], dma_w[ri[3:2] - 2'd1]};
+                                default: s_axi_rdata <= 32'd0;
                             endcase
                         else                       s_axi_rdata <= 32'd0;
                     end

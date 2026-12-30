@@ -19,6 +19,10 @@ with BAD_LOADS_AT=end in a clock in which a block ends in the predictor beside t
 "abortheld:n" gives the frame up in the n-th clock in which a superblock waits for a place in the mode-info stores (SB_HOLD=2, +bk_slow=13; K60-266).
 "rows", "nsrc:n" and "planes:n" are good frames with host values outside their range, which must change nothing (K60-303): DEF_ADDR writes, both
 directions, for every row number from 1501 on; n in MF_NSRC, the sources behind the frame's own without an area; n in DMA_CFG [5:4]; "values:n" is all three at once, 3 for the planes.
+"size:n" and "size:WxH[/WxH[/WxH]]" are good frames of a host that still writes the picture's size, right or wrong, where a register for it was until
+2026-12-30: it reads 0 and nothing comes of it. "hdr:field=value[/field=value]" has header words that do not fit each other or the build: START must refuse the
+frame (ERR bit 2, no byte written); behind every second such case there is no soft reset. "sizes:..." is the same where the decoder takes them (super-resolution): the frame
+may end or not, nothing may be read or written elsewhere, and the next frame behind a soft reset is right (K60-266).
 "onebyone" is a good frame whose tile columns the host starts one after another, which the filter chain's schedule by superblocks cannot take: ERR bit 2
 must come during the first of them, and the host gives the frame up (K60-266).
 "leak:n" plays one damaged frame after two different ones and compares the two pictures. BAD_CLEAN=0: do not wait for the
@@ -148,7 +152,8 @@ HOST_ERR = {"rderr": 1 << 11,         # rderr:n: the read of the 8 bytes at n pe
 
 
 # host values outside their range (K60-303): limited where they are registered, so the picture is the good one and ERR stays 0
-VALUES = ("rows", "nsrc", "planes", "values")
+VALUES = ("rows", "nsrc", "planes", "values", "size")
+WRONG = {}                                                   # header fields as the host of this frame has them wrong ("hdr", "sizes")
 
 
 def runs_out(hdr, data):
@@ -170,7 +175,7 @@ def damage(case, tiles, rng):
     t = [bytearray(x) for x in tiles]
     k = max(range(len(t)), key=lambda i: len(t[i]))          # the largest tile takes the damage
     kind, _, n = case.partition(":")
-    n = int(n or 0)
+    n = 0 if kind in ("size", "hdr", "sizes") else int(n or 0)
     if kind == "trunc":                                      # n per cent of the tile's bytes arrive
         t[k] = t[k][:len(t[k]) * n // 100]
     elif kind == "cut":                                      # its last n bytes are missing
@@ -189,7 +194,7 @@ def damage(case, tiles, rng):
         joined = b"".join(t); r = random.Random(n)
         cuts = sorted(r.randrange(len(joined) + 1) for _ in range(len(t) - 1))
         t = [bytearray(joined[a:b]) for a, b in zip([0] + cuts, cuts + [len(joined)])]
-    elif kind in ("abort", "abortdma", "abortowed", "abortheld", "abortibc", "abortload", "missing", "onebyone", "noframe") + VALUES or kind in HOST_ERR:
+    elif kind in ("abort", "abortdma", "abortowed", "abortheld", "abortibc", "abortload", "missing", "onebyone", "noframe", "hdr", "sizes") + VALUES or kind in HOST_ERR:
         pass
     else:
         raise ValueError(case)
@@ -213,6 +218,7 @@ class Host:
         self.resets_in_copy = 0; self.reads_a_row = [0, 0]   # such resets seen at the clock edge; in copies with one read a row, with more
         self.quit_held = self.resets_held = 0                # clocks with a held superblock until the reset; such resets
         self.values = 0                                      # host values outside their range that were written
+        self.still = 0                                       # frames with sizes that do not fit ("sizes") that never ended
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
 
     def now(self):
@@ -427,13 +433,19 @@ class Host:
             if planes:
                 cfg = dict(dseq)[HR.R_DMA_CFG]; good_cfg = cfg | HR.DMA_CFG_AUTO; assert cfg >> 4 & 3 == (planes & 2), f"{tag}: {cfg:#x}"
                 dseq = [(a, v | planes << 4 if a == HR.R_DMA_CFG else v) for a, v in dseq]
+            if kind == "size":                               # an old host: it writes the picture's size where SIZE was, right (n) or wrong; nothing may come of it
+                v = [p[2:] for p in layout] if bad_n == "n" else [tuple(int(a) for a in w.split("x")) for w in bad_n.split("/")]
+                dseq = dseq + [(HR.R_DMA_PLANE + 16 * p + 12, v[min(p, len(v) - 1)][1] << 16 | v[min(p, len(v) - 1)][0]) for p in range(3)]
+            WRONG.clear()                                    # hdr: field=value/...: header words that do not fit each other; sizes: the same where the decoder takes them
+            if kind in ("hdr", "sizes"):
+                WRONG.update({k: int(v) for k, v in (x.split("=") for x in bad_n.split("/"))})
             self.area = (base, base + total)
             fseq, L = HR.fs_regs(th0, base + 0x80_0000)
             if not (self.no_rst and self.behind):
                 self.quit_now = False; await HR.soft_reset(ax)
                 await self.wait(HR.R_STATUS, HR.ST_TILE_OWED, 0, "tile reads owed")
                 self.buf.free(); self.mem.bad_range = None
-            self.behind = refuse = th0.BitDepth not in (8, 10)
+            self.behind = refuse = th0.BitDepth not in (8, 10) or kind == "hdr"
             if clean:                                        # as HostDecoder.reset: both writers idle before anything else
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, "flush idle")
                 await self.wait(HR.R_FS_STATUS, 1, 0, "sideband idle")
@@ -470,6 +482,7 @@ class Host:
                 if refuse:
                     st, e = await ax.read(HR.R_STATUS), await ax.read(HR.R_ERR)
                     if st & 0x1F != HR.ST_UNSUP | HR.ST_TILE_DONE | HR.ST_FRAME_DONE or e != 4:
+                        assert kind != "hdr", f"not refused at the start: {self.name} {tag}: STATUS 0x{st:x} ERR 0x{e:x}"
                         self.found.append(("not refused at the start", self.name, f"{tag}: STATUS 0x{st:x} ERR 0x{e:x}"))
                 datas = [d.tiles[t][1] for t in idx]
                 if damaged:
@@ -505,6 +518,8 @@ class Host:
                     await self.kept(HR.R_MF_NSRC, 5, tag)
                 if planes:
                     await self.kept(HR.R_DMA_CFG, good_cfg, tag)
+                if kind == "size":
+                    await self.kept(HR.R_DMA_PLANE + 12, 0, tag)
                 if kind in VALUES and self.note["err"]:
                     self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}, not 0"))
                 if NEED_COPY and self.note["err"] & 2:
@@ -513,9 +528,9 @@ class Host:
                     err = 4 | saved << 9; self.refused += 1
                     if self.now() - self.t0 > 20000:
                         self.found.append(("slow refusal", self.name, f"{tag}: {self.now() - self.t0} clocks"))
-                if not damaged and self.note["err"] != err:
+                if (refuse or not damaged) and self.note["err"] != err:
                     self.found.append(("wrong ERR", self.name, f"{tag}: 0x{self.note['err']:x}, not 0x{err:x}"))
-                if damaged and None not in self.note["short"]:
+                if damaged and kind != "sizes" and None not in self.note["short"]:
                     short = any(self.note["short"]); self.pads[short] += 1
                     if self.note["err"] >> 12 & 1 != short:
                         self.found.append(("ERR bit 12 is not the model's", self.name, f"{tag}: ERR 0x{self.note['err']:x}, the model's tiles {self.note['short']}"))
@@ -539,7 +554,9 @@ class Host:
                 self.dut._log.info(f"{tag}: {len(late)} bytes offered before the reset went to the buffer given up")
             else:
                 self.found += [("stray", self.name, tag)] if self.g.stray_w or self.g.stray_r else []
-            self.found += [("hang", self.name, tag)] if end.startswith("HANG") else []
+            if end.startswith("HANG"):
+                if kind == "sizes": self.still += 1
+                else: self.found.append(("hang", self.name, tag))
             self.g.stray_w, self.g.stray_r = [], []
             if end != "ended":
                 pics.append(None)
@@ -633,6 +650,10 @@ async def bad_then_good(dut):
     await ClockCycles(dut.clk, 2)
     host = Host(dut, ax, g, mem)
     host.uns, host.found, host.name = 0, [], ""
+    for mod in (HR, TT):
+        plain = getattr(mod.hdr_vals, "plain", mod.hdr_vals)
+        mod.hdr_vals = lambda *a, _f=plain, **k: {**_f(*a, **k), **WRONG}
+        mod.hdr_vals.plain = plain
 
     async def watch():
         while True:
@@ -726,7 +747,9 @@ async def bad_then_good(dut):
                 if (case in ("latewrite", "winlock") or case.partition(":")[0] in VALUES) and diff:
                     host.found.append(("a refused write changed the picture", name, f"{diff}"))
             assert case.partition(":")[0] not in VALUES or (len(hurt) > badf and hurt[badf] is not None), f"{name} {case}: the frame did not end"
+            host.no_rst = case.startswith("hdr") and cases.index(case) % 2 == 1      # every second one: no soft reset behind the refusal
             again = await host.play(d, last, clean=clean)
+            host.no_rst = False
             if host.locked:
                 await host.unlock()
             fw.stall = 0.1
@@ -763,4 +786,4 @@ async def bad_then_good(dut):
     if host.resets_in_copy:                                  # the nightly's minimum (OK_NEED) reads these
         dut._log.info(f"OK: {dict(good=good, cache_hits=hits, resets_in_copy=host.resets_in_copy, one_read_a_row=host.reads_a_row[0], more_reads_a_row=host.reads_a_row[1])}")
         return
-    dut._log.info(f"OK: {dict(frames=good, dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1], bad_values=host.values)}")
+    dut._log.info(f"OK: {dict(frames=good, dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1], bad_values=host.values, bad_headers=host.refused, stood_still=host.still)}")
