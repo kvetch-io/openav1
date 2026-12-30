@@ -38,7 +38,9 @@
   // no slot is read and written in one clock (rtl/pic_slots.sv keeps it, tb/formal/strip_slots.py proves it)
   wire [2:0] x; generate for (p = 0; p < 3; p = p + 1) begin : g_x assign x[p] = w1[p] && rd_re && rd_plane == p && rd_slot == slq[4 * p +: 4]; end endgenerate
   wire rd = !rd_re || (rd_plane != 3 && rd_slot < NSL && (rd_plane == 0 || (!rd_line[6] && !rd_pair[3])));
-  assign ok = still && pic && band && (!band_end || &last) && c == 7 && cdef && fl && x == 0 && rd;
+  // no segment comes in the clock of a start: the chain is idle then (dec_host takes no start while a frame is busy). The ring would write it
+  wire quiet = !start || rst || in_valid == 0;
+  assign ok = quiet && still && pic && band && (!band_end || &last) && c == 7 && cdef && fl && x == 0 && rd;
   // the place watched
   reg [1:0] wp; reg [3:0] ws; reg [6:0] wl; reg [3:0] wx; always @(posedge clk) if (rst) begin wp <= rd_plane; ws <= rd_slot; wl <= rd_line; wx <= rd_pair; end
   wire [6:0] cw = in_col[7 * wp +: 7]; wire [8:0] yw = in_y[9 * wp +: 9] + (band_first ? 9'd0 : wp == 0 ? 9'd19 : 9'd15);

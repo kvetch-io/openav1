@@ -5,7 +5,9 @@ the flush, picture after picture: width, superblock size, bands, colour, super-r
             first and the last)
   flush     takes a strip when `strip` has come, reads all that was written in it, in any order, and gives its slots back; in packed pictures (every
             other one) it leaves a strip's last slot to the next. Slot and line are the bench's own count
-Every read is compared two clocks later, a clock without one must show noise. A write into a slot not free ends the simulation. Then:
+The three answers of the books, `hold`, `strip` and `closed`, are compared in every clock (class Books): a hold too many or a strip a clock late costs only
+time, and nothing else here would notice. Inputs that do not count carry noise: the samples of planes that send nothing, chroma's upper half, `band_twos`
+behind the band's start. Every read is compared two clocks later, a clock without one must show noise. A write into a slot not free ends the simulation. Then:
   reset     segments and reads of the clocks around a reset are dropped, what was written before is still there
   clash     a slot read and written in one clock (rule broken on purpose, +ring_clash_go): the read must come back wrong. Without that
             plusarg the same clock must end the simulation (RING_FATAL=1, the suite pic_ring_fatal)
@@ -21,6 +23,32 @@ FBX = int(os.environ.get("FBX", "11")); NS = int(os.environ.get("FB2_SLOTS", "11
 G = 4 * PW
 
 
+class Books:
+    """What hold, strip and closed must be (docs/column-chain.md, section 10): step() takes the inputs of one clock and gives the three behind it."""
+    def __init__(self): self.start()
+
+    def start(self):
+        self.two = self.base = self.freed = self.first = self.end = self.units = 0; self.u = [0] * 3
+        return 0, 0, 1
+
+    def step(self, start, mono, n_unit, denom, go, end, twos, cd, free, segs):
+        if start: return self.start()
+        # the hold: the units (two slots each in a tall last band) up to the one the next block column ends in, looked up a clock before
+        hold = self.base + self.units * (1 + self.two) - self.freed > NS
+        self.units = min(n_unit, ((((cd + 4) * denom + 15) >> 3 if denom != 8 else cd + 3) >> 5) + 1)
+        # a strip: every plane is past it, or the band is done; one a clock
+        nxt = self.first + max(STRIP // (2 if self.two else 1), 128) // 128
+        strip = self.end or all(u >= nxt for u in self.u[:1 if mono else 3])
+        if strip:
+            self.first = nxt
+            if self.end and nxt >= n_unit: self.first = self.end = 0
+        for p, c in segs: self.u[p] = c >> (4 if p else 5)
+        if end: self.u = [0] * 3; self.base += n_unit * (1 + self.two); self.end = 1
+        self.freed += free
+        if go: self.two = twos
+        return int(hold), int(strip), int(not self.end)
+
+
 @cocotb.test()
 async def pic_ring_vs_picture(dut):
     rng = random.Random(int(os.environ.get("PR_SEED", "1"))); cw = FBX - 2
@@ -34,13 +62,13 @@ async def pic_ring_vs_picture(dut):
     await Timer(1, "ns"); dut.rst.value = 0
 
     mem = {}                                                  # (plane, slot, line, group) -> samples, as the flush should find them
-    pipe = [None]; last_idle = [None]
+    pipe = [None]; last_idle = [None]; books = Books(); val = lambda s: int(getattr(dut, s).value)
 
     def write(segs):
         """[(plane, line from the band's first, 4x4 column, samples)], a plane at most once"""
-        v = line = n4 = col = y = 0
+        v = n4 = col = y = 0; line = rng.getrandbits(6 * G)
         for p, l, c, d in segs:
-            v |= 1 << p; line |= d << (8 * PW * p); n4 |= (1 if p else 2) << (2 * p); col |= c << (cw * p); y |= (l & 0x1FF) << (9 * p)
+            v |= 1 << p; line ^= (line >> 8 * PW * p & (1 << (G if p else 2 * G)) - 1 ^ d) << (8 * PW * p); n4 |= (1 if p else 2) << (2 * p); col |= c << (cw * p); y |= (l & 0x1FF) << (9 * p)
         dut.in_valid.value = v; dut.in_line.value = line; dut.in_n4.value = n4; dut.in_col.value = col; dut.in_y.value = y
 
     def read(r):
@@ -54,6 +82,8 @@ async def pic_ring_vs_picture(dut):
         st["reads"] += r is not None; st["writes"] += len(segs); st["both"] += bool(r and segs); st["same_plane"] += bool(r and any(s[0] == r[0] for s in segs))
         await RisingEdge(dut.clk); await ReadOnly()
         got, before = int(dut.rd_data.value), pipe.pop()
+        want = books.step(val("start"), val("mono"), val("n_unit"), val("sr_denom") if val("use_sr") else 8, val("band_go"), val("band_end"), val("band_twos"), val("cd_col"), val("free"), [(p, c) for p, _, c, _ in segs])
+        assert (val("hold"), val("strip"), val("closed")) == want, f"hold, strip, closed {val('hold')}{val('strip')}{val('closed')}, should be {want}"
         assert int(dut.busy.value) == bool(segs), "busy is wrong"
         if before: assert got == before[1], f"plane, slot, line, pair {before[0]}: read {got:020x}, written {before[1]:020x}"
         else:
@@ -120,7 +150,7 @@ async def pic_ring_vs_picture(dut):
                         elif not reads: dut.free.value = wait[1] - freed; freed = wait[1]; wait = None; st["strips"] += 1
                 last = b < nb and end and t > 3 and not int(dut.busy.value)
                 if last: dut.band_end.value = 1
-                h, s = await clock(segs, r); hold = h; got += s; given += s; dut.free.value = 0; dut.band_go.value = 0
+                h, s = await clock(segs, r); hold = h; got += s; given += s; dut.free.value = 0; dut.band_go.value = 0; dut.band_twos.value = rng.getrandbits(1)
                 if last:
                     dut.band_end.value = 0; base += units * (1 + two); want = [{**(want[0] if want else {}), **ends}]
                     for _ in range(3):
