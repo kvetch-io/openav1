@@ -167,8 +167,10 @@ def main():
     with open(log, 'w') as f:
         rc = subprocess.run([sys.executable, 'tb/runner.py', 'dec_host', 'test_dec_host_inter'], cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
     text = open(log, errors='replace').read(); lines = [l for l in text.splitlines() if 'LOCKSTEP: ' in l]; cov = re.findall(r'\[features\].*', text)[-1:]; ok = rc == 0 and any(l.endswith('-> PASS') for l in lines) and not any('differences' in l and not l.endswith('-> PASS') for l in lines)
+    # a netlist with the gate on the decoder's clock (K60-289): how often it shut here. A replay in which it never did says nothing about the shut-off and the wake-up
+    shut = re.findall(r'\[idle_gate\] \S+ shut in \d+ of \d+ clocks, (\d+) times', text); gated = 'cell \\CLKGATE_X1 ' in open(f'{chip}/words.il').read(); ok = ok and (not gated or sum(map(int, shut)) > 0)
     il = hashlib.sha1(open(f'{chip}/words.il', 'rb').read()).hexdigest()[:12]
-    text = f"{'PASS' if ok else 'FAIL'} commit {sha} words.il {il} streams {','.join(os.path.basename(x) for x in a.ivf.split(','))} frames {a.frames or 'all'}{'' if a.random is None else f' random start values, seed {a.random}'} bench rc {rc}\n" + ''.join(l[l.index('LOCKSTEP'):] + '\n' for l in lines[:8]) + 'covered: ' + (cov[0] if cov else '(nothing: it did not get to the end)') + '\n'
+    text = f"{'PASS' if ok else 'FAIL'} commit {sha} words.il {il} streams {','.join(os.path.basename(x) for x in a.ivf.split(','))} frames {a.frames or 'all'}{'' if a.random is None else f' random start values, seed {a.random}'} bench rc {rc}\n" + (f"the gate on the decoder's clock shut {sum(map(int, shut))} times\n" if gated else '') + ''.join(l[l.index('LOCKSTEP'):] + '\n' for l in lines[:8]) + 'covered: ' + (cov[0] if cov else '(nothing: it did not get to the end)') + '\n'
     open(f'{chip}/lockstep' + ('' if a.random is None else f'_random{a.random}') + '.txt', 'w').write(text); print(text, end=''); print(f'{time.time() - t0:.0f} s in all')
     if ok:
         [shutil.rmtree(d, ignore_errors=True) for d in glob.glob(f"{ROOT}/build/*_{env['TS_BUILD_TAG']}") + ([w] if not a.work else [])]
