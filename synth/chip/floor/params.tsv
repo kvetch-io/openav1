@@ -11,6 +11,7 @@ inside_hard	0.0	the way inside a hardened block is in the block's own timing onc
 aspect_max	2.5	ASSUMED
 static_weight	0.15	ASSUMED, search only: registers written before a frame (hst) may take a clock more, so their wires count less
 comb_weight	5	CHOICE, search only: a signal that comes out of logic counts this many times more, it has less of the clock left
+die_weight	2	CHOICE, search only: a die 1 % larger than its parts and channels counts like 2 % more wire
 late_weight	2e7	CHOICE, search only: um of wire that a crossing 1 ns over the first target counts as
 ns_per_mm	0.148	measured capacitances of metal5 (OpenRCX, K60-297), BUF_X8 every 1.0 mm
 ns_per_mm_top	0.056	ASSUMED capacitances of metal7, 1.22 x setRC.tcl like the metals measured

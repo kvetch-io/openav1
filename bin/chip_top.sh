@@ -18,7 +18,7 @@ while [ $# -gt 0 ]; do case $1 in
 F=$out/floor; C=$out/cut; echo "$(date -u +%F\ %T) commit $(git rev-parse --short HEAD) $call" >> "$out/calls.txt"
 floor() { python3 tools/chip_floor.py "$1" --state "$state" --floor "$F" "${@:2}"; }
 for s in ${stages//,/ }; do echo "$(date -u +%T) $s"; case $s in
-  cut) mkdir -p "$F/measured" "$C"; for t in units cut params changes needs logic; do cp "$data/$t.tsv" "$F/"; done; cp "$data/measured/hard.tsv" "$F/measured/"; rm -f "$F/measured/chains.tsv"
+  cut) mkdir -p "$F/measured" "$C"; for t in units cut params changes needs logic; do cp "$data/$t.tsv" "$F/"; done; cp "$data/measured/hard.tsv" "$F/measured/"; cp "$data"/fixed.tsv "$data"/fixed_pins.tsv.gz "$F/"; rm -f "$F/measured/chains.tsv"
     python3 tools/chip_cut_wires.py "$run" "$F/units.tsv" "$C" --pins | cut -c1-300
     bin/chip_cross.sh "$run" "$C"
     cp "$C"/{units,macros,bundles}.tsv "$F/measured/"; gzip -c "$C/cross.tsv" > "$F/measured/cross.tsv.gz";;

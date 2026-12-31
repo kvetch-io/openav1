@@ -91,7 +91,7 @@ def plan(floor, state, cut, sel, out):
         t = [x for x in t if x == 'die' or x in f.parts]
         if t and (a == 'die' or a in f.parts):
             nets[f'n{i}'] = [a] + t; name[f'n{i}'] = sig
-    box, die, at, pins = chip_floor_trial.pins_of(f, nets)
+    box, die, at, pins = chip_floor_trial.pins_of(f, nets, name, cut)
     edge = f.par['edge_um']; opens = [l.split()[1] for l in open(sel) if l.startswith('open')]; tiles = {}
     for q in opens:
         x, y, w, h = box[q]; nx, ny = int(w // (TILE + GAP)), int(h // (TILE + GAP))

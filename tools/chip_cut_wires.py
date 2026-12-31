@@ -16,6 +16,7 @@ Writes <out>/
                    (tools/chip_floor.py's input: a signal to three units is one line here, three in wires.tsv)
     pins.tsv       with --pins: a line a crossing signal and receiving unit: driver unit, unit, signal, the loads' pins as
                    the flat repaired netlist names them (synth/chip/floor/cross.tcl reads it)
+    ports.tsv      a line a port bit of every unit that is one instance: unit, module, port bit, the signal outside (nets.tsv's name)
 The chip's own pins are the unit "die". Constants are not wires; clk and rst are left out (they go to every unit), and what a clock gate drives. A loaded net without a driver is
 counted in the last line; a net with two drivers ends the run."""
 import argparse
@@ -191,7 +192,7 @@ def main():
             path = path.rpartition('.')[0]
         return where[path]
     drv, lds, name, alias = {}, collections.defaultdict(list), [], {}
-    size, mrows = collections.defaultdict(lambda: [0, 0, 0.0, 0, 0, 0, 0]), []
+    size, mrows, portrows = collections.defaultdict(lambda: [0, 0, 0.0, 0, 0, 0, 0]), [], []
 
     def new(n):
         name.append(n)
@@ -252,6 +253,9 @@ def main():
                         inside[y] = g
                     elif g is not None and inside[y] is not None and g != inside[y]:
                         alias[g] = inside[y]           # one inner net on two ports: the outer nets are one
+            if pre + n in where:
+                for p, (d, b) in sub.ports.items():
+                    portrows.extend([(where[pre + n], t, p if len(b) == 1 else f'{p}[{len(b) - 1 - i}]', inside[y]) for i, y in enumerate(b) if inside.get(y) is not None])
             walk(t, pre + n, f'{sl}{n}/', inside)
 
     outer = {}
@@ -277,6 +281,9 @@ def main():
             if h in drv:
                 sys.exit(f'two drivers on joined nets {name[g]} and {name[h]}')
             drv[h] = drv.pop(g)
+    with open(os.path.join(a.out, 'ports.tsv'), 'w') as o:
+        for u, t, p, g in portrows:
+            o.write(f'{u}\t{t}\t{p}\t{name[al(g)]}\n')
     wires, nodrv, crossing = collections.defaultdict(lambda: [0, 0]), [], 0
     bundle = collections.Counter()
     fn = open(os.path.join(a.out, 'nets.tsv'), 'w')

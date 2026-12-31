@@ -23,6 +23,9 @@ tables, not laid out. What is measured and what is assumed is listed at the end.
 >
 > The others were 0 to 11 % short. **Nor are these the outlines the finished blocks were laid out in**, those are of the earlier plan `s70`: tile engine 2,157 x 1,523 um (plan 1,929 x 1,502), `itx2d` 793 x 1,187 (740 x 1,163), `ipred` 793 x 799 (367 x 980), `sr_stream` 316 x 764 (182 x 732),
 > `mc_filt` 832 x 2,087 (1,546 x 916). The next plan takes the finished blocks with their outlines as they are.
+>
+> **The new plan is the one in `synth/chip/floor/` and in the picture above; its wires are being routed, the text below is still of the old one.** Die 8.41 mm square, 70.7 mm2, 2.9 more: the finished blocks have their own outlines (`fixed.tsv`) and their own pins (`fixed_pins.tsv.gz`), every other part
+> its area and room for its memories, placed one by one (`tools/chip_floor_shapes.py`). `tools/chip_floor_check.py`, in the nightly, stops at a part that does not hold what it has.
 
 **The picture and the files in `synth/chip/floor/` are of eb990c1c (lockstep passed), and nothing is planned on top of that netlist: the memory work is in it.** `bin/chip_top.sh <decoder run> <out>`
 makes everything below from one netlist.

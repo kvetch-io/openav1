@@ -4,10 +4,11 @@ buffers, no clock; the top's power bars on metal7 and 8 as in synth/chip/floor/w
 (names.tsv), and those of --late, a table of bin/chip_cross.sh with the lower layers' wires, stay on metal7 and 8 where their slack is below 0. It answers: do the outlines and pins fit, does the global router find room, how long do the
 wires get. It also prints an estimate of its own of where wires crowd (crowd), which must not decide between placements: see there. Written to <dir>: trial.lef, trial.v, trial.tcl, nets.tsv (net, driver, receivers).
 
-Pins: copies of one layout all have theirs on one side, except the wires to a neighbour that every copy has on the same side. On metal5 (left and right edges) and metal6 (top and bottom), one every PITCH um, each as near as the others leave it to
+Pins of the finished blocks (fixed.tsv) are those of their layouts. The others': copies of one layout all have theirs on one side, except the wires to a neighbour that every copy has on the same side. On metal5 (left and right edges) and metal6 (top and bottom), one every PITCH um, each as near as the others leave it to
 the point of the edge closest to the net's other ends. A loose part's are spread over its area instead. A hardened part blocks metal1 to metal4, and metal5 and metal6 over
 its cells (params.tsv: m56_over_macros), drawn as one piece in its middle. Metal7 and metal8 pass over it, metal9 and metal10 are kept for power. A loose part blocks nothing above metal4."""
 import collections
+import gzip
 import math
 import os
 
@@ -134,9 +135,45 @@ def crowd(f, box, die, nets, at, rounds=6):
     return full
 
 
-def pins_of(f, nets):
+def laid_out(f, box, nets, name, cut):
+    """net -> {part: (x, y, edge)} for the finished blocks, whose pins are where their layouts have them (fixed_pins.tsv.gz, tools/chip_floor_pins.py), and how each is turned: of the four ways
+    that keep rows and pin layers the one with the shortest wires to the middle of the other ends. Two copies may be turned differently, the layout is one"""
+    at, turn = collections.defaultdict(dict), {}
+    if not f.fixed or not name:
+        return at, turn
+    where = collections.defaultdict(dict)
+    for l in gzip.open(os.path.join(f.dir, 'fixed_pins.tsv.gz'), 'rt'):
+        b, q, x, y, k = l.rstrip('\n').split('\t'); where[b][q] = (float(x), float(y), k)
+    port = collections.defaultdict(lambda: collections.defaultdict(list))
+    for l in open(os.path.join(cut, 'ports.tsv')):
+        u, t, q, g = l.rstrip('\n').split('\t'); port[u][g].append((t.split('$')[0], q))
+    loose = collections.Counter()
+    for e, p in f.parts.items():
+        if p.kind != 'hard' or p.master not in f.fixed:
+            continue
+        x, y, w, h = box[e]; mine = {}
+        for n, ends in nets.items():
+            if e not in ends:
+                continue
+            q = [where[b][q] for b, q in port[p.units[0]].get(name[n], []) if q in where.get(b, ())]
+            if q:
+                o = [box[z] for z in ends if z not in (e, 'die')]
+                mine[n] = q, (sum(b[0] + b[2] / 2 for b in o) / len(o), sum(b[1] + b[3] / 2 for b in o) / len(o)) if o else None
+            else:
+                loose[e] += 1                                 # registers beside the block that belong to its part (the frame settings' copy, the reset's): their wires end at its edge
+        spot = lambda q, mx, my: (x + (w - q[0] if mx else q[0]), y + (h - q[1] if my else q[1]), {'L': 'R', 'R': 'L'}.get(q[2], q[2]) if mx and q[2] in 'LR' else {'B': 'T', 'T': 'B'}[q[2]] if my and q[2] in 'BT' else q[2])
+        far = lambda s, t: abs(s[0] - t[0]) + abs(s[1] - t[1])
+        cost = {(mx, my): sum(min(far(spot(q, mx, my), t) for q in qs) for qs, t in mine.values() if t) for mx in (0, 1) for my in (0, 1)}
+        mx, my = min(cost, key=cost.get); turn[e] = ('R0', 'MX', 'MY', 'R180')[2 * mx + my]
+        for n, (qs, t) in mine.items():
+            at[n][e] = min((spot(q, mx, my) for q in qs), key=lambda s: far(s, t) if t else 0)
+        print(f'{e}: {p.master} turned {turn[e]}, {len(mine)} signals at its own pins, {loose[e]} at registers beside it, {sum(far(at[n][e], t) for n, (_, t) in mine.items() if t) / 1e6:.2f} m to the other ends (the other ways {", ".join(f"{v / 1e6:.2f}" for v in sorted(cost.values())[1:])})')
+    return at, turn
+
+
+def pins_of(f, nets, name=None, cut=None):
     """where the plan has its parts and every net its pins: part -> (x, y, w, h), the die's side, net -> {part: (x, y, edge)}, part -> [(net, x, y, edge)].
-    nets: name -> [driving part, receiving parts...]"""
+    nets: name -> [driving part, receiving parts...]. With name (net -> signal) and the cut's directory the finished blocks have their real pins"""
     plan = [l.rstrip('\n').split('\t') for l in open(os.path.join(f.dir, f'plan-{f.name}.tsv'))][1:]
     box = {r[0]: tuple(map(float, r[2:6])) for r in plan}
     edge = f.par['edge_um']
@@ -186,6 +223,8 @@ def pins_of(f, nets):
         s = seen[tuple(group[e])][role(e, ends)]
         return next(iter(s))[1] if len({q for q, _ in s}) == len(group[e]) and len({k for _, k in s}) == 1 else None
     at = spots(box, die, nets, [q for q in box if f.parts[q].kind == 'loose'], sides, own)
+    for n, e in laid_out(f, box, nets, name, cut)[0].items():
+        at[n].update(e)
     pins = collections.defaultdict(list)
     for n, e in at.items():
         for q, (x, y, k) in e.items():
@@ -212,7 +251,7 @@ def trial(f, d, cut=None, late=None):
     high = [n for n in nets if name.get(n) in under]
     with open(os.path.join(d, 'names.tsv'), 'w') as o:
         o.write('net\tsignal\tslack_low_ns\n' + ''.join(f'{n}\t{s}\t{under.get(s, "")}\n' for n, s in name.items()))
-    box, die, at, pins = pins_of(f, nets); edge = f.par['edge_um']
+    box, die, at, pins = pins_of(f, nets, name, cut); edge = f.par['edge_um']
     g = lambda v, p: round(round(v / p) * p, 3)
     with open(os.path.join(d, 'trial.lef'), 'w') as o:
         o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
