@@ -217,7 +217,7 @@ Hold is met inside those blocks; between blocks it is shown at the top.
 the wire do not bring, small buffers at the top do, where the distance is known; none go into the blocks for it. For a register instead of a memory: skew, the register's own hold time and the same margin.
 
 `mc_filt` is the version of 2026-12-30. Until 2026-12-31 this table said 0.058 behind `h_buf_busy`: that is bit 0's, bit 1 has 0.027. It also counted from the estimated arrival, which made every output look 0.060 (`mc_filt`) or 0.085 ns (the engine) too early.
-`mc_filt`'s `out_pix4_b` (40 pins) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires. Batch 38 (197b5aae) gives the same list: the same outputs short into memories, none new.
+`mc_filt`'s `out_pix4_b` (40 pins) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires. Batches 38 (197b5aae) and 39 (eb990c1c) give the same list: the same outputs short into memories, none new.
 
 ## The reset
 
@@ -268,33 +268,35 @@ assumed 0.067.
 
 Those two plans were stopped after 3 rounds of the router. **With 20 rounds (2 h 13 min) the third plan is left with 670 crowded cells instead of 10,635**: over the tracks metal5 236, metal6 272, metal7 17,673, metal8 97. (The router counts twice: its totals are by layer, its list of crowded cells by direction, metal5 and 7 together. By the list the excess is 863 wires; metal7's total is high because it is over in places where metal5 beside it is not.) So there was room over intra prediction and at the host, and the router needed the time. **It is still not a clean route:** more than half of the excess, 454 of 863, sits on one small block, the motion field projection: 811 pins around 222 x 41 um. It has to stand among the host's cells, not as a block of its own; the plan for the final netlist has it so. Next are the DRAM ports' wires over the luma restoration block (154); the plan assumes these ports on the right edge of the die.
 
-**The same on batch 38 (197b5aae; its lockstep passed: 1,625,170 clocks, 0 with differences).** The third plan with the motion field projection at the host and a reset register at each engine and at reconstruction, everything made by `bin/chip_top.sh`. Batch 39's netlist will be the last one; these figures are not the final ones.
+**The same on batch 39 (eb990c1c, 2026-12-31; its lockstep passed: 1,625,170 clocks, 0 with differences).** The third plan with the motion field projection at the host and a reset register at each engine and at reconstruction, everything made by `bin/chip_top.sh`. Batch 39 has these reset registers in its RTL.
 
-| crossing, 2,240 signals in all fourteen | longest mm | wire ns, longest | least slack ns, 3.03 ns with 0.10 of skew |
-|---|---:|---:|---:|
-| merge to reconstruction | 3.23 | 0.256 | **+0.427** |
-| engine 0 to merge | 3.92 | 0.197 | +0.629 |
-| engine 3 to merge | 2.33 | 0.099 | +0.682 |
-| reconstruction to luma's mode store | 3.63 | 0.216 | +0.759 |
-| reconstruction to merge | 3.40 | 0.197 | +0.766 |
-| the row store's farthest answer to reconstruction | 8.77 | 0.385 | +1.248 |
-| the row store's farthest answer to V | 8.85 | 0.670 | +1.784 |
-| reset, host to the register at engine 0 | 6.55 | 0.300 | +2.073 |
+| crossing, 2,240 signals in all fourteen | longest mm | wire ns, longest | least slack ns, 3.03 ns with 0.10 of skew | on batch 38 (197b5aae) |
+|---|---:|---:|---:|---:|
+| merge to reconstruction | 3.24 | 0.295 | **+0.505** | +0.427 |
+| engine 0 to merge | 3.90 | 0.230 | +0.675 | +0.629 |
+| reconstruction to luma's mode store | 3.62 | 0.171 | +0.706 | +0.759 |
+| engine 3 to merge | 2.36 | 0.102 | +0.746 | +0.682 |
+| reconstruction to merge | 3.42 | 0.211 | +0.805 | +0.766 |
+| the row store's farthest answer to reconstruction | 8.77 | 0.411 | +1.205 | +1.248 |
+| the row store's farthest answer to V | 8.85 | 0.495 | +1.966 | +1.784 |
+| reset, host to the register at engine 0 | 6.60 | 0.275 | +2.048 | +2.073 |
 
-0 violations after detailed routing. The reset had +0.872 before it got its registers. With every neighbouring track taken the thinnest would keep about +0.25 ns (the estimate below). What batch 38 changed elsewhere (strips, scaled prediction, the size from the header) adds no crossing to the thin ones.
+0 violations after detailed routing. The reset had +0.872 before it got its registers. With every neighbouring track taken the thinnest would keep about +0.3 ns (the estimate below).
 
-**All signals of batch 38 at once fit, but for 5 crowded cells of the router's grid** (670 on e73c0fad): global route, 20 rounds, 57 minutes, power grid and reserve as above, the 104 signals that are late on the lower layers first and alone on metal7 and 8 (0 over).
+**All 15,075 signals of batch 39 at once fit, but for 5 crowded cells of the router's grid** (670 on e73c0fad): global route, 20 rounds, 52 minutes, power grid and reserve as above, the 107 signals that are late on the lower layers first and alone on metal7 and 8 (0 over).
 
 | layer | used | over its tracks (router's total) |
 |---|---:|---:|
-| metal5 | 14.8 % | 3 |
-| metal6 | 12.3 % | 0 |
-| metal7 | 8.8 % | 13,564 |
-| metal8 | 2.6 % | 0 |
+| metal5 | 15.1 % | 3 |
+| metal6 | 12.5 % | 1 |
+| metal7 | 8.5 % | 13,195 |
+| metal8 | 2.5 % | 0 |
 
-The 5 cells are over by one wire each, 4 at intra prediction and 1 at the host. Metal7's total is another matter: the row store's data to U and V (320 wires) bunches on metal7 along the row store's upper edge, where metal5 in the same cells is mostly empty (no metal5 wire in 3,479 of the 5,159 cells with four or more metal7 wires). Counted over both layers there is room; the V half of the same wires is among the crossings routed in detail, without a violation. **This is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free. It says the plan has the room; a detailed route of the whole top has not been done.**
+Of the 5 cells 3 are at intra prediction, 1 at the host, 1 at engine 3. Metal7's total is another matter, looked into on batch 38 (13,564 there): the row store's data to U and V (320 wires) bunches on metal7 along the row store's upper edge, where metal5 in the same cells is mostly empty (no metal5 wire in 3,479 of the 5,159 cells with four or more metal7 wires). Counted over both layers there is room; the V half of the same wires is among the crossings routed in detail, without a violation. **This is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free. It says the plan has the room; a detailed route of the whole top has not been done.**
 
-**Where the DRAM ports stand is the integrator's choice.** About 2,100 wires go between the host and the edge of the die (all the AXI ports and the control port); every plan here has them on the right edge. What another edge costs, computed from the host's place in the plan of 197b5aae and the 0.043 to 0.051 ns/mm measured above; only the right edge was routed:
+**New at the edge of the die in batch 39:** `irq` and `idle`, each straight from a register of the host, and `dbg_read_en` into it: three wires among the 2,103 between host and edge, on the same side as the others.
+
+**Where the DRAM ports stand is the integrator's choice.** About 2,100 wires go between the host and the edge of the die (all the AXI ports and the control port); every plan here has them on the right edge. What another edge costs, computed from the host's place in the plan of eb990c1c and the 0.043 to 0.051 ns/mm measured above; only the right edge was routed:
 
 | edge | from the host mm | wire ns | what the wires cross |
 |---|---:|---:|---|
@@ -329,11 +331,11 @@ Four of the ten marks are one via of the power grid (`via4_5_560_40`): a strap o
 
 ## Which RTL each layout is of
 
-| block | laid out from | since then, up to batch 38 (7326f0f7) |
+| block | laid out from | since then, up to batch 39 (eb990c1c) |
 |---|---|---|
 | `itx2d` | 7b2b6d4 | casts written out (22e4ae45); the netlist before and after them is byte for byte the same (K60-293) |
 | `ipred` | 162cacac | checks for simulation only (2504e58f) |
-| `mc_filt` | 162cacac | checks for simulation only (2504e58f). **It changes next: K60-300, scaled prediction keeps its rows, two registers and about 1 kNAND2 more or less. The layout here is of the version before that** |
+| `mc_filt` | 162cacac | **changed by K60-300: scaled prediction keeps its rows. The layout here is of the version before that**; the new one's is under way |
 | `sr_stream` | 162cacac | nothing |
 | `blk_syntax`, `cdef_dir`, `msac` | 928c6df | nothing |
 

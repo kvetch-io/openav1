@@ -1,6 +1,6 @@
 # openav1 decoder: datasheet (draft)
 
-_Draft of 2026-12-25 (K60-182). RTL commit 32dbc94._
+_Draft (K60-182). Figures of 2026-12-31, RTL commit eb990c1c, unless a line names another version._
 
 Each figure has one of these labels:
 
@@ -50,53 +50,50 @@ clock at which no picture is late.
 
 | content | buffer 0 | buffer 4 | buffer 8 |
 |---|---:|---:|---:|
-| worst test stream within 40 Mbit/s | 815 MHz | **272 MHz** | 166 MHz |
-| worst of all test streams (FoodMarket2, 40.4 Mbit/s) | 990 MHz | **330 MHz** | 198 MHz |
-| YouTube clip 4thTTlsnjFo, 10 bits | 484 MHz | 161 MHz | 122 MHz |
-| YouTube clip taras-YGehldC-PA, 8 bits | 573 MHz | 191 MHz | 132 MHz |
+| worst of 154 test streams within 40 Mbit/s (TimeLapse, 14.6 Mbit/s; at buffer 8 MINECRAFT, 39.8 Mbit/s) | 673 MHz | **224 MHz** | 165 MHz |
+| worst of all 165 (MINECRAFT, 65.9 Mbit/s; at buffer 8 the one above) | 701 MHz | **234 MHz** | 165 MHz |
+| worst of 20 streams of slow presets and rare tools (ReadySetGo, libaom speed 1, 23.3 Mbit/s) | 787 MHz | **262 MHz** | 173 MHz |
+| YouTube clip 4thTTlsnjFo, 10 bits | 363 MHz | 121 MHz | 114 MHz |
+| YouTube clip taras-YGehldC-PA, 8 bits | 393 MHz | 131 MHz | 112 MHz |
 
-- Each figure is the worst stream at that buffer. Within 40 Mbit/s that is Tango (36.1 Mbit/s) without a buffer and with 4, and
-  MINECRAFT (screen content, 39.8 Mbit/s) with 8.
-- Corrected on 2026-12-28: 177 and 204 MHz stood here with 4 pictures. They spread hidden frames evenly over the shown ones; the hidden
-  frames of a clip's first group are all decoded before its second picture. The version of 2026-12-29 (f325a4e) needs **220 MHz**
-  within 40 Mbit/s and 232 MHz over all on these 165 streams, 260 MHz on a stream of libaom's speed 1 (measured 2026-12-29; about 9 MHz
-  more in each case with the time after the last tile, which these figures leave out), and misses
-  4K60 where the resolution changes in mid-stream ([4k60-budget.md](4k60-budget.md)); it reaches 452 MHz
-  without wires and 423 MHz with estimated ones (synthesis before layout; netlist checked against the RTL before mapping to gates, K60-288). Rule and table: [4k60-budget.md](4k60-budget.md).
+- Each figure is the worst stream at that buffer. With 4 pictures no stream of the three groups is late at 330 MHz; without a buffer 63 of the 154 are, with one picture 14, with two 1 (it needs 336 MHz).
+- Older figures and how they were corrected: [4k60-budget.md](4k60-budget.md).
 - The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1: 88 at 3840x2160,
   70 at 1920x1080 and 7 at 2048x858 (corrected 2026-12-29: "at 2160p" stood here). All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
+- **Not met: super-resolution when blocks are predicted from two references.** A clip at denominator 12 (5.0 Mbit/s) takes 6.85 M clocks a frame in the mean and 8.02 M at worst, where 5.5 M are
+  allowed; it needs 428 MHz with 4 pictures (measured). Two clips at 9 and 16 hold it (262 and 204 MHz), but have no such blocks: with two references everywhere the luma filter alone
+  would take 5.9 to 6.5 M (computed). Frames predicted from another picture size are met on the card in two clips that change size nearly every picture (128 MHz, worst frame 5.01 M), but not with two references a block: 5.65 M in simulation, one frame (K60-300, [scaled-prediction.md](scaled-prediction.md)).
 - 4 pictures is a working assumption, not a rule of the standard.
 - The clocks include the card's DRAM delay at 90 MHz. A faster chip waits more clocks for the same DRAM.
-- The time to send a picture out after its last tile is not counted.
+- A frame's time is counted whole: loads of its state, and from START to the last write answered (since batch 39; the rows of older versions elsewhere end at the last tile).
 - Level 5.1 also allows 4096 x 2176 at 60, 7 % more samples than 3840 x 2160. Not measured.
 
-Sources: `tools/head_start.py` on `~/ctc/all-u250-k8b29m90-32dbc94-merged/perf` on the build machine; `docs/checkpoints/chip.csv`, row 32dbc94.
+Sources: `need.txt` in `~/ctc/all-u250-b39-eb990c1c`, `cov-..` and `sr-..` on the build machine (`tools/head_start.py`); `docs/checkpoints/chip.csv`, row eb990c1.
 
 ## Clock reached and size
 
-Synthesis, Nangate45, typical corner, before layout, with the reference cache of 16 KB a port (`REF_CACHE=16`, [ref-cache.md](ref-cache.md)). Source: `docs/checkpoints/chip.csv`, row df569ef (2026-12-29).
+Synthesis, Nangate45, typical corner, before layout, with the reference cache of 16 KB a port (`REF_CACHE=16`, [ref-cache.md](ref-cache.md)). Source: `docs/checkpoints/chip.csv`, row eb990c1 (2026-12-31).
 
 | | |
 |---|---|
-| clock | **451 MHz** without wires, **424 MHz** with estimated wire lengths (the direction search of CDEF is the slowest) |
-| after layout | **of the chip: not known.** Seven blocks are laid out to finished metal and meet 330 MHz with extracted wires (2026-12-30, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 415, `blk_syntax` 430, `msac` 506, `sr_stream` 592, `mc_filt` 402 (its version before K60-300, which changes it); repaired for 330 MHz only, so not their limits. **Hold is met inside the blocks; between blocks it is shown at the top**, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 424 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
+| clock | **430 MHz** without wires, **406 MHz** with estimated wire lengths (the direction search of CDEF is the slowest). Batch 37 had 451 and 424 with the same RTL in that block: the mapping numbers its cells differently (K60-309) |
+| after layout | **of the chip: not known.** Seven blocks are laid out to finished metal and meet 330 MHz with extracted wires (2026-12-30, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 415, `blk_syntax` 430, `msac` 506, `sr_stream` 592, `mc_filt` 402 (its version before K60-300, which changes it); repaired for 330 MHz only, so not their limits. **Hold is met inside the blocks; between blocks it is shown at the top**, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 406 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
 | planned | 330 MHz |
-| logic | 5.417 million NAND2 equivalents |
-| flip-flops | 280,881 |
-| on-chip SRAM | 60.7 Mbit |
+| logic | 5.136 million NAND2 equivalents. No test logic is in it (scan, memory test: K60-305) |
+| flip-flops | 265,999 |
+| on-chip SRAM | 39.8 Mbit |
 | ROM | 1.27 Mbit |
 
-- 5.417 M NAND2 is the netlist as mapped, before any repair for load. It contains 126,579 buffers of the mapping (0.135 M NAND2, 2.5 %).
-- **The clock figures are of the repaired netlist, which is larger: 5.951 M NAND2.** The repair adds 226,564 more buffers and larger gates, together
-  0.534 M NAND2; none of that is in the 5.417 M. A layout replaces both kinds of buffers with its own.
-- The netlist as it stands once the memories are cut out, with arithmetic still as words, ran beside the RTL for 1,640,258 clocks, 29 frames of four streams, without a difference
+- 5.136 M NAND2 is the netlist as mapped, before any repair for load. It contains 118,419 buffers of the mapping. About 0.066 M of it (estimate) are flip-flops in place of five small memories.
+- **The clock figures are of the repaired netlist, which is larger: 5.638 M NAND2.** The repair adds 213,175 more buffers and larger gates, together
+  0.502 M NAND2; none of that is in the 5.136 M. A layout replaces both kinds of buffers with its own.
+- The netlist as it stands once the memories are cut out, with arithmetic still as words, ran beside the RTL for 1,625,170 clocks, 29 frames of four streams, without a difference
   (`tools/chip_lockstep.py`). **The later stages, mapping to gates and repair for load, are not covered by that**; their proof is in work (K60-293).
-- The repaired netlist of this version has 67 nets without a driver, seven of which should be 1: `synth/chip/net_drivers.py` put the lost drivers onto new nets. Found on 2026-12-30
-  and fixed for the next version. For size and clock 67 nets of this size do not matter; as a chip this netlist would be wrong.
+  A structural comparison of the netlist before and after the repair finds all 374 modules equal.
 - The area of the memories is in none of these figures.
 - **After layout: not known.** Single blocks are being placed and routed; the whole decoder has not been.
-- Five batches earlier (32dbc94, 2026-12-25) it was 7.734 M NAND2 and 276.7 Mbit; the steps are rows of
+- On 2026-12-25 (32dbc94) it was 7.734 M NAND2 and 276.7 Mbit; the steps are rows of
   `docs/checkpoints/chip.csv`, the memories in [chip-memory-size.md](chip-memory-size.md).
 
 ## DRAM traffic at 4K60
@@ -105,15 +102,15 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 |---|---:|---|
 | picture written, 8 bits | 0.75 | arithmetic, 3840 x 2160, one coded frame a shown picture |
 | picture written, packed 10 bits | 0.94 | arithmetic, the same |
-| reference reads, 4thTTlsnjFo (10 bits) | at least 3.39 | measured beats |
-| reference reads, a-KVphGrfgQ (10 bits) | at least 3.15 | measured beats |
+| reference reads, 4thTTlsnjFo (10 bits) | at least 3.41 | measured beats |
+| reference reads, a-KVphGrfgQ (10 bits) | at least 3.26 | measured beats |
 | reference reads, taras-YGehldC-PA (8 bits) | at least 2.26 | measured beats |
-| reference reads, UEQSkaqrMZA (10 bits) | at least 1.99 | measured beats |
-| reference reads, SwSsKM61Bi4 (8 bits) | at least 1.49 | measured beats |
-| reference reads, G6aI1-vYHxM (8 bits) | at least 1.36 | measured beats |
+| reference reads, UEQSkaqrMZA (10 bits) | at least 2.03 | measured beats |
+| reference reads, SwSsKM61Bi4 (8 bits) | at least 1.53 | measured beats |
+| reference reads, G6aI1-vYHxM (8 bits) | at least 1.40 | measured beats |
 
 - The reads are the counter `M_rf_beats`, 64 bytes a beat, summed over the clip, divided by the pictures shown, times 60.
-  Source: `~/measure4k/recon_<clip>_u250-k8b29m90-32dbc94.csv` on the build machine.
+  Source: `~/measure4k/recon_<clip>_u250-b39-eb990c1c.csv` on the build machine.
 - **They are lower bounds.** Luma and chroma read on two channels, and the counter counts a clock with a beat on both only once.
 - The hungriest frame of 4thTTlsnjFo read at least 95 MB, which is 5.7 GB a second if every frame did.
 - Tile bytes: 0.005 GB a second at 40 Mbit/s (arithmetic).
@@ -122,20 +119,20 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 
 ## On the FPGA card
 
-Measured, Alveo U250 at 90 MHz, image u250-k8b29m90-32dbc94, 3840 x 2160. Speed without the comparison, two passes. The
+Measured, Alveo U250 at 90 MHz, image u250-b39-eb990c1c, 3840 x 2160. Speed without the comparison, two passes. The
 pictures were compared in a separate pass, all identical to dav1d's.
 
 | clip | bits | pictures | pictures a second |
 |---|---:|---:|---|
-| UEQSkaqrMZA | 10 | 240 | 49.8 / 49.8 |
-| G6aI1-vYHxM | 8 | 240 | 49.6 / 49.6 |
-| a-KVphGrfgQ | 10 | 240 | 49.5 / 49.6 |
-| SwSsKM61Bi4 | 8 | 240 | 48.1 / 48.3 |
-| 4thTTlsnjFo | 10 | 240 | 40.7 / 39.2 |
-| taras-YGehldC-PA | 8 | 250 | 38.2 / 38.3 |
+| UEQSkaqrMZA | 10 | 240 | 54.1 / 54.1 |
+| G6aI1-vYHxM | 8 | 240 | 55.0 / 55.1 |
+| a-KVphGrfgQ | 10 | 240 | 53.9 / 54.1 |
+| SwSsKM61Bi4 | 8 | 240 | 54.2 / 54.3 |
+| 4thTTlsnjFo | 10 | 240 | 48.3 / 48.4 |
+| taras-YGehldC-PA | 8 | 250 | 49.4 / 49.4 |
 
 This includes the host software and PCIe. It is not real time for 60 fps video. Source:
-`~/measure4k/clips4k_u250-k8b29m90-32dbc94.txt` on the build machine.
+`~/measure4k/clips4k_u250-b39-eb990c1c.txt` on the build machine.
 
 ## Reset
 
@@ -148,7 +145,7 @@ when it rises: `dec_top` is in reset for as many clocks as `aresetn` was low. CT
 
 | Rule | |
 |---|---|
-| At power-up | hold `aresetn` low for **at least 16 clocks** with `clk` running. Measured on the mapped netlist with every register, memory and input unknown: what the reset can clear is clear after 11 clocks (it runs through pipelines; a netlist from before K60-304, which should add one clock: expected, to be measured) |
+| At power-up | hold `aresetn` low for **at least 16 clocks** with `clk` running. Measured on the mapped netlist with every register, memory and input unknown: what the reset can clear is clear after 11 clocks (it runs through pipelines; netlist of eb990c1c, with the reset registers of K60-304) |
 | Before the first edge | **every output is undefined**, the AXI valids too, from power-on until the first rising edge with `aresetn` low. The bus must ignore the decoder until then. After that one edge every `valid` and `ready` is known, and stays so when the reset ends with the bus idle (300 clocks simulated) |
 | `aresetn` later, in the middle of a frame | at least 16 clocks as well. The bus must be quiet or be reset with the decoder: `aresetn` also clears the count of reads still owed, so an old answer would be taken for a new one. An address can still be on offer until the first clock edge with `aresetn` low; the bus must not take it then (a memory that does answers one burst nobody owes) |
 | CTRL bit 0, at any time | the bus needs nothing: an address on offer stays until it is taken, a write burst on the channel gets its beats, answers to old reads are thrown away, and no new address goes out on a port before its last old answer (`rtl/axi_rd_guard.sv`, `docs/damaged-streams.md`) |
@@ -291,7 +288,7 @@ for the host are in [picture-flush.md](picture-flush.md) and in the header of `r
 
 ## A frame that does not end
 
-The decoder has no watchdog. It waits for ever when a tile never comes, when the memory does not answer, or when host values contradict each other in a way it does not refuse. So:
+The decoder ends no frame by itself; its watchdog only reports ("Interrupt, idle, lock"). It waits for ever when a tile never comes, when the memory does not answer, or when host values contradict each other in a way it does not refuse. So:
 
 - **The driver sets a time limit for every frame**, from START to the last row written (STATUS bit 4, then DMA_STATUS bit 3 = 0). At 60 pictures a second a frame has 16.7 ms;
   a limit of a few times that is safe unless the memory can be blocked for longer.
@@ -340,7 +337,6 @@ What the surroundings do with it, by reading:
 
 ## Open
 
-- A synthesis of the configuration that was measured (`TPE = 2`), at the same commit.
 - Layout of the whole decoder; memory macros with a real area.
 - Power: nothing is known.
 - Another process: needs a library for it.
