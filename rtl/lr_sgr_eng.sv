@@ -227,7 +227,7 @@ module lr_sgr_eng
     logic [(N+2)*27-1:0] r0m, r0p, r1m, r1c, r1p;
     always_comb for (int p = 0; p < N + 2; p++) begin
         r0p[p * 27 +: 27] = ring0[now.r0][p]; r0m[p * 27 +: 27] = ring0[!now.r0][p];
-        r1p[p * 27 +: 27] = ring1[now.r1][p]; r1c[p * 27 +: 27] = ring1[now.r1 - 2'd1][p]; r1m[p * 27 +: 27] = ring1[now.r1 - 2'd2][p];
+        r1p[p * 27 +: 27] = ring1[now.r1][p]; r1c[p * 27 +: 27] = ring1[{now.r1 - 2'd1}][p]; r1m[p * 27 +: 27] = ring1[{now.r1 - 2'd2}][p];
     end
     lr_sgr_f #(.N(N), .L(L)) u_f (.clk, .rst, .v_in(go), .bd, .half, .odd(now.odd), .en0, .en1, .w0(fw0), .w1(fw1),
                                   .ab0_m(r0m), .ab0_p(r0p), .ab1_m(r1m), .ab1_c(r1c), .ab1_p(r1p),
@@ -264,8 +264,8 @@ module lr_sgr_eng
             if (go && rb != 0) $fatal(1, "lr_sgr_eng: a line starts while the rows of the one before are read");
             rb <= (go || rb != 0) ? ((rb == (half ? 4 : N) / L - 1) ? 0 : rb + 1) : 0;
             if (rd) for (int p = rb * L; p < rb * L + L + 2; p++) begin
-                for (int k = 0; k < 3; k++) if (at1[now.r1 - 2'(k)][p] != e1 - k)
-                    $fatal(1, "lr_sgr_eng: radius 1, position %0d: row %0d wanted, the ring holds %0d", p, e1 - k, at1[now.r1 - 2'(k)][p]);
+                for (int k = 0; k < 3; k++) if (at1[{now.r1 - 2'(k)}][p] != e1 - k)
+                    $fatal(1, "lr_sgr_eng: radius 1, position %0d: row %0d wanted, the ring holds %0d", p, e1 - k, at1[{now.r1 - 2'(k)}][p]);
                 if (at0[now.r0][p] != e0 || (!now.odd && at0[!now.r0][p] != e0 - 1))
                     $fatal(1, "lr_sgr_eng: radius 2, position %0d: odd row %0d wanted, the ring holds %0d and %0d", p, e0, at0[now.r0][p], at0[!now.r0][p]);
             end

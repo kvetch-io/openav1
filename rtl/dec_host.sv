@@ -1014,8 +1014,8 @@ module dec_host
                         end
                         else if (wi[9:4] == 6'h06 && wi[3:2] != 2'd0) begin                                     // 0x190..0x1BC: planes 0..2
                             case (wi[1:0])
-                                2'd0: dma_base[wi[3:2] - 2'd1][31:0]  <= strb(dma_base[wi[3:2] - 2'd1][31:0], w_d & reg_bus_pkg::PIC_AL, w_s);
-                                2'd1: dma_base[wi[3:2] - 2'd1][39:32] <= w_d[7:0];
+                                2'd0: dma_base[{wi[3:2] - 2'd1}][31:0]  <= strb(dma_base[{wi[3:2] - 2'd1}][31:0], w_d & reg_bus_pkg::PIC_AL, w_s);
+                                2'd1: dma_base[{wi[3:2] - 2'd1}][39:32] <= w_d[7:0];
                                 2'd2: dma_stride[wi[3:2] - 2'd1]      <= strb(dma_stride[wi[3:2] - 2'd1], w_d & reg_bus_pkg::PIC_AL, w_s);
                                 default: ;                   // +C, once SIZE
                             endcase
@@ -1087,8 +1087,8 @@ module dec_host
                         else if (!CP && ri[9:6] == 4'h2)  s_axi_rdata <= ih_w[ri[5:0]];
                         else if (ri[9:4] == 6'h06 && ri[3:2] != 2'd0)
                             case (ri[1:0])
-                                2'd0: s_axi_rdata <= dma_base[ri[3:2] - 2'd1][31:0];
-                                2'd1: s_axi_rdata <= {24'd0, dma_base[ri[3:2] - 2'd1][39:32]};
+                                2'd0: s_axi_rdata <= dma_base[{ri[3:2] - 2'd1}][31:0];
+                                2'd1: s_axi_rdata <= {24'd0, dma_base[{ri[3:2] - 2'd1}][39:32]};
                                 2'd2: s_axi_rdata <= dma_stride[ri[3:2] - 2'd1];
                                 default: s_axi_rdata <= 32'd0;
                             endcase
