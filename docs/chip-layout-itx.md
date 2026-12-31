@@ -342,7 +342,31 @@ The rest of the engine was not laid out as blocks, so there is no engine made of
 A first layout (371 MHz) had 10 KLayout marks and 3 outputs over their capacitance. The second, with `rst` at 0.4 instead of 1.0 ns and hold planned with 0.060 instead of 0.030 ns, had 6 marks: one corner, and a via of the power grid that breaks its own rules. A strap of metal5 covers 0.02 um of a memory's
 supply there; moving the memory by 1.4 um did not help. **One mending:** the corner filled, the 73 vias taken out by name (`tools/chip_lay_mend.py`; the power grid is whole without them). 3.4 hours on 4 threads, 7.5 GB.
 
+## Room for the test logic
+
+Scan chains and a self-test of the memories come later (K60-305). Do the outlines survive them? **By area yes, all of them.** Calculated for every part of the plan: 1.6 um2 more for each flip-flop (a scan cell against a plain one in this library), and 0.4 M NAND2 of memory test, of assumed size, shared among the 1,265 SRAMs by their pins. Over the whole decoder that is 9.4 and 7.1 %.
+"Used" is the cells' share of what the memories leave; the cells are those of the decoder's netlist after repair, 55fb240b.
+
+| part | cells mm2 | scan | memory test | used today | with both | slack left in the finished layout, setup / hold ns |
+|---|---:|---:|---:|---:|---:|---:|
+| `itx2d` | 0.401 | +6.5 % | +3.0 % | 0.48 | **0.53** | +0.109 / +0.033 |
+| luma CDEF, with `cdef_dir` | 0.309 | +6.8 % | +2.5 % | 0.44 | 0.48 | not laid out as a part |
+| line buffers and chroma filter (`mc_lane`) | 0.384 | +8.9 % | +5.2 % | 0.39 | 0.45 | not laid out |
+| chroma chain, each | 0.386 | +9.4 % | +7.0 % | 0.35 | 0.41 | not laid out |
+| `ipred` | 0.222 | +6.6 % | +0.8 % | 0.36 | 0.39 | +0.392 / +0.047 |
+| `mc_filt` | 0.332 | +8.2 % | +2.7 % | 0.31 | 0.35 | +0.240 / +0.005 (batch 39) |
+| luma's `sr_stream` | 0.043 | +7.4 % | +6.6 % | 0.30 | 0.35 | +0.970 / +0.030 |
+| tile engine, each | 0.252 | +11.3 % | +3.7 % | 0.18 | 0.21 | +0.117 / +0.029 |
+
+All other parts stay below 0.41. The fullest block that is finished is `cdef_dir` with 0.53, and it has hardly any memories.
+
+- **`itx2d` is the one to watch.** With scan alone it has been routed in this very outline (K60-305): used 0.516, 0 violations of the router, setup +0.119 and hold +0.017 ns with extracted wires, 1 KLayout mark left when read on 2026-12-31. With the memory test on top it would be at 0.53: **calculated, not routed.** It is a block that wires fill sooner than cells.
+- **Not shown:** the time a test multiplexer takes in front of a memory, and the wires of the test engines. A path into a memory with less slack than one multiplexer would need it back from elsewhere.
+
 ## Which RTL each layout is of
+
+**All of them have the gates of the old synthesis flow.** Since K60-309 each module is synthesised by itself and keeps its gates as long as its text is the same ([chip-repeat.md](chip-repeat.md)); in the netlist of that flow, 55fb240b-rc16-rep, every block below has other gates than here (compared by kind of gate, without buffers). `itx2d`, `ipred`, `sr_stream` and the tile engine will be laid out
+once more, from the frozen netlist and with scan. A layout made from the new flow is named with the sum of its text from `units.tsv`; it stays valid while that sum does.
 
 | block | laid out from | since then, up to batch 39 (eb990c1c) |
 |---|---|---|
