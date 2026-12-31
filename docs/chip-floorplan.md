@@ -33,10 +33,18 @@ makes everything below from one netlist.
 - **Die 8.41 mm square, 70.7 mm2** (assumed: 60 um ring, 100 um channels, the memory model's areas). Memories 40.2 mm2 with 41.1 Mbit, of them 1.3 ROM; cells 4.1 mm2, 2.66 million.
   Since e73c0fad only the previous picture's store has changed much: 23.6 to 2.7 Mbit (the finished picture leaves in strips).
 - **Every second engine is mirrored**, and the copies of the frame registers stand in the gap of their pair; the motion field projection stands among the host's cells; one reset register stands at each engine and one at reconstruction (in the RTL since batch 39).
-- **All signals at once: 84 crowded cells of the router's grid**, 82 over by one wire, 2 by two (20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6 assumed free, no repeaters). 37 of them come from where the trial had put the die's own pins, since changed. As first drawn the plan was over in 12,544 cells.
+- **All signals at once do not route clean on eb990c1c: 84 cells of the router's grid are over their tracks**, 82 by one wire, 2 by two (global route, 20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6 assumed free, no repeaters). 37 of them come from where the trial had put the die's own pins, since changed. As first drawn the plan was over in 12,544 cells.
 - **Some whole paths are late on metal5 and 6**, the worst by 0.657 ns at 3.03 ns with 0.10 ns of skew, from the host to reconstruction and back, twice in one clock; engine 3 through the merge to the row store by 0.515 (computed). On metal7 and 8 the worst has +0.422. Fourteen crossings,
   the thinnest among them, are routed there in detail and extracted: 0 violations, at least +0.375 ns, with only these 2,240 signals in the layer.
-- **Not measured:** a detailed route of the whole top, a clock tree over it, any block beside its neighbours, the DRAM ports' times. The memories are a model, not a foundry's.
+- **Open risks of the top, and what would settle each:**
+
+| risk | what is known | what settles it |
+|---|---|---|
+| the global route is not clean | 84 crowded cells on eb990c1c, 37 of them from the die's pins | the same run on batch 40 with those pins moved; then a detailed route |
+| the wires between blocks are slower than measured | the fourteen crossings were routed with nothing beside them. With every neighbouring track taken their capacitance is 1.7 times as high (estimate); merge to reconstruction then keeps about +0.1 ns of its +0.375 | a detailed route of all signals together, with repeaters, extracted |
+| hold and skew between blocks | the blocks are held for a neighbour with the same clock arrival | a clock tree over the whole top |
+| the DRAM ports | no time given, no pads | the memory controller's times |
+| memories | areas and times of a model, not of a foundry | a real process |
 
 **Everything from here on is of 32dbc94 and its planned states `s70` and `s29`.** It is kept for its method and its reasons; its figures are not today's. The tables, trees and pictures of those
 states: commit 4f100e2f, `synth/chip/floor/`.
