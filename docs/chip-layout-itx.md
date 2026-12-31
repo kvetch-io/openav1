@@ -227,6 +227,19 @@ Power bars as in OpenROAD-flow-scripts on metal7, the same assumed on metal8: wi
 At 3.03 ns, 0.10 ns of skew taken off, the other wires of a path as the plan has them on metal7/8. The rest of the fourteen have more. Around the blocks on the lower layers the same paths missed by up to 0.28 ns; **on metal7 and 8 all of these are met, the thinnest by +0.51 ns. That is with 2,239 signals routed, of 15,702 that cross between parts; with every neighbouring track taken it would be about +0.3 ns (an estimate, below).** A wire with its repeaters takes 0.043 to 0.051 ns a mm in the median, the plan
 assumed 0.067.
 
+**Is there room for all of them?** Global route of all 15,702 signals over the floorplan, netlist e73c0fad (`bin/chip_top.sh`, stage `all`). Metal7 and 8 carry a power grid (1.4 um bars every 30 um) and 20 % of their tracks are kept back; on metal5 and 6 half the tracks are assumed to be free, not measured. No repeaters are in it, and it is a global route: it counts tracks, it draws no wires.
+
+| layer | used, first plan | over its tracks (router's total) |
+|---|---:|---:|
+| metal5 | 14.6 % | 91,563 |
+| metal6 | 12.4 % | 2,465 |
+| metal7 | 14.1 % | 523,642 |
+| metal8 | 3.0 % | 863 |
+
+**The first plan does not route.** Tracks are plenty over the whole die, but 12,544 of the router's cells ask for more than they have, most of them in a strip along the lower edge of the tile engines (y 6.48 to 6.76 mm). The signals named most often there are the frame settings: 1,023 wires from each of the two register copies (`cpe0`, `cpe1`), each copy serving two engines. The plan had each copy inside one engine and the pins of all four engines on the same side, so these wires left at the bottom and ran sideways to the next engine. That is the floorplan's fault, not the RTL's.
+
+<!-- second plan -->
+
 **What this does not show:** the neighbours are only these 2,239 signals, not all 15,702. Extracted, the wires have 0.108 fF/um with their repeaters' inputs; with every track of the layer taken it is 0.168 to 0.197. Were every wire slower in that proportion (1.7 times, an estimate), the worst path would keep about +0.3 ns.
 
 **What it asks of the floorplan.** The trial routed with 3 um of a block's edge for each wire that goes up to metal7/8 (engine 0: 352 signals, 1.1 of its 1.93 mm) and with repeaters two abreast, 5.6 um between rows. Packed 1.4 um apart it kept thousands of violations; how close they may really stand was not
