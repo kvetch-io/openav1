@@ -248,7 +248,7 @@ The simpler form costs 4.2 and 5.2 mW, and all of `dec_top` has one clock. This 
 | frame | `frame_busy` | from the frame start to the last row's release |
 | flush | `dma_pend` | from a row's release to its last B answer: the picture ring's reads |
 | state | `fs_busy` | motion vectors and segment ids that are still in the writer (`fs_owed`) or on the bus, and the CDF save, from its START on |
-| tile | `tile_row` | a tile row. Alone only when it has no frame: `frame_busy` is 0 then |
+| tile | `tile_row` | a tile row. Never alone since K60-298: a tile starts only while a frame runs |
 | load | `ld_busy`, and the projection at work (`pj_busy`, a new output) | a state load runs before the frame start; the projection goes on after `ld_done`, while the host may pause |
 
 **What the hold is for.** The reasons follow each other without a gap: a write's four clocks reach to the clock in which `frame_busy`, `tile_row`, the loader's state or `fs_busy` is up. What still moves after the last reason fell is known by name:
@@ -287,7 +287,7 @@ The cases:
 | `aresetn` while shut | open in the same clock | reset |
 | CTRL bit 0 held for long | stays open. Power, no error | reset |
 | a refused stream (bit depth), a frame started too early | no start is sent (`reg_bus_src`). The status comes from `refused` and `err`, outside. The frame before goes on | write; the frame before by its own reasons |
-| a tile outside a frame | ERR bit 2 is raised by `win_unsup` in `dec_top`, the tile must still run to its end | tile |
+| a tile outside a frame | it does not start (K60-298): `reg_bus_src` holds the start back, `dec_host` sets ERR bit 2 | write |
 | a damaged stream | the tile ends, zeros are decoded; or, with a tile missing, the frame never ends: open until the soft reset, as now | frame |
 | the interrupt (since 2026-12-31) | `rtl/host_ctl.sv` and its causes are outside `dec_top` and run on; the pin rises with the gate shut ([datasheet.md](datasheet.md), "Interrupt, idle, lock"). The causes in `dec_top` are levels that stand still when it stops, or pulses that can only come while it works; `dec_host` collects them on the free clock | - |
 | CDF save, frame-state and motion-vector writes that end after the last row | `fs_busy` has no gap (AV1-22): it falls one clock after the last `fs_done` | state |
@@ -356,7 +356,7 @@ With the chip's hold of 64, `frame`, `flush`, `tile` and `load` are caught in `d
 | `dec_host_gate` | 182 register writes, the address at every clock from 5 before to 5 after the shut-off and 40 later; 14 in the very clock. No wait state: each answered as with the gate open. Refused CDF rows. Resets while shut. Four of the faults |
 | `dec_host_gate_up` | the reset, above |
 | `dec_host_gate_hold` | two clips with the twin and a host that pauses |
-| `dec_host_gate_tile` | tiles without a frame |
+| `dec_host_gate_tile` | tiles without a frame, which do not start |
 | `dec_host_gate_seg` | segment ids and filter-intra, a host that pauses |
 | `dec_host_gate_64`, `dec_host_gate_64rc` | the chip's hold of 64, a host that pauses longer |
 

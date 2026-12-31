@@ -250,8 +250,8 @@ closes them as well, until `aresetn`. The pin must stand still while the decoder
 
 On the FPGA card the pin is tied to 1, and `irq` and `idle` are not connected.
 
-Suites: `host_ctl_unit` (against a model, clears in the clock of a cause), `dec_host_irq` (a host that reads a status register again only after an interrupt; refused starts, watchdog, lock,
-VERSION and FEAT), `dec_host_irq_pin` (the pin at 0). With a planted fault each: `host_ctl_unit_lost`, `dec_host_irq_lost`, `dec_host_irq_refused`, `dec_host_lock_lost`, `dec_host_idle_lost`.
+Suites: `host_ctl_unit` (against a model, clears in the clock of a cause), `dec_host_irq` (a host that reads a status register again only after an interrupt; refused starts and a tile without a frame, watchdog, lock,
+VERSION and FEAT), `dec_host_irq_pin` (the pin at 0). With a planted fault each: `host_ctl_unit_lost`, `dec_host_irq_lost`, `dec_host_irq_refused`, `dec_host_irq_noframe`, `dec_host_lock_lost`, `dec_host_idle_lost`.
 `idle` is compared with the ports and the parts' busy signals in every clock of every `dec_host` simulation.
 
 ## Host values with a limit
