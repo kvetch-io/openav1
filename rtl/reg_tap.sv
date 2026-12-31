@@ -65,8 +65,8 @@ module reg_tap
                     for (int p = 0; p < 3; p++)
                         if (q.a[3:2] == 2'(p)) begin
                             for (int b = 0; b < 32; b++) begin
-                                if (q.a[1:0] == 2'd0 && bm[b]) r.ref_planes[72 * (3 * s + p) + b] <= q.d[b];
-                                if (q.a[1:0] == 2'd2 && bm[b]) r.ref_planes[72 * (3 * s + p) + 40 + b] <= q.d[b];
+                                if (q.a[1:0] == 2'd0 && bm[b]) r.ref_planes[72 * (3 * s + p) + b] <= q.d[b] && PIC_AL[b];
+                                if (q.a[1:0] == 2'd2 && bm[b]) r.ref_planes[72 * (3 * s + p) + 40 + b] <= q.d[b] && PIC_AL[b];
                             end
                             if (q.a[1:0] == 2'd1) r.ref_planes[72 * (3 * s + p) + 32 +: 8] <= q.d[7:0];
                         end
@@ -86,8 +86,8 @@ module reg_tap
             for (int p = 0; p < 3; p++)
                 if (q.a[9:2] == 8'(8'h19 + p)) begin
                     for (int b = 0; b < 32; b++) begin
-                        if (q.a[1:0] == 2'd0 && bm[b]) r.cur_planes[72 * p + b] <= q.d[b];
-                        if (q.a[1:0] == 2'd2 && bm[b]) r.cur_planes[72 * p + 40 + b] <= q.d[b];
+                        if (q.a[1:0] == 2'd0 && bm[b]) r.cur_planes[72 * p + b] <= q.d[b] && PIC_AL[b];
+                        if (q.a[1:0] == 2'd2 && bm[b]) r.cur_planes[72 * p + 40 + b] <= q.d[b] && PIC_AL[b];
                     end
                     if (q.a[1:0] == 2'd1) r.cur_planes[72 * p + 32 +: 8] <= q.d[7:0];
                 end
@@ -106,11 +106,11 @@ module reg_tap
             for (int s = 0; s < 5; s++)
                 if (q.a[5:3] == 3'(s + 2)) begin
                     for (int b = 0; b < 32; b++) begin
-                        if (q.a[2:0] == 3'd0 && bm[b]) r.mf_src_base[40 * s + b] <= q.d[b];
+                        if (q.a[2:0] == 3'd0 && bm[b]) r.mf_src_base[40 * s + b] <= q.d[b] && AREA_AL[b];
                         if (q.a[2:0] == 3'd4 && bm[b]) r.mf_src_off[56 * s + b] <= q.d[b];
                     end
                     if (q.a[2:0] == 3'd1) r.mf_src_base[40 * s + 32 +: 8] <= q.d[7:0];
-                    if (q.a[2:0] == 3'd2) r.mf_src_rowb[16 * s +: 16] <= q.d[15:0];
+                    if (q.a[2:0] == 3'd2) r.mf_src_rowb[16 * s +: 16] <= {q.d[15:3], 3'd0};
                     if (q.a[2:0] == 3'd3) begin r.mf_src_sign[s] <= q.d[8]; r.mf_src_tocur[8 * s +: 8] <= q.d[7:0]; end
                     if (q.a[2:0] == 3'd5) r.mf_src_off[56 * s + 32 +: 24] <= q.d[23:0];
                 end

@@ -97,8 +97,8 @@
 //   Frame-state sideband (rtl/frame_state_w.sv, docs/frame-state.md; window builds): per finished superblock row
 //   the card writes its MV words (8x8 units, 2 per beat) and segment ids (4x4 units, one byte each) to DDR:
 //   0x1C0 FS_CFG     RW  bit 0 enable (rows are dropped when clear)
-//   0x1C4 FS_MV_LO / 0x1C8 FS_MV_HI    RW  MV area base (40-bit); 0x1CC FS_MV_ROWB  RW  bytes per 8x8 line (multiple of 8)
-//   0x1D0 FS_SEG_LO / 0x1D4 FS_SEG_HI  RW  segment-id area base;  0x1D8 FS_SEG_ROWB RW  bytes per 4x4 line (multiple of 8)
+//   0x1C4 FS_MV_LO / 0x1C8 FS_MV_HI    RW  MV area base (40-bit; multiples of 8, the low bits read 0); 0x1CC FS_MV_ROWB  RW  bytes per 8x8 line (multiple of 8)
+//   0x1D0 FS_SEG_LO / 0x1D4 FS_SEG_HI  RW  segment-id area base (multiple of 8);  0x1D8 FS_SEG_ROWB RW  bytes per 4x4 line (multiple of 8)
 //   0x1DC FS_STATUS  R   bit 0 sideband or CDF save busy (after frame done: until the frame's last row is written), 1 sideband error (BRESP), 2 load busy, 3 load done (sticky), 4 load error,
 //                       5 save busy, 6 save done (sticky), 7 save error, 8 a reference read failed on the AXI bus (until the next
 //                       frame start or reset, also ERR bit 4), [23:16] sideband rows written since the frame start
@@ -120,6 +120,7 @@
 //                       now). Base and stride are multiples of 64 (the driver rounds the stride up), the stride below 2 MB
 //                       (docs/picture-flush.md, "What the host must keep to"); a row goes out as 64-byte beats, the last with the byte strobes
 //                       of the samples that exist, in INCR bursts of up to 64 beats that never cross 4 KB.
+// Every base, stride and row size is kept without its low bits and reads so (BUG-107): 6 of a picture's or a reference's, 3 of a state area's.
 // Reads of other words return 0; writes are ignored. (tb/host_regs.py holds this map for the tests and for
 // the host software, tools/host/decode.py.)
 module dec_host
@@ -176,7 +177,7 @@ module dec_host
     output logic [1:0]  s_axi_rresp,
     output logic        s_axi_rvalid,
     input  logic        s_axi_rready,
-    // AXI4 write master: the decoded picture into DDR (the read channels are tied off)
+    // AXI4 master, 8 bytes a beat: writes the frame's state (motion vectors, segment ids, CDF rows), reads it and the tiles' bytes
     output logic [39:0] m_axi_awaddr,
     output logic [7:0]  m_axi_awlen,
     output logic [2:0]  m_axi_awsize,
@@ -897,19 +898,19 @@ module dec_host
                     10'h060: dma_cfg <= strb(dma_cfg, w_d & ~32'h10, w_s);                                   // 0x180
                     10'h070: fs_cfg <= strb(fs_cfg, w_d, w_s);                                                // 0x1C0
                     10'h078: perf_sel <= w_d[6:0];                                                            // 0x1E0
-                    10'h071: fs_mv_base[31:0] <= strb(fs_mv_base[31:0], w_d, w_s);                            // 0x1C4
+                    10'h071: fs_mv_base[31:0] <= strb(fs_mv_base[31:0], w_d & reg_bus_pkg::AREA_AL, w_s);                            // 0x1C4
                     10'h072: fs_mv_base[39:32] <= w_d[7:0];                                                   // 0x1C8
-                    10'h073: fs_mv_rowb <= w_d[15:0];                                                         // 0x1CC
-                    10'h074: fs_seg_base[31:0] <= strb(fs_seg_base[31:0], w_d, w_s);                          // 0x1D0
+                    10'h073: fs_mv_rowb <= {w_d[15:3], 3'd0};                                                         // 0x1CC
+                    10'h074: fs_seg_base[31:0] <= strb(fs_seg_base[31:0], w_d & reg_bus_pkg::AREA_AL, w_s);                          // 0x1D0
                     10'h075: fs_seg_base[39:32] <= w_d[7:0];                                                  // 0x1D4
-                    10'h076: fs_seg_rowb <= w_d[15:0];                                                        // 0x1D8
+                    10'h076: fs_seg_rowb <= {w_d[15:3], 3'd0};                                                        // 0x1D8
                     10'h1C0: ld_cfg_r <= strb(ld_cfg_r, w_d, w_s);                                            // 0x700
-                    10'h1C1: ld_seg_base[31:0] <= strb(ld_seg_base[31:0], w_d, w_s);                          // 0x704
+                    10'h1C1: ld_seg_base[31:0] <= strb(ld_seg_base[31:0], w_d & reg_bus_pkg::AREA_AL, w_s);                          // 0x704
                     10'h1C2: ld_seg_base[39:32] <= w_d[7:0];                                                  // 0x708
-                    10'h1C3: ld_seg_rowb <= w_d[15:0];                                                        // 0x70C
-                    10'h1C4: ld_cdf_base[31:0] <= strb(ld_cdf_base[31:0], w_d, w_s);                          // 0x710
+                    10'h1C3: ld_seg_rowb <= {w_d[15:3], 3'd0};                                                        // 0x70C
+                    10'h1C4: ld_cdf_base[31:0] <= strb(ld_cdf_base[31:0], w_d & reg_bus_pkg::AREA_AL, w_s);                          // 0x710
                     10'h1C5: ld_cdf_base[39:32] <= w_d[7:0];                                                  // 0x714
-                    10'h1C6: sv_cdf_base[31:0] <= strb(sv_cdf_base[31:0], w_d, w_s);                          // 0x718
+                    10'h1C6: sv_cdf_base[31:0] <= strb(sv_cdf_base[31:0], w_d & reg_bus_pkg::AREA_AL, w_s);                          // 0x718
                     10'h1C7: sv_cdf_base[39:32] <= w_d[7:0];                                                  // 0x71C
                     10'h1C8: sv_eng <= LW'(w_d);                                                              // 0x720
                     10'h1C9: begin mf_nsrc_r <= strb(mf_nsrc_r, w_d, w_s); if (w_s[0]) mf_nsrc_r[2:0] <= reg_bus_pkg::mf_nsrc_of(w_d[2:0]); end   // 0x724
@@ -927,9 +928,9 @@ module dec_host
                         else if (wi[9:7] == 3'b010) begin                                         // 0x400..0x5FC: the reference slot table
                             if (wi[3:2] != 2'd3) begin
                                 case (wi[1:0])
-                                    2'd0: rs_base[wi[6:4]][wi[3:2]][31:0]  <= strb(rs_base[wi[6:4]][wi[3:2]][31:0], w_d, w_s);
+                                    2'd0: rs_base[wi[6:4]][wi[3:2]][31:0]  <= strb(rs_base[wi[6:4]][wi[3:2]][31:0], w_d & reg_bus_pkg::PIC_AL, w_s);
                                     2'd1: rs_base[wi[6:4]][wi[3:2]][39:32] <= w_d[7:0];
-                                    2'd2: rs_stride[wi[6:4]][wi[3:2]]      <= strb(rs_stride[wi[6:4]][wi[3:2]], w_d, w_s);
+                                    2'd2: rs_stride[wi[6:4]][wi[3:2]]      <= strb(rs_stride[wi[6:4]][wi[3:2]], w_d & reg_bus_pkg::PIC_AL, w_s);
                                     default: ;
                                 endcase
                             end else if (wi[1:0] == 2'd0) begin rs_w[wi[6:4]] <= w_d[15:0]; rs_h[wi[6:4]] <= w_d[31:16]; end
@@ -939,9 +940,9 @@ module dec_host
                             for (int s = 0; s < 5; s++)
                                 if (mfs == 3'(s))
                                     case (wi[2:0])
-                                        3'd0: mf_src_base[40 * s +: 32]       <= strb(mf_src_base[40 * s +: 32], w_d, w_s);
+                                        3'd0: mf_src_base[40 * s +: 32]       <= strb(mf_src_base[40 * s +: 32], w_d & reg_bus_pkg::AREA_AL, w_s);
                                         3'd1: mf_src_base[40 * s + 32 +: 8]   <= w_d[7:0];
-                                        3'd2: mf_src_rowb[16 * s +: 16]       <= w_d[15:0];
+                                        3'd2: mf_src_rowb[16 * s +: 16]       <= {w_d[15:3], 3'd0};
                                         3'd3: begin mf_src_sign[s] <= w_d[8]; mf_src_tocur[8 * s +: 8] <= w_d[7:0]; end
                                         3'd4: mf_src_off[56 * s +: 32]        <= strb(mf_src_off[56 * s +: 32], w_d, w_s);
                                         3'd5: mf_src_off[56 * s + 32 +: 24]   <= w_d[23:0];
@@ -950,9 +951,9 @@ module dec_host
                         end
                         else if (wi[9:4] == 6'h06 && wi[3:2] != 2'd0) begin                                     // 0x190..0x1BC: planes 0..2
                             case (wi[1:0])
-                                2'd0: dma_base[wi[3:2] - 2'd1][31:0]  <= strb(dma_base[wi[3:2] - 2'd1][31:0], w_d, w_s);
+                                2'd0: dma_base[wi[3:2] - 2'd1][31:0]  <= strb(dma_base[wi[3:2] - 2'd1][31:0], w_d & reg_bus_pkg::PIC_AL, w_s);
                                 2'd1: dma_base[wi[3:2] - 2'd1][39:32] <= w_d[7:0];
-                                2'd2: dma_stride[wi[3:2] - 2'd1]      <= strb(dma_stride[wi[3:2] - 2'd1], w_d, w_s);
+                                2'd2: dma_stride[wi[3:2] - 2'd1]      <= strb(dma_stride[wi[3:2] - 2'd1], w_d & reg_bus_pkg::PIC_AL, w_s);
                                 default: ;                   // +C, once SIZE
                             endcase
                         end
