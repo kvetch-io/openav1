@@ -26,7 +26,8 @@ spare: planned with 0.050 on estimated wires, this is what the extracted ones le
 2. *One write rotator for both of `itx2d`'s memories*: 3,760 NAND2 less, proven equal to the two of today. Too small a gain for its own risk.
 3. *`tx_sz` to `t_less`*, from port to port without a register: 0.872 ns inside the block on extracted wires (measured on the square run). Whoever joins them outside has 2.16 ns for the way there and back.
 
-**Of the floorplan: the outlines stay; three rules for docs/chip-floorplan.md** (proposed, not changed there):
+**Of the floorplan: it has to change.** Several parts were drawn smaller than what they hold, and none of the blocks below in the outline it was laid out in ([chip-floorplan.md](chip-floorplan.md#where-it-stands-batch-39-eb990c1c-2026-12-31)). The next plan takes the finished blocks' outlines as they are.
+The figures of the blocks do not depend on it; those between blocks do. Three rules besides:
 
 1. **No pin of a block above a memory at its edge.** The plan keeps metal5 and 6 over a block's memories for the top (`m56_over_macros`), metal1 to 4 are the memory's: such a pin has no way in. `mc_filt`, same outline and memories, the version before K60-300: pins anywhere, 66,073 wires
    over the tracks after 50 rounds, 28,430 of 29,290 places without a single track; all pins on the upper side, a neck between the memories at 900 to 1,060 um; **pins on all edges that no memory covers: 0**.
@@ -124,7 +125,7 @@ the repair after placement adds 0.534 M (+9.9 %, commit df569ef).**
 ![routed](chip-layout/itx2d-routed.png)
 ![the edge of a memory, routed](chip-layout/itx2d-memory-edge.png)
 
-**The outline of the plan stays.** Without the buffers both route with nothing over the tracks: 793 x 1,187 um with 9.73 m of wire, +0.095 ns setup and +0.029 ns hold after global routing; 971 x 970 um with 9.67 m, +0.102 and +0.030 ns. An earlier version of this page asked for the square; that is withdrawn.
+**The outline of the plan of that time (`s70`) stays for this block.** Without the buffers both route with nothing over the tracks: 793 x 1,187 um with 9.73 m of wire, +0.095 ns setup and +0.029 ns hold after global routing; 971 x 970 um with 9.67 m, +0.102 and +0.030 ns. An earlier version of this page asked for the square; that is withdrawn.
 
 **Where the memories stand still matters.** Measured with the buffers in, so the numbers are too high, but the order holds (same area unless said):
 
@@ -274,7 +275,7 @@ assumed 0.067.
 
 Those two plans were stopped after 3 rounds of the router. **With 20 rounds (2 h 13 min) the third plan is left with 670 crowded cells instead of 10,635**: over the tracks metal5 236, metal6 272, metal7 17,673, metal8 97. (The router counts twice: its totals are by layer, its list of crowded cells by direction, metal5 and 7 together. By the list the excess is 863 wires; metal7's total is high because it is over in places where metal5 beside it is not.) So there was room over intra prediction and at the host, and the router needed the time. **It is still not a clean route:** more than half of the excess, 454 of 863, sits on one small block, the motion field projection: 811 pins around 222 x 41 um. It has to stand among the host's cells, not as a block of its own; the plan for the final netlist has it so. Next are the DRAM ports' wires over the luma restoration block (154); the plan assumes these ports on the right edge of the die.
 
-**The same on batch 39 (eb990c1c, 2026-12-31; its lockstep passed: 1,625,170 clocks, 0 with differences).** The third plan with the motion field projection at the host and a reset register at each engine and at reconstruction, everything made by `bin/chip_top.sh`. Batch 39 has these reset registers in its RTL.
+**Provisional, to be repeated:** made with a plan in which some parts are smaller than what they hold ([chip-floorplan.md](chip-floorplan.md#where-it-stands-batch-39-eb990c1c-2026-12-31)). **The same on batch 39 (eb990c1c, 2026-12-31; its lockstep passed: 1,625,170 clocks, 0 with differences).** The third plan with the motion field projection at the host and a reset register at each engine and at reconstruction, everything made by `bin/chip_top.sh`. Batch 39 has these reset registers in its RTL.
 
 | crossing, 2,240 signals in all fourteen | longest mm | wire ns, longest | least slack ns, 3.03 ns with 0.10 of skew | on batch 38 (197b5aae) |
 |---|---:|---:|---:|---:|
@@ -289,7 +290,7 @@ Those two plans were stopped after 3 rounds of the router. **With 20 rounds (2 h
 
 0 violations after detailed routing. The reset had +0.872 before it got its registers. With every neighbouring track taken the thinnest would keep about +0.3 ns (the estimate below).
 
-**All 15,075 signals of batch 39 at once fit, but for 5 crowded cells of the router's grid** (670 on e73c0fad): global route, 20 rounds, 52 minutes, power grid and reserve as above, the 107 signals that are late on the lower layers first and alone on metal7 and 8 (0 over).
+**(Provisional, as above.)** **All 15,075 signals of batch 39 at once fit, but for 5 crowded cells of the router's grid** (670 on e73c0fad): global route, 20 rounds, 52 minutes, power grid and reserve as above, the 107 signals that are late on the lower layers first and alone on metal7 and 8 (0 over).
 
 | layer | used | over its tracks (router's total) |
 |---|---:|---:|
@@ -302,7 +303,7 @@ Of the 5 cells 3 are at intra prediction, 1 at the host, 1 at engine 3. Metal7's
 
 **New at the edge of the die in batch 39:** `irq` and `idle`, each straight from a register of the host, and `dbg_read_en` into it: three wires among the 2,103 between host and edge, on the same side as the others.
 
-**Where the DRAM ports stand is the integrator's choice.** About 2,100 wires go between the host and the edge of the die (all the AXI ports and the control port); every plan here has them on the right edge. What another edge costs, computed from the host's place in the plan of eb990c1c and the 0.043 to 0.051 ns/mm measured above; only the right edge was routed:
+**Where the DRAM ports stand is the integrator's choice.** About 2,100 wires go between the host and the edge of the die (all the AXI ports and the control port); every plan here has them on the right edge. What another edge costs, computed from the host's place in the plan of eb990c1c (provisional, as above) and the 0.043 to 0.051 ns/mm measured above; only the right edge was routed:
 
 | edge | from the host mm | wire ns | what the wires cross |
 |---|---:|---:|---|
