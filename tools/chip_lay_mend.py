@@ -10,6 +10,7 @@ Two kinds are known, both things OpenROAD's own checks pass:
                   joined below or in it (the stricter reading). Mended with a diode at the pin whose gate it is:  diode <net> <instance> <pin>
 And from limits.txt, the limits on extracted wires:
   max capacitance an output whose wire came out longer than the repair took it for: the next size of its cell, near its place:  size <instance> <cell>
+A mark inside a cell of the library itself (SDFF_X1 has one, METAL1.5) cannot be mended here: it is named and passed over.
 Anything else, or a mark whose net is not found, ends with an error: nothing is left out silently."""
 import os, re, sys
 
@@ -56,8 +57,10 @@ def net(t, unit):
             x, y = a, b
     return name, ends, seg
 
-def marks(text):
+def marks(text, library=(), passed=None):
     for i in re.findall(r'<item>(.*?)</item>', text, re.S):
+        c = re.search(r'<cell>(.*?)</cell>', i)
+        if c and c[1] in library: passed.append((c[1], re.search(r'<category>(.*?)</category>', i)[1].strip("'"))); continue
         kind = re.search(r'<category>(.*?)</category>', i)[1].strip("'")
         v = re.findall(r'<value>(.*?)</value>', i, re.S)
         xy = [tuple(map(float, q)) for q in re.findall(r'(-?[\d.]+),(-?[\d.]+)', v[0])]
@@ -125,11 +128,13 @@ def sizes(limits, master, cells):
 
 def main():
     w, block = sys.argv[1:]
-    m = list(marks(open(f'{w}/drc_klayout.lyrdb').read()))
-    g = pins(open(f'{w}/cells.lef').read()); g.update(pins(open(f'{w}/macros.lef').read()))
+    lef = open(f'{w}/cells.lef').read(); names = set(re.findall(r'^MACRO (\S+)', lef, re.M)); passed = []
+    m = list(marks(open(f'{w}/drc_klayout.lyrdb').read(), names, passed))
+    for c, k in sorted(set(passed)): print(f'LAY mend: {k} inside the library cell {c}: not of this layout, passed over')
+    g = pins(lef); g.update(pins(open(f'{w}/macros.lef').read()))
     old = [tuple(l.split()) for l in open(f'{w}/mend.txt') if l.startswith('corner')] if os.path.exists(f'{w}/mend.txt') else []
     r = mend(m, g, wires(f'{w}/{block}.def'), old)
-    lef = open(f'{w}/cells.lef').read(); z = sizes(open(f'{w}/limits.txt').read(), next(wires(f'{w}/{block}.def'))[0], set(re.findall(r'^MACRO (\S+)', lef, re.M))); r += z
+    z = sizes(open(f'{w}/limits.txt').read(), next(wires(f'{w}/{block}.def'))[0], names); r += z
     open(f'{w}/mend.txt', 'w').writelines(' '.join(x) + '\n' for x in r)
     print(f'LAY mend: {len(m)} marks, {sum(x[0] == "corner" for x in r)} corners and {sum(x[0] == "diode" for x in r)} diodes to add, {len(z)} cells one size up')
 

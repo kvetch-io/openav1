@@ -43,6 +43,9 @@ assert run(item('METAL3_ANTENNA', 'polygon: (4,3.965;4,4.035;9,4.035;9,3.965)', 
 assert run(item('METAL4_ANTENNA', 'polygon: (14.93,14.93;14.93,15.07;15.07,15.07;15.07,14.93)', .02)) == [('diode', 'square', 'd', 'A')]
 assert 'no repair known' in refused(item('METAL3.2', 'edge-pair: (1,1;1,2)|(2,2;2,1)'))
 assert 'no net found' in refused(item('METAL3_ANTENNA', 'polygon: (40,40;40,40.07;50,40.07;50,40)', .02))
+own = item('METAL1.5', 'edge-pair: (0.73,0.66;0.98,0.66)|(0.925,0.73;0.67,0.73)').replace('<values>', '<cell>SDFF_X1</cell><values>', 1); p = []       # inside a library cell: passed over and named
+assert list(M.marks(own, {'SDFF_X1'}, p)) == [] and p == [('SDFF_X1', 'METAL1.5')]
+assert 'no repair known' in refused(own.replace('SDFF_X1', 'top'))
 LIM = 'max slew\n\nmax capacitance\n\nPin   Limit  Cap  Slack\n----\n%s/Z   60.65   74.80  -14.15 (VIOLATED)\n'
 assert M.sizes(LIM % 'a/g', {r'a\/g': 'BUF_X1'}, {'BUF_X1', 'BUF_X2'}) == [('size', r'a\/g', 'BUF_X2')]
 assert M.sizes('max capacitance\n\n', {}, set()) == []

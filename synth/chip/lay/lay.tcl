@@ -36,6 +36,13 @@ proc constrain {} {
     set_output_delay -max $L(out_max) -clock io [all_outputs]; set_output_delay -min $L(out_min) -clock io [all_outputs]
     set_input_transition 0.05 [all_inputs]; set_load 10 [all_outputs]
     set_max_fanout 32 [current_design]
+    # scan pins (tools/chip_scan.py): scan_en moves only while the clock stands, the chain's ends belong to the tester. From flip-flop to flip-flop the chain is timed like any path
+    foreach q [all_inputs] {
+        if {[string match scan_* [get_full_name $q]]} { set_false_path -from $q }
+    }
+    foreach q [all_outputs] {
+        if {[string match scan_* [get_full_name $q]]} { set_false_path -to $q }
+    }
 }
 proc write_pins {} {
     global out; set f [open $out/pins.txt w]
