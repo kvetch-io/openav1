@@ -64,7 +64,7 @@ The loader, the projection and the frame-state writer stand with `dec_host` and 
 
 - `gm_params`: 14 bits of 24, 15 for the two diagonal elements, which stand around 1.0. No other value can come out of the syntax (AV1 specification 5.9.25, `read_global_param`; the derivation is at `reg_gm` in `rtl/reg_bus_pkg.sv`). A simulation stops at a start with a value outside.
 - `lh`, `ch`: a filter plane keeps its own segment features, levels and strengths (`reg_lh`, `reg_ch`). `tools/prove_reg_small.sh` (suite `reg_small_prove`) proves for every input that `lf_edge` and `cdef_str` answer the same with the small copy as with the whole registers; with a needed field taken out it fails, three times of three.
-- `hdr`, `ihdr`: reconstruction, the lanes and luma's chain keep the fields they read (`reg_hdr`, `reg_ihdr`): 70, 1 and 81 of 245 bits of `hdr`. The engines keep the whole of it. `dec_top`'s ports get the 27 and 7 bits that the loader,
+- `hdr`, `ihdr`: reconstruction, the lanes and luma's chain keep the fields they read (`reg_hdr`, `reg_ihdr`): 70, 1 and 86 of 245 bits of `hdr`. The engines keep the whole of it. `dec_top`'s ports get the 27 and 7 bits that the loader,
   the projection and the frame-state writer read; `dec_host` ties the rest, in the simulation too. This must stand in the RTL: the synthesis keeps the modules apart, so a register that drives an unread port is built. `tools/prove_reg_read.sh`
   (suite `reg_read_prove`) follows every bit through the elaborated design and fails when a part reads one that its copy leaves out; with a needed field taken out it fails, three times of three.
 

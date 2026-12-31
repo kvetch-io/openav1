@@ -99,7 +99,7 @@ package reg_bus_pkg;
         if (who == R_LUMA || who == R_REC) begin reg_hdr.ssx = h.ssx; reg_hdr.ssy = h.ssy; reg_hdr.mono = h.mono; reg_hdr.bit_depth = h.bit_depth; reg_hdr.seg_enabled = h.seg_enabled; end
         if (who == R_LUMA) begin
             reg_hdr.allow_intrabc = h.allow_intrabc; reg_hdr.enable_cdef = h.enable_cdef; reg_hdr.coded_lossless = h.coded_lossless; reg_hdr.lr_type = h.lr_type; reg_hdr.lr_size = h.lr_size;
-            reg_hdr.frame_height = h.frame_height; reg_hdr.upscaled_width = h.upscaled_width; reg_hdr.use_superres = h.use_superres;
+            reg_hdr.frame_height = h.frame_height; reg_hdr.upscaled_width = h.upscaled_width; reg_hdr.use_superres = h.use_superres; reg_hdr.superres_denom = h.superres_denom;
         end
         if (who == R_REC) begin reg_hdr.mi_row_start = h.mi_row_start; reg_hdr.mi_row_end = h.mi_row_end; reg_hdr.base_q_idx = h.base_q_idx; reg_hdr.delta_q_present = h.delta_q_present; end
 `ifdef REG_WHOLE

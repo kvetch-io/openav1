@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # prove_reg_read.sh [outdir]: the chip's decoder reads no frame-register bit that its copies (dec_top REG_COPIES) or the ties of dec_top's ports leave
 # out: tools/reg_read.py on the elaborated RTL, with bin/chip_synth.sh's options. Then a needed field is taken out of three copies of the masks,
-# and each must be found. Prints an OK line. About two minutes, 3 GB.
+# and each must be found. CHIP_NO_GATE: the clock gate is a wire here, its library cell is not read. Prints an OK line. About two minutes, 3 GB.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); tc=$root/toolchain/oss-cad-suite/bin
 out=${1:-$root/build/prove_reg_read}; rm -rf "$out"; mkdir -p "$out/a/b"; out=$(cd "$out" && pwd); ln -s "$root/rtl" "$out/rtl"; cd "$out/a/b"     # qm_rom.sv opens ../../rtl/*.hex
 g=$(sed -n 's/^ *params+*=(\([^)]*=[^)]*\)).*/\1/p' "$root/bin/chip_synth.sh" | tr '\n' ' '); case "$g" in *TE=*REG_COPIES=1*) ;; *) echo "prove_reg_read: no decoder options in bin/chip_synth.sh: $g"; exit 1;; esac
 srcs=; for f in $("$root/fpga/u200/build.sh" --sources); do case "$f" in */fpga/u200/*) ;; *) srcs="$srcs $f";; esac; done
 "$tc/yosys" -q -l "$out/dec.log" -p "plugin -i slang
-  read_slang -D SYNTHESIS -D CHIP -D REG_WHOLE --allow-use-before-declare --keep-hierarchy $(for x in $g; do printf -- '-G %s ' "$x"; done) --top dec_host $srcs
+  read_slang -D SYNTHESIS -D CHIP -D CHIP_NO_GATE -D REG_WHOLE --allow-use-before-declare --keep-hierarchy $(for x in $g; do printf -- '-G %s ' "$x"; done) --top dec_host $srcs
   hierarchy -top dec_host; proc; opt_expr; opt_clean -purge; write_json $out/dec.json" > /dev/null || { echo "prove_reg_read: yosys failed, see $out/dec.log"; exit 1; }
 # masks <name> <reg_bus_pkg.sv>
 masks() { "$tc/yosys" -q -l "$out/$1.log" -p "plugin -i slang
