@@ -297,76 +297,76 @@ rc	csram_1306	recon_top	g_mk[2].mem	7	2048	14336	sR11x7 sR11x7 W11x7	0
 rc	csram_1307	recon_top	g_mk[1].mem	7	2048	14336	sR11x7 sR11x7 W11x7	0
 rc	csram_1308	recon_top	g_mk[0].mem	7	2048	14336	sR11x7 sR11x7 W11x7	0
 rc	csram_1309	recon_top	mi_map	128	4096	524288	sR12x128 W12x128	0
-lb	crom_156	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057969	9	1024	9216	sR10x9	0
-lb	crom_158	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057972	9	1024	9216	sR10x9	0
-lb	crom_159	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057975	9	1024	9216	sR10x9	0
-lb	crom_160	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057963	9	1024	9216	sR10x9	0
-lb	crom_161	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057966	9	1024	9216	sR10x9	0
-lb	crom_162	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057933	9	1024	9216	sR10x9	0
-lb	crom_163	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057936	9	1024	9216	sR10x9	0
-lb	crom_164	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057939	9	1024	9216	sR10x9	0
-lb	crom_165	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057942	9	1024	9216	sR10x9	0
-lb	crom_166	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057945	9	1024	9216	sR10x9	0
-lb	crom_167	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057948	9	1024	9216	sR10x9	0
-lb	crom_168	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057951	9	1024	9216	sR10x9	0
-lb	crom_169	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057978	9	1024	9216	sR10x9	0
-lb	crom_186	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057954	9	1024	9216	sR10x9	0
-lb	crom_187	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057957	9	1024	9216	sR10x9	0
-lb	crom_188	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3057960	9	1024	9216	sR10x9	0
-lb	csram_157	mc_filt	fifo_ram	727	256	186112	sR8x727 W8x727	0
-lb	csram_170	mc_filt	pred_m3	68	256	17408	sR8x68 W8x68	0
-lb	csram_171	mc_filt	pred_m2	68	256	17408	sR8x68 W8x68	0
-lb	csram_172	mc_filt	pred_m1	68	256	17408	sR8x68 W8x68	0
-lb	csram_173	mc_filt	pred_m0	68	256	17408	sR8x68 W8x68	0
-lb	csram_174	mc_filt	g_strip[3].mem	64	568	36352	sR10x64 W10x64	0
-lb	csram_175	mc_filt	g_strip[2].mem	64	568	36352	sR10x64 W10x64	0
-lb	csram_176	mc_filt	g_strip[1].mem	64	568	36352	sR10x64 W10x64	0
-lb	csram_177	mc_filt	g_strip[0].mem	64	568	36352	sR10x64 W10x64	0
-lb	csram_178	mc_filt	g_patch[7].mem	40	864	34560	sR10x40 W10x40	0
-lb	csram_179	mc_filt	g_patch[6].mem	40	864	34560	sR10x40 W10x40	0
-lb	csram_180	mc_filt	g_patch[5].mem	40	864	34560	sR10x40 W10x40	0
-lb	csram_181	mc_filt	g_patch[4].mem	40	864	34560	sR10x40 W10x40	0
-lb	csram_182	mc_filt	g_patch[3].mem	40	864	34560	sR10x40 W10x40	0
-lb	csram_183	mc_filt	g_patch[2].mem	40	864	34560	sR10x40 W10x40	0
-lb	csram_184	mc_filt	g_patch[1].mem	40	864	34560	sR10x40 W10x40	0
-lb	csram_185	mc_filt	g_patch[0].mem	40	864	34560	sR10x40 W10x40	0
+lb	crom_156	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815603	9	1024	9216	sR10x9	0
+lb	crom_157	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815612	9	1024	9216	sR10x9	0
+lb	crom_159	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815615	9	1024	9216	sR10x9	0
+lb	crom_160	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815618	9	1024	9216	sR10x9	0
+lb	crom_161	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815576	9	1024	9216	sR10x9	0
+lb	crom_162	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815579	9	1024	9216	sR10x9	0
+lb	crom_163	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815582	9	1024	9216	sR10x9	0
+lb	crom_164	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815606	9	1024	9216	sR10x9	0
+lb	crom_165	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815585	9	1024	9216	sR10x9	0
+lb	crom_166	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815588	9	1024	9216	sR10x9	0
+lb	crom_167	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815609	9	1024	9216	sR10x9	0
+lb	crom_168	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815591	9	1024	9216	sR10x9	0
+lb	crom_169	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815594	9	1024	9216	sR10x9	0
+lb	crom_170	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815621	9	1024	9216	sR10x9	0
+lb	crom_187	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815597	9	1024	9216	sR10x9	0
+lb	crom_188	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2815600	9	1024	9216	sR10x9	0
+lb	csram_158	mc_filt	fifo_ram	727	256	186112	sR8x727 W8x727	0
+lb	csram_171	mc_filt	pred_m3	68	256	17408	sR8x68 W8x68	0
+lb	csram_172	mc_filt	pred_m2	68	256	17408	sR8x68 W8x68	0
+lb	csram_173	mc_filt	pred_m1	68	256	17408	sR8x68 W8x68	0
+lb	csram_174	mc_filt	pred_m0	68	256	17408	sR8x68 W8x68	0
+lb	csram_175	mc_filt	g_strip[3].mem	64	568	36352	sR10x64 W10x64	0
+lb	csram_176	mc_filt	g_strip[2].mem	64	568	36352	sR10x64 W10x64	0
+lb	csram_177	mc_filt	g_strip[1].mem	64	568	36352	sR10x64 W10x64	0
+lb	csram_178	mc_filt	g_strip[0].mem	64	568	36352	sR10x64 W10x64	0
+lb	csram_179	mc_filt	g_patch[7].mem	40	864	34560	sR10x40 W10x40	0
+lb	csram_180	mc_filt	g_patch[6].mem	40	864	34560	sR10x40 W10x40	0
+lb	csram_181	mc_filt	g_patch[5].mem	40	864	34560	sR10x40 W10x40	0
+lb	csram_182	mc_filt	g_patch[4].mem	40	864	34560	sR10x40 W10x40	0
+lb	csram_183	mc_filt	g_patch[3].mem	40	864	34560	sR10x40 W10x40	0
+lb	csram_184	mc_filt	g_patch[2].mem	40	864	34560	sR10x40 W10x40	0
+lb	csram_185	mc_filt	g_patch[1].mem	40	864	34560	sR10x40 W10x40	0
+lb	csram_186	mc_filt	g_patch[0].mem	40	864	34560	sR10x40 W10x40	0
 lb	csram_189	ref_fetch	g_beat[3].mem	512	16	8192	sR4x512 W4x512	0
 lb	csram_190	ref_fetch	g_beat[2].mem	512	16	8192	sR4x512 W4x512	0
 lb	csram_191	ref_fetch	g_beat[1].mem	512	16	8192	sR4x512 W4x512	0
 lb	csram_192	ref_fetch	g_beat[0].mem	512	16	8192	sR4x512 W4x512	0
-mc	crom_379	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058590	9	1024	9216	sR10x9	0
-mc	crom_381	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058593	9	1024	9216	sR10x9	0
-mc	crom_382	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058596	9	1024	9216	sR10x9	0
-mc	crom_383	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058584	9	1024	9216	sR10x9	0
-mc	crom_384	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058587	9	1024	9216	sR10x9	0
-mc	crom_385	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058554	9	1024	9216	sR10x9	0
-mc	crom_386	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058557	9	1024	9216	sR10x9	0
-mc	crom_387	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058560	9	1024	9216	sR10x9	0
-mc	crom_388	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058563	9	1024	9216	sR10x9	0
-mc	crom_389	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058566	9	1024	9216	sR10x9	0
-mc	crom_390	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058569	9	1024	9216	sR10x9	0
-mc	crom_391	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058572	9	1024	9216	sR10x9	0
-mc	crom_392	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058599	9	1024	9216	sR10x9	0
-mc	crom_409	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058575	9	1024	9216	sR10x9	0
-mc	crom_410	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058578	9	1024	9216	sR10x9	0
-mc	crom_411	mc_filt	$auto$memory_bmux2rom.cc:63:execute$3058581	9	1024	9216	sR10x9	0
-mc	csram_380	mc_filt	fifo_ram	727	256	186112	sR8x727 W8x727	0
-mc	csram_393	mc_filt	pred_m3	68	256	17408	sR8x68 W8x68	0
-mc	csram_394	mc_filt	pred_m2	68	256	17408	sR8x68 W8x68	0
-mc	csram_395	mc_filt	pred_m1	68	256	17408	sR8x68 W8x68	0
-mc	csram_396	mc_filt	pred_m0	68	256	17408	sR8x68 W8x68	0
-mc	csram_397	mc_filt	g_strip[3].mem	64	568	36352	sR10x64 W10x64	0
-mc	csram_398	mc_filt	g_strip[2].mem	64	568	36352	sR10x64 W10x64	0
-mc	csram_399	mc_filt	g_strip[1].mem	64	568	36352	sR10x64 W10x64	0
-mc	csram_400	mc_filt	g_strip[0].mem	64	568	36352	sR10x64 W10x64	0
-mc	csram_401	mc_filt	g_patch[7].mem	40	864	34560	sR10x40 W10x40	0
-mc	csram_402	mc_filt	g_patch[6].mem	40	864	34560	sR10x40 W10x40	0
-mc	csram_403	mc_filt	g_patch[5].mem	40	864	34560	sR10x40 W10x40	0
-mc	csram_404	mc_filt	g_patch[4].mem	40	864	34560	sR10x40 W10x40	0
-mc	csram_405	mc_filt	g_patch[3].mem	40	864	34560	sR10x40 W10x40	0
-mc	csram_406	mc_filt	g_patch[2].mem	40	864	34560	sR10x40 W10x40	0
-mc	csram_407	mc_filt	g_patch[1].mem	40	864	34560	sR10x40 W10x40	0
-mc	csram_408	mc_filt	g_patch[0].mem	40	864	34560	sR10x40 W10x40	0
+mc	crom_379	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816224	9	1024	9216	sR10x9	0
+mc	crom_380	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816233	9	1024	9216	sR10x9	0
+mc	crom_382	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816236	9	1024	9216	sR10x9	0
+mc	crom_383	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816239	9	1024	9216	sR10x9	0
+mc	crom_384	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816197	9	1024	9216	sR10x9	0
+mc	crom_385	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816200	9	1024	9216	sR10x9	0
+mc	crom_386	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816203	9	1024	9216	sR10x9	0
+mc	crom_387	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816227	9	1024	9216	sR10x9	0
+mc	crom_388	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816206	9	1024	9216	sR10x9	0
+mc	crom_389	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816209	9	1024	9216	sR10x9	0
+mc	crom_390	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816230	9	1024	9216	sR10x9	0
+mc	crom_391	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816212	9	1024	9216	sR10x9	0
+mc	crom_392	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816215	9	1024	9216	sR10x9	0
+mc	crom_393	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816242	9	1024	9216	sR10x9	0
+mc	crom_410	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816218	9	1024	9216	sR10x9	0
+mc	crom_411	mc_filt	$auto$memory_bmux2rom.cc:63:execute$2816221	9	1024	9216	sR10x9	0
+mc	csram_381	mc_filt	fifo_ram	727	256	186112	sR8x727 W8x727	0
+mc	csram_394	mc_filt	pred_m3	68	256	17408	sR8x68 W8x68	0
+mc	csram_395	mc_filt	pred_m2	68	256	17408	sR8x68 W8x68	0
+mc	csram_396	mc_filt	pred_m1	68	256	17408	sR8x68 W8x68	0
+mc	csram_397	mc_filt	pred_m0	68	256	17408	sR8x68 W8x68	0
+mc	csram_398	mc_filt	g_strip[3].mem	64	568	36352	sR10x64 W10x64	0
+mc	csram_399	mc_filt	g_strip[2].mem	64	568	36352	sR10x64 W10x64	0
+mc	csram_400	mc_filt	g_strip[1].mem	64	568	36352	sR10x64 W10x64	0
+mc	csram_401	mc_filt	g_strip[0].mem	64	568	36352	sR10x64 W10x64	0
+mc	csram_402	mc_filt	g_patch[7].mem	40	864	34560	sR10x40 W10x40	0
+mc	csram_403	mc_filt	g_patch[6].mem	40	864	34560	sR10x40 W10x40	0
+mc	csram_404	mc_filt	g_patch[5].mem	40	864	34560	sR10x40 W10x40	0
+mc	csram_405	mc_filt	g_patch[4].mem	40	864	34560	sR10x40 W10x40	0
+mc	csram_406	mc_filt	g_patch[3].mem	40	864	34560	sR10x40 W10x40	0
+mc	csram_407	mc_filt	g_patch[2].mem	40	864	34560	sR10x40 W10x40	0
+mc	csram_408	mc_filt	g_patch[1].mem	40	864	34560	sR10x40 W10x40	0
+mc	csram_409	mc_filt	g_patch[0].mem	40	864	34560	sR10x40 W10x40	0
 rf	csram_412	ref_fetch	g_beat[3].mem	512	16	8192	sR4x512 W4x512	0
 rf	csram_413	ref_fetch	g_beat[2].mem	512	16	8192	sR4x512 W4x512	0
 rf	csram_414	ref_fetch	g_beat[1].mem	512	16	8192	sR4x512 W4x512	0
@@ -491,28 +491,28 @@ rs	csram_1061	fc_rstore	g_p[1].g_l[1].g_c[0].g_b[3].g_s[2].mem	10	1024	10240	sR1
 rs	csram_1062	fc_rstore	g_p[2].g_l[1].g_c[0].g_b[3].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1063	fc_rstore	g_p[2].g_l[2].g_c[0].g_b[3].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1064	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[1].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1065	fc_rstore	g_p[2].g_l[1].g_c[0].g_b[3].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1066	fc_rstore	g_p[2].g_l[3].g_c[3].g_b[3].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1067	fc_rstore	g_p[1].g_l[1].g_c[1].g_b[1].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1065	fc_rstore	g_p[1].g_l[1].g_c[1].g_b[1].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1066	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[1].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1067	fc_rstore	g_p[2].g_l[1].g_c[0].g_b[3].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1068	fc_rstore	g_p[2].g_l[0].g_c[1].g_b[2].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1069	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[1].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1070	fc_rstore	g_p[1].g_l[0].g_c[2].g_b[1].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1071	fc_rstore	g_p[1].g_l[2].g_c[0].g_b[0].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1072	fc_rstore	g_p[2].g_l[2].g_c[0].g_b[1].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1073	fc_rstore	g_p[2].g_l[1].g_c[0].g_b[3].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1074	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[1].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1069	fc_rstore	g_p[1].g_l[0].g_c[2].g_b[1].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1070	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[1].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1071	fc_rstore	g_p[2].g_l[1].g_c[0].g_b[3].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1072	fc_rstore	g_p[2].g_l[3].g_c[3].g_b[3].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1073	fc_rstore	g_p[2].g_l[2].g_c[0].g_b[1].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1074	fc_rstore	g_p[1].g_l[2].g_c[0].g_b[0].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1075	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[1].g_s[0].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1076	fc_rstore	g_p[2].g_l[3].g_c[3].g_b[0].g_s[0].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1077	fc_rstore	g_p[2].g_l[1].g_c[0].g_b[3].g_s[0].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1078	fc_rstore	g_p[2].g_l[0].g_c[1].g_b[0].g_s[0].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1079	fc_rstore	g_p[2].g_l[0].g_c[0].g_b[2].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1080	fc_rstore	g_p[2].g_l[2].g_c[1].g_b[2].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1079	fc_rstore	g_p[2].g_l[2].g_c[1].g_b[2].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1080	fc_rstore	g_p[2].g_l[0].g_c[0].g_b[2].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1081	fc_rstore	g_p[2].g_l[3].g_c[1].g_b[0].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1082	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[0].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1083	fc_rstore	g_p[2].g_l[2].g_c[2].g_b[1].g_s[0].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1084	fc_rstore	g_p[1].g_l[3].g_c[0].g_b[2].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1085	fc_rstore	g_p[2].g_l[1].g_c[0].g_b[2].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
-rs	csram_1086	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[0].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1082	fc_rstore	g_p[2].g_l[2].g_c[2].g_b[1].g_s[0].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1083	fc_rstore	g_p[1].g_l[3].g_c[0].g_b[2].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1084	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[0].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1085	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[0].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
+rs	csram_1086	fc_rstore	g_p[2].g_l[1].g_c[0].g_b[2].g_s[3].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1087	fc_rstore	g_p[1].g_l[1].g_c[2].g_b[0].g_s[1].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1088	fc_rstore	g_p[2].g_l[1].g_c[0].g_b[2].g_s[2].mem	10	1024	10240	sR10x10 W10x10	0
 rs	csram_1089	fc_rstore	g_p[1].g_l[1].g_c[1].g_b[1].g_s[0].mem	10	1024	10240	sR10x10 W10x10	0

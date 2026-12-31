@@ -7,20 +7,20 @@ tables, not laid out. What is measured and what is assumed is listed at the end.
 
 ![floorplan](../synth/chip/floor/plan-now.svg)
 
-## Where it stands: batch 38 (197b5aae, 2026-12-31)
+## Where it stands: batch 39 (eb990c1c, 2026-12-31)
 
-**The picture and the files in `synth/chip/floor/` are of 197b5aae, and nothing is planned on top of that netlist: the memory work is in it.** `bin/chip_top.sh <decoder run> <out>`
+**The picture and the files in `synth/chip/floor/` are of eb990c1c (lockstep passed), and nothing is planned on top of that netlist: the memory work is in it.** `bin/chip_top.sh <decoder run> <out>`
 makes everything below from one netlist.
 
-- **Die 8.24 mm square, 67.9 mm2** (assumed: 60 um ring, 100 um channels, the memory model's areas). Memories 40.2 mm2 with 41.1 Mbit, of them 1.3 ROM; cells 4.1 mm2, 2.67 million.
+- **Die 8.24 mm square, 67.9 mm2** (assumed: 60 um ring, 100 um channels, the memory model's areas). Memories 40.2 mm2 with 41.1 Mbit, of them 1.3 ROM; cells 4.1 mm2, 2.66 million.
   Since e73c0fad only the previous picture's store has changed much: 23.6 to 2.7 Mbit (the finished picture leaves in strips).
 - **The plan has changed where the router showed it does not route** (docs/chip-layout-itx.md, "Is there room for all of them?"): every second engine is mirrored and the copies of the frame
   registers stand in the gap of their pair; intra prediction stands left of the merge, so that host and merge are neighbours; the motion field projection stands among the host's cells; one reset
-  register stands at each engine and one at reconstruction.
+  register stands at each engine and one at reconstruction (in the RTL since batch 39).
 - **All signals at once fit in a global route, but for 5 crowded cells of the router's grid**, over by one wire each (20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6
   assumed free, no repeaters). As first drawn the plan was over in 12,544 cells.
-- **The six worst whole paths are late on metal5 and 6** (-0.065 to -0.296 ns at 3.03 ns, 0.10 ns of skew, computed); they belong on metal7 and 8. Fourteen crossings,
-  the thinnest among them, are routed there in detail and extracted: 0 violations, at least +0.427 ns, with only these 2,240 signals in the layer.
+- **The six worst whole paths are late on metal5 and 6** (-0.128 to -0.326 ns at 3.03 ns, 0.10 ns of skew, computed); they belong on metal7 and 8. Fourteen crossings,
+  the thinnest among them, are routed there in detail and extracted: 0 violations, at least +0.505 ns, with only these 2,240 signals in the layer.
 - **Not measured:** a detailed route of the whole top, a clock tree over it, any block beside its neighbours, the DRAM ports' times. The memories are a model, not a foundry's.
 
 **Everything from here on is of 32dbc94 and its planned states `s70` and `s29`.** It is kept for its method and its reasons; its figures are not today's. The tables, trees and pictures of those
