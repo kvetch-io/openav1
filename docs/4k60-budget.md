@@ -62,6 +62,9 @@
 > without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,
 > worst 276 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s). Frames above 5.5 M clocks: 24, batch 36 had 26.
 >
+> The same 176 on batch 39 (`~/ctc/uvg-u250-b39-eb990c1c`, all bit-exact), whole frames: within 40 Mbit/s 101 are late without a head start, 11 with one picture, one with two; the worst needs 224 MHz at k = 4
+> (RiverBank-aom-ra-1t). Over all 176: 109, 13 and 2 late, worst 279 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s).
+>
 > **What these figures leave out (2026-12-30, K60-302): the loads before a frame and the time after its last tile.** The next frame can start only when the filters are done and
 > the last write is answered (`prev_open` in `rtl/dec_host.sv`), and its CDF rows are loaded before its START. Neither is in the clocks above. What a frame is held against, 5.5 M clocks at
 > 330 MHz, is **loads + START to the last answer**. MHz needed at k = 4 on batch 37's image, tile clocks only and whole:
