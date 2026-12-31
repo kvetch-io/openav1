@@ -9,7 +9,7 @@ MC_SCALED (default 0.4) of the units. Env: MC_ITERS (default 200), MC_SEED.
 
 HW8=1 (the build parameter, tb/runner.py): the patch port takes up to eight words a cycle; the writers here then
 deliver octets, quads from a word that is a multiple of 4 and single words, and the chased writer whole octets.
-MC_TRACE=1: a digest of the output ports clock by clock in each test's last line (tb/port_trace.py); MC_TRACE=valid: of the
+MC_TRACE=1: a digest of the output ports clock by clock in each test's last line (tb/port_trace.py; with MC_SCALED=0 no run is scaled); MC_TRACE=valid: of the
 outputs under their valid only.
 """
 import os
@@ -334,7 +334,7 @@ async def mc_filt_vs_model(dut):
     tr = port_trace(dut)
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
-    for it in range(iters + 4):
+    for it in range(iters + (4 if scaled_share else 0)):
         # the last four: steps just under 2:1 with the sharp filter, unblended. Only there does a group's first lane reach back to the window's third
         # word, and what its last tap adds is gone after the rounding of an ordinary block (K60-292)
         steep = it >= iters
@@ -680,8 +680,7 @@ async def mc_filt_overlap(dut):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# A scaled run behind a full output FIFO (K60-292): its vertical pass takes eight clocks a row and must stand still wherever in them the FIFO
-# is full. The other tests' holds never last until it is.
+# A scaled run behind a full output FIFO (K60-292): its vertical pass must stand still wherever it is when the FIFO is full. The other tests' holds never last until it is.
 
 @cocotb.test()
 async def scaled_run_stalls(dut):
@@ -726,7 +725,7 @@ async def scaled_run_stalls(dut):
             assert waited < 60000, "a run never finished"
         await Timer(1, "ns")
         assert not col.failures, col.failures[0]
-        long_ones += scaled_clocks[0] > 8 * 8 * 32 + 200        # eight clocks a row and group, and what it stood still
+        long_ones += scaled_clocks[0] > 1200                    # by itself it takes 8 groups of at most 7 + 64 clocks
     assert long_ones >= 3, f"only {long_ones} of 4 scaled runs were held up"
     dut._log.info(f"OK: {runs} runs, {long_ones} scaled ones held up by a full output FIFO")
 

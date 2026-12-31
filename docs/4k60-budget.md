@@ -52,7 +52,7 @@
 > | BoxingPractice, SVT-AV1 preset 2, 10 bit | 26.5 | 1.89 | 4.91 | 219 | 146 | 103 |
 >
 > At 330 MHz the first two need three pictures of head start. **4K60 is not met with references of another size (K60-300):** two streams whose resolution changes nearly every picture
-> (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. Streams that change once are not measured yet.
+> (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. The cause is changed since 2026-12-30 (about 3 to 5 M clocks a picture in simulation, [scaled-prediction.md](scaled-prediction.md)); these two streams have not been run again.
 >
 > The UVG clips, 176 encodes of 60 pictures, batch 37 (`~/ctc/uvg-u250-b37-df569ef`, all bit-exact): within 40 Mbit/s (168 encodes) 89 are late at 330 MHz
 > without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,

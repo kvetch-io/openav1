@@ -1,6 +1,36 @@
-# Prediction from a picture of another size: what it costs, and the smallest change (K60-299)
+# Prediction from a picture of another size: what it cost, and the change (K60-299, K60-300)
 
-A paper for a decision, 2026-12-29. Nothing here is built. Measured figures say so; gate counts are guesses.
+**Built on 2026-12-30: changes A and B below.** The sections after "The change, as built" are the paper of 2026-12-29 / 30 that led to it: "today" and "now" in them mean
+before the change.
+
+## The change, as built
+
+Two changes in `rtl/mc_filt.sv`:
+
+- **A:** a scaled run reads each row of the filter's intermediate strip once for a group of four samples; the seven rows before it stay in the window.
+- **B:** a run scaled across only (every super-resolution run) takes the unscaled vertical pass, four groups a clock.
+
+Whole 4K frames in the decoder simulation, all bit-exact. M clocks; "whole" is from the first of the frame's loads to the last write's answer, as the 60 pictures a second need it:
+
+| frame | tiles, before | tiles, A | tiles, A + B | **whole, A + B** |
+|---|---:|---:|---:|---:|
+| super-resolution, denominator 9 (`sr_NocturneDance_9`, frame 1) | 14.87 | 5.02 | 4.73 | **4.76** |
+| super-resolution, denominator 16 (`sr_TimeLapse_16`, frame 1) | 9.01 | 3.73 | 3.65 | **3.68** |
+| back to 3840x2160 from a 3/4 reference (a 4-picture encode with `cover_enc.c`, frame 3) | not simulated; such frames took about 17 on the card | 3.38 | 3.38 | **3.41** |
+
+- **All three are under the 5.5 M** a 330 MHz chip has at 60 pictures a second; the first by 13 %. They are single frames: other streams may be heavier. The third is a light one (4,748 blocks, 5,854 bytes). The clips of
+  the table "What it would do to the clips" have not been run on the card with the change.
+- With A the luma filter's vertical side is busy for 2.28 M clocks of the first frame, 13.21 M before. The horizontal side, 3.78 M in both, is the longer one now.
+- **Size**, `mc_filt` in Nangate45: 299.9 -> 299.1 thousand um2 of cells, no change beyond what the mapping moves by itself.
+- **Clock:** no loss that can be told from the mapping's own scatter. Needed time before the timing repair, with the wire model, for the RTL and three rewordings of one line that mean the same: 2.171 to 2.266 ns before, 2.199 to
+  2.255 ns with A + B. (Another start of yosys's numbers, or another clock target, gives this block the same cells and says nothing.) The longest path is the compound blend before and after; paths from the new row
+  counter's position have 2.1 ns to spare at 3.03 ns, before layout.
+- **Unscaled prediction** has the same clocks: `mc_filt`'s outputs clock by clock, and every counter of 18 frames of three clips in the decoder.
+- **Tests:** `tb/test_mc_rows.py` checks the samples and the exact clocks of every scaled run and counts the cases of "The bench" below. `tools/mc_rows_faults.sh` plants 15 mistakes, which it must see.
+
+# The paper
+
+Measured figures say so; gate counts are guesses.
 
 **In short:** a picture predicted wholly from another size takes 17 M clocks, three times its share. A change of size in mid-stream does that once and is covered
 by a head start of 2 pictures at 106 MHz. Two spatial layers at 4K do it in part in every picture and need 361 MHz with a head start of 2. A change in the control of one state machine would bring
