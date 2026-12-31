@@ -1,0 +1,29 @@
+# What the README tells a newcomer to do, on a clean Ubuntu: install, one block's test, one decoded picture compared with dav1d's.
+name: first run
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 9 * * 1"      # Mondays: a download that has gone away shows up without a push
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: first-run-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  first-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: bootstrap
+        run: ./bootstrap.sh
+      - name: one block against its model
+        run: source env.sh && python tb/runner.py cdef_dir
+      - name: one picture against dav1d
+        run: source env.sh && SIM_THREADS=4 tools/demo.sh streams/demo/wyldcard_small.ivf
+      - name: logs
+        if: failure()
+        run: tail -n 60 logs/*.log build/demo/*.log
