@@ -207,7 +207,7 @@ names and layouts for a driver in `tb/host_regs.py`. "Parts": in the chip's buil
 
 ## Interrupt, idle, lock
 
-Three pins beside the buses (`rtl/host_ctl.sv`). They and their registers run on the clock that never stops. A soft reset changes none of the registers; `aresetn` clears them.
+Three pins beside the buses (`rtl/host_ctl.sv`; 718 um2 or 900 NAND2 on Nangate45, 67 flip-flops). They and their registers run on the clock that never stops. A soft reset changes none of the registers; `aresetn` clears them.
 
 **`irq`** is a level from a register: up while a bit stands in IRQ_STATUS that is 1 in IRQ_MASK. After `aresetn` the mask is 0.
 
@@ -251,7 +251,7 @@ closes them as well, until `aresetn`. The pin must stand still while the decoder
 On the FPGA card the pin is tied to 1, and `irq` and `idle` are not connected.
 
 Suites: `host_ctl_unit` (against a model, clears in the clock of a cause), `dec_host_irq` (a host that reads a status register again only after an interrupt; refused starts, watchdog, lock,
-VERSION and FEAT). With a planted fault each: `host_ctl_unit_lost`, `dec_host_irq_lost`, `dec_host_irq_refused`, `dec_host_idle_lost`.
+VERSION and FEAT), `dec_host_irq_pin` (the pin at 0). With a planted fault each: `host_ctl_unit_lost`, `dec_host_irq_lost`, `dec_host_irq_refused`, `dec_host_lock_lost`, `dec_host_idle_lost`.
 `idle` is compared with the ports and the parts' busy signals in every clock of every `dec_host` simulation.
 
 ## Host values with a limit
