@@ -162,6 +162,25 @@ Eight it is: 16 saves a tenth of the collar and loses 1.2 points on `itx2d`, 4 c
 So with both, a little less than half stays. Sources read: the open IHP SG13G2 kit's memories (`RM_IHPSG13_*_bm_bist`, Verilog) have the multiplexers and no way round; Arm's leaflet for TSMC 40 nm G names an "Integrated BIST MUX" and no way round. Whether the compiler we will get has either is not known.
 With multiplexers inside the memory, their side towards the logic is tested by neither scan nor self-test.
 
+### Timing
+
+**Placed, wires estimated, no clock tree yet**; netlists of 55fb240b's RTL with scan and self-test, 3.03 ns. Worst setup slack in ns:
+
+| pins | `tile_syntax` | `itx2d` |
+|---|---:|---:|
+| addresses | 0.151 | 0.322 |
+| write data | 0.523 | 1.251 |
+| write enables (one multiplexer drives a whole net) | 0.873 | 2.046 |
+| read enables | 0.106 | 1.556 |
+| from the memory | 0.378 | 1.002 |
+
+No memory is under 0.1 ns.
+
+**A two-clock exception, not made.** The two shortest paths into memories of the tile engine begin at header fields: `ihdr.order_hint_bits` to the address of the probability memory, `hdr.mi_rows` to the read enable of the motion vector memory. The header stands still from `tile_start` to `tile_done` (`tile_syntax` ends the simulation otherwise). Should an exception ever be needed, two things have to be shown first:
+
+1. in the clock after either field changes, neither memory is read;
+2. nobody uses the motion vector memory's output between that change and its next proper read. `mi_rows` feeds the read enable itself, so a late enable can start a stray read and overwrite the held output.
+
 ### What was shown
 
 - **The function is unchanged** with `mt_run`, `scan_test` and `scan_en` at 0: `tools/chip_scan_same.py`, all registers, memory pins, ports, and each net behind a new multiplexer, while the self-test's registers hold anything. Swapped memory outputs, swapped inputs and a wrong gate at an input are refused.
