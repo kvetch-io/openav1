@@ -35,7 +35,7 @@ decoder  DPOP-3         *   # DSP output register advice; the same
 decoder  DPOP-4         *   # DSP multiplier register advice; the same
 decoder  Synth 8-6841   ^Block RAM \(mv_mem_reg\)   # deeper than 4,096 words: one write enable a RAM instead of byte enables, same function
 decoder  Synth 8-4767   'leaf_tt_reg' in registers.*rtl/blk_syntax\.sv   # 64 x 4 bits, written from two places: flip-flops
-decoder  no-id          ^RAM pipeline: Read Address Register Found For RAM g_lw_reg\.   # mc_filt's 5-bit group widths in LUT RAM: no pipeline wanted
+decoder  no-id          ^RAM pipeline: Read Address Register Found For RAM g_lw_reg\.   # mc_filt's 5-bit group widths in LUT RAM: no pipeline wanted (since batch 40 with HW8 = 0 only)
 decoder  CLKC-30        sys_i/clkgen/inst/mmcm   # nothing is timed against the input clock
 decoder  CLKC-56        sys_i/clkgen/inst/mmcm   # the MMCM's input comes from the DDR4 controller's buffer; its insertion delay does not matter, every crossing is asynchronous
 decoder  RTGT-1         sys_i/host/inst/u/u_dec/u_rc/(pq_|u_ip/nb_)   # about 6 and 12 LUTs
@@ -162,7 +162,6 @@ decoder  Synth 8-6014  ^Unused sequential element (e_start|ldp_v|l_on|in_full|e_
 decoder  Synth 8-6014  ^Unused sequential element vp_1_reg\[app\] was removed.*rtl/lf_stream\.sv   # app_1 decides
 decoder  Synth 8-6014  ^Unused sequential element (p[34]_reg\[(rpl|par)\]|sgt_reg\[(v|sgr|vc)\]) was removed.*rtl/lr_stream\.sv   # tag fields that the other filter reads
 decoder  Synth 8-6014  ^Unused sequential element h[1-4]_tx_reg was removed.*rtl/mc_filt\.sv   # read with HW8 other than 2 only
-decoder  Synth 8-6014  ^Unused sequential element pdr_ls_reg was removed.*rtl/mc_filt\.sv   # the same register as srd_ls: merged
 decoder  Synth 8-6014  ^Unused sequential element g_beat\[[123]\]\.wa_q_reg was removed.*rtl/ref_fetch\.sv   # the same register as g_beat[0].wa_q: merged
 decoder  Synth 8-6014  ^Unused sequential element rel_reg\[0\]\[0\] was removed.*rtl/sr_stream\.sv   # always 0
 decoder  Synth 8-6014  ^Unused sequential element b_reg\[(angle_uv|angle_y|cfl_u|cfl_v|comp_group_idx|compound_idx|fi_mode|lossless|pal_uv|pal_y|qidx|skip_mode|txsz|use_fi)\] was removed.*rtl/recon_top\.sv   # the block stage's copy of the record: these fields are read from bq by the transform stage
@@ -188,8 +187,7 @@ decoder  Synth 8-3936  'q[o56]_reg\[y\]' and it is trimmed from '15' to '9' bits
 decoder  Synth 8-3936  'a_addr_reg' and it is trimmed from '9' to '8' bits.*rtl/lr_stream\.sv   # the buffer has 256 words
 decoder  Synth 8-3936  'wl_reg\[5\]' and it is trimmed from '140' to '100' bits.*rtl/lr_stream\.sv   # chroma: the last row is read by the carry write only, CPW = 10 samples; luma has all 140 bits (netlist)
 decoder  Synth 8-3936  'se_result_reg' and it is trimmed from '9' to '8' bits.*rtl/lr_syntax\.sv   # used as [7:0]
-decoder  Synth 8-3936  'g_int_reg\[\d+\]\[\d+\]' and it is trimmed from '7' to '5' bits.*rtl/mc_filt\.sv   # window arithmetic modulo 32
-decoder  Synth 8-3936  'h[0-4]_k_reg' and it is trimmed from '5' to '3' bits.*rtl/mc_filt\.sv   # used as [2:0]
+decoder  Synth 8-3936  'g_int_reg\[\d+\]\[\d+\]' and it is trimmed from '7' to '5' bits.*rtl/mc_filt\.sv   # window arithmetic modulo 32 (since batch 40 with HW8 = 0 only)
 decoder  Synth 8-3936  'sq_reg\[\d\]\[py\]' and it is trimmed from '15' to '12' bits.*rtl/mc_lane\.sv   # 4096 high
 decoder  Synth 8-3936  'c0_w_reg' and it is trimmed from '32' to '29' bits.*rtl/mf_project\.sv   # three bits of padding
 decoder  Synth 8-3936  '[tb]_r_reg' and it is trimmed from '13' to '[67]' bits.*rtl/mi_store\.sv   # a ring of 128 rows, 64 in chroma
@@ -213,7 +211,6 @@ decoder  Synth 8-3936  'rel_reg\[\d+\]\[\d+\]' and it is trimmed from '4' to '[1
 # trimmed registers: the other lanes went into DSP input registers; followed to their DSPs in the netlist, every lane has its own data
 decoder  Synth 8-3936  'ob_a2?_pix_reg' and it is trimmed from '40' to '10' bits.*rtl/recon_top\.sv   # lanes 1 .. 3 are BREG of ob_a3_e_reg[1..3]
 decoder  Synth 8-3936  'pix1_reg' and it is trimmed from '24' to '12' bits.*rtl/lr_sgr_f\.sv   # AREG / BREG of the two lanes' products
-decoder  Synth 8-3936  'vwin_reg\[\d\]\[0\]' and it is trimmed from '64' to '16' bits.*rtl/mc_filt\.sv   # input registers of the vertical filter's products
 # other kinds
 decoder  Synth 8-3917  ^design dec_host__GCB\d+ has port (P\[([0-6]|9)\]|O\d+\[([0-5]|9)\]) driven by constant 0   # low and top bits of the indices that place 64 and 128 bits in the assembly register (steps of 64 and 128); O1145[0] assumed: a shift of 10 a step
 decoder  Synth 8-6057  "mi_map_reg" defined in module: "recon_top__GCB\d+"   # UltraRAM without pipeline registers: the image meets timing with them (WNS +0.029 ns, all constraints met)
@@ -272,7 +269,6 @@ decoder  Synth 8-3936  '(a_)?o_reg\[y\]' and it is trimmed from '15' to '12' bit
 decoder  Synth 8-4767  RAM 'TL_in_reg' in registers.*rtl/ipred\.sv   # two entries (one an edge set), written from two places: flip-flops
 vendor   TIMING-16     sys_xdma_0_pcie4_ip.*/CORECLK .*udma_wrapper/dma_top/dma_pcie_req/dma_pcie_rq/   # inside AMD's XDMA; printed with values from before the final routing: the four named paths timed in the routed design have +2.707 to +2.933 ns, the clock pair +0.206 (report_timing, 2026-12-28)
 decoder  Synth 8-3936  'o_reg\[th\]' and it is trimmed from '7' to '6' bits.*rtl/recon_top\.sv   # read once, in res_row = 6'(th - 1 - dir_y): modulo 64 the top bit has no effect (64 -> 0 -> row 63)
-decoder  Synth 8-3917  ^design mc_filt__GBM0 has port O232\[[015679]\] driven by constant 0$   # u250-b36-f325a4e: a net Vivado names at its own partition border, NOT identified in the source (mc_filt.sv unchanged since batch 35). Accepted on evidence: gate b36 8 of 8 replays without a mismatch, card 165 of 165 clips bit-exact; README.md, 2026-12-29
 # ---- batch 37's image u250-b37-df569ef (README, "Batch 37's image"): mc_filt's narrower multipliers (K60-292), the per-superblock mi_store (K60-266 F1), lf_filt without 12 bit
 decoder  Synth 8-3936  'vp_reg\[\d\]\[\d\]\[[0-7]\]' and it is trimmed from '(9|25|48)' to '(8|17|18)' bits.*rtl/mc_filt\.sv   # products of the vertical filter in DSP registers: a tap has 3 to 9 bits by its place (tap_n; every tap proven in its range from the tables, tools/equiv_width.py mc_filt_taps), so the upper bits are sign copies. How Vivado splits a product over its registers is not identified bit by bit: rests on mc_filt's netlist replays and the card
 decoder  Synth 8-6014  ^Unused sequential element vp_reg\[\d\]\[\d\]\[[01256]\] was removed.*rtl/mc_filt\.sv   # the same products: the register went into the DSP; same evidence
@@ -299,3 +295,13 @@ decoder  Synth 8-7129  ^Port in_col\[\d+\]\[\d+\] in module pic_slots is   # the
 decoder  Synth 8-7129  ^Port in_y\[\d+\]\[\d+\] in module pic_ring is   # the top bits only say above or below the band
 decoder  Synth 8-7129  ^Port (wd\[(1[6-9]|2\d|3[01])\]|ws\[[23]\]) in module host_ctl is   # its registers have at most 16 bits
 decoder  no-id         ^RAM pipeline: Read Address Register Found For RAM nb_(ul|lf)_reg\.   # filter-intra's neighbours in LUT RAM: no pipeline wanted
+# ---- batch 40 (image u250-b40-55fb240b): mc_filt's new horizontal pass for scaled runs, HW8 = 2 (K60-300; README, "Batch 40's image")
+decoder  Synth 8-3848  ^Net h0_g in module/entity mc_filt does not have driver   # the group of a single-group read, HW8 = 0 only; its last reader (h4_g) stands under h4_v && !h4_q, and with HW8 = 2 every read sets h0_q with h0_v
+decoder  Synth 8-6014  ^Unused sequential element h0_q_reg was removed.*rtl/mc_filt\.sv   # with HW8 = 2 set and cleared together with h0_v in every clock: the same register
+decoder  Synth 8-6014  ^Unused sequential element (g_int|g_ph)_reg\[(\d|1[0-5])\]\[[0-3]\] was removed.*rtl/mc_filt\.sv   # the table of positions, written in H_PRE and read by the single-group pass: both HW8 = 0 only
+decoder  Synth 8-6014  ^Unused sequential element g_lw_reg was removed\.\s*$   # the same table's last words (printed without a file; the only g_lw is mc_filt's)
+decoder  Synth 8-6014  ^Unused sequential element (hg|ppos)_reg was removed.*rtl/mc_filt\.sv   # group counter and position for that table, HW8 = 0 only
+decoder  Synth 8-6014  ^Unused sequential element g_wsmp\.h1_o_reg\[0\] was removed.*rtl/mc_filt\.sv   # lane 0 begins at sample 0 always (a fraction below 1024 plus 0 steps); lanes 1 .. 7 stay visible
+decoder  Synth 8-3936  'h[0-4]_k_reg' and it is trimmed from '5' to '4' bits.*rtl/mc_filt\.sv   # bit 4 has no reader: [3:1] and [0] of a scaled read, [2:0] of an octet. k counts pairs of groups ACROSS (rows are h*_r): 0 .. 3 for the 32 columns a scaled run may have, 7 for 64
+decoder  Synth 8-3917  ^design mc_filt__GBM1 has port P\[[015679]\] driven by constant 0$   # strip buffer x 284 (STRIP_LQ) in the strip's address: 284 has bits 8, 4, 3, 2 only. By the pattern; Vivado does not name the net
+decoder  Synth 8-3917  ^design ipred__GB3 has port O701\[8\] driven by constant 0$   # a net Vivado names at its own partition border, NOT traced. Fits the 9-bit smooth weights (w and 256 - w, 4 .. 255); ipred.sv is unchanged since batch 39, bit-exact on the card
