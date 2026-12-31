@@ -23,7 +23,7 @@ Nangate45, typical corner, 3.03 ns (330 MHz). A trial: Nangate45 is not a proces
 | batch 37, df569ef | 5.417 | 280,881 | 9,409 | 0.568 | 10.5 % |
 
 *Calculated* from the netlists' cell counts (`stat.json`) and the library's areas: a flip-flop goes from 4.522 to 6.118 um2, a clock gate gets 0.532 um2 more. *Measured* on two blocks laid out anew: +6.9 and +7.1 % of their cells; both have fewer flip-flops for their size than the decoder.
-The self-test of the memories comes on top: about 0.36 M NAND2, 7 % (estimated, with the size of the engines assumed, below). Together about 0.9 M, 17 %.
+The self-test of the memories comes on top: about 0.7 M NAND2, 14 % (calculated, with the size of the engines assumed, [below](#self-test-of-the-memories-the-design)). Together about 1.2 M, 24 %.
 
 ## What the layouts need
 
@@ -55,7 +55,7 @@ It costs one more placement (`itx2d`: 25 to 35 minutes) and shortens the chain f
 `lay.tcl` leaves the paths from and to `scan_*` ports out of the timing, and times the chain from flip-flop to flip-flop, hold included.
 The whole decoder comes to about 260 chains of this length. How many reach the outside is the top's choice: it joins blocks' chains end to end, 32 of about 8,300 for example. **Between two blocks the top needs a latch in the chain** (`DLL_X1`), because their clocks do not arrive together.
 
-**4. Partial scan: no.** It would change only the `--skip` of steps 1 and 4 and shorten the chains; pins stay. The figures are [below](#leaving-registers-out-of-the-chain): on `msac` it saves 1.5 to 4.5 % of the cells, and the more is left out, the longer the search for patterns, up to a thousand times.
+**4. Partial scan: no** (decided). It would change only the `--skip` of steps 1 and 4 and shorten the chains; pins stay. The figures are [below](#leaving-registers-out-of-the-chain): on `msac` it saves 1.5 to 4.5 % of the cells, and the more is left out, the longer the search for patterns, up to a thousand times.
 
 **5. What shows that the function is unchanged with scan off.** `scan_en` and `scan_in` are 0 in all of them.
 
@@ -68,17 +68,70 @@ The whole decoder comes to about 260 chains of this length. How many reach the o
 
 The first two are proofs, for all inputs. The lockstep is a second, independent look, and need not hold up a layout.
 
-**6. Open, and it decides whether "once" is true: the self-test of the memories.** Its multiplexers stand at the memories' pins, inside these four blocks, and so do its registers. Scan alone does not contain them; adding them later means laying out all four again.
+**6. The self-test of the memories goes into the same layouts** (decided 2026-12-31), because its multiplexers stand at the memories' pins inside these blocks. **The four layouts wait for its generator**; the design is the next section. It adds four pins a block.
 
-| block | memories | input pins | output bits | multiplexers and comparison, NAND2 (calculated) |
-|---|---:|---:|---:|---:|
-| tile engine | 19 and a ROM | 3,630 | 1,630 | 13,400 |
-| `itx2d` | 48 | 4,656 | 2,048 | 17,000 |
-| `ipred` | 4 | 684 | 320 | 2,600 |
-| `sr_stream` | 7 | 1,097 | 489 | 4,000 |
+One command does steps 1 to 4 of the chains: `bin/chip_scan.sh <block> <synthesis dir> <work dir> <chains>` (tried on `sr_stream`: 105 seconds).
 
-With an engine in each block the pins would be few: start, done, failed. What is missing is the generator that puts it round the memories of a finished netlist, and a proof like the one above. Neither exists.
-**Proposed: build that first, then lay out once.** Otherwise scan goes in now and a second layout is accepted.
+## Self-test of the memories: the design
+
+*Design note, 2026-12-31, written before the code. Decided: factory only, in the same layout as scan, full scan. Figures marked "calculated" are replaced by measured ones once the generator runs.*
+
+**Where it goes in: into the netlist, beside scan. Nothing in `rtl/`.** `tools/chip_mbist.py` reads a block's `netlist_rt.v` and a table of its memories, writes the test logic as Verilog, has it synthesised, and splices it between the logic and the memories. Then `chip_scan.py` puts all registers, those of the self-test too, into the chains. The functional RTL and all its proofs stay as they are.
+
+**One engine serves one laid-out block** (about 38 in the decoder): one controller with an address counter, and at each memory a collar. All memories of the block run at once; a memory smaller than the largest sits out the addresses it does not have. No test bus crosses blocks.
+
+**The collar, per memory:**
+
+- a multiplexer before every data, address and enable pin: from the logic, or from the engine
+- a comparison at every output bit, eight bits into one register; one more register keeps "this memory failed"
+- a multiplexer after every output bit: from the memory, or in scan from those registers
+
+**Algorithm: March C-**, `w0; up(r0,w1); up(r1,w0); down(r0,w1); down(r1,w0); r0`, run twice: once with all bits equal, once with neighbours opposite.
+
+| finds | how |
+|---|---|
+| bits stuck, bits that do not change | first run |
+| wrong, missing or double address | first run |
+| one cell disturbing another, in different words | first run, for single (unlinked) faults |
+| two neighbouring bits of one word joined | second run |
+| write mask stuck or joined to its neighbour | four more passes, only where a memory has more than one enable: write every second group, read, write the others, read |
+
+**Not found:** cells that lose their value over time, two ports disturbing each other in the same clock, faults that need another voltage or temperature. The factory's own memory test covers more; its vendor says what its memories need.
+
+**Width, depth, latency** come from the table: any width, any depth, not only powers of two. The engine never reads and writes one word in the same clock, so what a memory then returns does not matter, and one-port memories need nothing special.
+
+**The 50 ROMs:** every word is read once into a 24-bit signature and compared with a constant, which the generator computes from the ROM's content. A wrong ROM slips through once in about 17 million.
+
+**Scan and self-test together.** In scan the memory is switched off and does not count: its outputs would be unknown, and what goes in would be unseen. So the collar's registers catch the memory's inputs, folded together, and drive its outputs. Without this, `sr_stream` falls from 99.4 to 88.9 % of faults found.
+The self-test's own registers are in the chain, so after a failed run "which memory" can be shifted out.
+
+**Pins of a block, beside those of scan:**
+
+| pin | |
+|---|---|
+| `mt_run` | 1 runs the self-test; 0 holds the engine in reset. In normal operation 0 |
+| `mt_done`, `mt_fail` | result |
+| `scan_test` | 1 for the whole scan test, capture included: memories off, collars in their place. In normal operation 0 |
+
+At the top: `mt_run` by groups, to limit the current, all `mt_done` together, any `mt_fail`. While a test runs, the root clock gate has to be open. Which package pins carry this is the top's choice and not settled.
+
+**The table** has a line a memory: name of the cell, words, bits, bits per write enable, ports, clocks from address to data, and for each function the pin's name and whether it is active low. Nothing of the Nangate45 models is in the generator; it is shown on them and on a second table with other names, one common clock and active-low enables.
+
+**Time** (calculated): 20 accesses a word, 24 with masks. 2.4 ms for the deepest memory (32,768 words) at 330 MHz, 0.3 ms for the largest ROM. All blocks at once 2.4 ms, one after another about 16 ms.
+
+**Size** (calculated): **about 0.7 M NAND2, 14 % of the logic. That is twice the 0.36 M said before**, which left out the last point of the collar, the way round the memories during scan.
+
+| | NAND2 |
+|---|---:|
+| multiplexers at about 80,000 input pins | 187,000 |
+| the same pins caught for scan | 160,000 |
+| 50,164 output bits: comparison and multiplexer | 268,000 |
+| about 6,300 registers | 64,000 |
+| 38 controllers (assumed) | 33,000 |
+
+It costs time as well: one multiplexer before and one after each memory, in normal operation. To be measured first, on `itx2d` and the tile engine.
+
+**What will be shown:** normal operation the same with test off (solver, all registers, pins and ports); a good memory passes; each kind of fault above planted in every kind of memory is found, also one in the multiplexers; two different tables.
 
 ## Tools there are
 
@@ -209,7 +262,7 @@ March C-, ten accesses a word, finds stuck cells, broken addresses and most coup
 
 **Self-test engines it is.** All at once draws the most current; groups are fast enough.
 
-- **Size: about 0.36 M NAND2, with the size of the engines assumed.** Multiplexers at 75,326 input pins of the SRAMs 0.176 M, comparison of 49,714 output bits 0.149 M, 38 engines 0.033 M (**assumed:** 60 flip-flops and 400 NAND2 each), the ROMs 0.005 M (450 output bits into a signature, 491 address pins).
+- **Size:** [the design](#self-test-of-the-memories-the-design) has it. An earlier 0.36 M left out the way round the memories during scan.
 - **ROMs:** the largest has 100,320 words, 0.30 ms to read once; it runs beside the SRAMs.
 - **Time at the pins:** a multiplexer in front of every input. Least slack into a memory: 0.438 ns in the finished `itx2d`, 1.135 ns in the whole decoder before layout, without wires.
 - **Largest first:** 200 memories hold 59 % of the bits, 400 hold 79 %, 600 hold 87 %.
