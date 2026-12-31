@@ -31,8 +31,8 @@ case "$verb" in
     cd "${W}i" && (CHG=$chg exec setsid nohup bash bin/image.sh "$PWD" "b$n" $("$here/batch.sh" standing)) > "$HOME/logs/image-b$n.out" 2>&1 < /dev/null &
     cd "${W}g" && (PFW=$PWD PFTAG=b$n PFM=b$n PFG=$HOME/gate/dec_host9b$n BLK=dec_host9b$n CHG=$chg VERILATOR=$HOME/toolchains/tc-20260927/oss-cad-suite/bin/verilator \
       exec setsid nohup bash bin/gate.sh) > "$HOME/logs/gate-b$n.out" 2>&1 < /dev/null &
-    cd "${W}c" && $ramq run - --label chip-synth --base-gb 27 --per-worker-gb 0 --max-width 1 --name "chip-b$n" --detach --log "$HOME/chip/chip-b$n.log" -- \
-      bin/chip_synth.sh decoder --lib nangate45 --no-repair-timing -G REF_CACHE=16 --out "$(chipdir)"
+    cd "${W}c" && $ramq run - --label chip-synth --base-gb 18 --per-worker-gb 0 --min-width 2 --max-width 6 --name "chip-b$n" --detach --log "$HOME/chip/chip-b$n.log" -- \
+      bin/chip_synth.sh decoder --lib nangate45 --no-repair-timing -G REF_CACHE=16 --jobs {J} --out "$(chipdir)"
     for v in chip card; do setsid nohup bash "${W}i/bin/round.sh" $v "$n" > "$R/$v.log" 2>&1 < /dev/null & done
     sleep 30; tail -n 2 "$HOME/logs/image-b$n.out" "$HOME/logs/gate-b$n.out" | cut -c1-200; $ramq ps | grep -E "b$n|available" | cut -c1-130;;
   chip)
@@ -42,7 +42,7 @@ case "$verb" in
     $ramq run sim --name "lock-b$n" --width 3 --base-gb 14 --per-worker-gb 0 -- python3 tools/chip_lockstep.py "$D" --jobs 3; a=$?; echo "lockstep rc=$a"
     until ended; do sleep 20; done; grep -q "ramq: chip-b$n: rc=0" "$L" || { echo "CHIP ABORT: the synthesis failed"; exit 1; }
     $ramq run sim --name "pup-b$n" --width 2 --base-gb 34 --per-worker-gb 0 -- python3 tools/gate_powerup_net.py "$D"; b=$?
-    echo "CHIP DONE lockstep rc=$a power-up rc=$b $(date -u +%FT%TZ)"; [ $a = 0 ] && [ $b = 0 ];;
+    echo "CHIP DONE lockstep rc=$a power-up rc=$b $(grep orders_not_chosen "$D/config.txt") $(date -u +%FT%TZ)"; [ $a = 0 ] && [ $b = 0 ];;
   card)
     I=u250-b$n-$(sha i); B=$HOME/logs/u200-builds.log; C=$HOME/ctc; M=$HOME/measure1080; cd "${W}i" || exit 1
     until grep -q " $I " "$B"; do sleep 20; done

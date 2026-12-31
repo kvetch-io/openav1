@@ -719,24 +719,18 @@ Added by the timing results:
 # on atium, in a checkout of k60-chip (toolchain/ is the main checkout's oss-cad-suite: ln -s ~/openav1/toolchain)
 bin/chip_synth.sh msac --lib nangate45                       # one module, minutes
 bin/chip_synth.sh coef_rd --place                            # with placement (nangate45)
-ramq run - --base-gb 80 --per-worker-gb 0 --max-width 1 --label chip-synth --name chip-dec -- \
+ramq run - --base-gb 18 --per-worker-gb 0 --max-width 4 --label chip-synth --name chip-dec -- \
     bin/chip_synth.sh decoder --lib nangate45 --no-repair-timing [--async-macros]
 python3 tools/chip_figures.py ~/chip/decoder-nangate45-<sha>              # census, memories, ten worst paths
 python3 tools/chip_ends.py ~/chip/decoder-nangate45-<sha>/sta_ends.txt 1.0   # endpoints missing each clock, by block
 python3 tools/head_start.py <perf dir> <streams>                          # the clock each clip needs
 ```
 
-**Cost of a whole-decoder run:**
+**Cost of a whole-decoder run** (93522363, 2026-12-31, by ramq, the OpenROAD container's memory counted):
 
-- yosys takes about two hours and peaks at **60-72 GB in step 34.4**, the `techmap` of `synth -run fine:check`,
-  which maps every word-level cell with the Booth and Kogge-Stone maps at once.
-- OpenROAD's repair with pre-placement buffering then takes about 80 minutes and **47 GB in docker**, outside
-  ramq's control group, so reserve for it.
-- OpenSTA takes about 20 minutes.
-- Run whole-decoder syntheses **one at a time, or two at most with 80 GB reservations** (on 2026-12-05 three side by
-  side got one killed at its ceiling).
-
-A per-block synthesis followed by the top would need far less memory, but it is not built yet.
+- 41 minutes and a peak of 13.6 GB when every module comes from the store: synthesis 3 minutes, `repair_design` about 24, OpenSTA about 10. The peak is the repair's.
+- An empty store: [chip-repeat.md](chip-repeat.md).
+- On a machine whose cores are all taken it is two to three times as long.
 
 **What's needed on the machine:** nothing new to install. The LibreLane 3.0.14 image (OpenROAD, OpenSTA 2.7.0) and
 the sky130 PDK were already on atium. ORFS's nangate45 and asap7 platform files are a sparse clone at
