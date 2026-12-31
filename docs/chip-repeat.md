@@ -87,6 +87,13 @@ RTL of 93522363 (the same as eb990c1c's), `REF_CACHE=16`, Nangate45, 1 ns target
 **This flow is not claimed to be faster.** 430 against 440 MHz is one draw of the old flow against one chosen draw of the new one, and lies inside the old flow's own scatter (about 0.1 ns, [chip-figures.md](chip-figures.md)).
 What it brings is that the figure stays where it is until the RTL of the slowest block changes. Order 1 reaches the same clock because `cdef_dir`, the slowest block, has order 1 in the choice too; the choice is 1.2 % smaller.
 
+**Batch 40** (55fb240b: `mc_filt` is the only change to synthesised RTL). Eight orders were drawn for `mc_filt` (2.062 to 2.258 ns; order 2 chosen, 2.062 ns, 324,911 um2).
+
+| run | needed, no wires | needed, wire model | area after repair, um2 |
+|---|---:|---:|---:|
+| old flow | 2.326 ns, 430 MHz | 2.463 ns, 406 MHz | 4,627,405 |
+| chosen orders | 2.273 ns, 440 MHz | 2.433 ns, 411 MHz | 4,617,657 |
+
 With the chosen orders `cdef_dir` comes first (2.273 ns alone, 2.273 in the decoder). Then come paths through several modules: `tile_syntax` / `sym_seq` / `msac` 2.198, `mv_stack` / `mf_band` 2.189.
 
 ## What is checked
@@ -97,7 +104,10 @@ With the chosen orders `cdef_dir` comes first (2.273 ns alone, 2.273 in the deco
 | `tools/chip_text_check_test.py` | 14 mistakes planted in the writer and in the shuffle, each called out | 14 of 14 |
 | `tools/chip_repeat_check.py` | the texts stay the same under eight disturbances, and a module synthesised twice in two places has the same gates | PASS; with `--plant` (cells left in Yosys' order) it fails |
 | `tools/chip_repeat_check.py diff A B` | two runs: same text, order and flow but other gates is an error | see below |
-@@CHECKS@@
+| the whole run again from an empty store | the same files, byte for byte | batch 40: `netlist.v`, `words.il`, `netlist_rd.v` (after repair), `units.tsv` and the lists are equal |
+| `synth/chip/net_same.py`, in every run | the repaired netlist is the logic of `netlist.v` | 374 of 374 modules |
+| `tools/chip_lockstep.py` | the netlist decodes like the RTL in every clock | 1,625,170 clocks, 0 with differences; batch 40: the same four streams 1,625,170, two streams with scaled references 852,694, and Argon's test10111 (scaled 128 x 128 blocks with two references) 277,466, all 0 |
+| `tools/gate_powerup_net.py` | every state register is reset or shown not to need it | OK, 93522363 and batch 40 |
 
 Run `chip_text_check_test.py` and `chip_repeat_check.py` (about 4 min each) after a change to `chip_canon.cc`, `chip_modules.py` or the Yosys.
 
@@ -106,13 +116,24 @@ Run `chip_text_check_test.py` and `chip_repeat_check.py` (about 4 min each) afte
 | compared with 93522363 | synthesised | same gates |
 |---|---|---|
 | one line of `pal_syntax.sv` changed | `pal_syntax` alone; 121 texts from the store | 370 of 374; the other four are the four `pal_syntax` |
+| 55fb240b (batch 40, `mc_filt.sv` differs) | `mc_filt` alone; 121 texts from the store | 372 of 374; the other two are the two `mc_filt` |
 | df569ef (batch 37, 31 files of `rtl/` differ) | 25 texts; 90 from the store | all 258 whose text is the same, `cdef_dir` among them; 41 have another text |
+
+**Time and memory** of a whole run (`REF_CACHE=16`, `--no-repair-timing`), by ramq, containers counted:
+
+| store | synthesis | whole run | peak |
+|---|---:|---:|---:|
+| full (93522363, 2 jobs) | 174 to 203 s | 2,474 s | 13.6 GB |
+| empty (batch 40, 6 jobs, other work on the machine) | 707 s | 2,960 s | 14.2 GB |
+| the old flow's one process | 2,505 s | | 14.6 GB |
 
 ## What it does not do
 
 - **Repeatable is not better by itself.** A change inside a module still redraws that module, by the spread above. Its order has to be chosen again (`chip_draws.py missing`), else it runs with order 0.
 - **The choice looks at one module at a time.** A path through two modules is seen in two halves. The slowest such path is named above.
 - **Repair still sees the whole decoder.** OpenROAD's `repair_design` runs on the merged netlist. Its buffers in a module may differ when something else changes; that was not measured.
+- **`tools/chip_check.py` compares two orders a side** and takes the worse. A changed block gets other draws on each side, so its verdict can be the draw: for batch 40's `mc_filt` it says 2.143 -> 2.258 ns, slower,
+  while the best of eight is 2.072 -> 2.062. Draw the orders before believing a difference of some per cent.
 - The figures from before (`docs/checkpoints/chip.csv`, up to eb990c1c) come from the old flow. `tools/chip_check.py`'s records from before are not compared with new ones (`+f3`).
 - `orders.tsv` is for Nangate45. The other two libraries get order 0.
 - The store only grows (6 GB after 1,000 units). A folder in it can be deleted at any time; it is made again.
