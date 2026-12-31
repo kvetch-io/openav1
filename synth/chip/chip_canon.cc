@@ -1,6 +1,6 @@
 // chip_canon: a yosys pass of the chip flow (K60-309). Writes a module as text that depends on its circuit alone: not on the order in which the front end made
 // the cells, nor on the names it gave them, nor on what else was read. The rest of the flow starts from this text in a process of its own.
-//   chip_canon -dir DIR [-hash]     every module as DIR/m<n>.il, and DIR/modules.tsv: name, name in the text, file, submodules. -hash: cells in the order of their colours only, not of the source lines
+//   chip_canon -dir DIR             every module as DIR/m<n>.il, and DIR/modules.tsv: name, name in the text, file, submodules.
 // How: every private cell gets a colour from its type, its parameters and what drives its inputs, refined until nothing splits any more (also by what it drives).
 // Nets with a public name and the constants are fixed points. Cells are sorted by source position and colour and numbered; wires and memories are numbered as
 // the sorted cells use them. Cells that no colour tells apart are the same thing twice; the pass says how many.
@@ -27,19 +27,19 @@ struct ChipCanonPass : public Pass {
 		std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); std::string r; for (auto &x : v) r += x + "|"; return r;
 	}
 	void execute(std::vector<std::string> args, RTLIL::Design *design) override {
-		std::string dir; int byhash = 0; size_t a;
-		for (a = 1; a < args.size(); a++) { if (args[a] == "-dir" && a + 1 < args.size()) { dir = args[++a]; continue; } if (args[a] == "-hash") { byhash = 1; continue; } if (args[a] == "-order" && a + 1 < args.size()) { byhash = atoi(args[++a].c_str()); continue; } break; }
+		std::string dir; size_t a;
+		for (a = 1; a < args.size(); a++) { if (args[a] == "-dir" && a + 1 < args.size()) { dir = args[++a]; continue; } break; }
 		extra_args(args, a, design);
 		log_header(design, "Executing CHIP_CANON pass.\n");
 		if (dir.empty()) log_cmd_error("chip_canon: -dir DIR, please.\n");
 		std::ofstream list(dir + "/modules.tsv"); int k = 0;
 		for (auto m : std::vector<RTLIL::Module*>(design->modules().begin(), design->modules().end()))
-			if (!m->get_blackbox_attribute()) { std::string f = "m" + std::to_string(k++) + ".il"; list << m->name.str() << "\t" << base_name(m) << "\t" << f << "\t" << write(design, m, dir + "/" + f, byhash) << "\n"; }
+			if (!m->get_blackbox_attribute()) { std::string f = "m" + std::to_string(k++) + ".il"; list << m->name.str() << "\t" << base_name(m) << "\t" << f << "\t" << write(design, m, dir + "/" + f) << "\n"; }
 		list.close(); if (!list) log_cmd_error("chip_canon: cannot write in %s\n", dir.c_str());
 	}
 	static std::string base_name(RTLIL::Module *m) { std::string s = RTLIL::unescape_id(m->name); return s.substr(0, s.find('$')); }
 	// returns the submodules' names, in the order of their numbers in the text
-	std::string write(RTLIL::Design *design, RTLIL::Module *m, std::string file, int byhash) {
+	std::string write(RTLIL::Design *design, RTLIL::Module *m, std::string file) {
 		log_assert(m->processes.empty());
 		// ---- the ports, in the order of the source (yosys has numbered them in that of its names)
 		auto portorder = [&](RTLIL::Module *t) { std::vector<std::tuple<std::string, std::string, RTLIL::Wire*>> v; for (auto w : t->wires()) if (w->port_id) v.push_back({src(w), w->name.str(), w}); std::sort(v.begin(), v.end(), [](const auto &x, const auto &y) { return std::tie(std::get<0>(x), std::get<1>(x)) < std::tie(std::get<0>(y), std::get<1>(y)); }); std::vector<RTLIL::Wire*> r; for (auto &x : v) r.push_back(std::get<2>(x)); return r; };
@@ -80,13 +80,8 @@ struct ChipCanonPass : public Pass {
 		}
 		// ---- the order
 		std::vector<int> o(n); for (int i = 0; i < n; i++) o[i] = i;
-		std::vector<int> lev(n, 0), nl(nc.size(), 0);			// how many private steps from a fixed point
-		if (byhash >= 2) for (int r = 0; r < 300; r++) { bool ch = false; for (int i = 0; i < n; i++) { int l = 0; for (auto &p : ports[i]) if (p.in) for (int b : p.bits) if (!fixed[b]) l = std::max(l, nl[b]); if (l + 1 > lev[i]) { lev[i] = l + 1; ch = true; for (auto &p : ports[i]) if (p.out) for (int b : p.bits) nl[b] = std::max(nl[b], l + 1); } } if (!ch) break; }
 		std::sort(o.begin(), o.end(), [&](int x, int y) {
-			if (byhash == 2 && lev[x] != lev[y]) return lev[x] < lev[y];
-			if (byhash == 3 && lev[x] != lev[y]) return lev[x] > lev[y];
-			if (byhash == 4 && sk[x] != sk[y]) return sk[x] > sk[y];
-			if (byhash != 1 && sk[x] != sk[y]) return sk[x] < sk[y]; return col[x] < col[y]; });
+			if (sk[x] != sk[y]) return sk[x] < sk[y]; return col[x] < col[y]; });
 		int twins = 0; for (int i = 1; i < n; i++) if (col[o[i]] == col[o[i-1]] && sk[o[i]] == sk[o[i-1]]) twins++;
 		// ---- names
 		int nw = 0, nm = 0; dict<std::string, std::string> mn; std::vector<RTLIL::Wire*> ws, old, pw;
