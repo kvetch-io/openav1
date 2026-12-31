@@ -347,7 +347,7 @@ Four of the ten marks are one via of the power grid (`via4_5_560_40`): a strap o
 
 ## Repeating a layout
 
-Each finished block's `.tcl` holds the settings its finished run used; `calls.txt` and `used/` in a run's folder keep each stage's whole call and its scripts. Plan, placement and clock tree were run again from the repository alone; cells after the clock tree:
+Each finished block's `.tcl` holds the settings its finished run used (but `mc_filt`'s `margin_hold`: 0.07 for the next version, 0.05 in the run); `calls.txt` and `used/` in a run's folder keep each stage's whole call and its scripts. Plan, placement and clock tree were run again from the repository alone; cells after the clock tree:
 
 | block | finished run | again |
 |---|---:|---:|
