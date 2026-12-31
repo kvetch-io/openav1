@@ -100,6 +100,8 @@ if top in ("lr_stream", "lr_stage_tb_top"):                       # the restorat
         params["LUMA"] = 0; params["SUB"] = int(os.environ["LR_CHROMA"] == "1")
     if os.environ.get("LR_SG") and top == "lr_stream":
         params["SG1"], params["SG0"] = (int(x) for x in os.environ["LR_SG"].split(","))
+if top == "host_ctl" and os.environ.get("HC_UNIT"):              # bits of the watchdog's unit: 16 in the chip
+    params["UNIT"] = int(os.environ["HC_UNIT"])
 if top == "cdef_row" and os.environ.get("CR_N"):                # lanes of the CDEF line filter
     params["N"] = int(os.environ["CR_N"])
 if top == "fc_top_tb_top" and os.environ.get("FC_CW"):           # log2 of the most 4x4 columns: 10 for a picture 4096 wide

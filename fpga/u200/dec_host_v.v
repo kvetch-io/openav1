@@ -121,6 +121,7 @@ module dec_host_v #(
 );
     dec_host #(.FBX(FBX), .FBY(FBY), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_URAM(FRAME_URAM), .FRAME_WIN(FRAME_WIN), .FRAME_WIN2(FRAME_WIN2), .SB128(SB128), .TE(TE), .TPE(TPE), .REF_RING(REF_RING), .HW8(HW8), .RCH2(RCH2), .PK10(PK10), .NBQ(NBQ)) u (
         .clk(clk), .aresetn(aresetn),
+        .irq(), .idle(), .dbg_read_en(1'b1),                 // the card's host asks for STATUS over PCIe, and reads the counters
         .s_axi_awaddr(s_axi_awaddr), .s_axi_awvalid(s_axi_awvalid), .s_axi_awready(s_axi_awready),
         .s_axi_wdata(s_axi_wdata), .s_axi_wstrb(s_axi_wstrb), .s_axi_wvalid(s_axi_wvalid), .s_axi_wready(s_axi_wready),
         .s_axi_bresp(s_axi_bresp), .s_axi_bvalid(s_axi_bvalid), .s_axi_bready(s_axi_bready),

@@ -71,7 +71,7 @@ open memory. For DRM:
 1. The chip's memory firewall must bind **all** our ports, writes above all. That is outside the decoder, and it makes the window here a second lock.
 2. `ARPROT` and `AWPROT` say non-secure on every port since AV1-32 (`dec_host`'s parameter `AXI_PROT`; [datasheet.md](datasheet.md), "Secure and
    non-secure accesses"). A decoder that is to work on protected memory at times needs an input or a locked register for bit 1 in place of the parameter.
-3. Read-back of adapted CDF rows through registers (0x02C bit 31) and the performance counters say something about the content; they need a switch that can be fused off, as FUTURE.md asks for pixels.
+3. Read-back of adapted CDF rows through registers (0x02C bit 31) and the performance counters say something about the content; since 2026-12-31 the pin `dbg_read_en` and READ_LOCK close them ([datasheet.md](datasheet.md), "Interrupt, idle, lock").
 
 I would make 3 a ticket of its own.
 
@@ -150,5 +150,5 @@ K60-121 has the reader's own bench (random memory timing, bus errors, resets, 37
 ## Decisions wanted
 
 1. Window and padding count as one change on top of K60-121: yes or no?
-2. The read-back switch as a ticket of its own?
+2. The read-back switch as a ticket of its own? (Built with AV1-32, 2026-12-31.)
 3. The table in DRAM: wait for the measured pause between tile rows?

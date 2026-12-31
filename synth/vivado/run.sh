@@ -26,12 +26,12 @@ generics="$generics$extra"
 mkdir -p "$out"
 # rtl in dependency order: the image's own list (fpga/u200/build.sh, the one copy; until 2026-12-27 a second one stood here, and
 # batch 33's gate stopped on a package that only the first had), without what is dec_host's, plus the two stage benches' tops
-files=$("$root/fpga/u200/build.sh" --sources | sed -n "s#^$root/rtl/\(.*\)\.sv\$#\1#p" | grep -vxE "axi_rd_guard|ref_cache|pic_flush|tile_fetch|reg_bus_src|dec_host")
+files=$("$root/fpga/u200/build.sh" --sources | sed -n "s#^$root/rtl/\(.*\)\.sv\$#\1#p" | grep -vxE "axi_rd_guard|ref_cache|pic_flush|tile_fetch|reg_bus_src|host_ctl|dec_host")
 [ "$(wc -w <<< "$files")" -gt 50 ] || { echo "no source list from fpga/u200/build.sh --sources" >&2; exit 1; }
 files="$files lf_stage_tb_top lr_stage_tb_top"
 # -t dec_host: the AXI-Lite register file + DMA engine around dec_top (its sources plus itself), e.g. for a
 # whole-decoder netlist replay of a window configuration, where only dec_host's engine can drive flush_done.
-[ "$top" = dec_host ] && files="$files axi_rd_guard ref_cache pic_flush tile_fetch reg_bus_src dec_host"
+[ "$top" = dec_host ] && files="$files axi_rd_guard ref_cache pic_flush tile_fetch reg_bus_src host_ctl dec_host"
 sources="$here/frame_mem_$fm.sv"                                   # bb: black box (default); pr: place-and-route stand-in
 mkdir -p "$out/stubs"
 for f in $files; do
