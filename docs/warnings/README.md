@@ -354,6 +354,28 @@ Lint of the image and of the defaults against batch 34's records, and of the mer
 
 With `REG_COPIES=1` (by hand) 20 more: the ports of `dec_top` that `dec_host` ties, and the fields a copy leaves out. `reg_read_prove` checks the same on the elaborated design.
 
+## Batch 40's image (u250-b40-55fb240b, 2026-12-31)
+
+146 warnings were open, all in the decoder: 145 in `mc_filt`, whose horizontal pass for scaled runs is new (K60-300), one in `ipred`. Read against the source; nine lines were added to `waivers.txt`.
+
+| what | how many | why it is no fault |
+|---|---:|---|
+| registers removed: `g_int`, `g_ph`, `g_lw`, `hg`, `ppos` | 131 | the table of positions and its counters, written and read with `HW8` = 0 only |
+| `h0_q` removed | 1 | with `HW8` = 2 it is set and cleared together with `h0_v`: one register |
+| `h1_o[0]` removed | 1 | lane 0 begins at sample 0 always |
+| `h0_k` .. `h4_k`, 5 bits to 4 | 5 | bit 4 has no reader. `k` counts pairs of groups across: 0 .. 3 for the 32 columns a scaled run may have, 0 .. 7 for 64. Rows are in `h*_r`, 7 bits |
+| `h0_g` without a driver (8-3848) | 1 | the group of a single-group read, `HW8` = 0 only. Its last reader stands under `h4_v && !h4_q`; with `HW8` = 2 every read sets both |
+| `mc_filt__GBM1` port `P`, bits 0, 1, 5, 6, 7, 9 | 6 | strip buffer x 284 in the strip's address; 284 has bits 8, 4, 3 and 2 only. Batch 36's `O232` had the same six bits |
+| `ipred__GB3` port `O701[8]` | 1 | see below |
+
+`mc_filt` was also synthesised alone with both settings. With `HW8` = 2 the same messages come, all but the port `P`; in the netlist `h4_k` has bits 0 to 3, `h0_g` to `h4_g` no register. With `HW8` = 0 the two older
+lines for `g_int` (7 bits to 5) and `g_lw` (RAM pipeline) still match, so they stay.
+
+**Not traced:** the two border nets, which Vivado names itself. `P` goes by its pattern of bits. `O701[8]` fits the smooth weights (9 bits, at most 255) but nothing shows it is that net; `ipred.sv` is the one of
+batch 39, whose image is bit-exact on the card without this message. Both waivers hold for these names only.
+
+Four lines for code or nets that are gone were removed (`pdr_ls`, `h*_k` 5 bits to 3, `vwin` 64 bits to 16, `mc_filt__GBM0` `O232`).
+
 ## Batch 37's image (u250-b37-df569ef, 2026-12-29)
 
 519 warnings were open in the decoder, none in the shell and AMD's IP. Each kind was read against the source; ten lines were added to `waivers.txt`, one of the old ones takes a new width.
