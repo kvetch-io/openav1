@@ -765,6 +765,10 @@ module mc_filt
                 for (int j = 0; j < 4; j++) if (v2_v && v2_gv[j] && !tap_ok(vtap[j][l][t], j < WPN, t, t == 7)) $fatal(1, "mc_filt: vertical tap %0d of lane set %0d is %0d, out of its range", t, j, vtap[j][l][t]);
             end
             if (start && alive == 3'd4 && !done) $fatal(1, "mc_filt: a fifth run started while four are alive");
+            // the patch, and with HW8 = 2 the position's six integer bits (p_wx) and the 22 samples of a read (wsmp), hold no more; 7.11.3.3 allows a reference of twice to 1/16 the size
+            if (start && !warp && ((x_step != 12'd1024) || (y_step != 12'd1024))
+                && ((w > 7'd32) || (h > 7'd32) || (x_step > 12'd2048) || (y_step > 12'd2048) || (x_step < 12'd64) || (y_step < 12'd64)))
+                $fatal(1, "mc_filt: a scaled run of %0d x %0d with steps %0d, %0d", w, h, x_step, y_step);
             if (start && (trim != 2'b00) && (warp || (x_step != 12'd1024) || (y_step != 12'd1024))) $fatal(1, "mc_filt: a trimmed run that is warp or scaled");
             if (start && ((trim[0] && (x_frac0[9:6] != 4'd0)) || (trim[1] && (y_frac0[9:6] != 4'd0)))) $fatal(1, "mc_filt: trimmed in a direction whose phase is not 0");
 `endif

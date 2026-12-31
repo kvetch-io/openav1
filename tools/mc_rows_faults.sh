@@ -40,4 +40,15 @@ for n in "${names[@]}"; do
   elif [ $rc != 0 ] && why=$(grep -oE "AssertionError: (run |[0-9]+ runs ).*" "$o/$n.log" | head -n 1) && [ -n "$why" ]; then seen=$((seen + 1)); echo "$n: seen, ${why:16:150}"
   else echo "mc_rows_faults.sh: '$n' was not seen (rc $rc), see $o/$n.log"; bad=1; fi
 done
+# runs that mc_filt cannot hold, one value past its limit in each (rtl unchanged): its check at the start must stop them; a run at the limits starts
+if [ -z "${MR_FAULTS:-}" ] || [[ " $MR_FAULTS " == *" limits "* ]]; then
+  for r in 32,32,2048,2048 32,32,64,64 64,32,2048,1024 32,64,1024,2048 32,32,2049,1024 32,32,1024,2049 32,32,63,1024 32,32,1024,63; do
+    MB_RUN=$r TS_BUILD_TAG=${MR_TAG:-mcr}limits python tb/runner.py mc_filt test_mc_bad_run > "$o/limits-$r.log" 2>&1; rc=$?
+    IFS=, read -r w h xs ys <<< "$r"; msg="mc_filt: a scaled run of $w x $h with steps $xs, $ys"
+    case $r in
+      32,32,2048,2048|32,32,64,64) [ $rc = 0 ] && ! grep -q "a scaled run of" "$o/limits-$r.log" || { echo "mc_rows_faults.sh: a run at the limits, $r, was refused, see $o/limits-$r.log"; bad=1; } ;;
+      *) if [ $rc != 0 ] && grep -qF "$msg" "$o/limits-$r.log"; then seen=$((seen + 1)); echo "run $r: stopped"; else echo "mc_rows_faults.sh: run $r was not stopped (rc $rc), see $o/limits-$r.log"; bad=1; fi ;;
+    esac
+  done
+fi
 [ $bad = 0 ] && echo "OK: {'faults_seen': $seen}"; exit $bad

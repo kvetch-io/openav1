@@ -42,7 +42,8 @@ Whole 3840x2160 pictures, **measured** in the decoder simulation, M clocks from 
 - **Clock:** no loss that can be told from the mapping's scatter: 2.009 / 2.083 -> 2.086 / 2.061 ns needed with the wire model, before layout. The longest path is the compound blend before and after; the registers behind the new
   selection of samples need 1.41 ns at most.
 - **Unscaled prediction** has the same clocks: `mc_filt`'s outputs are equal clock by clock (`MC_TRACE=1 MC_SCALED=0`).
-- **Tests:** `tools/mc_rows_faults.sh` plants 22 mistakes now, seven of them across. A scaled run now puts a quarter of the entries into the output FIFO, so both benches send an unscaled run ahead of it; without that no output row was ever
+- **Tests:** `tools/mc_rows_faults.sh` plants 22 mistakes now, seven of them across. `mc_filt` stops the simulation at a scaled run over 32x32 or with a step outside 64 .. 2048; the
+  script starts six such runs, one limit passed in each. A scaled run now puts a quarter of the entries into the output FIFO, so both benches send an unscaled run ahead of it; without that no output row was ever
   held up in a clock without a read.
 
 ## Changes A and B, as built
