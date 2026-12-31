@@ -9,8 +9,11 @@ logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corne
 
 **State, 2026-12-31.** Finished at 3.03 ns: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, `mc_filt`, and `mf_project`, the small one the chain was proven on. `itx2d` has the least to spare: +0.109 ns.
 
-`mc_filt` was laid out twice: on 2026-12-30 the version before K60-300 (402 MHz inside), on 2026-12-31 the one of batch 39, which reads each strip row once (426 MHz inside). The figures below are of the second. Its hold inside the block has only +0.005 ns to spare: planned with 0.050 on estimated wires, this is what
-the extracted ones leave. More would cost another mending of 1.5 hours; it was not done.
+`mc_filt` was laid out twice: on 2026-12-30 the version before K60-300 (402 MHz inside), on 2026-12-31 the version of batch 39 (426 MHz inside); **batch 40 changes it** (a new horizontal pass and a faster vertical one for scaled runs). The figures below are of the version of batch 39. Its hold inside the block has only +0.005 ns to
+spare: planned with 0.050 on estimated wires, this is what the extracted ones leave.
+
+**For the version of batch 40**, in one round if the outline holds: the outline, the memories in a column left and right (17 RAMs, the same in batch 40, and 16 ROMs, to be checked), pins on every edge without a memory and the times at the pins stay as they are in `synth/chip/lay/mc_filt.tcl`; hold is planned there with 0.070 instead of 0.050 on estimated wires (not tried yet). To be measured anew on its netlist: what is behind
+`h_buf_busy` and `h_seq`. Marks of KLayout are mended from its report, nothing to carry over: 17 marks needed 4 corners and 3 diodes this time, and one round.
 
 **None of this is a figure for the whole decoder.** Each block stands alone, with assumed times at its pins (table below). The long wires between blocks are not in it; docs/chip-floorplan.md estimates those.
 
@@ -40,7 +43,7 @@ Setup and hold from extracted wires (OpenRCX) and the real clock tree. "Inside" 
 |---|---|---|---:|---:|---:|---:|---:|---:|---|
 | **`itx2d`** | 793 x 1,187 | 0.396, 0.109 | 48.2 % | 8.06 | **+0.109** | +0.033 | 2.921 / 342 | 0, 0, 0 | yes |
 | `ipred` | 793 x 799 | 0.205, 0.015 | 33.6 % | 3.25 | +0.392 | +0.047 | 2.638 / 379 | 0, 0, 0 | yes |
-| `mc_filt` | 832 x 2,087 | 0.325, 0.674 | 31.1 % | 5.62 | +0.240 | +0.005 | 2.350 / 426 | 0, 0, 0 | yes |
+| `mc_filt`, version of batch 39; batch 40 changes it | 832 x 2,087 | 0.325, 0.674 | 31.1 % | 5.62 | +0.240 | +0.005 | 2.350 / 426 | 0, 0, 0 | yes |
 | `sr_stream` | 316 x 764 | 0.042, 0.099 | 30.6 % | 0.65 | +0.970 | +0.030 | 1.689 / 592 | 0, 0, 0 | yes |
 | `cdef_dir` | 532 x 532 | 0.147, none | 53.0 % | 1.63 | +0.157 | +0.024 | 2.408 / 415 | 0, 0, 0 | yes |
 | `msac` | 219 x 218 | 0.024, none | 52.2 % | 0.19 | +0.591 | +0.063 | 1.977 / 506 | 0, 0, 0 | yes |
@@ -218,7 +221,7 @@ Hold is met inside those blocks; between blocks it is shown at the top.
 **Rule for the top.** A signal that goes from a block's pin into a memory reaches the memory no earlier than 0.18 ns after the clock's edge: 0.10 ns of skew, 0.05 ns of hold time of the memory, 0.03 ns of margin (the margin every block is repaired with). What the pin and
 the wire do not bring, small buffers at the top do, where the distance is known; none go into the blocks for it. For a register instead of a memory: skew, the register's own hold time and the same margin.
 
-`mc_filt`'s five pins are the only ones of the finished blocks whose hold counts on what is behind them; the figures behind the pins are of 2399be2d's netlist. Until 2026-12-31 this table said 0.058 behind `h_buf_busy`: that is bit 0's, bit 1 has 0.027.
+`mc_filt`'s five pins are the only ones of the finished blocks whose hold counts on what is behind them; what is behind them was read on e73c0fad and 197b5aae and is no less on batch 39's netlist, eb990c1c (0.0271 and 0.0935 ns). Until 2026-12-31 this table said 0.058 behind `h_buf_busy`: that is bit 0's, bit 1 has 0.027.
 It also counted from the estimated arrival, which made every output look too early, the engine's by 0.085 ns.
 `mc_filt`'s `out_pix4_b` (40 pins) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires. Batches 38 (197b5aae) and 39 (eb990c1c) give the same list: the same outputs short into memories, none new.
 
@@ -338,7 +341,7 @@ Four of the ten marks are one via of the power grid (`via4_5_560_40`): a strap o
 |---|---|---|
 | `itx2d` | 7b2b6d4 | casts written out (22e4ae45); the netlist before and after them is byte for byte the same (K60-293) |
 | `ipred` | 162cacac | checks for simulation only (2504e58f) |
-| `mc_filt` | 2399be2d, batch 39 with K60-300 | nothing |
+| `mc_filt` | 2399be2d, version of batch 39 with K60-300; batch 40 changes it | nothing up to eb990c1c |
 | `sr_stream` | 162cacac | nothing |
 | `blk_syntax`, `cdef_dir`, `msac` | 928c6df | nothing |
 
@@ -349,7 +352,7 @@ Each finished block's `.tcl` holds the settings its finished run used; `calls.tx
 | block | finished run | again |
 |---|---:|---:|
 | `itx2d` | 263,367 | 263,367 |
-| `mc_filt` | 214,709 | under way |
+| `mc_filt` | 214,709 | not run: batch 40 changes the block |
 | `ipred` | 143,739 | 143,739 |
 | `cdef_dir` | 109,390 | 109,390 |
 | `blk_syntax` | 79,201 | 79,201 |
