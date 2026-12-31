@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Test patterns for a mapped netlist with scan chains, and the share of stuck-at faults they find (docs/chip-test.md, K60-305).
 
-  scan_atpg.py <netlist.v> <top> <cells.lib> <work dir> [--captures K] [--threads N] [--replay] [--sample N] [--conflicts N] [--seed N]
+  scan_atpg.py <netlist.v> <top> <cells.lib> <work dir> [--captures K] [--threads N] [--replay] [--sample N] [--conflicts N] [--seed N] [--share N]
 
 The netlist is one of tools/chip_scan.py, before or after layout. Faults: every pin of every cell stuck at 0 and at 1, none merged. Those on the clock, on
 scan_en and on nets that only join the chain are counted apart ("chain"): they stop the shifting or the capture. --replay runs the patterns through the
-chain of the same netlist in Icarus, every bit compared; --sample N then plants N found faults, N of the chain's and N / 15 untestable ones there (each of these
+chain of the same netlist in Icarus, every bit compared; --share N: only N faults, drawn at random, stand for all (the figure is then an estimate). --sample N plants N found faults, N of the chain's and N / 15 untestable ones there (each of these
 runs through all patterns): the first two kinds must show, the last must not. The ports count as reachable: in the decoder they are the neighbours' flip-flops or logic between.
 Memories (csram_*, crom_*): "wall": what they give is unknown and what they take is not seen, as with nothing around them; "reach": both can be set and seen,
 as with a register or a way round at every pin. --replay is for blocks without memories.
@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("netlist"); ap.add_argument("top"); ap.add_argument("lib"); ap.add_argument("work")
-for o, d in (("captures", 1), ("threads", 2), ("sample", 0), ("conflicts", 200000), ("seed", 1), ("dump", 0)): ap.add_argument("--" + o, type=int, default=d)
+for o, d in (("captures", 1), ("threads", 2), ("sample", 0), ("conflicts", 200000), ("seed", 1), ("dump", 0), ("share", 0)): ap.add_argument("--" + o, type=int, default=d)
 ap.add_argument("--memories", choices=("wall", "reach"), default="wall"); ap.add_argument("--replay", action="store_true"); a = ap.parse_args(); os.makedirs(a.work, exist_ok=True); here = os.path.dirname(os.path.abspath(__file__))
 
 # the library: pins, functions
@@ -130,6 +130,7 @@ for i in ffs:
     if gate_of[i]: d = new(f"G 3 {en[gate_of[i]]} {d} {state[i]} d8", i + "/next")       # E ? D : Q
     tail.append(f"N {state[i]} {d}")
 tail += [f"N {n} {n}" for n in walls]; pn = sorted({node[net(b)] for b in (po if a.memories == "reach" else po[:len(po) - len(mem_in)])}); tail += [f"O {n}" for n in pn]
+if a.share: faults = random.Random(a.seed).sample(faults, min(a.share, len(faults)))      # the same ones for the same netlist and seed
 open(f"{a.work}/model", "w").write("\n".join(out + tail + [f"F {n} {p} {v} {x.replace(' ', '')}" for n, p, v, x in faults]) + "\n")
 multi = sum(">" in x for *_, x in faults)
 print(f"netlist: {len(inst)} cells, {len(mem_out)} bits out of memories and {len(mem_in)} into them ({a.memories}), {len(ffs)} flip-flops ({len(scan)} in the chain), {len(gates)} clock gates, {clkinv} inverters in clock paths; faults: {len(faults)} on the logic ({multi} of them on inputs of cells with two outputs, counted for each output), {chain} on clock, scan_en and chain", flush=True)
