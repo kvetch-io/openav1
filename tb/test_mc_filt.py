@@ -4,7 +4,7 @@ compound blend of predict_inter (7.11.3.1 AVERAGE / DISTANCE).
 Random reference pictures, unit positions that cross every picture edge (the testbench does ref_fetch's job: it
 writes the clamped patch), all interpolation filters and phases, unit sizes 2 .. 64 (chroma of a 4xN luma block
 predicts 2-wide units), 8 / 10-bit, single predictions and compound AVERAGE / DISTANCE blends with every
-Quant_Dist weight pair; scaled references (steps 64 .. 2048, units <= 32 x 32 when downscaling) on a share
+Quant_Dist weight pair; scaled references (steps 64 .. 2048, units <= 32 x 32) on a share
 MC_SCALED (default 0.4) of the units. Env: MC_ITERS (default 200), MC_SEED.
 
 HW8=2 (the build parameter, tb/runner.py): the patch port takes up to eight words a cycle; the writers here then
@@ -345,14 +345,13 @@ async def mc_filt_vs_model(dut):
         use_warp = rng.random() < warp_share
         if use_warp:
             w, h = warp_size(rng)
-        # scaled references (7.11.3.3): steps 64 .. 2048 per axis (1/16x .. 2x), units <= 32 x 32 when a step > 1024
+        # scaled references (7.11.3.3): steps 64 .. 2048 per axis (1/16x .. 2x), units <= 32 x 32
         if not use_warp and rng.random() < scaled_share:
             pick = lambda: rng.choice([1024, rng.randint(64, 2048), rng.randint(512, 2048), 2048, 64])  # noqa: E731
             xs, ys = pick(), pick()
             if xs == 1024 and ys == 1024:
                 ys = 1536
-            if xs > 1024 or ys > 1024:
-                w, h = min(w, 32), min(h, 32)
+            w, h = min(w, 32), min(h, 32)                      # recon_top's strips of a scaled reference; mc_filt stops at larger ones
         else:
             xs, ys = 1024, 1024
         kind = rng.choice(["single", "single", "avg", "dist", "pair"])
@@ -590,8 +589,7 @@ async def mc_filt_overlap(dut):
             xs, ys = pick(), pick()
             if xs == 1024 and ys == 1024:
                 ys = 1536
-            if xs > 1024 or ys > 1024:
-                w, h = min(w, 32), min(h, 32)
+            w, h = min(w, 32), min(h, 32)                      # recon_top's strips of a scaled reference; mc_filt stops at larger ones
         else:
             xs, ys = 1024, 1024
         kind = rng.choice(["single", "single", "avg", "dist", "pair"])

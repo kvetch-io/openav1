@@ -83,8 +83,7 @@ def make_unit(rng, pic, W, H, bd, warp_share, scaled_share):
         xs, ys = pick(), pick()
         if xs == 1024 and ys == 1024:
             ys = 1536
-        if xs > 1024 or ys > 1024:
-            w, h = min(w, 32), min(h, 32)
+        w, h = min(w, 32), min(h, 32)                      # recon_top's strips of a scaled reference; mc_filt stops at larger ones
     kind = rng.choice(["single", "single", "avg", "dist"])
     compound = kind != "single"
     r0 = 3 + (2 if bd == 12 else 0)
