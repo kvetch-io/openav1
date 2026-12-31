@@ -46,7 +46,7 @@
 // the multiply, then + stride whenever the clamped source row advances), so a row is its slot bookkeeping plus one
 // cycle per burst.
 //
-// Eight words a cycle (HW8 = 1; 2026-12-01, K60-153). The writer was the pace of inter prediction on a 4K clip (a
+// Eight words a cycle (HW8 = 2; 2026-12-01, K60-153). The writer was the pace of inter prediction on a 4K clip (a
 // 64-wide row is 18 words: five clocks at four words). With HW8 it delivers eight words a clock (words w4 .. w4 +
 // patch_n, w4 a multiple of 8): a row of a unit 16, 32, 64 wide takes 1, 2, 3 clocks. The 32 lanes are not 32 selects
 // from the line buffer: lane L of a row (0 .. 71) is sample lead + clamp(L - nl, 0, nsamp - 1) of it, nl being the
@@ -71,7 +71,7 @@ module ref_fetch
   import px_pkg::*;
 #(
     parameter int RING = 16,                              // line buffers = rows in flight ahead of the writer
-    parameter int HW8 = 0,                                // 1: the writer delivers eight patch words a cycle (K60-153); 0: four
+    parameter int HW8 = 0,                                // 2: the writer delivers eight patch words a cycle (K60-153); 0: four
     parameter int PK10 = 0                                // 1: reads packed 10-bit pictures too (req_pk10, K60-164); 0: req_pk10 is ignored
 ) (
     input  logic          clk,

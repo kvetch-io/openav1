@@ -164,6 +164,96 @@ motion-field projection, which runs before the frame starts; `_pf` and `_sr`: wi
 the second reference port at work). They found BUG-103: `p_valid` in
 `rtl/recon_top.sv`, "a run of samples is on its way through the residual add", had no reset, and could spoil the first picture after a reset.
 
+## Register map
+
+One AXI4-Lite port, 32-bit words, addresses of 12 bits. Every access is answered with OKAY. A word that is not listed reads 0 and a write to it does nothing.
+Base addresses are 40 bits: the low word at the address given, bits 39:32 in the word behind it. The fields bit by bit are in the header of `rtl/dec_host.sv`,
+names and layouts for a driver in `tb/host_regs.py`. "Parts": in the chip's build these registers live in the decoder's parts and read 0 (CFG bit 23).
+
+| Address | Name | Access | |
+|---|---|---|---|
+| `0x000` | ID | R | `0xA71D0001` |
+| `0x004` | CFG | R | the build: engines, columns, picture size as powers of two, options |
+| `0x008` | CTRL | RW | bit 0 soft reset; [21:16] tile columns; [26:24] lane of the CDF read-back |
+| `0x00C` | START | W | bit 0 tile row, 1 frame, 6 load, 7 CDF save |
+| `0x010` | STATUS | R | tile and frame busy and done, error, reads owed |
+| `0x014`, `0x018` | PERF_SYN, PERF_REC | R, **lockable** | clocks lost in the syntax engines and in reconstruction |
+| `0x02C` | DEF_ADDR | W | sends DEF_DATA as a CDF row; bit 31: reads the row back (**lockable**) |
+| `0x038` | TILE_ENG | RW, parts | lanes of the tile row |
+| `0x040` .. `0x05C` | DEF_DATA | RW, reads **lockable** | a CDF row |
+| `0x060` .. `0x06C` or `0x300` .. `0x31C` | columns | RW, parts | a lane's first and last column (one or two columns an engine) |
+| `0x080`, `0x0C0`, `0x100`, `0x140`, `0x200` .. `0x2FC` | HDR, RH, LH, CH, IH | RW, parts | the frame header |
+| `0x180` | DMA_CFG | RW | sample format, planes, flush on |
+| `0x188`, `0x18C` | DMA_STATUS, DMA_BEATS | R | the picture's writes |
+| `0x190` + 0x10 p | planes | RW | base, stride (+8) of plane p |
+| `0x1C0` .. `0x1D8` | FS_CFG, FS_MV, FS_SEG | RW | where the motion vectors and segment ids go |
+| `0x1DC` | FS_STATUS | R | state writes, loads and save |
+| `0x1E0`, `0x1E4` | PERF_SEL, PERF_VAL | RW; R, **lockable** | one of the counters |
+| `0x1E8` | ERR | R | the frame's errors, a bit a cause |
+| `0x340` | LANE_ORDER | RW, parts | lanes from left to right |
+| `0x400` + 0x40 s | reference table | W | base, stride, size and scale of slot s |
+| `0x600`, `0x604` | REF_SLOT, REF_CFG | RW, parts | slots of the seven references, their format |
+| `0x700` .. `0x720` | LD_CFG, LD_SEG, LD_CDF, SV_CDF, SV_ENG | RW | frame-state loads and the CDF save |
+| `0x724` .. `0x72C`, `0x740` + 0x20 s | MF_NSRC, MF_DST, sources | RW; sources W | motion-field projection |
+| `0x800` + 0x10 l | tiles | W | address and length of lane l's tile |
+| `0x880` .. `0x888` | TILE_WIN | RW, has a lock | the window the tile bytes must lie in |
+| `0x8C0` | IRQ_STATUS | R, write 1 to clear | next section |
+| `0x8C4` | IRQ_MASK | RW | |
+| `0x8C8` | WATCHDOG | RW | [15:0] units of 65,536 clocks, 0 = off |
+| `0x8CC` | READ_LOCK | RW | bit 0 locks until `aresetn`; bit 1 R: the lockable registers can be read now |
+| `0x8D0` | VERSION | R | {major, minor}, now 1.0. A driver refuses a major number it does not know. 0: a build before 2026-12-31 |
+| `0x8D4` | FEAT_SIZE | R | {largest height, largest width} |
+| `0x8D8` | FEAT | R | [3:0] engines, [7:4] columns an engine, [8] 8 bits, [9] 10 bits, [10] 12 bits, [11] 4:2:2 or 4:4:4, [12] 4:2:0, [13] monochrome, [14] film grain applied, [15] output scaling, [16] packed 10-bit references, [20] superblocks of 128, [31:24] KB of cache a reference port |
+
+## Interrupt, idle, lock
+
+Three pins beside the buses (`rtl/host_ctl.sv`; 718 um2 or 900 NAND2 on Nangate45, 67 flip-flops). They and their registers run on the clock that never stops. A soft reset changes none of the registers; `aresetn` clears them.
+
+**`irq`** is a level from a register: up while a bit stands in IRQ_STATUS that is 1 in IRQ_MASK. After `aresetn` the mask is 0.
+
+| Bit | Cause |
+|---|---|
+| 0 | a tile row is decoded, or its START was refused |
+| 1 | the frame is through the filters, or its START was refused |
+| 2 | all of the frame is in DRAM (picture, motion vectors, segment ids): the next frame may start |
+| 3 | the load is done |
+| 4 | the CDF save is over, or was refused |
+| 5 | ERR got a cause, also one that already stood |
+| 6 | watchdog |
+| 7 | `idle` has risen |
+
+IRQ_STATUS collects with the mask at 0 as well. A cause that comes in the clock of its clear stays. For the driver:
+
+1. Read IRQ_STATUS, write the same value back, **then** read STATUS, ERR and the rest. In the other order an event between the two is lost.
+2. The write is answered before it has arrived. Any read behind it waits for it; only then has `irq` fallen.
+
+**Watchdog.** It counts the clocks in which work is there and no part of it ends. A part is a tile row, a row or strip out of the filters or in DRAM, a load or a save. At the limit bit 6 comes, and
+again after each such time. It only reports: the host gives the frame up with the soft reset. The time in which the host leaves an open frame without its next tile row
+counts too. One unit is 0.2 ms at 330 MHz; the limit must be longer than the slowest row and than the memory can be blocked.
+
+**`idle`** comes from a register: nothing runs, no address, data or answer is under way on any port, and no register access is waiting. A soft reset that still waits for the memory's
+answers keeps it down. **It may be trusted only while the host has no register access under way and starts none**: it falls one clock after an access has arrived.
+Then `clk` may be stopped, or the power taken away. After power-down everything is lost, and `aresetn` comes first. `idle` is 0 during `aresetn`.
+
+**`dbg_read_en`** opens the registers through which data of the stream, or counts made from it, can be read. At 0 they read 0, so a pin that is forgotten is the safe side. READ_LOCK bit 0
+closes them as well, until `aresetn`. The pin must stand still while the decoder works. What leaves the block otherwise:
+
+| Way out | With the pin at 0 |
+|---|---|
+| DEF_DATA after a read-back (DEF_ADDR bit 31): the adapted CDF rows | closed: no row is read, DEF_DATA reads 0 |
+| PERF_SYN, PERF_REC, PERF_VAL (state, motion compensation and pace counters): clocks that depend on the content | closed |
+| STATUS, ERR, DMA_STATUS, FS_STATUS, IRQ_STATUS, `irq`, `idle`: how long a frame takes and whether the stream is damaged | **open**, the driver needs them |
+| DMA_BEATS: depends on the picture's size and format alone | open |
+| header, addresses, sizes: what the host wrote itself | open |
+| the bus: picture, motion vectors, segment ids, CDF rows (START bit 7), **to any address the host names** | **open**: the memory's protection must cover all ports, the writes above all (AV1-33) |
+| scan chains and memory test of the chip (K60-305) | not in the RTL; the chip must close them after the factory |
+
+On the FPGA card the pin is tied to 1, and `irq` and `idle` are not connected.
+
+Suites: `host_ctl_unit` (against a model, clears in the clock of a cause), `dec_host_irq` (a host that reads a status register again only after an interrupt; refused starts, watchdog, lock,
+VERSION and FEAT), `dec_host_irq_pin` (the pin at 0). With a planted fault each: `host_ctl_unit_lost`, `dec_host_irq_lost`, `dec_host_irq_refused`, `dec_host_lock_lost`, `dec_host_idle_lost`.
+`idle` is compared with the ports and the parts' busy signals in every clock of every `dec_host` simulation.
+
 ## Host values with a limit
 
 The registers are described in the header of `rtl/dec_host.sv`. Three values of the host's pick an entry of a memory or of a register array that has fewer entries

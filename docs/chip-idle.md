@@ -159,7 +159,7 @@ What must keep its clock (15.4 mW of registers and tree, 2.6 of memory reads):
 | AXI read guards and the multiplexer in front of them | bursts in flight must be taken, also after an abort |
 | `pic_flush` and the picture ring | they write the last rows out after the decoder has finished the frame; until the last B answer has come |
 | the frame-state writer's DMA (`fss`, `fs_active`) | the same |
-| pace, bandwidth and performance counters | they measure time (a watchdog would belong here too; `rtl/` has none). Those that live in `dec_top` need the free clock beside the gated one; `perf_val`, the read register, too |
+| pace, bandwidth and performance counters | they measure time (the watchdog, `rtl/host_ctl.sv`, is outside `dec_top` for the same reason). Those that live in `dec_top` need the free clock beside the gated one; `perf_val`, the read register, too |
 | `flushed_cnt`, `fb2_free` in `dec_top` | they count what the flush reports |
 
 `dec_host` with its fetchers is then 18 mW. A gate of its own could take perhaps half. It is not a first step.
@@ -289,7 +289,7 @@ The cases:
 | a refused stream (bit depth), a frame started too early | no start is sent (`reg_bus_src`). The status comes from `refused` and `err`, outside. The frame before goes on | write; the frame before by its own reasons |
 | a tile outside a frame | ERR bit 2 is raised by `win_unsup` in `dec_top`, the tile must still run to its end | tile |
 | a damaged stream | the tile ends, zeros are decoded; or, with a tile missing, the frame never ends: open until the soft reset, as now | frame |
-| an error interrupt | **there is none**: `rtl/` has no interrupt output, the host polls. The causes in `dec_top` are levels that stand still when it stops, or pulses that can only come while it works; `dec_host` collects them on the free clock | - |
+| the interrupt (since 2026-12-31) | `rtl/host_ctl.sv` and its causes are outside `dec_top` and run on; the pin rises with the gate shut ([datasheet.md](datasheet.md), "Interrupt, idle, lock"). The causes in `dec_top` are levels that stand still when it stops, or pulses that can only come while it works; `dec_host` collects them on the free clock | - |
 | CDF save, frame-state and motion-vector writes that end after the last row | `fs_busy` has no gap (AV1-22): it falls one clock after the last `fs_done` | state |
 | the last picture rows | `dma_pend` falls with the last B answer; `flushed_cnt` and `fb2_free` follow | flush, the hold (2 clocks) |
 | the flush is off (DMA_CFG bit 8 = 0) | released rows stay queued, `dma_pend` stays up: never shut. No such host exists, and the next frame would be refused as well | flush |

@@ -191,6 +191,10 @@ ERR_NAMES = {0: "a Golomb length past the specification's limit", 1: "an intra b
              11: "a read of tile bytes failed on the bus",
              12: "a tile needed more bytes than it has: a damaged stream or a wrong length",
              13: "the frame was started before the one before it had left the decoder"}
+# interrupt, watchdog, lock, and what the build is (rtl/host_ctl.sv, docs/datasheet.md "Interrupt, idle, lock"); all read 0 in images before batch 39
+R_IRQ_STATUS, R_IRQ_MASK, R_WATCHDOG, R_READ_LOCK, R_VERSION, R_FEAT_SIZE, R_FEAT = 0x8C0, 0x8C4, 0x8C8, 0x8CC, 0x8D0, 0x8D4, 0x8D8
+IRQ_TILE, IRQ_FRAME, IRQ_LEFT, IRQ_LOAD, IRQ_SAVE, IRQ_ERR, IRQ_WATCHDOG, IRQ_IDLE = (1 << i for i in range(8))
+VERSION_MAJOR = 1                          # this driver's: an image with another one is refused
 R_PERF_SEL, R_PERF_VAL = 0x1E0, 0x1E4                        # reconstruction's per-state cycle counters, one at a time
 # the states, in the order of rtl/recon_top.sv's enums (tools/check_perf_names.py holds the two together)
 RECON_RS = ("R_IDLE R_SETUP R_PAL R_PAL_LAST R_EDGE R_IP_START R_IP_W R_CFL_L R_CFL_D R_CFL_D2 R_CFL_START R_CFL_W R_RESID R_DQ "
@@ -812,6 +816,21 @@ class HostError(Exception):
     pass
 
 
+def features(version, size, feat, geom):
+    """What VERSION, FEAT_SIZE and FEAT say, checked against the geometry CFG gave; {} for an image without them (they read 0)."""
+    if not version:
+        return {}
+    if version >> 16 != VERSION_MAJOR:
+        raise HostError(f"VERSION reads 0x{version:08x}: this driver is for major version {VERSION_MAJOR}")
+    f = dict(version=(version >> 16, version & 0xFFFF), max_width=size & 0xFFFF, max_height=size >> 16, depths=[b for i, b in enumerate((8, 10, 12)) if feat >> 8 + i & 1],
+             formats=[n for i, n in ((11, "4:2:2/4:4:4"), (12, "4:2:0"), (13, "mono")) if feat >> i & 1], film_grain=bool(feat >> 14 & 1), cache_kb=feat >> 24)
+    says = (f["max_width"], f["max_height"], feat & 15, feat >> 4 & 15, bool(feat >> 16 & 1), bool(feat >> 20 & 1))
+    cfg = (1 << geom["fbx"], 1 << geom["fby"], geom["te"], geom["tpe"], geom["pk10"], geom["sb128"])
+    if says != cfg:
+        raise HostError(f"FEAT says {says}, CFG {cfg} (width, height, engines, columns an engine, packed references, 128 superblocks)")
+    return f
+
+
 class HostDecoder:
     """Drives one register file (regs.rd(addr) / regs.wr(addr, value), each one 32-bit bus transfer) through a
     frame the way tb/test_dec_host_inter.py does in simulation. Synchronous: meant for software on the PS."""
@@ -958,6 +977,7 @@ class HostDecoder:
         self.geom = dict(fbx=cfg >> 16 & 0x7F, fby=cfg >> 8 & 0xFF, lanes=cfg >> 4 & 0xF, uram=cfg & 1, sb128=bool(cfg >> 1 & 1),
                          te=max(1, cfg >> 24 & 0xF), tpe=(cfg >> 28 & 7) + 1, pk10=bool(cfg & CFG_PK10))
         self.write_only = bool(cfg & CFG_WRITE_ONLY)
+        self.geom.update(features(self.rd(R_VERSION), self.rd(R_FEAT_SIZE), self.rd(R_FEAT), self.geom))
         self.wr(R_DMA_PLANE + 12, 0x00080008)        # a register for the picture's size until 2026-12-30; it reads 0 since, and the size is the header's
         if self.rd(R_DMA_PLANE + 12):
             raise HostError("this image takes the picture's size through a register of its own (SIZE, batch 37 and older); drive it with the host software of its own commit")

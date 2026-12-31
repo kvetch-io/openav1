@@ -30,7 +30,7 @@ module dec_top
     parameter int TE = 1,                     // tile engines: the tile columns of a tile row decoded at once (rtl/tile_engines.sv)
     parameter int TPE = 1,                   // tile columns an engine takes in turn, 1 or 2 (tile_engines TPE, K60-179): TE x TPE lanes
     parameter int REF_RING = 16,             // ref_fetch line buffers (recon_top REF_RING; the U200 build's U200_REF_RING)
-    parameter int HW8 = 0,                   // 0: reference patches four words a cycle; 1, 2: eight (recon_top HW8: 1 filters eight too, 2 four groups)
+    parameter int HW8 = 0,                   // 0: reference patches four words a cycle; 2: eight (recon_top HW8)
     parameter int PK10 = 0,                  // 1: the reference fetches read packed 10-bit pictures too (recon_top PK10, docs/packed-ref.md, K60-164)
     parameter int RCH2 = 0,                  // 1: the chroma lane's reference fetch on its own read channel m_rf2_axi_* (recon_top RCH2, K60-162)
     parameter int CQ_DEPTH = 16384,          // per tile engine: entries of the coefficient store (coef_rd, K60-201)

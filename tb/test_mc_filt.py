@@ -7,7 +7,7 @@ predicts 2-wide units), 8 / 10-bit, single predictions and compound AVERAGE / DI
 Quant_Dist weight pair; scaled references (steps 64 .. 2048, units <= 32 x 32 when downscaling) on a share
 MC_SCALED (default 0.4) of the units. Env: MC_ITERS (default 200), MC_SEED.
 
-HW8=1 (the build parameter, tb/runner.py): the patch port takes up to eight words a cycle; the writers here then
+HW8=2 (the build parameter, tb/runner.py): the patch port takes up to eight words a cycle; the writers here then
 deliver octets, quads from a word that is a multiple of 4 and single words, and the chased writer whole octets.
 MC_TRACE=1: a digest of the output ports clock by clock in each test's last line (tb/port_trace.py; with MC_SCALED=0 no run is scaled); MC_TRACE=valid: of the
 outputs under their valid only.
@@ -26,7 +26,7 @@ import av1_tables as T
 from port_trace import PortTrace
 
 SIZES = [2, 4, 8, 16, 32, 64]
-NWC = 8 if os.environ.get("HW8", "0") in ("1", "2") else 4        # patch words a cycle (mc_filt HW8)
+NWC = 8 if os.environ.get("HW8", "0") == "2" else 4        # patch words a cycle (mc_filt HW8)
 OUT_PORTS = ["busy", "h_ready", "done", "done_tag", "v_active", "perf_flags", "h_chase", "h_seq", "h_buf_busy",
              "out_valid", "out_tag", "out_x", "out_y", "out_pix4", "out_mask", "out_pair", "out_valid_b", "out_pix4_b", "out_wide", "out_n", "out_pix16"]
 

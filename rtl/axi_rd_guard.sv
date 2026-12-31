@@ -11,6 +11,7 @@ module axi_rd_guard #(
     input  logic        clk,
     input  logic        aresetn,
     input  logic        quit,                  // the engines are in reset from the next clock on
+    output logic        live,                  // an address is on offer or a burst is not answered to its end
     output logic        drain,                 // after a reset, until nothing is owed: the engines are cut off
     // the engines
     input  logic [39:0] e_araddr,
@@ -38,6 +39,7 @@ module axi_rd_guard #(
     assign e_arready = m_arready && !drain;
     assign e_rvalid  = m_rvalid && !drain;
     assign m_rready  = e_rready || drain;
+    assign live      = m_arvalid || owed != '0;
     always_ff @(posedge clk) begin
         if (!aresetn) begin drain <= 1'b1; held <= 1'b0; owed <= '0; h_addr <= '0; h_len <= '0; end
         else begin

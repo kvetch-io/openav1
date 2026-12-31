@@ -69,7 +69,7 @@ DRM "if we want to be a serious chip"; Fabien (NVIDIA) asked for film grain synt
   DMA and the Kria register path are debug paths, not product paths), (2) control registers separate from data paths
   (one AXI-Lite control port, picture traffic on its own AXI master), (3) the picture bus able to sit behind a
   memory firewall (addresses from a base register, never from the stream). The current design already has (2) and
-  (3) by construction; (1) is a build parameter to add when the output stage exists.
+  (3) by construction; (1) is the pin `dbg_read_en` since 2026-12-31 (datasheet.md, "Interrupt, idle, lock").
 
 ## Sizing the decoder for silicon (2026-11-04)
 

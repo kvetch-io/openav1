@@ -64,6 +64,18 @@
 //   0x888 TILE_WIN_CTL RW  bit 0 the window is on, bit 1 locked: the three take no write until aresetn. Off after aresetn; a soft
 //                       reset leaves them. A tile with a byte outside is refused. A write that is not taken (locked, a tile row
 //                       running, a part of a word) sets ERR bit 10. It covers tile bytes alone, no other address of the host's
+//   0x8C0 IRQ_STATUS R/W1C  what has come since it was cleared, whether IRQ_MASK lets it through or not (rtl/host_ctl.sv; docs/datasheet.md "Interrupt, idle,
+//                       lock"): bit 0 tile row decoded (or its start refused), 1 frame through the filters (or refused), 2 all of the frame is in DRAM, the next
+//                       may start, 3 load done, 4 CDF save over, 5 ERR got a cause, 6 watchdog, 7 idle has risen
+//   0x8C4 IRQ_MASK  RW  the same bits; irq is up while a cause stands that is 1 here. 0 after aresetn
+//   0x8C8 WATCHDOG  RW  [15:0] clocks in units of 65,536 in which work is there and no part of it ends: cause 6, again after each such time. 0: off
+//   0x8CC READ_LOCK RW  bit 0: 1 locks DEF_DATA, PERF_SYN, PERF_REC and PERF_VAL (they read 0) and the read-back by DEF_ADDR bit 31, until aresetn;
+//                       bit 1 R: they can be read now (the pin dbg_read_en is up and bit 0 is not). A soft reset changes none of the four
+//   0x8D0 VERSION   R   {major[31:16], minor[15:0]}; 0 in builds before it, as every unused address
+//   0x8D4 FEAT_SIZE R   {largest height[31:16], largest width[15:0]}
+//   0x8D8 FEAT      R   [3:0] engines, [7:4] tile columns an engine, [8] 8 bits, [9] 10 bits, [10] 12 bits, [11] 4:4:4 or 4:2:2, [12] 4:2:0, [13] monochrome,
+//                       [14] film grain is applied, [15] rotation or scaling at the output, [16] packed 10-bit references, [20] superblocks of 128, [31:24] KB of cache
+//                       a reference port has
 //   0x02C DEF_ADDR  W   CDF default row address; the write sends DEF_DATA there as the row. Bit 31 set: read back
 //                       that row of the tile's working store into DEF_DATA[0..7] instead (the adapted CDFs after a tile;
 //                       only between tiles: a decoding tile owns the store). Reads wait until the row is in.
@@ -139,7 +151,7 @@ module dec_host
     parameter int SB128 = 0,                 // 1: the window build takes 128x128 superblocks (dec_top SB128; CFG bit 1)
     parameter int TE = 1,                     // tile engines (dec_top TE; CFG[27:24]): the tile columns of a tile row decoded at once
     parameter int REF_RING = 16,             // ref_fetch line buffers (dec_top REF_RING)
-    parameter int HW8 = 0,                   // 0: reference patches four words a cycle; 1, 2: eight (dec_top HW8)
+    parameter int HW8 = 0,                   // 0: reference patches four words a cycle; 2: eight (dec_top HW8)
     parameter int TPE = 1,                   // tile columns an engine can take in turn, 1 or 2 (dec_top TPE; CFG[31:28] + 1)
     parameter int FL_RDSTALL = 0,            // simulation only: the row flush's reads of the final picture are refused in n of 16 clocks, as a memory with
                                              // one port for both sides would (nothing in the decoder refuses one today; K60-263)
@@ -251,8 +263,15 @@ module dec_host
     input  logic [1:0]  m_rf2_axi_rresp,
     input  logic        m_rf2_axi_rlast,
     input  logic        m_rf2_axi_rvalid,
-    output logic        m_rf2_axi_rready
+    output logic        m_rf2_axi_rready,
+    // for the chip around it (docs/datasheet.md, "Interrupt, idle, lock"); one that is left open is the safe side
+    output logic        irq,                                  // a level from a register: a cause stands that IRQ_MASK lets through
+    output logic        idle,                                 // from a register: nothing runs, and no access is under way on any port
+    input  logic        dbg_read_en                           // 1: the registers that show data of the stream can be read; 0: they read 0. It must stand still
 );
+    logic [2:0]  rd_live;                                     // per read port: an address on offer, or beats owed
+    logic        read_ok;                                     // the pin is up and nobody has locked those registers (host_ctl)
+
     localparam int HDR_W = $bits(hdr_t), RH_W = $bits(rec_hdr_t), LH_W = $bits(lf_hdr_t), CH_W = $bits(cdef_hdr_t), IH_W = $bits(ihdr_t);
     initial begin
         if (HDR_W > 512 || RH_W > 512 || LH_W > 512 || CH_W > 512) $error("dec_host: a header struct exceeds its 16-word window");
@@ -285,7 +304,7 @@ module dec_host
     rf_axi_mux u_ls_mux (.clk, .rst, .s_araddr(lm_araddr), .s_arlen(lm_arlen), .s_arvalid({tb_arvalid, ls_arvalid}), .s_arready({tb_arready, ls_arready}), .s_rvalid({tb_rvalid, ls_rvalid}),
         .m_araddr(lx_araddr), .m_arlen(lx_arlen), .m_arvalid(lx_arvalid), .m_arready(lx_arready), .m_rlast(m_axi_rlast), .m_rvalid(lx_rvalid));
     assign m_axi_rready = 1'b1;                              // the loader, the projection and tile_fetch take every beat; a build without the loader has 0 on dec_top's pin
-    axi_rd_guard u_rg_ls (.clk, .aresetn, .quit(ctrl[0]), .drain(ls_drain), .e_araddr(lx_araddr), .e_arlen(lx_arlen), .e_arvalid(lx_arvalid), .e_arready(lx_arready), .e_rvalid(lx_rvalid), .e_rready(1'b1),
+    axi_rd_guard u_rg_ls (.clk, .aresetn, .quit(ctrl[0]), .live(rd_live[0]), .drain(ls_drain), .e_araddr(lx_araddr), .e_arlen(lx_arlen), .e_arvalid(lx_arvalid), .e_arready(lx_arready), .e_rvalid(lx_rvalid), .e_rready(1'b1),
         .m_araddr(m_axi_araddr), .m_arlen(m_axi_arlen), .m_arvalid(m_axi_arvalid), .m_arready(m_axi_arready), .m_rlast(m_axi_rlast), .m_rvalid(m_axi_rvalid), .m_rready());
     logic        go_frame;                                   // a frame starts (below)
     logic [1:0]  rc_fold;                                    // the caches' index: the picture's luma, chroma rows are a multiple of 512 bytes apart (below)
@@ -318,9 +337,9 @@ module dec_host
         assign rf_rready = 1'b1;           assign rf2_rready = 1'b1;
         assign m_rf_axi_rready = d_rf_rready; assign m_rf2_axi_rready = d_rf2_rready;
     end endgenerate
-    axi_rd_guard u_rg_rf (.clk, .aresetn, .quit(ctrl[0]), .drain(), .e_araddr(rf_araddr), .e_arlen(rf_arlen), .e_arvalid(rf_arvalid), .e_arready(rf_arready), .e_rvalid(rf_rvalid), .e_rready(rf_rready),
+    axi_rd_guard u_rg_rf (.clk, .aresetn, .quit(ctrl[0]), .live(rd_live[1]), .drain(), .e_araddr(rf_araddr), .e_arlen(rf_arlen), .e_arvalid(rf_arvalid), .e_arready(rf_arready), .e_rvalid(rf_rvalid), .e_rready(rf_rready),
         .m_araddr(m_rf_axi_araddr), .m_arlen(m_rf_axi_arlen), .m_arvalid(m_rf_axi_arvalid), .m_arready(m_rf_axi_arready), .m_rlast(m_rf_axi_rlast), .m_rvalid(m_rf_axi_rvalid), .m_rready(g_rf_rready));
-    axi_rd_guard u_rg_rf2 (.clk, .aresetn, .quit(ctrl[0]), .drain(), .e_araddr(rf2_araddr), .e_arlen(rf2_arlen), .e_arvalid(rf2_arvalid), .e_arready(rf2_arready), .e_rvalid(rf2_rvalid), .e_rready(rf2_rready),
+    axi_rd_guard u_rg_rf2 (.clk, .aresetn, .quit(ctrl[0]), .live(rd_live[2]), .drain(), .e_araddr(rf2_araddr), .e_arlen(rf2_arlen), .e_arvalid(rf2_arvalid), .e_arready(rf2_arready), .e_rvalid(rf2_rvalid), .e_rready(rf2_rready),
         .m_araddr(m_rf2_axi_araddr), .m_arlen(m_rf2_axi_arlen), .m_arvalid(m_rf2_axi_arvalid), .m_arready(m_rf2_axi_arready), .m_rlast(m_rf2_axi_rlast), .m_rvalid(m_rf2_axi_rvalid), .m_rready(g_rf2_rready));
 
     // ---------------------------------------------------------------- the decoder
@@ -833,6 +852,50 @@ module dec_host
         if (arst_v && (|rst_e) && !rst && dec_shut) $fatal(1, "dec_host: dec_top's clock stands still in its reset");
     end
 `endif
+    // ---------------------------------------------------------------- interrupt, watchdog, lock, idle (rtl/host_ctl.sv)
+    // Every START gets its answer, the refused ones too: an interrupt handler never waits for a frame that did not begin. A refusal is an event of its own,
+    // because the bit it sets in ERR or STATUS may still be up from the one before
+    logic [7:0]  ev;
+    logic        td_was, fd_was, ld_was, sv_was, idle_was, fr_open, ctl_we, no_go;
+    logic [31:0] ctl_rd;
+    assign no_go = st_fmt || early;
+    assign ev[0] = (tile_done_lvl && !td_was) || (start[0] && no_go);                       // the tile row is decoded
+    assign ev[1] = (frame_done_lvl && !fd_was) || (start[1] && no_go);                      // the frame's last row is through the filters
+    assign ev[2] = !rst && fr_open && prev_open && !(frame_busy || dma_pend || fs_busy);    // all of the frame is in DRAM: the next may start
+    assign ev[3] = ld_done_s && !ld_was;                                                    // the CDF rows are in
+    assign ev[4] = (sv_done_s && !sv_was) || (start[7] && !go_save);                        // the CDF save is over
+    assign ev[5] = !rst && ((err_in & ~err_was) != '0 || treg_ev || ((start[0] || start[1]) && no_go) || (start[7] && st_fmt)   // ERR gets a cause
+                            || (tr_berr && (!err[11] || clr)) || (dec_pad && (!err[12] || clr)));
+    assign ev[6] = 1'b0;                                                                    // the watchdog's place
+    assign ev[7] = idle && !idle_was;                                                       // nothing runs any more; also after a soft reset
+    always_ff @(posedge clk) begin
+        td_was <= aresetn && tile_done_lvl; fd_was <= aresetn && frame_done_lvl; ld_was <= aresetn && ld_done_s; sv_was <= aresetn && sv_done_s;
+        idle_was <= !aresetn || idle;
+        fr_open <= !rst && (go_frame || (fr_open && !ev[2]));
+        // the reasons of the decoder's clock, the bus's own registers, and what the memory still owes (after a reset the reasons are gone, this is not)
+        idle <= aresetn && awake == '0 && !(w_v || ar_v || s_axi_bvalid || s_axi_rvalid || start != '0 || hs_busy || tr_owed || rd_live != '0);
+    end
+    assign ctl_we = do_write && wi[9:2] == 8'h8C;                                           // 0x8C0 .. 0x8CC
+    host_ctl u_ctl (.clk, .aresetn, .we(ctl_we), .wa(wi[1:0]), .wd(w_d), .ws(w_s), .ra(ri[1:0]), .rd(ctl_rd), .ev,
+        .busy(awake[5:1] != '0 || tr_owed || rd_live != '0),
+        // parts of the work of which a frame has a known number: work that goes round in circles is found as well
+        .step(start != '0 || row_done || row_final || flush_done || fs_done || ld_done || ev[2] || ev[4]),
+        .read_en(dbg_read_en), .read_ok, .irq);
+    // what this build is, for the driver: constants. CFG (0x004) says part of it too, and has no bit left
+    localparam logic [31:0] VERSION = {16'd1, 16'd0};                                       // {a driver for another number here must not go on, additions}
+    localparam logic [31:0] FEAT_SIZE = {16'(1 << FBY), 16'(1 << FBX)};
+    localparam logic [31:0] FEAT = {8'(REF_CACHE), 3'd0, 1'(SB128 != 0), 3'd0, 1'(PK10 != 0), 1'b0, 1'b0, 1'b1, 1'b1, 1'b0, 1'b0, 1'b1, 1'b1, 4'(TPE), 4'(TE)};
+`ifndef SYNTHESIS
+    initial if (FBX > 15 || FBY > 15 || REF_CACHE > 255 || TE > 15) $fatal(1, "dec_host: a value does not fit FEAT or FEAT_SIZE");
+    // idle is what an integrator stops the clock on: nothing may be on a port, and no part of the decoder at work
+    always_ff @(posedge clk) if (aresetn && idle && (m_axi_awvalid || m_axi_wvalid || m_axi_arvalid || m_axi_rvalid || m_axi_bvalid || m_rf_axi_awvalid || m_rf_axi_wvalid
+            || m_rf_axi_arvalid || m_rf_axi_rvalid || m_rf_axi_bvalid || m_rf2_axi_arvalid || m_rf2_axi_rvalid || frame_busy || tile_busy || dma_pend || fs_busy || ld_busy || pj_busy))
+        $fatal(1, "dec_host: idle is up with work or an access under way");
+    int n_irq, n_idle; logic irq_was; initial begin n_irq = 0; n_idle = 0; irq_was = 1'b0; end
+    always @(posedge clk) begin irq_was <= irq; if (irq && !irq_was) n_irq <= n_irq + 1; if (idle && !idle_was) n_idle <= n_idle + 1; end
+    final $display("[host_ctl] irq rose %0d times, idle %0d times", n_irq, n_idle);
+`endif
+
     function automatic logic [31:0] strb(input logic [31:0] old, input logic [31:0] nw, input logic [3:0] s);
         logic [31:0] r;
         for (int b = 0; b < 4; b++) r[8*b +: 8] = s[b] ? nw[8*b +: 8] : old[8*b +: 8];
@@ -879,7 +942,7 @@ module dec_host
                 case (wi)
                     10'h002: ctrl <= strb(ctrl, w_d, w_s);
                     10'h003: begin start <= sq_raw; st_fmt <= sq_fmt; st_open <= sq_open; end
-                    10'h00B: if (w_d[CDF_AW-1:0] < CDF_AW'(CDF_ROWS)) begin def_addr_r <= cdf_row_of(w_d[CDF_AW-1:0]); hs_run <= 1'b1; hs_rb <= w_d[31]; hs_g <= '0; end
+                    10'h00B: if (w_d[CDF_AW-1:0] < CDF_AW'(CDF_ROWS)) begin def_addr_r <= cdf_row_of(w_d[CDF_AW-1:0]); hs_run <= !w_d[31] || read_ok; hs_rb <= w_d[31]; hs_g <= '0; end   // (locked: no row is read back)
                     10'h00E: eng_mask_r <= w_d[NL-1:0];
                     default: ;
                 endcase
@@ -989,6 +1052,10 @@ module dec_host
                     10'h220: s_axi_rdata <= 32'(win_lo);
                     10'h221: s_axi_rdata <= 32'(win_hi);
                     10'h222: s_axi_rdata <= {30'd0, win_lock, win_on};
+                    10'h230, 10'h231, 10'h232, 10'h233: s_axi_rdata <= ctl_rd;                 // 0x8C0 .. 0x8CC
+                    10'h234: s_axi_rdata <= VERSION;                                           // 0x8D0
+                    10'h235: s_axi_rdata <= FEAT_SIZE;                                         // 0x8D4
+                    10'h236: s_axi_rdata <= FEAT;                                              // 0x8D8
                     10'h070: s_axi_rdata <= fs_cfg;
                     10'h071: s_axi_rdata <= fs_mv_base[31:0];
                     10'h072: s_axi_rdata <= {24'd0, fs_mv_base[39:32]};
@@ -1028,6 +1095,8 @@ module dec_host
                         else                       s_axi_rdata <= 32'd0;
                     end
                 endcase
+                // data of the stream, or counts made from it
+                if (!read_ok && (ri == 10'h005 || ri == 10'h006 || ri == 10'h079 || ri[9:3] == 7'h02)) s_axi_rdata <= 32'd0;
             end
         end
     end

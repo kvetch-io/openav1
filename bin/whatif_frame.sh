@@ -4,7 +4,7 @@
 #   whatif_frame.sh --card <clip> <frame> <tag> [--image <image>] [VAR=value ...]
 #     The card's configuration and the card's counters: dec_host (tb/test_dec_host_inter.py, the card's register path,
 #     frame-state loader, fb2 ring and row flush) built with the decoder line of the image's build log
-#     (~/logs/<image>.log, "decoder: FBX .. REF_RING .. [HW8 .. [RCH2 .. [PK10 ..]]] [ITX_UNROLL ..]"; HW8=1 (or ITX_UNROLL=1, K60-165; NBQ=4, K60-208) as a VAR=value builds the wide patch path
+#     (~/logs/<image>.log, "decoder: FBX .. REF_RING .. [HW8 .. [RCH2 .. [PK10 ..]]] [ITX_UNROLL ..]"; HW8=2 (or ITX_UNROLL=1, K60-165; NBQ=4, K60-208) as a VAR=value builds the wide patch path
 #     against an image without it: a what-if, K60-153), frame <frame> of ~/measure4k/<clip>.ivf on the RTL and
 #     every earlier frame by the model only; the counters read after each tile row as the card reads them
 #     (TS_PERF_CSV), then tools/perf_compare.py against the card's ~/measure4k/recon_<clip>_<image>.csv for the same

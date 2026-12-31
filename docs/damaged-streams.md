@@ -204,9 +204,9 @@ Every wait of `HostDecoder` has the limit `poll_timeout` (`decode.py --poll-time
 slots emptied, the next frame. If the reset does not end either, the program stops: that decoder needs a hardware reset.
 `tools/host/test_recover.py`: a fault in each frame of a clip, of each kind, and 400 bit flips in headers.
 
-**For integrators: a watchdog in hardware is possible and not built.** The decoder raises no error by itself when it waits for
-ever (a missing tile, a memory that does not answer). A driver must have the time limit above ([datasheet.md](datasheet.md), "A frame that does not end"). A chip without one
-could count clocks since the last superblock and set an error bit: a counter and a compare, about 350 gates by hand.
+**A watchdog in hardware** is there since 2026-12-31 (WATCHDOG, `0x8C8`; [datasheet.md](datasheet.md), "Interrupt, idle, lock"), off after `aresetn`. It raises an interrupt when
+work is there and no part of it ends for the time set: a missing tile, a memory that does not answer. It resets nothing. The driver gives the frame up as described above
+([datasheet.md](datasheet.md), "A frame that does not end"). `HostDecoder` does not use it: it polls, and has its own time limit.
 
 ### A soft reset ends the DRAM writers (section 1)
 

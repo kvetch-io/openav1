@@ -14,6 +14,8 @@ class AxiLite:
         self.poll_gap = poll_gap
         for n in ("awvalid", "wvalid", "bready", "arvalid", "rready"):
             self.sig(n).value = 0
+        if hasattr(dut, "dbg_read_en"):                      # the pin that lets the counters and CDF rows be read: up, as the card's top ties it
+            dut.dbg_read_en.value = int(os.environ.get("TS_DBG_READ", "1"))
 
     def sig(self, name):
         return getattr(self.dut, self.p + name)

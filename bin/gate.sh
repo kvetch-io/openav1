@@ -66,7 +66,7 @@ echo "decl order clean" >> $L
 VLX=$(dirname "$(readlink -f "${VERILATOR:-$HOME/openav1/toolchain/oss-cad-suite/bin/verilator}")")/../libexec/verilator
 [ -x "$VLX" ] || { echo "ABORT: no $VLX for the netlist build: set VERILATOR to a suite that has it (~/toolchains/tc-20260927/oss-cad-suite/bin/verilator)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 # the decoder's feature parameters: the standing image's (see above). Every one must be a parameter of dec_host here.
-GOPTS=$($BIN/batch.sh standing)${PFOPTS:+ $PFOPTS} && GCFG=$(fpga/u200/build.sh --print $GOPTS) && FEAT=$(grep -oE "\b(HW8=[12]|(RCH2|PK10|ITX_UNROLL)=1|TPE=2)\b" <<< "$GCFG" | tr "\n" " " | sed "s/ $//") \
+GOPTS=$($BIN/batch.sh standing)${PFOPTS:+ $PFOPTS} && GCFG=$(fpga/u200/build.sh --print $GOPTS) && FEAT=$(grep -oE "\b(HW8=2|(RCH2|PK10|ITX_UNROLL)=1|TPE=2)\b" <<< "$GCFG" | tr "\n" " " | sed "s/ $//") \
   || { echo "ABORT: cannot read the standing options (bin/batch.sh standing, fpga/u200/build.sh --print)" >> $L; echo PF_GATE_ABORT >> $L; exit 1; }
 GSYN=""; GPAR=""
 NSH=6; case " $FEAT " in *" TPE=2 "*) NSH=8;; esac   # recorded shards (SPECS below)
