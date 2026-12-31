@@ -1223,25 +1223,29 @@
                                               : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_rf'
   114 |     input  logic          m_axi_rlast,
       |                           ^~~~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:580:85: Bits of signal are not used: 'h4_k'[4:3]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:572:85: Bits of signal are not used: 'h4_k'[4]
                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
-  580 |     logic        h4_v, h4_q;  logic [NS-1:0] h4_gv;  logic [6:0] h4_r;  logic [4:0] h4_k, h4_g;
+  572 |     logic        h4_v, h4_q;  logic [NS-1:0] h4_gv;  logic [6:0] h4_r;  logic [4:0] h4_k, h4_g;
       |                                                                                     ^~~~
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:644:60: Bits of function variable are not used: 'v'[6:0]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:604:30: Bits of signal are not used: 'pp'[14,5:0]
                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
-  644 |     function automatic logic copy(input logic signed [8:0] v, input logic on); copy = on && !v[8] && v[7]; endfunction
+  604 |                 logic [14:0] pp;
+      |                              ^~
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:658:60: Bits of function variable are not used: 'v'[6:0]
+                                            : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
+  658 |     function automatic logic copy(input logic signed [8:0] v, input logic on); copy = on && !v[8] && v[7]; endfunction
       |                                                            ^
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:657:136: Bits of function variable are not used: 'l'[31:5]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:671:136: Bits of function variable are not used: 'l'[31:5]
                                              : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
-  657 |     function automatic logic [7:0] warp_offs(input logic signed [23:0] row, input logic signed [9:0] a, input logic [4:0] g, input int l);
+  671 |     function automatic logic [7:0] warp_offs(input logic signed [23:0] row, input logic signed [9:0] a, input logic [4:0] g, input int l);
       |                                                                                                                                        ^
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:718:18: Bits of signal are not used: 'nrow_calc'[9:0]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:732:18: Bits of signal are not used: 'nrow_calc'[9:0]
                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
-  718 |     logic [18:0] nrow_calc;
+  732 |     logic [18:0] nrow_calc;
       |                  ^~~~~~~~~
-%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:791:38: Bits of signal are not used: 'p'[5:0]
+%Warning-UNUSEDSIGNAL: rtl/mc_filt.sv:809:38: Bits of signal are not used: 'p'[5:0]
                                             : ... note: In instance 'dec_host.u_dec.u_rc.g_inter.u_lb.u_mc'
-  791 |                         logic [16:0] p;
+  809 |                         logic [16:0] p;
       |                                      ^
 %Warning-UNUSEDSIGNAL: rtl/mf_band.sv:22:28: Bits of signal are not used: 'w_y8'[11:5]
                                            : ... note: In instance 'dec_host.u_dec.u_ts.g_e[3].u_ts.g_bands.u_mf'
@@ -2172,5 +2176,5 @@
    50 |     function automatic logic [2:0] sec_tap(input logic odd, input logic k);
       |                                                        ^~~
 - V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-666-g82c52b78e (mod)
-- Verilator: Built from 120.412 MB sources in 106 modules, into 68.152 MB in 61 C++ files needing 0.000 MB
-- Verilator: Walltime 15.769 s (elab=1.553, cvt=12.634, bld=0.000); cpu 15.769 s on 1 threads; allocated 554.066 MB
+- Verilator: Built from 120.525 MB sources in 106 modules, into 66.824 MB in 61 C++ files needing 0.000 MB
+- Verilator: Walltime 16.132 s (elab=1.568, cvt=13.023, bld=0.000); cpu 16.132 s on 1 threads; allocated 550.363 MB
