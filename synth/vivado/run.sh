@@ -32,6 +32,7 @@ files="$files lf_stage_tb_top lr_stage_tb_top"
 # -t dec_host: the AXI-Lite register file + DMA engine around dec_top (its sources plus itself), e.g. for a
 # whole-decoder netlist replay of a window configuration, where only dec_host's engine can drive flush_done.
 [ "$top" = dec_host ] && files="$files axi_rd_guard ref_cache pic_flush tile_fetch reg_bus_src host_ctl dec_host"
+case "$top" in axi_rd_guard|ref_cache|pic_flush|tile_fetch|reg_bus_src|host_ctl) files="$files $top" ;; esac     # one of these alone
 sources="$here/frame_mem_$fm.sv"                                   # bb: black box (default); pr: place-and-route stand-in
 mkdir -p "$out/stubs"
 for f in $files; do

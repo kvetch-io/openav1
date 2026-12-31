@@ -15,6 +15,7 @@
 # point's own state (with sp_wm_q alone, three wrong variants of sp_word_min were "proven"; with sp_word_min named
 # they are not). The line printed says how many points were left out; that the rest of the file is the same text is
 # for `git diff` to show.
+# EQUIV_G="-G NAME=VALUE ..." sets parameters in both versions (default: the module's own defaults, which may leave the changed code out).
 #   EQUIV_ONLY="sp_word_min sp_wm_q" tools/equiv_rtl.sh blk_syntax HEAD cdf_map_pkg.sv ... mv_stack.sv
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/.." && pwd)
@@ -29,11 +30,11 @@ pk=; for f in "$@"; do pk="$pk $root/rtl/$f"; done
 # cells that drive the named wires
 sel=; [ -z "${EQUIV_ONLY:-}" ] || { sel="t:\$equiv %n"; for n in $EQUIV_ONLY; do sel="$sel w:$n %ci1 t:\$equiv %i %u"; done; }
 cat > "$tmp/eq.ys" <<YS
-read_slang -D SYNTHESIS --top $top $pk $tmp/$top.sv
+read_slang -D SYNTHESIS ${EQUIV_G:-} --top $top $pk $tmp/$top.sv
 proc; memory; opt_clean; flatten; opt_clean
 rename $top gold
 design -stash gold
-read_slang -D SYNTHESIS --top $top $pk $root/rtl/$top.sv
+read_slang -D SYNTHESIS ${EQUIV_G:-} --top $top $pk $root/rtl/$top.sv
 proc; memory; opt_clean; flatten; opt_clean
 rename $top gate
 design -stash gate
@@ -68,7 +69,7 @@ if [ -n "$sel" ]; then
     read -r all _ <<< "$(status "$tmp/all.txt")"
     how="$how; only ${EQUIV_ONLY}: $((all - found)) of $all points not tried"
 fi
-echo "equiv_rtl $top vs $ref: $found comparison points, $proven proven, $unproven unproven ($how)"
+echo "equiv_rtl $top${EQUIV_G:+ $EQUIV_G} vs $ref: $found comparison points, $proven proven, $unproven unproven ($how)"
 if [ "$unproven" != 0 ] || [ "$found" = 0 ]; then
     # the unproven points of the last equiv_status in the log (the one over the selection)
     awk '/Found [0-9]+ .equiv cells/ { n = 0 } /^ *Unproven .equiv/ { l[n++] = $0 } END { for (i = 0; i < n && i < 40; i++) { sub(/^ */, "  ", l[i]); print l[i] } }' "$tmp/eq.log"

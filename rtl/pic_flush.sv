@@ -161,13 +161,24 @@ module pic_flush
         t = {1'b0, s} + 5'(n);
         return (t >= 5'(NS)) ? 4'(t - 5'(NS)) : 4'(t);
     endfunction
+    // whole beats left of edge k, and the samples in them: luma, chroma; a beat of 51, 32 or 64 samples. Every entry divides two constants. A function
+    // that picks the divisor by a signal is the same to a simulator and to yosys, but Vivado builds the dividers (batch 38's image: 101 carries, -15 ns)
+    logic [15:0] cut_b [2][3][1 << KW], cut_x [2][3][1 << KW];
+    for (genvar c = 0; c < 2; c++) begin : g_cut_c
+        for (genvar f = 0; f < 3; f++) begin : g_cut_f
+            for (genvar i = 0; i < (1 << KW); i++) begin : g_cut_k
+                localparam int X = i * ((c != 0) ? HS / 2 : HS), A = (f == 0) ? 51 : (f == 1) ? 32 : 64;
+                localparam logic [15:0] B = 16'(X / A), S = 16'(X / A * A);
+                assign cut_b[c][f][i] = B;
+                assign cut_x[c][f][i] = S;
+            end
+        end
+    end
     // samples = 0: whole beats left of edge k; 1: the samples in them
     function automatic logic [15:0] cut(input logic samples, input logic [KW-1:0] k, input logic chroma, input logic f16, input logic p10);
-        cut = '0;
-        for (int i = 0; i < (1 << KW); i++) if (k == KW'(i)) begin
-            automatic int x = i * (chroma ? HS / 2 : HS), a = p10 ? 51 : f16 ? 32 : 64;
-            cut = 16'(samples ? x / a * a : x / a);
-        end
+        logic [1:0] f;
+        f = p10 ? 2'd0 : f16 ? 2'd1 : 2'd2;
+        cut = samples ? cut_x[chroma][f][k] : cut_b[chroma][f][k];
     endfunction
     assign su_w = (bl_two && SU > 1) ? 3'(SU / 2) : 3'(SU);
     assign w_k1 = w_k + ((bl_two || SU == 1) ? KW'(1) : KW'(2));
