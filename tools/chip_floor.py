@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""chip_floor.py <command> [--state now|s70|s29] [--floor synth/chip/floor] ...
+"""chip_floor.py <command> [--state now|<a state of changes.tsv>] [--floor synth/chip/floor] ...
 
 The decoder's cut list and floorplan from tables (docs/chip-floorplan.md, K60-236). Every number comes from the files in
 synth/chip/floor/, so a change there and one run redoes the tables, the drawing and the coordinates:
     units.tsv      what the units are (tools/chip_cut_wires.py's input)
     measured/      units.tsv, macros.tsv, bundles.tsv: that tool's output on a whole-decoder netlist; cross.tsv.gz: the slack of
-                   every signal between units (bin/chip_cross.sh)
+                   every signal between units (bin/chip_cross.sh); chains.tsv: paths through several parts (tools/chip_cross_chains.py)
     cut.tsv        which units make a part, and whether the part is hardened or loose at the top
     changes.tsv, logic.tsv    the memories and cells after the memory work, by state, with the source of each line
     needs.tsv      crossings whose logic changes: the clock they need
@@ -17,7 +17,8 @@ Commands:
     memories       the memories by part and array, bits, area
     wires          signals between parts, how many come out of logic and not a register, the clock they need without wires
     search [--moves N] [--seed S]    look for a tree with short wires (simulated annealing), write tree-<state>.txt
-    plan           place the tree: table of parts and crossings; writes plan-<state>.svg, plan-<state>.tcl (OpenROAD), plan-<state>.tsv
+    plan           place the tree: table of parts and crossings; writes plan-<state>.svg, plan-<state>.tcl (OpenROAD), plan-<state>.tsv,
+                   and the wire between every two units, plan-<state>-slow.tsv and -fast.tsv (for bin/chip_cross.sh)
     jobs           time and memory of each layout job, from the measured runs in measured/hard.tsv
     trial <dir>    black boxes of the plan's sizes with the plan's wires (LEF, verilog, tcl), to route the empty floorplan"""
 import argparse
@@ -33,7 +34,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'synth', 'chip'))
 from sram_lib import shape_model  # noqa: E402
 
-STATES = ['now', 's70', 's29']
+
+def states(d):
+    """'now' (the netlist as it is), then the states of changes.tsv in the order they stand there; each is applied over the one before"""
+    return ['now'] + list(dict.fromkeys(r[0] for r in rows(os.path.join(d, 'changes.tsv'))))
+
+
 NEAR = {'yg': 'rsy', 'uch': 'rsu', 'vch': 'rsv'}            # which plane of the row store a filter chain reads
 
 
@@ -52,14 +58,18 @@ class Floor:
     def __init__(f, d, state, split=False, copies=False, pairs=False, fewer=0):
         f.dir, f.state, f.name = d, state, state + ('-split' if split else '') + ('-pairs' if pairs else '')   # the names of tree and plan
         f.par = {r[0]: float(r[1]) for r in rows(os.path.join(d, 'params.tsv'))}
-        on = STATES[:STATES.index(state) + 1]
+        f.states = states(d)
+        if state not in f.states:
+            sys.exit(f'--state: {state} is none of {f.states}')
+        on = f.states[:f.states.index(state) + 1]
         m = os.path.join(d, 'measured')
         f.units = {r[0]: (int(r[1]), float(r[3]), int(r[4]), int(r[5]), int(r[6]), int(r[7])) for r in rows(os.path.join(m, 'units.tsv'))[1:]}
         f.total = f.units.pop('total')
+        f.has_fb0 = f.units.get('fb0', (0,))[0] > 0           # a netlist from before the row store answered reconstruction (32dbc94)
         f.cells = {u: [v[0], v[1]] for u, v in f.units.items()}
         f.mem = collections.defaultdict(list)               # unit -> [key, width, depth, count, ports]
         for r in rows(os.path.join(m, 'macros.tsv'))[1:]:
-            f.mem[r[0]].append([f'{r[2]}:{r[3]}:{r[4]}x{r[5]}', int(r[4]), int(r[5]), 1, r[7].count('R') + r[7].count('W')])
+            f.mem[r[0]].append([f'{r[2]}:{r[3]}:{r[4]}x{r[5]}', int(r[4]), int(r[5]), 1, 1 if r[8:9] == ['1'] else r[7].count('R') + r[7].count('W')])
         for st in on[1:]:
             ch = [r for r in rows(os.path.join(d, 'changes.tsv')) if r[0] == st]
             for u in {u for r in ch for u in r[1].split(',')}:
@@ -112,7 +122,7 @@ class Floor:
             if copies and a == 'host' and int(reg) and 'die' not in to:   # request 5: every part keeps its own copy of the frame registers
                 bus |= {f.of.get(u, u) for u in to} - {'hst', 'fb0'}
                 continue
-            if state != 'now':
+            if f.has_fb0 and state != 'now':
                 a, to = f.no_fb0(a, to)
             a = f.of.get(a, a); t = {f.of.get(u, u) for u in to} - {a}
             if a != 'die' and a not in f.parts:
@@ -203,7 +213,7 @@ class Floor:
         out = collections.defaultdict(list)
         if os.path.exists(p):
             for a, b, sig, s in rows(p):
-                if f.state != 'now' and s != 'none':
+                if f.has_fb0 and f.state != 'now' and s != 'none':
                     if b == 'fb0' or (a, b) == ('fb0', 'top'):
                         continue                                  # its input side was fb0's own address logic, on the memory's second clock (gone, K60-284)
                     a = 'rs' if a == 'fb0' else a
@@ -215,7 +225,7 @@ class Floor:
                     for q in f.near(a, b):
                         out[q].append(1.0 - float(s))
         for st, a, b, n, ns, src in rows(os.path.join(f.dir, 'needs.tsv')):
-            if STATES.index(st) <= STATES.index(f.state):
+            if f.states.index(st) <= f.states.index(f.state):
                 for q in f.near(a, b):
                     out[q] = sorted(out[q], reverse=True)[int(n):] + [float(ns)] * int(n)
         return {k: sorted(v, reverse=True) for k, v in out.items()}
@@ -281,6 +291,9 @@ class Floor:
             c += (n + f.par['comb_weight'] * comb) * um
             if (a, b) in f.worst:                             # and a crossing over the first target costs, by how much it is over
                 c += f.par['late_weight'] * max(0.0, f.worst[a, b] + um / 1000 * f.par['ns_per_mm'] * f.par['detour'] + f.par['skew_ns'] - f.par['clock_ns'])
+        for need, ch in f.chains:                             # and so does a path through several parts, over all its wires
+            um = sum(f.reach(a, b, box, W, H) for a, b in zip(ch, ch[1:]))
+            c += f.par['late_weight'] * max(0.0, need + um / 1000 * f.par['ns_per_mm'] * f.par['detour'] + f.par['skew_ns'] - f.par['clock_ns'])
         for x, y, w, h in box.values():
             r = max(w / h, h / w)
             if r > f.par['aspect_max']:
@@ -291,6 +304,8 @@ class Floor:
         rnd = random.Random(seed)
         f.weight = {k: (n * (f.par['static_weight'] if k[0] == 'hst' else 1), c * (f.par['static_weight'] if k[0] == 'hst' else 1)) for k, (n, c) in f.pairs().items()}
         f.worst = {k: v[0] for k, v in f.needs().items()}
+        p = os.path.join(f.dir, 'measured', 'chains.tsv')
+        f.chains = [(float(r[0]), r[1].split()) for r in rows(p)] if os.path.exists(p) else []
         ls = [k if len(v) == 1 else f'{k}:1' for k, v in f.arrays.items()]; rnd.shuffle(ls)
         while len(ls) > 1:
             a, b = ls.pop(0), ls.pop(0); ls.append([rnd.choice('HV'), a, b])
@@ -452,6 +467,13 @@ def cmd_plan(f, a):
     print(f"\npairs with a signal over the 1st target: {cnt[0]} with slow wires, {cnt[1]} with fast ones; over the 2nd: {cnt[2]} and {cnt[3]}")
     m = lambda *l: sum(P[f'tracks_{x}'] for x in l) * (die / 1000) ** 2 / 1000
     print(f"\ntop-level wire: {metre:.0f} m (each receiver its own wire); tracks over this die: metal7 and metal8 {m('m7', 'm8'):.0f} m, metal5 and metal6 {m('m5', 'm6'):.0f} m, most of the latter over hardened blocks")
+    for k in ('ns_per_mm', 'ns_per_mm_top'):                 # for bin/chip_cross.sh: unit, unit, ns of the wire between their parts
+        with open(os.path.join(f.dir, f'plan-{f.name}-{"slow" if k == "ns_per_mm" else "fast"}.tsv'), 'w') as o:
+            for a_ in f.of:
+                for b_ in f.of:
+                    x, y = f.of[a_], f.of[b_]
+                    if x != y and x in f.parts and y in f.parts:
+                        o.write(f'{a_}\t{b_}\t{f.reach(x, y, box, W, H) / 1000 * P[k] * P["detour"]:.4f}\n')
     svg(f, box, W, H, die, edge)
     tcl(f, die, edge)
 
@@ -514,19 +536,20 @@ def tcl(f, die, edge):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('cmd', choices=['cut', 'memories', 'wires', 'search', 'plan', 'trial', 'jobs']); ap.add_argument('dir', nargs='?')
-    ap.add_argument('--state', choices=STATES, default='s70'); ap.add_argument('--floor', default=os.path.join(ROOT, 'synth', 'chip', 'floor'))
+    ap.add_argument('--state', help='now, or a state of changes.tsv; default: the first of these'); ap.add_argument('--floor', default=os.path.join(ROOT, 'synth', 'chip', 'floor'))
     ap.add_argument('--near', action='store_true', help='search: start from the tree there is')
     ap.add_argument('--split-rs', action='store_true', help='the row store as a block a plane')
     ap.add_argument('--pairs', action='store_true', help='the tile engines in two stacks of two')
+    ap.add_argument('--cut', help='trial: the signals by name, from this directory of tools/chip_cut_wires.py'); ap.add_argument('--late', help='trial: a table of bin/chip_cross.sh; signals below 0 stay on metal7 and 8')
     ap.add_argument('--copies', action='store_true', help='trial: the frame registers copied into each part, over one bus (request 5)')
     ap.add_argument('--fewer', type=int, default=0, choices=[0, 1, 2], help='trial: 1 CDF rows over 62 wires, 2 also the block record over 319')
     ap.add_argument('--least', type=int, default=30, help='pairs with fewer signals are left out of the tables')
     ap.add_argument('--moves', type=int, default=60000); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--starts', type=int, default=4)
     a = ap.parse_args()
-    f = Floor(a.floor, a.state, a.split_rs, a.copies, a.pairs, a.fewer)
+    f = Floor(a.floor, a.state or (states(a.floor) + ["now"])[1], a.split_rs, a.copies, a.pairs, a.fewer)
     if a.cmd == 'trial':
         from chip_floor_trial import trial
-        cmd = lambda f, a: trial(f, a.dir)
+        cmd = lambda f, a: trial(f, a.dir, a.cut, a.late)
     else:
         cmd = globals()['cmd_' + a.cmd]
     cmd(f, a)

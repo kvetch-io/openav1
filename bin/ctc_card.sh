@@ -9,7 +9,8 @@
 #
 #   --dry-run   touches no card: makes each stream's reference with dav1d, checks its size against the shown pictures,
 #               reads the tile columns, and checks the disk; run it before the image lands
-#   --host      tools/ and tb/ to drive the card with, instead of those of the image's own commit (a test's stub)
+#   --host      tools/ and tb/ to drive the card with, instead of those of the image's own commit (a test's stub; or a newer
+#               checkout, for an image from before K60-302: only its host software counts whole pictures, need.txt "counted")
 #   --out       default ~/ctc/8col-<image>: table.txt, need.txt / .csv, perf/recon_<stream>.csv, perf/perf_<stream>.csv, log/
 # A reference (0.7 to 1.5 GB) is made just before its stream and deleted after it. A run that was stopped goes on where
 # it was: streams with a bit-exact line in table.txt are not run again, others are.
@@ -96,6 +97,6 @@ echo "# kernel log since the start, xdma / BUG / mce lines: ${k:-none}" >> "$T"
 # (the last line of a stream counts: a stream run twice has two)
 tac "$T" | awk '!/^#/ && !/^CTC8/ && !seen[$1]++' | tac > "$out/last.txt"
 python "$W/tools/head_start.py" "$out/perf" "${ivfs[@]}" --table "$out/last.txt" --all --csv "$out/need.csv" > "$out/need.txt" 2>&1 || echo "# head_start.py failed: $out/need.txt" | tee -a "$T"
-grep -E "^(inside|over all|worst at|not counted)" "$out/need.txt" | sed 's/^/# /' | tee -a "$T"
+grep -E "^(inside|over all|worst at|counted|not counted)" "$out/need.txt" | sed 's/^/# /' | tee -a "$T"
 echo "CTC8_DONE $good of $N bit-exact $(date -Is)" | tee -a "$T"
 [ $good = $N ]

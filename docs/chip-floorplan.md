@@ -5,14 +5,34 @@ commit 32dbc94, 4K configuration with four tile engines. **Every figure from tha
 needed clocks, and all that is computed from them. The decoder after batch 31 has two (TPE = 2); see section 1. **On paper**: areas, positions and wire delays here are computed from
 tables, not laid out. What is measured and what is assumed is listed at the end.
 
-![floorplan](../synth/chip/floor/plan-s70.svg)
+![floorplan](../synth/chip/floor/plan-now.svg)
 
-## In short
+## Where it stands: batch 39 (eb990c1c, 2026-12-31)
+
+**The picture and the files in `synth/chip/floor/` are of eb990c1c (lockstep passed), and nothing is planned on top of that netlist: the memory work is in it.** `bin/chip_top.sh <decoder run> <out>`
+makes everything below from one netlist.
+
+- **Die 8.24 mm square, 67.9 mm2** (assumed: 60 um ring, 100 um channels, the memory model's areas). Memories 40.2 mm2 with 41.1 Mbit, of them 1.3 ROM; cells 4.1 mm2, 2.66 million.
+  Since e73c0fad only the previous picture's store has changed much: 23.6 to 2.7 Mbit (the finished picture leaves in strips).
+- **The plan has changed where the router showed it does not route** (docs/chip-layout-itx.md, "Is there room for all of them?"): every second engine is mirrored and the copies of the frame
+  registers stand in the gap of their pair; intra prediction stands left of the merge, so that host and merge are neighbours; the motion field projection stands among the host's cells; one reset
+  register stands at each engine and one at reconstruction (in the RTL since batch 39).
+- **All signals at once fit in a global route, but for 5 crowded cells of the router's grid**, over by one wire each (20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6
+  assumed free, no repeaters). As first drawn the plan was over in 12,544 cells.
+- **The six worst whole paths are late on metal5 and 6** (-0.128 to -0.326 ns at 3.03 ns, 0.10 ns of skew, computed); they belong on metal7 and 8. Fourteen crossings,
+  the thinnest among them, are routed there in detail and extracted: 0 violations, at least +0.505 ns, with only these 2,240 signals in the layer.
+- **Not measured:** a detailed route of the whole top, a clock tree over it, any block beside its neighbours, the DRAM ports' times. The memories are a model, not a foundry's.
+
+**Everything from here on is of 32dbc94 and its planned states `s70` and `s29`.** It is kept for its method and its reasons; its figures are not today's. The tables, trees and pictures of those
+states: commit 4f100e2f, `synth/chip/floor/`.
+
+## In short (32dbc94)
 
 - **24 parts: 20 hardened blocks from 15 layouts, and four groups of cells left loose at the top.** No part has more than
   361 k cells. The parts add up to the netlist exactly: 3,952,580 cells, 1,186 macros, 277.93 Mbit.
 - **The die is 9.8 mm square (96 mm2) with the memories at 69 Mbit, and 7.2 mm square (52 mm2) at 29.** As built today
   (277 Mbit) the parts alone need 380 mm2. Cells are 5.8 mm2 of it in every case.
+- *(The next two points are of commit 32dbc94 and out of date: note at section 5.)*
 - **330 MHz: every crossing of weight fits, with ordinary wires.** The tightest of them is reconstruction reading the row store: 1.97 ns before
   any wire, 5.0 mm of wire, 2.91 ns against 3.03. It needs no register. The margin is thin: docs/no-fb0.md expects 2.10 ns in the whole
   decoder, and then it is 3.04 ns with ordinary wires, 2.56 with wires on the thick upper metals. Four address bits to `mi_store` are over by 0.09 ns.
@@ -34,8 +54,8 @@ Everything is computed by `tools/chip_floor.py` from `synth/chip/floor/`. When a
 | `measured/units.tsv`, `macros.tsv`, `bundles.tsv` | that tool's output: cells, memories, signals between units |
 | `measured/hard.tsv` | the hardening runs of step 1 |
 | `cut.tsv` | which units make a part; hard or loose |
-| `changes.tsv`, `logic.tsv` | memories and cells after the memory work, each line with its source. State `s70`: steps 1 to 6 of docs/chip-memory-size.md. State `s29`: step 7, sizes guessed |
-| `needs.tsv` | crossings whose logic changes with the memory work, from the helpers' own measurements |
+| `changes.tsv`, `logic.tsv` | memories and cells of a state that is planned but not in the netlist, each line with its source. Empty since batch 38: the only state is `now` |
+| `needs.tsv` | crossings whose logic a planned state changes, with the clock they need. Empty |
 | `measured/cross.tsv.gz` | the slack of every signal between units (`bin/chip_cross.sh`) |
 | `params.tsv` | utilisation, wire delay, targets, each with its source |
 | `tree-<state>.txt` | the floorplan: which parts share a side. Sizes follow from the areas |
@@ -46,8 +66,8 @@ clock). The ten `block.v` of the step 1 runs have no clock gates and no register
 pin, and the run stops if any other pin lost its net.
 
     python3 tools/chip_floor.py cut --state now      # sums against the netlist, fails if they differ
-    python3 tools/chip_floor.py plan --state s70     # positions, crossings, drawing, coordinates
-    python3 tools/chip_floor.py search --state s70   # look for a better tree (minutes)
+    python3 tools/chip_floor.py plan --state now     # positions, crossings, drawing, coordinates
+    python3 tools/chip_floor.py search --state now   # look for a better tree (minutes)
     python3 tools/chip_floor.py trial /tmp/t --copies   # crowding, and the files for the router
     python3 tools/chip_floor.py trial /tmp/t --copies --fewer 1   # CDF rows over 62 wires; 2: also the block record over 319
 
@@ -225,7 +245,7 @@ What was counted before it was built:
   **Today's rules exclude a clash, with a slow DRAM too** (read in `dec_top`, no run with a full ring): a row is released to the flush when no band writes it any more, and `hold_fc` lets the chain start band r only when row r - `FRAME_WIN2`,
   the last user of its slot, is flushed. K60-263's engine reports a row flushed only at the write answer to its last burst, so after its last read (its author, from the code of f9e234a); a suite with a full ring is planned there. A slot is 64 or 128 lines of luma and 32 or 64 of chroma, always whole memories. A ring released by lines (288 lines) loses this unless it rounds to whole memories.
 
-**What changes at 29 Mbit** (`plan-s29.svg`). `fb2` goes from 23.1 to 2.0 mm2, the row store from 15.4 to 2.1, luma's `mi_store` from
+**What changes at 29 Mbit** (`plan-s29.svg` of commit 4f100e2f). `fb2` goes from 23.1 to 2.0 mm2, the row store from 15.4 to 2.1, luma's `mi_store` from
 6.6 to 1.1. The memory arrays stop shaping the floorplan: the tile engines (13.4 mm2) become the largest group. The row store is 2.5 mm
 from reconstruction and not 5.0, and its answer arrives at 2.79 ns with slow wires. **A register
 that exists only for s70's distances would be waste at s29.** Shapes at s29 are made up; only the sums come from the plan.
@@ -343,6 +363,10 @@ The second pair over 3.03 ns is one signal of `hst` to `rcg`, at 3.04 ns. The ro
 with slow wires, not 3.04. The tables and `params.tsv` are left as they were. Wires at the top with more space between them would have less capacitance than inside a crowded block.
 
 ## 5. Crossings and the clock
+
+> **Out of date, do not quote (2026-12-30, K60-297).** This section's table, the clock lines of "In short" and the requests of section 6 are of commit **32dbc94**. The RTL has changed at the very crossings that were thin:
+> the row store to reconstruction needs 1.24 ns before wires and no longer 1.97 (75362db, [no-fb0.md](no-fb0.md)); `hst` to reconstruction is 50 wires and no longer 3,864
+> (`REG_COPIES=1`, [chip-registers.md](chip-registers.md)). The wires are too light as well (correction above). A table from the netlist of batch 38 replaces it.
 
 Two targets: 3.03 ns (330 MHz, the bar of docs/chip-clock.md) and 2.50 ns (400 MHz, about where the decoder stands before layout).
 

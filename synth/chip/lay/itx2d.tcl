@@ -1,4 +1,4 @@
-# itx2d in the outline of docs/chip-floorplan.md (synth/chip/floor/plan-s70.tsv: 793.25 x 1187.2 um), all pins on the side that faces reconstruction.
+# itx2d in the outline of docs/chip-floorplan.md (plan-s70.tsv, commit 4f100e2f: 793.25 x 1187.2 um), all pins on the side that faces reconstruction.
 # The memories stand in a column at the left and at the right edge, their pins turned to the logic between: the residual store's 16 (g_res, 64 x 60)
 # above, next to the pins it is read through, the transpose memory's 32 (g_bank, 32 x 34) below; the lower half of the numbers left, the upper half right.
 set L(die) {793.25 1187.2}
@@ -51,3 +51,6 @@ set L(gpl) {-routability_driven}
 # no double spacing of the clock's first level: as long as wires are over the tracks the global router takes it from five nets at a time and begins its iterations again each time
 set L(clock_space) none
 # the pins stand clear of the memories at both edges (with --set 'pin_span 80-890' for the outline of 970.9 um): above a memory they held the largest single knot of wires
+# what the finished run used, so that it can be repeated (~/chip/lay-f-plan; the share of the tracks kept back was 0.50 / 0.25 then, placement reads it)
+set L(density) 0.52; set L(pin_span) 80-713; set L(drop_buffers) 1; set L(margin_hold) 0.05
+if {$stage in {plan place cts}} { set L(keep23) 0.50; set L(keep456) 0.25 }        ;# global routing ran again with 0.30 / 0.20

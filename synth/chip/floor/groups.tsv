@@ -1,0 +1,16 @@
+# the crossings bin/chip_wire_trial.sh routes in detail: name, from part, to part, signals (regular expression of the whole name), far: the end lies in the farthest memory. open: a part whose repeaters stand between its memories
+open	rs
+mi_store	rcg	miy	.*mi_.*
+merge_rc	teg	rcg	u_dec\.(cq_|ev_|pm_|n2_|nb_).*
+rc_merge	rcg	teg	.*
+engine0_merge	ts0	teg	.*
+engine3_merge	ts3	teg	.*
+rs_ask	rcg	rs	.*fb_.*
+rs_answer	rs	rcg	.*fb_r.*	far
+bank_ask_y	yg	rs	.*bk_.*
+bank_hold_y	rs	yg	.*bk_hold.*
+bank_ask_v	vch	rs	.*bk_.*
+bank_hold_v	rs	vch	.*bk_hold.*
+bank_data_v	rs	vch	.*bk_data.*	far
+qpel_mi	ylr	miy	.*
+rst_engine0	hst	ts0	.*rst.*

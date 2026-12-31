@@ -1,16 +1,25 @@
 # Frame memory for the FPGA builds
 
+> **2026-12-30, K60-266.** fb2 is a ring of 11 slots now, not of three superblock rows: a slot holds 128 columns of one band of the filter chain,
+> 128 lines of luma and 64 of each chroma plane, 2.70 Mbit in all instead of 23.59 at 4K. `rtl/pic_slots.sv` keeps the books, `rtl/pic_ring.sv` the memories
+> (one port each, 2 x 2048 x 40 and 4 x 512 x 40 bits a slot), `rtl/pic_flush.sv` takes strips of 512 columns. [column-chain.md](column-chain.md), section 10.
+>
+> One port is still enough, for the same reasons by slot: a strip goes to the flush only when every plane has left it, and luma's CDEF starts a block
+> column only when the slot it may need has been read for the last time. `tb/formal/strip_slots.py` proves the rules for any speed of chain and DRAM,
+> `tb/formal/pic_slots.py` that the RTL keeps them, and in every simulation a broken one stops the run. `bin/slot_ring.sh` runs the decoder with the
+> fewest slots that do, with one less (it stands still) and with planted faults.
+
 > **2026-12-28, K60-265.** The final picture's ring fb2 is `rtl/pic_ring.sv`: single-port memories at the decoder's clock, 144 of 4096 x 40 at 4K.
 > `frame_mem_uram.sv` (two reads and two writes a clock, double-pumped) and `fc_out.sv` are gone.
 >
-> One port is enough because the flush and the filter chain never want the same row of the ring:
+> (As it was until 2026-12-30.) One port is enough because the flush and the filter chain never want the same row of the ring:
 >
 > 1. a row is released to the flush only when no band of the chain writes it any more;
 > 2. a band starts only when the row that had its place in the ring has left for DRAM;
 > 3. the flush reads released rows only.
 >
-> So reads and writes always go to different places of the ring, and each place of each plane has memories of its own. `tb/formal/ring_rules.py`
-> proves this for `dec_top`'s row counters, for any speed of the chain and of the DRAM. In every simulation of the decoder a broken rule, or a
+> So reads and writes always go to different places of the ring, and each place of each plane has memories of its own. `tb/formal/ring_rules.py` (gone with it)
+> proved this for `dec_top`'s row counters, for any speed of the chain and of the DRAM. In every simulation of the decoder a broken rule, or a
 > place asked for twice in a clock, stops the run (`$fatal`). `dec_host_ring_*` and `dec_host_flushslow` make the DRAM slow, so that the ring
 > is full and read while it is written. A segment of the chain is at most 8 luma samples in one line, or 4 of a chroma plane; the flush reads 8.
 

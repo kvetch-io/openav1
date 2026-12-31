@@ -79,7 +79,7 @@ if top in ("dec_top", "dec_host", "recon_top") and os.environ.get("ITX_LANES"):
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_URAM"):
     params["FRAME_URAM"] = int(os.environ["FRAME_URAM"])
 if top == "pic_ring":                                            # the picture ring's own bench (K60-265)
-    params = {k: int(os.environ.get(e, d)) for k, e, d in (("FBX", "FBX", "9"), ("FBY", "FBY", "10"), ("WIN", "FRAME_WIN2", "3"), ("SB128", "SB128", "0"))}
+    params = {k: int(os.environ.get(e, d)) for k, e, d in (("FBX", "FBX", "11"), ("NS", "FB2_SLOTS", "11"), ("STRIP", "FL_STRIP", "512"))}
 # TILE_BUFW=N: how far dec_host reads a tile's bytes ahead, in 8-byte words a lane (16 or more; 32 by default)
 if top == "dec_host" and os.environ.get("TILE_BUFW"):
     params["TILE_BUFW"] = int(os.environ["TILE_BUFW"])
@@ -100,6 +100,8 @@ if top in ("lr_stream", "lr_stage_tb_top"):                       # the restorat
         params["LUMA"] = 0; params["SUB"] = int(os.environ["LR_CHROMA"] == "1")
     if os.environ.get("LR_SG") and top == "lr_stream":
         params["SG1"], params["SG0"] = (int(x) for x in os.environ["LR_SG"].split(","))
+if top == "host_ctl" and os.environ.get("HC_UNIT"):              # bits of the watchdog's unit: 16 in the chip
+    params["UNIT"] = int(os.environ["HC_UNIT"])
 if top == "cdef_row" and os.environ.get("CR_N"):                # lanes of the CDEF line filter
     params["N"] = int(os.environ["CR_N"])
 if top == "fc_top_tb_top" and os.environ.get("FC_CW"):           # log2 of the most 4x4 columns: 10 for a picture 4096 wide
@@ -115,7 +117,7 @@ if top in ("dec_top", "dec_host") and os.environ.get("REF_RING"):
     params["REF_RING"] = int(os.environ["REF_RING"])
 if top in ("ref_fetch", "mc_lane") and os.environ.get("REF_RING"):   # the same on the blocks' own benches (K60-94)
     params["RING"] = int(os.environ["REF_RING"])
-# HW8=1: reference patches eight words a cycle (ref_fetch's writer, mc_filt's patch store and horizontal pass; K60-153)
+# HW8=2: reference patches eight words a cycle (ref_fetch's writer, mc_filt's patch store; K60-153, K60-94)
 if top in ("dec_top", "dec_host", "recon_top", "mc_filt", "ref_fetch", "mc_lane") and os.environ.get("HW8"):
     params["HW8"] = int(os.environ["HW8"])
 # PK10=1: the reference fetches read packed 10-bit pictures (ref_fetch PK10, docs/packed-ref.md; K60-164)
@@ -163,7 +165,7 @@ if top == "ev_store":                                            # the unit benc
 if top == "frame_state_w":                                       # the unit bench (test_frame_state_w): pictures up to 1024 wide
     params = {"FBX": 10, "SB128": int(os.environ.get("SB128") or 0)}
 if top == "pic_flush":                                           # the unit bench: PF_<parameter> in the environment
-    params = {k: int(os.environ.get("PF_" + k, d)) for k, d in dict(PK10=1, SB128=0, RLAT=2, PFA=2, BUFN=4, GROUP=1, OUTA=4).items()}
+    params = {k: int(os.environ.get("PF_" + k, d)) for k, d in dict(PK10=1, SB128=0, RLAT=2, PFA=2, BUFN=4, GROUP=1, OUTA=4, STRIP=0).items()}
 if top == "tile_fetch":                                          # the unit bench: TF_NL lanes, TF_BUFW words of 8 bytes a lane
     params = {"NL": int(os.environ.get("TF_NL") or 8), "BUFW": int(os.environ.get("TF_BUFW") or 32)}
 if top == "ibc_fetch":                                           # the unit bench: a picture of the card's size
@@ -181,10 +183,15 @@ if top == "reg_tap":
     params = {"KEEP": int(os.environ.get("RT_KEEP") or "1FF", 16), "NL": int(os.environ.get("NL") or 8), "TPE": int(os.environ.get("TPE") or 2)}
 if top in ("dec_top", "dec_host") and os.environ.get("SB128"):
     params["SB128"] = int(os.environ["SB128"])
+# FL_STRIP=N: the picture leaves in strips of N luma columns (rtl/pic_flush.sv, K60-266)
+# FB2_SLOTS=N: the ring of the final picture has N slots (rtl/pic_ring.sv; 11 by default)
+for k in ("FL_STRIP", "FB2_SLOTS"):
+    if top == "dec_host" and os.environ.get(k):
+        params[k] = int(os.environ[k])
 # SB_HOLD=N: superblocks of 128 between reconstruction and the filter chain (docs/column-chain.md section 9, K60-266)
 if top in ("dec_top", "dec_host") and os.environ.get("SB_HOLD"):
     params["SB_HOLD"] = int(os.environ["SB_HOLD"])
-# FRAME_WIN2=N (with FRAME_URAM=1): fb2 (the final picture) as a ring of N superblock rows (docs/picture-memory.md)
+# FRAME_WIN2, not 0 (with FRAME_URAM=1): fb2 (the final picture) as a ring of slots (rtl/pic_ring.sv)
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_WIN2"):
     params["FRAME_WIN2"] = int(os.environ["FRAME_WIN2"])
 # SIM_FAST=1: optimise for simulation speed (Verilator -O3, compiler -O2, N threads); default is Verilator's -Os,
@@ -229,6 +236,10 @@ if params.get("REF_CACHE"):
 if os.environ.get("REF_TRACE") == "1":
     probes.append(ROOT / "tb" / "rf_trace.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-BLKSEQ"]
+# UNIT_PROBE=1: tb/unit_probe.sv bound into dec_host: what each unit does over time, unit_probe.txt in the run directory, drawn by tools/unit_chart.py
+if os.environ.get("UNIT_PROBE") == "1":
+    probes.append(ROOT / "tb" / "unit_probe.sv")
+    build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP", "-Wno-WIDTH", "-Wno-UNUSED"]
 # BYTE_PROBE=1: tb/byte_probe.sv bound into msac: the clock of every tile byte taken, byte_probe.txt in the run directory, read by
 # tools/tile_bytes.py (K60-121)
 if os.environ.get("BYTE_PROBE") == "1":
@@ -248,12 +259,6 @@ if os.environ.get("REG_PROBE") in ("1", "2", "3"):
 if os.environ.get("COL_PROBE") == "1":
     probes.append(ROOT / "tb" / "col_probe.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
-# COL_SHADOW=1: tb/col_shadow.sv, the filter chain by superblock columns as a shadow whose holds stop reconstruction (step A of
-# docs/column-chain.md, K60-257)
-if os.environ.get("COL_SHADOW") == "1":
-    probes.append(ROOT / "tb" / "col_shadow.sv")
-    build_args += ["-DCOL_SHADOW", "-Wno-DECLFILENAME", "-Wno-MULTITOP"]
-    build_dir = build_dir.parent / (build_dir.name + "_cols")
 # TS_XINIT with the whole decoder's bench: the RTL's checks are built in, and count from the end of the reset on (tb/xinit_stop.cpp, K60-293)
 if (os.environ.get("TS_XINIT") and mod == "test_dec_host_inter") or os.environ.get("TS_CHECKS_COUNT") == "1":   # the second: never armed, so that a planted fault shows what it does to the pictures
     os.environ.pop("TS_XINIT_ARMED", None)

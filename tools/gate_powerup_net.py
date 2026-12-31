@@ -6,7 +6,12 @@ Synthesis codes many state registers one-hot. With no bit set, or with several, 
 looks at the RTL, which has no such states. Here the netlist itself runs (netlist_rd.v: after mapping, the library's clock gates and OpenROAD's repair) for the shortest reset the data sheet allows, with every register, the gate's
 own among them, every memory and every input unknown (tools/netlist_reset.cpp). What is known then is the same from every start.
   power  aresetn low from the first clock                      soft  CTRL bit 0 held at 1, aresetn high: a decoder in ANY state, asleep in the middle of anything
-Each as built, and with the gate's enable held at 1: no register may take longer. Then a planted fault: the gate shut during the reset."""
+         A reset register takes CTRL bit 0 as it will be after the write under way (dec_host.sv, rst_d). A bit that stays at 1 has no write under way that clears it: byte
+         enable 0 of the write (reg_q[32], reg_bus_pkg) is held at 0. Everything else of the bus stays unknown. That these registers follow CTRL is checked in simulation, in
+         every suite (dec_host.sv, "dec_top's resets are").
+Each as built, and with the gate's enable held at 1: no register may take longer. Then a planted fault: the gate shut during the reset.
+dec_top's reset comes from a register for each tile engine and one for the rest (rtl/rst_ff.sv, K60-304): as many must be in the netlist, each known after one edge,
+and with any one of them held at 0 some state registers must stay unknown."""
 import argparse, collections, json, os, re, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, ROOT + '/tools')
 import chip_power as cp     # noqa: E402
@@ -48,8 +53,13 @@ for i, (n, _) in enumerate(regs):
     bits[flat(n)].append(i)
 found = sorted(f for f in fsm if f in bits); lost = sorted(set(fsm) - set(found)); kind = lambda f: re.sub(r'\[\d+\]', '[*]', f)
 print(f'one-hot state registers: {len(fsm)} in the log, {len(found)} found in the netlist' + (f'; not found: {lost[:8]}' if lost else ''))
-rst = f"{info['inputs']['aresetn']}"; ctrl = at['ctrl[0]']; bad = bool(lost) or not found; none = set()
-for name, hold in (('power', (f'{rst}=0',)), ('soft', (f'{rst}=1', f'{ctrl}=1'))):
+te = int(re.findall(r'\bTE=(\d+)', open(f'{chip}/config.txt').read())[-1])
+ffs = {int(m[1]): i for i, (n, _) in enumerate(regs) for m in [re.fullmatch(r'rst_e\[(\d+)\]', n)] if m}   # (a register is called after the net it drives)
+if sorted(ffs) != list(range(te + 1)):
+    sys.exit(f"%Error: reset registers of dec_top in the netlist: {sorted(ffs)}, one for each of {te} engines and one for the rest are wanted")
+print(f"reset registers of dec_top: {len(ffs)}, not merged")
+rst = f"{info['inputs']['aresetn']}"; ctrl = at['ctrl[0]']; be0 = at['reg_q[32]']; bad = bool(lost) or not found; none = set()
+for name, hold in (('power', (f'{rst}=0',)), ('soft', (f'{rst}=1', f'{ctrl}=1', f'{be0}=0'))):
     e, r = run(R, *hold); e1, r1 = run(R, *hold, f'{en}=1'); hold_long = run(4 * R, *hold)[1]
     late = [i for i in range(len(regs)) if (r[i][0] if r[i][0] >= 0 else 1 << 30) > (r1[i][0] if r1[i][0] >= 0 else 1 << 30)]
     known = [i for i in range(len(regs)) if info['behind'][i] and r[i][0] >= 0]; more = [i for i in range(len(regs)) if info['behind'][i] and r[i][0] < 0 <= hold_long[i][0]]
@@ -70,4 +80,10 @@ for name, hold in (('power', (f'{rst}=0',)), ('soft', (f'{rst}=1', f'{ctrl}=1'))
     for fault, want, g in ('shut during the reset', 0, f'{en}=0'),:
         ef, rf = run(R, *hold, g); lost_ = [f for f in good if info['behind'][bits[f][0]] and any(rf[i][0] < 0 for i in bits[f])]; behind = [f for f in good if info['behind'][bits[f][0]]]
         print(f"  planted, the gate {fault}: {len(lost_)} of {len(behind)} of these registers not put right -> {'caught' if len(lost_) == len(behind) and behind else 'NOT CAUGHT'}"); bad |= not behind or len(lost_) != len(behind)
+    if name == 'power':
+        slow = [k for k, i in ffs.items() if r[i] != (min(r[j][0] for j in ffs.values()), '1')]; bad |= bool(slow)
+        print(f"  reset registers: 1 after {sorted({r[i][0] for i in ffs.values()})} clocks" + (f'; NOT RIGHT: {slow}' if slow else ''))
+        for k, i in sorted(ffs.items()):
+            rf = run(R, *hold, f'{regs[i][1]}=0')[1]; lost_ = [f for f in good if any(rf[j][0] < 0 for j in bits[f])]
+            print(f"  planted, reset register {k} at 0: {len(lost_)} one-hot registers not put right -> {'caught' if lost_ else 'NOT CAUGHT'}"); bad |= not lost_
 print(('%Error: ' if bad else 'OK: ') + str({'reset_clocks': R, 'fsm': len(found), 'no_reset': sorted({f.split('/')[-1] for f in none})})); sys.exit(bad)

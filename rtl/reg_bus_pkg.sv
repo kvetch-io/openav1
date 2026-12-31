@@ -48,6 +48,9 @@ package reg_bus_pkg;
     function automatic logic [2:0] mf_nsrc_of(input logic [2:0] n);
         return (n > 3'd5) ? 3'd5 : n;
     endfunction
+    // The low bits of an address or a step are not kept and read 0 (BUG-107): a picture's bases and strides count in 64 bytes, those of the state areas
+    // (motion vectors, segment map, CDF rows) in 8, a beat of the port that goes there. With others a burst could be of length 0 at the end of a 4 KB page
+    localparam logic [31:0] PIC_AL = 32'hFFFF_FFC0, AREA_AL = 32'hFFFF_FFF8;
     // gm_params as the syntax can make them, 14 bits of 24 (15 for the two diagonal elements, which stand around 1.0, or are 0 in an intra frame's
     // cleared header). AV1 specification 5.9.25 (read_global_param): decode_signed_subexp_with_ref gives -4096 .. 4096 (mx = 1 << GM_ABS_ALPHA_BITS =
     // GM_ABS_TRANS_BITS = 12), shifted left by 1 for elements 2 .. 5, plus 1 << 16 for 2 and 5, by 10 for elements 0 and 1 (by 13 or 14 with 9 or 8 bits when the type is
@@ -96,7 +99,7 @@ package reg_bus_pkg;
         if (who == R_LUMA || who == R_REC) begin reg_hdr.ssx = h.ssx; reg_hdr.ssy = h.ssy; reg_hdr.mono = h.mono; reg_hdr.bit_depth = h.bit_depth; reg_hdr.seg_enabled = h.seg_enabled; end
         if (who == R_LUMA) begin
             reg_hdr.allow_intrabc = h.allow_intrabc; reg_hdr.enable_cdef = h.enable_cdef; reg_hdr.coded_lossless = h.coded_lossless; reg_hdr.lr_type = h.lr_type; reg_hdr.lr_size = h.lr_size;
-            reg_hdr.frame_height = h.frame_height; reg_hdr.upscaled_width = h.upscaled_width; reg_hdr.use_superres = h.use_superres;
+            reg_hdr.frame_height = h.frame_height; reg_hdr.upscaled_width = h.upscaled_width; reg_hdr.use_superres = h.use_superres; reg_hdr.superres_denom = h.superres_denom;
         end
         if (who == R_REC) begin reg_hdr.mi_row_start = h.mi_row_start; reg_hdr.mi_row_end = h.mi_row_end; reg_hdr.base_q_idx = h.base_q_idx; reg_hdr.delta_q_present = h.delta_q_present; end
 `ifdef REG_WHOLE

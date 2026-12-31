@@ -115,7 +115,11 @@ async def quit_anywhere(dut):
     data, _ = G.generate(1, dict(fmt="420", bd=8, w=64, h=16, sb128=False, tiles=False, screen=False, lossless=False, frames=1))
     d = op.Decoder(); d.feed_ivf(data)
     th = d.tiles[d.frames[0][0]][0]
-    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, HR.hdr_vals(th)), HR.HDR_WORDS)
+    WH = [(264, 3), (132, 2), (132, 2)]                      # luma 5 beats a line, chroma 3; bases near a 4 KB boundary: split bursts
+    # the header says how many lines the flush has and how many MI rows the sideband: three lines for a short row job, 16 for the sideband's two rows
+    head = {n: HR.words(TT.pack(HR.HDR_FIELDS, {**HR.hdr_vals(th), **HR.size_vals(WH[0][0], n)}), HR.HDR_WORDS) for n in (WH[0][1], 16)}
+    for i, w in enumerate(head[16]):
+        await ax.write(HR.R_HDR + 4 * i, w)
     await ax.write(HR.R_CTRL, 0)
     fl = dut.u_flush
     done = dict(row=0, side=0)
@@ -128,7 +132,6 @@ async def quit_anywhere(dut):
             done["side"] += int(dut.fs_done.value)
     cocotb.start_soon(count())
     # the lines of a job: two bases, so that the job after a reset never writes where the one before did
-    WH = [(200, 3), (136, 2), (136, 2)]                      # luma 4 beats a line, chroma 3; bases near a 4 KB boundary: split bursts
 
     def planes(b):
         return [(0x1000_0000 * (b + 1) + 0x10_0000 * p + 0xF80, 0x400) for p in range(3)]
@@ -138,7 +141,6 @@ async def quit_anywhere(dut):
         for p, (base, stride) in enumerate(planes(b)):
             r = HR.R_DMA_PLANE + 0x10 * p
             await ax.write(r, base); await ax.write(r + 4, 0); await ax.write(r + 8, stride)
-            await ax.write(r + 12, WH[p][0] | WH[p][1] << 16)
         await ax.write(HR.R_DMA_CFG, HR.DMA_CFG_AUTO | 2 << 4 | (3 if pk else 0))
         for a, v in ((0x1C4, 0x4000_0000 * (b + 1) + 0xFC0), (0x1C8, 0), (0x1CC, MV[0]), (0x1D0, 0x4100_0000 * (b + 1) + 0xFC0), (0x1D4, 0),
                      (0x1D8, SEG[0]), (HR.R_FS_CFG, 1), (0x718, 0x4200_0000 * (b + 1) + 0xFC0), (0x71C, 0)):
@@ -158,14 +160,16 @@ async def quit_anywhere(dut):
 
     async def begin(job, b):
         """The frame start's rewinding of the cursors and one request, by deposit."""
+        await ax.write(HR.R_PERF_SEL, 0)                      # the decoder's clock runs: it must see what is put into its registers (K60-289)
+        for i, w in enumerate(head[WH[0][1] if job.startswith("row") else 16]):
+            dut.hdr_w[i].value = w
+        await ax.write(HR.R_PERF_SEL, 0)                      # again, and the size has gone through dec_host's register
         for p, (base, _) in enumerate(planes(b)):
             fl.fl_addr[p].value = base; fl.fl_y[p].value = 0
         dut.fs_mv_cur.value = 0x4000_0000 * (b + 1) + 0xFC0; dut.fs_seg_cur.value = 0x4100_0000 * (b + 1) + 0xFC0
         fl.err.value = 0; dut.fs_err.value = 0
         if job.startswith("row"):
-            fl.fq_w.value = (int(fl.fq_r.value) + 1) % (1 << len(fl.fq_r))
-            for u in TH.decoders(dut):
-                u.flushed_cnt.value = 0; u.rel_next.value = 1   # the sequencer's counts: row 0 released, not flushed (dec_top checks the flush against them)
+            TH.flush_job(dut, WH[0][0])
         elif job == "side":
             dut.fs_row.value = 0; dut.fs_pend.value = 1
         else:
@@ -208,7 +212,7 @@ async def quit_anywhere(dut):
         for cd in cds:
             (cd.mem4 if r < 1024 else cd.mem2 if r < 1536 else cd.mem16)[copies * (r & (1023 if r < 1024 else 511))].value = cnt << n_e | v
         store.append(cnt << 240 | v)
-    total, seen = 0, {}
+    total, seen, END = 0, {}, dict(side=8, save=13)
     for job in JOBS:
         pk = job == "row_pk" and int(dut.PK10.value) != 0
         if job == "row_pk" and not pk:
@@ -224,17 +228,17 @@ async def quit_anywhere(dut):
             ks = range(0, length + 3) if job != "save" else [*range(180), *(range(length - 60, length + 3) if speed == "fast" else ())]   # the save: 1,501 rows of the same
             b = 0
             ks = list(ks)
-            for k in sorted({*ks[list(SPEEDS).index(speed)::STEP], *ks[-12:], *([length - 60] if job == "save" and speed == "fast" else ())}):   # the last states, one clock each, always
+            for k in sorted({*ks[list(SPEEDS).index(speed)::STEP], *ks[-12:], *([length - 60] if job in END and speed == "fast" else ())}):   # the last states, one clock each, always
                 what = f"{job}, {speed} memory, reset after {k} clocks"
                 port.clear(); port.rng = random.Random(1000 + k); d0 = dict(done)
                 await begin(job, b)
                 await ClockCycles(dut.clk, k + 1); await Timer(2, "ns")
-                while job == "save" and k == length - 60 and int(dut.fss.value) != 13:   # its last state is one clock long: go there
+                while job in END and k == length - 60 and int(dut.fss.value) != END[job]:   # its last state is one clock long: go there
                     await RisingEdge(dut.clk); await Timer(2, "ns")
                 was = busy(job)
                 at = (job, state(), int(port.s("awvalid").value), int(port.s("wvalid").value), bool(port.answers))
                 seen[at] = seen.get(at, 0) + 1
-                dut.ctrl.value = 1
+                HR.put_ctrl(dut, 1)
                 t0, hold = port.n, rng.choice((1, 2, 7))
                 again = rng.randint(1, 40) if k % 3 == 2 else 0
                 await ReadOnly()
@@ -242,7 +246,7 @@ async def quit_anywhere(dut):
                 beat = int(port.s("wvalid").value)
                 naw = port.n_aw                               # (this clock's address is counted later in it)
                 await ClockCycles(dut.clk, hold); await Timer(2, "ns")
-                dut.ctrl.value = 0
+                HR.put_ctrl(dut, 0)
                 n = 0
                 while True:
                     await ReadOnly()
@@ -250,7 +254,7 @@ async def quit_anywhere(dut):
                         break
                     await RisingEdge(dut.clk); await Timer(2, "ns")
                     n += 1
-                    dut.ctrl.value = 1 if again and again <= n < again + 2 else 0
+                    HR.put_ctrl(dut, 1 if again and again <= n < again + 2 else 0)
                     assert n < 8000, f"{what}: never idle (state {state()}, {port.owed()} bursts owed)"
                 assert not port.owed() and not port.err, f"{what}: idle with {port.owed()} bursts owed; {port.err[:3]}"
                 assert port.n_aw <= naw + shown, f"{what}: {port.n_aw - naw - shown} new bursts after the reset"
@@ -259,7 +263,7 @@ async def quit_anywhere(dut):
                 assert len(late) <= 64 * beat, f"{what}: {len(late)} bytes written after the reset"
                 await RisingEdge(dut.clk)
                 await Timer(2, "ns")
-                dut.ctrl.value = 0
+                HR.put_ctrl(dut, 0)
                 assert dict(done) == d0 or not was, f"{what}: reported done"
                 if job == "save" and was:
                     assert not int(dut.sv_done_s.value), f"{what}: save reported done"
@@ -347,9 +351,9 @@ async def load_after_load(dut):
             st["lat"] = 1500                                  # longer than the host needs to start the next load
             await ClockCycles(dut.clk, rng.randint(20, 400))
             over += st["owed"] > 0
-            dut.ctrl.value = 1
+            HR.put_ctrl(dut, 1)
             await ClockCycles(dut.clk, rng.choice((1, 3))); await Timer(2, "ns")
-            dut.ctrl.value = 0; st["old"] = st["owed"]
+            HR.put_ctrl(dut, 0); st["old"] = st["owed"]
             if k % 2 == 0 or k == n_resets - 1:
                 st["lat"] = 40
     for _ in range(4000):
@@ -367,8 +371,8 @@ async def load_after_load(dut):
 
 
 async def write_depth(ax):
-    """a frame header that says 8 bits a sample and nothing else: a START with any depth but 8 or 10 is refused (ERR bit 2)"""
-    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {n: 8 if n == "bit_depth" else 0 for n, _ in HR.HDR_FIELDS}), HR.HDR_WORDS)
+    """a frame header that says 8 bits a sample, 8x8 samples and nothing else: a START with a depth or a size the decoder does not take is refused (ERR bit 2)"""
+    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {**{n: 0 for n, _ in HR.HDR_FIELDS}, "bit_depth": 8, **HR.size_vals(8, 8)}), HR.HDR_WORDS)
 
 
 @cocotb.test()
@@ -450,9 +454,9 @@ async def err_after_start(dut):
         await ax.write(HR.R_START, HR.START_FRAME)
         v = await t
         seen[regs["read"] - wrote[-1]] = v
-        dut.ctrl.value = 1
+        HR.put_ctrl(dut, 1)
         await ClockCycles(dut.clk, 3); await Timer(2, "ns")
-        dut.ctrl.value = 0; dut.sv_err.value = 0
+        HR.put_ctrl(dut, 0); dut.sv_err.value = 0
         await ClockCycles(dut.clk, 200)
     dut._log.info("ERR by clocks after the write of START: " + ", ".join(f"{c}: 0x{v:x}" for c, v in sorted(seen.items())))
     assert {0, 5, 6, 7} <= set(seen), seen

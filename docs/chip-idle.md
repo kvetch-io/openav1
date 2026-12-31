@@ -159,7 +159,7 @@ What must keep its clock (15.4 mW of registers and tree, 2.6 of memory reads):
 | AXI read guards and the multiplexer in front of them | bursts in flight must be taken, also after an abort |
 | `pic_flush` and the picture ring | they write the last rows out after the decoder has finished the frame; until the last B answer has come |
 | the frame-state writer's DMA (`fss`, `fs_active`) | the same |
-| pace, bandwidth and performance counters | they measure time (a watchdog would belong here too; `rtl/` has none). Those that live in `dec_top` need the free clock beside the gated one; `perf_val`, the read register, too |
+| pace, bandwidth and performance counters | they measure time (the watchdog, `rtl/host_ctl.sv`, is outside `dec_top` for the same reason). Those that live in `dec_top` need the free clock beside the gated one; `perf_val`, the read register, too |
 | `flushed_cnt`, `fb2_free` in `dec_top` | they count what the flush reports |
 
 `dec_host` with its fetchers is then 18 mW. A gate of its own could take perhaps half. It is not a first step.
@@ -243,12 +243,12 @@ The simpler form costs 4.2 and 5.2 mW, and all of `dec_top` has one clock. This 
 
 | reason to stay awake | signal in `dec_host` | from, to |
 |---|---|---|
-| reset | `rst` = `!aresetn` or CTRL bit 0. The only one that goes straight into the enable | every flip-flop has a synchronous reset. A soft reset comes by a register write, so `write` has opened the gate already; `aresetn` has no such herald |
+| reset | `rst` = `!aresetn` or CTRL bit 0. The only one that goes straight into the enable. `dec_top` has it from registers, `aresetn` one clock later (`rst_e`, K60-304): the clock in which only they are still up is covered, since the gate shuts at the earliest one clock after `rst` fell (checked in `dec_host`) | every flip-flop has a synchronous reset. A soft reset comes by a register write, so `write` has opened the gate already; `aresetn` has no such herald |
 | write | `aw_v`, or `reg_bus_src` not idle | from the address at the door until four clocks after the write was taken. A start's pulse and the first clock of what it starts lie inside. `w_v` is not needed: nothing is taken without `aw_v`. A CDF row between DEF_DATA and the engines, either way (`hs_busy`), is over in time: a reason of its own was built, nothing failed without it even with a hold of 1, so it was taken out. A check stops the simulation if a row is on its way while the gate is shut |
 | frame | `frame_busy` | from the frame start to the last row's release |
 | flush | `dma_pend` | from a row's release to its last B answer: the picture ring's reads |
 | state | `fs_busy` | motion vectors and segment ids that are still in the writer (`fs_owed`) or on the bus, and the CDF save, from its START on |
-| tile | `tile_row` | a tile row. Alone only when it has no frame: `frame_busy` is 0 then |
+| tile | `tile_row` | a tile row. Never alone since K60-298: a tile starts only while a frame runs |
 | load | `ld_busy`, and the projection at work (`pj_busy`, a new output) | a state load runs before the frame start; the projection goes on after `ld_done`, while the host may pause |
 
 **What the hold is for.** The reasons follow each other without a gap: a write's four clocks reach to the clock in which `frame_busy`, `tile_row`, the loader's state or `fs_busy` is up. What still moves after the last reason fell is known by name:
@@ -287,9 +287,9 @@ The cases:
 | `aresetn` while shut | open in the same clock | reset |
 | CTRL bit 0 held for long | stays open. Power, no error | reset |
 | a refused stream (bit depth), a frame started too early | no start is sent (`reg_bus_src`). The status comes from `refused` and `err`, outside. The frame before goes on | write; the frame before by its own reasons |
-| a tile outside a frame | ERR bit 2 is raised by `win_unsup` in `dec_top`, the tile must still run to its end | tile |
+| a tile outside a frame | it does not start (K60-298): `reg_bus_src` holds the start back, `dec_host` sets ERR bit 2 | write |
 | a damaged stream | the tile ends, zeros are decoded; or, with a tile missing, the frame never ends: open until the soft reset, as now | frame |
-| an error interrupt | **there is none**: `rtl/` has no interrupt output, the host polls. The causes in `dec_top` are levels that stand still when it stops, or pulses that can only come while it works; `dec_host` collects them on the free clock | - |
+| the interrupt (since 2026-12-31) | `rtl/host_ctl.sv` and its causes are outside `dec_top` and run on; the pin rises with the gate shut ([datasheet.md](datasheet.md), "Interrupt, idle, lock"). The causes in `dec_top` are levels that stand still when it stops, or pulses that can only come while it works; `dec_host` collects them on the free clock | - |
 | CDF save, frame-state and motion-vector writes that end after the last row | `fs_busy` has no gap (AV1-22): it falls one clock after the last `fs_done` | state |
 | the last picture rows | `dma_pend` falls with the last B answer; `flushed_cnt` and `fb2_free` follow | flush, the hold (2 clocks) |
 | the flush is off (DMA_CFG bit 8 = 0) | released rows stay queued, `dma_pend` stays up: never shut. No such host exists, and the next frame would be refused as well | flush |
@@ -329,6 +329,8 @@ So 9 clocks of `rst` are enough at power-up; that is a property of the decoder, 
 | registers that only a longer reset (64 clocks) would clear | 0 | 0 |
 | planted: the gate held shut during the reset | caught: none of the 51 behind the gate is put right | caught: none of the 39 |
 
+These figures are from before `dec_top` had reset registers of its own (K60-304). `aresetn` now reaches it one clock later, so its column should read one clock more (12 of 16; expected, to be measured on the next chip netlist). The tool then also wants one reset register for each engine and one for the rest in the netlist, and holds each at 0 in turn: that must be caught.
+
 `ws_ph` and `fmode_s` hold data and are the same without the gate; the chip's flow now keeps the RTL's code for them (K60-293), so a run of today re-codes 40 and keeps 16 (seen in `fsm.tsv` on this branch). Any other one-hot register that is not put right fails the tool. So does a re-coded register that the log or the flow's `fsm.tsv` names and the tool does not read or find.
 Without the gate the flow of 928c6df re-codes 57 registers (`docs/chip-state-codes.md`). The one that is not here is `mf_project`'s `as`: the gate reads it through a new output, `busy`, and yosys then keeps its binary code ("users of register don't seem to benefit from recoding"). Its four bits are right after the first edge too, and stay unknown with the gate held shut. It needs 29 GB and 11 minutes, once for every decoder run.
 
@@ -354,7 +356,7 @@ With the chip's hold of 64, `frame`, `flush`, `tile` and `load` are caught in `d
 | `dec_host_gate` | 182 register writes, the address at every clock from 5 before to 5 after the shut-off and 40 later; 14 in the very clock. No wait state: each answered as with the gate open. Refused CDF rows. Resets while shut. Four of the faults |
 | `dec_host_gate_up` | the reset, above |
 | `dec_host_gate_hold` | two clips with the twin and a host that pauses |
-| `dec_host_gate_tile` | tiles without a frame |
+| `dec_host_gate_tile` | tiles without a frame, which do not start |
 | `dec_host_gate_seg` | segment ids and filter-intra, a host that pauses |
 | `dec_host_gate_64`, `dec_host_gate_64rc` | the chip's hold of 64, a host that pauses longer |
 
@@ -417,6 +419,49 @@ This also showed that the bench's own row number (0x605) was past the last row, 
 **A read on its way when the clock stops** (K60-292's cut 4 reads the filter-intra store in `ipred` and the kept row of segment ids in `blk_ctx` through a register). Nothing can be lost: the address, the memory, its output register and all who use it have the same clock, and stop and go on together.
 And no such read is under way when the clock stops: `ipred` reads for a block inside a tile, and the copy of the segment row behind the last superblock row (128 clocks, more than the hold) keeps `wbusy` up, on which the tile's end waits.
 The twin tests both: the FSMs and read registers of `ipred` and of every engine's `blk_ctx` are compared in every clock, and a clock that stops with one of these FSMs not at rest ends the run. `GATE_TWIN_READS=ip` or `ctx` compares these alone. With the reason `tile` taken out (`dec_host_gate_tile`) each catches it by itself: `blk_ctx` in the clock of its first read, `ipred` in its first state.
+
+**The ring of slots** (K60-266: `pic_ring` with its books `pic_slots`, both on the gated clock; `pic_flush`, which reads them, on the clock that never stops). Read in the RTL of b8b1f707, then run with the strips merged into batch 38 (123eb31a; results below):
+
+| question | answer |
+|---|---|
+| who holds the clock behind the filters' end | `flush` (`dma_pend`) alone. A strip is in it from its token to its last write answer: queued (`fq_w != fq_r`), then in hand (`rows_out`) |
+| is there a clock between `frame` and `flush` | no. The last strip leaves `pic_slots` in the clock in which `closed` rises; `frame_busy` falls one clock later at the earliest, and in that clock the token is in the queue |
+| the last read and its data | the samples are on the bus two clocks after the read, the write answer comes later. `flush` is still up |
+| the last slots given back (`free`) | one clock after the strip's last read: also long before the answer. So the books are level (`base` = `freed`) before the clock stops |
+| what moves after `flush` fell | as before: `flushed_cnt` one clock later, `fb2_free` two. Also with the last strip, which counts two rows in two clocks: `flush` stays up for the second (`dn_r`) |
+| `n_unit`, a register behind the header | one clock behind the header's register, as the planes' copies: the reason `write` and the hold cover it |
+| a soft reset with strips unread | the reset opens the gate, ring and books are cleared; `flush` stays up until the bus has its answers |
+
+No new reason to run is needed, and none can go. `flush` is up longer than the ring needs (until the answers, not the last read); that costs power only with slow memory.
+
+What watches it: `dec_host` stops the simulation when the flush reads the ring or gives back a slot while the clock stands still. The twin compares the ring's request and read registers and all books in every clock, and stops when the clock has stood for three clocks with a slot not read.
+`GATE_TWIN_READS=ring` compares these alone. `dec_host_gate_strips` runs that with slow writes and four slots, then takes `flush` out: this must be found.
+
+Suites for the pair, with the twin and a host that pauses (`GATE_TWIN=1 TS_PAUSE=300`):
+
+| suites | why |
+|---|---|
+| `dec_host_flushslow`, `dec_host_flushslow_pk10` | four slots, strips of 128, slow writes, reads refused: the ring is full at the filters' end |
+| `dec_host_te4_holds`, `dec_host_gen_holds` | the ring full for long, eight and three slots |
+| `dec_host_strip`, `dec_host_inter_bd10_pk10` | many strips a band; strips of 512, one a band |
+| `bin/slot_ring.sh`: `sr`, `sr_slow`, `sr_eight`, `sr256_six` | two slots a unit, super-resolution, eleven, eight and six slots |
+| `dec_host_strip_quit`, `dec_host_quit` | a soft reset at every phase of a strip |
+| `dec_host_early_first`, `dec_host_early_rows` | the next frame's start with strips still in the ring |
+| `dec_host_picberr`, `dec_host_bad_abort` | writes answered with an error; a reset with writes owed |
+| `dec_host_warm`, `dec_host_warm_mf`, `dec_host_warm_pf`, `dec_host_warm_sr` | warm resets around a frame, in the motion field, the filters and super-resolution, the chip's sizes |
+| `dec_host_gate_64rc`, `dec_host_gate_tile`, `dec_host_gate_strips` | the hold of 64; no frame; the planted fault |
+
+Without the twin: `dec_host_hold2` (random hold-ups inside `dec_top`), `dec_host_poweron_10` (random start values).
+
+Results (simulated, 2026-12-30):
+
+| what | result |
+|---|---|
+| the 19 suites with the twin and the 4 cases of `slot_ring.sh` | all pass, 11,799,294 clocks compared, no difference; the gate shut in every one, 1 to 224 times |
+| `dec_host_hold2`, `dec_host_poweron_10`, without the twin | pass |
+| planted, `flush` taken out as a reason (`dec_host_gate_strips`) | caught by the twin's check of the books: "the clock stands still with slots not read yet: 12 given, 9 free again" |
+
+The planted fault needs slow writes. With fast ones the ring is empty before the hold of 64 is over, and the fault would do no harm.
 
 **The idle counters.** `R_IDLE`, `B_IDLE`, `W_nothing_offered` and the idle ones of motion compensation stop with the decoder on the chip, so they no longer count the clocks between the frame's end and the read. The sums still hold: `tools/perf_budget.py` and `tools/chip_budget.py` take the frame's clocks from the sum of the block FSM's states, which stands still in the same clocks,
 and the difference is only in their "tail". `tools/host/pace.py` uses the tile's clocks alone. On the card nothing changes: the gate is a wire there.

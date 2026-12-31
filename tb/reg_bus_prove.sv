@@ -8,7 +8,7 @@ module reg_bus_prove
     parameter int NL = 1, TPE = 1
 ) (
     input logic clk, input logic aresetn, input reg_bus_t bus, input logic do_write, input logic [9:0] wi,
-    input logic srst, input logic [7:0] go, input logic [7:0] start, input logic st_fmt, st_open, input logic hs_run, input logic [2:0] n, input reg_vals_t r
+    input logic srst, input logic [7:0] go, input logic [7:0] start, input logic st_fmt, st_open, st_none, input logic hs_run, input logic [2:0] n, input reg_vals_t r
 );
     logic [7:0] t_start; logic t_rst; reg_vals_t v;
     reg_tap #(.NL(NL), .TPE(TPE)) u_tap (.clk, .bus, .v, .start(t_start), .rst(t_rst));
@@ -28,13 +28,13 @@ module reg_bus_prove
             reset:   assert (t_rst == srst);
             held:    assert (u_tap.g_go.srst == srst);
             settled: assert (t_start == 8'd0 || wr[3:1] == 3'd0);           // the last register before a start was written four clocks before it or earlier
-            refused: assert (!(t_start[1] && (st_open || st_fmt)));
+            refused: assert (!(t_start[1] && (st_open || st_fmt)) && !(t_start[0] && (st_none || st_fmt)));
             cdfrow:  assert (!(do_write && hs_run));                        // no register is written while a CDF row leaves
         end
     end
 endmodule
 bind dec_host reg_bus_prove #(.NL(NL), .TPE(TPE)) u_reg_bus_prove (.clk, .aresetn, .bus(reg_bus), .do_write, .wi, .srst(ctrl[0]),
-    .go({go_save, start[6], 4'd0, go_frame, go_tile}), .start, .st_fmt, .st_open, .hs_run, .n(u_src.n), .r('{hdr: hdr, ihdr: ihdr, rh: rh, lh: lh, ch: ch,
+    .go({go_save, start[6], 4'd0, go_frame, go_tile}), .start, .st_fmt, .st_open, .st_none, .hs_run, .n(u_src.n), .r('{hdr: hdr, ihdr: ihdr, rh: rh, lh: lh, ch: ch,
         ref_planes: ref_planes, ref_dims: ref_dims, ref_scales: ref_scales, ref_slot: ref_slot_r, ref_cfg: ref_cfg_r[1:0],
         cur_planes: cur_planes, cur_cfg: dma_cfg[1:0],
         mf_nsrc: mf_nsrc_r[2:0], mf_src_base: mf_src_base, mf_src_rowb: mf_src_rowb, mf_src_sign: mf_src_sign,

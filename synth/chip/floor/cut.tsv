@@ -1,8 +1,8 @@
 # The cut (docs/chip-floorplan.md, K60-236). part	kind (hard: laid out by itself, a macro at the top; loose: cells and macros of the top)	module hardened (parts with the same one share a layout)	units of units.tsv	what
-ts0	hard	tile_syntax	ts0	tile engine 0
-ts1	hard	tile_syntax	ts1	tile engine 1
-ts2	hard	tile_syntax	ts2	tile engine 2
-ts3	hard	tile_syntax	ts3	tile engine 3
+ts0	hard	tile_syntax	ts0,cpe0,rff0	tile engine 0
+ts1	hard	tile_syntax	ts1,rff1	tile engine 1
+ts2	hard	tile_syntax	ts2,cpe1,rff2	tile engine 2
+ts3	hard	tile_syntax	ts3,rff3	tile engine 3
 itx	hard	itx2d	itx	inverse transform
 ip	hard	ipred	ip	intra prediction
 mc	hard	mc_filt	mc	luma motion compensation filter
@@ -11,16 +11,15 @@ ycdef	hard	cdef_stream (luma)	ycdef	luma CDEF
 ylf	hard	lf_stream (luma)	ylf	luma deblocking
 ylr	hard	lr_stream (luma)	ylr	luma loop restoration
 ysr	hard	sr_stream (luma)	ysra	luma super-resolution, picture lines
-uch	hard	fc_plane (chroma)	uchain	U filter chain, whole
-vch	hard	fc_plane (chroma)	vchain	V filter chain, whole
-pj	hard	mf_project	pj	motion field projection
+uch	hard	fc_plane (chroma)	uchain,cpu	U filter chain, whole
+vch	hard	fc_plane (chroma)	vchain,cpv	V filter chain, whole
 rs	hard	fc_rstore	rs	row store
 fb2	hard	pic_ring	fb2	final-picture ring
 miy	hard	mi_store (luma)	mi_y	block information, luma
 miu	hard	mi_store (chroma)	mi_u	block information, U
 miv	hard	mi_store (chroma)	mi_v	block information, V
 fb0	hard	frame_mem_uram_w	fb0	reconstruction's picture ring; gone in s70
-rcg	loose	-	rc,cfl,ws,rf,ff,qm,el,wrc	reconstruction: glue, small units, line above a row
-yg	loose	-	yglue,yfeed,ybc,ybs,yff,ysrb,fc,fo	luma chain: feed, boundary lines, output; what the planes share
-teg	loose	-	te,eq0,eq1,eq2,eq3	merge of the tile engines, their event stores and queues
-hst	loose	-	host,top,fsl,fsw	registers, stream and DRAM ports, frame state, sequencer
+rcg	loose	-	rc,cfl,ws,rf,ff,qm,el,wrc,cprec,top,rff4	reconstruction: glue, small units, line above a row
+yg	loose	-	yglue,yfeed,ybc,ybs,yff,ysrb,fc,fo,cpy	luma chain: feed, boundary lines, output; what the planes share
+teg	loose	-	te,eq0,eq1,eq2,eq3,cpteg	merge of the tile engines, their event stores and queues
+hst	loose	-	host,fsl,fsw,pj	registers, stream and DRAM ports, frame state, sequencer; the motion field projection (811 pins, too many for a block of its size)

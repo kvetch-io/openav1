@@ -298,7 +298,7 @@ def main():
         rows = {}
         for r in host.perf_tiles:
             rows.setdefault(r["tag"].rsplit(" tile row", 1)[0], []).append(r["recon"])
-        last = {k: {**v[-1], **pace_frame(v)} for k, v in rows.items()}      # P_ columns only on an image with the pace counters
+        last = {k: {**v[-1], **pace_frame(v)} for k, v in rows.items() if v[-1] is not None}      # P_ columns only on an image with the pace counters
         names = list(next(iter(last.values())))
         with open(args.perf_recon, "w") as f:
             f.write("frame," + ",".join(names) + "\n")

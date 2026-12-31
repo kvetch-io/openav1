@@ -167,16 +167,15 @@ def tap_form(n, wide, copy):                           # the same as free bits: 
     return b, "{" + ", ".join(out) + "}"
 
 
-for hw8 in (2, 0, 1):
-    ns = 8 if hw8 == 1 else 4
+for hw8 in (2, 0):
     CASES[f"mc_filt_taps_hw8_{hw8}"] = dict(mod="mc_filt", src=["px_pkg", "mc_tables_pkg", "mc_filt"], par=f"-G HW8={hw8}", cut=1, quick=5, mem=8, legal="{1'b0, wt0} + {1'b0, wt1} == 6'd16",
         gone={f"{x}_wt1": f"5'd16 - @{x}_wt0@" for x in "pqvx"},
         same=[("mc_tables_pkg", "return WARPED_FILTERS[{offs, t}];", "return (offs <= 8'd192) ? WARPED_FILTERS[{offs, t}] : 8'sd0;")],      # never read there: mc_filt's own check in simulation
         hold=" && ".join([f"@{x}@ <= 5" for x in ("p_fidx", "p_fidy", "q_fidy", "v_fidy")] + [f"@{x}_wt0@ <= 16" for x in "pqvx"] + [tap_range("tx", 0, False, 0), tap_range("ty", 0, False, 7), tap_range("qty", 0, False, 7), tap_range("vty", 0, False, 7)]
-                         + [tap_range(f"htap[{j}]", 4, j < 2 or hw8 != 2, 0) for j in range(ns)] + [tap_range(f"vtap[{j}]", 4, j < 2 or hw8 != 2, 7) for j in range(4)]),
+                         + [tap_range(f"htap[{j}]", 4, j < 2 or hw8 != 2, 0) for j in range(4)] + [tap_range(f"vtap[{j}]", 4, j < 2 or hw8 != 2, 7) for j in range(4)]),
         # the blend, f_d, is the same text in every build: asked in one
         split={r"hp\[\d\]": 19, r"vp\[\d\]": 25, "f_d": [544] + [10] * 16 + [23]}, only="" if hw8 == 2 else r"^(?!f_d$)", by=("f_d", [f"@x_wt0@ == {k}" for k in range(17)]),
-        form={**{f"htap[{j}]": tap_form(4, j < 2 or hw8 != 2, 0) for j in range(ns)}, **{f"vtap[{j}]": tap_form(4, j < 2 or hw8 != 2, 7) for j in range(4)}},      # what `hold` proves of them
+        form={**{f"htap[{j}]": tap_form(4, j < 2 or hw8 != 2, 0) for j in range(4)}, **{f"vtap[{j}]": tap_form(4, j < 2 or hw8 != 2, 7) for j in range(4)}},      # what `hold` proves of them
         plant=[("w0s * (p0 - p1) + 22'sd128", "w0s * (p0 - p1) + 22'sd127"), ("1, 6: tap_n = 9'(signed'({v[4:1], 1'b0}))", "1, 6: tap_n = 9'(signed'({v[3:1], 1'b0}))"), ("copy = on && !v[8] && v[7]", "copy = on && v[7]")][hw8 != 2:])
 
 

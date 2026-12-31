@@ -34,8 +34,8 @@ module recon_top
                                              //    block copy source row still in the row store is read there, an older one from DRAM
     parameter int REF_RING = 16,             // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
                                              //    speed on one engine; 8 closes two engines at 100 MHz on the U200, 2026-11-08)
-    parameter int HW8 = 0,                   // reference patches (ref_fetch / mc_filt / mc_lane HW8): 0: four words a cycle; 1: eight, written and
-                                             //    filtered horizontally (K60-153); 2: eight written, the filter still makes four groups a cycle (K60-94)
+    parameter int HW8 = 0,                   // reference patches (ref_fetch / mc_filt / mc_lane HW8): 0: four words a cycle; 2: eight, the filter
+                                             //    makes four groups a cycle either way (K60-153, K60-94)
     parameter int PK10 = 0,                  // 1: both reference fetches read packed 10-bit pictures too (ref_pk10 / cur_pk10,
                                              //    ref_fetch PK10, docs/packed-ref.md, K60-164); 0: the two inputs are ignored
     parameter int RCH2 = 0,                  // 1: a read channel per fetcher (K60-162): this module's reference fetch on m_axi_*,
@@ -1192,7 +1192,7 @@ module recon_top
                         // (((w - 1) xStep + 1023) >> 10) + 8 reference columns (rows likewise): ref_fetch's w + 7
                         logic signed [31:0] stx, sty;
                         logic [18:0] cw, ch;
-                        // the strip's offset in steps: strips are 32 wide in a frame with scaled references (HW8 other than 2: 8 wide
+                        // the strip's offset in steps: strips are 32 wide in a frame with scaled references (HW8 = 0: 8 wide
                         // when the unit's other list warps): test10310 frame 2, GLOBAL_GLOBALMV compound of a global
                         // warp (list 0) and a 5.5x scaled reference (list 1), read 32 px too far from the second strip on
                         stx = round2s8(sc_bx) + 32'sd32 + 32'(signed'({20'b0, sc_xs})) * 32'(signed'(32'(mc_sc) << mc_ss));

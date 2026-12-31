@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/ref_fetch_lanes.py: the lane rule of ref_fetch's eight-word writer (HW8 = 1, generate block g_w8) against the
+"""tools/ref_fetch_lanes.py: the lane rule of ref_fetch's eight-word writer (HW8 = 2, generate block g_w8) against the
 four-word writer's (g_w4), as indices into the line buffer, by enumeration (K60-153). Prints the lanes compared and
 how many differ (0); exit 1 on any difference. About a minute."""
 import sys

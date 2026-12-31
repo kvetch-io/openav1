@@ -30,6 +30,8 @@ module fc_top
     input  logic            last_band,
     input  logic            lim_all,         // how far the band is reconstructed (lf_feed); moves during the band
     input  logic [MIW-1:0]  lim_col,
+    output logic [CW:0]     cd_col_y,        // luma's CDEF: first 4x4 column of the block column it filters next
+    input  logic            cd_hold_y,       // it must not start that one: no place for its output (chroma's never gets ahead of it, below)
     output logic            busy,
     output logic            band_done,
     output logic            err_ovf,
@@ -77,10 +79,11 @@ module fc_top
         p_act = hq.mono ? 3'b001 : 3'b111;
         // luma's directions exist for the block columns before cd_col[0]; a chroma block column at 4x4 column c lies
         // under luma's 4x4 columns from c << ssx on, and luma's block column there is two 4x4 columns wide
-        cd_hold[0] = 1'b0;
+        cd_hold[0] = cd_hold_y;
         for (int p = 1; p < 3; p++)
             cd_hold[p] = (CW+2)'(cd_col[0]) < (((CW+2)'(cd_col[p]) << hq.ssx) + (CW+2)'(2)) && (cd_col[0] < n_col_y);
     end
+    assign cd_col_y = cd_col[0];
     generate for (genvar p = 0; p < 3; p++) begin : g_p
         fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW), .SUB(p == 0 ? 0 : SUB)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh[p]), .ch_i(ch[p]), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
             .band_start_i(band_start && p_act[p]), .row0_i(row0), .n_blk_i(p == 0 ? n_blk : n_blk_c), .n_col_i(p == 0 ? n_col_y : n_col_c),

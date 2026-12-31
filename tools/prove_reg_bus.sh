@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # prove_reg_bus.sh [outdir]: tb/reg_bus_prove.sv by induction, on dec_host as it is, for eight lanes (two tiles an engine) and for four
 # (one). dec_top, tile_fetch, pic_flush, cdf_save, axi_rd_guard and rf_axi_mux are cut out: whatever they answer, it holds. Then the
-# start wait and the refusal are taken out of a copy, and the proof must fail for each. Prints an OK line. About two minutes, 2 GB.
+# start wait, the refusals and the row's wait are taken out of a copy, and the proof must fail for each. Prints an OK line. About two minutes, 2 GB.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); tc=$root/toolchain/oss-cad-suite/bin
 out=${1:-$root/build/prove_reg_bus}; rm -rf "$out"; mkdir -p "$out"; cd "$out"; out=$PWD
@@ -24,7 +24,7 @@ for p in "8lanes 4 2" "4lanes 4 1"; do
   echo "$1: proven"
 done
 caught=0
-for f in "nowait|!(a == A_START \&\& !idle)|1'b1" "refused|d: (a == A_START) ? {24'd0, ok} : d|d: d" "row|!(def_way \&\& !idle)|1'b1"; do
+for f in "nowait|!(a == A_START \&\& !idle)|1'b1" "refused|d: (a == A_START) ? {24'd0, ok} : d|d: d" "row|!(def_way \&\& !idle)|1'b1" "noframe|!shut \&\& !none|!shut"; do
   IFS='|' read -r n from to <<< "$f"; from=${from//\\&/&}
   rm -rf rtl_$n; cp -r "$root/rtl" rtl_$n
   python3 - "rtl_$n/reg_bus_src.sv" "$from" "$to" <<'P'

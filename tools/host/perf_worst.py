@@ -24,7 +24,8 @@ Beside them, not part of the partition:
   tail      = the frame's clocks outside T_tile_busy, in %, and outms the same in ms: the counters run from the host's
               reset of the decoder before the frame to their reading right after tile done, so this is what the host
               does between the reset and the tile row's start (registers; on a frame with default CDFs the 13,509
-              register writes of the default rows, tb/host_regs.py run_tile_row) plus the reading itself;
+              register writes of the default rows, tb/host_regs.py run_tile_row) plus the reading itself; with host software since K60-302
+              the reading comes when the picture is through, and the filters and the flush after the last tile are in it too;
   stall     = PERF_SYN (the syntax decoders held a finished transform block because reconstruction had not taken the
               last one: syntax waiting for reconstruction);
   maxtile   = the largest tile's share of the frame's bytes (--ivf): the four tile engines split a frame by columns;

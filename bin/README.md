@@ -15,7 +15,7 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 | `blk_gate.sh <block> <test env...>` | netlist replay of one block; its result goes to `~/logs/gate-runs.log` too |
 | `gate_lost.sh` | gives a gate that was killed outright (SIGKILL, power cut) its result line, `rc=lost`; the Pi's watcher runs it |
 | `ooc_synth.sh <top> <tag> <worktree>` | out-of-context synthesis of one module for the U200 part |
-| `image.sh <worktree> <tag> [--card u200\|u250] [--design decoder\|memtest] [--size 1080p\|4k] [--te N] [--tpe 1\|2] [--mhz N] [--ring N] [--strategy NAME]` | one image `<card>-<tag>-<commit>` (default the U200's decoder), through `ramq`, with its ticket and its line in `~/logs/u200-builds.log`, the one build log of every card |
+| `image.sh <worktree> <tag> [--card u200\|u250] [--design decoder\|memtest] [--size 1080p\|4k] [--te N] [--tpe 1\|2] [--mhz N] [--ring N] [--strategy NAME]` | one image `<card>-<tag>-<commit>` (default the U200's decoder), through `ramq`, with its ticket and its line in `~/logs/u200-builds.log`, the one build log of every card An image that cannot meet timing stops after `opt_design` (decoder clock below -3 ns) or after `place_design` (any clock below -2 ns): `fpga/u200/slack_gate.tcl`; its line then reads `rc=1 STOPPED after ...: WNS ... NOT-MET`, the worst paths are in its log. After a change there: `tools/test_slack_gate.sh` |
 | `after_build.sh <name> <card>-<tag>-<commit>...` | waits for images, then measures each on its card; ends with a message when a build is gone without a result |
 | `card_measure.sh <bitstream> <tag> [4K clip id ...]` | programs an image into the card its name says (`u250-...`: the U250), decodes the two 1080p clips checked and unchecked with the host software of the image's own commit, and for a 4K image the 4K clips through `clips4k.sh`; a bit-exact, timing-clean image stays on the card, otherwise the previous one is put back |
 | `clips4k.sh [--card u200\|u250] [--host <dir>] [clip id ...]` | the 4K clips through the image on the card: unchecked fps twice, per-frame counters by frame size class (`tools/host/perf_classes.py`), checked against dav1d; the 4K scoreboard, headline `4thTTlsnjFo` |
@@ -34,7 +34,8 @@ a day, so changes are batched:
 
 1. A change is written on its own branch and gets its fast checks there: `tools/check_decl_order.py`, `tools/check_casts.py`, the unit suites
    of what it touches, out-of-context synthesis of each changed module with the utilisation read, the memory twin for
-   anything on the memory path. It has its own ticket on the Changes board.
+   anything on the memory path. A change to `rtl/reg_bus_pkg.sv`, `dec_top`, `dec_host`, `clk_gate` or a part that reads a frame register also runs `tools/prove_reg_read.sh`
+   (a few minutes): it finds a register bit that the chip's copies leave out, which ordinary suites do not show (BUG-108). It has its own ticket on the Changes board.
 2. `batch.sh add <branch>` puts it on `next` (worktree `~/openav1-wt-next`). More changes join while the batch is open.
 3. `batch.sh nightly CHG-a,CHG-b` runs the one nightly of the batch; `batch.sh images <tag> CHG-a,CHG-b` builds the
    one image (the U250 at 90 MHz, the standing image's options; `--card` and `--tpe` for another; `--mhz 80` for a commit whose 90 MHz image did not meet: the

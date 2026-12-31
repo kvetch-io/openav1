@@ -9,7 +9,7 @@
 // Two rules make the order enough:
 //   - a START is taken only when nothing is on the way (idle). So it is decided here, on what every earlier write has left behind,
 //     and each part has had all of its registers for two clocks when the start arrives
-//   - only the starts that count are sent. A tile, a frame or a save that is refused (sample depth, the frame before has not left) has its
+//   - only the starts that count are sent. A tile, a frame or a save that is refused (sample depth, the frame before has not left, a tile without a frame) has its
 //     bit 0 on the bus: no part ever sees it. dec_host alone gets the bits as written and the reasons (st_*), for STATUS and ERR
 // A read waits for idle as well, so it never shows the time before a write that was answered.
 module reg_bus_src
@@ -26,10 +26,11 @@ module reg_bus_src
     input  logic        fmt_bad,             // the header's sample depth is neither 8 nor 10
     input  logic        prev_open,           // the frame before has not left
     input  logic        closed,              // ERR bit 13: the last frame start was refused
+    input  logic        no_frame,            // no frame runs: a tile must not start (K60-298)
     output reg_bus_t    bus,
     output reg_bus_t    q,                   // what dec_host's own registers take
     output logic [7:0]  st_raw,              // with q, when it is a START: its bits as written
-    output logic        st_fmt, st_open,     // and why it may not count
+    output logic        st_fmt, st_open, st_none, // and why it may not count
     output logic        idle                 // nothing is on the way
 );
     localparam logic [9:0] A_START = 10'h003, A_DEF = 10'h00B;
@@ -37,19 +38,21 @@ module reg_bus_src
     logic       def_way;                     // it was a DEF_ADDR: the row's words must not be written again before the row has left
     logic       shut;
     logic [7:0] ok;
-    logic [7:0] raw1; logic fmt1, open1;
+    logic       none;                        // it asks for a tile, and neither runs a frame nor starts one with it; behind a refused frame that refusal stands
+    logic [7:0] raw1; logic fmt1, open1, none1;
     assign idle = (n == 3'd0);
     assign take = req && !hs_busy && !(def_way && !idle) && !(a == A_START && !idle);
     assign shut = d[1] ? prev_open : closed;
-    assign ok   = {d[7] && !fmt_bad, d[6], 4'd0, d[1] && !fmt_bad && !shut, d[0] && !fmt_bad && !shut};
+    assign none = d[0] && !d[1] && no_frame && !closed;
+    assign ok   = {d[7] && !fmt_bad, d[6], 4'd0, d[1] && !fmt_bad && !shut, d[0] && !fmt_bad && !shut && !none};
     always_ff @(posedge clk) begin
         if (!aresetn) begin n <= 3'd0; def_way <= 1'b0; end
         else if (take) begin n <= 3'd4; def_way <= (a == A_DEF); end
         else if (!idle) n <= n - 3'd1;
         bus  <= '{rstn: aresetn, v: take && aresetn, a: a, be: be, d: (a == A_START) ? {24'd0, ok} : d};
-        raw1 <= d[7:0]; fmt1 <= fmt_bad; open1 <= prev_open;
+        raw1 <= d[7:0]; fmt1 <= fmt_bad; open1 <= prev_open; none1 <= none;
         q    <= bus;
         if (!aresetn) q.v <= 1'b0;
-        st_raw <= raw1; st_fmt <= fmt1; st_open <= open1;
+        st_raw <= raw1; st_fmt <= fmt1; st_open <= open1; st_none <= none1;
     end
 endmodule

@@ -61,17 +61,18 @@ class Model:
         g, v = self.g, {}
         for n, (base, words) in self.WIN.items():
             v[n] = sum(g(base + 4 * i) << 32 * i for i in range(words)) & (1 << self.widths[n]) - 1
+        # low bits of bases and strides are not kept: 6 of a picture's, 3 of a state area's (BUG-107)
         ref = lambda s, o, b=32: g(0x400 + 0x40 * s + o, b)
-        v["ref_planes"] = sum((ref(s, 16 * p) | ref(s, 16 * p + 4, 8) << 32 | ref(s, 16 * p + 8) << 40) << 72 * (3 * s + p) for s in range(8) for p in range(3))
+        v["ref_planes"] = sum((ref(s, 16 * p) & ~63 | ref(s, 16 * p + 4, 8) << 32 | (ref(s, 16 * p + 8) & ~63) << 40) << 72 * (3 * s + p) for s in range(8) for p in range(3))
         v["ref_dims"] = sum(ref(s, 0x30) << 32 * s for s in range(8))
         v["ref_scales"] = sum(ref(s, 0x34) << 32 * s for s in range(8))
         v["ref_slot"], v["ref_cfg"] = g(0x600, 21), g(0x604, 2)
-        v["cur_planes"] = sum((g(0x190 + 16 * p) | g(0x194 + 16 * p, 8) << 32 | g(0x198 + 16 * p) << 40) << 72 * p for p in range(3))
+        v["cur_planes"] = sum((g(0x190 + 16 * p) & ~63 | g(0x194 + 16 * p, 8) << 32 | (g(0x198 + 16 * p) & ~63) << 40) << 72 * p for p in range(3))
         v["cur_cfg"] = g(0x180, 2)
         src = lambda s, o, b=32, at=0: g(0x740 + 0x20 * s + o, b, at)
         v["mf_nsrc"] = min(g(0x724, 3), 5)                    # 6 and 7 count as 5 (K60-303)
-        v["mf_src_base"] = sum((src(s, 0) | src(s, 4, 8) << 32) << 40 * s for s in range(5))
-        v["mf_src_rowb"] = sum(src(s, 8, 16) << 16 * s for s in range(5))
+        v["mf_src_base"] = sum((src(s, 0) & ~7 | src(s, 4, 8) << 32) << 40 * s for s in range(5))
+        v["mf_src_rowb"] = sum((src(s, 8, 16) & ~7) << 16 * s for s in range(5))
         v["mf_src_sign"] = sum(src(s, 12, 1, 8) << s for s in range(5))
         v["mf_src_tocur"] = sum(src(s, 12, 8) << 8 * s for s in range(5))
         v["mf_src_off"] = sum((src(s, 16) | src(s, 20, 24) << 32) << 56 * s for s in range(5))

@@ -1,0 +1,3 @@
+# tools/check_dividers.sh: divisions by a constant that is no power of two, read one by one. <file> | <the expression as written> | <why it is small>
+blk_syntax.sv | (5'(sq_sym) + 5'd1) / 5'd3 | the sign of CfL's U: 5 bits by 3, so every bit is a function of five inputs, one LUT; batch 37 met its clock with it
+blk_syntax.sv | (5'(sq_sym) + 5'd1) % 5'd3 | the sign of CfL's V: the same

@@ -204,9 +204,9 @@ Every wait of `HostDecoder` has the limit `poll_timeout` (`decode.py --poll-time
 slots emptied, the next frame. If the reset does not end either, the program stops: that decoder needs a hardware reset.
 `tools/host/test_recover.py`: a fault in each frame of a clip, of each kind, and 400 bit flips in headers.
 
-**For integrators: a watchdog in hardware is possible and not built.** The decoder raises no error by itself when it waits for
-ever (a missing tile, a memory that does not answer). A driver must have the time limit above. A chip without one
-could count clocks since the last superblock and set an error bit: a counter and a compare, about 350 gates by hand.
+**A watchdog in hardware** is there since 2026-12-31 (WATCHDOG, `0x8C8`; [datasheet.md](datasheet.md), "Interrupt, idle, lock"), off after `aresetn`. It raises an interrupt when
+work is there and no part of it ends for the time set: a missing tile, a memory that does not answer. It resets nothing. The driver gives the frame up as described above
+([datasheet.md](datasheet.md), "A frame that does not end"). `HostDecoder` does not use it: it polls, and has its own time limit.
 
 ### A soft reset ends the DRAM writers (section 1)
 
@@ -264,7 +264,7 @@ without a reset. `dec_host_rdberr`: failed reference reads (with the right data)
 |---|---|---|---|---|
 | 0 | a Golomb length past the limit | | 6 | a motion-projection read failed |
 | 1 | a forbidden intra block copy vector | | 7 | a picture row's write failed |
-| 2 | a tile outside the build's limits, or outside a frame; a bit depth other than 8 and 10 | | 8 | a sideband write failed |
+| 2 | a tile outside the build's limits; a tile start while no frame runs; a bit depth other than 8 and 10 | | 8 | a sideband write failed |
 | 3 | an inter feature reconstruction does not have | | 9 | a CDF save failed |
 | 4 | a reference read failed | | 10 | a tile register written while a tile row ran, or by a part of a word; a tile that is not read (section 5 a) |
 | 5 | a frame-state load failed | | 11 | a read of tile bytes failed |
@@ -279,6 +279,13 @@ does not wait for ever. A refused save ends as a failed one (FS_STATUS bits 6 an
 run and is not disturbed. The next START with 8 or 10 bits works as always, with or without a soft reset between. The software host does not come that far: it loses the frame with
 "12-bit video is not supported" before it writes a register. Tests: `dec_host_bad_12bit` (a stream of 10, 12, 8, 12 and 8 bits, played by a host that starts the 12-bit frames
 all the same, with and without a soft reset behind them), `host_recover_unit`.
+Since 2026-12-30 a picture size that contradicts itself is refused in the same way ([picture-flush.md](picture-flush.md), "The picture's size comes from the header", K60-266).
+
+**A tile start while no frame runs (K60-298).** It starts nothing: no byte is written, ERR bit 2 is up, and STATUS shows tile and frame done, as above. Until batch 38 the
+tile ran to its end, and its blocks' motion vectors and segment ids went to the sideband with the row count of the frame before, so behind
+the areas the host had given: 128 bytes in the suite's picture of 128x64. "Runs" means from START bit 1 until the frame's last row has left the filters, and both bits may be set in one write.
+A tile row started once too often inside a frame writes nothing outside the areas, before the change or after it (the first row five times, the last row once more): the
+frame is wrong or never ends, and the host's time limit and a soft reset end it. Test: `dec_host_gate_tile`, which compares every write with the areas; it fails on the RTL before.
 
 STATUS bit 2 is the OR of bits 0 to 6 and 11 to 13. `HostDecoder` reads ERR when a frame's rows are written; any bit loses that frame, by
 name. The sideband may still be writing then: its error is taken from FS_STATUS bit 1 when it is idle, as before. It no longer waits for "done and no error", which could only end in the time limit. An image from before has 0 there.

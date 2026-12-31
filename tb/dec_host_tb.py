@@ -31,7 +31,7 @@ def decoders(dut):
     return [dut.u_dec] + ([dut.u_twin] if hasattr(dut, "u_twin") else [])
 
 
-async def pipe_start(ax, hdr, n_tile_cols, base=None, mem=None, clear=True, visible=True):
+async def pipe_start(ax, hdr, n_tile_cols, base=None, mem=None, clear=True, visible=True, clocks=None):
     """Pipelined frame under the frame sequencer; the flush target (base) and auto-flush are programmed first.
     clear=False keeps the AXI memory's contents (inter streams: earlier frames' pictures are the references)."""
     seq, layout, total = dma_regs(hdr, base, visible=visible)            # intrabc frames flush the whole decoded (MI) area
@@ -45,7 +45,9 @@ async def pipe_start(ax, hdr, n_tile_cols, base=None, mem=None, clear=True, visi
     if hdr.enable_cdef and not hdr.CodedLossless and not hdr.allow_intrabc:        # the CDEF header: the sequencer starts CDEF itself
         await write_wide(ax, HR.R_CH, TT.pack(HR.CDEF_FIELDS, HR.cdef_vals(hdr)), HR.CH_WORDS)
     await ax.write(R_CTRL, CTRL_PIPE | (n_tile_cols << 16))
+    if clocks: await HR.count_on(ax, clocks.start())
     await ax.write(R_START, START_FRAME)
+    if clocks: await HR.count_on(ax, clocks.started())
     ax.dut._log.info("pipe_start: frame started")
 
 
@@ -138,7 +140,7 @@ class TileBuffer:
         self.free(); self.junk(); self.rows += 1
 
 
-async def run_tile_row(ax, buf, tiles, tag, stats, rows=None):
+async def run_tile_row(ax, buf, tiles, tag, stats, rows=None, clocks=None):
     """The tiles of one tile row ([(th, dec, data), ...] in column order) through the tile engines at once
     (rtl/tile_engines.sv, HostDecoder.run_tile_row): the bytes into DRAM (buf: TileBuffer), headers once, the lanes' columns, order and mask
     and their tiles' addresses and lengths, the CDF rows broadcast (rows: default those of the tile's base_q_idx; inter streams pass the
@@ -158,6 +160,7 @@ async def run_tile_row(ax, buf, tiles, tag, stats, rows=None):
     for i, row in enumerate([] if rows is False else (M.default_rows(th0.base_q_idx) if rows is None else rows)):
         await write_wide(ax, R_DEF, row, 8)
         await ax.write(R_DEF_ADDR, i)
+    if clocks: await HR.count_on(ax, clocks.resume())
     await ax.write(R_START, START_TILE)
     cocotb.log.info(f"{tag}: {len(tiles)} tiles started on lanes {lanes}, cols {[(th.MiColStart, th.MiColEnd) for th, _, _ in tiles]}, at {[f'0x{a:x}+{n}' for a, n in spans]}")
     reads = 0
@@ -172,6 +175,7 @@ async def run_tile_row(ax, buf, tiles, tag, stats, rows=None):
             break
         assert reads < done_max, f"{tag}: no tile done after {reads} status reads (last 0x{st:08x}): lanes {lanes}"
         await ClockCycles(ax.clk, 128)
+    if clocks: await HR.count_on(ax, clocks.pause())
     cocotb.log.info(f"{tag}: done poll finished after {reads} reads: status 0x{st:08x}")
     assert not (st & ST_UNSUP), f"{tag}: RTL flagged unsupported syntax"
     buf.give_back()
@@ -201,3 +205,17 @@ async def check_cdf_readback(ax, dec, tag, stats, rows=None):
                 cocotb.log.info(f"{tag}: CDF row {i} ({name}+{i - M.MAP[name]['base']}) RTL {v:062x} model {want[i]:062x}")
     assert bad == 0, f"{tag}: {bad} CDF rows differ after the tile"
     stats["rb_checks"] = stats.get("rb_checks", 0) + 1
+
+
+def flush_job(dut, w):
+    """The state of a decoder whose filter chain has done a picture of one band, luma w columns wide, of which nothing is flushed yet: what
+    rtl/pic_flush.sv finds in its queue and rtl/dec_top.sv checks its answers against, by deposit. Nothing was filtered, so what the flush
+    reads is not compared with what was written."""
+    fl = dut.u_flush
+    ring = int(dut.FRAME_URAM.value) != 0 and int(dut.FRAME_WIN2.value) != 0
+    fl.fq_w.value = (int(fl.fq_r.value) + (-(-w // int(dut.FL_STRIP.value)) if ring else 1)) % 16
+    for dec in decoders(dut):
+        dec.flushed_cnt.value = 0; dec.fc_next.value = int(dec.n_rows.value); dec.rel_next.value = 1
+        if ring:
+            sl = dec.g_fb2_ring.u_fb2.u_slots
+            sl.base.value = -(-w // 128); sl.freed.value = 0; dec.g_fb2_ring.tg_off.value = 1

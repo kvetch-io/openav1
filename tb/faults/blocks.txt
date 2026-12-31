@@ -1,6 +1,6 @@
 # The fault runs of tools/fault_run.py --changed (docs/fault-runs.md): <files of rtl/ it covers>: <arguments>
-pic_ring.sv sram_1rw.sv: pic_ring -n 200 --depth 10 -- FBX=9 FBY=9 SB128=1 PR_SB128=2 TS_PLUSARGS=+ring_clash_go
-pic_flush.sv: pic_flush test_pic_flush -- PF_N=20 PF_RESETS=60
+pic_ring.sv pic_slots.sv sram_1rw.sv: pic_ring -n 300 --depth 14 -- FBX=9 FB2_SLOTS=6 FL_STRIP=128 PR_N=40 TS_PLUSARGS=+ring_clash_go
+pic_flush.sv: pic_flush test_pic_flush -- PF_STRIP=512 PF_SB128=1 PF_N=20 PF_RESETS=60
 ibc_fetch.sv: ibc_fetch
 ibc_valid.sv: ibc_valid -n 300 --depth 4
 axi_rd_guard.sv: axi_rd_guard -n 300

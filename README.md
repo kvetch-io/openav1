@@ -10,23 +10,22 @@ Raspberry Pi 5 in Berkeley). Every line here was written from the
 [AV1 specification](https://aomediacodec.github.io/av1-spec/), not from any existing decoder's source. dav1d and libaom
 are used only as judges.
 
-## Where it stands (2026-12-29, commit df569ef)
+## Where it stands (2026-12-31, commit eb990c1c)
 
 "Bit-exact" below means: every picture the card gave out was compared with dav1d's, byte for byte, and none differed.
 Film grain is off on both sides, because the decoder does not add it.
 
 | | result | source |
 |---|---|---|
-| on the card, bit-exact | 638 streams of the Argon conformance set (profile 0, those that fit the image; small pictures); all 165 streams of our AOM test set (88 in 4K, 70 in 1080p, 7 in 2048x858) and 176 encodes of the UVG sequences, 60 frames a stream, and six YouTube clips of 240 or 250 pictures | [docs/4k60-budget.md](docs/4k60-budget.md) |
-| 4K on the card, speed | **47 to 53 pictures a second at 90 MHz** on the six YouTube clips. That is not yet real time for 60 fps video. Measured without the comparison running | [docs/datasheet.md](docs/datasheet.md) |
-| clock a chip needs for 4K60 | **about 270 MHz** for the worst stream within 40 Mbit/s, with four pictures of buffer; 330 MHz is planned. 260 MHz is computed from clocks counted on the card; the filters' and last writes' time after a frame's last tile is added from simulation (corrected on 2026-12-30, it was left out). Corrected on 2026-12-29: 220 MHz stood here, from streams of fast encoder presets; slow presets use more overlapped and wedge blocks. **Not met:** pictures predicted from a reference of another size (resolution changed in mid-stream) take up to 18 M clocks at 3840x2160, where 5.5 M are allowed. The same holds for inter pictures with super-resolution: 9.0 and 14.9 M in simulation, two pictures | [docs/4k60-budget.md](docs/4k60-budget.md) |
-| clock the RTL reaches | 451 MHz without wires, 424 MHz with estimated wire lengths, in Nangate45, an open 45 nm library. **Synthesis before layout**: nothing is routed, and **neither figure is a clock after layout of the chip**, which is not known. Six blocks are laid out to finished metal and meet 330 MHz with their extracted wires (2026-12-30), register to register: inverse transform 342 MHz, intra prediction 379, CDEF's direction search 415, block syntax 430, symbol decoder 506, super-resolution 592. They were repaired for 330 MHz only, so these are not their limits. The luma motion compensation filter is still open. **Wires between blocks are not covered**; one corner, times at the blocks' pins assumed. The wire model behind 424 MHz is up to 24 % too fast on these blocks, and the capacitances usual for estimates after placement were 1.22 times too small ([chip-layout-itx.md](docs/chip-layout-itx.md)). The clock moves by a few per cent with the numbering of the cells alone | [chip.csv](docs/checkpoints/chip.csv) |
-| size | 5.42 million gates (NAND2 equivalents) and 60.7 Mbit of on-chip memory, same synthesis, as mapped. The clock figures are of the netlist after its repair for load, which has 5.95 million: 226,564 more buffers and larger gates. **An early stage of the netlist decodes** (memories cut out, arithmetic still as words; the mapped gates are not simulated or proved yet): it ran beside the RTL for 29 frames of four test streams, 1,640,258 clocks without a difference. In the repaired netlist, which the clock figures are of, 67 nets had lost their driver through a fault in our flow (found and fixed on 2026-12-30, after this version) | [chip-memories.md](docs/chip-memories.md) |
-| simulation | the nightly run on df569ef: 271 suites passed, none failed | `tools/nightly.sh` |
-| reset | 13,800 resets in the middle of a frame on the card, every picture after them right. The version before hung in 27 and gave one wrong picture in 13,500 of them: a register without a reset, fixed | [docs/datasheet.md](docs/datasheet.md) |
+| on the card, bit-exact | 638 streams of the Argon conformance set (profile 0, those that fit the image; small pictures); all 165 streams of our AOM test set (88 in 4K, 70 in 1080p, 7 in 2048x858), 176 encodes of the UVG sequences, 20 streams of slow presets and rare tools and three with super-resolution, 60 frames a stream or more, and six YouTube clips of 240 or 250 pictures | [docs/4k60-budget.md](docs/4k60-budget.md) |
+| 4K on the card, speed | **48 to 55 pictures a second at 90 MHz** on the six YouTube clips. That is not yet real time for 60 fps video. Measured without the comparison running | [docs/datasheet.md](docs/datasheet.md) |
+| clock a chip needs for 4K60 | **262 MHz** for the worst ordinary stream within 40 Mbit/s, with four pictures of buffer; 330 MHz is planned. From clocks counted on the card, each frame whole, from its loads to its last write. Streams whose resolution changes in mid-stream hold it now (128 MHz; 434 before). **Not met: super-resolution when blocks are predicted from two references.** Such a clip needs 428 MHz; two clips without such blocks hold it. A frame predicted from another size with two references a block is just over as well (5.65 M clocks in simulation, 5.5 M are allowed) | [docs/4k60-budget.md](docs/4k60-budget.md) |
+| clock the RTL reaches | 430 MHz without wires, 406 MHz with estimated wire lengths, in Nangate45, an open 45 nm library. **Synthesis before layout**: nothing is routed, and **neither figure is a clock after layout of the chip**, which is not known. Seven blocks are laid out to finished metal and meet 330 MHz with their extracted wires (2026-12-30), register to register: inverse transform 342 MHz, intra prediction 379, CDEF's direction search 415, block syntax 430, symbol decoder 506, super-resolution 592, luma motion compensation filter 402 (its version before K60-300, which changes it). They were repaired for 330 MHz only, so these are not their limits. **Hold is met inside the blocks; between blocks it is shown at the top**, not yet done. **Wires between blocks are not covered**; one corner, times at the blocks' pins assumed. The wire model behind 406 MHz is up to 24 % too fast on these blocks, and the capacitances usual for estimates after placement were 1.22 times too small ([chip-layout-itx.md](docs/chip-layout-itx.md)). The clock moves by a few per cent with the numbering of the cells alone: the version before had 451 and 424 with the same RTL in the slowest block | [chip.csv](docs/checkpoints/chip.csv) |
+| size | 5.14 million gates (NAND2 equivalents) and 39.8 Mbit of on-chip memory, same synthesis, as mapped. It holds no test logic yet (scan, memory test). The clock figures are of the netlist after its repair for load, which has 5.64 million: 213,175 more buffers and larger gates. **An early stage of the netlist decodes** (memories cut out, arithmetic still as words; the mapped gates are not simulated or proved yet): it ran beside the RTL for 29 frames of four test streams, 1,625,170 clocks without a difference | [chip-memories.md](docs/chip-memories.md) |
+| simulation | the nightly run on 2399be2d: 319 suites passed, none failed. The commit above differs from it in one file, `rtl/pic_flush.sv`: its 64 changed register bits are proved equal and 10 suites passed again | `tools/nightly.sh` |
+| reset | 13,800 resets in the middle of a frame on the card, every picture after them right | [docs/datasheet.md](docs/datasheet.md) |
 
-The [datasheet](docs/datasheet.md) has size and clock of this version; its DRAM traffic and card speeds are still those of
-2026-12-25. The memory came down from 276.7 Mbit then; making the chip smaller goes on. No layout of the whole decoder exists, and no chip.
+The [datasheet](docs/datasheet.md) has the figures of this version. The memory came down from 276.7 Mbit on 2026-12-25. No layout of the whole decoder exists, and no chip.
 
 ![Decode speed on the Alveo U200 over time: the 1080p clip and the 4K clip](docs/checkpoints/fps.png)
 
@@ -45,10 +44,8 @@ The chart ends on 2026-12-03 and shows one clip of each size. More milestones: [
 
 Headers are parsed by software on the host (`tb/obu_parser.py`), by design.
 
-**Argon conformance suite**: 764 streams of the profile 0 core set. On the card, 301 decoded completely and none of them
-differed; the other 463 were refused, because they are outside the limits of that image. This was the 1080p image of
-2026-11-13 with two tile columns. The census has not been repeated on the 4K image. The nightly simulates a small part
-of the suite.
+**Argon conformance suite**: of the 764 streams of the profile 0 core set, the 638 that fit the 4K image were decoded on the card, and none differed.
+The others are outside the limits of that image. The nightly simulates a small part of the suite.
 
 ## What does not
 

@@ -20,7 +20,7 @@ N=$tag-$h; [ $P = u200 ] || N=$P-$tag-$h       # the job's name in ramq: as befo
 # and ramq raised its ceiling six times with 0.3 GB left on offer.
 $HOME/ramq/bin/ramq run u200-image --name $N -- fpga/u200/build.sh $tag-$h "$@" > ~/logs/$P-$tag-$h.log 2>&1
 rc=$?
-echo "$(date -Is) $P-$tag-$h rc=$rc $(grep -A6 "Design Timing Summary" ~/openav1-synth/$P-$tag-$h/impl_timing.rpt 2>/dev/null | tail -1 | awk "{print \"WNS\",\$1,\"TNS\",\$2,\"failing\",\$3,\"WHS\",\$5,\"WPWS\",\$9}") $(grep -q "All user specified timing constraints are met" ~/openav1-synth/$P-$tag-$h/impl_timing.rpt 2>/dev/null && echo MET || echo NOT-MET) [$W $cfg]" >> ~/logs/u200-builds.log
+echo "$(date -Is) $P-$tag-$h $($(dirname "$0")/image_line.sh ~/openav1-synth/$P-$tag-$h $rc) [$W $cfg]" >> ~/logs/u200-builds.log
 line=$(tail -1 ~/logs/u200-builds.log); built=$(grep -hE "^decoder: FBX|^memtest: " ~/logs/$P-$tag-$h.log | tail -1)
 # the build's warnings against docs/warnings/waivers.txt: in the image's log and on its ticket, for reading. It does not
 # decide anything yet (AV1-20): the first image without Vivado's cut-off at 100 messages has to be read first.
@@ -29,6 +29,7 @@ echo "$warn" >> ~/logs/$P-$tag-$h.log
 if [ -n "$BLD" ]; then
   echo "$BLD" > ~/openav1-synth/$P-$tag-$h/.bld 2>/dev/null
   $(dirname "$0")/vk comment "$BLD" "built: ${built:-no decoder line in the log}"
+  gate=$(cat ~/openav1-synth/$P-$tag-$h/proj/u200.runs/impl_1/slack_gate.txt 2>/dev/null) && $(dirname "$0")/vk comment "$BLD" "$gate"      # stopped by fpga/u200/slack_gate.tcl: the worst path
   $(dirname "$0")/vk comment "$BLD" "warnings (report only): $(tr "\n" ";" <<< "$warn" | cut -c1-900)"
   # timing is clean when the report says so: setup, hold AND pulse width (2026-11-23: ten images since October had
   # WNS >= 0 and a pulse-width / skew check failing inside the DDR4 PHY, and were all called clean from the WNS)

@@ -7,7 +7,7 @@ lines of dec_top) and replays each frame's superblocks through a small queue mod
   reconstruction  superblock i takes the clocks the log shows between its start and the moment the next superblock's
                   start is offered (the clocks it stood held are left out);
   filter chain    band r takes the clocks its [rate] line shows, spread evenly over the superblock columns;
-  row flush       row r takes the clocks between its row_final and flush_done.
+  row flush       row r takes the clocks between its row_final and flush_done. (Logs of builds before K60-266: with the slot ring there is no row_final a row.)
 
   today           the chain starts band r when row r is reconstructed; reconstruction may start row R when the chain has
                   finished row R - rows (rows = 2 for 128-pixel superblocks, 4 for 64); band r waits until row r - W2 is flushed.

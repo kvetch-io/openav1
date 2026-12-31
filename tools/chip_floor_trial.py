@@ -1,6 +1,7 @@
 """The empty floorplan as something OpenROAD can route (tools/chip_floor.py trial <dir>, K60-236): every part of the plan a black
 box of its size, every signal between parts a net with a pin on each part's edge where the plan wants it. No cells, no
-buffers, no clock, no power grid. It answers: do the outlines and pins fit, does the global router find room, how long do the
+buffers, no clock; the top's power bars on metal7 and 8 as in synth/chip/floor/wire.tcl. With --cut the nets are the signals of that cut by name
+(names.tsv), and those of --late, a table of bin/chip_cross.sh with the lower layers' wires, stay on metal7 and 8 where their slack is below 0. It answers: do the outlines and pins fit, does the global router find room, how long do the
 wires get. It also prints an estimate of its own of where wires crowd (crowd), which must not decide between placements: see there. Written to <dir>: trial.lef, trial.v, trial.tcl, nets.tsv (net, driver, receivers).
 
 Pins: copies of one layout all have theirs on one side, except the wires to a neighbour that every copy has on the same side. On metal5 (left and right edges) and metal6 (top and bottom), one every PITCH um, each as near as the others leave it to
@@ -133,16 +134,13 @@ def crowd(f, box, die, nets, at, rounds=6):
     return full
 
 
-def trial(f, d):
-    os.makedirs(d, exist_ok=True)
+def pins_of(f, nets):
+    """where the plan has its parts and every net its pins: part -> (x, y, w, h), the die's side, net -> {part: (x, y, edge)}, part -> [(net, x, y, edge)].
+    nets: name -> [driving part, receiving parts...]"""
     plan = [l.rstrip('\n').split('\t') for l in open(os.path.join(f.dir, f'plan-{f.name}.tsv'))][1:]
     box = {r[0]: tuple(map(float, r[2:6])) for r in plan}
     edge = f.par['edge_um']
     die = max(max(b[0] + b[2], b[1] + b[3]) for b in box.values()) + edge + f.par['channel_um'] / 2
-    nets, i = {}, 0
-    for n, a, reg, to in f.bundles:
-        for _ in range(n):
-            nets[f'n{i}'] = [a] + to; i += 1
     sides = {}                                                # copies of one layout have one pin side: the one towards most of their wires
     for v in f.arrays.values():
         if len(v) > 1:
@@ -180,19 +178,49 @@ def trial(f, d):
     def own(e, ends):
         if e not in group:
             return None
+        two = [q for q in ends if q in group[e]]               # copies side by side in a row, two and two, every second one mirrored (the layout is still one): what only the two of a pair share goes straight
+        if len(ends) == 2 == len(two) and len({box[q][1] for q in group[e]}) == 1 and len(group[e]) > 2:      # across the gap between them (the engines' frame registers, one bank for each two of them)
+            v = sorted(group[e], key=lambda q: box[q][0]); i, j = sorted(v.index(q) for q in two)
+            if i % 2 == 0 and j == i + 1:
+                return 'R' if v.index(e) == i else 'L'
         s = seen[tuple(group[e])][role(e, ends)]
         return next(iter(s))[1] if len({q for q, _ in s}) == len(group[e]) and len({k for _, k in s}) == 1 else None
     at = spots(box, die, nets, [q for q in box if f.parts[q].kind == 'loose'], sides, own)
-    g = lambda v, p: round(round(v / p) * p, 3)
     pins = collections.defaultdict(list)
     for n, e in at.items():
         for q, (x, y, k) in e.items():
             pins[q].append((n, x, y, k))
+    return box, die, at, pins
+
+
+def trial(f, d, cut=None, late=None):
+    os.makedirs(d, exist_ok=True)
+    nets, i, name = {}, 0, {}
+    read = lambda p: [l.rstrip('\n').split('\t') for l in open(p) if l.strip() and l[0] != '#']
+    if cut:
+        for i, (sig, a, pin, reg, to) in enumerate(read(os.path.join(cut, 'nets.tsv'))):
+            a = f.of.get(a, a); t = [x for x in sorted({f.of.get(u, u) for u in to.split(',')} - {a}) if x == 'die' or x in f.parts]
+            if t and (a == 'die' or a in f.parts):
+                nets[f'n{i}'] = [a] + t; name[f'n{i}'] = sig
+    else:
+        for n, a, reg, to in f.bundles:
+            for _ in range(n):
+                nets[f'n{i}'] = [a] + to; i += 1
+    under = {}
+    for a, b, sig, t in read(late) if late else []:
+        if t != 'none' and float(t) < 0 and f.of.get(a, a) != f.of.get(b, b): under[sig] = min(float(t), under.get(sig, 0))
+    high = [n for n in nets if name.get(n) in under]
+    with open(os.path.join(d, 'names.tsv'), 'w') as o:
+        o.write('net\tsignal\tslack_low_ns\n' + ''.join(f'{n}\t{s}\t{under.get(s, "")}\n' for n, s in name.items()))
+    box, die, at, pins = pins_of(f, nets); edge = f.par['edge_um']
+    g = lambda v, p: round(round(v / p) * p, 3)
     with open(os.path.join(d, 'trial.lef'), 'w') as o:
         o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
         for q, (x, y, w, h) in box.items():
             o.write(f'MACRO b_{q}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n  SIZE {w:.3f} BY {h:.3f} ;\n  SYMMETRY X Y ;\n')
-            for n, px, py, k in pins[q]:
+            for i, (n, px, py, k) in enumerate(sorted(pins[q], key=lambda t: t[1:3])):
+                deep = i % 5 * 3.0                            # five rows of pins, 12 um deep: the router's first draft runs every wire along its pin's row, and stops for good at 1,300 in one cell (engine 0's lower edge)
+                px += {'L': deep, 'R': -deep}.get(k, 0); py += {'B': deep, 'T': -deep}.get(k, 0)
                 px, py = g(min(max(px - x, 0.5), w - 0.5), 0.005), g(min(max(py - y, 0.5), h - 0.5), 0.005)
                 r = (px - 0.5, py - 0.07, px + 0.5, py + 0.07) if k in 'LRA' else (px - 0.07, py - 0.5, px + 0.07, py + 0.5)
                 way = 'OUTPUT' if nets[n][0] == q else 'INPUT'
@@ -232,13 +260,47 @@ proc put {{n x y}} {{ set i [[ord::get_db_block] findInst $n]; $i setLocation [o
             o.write(f'put {q} {x} {y}\n')
         for n, x, y, k in pins['die']:
             o.write(f'place_pin -pin_name {n} -layer metal{5 if k in "LR" else 6} -location {{{g(x, 0.005)} {g(y, 0.005)}}} -force_to_die_boundary\n')
+        o.write('set HIGH {' + ' '.join(high) + '}\n')
         o.write('''note floorplan
+add_global_connection -net VDD -pin_pattern ^VDD$ -power
+add_global_connection -net VSS -pin_pattern ^VSS$ -ground
+set_voltage_domain -name CORE -power VDD -ground VSS
+define_pdn_grid -name grid -voltage_domains CORE -pins metal8
+add_pdn_stripe -grid grid -layer metal7 -width 1.4 -pitch 30 -offset 2
+add_pdn_stripe -grid grid -layer metal8 -width 1.4 -pitch 30 -offset 2
+add_pdn_connect -grid grid -layers {metal7 metal8}
+pdngen
+note power
+set_global_routing_layer_adjustment metal7-metal8 0.2
+set b [ord::get_db_block]
+# This router holds no single net to a layer. So the late signals go first and alone on metal7 and 8 (pass first); then everything else around them, each of their wires an
+# obstacle one track wide (pass rest)
+if {$::env(TR_PASS) eq "first"} {
+    foreach n $HIGH { grt::add_net_to_route [$b findNet $n] }
+    set_routing_layers -signal metal7-metal8
+    global_route -verbose -allow_congestion -congestion_iterations 20 -congestion_report_file /w/congestion-first.rpt
+    write_guides /w/first.guide; report_wire_length -net $HIGH -global_route -file /w/wirelength-first.csv
+    note first; exit
+}
+set k 0
+if {[llength $HIGH]} {
+    foreach n $HIGH { [$b findNet $n] setSpecial }
+    set f [open /w/first.guide]
+    while {[gets $f l] >= 0} { if {[llength $l] != 5} { continue }
+        lassign $l x0 y0 x1 y1 m; if {$m ni {metal7 metal8}} { continue }
+        set layer [[ord::get_db_tech] findLayer $m]; set w [ord::microns_to_dbu 0.2]
+        if {$m eq "metal7"} { set c [expr {($y0 + $y1) / 2}]; set y0 [expr {$c - $w}]; set y1 [expr {$c + $w}] } else { set c [expr {($x0 + $x1) / 2}]; set x0 [expr {$c - $w}]; set x1 [expr {$c + $w}] }
+        odb::dbObstruction_create $b $layer $x0 $y0 $x1 $y1; incr k
+    }
+    close $f
+}
+puts "TRIAL signals routed first on metal7 and 8: [llength $HIGH], now $k obstacles"
 set_routing_layers -signal metal5-metal8
 set_global_routing_layer_adjustment metal5-metal6 0.5
-set_global_routing_layer_adjustment metal7-metal8 0.4
-global_route -verbose -allow_congestion -congestion_iterations 3 -congestion_report_file /w/congestion.rpt
+global_route -verbose -allow_congestion -congestion_iterations 20 -congestion_report_file /w/congestion.rpt
 note routed
 report_wire_length -net * -global_route -file /w/wirelength.csv
+write_guides /w/route.guide
 write_def /w/trial.def
 note done
 ''')

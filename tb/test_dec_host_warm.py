@@ -7,7 +7,7 @@ flush has a beat on the channel. Three for the motion-field projection (rtl/mf_p
 c: a source's cell is about to be written into the band; b: it is between two sources (the second has asked for nothing yet, a band's first line). They want a frame with a source, b one with two:
 frame 5 of mf_small_8bit, alone with TS_FRAMES=5 (the model makes its references), so that the first load after the reset projects too.
 Of the in-loop filters, by what luma's stages hand on (rtl/fc_plane.sv), whatever stands behind them: f: a block leaves deblocking, a line leaves CDEF and a line leaves restoration, all in this clock;
-g: a line leaves a plane's self-guided filter; u: a line leaves luma's super-resolution. l: three tile engines or more at work; k: an engine reads a palette. q: the second reference port (RCH2) is owed reads.
+g: a line leaves a plane's self-guided filter; u: a line leaves luma's super-resolution. l: three tile engines or more at work; k: an engine reads a palette. q: the second reference port (RCH2) is owed reads; n: two or more.
 o, i, j: an address is on offer on m_axi, on m_rf_axi, on m_rf2_axi, and not taken at this clock's edge. a: not from the frame's start on but from the run's, so that the load before the first frame counts. s: a soft reset as the host gives it (HostDecoder.reset; the memories go on and answer what they owe) instead of
 aresetn (the memories start afresh with it); with every mark but p, r and w the bench sets CTRL bit 0 itself, in that very clock, since a register write takes effect some clocks later. Everything else as test_dec_host_inter: TS_IVF, TS_FRAMES and the parameters.
 r wants TS_AXI_LAT and TS_AXI_OUT, so that reads are still owed when the reset is over: that is checked, for m too.
@@ -46,7 +46,7 @@ async def dec_host_warm_reset(dut):
     offer = lambda port: lambda: v(getattr(dut, port + "arvalid")) and not v(getattr(dut, port + "arready"))
     is_at = dict(a=lambda: True, m=lambda: v(pj_top.rd_own_pj) and v(pj.inflight), c=lambda: v(pj.v5), b=between, p=lambda: v(rc.p_valid), e=last_run, r=lambda: any(v(g.owed) for g in guards[1:]), w=lambda: v(dut.m_rf_axi_wvalid),
                  f=lambda: v(luma.lo_valid) and v(luma.co_valid) and v(luma.out_valid), g=lambda: any(v(p.u_lr.u_sg.out_v) for p in planes), u=lambda: v(luma.u_sra.use_sr) and v(luma.su_valid),
-                 l=lambda: v(dut.u_dec.u_ts.e_busy).bit_count() > 2, k=lambda: any(v(e.u_ts.u_blk.u_pal.st) for e in engines), q=lambda: len(guards) > 2 and v(guards[2].owed),
+                 l=lambda: v(dut.u_dec.u_ts.e_busy).bit_count() > 2, k=lambda: any(v(e.u_ts.u_blk.u_pal.st) for e in engines), q=lambda: len(guards) > 2 and v(guards[2].owed), n=lambda: len(guards) > 2 and v(guards[2].owed) > 1,
                  o=offer("m_axi_"), i=offer("m_rf_axi_"), j=offer("m_rf2_axi_"), s=lambda: not any(v(getattr(dut, s)) for s in LITE))
     bench, bus = [], []
     blocks = warm_blocks.Blocks(dut) if os.environ.get("TS_WARM_BLOCKS") == "1" else None
@@ -125,7 +125,7 @@ async def dec_host_warm_reset(dut):
             continue
         watched = [start(watch(pt, port, g)) for port, g in zip(("m_axi_", "m_rf_axi_", "m_rf2_axi_"), guards)]
         if set(marks) - set("aprws"):
-            dut.ctrl.value = v(dut.ctrl) | HR.CTRL_RST
+            HR.put_ctrl(dut, v(dut.ctrl) | HR.CTRL_RST)
         ax = AxiLite(dut, dut.clk)
         await HR.soft_reset(ax)
         owed = [v(g.owed) for g in guards]

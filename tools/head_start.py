@@ -19,9 +19,12 @@ The clip's own frame rate is the IVF header's.
       over; a frame that finds none free waits. The pool holds the 8 references, the frame being decoded, the picture
       on the display and the finished ones waiting: 10 + k is enough for any stream. Default: the larger of 12
       (tools/host/decode.py's) and 10 + k. Nothing in the RTL counts buffers: they are DRAM addresses the host gives.
-  Clocks of a frame: T_tile_busy - P_late of <perf dir>/recon_<stream>.csv (docs/pace-counters.md): without the host's gap
-      between frames, and without the frame's start and the last rows' way to DRAM. A file without P_late (images before
-      u250-b33) is read as if no byte came late, one without T_tile_busy by the block FSM's clocks, gap included.
+  Clocks of a frame: C_sum - P_late of <perf dir>/recon_<stream>.csv (docs/pace-counters.md "Whole pictures"): its loads, and
+      from START to the last write's answer, without the host's gaps. A file from before K60-302 has no C_sum; then it is
+      T_tile_busy - P_late, without the loads and the way of the last rows through the filters to DRAM, which reads low
+      (some 0.12 M clocks a frame, up to 0.27 M in a clip's mean): "counted" in the output says how many clips were
+      read which way. A file without P_late (images before u250-b33) is read as if no byte came late, one without
+      T_tile_busy by the block FSM's clocks, gap included.
   loop: the share at a head start of 2 when the clip is played twice without a break: a key frame in the middle of a
       stream, where the decoder is only as far ahead as the pool let it get.
 --table: a card run's lines (bin/ctc_card.sh's last.txt); streams that are not bit-exact there are listed and left out.
@@ -52,9 +55,16 @@ def stream(path):
 
 def frame_clocks(rows):
     """each coded frame's clocks from the rows of a recon csv (the docstring's "Clocks of a frame")"""
+    if whole(rows):
+        return [int(r['C_sum']) - int(r.get('P_late') or 0) for r in rows]
     if 'T_tile_busy' in rows[0]:
         return [int(r['T_tile_busy']) - int(r.get('P_late') or 0) for r in rows]
     return [sum(int(v) for k, v in r.items() if k.startswith('B_')) for r in rows]
+
+
+def whole(rows):
+    """Do the rows count whole pictures (loads, tiles and what follows the last tile)?"""
+    return all(r.get('C_sum') for r in rows)
 
 
 def script(headers):
@@ -197,8 +207,10 @@ def selftest():
     t('clocks of a counter row', frame_clocks(r)[0], 7)
     t('without P_late', frame_clocks([{'T_tile_busy': '10', 'B_IDLE': '20'}])[0], 10)
     t('without T_tile_busy', frame_clocks([{'B_IDLE': '20', 'B_WR': '1'}])[0], 21)
+    t('a whole picture: loads and picture, less the late bytes', frame_clocks([dict(r[0], C_sum='19', C_picture='15')])[0], 16)
+    t('one frame without it: the clip by its tile clocks', frame_clocks([dict(r[0], C_sum='19'), r[1]])[0], 7)
     if not bad:
-        print('OK: {head_start: 20 cases}')
+        print('OK: {head_start: 22 cases}')
     return bad
 
 
@@ -212,7 +224,7 @@ def main():
     ap.add_argument('--all', action='store_true'); ap.add_argument('--csv')
     a = ap.parse_args()
     shares, clocks = (0, 1, 2), (0, 2, 4, 8)
-    ivf, left, rows = {}, [], []
+    ivf, left, rows, full = {}, [], [], 0
     for s in a.streams:
         for f in ([s] if s.endswith('.ivf') else glob.glob(s + '/*.ivf')):
             ivf.setdefault(os.path.basename(f)[:-4], f)
@@ -235,7 +247,7 @@ def main():
         ops, coded, shown, fps, size = stream(ivf[n])
         if len(r) != coded:
             left.append(f'{n} ({len(r)} counted frames, {coded} in the stream)'); continue
-        c = frame_clocks(r)
+        c = frame_clocks(r); full += whole(r)
         v = [need_mhz(ops, c, fps, k, a.pool) / a.mhz for k in shares]
         q = [need_mhz(ops, c, fps, k, a.pool) for k in clocks]
         lp = need_mhz(*twice(ops, c), fps, 2, a.pool) / a.mhz
@@ -254,6 +266,9 @@ def main():
                 w = max(sel, key=lambda x: x[7][j])
                 print(f'{what}, head start {k}: {sum(x[7][j] > 1 for x in sel)} of {len(sel)} clips late at {a.mhz:g} MHz; worst {w[7][j]:.2f} {w[0]} ({w[2]:.1f} Mbit/s, {w[1]:.4g} fps)')
             print(f'worst at k=4 {what}: {sel[0][9][k4]:.0f} MHz {sel[0][0]} ({sel[0][2]:.1f} Mbit/s)')
+    if rows:
+        print(f'counted: {full} of {len(rows)} clips by whole pictures (loads, and START to the last write answered)' +
+              (f'; {len(rows) - full} by tile clocks only, which read low' if full < len(rows) else ''))
     if left:
         print(f'not counted: {len(left)}: ' + ', '.join(left[:6]))
     if a.csv:

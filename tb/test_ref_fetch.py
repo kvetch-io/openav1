@@ -9,7 +9,7 @@ being written; the patch buffer of each request alternates and buf_busy is drive
 words land, in request order, tagged with the request's buffer, no row of a busy buffer is taken, one done per request
 in order. Env: RF_PIPE_REQS (default 400).
 
-HW8=1 (the build parameter, tb/runner.py): the writer delivers eight words a cycle. Both tests check the shape of
+HW8=2 (the build parameter, tb/runner.py): the writer delivers eight words a cycle. Both tests check the shape of
 every write: from a word that is a multiple of the words a cycle, and as many words as the row has left up to that
 number, so a row of n words is ceil(n / 4) writes (HW8: ceil(n / 8)).
 PK10=1 (the build parameter): more than half of the pictures are packed 10-bit ones (docs/packed-ref.md: 51 samples a
@@ -31,7 +31,7 @@ from port_trace import PortTrace
 SIZES = [2, 4, 8, 16, 32, 64]
 PK10 = os.environ.get("PK10", "0") == "1"                   # the build reads packed 10-bit pictures (ref_fetch PK10)
 assert all((x * 41121) >> 21 == x // 51 for x in range(1 << 16)), "ref_fetch's divide by 51 (A_PREP) is not exact"
-NWC = 8 if os.environ.get("HW8", "0") in ("1", "2") else 4        # patch words a cycle (ref_fetch HW8)
+NWC = 8 if os.environ.get("HW8", "0") == "2" else 4        # patch words a cycle (ref_fetch HW8)
 OUT_PORTS = ["req_ready", "done", "err", "perf_flags", "m_axi_araddr", "m_axi_arlen", "m_axi_arsize", "m_axi_arburst",
              "m_axi_arcache", "m_axi_arvalid", "m_axi_rready",
              "patch_we", "patch_buf", "patch_list", "patch_seq", "patch_row", "patch_w4", "patch_n", "patch_dq"]

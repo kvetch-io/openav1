@@ -38,7 +38,7 @@ decoder  Synth 8-4767   'leaf_tt_reg' in registers.*rtl/blk_syntax\.sv   # 64 x 
 decoder  no-id          ^RAM pipeline: Read Address Register Found For RAM g_lw_reg\.   # mc_filt's 5-bit group widths in LUT RAM: no pipeline wanted
 decoder  CLKC-30        sys_i/clkgen/inst/mmcm   # nothing is timed against the input clock
 decoder  CLKC-56        sys_i/clkgen/inst/mmcm   # the MMCM's input comes from the DDR4 controller's buffer; its insertion delay does not matter, every crossing is asynchronous
-decoder  RTGT-1         sys_i/host/inst/u/u_dec/u_rc/pq_   # about 6 LUTs
+decoder  RTGT-1         sys_i/host/inst/u/u_dec/u_rc/(pq_|u_ip/nb_)   # about 6 and 12 LUTs
 
 # ---- shell (README, "Shell")
 shell    Synth 8-7071   ^port '(c0_init_calib_complete|dbg_clk|c0_ddr4_interrupt|dbg_bus)' of module 'sys_ddr_0' is unconnected   # outputs we do not use
@@ -286,3 +286,16 @@ decoder  Synth 8-7129  ^Port cd_slot\[\d+\] in module mi_store(__parameterized0)
 decoder  Synth 8-7129  ^Port bit_depth\[[023]\] in module lf_filt   # 8 or 10 only: bit 1 tells them apart
 decoder  Synth 8-6014  ^Unused sequential element cdef_on_reg was removed.*rtl/fc_plane\.sv   # read by the plane that holds cdef_info only
 decoder  Synth 8-12182 ^Small sized RAM ".*lf_info_reg ?" will be implemented using URAM   # ram_style = "ultra" is wanted: the card has UltraRAM to spare
+
+# ---- batches 38 and 39 (image u250-b39-eb990c1c)
+decoder  Synth 8-3848  ^Net row_final_idx in module/entity dec_top does not have driver   # written only without the ring; dec_host leaves the port open
+decoder  Synth 8-6014  ^Unused sequential element (rel_upto|row_rel|rel_next)_reg was removed.*rtl/dec_top\.sv   # the release by superblock rows, only without the ring
+decoder  Synth 8-3917  ^design fc_plane__\w+ has port rd_cdef\[3\] driven by constant 1   # cdef_info answers "coded" always: a unit that is not has its skip flags set
+decoder  Synth 8-3917  ^design dec_host__\w+ has port (width|height)\[30\] driven by constant 0   # chroma's size into pic_flush: half of at most 4096
+decoder  Synth 8-3936  'pr2' and it is trimmed from '18' to '17' bits.*rtl/ipred\.sv   # a filter-intra sum before the clip: the bit cut off is a copy of the sign
+decoder  Synth 8-3936  'w_(col|l)_reg\[[12]\]' and it is trimmed from '(5|8)' to '(4|7)' bits.*rtl/pic_ring\.sv   # chroma's unit is half of luma's in both directions
+decoder  Synth 8-7129  ^Port (hdr\[(?!(sb128|ssx|ssy|seg_enabled)\])\w+\](\[\d+\])*|lh\[sharpness\]\[\d+\]) in module lf_feed(__\d+)? is   # reads sb128, ssx, ssy and hands lf_edge the levels
+decoder  Synth 8-7129  ^Port in_col\[\d+\]\[\d+\] in module pic_slots is   # the slot goes by the unit's number and its lowest bit
+decoder  Synth 8-7129  ^Port in_y\[\d+\]\[\d+\] in module pic_ring is   # the top bits only say above or below the band
+decoder  Synth 8-7129  ^Port (wd\[(1[6-9]|2\d|3[01])\]|ws\[[23]\]) in module host_ctl is   # its registers have at most 16 bits
+decoder  no-id         ^RAM pipeline: Read Address Register Found For RAM nb_(ul|lf)_reg\.   # filter-intra's neighbours in LUT RAM: no pipeline wanted

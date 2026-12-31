@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What KLayout's design rules still find on a routed block, turned into a list of repairs for the stage mend of synth/chip/lay/lay.tcl (K60-297).
 
-  tools/chip_lay_mend.py <out dir> <block>      reads drc_klayout.lyrdb, limits.txt, <block>.def, cells.lef and macros.lef; writes <out dir>/mend.txt
+  tools/chip_lay_mend.py <out dir> <block>      reads drc_klayout.lyrdb, limits.txt, ends_routed_hold.txt, <block>.def, cells.lef and macros.lef; writes <out dir>/mend.txt
 
 Two kinds are known, both things OpenROAD's own checks pass:
   METALn.1        two pieces of one wire meet at a corner with neither carried on by half its width, so only their corner halves overlap. Mended with a square of the
@@ -10,10 +10,14 @@ Two kinds are known, both things OpenROAD's own checks pass:
                   joined below or in it (the stricter reading). Mended with a diode at the pin whose gate it is:  diode <net> <instance> <pin>
 And from limits.txt, the limits on extracted wires:
   max capacitance an output whose wire came out longer than the repair took it for: the next size of its cell, near its place:  size <instance> <cell>
-A mark inside a cell of the library itself (SDFF_X1 has one, METAL1.5) cannot be mended here: it is named and passed over.
+And from ends_routed_hold.txt, the ends whose data comes too early by the extracted wires: small buffers before the end, one up to 0.015 ns, one more for each 0.02 ns after that:
+                  delay <pin or port> <how many>
+A mark that a cell of the library shows by itself, with nothing around it, is not of this layout: those of synth/chip/lay/library_marks.tsv (cell, rule, place in the cell; written by
+synth/chip/lay/library_marks.sh from every cell alone) are named and passed over. Any other mark KLayout files under a library cell may come from what lies over it, and is an error.
 Anything else, or a mark whose net is not found, ends with an error: nothing is left out silently."""
-import os, re, sys
+import math, os, re, sys
 
+PLACE = {}            # lower left corners of the instances, um
 WIDTH = {1: .07, 2: .07, 3: .07, 4: .14, 5: .14, 6: .14}
 
 def pins(text):
@@ -36,6 +40,8 @@ def wires(path):
         elif part == 'c':
             m = re.match(r'\s*- (\S+) (\S+)', l)
             if m: master[m[1]] = m[2]
+            m = m and re.search(r'(?:PLACED|FIXED) \( (\S+) (\S+) \)', l)
+            if m: PLACE[re.match(r'\s*- (\S+)', l)[1]] = (int(m[1]) / unit, int(m[2]) / unit)
         elif part == 'n':
             buf.append(l)
             if l.rstrip().endswith(';'): yield net(' '.join(buf), unit); buf = []
@@ -57,13 +63,15 @@ def net(t, unit):
             x, y = a, b
     return name, ends, seg
 
-def marks(text, library=(), passed=None):
+def marks(text, library=(), own=(), passed=None):
+    """every mark as (rule, corners, gate area). library: names of its cells; own: the marks they have by themselves, (cell, rule, place)"""
     for i in re.findall(r'<item>(.*?)</item>', text, re.S):
-        c = re.search(r'<cell>(.*?)</cell>', i)
-        if c and c[1] in library: passed.append((c[1], re.search(r'<category>(.*?)</category>', i)[1].strip("'"))); continue
-        kind = re.search(r'<category>(.*?)</category>', i)[1].strip("'")
+        kind = re.search(r'<category>(.*?)</category>', i)[1].strip("'"); c = re.search(r'<cell>(.*?)</cell>', i); c = c and c[1]
         v = re.findall(r'<value>(.*?)</value>', i, re.S)
         xy = [tuple(map(float, q)) for q in re.findall(r'(-?[\d.]+),(-?[\d.]+)', v[0])]
+        if c in library:
+            if (c, kind, ' '.join(f'{a:.4f},{b:.4f}' for a, b in xy)) not in own: raise SystemExit(f'chip_lay_mend: {kind} inside the library cell {c} at {xy[0]}: not a mark it has by itself, so of this layout, and no repair known')
+            passed.append((c, kind)); continue
         g = [float(q) for s in v for q in re.findall(r'\[#agate\] float: ([\d.e-]+)', s)]
         yield kind, xy, g[0] if g else None
 
@@ -107,6 +115,8 @@ def mend(marks, gates, nets, old=()):
                 g = [(i, p) for i, p in ends if i != 'PIN' and abs(gates.get((master[i], p), -1) - a[3]) < 1e-6]
                 if not g:       # several gates together: the smallest of them
                     q = [(gates[master[i], p], i, p) for i, p in ends if i != 'PIN' and (master[i], p) in gates]; g = [min(q)[1:]] if q else []
+                if len(g) > 1:  # equal gates on one net (a clock's trunk has 16): the one nearest to the mark, not a diode at each
+                    g = [min(g, key=lambda q: abs(PLACE.get(q[0], (0, 0))[0] - a[1]) + abs(PLACE.get(q[0], (0, 0))[1] - a[2]))]
                 for i, p in g: out.add(('diode', name, i, p)); found.add(a)
     lost = [c for c in list(corner) + ant if c not in found]
     if lost: raise SystemExit(f'chip_lay_mend: no net found for {len(lost)} marks: {lost[:4]}')
@@ -126,16 +136,23 @@ def sizes(limits, master, cells):
         out.append(('size', i, n))
     return sorted(set(out))
 
+def delays(ends):
+    """how many small buffers (about 0.03 ns each with their wires) every end needs that is early"""
+    r = [(float(l.split()[0]), l.split()[1]) for l in ends.split('\n') if l.strip()]
+    return [('delay', e, str(1 + math.ceil(max(0.0, -s - .015) / .02))) for s, e in r if s < 0]
+
 def main():
     w, block = sys.argv[1:]
     lef = open(f'{w}/cells.lef').read(); names = set(re.findall(r'^MACRO (\S+)', lef, re.M)); passed = []
-    m = list(marks(open(f'{w}/drc_klayout.lyrdb').read(), names, passed))
-    for c, k in sorted(set(passed)): print(f'LAY mend: {k} inside the library cell {c}: not of this layout, passed over')
+    own = {tuple(l.rstrip('\n').split('\t')) for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../synth/chip/lay/library_marks.tsv'))}
+    m = list(marks(open(f'{w}/drc_klayout.lyrdb').read(), names, own, passed))
+    for c, k in sorted(set(passed)): print(f'LAY mend: {k} inside the library cell {c}: its own, not of this layout, passed over')
     g = pins(lef); g.update(pins(open(f'{w}/macros.lef').read()))
     old = [tuple(l.split()) for l in open(f'{w}/mend.txt') if l.startswith('corner')] if os.path.exists(f'{w}/mend.txt') else []
     r = mend(m, g, wires(f'{w}/{block}.def'), old)
     z = sizes(open(f'{w}/limits.txt').read(), next(wires(f'{w}/{block}.def'))[0], names); r += z
+    d = delays(open(f'{w}/ends_routed_hold.txt').read()); r += d
     open(f'{w}/mend.txt', 'w').writelines(' '.join(x) + '\n' for x in r)
-    print(f'LAY mend: {len(m)} marks, {sum(x[0] == "corner" for x in r)} corners and {sum(x[0] == "diode" for x in r)} diodes to add, {len(z)} cells one size up')
+    print(f'LAY mend: {len(m)} marks, {sum(x[0] == "corner" for x in r)} corners and {sum(x[0] == "diode" for x in r)} diodes to add, {len(z)} cells one size up, {len(d)} ends to delay')
 
 if __name__ == '__main__': main()

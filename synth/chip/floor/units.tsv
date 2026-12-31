@@ -1,8 +1,15 @@
 # unit	instances (path under dec_host; the longest path that holds a cell or macro owns it)	what
 host	.	register shell, stream FIFOs
 top	u_dec	dec_top: glue between the parts
+cprec	u_dec.g_cp.u_rec	reconstruction's copy of the frame registers (REG_COPIES)
+cpteg	u_dec.g_cp.u_teg	the merge's copy
+cpe0	u_dec.g_cp.g_e[0].u_tap	the copy of tile engines 0 and 1
+cpe1	u_dec.g_cp.g_e[1].u_tap	the copy of tile engines 2 and 3
+cpy	u_dec.g_cp.g_p[0].u_tap	the luma chain's copy
+cpu	u_dec.g_cp.g_p[1].u_tap	the U chain's copy
+cpv	u_dec.g_cp.g_p[2].u_tap	the V chain's copy
 fb0	u_dec.g_fb0_uram.u_fb	picture ring reconstruction writes and reads
-fb2	u_dec.g_fb2_uram.u_fb2	final-picture ring
+fb2	u_dec.g_fb2_ring.u_fb2	final-picture ring
 mi_y	u_dec.u_mi	block information for luma's filters
 mi_u	u_dec.g_mi[1].u_mi	the same, U
 mi_v	u_dec.g_mi[2].u_mi	the same, V
@@ -45,3 +52,8 @@ eq0	u_dec.u_ts.g_e[0]	event store and record queue 0
 eq1	u_dec.u_ts.g_e[1]	event store and record queue 1
 eq2	u_dec.u_ts.g_e[2]	event store and record queue 2
 eq3	u_dec.u_ts.g_e[3]	event store and record queue 3
+rff0	g_rst[0].u_ff	the decoder's reset register for tile engine 0 (rst_ff, K60-304)
+rff1	g_rst[1].u_ff	the decoder's reset register for tile engine 1 (rst_ff, K60-304)
+rff2	g_rst[2].u_ff	the decoder's reset register for tile engine 2 (rst_ff, K60-304)
+rff3	g_rst[3].u_ff	the decoder's reset register for tile engine 3 (rst_ff, K60-304)
+rff4	g_rst[4].u_ff	the decoder's reset register for everything but the engines (rst_ff, K60-304)

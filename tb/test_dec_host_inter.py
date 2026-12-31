@@ -12,6 +12,7 @@ decoded by the model only; a reference the RTL did not produce is loaded into th
 TS_FS_POLL / TS_FS_POLLS: clocks between two reads of FS_STATUS at the frame's end (50) and how many of them (2000).
 TS_PIC_BERR=n: the first burst of the picture flush of the n-th frame decoded here is answered SLVERR; the frame's status and ERR bit 7 must show
 it, the picture must be whole all the same (the slave took the bytes), and the next frame must show nothing.
+TS_CLOCKS=1: whole pictures counted as the host does it (HR.PictureClocks) against the signals, clock for clock (ClockTruth, K60-302).
 TS_FLUSH_SLOW=1: a run with a slow picture write channel (TS_AXI_HOLD=m_rf_axi_:w=..) and refused reads (FL_RDSTALL); it fails unless in every frame the
 filter chain waited for a row of fb2's ring and reads of the flush were refused, by the RTL's own counters.
 TS_NEED_RING=n: in at least n clocks the ring of the final picture (rtl/pic_ring.sv, one port a memory) was read by the flush and written by the chain.
@@ -42,7 +43,7 @@ import time
 from pathlib import Path
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge
+from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, ValueChange
 from cocotb.utils import get_sim_time
 FS_OFF = os.environ.get("TS_FS_OFF") == "1"
 CLK_NS = 10                                                  # Clock(dut.clk, 10, unit="ns") below
@@ -126,13 +127,14 @@ def block_at(blocks, hdr, plane, x, y):
     return "no block"
 
 
-async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None):
+async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None, clocks=None):
     """Stage B: engine `engine`'s CDF rows to cdf_area (START_SAVE), right after the context tile's row."""
     await write_seq(ax, HR.sv_regs(cdf_area, engine))
     t_sv = get_sim_time("ns")
     if mem is not None:                                      # TS_SV_BERR: this save's last write is answered with an error
         mem.bad_write = cdf_area + HR.CDF_AREA_BYTES - 1
     await ax.write(R_START, HR.START_SAVE)
+    if clocks: await HR.count_on(ax, clocks.saving())
     for _ in range(20000):
         stv = await ax.read(HR.R_FS_STATUS)
         if stv & HR.FS_SV_DONE:
@@ -146,6 +148,74 @@ async def cdf_save(ax, dut, cdf_area, engine, tag, stats, mem=None):
         stats["sv_bad"] = stats.get("sv_bad", 0) + 1
     stats["sv_frames"] = stats.get("sv_frames", 0) + 1
     stats["sv_cycles"] = stats.get("sv_cycles", 0) + int((get_sim_time("ns") - t_sv) / CLK_NS)
+
+
+CLOCKS = os.environ.get("TS_CLOCKS")                        # 1; noflush: the host forgets to wait for the flush (the check must find it)
+
+
+class ClockTruth:
+    """TS_CLOCKS=1: a frame's clocks as the signals show them, against HR.PictureClocks as the host reads them (K60-302). Every change of dec_host's reasons to run
+    is noted with its clock; a signal is up from the edge that sets it to the one that clears it.
+    whole: from the edge at which the frame start is taken to the one at which the last of frame, flush and frame state ends (the last write is answered).
+    Where the decoder's clock stops, the count from the first reading behind the start (this bench's bus: always the same clock) to where it stands still, less
+    the hold and CONST, is exactly that, in every frame; where it does not (+gate_open, the card) the
+    truth lies between the figure and slack clocks less."""
+    CONST = -1
+
+    def __init__(self, dut):
+        self.dut, self.log = dut, []
+        self.tasks = [cocotb.start_soon(self.note(s, k)) for s, k in ((dut.awake, "awake"), (dut.ld_busy, "ld"), (dut.ld_done_s, "ldd"), (dut.sv_pend, "sv0"), (dut.sv_busy, "sv"))]
+
+    def now(self):
+        return round(get_sim_time("ns") / CLK_NS)
+
+    async def note(self, sig, k):
+        self.log.append((self.now(), k, int(sig.value)))
+        while True:
+            await ValueChange(sig); await ReadOnly()
+            self.log.append((self.now(), k, int(sig.value)))
+
+    def spans(self, k, mask=1):
+        """[[from, to]] of the clocks in which a signal (any bit of the mask) is up"""
+        out, was = [], 0
+        for t, n, v in self.log:
+            if n == k:
+                on = bool(v & mask)
+                if on and not was: out.append([t, None])
+                if was and not on: out[-1][1] = t
+                was = on
+        return [s for s in out if s[1] != s[0]]
+
+    async def check(self, ax, clocks, tag, stats):
+        for t in self.tasks: t.cancel()
+        hist = {}
+        for i, n in enumerate(HR.RECON_BST):
+            await ax.write(HR.R_PERF_SEL, 32 + i); await ax.read(HR.R_PERF_VAL); hist[n] = await ax.read(HR.R_PERF_VAL)
+        await ax.write(HR.R_PERF_SEL, 59); await ax.read(HR.R_PERF_VAL); await ax.read(HR.R_PERF_VAL); tile_c = await ax.read(HR.R_PERF_VAL)
+        c = clocks.columns(hist)
+        (whole,), rows, saves, loads = self.spans("awake", 0b001110), self.spans("awake", 0b010000), self.spans("sv"), self.spans("ld")
+        assert whole[1], f"{tag}: the host counts the picture as over, and the decoder still works on it"
+        ld_end = next(t for t, n, v in self.log if n == "ldd" and v and t > loads[0][0])       # the host goes on here; a segment map follows band by band beside the tiles
+        n = lambda s: s[1] - s[0]
+        tiles = sum(map(n, rows)); tail = whole[1] - rows[-1][1]
+        asked = self.spans("sv0")                            # from its START on: the save waits until the frame state's last row is written
+        between = sum(s[1] - a[0] for a, s in zip(asked, saves) if s[1] <= rows[-1][0])
+        pic, load = tiles + between + tail, ld_end - loads[0][0]
+        gate = self.dut.u_gate; hold = int(gate.f_hold.value); opened = bool(int(gate.f_open.value))
+        exact = clocks.hi - clocks.c1 + sum(v for k, v in hist.items() if k != "B_IDLE") - hold
+        self.dut._log.info(f"TS_CLOCKS {tag}: whole {n(whole)} (register {c['C_start_to_end']}, less hold from c1 {exact}: {exact - n(whole):+d}), picture {pic} ({c['C_picture']}: {c['C_picture'] - pic:+d}), "
+                           f"load {load} ({c['C_load']}: {c['C_load'] - load:+d}), tail {tail} ({c['C_tail']}), tiles {tiles} ({tile_c}) in {len(rows)} rows, save between rows {between}, slack {c['C_slack']}, frozen {c['C_frozen']}")
+        assert tile_c == tiles, f"{tag}: T_tile_busy {tile_c}, the signal was up for {tiles}"
+        assert c["C_frozen"] == (not opened), f"{tag}: the count {'stands' if c['C_frozen'] else 'does not stand'} still"
+        if not opened:
+            assert exact - n(whole) == self.CONST, f"{tag}: START to the last answer: {n(whole)} clocks, by the registers {exact - self.CONST}"
+        extra = hold + 8 if not opened else 0                # the figure as the host gives it has them in
+        assert 0 <= c["C_start_to_end"] - n(whole) <= c["C_slack"] + extra, f"{tag}: whole {n(whole)}, register {c['C_start_to_end']}, slack {c['C_slack']}"
+        assert 0 <= c["C_load"] - load <= c["C_slack"], f"{tag}: load {load}, register {c['C_load']}"
+        assert 0 <= c["C_picture"] - pic <= c["C_slack"] + extra + sum(n(s) // 100 + 600 for s in rows), f"{tag}: picture {pic}, register {c['C_picture']}"      # a row's end is seen by a poll of 128 clocks and more
+        for k, v in dict(clock_frames=1, clock_rows=len(rows), clock_saves=int(between > 0), clock_exact=int(not opened)).items():
+            stats[k] = stats.get(k, 0) + v
+        stats["clock_tail_most"] = max(stats.get("clock_tail_most", 0), tail)
 
 
 def dram_forks():
@@ -773,11 +843,17 @@ async def decode_streams(dut, reset=True):
                 # which way the frame's segment map came: from a slot's area in DDR, as zeros, or not at all
                 k_seg = "seg_ld_frames" if seg_ld is not None else ("seg_zero_frames" if not ph.FrameIsIntra else "seg_none_frames")
                 stats[k_seg] = stats.get(k_seg, 0) + 1
+                clocks = HR.PictureClocks() if CLOCKS else None
+                if clocks:
+                    truth = ClockTruth(dut)
+                    if CLOCKS == "noflush": clocks.BUSY = [b for b in clocks.BUSY if b[0] != HR.R_DMA_STATUS]
                 await write_seq(ax, seq_ld[:-1])
                 if dram:
                     dram.start()
                 t_ld = get_sim_time("ns")
+                if clocks: await HR.count_on(ax, clocks.load())
                 await ax.write(*seq_ld[-1])
+                if clocks: await HR.count_on(ax, clocks.loaded())
                 for _ in range(400000):          # a 1080p frame: zero map + CDF rows + motion-field projection ran past 460k cycles (2026-11-02)
                     stv = await ax.read(HR.R_FS_STATUS)
                     if stv & HR.FS_LD_DONE:
@@ -841,7 +917,7 @@ async def decode_streams(dut, reset=True):
                 waits0 = engine_waits(dut)
                 if dram:
                     dram.start()
-                await TH.pipe_start(ax, th0, n_tile_cols, flush_base, mem, clear=False, visible=not th0.allow_intrabc)
+                await TH.pipe_start(ax, th0, n_tile_cols, flush_base, mem, clear=False, visible=not th0.allow_intrabc, clocks=clocks)
                 if "TS_SV_BERR" in os.environ:
                     await err_seq(ax, stats, "after start")
             rows = False if loaded_cdf else (M.rows_of(ctx.cdfs) if ctx.cdfs is not None else None)   # False: the loader wrote them
@@ -855,7 +931,7 @@ async def decode_streams(dut, reset=True):
                 syn0 = syn_read(dut) if (PERF_CSV and PERF_SYN) else None
                 snap = cocotb.start_soon(syn_snapshots(dut, ax.clk, tag_, syn0)) if (syn0 is not None and PERF_SYN_EVERY > 0) else None
                 try:
-                    lanes = await TH.run_tile_row(ax, tile_buf, rows_, tag_, stats, rows=rows)
+                    lanes = await TH.run_tile_row(ax, tile_buf, rows_, tag_, stats, rows=rows, clocks=clocks if not model_only else None)
                 finally:
                     if snap is not None:
                         snap.cancel()
@@ -875,7 +951,9 @@ async def decode_streams(dut, reset=True):
                     if pending and th.MiRowStart != pending[0][0].MiRowStart:
                         lanes = await tile_row(pending, f"{tag} tile row {pending[0][0].MiRowStart}")
                         if ph.context_update_tile_id in pending_k and not getattr(ph, "disable_frame_end_update_cdf", 0):
-                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats, mem=mem if sv_bad else None)
+                            if clocks: await HR.count_on(ax, clocks.resume())
+                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats, mem=mem if sv_bad else None, clocks=clocks)
+                            if clocks: await HR.count_on(ax, clocks.pause())
                         pending, pending_k = [], []
                     pending.append((th, dec, data)); pending_k.append(k)
                     if k == len(tile_idx) - 1:
@@ -883,7 +961,7 @@ async def decode_streams(dut, reset=True):
                         if os.environ.get("TS_RB") == "1" and len(pending) == 1 and stats.get("rb_checks", 0) < 2 and not th.disable_cdf_update:
                             await TH.check_cdf_readback(ax, dec, f"{tag} tile {k}", stats)      # the working store through DEF_ADDR bit 31
                         if ph.context_update_tile_id in pending_k and not getattr(ph, "disable_frame_end_update_cdf", 0):
-                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats, mem=mem if sv_bad else None)
+                            await cdf_save(ax, dut, cdf_area, lanes[pending_k.index(ph.context_update_tile_id)], tag, stats, mem=mem if sv_bad else None, clocks=clocks)
                         pending, pending_k = [], []
             # ---- the in-loop filters: the sequencer runs them, the model follows (LF in place: frame["planes"] = deblocked)
             pre = [[row[:] for row in p_] for p_ in frame["planes"]] if not model_only else None
@@ -892,6 +970,9 @@ async def decode_streams(dut, reset=True):
             dut._log.info(f"{tag}: model filters done in {time.monotonic() - t_mf:.0f} s (simulated time stood still)")
             layout = None
             if not model_only:
+                if clocks:
+                    await HR.count_on(ax, clocks.end())
+                    await truth.check(ax, clocks, tag, stats)
                 await TH.pipe_finish(ax, tag)
                 for _ in range(100000):
                     if not int(dut.awake.value):
@@ -942,6 +1023,7 @@ async def decode_streams(dut, reset=True):
             seq.end_frame(ph, summaries, frame_cdfs=ctx.cdfs)
             for i in range(8):                                # the slots know their index (the projection table looks areas up by it)
                 seq.slots[i].slot_index = i
+            seg_kept = False
             if not model_only and ph.refresh_frame_flags:
                 # the card's frame-state sideband against the model's saved motion field and segmentation map (7.19 / 7.20)
                 for _ in range(int(os.environ.get("TS_FS_POLLS", "2000"))):
@@ -971,7 +1053,10 @@ async def decode_streams(dut, reset=True):
                         if (cr != (mr if mr > 0 else 0)) or (cr and tuple(cm) != tuple(mm)):
                             bad.append((y8, x8, (cr, cm), (mr, mm)))
                 assert not bad, f"{tag}: {len(bad)} MV sideband cells differ (y8, x8, card, model): {bad[:6]}"
-                if not FS_OFF and not (getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)):
+                # a map kept verbatim is the primary slot's area only when that slot's frame has this frame's size (seg_ld carries that check); otherwise
+                # the map is zeros and stands in this frame's own area, as in HostDecoder.decode_frames_inter (BUG-109)
+                seg_kept = bool(getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1) and prim and seg_ld is not None)
+                if not FS_OFF and not seg_kept:
                     c_seg = HR.fs_unpack_seg(th0, mem.read(fsL["seg_base"], fsL["seg_bytes"]), fsL["seg_rowb"])
                     badseg = [(r, c, c_seg[r][c], saved.segment_ids[r][c]) for r in range(th0.MiRows) for c in range(th0.MiCols)
                               if c_seg[r][c] != saved.segment_ids[r][c]]
@@ -997,7 +1082,7 @@ async def decode_streams(dut, reset=True):
                 # the slot's areas for later frames (7.20): the map is this frame's unless it kept the previous one verbatim;
                 # the CDF rows are the saved ones unless the frame-end update was disabled (then the ones it started with)
                 primA = slot_areas.get(ph.ref_frame_idx[ph.primary_ref_frame]) if ph.primary_ref_frame != sm.PRIMARY_REF_NONE else None
-                seg_a = (primA["seg"] if primA else None) if (getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)) else (fsL["seg_base"], fsL["seg_rowb"])
+                seg_a = seg_ld if seg_kept else (fsL["seg_base"], fsL["seg_rowb"])
                 cdf_a = ((primA["cdf"] if primA else ("defaults", th0.base_q_idx)) if getattr(ph, "disable_frame_end_update_cdf", 0) else cdf_area)
                 areas = dict(seg=seg_a, cdf=cdf_a, mv=(fsL["mv_base"], fsL["mv_rowb"]))
             if model_only and ph.refresh_frame_flags:

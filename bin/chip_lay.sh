@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # One block to a finished layout in Nangate45: floorplan, power grid, placement, clock tree, global and detailed routing, extraction, timing (K60-297,
 # docs/chip-layout-itx.md):
-#   bin/chip_lay.sh <block> <synthesis dir> <out dir> [--stages plan,place,cts,grt,drt,final,drc,same,mend,wires,pics,late] [--period 3.03] [--threads 8] [--netlist FILE] [--gb N] [--drt-end N] [--set 'NAME VALUE ...']
+#   bin/chip_lay.sh <block> <synthesis dir> <out dir> [--stages plan,place,cts,grt,drt,final,drc,same,mend,wires,pics,late,time] [--period 3.03] [--threads 8] [--netlist FILE] [--gb N] [--drt-end N] [--set 'NAME VALUE ...']
 #   <block>          synth/chip/lay/<block>.tcl holds its outline, the places of its memories and its pin sides
 #   <synthesis dir>  a run of bin/chip_synth.sh <block>: netlist_rt.v (or --netlist, from there) and mems.tsv are read
 #   drc, same        KLayout's design rules on the finished drawing (synth/chip/lay/gds_drc.sh); the netlist is still the same logic: synth/chip/net_same.py, and where that sees a difference the proof by tools/chip_lay_same.py; same.txt says which of them passed it
+#   time             a finished layout timed again from its extracted wires, inside and at the pins apart: pins_time.txt
 #   mend             after a drc that found something: the repairs OpenROAD's own checks do not ask for (tools/chip_lay_mend.py); then --stages mend,final,drc,same
 #   --set            settings of lay.tcl's array L over the block's own, for a trial
 #   --gb             the containers' memory limit
 # Every stage is a process of its own and leaves <stage>.odb, so a later stage can be run again alone. summary.txt has a line a measurement; <stage>.log the tool's output.
+# runs.txt and calls.txt say with which settings, scripts and call each stage ran; what a finished block needs beyond the defaults stands in its .tcl.
 # Heavier than a small block: through ramq, a job a stage.
 set -euo pipefail
+call=$(printf '%q ' "$0" "$@")
 root=$(cd "$(dirname "$0")/.." && pwd)
 stages=plan,place,cts,grt,drt,final,drc,same; period=3.03; threads=8; netlist=netlist_rt.v; gb=16; drtend=; setting=; args=()
 while [ $# -gt 0 ]; do
@@ -26,6 +29,8 @@ for f in "$root/synth/chip/lay/$block.tcl" "$syn/$netlist" "$Q/rcx_patterns.rule
 source "$root/bin/dock.sh"
 mkdir -p "$out"
 echo "$(date -u +%F\ %T) stages $stages commit $(git -C "$root" rev-parse --short HEAD) set: $setting" >> "$out/runs.txt"      # config.txt is the first run's; a figure without its settings cannot be repeated
+# calls.txt: a line a stage with the whole call; used/ keeps the scripts each stage ran with, by the start of their sha1
+kept() { local h; h=$(sha1sum < "$1" | cut -c1-8); mkdir -p "$out/used"; [ -f "$out/used/$h-$(basename "$1")" ] || cp "$1" "$out/used/$h-$(basename "$1")"; echo "$h-$(basename "$1")"; }
 if [[ ,$stages, = *,plan,* ]]; then
   # OpenROAD takes nets called one_ and zero_ for its own constants and gives them a second driver beside the tie cell that chip_synth.sh put back
   sed -E 's/\b(one|zero)_\b/tied_\1/g' "$syn/$netlist" > "$out/netlist_in.v"; cp "$syn/mems.tsv" "$out/mems.tsv"
@@ -38,6 +43,7 @@ fi
 sha1sum "$root"/synth/chip/lay/{lay,$block}.tcl | sed "s|$root/||" > "$out/scripts.txt"; run=$out/scripts-$$; mkdir -p "$run"; trap 'rm -rf "$run"' EXIT; cp "$root"/synth/chip/lay/{lay,$block}.tcl "$root/synth/chip/clock_again.tcl" "$run/"
 for s in ${stages//,/ }; do
   echo "$(date +%T) $s"
+  echo "$(date -u +%F\ %T) $s commit $(git -C "$root" rev-parse --short HEAD)$(git -C "$root" diff --quiet HEAD || echo -dirty) scripts $(kept "$run/lay.tcl") $(kept "$run/$block.tcl") call $call" >> "$out/calls.txt"
   if [ "$s" = drc ]; then
     python3 "$root/synth/chip/lay/drc_deck.py" "$Q/drc/FreePDK45_drc.py" "$out/drc_deck.py" "$threads" ${LAY_FEOL:+feol}
     dock --memory "${gb}g" --memory-swap "${gb}g" -v "$out:/w" -v "$root/synth/chip/lay:/s:ro" -v "$P:/n:ro" -v "$Q:/p:ro" -- sh /s/gds_drc.sh "$block" > "$out/drc_klayout.log" 2>&1 || { tail -5 "$out/drc_klayout.log" >&2; exit 1; }
