@@ -5,7 +5,7 @@ that filters it), and the lane's two write streams are compared sample for sampl
 block_warp and the compound blend at the strip's place in its plane.
 
 What only this bench reaches without a whole decoder (K60-153): the filter's chasing runs behind the real fetch
-writer (four words a cycle, or eight with HW8=1), on both patch buffers, with requests accepted while earlier rows
+writer (four words a cycle, or eight with HW8=2), on both patch buffers, with requests accepted while earlier rows
 are in the ring; warp runs and scaled runs (single-word reads of the patch the writer filled) through the same
 store; 8-bit pictures (one byte a sample in memory) and 10-bit ones (16-bit samples).
 

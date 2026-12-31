@@ -321,6 +321,8 @@ asks a solver that, for the block at an older commit against the block in the wo
 
 The old block gets the new one's inputs, widened. Outputs and registers of the same name must agree, clock by clock.
 
+(For a change that must not alter the circuit at all, `tools/rtl_same.py <module> <git ref>` compares the two as graphs, in seconds and without rules.)
+
 **What makes an input legal is written by hand**, in the block's case in the script, with the place in the specification or in the RTL it
 comes from. That is the weak spot: a rule that is too tight hides a real difference. So keep the rules few, take them from the
 specification and not from the new width, and use `--plant`. A planted error that is found shows that the comparison sees something; it

@@ -30,7 +30,7 @@
 // Output: 4 samples at (out_x .. out_x + 3, out_y) with a lane mask (w = 2 predicts two columns), unit-relative,
 // in group-major order (all rows of group 0, then group 1, ...).
 // Warp (warp = 1): the 8 x 8s of block_warp (15 rows, 2 groups; 8 output rows) with Warped_Filters taps per sample from
-// (sx4, alpha, beta) and (sy4, gamma, delta); the blend modes apply as for any unit. HW8 = 0, 1: one 8 x 8 a run, from a
+// (sx4, alpha, beta) and (sy4, gamma, delta); the blend modes apply as for any unit. HW8 = 0: one 8 x 8 a run, from a
 // 15-row x 4-word patch at (ix4 - 7, iy4 - 7). HW8 = 2 (2026-12-27, K60-275): a run is a strip of up to 64 x 64 (w and h
 // multiples of 8) from one patch, its 8 x 8s in raster order, each a pass of 15 clocks on either side:
 //   - w_x / w_y are the first 8 x 8's ix4 - 7 / iy4 - 7 relative to the patch, in 1/65536 sample. The next ones follow by
@@ -53,32 +53,25 @@
 // take a quad a cycle; start to start was 311 clocks on the crop clip where either alone is ~200). The writer's rows
 // carry their request's number (patch_seq) and must come in order, whole quads at a time, as ref_fetch delivers
 // them; the single-word writers (the block-copy loader, the scaled path's reads) are never chased.
-// Eight words a cycle (HW8 = 1; 2026-12-01, K60-153). On a 4K clip the patch writer at a quad a clock was the pace of
-// inter prediction (a patch 308.8 clocks from accept to complete, the writer writing in 67.8 % of them, 61 % of the
-// inter samples in units 64 wide or more: 5 quads a row). With HW8 the patch and the strip are stored as word octets
-// (eight lane memories, one address per octet: 3 octets a patch row, 2 a strip row). The writer may deliver up to
-// eight words of a row in a cycle (from a word that is a multiple of 8; up to four from a multiple of 4 and single
-// words as before, into the lanes of their octet). The horizontal pass of an unscaled or warp run reads a patch octet
-// a cycle and produces eight groups a cycle (256 products): octet k completes groups 8k - 2 .. 8k + 5, so a row is
-// 1, 2, 3 cycles at w = 16, 32, 64 where quads take 2, 3, 5. A chasing run follows the writer octet by octet (the
-// writer's rows then come whole octets at a time). The vertical pass still reads a strip quad a cycle: the four lanes
-// vg[2] selects of the octet at vg[4:3]. Scaled runs, the blend, the parked prediction and the output FIFO are as
-// without HW8. HW8 = 0 is the quad datapath above, unchanged.
-// Eight words in, four groups a cycle (HW8 = 2; 2026-12-23, K60-94). Quad reads waste the filter: the four lane sets
-// make four groups a cycle, but a group needs the two words after its own, so a row of ngrp groups took
-// ceil((ngrp + 2) / 4) reads: 2, 3, 5 at w = 16, 32, 64 for 1, 2, 4 quads of output. With HW8 = 2 the patch is stored
-// and written as octets, as with HW8 = 1, and the horizontal pass keeps its four lane sets: emission e of a row makes
-// groups 4e .. 4e + 3 from the six words 4e .. 4e + 5, so a row is ceil(ngrp / 4) cycles, trimmed or not, and every
-// strip write is one whole quad. Even e: the words are the first six of octet e / 2; odd e: the last four of the octet
-// read before (kept in W1 .. W4) and the first two of octet (e + 1) / 2, or of nothing when the row's last group needs
-// neither. The strip and everything behind it are as with HW8 = 0.
+// Eight words in, four groups a cycle (HW8 = 2; K60-153, K60-94). On a 4K clip the patch writer at a quad a clock was the
+// pace of inter prediction, and quad reads waste the filter: the four lane sets make four groups a cycle, but a group needs
+// the two words after its own, so a row of ngrp groups took ceil((ngrp + 2) / 4) reads: 2, 3, 5 at w = 16, 32, 64 for 1, 2, 4
+// quads of output. With HW8 = 2 the patch is stored as word octets (eight lane memories, one address per octet, 3 octets a
+// row). The writer may deliver up to eight words of a row in a cycle (from a word that is a multiple of 8; up to four from
+// a multiple of 4 and single words as before, into the lanes of their octet). The horizontal pass keeps its four lane sets:
+// emission e of a row makes groups 4e .. 4e + 3 from the six words 4e .. 4e + 5, so a row is ceil(ngrp / 4) cycles, trimmed
+// or not, and every strip write is one whole quad. Even e: the words are the first six of octet e / 2; odd e: the last four
+// of the octet read before (kept in W1 .. W4) and the first two of octet (e + 1) / 2, or of nothing when the row's last group
+// needs neither. A chasing run follows the writer octet by octet (the writer's rows then come whole octets at a time). The
+// strip and everything behind it are as with HW8 = 0, the quad datapath above. (HW8 = 1 made eight
+// groups a cycle; HW8 = 2 took its place, and it was removed on 2026-12-31: K60-222.)
 // Trimmed runs (trim, 2026-12-05, K60-175, docs/mc-floor.md). The filter row of phase 0 is {0, 0, 0, 128, 0, 0, 0, 0} in
 // every filter set: a pass whose phase is 0 copies its centre sample, and the three samples before and four after it
 // are fetched, written and multiplied by zero. An unscaled run (not warp) may say so:
 //   trim[1] (the vertical phase is 0): the patch has rows 3 .. h + 2 only. The horizontal pass takes those h rows
 //       and the vertical pass reads them with the tap 128 on the row just read, so both are h rows, not h + 7.
 //   trim[0] (the horizontal phase is 0): the patch starts at column x0, not x0 - 3, and a row is words 0 .. ngrp - 1.
-//       Group g is word g, so a quad (HW8: an octet) read completes the groups of its own four (eight) words and
+//       Group g is word g, so a quad read completes the groups of its own four words and
 //       a row is ceil(ngrp / 4) reads, not ceil((ngrp + 2) / 4): the lane sets of the last two groups of a read take
 //       their sample from the read itself instead of the words kept from the read before.
 // The products and the rounding are the ones of an untrimmed run (128 x sample, the other seven taps 0), so the
@@ -100,7 +93,7 @@ module mc_filt
   import px_pkg::*;
   import mc_tables_pkg::*;
 #(
-    parameter int HW8 = 0                      // 1: eight patch words a cycle in, and through the horizontal pass (K60-153); 0: four; 2: eight in, four groups out of every read (K60-94)
+    parameter int HW8 = 0                      // 0: four patch words a cycle in; 2: eight in, four groups out of every read (K60-94)
 ) (
     input  logic          clk,
     input  logic          rst,
@@ -136,7 +129,7 @@ module mc_filt
     // ---- warped motion (7.11.3.5 block_warp; the fractions and steps are ignored) ----
     input  logic          warp,
     input  logic signed [9:0] w_alpha, w_beta, w_gamma, w_delta,    // setup_shear's, in units of 64 (warp_setup)
-    input  logic [21:0]   w_x,                 // the first 8x8's projected position less 7 samples, from the patch's first column (6.16; HW8 = 0, 1: the integer part 0)
+    input  logic [21:0]   w_x,                 // the first 8x8's projected position less 7 samples, from the patch's first column (6.16; HW8 = 0: the integer part 0)
     input  logic [21:0]   w_y,                 // ... from the patch's first row
     input  logic signed [14:0] w_dxc,          // from an 8x8 to the one right of it: x by 8 + 8 w_dxc / 65536, y by 4 w_dyc / 65536
     input  logic signed [16:0] w_dyc,
@@ -179,8 +172,9 @@ module mc_filt
     localparam int PATCH_ROWS = 72;
     localparam int NP = (HW8 != 0) ? 8 : 4;               // patch words a cycle: the lane memories of the patch
     localparam int LSP = $clog2(NP);
-    localparam int NS = (HW8 == 1) ? 8 : 4;               // the lane sets of the horizontal pass and the lane memories of the strip
+    localparam int NS = 4;                                // the lane sets of the horizontal pass and the lane memories of the strip
     localparam int LSW = $clog2(NS);
+    if (HW8 != 0 && HW8 != 2) begin : g_hw8_bad $error("mc_filt: HW8 is 0 or 2, not %0d", HW8); end
     localparam int PATCH_QPR = (PATCH_WPR + NP - 1) / NP; // 5: word quads per patch row (HW8: 3 octets)
     localparam int PATCH_LQ = PATCH_ROWS * PATCH_QPR;     // 360: quads of one list (HW8: 216 octets)
     localparam int PATCH_QN = 4 * PATCH_LQ;               // 1440 (HW8: 864): two buffers of two lists (the fetch of strip n + 1 fills one buffer while strip n runs from the other)
@@ -193,10 +187,10 @@ module mc_filt
     // so the writer can deliver four words a cycle (HW8: octets, words 8q .. 8q + 7 in eight memories). The memories
     // are g_patch[lane].mem below, with the ports.
     // intermediate strip: 4 x 16-bit signed per word (a group), as quads like the patch (groups 4q .. 4q + 3 of a row in
-    // four memories; HW8: octets in eight, g_strip[lane].mem); two buffers: the horizontal pass of run n + 1 writes one
+    // four memories, g_strip[lane].mem); two buffers: the horizontal pass of run n + 1 writes one
     // while the vertical pass of run n reads the other. The parked prediction is quads in both forms.
-    localparam int STRIP_QPR = GRP / NS;                  // 4: group quads per strip row (HW8: 2 octets)
-    localparam int STRIP_LQ = STRIP_ROWS * STRIP_QPR;     // 284: quads of one strip buffer (HW8: 142 octets)
+    localparam int STRIP_QPR = GRP / NS;                  // 4: group quads per strip row
+    localparam int STRIP_LQ = STRIP_ROWS * STRIP_QPR;     // 284: quads of one strip buffer
     logic [67:0]     pred_m0 [0:64*GRP/4-1];              // parked list-0 prediction: 4 x 17-bit signed per word, as quads
     logic [67:0]     pred_m1 [0:64*GRP/4-1];
     logic [67:0]     pred_m2 [0:64*GRP/4-1];
@@ -205,7 +199,7 @@ module mc_filt
     localparam int FCW = $clog2(OUT_FIFO) + 1;            // entry counter width
 
     localparam int PAW = $clog2(PATCH_QN);                // 11 (HW8: 10): patch address
-    localparam int SAW = $clog2(2 * STRIP_LQ);            // 10 (HW8: 9): strip address
+    localparam int SAW = $clog2(2 * STRIP_LQ);            // 10: strip address
     function automatic logic [PAW-1:0] patch_addr(input logic bf, input logic l, input logic [6:0] r, input logic [2:0] q);
         return PAW'(bf) * PAW'(2 * PATCH_LQ) + PAW'(l) * PAW'(PATCH_LQ) + PAW'(r) * PAW'(PATCH_QPR) + PAW'(q);
     endfunction
@@ -431,7 +425,7 @@ module mc_filt
         assign h_last = (hk == 5'((p_ngrp - 5'd1) >> 2));
     end else begin : g_hrq
         assign h_rq = hk[2:0];
-        assign h_last = (hk == (p_tx ? 5'((6'(p_ngrp) - 6'd1) >> LSW) : 5'((6'(p_ngrp) + 6'd1) >> LSW)));   // the quad / octet holding word ngrp + 1 (trimmed in x: word ngrp - 1): the row's last groups
+        assign h_last = (hk == (p_tx ? 5'((6'(p_ngrp) - 6'd1) >> LSW) : 5'((6'(p_ngrp) + 6'd1) >> LSW)));   // the quad holding word ngrp + 1 (trimmed in x: word ngrp - 1): the row's last groups
     end
     logic        h_av;                                   // H_RUN4: the quad to read is in the patch
     logic [2:0]  h_lq;                                   // the last quad / octet the read needs
@@ -456,7 +450,7 @@ module mc_filt
     logic [63:0] sl_q [0:3];                             // the quad the vertical pass reads
     logic [63:0] sl_q1 [0:3];
     logic [1:0]  srd_ls;
-    logic [SAW-1:0] swr_a01, swr_a23;                       // strip write: lanes 0, 1 at one quad address, lanes 2, 3 at another (HW8: lanes 0 .. 5 and 6, 7 of an octet)
+    logic [SAW-1:0] swr_a01, swr_a23;                       // strip write: lanes 0, 1 at one quad address, lanes 2, 3 at another
     logic [63:0] sw_d [0:NS-1];  logic [NS-1:0] sw_we;
     logic [7:0]  pdr_addr;  logic [67:0] pdr_q, pdr_q1;  // parked prediction read (q1 with the v1 tags)
     logic [67:0] pl_q [0:3];
@@ -498,7 +492,7 @@ module mc_filt
         logic [63:0] mem [0:2*STRIP_LQ-1];
         always_ff @(posedge clk) begin
             if (sw_we[gl]) mem[(gl < NS - 2) ? swr_a01 : swr_a23] <= sw_d[gl];
-            if (srd_re && (NS != 8 || (gl >= 4) == vg[2])) so_q[gl] <= mem[srd_addr];     // (of an octet the half that is used)
+            if (srd_re) so_q[gl] <= mem[srd_addr];
 `ifdef HELD_JUNK
             else so_q[gl] <= {2{$urandom}};
 `endif
@@ -515,17 +509,8 @@ module mc_filt
         if (srd_re && 32'(srd_addr) >= 2 * STRIP_LQ) $fatal(1, "mc_filt: the strip memories are read at %0d, past their end", srd_addr);
     end
 `endif
-    // the quad the vertical pass reads: the four lanes, or (HW8) the half of the octet that vg[2] named with the read
-    if (NS == 8) begin : g_so
-        logic srd_hi;
-        always_ff @(posedge clk) srd_hi <= vg[2];
-        for (genvar gl = 0; gl < 4; gl++) begin : g_l
-            assign sl_q[gl] = srd_hi ? so_q[4 + gl] : so_q[gl];
-        end
-    end else begin : g_sq
-        for (genvar gl = 0; gl < 4; gl++) begin : g_l
-            assign sl_q[gl] = so_q[gl];
-        end
+    for (genvar gl = 0; gl < 4; gl++) begin : g_sq
+        assign sl_q[gl] = so_q[gl];
     end
     always_ff @(posedge clk) begin
         prd_ls <= hk[LSP-1:0];
@@ -584,10 +569,6 @@ module mc_filt
     // says which of the four exist (>= 0 and < ngrp). Four pipelines (128 products), and the four strip words are written
     // in the h4 cycle: groups 4k - 2, 4k - 1 are lanes 2, 3 of strip quad k - 1, groups 4k, 4k + 1 lanes 0, 1 of quad k.
     // The scaled path (one word, one group a cycle) uses lane set 0.
-    // Octet reads (HW8, K60-153) are the same with NS = 8: prl_q1[0..7] is octet k (words 8k .. 8k + 7), W3 / W4 the last
-    // two words of the octet before; octet k completes groups 8k - 2 .. 8k + 5, lane set j (0 .. 7) is group 8k - 2 + j
-    // on samples 4j + l + t of the 40-sample window; eight pipelines (256 products); groups 8k - 2, 8k - 1 are lanes 6, 7
-    // of strip octet k - 1, groups 8k .. 8k + 5 lanes 0 .. 5 of octet k.
     logic [6:0] h0_r;  logic [4:0] h0_k, h0_g;
     logic        h1_v, h1_rd, h1_em, h1_q;  logic [NS-1:0] h1_gv;  logic [6:0] h1_r;  logic [4:0] h1_k, h1_g;
     logic [4*PW-1:0] W1, W2, W3, W4;
@@ -815,7 +796,7 @@ module mc_filt
                     ppos <= ppos + 17'(p_xs) * 17'd4;
                     if (pg == 5'(GRP - 1)) hst <= H_RUNS; else pg <= pg + 5'd1;
                 end
-                H_RUN4: if (h_go) begin                    // unscaled and warp: one word quad per cycle, groups 4 hk - 2 .. 4 hk + 1 emitted at quad hk (a chasing run: once the writer has passed it); HW8: an octet, groups 8 hk - 2 .. 8 hk + 5
+                H_RUN4: if (h_go) begin                    // unscaled and warp: one word quad per cycle, groups 4 hk - 2 .. 4 hk + 1 emitted at quad hk (a chasing run: once the writer has passed it); HW8: groups 4 hk .. 4 hk + 3
                     h0_v <= 1'b1; h0_rd <= 1'b1; h0_q <= 1'b1; h0_em <= 1'b1; h0_r <= p_warp ? 7'(hwr) : hr; h0_k <= hk;
                     h0_f <= (hwr == 4'd0); h0_sx <= p_wx[15:0];
                     hwr <= hwr + 4'd1;
@@ -944,9 +925,6 @@ module mc_filt
                             if (HW8 == 2)
                                 // a warp run is one emission a row, its two groups lane sets 0, 1
                                 htap[j][l][t]  <= (p_warp && (j < 2)) ? 9'(warp_tap(warp_offs(h_wrow, p_wa, 5'(j), l), 3'(t))) : tx[t];
-                            else if (HW8 != 0)
-                                // a warp run is one octet a row, its two groups lane sets 2, 3 (the others never exist)
-                                htap[j][l][t]  <= (p_warp && (j == 2 || j == 3)) ? 9'(warp_tap(warp_offs(h_wrow, p_wa, 5'(j - 2), l), 3'(t))) : tx[t];
                             else
                                 htap[j][l][t]  <= p_warp ? 9'(warp_tap(warp_offs(h_wrow, p_wa, 5'({h1_k[2:0], 2'b00}) + 5'(j) - 5'd2, l), 3'(t))) : tx[t];
                         end else if (j == 0) begin
@@ -987,8 +965,7 @@ module mc_filt
             if (h4_v) begin
                 if (h4_q) begin
                     // lane sets 2, 3 (groups 4k, 4k + 1) are lanes 0, 1 of strip quad k; lane sets 0, 1 (groups 4k - 2, 4k - 1)
-                    // lanes 2, 3 of quad k - 1 (HW8: lane sets 2 .. 7 are lanes 0 .. 5 of strip octet k, lane sets 0, 1 lanes
-                    // 6, 7 of octet k - 1): strip lane i takes lane set (i + 2) mod NS
+                    // lanes 2, 3 of quad k - 1: strip lane i takes lane set (i + 2) mod NS (HW8: lane set i, all of quad k)
                     swr_a01 <= SAW'(h4_b) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_k[2:0]);
                     // (trimmed in x: the last two lanes are groups of this read too)
                     swr_a23 <= SAW'(h4_b) * SAW'(STRIP_LQ) + SAW'(h4_r) * SAW'(STRIP_QPR) + SAW'(h4_k[2:0]) - ((h4_tx || HW8 == 2) ? SAW'(0) : SAW'(1));

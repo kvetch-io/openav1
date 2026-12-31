@@ -279,7 +279,7 @@ run mc_rows_faults     OK_NEED=faults_seen:15 HW8=2 bash tools/mc_rows_faults.sh
 # a prediction lane (its own fetch + filter, strip FIFO, run queue, writer) vs the model with the picture in the AXI memory:
 # chasing runs behind the real fetch writer, warp and scaled runs, 8-bit and 16-bit samples (K60-153; the lane had no bench)
 run mc_lane_unit       OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10,bd10:9 python tb/runner.py mc_lane
-# HW8 = 1 (K60-153): eight patch words a cycle from the fetch writer, through the patch store and the horizontal pass.
+# HW8 = 2 (K60-153, K60-94): eight patch words a cycle from the fetch writer, through the patch store and the horizontal pass.
 # _far: fetch windows far outside the picture (every lane clamps); _lat: a memory that answers 32 clocks late with 16 reads
 # in flight, so the writer runs at its full rate and the filter chases it; dec_host_inter_hw8: the card's form with the
 # parameter passed down (inter streams, OBMC: the shared patch port of recon_top's own lane)

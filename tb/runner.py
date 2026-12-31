@@ -117,7 +117,7 @@ if top in ("dec_top", "dec_host") and os.environ.get("REF_RING"):
     params["REF_RING"] = int(os.environ["REF_RING"])
 if top in ("ref_fetch", "mc_lane") and os.environ.get("REF_RING"):   # the same on the blocks' own benches (K60-94)
     params["RING"] = int(os.environ["REF_RING"])
-# HW8=1: reference patches eight words a cycle (ref_fetch's writer, mc_filt's patch store and horizontal pass; K60-153)
+# HW8=2: reference patches eight words a cycle (ref_fetch's writer, mc_filt's patch store; K60-153, K60-94)
 if top in ("dec_top", "dec_host", "recon_top", "mc_filt", "ref_fetch", "mc_lane") and os.environ.get("HW8"):
     params["HW8"] = int(os.environ["HW8"])
 # PK10=1: the reference fetches read packed 10-bit pictures (ref_fetch PK10, docs/packed-ref.md; K60-164)
