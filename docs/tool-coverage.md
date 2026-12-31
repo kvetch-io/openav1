@@ -88,7 +88,7 @@ at which no picture is late with a head start of 4 (`tools/head_start.py`), at t
 
 Frames over 5.5 M clocks, the share of one at 60 pictures a second and 330 MHz:
 
-- The clips with scaled references: a picture predicted from another size takes up to 18.1 M. Changed since (K60-300), not yet run on the card: [scaled-prediction.md](scaled-prediction.md).
+- The clips with scaled references: a picture predicted from another size takes up to 18.1 M. Changed since (K60-300): 4.28 M at worst on the card in five clips with two references a block, [scaled-prediction.md](scaled-prediction.md).
 - `FlowerKids-svt-opengop`: the intra-only frame 31 takes 9.73 M (319 kB) and the key frame 6.93 M (263 kB). `Lips-aom-offsets`: a key frame of 5.99 M (296 kB). `ReadySetGo`: the key
   frame, 5.71 M (644 kB, 4x2 tiles). `FoodMarket2`: frame 31, 5.53 M (314 kB).
 

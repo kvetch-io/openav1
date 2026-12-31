@@ -56,7 +56,8 @@
 > | BoxingPractice, SVT-AV1 preset 2, 10 bit | 26.5 | 1.89 | 4.91 | 219 | 146 | 103 |
 >
 > At 330 MHz the first two need three pictures of head start. **4K60 is not met with references of another size (K60-300):** two streams whose resolution changes nearly every picture
-> (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. **Batch 39 on the card (2026-12-31):** the same two streams take 4.12 and 5.01 M at worst, 2.3 M in the mean, and need 128 MHz at k = 4: met. **Not met with two references a block:** a frame of that kind takes 5.65 M in simulation, and a super-resolution clip at denominator 12 needs 428 MHz on the card (mean 6.85 M clocks, [scaled-prediction.md](scaled-prediction.md)).
+> (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. **Batch 39 on the card (2026-12-31):** the same two streams take 4.12 and 5.01 M at worst, 2.3 M in the mean, and need 128 MHz at k = 4: met. With two references a block it was not met there: a super-resolution clip at denominator 12 needed 428 MHz (mean 6.85 M clocks, worst 8.02 M).
+> **Batch 40 on the card (2026-12-31):** that clip needs 154 MHz (mean 2.41 M, worst 2.90 M), and the five clips with two references a block 181 MHz at most: met ([scaled-prediction.md](scaled-prediction.md)).
 >
 > The UVG clips, 176 encodes of 60 pictures, batch 37 (`~/ctc/uvg-u250-b37-df569ef`, all bit-exact): within 40 Mbit/s (168 encodes) 89 are late at 330 MHz
 > without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,
