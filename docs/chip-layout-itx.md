@@ -229,16 +229,20 @@ assumed 0.067.
 
 **Is there room for all of them?** Global route of all 15,702 signals over the floorplan, netlist e73c0fad (`bin/chip_top.sh`, stage `all`). Metal7 and 8 carry a power grid (1.4 um bars every 30 um) and 20 % of their tracks are kept back; on metal5 and 6 half the tracks are assumed to be free, not measured. No repeaters are in it, and it is a global route: it counts tracks, it draws no wires.
 
-| layer | used, first plan | over its tracks (router's total) |
-|---|---:|---:|
-| metal5 | 14.6 % | 91,563 |
-| metal6 | 12.4 % | 2,465 |
-| metal7 | 14.1 % | 523,642 |
-| metal8 | 3.0 % | 863 |
+| layer | used, first plan | over its tracks (router's total) | used, second plan | over its tracks |
+|---|---:|---:|---:|---:|
+| metal5 | 14.6 % | 91,563 | 14.4 % | 32,605 |
+| metal6 | 12.4 % | 2,465 | 12.0 % | 1,090 |
+| metal7 | 14.1 % | 523,642 | 10.3 % | 30,001 |
+| metal8 | 3.0 % | 863 | 2.7 % | 478 |
 
 **The first plan does not route.** Tracks are plenty over the whole die, but 12,544 of the router's cells ask for more than they have, most of them in a strip along the lower edge of the tile engines (y 6.48 to 6.76 mm). The signals named most often there are the frame settings: 1,023 wires from each of the two register copies (`cpe0`, `cpe1`), each copy serving two engines. The plan had each copy inside one engine and the pins of all four engines on the same side, so these wires left at the bottom and ran sideways to the next engine. That is the floorplan's fault, not the RTL's.
 
-<!-- second plan -->
+**The second plan** mirrors every second engine (the layout is still one) and turns the frame-setting pins to the gap between the two engines of a pair, where the register copy is to stand. Metal7 is then over by 30,001 instead of 523,642, by at most 5 tracks in one cell instead of 38; 11,239 cells are still over. **It does not route either.** What is left lies over intra prediction and the transform and belongs to neither: intra prediction stands between the host and all that is left of it. By count of tracks beside power and reserve, metal7 has room for about 885 wires over that block; 773 run there, and 181 more on what is open of metal5. They are reference data from the host to the line buffers, events and read-back from the merge, engine 3's records. Intra prediction itself has 312 signals, all with reconstruction.
+
+**The third plan** also moves intra prediction to the left of the merge, so that host and merge are neighbours, and routes the 109 signals that are late on the lower layers first and alone on metal7 and 8 (0 over), the rest around them. Over the tracks: metal5 12,830, metal6 615, metal7 21,108, metal8 214, in 10,635 cells, nearly all by one wire. The move costs two paths from engine 0 0.085 ns on the plan's slow wires. On metal7 and 8 it costs next to nothing: the fourteen crossings routed in detail on this plan too (0 violations, extracted) have at least +0.471 ns at 3.03 ns with 0.10 ns of skew, merge to reconstruction again; engine 0 to merge has +0.646 (+0.645 on the second plan), the farthest answer of the row store +1.203.
+
+Those two plans were stopped after 3 rounds of the router. **With 20 rounds (2 h 13 min) the third plan is left with 670 crowded cells instead of 10,635**: over the tracks metal5 236, metal6 272, metal7 17,673, metal8 97. (The router counts twice: its totals are by layer, its list of crowded cells by direction, metal5 and 7 together. By the list the excess is 863 wires; metal7's total is high because it is over in places where metal5 beside it is not.) So there was room over intra prediction and at the host, and the router needed the time. **It is still not a clean route:** more than half of the excess, 454 of 863, sits on one small block, the motion field projection: 811 pins around 222 x 41 um. It has to stand among the host's cells, not as a block of its own; the plan for the final netlist has it so. Next are the DRAM ports' wires over the luma restoration block (154); the plan assumes these ports on the right edge of the die.
 
 **What this does not show:** the neighbours are only these 2,239 signals, not all 15,702. Extracted, the wires have 0.108 fF/um with their repeaters' inputs; with every track of the layer taken it is 0.168 to 0.197. Were every wire slower in that proportion (1.7 times, an estimate), the worst path would keep about +0.3 ns.
 
