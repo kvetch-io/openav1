@@ -131,7 +131,7 @@ encodes: their frames have other blocks and other clocks.
 
 Cut 7 costs these frames nothing. **The two inter frames are far over 5.5 M all the same**, with and without these cuts. The counters show the vertical motion filter busy in 8.2 of 9.0 M and 13.2 of 14.9 M clocks. The
 cause: the reference is stored upscaled, so every block of such a frame reads a scaled reference, and there the vertical pass reads eight rows again for each one: a 32x32 strip takes 2,054 clocks, not 84
-(K60-299, `docs/scaled-prediction.md`).
+(K60-299, `docs/scaled-prediction.md`). Since K60-300 it reads each row once: the same two frames take 3.68 M and 4.76 M clocks, loads and tail included.
 
 **The filter-intra store, cut 4, on a whole 4K frame.** `FoodMarket2-aom-rt-ld`, frames 0 and 1 in the whole decoder, bit-exact, before and after cuts 3, 4 and 7. Its filter-intra blocks (47,794, `docs/key-frames.md`)
 are all 8x8, the case where a clock a block would show most. Frame 0: 5,719,644 clocks in the tile engines, frame 1: 2,584,290; both the same before and after, in every counter of reconstruction as well.

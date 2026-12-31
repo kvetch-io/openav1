@@ -282,7 +282,7 @@ module mc_filt
     // when it is free. At most one run in each side, so the filter holds two runs in flight.
     logic [1:0]  p_tag, q_tag, v_tag;
     logic        q_sb;                                   // strip buffer of the pending run
-    logic        q_scaled, v_scaled, q_warp, v_warp;
+    logic        q_scaled, v_scaled, q_warp, v_warp;     // scaled down the column: a run scaled across only (super-resolution) has one phase and a row a row, as an unscaled one (K60-300)
     logic        q_ty, v_ty;                             // the run's strip has rows 3 .. h + 2 only (trimmed in y)
     logic [6:0]  v_r0;                                   // the strip row that completes output row 0: 7, trimmed in y 3
     assign v_r0 = v_ty ? 7'd3 : 7'd7;
@@ -364,9 +364,8 @@ module mc_filt
     logic [4:0] pg;                                      // S_PRE: group whose positions are computed
     logic [16:0] ppos;                                   // S_PRE: position of lane 0 of group pg
     logic [4:0] vg;                                      // vertical: group
-    logic [6:0] vk;                                      // vertical, unscaled: strip row read (0 .. nrow - 1)
+    logic [6:0] vk;                                      // vertical: strip row read (0 .. nrow - 1; scaled: the next one to read)
     logic [6:0] vi;                                      // vertical, scaled: output row
-    logic [2:0] vt;                                      // vertical, scaled: tap row of the output row (0 .. 7)
     logic [16:0] vpos;                                   // vertical, scaled: q_i = y_frac0 + y_step i
     logic [3:0] drain;
     // ---------------------------------------------------------------- output FIFO (pair entries, one word a cycle out)
@@ -468,14 +467,21 @@ module mc_filt
     // the tags of a read, set in its clock: h0_gv, v0_gv say which lane sets have a group (the scaled path: lane set 0), v0_p that the
     // run uses parked words (modes 2 and up). They are the clock enables of the data registers behind (K60-283)
     logic        h0_v, h0_rd, h0_em, h0_q;  logic [NS-1:0] h0_gv;
-    logic        v0_v, v0_c, v0_q, v0_p;  logic [3:0] v0_gv;
+    logic        v0_v, v0_rd, v0_c, v0_q, v0_p;  logic [3:0] v0_gv;
     logic [6:0]  v_row;  logic [4:0] v_grp;              // unscaled: the output row and group of the strip row and group being read
     assign v_row = v_warp ? {1'b0, v_by, 3'(vk - v_r0)} : vk - v_r0;
     assign v_grp = v_warp ? {1'b0, v_bx, 1'b0} : vg;
     // the memories are read when a pass issues a read (h0_v, v0_v are set in that clock) and at no other time (K60-283)
-    logic        prd_re, srd_re;
+    // scaled: output row vi ends with strip row vs_end. The seven before it stay in the window and rows are read in order, each once (K60-300;
+    // until then all eight were read for every output row). An output row that ends with the row of the one before (y_step < 1024) reads none
+    logic [6:0]  vs_end;  logic vs_rd, vs_c;
+    assign vs_end = vpos[16:10] + 7'd7;
+    assign vs_rd  = (vk <= vs_end);
+    assign vs_c   = (vk >= vs_end);
+    logic        prd_re, srd_re, pdr_re;
     assign prd_re = (hst == H_RUN4 && h_go) || hst == H_RUNS;
-    assign srd_re = (vst == V_RUN4 || vst == V_RUNS) && !f_stall;
+    assign srd_re = (vst == V_RUN4 || (vst == V_RUNS && vs_rd)) && !f_stall;
+    assign pdr_re = (vst == V_RUN4 || (vst == V_RUNS && vs_c)) && !f_stall;    // the parked words go by output rows
     // one memory a lane: the patch (written by the patch port), the strip (the last two lanes at the address before:
     // the horizontal pass completes two groups of the quad / octet before with every one it reads)
     for (genvar gl = 0; gl < NP; gl++) begin : g_patch
@@ -528,7 +534,7 @@ module mc_filt
         if (pk_we[1]) pred_m1[pwr_addr] <= pk_d[1];
         if (pk_we[2]) pred_m2[pwr_addr] <= pk_d[2];
         if (pk_we[3]) pred_m3[pwr_addr] <= pk_d[3];
-        if (srd_re && v_mode >= 3'd2) begin
+        if (pdr_re && v_mode >= 3'd2) begin
             pl_q[0] <= pred_m0[pdr_addr]; pl_q[1] <= pred_m1[pdr_addr]; pl_q[2] <= pred_m2[pdr_addr]; pl_q[3] <= pred_m3[pdr_addr];
         end
 `ifdef HELD_JUNK
@@ -538,8 +544,8 @@ module mc_filt
         // clocked for the words of a read only, by the read's tags (h0, v0): the pass that uses them, the lane sets that exist (K60-283)
         if (h0_v && h0_rd && !h0_q) prd_q1 <= prd_q;
         if (h0_v && h0_rd && h0_q) for (int j = 0; j < NP; j++) prl_q1[j] <= prl_q[j];
-        if (v0_v && !v0_q) srd_q1 <= srd_q;
-        if (v0_v && !v0_q && v0_p) pdr_q1 <= pdr_q;
+        if (v0_v && !v0_q && v0_rd) srd_q1 <= srd_q;                                      // held until the next row is in: output rows without a read use it again
+        if (v0_v && !v0_q && v0_c && v0_p) pdr_q1 <= pdr_q;
         for (int j = 0; j < 4; j++) begin
             if (v0_v && v0_q && v0_gv[j]) sl_q1[j] <= sl_q[j];
             if (v0_v && v0_q && v0_p) pl_q1[j] <= pl_q[j];
@@ -547,8 +553,8 @@ module mc_filt
 `ifdef HELD_JUNK
         if (!(h0_v && h0_rd && !h0_q)) prd_q1 <= (4*PW)'({2{$urandom}});
         if (!(h0_v && h0_rd && h0_q)) for (int j = 0; j < NP; j++) prl_q1[j] <= (4*PW)'({2{$urandom}});
-        if (!(v0_v && !v0_q)) srd_q1 <= {2{$urandom}};
-        if (!(v0_v && !v0_q && v0_p)) pdr_q1 <= 68'({3{$urandom}});
+        if (!(v0_v && !v0_q && v0_rd) && !v_scaled) srd_q1 <= {2{$urandom}};
+        if (!(v0_v && !v0_q && v0_c && v0_p)) pdr_q1 <= 68'({3{$urandom}});
         for (int j = 0; j < 4; j++) begin
             if (!(v0_v && v0_q && v0_gv[j])) sl_q1[j] <= {2{$urandom}};
             if (!(v0_v && v0_q && v0_p)) pl_q1[j] <= 68'({3{$urandom}});
@@ -562,7 +568,7 @@ module mc_filt
         prd_addr = patch_addr(p_buf, p_list, hr, (HW8 == 2 && p_warp) ? {2'b00, p_wx[21]} : p_quad ? h_rq : 3'(hk >> LSP));
         // (a warp read: words q .. q + 4, q = p_wx[21:18]; the lanes before q's own have the next octet's)
         for (int j = 0; j < NP; j++) prd_al[j] = prd_addr + PAW'((HW8 == 2) && p_warp && (4'(j) < {1'b0, p_wx[20:18]}));
-        srd_row  = v_scaled ? 7'(vpos[16:10]) + 7'(vt) : vk;
+        srd_row  = vk;
         srd_addr = SAW'(vb) * SAW'(STRIP_LQ) + SAW'(srd_row) * SAW'(STRIP_QPR) + SAW'(vg >> LSW);
         pdr_addr = (v_scaled ? 8'(vi) : 8'(v_row)) * 8'(GRP / 4) + 8'(v_grp[4:2]);
     end
@@ -674,8 +680,8 @@ module mc_filt
     endfunction
 
     // ---------------------------------------------------------------- vertical pass pipeline
-    // v0: reads issued (strip row, vg) and the parked word (output row, vg); scaled: the 8 tap rows of an output row
-    //     in turn, the last one tagged to compute
+    // v0: reads issued (strip row, vg) and the parked word (output row, vg); scaled: the strip rows
+    //     in turn (v0_rd), those that complete an output row tagged to compute, and output rows without a read
     // v1: srd_q1 / pdr_q1 are their data; 8-row window shift; samples and taps registered
     // v2: 32 products registered      v3: sums rounded (p); parked word delayed      v4: blend / clip / output, or park
     // Quad reads (V_RUN4, the *_q tags; 2026-11-23, K60-89): sl_q1[0..3] are groups g .. g + 3 of the strip row (g a multiple
@@ -859,7 +865,7 @@ module mc_filt
             if (h_hand) begin                                       // a pass goes to the vertical side: a run, or one 8 x 8 of a warp strip
                 pend <= 1'b1; hb <= !hb; q_sb <= hb; q_tag <= p_tag;
                 q_ty <= p_ty;
-                q_scaled <= p_scaled; q_warp <= p_warp; q_wg <= p_wg; q_wd <= p_wd; q_wsy <= p_wy[15:0]; q_bx <= p_bx; q_by <= p_by; q_cont <= !p_first; q_lastb <= p_lastb;
+                q_scaled <= p_scaled && (p_ys != 12'd1024); q_warp <= p_warp; q_wg <= p_wg; q_wd <= p_wd; q_wsy <= p_wy[15:0]; q_bx <= p_bx; q_by <= p_by; q_cont <= !p_first; q_lastb <= p_lastb;
                 q_ngrp <= p_ngrp; q_h <= p_h; q_nrow <= p_nrow; q_bd <= p_bd; q_mode <= p_mode; q_direct <= p_direct; q_wide <= p_wide; q_wt0 <= p_wt0;
                 q_mask <= p_mask; q_fidy <= p_fidy; q_yf0 <= p_yf0; q_ys <= p_ys;
                 for (int t = 0; t < 8; t++) qty[t] <= ty[t];
@@ -887,16 +893,16 @@ module mc_filt
                         else vg <= vg + 5'd4;
                     end else vk <= vk + 7'd1;
                 end
-                V_RUNS: if (!f_stall) begin                // scaled: 8 tap rows per output row, compute on the eighth
-                    v0_v <= 1'b1; v0_gv <= 4'b0001; v0_g <= vg; v0_c <= (vt == 3'd7); v0_i <= vi; v0_ph <= vpos[9:6];
-                    if (vt == 3'd7) begin
-                        vt <= 3'd0;
+                V_RUNS: if (!f_stall) begin                // scaled: a strip row or an output row a cycle, both where the row read completes one
+                    v0_v <= 1'b1; v0_gv <= 4'b0001; v0_g <= vg; v0_rd <= vs_rd; v0_c <= vs_c; v0_i <= vi; v0_ph <= vpos[9:6];
+                    if (vs_rd) vk <= vk + 7'd1;
+                    if (vs_c) begin
                         if (vi == v_h - 7'd1) begin
-                            vi <= 7'd0; vpos <= 17'(v_yf0);
+                            vi <= 7'd0; vpos <= 17'(v_yf0); vk <= 7'd0;      // the next group fills the window anew
                             if (vg == v_ngrp - 5'd1) begin drain <= 4'd5; v0_l <= 1'b1; vst <= V_DRAIN; end
                             else vg <= vg + 5'd1;
                         end else begin vi <= vi + 7'd1; vpos <= vpos + 17'(v_ys); end
-                    end else vt <= vt + 3'd1;
+                    end
                 end
                 default: vst <= V_IDLE;
             endcase
@@ -908,7 +914,7 @@ module mc_filt
                 v_ngrp <= q_ngrp; v_h <= q_h; v_nrow <= q_nrow; v_bd <= q_bd; v_mode <= q_mode; v_direct <= q_direct; v_wide <= q_wide; v_wt0 <= q_wt0;
                 v_mask <= q_mask; v_fidy <= q_fidy; v_yf0 <= q_yf0; v_ys <= q_ys;
                 for (int t = 0; t < 8; t++) vty[t] <= qty[t];
-                vg <= 5'd0; vk <= q_ty ? 7'd3 : 7'd0; vi <= 7'd0; vt <= 3'd0; vpos <= 17'(q_yf0);
+                vg <= 5'd0; vk <= q_ty ? 7'd3 : 7'd0; vi <= 7'd0; vpos <= 17'(q_yf0);
                 vst <= q_scaled ? V_RUNS : V_RUN4;
             end
 
@@ -1007,8 +1013,9 @@ module mc_filt
                 x_comp <= v_mode != 3'd0; x_mask <= v_mask;
             end
             v1_v <= v0_v; v1_c <= v0_c; v1_i <= v0_i; v1_g <= v0_g; v1_ph <= v0_ph; v1_q <= v0_q; v1_gv <= v0_gv;
-            if (v1_v) begin
-                for (int j = 0; j < 4; j++) if (v1_gv[j]) begin
+            // the window moves behind a quad read's sums, in a scaled run (lane set 0) when the next row is loaded: srd_q1 is the eighth row until then
+            begin
+                for (int j = 0; j < 4; j++) if ((v1_v && v1_gv[j] && (j != 0 || v1_q)) || (j == 0 && v0_v && v0_rd && !v0_q)) begin
                     for (int i = 0; i < 6; i++) vwin[j][i] <= vwin[j][i + 1];
                     vwin[j][6] <= v1_q ? sl_q1[j] : srd_q1;
                 end
