@@ -46,6 +46,36 @@ makes everything below from one netlist.
 | the DRAM ports | no time given, no pads | the memory controller's times |
 | memories | areas and times of a model, not of a foundry | a real process |
 
+### Room for scan and memory self-test (calculated)
+
+Both come into the blocks before they are laid out for good (K60-305, [chip-test.md](chip-test.md)). **Calculated, not laid out:** no part leaves the range of what has been routed, but `itx2d` comes to its upper end. "Used" is the cells' share of what the memories leave in the part's outline; cells of 55fb240b's netlist after repair.
+
+- Scan: 1.6 um2 for each flip-flop (scan cell against plain one in this library). +9.6 % over the decoder, the self-test's own registers included.
+- Self-test: about 0.7 M NAND2 by the design in chip-test.md, itself calculated, shared among the parts by the input pins and output bits of their memories. +12.6 % of the repaired cells.
+
+| part | cells mm2 | memory inputs / outputs | scan | self-test | used today | with both |
+|---|---:|---:|---:|---:|---:|---:|
+| `itx2d` | 0.401 | 2,656 / 2,048 | +6.6 % | +5.4 % | 0.48 | **0.54** |
+| luma CDEF, with `cdef_dir` | 0.309 | 1,546 / 1,440 | +6.9 % | +4.7 % | 0.44 | 0.49 |
+| line buffers and chroma filter (`mc_lane`) | 0.384 | 4,017 / 3,623 | +9.1 % | +9.1 % | 0.39 | 0.46 |
+| chroma chain, each | 0.386 | 5,539 / 4,875 | +9.7 % | +12.3 % | 0.35 | 0.43 |
+| luma restoration | 0.213 | 1,492 / 1,400 | +6.3 % | +6.6 % | 0.37 | 0.42 |
+| host | 0.161 | 1,657 / 1,509 | +17.0 % | +9.4 % | 0.32 | 0.40 |
+| luma deblocking | 0.076 | 1,242 / 1,160 | +4.8 % | +15.5 % | 0.33 | 0.40 |
+| `ipred` | 0.222 | 368 / 320 | +6.6 % | +1.9 % | 0.36 | 0.39 |
+| reconstruction | 0.355 | 3,766 / 2,800 | +10.4 % | +8.4 % | 0.31 | 0.37 |
+| luma's `sr_stream` | 0.043 | 615 / 489 | +7.6 % | +13.8 % | 0.30 | 0.37 |
+| `mc_filt` | 0.332 | 1,929 / 1,575 | +8.3 % | +5.0 % | 0.31 | 0.35 |
+| merge and event stores | 0.093 | 5,072 / 5,370 | +14.4 % | +51.6 % | 0.15 | 0.24 |
+| tile engine, each | 0.252 | 2,016 / 1,620 | +11.4 % | +6.8 % | 0.18 | 0.22 |
+
+The rest stays below 0.21. The row store gets 2.4 times the cells it has, 25,600 inputs, and is still at 0.04.
+
+- **`itx2d`: measured with scan alone,** in this very outline: 0.516 used, 0 violations, setup +0.119 and hold +0.017 ns on extracted wires (K60-305). With the self-test on top it is not measured. The fullest block finished so far, `cdef_dir`, has 0.53, but hardly any memories. To stay at 0.516 `itx2d` would need about 37,000 um2 more: 31 um in width or 47 in height.
+- **Open: the delay in front of and behind the memories.** One multiplexer before and one after each memory, in normal operation. Not in any figure here.
+- **Open: the wires of the self-test** inside a block, from its engine to every memory.
+- **The pins fit.** Scan asks 33 at the engine and at `itx2d`, 17 at `ipred`, 5 at `sr_stream`, the self-test four more. The fullest edges have 1,900 of 3,800 places taken (engine) and 420 of 1,400 (`itx2d`). About 260 chains add some 500 slow signals to the top's 15,075.
+
 **Everything from here on is of 32dbc94 and its planned states `s70` and `s29`.** It is kept for its method and its reasons; its figures are not today's. The tables, trees and pictures of those
 states: commit 4f100e2f, `synth/chip/floor/`.
 
