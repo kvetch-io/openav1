@@ -4,6 +4,7 @@ cell_util	0.50	step 1: every block hardened at 0.50 to 0.55 closed with it (docs
 macro_util	0.80	ASSUMED: share of an area full of macros that is macro (channels, pin rows). Step 1's packer reached 0.5 with cells beside it
 array_ns_per_mm	0.30	only for the access time of a large memory; the area does not depend on it (sram_lib.py)
 channel_um	100	CHOICE: free strip between two parts, for the wires that cannot pass over a block. With 20 the estimate of `trial` had 0.7 % of the grid over its tracks, with 100 it has 0.4 %
+strip_um	28	CHOICE: height of a strip of the top's cells in a channel: 20 rows, about a third full with the frame settings' 1,118 registers and 4,873 cells; 36 um stay free on both sides for repeaters
 edge_um	60	ASSUMED: ring for power and pins
 inside_loose	0.25	ASSUMED: a wire ends a quarter of the half perimeter inside a loose part, that is halfway to its middle
 inside_array	0.50	a memory array's farthest macro, from the middle of the side it is reached from: half its half perimeter

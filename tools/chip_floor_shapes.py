@@ -57,7 +57,7 @@ class Shapes:
     up to most times the side of a square without waste"""
     def __init__(s, parts, arrays, gap, step, most=1.35):
         s.parts, s.arrays, s.gap, s.step = parts, arrays, gap, step
-        s.ideal = sum((math.sqrt(p[0]) + gap) ** 2 if not p[2] else (p[2][0] + gap) * (p[2][1] + gap) for p in parts.values())
+        s.ideal = sum((math.sqrt(p[0]) + gap) ** 2 if not p[2] else (p[2][0] + gap) * (p[2][1] + gap) for p in (parts[q] for v in arrays.values() for q in v))
         s.n = int(most * math.sqrt(s.ideal) / step) + 1; s.memo = {}; s.leaf = {}
         for k, v in arrays.items():
             c = np.zeros(s.n)

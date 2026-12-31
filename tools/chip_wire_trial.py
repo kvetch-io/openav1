@@ -108,6 +108,8 @@ def plan(floor, state, cut, sel, out):
         for t in [k * GRID for k in range(int(max(w, h) / GRID) + 2)]:
             legal += [p for p in ((bx - 50, by + t), (bx + w + 50, by + t)) if t <= h + 50 and free(*p, 20)] + [p for p in ((bx + t, by - 50), (bx + t, by + h + 50)) if t <= w + 50 and free(*p, 20)]
     legal = sorted({(round(x, 1), round(y, 1)) for x, y in legal if edge < x < die - edge - 10 and edge < y < die - edge - 10})
+    strips = [box[q] for q, p in f.parts.items() if p.between]         # a strip is full of the top's registers: no repeaters in it
+    legal = [p for p in legal if not any(x - 7 < p[0] < x + w + 7 and y - 10 < p[1] < y + h + 10 for x, y, w, h in strips)]
     st = stages(os.path.expanduser('~/chiplib/orfs/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib'))
     print('stage um -> ns: ' + ', '.join(f'{k * 25}: {st[k][0]:.3f} {st[k][1]}' for k in (4, 16, 20, 40, 80, 120, 160) if k in st) + f'; longest {max(st) * 25} um')
     put, v, wires, tab = [], [], [], []

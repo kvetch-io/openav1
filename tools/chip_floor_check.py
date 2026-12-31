@@ -29,4 +29,8 @@ bad = f.misfits(box); assert not bad, 'synth/chip/floor/plan-now.tsv: ' + '; '.j
 for n, k, by in (('ysr', 2, 0.6), ('miu', 3, 0.75), ('ts0', 2, 0.99), ('rs', 2, 0.9)):
     q = {m: list(b) for m, b in box.items()}; q[n][k] *= by; assert any(n in b for b in f.misfits(q)), f'planted {n} not found'
 q = {m: list(b) for m, b in box.items()}; q['itx'][0] = q['mc'][0]; q['itx'][1] = q['mc'][1]; assert any('over' in b for b in f.misfits(q))
+# the strips of the top's registers: each has its channel, and one between parts that are no neighbours is told
+f = F.Floor(d, 'now'); q = [p for p in f.parts.values() if p.between]
+assert q and f.layout(f.read_tree(), 40) and not any(p.stray for p in q), 'a strip without a channel'
+q[0].between = ['ts0', 'hst']; f.layout(f.read_tree(), 40); assert q[0].stray, 'a strip between two parts that are not neighbours was not found'
 print('chip_floor: ok')

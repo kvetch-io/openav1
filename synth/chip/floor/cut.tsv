@@ -1,8 +1,8 @@
 # The cut (docs/chip-floorplan.md, K60-236). part	kind (hard: laid out by itself, a macro at the top; loose: cells and macros of the top)	module hardened (parts with the same one share a layout)	units of units.tsv	what
-ts0	hard	tile_syntax	ts0,cpe0,rff0	tile engine 0
-ts1	hard	tile_syntax	ts1,rff1	tile engine 1
-ts2	hard	tile_syntax	ts2,cpe1,rff2	tile engine 2
-ts3	hard	tile_syntax	ts3,rff3	tile engine 3
+ts0	hard	tile_syntax	ts0	tile engine 0
+ts1	hard	tile_syntax	ts1	tile engine 1
+ts2	hard	tile_syntax	ts2	tile engine 2
+ts3	hard	tile_syntax	ts3	tile engine 3
 itx	hard	itx2d	itx	inverse transform
 ip	hard	ipred	ip	intra prediction
 mc	hard	mc_filt	mc	luma motion compensation filter
@@ -23,3 +23,5 @@ rcg	loose	-	rc,cfl,ws,rf,ff,qm,el,wrc,cprec,top,rff4	reconstruction: glue, small
 yg	loose	-	yglue,yfeed,ybc,ybs,yff,ysrb,fc,fo,cpy	luma chain: feed, boundary lines, output; what the planes share
 teg	loose	-	te,eq0,eq1,eq2,eq3,cpteg	merge of the tile engines, their event stores and queues
 hst	loose	-	host,fsl,fsw,pj	registers, stream and DRAM ports, frame state, sequencer; the motion field projection (811 pins, too many for a block of its size)
+reg0	strip	ts0+ts1	cpe0,rff0,rff1	between tile engines 0 and 1: their copy of the frame settings, a reset register each
+reg1	strip	ts2+ts3	cpe1,rff2,rff3	the same between engines 2 and 3

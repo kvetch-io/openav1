@@ -6,7 +6,7 @@ synth/chip/floor/, so a change there and one run redoes the tables, the drawing 
     units.tsv      what the units are (tools/chip_cut_wires.py's input)
     measured/      units.tsv, macros.tsv, bundles.tsv: that tool's output on a whole-decoder netlist; cross.tsv.gz: the slack of
                    every signal between units (bin/chip_cross.sh); chains.tsv: paths through several parts (tools/chip_cross_chains.py)
-    cut.tsv        which units make a part, and whether the part is hardened or loose at the top
+    cut.tsv        which units make a part, and whether the part is hardened, loose at the top, or a strip: cells of the top in the channel between two parts
     changes.tsv, logic.tsv    the memories and cells after the memory work, by state, with the source of each line
     needs.tsv      crossings whose logic changes: the clock they need
     params.tsv     utilisations, wire delay, target clocks: each with its source
@@ -104,7 +104,8 @@ class Floor:
                     f.cells[r[1]][0] += int(r[2]); f.cells[r[1]][1] += float(r[3])
         f.parts, f.of, f.shapes = {}, {}, {}
         for n, kind, master, us, what in rows(os.path.join(d, 'cut.tsv')):
-            p = Part(n, kind, master, us.split(','), what)
+            p = Part(n, 'loose' if kind == 'strip' else kind, master, us.split(','), what)
+            p.between = master.split('+') if kind == 'strip' else None
             for u in p.units:
                 if u in f.of:
                     sys.exit(f'cut.tsv: unit {u} is in {f.of[u]} and in {n}')
@@ -119,6 +120,8 @@ class Floor:
             sys.exit(f'cut.tsv: units in no part: {sorted(miss)}')
         f.arrays = collections.defaultdict(list)             # copies of one layout must have one outline: they are placed as a grid
         for p in f.parts.values():
+            if p.between:
+                continue
             f.arrays[p.master if p.master != '-' and p.kind == 'hard' else p.name].append(p.name)
         f.arrays = {v[0].rstrip('0123456789') if len(v) > 1 else v[0]: v for v in f.arrays.values()}
         if pairs:                                            # the tile engines as two stacks of two, which the tree may put apart
@@ -161,7 +164,6 @@ class Floor:
             m = max(f.parts[n].area for n in v)
             for n in v:
                 f.parts[n].area = m
-        f.block = {k: sum(f.parts[n].area for n in v) for k, v in f.arrays.items()}
 
     @staticmethod
     def no_fb0(a, to):
@@ -268,6 +270,12 @@ class Floor:
         for n, (x, y, w, h) in box.items():
             q = f.shape(step).parts[n][2]
             out[n] = (x + (w - q[0]) / 2, y + (h - q[1]) / 2, *q) if q else (x + g / 2, y + g / 2, w - g, h - g)       # a finished block in the middle of its place
+        for n, p in f.parts.items():                          # a strip: the middle of the channel between its two parts, strip_um high, as long as they stand face to face
+            if p.between:
+                a, b = (out[q] for q in p.between); t = f.par['strip_um']
+                lap = [max(a[k], b[k]) for k in (0, 1)]; end = [min(a[k] + a[k + 2], b[k] + b[k + 2]) for k in (0, 1)]; k = 0 if end[0] - lap[0] > end[1] - lap[1] else 1
+                mid = (lap[1 - k] + end[1 - k]) / 2; v = [0, 0, 0, 0]; v[k], v[k + 2], v[1 - k], v[3 - k] = lap[k], end[k] - lap[k], mid - t / 2, t; out[n] = tuple(v)
+                p.stray = lap[1 - k] - end[1 - k] > 1.5 * g or min(v[2:]) <= 0 or v[k + 2] * t < p.area         # not neighbours: no channel to stand in
         return out, side, side
 
     def misfits(f, box):
@@ -288,6 +296,8 @@ class Floor:
         memories the way inside (params.tsv: inside_*, a share of its half perimeter)"""
         def inside(n):
             p = f.parts[n]
+            if any(f.parts[q].between and o in f.parts[q].between for q, o in ((a, b), (b, a)) if q in f.parts):          # a strip and its neighbour: straight across the channel
+                return 0.0
             k = 'inside_loose' if p.kind == 'loose' else 'inside_array' if p.macro_um2 > 0.8 * (p.macro_um2 + p.cell_um2) else 'inside_hard'
             return f.par[k] * (box[n][2] + box[n][3])
         if a == 'die':
@@ -315,6 +325,7 @@ class Floor:
             r = max(w / h, h / w)
             if r > f.par['aspect_max']:
                 c *= 1 + 0.5 * (r - f.par['aspect_max'])
+        c *= 2 ** sum(bool(p.between and p.stray) for p in f.parts.values())
         return c * (W * H / f.shape(40).ideal) ** f.par['die_weight']
 
     def search(f, moves, seed, near=False):
@@ -444,6 +455,8 @@ def cmd_plan(f, a):
     r = f.layout(f.read_tree(), 5)
     if r is None:
         sys.exit(f'tree-{f.name}.txt: its parts fit in no die up to {f.shape(5).n * 5 / 1000:.1f} mm')
+    if any(p.between and p.stray for p in f.parts.values()):
+        sys.exit(f'tree-{f.name}.txt: a strip has no channel between its two parts')
     box, W, H = r; P, snap = f.par, lambda v, g: round(round(v / g) * g, 3)
     gap, edge = P['channel_um'], P['edge_um']; die = W + 2 * edge
     print(f'state {f.state}: die {die / 1000:.2f} x {die / 1000:.2f} mm = {die * die / 1e6:.1f} mm2; parts {sum(p.area for p in f.parts.values()) / 1e6:.1f} mm2, '

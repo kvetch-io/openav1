@@ -193,6 +193,7 @@ def pins_of(f, nets, name=None, cut=None):
     # mi_store on the right and all else on the left): the layout is still one
     group = {q: v for v in f.arrays.values() if len(v) > 1 for q in v}
     alias = {q: (k, i) if len(v) > 1 and len(v) == 2 else q for k, v in f.arrays.items() for i, q in enumerate(v)}
+    alias.update((q, q) for q, p in f.parts.items() if p.between)
     seen = collections.defaultdict(lambda: collections.defaultdict(set))
 
     def role(e, ends):                                        # the net's other ends as every copy sees them: its own twin of a pair by the pair's name
@@ -225,6 +226,22 @@ def pins_of(f, nets, name=None, cut=None):
     at = spots(box, die, nets, [q for q in box if f.parts[q].kind == 'loose'], sides, own)
     for n, e in laid_out(f, box, nets, name, cut)[0].items():
         at[n].update(e)
+    for q, p in f.parts.items():                              # a strip's cells stand across from the pins they serve: in four rows, each as near as the others leave it
+        if p.between:
+            x, y, w, h = box[q]; k = 0 if w > h else 1; mine = []
+            for n, e in at.items():
+                if q in e:
+                    o = [v[k] for z, v in e.items() if z in p.between] or [v[k] for z, v in e.items() if z != q]; mine.append((sum(o) / len(o), n))
+            lo, hi = box[q][k] + 1, box[q][k] + box[q][k + 2] - 1
+            for r in range(4):
+                v = sorted(mine)[r::4]; pos = []
+                for t, _ in v:
+                    pos.append(max(t, pos[-1] + PITCH if pos else lo))
+                top = hi
+                for i in range(len(v) - 1, -1, -1):
+                    pos[i] = min(pos[i], top); top = pos[i] - PITCH
+                for t, (_, n) in zip(pos, v):
+                    c = box[q][1 - k] + box[q][3 - k] * (r + .5) / 4; at[n][q] = (t, c, 'A') if k == 0 else (c, t, 'A')
     pins = collections.defaultdict(list)
     for n, e in at.items():
         for q, (x, y, k) in e.items():
