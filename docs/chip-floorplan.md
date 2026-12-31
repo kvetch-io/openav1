@@ -17,9 +17,9 @@ makes everything below from one netlist.
 - **The plan has changed where the router showed it does not route** (docs/chip-layout-itx.md, "Is there room for all of them?"): every second engine is mirrored and the copies of the frame
   registers stand in the gap of their pair; intra prediction stands left of the merge, so that host and merge are neighbours; the motion field projection stands among the host's cells; one reset
   register stands at each engine and one at reconstruction.
-- **All signals at once: close, not clean.** On e73c0fad with this plan (the motion field projection still a block of its own) the global route leaves 670 crowded cells of the router's grid,
-  half of the excess at that one block. The route of 197b5aae is running.
-- **The five worst whole paths are late on metal5 and 6** (-0.187 to -0.296 ns at 3.03 ns, 0.10 ns of skew, computed); they belong on metal7 and 8. Fourteen crossings,
+- **All signals at once fit in a global route, but for 5 crowded cells of the router's grid**, over by one wire each (20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6
+  assumed free, no repeaters). As first drawn the plan was over in 12,544 cells.
+- **The six worst whole paths are late on metal5 and 6** (-0.065 to -0.296 ns at 3.03 ns, 0.10 ns of skew, computed); they belong on metal7 and 8. Fourteen crossings,
   the thinnest among them, are routed there in detail and extracted: 0 violations, at least +0.427 ns, with only these 2,240 signals in the layer.
 - **Not measured:** a detailed route of the whole top, a clock tree over it, any block beside its neighbours, the DRAM ports' times. The memories are a model, not a foundry's.
 

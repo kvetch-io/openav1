@@ -193,7 +193,7 @@ Hold is met inside those blocks; between blocks it is shown at the top.
 the wire do not bring, small buffers at the top do, where the distance is known; none go into the blocks for it. For a register instead of a memory: skew, the register's own hold time and the same margin.
 
 `mc_filt`'s hold of +0.001 ns counts the two readers above with what is behind their pins; at an output held like all others these five pins would be early by up to 0.039.
-`mc_filt`'s `out_pix4_b` (40 pins, 34 of them early by up to 0.029) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires.
+`mc_filt`'s `out_pix4_b` (40 pins, 34 of them early by up to 0.029) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires. Batch 38 (197b5aae) gives the same list: the same outputs short into memories, none new.
 
 ## The reset
 
@@ -259,7 +259,16 @@ Those two plans were stopped after 3 rounds of the router. **With 20 rounds (2 h
 
 0 violations after detailed routing. The reset had +0.872 before it got its registers. With every neighbouring track taken the thinnest would keep about +0.25 ns (the estimate below). What batch 38 changed elsewhere (strips, scaled prediction, the size from the header) adds no crossing to the thin ones.
 
-<!-- b38 route -->
+**All signals of batch 38 at once fit, but for 5 crowded cells of the router's grid** (670 on e73c0fad): global route, 20 rounds, 57 minutes, power grid and reserve as above, the 104 signals that are late on the lower layers first and alone on metal7 and 8 (0 over).
+
+| layer | used | over its tracks (router's total) |
+|---|---:|---:|
+| metal5 | 14.8 % | 3 |
+| metal6 | 12.3 % | 0 |
+| metal7 | 8.8 % | 13,564 |
+| metal8 | 2.6 % | 0 |
+
+The 5 cells are over by one wire each, 4 at intra prediction and 1 at the host. Metal7's total is another matter: the row store's data to U and V (320 wires) bunches on metal7 along the row store's upper edge, where metal5 in the same cells is mostly empty (no metal5 wire in 3,479 of the 5,159 cells with four or more metal7 wires). Counted over both layers there is room; the V half of the same wires is among the crossings routed in detail, without a violation. **This is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free. It says the plan has the room; a detailed route of the whole top has not been done.**
 
 **Where the DRAM ports stand is the integrator's choice.** About 2,100 wires go between the host and the edge of the die (all the AXI ports and the control port); every plan here has them on the right edge. What another edge costs, computed from the host's place in the plan of 197b5aae and the 0.043 to 0.051 ns/mm measured above; only the right edge was routed:
 
