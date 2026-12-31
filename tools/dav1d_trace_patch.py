@@ -466,7 +466,7 @@ patch(src / "decode.c", [
         /* openav1: frame header fields the tile syntax depends on, plus this tile's bounds (4x4 units) */
         const Dav1dFrameHeader *const h = f->frame_hdr;
         const Dav1dSequenceHeader *const sh = f->seq_hdr;
-        fprintf(dav1d_trace_fp, "HX %d %d %d %d %d %d %d %d %d %d %d %d\\n", h->segmentation.update_data,
+        fprintf(dav1d_trace_fp, "HX %d %d %d %d %d %d %d %d %d %d %d %d\n", h->segmentation.update_data,
                 h->refidx[0], h->refidx[1], h->refidx[2], h->refidx[3], h->refidx[4], h->refidx[5], h->refidx[6],
                 h->segmentation.seg_data.preskip, h->segmentation.seg_data.last_active_segid, h->frame_ref_short_signaling,
                 h->error_resilient_mode);

@@ -19,8 +19,8 @@ if (_tc / "verilator").exists():
     os.environ["PATH"] = str(_tc) + os.pathsep + os.environ.get("PATH", "")
 # An older one is refused (AV1-21): 5.032 (Debian's package) gives wrong samples without a word. The smallest case is the first
 # block of `python tb/runner.py ipred` (8x4, 126 degrees: 20 of 32 samples wrong; right with -fno-reorder, and with 5.053).
-# 5.053 is the oldest version seen right on the whole decoder. TS_ANY_VERILATOR=1 goes on with another, to test that one.
-VERILATOR_MIN = (5, 53)
+# 5.055 is the oldest version that builds the whole decoder of today (5.053: 15 warnings in dec_top, an internal error in dec_host). TS_ANY_VERILATOR=1 goes on with another, to test that one.
+VERILATOR_MIN = (5, 55)
 try:
     _v = subprocess.run(["verilator", "--version"], capture_output=True, text=True).stdout
 except FileNotFoundError:
@@ -31,7 +31,7 @@ if (not _m or (int(_m[1]), int(_m[2])) < VERILATOR_MIN) and os.environ.get("TS_A
              f"{_v.strip() or 'missing'}. Older ones simulate this decoder wrongly (5.032: wrong pixels, no error). ./bootstrap.sh "
              "fetches the OSS CAD Suite with a good one into toolchain/. TS_ANY_VERILATOR=1 runs it all the same.")
 top = sys.argv[1] if len(sys.argv) > 1 else "smoke"
-mod = sys.argv[2] if len(sys.argv) > 2 else f"test_{top}"
+mod = sys.argv[2] if len(sys.argv) > 2 else "test_msac_fuzz" if top == "msac" and not os.environ.get("MSAC_TRACE") else f"test_{top}"
 waves = os.environ.get("WAVES", "0") == "1"
 waves_fmt = os.environ.get("WAVE_FMT", "fst")      # fst, or vcd (needs neither lz4 nor a working FST writer)
 sys.path.insert(0, str(ROOT / "tb"))
@@ -195,11 +195,11 @@ if top in ("dec_top", "dec_host") and os.environ.get("SB_HOLD"):
 if top in ("dec_top", "dec_host") and os.environ.get("FRAME_WIN2"):
     params["FRAME_WIN2"] = int(os.environ["FRAME_WIN2"])
 # SIM_FAST=1: optimise for simulation speed (Verilator -O3, compiler -O2, N threads); default is Verilator's -Os,
-# which compiles fastest. SIM_THREADS overrides the thread count (default: all cores).
+# which compiles fastest. SIM_THREADS overrides the thread count (default: the cores this process may use, at most 8).
 build_args = ["-Wall", "-Wno-UNUSEDPARAM", "-Wno-UNUSEDSIGNAL", "-Wno-PINCONNECTEMPTY"] + (["--trace-fst"] if waves and waves_fmt == "fst" else []) \
              + (["--trace-depth", os.environ["WAVE_DEPTH"]] if waves and os.environ.get("WAVE_DEPTH") else [])
 if os.environ.get("SIM_FAST", "0") == "1":
-    threads = int(os.environ.get("SIM_THREADS", str(os.cpu_count() or 1)))
+    threads = int(os.environ.get("SIM_THREADS", str(min(8, len(os.sched_getaffinity(0))))))
     build_args += ["-O3", "--x-assign", "fast", "--x-initial", ("unique" if os.environ.get("TS_XINIT") else "fast"), "-CFLAGS", "-O2", "--threads", str(threads), "-Wno-UNOPTTHREADS"]
 # One build dir per configuration (build/<top> or build/<top>_fb<X>x<Y>), so Argon classes with different
 # frame-buffer sizes build and run side by side instead of rebuilding one dir in turn.

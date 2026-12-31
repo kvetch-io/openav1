@@ -62,13 +62,13 @@ The others are outside the limits of that image. The nightly simulates a small p
 You need Debian or Ubuntu, x86_64 or arm64.
 
 ```
-./bootstrap.sh       # packages (sudo), Python venv, OSS CAD Suite, dav1d with trace hooks, the spec text: large downloads
-sudo apt install ffmpeg      # demo.sh needs it, bootstrap.sh does not install it
+./bootstrap.sh       # packages (sudo), Python venv, OSS CAD Suite, dav1d with trace hooks, the spec text: 0.7 GB to download, 2.5 GB on disk
 source env.sh
-tools/demo.sh streams/demo/wyldcard_small.ivf
+python tb/runner.py cdef_dir      # one block against its model: seconds
+SIM_THREADS=4 tools/demo.sh streams/demo/wyldcard_small.ivf
 ```
 
-Verilator 5.053 or newer (`./bootstrap.sh` fetches one into `toolchain/`); distribution packages such as Debian's 5.032
+Verilator 5.055 or newer (`./bootstrap.sh` fetches one into `toolchain/`; if yours is older, delete `toolchain/oss-cad-suite` and run it again); distribution packages such as Debian's 5.032
 simulate the decoder wrongly without an error, and `tb/runner.py` refuses them.
 
 `demo.sh` builds the decoder with Verilator, decodes the picture, and compares it with dav1d's. It prints the size of
