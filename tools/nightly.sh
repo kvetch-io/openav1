@@ -511,6 +511,9 @@ run dec_host_inter_argon_unroll TS_NEED=tile_rows:11,cdef:20,restored:10,obmc:8,
 # 2 (84 -> 105, 8 bit) to 4: one tile column. Both fail without the change; the whole of test8899 and test8153 passed once (an hour each)
 run dec_host_superres_ref TS_NEED=superres:1,inter:1,bd10:2,tile_cols:1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_FRAMES=5,6 TS_IVF="$ARGON/test8776_5417_882.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_superres_ref8 TS_NEED=superres:1,inter:1,bd8:3 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_FRAMES=2,3,4 TS_IVF="$ARGON/test8899.obu" python tb/runner.py dec_host test_dec_host_inter
+# test10111 frame 1: blocks of 128x128 from scaled references, three of the five with two; recon_top cuts them into 32x32 strips and mc_filt stops the
+# simulation at a larger one (K60-300). No other suite ran one on the RTL
+run dec_host_scaled128 TS_NEED=scaled128:5,scaled128c:3,superres:1 FBX=9 FBY=11 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_FRAMES=1 TS_IVF="$ARGON/test10111.obu" python tb/runner.py dec_host test_dec_host_inter
 # test8012 (AV1-27): four super-res frames on the RTL, two of them inter frames with every block scaled; the other three are too wide
 run dec_host_superres_ref_inter TS_NEED=superres:2,inter:1,scaled:75,obmc:20 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_IVF="$ARGON/test8012.obu" python tb/runner.py dec_host test_dec_host_inter
 # loop-restoration records of a picture taller than 16 units of 64 lines, parsed far ahead of the filter (BUG-76: 195 samples
