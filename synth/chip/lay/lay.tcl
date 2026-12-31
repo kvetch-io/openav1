@@ -5,7 +5,7 @@
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # the block's settings and what they are when it says nothing. cap_margin: % the repair keeps free of a cell's largest load, because an estimate by length misses a single net
 # (itx2d: 1,516 outputs over their limit after extraction, half of them by 9 % or less; the estimate with the measured capacitances shows 918 of them)
-array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 out_min_of {} in_max_of {} unread {} drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pins_clear 1 pin_span * pitch 40 tie {}}
+array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 out_min_of {} in_max_of {} out_max_of {} unread {} drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pins_clear 1 pin_span * pitch 40 tie {}}
 proc place_macros {} {}
 # memories in columns at the edges, their pins turned to the logic between: the largest first, each onto the lower of the columns. where: left, right
 proc columns {where} {
@@ -36,6 +36,7 @@ proc constrain {} {
     set_output_delay -max $L(out_max) -clock io [all_outputs]; set_output_delay -min $L(out_min) -clock io [all_outputs]
     # outputs whose readers are known: what the shortest way behind the pin adds, less the reader's hold time (from the decoder's netlist); and outputs nobody reads
     foreach {q v} $L(in_max_of) { set_input_delay -max $v -clock io [get_ports $q] }          ;# an input whose driver is known
+    foreach {q v} $L(out_max_of) { set_output_delay -max $v -clock io [get_ports $q] }        ;# an output whose reader is known: gates and wire behind the pin, its setup
     foreach {q v} $L(out_min_of) { set_output_delay -min $v -clock io [get_ports $q] }
     foreach q $L(unread) { set_false_path -to [get_ports $q] }
     set_input_transition 0.05 [all_inputs]; set_load 10 [all_outputs]
