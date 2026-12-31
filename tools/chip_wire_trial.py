@@ -139,6 +139,7 @@ def plan(floor, state, cut, sel, out):
         if not mine:
             raise SystemExit(f'{cr}: no signal of {a} to {b} matches {rx}')
         many = collections.Counter(); ends.clear()
+        print(f'{cr}: {len(mine)} signals, {len(memo)} ways found so far', flush=True)      # about a second a way: minutes in all
         for n in sorted(mine, key=lambda n: at[n][a]):
             p, q = end(n, a, b, far), end(n, b, a, far); key = tuple(round(z / GRID) for z in p + q); many[key] += 1; key += (cr, many[key] // SHARE)
             if key not in memo:

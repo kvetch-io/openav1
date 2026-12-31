@@ -178,6 +178,11 @@ def pins_of(f, nets):
     def own(e, ends):
         if e not in group:
             return None
+        two = [q for q in ends if q in group[e]]               # copies side by side in a row, two and two, every second one mirrored (the layout is still one): what only the two of a pair share goes straight
+        if len(ends) == 2 == len(two) and len({box[q][1] for q in group[e]}) == 1 and len(group[e]) > 2:      # across the gap between them (the engines' frame registers, one bank for each two of them)
+            v = sorted(group[e], key=lambda q: box[q][0]); i, j = sorted(v.index(q) for q in two)
+            if i % 2 == 0 and j == i + 1:
+                return 'R' if v.index(e) == i else 'L'
         s = seen[tuple(group[e])][role(e, ends)]
         return next(iter(s))[1] if len({q for q, _ in s}) == len(group[e]) and len({k for _, k in s}) == 1 else None
     at = spots(box, die, nets, [q for q in box if f.parts[q].kind == 'loose'], sides, own)
@@ -255,7 +260,7 @@ proc put {{n x y}} {{ set i [[ord::get_db_block] findInst $n]; $i setLocation [o
             o.write(f'put {q} {x} {y}\n')
         for n, x, y, k in pins['die']:
             o.write(f'place_pin -pin_name {n} -layer metal{5 if k in "LR" else 6} -location {{{g(x, 0.005)} {g(y, 0.005)}}} -force_to_die_boundary\n')
-        o.write('set HIGH {' + ' '.join(f'{nets[n][0]}/{n}' for n in high if nets[n][0] != 'die') + '}\n')
+        o.write('set HIGH {' + ' '.join(high) + '}\n')
         o.write('''note floorplan
 add_global_connection -net VDD -pin_pattern ^VDD$ -power
 add_global_connection -net VSS -pin_pattern ^VSS$ -ground
@@ -266,13 +271,33 @@ add_pdn_stripe -grid grid -layer metal8 -width 1.4 -pitch 30 -offset 2
 add_pdn_connect -grid grid -layers {metal7 metal8}
 pdngen
 note power
-set_routing_layers -signal metal5-metal8 -clock metal7-metal8
-set_global_routing_layer_adjustment metal5-metal6 0.5
 set_global_routing_layer_adjustment metal7-metal8 0.2
-# this router knows a layer range for clocks only: the late signals are called clocks at their drivers (room.txt counts whether they stayed up)
-if {[llength $HIGH]} { create_clock -name high -period 3 [get_pins $HIGH] }
-puts "TRIAL signals held to metal7 and 8: [llength $HIGH]"
-global_route -verbose -allow_congestion -congestion_iterations 3 -congestion_report_file /w/congestion.rpt
+set b [ord::get_db_block]
+# This router holds no single net to a layer. So the late signals go first and alone on metal7 and 8 (pass first); then everything else around them, each of their wires an
+# obstacle one track wide (pass rest)
+if {$::env(TR_PASS) eq "first"} {
+    foreach n $HIGH { grt::add_net_to_route [$b findNet $n] }
+    set_routing_layers -signal metal7-metal8
+    global_route -verbose -allow_congestion -congestion_iterations 20 -congestion_report_file /w/congestion-first.rpt
+    write_guides /w/first.guide; report_wire_length -net $HIGH -global_route -file /w/wirelength-first.csv
+    note first; exit
+}
+set k 0
+if {[llength $HIGH]} {
+    foreach n $HIGH { [$b findNet $n] setSpecial }
+    set f [open /w/first.guide]
+    while {[gets $f l] >= 0} { if {[llength $l] != 5} { continue }
+        lassign $l x0 y0 x1 y1 m; if {$m ni {metal7 metal8}} { continue }
+        set layer [[ord::get_db_tech] findLayer $m]; set w [ord::microns_to_dbu 0.2]
+        if {$m eq "metal7"} { set c [expr {($y0 + $y1) / 2}]; set y0 [expr {$c - $w}]; set y1 [expr {$c + $w}] } else { set c [expr {($x0 + $x1) / 2}]; set x0 [expr {$c - $w}]; set x1 [expr {$c + $w}] }
+        odb::dbObstruction_create $b $layer $x0 $y0 $x1 $y1; incr k
+    }
+    close $f
+}
+puts "TRIAL signals routed first on metal7 and 8: [llength $HIGH], now $k obstacles"
+set_routing_layers -signal metal5-metal8
+set_global_routing_layer_adjustment metal5-metal6 0.5
+global_route -verbose -allow_congestion -congestion_iterations 20 -congestion_report_file /w/congestion.rpt
 note routed
 report_wire_length -net * -global_route -file /w/wirelength.csv
 write_guides /w/route.guide
