@@ -427,10 +427,16 @@ def cmd_plan(f, a):
     box, W, H = f.layout(f.read_tree())
     P, snap = f.par, lambda v, g: round(round(v / g) * g, 3)
     gap, edge = P['channel_um'], P['edge_um']
-    # the channels are taken out of every part's outline: a part's area is its own, so the die grows by them
-    k = 1 + gap * sum(b[2] + b[3] for b in box.values()) / sum(b[2] * b[3] for b in box.values())
-    box = {n: tuple(v * math.sqrt(k) for v in b) for n, b in box.items()}
-    W, H = W * math.sqrt(k), H * math.sqrt(k)
+    # the channels are taken out of every part's outline: a part's area is its own, so the die grows by them. Shared out until every outline is what its part needs; one factor for all
+    # (until 2026-12-31) had only the sum right: small and narrow parts came out too small (luma super-resolution 0.133 mm2 of 0.211), the row store too large
+    need = {k: max(f.parts[n].area for n in v) for k, v in f.arrays.items()}
+    for i in range(500):
+        f.block = {k: sum(need[k] + gap * (box[n][2] + box[n][3]) - gap * gap for n in v) for k, v in f.arrays.items()}
+        side = math.sqrt(sum(f.block.values())); box, W, H = f.layout(f.read_tree(), side, side)
+        off = max(abs((box[n][2] - gap) * (box[n][3] - gap) / need[k] - 1) for k, v in f.arrays.items() for n in v)
+        if off < 1e-4 and min(min(b[2:]) for b in box.values()) > gap: break
+    else:
+        sys.exit(f'chip_floor.py: the outlines do not settle, {off:.3f} off')
     die = W + 2 * edge
     print(f'state {f.state}: die {die / 1000:.2f} x {die / 1000:.2f} mm = {die * die / 1e6:.1f} mm2; parts {sum(p.area for p in f.parts.values()) / 1e6:.1f} mm2, '
           f'memories {sum(p.macro_um2 for p in f.parts.values()) / 1e6:.1f}, cells {sum(p.cell_um2 for p in f.parts.values()) / 1e6:.1f}, {sum(p.bits for p in f.parts.values()) / 1e6:.1f} Mbit\n')
@@ -439,6 +445,7 @@ def cmd_plan(f, a):
         for n, (x, y, w, h) in box.items():
             f.parts[n].x, f.parts[n].y = snap(x + edge + gap / 2, 0.19), snap(y + edge + gap / 2, 1.4)
             f.parts[n].w, f.parts[n].h = snap(w - gap, 0.19), snap(h - gap, 1.4)
+            if f.parts[n].w * f.parts[n].h < 0.99 * f.parts[n].area: sys.exit(f'chip_floor.py: {n} gets {f.parts[n].w * f.parts[n].h:.0f} um2 and needs {f.parts[n].area:.0f}')
             q = f.parts[n]; o.write(f'{n}\t{q.kind}\t{q.x}\t{q.y}\t{q.w}\t{q.h}\n')
     q = list(f.parts.values())
     for i, a_ in enumerate(q):
