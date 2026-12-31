@@ -55,6 +55,33 @@ def yosys(binary, d, lines, log, *opt):
     if r.returncode: raise SystemExit(f'chip_modules.py: yosys failed (rc {r.returncode}), {d}/{log}.log: {r.stderr[-600:]}')
 
 
+LIMIT = 40              # GB in the store: prune() takes the units that were not used for longest
+KEEP = 24 * 3600        # but none that was used in the last day: a run may still read it
+
+
+def prune(store, limit=LIMIT, keep=KEEP):
+    """the store down to <limit> GB. When a unit was last used is the time of its `done` (make() touches it). A folder of a run that failed goes after a day"""
+    store = pathlib.Path(store); now = time.time(); units = []; gone = 0
+    def size(d): return sum(f.lstat().st_size for f in d.rglob('*') if not f.is_symlink() and f.is_file())
+    for d in list(store.iterdir()):
+        try:
+            if not d.is_dir(): continue
+            if d.name.startswith('tmp-'):
+                if now - d.stat().st_mtime > max(keep, 3600): shutil.rmtree(d, ignore_errors=True)
+            else: units.append(((d / 'done').stat().st_mtime, size(d), d))
+        except FileNotFoundError: pass                        # another run is at it
+    total = sum(u[1] for u in units); before = total
+    for t, n, d in sorted(units, key=lambda u: u[0]):
+        if total <= limit * 1e9 or now - t < keep: break
+        try:
+            if (d / 'done').stat().st_mtime != t: continue        # used since
+            x = store / f'tmp-{os.getpid()}-gone-{d.name}'; d.rename(x); shutil.rmtree(x)
+        except FileNotFoundError: continue
+        total -= n; gone += 1
+    if gone or total > limit * 1e9: print(f'chip_modules: store {store}: {before / 1e9:.1f} GB, {gone} units not used for longest removed, {total / 1e9:.1f} GB left' + (f' (over the limit of {limit} GB: the rest was used in the last day)' if total > limit * 1e9 else ''), flush=True)
+    return gone
+
+
 def sums(d): return ''.join(f'{f} {sha((d / f).read_bytes())}\n' for f in ('in.il', 'words.il', 'out.il', 'unit.log', 'mems.tsv', 'fsm.tsv', 'gates.tsv', 'mems_wide.tsv') if (d / f).exists())
 
 
@@ -81,6 +108,7 @@ class Flow:
         """the unit's directory in the store, made if it is not there"""
         d = s.store / f'{base}-{s.key(text, order)}'
         if (d / 'done').exists():
+            os.utime(d / 'done')                              # its last use: prune()
             if (d / 'done').read_text() != sums(d): raise SystemExit(f'chip_modules.py: {d} is not what was stored there: delete it')
             return d, False
         t = s.store / f'tmp-{os.getpid()}-{base}-{s.key(text, order)}'; shutil.rmtree(t, ignore_errors=True); t.mkdir(parents=True)
@@ -128,7 +156,7 @@ def main():
         print(f'chip_modules: order not chosen yet (order 0 taken): {len(miss)} modules' + (': ' + ' '.join(miss) if miss else ''), flush=True)
         open(out / 'config.txt', 'a').write(f'orders_not_chosen {len(miss)} of {len({m[1] for m in mods})} modules' + (': ' + ' '.join(miss) if miss else '') + '\n')
         if gone: print(f'chip_modules: choices without a module in this design: {" ".join(gone) if len(gone) < 40 else len(gone)}', flush=True)
-    merge(fl, out, mods, D, orders, a); print(f'chip_modules: done in {time.time() - t0:.0f} s', flush=True)
+    merge(fl, out, mods, D, orders, a); prune(a.store); print(f'chip_modules: done in {time.time() - t0:.0f} s', flush=True)
 
 
 def merge(fl, out, mods, D, orders, a):
