@@ -75,7 +75,19 @@ The sizes gain 0 to 0.7 %. 330 MHz is 3.03 ns.
 
 ## The whole decoder
 
-@@WHOLE@@
+RTL of 93522363 (the same as eb990c1c's), `REF_CACHE=16`, Nangate45, 1 ns target, `repair_design` only. Measured 2026-12-31, before layout.
+
+| run | needed, no wires | needed, wire model | area after repair, um2 |
+|---|---:|---:|---:|
+| old flow, one process (eb990c1c) | 2.326 ns, 430 MHz | 2.463 ns, 406 MHz | 4,630,805 |
+| order 0 everywhere | 2.442 ns, 410 MHz | 2.605 ns, 384 MHz | 4,673,532 |
+| order 1 everywhere | 2.273 ns, 440 MHz | 2.433 ns, 411 MHz | 4,676,452 |
+| **chosen orders** | **2.273 ns, 440 MHz** | **2.433 ns, 411 MHz** | **4,618,817** |
+
+**This flow is not claimed to be faster.** 430 against 440 MHz is one draw of the old flow against one chosen draw of the new one, and lies inside the old flow's own scatter (about 0.1 ns, [chip-figures.md](chip-figures.md)).
+What it brings is that the figure stays where it is until the RTL of the slowest block changes. Order 1 reaches the same clock because `cdef_dir`, the slowest block, has order 1 in the choice too; the choice is 1.2 % smaller.
+
+With the chosen orders `cdef_dir` comes first (2.273 ns alone, 2.273 in the decoder). Then come paths through several modules: `tile_syntax` / `sym_seq` / `msac` 2.198, `mv_stack` / `mf_band` 2.189.
 
 ## What is checked
 
