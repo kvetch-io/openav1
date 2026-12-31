@@ -40,6 +40,8 @@ def spots(box, die, nets, loose, copies, own):
         for i in range(m):
             for j, n in enumerate(sorted(order[i * r:(i + 1) * r], key=lambda n: aim[n][1])):
                 out[n][e] = (x + (i + 0.5) * w / m, y + (j + 0.5) * h / r, 'A')
+    # the die's own pins stand across from the cells they serve. Lined up from the middle of the part to one side, 2,100 wires of the DRAM ports ran 1 mm along the edge (84 crowded cells, eb990c1c)
+    want['die'] = [(k, out[n][q[0]][1 if k in 'LR' else 0] if q else v, n) for k, v, n in want['die'] for q in [[q for q in loose if q in out[n]]]]
     for e, l in want.items():
         x, y, w, h = box[e] if e != 'die' else (0, 0, die, die)
         by = collections.defaultdict(list)

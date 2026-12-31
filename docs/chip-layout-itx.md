@@ -1,4 +1,4 @@
-# Blocks laid out: `itx2d` and six more (K60-297)
+# Blocks laid out: `itx2d` and eight more (K60-297)
 
 A block is taken from its synthesised netlist to finished metal: memories with an outline, power, placement, clock tree, wires, design rules, timing with the real wires, and a check that the
 logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corner. A trial: Nangate45 is not a process anybody makes chips in.
@@ -26,8 +26,8 @@ spare: planned with 0.050 on estimated wires, this is what the extracted ones le
 2. *One write rotator for both of `itx2d`'s memories*: 3,760 NAND2 less, proven equal to the two of today. Too small a gain for its own risk.
 3. *`tx_sz` to `t_less`*, from port to port without a register: 0.872 ns inside the block on extracted wires (measured on the square run). Whoever joins them outside has 2.16 ns for the way there and back.
 
-**Of the floorplan: it has to change.** Several parts were drawn smaller than what they hold, and none of the blocks below in the outline it was laid out in ([chip-floorplan.md](chip-floorplan.md#where-it-stands-batch-39-eb990c1c-2026-12-31)). The next plan takes the finished blocks' outlines as they are.
-The figures of the blocks do not depend on it; those between blocks do. Three rules besides:
+**Of the floorplan: it had to change, and has.** Several parts were drawn smaller than what they hold, and none of the blocks below in the outline it was laid out in ([chip-floorplan.md](chip-floorplan.md#where-it-stands-batch-39-eb990c1c-2026-12-31)). The plan now takes the finished blocks with their outlines and pins; the die grows
+from 67.9 to 70.7 mm2, and the thinnest crossing between blocks goes from +0.505 to +0.375 ns. Three rules besides:
 
 1. **No pin of a block above a memory at its edge.** The plan keeps metal5 and 6 over a block's memories for the top (`m56_over_macros`), metal1 to 4 are the memory's: such a pin has no way in. `mc_filt`, same outline and memories, the version before K60-300: pins anywhere, 66,073 wires
    over the tracks after 50 rounds, 28,430 of 29,290 places without a single track; all pins on the upper side, a neck between the memories at 900 to 1,060 um; **pins on all edges that no memory covers: 0**.
@@ -275,46 +275,46 @@ assumed 0.067.
 
 Those two plans were stopped after 3 rounds of the router. **With 20 rounds (2 h 13 min) the third plan is left with 670 crowded cells instead of 10,635**: over the tracks metal5 236, metal6 272, metal7 17,673, metal8 97. (The router counts twice: its totals are by layer, its list of crowded cells by direction, metal5 and 7 together. By the list the excess is 863 wires; metal7's total is high because it is over in places where metal5 beside it is not.) So there was room over intra prediction and at the host, and the router needed the time. **It is still not a clean route:** more than half of the excess, 454 of 863, sits on one small block, the motion field projection: 811 pins around 222 x 41 um. It has to stand among the host's cells, not as a block of its own; the plan for the final netlist has it so. Next are the DRAM ports' wires over the luma restoration block (154); the plan assumes these ports on the right edge of the die.
 
-**Provisional, to be repeated:** made with a plan in which some parts are smaller than what they hold ([chip-floorplan.md](chip-floorplan.md#where-it-stands-batch-39-eb990c1c-2026-12-31)). **The same on batch 39 (eb990c1c, 2026-12-31; its lockstep passed: 1,625,170 clocks, 0 with differences).** The third plan with the motion field projection at the host and a reset register at each engine and at reconstruction, everything made by `bin/chip_top.sh`. Batch 39 has these reset registers in its RTL.
+**The same on batch 39 (eb990c1c, 2026-12-31; its lockstep passed: 1,625,170 clocks, 0 with differences), with parts that hold what they have.** Everything by `bin/chip_top.sh`. A first run of the same day had a plan in which some parts were smaller than their contents and the finished blocks had other outlines than their
+layouts ([chip-floorplan.md](chip-floorplan.md#where-it-stands-batch-39-eb990c1c-2026-12-31)); its figures stand beside the new ones to show what that hid. In the new plan the finished blocks have the outlines and the pins of their layouts, each copy mirrored for the shortest wires.
 
-| crossing, 2,240 signals in all fourteen | longest mm | wire ns, longest | least slack ns, 3.03 ns with 0.10 of skew | on batch 38 (197b5aae) |
+| crossing | longest mm | wire ns, longest | **least slack ns**, 3.03 ns with 0.10 of skew | faulty plan: longest mm | faulty plan: slack |
+|---|---:|---:|---:|---:|---:|
+| merge to reconstruction | 4.45 | 0.408 | **+0.375** | 3.24 | +0.505 |
+| engine 3 to merge | 7.04 | 0.334 | **+0.493** | 2.36 | +0.746 |
+| engine 0 to merge | 4.55 | 0.202 | +0.645 | 3.90 | +0.675 |
+| reconstruction to luma's mode store | 3.33 | 0.159 | +0.711 | 3.62 | +0.706 |
+| reconstruction to merge | 3.89 | 0.297 | +0.745 | 3.42 | +0.805 |
+| reconstruction asks the row store | 1.50 | 0.082 | +1.027 | 2.29 | +1.070 |
+| the row store's farthest answer to reconstruction | 7.59 | 0.475 | +1.205 | 8.77 | +1.205 |
+| the row store's farthest answer to V | 11.49 | 0.746 | +1.711 | 8.85 | +1.966 |
+| reset, host to the register at engine 0 | 1.43 | 0.058 | +2.265 | 6.60 | +2.048 |
+
+Fourteen crossings with 2,240 signals, routed in detail on metal7 and 8 and extracted: **0 violations in both plans.** The five not listed have +1.387 or more. All wires of the top together, from the global route: 33.0 m, longest 17.8 mm (31.3 m and 16.6 mm).
+
+**All 15,075 signals at once: 84 crowded cells of the router's grid, against 5 in the faulty plan**, 82 over by one wire, 2 by two. Global route, 20 rounds, 89 minutes, the 127 signals that are late on the lower layers first and alone on metal7 and 8 (0 over). So this is not a clean route.
+
+| layer | used | over its tracks (router's total) | used, faulty plan | over, faulty plan |
 |---|---:|---:|---:|---:|
-| merge to reconstruction | 3.24 | 0.295 | **+0.505** | +0.427 |
-| engine 0 to merge | 3.90 | 0.230 | +0.675 | +0.629 |
-| reconstruction to luma's mode store | 3.62 | 0.171 | +0.706 | +0.759 |
-| engine 3 to merge | 2.36 | 0.102 | +0.746 | +0.682 |
-| reconstruction to merge | 3.42 | 0.211 | +0.805 | +0.766 |
-| the row store's farthest answer to reconstruction | 8.77 | 0.411 | +1.205 | +1.248 |
-| the row store's farthest answer to V | 8.85 | 0.495 | +1.966 | +1.784 |
-| reset, host to the register at engine 0 | 6.60 | 0.275 | +2.048 | +2.073 |
+| metal5 | 9.4 % | 36 | 15.1 % | 3 |
+| metal6 | 15.8 % | 11 | 12.5 % | 1 |
+| metal7 | 9.6 % | 63,990 | 8.5 % | 13,195 |
+| metal8 | 6.7 % | 4 | 2.5 % | 0 |
 
-0 violations after detailed routing. The reset had +0.872 before it got its registers. With every neighbouring track taken the thinnest would keep about +0.3 ns (the estimate below).
+- **37 of the 84 lie at the host and the edge of the die below it,** and the trial made them itself: it had lined up the die's 2,103 pins from the host's middle to the right, so the DRAM ports' wires ran 1 mm sideways. The pins now stand across from their cells; the next run, on batch 40, uses that.
+- **47 lie at the left edge of the column with the line buffers, transform and luma filter.** The signals named most there are the engines' records and definitions, and in 9 cells the same DRAM wires. Whether they go when those wires do is not known before the next run.
+- Metal7's total is counted by layer; the cell list takes metal5 and 7 together. On batch 38 the difference was wires that bunch on metal7 where metal5 beside them is empty.
 
-**(Provisional, as above.)** **All 15,075 signals of batch 39 at once fit, but for 5 crowded cells of the router's grid** (670 on e73c0fad): global route, 20 rounds, 52 minutes, power grid and reserve as above, the 107 signals that are late on the lower layers first and alone on metal7 and 8 (0 over).
+**This is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free.** A detailed route of the whole top has not been done.
 
-| layer | used | over its tracks (router's total) |
-|---|---:|---:|
-| metal5 | 15.1 % | 3 |
-| metal6 | 12.5 % | 1 |
-| metal7 | 8.5 % | 13,195 |
-| metal8 | 2.5 % | 0 |
+**Registers without a place.** Beside each pair of engines stand their copy of the frame settings (1,118 registers, 4,873 cells; 1,023 signals to both engines) and a reset register for each engine, 2,240 registers in all. In this run they have no place: their wires end at the engine's edge, so **the length assumed from them to the engine is zero**. For the next run they have a strip of their own
+in the middle of the channel between the two engines, 2,157 x 28 um, a third full, 36 um free on both sides. Estimated from pin to pin: 54 um at the median, 1.6 mm for 10 of the 1,024 signals to each engine, whose pins are on its far edge; 2.6 and 5.8 mm at most from the host to the strips. The die stays as it is.
 
-Of the 5 cells 3 are at intra prediction, 1 at the host, 1 at engine 3. Metal7's total is another matter, looked into on batch 38 (13,564 there): the row store's data to U and V (320 wires) bunches on metal7 along the row store's upper edge, where metal5 in the same cells is mostly empty (no metal5 wire in 3,479 of the 5,159 cells with four or more metal7 wires). Counted over both layers there is room; the V half of the same wires is among the crossings routed in detail, without a violation. **This is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free. It says the plan has the room; a detailed route of the whole top has not been done.**
+**New at the edge of the die in batch 39:** `irq` and `idle`, each straight from a register of the host, and `dbg_read_en` into it: three wires among the 2,103 between host and edge.
 
-**New at the edge of the die in batch 39:** `irq` and `idle`, each straight from a register of the host, and `dbg_read_en` into it: three wires among the 2,103 between host and edge, on the same side as the others.
+**Where the DRAM ports stand is the integrator's choice.** About 2,100 wires go between the host and the edge of the die (all the AXI ports and the control port). In this plan the host stands at the lower edge and the ports below it, 1.3 mm of edge. None of the ports has a time yet: what the memory controller needs is open.
 
-**Where the DRAM ports stand is the integrator's choice.** About 2,100 wires go between the host and the edge of the die (all the AXI ports and the control port); every plan here has them on the right edge. What another edge costs, computed from the host's place in the plan of eb990c1c (provisional, as above) and the 0.043 to 0.051 ns/mm measured above; only the right edge was routed:
-
-| edge | from the host mm | wire ns | what the wires cross |
-|---|---:|---:|---|
-| right | 1.09 | 0.05 to 0.06 | luma restoration, on metal7: about 890 tracks over the host's height, the crowded place above |
-| top | 1.71 | 0.07 to 0.09 | tile engine 3 (and a corner of engine 2), on metal8: about 1,040 tracks over the host's width, and metal8 is 2 to 3 % used |
-| bottom | 5.55 | 0.24 to 0.28 | the row store, luma chain, transform, luma's mode store |
-| left | 6.00 | 0.26 to 0.31 | the merge, intra prediction, the previous picture's store |
-
-The top, or top and right together, looks best for room; bottom and left mean moving the host. None of the ports has a time yet: what the memory controller needs is open.
-
-**What this does not show:** the neighbours are only these 2,239 signals, not all 15,702. Extracted, the wires have 0.108 fF/um with their repeaters' inputs; with every track of the layer taken it is 0.168 to 0.197. Were every wire slower in that proportion (1.7 times, an estimate), the worst path would keep about +0.3 ns.
+**What this does not show:** the neighbours are only these 2,239 signals, not all 15,075. Extracted, the wires have 0.108 fF/um with their repeaters' inputs; with every track of the layer taken it is 0.168 to 0.197. Were every wire slower in that proportion (1.7 times, an estimate), the worst path, merge to reconstruction, would keep about +0.1 ns: thin.
 
 **What it asks of the floorplan.** The trial routed with 3 um of a block's edge for each wire that goes up to metal7/8 (engine 0: 352 signals, 1.1 of its 1.93 mm) and with repeaters two abreast, 5.6 um between rows. Packed 1.4 um apart it kept thousands of violations; how close they may really stand was not
 measured. Repeaters need metal5 and 6 free around them, to step aside from the power bars: without that about half of the violations left were pins under a bar.
@@ -351,6 +351,7 @@ supply there; moving the memory by 1.4 um did not help. **One mending:** the cor
 | `mc_filt` | 2399be2d, version of batch 39 with K60-300; batch 40 changes it | nothing up to eb990c1c |
 | `sr_stream` | 162cacac | nothing |
 | `blk_syntax`, `cdef_dir`, `msac` | 928c6df | nothing |
+| `tile_syntax`, the engine flat | 6814cc44 | nothing |
 
 ## Repeating a layout
 

@@ -9,8 +9,8 @@ tables, not laid out. What is measured and what is assumed is listed at the end.
 
 ## Where it stands: batch 39 (eb990c1c, 2026-12-31)
 
-> **To be repeated (found 2026-12-31).** The plan of batches 38 and 39 gave several parts less than they need: one factor made room for the channels of all parts, so only the sum was right. Every figure below that comes from this plan is
-> provisional: the die's 8.24 mm, +0.505 and +0.427 ns, the 5 crowded cells, all wire lengths and wire times between parts. The RTL is not concerned.
+> **Corrected on 2026-12-31.** The plan of batches 38 and 39 gave several parts less than they need: one factor made room for the channels of all parts, so only the sum was right. Its figures are out of date: 8.24 mm of die, +0.505 and +0.427 ns, 5 crowded cells. What they hid is in
+> [chip-layout-itx.md](chip-layout-itx.md#fourteen-crossings-of-the-floorplan-as-real-wires), beside the new ones. The RTL is not concerned.
 >
 > | part | outline mm2 | needs mm2 | |
 > |---|---:|---:|---|
@@ -22,23 +22,20 @@ tables, not laid out. What is measured and what is assumed is listed at the end.
 > | row store | 25.4 | 23.9 | too large |
 >
 > The others were 0 to 11 % short. **Nor are these the outlines the finished blocks were laid out in**, those are of the earlier plan `s70`: tile engine 2,157 x 1,523 um (plan 1,929 x 1,502), `itx2d` 793 x 1,187 (740 x 1,163), `ipred` 793 x 799 (367 x 980), `sr_stream` 316 x 764 (182 x 732),
-> `mc_filt` 832 x 2,087 (1,546 x 916). The next plan takes the finished blocks with their outlines as they are.
+> `mc_filt` 832 x 2,087 (1,546 x 916). 
 >
-> **The new plan is the one in `synth/chip/floor/` and in the picture above; its wires are being routed, the text below is still of the old one.** Die 8.41 mm square, 70.7 mm2, 2.9 more: the finished blocks have their own outlines (`fixed.tsv`) and their own pins (`fixed_pins.tsv.gz`), every other part
-> its area and room for its memories, placed one by one (`tools/chip_floor_shapes.py`). `tools/chip_floor_check.py`, in the nightly, stops at a part that does not hold what it has.
+> **In today's plan** the finished blocks have their own outlines (`fixed.tsv`) and their own pins (`fixed_pins.tsv.gz`), every other part its area and room for its memories, placed one by one (`tools/chip_floor_shapes.py`). The die is 2.9 mm2 larger. `tools/chip_floor_check.py`, in the nightly, stops at a part
+> that does not hold what it has. The registers beside each pair of engines stand in a strip in the channel between them (`cut.tsv`, kind `strip`); the run on eb990c1c was made without it.
 
 **The picture and the files in `synth/chip/floor/` are of eb990c1c (lockstep passed), and nothing is planned on top of that netlist: the memory work is in it.** `bin/chip_top.sh <decoder run> <out>`
 makes everything below from one netlist.
 
-- **Die 8.24 mm square, 67.9 mm2, provisional** (assumed: 60 um ring, 100 um channels, the memory model's areas). Memories 40.2 mm2 with 41.1 Mbit, of them 1.3 ROM; cells 4.1 mm2, 2.66 million.
+- **Die 8.41 mm square, 70.7 mm2** (assumed: 60 um ring, 100 um channels, the memory model's areas). Memories 40.2 mm2 with 41.1 Mbit, of them 1.3 ROM; cells 4.1 mm2, 2.66 million.
   Since e73c0fad only the previous picture's store has changed much: 23.6 to 2.7 Mbit (the finished picture leaves in strips).
-- **The plan has changed where the router showed it does not route** (docs/chip-layout-itx.md, "Is there room for all of them?"): every second engine is mirrored and the copies of the frame
-  registers stand in the gap of their pair; intra prediction stands left of the merge, so that host and merge are neighbours; the motion field projection stands among the host's cells; one reset
-  register stands at each engine and one at reconstruction (in the RTL since batch 39).
-- **All signals at once fit in a global route, but for 5 crowded cells of the router's grid (provisional)**, over by one wire each (20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6
-  assumed free, no repeaters). As first drawn the plan was over in 12,544 cells.
-- **The six worst whole paths are late on metal5 and 6** (-0.128 to -0.326 ns at 3.03 ns, 0.10 ns of skew, computed); they belong on metal7 and 8. Fourteen crossings,
-  the thinnest among them, are routed there in detail and extracted: 0 violations, at least +0.505 ns (provisional), with only these 2,240 signals in the layer.
+- **Every second engine is mirrored**, and the copies of the frame registers stand in the gap of their pair; the motion field projection stands among the host's cells; one reset register stands at each engine and one at reconstruction (in the RTL since batch 39).
+- **All signals at once: 84 crowded cells of the router's grid**, 82 over by one wire, 2 by two (20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6 assumed free, no repeaters). 37 of them come from where the trial had put the die's own pins, since changed. As first drawn the plan was over in 12,544 cells.
+- **Some whole paths are late on metal5 and 6**, the worst by 0.657 ns at 3.03 ns with 0.10 ns of skew, from the host to reconstruction and back, twice in one clock; engine 3 through the merge to the row store by 0.515 (computed). On metal7 and 8 the worst has +0.422. Fourteen crossings,
+  the thinnest among them, are routed there in detail and extracted: 0 violations, at least +0.375 ns, with only these 2,240 signals in the layer.
 - **Not measured:** a detailed route of the whole top, a clock tree over it, any block beside its neighbours, the DRAM ports' times. The memories are a model, not a foundry's.
 
 **Everything from here on is of 32dbc94 and its planned states `s70` and `s29`.** It is kept for its method and its reasons; its figures are not today's. The tables, trees and pictures of those

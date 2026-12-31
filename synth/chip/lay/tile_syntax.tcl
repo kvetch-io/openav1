@@ -16,7 +16,7 @@ proc place_macros {} {
         set y 5.6
         foreach m $list {
             set key $n($m)
-            if {$m eq "mem4"} { set y [expr {$y + 1.4}] }          ;# else a strap of metal5 covers 0.02 um of its supply, and the via made there breaks its own rules
+            if {$m eq "mem4"} { set y [expr {$y + 1.4}] }          ;# tried against a strap of metal5 that covers 0.02 um of its supply with a via that breaks its own rules: it did not help, the mending takes the vias out. Kept: the finished layout has it
             set q [$at($key) getMaster]; set w [ord::dbu_to_microns [$q getWidth]]; set h [ord::dbu_to_microns [$q getHeight]]
             put [$at($key) getName] [expr {$side eq "left" ? 2.85 : [apply $r [expr {$W - 2.85 - $w}]]}] $y [expr {$side eq "left" ? "MY" : "R0"}]; incr done
             set edge($m) [list $w $y $h]; set y [expr {$y + $h + 2.8}]
