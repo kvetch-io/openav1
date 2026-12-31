@@ -258,7 +258,8 @@ def build(a):
         os.symlink(f'{ROOT}/rtl', f'{w}/rtl')
     sh([f'{TC}/yosys', '-q', '-l', f'{w}/census_yosys.log', f'{w}/census.ys'], log=f'{w}/census_yosys.out', cwd=f'{w}/run/d')
     # the same memories (the numbers in the names that yosys makes up differ: each side has models of its own)
-    ml = lambda t: sorted([x[0], '' if '$auto$' in x[3] else x[3], *x[4:]] for x in (l.split('\t') for l in open(t).read().splitlines()))
+    # (the macros: how many ports yosys gives an array that stays logic hangs on the order of its cells, K60-309)
+    ml = lambda t: sorted([x[0], '' if x[3][0] == '$' else x[3], *x[4:]] for x in (l.split('\t') for l in open(t).read().splitlines()) if x[0] in ('SRAM', 'ROM'))
     if ml(f'{w}/mems_census.tsv') != ml(f'{syn}/mems.tsv'):
         sys.exit('chip_power: the census and the netlist have different memories')
     open(f'{w}/mems_census.sv', 'w').write(mem_models(f'{w}/mems_census.tsv'))

@@ -1,0 +1,126 @@
+# The same RTL gives the same gates (K60-309)
+
+**The point.** Until 2026-12-31 one Yosys process synthesised the whole decoder, and what it made of a module hung on the names it had met before. So a module nobody had touched came out with other
+gates when something else changed: `cdef_dir` has the same RTL in df569ef and eb990c1c, was the slowest block both times, and the clock without wires went from 451 to 430 MHz. Now:
+
+- **Every module is synthesised by itself**, in a Yosys process of its own, from a text that hangs on its circuit alone. Unchanged RTL gives the same gates, byte for byte.
+- **Several orders are tried for each module and the best is kept** (`synth/chip/orders.tsv`), since the order of the cells in that text moves size and clock by some per cent for no reason.
+- **A module that was made before comes from a store** (`~/chip/units`). After a change to one module only that one is synthesised.
+
+## How it runs
+
+`bin/chip_synth.sh` writes `flow.ys` as before. `tools/chip_modules.py` runs it in three parts:
+
+1. **Front**: one Yosys reads the design up to the first `opt`. Then `chip_canon` (`synth/chip/chip_canon.cc`, a pass of our own) writes each module as a text: cells in the order of their source lines,
+   then of their place in the circuit; private names numbered in that order; private wires made anew; ports in the order of the source.
+2. **Units**: each different text goes through the rest of the flow alone, its submodules as empty shells. The decoder's 374 modules are 122 different texts.
+3. **Merge**: the mapped modules get their names in the design back. `netlist.v`, `words.il`, `stat`, the `.tsv` lists and `yosys.log` are written as before. The number of a memory macro (`csram_<n>`) comes
+   from its module's name and its place there, so it stays when a memory comes or goes elsewhere.
+
+`units.tsv` in the run's folder lists every module: the sum of its text, the sum of its gates, the order, and whether that order was chosen.
+
+The key of a unit in the store is its text, the order, the flow's commands, our plugins, the library and the Yosys. Each stored file has its sum beside it and is checked when it is used.
+
+## What made the old flow move
+
+Measured on five modules (`cdef_dir`, `ipred`, `mv_stack`, `blk_syntax`, `mc_filt`) with the names met in another order, the cells numbered from elsewhere, or another module read first.
+
+| cause | seen as |
+|---|---|
+| the front end makes cells in an order that hangs on names met before | `mv_stack` differs right after `hierarchy`, before `proc` |
+| `wreduce` works in the order in which cell names were first met | known from K60-293 |
+| `opt_merge`: which of two equal cells stays, and so its source line | the text of `ipred` and `mc_filt` moved until `chip_canon` ran before it |
+| `opt_clean`: which name of a net stays, and how wide it is | `ipred`, cells numbered from 99,000 |
+| private names of ROMs from `proc_rom` | `rename` leaves them alone |
+| public names shared between modules, and the number the cells start from | other gates |
+
+ABC and `share` were not tried one by one. It does not matter which pass is sensitive any more: each gets the same input in a fresh process.
+
+**`rename -enumerate` right after `proc` is not enough.** Of the five it held for `cdef_dir` alone, and only until a real second module went through the flow with it. It also cost 1.4 to 3.0 % of area.
+
+## The choice of the orders
+
+Order 0 is the text as written, order k its cells shuffled with seed k (`reorder` in `tools/chip_modules.py`). Each draw is measured by itself (`tools/chip_draws.py draw`): 1 ns clock, OpenROAD's
+`repair_design`, no wires, ports at the clock edge, submodules as shells without timing.
+
+The rule, written before the draws were made, N = 8 (orders 0 to 7):
+
+- **T**, a module with a cell on any path that needs at least 85 % of the slowest path's time in the repaired decoder (`tools/chip_near.py`): the least needed time. Draws within 1 % of it count as
+  equal, and the smallest of them wins.
+- **A**, all others: the smallest after repair, if it is no slower than order 0 or stays under 85 % of the slowest path.
+
+**A changed module** has a text that is not in `orders.tsv` (the file is keyed by the sum of the text, so an old choice cannot stick to it). It gets order 0. The run says so: `config.txt` has the line
+`orders_not_chosen <count> of <modules>: <names>`, and the last lines of `bin/chip_synth.sh` repeat it as `NOT ALL ORDERS CHOSEN`. A figure from such a run is quoted with that line. `tools/chip_draws.py missing`
+draws and chooses for those texts alone.
+
+**976 draws of 122 modules** (93522363, 2026-12-31; 82 min with 5 processes). Needed time and size move by the order alone: between the least and the most of eight orders 7.5 % of the time (median of the
+modules that need more than 1 ns) and 1.8 % of the area (median of those above 3,000 um2). The widest is `itx_unr`: 1.704 to 2.183 ns, 272,062 to 296,966 um2.
+
+The ten T modules, each alone, after repair; ns, without wires:
+
+| module | order 0 | least to most of 8 | chosen |
+|---|---:|---|---:|
+| cdef_dir | 2.442 | 2.273 to 2.507 | 2.273 |
+| blk_syntax | 2.178 | 2.075 to 2.211 | 2.091 |
+| mc_filt | 2.143 | 2.072 to 2.143 | 2.072 |
+| warp_setup | 2.094 | 2.023 to 2.210 | 2.032 |
+| mv_stack | 1.758 | 1.712 to 1.854 | 1.729 |
+| msac | 1.709 | 1.663 to 1.752 | 1.663 |
+| mf_band | 1.589 | 1.500 to 1.589 | 1.500 |
+| tile_syntax | 1.520 | 1.520 to 1.665 | 1.520 |
+| sym_seq, two variants | 0.413, 0.380 | 0.402 to 0.419, 0.366 to 0.386 | 0.403, 0.366 |
+
+**Why not 16.** Orders 8 to 15 were drawn for the ten T modules and `itx_unr`, `ipred`, `recon_top`. `cdef_dir` gets 2.257 instead of 2.273 ns: within the 1 %, so the choice stays, and the decoder's clock with it.
+The sizes gain 0 to 0.7 %. 330 MHz is 3.03 ns.
+
+## The whole decoder
+
+@@WHOLE@@
+
+## What is checked
+
+| check | what it says | result (93522363) |
+|---|---|---|
+| `tools/chip_text_check.py`, in every run | the text that was synthesised, read back by Yosys, is the module it was written from: every cell and net put on its partner and compared, nothing left over | 374 of 374 modules, 437,598 cells, 6,032,852 nets; 82 s with 2 processes |
+| `tools/chip_text_check_test.py` | 14 mistakes planted in the writer and in the shuffle, each called out | 14 of 14 |
+| `tools/chip_repeat_check.py` | the texts stay the same under eight disturbances, and a module synthesised twice in two places has the same gates | PASS; with `--plant` (cells left in Yosys' order) it fails |
+| `tools/chip_repeat_check.py diff A B` | two runs: same text, order and flow but other gates is an error | see below |
+@@CHECKS@@
+
+Run `chip_text_check_test.py` and `chip_repeat_check.py` (about 4 min each) after a change to `chip_canon.cc`, `chip_modules.py` or the Yosys.
+
+**Does a change elsewhere still move a module?**
+
+| compared with 93522363 | synthesised | same gates |
+|---|---|---|
+| one line of `pal_syntax.sv` changed | `pal_syntax` alone; 121 texts from the store | 370 of 374; the other four are the four `pal_syntax` |
+| df569ef (batch 37, 31 files of `rtl/` differ) | 25 texts; 90 from the store | all 258 whose text is the same, `cdef_dir` among them; 41 have another text |
+
+## What it does not do
+
+- **Repeatable is not better by itself.** A change inside a module still redraws that module, by the spread above. Its order has to be chosen again (`chip_draws.py missing`), else it runs with order 0.
+- **The choice looks at one module at a time.** A path through two modules is seen in two halves. The slowest such path is named above.
+- **Repair still sees the whole decoder.** OpenROAD's `repair_design` runs on the merged netlist. Its buffers in a module may differ when something else changes; that was not measured.
+- The figures from before (`docs/checkpoints/chip.csv`, up to eb990c1c) come from the old flow. `tools/chip_check.py`'s records from before are not compared with new ones (`+f3`).
+- `orders.tsv` is for Nangate45. The other two libraries get order 0.
+- The store only grows (6 GB after 1,000 units). A folder in it can be deleted at any time; it is made again.
+
+## To choose
+
+After a change, for the changed modules alone:
+
+```
+bin/chip_synth.sh decoder --no-repair-timing -G REF_CACHE=16 --out D
+python3 tools/chip_near.py D --out D/near.tsv
+python3 tools/chip_draws.py missing D --near D/near.tsv --out synth/chip/orders.tsv --table D/draws.tsv
+bin/chip_synth.sh decoder --no-repair-timing -G REF_CACHE=16 --out E
+```
+
+All of them:
+
+```
+bin/chip_synth.sh decoder --no-repair-timing -G REF_CACHE=16 --out D --order 0
+python3 tools/chip_near.py D --out D/near.tsv
+python3 tools/chip_draws.py draw D --orders 0-7 --jobs 5                     # 82 min
+python3 tools/chip_draws.py choose D --orders 0-7 --near D/near.tsv --out synth/chip/orders.tsv --table D/draws.tsv
+```

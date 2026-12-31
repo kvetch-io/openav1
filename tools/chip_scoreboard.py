@@ -148,8 +148,8 @@ def synthesised(sha):
 def chip_reach(chip, sha):
     cfgf = os.path.join(chip, 'config.txt')
     if not os.path.exists(os.path.join(chip, 'sta_ends.txt')):
-        die(f"no chip run in {chip}: make it with (on atium, in a checkout of {sha}, about 3.5 h, 80 GB):\n"
-            f"  ramq run - --base-gb 80 --per-worker-gb 0 --max-width 1 --label chip-synth --name chip-dec-{sha} --detach "
+        die(f"no chip run in {chip}: make it with (on atium, in a checkout of {sha}, about 40 min and 16 GB when the store has the modules, docs/chip-repeat.md):\n"
+            f"  ramq run - --base-gb 16 --per-worker-gb 0 --max-width 4 --label chip-synth --name chip-dec-{sha} --detach "
             f"--log ~/chip/chip-dec-{sha}.log -- bin/chip_synth.sh decoder --lib nangate45 --no-repair-timing", 2)
     words = open(cfgf).readline().split()
     cfg = dict(zip(words[0::2], words[1::2]))
@@ -161,6 +161,9 @@ def chip_reach(chip, sha):
         if diff:
             die(f"{cfgf}: commit {cfg.get('commit')}, the image is {sha}, and synthesis reads different RTL: {' '.join(diff)}")
         print(f"chip run of {cfg.get('commit')}, image of {sha}: the same RTL for synthesis ({len(a)} files)", file=sys.stderr)
+    for l in open(cfgf):                          # K60-309: these modules run with the first of eight orders, not the best
+        if l.startswith('orders_not_chosen') and l.split()[1] != '0':
+            print(f"{cfgf}: NOT ALL ORDERS CHOSEN: {l.strip()} (tools/chip_draws.py missing)", file=sys.stderr)
     if cfg.get('async_macros', 'no') != 'no':
         die(f"{cfgf}: an --async-macros run (the bound, not the RTL as written)")
     # a netlist that does not decode gives no figures (K60-288: every one before 767552d lacked memory bypasses)

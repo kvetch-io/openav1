@@ -67,8 +67,11 @@ synchronous.
   Measured since on eighteen blocks (docs/chip-layout.md, K60-185): the 6-15 % was taken with a wire capacitance
   half of ORFS's and a placement that ignores timing. With both corrected the blocks keep their pre-layout clock
   within -5 % to +9 % after placement; the decoder's top level and its memories are still not measured.
-- **One whole-decoder run scatters by about 0.1 ns.** The mapping depends on the order of the cells' names, so RTL
-  that did not change gets another figure when something else in the decoder did (K60-221, 2026-12-24):
+- **Unchanged RTL gives the same gates since K60-309 (2026-12-31).** Every module is synthesised by itself from a text that hangs on its circuit alone ([chip-repeat.md](chip-repeat.md)). Which of several
+  equally good netlists a module gets is still a draw, but a fixed one: the best of eight, in `synth/chip/orders.tsv`. A run that prints `NOT ALL ORDERS CHOSEN` has changed modules that got the first draw:
+  quote its figures with that line. A changed module is redrawn, so judge a change to one block with `tools/chip_check.py`, which gives both sides two orders.
+- **Figures from before that scatter by about 0.1 ns from one whole-decoder run to the next.** The mapping hung on the order of the cells' names, so RTL
+  that did not change got another figure when something else in the decoder did (K60-221, 2026-12-24):
   - Between consecutive decoder runs with the same options (14 pairs, fad07b1 to cf19e1f), 437 comparisons of a
     block's worst needed ns where the block's own file did not change: half moved by 0.002 ns or less, 10 % by more
     than 0.08, 5 % by more than 0.10, the most by 0.33. A few of these paths start in a neighbour that did change.
@@ -77,8 +80,7 @@ synchronous.
   - Within one run, copies of the same block differ too: the four `cdf_store` of cf19e1f read 2.304 to 2.393 ns, the
     twelve `lf_filt` 2.110 to 2.342. The decoder's figure is the worst copy of the worst block.
 
-  So a difference under about 0.1 ns between two decoder runs, or a change of the block that comes first, is no
-  finding. Judge a change to one block with `tools/chip_check.py`, which maps it under two numberings of the cells.
+  So a difference under about 0.1 ns between two of those runs, or a change of the block that comes first, is no finding.
 - **A block on its own is built at the decoder's parameters only since 2026-12-26 (WF-100).** Before, `chip_check.py` took
   the defaults of the block's file. `recon_top`, `mc_lane` and `mc_filt` then had other logic than in the decoder, and
   `tile_syntax` eight times its rows (87.6 Mbit of memory; an engine of the decoder has 12.4). Comparisons were fair, because both sides had the same

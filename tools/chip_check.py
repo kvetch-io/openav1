@@ -13,7 +13,7 @@ base of main and <ref>):
      halve a memory by a parameter alone);
   2. each module on both sides, as its own top AT THE DECODER'S PARAMETERS, twice: `bin/chip_synth.sh <module> --lib
      nangate45 --no-repair-timing` (1 ns target; the whole decoder's flow, so buffers and slews are repaired and the
-     timing is not) with each of two numberings of yosys's cells (NUMBERINGS; more where both give one circuit), in a detached checkout of that side,
+     timing is not) with each of two orders of its cells (--order, NUMBERINGS; more where both give one circuit), in a detached checkout of that side,
      through ramq (label chip-synth), all side by side. A side whose rtl/ tree was synthesised before is read from the
      record (~/chip/check/decoder-params.tsv: module, the git tree id of rtl/, parameters, figures) instead of run again;
   3. the figures: needed ns = 1 ns less the worst setup slack (every endpoint, ports included: as docs/chip-memories.md
@@ -24,6 +24,9 @@ base of main and <ref>):
 --second if-worse: one numbering a side for every module first, the second one only where the first says more than 1 %
 slower or bigger. About half the runs on a full machine. It misses a loss that the first numbering hides (its figures are
 marked "one numbering"); the record keeps how many a side has, and a later check with `always` runs the missing one.
+Since K60-309 (2026-12-31) a numbering is one of the orders that tools/chip_modules.py can shuffle a module's text into. The same RTL gives the same netlist
+for the same order, whatever else changes, and orders 0 and 1 differ in every cell's place, not only where a number gains a digit. The figures below, about
+yosys's numbering of cells, are from before; they still say why there are two. Records from before (+f2) are not compared with new ones.
 Why before the repair, twice, and 4 % (K60-221, 2026-12-24):
   - Until then the figure was the one after OpenROAD's repair_timing, which the whole decoder does not get. The worst
     path of warp_setup at e33f6ac read 2.036 ns here (FASTER than 17b163d's 2.198) and was 2.627 ns in the decoder
@@ -89,10 +92,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHK = os.path.expanduser('~/chip/check')
 REC = os.path.join(CHK, 'decoder-params.tsv')
 FIELDS = ['module', 'rtl_tree', 'commit', 'lib', 'needed_ns', 'needed_each', 'r2r_ns', 'nand2_k', 'ff', 'run', 'written', 'params']
-# where yosys starts numbering its cells (bin/chip_synth.sh --autoidx; None: its default), one synthesis each
-NUMBERINGS = (None, 10000000)
-# where those two give one circuit (WF-110): further starts, that put the step to 10,000,000 at these parts of the block's own numbers
-STEPS = (0.5, 0.25)
+# the orders of its cells a module is synthesised in (bin/chip_synth.sh --order), one synthesis each
+NUMBERINGS = (0, 1)
+# where those two give one circuit (WF-110): further orders
+STEPS = (2, 3)
 TOL = 0.04
 WORSE = 0.01            # --second if-worse: the first numbering's loss, in ns or gates, that asks for the second
 WHOLE = {'dec_top', 'dec_host', 'tile_engines'}
@@ -235,13 +238,9 @@ def samples(runs):
     return sorted(first.values())
 
 
-def start_of(i, runs):
-    """--autoidx of a side's run number i (from 1), None for yosys's default; from the third on it follows from the first run's numbers"""
-    if i <= len(NUMBERINGS):
-        return NUMBERINGS[i - 1]
-    with open(os.path.join(runs[0], 'yosys.log'), errors='replace') as f:
-        last = max((int(n) for l in f for n in re.findall(r'\$auto\$\S*\$(\d+)', l)), default=0)
-    return NUMBERINGS[1] - max(1, int(STEPS[i - len(NUMBERINGS) - 1] * last))
+def start_of(i):
+    """--order of a side's run number i (from 1)"""
+    return (NUMBERINGS + STEPS)[i - 1]
 
 
 def drop_netlists(runs):
@@ -274,6 +273,8 @@ def checkout(commit):
         abort(f"{commit}: its fpga/u200/build.sh has no --sources (older than 53f3035): bin/chip_synth.sh cannot list its files")
     shutil.copy2(os.path.join(ROOT, 'bin', 'chip_synth.sh'), os.path.join(wt, 'bin', 'chip_synth.sh'))
     shutil.copy2(os.path.join(ROOT, 'bin', 'dock.sh'), os.path.join(wt, 'bin', 'dock.sh'))      # chip_synth.sh calls it; no commit before WF-86 has it
+    for f in ('chip_modules.py', 'chip_mems_wide.py'):       # chip_synth.sh calls them
+        shutil.copy2(os.path.join(ROOT, 'tools', f), os.path.join(wt, 'tools', f))
     shutil.copytree(os.path.join(ROOT, 'synth', 'chip'), os.path.join(wt, 'synth', 'chip'), dirs_exist_ok=True)
     return wt
 
@@ -392,7 +393,7 @@ def main():
             where = f" [{len(paths)} x, {paths[0]}]" if paths else ''
             say(f"  {row}{where}: " + (q if p == q else f"{base}: {p} | {sha}: {q}") + (f"   <== {NOT_AT}" if bad else ''))
     rec = record()
-    libkey = a.lib + ('+cg' if a.lib == 'nangate45' else '') + '+f2'      # the record's lib names the flow: figures of another one are not compared. +cg: nangate45 has clock gates since batch 35 (K60-283). f2: without arith_tree and with the macros' write-through (0fa8791, K60-288), which moves recon_top alone by 5 %. A change to bin/chip_synth.sh's passes takes the next number
+    libkey = a.lib + ('+cg' if a.lib == 'nangate45' else '') + '+f3'      # the record's lib names the flow: figures of another one are not compared. +cg: nangate45 has clock gates since batch 35 (K60-283). f3: every module synthesised from its canonical text in a given order of its cells (K60-309). f2: without arith_tree and with the macros' write-through (0fa8791, K60-288), which moves recon_top alone by 5 %. A change to bin/chip_synth.sh's passes takes the next number
     ramq = shutil.which('ramq') or os.path.expanduser('~/ramq/bin/ramq')
     names, broken = {}, {}
 
@@ -418,11 +419,11 @@ def main():
             for i in range(len(done) + 1, k + 1):
                 run = os.path.join(CHK, f'{v}-{libkey}-{side}-{TAG}-n{i}')
                 name = f'{a.name_prefix}{v}-{side}-{TAG}-n{i}'
-                start = start_of(i, done)
+                start = start_of(i)
                 cmd = [ramq, 'run', '-', '--base-gb', str(GB.get(m, GB_UNKNOWN)), '--per-worker-gb', '0', '--max-width', '1',
                        '--label', 'chip-synth', '--name', name, '--detach', '--log', run + '.log', '--',
                        os.path.join(wt, 'bin', 'chip_synth.sh'), m, '--lib', a.lib, '--no-repair-timing', '--out', run, *gs]
-                cmd += ['--autoidx', str(start)] if start else []
+                cmd += ['--order', str(start), '--jobs', '1']
                 p = subprocess.run(cmd, cwd=wt, capture_output=True, text=True)
                 if p.returncode:
                     abort(f"ramq refused {name}: {p.stderr.strip()[-200:]}")

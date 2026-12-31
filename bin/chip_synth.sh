@@ -2,7 +2,7 @@
 # The decoder (or one module of it) synthesised for a chip standard-cell library with open-source tools, for gate
 # counts, memories and a pre-layout clock estimate (K60-178, docs/chip-figures.md):
 #   bin/chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--min-bits-per-pin R] [--out DIR]
-#                     [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]]
+#                     [--order N] [--jobs N] [--synth-only] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]]
 #                     [-G NAME=VALUE ...]
 #   decoder     dec_host (dec_top and the register shell) with the standing image's options (FBX/FBY 12, TE 4,
 #               TPE 2, FRAME_URAM 1, FRAME_WIN 5 / 3, SB128 1, REF_RING 16, HW8 2, RCH2 1, PK10 1, ITX_UNROLL 1,
@@ -22,8 +22,13 @@
 #   --no-clock-gates  for one use only: the netlist that `tools/chip_power.py function --against` compares a gated one with,
 #               and the gate-level activity runs of chip_power.py / chip_power_glitch.py, which have no model of a gate. Not for figures
 #   --out       default ~/chip/<target>-<lib>-<commit>[-am][-nocg]
-#   --autoidx N  yosys numbers its cells from N on. The logic is the same, the mapping is not: the cells' names order them,
-#               and the needed ns of one block moves by several percent (K60-221; tools/chip_check.py runs two numberings)
+#   --order N   Every module is synthesised by itself, in a yosys process of its own and from a text that hangs on its circuit alone
+#               (tools/chip_modules.py, K60-309, docs/chip-repeat.md): unchanged RTL gives the same gates, whatever changes elsewhere, and a
+#               module made before comes from the store (~/chip/units). The order of the cells in that text moves size and clock by some per cent;
+#               synth/chip/orders.tsv holds the best of several for each text (nangate45), and a text that is not in it gets order 0. --order N
+#               gives every module order N instead: another sample of the same logic (tools/chip_check.py)
+#   --jobs N    yosys processes at a time (default 4)
+#   --synth-only  stop after yosys: netlist.v, no repair and no timing (--from repair goes on from there)
 #   --keep-codes 'MODULE.REGISTER ...'  state registers that keep the RTL's codes instead of yosys' one-hot ones (default:
 #               blk_syntax.ws_ph lf_filt.fmode_s, the two without a reset; '' for none). In every run synth/chip/chip_fsm.cc
 #               stops the synthesis when a register that is to be re-coded has no reset, when a module named here lacks its
@@ -82,18 +87,18 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-target=; lib=nangate45; clock=; minbits=1024; perpin=4; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; autoidx=; keepcodes='blk_syntax.ws_ph lf_filt.fmode_s'; td=1; tdopts=; keep=; gparams=()
+target=; lib=nangate45; clock=; minbits=1024; perpin=4; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; order=; jobs=4; synthonly=0; keepcodes='blk_syntax.ws_ph lf_filt.fmode_s'; td=1; tdopts=; keep=; gparams=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --min-bits-per-pin) perpin=$2; shift 2;; --out) out=$2; shift 2;;
-    --autoidx) autoidx=$2; shift 2;; --keep-codes) keepcodes=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --no-clock-gates) gates=0; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
+    --order) order=$2; shift 2;; --jobs) jobs=$2; shift 2;; --synth-only) synthonly=1; shift;; --keep-codes) keepcodes=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --no-clock-gates) gates=0; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
   esac
 done
-[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--autoidx N] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]] [--macro-shape NS_PER_MM] [-G NAME=VALUE ...]" >&2; exit 2; }
+[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--order N] [--jobs N] [--synth-only] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]] [--macro-shape NS_PER_MM] [-G NAME=VALUE ...]" >&2; exit 2; }
 case "$rtlimit" in ''|*[!0-9]*) echo "chip_synth.sh: --repair-timing-limit is whole minutes (0: no limit), not '$rtlimit'" >&2; exit 2;; esac
-case "$autoidx" in *[!0-9]*) echo "chip_synth.sh: --autoidx is a whole number, not '$autoidx'" >&2; exit 2;; esac
+case "$order$jobs" in *[!0-9]*) echo "chip_synth.sh: --order and --jobs are whole numbers, not '$order' '$jobs'" >&2; exit 2;; esac
 case "$from" in synth|repair|sta) ;; place) place=1;; *) echo "chip_synth.sh: --from is synth, repair, sta or place, not $from" >&2; exit 2;; esac
 # The front end is pinned apart from the simulators' suite: every chip figure (docs/chip-figures.md, the ledger's reach,
 # chip_check's before / after) is baselined on this yosys. ~/toolchains/tc-chip is that suite where there is one (atium,
@@ -190,6 +195,9 @@ if [ "$from" = synth ]; then
   if [ $gates = 1 ] && [ ! -f "$gplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$gplug.$$" "$root/synth/chip/chip_gates.cc"; mv "$gplug.$$" "$gplug"; fi
   fplug=$HOME/chip/build/chip_fsm-$(sha1sum "$root/synth/chip/chip_fsm.cc" | cut -c1-8).so
   if [ ! -f "$fplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$fplug.$$" "$root/synth/chip/chip_fsm.cc"; mv "$fplug.$$" "$fplug"; fi
+  cplug=$HOME/chip/build/chip_canon-$(sha1sum "$root/synth/chip/chip_canon.cc" | cut -c1-8).so
+  if [ ! -f "$cplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O2 -shared -o "$cplug.$$" "$root/synth/chip/chip_canon.cc"; mv "$cplug.$$" "$cplug"; fi
+  orders=none; [ "$lib" != nangate45 ] || orders=$root/synth/chip/orders.tsv
   kflags=; for k in $keepcodes; do kflags="$kflags -keep $k"; done
   [ "$target" != decoder ] || kflags="$kflags -all"
   lflags=; for f in $ulibs; do lflags="$lflags -liberty $f"; done
@@ -272,7 +280,7 @@ if [ "$from" = synth ]; then
   {
     echo "target $target top $top commit $sha lib $lib clock_ps $clock min_bits $minbits async_macros ${am:-no} nand2 $nand wlm ${wlm:--}"
     echo "params ${params[*]:-(defaults)}"
-    echo "autoidx ${autoidx:-(yosys default)}"
+    echo "order ${order:-$orders}"
     echo "liberty $libs"
     echo "lef $techlef $sclef"
     echo "dont_use $dontuse"
@@ -286,12 +294,16 @@ if [ "$from" = synth ]; then
   echo "chip_synth $target ($top) on $lib at $clock ps -> $out"
   # qm_rom loads rtl/qm_rom.hex by the path ../../rtl/ (a simulation build directory's): run where that resolves
   mkdir -p "$out/run/d"; ln -sfn "$root/rtl" "$out/rtl"
-  (cd "$out/run/d" && "$tc/yosys" ${autoidx:+--autoidx "$autoidx"} -l "$out/yosys.log" -q "$out/flow.ys" > /dev/null)
+  python3 "$root/tools/chip_modules.py" "$out" --canon "$cplug" --jobs "$jobs" --yosys "$tc/yosys" --orders "${order:-$orders}"
+  # the texts were written by a pass of our own: each must be the module that it was written from (tools/chip_text_check.py)
+  python3 "$root/tools/chip_text_check.py" "$out" --jobs "$jobs" --yosys "$tc/yosys" || { echo "chip_synth.sh: A MODULE IS NOT ITS TEXT: no figures from this netlist (K60-309)" >&2; exit 1; }
+  rm "$out/front/raw.il"
   python3 "$root/tools/chip_mems_wide.py" "$out" "$perpin" | tee -a "$out/config.txt"
   # no arith_tree: the pinned yosys' makes wrong sums, and a right one brings nothing here (K60-288, docs/chip-memories.md)
   if grep -q "Executing ARITH_TREE pass" "$out/yosys.log"; then
     echo "chip_synth.sh: $out/yosys.log: arith_tree ran: no figures from this netlist (K60-288)" >&2; exit 1
   fi
+  [ $synthonly = 0 ] || { grep "^orders_not_chosen [1-9]" "$out/config.txt" || true; echo "done: $out (synthesis only)"; exit 0; }
   from=repair
 fi
 if [ "$from" = repair ]; then
@@ -369,4 +381,6 @@ if [ $place = 1 ]; then
     || { echo "chip_synth.sh: placement failed, see $out/place.log" >&2; exit 1; }
   cat "$out/place_summary.txt"
 fi
+# a module whose order nobody has chosen yet may be several per cent off its best: no figure without this line (docs/chip-repeat.md)
+grep "^orders_not_chosen [1-9]" "$out/config.txt" | sed 's/^/NOT ALL ORDERS CHOSEN: /; s/$/ (tools\/chip_draws.py missing)/' || true
 echo "done: $out"
