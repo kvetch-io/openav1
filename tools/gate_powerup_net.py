@@ -6,6 +6,9 @@ Synthesis codes many state registers one-hot. With no bit set, or with several, 
 looks at the RTL, which has no such states. Here the netlist itself runs (netlist_rd.v: after mapping, the library's clock gates and OpenROAD's repair) for the shortest reset the data sheet allows, with every register, the gate's
 own among them, every memory and every input unknown (tools/netlist_reset.cpp). What is known then is the same from every start.
   power  aresetn low from the first clock                      soft  CTRL bit 0 held at 1, aresetn high: a decoder in ANY state, asleep in the middle of anything
+         A reset register takes CTRL bit 0 as it will be after the write under way (dec_host.sv, rst_d). A bit that stays at 1 has no write under way that clears it: byte
+         enable 0 of the write (reg_q[32], reg_bus_pkg) is held at 0. Everything else of the bus stays unknown. That these registers follow CTRL is checked in simulation, in
+         every suite (dec_host.sv, "dec_top's resets are").
 Each as built, and with the gate's enable held at 1: no register may take longer. Then a planted fault: the gate shut during the reset.
 dec_top's reset comes from a register for each tile engine and one for the rest (rtl/rst_ff.sv, K60-304): as many must be in the netlist, each known after one edge,
 and with any one of them held at 0 some state registers must stay unknown."""
@@ -55,8 +58,8 @@ ffs = {int(m[1]): i for i, (n, _) in enumerate(regs) for m in [re.fullmatch(r'rs
 if sorted(ffs) != list(range(te + 1)):
     sys.exit(f"%Error: reset registers of dec_top in the netlist: {sorted(ffs)}, one for each of {te} engines and one for the rest are wanted")
 print(f"reset registers of dec_top: {len(ffs)}, not merged")
-rst = f"{info['inputs']['aresetn']}"; ctrl = at['ctrl[0]']; bad = bool(lost) or not found; none = set()
-for name, hold in (('power', (f'{rst}=0',)), ('soft', (f'{rst}=1', f'{ctrl}=1'))):
+rst = f"{info['inputs']['aresetn']}"; ctrl = at['ctrl[0]']; be0 = at['reg_q[32]']; bad = bool(lost) or not found; none = set()
+for name, hold in (('power', (f'{rst}=0',)), ('soft', (f'{rst}=1', f'{ctrl}=1', f'{be0}=0'))):
     e, r = run(R, *hold); e1, r1 = run(R, *hold, f'{en}=1'); hold_long = run(4 * R, *hold)[1]
     late = [i for i in range(len(regs)) if (r[i][0] if r[i][0] >= 0 else 1 << 30) > (r1[i][0] if r1[i][0] >= 0 else 1 << 30)]
     known = [i for i in range(len(regs)) if info['behind'][i] and r[i][0] >= 0]; more = [i for i in range(len(regs)) if info['behind'][i] and r[i][0] < 0 <= hold_long[i][0]]
