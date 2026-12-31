@@ -244,6 +244,34 @@ assumed 0.067.
 
 Those two plans were stopped after 3 rounds of the router. **With 20 rounds (2 h 13 min) the third plan is left with 670 crowded cells instead of 10,635**: over the tracks metal5 236, metal6 272, metal7 17,673, metal8 97. (The router counts twice: its totals are by layer, its list of crowded cells by direction, metal5 and 7 together. By the list the excess is 863 wires; metal7's total is high because it is over in places where metal5 beside it is not.) So there was room over intra prediction and at the host, and the router needed the time. **It is still not a clean route:** more than half of the excess, 454 of 863, sits on one small block, the motion field projection: 811 pins around 222 x 41 um. It has to stand among the host's cells, not as a block of its own; the plan for the final netlist has it so. Next are the DRAM ports' wires over the luma restoration block (154); the plan assumes these ports on the right edge of the die.
 
+**The same on batch 38 (197b5aae; its lockstep passed: 1,625,170 clocks, 0 with differences).** The third plan with the motion field projection at the host and a reset register at each engine and at reconstruction, everything made by `bin/chip_top.sh`. Batch 39's netlist will be the last one; these figures are not the final ones.
+
+| crossing, 2,240 signals in all fourteen | longest mm | wire ns, longest | least slack ns, 3.03 ns with 0.10 of skew |
+|---|---:|---:|---:|
+| merge to reconstruction | 3.23 | 0.256 | **+0.427** |
+| engine 0 to merge | 3.92 | 0.197 | +0.629 |
+| engine 3 to merge | 2.33 | 0.099 | +0.682 |
+| reconstruction to luma's mode store | 3.63 | 0.216 | +0.759 |
+| reconstruction to merge | 3.40 | 0.197 | +0.766 |
+| the row store's farthest answer to reconstruction | 8.77 | 0.385 | +1.248 |
+| the row store's farthest answer to V | 8.85 | 0.670 | +1.784 |
+| reset, host to the register at engine 0 | 6.55 | 0.300 | +2.073 |
+
+0 violations after detailed routing. The reset had +0.872 before it got its registers. With every neighbouring track taken the thinnest would keep about +0.25 ns (the estimate below). What batch 38 changed elsewhere (strips, scaled prediction, the size from the header) adds no crossing to the thin ones.
+
+<!-- b38 route -->
+
+**Where the DRAM ports stand is the integrator's choice.** About 2,100 wires go between the host and the edge of the die (all the AXI ports and the control port); every plan here has them on the right edge. What another edge costs, computed from the host's place in the plan of 197b5aae and the 0.043 to 0.051 ns/mm measured above; only the right edge was routed:
+
+| edge | from the host mm | wire ns | what the wires cross |
+|---|---:|---:|---|
+| right | 1.09 | 0.05 to 0.06 | luma restoration, on metal7: about 890 tracks over the host's height, the crowded place above |
+| top | 1.71 | 0.07 to 0.09 | tile engine 3 (and a corner of engine 2), on metal8: about 1,040 tracks over the host's width, and metal8 is 2 to 3 % used |
+| bottom | 5.55 | 0.24 to 0.28 | the row store, luma chain, transform, luma's mode store |
+| left | 6.00 | 0.26 to 0.31 | the merge, intra prediction, the previous picture's store |
+
+The top, or top and right together, looks best for room; bottom and left mean moving the host. None of the ports has a time yet: what the memory controller needs is open.
+
 **What this does not show:** the neighbours are only these 2,239 signals, not all 15,702. Extracted, the wires have 0.108 fF/um with their repeaters' inputs; with every track of the layer taken it is 0.168 to 0.197. Were every wire slower in that proportion (1.7 times, an estimate), the worst path would keep about +0.3 ns.
 
 **What it asks of the floorplan.** The trial routed with 3 um of a block's edge for each wire that goes up to metal7/8 (engine 0: 352 signals, 1.1 of its 1.93 mm) and with repeaters two abreast, 5.6 um between rows. Packed 1.4 um apart it kept thousands of violations; how close they may really stand was not

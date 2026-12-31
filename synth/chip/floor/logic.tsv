@@ -1,3 +1,1 @@
 # Cells that go or come with the memory work. state	unit	cells	cell um2	source
-s70	fb0	-130374	-295942	all of it goes with the ring
-s70	fb2	-46368	-108000	the 144 URAM288 shells (322 cells each, counted; um2 in proportion to fb2's cells)

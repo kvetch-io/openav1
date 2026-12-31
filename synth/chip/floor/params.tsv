@@ -12,8 +12,8 @@ aspect_max	2.5	ASSUMED
 static_weight	0.15	ASSUMED, search only: registers written before a frame (hst) may take a clock more, so their wires count less
 comb_weight	5	CHOICE, search only: a signal that comes out of logic counts this many times more, it has less of the clock left
 late_weight	2e7	CHOICE, search only: um of wire that a crossing 1 ns over the first target counts as
-ns_per_mm	0.140	model: tools/chip_wire.py, metal5 / metal6, BUF_X8 every 1.0 mm: wires that go around the hardened blocks
-ns_per_mm_top	0.060	the same model, metal7 / metal8, one BUF_X16 every 3 to 4 mm: wires that pass over them
+ns_per_mm	0.148	measured capacitances of metal5 (OpenRCX, K60-297), BUF_X8 every 1.0 mm
+ns_per_mm_top	0.056	ASSUMED capacitances of metal7, 1.22 x setRC.tcl like the metals measured
 detour	1.2	ASSUMED: routed length over Manhattan distance
 skew_ns	0.10	ASSUMED: skew between two blocks and jitter (step 1's trees: 0.01 to 0.08 inside a block)
 clock_ns	3.03	the bar of docs/chip-clock.md (330 MHz, typical corner)
