@@ -1,9 +1,52 @@
 # Prediction from a picture of another size: what it cost, and the change (K60-299, K60-300)
 
-**Built on 2026-12-30: changes A and B below.** The sections after "The change, as built" are the paper of 2026-12-29 / 30 that led to it: "today" and "now" in them mean
-before the change.
+**Built on 2026-12-30: changes A and B. On 2026-12-31: change C, for blocks predicted from two references.** The sections from "The paper" on are the paper of 2026-12-29 / 30 that
+led to A and B: "today" and "now" in them mean before these.
 
-## The change, as built
+## Two references a block: change C (2026-12-31)
+
+With A and B, 4K pictures predicted from scaled references hold 5.5 M clocks **only with one reference a block**. On the card (`u250-b39-eb990c1c`) a clip at denominator 12 took 6.85 M clocks a picture in
+the mean and 8.02 M at worst (`C_picture`); clips at 9 and 16 took 5.07 and 4.04 M at worst.
+
+**The cause is the second reference, not the denominator** (counters and a block census of all pictures). The clip at 12 has 1.72 references a luma sample in the mean, the other two 0.79 and 0.99 and
+no compound block. Its 8 inter pictures below 1.1 references took 3.50 M, its 38 above 1.8 took 7.67 M. The luma filter's horizontal side was busy for 84 % of the
+picture: it took one word a clock, for each reference anew.
+
+**Change C**, in `rtl/mc_filt.sv` with `HW8` = 2 (the chip's setting; `HW8` = 0 keeps the old horizontal pass):
+
+- **Across:** a read takes eight words from any word on, as warped runs do, and makes two groups of four samples. The table of positions and its 16 clocks a run are gone.
+- **Down, for a change of size:** four groups a clock, not one (in both settings).
+
+Clocks of a 32x32 strip in the horizontal pass, **computed**: the old pass was held by the words it took in, not by the groups it made, so C is worth more than a factor of 2.
+
+| denominator | before C | with C | full picture, one reference, before C | two references, before C | two references, with C |
+|---|---:|---:|---:|---:|---:|
+| 9 | 450 | about 158 | 3.24 M | 6.48 M | 2.27 M |
+| 12 | 567 | about 158 | 3.06 M | 6.12 M | 1.71 M |
+| 16 | 723 | about 158 | 2.93 M | 5.86 M | 1.28 M |
+
+So before C all three are over 5.5 M with two references everywhere, by the horizontal side of the luma filter alone.
+
+Whole 3840x2160 pictures, **measured** in the decoder simulation, M clocks from the first of the picture's loads to the last write's answer. One source (BoxingPractice, 8 bit), libaom with a look-ahead of 19:
+
+| picture | references a luma sample | before C | with C | horizontal side busy, with C |
+|---|---:|---:|---:|---:|
+| denominator 12, frame 6 | 1.93 | 7.78 | **2.48** | 1.75 |
+| denominator 9, frame 5 | 1.85 | 7.85 | **2.98** | 2.18 |
+| denominator 9, frame 13 | 1.94 | not run | **3.13** | 2.31 |
+| predicted wholly from other sizes (`--resize-mode=2`), frame 8 | 1.68 | 5.65 | **2.33** | 1.63 |
+
+- The four pictures with C are identical to dav1d's, not only to our model's. Denominator 16 was not simulated with two references. **No clip has run on the card with C.**
+- **What limits a picture now** is still that side, busy for 70 to 74 % of it. Next to it the runs wait for their patch (0.87 to 1.44 M clocks): a scaled run starts only when its whole patch is in.
+- **Size**, `mc_filt` in Nangate45, two numberings of the cells, after the timing repair: 326.3 / 324.8 -> 322.4 / 323.2 thousand um2, about 3,500 NAND2 less. The memories are the same.
+- **Clock:** no loss that can be told from the mapping's scatter: 2.009 / 2.083 -> 2.086 / 2.061 ns needed with the wire model, before layout. The longest path is the compound blend before and after; the registers behind the new
+  selection of samples need 1.41 ns at most.
+- **Unscaled prediction** has the same clocks: `mc_filt`'s outputs are equal clock by clock (`MC_TRACE=1 MC_SCALED=0`).
+- **Tests:** `tools/mc_rows_faults.sh` plants 22 mistakes now, seven of them across. `mc_filt` stops the simulation at a scaled run over 32x32 or with a step outside 64 .. 2048; the
+  script starts six such runs, one limit passed in each. A scaled run now puts a quarter of the entries into the output FIFO, so both benches send an unscaled run ahead of it; without that no output row was ever
+  held up in a clock without a read.
+
+## Changes A and B, as built
 
 Two changes in `rtl/mc_filt.sv`:
 
@@ -18,7 +61,7 @@ Whole 4K frames in the decoder simulation, all bit-exact. M clocks; "whole" is f
 | super-resolution, denominator 16 (`sr_TimeLapse_16`, frame 1) | 9.01 | 3.73 | 3.65 | **3.68** |
 | back to 3840x2160 from a 3/4 reference (a 4-picture encode with `cover_enc.c`, frame 3) | not simulated; such frames took about 17 on the card | 3.38 | 3.38 | **3.41** |
 
-- **All three are under the 5.5 M** a 330 MHz chip has at 60 pictures a second; the first by 13 %. They are single frames: other streams may be heavier. The third is a light one (4,748 blocks, 5,854 bytes). The clips of
+- **All three are under the 5.5 M, with one reference a block** (with two, see above), that a 330 MHz chip has at 60 pictures a second; the first by 13 %. They are single frames: other streams may be heavier. The third is a light one (4,748 blocks, 5,854 bytes). The clips of
   the table "What it would do to the clips" have not been run on the card with the change.
 - With A the luma filter's vertical side is busy for 2.28 M clocks of the first frame, 13.21 M before. The horizontal side, 3.78 M in both, is the longer one now.
 - **Size**, `mc_filt` in Nangate45: 299.9 -> 299.1 thousand um2 of cells, no change beyond what the mapping moves by itself.
@@ -26,7 +69,7 @@ Whole 4K frames in the decoder simulation, all bit-exact. M clocks; "whole" is f
   2.255 ns with A + B. (Another start of yosys's numbers, or another clock target, gives this block the same cells and says nothing.) The longest path is the compound blend before and after; paths from the new row
   counter's position have 2.1 ns to spare at 3.03 ns, before layout.
 - **Unscaled prediction** has the same clocks: `mc_filt`'s outputs clock by clock, and every counter of 18 frames of three clips in the decoder.
-- **Tests:** `tb/test_mc_rows.py` checks the samples and the exact clocks of every scaled run and counts the cases of "The bench" below. `tools/mc_rows_faults.sh` plants 15 mistakes, which it must see.
+- **Tests:** `tb/test_mc_rows.py` checks the samples and the exact clocks of every scaled run and counts the cases of "The bench" below. `tools/mc_rows_faults.sh` planted 15 mistakes, which it must see.
 
 # The paper
 
@@ -156,7 +199,7 @@ So 2 fits both frames. Part of that fit may be chance, since the RTL allows more
 | B | 3.82 / 3.43 | 5.55 / 4.35 |
 | B, and the horizontal side's 16 set-up clocks a strip cut to one a group | 3.73 / 3.31 | 5.39 / 4.14 |
 
-**5.5 M:** denominator 16 holds with either change. Denominator 9 does not in the setting that fits today's clocks best, with A by 0.6 M and with B by 0.05 M; with 4 blocks ahead it does.
+**5.5 M, with one reference a block:** denominator 16 holds with either change. Denominator 9 does not in the setting that fits today's clocks best, with A by 0.6 M and with B by 0.05 M; with 4 blocks ahead it does.
 Only a simulation of the changed filter can settle it. These are two frames, each the first after a key frame, in one tile.
 
 ### What remains after it
