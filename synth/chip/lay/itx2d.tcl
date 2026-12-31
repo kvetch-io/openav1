@@ -1,4 +1,4 @@
-# itx2d in the outline of docs/chip-floorplan.md (synth/chip/floor/plan-s70.tsv: 793.25 x 1187.2 um), all pins on the side that faces reconstruction.
+# itx2d in the outline of docs/chip-floorplan.md (plan-s70.tsv, commit 4f100e2f: 793.25 x 1187.2 um), all pins on the side that faces reconstruction.
 # The memories stand in a column at the left and at the right edge, their pins turned to the logic between: the residual store's 16 (g_res, 64 x 60)
 # above, next to the pins it is read through, the transpose memory's 32 (g_bank, 32 x 34) below; the lower half of the numbers left, the upper half right.
 set L(die) {793.25 1187.2}
