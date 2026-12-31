@@ -140,7 +140,7 @@ async def mc_rows(dut):
         for k, ((xs, ys, xf, yf, trim), (ref, x0, y0, ix, iy)) in enumerate(zip(lists, plan)):
             mode, last = (kind, True) if k == len(lists) - 1 else (1, False)
             scaled = (xs, ys) != (1024, 1024)
-            watch.want.append((V_RUNS, (w + 3) // 4 * pass_clocks(yf, ys, h)) if ys != 1024 else (V_RUN4, quad_clocks(w, h, trim)))
+            watch.want.append((V_RUNS, (w + 15) // 16 * pass_clocks(yf, ys, h)) if ys != 1024 else (V_RUN4, quad_clocks(w, h, trim)))
             st["scaled"] += scaled; st["across_only"] += scaled and ys == 1024; st["unscaled"] += not scaled; st["trimmed"] += bool(trim & 2); st["parked"] += k == 1
             await MF.write_patch_buf(dut, runs & 1, k, ref, 80, 80, x0, y0, w, h, xs, ys, trim)
             col.pending.append(dict(tag=runs & 3, label=f"run {runs}: list {k} kind {kind} {w}x{h} bd {bd} steps ({xs},{ys}) frac ({xf},{yf}) interp ({ix},{iy}) trim {trim}",
