@@ -5,9 +5,9 @@ logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corne
 
 **Finished means all of:** 0 marks of the second rule checker (KLayout), setup and hold met on extracted wires with the real clock tree, no output over its maximum capacitance, and the final netlist shown to be the same logic.
 
-**Hold met inside the block; between blocks it is shown at the top.** A block's outputs are held for a reader that needs no hold time; a memory needs some ([below](#hold-between-blocks-to-be-shown-at-the-top)).
+**Hold met inside the block, and at its pins against an assumed neighbour; between blocks it is shown at the top.** A block's outputs are held for a reader that needs no hold time; a memory needs some ([below](#hold-between-blocks-to-be-shown-at-the-top)).
 
-**State, 2026-12-30.** Finished at 3.03 ns: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, `mc_filt`, and `mf_project`, the small one the chain was proven on. `itx2d` has the least to spare: +0.109 ns.
+**State, 2026-12-31.** Finished at 3.03 ns: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, `mc_filt`, and `mf_project`, the small one the chain was proven on. `itx2d` has the least to spare: +0.109 ns.
 
 
 **None of this is a figure for the whole decoder.** Each block stands alone, with assumed times at its pins (table below). The long wires between blocks are not in it; docs/chip-floorplan.md estimates those.
@@ -37,14 +37,14 @@ Setup and hold from extracted wires (OpenRCX) and the real clock tree. "Inside" 
 | block | outline um | cells mm2, memories mm2 | used beside memories | routed wire m | setup ns | hold ns | inside ns / MHz | KLayout, over capacitance, late ends | same logic |
 |---|---|---|---:|---:|---:|---:|---:|---:|---|
 | **`itx2d`** | 793 x 1,187 | 0.396, 0.109 | 48.2 % | 8.06 | **+0.109** | +0.033 | 2.921 / 342 | 0, 0, 0 | yes |
-| `ipred` | 793 x 799 | 0.205, 0.015 | 33.6 % | 3.25 | +0.367 | +0.042 | 2.638 / 379 | 0, 0, 0 | yes |
-| `mc_filt` | 832 x 2,087 | 0.323, 0.674 | 30.8 % | 5.74 | +0.253 | +0.001 | 2.491 / 402 | 0, 0, 0 | yes |
+| `ipred` | 793 x 799 | 0.205, 0.015 | 33.6 % | 3.25 | +0.392 | +0.047 | 2.638 / 379 | 0, 0, 0 | yes |
+| `mc_filt` | 832 x 2,087 | 0.323, 0.674 | 30.8 % | 5.74 | +0.193 | +0.005 | 2.491 / 402 | 0, 0, 0 | yes |
 | `sr_stream` | 316 x 764 | 0.042, 0.099 | 30.6 % | 0.65 | +0.970 | +0.030 | 1.689 / 592 | 0, 0, 0 | yes |
-| `cdef_dir` | 532 x 532 | 0.147, none | 53.0 % | 1.63 | +0.122 | +0.024 | 2.408 / 415 | 0, 0, 0 | yes |
-| `msac` | 219 x 218 | 0.024, none | 52.2 % | 0.19 | +0.573 | +0.067 | 1.977 / 506 | 0, 0, 0 | yes |
-| `blk_syntax` | 720 x 760 | 0.129, 0.259 | 46.2 % | 2.50 | +0.307 | +0.039 | 2.324 / 430 | 0, 0, 0 | yes |
+| `cdef_dir` | 532 x 532 | 0.147, none | 53.0 % | 1.63 | +0.157 | +0.024 | 2.408 / 415 | 0, 0, 0 | yes |
+| `msac` | 219 x 218 | 0.024, none | 52.2 % | 0.19 | +0.591 | +0.063 | 1.977 / 506 | 0, 0, 0 | yes |
+| `blk_syntax` | 720 x 760 | 0.129, 0.259 | 46.2 % | 2.50 | +0.307 | +0.054 | 2.324 / 430 | 0, 0, 0 | yes |
 
-**Pushed further, at 2.30 ns (435 MHz),** three blocks were tried once, not finished: `msac` misses by 0.021 ns (4 ends), register to register 1.844; `cdef_dir` by 0.263 (464 ends, from the assumed 1.0 ns at its inputs), inside 2.310; `blk_syntax` by 0.014 (3 ends), inside 2.094,
+**Pushed further, at 2.30 ns (435 MHz),** three blocks were tried once, not finished (slacks at pins still with the estimated arrival, [below](#the-neighbours-clock)): `msac` misses by 0.021 ns (4 ends), register to register 1.844; `cdef_dir` by 0.263 (464 ends, from the assumed 1.0 ns at its inputs), inside 2.310; `blk_syntax` by 0.014 (3 ends), inside 2.094,
 with 4 KLayout marks and 2 outputs over their capacitance left. So these three have room above 330 MHz, `itx2d` has next to none.
 
 `itx2d` step by step:
@@ -57,7 +57,7 @@ with 4 KLayout marks and 2 outputs over their capacitance left. So these three h
 | global routing, repaired | 0.096 | 0.050 | 0 |
 | **routed, wires extracted** | **0.109** | **0.033** | **0** |
 
-(0.135 without wires is a path through the pins with their assumed times, not the block's own, which has 1.205 to spare there.) Clock arrival 0.74 ns on average.
+(0.135 without wires is a path through the pins with their assumed times, not the block's own, which has 1.205 to spare there.) Clock arrival 0.74 ns on average, estimated; 0.77 extracted.
 
 Before layout, the same blocks (ns, no wires / with the wire-load model):
 
@@ -161,17 +161,41 @@ wires to extracted ones; 1.32 times 2.138 is 2.82 ns, within 3.03. The long wire
   diffusion areas come from the cells' drawings; 0.1 um2 for the diode cell, 0.052 and 0.13 um2 for a memory's pins are assumed.
 - **Not checked**: the transistor layers' rules (the cells are the library's), voltage drop, other corners, crosstalk.
 
+## The neighbour's clock
+
+A block's pins are timed against an imagined neighbour whose clock arrives when this block's own tree does on average. **Until 2026-12-31 that average was taken from the estimated tree and kept after extraction.** The extracted tree is up to 0.085 ns earlier (`itx2d`'s is 0.028 later),
+so pins were judged against the wrong moment. Paths inside a block do not depend on it. All timed again from their extracted wires (`--stages time`), in ns, ends below 0 in brackets:
+
+| block | arrival ns, estimated / extracted | inside setup, old = new | inside hold, old = new | pin setup, old | new | pin hold, old | new |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `itx2d` | 0.741 / 0.769 | +0.109 (0) | +0.033 (0) | +0.132 (0) | +0.132 (0) | +0.058 (0) | +0.086 (0) |
+| `ipred` | 0.626 / 0.584 | +0.392 (0) | +0.047 (0) | +0.367 (0) | +0.409 (0) | +0.042 (0) | +0.059 (0) |
+| `sr_stream` | 0.438 / 0.421 | +1.341 (0) | +0.030 (0) | +0.970 (0) | +0.970 (0) | +0.065 (0) | +0.048 (0) |
+| `cdef_dir` | 0.473 / 0.438 | +0.622 (0) | +0.024 (0) | +0.122 (0) | +0.157 (0) | +0.025 (0) | +0.059 (0) |
+| `msac` | 0.285 / 0.267 | +1.053 (0) | +0.071 (0) | +0.573 (0) | +0.591 (0) | +0.067 (0) | +0.063 (0) |
+| `blk_syntax` | 0.498 / 0.475 | +0.706 (0) | +0.054 (0) | +0.307 (0) | +0.307 (0) | +0.039 (0) | +0.062 (0) |
+| `mf_project` | 0.304 / 0.295 | +1.571 (0) | +0.044 (0) | +1.166 (0) | +1.175 (0) | +0.062 (0) | +0.053 (0) |
+| `mc_filt`, finished 2026-12-30 | 0.955 / 0.895 | +0.539 (0) | +0.005 (0) | +0.253 (0) | +0.193 (0) | -0.012 (1) | +0.048 (0) |
+| `mc_filt` of batch 39, not finished | 0.962 / 0.885 | +0.681 (0) | +0.006 (0) | +0.317 (0) | +0.240 (0) | -0.056 (57) | +0.021 (0) |
+| `tile_syntax` flat, not finished | 0.963 / 0.878 | +0.332 (0) | +0.016 (0) | +0.079 (0) | +0.164 (0) | -0.034 (44) | +0.051 (0) |
+
+"Pin" is the worst of inputs, outputs and paths straight through. **How the table was checked:** the assumed arrival moved by 0.050 ns more, on each of the ten: the slack at inputs and outputs moves by 0.050, setup and hold in opposite directions, inside and straight through by nothing.
+
+- **No finished block misses a setup or a hold at its pins.** No miss of the old reckoning was a real shortfall: all of them, 1, 57 and 44 ends, are outputs that only the imagined neighbour's clock made early.
+- **It is still an assumption.** The real neighbour's clock comes from the top's tree, which does not exist yet. The new `mc_filt`'s outputs bear a neighbour 0.021 ns later than the average, the old one's 0.048; 0.10 ns of skew is more than any block has at all its pins. That is what the next section leaves to the top.
+- `tile_syntax`: `rst` is assumed at 0.4 ns here, was at 1.0. At 1.0 it missed by 0.034; by the shift of 0.085 it would now be met by 0.051, not timed.
+
 ## Hold between blocks, to be shown at the top
 
-A block's outputs are held to the clock's edge at the mean arrival of its own tree: the reader has the same clock, no hold time and nothing in front of its register. Where that fails and the reader is known, the block's `.tcl` names
+A block's outputs are held to the clock's edge at the mean arrival of its own tree, [extracted](#the-neighbours-clock): the reader has the same clock, no hold time and nothing in front of its register. Where that fails and the reader is known, the block's `.tcl` names
 what the reader really adds (`out_min_of`), and pins nobody reads (`unread`). Skew between two blocks, 0.10 ns assumed, is in neither; the wire between them helps and is not counted. These ends therefore wait for the top:
 
-| block | pins | early by, on extracted wires | behind the pin, over the register's hold time | left at equal clock | with 0.10 ns of skew, before any wire |
+| block | pins | after the clock's edge, on extracted wires | behind the pin, over the register's hold time | left at equal clock | with 0.10 ns of skew, before any wire |
 |---|---|---:|---:|---:|---:|
-| `mc_filt` | `h_buf_busy[1:0]` to the reference fetches | 0.039 | 0.058 | 0.02 | **-0.08** |
-| `mc_filt` | `h_seq[2:0]` to the luma reference fetch | 0.019 | 0.102 | 0.08 | **-0.02** |
-| the engine, flat | 24 of `rec_w` to the event stores | 0.034 | -0.050 | **-0.065** | **-0.165** |
-| the engine, flat | 20 of `tx_rec` to the event stores | 0.020 | -0.020 | **-0.038** | **-0.138** |
+| `mc_filt` | `h_buf_busy[1:0]` to the reference fetches | 0.021 | 0.027 | 0.048 | **-0.05** |
+| `mc_filt` | `h_seq[2:0]` to the luma reference fetch | 0.041 | 0.092 | 0.13 | +0.03 |
+| the engine, flat | 24 of `rec_w` to the event stores | 0.051 | -0.050 | 0.00 | **-0.10** |
+| the engine, flat | 20 of `tx_rec` to the event stores | 0.065 | -0.020 | 0.045 | **-0.055** |
 
 The engine's readers are memories, which want their inputs held for 0.05 ns (assumed in the memories' models). **"No hold time" is therefore too kind for any output that ends in a memory.** Which outputs of the finished blocks do (`bin/chip_hold_out.sh`, netlist of e73c0fad, before the last changes of the RTL; no wires; one of the four engines, the others are copies):
 
@@ -192,8 +216,8 @@ Hold is met inside those blocks; between blocks it is shown at the top.
 **Rule for the top.** A signal that goes from a block's pin into a memory reaches the memory no earlier than 0.18 ns after the clock's edge: 0.10 ns of skew, 0.05 ns of hold time of the memory, 0.03 ns of margin (the margin every block is repaired with). What the pin and
 the wire do not bring, small buffers at the top do, where the distance is known; none go into the blocks for it. For a register instead of a memory: skew, the register's own hold time and the same margin.
 
-`mc_filt`'s hold of +0.001 ns counts the two readers above with what is behind their pins; at an output held like all others these five pins would be early by up to 0.039.
-`mc_filt`'s `out_pix4_b` (40 pins, 34 of them early by up to 0.029) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires.
+`mc_filt` is the version of 2026-12-30. Until 2026-12-31 this table said 0.058 behind `h_buf_busy`: that is bit 0's, bit 1 has 0.027. It also counted from the estimated arrival, which made every output look 0.060 (`mc_filt`) or 0.085 ns (the engine) too early.
+`mc_filt`'s `out_pix4_b` (40 pins) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires. Batch 38 (197b5aae) gives the same list: the same outputs short into memories, none new.
 
 ## The reset
 
@@ -259,7 +283,16 @@ Those two plans were stopped after 3 rounds of the router. **With 20 rounds (2 h
 
 0 violations after detailed routing. The reset had +0.872 before it got its registers. With every neighbouring track taken the thinnest would keep about +0.25 ns (the estimate below). What batch 38 changed elsewhere (strips, scaled prediction, the size from the header) adds no crossing to the thin ones.
 
-<!-- b38 route -->
+**All signals of batch 38 at once fit, but for 5 crowded cells of the router's grid** (670 on e73c0fad): global route, 20 rounds, 57 minutes, power grid and reserve as above, the 104 signals that are late on the lower layers first and alone on metal7 and 8 (0 over).
+
+| layer | used | over its tracks (router's total) |
+|---|---:|---:|
+| metal5 | 14.8 % | 3 |
+| metal6 | 12.3 % | 0 |
+| metal7 | 8.8 % | 13,564 |
+| metal8 | 2.6 % | 0 |
+
+The 5 cells are over by one wire each, 4 at intra prediction and 1 at the host. Metal7's total is another matter: the row store's data to U and V (320 wires) bunches on metal7 along the row store's upper edge, where metal5 in the same cells is mostly empty (no metal5 wire in 3,479 of the 5,159 cells with four or more metal7 wires). Counted over both layers there is room; the V half of the same wires is among the crossings routed in detail, without a violation. **This is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free. It says the plan has the room; a detailed route of the whole top has not been done.**
 
 **Where the DRAM ports stand is the integrator's choice.** About 2,100 wires go between the host and the edge of the die (all the AXI ports and the control port); every plan here has them on the right edge. What another edge costs, computed from the host's place in the plan of 197b5aae and the 0.043 to 0.051 ns/mm measured above; only the right edge was routed:
 
@@ -288,8 +321,8 @@ measured. Repeaters need metal5 and 6 free around them, to step aside from the p
 | memories mm2 | 1.925 |
 | used beside the memories | 18.3 % |
 | longest path from register to register, extracted | 2.698 ns = 371 MHz |
-| setup ns, late ends | -0.034, 1: from `rst`, assumed at 1.0 ns |
-| hold ns, early ends | -0.034, 44: outputs `rec_w` (24) and `tx_rec` (20) |
+| setup ns, late ends | +0.164, 0, with `rst` assumed at 0.4 ns |
+| hold ns, early ends | +0.016, 0; 44 outputs were early only against [the old arrival](#the-neighbours-clock) |
 | same logic | yes |
 
 Four of the ten marks are one via of the power grid (`via4_5_560_40`): a strap of metal5 covers 0.04 um of a memory's supply, and the via made for it breaks its own rules. The memory has to move, or the strap.
@@ -322,7 +355,7 @@ Routing was not repeated. `ipred` was placed before the rule that keeps pins off
 
 ## The chain
 
-`bin/chip_lay.sh <block> <synthesis directory> <output directory>`, stages `plan place cts grt drt final drc same mend wires pics late`, each from the database of the one before. Block settings are in
+`bin/chip_lay.sh <block> <synthesis directory> <output directory>`, stages `plan place cts grt drt final drc same mend wires pics late time`, each from the database of the one before. Block settings are in
 `synth/chip/lay/<block>.tcl`, anything can be overridden with `--set`. `--set 'grt_iter 0'` stops after the global router's first solution (one to three minutes), to compare arrangements.
 
 | stage | what | tool |

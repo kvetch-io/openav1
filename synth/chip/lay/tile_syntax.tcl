@@ -1,8 +1,12 @@
-# one tile engine, flat (blk_syntax and msac are dissolved in it), in the outline of docs/chip-floorplan.md (ts0 in synth/chip/floor/plan-s70.tsv: 2157.26 x 1523.2 um). Its 20 memories
+# one tile engine, flat (blk_syntax and msac are dissolved in it), in the outline of docs/chip-floorplan.md (ts0 in plan-s70.tsv, commit 4f100e2f: 2157.26 x 1523.2 um). Its 20 memories
 # fill 1.92 of 3.29 mm2. The large ones stand in a column at each edge, pins inward; the small ones in a second rank where a column is narrow, 60 um before it, and in two
 # rows in the middle, 40 um off the lower and upper edge: those stretches are the only ones for the 2,286 pins. ASSUMED: all of this arrangement
 set L(die) {2157.26 1523.2}; set L(pins) any
 set L(drop_buffers) 1
+# rst comes from a register that stands beside the engine (rtl/rst_ff.sv). ASSUMED: 0.4 ns after the clock's edge, buffers and wire to the pin included
+set L(in_max_of) {rst 0.4}
+# with the default margin of 0.03 the first layout ended at -0.034 ns of hold at 44 outputs once the wires were real
+set L(margin_hold) 0.06
 proc place_macros {} {
     global L out; lassign $L(die) W H; set r {{w} {expr {round($w / 0.19) * 0.19}}}
     set f [open $out/mems.tsv]; foreach l [split [read $f] "\n"] { set c [split $l "\t"]; if {[lindex $c 1] ni {"" - name}} { set n([lindex $c 3]) [lindex $c 1] } }; close $f
@@ -12,6 +16,7 @@ proc place_macros {} {
         set y 5.6
         foreach m $list {
             set key $n($m)
+            if {$m eq "mem4"} { set y [expr {$y + 1.4}] }          ;# else a strap of metal5 covers 0.02 um of its supply, and the via made there breaks its own rules
             set q [$at($key) getMaster]; set w [ord::dbu_to_microns [$q getWidth]]; set h [ord::dbu_to_microns [$q getHeight]]
             put [$at($key) getName] [expr {$side eq "left" ? 2.85 : [apply $r [expr {$W - 2.85 - $w}]]}] $y [expr {$side eq "left" ? "MY" : "R0"}]; incr done
             set edge($m) [list $w $y $h]; set y [expr {$y + $h + 2.8}]
