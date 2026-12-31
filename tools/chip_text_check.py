@@ -9,7 +9,7 @@ So PASS is no matter of sums or luck: it is the pairing itself. Exit 1 and one l
 import argparse, pathlib, re, subprocess, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from chip_modules import BODY, STORE, short
+from chip_modules import BODY, STORE, YOSYS, short
 
 TOK = re.compile(r'\{|\}|\[[-\d:]+\]|\d+\'s?[01xzm-]*|"(?:[^"\\]|\\.)*"|\$\S+|\\\S+|-?\d+')
 
@@ -205,7 +205,7 @@ def job(a):
 
 
 def main():
-    p = argparse.ArgumentParser(); p.add_argument('out'); p.add_argument('--store', default=STORE); p.add_argument('--jobs', type=int, default=4); p.add_argument('--yosys', default='yosys'); a = p.parse_args()
+    p = argparse.ArgumentParser(); p.add_argument('out'); p.add_argument('--store', default=STORE); p.add_argument('--jobs', type=int, default=4); p.add_argument('--yosys', default=YOSYS); a = p.parse_args()
     out = pathlib.Path(a.out).resolve(); outs = {}; mods = [l.split('\t') for l in (out / 'front/modules.tsv').read_text().splitlines()]; unit = {l.split('\t')[0]: l.split('\t')[1] for l in (out / 'units.tsv').read_text().splitlines()[1:]}
     with tempfile.TemporaryDirectory(dir=out) as t:
         seen = {}

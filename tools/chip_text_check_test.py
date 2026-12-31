@@ -26,7 +26,7 @@ PLANTS = [('two bits of an input swapped', BITS, BITS + ' if (i == n / 2 && x.fi
 
 
 def main():
-    p = argparse.ArgumentParser(); p.add_argument('out'); p.add_argument('--store', default=cm.STORE); p.add_argument('--yosys', default='yosys'); p.add_argument('--work'); a = p.parse_args()
+    p = argparse.ArgumentParser(); p.add_argument('out'); p.add_argument('--store', default=cm.STORE); p.add_argument('--yosys', default=cm.YOSYS); p.add_argument('--work'); a = p.parse_args()
     src = CC.read_text(); run = pathlib.Path(a.out).resolve(); bad = 0; cfg = [str(pathlib.Path(a.yosys).parent / 'yosys-config') if '/' in a.yosys else 'yosys-config']
     flags = subprocess.run(cfg + ['--cxxflags'], capture_output=True, text=True, check=True).stdout.split()
 

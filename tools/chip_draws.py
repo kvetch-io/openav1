@@ -76,7 +76,7 @@ def read(d): w = (d / 'draw.txt').read_text().split(); return float(w[1]), None 
 
 def main():
     p = argparse.ArgumentParser(); p.add_argument('what', choices=['draw', 'choose', 'missing']); p.add_argument('run'); p.add_argument('--orders', default='0-7'); p.add_argument('--only'); p.add_argument('--jobs', type=int, default=4); p.add_argument('--store', default=cm.STORE)
-    p.add_argument('--yosys', default='yosys'); p.add_argument('--near'); p.add_argument('--out'); p.add_argument('--table'); a = p.parse_args()
+    p.add_argument('--yosys', default=cm.YOSYS); p.add_argument('--near'); p.add_argument('--out'); p.add_argument('--table'); a = p.parse_args()
     run = pathlib.Path(a.run).resolve(); fl = cm.Flow(run, a.yosys, a.store); ks = orders_of(a.orders); dont = re.search(r'^dont_use (.*)$', (run / 'config.txt').read_text(), re.M)[1]
     texts = collections.OrderedDict(); files = {l.split('\t')[0]: l.split('\t')[2] for l in (run / 'front/modules.tsv').read_text().splitlines()}; names = collections.defaultdict(list); cells = {}
     for l in (run / 'units.tsv').read_text().splitlines()[1:]: c = l.split('\t'); base = cm.short(c[0]).split('$')[0]; texts.setdefault(c[2], (base, run / 'front' / files['\\' + c[0]])); names[c[2]].append(c[0]); cells[c[2]] = int(c[4])

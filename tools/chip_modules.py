@@ -19,6 +19,7 @@ import argparse, hashlib, os, pathlib, random, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 STORE = pathlib.Path.home() / 'chip/units'
+YOSYS = next((str(d / 'yosys') for d in (pathlib.Path.home() / 'toolchains/tc-chip/oss-cad-suite/bin', pathlib.Path(__file__).resolve().parent.parent / 'toolchain/oss-cad-suite/bin') if (d / 'yosys').exists()), 'yosys')      # the chip flow's (as bin/chip_synth.sh), not the one of env.sh
 sha = lambda b: hashlib.sha1(b if isinstance(b, bytes) else b.encode()).hexdigest()
 short = lambda n: n.lstrip('\\')
 CELL = re.compile(r'(?:^  attribute [^\n]*\n)*^  cell \S+ (\S+)\n(?:^    [^\n]*\n)*^  end\n', re.M); WIRE = re.compile(r'(?:^  attribute [^\n]*\n)*^  wire [^\n]*?(\S+)\n', re.M)
@@ -114,7 +115,7 @@ def front(fl, U, canon):
 
 def main():
     p = argparse.ArgumentParser(); p.add_argument('out'); p.add_argument('--canon', required=True); p.add_argument('--jobs', type=int, default=4); p.add_argument('--orders', default='none')
-    p.add_argument('--store', default=STORE); p.add_argument('--yosys', default='yosys'); a = p.parse_args()
+    p.add_argument('--store', default=STORE); p.add_argument('--yosys', default=YOSYS); a = p.parse_args()
     out = pathlib.Path(a.out).resolve(); fl = Flow(out, a.yosys, a.store); t0 = time.time(); mods = front(fl, out / 'front', a.canon)
     for k in fl.keep:
         if k not in {m[1] for m in mods}: sys.exit(f'chip_modules.py: the design has no module {k} (--keep-codes)')

@@ -28,6 +28,7 @@
 #               synth/chip/orders.tsv holds the best of several for each text (nangate45), and a text that is not in it gets order 0. --order N
 #               gives every module order N instead: another sample of the same logic (tools/chip_check.py)
 #   --jobs N    yosys processes at a time (default 4)
+#   --store D   the store of made modules (default ~/chip/units; an empty one: everything is synthesised anew)
 #   --synth-only  stop after yosys: netlist.v, no repair and no timing (--from repair goes on from there)
 #   --keep-codes 'MODULE.REGISTER ...'  state registers that keep the RTL's codes instead of yosys' one-hot ones (default:
 #               blk_syntax.ws_ph lf_filt.fmode_s, the two without a reset; '' for none). In every run synth/chip/chip_fsm.cc
@@ -87,11 +88,11 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-target=; lib=nangate45; clock=; minbits=1024; perpin=4; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; order=; jobs=4; synthonly=0; keepcodes='blk_syntax.ws_ph lf_filt.fmode_s'; td=1; tdopts=; keep=; gparams=()
+target=; lib=nangate45; clock=; minbits=1024; perpin=4; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; order=; jobs=4; store=$HOME/chip/units; synthonly=0; keepcodes='blk_syntax.ws_ph lf_filt.fmode_s'; td=1; tdopts=; keep=; gparams=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --min-bits-per-pin) perpin=$2; shift 2;; --out) out=$2; shift 2;;
-    --order) order=$2; shift 2;; --jobs) jobs=$2; shift 2;; --synth-only) synthonly=1; shift;; --keep-codes) keepcodes=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --no-clock-gates) gates=0; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
+    --order) order=$2; shift 2;; --jobs) jobs=$2; shift 2;; --store) store=$2; shift 2;; --synth-only) synthonly=1; shift;; --keep-codes) keepcodes=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --no-clock-gates) gates=0; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
   esac
@@ -294,9 +295,9 @@ if [ "$from" = synth ]; then
   echo "chip_synth $target ($top) on $lib at $clock ps -> $out"
   # qm_rom loads rtl/qm_rom.hex by the path ../../rtl/ (a simulation build directory's): run where that resolves
   mkdir -p "$out/run/d"; ln -sfn "$root/rtl" "$out/rtl"
-  python3 "$root/tools/chip_modules.py" "$out" --canon "$cplug" --jobs "$jobs" --yosys "$tc/yosys" --orders "${order:-$orders}"
+  python3 "$root/tools/chip_modules.py" "$out" --canon "$cplug" --store "$store" --jobs "$jobs" --yosys "$tc/yosys" --orders "${order:-$orders}"
   # the texts were written by a pass of our own: each must be the module that it was written from (tools/chip_text_check.py)
-  python3 "$root/tools/chip_text_check.py" "$out" --jobs "$jobs" --yosys "$tc/yosys" || { echo "chip_synth.sh: A MODULE IS NOT ITS TEXT: no figures from this netlist (K60-309)" >&2; exit 1; }
+  python3 "$root/tools/chip_text_check.py" "$out" --store "$store" --jobs "$jobs" --yosys "$tc/yosys" || { echo "chip_synth.sh: A MODULE IS NOT ITS TEXT: no figures from this netlist (K60-309)" >&2; exit 1; }
   rm "$out/front/raw.il"
   python3 "$root/tools/chip_mems_wide.py" "$out" "$perpin" | tee -a "$out/config.txt"
   # no arith_tree: the pinned yosys' makes wrong sums, and a right one brings nothing here (K60-288, docs/chip-memories.md)
