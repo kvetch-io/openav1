@@ -1,7 +1,7 @@
 """mkblk.py <census prefix> <gm.json> <out dir> frame...: block lists for warpmodel from mc_census.py's records and gm.py's parameters"""
 import sys, json, os
 import numpy as np
-sys.path.insert(0, os.path.expanduser("~/openav1-wt-warp/tb"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../tb"))
 import tile_model as tm
 W4 = np.array(tm.T.Num_4x4_Blocks_Wide) * 4; H4 = np.array(tm.T.Num_4x4_Blocks_High) * 4
 pre, gmf, out = sys.argv[1:4]

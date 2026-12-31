@@ -1,8 +1,8 @@
-"""sb_order.py: are superblocks started in raster order? Counts every step back in batch 30's nightly logs (K60-257, docs/column-chain.md)"""
-import re,glob,collections
+"""sb_order.py <log prefix>: are superblocks started in raster order? Counts every step back in a nightly's logs, <prefix>-<suite> (batch 30's: logs/nightly-next-a3b6b67) (K60-257, docs/column-chain.md)"""
+import re,sys,glob,collections
 R=collections.defaultdict(lambda:[0,0,0,0,0])
-for fn in glob.glob("/home/jonahss/openav1-wt-next/logs/nightly-next-a3b6b67-*"):
-    k=fn.split("a3b6b67-")[1]; g="dec_host" if k.startswith("dec_host") else "pairs" if "pairs" in k else "other dec_top"
+for fn in glob.glob(sys.argv[1]+"-*"):
+    k=fn[len(sys.argv[1])+1:]; g="dec_host" if k.startswith("dec_host") else "pairs" if "pairs" in k else "other dec_top"
     last=None; u=R[g]; got=False
     for l in open(fn,errors="replace"):
         m=re.search(r"sb_start \((\d+),(\d+)\)(?: hdr cols (\d+)\.\.(\d+))?",l)

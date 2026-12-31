@@ -26,7 +26,7 @@ from axi_mem import AxiMem
 import intra_model as im
 import av1_tables as T
 from port_trace import PortTrace
-from test_mc_filt import model_pred, warp_size, warp_strip, drive_warp, WARP_STATS, unscaled_phases
+from test_mc_filt import LIMITS, count_limits, model_pred, warp_size, warp_strip, drive_warp, WARP_STATS, unscaled_phases
 
 SIZES = [2, 4, 8, 16, 32, 64]
 OUT_PORTS = ["req_acc", "start", "start_slot", "done", "done_slot", "pend", "v_active", "err", "mc_pf", "rf_pf",
@@ -83,8 +83,7 @@ def make_unit(rng, pic, W, H, bd, warp_share, scaled_share):
         xs, ys = pick(), pick()
         if xs == 1024 and ys == 1024:
             ys = 1536
-        if xs > 1024 or ys > 1024:
-            w, h = min(w, 32), min(h, 32)
+        w, h = min(w, 32), min(h, 32)                      # recon_top's strips of a scaled reference; mc_filt stops at larger ones
     kind = rng.choice(["single", "single", "avg", "dist"])
     compound = kind != "single"
     r0 = 3 + (2 if bd == 12 else 0)
@@ -252,7 +251,7 @@ async def mc_lane_vs_model(dut):
     cocotb.start_soon(col.run())
     cocotb.start_soon(random_hold(dut, seed + 7, dut.w_we))
     tr = PortTrace(dut, OUT_PORTS) if os.environ.get("ML_TRACE") else None
-    stats = {"groups": 0, "strips": 0, "single": 0, "avg": 0, "dist": 0, "scaled": 0, "warp": 0, "samples": 0, "bd8": 0, "bd10": 0}
+    stats = {"groups": 0, "strips": 0, "single": 0, "avg": 0, "dist": 0, "scaled": 0, "warp": 0, "samples": 0, "bd8": 0, "bd10": 0, **dict.fromkeys(LIMITS, 0)}
     issued = 0
     for g in range(groups):
         bd = rng.choice([8, 10, 10])
@@ -279,7 +278,7 @@ async def mc_lane_vs_model(dut):
                     assert waited < 100000, f"strip never accepted: {s['label']}"
                 dut.req_valid.value = 0
                 issued += 1
-                stats["samples"] += len(s["exp"])
+                stats["samples"] += len(s["exp"]); count_limits(stats, s["w"], s["h"], s["xs"], s["ys"])
                 assert not col.failures, col.failures[0]
             stats[kind] += 1; stats["scaled"] += scaled; stats["warp"] += warp
         # the picture in memory changes with the next group: wait for this one's strips

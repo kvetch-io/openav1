@@ -119,7 +119,7 @@ async def mc_rows(dut):
 
     cases = [(ys, yf) for ys in STEPS for yf in (0, 1023, None)] * int(os.environ.get("MR_ITERS", "1"))
     rng.shuffle(cases)
-    runs, st = 0, dict(scaled=0, across_only=0, unscaled=0, trimmed=0, warp=0, parked=0)
+    runs, st = 0, dict(scaled=0, across_only=0, unscaled=0, trimmed=0, warp=0, parked=0, **dict.fromkeys(MF.LIMITS, 0))
 
     async def play(lists, w, h, bd, kind):
         nonlocal runs
@@ -140,8 +140,8 @@ async def mc_rows(dut):
         for k, ((xs, ys, xf, yf, trim), (ref, x0, y0, ix, iy)) in enumerate(zip(lists, plan)):
             mode, last = (kind, True) if k == len(lists) - 1 else (1, False)
             scaled = (xs, ys) != (1024, 1024)
-            watch.want.append((V_RUNS, (w + 3) // 4 * pass_clocks(yf, ys, h)) if ys != 1024 else (V_RUN4, quad_clocks(w, h, trim)))
-            st["scaled"] += scaled; st["across_only"] += scaled and ys == 1024; st["unscaled"] += not scaled; st["trimmed"] += bool(trim & 2); st["parked"] += k == 1
+            watch.want.append((V_RUNS, (w + 15) // 16 * pass_clocks(yf, ys, h)) if ys != 1024 else (V_RUN4, quad_clocks(w, h, trim)))
+            st["scaled"] += scaled; st["across_only"] += scaled and ys == 1024; st["unscaled"] += not scaled; st["trimmed"] += bool(trim & 2); st["parked"] += k == 1; MF.count_limits(st, w, h, xs, ys)
             await MF.write_patch_buf(dut, runs & 1, k, ref, 80, 80, x0, y0, w, h, xs, ys, trim)
             col.pending.append(dict(tag=runs & 3, label=f"run {runs}: list {k} kind {kind} {w}x{h} bd {bd} steps ({xs},{ys}) frac ({xf},{yf}) interp ({ix},{iy}) trim {trim}",
                                     w=w, h=h, mode=mode, exp=exp if last else None))
@@ -170,6 +170,8 @@ async def mc_rows(dut):
         holding[0] = n % 3 != 0
         bd = rng.choice([8, 10])
         for w, h in ((2, 2), (rng.choice([4, 8, 16]), rng.choice([2, 4, 8, 16, 32])), (32, 32)):
+            if holding[0] and w == 32 == h:              # 224 of the FIFO's entries: it fills while the scaled run after it is in the vertical pass
+                await play([unscaled(56)], 64, 56, bd, 0)
             xs = rng.choice([1024 + 128, 1536, 2048, 2048 - 1, 512]) if ys == 1024 else rng.choice([1024, *STEPS])
             first = (xs, ys, rng.choice([0, 1023, rng.randint(0, 1023)]), rng.randint(0, 1023) if yf is None else yf, 0)
             kind = rng.choice([0, 0, 2, 3, 4])

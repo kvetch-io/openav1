@@ -8,6 +8,7 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 | script | what it does |
 |---|---|
 | `batch.sh status \| add <ref>... \| nightly [CHG-n,..] \| stop-nightly "<why>" \| images <tag> [CHG-n,..] [--card u200\|u250] [--tpe 1\|2] [--mhz N] \| land` | the batch workflow on the integration branch `next` (below): put changes on next, one nightly and one image for the batch, main moves when the nightly passed |
+| `round.sh launch <n> <CHG-n> [<ref>] \| chip <n> \| card <n>` | the full round of batch `n`, each check in its own worktree `~/openav1-wt-b<n>{n,i,g,c}`: nightly, card image, gate and chip synthesis at once, then the lockstep and power-up checks and the card run (usual clips, super-resolution, resets in the middle of a frame, coverage, UVG, Argon). Logs in `~/runs/b<n>/` |
 | `nightly_run.sh <worktree> <tag> [VAR=value ...]` | one run of `tools/nightly.sh` with its ticket (every nightly goes through this); it compiles the whole decoder once first (`tools/compile_check.sh`) and starts no suite if that fails |
 | `nightly_main.sh` | the cron nightly on `origin/main`, through `ramq` (kind `sim`, 24 to 8 simulators wide; it waits when there is no room for 8) |
 | `gate.sh` | the gate rung: the whole decoder's netlist under Verilator against eight recorded shards; its result, an abort too, is a line in `~/logs/gate-runs.log`, which the Pi's watcher reads |

@@ -1,7 +1,7 @@
 """fit.py <stream> [last]: of the warped blocks of a stream (local: fitted matrix; global: the frame's), luma: which share of the samples lies in strips
 of up to 64x64 whose reference region fits the 72 x 72 patch, and which share of horizontal neighbours (8x8 pairs) read the same reference rows"""
 import sys, os, types, collections
-sys.path.insert(0, os.path.expanduser("~/openav1-wt-warp/tb"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../tb"))
 import tile_model as tm, seq_model as sm, obu_parser as op, recon_model as rm
 ST = {}
 class D(tm.TileDecoder):
@@ -36,7 +36,7 @@ for fi, tl in enumerate(d.frames):
             if b["motion_mode"] == tm.LOCALWARP:
                 n, cl = ST[(b["r"], b["c"])]
                 o = types.SimpleNamespace(MiSize=b["size"], MiRow=b["r"], MiCol=b["c"], Mv=[list(b["mvs"][0])], NumSamples=n, CandList=cl)
-                o.resolve_divisor = rm.FrameRecon.resolve_divisor; o.setup_shear = lambda wp: rm.FrameRecon.setup_shear(o, wp)
+                o.resolve_divisor = rm.FrameRecon.resolve_divisor; o.setup_shear = lambda wp: rm.FrameRecon.setup_shear(o, wp); o.warp_from_sums = lambda *x: rm.FrameRecon.warp_from_sums(o, *x)
                 rm.FrameRecon.warp_estimation(o)
                 if o.LocalValid and rm.FrameRecon.setup_shear(o, o.LocalWarpParams)[0]: account("local", o.LocalWarpParams, b["c"] * 4, b["r"] * 4, w, hh)
             elif b["ymode"] in (tm.GLOBALMV, tm.GLOBAL_GLOBALMV) and not h.force_integer_mv and min(w, hh) >= 8:

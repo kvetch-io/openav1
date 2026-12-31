@@ -4,7 +4,7 @@ compound blend of predict_inter (7.11.3.1 AVERAGE / DISTANCE).
 Random reference pictures, unit positions that cross every picture edge (the testbench does ref_fetch's job: it
 writes the clamped patch), all interpolation filters and phases, unit sizes 2 .. 64 (chroma of a 4xN luma block
 predicts 2-wide units), 8 / 10-bit, single predictions and compound AVERAGE / DISTANCE blends with every
-Quant_Dist weight pair; scaled references (steps 64 .. 2048, units <= 32 x 32 when downscaling) on a share
+Quant_Dist weight pair; scaled references (steps 64 .. 2048, units <= 32 x 32) on a share
 MC_SCALED (default 0.4) of the units. Env: MC_ITERS (default 200), MC_SEED.
 
 HW8=2 (the build parameter, tb/runner.py): the patch port takes up to eight words a cycle; the writers here then
@@ -29,6 +29,16 @@ SIZES = [2, 4, 8, 16, 32, 64]
 NWC = 8 if os.environ.get("HW8", "0") == "2" else 4        # patch words a cycle (mc_filt HW8)
 OUT_PORTS = ["busy", "h_ready", "done", "done_tag", "v_active", "perf_flags", "h_chase", "h_seq", "h_buf_busy",
              "out_valid", "out_tag", "out_x", "out_y", "out_pix4", "out_mask", "out_pair", "out_valid_b", "out_pix4_b", "out_wide", "out_n", "out_pix16"]
+
+
+LIMITS = ("s32x32", "w32_step64", "w32_step2048", "h32_step64", "h32_step2048")
+
+
+def count_limits(stats, w, h, xs, ys):
+    """Scaled runs at mc_filt's limits: 32 x 32, and 32 across or down with the smallest or the largest step in that direction."""
+    if (xs, ys) != (1024, 1024):
+        for k, hit in zip(LIMITS, (w == h == 32, w == 32 and xs == 64, w == 32 and xs == 2048, h == 32 and ys == 64, h == 32 and ys == 2048)):
+            stats[k] += hit
 
 
 def port_trace(dut):
@@ -330,7 +340,7 @@ async def mc_filt_vs_model(dut):
     await RisingEdge(dut.clk)
     dut.v_hold.value = 0; dut.out_wait.value = 0
     cocotb.start_soon(watch(dut))
-    stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0, "clamped": 0}
+    stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0, "clamped": 0, **dict.fromkeys(LIMITS, 0)}
     tr = port_trace(dut)
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
@@ -345,14 +355,13 @@ async def mc_filt_vs_model(dut):
         use_warp = rng.random() < warp_share
         if use_warp:
             w, h = warp_size(rng)
-        # scaled references (7.11.3.3): steps 64 .. 2048 per axis (1/16x .. 2x), units <= 32 x 32 when a step > 1024
+        # scaled references (7.11.3.3): steps 64 .. 2048 per axis (1/16x .. 2x), units <= 32 x 32
         if not use_warp and rng.random() < scaled_share:
             pick = lambda: rng.choice([1024, rng.randint(64, 2048), rng.randint(512, 2048), 2048, 64])  # noqa: E731
             xs, ys = pick(), pick()
             if xs == 1024 and ys == 1024:
                 ys = 1536
-            if xs > 1024 or ys > 1024:
-                w, h = min(w, 32), min(h, 32)
+            w, h = min(w, 32), min(h, 32)                      # recon_top's strips of a scaled reference; mc_filt stops at larger ones
         else:
             xs, ys = 1024, 1024
         kind = rng.choice(["single", "single", "avg", "dist", "pair"])
@@ -420,6 +429,7 @@ async def mc_filt_vs_model(dut):
                                                 f"row {got[i][:8]} vs {exp[i][:8]}")
         stats[kind] += 1
         stats["scaled"] += (xs, ys) != (1024, 1024)
+        count_limits(stats, w, h, xs, ys)
         stats["warp"] += use_warp
         stats["samples"] += w * h
     dut._log.info(f"OK: {stats}; runs by trim (none, x, y, both) {TRIM_RUNS}{trace_line(tr)}")
@@ -577,7 +587,7 @@ async def mc_filt_overlap(dut):
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
     runs = 0
-    stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0}
+    stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0, **dict.fromkeys(LIMITS, 0)}
     for it in range(iters):
         bd = rng.choice([8, 10, 10])
         mx = (1 << bd) - 1
@@ -590,8 +600,7 @@ async def mc_filt_overlap(dut):
             xs, ys = pick(), pick()
             if xs == 1024 and ys == 1024:
                 ys = 1536
-            if xs > 1024 or ys > 1024:
-                w, h = min(w, 32), min(h, 32)
+            w, h = min(w, 32), min(h, 32)                      # recon_top's strips of a scaled reference; mc_filt stops at larger ones
         else:
             xs, ys = 1024, 1024
         kind = rng.choice(["single", "single", "avg", "dist", "pair"])
@@ -664,6 +673,7 @@ async def mc_filt_overlap(dut):
             assert not col.failures, col.failures[0]
         stats[kind] += 1
         stats["scaled"] += (xs, ys) != (1024, 1024)
+        count_limits(stats, w, h, xs, ys)
         stats["warp"] += use_warp
         stats["samples"] += w * h
     waited = 0
@@ -696,12 +706,12 @@ async def scaled_run_stalls(dut):
     scaled_clocks, open_up = [0], [False]
 
     async def hold():
-        """Words leave slower than the running pass makes them: a few clocks at a time, until the scaled run has been held up long enough."""
+        """No word leaves before the scaled run is in the vertical pass (the run before it fills 224 of the FIFO's entries), then a few clocks at a time, until it has been held up long enough."""
         V_RUNS = 2
         while True:
             running = int(dut.vst.value) == V_RUNS; scaled_clocks[0] += running
-            shut = not open_up[0] and scaled_clocks[0] < 1500
-            for on, n in ((1, rng.randint(9, 30) if running else rng.randint(1, 12)), (0, rng.randint(1, 5))) if shut else ((0, 1),):
+            shut = not open_up[0] and scaled_clocks[0] < 1500 and (running or not scaled_clocks[0])
+            for on, n in ((1, rng.randint(9, 30)), (0, rng.randint(1, 5) if running else 0)) if shut else ((0, 1),):
                 dut.v_hold.value = on
                 for _ in range(n):
                     await RisingEdge(dut.clk); scaled_clocks[0] += int(dut.vst.value) == V_RUNS
@@ -710,7 +720,7 @@ async def scaled_run_stalls(dut):
     runs, long_ones = 0, 0
     for it in range(4):
         scaled_clocks[0] = 0
-        for w, h, xs, ys in ((64, 64, 1024, 1024), (32, 32, rng.randint(512, 2048), rng.randint(512, 2047))):
+        for w, h, xs, ys in ((64, 56, 1024, 1024), (32, 32, rng.randint(512, 2048), rng.randint(512, 2047))):
             ref = reference(rng, 80, 80, 1023); fx, fy = unscaled_phases(rng) if xs == 1024 else (rng.randint(0, 1023), rng.randint(0, 1023))
             ix, iy, pb = rng.randint(0, 3), rng.randint(0, 2), runs & 1
             pred = model_pred(ref, 80, 80, 3, 3, fx, fy, xs, ys, w, h, ix, iy, 10, False)
@@ -725,7 +735,7 @@ async def scaled_run_stalls(dut):
             assert waited < 60000, "a run never finished"
         await Timer(1, "ns")
         assert not col.failures, col.failures[0]
-        long_ones += scaled_clocks[0] > 1200                    # by itself it takes 8 groups of at most 7 + 64 clocks
+        long_ones += scaled_clocks[0] > 300                     # by itself it takes 2 quads of at most 7 + 64 clocks
     assert long_ones >= 3, f"only {long_ones} of 4 scaled runs were held up"
     dut._log.info(f"OK: {runs} runs, {long_ones} scaled ones held up by a full output FIFO")
 

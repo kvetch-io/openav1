@@ -38,7 +38,7 @@ SHORT = {
     "tx64": [f"transform {p} {s}" for p in ("Y", "UV") for s in ("64x64", "32x64", "64x32", "16x64", "64x16")],
     "qmatrix": ["transform blocks with a quantiser matrix"], "lossless": ["frames: lossless"], "delta_q": ["frames: delta q"], "delta_lf": ["frames: delta lf"],
     "segment": ["blocks in a segment above 0"], "seg_temporal": ["frames: segmentation temporal update"],
-    "superres": ["frames: super-resolution"], "scaled": ["inter: scaled reference"], "deblock": ["deblocking frames, Y"], "cdef": ["CDEF 64x64 units filtered"],
+    "superres": ["frames: super-resolution"], "scaled": ["inter: scaled reference"], "scaled128": ["inter: scaled reference, 128x128"], "scaled128c": ["inter: scaled reference, 128x128 compound"], "deblock": ["deblocking frames, Y"], "cdef": ["CDEF 64x64 units filtered"],
     "cdef_skip": ["CDEF 64x64 units skipped"], "wiener": [f"restoration units, {p}: Wiener" for p in "YUV"], "sgr": [f"restoration units, {p}: self-guided" for p in "YUV"],
     "restored": [f"restoration units, {p}: {t}" for p in "YUV" for t in ("Wiener", "self-guided")], "lr_rows17": ["restoration frames above 16 rows of 64 lines"],
     "compound": ["inter: compound"], "average": ["compound: average"], "distance": ["compound: distance"], "wedge": ["inter: wedge"],
@@ -147,6 +147,8 @@ def block(n, s, h, b):
         n[f"inter: {k}"] += 1
     refs = [r for r in b["ref"] if r > 0]
     n["inter: local warp"] += b["ls"] is not None; n["inter: skip mode"] += bool(b["skip_mode"]); n["inter: scaled reference"] += any(scaled(h, r) for r in refs)
+    if w4 == h4 == 32 and any(scaled(h, r) for r in refs):
+        n["inter: scaled reference, 128x128"] += 1; n["inter: scaled reference, 128x128 compound"] += len(refs) > 1
     # predicted through the warp filter unless its shear is out of range (setup_shear), which is not looked at here
     n["inter: global motion block"] += bool(b["ls"] is None and min(w4, h4) >= 2 and not h.force_integer_mv and b["ymode"] in (tm.GLOBALMV, tm.GLOBAL_GLOBALMV)
                                             and any(h.GmType[r] > tm.TRANSLATION and not scaled(h, r) for r in refs))
