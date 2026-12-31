@@ -75,8 +75,8 @@ simulate the decoder wrongly without an error, and `tb/runner.py` refuses them.
 the picture, the simulated clocks, and whether the two are the same. The log and both pictures land in `build/demo/`.
 Without an argument it takes a larger photograph (640 x 360).
 
-Be patient. On a Raspberry Pi 5 that was busy with other work, the build took about 5 minutes and the simulation 35
-(197,568 clocks, 320 x 180, 8 bits, identical to dav1d's picture). The larger photograph has four times the samples.
+On a fresh Ubuntu 24.04 with four cores of a workstation, `bootstrap.sh` took a bit over 4 minutes, the block test 7 seconds and the picture 3 minutes
+(320 x 180, 8 bits). A small computer needs much longer. The larger photograph has four times the samples.
 
 Smaller tests, one block each, against the Python model:
 
