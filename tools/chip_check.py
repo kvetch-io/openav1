@@ -32,7 +32,7 @@ Why the mean of eight orders, and 4 % (K60-310, 2026-12-31):
         the best of eight    3.8 %    91.4 %   96.2 %   98.2 %
         median of eight      2.8 %    87.1 %   96.7 %   99.3 %
         mean of eight        1.0 %    92.2 %   98.8 %   99.7 %
-    The best hangs on one lucky draw: itx_unr has 1.704 ns in order 6 and nothing below 1.9 in the other fifteen that were tried.
+    The best hangs on one lucky draw: itx_unr has 1.704 ns in order 0 and nothing below 1.98 in the other fifteen that were tried.
   - So the best of the eight is shown (the decoder gets a chosen order: synth/chip/orders.tsv), but the verdict is on the mean.
   - What it does not see: a loss below 4 % (several in a row add up: compare with main, not with the last batch), and
     paths that cross the block's ports (msac: 1.73 ns alone, 2.24 in the decoder of 17b163d).
