@@ -759,7 +759,6 @@ async def decode_streams(dut, reset=True):
         slot_mem = {}                                        # slot -> (gen, [(base, stride) per plane]) of the model picture loaded at the slot's own address
         rc = os.environ.get("TS_REF_CHECK", "")             # 1: every stream, or the names of those to check
         ref_pics = {} if rc == "1" or name in rc.split(",") else None   # decoded frame -> its picture, against dav1d's at the stream's end
-        assert ref_pics is None or not frames_sel, "TS_REF_CHECK compares whole streams: no TS_FRAMES"
         hdr_iter = iter(d.frame_headers)
         for fi, tile_idx in enumerate(d.frames):
             if frames_sel and fi > max(frames_sel):          # nothing after the last selected frame is compared: stop (as test_dec_inter)
@@ -1075,8 +1074,8 @@ async def decode_streams(dut, reset=True):
             # model predicted from a super-res picture upscaled twice and the RTL, which was right, failed (BUG-72, test8776)
             planes_ref = planes
             if ref_pics is not None:
-                assert not model_only, f"{tag}: TS_REF_CHECK, and this frame never ran on the RTL"
-                ref_pics[fi] = ref_check.packed(th0, planes)      # the RTL's picture was found identical to it above
+                assert not model_only or frames_sel and fi not in frames_sel, f"{tag}: TS_REF_CHECK, and this frame never ran on the RTL"
+                if not model_only: ref_pics[fi] = ref_check.packed(th0, planes)      # the RTL's picture was found identical to it above
             entry = store_entry(th0, ph, planes_ref, None if os.environ.get("TS_REFS_FROM_MODEL") == "1" else layout, fi)
             if not model_only:
                 # the slot's areas for later frames (7.20): the map is this frame's unless it kept the previous one verbatim;
@@ -1128,7 +1127,11 @@ async def decode_streams(dut, reset=True):
             dut._log.info(f"{name}: block copies on the RTL {ibc}, needed {needs[name]}")
             missing = [m for m in needs[name] if not ibc[m]]
             assert not missing, f"TS_NEED_IBC: {name} brought no block copy of the kind {missing}: {ibc}"
-        if ref_pics is not None:
+        if ref_pics is not None and frames_sel:                  # the frames the RTL ran, each at its place among dav1d's pictures
+            own = [h for h in d.frame_headers if not h.show_existing_frame]
+            what = ref_check.check_some(path, d.shown_frames(), ref_pics, {i: ref_check.size(h) for i, h in enumerate(own)}); stats["ref_frames"] = stats.get("ref_frames", 0) + len(what)
+            dut._log.info(f"{name}: frames {what} of the RTL identical to dav1d's pictures")
+        elif ref_pics is not None:
             what = ref_check.check(path, d.shown_frames(), ref_pics); stats["ref_streams"] = stats.get("ref_streams", 0) + 1
             dut._log.info(f"{name}: {len(d.shown_frames())} pictures identical to {what}")
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
