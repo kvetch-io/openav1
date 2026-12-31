@@ -75,6 +75,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [chip-state-codes.md](chip-state-codes.md) | state registers that synthesis makes one-hot: which, their reset, the two that keep the RTL's codes, what stays an assumption | batches 36 and 37, flow since ac61852 |
 | [chip-wires.md](chip-wires.md) | CDF rows and block records over fewer wires | current |
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
+| [chip-test.md](chip-test.md) | how each made chip is checked: scan, self-test of the memories, what it costs, what the block layouts need (K60-305) | trial on finished blocks; costs at 55fb240b |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |
 | [chip-layout.md](chip-layout.md) | single blocks placed | record of 9a5a3ff; the only layout figures there are |
 | [chip-layout-itx.md](chip-layout-itx.md) | blocks laid out to finished metal at 330 MHz: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax` (K60-297) | figures with extracted wires, what is assumed, what it asks of floorplan and RTL |

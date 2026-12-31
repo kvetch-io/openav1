@@ -1,0 +1,250 @@
+# How each made chip is checked (K60-305)
+
+A chip can have the right design and still be broken: a wire open, a cell stuck. This page is about finding that at the factory, for every single chip. Nothing of it is built into the decoder.
+It has a survey of open tools, a trial on finished blocks, the memories on paper, the clock gates, and what has to be decided when.
+
+Nangate45, typical corner, 3.03 ns (330 MHz). A trial: Nangate45 is not a process anybody makes chips in. Sizes in NAND2 are areas divided by 0.798 um2.
+
+## What has to be decided, and when
+
+**Before the RTL freeze: nothing in the decoder's RTL.** The test logic goes into the netlist after synthesis, and the memories' self-test stands around the memories.
+
+- *Self-test of the memories is for the factory only* (decided 2026-12-30): no register in `dec_host`, no test at power-on.
+- *Does the tightest block still meet 330 MHz with scan?* `itx2d`: yes, +0.119 ns with scan, +0.109 without (below).
+
+**After the freeze:** exchange of the flip-flops, exchange of the clock gates, chains by place, multiplexers and engines at the memories, spare rows, patterns.
+
+**What it costs, plainly.** The published size has no test logic. Scan alone adds about a tenth:
+
+| version | logic, M NAND2 | flip-flops | clock gates | scan adds, M NAND2 | |
+|---|---:|---:|---:|---:|---:|
+| **to be frozen, most likely:** 55fb240b, repeatable flow | 5.125 | 264,921 | 8,729 | **0.536** | **10.5 %** |
+| batches 38 and 39, eb990c1c | 5.136 | 265,999 | 8,797 | 0.538 | 10.5 % |
+| batch 37, df569ef | 5.417 | 280,881 | 9,409 | 0.568 | 10.5 % |
+
+*Calculated* from the netlists' cell counts (`stat.json`) and the library's areas: a flip-flop goes from 4.522 to 6.118 um2, a clock gate gets 0.532 um2 more. *Measured* on two blocks laid out anew: +6.9 and +7.1 % of their cells; both have fewer flip-flops for their size than the decoder.
+The self-test of the memories comes on top: about 0.36 M NAND2, 7 % (estimated, with the size of the engines assumed, below). Together about 0.9 M, 17 %.
+
+## What the layouts need
+
+For the blocks that are laid out once more (the flat tile engine, `itx2d`, `ipred`, `sr_stream`), from the netlists of 55fb240b. All of it happens in the netlist; no RTL changes.
+
+**1. When the flip-flops become scan cells: before the layout, on the block's `netlist_rt.v`.** That is after synthesis and its repair, before the layout's placement and repair. The layout then repairs, sizes and builds its clock tree with the scan cells' own delays, loads and areas in it.
+Exchanged only afterwards, in the finished layout, `itx2d` fell from 0.109 to 0.039 ns; laid out with them it has 0.119.
+The clock gates are exchanged in the same step.
+
+**2. Who orders the chains: the placement, in two passes.**
+
+1. `chip_scan.py insert <netlist_rt.v> scan0.v <block> --chains N`: chains in the order of the file.
+2. `chip_lay.sh ... --netlist scan0.v --stages plan,place` in a directory of its own, only for the places.
+3. Places of the flip-flops read from `place.odb`, then `chip_scan.py order places.txt order.txt --chains N`: one short tour, cut into N equal chains.
+4. `chip_scan.py insert <netlist_rt.v> scan1.v <block> --order order.txt`. **This is the netlist that is laid out**, all stages from `plan`.
+
+It costs one more placement (`itx2d`: 25 to 35 minutes) and shortens the chain from 215.7 to 97.7 mm there. OpenROAD can reorder inside one run (`scan_opt`); that was not tried in our flow, and the proof below would need the new order.
+
+**3. Pins and number of chains.** One chain for about 1,000 flip-flops, a power of two:
+
+| block | flip-flops | clock gates | chains | longest | new pins |
+|---|---:|---:|---:|---:|---:|
+| tile engine, flat | 17,731 | 606 | 16 | 1,109 | 33 |
+| `itx2d` | 16,181 | 504 | 16 | 1,012 | 33 |
+| `ipred` | 9,171 | 660 | 8 | 1,147 | 17 |
+| `sr_stream` | 2,012 | 77 | 2 | 1,006 | 5 |
+
+(Flip-flops of the block runs of 2026-12-30; those of 55fb240b may differ by a few.) The pins are `scan_en`, `scan_in[N-1:0]`, `scan_out[N-1:0]`. No clock and no reset of their own: the chain shifts on `clk`. They go where the block's other pins go.
+`lay.tcl` leaves the paths from and to `scan_*` ports out of the timing, and times the chain from flip-flop to flip-flop, hold included.
+The whole decoder comes to about 260 chains of this length. How many reach the outside is the top's choice: it joins blocks' chains end to end, 32 of about 8,300 for example. **Between two blocks the top needs a latch in the chain** (`DLL_X1`), because their clocks do not arrive together.
+
+**4. Partial scan: no.** It would change only the `--skip` of steps 1 and 4 and shorten the chains; pins stay. The figures are [below](#leaving-registers-out-of-the-chain): on `msac` it saves 1.5 to 4.5 % of the cells, and the more is left out, the longer the search for patterns, up to a thousand times.
+
+**5. What shows that the function is unchanged with scan off.** `scan_en` and `scan_in` are 0 in all of them.
+
+| step | check | state |
+|---|---|---|
+| netlist with scan against the one before | `chip_scan_same.py`: every register, gate, memory pin and port, by solver | works: `msac`, `sr_stream`, `itx2d` (3 min 40 s) |
+| finished layout against the netlist with scan | `net_same.py`, stage `same` of every layout | works: `msac`, `itx2d` |
+| the block with scan, in the decoder, on real streams | lockstep: `chip_lockstep.py` with this one block's netlist in place of its words | **not built yet.** Today the lockstep runs the netlist from before mapping (`words.il`) |
+| the chain itself | all patterns shifted through the finished netlist, `scan_atpg.py --replay` | works for blocks without memories: `msac` |
+
+The first two are proofs, for all inputs. The lockstep is a second, independent look, and need not hold up a layout.
+
+**6. Open, and it decides whether "once" is true: the self-test of the memories.** Its multiplexers stand at the memories' pins, inside these four blocks, and so do its registers. Scan alone does not contain them; adding them later means laying out all four again.
+
+| block | memories | input pins | output bits | multiplexers and comparison, NAND2 (calculated) |
+|---|---:|---:|---:|---:|
+| tile engine | 19 and a ROM | 3,630 | 1,630 | 13,400 |
+| `itx2d` | 48 | 4,656 | 2,048 | 17,000 |
+| `ipred` | 4 | 684 | 320 | 2,600 |
+| `sr_stream` | 7 | 1,097 | 489 | 4,000 |
+
+With an engine in each block the pins would be few: start, done, failed. What is missing is the generator that puts it round the memories of a finished netlist, and a proof like the one above. Neither exists.
+**Proposed: build that first, then lay out once.** Otherwise scan goes in now and a second layout is accepted.
+
+## Tools there are
+
+Read on 2026-12-30, from their repositories. "Tried" means run here.
+
+| tool | licence, state | what it does | with Nangate45 and a netlist of ours |
+|---|---|---|---|
+| OpenROAD `dft` | BSD-3, active | exchanges flip-flops, plans and orders chains by place | **tried:** exchanges nothing, because the library file has no `test_cell` groups. With them added to a copy: all 932 flip-flops of `msac` in 5 chains. Leaves clock gates as they are. No patterns |
+| Fault (AUCOHL) | Apache-2.0, 0.10.0 of 2026-12-15, active | chain, patterns, share of faults found, JTAG | has a Nangate set-up; not tried. The Atalanta and PODEM it can call are not free for commercial use |
+| Quaigh | Apache-2.0 / MIT, last change 2026-02 | patterns for logic in BLIF or Bench form | knows no standard cells; not tried |
+| mbist_ctrl | Apache-2.0, last change 2022 | self-test of memories, spare rows | not tried |
+| autoMBIST | licence not checked | self-test (March C-) for OpenRAM memories | not tried |
+
+No open tool covers all of it for our netlist, so four small ones of our own did the trial. They are for finding out, not for a tape-out: one flat module, stuck-at faults only.
+
+| | |
+|---|---|
+| `tools/chip_scan.py` | `order`: chains by place. `insert`: flip-flops and clock gates exchanged, chains connected. `--skip` leaves registers out |
+| `tools/chip_scan_same.py` | proves that the netlist with chains does what the one before did while `scan_en` is low |
+| `tools/scan_atpg.py`, `.cpp` | patterns, and the share of stuck-at faults they find; what no pattern finds is proven so by a solver or counted as given up. `--replay` shifts the patterns through the real chain |
+
+## Trial on `msac`
+
+932 flip-flops and 30 clock gates, 4 chains of 233, laid out from plan to finished metal with the settings of the layout without scan. Netlist of 2026-12-30; pins timed against the estimated clock arrival, like the layout it is compared with.
+
+| | without | with scan |
+|---|---:|---:|
+| cells um2 | 23,649 | 25,286 (+6.9 %) |
+| setup slack ns | 0.573 | 0.490 |
+| between registers ns | 1.053 | 0.978 |
+| hold slack ns | 0.067 | 0.058 |
+
+- Chain by place: 4.64 mm of straight wire, 8.17 mm in the order of the file.
+- **Normal operation is the same**, proven for all 962 flip-flops and gates and 23 ports with `scan_en` low. A changed gate, D and SI exchanged, two outputs exchanged and a free `scan_en` are each refused.
+- One mark of the second rule checker is left, METAL1.5, and no layout can remove it: Nangate's own `SDFF_X1` has it when checked alone. Of the library's 135 cells two have such marks (`synth/chip/lay/library_marks.tsv`); any other mark still counts.
+
+**Faults found** (stuck-at, on the finished netlist): 
+
+| | |
+|---|---:|
+| faults on the logic | 110,568 |
+| found | 107,994 = **97.67 %** |
+| no pattern can find them, proven | 2,574 |
+| given up | 0 |
+| patterns | 917 |
+
+So everything that can be found is found. The rest sits in logic whose value never matters, for instance an input that another one always overrules. 6,886 more faults, on the clock, `scan_en` and the chain, are counted apart.
+
+How the figure was checked:
+
+- *Replay.* All 917 patterns shifted through the real chain of the finished netlist, in Verilator: 1,104,115 bits compared, none differ.
+- *Planted.* 60 faults called "found": 60 show. 60 on the chain: 60 show. 4 called "untestable": none shows.
+- *Second opinion on "untestable".* Another solver (z3) agrees on all 40 formulas given to it. The netlist proof (`chip_scan_same.py`) agrees on 7 "untestable" (the faulty netlist does the same) and 4 "found" (it does not).
+
+## Is there room on the tight blocks
+
+First only the cells exchanged in finished layouts, wires as they were, slack between registers:
+
+| block | before ns | after ns |
+|---|---:|---:|
+| **`itx2d`** | 0.109 | **0.039** |
+| `ipred` | 0.392 | 0.372 |
+| `cdef_dir` | 0.622 | 0.602 |
+| `blk_syntax` | 0.706 | 0.686 |
+| `msac` | 1.053 | 1.009 |
+| `sr_stream` | 1.341 | 1.319 |
+| `mf_project` | 1.519 | 1.500 |
+
+Hold stays met in all; the least is `itx2d`, 0.033 to 0.017 ns.
+
+**`itx2d` laid out anew with scan.** Scan is the only difference: plan, placement and clock tree of the layout without it were repeated first and came out identical (cells, slacks, the places of all pins). 16,181 flip-flops, 504 clock gates, 16 chains, 97.7 mm of chain by place against 215.7 mm in file order.
+
+| | without | with scan |
+|---|---:|---:|
+| cells um2 | 395,535 | 423,654 (+7.1 %) |
+| setup slack ns | +0.109 | +0.119 |
+| hold slack ns | +0.033 | +0.017 |
+| wire m | 8.06 | 8.28 |
+| KLayout marks of the layout | 0 | 0, after two rounds of `mend` |
+| marks inside the library's `SDFF_X1` | none used | 1 kind |
+| outputs over their largest load | 0 | 0 |
+| same logic, normal operation | | proven |
+
+The setup slack did not get better through scan: a new layout scatters by about that much. **No measurable loss at 330 MHz.** Hold is the tighter figure. Both are paths inside the block, which do not hang on the neighbours' clock. 
+
+At the pins, against an assumed neighbour with the extracted clock arrival (0.752 ns; [how](chip-layout-itx.md#the-neighbours-clock)): setup +0.152 with scan and +0.132 without, hold +0.089 and +0.086. All ends met.
+
+## Leaving registers out of the chain
+
+A flip-flop left out saves 1.596 um2 (2 NAND2). It is then only reached through the logic, with more than one clock between shifting in and out. `msac` before layout, 115,008 faults:
+
+| left out | bits | cells saved, um2 | faults found with 1 clock | 2 clocks | 4 clocks |
+|---|---:|---:|---:|---:|---:|
+| nothing | 0 | 0 | 98.0 % (97.4 to 98.4) | | |
+| `resp_cdf` | 240 | 383 (1.5 %) | 73.5 % (71.9 to 75.0) | 98.0 % (97.4 to 98.4) | 97.9 % (97.3 to 99.1), 25 open |
+| all CDF registers | 480 | 766 (3.0 %) | 72.7 % (71.0 to 74.2) | 72.7 % (71.0 to 74.2) | 97.7 % (97.1 to 99.1), 31 open |
+| those and `s1_cur` | 720 | 1,149 (4.5 %) | 66.9 % (65.2 to 68.6) | 72.6 % (71.0 to 74.2) | 96.1 % (95.3 to 99.1), 80 open |
+
+*Estimated* from the same 3,000 faults for every entry, drawn at random; in brackets the 95 % interval. Open faults, where the solver gave up, count as not found in the lower end and as found in the upper. Four entries were also run on all 115,008 faults: 97.76, 74.12, 73.27 and 67.32 % with one clock, all inside their intervals.
+
+**So a register left out needs patterns with as many clocks as the data takes to come out**, and then little is lost. The price is the search: 18 seconds for the 3,000 faults with full scan, 5.2 hours with 720 bits left out and four clocks.
+Leaving out only `resp_cdf` costs nothing in found faults and four times the search, for 1.5 % of the cells. That is a choice for later: it changes a list of names, not a pin.
+
+## Memories
+
+**What is counted** (eb990c1c, `mems.tsv`, each checked by name against the instances in the netlist):
+
+| | macros | bits | how tested |
+|---|---:|---:|---|
+| SRAM | 1,265 | 39,828,782 | self-test, written and read |
+| ROM | 50 | 1,267,072 | self-test, read once into a signature |
+| **together**, as `chip_figures.py` counts | **1,315** | | |
+| tables that synthesis made into gates | 359, no macros | 5,933,696 | the scan chain, like any logic |
+| small arrays made of flip-flops | 30, no macros | 58,668 | the scan chain |
+
+A macro here is one instance in our netlist, not one bought memory. 67 SRAMs are wider than 144 bits (up to 1,080) and will be built from several, so a real chip has more of them; bits and pins stay about the same.
+71 SRAMs have one port for reading and writing, 1,178 one of each, 16 two read ports. The scan chain does not see into any macro. All figures here are calculated, none is synthesised.
+
+March C-, ten accesses a word, finds stuck cells, broken addresses and most couplings between cells.
+
+| way | time a chip |
+|---|---:|
+| self-test, all memories at once, 330 MHz | 0.99 ms (32,768 words, the deepest) |
+| self-test, 38 groups one after the other | 6.6 ms |
+| self-test, one memory after the other | 67 ms |
+| from outside on a 32-bit bus, 100 MHz | 0.12 s, and needs the same multiplexers |
+| from outside through 400 / 100 / 32 scan chains, 50 MHz | 4 / 17 / 54 s |
+
+**Self-test engines it is.** All at once draws the most current; groups are fast enough.
+
+- **Size: about 0.36 M NAND2, with the size of the engines assumed.** Multiplexers at 75,326 input pins of the SRAMs 0.176 M, comparison of 49,714 output bits 0.149 M, 38 engines 0.033 M (**assumed:** 60 flip-flops and 400 NAND2 each), the ROMs 0.005 M (450 output bits into a signature, 491 address pins).
+- **ROMs:** the largest has 100,320 words, 0.30 ms to read once; it runs beside the SRAMs.
+- **Time at the pins:** a multiplexer in front of every input. Least slack into a memory: 0.438 ns in the finished `itx2d`, 1.135 ns in the whole decoder before layout, without wires.
+- **Largest first:** 200 memories hold 59 % of the bits, 400 hold 79 %, 600 hold 87 %.
+
+**Spare rows.** Assumed 0.2 um2 a bit, so 8.0 mm2 of memory; the published cells of 28 nm have 0.120 to 0.127 um2, without what stands around them. Chips lost to a broken memory, without spares:
+
+| defects per cm2 (assumed) | 0.05 | 0.1 | 0.2 | 0.5 |
+|---|---:|---:|---:|---:|
+| chips lost | 0.4 % | 0.8 % | 1.6 % | 3.9 % |
+
+Spare rows come with the bought memories and need fuses and a repair at power-on. Whether they pay depends on the factory's defect figure, which is not public: ask when a factory is chosen.
+
+**What memories cost in found faults** around them, `sr_stream` (7 memories, 2,012 flip-flops): 
+
+| faults found, 198,468 on the logic, one capture | |
+|---|---:|
+| the pins of the memories can be set and seen in the test | 99.36 % |
+| they cannot: the memory is a wall | 88.93 % |
+
+A tenth of this block's faults lies next to its memories. **So the multiplexers of the self-test have to serve the logic test as well:** a way round each memory, or a register at its pins that is in the chain. A second capture does not help (99.35 and 88.92 %).
+Not replayed: the replay takes blocks without memories only.
+
+## Clock gates
+
+A gate that is shut while the chain shifts breaks the chain. So every gate gets a second input that opens it, `SE`: Nangate45 has `CLKGATETST_X1`, the same gate with that pin, 0.532 um2 larger.
+
+- All 8,797 gates of eb990c1c are `CLKGATE_X1`, those of the flow and the one from `rtl/clk_gate.sv`. The exchange is made in the netlist; the RTL stays.
+- `SE` is `scan_en`: open while shifting, the gate's own enable while capturing. So the enables are tested too.
+- During the self-test of the memories the root gate between frames has to be held open, or the memories behind it have no clock.
+- In a real process the cell in `rtl/clk_gate.sv` is replaced by one with a test pin: a line in the flow's cell map.
+
+## What is not shown
+
+- Stuck-at faults only. A factory also wants faults of delay, which need patterns at speed.
+- Pins of a block count as reachable. In the chip they are inside; the neighbours' chains reach them.
+- Faults on the clock, on `scan_en` and on the chain itself are counted apart: shifting a pattern through finds most of them.
+- The whole decoder was not given chains: its netlist has a hierarchy, `chip_scan.py` takes one flat module.
+- Voltage drop while all chains shift: not looked at.

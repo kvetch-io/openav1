@@ -5,7 +5,7 @@
 
 The netlist is one of tools/chip_scan.py, before or after layout. Faults: every pin of every cell stuck at 0 and at 1, none merged. Those on the clock, on
 scan_en and on nets that only join the chain are counted apart ("chain"): they stop the shifting or the capture. --replay runs the patterns through the
-chain of the same netlist in Icarus, every bit compared; --share N: only N faults, drawn at random, stand for all (the figure is then an estimate). --sample N plants N found faults, N of the chain's and N / 15 untestable ones there (each of these
+chain of the same netlist in Verilator, every bit compared; --share N: only N faults, drawn at random, stand for all (the figure is then an estimate). --sample N plants N found faults, N of the chain's and N / 15 untestable ones there (each of these
 runs through all patterns): the first two kinds must show, the last must not. The ports count as reachable: in the decoder they are the neighbours' flip-flops or logic between.
 Memories (csram_*, crom_*): "wall": what they give is unknown and what they take is not seen, as with nothing around them; "reach": both can be set and seen,
 as with a register or a way round at every pin. --replay is for blocks without memories.
