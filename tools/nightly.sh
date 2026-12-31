@@ -275,9 +275,9 @@ run bench_memory       bash -c 'python3 tools/pages_check.py && echo "OK: {pages
 run ref_fetch_unit     OK_NEED=units:400,accept_early:20 python tb/runner.py ref_fetch        # the reference fetch engine vs the model: requests, rows, patch words (in no suite until 2026-11-28)
 run mc_filt_unit       OK_NEED=single:35,avg:15,dist:25,scaled:25,warp:30,pair:20 python tb/runner.py mc_filt          # the motion-compensation filter vs the model: fuzz + back-to-back (overlapped) runs
 # scaled runs, whose vertical pass keeps its rows (K60-300): rows read between two output rows, clocks of every run, words held back; and the mistakes that must show
-run mc_rows_unit       OK_NEED=scaled:150,across_only:10,trimmed:10,warp:5,parked:60,rows0:2500,rows1:5000,rows2:2000,one_window:16,still_both:1000,still_read:1000,still_row:200,parked_no_read:500 HW8=2 python tb/runner.py mc_filt test_mc_rows
-run mc_rows_unit_quads OK_NEED=scaled:150,across_only:10,trimmed:10,warp:5,parked:60,rows0:2500,rows1:5000,rows2:2000,one_window:16,still_both:1000,still_read:1000,still_row:200,parked_no_read:500 HELD_JUNK=1 MR_SEED=3 python tb/runner.py mc_filt test_mc_rows   # four patch words a cycle; registers that hold nothing filled with noise
-run mc_rows_faults     OK_NEED=faults_seen:15 HW8=2 bash tools/mc_rows_faults.sh build/mc_rows_faults
+run mc_rows_unit       OK_NEED=scaled:150,across_only:10,trimmed:10,warp:5,parked:60,rows0:2500,rows1:5000,rows2:2000,one_window:16,still_both:1000,still_read:1000,still_row:200,parked_no_read:500 MR_ITERS=3 HW8=2 python tb/runner.py mc_filt test_mc_rows
+run mc_rows_unit_quads OK_NEED=scaled:150,across_only:10,trimmed:10,warp:5,parked:60,rows0:2500,rows1:5000,rows2:2000,one_window:16,still_both:1000,still_read:1000,still_row:200,parked_no_read:500 HELD_JUNK=1 MR_ITERS=3 MR_SEED=3 python tb/runner.py mc_filt test_mc_rows   # four patch words a cycle; registers that hold nothing filled with noise
+run mc_rows_faults     OK_NEED=faults_seen:22 HW8=2 bash tools/mc_rows_faults.sh build/mc_rows_faults
 # a prediction lane (its own fetch + filter, strip FIFO, run queue, writer) vs the model with the picture in the AXI memory:
 # chasing runs behind the real fetch writer, warp and scaled runs, 8-bit and 16-bit samples (K60-153; the lane had no bench)
 run mc_lane_unit       OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10,bd10:9 python tb/runner.py mc_lane

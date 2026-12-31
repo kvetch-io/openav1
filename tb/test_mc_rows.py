@@ -170,6 +170,8 @@ async def mc_rows(dut):
         holding[0] = n % 3 != 0
         bd = rng.choice([8, 10])
         for w, h in ((2, 2), (rng.choice([4, 8, 16]), rng.choice([2, 4, 8, 16, 32])), (32, 32)):
+            if holding[0] and w == 32 == h:              # 224 of the FIFO's entries: it fills while the scaled run after it is in the vertical pass
+                await play([unscaled(56)], 64, 56, bd, 0)
             xs = rng.choice([1024 + 128, 1536, 2048, 2048 - 1, 512]) if ys == 1024 else rng.choice([1024, *STEPS])
             first = (xs, ys, rng.choice([0, 1023, rng.randint(0, 1023)]), rng.randint(0, 1023) if yf is None else yf, 0)
             kind = rng.choice([0, 0, 2, 3, 4])

@@ -696,12 +696,12 @@ async def scaled_run_stalls(dut):
     scaled_clocks, open_up = [0], [False]
 
     async def hold():
-        """Words leave slower than the running pass makes them: a few clocks at a time, until the scaled run has been held up long enough."""
+        """No word leaves before the scaled run is in the vertical pass (the run before it fills 224 of the FIFO's entries), then a few clocks at a time, until it has been held up long enough."""
         V_RUNS = 2
         while True:
             running = int(dut.vst.value) == V_RUNS; scaled_clocks[0] += running
-            shut = not open_up[0] and scaled_clocks[0] < 1500
-            for on, n in ((1, rng.randint(9, 30) if running else rng.randint(1, 12)), (0, rng.randint(1, 5))) if shut else ((0, 1),):
+            shut = not open_up[0] and scaled_clocks[0] < 1500 and (running or not scaled_clocks[0])
+            for on, n in ((1, rng.randint(9, 30)), (0, rng.randint(1, 5) if running else 0)) if shut else ((0, 1),):
                 dut.v_hold.value = on
                 for _ in range(n):
                     await RisingEdge(dut.clk); scaled_clocks[0] += int(dut.vst.value) == V_RUNS
@@ -710,7 +710,7 @@ async def scaled_run_stalls(dut):
     runs, long_ones = 0, 0
     for it in range(4):
         scaled_clocks[0] = 0
-        for w, h, xs, ys in ((64, 64, 1024, 1024), (32, 32, rng.randint(512, 2048), rng.randint(512, 2047))):
+        for w, h, xs, ys in ((64, 56, 1024, 1024), (32, 32, rng.randint(512, 2048), rng.randint(512, 2047))):
             ref = reference(rng, 80, 80, 1023); fx, fy = unscaled_phases(rng) if xs == 1024 else (rng.randint(0, 1023), rng.randint(0, 1023))
             ix, iy, pb = rng.randint(0, 3), rng.randint(0, 2), runs & 1
             pred = model_pred(ref, 80, 80, 3, 3, fx, fy, xs, ys, w, h, ix, iy, 10, False)
@@ -725,7 +725,7 @@ async def scaled_run_stalls(dut):
             assert waited < 60000, "a run never finished"
         await Timer(1, "ns")
         assert not col.failures, col.failures[0]
-        long_ones += scaled_clocks[0] > 1200                    # by itself it takes 8 groups of at most 7 + 64 clocks
+        long_ones += scaled_clocks[0] > 300                     # by itself it takes 2 quads of at most 7 + 64 clocks
     assert long_ones >= 3, f"only {long_ones} of 4 scaled runs were held up"
     dut._log.info(f"OK: {runs} runs, {long_ones} scaled ones held up by a full output FIFO")
 
