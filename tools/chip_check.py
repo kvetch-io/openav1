@@ -33,6 +33,7 @@ Why the mean of eight orders, and 4 % (K60-310, 2026-12-31):
         median of eight      2.8 %    87.1 %   96.7 %   99.3 %
         mean of eight        1.0 %    92.2 %   98.8 %   99.7 %
     The best hangs on one lucky draw: itx_unr has 1.704 ns in order 0 and nothing below 1.98 in the other fifteen that were tried.
+  - The difference is printed for every module, also where the verdict is SAME, with its standard error: several losses of 3 % in a row are a loss.
   - So the best of the eight is shown (the decoder gets a chosen order: synth/chip/orders.tsv), but the verdict is on the mean.
   - What it does not see: a loss below 4 % (several in a row add up: compare with main, not with the last batch), and
     paths that cross the block's ports (msac: 1.73 ns alone, 2.24 in the decoder of 17b163d).
@@ -412,22 +413,29 @@ def main():
     ensure(todo, ORDERS)
     say('')
     say(f"needed ns: the mean of {ORDERS} orders of the cells (least .. most), before any timing repair, as the whole decoder's")
-    say(f"| module | needed ns {base} | needed ns {sha} | MHz before / after | reg2reg ns before / after | "
+    say(f"| module | needed ns {base} | needed ns {sha} | difference | MHz before / after | reg2reg ns before / after | "
         f"kNAND2-eq before / after | flip-flops before / after | best ns before / after | verdict |")
-    say('|---|---:|---:|---|---|---|---|---|---|')
+    say('|---|---:|---:|---:|---|---|---|---|---|---|')
     each = lambda x: [float(y) for y in x['needed_each'].split('/')]
     ns = lambda x: f"{x['needed_ns']} ({min(each(x)):.3f} .. {max(each(x)):.3f})"
-    slower = []
+    def change(b, n):
+        """the mean's change in per cent, and its standard error from the spread of the orders"""
+        x, y = each(b), each(n)
+        d = (statistics.mean(y) / statistics.mean(x) - 1) * 100
+        return f'{d:+.1f} +- {100 * (statistics.variance(x) / len(x) / statistics.mean(x) ** 2 + statistics.variance(y) / len(y) / statistics.mean(y) ** 2) ** .5:.1f} %'
+
+    slower, diffs = [], []
     for m, mod, use, bad in plan:
         b, n = (rec.get((mod, trees[s], libkey, use.get(s))) for s in (base, sha))
         if any((mod, s, use.get(s)) in broken for s in (base, sha)):
-            say(f"| {m} | {ns(b) if b else '?'} | {ns(n) if n else '?'} | | | | | | FAILED, no verdict |")
+            say(f"| {m} | {ns(b) if b else '?'} | {ns(n) if n else '?'} | | | | | | | FAILED, no verdict |")
             continue
         if not b or not n:
-            say(f"| {m} | {ns(b) if b else 'none'} | {ns(n) if n else 'none'} | | | | | | "
+            say(f"| {m} | {ns(b) if b else 'none'} | {ns(n) if n else 'none'} | | | | | | | "
                 f"{'NEW' if not b else 'GONE'}{', ' + NOT_AT if bad else ''} |")
             continue
         bn, nn = float(b['needed_ns']), float(n['needed_ns'])
+        diffs.append(f'{m} {change(b, n)}')
         v = 'SLOWER' if nn > bn * (1 + a.tol) else 'FASTER' if nn < bn * (1 - a.tol) else 'SAME'
         if float(n['nand2_k']) > float(b['nand2_k']) * 1.05:
             v += ', BIGGER'
@@ -435,9 +443,11 @@ def main():
             v += ', ' + NOT_AT
         if v.startswith('SLOWER'):
             slower.append(f"{m} {bn:.3f} -> {nn:.3f} ns ({1000 / bn:.0f} -> {1000 / nn:.0f} MHz)")
-        say(f"| {m} | {ns(b)} | {ns(n)} | {1000 / bn:.0f} / {1000 / nn:.0f} | {b['r2r_ns']} / {n['r2r_ns']} | "
+        say(f"| {m} | {ns(b)} | {ns(n)} | {change(b, n)} | {1000 / bn:.0f} / {1000 / nn:.0f} | {b['r2r_ns']} / {n['r2r_ns']} | "
             f"{b['nand2_k']} / {n['nand2_k']} | {b['ff']} / {n['ff']} | {min(each(b)):.3f} / {min(each(n)):.3f} | {v} |")
     say('')
+    if diffs:
+        say(f"difference of the mean, with its standard error (small losses in a row add up): {'; '.join(diffs)}")
     if broken:
         if slower:
             say(f"slower among those that ran: {'; '.join(slower)}")
