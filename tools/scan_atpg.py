@@ -9,15 +9,17 @@ chain of the same netlist in Verilator, every bit compared; --share N: only N fa
 runs through all patterns): the first two kinds must show, the last must not. The ports count as reachable: in the decoder they are the neighbours' flip-flops or logic between.
 Memories (csram_*, crom_*): "wall": what they give is unknown and what they take is not seen, as with nothing around them; "reach": both can be set and seen,
 as with a register or a way round at every pin. --replay is for blocks without memories.
+--fix PIN=V holds a port through the whole test, as scan_test=1 with the memories' self-test in the netlist (tools/chip_mbist.py, --memories wall: its collars are the way round them).
+Faults on the self-test's own cells (mt_*) are then also given apart from those of the block's logic.
 The engine is tools/scan_atpg.cpp, built into the work directory.
 """
-import argparse, os, random, re, subprocess, sys
+import argparse, hashlib, os, random, re, subprocess, sys
 from collections import Counter, defaultdict
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("netlist"); ap.add_argument("top"); ap.add_argument("lib"); ap.add_argument("work")
 for o, d in (("captures", 1), ("threads", 2), ("sample", 0), ("conflicts", 200000), ("seed", 1), ("dump", 0), ("share", 0)): ap.add_argument("--" + o, type=int, default=d)
-ap.add_argument("--memories", choices=("wall", "reach"), default="wall"); ap.add_argument("--replay", action="store_true"); a = ap.parse_args(); os.makedirs(a.work, exist_ok=True); here = os.path.dirname(os.path.abspath(__file__))
+ap.add_argument("--fix", action="append", default=[], metavar="PIN=V"); ap.add_argument("--memories", choices=("wall", "reach"), default="wall"); ap.add_argument("--replay", action="store_true"); a = ap.parse_args(); os.makedirs(a.work, exist_ok=True); here = os.path.dirname(os.path.abspath(__file__))
 
 # the library: pins, functions
 L = open(a.lib).read(); L = re.sub(r"/\*.*?\*/", "", L, flags=re.S); lib = {}
@@ -91,7 +93,9 @@ for x in ("scan_en", "clk"):
 # the model
 out = []; node = {}; names = []; faults = []; chain = 0; chain_nets = []
 def new(line, name): out.append(line); names.append(name); return len(names) - 1
-free = [b for x in ports if ports[x][0] == "input" and x not in ("clk", "scan_en", "scan_in") for b in bits(x)]
+fix = dict(x.split("=") for x in a.fix)
+free = [b for x in ports if ports[x][0] == "input" and x not in ("clk", "scan_en", "scan_in", *fix) for b in bits(x)]
+for x, v in fix.items(): node[x] = new(f"G 0 {int(v)}", x)
 for b in free: node[b] = new("I", b)
 for b in sorted({net(x) for x in mem_out}): node[b] = new("I" if a.memories == "reach" else "S 0", "memory")
 walls = [] if a.memories == "reach" else sorted({node[net(x)] for x in mem_out})
@@ -130,7 +134,7 @@ for i in ffs:
     if gate_of[i]: d = new(f"G 3 {en[gate_of[i]]} {d} {state[i]} d8", i + "/next")       # E ? D : Q
     tail.append(f"N {state[i]} {d}")
 tail += [f"N {n} {n}" for n in walls]; pn = sorted({node[net(b)] for b in (po if a.memories == "reach" else po[:len(po) - len(mem_in)])}); tail += [f"O {n}" for n in pn]
-if a.share: faults = random.Random(a.seed).sample(faults, min(a.share, len(faults)))      # the same ones for the same netlist and seed
+if a.share: faults = sorted(faults, key=lambda q: hashlib.md5(f"{a.seed} {q[3]} {q[1]} {q[2]}".encode()).digest())[:a.share]      # by name: another netlist of the same block gets nearly the same ones
 open(f"{a.work}/model", "w").write("\n".join(out + tail + [f"F {n} {p} {v} {x.replace(' ', '')}" for n, p, v, x in faults]) + "\n")
 multi = sum(">" in x for *_, x in faults)
 print(f"netlist: {len(inst)} cells, {len(mem_out)} bits out of memories and {len(mem_in)} into them ({a.memories}), {len(ffs)} flip-flops ({len(scan)} in the chain), {len(gates)} clock gates, {clkinv} inverters in clock paths; faults: {len(faults)} on the logic ({multi} of them on inputs of cells with two outputs, counted for each output), {chain} on clock, scan_en and chain", flush=True)
@@ -140,6 +144,10 @@ print(r.stdout, end=""); print(r.stderr, end="")
 if r.returncode: sys.exit("scan_atpg: the engine failed")
 q = dict(re.findall(r"(\w+) (\d+)", re.search(r"^result: (.*?)\(", r.stdout, re.M)[1])); f, d, u, g, np = (int(q[k]) for k in ("faults", "found", "untestable", "given_up", "patterns"))
 print(f"SHARE: {100 * d / f:.2f} % of the {f} faults on the logic found; {100 * d / (f - u):.2f} % of those that can be found; {u} proven untestable, {g} given up; {np} patterns", flush=True)
+by = Counter()
+for l in open(f"{a.work}/p.faults"): n, v, r_ = l.split(); by[n.startswith("mt_"), r_] += 1
+if by[True, "found"]:
+    for m, t in ((False, "the block's own logic"), (True, "the self-test's cells")): q = sum(c for (x, _), c in by.items() if x == m); print(f"  {t}: {100 * by[m, 'found'] / q:.2f} % of {q} found; {q - by[m, 'found']} not ({', '.join(f'{c} {r_}' for (x, r_), c in sorted(by.items()) if x == m and r_ != 'found')})", flush=True)
 if not a.replay: sys.exit(0)
 
 # replay: chains as the netlist has them, followed from scan_in to scan_out
