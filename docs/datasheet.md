@@ -183,7 +183,18 @@ is not the `frame_height`'s, and `mi_cols` that is not the `upscaled_width`'s in
 `0x19C`, `0x1AC` and `0x1BC` (SIZE until then) are reserved: a write does nothing, a read gives 0.
 With super-resolution `mi_cols` and `superres_denom` are not compared with the width. Wrong ones write nothing outside the picture, but the frame may never end: only the soft reset ends it then.
 
-**Base addresses and strides are not checked.** The decoder writes where they say. Keeping it to its own memory is the integrator's address window (AV1-33).
+**Bases and strides lose their low bits** (since 2026-12-30, BUG-107). The register keeps the value without them, and a read gives it without them.
+(The reference table and the projection's sources always read 0.) The host must round before it writes: a base that needed those bits now points below the area.
+
+| Registers | Multiple of | Low bits that read 0 |
+|---|---|---|
+| bases and strides of the picture `0x190` .. `0x1B8` and of the references `0x400` .. `0x5E8` | 64 bytes | 6 |
+| bases and row sizes of the state areas: `0x1C4`, `0x1CC`, `0x1D0`, `0x1D8` (written), `0x704`, `0x70C`, `0x710` (read), `0x718` (CDF save), `0x740` + 0x20 s and `0x748` + 0x20 s (projection) | 8 bytes | 3 |
+
+Until then such a base could end the decoder's work for good: a CDF save that met a 4 KB page's end there asked for 256 beats and sent 32, and no soft reset ended that.
+Suites `dec_host_align`, `dec_host_align_cp`; `dec_host_align_lost` takes one mask out and must fail.
+
+**Base addresses and strides are not checked otherwise.** The decoder writes where they say. Keeping it to its own memory is the integrator's address window (AV1-33).
 
 The limits protect the arrays, not the picture: a value inside the range that is wrong for the frame gives a wrong picture. The other rules
 for the host are in [picture-flush.md](picture-flush.md) and in the header of `rtl/dec_host.sv`.

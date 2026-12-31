@@ -53,7 +53,7 @@ def plane_geometry(hdr, planes):
     out = []
     for p in range(hdr.NumPlanes):
         w, h = len(planes[p][0]), len(planes[p])
-        stride = -(-w // PK_SAMPLES) * 64 if packed(hdr) else ((w * bps + 7) // 8) * 8
+        stride = -(-w // PK_SAMPLES) * 64 if packed(hdr) else ((w * bps + 63) // 64) * 64      # (dec_host keeps multiples of 64: BUG-107)
         out.append((w, h, stride + (-stride % STRIDE_MULT if STRIDE_MULT else 0)))
     return out
 
