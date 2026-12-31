@@ -273,7 +273,7 @@ def checkout(commit):
         abort(f"{commit}: its fpga/u200/build.sh has no --sources (older than 53f3035): bin/chip_synth.sh cannot list its files")
     shutil.copy2(os.path.join(ROOT, 'bin', 'chip_synth.sh'), os.path.join(wt, 'bin', 'chip_synth.sh'))
     shutil.copy2(os.path.join(ROOT, 'bin', 'dock.sh'), os.path.join(wt, 'bin', 'dock.sh'))      # chip_synth.sh calls it; no commit before WF-86 has it
-    for f in ('chip_modules.py', 'chip_mems_wide.py'):       # chip_synth.sh calls them
+    for f in ('chip_modules.py', 'chip_text_check.py', 'chip_mems_wide.py'):       # chip_synth.sh calls them
         shutil.copy2(os.path.join(ROOT, 'tools', f), os.path.join(wt, 'tools', f))
     shutil.copytree(os.path.join(ROOT, 'synth', 'chip'), os.path.join(wt, 'synth', 'chip'), dirs_exist_ok=True)
     return wt
