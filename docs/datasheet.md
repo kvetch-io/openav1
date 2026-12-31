@@ -62,8 +62,8 @@ clock at which no picture is late.
   70 at 1920x1080 and 7 at 2048x858 (corrected 2026-12-29: "at 2160p" stood here). All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
 - **Super-resolution and a change of picture size** are met on the card, also when blocks are predicted from two references. Five clips with such blocks (denominators 9, 9, 12 and 16, and one that
-  changes size) need @@MAX_MHZ@@ MHz at most with 4 pictures; their slowest frame takes @@MAX_WORST@@ M clocks, where 5.5 M are allowed (`@@IMAGE@@`, @@DATE@@). The clip at denominator 12 went from 428 MHz to @@SR12_MHZ@@,
-  its mean from 6.85 M to @@SR12_MEAN@@ M. Not run at 4K: denominators 10, 11, 13, 14 and 15. Clip by clip: [scaled-prediction.md](scaled-prediction.md) (K60-300).
+  changes size) need 181 MHz at most with 4 pictures; their slowest frame takes 4.28 M clocks, where 5.5 M are allowed (`u250-b40-55fb240b`, 2026-12-31). The clip at denominator 12 went from 428 MHz to 154,
+  its mean from 6.85 M to 2.41 M. Not run at 4K: denominators 10, 11, 13, 14 and 15. Clip by clip: [scaled-prediction.md](scaled-prediction.md) (K60-300).
 - 4 pictures is a working assumption, not a rule of the standard.
 - The clocks include the card's DRAM delay at 90 MHz. A faster chip waits more clocks for the same DRAM.
 - A frame's time is counted whole: loads of its state, and from START to the last write answered (since batch 39; the rows of older versions elsewhere end at the last tile).

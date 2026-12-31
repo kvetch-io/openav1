@@ -5,7 +5,7 @@ led to A and B: "today" and "now" in them mean before these.
 
 ## Two references a block: change C (2026-12-31)
 
-**On the card with C all five clips with two references a block hold 4K60: @@MAX_MHZ@@ MHz at most, slowest picture @@MAX_WORST@@ M clocks** (table below).
+**On the card with C all five clips with two references a block hold 4K60: 181 MHz at most, slowest picture 4.28 M clocks** (table below).
 
 With A and B alone, 4K pictures predicted from scaled references held 5.5 M clocks **only with one reference a block**. On the card (`u250-b39-eb990c1c`) a clip at denominator 12 took 6.85 M clocks a picture in
 the mean and 8.02 M at worst (`C_picture`); clips at 9 and 16 took 5.07 and 4.04 M at worst.
@@ -38,16 +38,16 @@ Whole 3840x2160 pictures, **measured** in the decoder simulation, M clocks from 
 | denominator 9, frame 13 | 1.94 | not run | **3.13** | 2.31 |
 | predicted wholly from other sizes (`--resize-mode=2`), frame 8 | 1.68 | 5.65 | **2.33** | 1.63 |
 
-**On the card**, `@@IMAGE@@`, @@DATE@@: 60 pictures a clip, 3840x2160 (the last clip also in eight smaller sizes), every one identical to dav1d's. M clocks a picture (`C_picture`), and the clock needed with 4 pictures of buffer:
+**On the card**, `u250-b40-55fb240b`, 2026-12-31: 60 pictures a clip, 3840x2160 (the last clip also in eight smaller sizes), every one identical to dav1d's. M clocks a picture (`C_picture`), and the clock needed with 4 pictures of buffer:
 
 | clip (`~/ctc`) | Mbit/s | references a luma sample, mean | inter pictures over 1.8 | mean | worst | MHz |
 |---|---:|---:|---:|---:|---:|---:|
 | `BoxingPractice-sr12-8bit`, before C (`u250-b39-eb990c1c`) | 5.0 | 1.72 | 38 | 6.85 | 8.02 | 428 |
-| `BoxingPractice-sr12-8bit` | @@SR12_MBIT@@ | 1.72 | 38 | @@SR12_MEAN@@ | @@SR12_WORST@@ | @@SR12_MHZ@@ |
-| `BoxingPractice-sr9-lag19-8bit` | @@SR9B_MBIT@@ | 1.69 | 34 | @@SR9B_MEAN@@ | @@SR9B_WORST@@ | @@SR9B_MHZ@@ |
-| `NocturneDance-sr9-lag19-10bit` | @@SR9N_MBIT@@ | 1.42 | 0 | @@SR9N_MEAN@@ | @@SR9N_WORST@@ | @@SR9N_MHZ@@ |
-| `TimeLapse-sr16-lag19-10bit` | @@SR16_MBIT@@ | 1.66 | 33 | @@SR16_MEAN@@ | @@SR16_WORST@@ | @@SR16_MHZ@@ |
-| `Boxing-aom-resize-lag19`, nine sizes | @@RESIZE_MBIT@@ | 1.70 | 29 | @@RESIZE_MEAN@@ | @@RESIZE_WORST@@ | @@RESIZE_MHZ@@ |
+| `BoxingPractice-sr12-8bit` | 5.0 | 1.72 | 38 | 2.41 | 2.90 | 154 |
+| `BoxingPractice-sr9-lag19-8bit` | 5.9 | 1.69 | 34 | 2.87 | 3.17 | 181 |
+| `NocturneDance-sr9-lag19-10bit` | 13.0 | 1.42 | 0 | 2.50 | 3.13 | 156 |
+| `TimeLapse-sr16-lag19-10bit` | 6.6 | 1.66 | 33 | 2.43 | 4.28 | 173 |
+| `Boxing-aom-resize-lag19`, nine sizes | 3.7 | 1.70 | 29 | 1.47 | 2.24 | 90 |
 
 The references are counted from the streams' blocks, the clocks by the card. Only the clip at 12 ran before C. In the last clip only 4 of the full-size pictures have
 more than 1.5 references, so it says little about full-size ones. All five are libaom's; no clip has denominator 10, 11, 13, 14 or 15.
