@@ -6,6 +6,10 @@
 >
 > | pictures of head start, k | 0 | 1 | 2 | 3 | 4 | 8 |
 > |---|---:|---:|---:|---:|---:|---:|
+> | **batch 39 (eb990c1c), worst of the 154, whole frames (loads and last writes counted; the rows below end at the last tile)** | 673 | 448 | 336 | - | **224** | 165 |
+> | streams of the 154 late at 330 MHz, batch 39, whole frames | 63 | 14 | 1 | - | 0 | 0 |
+> | batch 39, worst of all 165, whole frames | 701 | 468 | 351 | - | 234 | 165 |
+> | streams of the 165 late at 330 MHz, batch 39, whole frames | 73 | 22 | 5 | - | 0 | 0 |
 > | **batch 37 (df569ef), worst of the 154** | 660 | 440 | 330 | - | **220** | 163 |
 > | streams of the 154 late at 330 MHz, batch 37 | 61 | 11 | 1 (needs 330.1) | - | 0 | 0 |
 > | batch 37, worst of all 165 | 696 | 464 | 348 | - | 232 | 163 |
@@ -52,7 +56,7 @@
 > | BoxingPractice, SVT-AV1 preset 2, 10 bit | 26.5 | 1.89 | 4.91 | 219 | 146 | 103 |
 >
 > At 330 MHz the first two need three pictures of head start. **4K60 is not met with references of another size (K60-300):** two streams whose resolution changes nearly every picture
-> (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. The cause is changed since 2026-12-30 (about 3 to 5 M clocks a picture in simulation, [scaled-prediction.md](scaled-prediction.md)); these two streams have not been run again.
+> (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. **Batch 39 on the card (2026-12-31):** the same two streams take 4.12 and 5.01 M at worst, 2.3 M in the mean, and need 128 MHz at k = 4: met. **Not met with two references a block:** a frame of that kind takes 5.65 M in simulation, and a super-resolution clip at denominator 12 needs 428 MHz on the card (mean 6.85 M clocks, [scaled-prediction.md](scaled-prediction.md)).
 >
 > The UVG clips, 176 encodes of 60 pictures, batch 37 (`~/ctc/uvg-u250-b37-df569ef`, all bit-exact): within 40 Mbit/s (168 encodes) 89 are late at 330 MHz
 > without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,
@@ -74,7 +78,7 @@
 > **Rebuilt from means per stream, about 1 MHz of rounding, loads from one small simulated frame (8,751 clocks; 4K frames read 6,045 since)**. A stream's mean tail is the host's logged wait (steps of 0.1 ms, 9,000 clocks) plus the time it
 > spent reading counters before that wait (62,000 clocks; for a stream that then hardly waits it is an upper limit), and every frame of the stream got that mean. The tails are 76,000 to 263,000 clocks a stream, 113,000
 > in the median of the 165. Frames over 5.5 M clocks within 40 Mbit/s: 9 become 11 of 9,318. So 330 MHz holds with four pictures of head start; with two, the worst of the 154 needs 350 MHz.
-> The figure for every frame comes with the first card run whose host software counts whole pictures (`docs/pace-counters.md`, "Whole pictures").
+> **Counted for every frame on batch 39's card run (2026-12-31):** TimeLapse 224, MINECRAFT 234, ReadySetGo 262, FoodMarket2 241 MHz. So the rebuilt figures above were 4 to 10 MHz too high.
 >
 > **Heavy frames have the shorter tail, and they set the MHz.** Where a frame is light the filters are behind when its last tile ends and still have bands to do; a heavy frame has kept them waiting, and only the last
 > band and its flush are left. In simulation, batch 38's RTL in the image's configuration: ReadySetGo frame 0 (5.71 M tile clocks) has a tail of 81,736, RaceNight-aom-aq2-3x1 frame 0 (2.92 M) 86,064, its light frame 3
