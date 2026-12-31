@@ -546,7 +546,7 @@ def main():
     ap.add_argument('--least', type=int, default=30, help='pairs with fewer signals are left out of the tables')
     ap.add_argument('--moves', type=int, default=60000); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--starts', type=int, default=4)
     a = ap.parse_args()
-    f = Floor(a.floor, a.state or states(a.floor)[1], a.split_rs, a.copies, a.pairs, a.fewer)
+    f = Floor(a.floor, a.state or (states(a.floor) + ["now"])[1], a.split_rs, a.copies, a.pairs, a.fewer)
     if a.cmd == 'trial':
         from chip_floor_trial import trial
         cmd = lambda f, a: trial(f, a.dir, a.cut, a.late)
