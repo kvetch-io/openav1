@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Does the self-test of the memories (tools/chip_mbist.py) find what it should? (docs/chip-test.md, K60-305)
 
-  chip_mbist_check.py <netlist.v> <block> <table> <cells.lib> <work dir> [--each 2] [--gates 200] [--jobs 2] [--seed 1] [--left FILE] [--whole]
+  chip_mbist_check.py <netlist.v> <block> <table> <cells.lib> <work dir> [--each 2] [--gates 200] [--jobs 2] [--seed 1] [--left FILE] [--whole] [--models a.v,b.v]
 
 The block's mapped netlist with the engine in it, in Verilator, with memories made from the table. First with good memories that start with random content: the test must pass.
 The block's own cells are left out, their nets are 0: they cannot act while the test runs (--whole keeps them, to show that).
 Then one fault at a time: --each of every kind in every memory that can have it, and --gates stuck-at faults on pins of the engine's own cells, the multiplexers' among them.
+--models: the memories are the vendor's own Verilog instead of what the table says; only whether good ones pass.
 Every fault in a memory must be found (mt_fail, or the test does not end). Of the engine's own faults the share is reported: scan finds the others. --left FILE: the p.faults that tools/scan_atpg.py leaves for the same netlist with scan chains; the engine's faults are
 then drawn from those that scan does not find."""
 import argparse, collections, os, random, re, subprocess, sys
@@ -80,7 +81,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for x in ("netlist", "top", "table", "cells", "work"): ap.add_argument(x)
     for o, d in (("each", 2), ("gates", 200), ("jobs", 2), ("seed", 1)): ap.add_argument("--" + o, type=int, default=d)
-    ap.add_argument("--left"); ap.add_argument("--whole", action="store_true"); a = ap.parse_args(); w = os.path.abspath(a.work); os.makedirs(w, exist_ok=True); rng = random.Random(a.seed); tab = B.table(a.table); s = open(a.netlist).read()
+    ap.add_argument("--left"); ap.add_argument("--models"); ap.add_argument("--whole", action="store_true"); a = ap.parse_args(); w = os.path.abspath(a.work); os.makedirs(w, exist_ok=True); rng = random.Random(a.seed); tab = B.table(a.table); s = open(a.netlist).read()
     b = B.Block(s, a.top, tab); used = {}
     for m, t, pins in b.mems:
         for _, p in t["ports"]:
@@ -113,7 +114,7 @@ def main():
     words = max(t["words"] for t in used.values()); limit = 40 * words + 400
     decl = "".join(f"{'reg' if d == 'input' else 'wire'} {r} {q};\n" for d, r, q in ports); con = ", ".join(f".{q}({q})" for _, _, q in ports); zero = " ".join(f"{q} = 0;" for d, _, q in ports if d == "input")
     open(f"{w}/tb.sv", "w").write(f"""package mt_f; int n = 0, who = -1, kind = 0, x = 0, b = 0, y = 0, c = 0, v = 0, gate = 0; bit fresh = 0; endpackage
-{''.join(model(k, t) for k, t in used.items())}
+{'' if a.models else ''.join(model(k, t) for k, t in used.items())}
 module tb; {decl}
 {a.top} dut ({con});
 int f, r, t; string line;
@@ -125,10 +126,12 @@ bit bad; initial begin {zero} #1; f = $fopen(line_file(), "r");
 function string line_file(); if (!$value$plusargs("list=%s", line_file)) line_file = "list"; endfunction
 endmodule
 """)
-    r = subprocess.run([os.path.join(os.path.dirname(B.YOSYS), "verilator"), "--binary", "--timing", "-O3", "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-MULTIDRIVEN", "-Wno-UNOPTFLAT", "-Wno-LATCH", "--top-module", "tb", "-j", str(a.jobs), "-Mdir", "obj", "-o", "tb", "tb.sv", "n.v", "cells.v"], cwd=w, capture_output=True, text=True)
+    r = subprocess.run([os.path.join(os.path.dirname(B.YOSYS), "verilator"), "--binary", "--timing", "-O3", "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-MULTIDRIVEN", "-Wno-UNOPTFLAT", "-Wno-LATCH", "--top-module", "tb", "-j", str(a.jobs), "-Mdir", "obj", "-o", "tb", "tb.sv", "n.v", "cells.v", *(["+define+FUNCTIONAL", *map(os.path.abspath, a.models.split(","))] if a.models else [])], cwd=w, capture_output=True, text=True)
     if r.returncode: sys.exit("chip_mbist_check: verilator: " + (r.stderr + r.stdout)[-2500:])
     def sim(name, l): open(f"{w}/{name}", "w").write("".join(" ".join(map(str, x)) + "\n" for x in l)); return subprocess.run(["obj/tb", f"+list={name}"], cwd=w, capture_output=True, text=True).stdout
     o = sim("good", [(-1, 0, 0, 0, 0, 0, 0, 0)] * 3); ids = {int(x): (c, i) for x, c, i in re.findall(r"^ID (\d+) (\S+) (.*)$", o, re.M)}; good = re.findall(r"^RUN -?\d+ \d+ \d+ (\d) (\d+)$", o, re.M)
+    if a.models:
+        ok = len(good) == 3 and all(g[0] == "0" and int(g[1]) < limit for g in good); print(f"RESULT {'PASS' if ok else 'FAIL'} good memories, the vendor's models ({len(b.mems)}), 3 runs: {good}"); sys.exit(not ok)
     if len(ids) != len(b.mems) or len(good) != 3: sys.exit("chip_mbist_check: the bench did not run: " + o[-600:])
     print(f"GOOD memories ({len(ids)}, random content), 3 runs: {'pass' if all(g[0] == '0' and int(g[1]) < limit for g in good) else 'FAIL'}, {good[0][1]} clocks", flush=True); ok = all(g[0] == "0" and int(g[1]) < limit for g in good)
     faults = []

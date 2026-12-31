@@ -23,7 +23,7 @@ Nangate45, typical corner, 3.03 ns (330 MHz). A trial: Nangate45 is not a proces
 | batch 37, df569ef | 5.417 | 280,881 | 9,409 | 0.568 | 10.5 % |
 
 *Calculated* from the netlists' cell counts (`stat.json`) and the library's areas: a flip-flop goes from 4.522 to 6.118 um2, a clock gate gets 0.532 um2 more. *Measured* on two blocks laid out anew: +6.9 and +7.1 % of their cells; both have fewer flip-flops for their size than the decoder.
-The self-test of the memories comes on top: about 0.7 M NAND2, 14 % (calculated, with the size of the engines assumed, [below](#self-test-of-the-memories-the-design)). Together about 1.2 M, 24 %.
+The self-test of the memories comes on top: about 0.78 M NAND2, 15 % (extrapolated from four blocks, [below](#size)). Together about 1.3 M, 26 %.
 
 ## What the layouts need
 
@@ -74,7 +74,7 @@ One command does steps 1 to 4 of the chains: `bin/chip_scan.sh <block> <synthesi
 
 ## Self-test of the memories: the design
 
-*Design note, 2026-12-31, written before the code. Decided: factory only, in the same layout as scan, full scan. Figures marked "calculated" are replaced by measured ones once the generator runs.*
+*Decided 2026-12-31: factory only, in the same layout as scan, full scan. The generator is `tools/chip_mbist.py`; `bin/chip_scan.sh` runs it before the chains go in.*
 
 **Where it goes in: into the netlist, beside scan. Nothing in `rtl/`.** `tools/chip_mbist.py` reads a block's `netlist_rt.v` and a table of its memories, writes the test logic as Verilog, has it synthesised, and splices it between the logic and the memories. Then `chip_scan.py` puts all registers, those of the self-test too, into the chains. The functional RTL and all its proofs stay as they are.
 
@@ -94,7 +94,7 @@ One command does steps 1 to 4 of the chains: `bin/chip_scan.sh <block> <synthesi
 | wrong, missing or double address | first run |
 | one cell disturbing another, in different words | first run, for single (unlinked) faults |
 | two neighbouring bits of one word joined | second run |
-| write mask stuck or joined to its neighbour | four more passes, only where a memory has more than one enable: write every second group, read, write the others, read |
+| write enable stuck on or off, or joined to its neighbour | five more passes, only where a memory has more than one enable: 0 everywhere; 1 with every second enable; read; 0 with the others; read |
 
 **Not found:** cells that lose their value over time, two ports disturbing each other in the same clock, faults that need another voltage or temperature. The factory's own memory test covers more; its vendor says what its memories need.
 
@@ -103,6 +103,7 @@ One command does steps 1 to 4 of the chains: `bin/chip_scan.sh <block> <synthesi
 **The 50 ROMs:** every word is read once into a 24-bit signature and compared with a constant, which the generator computes from the ROM's content. A wrong ROM slips through once in about 17 million.
 
 **Scan and self-test together.** In scan the memory is switched off and does not count: its outputs would be unknown, and what goes in would be unseen. So the collar's registers catch the memory's inputs, folded together, and drive its outputs. Without this, `sr_stream` falls from 99.4 to 88.9 % of faults found.
+The same registers take the comparison as well while scanning. A comparison stuck at "equal" cannot show in the self-test as long as the memory is good; in scan it does.
 The self-test's own registers are in the chain, so after a failed run "which memory" can be shifted out.
 
 **Pins of a block, beside those of scan:**
@@ -115,23 +116,69 @@ The self-test's own registers are in the chain, so after a failed run "which mem
 
 At the top: `mt_run` by groups, to limit the current, all `mt_done` together, any `mt_fail`. While a test runs, the root clock gate has to be open. Which package pins carry this is the top's choice and not settled.
 
-**The table** has a line a memory: name of the cell, words, bits, bits per write enable, ports, clocks from address to data, and for each function the pin's name and whether it is active low. Nothing of the Nangate45 models is in the generator; it is shown on them and on a second table with other names, one common clock and active-low enables.
+**The table** has a line a memory: name of the cell, words, bits, ports, clocks from address to data, for each function the pin's name and whether it is active low, and what the memory brings along for a test. The Nangate45 models are one such table, made from `mems.tsv`; nothing of them is in the generator.
 
-**Time** (calculated): 20 accesses a word, 24 with masks. 2.4 ms for the deepest memory (32,768 words) at 330 MHz, 0.3 ms for the largest ROM. All blocks at once 2.4 ms, one after another about 16 ms.
+**Time** (calculated): 20 accesses a word, 25 with write enables. 2.5 ms for the deepest memory (32,768 words) at 330 MHz, 0.3 ms for the largest ROM. All blocks at once 2.5 ms.
 
-**Size** (calculated): **about 0.7 M NAND2, 14 % of the logic. That is twice the 0.36 M said before**, which left out the last point of the collar, the way round the memories during scan.
+### Size
 
-| | NAND2 |
-|---|---:|
-| multiplexers at about 80,000 input pins | 187,000 |
-| the same pins caught for scan | 160,000 |
-| 50,164 output bits: comparison and multiplexer | 268,000 |
-| about 6,300 registers | 64,000 |
-| 38 controllers (assumed) | 33,000 |
+Mapped cells, before placement; netlists of 2026-12-30:
 
-It costs time as well: one multiplexer before and one after each memory, in normal operation. To be measured first, on `itx2d` and the tile engine.
+| block | memories | collar inputs | outputs | NAND2 | for each pin |
+|---|---:|---:|---:|---:|---:|
+| `itx2d` | 48 | 2,776 | 2,048 | 28,656 | 5.9 |
+| `tile_syntax` | 19 and a ROM | 2,117 | 1,630 | 22,606 | 6.0 |
+| `sr_stream` | 7 | 639 | 489 | 6,876 | 6.1 |
+| `ipred` | 4 | 384 | 320 | 4,467 | 6.3 |
 
-**What will be shown:** normal operation the same with test off (solver, all registers, pins and ports); a good memory passes; each kind of fault above planted in every kind of memory is found, also one in the multiplexers; two different tables.
+The whole decoder (55fb240b) has 78,827 collar inputs and 50,164 outputs. At 6.0 for each that is **about 0.78 M NAND2, 15 % of the logic** (extrapolated from these four blocks, controllers included; before placement, which adds buffers).
+
+**How many pins share a register.** Faults found in the block's own logic, by scan:
+
+| pins a register | `sr_stream`, all 198,468 faults | `itx2d`, sample of about 18,500 | NAND2 `sr_stream` | NAND2 `itx2d` |
+|---:|---:|---:|---:|---:|
+| no collar | 88.93 % | 84.62 % (of 5,000) | 0 | 0 |
+| 4 | 99.36 % | 99.22 % | 7,432 | 30,414 |
+| **8** | **99.36 %** | **98.87 %** | 6,742 | 27,897 |
+| 16 | 99.36 % | 97.71 % | 6,411 | 25,508 |
+| 32 | 99.35 % | 96.0 % (of 4,654) | 6,488 | 25,636 |
+| 64 | 99.17 % | 95.7 % (of 4,665) | 6,386 | 24,964 |
+
+Eight it is: 16 saves a tenth of the collar and loses 1.2 points on `itx2d`, 4 costs a tenth more for 0.35. (The rows of 4, 8 and, on `sr_stream`, all were made before the comparison went into the scan registers, which adds 2 to 3 %.)
+
+**Pins that come straight from a flip-flop** are 25,679 of the 78,827. Not catching them loses nothing in the block's logic but leaves the way from the logic through their multiplexers untested, by scan and by self-test: on `sr_stream` 955 faults more for 112 such pins, to save 366 NAND2. They are caught like the others.
+
+**One register for both jobs**, comparison and scan, is what the collar has from the start.
+
+**What a memory may bring along.** Some compilers put the test multiplexers inside the memory, some a way round for scan as well. The same blocks on a made-up memory with and without them:
+
+| the memory has | `sr_stream` | `itx2d` |
+|---|---:|---:|
+| nothing | 6,936 | 28,870 |
+| the multiplexers | 5,692 | 22,191 |
+| the way round | 4,371 | 17,334 |
+| both: what stays ours | 3,242 | 12,781 |
+
+So with both, a little less than half stays. Sources read: the open IHP SG13G2 kit's memories (`RM_IHPSG13_*_bm_bist`, Verilog) have the multiplexers and no way round; Arm's leaflet for TSMC 40 nm G names an "Integrated BIST MUX" and no way round. Whether the compiler we will get has either is not known.
+With multiplexers inside the memory, their side towards the logic is tested by neither scan nor self-test.
+
+### What was shown
+
+- **The function is unchanged** with `mt_run`, `scan_test` and `scan_en` at 0: `tools/chip_scan_same.py`, all registers, memory pins, ports, and each net behind a new multiplexer, while the self-test's registers hold anything. Swapped memory outputs, swapped inputs and a wrong gate at an input are refused.
+- **Good memories pass, planted faults are found** (`tools/chip_mbist_check.py`: the mapped netlist in Verilator, memories with random content). Seventeen kinds of fault: cells stuck or not changing, address lines, a second word written, three couplings, neighbouring bits joined, write and read enables, output bits, wrong ROM words.
+
+| block | memories | planted faults | found |
+|---|---:|---:|---:|
+| `itx2d` | 48 | 1,440 | all |
+| `ipred` | 4 | 120 | all |
+| `sr_stream` | 7 | 416 | all |
+| `sr_stream` on the IHP kit's memories | 19 | 570 | all |
+| `sr_stream` on the made-up kind | 7 | 208 | all |
+
+  **Not tried yet: the signature of the ROMs**, and `tile_syntax` with its 19 RAMs of many shapes; that run is under way. On the IHP memories the good case also passes with the kit's own Verilog models.
+
+- **The engine's own faults:** scan finds 71 % of the 31,240 on `sr_stream`; of 200 drawn from the rest the self-test finds 161. Together 94 %, estimated from those 200: between 92.6 and 95.8 % (95 % interval).
+- **Two more tables** (`tools/chip_mbist_other.py`): `sr_stream` on the IHP kit's two-port memories, 19 of them, with separate enables for memory, reading and writing and their own test pins; and on a made-up kind with active-low enables, data after one or two clocks, and every mixture of own test parts.
 
 ## Tools there are
 
