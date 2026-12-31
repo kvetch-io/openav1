@@ -61,4 +61,10 @@ for lim, m in ((LIM % 'b', {'b': 'BUF_X32'}), (LIM.replace('max capacitance', 'm
     except SystemExit as e: assert 'no repair known' in str(e)
     else: raise AssertionError('not refused')
 assert M.delays('-0.003 _1_/W0_D[13]\n-0.028 q[2]\n-0.039 a/b/D\n0.01 x\n') == [('delay', '_1_/W0_D[13]', '1'), ('delay', 'q[2]', '2'), ('delay', 'a/b/D', '3')]
+# marks inside a via of the power grid: a sliver is taken out by its name, a via as wide as a wire is no known case; marks() leaves both to slivers()
+via = lambda n: f"<item><category>'VIA4.3'</category><cell>VIA_{n}</cell><values><value>polygon: (0,0;0,1;1,1)</value></values></item>"
+assert M.slivers(via('via4_5_560_40_1_1_600_600') * 2 + c1) == [('via', 'via4_5_560_40_1_1_600_600')] and run(via('via4_5_560_40_1_1_600_600'), c1, c2) == run(c1, c2)
+try: M.slivers(via('via4_5_560_1680_3_1_600_600'))
+except SystemExit as e: assert 'no repair known' in str(e)
+else: raise AssertionError('not refused')
 print('chip_lay_mend: ok')

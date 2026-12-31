@@ -367,6 +367,16 @@ if {$stage eq "plan"} {
         }
         puts "LAY mend: $n buffers before $end, the last at [ord::dbu_to_microns $x] [ord::dbu_to_microns $y]"
     }
+    foreach l $todo { lassign [split $l " "] kind v               ;# the power grid's vias of this name: a strap over a sliver of a supply (tools/chip_lay_mend.py)
+        if {$kind ne "via"} { continue }
+        set c 0
+        foreach n [$b getNets] { if {![$n isSpecial]} { continue }
+            foreach w [$n getSWires] { foreach x [$w getWires] { if {[$x isVia] && [set q [$x getBlockVia]] ne "NULL" && [$q getName] eq $v} { odb::dbSBox_destroy $x; incr c } } }
+        }
+        if {!$c} { error "mend: no via $v in the power grid" }
+        puts "LAY mend: $c vias $v taken out of the power grid"
+        foreach n {VDD VSS} { check_power_grid -net $n }
+    }
     foreach n $touched { guides_near $n }                        ;# the new nets have no guides, and the old ones end elsewhere now
     global_connect; check_placement -verbose
     if {$k} { detailed_route -output_drc $out/drc.rpt -output_maze $out/maze.log -verbose 1 -drc_report_iter_step 1 }

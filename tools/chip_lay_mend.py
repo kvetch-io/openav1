@@ -8,6 +8,8 @@ Two kinds are known, both things OpenROAD's own checks pass:
                   wire's width on the corner:                        corner <net> <layer> <x> <y>
   METALn_ANTENNA  the metal of one layer that hangs on a gate before a diffusion is connected. OpenROAD counts every piece of that layer alone, KLayout all pieces that are
                   joined below or in it (the stricter reading). Mended with a diode at the pin whose gate it is:  diode <net> <instance> <pin>
+  marks inside a power grid's via  a strap that covers a sliver of a memory's supply gets a via narrower than its layer allows (tile_syntax: 0.02 um, 74 of them on one strap).
+                  Mended by taking these vias out; stage mend stops if the grid is not whole without them:  via <name>
 And from limits.txt, the limits on extracted wires:
   max capacitance an output whose wire came out longer than the repair took it for: the next size of its cell, near its place:  size <instance> <cell>
 And from ends_routed_hold.txt, the ends whose data comes too early by the extracted wires: small buffers before the end, one up to 0.015 ns, one more for each 0.02 ns after that:
@@ -63,9 +65,18 @@ def net(t, unit):
             x, y = a, b
     return name, ends, seg
 
+def slivers(text):
+    """the power grid's vias with marks of their own, by name; only those whose metal is narrower than the thinnest wire (sizes in the name, 1/2000 um)"""
+    r = set(re.findall(r'<cell>VIA_(\S+?)</cell>', ''.join(re.findall(r'<item>.*?</item>', text, re.S))))
+    for v in r:
+        m = re.match(r'via(\d+)_\d+_(\d+)_(\d+)_', v)
+        if not m or min(int(m[2]), int(m[3])) / 2000 >= WIDTH[int(m[1])]: raise SystemExit(f'chip_lay_mend: marks in the via {v}: no repair known')
+    return sorted(('via', v) for v in r)
+
 def marks(text, library=(), own=(), passed=None):
     """every mark as (rule, corners, gate area). library: names of its cells; own: the marks they have by themselves, (cell, rule, place)"""
     for i in re.findall(r'<item>(.*?)</item>', text, re.S):
+        if '<cell>VIA_' in i: continue                       # slivers()
         kind = re.search(r'<category>(.*?)</category>', i)[1].strip("'"); c = re.search(r'<cell>(.*?)</cell>', i); c = c and c[1]
         v = re.findall(r'<value>(.*?)</value>', i, re.S)
         xy = [tuple(map(float, q)) for q in re.findall(r'(-?[\d.]+),(-?[\d.]+)', v[0])]
@@ -151,8 +162,9 @@ def main():
     old = [tuple(l.split()) for l in open(f'{w}/mend.txt') if l.startswith('corner')] if os.path.exists(f'{w}/mend.txt') else []
     r = mend(m, g, wires(f'{w}/{block}.def'), old)
     z = sizes(open(f'{w}/limits.txt').read(), next(wires(f'{w}/{block}.def'))[0], names); r += z
+    v = slivers(open(f'{w}/drc_klayout.lyrdb').read()); r += v
     d = delays(open(f'{w}/ends_routed_hold.txt').read()); r += d
     open(f'{w}/mend.txt', 'w').writelines(' '.join(x) + '\n' for x in r)
-    print(f'LAY mend: {len(m)} marks, {sum(x[0] == "corner" for x in r)} corners and {sum(x[0] == "diode" for x in r)} diodes to add, {len(z)} cells one size up, {len(d)} ends to delay')
+    print(f'LAY mend: {len(m)} marks, {sum(x[0] == "corner" for x in r)} corners and {sum(x[0] == "diode" for x in r)} diodes to add, {len(z)} cells one size up, {len(d)} ends to delay, {len(v)} kinds of sliver vias to take out')
 
 if __name__ == '__main__': main()
