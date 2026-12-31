@@ -28,8 +28,9 @@ case "$verb" in
     for x in n i g c; do bash bin/wt_setup.sh "$W$x" "$S" > "$R/setup-$x.out" 2>&1 & done; wait
     for x in n i g c; do [ "$(sha $x)" = "$S" ] && [ -e "$W$x/venv" ] || { echo "round.sh: $W$x is not set up: $R/setup-$x.out"; exit 1; }; done
     cd "${W}n" && CHG=$chg $ramq run sim --name "b$n-night" --min-width 6 --max-width 30 --base-gb 5 --per-worker-gb 1.8 --detach --log "$HOME/logs/b$n-night.log" -- env NIGHTLY_PAR={J} bin/nightly_run.sh "$PWD" "b$n-$S"
-    cd "${W}i" && (CHG=$chg exec setsid nohup bash bin/image.sh "$PWD" "b$n" $("$here/batch.sh" standing)) > "$HOME/logs/image-b$n.out" 2>&1 < /dev/null &
-    cd "${W}g" && (PFW=$PWD PFTAG=b$n PFM=b$n PFG=$HOME/gate/dec_host9b$n BLK=dec_host9b$n CHG=$chg VERILATOR=$HOME/toolchains/tc-20260927/oss-cad-suite/bin/verilator \
+    # each subshell's own output goes to its log: one that kept the caller's would hold a pipe behind this script open until the image is built (WF-52)
+    (cd "${W}i" && CHG=$chg exec setsid nohup bash bin/image.sh "$PWD" "b$n" $("$here/batch.sh" standing)) > "$HOME/logs/image-b$n.out" 2>&1 < /dev/null &
+    (cd "${W}g" && PFW=$PWD PFTAG=b$n PFM=b$n PFG=$HOME/gate/dec_host9b$n BLK=dec_host9b$n CHG=$chg VERILATOR=$HOME/toolchains/tc-20260927/oss-cad-suite/bin/verilator \
       exec setsid nohup bash bin/gate.sh) > "$HOME/logs/gate-b$n.out" 2>&1 < /dev/null &
     cd "${W}c" && $ramq run - --label chip-synth --base-gb 27 --per-worker-gb 0 --max-width 1 --name "chip-b$n" --detach --log "$HOME/chip/chip-b$n.log" -- \
       bin/chip_synth.sh decoder --lib nangate45 --no-repair-timing -G REF_CACHE=16 --out "$(chipdir)"
