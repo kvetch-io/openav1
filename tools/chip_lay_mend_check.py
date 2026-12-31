@@ -43,6 +43,16 @@ assert run(item('METAL3_ANTENNA', 'polygon: (4,3.965;4,4.035;9,4.035;9,3.965)', 
 assert run(item('METAL4_ANTENNA', 'polygon: (14.93,14.93;14.93,15.07;15.07,15.07;15.07,14.93)', .02)) == [('diode', 'square', 'd', 'A')]
 assert 'no repair known' in refused(item('METAL3.2', 'edge-pair: (1,1;1,2)|(2,2;2,1)'))
 assert 'no net found' in refused(item('METAL3_ANTENNA', 'polygon: (40,40;40,40.07;50,40.07;50,40)', .02))
+inner = lambda kind, value, cell: item(kind, value).replace('<values>', f'<cell>{cell}</cell><values>', 1)           # marks KLayout files under a library cell
+OWN = {('SDFF_X1', 'METAL1.5', '0.7300,0.6600 0.9816,0.6600 0.9250,0.7300 0.6734,0.7300')}; at = 'edge-pair: (0.73,0.66;0.9816,0.66)/(0.925,0.73;0.6734,0.73)'
+def filed(*a, lib=('SDFF_X1', 'DFF_X1')):
+    p = []
+    try: return list(M.marks(inner(*a), lib, OWN, p)), p
+    except SystemExit as e: return str(e)
+assert filed('METAL1.5', at, 'SDFF_X1') == ([], [('SDFF_X1', 'METAL1.5')])                 # on the list: passed over and named
+for bad in (('METAL1.5', at, 'DFF_X1'), ('METAL1.4', at, 'SDFF_X1'), ('METAL1.5', at.replace('0.66', '0.67'), 'SDFF_X1')):      # another cell, rule or place: an error
+    assert 'not a mark it has by itself' in filed(*bad), bad
+assert filed('METAL1.5', at, 'msac')[0], 'a mark of the block itself is kept'
 LIM = 'max slew\n\nmax capacitance\n\nPin   Limit  Cap  Slack\n----\n%s/Z   60.65   74.80  -14.15 (VIOLATED)\n'
 assert M.sizes(LIM % 'a/g', {r'a\/g': 'BUF_X1'}, {'BUF_X1', 'BUF_X2'}) == [('size', r'a\/g', 'BUF_X2')]
 assert M.sizes('max capacitance\n\n', {}, set()) == []
