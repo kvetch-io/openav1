@@ -7,7 +7,7 @@ logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corne
 
 **Hold met inside the block, and at its pins against an assumed neighbour; between blocks it is shown at the top.** A block's outputs are held for a reader that needs no hold time; a memory needs some ([below](#hold-between-blocks-to-be-shown-at-the-top)).
 
-**State, 2026-12-31.** Finished at 3.03 ns: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, `mc_filt`, and `mf_project`, the small one the chain was proven on. `itx2d` has the least to spare: +0.109 ns.
+**State, 2026-12-31.** Finished at 3.03 ns: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, `mc_filt`, a whole tile engine in one piece ([below](#a-whole-tile-engine-laid-out-flat)), and `mf_project`, the small one the chain was proven on. `itx2d` has the least to spare: +0.109 ns.
 
 `mc_filt` was laid out twice: on 2026-12-30 the version before K60-300 (402 MHz inside), on 2026-12-31 the version of batch 39 (426 MHz inside); **batch 40 changes it** (a new horizontal pass and a faster vertical one for scaled runs). The figures below are of the version of batch 39. Its hold inside the block has only +0.005 ns to
 spare: planned with 0.050 on estimated wires, this is what the extracted ones leave.
@@ -183,13 +183,13 @@ so pins were judged against the wrong moment. Paths inside a block do not depend
 | `mf_project` | 0.304 / 0.295 | +1.571 (0) | +0.044 (0) | +1.166 (0) | +1.175 (0) | +0.062 (0) | +0.053 (0) |
 | `mc_filt`, version before K60-300 | 0.955 / 0.895 | +0.539 (0) | +0.005 (0) | +0.253 (0) | +0.193 (0) | -0.012 (1) | +0.048 (0) |
 | `mc_filt` | 0.962 / 0.886 | +0.680 (0) | +0.005 (0) | +0.316 (0) | +0.240 (0) | -0.055 (55) | +0.021 (0) |
-| `tile_syntax` flat, not finished | 0.963 / 0.878 | +0.332 (0) | +0.016 (0) | +0.079 (0) | +0.164 (0) | -0.034 (44) | +0.051 (0) |
+| `tile_syntax` flat | 0.965 / 0.881 | +0.306 (0) | +0.029 (0) | +0.033 (0) | +0.117 (0) | -0.015 (3) | +0.069 (0) |
 
 "Pin" is the worst of inputs, outputs and paths straight through. **How the table was checked:** the assumed arrival moved by 0.050 ns more, on each of the ten: the slack at inputs and outputs moves by 0.050, setup and hold in opposite directions, inside and straight through by nothing.
 
-- **No finished block misses a setup or a hold at its pins.** No miss of the old reckoning was a real shortfall: all of them, 1 and 44 ends here and 57 in `mc_filt` before its repairs, are outputs that only the imagined neighbour's clock made early.
+- **No finished block misses a setup or a hold at its pins.** No miss of the old reckoning was a real shortfall: all of them, 1 and 3 ends here, 57 in `mc_filt` before its repairs and 44 in the engine's first layout, are outputs that only the imagined neighbour's clock made early.
 - **It is still an assumption.** The real neighbour's clock comes from the top's tree, which does not exist yet. `mc_filt`'s outputs bear a neighbour 0.021 ns later than the average; 0.10 ns of skew is more than any block has at all its pins. That is what the next section leaves to the top.
-- `tile_syntax`: `rst` is assumed at 0.4 ns here, was at 1.0. At 1.0 it missed by 0.034; by the shift of 0.085 it would now be met by 0.051, not timed.
+- `tile_syntax`: `rst` is assumed at 0.4 ns; it has 0.227 ns to spare, so it may arrive at 0.62.
 
 ## Hold between blocks, to be shown at the top
 
@@ -200,8 +200,8 @@ what the reader really adds (`out_min_of`), and pins nobody reads (`unread`). Sk
 |---|---|---:|---:|---:|---:|
 | `mc_filt` | `h_buf_busy[1:0]` to the reference fetches | -0.006 | 0.027 | 0.021 | **-0.08** |
 | `mc_filt` | `h_seq[2:0]` to the luma reference fetch | -0.014 | 0.092 | 0.078 | **-0.02** |
-| the engine, flat | 24 of `rec_w` to the event stores | 0.051 | -0.050 | 0.00 | **-0.10** |
-| the engine, flat | 20 of `tx_rec` to the event stores | 0.065 | -0.020 | 0.045 | **-0.055** |
+| the engine, flat | `rec_w` to the event stores | 0.086 | -0.050 | 0.036 | **-0.06** |
+| the engine, flat | `tx_rec` to the event stores | 0.109 | -0.020 | 0.089 | **-0.01** |
 
 The engine's readers are memories, which want their inputs held for 0.05 ns (assumed in the memories' models). **"No hold time" is therefore too kind for any output that ends in a memory.** Which outputs of the finished blocks do (`bin/chip_hold_out.sh`, netlist of e73c0fad, before the last changes of the RTL; no wires; one of the four engines, the others are copies):
 
@@ -321,20 +321,26 @@ measured. Repeaters need metal5 and 6 free around them, to step aside from the p
 
 ## A whole tile engine, laid out flat
 
-`tile_syntax` with its memories in one piece, to see what the parts leave open. **Flat, and not a finished block**: 10 KLayout marks and 3 outputs over their capacitance are left, and it was not mended.
+`tile_syntax` in one piece, 20 memories, `blk_syntax` and `msac` dissolved in it. **A finished block since 2026-12-31**, by all four conditions, with one assumption of weight: **the reset arrives 0.4 ns after the clock**, from a register beside the engine (in the RTL since batch 39; where it stands and how long its wire is, is not laid out).
 
 | | |
 |---|---:|
 | outline um | 2,157 x 1,523 |
-| cells | 150,271, 0.246 mm2 |
+| cells | 151,092, 0.246 mm2 |
 | memories mm2 | 1.925 |
-| used beside the memories | 18.3 % |
-| longest path from register to register, extracted | 2.698 ns = 371 MHz |
-| setup ns, late ends | +0.164, 0, with `rst` assumed at 0.4 ns |
-| hold ns, early ends | +0.016, 0; 44 outputs were early only against [the old arrival](#the-neighbours-clock) |
+| used beside the memories | 18.4 % |
+| routed wire m | 4.50 |
+| longest path from register to register, extracted | 2.724 ns = 367 MHz |
+| setup ns, late ends | +0.117, 0 |
+| hold ns, early ends | +0.029, 0 |
+| KLayout marks, outputs over their capacitance | 0, 0 |
 | same logic | yes |
 
-Four of the ten marks are one via of the power grid (`via4_5_560_40`): a strap of metal5 covers 0.04 um of a memory's supply, and the via made for it breaks its own rules. The memory has to move, or the strap.
+**Against its two parts laid out alone:** `blk_syntax` has 430 MHz and `msac` 506, the engine 367. Its longest path starts at a register outside both (`u_sq_k`) and ends in `msac`: layouts of the parts cannot show it. Their cells take the same area in the engine as alone, 0.119 and 0.023 mm2, without the buffers.
+The rest of the engine was not laid out as blocks, so there is no engine made of separate blocks to compare with.
+
+A first layout (371 MHz) had 10 KLayout marks and 3 outputs over their capacitance. The second, with `rst` at 0.4 instead of 1.0 ns and hold planned with 0.060 instead of 0.030 ns, had 6 marks: one corner, and a via of the power grid that breaks its own rules. A strap of metal5 covers 0.02 um of a memory's
+supply there; moving the memory by 1.4 um did not help. **One mending:** the corner filled, the 73 vias taken out by name (`tools/chip_lay_mend.py`; the power grid is whole without them). 3.4 hours on 4 threads, 7.5 GB.
 
 ## Which RTL each layout is of
 
