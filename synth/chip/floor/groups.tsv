@@ -13,4 +13,6 @@ bank_ask_v	vch	rs	.*bk_.*
 bank_hold_v	rs	vch	.*bk_hold.*
 bank_data_v	rs	vch	.*bk_data.*	far
 qpel_mi	ylr	miy	.*
-rst_engine0	hst	ts0	.*rst.*
+rst_reg0	hst	reg0	.*rst.*
+rst_engine0	reg0	ts0	.*rst.*
+cfg_engine0	reg0	ts0	(?!.*rst).*

@@ -1,0 +1,6 @@
+# the parts whose block is laid out to finished metal: its layout in cut.tsv, the block; the plan takes the outline from synth/chip/lay/<block>.tcl as it is (docs/chip-floorplan.md)
+tile_syntax	tile_syntax
+itx2d	itx2d
+ipred	ipred
+mc_filt	mc_filt
+sr_stream (luma)	sr_stream
