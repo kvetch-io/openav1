@@ -474,9 +474,7 @@ class Host:
                 if HR.cdef_on(th0):
                     await TH.write_wide(ax, HR.R_CH, TT.pack(HR.CDEF_FIELDS, HR.cdef_vals(th0)), HR.CH_WORDS)
                 await ax.write(HR.R_CTRL, HR.CTRL_PIPE | (cols << 16))
-                if damaged and case == "noframe":            # (its motion vector rows would go one row beyond the frame's area: seen 2026-12-29, with and without the gate)
-                    await ax.write(HR.R_FS_CFG, 0)
-                else:
+                if not (damaged and case == "noframe"):      # tiles without a frame (until K60-298 their motion vector rows went behind the area of the frame before)
                     await ax.write(HR.R_START, HR.START_FRAME)
                 self.t0 = self.now(); self.uns = 0; saved = False
                 if refuse:
@@ -504,7 +502,7 @@ class Host:
                         await self.seq(HR.sv_regs(L["cdf_base"], lanes[ks.index(ph.context_update_tile_id)]))
                         await ax.write(HR.R_START, HR.START_SAVE); saved = True
                         await self.wait(HR.R_FS_STATUS, HR.FS_SV_DONE, HR.FS_SV_DONE, f"{tag}: CDF save")
-                if damaged and case == "noframe":            # tiles without a frame: they run to their end, ERR bit 2 says so, nothing is filtered (K60-289)
+                if damaged and case == "noframe":            # tiles without a frame: none starts, ERR bit 2 says so, STATUS says done (K60-298)
                     e = await ax.read(HR.R_ERR)
                     if e & 4 == 0:
                         self.found.append(("tiles without a frame, no error", self.name, f"{tag}: ERR 0x{e:x}"))
@@ -786,4 +784,4 @@ async def bad_then_good(dut):
     if host.resets_in_copy:                                  # the nightly's minimum (OK_NEED) reads these
         dut._log.info(f"OK: {dict(good=good, cache_hits=hits, resets_in_copy=host.resets_in_copy, one_read_a_row=host.reads_a_row[0], more_reads_a_row=host.reads_a_row[1])}")
         return
-    dut._log.info(f"OK: {dict(frames=good, dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1], bad_values=host.values, bad_headers=host.refused, stood_still=host.still)}")
+    dut._log.info(f"OK: {dict(frames=good, dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1], bad_values=host.values, bad_headers=host.refused, stood_still=host.still, noframe=getattr(host, 'noframe', 0))}")

@@ -1,7 +1,7 @@
 """The host that sleeps (docs/datasheet.md "Interrupt, idle, lock"): the streams of test_dec_host_inter with a host that reads a status register a second
 time only after an interrupt. A cause that is lost, or one that is missing, leaves it asleep, and the run fails (IRQ_LIMIT clocks). IRQ_STATUS is cleared
 before the register is read, as the datasheet tells a driver. The watchdog is on (IRQ_WD units) and must not fire. Then, on the same dec_host:
-refused starts in a row (each must answer), a frame that stands still (the watchdog, twice), the idle pin after a soft reset, the lock on the reads, and
+refused starts in a row, a tile without a frame among them (each must answer), a frame that stands still (the watchdog, twice), the idle pin after a soft reset, the lock on the reads, and
 VERSION / FEAT against the build."""
 import collections
 import os
@@ -17,7 +17,7 @@ POLLED = (HR.R_STATUS, HR.R_DMA_STATUS, HR.R_FS_STATUS)
 NAMES = ("tile", "frame", "left", "load", "save", "err", "watchdog", "idle")
 LIMIT = int(os.environ.get("IRQ_LIMIT", "2000000"))
 WD = int(os.environ.get("IRQ_WD", "4"))
-n = collections.Counter({f"by_{x}": 0 for x in NAMES} | dict(sleeps=0, started=0, refused=0, locked=0, clock_off=0))
+n = collections.Counter({f"by_{x}": 0 for x in NAMES} | dict(sleeps=0, started=0, refused=0, noframe=0, locked=0, clock_off=0))
 rd, wr = axil.AxiLite.read, axil.AxiLite.write
 last = [None]
 HDR = range(HR.R_HDR, HR.R_HDR + 4 * HR.HDR_WORDS, 4)
@@ -125,6 +125,14 @@ async def dec_host_irq(dut):
     await HR.soft_reset(ax)
     assert await rd(ax, HR.R_IRQ_MASK) == 0xFF, "a soft reset has cleared the mask"
     await wake(ax, HR.IRQ_IDLE, HR.IRQ_WATCHDOG)
+    # refused: a tile while no frame runs, with a good header (K60-298). It has no frame to end, and answers each time
+    for k in range(3):
+        await clear(ax)
+        await wr(ax, HR.R_START, HR.START_TILE)
+        await wake(ax, HR.IRQ_TILE | HR.IRQ_ERR, HR.IRQ_FRAME | HR.IRQ_LEFT | HR.IRQ_WATCHDOG)
+        assert await rd(ax, HR.R_ERR) & 4, "a tile without a frame, and ERR bit 2 is down"
+        n["noframe"] += 1
+    await clear(ax)
     # the lock
     row = 5 | 1 << 31
     await wr(ax, HR.R_PERF_SEL, 0)
