@@ -31,6 +31,16 @@ OUT_PORTS = ["busy", "h_ready", "done", "done_tag", "v_active", "perf_flags", "h
              "out_valid", "out_tag", "out_x", "out_y", "out_pix4", "out_mask", "out_pair", "out_valid_b", "out_pix4_b", "out_wide", "out_n", "out_pix16"]
 
 
+LIMITS = ("s32x32", "w32_step64", "w32_step2048", "h32_step64", "h32_step2048")
+
+
+def count_limits(stats, w, h, xs, ys):
+    """Scaled runs at mc_filt's limits: 32 x 32, and 32 across or down with the smallest or the largest step in that direction."""
+    if (xs, ys) != (1024, 1024):
+        for k, hit in zip(LIMITS, (w == h == 32, w == 32 and xs == 64, w == 32 and xs == 2048, h == 32 and ys == 64, h == 32 and ys == 2048)):
+            stats[k] += hit
+
+
 def port_trace(dut):
     return PortTrace(dut, OUT_PORTS, valid_view if os.environ["MC_TRACE"] == "valid" else None) if os.environ.get("MC_TRACE") else None
 
@@ -330,7 +340,7 @@ async def mc_filt_vs_model(dut):
     await RisingEdge(dut.clk)
     dut.v_hold.value = 0; dut.out_wait.value = 0
     cocotb.start_soon(watch(dut))
-    stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0, "clamped": 0}
+    stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0, "clamped": 0, **dict.fromkeys(LIMITS, 0)}
     tr = port_trace(dut)
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
@@ -419,6 +429,7 @@ async def mc_filt_vs_model(dut):
                                                 f"row {got[i][:8]} vs {exp[i][:8]}")
         stats[kind] += 1
         stats["scaled"] += (xs, ys) != (1024, 1024)
+        count_limits(stats, w, h, xs, ys)
         stats["warp"] += use_warp
         stats["samples"] += w * h
     dut._log.info(f"OK: {stats}; runs by trim (none, x, y, both) {TRIM_RUNS}{trace_line(tr)}")
@@ -576,7 +587,7 @@ async def mc_filt_overlap(dut):
     scaled_share = float(os.environ.get("MC_SCALED", "0.4"))
     warp_share = float(os.environ.get("MC_WARP", "0.3"))
     runs = 0
-    stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0}
+    stats = {"single": 0, "avg": 0, "dist": 0, "pair": 0, "scaled": 0, "warp": 0, "samples": 0, **dict.fromkeys(LIMITS, 0)}
     for it in range(iters):
         bd = rng.choice([8, 10, 10])
         mx = (1 << bd) - 1
@@ -662,6 +673,7 @@ async def mc_filt_overlap(dut):
             assert not col.failures, col.failures[0]
         stats[kind] += 1
         stats["scaled"] += (xs, ys) != (1024, 1024)
+        count_limits(stats, w, h, xs, ys)
         stats["warp"] += use_warp
         stats["samples"] += w * h
     waited = 0
