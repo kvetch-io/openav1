@@ -8,6 +8,6 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
   build-essential git cmake meson ninja-build nasm pkg-config \
   python3-pip python3-venv python3-dev ccache curl wget unzip zstd \
   perl help2man flex bison autoconf libfl-dev zlib1g-dev liblz4-dev \
-  jq bc poppler-utils \
+  jq bc poppler-utils ffmpeg \
   yosys aom-tools
 echo APT_DONE

@@ -4,6 +4,7 @@ cell_util	0.50	step 1: every block hardened at 0.50 to 0.55 closed with it (docs
 macro_util	0.80	ASSUMED: share of an area full of macros that is macro (channels, pin rows). Step 1's packer reached 0.5 with cells beside it
 array_ns_per_mm	0.30	only for the access time of a large memory; the area does not depend on it (sram_lib.py)
 channel_um	100	CHOICE: free strip between two parts, for the wires that cannot pass over a block. With 20 the estimate of `trial` had 0.7 % of the grid over its tracks, with 100 it has 0.4 %
+strip_um	28	CHOICE: height of a strip of the top's cells in a channel: 20 rows, about a third full with the frame settings' 1,118 registers and 4,873 cells; 36 um stay free on both sides for repeaters
 edge_um	60	ASSUMED: ring for power and pins
 inside_loose	0.25	ASSUMED: a wire ends a quarter of the half perimeter inside a loose part, that is halfway to its middle
 inside_array	0.50	a memory array's farthest macro, from the middle of the side it is reached from: half its half perimeter
@@ -11,6 +12,7 @@ inside_hard	0.0	the way inside a hardened block is in the block's own timing onc
 aspect_max	2.5	ASSUMED
 static_weight	0.15	ASSUMED, search only: registers written before a frame (hst) may take a clock more, so their wires count less
 comb_weight	5	CHOICE, search only: a signal that comes out of logic counts this many times more, it has less of the clock left
+die_weight	2	CHOICE, search only: a die 1 % larger than its parts and channels counts like 2 % more wire
 late_weight	2e7	CHOICE, search only: um of wire that a crossing 1 ns over the first target counts as
 ns_per_mm	0.148	measured capacitances of metal5 (OpenRCX, K60-297), BUF_X8 every 1.0 mm
 ns_per_mm_top	0.056	ASSUMED capacitances of metal7, 1.22 x setRC.tcl like the metals measured

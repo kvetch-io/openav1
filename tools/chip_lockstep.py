@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """chip_lockstep.py: does the netlist of a chip run decode? (K60-288; docs/chip-memories.md)
 
-  chip_lockstep.py <chip dir> [--ivf a.ivf,b.ivf] [--frames 0,1] [--jobs 4] [--work DIR] [--random SEED]
+  chip_lockstep.py <chip dir> [--ivf a.ivf,b.ivf] [--frames 0,1] [--jobs 4] [--work DIR] [--random SEED] [--name NAME]
 
 The netlist of `bin/chip_synth.sh decoder` as it stands once the memories are cut out (<chip dir>/words.il, written by that run), bound beside the RTL in the
 decoder's own bench: the same inputs, every output compared at every clock while the bench decodes the streams and compares the pictures. No recording, so it
@@ -58,8 +58,8 @@ endmodule
 
 
 # key and inter frames of 8 and 10 bits, and what they must have brought (tb/features.py), or the run fails
-STREAMS = ('mf_small_8bit', 'inter_warp_8bit', 'inter_10bit', 'inter_masks_10bit')
-NEED = 'bd8:8,bd10:12,inter:15,cfl:8,local_warp:350,obmc:400,compound:100,wedge:20,deblock:8,cdef:100,wiener:4,sgr:2'
+STREAMS = ('mf_small_8bit', 'inter_warp_8bit', 'inter_10bit', 'inter_masks_10bit', 'inter_scaled_8bit', 'inter_scaled2_8bit')
+NEED = 'bd8:8,bd10:12,inter:15,cfl:8,local_warp:350,obmc:400,compound:100,scaled:400,wedge:20,deblock:8,cdef:100,wiener:4,sgr:2'
 
 
 def filler(rnd, width, i):
@@ -149,7 +149,8 @@ def main():
     ap.add_argument('chip'); ap.add_argument('--ivf', default=','.join(f'{ROOT}/streams/inter/{x}.ivf' for x in STREAMS))
     ap.add_argument('--frames'); ap.add_argument('--jobs', type=int, default=4); ap.add_argument('--work')
     ap.add_argument('--random', type=int, metavar='SEED')
-    a = ap.parse_args(); chip = os.path.abspath(a.chip); w = os.path.abspath(a.work or f'{chip}/lockstep' + ('' if a.random is None else f'_random{a.random}')); os.makedirs(w, exist_ok=True)
+    ap.add_argument('--name', default='', help='a run beside the usual one: its result goes to lockstep_<name>.txt')
+    a = ap.parse_args(); ext = (f'_{a.name}' if a.name else '') + ('' if a.random is None else f'_random{a.random}'); chip = os.path.abspath(a.chip); w = os.path.abspath(a.work or f'{chip}/lockstep' + ext); os.makedirs(w, exist_ok=True)
     if not os.path.exists(f'{chip}/words.il'):
         sys.exit(f'chip_lockstep: no {chip}/words.il: a decoder run of bin/chip_synth.sh from before K60-288 does not have it')
     cfg = open(f'{chip}/config.txt').read(); params = dict(x.split('=') for x in re.search(r'^params (.*)$', cfg, re.M)[1].split()); sha = re.search(r' commit (\S+)', cfg)[1]
@@ -171,7 +172,7 @@ def main():
     shut = re.findall(r'\[idle_gate\] \S+ shut in \d+ of \d+ clocks, (\d+) times', text); gated = 'cell \\CLKGATE_X1 ' in open(f'{chip}/words.il').read(); ok = ok and (not gated or sum(map(int, shut)) > 0)
     il = hashlib.sha1(open(f'{chip}/words.il', 'rb').read()).hexdigest()[:12]
     text = f"{'PASS' if ok else 'FAIL'} commit {sha} words.il {il} streams {','.join(os.path.basename(x) for x in a.ivf.split(','))} frames {a.frames or 'all'}{'' if a.random is None else f' random start values, seed {a.random}'} bench rc {rc}\n" + (f"the gate on the decoder's clock shut {sum(map(int, shut))} times\n" if gated else '') + ''.join(l[l.index('LOCKSTEP'):] + '\n' for l in lines[:8]) + 'covered: ' + (cov[0] if cov else '(nothing: it did not get to the end)') + '\n'
-    open(f'{chip}/lockstep' + ('' if a.random is None else f'_random{a.random}') + '.txt', 'w').write(text); print(text, end=''); print(f'{time.time() - t0:.0f} s in all')
+    open(f'{chip}/lockstep{ext}.txt', 'w').write(text); print(text, end=''); print(f'{time.time() - t0:.0f} s in all')
     if ok:
         [shutil.rmtree(d, ignore_errors=True) for d in glob.glob(f"{ROOT}/build/*_{env['TS_BUILD_TAG']}") + ([w] if not a.work else [])]
     else:

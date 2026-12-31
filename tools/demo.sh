@@ -23,7 +23,7 @@ mkdir -p "$OUT"
 LOG=$OUT/$name.log
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
-bold "openav1: AV1 intra decoder in SystemVerilog, simulated with Verilator on this machine"
+bold "openav1: AV1 decoder in SystemVerilog, simulated with Verilator on this machine"
 echo "stream:    ${STREAM#$ROOT/} ($(stat -c %s "$STREAM") bytes of AV1)"
 echo "reference: dav1d's decoded picture, ${REF#$ROOT/}/$name.yuv"
 echo "mode:      the in-loop filters trail the tile decoder by superblock rows (pipelined)"

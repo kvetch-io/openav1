@@ -6,7 +6,7 @@
 #   1. python venv with cocotb 2.x (the testbenches), pytest, numpy
 #   2. OSS CAD Suite (YosysHQ nightly): yosys with the slang frontend, used for full-SystemVerilog synthesis
 #      estimates (`yosys -p "plugin -i slang; read_slang ..."`), and the Verilator that tb/runner.py simulates
-#      with (5.053 in the release below; a packaged one can be too old: 5.032 gives wrong samples without an error)
+#      with (5.055 in the release below; a packaged one can be too old: 5.032 gives wrong samples without an error)
 #   3. dav1d (pinned) with the openav1 golden-trace hooks applied by tools/dav1d_trace_patch.py, built
 #      asm-free into prefix-trace/ (the trace hooks sit in the C paths; --threads 1 when tracing).
 #      Its output is byte-identical to an untraced build, so it also serves as the reference decoder.
@@ -27,7 +27,7 @@ case "$(uname -m)" in
   aarch64) OSS_ARCH=arm64; LIBDIR=aarch64-linux-gnu ;;
   *) echo "unsupported architecture $(uname -m)"; exit 1 ;;
 esac
-OSS_DATE="2026-09-27"                       # YosysHQ/oss-cad-suite-build release tag
+OSS_DATE="2026-12-20"                       # YosysHQ/oss-cad-suite-build release tag
 DAV1D_REV="bf5a879"                         # tools/dav1d_trace_patch.py is written against this revision
 
 # 0. system packages
@@ -49,6 +49,10 @@ if [ ! -x toolchain/oss-cad-suite/bin/yosys ]; then
   curl -L --retry 3 -o toolchain/oss-cad-suite.tgz "$url"
   tar -xzf toolchain/oss-cad-suite.tgz -C toolchain
   rm -f toolchain/oss-cad-suite.tgz
+fi
+vv=$(toolchain/oss-cad-suite/bin/verilator --version | grep -oE '[0-9]+\.[0-9]+' | head -1)
+if [ "$(printf '5.055\n%s\n' "$vv" | sort -V | head -1)" != 5.055 ]; then
+  echo "toolchain/oss-cad-suite is an older download (Verilator $vv, 5.055 is needed): remove that directory and run ./bootstrap.sh again"; exit 1
 fi
 echo "--- oss-cad-suite yosys: $(toolchain/oss-cad-suite/bin/yosys -V); verilator: $(toolchain/oss-cad-suite/bin/verilator --version)"
 

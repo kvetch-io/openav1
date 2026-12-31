@@ -40,6 +40,13 @@ proc constrain {} {
     foreach q $L(unread) { set_false_path -to [get_ports $q] }
     set_input_transition 0.05 [all_inputs]; set_load 10 [all_outputs]
     set_max_fanout 32 [current_design]
+    # scan pins (tools/chip_scan.py): scan_en moves only while the clock stands, the chain's ends belong to the tester. From flip-flop to flip-flop the chain is timed like any path
+    foreach q [all_inputs] {
+        if {[string match scan_* [get_full_name $q]]} { set_false_path -from $q }
+    }
+    foreach q [all_outputs] {
+        if {[string match scan_* [get_full_name $q]]} { set_false_path -to $q }
+    }
 }
 proc write_pins {} {
     global out; set f [open $out/pins.txt w]
@@ -359,6 +366,16 @@ if {$stage eq "plan"} {
             lassign [free_site $d $q] x y o; $d setOrient $o; $d setLocation $x $y; $d setPlacementStatus PLACED
         }
         puts "LAY mend: $n buffers before $end, the last at [ord::dbu_to_microns $x] [ord::dbu_to_microns $y]"
+    }
+    foreach l $todo { lassign [split $l " "] kind v               ;# the power grid's vias of this name: a strap over a sliver of a supply (tools/chip_lay_mend.py)
+        if {$kind ne "via"} { continue }
+        set c 0
+        foreach n [$b getNets] { if {![$n isSpecial]} { continue }
+            foreach w [$n getSWires] { foreach x [$w getWires] { if {[$x isVia] && [set q [$x getBlockVia]] ne "NULL" && [$q getName] eq $v} { odb::dbSBox_destroy $x; incr c } } }
+        }
+        if {!$c} { error "mend: no via $v in the power grid" }
+        puts "LAY mend: $c vias $v taken out of the power grid"
+        foreach n {VDD VSS} { check_power_grid -net $n }
     }
     foreach n $touched { guides_near $n }                        ;# the new nets have no guides, and the old ones end elsewhere now
     global_connect; check_placement -verbose

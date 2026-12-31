@@ -6,12 +6,13 @@ synth/chip/floor/, so a change there and one run redoes the tables, the drawing 
     units.tsv      what the units are (tools/chip_cut_wires.py's input)
     measured/      units.tsv, macros.tsv, bundles.tsv: that tool's output on a whole-decoder netlist; cross.tsv.gz: the slack of
                    every signal between units (bin/chip_cross.sh); chains.tsv: paths through several parts (tools/chip_cross_chains.py)
-    cut.tsv        which units make a part, and whether the part is hardened or loose at the top
+    cut.tsv        which units make a part, and whether the part is hardened, loose at the top, or a strip: cells of the top in the channel between two parts
     changes.tsv, logic.tsv    the memories and cells after the memory work, by state, with the source of each line
     needs.tsv      crossings whose logic changes: the clock they need
     params.tsv     utilisations, wire delay, target clocks: each with its source
+    fixed.tsv      the parts that are finished blocks, with the outline they were laid out in
     tree-<state>.txt    the floorplan as a slicing tree: which parts share a side; sizes
-                   follow from the areas; name:c is a grid of a block's copies in c columns
+                   follow from what each part needs (tools/chip_floor_shapes.py); name:c is a grid of a block's copies in c columns
 Commands:
     cut            the cut list, summed against the netlist's own totals
     memories       the memories by part and array, bits, area
@@ -32,7 +33,10 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'synth', 'chip'))
-from sram_lib import shape_model  # noqa: E402
+from sram_lib import ports, shape_model  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import chip_floor_shapes as shapes  # noqa: E402
+from chip_lay_macros import pins_of  # noqa: E402
 
 
 def states(d):
@@ -70,6 +74,10 @@ class Floor:
         f.mem = collections.defaultdict(list)               # unit -> [key, width, depth, count, ports]
         for r in rows(os.path.join(m, 'macros.tsv'))[1:]:
             f.mem[r[0]].append([f'{r[2]}:{r[3]}:{r[4]}x{r[5]}', int(r[4]), int(r[5]), 1, 1 if r[8:9] == ['1'] else r[7].count('R') + r[7].count('W')])
+        f.outlines = collections.defaultdict(list)           # unit -> its memories' outlines (of the netlist: a state's changes are areas only)
+        for r in rows(os.path.join(m, 'macros.tsv'))[1:]:
+            one = r[8:9] == ['1']; f.outlines[r[0]].append(shapes.outline(shape_model(int(r[4]), int(r[5]), 'R' if one else r[7], f.par['array_ns_per_mm'])[2], len(pins_of(ports(r[7]))[1])))
+        f.fixed = shapes.fixed(d, os.path.join(ROOT, 'synth', 'chip', 'lay'))
         for st in on[1:]:
             ch = [r for r in rows(os.path.join(d, 'changes.tsv')) if r[0] == st]
             for u in {u for r in ch for u in r[1].split(',')}:
@@ -94,9 +102,10 @@ class Floor:
             for r in rows(os.path.join(d, 'logic.tsv')):
                 if r[0] == st:
                     f.cells[r[1]][0] += int(r[2]); f.cells[r[1]][1] += float(r[3])
-        f.parts, f.of = {}, {}
+        f.parts, f.of, f.shapes = {}, {}, {}
         for n, kind, master, us, what in rows(os.path.join(d, 'cut.tsv')):
-            p = Part(n, kind, master, us.split(','), what)
+            p = Part(n, 'loose' if kind == 'strip' else kind, master, us.split(','), what)
+            p.between = master.split('+') if kind == 'strip' else None
             for u in p.units:
                 if u in f.of:
                     sys.exit(f'cut.tsv: unit {u} is in {f.of[u]} and in {n}')
@@ -111,6 +120,8 @@ class Floor:
             sys.exit(f'cut.tsv: units in no part: {sorted(miss)}')
         f.arrays = collections.defaultdict(list)             # copies of one layout must have one outline: they are placed as a grid
         for p in f.parts.values():
+            if p.between:
+                continue
             f.arrays[p.master if p.master != '-' and p.kind == 'hard' else p.name].append(p.name)
         f.arrays = {v[0].rstrip('0123456789') if len(v) > 1 else v[0]: v for v in f.arrays.values()}
         if pairs:                                            # the tile engines as two stacks of two, which the tree may put apart
@@ -153,7 +164,6 @@ class Floor:
             m = max(f.parts[n].area for n in v)
             for n in v:
                 f.parts[n].area = m
-        f.block = {k: sum(f.parts[n].area for n in v) for k, v in f.arrays.items()}
 
     @staticmethod
     def no_fb0(a, to):
@@ -244,35 +254,50 @@ class Floor:
             sys.exit(f'tree-{f.name}.txt: {sorted(set(x.split(":")[0] for x in leaves(r)) ^ set(f.arrays))} differ from the cut')
         return r
 
-    def layout(f, tree, w=None, h=None):
-        tot = sum(p.area for p in f.parts.values())
-        if w is None:
-            w = h = math.sqrt(tot)
+    def shape(f, step):
+        """the parts' shapes at this step of widths, um"""
+        if step not in f.shapes:
+            what = {n: (p.area, [m for u in p.units for m in f.outlines[u]] if f.state == 'now' else [], f.fixed.get(p.master) if p.kind == 'hard' else None) for n, p in f.parts.items()}
+            f.shapes[step] = shapes.Shapes(what, f.arrays, f.par['channel_um'], step)
+        return f.shapes[step]
 
-        def area(n):
-            return f.block[n.split(':')[0]] if isinstance(n, str) else area(n[1]) + area(n[2])
-        box = {}
+    def layout(f, tree, step=40):
+        """part -> its outline without the channel, the die without its ring; None when nothing fits"""
+        r = f.shape(step).place(tree)
+        if r is None:
+            return None
+        box, side = r; g = f.par['channel_um']; out = {}
+        for n, (x, y, w, h) in box.items():
+            q = f.shape(step).parts[n][2]
+            out[n] = (x + (w - q[0]) / 2, y + (h - q[1]) / 2, *q) if q else (x + g / 2, y + g / 2, w - g, h - g)       # a finished block in the middle of its place
+        for n, p in f.parts.items():                          # a strip: the middle of the channel between its two parts, strip_um high, as long as they stand face to face
+            if p.between:
+                a, b = (out[q] for q in p.between); t = f.par['strip_um']
+                lap = [max(a[k], b[k]) for k in (0, 1)]; end = [min(a[k] + a[k + 2], b[k] + b[k + 2]) for k in (0, 1)]; k = 0 if end[0] - lap[0] > end[1] - lap[1] else 1
+                mid = (lap[1 - k] + end[1 - k]) / 2; v = [0, 0, 0, 0]; v[k], v[k + 2], v[1 - k], v[3 - k] = lap[k], end[k] - lap[k], mid - t / 2, t; out[n] = tuple(v)
+                p.stray = lap[1 - k] - end[1 - k] > 1.5 * g or min(v[2:]) <= 0 or v[k + 2] * t < p.area         # not neighbours: no channel to stand in
+        return out, side, side
 
-        def put(n, x, y, w, h):
-            if isinstance(n, str):
-                k, _, c = n.partition(':')
-                v = f.arrays[k]; c = int(c or 1); r = len(v) // c     # c columns
-                for i, q in enumerate(v):
-                    box[q] = (x + i % c * w / c, y + i // c * h / r, w / c, h / r)
-                return
-            s = area(n[1]) / (area(n[1]) + area(n[2]))
-            if n[0] == 'H':                                   # side by side
-                put(n[1], x, y, w * s, h); put(n[2], x + w * s, y, w * (1 - s), h)
-            else:                                             # one on top of the other
-                put(n[1], x, y, w, h * s); put(n[2], x, y + h * s, w, h * (1 - s))
-        put(tree, 0.0, 0.0, w, h)
-        return box, w, h
+    def misfits(f, box):
+        """what is wrong with these outlines (part -> x, y, w, h): too small, too narrow for the memories, another outline than the finished block's, over each other"""
+        out = []; l = [(n, b) for n, b in box.items() if n in f.parts]
+        for n in f.parts:
+            if n not in box: out.append(f'{n}: not in the plan')
+        for n, (x, y, w, h) in l:
+            need, macros, fix = f.shape(40).parts[n]
+            why = (f'{w} x {h} um, laid out in {fix[0]} x {fix[1]}' if max(abs(w - fix[0]), abs(h - fix[1])) > 0.2 else None) if fix else shapes.fits(w + 0.2, h + 1.5, need, macros)        # as much as the snap to sites and rows takes
+            if why: out.append(f'{n}: {why}')
+        for i, (n, a) in enumerate(l):
+            out += [f'{n} lies over {m}' for m, b in l[i + 1:] if min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]) > 1 and min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) > 1]
+        return out
 
     def reach(f, a, b, box, W, H):
         """um between part a and part b (or the die's edge): the gap between the outlines, and for a loose part or an array of
         memories the way inside (params.tsv: inside_*, a share of its half perimeter)"""
         def inside(n):
             p = f.parts[n]
+            if any(f.parts[q].between and o in f.parts[q].between for q, o in ((a, b), (b, a)) if q in f.parts):          # a strip and its neighbour: straight across the channel
+                return 0.0
             k = 'inside_loose' if p.kind == 'loose' else 'inside_array' if p.macro_um2 > 0.8 * (p.macro_um2 + p.cell_um2) else 'inside_hard'
             return f.par[k] * (box[n][2] + box[n][3])
         if a == 'die':
@@ -284,8 +309,10 @@ class Floor:
         return max(0.0, u - x - w, x - u - s) + max(0.0, v - y - h, y - v - t) + inside(a) + inside(b)
 
     def cost(f, tree):
-        box, W, H = f.layout(tree)
-        c = 0.0
+        r = f.layout(tree)
+        if r is None:
+            return math.inf
+        box, W, H = r; c = 0.0
         for (a, b), (n, comb) in f.weight.items():
             um = f.reach(a, b, box, W, H)
             c += (n + f.par['comb_weight'] * comb) * um
@@ -298,7 +325,8 @@ class Floor:
             r = max(w / h, h / w)
             if r > f.par['aspect_max']:
                 c *= 1 + 0.5 * (r - f.par['aspect_max'])
-        return c
+        c *= 2 ** sum(bool(p.between and p.stray) for p in f.parts.values())
+        return c * (W * H / f.shape(40).ideal) ** f.par['die_weight']
 
     def search(f, moves, seed, near=False):
         rnd = random.Random(seed)
@@ -424,22 +452,24 @@ def cmd_search(f, a):
 
 
 def cmd_plan(f, a):
-    box, W, H = f.layout(f.read_tree())
-    P, snap = f.par, lambda v, g: round(round(v / g) * g, 3)
-    gap, edge = P['channel_um'], P['edge_um']
-    # the channels are taken out of every part's outline: a part's area is its own, so the die grows by them
-    k = 1 + gap * sum(b[2] + b[3] for b in box.values()) / sum(b[2] * b[3] for b in box.values())
-    box = {n: tuple(v * math.sqrt(k) for v in b) for n, b in box.items()}
-    W, H = W * math.sqrt(k), H * math.sqrt(k)
-    die = W + 2 * edge
+    r = f.layout(f.read_tree(), 5)
+    if r is None:
+        sys.exit(f'tree-{f.name}.txt: its parts fit in no die up to {f.shape(5).n * 5 / 1000:.1f} mm')
+    if any(p.between and p.stray for p in f.parts.values()):
+        sys.exit(f'tree-{f.name}.txt: a strip has no channel between its two parts')
+    box, W, H = r; P, snap = f.par, lambda v, g: round(round(v / g) * g, 3)
+    gap, edge = P['channel_um'], P['edge_um']; die = W + 2 * edge
     print(f'state {f.state}: die {die / 1000:.2f} x {die / 1000:.2f} mm = {die * die / 1e6:.1f} mm2; parts {sum(p.area for p in f.parts.values()) / 1e6:.1f} mm2, '
           f'memories {sum(p.macro_um2 for p in f.parts.values()) / 1e6:.1f}, cells {sum(p.cell_um2 for p in f.parts.values()) / 1e6:.1f}, {sum(p.bits for p in f.parts.values()) / 1e6:.1f} Mbit\n')
     with open(os.path.join(f.dir, f'plan-{f.name}.tsv'), 'w') as o:
         o.write('part\tkind\tx_um\ty_um\tw_um\th_um\n')
         for n, (x, y, w, h) in box.items():
-            f.parts[n].x, f.parts[n].y = snap(x + edge + gap / 2, 0.19), snap(y + edge + gap / 2, 1.4)
-            f.parts[n].w, f.parts[n].h = snap(w - gap, 0.19), snap(h - gap, 1.4)
+            f.parts[n].x, f.parts[n].y = snap(x + edge, 0.19), snap(y + edge, 1.4)
+            f.parts[n].w, f.parts[n].h = snap(w, 0.19), snap(h, 1.4)
             q = f.parts[n]; o.write(f'{n}\t{q.kind}\t{q.x}\t{q.y}\t{q.w}\t{q.h}\n')
+    bad = f.misfits({n: (p.x, p.y, p.w, p.h) for n, p in f.parts.items()})
+    if bad:
+        os.remove(os.path.join(f.dir, f'plan-{f.name}.tsv')); sys.exit('the plan does not hold its parts: ' + '; '.join(bad))
     q = list(f.parts.values())
     for i, a_ in enumerate(q):
         if min(a_.x, a_.y) < edge or max(a_.x + a_.w, a_.y + a_.h) > die - edge:
