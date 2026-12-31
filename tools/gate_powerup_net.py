@@ -51,7 +51,7 @@ for i, (n, _) in enumerate(regs):
 found = sorted(f for f in fsm if f in bits); lost = sorted(set(fsm) - set(found)); kind = lambda f: re.sub(r'\[\d+\]', '[*]', f)
 print(f'one-hot state registers: {len(fsm)} in the log, {len(found)} found in the netlist' + (f'; not found: {lost[:8]}' if lost else ''))
 te = int(re.findall(r'\bTE=(\d+)', open(f'{chip}/config.txt').read())[-1])
-ffs = {int(m[1]): i for i, (n, _) in enumerate(regs) for m in [re.search(r'g_rst\[(\d+)\]\W*u_ff\W+r$', n)] if m}
+ffs = {int(m[1]): i for i, (n, _) in enumerate(regs) for m in [re.fullmatch(r'rst_e\[(\d+)\]', n)] if m}   # (a register is called after the net it drives)
 if sorted(ffs) != list(range(te + 1)):
     sys.exit(f"%Error: reset registers of dec_top in the netlist: {sorted(ffs)}, one for each of {te} engines and one for the rest are wanted")
 print(f"reset registers of dec_top: {len(ffs)}, not merged")
