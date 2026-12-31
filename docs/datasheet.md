@@ -61,9 +61,9 @@ clock at which no picture is late.
 - The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1: 88 at 3840x2160,
   70 at 1920x1080 and 7 at 2048x858 (corrected 2026-12-29: "at 2160p" stood here). All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
-- **Not met: super-resolution when blocks are predicted from two references.** A clip at denominator 12 (5.0 Mbit/s) takes 6.85 M clocks a frame in the mean and 8.02 M at worst, where 5.5 M are
-  allowed; it needs 428 MHz with 4 pictures (measured). Two clips at 9 and 16 hold it (262 and 204 MHz), but have no such blocks: with two references everywhere the luma filter alone
-  would take 5.9 to 6.5 M (computed). Frames predicted from another picture size are met on the card in two clips that change size nearly every picture (128 MHz, worst frame 5.01 M), but not with two references a block: 5.65 M in simulation, one frame (K60-300, [scaled-prediction.md](scaled-prediction.md)).
+- **Super-resolution and a change of picture size** are met on the card, also when blocks are predicted from two references. Five clips with such blocks (denominators 9, 9, 12 and 16, and one that
+  changes size) need @@MAX_MHZ@@ MHz at most with 4 pictures; their slowest frame takes @@MAX_WORST@@ M clocks, where 5.5 M are allowed (`@@IMAGE@@`, @@DATE@@). The clip at denominator 12 went from 428 MHz to @@SR12_MHZ@@,
+  its mean from 6.85 M to @@SR12_MEAN@@ M. Not run at 4K: denominators 10, 11, 13, 14 and 15. Clip by clip: [scaled-prediction.md](scaled-prediction.md) (K60-300).
 - 4 pictures is a working assumption, not a rule of the standard.
 - The clocks include the card's DRAM delay at 90 MHz. A faster chip waits more clocks for the same DRAM.
 - A frame's time is counted whole: loads of its state, and from START to the last write answered (since batch 39; the rows of older versions elsewhere end at the last tile).
