@@ -107,7 +107,8 @@ update and started from defaults). Per frame:
    area (`fs_layout` puts it behind the segment ids), unless `disable_frame_end_update_cdf`.
 4. Frame end: wait for the sideband DMA (`FS_STATUS` bit 0 = 0, polled after frame done; it covers the rows still in
    `frame_state_w` since 2026-12-25, see section 8), `end_frame_load` records the areas for the refreshed slots with 7.20's two
-   rules (a verbatim-kept segment map and a disabled CDF update both pass the primary slot's area on).
+   rules (a disabled CDF update passes the primary slot's area on, and so does a verbatim-kept segment map if that slot's frame has this frame's size; if not, the map is the
+   zeros in this frame's own area).
    Because areas are passed on, a slot can name areas inside another frame's buffer: the flush target is a buffer
    no live slot holds *either the picture or the state areas of* (2026-11-01: test5439 frame 8 took frame 0's buffer and
    saved its rows over the areas slots 0-6 still named; frame 9 then loaded frame 8's state, 1,604 samples off by one).

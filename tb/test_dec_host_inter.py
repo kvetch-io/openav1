@@ -1023,6 +1023,7 @@ async def decode_streams(dut, reset=True):
             seq.end_frame(ph, summaries, frame_cdfs=ctx.cdfs)
             for i in range(8):                                # the slots know their index (the projection table looks areas up by it)
                 seq.slots[i].slot_index = i
+            seg_kept = False
             if not model_only and ph.refresh_frame_flags:
                 # the card's frame-state sideband against the model's saved motion field and segmentation map (7.19 / 7.20)
                 for _ in range(int(os.environ.get("TS_FS_POLLS", "2000"))):
@@ -1052,7 +1053,10 @@ async def decode_streams(dut, reset=True):
                         if (cr != (mr if mr > 0 else 0)) or (cr and tuple(cm) != tuple(mm)):
                             bad.append((y8, x8, (cr, cm), (mr, mm)))
                 assert not bad, f"{tag}: {len(bad)} MV sideband cells differ (y8, x8, card, model): {bad[:6]}"
-                if not FS_OFF and not (getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)):
+                # a map kept verbatim is the primary slot's area only when that slot's frame has this frame's size (seg_ld carries that check); otherwise
+                # the map is zeros and stands in this frame's own area, as in HostDecoder.decode_frames_inter (BUG-109)
+                seg_kept = bool(getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1) and prim and seg_ld is not None)
+                if not FS_OFF and not seg_kept:
                     c_seg = HR.fs_unpack_seg(th0, mem.read(fsL["seg_base"], fsL["seg_bytes"]), fsL["seg_rowb"])
                     badseg = [(r, c, c_seg[r][c], saved.segment_ids[r][c]) for r in range(th0.MiRows) for c in range(th0.MiCols)
                               if c_seg[r][c] != saved.segment_ids[r][c]]
@@ -1078,7 +1082,7 @@ async def decode_streams(dut, reset=True):
                 # the slot's areas for later frames (7.20): the map is this frame's unless it kept the previous one verbatim;
                 # the CDF rows are the saved ones unless the frame-end update was disabled (then the ones it started with)
                 primA = slot_areas.get(ph.ref_frame_idx[ph.primary_ref_frame]) if ph.primary_ref_frame != sm.PRIMARY_REF_NONE else None
-                seg_a = (primA["seg"] if primA else None) if (getattr(ph, "segmentation_enabled", 0) and not getattr(ph, "segmentation_update_map", 1)) else (fsL["seg_base"], fsL["seg_rowb"])
+                seg_a = seg_ld if seg_kept else (fsL["seg_base"], fsL["seg_rowb"])
                 cdf_a = ((primA["cdf"] if primA else ("defaults", th0.base_q_idx)) if getattr(ph, "disable_frame_end_update_cdf", 0) else cdf_area)
                 areas = dict(seg=seg_a, cdf=cdf_a, mv=(fsL["mv_base"], fsL["mv_rowb"]))
             if model_only and ph.refresh_frame_flags:

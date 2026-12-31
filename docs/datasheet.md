@@ -212,6 +212,25 @@ The decoder has no watchdog. It waits for ever when a tile never comes, when the
 
 A driver sees damage to the stream sooner than by the limit: ERR is read when the frame has ended ([damaged-streams.md](damaged-streams.md)).
 
+## State between frames: the host's part
+
+The decoder does not carry coded state from one frame to the next by itself. It reads and writes the state where the host tells it, and cannot see a wrong choice: the picture is wrong and
+no ERR bit is set. The host keeps for each of the eight reference slots where the picture, the motion vectors, the segment map and the CDF rows of that slot's frame are, and its
+header fields. `HostDecoder.decode_frames_inter` (`tb/host_regs.py`) does all of this; the numbers in brackets are sections of the AV1 specification.
+
+- **Segment map to load (7.20, 7.21).** The primary slot's, only if this frame uses segmentation and that slot's frame had the same `mi_rows` and `mi_cols`. Otherwise an inter frame loads
+  zeros (the zero-map mode).
+- **Segment map to hand on.** A frame with `segmentation_update_map` = 0 passes the area it loaded on to the slots it refreshes. **If the primary slot's frame had another size,
+  the map is all zeros**: the decoder has written them to this frame's own area, and that is the one to hand on (BUG-109: our own test bench had this wrong).
+- **CDF rows.** Load the primary slot's; without a primary slot the defaults, by `base_q_idx`. A frame with `disable_frame_end_update_cdf` saves none: its slots get the rows it started with, the
+  defaults of its own `base_q_idx` included. Otherwise they are saved from the lane of `context_update_tile_id`, after that tile's row.
+- **Motion-field sources (7.9).** The host picks them by order hint. A slot whose frame had another `mi_rows` or `mi_cols`, or was a key or intra-only frame, is no source.
+- **Header before the load.** The frame's header registers are written before START bit 6: the loader and the projection take the size from them.
+- **Buffers.** Because areas are handed on, a slot can name a map or CDF rows inside another frame's buffer. A buffer is free only when no slot names its picture **or** any of its areas.
+- **Reference sizes.** A slot's width is the upscaled one, and the scale factors are that width and the slot's height over this frame's `FrameWidth` (the coded one, before super-resolution) and `FrameHeight` (7.11.3.3).
+- **A key frame shown again** (`show_existing_frame`) puts its picture, its areas and its header fields into all eight slots (7.21).
+- **From the header parser:** loop filter deltas, segmentation features and global motion of the primary slot, or their defaults, are filled in by the host; the decoder has only this frame's values.
+
 ## Secure and non-secure accesses
 
 All five AXI address channels of `dec_host` (`m_axi` read and write, `m_rf_axi` read and write, `m_rf2_axi` read) carry the same constant on `ARPROT` / `AWPROT`,
