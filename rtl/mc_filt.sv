@@ -45,8 +45,10 @@
 // quad). The writer may deliver up to four words of a row in one cycle (patch_n + 1 words on patch_dq, from a word
 // that is a multiple of 4). The horizontal pass of an unscaled or warp run reads a patch quad a cycle and produces
 // four groups a cycle (128 products): quad k completes groups 4k - 2 .. 4k + 1. Its vertical pass reads a strip quad a
-// cycle and computes groups g .. g + 3 (four windows, 128 products). Scaled runs keep one word and one group a cycle
-// (per-lane geometry; rare) on lane set 0 of both pipelines.
+// cycle and computes groups g .. g + 3 (four windows, 128 products). Scaled runs (2026-12-31, K60-300):
+// with HW8 = 2 the horizontal pass reads the eight words from the one that holds a pair of groups' first sample on, as a warp
+// run does, and makes the two groups on lane sets 0, 1; with HW8 = 0 it keeps one word and one group a cycle, on lane set 0.
+// Scaled down the column, the vertical pass takes strip quads too: a strip row or an output row a cycle, four groups at once.
 // Chasing runs (2026-11-24, K60-94). An unscaled or warp run of a ref_fetch request may start before its patch is in
 // (chase, with the request's number run_seq): its horizontal pass reads quad (row, k) once the writer has written it,
 // so the patch write and the horizontal pass overlap instead of following one another (the writer and the pass both
@@ -87,8 +89,8 @@
 // Cycles, unscaled: R ceil((ngrp + 2) / 4) + 5 horizontal + R ceil(ngrp / 4) + 9 vertical, R = h + 7 rows (trimmed:
 // R = h with trim[1], ceil(ngrp / 4) reads a row in the horizontal pass with trim[0]), and ngrp h output
 // words at one a cycle (two of a direct run, an entry of four of a wide one): a 64 x 64 unit is 360 + 293 cycles of filtering and 1,024 of output (512 direct, 256 wide), the passes and the
-// output of consecutive runs overlapping. Scaled: 16 (position table) + nrow (words + ngrp)
-// + ngrp h 8 + ~12: a 32 x 32 unit with 2:1 steps is ~5,400.
+// output of consecutive runs overlapping. Scaled, HW8 = 2: nrow ceil(ngrp / 2) horizontal; vertical, scaled down the
+// column: for every four groups the strip rows and the output rows that complete without a new one, one a cycle (docs/scaled-prediction.md).
 module mc_filt
   import px_pkg::*;
   import mc_tables_pkg::*;
@@ -440,7 +442,7 @@ module mc_filt
     assign h_seq = p_seq;
 
     // ---------------------------------------------------------------- memory ports
-    // every memory is four lanes at one quad address: a quad pass takes all four, a single-word (scaled) pass the lane it asked for
+    // every memory is four lanes at one quad address: a quad pass takes all four, a single-word (scaled, HW8 = 0) read of the patch the lane it asked for
     logic [PAW-1:0] prd_addr;  logic [PAW-1:0] prd_al [0:NP-1];  logic [4*PW-1:0] prd_q, prd_q1;   // patch read (registered data; q1 = one cycle later, with the h1 tags)
     logic [4*PW-1:0] prl_q [0:NP-1];
     logic [4*PW-1:0] prl_q1 [0:NP-1];
@@ -456,7 +458,7 @@ module mc_filt
     logic [67:0] pl_q1 [0:3];
     logic [7:0]  pwr_addr;  logic [67:0] pk_d [0:3];  logic [3:0] pk_we;
     logic [6:0]  srd_row;
-    // the tags of a read, set in its clock: h0_gv, v0_gv say which lane sets have a group (the scaled path: lane set 0), v0_p that the
+    // the tags of a read, set in its clock: h0_gv, v0_gv say which lane sets have a group (the scaled path across: lane sets 0, 1, HW8 = 0: 0), v0_p that the
     // run uses parked words (modes 2 and up). They are the clock enables of the data registers behind (K60-283)
     logic        h0_v, h0_rd, h0_em, h0_q, h0_s;  logic [NS-1:0] h0_gv;   // h0_s: a scaled read of two groups (HW8 = 2)
    
@@ -558,7 +560,7 @@ module mc_filt
     // lane set j (0 .. 3) is group 4k - 2 + j, its taps samples 4j + l + t of the 24-sample window {W3, W4, quad}; h*_gv
     // says which of the four exist (>= 0 and < ngrp). Four pipelines (128 products), and the four strip words are written
     // in the h4 cycle: groups 4k - 2, 4k - 1 are lanes 2, 3 of strip quad k - 1, groups 4k, 4k + 1 lanes 0, 1 of quad k.
-    // The scaled path (one word, one group a cycle) uses lane set 0.
+    // The scaled path uses lane sets 0, 1 (HW8 = 2: the *_s tags, groups 2 hk, 2 hk + 1), HW8 = 0 lane set 0 (one word, one group a cycle).
     logic [6:0] h0_r;  logic [4:0] h0_k, h0_g;
     logic        h1_v, h1_rd, h1_em, h1_q, h1_s, h2_s, h3_s, h4_s;  logic [NS-1:0] h1_gv;  logic [6:0] h1_r;  logic [4:0] h1_k, h1_g;
     logic [4*PW-1:0] W1, W2, W3, W4;
@@ -675,11 +677,11 @@ module mc_filt
     // ---------------------------------------------------------------- vertical pass pipeline
     // v0: reads issued (strip row, vg) and the parked word (output row, vg); scaled: the strip rows
     //     in turn (v0_rd), those that complete an output row tagged to compute, and output rows without a read
-    // v1: srd_q1 / pdr_q1 are their data; 8-row window shift; samples and taps registered
+    // v1: sl_q1 / pl_q1 are their data; 8-row window shift; samples and taps registered
     // v2: 32 products registered      v3: sums rounded (p); parked word delayed      v4: blend / clip / output, or park
     // Quad reads (V_RUN4, the *_q tags; 2026-11-23, K60-89): sl_q1[0..3] are groups g .. g + 3 of the strip row (g a multiple
     // of 4), pl_q1[0..3] their parked words; lane set j is group g + j with a window and products of its own (v*_gv: it
-    // exists). The scaled path (one group a cycle) uses lane set 0.
+    // exists).
     logic        v1_p, v2_p, v3_p;  logic [6:0] v0_i;  logic [4:0] v0_g;  logic [3:0] v0_ph;
     logic        v1_v, v1_c;  logic [3:0] v1_gv;  logic [6:0] v1_i;  logic [4:0] v1_g;  logic [3:0] v1_ph;
     logic signed [23:0] h_wrow, v_wrow;                  // the warp row terms of the horizontal row h1_r and the vertical row v1_i
