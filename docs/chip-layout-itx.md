@@ -301,13 +301,15 @@ Fourteen crossings with 2,240 signals, routed in detail on metal7 and 8 and extr
 | metal7 | 9.6 % | 63,990 | 8.5 % | 13,195 |
 | metal8 | 6.7 % | 4 | 2.5 % | 0 |
 
-- **37 of the 84 lie at the host and the edge of the die below it,** and the trial made them itself: it had lined up the die's 2,103 pins from the host's middle to the right, so the DRAM ports' wires ran 1 mm sideways. The pins now stand across from their cells; the next run, on batch 40, uses that.
-- **47 lie at the left edge of the column with the line buffers, transform and luma filter.** The signals named most there are the engines' records and definitions, and in 9 cells the same DRAM wires. Whether they go when those wires do is not known before the next run.
+- **37 of the 84 lie at the host and the edge of the die below it,** and the trial made them itself: it had lined up the die's 2,103 pins from the host's middle to the right, so the DRAM ports' wires ran 1 mm sideways. The pins now stand across from their cells, and these 37 are gone on batch 40.
+- **47 lie at the left edge of the column with the line buffers, transform and luma filter.** The signals named most there are the engines' records and definitions, and in 9 cells the same DRAM wires. They stayed on batch 40, 49 of them, for another reason:
+- **Batch 40 (55fb240b, same die, the frame settings' registers in their strips): 49 crowded cells,** 46 over by one wire, 3 by two. The trial itself had put the line buffers' 436 wires to reconstruction on neighbouring tracks, 250 um of edge. Pins of blocks not laid out yet now stand up to four tracks apart: 5 cells. With 157 um instead of the plan's gap above the line buffers
+  as well: **1, over by one wire.** Not zero. Batch 41's smaller plan has none ([chip-floorplan.md](chip-floorplan.md)).
 - Metal7's total is counted by layer; the cell list takes metal5 and 7 together. On batch 38 the difference was wires that bunch on metal7 where metal5 beside them is empty.
 
 **This is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free.** A detailed route of the whole top has not been done.
 
-**Registers without a place.** Beside each pair of engines stand their copy of the frame settings (1,118 registers, 4,873 cells; 1,023 signals to both engines) and a reset register for each engine, 2,240 registers in all. In this run they have no place: their wires end at the engine's edge, so **the length assumed from them to the engine is zero**. For the next run they have a strip of their own
+**Registers without a place.** Beside each pair of engines stand their copy of the frame settings (1,118 registers, 4,873 cells; 1,023 signals to both engines) and a reset register for each engine, 2,240 registers in all. In this run they have no place: their wires end at the engine's edge, so **the length assumed from them to the engine is zero**. Since batch 40 they have a strip of their own
 in the middle of the channel between the two engines, 2,157 x 28 um, a third full, 36 um free on both sides. Estimated from pin to pin: 54 um at the median, 1.6 mm for 10 of the 1,024 signals to each engine, whose pins are on its far edge; 2.6 and 5.8 mm at most from the host to the strips. The die stays as it is.
 
 **New at the edge of the die in batch 39:** `irq` and `idle`, each straight from a register of the host, and `dbg_read_en` into it: three wires among the 2,103 between host and edge.
@@ -342,7 +344,14 @@ The rest of the engine was not laid out as blocks, so there is no engine made of
 A first layout (371 MHz) had 10 KLayout marks and 3 outputs over their capacitance. The second, with `rst` at 0.4 instead of 1.0 ns and hold planned with 0.060 instead of 0.030 ns, had 6 marks: one corner, and a via of the power grid that breaks its own rules. A strap of metal5 covers 0.02 um of a memory's
 supply there; moving the memory by 1.4 um did not help. **One mending:** the corner filled, the 73 vias taken out by name (`tools/chip_lay_mend.py`; the power grid is whole without them). 3.4 hours on 4 threads, 7.5 GB.
 
+## Room for the test logic
+
+Whether the outlines have room for scan chains and the self-test of the memories: [chip-floorplan.md](chip-floorplan.md#room-for-scan-and-memory-self-test-calculated).
+
 ## Which RTL each layout is of
+
+**All of them have the gates of the old synthesis flow.** Since K60-309 each module is synthesised by itself and keeps its gates as long as its text is the same ([chip-repeat.md](chip-repeat.md)); in the netlist of that flow, 55fb240b-rc16-rep, every block below has other gates than here (compared by kind of gate, without buffers). `itx2d`, `ipred`, `sr_stream` and the tile engine will be laid out
+once more, from the frozen netlist, with scan and the memories' self-test. A layout made from the new flow is named with the sum of its text from `units.tsv`; it stays valid while that sum does.
 
 | block | laid out from | since then, up to batch 39 (eb990c1c) |
 |---|---|---|

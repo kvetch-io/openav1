@@ -33,18 +33,86 @@ makes everything below from one netlist.
 - **Die 8.41 mm square, 70.7 mm2** (assumed: 60 um ring, 100 um channels, the memory model's areas). Memories 40.2 mm2 with 41.1 Mbit, of them 1.3 ROM; cells 4.1 mm2, 2.66 million.
   Since e73c0fad only the previous picture's store has changed much: 23.6 to 2.7 Mbit (the finished picture leaves in strips).
 - **Every second engine is mirrored**, and the copies of the frame registers stand in the gap of their pair; the motion field projection stands among the host's cells; one reset register stands at each engine and one at reconstruction (in the RTL since batch 39).
-- **All signals at once do not route clean on eb990c1c: 84 cells of the router's grid are over their tracks**, 82 by one wire, 2 by two (global route, 20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6 assumed free, no repeaters). 37 of them come from where the trial had put the die's own pins, since changed. As first drawn the plan was over in 12,544 cells.
+- **All signals at once do not route clean on eb990c1c: 84 cells of the router's grid are over their tracks**, 82 by one wire, 2 by two (global route, 20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6 assumed free, no repeaters). 37 of them come from where the trial had put the die's own pins, since changed. **On batch 40 (55fb240b) 49 cells were over, so that is not clean either**; with the pins of the blocks not yet laid out spaced, 5, and with a wider gap above the line buffers as well, 1, over by one wire. As first drawn the plan was over in 12,544 cells.
 - **Some whole paths are late on metal5 and 6**, the worst by 0.657 ns at 3.03 ns with 0.10 ns of skew, from the host to reconstruction and back, twice in one clock; engine 3 through the merge to the row store by 0.515 (computed). On metal7 and 8 the worst has +0.422. Fourteen crossings,
   the thinnest among them, are routed there in detail and extracted: 0 violations, at least +0.375 ns, with only these 2,240 signals in the layer.
 - **Open risks of the top, and what would settle each:**
 
 | risk | what is known | what settles it |
 |---|---|---|
-| the global route is not clean | 84 crowded cells on eb990c1c, 37 of them from the die's pins | the same run on batch 40 with those pins moved; then a detailed route |
+| the global route is not clean | 84 crowded cells on eb990c1c, 49 on 55fb240b, 1 at best there | batch 41's plan had none, without its netlist: the same run on that netlist; then a detailed route |
 | the wires between blocks are slower than measured | the fourteen crossings were routed with nothing beside them. With every neighbouring track taken their capacitance is 1.7 times as high (estimate); merge to reconstruction then keeps about +0.1 ns of its +0.375 | a detailed route of all signals together, with repeaters, extracted |
 | hold and skew between blocks | the blocks are held for a neighbour with the same clock arrival | a clock tree over the whole top |
 | the DRAM ports | no time given, no pads | the memory controller's times |
 | memories | areas and times of a model, not of a foundry | a real process |
+
+### Batch 41: the smaller row store (planned and routed once, no netlist yet)
+
+![plan b41](../synth/chip/floor/plan-b41.svg)
+
+The row store keeps 3.93 instead of 15.73 Mbit (K60-266 F2): 192 memories of 40 bits, luma 64 of 1,024 words, chroma 128 of 256. By the shape model its memories go from 19.0 to 3.1 mm2. **The die goes from 8.41 to 7.11 mm square, 70.7 to 50.6 mm2.** The finished blocks keep their outlines, none is turned. Not a pair of parts is late at 3.03 ns with 0.10 ns of skew, even on the slow
+lower layers (today one is).
+
+| from the row store to | today mm | batch 41 mm | wire ns today, metal5 and 6 / 7 and 8 | batch 41 |
+|---|---:|---:|---:|---:|
+| reconstruction | 6.14 | 3.09 | 1.09 / 0.41 | 0.55 / 0.21 |
+| U and V chain | 5.25 | 2.22 | 0.93 / 0.35 | 0.39 / 0.15 |
+| luma chain | 5.83 | 2.93 | 1.04 / 0.39 | 0.52 / 0.20 |
+| line buffers | 6.66 | 4.27 | 1.18 / 0.45 | 0.76 / 0.29 |
+
+**With room for what is known to come the die is 7.21 mm square, 52.0 mm2:** scan and self-test in every part (next section) and a row store 10 % larger; the same arrangement, distances within 0.1 mm of these. State `b41t`. A plan of 51.5 mm2 was left: the row store stood 5.2 and 5.6 mm
+from the V and luma chains there, as far as today, and no register of the store holds their requests.
+
+![plan b41t](../synth/chip/floor/plan-b41t.svg)
+
+Distances as the plan counts them, to the farthest memory. Assumed: the memories of the shape model, the netlist's other parts and crossings as in 55fb240b. The branch of F2, synthesised as a block (work in progress): the store's cells 54,988 instead of 52,551 um2, +5 %, inside the 10 % kept free; 528 bits in, 733 out.
+
+**Routed once, with the room (state `b41t`), wires of 55fb240b-rc16-rep:**
+
+| | batch 40's plan | batch 41's plan |
+|---|---:|---:|
+| die | 8.41 mm square | 7.21 mm square |
+| all signals at once, crowded cells | 49 (1 with pins spaced and a wider gap) | **0** |
+| used on metal5, 6, 7, 8 | 8.3, 15.6, 8.8, 6.8 % | 14.2, 23.9, 6.6, 10.0 % |
+| wire, longest | 31.2 m, 17.9 mm | 31.6 m, 19.3 mm |
+| fifteen crossings in detail: violations | 0 | 0 |
+| least slack at 3.03 ns, measured wire | +0.368 (merge to reconstruction) | +0.539 (the same) |
+| row store's answer to reconstruction | 7.59 mm, 0.434 ns | 4.70 mm, 0.193 ns |
+| row store's answer to V | 11.49 mm, 0.682 ns | 3.51 mm, 0.158 ns |
+
+"All signals" is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free. The slacks take the gates of 55fb240b, so those at the row store are the old store's gates with the new wires. To be run again on the netlist of batch 41.
+
+State `b41` of `synth/chip/floor/changes.tsv`.
+
+### Room for scan and memory self-test (calculated)
+
+Both come into the blocks before they are laid out for good (K60-305, [chip-test.md](chip-test.md)). **Calculated, not laid out:** no part leaves the range of what has been routed, but `itx2d` comes to its upper end. "Used" is the cells' share of what the memories leave in the part's outline; cells of 55fb240b's netlist after repair.
+
+- Scan: 1.6 um2 for each flip-flop (scan cell against plain one in this library). +9.6 % over the decoder, the self-test's own registers included.
+- Self-test: about 0.7 M NAND2 by the design in chip-test.md, itself calculated, shared among the parts by the input pins and output bits of their memories. +12.6 % of the repaired cells.
+
+| part | cells mm2 | memory inputs / outputs | scan | self-test | used today | with both |
+|---|---:|---:|---:|---:|---:|---:|
+| `itx2d` | 0.401 | 2,656 / 2,048 | +6.6 % | +5.4 % | 0.48 | **0.54** |
+| luma CDEF, with `cdef_dir` | 0.309 | 1,546 / 1,440 | +6.9 % | +4.7 % | 0.44 | 0.49 |
+| line buffers and chroma filter (`mc_lane`) | 0.384 | 4,017 / 3,623 | +9.1 % | +9.1 % | 0.39 | 0.46 |
+| chroma chain, each | 0.386 | 5,539 / 4,875 | +9.7 % | +12.3 % | 0.35 | 0.43 |
+| luma restoration | 0.213 | 1,492 / 1,400 | +6.3 % | +6.6 % | 0.37 | 0.42 |
+| host | 0.161 | 1,657 / 1,509 | +17.0 % | +9.4 % | 0.32 | 0.40 |
+| luma deblocking | 0.076 | 1,242 / 1,160 | +4.8 % | +15.5 % | 0.33 | 0.40 |
+| `ipred` | 0.222 | 368 / 320 | +6.6 % | +1.9 % | 0.36 | 0.39 |
+| reconstruction | 0.355 | 3,766 / 2,800 | +10.4 % | +8.4 % | 0.31 | 0.37 |
+| luma's `sr_stream` | 0.043 | 615 / 489 | +7.6 % | +13.8 % | 0.30 | 0.37 |
+| `mc_filt` | 0.332 | 1,929 / 1,575 | +8.3 % | +5.0 % | 0.31 | 0.35 |
+| merge and event stores | 0.093 | 5,072 / 5,370 | +14.4 % | +51.6 % | 0.15 | 0.24 |
+| tile engine, each | 0.252 | 2,016 / 1,620 | +11.4 % | +6.8 % | 0.18 | 0.22 |
+
+The rest stays below 0.21. The row store gets 2.4 times the cells it has, 25,600 inputs, and is still at 0.04.
+
+- **`itx2d`: measured with scan alone,** in this very outline: 0.516 used, 0 violations, setup +0.119 and hold +0.017 ns on extracted wires (K60-305). With the self-test on top it is not measured. The fullest block finished so far, `cdef_dir`, has 0.53, but hardly any memories. To stay at 0.516 `itx2d` would need about 37,000 um2 more: 31 um in width or 47 in height.
+- **Open: the delay in front of and behind the memories.** One multiplexer before and one after each memory, in normal operation. Not in any figure here.
+- **Open: the wires of the self-test** inside a block, from its engine to every memory.
+- **The pins fit.** Scan asks 33 at the engine and at `itx2d`, 17 at `ipred`, 5 at `sr_stream`, the self-test four more. The fullest edges have 1,900 of 3,800 places taken (engine) and 420 of 1,400 (`itx2d`). About 260 chains add some 500 slow signals to the top's 15,075.
 
 **Everything from here on is of 32dbc94 and its planned states `s70` and `s29`.** It is kept for its method and its reasons; its figures are not today's. The tables, trees and pictures of those
 states: commit 4f100e2f, `synth/chip/floor/`.

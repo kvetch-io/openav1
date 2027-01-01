@@ -1,3 +1,4 @@
+# (the 1,023 frame settings from a strip to its engine, 54 um at the median, are not among them: they stay on metal5 and 6, and there is no edge for 1,023 ways up to metal7)
 # the crossings bin/chip_wire_trial.sh routes in detail: name, from part, to part, signals (regular expression of the whole name), far: the end lies in the farthest memory. open: a part whose repeaters stand between its memories
 open	rs
 mi_store	rcg	miy	.*mi_.*
@@ -15,4 +16,3 @@ bank_data_v	rs	vch	.*bk_data.*	far
 qpel_mi	ylr	miy	.*
 rst_reg0	hst	reg0	.*rst.*
 rst_engine0	reg0	ts0	.*rst.*
-cfg_engine0	reg0	ts0	(?!.*rst).*

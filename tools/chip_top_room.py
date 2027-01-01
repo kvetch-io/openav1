@@ -19,7 +19,8 @@ for p in os.listdir(os.path.join(d, '..', 'floor')):
             f = l.split('\t')
             if len(f) > 5: box[f[0]] = tuple(map(float, f[2:6]))
 over = collections.Counter(); cells = 0
-for b in open(os.path.join(d, 'congestion.rpt')).read().split('violation type: ')[1:]:
+rpt = os.path.join(d, 'congestion.rpt')               # the router writes it only when a cell is over
+for b in (open(rpt).read() if os.path.exists(rpt) else '').split('violation type: ')[1:]:
     q = re.search(r'overflow:(\d+)\s+bbox = \(([\d.]+), ([\d.]+)\)', b)
     if q:
         x, y = float(q[2]), float(q[3]); cells += 1

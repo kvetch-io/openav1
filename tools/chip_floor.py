@@ -99,6 +99,11 @@ class Floor:
                         name = r[2] if r[2] == '+' else next(e[0] for e in old if re.fullmatch(r[2], e[0])).rsplit(':', 1)[0]
                         new.append([f'{name}:{w}x{dp}', w, dp, n, p])
                 f.mem[u] = keep + new
+                if len(keep) < len(old) or new:              # its memories' outlines anew, for the check whether they fit
+                    f.outlines[u] = []
+                    for k, w, dp, c, np in f.mem[u]:
+                        q = ' '.join(f'{d}{math.ceil(math.log2(dp))}x{w}' for d in ['sR'] * (np - np // 2) + ['W'] * (np // 2))
+                        f.outlines[u] += [shapes.outline(f.macro(w, dp, np), len(pins_of(ports(q))[1]))] * c
             for r in rows(os.path.join(d, 'logic.tsv')):
                 if r[0] == st:
                     f.cells[r[1]][0] += int(r[2]); f.cells[r[1]][1] += float(r[3])
@@ -257,7 +262,7 @@ class Floor:
     def shape(f, step):
         """the parts' shapes at this step of widths, um"""
         if step not in f.shapes:
-            what = {n: (p.area, [m for u in p.units for m in f.outlines[u]] if f.state == 'now' else [], f.fixed.get(p.master) if p.kind == 'hard' else None) for n, p in f.parts.items()}
+            what = {n: (p.area, [m for u in p.units for m in f.outlines[u]], f.fixed.get(p.master) if p.kind == 'hard' else None) for n, p in f.parts.items()}
             f.shapes[step] = shapes.Shapes(what, f.arrays, f.par['channel_um'], step)
         return f.shapes[step]
 

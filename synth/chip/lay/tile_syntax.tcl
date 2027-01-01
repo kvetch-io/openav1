@@ -9,7 +9,8 @@ set L(in_max_of) {rst 0.4}
 set L(margin_hold) 0.06
 proc place_macros {} {
     global L out; lassign $L(die) W H; set r {{w} {expr {round($w / 0.19) * 0.19}}}
-    set f [open $out/mems.tsv]; foreach l [split [read $f] "\n"] { set c [split $l "\t"]; if {[lindex $c 1] ni {"" - name}} { set n([lindex $c 3]) [lindex $c 1] } }; close $f
+    set f [open $out/mems.tsv]; foreach l [split [read $f] "\n"] { set c [split $l "\t"]; if {[lindex $c 1] ni {"" - name}} { set n([expr {[string match "mf_band*" [lindex $c 2]] ? "mf" : [lindex $c 3]}]) [lindex $c 1] } }; close $f
+    # the motion field's band memory is called mem since a2091c17, as the coefficient store's is
     foreach i [memories] { set at([[$i getMaster] getName]) $i }
     set done 0
     foreach {side list} {left {g_b.mem mf mem mem4} right {cmap m_l1 m_sb mem16 seg_strip seg_prev}} {

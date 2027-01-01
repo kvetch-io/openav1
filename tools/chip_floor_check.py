@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tools/chip_floor_shapes.py on small cases with known answers and planted faults, then the plan in synth/chip/floor: every part holds what it has (K60-297)."""
-import math, os, random, sys
+import re, math, os, random, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import chip_floor as F, chip_floor_shapes as S
 
@@ -26,6 +26,9 @@ for t in (['H', 'a', ['V', 'b', 'c:2']], ['V', ['H', 'b', 'a'], 'c:1'], ['H', ['
 # the plan there is, and the same with one part planted too small
 d = os.path.join(F.ROOT, 'synth', 'chip', 'floor'); f = F.Floor(d, 'now'); box = {r[0]: list(map(float, r[2:6])) for r in F.rows(os.path.join(d, 'plan-now.tsv'))[1:]}
 bad = f.misfits(box); assert not bad, 'synth/chip/floor/plan-now.tsv: ' + '; '.join(bad)
+for p in sorted(os.listdir(d)):                                               # the plans of states to come
+    m = re.match(r'plan-(\w+)\.tsv$', p)
+    if m and m[1] != 'now': b = F.Floor(d, m[1]).misfits({r[0]: list(map(float, r[2:6])) for r in F.rows(os.path.join(d, p))[1:]}); assert not b, f'{p}: ' + '; '.join(b)
 for n, k, by in (('ysr', 2, 0.6), ('miu', 3, 0.75), ('ts0', 2, 0.99), ('rs', 2, 0.9)):
     q = {m: list(b) for m, b in box.items()}; q[n][k] *= by; assert any(n in b for b in f.misfits(q)), f'planted {n} not found'
 q = {m: list(b) for m, b in box.items()}; q['itx'][0] = q['mc'][0]; q['itx'][1] = q['mc'][1]; assert any('over' in b for b in f.misfits(q))

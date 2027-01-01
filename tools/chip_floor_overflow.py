@@ -2,7 +2,7 @@
 """chip_floor_overflow.py <run directory> <plan-*.tsv>: where the router's overflow lies and whose wires are in it (K60-236).
 Reads congestion.rpt and nets.tsv of a tools/chip_floor.py trial run and the plan's outlines. Per part or channel: its share of the listed
 overflow, by direction (H, V), the capacity of the cells, the bundles (driver>receivers). The report lists 20,000 places at most."""
-import re,sys,collections
+import os, re,sys,collections
 d,plan=sys.argv[1:3]; nets={}
 for l in open(d+'/nets.tsv'):
     a=l.rstrip('\n').split('\t'); nets[a[0]]=(a[1],a[2])
@@ -14,7 +14,7 @@ def where(x,y):
     near=sorted((max(px-x,x-px-w,0)+max(py-y,y-py-h,0),n) for n,k,px,py,w,h in P)[:2]
     return 'channel '+'/'.join(sorted(n for _,n in near))
 V=[];c=None
-for l in open(d+'/congestion.rpt'):
+for l in open(d+'/congestion.rpt') if os.path.exists(d+'/congestion.rpt') else []:
     if 'violation type' in l: c={'t':l.split()[2][0]};V.append(c)
     elif 'srcs' in l: c['n']=re.findall(r'net:(\S+)',l)
     elif 'overflow' in l: m=re.search(r'capacity:\s*(\d+)\s*usage:\s*(\d+)\s*overflow:\s*(\d+)',l); c['cap'],c['o']=int(m[1]),int(m[3])

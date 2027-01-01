@@ -57,12 +57,14 @@ def spots(box, die, nets, loose, copies, own):
                     raise SystemExit(f'{e}: {len(l)} pins do not fit on its edges')
                 by[j].append((at, n))
         for k, v in by.items():
+            # a part not laid out yet: its pins up to four tracks apart, as the edge allows. On every track 436 wires of the line buffers left through 250 um of edge and crowded the top there (55fb240b)
+            pitch = PITCH if e == 'die' else PITCH * min(4, max(1, room[k] // max(1, len(v))))
             v.sort(); a0 = (y if k in 'LR' else x) + 2; m = len(v); pos = []
             for i, (at, n) in enumerate(v):                   # left to right as near as possible, then back from the far end
-                pos.append(max(at, pos[-1] + PITCH if pos else a0))
+                pos.append(max(at, pos[-1] + pitch if pos else a0))
             hi = a0 + room[k] * PITCH
             for i in range(m - 1, -1, -1):
-                pos[i] = min(pos[i], hi); hi = pos[i] - PITCH
+                pos[i] = min(pos[i], hi); hi = pos[i] - pitch
             for p, (at, n) in zip(pos, v):
                 out[n][e] = {'L': (x, p), 'R': (x + w, p), 'B': (p, y), 'T': (p, y + h)}[k] + (k,)
     return out
