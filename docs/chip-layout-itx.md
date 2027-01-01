@@ -301,13 +301,15 @@ Fourteen crossings with 2,240 signals, routed in detail on metal7 and 8 and extr
 | metal7 | 9.6 % | 63,990 | 8.5 % | 13,195 |
 | metal8 | 6.7 % | 4 | 2.5 % | 0 |
 
-- **37 of the 84 lie at the host and the edge of the die below it,** and the trial made them itself: it had lined up the die's 2,103 pins from the host's middle to the right, so the DRAM ports' wires ran 1 mm sideways. The pins now stand across from their cells; the next run, on batch 40, uses that.
-- **47 lie at the left edge of the column with the line buffers, transform and luma filter.** The signals named most there are the engines' records and definitions, and in 9 cells the same DRAM wires. Whether they go when those wires do is not known before the next run.
+- **37 of the 84 lie at the host and the edge of the die below it,** and the trial made them itself: it had lined up the die's 2,103 pins from the host's middle to the right, so the DRAM ports' wires ran 1 mm sideways. The pins now stand across from their cells, and these 37 are gone on batch 40.
+- **47 lie at the left edge of the column with the line buffers, transform and luma filter.** The signals named most there are the engines' records and definitions, and in 9 cells the same DRAM wires. They stayed on batch 40, 49 of them, for another reason:
+- **Batch 40 (55fb240b, same die, the frame settings' registers in their strips): 49 crowded cells,** 46 over by one wire, 3 by two. The trial itself had put the line buffers' 436 wires to reconstruction on neighbouring tracks, 250 um of edge. Pins of blocks not laid out yet now stand up to four tracks apart: 5 cells. With 157 um instead of the plan's gap above the line buffers
+  as well: **1, over by one wire.** Not zero. Batch 41's smaller plan has none ([chip-floorplan.md](chip-floorplan.md)).
 - Metal7's total is counted by layer; the cell list takes metal5 and 7 together. On batch 38 the difference was wires that bunch on metal7 where metal5 beside them is empty.
 
 **This is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free.** A detailed route of the whole top has not been done.
 
-**Registers without a place.** Beside each pair of engines stand their copy of the frame settings (1,118 registers, 4,873 cells; 1,023 signals to both engines) and a reset register for each engine, 2,240 registers in all. In this run they have no place: their wires end at the engine's edge, so **the length assumed from them to the engine is zero**. For the next run they have a strip of their own
+**Registers without a place.** Beside each pair of engines stand their copy of the frame settings (1,118 registers, 4,873 cells; 1,023 signals to both engines) and a reset register for each engine, 2,240 registers in all. In this run they have no place: their wires end at the engine's edge, so **the length assumed from them to the engine is zero**. Since batch 40 they have a strip of their own
 in the middle of the channel between the two engines, 2,157 x 28 um, a third full, 36 um free on both sides. Estimated from pin to pin: 54 um at the median, 1.6 mm for 10 of the 1,024 signals to each engine, whose pins are on its far edge; 2.6 and 5.8 mm at most from the host to the strips. The die stays as it is.
 
 **New at the edge of the die in batch 39:** `irq` and `idle`, each straight from a register of the host, and `dbg_read_en` into it: three wires among the 2,103 between host and edge.

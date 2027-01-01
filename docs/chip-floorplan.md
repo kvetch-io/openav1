@@ -33,20 +33,20 @@ makes everything below from one netlist.
 - **Die 8.41 mm square, 70.7 mm2** (assumed: 60 um ring, 100 um channels, the memory model's areas). Memories 40.2 mm2 with 41.1 Mbit, of them 1.3 ROM; cells 4.1 mm2, 2.66 million.
   Since e73c0fad only the previous picture's store has changed much: 23.6 to 2.7 Mbit (the finished picture leaves in strips).
 - **Every second engine is mirrored**, and the copies of the frame registers stand in the gap of their pair; the motion field projection stands among the host's cells; one reset register stands at each engine and one at reconstruction (in the RTL since batch 39).
-- **All signals at once do not route clean on eb990c1c: 84 cells of the router's grid are over their tracks**, 82 by one wire, 2 by two (global route, 20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6 assumed free, no repeaters). 37 of them come from where the trial had put the die's own pins, since changed. As first drawn the plan was over in 12,544 cells.
+- **All signals at once do not route clean on eb990c1c: 84 cells of the router's grid are over their tracks**, 82 by one wire, 2 by two (global route, 20 rounds, a power grid on metal7 and 8, 20 % of their tracks kept back, half of metal5 and 6 assumed free, no repeaters). 37 of them come from where the trial had put the die's own pins, since changed. **On batch 40 (55fb240b) 49 cells were over, so that is not clean either**; with the pins of the blocks not yet laid out spaced, 5, and with a wider gap above the line buffers as well, 1, over by one wire. As first drawn the plan was over in 12,544 cells.
 - **Some whole paths are late on metal5 and 6**, the worst by 0.657 ns at 3.03 ns with 0.10 ns of skew, from the host to reconstruction and back, twice in one clock; engine 3 through the merge to the row store by 0.515 (computed). On metal7 and 8 the worst has +0.422. Fourteen crossings,
   the thinnest among them, are routed there in detail and extracted: 0 violations, at least +0.375 ns, with only these 2,240 signals in the layer.
 - **Open risks of the top, and what would settle each:**
 
 | risk | what is known | what settles it |
 |---|---|---|
-| the global route is not clean | 84 crowded cells on eb990c1c, 37 of them from the die's pins | the same run on batch 40 with those pins moved; then a detailed route |
+| the global route is not clean | 84 crowded cells on eb990c1c, 49 on 55fb240b, 1 at best there | batch 41's plan had none, without its netlist: the same run on that netlist; then a detailed route |
 | the wires between blocks are slower than measured | the fourteen crossings were routed with nothing beside them. With every neighbouring track taken their capacitance is 1.7 times as high (estimate); merge to reconstruction then keeps about +0.1 ns of its +0.375 | a detailed route of all signals together, with repeaters, extracted |
 | hold and skew between blocks | the blocks are held for a neighbour with the same clock arrival | a clock tree over the whole top |
 | the DRAM ports | no time given, no pads | the memory controller's times |
 | memories | areas and times of a model, not of a foundry | a real process |
 
-### Batch 41: the smaller row store (planned, no netlist yet)
+### Batch 41: the smaller row store (planned and routed once, no netlist yet)
 
 ![plan b41](../synth/chip/floor/plan-b41.svg)
 
@@ -60,12 +60,29 @@ lower layers (today one is).
 | luma chain | 5.83 | 2.93 | 1.04 / 0.39 | 0.52 / 0.20 |
 | line buffers | 6.66 | 4.27 | 1.18 / 0.45 | 0.76 / 0.29 |
 
-**With room for what is known to come the die is 7.21 mm square, 52.0 mm2:** scan and self-test in every part (next section) and a row store 10 % larger; the same arrangement, distances within 0.1 mm of these. State `b41t`. A plan of 51.5 mm2 was left: the row store stood 5.2 and 5.6 mm from the V and luma chains there, and their
-requests, which no register holds, are the ones F2 puts an addition before.
+**With room for what is known to come the die is 7.21 mm square, 52.0 mm2:** scan and self-test in every part (next section) and a row store 10 % larger; the same arrangement, distances within 0.1 mm of these. State `b41t`. A plan of 51.5 mm2 was left: the row store stood 5.2 and 5.6 mm
+from the V and luma chains there, as far as today, and no register of the store holds their requests.
 
 ![plan b41t](../synth/chip/floor/plan-b41t.svg)
 
-Distances as the plan counts them, to the farthest memory. **Computed, nothing routed.** Assumed: the memories of the shape model, the row store's other cells as today, the netlist's other parts and crossings as in 55fb240b. Not in it: 48 more request bits, and a six-bit addition before the chains' requests, `bk_hold` among them. State `b41` of `synth/chip/floor/changes.tsv`.
+Distances as the plan counts them, to the farthest memory. Assumed: the memories of the shape model, the netlist's other parts and crossings as in 55fb240b. The branch of F2, synthesised as a block (work in progress): the store's cells 54,988 instead of 52,551 um2, +5 %, inside the 10 % kept free; 528 bits in, 733 out.
+
+**Routed once, with the room (state `b41t`), wires of 55fb240b-rc16-rep:**
+
+| | batch 40's plan | batch 41's plan |
+|---|---:|---:|
+| die | 8.41 mm square | 7.21 mm square |
+| all signals at once, crowded cells | 49 (1 with pins spaced and a wider gap) | **0** |
+| used on metal5, 6, 7, 8 | 8.3, 15.6, 8.8, 6.8 % | 14.2, 23.9, 6.6, 10.0 % |
+| wire, longest | 31.2 m, 17.9 mm | 31.6 m, 19.3 mm |
+| fifteen crossings in detail: violations | 0 | 0 |
+| least slack at 3.03 ns, measured wire | +0.368 (merge to reconstruction) | +0.539 (the same) |
+| row store's answer to reconstruction | 7.59 mm, 0.434 ns | 4.70 mm, 0.193 ns |
+| row store's answer to V | 11.49 mm, 0.682 ns | 3.51 mm, 0.158 ns |
+
+"All signals" is a global route: no repeaters, no clock tree, half of metal5 and 6 assumed free. The slacks take the gates of 55fb240b, so those at the row store are the old store's gates with the new wires. To be run again on the netlist of batch 41.
+
+State `b41` of `synth/chip/floor/changes.tsv`.
 
 ### Room for scan and memory self-test (calculated)
 
