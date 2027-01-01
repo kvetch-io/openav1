@@ -77,9 +77,9 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 
 | | |
 |---|---|
-| clock | **430 MHz** without wires, **406 MHz** with estimated wire lengths (the direction search of CDEF is the slowest). Batch 37 had 451 and 424 with the same RTL in that block: the mapping numbers its cells differently (K60-309) |
-| after layout | **of the chip: not known.** Seven blocks are laid out to finished metal and meet 330 MHz with extracted wires (2026-12-30, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 415, `blk_syntax` 430, `msac` 506, `sr_stream` 592, `mc_filt` 426 (the version of batch 39; batch 40 changes it); repaired for 330 MHz only, so not their limits. **Hold is met inside the blocks; between blocks it is shown at the top**, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 406 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
-| planned | 330 MHz |
+| clock, typical corner | **430 MHz** without wires, **406 MHz** with estimated wire lengths (the direction search of CDEF is the slowest). Batch 37 had 451 and 424 with the same RTL in that block: the mapping numbers its cells differently (K60-309) |
+| after layout | **of the chip: not known.** Seven blocks are laid out to finished metal and meet 330 MHz at the typical corner with extracted wires (2026-12-30, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 415, `blk_syntax` 430, `msac` 506, `sr_stream` 592, `mc_filt` 426 (the version of batch 39; batch 40 changes it); repaired for 330 MHz only, so not their limits. **Hold is met inside the blocks; between blocks it is shown at the top**, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 406 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
+| planned | 330 MHz. Shown at the typical corner only; a chip is signed off at the slow one, which has no figure for a process that a chip would be made in: [chip-corners.md](chip-corners.md) |
 | logic | 5.136 million NAND2 equivalents. No test logic is in it (scan, memory test: K60-305) |
 | flip-flops | 265,999 |
 | on-chip SRAM | 39.8 Mbit |
