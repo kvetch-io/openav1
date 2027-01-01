@@ -270,7 +270,7 @@ if os.environ.get("TS_NOCHECK") == "1":
 # CHIP_NETLIST=<dir>: a chip run's netlist bound beside the RTL, every output compared at every clock (written and run by tools/chip_lockstep.py, K60-288)
 if os.environ.get("CHIP_NETLIST"):
     _n = Path(os.environ["CHIP_NETLIST"]).resolve()
-    build_args += ["-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-MULTITOP", "-Wno-DECLFILENAME", str(_n / "nlib" / "libnl_lib.a")]
+    build_args += ["-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-MULTITOP", "-Wno-DECLFILENAME", str(_n / "nlib" / "libnl_lib.a"), *map(str, sorted(_n.glob("*.cpp")))]
 # HELD_JUNK=1: data registers and memory outputs whose enable is off take random bits instead of keeping their value, so that a use
 # without its valid is seen (K60-283)
 if os.environ.get("HELD_JUNK") == "1":
