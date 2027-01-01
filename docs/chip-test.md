@@ -185,6 +185,26 @@ The same netlists placed without test logic, for what it costs:
 
 The worst path hardly moves; the differences are of the size two placements differ by. Single memories lose more where there is room, up to 0.49 ns at an address of `tile_syntax`.
 
+**Hold of the scan chains, with the allowance for variation on the chip** (late +5 % cells and +19 % wires, early -10 %, +10 % setup and hold; [chip-corners.md](chip-corners.md)). Measured on the finished layout of `itx2d` with scan: extracted wires, its own clock tree, RTL of 7b2b6d4f, no self-test. Register to register at 3.03 ns:
+
+| | setup ns | late ends | hold ns | early ends |
+|---|---:|---:|---:|---:|
+| without the allowance | +0.119 | 0 | +0.017 | 0 |
+| with it | -0.153 (needs 3.183 ns) | 109 | -0.117 | 1,031 |
+
+Of the 1,031 early ends 543 are scan inputs (worst -0.117 ns), 409 data inputs of flip-flops (-0.089) and 79 pins of memories (-0.072). What would remove the 543, calculated on this layout and not built:
+
+| | scan inputs still early | cost |
+|---|---:|---|
+| **hold buffers**, set by the layout's hold repair with the allowance on | 0 | 788 `CLKBUF_X1`, 629 um2 |
+| a lock-up latch before each: half a period more | 0 | 543 latches, 1,444 um2 |
+| each hop turned round where that is better | 27, worst -0.037 ns | no cells, but the order is fixed before the clock tree is known |
+
+- **Decided: hold repair with the allowance on.** The other 488 ends need it anyway. Lock-up latches only where chains of different blocks meet; that belongs to the top.
+- One more buffer before those inputs delays 0.030 ns (median; 0.027 to 0.054): the library's table at the slew at each of them, 0.006 to 0.102 ns, and the load the layout's hold buffers have, 1.32 fF. With the allowance 0.027 ns. 371 hops need one, 172 two to five.
+- The order does matter: at 526 of the 543 the receiving register's clock is the later one. But a chain cannot be turned hop by hop, so 27 is the best case, and an order after the clock tree would need the proof again.
+- Further layouts are made with the allowance on.
+
 **A two-clock exception, not made.** The two shortest paths into memories of the tile engine begin at header fields: `ihdr.order_hint_bits` to the address of the probability memory, `hdr.mi_rows` to the read enable of the motion vector memory. The header stands still from `tile_start` to `tile_done` (`tile_syntax` ends the simulation otherwise). Should an exception ever be needed, two things have to be shown first:
 
 1. in the clock after either field changes, neither memory is read;
