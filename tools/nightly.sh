@@ -180,6 +180,7 @@ run perf_names         bash -c 'python3 tools/check_perf_names.py && echo "OK: {
 # the loop-restoration record queues of the tile engines never overflow: a proof on the RTL text, and a stress bench (K60-242)
 run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
 run ev_store_drain     bash -c 'python3 tb/formal/ev_store_drain.py build/ev_store_drain'   # the engines' deep store never overflows and a transform record that waits is always taken: proved for any time, small depths (K60-291)
+run rec_fifo_head      bash -c 'python3 tb/formal/rec_fifo_head.py build/rec_fifo_head'   # the event queue's head registers are the entry at the head: proved for any stream, tile starts and resets at any time (K60-317)
 run pic_slots          bash -c 'python3 tb/formal/pic_slots.py build/pic_slots'   # why one port is enough for the ring of the final picture: the slots' books in the RTL, proved for any time (K60-266)
 run strip_slots bash -c 'python3 tb/formal/strip_slots.py build/strip_slots'   # the final picture by slots of a superblock column: no slot lost, no strip early, no standstill, any order (K60-266)
 run fi_near_end        python3 tb/formal/fi_near_end.py   # why a term of ipred's near_end for filter-intra changes nothing (K60-274, fault nearlyfi)
