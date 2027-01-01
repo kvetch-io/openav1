@@ -336,6 +336,12 @@ run tile_fetch_unit    OK_NEED=corners:500,bytes:180000,writes_refused:8000,bus_
 run tile_fetch_4lanes  OK_NEED=corners:500,bytes:120000,bus_errors:80,powers:23,emptied:12,alone:4,dead:4,queue:1 TF_NL=4 TF_BUFW=64 TF_SEED=2 TS_BUILD_TAG=n2 python tb/runner.py tile_fetch test_tile_fetch
 run rf_axi_mux_unit    OK_NEED=bursts:12000 python tb/runner.py rf_axi_mux test_rf_axi_mux   # two readers on one port: recon_top without RCH2, and m_axi in dec_host (K60-121)
 run axi_rd_guard_unit  python tb/runner.py axi_rd_guard test_axi_rd_guard   # reads offered or in flight at a soft reset (AV1-21)
+# The top around dec_host (rtl/openav1_ip.sv, docs/chip-top.md, K60-315): its bench with and without the address windows, the planted faults, a decoder suite through it
+run ip_top             OK_NEED=jobs_across_an_edge:200,beats_taken_before_their_address:100,resets_shorter_than_a_clock:50 IP_WIN=1 python tb/runner.py openav1_ip
+run ip_top_nowin       IP_WIN=0 python tb/runner.py openav1_ip
+run ip_top_faults      OK_NEED=ip_faults:29 bash bin/ip_faults.sh
+run dec_host_ip        TS_IP=1 TS_NEED=inter:8,obmc:35,restored:15 RCH2=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_ip_win    TS_IP=win TS_NEED=inter:8,obmc:35,restored:15 RCH2=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run ref_cache_unit     python tb/runner.py ref_cache test_ref_cache         # order, data, misses against a model of the organisation, failed beats, resets (K60-281)
 run ibc_valid_unit     python tb/runner.py ibc_valid test_ibc_valid   # the block copy vector's rule against the specification's text (AV1-21)
 # TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-286: 42,651, 309,957 and, inter, 1,775,017; K60-231: 45,459, 308,399 and, inter, 1,901,475; K60-41: 53,884, 348,723, 2,460,038)
