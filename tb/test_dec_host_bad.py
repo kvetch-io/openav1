@@ -12,6 +12,7 @@ with frame BAD_FRAME's tile data damaged, then the clip undamaged, every picture
 BAD_CASES=name[,name] picks cases (default: all of CASES). BAD_ABORT=n: the case "abort" (or "abort:n") gives the frame up n clocks after
 its first tile start; "abortdma" gives it up as soon as a row flush is seen running, "abortowed:n" while the memory owes tile bytes, as soon as
 it has answered n reads of that tile row (TS_TILE_LAT makes that memory slow). The cases of the tile registers and the bytes' reads (K60-121) are in HOST_ERR, each with the ERR bit it must bring;
+"abortref:n" does the same for the reference reads: n clocks after the tile start, as soon as both reference memories (slow from then on) owe beats.
 "abortibc:n" puts the soft reset on the very clock of the last read of the n-th block copy from the row store (rtl/ibc_fetch.sv), and it stays up until
 the host's own before the next frame; "abortload:k" (BAD_LOADS=n: k = 0 .. n - 1, each followed by the good clip) resets in a clock in which the edge
 loader holds one block that waits and is loading the next (K60-274), the k-th of n such clocks spread over the frame;
@@ -194,7 +195,7 @@ def damage(case, tiles, rng):
         joined = b"".join(t); r = random.Random(n)
         cuts = sorted(r.randrange(len(joined) + 1) for _ in range(len(t) - 1))
         t = [bytearray(joined[a:b]) for a, b in zip([0] + cuts, cuts + [len(joined)])]
-    elif kind in ("abort", "abortdma", "abortowed", "abortheld", "abortibc", "abortload", "missing", "onebyone", "noframe", "hdr", "sizes") + VALUES or kind in HOST_ERR:
+    elif kind in ("abort", "abortdma", "abortowed", "abortref", "abortheld", "abortibc", "abortload", "missing", "onebyone", "lanewrite", "noframe", "hdr", "sizes") + VALUES or kind in HOST_ERR:
         pass
     else:
         raise ValueError(case)
@@ -217,6 +218,8 @@ class Host:
         self.pads = [0, 0]                                   # damaged frames compared with the model's padding: enough bytes, too few
         self.resets_in_copy = 0; self.reads_a_row = [0, 0]   # such resets seen at the clock edge; in copies with one read a row, with more
         self.quit_held = self.resets_held = 0                # clocks with a held superblock until the reset; such resets
+        self.rfs = []; self.refs_owed = 0                    # the reference memories; resets that came while they owed beats
+        self.overlap = [0, 0]                                # BAD_CLEAN=0: resets behind which a writer was still at work when the host went on; its clocks from there
         self.values = 0                                      # host values outside their range that were written
         self.still = 0                                       # frames with sizes that do not fit ("sizes") that never ended
         self.refused, self.no_rst = 0, False                 # frames the decoder has refused; no soft reset behind one
@@ -359,12 +362,28 @@ class Host:
                 assert self.now() - t0 < LIMIT, f"{tag}: no ERR bit 2"
             self.seen_err |= e; self.note["err"] = e
             raise InterruptedError("refused")
+        if kind == "lanewrite":                              # planted (tools/check_faults.sh): a host that breaks the rule; dec_host's check must stop the run
+            await ax.write(HR.R_TILE_ENG, 0)
         if kind == "latewrite":
             for k in range(40):
                 await ClockCycles(self.dut.clk, 50)
                 if (await ax.read(HR.R_STATUS)) & HR.ST_TILE_DONE:
                     break
                 await ax.write(HR.R_TILE_RD + 16 * lanes[k % len(lanes)] + 4 * (k % 3), 0x5A5A5A5A)
+        if self.quit_ref:
+            await ClockCycles(self.dut.clk, self.quit_ref)
+            for r in self.rfs: r.slow = lambda a: 1500
+            while not all(r.in_flight or r.rq for r in self.rfs):
+                assert self.now() - t0 < LIMIT, f"{tag}: the reference memories never owed beats together"
+                await RisingEdge(self.dut.clk)
+            await ax.write(HR.R_CTRL, HR.CTRL_RST)
+            while not int(self.dut.ctrl.value) & HR.CTRL_RST:
+                await RisingEdge(self.dut.clk)
+            owed = int(self.dut.rd_live.value) >> 1
+            self.refs_owed += owed == (1 << len(self.rfs)) - 1
+            self.dut._log.info(f"{tag}: the reset came with reference reads owed on ports {owed:02b}")
+            for r in self.rfs: r.slow = None
+            raise InterruptedError("given up")
         held = self.dut.u_dec
         while self.quit_held:
             assert self.now() - t0 < LIMIT, f"{tag}: superblocks waited for a place in too few clocks, {self.quit_held} missing"
@@ -449,6 +468,14 @@ class Host:
             if clean:                                        # as HostDecoder.reset: both writers idle before anything else
                 await self.wait(HR.R_DMA_STATUS, HR.DMA_FLUSH_BUSY, 0, "flush idle")
                 await self.wait(HR.R_FS_STATUS, 1, 0, "sideband idle")
+            elif busy := [int(x.value) for x in (self.dut.dma_busy, self.dut.fs_busy)]:
+                self.overlap[0] += any(busy)
+                if any(busy):
+                    async def still(t0=self.now()):
+                        while int(self.dut.dma_busy.value) or int(self.dut.fs_busy.value):
+                            await RisingEdge(self.dut.clk)
+                        self.overlap[1] += self.now() - t0
+                    cocotb.start_soon(still())
             self.g.wr = [(base, base + total), (L["mv_base"], L["mv_base"] + L["mv_bytes"]), (L["seg_base"], L["seg_base"] + L["seg_bytes"]),
                          (L["cdf_base"], L["cdf_base"] + HR.CDF_AREA_BYTES)]
             mine = list(self.g.wr)
@@ -488,6 +515,7 @@ class Host:
                 rows = sorted({d.tiles[t][0].MiRowStart for t in idx})
                 self.quit_dma, self.quit_owed = damaged and case == "abortdma", damaged and case.startswith("abortowed")
                 self.quit_after = int(case[10:] or 0) if self.quit_owed else 0
+                self.quit_ref = int(case[9:]) if damaged and case.startswith("abortref") else 0
                 self.quit_held = int(case[10:]) if damaged and case.startswith("abortheld") else 0
                 if damaged and case.startswith("abortibc"):
                     cocotb.start_soon(self.reset_in_copy(int(case.partition(":")[2] or 1)))
@@ -647,7 +675,7 @@ async def bad_then_good(dut):
     dut.aresetn.value = 1
     await ClockCycles(dut.clk, 2)
     host = Host(dut, ax, g, mem)
-    host.uns, host.found, host.name = 0, [], ""
+    host.uns, host.found, host.name = 0, [], ""; host.rfs = rfs
     for mod in (HR, TT):
         plain = getattr(mod.hdr_vals, "plain", mod.hdr_vals)
         mod.hdr_vals = lambda *a, _f=plain, **k: {**_f(*a, **k), **WRONG}
@@ -775,6 +803,9 @@ async def bad_then_good(dut):
         dut._log.info(f"{hit} resets with {'a block ending beside the next' if AT_END else 'an edge set waiting and one half loaded'}, of {n_loads * len(clips)}")
         assert hit == n_loads * len(clips), f"{hit} resets met the state, not {n_loads * len(clips)}"
     assert host.resets_in_copy == sum(c.startswith("abortibc") for c in cases) * len(clips), f"{host.resets_in_copy} resets in a block copy"
+    want = sum(c.startswith("abortref") for c in cases) * len(clips)
+    assert host.refs_owed == want, f"{host.refs_owed} resets came while both reference memories owed beats, not {want}"
+    assert clean or host.overlap[0], "a host that does not wait, and no writer was at work when it went on: nothing shown"
     assert host.resets_held == sum(c.startswith("abortheld") for c in cases) * len(clips), f"{host.resets_held} resets while a superblock was held"
     dut._log.info(f"SUMMARY: {good} good frames identical after damaged ones, {len(host.found)} findings")
     if os.environ.get("BAD_EXPECT", "none") == "none":
@@ -784,4 +815,4 @@ async def bad_then_good(dut):
     if host.resets_in_copy:                                  # the nightly's minimum (OK_NEED) reads these
         dut._log.info(f"OK: {dict(good=good, cache_hits=hits, resets_in_copy=host.resets_in_copy, one_read_a_row=host.reads_a_row[0], more_reads_a_row=host.reads_a_row[1])}")
         return
-    dut._log.info(f"OK: {dict(frames=good, dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1], bad_values=host.values, bad_headers=host.refused, stood_still=host.still, noframe=getattr(host, 'noframe', 0))}")
+    dut._log.info(f"OK: {dict(frames=good, dec_host_bad=good, cache_hits=hits, pad_ok=host.pads[0], pad_short=host.pads[1], bad_values=host.values, bad_headers=host.refused, stood_still=host.still, refs_owed=host.refs_owed, overlap=host.overlap[0], overlap_clocks=host.overlap[1], noframe=getattr(host, 'noframe', 0))}")

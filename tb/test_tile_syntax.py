@@ -28,6 +28,7 @@ TS_HDR_MOVE=<hdr|ihdr|mf_dst_dist>:<bit>:<clocks>: that bit turns over so many c
 TS_FAST_START=1: a tile starts in the clock after the tile before is done, where the starting CDFs are the same (no read-back).
 """
 import ast
+import collections
 import os
 import random
 import sys
@@ -371,13 +372,16 @@ if os.environ.get("TS_BP"):
     for _k, _v in (x.split("=") for x in _kv):
         assert hasattr(BP, _k), f"TS_BP: {_k}?"
         setattr(BP, _k, int(_v))
+    BP.n = collections.Counter(bp_ack=0, bp_sb=0, bp_gap=0, bp_fast=0)   # clocks a transform record stood before tx_ack, clocks of sb_hold, of gaps in the bytes; tiles started at once
     BP.rng = random.Random(BP.seed)              # the acknowledgements, holds and palettes
     BP.frng = random.Random(BP.seed + 1)         # the bytes
 FAST_START = os.environ.get("TS_FAST_START") == "1"
 
 
 def bp_gap():
-    return BP.frng.randint(1, 40) if BP and BP.frng.randrange(100) < BP.feed else 0
+    k = BP.frng.randint(1, 40) if BP and BP.frng.randrange(100) < BP.feed else 0
+    if k: BP.n["bp_gap"] += k
+    return k
 
 
 HDR_MOVE = os.environ.get("TS_HDR_MOVE", "").split(":") if os.environ.get("TS_HDR_MOVE") else None
@@ -503,6 +507,15 @@ async def tile_vs_model(dut):
         import tile_state
         cocotb.start_soon(tile_state.scrub(dut, int(SCRUB)))
     stats = dict(tiles=0, blocks=0, txblocks=0, coefs=0, lrunits=0, palblocks=0, palpix=0, own_clocks=0, wide_inter=0)
+    row_reset = [0]                                            # clears of the left contexts in a clock in which a skipped block's reset writes them (BUG-78)
+
+    async def clears():
+        while True:
+            await RisingEdge(dut.u_ctx.clear_left)
+            await ReadOnly()
+            row_reset[0] += int(dut.u_ctx.rstt.value) == 3 and not int(dut.rst.value)     # R_L
+    if hasattr(dut, "u_ctx"):
+        cocotb.start_soon(clears())
     need = features.Need("syntax")                              # TS_NEED: what the frames parsed here must bring
     symlog = []
     debug = bool(os.environ.get("TS_DEBUG"))
@@ -649,6 +662,7 @@ async def tile_vs_model(dut):
                 if not (FAST_START and loaded[0]):
                     def_rows[:] = rows
                     await RisingEdge(dut.clk)
+                elif BP: BP.n["bp_fast"] += 1
                 loaded[0] = True
                 symlog.clear()
                 nblog.clear()
@@ -747,7 +761,7 @@ async def tile_vs_model(dut):
         assert stats["own_clocks"] <= int(os.environ["TS_CLK_MAX"]), f"{stats['own_clocks']} own clocks, budget {os.environ['TS_CLK_MAX']}"
     assert stats["tiles"] > 0, "no tile was decoded by the RTL (TS_IVF, TS_FRAMES, TS_SEEDS): not a pass"
     need.close(dut._log.info)
-    dut._log.info(f"OK: {stats}")
+    dut._log.info(f"OK: {stats | dict(row_reset=row_reset[0]) | (dict(BP.n) if BP else {})}")
 
 
 class LrWire:
@@ -924,7 +938,7 @@ async def bp_drive(dut):
             elif hold:
                 hold -= 1
             was_sb = sb
-            dut.sb_hold.value = int(hold > 0)
+            dut.sb_hold.value = int(hold > 0); BP.n["bp_sb"] += hold > 0
         await RisingEdge(dut.clk)
         await Timer(1, "ns")
 
@@ -934,7 +948,9 @@ async def bp_take(dut, tile_of, q):
     while True:
         await RisingEdge(dut.clk)
         await Timer(2, "ns")
-        if int(dut.tx_done.value) and int(dut.tx_ack.value):
+        done = int(dut.tx_done.value)
+        BP.n["bp_ack"] += done and not int(dut.tx_ack.value)
+        if done and int(dut.tx_ack.value):
             q.append((tile_of(), int(dut.tx_rec.value)))
 
 

@@ -76,15 +76,18 @@ def main():
     out, r = play(ivf(clip + deep + clip))
     assert out[:n] == out[n + m:] == [None] * n and all("12-bit video is not supported" in e or "holds no picture" in e for e in out[n:n + m]), out
     assert "12-bit" in out[n] and r.frame == 2 * n - 1, "a 12-bit frame reached the decoder"
-    flips = lost = 0
-    for k in range(400):                                 # damaged headers the parser lets through: an error a frame at most
+    flips = lost = gave_up = 0
+    for k in range(400):                                 # damaged headers the parser lets through, and behind every second one a frame that the decoder
+        # gives up (ERR bit 0) before the damaged unit: both in one stream. Until 2027-01-01 the register file said "done" to all 400, and no frame was lost
         rng = random.Random(k)
         t = [bytearray(x) for x in clip]
         u = rng.randrange(n); t[u][rng.randrange(min(60, len(t[u])))] ^= 1 << rng.randrange(8)
-        out, _ = play(ivf([bytes(x) for x in t] + clip))
+        f0 = rng.randrange(u) if u and k & 1 else None
+        out, _ = play(ivf([bytes(x) for x in t] + clip), lambda f, a, v: v | 1 if f == f0 and a == HR.R_ERR else v)
         assert out[-n:] == [None] * n, (k, out)
-        flips += 1; lost += sum(e is not None for e in out)
-    print(f"OK: {{test_recover: {n * len(hang)} faults in a clip of {2 * n} frames, {flips} bit flips: {lost} frames given up, {m} 12-bit frames refused}}")
+        assert f0 is None or "Golomb length" in out[f0] and out[:f0] == [None] * f0, (k, f0, out)
+        flips += 1; gave_up += f0 is not None; lost += sum(e is not None for e in out)
+    print(f"OK: {dict(faults=n * len(hang), flips=flips, gave_up=gave_up, lost=lost, refused_12bit=m)}")
 
 
 if __name__ == "__main__":

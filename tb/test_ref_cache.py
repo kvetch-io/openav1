@@ -65,6 +65,9 @@ class Model:
         return hit
 
 
+EARLY = os.environ.get("RC_EARLY") == "1"                    # planted (tools/check_faults.sh): a frame starts with reads on their way; the cache's own check must stop it
+
+
 @cocotb.test()
 async def fuzz(dut):
     rng = random.Random(int(os.environ.get("RC_SEED", "1")))
@@ -220,11 +223,12 @@ async def fuzz(dut):
             getattr(dut, s).value = 0
         if quits is not None:
             c["resets"] += 1; c["reset with reads out"] += bool(mem or beat)
-            dut.rst.value = 1
+            end = dut.clear if EARLY and (mem or beat) else dut.rst
+            end.value = 1
             for _ in range(rng.randrange(1, 4)):
                 await RisingEdge(dut.clk)
             await Timer(1, "ns")
-            dut.rst.value = 0
+            end.value = 0
         else:
             assert not mem and beat is None and s_off is None
             if failed is None:

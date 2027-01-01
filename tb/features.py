@@ -57,7 +57,14 @@ MEASURED = {
     "reshown": "pictures shown again by show_existing_frame (model-free runs of test_dec_top)",
     "rec_full": "clocks a transform record waited because the deep store's extension memory had no room for a whole record (ev_store)",
     "rec_x1": "block records with one extension word", "rec_x2": "block records with two", "rec_x3": "block records with three", "rec_x4": "block records with four",
+    "lr_ahead": "restoration records the engines wrote 16 rows of 64 lines or more ahead of the one luma's filter looks at (BUG-76)",
     "palpairs": "tile pairs of one engine with palette blocks in both"}
+# corners of the header and of the picture's edge, for the suites made for them (dec_top_edge): not rows of tools/stream_features.py, which another decoder counts too
+CORNERS = {
+    "qm15": "transform blocks at quantiser-matrix level 15 (no matrix) in a frame with matrices", "qm_identity": "transform blocks with a one- or two-dimensional identity at a matrix level below 15",
+    "tx16x64": "transform blocks of 16x64 and 64x16", "below_left_past": "directional predictions whose below-left samples go past the picture's last row",
+    "edge_past": "directional predictions off the axes with the edge filter on and a block past the picture's last column or row", "deblock_v_not_u": "frames deblocked in V and not in U",
+    "sb128_low": "frames of 128 superblocks with blocks in a lower half"}
 # the rows of filters a bench does not run or compare
 NOT_COMPARED = {"lr": (), "recon": ("deblocking", "CDEF", "restoration", "frames: super-resolution"), "syntax": ("deblocking", "CDEF 64", "frames: super-resolution")}
 
@@ -115,6 +122,21 @@ def count(n, s, h, decs):
             block(n, s, h, b)
 
 
+def corners(h, decs):
+    n = collections.Counter()
+    for dec in decs:
+        for (chroma, size, ty, _), k in dec.tx_count.items():
+            lv = {h.qm_u, h.qm_v} if chroma else {h.qm_y}
+            if h.using_qmatrix and ty != "WHT":
+                n["qm15"] += k * (lv == {15}); n["qm_identity"] += k * (ty >= tm.IDTX and 15 not in lv)
+            n["tx16x64"] += k * ({T.Tx_Width[size], T.Tx_Height[size]} == {16, 64})
+        n.update(getattr(dec, "edge_count", {}))
+    lv = h.loop_filter_level
+    n["deblock_v_not_u"] += bool((lv[0] or lv[1]) and lv[3] and not lv[2])
+    n["sb128_low"] += bool(h.use_128x128_superblock and any(b["r"] & 16 for dec in decs for b in dec.blocks))
+    return n
+
+
 def scaled(h, ref):
     return (h.RefUpscaledWidths[ref], h.RefFrameHeights[ref]) != (h.FrameWidth, h.FrameHeight)
 
@@ -161,7 +183,7 @@ def parse(text):
     out = []
     for e in filter(None, text.split(",")):
         m = re.fullmatch(r"(?:([^/:]+)/)?(\w+):(\d+)", e)
-        assert m and m[2] in {**SHORT, **MEASURED} and int(m[3]) > 0, f"TS_NEED: '{e}' is not [stream/]name:n with n > 0 and a name of {' '.join([*SHORT, *MEASURED])}"
+        assert m and m[2] in {**SHORT, **MEASURED, **CORNERS} and int(m[3]) > 0, f"TS_NEED: '{e}' is not [stream/]name:n with n > 0 and a name of {' '.join([*SHORT, *MEASURED, *CORNERS])}"
         out.append((m[1] or "", m[2], int(m[3])))
     return out
 
@@ -187,10 +209,12 @@ class Need:
         n = collections.Counter(); count(n, collections.defaultdict(set), h, decs)
         for name, rows in SHORT.items():
             self.note(stream, name, sum(n[r] for r in rows if not r.startswith(self.drop)))
+        for name, k in corners(h, decs).items():
+            self.note(stream, name, 0 if self.drop and name == "deblock_v_not_u" else k)
 
     def note(self, stream, name, k):
         """k more of a name that is not in the stream but in what the RTL did (MEASURED)."""
-        assert name in SHORT or name in MEASURED, name
+        assert name in SHORT or name in MEASURED or name in CORNERS, name
         self.got.setdefault(stream, collections.Counter())[name] += k
 
     def close(self, log):
