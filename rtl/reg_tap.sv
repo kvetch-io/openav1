@@ -34,11 +34,11 @@ module reg_tap
     always_ff @(posedge clk) q <= bus;
 `else
     // +tap_fault=n (planted, tools/check_faults.sh): a write arrives with every bit wrong, and dec_host's comparison must stop on that copy. 1: the record
-    // header at reconstruction's, 2: TILE_ENG at the lanes', 3: the loop filter's header at chain 1's, 4: HDR at luma's
+    // header at reconstruction's, 2: CTRL's tile columns at the lanes', 3: the loop filter's header at chain 1's, 4: HDR at luma's
     int tap_fault; initial if (!$value$plusargs("tap_fault=%d", tap_fault)) tap_fault = 0;
     always_ff @(posedge clk) begin
         q <= bus;
-        if ((tap_fault == 1 && WHO == R_REC && bus.a[9:4] == 6'h03) || (tap_fault == 2 && WHO == R_TEG && bus.a == 10'h00E)
+        if ((tap_fault == 1 && WHO == R_REC && bus.a[9:4] == 6'h03) || (tap_fault == 2 && WHO == R_TEG && bus.a == 10'h002)
             || (tap_fault == 3 && PL == 1 && bus.a[9:4] == 6'h04) || (tap_fault == 4 && PL == 0 && bus.a[9:4] == 6'h02)) q.d <= ~bus.d;
     end
 `endif

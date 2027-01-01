@@ -196,12 +196,7 @@ module frame_state_w
     // It is low between two tile rows if everything is written, so it speaks for the frame only after frame_done.
     // (Until 2026-12-25 FS_STATUS had dec_host's side alone, which is idle for three clocks between two rows: the host
     // took that for the end, and its reset for the next frame dropped the rows still in here, AV1-22.)
-`ifdef SYNTHESIS
     always_ff @(posedge clk) fs_owed <= !(rst || frame_start) && (cur_valid || !q_empty || fs != F_IDLE || pend[0] || pend[1]);
-`else
-    logic fso_fault; initial fso_fault = $test$plusargs("fso_fault") != 0;      // planted (tools/check_faults.sh): never said, so the host does not wait
-    always_ff @(posedge clk) fs_owed <= !fso_fault && !(rst || frame_start) && (cur_valid || !q_empty || fs != F_IDLE || pend[0] || pend[1]);
-`endif
     // the DMA's busy, tracked here from ready / done
     logic dma_busy_q;
     always_ff @(posedge clk) begin

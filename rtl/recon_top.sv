@@ -1640,7 +1640,7 @@ module recon_top
     lst_t        lst;
 `ifndef SYNTHESIS
     // planted (tools/check_faults.sh): 1: the edge loader does not wait for the blocks before it, 2: a transform does not wait for the residual in its
-    // place, 3: the add stays on one half of the store
+    // place, 3: the add stays on one half of the store behind an inter block
     int rc_fault; initial if (!$value$plusargs("rc_fault=%d", rc_fault)) rc_fault = 0;
 `endif
     typedef struct packed { logic [1:0] plane; logic [PXW-1:0] x, y; logic [4:0] txsz; } ld_tx_t;
@@ -3036,7 +3036,7 @@ module recon_top
             x_corr <= itx_start; x_less <= itx_less; x_dc <= itx_dc;
             if (rs == R_ADD_LAST3 || dir_last) a_buf <= !a_buf;              // t's last run was read the clock before
 `ifndef SYNTHESIS
-            if (rc_fault == 3) a_buf <= a_buf;
+            if (rc_fault == 3 && bt.is_inter) a_buf <= a_buf;
 `endif
             case (xs)
                 X_IDLE: ;

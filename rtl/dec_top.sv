@@ -965,7 +965,7 @@ module dec_top
                     $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d (row %0d, reconstruction in row %0d): older than the row store keeps", $time, SHN[sh2_k], sh2_x, sh2_y, sh2_row, sh2_cur);
                 end
                 // the check that needs no second store: every sample used was written in this frame, at this line
-                if (sh2_k != 3'd1 && sh_back < sh_lim && |(sh2_be & sh_stale))
+                if (sh2_k != 3'd1 && sh_back < sh_lim && |(sh2_be & sh_stale) && !$test$plusargs("sh_nofatal"))
                     $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d (row %0d, reconstruction in row %0d): samples %h of %h overwritten or not yet written", $time, SHN[sh2_k], sh2_x, sh2_y, sh2_row, sh2_cur, sh2_be & sh_stale, sh2_be);
                 if (sh2_k != 3'd1 && sh_back < sh_lim && !sh2_lost && !sh2_r16 && rs_rdata !== rs_rdata4[PW * sh2_x[1:0] +: PW])
                     $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d: the row store's one sample is not the group's", $time, SHN[sh2_k], sh2_x, sh2_y);

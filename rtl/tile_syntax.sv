@@ -304,7 +304,7 @@ module tile_syntax
     assign top = qstack[spi];
 
 `ifndef SYNTHESIS
-    int ts_fault; initial if (!$value$plusargs("ts_fault=%d", ts_fault)) ts_fault = 0;    // planted (tools/check_faults.sh): 1: the tile's end does not wait for blk_ctx; 2: and the first check on it is quiet
+    int ts_fault; initial if (!$value$plusargs("ts_fault=%d", ts_fault)) ts_fault = 0;    // planted (tools/check_faults.sh): 1: the tile's end does not wait for blk_ctx; 2: nor does it take the clock for looking, so that a write comes behind the clear; the first check is quiet
 `endif
     typedef enum logic [4:0] {T_IDLE, T_INIT, T_SB, T_LR_W, T_SB_ROW_END, T_PUSH_ROOT, T_NODE, T_NB_W, T_PART_W, T_PEEK_W, T_BOOL_W, T_CHILD, T_BLK_W, T_DONE} t_t;
     t_t st;
@@ -652,7 +652,12 @@ module tile_syntax
                     end else if (sb_r + MIW'(sb4) < hdr.mi_row_end) begin
                         sb_r <= sb_r + MIW'(sb4); sb_c <= hdr.mi_col_start; clear_left <= 1'b1; st <= T_SB;
                         if ((TPE > 1) && two_q) begin tile_r <= 1'b0; swap_r <= 1'b1; end
+`ifdef SYNTHESIS
                     end else st <= T_DONE;
+`else
+                    end else if (ts_fault == 2) begin tile_done <= 1'b1; st <= T_IDLE; end
+                    else st <= T_DONE;
+`endif
                 end
             end
 `ifdef SYNTHESIS

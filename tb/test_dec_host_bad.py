@@ -59,6 +59,7 @@ REGION, STRIDE = 0x80_0000_0000, 0x0100_0000                 # frame buffers: pi
 POOL = int(os.environ.get("BAD_POOL", "12"))                 # frame buffers in turn, whatever they hold: fewer, and a clip's second play writes over references of its first
 DEF_BASE = 0x7F_F000_0000
 TE, TPE = (int(os.environ.get(k) or 1) for k in ("TE", "TPE"))
+FS_BLIND = os.environ.get("BAD_FS_BLIND") == "1"             # planted (tools/check_faults.sh): the host does not wait for FS_STATUS bit 0; dec_top's check must stop the run
 LIMIT = int(os.environ.get("BAD_LIMIT", "150000"))          # clocks without an end = a hang
 AT_END = os.environ.get("BAD_LOADS_AT", "") == "end"
 NEED_COPY = os.environ.get("BAD_NEED_COPY", "0") == "1"
@@ -149,6 +150,7 @@ HOST_ERR = {"rderr": 1 << 11,         # rderr:n: the read of the 8 bytes at n pe
             "winlow": 1 << 10,        # the address window's first page is the one behind the tile's first byte (K60-282)
             "winhigh": 1 << 10,       # its last page is the one before the tile's last byte
             "winlock": 1 << 10,       # the window on the buffer and locked; then the host tries to move it: not taken, the picture is the good one
+            "lanewrite": 0,           # planted (tools/check_faults.sh): a host that writes the lanes while a row runs; dec_host's check must stop the run
             "latewrite": 1 << 10}     # every lane's registers written again while the row runs: not taken, the picture is the good one
 
 
@@ -195,7 +197,7 @@ def damage(case, tiles, rng):
         joined = b"".join(t); r = random.Random(n)
         cuts = sorted(r.randrange(len(joined) + 1) for _ in range(len(t) - 1))
         t = [bytearray(joined[a:b]) for a, b in zip([0] + cuts, cuts + [len(joined)])]
-    elif kind in ("abort", "abortdma", "abortowed", "abortref", "abortheld", "abortibc", "abortload", "missing", "onebyone", "lanewrite", "noframe", "hdr", "sizes") + VALUES or kind in HOST_ERR:
+    elif kind in ("abort", "abortdma", "abortowed", "abortref", "abortheld", "abortibc", "abortload", "missing", "onebyone", "noframe", "hdr", "sizes") + VALUES or kind in HOST_ERR:
         pass
     else:
         raise ValueError(case)
@@ -244,6 +246,8 @@ class Host:
 
     async def wait(self, reg, mask, value, what, limit=LIMIT):
         t0 = self.now()
+        if FS_BLIND and reg == HR.R_FS_STATUS and mask == 1:
+            return 0
         while True:
             v = await self.ax.read(reg)
             if self.quit_now or (self.quit_dma and int(self.dut.dma_busy.value)):
@@ -272,6 +276,30 @@ class Host:
         while self.quit_now:
             HR.put_ctrl(self.dut, 1)
             await FallingEdge(clk)
+
+    async def owed_at(self, tag):
+        """The bursts each reference port owes in the clock the soft reset is first seen in: taken and not answered to the end, and the one on offer, which the port
+        must not withdraw. Each is logged with the clock its address came. Memory answers them when the ranges may be the next frame's, so checked() lets
+        exactly these through, the next read_bursts of the port, each once and only from the address noted here."""
+        offer = [None] * len(self.rfs)                       # the clock in which the address on the wires was first there
+        while True:
+            await RisingEdge(self.dut.clk)                   # the values of the clock that ends here
+            for i, r in enumerate(self.rfs):
+                v = int(r.sig("arvalid").value)
+                offer[i] = None if not v else offer[i] if offer[i] is not None else self.now() - 1
+                if v and int(r.sig("arready").value) and not int(self.dut.ctrl.value) & HR.CTRL_RST: offer[i] = None      # taken: the next clock's is another
+            if int(self.dut.ctrl.value) & HR.CTRL_RST:
+                break
+        now = self.now(); live = int(self.dut.rd_live.value) >> 1
+        self.refs_owed += live == (1 << len(self.rfs)) - 1
+        for i, r in enumerate(self.rfs):
+            r.owed = ([(r.rnow, r.rend - r.rnow, now - (r.cycle - r.rt0))] if r.rnow is not None else []) + [(a, 64 * n, now - (r.cycle - c)) for a, n, c in r.rq]
+            if offer[i] is not None:
+                r.owed.append((int(r.sig("araddr").value), 64 * (int(r.sig("arlen").value) + 1), offer[i]))
+            r.owed_from, r.owed_told = r.read_bursts, set()
+            self.dut._log.info(f"{tag}: reset at clock {now}, {r.p} owes {len(r.owed)}: " + ", ".join(f"0x{a:x}+{n} asked at {c}" for a, n, c in r.owed))
+            assert bool(r.owed) == bool(live >> i & 1), f"{tag}: {r.p} owes {len(r.owed)} bursts, rd_live says {live:02b}"
+            assert all(c < now for _, _, c in r.owed), f"{tag}: an address that came with the reset or behind it"
 
     async def seq(self, s):
         for a, v in s:
@@ -362,7 +390,7 @@ class Host:
                 assert self.now() - t0 < LIMIT, f"{tag}: no ERR bit 2"
             self.seen_err |= e; self.note["err"] = e
             raise InterruptedError("refused")
-        if kind == "lanewrite":                              # planted (tools/check_faults.sh): a host that breaks the rule; dec_host's check must stop the run
+        if kind == "lanewrite":
             await ax.write(HR.R_TILE_ENG, 0)
         if kind == "latewrite":
             for k in range(40):
@@ -376,12 +404,9 @@ class Host:
             while not all(r.in_flight or r.rq for r in self.rfs):
                 assert self.now() - t0 < LIMIT, f"{tag}: the reference memories never owed beats together"
                 await RisingEdge(self.dut.clk)
+            watch = cocotb.start_soon(self.owed_at(tag))
             await ax.write(HR.R_CTRL, HR.CTRL_RST)
-            while not int(self.dut.ctrl.value) & HR.CTRL_RST:
-                await RisingEdge(self.dut.clk)
-            owed = int(self.dut.rd_live.value) >> 1
-            self.refs_owed += owed == (1 << len(self.rfs)) - 1
-            self.dut._log.info(f"{tag}: the reset came with reference reads owed on ports {owed:02b}")
+            await watch
             for r in self.rfs: r.slow = None
             raise InterruptedError("given up")
         held = self.dut.u_dec
@@ -663,7 +688,13 @@ async def bad_then_good(dut):
     def checked(self):
         def get(a):
             if g.on and not any(lo & ~63 <= a < (hi + 63 & ~63) for lo, hi in g.rd):
-                g.stray_r.append(a)
+                k = self.read_bursts - getattr(self, "owed_from", 0)         # the burst being answered is the k-th since the reset
+                lo, n, c = self.owed[k] if k < len(getattr(self, "owed", ())) else (0, 0, 0)
+                if not lo <= a < lo + n:
+                    g.stray_r.append(a)
+                elif k not in self.owed_told:
+                    self.owed_told.add(k)
+                    dut._log.info(f"{self.p} answers 0x{lo:x}+{n} at clock {int(get_sim_time('ns') / 10)}, outside this frame's ranges: asked at {c}, before the reset")
             return g.get(a, self.fill)
         return get
     for r in (mem, *rfs):
