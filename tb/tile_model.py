@@ -465,6 +465,7 @@ class TileDecoder:
         self.events = []          # ("C", plane, x4, y4, txSz, txType, eob, dequant rows) etc.
         self.blocks = []          # decoded block infos (for inspection)
         self.qm_seq = collections.Counter(); self.qm_was = None     # what follows what among the blocks with a quantiser matrix (tb/features.py): see transform_block
+        self.edge_count = collections.Counter()    # directional predictions at the picture's edges (tb/recon_model.py, for tb/features.py)
         self.tx_count = collections.Counter()      # (chroma, size, type, with a quantiser matrix) -> transform blocks with coefficients (tb/features.py)
         self.Quant = [0] * 1024
         self.Dequant = None

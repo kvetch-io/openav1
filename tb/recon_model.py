@@ -740,6 +740,10 @@ class FrameRecon(tm.TileDecoder):
         use_fi = (plane == 0 and self.use_filter_intra)
         angle_delta = self.AngleDeltaY if plane == 0 else self.AngleDeltaUV
         filter_type = self.get_filter_type(plane) if im.is_directional(mode) and not use_fi else 0
+        if im.is_directional(mode) and not use_fi:
+            p = im.MODE_TO_ANGLE[mode] + im.ANGLE_STEP * angle_delta
+            self.edge_count["below_left_past"] += bool(p > 180 and haveLeft and haveBelowLeft and y + 2 * hh - 1 > maxY)
+            self.edge_count["edge_past"] += bool(h.enable_intra_edge_filter and p not in (90, 180) and (x + w - 1 > maxX or y + hh - 1 > maxY))
         return im.predict_intra(above, left, tl, mode, log2W, log2H, bd,
                                 have_left=int(haveLeft), have_above=int(haveAbove), angle_delta=angle_delta,
                                 enable_intra_edge_filter=h.enable_intra_edge_filter, filter_type=filter_type,

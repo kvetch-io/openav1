@@ -898,11 +898,11 @@ module dec_top
 `endif
     // reconstruction's reads, answered by the row store too (K60-254); in this step the data goes to the comparison only
     logic rs_kill;
-`ifdef SYNTHESIS
-    assign rs_kill = el_sel1;
-`else
-    assign rs_kill = el_sel1 && (u_rs.sh_fault != 3);
+    assign rs_kill = el_sel1
+`ifndef SYNTHESIS
+        && (u_rs.sh_fault != 3)
 `endif
+        ;
     logic [PW-1:0] rs_rdata; logic [4*PW-1:0] rs_rdata4; logic [16*PW-1:0] rs_rdata16;
     fc_rstore #(.FBX(FBX), .FBY(FBY), .CW(FCW), .SLW(MI_SLW), .WHOLE(FRAME_WIN == 0), .SUB(FRAME_WIN > 0)) u_rs (.clk, .sb128(hdr_y.sb128), .ssx(hdr_y.ssx), .ssy(hdr_y.ssy), .wbase(rs_wbase),
         .we(w_rc_we), .be(w_rc_be), .wplane(w_rc_pl), .wx(w_rc_x), .wy(w_rc_y), .wdata(w_rc_d),
@@ -971,7 +971,7 @@ module dec_top
                 if (sh_back >= 2) sh_b2[sh2_k] <= sh_b2[sh2_k] + 1;
                 end
                 // the check that needs no second store: every sample used was written in this frame, for this superblock and line
-                if (sh2_k != 3'd1 && |(sh2_be & sh_stale))
+                if (sh2_k != 3'd1 && |(sh2_be & sh_stale) && !$test$plusargs("sh_nofatal"))
                     $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d (row %0d, reconstruction in row %0d): samples %h of %h overwritten or not yet written", $time, SHN[sh2_k], sh2_x, sh2_y, sh2_row, sh2_cur, sh2_be & sh_stale, sh2_be);
                 if (sh2_k != 3'd1 && !sh2_lost && !sh2_r16 && rs_rdata !== rs_rdata4[PW * sh2_x[1:0] +: PW])
                     $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d: the row store's one sample is not the group's", $time, SHN[sh2_k], sh2_x, sh2_y);

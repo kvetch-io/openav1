@@ -40,12 +40,14 @@ suites=()                             # every suite's name, run or not (only_ok)
 run() {
   suites+=("$1")
   [[ -n "${NIGHTLY_ONLY:-}" && ! "$1" =~ ${NIGHTLY_ONLY} ]] && return 0
+  words_ok run "$@" || return 0
   if [[ $PAR -gt 1 ]]; then local n="$1"; shift; ( if [[ "$1" == OK_NEED=* ]]; then k="$1"; shift; run_one "$n" "$k" TS_BUILD_TAG="$n" "$@"; else run_one "$n" TS_BUILD_TAG="$n" "$@"; fi ) &
   else run_one "$@"; fi
 }
 runsh() {
   suites+=("$1")
   [[ -n "${NIGHTLY_ONLY:-}" && ! "$1" =~ ${NIGHTLY_ONLY} ]] && return 0
+  words_ok runsh "$@" || return 0
   if [[ $PAR -gt 1 ]]; then local n="$1"; shift; ( runsh_one "$n" TS_BUILD_TAG="$n" "$@" ) &
   else runsh_one "$@"; fi
 }
@@ -67,7 +69,7 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
   # a bench of several tests exits 0 and prints an OK line for each test that passed: cocotb's summary line is what
   # says none failed (BUG-43, 2026-12-02: TESTS=3 PASS=2 FAIL=1 with two OK lines was counted PASS)
   grep -qE "TESTS=[0-9]+ PASS=[0-9]+ FAIL=[1-9]" "$log" && step_rc=1
-  # OK_NEED=counter:n,.. (first word after the name): what the bench's own OK line must count (tb/features.py, AV1-27)
+  # OK_NEED=counter:n,.. (the first word after the name, words_ok refuses any other place): what the bench's own OK line must count (tb/features.py, AV1-27)
   if [[ $step_rc -eq 0 && -n "$okneed" ]]; then python3 tb/features.py --ok "$okneed" "$log" > "$log.need" 2>&1 || { step_rc=1; cat "$log.need" >> "$log"; }; rm -f "$log.need"; fi
   local shut need w; shut=$(gate_shut "$log"); need=""; for w in "$@"; do [[ "$w" == GATE_NEED=* ]] && need="${w#GATE_NEED=}"; done
   if [[ $step_rc -eq 0 && -n "$need" && "${shut:-0}" -lt "$need" ]]; then step_rc=1; echo "%Error: the gate on the decoder's clock shut ${shut:-0} times, GATE_NEED=$need" >> "$log"; fi
@@ -167,6 +169,8 @@ run reset_check        bash -c 'python3 tools/reset_check.py --test && python3 t
 # the one list of RTL files (fpga/u200/build.sh) is whole, and a missing or doubled file is caught (WF-106)
 run rtl_files          bash -c 'tools/rtl_files_test.sh || { echo "%Error: the list of RTL files"; exit 1; }'
 run nightly_inputs     bash -c 'tools/nightly_inputs_test.sh || { echo "%Error: tools/nightly_inputs.sh"; exit 1; }'
+# a suite whose minimum is not met fails, in every form a minimum has, and a word nobody reads is refused (until 2027-01-01 four suites' OK_NEED was never asked)
+run nightly_need       bash -c 'tools/nightly_need_test.sh || { echo "%Error: a minimum that is not met passes"; exit 1; }'
 run runner_rc          bash -c 'tools/runner_rc_test.sh || { echo "%Error: tb/runner.py: exit status"; exit 1; }'
 # one build folder, one user: a second run stops and names the first (WF-109)
 run build_lock         OK_NEED=build_lock:11 bash -c 'tools/build_lock_test.sh || { echo "%Error: tb/build_lock.py"; exit 1; }'
@@ -313,7 +317,7 @@ run level_window       bash -c 'python3 tools/level_window.py && echo "OK: {leve
 # what may stop a fault run as "the wrapper is wrong", and a caught fault outside the build's own limits, which may not (K60-292)
 run fault_controls     OK_NEED=cases:5 python3 tools/fault_run.py --selftest
 run fault_benches      OK_NEED=started:30 python tools/fault_run.py --benches 4   # every block's fault run can start: its files read, its bench passes on the netlist (docs/fault-runs.md)
-run coef_top_unit      COEF_TRIALS=25 OK_NEED=coefs:3500,all_zero:30,scans:37,waits:7 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
+run coef_top_unit      OK_NEED=coefs:3500,all_zero:30,scans:37,waits:7 COEF_TRIALS=25 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run cdf_wires_unit     OK_NEED=saves:15,given_up:20,stops:100,held:100000,waits:300 python tb/runner.py cdf_wires_tb_top test_cdf_wires   # a CDF row over 64 wires, there and back: gaps, slow writes, saves and rows given up in the middle (K60-264)
 run cdf_store_unit     python tb/runner.py cdf_store   # the CDF rows' store, two tiles' copies, against a table (AV1-28)
 run ibc_here_unit      python tb/runner.py ibc_here    # where a copy's source is, every distance in superblocks (AV1-28, K60-266)
@@ -347,6 +351,7 @@ run ip_top_faults      OK_NEED=ip_faults:29 bash bin/ip_faults.sh
 run dec_host_ip        TS_IP=1 TS_NEED=inter:8,obmc:35,restored:15 RCH2=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_ip_win    TS_IP=win TS_NEED=inter:8,obmc:35,restored:15 RCH2=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run ref_cache_unit     python tb/runner.py ref_cache test_ref_cache         # order, data, misses against a model of the organisation, failed beats, resets (K60-281)
+run check_faults_cache  OK_NEED=check_faults:1 bash tools/check_faults.sh cache build/check_faults_cache
 run ibc_valid_unit     python tb/runner.py ibc_valid test_ibc_valid   # the block copy vector's rule against the specification's text (AV1-21)
 # TS_CLK_MAX: the engine's own clocks over the suite's streams (K60-286: 42,651, 309,957 and, inter, 1,775,017; K60-231: 45,459, 308,399 and, inter, 1,901,475; K60-41: 53,884, 348,723, 2,460,038)
 run tile_syntax_plain  TS_NEED=lossless:1,qmatrix:10,restored:5,tile_rows:1 TS_CLK_MAX=44000 TS_SCREEN=0 TS_SEEDS=1,2,3,4,5,6,7,8,9,10,11,12 python tb/runner.py tile_syntax
@@ -360,7 +365,7 @@ run dec_top_qm         TS_NEED=qmatrix:240,qm_level:120,qm_tiny:4,bd8:1,bd10:8 I
 # the header corners the seeds above never draw, on Main-profile frames whose last superblocks are cut by the picture's edges, compared at the final
 # picture: quantiser-matrix level 15 (no matrix), matrices with identity transforms, 16x64 / 64x16 dequantisation, chroma from luma, the below-left edge and the edge filter past the picture,
 # deblocking on in V and off in U, the lower half of a 128 superblock (docs/mutation-survey.md: each was a one-line fault the generated suites passed)
-run dec_top_edge       TS_NEED=qmatrix:25,cfl:3,sb128:1,deblock:5,cdef:9,restored:2 TS_STAGE=lr TS_FMT=420 TS_BD=10 TS_W=88 TS_H=88 TS_SEEDS=46,70,142,4311,5547 "TS_FORCE=using_qmatrix=1;qm_y=3;qm_u=15;qm_v=15;loop_filter_level=[24,16,0,11]" python tb/runner.py dec_top
+run dec_top_edge       TS_NEED=qm15:25,qm_identity:15,tx16x64:1,below_left_past:4,edge_past:25,deblock_v_not_u:5,sb128_low:1,qmatrix:25,cfl:3,sb128:1,deblock:5,cdef:9,restored:2 TS_STAGE=lr TS_FMT=420 TS_BD=10 TS_W=88 TS_H=88 TS_SEEDS=46,70,142,4311,5547 "TS_FORCE=using_qmatrix=1;qm_y=3;qm_u=15;qm_v=15;loop_filter_level=[24,16,0,11]" python tb/runner.py dec_top
 run dec_top_small_unroll TS_NEED=palette:20,sb128:2,lossless:2 ITX_UNROLL=1 TS_SEEDS=1,2,3,4,5,254,7,8,278,226,11,12,201 python tb/runner.py dec_top   # ITX_UNROLL = 1 (K60-165): the generated frames through the unrolled transform engine
 # IP_LANES = 8 (K60-172): the generated frames, and below the card's form on the generated one-frame streams and the
 # 10-bit stream, with the eight-lane intra predictor
@@ -489,11 +494,12 @@ run tile_pair          TS_NEED=palette:100,restored:500,inter:1 MVW=1 TPE=2 TS_P
 run tile_pair_scrub    TS_NEED=palette:100,restored:500,inter:1 MVW=1 TPE=2 TS_PAIR=ends TS_SCRUB=1 TS_FEED_GAP=1,60 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
 # a superblock row that ends with a skipped block, whose context reset still writes when the next row's clear comes (BUG-78);
 # without added feed gaps, which hide it. Frame 7 of te4_tall is the only inter frame of the clip that shows it (2 to 7 tried, 2026-12-26)
-run tile_pair_rowend   TS_NEED=inter_blocks:1000 MVW=1 TPE=2 TS_PAIR=ends TS_FRAMES=7 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" python tb/runner.py tile_syntax
+run tile_pair_rowend   OK_NEED=row_reset:10 TS_NEED=inter_blocks:1000 MVW=1 TPE=2 TS_PAIR=ends TS_FRAMES=7 TS_IVF="$PWD/streams/inter/te4_tall_8bit.ivf" python tb/runner.py tile_syntax
 # the parser against a reconstruction side that takes records at once, or late, with gaps in the bytes, and tiles started in
 # the clock after the one before (K60-231: the simulation checks of what runs beside the walk are only near their limits then)
-run tile_syntax_bp     TS_NEED=local_warp:500,wedge:60,ii_wedge:160,obmc:20 MVW=1 TS_FAST_START=1 TS_BP=104,ack=95,sb=5,feed=30,pal=40 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
-run tile_pair_bp       TS_NEED=palette:100,restored:500,inter:1 MVW=1 TPE=2 TS_PAIR=ends TS_FAST_START=1 TS_BP=103,ack=30,sb=60,feed=5 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+run tile_syntax_bp     OK_NEED=bp_ack:1000,bp_sb:100,bp_gap:10000,bp_fast:1 TS_NEED=local_warp:500,wedge:60,ii_wedge:160,obmc:20 MVW=1 TS_FAST_START=1 TS_BP=104,ack=95,sb=5,feed=30,pal=40 TS_IVF="$IIVFS" python tb/runner.py tile_syntax
+run tile_pair_bp       OK_NEED=bp_ack:1000,bp_sb:1000,bp_gap:1000,bp_fast:1 TS_NEED=palette:100,restored:500,inter:1 MVW=1 TPE=2 TS_PAIR=ends TS_FAST_START=1 TS_BP=103,ack=30,sb=60,feed=5 TS_IVF="$PIVFS" python tb/runner.py tile_syntax
+run check_faults_tile   OK_NEED=check_faults:2 bash tools/check_faults.sh tile build/check_faults_tile
 # the same inside the decoder: dec_top with two engines of two tiles on tile rows of two to four columns, every way the
 # host could pair them, each picture and each lane's CDFs against the model (tb/test_dec_pairs.py; docs/eight-columns.md
 # section 13). _screen: palettes in both tiles of a pair and loop restoration, two superblocks a column; _inter and _tall:
@@ -543,7 +549,7 @@ run dec_host_scaled128 TS_NEED=scaled128:5,scaled128c:3,superres:1 FBX=9 FBY=11 
 run dec_host_superres_ref_inter TS_NEED=superres:2,inter:1,scaled:75,obmc:20 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 PK10=1 RCH2=1 HW8=2 ITX_UNROLL=1 TS_IVF="$ARGON/test8012.obu" python tb/runner.py dec_host test_dec_host_inter
 # loop-restoration records of a picture taller than 16 units of 64 lines, parsed far ahead of the filter (BUG-76: 195 samples
 # differed with 16 rows of records): 64x1088, one tile, whole 64x64 blocks without coefficients; made by tools/gen_lr_tall.py
-run dec_host_lr_rows TS_NEED=lr_rows17:1,wiener:8,sgr:5 FBX=9 FBY=11 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/tb/vectors/lr64x1088.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_lr_rows TS_NEED=lr_ahead:1,lr_rows17:1,wiener:8,sgr:5 FBX=9 FBY=11 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/tb/vectors/lr64x1088.ivf" python tb/runner.py dec_host test_dec_host_inter
 # stage B (docs/frame-state.md: the card loads / saves the frame state itself) with the host's 10-buffer pool and recycling rule
 # (TS_POOL): test5439 is the stream whose state areas aliased on the card (2026-11-01), test47 the multi-tile-row one
 run dec_host_cardload  TS_NEED=tile_rows:7,motion_field:4,inter:6 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_PERF_RECON=1 TS_IVF="$ARGON/test5439.obu,$ARGON/test47.obu" python tb/runner.py dec_host test_dec_host_inter
@@ -601,13 +607,14 @@ run host_lanes_unit    python3 tools/host/test_lanes.py
 # as it is delivered (tb/ref_cache_shadow.sv), so a stale one fails whatever the picture makes of it. TS_NO_RST: no soft reset between the
 # frames, the frame start alone must forget the lines. _ibc: the flush's answers come late, so the copies wait for their rows and read them right after
 run dec_host_rcache     TS_NEED=inter:8,obmc:35,cache_hits:2000 TS_NO_RST=1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 TS_AXI_STALL=0 TS_AXI_LAT=32 TS_AXI_OUT=32 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf,$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # no reset between the frames; test5439 (17x108) rewrites lines its small pictures leave in the cache: only there a frame start that forgets nothing shows
+run check_faults_rcache OK_NEED=check_faults:1 ARGON="$ARGON" bash tools/check_faults.sh rcache build/check_faults_rcache   # the same with a cache that forgets nothing must fail
 run dec_host_rcache_fold TS_NEED=inter:8,obmc:35,cache_hits:2000,fold_hits:2000 TS_NO_RST=1 TS_STRIDE_MULT=1024 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 TS_AXI_STALL=0 TS_AXI_LAT=32 TS_AXI_OUT=32 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf,$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # picture rows a multiple of 1 KB apart: the second index
 runsh dec_host_rcache_warp SHARDS=2 TS_NEED=cache_hits:2000 TS_NEED_WARP=inter_spin_8bit.ivf:40/400/0,inter_spin_10bit.ivf:50/300/0 REF_RING=16 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_spin_8bit.ivf,$PWD/streams/inter/inter_spin_10bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_rcache_bd10 TS_NEED=bd10:11,inter:9,obmc:9,compound:31,cache_hits:2000 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter_10bit.ivf,$ARGON/test1493.obu" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_rcache_superres TS_NEED=superres:2,inter:1,scaled:75,obmc:20,cache_hits:1000 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 REF_RING=8 TS_IVF="$ARGON/test8012.obu" python tb/runner.py dec_host test_dec_host_inter
 runsh dec_host_rcache_ibc TS_NEED=ibc:3600,ibc_half:340,tile_cols:5,tile_rows:7,cache_hits:1000,wait_ibc:10000 SHARDS=4 TS_AXI_HOLD=m_rf_axi_:b=1/400 TS_REF_CHECK=test8304.obu FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=4 REF_RING=8 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 TS_NEED_IBC="$(sed -E 's|[^,]*/||g' <<< "$IBC_NEED")" TS_IVF="$(sed -E 's/:[a-z0-9+]+//g' <<< "$IBC_NEED")" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_rcache_rdberr TS_NEED=inter:5,cache_hits:500 TS_RD_BERR=1,2,3,5 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
-runsh dec_host_rcache_bad SPLIT=BAD_CASES SHARDS=5 OK_NEED=frames:10,cache_hits:40000 BAD_LIMIT=600000 BAD_POOL=5 BAD_LAST=1 BAD_FRAME=1 BAD_CASES=abort:5000,abort:9000,abort:14000,tail:3,random:1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_bad   # given up with reference reads on their way, damaged tiles; then good frames in buffers the caches knew
+runsh dec_host_rcache_bad SPLIT=BAD_CASES SHARDS=6 OK_NEED=frames:10,refs_owed:1,cache_hits:40000 BAD_LIMIT=600000 BAD_POOL=5 BAD_LAST=1 BAD_FRAME=1 BAD_CASES=abortref:3000,abort:5000,abort:9000,abort:14000,tail:3,random:1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_IVF="$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_bad   # given up with reference reads on their way, damaged tiles; then good frames in buffers the caches knew
 # the memory a chip shares (TS_DRAM, tb/dram_model.py, docs/chip-dram.md) behind the caches: the only suite with the memory model on. OK_NEED: lines from the caches and from the
 # memory, refreshes, rows opened, and reads that took as long as such a memory takes (clocks, mean; 58 when idle)
 run dec_host_rcache_dram OK_NEED=cache_hits:2500,cache_misses:800,dram_refreshes:130,dram_opened:6000,ref_latency:50 TS_DRAM=shared TS_NO_RST=1 HW8=2 RCH2=1 PK10=1 ITX_UNROLL=1 REF_CACHE=16 TS_AXI_STALL=0 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter
@@ -616,7 +623,7 @@ run host_reset_unit    python3 tools/host/test_reset.py
 run dec_host_bad_abort FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad
 run dec_host_bad_load  ITX_UNROLL=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_LOADS=20 BAD_SEEDS=7 BAD_W=128 BAD_H=96 L=logs/bad-load.txt bash -c 'python tb/runner.py dec_host test_dec_host_bad > $L 2>&1; r=$?; cat $L; [ $r = 0 ] || exit $r; grep -qE "[^0-9][1-9][0-9]* resets with two ahead" $L || { echo "%Error: no reset with two residuals ahead"; exit 1; }'   # a soft reset with one block's edges waiting and the next one's half loaded, 20 times (K60-274)
 run dec_host_bad_end   ITX_UNROLL=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_LOADS=24 BAD_LOADS_AT=end BAD_SEEDS=7 BAD_W=128 BAD_H=96 python tb/runner.py dec_host test_dec_host_bad   # a soft reset while one block ends in the predictor and the next has been taken, 24 times (K60-274 step n)
-run dec_host_bad_nowait FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_CLEAN=0 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad   # the same with a host that does not wait
+run dec_host_bad_nowait OK_NEED=overlap:1,overlap_clocks:200 TS_AXI_HOLD=m_rf_axi_:b=1/400 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TE=2 BAD_CLEAN=0 BAD_SEEDS=1 BAD_W=64 BAD_H=256 BAD_CASES=abortdma BAD_WSTALL=0.97 python tb/runner.py dec_host test_dec_host_bad   # the same with a host that does not wait
 run dec_host_quit      QUIT_STEP=4 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 python tb/runner.py dec_host test_dec_host_quit   # a soft reset at every phase of the writers' bursts
 # the chip's build from a random start (TS_XINIT: registers and memories; the RTL's own checks count from the end of the reset), and reset in the
 # middle of a frame, then decoded from the start: by aresetn at three points, by CTRL bit 0 at three, at one with reference reads owed and at one with a
@@ -662,7 +669,7 @@ run dec_host_align_lost ALIGN_NO_READ=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 F
 # what the memory still owes after a soft reset. Each must be caught
 run host_ctl_unit      OK_NEED=clear_and_set:300,fired:1000,irqs:1000,masked:1000,locked:1000 HC_UNIT=5 python tb/runner.py host_ctl
 run host_ctl_unit_lost HC_UNIT=5 bash -c 'mkdir -p build; sed "s/st <= (st \& ~(\(.*\))) | set;/st <= (st | set) \& ~(\1);/" rtl/host_ctl.sv > build/host_ctl_unit_lost.sv; ! cmp -s rtl/host_ctl.sv build/host_ctl_unit_lost.sv || { echo "%Error: nothing was taken out"; exit 1; }; TS_NETLIST=host_ctl=$PWD/build/host_ctl_unit_lost.sv python tb/runner.py host_ctl > logs/host_ctl_unit_lost.txt 2>&1; grep -q "irq, read_ok, word" logs/host_ctl_unit_lost.txt && echo "OK: {host_ctl_unit_lost: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
-run dec_host_irq       GATE_TWIN=1 OK_NEED=sleeps:15,by_tile:4,by_frame:4,by_left:4,by_load:2,by_save:4,by_err:3,by_watchdog:2,by_idle:2,refused:3,noframe:3,locked:1,clock_off:1 TS_PAUSE=300 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0,1,2,3 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" python tb/runner.py dec_host test_dec_host_irq
+run dec_host_irq       OK_NEED=sleeps:15,by_tile:4,by_frame:4,by_left:4,by_load:2,by_save:4,by_err:3,by_watchdog:2,by_idle:2,refused:3,noframe:3,locked:1,clock_off:1000 GATE_TWIN=1 TS_PAUSE=300 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0,1,2,3 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" python tb/runner.py dec_host test_dec_host_irq
 run dec_host_irq_lost IRQ_LIMIT=300000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" bash -c 'mkdir -p build; sed "s/assign ev\[2\] = .*;/assign ev[2] = 0;/" rtl/dec_host.sv > build/dec_host_irq_lost.sv; ! cmp -s rtl/dec_host.sv build/dec_host_irq_lost.sv || { echo "%Error: nothing was taken out"; exit 1; }; TS_NETLIST=dec_host=$PWD/build/dec_host_irq_lost.sv python tb/runner.py dec_host test_dec_host_irq > logs/dec_host_irq_lost.txt 2>&1; grep -q "frames started, causes that came" logs/dec_host_irq_lost.txt && echo "OK: {dec_host_irq_lost: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
 run dec_host_irq_refused IRQ_LIMIT=300000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" bash -c 'mkdir -p build; sed "s/ || (start\[1\] \&\& no_go);/;/" rtl/dec_host.sv > build/dec_host_irq_refused.sv; ! cmp -s rtl/dec_host.sv build/dec_host_irq_refused.sv || { echo "%Error: nothing was taken out"; exit 1; }; TS_NETLIST=dec_host=$PWD/build/dec_host_irq_refused.sv python tb/runner.py dec_host test_dec_host_irq > logs/dec_host_irq_refused.txt 2>&1; grep -q "causes 0x.*, not 0x22" logs/dec_host_irq_refused.txt && echo "OK: {dec_host_irq_refused: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
 run dec_host_irq_noframe IRQ_LIMIT=300000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" bash -c 'mkdir -p build; sed "s/ || early || st_none;/ || early;/" rtl/dec_host.sv > build/dec_host_irq_noframe.sv; ! cmp -s rtl/dec_host.sv build/dec_host_irq_noframe.sv || { echo "%Error: nothing was taken out"; exit 1; }; TS_NETLIST=dec_host=$PWD/build/dec_host_irq_noframe.sv python tb/runner.py dec_host test_dec_host_irq > logs/dec_host_irq_noframe.txt 2>&1; grep -q "causes 0x.*, not 0x21" logs/dec_host_irq_noframe.txt && echo "OK: {dec_host_irq_noframe: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
@@ -688,9 +695,9 @@ run dec_host_early_clock SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME
 # clock that never stops beside it (GATE_TWIN=1), every output compared in every clock. _gate, with the chip's hold of 64: register writes around the clock in which it shuts, resets while it is shut,
 # and planted faults. _gate_hold: clips and a host that pauses (tb/runner.py: a hold of 4, the fewest clocks that work). _gate_tile: tiles without a frame, which do not start (K60-298)
 BENCH_CFG="REG_COPIES=1 TE=2 TPE=2 SB128=1 HW8=2 REF_RING=8 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3"
-run dec_host_gate      TS_PLUSARGS=+gate_hold=64 OK_NEED=gate_faults:4 $BENCH_CFG bash tools/gate_faults.sh "write +gate_drop=1" "reset +gate_drop=7" "late +gate_late" "hold +gate_hold=2"
+run dec_host_gate      OK_NEED=gate_faults:4 TS_PLUSARGS=+gate_hold=64 $BENCH_CFG bash tools/gate_faults.sh "write +gate_drop=1" "reset +gate_drop=7" "late +gate_late" "hold +gate_hold=2"
 # the soft reset's length, given by reads as the datasheet says, on the fastest bus the register port allows (K60-303)
-run dec_host_reset_len  TS_PLUSARGS=+gate_hold=64 OK_NEED=least:16,hard_resets:3,gate_faults:2 BENCH=test_dec_host_reset $BENCH_CFG RCH2=1 bash tools/gate_faults.sh "engine +rst_lost=1" "rest +rst_lost=3"
+run dec_host_reset_len  OK_NEED=least:16,hard_resets:3,gate_faults:2 TS_PLUSARGS=+gate_hold=64 BENCH=test_dec_host_reset $BENCH_CFG RCH2=1 bash tools/gate_faults.sh "engine +rst_lost=1" "rest +rst_lost=3"
 run dec_host_gate_up   OK_NEED=powerup_clocks:1 bash -c 'python tools/gate_powerup.py --out build/gate_up || exit 1; ! python tools/gate_powerup.py --out build/gate_up_fault --fault +gate_drop=7 > logs/gate-up-fault.txt && grep -q "^1 .*DIFFERENT" logs/gate-up-fault.txt || { echo "%Error: a gate that does not see the reset was not caught"; exit 1; }'   # power-up with random registers and the gate asleep: the reset reaches all of dec_top
 run dec_host_gate_hold GATE_NEED=10 GATE_TWIN=1 TS_PAUSE=300 REG_COPIES=1 TS_NEED=inter:8,obmc:35 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # the chip's hold of 64 with a host that waits longer than that: the chip's register copies, and the card's form with caches and packed 10-bit references
@@ -705,7 +712,7 @@ run dec_host_gate_strips OK_NEED=gate_faults:1 GATE_TWIN_READS=ring BENCH=test_d
 run dec_host_rdberr    TS_NEED=inter:5 TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # failed reference reads in frames one behind the other, no soft reset: ERR bit 4 for each, and only for them (AV1-21)
 run features_unit       python3 tools/test_features.py     # the feature counts behind TS_NEED against another decoder's (K60-299)
 run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)
-run host_recover_unit  python3 tools/host/test_recover.py # a frame the decoder gives up is lost, the next one is right (AV1-21)
+run host_recover_unit  OK_NEED=flips:400,gave_up:150,lost:1000 python3 tools/host/test_recover.py # a frame the decoder gives up is lost, the next one is right (AV1-21)
 run host_pace_unit     python3 tools/host/test_pace.py    # decode.py --perf-recon over an image with the pace counters and one without (K60-230)
 run dec_host_lanes_gen TS_NEED=palette:30,restored:4,tile_cols4:2,late:1000 TS_PERF_RECON=1 TS_TILE_LAT=6000:700 TS_DONE_MAX=10000 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_SEEDS=248,8,206 TS_SCREEN=1 TS_W=512 TS_H=128 TS_FORCE="tile_cols_log2=2" python tb/runner.py dec_host test_dec_host_inter
 # the chip's variant: every part of the decoder with its own copy of the frame registers, compared with dec_host's in every clock (dec_top REG_COPIES, K60-277);
@@ -715,6 +722,7 @@ run dec_host_cp_inter REG_COPIES=1 TS_NEED=inter:8,obmc:35,restored:15 PK10=1 FB
 run dec_host_cp_read   OK_NEED=read_windows:22,read_zero:11 REG_COPIES=1 TE=2 TPE=2 SB128=1 HW8=2 REF_RING=8 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 COCOTB_TEST_FILTER=read_windows python tb/runner.py dec_host test_dec_host_quit   # what the chip's dec_host reads back, and what the card's does
 run dec_host_read      OK_NEED=read_windows:22 TE=2 TPE=2 SB128=1 HW8=2 REF_RING=8 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 COCOTB_TEST_FILTER=read_windows python tb/runner.py dec_host test_dec_host_quit
 run dec_host_cp_bit REG_COPIES=1 TS_PLUSARGS=+cp_fault PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" bash -c 'python tb/runner.py dec_host test_dec_host_inter > logs/cp-bit.txt 2>&1; grep -q "the copy of engine pair 0 is not what dec_host has" logs/cp-bit.txt && echo "OK: {cp_bit: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
+run check_faults_host   OK_NEED=check_faults:11 bash tools/check_faults.sh host build/check_faults_host    # checks nobody had seen fire, one planted fault each
 runsh dec_host_lanes   TS_NEED=tile_cols4:5,inter:4,seg_temporal:3 SHARDS=2 HW8=2 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 REF_RING=8 TS_IVF="$SEGS/te4_tall_8bit.ivf@0-1,$SEGS/te4_tall_8bit.ivf@1-3,$SEGS/te4_tall_8bit.ivf@3-" python tb/runner.py dec_host test_dec_host_inter
 # Four tile engines (2026-11-20; nothing above runs more than two): the 256 x 768 picture in four tile columns of one
 # 64-pixel superblock (aomenc --tile-columns=2 --aq-mode=3: a motion field and a segment map, both as bands).

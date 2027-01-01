@@ -212,13 +212,16 @@ module pic_flush
     assign w_last = (w_y + 16'd1 >= w_y1);
     logic           w_up;                                    // the line is in the unit's second slot
     logic           w_keep;                                  // its last unit's samples are not all read: packed, the next strip begins there
-`ifdef SYNTHESIS
-    assign w_up = (STRIP != 0) && ((wp == 2'd0) ? w_ln[7] : w_ln[6]);
-    assign w_keep = pk && !k_last;
-`else
-    assign w_up = (STRIP != 0) && ((wp == 2'd0) ? w_ln[7] : w_ln[6]) && cd_fault != 5;   // 5: the second slot of a high band's units is forgotten
-    assign w_keep = pk && !k_last && cd_fault != 4;          // 4: the slot of the samples left over is given back at once
+    assign w_up = (STRIP != 0) && ((wp == 2'd0) ? w_ln[7] : w_ln[6])
+`ifndef SYNTHESIS
+        && cd_fault != 5                                     // 5: the second slot of a high band's units is forgotten
 `endif
+        ;
+    assign w_keep = pk && !k_last
+`ifndef SYNTHESIS
+        && cd_fault != 4                                     // 4: the slot of the samples left over is given back at once
+`endif
+        ;
     assign w_push = (ws == W_LINE) && !lq_full && !aq_full;
     // to the reader: 2 lines; to the sender: 4 (a line is with the sender until its last address has left)
     typedef struct packed {logic [1:0] plane; logic [FBY-1:0] y; logic [FBX-4:0] x; logic [12:0] pairs; logic [3:0] nv; logic [2:0] skip;
@@ -346,11 +349,11 @@ module pic_flush
     logic           full, p_take, b_push, b_pop, b_room;
     logic [6:0]     bt_n;                                    // bytes of the beat
     logic [BCW-1:0] bq_n;                                    // beats in the sender's buffer
-`ifdef SYNTHESIS
-    assign h_skip = (PK10 != 0 && STRIP != 0) ? hd[8*PW+5 +: 3] : 3'd0;
-`else
-    assign h_skip = (PK10 != 0 && STRIP != 0 && fault != 4) ? hd[8*PW+5 +: 3] : 3'd0;   // 4: a strip's first samples are written again
+    assign h_skip = (PK10 != 0 && STRIP != 0
+`ifndef SYNTHESIS
+        && fault != 4                                        // 4: a strip's first samples are written again
 `endif
+        ) ? hd[8*PW+5 +: 3] : 3'd0;
     assign h_at = (h_skip != 3'd0) ? {3'd0, ~h_skip} : asm_n + 6'd7; assign h_n = h_nv - {1'b0, h_skip};
     always_comb begin
         for (int s = 0; s < 8; s++)

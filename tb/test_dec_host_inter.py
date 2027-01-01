@@ -732,6 +732,22 @@ async def decode_streams(dut, reset=True):
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
     needs = ibc_needs()
     need = features.Need()
+    lr_ahead = [0, 0]                                        # restoration records 16 unit rows or more ahead of the one luma's filter looks at, the largest lead
+
+    async def lr_lead():
+        u = dut.u_dec
+        while True:
+            await RisingEdge(u.lr_done)
+            while True:
+                await ReadOnly()
+                if not int(u.lr_done.value):
+                    break
+                lead = TT.unpack(TT.LR_FIELDS, int(u.lr_rec.value))["unit_row"]
+                row = int(u.fc_lrr_row.value) & (1 << TT.SBW) - 1
+                lr_ahead[0] += lead - row >= 16; lr_ahead[1] = max(lr_ahead[1], lead - row)
+                await RisingEdge(dut.clk)
+    if any(x[1] == "lr_ahead" for x in need.needs):
+        cocotb.start_soon(lr_lead())
     fs_held, fs_before, hits_before, fold_before, ibc_before, rec_before, ext_before = [0], 0, 0, 0, 0, [0] * 4, 0
     cocotb.start_soon(high_clocks(dut.u_dec.fs_hold, fs_held))
     forks, kids, child = dram_forks(), {}, None
@@ -1001,6 +1017,7 @@ async def decode_streams(dut, reset=True):
                 n_sb = sum(-(-(x.h.MiRowEnd - x.h.MiRowStart) // sb4) * -(-(x.h.MiColEnd - x.h.MiColStart) // sb4) for x in decs)
                 in_sb, in_hold = (a - b for a, b in zip(engine_waits(dut), waits0))
                 need.note(name, "wait_band", in_sb - n_sb); need.note(name, "wait_palslot", in_hold - sum(any(b["pal"]) for x in decs for b in x.blocks))
+                need.note(name, "lr_ahead", lr_ahead[0]); lr_ahead[0] = 0
                 need.note(name, "wait_state", fs_held[0] - fs_before); fs_before = fs_held[0]
                 need.note(name, "cache_hits", AxiMem.cache_hits - hits_before); hits_before = AxiMem.cache_hits
                 need.note(name, "fold_hits", AxiMem.fold_hits - fold_before); fold_before = AxiMem.fold_hits

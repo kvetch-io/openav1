@@ -303,6 +303,9 @@ module tile_syntax
     node_t top;
     assign top = qstack[spi];
 
+`ifndef SYNTHESIS
+    int ts_fault; initial if (!$value$plusargs("ts_fault=%d", ts_fault)) ts_fault = 0;    // planted (tools/check_faults.sh): 1: the tile's end does not wait for blk_ctx; 2: nor does it take the clock for looking, so that a write comes behind the clear; the first check is quiet
+`endif
     typedef enum logic [4:0] {T_IDLE, T_INIT, T_SB, T_LR_W, T_SB_ROW_END, T_PUSH_ROOT, T_NODE, T_NB_W, T_PART_W, T_PEEK_W, T_BOOL_W, T_CHILD, T_BLK_W, T_DONE} t_t;
     t_t st;
     // cycle counter per state (simulation profiling; read through the hierarchy by the testbench). T_BLK_W is no state any more:
@@ -473,7 +476,7 @@ module tile_syntax
     always_ff @(posedge clk) ck_clra <= !rst && (clear_above || (ck_clra && st == T_INIT));
     always_ff @(posedge clk) if (!rst) begin
         // the tile's start: what the tile before left running (T_DONE waits for blk_ctx's block write, strip copy and reset, not for mv_mem's fill)
-        if (clear_above && u_ctx.wbusy) $fatal(1, "tile_syntax %m: a tile starts with the contexts of the one before still being written (reset engine in state %0d)", u_ctx.rstt);
+        if (clear_above && u_ctx.wbusy && ts_fault != 2) $fatal(1, "tile_syntax %m: a tile starts with the contexts of the one before still being written (reset engine in state %0d)", u_ctx.rstt);
         if (ck_clra && (u_ctx.al_we || u_ctx.lw_go || u_ctx.tst != 0)) $fatal(1, "tile_syntax %m: an above context written or read by the tile before, behind the clear of the new one (reset engine in state %0d)", u_ctx.rstt);
         if (st == T_INIT && !cdf_busy && !cdf_init && mvm_busy) $fatal(1, "tile_syntax %m: the tile before still writes its motion at the first superblock");
         // the superblock row's
@@ -649,10 +652,18 @@ module tile_syntax
                     end else if (sb_r + MIW'(sb4) < hdr.mi_row_end) begin
                         sb_r <= sb_r + MIW'(sb4); sb_c <= hdr.mi_col_start; clear_left <= 1'b1; st <= T_SB;
                         if ((TPE > 1) && two_q) begin tile_r <= 1'b0; swap_r <= 1'b1; end
-                    end else st <= T_DONE;
+                    end
+`ifndef SYNTHESIS
+                    else if (ts_fault == 2) begin tile_done <= 1'b1; st <= T_IDLE; end
+`endif
+                    else st <= T_DONE;
                 end
             end
-            T_DONE: if (!ctx_wbusy) begin tile_done <= 1'b1; st <= T_IDLE; end
+            T_DONE: if (!ctx_wbusy
+`ifndef SYNTHESIS
+                        || ts_fault != 0
+`endif
+                       ) begin tile_done <= 1'b1; st <= T_IDLE; end
             default: st <= T_IDLE;
         endcase
     end
