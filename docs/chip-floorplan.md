@@ -121,7 +121,7 @@ The rest stays below 0.21. The row store gets 2.4 times the cells it has, 25,600
 Every block gets its clock through a tree of its own, and the trees hang on one across the chip. Two registers in different blocks therefore never see the clock at the same moment. This section says how far apart they may be (from the netlist), how far apart a tree puts them (calculated), and
 what follows. **No clock tree of the top exists yet.**
 
-**In short.** The crossings bear about 0.27 ns once three groups of long paths are shorter. A trunk with a branch for every 3,300 registers or so was calculated to keep to 0.23 to 0.27 ns; **a first trial on `itx2d` says 0.31 to 0.35**. One balanced tree to today's blocks comes to 0.4 to 0.6 ns. Hold needs small buffers in front of the
+**In short.** The crossings bear about 0.27 ns once three groups of long paths are shorter. A trunk with a branch for every 3,300 registers or so was calculated to keep to 0.23 to 0.27 ns; **a trial on `itx2d` says 0.31 to 0.35 as OpenROAD builds it, and about 0.2 between flip-flops once the ways to the clock gates are evened out**. One balanced tree to today's blocks comes to 0.4 to 0.6 ns. Hold needs small buffers in front of the
 receivers, no latch and no register.
 
 **What the crossings bear.** OpenSTA over the whole decoder 55fb240b, 3.03 ns, derates on ([chip-layout-itx.md](chip-layout-itx.md#with-variation-across-the-chip)), every part with a clock of its own, all at the same moment (`bin/chip_skew.sh`). The slack of a pair of parts is then what its clocks may differ by.
@@ -203,7 +203,7 @@ Hold is met at all fifteen while the clocks agree, and lost at the first of them
 `cdef_dir`'s, **although its registers stand further apart**; the worst register of one block meeting the worst of the other, which is cautious. Not looked at: the trunk's power, and the supply's drop, which moves the clock too.
 
 **What follows.**
-- Tree C. The allowance of 0.27 ns for every crossing is open again after the trial below. A and B would need hundreds of ends shortened and still leave up to 1,000 that no buffer saves.
+- Tree C, evened out. Crossings are made for 0.35 ns all the same (K60-317), until a trunk has been measured. A and B would need hundreds of ends shortened and still leave up to 1,000 that no buffer saves.
 - RTL: the two paths above to +0.27 or better. `itx2d` > reconstruction misses it too with `itx2d`'s own factor.
 - Blocks are laid out with half of the 0.27 at their pins (0.13 ns), since they count their own tree's half themselves. The hold buffers then stand inside the blocks.
 - No block laid out so far has several taps; all large ones are to be made again anyway.
@@ -220,13 +220,46 @@ alone routed in detail (0 violations) and extracted (`synth/chip/lay/taps.tcl`, 
 
 - The five pieces alone: 0.20, 0.28, 0.25, 0.20, 0.19 apart. Three are as good as `cdef_dir` (0.23), two are not. So the assumption holds on average and not for the worst piece.
 - It is the number of taps that helps, not the place of the one.
-- 14,912 of the 16,230 sit behind clock gates (about 600 cells other than flip-flops hang on the block's clock). Ways of 6 to 18 buffers and gates end side by side; `clock_tree_synthesis` builds a tree for each gate and evens them out only roughly. I take that for the cause of the spread; not tested.
+- 14,912 of the 16,230 sit behind clock gates (about 600 cells other than flip-flops hang on the block's clock). Ways of 6 to 18 buffers and gates end side by side; `clock_tree_synthesis` builds a tree for each gate and evens them out only roughly. That is the cause of the spread (tested below).
 - Inside, five taps cost nothing: after the repair, with the clock's extracted wires, setup +0.410 instead of +0.424, hold -0.069 at 398 ends instead of -0.066 at 526 (to be repaired on routed wires in either case), cells 392,032 instead of 393,315 um2.
 - **The wires are a little too good.** Without the signals beside them the clock arrives at 0.86 of the estimate; in the finished `itx2d` with all wires it was 0.96. Scaled by that (1.12, assumed to hold for the spread too), 0.28 becomes 0.31.
 
 So for the whole chip, with 0.02 to 0.04 for the trunk as assumed above: **0.33 to 0.35 ns between the worst registers, 0.31 to 0.33 counting only those next to the pins**, not 0.23 to 0.27. What that asks of the crossings is in the table at the top: at 0.31 ns 236 ends miss setup and buffers cannot save 59 more.
 
-**Step 2 (the trunk alone, on plan `b41t`) is not started.** It was tied to step 1 staying within 0.27 ns.
+**Trial, step 1 again: ten taps, and the ways to the clock gates evened out (2027-01-01).** Same `itx2d`, same method. Evened out (`synth/chip/lay/even.tcl`): a gate, or the flip-flops that share a net without one, gets small buffers in front of it until it arrives with the latest; first with estimated wires,
+then once more on the extracted ones, after which the clock is routed and extracted again. All runs: 0 violations of the clock's routing, no setup miss inside. Flip-flops 16,182, memories 48.
+
+| ten taps, all at the same moment | plain: mean (from, to) | apart with derates, all | **flip-flops only** | clock's power, mW |
+|---|---:|---:|---:|---:|
+| tree as OpenROAD makes it | 0.35 (0.24, 0.52) | 0.34 | 0.33 | 35.3 |
+| evened out on estimated wires | 0.543 (0.48, 0.67) | 0.27 | 0.18 | 45.0 |
+| **and on extracted wires** | 0.564 (0.52, 0.67) | 0.24 | **0.15** | 45.9 |
+| gates as the ends of the tree, no buffers behind them, evened out on estimated wires | 0.556 (0.42, 0.66) | 0.31 | 0.29 | 31.2 |
+| and on extracted wires | 0.596 (0.48, 0.66) | 0.26 | 0.24 | 32.7 |
+
+(One pin as now: 0.34 and 35.2 mW. Power: every gate open, no recorded activity; compare the figures with each other only.)
+
+- **More taps alone do nothing:** ten are 0.34 apart, five were 0.31.
+- **It is the way to the gates, not the gates.** What hangs on one gate arrives within 0.03 ns. The 506 gates themselves arrive between 0.27 and 0.52 ns (five taps), with 3 to 9 buffers in front of them. Each by itself, five taps, derates: pins behind gates 0.31 apart, pins without one 0.20. Evened out: 0.15 and 0.21, and the 0.21 are memories.
+- **What is left are the 48 memories' clocks,** up to 0.67 ns where the flip-flops end at 0.59. The evening can only delay, so it cannot help the latest. They need a shorter way of their own (a tap nearer, or stronger buffers). Not tried.
+- **Fewer, larger gates:** the 504 gates have only 89 different enables, so 89 gates would do, for 10 to 512 flip-flops each (half of them 111 or fewer). Behind these, trees of very different size would follow, which is the same unevenness one step later. They would save clock power, not spread. **One gate a tap** has no signal to use: no enable holds
+  for a whole piece; it would have to be a new "block idle" signal. Not tried, and not needed for the spread.
+- **Price:** about 8,000 clock cells more and 30 % more clock power with the usual tree. With the gates as the ends of the tree 7 % less power than now, but a few gates reach their flip-flops over long wires (up to 0.11 ns apart behind one gate), which costs 0.09 ns of spread. Cells of the block +1.7 and +1.0 %.
+
+**For the whole chip,** scaled by 1.12 for the missing signal wires and with 0.02 to 0.04 for the trunk, both assumed: **0.19 to 0.21 ns between flip-flops, 0.29 to 0.31 with the memories as they are.** Kind in it: the clock was evened out on the same wires it was then measured with, give or take the second routing; with all signals routed the wires are others.
+
+**Hold at 0.35 ns: which ends buffers cannot save.** 177 when the buffer stands right at the end register. In all 177 the early and the late path start at different registers, so the buffer may stand earlier, where the signal enters the receiving block, and delays only the early one in most cases. Counted there, over all 31,855 pins between parts:
+
+| clocks apart, ns | setup misses | hold: not at the end register | not at the block's pin either | crossings of the last column |
+|---:|---:|---:|---:|---|
+| 0.20 | 108 | 2 | 0 | |
+| 0.27 | 190 | 4 | 2 | reconstruction > `itx2d` |
+| 0.31 | 236 | 59 | 11 | reconstruction > `itx2d` 10, luma restoration > `sr_stream` 1 |
+| 0.35 | 293 | 177 | 27 | reconstruction > `itx2d` 15 (`itx_data`), `itx2d` > reconstruction 7 (`res_data16`), luma chain > `sr_stream` 2, and one each: luma restoration > `sr_stream`, reconstruction > row store (`fb_re`), host > reconstruction |
+
+The 177 by crossing: reconstruction > `itx2d` 112, `itx2d` > reconstruction 38, engines > reconstruction 26, reconstruction > row store 1. Setup of the same pairs is being shortened (K60-317), which gives the buffers room; not counted again. An evened-out tree at 0.19 to 0.21 ns leaves 0 to 1 pin; with the memories as they are, up to 11.
+
+**Step 2 (the trunk alone, on plan `b41t`) is not started.**
 
 **Everything from here on is of 32dbc94 and its planned states `s70` and `s29`.** It is kept for its method and its reasons; its figures are not today's. The tables, trees and pictures of those
 states: commit 4f100e2f, `synth/chip/floor/`.

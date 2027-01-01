@@ -5,7 +5,7 @@
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # the block's settings and what they are when it says nothing. cap_margin: % the repair keeps free of a cell's largest load, because an estimate by length misses a single net
 # (itx2d: 1,516 outputs over their limit after extraction, half of them by 9 % or less; the estimate with the measured capacitances shows 918 of them)
-array set L {density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 out_min_of {} in_max_of {} out_max_of {} unread {} drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pins_clear 1 pin_span * pitch 40 tie {} derate 1}
+array set L {gates_last 0 even 0 density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 out_min_of {} in_max_of {} out_max_of {} unread {} drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pins_clear 1 pin_span * pitch 40 tie {} derate 1}
 proc place_macros {} {}
 # memories in columns at the edges, their pins turned to the logic between: the largest first, each onto the lower of the columns. where: left, right
 proc columns {where} {
@@ -249,9 +249,11 @@ if {$stage eq "plan"} {
     begin place
     repair_clock_inverters
     set was [clock_before]
-    clock_tree_synthesis -sink_clustering_enable -repair_clock_nets {*}[expr {$L(clock_space) ne "" ? "-apply_ndr $L(clock_space)" : ""}]
+    clock_tree_synthesis -sink_clustering_enable -repair_clock_nets {*}[expr {$L(clock_space) ne "" ? "-apply_ndr $L(clock_space)" : ""}] \
+        {*}[expr {$L(gates_last) ? [list -clk_nets [lmap q [concat [get_ports clk] [get_ports -quiet clk_t*]] { get_full_name $q }]] : ""}]      ;# gates_last: a gate is an end of the tree and drives its flip-flops itself
     clock_again $was
     set_propagated_clock [get_clocks clk]
+    if {$L(even)} { source [file join [file dirname [info script]] even.tcl]; even $L(even) }
     settle; estimate_parasitics -placement
     neighbours latency.txt
     slacks tree0
@@ -449,6 +451,8 @@ if {$stage eq "plan"} {
     foreach {d list} [list in [all_inputs] out [all_outputs]] { foreach q $list { set n [get_full_name $q]; if {[regexp {^clk(_t\d+)?$} $n]} { continue }
         puts $f "$d\t$n\t[given ${d}_max $n]\t[given ${d}_min $n]\t[get_property $q slack_max]\t[get_property $q slack_min]" } }
     close $f
+} elseif {$stage eq "even"} {        ;# after clock_wires.tcl: the clock's ends evened out once more on its extracted wires; then route the clock again
+    begin cts; source [file join [file dirname [info script]] even.tcl]; even 1 0.035 $out/clock.spef; save cts
 } elseif {$stage eq "clock"} {       ;# after clock_wires.tcl: the block timed with the clock's extracted wires and the signals' estimated ones, and when the clock arrives
     begin cts; estimate_parasitics -placement; read_spef $out/clock.spef; neighbours latency_clock.txt; slacks clock
     foreach on {0 1} { derates $on; set lo {}; set hi {}; set f [open $out/arrivals_$on.tsv w]
