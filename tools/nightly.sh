@@ -338,6 +338,9 @@ run tile_syntax_screen TS_NEED=palette:80,restored:10,tile_rows:2 TS_CLK_MAX=312
 # the whole decoder: every frame under the frame sequencer, the streaming filter chain behind the tiles (docs/filter-chain.md)
 run dec_top_small      TS_NEED=palette:20,sb128:2,lossless:2,tile_rows:1 TS_SEEDS=1,2,3,4,5,254,7,8,278,226,11,12,201 python tb/runner.py dec_top
 run dec_top_large      TS_NEED=palette:15,cfl:8,tx64:6,qmatrix:10 TS_SEEDS=101,102,103,104,105,106 TS_W=256 TS_H=160 python tb/runner.py dec_top
+# quantiser matrices of three levels, one a plane, in the chip's transform engine: dec_top_large has them in one frame of its six. The seeds are those of 2000 whose blocks change
+# the level most often and, in four of them (qm_tiny), follow each other as closely as the dequantiser sees: a 4x4 block of one coefficient, one without any, a 4x4 block of one (K60-317)
+run dec_top_qm         TS_NEED=qmatrix:240,qm_level:120,qm_tiny:4,bd8:1,bd10:8 ITX_UNROLL=1 TS_W=128 TS_H=96 TS_SEEDS=610,685,1157,1178,1203,1213,349,838,1088 "TS_FORCE=using_qmatrix=1;qm_y=3;qm_u=9;qm_v=14" python tb/runner.py dec_top
 # the header corners the seeds above never draw, on Main-profile frames whose last superblocks are cut by the picture's edges, compared at the final
 # picture: quantiser-matrix level 15 (no matrix), matrices with identity transforms, 16x64 / 64x16 dequantisation, chroma from luma, the below-left edge and the edge filter past the picture,
 # deblocking on in V and off in U, the lower half of a 128 superblock (docs/mutation-survey.md: each was a one-line fault the generated suites passed)
