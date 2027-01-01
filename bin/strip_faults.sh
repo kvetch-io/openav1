@@ -11,9 +11,11 @@ one() { f=$1; test=$2; want=$3; for st in 512 256; do l=$out/${A:1:2}$f-$test-$s
 one 0 strips ok
 one 1 strips "was next"                   # the last beat left of an edge sent by both strips
 one 2 strips "was next"                   # the beat across an edge goes with the left strip
-one 3 pictures "rows done,"            # a row counted with its first strip
+one 3 pictures "rows end with the strips"   # a row counted with its first strip: block-copy pictures see it at the strip ...
+PF_FLAT=0 one 3 pictures "rows done,"       # ... and the others by the count of rows
 one 4 strips "bytes missing"              # a strip's first samples not dropped
+one 5 pictures "said to be in DRAM"        # a strip called written when its last address is taken, not when its beats are answered
 A=+cd_fault
 one 4 pictures "are given back"            # the slot of the samples left for the next strip given back with this one
 one 5 corners "was next"                   # the second slot of a high last band's units forgotten
-[ $bad = 0 ] && echo "OK: {strip_faults: 6 of 6 found}"; exit $bad
+[ $bad = 0 ] && echo "OK: {strip_faults: 8 of 8 found}"; exit $bad

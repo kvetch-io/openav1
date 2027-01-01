@@ -32,7 +32,7 @@ import zlib                             # noqa: E402
 HV = {}                                                    # the frame's header fields
 
 
-async def one_size(dut, hdr, pre, post, sb_lines, tag, stats):
+async def one_size(dut, hdr, pre, post, sb_lines, tag, stats, flat=False):
     n = hdr.NumPlanes
     sxy = [((hdr.subsampling_x if p else 0), (hdr.subsampling_y if p else 0)) for p in range(n)]
     cols = [len(range(0, hdr.MiCols, 1 << sxy[p][0])) for p in range(n)]
@@ -64,7 +64,7 @@ async def one_size(dut, hdr, pre, post, sb_lines, tag, stats):
     mon = cocotb.start_soon(monitor())
     for row0 in range(0, hdr.MiRows, band):
         row1 = min(row0 + band, hdr.MiRows)
-        first = row0 == 0; last = row1 >= hdr.MiRows
+        first = flat or row0 == 0; last = flat or row1 >= hdr.MiRows   # flat, a block-copy frame: every band stands alone (docs/column-chain.md section 11)
         await Timer(1, "ns")
         for p in range(n):                                   # the band's blocks into the row store's stand-ins
             rows = list(range(row0, row1, 1 << sxy[p][1])); y0 = (row0 * 4) >> sxy[p][1]
@@ -104,10 +104,8 @@ async def one_size(dut, hdr, pre, post, sb_lines, tag, stats):
         for p in range(n):
             sy = sxy[p][1]; sh = 12 if sy else 16
             y0 = (row0 * 4) >> sy; nb = len(range(row0, row1, 1 << sy))
-            ya = 0 if first else y0 - sh
-            yb = H[p] if last else y0 + nb * 4 - sh
-            exp_lo = 0 if first else ya - 3
-            exp_hi = H[p] if last else yb - 3
+            exp_lo = y0 if first else y0 - sh - 3
+            exp_hi = y0 + nb * 4 if last else y0 + nb * 4 - sh - 3
             for (c4, yr, v, n4) in out[p]:
                 y = y0 + yr
                 assert exp_lo <= y < exp_hi and 0 <= c4 * 4 < W[p], f"{tag} plane {p} sb{sb_lines}: line {y} 4x4 column {c4} sent in the band of lines {exp_lo}..{exp_hi - 1}"
@@ -172,6 +170,11 @@ async def one_frame(dut, tiles, tag, stats):
         dut.lf_on.value = int(bool(lvl[0] or lvl[1]))
         await one_size(dut, hdr, pre, post2, only_sb or (64, 128)[stats["frames"] & 1], tag + " (chroma deblocking switched off)", stats)
         stats["chroma_lf_off_frames"] += 1; stats["chroma_lf_off_differs"] += any(post2[p] != post[p] for p in range(1, hdr.NumPlanes))
+    # the same samples as a block-copy frame: no filter at work, every band first and last; what comes out is what went in, in its own band's lines
+    if not getattr(hdr, "use_superres", 0):
+        keep = dict(HV); HV.update({k: 0 for k in HV if k.startswith(("lr_type", "lr_t"))}); dut.lf_on.value = 0; dut.cdef_on.value = 0
+        for sb in (64, 128): await one_size(dut, hdr, pre, pre, sb, tag + " (block-copy frame)", stats, flat=True)
+        HV.clear(); HV.update(keep); stats["flat_frames"] += 1; stats["flat_differs"] += any(pre[p] != post[p] for p in range(hdr.NumPlanes))
     for p in range(hdr.NumPlanes):
         stats["by_lf"] += sum(1 for a, b in zip(pre[p], dbl[p]) if a != b)
         stats["by_cdef"] += sum(1 for a, b in zip(dbl[p], cdef[p]) if a != b)
@@ -194,7 +197,7 @@ async def fc_top_vs_models(dut):
     await ClockCycles(dut.clk, 3)
     dut.rst.value = 0
     await RisingEdge(dut.clk)
-    stats = dict(frames=0, cdef_frames=0, lr_frames=0, mono=0, sr_frames=0, chroma_lf_off_frames=0, chroma_lf_off_differs=0, lines=0, by_lf=0, by_cdef=0, chroma_by_cdef=0, by_lr=0, in_samples=0, cycles=0,
+    stats = dict(frames=0, flat_frames=0, flat_differs=0, cdef_frames=0, lr_frames=0, mono=0, sr_frames=0, chroma_lf_off_frames=0, chroma_lf_off_differs=0, lines=0, by_lf=0, by_cdef=0, chroma_by_cdef=0, by_lr=0, in_samples=0, cycles=0,
                  skipped=0, skipped_superres=0)
     ivfs = [p for p in os.environ.get("TS_IVF", "").split(",") if p]
     if ivfs:

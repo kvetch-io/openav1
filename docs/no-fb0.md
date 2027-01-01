@@ -220,8 +220,8 @@ Macro area at the assumption of docs/chip-layout.md (0.6 um2 a bit, 1,000 um2 a 
 
 - The loader reads 16 aligned samples a clock, no margin, a row while the row before is written. Reading any four
   neighbouring groups (point 2 below) is not built: a row that starts off a multiple of 16 can take one read more.
-- `ibc_here` alone knows how deep the store is: from the superblock size and the block's row it gives the first line
-  still on the chip. A store that follows reconstruction by columns changes that module.
+- `ibc_here` alone knows how deep the store is: it gives the first line still on the chip. Until K60-266 step E from the superblock size and the
+  block's row, since then by superblocks, from the source's column too (docs/column-chain.md section 11).
 - Rows older than that come from DRAM through `ref_fetch`, on the path inter blocks use, so a copy's planes can follow each
   other without waiting. A copy with rows from both takes the DRAM part first.
 - **Only the copy that reads an old row waits for it** (`rows_out` in `recon_top`), not the whole superblock row as in
@@ -245,7 +245,7 @@ unnoticed: reads of rows the store has lost were only counted, and the picture c
 fatal now in every build with a frame window. Fault 2 has nothing left to find in such builds, since the loader asks for no lost row.
 
 **Next open point: waiting for old rows.** What the 94,297 clocks of `ibc_b128` are made of (243 requests waited; one reason
-a clock, counted in simulation, `[ibcwait]` in `dec_host`):
+a clock, counted in simulation, `[ibcwait]` in `dec_host`; since K60-266 step E it knows three reasons only: the chain before the band, in the band, done with it):
 
 | the copy waits because | clocks | share |
 |---|---:|---:|
