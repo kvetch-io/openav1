@@ -454,6 +454,8 @@ runsh argon_features   TS_NEED=ibc:9000,ibc_half:40,superres:2,reshown:1 SHARDS=
 # least-squares sums show a wrong ls_z here, the pictures of dec_inter do not. inter_wedge: ls_first and ls_ok.
 # inter_mask2: inter blocks over 64 samples with a residual (wide_inter in the OK line, 11; the others here have none), the
 # only ones whose transform-size walk has several max-tx units
+# a header that moves while a tile is decoded ends the run (tile_syntax's check, K60-305): one bit of hdr, of ihdr, of the distances, 300 clocks after the start
+run tile_syntax_still TS_SCREEN=0 TS_SEEDS=1 bash -c 'for q in hdr:235 ihdr:1149 mf_dst_dist:7; do TS_HDR_MOVE=$q:300 python tb/runner.py tile_syntax > logs/still.txt 2>&1 && { echo "FAIL: $q moved and the run went on"; exit 1; }; grep -q "a frame value moved while a tile is decoded" logs/still.txt || { echo "FAIL: $q: another end:"; tail -5 logs/still.txt; exit 1; }; done; echo "OK: {still: 3}"'
 IIVFS=$(for s in 10046 10001 10041 8854; do echo -n "$ARGON/test$s.obu,"; done; echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf,$PWD/streams/inter/inter_mask2_8bit.ivf")
 # MVW=1: every read of the motion stores against their window and against the full-size store of before K60-252
 # (tb/mv_win_check.sv, docs/motion-stores.md); no measurable time (inter 375 s of processor time with it, 381 without)
