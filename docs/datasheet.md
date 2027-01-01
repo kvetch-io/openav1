@@ -289,7 +289,7 @@ what runs is not disturbed and reports its own done. START bit 6 with a header t
 
 | Registers | From | Until |
 |---|---|---|
-| the headers, the reference table, bases and strides of the references and the picture | START bit 1 | all of the frame is in DRAM (IRQ bit 2) |
+| the headers, the reference table, bases and strides of the references and the picture, DMA_CFG (sample format, number of planes) | START bit 1 | all of the frame is in DRAM (IRQ bit 2) |
 | the registers of the load (`0x700` and up) and of the projection (`0x720` and up) | START bit 6 | the frame's last tile row is decoded. Load done says only that the CDF rows are in: the segment map and the motion field follow band by band |
 | tile columns, the lanes in use, LANE_ORDER, TILE_ENG | START bit 0 | that tile row is done |
 
