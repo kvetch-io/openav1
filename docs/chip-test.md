@@ -226,6 +226,9 @@ Of the 1,031 early ends 543 are scan inputs (worst -0.117 ns), 409 data inputs o
 
   In the ROM two faults were planted: one wrong bit, one stuck address line. It is the only one of the 50 ROMs tried. On the IHP memories the good case also passes with the kit's own Verilog models.
 
+- **The decoder decodes with it** (`tools/chip_lockstep.py --block`): `itx2d` as its 293,935 cells and memories, scan and self-test included, test pins low, in the decoder beside the RTL. Two frames of `inter_10bit`, 104,773 clocks, every output of the decoder compared in every clock: no difference.
+  The rest of the decoder is the netlist before mapping. For Verilator the cells are written as assignments and registers; the tool proves each time that this text is the same logic as the cells. Not tried: the other streams, other blocks, and whether the lockstep notices a wrong cell inside the block (the proof does).
+
 - **The engine's own faults:** scan finds 71 % of the 31,240 on `sr_stream`; of 200 drawn from the rest the self-test finds 161. Together 94 %, estimated from those 200: between 92.6 and 95.8 % (95 % interval).
 - **Two more tables** (`tools/chip_mbist_other.py`): `sr_stream` on the IHP kit's two-port memories, 19 of them, with separate enables for memory, reading and writing and their own test pins; and on a made-up kind with active-low enables, data after one or two clocks, and every mixture of own test parts.
 

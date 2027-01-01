@@ -14,6 +14,8 @@ Result: <chip dir>/lockstep.txt (tools/chip_scoreboard.py takes no figures from 
 --block (needs --name): that module of words.il is taken out and the block's own netlist of library cells put in its place, with scan chains and the memories' self-test if it has them, their
 pins low (bin/chip_scan.sh; cells.lib and mems.tsv from the synthesis directory). MODULE without what stands behind the $ if the decoder has only one of it. So for that block what comes after
 the memories is covered too, and the rest of the decoder runs on it.
+Its cells are written as assignments and registers (plain), and that text is proven to be the same logic (plain_same). itx2d: 4 min for the proof (9.4 GB), 6 for Verilator, 35 to compile with 3 to 4
+compilers (10.8 GB), 7 to simulate two frames (2026-12-31).
 Not covered: what comes after the memories (yosys' fine steps, ABC, clock gates, OpenROAD); hardware multipliers, adders and shifters are still words here."""
 import argparse
 import glob
@@ -92,9 +94,75 @@ def power_up(path, rnd):
     open(path, 'w').write(''.join(out)); return bits
 
 
-def put_block(w, spec):
-    """nl.v's module nl_<MODULE> becomes a shell round the block's netlist of cells; the cells' and memories' models beside it. Returns the files to add"""
+def plain(path, lib, out, regs=True):
+    """A mapped netlist as one module of assignments and registers: each cell its function, as the library states it; nets keep their names, memories stay instances.
+    (With a module a cell Verilator makes an object of each of itx2d's 294,000: no file compiled in an hour.) regs=False leaves registers and clock gates cells, for plain_same. Returns the numbers of cells by kind"""
+    L = open(lib).read(); cells = {}
+    seq = lambda c, r, p, esc: re.sub(r'\b(CK|D|SE|SI|E|r)\b', lambda x: r if x[0] == 'r' else esc(p[x[0]]), SEQ[c.split('_')[0]][1])
+    for b in re.split(r'(?m)^\s*cell\s*\(', L)[1:]:
+        ff = re.search(r'\bff\s*\(', b); f = {}
+        for p in re.split(r'(?m)^\s*pin\s*\(', b)[1:]:
+            fn = re.search(r'(?m)^\s*function\s*:\s*"([^"]*)"', p)
+            if fn: f[p.split(')')[0].strip().strip('"')] = fn[1]
+        cells[b.split(')')[0].strip().strip('"')] = (f, (re.search(r'next_state\s*:\s*"([^"]*)"', b) or [0, None])[1] if ff else None, re.search(r'clocked_on\s*:\s*"([^"]*)"', b), 'clear' in b or 'preset' in b)
+    s = open(path).read(); n = dict(comb=0, regs=0, gates=0, left=0); k = [0]
+    def one(m):
+        c, body = m[1], m[3]
+        if re.match(r'c(sram|rom)_', c): n['left'] += 1; return m[0]
+        if c not in cells: return m[0] if c in ('module',) else sys.exit(f'plain: unknown cell {c}')
+        f, nxt, ck, cl = cells[c]; p = {a: v.strip() for a, v in re.findall(r'\.(\w+)\s*\(\s*((?:\\\S+ |[^()])*)\)', body)}
+        esc = lambda v: v + ' ' if v.startswith('\\') else v; k[0] += 1; r = f'pl_{k[0]}'
+        def ex(t, own={}):
+            t = re.sub(r'[A-Za-z]\w*|\b[01]\b', lambda x: own.get(x[0]) or ("1'b" + x[0] if x[0] in '01' else '(' + esc(p[x[0]]) + ')'), t)
+            return t.replace('!', '~').replace('*', '&').replace('+', '|')
+        if not regs and (nxt or c.startswith('CLKGATE')): n['left'] += 1; return m[0]
+        if nxt:
+            if cl: sys.exit(f'plain: {c}: a register with clear or preset')
+            assert ck[1] == 'CK', ck[1]; n['regs'] += 1
+            return f"reg {r}; {seq(c, r, p, esc)}" + (f" assign {esc(p['Q'])} = {r};" if p.get('Q') else '') + (f" assign {esc(p['QN'])} = ~{r};" if p.get('QN') else '') + '\n'
+        if c.startswith('CLKGATE'):
+            n['gates'] += 1
+            return f"reg {r}; {seq(c, r, p, esc)} assign {esc(p['GCK'])} = {esc(p['CK'])} & {r};\n"
+        if not f: sys.exit(f'plain: {c}: no function')
+        n['comb'] += 1; return ''.join(f'assign {esc(p[o])} = {ex(t)};\n' for o, t in f.items() if p.get(o))
+    body = re.sub(r'(?m)^\s*([A-Za-z]\w*)\s+(\\\S+ |[A-Za-z_]\w*)\s*\(((?:\\\S+ |[^;\\])*?)\)\s*;\n?', lambda m: m[0] if m[1] in ('module', 'assign', 'input', 'output', 'wire', 'endmodule') else one(m), s)
+    for t in ('zero_', 'one_'):
+        if re.search(rf'\b{t}\b', body) and not re.search(rf'(?m)^\s*wire {t};', body): body = re.sub(r'(?s)^(.*?module .*?\);\n)', lambda m: m[1] + f'  wire {t};\n', body, count=1)
+    open(out, 'w').write(body); return n
+
+
+# a register and a clock gate as plain() writes them; plain_same proves these against the library's models
+SEQ = {'SDFF': ('D, SE, SI', 'always @(posedge CK) r <= (((SE) & (SI)) | ((D) & ~(SE)));'), 'DFF': ('D', 'always @(posedge CK) r <= (D);'),
+       'CLKGATETST': ('E, SE', 'always_latch if (!CK) r = (E) | (SE);'), 'CLKGATE': ('E', 'always_latch if (!CK) r = (E);')}
+
+
+def plain_same(w, path, lib, top, plant=None):
+    """Is what plain() writes the same logic as the cells (read_verilog of the library's models)? Cut at every register, clock gate and memory by its name, both as one
+    and-inverter graph in ABC (itx2d: 4 min, 9.4 GB); each kind of register by induction. Exits if not. plant: a function that alters the text, which must then be refused"""
     import chip_mbist_check as mc
+    v = f'{w}/same'; os.makedirs(v, exist_ok=True); mc.cell_models(lib, f'{cp.TC}/yosys', v); plain(path, lib, f'{v}/gate.v', regs=False); mods = re.findall(r'(?ms)^module \w+.*?endmodule', open(f'{v}/cells.v').read())
+    if plant:
+        t = open(f'{v}/gate.v').read(); u = plant(t); assert u != t; open(f'{v}/gate.v', 'w').write(u)
+    seq = {re.match(r'module (\w+)', m)[1]: m for m in mods if re.match(r'module (S?DFF|CLKGATE(TST)?)_X\d', m)}; used = {c for c in seq if re.search(rf'(?m)^\s*{c}\s', open(path).read())}
+    open(f'{v}/comb.v', 'w').write('\n'.join(m for m in mods if not re.match(r'module (S?DFF|CLKGATE)', m)))
+    stub = [f"module {c} (input CK, {SEQ[c.split('_')[0]][0]}, output {'GCK' if 'GATE' in c else 'Q, QN'}); endmodule" for c in used] + [l + ' endmodule' for l in open(f'{w}/block_mems.sv').read().split('\n') if l.startswith('module ')]
+    open(f'{v}/stubs.sv', 'w').write('\n'.join(stub) + '\n')
+    for c in sorted(used):
+        i, l = SEQ[c.split('_')[0]]; o = 'output GCK); reg r; ' + l + ' assign GCK = CK & r;' if 'GATE' in c else 'output Q, QN); reg r; ' + l + ' assign Q = r; assign QN = ~r;'
+        open(f'{v}/{c}.sv', 'w').write(f'module t (input CK, {i}, {o} endmodule\n')
+        cp.sh([f'{cp.TC}/yosys', '-q', '-p', f'read_verilog {v}/cells.v; read_verilog -sv {v}/{c}.sv; proc; miter -equiv -flatten -make_assert {c} t m; hierarchy -top m; clk2fflogic; opt_clean; '
+               'sat -verify -tempinduct -set-init-zero -prove-asserts -set-def-inputs -maxsteps 20 m'], log=f'{v}/{c}.out')
+    cut = 'expose -evert ' + ' '.join(f'{top}/t:{x}*' for x in ('SDFF_X', 'DFF_X', 'CLKGATE', 'csram_', 'crom_')) + '; opt_clean; rename ' + top
+    cp.sh([f'{cp.TC}/yosys', '-ql', f'{v}/same.log', '-p', f'read_verilog -sv -lib {v}/stubs.sv; read_verilog {v}/comb.v; read_verilog {path}; hierarchy -check -top {top}; proc; flatten; {cut} gold; '
+           f'read_verilog -sv {v}/gate.v; {cut} gate; miter -equiv -flatten gold gate m; hierarchy -top m; opt_clean; techmap; opt_expr; aigmap; opt_clean; write_aiger -zinit {v}/m.aig'], log=f'{v}/same.out')
+    t = subprocess.run([f'{cp.TC}/yosys-abc', '-c', f'read {v}/m.aig; strash; prove'], capture_output=True, text=True).stdout
+    if 'UNSATISFIABLE' not in t:
+        sys.exit(f'chip_lockstep: {path} as assignments is not the same logic as its cells: {t.strip()[-300:]}')
+    shutil.rmtree(v); return f"its text proven the same logic as the cells, registers of {len(used)} kinds too"
+
+
+def put_block(w, spec):
+    """nl.v's module nl_<MODULE> becomes a shell round the block's netlist of cells; that as assignments and registers, the memories' models beside it. Returns the files to add"""
     mod, path = spec.split('=', 1); d = os.path.dirname(os.path.abspath(path)); text = open(f'{w}/nl.v').read()
     have = [m for m in re.finditer(r'^module (\\\S+ |[\w$]+) ?\((.*?)\);\n(.*?)^endmodule\n', text, re.M | re.S) if m[1].strip().lstrip('\\')[3:] in (mod,) or m[1].strip().lstrip('\\')[3:].split('$')[0] == mod]
     if len(have) != 1:
@@ -108,10 +176,13 @@ def put_block(w, spec):
     con = [f'.{x}({x})' for x in ports] + [f'.{x}({chr(39)}0)' if own[x][0] == 'input' else f'.{x}()' for x in sorted(test)]
     shell = f"module {m[1]}({', '.join(ports)});\n" + ''.join(f'  {a} {b}{x};\n' for x, (a, b) in ports.items()) + f"  {top} cells ({', '.join(con)});\nendmodule\n"
     open(f'{w}/nl.v', 'w').write(text[:m.start()] + shell + text[m.end():])
-    lib = re.search(r'^liberty (\S+)', open(f'{d}/config.txt').read(), re.M)[1]; mc.cell_models(lib, f'{cp.TC}/yosys', w)
-    open(f'{w}/block_mems.sv', 'w').write(cp.mem_models(f'{d}/mems.tsv', counters=False)); shutil.copy(path, f'{w}/block.v')
-    n = len(re.findall(r'^\s*[A-Z]\w*_X\d+ ', net, re.M)); what = ' and '.join(x for x, y in (('scan chains', 'scan_en'), ("the memories' self-test", 'mt_run')) if y in own) or 'no test logic'
-    print(f"in place of {m[1].strip()}: {path}, {n} cells, {what}, test pins low", flush=True); return [f'{w}/cells.v', f'{w}/block_mems.sv', f'{w}/block.v']
+    lib = re.search(r'^liberty (\S+)', open(f'{d}/config.txt').read(), re.M)[1]; n = sum(plain(path, lib, f'{w}/block.v').values())
+    open(f'{w}/block_mems.sv', 'w').write(cp.mem_models(f'{d}/mems.tsv', counters=False))
+    if n != len(re.findall(r'^\s*(?:[A-Z]\w*_X\d+|c(?:sram|rom)_\d+) ', net, re.M)):
+        sys.exit(f'chip_lockstep: --block {mod}: {n} cells written of another number in {path}')
+    print(plain_same(w, path, lib, top), flush=True)
+    what = ' and '.join(x for x, y in (('scan chains', 'scan_en'), ("the memories' self-test", 'mt_run')) if y in own) or 'no test logic'
+    print(f"in place of {m[1].strip()}: {path}, {n} cells, {what}, test pins low", flush=True); return [f'{w}/block_mems.sv', f'{w}/block.v']
 
 
 def netlist(chip, w, jobs, seed=None, block=None):
@@ -142,10 +213,17 @@ def netlist(chip, w, jobs, seed=None, block=None):
     more = put_block(w, block) if block else []
     if seed is not None:
         rnd = random.Random(seed); print(f'random start values: {power_up(f"{w}/nl.v", rnd)} bits of registers and small arrays, {power_up(f"{w}/nl_mems.sv", rnd)} of memory macros', flush=True)
-    cp.sh([cp.VER, '--cc', '-O3', '-fno-inline', '--lib-create', 'nl_lib', '--x-assign', 'fast', '--x-initial', 'fast', '--output-split', '20000', '--top-module', 'nl_dec_host', '-Wno-fatal', '-Wno-lint', '-Wno-style',
+    cp.sh([cp.VER, '--cc', '-O3', '-fno-inline', '--lib-create', 'nl_lib', '--x-assign', 'fast', '--x-initial', 'fast', *(('--output-split', '400000', '--output-split-cfuncs', '400000', '--output-groups', '0') if block else ('--output-split', '20000')), '--top-module', 'nl_dec_host', '-Wno-fatal', '-Wno-lint', '-Wno-style',
            '-Wno-UNOPTFLAT', '-Wno-MULTITOP', '-Wno-TIMESCALEMOD', '--no-assert-case', '--no-assert', '--Mdir', f'{w}/nlib', f'{w}/nl.v', f'{w}/nl_mems.sv', *more], log=f'{w}/ver.log')
     # (-fno-inline: a class a module. As one class, the header alone is 11 MB and each of 400 files took 20 s and more)
-    cp.sh(['make', '-j', str(jobs), '-C', f'{w}/nlib', '-f', 'Vnl_dec_host.mk', 'OPT_FAST=-O1', 'OPT_SLOW=-O0', 'libnl_lib.a'], log=f'{w}/make.log')
+    # (a block of cells: with short functions nearly every net is a member of its class, 145,000 in itx2d, and each of 250 files took minutes; with long ones a dozen large files, which g++ -O1 does not finish)
+    mk = ['make', '-j', str(jobs), '-C', f'{w}/nlib', '-f', 'Vnl_dec_host.mk']; large = [os.path.basename(x)[:-3] + 'o' for x in glob.glob(f'{w}/nlib/*.cpp') if os.path.getsize(x) > 3e6] if block else []
+    if large:
+        cp.sh(mk + ['OPT_FAST=-O0', 'OPT_SLOW=-O0', *large], log=f'{w}/make_large.log')
+        # the headers compiled beforehand are made anew for the other files: g++ refuses them at another -O. Then the large files' objects are older than what they depend on, hence the touch
+        gch = [os.path.basename(x) for x in glob.glob(f'{w}/nlib/*.gch')]; [os.remove(f'{w}/nlib/{x}') for x in gch]
+        cp.sh(mk + ['OPT_FAST=-O1', 'OPT_SLOW=-O0', *gch], log=f'{w}/make_gch.log'); [os.utime(f'{w}/nlib/{x}') for x in large]
+    cp.sh(mk + ['OPT_FAST=-O1', 'OPT_SLOW=-O0', 'libnl_lib.a'], log=f'{w}/make.log')
     ins, outs = cp.ports('dec_host'); rng = lambda n: f'[{n-1}:0] '
     def when(n):        # with random start values: a channel's address and data only while it is valid
         m = re.fullmatch(r'(.*_)(aw|ar|w|r|b)(\w+)', n)
