@@ -77,6 +77,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [chip-state-codes.md](chip-state-codes.md) | state registers that synthesis makes one-hot: which, their reset, the two that keep the RTL's codes, what stays an assumption | batches 36 and 37, flow since ac61852 |
 | [chip-wires.md](chip-wires.md) | CDF rows and block records over fewer wires | current |
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
+| [chip-test.md](chip-test.md) | how each made chip is checked: scan, self-test of the memories, what it costs, what the block layouts need (K60-305) | trial on finished blocks; costs at 55fb240b |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |
 | [chip-layout.md](chip-layout.md) | single blocks placed | record of 9a5a3ff; the only layout figures there are |
 | [chip-corners.md](chip-corners.md) | is 330 MHz plausible at the slow corner of 28, 22 and 16 nm: the design in FO4, published clocks, blocks sized for slow corners in five open libraries; Nangate45 at its corners, hold at the fast one | batch 40 (55fb240b); the layouts are older |
