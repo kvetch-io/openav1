@@ -1638,6 +1638,11 @@ module recon_top
     // are waited for (ld_dep).
     typedef enum logic [1:0] {L_IDLE, L_SETUP, L_RUN} lst_t;
     lst_t        lst;
+`ifndef SYNTHESIS
+    // planted (tools/check_faults.sh): 1: the edge loader does not wait for the blocks before it, 2: a transform does not wait for the residual in its
+    // place, 3: the add stays on one half of the store
+    int rc_fault; initial if (!$value$plusargs("rc_fault=%d", rc_fault)) rc_fault = 0;
+`endif
     typedef struct packed { logic [1:0] plane; logic [PXW-1:0] x, y; logic [4:0] txsz; } ld_tx_t;
     ld_tx_t      lt;                                         // what the loader reads of the block's record
 `ifndef SYNTHESIS
@@ -2125,7 +2130,11 @@ module recon_top
     assign rb_any = 1'b0;
 `endif
     logic        x_stall;                                    // the transform waits until a residual before it has been read: the time stands
+`ifdef SYNTHESIS
     assign x_hold  = (x_both || x_both_q) ? (x_done_nx != 2'd0) : (x_done_n[1] && !dir_last) || x_h2;
+`else
+    assign x_hold  = (rc_fault == 2) ? 1'b0 : (x_both || x_both_q) ? (x_done_nx != 2'd0) : (x_done_n[1] && !dir_last) || x_h2;
+`endif
     assign x_stall = (xs == X_DQ_LAST2) && x_hold;
     // In the clock of the correction (x_corr) x_left is still the old bound: nobody decides on it, the choice comes a clock later.
     assign x_soon = (x_left <= t_thr) || x_corr;
@@ -2246,6 +2255,9 @@ module recon_top
         dep_t = (ld_o >= 2'd2) && in_geo(g_q[0], lt.plane, ld_rx, ld_ry) && (PXW'((ld_ry | PXW'({2{e_col}})) - g_q[0].y) >= PXW'(land));
         dep_a = (ld_o == 2'd3) && in_geo(g_q[1], lt.plane, ld_rx, ld_ry);
         ld_dep = ld_rd && (dep_t || dep_a);
+`ifndef SYNTHESIS
+        if (rc_fault == 1) ld_dep = 1'b0;
+`endif
     end
     // another reader has the port: CfL's luma, a block copy, a blend
     assign ld_port = (rs == R_CFL_L && !cl_end) || (rs == R_ADD) || ff_fb_re || ob_rd_v;
@@ -3023,6 +3035,9 @@ module recon_top
             else if (x_left > -12'sd128 && !x_stall) x_left <= x_left - (x_corr ? $signed({5'd0, x_less}) + 12'sd1 : 12'sd1);
             x_corr <= itx_start; x_less <= itx_less; x_dc <= itx_dc;
             if (rs == R_ADD_LAST3 || dir_last) a_buf <= !a_buf;              // t's last run was read the clock before
+`ifndef SYNTHESIS
+            if (rc_fault == 3) a_buf <= a_buf;
+`endif
             case (xs)
                 X_IDLE: ;
                 X_DQ: begin                              // pop an entry (cq_pop); the entry popped before is on cq_data: its position reads qm; the one before that is dequantised

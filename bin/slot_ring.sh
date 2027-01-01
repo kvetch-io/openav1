@@ -26,6 +26,7 @@ n=chroma_early; if [ "$only" = "  " ] || [[ "$only" == *" $n "* ]]; then d=$out/
   m=$(grep -a -o "AssertionError: plane, slot, line, pair .*\|AssertionError: hold, strip, closed .*\|pic_ring: .*\|pic_slots: .*" "$d/log" | head -1 | cut -c1-200); v=FAIL
   [ $r != 0 ] && [[ "$m" =~ "plane, slot, line, pair"|"hold, strip, closed"|"one port is not enough" ]] && v=PASS; [ $v = PASS ] || bad=1; echo "$v $n rc=$r; $m"; fi
 one slot_early   "the flush reads plane|one port is not enough" $S FB2_SLOTS=8 $SLOW TS_PLUSARGS=+cd_fault=2  # a slot given out one too early
+one slot_taken   "whose slot is not free" $S FB2_SLOTS=8 $SLOW TS_PLUSARGS=+cd_fault=6                       # the same, stopped where it is given out
 one carry_freed  "the flush reads plane|one port is not enough" $S FB2_SLOTS=8 $SLOW TS_PLUSARGS=+cd_fault=4  # the slot of samples left for the next strip freed at once
 one low_slot     "the flush reads plane" $S TS_PLUSARGS=+cd_fault=5                                           # the second slot of the last band's units forgotten
 [ $bad = 0 ] && echo "OK: {slot_ring: all}"; exit $bad

@@ -89,7 +89,7 @@ module pic_slots #(
 `ifdef SYNTHESIS
         hold <= need > 7'(NS);
 `else
-        hold <= need > 7'((fault == 2) ? NS + 1 : NS);       // 2: a slot is given out that is not free
+        hold <= need > 7'((fault == 2 || fault == 6) ? NS + 1 : NS);       // 2: a slot is given out that is not free; 6: the same, and the check below is not quiet
 `endif
         strip <= 1'b0;
         if (rst) begin
