@@ -33,7 +33,7 @@ directory on the PATH; the login profile of the machine adds the main checkout's
 A change costs a nightly (about 2.7 h) and an image (about 3 h). Paying that per change held the card for most of
 a day, so changes are batched:
 
-1. A change is written on its own branch and gets its fast checks there: `tools/check_decl_order.py`, `tools/check_casts.py`, the unit suites
+1. A change is written on its own branch and gets its fast checks there: `tools/check_decl_order.py`, `tools/check_casts.py`, `tools/check_open_reads.py` (7 s), the unit suites
    of what it touches, out-of-context synthesis of each changed module with the utilisation read, the memory twin for
    anything on the memory path. A change to `rtl/reg_bus_pkg.sv`, `dec_top`, `dec_host`, `clk_gate` or a part that reads a frame register also runs `tools/prove_reg_read.sh`
    (a few minutes): it finds a register bit that the chip's copies leave out, which ordinary suites do not show (BUG-108). It has its own ticket on the Changes board.
