@@ -19,7 +19,9 @@ package px_pkg;
     // -2^(7 + depth) .. 2^(7 + depth) - 1. Written so it is two negations and two comparisons in a row, 24 bits each. Here x is shifted with its sign and a
     // negative one that loses a one goes up by one, towards 0. Beyond the limit is what has an upper bit unlike the sign: the carry of that one is not waited
     // for, since a value that it lifts to the limit is the limit either way. A negative x whose lower 24 bits are 0 gives 0. Proved equal: tb/formal/dq_clip.py
+    /* verilator lint_off UNUSEDSIGNAL */                     // bits 36 .. 24 of x: the specification cuts |x| to 24 bits (dq & 0xFFFFFF)
     function automatic logic [RESW-1:0] dq_clip(input logic [37:0] x, input logic [1:0] sh, input logic ten);
+    /* verilator lint_on UNUSEDSIGNAL */
         logic        neg, up, beyond;
         logic [23:0] s;
         logic [17:0] lo;

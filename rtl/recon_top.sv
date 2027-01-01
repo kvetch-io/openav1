@@ -2300,10 +2300,7 @@ module recon_top
     logic        dq_v2;                                     // stage 2 holds a coefficient to write
     logic [6:0]  dq_ci2, dq_cj2;
     logic signed [37:0] dq_full;
-    logic [23:0] dq_abs;
-    logic [23:0] dq_sh;
     logic signed [TW-1:0] dq_out;
-    logic signed [20:0] lim_pos;
     always_comb begin
         begin
             logic [12:0] qv;
@@ -2313,29 +2310,31 @@ module recon_top
             q_eff = use_qm_r ? 16'((prod + 21'd16) >> 5) : 16'(qv);
         end
         dq_full = 38'(q_data_r) * 38'(signed'({1'b0, q_eff_r}));
-        dq_abs = (dq_full_r < 0) ? 24'(-dq_full_r) : 24'(dq_full_r);       // & 0xFFFFFF
-        dq_sh = dq_abs >> dq_shift;
-        lim_pos = 21'sd1 <<< (5'(hdr.bit_depth) + 5'd7);          // 1 << (7 + BitDepth), up to 2^17
-        begin
-            logic signed [24:0] v;
-            v = (dq_full_r < 0) ? -$signed({1'b0, dq_sh}) : $signed({1'b0, dq_sh});
-            if (v < -25'(lim_pos)) dq_out = TW'(-25'(lim_pos));
-            else if (v > 25'(lim_pos) - 25'sd1) dq_out = TW'(25'(lim_pos) - 25'sd1);
-            else dq_out = TW'(v);
-        end
+        dq_out = dq_clip(dq_full_r, dq_shift, pix_max[PW-1]);     // (|x| & 0xFFFFFF) >> dq_shift with the sign of x, clipped to 8 + BitDepth bits
     end
     // The transform block's quantisers are registered (K60-183): dc_q / ac_q follow from the block's record and the
     // tile's header through the segment's quantiser index, two clamps and the 256-entry tables, and stood in front
     // of the quantiser-matrix multiply in every dequant clock (2.86 ns in the decoder to q_eff_r). They are constant
     // over the transform block, which is latched (xt, x_qidx, x_seg) two clocks before its first coefficient is
     // dequantised (the pop, its read, its position), so a register loaded every clock holds them by then.
+    // And so is the block's place in the quantiser matrices (K60-317): in the clock of the address the coefficient comes out of its queue, through the
+    // engine select, and only the position is its own. One register is enough however small the blocks are: a coefficient's address is used in X_DQ
+    // (sd_valid), the next block starts from X_IDLE or the end of X_W, and X_DQ_LAST and X_DQ_LAST2 lie between; a block without coefficients (x_pass)
+    // leaves xt alone. The next block's first address is used in its second clock of X_DQ, when the register has taken what xt holds since the first.
+    logic [16:0] qm_base, qm_base_r;
+    assign qm_base = qm_lvl_base(qm_lvl) + ((xt.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(xt.txsz));
 `ifndef SYNTHESIS
     logic [16:0] qm_addr_q;                                   // the word in qm_data
+    logic [16:0] qm_base_q; int qm_fault; initial if (!$value$plusargs("qm_fault=%d", qm_fault)) qm_fault = 0;    // planted: the base a clock late, so a block's first coefficient has the last block's
 `endif
     always_ff @(posedge clk) begin
-        dc_q_r <= dc_q; ac_q_r <= ac_q; use_qm_r <= use_qm;
+        dc_q_r <= dc_q; ac_q_r <= ac_q; use_qm_r <= use_qm; qm_base_r <= qm_base;
 `ifndef SYNTHESIS
         qm_addr_q <= qm_addr;
+        qm_base_q <= qm_base; if (qm_fault != 0) qm_base_r <= qm_base_q;
+        if (!rst && sd_valid && xs == X_DQ && use_qm && qm_fault < 2 && qm_addr != qm_base + (17'(sc_ci) << xw_cl2) + 17'(sc_cj))
+            $fatal(1, "recon_top: the quantiser matrix is read at %0d, the coefficient at %0d, %0d of the block needs %0d", qm_addr, sc_ci, sc_cj, qm_base + (17'(sc_ci) << xw_cl2) + 17'(sc_cj));
+        if (!rst && (x_go_ev || x_go_t) && (sd_valid || d_valid || dq_v2 || dq_v3)) $fatal(1, "recon_top: a residual starts with a coefficient of the one before still at the dequantiser");
         if (!rst && d_valid && (xs == X_DQ || xs == X_DQ_LAST) && use_qm_r && 32'(qm_addr_q) >= 30 * QM_PLANE_STRIDE) $fatal(1, "recon_top: qm_rom was read at %0d, past its end", qm_addr_q);     // K60-303
         if (!rst && d_valid && (xs == X_DQ || xs == X_DQ_LAST) && {dc_q_r, ac_q_r, use_qm_r} !== {dc_q, ac_q, use_qm})
             $fatal(1, "recon_top: the registered quantisers (%0d, %0d, qm %b) are not the transform block's (%0d, %0d, qm %b)", dc_q_r, ac_q_r, use_qm_r, dc_q, ac_q, use_qm);
@@ -2394,14 +2393,12 @@ module recon_top
     assign add_yy = flip_ud ? 7'(th_px - 7'd1 - ci) : ci;
     logic [16*PW-1:0] add_out16;
     always_comb begin
-        for (int m = 0; m < 16; m++) begin
-            logic signed [TW:0] sum;
-            logic [TW-1:0] r;
-            r = res_data16[m * TW +: TW] & {TW{!q_zero}};
-            sum = $signed({1'b0, (TW - PW)'(0), fb16_q[m*PW +: PW]}) + $signed({r[TW-1], r});
-            add_out16[m*PW +: PW] = (sum < 0) ? PW'(0) : (sum > $signed({1'b0, (TW - PW)'(0), pix_max})) ? pix_max : PW'(sum);
-        end
+        for (int m = 0; m < 16; m++) add_out16[m*PW +: PW] = add_clip(fb16_q[m*PW +: PW], res_data16[m * TW +: TW] & {TW{!q_zero}}, pix_max[PW-1]);
     end
+`ifndef SYNTHESIS
+    initial if (TW != RESW) $fatal(1, "recon_top: a residual of %0d bits, px_pkg::add_clip takes %0d", TW, RESW);
+    always_ff @(posedge clk) if (!rst && (q_valid || dq_v3) && pix_max != PW'(255) && pix_max != PW'(1023)) $fatal(1, "recon_top: the largest sample is %0d", pix_max);
+`endif
     always_ff @(posedge clk) begin                            // residual stage: the prediction group read last cycle waits
         p2_valid <= p_valid && !rst;  // the prediction read lands two cycles after the
         p2add_x_r <= padd_x_r; p2add_y_r <= padd_y_r; p2ci <= pci; p2_ro <= p_ro;   // issue (2026-10-31): one more stage, res_row from p2
@@ -2618,7 +2615,7 @@ module recon_top
             res_off = 8'sd0 - $signed({4'b0000, o.x[3:0]}) + $signed({2'b00, (rs == R_CFL_W) ? {1'b0, cl_ox[4]} : ip_ox[5:4], 4'd0});
         end
         pm_plane = (t.plane != 2'd0); pm_x = 6'(t.x - base_x + PXW'(cj)); pm_y = 6'(t.y - base_y + PXW'(ci));
-        qm_addr = qm_lvl_base(qm_lvl) + ((xt.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(xt.txsz)) + (17'(sc_ci) << xw_cl2) + 17'(sc_cj);
+        qm_addr = qm_base_r + 17'(cq_data[30:21]);      // the position is row x width + column already
         itx_clr = x_first;
         // dequant: one non-zero coefficient per clock, by the residual FSM (K60-206)
         if (dq_v3 && (xs == X_DQ || xs == X_DQ_LAST || xs == X_DQ_LAST2)) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
