@@ -10,6 +10,8 @@ one() { n=$1; want=$2; shift 2; [ "$only" = "  " ] || [[ "$only" == *" $n "* ]] 
   # with the slow channel the copies must wait for their source: more clocks than the one that every request to DRAM takes
   w=$(grep -a -o "\[ibc\] .*" "$d/log" | sed -n 's/.* chip, \([0-9]*\) DRAM, \([0-9]*\) both.*in DRAM yet \([0-9]*\).*/\3 \1 \2/p' | awk '{n += $1 - $2 - $3} END {print n + 0}')
   [[ "$want" = ok && "$*" == *TS_AXI_HOLD* && $w -lt 1000 ]] && { m="copies waited $w clocks for DRAM only"; r=1; }
+  # the worst places must occur: a source in the oldest superblock the store has, and one in the superblock before it, in every frame
+  [ "$n" = s512 ] && [ "$(grep -a -c "strips from the oldest superblock in the store [1-9][0-9]*, from DRAM though one older [1-9]" "$d/log")" -lt 3 ] && { m="no source at the store's very end"; r=1; }
   if [ "$want" = ok ]; then [ $r = 0 ] && v=PASS; else [ $r != 0 ] && [[ "$m" =~ $want ]] && v=PASS; fi; [ $v = PASS ] || bad=1
   echo "$v $n rc=$r $(( $(date +%s) - s )) s, $(grep -a -c identical "$d/log") identical; waited $w; $m"; [ "$want" = ok ] && grep -a -o "\[ibcwait\] .*\|\[nofb0\] frame.*\|\[ibc\] .*" "$d/log" | cut -c1-420; }
 V=$PWD/tb/vectors; ALL="TS_IVF=$V/ibcw_b128_10bit.ivf,$V/ibcw_b64_10bit.ivf,$V/ibcw_b128_8bit.ivf"; SLOW="TS_AXI_HOLD=m_rf_axi_:w=0.5/${IBC_SLOW:-300}"

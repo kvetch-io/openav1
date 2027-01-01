@@ -4,7 +4,7 @@
 //
 // The source's superblock is counted by its left column: a source that begins in a superblock the store no longer has is the DRAM's as a whole, though
 // its right part may still be on the chip. Of the superblock rows above the block's own only KUP are looked at, 1 of 128 lines or 3 of 64: an older
-// row is taken from DRAM even where a narrow picture's store still has it.
+// row is taken from DRAM even where a narrow picture's store still has it. With the block's own that is four rows, as many as dec_top's wbase keeps.
 // FRAME_WIN = 0 (the builds with a whole picture in the frame memory, without a DRAM port): everything is on the chip.
 //
 // Two steps, so that the answer does not lie in one clock with the strip's row arithmetic (that was 3.57 ns in recon_top, 2026-12-31). From registers, a clock

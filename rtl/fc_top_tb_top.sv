@@ -90,5 +90,9 @@ module fc_top_tb_top
     always_ff @(posedge clk) for (int p = 0; p < 3; p++) bk_hold[p] <= !rst && (bk_rand != 0) && ($urandom_range(2) == 0);
     logic cd_hold_y;                                        // no place for luma's CDEF output (dec_top: the slots of pic_ring): with +bk_rand a quarter of the clocks
     always_ff @(posedge clk) cd_hold_y <= !rst && (bk_rand != 0) && ($urandom_range(3) == 0);
-    fc_top #(.NBMAX(NBMAX), .CW(CW)) u_fc (.*, .cd_col_y(), .lh({3{lh}}), .ch({3{ch}}), .lim_all(1'b1), .lim_col('0));
+    // the slot the chain asks for (lf_feed counts it on): the superblock column beyond the band's first, which is given any number here
+    logic [7:0] rd_base; logic [2:0][7:0] rd_slot; assign rd_base = 8'(row0 * 13'd37);
+    always_ff @(posedge clk) for (int p = 0; p < 3; p++)
+        if (!rst && bk_re[p] && rd_slot[p] != rd_base + 8'(rd_col[p] >> (hdr.sb128 ? 5 : 4))) $fatal(1, "fc_top: plane %0d 4x4 column %0d asked for in slot %0d, the band's first is %0d", p, rd_col[p], rd_slot[p], rd_base);
+    fc_top #(.NBMAX(NBMAX), .CW(CW), .SLW(8)) u_fc (.*, .cd_col_y(), .lh({3{lh}}), .ch({3{ch}}), .lim_all(1'b1), .lim_col('0));
 endmodule

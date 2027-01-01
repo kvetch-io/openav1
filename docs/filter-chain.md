@@ -7,7 +7,7 @@ FPGA figures there are of those days.
 ## As it is now (2026-12-27; figures of 2026-12-25, commit 32dbc94)
 
 ```
-reconstruction -> fc_rstore (the row store: 4 superblock rows of 64 lines or 2 of 128; reconstruction reads it back too)
+reconstruction -> fc_rstore (the row store: the last 16 superblocks of 128 or 64 of 64, column-chain.md section 12; reconstruction reads it back too)
                     -> fc_top: one fc_plane for each of Y, U, V
                          deblocking (lf_feed, lf_stream) -> CDEF (cdef_stream) -> super-resolution (sr_stream)
                          -> loop restoration (lr_stream; stripe borders in lr_bconv, sr_stream, lr_bstore)
@@ -52,8 +52,8 @@ tile engines -> row store (pre-filter, 2 superblock rows)
 
 - The filters stop using picture buffers. Each is a pipeline stage that takes a column of blocks in, keeps the few
   lines and columns of context it needs in its own small memories, and passes finished samples on.
-- The only picture-sized memory left on the chip is the **row store**: the pre-filter samples of the superblock row
-  being reconstructed and the one before it.
+- The pre-filter samples stay in the **row store**. It held the superblock row being reconstructed and the one before it; since K60-266 it holds
+  the last 16 superblocks of 128, or 64 of 64 ([column-chain.md](column-chain.md), section 12).
 - `edge_line` (today's unfiltered last-line copy for intra prediction) stays as it is.
 
 ## Why a row store and not a pure stream
@@ -64,7 +64,8 @@ tile engines -> row store (pre-filter, 2 superblock rows)
 - Reconstruction itself needs random access to the block it is building (prediction written, residual added, OBMC
   and inter-intra blends read back). The row store is that working memory; each tile engine works in its own columns
   of it.
-- Two rows deep so that the engines can go on with row r + 1 while the chain drains row r.
+- Two rows deep so that the engines can go on with row r + 1 while the chain drains row r. (Since K60-266 the chain follows by superblock, and
+  16 superblocks are enough.)
 
 ## What each stage holds (arithmetic, from the AV1 filter definitions; to be confirmed against the models)
 
@@ -376,7 +377,7 @@ Plan for the stage around them (the luma part is built as described):
   took `cdef_stream`'s sequential path; see the CDEF section for the look-ahead that replaced it). The stages'
   planned rate is one block a clock.
 - The output could be held (`out_hold`, per plane) while `fc_out` followed the chain; gone with it (K60-284, 2026-12-28): fb2 takes every segment.
-- `rtl/fc_rstore.sv`: the row store, as a mirror. Every write reconstruction makes to the frame memory (an aligned
+- `rtl/fc_rstore.sv`: the row store, as a mirror (as first built; today's is in [column-chain.md](column-chain.md), section 12). Every write reconstruction makes to the frame memory (an aligned
   group of four samples with lane enables) is repeated into it, the way `edge_line` repeats the last lines; the
   frame memory stays what reconstruction reads, and the chain reads a whole 4x4 block a clock from the mirror
   (four memories a plane, one per line of a block; a ring of 64 luma and 32 chroma block rows). Suite
