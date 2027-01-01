@@ -210,6 +210,8 @@ run itx_unr_unit_seed2 ITX_FUZZ_SEED=2 python tb/runner.py itx_unr
 run itx2d_unit_unroll  ITX_UNROLL=1 ITX2D_ITERS=12 python tb/runner.py itx2d
 run itx2d_unit_unroll_seed2 ITX_UNROLL=1 ITX2D_ITERS=12 ITX2D_SEED=2 python tb/runner.py itx2d
 run itx2d_unit_seed2   ITX2D_ITERS=12 ITX2D_SEED=2 python tb/runner.py itx2d
+# a copy of itx2d's `col` (rtl/copy_ff.sv, K60-305) that stays at 0 ends the run by itx2d's own check, in both engines
+run itx2d_copy         bash -c 'n=0; for u in 0 1; do for k in 1 2; do ITX_UNROLL=$u ITX2D_ITERS=1 TS_PLUSARGS=+copy_lost=$k python tb/runner.py itx2d > logs/itx2d-copy.txt 2>&1 && { echo "FAIL: copy $k lost and the run went on"; exit 1; }; grep -q "itx2d: a copy of col differs" logs/itx2d-copy.txt || { echo "FAIL: copy $k: another end:"; tail -5 logs/itx2d-copy.txt; exit 1; }; n=$((n + 1)); done; done; echo "OK: {copies: $n}"'
 run lf_edge_unit       OK_NEED=on:10000,param_sets:48,size16:3000,size8:4000,size4:1600 TS_SEEDS=2,3,7,8,20,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_edge   # the deblocking edge decision (apply, size, strength) vs lf_model, every position of every plane
 run lf_edge_inter      OK_NEED=on:15000,inter_positions:17000,size16:1700,size8:400,size4:2000 TS_LF_VEC="$PWD/tb/vectors/lf_edge_inter" python tb/runner.py lf_edge   # six inter frames of our own streams (tools/gen_filter_vectors.py): reference and mode deltas, the skip-and-inter rule
 run lf_filt_chroma     OK_NEED=chroma6:3600,narrow_hev:3200 LFF_PIPE=1 LF_CHROMA_ONLY=1 python tb/runner.py lf_filt   # the chroma-only build (LUMA = 0)
