@@ -62,7 +62,8 @@ endmodule
 
 # key and inter frames of 8 and 10 bits, and what they must have brought (tb/features.py), or the run fails
 STREAMS = ('mf_small_8bit', 'inter_warp_8bit', 'inter_10bit', 'inter_masks_10bit', 'inter_scaled_8bit', 'inter_scaled2_8bit')
-# and one frame that used a word read in the clock of its write, which the six do not (BUG-115): beside them from the same build
+# and one frame that used a word read in the clock of its write (BUG-115), beside them from the same build. It has to stay: with the line before BUG-115 back in the RTL
+# the six streams above pass, 2,477,645 clocks without a difference, and this frame alone differs, from clock 36,142 on (2027-01-01, docs/chip-collisions.md)
 MORE, MORE_FRAMES = 'streams/argon/profile0_core/streams/test10111.obu', '1'
 NEED = 'bd8:8,bd10:12,inter:15,cfl:8,local_warp:350,obmc:400,compound:100,scaled:400,wedge:20,deblock:8,cdef:100,wiener:4,sgr:2'
 
