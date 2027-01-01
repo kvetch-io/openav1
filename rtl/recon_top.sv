@@ -111,6 +111,7 @@ module recon_top
     // intra edge reads: fb_edge marks one; a read of a superblock row's last line is answered from the unfiltered
     // copy (edge_line: el_sel with the data, two cycles after the request like fb_rdata), 2026-11-13
     output logic        fb_edge,
+    output logic [3:0]  fb_ph,                // of that run, the groups of four the reader uses; the others need not be read
     output logic        fb_col,               // the read asks for a column: the samples at fb_x of fb_y's line and the three below it (fb_x[1:0] = 3, fb_y a multiple of 4)
     input  logic [4*PW-1:0] fb_rcol,
     input  logic        el_sel,
@@ -425,6 +426,7 @@ module recon_top
     logic [15:0] ibc_cand [5]; logic [4:0] ibc_hit;          // the first luma line still on the chip: one of five, chosen by the strip's column (ibc_here)
     ibc_here #(.FRAME_WIN(FRAME_WIN), .HOLD(SB_HOLD)) u_here (.clk, .sb128(hdr.sb128), .mi_cols(hdr.mi_cols), .mi_row(b.r), .mi_col(b.c), .src_x(ibc_x0), .cand(ibc_cand), .hit(ibc_hit));
     logic [6:0]  rf_r_lo, rf_r_hi, ff_r_lo, ff_r_hi;
+    logic [3:0]  ff_fb_ph;
     logic        ff_fb_re; logic [1:0] ff_fb_plane; logic [FBX-1:0] ff_fb_x; logic [FBY-1:0] ff_fb_y;
     logic [6:0]  rf_w, rf_h;                                 // ref_fetch request: unit size in reference samples (strip size unscaled)
     logic signed [38:0] sc_bx, sc_by;                        // 7.11.3.3: origX * xScale, origY * yScale (strip 1 of 2)
@@ -838,7 +840,7 @@ module recon_top
     ibc_fetch #(.FBX(FBX), .FBY(FBY), .NW($bits(pw_n))) u_ff (.clk, .rst,
         .req_valid(ff_req_valid && !pq_full && rf_idle), .req_ready(ff_req_ready), .req_plane(mc_pl), .req_x0(rf_x0[15:0]), .req_y0(rf_y0[15:0]),
         .req_w(rf_w), .req_hx(!mc_trim[0]), .req_r_lo(ff_r_lo), .req_r_hi(ff_r_hi), .req_buf(pbuf), .buf_busy(mc_buf_busy), .done(ff_done),
-        .fb_re(ff_fb_re), .fb_plane(ff_fb_plane), .fb_x(ff_fb_x), .fb_y(ff_fb_y), .fb_rdata16,
+        .fb_re(ff_fb_re), .fb_ph(ff_fb_ph), .fb_plane(ff_fb_plane), .fb_x(ff_fb_x), .fb_y(ff_fb_y), .fb_rdata16,
         .patch_we(ff_pw_we), .patch_buf(ff_pw_buf), .patch_row(ff_pw_row), .patch_w4(ff_pw_w4), .patch_n(ff_pw_n), .patch_dq(ff_pw_dq));
     mc_filt #(.HW8(HW8)) u_mc (.clk, .rst,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(rf_pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq),
@@ -2046,7 +2048,14 @@ module recon_top
     logic tx_drained, ev_intra, c_drained;                              // nothing of motion compensation is on its way that the event at the head could meet
     assign tx_drained = out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((ev_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)));
     assign c_drained = out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((c_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)));   // the same for the loader's next block
-    assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && blk_ready_q[ev_slot] && (tx_nowr || tx_drained);
+    logic tx_early;
+`ifdef SYNTHESIS
+    assign tx_early = 1'b0;
+`else
+    int f1_fault; initial if (!$value$plusargs("f1_fault=%d", f1_fault)) f1_fault = 0;
+    assign tx_early = (f1_fault == 8);                        // a planted fault: a transform event does not wait for its block's prediction, so a row can start before it is in
+`endif
+    assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && (blk_ready_q[ev_slot] || tx_early) && (tx_nowr || tx_drained);
     assign tx_ch = (t.plane != 2'd0) || (o_tail && (o.plane != 2'd0));
     always_ff @(posedge clk) begin
         tx_want    <= !rst && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_slot] && !tx_nowr && !tx_take;
@@ -2593,7 +2602,7 @@ module recon_top
         fb_re = 1'b0; fb_plane = t.plane; fb_x = '0; fb_y = '0; fb_edge = 1'b0; fb_col = 1'b0;
         fb2_we = 1'b0; fb2_plane = t.plane; fb2_x = '0; fb2_y = '0; fb2_wdata = '0;
         fb4_we = 1'b0; fb4_plane = t.plane; fb4_x = '0; fb4_y = '0; fb4_wdata = '0; fb4_be = 4'hF;
-        fb_r16 = 1'b0; fb16_we = 1'b0; fb16_plane = t.plane; fb16_x = '0; fb16_y = '0; fb16_wdata = '0; fb16_be = '0;
+        fb_ph = 4'hF; fb_r16 = 1'b0; fb16_we = 1'b0; fb16_plane = t.plane; fb16_x = '0; fb16_y = '0; fb16_wdata = '0; fb16_be = '0;
         edge_we = 1'b0; edge_side = ep2_side; edge_idx = ep2_idx; edge_data = ep2_const ? ep2_val : e_rd;
         edge_we4 = 1'b0;
         for (int l = 0; l < 4; l++) begin                                    // group lanes with the clamp to above_lim
@@ -2637,17 +2646,19 @@ module recon_top
                 // the luma (plane 0) under chroma row ci: run cl_k of the region, the upper or the lower row of the pair
                 fb_edge = 1'b0; fb_col = 1'b0; fb_plane = 2'd0; fb_re = 1'b1; fb_r16 = 1'b1;
                 fb_x = FBX'({lx0[PXW-1:4], 4'd0}) + FBX'({cl_k, 4'd0}); fb_y = FBY'(ly0 + PXW'(cl_ly) + PXW'(cl_dy));
+                if (7'(tw_px << sub_x) < 7'd16) fb_ph = ((7'(tw_px << sub_x) == 7'd4) ? 4'h1 : 4'h3) << lx0[3:2];
             end
             // dequant: one non-zero coefficient per clock
             // residual add: read the run of 16 at (row ci, offset aro), write the run added three cycles before
-            R_ADD: begin fb_edge = 1'b0; fb_col = 1'b0; fb_plane = t.plane; fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
+            R_ADD: begin fb_edge = 1'b0; fb_col = 1'b0; fb_plane = t.plane; fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy));
+                for (int c = 0; c < 4; c++) fb_ph[c] = (aro[7:2] + 6'(c)) < 6'(tw_px >> 2); end     // (a negative offset, before the block, is a large number)
             default: ;
         endcase
         // the adder's runs: an intra block's prediction with its residual, and the residual add of the others (outside the
         // case: a block's last run is written in R_ADD_LAST4, or in the next block's R_SETUP)
         if (a_valid) begin fb16_we = 1'b1; fb16_plane = aadd_pl_r; fb16_x = aadd_x_r; fb16_y = aadd_y_r; fb16_wdata = add_r; fb16_be = abe_r; end
         // intra block copy: the loader's reads on the MC path own the read port while the transform FSM is idle
-        if (ff_fb_re) begin fb_edge = 1'b0; fb_col = 1'b0; fb_re = 1'b1; fb_r16 = 1'b1; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
+        if (ff_fb_re) begin fb_edge = 1'b0; fb_col = 1'b0; fb_re = 1'b1; fb_r16 = 1'b1; fb_ph = ff_fb_ph; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
         // motion compensation output: 4 samples at (strip origin + out_x, + out_y); a 2-wide unit at an x offset of 2
         // within its 4-group is lane-shifted (the frame memory's 4-wide port is aligned)
         mc_ox = r_px + PXW'(mc_out_x);
@@ -2712,6 +2723,7 @@ module recon_top
     logic lr_v; lr_t lr_new;                                 // the read of this clock, whose own clock's writes count too
     assign lr_v = ld_go && ld_rd;
     assign lr_new = '{pl: fb_plane, r: fb_x[FBX-1:4], y: fb_y, be: sh_be, col: fb_col};
+    always_ff @(posedge clk) if (!rst && fb_re && fb_r16) for (int l = 0; l < 16; l++) if (sh_be[l] && !fb_ph[l / 4]) $fatal(1, "recon_top: sample %0d of a run is used and its group is not read (reader %0d)", l, sh_kind);
     always_ff @(posedge clk) begin
         lx_r <= lx_r + int'(rst && w_v && lst == L_RUN);
         if (!rst) begin
@@ -2792,6 +2804,18 @@ module recon_top
         automatic int l = hdr.sb128 ? 7 : 6, s = int'(ff_fb_plane != 2'd0);
         ib_old = (int'(ib_r) * 4 / (1 << l) - (int'(ff_fb_y) << (s & int'(hdr.ssy))) / (1 << l)) * ((int'(hdr.mi_cols) * 4 + (1 << l) - 1) / (1 << l))
                  + int'(ib_c) * 4 / (1 << l) - (int'(ff_fb_x) << (s & int'(hdr.ssx))) / (1 << l);
+    end
+    // sources at the two ends of what the store holds: read from the oldest superblock still there, from DRAM though only one older
+    int ib_far [2];
+    always_ff @(posedge clk) begin
+        automatic int l = hdr.sb128 ? 7 : 6, n = hdr.sb128 ? SB_HOLD : 4 * SB_HOLD, w = (int'(hdr.mi_cols) * 4 + (1 << l) - 1) >> l;
+        automatic int bk = ((int'(b.r) * 4) >> l) * w + ((int'(b.c) * 4) >> l) - (int'(ibc_x0) >> l);       // less the source's row times w: superblocks back
+        automatic int fl = 0; for (int i = 0; i < 5; i++) if (ibc_hit[i]) fl = int'(ibc_cand[i]);
+        if (rst) ib_far <= '{default: 0};
+        else if (bst == B_MC_STRIP2 && mc_ibc) begin
+            if (ibc_kk != ibc_nrow && bk - ((fl > (int'(rf_y0) << mc_sy) ? fl : int'(rf_y0) << mc_sy) >> l) * w == n - 1) ib_far[0] <= ib_far[0] + 1;
+            if (ibc_kk != 7'd0 && bk - (((int'(rf_y0) + int'(ibc_kk) - 1) << mc_sy) >> l) * w == n) ib_far[1] <= ib_far[1] + 1;
+        end
     end
     int ib_n [3]; int ib_smp, ib_rd, ib_blk, ib_st [9], ib_all; bst_t ib_bst;
     // 0 waits for the blocks before it, 1 set-up of the strips, 2 a request waits for ref_fetch, 3 .. for the loader, 4 .. for the

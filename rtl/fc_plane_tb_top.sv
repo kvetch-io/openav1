@@ -89,7 +89,11 @@ module fc_plane_tb_top
         if (bm_we) bmem[{bm_col, bm_row[RW-1:0]}] <= bm_data;
         if (bk_re) bk_data <= bmem[{bk_col, bk_row[RW-1:0]}];
     end
-    fc_plane #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW)) u_fc (.clk, .rst, .hdr_i(hdr), .lh_i(lh), .ch_i(ch), .plane, .lf_on_i(lf_on), .cdef_on_i(cdef_on),
+    // the slot the chain asks for (lf_feed counts it on): the superblock column beyond the band's first, which is given any number here
+    logic [7:0] rd_base, rd_slot; assign rd_base = 8'(row0 * 13'd37);
+    always_ff @(posedge clk)
+        if (!rst && bk_re && rd_slot != rd_base + 8'(rd_col >> (hdr.sb128 ? 5 : 4))) $fatal(1, "fc_plane: 4x4 column %0d asked for in slot %0d, the band's first is %0d", rd_col, rd_slot, rd_base);
+    fc_plane #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW), .SLW(8)) u_fc (.rd_base, .rd_slot, .clk, .rst, .hdr_i(hdr), .lh_i(lh), .ch_i(ch), .plane, .lf_on_i(lf_on), .cdef_on_i(cdef_on),
         .band_start_i(band_start), .row0_i(row0), .n_blk_i(n_blk), .n_col_i(n_col), .first_band_i(first_band), .last_band_i(last_band), .lim_all(1'b1), .lim_col('0), .busy, .band_done, .err_ovf,
         .bk_re, .bk_row, .bk_col, .bk_data, .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz,
         .rd_cdef(m_cd[0]), .sb_read(),

@@ -87,7 +87,8 @@ The loader must skip the margin, as `ref_fetch` already does (`mc_trim`).
 **Deblocking cannot spoil a sample.** The chain reads the row store and writes only its own buffers and fb2.
 
 **What the store keeps.** 256 luma lines: two superblock rows of 128 or four of 64. `hold_rs` already stops
-reconstruction before it overwrites a row the chain still needs.
+reconstruction before it overwrites a row the chain still needs. (Since K60-266 it keeps the last 16 superblocks of 128 or 64 of 64, and the
+hold goes by superblock: [column-chain.md](column-chain.md), section 12.)
 
 **The port.**
 
