@@ -185,7 +185,7 @@ The same netlists placed without test logic, for what it costs:
 
 The worst path hardly moves; the differences are of the size two placements differ by. Single memories lose more where there is room, up to 0.49 ns at an address of `tile_syntax`.
 
-**Hold of the scan chains, with the allowance for variation on the chip** (late +5 % cells and +19 % wires, early -10 %, +10 % setup and hold; [chip-corners.md](chip-corners.md)). Measured on the finished layout of `itx2d` with scan: extracted wires, its own clock tree, RTL of 7b2b6d4f, no self-test. Register to register at 3.03 ns:
+**Hold of the scan chains, with the allowance for variation on the chip** (late +5 % cells and +19 % wires, early -10 %, +10 % setup and hold; [chip-corners.md](chip-corners.md)). Measured on the finished layout of `itx2d` with scan: extracted wires, its own clock tree, RTL of 7b2b6d48, no self-test. Register to register at 3.03 ns:
 
 | | setup ns | late ends | hold ns | early ends |
 |---|---:|---:|---:|---:|
