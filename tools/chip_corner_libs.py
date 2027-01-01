@@ -14,6 +14,8 @@ import re
 import statistics
 import sys
 
+from chip_fo4 import fo4
+
 
 def tables(path):
     """{(cell, pin, n-th timing group of it, table name): values} and the set of cells with a flip-flop or latch"""
@@ -33,27 +35,6 @@ def tables(path):
             cell = next(v for k, v in stack if k == 'cell'); pin = next((v for k, v in stack if k == 'pin'), '')
             out[cell, pin, n[cell, pin], stack[-1][0]] = [float(x) for x in re.findall(r'[-+0-9.eE]+', m[3])]
     return out, seq
-
-
-def fo4(path):
-    """ns of an INV_X1 that drives four, in a chain of them: (delay, edge)"""
-    text = open(path).read(); c = re.search(r'\n\s*cell \(INV_X1\).*?\n\s*cell \(', text, re.S)[0]
-    cap = float(re.search(r'pin \(A\).*?\n\s*capacitance\s*:\s*([0-9.]+)', c, re.S)[1]) * 4
-    nums = lambda x: [float(v) for v in re.findall(r'[-+0-9.eE]+', x)]
-    tab = {}
-    for name in ('cell_rise', 'cell_fall', 'rise_transition', 'fall_transition'):
-        m = re.search(name + r'\s*\([^)]*\)\s*\{\s*index_1 \("([^"]*)"\);\s*index_2 \("([^"]*)"\);\s*values \((.*?)\);', c, re.S)
-        x, y, v = nums(m[1]), nums(m[2]), nums(m[3].replace('\\', ''))
-        tab[name] = (x, y, [v[i * len(y):(i + 1) * len(y)] for i in range(len(x))])
-    def at(name, slew):
-        x, y, v = tab[name]
-        i = max(0, min(len(x) - 2, sum(q <= slew for q in x) - 1)); j = max(0, min(len(y) - 2, sum(q <= cap for q in y) - 1))
-        a, b = (slew - x[i]) / (x[i + 1] - x[i]), (cap - y[j]) / (y[j + 1] - y[j])
-        return (v[i][j] * (1 - b) + v[i][j + 1] * b) * (1 - a) + (v[i + 1][j] * (1 - b) + v[i + 1][j + 1] * b) * a
-    r = f = 0.02
-    for _ in range(50):
-        r, f = at('rise_transition', f), at('fall_transition', r)
-    return (at('cell_rise', f) + at('cell_fall', r)) / 2, (r + f) / 2
 
 
 def ratios(a, b, want):
@@ -77,7 +58,7 @@ def main():
             i = text.rindex('}'); text = text[:i] + tap + text[i:]
         open(f'{out}/{name}.lib', 'w').write(text)
         d0, d1 = fo4(typ), fo4(path); k = d1[0] / d0[0]
-        print(f'{name}\tinverter driving four\t{1000 * d1[0]:.2f} ps, edge {1000 * d1[1]:.2f} ps\ttimes {k:.3f} and {d1[1] / d0[1]:.3f}')
+        print(f'{name}\tinverter driving four\t{d1[0]:.2f} ps, edge {d1[1]:.2f} ps\ttimes {k:.3f} and {d1[1] / d0[1]:.3f}')
         for what, want in (('delay, cells without a clock', lambda k: k[0] not in seq and k[3].startswith('cell_')),
                            ('  of them the inverters and buffers', lambda k: re.match('(INV|BUF|CLKBUF)_', k[0]) and k[3].startswith('cell_')),
                            ('  NAND and NOR', lambda k: re.match('(NAND|NOR)', k[0]) and k[3].startswith('cell_')),

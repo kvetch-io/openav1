@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # The decoder (or one module of it) synthesised for a chip standard-cell library with open-source tools, for gate
 # counts, memories and a pre-layout clock estimate (K60-178, docs/chip-figures.md):
-#   bin/chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--min-bits-per-pin R] [--out DIR]
+#   bin/chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130|ihp|gf180] [--corner typ|slow] [--clock-ps N] [--min-bits N] [--min-bits-per-pin R] [--out DIR]
 #                     [--order N] [--jobs N] [--synth-only] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]]
 #                     [-G NAME=VALUE ...]
 #   decoder     dec_host (dec_top and the register shell) with the standing image's options (FBX/FBY 12, TE 4,
 #               TPE 2, FRAME_URAM 1, FRAME_WIN 5 / 3, SB128 1, REF_RING 16, HW8 2, RCH2 1, PK10 1, ITX_UNROLL 1,
 #               ITX_LANES 2: the mapping of fpga/u200/build.sh's options in fpga/u200/build.tcl); -G overrides one
 #   <module>    that module as its own top, at its default parameters unless -G
-#   --lib       nangate45 (default; FreePDK45 Open Cell Library, typical corner), asap7 (RVT, TT), sky130 (hd, tt 25C 1.8V)
+#   --lib       nangate45 (default; FreePDK45 Open Cell Library, typical corner), asap7 (RVT, TT), sky130 (hd, tt 25C 1.8V),
+#               ihp (SG13G2, typ 25C 1.2V), gf180 (mcu9t5v0, tt 25C 5V)
+#   --corner slow  the same library at its slow corner, for mapping, repair and timing (docs/chip-corners.md): nangate45 0.95 V 125 C, asap7 SS 0.63 V
+#               100 C, sky130 ss 1.60 V 100 C, ihp 1.08 V 125 C, gf180 ss 4.5 V 125 C. Give --clock-ps with it: the default is the typical corner's
 #   --clock-ps  the clock the mapper (ABC -D) and the repair aim at (default: 1000 nangate45, 400 asap7, 4000 sky130)
 #   --min-bits  arrays of at least this many bits are taken out as memory macros (default 1024); smaller ones are flip-flops
 #   --min-bits-per-pin  ... unless they store fewer than this many bits for each data pin of their reads and writes (default 4, 0: off): such an array is all pins
@@ -88,18 +91,20 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-target=; lib=nangate45; clock=; minbits=1024; perpin=4; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; order=; jobs=4; store=$HOME/chip/units; synthonly=0; keepcodes='blk_syntax.ws_ph lf_filt.fmode_s'; td=1; tdopts=; keep=; gparams=()
+target=; lib=nangate45; corner=typ; clock=; minbits=1024; perpin=4; out=; from=synth; rtiming=1; rtlimit=60; am=; place=0; cts=0; route=0; gates=1; retarget=0; macroum2=; order=; jobs=4; store=$HOME/chip/units; synthonly=0; keepcodes='blk_syntax.ws_ph lf_filt.fmode_s'; td=1; tdopts=; keep=; gparams=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --lib) lib=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --min-bits-per-pin) perpin=$2; shift 2;; --out) out=$2; shift 2;;
+    --lib) lib=$2; shift 2;; --corner) corner=$2; shift 2;; --clock-ps) clock=$2; shift 2;; --min-bits) minbits=$2; shift 2;; --min-bits-per-pin) perpin=$2; shift 2;; --out) out=$2; shift 2;;
     --order) order=$2; shift 2;; --jobs) jobs=$2; shift 2;; --store) store=$2; shift 2;; --synth-only) synthonly=1; shift;; --keep-codes) keepcodes=$2; shift 2;; --from) from=$2; shift 2;; --no-repair-timing) rtiming=0; shift;; --repair-timing-limit) rtlimit=$2; shift 2;; --async-macros) am=-am; shift;; --no-clock-gates) gates=0; shift;; --place) place=1; shift;; --cts) place=1; cts=1; shift;; --harden) place=1; cts=1; harden=1; shift;; --route) place=1; route=1; shift;; --retarget) place=1; retarget=$2; shift 2;; --macro-um2) place=1; macroum2=$2; shift 2;; --macro-shape) mshape=$2; shift 2;; --wire-length) place=1; td=0; shift;; --timing-driven-opts) place=1; tdopts=$2; shift 2;; --keep-nets) keep=$2; shift 2;; -G) gparams+=("$2"); shift 2;;
     -*) echo "chip_synth.sh: unknown option $1" >&2; exit 2;;
     *) [ -z "$target" ] || { echo "chip_synth.sh: one target, got '$target' and '$1'" >&2; exit 2; }; target=$1; shift;;
   esac
 done
-[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130] [--clock-ps N] [--min-bits N] [--out DIR] [--order N] [--jobs N] [--synth-only] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]] [--macro-shape NS_PER_MM] [-G NAME=VALUE ...]" >&2; exit 2; }
+[ -n "$target" ] || { echo "usage: chip_synth.sh <module|decoder> [--lib nangate45|asap7|sky130|ihp|gf180] [--corner typ|slow] [--clock-ps N] [--min-bits N] [--out DIR] [--order N] [--jobs N] [--synth-only] [--async-macros] [--from synth|repair|sta|place] [--no-repair-timing] [--repair-timing-limit MIN] [--place [--cts] [--route] [--harden] [--retarget F] [--wire-length] [--macro-um2 A]] [--macro-shape NS_PER_MM] [-G NAME=VALUE ...]" >&2; exit 2; }
 case "$rtlimit" in ''|*[!0-9]*) echo "chip_synth.sh: --repair-timing-limit is whole minutes (0: no limit), not '$rtlimit'" >&2; exit 2;; esac
 case "$order$jobs" in *[!0-9]*) echo "chip_synth.sh: --order and --jobs are whole numbers, not '$order' '$jobs'" >&2; exit 2;; esac
+case "$corner" in typ|slow) ;; *) echo "chip_synth.sh: --corner is typ or slow, not $corner" >&2; exit 2;; esac
+[ $corner = typ ] || [ -n "$clock" ] || { echo "chip_synth.sh: --corner slow needs --clock-ps" >&2; exit 2; }
 case "$from" in synth|repair|sta) ;; place) place=1;; *) echo "chip_synth.sh: --from is synth, repair, sta or place, not $from" >&2; exit 2;; esac
 # The front end is pinned apart from the simulators' suite: every chip figure (docs/chip-figures.md, the ledger's reach,
 # chip_check's before / after) is baselined on this yosys. ~/toolchains/tc-chip is that suite where there is one (atium,
@@ -110,6 +115,7 @@ tc=$HOME/toolchains/tc-chip/oss-cad-suite/bin
 [ -x "$tc/yosys" ] || tc=$HOME/openav1/toolchain/oss-cad-suite/bin
 L=$HOME/chiplib/orfs/flow/platforms
 S=$HOME/pdk/sky130A/libs.ref/sky130_fd_sc_hd
+K=$HOME/chiplib/corner-kits      # IHP-Open-PDK and OpenROAD-flow-scripts' gf180, commits in K/COMMITS
 # per library: liberty files, LEF (OpenROAD wants them to link), the NAND2 the gate count is in, cells not to use
 # (OpenROAD-flow-scripts' platform config.mk DONT_USE_CELLS; sky130's list shortened by wildcards), ABC's input
 # driver and output load (config.mk ABC_DRIVER_CELL / ABC_LOAD_IN_FF), the macro model (fakeram clock-to-out /
@@ -117,29 +123,45 @@ S=$HOME/pdk/sky130A/libs.ref/sky130_fd_sc_hd
 case "$lib" in
   nangate45)
     libs="$L/nangate45/lib/NangateOpenCellLibrary_typical.lib"
+    # the release's slow file with the typical one's TAPCELL_X1 (tools/chip_corner_libs.py)
+    [ $corner = typ ] || libs="$HOME/chiplib/nangate45-corners/cells/NangateOpenCellLibrary_slow.lib"
     techlef=$L/nangate45/lef/NangateOpenCellLibrary.tech.lef; sclef=$L/nangate45/lef/NangateOpenCellLibrary.macro.mod.lef; layer=metal1
     nand=NAND2_X1; dontuse="TAPCELL_X1 FILLCELL_X1 AOI211_X1 OAI211_X1"; driver=BUF_X1; load=3.898
     c2q=0.305; setup=0.050; wlm=5K_hvratio_1_1; clkslew=0.05
     : "${clock:=1000}";;
   asap7)
-    libs=; for g in AO OA INVBUF SIMPLE; do libs="$libs $(ls $L/asap7/lib/NLDM/asap7sc7p5t_${g}_RVT_TT_nldm_*.lib.gz)"; done
-    libs="$libs $L/asap7/lib/NLDM/asap7sc7p5t_SEQ_RVT_TT_nldm_220123.lib"
+    pvt=TT; [ $corner = typ ] || pvt=SS
+    libs=; for g in AO OA INVBUF SIMPLE; do libs="$libs $(ls $L/asap7/lib/NLDM/asap7sc7p5t_${g}_RVT_${pvt}_nldm_*.lib.gz)"; done
+    libs="$libs $L/asap7/lib/NLDM/asap7sc7p5t_SEQ_RVT_${pvt}_nldm_220123.lib"
     techlef=$L/asap7/lef/asap7_tech_1x_201209.lef; sclef=$L/asap7/lef/asap7sc7p5t_28_R_1x_220121a.lef; layer=M1
     nand=NAND2x1_ASAP7_75t_R; dontuse="*x1p*_ASAP7* *xp*_ASAP7* SDF* ICG*"; driver=BUFx2_ASAP7_75t_R; load=3.898
     c2q=0.218; setup=0.050; wlm=; clkslew=0.02
     : "${clock:=400}";;
   sky130)
-    libs="$S/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"
+    libs="$S/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"; [ $corner = typ ] || libs="$S/lib/sky130_fd_sc_hd__ss_100C_1v60.lib"
     techlef=$S/techlef/sky130_fd_sc_hd__nom.tlef; sclef=$S/lef/sky130_fd_sc_hd.lef; layer=met1
     nand=sky130_fd_sc_hd__nand2_1; dontuse="sky130_fd_sc_hd__probe_p_8 sky130_fd_sc_hd__probec_p_8 sky130_fd_sc_hd__lpflow_*"
     driver=sky130_fd_sc_hd__buf_1; load=17.65
     c2q=0.53; setup=0.103; wlm=; clkslew=0.15
     : "${clock:=4000}";;
-  *) echo "chip_synth.sh: --lib is nangate45, asap7 or sky130, not $lib" >&2; exit 2;;
+  ihp)
+    libs="$K/ihp/sg13g2_stdcell_typ_1p20V_25C.lib"; [ $corner = typ ] || libs="$K/ihp/sg13g2_stdcell_slow_1p08V_125C.lib"
+    techlef=$K/ihp/sg13g2_tech.lef; sclef=$K/ihp/sg13g2_stdcell.lef; layer=Metal1
+    nand=sg13g2_nand2_1; dontuse="sg13g2_lgcp_1 sg13g2_sighold sg13g2_slgcp_1 sg13g2_dfrbp_2"; driver=sg13g2_buf_4; load=6.0
+    c2q=0.85; setup=0.14; wlm=; clkslew=0.14      # the memory: nangate45's times the FO4 delays' ratio, no macro's own
+    : "${clock:=2800}";;
+  gf180)
+    v=tt_025C_5v00; [ $corner = typ ] || v=ss_125C_4v50
+    g=gf180mcu_fd_sc_mcu9t5v0; libs="$K/gf180/${g}__$v.lib.gz"
+    techlef=$K/gf180/gf180mcu_5LM_1TM_9K_9t_tech.lef; sclef=$K/gf180/gf180mcu_5LM_1TM_9K_9t_sc.lef; layer=Metal1
+    nand=${g}__nand2_1; dontuse="*_1 *__icgt*"; driver=${g}__buf_4; load=13.43
+    c2q=3.3; setup=0.54; wlm=; clkslew=0.54       # as ihp's
+    : "${clock:=10800}";;
+  *) echo "chip_synth.sh: --lib is nangate45, asap7, sky130, ihp or gf180, not $lib" >&2; exit 2;;
 esac
 for f in $libs $techlef $sclef; do [ -f "$f" ] || { echo "chip_synth.sh: no $f (see docs/chip-figures.md, 'Libraries')" >&2; exit 1; }; done
 sha=$(git -C "$root" rev-parse --short HEAD)$(git -C "$root" diff --quiet HEAD -- rtl || echo -dirty)
-: "${out:=$HOME/chip/$target-$lib-$sha$am$([ $gates = 1 ] || echo -nocg)}"
+: "${out:=$HOME/chip/$target-$lib$([ $corner = typ ] || echo -slow)-$sha$am$([ $gates = 1 ] || echo -nocg)}"
 # clock gates: none under 8 flip-flops (docs/chip-power.md: at a high duty a gate pays from about 7 on); at most 32 behind one:
 # CLKGATE_X1 may drive 60.7 fF, 32 clock pins are 30 fF and the other half is for their wire
 GATE_CELL=CLKGATE_X1; GATE_MIN=8; GATE_MAX=32
@@ -198,7 +220,7 @@ if [ "$from" = synth ]; then
   if [ ! -f "$fplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O1 -shared -o "$fplug.$$" "$root/synth/chip/chip_fsm.cc"; mv "$fplug.$$" "$fplug"; fi
   cplug=$HOME/chip/build/chip_canon-$(sha1sum "$root/synth/chip/chip_canon.cc" | cut -c1-8).so
   if [ ! -f "$cplug" ]; then g++ $("$tc/yosys-config" --cxxflags) -O2 -shared -o "$cplug.$$" "$root/synth/chip/chip_canon.cc"; mv "$cplug.$$" "$cplug"; fi
-  orders=none; [ "$lib" != nangate45 ] || orders=$root/synth/chip/orders.tsv
+  orders=none; [ "$lib$corner" != nangate45typ ] || orders=$root/synth/chip/orders.tsv
   kflags=; for k in $keepcodes; do kflags="$kflags -keep $k"; done
   [ "$target" != decoder ] || kflags="$kflags -all"
   lflags=; for f in $ulibs; do lflags="$lflags -liberty $f"; done
@@ -279,7 +301,7 @@ if [ "$from" = synth ]; then
     echo "tee -q -o $out/check.txt check"
   } > "$out/flow.ys"
   {
-    echo "target $target top $top commit $sha lib $lib clock_ps $clock min_bits $minbits async_macros ${am:-no} nand2 $nand wlm ${wlm:--}"
+    echo "target $target top $top commit $sha lib $lib corner $corner clock_ps $clock min_bits $minbits async_macros ${am:-no} nand2 $nand wlm ${wlm:--}"
     echo "params ${params[*]:-(defaults)}"
     echo "order ${order:-$orders}"
     echo "liberty $libs"
@@ -292,7 +314,7 @@ if [ "$from" = synth ]; then
     echo "macro_model clk_to_q_ns $c2q setup_ns $setup"
     echo "yosys $("$tc/yosys" -V)"
   } > "$out/config.txt"
-  echo "chip_synth $target ($top) on $lib at $clock ps -> $out"
+  echo "chip_synth $target ($top) on $lib $corner at $clock ps -> $out"
   # qm_rom loads rtl/qm_rom.hex by the path ../../rtl/ (a simulation build directory's): run where that resolves
   mkdir -p "$out/run/d"; ln -sfn "$root/rtl" "$out/rtl"
   python3 "$root/tools/chip_modules.py" "$out" --canon "$cplug" --store "$store" --jobs "$jobs" --yosys "$tc/yosys" --orders "${order:-$orders}"

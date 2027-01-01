@@ -1,19 +1,148 @@
 # The chip's clock at the slow and the fast corner
 
-Measured 2026-12-31 on batch 40's netlist (55fb240b) and on two finished layouts of older commits. Every other clock figure in this repository is Nangate45 at its typical corner.
+Measured 2026-12-31 and 2027-01-01 on batch 40's netlist (55fb240b) and on two finished layouts of older commits. Every other clock figure in this repository is Nangate45 at its typical corner. The question here is what is left of it where a chip is signed off: slow transistors, 10 % less supply, hot or cold.
 
-## Result
+## Is 330 MHz plausible?
 
-**At this library's slow corner the decoder needs 8.81 ns: 113 MHz, where it needs 2.43 ns (411 MHz) at the typical one. 330 MHz is missed by a factor of 2.9, by 82 of 108 blocks and 123,348 of 396,465 path ends.** The worst block is the same, CDEF's direction search.
+| process | answer | because | weakest assumption |
+|---|---|---|---|
+| 16/12 nm FinFET | **yes** | about 1.8 ns expected at the slow corner for our slowest finished block, 3.03 allowed | two steps of other people's designs: Ariane takes us to 22 nm, a Snitch cluster from there to 12 nm, and the two clusters are not the same one |
+| 22 nm FD-SOI (GF 22FDX) | **yes** | 2.2 to 2.3 ns expected (430 to 450 MHz); 2.7 to 2.8 ns if every allowance below is added | that our open-source flow loses nothing against the commercial one behind both Ariane figures; that version of Ariane and its memories differ between the two; the chip used fast, leaky transistors |
+| 28 nm (bulk HPC, or FD-SOI) | **probably, not shown** | cores of the same class are published at 870 to 960 MHz at the slow corner, as Ariane is in 22 nm | no design was found that is published in 28 nm at the slow corner and in Nangate45, so "the same class" stands in for a measurement |
+| 40/45 nm | **tight to no** | our slowest finished block has 4 % to spare at Nangate's typical corner, and the slow corner of a published 55 nm process costs 1.7 | that a real 40 nm process is no faster than Nangate45 at its typical corner. One paper states a typical FO4 of 10.9 ps for UMC 40 nm, half of Nangate45's; then it is "tight" |
+| 130 nm (sky130, IHP SG13G2), 180 nm (GF180) | **no** | `cdef_dir` alone needs 10.172 ns (IHP), 17.545 (sky130) and 34.026 (GF180) at the slow corner, without wires | none that matters: measured here, missed by a factor of more than 3 |
+| ASAP7 (predictive 7 nm) | yes, but no chip can be made in it | `cdef_dir` needs 2.183 ns at SS, without wires | its transistor model is a prediction |
 
-**That says more about the library than about the RTL.** Its slow corner makes an inverter 3.1 times slower than the typical one. In sky130, a process with real chips, a similar step (1.80 to 1.60 V) makes our symbol decoder 2.1 times slower at 100 C and 2.4 times at -40 C.
-What can be said for any process:
+**330 MHz does not need a change of plan for 22 nm or 16/12 nm.** For 28 nm the next step is a run of one block with a foundry's library, which needs an agreement with the foundry. At Nangate45's own slow corner the decoder does 113 MHz; that corner is 3.1 times slower than typical, where the published processes are at 1.3 to 1.7, so it is not used for the answer.
 
-- **The netlist holds 330 MHz as long as the slow corner is at most 1.25 times slower than the typical one** (3.03 / 2.433). Finished blocks have less: the tile engine 1.11, `itx2d` 1.04. Neither library stays below that. So "330 MHz at the typical corner" is not yet a clock to promise for every chip.
-- No block stands out. The slow corner makes every block that needs more than 0.5 ns 3.2 to 3.8 times slower, so one repaired path would not help: the whole decoder moves with the process.
+Where the numbers come from is in the sections below.
+
+## The design in units that carry over
+
+FO4 is the delay of an inverter that drives four of its kind. Here it is the library's smallest inverter in a chain, without wires, from the library's own tables (`tools/chip_fo4.py`): 21.98 ps in Nangate45 typical, 68.35 ps slow. A path keeps about the same number of FO4 in another process, as long as wires do not dominate.
+
+| block | typical, no wires | typical, wire model | slow, no wires | slow, wire model |
+|---|---:|---:|---:|---:|
+| `u_dec/u_fc/g_p[*].u_pl/u_cdef/g_dir.u_dir` | 103 | 111 | 120 | 129 |
+| `u_dec/u_ts/g_e[*].u_ts/u_msac` | 100 | 108 | 116 | 124 |
+| `u_dec/u_ts/g_e[*].u_ts/u_blk/u_mvs` | 100 | 107 | 117 | 126 |
+| `u_dec/u_mi` | 98 | 104 | 111 | 118 |
+| `u_dec/u_rc/u_itx` | 97 | 104 | 114 | 122 |
+| `u_dec/u_rc` | 97 | 104 | 109 | 116 |
+| `u_dec/u_ts/g_e[*].u_q` | 96 | 103 | 105 | 113 |
+| `u_dec/u_ts/g_e[*].u_ts/u_blk` | 95 | 102 | 114 | 122 |
+| `u_dec/u_rc/g_inter.u_mc` | 94 | 100 | 109 | 118 |
+| `u_dec/u_rc/g_ws.u_ws` | 92 | 99 | 107 | 115 |
+
+- **330 MHz allows 138 FO4 at Nangate45's typical corner and 44 at its slow one.** The slowest path has 111, the slowest finished block (`itx2d`) 133.
+- So the decoder runs at 330 MHz in a process whose FO4 is at most **about 23 ps at the slow corner** (3,030 ps / 133), if the path keeps its count there. In ASAP7 and IHP it does (measured below).
+- Measured in its own FO4 a path gets 15 to 20 % longer at Nangate's slow corner: gates with transistors in series suffer more there than the inverter does.
+
+| process | FO4 typical | FO4 slow | slow / typical | FO4 that 3.03 ns allows, slow |
+|---|---:|---:|---:|---:|
+| Nangate45, 0.95 V 125 C | 21.98 ps | 68.35 ps | 3.11 | 44 |
+| ASAP7, 0.63 V 100 C | 19.55 ps | 29.31 ps | 1.50 | 103 |
+| IHP SG13G2, 1.08 V 125 C | 61.39 ps | 96.68 ps | 1.57 | 31 |
+| sky130 hd, 1.60 V 100 C | 80.29 ps | 137.51 ps | 1.71 | 22 |
+| sky130 hd, 1.60 V -40 C | 80.29 ps | 142.66 ps | 1.78 | 21 |
+| GF180 9 tracks, 4.5 V 125 C | 237.66 ps | 415.18 ps | 1.75 | 7 |
+
+## What is published
+
+Every source in this section was opened and the sentence read there. No FO4 delay at a slow corner was found for 28, 22, 16 or 12 nm.
+
+**The same design in Nangate45 typical and in 22 nm slow** is the one comparison that carries the answer. It is Ariane (CVA6), an open 64-bit RISC-V core:
+
+- Nangate45, typical corner, commercial tools, routed: TILOS' [MacroPlacement](https://github.com/TILOS-AI-Institute/MacroPlacement/blob/main/Flows/NanGate45/ariane133/README.md) gives "Clock Period: 1.3ns" with a worst slack after routing of -0.090 to -0.165 ns. So it needs 1.39 to 1.47 ns. Its scripts load `NangateOpenCellLibrary_typical.lib`, the library we use, for the slow and for the fast view.
+- 22FDX, slow corner: "The design has been signed-off at 902 MHz at 0.72 V, 125 C, SSG", with a check for variation on the chip ("AOCV") and cells of 75.34 % low and 24.66 % super low threshold ([Zaruba and Benini](https://arxiv.org/pdf/1904.05442)). That is 1.11 ns.
+- **So 22FDX slow is 0.76 to 0.80 of Nangate45 typical.** Applied to us: the netlist with the wire model 2.433 ns becomes 1.84 to 1.94, the layout of `itx2d` 2.921 ns becomes 2.21 to 2.33 ns.
+- The same paper counts "a gate delay of 30" in its worst paths, 37 ps a gate. Our longest paths have up to 59 gates: 2.2 ns. (The count says nothing of each gate's size.)
+
+**How much slower the slow corner is:**
+
+| source | process | slow | typical | ratio |
+|---|---|---|---|---:|
+| [Snitch cluster](https://arxiv.org/pdf/2002.10143), signed off | GF 22FDX | 755 MHz, 0.72 V -40 C | 1.06 GHz, 0.8 V 25 C | 1.40 |
+| [Ara, "New Ara"](https://arxiv.org/pdf/2210.08882) | GF 22FDX | 920 MHz, 0.72 V 125 C | 1.34 GHz, 0.80 V 25 C | 1.46 |
+| [MemPool](https://arxiv.org/pdf/2012.02973) | GF 22FDX | 480 MHz, 0.72 V 125 C | 700 MHz, 0.80 V 25 C | 1.46 |
+| [Spatz cluster](https://arxiv.org/pdf/2309.10137) | GF 12LPP | 950 MHz, 0.72 V 125 C | 1.26 GHz, 0.80 V 25 C | 1.33 |
+| [TeraPool](https://arxiv.org/pdf/2508.06176) | GF 12 nm | 634 MHz, 125 C; the paper says 0.88 V | 875 MHz, 0.8 V 25 C | 1.38 |
+| [SiFive E31, product sheet](https://3020607.fs1.hubspotusercontent-na2.net/hubfs/3020607/SiFive-RISCVCoreIP.pdf?t=1512606290763) | TSMC 28 nm HPC | "Worst: 900 MHz" | "Typical: 1.45 GHz" | 1.61 |
+| SiFive E31, same sheet | UMC 55 nm LP | 320 MHz | 540 MHz | 1.69 |
+| [SiFive U54, brochure](https://sifive-china.oss-cn-zhangjiakou.aliyuncs.com/%E5%85%AC%E5%8F%B8%E5%AE%A3%E4%BC%A0%E5%86%8C/company%20brochure%202019%20v2.pdf) | 28 nm HPC | "Worst: 960MHz" | "Typical: 1.5GHz" | 1.56 |
+
+- SiFive names its worst corner for other cores of that brochure: `ssg_0p81v_m40c_cworst`, 0.81 V and -40 C.
+- **28 nm FD-SOI:** the [CVA6 manual](https://docs.openhwgroup.org/_/downloads/cva6-user-manual/en/cv32a6_v0.1.0/pdf/) asks that the core "should run at more than 900 MHz ... on 28FDSOI technology in the worst case frequency corner with the fastest threshold voltage". That is a requirement, not a result.
+- **From 22 to 12 nm:** 755 to 950 MHz for clusters of the same family, a factor of 0.79. With it the 2.21 to 2.33 ns of `itx2d` become 1.76 to 1.85 ns.
+- **Hot or cold?** In 28 nm both are checked. A [thesis on a TSMC 28HPC+ chip](https://tesidottorato.depositolegale.it/bitstream/20.500.14242/379368/1/Tesi_Dottorato_Malanchini_Mirco.pdf) says "the limiting case occurs at the slowest operating corner (SS, -40 C, 0.81 V)". In the same place it has its setup figure at 125 C.
+
+**FO4 at the typical corner**, for orientation: [Stillmaker and Baas](http://vcl.ece.ucdavis.edu/pubs/2017.02.VLSIintegration.TechScale/VLSI-Scaling-Stillmaker.pdf) simulate 10.9 ps at 45 nm, 9.8 at 32, 9.66 at 20 and 6.12 at 16, with predictive models, nominal supply, and neither variation nor temperature. [COMPOSE](https://arxiv.org/pdf/2606.21454) states 10.9 ps for UMC 40 nm and 3.24 ps for TSMC 12 nm.
+Those two are, to the digit, the first paper's values for 45 and 10 nm, so they may not be a second measurement. By all of them Nangate45's 21.98 ps is slow for its size.
+
+## Measured: three blocks sized for the slow corner
+
+`msac`, `mv_stack` and `cdef_dir`, synthesised and repaired twice in each library, once with the typical and once with the slow file (`bin/chip_synth.sh --corner slow`), without wires, register to register. The clock aimed at is 45.5 FO4 of the library and corner, out of reach in all of them, so that the tools try equally hard. `msac` and `mv_stack` were run with four orders of the cells each and the best is given, `cdef_dir` with one.
+
+| library | block | sized and timed typical, ns | the same netlist at the slow corner | sized for the slow corner, ns | slow / typical | gained by sizing for slow |
+|---|---|---:|---:|---:|---:|---:|
+| Nangate45 | `msac` | 1.512 (69 FO4) | 5.487 | 5.428 (79 FO4) | **3.59** | +1.1 % |
+| Nangate45 | `mv_stack` | 1.509 (69 FO4) | 5.560 | 5.588 (82 FO4) | **3.70** | -0.5 % |
+| Nangate45 | `cdef_dir` | 2.172 (99 FO4) | 8.030 | 7.739 (113 FO4) | **3.56** | +3.6 % |
+| ASAP7 | `msac` | 1.055 (54 FO4) | 1.599 | 1.584 (54 FO4) | **1.50** | +0.9 % |
+| ASAP7 | `mv_stack` | 1.073 (55 FO4) | 1.621 | 1.556 (53 FO4) | **1.45** | +4.0 % |
+| ASAP7 | `cdef_dir` | 1.442 (74 FO4) | 2.182 | 2.183 (74 FO4) | **1.51** | 0.0 % |
+| sky130 hd | `msac` | 6.444 (80 FO4) | 12.809 | 12.703 (92 FO4) | **1.97** | +0.8 % |
+| sky130 hd | `mv_stack` | 7.479 (93 FO4) | 15.147 | 15.228 (111 FO4) | **2.04** | -0.5 % |
+| sky130 hd | `cdef_dir` | 8.923 (111 FO4) | 17.928 | 17.545 (128 FO4) | **1.97** | +2.1 % |
+| IHP SG13G2 | `msac` | 4.564 (74 FO4) | 7.156 | 7.129 (74 FO4) | **1.56** | +0.4 % |
+| IHP SG13G2 | `mv_stack` | 4.631 (75 FO4) | 7.319 | 7.346 (76 FO4) | **1.59** | -0.4 % |
+| IHP SG13G2 | `cdef_dir` | 6.509 (106 FO4) | 10.148 | 10.172 (105 FO4) | **1.56** | -0.2 % |
+| GF180 | `msac` | 12.973 (55 FO4) | 23.909 | 24.124 (58 FO4) | **1.86** | -0.9 % |
+| GF180 | `mv_stack` | 12.332 (52 FO4) | 22.884 | 23.306 (56 FO4) | **1.89** | -1.8 % |
+| GF180 | `cdef_dir` | 18.331 (77 FO4) | 33.832 | 34.026 (82 FO4) | **1.86** | -0.6 % |
+
+- **Sizing for the slow corner gives back next to nothing: -2 to +4 %**, and four orders of the same cells differ by 1 to 8 % among themselves. On Nangate45 it is +1.1, -0.5 and +3.6 %. So timing the typical netlist at the slow corner is a fair measurement, and a second synthesis is no way out.
+- **Slow / typical is 1.45 to 2.04 in the four other kits**, and 3.6 to 3.7 in Nangate45. That confirms its slow corner as the odd one. 1.45 to 1.6 (ASAP7, IHP) agrees with the published 1.3 to 1.7.
+- **FO4 carries over only roughly.** `msac` needs 54 to 80 FO4 by library, `cdef_dir` 74 to 111. `mv_stack` 52 to 93. Nangate45 is in the middle each time (69, 99, 69), and the others are up to 25 % below and 35 % above it. The FO4 limit above is a guide of that quality.
+- At the slow corner `cdef_dir` needs 17.545 ns in sky130, 10.172 in IHP and 34.026 in GF180, where 3.03 are allowed; in ASAP7 2.183, without wires.
+- The libraries: [IHP-Open-PDK](https://github.com/IHP-GmbH/IHP-Open-PDK) e73adb40 (Apache 2.0), GF180 9 tracks and ASAP7 from [OpenROAD-flow-scripts](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts) (GF180 at 81d3e8f3; that folder has no licence file of its own, the kit's own repository is Apache 2.0), sky130A from the installed kit. None of the three blocks has a memory in it.
+
+## What signoff takes on top
+
+| allowance | size | source |
+|---|---:|---|
+| clock uncertainty | 5 % of the period after routing, 10 % at placement, 15 % in synthesis | [NOLO](https://vlsicad.ucsd.edu/Publications/Conferences/307/c307.pdf), table II, 28 nm FD-SOI |
+| variation on the chip | 7 % on every delay | "28nm Timing Signoff Guidelines", read only as the [summary on its page](https://www.scribd.com/document/712319405/28nm-Timing-Signoff-Guidelines); author not stated |
+| ageing | 10 % in ten years, as a flat figure | [KU Leuven](https://lirias.kuleuven.be/retrieve/f664c311-7f0a-4ddc-9332-1f47e6f6e2eb), the design it compares with |
+| supply drop | the slow corner has 10 % less supply already; 39 mV at worst on the 28 nm chip of the thesis above, 4 % of 0.9 V | that thesis; its effect on delay is not given |
+
+**Range: 5 % to about 22 %.** The upper end adds uncertainty, variation and ageing. Ariane's 902 MHz has its check for variation inside, so adding all of it to the 22 nm estimate counts that part twice: 2.33 x 1.22 = 2.8 ns, still under 3.03.
+
+## If more margin is needed: how many paths
+
+Margin here is 3.03 ns over what a path needs at Nangate45's typical corner, with the wire model. The netlist has 1.25. 396,465 path ends:
+
+| FO4 | 0-10 | 10-20 | 20-30 | 30-40 | 40-50 | 50-60 | 60-70 | 70-80 | 80-90 | 90-100 | 100-110 | over 110 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ends | 76,341 | 65,115 | 83,917 | 46,395 | 38,854 | 30,177 | 27,291 | 15,301 | 10,170 | 2,612 | 288 | 4 |
+
+| margin | longest path allowed | ends to shorten | blocks | most of them in |
+|---:|---:|---:|---:|---|
+| 1.25 | 110 FO4 | 3 | 1 | `cdef_dir` |
+| 1.4 | 98 | 423 (0.1 %) | 12 | `cdef_dir`, `u_mvs`, `u_blk`, `msac` |
+| **1.5** | 92 | **2,052 (0.5 %)** | 20 | `u_sra`, `u_blk`, `u_ip`, `cdef_dir`, `u_mvs` |
+| **2.0** | 69 | **30,471 (7.7 %)** | 53 | `u_ip`, `u_mvs`, `u_rc`, `u_blk` |
+| **2.5** | 55 | **67,368 (17 %)** | 65 | `u_rc`, `u_blk`, `u_ip`, `u_mvs` |
+
+- An end is a data input of a register or a pin of a memory; the four tile engines count four times, and a bus of 64 bits is 64 ends. So 1.5 is work on single paths in 20 blocks. 2.0 is a further pipeline stage in half of the decoder's blocks.
+- **Needed for 22FDX:** 0.80 (process) x 1.24 (the most that the wire model was short on a finished block) x 1.05 to 1.22 (allowances) = 1.04 to 1.21. The netlist has 1.25, so nothing has to be cut by this estimate. About 3 % is left if every allowance is taken.
+
+## Hold, and Nangate45 in short
+
+- At Nangate45's slow corner the decoder needs 8.81 ns, 113 MHz, where it needs 2.43 ns (411 MHz) at the typical one: 82 of 108 blocks and 123,348 of 396,465 path ends miss 330 MHz.
 - **Hold:** both layouts meet it at the library's fast corner, the tile engine with 0.001 ns. At the slow corner the engine has one early end, -0.009 ns. At the colder fast corner the engine has 8 early ends, the worst -0.048 ns. Hold needs more margin than the layouts were given.
 
-## The libraries
+## Nangate45 at its corners: the libraries
 
 | name here | file of the release | supply | temperature | inverter driving four | times typical |
 |---|---|---:|---:|---:|---:|
@@ -126,36 +255,19 @@ Final netlist, its own clock tree and its extracted wires (one corner of wires, 
 - **At the pins** of the tile engine, slow corner: setup -5.265 ns with the neighbours' times as they are (1.0 ns, reset 0.4 ns), -6.622 ns when they grow by 3.11 as well.
 - The wires' resistance grows with temperature. With 1.39 times the resistance (copper, 100 C more, 0.39 % a degree: a textbook value, not this process's) the engine's setup goes from -6.726 to -6.738 ns. So the wires do not matter here.
 
-## The same step in another process
-
-`msac`, our symbol decoder, before layout, without wires, with libraries that come with their corners. Both netlists were mapped and repaired for the typical corner. They are two versions of the block, so compare only the ratios.
-
-| process | corner | needed ns | times typical |
-|---|---|---:|---:|
-| sky130 hd | typical, 25 C, 1.80 V | 6.419 | 1 |
-| | slow, 100 C, 1.60 V | 13.365 | **2.08** |
-| | slow, -40 C, 1.60 V | 15.223 | 2.37 |
-| | slow, -40 C, 1.40 V | 28.768 | 4.48 |
-| | fast, -40 C, 1.95 V | 4.036 | 0.63 |
-| Nangate45 | typical | 1.533 | 1 |
-| | slow | 5.614 | **3.66** |
-| | slow, cold | 1.380 | 0.90 |
-| | fast | 0.900 | 0.59 |
-
-With sky130's 2.08 to 2.37 in place of Nangate's 3.6 the decoder would need 5.1 to 5.8 ns, 198 to 173 MHz. At sky130's 1.40 V it would be slower still. That is a ratio of one process put on another; take it as an orientation, not as a result.
-
 ## Assumed
 
 - **The memories.** Their Liberty models are ours, with one set of times and no corner. Access time, setup time, hold time (the layouts' model has one) and output edge were multiplied by the inverter's ratio in the table above: a memory is assumed to follow supply, temperature and process as logic does.
   It does not decide the result: the worst paths have no memory in them. With scaling the slowest path into a memory needs 7.75 ns, without it 7.64 (`u_q`).
 - **Hold at the memories' inputs.** The decoder's model has none. The layouts' model has 0.05 ns, a guess of ours, and it was scaled with the rest. Unscaled, 15 inputs of memories in `u_ctx` are early as well at the cold fast corner, by 0.011 ns at most.
 - **The wire model is that of the library**, the same in all five files. At the typical corner it is already too fast by up to 24 % on finished blocks ([chip-layout-itx.md](chip-layout-itx.md)).
-- **Left out, as in all our figures:** variation across the chip, clock uncertainty, a drop of the supply inside the chip. Signing off takes these as well, and they all cost clock.
+- **Left out, as in all our figures:** variation across the chip, clock uncertainty, a drop of the supply inside the chip. They cost clock as well; their usual size is in "What signoff takes on top".
 
 ## Not known
 
-- **What the flow would reach if it aimed at the slow corner.** The netlist and both layouts were sized for the typical one. A netlist mapped and repaired with the slow library would be faster there and larger. Not tried.
-- The ratio of the process a chip would be made in. That figure is needed first: it decides whether 330 MHz stays the plan.
+- **The ratio of the process a chip would be made in.** Everything on 28 nm and below here comes from other people's designs.
+- A layout sized for the slow corner. The gain in synthesis is small (above); after layout it was not tried.
+- What our open-source flow loses against the commercial tools behind the published clocks.
 - Slow and fast corners of the wires: the extraction rules we have are for one.
 
 ## Again
@@ -165,4 +277,5 @@ python3 tools/chip_corner_libs.py <out> <typical .lib> <run>/macros.lib slow=<re
 ```
 
 writes the libraries of each corner and the scaled memories, and prints the ratios. Then OpenSTA, from the container of `bin/dock.sh`: `synth/chip/sta.tcl` for a netlist (its environment is set in `bin/chip_synth.sh`), `synth/chip/sta_layout.tcl` for a layout (its own first lines).
+For a block sized at the slow corner: `bin/chip_synth.sh msac --lib ihp --corner slow --clock-ps 4399 --no-clock-gates`. The kits are in `~/chiplib/corner-kits`.
 The runs of this page are on the build machine in `~/runs/corners`, the calls in `~/runs/corners/scripts`, the libraries in `~/chiplib/nangate45-corners`.

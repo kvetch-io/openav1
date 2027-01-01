@@ -133,15 +133,15 @@ void top(Flat &F,const unordered_map<string,Mod> &M,const string &t){
     for(auto &[n,d]:m->second.ports){ auto z=m->second.net.at(n); for(int i=z[1];i<=z[2];i++){ long g=z[0]+i-z[1]; string s=n+"["+to_string(i)+"]"; if(d=='i'){ F.in.push_back({s,g}); F.tin[g]=s; if(F.src[g]!=OPEN) F.two.push_back(s); } else F.out.push_back({s,g}); } }
 }
 // what a cell is, from the liberty file: a buffer, a tie cell, or its pins and functions; for one with a state, or a macro, its name without the size
-struct Kind { char k=0; string s; int in=0; };          // b buffer, 0 and 1 tie cells, g combinational, c clock gate, s with a state or no function
+struct Kind { char k=0; string s; int in=0; };          // b buffer, 0 and 1 tie cells, t a tie cell with an output for each (sky130's conb), g combinational, c clock gate, s with a state or no function
 string unsized(const string &t){
     size_t k=t.rfind("_X"); auto num=[&](size_t a,size_t b){ return a<b&&t.find_first_not_of("0123456789p",a)>=b; };
     if(k!=string::npos&&num(k+2,t.size())) return t.substr(0,k); size_t z=t.find("_ASAP7"); if(z!=string::npos&&(k=t.rfind('x',z))!=string::npos&&num(k+1,z)) return t.substr(0,k)+t.substr(z);
-    if(!t.compare(0,8,"sky130_f")&&(k=t.rfind('_'))!=string::npos&&num(k+1,t.size())) return t.substr(0,k); return t; }
+    if((!t.compare(0,8,"sky130_f")||!t.compare(0,7,"sg13g2_")||!t.compare(0,9,"gf180mcu_"))&&(k=t.rfind('_'))!=string::npos&&num(k+1,t.size())) return t.substr(0,k); return t; }
 vector<Kind> KD; const Kind &kind(int t){
     if((int)KD.size()<(int)S.size()) KD.resize(S.size()+1000); Kind &k=KD[t]; if(k.k) return k; const string &n=S[t]; auto d=L.dir.find(n); if(d==L.dir.end()) die("no cell "+n+" in the liberty files");
     int in=0,out=0; string a,f; bool all=true; for(auto &[p,c]:d->second) if(c=='o'){ out++; auto z=L.fn[n].find(p); if(z==L.fn[n].end()||z->second.empty()) all=false; else f=z->second; k.s+=p+"="+(z==L.fn[n].end()?"":z->second)+";"; } else { in++; a=p; k.s+=p+","; }
-    if(L.icg.count(n)){ k.k='c'; k.s=unsized(n); } else if(!all||L.seq.count(n)||!out){ k.k='s'; k.s=unsized(n); } else { string g; for(char c:f) if(!isspace((unsigned char)c)&&c!='('&&c!=')') g+=c; k.k=in==0&&out==1&&g=="0"?'0':in==0&&out==1&&g=="1"?'1':in==1&&out==1&&g==a?'b':'g'; if(k.k=='b') k.in=sid(a); }
+    if(L.icg.count(n)){ k.k='c'; k.s=unsized(n); } else if(!all||L.seq.count(n)||!out){ k.k='s'; k.s=unsized(n); } else { string g; for(char c:f) if(!isspace((unsigned char)c)&&c!='('&&c!=')') g+=c; k.k=in==0&&out==1&&g=="0"?'0':in==0&&out==1&&g=="1"?'1':in==1&&out==1&&g==a?'b':'g'; if(!in&&out>1){ bool tie=true; for(auto &[p,c]:d->second) if(c=='o'&&L.fn[n][p]!="0"&&L.fn[n][p]!="1") tie=false; if(tie) k.k='t'; } if(k.k=='b') k.in=sid(a); }
     return KD[t]; }
 // what drives bit v (of a cell in F with base b): one number for "the same thing" in both netlists
 struct Src { char k; int leaf; int pin; int bit; long g; };     // k: c cell, i input of the top, 0, 1, x, - nothing
@@ -153,7 +153,7 @@ Src follow(const Flat &F,long g){
         if(s>=0){ g=s; continue; }
         auto &o=F.outs[-10-s]; auto &l=F.leaf[o.leaf]; auto &t=kind(l.c->type);
         if(t.k=='b'){ const Pin *a=0; for(auto &p:l.c->p) if(p.name==t.in) a=&p; if(!a||a->b.empty()) return {'-',0,0,0,g}; g=a->b[0]<0?a->b[0]:l.base+a->b[0]; continue; }
-        if(t.k=='0'||t.k=='1') return {t.k,0,0,0,g};
+        if(t.k=='0'||t.k=='1') return {t.k,0,0,0,g}; if(t.k=='t') return {L.fn[S[l.c->type]][S[o.pin]][0],0,0,0,g};
         return {'c',o.leaf,o.pin,o.bit,g};
     }
     return {'-',0,0,0,g};         // a ring of buffers: nothing drives it
@@ -197,7 +197,7 @@ int main(int n,char **v){
     auto bad=[&](int m,const string &k,const string &e){ if(why[m][k]++<4) ex[m].push_back(k+": "+e); };
     Copies copies(A,B); vector<pair<int,int>> todo;
     // the netlist before may have the cell of a copy twice (several clock gates with one enable): same kind, same drivers, so either is right
-    auto equal=[&](const Src &a,const Src &c){ if(same(A,a,B,c)) return true; if(a.k!='c'||c.k!='c'||a.pin!=c.pin||a.bit!=c.bit||!COPY.count(c.leaf)) return false; string s=copies.key(A,A.leaf[a.leaf],false); return !s.empty()&&s==copies.key(A,A.leaf[COPY[c.leaf]],false); }; auto trivial=[&](int t){ return strchr("b01",kind(t).k)!=0; };
+    auto equal=[&](const Src &a,const Src &c){ if(same(A,a,B,c)) return true; if(a.k!='c'||c.k!='c'||a.pin!=c.pin||a.bit!=c.bit||!COPY.count(c.leaf)) return false; string s=copies.key(A,A.leaf[a.leaf],false); return !s.empty()&&s==copies.key(A,A.leaf[COPY[c.leaf]],false); }; auto trivial=[&](int t){ return strchr("b01t",kind(t).k)!=0; };
     for(size_t i=0;i<B.leaf.size();i++){ auto &r=B.leaf[i]; if(A.at.count(r.path)||trivial(r.c->type)) continue; bool o=false; for(auto &p:r.c->p) o|=dirof(r.c->type,p.name)=='o'; if(!o&&!L.fn.count(S[r.c->type])){ fill++; continue; }        // fill, tap and antenna cells drive nothing
         bool u=false; for(auto &p:r.c->p) u|=!p.b.empty()&&dirof(r.c->type,p.name)=='o'; int a=u?copies.of(i):-1; if(a>=0) todo.push_back({a,(int)i}); else more++; }          // no difference by itself (the clock tree loads a branch with inverters): whatever reads it has another driver than before, and that is one
     for(size_t i=0;i<A.leaf.size();i++){ auto &l=A.leaf[i]; if(trivial(l.c->type)) continue; cells[l.mod]++; auto f=B.at.find(l.path); if(f==B.at.end()) bad(l.mod,"a cell that is gone",l.path+" "+S[l.c->type]); else todo.push_back({(int)i,f->second}); }
