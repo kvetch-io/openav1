@@ -1,5 +1,7 @@
 # The same RTL gives the same gates (K60-309)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 **The point.** Until 2026-12-31 one Yosys process synthesised the whole decoder, and what it made of a module hung on the names it had met before. So a module nobody had touched came out with other
 gates when something else changed: `cdef_dir` has the same RTL in df569ef and eb990c1c, was the slowest block both times, and the clock without wires went from 451 to 430 MHz. Now:
 
@@ -127,16 +129,41 @@ Run `chip_text_check_test.py` and `chip_repeat_check.py` (about 4 min each) afte
 | empty (batch 40, 6 jobs, other work on the machine) | 707 s | 2,960 s | 14.2 GB |
 | the old flow's one process | 2,505 s | | 14.6 GB |
 
+## Judging a change: `tools/chip_check.py`
+
+Which of two versions of a block is faster cannot be read from one netlist a side. Since K60-310 the check makes orders 0 to 7 of both sides and judges the **mean** of the eight needed times; more than 4 % is SLOWER.
+It shows the best of the eight too, since that is about what the decoder gets.
+
+How often a verdict is wrong, from the 976 draws (58 modules above 1 ns; two sets of orders drawn from a module's eight, the second made slower by the given amount):
+
+| judged on | the same RTL called slower | +6 % seen | +8 % seen | +10 % seen |
+|---|---:|---:|---:|---:|
+| the worse of two (until K60-310) | 10.8 % | 77.4 % | 88.4 % | 95.0 % |
+| the best of eight | 3.8 % | 91.4 % | 96.2 % | 98.2 % |
+| the median of eight | 2.8 % | 87.1 % | 96.7 % | 99.3 % |
+| **the mean of eight** | **1.0 %** | **92.2 %** | **98.8 %** | **99.7 %** |
+
+The best of eight is worse than the mean because it hangs on one lucky draw: `itx_unr` has 1.704 ns in order 0 and nothing below 1.98 in the fifteen others that were tried. A loss of 4 % is a coin toss (49.8 %).
+
+Tried on (2026-12-31, needed ns, mean and range of the eight orders):
+
+| change | before | after | verdict | right? |
+|---|---|---|---|---|
+| `mc_filt`, batch 39 to 40 (93522363, 55fb240b) | 2.113 (2.072 .. 2.143) | 2.123 (2.062 .. 2.258) | SAME | yes; two orders said SLOWER |
+| `cdef_dir`, RTL unchanged (df569ef, 93522363) | 2.400 (2.273 .. 2.507) | the same eight figures | SAME | yes |
+| `msac` with five gates more in its longest path, put there on purpose | 1.719 (1.663 .. 1.752) | 1.885 (1.837 .. 1.912) | SLOWER, 9.7 % | yes |
+| the same with three gates | 1.719 | 1.785 (1.744 .. 1.860) | SAME, 3.8 % | a loss, but under the limit |
+| `warp_setup`, cf19e1f back to e33f6ac, whose loss K60-221 found in the decoder | 2.081 (1.980 .. 2.168) | 2.553 (2.388 .. 2.664) | SLOWER, 22.7 % | yes |
+
 ## What it does not do
 
 - **Repeatable is not better by itself.** A change inside a module still redraws that module, by the spread above. Its order has to be chosen again (`chip_draws.py missing`), else it runs with order 0.
 - **The choice looks at one module at a time.** A path through two modules is seen in two halves. The slowest such path is named above.
 - **Repair still sees the whole decoder.** OpenROAD's `repair_design` runs on the merged netlist. Its buffers in a module may differ when something else changes; that was not measured.
-- **`tools/chip_check.py` compares two orders a side** and takes the worse. A changed block gets other draws on each side, so its verdict can be the draw: for batch 40's `mc_filt` it says 2.143 -> 2.258 ns, slower,
-  while the best of eight is 2.072 -> 2.062. Draw the orders before believing a difference of some per cent.
 - The figures from before (`docs/checkpoints/chip.csv`, up to eb990c1c) come from the old flow. `tools/chip_check.py`'s records from before are not compared with new ones (`+f3`).
-- `orders.tsv` is for Nangate45. The other two libraries get order 0.
-- The store only grows (6 GB after 1,000 units). A folder in it can be deleted at any time; it is made again.
+- `orders.tsv` is for Nangate45 at its typical corner. The other libraries, and every library with `--corner slow`, get order 0 unless `--order` names another.
+- **The store has a limit of 40 GB** (`LIMIT` in `tools/chip_modules.py`; 8.5 GB held 1,140 units). Every run ends by removing the units that were not used for longest, never one used in the last day.
+  A folder in it can be deleted at any time; it is made again.
 
 ## To choose
 

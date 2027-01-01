@@ -1,5 +1,7 @@
 # The tile engine's idle clocks (K60-41, K60-231)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 > The clock needs in this note (MHz at k pictures of head start) predate the corrected rule of 2026-12-28 (K60-286) and are too low; clocks a frame are not affected.
 
 Two rounds. K60-41 is the first part; the second round, on the same clip, is under "Round two" at the end.

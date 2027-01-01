@@ -1,5 +1,7 @@
 # Where the decoder's 6 M gates go, and which are not needed (K60-292)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 _Study of 2026-12-29 on batch-37 (605d263), the list, and what has been built from it. 1 to 7 are built. 8, 9 and 10 are not and will
 not be for this chip: they cost clocks in the frames that have none to give, and size work ends with batch 38. Their figures stay in the table below._
 

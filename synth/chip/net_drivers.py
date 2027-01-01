@@ -17,7 +17,8 @@ import sys
 
 NAME = re.compile(r"\\(\S+) ?(?:\[(\d+)(?::(\d+))?\])?|(\d+)'([bh])([0-9a-fA-FxzXZ]+)|([A-Za-z_][\w$]*)(?:\s*\[(\d+)(?::(\d+))?\])?")
 # the tie cells of the libraries: (cell, output) for 0, for 1
-TIES = [(('LOGIC0_X1', 'Z'), ('LOGIC1_X1', 'Z')), (('TIELOx1_ASAP7_75t_R', 'L'), ('TIEHIx1_ASAP7_75t_R', 'H')), (('sky130_fd_sc_hd__conb_1', 'LO'), ('sky130_fd_sc_hd__conb_1', 'HI'))]
+TIES = [(('LOGIC0_X1', 'Z'), ('LOGIC1_X1', 'Z')), (('TIELOx1_ASAP7_75t_R', 'L'), ('TIEHIx1_ASAP7_75t_R', 'H')), (('sky130_fd_sc_hd__conb_1', 'LO'), ('sky130_fd_sc_hd__conb_1', 'HI')),
+        (('sg13g2_tielo', 'L_LO'), ('sg13g2_tiehi', 'L_HI')), (('gf180mcu_fd_sc_mcu9t5v0__tiel', 'ZN'), ('gf180mcu_fd_sc_mcu9t5v0__tieh', 'Z'))]
 CONST = re.compile(r'(?:^|/)(one|zero)_$')
 
 

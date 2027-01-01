@@ -6,7 +6,7 @@
 >
 > | pictures of head start, k | 0 | 1 | 2 | 3 | 4 | 8 |
 > |---|---:|---:|---:|---:|---:|---:|
-> | **batch 39 (eb990c1c), worst of the 154, whole frames (loads and last writes counted; the rows below end at the last tile)** | 673 | 448 | 336 | - | **224** | 165 |
+> | **batches 39 and 40 (eb990c1c, 55fb240b: the same figures), worst of the 154, whole frames (loads and last writes counted; the rows below end at the last tile)** | 673 | 448 | 336 | - | **224** | 165 |
 > | streams of the 154 late at 330 MHz, batch 39, whole frames | 63 | 14 | 1 | - | 0 | 0 |
 > | batch 39, worst of all 165, whole frames | 701 | 468 | 351 | - | 234 | 165 |
 > | streams of the 165 late at 330 MHz, batch 39, whole frames | 73 | 22 | 5 | - | 0 | 0 |
@@ -56,13 +56,14 @@
 > | BoxingPractice, SVT-AV1 preset 2, 10 bit | 26.5 | 1.89 | 4.91 | 219 | 146 | 103 |
 >
 > At 330 MHz the first two need three pictures of head start. **4K60 is not met with references of another size (K60-300):** two streams whose resolution changes nearly every picture
-> (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. **Batch 39 on the card (2026-12-31):** the same two streams take 4.12 and 5.01 M at worst, 2.3 M in the mean, and need 128 MHz at k = 4: met. **Not met with two references a block:** a frame of that kind takes 5.65 M in simulation, and a super-resolution clip at denominator 12 needs 428 MHz on the card (mean 6.85 M clocks, [scaled-prediction.md](scaled-prediction.md)).
+> (9 sizes, 5 and 10 Mbit/s) take 17.1 and 18.1 M clocks for a 3840x2160 picture, 7.6 M in the mean; the one at 60 pictures a second needs 434 MHz at k = 4. **Batch 39 on the card (2026-12-31):** the same two streams take 4.12 and 5.01 M at worst, 2.3 M in the mean, and need 128 MHz at k = 4: met. With two references a block it was not met there: a super-resolution clip at denominator 12 needed 428 MHz (mean 6.85 M clocks, worst 8.02 M).
+> **Batch 40 on the card (2026-12-31):** that clip needs 154 MHz (mean 2.41 M, worst 2.90 M), and the five clips with two references a block 181 MHz at most: met ([scaled-prediction.md](scaled-prediction.md)).
 >
 > The UVG clips, 176 encodes of 60 pictures, batch 37 (`~/ctc/uvg-u250-b37-df569ef`, all bit-exact): within 40 Mbit/s (168 encodes) 89 are late at 330 MHz
 > without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,
 > worst 276 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s). Frames above 5.5 M clocks: 24, batch 36 had 26.
 >
-> The same 176 on batch 39 (`~/ctc/uvg-u250-b39-eb990c1c`, all bit-exact), whole frames: within 40 Mbit/s 101 are late without a head start, 11 with one picture, one with two; the worst needs 224 MHz at k = 4
+> The same 176 on batches 39 and 40 (`~/ctc/uvg-u250-b39-eb990c1c` and `~/ctc/uvg-u250-b40-55fb240b`, all bit-exact, the same figures), whole frames: within 40 Mbit/s 101 are late without a head start, 11 with one picture, one with two; the worst needs 224 MHz at k = 4
 > (RiverBank-aom-ra-1t). Over all 176: 109, 13 and 2 late, worst 279 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s).
 >
 > **What these figures leave out (2026-12-30, K60-302): the loads before a frame and the time after its last tile.** The next frame can start only when the filters are done and
@@ -121,8 +122,8 @@
 > (FlowerKids-aom-hi-sb64, 45.0 Mbit/s, 50 pictures a second). The old rule, with every clip at 60, said 157 and 271.
 >
 > The worst stream within 40 Mbit/s is TimeLapse-aom-ra-1t (14.6 Mbit/s) up to k = 4. Margin (reach / need at k = 4), batch 35 with its reach
-> of 446 MHz: **1.87** within 40 Mbit/s, 1.70 over all, 3.36 on the two YouTube clips. Batch 34 (437 MHz): 1.81, 1.66, 3.00.
-> With estimated wire lengths (OpenROAD's placement, no routing) batch 35 reaches 418 MHz: 2.391 ns, `~/chip/decoder-nangate45-5c83038-rc16` timed again on
+> of 446 MHz (typical corner, as every reach on this page): **1.87** within 40 Mbit/s, 1.70 over all, 3.36 on the two YouTube clips. Batch 34 (437 MHz): 1.81, 1.66, 3.00.
+> With estimated wire lengths (OpenROAD's placement, no routing) batch 35 reaches 418 MHz at the typical corner: 2.391 ns, `~/chip/decoder-nangate45-5c83038-rc16` timed again on
 > 2026-12-28 with the 74 net drivers OpenROAD's netlist had lost (416 MHz without them).
 > **Two faults of the chip flow (K60-288):** the chip flow maps 59 memories of batch 35 to macros without write-through, where the RTL means the new word when it is
 > read in the clock it is written. The netlist lacks that bypass: up to 0.13 M NAND2 by estimate, and its delay is in neither clock figure. The RTL, the
@@ -131,8 +132,8 @@
 > exactly on f325a4e; all in the row address of chroma from luma's alpha). The step is removed; it brought next to nothing, and the 8 sums no measurable
 > difference in size or clock. **Closed on 2026-12-29:** the netlist of f325a4e with
 > both repaired ran beside the RTL for 1,640,258 clocks (29 frames, four streams) without a difference: 5.976 M NAND2, 2.212 ns (452 MHz) without wires, 2.362 ns (423 MHz) with
-> estimated ones. Figures of earlier netlists keep both faults.
-> For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
+> estimated ones, both at the typical corner. Figures of earlier netlists keep both faults.
+> For 32dbc94 (407 MHz, typical corner): 1.50, 1.23 and 2.13,
 > where the text below has 2.30, 2.00 and 3.005.
 > A head start of k means that picture p is due (1 + k + p) picture times after the decoder starts. The clocks are `T_tile_busy` less
 > `P_late` (32dbc94 has no `P_late`), without the host's gap between frames; the even-spread row has the gap in. On the same clocks
@@ -154,8 +155,9 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
   picture, sets most needs at small k; with a large k it is the mean frame x 60. 10 + k frame buffers are enough for any stream.
   `bin/ctc_card.sh` prints the needs after every card run (`need.txt`).
 - **Reach**: the clock the whole decoder closes at in a process (`bin/chip_synth.sh decoder`, read by
-  `tools/chip_scoreboard.py`).
-- **Margin** = reach / need at k = 4. Proposed target (K60-28, 2026-12-05): 30 % to spare after layout.
+  `tools/chip_scoreboard.py`). **Always at the typical corner** of the library (Nangate45: 1.10 V, 25 C). A chip is signed off at the slow corner, where its
+  reach and its margin are smaller: [chip-corners.md](chip-corners.md).
+- **Margin** = reach / need at k = 4. Proposed target (K60-28, 2026-12-05): 30 % to spare after layout. It does not say at which corner; the reach it is compared with is typical.
 
 One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
 
@@ -172,7 +174,7 @@ engines (TPE = 2, K60-179, `docs/eight-columns.md`) and the tile engine's loop i
 these two clips hardly feel. The image runs at 90 MHz. The clocks were read a second time: in the first pass 4thTT was disturbed by
 other work on the host, see the last point.)
 
-- Reach, before layout: **407 MHz** (392), set by `u_dec/u_rc/u_itx` (inverse transform); then luma deblocking at 427, 433 and 440. No
+- Reach, before layout, typical corner: **407 MHz** (392), set by `u_dec/u_rc/u_itx` (inverse transform); then luma deblocking at 427, 433 and 440. No
   endpoint misses 400 MHz (201 did); clk2x worst path 2.156 ns. Margin at k = 4 on these two clips: **3.005** (2.818).
 - **The two halves of the margin are not quite the same decoder.** The card image takes two tile columns an engine (`TPE = 2`); the
   synthesis takes one (`TPE = 1`, `config.txt` of the run names no `TPE`; `bin/chip_synth.sh decoder` sets 2 since 2026-12-25, and chip.csv's last column says which a row is). At
@@ -187,7 +189,7 @@ other work on the host, see the last point.)
 - **Screen content no longer sets the need by a distance**: MINECRAFT takes 2.88 M clocks a frame (3.78), EuroTruck 2.19 M (2.75).
 - **Outside the set, heavy intra block copy is slow** (K60-258): a synthetic 4K desktop with every frame intra takes 15.5 M clocks a
   frame, 11.2 M of them waiting for the copies' fetch, against 6.9 M for the same pictures coded without it. That clip would need
-  about 819 MHz at k = 4; with copies on key frames only, 168 MHz. None of the streams above uses block copy much: libaom switches it
+  about 819 MHz at k = 4; with copies on key frames only, 168 MHz. **Measured again on batch 40 (55fb240b, 2026-12-31): 268 MHz and 123 MHz**, mean 5.05 M and 1.63 M clocks a frame, both bit-exact. None of the streams above uses block copy much: libaom switches it
   off at `--cpu-used=5`, the setting they were made with (K60-250).
 - Low-delay streams of light frames read up to 16 % more clocks than on 6009c0a (0.88 -> 1.02 M a frame at most in the mean); their need is far
   below the worst. Whether that is the decoder or the host is not known (K60-232).
@@ -254,7 +256,7 @@ The table of 2026-12-07 that stood here is in git at 8695cce. What became of its
 | vertical sides not held while the transform side works (K60-194) | built on a branch, 0.4 %, not merged |
 | the filter chain's pace, luma CDEF (K60-31, K60-120) | not checked for this revision |
 
-Reach: the slowest block is the inverse transform at 407 MHz, then luma deblocking at 427 (`chip.csv`). The tile
+Reach (typical corner): the slowest block is the inverse transform at 407 MHz, then luma deblocking at 427 (`chip.csv`). The tile
 engine's paths that led this list on 2026-12-07 (370 and 386 MHz) are gone from it.
 
 ## Memory traffic

@@ -1,5 +1,7 @@
 # Chip power: where it goes, and what is burnt for nothing (K60-273, K60-283)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 Power figures from real activity: a budget of the whole decoder, then what led to it: the registers of five blocks that were clocked without need (2026-12-28,
 af587c9) and the enables and gates put in since. 4K configuration, a clip's key frame and one of its inter frames, 330 MHz.
 **Nangate45 is a research library: compare the figures with each other, and take the absolute ones only as rough.**
@@ -201,9 +203,34 @@ read enable for `ctx_mem` is one state comparison.
 | `itx2d`, key frame (engine loaded in 10.3 % of the clocks) | 42.5 | 11.9 | 1.85 | 21.9 | 9.4 | 0 |
 | `itx2d`, inter frame (4.1 %) | 42.4 | 1.85 | 1.52 | 2.82 | 9.4 | in 89 clocks (started in mid-frame) |
 | `mc_filt`, inter frame (products in 72 %, 79 % of the clocks) | 52.0 | 21.5 | 1.56 | 33.5 | 8.8 | 0 |
+| `cdef_stream`, inter frame, the frame's first window (netlist of 2026-12-31, below) | 23.0 | 16.4 | 1.97 | 32.2 | 7.0 | 0 |
 
 With nothing to do (inputs held) the logic's switching power is zero and the whole register clock power stays: 2.2 mW for `msac` by OpenSTA, against 2.24 by hand (923 x 7.34 fJ x 330 MHz).
-`mc_filt` spends the whole key frame that way: 52 mW of clock and 9 of leakage. The windows are busier or quieter than the frames' average; they are not frame figures. `ipred` and `cdef_stream` have the register census only.
+`mc_filt` spends the whole key frame that way: 52 mW of clock and 9 of leakage. The windows are busier or quieter than the frames' average; they are not frame figures. `ipred` has the register census only.
+
+**`cdef_stream` again (2026-12-31, K60-309).** Its read enable `rd_en` made the older recording unusable for today's RTL, so there is a new one: frame 3 of 4thTTlsnjFo, 600,000 clocks. The register model repeats it with no mismatch.
+RTL 55fb240b, module by module flow (docs/chip-repeat.md), luma's parameters (`CW` = 10, `NBMAX` = 32, `NL` = 8, `SUB` = 0), **no clock gates**, clocks 18,000 to 19,499, replayed from the idle time before the frame's first band.
+
+| netlist of the same RTL | registers' clock | logic, no glitches | logic with glitches | leakage | outputs that differ |
+|---|---:|---:|---:|---:|---:|
+| module by module flow (now) | 23.0 | 16.4 | 32.2 | 7.0 | 0 |
+| old flow | 23.0 | 16.5 | 32.5 | 7.0 | 0 |
+
+The change of flow does not change the power. The estimate above keeps 33.3 and 18.6, from another window and an older netlist. These are 1,500 clocks of one clip: one window of one frame,
+not a mean.
+
+**A start in mid-frame needs the line memory's content.** A second window (clocks 241,000 on, started cold at 238,000) differed from the recording in 246 of 1,500 clocks on both netlists, in the direction bits of `dw_info`. The cause is the start, not the netlist. The mapped
+netlist of the module by module flow, without delays, on the whole recording (measured 2026-12-31):
+
+| start | outputs that differ | in the second window | last one |
+|---|---:|---:|---:|
+| clock 0, the whole recording | 0 | 0 | |
+| cold at 238,000 | 6,467 clocks | 246 | 284,754 |
+| cold at 191,100 | 6,645 | 0 | 237,841 |
+| clock 0, `ctx_mem` alone set to zero at 238,000 | 5,781 | **246** | 284,754 |
+
+`ctx_mem` holds the lines above the band, written in the band before. A cold start has zeros there until the next band has written it, about 47,000 clocks later; then nothing differs any more. So a window is good when it starts before the frame's first band, or
+a whole band after the start. The second window's figures are not used. The old flow's netlist was not run again this way; it has the same RTL and the same 246 clocks.
 
 ## Enables and clock gates (K60-283)
 

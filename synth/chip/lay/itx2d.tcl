@@ -48,7 +48,8 @@ proc place_macros {} {
 }
 # what stands beside two pins (55fb240b's decoder before layout, 1.32 for real wires, 0.18 for the wire of today's plan, 0.10 for the clock): the path from one to the other
 # goes through the block without a register and was 0.275 ns late with the 1.0 assumed at both
-set L(in_max_of) {tx_sz[*] 0.45}; set L(out_max_of) {t_less[*] 0.31}
+# res_buf comes from a register of recon_top (a_buf), 0.114 ns at the pin in the same decoder: 0.43 by the same sum, rounded up; the wire's 0.18 is that of tx_sz
+set L(in_max_of) {tx_sz[*] 0.45 res_buf 0.45}; set L(out_max_of) {t_less[*] 0.31}
 # timing-driven global placement does not come back from its first buffer repair on this block (no line in over 15 minutes, twice; OpenROAD 2026-02-17); without it 8 minutes
 set L(gpl) {-routability_driven}
 # no double spacing of the clock's first level: as long as wires are over the tracks the global router takes it from five nets at a time and begins its iterations again each time

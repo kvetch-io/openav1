@@ -521,6 +521,19 @@ module tile_syntax
     always_ff @(posedge clk)
         if (!rst && (lr_v || lr_hold) && (blk_info || tile_done || tile_start)) $fatal(1, "tile_syntax %m: a restoration unit's record is still being sent at a block record, a tile's start or its end");
     initial if (TPE != 1 && TPE != 2) $fatal(1, "tile_syntax: TPE %0d: 1 or 2", TPE);
+    // The frame's values stand still from tile_start to tile_done: they are read while the tile runs, and in the chip they come from a copy of the host's
+    // registers (reg_tap) that takes a write whenever one arrives (K60-305).
+    logic still_on; logic [$bits(hdr_t)+$bits(ihdr_t)+56+1+2*MIW-1:0] still, still_now;
+    always_comb still_now = {hdr, ihdr, mf_dst_dist, two, col_start_b, col_end_b};
+    initial still_on = 1'b0;
+    always @(posedge clk) begin
+        if (rst) still_on <= 1'b0;
+        else if (tile_start) begin still_on <= 1'b1; still <= still_now; end
+        else if (tile_done) still_on <= 1'b0;
+        if (!rst && still_on && !tile_start && !tile_done && still_now != still)
+            $fatal(1, "tile_syntax %m: a frame value moved while a tile is decoded: %s%s%s", hdr != still[$bits(still)-1 -: $bits(hdr_t)] ? "hdr " : "",
+                   ihdr != still[$bits(still)-$bits(hdr_t)-1 -: $bits(ihdr_t)] ? "ihdr " : "", still_now[2*MIW+56:0] != still[2*MIW+56:0] ? "distances or the second tile" : "");
+    end
 `endif
 
     // ------------------------------------------------------------------ the walk over the partition tree

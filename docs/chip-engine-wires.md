@@ -1,5 +1,7 @@
 # The over-full strip beside the tile engines (K60-277, 2026-12-29)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 **Recommendation: leave the parts where they are, plan one pin layout for all four engines, and send two groups of wires more slowly: the restoration record 8 bits at a time, and the CDF
 read-back over the block record's wires.** In the model that empties the strip (525 tracks short to 11) and takes the router's total from 5,284 to 1,953.
 

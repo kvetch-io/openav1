@@ -1,5 +1,7 @@
 # The frames over 5.5 M clocks, and what would shorten them (K60-286)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 2026-12-28, batch 34 (`u250-b34-7ef2451`), the 165 clips of `docs/chip-scoreboard.md`. 5.5 M clocks a frame is 60 pictures a second at
 330 MHz. "In level": the clip's rate is within 40 Mbit/s (level 5.1, main tier). Card clocks, engine profiles and value counts below are
 measured; every gain is modelled until its "measured" line is filled in.

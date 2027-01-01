@@ -1,11 +1,15 @@
 # Prediction from a picture of another size: what it cost, and the change (K60-299, K60-300)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 **Built on 2026-12-30: changes A and B. On 2026-12-31: change C, for blocks predicted from two references.** The sections from "The paper" on are the paper of 2026-12-29 / 30 that
 led to A and B: "today" and "now" in them mean before these.
 
 ## Two references a block: change C (2026-12-31)
 
-With A and B, 4K pictures predicted from scaled references hold 5.5 M clocks **only with one reference a block**. On the card (`u250-b39-eb990c1c`) a clip at denominator 12 took 6.85 M clocks a picture in
+**On the card with C all five clips with two references a block hold 4K60: 181 MHz at most, slowest picture 4.28 M clocks** (table below).
+
+With A and B alone, 4K pictures predicted from scaled references held 5.5 M clocks **only with one reference a block**. On the card (`u250-b39-eb990c1c`) a clip at denominator 12 took 6.85 M clocks a picture in
 the mean and 8.02 M at worst (`C_picture`); clips at 9 and 16 took 5.07 and 4.04 M at worst.
 
 **The cause is the second reference, not the denominator** (counters and a block census of all pictures). The clip at 12 has 1.72 references a luma sample in the mean, the other two 0.79 and 0.99 and
@@ -36,8 +40,22 @@ Whole 3840x2160 pictures, **measured** in the decoder simulation, M clocks from 
 | denominator 9, frame 13 | 1.94 | not run | **3.13** | 2.31 |
 | predicted wholly from other sizes (`--resize-mode=2`), frame 8 | 1.68 | 5.65 | **2.33** | 1.63 |
 
-- The four pictures with C are identical to dav1d's, not only to our model's. Denominator 16 was not simulated with two references. **No clip has run on the card with C.**
-- **What limits a picture now** is still that side, busy for 70 to 74 % of it. Next to it the runs wait for their patch (0.87 to 1.44 M clocks): a scaled run starts only when its whole patch is in.
+**On the card**, `u250-b40-55fb240b`, 2026-12-31: 60 pictures a clip, 3840x2160 (the last clip also in eight smaller sizes), every one identical to dav1d's. M clocks a picture (`C_picture`), and the clock needed with 4 pictures of buffer:
+
+| clip (`~/ctc`) | Mbit/s | references a luma sample, mean | inter pictures over 1.8 | mean | worst | MHz |
+|---|---:|---:|---:|---:|---:|---:|
+| `BoxingPractice-sr12-8bit`, before C (`u250-b39-eb990c1c`) | 5.0 | 1.72 | 38 | 6.85 | 8.02 | 428 |
+| `BoxingPractice-sr12-8bit` | 5.0 | 1.72 | 38 | 2.41 | 2.90 | 154 |
+| `BoxingPractice-sr9-lag19-8bit` | 5.9 | 1.69 | 34 | 2.87 | 3.17 | 181 |
+| `NocturneDance-sr9-lag19-10bit` | 13.0 | 1.42 | 0 | 2.50 | 3.13 | 156 |
+| `TimeLapse-sr16-lag19-10bit` | 6.6 | 1.66 | 33 | 2.43 | 4.28 | 173 |
+| `Boxing-aom-resize-lag19`, nine sizes | 3.7 | 1.70 | 29 | 1.47 | 2.24 | 90 |
+
+The references are counted from the streams' blocks, the clocks by the card. Only the clip at 12 ran before C. In the last clip only 4 of the full-size pictures have
+more than 1.5 references, so it says little about full-size ones. All five are libaom's; no clip has denominator 10, 11, 13, 14 or 15.
+
+- The four simulated pictures with C are identical to dav1d's, not only to our model's. Denominator 16 was not simulated with two references.
+- **What limits a picture now** (in these simulated pictures) is still that side, busy for 70 to 74 % of it. Next to it the runs wait for their patch (0.87 to 1.44 M clocks): a scaled run starts only when its whole patch is in.
 - **Size**, `mc_filt` in Nangate45, two numberings of the cells, after the timing repair: 326.3 / 324.8 -> 322.4 / 323.2 thousand um2, about 3,500 NAND2 less. The memories are the same.
 - **Clock:** no loss that can be told from the mapping's scatter: 2.009 / 2.083 -> 2.086 / 2.061 ns needed with the wire model, before layout. The longest path is the compound blend before and after; the registers behind the new
   selection of samples need 1.41 ns at most.

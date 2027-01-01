@@ -1,5 +1,7 @@
 # Slow key frames: what reconstruction spends on them, and what would save it (K60-274)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 Status 2026-12-26: priced, nothing built. Base fba5ca2. Goal: every 4K frame within 5.5 M clocks (1/60 s at 330 MHz).
 
 ## Result

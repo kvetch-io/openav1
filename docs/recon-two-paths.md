@@ -1,5 +1,7 @@
 # Reconstruction: prediction and residual side by side (K60-206)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 > The clock needs in this note (MHz at k pictures of head start) predate the corrected rule of 2026-12-28 (K60-286) and are too low; clocks a frame are not affected.
 
 Status 2026-12-18: built and on main as a9ccca1 (the same-block part: sections "The change" items 2 to 4, with the

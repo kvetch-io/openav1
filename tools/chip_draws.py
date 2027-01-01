@@ -92,6 +92,7 @@ def main():
             except SystemExit as e: bad.append(j); print(f'FAILED {texts[j[0]][0]} {j}: {e}', flush=True)
         with ThreadPoolExecutor(a.jobs) as ex: list(ex.map(one, J))
         print(f'chip_draws: {len(J) - len(bad)} of {len(J)} draws of {len(texts)} modules', flush=True)
+        cm.prune(a.store)
         if bad or a.what == 'draw': sys.exit(bool(bad))
     N = pathlib.Path(a.near).read_text().split('\n'); slow = float(N[0].split()[0]); near = {l.split('\t')[0] for l in N[1:] if l}; rows = []; tab = []
     for t, (base, f) in texts.items():

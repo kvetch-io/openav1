@@ -1,5 +1,7 @@
 # Chip figures: the decoder RTL as a standard-cell chip (K60-178)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 > **Figures are history (commit fad07b1, 2026-12-05); the method is current.** The figures that count now are the last row of [checkpoints/chip.csv](checkpoints/chip.csv): 407 MHz, 7.734 million NAND2 equivalents, 386,601 flip-flops, 276.7 Mbit (Nangate45, before layout, commit 32dbc94). The flow is on main. The to-do list at the end is of that date. The 28 nm figures were interpolated, never synthesised.
 
 This is the first measurement of openav1's RTL as silicon rather than as an FPGA image: gate count, memory,
@@ -69,7 +71,7 @@ synchronous.
   within -5 % to +9 % after placement; the decoder's top level and its memories are still not measured.
 - **Unchanged RTL gives the same gates since K60-309 (2026-12-31).** Every module is synthesised by itself from a text that hangs on its circuit alone ([chip-repeat.md](chip-repeat.md)). Which of several
   equally good netlists a module gets is still a draw, but a fixed one: the best of eight, in `synth/chip/orders.tsv`. A run that prints `NOT ALL ORDERS CHOSEN` has changed modules that got the first draw:
-  quote its figures with that line. A changed module is redrawn, so judge a change to one block with `tools/chip_check.py`, which gives both sides two orders.
+  quote its figures with that line. A changed module is redrawn, so judge a change to one block with `tools/chip_check.py`, which judges the mean of eight orders on both sides.
 - **Figures from before that scatter by about 0.1 ns from one whole-decoder run to the next.** The mapping hung on the order of the cells' names, so RTL
   that did not change got another figure when something else in the decoder did (K60-221, 2026-12-24):
   - Between consecutive decoder runs with the same options (14 pairs, fad07b1 to cf19e1f), 437 comparisons of a

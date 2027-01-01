@@ -71,6 +71,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [ref-cache.md](ref-cache.md) | the cache in front of the reference fetchers: figures, and the proof against stale data | current; `REF_CACHE = 0` is the default |
 | [chip-clock.md](chip-clock.md) | the three longest paths, shortened | record |
 | [chip-repeat.md](chip-repeat.md) | why unchanged RTL gives the same gates, how the order of each module's cells is chosen, what checks it (K60-309) | current |
+| [chip-collisions.md](chip-collisions.md) | memories read and written at one address in one clock: which are, whether the decoder minds, how it stays so (K60-311) | 55fb240b |
 | [chip-power.md](chip-power.md) | register clock power from real activity: missing enables, clock gates in the chip flow | five blocks at af587c9, gates at 32efb70 |
 | [chip-idle.md](chip-idle.md) | when each block has nothing to do, what it burns then, and which gates on whole blocks are worth building | study at 97021eb; the first gate (`dec_top` between frames) is built, K60-289 |
 | [chip-state-codes.md](chip-state-codes.md) | state registers that synthesis makes one-hot: which, their reset, the two that keep the RTL's codes, what stays an assumption | batches 36 and 37, flow since ac61852 |
@@ -79,6 +80,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [chip-test.md](chip-test.md) | how each made chip is checked: scan, self-test of the memories, what it costs, what the block layouts need (K60-305) | trial on finished blocks; costs at 55fb240b |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |
 | [chip-layout.md](chip-layout.md) | single blocks placed | record of 9a5a3ff; the only layout figures there are |
+| [chip-corners.md](chip-corners.md) | is 330 MHz plausible at the slow corner of 28, 22 and 16 nm: the design in FO4, published clocks, blocks sized for slow corners in five open libraries; Nangate45 at its corners, hold at the fast one | batch 40 (55fb240b); the layouts are older |
 | [chip-layout-itx.md](chip-layout-itx.md) | blocks laid out to finished metal at 330 MHz: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, `mc_filt` (K60-297) | figures with extracted wires, what is assumed, what it asks of floorplan and RTL |
 
 ## Memory and the FPGA cards

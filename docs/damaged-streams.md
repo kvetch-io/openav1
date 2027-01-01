@@ -1,5 +1,7 @@
 # Damaged and hostile streams (AV1-21)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 Every stream the decoder had been tested with before this was valid. This is what a damaged one does, read from the
 code at a3b6b67 and, where it says **simulated**, run. "Read" means read only: nobody has made it happen.
 Sections 1 to 5 describe a3b6b67 and quote its lines. What has been changed since is in section 6.

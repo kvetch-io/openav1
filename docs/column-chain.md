@@ -1,5 +1,7 @@
 # The filter chain by superblock columns (K60-257, step 7 of docs/chip-memory-size.md)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 _Design on paper, 2026-12-26, branch `k60-257-chain`, on RTL 2ac5016 (contains batch 30). No product RTL. Decided before: strips of 512 luma
 samples, 10 usable superblocks, no split beats, on the new flush engine (docs/column-flush.md, docs/picture-flush.md)._
 

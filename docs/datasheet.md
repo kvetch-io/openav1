@@ -1,6 +1,6 @@
 # openav1 decoder: datasheet (draft)
 
-_Draft (K60-182). Figures of 2026-12-31, RTL commit eb990c1c, unless a line names another version._
+_Draft (K60-182). Figures of 2026-12-31, RTL commit 55fb240b, unless a line names another version._
 
 Each figure has one of these labels:
 
@@ -40,8 +40,8 @@ Not supported:
 - Metadata and `render_size`. Skipped or ignored by the host software.
 - Layers outside operating point 0; large-scale tile mode; more than 8 tile columns.
 
-**Slow case:** key frames made mostly of intra block copy. A synthetic 4K desktop with every frame intra would need about
-819 MHz with 4 pictures of buffer (from measured clocks, [4k60-budget.md](4k60-budget.md)).
+**Key frames made mostly of intra block copy** are no longer a slow case. A synthetic 4K desktop with every frame intra (30.3 Mbit/s) needs 268 MHz with 4 pictures of buffer,
+5.38 M clocks for its slowest picture (from measured clocks, u250-b40-55fb240b, 2026-12-31; 819 MHz on 32dbc94, before the copies got a path of their own).
 
 ## Clock needed for 4K60
 
@@ -61,34 +61,34 @@ clock at which no picture is late.
 - The test set is 165 streams of 60 frames, encoded for this project with libaom and SVT-AV1: 88 at 3840x2160,
   70 at 1920x1080 and 7 at 2048x858 (corrected 2026-12-29: "at 2160p" stood here). All are bit-exact.
   Each stream counts at its own frame rate; most are 60.
-- **Not met: super-resolution when blocks are predicted from two references.** A clip at denominator 12 (5.0 Mbit/s) takes 6.85 M clocks a frame in the mean and 8.02 M at worst, where 5.5 M are
-  allowed; it needs 428 MHz with 4 pictures (measured). Two clips at 9 and 16 hold it (262 and 204 MHz), but have no such blocks: with two references everywhere the luma filter alone
-  would take 5.9 to 6.5 M (computed). Frames predicted from another picture size are met on the card in two clips that change size nearly every picture (128 MHz, worst frame 5.01 M), but not with two references a block: 5.65 M in simulation, one frame (K60-300, [scaled-prediction.md](scaled-prediction.md)).
+- **Super-resolution and a change of picture size** are met on the card, also when blocks are predicted from two references. Five clips with such blocks (denominators 9, 9, 12 and 16, and one that
+  changes size) need 181 MHz at most with 4 pictures; their slowest frame takes 4.28 M clocks, where 5.5 M are allowed (`u250-b40-55fb240b`, 2026-12-31). The clip at denominator 12 went from 428 MHz to 154,
+  its mean from 6.85 M to 2.41 M. Not run at 4K: denominators 10, 11, 13, 14 and 15. Clip by clip: [scaled-prediction.md](scaled-prediction.md) (K60-300).
 - 4 pictures is a working assumption, not a rule of the standard.
 - The clocks include the card's DRAM delay at 90 MHz. A faster chip waits more clocks for the same DRAM.
 - A frame's time is counted whole: loads of its state, and from START to the last write answered (since batch 39; the rows of older versions elsewhere end at the last tile).
 - Level 5.1 also allows 4096 x 2176 at 60, 7 % more samples than 3840 x 2160. Not measured.
 
-Sources: `need.txt` in `~/ctc/all-u250-b39-eb990c1c`, `cov-..` and `sr-..` on the build machine (`tools/head_start.py`); `docs/checkpoints/chip.csv`, row eb990c1.
+Sources: `need.txt` in `~/ctc/all-u250-b40-55fb240b`, `cov-..`, `sr-..` and `uvg-..` on the build machine (`tools/head_start.py`); `docs/checkpoints/chip.csv`, row 55fb240b.
 
 ## Clock reached and size
 
-Synthesis, Nangate45, typical corner, before layout, with the reference cache of 16 KB a port (`REF_CACHE=16`, [ref-cache.md](ref-cache.md)). Source: `docs/checkpoints/chip.csv`, row eb990c1 (2026-12-31).
+Synthesis, Nangate45, typical corner, before layout, with the reference cache of 16 KB a port (`REF_CACHE=16`, [ref-cache.md](ref-cache.md)). Source: `docs/checkpoints/chip.csv`, row 55fb240b (2026-12-31).
 
 | | |
 |---|---|
-| clock | **430 MHz** without wires, **406 MHz** with estimated wire lengths (the direction search of CDEF is the slowest). Batch 37 had 451 and 424 with the same RTL in that block: the mapping numbers its cells differently (K60-309) |
-| after layout | **of the chip: not known.** Seven blocks are laid out to finished metal and meet 330 MHz with extracted wires (2026-12-30, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 415, `blk_syntax` 430, `msac` 506, `sr_stream` 592, `mc_filt` 426 (the version of batch 39; batch 40 changes it); repaired for 330 MHz only, so not their limits. **Hold is met inside the blocks; between blocks it is shown at the top**, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 406 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
-| planned | 330 MHz |
-| logic | 5.136 million NAND2 equivalents. No test logic is in it (scan, memory test: K60-305) |
-| flip-flops | 265,999 |
+| clock | **440 MHz** without wires, **411 MHz** with estimated wire lengths (the direction search of CDEF is the slowest). **Typical corner only** (1.10 V, 25 C, average silicon): a chip is signed off at the slow corner, where it is much slower; whether 330 MHz holds there is estimated from published chips, not shown ([chip-corners.md](chip-corners.md)). Every module is synthesised by itself since this version, so unchanged RTL gives the same gates; not claimed to be faster than the 430 and 406 of the version before ([chip-repeat.md](chip-repeat.md)) |
+| after layout | **of the chip: not known.** Seven blocks are laid out to finished metal and meet 330 MHz at the typical corner with extracted wires (2027-01-01, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 400, `blk_syntax` 430, `msac` 506, `sr_stream` 592, `mc_filt` 413; repaired for 330 MHz only, so not their limits. **Hold is met inside the blocks without an allowance for variation across the chip; with a published one only `msac` and `cdef_dir`, laid out with it, meet it; the other five and the tile engine miss it, and `itx2d` needs 3.20 ns of 3.03** ([chip-corners.md](chip-corners.md)); new layouts are made with it. Hold between blocks is shown at the top, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 411 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
+| planned | 330 MHz. Shown at the typical corner only ([chip-corners.md](chip-corners.md)) |
+| logic | 5.125 million NAND2 equivalents. No test logic is in it (scan, memory test: K60-305) |
+| flip-flops | 264,921 |
 | on-chip SRAM | 39.8 Mbit |
 | ROM | 1.27 Mbit |
 
-- 5.136 M NAND2 is the netlist as mapped, before any repair for load. It contains 118,419 buffers of the mapping. About 0.066 M of it (estimate) are flip-flops in place of five small memories.
-- **The clock figures are of the repaired netlist, which is larger: 5.638 M NAND2.** The repair adds 213,175 more buffers and larger gates, together
-  0.502 M NAND2; none of that is in the 5.136 M. A layout replaces both kinds of buffers with its own.
-- The netlist as it stands once the memories are cut out, with arithmetic still as words, ran beside the RTL for 1,625,170 clocks, 29 frames of four streams, without a difference
+- 5.125 M NAND2 is the netlist as mapped, before any repair for load. It contains 119,262 buffers of the mapping. About 0.066 M of it (estimate) are flip-flops in place of five small memories.
+- **The clock figures are of the repaired netlist, which is larger: 5.622 M NAND2.** The repair adds 215,062 more buffers and larger gates, together
+  0.497 M NAND2; none of that is in the 5.125 M. A layout replaces both kinds of buffers with its own.
+- The netlist as it stands once the memories are cut out, with arithmetic still as words, ran beside the RTL for 2,755,330 clocks, 46 frames of seven streams (two with scaled references, one with scaled 128 x 128 blocks of two references), without a difference
   (`tools/chip_lockstep.py`). **The later stages, mapping to gates and repair for load, are not covered by that**; their proof is in work (K60-293).
   A structural comparison of the netlist before and after the repair finds all 374 modules equal.
 - The area of the memories is in none of these figures.
@@ -106,11 +106,11 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 | reference reads, a-KVphGrfgQ (10 bits) | at least 3.26 | measured beats |
 | reference reads, taras-YGehldC-PA (8 bits) | at least 2.26 | measured beats |
 | reference reads, UEQSkaqrMZA (10 bits) | at least 2.03 | measured beats |
-| reference reads, SwSsKM61Bi4 (8 bits) | at least 1.53 | measured beats |
+| reference reads, SwSsKM61Bi4 (8 bits) | at least 1.52 | measured beats |
 | reference reads, G6aI1-vYHxM (8 bits) | at least 1.40 | measured beats |
 
 - The reads are the counter `M_rf_beats`, 64 bytes a beat, summed over the clip, divided by the pictures shown, times 60.
-  Source: `~/measure4k/recon_<clip>_u250-b39-eb990c1c.csv` on the build machine.
+  Source: `~/measure4k/recon_<clip>_u250-b40-55fb240b.csv` on the build machine.
 - **They are lower bounds.** Luma and chroma read on two channels, and the counter counts a clock with a beat on both only once.
 - The hungriest frame of 4thTTlsnjFo read at least 95 MB, which is 5.7 GB a second if every frame did.
 - Tile bytes: 0.005 GB a second at 40 Mbit/s (arithmetic).
@@ -119,20 +119,20 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 
 ## On the FPGA card
 
-Measured, Alveo U250 at 90 MHz, image u250-b39-eb990c1c, 3840 x 2160. Speed without the comparison, two passes. The
+Measured, Alveo U250 at 90 MHz, image u250-b40-55fb240b, 3840 x 2160. Speed without the comparison, two passes. The
 pictures were compared in a separate pass, all identical to dav1d's.
 
 | clip | bits | pictures | pictures a second |
 |---|---:|---:|---|
-| UEQSkaqrMZA | 10 | 240 | 54.1 / 54.1 |
-| G6aI1-vYHxM | 8 | 240 | 55.0 / 55.1 |
-| a-KVphGrfgQ | 10 | 240 | 53.9 / 54.1 |
-| SwSsKM61Bi4 | 8 | 240 | 54.2 / 54.3 |
-| 4thTTlsnjFo | 10 | 240 | 48.3 / 48.4 |
-| taras-YGehldC-PA | 8 | 250 | 49.4 / 49.4 |
+| UEQSkaqrMZA | 10 | 240 | 54.0 / 54.1 |
+| G6aI1-vYHxM | 8 | 240 | 54.9 / 54.8 |
+| a-KVphGrfgQ | 10 | 240 | 53.7 / 53.8 |
+| SwSsKM61Bi4 | 8 | 240 | 53.9 / 54.1 |
+| 4thTTlsnjFo | 10 | 240 | 45.4 / 48.0 |
+| taras-YGehldC-PA | 8 | 250 | 49.0 / 49.3 |
 
-This includes the host software and PCIe. It is not real time for 60 fps video. Source:
-`~/measure4k/clips4k_u250-b39-eb990c1c.txt` on the build machine.
+This includes the host software and PCIe; the host was busy with other work, and the clocks a picture are those of the version before. It is not real time for 60 fps video. Source:
+`~/measure4k/clips4k_u250-b40-55fb240b.txt` on the build machine.
 
 ## Reset
 

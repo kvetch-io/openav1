@@ -192,7 +192,7 @@ def put_block(w, spec, plant=None):
     print(f"in place of {m[1].strip()}: {path}, {n} cells, {what}, test pins low", flush=True); return [f'{w}/block_mems.sv', f'{w}/block.v']
 
 
-def netlist(chip, w, jobs, seed=None, block=None, plant=None):
+def netlist(chip, w, jobs, seed=None, collide=False, block=None, plant=None):
     """words.il -> w/nl.v, w/nl_mems.sv -> the netlist as a Verilator library (w/nlib/nl_lib.sv, libnl_lib.a; within the bench's own build cocotb makes every
     signal public, and the compilation takes hours); w/nl_chk.sv. Every module gets the prefix nl_, the RTL's stand beside them"""
     names = set()
@@ -216,7 +216,7 @@ def netlist(chip, w, jobs, seed=None, block=None, plant=None):
     cp.sh([f'{cp.TC}/yosys', '-q', '-p', f'read_rtlil {w}/nl.il; maccmap -unmap; bwmuxmap; techmap -map {w}/arith.v; techmap -map {w}/shift.v; opt_clean; '
            f'select -assert-none t:$alu t:$lcu t:$fa t:$macc t:$macc_v2; write_verilog -noattr {w}/nl.v'], log=f'{w}/wv.out')
     # (the macros' empty modules are not written: write_verilog leaves blackboxes out)
-    open(f'{w}/nl_mems.sv', 'w').write(re.sub(r'^module ', 'module nl_', cp.mem_models(f'{chip}/mems.tsv', counters=False), flags=re.M) + (GATE if '\\CLKGATE_X1' in names else ''))
+    open(f'{w}/nl_mems.sv', 'w').write(re.sub(r'^module ', 'module nl_', cp.mem_models(f'{chip}/mems.tsv', counters=False, collide=collide), flags=re.M) + (GATE if '\\CLKGATE_X1' in names else ''))
     more = put_block(w, block, plant) if block else []
     if seed is not None:
         rnd = random.Random(seed); print(f'random start values: {power_up(f"{w}/nl.v", rnd)} bits of registers and small arrays, {power_up(f"{w}/nl_mems.sv", rnd)} of memory macros', flush=True)
@@ -231,28 +231,43 @@ def netlist(chip, w, jobs, seed=None, block=None, plant=None):
         gch = [os.path.basename(x) for x in glob.glob(f'{w}/nlib/*.gch')]; [os.remove(f'{w}/nlib/{x}') for x in gch]
         cp.sh(mk + ['OPT_FAST=-O1', 'OPT_SLOW=-O0', *gch], log=f'{w}/make_gch.log'); [os.utime(f'{w}/nlib/{x}') for x in large]
     cp.sh(mk + ['OPT_FAST=-O1', 'OPT_SLOW=-O0', 'libnl_lib.a'], log=f'{w}/make.log')
+    checker(w, seed, collide)
+
+
+def checker(w, seed=None, collide=False):
+    """w/nl_chk.sv: the netlist beside the RTL. With random start values or colliding memories a channel's address and data count only while it is valid"""
     ins, outs = cp.ports('dec_host'); rng = lambda n: f'[{n-1}:0] '
-    def when(n):        # with random start values: a channel's address and data only while it is valid
+    def when(n):
         m = re.fullmatch(r'(.*_)(aw|ar|w|r|b)(\w+)', n)
-        return '' if seed is None or not m or m[3] in ('valid', 'ready') else f'({m[1]}{m[2]}valid | n_{m[1]}{m[2]}valid) && '
+        return '' if (seed is None and not collide) or not m or m[3] in ('valid', 'ready') else f'({m[1]}{m[2]}valid | n_{m[1]}{m[2]}valid) && '
     cmp = '\n'.join(f'        if ({when(n)}{n} !== n_{n}) begin bad = 1; if (diffs < 5) $display("LOCKSTEP: clock %0d: {n} is %h in the netlist, %h in the RTL", clocks, n_{n}, {n}); end' for n, _ in outs)
     open(f'{w}/nl_chk.sv', 'w').write(f"""// written by tools/chip_lockstep.py: the chip run's netlist beside the RTL, on the same inputs
 module chip_lockstep (input clk, {', '.join('input ' + rng(x) + n for n, x in ins + outs)});
 {''.join(f'    wire {rng(x)}n_{n};' + chr(10) for n, x in outs)}    nl_lib nl (.clk(clk), {', '.join(f'.{n}({n})' for n, _ in ins)}, {', '.join(f'.{n}(n_{n})' for n, _ in outs)});
-    longint clocks = 0, diffs = 0; bit bad, started = 0;
+{'    import "DPI-C" function void coll_tick(input longint clocks, input int diff);' + chr(10) if collide else ''}    longint clocks = 0, diffs = 0; bit bad, started = 0;
     always @(posedge clk) begin
         bad = 0;
         if (aresetn) started = 1;
         if ({'clocks > 2' if seed is None else 'started'}) begin
 {cmp}
         end
-        clocks = clocks + 1; if (bad) diffs = diffs + 1;
+        clocks = clocks + 1; if (bad) diffs = diffs + 1;{' coll_tick(clocks, int' + chr(39) + '(bad));' if collide else ''}
         if (diffs == 200) begin $display("LOCKSTEP: %0d clocks, %0d with differences: given up", clocks, diffs); $fatal(1, "the netlist is not the RTL"); end
     end
     final $display("LOCKSTEP: %0d clocks, %0d with differences -> %s", clocks, diffs, diffs == 0 && clocks > 1000 ? "PASS" : "FAIL");
 endmodule
 bind dec_host chip_lockstep u_chip_lockstep (.*);
 """)
+
+
+def run_params(chip):
+    """the run's parameters and commit; this checkout's rtl/ has to be that commit's"""
+    cfg = open(f'{chip}/config.txt').read(); params = dict(x.split('=') for x in re.search(r'^params (.*)$', cfg, re.M)[1].split()); sha = re.search(r' commit (\S+)', cfg)[1]
+    if sha.endswith('-dirty'):
+        print(f'chip_lockstep: the run was made of changed files ({sha}): whether this checkout has the same is not checked', flush=True)
+    elif subprocess.run(['git', '-C', ROOT, 'diff', '--quiet', sha, '--', 'rtl']).returncode:
+        sys.exit(f"chip_lockstep: rtl/ here is not that of the run's commit {sha}")
+    return params, sha
 
 
 def main():
@@ -265,18 +280,14 @@ def main():
     a = ap.parse_args(); a.block and not a.name and ap.error('--block needs --name: its result is not the run\'s'); a.block and a.random is not None and ap.error('--block with --random: the cells have no random start'); ext = (f'_{a.name}' if a.name else '') + ('' if a.random is None else f'_random{a.random}'); chip = os.path.abspath(a.chip); w = os.path.abspath(a.work or f'{chip}/lockstep' + ext); os.makedirs(w, exist_ok=True)
     if not os.path.exists(f'{chip}/words.il'):
         sys.exit(f'chip_lockstep: no {chip}/words.il: a decoder run of bin/chip_synth.sh from before K60-288 does not have it')
-    cfg = open(f'{chip}/config.txt').read(); params = dict(x.split('=') for x in re.search(r'^params (.*)$', cfg, re.M)[1].split()); sha = re.search(r' commit (\S+)', cfg)[1]
-    if sha.endswith('-dirty'):
-        print(f'chip_lockstep: the run was made of changed files ({sha}): whether this checkout has the same is not checked', flush=True)
-    elif subprocess.run(['git', '-C', ROOT, 'diff', '--quiet', sha, '--', 'rtl']).returncode:
-        sys.exit(f"chip_lockstep: rtl/ here is not that of the run's commit {sha}")
+    params, sha = run_params(chip)
     (a.plant or a.fault) and not (a.block and a.plant) and ap.error('--fault needs --plant, and that --block'); a.reuse and not a.work and ap.error('--reuse needs --work')
     sum1 = lambda f: hashlib.sha1(open(f, 'rb').read()).hexdigest(); made = f"{sum1(f'{chip}/words.il')} {a.block and sum1(a.block.split('=', 1)[1])} {a.plant} {a.random}\n"; t0 = time.time()
     if a.reuse:
         if not os.path.exists(f'{w}/made.txt') or open(f'{w}/made.txt').read() != made:
             sys.exit(f'chip_lockstep: --reuse: what is in {w} was not built of this netlist, block and plant')
     else:
-        netlist(chip, w, a.jobs, a.random, a.block, a.plant); open(f'{w}/made.txt', 'w').write(made)
+        netlist(chip, w, a.jobs, a.random, block=a.block, plant=a.plant); open(f'{w}/made.txt', 'w').write(made)
     print(f'netlist built in {time.time() - t0:.0f} s', flush=True)
     env = dict(os.environ, **params, CHIP_NETLIST=w, TS_BUILD_TAG=f"lockstep_{hashlib.sha1(w.encode()).hexdigest()[:6]}", TS_MAKE_JOBS=str(a.jobs), TS_POOL='10', TS_IVF=a.ivf, TS_PAUSE='300',
                TS_PLUSARGS='+gate_hold=64' + (' +block_fault' if a.fault else ''),      # the netlist's hold (rtl/idle_gate.sv), and a host that pauses: the decoder's clock stops and starts in both

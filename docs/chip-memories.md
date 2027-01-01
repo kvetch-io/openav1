@@ -1,5 +1,7 @@
 # Chip memories: the arrays the RTL reads asynchronously (K60-184)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 > **Record of 2026-12.** Branch `k60-mem` is merged, and the whole decoder has been synthesised since. The figures that count now are the last row of [checkpoints/chip.csv](checkpoints/chip.csv): 407 MHz, 7.734 million NAND2 equivalents, 386,601 flip-flops, 276.7 Mbit (Nangate45, before layout, commit 32dbc94).
 
 docs/chip-figures.md measured the decoder at 21.86 M NAND2-equivalents and 1,518,692 flip-flops as written
@@ -276,13 +278,8 @@ Notes per conversion:
 
 A compiled two-port SRAM usually leaves the read undefined when the same address is written in the same clock.
 
-| memory | does it happen | what the design needs |
-|---|---|---|
-| `mv_mem` lookup copy `u_wl` | yes | the old word: a read-first macro (`COLLIDE = 1`) |
-| `mv_mem` fill copy `u_wm` | yes, constantly | nothing: the bypass replaces the read word every time (a variant returning inverted data on collision passes) |
-| `coef_rd` lookup copy | yes (the check fires in tile_syntax at 32,460 ns with `COLLIDE = 0`) | the old word: read-first |
-| `cdef_stream`, `lf_feed`, `lf_stream` | no: `COLLIDE = 0` never fired in any suite or lock-step run | nothing |
-| `pal_syntax` cmap, `recon_top` mask banks | not checked (inline arrays, as before the change) | as before the change |
+Until K60-311 only the converted memories were looked at, and two of them (`mv_mem`'s written bits, `coef_rd`'s level map) needed the old word; both are
+gone. Every memory of today's decoder: [chip-collisions.md](chip-collisions.md).
 
 ### Tests
 

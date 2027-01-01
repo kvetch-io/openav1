@@ -1,5 +1,7 @@
 # The block record `blk_rec_t`: where its bits go, and a union of the exclusive fields (design note, K60-146)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 Status: **built** (5e4978b, 2026-12-02, "syn_pkg: the block record's four exclusive field groups in one 408-bit
 shared space, 1,454 -> 638 bits"). `$bits(blk_rec_t)` is **638** at `MIW` = 13: the palette colours, the chroma unit
 motion, the OBMC neighbours and the warp sums are the views of one packed union `rec_sh_t` (`blk_rec_t.sh`,

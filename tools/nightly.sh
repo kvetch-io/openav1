@@ -210,6 +210,8 @@ run itx_unr_unit_seed2 ITX_FUZZ_SEED=2 python tb/runner.py itx_unr
 run itx2d_unit_unroll  ITX_UNROLL=1 ITX2D_ITERS=12 python tb/runner.py itx2d
 run itx2d_unit_unroll_seed2 ITX_UNROLL=1 ITX2D_ITERS=12 ITX2D_SEED=2 python tb/runner.py itx2d
 run itx2d_unit_seed2   ITX2D_ITERS=12 ITX2D_SEED=2 python tb/runner.py itx2d
+# a copy of itx2d's `col` (rtl/copy_ff.sv, K60-305) that stays at 0 ends the run by itx2d's own check, in both engines
+run itx2d_copy         bash -c 'n=0; for u in 0 1; do for k in 1 2; do ITX_UNROLL=$u ITX2D_ITERS=1 TS_PLUSARGS=+copy_lost=$k python tb/runner.py itx2d > logs/itx2d-copy.txt 2>&1 && { echo "FAIL: copy $k lost and the run went on"; exit 1; }; grep -q "itx2d: a copy of col differs" logs/itx2d-copy.txt || { echo "FAIL: copy $k: another end:"; tail -5 logs/itx2d-copy.txt; exit 1; }; n=$((n + 1)); done; done; echo "OK: {copies: $n}"'
 run lf_edge_unit       OK_NEED=on:10000,param_sets:48,size16:3000,size8:4000,size4:1600 TS_SEEDS=2,3,7,8,20,47,70 TS_W=192 TS_H=160 python tb/runner.py lf_edge   # the deblocking edge decision (apply, size, strength) vs lf_model, every position of every plane
 run lf_edge_inter      OK_NEED=on:15000,inter_positions:17000,size16:1700,size8:400,size4:2000 TS_LF_VEC="$PWD/tb/vectors/lf_edge_inter" python tb/runner.py lf_edge   # six inter frames of our own streams (tools/gen_filter_vectors.py): reference and mode deltas, the skip-and-inter rule
 run lf_filt_chroma     OK_NEED=chroma6:3600,narrow_hev:3200 LFF_PIPE=1 LF_CHROMA_ONLY=1 python tb/runner.py lf_filt   # the chroma-only build (LUMA = 0)
@@ -242,6 +244,7 @@ run sr_stream_nl2      OK_NEED=geometries:600,corners:20,slow:20,samples:230000,
 run sr_stream_nl1      OK_NEED=geometries:600,corners:20,slow:20,samples:230000,bypass:10,empty:20,wide:10,busy:200000 SR_NL=1 SR_BANDS=200 SR_SEED=4 python tb/runner.py sr_stream   # the upscaler of the boundary lines: one sample a clock
 run sr_stream_wide     OK_NEED=geometries:600,samples:230000,busy:200000 SR_NL=4 SR_WIDE=3840 SR_BANDS=48 SR_SEED=5 python tb/runner.py sr_stream   # pictures up to 3,840 samples wide
 run sr_stream_widths   OK_NEED=geometries:37552 SR_GEOM=all SR_NL=2 SR_BANDS=60 SR_SEED=6 python tb/runner.py sr_stream   # the step and the first position of every pair of plane widths up to 4,096
+run sr_stream_faults   OK_NEED=faults_seen:3 bash tools/sr_stream_faults.sh build/sr_stream_faults   # its own checks: a tag that changes between columns, a word used that was written while it was read (BUG-115)
 run fc_plane_sr        OK_NEED=sr_frames:8,by_lr:800,by_cdef:330 FC_SR=1 TS_SEEDS=3,5,7,403,11,13,41,42,218 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain on frames taken as super-resolution frames (a denominator and fresh restoration units drawn per frame)
 run fc_top_sr          OK_NEED=sr_frames:8,by_lr:800,by_cdef:230,mono:1 FC_SR=1 TS_SEEDS=2,3,4,5,254,7,8,278,218 python tb/runner.py fc_top_tb_top test_fc_top
 run fc_top_sr_odd      OK_NEED=sr_frames:6,by_lr:800,by_cdef:480 FC_SR=1 TS_SEEDS=41,42,43,44,45,46 TS_W=133 TS_H=99 python tb/runner.py fc_top_tb_top test_fc_top
@@ -454,6 +457,8 @@ runsh argon_features   TS_NEED=ibc:9000,ibc_half:40,superres:2,reshown:1 SHARDS=
 # least-squares sums show a wrong ls_z here, the pictures of dec_inter do not. inter_wedge: ls_first and ls_ok.
 # inter_mask2: inter blocks over 64 samples with a residual (wide_inter in the OK line, 11; the others here have none), the
 # only ones whose transform-size walk has several max-tx units
+# a header that moves while a tile is decoded ends the run (tile_syntax's check, K60-305): one bit of hdr, of ihdr, of the distances, 300 clocks after the start
+run tile_syntax_still TS_SCREEN=0 TS_SEEDS=1 bash -c 'for q in hdr:235 ihdr:1149 mf_dst_dist:7; do TS_HDR_MOVE=$q:300 python tb/runner.py tile_syntax > logs/still.txt 2>&1 && { echo "FAIL: $q moved and the run went on"; exit 1; }; grep -q "a frame value moved while a tile is decoded" logs/still.txt || { echo "FAIL: $q: another end:"; tail -5 logs/still.txt; exit 1; }; done; echo "OK: {still: 3}"'
 IIVFS=$(for s in 10046 10001 10041 8854; do echo -n "$ARGON/test$s.obu,"; done; echo -n "$PWD/streams/inter/inter_wedge_8bit.ivf,$PWD/streams/inter/inter_mask2_8bit.ivf")
 # MVW=1: every read of the motion stores against their window and against the full-size store of before K60-252
 # (tb/mv_win_check.sv, docs/motion-stores.md); no measurable time (inter 375 s of processor time with it, 381 without)

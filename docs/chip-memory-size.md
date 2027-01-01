@@ -1,5 +1,7 @@
 # How the on-chip memory gets smaller for a chip (K60-240)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 _Study note, 2026-12-25, on commit dc81a54. "Now" and "today" mean that commit. Steps 1 and 3 have been built since (K60-242, K60-244). What is left after them, with
 two tiles an engine, and what comes next: last section, "What is left"._
 
