@@ -383,7 +383,7 @@ run dec_host_gen_holds TS_AXI_HOLD="m_rf_axi_:w=0.5/400" FBX=9 FBY=10 ITX_LANES=
 run dec_host_palslots  TS_NEED=palette:175,wait_palslot:1000 TS_PLUSARGS="+te_slow=600" FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/synth/screen_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run dec_host_inter     TS_NEED=inter:8,obmc:35,restored:15 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # dec_host's registers and a tap of the same bus are equal in every clock, and the starts: by induction, for any writes (K60-277)
-run reg_bus_prove      OK_NEED=proven:2,faults_seen:4 bash tools/prove_reg_bus.sh build/prove_nightly
+run reg_bus_prove      OK_NEED=proven:2,faults_seen:6 bash tools/prove_reg_bus.sh build/prove_nightly
 run reg_small_prove    OK_NEED=proven:1,faults_seen:3 bash tools/prove_reg_small.sh build/prove_small   # the filter planes' smaller copies leave out nothing that is read
 run reg_read_prove     OK_NEED=read_kept:1,faults_seen:3 bash tools/prove_reg_read.sh build/prove_read   # the chip: no part reads a header bit that its copy leaves out
 run dec_host_regprobe  REG_PROBE=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TPE=2 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf,$PWD/streams/inter/inter2a_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
@@ -585,6 +585,8 @@ run host_lanes_unit    python3 tools/host/test_lanes.py
 # the reference caches (REF_CACHE = 16 KB a fetcher, K60-281; off in every other suite): each line that comes from one is compared with memory
 # as it is delivered (tb/ref_cache_shadow.sv), so a stale one fails whatever the picture makes of it. TS_NO_RST: no soft reset between the
 # frames, the frame start alone must forget the lines. _ibc: the flush's answers come late, so the copies wait for their rows and read them right after
+# starts beside work that still runs (a tile or a load beside a tile row, a load beside a load) and formats the build has not: refused, and the pictures stay right
+run dec_host_starts OK_NEED=tile_beside_tile:10,load_beside_tile:10,load_beside_load:2,formats:3 HW8=2 RCH2=1 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TE=2 TS_FRAMES=0,1,2 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf,$PWD/streams/inter/mf_tall1c_8bit.ivf" python tb/runner.py dec_host test_dec_host_starts
 # three streams without a soft reset anywhere, two of them 11 bands high, and the tiles start only when the loads have run as far ahead as they may (TS_PAUSE):
 # until 2026-12-31 the limit of the frame before stood, and the bands 4 and up were written over the first ones. And a frame without a motion field behind a smaller
 # one that had it: it must not wait for that one's bands. dec_top names every band written and read, and stops at a wrong one

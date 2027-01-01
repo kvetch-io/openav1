@@ -454,7 +454,7 @@ async def early_start(dut):
 async def start_clock(dut):
     host, ax, mem, g = await bring_up(dut, stall=0)          # no gaps: a job takes the same clocks each time
     d, fl = dut, dut.u_flush
-    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {**{n: 0 for n, _ in HR.HDR_FIELDS}, "bit_depth": 8, **HR.size_vals(200, 16)}), HR.HDR_WORDS)
+    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {**{n: 0 for n, _ in HR.HDR_FIELDS}, "bit_depth": 8, "ssx": 1, "ssy": 1, **HR.size_vals(200, 16)}), HR.HDR_WORDS)
     PIC, MV, SEG, CDF = 0x1000_0F80, 0x4000_0FC0, 0x4100_0FC0, 0x4200_0FC0
     size = [(200, 16), (100, 8), (100, 8)]
     for p, (w, h) in enumerate(size):

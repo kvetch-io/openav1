@@ -72,7 +72,7 @@ endmodule
 `define REG_PROBE_FAULT 0
 `endif
 bind dec_host reg_tap_probe #(.NL(NL), .TPE(TPE), .FAULT(`REG_PROBE_FAULT)) u_reg_tap_probe (.clk, .aresetn, .bus(reg_bus), .wr(do_write),
-    .srst(ctrl[0]), .start({go_save, start[6], 4'd0, go_frame, go_tile}), .r('{hdr: hdr, ihdr: ihdr, rh: rh, lh: lh, ch: ch,
+    .srst(ctrl[0]), .start({go_save, go_load, 4'd0, go_frame, go_tile}), .r('{hdr: hdr, ihdr: ihdr, rh: rh, lh: lh, ch: ch,
         ref_planes: ref_planes, ref_dims: ref_dims, ref_scales: ref_scales, ref_slot: ref_slot_r, ref_cfg: ref_cfg_r[1:0],
         cur_planes: cur_planes, cur_cfg: dma_cfg[1:0],
         mf_nsrc: mf_nsrc_r[2:0], mf_src_base: mf_src_base, mf_src_rowb: mf_src_rowb, mf_src_sign: mf_src_sign,

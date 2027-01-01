@@ -762,7 +762,7 @@ module dec_top
     end else begin : g_nofsw
         assign fs_hold = 1'b0; assign fs_row_ready = 1'b0; assign fs_row_idx = '0; assign fs_owed = 1'b0; assign fs_rd_data = '0;
     end
-    // the window build's limits (docs/frame-memory.md): 64-pixel superblocks (128 with SB128), 4:2:0 or mono, at most
+    // the window build's limit (docs/frame-memory.md; its formats are dec_host's business, which starts no other): at most
     // TE x TPE tile columns (a tile column spans every row, so a window of the full width could never release one unless every
     // column of the row is decoded at once: rtl/tile_engines.sv). And in every build a tile needs its frame: the chain
     // runs under the sequencer, so a tile started without frame_start would never be filtered. Sticky until the next
@@ -770,8 +770,7 @@ module dec_top
     logic win_unsup;
     always_ff @(posedge clk) begin
         if (rst || frame_start) win_unsup <= 1'b0;
-        else if ((FRAME_WIN > 0) && tile_busy && ((hdr_y.sb128 && SB128 == 0) || (!hdr_y.mono && !(hdr_y.ssx && hdr_y.ssy))
-                                                  || 32'(n_tile_cols_q) > TE * TPE                       // more tile columns than lanes
+        else if ((FRAME_WIN > 0) && tile_busy && (32'(n_tile_cols_q) > TE * TPE                          // more tile columns than lanes
                                                   || 32'(n_tile_cols_q) != ((eng_mask_q == '0) ? 32'd1 : 32'($countones(eng_mask_q))))) win_unsup <= 1'b1;   // or tile columns one after another: superblocks out of raster order
         else if (tile_busy && !seq_active) win_unsup <= 1'b1;
     end
@@ -790,6 +789,8 @@ module dec_top
     // may pulse frame_start before it loads the header.)
     always_ff @(posedge clk) if (!rst && tile_start && hdr_y.bit_depth != 4'd8 && hdr_y.bit_depth != 4'd10)
         $fatal(1, "dec_top: a frame of %0d bits: 8 and 10 only (K60-247)", hdr_y.bit_depth);
+    always_ff @(posedge clk) if (!rst && tile_start && FRAME_WIN > 0 && ((hdr_y.sb128 && SB128 == 0) || (!hdr_y.mono && !(hdr_y.ssx && hdr_y.ssy))))
+        $fatal(1, "dec_top: a format the window build has not (superblocks of 128: %b, mono %b, subsampling %b%b)", hdr_y.sb128, hdr_y.mono, hdr_y.ssx, hdr_y.ssy);
 `endif
     logic row_rel;
     assign row_final = RING ? fb2_strip : row_rel;

@@ -37,8 +37,9 @@
 //                       {16'hACE5, TE} (an image without them: a count), 97 clocks lost to late bytes, 104 + e engine e's own, 112 + e its lateness
 //   0x1E8 ERR       R   what went wrong since the last frame start (or reset), one sticky bit a cause; the host reads it when
 //                       the frame has ended and its rows are written (AV1-21, docs/damaged-streams.md). The stream: 0 a Golomb
-//                       length past the specification's 20, 1 an intra block copy vector it forbids, 2 a tile outside the build's limits (superblock size, chroma
-//                       format, tile columns), a tile start while no frame runs (it does not start: K60-298), or a start with a header the decoder does not take: a bit depth other than 8 and 10, a picture size
+//                       length past the specification's 20, 1 an intra block copy vector it forbids, 2 a tile outside the build's limits (tile columns), a start beside
+//                       work that is not over (a tile while no frame or another tile row runs, a load while a load, a projection or a tile row runs: it does not start, what runs goes on), or a
+//                       start with a header the decoder does not take: a bit depth other than 8 and 10, 4:2:2 or 4:4:4, superblocks of 128 without SB128, a picture size
 //                       that is 0, above the build's or not the one of mi_rows and mi_cols (nothing is started then: below), 3 an inter feature reconstruction does not have. The bus:
 //                       4 a reference read, 5 a frame-state load, 6 a motion-projection read, 7 a picture row's write,
 //                       8 a sideband write, 9 a CDF save's write. 11 a read of tile bytes (that tile ends
@@ -402,14 +403,19 @@ module dec_host
     logic [13:0]       err;                                  // ERR: held from the frame start on
     logic              go_tile, go_save;
     // Both are decided where the write goes on the bus (reg_bus_src): st_fmt and st_open are what it saw, start is the word as written
-    logic              st_fmt, st_open, st_none;
+    logic              st_fmt, st_open, st_none, st_row, st_ld;
+    // And for a format this build has not: 4:2:0 and mono only, superblocks of 128 with SB128 (until 2026-12-31 only ERR bit 2, and the tile ran on, perhaps for ever)
     always_ff @(posedge clk) begin
-        fmt_bad <= ((hdr.bit_depth != 4'd8) && (hdr.bit_depth != 4'd10)) || size_bad;
+        fmt_bad <= ((hdr.bit_depth != 4'd8) && (hdr.bit_depth != 4'd10)) || size_bad || (FRAME_WIN > 0 && ((!hdr.mono && !(hdr.ssx && hdr.ssy)) || (SB128 == 0 && hdr.sb128)));
         if (rst) refused <= 1'b0; else if (start[0] || start[1]) refused <= st_fmt || early || st_none;
     end
     assign early = start[1] ? st_open : err[13];
     // Nor does a tile start when no frame runs (K60-298, ERR bit 2): its blocks' motion vectors and segment ids would be written behind the area of the frame before
-    assign go_tile = start[0] && !st_fmt && !early && !st_none;
+    // Nor a tile beside a tile row that still runs, nor a load beside a load, a projection or a tile row: what runs goes on undisturbed and gives its
+    // own done, and ERR bit 2 is all that is left of the start
+    logic              go_load;
+    assign go_tile = start[0] && !st_fmt && !early && !st_none && !st_row;
+    assign go_load = start[6] && !st_fmt && !st_ld;    // (a load for a header that is refused would wait for its tiles for ever, and the next load with it)
     assign go_frame = start[1] && !st_fmt && !early;
     assign go_save = start[7] && !st_fmt;
     logic              tile_busy, tile_done_lvl;
@@ -514,7 +520,7 @@ module dec_host
         .clk(dclk), .rst(rst_e[TE]), .rst_e(rst_e[TE-1:0]), .reg_bus, .hdr(hdr_p), .ihdr(ihdr_p), .rh(CP ? '0 : rh), .lh(CP ? '0 : lh), .ch(CP ? '0 : ch),
         .in_data, .in_valid, .in_ready, .in_eos,
         .def_we, .def_addr, .def_grp, .def_data, .rb_en(rb_en | sv_rb_en), .rb_addr(sv_busy ? sv_rb_row : def_addr), .rb_grp(sv_busy ? sv_rb_grp : def_grp), .rb_sel(sv_busy ? sv_eng : lane_sel), .rb_data,
-        .ld_start(start[6]), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err, .pj_busy,
+        .ld_start(go_load), .ld_cfg(ld_cfg_r[3:0]), .ld_seg_base, .ld_seg_rowb, .ld_cdf_base, .ld_busy, .ld_done, .ld_err, .pj_busy,
         .mf_nsrc(mf_nsrc_r[2:0]), .mf_src_base, .mf_src_rowb, .mf_src_sign, .mf_src_tocur, .mf_src_off, .mf_dst_dist(CP ? '0 : mf_dst_dist),
         // the segment-map write port is the dec_top testbenches' (builds without the loader); here the card loads it
         .sp_we(1'b0), .sp_wrow('0), .sp_wwc('0), .sp_wdata('0),
@@ -695,7 +701,7 @@ module dec_host
             if (sv_busy && m_axi_bvalid && m_axi_bresp[1] && !fs_quit) sv_err <= 1'b1;
             sv_out <= sv_out + 4'((fss == SV_W) && fs_wvalid && m_axi_wready && fs_wlast) - 4'(sv_busy && m_axi_bvalid);
             if (start[7]) begin sv_pend <= go_save; sv_done_s <= !go_save; sv_err <= !go_save; end   // refused: over at once, with its error
-            if (start[6]) ld_done_s <= 1'b0; else if (ld_done) ld_done_s <= 1'b1;
+            if (go_load) ld_done_s <= 1'b0; else if (ld_done || (start[6] && st_fmt && !st_ld)) ld_done_s <= 1'b1;   // (refused for its header: done at once)
             if (fs_row_ready) begin fs_pend <= 1'b1; fs_row <= fs_row_idx; end
             if (go_frame) begin fs_mv_cur <= fs_mv_base; fs_seg_cur <= fs_seg_base; fs_rows <= '0; fs_err <= 1'b0; end
             if (fs_awvalid && m_axi_awready) begin fs_awvalid <= 1'b0; fs_addr <= fs_addr + 40'({fs_len, 3'b000}); end
@@ -780,7 +786,7 @@ module dec_host
         prev_open  <= aresetn && (frame_busy || dma_pend || fs_busy);
         err_was    <= rst ? '0 : err_in;
         err[9:0]   <= rst ? '0 : (clr ? err_in & 10'h060 : err[9:0] | (err_in & ~(err_was & ~10'h060)))
-                                 | {start[7] && st_fmt, 6'd0, ((start[0] || start[1]) && st_fmt) || st_none, 2'd0};   // a refusal counts each time: sv_err may still be up from the one before
+                                 | {start[7] && st_fmt, 6'd0, ((start[0] || start[1] || start[6]) && st_fmt) || st_none || st_row || st_ld, 2'd0};   // a refusal counts each time: sv_err may still be up from the one before
         err[10]    <= !rst && (treg_ev || (clr ? err10_next : err[10]));
         err[11]    <= !rst && (tr_berr || (err[11] && !clr));
         err[12]    <= !rst && (dec_pad || (err[12] && !clr));
@@ -803,9 +809,9 @@ module dec_host
     // Every write passes the register bus, dec_host's own registers take theirs from its end: do_write, wi, w_d and w_s are the write two
     // clocks after take, in the clock in which every part does it (reg_bus_src, reg_tap)
     reg_bus_pkg::reg_bus_t reg_q;
-    logic [7:0]  sq_raw; logic sq_fmt, sq_open, sq_none;
-    reg_bus_src u_src (.clk, .aresetn, .req(aw_v && w_v && !s_axi_bvalid), .a(aw_a[11:2]), .d(ax_d), .be(ax_s), .take, .hs_busy, .fmt_bad, .prev_open, .closed(err[13]), .no_frame(!frame_busy),
-        .bus(reg_bus), .q(reg_q), .st_raw(sq_raw), .st_fmt(sq_fmt), .st_open(sq_open), .st_none(sq_none), .idle(bus_idle));
+    logic [7:0]  sq_raw; logic sq_fmt, sq_open, sq_none, sq_row, sq_ld;
+    reg_bus_src u_src (.clk, .aresetn, .req(aw_v && w_v && !s_axi_bvalid), .a(aw_a[11:2]), .d(ax_d), .be(ax_s), .take, .hs_busy, .fmt_bad, .prev_open, .closed(err[13]), .no_frame(!frame_busy), .row_on(tile_row), .ld_on(tile_row || ld_busy || pj_busy),
+        .bus(reg_bus), .q(reg_q), .st_raw(sq_raw), .st_fmt(sq_fmt), .st_open(sq_open), .st_none(sq_none), .st_row(sq_row), .st_ld(sq_ld), .idle(bus_idle));
     assign do_write = reg_q.v;
     assign w_d = reg_q.d;
     assign w_s = reg_q.be;
@@ -854,7 +860,7 @@ module dec_host
     end
 `endif
     // ---------------------------------------------------------------- interrupt, watchdog, lock, idle (rtl/host_ctl.sv)
-    // Every START gets its answer, the refused ones too: an interrupt handler never waits for a frame that did not begin. A refusal is an event of its own,
+    // Every START gets its answer, the refused ones too (a tile or a load refused because one runs: that one's, and ERR's at once): an interrupt handler never waits for a frame that did not begin. A refusal is an event of its own,
     // because the bit it sets in ERR or STATUS may still be up from the one before
     logic [7:0]  ev;
     logic        td_was, fd_was, ld_was, sv_was, idle_was, fr_open, ctl_we, no_go;
@@ -863,9 +869,9 @@ module dec_host
     assign ev[0] = (tile_done_lvl && !td_was) || (start[0] && no_go);                       // the tile row is decoded
     assign ev[1] = (frame_done_lvl && !fd_was) || (start[1] && no_go);                      // the frame's last row is through the filters
     assign ev[2] = !rst && fr_open && prev_open && !(frame_busy || dma_pend || fs_busy);    // all of the frame is in DRAM: the next may start
-    assign ev[3] = ld_done_s && !ld_was;                                                    // the CDF rows are in
+    assign ev[3] = (ld_done_s && !ld_was) || (start[6] && st_fmt && !st_ld);                                                   // the CDF rows are in
     assign ev[4] = (sv_done_s && !sv_was) || (start[7] && !go_save);                        // the CDF save is over
-    assign ev[5] = !rst && ((err_in & ~err_was) != '0 || treg_ev || ((start[0] || start[1]) && no_go) || (start[7] && st_fmt)   // ERR gets a cause
+    assign ev[5] = !rst && ((err_in & ~err_was) != '0 || treg_ev || ((start[0] || start[1]) && no_go) || st_row || st_ld || ((start[6] || start[7]) && st_fmt)   // ERR gets a cause
                             || (tr_berr && (!err[11] || clr)) || (dec_pad && (!err[12] || clr)));
     assign ev[6] = 1'b0;                                                                    // the watchdog's place
     assign ev[7] = idle && !idle_was;                                                       // nothing runs any more; also after a soft reset
@@ -909,7 +915,7 @@ module dec_host
             for (int i = 0; i < 8; i++) def_w[i] <= '0;
             for (int i = 0; i < 16; i++) begin hdr_w[i] <= '0; rh_w[i] <= '0; lh_w[i] <= '0; ch_w[i] <= '0; end
             for (int i = 0; i < 64; i++) ih_w[i] <= '0;
-            start <= '0; st_fmt <= 1'b0; st_open <= 1'b0; st_none <= 1'b0; hs_run <= 1'b0; hs_rb <= 1'b0; hs_g <= '0; rb_l1 <= 1'b0; rb_l2 <= 1'b0; rb_g1 <= '0; rb_g2 <= '0;
+            start <= '0; st_fmt <= 1'b0; st_open <= 1'b0; st_none <= 1'b0; st_row <= 1'b0; st_ld <= 1'b0; hs_run <= 1'b0; hs_rb <= 1'b0; hs_g <= '0; rb_l1 <= 1'b0; rb_l2 <= 1'b0; rb_g1 <= '0; rb_g2 <= '0;
             dma_cfg <= '0;
             fs_cfg <= '0; fs_mv_base <= '0; fs_seg_base <= '0; fs_mv_rowb <= '0; fs_seg_rowb <= '0; perf_sel <= 7'd0;
             ld_cfg_r <= '0; ld_seg_base <= '0; ld_seg_rowb <= '0; ld_cdf_base <= '0; sv_cdf_base <= '0; sv_eng <= '0;
@@ -918,7 +924,7 @@ module dec_host
             for (int sl = 0; sl < 8; sl++) begin rs_w[sl] <= '0; rs_h[sl] <= '0; rs_xs[sl] <= 16'd16384; rs_ys[sl] <= 16'd16384; for (int pl = 0; pl < 3; pl++) begin rs_base[sl][pl] <= '0; rs_stride[sl][pl] <= '0; end end
             ref_slot_r <= '0; ref_cfg_r <= '0;
         end else begin
-            start <= '0; st_none <= 1'b0;
+            start <= '0; st_none <= 1'b0; st_row <= 1'b0; st_ld <= 1'b0;
             if (hs_run) begin hs_g <= hs_g + 2'd1; hs_run <= (def_grp != 2'd3); end
             rb_l1 <= rb_en; rb_l2 <= rb_l1; rb_g1 <= def_grp; rb_g2 <= rb_g1;
             if (rb_l2)
@@ -942,7 +948,7 @@ module dec_host
             if (do_write) begin
                 case (wi)
                     10'h002: ctrl <= strb(ctrl, w_d, w_s);
-                    10'h003: begin start <= sq_raw; st_fmt <= sq_fmt; st_open <= sq_open; st_none <= sq_none; end
+                    10'h003: begin start <= sq_raw; st_fmt <= sq_fmt; st_open <= sq_open; st_none <= sq_none; st_row <= sq_row; st_ld <= sq_ld; end
                     10'h00B: if (w_d[CDF_AW-1:0] < CDF_AW'(CDF_ROWS)) begin def_addr_r <= cdf_row_of(w_d[CDF_AW-1:0]); hs_run <= !w_d[31] || read_ok; hs_rb <= w_d[31]; hs_g <= '0; end   // (locked: no row is read back)
                     10'h00E: eng_mask_r <= w_d[NL-1:0];
                     default: ;
@@ -1112,7 +1118,7 @@ module dec_host
             up <= {up[1:0], aresetn};
             if (cmp) begin
                 n_cmp <= n_cmp + 1;
-                if (go_frame || go_tile || start[6]) if (reg_gm(ihdr.gm_params) != ihdr.gm_params) $fatal(1, "dec_host: gm_params hold a value the syntax cannot make (reg_bus_pkg reg_gm)");
+                if (go_frame || go_tile || go_load) if (reg_gm(ihdr.gm_params) != ihdr.gm_params) $fatal(1, "dec_host: gm_params hold a value the syntax cannot make (reg_bus_pkg reg_gm)");
                 for (int i = 0; i < TE; i++) if (u_dec.hdr_c[i] != hdr || u_dec.ihdr_c[i] != gm_of(ihdr) || u_dec.dst_c[i] != mf_dst_dist) $fatal(1, "dec_host: the copy of engine pair %0d is not what dec_host has", i / 2);
                 if (u_dec.hdr_r != reg_hdr(hdr, R_REC) || u_dec.ihdr_r != reg_ihdr(gm_of(ihdr), R_REC) || u_dec.rh_r != rh || u_dec.ref_slot_r != ref_slot_r || u_dec.ref_planes_r != ref_planes || u_dec.ref_dims_r != ref_dims
                     || u_dec.ref_scales_r != ref_scales || u_dec.ref_cfg_r != ref_cfg_r[1:0] || u_dec.cur_planes_r != cur_planes || u_dec.cur_cfg_r != {pk10, fmt16}) $fatal(1, "dec_host: reconstruction's copy is not what dec_host has");
@@ -1128,11 +1134,13 @@ module dec_host
     logic [7:0] sent;
     always_ff @(posedge clk) begin
         sent <= (aresetn && do_write && wi == 10'h003) ? w_d[7:0] : 8'd0;
-        if (aresetn && sent != {go_save, start[6], 4'd0, go_frame, go_tile}) $fatal(1, "dec_host: starts %b on the bus, %b here", sent, {go_save, start[6], 4'd0, go_frame, go_tile});
+        if (aresetn && sent != {go_save, go_load, 4'd0, go_frame, go_tile}) $fatal(1, "dec_host: starts %b on the bus, %b here", sent, {go_save, go_load, 4'd0, go_frame, go_tile});
     end
     // prev_open is some clocks old when a start is decided: nothing may have begun since (K60-280)
     always_ff @(posedge clk) if (!rst && go_frame && (frame_busy || dma_pend || fs_busy))
         $fatal(1, "dec_host: a frame starts on the one before (busy: frame %b, flush %b, frame state %b)", frame_busy, dma_pend, fs_busy);
+    always_ff @(posedge clk) if (!rst && ((go_tile && tile_row) || (go_load && (tile_row || ld_busy || pj_busy))))
+        $fatal(1, "dec_host: a start (tile %b, load %b) on work that runs (tile row %b, load %b, projection %b)", go_tile, go_load, tile_row, ld_busy, pj_busy);
     int fl_rd_stalls;                                        // clocks a read of the row flush was refused, this frame (TS_FLUSH_SLOW)
     always_ff @(posedge clk) fl_rd_stalls <= (!aresetn || go_frame) ? 0 : fl_rd_stalls + 32'(frd_req && !frd_rdy);
     // The lanes, their columns and their order stand still from the tile start to the tile row's end (tile_engines takes them

@@ -31,7 +31,7 @@ There is no figure here for any process but Nangate45. An older commit was also 
 
 Not supported:
 
-- 4:2:2 and 4:4:4. The decoder flags them.
+- 4:2:2 and 4:4:4, and superblocks of 128 in a build with `SB128=0`. Refused at the frame's start like 12 bits.
 - A tile of 64 MB or more, or past the 40-bit address. Not read, ERR bit 10. The same for a tile outside the address window, if one is set (4 KB pages, can be
   locked until reset). The window is for tile bytes alone: nothing checks the other addresses the host gives, those of the references, the
   picture, the sideband and the CDFs. A read of tile bytes that fails sets ERR bit 11, a tile that needs more bytes than it has ERR bit 12.
@@ -172,7 +172,7 @@ names and layouts for a driver in `tb/host_regs.py`. "Parts": in the chip's buil
 | `0x000` | ID | R | `0xA71D0001` |
 | `0x004` | CFG | R | the build: engines, columns, picture size as powers of two, options |
 | `0x008` | CTRL | RW | bit 0 soft reset; [21:16] tile columns; [26:24] lane of the CDF read-back |
-| `0x00C` | START | W | bit 0 tile row, 1 frame, 6 load, 7 CDF save |
+| `0x00C` | START | W | bit 0 tile row, 1 frame, 6 load, 7 CDF save. **Bit 6 needs the frame's header first**: with a header the decoder refuses (none written since `aresetn`, 12 bits, a format or a size) nothing is loaded, ERR bit 2 is set, and load done (FS_STATUS bit 3, IRQ bit 3) comes all the same: read ERR behind it. Beside a load, a projection or a tile row that runs it is refused too, with ERR bit 2; then load done is the running one's |
 | `0x010` | STATUS | R | tile and frame busy and done, error, reads owed |
 | `0x014`, `0x018` | PERF_SYN, PERF_REC | R, **lockable** | clocks lost in the syntax engines and in reconstruction |
 | `0x02C` | DEF_ADDR | W | sends DEF_DATA as a CDF row; bit 31: reads the row back (**lockable**) |
@@ -210,10 +210,10 @@ Three pins beside the buses (`rtl/host_ctl.sv`; 718 um2 or 900 NAND2 on Nangate4
 
 | Bit | Cause |
 |---|---|
-| 0 | a tile row is decoded, or its START was refused |
+| 0 | a tile row is decoded, or its START was refused (not when it was refused because a tile row runs: then that row's end is the cause) |
 | 1 | the frame is through the filters, or its START was refused |
 | 2 | all of the frame is in DRAM (picture, motion vectors, segment ids): the next frame may start |
-| 3 | the load is done |
+| 3 | the load is done, or refused for its header |
 | 4 | the CDF save is over, or was refused |
 | 5 | ERR got a cause, also one that already stood |
 | 6 | watchdog |
@@ -281,6 +281,21 @@ With super-resolution `mi_cols` and `superres_denom` are not compared with the w
 Until then such a base could end the decoder's work for good: a CDF save that met a 4 KB page's end there asked for 256 beats and sent 32, and no soft reset ended that.
 Suites `dec_host_align`, `dec_host_align_cp`; `dec_host_align_lost` takes one mask out and must fail.
 
+**Starts beside running work are refused** (since 2026-12-31): START bit 0 while a tile row runs, and START bit 6 while a load, a projection or a tile row runs. ERR bit 2 is set;
+what runs is not disturbed and reports its own done. START bit 6 with a header that is refused at the frame's start (12 bits, a format or a size) is refused too, and its load is
+"done" at once. Suite `dec_host_starts`.
+
+**What must stand still.** These registers are read while the decoder works, and nothing checks a write to them:
+
+| Registers | From | Until |
+|---|---|---|
+| the headers, the reference table, bases and strides of the references and the picture | START bit 1 | all of the frame is in DRAM (IRQ bit 2) |
+| the registers of the load (`0x700` and up) and of the projection (`0x720` and up) | START bit 6 | the frame's last tile row is decoded. Load done says only that the CDF rows are in: the segment map and the motion field follow band by band |
+| tile columns, the lanes in use, LANE_ORDER, TILE_ENG | START bit 0 | that tile row is done |
+
+**Two values that must be as given here.** DMA_CFG bit 8 must be 1 in a build with a ring of rows (`FRAME_WIN` above 0, so in every build for a card or a chip). With
+super-resolution `mi_cols`, `superres_denom` and `frame_width` must fit each other (specification 5.9.8): the decoder does not compare them, see "The picture's size" above.
+
 **Base addresses and strides are not checked otherwise.** The decoder writes where they say. Keeping it to its own memory is the integrator's address window (AV1-33).
 
 The limits protect the arrays, not the picture: a value inside the range that is wrong for the frame gives a wrong picture. The other rules
@@ -312,11 +327,20 @@ header fields. `HostDecoder.decode_frames_inter` (`tb/host_regs.py`) does all of
 - **CDF rows.** Load the primary slot's; without a primary slot the defaults, by `base_q_idx`. A frame with `disable_frame_end_update_cdf` saves none: its slots get the rows it started with, the
   defaults of its own `base_q_idx` included. Otherwise they are saved from the lane of `context_update_tile_id`, after that tile's row.
 - **Motion-field sources (7.9).** The host picks them by order hint. A slot whose frame had another `mi_rows` or `mi_cols`, or was a key or intra-only frame, is no source.
-- **Header before the load.** The frame's header registers are written before START bit 6: the loader and the projection take the size from them.
+- **Header before the load.** The frame's header registers are written before START bit 6: the loader and the projection take the size from them, and without a valid header the load is refused.
+  A soft reset (CTRL bit 0) keeps the header registers, `aresetn` clears them.
 - **Buffers.** Because areas are handed on, a slot can name a map or CDF rows inside another frame's buffer. A buffer is free only when no slot names its picture **or** any of its areas.
 - **Reference sizes.** A slot's width is the upscaled one, and the scale factors are that width and the slot's height over this frame's `FrameWidth` (the coded one, before super-resolution) and `FrameHeight` (7.11.3.3).
 - **A key frame shown again** (`show_existing_frame`) puts its picture, its areas and its header fields into all eight slots (7.21).
 - **From the header parser:** loop filter deltas, segmentation features and global motion of the primary slot, or their defaults, are filled in by the host; the decoder has only this frame's values.
+
+## What the memory must do
+
+- **A write that has its answer is seen by every read after it, on every port.** The picture goes out on one port and comes back as a reference on two others, and the decoder takes the
+  write's answer (`BVALID`) for "it is there". An interconnect or a cache that answers writes early must keep this for all five channels.
+- **Read answers come in the order of the addresses** on each port. There are no ID signals. `RLAST` is up at each burst's last beat and nowhere else, and no beat comes that was not asked for.
+- **Write addresses and write data may be taken in any order.** The decoder offers a burst's data without waiting for its address to be taken, and never makes a `VALID` wait for a `READY`
+  (since 2026-12-31; before, a memory that waited for the data first stopped the decoder). Suites `dec_host_aw_wait`, `dec_host_aw_first`.
 
 ## Secure and non-secure accesses
 

@@ -350,6 +350,7 @@ async def load_after_load(dut):
                 if g == 3:                                   # the row's last group: cdf_gather has it now
                     rows[i] = HR.M.row_of_groups(i, [v for _, v in sorted(parts.pop(i).items())])
     cocotb.start_soon(loader())
+    await write_depth(ax)                                    # the header before the load: without a good one the load is refused
     for a, v in ((HR.R_LD_CFG, 2), (HR.R_LD_CDF_HI, 0)):
         await ax.write(a, v)
     over = 0
@@ -383,7 +384,7 @@ async def load_after_load(dut):
 
 async def write_depth(ax):
     """a frame header that says 8 bits a sample, 8x8 samples and nothing else: a START with a depth or a size the decoder does not take is refused (ERR bit 2)"""
-    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {**{n: 0 for n, _ in HR.HDR_FIELDS}, "bit_depth": 8, **HR.size_vals(8, 8)}), HR.HDR_WORDS)
+    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {**{n: 0 for n, _ in HR.HDR_FIELDS}, "bit_depth": 8, "ssx": 1, "ssy": 1, **HR.size_vals(8, 8)}), HR.HDR_WORDS)
 
 
 @cocotb.test()

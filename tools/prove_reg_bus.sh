@@ -24,7 +24,7 @@ for p in "8lanes 4 2" "4lanes 4 1"; do
   echo "$1: proven"
 done
 caught=0
-for f in "nowait|!(a == A_START \&\& !idle)|1'b1" "refused|d: (a == A_START) ? {24'd0, ok} : d|d: d" "row|!(def_way \&\& !idle)|1'b1" "noframe|!shut \&\& !none|!shut"; do
+for f in "nowait|!(a == A_START \&\& !idle)|1'b1" "refused|d: (a == A_START) ? {24'd0, ok} : d|d: d" "row|!(def_way \&\& !idle)|1'b1" "noframe|!shut \&\& !none|!shut" "tilerow|!none \&\& !row2|!none" "load|!fmt_bad \&\& !ld2|!fmt_bad"; do
   IFS='|' read -r n from to <<< "$f"; from=${from//\\&/&}
   rm -rf rtl_$n; cp -r "$root/rtl" rtl_$n
   python3 - "rtl_$n/reg_bus_src.sv" "$from" "$to" <<'P'

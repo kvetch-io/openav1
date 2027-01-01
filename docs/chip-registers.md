@@ -16,7 +16,7 @@ two clocks later than today, everywhere in the same clock. The order of any two 
 **The order at the source** (`rtl/reg_bus_src.sv`). A write is taken at clock t, is on the bus at t + 1, is done everywhere at t + 2, and the registers have it at t + 3.
 
 - A START is taken only when nothing is on the way. Then every part has had all its registers for two clocks when the start arrives.
-- Whether a frame may start (sample depth, the frame before has not left: K60-280) is decided there, before the bus. A refused start has its bit 0 on the bus: no part sees it. STATUS and ERR get the bits as written.
+- Whether a frame may start (sample depth, size and format, the frame before has not left: K60-280; a tile or a load beside work that still runs: 2026-12-31) is decided there, before the bus. A refused start has its bit 0 on the bus: no part sees it. STATUS and ERR get the bits as written.
   The answer falls three clocks before the start pulse, so a START in the first three clocks of rest is refused where it was taken before. A host that has read rest in STATUS always comes later.
 - Behind a DEF_ADDR write the next one waits, so that a CDF row leaves before its words are written again. Without that the pipe would have broken it.
 - A read waits until nothing is on the way: up to four clocks.
