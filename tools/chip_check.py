@@ -333,7 +333,7 @@ def main():
             where = f" [{len(paths)} x, {paths[0]}]" if paths else ''
             say(f"  {row}{where}: " + (q if p == q else f"{base}: {p} | {sha}: {q}") + (f"   <== {NOT_AT}" if bad else ''))
     rec = record()
-    libkey = a.lib + ('+cg' if a.lib == 'nangate45' else '') + '+f3'      # the record's lib names the flow: figures of another one are not compared. +cg: nangate45 has clock gates since batch 35 (K60-283). f3: every module synthesised from its canonical text in a given order of its cells (K60-309). f2: without arith_tree and with the macros' write-through (0fa8791, K60-288), which moves recon_top alone by 5 %. A change to bin/chip_synth.sh's passes takes the next number
+    libkey = a.lib + ('+cg' if a.lib == 'nangate45' else '') + '+f4'      # the record's lib names the flow: figures of another one are not compared. +cg: nangate45 has clock gates since batch 35 (K60-283). f3: every module synthesised from its canonical text in a given order of its cells (K60-309). f2: without arith_tree and with the macros' write-through (0fa8791, K60-288), which moves recon_top alone by 5 %. A change to bin/chip_synth.sh's passes takes the next number
     ramq = shutil.which('ramq') or os.path.expanduser('~/ramq/bin/ramq')
     names, broken = {}, {}
     pool = ThreadPoolExecutor(a.at_once)
