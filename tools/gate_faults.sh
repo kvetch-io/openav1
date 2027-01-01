@@ -12,4 +12,12 @@ for f in "$@"; do
   w=$(grep -m1 -oE "gate_twin: t=.*|dec_host: .*(stands still|not what dec_host has|dec_top's resets are).*" "$L-$k.txt") || { tail -20 "$L-$k.txt"; echo "%Error: fault $k ($args) ended the run, but not by the twin or a check"; exit 1; }
   echo "$k: ${w:0:200}"; n=$((n + 1))
 done
-echo "OK: {'gate_faults': $n}"
+# one line for OK_NEED, which reads the last: the faults, and what the bench's own OK lines counted
+python3 - "$L.txt" "$n" <<'P'
+import re, sys
+c = {"gate_faults": int(sys.argv[2])}
+for ln in open(sys.argv[1], errors="replace"):
+    if "OK: {" in ln:
+        c.update((k, int(v)) for k, v in re.findall(r"'(\w+)': (\d+)\b", ln))
+print(f"OK: {c}")
+P

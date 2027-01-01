@@ -40,12 +40,14 @@ suites=()                             # every suite's name, run or not (only_ok)
 run() {
   suites+=("$1")
   [[ -n "${NIGHTLY_ONLY:-}" && ! "$1" =~ ${NIGHTLY_ONLY} ]] && return 0
+  words_ok run "$@" || return 0
   if [[ $PAR -gt 1 ]]; then local n="$1"; shift; ( if [[ "$1" == OK_NEED=* ]]; then k="$1"; shift; run_one "$n" "$k" TS_BUILD_TAG="$n" "$@"; else run_one "$n" TS_BUILD_TAG="$n" "$@"; fi ) &
   else run_one "$@"; fi
 }
 runsh() {
   suites+=("$1")
   [[ -n "${NIGHTLY_ONLY:-}" && ! "$1" =~ ${NIGHTLY_ONLY} ]] && return 0
+  words_ok runsh "$@" || return 0
   if [[ $PAR -gt 1 ]]; then local n="$1"; shift; ( runsh_one "$n" TS_BUILD_TAG="$n" "$@" ) &
   else runsh_one "$@"; fi
 }
@@ -67,7 +69,7 @@ run_one() {  # name, env..., -- command  (NIGHTLY_ONLY=<regex> runs just the sui
   # a bench of several tests exits 0 and prints an OK line for each test that passed: cocotb's summary line is what
   # says none failed (BUG-43, 2026-12-02: TESTS=3 PASS=2 FAIL=1 with two OK lines was counted PASS)
   grep -qE "TESTS=[0-9]+ PASS=[0-9]+ FAIL=[1-9]" "$log" && step_rc=1
-  # OK_NEED=counter:n,.. (first word after the name): what the bench's own OK line must count (tb/features.py, AV1-27)
+  # OK_NEED=counter:n,.. (the first word after the name, words_ok refuses any other place): what the bench's own OK line must count (tb/features.py, AV1-27)
   if [[ $step_rc -eq 0 && -n "$okneed" ]]; then python3 tb/features.py --ok "$okneed" "$log" > "$log.need" 2>&1 || { step_rc=1; cat "$log.need" >> "$log"; }; rm -f "$log.need"; fi
   local shut need w; shut=$(gate_shut "$log"); need=""; for w in "$@"; do [[ "$w" == GATE_NEED=* ]] && need="${w#GATE_NEED=}"; done
   if [[ $step_rc -eq 0 && -n "$need" && "${shut:-0}" -lt "$need" ]]; then step_rc=1; echo "%Error: the gate on the decoder's clock shut ${shut:-0} times, GATE_NEED=$need" >> "$log"; fi
@@ -167,6 +169,8 @@ run reset_check        bash -c 'python3 tools/reset_check.py --test && python3 t
 # the one list of RTL files (fpga/u200/build.sh) is whole, and a missing or doubled file is caught (WF-106)
 run rtl_files          bash -c 'tools/rtl_files_test.sh || { echo "%Error: the list of RTL files"; exit 1; }'
 run nightly_inputs     bash -c 'tools/nightly_inputs_test.sh || { echo "%Error: tools/nightly_inputs.sh"; exit 1; }'
+# a suite whose minimum is not met fails, in every form a minimum has, and a word nobody reads is refused (until 2027-01-01 four suites' OK_NEED was never asked)
+run nightly_need       bash -c 'tools/nightly_need_test.sh || { echo "%Error: a minimum that is not met passes"; exit 1; }'
 run runner_rc          bash -c 'tools/runner_rc_test.sh || { echo "%Error: tb/runner.py: exit status"; exit 1; }'
 # one build folder, one user: a second run stops and names the first (WF-109)
 run build_lock         OK_NEED=build_lock:11 bash -c 'tools/build_lock_test.sh || { echo "%Error: tb/build_lock.py"; exit 1; }'
@@ -306,7 +310,7 @@ run level_window       bash -c 'python3 tools/level_window.py && echo "OK: {leve
 # what may stop a fault run as "the wrapper is wrong", and a caught fault outside the build's own limits, which may not (K60-292)
 run fault_controls     OK_NEED=cases:5 python3 tools/fault_run.py --selftest
 run fault_benches      OK_NEED=started:30 python tools/fault_run.py --benches 4   # every block's fault run can start: its files read, its bench passes on the netlist (docs/fault-runs.md)
-run coef_top_unit      COEF_TRIALS=25 OK_NEED=coefs:3500,all_zero:30,scans:37,waits:7 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
+run coef_top_unit      OK_NEED=coefs:3500,all_zero:30,scans:37,waits:7 COEF_TRIALS=25 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run cdf_wires_unit     OK_NEED=saves:15,given_up:20,stops:100,held:100000,waits:300 python tb/runner.py cdf_wires_tb_top test_cdf_wires   # a CDF row over 64 wires, there and back: gaps, slow writes, saves and rows given up in the middle (K60-264)
 run cdf_store_unit     python tb/runner.py cdf_store   # the CDF rows' store, two tiles' copies, against a table (AV1-28)
 run ibc_here_unit      python tb/runner.py ibc_here    # the first line the row store still holds, every input (AV1-28)
@@ -643,7 +647,7 @@ run dec_host_align_lost ALIGN_NO_READ=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 F
 # what the memory still owes after a soft reset. Each must be caught
 run host_ctl_unit      OK_NEED=clear_and_set:300,fired:1000,irqs:1000,masked:1000,locked:1000 HC_UNIT=5 python tb/runner.py host_ctl
 run host_ctl_unit_lost HC_UNIT=5 bash -c 'mkdir -p build; sed "s/st <= (st \& ~(\(.*\))) | set;/st <= (st | set) \& ~(\1);/" rtl/host_ctl.sv > build/host_ctl_unit_lost.sv; ! cmp -s rtl/host_ctl.sv build/host_ctl_unit_lost.sv || { echo "%Error: nothing was taken out"; exit 1; }; TS_NETLIST=host_ctl=$PWD/build/host_ctl_unit_lost.sv python tb/runner.py host_ctl > logs/host_ctl_unit_lost.txt 2>&1; grep -q "irq, read_ok, word" logs/host_ctl_unit_lost.txt && echo "OK: {host_ctl_unit_lost: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
-run dec_host_irq       GATE_TWIN=1 OK_NEED=sleeps:15,by_tile:4,by_frame:4,by_left:4,by_load:2,by_save:4,by_err:3,by_watchdog:2,by_idle:2,refused:3,noframe:3,locked:1,clock_off:1 TS_PAUSE=300 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0,1,2,3 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" python tb/runner.py dec_host test_dec_host_irq
+run dec_host_irq       OK_NEED=sleeps:15,by_tile:4,by_frame:4,by_left:4,by_load:2,by_save:4,by_err:3,by_watchdog:2,by_idle:2,refused:3,noframe:3,locked:1,clock_off:1000 GATE_TWIN=1 TS_PAUSE=300 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0,1,2,3 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" python tb/runner.py dec_host test_dec_host_irq
 run dec_host_irq_lost IRQ_LIMIT=300000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" bash -c 'mkdir -p build; sed "s/assign ev\[2\] = .*;/assign ev[2] = 0;/" rtl/dec_host.sv > build/dec_host_irq_lost.sv; ! cmp -s rtl/dec_host.sv build/dec_host_irq_lost.sv || { echo "%Error: nothing was taken out"; exit 1; }; TS_NETLIST=dec_host=$PWD/build/dec_host_irq_lost.sv python tb/runner.py dec_host test_dec_host_irq > logs/dec_host_irq_lost.txt 2>&1; grep -q "frames started, causes that came" logs/dec_host_irq_lost.txt && echo "OK: {dec_host_irq_lost: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
 run dec_host_irq_refused IRQ_LIMIT=300000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" bash -c 'mkdir -p build; sed "s/ || (start\[1\] \&\& no_go);/;/" rtl/dec_host.sv > build/dec_host_irq_refused.sv; ! cmp -s rtl/dec_host.sv build/dec_host_irq_refused.sv || { echo "%Error: nothing was taken out"; exit 1; }; TS_NETLIST=dec_host=$PWD/build/dec_host_irq_refused.sv python tb/runner.py dec_host test_dec_host_irq > logs/dec_host_irq_refused.txt 2>&1; grep -q "causes 0x.*, not 0x22" logs/dec_host_irq_refused.txt && echo "OK: {dec_host_irq_refused: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
 run dec_host_irq_noframe IRQ_LIMIT=300000 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 SB128=1 TE=2 TPE=2 HW8=2 RCH2=1 PK10=1 REG_COPIES=1 REF_CACHE=16 REF_RING=16 TS_FRAMES=0 TS_IVF="$PWD/streams/inter/mf_small_8bit.ivf" bash -c 'mkdir -p build; sed "s/ || early || st_none;/ || early;/" rtl/dec_host.sv > build/dec_host_irq_noframe.sv; ! cmp -s rtl/dec_host.sv build/dec_host_irq_noframe.sv || { echo "%Error: nothing was taken out"; exit 1; }; TS_NETLIST=dec_host=$PWD/build/dec_host_irq_noframe.sv python tb/runner.py dec_host test_dec_host_irq > logs/dec_host_irq_noframe.txt 2>&1; grep -q "causes 0x.*, not 0x21" logs/dec_host_irq_noframe.txt && echo "OK: {dec_host_irq_noframe: caught}" || { echo "%Error: the fault was not caught"; exit 1; }'
@@ -669,9 +673,9 @@ run dec_host_early_clock SIM_FAST=1 SIM_THREADS=1 FBX=9 FBY=10 ITX_LANES=2 FRAME
 # clock that never stops beside it (GATE_TWIN=1), every output compared in every clock. _gate, with the chip's hold of 64: register writes around the clock in which it shuts, resets while it is shut,
 # and planted faults. _gate_hold: clips and a host that pauses (tb/runner.py: a hold of 4, the fewest clocks that work). _gate_tile: tiles without a frame, which do not start (K60-298)
 BENCH_CFG="REG_COPIES=1 TE=2 TPE=2 SB128=1 HW8=2 REF_RING=8 PK10=1 FBX=9 FBY=9 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3"
-run dec_host_gate      TS_PLUSARGS=+gate_hold=64 OK_NEED=gate_faults:4 $BENCH_CFG bash tools/gate_faults.sh "write +gate_drop=1" "reset +gate_drop=7" "late +gate_late" "hold +gate_hold=2"
+run dec_host_gate      OK_NEED=gate_faults:4 TS_PLUSARGS=+gate_hold=64 $BENCH_CFG bash tools/gate_faults.sh "write +gate_drop=1" "reset +gate_drop=7" "late +gate_late" "hold +gate_hold=2"
 # the soft reset's length, given by reads as the datasheet says, on the fastest bus the register port allows (K60-303)
-run dec_host_reset_len  TS_PLUSARGS=+gate_hold=64 OK_NEED=least:16,hard_resets:3,gate_faults:2 BENCH=test_dec_host_reset $BENCH_CFG RCH2=1 bash tools/gate_faults.sh "engine +rst_lost=1" "rest +rst_lost=3"
+run dec_host_reset_len  OK_NEED=least:16,hard_resets:3,gate_faults:2 TS_PLUSARGS=+gate_hold=64 BENCH=test_dec_host_reset $BENCH_CFG RCH2=1 bash tools/gate_faults.sh "engine +rst_lost=1" "rest +rst_lost=3"
 run dec_host_gate_up   OK_NEED=powerup_clocks:1 bash -c 'python tools/gate_powerup.py --out build/gate_up || exit 1; ! python tools/gate_powerup.py --out build/gate_up_fault --fault +gate_drop=7 > logs/gate-up-fault.txt && grep -q "^1 .*DIFFERENT" logs/gate-up-fault.txt || { echo "%Error: a gate that does not see the reset was not caught"; exit 1; }'   # power-up with random registers and the gate asleep: the reset reaches all of dec_top
 run dec_host_gate_hold GATE_NEED=10 GATE_TWIN=1 TS_PAUSE=300 REG_COPIES=1 TS_NEED=inter:8,obmc:35 PK10=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 # the chip's hold of 64 with a host that waits longer than that: the chip's register copies, and the card's form with caches and packed 10-bit references
