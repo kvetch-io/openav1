@@ -21,7 +21,8 @@ module lf_feed
   import syn_pkg::*;
 #(
     parameter int NBMAX = 32,
-    parameter int CW = 10
+    parameter int CW = 10,
+    parameter int SLW = 6                    // log2 of the places for superblocks of 64 in the mode-info stores and the row store
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -30,6 +31,7 @@ module lf_feed
     input  logic [1:0]      plane,
     input  logic            band_start,      // pulse while idle (with lf_stream's)
     input  logic [MIW-1:0]  row0,            // the band's first 4x4 luma row
+    input  logic [SLW-1:0]  rd_base = '0,    // the place of the band's first superblock, steady from band_start
     input  logic [5:0]      n_blk,           // block rows of the plane in the band
     input  logic [CW:0]     n_col,           // block columns of the plane
     input  logic            lim_all,         // the whole band is reconstructed
@@ -37,6 +39,7 @@ module lf_feed
     output logic            busy,
     // mode info (mi_store, registered reads)
     output logic [MIW-1:0]  rd_row, rd_col,
+    output logic [SLW-1:0]  rd_slot,         // the place of the superblock asked for: a register, it goes straight to the stores' memories (K60-266)
     input  mi_lf_t          rd_info,
     output logic [MIW-1:0]  txr_row, txr_col,
     input  logic [4:0]      txr_sz,
@@ -73,6 +76,10 @@ module lf_feed
     logic [CW:0]     rq_col;
     logic [1:0]      q_n;                           // queue entries
     logic            issue, pop;
+    logic            i_sbe;                         // this column is the superblock's last
+    logic [4:0]      i_lc;
+    assign i_lc = sub_x ? {i_col[3:0], 1'b1} : i_col[4:0];
+    assign i_sbe = (&i_lc[3:0]) && (i_lc[4] || !hdr.sb128);
     logic            i_ok;                          // the column's superblock is complete
     logic [CW:0]     n_i_col;
     assign n_i_col = (band_start && !busy) ? '0 : (issue && i_row == n_blk - 6'd1) ? i_col + 1'b1 : i_col;
@@ -128,16 +135,16 @@ module lf_feed
                                          .re(issue && (i_row == 6'd0)), .ra(i_col[CW-1:0]), .rd(top_q));
     always_ff @(posedge clk) begin
         if (rst) begin
-            i_act <= 1'b0; i_row <= '0; i_col <= '0; rq_v <= 1'b0; rq_row <= '0; rq_col <= '0; q_n <= 2'd0; q_h <= 1'b0;
+            i_act <= 1'b0; i_row <= '0; i_col <= '0; rd_slot <= '0; rq_v <= 1'b0; rq_row <= '0; rq_col <= '0; q_n <= 2'd0; q_h <= 1'b0;
             i_ok <= 1'b0; sb_read <= 1'b0; above_e <= '0; o_v <= 1'b0; in_blk <= '0; in_vpar <= '0; in_hpar <= '0;
         end else begin
-            if (band_start && !busy) begin i_act <= 1'b1; i_row <= '0; i_col <= '0; end
+            if (band_start && !busy) begin i_act <= 1'b1; i_row <= '0; i_col <= '0; rd_slot <= rd_base; end
             i_ok <= lim_all || ((MIW'(n_i_col) << sub_x) < lim_col);
             sb_read <= rq_v && (rq_row == n_blk - 6'd1) && (rq_col == n_col - 1'b1 || (hdr.sb128 ? nx_y[4:0] : {1'b0, nx_y[3:0]}) == 5'd0);
             rq_v <= issue; rq_row <= i_row; rq_col <= i_col;
             if (issue) begin
                 if (i_row == n_blk - 6'd1) begin
-                    i_row <= '0; i_col <= i_col + 1'b1;
+                    i_row <= '0; i_col <= i_col + 1'b1; rd_slot <= rd_slot + SLW'(i_sbe);
                     if (i_col == n_col - 1'b1) i_act <= 1'b0;
                 end else i_row <= i_row + 6'd1;
             end

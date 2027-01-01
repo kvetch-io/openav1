@@ -416,7 +416,7 @@ class AxiMem:
             while not q:
                 await RisingEdge(self.clk)
             a, length, t0 = q.popleft()
-            self.in_flight = 1; self.rnow = a
+            self.in_flight = 1; self.rnow = a; self.rend, self.rt0 = a + nb * length, t0
             slow = getattr(self, "slow", None)               # slow(address) -> extra cycles for that burst (a test's choice)
             while self.cycle < t0 + lat + (slow(a) if slow else 0):
                 await RisingEdge(self.clk)

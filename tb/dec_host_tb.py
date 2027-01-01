@@ -26,6 +26,43 @@ import xcheck_frame as xf               # noqa: E402
 
 
 
+class Inside:
+    """dec_host behind the top rtl/openav1_ip.sv (TS_IP, K60-315), for a bench written for dec_host: the ports are the top's, all else is dec_host's"""
+    def __init__(self, top):
+        self._top = top
+
+    def __getattr__(self, n):
+        outside = n in ("clk", "aresetn", "irq", "idle", "dbg_read_en") or n.startswith(("s_axi_", "m_axi_", "m_rf_axi_", "m_rf2_axi_", "_"))
+        return getattr(self._top if outside else self._top.u_host, n)
+
+
+def inside(dut):
+    """the dut a bench of dec_host works on, with and without the top around it"""
+    if not os.environ.get("TS_IP"):
+        return dut
+    dut.iso_n.value = 1; dut.test_mode.value = 0
+    return Inside(dut)
+
+
+async def ip_windows(ax):
+    """TS_IP=win: the top's windows round all the bench's memory: reads to the end of the tiles' bytes, writes only below them; locked.
+    TS_IP=hit: the write window is one page nobody writes to, so that no picture reaches the memory"""
+    if os.environ.get("TS_IP") not in ("win", "hit"):
+        return
+    wr = (0, (TILE_BASE >> 12) - 1) if os.environ["TS_IP"] == "win" else (0xFFFFFFF, 0xFFFFFFF)
+    for i, v in enumerate((0, (TILE_END >> 12) - 1, *wr, 7)):
+        await ax.write(0x1000 + 4 * i, v)
+        assert await ax.read(0x1000 + 4 * i) == v, f"window register {i}"
+
+
+async def ip_windows_end(ax):
+    if os.environ.get("TS_IP") not in ("win", "hit"):
+        return
+    err = await ax.read(0x1014)
+    ax.dut._log.info(f"[ip] WIN_ERR {err:02b}, behind the windows of TS_IP={os.environ['TS_IP']}")
+    assert err == (0 if os.environ["TS_IP"] == "win" else 2), f"WIN_ERR {err:02b}"
+
+
 def decoders(dut):
     """dec_host's dec_top, and in a build with GATE_TWIN=1 the one beside it on the clock that never stops: what a bench deposits goes into both"""
     return [dut.u_dec] + ([dut.u_twin] if hasattr(dut, "u_twin") else [])

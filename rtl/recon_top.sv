@@ -30,6 +30,7 @@ module recon_top
     parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols). Read: the superblock's own rows and
                                              // up to two above it (a block's above and left neighbours), so twice the superblock's rows do
     parameter int ML2C = 8,
+    parameter int SB_HOLD = 16,              // superblocks of 128 the row store keeps (ibc_here)
     parameter int FRAME_WIN = 0,              // not 0: a window build (dec_top FRAME_WIN); an intra
                                              //    block copy source row still in the row store is read there, an older one from DRAM
     parameter int REF_RING = 16,             // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
@@ -105,10 +106,12 @@ module recon_top
     input  logic [4*PW-1:0] fb_rdata4,            // aligned group of 4 samples containing fb_x (with fb_re)
     output logic        fb_r16,               // the read also asks for the aligned run of 16 samples containing fb_x (K60-139)
     input  logic [SBW-1:0] rows_out,            // the picture's superblock rows that are in DRAM (from the top): an intra block copy waits for its source's
+    input  logic [SBW-1:0] cols_out,            // and of the next row, the 64-sample luma columns that are (all planes)
     input  logic [16*PW-1:0] fb_rdata16,
     // intra edge reads: fb_edge marks one; a read of a superblock row's last line is answered from the unfiltered
     // copy (edge_line: el_sel with the data, two cycles after the request like fb_rdata), 2026-11-13
     output logic        fb_edge,
+    output logic [3:0]  fb_ph,                // of that run, the groups of four the reader uses; the others need not be read
     output logic        fb_col,               // the read asks for a column: the samples at fb_x of fb_y's line and the three below it (fb_x[1:0] = 3, fb_y a multiple of 4)
     input  logic [4*PW-1:0] fb_rcol,
     input  logic        el_sel,
@@ -414,10 +417,19 @@ module recon_top
     logic        ff_req_valid, ff_req_ready, ff_done, rf_take, ff_take, rf_idle, ff_idle;
     logic [2:0]  ff_acc_cnt, ff_done_cnt;                    // as acc_cnt / done_cnt
     logic        ibc_mixed;                                  // the strip's rows come from both: ref_fetch first, the loader's run takes the patch
-    logic [SBW-1:0] ibc_row; logic ibc_wait;                 // the last superblock row the strip reads from DRAM; it is not there yet
-    logic [15:0] ibc_first;                                  // the first luma line still on the chip (ibc_here)
-    ibc_here #(.FRAME_WIN(FRAME_WIN)) u_here (.sb128(hdr.sb128), .mi_row(b.r), .first(ibc_first));
+    logic [SBW-1:0] ibc_row, ibc_col; logic ibc_wait;        // the last superblock row the strip reads from DRAM, the last 64-sample column; they are not there yet
+    logic [15:0] ibc_x0;                                     // the first luma column it reads
+    logic        ib_nocol;                                   // +ib_fault=1 (simulation): the wait does not look at the columns
+`ifdef SYNTHESIS
+    assign ib_nocol = 1'b0;
+`else
+    int ib_fault; initial if (!$value$plusargs("ib_fault=%d", ib_fault)) ib_fault = 0;
+    assign ib_nocol = ib_fault == 1;
+`endif
+    logic [15:0] ibc_cand [5]; logic [4:0] ibc_hit;          // the first luma line still on the chip: one of five, chosen by the strip's column (ibc_here)
+    ibc_here #(.FRAME_WIN(FRAME_WIN), .HOLD(SB_HOLD)) u_here (.clk, .sb128(hdr.sb128), .mi_cols(hdr.mi_cols), .mi_row(b.r), .mi_col(b.c), .src_x(ibc_x0), .cand(ibc_cand), .hit(ibc_hit));
     logic [6:0]  rf_r_lo, rf_r_hi, ff_r_lo, ff_r_hi;
+    logic [3:0]  ff_fb_ph;
     logic        ff_fb_re; logic [1:0] ff_fb_plane; logic [FBX-1:0] ff_fb_x; logic [FBY-1:0] ff_fb_y;
     logic [6:0]  rf_w, rf_h;                                 // ref_fetch request: unit size in reference samples (strip size unscaled)
     logic signed [38:0] sc_bx, sc_by;                        // 7.11.3.3: origX * xScale, origY * yScale (strip 1 of 2)
@@ -487,6 +499,32 @@ module recon_top
     // is fetched and filtered without the filter's margin in that direction: [0] x, [1] y (mc_filt trim, ref_fetch
     // req_trim_x and the row range [3, h + 3)). Not warp.
     logic [1:0]  mc_trim, st_trim; logic [1:0] pq_trim [0:1];
+    // the strip's source, from its request's registers (B_MC_STRIP2): rf_x0 .. rf_y0 .. are samples of the plane. With a half sample in x both loaders
+    // begin three columns to the left and ref_fetch ends four or five past the unit; a half sample in y takes one line more
+    logic [15:0]  ibc_xl;
+    logic [16:0]  ibc_xr;
+    logic [6:0]   ibc_nrow, ibc_kk;                          // lines of the source; the first of them that are gone from the chip
+    logic signed [17:0] ibc_k18 [5];                         // the same for each of ibc_here's five lines, side by side; the strip's column picks one
+    logic [6:0]   ibc_k7 [5];
+    logic         ibc_all [5];
+    logic [15:0]  ibc_ye;                                    // the strip's last line, in luma
+    logic [SBW-1:0] ibc_lrow;                                // the superblock row of the last line read from DRAM
+    always_comb begin
+        ibc_xl = mc_trim[0] ? 16'(rf_x0) : (rf_x0 < 17'sd3) ? 16'd0 : 16'(rf_x0 - 17'sd3);
+        ibc_xr = rf_x0 + 17'(rf_w) + (mc_trim[0] ? 17'd2 : 17'd7);
+        ibc_x0 = ibc_xl << mc_sx;
+        ibc_nrow = mc_sh + 7'(!mc_trim[1]);
+        ibc_ye = (rf_y0[15:0] + 16'(ibc_nrow) - 16'd1) << mc_sy;
+        ibc_kk = '0; ibc_lrow = '0;
+        for (int i = 0; i < 5; i++) begin
+            ibc_k18[i] = 18'(signed'({2'b0, ibc_cand[i] >> mc_sy})) - 18'(rf_y0);
+            ibc_all[i] = ibc_k18[i] >= 18'(signed'({11'd0, ibc_nrow}));
+            ibc_k7[i] = (ibc_k18[i] < 18'sd0 || ibc_cand[i] == 16'd0) ? 7'd0 : ibc_all[i] ? ibc_nrow : 7'(ibc_k18[i]);
+            // part of the strip is gone: what comes from DRAM ends with the superblock row above the line
+            ibc_kk |= ibc_k7[i] & {7{ibc_hit[i]}};
+            ibc_lrow |= (ibc_all[i] ? SBW'(ibc_ye >> (hdr.sb128 ? 7 : 6)) : SBW'(ibc_cand[i] >> (hdr.sb128 ? 7 : 6)) - SBW'(1)) & {SBW{ibc_hit[i]}};
+        end
+    end
     logic        st_chase; logic [2:0] st_seq; logic mc_h_chase; logic [2:0] mc_h_seq, rf_pw_seq;
     logic        pq_l [0:1], pq_warp [0:1], pq_sx [0:1], pq_sy [0:1];
     logic [6:0]  pq_sw [0:1], pq_sh [0:1];
@@ -809,7 +847,7 @@ module recon_top
     ibc_fetch #(.FBX(FBX), .FBY(FBY), .NW($bits(pw_n))) u_ff (.clk, .rst,
         .req_valid(ff_req_valid && !pq_full && rf_idle), .req_ready(ff_req_ready), .req_plane(mc_pl), .req_x0(rf_x0[15:0]), .req_y0(rf_y0[15:0]),
         .req_w(rf_w), .req_hx(!mc_trim[0]), .req_r_lo(ff_r_lo), .req_r_hi(ff_r_hi), .req_buf(pbuf), .buf_busy(mc_buf_busy), .done(ff_done),
-        .fb_re(ff_fb_re), .fb_plane(ff_fb_plane), .fb_x(ff_fb_x), .fb_y(ff_fb_y), .fb_rdata16,
+        .fb_re(ff_fb_re), .fb_ph(ff_fb_ph), .fb_plane(ff_fb_plane), .fb_x(ff_fb_x), .fb_y(ff_fb_y), .fb_rdata16,
         .patch_we(ff_pw_we), .patch_buf(ff_pw_buf), .patch_row(ff_pw_row), .patch_w4(ff_pw_w4), .patch_n(ff_pw_n), .patch_dq(ff_pw_dq));
     mc_filt #(.HW8(HW8)) u_mc (.clk, .rst,
         .patch_we(pw_we), .patch_buf(pw_buf), .patch_list(pw_list), .patch_seq(rf_pw_seq), .patch_row(pw_row), .patch_w4(pw_w4), .patch_n(pw_n), .patch_dq(pw_dq),
@@ -1159,15 +1197,7 @@ module recon_top
                             // Its rows are the unit's own h, one more with a half sample in y (subsampled chroma: two taps), in the
                             // patch from row 3 on: the first k are gone from the chip (ref_fetch), the others are the loader's. A
                             // half-sample run filters h + 7 rows; the rows nobody writes meet taps of 0.
-                            logic [15:0] yb;
-                            logic signed [17:0] kk;
-                            logic [6:0] nrow;
-                            yb = ibc_first >> mc_sy;
-                            nrow = sh + 7'(mvy2[3:0] != 4'd0);
-                            kk = 18'(signed'({2'b0, yb})) - 18'(signed'({1'b0, py})) - 18'(mvy2 >>> 4);
-                            if (kk < 18'sd0 || yb == 16'd0) kk = 18'sd0;
-                            if (kk > 18'(signed'({11'd0, nrow}))) kk = 18'(signed'({11'd0, nrow}));
-                            rf_r_lo <= 7'd3; rf_r_hi <= 7'd3 + 7'(kk); ff_r_lo <= 7'd3 + 7'(kk); ff_r_hi <= 7'd3 + nrow;
+                            // (which is which: B_MC_STRIP2, from the source's position)
                         end else begin
                             rf_r_lo <= (mvy2[3:0] == 4'd0) ? 7'd3 : 7'd0; rf_r_hi <= (mvy2[3:0] == 4'd0) ? sh + 7'd3 : 7'd0;
                         end
@@ -1209,13 +1239,14 @@ module recon_top
                         cw = 19'(sc_sw - 7'd1) * 19'(sc_xs) + 19'd1023; ch = 19'(sc_sh - 7'd1) * 19'(sc_ys) + 19'd1023;
                         rf_w <= 7'(cw[18:10] + 9'd1); rf_h <= 7'(ch[18:10] + 9'd1);
                     end
-                    rf_req_valid <= !lb_ok && (!mc_ibc || (rf_r_hi != rf_r_lo));
+                    if (mc_ibc) begin rf_r_lo <= 7'd3; rf_r_hi <= 7'd3 + ibc_kk; ff_r_lo <= 7'd3 + ibc_kk; ff_r_hi <= 7'd3 + ibc_nrow; end
+                    rf_req_valid <= !lb_ok && (!mc_ibc || (ibc_kk != 7'd0));
                     lb_req_valid <= lb_ok;
-                    ff_req_valid <= mc_ibc && (rf_r_hi == rf_r_lo);
-                    // the source's last row in DRAM, as a superblock row; the request waits for it (row R of the picture may start
-                    // before row R - 4 (R - 2) is out: only the copies that read there wait, K60-255)
-                    ibc_row <= SBW'(((rf_y0[15:0] + 16'(rf_r_hi) - 16'd4) << mc_sy) >> (hdr.sb128 ? 7 : 6)); ibc_wait <= mc_ibc && (rf_r_hi != rf_r_lo);
-                    ibc_mixed <= mc_ibc && (rf_r_hi != rf_r_lo) && (ff_r_hi != ff_r_lo);
+                    ff_req_valid <= mc_ibc && (ibc_kk == 7'd0);
+                    // the last superblock row and the last column of what comes from DRAM: the request waits until they are there (a superblock may
+                    // start before: only the copies that read there wait, K60-255). A column past the picture's edge: until the row is
+                    ibc_row <= ibc_lrow; ibc_col <= SBW'((ibc_xr << mc_sx) >> 6); ibc_wait <= mc_ibc && (ibc_kk != 7'd0);
+                    ibc_mixed <= mc_ibc && (ibc_kk != 7'd0) && (ibc_kk != ibc_nrow);
                     bst <= B_MC_FETCH;
                 end
                 B_MC_FETCH: begin
@@ -1224,7 +1255,7 @@ module recon_top
                     // A block copy's rows on the chip come through the loader instead (ff_take); with rows from both, ref_fetch goes
                     // first and the loader's request takes the patch and queues the run.
                     if (lb_acc) begin lb_req_valid <= 1'b0; bst <= B_MC_NEXT; end      // the chroma lane has the strip and its run
-                    if (rows_out > ibc_row) ibc_wait <= 1'b0;
+                    if (rows_out > ibc_row || (rows_out == ibc_row && (cols_out > ibc_col || ib_nocol))) ibc_wait <= 1'b0;
                     if (rf_take) begin
                         rf_req_valid <= 1'b0; acc_cnt <= acc_cnt + 3'd1;
                         ff_req_valid <= ibc_mixed;
@@ -1429,11 +1460,11 @@ module recon_top
                 ob_wr_v <= 1'b1; ob_b_x <= ob_a3_x; ob_b_y <= ob_a3_y; ob_b_be <= ob_a3_be;
                 for (int l = 0; l < 4; l++) begin
                     ob_b_s[l] <= ob_csa[l][PW+5:0];
-`ifdef SYNTHESIS
-                    ob_b_c[l] <= ob_csa[l][2*PW+11:PW+6];
-`else
-                    ob_b_c[l] <= (sh_fault == 9) ? '0 : ob_csa[l][2*PW+11:PW+6];      // +sh_fault=9: the carry is dropped
+                    ob_b_c[l] <=
+`ifndef SYNTHESIS
+                        (sh_fault == 9) ? '0 :                                        // +sh_fault=9: the carry is dropped
 `endif
+                        ob_csa[l][2*PW+11:PW+6];
                 end
             end
         end
@@ -1645,6 +1676,11 @@ module recon_top
     // are waited for (ld_dep).
     typedef enum logic [1:0] {L_IDLE, L_SETUP, L_RUN} lst_t;
     lst_t        lst;
+`ifndef SYNTHESIS
+    // planted (tools/check_faults.sh): 1: the edge loader does not wait for the blocks before it, 2: a transform does not wait for the residual in its
+    // place, 3: the add stays on one half of the store behind an inter block
+    int rc_fault; initial if (!$value$plusargs("rc_fault=%d", rc_fault)) rc_fault = 0;
+`endif
     typedef struct packed { logic [1:0] plane; logic [PXW-1:0] x, y; logic [4:0] txsz; } ld_tx_t;
     ld_tx_t      lt;                                         // what the loader reads of the block's record
 `ifndef SYNTHESIS
@@ -2024,7 +2060,14 @@ module recon_top
     logic tx_drained, ev_intra, c_drained;                              // nothing of motion compensation is on its way that the event at the head could meet
     assign tx_drained = out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((ev_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)));
     assign c_drained = out_drained && !mc_out_valid && (mc_o_hold || !mc_v_active) && ((c_tx.plane == 2'd0) || (!lb_out && (lb_v_hold || !lb_v_active)));   // the same for the loader's next block
-    assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && blk_ready_q[ev_slot] && (tx_nowr || tx_drained);
+    logic tx_early;
+`ifdef SYNTHESIS
+    assign tx_early = 1'b0;
+`else
+    int f1_fault; initial if (!$value$plusargs("f1_fault=%d", f1_fault)) f1_fault = 0;
+    assign tx_early = (f1_fault == 8);                        // a planted fault: a transform event does not wait for its block's prediction, so a row can start before it is in
+`endif
+    assign tx_take = ev_valid && (ev_kind == 2'd0) && tx_open && (blk_ready_q[ev_slot] || tx_early) && (tx_nowr || tx_drained);
     assign tx_ch = (t.plane != 2'd0) || (o_tail && (o.plane != 2'd0));
     always_ff @(posedge clk) begin
         tx_want    <= !rst && ev_valid && (ev_kind == 2'd0) && blk_ready_q[ev_slot] && !tx_nowr && !tx_take;
@@ -2132,7 +2175,11 @@ module recon_top
     assign rb_any = 1'b0;
 `endif
     logic        x_stall;                                    // the transform waits until a residual before it has been read: the time stands
-    assign x_hold  = (x_both || x_both_q) ? (x_done_nx != 2'd0) : (x_done_n[1] && !dir_last) || x_h2;
+    assign x_hold  =
+`ifndef SYNTHESIS
+        (rc_fault == 2) ? 1'b0 :
+`endif
+        (x_both || x_both_q) ? (x_done_nx != 2'd0) : (x_done_n[1] && !dir_last) || x_h2;
     assign x_stall = (xs == X_DQ_LAST2) && x_hold;
     // In the clock of the correction (x_corr) x_left is still the old bound: nobody decides on it, the choice comes a clock later.
     assign x_soon = (x_left <= t_thr) || x_corr;
@@ -2253,6 +2300,9 @@ module recon_top
         dep_t = (ld_o >= 2'd2) && in_geo(g_q[0], lt.plane, ld_rx, ld_ry) && (PXW'((ld_ry | PXW'({2{e_col}})) - g_q[0].y) >= PXW'(land));
         dep_a = (ld_o == 2'd3) && in_geo(g_q[1], lt.plane, ld_rx, ld_ry);
         ld_dep = ld_rd && (dep_t || dep_a);
+`ifndef SYNTHESIS
+        if (rc_fault == 1) ld_dep = 1'b0;
+`endif
     end
     // another reader has the port: CfL's luma, a block copy, a blend
     assign ld_port = (rs == R_CFL_L && !cl_end) || (rs == R_ADD) || ff_fb_re || ob_rd_v;
@@ -2278,10 +2328,7 @@ module recon_top
     logic        dq_v2;                                     // stage 2 holds a coefficient to write
     logic [6:0]  dq_ci2, dq_cj2;
     logic signed [37:0] dq_full;
-    logic [23:0] dq_abs;
-    logic [23:0] dq_sh;
     logic signed [TW-1:0] dq_out;
-    logic signed [20:0] lim_pos;
     always_comb begin
         begin
             logic [12:0] qv;
@@ -2291,29 +2338,31 @@ module recon_top
             q_eff = use_qm_r ? 16'((prod + 21'd16) >> 5) : 16'(qv);
         end
         dq_full = 38'(q_data_r) * 38'(signed'({1'b0, q_eff_r}));
-        dq_abs = (dq_full_r < 0) ? 24'(-dq_full_r) : 24'(dq_full_r);       // & 0xFFFFFF
-        dq_sh = dq_abs >> dq_shift;
-        lim_pos = 21'sd1 <<< (5'(hdr.bit_depth) + 5'd7);          // 1 << (7 + BitDepth), up to 2^17
-        begin
-            logic signed [24:0] v;
-            v = (dq_full_r < 0) ? -$signed({1'b0, dq_sh}) : $signed({1'b0, dq_sh});
-            if (v < -25'(lim_pos)) dq_out = TW'(-25'(lim_pos));
-            else if (v > 25'(lim_pos) - 25'sd1) dq_out = TW'(25'(lim_pos) - 25'sd1);
-            else dq_out = TW'(v);
-        end
+        dq_out = dq_clip(dq_full_r, dq_shift, pix_max[PW-1]);     // (|x| & 0xFFFFFF) >> dq_shift with the sign of x, clipped to 8 + BitDepth bits
     end
     // The transform block's quantisers are registered (K60-183): dc_q / ac_q follow from the block's record and the
     // tile's header through the segment's quantiser index, two clamps and the 256-entry tables, and stood in front
     // of the quantiser-matrix multiply in every dequant clock (2.86 ns in the decoder to q_eff_r). They are constant
     // over the transform block, which is latched (xt, x_qidx, x_seg) two clocks before its first coefficient is
     // dequantised (the pop, its read, its position), so a register loaded every clock holds them by then.
+    // And so is the block's place in the quantiser matrices (K60-317): in the clock of the address the coefficient comes out of its queue, through the
+    // engine select, and only the position is its own. One register is enough however small the blocks are: a coefficient's address is used in X_DQ
+    // (sd_valid), the next block starts from X_IDLE or the end of X_W, and X_DQ_LAST and X_DQ_LAST2 lie between; a block without coefficients (x_pass)
+    // leaves xt alone. The next block's first address is used in its second clock of X_DQ, when the register has taken what xt holds since the first.
+    logic [16:0] qm_base, qm_base_r;
+    assign qm_base = qm_lvl_base(qm_lvl) + ((xt.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(xt.txsz));
 `ifndef SYNTHESIS
     logic [16:0] qm_addr_q;                                   // the word in qm_data
+    logic [16:0] qm_base_q; int qm_fault; initial if (!$value$plusargs("qm_fault=%d", qm_fault)) qm_fault = 0;    // planted: the base a clock late, so a block's first coefficient has the last block's
 `endif
     always_ff @(posedge clk) begin
-        dc_q_r <= dc_q; ac_q_r <= ac_q; use_qm_r <= use_qm;
+        dc_q_r <= dc_q; ac_q_r <= ac_q; use_qm_r <= use_qm; qm_base_r <= qm_base;
 `ifndef SYNTHESIS
         qm_addr_q <= qm_addr;
+        qm_base_q <= qm_base; if (qm_fault != 0) qm_base_r <= qm_base_q;
+        if (!rst && sd_valid && xs == X_DQ && use_qm && qm_fault < 2 && qm_addr != qm_base + (17'(sc_ci) << xw_cl2) + 17'(sc_cj))
+            $fatal(1, "recon_top: the quantiser matrix is read at %0d, the coefficient at %0d, %0d of the block needs %0d", qm_addr, sc_ci, sc_cj, qm_base + (17'(sc_ci) << xw_cl2) + 17'(sc_cj));
+        if (!rst && (x_go_ev || x_go_t) && (sd_valid || d_valid || dq_v2 || dq_v3)) $fatal(1, "recon_top: a residual starts with a coefficient of the one before still at the dequantiser");
         if (!rst && d_valid && (xs == X_DQ || xs == X_DQ_LAST) && use_qm_r && 32'(qm_addr_q) >= 30 * QM_PLANE_STRIDE) $fatal(1, "recon_top: qm_rom was read at %0d, past its end", qm_addr_q);     // K60-303
         if (!rst && d_valid && (xs == X_DQ || xs == X_DQ_LAST) && {dc_q_r, ac_q_r, use_qm_r} !== {dc_q, ac_q, use_qm})
             $fatal(1, "recon_top: the registered quantisers (%0d, %0d, qm %b) are not the transform block's (%0d, %0d, qm %b)", dc_q_r, ac_q_r, use_qm_r, dc_q, ac_q, use_qm);
@@ -2372,14 +2421,12 @@ module recon_top
     assign add_yy = flip_ud ? 7'(th_px - 7'd1 - ci) : ci;
     logic [16*PW-1:0] add_out16;
     always_comb begin
-        for (int m = 0; m < 16; m++) begin
-            logic signed [TW:0] sum;
-            logic [TW-1:0] r;
-            r = res_data16[m * TW +: TW] & {TW{!q_zero}};
-            sum = $signed({1'b0, (TW - PW)'(0), fb16_q[m*PW +: PW]}) + $signed({r[TW-1], r});
-            add_out16[m*PW +: PW] = (sum < 0) ? PW'(0) : (sum > $signed({1'b0, (TW - PW)'(0), pix_max})) ? pix_max : PW'(sum);
-        end
+        for (int m = 0; m < 16; m++) add_out16[m*PW +: PW] = add_clip(fb16_q[m*PW +: PW], res_data16[m * TW +: TW] & {TW{!q_zero}}, pix_max[PW-1]);
     end
+`ifndef SYNTHESIS
+    initial if (TW != RESW) $fatal(1, "recon_top: a residual of %0d bits, px_pkg::add_clip takes %0d", TW, RESW);
+    always_ff @(posedge clk) if (!rst && (q_valid || dq_v3) && pix_max != PW'(255) && pix_max != PW'(1023)) $fatal(1, "recon_top: the largest sample is %0d", pix_max);
+`endif
     always_ff @(posedge clk) begin                            // residual stage: the prediction group read last cycle waits
         p2_valid <= p_valid && !rst;  // the prediction read lands two cycles after the
         p2add_x_r <= padd_x_r; p2add_y_r <= padd_y_r; p2ci <= pci; p2_ro <= p_ro;   // issue (2026-10-31): one more stage, res_row from p2
@@ -2574,7 +2621,7 @@ module recon_top
         fb_re = 1'b0; fb_plane = t.plane; fb_x = '0; fb_y = '0; fb_edge = 1'b0; fb_col = 1'b0;
         fb2_we = 1'b0; fb2_plane = t.plane; fb2_x = '0; fb2_y = '0; fb2_wdata = '0;
         fb4_we = 1'b0; fb4_plane = t.plane; fb4_x = '0; fb4_y = '0; fb4_wdata = '0; fb4_be = 4'hF;
-        fb_r16 = 1'b0; fb16_we = 1'b0; fb16_plane = t.plane; fb16_x = '0; fb16_y = '0; fb16_wdata = '0; fb16_be = '0;
+        fb_ph = 4'hF; fb_r16 = 1'b0; fb16_we = 1'b0; fb16_plane = t.plane; fb16_x = '0; fb16_y = '0; fb16_wdata = '0; fb16_be = '0;
         edge_we = 1'b0; edge_side = ep2_side; edge_idx = ep2_idx; edge_data = ep2_const ? ep2_val : e_rd;
         edge_we4 = 1'b0;
         for (int l = 0; l < 4; l++) begin                                    // group lanes with the clamp to above_lim
@@ -2596,7 +2643,7 @@ module recon_top
             res_off = 8'sd0 - $signed({4'b0000, o.x[3:0]}) + $signed({2'b00, (rs == R_CFL_W) ? {1'b0, cl_ox[4]} : ip_ox[5:4], 4'd0});
         end
         pm_plane = (t.plane != 2'd0); pm_x = 6'(t.x - base_x + PXW'(cj)); pm_y = 6'(t.y - base_y + PXW'(ci));
-        qm_addr = qm_lvl_base(qm_lvl) + ((xt.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(xt.txsz)) + (17'(sc_ci) << xw_cl2) + 17'(sc_cj);
+        qm_addr = qm_base_r + 17'(cq_data[30:21]);      // the position is row x width + column already
         itx_clr = x_first;
         // dequant: one non-zero coefficient per clock, by the residual FSM (K60-206)
         if (dq_v3 && (xs == X_DQ || xs == X_DQ_LAST || xs == X_DQ_LAST2)) begin itx_we = 1'b1; itx_addr = {dq_ci3[4:0], dq_cj3[4:0]}; itx_data = dq_out; end
@@ -2618,17 +2665,19 @@ module recon_top
                 // the luma (plane 0) under chroma row ci: run cl_k of the region, the upper or the lower row of the pair
                 fb_edge = 1'b0; fb_col = 1'b0; fb_plane = 2'd0; fb_re = 1'b1; fb_r16 = 1'b1;
                 fb_x = FBX'({lx0[PXW-1:4], 4'd0}) + FBX'({cl_k, 4'd0}); fb_y = FBY'(ly0 + PXW'(cl_ly) + PXW'(cl_dy));
+                if (7'(tw_px << sub_x) < 7'd16) fb_ph = ((7'(tw_px << sub_x) == 7'd4) ? 4'h1 : 4'h3) << lx0[3:2];
             end
             // dequant: one non-zero coefficient per clock
             // residual add: read the run of 16 at (row ci, offset aro), write the run added three cycles before
-            R_ADD: begin fb_edge = 1'b0; fb_col = 1'b0; fb_plane = t.plane; fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy)); end
+            R_ADD: begin fb_edge = 1'b0; fb_col = 1'b0; fb_plane = t.plane; fb_re = 1'b1; fb_r16 = 1'b1; fb_x = FBX'(t.x + PXW'(aro)); fb_y = FBY'(t.y + PXW'(add_yy));
+                for (int c = 0; c < 4; c++) fb_ph[c] = (aro[7:2] + 6'(c)) < 6'(tw_px >> 2); end     // (a negative offset, before the block, is a large number)
             default: ;
         endcase
         // the adder's runs: an intra block's prediction with its residual, and the residual add of the others (outside the
         // case: a block's last run is written in R_ADD_LAST4, or in the next block's R_SETUP)
         if (a_valid) begin fb16_we = 1'b1; fb16_plane = aadd_pl_r; fb16_x = aadd_x_r; fb16_y = aadd_y_r; fb16_wdata = add_r; fb16_be = abe_r; end
         // intra block copy: the loader's reads on the MC path own the read port while the transform FSM is idle
-        if (ff_fb_re) begin fb_edge = 1'b0; fb_col = 1'b0; fb_re = 1'b1; fb_r16 = 1'b1; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
+        if (ff_fb_re) begin fb_edge = 1'b0; fb_col = 1'b0; fb_re = 1'b1; fb_r16 = 1'b1; fb_ph = ff_fb_ph; fb_plane = ff_fb_plane; fb_x = ff_fb_x; fb_y = ff_fb_y; end
         // motion compensation output: 4 samples at (strip origin + out_x, + out_y); a 2-wide unit at an x offset of 2
         // within its 4-group is lane-shifted (the frame memory's 4-wide port is aligned)
         mc_ox = r_px + PXW'(mc_out_x);
@@ -2693,6 +2742,7 @@ module recon_top
     logic lr_v; lr_t lr_new;                                 // the read of this clock, whose own clock's writes count too
     assign lr_v = ld_go && ld_rd;
     assign lr_new = '{pl: fb_plane, r: fb_x[FBX-1:4], y: fb_y, be: sh_be, col: fb_col};
+    always_ff @(posedge clk) if (!rst && fb_re && fb_r16) for (int l = 0; l < 16; l++) if (sh_be[l] && !fb_ph[l / 4]) $fatal(1, "recon_top: sample %0d of a run is used and its group is not read (reader %0d)", l, sh_kind);
     always_ff @(posedge clk) begin
         lx_r <= lx_r + int'(rst && w_v && lst == L_RUN);
         if (!rst) begin
@@ -2766,6 +2816,26 @@ module recon_top
 `endif
 `ifndef SYNTHESIS
     // where the block copies' clocks go (simulation only; dec_top prints it with its frame line)
+    int ib_old;                                              // superblocks between a copy and what its loader reads; the copy's place, kept from its request
+    logic [2*MIW-1:0] ib_bq; logic ib_bs; always_ff @(posedge clk) begin ib_bq <= {b.r, b.c}; ib_bs <= mc_ibc; end
+    logic [MIW-1:0] ib_r, ib_c; always_ff @(posedge clk) if (ff_take) begin ib_r <= b.r; ib_c <= b.c; end
+    always_comb begin
+        automatic int l = hdr.sb128 ? 7 : 6, s = int'(ff_fb_plane != 2'd0);
+        ib_old = (int'(ib_r) * 4 / (1 << l) - (int'(ff_fb_y) << (s & int'(hdr.ssy))) / (1 << l)) * ((int'(hdr.mi_cols) * 4 + (1 << l) - 1) / (1 << l))
+                 + int'(ib_c) * 4 / (1 << l) - (int'(ff_fb_x) << (s & int'(hdr.ssx))) / (1 << l);
+    end
+    // sources at the two ends of what the store holds: read from the oldest superblock still there, from DRAM though only one older
+    int ib_far [2];
+    always_ff @(posedge clk) begin
+        automatic int l = hdr.sb128 ? 7 : 6, n = hdr.sb128 ? SB_HOLD : 4 * SB_HOLD, w = (int'(hdr.mi_cols) * 4 + (1 << l) - 1) >> l;
+        automatic int bk = ((int'(b.r) * 4) >> l) * w + ((int'(b.c) * 4) >> l) - (int'(ibc_x0) >> l);       // less the source's row times w: superblocks back
+        automatic int fl = 0; for (int i = 0; i < 5; i++) if (ibc_hit[i]) fl = int'(ibc_cand[i]);
+        if (rst) ib_far <= '{default: 0};
+        else if (bst == B_MC_STRIP2 && mc_ibc) begin
+            if (ibc_kk != ibc_nrow && bk - ((fl > (int'(rf_y0) << mc_sy) ? fl : int'(rf_y0) << mc_sy) >> l) * w == n - 1) ib_far[0] <= ib_far[0] + 1;
+            if (ibc_kk != 7'd0 && bk - (((int'(rf_y0) + int'(ibc_kk) - 1) << mc_sy) >> l) * w == n) ib_far[1] <= ib_far[1] + 1;
+        end
+    end
     int ib_n [3]; int ib_smp, ib_rd, ib_blk, ib_st [9], ib_all; bst_t ib_bst;
     // 0 waits for the blocks before it, 1 set-up of the strips, 2 a request waits for ref_fetch, 3 .. for the loader, 4 .. for the
     // other of the two to finish, 5 .. for room in the queue or a patch buffer, 6 the block's last runs, 7 a request taken, 8 waits for a row to reach DRAM
@@ -2774,6 +2844,11 @@ module recon_top
         if (rst) begin ib_n <= '{default: 0}; ib_st <= '{default: 0}; ib_smp <= 0; ib_rd <= 0; ib_blk <= 0; ib_all <= 0; end
         else begin
             if (ff_fb_re) ib_rd <= ib_rd + 1;
+            // ibc_here's registers have followed the block by the clock in which its answer is used
+            if (bst == B_MC_STRIP2 && mc_ibc && ({b.r, b.c} != ib_bq || !ib_bs)) $fatal(1, "recon_top: a block copy's strip one clock after its block");
+            // no sample of a superblock the row store has given away (or may have, by its own count) is read back: +sh_fault=4
+            if (ff_fb_re && FRAME_WIN > 0 && !(&ff_fb_x[FBX-1:4]) && ib_old >= (hdr.sb128 ? SB_HOLD : 4 * SB_HOLD))
+                $fatal(1, "recon_top: a block copy at 4x4 row %0d column %0d reads x %0d y %0d of plane %0d from the row store, %0d superblocks back", ib_r, ib_c, ff_fb_x, ff_fb_y, ff_fb_plane, ib_old);
             if (ff_take) begin ib_n[ibc_mixed ? 2 : 0] <= ib_n[ibc_mixed ? 2 : 0] + 1; ib_smp <= ib_smp + int'(rf_w) * int'(ff_r_hi - ff_r_lo); end
             if (rf_take && mc_ibc && !ibc_mixed) ib_n[1] <= ib_n[1] + 1;
             if (bst == B_MC_INIT && ib_bst != B_MC_INIT && b.intrabc) ib_blk <= ib_blk + 1;
@@ -3030,6 +3105,9 @@ module recon_top
             else if (x_left > -12'sd128 && !x_stall) x_left <= x_left - (x_corr ? $signed({5'd0, x_less}) + 12'sd1 : 12'sd1);
             x_corr <= itx_start; x_less <= itx_less; x_dc <= itx_dc;
             if (rs == R_ADD_LAST3 || dir_last) a_buf <= !a_buf;              // t's last run was read the clock before
+`ifndef SYNTHESIS
+            if (rc_fault == 3 && bt.is_inter) a_buf <= a_buf;
+`endif
             case (xs)
                 X_IDLE: ;
                 X_DQ: begin                              // pop an entry (cq_pop); the entry popped before is on cq_data: its position reads qm; the one before that is dequantised

@@ -656,7 +656,7 @@ def perf_write(frame_tag, rows_):
 
 @cocotb.test()
 async def dec_host_inter_vs_model(dut):
-    await decode_streams(dut)
+    await decode_streams(TH.inside(dut))
 
 
 BUS = {}                                                     # the memories behind the ports: a soft reset does not reset them
@@ -711,6 +711,7 @@ async def decode_streams(dut, reset=True):
     await ClockCycles(dut.clk, 2)
     ident = await ax.read(R_ID, expect=0xA71D0001)
     assert ident == 0xA71D0001, f"ID register reads 0x{ident:08x}"
+    await TH.ip_windows(ax)
     cfg = await ax.read(R_CFG)
     dut._log.info(f"dec_host ID 0x{ident:08x} CFG 0x{cfg:08x}: FBX {cfg >> 16 & 0x7F} FBY {cfg >> 8 & 0xFF} lanes {cfg >> 4 & 0xF} uram {cfg & 1}")
     stats = dict(frames=0, inter_frames=0, model_only=0, tiles=0, bytes=0, pixels=0, ref_loads=0, stage="lr")
@@ -731,6 +732,22 @@ async def decode_streams(dut, reset=True):
     frames_sel = {int(x) for x in os.environ.get("TS_FRAMES", "").split(",") if x}
     needs = ibc_needs()
     need = features.Need()
+    lr_ahead = [0, 0]                                        # restoration records 16 unit rows or more ahead of the one luma's filter looks at, the largest lead
+
+    async def lr_lead():
+        u = dut.u_dec
+        while True:
+            await RisingEdge(u.lr_done)
+            while True:
+                await ReadOnly()
+                if not int(u.lr_done.value):
+                    break
+                lead = TT.unpack(TT.LR_FIELDS, int(u.lr_rec.value))["unit_row"]
+                row = int(u.fc_lrr_row.value) & (1 << TT.SBW) - 1
+                lr_ahead[0] += lead - row >= 16; lr_ahead[1] = max(lr_ahead[1], lead - row)
+                await RisingEdge(dut.clk)
+    if any(x[1] == "lr_ahead" for x in need.needs):
+        cocotb.start_soon(lr_lead())
     fs_held, fs_before, hits_before, fold_before, ibc_before, rec_before, ext_before = [0], 0, 0, 0, 0, [0] * 4, 0
     cocotb.start_soon(high_clocks(dut.u_dec.fs_hold, fs_held))
     forks, kids, child = dram_forks(), {}, None
@@ -1000,6 +1017,7 @@ async def decode_streams(dut, reset=True):
                 n_sb = sum(-(-(x.h.MiRowEnd - x.h.MiRowStart) // sb4) * -(-(x.h.MiColEnd - x.h.MiColStart) // sb4) for x in decs)
                 in_sb, in_hold = (a - b for a, b in zip(engine_waits(dut), waits0))
                 need.note(name, "wait_band", in_sb - n_sb); need.note(name, "wait_palslot", in_hold - sum(any(b["pal"]) for x in decs for b in x.blocks))
+                need.note(name, "lr_ahead", lr_ahead[0]); lr_ahead[0] = 0
                 need.note(name, "wait_state", fs_held[0] - fs_before); fs_before = fs_held[0]
                 need.note(name, "cache_hits", AxiMem.cache_hits - hits_before); hits_before = AxiMem.cache_hits
                 need.note(name, "fold_hits", AxiMem.fold_hits - fold_before); fold_before = AxiMem.fold_hits
@@ -1135,6 +1153,7 @@ async def decode_streams(dut, reset=True):
             what = ref_check.check(path, d.shown_frames(), ref_pics); stats["ref_streams"] = stats.get("ref_streams", 0) + 1
             dut._log.info(f"{name}: {len(d.shown_frames())} pictures identical to {what}")
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
+    await TH.ip_windows_end(ax)
     # TS_LATE_MIN=n: with a slow memory behind the tiles' bytes (TS_TILE_LAT) the pace counters must read n late clocks a tile
     assert "TS_LATE_MIN" not in os.environ or stats["late_clocks"] > int(os.environ["TS_LATE_MIN"]) * stats["tiles"], f"late tile bytes, and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
     assert "TS_PIC_BERR" not in os.environ or (stats.get("pic_bad") == 1 and flush_w.bad_writes == 1), "TS_PIC_BERR: no picture write was answered with an error"

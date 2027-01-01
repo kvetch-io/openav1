@@ -48,7 +48,6 @@ proc place_macros {} {
 }
 # what stands beside two pins (55fb240b's decoder before layout, 1.32 for real wires, 0.18 for the wire of today's plan, 0.10 for the clock): the path from one to the other
 # goes through the block without a register and was 0.275 ns late with the 1.0 assumed at both
-set L(in_max_of) {tx_sz[*] 0.45}; set L(out_max_of) {t_less[*] 0.31}
 # timing-driven global placement does not come back from its first buffer repair on this block (no line in over 15 minutes, twice; OpenROAD 2026-02-17); without it 8 minutes
 set L(gpl) {-routability_driven}
 # no double spacing of the clock's first level: as long as wires are over the tracks the global router takes it from five nets at a time and begins its iterations again each time
@@ -57,3 +56,11 @@ set L(clock_space) none
 # what the finished run used, so that it can be repeated (~/chip/lay-f-plan; the share of the tracks kept back was 0.50 / 0.25 then, placement reads it)
 set L(density) 0.52; set L(pin_span) 80-713; set L(drop_buffers) 1; set L(margin_hold) 0.05
 if {$stage in {plan place cts}} { set L(keep23) 0.50; set L(keep456) 0.25 }        ;# global routing ran again with 0.30 / 0.20
+# Times at the pins for the next layout (the finished ones were made with others): from the decoder's netlist 55fb240b with the wires of plan b41t, derates and the gates' factor 1.32, the worst bit of
+# each bus, 0.175 ns added for the difference to the neighbours' clocks (half of the 0.35 the crossings are made for, ASSUMED). tools/chip_pin_times.py layout; to be made again from the frozen netlist
+set L(in_max_of) {bit_depth[*] 0.45 coef_addr[*] 0.84 coef_buf 0.43 coef_clr 0.40 coef_data[*] 2.53 coef_we 0.79 lossless 0.43 res_buf 0.43 res_flip 0.40 res_off[*] 1.05 res_re 1.05 res_row[*] 1.23 res_tw[*] 0.45 rst 0.47 start 0.43 tx_sz[*] 0.43 tx_type[*] 0.51}
+set L(in_min_of) {bit_depth[*] -0.06 coef_addr[*] -0.06 coef_buf -0.06 coef_clr -0.09 coef_data[*] -0.06 coef_we -0.00 lossless -0.06 res_buf -0.06 res_flip -0.09 res_off[*] -0.06 res_re -0.03 res_row[*] -0.05 res_tw[*] -0.06 rst -0.04 start -0.06 tx_sz[*] -0.06 tx_type[*] -0.05}
+set L(out_max_of) {done 1.18 res_be16[*] 0.36 res_data16[*] 1.89 t_dc 0.42 t_less[*] 0.29}
+set L(out_min_of) {done -0.09 res_be16[*] -0.17 res_data16[*] -0.15 t_dc -0.18 t_less[*] -0.20}
+# hold at the crossings: what comes in too early is delayed right behind the pin (pin_buffers in lay.tcl; docs/chip-floorplan.md)
+set L(pin_hold) 1

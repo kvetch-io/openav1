@@ -476,8 +476,8 @@ where the final picture goes into the simulation's own `frame_mem`, not into `pi
 |---|---|---:|---|
 | **1. F1** | the hold i - `Rd` < N for the start and the early take (the wires `col_hold_sb` / `col_hold_nb` are there); `mi_store` of N + 1 superblocks | **5.2 Mbit** | `split_q35` 1, split q50, natural q36 1 and the two YouTube frames, at 10, 12 and 16: 5.5 M held where it is held today |
 | **2. C + D** | strips on today's `fb2` as a first commit (picture the same, clocks on the card's memory and on the shared LPDDR4X), then 11 slots | **20.9** | C's strips cost no more than 0.5 % on either memory; packer's skip stage synthesised |
-| **3. E** | block copy unshifted, `Dn`, sources by slot | 0 | the desktop frame is not slower than 8.50 M |
-| **4. F2** | row store of N slots, banks by slot | **11.8** | all suites; clocks as after F1 |
+| **3. E** | block copy unshifted, `Dn`, sources by superblock (built: section 11) | 0 | the desktop frame is not slower than 8.50 M |
+| **4. F2** | row store of N slots, banks by slot | **11.8** | all suites; clocks as after F1. **Built, section 12** |
 
 - **D does not need E.** As long as the row store holds whole rows, a copy that reads row r - 2 finds its last 19 lines in DRAM once band r - 1 is out, and nothing in that waits for the copy.
 - **If only one step is ever built, it is C + D:** more than half of the saving, and no hold on reconstruction.
@@ -509,7 +509,7 @@ where the final picture goes into the simulation's own `frame_mem`, not into `pi
 _Cases written before the RTL. "Fault" = a plusarg `+f1_fault=n` in simulation; it must end the run at the check named._
 
 **What changes.** `mi_store` keeps N superblocks of 128 (4 N of 64) instead of 128 rows; a superblock's place is its raster number modulo N. Reconstruction starts superblock i, or takes a block of it early, only when every plane's
-`lf_feed` has read superblock i - N. `SB_HOLD` = N, 16; the store has the next power of two of places, so 10 and 12 can be measured in it. The hold by rows (`hold_rs`) stays for the row store until F2.
+`lf_feed` has read superblock i - N. `SB_HOLD` = N, 16; the store has the next power of two of places, so 10 and 12 can be measured in it. The hold by rows (`hold_rs`) stayed for the row store until F2 (section 12).
 
 **N places, not N + 1.** Section 4 wanted one more because an early block could write before the hold sees it. The early take is held by the same condition, so nothing of superblock i is written before it may start.
 
@@ -680,6 +680,67 @@ half (the filters finish row 16 252,000 clocks behind its last superblock start)
 takes 3,400 clocks in both. **So the small stores cost a frame at most the lead it could have had, and only a frame with a fast part before a slow one.** Such a frame above 4 M is possible; the card's 281 have none.
 The counter of clocks waiting for a decoded row does not show it: the wait is inside a band.
 
+## 11. Step E: block copies find their source by superblocks (K60-266)
+
+_A frame with block copy only; every other frame runs as after step D. Nothing is saved by it: it is what F2 needs, because F2's row store has no whole rows any more._
+
+**Why.** Up to step D the store holds whole superblock rows and a copy's source is on the chip or not by its row. A store of 16 superblocks ends in the middle of a row. And a frame with block copy has no loop filter, no CDEF and no restoration (the AV1 rule), so the shift of 19 lines between a band and its superblock row is not needed there:
+with it, a copy from the row above would wait for lines that only the next band brings.
+
+**The rule**
+
+- **On the chip** is a source whose left column lies in a superblock at most `SB_HOLD` - 1 (15) superblocks of 128 back in raster order, or 63 of 64. Of the rows above only one (128) or three (64) are looked at (`rtl/ibc_here.sv`). Everything else is read from DRAM.
+- **In DRAM** is a source when the strips that hold it are answered: whole superblock rows by `rows_out`, and in the row being sent the 64-sample columns by `cols_out`. Two columns are taken off, because a strip of packed samples leaves up to 50 samples to the next one (100 luma columns, seen from chroma).
+- **The bands are the superblock rows** in such a frame (`fc_flat` in `dec_top`, `flat` in `pic_flush`): no 19 lines held back, every band answers one row, and every strip answers by itself (`strip_done`).
+- A copy still waits only for its own lines and columns, not for its superblock row.
+- **The answer comes in two steps** (`ibc_here`): from registers, a clock behind the block's position, the five lines the source can begin with on the chip and, for each superblock row, the leftmost column still there; in the strip's clock only its column is compared with those.
+  The first version did it all in one clock, from the strip's column to the last line in DRAM: recon_top needed 3.57 ns instead of 2.15 (nangate45, typical corner, `tools/chip_check.py`, mean of eight). Now 2.15 again, and `ibc_here` alone 0.86. It costs a copy no clock.
+
+**Why it cannot stand still: counted, not proven.** Superblock i holds a copy from superblock i - N, N = `SB_HOLD`. The source is at most 128 wide, with the loader's margin it touches three superblocks, up to i - N + 2. Its strip, or the next one for the samples left over, ends at most 5 superblocks further on, and the filters
+read one superblock ahead of what they give out: up to i - N + 8. That has to be complete, and complete is everything up to i - 1, because a copy waits for every block before it. So N must be 9 or more with strips of 512 (4 superblocks). 12 is the smallest value allowed (whole strips), the product has 16. `bin/ibc_where.sh` decodes the
+wide copy streams at 12 with a slow write channel (case `hold12`). In the other frames 2 is enough.
+
+**Planted faults** (`bin/ibc_where.sh`, suites `ibc_where` and `ibc_where_strips`)
+
+| fault | found by |
+|---|---|
+| `+ib_fault=1`: the wait looks at the row alone, not at the columns | the picture or the comparison with fb0 |
+| `+ib_fault=2`: the samples a strip leaves to the next counted as written | the same |
+| `+ib_fault=3`: the columns of a finished row counted for the next one | the same |
+| `+sh_fault=4`: the store taken for one superblock deeper than it is | `recon_top`: a copy reads from the row store, 16 superblocks back |
+
+**The write channel has to be slow, or the first three faults change nothing.** In the first version of the suite a write beat waited 50 clocks on average, and none of the three was caught: every source was in DRAM long before a copy asked for it, on the 4K desktop frame too. Now a beat waits 150 clocks on average
+(`TS_AXI_HOLD=m_rf_axi_:w=0.5/300`), the copies wait for 400,000 clocks and more in the faulted runs, and each fault spoils 12,000 to 79,000 samples. The suite counts the waiting (the clocks beyond the one that every request to DRAM takes) and fails a slow case with fewer than 1,000.
+
+`test_fc_top` runs every one of its frames also as a block-copy frame (`flat_frames`), `test_pic_flush` has flat pictures, `test_pic_ring` flat bands, `test_ibc_here` compares the module with a count of its own.
+
+**The streams** `tb/vectors/ibcw_*.ivf`, 1900 x 436, one frame: wide enough for strips and for sources in and behind the 16 superblocks. They are cut from the desktop clip drawn from this repository's own text (`~/ctc/desk-make.sh` on atium): `ffmpeg -vf crop=1900:436:560:100`, then
+`aomenc --ivf --passes=1 --end-usage=q --cq-level=30 --tune-content=screen --allintra --cpu-used=3 --limit=1 --enable-intrabc=1 --sb-size=128` (or 64), and `--bit-depth=10 --input-bit-depth=10` for the two of 10 bits.
+
+### E as measured
+
+Clocks of a frame in simulation (`dec_host`, latency 32, 1.16 beats a clock), before = 8639daa5:
+
+| frame | before | E | |
+|---|---:|---:|---:|
+| **4K desktop, all intra with block copy, frame 0** (`try-allintra4-ibc1`; 23,331 copies; `TS_AXI_OUT=32`) | 5,468,492 | 5,470,151 | **+0.03 %** |
+| the same, to the last write answered | 5,481,381 | 5,484,174 | +0.05 % |
+| `ibc_b64`, 512 x 512 | 159,570 | 158,875 | -0.4 % |
+| `ibc_b128`, 512 x 512 | 222,007 | 174,516 | -21.4 % |
+| Argon test8010, three frames | 99,104 / 155,276 / 207,469 | 98,786 / 155,130 / 207,320 | -0.3 / -0.1 / -0.1 % |
+| drawn 144 x 840 | 255,949 | 255,820 | -0.1 % |
+
+**Where the desktop frame's clocks went.** More sources are in DRAM, and no copy waits for one to get there any more (the counter in the log, `not in DRAM yet`, also counts one clock for every request to DRAM: 39,606 before, 56,904 now; they are taken off here):
+
+| | before | E |
+|---|---:|---:|
+| plane fetches from the chip / from DRAM / from both | 30,483 / 38,946 / 660 | 13,185 / 56,322 / 582 |
+| clocks in which a copy waits for a source that is not in DRAM yet | 142,005 | **0** |
+| waits for `ref_fetch` | 136,644 | 222,588 |
+| all clocks of copies | 2,997,717 | 2,970,166 |
+
+Within the frame it is not even. Row 2 ends 46,000 clocks later than before (3.8 % of the time until there), and the second half of the frame wins nearly all of it back. The same picture with a wider store is not to be had: the 16 superblocks are F2's.
+
 ## What could make it wrong
 
 - The small stores (steps C to F) exist only as a model. B's own forecast was wrong once: -12 % for the split frame, because waits for the tile engine were counted as work that can overlap.
@@ -687,3 +748,119 @@ The counter of clocks waiting for a decoded row does not show it: the wait is in
 - Read costs of the strips are charged as an upper bound, with the card's controller. A chip's controller must group writes (docs/column-flush.md).
 - The figures for self-guided units "today" are those of the first engine (about 30 clocks a line). K60-32 has replaced it: 4.6 to 4.8 clocks a line in luma, 6.4 to 6.8 in chroma (docs/sgr-rate.md, section 10).
 - With the small stores chain and reconstruction are closer together; the bank conflicts counted in section 7 are those of whole rows.
+
+## 12. Step F2: a row store of 16 superblocks (K60-266)
+
+**What it is.** The store in front of the filters kept the last 256 lines of the widest picture. It now keeps the last 16 superblocks of 128, or 64 of 64, in raster order: 3.93 Mbit instead of 15.73 (computed from the memories: 64 of 1024 x 40 bits for luma, 128 of 256 x 40 for chroma; before 256 of 4096 x 10 and 512 of 1024 x 10).
+
+- **The slot** of a superblock is its raster number modulo 16 (64), the number the mode-info stores have had since F1. One hold serves both (section 9): superblock i starts when all three planes of the chain have read superblock i - 16. The hold by rows (`hold_rs`) is gone. So a slot is never written while the chain still reads it, whatever the value: every write is checked against the superblock its slot belongs to, not against the old samples.
+- **The bank** is the slot's low two bits, so neighbours in a row lie in different banks. Reconstruction and the chain meet in one bank when they are a multiple of four superblocks apart; there the chain waits, as before (`bk_hold`).
+- **A word is four samples with a write enable for each** (`sram_1r1w`, `LANES`). Before it was four memories. The masked macro is proven through the chip flow: equal to the netlist, and 400,000 random clocks beside the RTL without a difference.
+- **No word is read in the clock in which it is written**, checked in every simulation on the whole word, because a compiled memory promises nothing for the lanes left alone either. Groups of a run that the reader does not use are not read at all (`fb_ph`).
+- `edge_line` stays: the last line of a row is needed until the whole row below is reconstructed, longer than 16 superblocks.
+
+**The memories as macros** (counted in `mems.tsv` of a synthesis of the block; each has one write port and one read port with a register):
+
+| | macros | words x bits | write mask | bits |
+|---|---:|---|---|---:|
+| before, luma | 256 | 4096 x 10 | none | 10,485,760 |
+| before, chroma | 512 | 1024 x 10 | none | 5,242,880 |
+| now, luma | 64 | 1024 x 40 | 4 bits, one per 10 | 2,621,440 |
+| now, chroma | 128 | 256 x 40 | 4 bits, one per 10 | 1,310,720 |
+
+Together 15,728,640 bits in 768 macros before, 3,932,160 in 192 now. The mask adds four input pins to a macro and no stored bits. Without a masked two-port memory it is four narrow ones each, 1024 x 10 and 256 x 10: 768 macros, the same bits, and 4.7 mm2 instead of 3.1 by the shape model (section 8).
+
+### Counters by superblock row, with reconstruction further ahead than before
+
+Until F1 and with `hold_rs`, reconstruction was less than two rows of 128 (four of 64) ahead of the chain. Now it may be 16 superblocks ahead, which is 16 rows in a picture one superblock of 128 wide and 64 rows with 64. Every counter or buffer that goes by superblock row, read from the RTL:
+
+| where | keeps | why it is enough |
+|---|---|---|
+| `dec_top` `wbase` | first slot of a row, row modulo 4 (until F2 modulo 2) | four rows: the one being reconstructed and the three of 64 (one of 128) above it, which a copy may read on the chip. A row starts only when nothing of the rows above is open, below |
+| `dec_top` `rbase`, `band_q` | the chain's row | moves with the chain, one row at a time |
+| `fc_next`, `sbm_row`, `rel_*`, `flushed_cnt` | rows, full width | no modulo |
+| `sb_marker` block tag | column modulo 4 | one superblock wide: all tags equal, so the marker waits for more blocks than it must, never for fewer |
+| `edge_line` | two rows, by parity | written and read by reconstruction only |
+| `recon_top` mode map | 32 rows of 4x4 (64 with 128), a ring | reconstruction only |
+| `frame_state_w` | two rows, by parity | a third row waits in its queue until DRAM has the first; the chain has no part in it |
+| restoration units (`mi_store`) | every row of units of the picture | no modulo |
+| `cdef_info`, line stores, `pic_slots` | rows and columns of the chain | move with the chain |
+
+### Why four rows are enough
+
+`wbase` keeps the first slot of four rows. The start of row r overwrites the entry of row r - 4. That is safe if nothing of row r - 1 or above is still open then: no block that waits for its prediction (its samples would go to a wrong slot) and no copy (row r - 1 may read down to
+row r - 4). Two things ensure it, each on its own:
+
+1. **The arbiter between the engines** (`tile_engines`, `advance`; the chip has four engines with two tiles each). The queue at the front is only ever one tile column's. At a superblock start of a later row, or past the tile's last column, that start is withheld (`new_row`, `new_col`), and
+   the next tile column, or the next row, comes only when reconstruction is idle: `rc_busy` is up while any of the four block slots waits for its prediction, while the block or the transform state machine works, or a write to the mode map is under way. So all tile columns of a
+   row are finished, in order from left to right, before the first superblock of the next row.
+2. **The order inside one queue** (`rec_fifo`). A superblock start may be passed early only if it belongs to the same row and tile as the one before; a row's first one starts at the head of its queue. Every block in front of it has had at least one transform event there, a skipped
+   block too (number of coefficients 0), and that event waits for the block's prediction. This is what holds in a build with one engine.
+
+| case | why it holds too |
+|---|---|
+| several tile columns | reason 1: a tile column's turn ends only with reconstruction idle, so what the other columns had in the row before is in |
+| several tile rows | a tile row is reported done only with reconstruction idle and no event at the front (`dec_top`, `tile_done`); the host starts the next one after that |
+| monochrome, blocks without chroma of their own | the block slot is ready when **all** its predictions are in, whichever planes it has, and every block has a luma transform event |
+| soft reset or an aborted picture | `rst` empties the queues and sets all block slots to ready; a prediction on its way is dropped with them, and the next picture writes its `wbase` entries before it reads them |
+
+`dec_top` checks it at the first superblock of every row, in every simulation: each block slot's prediction must be in. The line `[mi_store]` says how many row starts were checked, and `bin/sb_hold.sh` demands that the number is not 0 in the narrow pictures (`narrow_*.ivf`: one superblock wide
+in colour with copies and two tile rows, and in monochrome; four tile columns of one superblock; copies from three rows up). The plant `+f1_fault=8` takes both reasons away, and the check stops the run.
+
+(The first version of F2 held a row until the row two above was complete, and sent copies from three rows up to DRAM. Both were written from the list above, before a stream had shown the need. No stream could be made that needs them, for the reasons here, so they are out again.)
+
+### Times of the long paths
+
+The chain's request and `bk_hold` cross the chip (2.2 to 2.9 mm in the floorplan of batch 41) without a register of their own. So no addition of slots lies in them:
+
+- `lf_feed` keeps the slot of its next block in a register and counts it on where the superblock column changes. The chain's address needs no addition any more, not the one for the row either: a band begins with a superblock row.
+- `bk_hold` compares reconstruction's superblock column with a registered number: the column that would lie in the chain's bank in that row (`need`). It is a clock behind the slot, so in the first clock of a new slot the chain gives way to any read of its plane.
+- The slots of writes and of reconstruction's reads are added up behind their registers, inside the store.
+
+OpenSTA on `lf_feed` of three planes with the store (`rs_path`, nangate45, typical corner, no wires, mapped for 1 ns; ns):
+
+| path | before (8639daa5) | now |
+|---|---:|---:|
+| the chain's request to a memory's address | 0.42 / 0.39 / 0.38 | 0.28 / 0.28 / 0.28 |
+| the chain's request to a memory's enable | 0.50 / 0.47 / 0.47 | 0.46 / 0.47 / 0.46 |
+| reconstruction's request register to `bk_hold` at the store's edge (slowest) | 0.29 | 0.41 |
+| the same, on into the chain's registers | 0.82 / 0.84 / 0.84 | 0.97 / 0.99 / 1.00 |
+| memory to the chain's registers | 0.55 / 0.50 / 0.66 | 0.63 / 0.65 / 0.63 |
+| inside the store: reconstruction's request register to a memory (slowest) | 0.50 | 0.86 |
+| inside the store: write register to a memory (slowest) | 0.63 | 0.91 |
+
+The values are ns, luma / first / second chroma plane. The first version, with the slot added in the chain's request and in `bk_hold`, had 1.24 ns into the chain's registers. The two paths inside the store have grown by the addition; in front of their registers there
+was no room, because reconstruction's read requests arrive there at 1.27 to 1.36 ns (55fb240b, the whole decoder; its slowest path is 1.33). A repeated synthesis moves these figures by 0.03 ns.
+
+**Area** of the same synthesis: `fc_rstore` 52,551 -> 54,988 um2 and 1,422 -> 1,475 flip-flops, a `lf_feed` 6,148 -> 6,265 um2.
+
+**The changed modules alone** (`tools/chip_check.py`, nangate45, mean of eight cell orders, against batch 41 at f7efa1e8):
+
+| module | before, ns | now, ns | area before / now, kNAND2 |
+|---|---:|---:|---:|
+| `recon_top` | 2.154 | 2.154 | 1899.2 / 1899.5 |
+| `fc_top` | 2.400 | 2.400 | 1666.2 / 1666.8 |
+| `fc_plane`, luma | 2.400 | 2.400 | 787.6 / 787.8 |
+| `fc_plane`, chroma | 2.120 | 2.130 | 438.5 / 438.5 |
+| `fc_rstore` | 0.797 | 0.929 | 67.1 / 68.2 |
+| `lf_feed` | 1.849 | 1.849 | 11.8 / 11.9 |
+| `ibc_fetch` | 0.685 | 0.687 | 8.0 / 8.0 |
+| `ibc_here` | 0.862 | 0.862 | 1.0 / 1.0 |
+
+Only `fc_rstore` is slower (+17 %, by the addition of the slots). Its paths stay far from the decoder's slowest. The areas are without the memories.
+
+### F2 as measured
+
+Clocks of a frame in simulation (`dec_host`, latency 32, 1.16 beats a clock); before = 8639daa5, without steps E and F2. All pictures identical to the model's.
+
+| frame | before | E and F2 | |
+|---|---:|---:|---:|
+| wide desktop with block copies, `try-allintra4-ibc1` 0 | 5,468,492 | 5,470,151 | +0.03 % |
+| `split_q50` 0 | 4,890,904 | 4,890,904 | 0 |
+| waterfall q36 1 | 3,588,026 | 3,588,026 | 0 |
+| `split_q35` 1 | 2,513,083 | 2,513,067 | 0 |
+| YouTube UEQS 27 | 1,593,534 | 1,593,534 | 0 |
+
+The 1,659 clocks of the desktop frame are step E's (section 11): with E alone it takes the same 5,470,151.
+
+**Suites that reached the old hold by rows** (`dec_host_gen_holds`, `dec_host_te4_holds`) are built with `SB_HOLD=2`. With 16 places nothing was held in them, and they ask for a hold: now 60,511 and 143,550 clocks (the frame that is held longest).

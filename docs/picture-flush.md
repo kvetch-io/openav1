@@ -188,6 +188,6 @@ filters is then 11 slots of 128 columns (docs/column-chain.md, section 10), and 
 
 - `tb/test_pic_flush.py`: every byte of random pictures, six memories, refused reads, error answers, soft resets at any clock.
   Suites `pic_flush_unit` and `pic_flush_8bit`. With `PF_STRIP`: every width of a last strip in every format, every edge up to 4096, and every read in its order.
-- `bin/strip_faults.sh`: six planted faults (`+pf_fault=1..4`, `+cd_fault=4` and `5`), each found by its check.
+- `bin/strip_faults.sh`: seven planted faults (`+pf_fault=1..5`, `+cd_fault=4` and `5`; the third one twice, with block-copy pictures and without), each found by its check.
 - `dec_host_quit`: a reset at every clock, now on this module's parts. `dec_host_picberr`: a picture write answered with an error, seen in ERR bit 7.
 - `dec_host_flushslow` and `dec_host_flushslow_pk10`: DRAM that is slow to take writes, and `fb2` refusing reads; the suite fails if either did not really happen.

@@ -81,7 +81,7 @@ Mbit. "Clocks" is the change in clocks a frame. No row changes the number of byt
 - **Built:** three identical stores, one for each plane's filter (`u_mi`, `g_mi[1]`, `g_mi[2]` in `rtl/dec_top.sv`).
   Each has 256 rows x 1024 columns, two copies of the 41-bit entry and the transform sizes of all three planes.
 - **Why this size:** the ring depth is `$clog2(FRAME_WIN * 32)`, written when `FRAME_WIN` was the only limit on how far
-  reconstruction could run ahead. The hold on the row store (`hold_rs`) came later and is tighter.
+  reconstruction could run ahead. The hold on the row store (`hold_rs`, until K60-266) came later and is tighter.
 - **Live:** at most 68 rows for either superblock size, in every stream:
   - Only reconstruction writes the block information, and it takes a superblock row's blocks only after that row's start.
     `hold_rs` keeps row R from starting until the chain has finished band R - 2 (128-pixel superblocks) or R - 4 (64).
@@ -288,6 +288,8 @@ are 1.27 more, and docs/chip-floorplan.md and docs/column-chain.md count them: t
 | palette maps | 0.39 | 0.39 | 0.39 |
 | rest of the tile engines | 0.15 | 0.15 | 0.15 |
 | **sum** | **130.8** | **69.7** | **30.1** |
+
+**Of C, built since (K60-266):** `mi_store` (F1), `fb2` (C and D) and the row store, which is 3.93 Mbit and not 2.46: 16 superblocks and not 10 ([column-chain.md](column-chain.md), sections 9, 10 and 12).
 
 **B is built since K60-247, and measured: 66.20 Mbit** (the whole decoder at 30984c4, `~/chip/decoder-nangate45-30984c4/mems.tsv`; ROMs 1.26
 more). The column above was computed before, and counts the filter chain still at 12 bits. What the step from 12 to 10 bits took, against 75362db, the

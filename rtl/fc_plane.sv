@@ -19,7 +19,8 @@ module fc_plane
     parameter int LUMA = 1,                  // 0: a chroma plane's build: chroma-only deblock stage, 4-lane CDEF line filter
     parameter int NBMAX = 32,
     parameter int CW = 10,                   // log2 of the most 4x4 columns
-    parameter int SUB = 0                    // 1: a chroma plane that is always 4:2:0: half the columns, line stores to match
+    parameter int SUB = 0,  // 1: a chroma plane that is always 4:2:0: half the columns, line stores to match
+    parameter int SLW = 6                    // log2 of the places for superblocks of 64 in the stores the chain reads (lf_feed)
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -52,6 +53,8 @@ module fc_plane
     input  logic            bk_hold = 1'b0,  // the request of this clock is not taken
     // mode info for the deblock stage (mi_store, registered reads)
     output logic [MIW-1:0]  rd_row, rd_col,
+    input  logic [SLW-1:0]  rd_base = '0,    // the places of superblocks in the stores (lf_feed)
+    output logic [SLW-1:0]  rd_slot,
     input  mi_lf_t          rd_info,
     input  logic [3:0]      rd_cdef,         // luma: {coded, cdef_idx} of the 64x64 unit
     output logic [MIW-1:0]  txr_row, txr_col,
@@ -120,8 +123,8 @@ module fc_plane
     logic [CW-1:0] lo_col;
     logic signed [6:0] lo_row;
     logic         mi_v; logic [5:0] mi_row; logic [CW:0] mi_col;
-    lf_feed #(.NBMAX(NBMAX), .CW(CW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .lim_all, .lim_col, .busy(f_busy),
-        .rd_row, .rd_col, .rd_info, .txr_row, .txr_col, .txr_sz, .mi_v, .mi_row, .mi_col, .sb_read,
+    lf_feed #(.NBMAX(NBMAX), .CW(CW), .SLW(SLW)) u_feed (.clk, .rst, .hdr, .lh, .plane, .band_start, .row0, .n_blk, .n_col, .lim_all, .lim_col, .busy(f_busy),
+        .rd_row, .rd_col, .rd_base, .rd_slot, .rd_info, .txr_row, .txr_col, .txr_sz, .mi_v, .mi_row, .mi_col, .sb_read,
         .bk_re, .bk_row, .bk_col, .bk_data, .bk_hold, .in_valid(fi_valid), .in_ready(fi_ready), .in_blk(fi_blk), .in_vpar(fi_vpar), .in_hpar(fi_hpar));
     lf_stream #(.LUMA(LUMA), .NBMAX(NBMAX), .CW(CW), .SUB(SUB)) u_lf (.clk, .rst, .bit_depth(hdr.bit_depth), .chroma(plane != 2'd0), .sharpness(lh.sharpness),
         .band_start, .n_blk, .n_col, .first_band, .last_band, .busy(s_busy), .band_done(),

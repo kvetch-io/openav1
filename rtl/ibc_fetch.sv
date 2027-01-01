@@ -32,6 +32,7 @@ module ibc_fetch
     output logic          done,                 // with the request's last patch write
     // ---- reconstruction's read port: the aligned run of 16 samples at fb_x, two clocks later ----
     output logic          fb_re,
+    output logic [3:0]  fb_ph,                 // the groups of four of the run that hold samples of the copy
     output logic [1:0]    fb_plane,
     output logic [FBX-1:0] fb_x,
     output logic [FBY-1:0] fb_y,
@@ -53,6 +54,7 @@ module ibc_fetch
                                                 // first run is 0xFFF, whose samples are nothing and land in patch columns 0 .. 2. They meet taps 0 .. 2
                                                 // of the filter's window, and a block copy's filter is BILINEAR (recon_top: u_i0, u_i1 = 3): only taps 3
                                                 // and 4 are not 0 (mc_tables_pkg). The next run is 0xFFF + 1 = 0. The suite dec_host_ibc has such copies
+    logic [5:0]   q_sw, q_ew;                   // the first and the last group of four used, counted from the first run
     logic [2:0]   q_nr, q_nq;                   // reads and writes a row, minus 1
     logic [1:0]   q_nl;                         // words of a row's last write, minus 1
     logic [15:0]  q_y;
@@ -63,6 +65,7 @@ module ibc_fetch
     assign req_end = row_end && (r + 7'd1 == q_r_hi);
     assign req_ready = !act && !buf_busy[req_buf];
     assign fb_re    = act;
+    always_comb for (int c = 0; c < 4; c++) fb_ph[c] = (6'({j, 2'(c)}) >= q_sw) && (6'({j, 2'(c)}) <= q_ew);
     assign fb_plane = q_plane;
     assign fb_x     = FBX'({q_run + 12'(j), 4'd0});
     assign fb_y     = FBY'(q_y);
@@ -89,6 +92,7 @@ module ibc_fetch
         else if (!act) begin
             act <= req_valid && req_ready;
             q_plane <= req_plane; q_buf <= req_buf;
+            q_sw <= 6'((8'(c_xs[3:0]) + (req_hx ? 8'd3 : 8'd0)) >> 2); q_ew <= 6'((8'(c_xs[3:0]) + (req_hx ? 8'd3 : 8'd0) + 8'(req_w) + 8'(req_hx) - 8'd1) >> 2);
             q_s <= c_xs[3:0]; q_run <= c_xs[15:4]; q_nq <= c_nq; q_nl <= 2'(c_nw - 5'd1);
             q_two <= !c_one && (c_xs[3:0] != 4'd0);
             q_nr <= c_one ? 3'd0 : c_nq + 3'(c_xs[3:0] != 4'd0);

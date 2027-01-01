@@ -374,7 +374,14 @@ module tile_engines
     always_ff @(posedge clk) pop_q <= !rst && ev_valid && ev_pop;
     // (reconstruction idle, and no pop last cycle: no transform block is in progress, so no block's entries are half
     // popped from the current engine's coefficient store when the read port moves to another engine)
-    assign advance = (NL > 1) && (new_row || new_col || (exhausted[cur_e] && !all_done)) && !rc_busy && !pop_q && found;
+    logic adv_early;
+`ifdef SYNTHESIS
+    assign adv_early = 1'b0;
+`else
+    int f1_fault; initial if (!$value$plusargs("f1_fault=%d", f1_fault)) f1_fault = 0;
+    assign adv_early = (f1_fault == 8);                       // a planted fault (dec_top's check of the row starts): the next row does not wait for the predictions of the one before
+`endif
+    assign advance = (NL > 1) && (new_row || new_col || (exhausted[cur_e] && !all_done)) && (!rc_busy || adv_early) && !pop_q && found;
     // cur's next value (also the column bounds' register below)
     logic [LW-1:0]  cur_nx, pos_nx;
     always_comb begin

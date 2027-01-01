@@ -108,8 +108,9 @@ module lr_stream
         sh = ssy ? 5'd12 : 5'd16;
         y0 = {row0, 2'b00};
         hcod = {pic_rows, 2'b00};
-        ya = first_band ? YW'(0) : y0 - YW'(sh);
-        yb = last_band ? hcod : y0 + YW'({n_blk, 2'b00}) - YW'(sh);
+        // (a block-copy frame has every band first and last: it begins and ends at its own lines, docs/column-chain.md section 11)
+        ya = first_band ? y0 : y0 - YW'(sh);
+        yb = y0 + YW'({n_blk, 2'b00}) - (last_band ? YW'(0) : YW'(sh));
         nl = 8'(yb - ya);
         n_seg = ssx ? n_col : (CW+1)'((n_col + (CW+1)'(1)) >> 1);
         xe = pl_w - YW'(1);
@@ -222,14 +223,14 @@ module lr_stream
         g_haspost = 1'b1;
         if (g_y1 == pl_h) g_post = G_REP;
         else if (g_y1 < pl_h && g_end) g_post = G_BOT;
-        else if (g_y1 == hcod) g_post = G_BPOST;
+        else if (last_band && g_lastl) g_post = G_BPOST;
         else begin g_post = G_LINE; g_haspost = 1'b0; end
         // and then: the column's end, a new stripe (or the lines below the plane), or the next line
         if (g_lastl) g_after = G_IDLE;
         else if (g_y1 == pl_h || (g_y1 < pl_h && g_end)) g_after = G_UNIT;
         else g_after = G_LINE;
         // before line g_y: the plane's first line three times, the lines below the plane apart, a stripe's top lines
-        g_disp = (g_y == '0) ? G_REP0 : (g_y == pl_h) ? G_BPRE : (g_y < pl_h && g_start) ? G_TOP : G_LINE;
+        g_disp = (first_band && g_y == ya) ? G_REP0 : (g_y == pl_h) ? G_BPRE : (g_y < pl_h && g_start) ? G_TOP : G_LINE;
         u_r = (g_y + so) >> u_log2;
         u_c = (ssx ? YW'(g_col) << 2 : YW'(g_col) << 3) >> u_log2;
         lrr_plane = plane;
@@ -444,7 +445,7 @@ module lr_stream
         fill_n = ev.seed ? 3'd1 : (fill_b == 3'd7) ? 3'd7 : fill_b + 3'd1;
         fire = ev_v && !ev.sgr && (fill_n == 3'd7);
         fire_s = ev_v && ev.sgr && (fill_n == 3'd7);
-        oy_b = ev.first ? (first_band ? YW'(0) : ya - YW'(3)) : oy;
+        oy_b = ev.first ? (first_band ? ya : ya - YW'(3)) : oy;
         cy_we = ev_v && ev.save;
         cy_wd = '0;
         for (int j = 0; j < 3; j++) cy_wd[CYP + j * CRW +: CRW] = rs_n[j * 8*PW +: CRW];

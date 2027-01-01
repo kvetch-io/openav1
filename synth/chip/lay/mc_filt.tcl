@@ -11,5 +11,6 @@ set L(in_max) 0.2; set L(out_max) 2.0
 # 55fb240b of the old synthesis flow, 0.044 and 0.044 on 55fb240b of the new one: the smaller of each). Same clock arrival on
 # both sides: skew between the blocks and the wire between them are the top's
 set L(unread) {out_pix4_b[*]}; set L(out_min_of) {h_buf_busy[*] 0.027 h_seq[*] 0.044}
-# planned with 0.03 on estimated wires the block ended at +0.001 ns once they were real, with 0.05 (2399be2d, the run of 2026-12-31) at +0.005. 0.07 is for the version of batch 40
+# planned with 0.03 on estimated wires the block ended at +0.001 ns once they were real, with 0.05 (2399be2d, the run of 2026-12-31) at +0.005. 0.07 on 55fb240b-rc16-rep gave +0.038
+# (~/chip/lay-mcr, without derates; with them -0.083 at 1,426 ends: made before lay.tcl had them, so the next run repairs for them as well)
 set L(margin_hold) 0.07

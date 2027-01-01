@@ -176,6 +176,10 @@ mkdir -p "$out"
 # Verilog wrappers and the XPM-FIFO DDR bridge), plus the sanity circuits (synth/chip/sanity.sv)
 srcs=; for f in $("$root/fpga/u200/build.sh" --sources); do case "$f" in */fpga/u200/*) ;; *) srcs="$srcs $f";; esac; done
 srcs="$srcs $root/synth/chip/sanity.sv $root/synth/chip/CLKGATE_X1.sv"
+# a module that is not in that list (the top around dec_host, rtl/openav1_ip.sv, K60-315): with what it needs
+if [ "$target" != decoder ] && [ -f "$root/rtl/$target.sv" ] && [[ "$srcs " != *"/rtl/$target.sv "* ]]; then
+  for f in $(python3 "$root/tools/rtl_files.py" "$target"); do f=$root/${f#"$root/"}; [[ "$srcs " == *" $f "* ]] || srcs="$srcs $f"; done
+fi
 if [ "$target" = decoder ]; then
   top=dec_host
   # TPE=2 since 2026-12-25, as the card image since u250-k8b29m90-32dbc94; the runs before it have no TPE here and are

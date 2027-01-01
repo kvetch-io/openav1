@@ -24,6 +24,7 @@
 //            in are freed with that next strip. So every byte is written once, and a strip reads nothing right of its edge
 //   done     stays a count of superblock rows of the PICTURE in DRAM: row r is whole when band r + 1 is, the last one when its own band is.
 //            So the first band answers none, the last one two, in two clocks
+//   flat     a frame with block copy: the bands are the superblock rows themselves, each strip's lines too, and each band answers one
 //
 // Soft reset (quit, AV1-21): nothing offered on AW or W is withdrawn or changed; a burst whose address is on the channel gets all its
 // beats, those not offered yet with no byte enabled; no new address; the rows queued or in hand are dropped without `done`; busy
@@ -52,6 +53,7 @@ module pic_flush
     // the picture: stable while busy, unless quit was given
     input  wire logic              en,
     input  wire logic              sb128,
+    input  wire logic              flat,                     // STRIP: a band is its superblock row, no lines above it (a block-copy frame)
     input  wire logic              fmt16,                    // 16-bit samples
     input  wire logic              pk10,                     // packed 10-bit samples (with fmt16, in a PK10 build)
     input  wire logic [1:0]        plane_n,                  // planes less one
@@ -63,6 +65,7 @@ module pic_flush
     output logic                   busy,                     // a row in hand, or answers owed
     output logic                   pending,                  // busy, or a row queued
     output logic                   done,                     // one clock: a row is in DRAM
+    output logic                   strip_done,               // STRIP, one clock: a strip is (with `done` when it is a row's last in a `flat` picture)
     output logic                   err,                      // a write was answered with an error since the frame start
     output logic [31:0]            beats,
     output logic [7:0]             rows,
@@ -131,10 +134,10 @@ module pic_flush
     logic           bl_first, bl_last, bl_two;
     logic [15:0]    sb_l, bl_top;                            // lines of a superblock; the picture's line the next band's superblock row begins at
     assign sb_l = (SB128 != 0 && sb128) ? 16'd128 : 16'd64;
-    assign bl_top = (fl_y[0] == '0) ? 16'd0 : fl_y[0] + 16'd19;
+    assign bl_top = (fl_y[0] == '0 || flat) ? fl_y[0] : fl_y[0] + 16'd19;
     always_comb begin
         p_lines = (wp == 2'd0) ? sb_l : {1'b0, sb_l[15:1]};
-        if (STRIP != 0 && bl_first) p_lines = p_lines - ((wp == 2'd0) ? 16'd19 : 16'd15);
+        if (STRIP != 0 && bl_first && !flat) p_lines = p_lines - ((wp == 2'd0) ? 16'd19 : 16'd15);
         if (STRIP != 0 && bl_last) p_lines = p_h;            // to its end
     end
     assign p_bytes = fmt16 ? {p_w[14:0], 1'b0} : p_w;
@@ -200,7 +203,7 @@ module pic_flush
     end
     logic [1:0]     w_dn;                                    // superblock rows of the picture in DRAM when this strip is
     always_comb begin
-        w_dn = (STRIP == 0) ? 2'd1 : !k_last ? 2'd0 : (bl_first ? 2'd0 : 2'd1) + (bl_last ? 2'd1 : 2'd0);
+        w_dn = (STRIP == 0 || (flat && k_last)) ? 2'd1 : !k_last ? 2'd0 : (bl_first ? 2'd0 : 2'd1) + (bl_last ? 2'd1 : 2'd0);
 `ifndef SYNTHESIS
         if (fault == 3 && !k_last) w_dn = 2'd1;              // a row counted with its first strip
 `endif
@@ -209,13 +212,16 @@ module pic_flush
     assign w_last = (w_y + 16'd1 >= w_y1);
     logic           w_up;                                    // the line is in the unit's second slot
     logic           w_keep;                                  // its last unit's samples are not all read: packed, the next strip begins there
-`ifdef SYNTHESIS
-    assign w_up = (STRIP != 0) && ((wp == 2'd0) ? w_ln[7] : w_ln[6]);
-    assign w_keep = pk && !k_last;
-`else
-    assign w_up = (STRIP != 0) && ((wp == 2'd0) ? w_ln[7] : w_ln[6]) && cd_fault != 5;   // 5: the second slot of a high band's units is forgotten
-    assign w_keep = pk && !k_last && cd_fault != 4;          // 4: the slot of the samples left over is given back at once
+    assign w_up = (STRIP != 0) && ((wp == 2'd0) ? w_ln[7] : w_ln[6])
+`ifndef SYNTHESIS
+        && cd_fault != 5                                     // 5: the second slot of a high band's units is forgotten
 `endif
+        ;
+    assign w_keep = pk && !k_last
+`ifndef SYNTHESIS
+        && cd_fault != 4                                     // 4: the slot of the samples left over is given back at once
+`endif
+        ;
     assign w_push = (ws == W_LINE) && !lq_full && !aq_full;
     // to the reader: 2 lines; to the sender: 4 (a line is with the sender until its last address has left)
     typedef struct packed {logic [1:0] plane; logic [FBY-1:0] y; logic [FBX-4:0] x; logic [12:0] pairs; logic [3:0] nv; logic [2:0] skip;
@@ -245,7 +251,7 @@ module pic_flush
                         w_ur <= 6'((17'(width[15:0]) + 17'd127) >> 7);
                         bl_first <= (fl_y[0] == '0); bl_last <= (bl_top + sb_l >= height[15:0]);
                         // more than 128 lines of luma or 64 of chroma: superblocks of 128, more than 96 lines of them and the 19 above
-                        bl_two <= (SB128 != 0) && sb128 && fl_y[0] != '0 && (bl_top + sb_l >= height[15:0]) && (height[15:0] - bl_top > 16'd96);
+                        bl_two <= (SB128 != 0) && sb128 && !flat && fl_y[0] != '0 && (bl_top + sb_l >= height[15:0]) && (height[15:0] - bl_top > 16'd96);
                     end
                 end
                 W_PLANE: begin                               // a plane's lines of this row, whole
@@ -343,11 +349,11 @@ module pic_flush
     logic           full, p_take, b_push, b_pop, b_room;
     logic [6:0]     bt_n;                                    // bytes of the beat
     logic [BCW-1:0] bq_n;                                    // beats in the sender's buffer
-`ifdef SYNTHESIS
-    assign h_skip = (PK10 != 0 && STRIP != 0) ? hd[8*PW+5 +: 3] : 3'd0;
-`else
-    assign h_skip = (PK10 != 0 && STRIP != 0 && fault != 4) ? hd[8*PW+5 +: 3] : 3'd0;   // 4: a strip's first samples are written again
+    assign h_skip = (PK10 != 0 && STRIP != 0
+`ifndef SYNTHESIS
+        && fault != 4                                        // 4: a strip's first samples are written again
 `endif
+        ) ? hd[8*PW+5 +: 3] : 3'd0;
     assign h_at = (h_skip != 3'd0) ? {3'd0, ~h_skip} : asm_n + 6'd7; assign h_n = h_nv - {1'b0, h_skip};
     always_comb begin
         for (int s = 0; s < 8; s++)
@@ -414,7 +420,10 @@ module pic_flush
     assign busy = (rows_out != '0) || dn_r != '0 || quit_q;
     assign pending = busy || !fq_empty;
     always_ff @(posedge clk) begin
-        done <= 1'b0;
+        done <= 1'b0; strip_done <= aresetn && (STRIP != 0) && row_in;
+`ifndef SYNTHESIS
+        if (fault == 5) strip_done <= aresetn && (STRIP != 0) && aw_hs && aw_last;      // 5: a strip in DRAM when its last address is taken
+`endif
         if (!aresetn) begin
             quit_q <= 1'b0; s_act <= 1'b0; aq_r <= '0; awvalid <= 1'b0; awaddr <= '0; awlen <= '0; aw_last <= 1'b0; owed <= '0;
             nq_w <= '0; nq_r <= '0; w_act <= 1'b0; w_left <= '0; wvalid <= 1'b0; wdata <= '0; wstrb <= '0; wlast <= 1'b0;

@@ -33,7 +33,7 @@ in the clock of its read (`tools/sr_stream_faults.sh` plants each).
 
 | memory | collided / all | collisions | why it does no harm (from the RTL) |
 |---|---:|---:|---|
-| fc_rstore | 556 / 768 | 79,108 | a word is read for all its samples; a check stops a chain read of a word still in the write register, another one reconstruction's use of a sample written in the clock of its read (`dec_top`, 2027-01-01) |
+| fc_rstore | 556 / 768 | 79,108 | a word is read for all its samples; a check stops a chain read of a word still in the write register. Since K60-266 F2 these are 192 memories of four samples a word (`sram_1r1w`), and a check stops the simulation if either reader reads a word in the clock in which any of its samples is written |
 | recon_top g_mk | 8 / 8 | 57,296 | read in every clock |
 | blk_ctx a_lvl, above_rec | 8 / 8 | 90,278 | read in every clock; a query waits for the writer |
 | blk_ctx seg_prev | 4 / 4 | 118 | read in every clock; a check stops a write during a query |

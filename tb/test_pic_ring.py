@@ -9,6 +9,7 @@ The three answers of the books, `hold`, `strip` and `closed`, are compared in ev
 time, and nothing else here would notice. Inputs that do not count carry noise: the samples of planes that send nothing, chroma's upper half, `band_twos`
 behind the band's start. Every read is compared two clocks later, a clock without one must show noise. A write into a slot not free ends the simulation. Then:
   reset     segments and reads of the clocks around a reset are dropped, what was written before is still there
+  flat      a block-copy picture (docs/column-chain.md section 11): every band is a first one, its lines are the superblock row's own, never two slots
   clash     a slot read and written in one clock (rule broken on purpose, +ring_clash_go): the read must come back wrong. Without that
             plusarg the same clock must end the simulation (RING_FATAL=1, the suite pic_ring_fatal)
 Env: PR_N pictures (default 60), PR_SEED, PR_SB128=0 superblocks of 64 only; FBX, FB2_SLOTS, FL_STRIP (tb/runner.py)."""
@@ -53,7 +54,7 @@ class Books:
 async def pic_ring_vs_picture(dut):
     rng = random.Random(int(os.environ.get("PR_SEED", "1"))); cw = FBX - 2
     rtl = hasattr(dut, "n_rd")                               # the netlist of a fault run has no noise and no clash check
-    st = dict(frames=0, bands=0, strips=0, reads=0, writes=0, both=0, same_plane=0, idle=0, held=0, twos=0, sr=0, mono=0, packed=0, full=0, clash=0)
+    st = dict(frames=0, bands=0, strips=0, reads=0, writes=0, both=0, same_plane=0, idle=0, held=0, twos=0, flat=0, sr=0, mono=0, packed=0, full=0, clash=0)
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("start mono n_unit use_sr sr_denom band_go band_end band_twos band_first cd_col free in_valid in_line in_n4 in_col in_y rd_re rd_plane rd_slot rd_line rd_pair").split():
         getattr(dut, s).value = 0
@@ -95,7 +96,7 @@ async def pic_ring_vs_picture(dut):
     for f in range(int(os.environ.get("PR_N", "60"))):
         # ---- the picture
         sb = 128 if os.environ.get("PR_SB128") != "0" and rng.random() < 0.6 else 64; mono = rng.random() < 0.15; pk = f % 2
-        denom = rng.choice([8, rng.randint(9, 16)]); W = 8 * rng.choice([rng.randint(1, 1 << FBX - 3), rng.randint(1, 40), 16 * rng.randint(1, 1 << FBX - 7)])
+        denom = rng.choice([8, rng.randint(9, 16)]); flat = denom == 8 and rng.random() < 0.4; st["flat"] += flat; W = 8 * rng.choice([rng.randint(1, 1 << FBX - 3), rng.randint(1, 40), 16 * rng.randint(1, 1 << FBX - 7)])
         ncol = 2 * -(-(W * 8 // denom) // 8); H = 8 * rng.choice([rng.randint(1, 60), 16 * rng.randint(1, 4) + rng.randint(12, 16)])
         nb = -(-H // sb); units = -(-W // 128); planes = 1 if mono else 3; ocol = 2 * -(-W // 8)
         rate = {k: rng.choice([1.0, 0.5, 0.05]) for k in ("cd", "seg", "rd")}
@@ -106,13 +107,13 @@ async def pic_ring_vs_picture(dut):
         base = freed = given = got = 0; todo = []; want = []; reads = None; wait = None; most = 0
         for b in range(nb + 1):
             if b < nb:
-                n = min(sb, H - b * sb); two = b > 0 and b == nb - 1 and n > 96; st["twos"] += two; st["bands"] += 1
-                off = [(15 if p else 19) if b else 0 for p in range(3)]
-                lines = [(n >> (p > 0)) + (off[p] if b == nb - 1 else -(15 if p else 19) + off[p]) for p in range(3)]
+                n = min(sb, H - b * sb); two = not flat and b > 0 and b == nb - 1 and n > 96; st["twos"] += two; st["bands"] += 1
+                off = [(15 if p else 19) if b and not flat else 0 for p in range(3)]
+                lines = [(n >> (p > 0)) + (off[p] if b == nb - 1 or flat else -(15 if p else 19) + off[p]) for p in range(3)]
                 step = max(STRIP // (2 if two else 1), 128) // 128
                 for u in range(0, units, step):
                     e = min(units, u + step); todo.append((base + u * (1 + two), base + (e - (pk and e < units)) * (1 + two), base + e * (1 + two)))
-                dut.band_first.value = b == 0; dut.band_twos.value = two; dut.band_go.value = 1
+                dut.band_first.value = b == 0 or flat; dut.band_twos.value = two; dut.band_go.value = 1
                 started = shown = busy = 0; pos = [0] * 3; plan = [None] * 3; prev = [None] * 3; ends = {}
             t = 0
             while True:

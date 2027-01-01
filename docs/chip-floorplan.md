@@ -116,6 +116,191 @@ The rest stays below 0.21. The row store gets 2.4 times the cells it has, 25,600
 - **Open: the wires of the self-test** inside a block, from its engine to every memory.
 - **The pins fit.** Scan asks 33 at the engine and at `itx2d`, 17 at `ipred`, 5 at `sr_stream`, the self-test four more. The fullest edges have 1,900 of 3,800 places taken (engine) and 420 of 1,400 (`itx2d`). About 260 chains add some 500 slow signals to the top's 15,075.
 
+### The clock between the blocks (calculated, 2027-01-01)
+
+Every block gets its clock through a tree of its own, and the trees hang on one across the chip. Two registers in different blocks therefore never see the clock at the same moment. This section says how far apart they may be (from the netlist), how far apart a tree puts them (calculated), and
+what follows. **The trunk has been routed by itself; a whole tree of the top does not exist yet.**
+
+**In short.** Trunk 0.10 ns at the worst pair of parts (measured), tree inside a block 0.20 (measured on `itx2d`, clock wires only), about 0.23 with the signals' wires beside it (scaled): together **0.33 ns at the worst pair, if every large block gets a tree like `itx2d`'s**. The crossings are made for 0.35 (K60-317).
+It holds only if each block's clock is evened out once more after all its wires are routed; without that round it is about 0.41 to 0.44. One balanced tree to today's blocks comes to 0.4 to 0.6 ns. Hold needs small buffers, no latch and no register.
+
+**What the crossings bear.** OpenSTA over the whole decoder 55fb240b, 3.03 ns, derates on ([chip-layout-itx.md](chip-layout-itx.md#with-variation-across-the-chip)), every part with a clock of its own, all at the same moment (`bin/chip_skew.sh`). The slack of a pair of parts is then what its clocks may differ by.
+Wires between the parts: measured at the fifteen crossings routed in detail; else the plan's for setup, **none for hold**, so hold is worse here than it will be. Wires inside the parts: a factor on the cells, as this netlist has none. 120,813 ends between parts:
+
+| clocks apart, ns | setup misses, ends (pairs of parts) | hold misses, ends (pairs) | of these, buffers cannot save |
+|---:|---:|---:|---:|
+| 0 | 7 (3) | 0 | 0 |
+| 0.10 | 35 (5) | 4,555 (47) | 0 |
+| 0.20 | 108 (8) | 18,428 (95) | 2 |
+| **0.27** | **190 (8)** | **44,230 (107)** | **4** |
+| 0.31 | 236 (9) | 57,071 (113) | 59 |
+| 0.40 | 504 (10) | 99,659 (119) | 1,005 |
+| 0.52 | 1,466 (11) | 118,793 (125) | 464, and the 1,466 |
+
+A buffer helps hold and costs setup at the same end; where not enough setup is left it cannot save it. At 0.27 ns it takes at most 139,000 buffers of 0.027 ns (assumed: one BUF_X1, early), about 0.11 mm2, 0.2 % of the die.
+
+**The factor for the wires inside decides the verdict on setup, so it was measured on each finished block:** the longest path between two registers after layout over the longest before (ideal clock, no derates, `tools/chip_wire_factor.py`).
+
+| block | longest before, ns | after | factor | half of all ends above 1 ns grew by less than |
+|---|---:|---:|---:|---:|
+| `cdef_dir` | 2.048 | 2.441 | 1.19 | 1.09 |
+| `mc_filt` | 1.931 | 2.301 | 1.19 | 1.15 |
+| `sr_stream` | 1.306 | 1.632 | 1.25 | 1.17 |
+| tile engine | 2.077 | 2.613 | 1.26 | 1.28 |
+| `msac` | 1.533 | 1.989 | 1.30 | 1.18 |
+| `blk_syntax` | 1.784 | 2.363 | 1.32 | 1.25 |
+| `ipred` | 1.858 | 2.677 | 1.44 | 1.27 |
+| `itx2d` | 1.825 | 2.853 | 1.56; 1.40 without the register `col` | 1.22 |
+
+The five that are parts of the plan get their own factor (`synth/chip/floor/inside.tsv`). The others are not laid out and get **1.32, which I hold to be right and not cautious**: two of eight blocks are above it, and reconstruction and the merge lie spread between memories as the tile engine and `itx2d` do. 1.15, tried as
+the kind case, is below all eight. Against it speaks only that the tools stop shortening a path once it fits, so a block's growth is partly what it was allowed.
+
+| slowest paths between parts | slack, own factors | all 1.32 | all 1.15 | |
+|---|---:|---:|---:|---|
+| engines' event queue > merge > reconstruction > luma `mi_store` | **-0.152** | -0.152 | +0.228 | reaches +0.27 only below a factor of 1.13; being changed (K60-317) |
+| the same > reconstruction | **-0.046** | -0.046 | +0.329 | the same |
+| the same > frame switch | **-0.034** | -0.034 | +0.315 | the same |
+| coefficient queue > merge > address of the quantiser matrix | **+0.062** | +0.018 | +0.309 | below a factor of 1.17; being changed (K60-317) |
+| `itx2d` > reconstruction | **+0.062** | +0.255 | +0.598 | with `itx2d` at 1.40 about +0.19 (interpolated) |
+| reconstruction > `itx2d` | +0.283 | +0.338 | +0.670 | |
+| luma chain > `sr_stream` | +0.391 | +0.307 | +0.621 | |
+
+**The fifteen crossings with derates** (setup and hold at the receivers' pins, clocks at the same moment, measured wires, factor 1.32). The early figures of this page, +0.539 and more, had no derates and no wires inside the blocks; each line here is the worst whole path through the crossing, so `mi_store`, `merge_rc` and `rc_merge` show the event queue's path:
+
+| crossing | setup | hold | crossing | setup | hold |
+|---|---:|---:|---|---:|---:|
+| mi_store | **-0.152** | +0.106 | bank_ask_y | +1.652 | +0.158 |
+| merge_rc | **-0.152** | +0.195 | bank_hold_y | +1.434 | +0.239 |
+| rc_merge | **-0.144** | +0.112 | bank_ask_v | +1.682 | +0.183 |
+| engine0_merge | +0.121 | +0.112 | bank_hold_v | +1.325 | +0.210 |
+| engine3_merge | +0.093 | +0.096 | bank_data_v | +1.800 | +0.254 |
+| rs_ask | +0.442 | +0.127 | qpel_mi | +0.895 | +0.179 |
+| rs_answer | +0.926 | +0.217 | rst_reg0 | +2.269 | +0.206 |
+| | | | rst_engine0 | +0.653 | +0.166 |
+
+Hold is met at all fifteen while the clocks agree, and lost at the first of them from 0.10 ns on.
+
+**What the trees do.** Measured on the finished blocks' extracted trees: when the clock reaches a register, in ns after the block's pin. With derates the late end is 1.062 times the plain time, the early end 0.90 times; that alone is 0.16 ns for each ns of tree two registers do not share.
+
+| block | registers | plain: mean (from, to) | latest with derates | earliest | apart | nine in ten within |
+|---|---:|---:|---:|---:|---:|---:|
+| tile engine | 17,789 | 0.883 (0.70, 1.05) | 1.15 | 0.63 | **0.52** | 0.31 |
+| `mc_filt` | 17,107 | 0.861 (0.73, 1.01) | 1.07 | 0.65 | 0.42 | 0.30 |
+| `itx2d` | 16,228 | 0.770 (0.63, 0.88) | 0.93 | 0.57 | 0.36 | 0.27 |
+| `ipred` | 9,176 | 0.585 (0.47, 0.66) | 0.70 | 0.42 | 0.28 | 0.21 |
+| `cdef_dir` | 3,300 | 0.401 (0.33, 0.50) | 0.53 | 0.30 | **0.23** | 0.15 |
+| `sr_stream` | 2,019 | 0.422 (0.34, 0.49) | 0.52 | 0.31 | 0.21 | 0.17 |
+
+"Apart" counts the earliest register of one block against the latest of an equal one.
+
+| tree for the top | not shared | two registers in different blocks apart, ns |
+|---|---|---:|
+| **A.** One balanced tree from the centre, shallow blocks padded to the deepest | up to 7.2 mm of branch, 0.30 ns (0.066 of derates), and the block's whole tree | 0.4 to 0.6 |
+| **B.** A trunk (spine) on the thick upper metals past every block, one tap a block | the block's whole tree | 0.4 to 0.5 |
+| **C.** The same trunk, a tap for every 3,300 registers or so: about 80 taps for 266,000 clock pins | a tree like `cdef_dir`'s and 1 mm of trunk | **0.23 to 0.27** |
+
+0.23 to 0.27 is `cdef_dir`'s or `sr_stream`'s "apart" (0.21, 0.23) plus 0.02 to 0.04 for the trunk. Assumed in it: 0.042 ns a mm of branch, as the fifteen crossings' repeated wires have; 1.12 as the late factor of a branch, half cells, half wires; taps that agree to 0.01 to 0.03 ns; a 3,300-register piece of a large block with a tree like
+`cdef_dir`'s, **although its registers stand further apart**; the worst register of one block meeting the worst of the other, which is cautious. Not looked at: the trunk's power, and the supply's drop, which moves the clock too.
+
+**What follows.**
+- Tree C, evened out. Crossings are made for 0.35 ns (K60-317). A and B would need hundreds of ends shortened and still leave up to 1,000 that no buffer saves.
+- RTL: the two paths above to +0.27 or better. `itx2d` > reconstruction misses it too with `itx2d`'s own factor.
+- Blocks are laid out with half of the 0.27 at their pins (0.13 ns), since they count their own tree's half themselves. The hold buffers then stand inside the blocks.
+- No block laid out so far has several taps; all large ones are to be made again anyway.
+
+**Trial, step 1: `itx2d`'s tree with five taps (2027-01-01). It does not keep to 0.27 ns; the calculation above was too kind.** `itx2d` with the two copies of `col`, from its placed state with derates (47 % used, before scan and self-test); tree built and repaired with derates as always. Then the clock's 3,600 nets
+alone routed in detail (0 violations) and extracted (`synth/chip/lay/taps.tcl`, `clock_wires.tcl`). 16,230 registers and memory clocks; ns after the tap, all taps at the same moment:
+
+| | plain: mean (from, to) | earliest, latest with derates | apart | registers next to the block's pins: apart |
+|---|---:|---:|---:|---:|
+| one pin at the edge, as now | 0.633 (0.53, 0.76) | 0.48, 0.82 | 0.34 | 0.32 |
+| one tap in the middle | 0.573 (0.47, 0.74) | 0.42, 0.78 | 0.36 | 0.35 |
+| five taps | 0.407 (0.26, 0.52) | 0.24, 0.55 | 0.31 | 0.26 |
+| five taps, each delayed so that the means agree (calculated) | 0.444 | 0.27, 0.55 | **0.28** | 0.26 |
+
+- The five pieces alone: 0.20, 0.28, 0.25, 0.20, 0.19 apart. Three are as good as `cdef_dir` (0.23), two are not. So the assumption holds on average and not for the worst piece.
+- It is the number of taps that helps, not the place of the one.
+- 14,912 of the 16,230 sit behind clock gates (about 600 cells other than flip-flops hang on the block's clock). Ways of 6 to 18 buffers and gates end side by side; `clock_tree_synthesis` builds a tree for each gate and evens them out only roughly. That is the cause of the spread (tested below).
+- Inside, five taps cost nothing: after the repair, with the clock's extracted wires, setup +0.410 instead of +0.424, hold -0.069 at 398 ends instead of -0.066 at 526 (to be repaired on routed wires in either case), cells 392,032 instead of 393,315 um2.
+- **The wires are a little too good.** Without the signals beside them the clock arrives at 0.86 of the estimate; in the finished `itx2d` with all wires it was 0.96. Scaled by that (1.12, assumed to hold for the spread too), 0.28 becomes 0.31.
+
+So for the whole chip, with 0.02 to 0.04 for the trunk as assumed above: **0.33 to 0.35 ns between the worst registers, 0.31 to 0.33 counting only those next to the pins**, not 0.23 to 0.27. What that asks of the crossings is in the table at the top: at 0.31 ns 236 ends miss setup and buffers cannot save 59 more.
+
+**Trial, step 1 again: ten taps, and the ways to the clock gates evened out (2027-01-01).** Same `itx2d`, same method. Evened out (`synth/chip/lay/even.tcl`): a gate, or the flip-flops that share a net without one, gets small buffers in front of it until it arrives with the latest; first with estimated wires,
+then once more on the extracted ones, after which the clock is routed and extracted again. All runs: 0 violations of the clock's routing, no setup miss inside. Flip-flops 16,182, memories 48.
+
+| ten taps, all at the same moment | plain: mean (from, to) | apart with derates, all | **flip-flops only** | clock's power, mW |
+|---|---:|---:|---:|---:|
+| tree as OpenROAD makes it | 0.35 (0.24, 0.52) | 0.34 | 0.33 | 35.3 |
+| evened out on estimated wires | 0.543 (0.48, 0.67) | 0.27 | 0.18 | 45.0 |
+| **and on extracted wires** | 0.564 (0.52, 0.67) | 0.24 | **0.15** | 45.9 |
+| gates as the ends of the tree, no buffers behind them, evened out on estimated wires | 0.556 (0.42, 0.66) | 0.31 | 0.29 | 31.2 |
+| and on extracted wires | 0.596 (0.48, 0.66) | 0.26 | 0.24 | 32.7 |
+
+(One pin as now: 0.34 and 35.2 mW. Power: every gate open, no recorded activity; compare the figures with each other only.)
+
+- **More taps alone do nothing:** ten are 0.34 apart, five were 0.31.
+- **It is the way to the gates, not the gates.** What hangs on one gate arrives within 0.03 ns. The 506 gates themselves arrive between 0.27 and 0.52 ns (five taps), with 3 to 9 buffers in front of them. Each by itself, five taps, derates: pins behind gates 0.31 apart, pins without one 0.20. Evened out: 0.15 and 0.21, and the 0.21 are memories.
+- **What is left are the 48 memories' clocks,** up to 0.67 ns where the flip-flops end at 0.59. The cause was the evening-out itself, see the next trial.
+- **Fewer, larger gates:** the 504 gates have only 89 different enables, so 89 gates would do, for 10 to 512 flip-flops each (half of them 111 or fewer). Behind these, trees of very different size would follow, which is the same unevenness one step later. They would save clock power, not spread. **One gate a tap** has no signal to use: no enable holds
+  for a whole piece; it would have to be a new "block idle" signal. Not tried, and not needed for the spread.
+- **Price:** about 8,000 clock cells more and 30 % more clock power with the usual tree. With the gates as the ends of the tree 7 % less power than now, but a few gates reach their flip-flops over long wires (up to 0.11 ns apart behind one gate), which costs 0.09 ns of spread. Cells of the block +1.7 and +1.0 %.
+
+**The memories' clocks, and the tree with less power evened out further (2027-01-01).** The evening-out had put a weakest buffer (CLKBUF_X1) in front of four memory clock pins at once, which took 0.27 ns. Now the last buffer before a memory, or before more than four pins, is a CLKBUF_X3, and every memory clock pin has a way of its own.
+From the third round on extracted wires on, a gate is moved by the middle of its flip-flops' times and no longer by the latest. Gates as the ends of the tree, ten taps; every round routed (0 violations) and extracted again:
+
+| rounds on extracted wires | plain: from, to | apart with derates | flip-flops only | memories only | clock's power, mW |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0.37, 0.59 | 0.27 | 0.27 | 0.13 | 30.8 |
+| 1 | 0.42, 0.59 | 0.23 | 0.23 | 0.11 | 32.4 |
+| 2 | 0.45, 0.59 | **0.20** | 0.20 | 0.12 | 32.6 |
+| 3 | 0.50, 0.61 | 0.20 | 0.20 | 0.12 | 33.0 |
+
+- 0.20 ns with 6 % less clock power than the tree as it is now (35.2 mW). The usual tree, evened out, takes 45.9; it had 0.15 between flip-flops, and was not repeated with the memories' cure.
+- The third round gains nothing: what is left is the 0.11 ns inside one gate with far flip-flops, and the derates, which alone are 0.09 ns.
+- Setup inside the block +0.409 ns, 0 misses. Hold misses at 600 ends (worst -0.124 ns). The hold repair runs after the evening-out, on global wires; **it was not run on this state**.
+
+**Is the evening-out honest? Measured on wires it was not made with.** `itx2d`'s finished layout with scan and self-test (0.527 used), 16,677 clock pins, its clock not evened out: once its real wires, with all signals, and once its clock routed alone as in the trials above.
+
+- With all wires the clock arrives 1.151 times as late (mean 0.904 instead of 0.785 ns). The 1.12 assumed before was too kind.
+- After that factor single pins are still off by -0.064 to +0.063 ns, nine in ten by -0.044 to +0.028.
+- Put onto the evened-out tree (calculated, as that tree has not been routed with its signals): 0.20 becomes 0.23 by the factor and **0.31 to 0.34 by the single pins' errors**. So a tree evened out on its clock wires alone does not keep what it shows. The round that counts is the one after the block is routed in full.
+  That such a round brings it back to 0.23 is expected from the rounds above and not shown: a full route of `itx2d` takes about four hours.
+
+**Step 2, the trunk alone (2027-01-01), on plan `b41t`.** `tools/chip_trunk.py`: from the middle of the die to 166 taps in the 25 parts, one for about 1,630 registers. Halved again and again, 100 buffers (BUF_X16, X32 and repeaters) where cells can stand between the blocks, wires on metal7 and 8, 150 mm.
+Routed in detail with 0 violations, extracted, nothing over its load or slope limit. Assumed: the taps stand on a grid in their part (`itx2d`'s where its trial had them), 3 fF a tap, and no signals beside the wires.
+
+- The clock reaches the taps after 0.50 to 0.68 ns (mean 0.534), over 7 to 11 buffers.
+- **Worst pair of parts that exchange signals: 0.100 ns apart** (v chroma store > reconstruction), with derates, the common part of the way not counted, and the taps' plain times made equal (calculated, with small delays). Assumed had been 0.02 to 0.04.
+- Between taps of the same part up to 0.090 ns (an engine, reconstruction, chroma's deblocking and CDEF, `teg`), `itx2d` 0.043. The blocks' own timing has to bear that too; no block layout has counted it so far.
+- **The copies have to be made equal in the trunk and not inside the block.** The four engines are one layout, but the first one's taps come at 0.55 to 0.68 ns and the fourth's at 0.51 to 0.55. The same holds for the two chroma stores.
+- Fewer taps (85) or more taps a buffer do not help: 0.110 and 0.118 against 0.118 for this tree, all three on estimated wires.
+
+**Both together, against what each pair bears** (`tools/chip_trunk.py crossings`, factors of each block's own; the trunk's figure of each pair plus the tree inside, the worst register of one against the worst of the other, which is cautious):
+
+| tree inside a block | worst pair | setup misses, ends | hold: not to be saved at the end register |
+|---|---:|---:|---:|
+| 0.20 (as measured, clock wires only) | 0.300 | 202 | 18 |
+| **0.23 (with signals' wires)** | **0.330** | **252** | **67** |
+| 0.25 | 0.350 | 267 | 147 |
+
+The setup misses at 0.23: engines' event queue (`teg`) > reconstruction 123, `itx2d` > reconstruction 63, engines > reconstruction 35, reconstruction > `itx2d` 16, `teg` > luma `mi_store` 8 and > host 7. All of these are K60-317's pairs or end in the same logic; the counts are of the netlist before that change. Of the 67 hold ends 45 are reconstruction >
+`itx2d`, 21 `itx2d` > reconstruction, 1 reconstruction > row store; the buffer at the block's pin (below) is the way out for most.
+
+**Hold at 0.35 ns: which ends buffers cannot save.** 177 when the buffer stands right at the end register. In all 177 the early and the late path start at different registers, so the buffer may stand earlier, where the signal enters the receiving block, and delays only the early one in most cases. Counted there, over all 31,855 pins between parts:
+
+| clocks apart, ns | setup misses | hold: not at the end register | not at the block's pin either | crossings of the last column |
+|---:|---:|---:|---:|---|
+| 0.20 | 108 | 2 | 0 | |
+| 0.27 | 190 | 4 | 2 | reconstruction > `itx2d` |
+| 0.31 | 236 | 59 | 11 | reconstruction > `itx2d` 10, luma restoration > `sr_stream` 1 |
+| 0.35 | 293 | 177 | 27 | reconstruction > `itx2d` 15 (`itx_data`), `itx2d` > reconstruction 7 (`res_data16`), luma chain > `sr_stream` 2, and one each: luma restoration > `sr_stream`, reconstruction > row store (`fb_re`), host > reconstruction |
+
+The 177 by crossing: reconstruction > `itx2d` 112, `itx2d` > reconstruction 38, engines > reconstruction 26, reconstruction > row store 1. Setup of the same pairs is being shortened (K60-317), which gives the buffers room; not counted again.
+
+**The buffer at the pin is now part of the layout** (`pin_hold 1` in the layout files of `itx2d`, `sr_stream` and the tile engine): before the general hold repair, an input that comes too early gets its delay right behind the pin, in front of everything it drives, if setup there has the time. Their pins have real times, with 0.175 ns (half of 0.35) for the neighbours' clocks.
+Tried on `sr_stream` up to the clock tree: 837 buffers behind 134 inputs; 15 early inputs had no time for it and are left to the general repair; after it 0 hold misses (+0.022 ns) and 1 setup miss of 0.001 ns. Reconstruction, the row store and the host part, where the rule is needed too, have no layout yet.
+
 **Everything from here on is of 32dbc94 and its planned states `s70` and `s29`.** It is kept for its method and its reasons; its figures are not today's. The tables, trees and pictures of those
 states: commit 4f100e2f, `synth/chip/floor/`.
 
@@ -660,4 +845,4 @@ all shapes of s29.
 1,349,818 and 142,219 clocks with the ring full; no memory is read and written in one clock, there, in eight other decoder suites or in 1,462,886 clocks with both in UEQSkaqrMZA frame 3
 at 4K. The same count for a ring one slot shorter gives 672,324 clocks in that frame. The super-resolution and tile-column suites never read and write in one clock at all, so they say nothing about this.
 
-**Not looked at**: slow and fast corners, hold at the crossings, voltage drop, test logic, pads and the DRAM interface's own macro.
+**Not looked at**: slow and fast corners (hold at the crossings: "The clock between the blocks" above), voltage drop, test logic, pads and the DRAM interface's own macro.

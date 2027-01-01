@@ -426,7 +426,7 @@ module dec_host
     logic [6:0]        frd_line;
     logic [2:0]        frd_free;
     logic [8*px_pkg::PW-1:0] frd_data8;
-    logic           row_final, flush_done;
+    logic           row_final, flush_done, fl_strip_done;
     logic           dma_busy, dma_err;
     logic           dma_pend;                                // a row in hand or queued, or answers owed
     logic           fs_busy;                                 // FS_STATUS bit 0 (below)
@@ -505,7 +505,7 @@ module dec_host
         $fatal(1, "dec_host: a read beat for the decoder while its clock stands still (loads %b, luma %b, chroma %b)", ls_rvalid, d_rf_rvalid, d_rf2_rvalid);
     always_ff @(posedge clk) if (!rst && dec_shut && hs_busy) $fatal(1, "dec_host: a CDF row on its way while the decoder's clock stands still");
     // the flush runs on this clock and reads the picture's ring on that one: a read or a slot given back would be lost
-    always_ff @(posedge clk) if (!rst && dec_shut && (frd_re || frd_free != '0 || flush_done))
+    always_ff @(posedge clk) if (!rst && dec_shut && (frd_re || frd_free != '0 || flush_done || fl_strip_done))
         $fatal(1, "dec_host: the flush reads the picture's ring (read %b, slots free %0d, row done %b) while the decoder's clock stands still", frd_re, frd_free, flush_done);
 `else
     logic unused_shut; assign unused_shut = &{1'b0, dec_shut};
@@ -528,7 +528,7 @@ module dec_host
         .m_rf2_axi_rdata(d_rf2_rdata), .m_rf2_axi_rresp(d_rf2_rresp), .m_rf2_axi_rlast(d_rf2_rlast), .m_rf2_axi_rvalid(d_rf2_rvalid), .m_rf2_axi_rready(d_rf2_rready),
         .tile_start(go_tile), .eng_mask(CP ? '0 : eng_mask_r), .col_start(CP ? '0 : col_start_r), .col_end(CP ? '0 : col_end_r), .lane_order(CP ? '0 : lane_order), .tile_busy, .tile_row, .tile_done(row_done), .tile_done_lvl, .err(dec_err), .err_pad(dec_pad), .mem_err, .perf_sel, .perf_val, .perf_syn_stall, .perf_rec_idle,
         .frame_start(go_frame), .n_tile_cols(CP ? '0 : ctrl[21:16]), .frame_busy, .frame_done(), .frame_done_lvl,
-        .row_final, .row_final_idx(), .flush_done,
+        .row_final, .row_final_idx(), .flush_done, .fl_strip_done,
         .fs_row_ready, .fs_row_idx, .fs_done, .fs_owed, .fs_rd_sel, .fs_rd_line, .fs_rd_beat, .fs_rd_buf, .fs_rd_data,
         .fl_re(frd_re), .fl_plane(frd_plane), .fl_x(frd_x), .fl_y(frd_y), .fl_slot(frd_slot), .fl_line(frd_line), .fl_free(frd_free), .fl_rdata8(frd_data8),
         .h_buf(1'b1), .h_plane(2'd0), .h_x('0), .h_y('0), .h_rdata(), .h_rdata4(), .h_ok()
@@ -610,10 +610,10 @@ module dec_host
     end endgenerate
     pic_flush #(.FBX(FBX), .FBY(FBY), .SB128(SB128), .PK10(PK10), .STRIP((FRAME_URAM != 0 && FRAME_WIN2 > 0) ? FL_STRIP : 0), .NS(FB2_SLOTS)) u_flush (
         .clk, .aresetn, .quit(ctrl[0]), .frame_start(go_frame), .row_final,
-        .en(dma_cfg[8]), .sb128(hdr.sb128), .fmt16, .pk10, .plane_n(dma_cfg[5:4]),
+        .en(dma_cfg[8]), .sb128(hdr.sb128), .flat(hdr.allow_intrabc), .fmt16, .pk10, .plane_n(dma_cfg[5:4]),
         .base({dma_base[2], dma_base[1], dma_base[0]}), .stride({dma_stride[2], dma_stride[1], dma_stride[0]}),
         .width({pic_wc, pic_wc, pic_w}), .height({pic_hc, pic_hc, pic_h}),
-        .busy(dma_busy), .pending(dma_pend), .done(flush_done), .err(dma_err), .beats(dma_beats), .rows(fl_rows),
+        .busy(dma_busy), .pending(dma_pend), .done(flush_done), .strip_done(fl_strip_done), .err(dma_err), .beats(dma_beats), .rows(fl_rows),
         .rd_re(frd_req), .rd_rdy(frd_rdy), .rd_plane(frd_plane), .rd_x(frd_x), .rd_y(frd_y), .rd_slot(frd_slot), .rd_line(frd_line), .free(frd_free), .rd_data(frd_data8),
         .awvalid(m_rf_axi_awvalid), .awready(m_rf_axi_awready), .awaddr(m_rf_axi_awaddr), .awlen(m_rf_axi_awlen),
         .wvalid(m_rf_axi_wvalid), .wready(m_rf_axi_wready), .wdata(m_rf_axi_wdata), .wstrb(m_rf_axi_wstrb), .wlast(m_rf_axi_wlast),
@@ -880,7 +880,7 @@ module dec_host
     host_ctl u_ctl (.clk, .aresetn, .we(ctl_we), .wa(wi[1:0]), .wd(w_d), .ws(w_s), .ra(ri[1:0]), .rd(ctl_rd), .ev,
         .busy(awake[5:1] != '0 || tr_owed || rd_live != '0),
         // parts of the work of which a frame has a known number: work that goes round in circles is found as well
-        .step(start != '0 || row_done || row_final || flush_done || fs_done || ld_done || ev[2] || ev[4]),
+        .step(start != '0 || row_done || row_final || flush_done || fl_strip_done || fs_done || ld_done || ev[2] || ev[4]),
         .read_en(dbg_read_en), .read_ok, .irq);
     // what this build is, for the driver: constants. CFG (0x004) says part of it too, and has no bit left
     localparam logic [31:0] VERSION = {16'd1, 16'd0};                                       // {a driver for another number here must not go on, additions}
@@ -1183,41 +1183,22 @@ module dec_host
         end
 `endif
 `ifndef SYNTHESIS
-    // Why a block copy waits for a row to reach DRAM (recon_top's ibc_wait), one reason a clock: simulation only, K60-255.
-    // The awaited superblock row r is final when the chain has done band r + 1, whose output ends some 24 lines before its end.
-    // 0 the chain has not done band r yet; 1 it is at band r + 1, which has the lines the copy reads; 2 it is at band r + 1, but
-    // the lines are in fb2 already; 3 r is final, the flush has not come to it; 4 the flush reads r, not the copy's last
-    // line yet; 5 it is past that line (read; the beats and answers follow); 6 all counted, the wait ends. iw_idle: the clocks of 0 .. 2 without the chain at work
-    // Where the flush is: the row, plane and line pic_flush's reader is on (it may have two rows in hand), -1 before the first. With strips (FL_STRIP) the
-    // line is that of the strip in hand, so 5 may still have strips to come: 4 + 5 together stand
-    int iw_fr, iw_fp, iw_fy;
-    always_ff @(posedge clk)
-        if (!aresetn || go_frame) begin iw_fr <= -1; iw_fp <= 0; iw_fy <= 0; end
-        else if (u_flush.r_take) begin
-            iw_fp <= int'(frd_plane); iw_fy <= int'(frd_y);
-            iw_fr <= int'(frd_y) / ((hdr.sb128 ? 128 : 64) >> int'(frd_plane != 2'd0));
-        end
-    int iw [7]; int iw_idle, iw_line, iw_r, iw_n; logic iw_q;
-    assign iw_r = int'(u_dec.u_rc.ibc_row);
-    assign iw_line = int'(u_dec.u_rc.rf_y0[15:0]) + int'(u_dec.u_rc.rf_r_hi) - 4;           // in the plane's own lines
+    // Why a block copy waits for its source to reach DRAM (recon_top's ibc_wait), one reason a clock: simulation only, K60-255, K60-266. The awaited
+    // superblock row r is the chain's band r (docs/column-chain.md section 11): 0 the chain is at a band before it; 1 it is at band r; 2 it has done
+    // it, the flush and its answers are awaited. iw_idle: the clocks of 0 and 1 without the chain at work
+    int iw [3]; int iw_idle, iw_n; logic iw_q;
     always_ff @(posedge clk) begin
         iw_q <= u_dec.u_rc.rf_req_valid && u_dec.u_rc.ibc_wait;
         if (!aresetn) begin iw <= '{default: 0}; iw_idle <= 0; iw_n <= 0; end
         else if (u_dec.u_rc.rf_req_valid && u_dec.u_rc.ibc_wait) begin
+            automatic int k = (int'(u_dec.fc_next) < int'(u_dec.u_rc.ibc_row)) ? 0 : (int'(u_dec.fc_next) == int'(u_dec.u_rc.ibc_row)) ? 1 : 2;
             if (!iw_q) iw_n <= iw_n + 1;
-            if (int'(u_dec.fc_next) < iw_r + 2) begin
-                if (int'(u_dec.fc_next) <= iw_r) iw[0] <= iw[0] + 1;
-                else if ((iw_line << u_dec.u_rc.mc_sy) + 24 >= (iw_r + 1) * (hdr.sb128 ? 128 : 64)) iw[1] <= iw[1] + 1;
-                else iw[2] <= iw[2] + 1;
-                if (!u_dec.fc_busy) iw_idle <= iw_idle + 1;
-            end else if (int'(fl_rows) > iw_r) iw[6] <= iw[6] + 1;
-            else if (iw_fr < iw_r) iw[3] <= iw[3] + 1;
-            else if (iw_fr == iw_r && (iw_fp < int'(u_dec.u_rc.mc_pl) || (iw_fp == int'(u_dec.u_rc.mc_pl) && iw_fy <= iw_line))) iw[4] <= iw[4] + 1;
-            else iw[5] <= iw[5] + 1;
+            iw[k] <= iw[k] + 1;
+            if (k < 2 && !u_dec.fc_busy) iw_idle <= iw_idle + 1;
         end
         if (u_dec.frame_done && hdr.allow_intrabc)
-            $display("[ibcwait] since the reset: %0d requests waited; chain before the row's own band %0d, at the next band: that band has the lines %0d, they are in fb2 already %0d (of these three, chain not at work %0d); final, flush not there yet %0d, flush before the line %0d, line read, flush goes on %0d, end %0d",
-                     iw_n, iw[0], iw[1], iw[2], iw_idle, iw[3], iw[4], iw[5], iw[6]);
+            $display("[ibcwait] since the reset: %0d requests waited; chain before the source's band %0d, in it %0d (of these two, chain not at work %0d); band done, flush and answers %0d",
+                     iw_n, iw[0], iw[1], iw_idle, iw[2]);
     end
 `endif
 endmodule

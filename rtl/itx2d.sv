@@ -440,13 +440,15 @@ module itx2d #(
     // ---------------------------------------------------------------- level engine + row unit
     // The pass being executed: N = row length (w for rows, h for columns), G = rows per engine vector.
     logic       col;                    // 0: row pass, 1: column pass
+    logic       col_n, col_w;           // copies of it (copy_ff): for what the pass transforms (n_l, cls_l), and for the write path. One register for
+                                        // all of them began every late path of the layout: half of the time went into the buffers of its net (K60-305)
     logic [2:0] n_l;                    // log2 N for this pass
     logic [1:0] cls_l;                  // 0 DCT, 1 ADST, 2 identity
     logic       stream;                 // rows go through itx_row (ADST4 / identity / WHT), not the engine
     logic [6:0] gmax;                   // 64 >> n_l
     logic [6:0] real_cnt;               // vectors that get a transform: the rows that hold a coefficient (columns: all)
-    assign n_l      = col ? l_log2h : l_log2w;
-    assign cls_l    = col ? col_cls_l : row_cls_l;
+    assign n_l      = col_n ? l_log2h : l_log2w;
+    assign cls_l    = col_n ? col_cls_l : row_cls_l;
     assign stream   = l_lossless || cls_l == 2'd2 || (cls_l == 2'd1 && n_l == 3'd2);
     assign gmax     = stream ? 7'd1 : (7'd64 >> n_l);
     assign real_cnt = col ? w : rrows;
@@ -711,15 +713,15 @@ module itx2d #(
     // S_FLAT writes row 0 (the column pass's rounding, no clamp); S_DC writes its one value to every lane of row 0.
     always_comb begin
         logic [2:0] st_sh;
-        wr_col = col; wr_s = (state == S_STRM || UNR) ? sto_i : st_cur; wr_all = 1'b0; wr_one = 1'b0;
+        wr_col = col_w; wr_s = (state == S_STRM || UNR) ? sto_i : st_cur; wr_all = 1'b0; wr_one = 1'b0;
         wr_b = coef_addr[9:5] + coef_addr[4:0];
         wr_flat = fl || (state == S_DC);
         if (wr_flat) begin wr_col = 1'b0; wr_s = 6'd0; end
-        st_sh  = col ? (l_lossless ? 3'd0 : 3'd4) : 3'(l_rowshift);
+        st_sh  = col_w ? (l_lossless ? 3'd0 : 3'd4) : 3'(l_rowshift);
         for (int k = 0; k < 64; k++) begin
             logic signed [TW-1:0] v;
             v = round2v(signed'(st_vec[k]), st_sh);
-            if (!col) v = clampc(v, cl_ovm, clip_lo, clip_hi);
+            if (!col_w) v = clampc(v, cl_ovm, clip_lo, clip_hi);
             wr_vec[k] = (state == S_DC) ? dc_w : (state == S_ENG || state == S_STRM || fl) ? v : coef_data;
         end
         case (state)
@@ -752,6 +754,21 @@ module itx2d #(
     assign t_lv   = log2h[2] ? (log2h[1] ? 4'd10 : log2h[0] ? 4'd8 : 4'd7) : log2h[0] ? 4'd5 : 4'd2;
     assign t_less = ((log2h == 3'd6) ? 7'd32 : (7'd1 << log2h)) - rr0
                     + ((rr0 == 7'd1 && !lossless && col_cls == 2'd0 && log2w != 3'd6) ? (7'd1 << log2w) + 7'(t_lv) : 7'd0);
+
+    // what `col` takes at the next edge, for its copies: the places where it is written below, in the same order
+    logic col_nx;
+    always_comb begin
+        col_nx = col;
+        if (rst) col_nx = 1'b0;
+        else case (state)
+            S_IDLE: if (start) col_nx = 1'b0;
+            S_STRM: if (UNR ? fin0 : (ri >= real_cnt && !rd_v && !ld_v && !st_v && !uq_busy)) col_nx = 1'b1;
+            S_ENG:  if (!UNR && s_on && s_g + 5'd1 == s_gsz && s_fin) col_nx = 1'b1;
+            default: ;
+        endcase
+    end
+    copy_ff #(.ID(0)) u_col_n (.clk, .d(col_nx), .q(col_n));
+    copy_ff #(.ID(1)) u_col_w (.clk, .d(col_nx), .q(col_w));
 
     always_ff @(posedge clk) begin
         done    <= 1'b0;
@@ -907,6 +924,13 @@ module itx2d #(
         end
     end
 `ifndef SYNTHESIS
+    // the copies of `col` are equal to it in every clock from the first reset on
+    logic col_known;
+    initial col_known = 1'b0;
+    always @(posedge clk) begin
+        if (rst) col_known <= 1'b1;
+        if (col_known && (col_n !== col || col_w !== col)) $fatal(1, "itx2d: a copy of col differs: col %b, col_n %b, col_w %b", col, col_n, col_w);
+    end
     // K60-218: a pass ends in the clock its last vector is stored, and a clear meets no row pass
     always_ff @(posedge clk) if (!rst) begin
         if (UNR && state == S_STRM && fin0 != (sto_v && 7'(sto_i) + 7'd1 == real_cnt))

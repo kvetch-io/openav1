@@ -95,17 +95,70 @@ module rec_fifo
     assign push = in_valid && in_ready;
     assign push_kind = in_kind;
     assign ev_valid = (count != '0);
-    assign ev_kind = kind_q[rd];
     brec_e_t ev_e, nb_e; brec_m_t ev_m, nb_m;
     rec_sh_t nb_x;                                    // the shared space of the record offered
     assign {ev_e, ev_m} = ev_q; assign {nb_e, nb_m} = nb_q;
     assign ev_blk = brec_whole(ev_e, ev_m, '0);
     assign ev_tx = tx_rec_t'(tx_q[rd]);
-    assign ev_slot = slot_q[rd];
-    assign ev_taken = (kind_q[rd] == 2'd1) && taken_q[rd];
+    // The head itself, from registers (K60-317): hd_* is the entry at rd whenever the queue holds one. Selected by rd from the 32 entries it came
+    // 0.7 ns after the clock, in front of the engine select, the column compare, reconstruction's answer and everything that hangs on the pop. So
+    // the entry behind the head is selected (from rd alone), and the pop only chooses between it and the head as it stands. Two writes reach an
+    // entry that is, or becomes, the head: taken early (nb_pop) and cleared early (nb_sb_ack); and an event that arrives at an empty queue, or
+    // while the only one is popped, is the head at once (in_hd).
+    logic [1:0]     hd_kind;
+    logic           hd_taken, hd_sbdone;
+    logic [SW-1:0]  hd_slot;
+    logic [MIW-1:0] hd_sbr, hd_sbc;
+    logic [AW-1:0]  rd1;                               // the entry behind the head
+    logic [AW-1:0]  nb_idx, nb_sbi;                    // the record offered early, and the start that was passed for it (below)
+    logic           in_hd;                             // the event being pushed is the head in the next clock
+    int             hd_fault;
+`ifdef SYNTHESIS
+    assign hd_fault = 0;
+`else
+    initial if (!$value$plusargs("hd_fault=%d", hd_fault)) hd_fault = 0;      // planted faults: each has to be found
+`endif
+    assign rd1 = rd + AW'(1);
+    assign in_hd = push && (ev_pop ? (wr == rd1) : (wr == rd)) && !(hd_fault == 3 && ev_pop);
+    always_ff @(posedge clk) begin
+        if (in_hd) begin
+            hd_kind <= push_kind; hd_taken <= 1'b0; hd_sbdone <= 1'b0; hd_slot <= (push_kind == 2'd1) ? pslot_nx : pslot; hd_sbr <= in_sb_r; hd_sbc <= in_sb_c;
+        end else if (ev_pop) begin
+            hd_kind   <= kind_q[rd1];
+            hd_taken  <= taken_q[rd1] || (nb_pop && nb_idx == rd1 && hd_fault != 1);
+            hd_sbdone <= sbdone_q[rd1] || (nb_sb_ack && nb_sbi == rd1 && hd_fault != 4);
+            hd_slot   <= slot_q[rd1]; hd_sbr <= sbr_q[rd1]; hd_sbc <= sbc_q[rd1];
+        end else begin
+            if (nb_pop && nb_idx == rd) hd_taken <= 1'b1;
+            if (nb_sb_ack && nb_sbi == rd && hd_fault != 2) hd_sbdone <= 1'b1;
+        end
+    end
+`ifdef SYNTHESIS
+    assign ev_kind = hd_kind; assign ev_slot = hd_slot; assign ev_sb_r = hd_sbr; assign ev_sb_c = hd_sbc;
+    assign ev_taken = (hd_kind == 2'd1) && hd_taken; assign ev_sb_early = (hd_kind == 2'd2) && hd_sbdone;
+`else
+    // simulation: what stands here while there is no head, or no superblock start, is wrong in every bit: nobody may use it
+    logic hd_sb; assign hd_sb = ev_valid && (hd_kind == 2'd2);
+    assign ev_kind = ev_valid ? hd_kind : ~hd_kind; assign ev_slot = ev_valid ? hd_slot : ~hd_slot;
+    assign ev_sb_r = hd_sb ? hd_sbr : ~hd_sbr; assign ev_sb_c = hd_sb ? hd_sbc : ~hd_sbc;
+    assign ev_taken = ((hd_kind == 2'd1) && hd_taken) ^ !ev_valid; assign ev_sb_early = ((hd_kind == 2'd2) && hd_sbdone) ^ !ev_valid;
+    always_ff @(posedge clk) if (!rst && ev_valid) begin
+        if (hd_kind != kind_q[rd] || hd_slot != slot_q[rd] || (hd_kind == 2'd1 && hd_taken != taken_q[rd])
+            || (hd_kind == 2'd2 && (hd_sbdone != sbdone_q[rd] || hd_sbr != sbr_q[rd] || hd_sbc != sbc_q[rd])))
+            $fatal(1, "rec_fifo: the head's registers (kind %0d taken %b cleared %b slot %0d at %0d, %0d) are not entry %0d (kind %0d taken %b cleared %b slot %0d at %0d, %0d)",
+                   hd_kind, hd_taken, hd_sbdone, hd_slot, hd_sbr, hd_sbc, rd, kind_q[rd], taken_q[rd], sbdone_q[rd], slot_q[rd], sbr_q[rd], sbc_q[rd]);
+    end
+    // what tb/formal/rec_fifo_head.py takes for granted when it proves that for any stream
+    always_ff @(posedge clk) if (!rst && !flush) begin
+        if (ev_pop && count == '0) $fatal(1, "rec_fifo: a pop of an empty queue");
+        if (nb_pop && !nb_valid) $fatal(1, "rec_fifo: an early take and no record offered");
+        if (nb_sb_ack && !nb_sb) $fatal(1, "rec_fifo: an early clear and no start offered");
+        if (in_valid && in_kind == 2'd3) $fatal(1, "rec_fifo: an event of no kind");
+    end
+`endif
     // the next untaken block record: scanned from the head (the stop rules are in the loop); the pointer is registered
     // (the scan is a long priority chain) and validated against the live flags, so a stale pointer never reads as valid
-    logic [AW-1:0] nb_scan, nb_idx, sb_scan, nb_sbi;
+    logic [AW-1:0] nb_scan, sb_scan;
     logic          nb_found, sb_passed;
     // The scan (timing, K60-163, 2026-12-03): the stop rules below, walked from the head, give the same answer as two
     // one-hot picks over the absolute slots: the first and the second event of the queue in queue order (a block record,
@@ -174,18 +227,17 @@ module rec_fifo
     assign nb_sb = nb_valid && nb_sb_q && (kind_q[nb_sbi] == 2'd2) && (AW'(nb_sbi - rd) < AW'(nb_idx - rd)) && !sbdone_q[nb_sbi];
     assign nb_sb_r = sbr_q[nb_sbi];
     assign nb_sb_c = sbc_q[nb_sbi];
-    assign ev_sb_early = (kind_q[rd] == 2'd2) && sbdone_q[rd];
     assign nb_blk = brec_whole(nb_e, nb_m, nb_x);
     assign nb_slot = slot_q[nb_idx];
     assign nb_at_head = nb_valid && (nb_idx == rd);
     logic [AW-1:0] n2_p1, n2_p2, n2_idx;
     logic          n2_a, n2_b;
-    assign n2_p1 = rd + AW'(1); assign n2_p2 = rd + AW'(2);
+    assign n2_p1 = rd1; assign n2_p2 = rd + AW'(2);
     assign n2_a = (count > (AW + 1)'(1)) && (kind_q[n2_p1] == 2'd0);
     assign n2_b = (count > (AW + 1)'(2)) && (kind_q[n2_p1] == 2'd1) && taken_q[n2_p1] && (kind_q[n2_p2] == 2'd0);
     assign n2_idx = n2_a ? n2_p1 : n2_p2;
     always_ff @(posedge clk) begin
-        n2_valid <= !rst && !flush && !ev_pop && ev_valid && (kind_q[rd] == 2'd0) && (n2_a || n2_b);
+        n2_valid <= !rst && !flush && !ev_pop && ev_valid && (hd_kind == 2'd0) && (n2_a || n2_b);
         if (!n2_valid) begin n2_tx <= tx_rec_t'(tx_q[n2_idx]); n2_slot <= slot_q[n2_idx]; end
 `ifndef SYNTHESIS
         if (px_pkg::sram_clash(!n2_valid && push && push_kind == 2'd0 && !(rst || flush) && wr == n2_idx)) n2_tx <= tx_rec_t'(~tx_q[n2_idx]);
@@ -213,15 +265,14 @@ module rec_fifo
     // blk_q is read when its answer can change, not in every clock (K60-273: 638 bits, two ports, four engines), and the answer stands:
     // the head's record when the head moves or is written, the record nb_idx points at in the clock after a block record or a superblock
     // start came, went or was taken: nothing else moves the scan's answer (what it finds is in the queue then, never the word being written)
-    logic [AW-1:0] rd_nx;
     logic          wr_blk, wr_hd, nb_chg;
-    assign rd_nx  = rd + AW'(ev_pop);
     assign wr_blk = push && push_kind == 2'd1 && !(rst || flush);
-    assign wr_hd  = wr_blk && wr == rd_nx;
+    assign wr_hd  = wr_blk && (ev_pop ? (wr == rd1) : (wr == rd));     // a pop is the late signal: both comparisons stand before it
     always_ff @(posedge clk) begin
         if (wr_blk) blk_q[wr] <= {in_blk_e, in_blk_m};
-        if (ev_pop || wr_hd) ev_q <= wr_hd ? {in_blk_e, in_blk_m} : blk_q[rd_nx];
-        nb_chg <= rst || flush || (push && push_kind != 2'd0) || (ev_pop && kind_q[rd] != 2'd0) || nb_pop;
+        if (ev_pop || wr_hd) ev_q <= wr_hd ? {in_blk_e, in_blk_m} : blk_q[ev_pop ? rd1 : rd];
+        // (rd with wr_hd alone: what is read then is not used, but the read is of the address written, and only so is it a memory's read with the written word passed on)
+        nb_chg <= rst || flush || (push && push_kind != 2'd0) || (ev_pop && hd_kind != 2'd0) || nb_pop;
         if (nb_chg) nb_q <= blk_q[nb_scan];
 `ifndef SYNTHESIS
         if (px_pkg::sram_clash(nb_chg && wr_blk && wr == nb_scan)) nb_q <= ~blk_q[nb_scan];
@@ -250,8 +301,6 @@ module rec_fifo
     end
 `endif
     always_ff @(posedge clk) if (push && push_kind == 2'd0 && !(rst || flush)) tx_q[wr] <= TXW'(in_tx);
-    assign ev_sb_r = sbr_q[rd];
-    assign ev_sb_c = sbc_q[rd];
     always_ff @(posedge clk) begin
         if (rst || flush) begin
             wr <= '0; rd <= '0; count <= '0; pslot <= '0; last_sbv <= 1'b0; last_sbr <= '0; last_tile <= 1'b0;
