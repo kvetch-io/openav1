@@ -1,5 +1,7 @@
 # Fewer wires between the tile engines, their merge and `dec_host` (K60-264)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 The top of the chip routes only with fewer wires into `teg` (the merge of the four tile engines, `rtl/tile_engines.sv`): docs/chip-floorplan.md, 97,073 wires over the
 tracks without this change, 7,481 with it, 2,047 with one more arrangement. Two kinds of data made up four fifths of an engine's wires, and both can take their time:
 

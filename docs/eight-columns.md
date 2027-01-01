@@ -1,5 +1,7 @@
 # Eight tile columns: eight engines, or four that take two tiles each (K60-179)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 > **2026-12-25.** The two items under "Not done yet" are done: the netlist replay with `TPE = 2` gave 0 mismatches in all eight recordings (`pf_gateb27tpe2c.txt`), and eight-column streams decode bit-exact on the card ([4k60-budget.md](4k60-budget.md)).
 
 Status 2026-12-24: design (b) was chosen and is built, in simulation. Four engines take two tiles each

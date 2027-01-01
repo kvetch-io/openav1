@@ -7,7 +7,7 @@ Measured 2026-12-31 and 2027-01-01 on batch 40's netlist (55fb240b) and on two f
 | process | answer | because | weakest assumption |
 |---|---|---|---|
 | 16/12 nm FinFET | **yes** | about 1.8 ns expected at the slow corner for our slowest finished block, 3.03 allowed | two steps of other people's designs: Ariane takes us to 22 nm, a Snitch cluster from there to 12 nm, and the two clusters are not the same one |
-| 22 nm FD-SOI (GF 22FDX) | **yes** | 2.2 to 2.3 ns expected (430 to 450 MHz); 2.7 to 2.8 ns if every allowance below is added | that our open-source flow loses nothing against the commercial one behind both Ariane figures; that version of Ariane and its memories differ between the two; the chip used fast, leaky transistors |
+| 22 nm FD-SOI (GF 22FDX) | **yes** | 2.2 to 2.3 ns expected (430 to 450 MHz); 2.7 ns with clock uncertainty and ageing on top, 2.96 if variation is counted a second time | that our open-source flow loses nothing against the commercial one behind both Ariane figures; that version of Ariane and its memories differ between the two; the chip used fast, leaky transistors |
 | 28 nm (bulk HPC, or FD-SOI) | **probably, not shown** | cores of the same class are published at 870 to 960 MHz at the slow corner, as Ariane is in 22 nm | no design was found that is published in 28 nm at the slow corner and in Nangate45, so "the same class" stands in for a measurement |
 | 40/45 nm | **tight to no** | our slowest finished block has 4 % to spare at Nangate's typical corner, and the slow corner of a published 55 nm process costs 1.7 | that a real 40 nm process is no faster than Nangate45 at its typical corner. One paper states a typical FO4 of 10.9 ps for UMC 40 nm, half of Nangate45's; then it is "tight" |
 | 130 nm (sky130, IHP SG13G2), 180 nm (GF180) | **no** | `cdef_dir` alone needs 10.172 ns (IHP), 17.545 (sky130) and 34.026 (GF180) at the slow corner, without wires | none that matters: measured here, missed by a factor of more than 3 |
@@ -112,11 +112,21 @@ Those two are, to the digit, the first paper's values for 45 and 10 nm, so they 
 | allowance | size | source |
 |---|---:|---|
 | clock uncertainty | 5 % of the period after routing, 10 % at placement, 15 % in synthesis | [NOLO](https://vlsicad.ucsd.edu/Publications/Conferences/307/c307.pdf), table II, 28 nm FD-SOI |
-| variation on the chip | 7 % on every delay | "28nm Timing Signoff Guidelines", read only as the [summary on its page](https://www.scribd.com/document/712319405/28nm-Timing-Signoff-Guidelines); author not stated |
+| variation on the chip | 10 % | the derates of the same table II, used there "in the absence of AOCV tables": late +5 % on cells and +19 % on wires, early -10 % on both, +10 % on setup and hold times. What they cost us is measured below |
 | ageing | 10 % in ten years, as a flat figure | [KU Leuven](https://lirias.kuleuven.be/retrieve/f664c311-7f0a-4ddc-9332-1f47e6f6e2eb), the design it compares with |
 | supply drop | the slow corner has 10 % less supply already; 39 mV at worst on the 28 nm chip of the thesis above, 4 % of 0.9 V | that thesis; its effect on delay is not given |
 
-**Range: 5 % to about 22 %.** The upper end adds uncertainty, variation and ageing. Ariane's 902 MHz has its check for variation inside, so adding all of it to the 22 nm estimate counts that part twice: 2.33 x 1.22 = 2.8 ns, still under 3.03.
+**What those derates cost, measured** on the two finished layouts at the typical corner, register to register (OpenSTA, the shared part of the clock tree not counted against itself):
+
+| layout | needed, no derates | late derates only | all derates | hold: none | hold: all derates |
+|---|---:|---:|---:|---:|---:|
+| tile engine | 2.724 ns | 2.911 | 2.987 (+9.7 %) | +0.029 ns | -0.096, 2,680 early ends |
+| `itx2d` | 2.921 ns | 3.129 | 3.203 (+9.7 %) | +0.033 ns | -0.080, 533 early ends |
+
+So a layout that is to pass with such derates needs them during the layout, for hold above all. Ours were made without.
+
+**Range: 5 % to 27 %.** The lower end is the clock uncertainty after routing alone (1 / 0.95). The upper end adds variation and ageing: 1.097 x 1.10 / 0.95 = 1.27. The loss through the supply drop is not in it, since no figure was found.
+Ariane's 902 MHz has its check for variation inside. So for 22 nm uncertainty and ageing are what is left: 2.33 x 1.10 / 0.95 = 2.70 ns. Counting variation a second time gives 2.96 ns, still under 3.03.
 
 ## If more margin is needed: how many paths
 
@@ -135,7 +145,7 @@ Margin here is 3.03 ns over what a path needs at Nangate45's typical corner, wit
 | **2.5** | 55 | **67,368 (17 %)** | 65 | `u_rc`, `u_blk`, `u_ip`, `u_mvs` |
 
 - An end is a data input of a register or a pin of a memory; the four tile engines count four times, and a bus of 64 bits is 64 ends. So 1.5 is work on single paths in 20 blocks. 2.0 is a further pipeline stage in half of the decoder's blocks.
-- **Needed for 22FDX:** 0.80 (process) x 1.24 (the most that the wire model was short on a finished block) x 1.05 to 1.22 (allowances) = 1.04 to 1.21. The netlist has 1.25, so nothing has to be cut by this estimate. About 3 % is left if every allowance is taken.
+- **Needed for 22FDX:** 0.80 (process) x 1.24 (the most that the wire model was short on a finished block) x 1.05 to 1.27 (allowances) = 1.04 to 1.26, and 1.15 with variation counted once. The netlist has 1.25. So nothing has to be cut by this estimate, but at its upper end there is nothing left either.
 
 ## Hold, and Nangate45 in short
 
@@ -261,7 +271,7 @@ Final netlist, its own clock tree and its extracted wires (one corner of wires, 
   It does not decide the result: the worst paths have no memory in them. With scaling the slowest path into a memory needs 7.75 ns, without it 7.64 (`u_q`).
 - **Hold at the memories' inputs.** The decoder's model has none. The layouts' model has 0.05 ns, a guess of ours, and it was scaled with the rest. Unscaled, 15 inputs of memories in `u_ctx` are early as well at the cold fast corner, by 0.011 ns at most.
 - **The wire model is that of the library**, the same in all five files. At the typical corner it is already too fast by up to 24 % on finished blocks ([chip-layout-itx.md](chip-layout-itx.md)).
-- **Left out, as in all our figures:** variation across the chip, clock uncertainty, a drop of the supply inside the chip. They cost clock as well; their usual size is in "What signoff takes on top".
+- **Left out, as in all our figures:** variation across the chip, clock uncertainty, a drop of the supply inside the chip. They cost clock as well; what they take is in "What signoff takes on top".
 
 ## Not known
 

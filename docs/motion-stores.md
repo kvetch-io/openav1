@@ -1,5 +1,7 @@
 # The tile engines' motion stores: how small they can be (K60-246)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 Design note, 2026-12-25, on commit 32dbc94. Steps 1 to 3 were built the same day (section 7), step 4 on 2026-12-26 (section 8). Two stores in each tile engine are looked at:
 
 - `mv_mem`: the motion information of the frame being decoded, read by the prediction of motion vectors.

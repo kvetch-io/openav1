@@ -1,5 +1,7 @@
 # Chip figures: the decoder RTL as a standard-cell chip (K60-178)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 > **Figures are history (commit fad07b1, 2026-12-05); the method is current.** The figures that count now are the last row of [checkpoints/chip.csv](checkpoints/chip.csv): 407 MHz, 7.734 million NAND2 equivalents, 386,601 flip-flops, 276.7 Mbit (Nangate45, before layout, commit 32dbc94). The flow is on main. The to-do list at the end is of that date. The 28 nm figures were interpolated, never synthesised.
 
 This is the first measurement of openav1's RTL as silicon rather than as an FPGA image: gate count, memory,

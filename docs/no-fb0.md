@@ -1,5 +1,7 @@
 # Removing fb0: reconstruction reads the filter chain's row store (K60-245)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 _Design note, 2026-12-25, on commit 32dbc94, branch `k60-245-note`. The product's RTL is unchanged; the branch adds
 simulation-only checks._
 

@@ -1,5 +1,7 @@
 # Filter chain: where the gates are, and what is left to take out (K60-29, 2026-12-22)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 The frame-wide filter chain (`fc_top`) was 3,705 k NAND2-equivalents, 34.6 % of the decoder, at 8ec4b67 (Nangate45,
 before layout; its RTL did not change up to 73e6a54). Every gate figure here is `tools/chip_figures.py` on a
 `bin/chip_synth.sh` run. Gate counts are the synthesis tool's, good for before / after.

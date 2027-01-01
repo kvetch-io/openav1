@@ -1,5 +1,7 @@
 # Blocks laid out: `itx2d` and eight more (K60-297)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 A block is taken from its synthesised netlist to finished metal: memories with an outline, power, placement, clock tree, wires, design rules, timing with the real wires, and a check that the
 logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corner. A trial: Nangate45 is not a process anybody makes chips in.
 

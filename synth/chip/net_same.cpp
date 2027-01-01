@@ -132,7 +132,7 @@ void top(Flat &F,const unordered_map<string,Mod> &M,const string &t){
     auto m=M.find(t); if(m==M.end()) die("no module "+t); F.src.assign(m->second.n,OPEN); build(F,M,m->second,"",0);
     for(auto &[n,d]:m->second.ports){ auto z=m->second.net.at(n); for(int i=z[1];i<=z[2];i++){ long g=z[0]+i-z[1]; string s=n+"["+to_string(i)+"]"; if(d=='i'){ F.in.push_back({s,g}); F.tin[g]=s; if(F.src[g]!=OPEN) F.two.push_back(s); } else F.out.push_back({s,g}); } }
 }
-// what a cell is, from the liberty file: a buffer, a tie cell, or its pins and functions; for one with a state, or a macro, its name without the size
+// what a cell is, from the liberty file: a buffer, a tie cell, or its pins and functions; for one with a state, or a macro, its name without the size as well
 struct Kind { char k=0; string s; int in=0; };          // b buffer, 0 and 1 tie cells, t a tie cell with an output for each (sky130's conb), g combinational, c clock gate, s with a state or no function
 string unsized(const string &t){
     size_t k=t.rfind("_X"); auto num=[&](size_t a,size_t b){ return a<b&&t.find_first_not_of("0123456789p",a)>=b; };
@@ -141,7 +141,7 @@ string unsized(const string &t){
 vector<Kind> KD; const Kind &kind(int t){
     if((int)KD.size()<(int)S.size()) KD.resize(S.size()+1000); Kind &k=KD[t]; if(k.k) return k; const string &n=S[t]; auto d=L.dir.find(n); if(d==L.dir.end()) die("no cell "+n+" in the liberty files");
     int in=0,out=0; string a,f; bool all=true; for(auto &[p,c]:d->second) if(c=='o'){ out++; auto z=L.fn[n].find(p); if(z==L.fn[n].end()||z->second.empty()) all=false; else f=z->second; k.s+=p+"="+(z==L.fn[n].end()?"":z->second)+";"; } else { in++; a=p; k.s+=p+","; }
-    if(L.icg.count(n)){ k.k='c'; k.s=unsized(n); } else if(!all||L.seq.count(n)||!out){ k.k='s'; k.s=unsized(n); } else { string g; for(char c:f) if(!isspace((unsigned char)c)&&c!='('&&c!=')') g+=c; k.k=in==0&&out==1&&g=="0"?'0':in==0&&out==1&&g=="1"?'1':in==1&&out==1&&g==a?'b':'g'; if(!in&&out>1){ bool tie=true; for(auto &[p,c]:d->second) if(c=='o'&&L.fn[n][p]!="0"&&L.fn[n][p]!="1") tie=false; if(tie) k.k='t'; } if(k.k=='b') k.in=sid(a); }
+    if(L.icg.count(n)){ k.k='c'; k.s=unsized(n)+" "+k.s; } else if(!all||L.seq.count(n)||!out){ k.k='s'; k.s=unsized(n)+" "+k.s; } else { string g; for(char c:f) if(!isspace((unsigned char)c)&&c!='('&&c!=')') g+=c; k.k=in==0&&out==1&&g=="0"?'0':in==0&&out==1&&g=="1"?'1':in==1&&out==1&&g==a?'b':'g'; if(!in&&out>1){ bool tie=true; for(auto &[p,c]:d->second) if(c=='o'&&L.fn[n][p]!="0"&&L.fn[n][p]!="1") tie=false; if(tie) k.k='t'; } if(k.k=='b') k.in=sid(a); }
     return KD[t]; }
 // what drives bit v (of a cell in F with base b): one number for "the same thing" in both netlists
 struct Src { char k; int leaf; int pin; int bit; long g; };     // k: c cell, i input of the top, 0, 1, x, - nothing

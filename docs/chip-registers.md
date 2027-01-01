@@ -1,5 +1,7 @@
 # Frame registers in every block (K60-236, requests 5 and 6)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 **Built (K60-277): the bus in every build, and with `REG_COPIES=1`, the chip, a copy in each part of the decoder.** The card's build (`REG_COPIES=0`, the default) keeps the wires.
 Sections "Step 1" and "Steps 2 to 4" say what there is; the rest is the design as it was written before. RTL is read at a3b6b67, wires are counted in the netlist of 32dbc94 (four engines, one tile each).
 Why: docs/chip-floorplan.md, sections 4 and 6. As wired today `dec_host` drives 1,974 signals to each tile engine and 3,864 to

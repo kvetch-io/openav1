@@ -1,5 +1,7 @@
 # Chip power: where it goes, and what is burnt for nothing (K60-273, K60-283)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 Power figures from real activity: a budget of the whole decoder, then what led to it: the registers of five blocks that were clocked without need (2026-12-28,
 af587c9) and the enables and gates put in since. 4K configuration, a clip's key frame and one of its inter frames, 330 MHz.
 **Nangate45 is a research library: compare the figures with each other, and take the absolute ones only as rough.**

@@ -1,5 +1,7 @@
 # Chip power: what is idle, and what a gate at the root of a block would save (K60-289, step 1)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 Batch 35 and 36 gave single registers clock gates and memories read enables ([chip-power.md](chip-power.md)). An idle block still burns its small registers,
 its clock tree, and the memories that are read in every clock. This page measures when each part of the decoder has nothing to do, what it burns then, and what
 a gate on its whole clock would save. Sections 1 to 4 are that study. "Gate 1" below is what was built from it.

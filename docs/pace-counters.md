@@ -1,5 +1,7 @@
 # The pace counters: which side sets a frame's clocks, and what late bytes cost (K60-230, K60-232; 2026-12-25)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 `rtl/pace_cnt.sv`, thirteen counters with four tile engines, read through `PERF_SEL` 96 + index. They exist because the
 counters before them misled: on MINECRAFT-aom-screen-noibc `W_tx_waits_prediction` read 104 M clocks (37.5 % of 59
 frames) and removing every one of them could have saved at most 0.26 % (K60-198). A wait counter says what a stage did, not what

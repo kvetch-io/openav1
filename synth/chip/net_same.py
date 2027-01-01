@@ -2,13 +2,16 @@
 """net_same.py: OpenROAD and net_drivers.py may change sizes and drivers of a chip netlist and nothing else (K60-293)
 
   net_same.py check <top> <before.v> <after.v> <out.tsv> <liberty>...   ends with 1 unless every module of <before.v> is EQUAL in <after.v>
-  net_same.py test [<netlist folder>=<nets without a driver> ...]       its own cases, and real netlists that are known to be faulty
+  net_same.py test [<netlist folder>=<nets without a driver> ...] [<liberty> ...]   its own cases; real netlists that are known to be faulty;
+                                                                        libraries: do the cells it takes for sizes of one another have the same state and functions
 
 What is compared, and what counts as the same, is at the head of net_same.cpp; this script compiles that (once a version, to ~/chip/build) and runs it. A minute and
 5 GB for the whole decoder. <out.tsv> has a line a module: name, verdict, cells and pins compared, what differs. bin/chip_synth.sh runs `check` after net_drivers.py.
 Not covered: whether <before.v> is the RTL."""
+import gzip
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -34,6 +37,11 @@ LIB = 'library (t) {\n' + ''.join(
     cell(f'AOI21_X{x}', pin('A', 'input') + pin('B1', 'input') + pin('B2', 'input') + pin('ZN', 'output', '!(A | (B1 & B2))')) +
     cell(f'DFF_X{x}', '    ff ("IQ" , "IQN") {\n    }\n' + pin('D', 'input') + pin('CK', 'input') + pin('Q', 'output', 'IQ') + pin('QN', 'output', 'IQN')) +
     cell(f'CLKGATE_X{x}', '    clock_gating_integrated_cell : "latch_posedge";\n' + pin('CK', 'input') + pin('E', 'input') + pin('GCK', 'output')) for x in (1, 2)) + \
+    ''.join(cell(f'sg13g2_{n}_{x}', '    ff (IQ,IQN) {\n    }\n' + pin('D', 'input') + pin('CLK', 'input') + (pin('RESET_B', 'input') if r else '') + pin('Q', 'output', 'IQ') + (pin('Q_N', 'output', 'IQN') if i else ''))
+            for n, r, i in (('dfrbpq', 1, 0), ('dfrbp', 1, 1), ('dfsbpq', 1, 0), ('dfnq', 0, 0)) for x in (1, 2)) + \
+    cell('sg13g2_odd_1', '    ff (IQ,IQN) {\n    }\n' + pin('D', 'input') + pin('CLK', 'input') + pin('Q', 'output', 'IQ')) + cell('sg13g2_odd_2', '    ff (IQ,IQN) {\n    }\n' + pin('D', 'input') + pin('CLK', 'input') + pin('Q', 'output', 'IQN')) + \
+    ''.join(cell(f'gf180mcu_fd_sc_mcu9t5v0__{n}_{x}', '    ff (IQ1,IQN1) {\n    }\n' + pin('D', 'input') + pin('CLK', 'input') + pin(r, 'input') + pin('Q', 'output', 'IQ1')) for n, r in (('dffrnq', 'RN'), ('dffsnq', 'SETN')) for x in (1, 2)) + \
+    cell('sky130_fd_sc_hd__conb_1', pin('HI', 'output', '1') + pin('LO', 'output', '0')) + cell('half_tie_1', pin('HI', 'output', '1') + pin('Z', 'output')) + \
     cell('LOGIC0_X1', pin('Z', 'output', '0')) + cell('LOGIC1_X1', pin('Z', 'output', '1')) + cell('FILL_X1', '') + cell('ANTENNA_X1', pin('A', 'input')) + \
     '  cell (csram_1) {\n    pin (W0_CLK) { direction : input; }\n    bus (W0_EN) { direction : input; timing () { } }\n    bus (W0_D) { direction : input; }\n    bus (R0_Q) { direction : output; }\n  }\n}\n'
 
@@ -113,6 +121,60 @@ CASES = [        # what, [(from, to)], the modules that must be DIFFERENT, a wor
 ]
 
 
+# one cell before and after, for the rules that hang on a library's names: what, the cell before, the cell after, the word of the reason or '' for EQUAL
+SG, GF, CONB = 'sg13g2_', 'gf180mcu_fd_sc_mcu9t5v0__', 'sky130_fd_sc_hd__conb_1'
+IHP, GFF = '{} f (.D(a), .CLK(clk), .RESET_B(b), .Q(o));', GF + '{} f (.D(a), .CLK(clk), .RN(b), .Q(o));'
+NOR = '{} f (.D(a), .CLK(clk), .Q(o));'
+SINGLE = [
+    ('ihp: a flip-flop of another size', IHP.format(SG + 'dfrbpq_1'), IHP.format(SG + 'dfrbpq_2'), ''),
+    ('ihp: of another size, and set where it was reset, with the same pins', IHP.format(SG + 'dfrbpq_1'), IHP.format(SG + 'dfsbpq_2'), 'another cell'),
+    ('ihp: of another size, and with an inverted output as well', IHP.format(SG + 'dfrbpq_1'), IHP.format(SG + 'dfrbp_2'), 'another cell'),
+    ('ihp: of another size, the inverted output read', IHP.format(SG + 'dfrbp_1'), IHP.format(SG + 'dfrbp_2').replace('.Q(', '.Q_N('), 'another driver'),
+    ('ihp: of another size, and without the reset', IHP.format(SG + 'dfrbpq_1'), NOR.format(SG + 'dfnq_2'), 'another cell'),
+    ('ihp: of another size, the reset on another net', IHP.format(SG + 'dfrbpq_1'), IHP.format(SG + 'dfrbpq_2').replace('(b)', '(a)'), 'another driver'),
+    ('ihp: the same name but for the size, and an inverted output behind the same pin', NOR.format(SG + 'odd_1'), NOR.format(SG + 'odd_2'), 'another cell'),
+    ('gf180: a flip-flop of another size', GFF.format('dffrnq_1'), GFF.format('dffrnq_2'), ''),
+    ('gf180: of another size, and set where it was reset', GFF.format('dffrnq_1'), GFF.format('dffsnq_2').replace('.RN', '.SETN'), 'another cell'),
+    ('gf180: of another size, D and the reset exchanged', GFF.format('dffrnq_1'), GFF.format('dffrnq_2').replace('(a)', '(x)').replace('(b)', '(a)').replace('(x)', '(b)'), 'another driver'),
+    ('sky130: constant 0 from the tie cell with two outputs', "INV_X1 g (.A(1'h0), .ZN(o));", CONB + ' t (.LO(x)); INV_X1 g (.A(x), .ZN(o));', ''),
+    ('sky130: constant 1 from it', "INV_X1 g (.A(1'h1), .ZN(o));", CONB + ' t (.HI(x)); INV_X1 g (.A(x), .ZN(o));', ''),
+    ('sky130: both outputs, each for its constant', "AOI21_X1 g (.A(a), .B1(1'h1), .B2(1'h0), .ZN(o));", CONB + ' t (.HI(x), .LO(y)); AOI21_X1 g (.A(a), .B1(x), .B2(y), .ZN(o));', ''),
+    ('sky130: 1 where 0 was', "INV_X1 g (.A(1'h0), .ZN(o));", CONB + ' t (.HI(x)); INV_X1 g (.A(x), .ZN(o));', 'another driver'),
+    ('sky130: 0 where 1 was', "INV_X1 g (.A(1'h1), .ZN(o));", CONB + ' t (.LO(x)); INV_X1 g (.A(x), .ZN(o));', 'another driver'),
+    ('sky130: the two outputs exchanged', "AOI21_X1 g (.A(1'h1), .B1(1'h0), .B2(a), .ZN(o));", CONB + ' t (.HI(x), .LO(y)); AOI21_X1 g (.A(y), .B1(x), .B2(a), .ZN(o));', 'another driver'),
+    ('a cell without inputs of which one output has no function is no tie cell', "INV_X1 g (.A(1'h1), .ZN(o));", 'half_tie_1 t (.HI(x)); INV_X1 g (.A(x), .ZN(o));', 'another driver'),
+]
+
+
+def sizes(libs):
+    '''cells with a state that net_same takes for sizes of one another: do the library's own words on their state agree? [(a, b, what differs)], groups, cells'''
+    def groups(text):        # cell -> its statements about state and about pins' functions, without numbers of timing and power
+        for m in re.finditer(r'^\s*cell\s*\(\s*"?([^")\s]+)"?\s*\)\s*\{', text, re.M):
+            k = m.end(); depth = 1
+            while depth: c = re.compile(r'[{}]').search(text, k); k = c.end(); depth += 1 if c[0] == '{' else -1
+            yield m[1], text[m.end():k]
+    def words(body):
+        w = []
+        for m in re.finditer(r'\b(ff|latch|ff_bank|latch_bank|statetable)\s*\(([^)]*)\)\s*\{([^}]*)\}', body): w.append((m[1], re.sub(r'[\s"]', '', m[2]), tuple(sorted(re.sub(r'[\s"\\]', '', x) for x in m[3].split(';') if x.strip()))))
+        for m in re.finditer(r'\bpin\s*\(\s*"?([^")\s]+)"?\s*\)\s*\{', body):
+            k = m.end(); depth = 1; own = ''
+            while depth:
+                c = re.compile(r'[{}]').search(body, k)
+                if depth == 1: own += body[k:c.start()] + ';'
+                k = c.end(); depth += 1 if c[0] == '{' else -1
+            w.append((m[1], tuple(sorted((x[1], re.sub(r'[\s"]', '', x[2])) for x in re.finditer(r'\b(direction|function|three_state|state_function|clock)\s*:\s*([^;]+);', own)))))
+        return sorted(w, key=str)
+    seen, bad, n = {}, [], 0
+    for f in libs:
+        for c, body in groups((gzip.open if f.endswith('.gz') else open)(f, 'rt').read()):
+            if not re.search(r'\b(ff|latch|ff_bank|latch_bank|statetable)\s*\(', body): continue
+            n += 1; z = re.sub(r'_X\d+$', '', c); z = re.sub(r'x[\dp]+(_ASAP7.*)$', r'\1', z); z = re.sub(r'_[\dp]+$', '', z) if re.match(r'sky130_f|sg13g2_|gf180mcu_', c) else z
+            w = words(body)
+            if z in seen and seen[z][1] != w: bad.append((seen[z][0], c, str([x for x in w if x not in seen[z][1]])[:200]))
+            seen.setdefault(z, (c, w))
+    return bad, len(seen), n
+
+
 def test(real):
     b = program(); bad = 0
     def say(ok, what, got):
@@ -130,7 +192,14 @@ def test(real):
             open(f'{d}/b.v', 'w').write(v); r, t = run('top', f'{d}/a.v', f'{d}/b.v', [f'{d}/l.lib']); got = [x[0] for x in t if x[1] != 'EQUAL']
             say(len(t) == 2 and set(want) == set(got) and r.returncode == bool(want) and (not want or any(why in x[3] for x in t)), what, 'DIFFERENT in ' + ', '.join(got) + ': ' + ' '.join(x[3] for x in t)[:150] if got else 'EQUAL' if t else r.stderr.strip())
         open(f'{d}/b.v', 'w').write(AFTER[:-40]); r, t = run('top', f'{d}/a.v', f'{d}/b.v', [f'{d}/l.lib']); say(r.returncode == 2, 'a file that ends too early', r.stderr.strip())
-        for x in real:
+        for what, x, y, why in SINGLE:
+            for n, s in (('a', x), ('b', y)): open(f'{d}/{n}.v', 'w').write(f'module top (clk, a, b, o); input clk, a, b; output o; {s} endmodule\n')
+            r, t = run('top', f'{d}/a.v', f'{d}/b.v', [f'{d}/l.lib'])
+            say(len(t) == 1 and (t[0][1] == 'EQUAL' and r.returncode == 0 if not why else t[0][1] == 'DIFFERENT' and r.returncode == 1 and why in t[0][3]), what, ' '.join(t[0][1:2] + t[0][3:])[:150] if t else r.stderr.strip())
+        bad_, g, n = sizes([f'{d}/l.lib']); say([x[:2] for x in bad_] == [('sg13g2_odd_1', 'sg13g2_odd_2')], 'two sizes with another function in the library: found by the check of libraries', bad_)
+        for x in [x for x in real if '=' not in x]:          # liberty files: what the size rule takes for one cell
+            bad_, g, n = sizes([x]); say(not bad_ and n > 0, f'{os.path.basename(x)}: {n} cells with a state, {g} without their sizes', bad_[:3] or 'the same state and functions in each size')
+        for x in [x for x in real if '=' in x]:
             f, n = x.rsplit('=', 1); f = os.path.abspath(f); r, t = run('dec_host', f'{f}/netlist.v', f'{f}/netlist_rd.v', sorted(f'{f}/lib/{l}' for l in os.listdir(f'{f}/lib') if l.endswith('.lib')) + [f'{f}/macros.lib'])
             k = sum(l.startswith('nothing drives') and 'never written' not in l for l in r.stdout.split('\n')); say(k == int(n) and r.returncode == (k > 0), f'{os.path.basename(f)}: {n} nets without a driver', f'{k}; ' + r.stdout.strip().split('\n')[-1])
     print(f'net_same test: {bad} bad'); return bad != 0

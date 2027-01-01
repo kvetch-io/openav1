@@ -1,5 +1,7 @@
 # The reference cache (K60-281, 2026-12-28)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 `rtl/ref_cache.sv`: a read-only cache of 64-byte lines in front of each of the two reference fetchers' read ports, for a chip that shares its
 LPDDR4X ([chip-dram.md](chip-dram.md)). `REF_CACHE = 16` in `dec_host` builds it with 16 KB a port, 4 ways, 64 sets, tree pseudo LRU; it
 needs `RCH2 = 1`. **`REF_CACHE = 0` is the default** and leaves the netlist as it was.
