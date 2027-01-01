@@ -201,9 +201,21 @@ read enable for `ctx_mem` is one state comparison.
 | `itx2d`, key frame (engine loaded in 10.3 % of the clocks) | 42.5 | 11.9 | 1.85 | 21.9 | 9.4 | 0 |
 | `itx2d`, inter frame (4.1 %) | 42.4 | 1.85 | 1.52 | 2.82 | 9.4 | in 89 clocks (started in mid-frame) |
 | `mc_filt`, inter frame (products in 72 %, 79 % of the clocks) | 52.0 | 21.5 | 1.56 | 33.5 | 8.8 | 0 |
+| `cdef_stream`, inter frame, the frame's first window (netlist of 2026-12-31, below) | 23.0 | 16.4 | 1.97 | 32.2 | 7.0 | 0 |
 
 With nothing to do (inputs held) the logic's switching power is zero and the whole register clock power stays: 2.2 mW for `msac` by OpenSTA, against 2.24 by hand (923 x 7.34 fJ x 330 MHz).
-`mc_filt` spends the whole key frame that way: 52 mW of clock and 9 of leakage. The windows are busier or quieter than the frames' average; they are not frame figures. `ipred` and `cdef_stream` have the register census only.
+`mc_filt` spends the whole key frame that way: 52 mW of clock and 9 of leakage. The windows are busier or quieter than the frames' average; they are not frame figures. `ipred` has the register census only.
+
+**`cdef_stream` again (2026-12-31, K60-309).** Its read enable `rd_en` made the older recording unusable for today's RTL, so there is a new one: frame 3 of 4thTTlsnjFo, 600,000 clocks. The register model repeats it with no mismatch.
+RTL 55fb240b, module by module flow (docs/chip-repeat.md), luma's parameters (`CW` = 10, `NBMAX` = 32, `NL` = 8, `SUB` = 0), **no clock gates**, clocks 18,000 to 19,499, replayed from the idle time before the frame's first band.
+
+| netlist of the same RTL | registers' clock | logic, no glitches | logic with glitches | leakage | outputs that differ |
+|---|---:|---:|---:|---:|---:|
+| module by module flow (now) | 23.0 | 16.4 | 32.2 | 7.0 | 0 |
+| old flow | 23.0 | 16.5 | 32.5 | 7.0 | 0 |
+
+The change of flow does not change the power. The estimate above keeps 33.3 and 18.6, from another window and an older netlist. A second window started in mid-frame (clocks 241,000 on) differed from the recording in 246 of 1,500 clocks on both netlists,
+in the direction bits of `dw_info`; the cause was not traced, and its figures are not used.
 
 ## Enables and clock gates (K60-283)
 
