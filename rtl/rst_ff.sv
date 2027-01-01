@@ -11,14 +11,17 @@
     (* dont_touch = "yes" *) logic r;
 `ifdef SYNTHESIS
     logic unused_id; assign unused_id = &{1'b0, ID[0]};
-    always_ff @(posedge clk) r <= d;
 `else
     int lost;
     initial begin
         if (!$value$plusargs("rst_lost=%d", lost)) lost = 0;
         if (lost == ID + 1) $display("[rst_ff] %m: planted fault, the reset stays at 0");
     end
-    always_ff @(posedge clk) r <= d && lost != ID + 1;
 `endif
+    always_ff @(posedge clk) r <= d
+`ifndef SYNTHESIS
+        && lost != ID + 1
+`endif
+        ;
     assign q = r;
 endmodule

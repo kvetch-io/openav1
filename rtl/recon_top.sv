@@ -1451,11 +1451,11 @@ module recon_top
                 ob_wr_v <= 1'b1; ob_b_x <= ob_a3_x; ob_b_y <= ob_a3_y; ob_b_be <= ob_a3_be;
                 for (int l = 0; l < 4; l++) begin
                     ob_b_s[l] <= ob_csa[l][PW+5:0];
-`ifdef SYNTHESIS
-                    ob_b_c[l] <= ob_csa[l][2*PW+11:PW+6];
-`else
-                    ob_b_c[l] <= (sh_fault == 9) ? '0 : ob_csa[l][2*PW+11:PW+6];      // +sh_fault=9: the carry is dropped
+                    ob_b_c[l] <=
+`ifndef SYNTHESIS
+                        (sh_fault == 9) ? '0 :                                        // +sh_fault=9: the carry is dropped
 `endif
+                        ob_csa[l][2*PW+11:PW+6];
                 end
             end
         end
@@ -2159,11 +2159,11 @@ module recon_top
     assign rb_any = 1'b0;
 `endif
     logic        x_stall;                                    // the transform waits until a residual before it has been read: the time stands
-`ifdef SYNTHESIS
-    assign x_hold  = (x_both || x_both_q) ? (x_done_nx != 2'd0) : (x_done_n[1] && !dir_last) || x_h2;
-`else
-    assign x_hold  = (rc_fault == 2) ? 1'b0 : (x_both || x_both_q) ? (x_done_nx != 2'd0) : (x_done_n[1] && !dir_last) || x_h2;
+    assign x_hold  =
+`ifndef SYNTHESIS
+        (rc_fault == 2) ? 1'b0 :
 `endif
+        (x_both || x_both_q) ? (x_done_nx != 2'd0) : (x_done_n[1] && !dir_last) || x_h2;
     assign x_stall = (xs == X_DQ_LAST2) && x_hold;
     // In the clock of the correction (x_corr) x_left is still the old bound: nobody decides on it, the choice comes a clock later.
     assign x_soon = (x_left <= t_thr) || x_corr;

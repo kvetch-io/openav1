@@ -652,19 +652,18 @@ module tile_syntax
                     end else if (sb_r + MIW'(sb4) < hdr.mi_row_end) begin
                         sb_r <= sb_r + MIW'(sb4); sb_c <= hdr.mi_col_start; clear_left <= 1'b1; st <= T_SB;
                         if ((TPE > 1) && two_q) begin tile_r <= 1'b0; swap_r <= 1'b1; end
-`ifdef SYNTHESIS
-                    end else st <= T_DONE;
-`else
-                    end else if (ts_fault == 2) begin tile_done <= 1'b1; st <= T_IDLE; end
-                    else st <= T_DONE;
+                    end
+`ifndef SYNTHESIS
+                    else if (ts_fault == 2) begin tile_done <= 1'b1; st <= T_IDLE; end
 `endif
+                    else st <= T_DONE;
                 end
             end
-`ifdef SYNTHESIS
-            T_DONE: if (!ctx_wbusy) begin tile_done <= 1'b1; st <= T_IDLE; end
-`else
-            T_DONE: if (!ctx_wbusy || ts_fault != 0) begin tile_done <= 1'b1; st <= T_IDLE; end
+            T_DONE: if (!ctx_wbusy
+`ifndef SYNTHESIS
+                        || ts_fault != 0
 `endif
+                       ) begin tile_done <= 1'b1; st <= T_IDLE; end
             default: st <= T_IDLE;
         endcase
     end

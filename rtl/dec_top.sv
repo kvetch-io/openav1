@@ -907,11 +907,11 @@ module dec_top
 `endif
     // reconstruction's reads, answered by the row store too (K60-254); in this step the data goes to the comparison only
     logic rs_kill;
-`ifdef SYNTHESIS
-    assign rs_kill = el_sel1;
-`else
-    assign rs_kill = el_sel1 && (u_rs.sh_fault != 3);
+    assign rs_kill = el_sel1
+`ifndef SYNTHESIS
+        && (u_rs.sh_fault != 3)
 `endif
+        ;
     logic [PW-1:0] rs_rdata; logic [4*PW-1:0] rs_rdata4; logic [16*PW-1:0] rs_rdata16;
     fc_rstore #(.FBX(FBX), .FBY(FBY), .CW(FCW), .CWC(FRAME_WIN > 0 ? FCW - 1 : FCW), .RBY(6), .RBC(FRAME_WIN > 0 ? 5 : 6)) u_rs (.clk, .ssy(rs_ssy),
         .we(w_rc_we), .be(w_rc_be), .wplane(w_rc_pl), .wx(w_rc_x), .wy(w_rc_y), .wdata(w_rc_d),
