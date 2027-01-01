@@ -63,7 +63,7 @@ The whole decoder comes to about 260 chains of this length. How many reach the o
 |---|---|---|
 | netlist with scan against the one before | `chip_scan_same.py`: every register, gate, memory pin and port, by solver | works: `msac`, `sr_stream`, `itx2d` (3 min 40 s) |
 | finished layout against the netlist with scan | `net_same.py`, stage `same` of every layout | works: `msac`, `itx2d` |
-| the block with scan, in the decoder, on real streams | lockstep: `chip_lockstep.py` with this one block's netlist in place of its words | **not built yet.** Today the lockstep runs the netlist from before mapping (`words.il`) |
+| the block with scan, in the decoder, on real streams | lockstep: `chip_lockstep.py` with this one block's netlist in place of its words | done for `itx2d`, see "What was shown"; the rest of the decoder runs as the netlist from before mapping (`words.il`) |
 | the chain itself | all patterns shifted through the finished netlist, `scan_atpg.py --replay` | works for blocks without memories: `msac` |
 
 The first two are proofs, for all inputs. The lockstep is a second, independent look, and need not hold up a layout.
@@ -226,8 +226,23 @@ Of the 1,031 early ends 543 are scan inputs (worst -0.117 ns), 409 data inputs o
 
   In the ROM two faults were planted: one wrong bit, one stuck address line. It is the only one of the 50 ROMs tried. On the IHP memories the good case also passes with the kit's own Verilog models.
 
-- **The decoder decodes with it** (`tools/chip_lockstep.py --block`): `itx2d` as its 293,935 cells and memories, scan and self-test included, test pins low, in the decoder beside the RTL. Two frames of `inter_10bit`, 104,773 clocks, every output of the decoder compared in every clock: no difference.
-  The rest of the decoder is the netlist before mapping. For Verilator the cells are written as assignments and registers; the tool proves each time that this text is the same logic as the cells. Not tried: the other streams, other blocks, and whether the lockstep notices a wrong cell inside the block (the proof does).
+- **The decoder decodes with it** (`tools/chip_lockstep.py --block`): `itx2d` as its 293,935 cells and memories, scan and self-test included, test pins low, in the decoder beside the RTL. Every output of the decoder compared in every clock, 1,050,815 clocks in all (table below): no difference.
+  The rest of the decoder is the netlist before mapping. For Verilator the cells are written as assignments and registers; the tool proves each time that this text is the same logic as the cells. **It notices a wrong cell:** with the cell
+  that drives `wr_vec[2]` giving the inverse (`--plant`, `--fault`), 149 of 37,326 clocks differ, the first in the samples the decoder writes to memory. Not tried: the other frames of these streams, and other blocks.
+
+  | stream | frame, by number from 0 | clocks | different |
+  |---|---:|---:|---:|
+  | `inter_10bit` | 0 and 1 (a key frame, an inter frame) | 104,773 | 0 |
+  | `inter_10bit`, the cell wrong | 2 | 37,326 | 149 |
+  | `inter_10bit`, the same build, the cell right | 2 | 37,326 | 0 |
+  | `natural_lf_cdef_lr_10bit`, 23 blocks with 64 points | 1 | 58,139 | 0 |
+  | `natural_lossless_8bit`, lossless | 1 | 579,245 | 0 |
+  | `mf_small_8bit` | 2 | 27,756 | 0 |
+  | `inter_warp_8bit` | 2 | 120,120 | 0 |
+  | `inter_masks_10bit` | 2 | 58,552 | 0 |
+  | `inter_scaled_8bit` (no scaled block in this frame) | 2 | 30,511 | 0 |
+  | `inter_scaled2_8bit`, 66 scaled blocks | 2 | 34,393 | 0 |
+
 
 - **The engine's own faults:** scan finds 71 % of the 31,240 on `sr_stream`; of 200 drawn from the rest the self-test finds 161. Together 94 %, estimated from those 200: between 92.6 and 95.8 % (95 % interval).
 - **Two more tables** (`tools/chip_mbist_other.py`): `sr_stream` on the IHP kit's two-port memories, 19 of them, with separate enables for memory, reading and writing and their own test pins; and on a made-up kind with active-low enables, data after one or two clocks, and every mixture of own test parts.
@@ -317,6 +332,21 @@ Hold stays met in all; the least is `itx2d`, 0.033 to 0.017 ns.
 The setup slack did not get better through scan: a new layout scatters by about that much. **No measurable loss at 330 MHz.** Hold is the tighter figure. Both are paths inside the block, which do not hang on the neighbours' clock. 
 
 At the pins, against an assumed neighbour with the extracted clock arrival (0.752 ns; [how](chip-layout-itx.md#the-neighbours-clock)): setup +0.152 with scan and +0.132 without, hold +0.089 and +0.086. All ends met.
+
+**With scan and self-test, routed** (2026-12-31, density 0.56, the same outline of 793.25 x 1187.2 um; before `col` had its copies and built without the allowance for variation; 5.5 hours on 4 threads):
+
+| | without the allowance | with it |
+|---|---:|---:|
+| setup inside the block, ns | +0.090 | -0.238 (needs 3.268) |
+| late ends | 0 | 186 |
+| hold, ns | +0.029 | -0.135 |
+| early ends | 0 | 1,706: 813 scan inputs (-0.129), 649 data inputs (-0.135), 244 pins of memories (-0.079) |
+| setup at the inputs, ns | +0.714 | +0.489 |
+
+- **It routes.** The global router ended with a warning of crowding, the detailed one came to 0 violations all the same, also after the repair of the antennas. Cells 442,835 um2, 4.5 % more than with scan alone. The logic is proven the same.
+- **All 186 late ends begin at the register `col`**, which has two copies since ([chip-layout-itx.md](chip-layout-itx.md)).
+- KLayout finds 9 marks (8 of spacing in metal3, 1 in metal1). They were not mended: the layout is replaced by one with the copies and with the allowance on.
+- At the inputs: `tx_sz` and `res_buf` 0.45 ns after the clock, the others 1.0; the test's own pins are left out, they stand still in operation.
 
 ## Leaving registers out of the chain
 
