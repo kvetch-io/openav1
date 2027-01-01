@@ -161,6 +161,7 @@ module dec_top
     output logic              row_final,           // 1-cycle pulse: superblock row row_final_idx is final; with the ring: one more strip is
     output logic [SBW-1:0]    row_final_idx,       // (without the ring)
     input  logic              flush_done,          // 1-cycle pulse: one more superblock row of the picture is in DRAM
+    input  logic              fl_strip_done = 1'b0, // 1-cycle pulse: one more strip is (block-copy frames; flush_done comes with a row's last)
     // the flush's read of the final picture (2026-11-24, K60-37): fb2's two read ports, which no decoder stage uses.
     // fl_re asks for the groups at fl_x and fl_x + 4 of line fl_y; both are on fl_rdata8 two cycles later (always served).
     input  logic              fl_re,
@@ -416,6 +417,7 @@ module dec_top
 `ifndef SYNTHESIS
     logic [PW-1:0] fb0_rdata; logic [4*PW-1:0] fb0_rdata4; logic [16*PW-1:0] fb0_rdata16;   // the same reads answered by the reference
 `endif
+    logic [SBW-1:0] fb2_cols;                                               // and the 64-sample columns of the next one that are
     logic [SBW-1:0] fb2_free;                                               // superblock rows of the picture that are in DRAM (assigned with the window holds, below)
     logic fb16_we; logic [1:0] fb16_plane; logic [FBX-1:0] fb16_x; logic [FBY-1:0] fb16_y; logic [16*PW-1:0] fb16_wdata; logic [15:0] fb16_be;
     logic [3:0] fb4_be; logic mc_unsup;
@@ -431,14 +433,14 @@ module dec_top
     // engines only while reconstruction is idle
     hdr_t hdr_rc;
     always_comb begin hdr_rc = hdr_r; hdr_rc.mi_col_start = rc_col_start; hdr_rc.mi_col_end = rc_col_end; end
-    recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh(rh_r),
+    recon_top #(.FBX(FBX), .FBY(FBY), .NBQ(NBQ), .ML2R(FRAME_WIN > 0 ? 5 + SB128 : FBY - 2), .ML2C(FBX - 2), .ITX_LANES(ITX_LANES), .ITX_UNROLL(ITX_UNROLL), .IP_LANES(IP_LANES), .SB_HOLD(SB_HOLD), .FRAME_WIN(FRAME_WIN), .REF_RING(REF_RING), .HW8(HW8), .PK10(PK10), .RCH2(RCH2)) u_rc (.clk, .rst, .hdr(hdr_rc), .rh(rh_r),
                                             .ev_valid(ev_valid_rc), .ev_kind, .ev_sb_r, .ev_sb_c, .ev_tx, .ev_pop,
                                             .n2_valid, .n2_tx, .n2_slot, .ev_slot, .ev_taken, .nb_valid(nb_valid && !mih_nb), .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                                             .cq_pop, .cq_data, .pm_plane, .pm_x, .pm_y, .pm_idx, .busy(rc_busy), .perf_sel, .perf_val(rc_perf_val),
                                             .mi_blk_we, .mi_blk_r, .mi_blk_c, .mi_blk_bw4, .mi_blk_bh4, .mi_blk_data, .mi_blk_busy, .o_blk_take(u_rc_blk_take), .o_blk_ready(u_rc_ready),
                                             .mi_tx_we, .mi_tx_plane, .mi_tx_row, .mi_tx_col, .mi_tx_w4, .mi_tx_h4, .mi_tx_sz, .mi_tx_busy,
                                             .mi_cd_clr, .mi_cd_we, .mi_cd_row64, .mi_cd_col64, .mi_cd_mask, .mi_cd_idx,
-                                            .fb_re, .fb_plane, .fb_x, .fb_y, .fb_rdata, .fb_rdata4, .rows_out(fb2_free), .fb_r16, .fb_rdata16,
+                                            .fb_re, .fb_plane, .fb_x, .fb_y, .fb_rdata, .fb_rdata4, .rows_out(fb2_free), .cols_out(fb2_cols), .fb_r16, .fb_rdata16,
                                             .fb_edge, .el_sel, .el_rdata, .el_rdata4, .fb_col, .fb_rcol,
                                             .fb2_we, .fb2_plane, .fb2_x, .fb2_y, .fb2_wdata,
                                             .fb16_we, .fb16_plane, .fb16_x, .fb16_y, .fb16_wdata, .fb16_be, .fb4_we, .fb4_plane, .fb4_x, .fb4_y, .fb4_wdata, .fb4_be,
@@ -472,6 +474,16 @@ module dec_top
     logic [SBW-1:0] fc_next;                                // the next superblock row the chain will filter
     logic [SBW-1:0] n_rows;                                 // superblock rows of the picture
     logic           fc_pend;                                // a band's start is issued, its end not yet seen
+    // A frame with block copy: its filters are off, and the chain passes every band without the shift, as if it were the picture's first and last
+    // (docs/column-chain.md section 11). Else a copy could wait for lines that leave only with the superblock row it stands in.
+    logic           fc_flat;
+    assign fc_flat = RING && hdr_y.allow_intrabc;
+    int             ib_fault;                               // planted faults, bin/ibc_where.sh: 2 the samples left for the next strip forgotten, 3 a row's columns kept for the next row
+`ifdef SYNTHESIS
+    assign ib_fault = 0;
+`else
+    initial if (!$value$plusargs("ib_fault=%d", ib_fault)) ib_fault = 0;
+`endif
     logic [5:0]     fc_n_blk;                               // the band's 4x4 rows
     // The mode-info stores (mi_store, one a plane) keep SB_HOLD superblocks of 128, or four times as many of 64: a superblock's place
     // is its number in raster order modulo the places (a power of two). Reconstruction starts a superblock, or takes a block of it
@@ -597,9 +609,9 @@ module dec_top
         // single-port memories (rtl/pic_ring.sv, K60-265); it has no host port (the decoder's host reads the picture from DRAM)
         logic [5:0] n_unit; logic two;                       // 128-column units of a band; the band needs two slots a unit (pic_flush's bl_two)
         always_ff @(posedge clk) n_unit <= 6'((17'(hdr_y.upscaled_width) + 17'd127) >> 7);
-        assign two = (SB128 != 0) && hdr_y.sb128 && fc_next != '0 && (fc_next + SBW'(1) >= n_rows) && fc_n_blk > 6'd24;
+        assign two = (SB128 != 0) && hdr_y.sb128 && !fc_flat && fc_next != '0 && (fc_next + SBW'(1) >= n_rows) && fc_n_blk > 6'd24;
         pic_ring #(.FBX(FBX), .CW(FCW), .NS(FB2_SLOTS), .STRIP(FL_STRIP)) u_fb2 (.clk, .rst, .start(frame_start), .mono(hdr_y.mono), .n_unit,
-            .use_sr(hdr_y.use_superres), .sr_denom(hdr_y.superres_denom), .band_go(fc_go), .band_end(fc_pend && fc_done), .band_twos(two), .band_first(fc_next == '0),
+            .use_sr(hdr_y.use_superres), .sr_denom(hdr_y.superres_denom), .band_go(fc_go), .band_end(fc_pend && fc_done), .band_twos(two), .band_first(fc_next == '0 || fc_flat),
             .cd_col(cd_col_y), .hold(fb2_hold), .strip(fb2_strip), .closed(fb2_closed), .free(fl_free),
             .in_valid(fc_out_valid), .in_line(fc_out_line), .in_n4(fc_out_n4), .in_col(fc_out_col), .in_y(fc_out_y), .busy(ring_busy),
             .rd_re(fl_re), .rd_plane(fl_plane), .rd_slot(fl_slot), .rd_line(fl_line), .rd_pair(fl_x[6:3]), .rd_data(fl_rdata8));
@@ -681,11 +693,11 @@ module dec_top
     // ---- window frame memories (docs/picture-memory.md). flushed_cnt counts flush_done pulses this frame: rows 0 .. flushed_cnt - 1 are in
     // DRAM. Band r done makes row r - 1 final (the band's output ends 19 lines above the band's end). With the ring the flush is told of
     // strips, by rtl/pic_slots.sv, which also holds the chain when no slot is free; without it, of rows as they become final (rel_upto, rel_next).
-    logic [SBW-1:0] rel_upto, rel_next, flushed_cnt;
+    logic [SBW-1:0] rel_upto, rel_next, flushed_cnt, strip_col;      // strip_col: the 64-sample columns of row flushed_cnt whose strips are answered
     logic [SBW-1:0] rel_upto_c;
     function automatic logic [SBW-1:0] dec1(input logic [SBW-1:0] a); return (a == SBW'(0)) ? SBW'(0) : a - SBW'(1); endfunction
     // "the chain past q+1" with next = q+2 is a count of q+1 final rows: next-1; a finished frame releases every row
-    assign rel_upto_c = (fc_next >= n_rows) ? n_rows : dec1(fc_next);
+    assign rel_upto_c = (fc_next >= n_rows) ? n_rows : fc_flat ? fc_next : dec1(fc_next);
     // The counts are used a cycle late. Every input only grows within a frame (the stage cursors, the flushed count), so
     // a stale count is at most one row short: a hold lasts a cycle longer, a release comes a cycle later, nothing is
     // released or started early. At 100 MHz routed the header's mi_rows through n_rows, the minimum, the
@@ -694,8 +706,12 @@ module dec_top
     // frame-done test below uses the live rel_upto_c (with the registered one, rel_next matched it a cycle before the last
     // rows were released: the 2026-10-26 nightly flushed 49,152 of 61,440 bytes).
     always_ff @(posedge clk) begin
-        if (rst || frame_start) begin fb2_free <= '0; rel_upto <= '0; end
-        else begin fb2_free <= flushed_cnt; rel_upto <= rel_upto_c; end
+        if (rst || frame_start) begin fb2_free <= '0; fb2_cols <= '0; rel_upto <= '0; end
+        else begin
+            fb2_free <= flushed_cnt; rel_upto <= rel_upto_c;
+            // up to 50 samples left of a strip's right edge go out with the next strip (rtl/pic_flush.sv): 100 luma columns in chroma
+            fb2_cols <= (strip_col == '0) ? '0 : strip_col - ((ib_fault == 2) ? SBW'(0) : SBW'(2));
+        end
     end
     // the chain's row store keeps 64 luma 4x4 rows (4 superblock rows of 64 lines, 2 of 128): reconstruction may not
     // start row R before the chain has read row R - 4 (R - 2), i.e. finished that band (an intra block copy waits by itself for
@@ -754,6 +770,10 @@ module dec_top
     if (!RING) begin : g_no_ring
         $error("dec_top: a whole final picture on the chip (FRAME_URAM or FRAME_WIN2 = 0) is a simulation build only");
     end
+    // a block copy's source is out of the chip before the copy that reads it may have to wait for it (docs/column-chain.md section 11)
+    if (FRAME_WIN > 0 && SB_HOLD < 12) begin : g_few_places
+        $error("dec_top: block copy needs SB_HOLD >= 12; fewer is for tests without it");
+    end
 `endif
     assign err = {pj_err, fsl_err, mem_err, mc_unsup, win_unsup, ts_ibc, ts_golomb};
 `ifndef SYNTHESIS
@@ -767,12 +787,13 @@ module dec_top
     always_ff @(posedge clk) begin
         row_rel <= 1'b0;
         if (rst || frame_start) begin
-            rel_next <= '0; flushed_cnt <= '0;
+            rel_next <= '0; flushed_cnt <= '0; strip_col <= '0;
         end else begin
             if (!RING && seq_active && rel_next < rel_upto) begin
                 row_rel <= 1'b1; row_final_idx <= rel_next; rel_next <= rel_next + SBW'(1);
             end
             if (flush_done) flushed_cnt <= flushed_cnt + SBW'(1);
+            if ((flush_done && ib_fault != 3) || !fc_flat) strip_col <= '0; else if (fl_strip_done) strip_col <= strip_col + SBW'(FL_STRIP / 64);
         end
     end
     logic [SBW-1:0] sbm_row; logic [MIW-1:0] sbm_col;        // reconstructed so far (rtl/sb_marker.sv)
@@ -1004,7 +1025,7 @@ module dec_top
     assign bk_hold_c = (u_rs.sh_fault == 5) ? 3'b0 : bk_hold | {{2{bk_pause || bk_pause_c}}, bk_pause};
 `endif
     fc_top #(.NBMAX(32), .CW(FCW), .SUB(FRAME_WIN > 0 ? 1 : 0)) u_fc (.clk, .rst, .hdr(hdr_y), .lh(lh_c), .ch(ch_c), .lf_on(fc_lf_on), .cdef_on(fc_cdef_on),
-        .band_start(fc_go), .row0(fc_row_first), .n_blk(fc_n_blk), .first_band(fc_next == SBW'(0)), .last_band(fc_next + SBW'(1) >= n_rows), .lim_all(fc_lim_all), .lim_col(fc_lim_col), .cd_col_y, .cd_hold_y(fb2_hold),
+        .band_start(fc_go), .row0(fc_row_first), .n_blk(fc_n_blk), .first_band(fc_next == SBW'(0) || fc_flat), .last_band(fc_next + SBW'(1) >= n_rows || fc_flat), .lim_all(fc_lim_all), .lim_col(fc_lim_col), .cd_col_y, .cd_hold_y(fb2_hold),
         .busy(fcb_busy), .band_done(fcb_done), .err_ovf(fc_ovf),
         .bk_re, .bk_row, .bk_col, .bk_data, .bk_hold(bk_hold_c),
         .rd_row(fc_rd_row), .rd_col(fc_rd_col), .rd_info(fc_rd_info), .txr_row(fc_txr_row), .txr_col(fc_txr_col), .txr_sz(fc_txr_sz),
@@ -1177,6 +1198,8 @@ module dec_top
     endfunction
     always_ff @(posedge clk) if (!rst && !frame_start) begin
         if (flush_done && flushed_cnt >= rel_upto_c) $fatal(1, "dec_top: flush %0d done with %0d rows final", 32'(flushed_cnt) + 1, rel_upto_c);
+        if (FRAME_WIN > 0 && !RING && hdr_y.allow_intrabc && frame_busy && tile_busy) $fatal(1, "dec_top: block copy in a build with a frame window needs the slot ring (FRAME_WIN2)");
+        if (FRAME_WIN > 0 && SB_HOLD < 12 && hdr_y.allow_intrabc && frame_busy && tile_busy) $fatal(1, "dec_top: block copy needs SB_HOLD >= 12, this build has %0d", SB_HOLD);
         if (fc_done && (ring_busy || (|fc_out_valid))) $fatal(1, "dec_top: band %0d done with a segment still on its way to fb2", fc_next);
         // without the ring: no write into a row released to the flush, no read but of rows released and not yet reported flushed (with it the
         // rules and their checks are rtl/pic_slots.sv's, and every read is compared with what was written there: g_fb2_ring)

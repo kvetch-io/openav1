@@ -19,8 +19,10 @@ one wide128  ok "" $T TS_IVF=$PWD/streams/synth2/big_sb128_tiles_8bit.ivf
 # at most two superblocks wide: the row store holds first ("free" asks for no hold here)
 one tall64   free "" $T TS_IVF=$I/mf_tall_8bit.ivf
 one tall128  free "" $T TS_IVF=$I/mf_tall128_8bit.ivf
-one ibc128   ok "" SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_IVF=$V/ibc_b128.ivf
-one ibc64    ok "" SB_HOLD=2 TS_BUILD_TAG=sbh2 TS_IVF=$V/ibc_b64.ivf
+# block copy needs its source out of the chip before the copy that reads it: 12 superblocks is the least for strips of 512 (docs/column-chain.md section 11;
+# these two never fill the places; with a slow write channel, where copies wait, it is case hold12 of bin/ibc_where.sh)
+one ibc128   free "" SB_HOLD=12 TS_BUILD_TAG=sbh12 TS_IVF=$V/ibc_b128.ivf
+one ibc64    free "" SB_HOLD=12 TS_BUILD_TAG=sbh12 TS_IVF=$V/ibc_b64.ivf
 one nat10_3  ok "" SB_HOLD=3 TS_BUILD_TAG=sbh3 TS_FRAMES=0,1 TS_IVF=$I/inter_10bit.ivf
 one one_too_many  "takes the place of"        "+f1_fault=1" $N
 SLOW="+bk_slow_c=15"

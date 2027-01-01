@@ -30,6 +30,7 @@ module recon_top
     parameter int ML2R = 8,                  // mode map capacity: log2(MI rows), log2(MI cols). Read: the superblock's own rows and
                                              // up to two above it (a block's above and left neighbours), so twice the superblock's rows do
     parameter int ML2C = 8,
+    parameter int SB_HOLD = 16,              // superblocks of 128 the row store keeps (ibc_here)
     parameter int FRAME_WIN = 0,              // not 0: a window build (dec_top FRAME_WIN); an intra
                                              //    block copy source row still in the row store is read there, an older one from DRAM
     parameter int REF_RING = 16,             // ref_fetch line buffers: reference rows in flight ahead of the writer (16 for
@@ -105,6 +106,7 @@ module recon_top
     input  logic [4*PW-1:0] fb_rdata4,            // aligned group of 4 samples containing fb_x (with fb_re)
     output logic        fb_r16,               // the read also asks for the aligned run of 16 samples containing fb_x (K60-139)
     input  logic [SBW-1:0] rows_out,            // the picture's superblock rows that are in DRAM (from the top): an intra block copy waits for its source's
+    input  logic [SBW-1:0] cols_out,            // and of the next row, the 64-sample luma columns that are (all planes)
     input  logic [16*PW-1:0] fb_rdata16,
     // intra edge reads: fb_edge marks one; a read of a superblock row's last line is answered from the unfiltered
     // copy (edge_line: el_sel with the data, two cycles after the request like fb_rdata), 2026-11-13
@@ -411,9 +413,17 @@ module recon_top
     logic        ff_req_valid, ff_req_ready, ff_done, rf_take, ff_take, rf_idle, ff_idle;
     logic [2:0]  ff_acc_cnt, ff_done_cnt;                    // as acc_cnt / done_cnt
     logic        ibc_mixed;                                  // the strip's rows come from both: ref_fetch first, the loader's run takes the patch
-    logic [SBW-1:0] ibc_row; logic ibc_wait;                 // the last superblock row the strip reads from DRAM; it is not there yet
-    logic [15:0] ibc_first;                                  // the first luma line still on the chip (ibc_here)
-    ibc_here #(.FRAME_WIN(FRAME_WIN)) u_here (.sb128(hdr.sb128), .mi_row(b.r), .first(ibc_first));
+    logic [SBW-1:0] ibc_row, ibc_col; logic ibc_wait;        // the last superblock row the strip reads from DRAM, the last 64-sample column; they are not there yet
+    logic [15:0] ibc_x0;                                     // the first luma column it reads
+    logic        ib_nocol;                                   // +ib_fault=1 (simulation): the wait does not look at the columns
+`ifdef SYNTHESIS
+    assign ib_nocol = 1'b0;
+`else
+    int ib_fault; initial if (!$value$plusargs("ib_fault=%d", ib_fault)) ib_fault = 0;
+    assign ib_nocol = ib_fault == 1;
+`endif
+    logic [15:0] ibc_cand [5]; logic [4:0] ibc_hit;          // the first luma line still on the chip: one of five, chosen by the strip's column (ibc_here)
+    ibc_here #(.FRAME_WIN(FRAME_WIN), .HOLD(SB_HOLD)) u_here (.clk, .sb128(hdr.sb128), .mi_cols(hdr.mi_cols), .mi_row(b.r), .mi_col(b.c), .src_x(ibc_x0), .cand(ibc_cand), .hit(ibc_hit));
     logic [6:0]  rf_r_lo, rf_r_hi, ff_r_lo, ff_r_hi;
     logic        ff_fb_re; logic [1:0] ff_fb_plane; logic [FBX-1:0] ff_fb_x; logic [FBY-1:0] ff_fb_y;
     logic [6:0]  rf_w, rf_h;                                 // ref_fetch request: unit size in reference samples (strip size unscaled)
@@ -484,6 +494,32 @@ module recon_top
     // is fetched and filtered without the filter's margin in that direction: [0] x, [1] y (mc_filt trim, ref_fetch
     // req_trim_x and the row range [3, h + 3)). Not warp.
     logic [1:0]  mc_trim, st_trim; logic [1:0] pq_trim [0:1];
+    // the strip's source, from its request's registers (B_MC_STRIP2): rf_x0 .. rf_y0 .. are samples of the plane. With a half sample in x both loaders
+    // begin three columns to the left and ref_fetch ends four or five past the unit; a half sample in y takes one line more
+    logic [15:0]  ibc_xl;
+    logic [16:0]  ibc_xr;
+    logic [6:0]   ibc_nrow, ibc_kk;                          // lines of the source; the first of them that are gone from the chip
+    logic signed [17:0] ibc_k18 [5];                         // the same for each of ibc_here's five lines, side by side; the strip's column picks one
+    logic [6:0]   ibc_k7 [5];
+    logic         ibc_all [5];
+    logic [15:0]  ibc_ye;                                    // the strip's last line, in luma
+    logic [SBW-1:0] ibc_lrow;                                // the superblock row of the last line read from DRAM
+    always_comb begin
+        ibc_xl = mc_trim[0] ? 16'(rf_x0) : (rf_x0 < 17'sd3) ? 16'd0 : 16'(rf_x0 - 17'sd3);
+        ibc_xr = rf_x0 + 17'(rf_w) + (mc_trim[0] ? 17'd2 : 17'd7);
+        ibc_x0 = ibc_xl << mc_sx;
+        ibc_nrow = mc_sh + 7'(!mc_trim[1]);
+        ibc_ye = (rf_y0[15:0] + 16'(ibc_nrow) - 16'd1) << mc_sy;
+        ibc_kk = '0; ibc_lrow = '0;
+        for (int i = 0; i < 5; i++) begin
+            ibc_k18[i] = 18'(signed'({2'b0, ibc_cand[i] >> mc_sy})) - 18'(rf_y0);
+            ibc_all[i] = ibc_k18[i] >= 18'(signed'({11'd0, ibc_nrow}));
+            ibc_k7[i] = (ibc_k18[i] < 18'sd0 || ibc_cand[i] == 16'd0) ? 7'd0 : ibc_all[i] ? ibc_nrow : 7'(ibc_k18[i]);
+            // part of the strip is gone: what comes from DRAM ends with the superblock row above the line
+            ibc_kk |= ibc_k7[i] & {7{ibc_hit[i]}};
+            ibc_lrow |= (ibc_all[i] ? SBW'(ibc_ye >> (hdr.sb128 ? 7 : 6)) : SBW'(ibc_cand[i] >> (hdr.sb128 ? 7 : 6)) - SBW'(1)) & {SBW{ibc_hit[i]}};
+        end
+    end
     logic        st_chase; logic [2:0] st_seq; logic mc_h_chase; logic [2:0] mc_h_seq, rf_pw_seq;
     logic        pq_l [0:1], pq_warp [0:1], pq_sx [0:1], pq_sy [0:1];
     logic [6:0]  pq_sw [0:1], pq_sh [0:1];
@@ -1152,15 +1188,7 @@ module recon_top
                             // Its rows are the unit's own h, one more with a half sample in y (subsampled chroma: two taps), in the
                             // patch from row 3 on: the first k are gone from the chip (ref_fetch), the others are the loader's. A
                             // half-sample run filters h + 7 rows; the rows nobody writes meet taps of 0.
-                            logic [15:0] yb;
-                            logic signed [17:0] kk;
-                            logic [6:0] nrow;
-                            yb = ibc_first >> mc_sy;
-                            nrow = sh + 7'(mvy2[3:0] != 4'd0);
-                            kk = 18'(signed'({2'b0, yb})) - 18'(signed'({1'b0, py})) - 18'(mvy2 >>> 4);
-                            if (kk < 18'sd0 || yb == 16'd0) kk = 18'sd0;
-                            if (kk > 18'(signed'({11'd0, nrow}))) kk = 18'(signed'({11'd0, nrow}));
-                            rf_r_lo <= 7'd3; rf_r_hi <= 7'd3 + 7'(kk); ff_r_lo <= 7'd3 + 7'(kk); ff_r_hi <= 7'd3 + nrow;
+                            // (which is which: B_MC_STRIP2, from the source's position)
                         end else begin
                             rf_r_lo <= (mvy2[3:0] == 4'd0) ? 7'd3 : 7'd0; rf_r_hi <= (mvy2[3:0] == 4'd0) ? sh + 7'd3 : 7'd0;
                         end
@@ -1202,13 +1230,14 @@ module recon_top
                         cw = 19'(sc_sw - 7'd1) * 19'(sc_xs) + 19'd1023; ch = 19'(sc_sh - 7'd1) * 19'(sc_ys) + 19'd1023;
                         rf_w <= 7'(cw[18:10] + 9'd1); rf_h <= 7'(ch[18:10] + 9'd1);
                     end
-                    rf_req_valid <= !lb_ok && (!mc_ibc || (rf_r_hi != rf_r_lo));
+                    if (mc_ibc) begin rf_r_lo <= 7'd3; rf_r_hi <= 7'd3 + ibc_kk; ff_r_lo <= 7'd3 + ibc_kk; ff_r_hi <= 7'd3 + ibc_nrow; end
+                    rf_req_valid <= !lb_ok && (!mc_ibc || (ibc_kk != 7'd0));
                     lb_req_valid <= lb_ok;
-                    ff_req_valid <= mc_ibc && (rf_r_hi == rf_r_lo);
-                    // the source's last row in DRAM, as a superblock row; the request waits for it (row R of the picture may start
-                    // before row R - 4 (R - 2) is out: only the copies that read there wait, K60-255)
-                    ibc_row <= SBW'(((rf_y0[15:0] + 16'(rf_r_hi) - 16'd4) << mc_sy) >> (hdr.sb128 ? 7 : 6)); ibc_wait <= mc_ibc && (rf_r_hi != rf_r_lo);
-                    ibc_mixed <= mc_ibc && (rf_r_hi != rf_r_lo) && (ff_r_hi != ff_r_lo);
+                    ff_req_valid <= mc_ibc && (ibc_kk == 7'd0);
+                    // the last superblock row and the last column of what comes from DRAM: the request waits until they are there (a superblock may
+                    // start before: only the copies that read there wait, K60-255). A column past the picture's edge: until the row is
+                    ibc_row <= ibc_lrow; ibc_col <= SBW'((ibc_xr << mc_sx) >> 6); ibc_wait <= mc_ibc && (ibc_kk != 7'd0);
+                    ibc_mixed <= mc_ibc && (ibc_kk != 7'd0) && (ibc_kk != ibc_nrow);
                     bst <= B_MC_FETCH;
                 end
                 B_MC_FETCH: begin
@@ -1217,7 +1246,7 @@ module recon_top
                     // A block copy's rows on the chip come through the loader instead (ff_take); with rows from both, ref_fetch goes
                     // first and the loader's request takes the patch and queues the run.
                     if (lb_acc) begin lb_req_valid <= 1'b0; bst <= B_MC_NEXT; end      // the chroma lane has the strip and its run
-                    if (rows_out > ibc_row) ibc_wait <= 1'b0;
+                    if (rows_out > ibc_row || (rows_out == ibc_row && (cols_out > ibc_col || ib_nocol))) ibc_wait <= 1'b0;
                     if (rf_take) begin
                         rf_req_valid <= 1'b0; acc_cnt <= acc_cnt + 3'd1;
                         ff_req_valid <= ibc_mixed;
@@ -2759,6 +2788,14 @@ module recon_top
 `endif
 `ifndef SYNTHESIS
     // where the block copies' clocks go (simulation only; dec_top prints it with its frame line)
+    int ib_old;                                              // superblocks between a copy and what its loader reads; the copy's place, kept from its request
+    logic [2*MIW-1:0] ib_bq; logic ib_bs; always_ff @(posedge clk) begin ib_bq <= {b.r, b.c}; ib_bs <= mc_ibc; end
+    logic [MIW-1:0] ib_r, ib_c; always_ff @(posedge clk) if (ff_take) begin ib_r <= b.r; ib_c <= b.c; end
+    always_comb begin
+        automatic int l = hdr.sb128 ? 7 : 6, s = int'(ff_fb_plane != 2'd0);
+        ib_old = (int'(ib_r) * 4 / (1 << l) - (int'(ff_fb_y) << (s & int'(hdr.ssy))) / (1 << l)) * ((int'(hdr.mi_cols) * 4 + (1 << l) - 1) / (1 << l))
+                 + int'(ib_c) * 4 / (1 << l) - (int'(ff_fb_x) << (s & int'(hdr.ssx))) / (1 << l);
+    end
     int ib_n [3]; int ib_smp, ib_rd, ib_blk, ib_st [9], ib_all; bst_t ib_bst;
     // 0 waits for the blocks before it, 1 set-up of the strips, 2 a request waits for ref_fetch, 3 .. for the loader, 4 .. for the
     // other of the two to finish, 5 .. for room in the queue or a patch buffer, 6 the block's last runs, 7 a request taken, 8 waits for a row to reach DRAM
@@ -2767,6 +2804,11 @@ module recon_top
         if (rst) begin ib_n <= '{default: 0}; ib_st <= '{default: 0}; ib_smp <= 0; ib_rd <= 0; ib_blk <= 0; ib_all <= 0; end
         else begin
             if (ff_fb_re) ib_rd <= ib_rd + 1;
+            // ibc_here's registers have followed the block by the clock in which its answer is used
+            if (bst == B_MC_STRIP2 && mc_ibc && ({b.r, b.c} != ib_bq || !ib_bs)) $fatal(1, "recon_top: a block copy's strip one clock after its block");
+            // no sample of a superblock the row store has given away (or may have, by its own count) is read back: +sh_fault=4
+            if (ff_fb_re && FRAME_WIN > 0 && !(&ff_fb_x[FBX-1:4]) && ib_old >= (hdr.sb128 ? SB_HOLD : 4 * SB_HOLD))
+                $fatal(1, "recon_top: a block copy at 4x4 row %0d column %0d reads x %0d y %0d of plane %0d from the row store, %0d superblocks back", ib_r, ib_c, ff_fb_x, ff_fb_y, ff_fb_plane, ib_old);
             if (ff_take) begin ib_n[ibc_mixed ? 2 : 0] <= ib_n[ibc_mixed ? 2 : 0] + 1; ib_smp <= ib_smp + int'(rf_w) * int'(ff_r_hi - ff_r_lo); end
             if (rf_take && mc_ibc && !ibc_mixed) ib_n[1] <= ib_n[1] + 1;
             if (bst == B_MC_INIT && ib_bst != B_MC_INIT && b.intrabc) ib_blk <= ib_blk + 1;

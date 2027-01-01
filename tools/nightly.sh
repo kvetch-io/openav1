@@ -306,7 +306,7 @@ run fault_benches      OK_NEED=started:30 python tools/fault_run.py --benches 4 
 run coef_top_unit      COEF_TRIALS=25 OK_NEED=coefs:3500,all_zero:30,scans:37,waits:7 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run cdf_wires_unit     OK_NEED=saves:15,given_up:20,stops:100,held:100000,waits:300 python tb/runner.py cdf_wires_tb_top test_cdf_wires   # a CDF row over 64 wires, there and back: gaps, slow writes, saves and rows given up in the middle (K60-264)
 run cdf_store_unit     python tb/runner.py cdf_store   # the CDF rows' store, two tiles' copies, against a table (AV1-28)
-run ibc_here_unit      python tb/runner.py ibc_here    # the first line the row store still holds, every input (AV1-28)
+run ibc_here_unit      python tb/runner.py ibc_here    # where a copy's source is, every distance in superblocks (AV1-28, K60-266)
 run mf_band_unit       python tb/runner.py mf_band     # the motion field's band and its projection, against the model (AV1-28)
 run msac_unit          python tb/runner.py msac test_msac_fuzz   # the symbol decoder vs the specification's text, as fast as it takes requests (AV1-28; in no suite until then)
 run msac_unit_two      TPE=2 python tb/runner.py msac test_msac_fuzz   # and with two tiles in turn
@@ -322,6 +322,7 @@ run pic_flush_8bit     PF_PK10=0 PF_SB128=1 PF_N=150 PF_RESETS=300 TS_BUILD_TAG=
 run pic_flush_strip    PF_STRIP=512 PF_SB128=1 PF_N=150 PF_RESETS=300 TS_BUILD_TAG=n3 python tb/runner.py pic_flush test_pic_flush   # strips of 512 columns: every edge, every width of a last strip, every read in its order (K60-266)
 run pic_flush_faults   bin/strip_faults.sh build/strip_faults
 run slot_ring_faults   SIM_FAST=1 SIM_THREADS=1 bin/slot_ring.sh build/slot_ring   # the whole decoder on the fewest slots that do, one less, and with planted faults (K60-266)
+run ibc_where          SIM_FAST=1 SIM_THREADS=1 bin/ibc_where.sh build/ibc_where   # where a block copy finds its source: wide desktop frames, strips of 512 to 128, slow writes, planted faults (K60-266 step E)
 # the tiles' bytes from DRAM (K60-121, docs/tile-bytes.md; not in the decoder yet): every byte, every read, errors, resets, the buffer given back
 run tile_fetch_unit    OK_NEED=corners:500,bytes:180000,writes_refused:8000,bus_errors:120,starts_owed:200,resets:30,junked:250,powers:23,emptied:24,alone:8,dead:8,queue:1,long_bytes:1000000 TF_LONG=1 TS_BUILD_TAG=n1 python tb/runner.py tile_fetch test_tile_fetch
 run tile_fetch_4lanes  OK_NEED=corners:500,bytes:120000,bus_errors:80,powers:23,emptied:12,alone:4,dead:4,queue:1 TF_NL=4 TF_BUFW=64 TF_SEED=2 TS_BUILD_TAG=n2 python tb/runner.py tile_fetch test_tile_fetch
