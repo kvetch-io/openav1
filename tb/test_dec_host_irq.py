@@ -125,6 +125,22 @@ async def dec_host_irq(dut):
     await HR.soft_reset(ax)
     assert await rd(ax, HR.R_IRQ_MASK) == 0xFF, "a soft reset has cleared the mask"
     await wake(ax, HR.IRQ_IDLE, HR.IRQ_WATCHDOG)
+    # asleep while the decoder's clock stands still: a soft reset stops the decoder at once, and `idle` still waits for the reads the memory owes. Nothing
+    # else can come then: every other cause needs a reason for the clock to run (dec_host's awake), or a write, which starts it
+    mem = M.BUS["mem"]; mem.slow = lambda a: 3000
+    await wr(ax, HR.R_LD_CFG, 2); await wr(ax, HR.R_START, HR.START_LOAD)      # the CDF rows, from where the last frame's came
+    for k in range(2000):
+        if int(dut.rd_live.value) & 1 and mem.in_flight:
+            break
+        await RisingEdge(dut.clk)
+    else:
+        raise AssertionError("the load has asked for nothing")
+    await HR.soft_reset(ax); await clear(ax)
+    assert not int(dut.idle.value), "idle, and the memory owes the load's reads"
+    off = n["clock_off"]
+    await wake(ax, HR.IRQ_IDLE, 0xFF & ~HR.IRQ_IDLE)
+    assert n["clock_off"] - off > 1000, f"asleep behind the reset, and the decoder's clock stood still for {n['clock_off'] - off} clocks of it"
+    mem.slow = None
     # refused: a tile while no frame runs, with a good header (K60-298). It has no frame to end, and answers each time
     for k in range(3):
         await clear(ax)
