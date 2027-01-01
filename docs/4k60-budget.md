@@ -6,7 +6,7 @@
 >
 > | pictures of head start, k | 0 | 1 | 2 | 3 | 4 | 8 |
 > |---|---:|---:|---:|---:|---:|---:|
-> | **batch 39 (eb990c1c), worst of the 154, whole frames (loads and last writes counted; the rows below end at the last tile)** | 673 | 448 | 336 | - | **224** | 165 |
+> | **batches 39 and 40 (eb990c1c, 55fb240b: the same figures), worst of the 154, whole frames (loads and last writes counted; the rows below end at the last tile)** | 673 | 448 | 336 | - | **224** | 165 |
 > | streams of the 154 late at 330 MHz, batch 39, whole frames | 63 | 14 | 1 | - | 0 | 0 |
 > | batch 39, worst of all 165, whole frames | 701 | 468 | 351 | - | 234 | 165 |
 > | streams of the 165 late at 330 MHz, batch 39, whole frames | 73 | 22 | 5 | - | 0 | 0 |
@@ -63,7 +63,7 @@
 > without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,
 > worst 276 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s). Frames above 5.5 M clocks: 24, batch 36 had 26.
 >
-> The same 176 on batch 39 (`~/ctc/uvg-u250-b39-eb990c1c`, all bit-exact), whole frames: within 40 Mbit/s 101 are late without a head start, 11 with one picture, one with two; the worst needs 224 MHz at k = 4
+> The same 176 on batches 39 and 40 (`~/ctc/uvg-u250-b39-eb990c1c` and `~/ctc/uvg-u250-b40-55fb240b`, all bit-exact, the same figures), whole frames: within 40 Mbit/s 101 are late without a head start, 11 with one picture, one with two; the worst needs 224 MHz at k = 4
 > (RiverBank-aom-ra-1t). Over all 176: 109, 13 and 2 late, worst 279 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s).
 >
 > **What these figures leave out (2026-12-30, K60-302): the loads before a frame and the time after its last tile.** The next frame can start only when the filters are done and
@@ -189,7 +189,7 @@ other work on the host, see the last point.)
 - **Screen content no longer sets the need by a distance**: MINECRAFT takes 2.88 M clocks a frame (3.78), EuroTruck 2.19 M (2.75).
 - **Outside the set, heavy intra block copy is slow** (K60-258): a synthetic 4K desktop with every frame intra takes 15.5 M clocks a
   frame, 11.2 M of them waiting for the copies' fetch, against 6.9 M for the same pictures coded without it. That clip would need
-  about 819 MHz at k = 4; with copies on key frames only, 168 MHz. None of the streams above uses block copy much: libaom switches it
+  about 819 MHz at k = 4; with copies on key frames only, 168 MHz. **Measured again on batch 40 (55fb240b, 2026-12-31): 268 MHz and 123 MHz**, mean 5.05 M and 1.63 M clocks a frame, both bit-exact. None of the streams above uses block copy much: libaom switches it
   off at `--cpu-used=5`, the setting they were made with (K60-250).
 - Low-delay streams of light frames read up to 16 % more clocks than on 6009c0a (0.88 -> 1.02 M a frame at most in the mean); their need is far
   below the worst. Whether that is the decoder or the host is not known (K60-232).
