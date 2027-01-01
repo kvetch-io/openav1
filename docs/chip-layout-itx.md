@@ -50,7 +50,7 @@ Setup and hold from extracted wires (OpenRCX) and the real clock tree. "Inside" 
 | `msac` | 219 x 218 | 0.024, none | 52.2 % | 0.19 | +0.591 | +0.063 | +0.480, +0.035 | 1.977 / 506 | 0, 0, 0 | yes |
 | `blk_syntax` | 720 x 760 | 0.129, 0.259 | 46.2 % | 2.50 | +0.307 | +0.054 | +0.195, **-0.034 (114)** | 2.324 / 430 | 0, 0, 0 | yes |
 
-The tile engine in one piece ([below](#a-whole-tile-engine-laid-out-flat)): +0.117 and +0.029 ns; with derates **-0.072 (15 ends, all at inputs, whose times are assumed; register to register +0.043) and -0.096 (2,694)**.
+The tile engine in one piece ([below](#a-whole-tile-engine-laid-out-flat)): +0.117 and +0.029 ns; with derates **-0.072 (15 ends, all at inputs, whose times are assumed; register to register +0.043) and -0.096 (2,694)**. With the inputs' real times no input is late ([pins](#the-pins-with-real-times)).
 
 **Pushed further, at 2.30 ns (435 MHz),** three blocks were tried once, not finished (slacks at pins still with the estimated arrival, [below](#the-neighbours-clock)): `msac` misses by 0.021 ns (4 ends), register to register 1.844; `cdef_dir` by 0.263 (464 ends, from the assumed 1.0 ns at its inputs), inside 2.310; `blk_syntax` by 0.014 (3 ends), inside 2.094,
 with 4 KLayout marks and 2 outputs over their capacitance left. So these three have room above 330 MHz, `itx2d` has next to none.
@@ -183,6 +183,24 @@ In simulation `itx2d` compares the copies with `col` in every clock from the fir
 Hold: inputs change 0.10 ns after the clock at the earliest, outputs may change at once. "Decoder" is the netlist of the whole decoder (928c6df), timed without wires. There two of the assumptions are too kind: the longest path into `itx2d` has spent 1.662 ns when
 it enters (0.260 more inside), into `blk_syntax` 1.165 (0.940 inside). As whole paths they are short: **the longest path from register to register across the pins of any of these blocks is 2.138 ns** (into `msac`). The finished blocks' own paths grew by 1.10 to 1.27 times from no
 wires to extracted ones; 1.32 times 2.138 is 2.82 ns, within 3.03. The long wires between blocks come on top and are not in that.
+
+### The pins with real times
+
+Calculated 2027-01-01 with `tools/chip_pin_times.py`, for the four blocks whose times were assumed and which the whole decoder's netlist has in this form: the neighbour's gates from 55fb240b (factor 1.32 for the wires inside it), the wires of plan `b41t`, derates on both sides. Worst slack in ns, pins that miss in brackets. The tile engine against the worst of its four places.
+
+| block | | setup, clocks at the same moment | hold | setup, neighbour's clock 0.13 off | hold |
+|---|---|---:|---:|---:|---:|
+| tile engine | in | +0.083 (0) | +0.035 (0) | -0.047 (1: `rst`) | -0.095 (338) |
+| | out | +0.272 (0) | -0.041 (37) | +0.142 (0) | -0.171 (220) |
+| `mc_filt` | in | +0.556 (0) | +0.047 (0) | +0.426 (0) | -0.083 (235) |
+| | out | +0.664 (0) | -0.046 (30) | +0.534 (0) | -0.176 (343) |
+| `ipred` | in | +0.792 (0) | +0.002 (0) | +0.662 (0) | -0.128 (103) |
+| | out | +0.022 (0) | +0.027 (0) | -0.108 (1: `rd_set`) | -0.103 (189) |
+| `sr_stream` | in | +0.028 (0) | +0.010 (0) | -0.102 (1: `out_ready`) | -0.120 (102) |
+| | out | +0.377 (0) | +0.073 (0) | +0.247 (0) | -0.057 (64) |
+
+So the tile engine's 15 late inputs came from the assumed times. Early outputs remain, 37 and 30 pins (under the assumed times 13 and 238), and many more pins are early once the clocks differ: that is the hold buffers the next layouts put in. 0.13 ns is half of what the tree is allowed
+([chip-floorplan.md](chip-floorplan.md#the-clock-between-the-blocks-calculated-2027-01-01)). The tile engine's layout file has these times now, 0.13 ns included; the finished layout was made without them.
 
 - **Memories** (`tools/chip_lay_macros.py`): outline from the area model of `synth/chip/sram_lib.py`, the one behind area and timing, rounded up to rows and tracks. Signal pins on one long side,
   on metal3; metal1 to metal4 blocked inside. Supplies on metal4. The macro has no contents: nothing inside it is checked.
