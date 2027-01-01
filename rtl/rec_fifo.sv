@@ -270,7 +270,8 @@ module rec_fifo
     assign wr_hd  = wr_blk && (ev_pop ? (wr == rd1) : (wr == rd));     // a pop is the late signal: both comparisons stand before it
     always_ff @(posedge clk) begin
         if (wr_blk) blk_q[wr] <= {in_blk_e, in_blk_m};
-        if (ev_pop || wr_hd) ev_q <= wr_hd ? {in_blk_e, in_blk_m} : blk_q[rd1];       // read only with a pop, so never the head's own entry
+        if (ev_pop || wr_hd) ev_q <= wr_hd ? {in_blk_e, in_blk_m} : blk_q[ev_pop ? rd1 : rd];
+        // (rd with wr_hd alone: what is read then is not used, but the read is of the address written, and only so is it a memory's read with the written word passed on)
         nb_chg <= rst || flush || (push && push_kind != 2'd0) || (ev_pop && hd_kind != 2'd0) || nb_pop;
         if (nb_chg) nb_q <= blk_q[nb_scan];
 `ifndef SYNTHESIS
