@@ -10,6 +10,7 @@ Before all that, the step and the first position (step_x, init_subpel) of SR_GEO
 Every 20th band is a picture of 2,100 to 4,096 samples, the first of them luma at denominator 9: only a step near 1 reads
 the window's sample 21 with a tap that is not 0. Every 7th band is a small picture that reads the furthest sample from one of the
 window's eight places (corner). SR_WIDE=<n>: every picture about n samples wide.
+SR_BAD_TAG=1: in a band's last column the last line has another tag than before, which the stage's own check must stop (tools/sr_stream_faults.sh).
 Env: SR_SEED, SR_BANDS (default 60), SR_WIDE, SR_GEOM (default 600; all: every pair of widths, 37,552)."""
 import os
 import random
@@ -52,7 +53,7 @@ def corner(o):
 @cocotb.test()
 async def sr_stream_vs_model(dut):
     rng = random.Random(int(os.environ.get("SR_SEED", "1")))
-    bands = int(os.environ.get("SR_BANDS", "60")); wide = os.environ.get("SR_WIDE")
+    bands = int(os.environ.get("SR_BANDS", "60")); wide = os.environ.get("SR_WIDE"); bad_tag = os.environ.get("SR_BAD_TAG") == "1"
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("bit_depth", "use_sr", "ssx", "down_w", "up_w", "max_x", "band_start", "n_seg_in", "in_valid", "in_line", "in_tag", "in_last", "out_ready"):
         getattr(dut, s).value = 0
@@ -160,7 +161,7 @@ async def sr_stream_vs_model(dut):
                     await RisingEdge(dut.clk); await Timer(2, "ns")
                 dut.in_valid.value = 1
                 dut.in_line.value = sum(lines[j][c * segw + i] << (PW * i) for i in range(segw)) | (rng.getrandbits(4 * PW) << 4 * PW if ssx else 0)
-                dut.in_tag.value = tags[j]; dut.in_last.value = int(j == nl - 1)
+                dut.in_tag.value = tags[j] ^ int(bad_tag and use_sr and c == nseg_in - 1 > 0 and j == nl - 1); dut.in_last.value = int(j == nl - 1)
                 n = 0
                 while True:
                     await ReadOnly()
