@@ -216,8 +216,21 @@ RTL 55fb240b, module by module flow (docs/chip-repeat.md), luma's parameters (`C
 | module by module flow (now) | 23.0 | 16.4 | 32.2 | 7.0 | 0 |
 | old flow | 23.0 | 16.5 | 32.5 | 7.0 | 0 |
 
-The change of flow does not change the power. The estimate above keeps 33.3 and 18.6, from another window and an older netlist. A second window started in mid-frame (clocks 241,000 on) differed from the recording in 246 of 1,500 clocks on both netlists,
-in the direction bits of `dw_info`; the cause was not traced, and its figures are not used.
+The change of flow does not change the power. The estimate above keeps 33.3 and 18.6, from another window and an older netlist. These are 1,500 clocks of one clip: one window of one frame,
+not a mean.
+
+**A start in mid-frame needs the line memory's content.** A second window (clocks 241,000 on, started cold at 238,000) differed from the recording in 246 of 1,500 clocks on both netlists, in the direction bits of `dw_info`. The cause is the start, not the netlist. The mapped
+netlist of the module by module flow, without delays, on the whole recording (measured 2026-12-31):
+
+| start | outputs that differ | in the second window | last one |
+|---|---:|---:|---:|
+| clock 0, the whole recording | 0 | 0 | |
+| cold at 238,000 | 6,467 clocks | 246 | 284,754 |
+| cold at 191,100 | 6,645 | 0 | 237,841 |
+| clock 0, `ctx_mem` alone set to zero at 238,000 | 5,781 | **246** | 284,754 |
+
+`ctx_mem` holds the lines above the band, written in the band before. A cold start has zeros there until the next band has written it, about 47,000 clocks later; then nothing differs any more. So a window is good when it starts before the frame's first band, or
+a whole band after the start. The second window's figures are not used. The old flow's netlist was not run again this way; it has the same RTL and the same 246 clocks.
 
 ## Enables and clock gates (K60-283)
 
