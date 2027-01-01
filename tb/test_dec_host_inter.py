@@ -1184,6 +1184,8 @@ async def decode_streams(dut, reset=True):
     if dram:                                                 # OK_NEED of a suite with TS_DRAM: the reads met a cache, a memory with latency, and refreshes
         n = dram.totals()
         stats.update({k: n[k] for k in ("dram_refreshes", "dram_opened", "dram_served")}, cache_hits=AxiMem.cache_hits, cache_misses=n["ref_lines"], ref_latency=n["ref_clocks"] // max(1, n["ref_reads"]))
+    if os.environ.get("TS_AXI_AW"):
+        stats["aw_late"] = AxiMem.aw_late                    # write addresses the memory took only after it had seen their data
     dut._log.info(f"OK: {stats}")
     if child:
         dut._log.info(f"[fork] OK {child}")

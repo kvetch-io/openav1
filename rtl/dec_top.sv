@@ -303,8 +303,8 @@ module dec_top
         assign ld_done = fsl_done;
         assign ld_err  = fsl_err;
         always_ff @(posedge clk) begin
-            if (rst) mf_band_en <= 1'b0;                     // (the host resets the decoder before a frame's load)
-            else if (pj_start) mf_band_en <= 1'b1;
+            if (rst) mf_band_en <= 1'b0;
+            else if (ld_start) mf_band_en <= ld_cfg[3];      // each load says it anew: a frame without the field must not wait for bands of the one before
         end
     end else begin : g_nofsl
         assign ld_busy = 1'b0; assign ld_done = 1'b0; assign ld_err = 1'b0; assign fsl_busy = 1'b0; assign fsl_done = 1'b0; assign fsl_err = 1'b0; assign fsl_bands_done = '0; assign fsl_bands_all = 1'b0; assign sg_band_en = 1'b0;
@@ -338,6 +338,35 @@ module dec_top
     assign mf_band_go  = mf_band_en && ((MIW-3)'(mf_bands_done) < band_lim);
     assign sg_band_go  = sg_band_en && ((MIW-3)'(fsl_bands_done) < band_lim);
 `ifndef SYNTHESIS
+    // What the limit exists for: a band that an engine reads is the one of this frame, and nothing is written over it. Every write names its band,
+    // and a superblock starts only when the ring has its bands, by those names.
+    logic [MIW-5:0] mf_tag [4], sg_tag [4]; logic ld_mine;    // the band each place of the ring holds; this frame had a load
+    int n_bandchk; initial n_bandchk = 0;
+    always_ff @(posedge clk) begin
+        if (rst || ld_start) for (int i = 0; i < 4; i++) begin mf_tag[i] <= '1; sg_tag[i] <= '1; end
+        else begin
+            if (pj_we)    mf_tag[pj_wy8[4:3]]     <= (MIW-4)'(pj_wy8 >> 3);
+            if (ld_sp_we) sg_tag[ld_sp_wrow[5:4]] <= (MIW-4)'(ld_sp_wrow >> 4);
+        end
+        ld_mine <= !rst && (ld_start || (ld_mine && !frame_done));
+    end
+    for (genvar e = 0; e < TE; e++) begin : g_band_own
+        logic [MIW-5:0] b0; logic two;                       // the superblock row's band; it has a second one
+        assign b0 = (MIW-4)'(u_ts.e_sb_r[e] >> 4);
+        assign two = hdr.sb128 && (32'(b0) + 1) * 16 < 32'(hdr.mi_rows);
+        always_ff @(posedge clk) if (!rst && ld_mine) begin
+            if (u_ts.e_busy[e] && ((pj_we && 32'(pj_wy8 >> 3) >= 32'(b0) + 4) || (ld_sp_we && 32'(ld_sp_wrow >> 4) >= 32'(b0) + 4)))
+                $fatal(1, "[dec_top] t=%0t a band is written over that engine %0d still needs (band %0d): motion field %b row %0d, segment map %b row %0d", $time, e, b0, pj_we, pj_wy8, ld_sp_we, ld_sp_wrow);
+            if (u_ts.e_sb_start[e]) begin
+                if (mf_band_en && (mf_tag[b0[1:0]] != b0 || (two && mf_tag[b0[1:0] + 2'd1] != b0 + (MIW-4)'(1))))
+                    $fatal(1, "[dec_top] t=%0t engine %0d starts in band %0d, the motion field has bands %0d %0d %0d %0d", $time, e, b0, mf_tag[0], mf_tag[1], mf_tag[2], mf_tag[3]);
+                if (sg_band_en && (sg_tag[b0[1:0]] != b0 || (two && sg_tag[b0[1:0] + 2'd1] != b0 + (MIW-4)'(1))))
+                    $fatal(1, "[dec_top] t=%0t engine %0d starts in band %0d, the segment map has bands %0d %0d %0d %0d", $time, e, b0, sg_tag[0], sg_tag[1], sg_tag[2], sg_tag[3]);
+            end
+        end
+    end
+    always @(posedge clk) if (!rst && ld_mine && u_ts.e_sb_start[0] && (mf_band_en || sg_band_en)) n_bandchk <= n_bandchk + 1;
+    final if (n_bandchk != 0) $display("[bands] engine 0 started %0d superblocks on bands that were its own", n_bandchk);
     // The property the hold exists for, checked on each table's own count (not on the combined one the engines wait on):
     // no superblock starts before its band of every band-wise table is in. A decoder without the wait fails here whether
     // or not the stale band happens to hold the same values (2026-11-20: such a decoder passed three picture-compare runs).
@@ -401,7 +430,7 @@ module dec_top
                    .mf_we(pj_we), .mf_wy8(pj_wy8), .mf_wx8(pj_wx8), .mf_went(pj_went), .mf_dst_dist(dst_c),
 `endif
                    .sp_we(sp_we_i), .sp_wrow(sp_wrow_i), .sp_wwc(sp_wwc_i), .sp_wdata(sp_wdata_i),
-                   .tile_start, .tile_busy, .tile_done(ts_done), .err_pad, .err_golomb(ts_golomb), .err_ibc(ts_ibc),
+                   .ld_start, .tile_start, .tile_busy, .tile_done(ts_done), .err_pad, .err_golomb(ts_golomb), .err_ibc(ts_ibc),
                    .ev_valid, .ev_kind, .ev_sb_r, .ev_sb_c, .ev_blk, .ev_tx, .ev_pop, .ev_slot, .ev_taken, .n2_valid, .n2_tx, .n2_slot, .nb_valid, .nb_blk, .nb_slot, .nb_at_head, .nb_pop, .nb_sb, .nb_sb_r, .nb_sb_c, .nb_sb_ack, .ev_sb_early,
                    .rc_busy, .rc_col_start, .rc_col_end,
                    .cq_pop, .cq_data, .cq_wait, .pm_plane, .pm_x, .pm_y, .pm_idx,
@@ -742,7 +771,7 @@ module dec_top
     end else begin : g_nofsw
         assign fs_hold = 1'b0; assign fs_row_ready = 1'b0; assign fs_row_idx = '0; assign fs_owed = 1'b0; assign fs_rd_data = '0;
     end
-    // the window build's limits (docs/frame-memory.md): 64-pixel superblocks (128 with SB128), 4:2:0 or mono, at most
+    // the window build's limit (docs/frame-memory.md; its formats are dec_host's business, which starts no other): at most
     // TE x TPE tile columns (a tile column spans every row, so a window of the full width could never release one unless every
     // column of the row is decoded at once: rtl/tile_engines.sv). And in every build a tile needs its frame: the chain
     // runs under the sequencer, so a tile started without frame_start would never be filtered. Sticky until the next
@@ -750,8 +779,7 @@ module dec_top
     logic win_unsup;
     always_ff @(posedge clk) begin
         if (rst || frame_start) win_unsup <= 1'b0;
-        else if ((FRAME_WIN > 0) && tile_busy && ((hdr_y.sb128 && SB128 == 0) || (!hdr_y.mono && !(hdr_y.ssx && hdr_y.ssy))
-                                                  || 32'(n_tile_cols_q) > TE * TPE                       // more tile columns than lanes
+        else if ((FRAME_WIN > 0) && tile_busy && (32'(n_tile_cols_q) > TE * TPE                          // more tile columns than lanes
                                                   || 32'(n_tile_cols_q) != ((eng_mask_q == '0) ? 32'd1 : 32'($countones(eng_mask_q))))) win_unsup <= 1'b1;   // or tile columns one after another: superblocks out of raster order
         else if (tile_busy && !seq_active) win_unsup <= 1'b1;
     end
@@ -774,6 +802,8 @@ module dec_top
     // may pulse frame_start before it loads the header.)
     always_ff @(posedge clk) if (!rst && tile_start && hdr_y.bit_depth != 4'd8 && hdr_y.bit_depth != 4'd10)
         $fatal(1, "dec_top: a frame of %0d bits: 8 and 10 only (K60-247)", hdr_y.bit_depth);
+    always_ff @(posedge clk) if (!rst && tile_start && FRAME_WIN > 0 && ((hdr_y.sb128 && SB128 == 0) || (!hdr_y.mono && !(hdr_y.ssx && hdr_y.ssy))))
+        $fatal(1, "dec_top: a format the window build has not (superblocks of 128: %b, mono %b, subsampling %b%b)", hdr_y.sb128, hdr_y.mono, hdr_y.ssx, hdr_y.ssy);
 `endif
     logic row_rel;
     assign row_final = RING ? fb2_strip : row_rel;

@@ -7,8 +7,9 @@
 //            the line's address, its beats and whether it is the row's last
 //   reader   a pair of 4-sample groups a clock; the next line's first in the clock after this line's last
 //   packer   pairs into beats: 64 8-bit samples, 32 16-bit ones, or 51 packed 10-bit ones (docs/packed-ref.md section 4)
-//   sender   bursts of up to 64 beats that do not cross 4 KB, OUTN of them unanswered at most, AW and W independent. A burst's
-//            address leaves when GROUP of its beats (or all) are in the beat buffer
+//   sender   bursts of up to 64 beats that do not cross 4 KB, OUTN of them unanswered at most. A burst's address goes on offer when
+//            GROUP of its beats (or all) are in the beat buffer, and its beats follow on W whether the address has been taken or not: a slave may
+//            wait for the data before it takes the address (until 2026-12-31 the beats waited for it, and such a slave stood still for good)
 //
 // STRIP = 0, a build with a memory for the whole picture: a token (row_final) is a superblock row, all its lines.
 //
@@ -395,7 +396,7 @@ module pic_flush
     sline_t         sl;                                      // the line whose addresses go out: addr and beats count along
     logic [6:0]     s_len, s_need;                           // the next burst: up to its 4 KB page's end
     logic [7:0]     owed;                                    // beats of the bursts asked for that are still in the buffer or behind it
-    logic [6:0]     nq [4];                                  // lengths (less one) of the bursts taken on AW, their beats still to be sent
+    logic [6:0]     nq [4];                                  // lengths (less one) of the bursts put on AW, taken or not, their beats still to be sent
     logic [2:0]     nq_w, nq_r;
     logic           w_act, w_go, w_next;
     logic [6:0]     w_left;                                  // beats after this one
@@ -410,7 +411,7 @@ module pic_flush
     assign s_need = (32'(s_len) < GROUP) ? s_len : 7'(GROUP);
     assign aw_hs = awvalid && awready;
     assign aw_go = s_act && !stop && sl.beats != '0 && (!awvalid || awready) && (32'(bq_n) >= 32'(owed) + 32'(s_need))
-                   && (32'(b_out) + 32'(awvalid) < OUTN) && (32'({nq_w - nq_r}) + 32'(awvalid) < 4);
+                   && (32'(b_out) + 32'(awvalid) < OUTN) && (32'({nq_w - nq_r}) < 4);
     assign tok_in = s_act && !stop && sl.beats == '0 && !awvalid && b_out == '0;
     assign aq_pop = (aq_w != aq_r) && !stop && (!s_act || tok_in || (aw_go && sl.beats == 16'(s_len)));
     assign w_go   = w_act && (!wvalid || wready) && (stop || bq_n != '0);
@@ -440,11 +441,12 @@ module pic_flush
                 awvalid <= 1'b1; awaddr <= sl.addr; awlen <= 8'(s_len - 7'd1); aw_last <= sl.last && sl.beats == 16'(s_len); aw_dn <= sl.dn;
                 sl.addr <= sl.addr + {27'd0, s_len, 6'd0}; sl.beats <= sl.beats - 16'(s_len);
                 if (sl.beats == 16'(s_len)) s_act <= 1'b0;
+                nq[nq_w[1:0]] <= s_len - 7'd1; nq_w <= nq_w + 3'd1;
             end
             if (tok_in) s_act <= 1'b0;
             if (aq_pop) begin sl <= aq[aq_r[1:0]]; aq_r <= aq_r + 3'd1; s_act <= 1'b1; end
             owed <= owed + (aw_go ? 8'(s_len) : 8'd0) - 8'(b_pop);
-            if (aw_hs) begin nq[nq_w[1:0]] <= 7'(awlen); nq_w <= nq_w + 3'd1; b_last[b_w[OUTA-1:0]] <= aw_last; b_dn[b_w[OUTA-1:0]] <= aw_dn; b_w <= b_w + 1'b1; end
+            if (aw_hs) begin b_last[b_w[OUTA-1:0]] <= aw_last; b_dn[b_w[OUTA-1:0]] <= aw_dn; b_w <= b_w + 1'b1; end
             // ---- beats
             if (wvalid && wready) begin wvalid <= 1'b0; beats <= beats + 32'd1; end
             if (w_go) begin

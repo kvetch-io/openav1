@@ -83,6 +83,7 @@ module tile_engines
     input  logic [MIW-5:0]    sp_wwc,
     input  logic [47:0]       sp_wdata,
     // tile row control
+    input  logic              ld_start,       // a frame's load starts: the band limit goes back to band 0
     input  logic              tile_start,
     output logic              tile_busy,
     output logic              tile_done,      // one pulse: every engine finished and every queue drained
@@ -210,7 +211,7 @@ module tile_engines
         end
     end
     always_ff @(posedge clk) begin
-        if (rst) mf_low <= '0;
+        if (rst || ld_start) mf_low <= '0;       // (between two frames it stands at the last band: until 2026-12-31 a load without a soft reset before it ran over the bands the first tiles need)
         else if (mf_any) mf_low <= mf_low_c;
     end
     assign band_lim = mf_low + (MIW-3)'(4);

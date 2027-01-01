@@ -23,7 +23,9 @@ from axil import AxiLite
 STEP = int(os.environ.get("QUIT_STEP", "1"))
 JOBS = os.environ.get("QUIT_JOBS", "row,row_pk,side,save").split(",")
 IDLE = 12                                                    # clocks from the last answer to idle
-SPEEDS = dict(fast=(1.0, 1.0, 1, 3), slow_w=(0.7, 0.12, 1, 20), slow_b=(0.9, 0.8, 30, 90))   # P(awready), P(wready), clocks to the answer
+SPEEDS = dict(fast=(1.0, 1.0, 1, 3), slow_w=(0.7, 0.12, 1, 20), slow_b=(0.9, 0.8, 30, 90),   # P(awready), P(wready), clocks to the answer
+              wait=(0.8, 0.6, 1, 9), first=(0.9, 0.7, 2, 20))         # an address is taken only once its data is offered / once its burst's last beat is taken (AXI allows both)
+SPEEDS = {k: v for k, v in SPEEDS.items() if k in os.environ.get("QUIT_SPEEDS", ",".join(SPEEDS)).split(",")}
 
 
 class Port:
@@ -31,19 +33,19 @@ class Port:
     def __init__(self, dut, prefix, nb):
         self.s = lambda n: getattr(dut, prefix + n)
         self.dut, self.nb, self.pre = dut, nb, prefix
-        self.speed = SPEEDS["fast"]
+        self.speed = next(iter(SPEEDS.values()))
         self.rng = random.Random(1)
-        self.n = 0
+        self.n = self.ahead = 0
         self.clear()
         self.err = []
         self.on = False
 
     def clear(self):
         self.aws, self.wr, self.beat, self.answers, self.held_aw, self.held_w, self.last_b = [], [], 0, [], None, None, 0
-        self.n_aw = 0; self.data = {}
+        self.n_aw = 0; self.data = {}; self.ws = []           # ws: beats taken, not yet matched with their address
 
     def owed(self):
-        return len(self.aws) + len(self.answers)
+        return len(self.aws) + len(self.answers) + bool(self.ws)
 
     async def run(self):
         s = self.s
@@ -52,8 +54,14 @@ class Port:
             await Timer(1, "ns")
             self.n += 1
             pa, pw, b0, b1 = self.speed
-            s("awready").value = self.rng.random() < pa
-            s("wready").value = self.rng.random() < pw
+            ar, wr = self.rng.random() < pa, self.rng.random() < pw
+            if self.speed is SPEEDS.get("wait"):
+                ar = ar and (self.held_w is not None or bool(self.ws))
+            if self.speed is SPEEDS.get("first"):
+                whole = any(x[3] for x in self.ws)
+                ar, wr = ar and whole, wr and not whole
+            s("awready").value = ar
+            s("wready").value = wr
             b = bool(self.answers) and self.answers[0] <= self.n
             s("bvalid").value = b
             await Timer(1500, "ps")                          # behind the 2 ns at which a reset is set: what the RTL sees at the next edge
@@ -72,17 +80,19 @@ class Port:
                 self.err.append("a beat changed before it was taken")
             self.held_w = w if w and not v("wready") else None
             if w and v("wready"):
-                if not self.aws:
-                    self.err.append("a beat without an address")
-                else:
-                    a, n = self.aws[0]
-                    if w[2] != (self.beat == n):
-                        self.err.append(f"wlast {w[2]} on beat {self.beat} of {n + 1}")
-                    self.wr.append((self.n, a + self.nb * self.beat, w[1])); self.data[a + self.nb * self.beat] = w[0]
-                    self.beat += 1
-                    if self.beat == n + 1:
-                        self.aws.pop(0); self.beat = 0
-                        self.answers.append(max([self.n + self.rng.randint(b0, b1)] + self.answers[-1:]))
+                if sum(x[3] for x in self.ws) >= len(self.aws) + (self.held_aw is not None):
+                    self.err.append("a beat of a burst whose address is not even on offer")
+                self.ws.append((self.n, *w)); self.ahead += not self.aws
+            while self.aws and self.ws:
+                t, data, strb, last = self.ws.pop(0)
+                a, n = self.aws[0]
+                if last != (self.beat == n):
+                    self.err.append(f"wlast {last} on beat {self.beat} of {n + 1}")
+                self.wr.append((t, a + self.nb * self.beat, strb)); self.data[a + self.nb * self.beat] = data
+                self.beat += 1
+                if self.beat == n + 1:
+                    self.aws.pop(0); self.beat = 0
+                    self.answers.append(max([self.n + self.rng.randint(b0, b1)] + self.answers[-1:]))
             if b:
                 if not v("bready"):
                     self.err.append("an answer not taken")
@@ -212,7 +222,7 @@ async def quit_anywhere(dut):
         for cd in cds:
             (cd.mem4 if r < 1024 else cd.mem2 if r < 1536 else cd.mem16)[copies * (r & (1023 if r < 1024 else 511))].value = cnt << n_e | v
         store.append(cnt << 240 | v)
-    total, seen, END = 0, {}, dict(side=8, save=13)
+    total, seen, END = 0, {}, dict(side=7, save=11)           # dec_host's fsstate_t: FS_DONE, SV_DONE
     for job in JOBS:
         pk = job == "row_pk" and int(dut.PK10.value) != 0
         if job == "row_pk" and not pk:
@@ -225,10 +235,10 @@ async def quit_anywhere(dut):
         for speed in SPEEDS:
             port.speed = SPEEDS[speed]; port.rng = random.Random(7)
             length = await whole(job, 0, pk, port, f"{job} {speed}: alone")
-            ks = range(0, length + 3) if job != "save" else [*range(180), *(range(length - 60, length + 3) if speed == "fast" else ())]   # the save: 1,501 rows of the same
+            ks = range(0, length + 3) if job != "save" else [*range(180), *(range(length - 60, length + 3) if speed == next(iter(SPEEDS)) else ())]   # the save: 1,501 rows of the same
             b = 0
             ks = list(ks)
-            for k in sorted({*ks[list(SPEEDS).index(speed)::STEP], *ks[-12:], *([length - 60] if job in END and speed == "fast" else ())}):   # the last states, one clock each, always
+            for k in sorted({*ks[list(SPEEDS).index(speed)::STEP], *ks[-12:], *([length - 60] if job in END and speed == next(iter(SPEEDS)) else ())}):   # the last states, one clock each, always
                 what = f"{job}, {speed} memory, reset after {k} clocks"
                 port.clear(); port.rng = random.Random(1000 + k); d0 = dict(done)
                 await begin(job, b)
@@ -280,12 +290,13 @@ async def quit_anywhere(dut):
     # caught at work and idle with something else going on, and the answers alone
     parts = {s for j, s, *_ in seen if j == "row"}
     assert "row" not in JOBS or (16 in parts and all({bool(s >> i & 1) for s in parts if s} == {False, True} for i in range(5))), f"row: parts seen at a reset {sorted(parts)}"
-    need = dict(side=set(range(9)), save={0} | set(range(9, 14)))
+    need = dict(side=set(range(8)), save={0} | set(range(8, 12)))
     for j, want in need.items():
         if j not in JOBS:
             continue
         assert want <= set(states[j]), f"{j}: no reset in states {want - set(states[j])}"
-    dut._log.info(f"OK: {{dec_host_quit: {total} resets in {len(seen)} situations}}")
+    assert pic.ahead * ("row" in JOBS) + side.ahead * ("save" in JOBS) > 0 or not {"wait", "first"} & set(SPEEDS), "no beat was taken before its address"
+    dut._log.info(f"OK: {{dec_host_quit: {total} resets in {len(seen)} situations, beats before their address: {pic.ahead} of pictures, {side.ahead} of the state}}")
 
 
 @cocotb.test()
@@ -339,6 +350,7 @@ async def load_after_load(dut):
                 if g == 3:                                   # the row's last group: cdf_gather has it now
                     rows[i] = HR.M.row_of_groups(i, [v for _, v in sorted(parts.pop(i).items())])
     cocotb.start_soon(loader())
+    await write_depth(ax)                                    # the header before the load: without a good one the load is refused
     for a, v in ((HR.R_LD_CFG, 2), (HR.R_LD_CDF_HI, 0)):
         await ax.write(a, v)
     over = 0
@@ -372,7 +384,7 @@ async def load_after_load(dut):
 
 async def write_depth(ax):
     """a frame header that says 8 bits a sample, 8x8 samples and nothing else: a START with a depth or a size the decoder does not take is refused (ERR bit 2)"""
-    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {**{n: 0 for n, _ in HR.HDR_FIELDS}, "bit_depth": 8, **HR.size_vals(8, 8)}), HR.HDR_WORDS)
+    await TH.write_wide(ax, HR.R_HDR, TT.pack(HR.HDR_FIELDS, {**{n: 0 for n, _ in HR.HDR_FIELDS}, "bit_depth": 8, "ssx": 1, "ssy": 1, **HR.size_vals(8, 8)}), HR.HDR_WORDS)
 
 
 @cocotb.test()
