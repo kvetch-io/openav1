@@ -4,6 +4,7 @@
 set P /p; source /w/wires.tcl; set t0 [clock seconds]
 read_lef /w/tech.lef; read_lef /w/cells.lef; read_lef /w/trial.lef
 read_liberty /n/lib/NangateOpenCellLibrary_typical.lib
+if {[file exists /w/trial.lib]} { read_liberty /w/trial.lib }
 read_verilog /w/wires.v; link_design wires
 set_thread_count $::env(WT_THREADS)
 create_clock -name clk -period 3.03 [get_ports clk]
@@ -47,6 +48,7 @@ write_db /w/drt.odb
 define_process_corner -ext_model_index 0 X
 extract_parasitics -ext_model_file $P/rcx_patterns.rules
 write_spef /w/wires.spef; read_spef /w/wires.spef
+if {[file exists /w/measure.tcl]} { source /w/measure.tcl; exit }          ;# another trial's own figures (tools/chip_trunk.py)
 report_check_types -max_slew -max_capacitance -max_fanout -violators > /w/limits.txt
 report_wire_length -net * -detailed_route -file /w/wire.csv
 proc at {pin} { set m 0; foreach k {arrival_max_rise arrival_max_fall} { catch { set v [get_property $pin $k]; if {$v > $m} { set m $v } } }; return $m }
