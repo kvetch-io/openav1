@@ -348,6 +348,27 @@ At the pins, against an assumed neighbour with the extracted clock arrival (0.75
 - KLayout finds 9 marks (8 of spacing in metal3, 1 in metal1). They were not mended: the layout is replaced by one with the copies and with the allowance on.
 - At the inputs: `tx_sz` and `res_buf` 0.45 ns after the clock, the others 1.0; the test's own pins are left out, they stand still in operation.
 
+**With both tests, the copies of `col` and the allowance on** (2027-01-01, density 0.52, RTL of 2c418f6e, the same outline; routing 5.5 hours on 4 threads). **This outline and density are decided for `itx2d`.** Extracted wires, 3.03 ns:
+
+| | without the allowance | with it |
+|---|---:|---:|
+| setup inside the block, ns | +0.413 | **+0.123** |
+| hold inside, ns | +0.066 | **+0.015** |
+| late / early ends inside | 0 / 0 | 0 / 0 |
+
+- None of the 16,615 hops of the chains is early, the worst has 0.020 ns. Cells 451,241 um2, 1.9 % more than the layout before. 0 violations in the detailed router; KLayout finds 14 marks (12 of spacing in metal3, 2 in metal1), not mended. The logic is proven the same.
+- All 507 clock gates in the finished netlist are opened by `scan_en`.
+- **At the pins** it was built for assumed times (1.0 ns, a few pins 0.45). With the times of 8cb7382d's decoder, the allowance and the neighbours' clock at this block's mean arrival (0.940 ns):
+
+  | | setup ns | late ends | hold ns | early ends |
+  |---|---:|---:|---:|---:|
+  | inputs | -0.048 | 2, from `res_row` | -0.108 | 107 |
+  | outputs | +0.118 | 0 | -0.085 | 109 |
+  | straight through | +0.561 | 0 | +0.022 | 0 |
+
+  The next layout is made with these times from the placement on and with hold buffers at the pins. Whether that closes the 2 and the 216 is not shown yet.
+- The self-test's 448 registers hang on one clock gate, which spreads the clock by 0.68 ns. It is met here. The layout splits such a gate by place; the generator does not.
+
 ## Leaving registers out of the chain
 
 A flip-flop left out saves 1.596 um2 (2 NAND2). It is then only reached through the logic, with more than one clock between shifting in and out. `msac` before layout, 115,008 faults:
