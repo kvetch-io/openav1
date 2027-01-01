@@ -302,11 +302,11 @@ module pal_syntax
         pm_xc = (7'(pm_x) >= tw_p[pm_slot][pm_plane]) ? 6'(tw_p[pm_slot][pm_plane] - 7'd1) : pm_x;
         pm_yc = (7'(pm_y) >= th_p[pm_slot][pm_plane]) ? 6'(th_p[pm_slot][pm_plane] - 7'd1) : pm_y;
     end
+    always_ff @(posedge clk) pm_idx <= cmap[{pm_slot, pm_plane, pm_yc, pm_xc}]
 `ifndef SYNTHESIS
-    always_ff @(posedge clk) pm_idx <= px_pkg::sram_clash(cm_we && {mslot, pl, cm_addr} == {pm_slot, pm_plane, pm_yc, pm_xc}) ? ~cmap[{pm_slot, pm_plane, pm_yc, pm_xc}] : cmap[{pm_slot, pm_plane, pm_yc, pm_xc}];
-`else
-    always_ff @(posedge clk) pm_idx <= cmap[{pm_slot, pm_plane, pm_yc, pm_xc}];
+        ^ {3{px_pkg::sram_clash(cm_we && {mslot, pl, cm_addr} == {pm_slot, pm_plane, pm_yc, pm_xc})}}     // inverted when it is written in this clock (K60-311)
 `endif
+    ;
     // colour-map write: the first colour (index 0) from the literal states, then one pixel per diagonal step
     always_comb begin
         logic [3:0] v;
