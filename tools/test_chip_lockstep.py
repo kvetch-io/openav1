@@ -26,4 +26,4 @@ with tempfile.TemporaryDirectory() as d:
     open(names, "w").write("m\tdec_host.u.a\toutput\t1\nm\tdec_host.u.b\toutput\t1\n"); open(d + "/ports_left.txt", "w").write("0 ports\n")
     for text, want in (("same\t0\t2000\nend\t1\t2000\n", True), ("1\t7\t1\t-1\t0\nsame\t0\t2000\nend\t1\t2000\n", False), ("1\t7\t1\t9\t1\n", False), ("", None), ("end\t0\t0\n", None)):
         open(raw, "w").write(text); lines, got = cl.port_report(d, raw, "out.tsv"); assert got is want, (text, got, lines); n += 1
-print(f"test_chip_lockstep: OK, {n} cases")
+print(f"OK: {{lockstep_verdicts: {n} cases}}")
