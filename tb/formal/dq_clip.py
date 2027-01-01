@@ -2,8 +2,9 @@
 """dq_clip.py <build dir>: px_pkg::dq_clip, a dequantised coefficient clipped for the transform, is the absolute value shifted, negated back and compared with both limits (K60-317).
 For every product of 38 bits, the four shifts (the decoder uses 0 to 2) and both bit depths, in one step of SAT: nothing has a state.
 Controls that must fail: no step towards 0, the step without the lowest bit, the lower limit of 8 bits for 10, a product whose lower 24 bits are 0."""
-import subprocess, sys
+import shutil, subprocess, sys
 from pathlib import Path
+Y = Path(shutil.which("sby")).resolve().parent / "yosys"     # the tool suite's, which has the slang plugin: the system's, first in the nightly's path, has none
 R = Path(__file__).resolve().parents[2]; B = Path(sys.argv[1]).resolve(); B.mkdir(parents=True, exist_ok=True)
 ok = True
 (B / "pair.sv").write_text("""module dq_clip_was import px_pkg::*; (input logic signed [37:0] x, input logic [1:0] sh, input logic ten, output logic [RESW-1:0] o);
@@ -29,7 +30,7 @@ def prove(name, a=None, b=None):
     (B / f"{name}.sv").write_text(s)
     (B / f"{name}.ys").write_text(f"plugin -i slang\nread_slang --single-unit -D SYNTHESIS {name}.sv pair.sv --top dq_clip_was --top dq_clip_is\nproc\nopt\n"
                                   "miter -equiv -flatten -make_assert dq_clip_was dq_clip_is m\nhierarchy -top m\nsat -prove-asserts -verify m\n")
-    p = subprocess.run(["yosys", f"{name}.ys"], cwd=B, capture_output=True, text=True); out = p.stdout + p.stderr; (B / f"{name}.log").write_text(out)
+    p = subprocess.run([str(Y), f"{name}.ys"], cwd=B, capture_output=True, text=True); out = p.stdout + p.stderr; (B / f"{name}.log").write_text(out)
     return "PROVED" if p.returncode == 0 and "no model found: SUCCESS!" in out else "FAILS" if "model found: FAIL!" in out else f"NO VERDICT rc={p.returncode}"
 def check(what, got, want):
     global ok; ok &= got == want; print(f"{'ok  ' if got == want else 'FAIL'} {what}: {got}", flush=True)
