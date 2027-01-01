@@ -27,11 +27,11 @@ set DONT_USE {TAPCELL_X1 FILLCELL_X1 AOI211_X1 OAI211_X1}
 
 proc constrain {} {
     global p L
-    create_clock -name clk -period $p [get_ports clk]
+    create_clock -name clk -period $p [concat [get_ports clk] [get_ports -quiet clk_t*]]        ;# clk_t*: more taps of the same clock (taps.tcl)
     # the neighbours' registers: a clock without a source, as late as this block's own tree is on average (latency, after the tree)
     create_clock -name io -period $p
     set_clock_transition 0.05 [get_clocks clk]
-    set ins [list]; foreach q [all_inputs] { if {[get_full_name $q] ne "clk"} { lappend ins $q } }
+    set ins [list]; foreach q [all_inputs] { if {![regexp {^clk(_t\d+)?$} [get_full_name $q]]} { lappend ins $q } }
     set_input_delay -max $L(in_max) -clock io $ins; set_input_delay -min $L(in_min) -clock io $ins
     set_output_delay -max $L(out_max) -clock io [all_outputs]; set_output_delay -min $L(out_min) -clock io [all_outputs]
     # outputs whose readers are known: what the shortest way behind the pin adds, less the reader's hold time (from the decoder's netlist); and outputs nobody reads
@@ -446,9 +446,16 @@ if {$stage eq "plan"} {
     begin final; read_spef $out/$::env(LAY_TOP).spef; neighbours latency_routed.txt; derates 1
     proc given {which q} { global L; set v $L($which); if {[info exists L(${which}_of)]} { foreach {m x} $L(${which}_of) { if {[string match [string map {\[ \\[ \] \\]} $m] $q] || [string match [string map {[*] *} $m] $q]} { set v $x } } }; return $v }
     set f [open $out/pins_slack.tsv w]; puts $f "dir\tport\tgiven for setup\tgiven for hold\tsetup slack\thold slack"
-    foreach {d list} [list in [all_inputs] out [all_outputs]] { foreach q $list { set n [get_full_name $q]; if {$n eq "clk"} { continue }
+    foreach {d list} [list in [all_inputs] out [all_outputs]] { foreach q $list { set n [get_full_name $q]; if {[regexp {^clk(_t\d+)?$} $n]} { continue }
         puts $f "$d\t$n\t[given ${d}_max $n]\t[given ${d}_min $n]\t[get_property $q slack_max]\t[get_property $q slack_min]" } }
     close $f
+} elseif {$stage eq "clock"} {       ;# after clock_wires.tcl: the block timed with the clock's extracted wires and the signals' estimated ones, and when the clock arrives
+    begin cts; estimate_parasitics -placement; read_spef $out/clock.spef; neighbours latency_clock.txt; slacks clock
+    foreach on {0 1} { derates $on; set lo {}; set hi {}; set f [open $out/arrivals_$on.tsv w]
+      foreach q [all_registers -clock_pins] { sta::redirect_string_begin; report_arrival $q; set t [sta::redirect_string_end]
+        if {[regexp {\(clk \^\) r ([-0-9.]+):([-0-9.]+)} $t -> a b]} { lappend lo $a; lappend hi $b; puts $f "[get_full_name $q]\t$a\t$b" } }
+      close $f; set m {{l} {format %.3f [expr {[tcl::mathop::+ {*}$l] / [llength $l]}]}}; set a [lsort -real $lo]; set b [lsort -real $hi]; set k [llength $a]
+      puts "LAY arrivals, derates $on: $k pins; early mean [apply $m $a] first [lindex $a 0] 5 % [lindex $a [expr {$k / 20}]]; late mean [apply $m $b] 95 % [lindex $b [expr {$k * 19 / 20}]] last [lindex $b end]" }
 } elseif {$stage eq "late"} {        ;# every end that comes too late after the first global route, its path in full: tools/chip_lay_late.py sorts them
     begin grt0; layers
     estimate_parasitics -global_routing
