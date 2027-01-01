@@ -83,16 +83,9 @@ def apart(i):
     i %= SHARE; return (-6.0 if i % 2 else 6.0), (i // 2 - 1.5) * 5.6
 
 
-def plan(floor, state, cut, sel, out):
-    os.makedirs(out, exist_ok=True)
-    f = chip_floor.Floor(floor, state); nets, name = {}, {}
-    for i, (sig, a, pin, reg, to) in enumerate(rows(os.path.join(cut, 'nets.tsv'))):
-        a = f.of.get(a, a); t = sorted({f.of.get(u, u) for u in to.split(',')} - {a})
-        t = [x for x in t if x == 'die' or x in f.parts]
-        if t and (a == 'die' or a in f.parts):
-            nets[f'n{i}'] = [a] + t; name[f'n{i}'] = sig
-    box, die, at, pins = chip_floor_trial.pins_of(f, nets, name, cut)
-    edge = f.par['edge_um']; opens = [l.split()[1] for l in open(sel) if l.startswith('open')]; tiles = {}
+def places(f, box, die, opens):
+    """the blocks nothing can stand in, the tiles of the fields of memories, and where a repeater can stand"""
+    edge = f.par['edge_um']; tiles = {}
     for q in opens:
         x, y, w, h = box[q]; nx, ny = int(w // (TILE + GAP)), int(h // (TILE + GAP))
         tiles[q] = [(x + (i + .5) * w / nx - TILE / 2, y + (j + .5) * h / ny - TILE / 2) for i in range(nx) for j in range(ny)]
@@ -110,6 +103,35 @@ def plan(floor, state, cut, sel, out):
     legal = sorted({(round(x, 1), round(y, 1)) for x, y in legal if edge < x < die - edge - 10 and edge < y < die - edge - 10})
     strips = [box[q] for q, p in f.parts.items() if p.between]         # a strip is full of the top's registers: no repeaters in it
     legal = [p for p in legal if not any(x - 7 < p[0] < x + w + 7 and y - 10 < p[1] < y + h + 10 for x, y, w, h in strips)]
+    return solid, tiles, legal
+
+
+def lef(f, solid, path, pins={}):
+    with open(path, 'w') as o:
+        o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
+        for q, (x, y, w, h) in solid.items():
+            o.write(f'MACRO b_{q}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n  SIZE {w:.3f} BY {h:.3f} ;\n  SYMMETRY X Y ;\n' + pins.get(q, '') + '  OBS\n')
+            for m in range(1, 5):
+                o.write(f'    LAYER metal{m} ;\n      RECT 0.5 0.5 {w - .5:.3f} {h - .5:.3f} ;\n')
+            if q not in f.parts:                              # a memory: its own wires end at metal4
+                o.write(f'  END\nEND b_{q}\n'); continue
+            k = math.sqrt(1 - f.par['m56_over_macros'] * f.parts[q].macro_um2 / f.parts[q].area)
+            for m in (5, 6):
+                o.write(f'    LAYER metal{m} ;\n      RECT {max(.5, w * (1 - k) / 2):.3f} {max(.5, h * (1 - k) / 2):.3f} {min(w - .5, w * (1 + k) / 2):.3f} {min(h - .5, h * (1 + k) / 2):.3f} ;\n')
+            o.write(f'  END\nEND b_{q}\n')
+        o.write('END LIBRARY\n')
+
+
+def plan(floor, state, cut, sel, out):
+    os.makedirs(out, exist_ok=True)
+    f = chip_floor.Floor(floor, state); nets, name = {}, {}
+    for i, (sig, a, pin, reg, to) in enumerate(rows(os.path.join(cut, 'nets.tsv'))):
+        a = f.of.get(a, a); t = sorted({f.of.get(u, u) for u in to.split(',')} - {a})
+        t = [x for x in t if x == 'die' or x in f.parts]
+        if t and (a == 'die' or a in f.parts):
+            nets[f'n{i}'] = [a] + t; name[f'n{i}'] = sig
+    box, die, at, pins = chip_floor_trial.pins_of(f, nets, name, cut)
+    edge = f.par['edge_um']; opens = [l.split()[1] for l in open(sel) if l.startswith('open')]; solid, tiles, legal = places(f, box, die, opens)
     st = stages(os.path.expanduser('~/chiplib/orfs/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib'))
     print('stage um -> ns: ' + ', '.join(f'{k * 25}: {st[k][0]:.3f} {st[k][1]}' for k in (4, 16, 20, 40, 80, 120, 160) if k in st) + f'; longest {max(st) * 25} um')
     put, v, wires, tab = [], [], [], []
@@ -156,19 +178,7 @@ def plan(floor, state, cut, sel, out):
             v.append(f'  DFF_X1 {k}__to (.CK(clk), .D({k}_{len(pts) - 1}), .Q(), .QN());'); put.append((f'{k}__to', *q))
             tab.append((cr, k, name[n], f'{um:.0f}', str(len(rep)), f'{ns:.3f}'))
     print(f'wire ends moved along their edge for room: up to {moved[0]:.0f} um')
-    with open(os.path.join(out, 'trial.lef'), 'w') as o:
-        o.write('VERSION 5.7 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n')
-        for q, (x, y, w, h) in solid.items():
-            o.write(f'MACRO b_{q}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n  SIZE {w:.3f} BY {h:.3f} ;\n  SYMMETRY X Y ;\n  OBS\n')
-            for m in range(1, 5):
-                o.write(f'    LAYER metal{m} ;\n      RECT 0.5 0.5 {w - .5:.3f} {h - .5:.3f} ;\n')
-            if q not in f.parts:                              # a memory: its own wires end at metal4
-                o.write(f'  END\nEND b_{q}\n'); continue
-            k = math.sqrt(1 - f.par['m56_over_macros'] * f.parts[q].macro_um2 / f.parts[q].area)
-            for m in (5, 6):
-                o.write(f'    LAYER metal{m} ;\n      RECT {max(.5, w * (1 - k) / 2):.3f} {max(.5, h * (1 - k) / 2):.3f} {min(w - .5, w * (1 + k) / 2):.3f} {min(h - .5, h * (1 + k) / 2):.3f} ;\n')
-            o.write(f'  END\nEND b_{q}\n')
-        o.write('END LIBRARY\n')
+    lef(f, solid, os.path.join(out, 'trial.lef'))
     blocks = list(solid)
     with open(os.path.join(out, 'wires.v'), 'w') as o:
         o.write('module wires (clk);\n  input clk;\n' + ''.join(f'  wire {w};\n' for w in wires) + ''.join(f'  b_{q} {q} ();\n' for q in blocks) + '\n'.join(v) + '\nendmodule\n')

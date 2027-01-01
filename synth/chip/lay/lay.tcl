@@ -5,7 +5,7 @@
 set out $::env(LAY_OUT); set stage $::env(LAY_STAGE); set P /p
 # the block's settings and what they are when it says nothing. cap_margin: % the repair keeps free of a cell's largest load, because an estimate by length misses a single net
 # (itx2d: 1,516 outputs over their limit after extraction, half of them by 9 % or less; the estimate with the measured capacitances shows 918 of them)
-array set L {gates_last 0 even 0 density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 out_min_of {} in_max_of {} out_max_of {} unread {} drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pins_clear 1 pin_span * pitch 40 tie {} derate 1}
+array set L {gates_last 0 even 0 pin_hold 0 density 0.60 core {2.85 2.8} margin_setup 0.10 margin_hold 0.03 in_max 1.0 in_min 0.10 out_max 1.0 out_min 0.0 halo 2.8 over_macros 1 out_min_of {} in_max_of {} out_max_of {} unread {} drop_buffers 0 pins_from {} rc_measured 1 cap_margin 20 grt_iter 50 clock_space {} drt_from grt keep23 0.30 keep456 0.20 gpl {-routability_driven -timing_driven} pad 0 pins top pins_clear 1 pin_span * pitch 40 tie {} derate 1}
 proc place_macros {} {}
 # memories in columns at the edges, their pins turned to the logic between: the largest first, each onto the lower of the columns. where: left, right
 proc columns {where} {
@@ -44,10 +44,10 @@ proc constrain {} {
     set_max_fanout 32 [current_design]
     # scan pins (tools/chip_scan.py): scan_en moves only while the clock stands, the chain's ends belong to the tester. So do the self-test's four (tools/chip_mbist.py): they stand still for the whole test. From flip-flop to flip-flop the chain is timed like any path
     foreach q [all_inputs] {
-        if {[regexp {^(scan|mt)_} [get_full_name $q]]} { set_false_path -from $q }
+        if {[regexp {^((scan|mt)_|test_mode$)} [get_full_name $q]]} { set_false_path -from $q }
     }
     foreach q [all_outputs] {
-        if {[regexp {^(scan|mt)_} [get_full_name $q]]} { set_false_path -to $q }
+        if {[regexp {^((scan|mt)_|test_mode$)} [get_full_name $q]]} { set_false_path -to $q }
     }
 }
 # derates for variation on the chip; derate 0 is for the comparison. The neighbours' clock (io) is a number without a tree: nothing is taken off it
@@ -64,6 +64,20 @@ proc rc {} { set_cmd_units -time ns -capacitance fF -resistance kOhm -distance u
     foreach {l r c} {metal2 3.57167e-3 0.103 metal3 3.57147e-3 0.129 metal4 1.50001e-3 0.150 metal5 1.5e-3 0.128 metal6 1.5e-3 0.123} { if {$::L(rc_measured)} { set_layer_rc -layer $l -resistance $r -capacitance $c } }     ;# the platform's resistances: right to 1.3 % on the same block; left out they become 0
     set_wire_rc -signal -layer metal3; set_wire_rc -clock -layer metal5         ;# again: it copies the layer's values as they are when it is called
     set_dont_use $::DONT_USE }
+# the hold rule of the crossings (docs/chip-floorplan.md): what comes in too early is delayed at the block's pin, in front of everything it drives, and not at the register it ends at, where a late signal
+# often ends too. Before the repair, which would choose the place itself. Only where setup at the pin has the time
+proc pin_buffers {} {
+    global L; set block [ord::get_db_block]; set k 0; set ports 0; set no {}
+    foreach q [all_inputs] { set n [get_full_name $q]; if {[regexp {^(clk(_t\d+)?|rst|test_mode|scan_.*|mt_.*)$} $n]} { continue }
+        set h [get_property $q slack_min]; set u [get_property $q slack_max]; if {abs($h) > 1e6 || $h >= $L(margin_hold)} { continue }
+        set m [expr {int(ceil(($L(margin_hold) - $h) / 0.027))}]; set b [$block findBTerm $n]; set net [$b getNet]; set to [$net getITerms]; if {![llength $to]} { continue }
+        if {abs($u) < 1e6 && $u - 0.037 * $m < 0} { lappend no $n; continue }
+        set w [$b getBBox]; incr ports
+        for {set i 1} {$i <= $m} {incr i} { incr k; set d [odb::dbInst_create $block [[ord::get_db] findMaster BUF_X1] pinhold_$k]; $d setLocation [$w xMin] [$w yMin]; $d setPlacementStatus PLACED
+            set new [odb::dbNet_create $block pinhold_net_$k]; [$d findITerm A] connect $net; [$d findITerm Z] connect $new; set net $new }
+        foreach t $to { $t disconnect; $t connect $net } }
+    puts "LAY hold at the pins: $k buffers behind $ports inputs; [llength $no] inputs are early and have no time for it: [lrange $no 0 7]"
+}
 proc begin {from} {
     global out p
     foreach l $::env(LAY_LIBS) { read_liberty $l }
@@ -257,6 +271,7 @@ if {$stage eq "plan"} {
     settle; estimate_parasitics -placement
     neighbours latency.txt
     slacks tree0
+    if {$L(pin_hold)} { pin_buffers; settle; estimate_parasitics -placement; slacks pins }
     repair_timing -setup -setup_margin $L(margin_setup) -verbose
     repair_timing -hold -hold_margin $L(margin_hold) -verbose
     settle; estimate_parasitics -placement; slacks tree
