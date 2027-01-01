@@ -76,7 +76,11 @@ module sr_stream
     end
 
     // ---------------------------------------------------------------- arrival: six rotating column buffers
+    // the line numbers: a line has the same one in every column (in_tag), so a band's first column alone writes them. Until BUG-115 every column
+    // wrote them again, often in the very clock in which the line was read: the same number, but a compiled memory with a read and a
+    // write port gives anything for a word that is being written (K60-311)
     logic [8:0]  tg [256];
+    logic        tg_we;
     logic        act;
     logic [CW:0] a_col;                      // input column arriving (n_seg_in: all in)
     logic [7:0]  a_ln;
@@ -87,6 +91,7 @@ module sr_stream
     logic        a_step, in_rdy_i;
     assign in_rdy_i = act && (a_col < n_seg_in) && (a_col < w_lo + (CW+1)'(6));
     assign a_step = use_sr && in_valid && in_rdy_i;
+    assign tg_we = a_step && (a_col == '0);
 
     // ---------------------------------------------------------------- an output column
     typedef enum logic [2:0] {P_IDLE, P_SET, P_WAIT, P_RUN, P_DRAIN} pst_t;
@@ -201,7 +206,7 @@ module sr_stream
     end endgenerate
     always_ff @(posedge clk) begin
         // arrival (the lines themselves go into the column buffers below)
-        if (a_step) tg[a_ln] <= in_tag;
+        if (tg_we) tg[a_ln] <= in_tag;
         // the pipeline
         if (adv) begin
             r1_v <= rd; r1_b <= r_b; r1_l <= (r_j + 9'd1 == nl); r1_t <= tg[r_j[7:0]];
@@ -310,6 +315,18 @@ module sr_stream
             for (int k = 0; k < 8; k++)
                 if (5'(pos[k] - w_x0) - 5'(s_off) > 5'(s_l) + 5'(k))
                     $fatal(1, "sr_stream: lane %0d tap %0d is %0d samples from lane 0's tap 0 (stepX %0d)", s_l, k, 5'(pos[k] - w_x0) - 5'(s_off), step_x);
+    // the line numbers stand for every column
+    always_ff @(posedge clk)
+        if (!rst && a_step && a_col != '0 && in_tag != tg[a_ln]) $fatal(1, "sr_stream: line %0d has the tag %0d in column %0d and %0d in the first", a_ln, in_tag, a_col, tg[a_ln]);
+    // no word is used that was written in the clock of its read. The buffer of the column that arrives is read with the others and may be hit: it is not
+    // one of the window's (w_lo .. w_hi, which stand still while lines are on their way)
+    logic [5:0]  hit_q;
+    always_ff @(posedge clk) begin
+        if (!rst && rd && tg_we && a_ln == r_j[7:0]) $fatal(1, "sr_stream: the tag of line %0d is read and written in one clock", a_ln);
+        if (rd) for (int b = 0; b < 6; b++) hit_q[b] <= a_step && a_slot == 3'(b) && a_ln == r_j[7:0];
+        if (!rst && adv && r1_v) for (int i = 0; i < 4; i++)
+            if (w_lo + (CW+1)'(i) <= w_hi && hit_q[ws[i]]) $fatal(1, "sr_stream: column %0d is used from a word that was written while it was read", w_lo + (CW+1)'(i));
+    end
 `endif
     // busy from a band's first line to its last output: a band may bring no line at all (the boundary lines of a band
     // without a boundary row), and then the stage is idle

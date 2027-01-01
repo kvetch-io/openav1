@@ -171,9 +171,10 @@ def sh(cmd, log=None, **kw):
         sys.exit(f"chip_power: rc {p.returncode}: {' '.join(map(str, cmd))[:300]}" + (f"\n{open(log).read()[-1500:]}" if log else ''))
 
 
-def mem_models(tsv, counters=True):
+def mem_models(tsv, counters=True, collide=False):
     """behavioural models of the memory macros (chip_mems.cc's pins): a synchronous read gives the old content, zero at the start.
     counters: a line a port for the census, how often it was accessed (they need pow_top).
+    collide: a read that meets a write at one address in one clock gives the word inverted, as far as coll_bad() says so, and is counted (tools/chip_collide.py)
     Nothing else is in a macro: chip_mems.cc builds write-through and resets around it (K60-288)"""
     s = ''
     for line in open(tsv).read().splitlines()[1:]:
@@ -184,7 +185,7 @@ def mem_models(tsv, counters=True):
         if f[0] != 'SRAM' and not os.path.exists(hexf):
             sys.exit(f"chip_power: macro {f[1]} is a {f[0]}: its content is not in {hexf} ({f[5]} words of {f[4]} bits for $readmemh)")
         width, depth, pins = int(f[4]), int(f[5]), f[11].split()
-        pl, body, wr, i, j = [], '', '', 0, 0
+        pl, body, wr, i, j, rp, wp = [], '', '', 0, 0, [], []
         for p in pins:
             m = re.fullmatch(r'(s|a|)([RW])(\d+)x(\d+)', p)
             aw, dw = int(m[3]), int(m[4]); n = dw // width      # a port n words wide: its address is a multiple of n
@@ -192,17 +193,27 @@ def mem_models(tsv, counters=True):
                 sys.exit(f"chip_power: {f[1]}: a port of {dw} bits on a memory of {width}")
             at = lambda x: f'{{{", ".join(f"m[(32({x}) & ~32{chr(39)}d{n - 1}) + {k}]" for k in reversed(range(n)))}}}'.replace("32(", "32'(")
             if m[2] == 'R' and m[1] == 's':
-                pl += [f'input R{i}_CLK, R{i}_EN', f'input [{aw-1}:0] R{i}_A', f'output logic [{dw-1}:0] R{i}_Q']
+                rp.append(n); pl += [f'input R{i}_CLK, R{i}_EN', f'input [{aw-1}:0] R{i}_A', f'output logic [{dw-1}:0] R{i}_Q']
                 body += f"    initial R{i}_Q = '0;\n    always @(posedge R{i}_CLK) if (R{i}_EN) R{i}_Q <= {at(f'R{i}_A')};\n"; i += 1
             elif m[2] == 'R':
                 pl += [f'input [{aw-1}:0] R{i}_A', f'output [{dw-1}:0] R{i}_Q']; body += f"    assign R{i}_Q = {at(f'R{i}_A')};\n"; i += 1
             else:
-                pl += [f'input W{j}_CLK', f'input [{dw-1}:0] W{j}_EN', f'input [{aw-1}:0] W{j}_A', f'input [{dw-1}:0] W{j}_D']
+                wp.append(n); pl += [f'input W{j}_CLK', f'input [{dw-1}:0] W{j}_EN', f'input [{aw-1}:0] W{j}_A', f'input [{dw-1}:0] W{j}_D']
                 # (whole words, all ports in one block and in order: bit writes in a loop were slow in Icarus and lost data there)
                 for k in range(n):
                     aa, e, d = f"(32'(W{j}_A) & ~32'd{n - 1}) + {k}", f'W{j}_EN[{k * width} +: {width}]', f'W{j}_D[{k * width} +: {width}]'
                     wr += f"        if (|{e}) m[{aa}] = (m[{aa}] & ~{e}) | ({d} & {e});\n"
                 j += 1
+        if collide and f[0] == 'SRAM' and i and j:
+            num = int(f[1].split('_')[1])
+            for x, n in enumerate(rp):
+                hit, bits = [], []
+                for y, wn in enumerate(wp):     # a port n words wide starts at a multiple of n, a power of two: the wider port's block decides
+                    k = max(n, wn); hit.append(f"((32'(R{x}_A) & ~32'd{k - 1}) == (32'(W{y}_A) & ~32'd{k - 1}) && |W{y}_EN)")
+                    bits.append(f"({hit[-1]} && |W{y}_EN[(32'(R{x}_A) & 32'd{wn - n}) * {width} +: {n * width}])" if wn > n else hit[-1])
+                old = f'if (R{x}_EN) R{x}_Q <= '; assert body.count(old) == 1; word = re.search(re.escape(old) + r'(.*);\n', body)[1]
+                body = body.replace(f'{old}{word};\n', f"if (R{x}_EN) begin if ({' || '.join(hit)}) begin coll_hit({num}, 32'({' || '.join(bits)})); R{x}_Q <= inv != 0 ? ~{word} : {word}; end else R{x}_Q <= {word}; end\n")
+            body = f'    import "DPI-C" function int coll_bad(input int id);\n    import "DPI-C" function void coll_hit(input int id, input int bits);\n    int inv; initial inv = coll_bad({num});\n' + body
         # the reads take their word first (Q <= m[..] in the same block, before the writes)
         rd = ''.join('        ' + x for x in re.findall(r'^    always @\(posedge R\d+_CLK\) (.*\n)', body, re.M)); body = re.sub(r'^    always @.*\n', '', body, flags=re.M)
         if ' assign ' in body:
