@@ -33,14 +33,14 @@ in the clock of its read (`tools/sr_stream_faults.sh` plants each).
 
 | memory | collided / all | collisions | why it does no harm (from the RTL) |
 |---|---:|---:|---|
-| fc_rstore | 556 / 768 | 79,108 | a word is read for all its samples; a check stops a chain read of a word still in the write register |
+| fc_rstore | 556 / 768 | 79,108 | a word is read for all its samples; a check stops a chain read of a word still in the write register, another one reconstruction's use of a sample written in the clock of its read (`dec_top`, 2027-01-01) |
 | recon_top g_mk | 8 / 8 | 57,296 | read in every clock |
 | blk_ctx a_lvl, above_rec | 8 / 8 | 90,278 | read in every clock; a query waits for the writer |
 | blk_ctx seg_prev | 4 / 4 | 118 | read in every clock; a check stops a write during a query |
 | ipred fi_b | 4 / 4 | 19,269 | the written word is taken from a bypass |
 | fc_top dmem | 2 / 2 | 19,030 | read in every clock |
 | rec_fifo tx_q, blk_q | 6 / 8 | 16,768 | tx_q read in every clock; blk_q has a bypass, and a check against the word held |
-| edge_line | 32 / 32 | 11,414 | read in every clock |
+| edge_line | 32 / 32 | 11,414 | read in every clock; a check in `dec_top` stops the use of a sample written in the clock of its read (2027-01-01) |
 | mv_mem m_sb, m_lf | 8 / 8 | 9,856 | only the last block's fill can run (the next one's write waits for it, `S_RBC`), and `blk_syntax` answers a read inside that block from `last_ent`. Another position with the same address counts as not written, or another store answers. Checked |
 | lr_stream g_cb | 12 / 12 | 3,920 | all four columns are read, the arriving one too |
 | sr_stream g_cb | 34 / 36 | 1,206 | all six columns are read, the arriving one too; checked since BUG-115 |

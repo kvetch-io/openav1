@@ -952,6 +952,9 @@ module dec_top
                 // row, and gives way by bk_hold (counted in bk_waits)
                 if (sh_lost) $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d plane %0d (row %0d): the filter chain reads the same bank of the row store", $time, SHN[sh1_k], sh1_x, sh1_y, sh1_pl, sh1_row);
                 if (sh_coll) sh_cl[sh1_k] <= sh_cl[sh1_k] + 1;
+                // a chip's memory gives anything for a word written in the clock of its read (K60-311). Reads of kind 1 are answered by edge_line
+                if (sh_coll && sh1_k != 3'd1) $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d plane %0d: a sample used is written in the clock of its read", $time, SHN[sh1_k], sh1_x, sh1_y, sh1_pl);
+                if (sh1_k == 3'd1 && |(sh1_be[4 * sh1_xp +: 4] & u_el.clash)) $fatal(1, "[edge_line] t=%0t read x %0d y %0d plane %0d: a sample used is written in the clock of its read", $time, sh1_x, sh1_y, sh1_pl);
             end
             if (sh2_v && !frame_start) begin
                 sh_n[sh2_k] <= sh_n[sh2_k] + 1; sh_smp[sh2_k] <= sh_smp[sh2_k] + $countones(sh2_be);

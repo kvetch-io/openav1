@@ -6,7 +6,7 @@ holds are read back through the band interface (row0 + bk_row) and compared, all
 After a row's groups, writes of an aligned run of 16 samples with one enable a sample (we16, K60-139) go over parts
 of it, alone or beside a chroma-lane write when the run is luma.
 Reconstruction's own read port (rc_*, K60-254) is read all along: while the row is written (the answer two clocks
-after the request, with every write of an earlier clock and none of a later one) and while the chain reads blocks of
+after the request, with every write of an earlier clock; a sample written in the clock of its request may be anything, K60-311) and while the chain reads blocks of
 other rows in other banks, single samples, groups of four and runs of 16; killed requests must leave the chain alone.
 Every superblock row lies somewhere else in the widest picture's columns (AV1-28).
 Env: RS_SEED, RS_ROWS (superblock rows, default 9: more than the ring), RS_W (luma width, default 144)."""
@@ -26,7 +26,7 @@ async def fc_rstore_vs_picture(dut):
     for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "ssy", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16", "rc_re", "rc_r16", "rc_col", "rc_plane", "rc_x", "rc_y", "rc_kill"):
         getattr(dut, s).value = 0
     await ClockCycles(dut.clk, 2); await Timer(1, "ns")
-    stats = dict(chroma_on_a=0, wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, held=0, beside=0, runs=0, longest=0, rc_after_write=0, rc_col=0)
+    stats = dict(chroma_on_a=0, wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, held=0, beside=0, runs=0, longest=0, rc_after_write=0, rc_col=0, rc_same_clock=0)
     for ssy, sb in ((1, 64), (0, 64), (1, 128)):
         dut.ssy.value = ssy
         ssx = 1                                               # the store does not care about the chroma width
@@ -48,6 +48,16 @@ async def fc_rstore_vs_picture(dut):
                 rcq.append([2, p, x, y, "col", None if kill else [pic[p].get((y + i, x)) for i in range(4)]]); stats["rc_col"] += not kill
                 return
             rcq.append([2, p, x, y, r16, None if kill else [pic[p].get((y, x0 + i)) for i in range(n)]])
+
+        def wrote(p, y, x, v):
+            """A sample written in this clock. A read asked for in the same clock reaches the memory with it, where a chip's gives anything: nothing is expected of that
+            sample. The decoder stops if it uses one (dec_top, sh_coll)."""
+            pic[p][(y, x)] = v
+            for q in rcq:
+                if q[0] != 2 or q[5] is None or q[1] != p: continue
+                if q[4] == "col": i = y - q[3] if x == q[2] else -1
+                else: i = x - (q[2] & ~15 if q[4] else q[2] & ~3) if y == q[3] else -1
+                if 0 <= i < len(q[5]): stats["rc_same_clock"] += q[5][i] is not None; q[5][i] = None
 
         async def clk():
             """A clock; then the answers due."""
@@ -103,13 +113,13 @@ async def fc_rstore_vs_picture(dut):
                 getattr(dut, first[5]).value = sum(v << (PW * i) for i, v in enumerate(d))
                 for i in range(4):
                     if (be >> i) & 1:
-                        pic[p][(y, X[r] + 4 * g + i)] = d[i]
+                        wrote(p, y, X[r] + 4 * g + i, d[i])
                 stats["writes"] += 1; stats["partial"] += be != 0xF
                 if second and g + 1 < pw[p] // 4 and rng.random() < 0.3:          # the second write of a cycle: the next group, all lanes
                     d2 = [rng.getrandbits(PW) for _ in range(4)]
                     getattr(dut, second[0]).value = 1; getattr(dut, second[1]).value = X[r] + 4 * (g + 1); getattr(dut, second[2]).value = sum(v << (PW * i) for i, v in enumerate(d2))
                     for i in range(4):
-                        pic[p][(y, X[r] + 4 * (g + 1) + i)] = d2[i]
+                        wrote(p, y, X[r] + 4 * (g + 1) + i, d2[i])
                     stats["second"] += 1
 
             A = ("we", "be", "wplane", "wx", "wy", "wdata")
@@ -151,7 +161,7 @@ async def fc_rstore_vs_picture(dut):
                 dut.wdata16.value = sum(v << (PW * i) for i, v in enumerate(d16))
                 for i in range(16):
                     if (be16 >> i) & 1:
-                        pic[p][(y, X[r] + 16 * run + i)] = d16[i]
+                        wrote(p, y, X[r] + 16 * run + i, d16[i])
                 stats["wide"] += 1
                 dut.we_c.value = 0; dut.we_d.value = 0
                 if p == 0 and rng.random() < 0.5:
@@ -243,5 +253,5 @@ async def fc_rstore_vs_picture(dut):
                             assert (v >> (PW * i)) & PMASK == pic[p][(line + i // 4, 4 * bc + i % 4)], f"after a wait of {wait} clocks: plane {p} block ({br}, {bc}) sample {i}"
                         stats["runs"] += 1; stats["longest"] = max(stats["longest"], wait)
                     stats["old_rows"] += back > 0; stats["together"] += len(which) == 3
-    assert stats["chroma_on_a"] > 1000 and stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["held"] > 200 and stats["beside"] > 200 and stats["runs"] > 50 and stats["longest"] >= 150 and stats["rc_killed"] > 500 and stats["rc_col"] > 2000, stats
+    assert stats["chroma_on_a"] > 1000 and stats["wide"] > 1000 and stats["wide_with_lane"] > 100 and stats["old_rows"] > 50 and stats["together"] > 50 and stats["partial"] > 1000 and stats["rc_writing"] > 10000 and stats["rc_after_write"] > 1000 and stats["rc_chain"] > 500 and stats["held"] > 200 and stats["beside"] > 200 and stats["runs"] > 50 and stats["longest"] >= 150 and stats["rc_killed"] > 500 and stats["rc_col"] > 2000 and stats["rc_same_clock"] > 1000, stats
     dut._log.info(f"OK: {stats}")
