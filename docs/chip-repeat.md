@@ -13,11 +13,33 @@ gates when something else changed: `cdef_dir` has the same RTL in df569ef and eb
 
 `bin/chip_synth.sh` writes `flow.ys` as before. `tools/chip_modules.py` runs it in three parts:
 
-1. **Front**: one Yosys reads the design up to the first `opt`. Then `chip_canon` (`synth/chip/chip_canon.cc`, a pass of our own) writes each module as a text: cells in the order of their source lines,
-   then of their place in the circuit; private names numbered in that order; private wires made anew; ports in the order of the source.
+1. **Front**: one Yosys reads the design up to the first `opt`. Then `chip_canon` (`synth/chip/chip_canon.cc`, a pass of our own) writes each module as a text: cells in an order made from their type, parameters,
+   attributes and connections, private names numbered in that order, private wires made anew, ports by name.
 2. **Units**: each different text goes through the rest of the flow alone, its submodules as empty shells. The decoder's 374 modules are 122 different texts.
 3. **Merge**: the mapped modules get their names in the design back. `netlist.v`, `words.il`, `stat`, the `.tsv` lists and `yosys.log` are written as before. The number of a memory macro (`csram_<n>`) comes
    from its module's name and its place there, so it stays when a memory comes or goes elsewhere.
+
+### What is promised
+
+The same gates, byte for byte, as long as a module's circuit and the names in it stay. That holds for
+
+- comments, blank lines, indentation, a line split in two, a statement moved to another place, if the front end makes the same cells of it;
+- changes in other modules, the order of the files, the names Yosys makes up, the folder.
+
+Until 2027-01-01 cells were ordered by their source position, and the position was part of the key that broke ties. Three comment lines in `fc_lfifo.sv` gave other gates, and the chosen order no longer applied:
+the sum of the text had changed (found with K60-311, where 22 modules lost their order to lines that synthesis does not see). Now that commit (629b1199) and the one before it (3f3f502b)
+give the same text in all 374 modules, and so does 629b1199 with three lines put at the top of each of its 112 source files.
+
+The new order is one more draw, neither better nor worse on the whole. All 123 modules of e9f9d9c5 in order 0, new text against old: the time a module needs changes by +0.4 % in the mean (standard error 0.55 %),
+with a standard deviation of 6.1 %; two of the old text's eight orders drawn at random differ by 5.3 % (4.1 to 7.1), their means by -0.8 to +1.1 %. Area after repair +0.02 %. `itx_unr` goes from 1.704 to 2.045 ns:
+the 1.704 was the lucky draw described below. Every text sum has changed, so all orders have to be chosen again.
+
+Not promised:
+
+- **Names.** Renaming a signal, a register, a port or an instance gives another order, and so other gates. Names are what tells equal parts apart.
+- **The same function written otherwise.** `a & b` and `b & a` are two texts.
+- **Mirror images.** Where cells can be exchanged without a trace, one of them is taken as the first. If they really are mirror images, the text is the same whichever it is. Two parts that look alike
+  from every cell and are not mirror images could still come out in two ways. `chip_canon` counts these choices in its log: the decoder (e9f9d9c5) has none in 376 modules.
 
 `units.tsv` in the run's folder lists every module: the sum of its text, the sum of its gates, the order, and whether that order was chosen.
 
@@ -110,6 +132,7 @@ With the chosen orders `cdef_dir` comes first (2.273 ns alone, 2.273 in the deco
 | `synth/chip/net_same.py`, in every run | the repaired netlist is the logic of `netlist.v` | 374 of 374 modules |
 | `tools/chip_lockstep.py` | the netlist decodes like the RTL in every clock | 1,625,170 clocks, 0 with differences; batch 40: the same four streams 1,625,170, two streams with scaled references 852,694, and Argon's test10111 (scaled 128 x 128 blocks with two references) 277,466, all 0 |
 | `tools/gate_powerup_net.py` | every state register is reset or shown not to need it | OK, 93522363 and batch 40 |
+| `tools/chip_repeat_check.py lines`, nightly (`chip_text_lines`) | `fc_lfifo`, `mv_stack` and `mc_filt` with comment lines at the top, comment lines in the middle, two lines split, and all of it: the same text; with all of it, synthesised from an empty store, the same `netlist.v`. One gate more: another text | PASS; with `--plant` (the source position counts) it fails |
 
 Run `chip_text_check_test.py` and `chip_repeat_check.py` (about 4 min each) after a change to `chip_canon.cc`, `chip_modules.py` or the Yosys.
 
@@ -160,7 +183,8 @@ Tried on (2026-12-31, needed ns, mean and range of the eight orders):
 - **Repeatable is not better by itself.** A change inside a module still redraws that module, by the spread above. Its order has to be chosen again (`chip_draws.py missing`), else it runs with order 0.
 - **The choice looks at one module at a time.** A path through two modules is seen in two halves. The slowest such path is named above.
 - **Repair still sees the whole decoder.** OpenROAD's `repair_design` runs on the merged netlist. Its buffers in a module may differ when something else changes; that was not measured.
-- The figures from before (`docs/checkpoints/chip.csv`, up to eb990c1c) come from the old flow. `tools/chip_check.py`'s records from before are not compared with new ones (`+f3`).
+- The figures from before (`docs/checkpoints/chip.csv`, up to eb990c1c) come from the old flow. `tools/chip_check.py`'s records from before are not compared with new ones (`+f3`), nor those
+  from before the order without source positions (`+f4`).
 - `orders.tsv` is for Nangate45 at its typical corner. The other libraries, and every library with `--corner slow`, get order 0 unless `--order` names another.
 - **The store has a limit of 40 GB** (`LIMIT` in `tools/chip_modules.py`; 8.5 GB held 1,140 units). Every run ends by removing the units that were not used for longest, never one used in the last day.
   A folder in it can be deleted at any time; it is made again.

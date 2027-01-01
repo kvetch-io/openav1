@@ -277,6 +277,7 @@ run lf_stream_unit     OK_NEED=filtered:100000,param_sets:32 TS_SEEDS=2,3,7,8,9,
 run edge_line_unit     OK_NEED=wide:1900,lane:3600,idle_last:2100 python tb/runner.py edge_line        # the unfiltered last-line copy (intra edge reads; LF a row earlier) vs a model
 run ibc_fetch_unit     OK_NEED=half:360,back_to_back:1300,busy_waits:3800,resets:450 python tb/runner.py ibc_fetch        # the block copy loader vs a plain picture: words, columns, reads a row, requests back to back (K60-255)
 run chip_floor_check   bash -c 'python3 tools/chip_floor_check.py && echo "OK: {chip_floor: the plan holds its parts}" || { echo "%Error: the top floorplan does not hold its parts (synth/chip/floor)"; exit 1; }'
+run chip_text_lines    OK_NEED=modules:3,edits:15 python3 tools/chip_repeat_check.py lines --jobs 1   # the chip flow's text of a module hangs on its circuit, not on line numbers: comment lines and split lines give the same netlist, one gate more another (K60-309)
 run bench_memory       bash -c 'python3 tools/pages_check.py && echo "OK: {pages: as a dict}" || { echo "%Error: tb/axi_mem.py Pages differs from a dict"; exit 1; }'
 run ref_fetch_unit     OK_NEED=units:400,accept_early:20 python tb/runner.py ref_fetch        # the reference fetch engine vs the model: requests, rows, patch words (in no suite until 2026-11-28)
 run mc_filt_unit       OK_NEED=single:35,avg:15,dist:25,scaled:25,warp:30,pair:20 python tb/runner.py mc_filt          # the motion-compensation filter vs the model: fuzz + back-to-back (overlapped) runs
