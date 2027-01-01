@@ -1,1 +1,1 @@
-(H (H (V ts:1 miu:2) (V rs (V teg uch:1))) (V (H (V ip itx) (H mc lb)) (H (V (V rcg (V (H miy ysr) yg)) ycdef) (V hst (V fb2 (V ylr ylf))))))
+(H (V (V fb2 (V (H ylr itx) (H ysr ycdef))) (V yg uch:1)) (H (V (H ylf ip) (V (V lb rcg) rs)) (H (V (V (V hst miy) teg) mc) (V ts:1 miu:2))))

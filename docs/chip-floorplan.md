@@ -60,6 +60,11 @@ lower layers (today one is).
 | luma chain | 5.83 | 2.93 | 1.04 / 0.39 | 0.52 / 0.20 |
 | line buffers | 6.66 | 4.27 | 1.18 / 0.45 | 0.76 / 0.29 |
 
+**With room for what is known to come the die is 7.21 mm square, 52.0 mm2:** scan and self-test in every part (next section) and a row store 10 % larger; the same arrangement, distances within 0.1 mm of these. State `b41t`. A plan of 51.5 mm2 was left: the row store stood 5.2 and 5.6 mm from the V and luma chains there, and their
+requests, which no register holds, are the ones F2 puts an addition before.
+
+![plan b41t](../synth/chip/floor/plan-b41t.svg)
+
 Distances as the plan counts them, to the farthest memory. **Computed, nothing routed.** Assumed: the memories of the shape model, the row store's other cells as today, the netlist's other parts and crossings as in 55fb240b. Not in it: 48 more request bits, and a six-bit addition before the chains' requests, `bk_hold` among them. State `b41` of `synth/chip/floor/changes.tsv`.
 
 ### Room for scan and memory self-test (calculated)
