@@ -400,7 +400,7 @@ if {$stage eq "plan"} {
     puts "LAY mend: antennas after $k diodes and sizes: [check_antennas -report_file $out/antennas.rpt] nets over the limit"
     save drt
 } elseif {$stage eq "wires"} {       ;# the finished netlist timed with every model of its wires we use, so that only the wires differ: wires.txt
-    begin final
+    begin final; derates 0                                    ;# so that only the wires differ, and blocks compare
     set w [open $out/wires.txt w]; puts $w "wires\tclock\tworst register to register, ns\tMHz\tlate ends at the period\toutputs over their capacitance\tfrom\tto"
     foreach m {none wire_load_model setRC measured extracted} {
         switch $m {
