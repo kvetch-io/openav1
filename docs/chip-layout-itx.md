@@ -11,11 +11,9 @@ logic is still the same. Nangate45 (FreePDK45), 330 MHz (3.03 ns), typical corne
 
 **State, 2026-12-31.** Finished at 3.03 ns: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, `mc_filt`, a whole tile engine in one piece ([below](#a-whole-tile-engine-laid-out-flat)), and `mf_project`, the small one the chain was proven on. `itx2d` has the least to spare: +0.109 ns.
 
-`mc_filt` was laid out twice: on 2026-12-30 the version before K60-300 (402 MHz inside), on 2026-12-31 the version of batch 39 (426 MHz inside); **batch 40 changes it** (a new horizontal pass and a faster vertical one for scaled runs). The figures below are of the version of batch 39. Its hold inside the block has only +0.005 ns to
-spare: planned with 0.050 on estimated wires, this is what the extracted ones leave.
+**With an allowance for variation across the chip only two of them pass: `cdef_dir`, laid out with it, and `msac`.** All others miss hold, `itx2d` also setup ([below](#with-variation-across-the-chip)). "Finished" and "met" on this page mean without it where nothing else is said.
 
-**For the version of batch 40**, in one round if the outline holds: the outline, the memories in a column left and right (17 RAMs, the same in batch 40, and 16 ROMs, to be checked), pins on every edge without a memory and the times at the pins stay as they are in `synth/chip/lay/mc_filt.tcl`; hold is planned there with 0.070 instead of 0.050 on estimated wires (not tried yet). To be measured anew on its netlist: what is behind
-`h_buf_busy` and `h_seq`. Marks of KLayout are mended from its report, nothing to carry over: 17 marks needed 4 corners and 3 diodes this time, and one round.
+`mc_filt` and `cdef_dir` are of batch 40's netlist 55fb240b-rc16-rep (the synthesis flow of K60-309). That netlist was run in lockstep with the RTL before it was mapped to gates: 1,625,170, 852,694 and 277,466 clocks, 0 differences, among them 36 scaled blocks, three of 128 x 128 with two references. `mc_filt` needed one round of mending: 12 marks, 6 corners filled.
 
 **None of this is a figure for the whole decoder.** Each block stands alone, with assumed times at its pins (table below). The long wires between blocks are not in it; docs/chip-floorplan.md estimates those.
 
@@ -42,15 +40,17 @@ from 67.9 to 70.7 mm2, and the thinnest crossing between blocks goes from +0.505
 
 Setup and hold from extracted wires (OpenRCX) and the real clock tree. "Inside" is the longest path between two registers or memories of the block; it does not depend on the assumed times at the pins.
 
-| block | outline um | cells mm2, memories mm2 | used beside memories | routed wire m | setup ns | hold ns | inside ns / MHz | KLayout, over capacitance, late ends | same logic |
-|---|---|---|---:|---:|---:|---:|---:|---:|---|
-| **`itx2d`** | 793 x 1,187 | 0.396, 0.109 | 48.2 % | 8.06 | **+0.109** | +0.033 | 2.921 / 342 | 0, 0, 0 | yes |
-| `ipred` | 793 x 799 | 0.205, 0.015 | 33.6 % | 3.25 | +0.392 | +0.047 | 2.638 / 379 | 0, 0, 0 | yes |
-| `mc_filt`, version of batch 39; batch 40 changes it | 832 x 2,087 | 0.325, 0.674 | 31.1 % | 5.62 | +0.240 | +0.005 | 2.350 / 426 | 0, 0, 0 | yes |
-| `sr_stream` | 316 x 764 | 0.042, 0.099 | 30.6 % | 0.65 | +0.970 | +0.030 | 1.689 / 592 | 0, 0, 0 | yes |
-| `cdef_dir` | 532 x 532 | 0.147, none | 53.0 % | 1.63 | +0.157 | +0.024 | 2.408 / 415 | 0, 0, 0 | yes |
-| `msac` | 219 x 218 | 0.024, none | 52.2 % | 0.19 | +0.591 | +0.063 | 1.977 / 506 | 0, 0, 0 | yes |
-| `blk_syntax` | 720 x 760 | 0.129, 0.259 | 46.2 % | 2.50 | +0.307 | +0.054 | 2.324 / 430 | 0, 0, 0 | yes |
+| block | outline um | cells mm2, memories mm2 | used beside memories | routed wire m | setup ns | hold ns | **with derates**: setup, hold ns (ends missed) | inside ns / MHz | KLayout, over capacitance, late ends | same logic |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **`itx2d`** | 793 x 1,187 | 0.396, 0.109 | 48.2 % | 8.06 | **+0.109** | +0.033 | **-0.173 (223), -0.080 (533)** | 2.921 / 342 | 0, 0, 0 | yes |
+| `ipred` | 793 x 799 | 0.205, 0.015 | 33.6 % | 3.25 | +0.392 | +0.047 | +0.161, **-0.055 (571)** | 2.638 / 379 | 0, 0, 0 | yes |
+| `mc_filt` | 832 x 2,087 | 0.324, 0.674 | 30.9 % | 5.79 | +0.199 | +0.038 | +0.095, **-0.083 (1,426)** | 2.421 / 413 | 0, 0, 0 | yes |
+| `sr_stream` | 316 x 764 | 0.042, 0.099 | 30.6 % | 0.65 | +0.970 | +0.030 | +0.927, **-0.042 (50)** | 1.689 / 592 | 0, 0, 0 | yes |
+| `cdef_dir`, laid out with derates | 532 x 532 | 0.148, none | 53.5 % | 1.69 | +0.266 | +0.081 | **+0.139, +0.033** | 2.498 / 400 | 0, 0, 0 | yes |
+| `msac` | 219 x 218 | 0.024, none | 52.2 % | 0.19 | +0.591 | +0.063 | +0.480, +0.035 | 1.977 / 506 | 0, 0, 0 | yes |
+| `blk_syntax` | 720 x 760 | 0.129, 0.259 | 46.2 % | 2.50 | +0.307 | +0.054 | +0.195, **-0.034 (114)** | 2.324 / 430 | 0, 0, 0 | yes |
+
+The tile engine in one piece ([below](#a-whole-tile-engine-laid-out-flat)): +0.117 and +0.029 ns; with derates **-0.072 (15 ends, all at inputs, whose times are assumed; register to register +0.043) and -0.096 (2,694)**.
 
 **Pushed further, at 2.30 ns (435 MHz),** three blocks were tried once, not finished (slacks at pins still with the estimated arrival, [below](#the-neighbours-clock)): `msac` misses by 0.021 ns (4 ends), register to register 1.844; `cdef_dir` by 0.263 (464 ends, from the assumed 1.0 ns at its inputs), inside 2.310; `blk_syntax` by 0.014 (3 ends), inside 2.094,
 with 4 KLayout marks and 2 outputs over their capacitance left. So these three have room above 330 MHz, `itx2d` has next to none.
@@ -82,9 +82,9 @@ Before layout, the same blocks (ns, no wires / with the wire-load model):
 |---|---:|---:|---:|---:|
 | `itx2d` | 0.122 | 1.338 (20) | 1.180 (18) | 0.172 |
 | `ipred` | 0.147 | 1.587 (28) | 0.753 (12) | 0.116 |
-| `mc_filt` | 0.127 | 1.761 (30) | 0.417 (7) | 0.023 |
+| `mc_filt` | 0.114 | 1.923 (32) | 0.158 (2) | 0.030 |
 | `sr_stream` | 0.175 | 1.056 (21) | 0.317 (4) | 0.015 |
-| `cdef_dir` | | 2.062 (34) | 0.079 | 0.024 |
+| `cdef_dir` | 0.117 | 2.102 (36) | 0.138 (2) | 0.031 |
 | `msac` | | 1.424 | 0.369 | 0.013 |
 | `blk_syntax` | 0.182 | 1.567 (28) | 0.533 (6) | 0.037 |
 
@@ -94,13 +94,13 @@ The same placed netlist, the same clock tree, only the model of the wires change
 
 | wires | `itx2d`, first run (square) | its outputs over the maximum | `itx2d`, finished | `ipred` | `blk_syntax` | `msac` | `cdef_dir` |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| none | 2.140 | 0 | 2.302 | 2.147 | 2.037 | 1.795 | 2.069 |
-| wire-load model of the library | 2.318 | 76 | 2.495 | 2.360 | 2.289 | 2.011 | 2.274 |
-| from the placement, OpenROAD's `setRC.tcl` | 2.929 | 20 | 2.737 | 2.524 | 2.276 | 1.963 | 2.370 |
-| from the placement, capacitance as measured here | 3.112 | 1,082 | 2.879 | 2.664 | 2.411 | 2.004 | 2.450 |
-| **extracted from the finished metal** | **3.061** | **1,516** | **2.921** | **2.638** | **2.324** | **1.977** | **2.408** |
+| none | 2.140 | 0 | 2.302 | 2.147 | 2.037 | 1.795 | 2.129 |
+| wire-load model of the library | 2.318 | 76 | 2.495 | 2.360 | 2.289 | 2.011 | 2.260 |
+| from the placement, OpenROAD's `setRC.tcl` | 2.929 | 20 | 2.737 | 2.524 | 2.276 | 1.963 | 2.449 |
+| from the placement, capacitance as measured here | 3.112 | 1,082 | 2.879 | 2.664 | 2.411 | 2.004 | 2.540 |
+| **extracted from the finished metal** | **3.061** | **1,516** | **2.921** | **2.638** | **2.324** | **1.977** | **2.498** |
 
-- **The wire-load model is 2 % off for the small blocks (`msac`, `blk_syntax`), 6 % for `cdef_dir`, 11 % for `ipred`, 15 to 24 % for `itx2d`, always too fast except on `msac`.** It knows nothing of the distance across a block of a millimetre.
+- **The wire-load model is 2 % off for the small blocks (`msac`, `blk_syntax`), 10 % for `cdef_dir`, 11 % for `ipred`, 15 to 24 % for `itx2d`, always too fast except on `msac`.** It knows nothing of the distance across a block of a millimetre.
 - **`setRC.tcl` has 1.22 times too little capacitance** (125,120 nets above 5 um; metal2 to 6: 1.24, 1.24, 1.26, 1.17, 1.08; measured 0.103, 0.129, 0.150, 0.128, 0.123 fF/um). Its resistance is right to 1.3 %. The flow now uses the measured
   values (`rc_measured`), and repairs with 20 % to spare on every output's limit (`cap_margin`).
 - That was the cause of the 1,516 outputs over their maximum: the repair believed they were within it, and 918 of them show when the measured values are used. With them and the 20 % the finished run had 1. Half are over by 9 % or less, 90 % by 21 % or less, the worst by 54 %.
@@ -169,6 +169,23 @@ wires to extracted ones; 1.32 times 2.138 is 2.82 ns, within 3.03. The long wire
   diffusion areas come from the cells' drawings; 0.1 um2 for the diode cell, 0.052 and 0.13 um2 for a memory's pins are assumed.
 - **Not checked**: the transistor layers' rules (the cells are the library's), voltage drop, other corners, crosstalk.
 
+## With variation across the chip
+
+Two cells of one chip are never equally fast. The usual allowance: the late path is counted slower, the early one faster, whichever way that hurts. No figure exists for Nangate45, so those of a published 28 nm flow are used: late cells 1.05, late wires 1.19, early cells and wires 0.90, setup and hold times 1.10 ([chip-corners.md](chip-corners.md), with the source). The part of the clock
+tree that both registers share is not counted against itself. The neighbour's clock at the pins is a fixed number and gets no allowance, so at the pins only this block's half is counted.
+
+**Since 2027-01-01 `lay.tcl` repairs with these derates on** (`--set 'derate 0'` for a comparison). Every finished block gets both lines, `routed` without and `derated` with them. The blocks made before were not repaired for it; all but `msac` miss hold.
+
+**What it costs, on `cdef_dir`,** same netlist, same outline, up to the repaired global route: 45 hold buffers instead of 40, cells 148,131 instead of 148,139 um2, so nothing that can be told from chance. The block has no memory and a tree of 0.4 ns. Blocks with trees twice as long and 1,400 to 2,700 early ends today (`mc_filt`, the tile engine) will pay more; that is not measured.
+
+**`itx2d` misses setup because of one register.** All late ends start at `col`, which says row or column pass: with its paths left out the block has +0.142 ns from register to register, +0.097 at the pins, and no late end.
+
+- A late path holds 19 buffers on average, 1.28 ns of it, and 0.20 ns of wires. `col` drives a large part of the block.
+- Its clock and the receivers' come from two trees that part behind the first buffer, one of them lengthened by ten delay buffers. Only 0.010 ns is shared, so the derates of the two clocks alone take 0.12 ns.
+- **What would help:** copies of `col` (RTL, being tried), or an earlier clock at this one register: 0.173 ns at least, the paths into it have 1.651 to spare, hold behind it 0.145, so a few small buffers there. Not tried. The flow has no option for it; the register's clock pin would be hung on a higher branch after the clock tree.
+- **What would not:** a larger outline or a lower density. 48 % of the area beside the memories is used, and wires are not where the time goes.
+- Its 533 early ends are spread over 472 registers, 49 of them worse than 0.05 ns: work for the hold repair.
+
 ## The neighbour's clock
 
 A block's pins are timed against an imagined neighbour whose clock arrives when this block's own tree does on average. **Until 2026-12-31 that average was taken from the estimated tree and kept after extraction.** The extracted tree is up to 0.085 ns earlier (`itx2d`'s is 0.028 later),
@@ -179,18 +196,20 @@ so pins were judged against the wrong moment. Paths inside a block do not depend
 | `itx2d` | 0.741 / 0.769 | +0.109 (0) | +0.033 (0) | +0.132 (0) | +0.132 (0) | +0.058 (0) | +0.086 (0) |
 | `ipred` | 0.626 / 0.584 | +0.392 (0) | +0.047 (0) | +0.367 (0) | +0.409 (0) | +0.042 (0) | +0.059 (0) |
 | `sr_stream` | 0.438 / 0.421 | +1.341 (0) | +0.030 (0) | +0.970 (0) | +0.970 (0) | +0.065 (0) | +0.048 (0) |
-| `cdef_dir` | 0.473 / 0.438 | +0.622 (0) | +0.024 (0) | +0.122 (0) | +0.157 (0) | +0.025 (0) | +0.059 (0) |
+| `cdef_dir`, first layout | 0.473 / 0.438 | +0.622 (0) | +0.024 (0) | +0.122 (0) | +0.157 (0) | +0.025 (0) | +0.059 (0) |
 | `msac` | 0.285 / 0.267 | +1.053 (0) | +0.071 (0) | +0.573 (0) | +0.591 (0) | +0.067 (0) | +0.063 (0) |
 | `blk_syntax` | 0.498 / 0.475 | +0.706 (0) | +0.054 (0) | +0.307 (0) | +0.307 (0) | +0.039 (0) | +0.062 (0) |
 | `mf_project` | 0.304 / 0.295 | +1.571 (0) | +0.044 (0) | +1.166 (0) | +1.175 (0) | +0.062 (0) | +0.053 (0) |
 | `mc_filt`, version before K60-300 | 0.955 / 0.895 | +0.539 (0) | +0.005 (0) | +0.253 (0) | +0.193 (0) | -0.012 (1) | +0.048 (0) |
-| `mc_filt` | 0.962 / 0.886 | +0.680 (0) | +0.005 (0) | +0.316 (0) | +0.240 (0) | -0.055 (55) | +0.021 (0) |
+| `mc_filt`, batch 39 | 0.962 / 0.886 | +0.680 (0) | +0.005 (0) | +0.316 (0) | +0.240 (0) | -0.055 (55) | +0.021 (0) |
+| `mc_filt`, 55fb240b `-rep` | 0.922 / 0.861 | +0.609 (0) | +0.038 (0) | +0.260 (0) | +0.199 (0) | -0.006 (42) | +0.055 (0) |
+| `cdef_dir`, with derates | 0.431 / 0.400 | +0.532 (0) | +0.081 (0) | +0.235 (0) | +0.266 (0) | +0.111 (0) | +0.120 (0) |
 | `tile_syntax` flat | 0.965 / 0.881 | +0.306 (0) | +0.029 (0) | +0.033 (0) | +0.117 (0) | -0.015 (3) | +0.069 (0) |
 
 "Pin" is the worst of inputs, outputs and paths straight through. **How the table was checked:** the assumed arrival moved by 0.050 ns more, on each of the ten: the slack at inputs and outputs moves by 0.050, setup and hold in opposite directions, inside and straight through by nothing.
 
 - **No finished block misses a setup or a hold at its pins.** No miss of the old reckoning was a real shortfall: all of them, 1 and 3 ends here, 57 in `mc_filt` before its repairs and 44 in the engine's first layout, are outputs that only the imagined neighbour's clock made early.
-- **It is still an assumption.** The real neighbour's clock comes from the top's tree, which does not exist yet. `mc_filt`'s outputs bear a neighbour 0.021 ns later than the average; 0.10 ns of skew is more than any block has at all its pins. That is what the next section leaves to the top.
+- **It is still an assumption.** The real neighbour's clock comes from the top's tree, which does not exist yet. `mc_filt`'s outputs bear a neighbour 0.055 ns later than the average; 0.10 ns of skew is more than any block has at all its pins. That is what the next section leaves to the top.
 - `tile_syntax`: `rst` is assumed at 0.4 ns; it has 0.227 ns to spare, so it may arrive at 0.62.
 
 ## Hold between blocks, to be shown at the top
@@ -200,8 +219,8 @@ what the reader really adds (`out_min_of`), and pins nobody reads (`unread`). Sk
 
 | block | pins | after the clock's edge, on extracted wires | behind the pin, over the register's hold time | left at equal clock | with 0.10 ns of skew, before any wire |
 |---|---|---:|---:|---:|---:|
-| `mc_filt` | `h_buf_busy[1:0]` to the reference fetches | -0.006 | 0.027 | 0.021 | **-0.08** |
-| `mc_filt` | `h_seq[2:0]` to the luma reference fetch | -0.014 | 0.092 | 0.078 | **-0.02** |
+| `mc_filt` | `h_buf_busy[1:0]` to the reference fetches | +0.160 | 0.027 | 0.187 | +0.09 |
+| `mc_filt` | `h_seq[2:0]` to the luma reference fetch | +0.137 | 0.044 | 0.181 | +0.08 |
 | the engine, flat | `rec_w` to the event stores | 0.086 | -0.050 | 0.036 | **-0.06** |
 | the engine, flat | `tx_rec` to the event stores | 0.109 | -0.020 | 0.089 | **-0.01** |
 
@@ -224,7 +243,8 @@ Hold is met inside those blocks; between blocks it is shown at the top.
 **Rule for the top.** A signal that goes from a block's pin into a memory reaches the memory no earlier than 0.18 ns after the clock's edge: 0.10 ns of skew, 0.05 ns of hold time of the memory, 0.03 ns of margin (the margin every block is repaired with). What the pin and
 the wire do not bring, small buffers at the top do, where the distance is known; none go into the blocks for it. For a register instead of a memory: skew, the register's own hold time and the same margin.
 
-`mc_filt`'s five pins are the only ones of the finished blocks whose hold counts on what is behind them; what is behind them was read on e73c0fad and 197b5aae and is no less on batch 39's netlist, eb990c1c (0.0271 and 0.0935 ns). Until 2026-12-31 this table said 0.058 behind `h_buf_busy`: that is bit 0's, bit 1 has 0.027.
+`mc_filt`'s five pins are the only ones of the finished blocks whose hold counts on what is behind them. **The 0.044 ns behind `h_seq` belongs to the netlist 55fb240b-rc16-rep**; the older flow's netlists had 0.092 there and 0.027 behind `h_buf_busy`, where this one has 0.044. The layout is held for the smaller of each. Any new netlist has to be read again (`bin/chip_hold_out.sh`).
+In the layout of batch 39 both pins left before the clock's edge (-0.006 and -0.014 ns) and would have missed with 0.10 ns of skew; with hold planned at 0.070 they no longer do, even without what is behind them. Until 2026-12-31 this table said 0.058 behind `h_buf_busy`: that is bit 0's, bit 1 has 0.027.
 It also counted from the estimated arrival, which made every output look too early, the engine's by 0.085 ns.
 `mc_filt`'s `out_pix4_b` (40 pins) has no reader: `recon_top` leaves it open. The column "behind the pin": OpenSTA over the netlist of e73c0fad, no wires. Batches 38 (197b5aae) and 39 (eb990c1c) give the same list: the same outputs short into memories, none new.
 
@@ -352,28 +372,28 @@ Whether the outlines have room for scan chains and the self-test of the memories
 
 ## Which RTL each layout is of
 
-**All of them have the gates of the old synthesis flow.** Since K60-309 each module is synthesised by itself and keeps its gates as long as its text is the same ([chip-repeat.md](chip-repeat.md)); in the netlist of that flow, 55fb240b-rc16-rep, every block below has other gates than here (compared by kind of gate, without buffers). `itx2d`, `ipred`, `sr_stream` and the tile engine will be laid out
-once more, from the frozen netlist, with scan and the memories' self-test. A layout made from the new flow is named with the sum of its text from `units.tsv`; it stays valid while that sum does.
+**`mc_filt` and `cdef_dir` are made from 55fb240b-rc16-rep**, the flow of K60-309: each module is synthesised by itself and keeps its gates as long as its text is the same ([chip-repeat.md](chip-repeat.md)). Their layouts stay valid while these sums in `units.tsv` do: `mc_filt` 189f42e06cd1fa1aa6369316104424050a671cd7, `cdef_dir` 4d1eb238f13c61c276c8f77e9eb437e599cc0973.
+**All others have the gates of the old flow**; in the new netlist they have other gates (compared by kind of gate, without buffers). `itx2d`, `ipred`, `sr_stream` and the tile engine will be laid out once more, from the frozen netlist, with scan, the memories' self-test and the derates.
 
 | block | laid out from | since then, up to batch 39 (eb990c1c) |
 |---|---|---|
 | `itx2d` | 7b2b6d4 | casts written out (22e4ae45); the netlist before and after them is byte for byte the same (K60-293) |
 | `ipred` | 162cacac | checks for simulation only (2504e58f) |
-| `mc_filt` | 2399be2d, version of batch 39 with K60-300; batch 40 changes it | nothing up to eb990c1c |
+| `mc_filt`, `cdef_dir` | 55fb240b (batch 40), `-rep` | made from it |
 | `sr_stream` | 162cacac | nothing |
-| `blk_syntax`, `cdef_dir`, `msac` | 928c6df | nothing |
+| `blk_syntax`, `msac` | 928c6df | nothing |
 | `tile_syntax`, the engine flat | 6814cc44 | nothing |
 
 ## Repeating a layout
 
-Each finished block's `.tcl` holds the settings its finished run used (but `mc_filt`'s `margin_hold`: 0.07 for the next version, 0.05 in the run); `calls.txt` and `used/` in a run's folder keep each stage's whole call and its scripts. Plan, placement and clock tree were run again from the repository alone; cells after the clock tree:
+Each finished block's `.tcl` holds the settings its finished run used; `calls.txt` and `used/` in a run's folder keep each stage's whole call and its scripts. Plan, placement and clock tree were run again from the repository alone; cells after the clock tree:
 
 | block | finished run | again |
 |---|---:|---:|
 | `itx2d` | 263,367 | 263,367 |
-| `mc_filt` | 214,709 | not run: batch 40 changes the block |
+| `mc_filt` | 219,455 after global routing | not run |
 | `ipred` | 143,739 | 143,739 |
-| `cdef_dir` | 109,390 | 109,390 |
+| `cdef_dir`, first layout | 109,390 | 109,390 |
 | `blk_syntax` | 79,201 | 79,201 |
 | `sr_stream` | 28,355 | 28,355 |
 | `msac` | 16,372 | 16,372 |
@@ -437,7 +457,7 @@ Same logic: proven. The whole chain takes 9 minutes 16 seconds and 0.9 GB with 8
 ## Hours and memory, and the whole decoder
 
 8 threads, from the netlist to the checked drawing. `itx2d` 3.9 hours and 12.8 GB (detailed routing 1.9 h, KLayout 25 to 30 min each time, mending 0.9 h); `ipred` 3.5 h, 7.4 GB; `blk_syntax` 1.6 h, 4.4 GB; `cdef_dir` 1.2 h, 4.7 GB;
-`sr_stream` 0.7 h, 2.4 GB; `msac` 0.2 h, 1.3 GB; `mc_filt` 5.1 h on 4 threads, 10.1 GB, 1.5 h of it one mending.
+`sr_stream` 0.7 h, 2.4 GB; `msac` 0.2 h, 1.3 GB; `mc_filt` 3.7 h on 3 to 4 threads on a loaded machine, 10.7 GB, 0.6 h of it one mending.
 
 **The decoder, estimated:** its cells are 5.417 M NAND2 or 4.3 mm2, 3.4 times those of the seven blocks (1.27 mm2, 17 hours). Block by block that is about 60 hours of 8 threads, 15 hours with four blocks at a time, at most about 15 GB each. As one flat
 piece it was not tried. Not in it: the top level, whose wires on metal7 and up are a task of their own, and repeats.
