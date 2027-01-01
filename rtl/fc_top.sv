@@ -14,7 +14,8 @@ module fc_top
 #(
     parameter int NBMAX = 32,
     parameter int CW = 10,                   // log2 of the most 4x4 columns of a plane
-    parameter int SUB = 0                    // 1: chroma is always 4:2:0 (window builds)
+    parameter int SUB = 0,  // 1: chroma is always 4:2:0 (window builds)
+    parameter int SLW = 6                    // log2 of the places for superblocks of 64 in the stores the chain reads (lf_feed)
 ) (
     input  logic            clk,
     input  logic            rst,
@@ -43,6 +44,8 @@ module fc_top
     input  logic [2:0]           bk_hold = '0,   // the plane's request of this clock is not taken
     // per plane: mode info for the deblock stage
     output logic [2:0][MIW-1:0]   rd_row, rd_col,
+    input  logic [SLW-1:0]        rd_base = '0,    // the places of superblocks in the stores (lf_feed)
+    output logic [2:0][SLW-1:0]   rd_slot,
     input  mi_lf_t [2:0]          rd_info,
     input  logic [3:0]            rd_cdef,         // luma's: {coded, cdef_idx} of the 64x64 unit
     output logic [2:0]            sb_read,         // pulse: the plane has read a superblock's mode info for the last time
@@ -85,11 +88,11 @@ module fc_top
     end
     assign cd_col_y = cd_col[0];
     generate for (genvar p = 0; p < 3; p++) begin : g_p
-        fc_plane #(.LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW), .SUB(p == 0 ? 0 : SUB)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh[p]), .ch_i(ch[p]), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
+        fc_plane #(.SLW(SLW), .LUMA(p == 0 ? 1 : 0), .NBMAX(NBMAX), .CW(CW), .SUB(p == 0 ? 0 : SUB)) u_pl (.clk, .rst, .hdr_i(hq), .lh_i(lh[p]), .ch_i(ch[p]), .plane(2'(p)), .lf_on_i(lf_on[p]), .cdef_on_i(cdef_on),
             .band_start_i(band_start && p_act[p]), .row0_i(row0), .n_blk_i(p == 0 ? n_blk : n_blk_c), .n_col_i(p == 0 ? n_col_y : n_col_c),
             .first_band_i(first_band), .last_band_i(last_band), .lim_all, .lim_col, .busy(), .band_done(p_done[p]), .err_ovf(p_ovf[p]),
             .bk_re(bk_re[p]), .bk_row(bk_row[p]), .bk_col(bk_col[p]), .bk_data(bk_data[p]), .bk_hold(bk_hold[p]),
-            .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_info(rd_info[p]), .txr_row(txr_row[p]), .txr_col(txr_col[p]),
+            .rd_row(rd_row[p]), .rd_col(rd_col[p]), .rd_base, .rd_slot(rd_slot[p]), .rd_info(rd_info[p]), .txr_row(txr_row[p]), .txr_col(txr_col[p]),
             .txr_sz(txr_sz[p]), .rd_cdef, .sb_read(sb_read[p]),
             .yd_row(yd_row[p]), .yd_col(yd_col[p]), .yd(yd[p]), .dw_we(dw_we[p]), .dw_row(dw_row[p]), .dw_col(dw_col[p]), .dw_info(dw_info[p]),
             .cd_col(cd_col[p]), .cd_hold(cd_hold[p]),

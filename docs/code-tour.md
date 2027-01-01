@@ -92,8 +92,8 @@ Residual:
 - **`itx2d.sv`** (906 lines, 506 k) is the inverse transform, rows then columns. It has two engines to choose from. The
   card and chip builds use `itx_unr.sv` (`ITX_UNROLL = 1`, 1,567 generated lines, 360 k), one vector a clock. The default in
   simulation is the smaller, slower `itx_lvl.sv` (2,869 generated lines).
-- The sum of prediction and residual goes to the row store **`fc_rstore.sv`**, which holds four superblock rows of 64 lines or two of
-  128. Reconstruction reads its own samples back from it. (Until K60-256 a second memory, fb0, held them: [no-fb0.md](no-fb0.md).)
+- The sum of prediction and residual goes to the row store **`fc_rstore.sv`**, which holds the last 16 superblocks of 128 or
+  64 of 64. Reconstruction reads its own samples back from it. (Until K60-256 a second memory, fb0, held them: [no-fb0.md](no-fb0.md).)
 
 ## 5. Samples to the final picture: the filters
 
@@ -104,7 +104,8 @@ column, the chain filters that row.
   three, one a plane. Each has places for `SB_HOLD` = 16 superblocks of 128: reconstruction starts the next one only when all three planes
   have read the one that lies in its place ([column-chain.md](column-chain.md), section 9).
 - **`cdef_info.sv`**, inside the luma chain, keeps the skip flags and `cdef_idx` from the deblock stage's reading until CDEF needs them.
-- **`fc_rstore.sv`** (160) is the row store. It takes every write of reconstruction, and the chain reads a whole 4x4 block a clock from it.
+- **`fc_rstore.sv`** (354) is the row store. It takes every write of reconstruction, and the chain reads a whole 4x4 block a clock from it. Its places are
+  `mi_store`'s ([column-chain.md](column-chain.md), section 12).
 - **`fc_top.sv`** (131 lines, 2,348 k with everything below) runs one **`fc_plane.sv`** (228) for luma (1,001 k) and one
   for each chroma plane (672 k each). The stages in a plane:
   1. **Deblocking**: `lf_feed.sv` (143), `lf_edge.sv` (84), `lf_stream.sv` (318 lines, 141 k luma), `lf_filt.sv` (184).

@@ -50,6 +50,10 @@ probes = []
 # frame-buffer / per-4x4 state capacity for the frame-level tops (dec_top, *_tb_top): FBX/FBY = log2 pixels,
 # ML2 = log2 4x4 units (FBX-2 / FBY-2 covers the same picture). Defaults fit 1024x512; Argon needs more.
 params = {}
+if top == "fc_rstore":                                       # the builds without a frame window: RS_SUB=0 RS_WHOLE=1, a picture of 512 x 512
+    params = {"SUB": int(os.environ.get("RS_SUB", "1")), "WHOLE": int(os.environ.get("RS_WHOLE", "0"))}
+    if params["WHOLE"]:
+        params.update(FBX=9, FBY=9, CW=7)
 # the simulation frame memory under its unit fuzz (test_frame_mem): two readers, four writers
 if top == "frame_mem":
     params["NRD"] = 2; params["NWR"] = 4
