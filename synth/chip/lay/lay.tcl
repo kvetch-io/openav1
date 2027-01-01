@@ -49,14 +49,8 @@ proc constrain {} {
         if {[regexp {^(scan|mt)_} [get_full_name $q]]} { set_false_path -to $q }
     }
 }
-# variation on the chip: the late path slower, the early one faster, setup and hold times longer. NOLO (UCSD, 28 nm FD-SOI), table II, for want of a figure of Nangate45's; docs/chip-corners.md.
-# derate 0 is for the comparison. The neighbours' clock (io) is a number without a tree: nothing is taken off it
-proc derates {on} {
-    if {!$on} { unset_timing_derate; return }
-    set_timing_derate -late -cell_delay 1.05; set_timing_derate -late -net_delay 1.19
-    set_timing_derate -early -cell_delay 0.90; set_timing_derate -early -net_delay 0.90
-    set_timing_derate -late -cell_check 1.10; set_timing_derate -early -cell_check 1.10
-}
+# derates for variation on the chip; derate 0 is for the comparison. The neighbours' clock (io) is a number without a tree: nothing is taken off it
+source [file join [file dirname [info script]] derates.tcl]
 proc write_pins {} {
     global out; set f [open $out/pins.txt w]
     foreach t [[ord::get_db_block] getBTerms] { if {[$t getSigType] in {POWER GROUND}} { continue }
@@ -447,6 +441,13 @@ if {$stage eq "plan"} {
         }
         close $t
     }
+} elseif {$stage eq "pins"} {        ;# each pin's own slack with derates, and the time it was given: pins_slack.tsv. tools/chip_pin_times.py puts the real times in
+    begin final; read_spef $out/$::env(LAY_TOP).spef; neighbours latency_routed.txt; derates 1
+    proc given {which q} { global L; set v $L($which); if {[info exists L(${which}_of)]} { foreach {m x} $L(${which}_of) { if {[string match [string map {\[ \\[ \] \\]} $m] $q] || [string match [string map {[*] *} $m] $q]} { set v $x } } }; return $v }
+    set f [open $out/pins_slack.tsv w]; puts $f "dir\tport\tgiven for setup\tgiven for hold\tsetup slack\thold slack"
+    foreach {d list} [list in [all_inputs] out [all_outputs]] { foreach q $list { set n [get_full_name $q]; if {$n eq "clk"} { continue }
+        puts $f "$d\t$n\t[given ${d}_max $n]\t[given ${d}_min $n]\t[get_property $q slack_max]\t[get_property $q slack_min]" } }
+    close $f
 } elseif {$stage eq "late"} {        ;# every end that comes too late after the first global route, its path in full: tools/chip_lay_late.py sorts them
     begin grt0; layers
     estimate_parasitics -global_routing
