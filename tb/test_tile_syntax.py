@@ -24,6 +24,7 @@ and its palette maps read behind it. ack: in how many of a hundred clocks tx_ack
 always); sb: a superblock start is held 0 .. n clocks (sb_hold); feed: behind so many of a hundred bytes there is a gap of
 1 .. 40 clocks; pal: a palette block's end waits up to n clocks more. Without it every record with coefficients stops the
 engine for as long as this bench pops them, which hides what happens at the engine's own pace.
+TS_HDR_MOVE=<hdr|ihdr|mf_dst_dist>:<bit>:<clocks>: that bit turns over so many clocks after each tile's start. The RTL has to end the run there.
 TS_FAST_START=1: a tile starts in the clock after the tile before is done, where the starting CDFs are the same (no read-back).
 """
 import ast
@@ -379,6 +380,7 @@ def bp_gap():
     return BP.frng.randint(1, 40) if BP and BP.frng.randrange(100) < BP.feed else 0
 
 
+HDR_MOVE = os.environ.get("TS_HDR_MOVE", "").split(":") if os.environ.get("TS_HDR_MOVE") else None
 FEED_GAP = [int(x) for x in os.environ.get("TS_FEED_GAP", "0,0").split(",")]   # every N bytes, no bytes for M cycles (starvation)
 
 
@@ -470,6 +472,13 @@ async def serve_defaults(dut):
             dut.def_q.value = def_rows[row]
             row = (row + 1) % len(def_rows)
             dut.def_row.value = M.RTL_ROW[row]
+
+
+async def move_header(dut, name, bit, clocks):
+    for _ in range(int(clocks)):
+        await RisingEdge(dut.clk)
+    q = getattr(dut, name)
+    q.value = int(q.value) ^ 1 << int(bit)
 
 
 @cocotb.test()
@@ -657,6 +666,8 @@ async def tile_vs_model(dut):
                     start_feed(dut, feed_lanes(dut, [d.tiles[tl[j]][1] for j in grp]))
                 else:
                     start_feed(dut, feed_bytes(dut, d.tiles[tl[grp[0]]][1]))
+                if HDR_MOVE:                            # planted: must end the run (rtl/tile_syntax.sv)
+                    cocotb.start_soon(move_header(dut, *HDR_MOVE))
                 symlog.clear()
                 mon = cocotb.start_soon(monitor_tile_syms(dut, syms)) if syms is not None else None
                 try:
