@@ -182,6 +182,7 @@ run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
 run ev_store_drain     bash -c 'python3 tb/formal/ev_store_drain.py build/ev_store_drain'   # the engines' deep store never overflows and a transform record that waits is always taken: proved for any time, small depths (K60-291)
 run rec_fifo_head      bash -c 'python3 tb/formal/rec_fifo_head.py build/rec_fifo_head'   # the event queue's head registers are the entry at the head: proved for any stream, tile starts and resets at any time (K60-317)
 run add_clip           bash -c 'python3 tb/formal/add_clip.py build/add_clip'   # prediction + residual clipped (px_pkg::add_clip) is the wide sum with its two comparisons, for every input (K60-317)
+run dq_clip            bash -c 'python3 tb/formal/dq_clip.py build/dq_clip'   # a dequantised coefficient clipped (px_pkg::dq_clip) is the absolute value, shifted, with its two comparisons, for every input (K60-317)
 run pic_slots          bash -c 'python3 tb/formal/pic_slots.py build/pic_slots'   # why one port is enough for the ring of the final picture: the slots' books in the RTL, proved for any time (K60-266)
 run strip_slots bash -c 'python3 tb/formal/strip_slots.py build/strip_slots'   # the final picture by slots of a superblock column: no slot lost, no strip early, no standstill, any order (K60-266)
 run fi_near_end        python3 tb/formal/fi_near_end.py   # why a term of ipred's near_end for filter-intra changes nothing (K60-274, fault nearlyfi)
