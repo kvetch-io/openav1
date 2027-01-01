@@ -496,6 +496,7 @@ module ref_fetch
             if (rd_en) rd_r <= mem[slot_tk];
 `ifndef SYNTHESIS
             else if (wr_take || wr_last) rd_r <= ~rd_r;   // a beat the row does not have, or no row: wrong in every bit
+            if (px_pkg::sram_clash(rd_en && we_q && wa_q == slot_tk)) rd_r <= ~mem[slot_tk];
 `endif
         end
         assign row_raw[gb*512 +: 512] = rd_r;

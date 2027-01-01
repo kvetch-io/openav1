@@ -38,6 +38,8 @@ for n in "${names[@]}"; do
   TS_NETLIST=mc_filt=$o/$n.sv TS_BUILD_TAG=${MR_TAG:-mcr}$n python tb/runner.py mc_filt test_mc_rows > "$o/$n.log" 2>&1; rc=$?
   if [ "$n" = none ]; then [ $rc = 0 ] || { echo "mc_rows_faults.sh: fails without a fault, see $o/$n.log"; bad=1; }
   elif [ $rc != 0 ] && why=$(grep -oE "AssertionError: (run |[0-9]+ runs ).*" "$o/$n.log" | head -n 1) && [ -n "$why" ]; then seen=$((seen + 1)); echo "$n: seen, ${why:16:150}"
+  # mc_filt's own check stops a run before the samples are compared (K60-311)
+  elif [ $rc != 0 ] && why=$(grep -oE "%Fatal: .*mc_filt: .* in the clock of (its|their) write" "$o/$n.log" | head -n 1) && [ -n "$why" ]; then seen=$((seen + 1)); echo "$n: seen, mc_filt:${why##*mc_filt:}"
   else echo "mc_rows_faults.sh: '$n' was not seen (rc $rc), see $o/$n.log"; bad=1; fi
 done
 # runs that mc_filt cannot hold, one value past its limit in each (rtl unchanged): its check at the start must stop them; a run at the limits starts

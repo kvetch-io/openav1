@@ -28,5 +28,8 @@ module seg_band
     always_ff @(posedge clk) begin
         if (we) mem[wa] <= w_data;
         rd_data <= mem[ra];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(we && wa == ra)) rd_data <= ~mem[ra];
+`endif
     end
 endmodule

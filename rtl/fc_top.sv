@@ -118,6 +118,10 @@ module fc_top
     always_ff @(posedge clk) begin
         if (dw_we[0]) begin dmem1[d_wa] <= dw_info[0]; dmem2[d_wa] <= dw_info[0]; end
         d_q1 <= dmem1[d_ra1]; d_q2 <= dmem2[d_ra2];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(dw_we[0] && d_wa == d_ra1)) d_q1 <= ~dmem1[d_ra1];
+        if (px_pkg::sram_clash(dw_we[0] && d_wa == d_ra2)) d_q2 <= ~dmem2[d_ra2];
+`endif
     end
     assign yd[0] = 7'd0; assign yd[1] = d_q1; assign yd[2] = d_q2;
 

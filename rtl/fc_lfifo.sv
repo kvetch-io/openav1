@@ -31,6 +31,9 @@ module fc_lfifo #(
     always_ff @(posedge clk) begin
         if (in_valid && in_ready) mem[wp[AW-1:0]] <= in_data;
         if (rd) m_q <= mem[rp[AW-1:0]];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(rd && in_valid && in_ready && wp[AW-1:0] == rp[AW-1:0])) m_q <= ~mem[rp[AW-1:0]];
+`endif
         if (m_move) out_data <= m_q;
         if (rst) begin wp <= '0; rp <= '0; m_v <= 1'b0; o_v <= 1'b0; end
         else begin

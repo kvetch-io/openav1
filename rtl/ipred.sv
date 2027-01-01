@@ -587,6 +587,12 @@ module ipred
         if (fq_v && fq_bk == 2'd2) fi_b2[{fq_r, fq_c[2]}] <= fi_next_packed;
         if (fq_v && fq_bk == 2'd3) fi_b3[{fq_r, fq_c[2]}] <= fi_next_packed;
         fe_q0 <= fi_b0[{fe_rn, fe_un}]; fe_q1 <= fi_b1[{fe_rn, fe_un}]; fe_q2 <= fi_b2[{fe_rn, fe_un}]; fe_q3 <= fi_b3[{fe_rn, fe_un}];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(fq_v && fq_bk == 2'd0 && {fq_r, fq_c[2]} == {fe_rn, fe_un})) fe_q0 <= ~fi_b0[{fe_rn, fe_un}];
+        if (px_pkg::sram_clash(fq_v && fq_bk == 2'd1 && {fq_r, fq_c[2]} == {fe_rn, fe_un})) fe_q1 <= ~fi_b1[{fe_rn, fe_un}];
+        if (px_pkg::sram_clash(fq_v && fq_bk == 2'd2 && {fq_r, fq_c[2]} == {fe_rn, fe_un})) fe_q2 <= ~fi_b2[{fe_rn, fe_un}];
+        if (px_pkg::sram_clash(fq_v && fq_bk == 2'd3 && {fq_r, fq_c[2]} == {fe_rn, fe_un})) fe_q3 <= ~fi_b3[{fe_rn, fe_un}];
+`endif
         if (fq_v) fe_byp <= fi_next_packed;
         for (int b = 0; b < 4; b++) fe_hit[b] <= fq_v && fq_bk == 2'(b) && fq_r == fe_rn && fq_c[2] == fe_un;
     end

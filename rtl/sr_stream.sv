@@ -201,6 +201,7 @@ module sr_stream
             if (rd) rq <= mem[r_j[7:0]];
 `ifndef SYNTHESIS
             else if (adv) rq <= ~rq;           // a beat without a line: wrong in every bit, r1_v is 0
+            if (px_pkg::sram_clash(rd && a_step && a_slot == 3'(b) && a_ln == r_j[7:0])) rq <= ~mem[r_j[7:0]];
 `endif
         end
     end endgenerate
@@ -210,6 +211,9 @@ module sr_stream
         // the pipeline
         if (adv) begin
             r1_v <= rd; r1_b <= r_b; r1_l <= (r_j + 9'd1 == nl); r1_t <= tg[r_j[7:0]];
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(tg_we && a_ln == r_j[7:0])) r1_t <= ~tg[r_j[7:0]];
+`endif
             // the window from lane 0's tap 0 on (w_off + j <= 22)
             for (int j = 0; j < 16; j++)
                 for (int o = 0; o < 8; o++)

@@ -82,6 +82,9 @@ module edge_line
     logic            s1, rc1;
     logic [1:0]      rp1;
     logic [1:0]      l1, l2;
+`ifndef SYNTHESIS
+    logic [3:0]      clash;                                  // with sel_early: samples of the group read that were written in the clock of the request. dec_top stops if one is used (K60-311)
+`endif
     // per class, one set of lane memories per column phase (x[3:2]): the two 4-wide writes of a cycle of one class
     // are neighbouring groups (the chroma lane's), so each set sees at most one of them, and a 16-wide write puts one group in each
     generate for (genvar cl = 0; cl < 2; cl++) begin : g_cl
@@ -109,6 +112,13 @@ module edge_line
             if (wbe[2]) mem2[waddr] <= wd[2*PW +: PW];
             if (wbe[3]) mem3[waddr] <= wd[3*PW +: PW];
             q1[cl][gp] <= {mem3[raddr], mem2[raddr], mem1[raddr], mem0[raddr]};
+`ifndef SYNTHESIS
+            if (rplane != 2'd0 ? cl == 1 : cl == 0) if (rx[3:2] == 2'(gp)) clash <= wbe & {4{re && is_last(rplane, ry) && waddr == raddr}};
+            if (px_pkg::sram_clash(wbe[0] && waddr == raddr)) q1[cl][gp][0*PW +: PW] <= ~mem0[raddr];
+            if (px_pkg::sram_clash(wbe[1] && waddr == raddr)) q1[cl][gp][1*PW +: PW] <= ~mem1[raddr];
+            if (px_pkg::sram_clash(wbe[2] && waddr == raddr)) q1[cl][gp][2*PW +: PW] <= ~mem2[raddr];
+            if (px_pkg::sram_clash(wbe[3] && waddr == raddr)) q1[cl][gp][3*PW +: PW] <= ~mem3[raddr];
+`endif
         end
 `ifndef SYNTHESIS
         always_ff @(posedge clk)

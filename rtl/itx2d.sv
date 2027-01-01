@@ -224,6 +224,9 @@ module itx2d #(
 `ifdef HELD_JUNK
                 else q <= MWD'({2{$urandom}});
 `endif
+`ifndef SYNTHESIS
+                if (px_pkg::sram_clash(tm_re && |bwe && tm_waddr == tm_raddr[gb])) q <= ~mem[tm_raddr[gb]];
+`endif
             end
         end
     endgenerate
@@ -335,6 +338,9 @@ module itx2d #(
                 if (res_re) q <= mem[rs_raddr[gb]];
 `ifdef HELD_JUNK
                 else q <= RWD'({3{$urandom}});
+`endif
+`ifndef SYNTHESIS
+                if (px_pkg::sram_clash(res_re && wr_all_r && (wr_col_r || wr_flat_r) && rs_waddr[gb] == rs_raddr[gb])) q <= ~mem[rs_raddr[gb]];
 `endif
             end
         end
@@ -945,6 +951,9 @@ module itx2d #(
                 || TW'($signed(MB'(wr_vec[32 + k]))) != wr_vec[32 + k] || (wr_col && TW'($signed(MC'(wr_vec[32 + k]))) != wr_vec[32 + k]))
                 $fatal(1, "itx2d: element %0d or %0d of the vector stored (%0d, %0d) does not fit its part of the word", k, 32 + k, wr_vec[k], wr_vec[32 + k]);
         end
+        // the residual is read from the third clock after done on, and the block behind it writes the other half (coef_buf, res_buf)
+        if (res_re && wr_all_r && (wr_col_r || wr_flat_r))
+            for (int b = 0; b < 16; b++) if (rs_waddr[b] == rs_raddr[b]) $fatal(1, "itx2d: the residual's bank %0d is read at %0d in the clock of its write", b, rs_raddr[b]);
         if ((state == S_STRM && ri < real_cnt) || (state == S_ENG && (l_on || go)) || fl)
             for (int b = 0; b < 32; b++)
                 if ((tm_we_a[b] || tm_we_b[b]) && tm_waddr == tm_raddr[b] && !(fl && fcnt != 3'd0))

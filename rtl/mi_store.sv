@@ -81,6 +81,7 @@ module mi_store
         if (rd_re) i_rdata <= lf_info[i_raddr];
 `ifndef SYNTHESIS
         else i_rdata <= ~i_rdata;                       // an answer nobody asked for is wrong in every bit
+        if (px_pkg::sram_clash(rd_re && i_we && (HALF == 0 || (i_wr[0] && i_wc[0])) && i_waddr == i_raddr)) i_rdata <= ~lf_info[i_raddr];
 `endif
     end
     // entry: {bsize 5, skip 1, seg 3, ref0 3, mode_type 1, the plane's deltas}
@@ -103,6 +104,7 @@ module mi_store
             if (rd_re && t_ra[3:0] == 4'(gk)) t_rd[gk] <= mem[t_graddr];          // one phase of the sixteen
 `ifndef SYNTHESIS
             else t_rd[gk] <= ~t_rd[gk];                       // an answer nobody asked for is wrong in every bit
+            if (px_pkg::sram_clash(rd_re && t_ra[3:0] == 4'(gk) && t_wep && t_ph[gk] && t_gwaddr == t_graddr)) t_rd[gk] <= ~mem[t_graddr];
 `endif
         end
     end
@@ -218,9 +220,14 @@ module mi_store
         if (lrr_re) u_rdata <= lr_units[u_raddr];
 `ifndef SYNTHESIS
         else u_rdata <= ~u_rdata;                       // an answer nobody asked for is wrong in every bit
+        if (px_pkg::sram_clash(lrr_re && lr_we && lr_rec.plane == 2'(PL) && u_waddr == u_raddr)) u_rdata <= ~lr_units[u_raddr];
 `endif
     end
     assign lrr_rec = lr_unit_t'(u_rdata);
+`ifndef SYNTHESIS
+    // a unit's record comes with the syntax of the superblock its first sample lies in, and a sample is filtered after its superblock is reconstructed
+    always_ff @(posedge clk) if (!rst && lrr_re && lr_we && lr_rec.plane == 2'(PL) && u_waddr == u_raddr) $fatal(1, "mi_store: restoration unit %0d, %0d read in the clock of its write", lrr_row, lrr_col);
+`endif
 
     // ---- store ports: the writers store one entry per cycle while busy (their FSMs step the indices)
     assign i_we = blk_busy && !rst;

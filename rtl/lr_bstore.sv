@@ -51,12 +51,15 @@ module lr_bstore
             if (bl_re) q <= mem[{bl_k[1:0], r_seg}];
 `ifndef SYNTHESIS
             else q <= ~q;                      // an answer nobody asked for is wrong in every bit
+            if (px_pkg::sram_clash(bl_re && wr_valid && wr_tag[1:0] == 2'(l) && {wr_tag[3:2], w_seg[CW-2:0]} == {bl_k[1:0], r_seg})) q <= ~mem[{bl_k[1:0], r_seg}];
 `endif
         end
         assign bl_rd[8*PW * l +: 8*PW] = (8*PW)'(q);
     end endgenerate
 `ifndef SYNTHESIS
     always_ff @(posedge clk) if (SUB != 0 && !rst && wr_valid && !ssx) $fatal(1, "lr_bstore: an 8-sample segment in a store of 4");
+    always_ff @(posedge clk) if (!rst && bl_re && wr_valid && {wr_tag[3:2], w_seg[CW-2:0]} == {bl_k[1:0], r_seg})
+        $fatal(1, "lr_bstore: boundary %0d, segment column %0d, line %0d read in the clock of its write", bl_k, r_seg, wr_tag[1:0]);
     always_ff @(posedge clk)
         if (!rst && !band_start && wr_valid && w_seg >= CW'(1 << (CW - 1)))
             $fatal(1, "lr_bstore: segment column %0d written, the store holds %0d", w_seg, 1 << (CW - 1));

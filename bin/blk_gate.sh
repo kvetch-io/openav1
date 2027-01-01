@@ -7,6 +7,7 @@
 # order; without it there is no control and the log says so. Steps in ~/gate/<block>/blk_gate.txt, last line BLK_GATE_DONE,
 # BLK_GATE_FAILED or BLK_GATE_ABORT (exit status 0 for the first only), and a line in ~/logs/gate-runs.log, as bin/gate.sh.
 set -u
+export SRAM_OLD=1     # the recording is for a netlist whose memories give the old word (tb/runner.py)
 blk=$1; shift
 BIN=$(cd "$(dirname "$0")" && pwd); W=${BGW:-~/openav1-wt-card}; G=~/gate/$blk; mkdir -p $G; L=$G/blk_gate.txt; : > $L
 blk_end() {     # however the script ends, by a signal too

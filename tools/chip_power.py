@@ -174,7 +174,7 @@ def sh(cmd, log=None, **kw):
 def mem_models(tsv, counters=True, collide=False):
     """behavioural models of the memory macros (chip_mems.cc's pins): a synchronous read gives the old content, zero at the start.
     counters: a line a port for the census, how often it was accessed (they need pow_top).
-    collide: a read that meets a write at one address in one clock gives the word inverted, as far as coll_bad() says so, and is counted (tools/chip_collide.py)
+    collide: a read that meets a write at one address in one clock gives the word inverted; 'pick': as far as coll_bad() says so, and it is counted (tools/chip_collide.py)
     Nothing else is in a macro: chip_mems.cc builds write-through and resets around it (K60-288)"""
     s = ''
     for line in open(tsv).read().splitlines()[1:]:
@@ -212,8 +212,12 @@ def mem_models(tsv, counters=True, collide=False):
                     k = max(n, wn); hit.append(f"((32'(R{x}_A) & ~32'd{k - 1}) == (32'(W{y}_A) & ~32'd{k - 1}) && |W{y}_EN)")
                     bits.append(f"({hit[-1]} && |W{y}_EN[(32'(R{x}_A) & 32'd{wn - n}) * {width} +: {n * width}])" if wn > n else hit[-1])
                 old = f'if (R{x}_EN) R{x}_Q <= '; assert body.count(old) == 1; word = re.search(re.escape(old) + r'(.*);\n', body)[1]
-                body = body.replace(f'{old}{word};\n', f"if (R{x}_EN) begin if ({' || '.join(hit)}) begin coll_hit({num}, 32'({' || '.join(bits)})); R{x}_Q <= inv != 0 ? ~{word} : {word}; end else R{x}_Q <= {word}; end\n")
-            body = f'    import "DPI-C" function int coll_bad(input int id);\n    import "DPI-C" function void coll_hit(input int id, input int bits);\n    int inv; initial inv = coll_bad({num});\n' + body
+                met = f'R{x}_Q <= ~{word};'
+                if collide == 'pick':
+                    met = f"begin coll_hit({num}, 32'({' || '.join(bits)})); R{x}_Q <= inv != 0 ? ~{word} : {word}; end"
+                body = body.replace(f'{old}{word};\n', f"if (R{x}_EN) begin if ({' || '.join(hit)}) {met} else R{x}_Q <= {word}; end\n")
+            if collide == 'pick':
+                body = f'    import "DPI-C" function int coll_bad(input int id);\n    import "DPI-C" function void coll_hit(input int id, input int bits);\n    int inv; initial inv = coll_bad({num});\n' + body
         # the reads take their word first (Q <= m[..] in the same block, before the writes)
         rd = ''.join('        ' + x for x in re.findall(r'^    always @\(posedge R\d+_CLK\) (.*\n)', body, re.M)); body = re.sub(r'^    always @.*\n', '', body, flags=re.M)
         if ' assign ' in body:

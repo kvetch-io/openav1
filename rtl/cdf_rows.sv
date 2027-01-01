@@ -45,14 +45,23 @@ module cdf_rows
     always_ff @(posedge clk) begin
         if (we && w4)  mem4[wa4]  <= {wd[245:240], wd[47:0]};
         if (re && r4)  q4  <= mem4[ra4];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(re && r4 && we && w4 && wa4 == ra4)) q4 <= ~mem4[ra4];
+`endif
     end
     always_ff @(posedge clk) begin
         if (we && w2)  mem2[wax]  <= {wd[245:240], wd[15:0]};
         if (re && r2)  q2  <= mem2[rax];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(re && r2 && we && w2 && wax == rax)) q2 <= ~mem2[rax];
+`endif
     end
     always_ff @(posedge clk) begin
         if (we && w16) mem16[wax] <= wd;
         if (re && r16) q16 <= mem16[rax];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(re && r16 && we && w16 && wax == rax)) q16 <= ~mem16[rax];
+`endif
     end
 
     // the memory read last: the choice is ready at the clock edge, the memories' words come later

@@ -29,6 +29,7 @@
 #   - the netlist replays under Verilator (vgate): ONE build of the funcsim netlist (VOPT / VTHR: g++ opt and --threads), the
 #     shards in parallel. The shards run through ramq (kind vreplay).
 set -u
+export SRAM_OLD=1     # the recording is for a netlist whose memories give the old word (tb/runner.py)
 BIN=$(cd "$(dirname "$0")" && pwd)   # bin/ of the worktree this script runs from (gate_record.sh beside it)
 L=~/measure1080/pf_gate${PFTAG:?PFTAG=<name of this rung>}.txt; : > $L
 W=${PFW:?PFW=<worktree at the commit>}

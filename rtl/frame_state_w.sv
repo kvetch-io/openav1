@@ -60,10 +60,16 @@ module frame_state_w
     always_ff @(posedge clk) begin
         if (mv_we) for (int b = 0; b < 8; b++) if (mv_be[b]) mv_mem[mv_wa][8*b +: 8] <= mv_wd[8*b +: 8];
         mv_rd <= mv_mem[mv_ra];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(mv_we && |mv_be && mv_wa == mv_ra)) mv_rd <= ~mv_mem[mv_ra];
+`endif
     end
     always_ff @(posedge clk) begin
         if (sg_we) for (int b = 0; b < 16; b++) if (sg_be[b]) seg_mem[sg_wa][8*b +: 8] <= sg_wd[8*b +: 8];
         sg_rd <= seg_mem[sg_ra];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(sg_we && |sg_be && sg_wa == sg_ra)) sg_rd <= ~seg_mem[sg_ra];
+`endif
     end
     // DMA reads: MV beat = one 64-bit word; seg beat = half of a 128-bit word
     logic rd_sel_q, rd_half_q;

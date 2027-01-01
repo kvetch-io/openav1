@@ -992,6 +992,8 @@ module dec_top
                 // the two readers never have one bank of a plane in the same clock: since K60-257 step B the chain works in reconstruction's own
                 // row, and gives way by bk_hold (counted in bk_waits)
                 if (sh_lost) $fatal(1, "[nofb0] t=%0t %s read x %0d y %0d plane %0d (row %0d): the filter chain reads the same bank of the row store", $time, SHN[sh1_k], sh1_x, sh1_y, sh1_pl, sh1_row);
+                // a chip's memory gives anything for a word written in the clock of its read (K60-311). In the row store sram_1r1w stops on it; these reads are edge_line's
+                if (sh1_k == 3'd1 && |(sh1_be[4 * sh1_xp +: 4] & u_el.clash)) $fatal(1, "[edge_line] t=%0t read x %0d y %0d plane %0d: a sample used is written in the clock of its read", $time, sh1_x, sh1_y, sh1_pl);
             end
             if (sh2_v && !frame_start) begin
                 sh_n[sh2_k] <= sh_n[sh2_k] + 1; sh_smp[sh2_k] <= sh_smp[sh2_k] + $countones(sh2_be);

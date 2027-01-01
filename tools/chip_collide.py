@@ -3,9 +3,9 @@
 
   chip_collide.py <chip dir> <work dir> [--ivf a,b] [--frames 1] [--jobs 3] [--off a,b | --only a,b] [--name NAME]
 
-The RTL gives the old word. A compiled memory with a read and a write port usually leaves that read undefined. tools/chip_lockstep.py gives the old word too, and so do
-the FPGA's memories, so neither can show a decoder that needs it. Here every memory macro of the netlist returns the word inverted, all of its bits, and until its next read,
-when a read and a write with any bit enabled overlap in one clock. The rest is the lockstep: the netlist beside the RTL, every output compared in every clock, a
+A compiled memory with a read and a write port usually leaves that read undefined; the FPGA's memories give the old word. tools/chip_lockstep.py inverts it in every memory
+and says only that an output differs. This one finds the memory: every memory macro of the netlist returns the word inverted, all of its bits, and until its next read,
+when a read and a write with any bit enabled overlap in one clock; which ones do is chosen, and the collisions are counted. The rest is the lockstep: the netlist beside the RTL, every output compared in every clock, a
 channel's address and data while it is valid.
 Every stream is a run of its own beside the others (--jobs at a time) from one build; a second call with the same work dir uses the build again.
 
@@ -88,8 +88,8 @@ def main():
     done = lambda n: os.path.exists(f'{w}/{n}') and open(f'{w}/{n}').read() == key
     if not done('built'):
         if not done('compiled'):
-            open(f'{w}/coll.cpp', 'w').write(COUNT); cl.netlist(chip, w, a.jobs, collide=True); open(f'{w}/compiled', 'w').write(key)
-        cl.checker(w, collide=True)
+            open(f'{w}/coll.cpp', 'w').write(COUNT); cl.netlist(chip, w, a.jobs, count=True); open(f'{w}/compiled', 'w').write(key)
+        cl.checker(w, count=True)
         if bench({'TS_BUILD_ONLY': '1', 'TS_IVF': a.ivf}, f'{w}/build.log'):
             sys.exit(f'chip_collide: the bench does not build: {w}/build.log')
         open(f'{w}/built', 'w').write(key); print('built', flush=True)

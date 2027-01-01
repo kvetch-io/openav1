@@ -280,6 +280,11 @@ if os.environ.get("TS_NOCHECK") == "1":
 if os.environ.get("CHIP_NETLIST"):
     _n = Path(os.environ["CHIP_NETLIST"]).resolve()
     build_args += ["-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-MULTITOP", "-Wno-DECLFILENAME", str(_n / "nlib" / "libnl_lib.a"), *map(str, sorted(_n.glob("*.cpp")))]
+# SRAM_OLD=1: a memory's word read in the clock of its write is the old one, not the inverted one (px_pkg.sv sram_clash, K60-311). Always with a netlist beside
+# the RTL (a fault would be in both alike) and for recordings that a netlist is replayed against
+if os.environ.get("SRAM_OLD") == "1" or any(os.environ.get(k) for k in ("CHIP_NETLIST", "POW_REC", "RECON_REC")):
+    build_args += ["-DSRAM_OLD"]
+    build_dir = build_dir if os.environ.get("TS_BUILD_TAG") else build_dir.parent / (build_dir.name + "_old")
 # HELD_JUNK=1: data registers and memory outputs whose enable is off take random bits instead of keeping their value, so that a use
 # without its valid is seen (K60-283)
 if os.environ.get("HELD_JUNK") == "1":
