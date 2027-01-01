@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """chip_trunk.py plan <floor directory> <state> <registers.tsv> <out directory> [<registers a tap>]
 chip_trunk.py report <out directory> <pairs.tsv>
+chip_trunk.py crossings <out directory> <prefix of -setup.tsv and -hold.tsv> <ns>...
 
 The chip's clock from the middle of the die to a tap over every piece of about 1,630 registers, as real wires (docs/chip-floorplan.md, "The clock between the blocks", K60-297): a tree that
 halves the taps again and again, buffers only where cells can stand, wires on metal7 and 8. plan writes what bin/chip_wire_trial.sh routes, extracts and times; report: when the clock reaches
@@ -104,5 +105,18 @@ def report(out, pairs):
     ins = {q: max(apart(x, y) for x in l for y in l if x != y) for q, l in by.items() if len(l) > 1}; print('inside a part, between its taps:', ', '.join(f'{q} {v:.3f}' for q, v in sorted(ins.items(), key=lambda q: -q[1])))
 
 
+def crossings(out, ends, *inside):
+    """what the crossings (ends-setup.tsv, ends-hold.tsv of chip_skew.py) say to the trunk plus a tree in every block whose registers are `inside` ns apart behind their taps, derated. The worst of
+    both added up, which is more than one pair of registers will see. A hold miss is saved by a delay at the end if setup there has the time, or at the block's pin"""
+    t = {(a, b): float(v) for a, b, v in W.rows(os.path.join(out, 'apart.tsv'))}
+    d = {n: {(a, b, e): float(s) for a, b, s, _, e in W.rows(f'{ends}-{n}.tsv')} for n in ('setup', 'hold')}
+    print('inside\tworst pair\tsetup misses\thold misses\tnot to be saved at the end\tsetup misses by pair')
+    for v in map(float, inside):
+        u = {k for k, s in d['setup'].items() if k[:2] in t and s < t[k[:2]] + v}; h = {k: t[k[:2]] + v - s for k, s in d['hold'].items() if k[:2] in t and s < t[k[:2]] + v}
+        bad = {k for k, x in h.items() if k not in u and d['setup'].get(k, 9) - x * 1.05 / .9 < t[k[:2]] + v}
+        print(f'{v}\t{max(t.values()) + v:.3f}\t{len(u)}\t{len(h)}\t{len(bad)}\t' + '; '.join(f'{a}>{b} {c}' for (a, b), c in collections.Counter(k[:2] for k in u).most_common(9)))
+        if bad: print('\tnot to be saved at the end: ' + '; '.join(f'{a}>{b} {c}' for (a, b), c in collections.Counter(k[:2] for k in bad).most_common(9)))
+
+
 if __name__ == '__main__':
-    {'plan': plan, 'report': report}[sys.argv[1]](*sys.argv[2:])
+    {'plan': plan, 'report': report, 'crossings': crossings}[sys.argv[1]](*sys.argv[2:])

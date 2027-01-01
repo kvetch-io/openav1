@@ -44,10 +44,10 @@ proc constrain {} {
     set_max_fanout 32 [current_design]
     # scan pins (tools/chip_scan.py): scan_en moves only while the clock stands, the chain's ends belong to the tester. So do the self-test's four (tools/chip_mbist.py): they stand still for the whole test. From flip-flop to flip-flop the chain is timed like any path
     foreach q [all_inputs] {
-        if {[regexp {^(scan|mt)_} [get_full_name $q]]} { set_false_path -from $q }
+        if {[regexp {^((scan|mt)_|test_mode$)} [get_full_name $q]]} { set_false_path -from $q }
     }
     foreach q [all_outputs] {
-        if {[regexp {^(scan|mt)_} [get_full_name $q]]} { set_false_path -to $q }
+        if {[regexp {^((scan|mt)_|test_mode$)} [get_full_name $q]]} { set_false_path -to $q }
     }
 }
 # derates for variation on the chip; derate 0 is for the comparison. The neighbours' clock (io) is a number without a tree: nothing is taken off it
@@ -68,7 +68,7 @@ proc rc {} { set_cmd_units -time ns -capacitance fF -resistance kOhm -distance u
 # often ends too. Before the repair, which would choose the place itself. Only where setup at the pin has the time
 proc pin_buffers {} {
     global L; set block [ord::get_db_block]; set k 0; set ports 0; set no {}
-    foreach q [all_inputs] { set n [get_full_name $q]; if {[regexp {^(clk(_t\d+)?|rst|scan_.*|mt_.*)$} $n]} { continue }
+    foreach q [all_inputs] { set n [get_full_name $q]; if {[regexp {^(clk(_t\d+)?|rst|test_mode|scan_.*|mt_.*)$} $n]} { continue }
         set h [get_property $q slack_min]; set u [get_property $q slack_max]; if {abs($h) > 1e6 || $h >= $L(margin_hold)} { continue }
         set m [expr {int(ceil(($L(margin_hold) - $h) / 0.027))}]; set b [$block findBTerm $n]; set net [$b getNet]; set to [$net getITerms]; if {![llength $to]} { continue }
         if {abs($u) < 1e6 && $u - 0.037 * $m < 0} { lappend no $n; continue }
