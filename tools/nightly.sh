@@ -724,6 +724,7 @@ run dec_host_gate_tile OK_NEED=noframe:1 GATE_NEED=5 GATE_TWIN=1 FBX=9 FBY=9 ITX
 # (GATE_TWIN_READS=ring) must pass, and must stop the run when that reason is taken out
 run dec_host_gate_strips OK_NEED=gate_faults:1 GATE_TWIN_READS=ring BENCH=test_dec_host_inter TS_PLUSARGS=+gate_hold=64 TS_PAUSE=300 TS_NEED_RING=300 TS_NEED=bd10:1 PK10=1 TS_FLUSH_SLOW=1 FL_RDSTALL=5 TS_AXI_HOLD="m_rf_axi_:w=0.5/400" FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 FL_STRIP=128 FB2_SLOTS=4 TS_POOL=10 TE=2 TS_IVF="$PWD/streams/synth/natural_lf_cdef_lr_10bit.ivf" TS_FRAMES=0 bash tools/gate_faults.sh "flush +gate_drop=3"
 run dec_host_rdberr    TS_NEED=inter:5 TS_RD_BERR=1,2,3,5 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$ARGON/test5439.obu" python tb/runner.py dec_host test_dec_host_inter   # failed reference reads in frames one behind the other, no soft reset: ERR bit 4 for each, and only for them (AV1-21)
+run lockstep_verdicts  python3 tools/test_chip_lockstep.py     # the netlist comparison's verdicts: 1 only for a difference seen, 2 when nothing was judged (K60-311)
 run features_unit       python3 tools/test_features.py     # the feature counts behind TS_NEED against another decoder's (K60-299)
 run host_parser_unit   python3 tools/host/test_parser.py  # damaged streams: a clean error each, one bad unit loses a frame (AV1-21)
 run host_recover_unit  OK_NEED=flips:400,gave_up:150,lost:1000 python3 tools/host/test_recover.py # a frame the decoder gives up is lost, the next one is right (AV1-21)

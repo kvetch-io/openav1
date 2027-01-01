@@ -12,7 +12,7 @@ Every stream is a run of its own beside the others (--jobs at a time) from one b
 --off:  these memories keep the old word (they are counted all the same); --only: all others keep it. Names as the first column of the table, or a part of them:
         `mv_mem` is every memory with that in its module's name. --only none: only count.
 Result: <work dir>/<name>/<stream>.tsv, a line a memory: reads that met a write up to the first clock with a difference, those that overlap in enabled bits, the first and the last
-clock, whether the word was inverted; and <work dir>/<name>/summary.txt. Exit status 1 if an output differed.
+clock, whether the word was inverted; and <work dir>/<name>/summary.txt. Exit status 1 if an output differed, 2 if a stream was not judged (no build, a bench that stopped).
 A difference does not say which memory: --off the suspects, or --only one, from the same build. No collision in a run proves nothing."""
 import argparse
 import concurrent.futures
@@ -98,7 +98,7 @@ def main():
         s = os.path.basename(ivf); o = f'{d}/{s}.raw'; log = f'{d}/{s}.log'
         rc = bench({'TS_RUN_ONLY': '1', 'TS_IVF': ivf, 'TS_TEST_DIR': f'{d}/{s}.run', 'COLL_BAD': f'{d}/bad.txt', 'COLL_OUT': o, **({'TS_FRAMES': a.frames} if a.frames else {})}, log)
         text = open(log, errors='replace').read(); ls = [l[l.index('LOCKSTEP'):] for l in text.splitlines() if 'LOCKSTEP: ' in l]
-        same = rc == 0 and bool(ls) and ls[-1].endswith('-> PASS') and not any(l.startswith('LOCKSTEP: clock') for l in ls)
+        same = cl.judge(text, rc)
         head, *rows = open(o).read().splitlines() if os.path.exists(o) else ['# no counts']
         m = re.search(r'memories (\d+) inverting (\d+)', head)
         if not m or int(m[1]) != len(t):
@@ -107,15 +107,15 @@ def main():
             f.write('memory\tmodule\tarray\tshape\tports\tcollisions\toverlap_in_enabled_bits\tfirst\tlast\tinverted\n')
             for r in rows:
                 i, *c = r.split('\t'); x = t[int(i)]; f.write('\t'.join([f'csram_{i}', *x, *c]) + '\n')
-        return s, same, [f"{s}: {'no output differs' if same else 'OUTPUTS DIFFER' if any('LOCKSTEP: clock' in l for l in ls) else 'BENCH FAILED'}, bench rc {rc}, {head[2:]}, memories with a collision {len(rows)}"] + ls[:4]
+        return s, same, [f"{s}: {'no output differs' if same else 'OUTPUTS DIFFER' if same is False else 'NOT JUDGED'}, bench rc {rc}, {head[2:]}, memories with a collision {len(rows)}"] + ls[:4]
 
     lines = [f'commit {sha} words.il {il[:12]} memories {len(t)}, inverting {len(bad)}, off {a.off}, only {a.only}, frames {a.frames or "all"}']
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
         res = []
         for s, same, ls in ex.map(one, a.ivf.split(',')):
             res.append(same); lines += ls; print('\n'.join(ls), flush=True)
-    open(f'{d}/summary.txt', 'w').write('\n'.join(lines) + '\n'); sys.exit(0 if all(res) else 1)
+    open(f'{d}/summary.txt', 'w').write('\n'.join(lines) + '\n'); v = cl.both(*res); sys.exit(2 if v is None else not v)
 
 
 if __name__ == '__main__':
-    main()
+    cl.status(main)

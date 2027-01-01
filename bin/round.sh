@@ -40,7 +40,7 @@ case "$verb" in
     D=$(chipdir); L=$HOME/chip/chip-b$n.log; cd "${W}c" || exit 1; env_
     ended() { grep -qE "ramq: chip-b$n: rc=" "$L" 2>/dev/null; }
     until [ -s "$D/words.il" ] && [ -s "$D/netlist.v" ]; do ended && { echo "CHIP ABORT: the synthesis ended without words.il or netlist.v"; exit 1; }; sleep 20; done
-    $ramq run sim --name "lock-b$n" --width 3 --base-gb 14 --per-worker-gb 0 -- python3 tools/chip_lockstep.py "$D" --jobs 3; a=$?; echo "lockstep rc=$a"
+    $ramq run sim --name "lock-b$n" --width 3 --base-gb 14 --per-worker-gb 0 -- python3 tools/chip_lockstep.py "$D" --jobs 3; a=$?; echo "lockstep rc=$a$(case $a in 0) ;; 1) echo ": THE NETLIST DIFFERS FROM THE RTL";; *) echo ": nothing judged, the netlist is not shown to be wrong nor right";; esac)"
     until ended; do sleep 20; done; grep -q "ramq: chip-b$n: rc=0" "$L" || { echo "CHIP ABORT: the synthesis failed"; exit 1; }
     $ramq run sim --name "pup-b$n" --width 2 --base-gb 34 --per-worker-gb 0 -- python3 tools/gate_powerup_net.py "$D"; b=$?
     echo "CHIP DONE lockstep rc=$a power-up rc=$b $(grep orders_not_chosen "$D/config.txt") $(date -u +%FT%TZ)"; [ $a = 0 ] && [ $b = 0 ];;
