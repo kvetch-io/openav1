@@ -133,3 +133,9 @@ but a band without a boundary row writes none, so it would also need to know whi
    blk_ctx above_rec 1,536; lr_stream g_cb 960; blk_ctx a_lvl 512; rec_fifo tx_q 432; edge_line 320; ipred fi_b 320; blk_ctx seg_prev 192 and
    seg_strip 192; seg_band 192; recon_top mi_map 128 and g_mk 112; mf_project bq 91; frame_state_w 58 and 48; fc_top dmem 14; pal_syntax cmap 12.
    `sr_stream tg` is read in every clock the pipeline moves; with `rd` as its enable its last, unused collisions go as well.
+
+**Where a difference starts: `tools/chip_lockstep.py --ports`.** The outputs alone say when the netlist leaves the RTL, not where. With `--ports` every port of every module with a
+clock is compared too, and the report names the first that differs, outputs before inputs. On the netlist with BUG-121 (test10111 frame 1) the decoder's outputs differ from clock 77,716;
+the first port is `bk_hold` of the row store at clock 63,048 of its own clock. With that line corrected 5,258 ports are compared over 251,027 clocks and none differs, nor on `inter_gm_8bit`
+frame 1 (48,229 clocks). Not compared: 2,431 ports of memories, clock cells, the top and five kinds of modules without a clock; the result names them.
+Exit status of both tools: 1 if something differs, 2 if nothing was judged.

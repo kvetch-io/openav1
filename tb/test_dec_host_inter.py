@@ -85,6 +85,21 @@ async def high_clocks(sig, total):
         total[0] += round((get_sim_time("ns") - t0) / CLK_NS)
 
 
+def sim_only(dut, name, get, none=0):
+    """A counter that only a simulation build has. Built as synthesised (TS_NOCHECK) it is missing: `none` then, and the log says so once."""
+    try:
+        return get()
+    except AttributeError:
+        if os.environ.get("TS_NOCHECK") != "1":
+            raise
+        if name not in sim_only.said:
+            sim_only.said.add(name); dut._log.info(f"TS_NOCHECK: {name} is not in the RTL as synthesised: taken as {none}, nothing is asked of it")
+        return none
+
+
+sim_only.said = set()
+
+
 def rec_counts(dut):
     """The engines' block records so far, by extension words (tile_engines)."""
     ts = dut.u_dec.u_ts
@@ -997,7 +1012,7 @@ async def decode_streams(dut, reset=True):
                 await ClockCycles(dut.clk, PAUSE)
                 if dram:
                     dram.report(f"{tag} frame")
-                hold_fc = int(dut.u_dec.rate_hold_fc.value)              # before the next frame start clears it
+                hold_fc = sim_only(dut, "rate_hold_fc", lambda: int(dut.u_dec.rate_hold_fc.value))              # before the next frame start clears it
                 layout = await flush_compare(ax, mem, th0, flush_base, planes, tag, stats, pic_bad=pic_bad, pre=pre, deblocked=frame["planes"],
                                              blocks=[b for dd in decs for b in dd.blocks], visible=not th0.allow_intrabc)
                 if "TS_NEED_RING" in os.environ:
@@ -1021,13 +1036,13 @@ async def decode_streams(dut, reset=True):
                 need.note(name, "wait_state", fs_held[0] - fs_before); fs_before = fs_held[0]
                 need.note(name, "cache_hits", AxiMem.cache_hits - hits_before); hits_before = AxiMem.cache_hits
                 need.note(name, "fold_hits", AxiMem.fold_hits - fold_before); fold_before = AxiMem.fold_hits
-                rec_now = rec_counts(dut)
+                rec_now = sim_only(dut, "kx", lambda: rec_counts(dut), [0] * 4)
                 for k, a, b in zip(("rec_x1", "rec_x2", "rec_x3", "rec_x4"), rec_now, rec_before):
                     need.note(name, k, a - b)
                 rec_before = rec_now
                 ext_n = sum(int(x.value) for x in dut.u_dec.u_ts.u_pace.ext_n)      # the card's counter P_ext<e>
                 need.note(name, "rec_full", ext_n - (ext_before if NO_RST else 0)); ext_before = ext_n
-                w_ibc = int(dut.u_dec.u_rc.ib_st[8].value)
+                w_ibc = sim_only(dut, "ib_st", lambda: int(dut.u_dec.u_rc.ib_st[8].value))
                 need.note(name, "wait_ibc", w_ibc - (ibc_before if NO_RST else 0)); ibc_before = w_ibc
                 ibc_census(decs, ibc)                        # flush_compare has read ERR as 0 behind them
                 if PERF_CSV:
