@@ -1,5 +1,7 @@
 # Chip memories: the arrays the RTL reads asynchronously (K60-184)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 > **Record of 2026-12.** Branch `k60-mem` is merged, and the whole decoder has been synthesised since. The figures that count now are the last row of [checkpoints/chip.csv](checkpoints/chip.csv): 407 MHz, 7.734 million NAND2 equivalents, 386,601 flip-flops, 276.7 Mbit (Nangate45, before layout, commit 32dbc94).
 
 docs/chip-figures.md measured the decoder at 21.86 M NAND2-equivalents and 1,518,692 flip-flops as written

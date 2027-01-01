@@ -1,5 +1,7 @@
 # State registers that synthesis gives another code (K60-293)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 **The point.** yosys' `fsm` pass turns a state register's binary code into a one-hot one: a flip-flop per state. If such a register has no reset, the chip can power up with none of these flip-flops on, or with
 several. The RTL has no such state, so no simulation of the RTL shows what happens then. Therefore, since batch 38:
 

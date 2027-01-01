@@ -1,5 +1,7 @@
 # What a find_mv_stack call costs, and reading ahead (K60-209)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 Why: on a one-tile inter frame the tile engine, not reconstruction, sets the frame time. NocturneDance-aom-ra-1t
 frame 41 (main `8674f0b`, NBQ = 4, `bin/whatif_frame.sh --card ... TS_PERF_SYN=1`): 4,491,225 clocks, of which the block
 FSM spends 1,491,189 (33.2 %) in `S_MVS_W`, waiting for `mv_stack`. That frame has 11,201 calls (`S_MVS` clocks, one a

@@ -1,5 +1,7 @@
 # Checkpoints
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](../chip-corners.md)).
+
 ## The chip line (`chip.csv`, since 2026-12-07)
 
 The goal is 4K60 on the delivered chip RTL, 45 nm first; the card is the test bench (Jonah, 2026-12-04). The

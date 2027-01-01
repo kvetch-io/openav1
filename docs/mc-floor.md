@@ -1,5 +1,7 @@
 # Where inter prediction's clocks go, and what sets the floor (K60-175)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 The yardstick is the chip: clocks a frame on real 4K clips (restated as the chip clock 4K60 needs,
 `tools/chip_buffer.py`), the clock the RTL reaches in a standard-cell library, and gates. The card is the test bench;
 its fps is not the figure. Everything here is `next` at fdc1b33 (card image u200-b8c90-fdc1b33) unless a line says

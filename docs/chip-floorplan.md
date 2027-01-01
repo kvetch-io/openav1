@@ -1,5 +1,7 @@
 # The whole decoder as a chip: cut list and top floorplan (K60-236)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 Step 2 of 5 towards a laid-out decoder; step 1, single blocks, is docs/chip-layout.md. Nangate45, typical corner. Decoder:
 commit 32dbc94, 4K configuration with four tile engines. **Every figure from that netlist is of one tile an engine (TPE = 1)**: cells, wires,
 needed clocks, and all that is computed from them. The decoder after batch 31 has two (TPE = 2); see section 1. **On paper**: areas, positions and wire delays here are computed from

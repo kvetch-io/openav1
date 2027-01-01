@@ -122,8 +122,8 @@
 > (FlowerKids-aom-hi-sb64, 45.0 Mbit/s, 50 pictures a second). The old rule, with every clip at 60, said 157 and 271.
 >
 > The worst stream within 40 Mbit/s is TimeLapse-aom-ra-1t (14.6 Mbit/s) up to k = 4. Margin (reach / need at k = 4), batch 35 with its reach
-> of 446 MHz: **1.87** within 40 Mbit/s, 1.70 over all, 3.36 on the two YouTube clips. Batch 34 (437 MHz): 1.81, 1.66, 3.00.
-> With estimated wire lengths (OpenROAD's placement, no routing) batch 35 reaches 418 MHz: 2.391 ns, `~/chip/decoder-nangate45-5c83038-rc16` timed again on
+> of 446 MHz (typical corner, as every reach on this page): **1.87** within 40 Mbit/s, 1.70 over all, 3.36 on the two YouTube clips. Batch 34 (437 MHz): 1.81, 1.66, 3.00.
+> With estimated wire lengths (OpenROAD's placement, no routing) batch 35 reaches 418 MHz at the typical corner: 2.391 ns, `~/chip/decoder-nangate45-5c83038-rc16` timed again on
 > 2026-12-28 with the 74 net drivers OpenROAD's netlist had lost (416 MHz without them).
 > **Two faults of the chip flow (K60-288):** the chip flow maps 59 memories of batch 35 to macros without write-through, where the RTL means the new word when it is
 > read in the clock it is written. The netlist lacks that bypass: up to 0.13 M NAND2 by estimate, and its delay is in neither clock figure. The RTL, the
@@ -132,8 +132,8 @@
 > exactly on f325a4e; all in the row address of chroma from luma's alpha). The step is removed; it brought next to nothing, and the 8 sums no measurable
 > difference in size or clock. **Closed on 2026-12-29:** the netlist of f325a4e with
 > both repaired ran beside the RTL for 1,640,258 clocks (29 frames, four streams) without a difference: 5.976 M NAND2, 2.212 ns (452 MHz) without wires, 2.362 ns (423 MHz) with
-> estimated ones. Figures of earlier netlists keep both faults.
-> For 32dbc94 (407 MHz): 1.50, 1.23 and 2.13,
+> estimated ones, both at the typical corner. Figures of earlier netlists keep both faults.
+> For 32dbc94 (407 MHz, typical corner): 1.50, 1.23 and 2.13,
 > where the text below has 2.30, 2.00 and 3.005.
 > A head start of k means that picture p is due (1 + k + p) picture times after the decoder starts. The clocks are `T_tile_busy` less
 > `P_late` (32dbc94 has no `P_late`), without the host's gap between frames; the even-spread row has the gap in. On the same clocks
@@ -155,8 +155,9 @@ Every figure names where it was read. "Measured" is the card or a synthesis run;
   picture, sets most needs at small k; with a large k it is the mean frame x 60. 10 + k frame buffers are enough for any stream.
   `bin/ctc_card.sh` prints the needs after every card run (`need.txt`).
 - **Reach**: the clock the whole decoder closes at in a process (`bin/chip_synth.sh decoder`, read by
-  `tools/chip_scoreboard.py`).
-- **Margin** = reach / need at k = 4. Proposed target (K60-28, 2026-12-05): 30 % to spare after layout.
+  `tools/chip_scoreboard.py`). **Always at the typical corner** of the library (Nangate45: 1.10 V, 25 C). A chip is signed off at the slow corner, where its
+  reach and its margin are smaller: [chip-corners.md](chip-corners.md).
+- **Margin** = reach / need at k = 4. Proposed target (K60-28, 2026-12-05): 30 % to spare after layout. It does not say at which corner; the reach it is compared with is typical.
 
 One command writes the row: `tools/chip_scoreboard.py --image <image> --append docs/checkpoints/chip.csv`.
 
@@ -173,7 +174,7 @@ engines (TPE = 2, K60-179, `docs/eight-columns.md`) and the tile engine's loop i
 these two clips hardly feel. The image runs at 90 MHz. The clocks were read a second time: in the first pass 4thTT was disturbed by
 other work on the host, see the last point.)
 
-- Reach, before layout: **407 MHz** (392), set by `u_dec/u_rc/u_itx` (inverse transform); then luma deblocking at 427, 433 and 440. No
+- Reach, before layout, typical corner: **407 MHz** (392), set by `u_dec/u_rc/u_itx` (inverse transform); then luma deblocking at 427, 433 and 440. No
   endpoint misses 400 MHz (201 did); clk2x worst path 2.156 ns. Margin at k = 4 on these two clips: **3.005** (2.818).
 - **The two halves of the margin are not quite the same decoder.** The card image takes two tile columns an engine (`TPE = 2`); the
   synthesis takes one (`TPE = 1`, `config.txt` of the run names no `TPE`; `bin/chip_synth.sh decoder` sets 2 since 2026-12-25, and chip.csv's last column says which a row is). At
@@ -255,7 +256,7 @@ The table of 2026-12-07 that stood here is in git at 8695cce. What became of its
 | vertical sides not held while the transform side works (K60-194) | built on a branch, 0.4 %, not merged |
 | the filter chain's pace, luma CDEF (K60-31, K60-120) | not checked for this revision |
 
-Reach: the slowest block is the inverse transform at 407 MHz, then luma deblocking at 427 (`chip.csv`). The tile
+Reach (typical corner): the slowest block is the inverse transform at 407 MHz, then luma deblocking at 427 (`chip.csv`). The tile
 engine's paths that led this list on 2026-12-07 (370 and 386 MHz) are gone from it.
 
 ## Memory traffic

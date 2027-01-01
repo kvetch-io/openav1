@@ -1,5 +1,7 @@
 # Self-guided restoration at rate (K60-32)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 _Design note, 2026-12-26, branch `k60-32-sgr`, on RTL 96b04b5. No product RTL. "S unit" = a self-guided restoration unit. A segment line is 8 samples in luma,
 4 in 4:2:0 chroma._
 

@@ -1,5 +1,7 @@
 # Prediction from a picture of another size: what it cost, and the change (K60-299, K60-300)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 **Built on 2026-12-30: changes A and B. On 2026-12-31: change C, for blocks predicted from two references.** The sections from "The paper" on are the paper of 2026-12-29 / 30 that
 led to A and B: "today" and "now" in them mean before these.
 

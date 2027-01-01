@@ -1,5 +1,7 @@
 # Where the syntax side's clocks go, and what sets the floor (K60-186)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 The yardstick is the chip: clocks a picture on real 4K clips, the clock the RTL reaches in a standard-cell library
 (Nangate45, block level, `bin/chip_synth.sh`), and gates. The card is the test bench; its fps is not the figure.
 Base = `next` at 9a5a3ff. The clip is 4thTTlsnjFo (3840 x 2160, 10 bit, 4 tile columns x 1 tile row, 64 x 64

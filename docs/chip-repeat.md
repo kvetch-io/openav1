@@ -1,5 +1,7 @@
 # The same RTL gives the same gates (K60-309)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 **The point.** Until 2026-12-31 one Yosys process synthesised the whole decoder, and what it made of a module hung on the names it had met before. So a module nobody had touched came out with other
 gates when something else changed: `cdef_dir` has the same RTL in df569ef and eb990c1c, was the slowest block both times, and the clock without wires went from 451 to 430 MHz. Now:
 
@@ -159,7 +161,7 @@ Tried on (2026-12-31, needed ns, mean and range of the eight orders):
 - **The choice looks at one module at a time.** A path through two modules is seen in two halves. The slowest such path is named above.
 - **Repair still sees the whole decoder.** OpenROAD's `repair_design` runs on the merged netlist. Its buffers in a module may differ when something else changes; that was not measured.
 - The figures from before (`docs/checkpoints/chip.csv`, up to eb990c1c) come from the old flow. `tools/chip_check.py`'s records from before are not compared with new ones (`+f3`).
-- `orders.tsv` is for Nangate45. The other two libraries get order 0.
+- `orders.tsv` is for Nangate45 at its typical corner. The other libraries, and every library with `--corner slow`, get order 0 unless `--order` names another.
 - **The store has a limit of 40 GB** (`LIMIT` in `tools/chip_modules.py`; 8.5 GB held 1,140 units). Every run ends by removing the units that were not used for longest, never one used in the last day.
   A folder in it can be deleted at any time; it is made again.
 

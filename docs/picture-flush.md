@@ -1,5 +1,7 @@
 # The picture flush (rtl/pic_flush.sv, K60-263)
 
+Clocks and delays of the chip's logic are Nangate45's at its typical corner unless a line says otherwise ([chip-corners.md](chip-corners.md)).
+
 A released superblock row of the finished picture is read from `fb2` and written to DRAM. Until 2026-12-26 one state machine in
 `dec_host` did this and lost 7 clocks at every line: the next line's first read waited for this line's last beat. Now four parts
 work at once, with queues between them.
