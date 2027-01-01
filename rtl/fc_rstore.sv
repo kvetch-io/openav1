@@ -252,7 +252,7 @@ module fc_rstore
             logic [7:0][1:0] need; logic [1:0] slot_q, xlo; logic [2:0] yi;
             always_ff @(posedge clk) begin
                 slot_q <= sl_b[p][1:0];
-                for (int i = 0; i < 8; i++) need[i] <= sl_b[p][1:0] - wbase[sb128_q ? 2'(i >> 1) : 2'(i)][1:0];
+                for (int i = 0; i < 8; i++) need[i] <= sl_b[p][1:0] - wbase[sb128_q ? i[2:1] : i[1:0]][1:0];      // (bits of i: 2'(i) is signed, and 2 and 3 would be -2 and -1, BUG-121)
             end
             assign yi = 3'(rq_y >> ((p != 0) ? 5 : 6)); assign xlo = sb64_h ? 2'(rq_x >> ((p != 0) ? 5 : 6)) : 2'(rq_x >> ((p != 0) ? 6 : 7));
             assign same_bank = (need[yi] == xlo) || (slot_q != sl_b[p][1:0]);

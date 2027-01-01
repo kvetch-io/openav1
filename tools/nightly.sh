@@ -165,6 +165,8 @@ run decl_order         bash -c 'python3 tools/check_decl_order.py rtl/*.sv && ec
 # no division or modulo by a signal in the image, in the chip or in the bridge to the DDR4 controller: Vivado builds the divider in one clock, yosys and the simulators say nothing (BUG-111, WF-116)
 run dividers           OK_NEED=configs:4,waived:2 bash tools/check_dividers.sh build/check_dividers
 run size_casts         bash -c 'python3 tools/check_casts.py --test && python3 tools/check_casts.py rtl/*.sv && echo "OK: {size_casts: clean}" || { echo "%Error: a size cast that a reader may take for something else (tools/check_casts.py)"; exit 1; }'   # the RTL's second reading, sv2v (K60-293)
+# a read past an array's end or a division by 0 has an open result, and the chip's front end need not choose what the simulation did: each such place is judged in tools/open_reads.tsv (BUG-121)
+run open_reads         bash -c 'python3 tools/check_open_reads.py --test && python3 tools/check_open_reads.py && echo "OK: {open_reads: clean}" || { echo "%Error: a read past an array or a division that nobody has judged (tools/check_open_reads.py)"; exit 1; }'
 run reset_check        bash -c 'python3 tools/reset_check.py --test && python3 tools/reset_check.py && echo "OK: {reset_check: clean}" || { echo "%Error: a valid, busy, state or pending without a reset (rtl/reset_waivers.txt)"; exit 1; }'   # BUG-103
 # the one list of RTL files (fpga/u200/build.sh) is whole, and a missing or doubled file is caught (WF-106)
 run rtl_files          bash -c 'tools/rtl_files_test.sh || { echo "%Error: the list of RTL files"; exit 1; }'
