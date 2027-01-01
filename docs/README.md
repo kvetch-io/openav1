@@ -78,6 +78,7 @@ Start with [code-tour.md](code-tour.md), [datasheet.md](datasheet.md) and [4k60-
 | [chip-memories.md](chip-memories.md) | arrays that were flip-flops, turned into memories | record |
 | [chip-memories-notes.tsv](chip-memories-notes.tsv) | input of `tools/chip_memories.py` | data |
 | [chip-layout.md](chip-layout.md) | single blocks placed | record of 9a5a3ff; the only layout figures there are |
+| [chip-corners.md](chip-corners.md) | the clock at the slow corner and hold at the fast one: the whole netlist and two finished layouts, with what was assumed for the memories | batch 40 (55fb240b); the layouts are older |
 | [chip-layout-itx.md](chip-layout-itx.md) | blocks laid out to finished metal at 330 MHz: `itx2d`, `ipred`, `sr_stream`, `cdef_dir`, `msac`, `blk_syntax`, `mc_filt` (K60-297) | figures with extracted wires, what is assumed, what it asks of floorplan and RTL |
 
 ## Memory and the FPGA cards
