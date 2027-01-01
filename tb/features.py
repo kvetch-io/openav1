@@ -36,7 +36,8 @@ SHORT = {
     "palette": ["intra: palette Y", "intra: palette UV"], "cfl": ["intra UV CFL"], "filter_intra": ["intra: filter intra"],
     "ibc": ["blocks: intra block copy"], "ibc_half": ["intra block copy: half-sample chroma"],
     "tx64": [f"transform {p} {s}" for p in ("Y", "UV") for s in ("64x64", "32x64", "64x32", "16x64", "64x16")],
-    "qmatrix": ["transform blocks with a quantiser matrix"], "lossless": ["frames: lossless"], "delta_q": ["frames: delta q"], "delta_lf": ["frames: delta lf"],
+    "qmatrix": ["transform blocks with a quantiser matrix"], "qm_level": ["quantiser matrix of another level than the block before"],
+    "qm_tiny": ["quantiser matrix of another place, 4x4 of one coefficient / an empty block / 4x4 of one"], "lossless": ["frames: lossless"], "delta_q": ["frames: delta q"], "delta_lf": ["frames: delta lf"],
     "segment": ["blocks in a segment above 0"], "seg_temporal": ["frames: segmentation temporal update"],
     "superres": ["frames: super-resolution"], "scaled": ["inter: scaled reference"], "scaled128": ["inter: scaled reference, 128x128"], "scaled128c": ["inter: scaled reference, 128x128 compound"], "deblock": ["deblocking frames, Y"], "cdef": ["CDEF 64x64 units filtered"],
     "cdef_skip": ["CDEF 64x64 units skipped"], "wiener": [f"restoration units, {p}: Wiener" for p in "YUV"], "sgr": [f"restoration units, {p}: self-guided" for p in "YUV"],
@@ -118,6 +119,10 @@ def count(n, s, h, decs):
         for (pl, size, ty, qm), k in dec.tx_count.items():
             pl = "UV" if pl else "Y"
             n[f"transform {pl} {T.Tx_Width[size]}x{T.Tx_Height[size]}"] += k; n[f"transform type {ty}"] += k; n["transform blocks with a quantiser matrix"] += k * qm
+        q = getattr(dec, "qm_seq", {})
+        for name, k in (("quantiser matrix of another level than the block before", "level"), ("quantiser matrix of another place than the block before", "place"),
+                        ("quantiser matrix of another place, 4x4 of one coefficient / an empty block / 4x4 of one", "tiny")):
+            n[name] += q.get(k, 0) if q else 0
         for b in dec.blocks:
             block(n, s, h, b)
 

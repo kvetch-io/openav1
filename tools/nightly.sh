@@ -184,6 +184,9 @@ run perf_names         bash -c 'python3 tools/check_perf_names.py && echo "OK: {
 # the loop-restoration record queues of the tile engines never overflow: a proof on the RTL text, and a stress bench (K60-242)
 run lr_queue           bash -c 'python3 tb/formal/lr_queue.py build/lr_queue'
 run ev_store_drain     bash -c 'python3 tb/formal/ev_store_drain.py build/ev_store_drain'   # the engines' deep store never overflows and a transform record that waits is always taken: proved for any time, small depths (K60-291)
+run rec_fifo_head      bash -c 'python3 tb/formal/rec_fifo_head.py build/rec_fifo_head'   # the event queue's head registers are the entry at the head: proved for any stream, tile starts and resets at any time (K60-317)
+run add_clip           bash -c 'python3 tb/formal/add_clip.py build/add_clip'   # prediction + residual clipped (px_pkg::add_clip) is the wide sum with its two comparisons, for every input (K60-317)
+run dq_clip            bash -c 'python3 tb/formal/dq_clip.py build/dq_clip'   # a dequantised coefficient clipped (px_pkg::dq_clip) is the absolute value, shifted, with its two comparisons, for every input (K60-317)
 run pic_slots          bash -c 'python3 tb/formal/pic_slots.py build/pic_slots'   # why one port is enough for the ring of the final picture: the slots' books in the RTL, proved for any time (K60-266)
 run strip_slots bash -c 'python3 tb/formal/strip_slots.py build/strip_slots'   # the final picture by slots of a superblock column: no slot lost, no strip early, no standstill, any order (K60-266)
 run fi_near_end        python3 tb/formal/fi_near_end.py   # why a term of ipred's near_end for filter-intra changes nothing (K60-274, fault nearlyfi)
@@ -300,6 +303,9 @@ run mc_lane_hw8        OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10
 run mc_lane_hw8_lat    OK_NEED=single:80,avg:40,dist:40,scaled:23,warp:28,bd8:10,bd10:9 HW8=2 TS_AXI_LAT=32 TS_AXI_OUT=16 python tb/runner.py mc_lane
 run pal_ctx_unit       python tb/runner.py pal_ctx          # the palette colour context (a case analysis since K60-183) vs the specification's procedure, all 2048 inputs
 run ev_store_unit      OK_NEED=ev_full:1400,br_full:2500,cut:60,tx_wait_x:15000,tx_wait_due:7000 ES_ITERS=180000 python tb/runner.py ev_store         # the deep event / block-record store: filled, wrapped, every event out in order (K60-202)
+run rec_fifo_unit      OK_NEED=take_next:400,clear_next:80,clear_head:40,push_last:1500,full_pop:3000,rst_held:100 RF_ITERS=120000 python tb/runner.py rec_fifo   # the event queue against a list, the coincidences at its head counted (K60-317)
+run rec_fifo_unit32    OK_NEED=take_next:100,clear_next:20,clear_head:10,full_pop:500 RF_DEPTH=32 RF_SEED=2 RF_ITERS=120000 python tb/runner.py rec_fifo   # the same at the decoder's depth
+run rec_fifo_faults    bash -c 'for f in "1 ev_taken" "2 ev_sb_early" "3 the head.s slot" "4 ev_sb_early"; do TS_PLUSARGS=+hd_fault=${f%% *} python tb/runner.py rec_fifo > logs/rec-fifo-fault${f%% *}.txt 2>&1; grep -q "AssertionError: clock [0-9]*: ${f#* } is" logs/rec-fifo-fault${f%% *}.txt || { echo "%Error: +hd_fault=${f%% *} was not found"; tail -5 logs/rec-fifo-fault${f%% *}.txt; exit 1; }; done; echo "OK: {rec_fifo_faults: all four found}"'   # a head that misses an early take, an early clear or an arriving event (K60-317)
 run pace_cnt_unit      python tb/runner.py pace_cnt         # the pace counters against a model: every rule, and the clocks a two-stage decoder loses to late bytes (K60-230 / K60-232)
 # a block's copy of the frame registers vs a model of dec_host's (docs/chip-registers.md, K60-236), with two tiles an engine and with one;
 # dec_host_regprobe: a tap with each block's groups beside a decoding dec_host, compared with its own registers at every start; _late, _bit: one more
@@ -313,7 +319,7 @@ run fault_benches      OK_NEED=started:30 python tools/fault_run.py --benches 4 
 run coef_top_unit      OK_NEED=coefs:3500,all_zero:30,scans:37,waits:7 COEF_TRIALS=25 python tb/runner.py coef_top         # coef_rd with its sequencer and CDF store vs the model's coeffs(), and its coefficient store popped beside the pushes (K60-201; K60-184's reads beside writes until then)
 run cdf_wires_unit     OK_NEED=saves:15,given_up:20,stops:100,held:100000,waits:300 python tb/runner.py cdf_wires_tb_top test_cdf_wires   # a CDF row over 64 wires, there and back: gaps, slow writes, saves and rows given up in the middle (K60-264)
 run cdf_store_unit     python tb/runner.py cdf_store   # the CDF rows' store, two tiles' copies, against a table (AV1-28)
-run ibc_here_unit      python tb/runner.py ibc_here    # the first line the row store still holds, every input (AV1-28)
+run ibc_here_unit      python tb/runner.py ibc_here    # where a copy's source is, every distance in superblocks (AV1-28, K60-266)
 run mf_band_unit       python tb/runner.py mf_band     # the motion field's band and its projection, against the model (AV1-28)
 run msac_unit          python tb/runner.py msac test_msac_fuzz   # the symbol decoder vs the specification's text, as fast as it takes requests (AV1-28; in no suite until then)
 run msac_unit_two      TPE=2 python tb/runner.py msac test_msac_fuzz   # and with two tiles in turn
@@ -329,11 +335,18 @@ run pic_flush_8bit     PF_PK10=0 PF_SB128=1 PF_N=150 PF_RESETS=300 TS_BUILD_TAG=
 run pic_flush_strip    PF_STRIP=512 PF_SB128=1 PF_N=150 PF_RESETS=300 TS_BUILD_TAG=n3 python tb/runner.py pic_flush test_pic_flush   # strips of 512 columns: every edge, every width of a last strip, every read in its order (K60-266)
 run pic_flush_faults   bin/strip_faults.sh build/strip_faults
 run slot_ring_faults   SIM_FAST=1 SIM_THREADS=1 bin/slot_ring.sh build/slot_ring   # the whole decoder on the fewest slots that do, one less, and with planted faults (K60-266)
+run ibc_where          SIM_FAST=1 SIM_THREADS=1 bin/ibc_where.sh build/ibc_where   # where a block copy finds its source: wide desktop frames, strips of 512 to 128, slow writes, planted faults (K60-266 step E)
 # the tiles' bytes from DRAM (K60-121, docs/tile-bytes.md; not in the decoder yet): every byte, every read, errors, resets, the buffer given back
 run tile_fetch_unit    OK_NEED=corners:500,bytes:180000,writes_refused:8000,bus_errors:120,starts_owed:200,resets:30,junked:250,powers:23,emptied:24,alone:8,dead:8,queue:1,long_bytes:1000000 TF_LONG=1 TS_BUILD_TAG=n1 python tb/runner.py tile_fetch test_tile_fetch
 run tile_fetch_4lanes  OK_NEED=corners:500,bytes:120000,bus_errors:80,powers:23,emptied:12,alone:4,dead:4,queue:1 TF_NL=4 TF_BUFW=64 TF_SEED=2 TS_BUILD_TAG=n2 python tb/runner.py tile_fetch test_tile_fetch
 run rf_axi_mux_unit    OK_NEED=bursts:12000 python tb/runner.py rf_axi_mux test_rf_axi_mux   # two readers on one port: recon_top without RCH2, and m_axi in dec_host (K60-121)
 run axi_rd_guard_unit  python tb/runner.py axi_rd_guard test_axi_rd_guard   # reads offered or in flight at a soft reset (AV1-21)
+# The top around dec_host (rtl/openav1_ip.sv, docs/chip-top.md, K60-315): its bench with and without the address windows, the planted faults, a decoder suite through it
+run ip_top             OK_NEED=jobs_across_an_edge:200,beats_taken_before_their_address:100,resets_shorter_than_a_clock:50 IP_WIN=1 python tb/runner.py openav1_ip
+run ip_top_nowin       IP_WIN=0 python tb/runner.py openav1_ip
+run ip_top_faults      OK_NEED=ip_faults:29 bash bin/ip_faults.sh
+run dec_host_ip        TS_IP=1 TS_NEED=inter:8,obmc:35,restored:15 RCH2=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
+run dec_host_ip_win    TS_IP=win TS_NEED=inter:8,obmc:35,restored:15 RCH2=1 FBX=10 FBY=10 ITX_LANES=2 FRAME_URAM=1 FRAME_WIN=5 FRAME_WIN2=3 TS_POOL=10 TS_IVF="$PWD/streams/inter/inter2a_8bit.ivf,$PWD/streams/inter/inter_obmc_8bit.ivf" python tb/runner.py dec_host test_dec_host_inter
 run ref_cache_unit     python tb/runner.py ref_cache test_ref_cache         # order, data, misses against a model of the organisation, failed beats, resets (K60-281)
 run check_faults_cache  OK_NEED=check_faults:1 bash tools/check_faults.sh cache build/check_faults_cache
 run ibc_valid_unit     python tb/runner.py ibc_valid test_ibc_valid   # the block copy vector's rule against the specification's text (AV1-21)
@@ -343,6 +356,9 @@ run tile_syntax_screen TS_NEED=palette:80,restored:10,tile_rows:2 TS_CLK_MAX=312
 # the whole decoder: every frame under the frame sequencer, the streaming filter chain behind the tiles (docs/filter-chain.md)
 run dec_top_small      TS_NEED=palette:20,sb128:2,lossless:2,tile_rows:1 TS_SEEDS=1,2,3,4,5,254,7,8,278,226,11,12,201 python tb/runner.py dec_top
 run dec_top_large      TS_NEED=palette:15,cfl:8,tx64:6,qmatrix:10 TS_SEEDS=101,102,103,104,105,106 TS_W=256 TS_H=160 python tb/runner.py dec_top
+# quantiser matrices of three levels, one a plane, in the chip's transform engine: dec_top_large has them in one frame of its six. The seeds are those of 2000 whose blocks change
+# the level most often and, in four of them (qm_tiny), follow each other as closely as the dequantiser sees: a 4x4 block of one coefficient, one without any, a 4x4 block of one (K60-317)
+run dec_top_qm         TS_NEED=qmatrix:240,qm_level:120,qm_tiny:4,bd8:1,bd10:8 ITX_UNROLL=1 TS_W=128 TS_H=96 TS_SEEDS=610,685,1157,1178,1203,1213,349,838,1088 "TS_FORCE=using_qmatrix=1;qm_y=3;qm_u=9;qm_v=14" python tb/runner.py dec_top
 # the header corners the seeds above never draw, on Main-profile frames whose last superblocks are cut by the picture's edges, compared at the final
 # picture: quantiser-matrix level 15 (no matrix), matrices with identity transforms, 16x64 / 64x16 dequantisation, chroma from luma, the below-left edge and the edge filter past the picture,
 # deblocking on in V and off in U, the lower half of a 128 superblock (docs/mutation-survey.md: each was a one-line fault the generated suites passed)

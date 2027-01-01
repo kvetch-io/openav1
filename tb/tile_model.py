@@ -464,6 +464,7 @@ class TileDecoder:
         self.LrSgrXqd = {}     # (plane, unitRow, unitCol) -> [w0, w1]
         self.events = []          # ("C", plane, x4, y4, txSz, txType, eob, dequant rows) etc.
         self.blocks = []          # decoded block infos (for inspection)
+        self.qm_seq = collections.Counter(); self.qm_was = None     # what follows what among the blocks with a quantiser matrix (tb/features.py): see transform_block
         self.edge_count = collections.Counter()    # directional predictions at the picture's edges (tb/recon_model.py, for tb/features.py)
         self.tx_count = collections.Counter()      # (chroma, size, type, with a quantiser matrix) -> transform blocks with coefficients (tb/features.py)
         self.Quant = [0] * 1024
@@ -2546,7 +2547,18 @@ class TileDecoder:
         self.predict_block(plane, startX, startY, txSz, x, y, subX, subY, subBlockMiRow, subBlockMiCol, stepX, stepY)
         if not self.skip:
             eob = self.coeffs(plane, startX, startY, txSz)
+            if eob == 0 and self.qm_was:
+                self.qm_was = (*self.qm_was[:2], True)
             if eob > 0:
+                # against the last block with coefficients before it in the tile, when both have a matrix: another level; another place in the
+                # matrices; and the closest the dequantiser sees: a 4x4 block of one coefficient, one without any, a 4x4 block of one, in another place
+                lvl = h.SegQMLevel[plane][self.segment_id]; at = (lvl, plane > 0, txSz); tiny = eob == 1 and txSz == TX_4X4
+                if not (h.using_qmatrix and self.PlaneTxType < IDTX and lvl < 15):
+                    at = None
+                if at and self.qm_was and self.qm_was[0]:
+                    was, was_tiny, empty = self.qm_was
+                    self.qm_seq["level"] += was[0] != lvl; self.qm_seq["place"] += was != at; self.qm_seq["tiny"] += was != at and was_tiny and tiny and empty
+                self.qm_was = (at, tiny, False)
                 self.tx_count[(plane > 0, txSz, "WHT" if self.Lossless else self.PlaneTxType,
                                bool(h.using_qmatrix and self.PlaneTxType < IDTX and h.SegQMLevel[plane][self.segment_id] < 15))] += 1
                 rows = self.reconstruct_dequant(plane, startX, startY, txSz, eob)

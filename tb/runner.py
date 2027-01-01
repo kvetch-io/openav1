@@ -100,6 +100,9 @@ if top in ("lr_stream", "lr_stage_tb_top"):                       # the restorat
         params["LUMA"] = 0; params["SUB"] = int(os.environ["LR_CHROMA"] == "1")
     if os.environ.get("LR_SG") and top == "lr_stream":
         params["SG1"], params["SG0"] = (int(x) for x in os.environ["LR_SG"].split(","))
+# openav1_ip alone: dec_host's place is taken by a stand-in (tb/openav1_ip_stub.svh) behind dec_host's own header; IP_WIN=0: without the windows
+if top == "openav1_ip":
+    params = {"WIN": int(os.environ.get("IP_WIN", "1")), "ID_W": 4, "AXI_ID": 5, "QOS_STATE": 3, "QOS_REF": 6, "QOS_PIC": 9}
 if top == "host_ctl" and os.environ.get("HC_UNIT"):              # bits of the watchdog's unit: 16 in the chip
     params["UNIT"] = int(os.environ["HC_UNIT"])
 if top == "cdef_row" and os.environ.get("CR_N"):                # lanes of the CDEF line filter
@@ -162,6 +165,8 @@ for _p in ("CQ_DEPTH", "EVQ_DEPTH", "BRQ_DEPTH", "XRQ_DEPTH"):
         params[_p] = int(os.environ[_p])
 if top == "ev_store":                                            # the unit bench: small, so that it fills and wraps
     params = {"EVQ_DEPTH": int(os.environ.get("ES_EVQ", "16")), "BRQ_DEPTH": int(os.environ.get("ES_BRQ", "4")), "XRQ_DEPTH": int(os.environ.get("ES_XRQ", "8"))}
+if top == "rec_fifo":                                            # the unit bench (test_rec_fifo): a short queue is full and empty often
+    params = {"DEPTH": int(os.environ.get("RF_DEPTH") or 8)}
 if top == "frame_state_w":                                       # the unit bench (test_frame_state_w): pictures up to 1024 wide
     params = {"FBX": 10, "SB128": int(os.environ.get("SB128") or 0)}
 if top == "pic_flush":                                           # the unit bench: PF_<parameter> in the environment
@@ -283,14 +288,28 @@ if os.environ.get("RECON_REC"):
     build_args += ["-Wno-BLKSEQ", "-Wno-DECLFILENAME", "-Wno-MULTITOP"]
 if top == "recon_replay":
     params = {}; build_args += ["-Wno-lint", "-Wno-style", "-Wno-BLKSEQ", "-Wno-MULTITOP", "-Wno-DECLFILENAME"] + (["-DFLAT_PORTS"] if os.environ.get("TS_NETLIST") else [])
+# TS_IP=1: dec_host's benches through the top around it (rtl/openav1_ip.sv, K60-315); TS_IP=win: with its address windows, TS_IP=hit: see dec_host_tb.ip_windows
+hdl = top
+if top == "dec_host" and os.environ.get("TS_IP"):
+    hdl = "openav1_ip"; params["WIN"] = int(os.environ["TS_IP"] != "1")
+    build_dir = build_dir.parent / (build_dir.name + ("_ipw" if params["WIN"] else "_ip"))
+if top == "openav1_ip":
+    build_dir = build_dir.parent / (build_dir.name + f"_w{params['WIN']}" + (f"_{os.environ['TS_BUILD_TAG']}" if os.environ.get("TS_BUILD_TAG") else ""))
 try:
-    sources = rtl_files.Tree(ROOT).files(top, *probes) + probes if top != "recon_replay" else [*rtl_files.Tree(ROOT).files("recon_top"), Path(os.environ["RR_SV"])]
+    sources = rtl_files.Tree(ROOT).files(hdl, *probes) + probes if top != "recon_replay" else [*rtl_files.Tree(ROOT).files("recon_top"), Path(os.environ["RR_SV"])]
 except rtl_files.BadList as e:
     sys.exit(f"%Error: tb/runner.py: {e}")
 # tb/tile_range_chk.sv is in every build that has a tile_fetch: no read outside the beats of the ranges the lanes were given (K60-121)
 if ROOT / "rtl" / "tile_fetch.sv" in sources:
     sources.append(ROOT / "tb" / "tile_range_chk.sv")
     build_args += ["-Wno-DECLFILENAME", "-Wno-MULTITOP"]
+if top == "openav1_ip":
+    _st = build_dir.parent / (build_dir.name + ".src") / "dec_host.sv"; _st.parent.mkdir(parents=True, exist_ok=True)
+    _h = (ROOT / "rtl" / "dec_host.sv").read_text()
+    _h = _h[_h.index("\nmodule dec_host"):]
+    _new = _h[:_h.index("\n);") + 3] + "\n" + (ROOT / "tb" / "openav1_ip_stub.svh").read_text()
+    if not _st.exists() or _st.read_text() != _new: _st.write_text(_new)
+    sources = [s for s in rtl_files.Tree(ROOT).files(hdl) if s.name.endswith("_pkg.sv") or s.name in ("ip_reset.sv", "ip_gate.sv", "axi_win.sv")] + [_st, ROOT / "rtl" / "openav1_ip.sv"]
 # GATE_TWIN=1: a second dec_top on the clock that never stops beside dec_host's, every output compared in every clock (tools/gate_twin.py, K60-289)
 if top == "dec_host" and os.environ.get("GATE_TWIN") == "1":
     build_dir = build_dir.parent / (build_dir.name + "_twin")
@@ -326,7 +345,7 @@ def _build_command():
     return cmds
 r._build_command = _build_command
 def _build():
-    r.build(sources=sources, hdl_toplevel=top, parameters=params,
+    r.build(sources=sources, hdl_toplevel=hdl, parameters=params,
             build_dir=build_dir, build_args=build_args, waves=waves)
     for _g in build_dir.glob("*.gch"):
         _t = _g.stat()
@@ -335,7 +354,7 @@ def _build():
 # No other run builds in this folder, or in one that a simulation runs from; the runs with a TS_TEST_DIR (shards) share it (tb/build_lock.py, WF-109)
 _lock = BuildLock(build_dir)
 if os.environ.get("TS_TEST_DIR") and os.environ.get("TS_BUILD_ONLY") != "1":
-    _lock.shared(_build, lambda: os.environ.get("TS_RUN_ONLY") != "1" and cocotb_tools.runner.outdated(build_dir / top, sources))
+    _lock.shared(_build, lambda: os.environ.get("TS_RUN_ONLY") != "1" and cocotb_tools.runner.outdated(build_dir / hdl, sources))
 else:
     _lock.alone()
     _build()
@@ -361,7 +380,7 @@ plusargs += os.environ.get("TS_PLUSARGS", "").split()
 # so every suite of dec_host shuts it in the short gaps too, and 64 is a margin. TS_PLUSARGS=+gate_hold=64 is the chip's
 if top == "dec_host" and not any(a.startswith("+gate_hold") for a in plusargs):
     plusargs.append("+gate_hold=4")
-results = r.test(hdl_toplevel=top, test_module=mod, build_dir=build_dir, test_dir=test_dir, waves=waves, plusargs=plusargs)
+results = r.test(hdl_toplevel=hdl, test_module=mod, build_dir=build_dir, test_dir=test_dir, waves=waves, plusargs=plusargs)
 # The exit status is the tests' (WF-95): cocotb's runner checks its results file only under pytest and returns normally after
 # a failed test, so until 2026-12-25 a bench that failed, or never ran, ended with status 0. A bench whose streams gave it
 # nothing to compare says so itself (the assertions on frames and tiles before each OK line).

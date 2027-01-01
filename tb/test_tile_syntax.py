@@ -717,7 +717,7 @@ async def tile_vs_model(dut):
                 decs = [RecDecoder(*d.tiles[tl[j]], frame=ctx) for j in grp]
                 for x in decs:
                     x.decode_tile()
-                ran += [SimpleNamespace(h=x.h, blocks=x.blocks, tx_count=x.tx_count, LrType=x.LrType, cdef_idx=x.cdef_idx) for x in decs]
+                ran += [SimpleNamespace(h=x.h, blocks=x.blocks, tx_count=x.tx_count, qm_seq=x.qm_seq, LrType=x.LrType, cdef_idx=x.cdef_idx) for x in decs]
                 dec = paired(*decs) if two else decs[0]
                 raw = [[], []] if two else None
                 syms = [[], []] if two and TWIN_SYMS else None

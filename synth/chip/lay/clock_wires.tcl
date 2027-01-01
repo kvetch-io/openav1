@@ -10,7 +10,7 @@ if {$::env(CW_STEP) eq "route"} {
     while {[llength $todo]} { set new {}; foreach n $todo { set k [$n getName]; if {[info exists is($k)]} { continue }; set is($k) 1
             foreach o [$n getITerms] { if {[$o isOutputSignal]} { foreach t [[$o getInst] getITerms] { if {[$t isInputSignal] && [$t getNet] ne "NULL" && ![regexp {^(E|SE|D)$} [[$t getMTerm] getName]]} { lappend new [$t getNet] } } } } }; set todo $new }
     set gone 0; foreach n [$block getNets] { if {[$n getSigType] in {POWER GROUND} || [info exists is([$n getName])]} { continue }; foreach b [$n getBTerms] { odb::dbBTerm_destroy $b }; odb::dbNet_destroy $n; incr gone }
-    foreach n [$block getNets] { if {[info exists is([$n getName])]} { $n setSigType CLOCK } }
+    foreach n [$block getNets] { if {[info exists is([$n getName])]} { $n setSigType CLOCK; if {[$n getWire] ne "NULL"} { odb::dbWire_destroy [$n getWire] } } }          ;# a routed block: its clock alone once more
     puts "CW [array size is] clock nets, $gone others taken out"
     set_routing_layers -signal metal2-metal6 -clock metal2-metal6; global_route -allow_congestion -verbose
     detailed_route -output_drc $out/cw_drc.rpt -verbose 1

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One block to a finished layout in Nangate45: floorplan, power grid, placement, clock tree, global and detailed routing, extraction, timing (K60-297,
 # docs/chip-layout-itx.md):
-#   bin/chip_lay.sh <block> <synthesis dir> <out dir> [--stages plan,place,cts,grt,drt,final,drc,same,mend,wires,pics,late,time,pins,clock] [--period 3.03] [--threads 8] [--netlist FILE] [--gb N] [--drt-end N] [--set 'NAME VALUE ...']
+#   bin/chip_lay.sh <block> <synthesis dir> <out dir> [--stages plan,place,cts,grt,drt,final,drc,same,mend,wires,pics,late,time,pins,even,clock] [--period 3.03] [--threads 8] [--netlist FILE] [--gb N] [--drt-end N] [--set 'NAME VALUE ...']
 #   <block>          synth/chip/lay/<block>.tcl holds its outline, the places of its memories and its pin sides
 #   <synthesis dir>  a run of bin/chip_synth.sh <block>: netlist_rt.v (or --netlist, from there) and mems.tsv are read
 #   drc, same        KLayout's design rules on the finished drawing (synth/chip/lay/gds_drc.sh); the netlist is still the same logic: synth/chip/net_same.py, and where that sees a difference the proof by tools/chip_lay_same.py; same.txt says which of them passed it
@@ -41,7 +41,7 @@ if [[ ,$stages, = *,plan,* ]]; then
   python3 "$root/tools/chip_lay_antenna.py" "$P/lef/NangateOpenCellLibrary".{tech,macro.mod,macro}.lef "$out/tech.lef" "$out/cells.lef" | tee -a "$out/macros.txt"
 fi
 # the scripts as they are now: OpenROAD reads its script line by line while it runs, and a job must not see an edit
-sha1sum "$root"/synth/chip/lay/{lay,$block}.tcl | sed "s|$root/||" > "$out/scripts.txt"; run=$out/scripts-$$; mkdir -p "$run"; trap 'rm -rf "$run"' EXIT; cp "$root"/synth/chip/lay/{lay,$block}.tcl "$root"/synth/chip/{clock_again,derates}.tcl "$run/"
+sha1sum "$root"/synth/chip/lay/{lay,$block}.tcl | sed "s|$root/||" > "$out/scripts.txt"; run=$out/scripts-$$; mkdir -p "$run"; trap 'rm -rf "$run"' EXIT; cp "$root"/synth/chip/lay/{lay,$block,even}.tcl "$root"/synth/chip/{clock_again,derates}.tcl "$run/"
 for s in ${stages//,/ }; do
   echo "$(date +%T) $s"
   echo "$(date -u +%F\ %T) $s commit $(git -C "$root" rev-parse --short HEAD)$(git -C "$root" diff --quiet HEAD || echo -dirty) scripts $(kept "$run/lay.tcl") $(kept "$run/$block.tcl") call $call" >> "$out/calls.txt"

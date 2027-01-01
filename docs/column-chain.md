@@ -476,7 +476,7 @@ where the final picture goes into the simulation's own `frame_mem`, not into `pi
 |---|---|---:|---|
 | **1. F1** | the hold i - `Rd` < N for the start and the early take (the wires `col_hold_sb` / `col_hold_nb` are there); `mi_store` of N + 1 superblocks | **5.2 Mbit** | `split_q35` 1, split q50, natural q36 1 and the two YouTube frames, at 10, 12 and 16: 5.5 M held where it is held today |
 | **2. C + D** | strips on today's `fb2` as a first commit (picture the same, clocks on the card's memory and on the shared LPDDR4X), then 11 slots | **20.9** | C's strips cost no more than 0.5 % on either memory; packer's skip stage synthesised |
-| **3. E** | block copy unshifted, `Dn`, sources by slot | 0 | the desktop frame is not slower than 8.50 M |
+| **3. E** | block copy unshifted, `Dn`, sources by superblock (built: section 11) | 0 | the desktop frame is not slower than 8.50 M |
 | **4. F2** | row store of N slots, banks by slot | **11.8** | all suites; clocks as after F1 |
 
 - **D does not need E.** As long as the row store holds whole rows, a copy that reads row r - 2 finds its last 19 lines in DRAM once band r - 1 is out, and nothing in that waits for the copy.
@@ -679,6 +679,67 @@ Batch 37's image (F1) against batch 36's: every picture bit-exact, 21,419 frames
 half (the filters finish row 16 252,000 clocks behind its last superblock start) and spent it by row 22. F1 caps it at 64 superblocks of 64, about one row, 121,000 clocks at most; it is gone at row 17, and from there the filters end each row 2,000 to 17,000 clocks behind reconstruction. The second tile row has nothing to do with it: the step between the tile rows
 takes 3,400 clocks in both. **So the small stores cost a frame at most the lead it could have had, and only a frame with a fast part before a slow one.** Such a frame above 4 M is possible; the card's 281 have none.
 The counter of clocks waiting for a decoded row does not show it: the wait is inside a band.
+
+## 11. Step E: block copies find their source by superblocks (K60-266)
+
+_A frame with block copy only; every other frame runs as after step D. Nothing is saved by it: it is what F2 needs, because F2's row store has no whole rows any more._
+
+**Why.** Up to step D the store holds whole superblock rows and a copy's source is on the chip or not by its row. A store of 16 superblocks ends in the middle of a row. And a frame with block copy has no loop filter, no CDEF and no restoration (the AV1 rule), so the shift of 19 lines between a band and its superblock row is not needed there:
+with it, a copy from the row above would wait for lines that only the next band brings.
+
+**The rule**
+
+- **On the chip** is a source whose left column lies in a superblock at most `SB_HOLD` - 1 (15) superblocks of 128 back in raster order, or 63 of 64. Of the rows above only one (128) or three (64) are looked at (`rtl/ibc_here.sv`). Everything else is read from DRAM.
+- **In DRAM** is a source when the strips that hold it are answered: whole superblock rows by `rows_out`, and in the row being sent the 64-sample columns by `cols_out`. Two columns are taken off, because a strip of packed samples leaves up to 50 samples to the next one (100 luma columns, seen from chroma).
+- **The bands are the superblock rows** in such a frame (`fc_flat` in `dec_top`, `flat` in `pic_flush`): no 19 lines held back, every band answers one row, and every strip answers by itself (`strip_done`).
+- A copy still waits only for its own lines and columns, not for its superblock row.
+- **The answer comes in two steps** (`ibc_here`): from registers, a clock behind the block's position, the five lines the source can begin with on the chip and, for each superblock row, the leftmost column still there; in the strip's clock only its column is compared with those.
+  The first version did it all in one clock, from the strip's column to the last line in DRAM: recon_top needed 3.57 ns instead of 2.15 (nangate45, typical corner, `tools/chip_check.py`, mean of eight). Now 2.15 again, and `ibc_here` alone 0.86. It costs a copy no clock.
+
+**Why it cannot stand still: counted, not proven.** Superblock i holds a copy from superblock i - N, N = `SB_HOLD`. The source is at most 128 wide, with the loader's margin it touches three superblocks, up to i - N + 2. Its strip, or the next one for the samples left over, ends at most 5 superblocks further on, and the filters
+read one superblock ahead of what they give out: up to i - N + 8. That has to be complete, and complete is everything up to i - 1, because a copy waits for every block before it. So N must be 9 or more with strips of 512 (4 superblocks). 12 is the smallest value allowed (whole strips), the product has 16. `bin/ibc_where.sh` decodes the
+wide copy streams at 12 with a slow write channel (case `hold12`). In the other frames 2 is enough.
+
+**Planted faults** (`bin/ibc_where.sh`, suite `ibc_where`)
+
+| fault | found by |
+|---|---|
+| `+ib_fault=1`: the wait looks at the row alone, not at the columns | the picture or the comparison with fb0 |
+| `+ib_fault=2`: the samples a strip leaves to the next counted as written | the same |
+| `+ib_fault=3`: the columns of a finished row counted for the next one | the same |
+| `+sh_fault=4`: the store taken for one superblock deeper than it is | `recon_top`: a copy reads from the row store, 16 superblocks back |
+
+**The write channel has to be slow, or the first three faults change nothing.** In the first version of the suite a write beat waited 50 clocks on average, and none of the three was caught: every source was in DRAM long before a copy asked for it, on the 4K desktop frame too. Now a beat waits 150 clocks on average
+(`TS_AXI_HOLD=m_rf_axi_:w=0.5/300`), the copies wait for 400,000 clocks and more in the faulted runs, and each fault spoils 12,000 to 79,000 samples. The suite counts the waiting (the clocks beyond the one that every request to DRAM takes) and fails a slow case with fewer than 1,000.
+
+`test_fc_top` runs every one of its frames also as a block-copy frame (`flat_frames`), `test_pic_flush` has flat pictures, `test_pic_ring` flat bands, `test_ibc_here` compares the module with a count of its own.
+
+**The streams** `tb/vectors/ibcw_*.ivf`, 1900 x 436, one frame: wide enough for strips and for sources in and behind the 16 superblocks. They are cut from the desktop clip drawn from this repository's own text (`~/ctc/desk-make.sh` on atium): `ffmpeg -vf crop=1900:436:560:100`, then
+`aomenc --ivf --passes=1 --end-usage=q --cq-level=30 --tune-content=screen --allintra --cpu-used=3 --limit=1 --enable-intrabc=1 --sb-size=128` (or 64), and `--bit-depth=10 --input-bit-depth=10` for the two of 10 bits.
+
+### E as measured
+
+Clocks of a frame in simulation (`dec_host`, latency 32, 1.16 beats a clock), before = 8639daa5:
+
+| frame | before | E | |
+|---|---:|---:|---:|
+| **4K desktop, all intra with block copy, frame 0** (`try-allintra4-ibc1`; 23,331 copies; `TS_AXI_OUT=32`) | 5,468,492 | 5,470,151 | **+0.03 %** |
+| the same, to the last write answered | 5,481,381 | 5,484,174 | +0.05 % |
+| `ibc_b64`, 512 x 512 | 159,570 | 158,875 | -0.4 % |
+| `ibc_b128`, 512 x 512 | 222,007 | 174,516 | -21.4 % |
+| Argon test8010, three frames | 99,104 / 155,276 / 207,469 | 98,786 / 155,130 / 207,320 | -0.3 / -0.1 / -0.1 % |
+| drawn 144 x 840 | 255,949 | 255,820 | -0.1 % |
+
+**Where the desktop frame's clocks went.** More sources are in DRAM, and no copy waits for one to get there any more (the counter in the log, `not in DRAM yet`, also counts one clock for every request to DRAM: 39,606 before, 56,904 now; they are taken off here):
+
+| | before | E |
+|---|---:|---:|
+| plane fetches from the chip / from DRAM / from both | 30,483 / 38,946 / 660 | 13,185 / 56,322 / 582 |
+| clocks in which a copy waits for a source that is not in DRAM yet | 142,005 | **0** |
+| waits for `ref_fetch` | 136,644 | 222,588 |
+| all clocks of copies | 2,997,717 | 2,970,166 |
+
+Within the frame it is not even. Row 2 ends 46,000 clocks later than before (3.8 % of the time until there), and the second half of the frame wins nearly all of it back. The same picture with a wider store is not to be had: the 16 superblocks are F2's.
 
 ## What could make it wrong
 

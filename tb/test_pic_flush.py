@@ -6,6 +6,8 @@ The reads are compared too, one by one, with an order written from the rule.
 PF_STRIP=N (K60-266): the picture leaves by bands of the filter chain, in strips of N luma columns (half of it in a last band of more than 128
 lines), each a token. A strip has the beats that lie whole left of its right edge, the last one all: nothing is read right of a strip's edge.
 The bench keeps the slots' books by itself: slot and line of every read, no read of a slot given back, all given back in the end.
+A `flat` picture (block copy, step E) has the superblock rows themselves as its bands, and every band answers one row; strip_done comes once a
+strip, when all beats of the strips so far are answered.
 PF_RATE=<width>: no checks of content; clocks of a 64-line row of that width in every memory of RATES (one line each)."""
 import os
 import random
@@ -35,11 +37,11 @@ class Bench:
         s.pipe, s.aws, s.beat, s.answers, s.mem, s.log = [None] * RLAT, [], 0, [], {}, []
         s.held_aw = s.held_w = s.held_rd = None
         s.n_w = s.n_aw = s.done = s.most = s.deep = s.p_err = s.errs = s.late = 0
-        s.check = True; s.order = None; s.edges = 0; s.row = None; s.quiet = None
+        s.flat = False; s.sdone = s.b_ans = 0; s.check = True; s.order = None; s.edges = 0; s.row = None; s.quiet = None
 
     async def start(s):
         d = s.dut
-        for n in ("aresetn quit frame_start row_final en sb128 fmt16 pk10 plane_n base stride width height rd_rdy rd_data awready wready bvalid berr").split():
+        for n in ("aresetn quit frame_start row_final en sb128 flat fmt16 pk10 plane_n base stride width height rd_rdy rd_data awready wready bvalid berr").split():
             getattr(d, n).value = 0
         cocotb.start_soon(Clock(d.clk, 10, unit="ns").start())
         for _ in range(3): await RisingEdge(d.clk)
@@ -66,6 +68,11 @@ class Bench:
                 d.rd_data.value = (v >> PW * x) & (1 << 8 * PW) - 1
             await ReadOnly()
             s.done += int(d.done.value)
+            if int(d.strip_done.value):
+                s.sdone += 1; assert STRIP, "strip_done without strips"
+                if s.quiet is None:
+                    assert s.sdone <= len(s.beats) and s.b_ans >= sum(s.beats[:s.sdone]), f"strip {s.sdone} said to be in DRAM with {s.b_ans} beats answered of {sum(s.beats[:s.sdone])}"
+                    if s.flat: assert int(d.done.value) == (s.sdone in s.ends), f"strip {s.sdone}: done {int(d.done.value)}, rows end with the strips {s.ends}"
             rd = (int(d.rd_plane.value), int(d.rd_y.value), int(d.rd_x.value)) if int(d.rd_re.value) else None
             assert s.held_rd is None or rd == s.held_rd or s.quiet is not None, f"the read {s.held_rd} became {rd} before it was taken"   # (a soft reset withdraws it)
             s.held_rd = rd if rd and not rr else None
@@ -108,11 +115,12 @@ class Bench:
                 if s.beat == n + 1:
                     s.aws.pop(0); s.beat = 0
                     e = rng.random() < s.p_err; s.errs += e
-                    s.answers.append((max([s.n + rng.randint(b0, b1)] + [x[0] for x in s.answers[-1:]]), e))
+                    s.answers.append((max([s.n + rng.randint(b0, b1)] + [x[0] for x in s.answers[-1:]]), e, n + 1))
             if b:
                 assert int(d.bready.value), "an answer not taken"
-                s.answers.pop(0)
+                s.b_ans += s.answers.pop(0)[2]
 
+    flat_as = {"0": False, "1": True}.get(os.environ.get("PF_FLAT"))      # flat or not: at random, unless PF_FLAT or a test says so
     lines = {}
     def line(s, p, y):
         k = (p, y)
@@ -129,7 +137,7 @@ class Bench:
 
     async def picture(s, w, h, fmt, planes, sb, base, stride):
         d = s.dut; s.w, s.h, s.fmt, s.planes, s.sb, s.base, s.stride = w, h, fmt, planes, sb, base, stride
-        s.lines.clear(); s.mem.clear(); s.done = 0; s.freed = 0; s.tok = s.tokens()
+        s.lines.clear(); s.mem.clear(); s.done = s.sdone = s.b_ans = 0; s.freed = 0; s.flat = bool(STRIP) and s.rng.random() < 0.4 if s.flat_as is None else s.flat_as; d.flat.value = s.flat; s.tok = s.tokens()
         flat = lambda v, n: sum(x << n * i for i, x in enumerate(v))
         d.base.value = flat(base, 40); d.stride.value = flat(stride, 32); d.width.value = flat(w, 16); d.height.value = flat(h, 16)
         d.fmt16.value = fmt != "8"; d.pk10.value = fmt == "10"; d.plane_n.value = planes - 1; d.sb128.value = sb == 128; d.en.value = 1
@@ -154,6 +162,7 @@ class Bench:
             assert int(s.dut.busy.value) or not (s.aws or s.answers), "not busy with bursts unanswered"
             t = s.n if not hasattr(s, "_t") or s._t[0] != s.done else s._t[1]; s._t = (s.done, t)
             assert s.n - t < 400000, f"stuck: {s.done} of {n} rows done, {out} released"
+        if STRIP: assert s.sdone == len(s.tok), f"{s.sdone} strips answered of {len(s.tok)}"
         if STRIP: assert s.freed == s.tok[-1], f"{s.freed} slots given back of {s.tok[-1]}"
 
     def expect(s, rows=None):
@@ -175,9 +184,9 @@ class Bench:
         a = {"8": 64, "16": 32, "10": 51}[s.fmt]; slots = 0; H = s.h[0]; nb = -(-H // s.sb); units = -(-s.w[0] // 128)
         for r in range(nb):
             if not STRIP: yield [(0, -(-s.w[p] // a), (s.sb >> (p > 0)) * r, min((s.sb >> (p > 0)) * (r + 1), s.h[p])) for p in range(s.planes)], 0, 1, 0, 0, False, [0] * 3; continue
-            y0 = [(s.sb >> (p > 0)) * r - (15 if p else 19) if r else 0 for p in range(3)]
-            y1 = [s.h[p] if r == nb - 1 else (s.sb >> (p > 0)) * (r + 1) - (15 if p else 19) for p in range(3)]
-            two = 1 + (r > 0 and r == nb - 1 and H - s.sb * r > 96); step = max(STRIP // two, 128); n = -(-s.w[0] // step)
+            y0 = [(s.sb >> (p > 0)) * r - (0 if s.flat else 15 if p else 19) if r else 0 for p in range(3)]
+            y1 = [s.h[p] if r == nb - 1 else (s.sb >> (p > 0)) * (r + 1) - (0 if s.flat else 15 if p else 19) for p in range(3)]
+            two = 1 + (not s.flat and r > 0 and r == nb - 1 and H - s.sb * r > 96); step = max(STRIP // two, 128); n = -(-s.w[0] // step)
             for k in range(n):
                 cut = [((k * step >> (p > 0)) // a, -(-s.w[p] // a) if k == n - 1 else ((k + 1) * step >> (p > 0)) // a, y0[p], y1[p]) for p in range(s.planes)]
                 end = units if k == n - 1 else (k + 1) * step // 128 - (s.fmt == "10")          # packed: the last unit goes with the next strip
@@ -186,10 +195,11 @@ class Bench:
 
     def tokens(s):
         """slots given out up to and with each strip; and s.beats, its beats"""
-        out = []; units = -(-s.w[0] // 128); s.beats = []
+        out = []; units = -(-s.w[0] // 128); s.beats = []; s.ends = set()
         for cut, slots, two, u, _, _, _ in s.bands():
             s.beats.append(sum((b1 - b0) * (y1 - y0) for b0, b1, y0, y1 in cut))
             out.append(slots + min(units, u + max(STRIP // two, 128) // 128) * two)
+            if u + max(STRIP // two, 128) // 128 >= units: s.ends.add(len(out))
         return out
 
     def reads(s):
@@ -272,7 +282,7 @@ async def corners(dut):
     """what random pictures do not reach (fault run, K60-266): a last beat of its own while the beat buffer is full; addresses as far ahead of the
     beats as they may be; a soft reset between the two rows a last strip answers for; the widest picture with a last band in half strips"""
     s = Bench(dut, 5); await s.start(); pk = bool(int(dut.PK10.value)); far = lambda: [(p + 1 << 36) + 64 * s.rng.getrandbits(29) for p in range(3)]
-    s.speed = (1.0, 0.08, 1, 20, 0, 0)
+    s.speed = (1.0, 0.08, 1, 20, 0, 0); s.flat_as = False
     for w in range(48, 58):
         await s.picture([w, w, w], [12, 6, 6], "10" if pk else "8", 3, 64, far(), [448] * 3); await s.rows(1, 1.0); await s.tick(2); s.compare(s.expect(), f"slow beats, width {w}")
     assert s.deep >= 5, f"{s.deep} addresses ahead of the beats at most: four queued and one at work are allowed"

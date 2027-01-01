@@ -200,7 +200,7 @@ Calculated 2027-01-01 with `tools/chip_pin_times.py`, for the four blocks whose 
 | | out | +0.377 (0) | +0.073 (0) | +0.247 (0) | -0.057 (64) |
 
 So the tile engine's 15 late inputs came from the assumed times. Early outputs remain, 37 and 30 pins (under the assumed times 13 and 238), and many more pins are early once the clocks differ: that is the hold buffers the next layouts put in. 0.13 ns is half of what the tree is allowed
-([chip-floorplan.md](chip-floorplan.md#the-clock-between-the-blocks-calculated-2027-01-01)). The tile engine's layout file has these times now, 0.13 ns included; the finished layout was made without them.
+([chip-floorplan.md](chip-floorplan.md#the-clock-between-the-blocks-calculated-2027-01-01)). The layout files of the tile engine, `sr_stream` and `itx2d` have such times now, with 0.175 ns instead of 0.13 (the crossings are made for 0.35); the finished layouts were made without them. They are to be made again from the frozen netlist.
 
 - **Memories** (`tools/chip_lay_macros.py`): outline from the area model of `synth/chip/sram_lib.py`, the one behind area and timing, rounded up to rows and tracks. Signal pins on one long side,
   on metal3; metal1 to metal4 blocked inside. Supplies on metal4. The macro has no contents: nothing inside it is checked.

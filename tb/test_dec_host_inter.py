@@ -656,7 +656,7 @@ def perf_write(frame_tag, rows_):
 
 @cocotb.test()
 async def dec_host_inter_vs_model(dut):
-    await decode_streams(dut)
+    await decode_streams(TH.inside(dut))
 
 
 BUS = {}                                                     # the memories behind the ports: a soft reset does not reset them
@@ -711,6 +711,7 @@ async def decode_streams(dut, reset=True):
     await ClockCycles(dut.clk, 2)
     ident = await ax.read(R_ID, expect=0xA71D0001)
     assert ident == 0xA71D0001, f"ID register reads 0x{ident:08x}"
+    await TH.ip_windows(ax)
     cfg = await ax.read(R_CFG)
     dut._log.info(f"dec_host ID 0x{ident:08x} CFG 0x{cfg:08x}: FBX {cfg >> 16 & 0x7F} FBY {cfg >> 8 & 0xFF} lanes {cfg >> 4 & 0xF} uram {cfg & 1}")
     stats = dict(frames=0, inter_frames=0, model_only=0, tiles=0, bytes=0, pixels=0, ref_loads=0, stage="lr")
@@ -1152,6 +1153,7 @@ async def decode_streams(dut, reset=True):
             what = ref_check.check(path, d.shown_frames(), ref_pics); stats["ref_streams"] = stats.get("ref_streams", 0) + 1
             dut._log.info(f"{name}: {len(d.shown_frames())} pictures identical to {what}")
     assert not mem.errors, f"AXI errors: {mem.errors[:4]}"
+    await TH.ip_windows_end(ax)
     # TS_LATE_MIN=n: with a slow memory behind the tiles' bytes (TS_TILE_LAT) the pace counters must read n late clocks a tile
     assert "TS_LATE_MIN" not in os.environ or stats["late_clocks"] > int(os.environ["TS_LATE_MIN"]) * stats["tiles"], f"late tile bytes, and the pace counters read {stats.get('late_clocks')} clocks late over {stats['tiles']} tiles"
     assert "TS_PIC_BERR" not in os.environ or (stats.get("pic_bad") == 1 and flush_w.bad_writes == 1), "TS_PIC_BERR: no picture write was answered with an error"
