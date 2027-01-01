@@ -2,3 +2,4 @@
 # state	unit	matches module:array:width x depth (regular expression; + adds)	width	depth	count (0: gone)	ports (2: one read, one write; 4: two of each)	source
 b41	rs	.*:10x4096	40	1024	64	2	K60-266 F2, luma: four samples a word, a write mask of four; fb0904d6, work in progress
 b41	rs	.*:10x1024	40	256	128	2	the same, chroma
+b41t	rs	.*:40x1024	40	1024	64	2	the same memories; scan, self-test and 10 % for the row store are in logic.tsv
