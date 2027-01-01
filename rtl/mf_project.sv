@@ -196,7 +196,11 @@ module mf_project
     logic           v0;
     logic [31:0]    c0_w; logic [2:0] c0_src; logic [MIW-2:0] c0_y, c0_x;
     assign pop_beat = (bq_n != '0) && half;
+`ifndef SYNTHESIS
+    assign bq_h = beat_t'(px_pkg::sram_clash(!rst && m_axi_rvalid && bq_w[BW-1:0] == bq_r[BW-1:0]) ? ~bq[bq_r[BW-1:0]] : bq[bq_r[BW-1:0]]);
+`else
     assign bq_h = beat_t'(bq[bq_r[BW-1:0]]);
+`endif
     always_ff @(posedge clk) begin
         if (rst) begin bq_r <= '0; half <= 1'b0; v0 <= 1'b0; end
         else begin

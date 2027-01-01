@@ -489,6 +489,9 @@ module mc_filt
 `ifdef HELD_JUNK
             else prl_q[gl] <= (4*PW)'({2{$urandom}});
 `endif
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(prd_re && patch_lwe[gl] && patch_waddr == prd_al[gl])) prl_q[gl] <= ~mem[prd_al[gl]];
+`endif
         end
     end
     for (genvar gl = 0; gl < NS; gl++) begin : g_strip
@@ -498,6 +501,9 @@ module mc_filt
             if (srd_re) so_q[gl] <= mem[srd_addr];
 `ifdef HELD_JUNK
             else so_q[gl] <= {2{$urandom}};
+`endif
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(srd_re && sw_we[gl] && ((gl < NS - 2) ? swr_a01 : swr_a23) == srd_addr)) so_q[gl] <= ~mem[srd_addr];
 `endif
         end
     end
@@ -509,6 +515,10 @@ module mc_filt
         end
         for (int j = 0; j < NS; j++)
             if (sw_we[j] && 32'((j < NS - 2) ? swr_a01 : swr_a23) >= 2 * STRIP_LQ) $fatal(1, "mc_filt: strip memory %0d is written at %0d, past its end", j, (j < NS - 2) ? swr_a01 : swr_a23);
+        // a run's vertical pass reads a strip word, and a list 1 run a parked word, some clocks after it was written (the counts at v_take and h_owe). Too early
+        // is a wrong picture; in the very clock of the write it is one in the chip only
+        for (int j = 0; j < NS; j++) if (!rst && srd_re && sw_we[j] && ((j < NS - 2) ? swr_a01 : swr_a23) == srd_addr) $fatal(1, "mc_filt: strip memory %0d is read at %0d in the clock of its write", j, srd_addr);
+        if (!rst && pdr_re && v_mode >= 3'd2 && pk_we != '0 && pwr_addr == pdr_addr) $fatal(1, "mc_filt: the parked words at %0d are read in the clock of their write", pdr_addr);
         if (srd_re && 32'(srd_addr) >= 2 * STRIP_LQ) $fatal(1, "mc_filt: the strip memories are read at %0d, past their end", srd_addr);
     end
 `endif
@@ -526,6 +536,12 @@ module mc_filt
         end
 `ifdef HELD_JUNK
         else for (int j = 0; j < 4; j++) pl_q[j] <= 68'({3{$urandom}});
+`endif
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(pdr_re && v_mode >= 3'd2 && pk_we[0] && pwr_addr == pdr_addr)) pl_q[0] <= ~pred_m0[pdr_addr];
+        if (px_pkg::sram_clash(pdr_re && v_mode >= 3'd2 && pk_we[1] && pwr_addr == pdr_addr)) pl_q[1] <= ~pred_m1[pdr_addr];
+        if (px_pkg::sram_clash(pdr_re && v_mode >= 3'd2 && pk_we[2] && pwr_addr == pdr_addr)) pl_q[2] <= ~pred_m2[pdr_addr];
+        if (px_pkg::sram_clash(pdr_re && v_mode >= 3'd2 && pk_we[3] && pwr_addr == pdr_addr)) pl_q[3] <= ~pred_m3[pdr_addr];
 `endif
         // clocked for the words of a read only, by the read's tags (h0, v0): the pass that uses them, the lane sets that exist (K60-283)
         if (h0_v && h0_rd && !h0_q) prd_q1 <= prd_q;
@@ -1126,6 +1142,9 @@ module mc_filt
                 rd = (!f_qv || take) && (f_cnt != '0);
                 if (rd) begin f_q <= fifo_ram[f_rp]; f_qv <= 1'b1; f_rp <= f_rp + 1'b1; end
                 else if (take) f_qv <= 1'b0;
+`ifndef SYNTHESIS
+                if (px_pkg::sram_clash(rd && f_we && f_wp == f_rp)) f_q <= ~fifo_ram[f_rp];
+`endif
                 if (f_we) f_wp <= f_wp + 1'b1;
                 f_cnt <= f_cnt + FCW'(f_we) - FCW'(rd);
             end

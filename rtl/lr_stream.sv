@@ -128,6 +128,9 @@ module lr_stream
         always_ff @(posedge clk) begin
             if (cb_we[b]) mem[cb_wa] <= cb_wd;
             cb_q[b] <= mem[cb_ra];
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(cb_we[b] && cb_wa == cb_ra)) cb_q[b] <= ~mem[cb_ra];
+`endif
         end
     end endgenerate
 
@@ -452,6 +455,9 @@ module lr_stream
     always_ff @(posedge clk) begin
         if (cy_we) cy_mem[ev.col[CW-2:0]] <= cy_wd;
         if (gst == G_UNIT && g_new) cy_q <= cy_mem[g_col[CW-2:0]];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(gst == G_UNIT && g_new && cy_we && ev.col[CW-2:0] == g_col[CW-2:0])) cy_q <= ~cy_mem[g_col[CW-2:0]];
+`endif
         if (sr_ld) sr <= cy_sr; else if (ev_v && !ev.sgr) sr <= sr_n;
         if (ev_v) begin rs <= rs_n; fill <= fill_n; oy <= oy_b + YW'(fire || fire_s); end
         if (rst) fill <= 3'd0;

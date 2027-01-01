@@ -27,12 +27,18 @@ module sram_1r1w #(
         always_ff @(posedge clk) begin
             if (we) mem[wa] <= wd;
             if (re) rd <= mem[ra];
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(re && we && wa == ra)) rd <= ~mem[ra];
+`endif
         end
     end else begin : g_d
         (* ram_style = "distributed" *) logic [DW-1:0] mem [1 << AW];
         always_ff @(posedge clk) begin
             if (we) mem[wa] <= wd;
             if (re) rd <= mem[ra];
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(re && we && wa == ra)) rd <= ~mem[ra];
+`endif
         end
     end endgenerate
 `ifndef SYNTHESIS

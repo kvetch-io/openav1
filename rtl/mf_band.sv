@@ -41,6 +41,9 @@ module mf_band
     always_ff @(posedge clk) begin
         if (we_r) mem[wa] <= w_ent_r;
         if (rd_en) m_q <= mem[ra];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(rd_en && we_r && wa == ra)) m_q <= ~mem[ra];
+`endif
     end
     // ---------------------------------------------------------------- mv_projection toward the reference
     mf_ent_t            e1;

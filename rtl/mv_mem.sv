@@ -101,6 +101,12 @@ module mv_mem
     logic        w_par, r_par;                    // the superblock row's copy of m_l1
     assign w_par = sb128 ? w_rr[5] : w_rr[4];
     assign r_par = sb128 ? rd_row[5] : rd_row[4];
+`ifndef SYNTHESIS
+    logic hit_sb, hit_l1, hit_lf;                  // a read meets a write of its word
+    assign hit_sb = rd && fill && {w_rr[4:0], w_cc[5:0]} == {rd_row[4:0], rd_col[5:0]};
+    assign hit_l1 = rd && rd_row[3:0] == 4'd15 && w_l1 && {w_par, w_cc[ML2C-1:0]} == {r_par, rd_col[ML2C-1:0]};
+    assign hit_lf = rd && (rd_row[3:0] == 4'd13 || rd_row[3:0] == 4'd11) && w_lf && {w_rr[2], w_cc[ML2C-1:1]} == {rd_row[2], rd_col[ML2C-1:1]};
+`endif
     (* ram_style = "block" *) logic [NW-1:0] m_sb [0:2047];
     (* ram_style = "block" *) logic [NW-1:0] m_l1 [0:(2 << ML2C)-1];
     (* ram_style = "block" *) logic [FW-1:0] m_lf [0:(1 << ML2C)-1];
@@ -112,6 +118,7 @@ module mv_mem
         if (rd) sb_q <= m_sb[{rd_row[4:0], rd_col[5:0]}];
 `ifndef SYNTHESIS
         else sb_q <= ~sb_q;                       // an answer nobody asked for is wrong in every bit
+        if (px_pkg::sram_clash(hit_sb)) sb_q <= ~m_sb[{rd_row[4:0], rd_col[5:0]}];
 `endif
     end
     always_ff @(posedge clk) begin
@@ -119,6 +126,7 @@ module mv_mem
         if (rd && rd_row[3:0] == 4'd15) l1_q <= m_l1[{r_par, rd_col[ML2C-1:0]}];
 `ifndef SYNTHESIS
         else l1_q <= ~l1_q;
+        if (px_pkg::sram_clash(hit_l1)) l1_q <= ~m_l1[{r_par, rd_col[ML2C-1:0]}];
 `endif
     end
     always_ff @(posedge clk) begin
@@ -126,6 +134,7 @@ module mv_mem
         if (rd && (rd_row[3:0] == 4'd13 || rd_row[3:0] == 4'd11)) lf_q <= m_lf[{rd_row[2], rd_col[ML2C-1:1]}];
 `ifndef SYNTHESIS
         else lf_q <= ~lf_q;
+        if (px_pkg::sram_clash(hit_lf)) lf_q <= ~m_lf[{rd_row[2], rd_col[ML2C-1:1]}];
 `endif
     end
 
@@ -163,6 +172,17 @@ module mv_mem
     end
 
 `ifndef SYNTHESIS
+    // a read may meet the fill. Its answer is then for a position that counts as not written, from another store, or inside the block being filled: that one
+    // the block behind it takes from blk_syntax's last_ent, and the word here is inverted
+    logic ck_own, ck_sb, ck_l1, ck_lf;
+    always_ff @(posedge clk) begin
+        if (rd) begin
+            ck_own <= rd_row >= b_r && rd_row < b_r + MIW'(b_h) && rd_col >= b_c && rd_col < b_c + MIW'(b_w);
+            ck_sb <= hit_sb; ck_l1 <= hit_l1; ck_lf <= hit_lf;
+        end
+        if (rd1 && !rst && !ck_own && (above || left || (in_sb && {1'b0, r1[4:0] & m} < dep[c1[4:0] & m])) && (!above ? ck_sb : (r1[3:0] == 4'd15) ? ck_l1 : ck_lf))
+            $fatal(1, "mv_mem: position (%0d, %0d) read in the clock in which its word is written for (%0d, %0d)", r1, c1, b_r, b_c);
+    end
     always_ff @(posedge clk) if (!rst) begin
         if (we && (w_data.mv_row[15] != w_data.mv_row[14] || w_data.mv_col[15] != w_data.mv_col[14] || w_data.mv1_row[15] != w_data.mv1_row[14] || w_data.mv1_col[15] != w_data.mv1_col[14]))
             $error("mv_mem %m: a motion vector component of more than 15 bits");

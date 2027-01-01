@@ -187,6 +187,9 @@ module rec_fifo
     always_ff @(posedge clk) begin
         n2_valid <= !rst && !flush && !ev_pop && ev_valid && (kind_q[rd] == 2'd0) && (n2_a || n2_b);
         if (!n2_valid) begin n2_tx <= tx_rec_t'(tx_q[n2_idx]); n2_slot <= slot_q[n2_idx]; end
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(!n2_valid && push && push_kind == 2'd0 && !(rst || flush) && wr == n2_idx)) n2_tx <= tx_rec_t'(~tx_q[n2_idx]);
+`endif
     end
 `ifndef SYNTHESIS
     // what is offered is the transform event that becomes the head next, its block's record taken, no start between
@@ -220,6 +223,9 @@ module rec_fifo
         if (ev_pop || wr_hd) ev_q <= wr_hd ? {in_blk_e, in_blk_m} : blk_q[rd_nx];
         nb_chg <= rst || flush || (push && push_kind != 2'd0) || (ev_pop && kind_q[rd] != 2'd0) || nb_pop;
         if (nb_chg) nb_q <= blk_q[nb_scan];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(nb_chg && wr_blk && wr == nb_scan)) nb_q <= ~blk_q[nb_scan];
+`endif
     end
     // The shared space, beside blk_q and read with it for the record offered: a memory a word, each written straight from the store into the
     // entry being filled (wr stands until the event is pushed)
@@ -229,6 +235,9 @@ module rec_fifo
         always_ff @(posedge clk) begin
             if (in_xv && in_ready && !(rst || flush) && in_xk == 2'(g)) q[wr] <= in_x[N-1:0];
             if (nb_chg) nb_x[L +: N] <= q[nb_scan];
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(nb_chg && in_xv && in_ready && !(rst || flush) && in_xk == 2'(g) && wr == nb_scan)) nb_x[L +: N] <= ~q[nb_scan];
+`endif
         end
 `ifndef SYNTHESIS
         always_ff @(posedge clk) if (!rst && !flush && nb_valid && nb_x[L +: N] != q[nb_idx]) $fatal(1, "rec_fifo: the shared space offered (slot %0d) is not the one held", nb_idx);

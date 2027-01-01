@@ -281,6 +281,9 @@ module lf_stream
                     b_pend <= 1'b0;
                     b_col <= CW'(b_pend_col); b_slot <= b_pend_slot; b_r <= 6'd0;
                     ctx_q <= ctx_mem[AC'(b_pend_col)];
+`ifndef SYNTHESIS
+                    if (px_pkg::sram_clash(ctx_we && ctx_wa == AC'(b_pend_col))) ctx_q <= ~ctx_mem[AC'(b_pend_col)];
+`endif
                     bst <= B_P0;
                 end
                 // the column's first block is read in B_P0 and is on the buffer's output in B_P1, where w2 takes it; the

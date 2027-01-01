@@ -7,6 +7,7 @@
 # harness's 450,000. Writes <gate dir>/rec_<shard>.log (the twin), <shard>_vec.hex / .out, and <gate dir>/rec_<shard>.status:
 # the "twin ...", "vectors ..." and "census ..." lines for the gate's verdict file and a last line REC_OK or REC_FAIL <why>.
 set -u
+export SRAM_OLD=1     # the recording is for a netlist whose memories give the old word (tb/runner.py)
 W=$1; G=$2; RT=$3; T=$4; IN=$5; OUT=$6; shift 6
 S=$G/rec_$T.status; : > $S
 here=$(cd "$(dirname "$0")" && pwd)   # the worktree of this script, which may not be <worktree>

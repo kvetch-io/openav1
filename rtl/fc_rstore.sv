@@ -269,6 +269,9 @@ module fc_rstore
                         always_ff @(posedge clk) begin
                             if (wbe[i] && wa[AW-1 -: 2] == 2'(b)) mem[wa[AW-3:0]] <= wd[PW * i +: PW];
                             if (re_b) mq <= mem[rc_en[b] ? rra[AW-3:0] : ra[AW-3:0]];
+`ifndef SYNTHESIS
+                            if (px_pkg::sram_clash(re_b && wbe[i] && wa[AW-1 -: 2] == 2'(b) && wa[AW-3:0] == (rc_en[b] ? rra[AW-3:0] : ra[AW-3:0]))) mq <= ~mem[wa[AW-3:0]];
+`endif
                         end
                         assign q[b][(4 * c + i) * PW +: PW] = mq;
                     end

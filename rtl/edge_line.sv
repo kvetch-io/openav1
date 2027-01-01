@@ -109,6 +109,12 @@ module edge_line
             if (wbe[2]) mem2[waddr] <= wd[2*PW +: PW];
             if (wbe[3]) mem3[waddr] <= wd[3*PW +: PW];
             q1[cl][gp] <= {mem3[raddr], mem2[raddr], mem1[raddr], mem0[raddr]};
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(wbe[0] && waddr == raddr)) q1[cl][gp][0*PW +: PW] <= ~mem0[raddr];
+            if (px_pkg::sram_clash(wbe[1] && waddr == raddr)) q1[cl][gp][1*PW +: PW] <= ~mem1[raddr];
+            if (px_pkg::sram_clash(wbe[2] && waddr == raddr)) q1[cl][gp][2*PW +: PW] <= ~mem2[raddr];
+            if (px_pkg::sram_clash(wbe[3] && waddr == raddr)) q1[cl][gp][3*PW +: PW] <= ~mem3[raddr];
+`endif
         end
 `ifndef SYNTHESIS
         always_ff @(posedge clk)

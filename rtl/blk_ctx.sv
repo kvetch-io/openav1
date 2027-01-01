@@ -86,12 +86,18 @@ module blk_ctx
     always_ff @(posedge clk) begin
         if (sg_we) seg_strip[sg_waddr] <= sg_wdata;
         sg_rdata <= seg_strip[sg_raddr];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(sg_we && sg_waddr == sg_raddr)) sg_rdata <= ~seg_strip[sg_raddr];
+`endif
     end
     logic [16*REC_W-1:0] above_rec [0:WORDS-1];
     logic                ar_we; logic [CAW-1:0] ar_waddr, ar_raddr; logic [16*REC_W-1:0] ar_wdata, ar_rdata;
     always_ff @(posedge clk) begin
         if (ar_we) above_rec[ar_waddr] <= ar_wdata;
         ar_rdata <= above_rec[ar_raddr];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(ar_we && ar_waddr == ar_raddr)) ar_rdata <= ~above_rec[ar_raddr];
+`endif
     end
     logic [127:0]        a_lvl [0:3*WORDS-1];
     logic                al_we; logic [CAW+1:0] al_waddr, al_raddr; logic [127:0] al_wdata, al_rdata_m, al_rdata;
@@ -100,6 +106,9 @@ module blk_ctx
     always_ff @(posedge clk) begin
         if (al_we) a_lvl[al_waddr] <= al_wdata;
         al_rdata_m <= a_lvl[al_raddr];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(al_we && al_waddr == al_raddr)) al_rdata_m <= ~a_lvl[al_raddr];
+`endif
         al_ok_q <= al_ok[al_raddr];
     end
     assign al_rdata = al_ok_q ? al_rdata_m : 128'd0;
@@ -114,6 +123,9 @@ module blk_ctx
     always_ff @(posedge clk) begin
         if (sp_we) seg_prev[cp_i] <= sg_rdata;
         sp_rdata <= seg_prev[sp_raddr];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(sp_we && cp_i == sp_raddr)) sp_rdata <= ~seg_prev[sp_raddr];
+`endif
     end
     // registers: left records, palettes, left levels
     // left_rec is flops by attribute: two words of 384 bits read three ways (both words in Q_RD, the merged one in
@@ -127,6 +139,9 @@ module blk_ctx
     (* ram_style = "distributed" *) logic [8*PW-1:0] a_pal_u_m [0:31];
     (* ram_style = "distributed" *) logic [8*PW-1:0] l_pal_y_m [0:31];
     (* ram_style = "distributed" *) logic [8*PW-1:0] l_pal_u_m [0:31];
+`ifndef SYNTHESIS
+    logic pal_hit_a, pal_hit_l;                // the palettes read are written in this clock
+`endif
     logic [2:0][1:0][127:0] l_lvl;              // (packed: 768 flip-flops. As an array of words it passed for a memory of 4 x 256 on the chip, read three times a clock: K60-273)
 
     // ------------------------------------------------------------------ helpers
@@ -176,6 +191,10 @@ module blk_ctx
                 l_word1 <= left_rec[~q_r[4]];
                 ap_y <= a_pal_y_m[q_c[4:0]]; ap_u <= a_pal_u_m[q_c[4:0]];
                 lp_y <= l_pal_y_m[q_r[4:0]]; lp_u <= l_pal_u_m[q_r[4:0]];
+`ifndef SYNTHESIS
+                if (pal_hit_a) begin ap_y <= ~a_pal_y_m[q_c[4:0]]; ap_u <= ~a_pal_u_m[q_c[4:0]]; end
+                if (pal_hit_l) begin lp_y <= ~l_pal_y_m[q_r[4:0]]; lp_u <= ~l_pal_u_m[q_r[4:0]]; end
+`endif
                 qst <= Q_RD1;
             end
             Q_RD1: begin seg_w_u <= q_top ? sp_rdata : sg_rdata; a_word <= ar_rdata; nb_valid <= 1'b1; qst <= Q_RD2; end
@@ -301,6 +320,10 @@ module blk_ctx
     // palette blocks are <= 64 px: bw4, bh4 <= 16
     always_ff @(posedge clk) if (pl_v && pi < wr_bw4) begin a_pal_y_m[pcol4] <= wcol_y; a_pal_u_m[pcol4] <= wcol_u; end
     always_ff @(posedge clk) if (pl_v && pi < wr_bh4) begin l_pal_y_m[prow4] <= wcol_y; l_pal_u_m[prow4] <= wcol_u; end
+`ifndef SYNTHESIS
+    assign pal_hit_a = px_pkg::sram_clash(pl_v && pi < wr_bw4 && pcol4 == q_c[4:0]);
+    assign pal_hit_l = px_pkg::sram_clash(pl_v && pi < wr_bh4 && prow4 == q_r[4:0]);
+`endif
 
     always_ff @(posedge clk) begin
         if (rst) begin

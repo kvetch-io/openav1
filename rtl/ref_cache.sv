@@ -84,6 +84,9 @@ module ref_cache #(
         if (tw_en) tmem[tw_set] <= tw_d;
         if (go0) begin
             t_q <= tmem[s0]; byp <= tw_en && tw_set == s0; byp_d <= tw_d;
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(tw_en && tw_set == s0)) t_q <= ~tmem[s0];
+`endif
             l1 <= b_line; s1 <= s0; last1 <= b_left == 8'd0;
         end
         v1 <= !rst && go0;

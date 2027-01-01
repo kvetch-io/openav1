@@ -347,6 +347,9 @@ module recon_top
     always_ff @(posedge clk) begin
         if (mm_we) mi_map[mm_waddr] <= mm_wdata;
         mm_rdata <= mi_map[mm_addr];
+`ifndef SYNTHESIS
+        if (px_pkg::sram_clash(mm_we && mm_waddr == mm_addr)) mm_rdata <= ~mi_map[mm_addr];
+`endif
     end
     function automatic logic [ML2R+ML2C-5:0] mm_index(input logic [MIW-1:0] row, input logic [MIW-1:0] col);
         mm_index = {ML2R'(row), (ML2C - 4)'(col >> 4)};
@@ -673,6 +676,10 @@ module recon_top
             if (mk_we[gk]) mem[mk_waddr[gk]] <= mk_wdata[gk];
             mk_q0[gk] <= mem[mk_ra0[gk]];
             mk_q1[gk] <= mem[mk_ra1[gk]];
+`ifndef SYNTHESIS
+            if (px_pkg::sram_clash(mk_we[gk] && mk_waddr[gk] == mk_ra0[gk])) mk_q0[gk] <= ~mem[mk_ra0[gk]];
+            if (px_pkg::sram_clash(mk_we[gk] && mk_waddr[gk] == mk_ra1[gk])) mk_q1[gk] <= ~mem[mk_ra1[gk]];
+`endif
         end
     end endgenerate
     // Inter-intra (7.11.3.1 / 7.11.3.13, stage 2b.3): the plane's intra prediction (ipred through the transform flow with
