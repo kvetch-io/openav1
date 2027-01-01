@@ -1,7 +1,7 @@
 # What difference of the clock's arrival every pair of the floorplan's parts can bear: OpenSTA over the whole decoder before layout, every part with a clock of its own, all at the same
 # moment. So a pair's slack is what its two clocks may differ by, for setup (the sender late) and for hold (the receiver late). Run by bin/chip_skew.sh, tools/chip_skew.py made its tables.
 #   SK_UNITS   unit path, part          SK_PINS   driving part, part, signal, load pins, ns of the wire for hold, ns for setup
-#   SK_INSIDE  the late cells' factor for the wires inside the parts, which this netlist does not have
+#   SK_INSIDE  the late cells' factor for the wires inside the parts, which this netlist does not have; SK_INSIDE_OF  a file: unit path, a factor of its own (floor/inside.tsv)
 foreach l $::env(STA_LIBS) { read_liberty $l }
 set_cmd_units -time ns -capacitance pF
 read_verilog $::env(STA_NETLIST); link_design dec_host
@@ -24,6 +24,12 @@ while {[gets $f l] >= 0} { lassign [split $l "\t"] a b sig pins lo hi
 puts $x "   )\n  )\n )\n)"; close $x; close $f; read_sdf $::env(SK_OUT).sdf
 puts "SKEW $done wires, $miss pins not found"
 derates 1; set_timing_derate -late -cell_delay [expr {1.05 * $::env(SK_INSIDE)}]
+if {[info exists ::env(SK_INSIDE_OF)] && $::env(SK_INSIDE_OF) ne ""} { set f [open $::env(SK_INSIDE_OF)]
+    while {[gets $f l] >= 0} { if {$l eq "" || [string index $l 0] eq "#"} { continue }; lassign [split $l "\t"] path k; set cs {}
+        set m ""; foreach q [split $path .] { append m $q [expr {[string match g_* $q] ? "." : "/"}] }        ;# the netlist's names: a generate block's ends with a dot, an instance's with a slash
+        foreach m [list $m* [string map {\[ \\[ \] \\]} $m*]] { if {[llength $cs] == 0} { set cs [get_cells -quiet $m] } }
+        if {[llength $cs] == 0} { error "no cells in $path" }
+        set_timing_derate -late -cell_delay [expr {1.05 * $k}] $cs; puts "SKEW factor $k: $path, [llength $cs] cells" }; close $f }
 foreach a [array names on] { foreach b [array names on] { if {$a ne $b} { group_path -name "$a>$b" -from [get_clocks c_$a] -to [get_clocks c_$b] } } }
 foreach {d n} {max setup min hold} {
     set o [open $::env(SK_OUT)-$n.tsv w]; set c 0

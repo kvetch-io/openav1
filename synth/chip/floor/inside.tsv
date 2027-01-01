@@ -1,0 +1,9 @@
+# late cells of a part slower by this for its wires: longest path between registers after its layout over the longest before it (tools/chip_wire_factor.py, 2026-12-31). All others: the factor given to bin/chip_skew.sh
+u_dec.u_rc.u_itx	1.56
+u_dec.u_rc.u_ip	1.44
+u_dec.u_rc.g_inter.u_mc	1.19
+u_dec.u_fc.g_p[0].u_pl.u_sra	1.25
+u_dec.u_ts.g_e[0].u_ts	1.26
+u_dec.u_ts.g_e[1].u_ts	1.26
+u_dec.u_ts.g_e[2].u_ts	1.26
+u_dec.u_ts.g_e[3].u_ts	1.26

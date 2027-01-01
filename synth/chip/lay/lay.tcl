@@ -36,6 +36,7 @@ proc constrain {} {
     set_output_delay -max $L(out_max) -clock io [all_outputs]; set_output_delay -min $L(out_min) -clock io [all_outputs]
     # outputs whose readers are known: what the shortest way behind the pin adds, less the reader's hold time (from the decoder's netlist); and outputs nobody reads
     foreach {q v} $L(in_max_of) { set_input_delay -max $v -clock io [get_ports $q] }          ;# an input whose driver is known
+    if {[info exists L(in_min_of)]} { foreach {q v} $L(in_min_of) { set_input_delay -min $v -clock io [get_ports $q] } }
     foreach {q v} $L(out_max_of) { set_output_delay -max $v -clock io [get_ports $q] }        ;# an output whose reader is known: gates and wire behind the pin, its setup
     foreach {q v} $L(out_min_of) { set_output_delay -min $v -clock io [get_ports $q] }
     foreach q $L(unread) { set_false_path -to [get_ports $q] }
