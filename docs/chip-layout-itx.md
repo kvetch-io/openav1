@@ -143,6 +143,30 @@ the repair after placement adds 0.534 M (+9.9 %, commit df569ef).**
 | 1,010 x 1,026 (+10 % area) | edges, second rank close together | 210,330 | 37,926 |
 | 1,010 x 1,026 (+10 % area) | edges, second rank with gaps | 200,692 | 33,046 |
 
+### `col` in three registers (K60-305, 2026-12-31)
+
+`col` says whether the row or the column pass runs. In the finished layout of `itx2d` with scan chains, timed with the derates of [chip-corners.md](chip-corners.md), all 109 late ends began at this one register: 92 through the
+length of the pass (`n_l`, worst -0.153 ns), 17 through the shift on the write path (-0.056). Half of such a path went into the buffers of `col`'s net. Since then `col` has two copies, `col_n` (length and class of the pass) and
+`col_w` (write path), set at the same edge (`rtl/copy_ff.sv`: a module, because yosys merges equal registers). In the mapped netlist they are two more flip-flops, 16,180 -> 16,182.
+
+Before and after, one layout each: same order of cells (5), density 0.52, derates on, no test logic, 3.03 ns. Clock tree built, **wires estimated, not routed**. Worst slack in ns:
+
+| paths | before | after |
+|---|---:|---:|
+| from `col` and its copies | 0.021 | 0.118 (`col_w`), 0.135 (`col_n`), 0.533 (`col`) |
+| from other registers, to registers and memories | 0.129 | 0.124 |
+| from `res_buf`, 1.0 ns after the clock at the pin | -0.078 | 0.077 |
+| from any input pin, `res_buf` at 0.45 ns | 0.403 | 0.613 |
+| hold, all | 0.050 | 0.049 |
+
+- `col` is now level with the other registers. Its gain may be larger: the repair stops at about 0.10 ns of margin.
+- With that pin time the block's worst end is 0.021 before and 0.118 after. The late ends at `res_buf` were the 1.0 ns assumed for a pin without a known driver, not `col`'s doing. Its driver is a register of `recon_top` (`a_buf`): 0.114 ns at the pin in 55fb240b's decoder, times 1.32 for real wires, 0.18 for the
+  wire between the blocks (the figure of `tx_sz`, not measured for this pin) and 0.10 for the clock make 0.43.
+- Placed, estimated wires, no clock tree, there was no gain: from `col` 0.135 before, 0.103 after. Both are at the repair's margin.
+- It is one sample of each. The layout that showed the fault was routed and had scan chains; a routed one with the copies is still to come.
+
+In simulation `itx2d` compares the copies with `col` in every clock from the first reset; the nightly's `itx2d_copy` loses each of them in turn.
+
 ## What is assumed
 
 **Times at the pins.** The results at the pins depend on them; "inside" does not.
