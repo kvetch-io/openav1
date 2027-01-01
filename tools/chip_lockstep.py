@@ -15,7 +15,9 @@ Result: <chip dir>/lockstep.txt (tools/chip_scoreboard.py takes no figures from 
 pins low (bin/chip_scan.sh; cells.lib and mems.tsv from the synthesis directory). MODULE without what stands behind the $ if the decoder has only one of it. So for that block what comes after
 the memories is covered too, and the rest of the decoder runs on it.
 Its cells are written as assignments and registers (plain), and that text is proven to be the same logic (plain_same). itx2d: 4 min for the proof (9.4 GB), 6 for Verilator, 35 to compile with 3 to 4
-compilers (10.8 GB), 7 to simulate two frames (2026-12-31).
+compilers (10.8 GB), 7 to simulate frames 0 and 1 of inter_10bit (2026-12-31).
+--plant NET, --fault: with --plant the cell that drives NET in the block can be made wrong (it gives the inverse); a run with --fault makes it so, and passes if the lockstep reports
+differences. --frames: numbers from 0, not how many (0,1 the first two; 2 the third alone). --reuse: the netlist built by the run before in the same --work, for another stream or for --fault.
 Not covered: what comes after the memories (yosys' fine steps, ABC, clock gates, OpenROAD); hardware multipliers, adders and shifters are still words here."""
 import argparse
 import glob
@@ -161,7 +163,7 @@ def plain_same(w, path, lib, top, plant=None):
     shutil.rmtree(v); return f"its text proven the same logic as the cells, registers of {len(used)} kinds too"
 
 
-def put_block(w, spec):
+def put_block(w, spec, plant=None):
     """nl.v's module nl_<MODULE> becomes a shell round the block's netlist of cells; that as assignments and registers, the memories' models beside it. Returns the files to add"""
     mod, path = spec.split('=', 1); d = os.path.dirname(os.path.abspath(path)); text = open(f'{w}/nl.v').read()
     have = [m for m in re.finditer(r'^module (\\\S+ |[\w$]+) ?\((.*?)\);\n(.*?)^endmodule\n', text, re.M | re.S) if m[1].strip().lstrip('\\')[3:] in (mod,) or m[1].strip().lstrip('\\')[3:].split('$')[0] == mod]
@@ -181,11 +183,16 @@ def put_block(w, spec):
     if n != len(re.findall(r'^\s*(?:[A-Z]\w*_X\d+|c(?:sram|rom)_\d+) ', net, re.M)):
         sys.exit(f'chip_lockstep: --block {mod}: {n} cells written of another number in {path}')
     print(plain_same(w, path, lib, top), flush=True)
+    if plant:
+        t, k = re.subn(rf'(?m)^assign {re.escape(plant)} ?= (.*);$', lambda m: f"reg pl_plant; initial pl_plant = $test$plusargs(\"block_fault\") != 0;\nassign {plant} = ({m[1]}) ^ pl_plant;", open(f'{w}/block.v').read())
+        if k != 1:
+            sys.exit(f'chip_lockstep: --plant {plant}: {k} cells drive a net of that name')
+        open(f'{w}/block.v', 'w').write(t)
     what = ' and '.join(x for x, y in (('scan chains', 'scan_en'), ("the memories' self-test", 'mt_run')) if y in own) or 'no test logic'
     print(f"in place of {m[1].strip()}: {path}, {n} cells, {what}, test pins low", flush=True); return [f'{w}/block_mems.sv', f'{w}/block.v']
 
 
-def netlist(chip, w, jobs, seed=None, block=None):
+def netlist(chip, w, jobs, seed=None, block=None, plant=None):
     """words.il -> w/nl.v, w/nl_mems.sv -> the netlist as a Verilator library (w/nlib/nl_lib.sv, libnl_lib.a; within the bench's own build cocotb makes every
     signal public, and the compilation takes hours); w/nl_chk.sv. Every module gets the prefix nl_, the RTL's stand beside them"""
     names = set()
@@ -210,7 +217,7 @@ def netlist(chip, w, jobs, seed=None, block=None):
            f'select -assert-none t:$alu t:$lcu t:$fa t:$macc t:$macc_v2; write_verilog -noattr {w}/nl.v'], log=f'{w}/wv.out')
     # (the macros' empty modules are not written: write_verilog leaves blackboxes out)
     open(f'{w}/nl_mems.sv', 'w').write(re.sub(r'^module ', 'module nl_', cp.mem_models(f'{chip}/mems.tsv', counters=False), flags=re.M) + (GATE if '\\CLKGATE_X1' in names else ''))
-    more = put_block(w, block) if block else []
+    more = put_block(w, block, plant) if block else []
     if seed is not None:
         rnd = random.Random(seed); print(f'random start values: {power_up(f"{w}/nl.v", rnd)} bits of registers and small arrays, {power_up(f"{w}/nl_mems.sv", rnd)} of memory macros', flush=True)
     cp.sh([cp.VER, '--cc', '-O3', '-fno-inline', '--lib-create', 'nl_lib', '--x-assign', 'fast', '--x-initial', 'fast', *(('--output-split', '400000', '--output-split-cfuncs', '400000', '--output-groups', '0') if block else ('--output-split', '20000')), '--top-module', 'nl_dec_host', '-Wno-fatal', '-Wno-lint', '-Wno-style',
@@ -251,10 +258,10 @@ bind dec_host chip_lockstep u_chip_lockstep (.*);
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('chip'); ap.add_argument('--ivf', default=','.join(f'{ROOT}/streams/inter/{x}.ivf' for x in STREAMS))
-    ap.add_argument('--frames'); ap.add_argument('--jobs', type=int, default=4); ap.add_argument('--work')
+    ap.add_argument('--frames', metavar='N,N', help='which frames, by number from 0: 0,1 is the first two, 2 is the third alone. Not how many. Without it: all'); ap.add_argument('--jobs', type=int, default=4); ap.add_argument('--work')
     ap.add_argument('--random', type=int, metavar='SEED')
     ap.add_argument('--name', default='', help='a run beside the usual one: its result goes to lockstep_<name>.txt')
-    ap.add_argument('--block')
+    ap.add_argument('--block'); ap.add_argument('--plant', metavar='NET'); ap.add_argument('--fault', action='store_true'); ap.add_argument('--reuse', action='store_true')
     a = ap.parse_args(); a.block and not a.name and ap.error('--block needs --name: its result is not the run\'s'); a.block and a.random is not None and ap.error('--block with --random: the cells have no random start'); ext = (f'_{a.name}' if a.name else '') + ('' if a.random is None else f'_random{a.random}'); chip = os.path.abspath(a.chip); w = os.path.abspath(a.work or f'{chip}/lockstep' + ext); os.makedirs(w, exist_ok=True)
     if not os.path.exists(f'{chip}/words.il'):
         sys.exit(f'chip_lockstep: no {chip}/words.il: a decoder run of bin/chip_synth.sh from before K60-288 does not have it')
@@ -263,9 +270,16 @@ def main():
         print(f'chip_lockstep: the run was made of changed files ({sha}): whether this checkout has the same is not checked', flush=True)
     elif subprocess.run(['git', '-C', ROOT, 'diff', '--quiet', sha, '--', 'rtl']).returncode:
         sys.exit(f"chip_lockstep: rtl/ here is not that of the run's commit {sha}")
-    t0 = time.time(); netlist(chip, w, a.jobs, a.random, a.block); print(f'netlist built in {time.time() - t0:.0f} s', flush=True)
+    (a.plant or a.fault) and not (a.block and a.plant) and ap.error('--fault needs --plant, and that --block'); a.reuse and not a.work and ap.error('--reuse needs --work')
+    sum1 = lambda f: hashlib.sha1(open(f, 'rb').read()).hexdigest(); made = f"{sum1(f'{chip}/words.il')} {a.block and sum1(a.block.split('=', 1)[1])} {a.plant} {a.random}\n"; t0 = time.time()
+    if a.reuse:
+        if not os.path.exists(f'{w}/made.txt') or open(f'{w}/made.txt').read() != made:
+            sys.exit(f'chip_lockstep: --reuse: what is in {w} was not built of this netlist, block and plant')
+    else:
+        netlist(chip, w, a.jobs, a.random, a.block, a.plant); open(f'{w}/made.txt', 'w').write(made)
+    print(f'netlist built in {time.time() - t0:.0f} s', flush=True)
     env = dict(os.environ, **params, CHIP_NETLIST=w, TS_BUILD_TAG=f"lockstep_{hashlib.sha1(w.encode()).hexdigest()[:6]}", TS_MAKE_JOBS=str(a.jobs), TS_POOL='10', TS_IVF=a.ivf, TS_PAUSE='300',
-               TS_PLUSARGS='+gate_hold=64',      # the netlist's hold (rtl/idle_gate.sv), and a host that pauses: the decoder's clock stops and starts in both
+               TS_PLUSARGS='+gate_hold=64' + (' +block_fault' if a.fault else ''),      # the netlist's hold (rtl/idle_gate.sv), and a host that pauses: the decoder's clock stops and starts in both
                TS_TEST_DIR=f'{w}/t')
     env.update(TS_FRAMES=a.frames) if a.frames else None
     env.update(TS_NEED=NEED) if a.ivf == ap.get_default('ivf') and not a.frames else None
@@ -275,11 +289,13 @@ def main():
     text = open(log, errors='replace').read(); lines = [l for l in text.splitlines() if 'LOCKSTEP: ' in l]; cov = re.findall(r'\[features\].*', text)[-1:]; ok = rc == 0 and any(l.endswith('-> PASS') for l in lines) and not any('differences' in l and not l.endswith('-> PASS') for l in lines)
     # a netlist with the gate on the decoder's clock (K60-289): how often it shut here. A replay in which it never did says nothing about the shut-off and the wake-up
     shut = re.findall(r'\[idle_gate\] \S+ shut in \d+ of \d+ clocks, (\d+) times', text); gated = 'cell \\CLKGATE_X1 ' in open(f'{chip}/words.il').read(); ok = ok and (not gated or sum(map(int, shut)) > 0)
+    if a.fault:
+        ok = any(int(x) > 0 for x in re.findall(r'LOCKSTEP: \d+ clocks, (\d+) with differences', text))
     il = hashlib.sha1(open(f'{chip}/words.il', 'rb').read()).hexdigest()[:12]
-    text = f"{'PASS' if ok else 'FAIL'} commit {sha} words.il {il} streams {','.join(os.path.basename(x) for x in a.ivf.split(','))} frames {a.frames or 'all'}{'' if a.random is None else f' random start values, seed {a.random}'}{f' block {a.block}' if a.block else ''} bench rc {rc}\n" + (f"the gate on the decoder's clock shut {sum(map(int, shut))} times\n" if gated else '') + ''.join(l[l.index('LOCKSTEP'):] + '\n' for l in lines[:8]) + 'covered: ' + (cov[0] if cov else '(nothing: it did not get to the end)') + '\n'
+    text = f"{'PASS' if ok else 'FAIL'} commit {sha} words.il {il} streams {','.join(os.path.basename(x) for x in a.ivf.split(','))} frames {a.frames or 'all'}{'' if a.random is None else f' random start values, seed {a.random}'}{f' block {a.block}' if a.block else ''}{f' planted fault at {a.plant}: PASS means that it was reported' if a.fault else ''} bench rc {rc}\n" + (f"the gate on the decoder's clock shut {sum(map(int, shut))} times\n" if gated else '') + ''.join(l[l.index('LOCKSTEP'):] + '\n' for l in lines[:8]) + 'covered: ' + (cov[0] if cov else '(nothing: it did not get to the end)') + '\n'
     open(f'{chip}/lockstep{ext}.txt', 'w').write(text); print(text, end=''); print(f'{time.time() - t0:.0f} s in all')
     if ok:
-        [shutil.rmtree(d, ignore_errors=True) for d in glob.glob(f"{ROOT}/build/*_{env['TS_BUILD_TAG']}") + ([w] if not a.work else [])]
+        [shutil.rmtree(d, ignore_errors=True) for d in (glob.glob(f"{ROOT}/build/*_{env['TS_BUILD_TAG']}") + [w] if not a.work else [])]
     else:
         print(f'log: {log}')
     sys.exit(not ok)
