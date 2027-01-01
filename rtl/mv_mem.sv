@@ -173,14 +173,15 @@ module mv_mem
 
 `ifndef SYNTHESIS
     // a read may meet the fill. Its answer is then for a position that counts as not written, from another store, or inside the block being filled: that one
-    // the block behind it takes from blk_syntax's last_ent, and the word here is inverted
-    logic ck_own, ck_sb, ck_l1, ck_lf;
+    // blk_syntax answers from last_ent, and the word here is inverted (tile_syntax checks that it does)
+    logic ck_own, ck_sb, ck_l1, ck_lf, ck_hit;
+    assign ck_hit = rd1 && !rst && (above || left || (in_sb && {1'b0, r1[4:0] & m} < dep[c1[4:0] & m])) && (!above ? ck_sb : (r1[3:0] == 4'd15) ? ck_l1 : ck_lf);
     always_ff @(posedge clk) begin
         if (rd) begin
             ck_own <= rd_row >= b_r && rd_row < b_r + MIW'(b_h) && rd_col >= b_c && rd_col < b_c + MIW'(b_w);
             ck_sb <= hit_sb; ck_l1 <= hit_l1; ck_lf <= hit_lf;
         end
-        if (rd1 && !rst && !ck_own && (above || left || (in_sb && {1'b0, r1[4:0] & m} < dep[c1[4:0] & m])) && (!above ? ck_sb : (r1[3:0] == 4'd15) ? ck_l1 : ck_lf))
+        if (ck_hit && !ck_own)
             $fatal(1, "mv_mem: position (%0d, %0d) read in the clock in which its word is written for (%0d, %0d)", r1, c1, b_r, b_c);
     end
     always_ff @(posedge clk) if (!rst) begin

@@ -243,6 +243,7 @@ run sr_stream_nl1      OK_NEED=geometries:600,corners:20,slow:20,samples:230000,
 run sr_stream_wide     OK_NEED=geometries:600,samples:230000,busy:200000 SR_NL=4 SR_WIDE=3840 SR_BANDS=48 SR_SEED=5 python tb/runner.py sr_stream   # pictures up to 3,840 samples wide
 run sr_stream_widths   OK_NEED=geometries:37552 SR_GEOM=all SR_NL=2 SR_BANDS=60 SR_SEED=6 python tb/runner.py sr_stream   # the step and the first position of every pair of plane widths up to 4,096
 run sr_stream_faults   OK_NEED=faults_seen:3 bash tools/sr_stream_faults.sh build/sr_stream_faults   # its own checks: a tag that changes between columns, a word used that was written while it was read (BUG-115)
+run collide_faults     OK_NEED=faults_seen:10 bash tools/collide_faults.sh build/collide_faults   # a word read in the clock of its write, one mistake a memory whose order hangs on two units, and boundary lines that come late (K60-311)
 run fc_plane_sr        OK_NEED=sr_frames:8,by_lr:800,by_cdef:330 FC_SR=1 TS_SEEDS=3,5,7,403,11,13,41,42,218 python tb/runner.py fc_plane_tb_top test_fc_plane   # one plane of the chain on frames taken as super-resolution frames (a denominator and fresh restoration units drawn per frame)
 run fc_top_sr          OK_NEED=sr_frames:8,by_lr:800,by_cdef:230,mono:1 FC_SR=1 TS_SEEDS=2,3,4,5,254,7,8,278,218 python tb/runner.py fc_top_tb_top test_fc_top
 run fc_top_sr_odd      OK_NEED=sr_frames:6,by_lr:800,by_cdef:480 FC_SR=1 TS_SEEDS=41,42,43,44,45,46 TS_W=133 TS_H=99 python tb/runner.py fc_top_tb_top test_fc_top

@@ -727,4 +727,9 @@ module tile_syntax
                 $fatal(1, "tile_syntax: the tile's columns changed while it is decoded");
     end
 `endif
+`ifndef SYNTHESIS
+    // mv_mem's word for a position inside the block it is being filled with is not to be used: it may be read in the clock of its write (K60-311)
+    always_ff @(posedge clk) if (!rst && u_mvm.ck_hit && u_mvm.ck_own && !u_blk.last_hit1)
+        $fatal(1, "tile_syntax: position (%0d, %0d) of the block being filled is taken from mv_mem in the clock of its write, not from last_ent", u_mvm.r1, u_mvm.c1);
+`endif
 endmodule

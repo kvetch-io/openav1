@@ -228,19 +228,27 @@ module fc_plane
 `ifndef SYNTHESIS
     // Restoration copies a boundary's lines out of the store without asking whether they are there: every line it copies
     // that lies in the coded picture must have been written in this band or the one before (a slot's last use is at least
-    // two bands older), whatever the upscaler of the boundary lines took
-    int band_n;
+    // two bands older), whatever the upscaler of the boundary lines took. And 17 clocks before (a chroma plane in its own instance, LUMA = 0): what is left in the worst picture by the count at u_srb
+    // above (16 clocks a column, and the copy starts a clock after the column's last line), so a change that uses the room up stops here before it
+    // gives a wrong line (K60-311). Without super-resolution it is 50 (docs/chip-collisions.md)
+    int band_n, clk_n;
+    int wr_clk [4][4][1 << (CW - 1)];        // the clock that wrote it
     int wr_band [4][4][1 << (CW - 1)];       // [line][boundary modulo 4][segment column]: the band that wrote it
     always_ff @(posedge clk) begin
         if (rst) begin
             band_n <= 4;
             for (int l = 0; l < 4; l++) for (int k = 0; k < 4; k++) for (int c = 0; c < (1 << (CW - 1)); c++) wr_band[l][k][c] <= 0;
         end else if (band_start) band_n <= band_n + 1;
-        if (!rst && bu_v) wr_band[bu_tag[1:0]][bu_tag[3:2]][u_bs.w_seg[CW-2:0]] <= band_n;
+        clk_n <= rst ? 0 : clk_n + 1;
+        if (!rst && bu_v) begin wr_band[bu_tag[1:0]][bu_tag[3:2]][u_bs.w_seg[CW-2:0]] <= band_n; wr_clk[bu_tag[1:0]][bu_tag[3:2]][u_bs.w_seg[CW-2:0]] <= clk_n; end
         if (!rst && u_lr.ast == 2'd1)
             for (int l = 0; l < 4; l++)
-                if (32'(u_lr.a_s) + l - 2 < 32'(u_lr.hcod) && wr_band[l][bl_k[1:0]][u_bs.r_seg] < band_n - 1)
-                    $fatal(1, "fc_plane: restoration reads line %0d of boundary %0d at segment column %0d before it is written", l, bl_k, u_bs.r_seg);
+                if (32'(u_lr.a_s) + l - 2 < 32'(u_lr.hcod)) begin
+                    if (wr_band[l][bl_k[1:0]][u_bs.r_seg] < band_n - 1)
+                        $fatal(1, "fc_plane: restoration reads line %0d of boundary %0d at segment column %0d before it is written", l, bl_k, u_bs.r_seg);
+                    if ((LUMA != 0) == (plane == 2'd0) && clk_n - wr_clk[l][bl_k[1:0]][u_bs.r_seg] < 17)
+                        $fatal(1, "fc_plane: restoration reads line %0d of boundary %0d at segment column %0d only %0d clocks after its write", l, bl_k, u_bs.r_seg, clk_n - wr_clk[l][bl_k[1:0]][u_bs.r_seg]);
+                end
     end
 `endif
 endmodule
