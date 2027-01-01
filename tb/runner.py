@@ -162,6 +162,8 @@ for _p in ("CQ_DEPTH", "EVQ_DEPTH", "BRQ_DEPTH", "XRQ_DEPTH"):
         params[_p] = int(os.environ[_p])
 if top == "ev_store":                                            # the unit bench: small, so that it fills and wraps
     params = {"EVQ_DEPTH": int(os.environ.get("ES_EVQ", "16")), "BRQ_DEPTH": int(os.environ.get("ES_BRQ", "4")), "XRQ_DEPTH": int(os.environ.get("ES_XRQ", "8"))}
+if top == "rec_fifo":                                            # the unit bench (test_rec_fifo): a short queue is full and empty often
+    params = {"DEPTH": int(os.environ.get("RF_DEPTH") or 8)}
 if top == "frame_state_w":                                       # the unit bench (test_frame_state_w): pictures up to 1024 wide
     params = {"FBX": 10, "SB128": int(os.environ.get("SB128") or 0)}
 if top == "pic_flush":                                           # the unit bench: PF_<parameter> in the environment
