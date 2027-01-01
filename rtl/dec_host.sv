@@ -649,8 +649,8 @@ module dec_host
     // lines (segment bytes), each line at the area's running cursor (rows arrive in order; a frame start rewinds the
     // cursors to the bases). Lines of a partial last row are clipped to the frame. The engine takes the write channel
     // (its own, since the picture flush moved to m_rf_axi: K60-101) and answers fs_done when the row's buffer may be refilled.
-    typedef enum logic [3:0] {FS_IDLE, FS_SEL, FS_LINE, FS_LEN, FS_AW, FS_RD, FS_W, FS_B, FS_DONE,
-                              SV_LEN, SV_AW, SV_W, SV_DRAIN, SV_DONE} fsstate_t;
+    typedef enum logic [3:0] {FS_IDLE, FS_SEL, FS_LINE, FS_LEN, FS_RD, FS_W, FS_B, FS_DONE,
+                              SV_LEN, SV_W, SV_DRAIN, SV_DONE} fsstate_t;
     fsstate_t       fss;
     logic [SBW-1:0] fs_row;
     logic [39:0]    fs_mv_cur, fs_seg_cur;                   // the next line's address per area
@@ -677,7 +677,8 @@ module dec_host
     assign fs_rd_buf = fs_row[0];
     assign fs_rd_line = fs_line[4:0];
     assign fs_rd_beat = fs_beat[8:0];
-    assign fs_awvalid = (fss == FS_AW) || (fss == SV_AW);
+    // fs_awvalid is a register of its own beside the states: the address is on offer while the beats go out, for a slave may wait for the data
+    // before it takes the address (2026-12-31). fs_addr and fs_len stand until it is taken, and no burst begins before that
     // a save's beat waits for its row; after a soft reset no row comes any more and the burst in hand ends with what is there
     assign fs_wvalid  = (fss == FS_W) || ((fss == SV_W) && (sv_beat_v || fs_quit_q));
     assign sv_go      = fs_go && sv_pend && !fs_quit;
@@ -688,7 +689,7 @@ module dec_host
         if (!aresetn) begin
             fss <= FS_IDLE; fs_pend <= 1'b0; fs_active <= 1'b0; fs_sel <= 1'b0; fs_row <= '0; fs_err <= 1'b0; fs_rows <= '0;
             fs_mv_cur <= '0; fs_seg_cur <= '0; fs_lines <= '0; fs_line <= '0; fs_line_beats <= '0; fs_beats <= '0; fs_beat <= '0;
-            fs_addr <= '0; fs_len <= '0; fs_cnt <= '0;
+            fs_addr <= '0; fs_len <= '0; fs_cnt <= '0; fs_awvalid <= 1'b0;
             sv_pend <= 1'b0; sv_busy <= 1'b0; sv_done_s <= 1'b0; sv_err <= 1'b0; sv_left <= '0; sv_out <= '0; ld_done_s <= 1'b0; fs_quit_q <= 1'b0;
         end else begin
             if (sv_busy && m_axi_bvalid && m_axi_bresp[1] && !fs_quit) sv_err <= 1'b1;
@@ -697,6 +698,7 @@ module dec_host
             if (start[6]) ld_done_s <= 1'b0; else if (ld_done) ld_done_s <= 1'b1;
             if (fs_row_ready) begin fs_pend <= 1'b1; fs_row <= fs_row_idx; end
             if (go_frame) begin fs_mv_cur <= fs_mv_base; fs_seg_cur <= fs_seg_base; fs_rows <= '0; fs_err <= 1'b0; end
+            if (fs_awvalid && m_axi_awready) begin fs_awvalid <= 1'b0; fs_addr <= fs_addr + 40'({fs_len, 3'b000}); end
             case (fss)
                 FS_IDLE: if (fs_quit) ;                                // in reset: nothing starts
                          else if (fs_pend && !fs_cfg[0]) begin fs_pend <= 1'b0; fs_done <= 1'b1; end   // disabled: drop the row
@@ -719,19 +721,18 @@ module dec_host
                         if (fs_sel) fs_seg_cur <= fs_seg_cur + 40'(fs_seg_rowb); else fs_mv_cur <= fs_mv_cur + 40'(fs_mv_rowb);
                     end
                 end
-                FS_LEN: if (fs_quit) fss <= FS_DONE; else begin                                // the burst length before awvalid (awlen must be stable with it):
+                FS_LEN: if (fs_quit) fss <= FS_DONE; else begin                                // the burst, its address on offer from the next clock on:
                     fs_len <= (fs_beats < 16'd16) ? ((fs_to4k < 10'(fs_beats)) ? 5'(fs_to4k) : 5'(fs_beats))   // up to 16 beats, not across 4 KB
                                                   : ((fs_to4k < 10'd16) ? 5'(fs_to4k) : 5'd16);
-                    fs_cnt <= '0;
-                    fss <= FS_AW;
+                    fs_cnt <= '0; fs_awvalid <= 1'b1;
+                    fss <= FS_RD;
                 end
-                FS_AW: if (m_axi_awready) fss <= FS_RD;
                 FS_RD: fss <= FS_W;                          // the read port answers the beat's address a cycle later
                 FS_W: if (m_axi_wready) begin
-                    fs_addr <= fs_addr + 40'd8; fs_beat <= fs_beat + 13'd1; fs_beats <= fs_beats - 16'd1; fs_cnt <= fs_cnt + 5'd1;
+                    fs_beat <= fs_beat + 13'd1; fs_beats <= fs_beats - 16'd1; fs_cnt <= fs_cnt + 5'd1;
                     fss <= fs_wlast ? FS_B : FS_RD;
                 end
-                FS_B: if (m_axi_bvalid) begin
+                FS_B: if (m_axi_bvalid) begin                // (never before the address is taken)
                     if (m_axi_bresp[1] && !fs_quit) fs_err <= 1'b1;
                     if (fs_quit) fss <= FS_DONE;
                     else if (fs_beats == 16'd0) begin fs_line <= fs_line + 16'd1; fss <= FS_LINE; end
@@ -741,13 +742,12 @@ module dec_host
                 // the CDF save: the area's beats in bursts of 16 (split at 4 KB), up to 4 in flight, while cdf_save reads the rows of
                 // engine sv_eng's store ahead of them (2026-11-03: one row a round trip before; until K60-264 four rows were read, then
                 // written)
-                SV_LEN: if (fs_quit) fss <= SV_DRAIN; else if (sv_out < 4'd4) begin
+                SV_LEN: if (fs_quit) fss <= SV_DRAIN; else if (sv_out < 4'd4 && !fs_awvalid) begin
                     fs_len <= (sv_left < (CDF_AW+2)'(16)) ? ((fs_to4k < 10'(sv_left)) ? 5'(fs_to4k) : 5'(sv_left)) : ((fs_to4k < 10'd16) ? 5'(fs_to4k) : 5'd16);
-                    fs_cnt <= '0; fss <= SV_AW;
+                    fs_cnt <= '0; fs_awvalid <= 1'b1; fss <= SV_W;
                 end
-                SV_AW:  if (m_axi_awready) fss <= SV_W;
                 SV_W:   if (fs_wvalid && m_axi_wready) begin
-                    fs_addr <= fs_addr + 40'd8; fs_cnt <= fs_cnt + 5'd1; sv_left <= sv_left - 1'b1;
+                    fs_cnt <= fs_cnt + 5'd1; sv_left <= sv_left - 1'b1;
                     if (fs_wlast) fss <= (fs_quit || sv_left == (CDF_AW+2)'(1)) ? SV_DRAIN : SV_LEN;
                 end
                 SV_DRAIN: if (sv_out == 4'd0) fss <= SV_DONE;   // every B answered

@@ -12,6 +12,9 @@ stands still for 1 .. clocks clocks, with that chance: ready low for hundreds of
 TS_AXI_WOUT=n[,<clocks>]: up to n write bursts are taken before the first is answered (default 1: the next address waits
 for the response); each is answered in order, at least that many clocks after its last beat, and its bytes are in memory
 only from its response on, so a read that overtakes a write sees what was there before.
+TS_AXI_AW=wait|first: a slave that looks at a burst's data before it takes its address, on every write port, as AXI allows (a master
+may not wait for AWREADY before it raises WVALID): wait: awready stays low until wvalid is up; first: one beat, two or the whole burst is
+taken before the address is. aw_late counts the addresses that were taken so.
 TS_DRAM=<profile>[,key=value ..] (tb/dram_model.py, K60-272): one DRAM behind all ports in place of TS_AXI_LAT and TS_AXI_RATE, in
 clocks of a chip at a given MHz; its out= takes the place of TS_AXI_OUT, and TS_AXI_WOUT defaults to 16."""
 import collections
@@ -135,6 +138,7 @@ class ReadRate:
 class AxiMem:
     PROT = "010"                                             # non-secure, unprivileged, data: dec_host's AXI_PROT
     fold_hits = 0                                            # of these, with the caches' second index
+    aw_late = 0                                              # addresses taken only after their data was seen (TS_AXI_AW), all ports
     cache_hits = 0                                           # lines the reference caches delivered and watch_cache found right
     import os as _os
     fill = int(_os.environ.get("TS_MEM_FILL", "0"), 0) & 0xFF   # unwritten bytes read as this (TS_MEM_FILL=0x5a: poison, 2026-10-31)
@@ -154,6 +158,8 @@ class AxiMem:
         self.read_bursts = 0
         self.hold = {}                      # TS_AXI_HOLD: channel -> (chance, clocks) for this port
         self.holds = 0
+        self.aw_mode = os.environ.get("TS_AXI_AW", "")
+        assert self.aw_mode in ("", "wait", "first"), f"TS_AXI_AW={self.aw_mode}: wait or first"
         self.bad_write = None               # an address: the write burst that covers it is answered SLVERR
         self.bad_writes = 0
         self.bad_reads = False              # every read beat is answered SLVERR, with the right data
@@ -252,6 +258,45 @@ class AxiMem:
             q.popleft()
             self.bursts += 1
 
+    async def beat(self):
+        """One write beat, taken: (data, strobes, last)."""
+        s = self.sig
+        while self.rng.random() < self.stall:
+            await RisingEdge(self.clk)
+        await self.held("w")
+        while self.dram and not self.dram.write_room():
+            self.dram.port(self.p + "w")["wwait"] += 1
+            await RisingEdge(self.clk)
+        s("wready").value = 1
+        while True:
+            await ReadOnly()
+            if int(s("wvalid").value) == 1:
+                got = int(s("wdata").value), int(s("wstrb").value), int(s("wlast").value)
+                break
+            await RisingEdge(self.clk)
+        await RisingEdge(self.clk)
+        await Timer(1, "ns")
+        s("wready").value = 0
+        return got
+
+    async def data_first(self):
+        """TS_AXI_AW: with awready low, until the next burst's first beat is offered (wait), or until some of its beats are taken: these."""
+        early = []
+        if self.aw_mode == "wait":
+            while True:
+                await ReadOnly()
+                if int(self.sig("wvalid").value) == 1:
+                    break
+                await RisingEdge(self.clk)
+            await RisingEdge(self.clk)
+            await Timer(1, "ns")
+        else:
+            n = self.hrng.choice((1, 2, 256))
+            while len(early) < n and not (early and early[-1][2]):
+                early.append(await self.beat())
+        AxiMem.aw_late += 1
+        return early
+
     async def run(self):
         s = self.sig
         wout, _, wlat = os.environ.get("TS_AXI_WOUT", "16" if self.dram else "1").partition(",")
@@ -273,6 +318,7 @@ class AxiMem:
             while self.rng.random() < self.stall or len(q) >= wout:
                 await RisingEdge(self.clk)
             await self.held("aw")
+            early = await self.data_first() if self.aw_mode else []
             s("awready").value = 1
             while True:
                 await ReadOnly()
@@ -297,24 +343,7 @@ class AxiMem:
             a = addr & ~(nb - 1)
             into = self.mem if wout == 1 else {}
             for i in range(length):
-                while self.rng.random() < self.stall:
-                    await RisingEdge(self.clk)
-                await self.held("w")
-                while self.dram and not self.dram.write_room():
-                    self.dram.port(self.p + "w")["wwait"] += 1
-                    await RisingEdge(self.clk)
-                s("wready").value = 1
-                while True:
-                    await ReadOnly()
-                    if int(s("wvalid").value) == 1:
-                        data = int(s("wdata").value)
-                        strb = int(s("wstrb").value)
-                        last = int(s("wlast").value)
-                        break
-                    await RisingEdge(self.clk)
-                await RisingEdge(self.clk)
-                await Timer(1, "ns")
-                s("wready").value = 0
+                data, strb, last = early[i] if i < len(early) else await self.beat()
                 if last != (1 if i == length - 1 else 0):
                     self.errors.append(f"burst at 0x{addr:x}: wlast on beat {i} of {length}")
                 for b in range(nb):
@@ -325,6 +354,8 @@ class AxiMem:
                 if self.dram and (a % dram_model.G == 0 or i == length - 1):
                     a0 = max((a - 1) // dram_model.G * dram_model.G, addr & ~(nb - 1))
                     self.dram.write(self.p + "w", a0, a - a0)
+            if len(early) > length:
+                self.errors.append(f"burst at 0x{addr:x}: {len(early)} beats came before its address, it has {length}")
             # response
             resp = 2 if self.bad_write is not None and addr <= self.bad_write < a else 0
             self.bad_writes += resp >> 1

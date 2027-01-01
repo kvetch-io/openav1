@@ -22,6 +22,9 @@ NS = int(E.get("PF_NS", "11"))
 FAST = (1.0, 1.0, 1, 3, 0, 0)
 SPEEDS = [FAST, (0.7, 0.12, 1, 20, 0, 0), (0.9, 0.8, 30, 90, 0, 0), (0.05, 0.9, 5, 10, 0, 0), (1.0, 1.0, 200, 200, 0, 0), (0.5, 0.5, 1, 300, 400, 60)]
 SHY = (0.8, 0.8, 2, 9, 0, 0); SPEEDS.append(SHY)
+# WAIT: an address is taken only once its data is offered; FIRST: only once the burst's last beat is taken. A master may not wait for AWREADY with its data
+WAIT = (0.8, 0.5, 1, 9, 0, 0); FIRST = (0.9, 0.7, 2, 9, 0, 0); SPEEDS += [WAIT, FIRST]
+if E.get("PF_ONLY"): SPEEDS = [dict(wait=WAIT, first=FIRST)[E["PF_ONLY"]]]
 
 
 def sample(p, y, x):
@@ -32,7 +35,7 @@ class Bench:
     def __init__(s, dut, seed):
         s.dut, s.rng = dut, random.Random(seed)
         s.speed, s.p_rd, s.n = FAST, 1.0, 0
-        s.pipe, s.aws, s.beat, s.answers, s.mem, s.log = [None] * RLAT, [], 0, [], {}, []
+        s.pipe, s.aws, s.beat, s.answers, s.mem, s.log = [None] * RLAT, [], 0, [], {}, []; s.ws = []; s.ahead = 0   # beats taken, not yet matched with their address
         s.held_aw = s.held_w = s.held_rd = None
         s.n_w = s.n_aw = s.done = s.most = s.deep = s.p_err = s.errs = s.late = 0
         s.check = True; s.order = None; s.edges = 0; s.row = None; s.quiet = None
@@ -55,6 +58,8 @@ class Bench:
             stopped = every and s.n % every < length
             ar, wr = not stopped and rng.random() < pa, not stopped and rng.random() < pw
             if s.speed is SHY: ar, wr = ar and s.held_aw is not None, wr and s.held_w is not None
+            if s.speed is WAIT: ar = ar and s.held_aw is not None and (s.held_w is not None or bool(s.ws))
+            if s.speed is FIRST: whole = any(x[2] for x in s.ws); ar, wr = ar and whole, wr and not whole
             b = bool(s.answers) and s.answers[0][0] <= s.n and not stopped
             bad = b and s.answers[0][1]
             rr = rng.random() < s.p_rd
@@ -94,8 +99,11 @@ class Bench:
             assert s.held_w is None or w == s.held_w, "a beat changed before it was taken"
             s.held_w = w if w and not wr else None
             if w and wr:
-                assert s.aws, "a beat without an address"
-                a, n = s.aws[0]
+                assert sum(x[2] for x in s.ws) < len(s.aws) + (s.held_aw is not None), "a beat of a burst whose address is not even on offer"
+                s.ws.append(w); s.n_w += 1; s.ahead += not s.aws
+                if s.check and w[1] and s.quiet is not None and s.n > s.quiet: s.late += 1
+            while s.aws and s.ws:
+                w = s.ws.pop(0); a, n = s.aws[0]
                 assert w[2] == (s.beat == n), f"wlast {w[2]} on beat {s.beat} of {n + 1}"
                 if s.check and w[1]:
                     raw = w[0].to_bytes(64, "little"); a += 64 * s.beat
@@ -103,8 +111,7 @@ class Bench:
                         if w[1] >> i & 1:
                             assert a + i not in s.mem, f"byte {a + i:x} written twice"
                             s.mem[a + i] = raw[i]
-                    if s.quiet is not None and s.n > s.quiet: s.late += 1
-                s.beat += 1; s.n_w += 1
+                s.beat += 1
                 if s.beat == n + 1:
                     s.aws.pop(0); s.beat = 0
                     e = rng.random() < s.p_err; s.errs += e
@@ -151,7 +158,7 @@ class Bench:
             else: await s.tick()
             if STRIP: assert int(s.dut.pending.value) or s.n_w - w0 == sum(s.beats[:out]), f"idle after {s.n_w - w0} beats, {out} strips have {sum(s.beats[:out])}"
             else: assert int(s.dut.pending.value) == (out > s.done), f"pending {int(s.dut.pending.value)}, {out} rows released, {s.done} done"
-            assert int(s.dut.busy.value) or not (s.aws or s.answers), "not busy with bursts unanswered"
+            assert int(s.dut.busy.value) or not (s.aws or s.answers or s.ws), "not busy with bursts unanswered"
             t = s.n if not hasattr(s, "_t") or s._t[0] != s.done else s._t[1]; s._t = (s.done, t)
             assert s.n - t < 400000, f"stuck: {s.done} of {n} rows done, {out} released"
         if STRIP: assert s.freed == s.tok[-1], f"{s.freed} slots given back of {s.tok[-1]}"
@@ -313,7 +320,7 @@ async def pictures(dut):
         assert s.n_aw == s.bursts(), f"picture {k} {a}: {s.n_aw} bursts, {s.bursts()} would do"
         assert int(dut.err.value) == (s.errs > 0), f"picture {k}: err {int(dut.err.value)} after {s.errs} bad answers"
         by += len(s.mem)
-    dut._log.info(f"OK: {{pic_flush: {n} pictures, {by} bytes, at most {s.most} bursts unanswered}}")
+    dut._log.info(f"OK: {{pic_flush: {n} pictures, {by} bytes, at most {s.most} bursts unanswered, {s.ahead} beats taken before their address}}"); assert s.ahead
 
 
 @cocotb.test(skip=bool(E.get("PF_RATE")))
@@ -333,10 +340,10 @@ async def resets(dut):
         dut.width.value = s.rng.getrandbits(48); dut.stride.value = s.rng.getrandbits(96); dut.fmt16.value = s.rng.random() < 0.5   # a host that does not wait
         i = 0
         while int(dut.pending.value):
-            owed = s.aws or s.answers or s.held_aw            # an address on the channel and not taken yet is still to be served
+            owed = s.aws or s.answers or s.ws or s.held_aw            # an address on the channel and not taken yet is still to be served
             assert owed or i < 12, f"reset {k}: busy with nothing owed"
             i = 0 if owed else i + 1; await s.tick()
-        assert not s.aws and not s.answers and not s.held_aw and not s.held_w, f"reset {k}: idle with bursts owed"
+        assert not s.aws and not s.answers and not s.ws and not s.held_aw and not s.held_w, f"reset {k}: idle with bursts owed"
         assert s.n_aw <= naw, f"reset {k}: a new address after the reset"
         assert s.late <= 1, f"reset {k}: {s.late} beats with bytes after the reset"
         assert s.done - d0 <= (2 if STRIP else 1)
@@ -346,7 +353,7 @@ async def resets(dut):
             a, rows = s.shape(k + 1, F); a[1][0] = min(a[1][0], 70); a[1][1] = a[1][2] = (a[1][0] + 1) // 2; rows = -(-a[1][0] // a[4])
             await s.picture(*a); await s.rows(rows, 1.0); await s.tick(2); s.compare(s.expect(), f"after reset {k}")
             assert s.done == rows and not int(dut.err.value)
-    assert caught > n // 3 and late
+    assert caught > n // 3 and late and s.ahead
     dut._log.info(f"OK: {{pic_flush_resets: {n} resets, {caught} with rows in hand, {late} beats already offered}}")
 
 
