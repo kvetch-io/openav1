@@ -41,7 +41,7 @@ in the clock of its read (`tools/sr_stream_faults.sh` plants each).
 | fc_top dmem | 2 / 2 | 19,030 | read in every clock |
 | rec_fifo tx_q, blk_q | 6 / 8 | 16,768 | tx_q read in every clock; blk_q has a bypass, and a check against the word held |
 | edge_line | 32 / 32 | 11,414 | read in every clock |
-| mv_mem m_sb, m_lf | 8 / 8 | 9,856 | the position is inside the block being filled, and `blk_syntax` answers it from `last_ent`; or it counts as not written; or another store answers. Checked |
+| mv_mem m_sb, m_lf | 8 / 8 | 9,856 | only the last block's fill can run (the next one's write waits for it, `S_RBC`), and `blk_syntax` answers a read inside that block from `last_ent`. Another position with the same address counts as not written, or another store answers. Checked |
 | lr_stream g_cb | 12 / 12 | 3,920 | all four columns are read, the arriving one too |
 | sr_stream g_cb | 34 / 36 | 1,206 | all six columns are read, the arriving one too; checked since BUG-115 |
 | ref_cache tmem | 2 / 2 | 1,326 | bypass |
@@ -69,14 +69,17 @@ in the clock of its read (`tools/sr_stream_faults.sh` plants each).
 | lr_stream cy_mem | 3 | a column is read before its first line is filtered and written after its last |
 | recon_top mi_map | 1 | one state machine reads a block's neighbours, then writes the block |
 | pal_syntax cmap | 3 | as the fourth, which collided |
-| mc_filt strip | 8 | the vertical pass starts when the strip has its rows; that is a count of clocks. Checked |
-| mc_filt parked prediction | 8 | a run of list 1 that could reach words list 0 has not parked yet waits. Checked |
-| itx2d g_res | 16 | a block is read from the third clock after it is done, and the next one writes the other half. Checked |
+| mc_filt strip | 8 | by a count of clocks: the vertical pass reads its first row late enough if the run has five rows; `h_owe` adds the clocks a shorter run lacks. Checked |
+| mc_filt parked prediction | 8 | by a count of clocks: a run of list 1 reads list 0's words late enough if list 0 had eight rows; `v_take` waits for a shorter one. A stall delays the reads alone. Checked |
+| itx2d g_res | 16 | with `ITX_UNROLL=1` (the chip): the first read is a clock after the last store, and the next block writes the other half. Not followed for `ITX_UNROLL=0`. Checked |
 | lr_bstore | 12 | a column's boundary lines are written at least 17 clocks before they are read (next section). Checked |
-| mi_store lr_units | 3 | a unit's record comes with the syntax of the superblock its first sample lies in, and that superblock is filtered after it is reconstructed. Checked |
+| mi_store lr_units | 3 | by a count of clocks: a unit's record is stored about 14 clocks after the syntax has it; restoration reads it after reconstruction, deblocking and CDEF of that place. Checked |
 | mv_mem m_l1 | 4 | two copies by the parity of the superblock row: the row above is not in the one being written. Checked |
 
-Where the table names no check, the reason comes from reading the RTL.
+Where the table names no check, the reason comes from reading the RTL. The counts of clocks were read there too, in a second audit of the order of events; none is proven.
+
+All of this is about the word read. The word stored is taken to be right: a memory that spoils the stored word when both ports meet would need the 684 above to go.
+Whether a compiled memory keeps it is in its datasheet.
 
 ### lr_bstore: how close a read comes to its write
 
@@ -105,12 +108,14 @@ Measured on `fc_top`, 4:2:0, six picture sizes from 16x72 to 133x99 (last bands 
 | blocks 2,500 / 900 and picture lines 2,500 / 900 | 50 | 48 |
 | blocks 200 / 60 and restoration 1,500 / 1,500 | 50 | 65 |
 
+In the whole decoder (tile columns, 128x128 superblocks, super-resolution on inter frames) the least was 62 clocks.
+
 The check in `fc_plane` stops a simulation in which the distance is below 17. An interlock would compare the columns written with the column wanted,
 but a band without a boundary row writes none, so it would also need to know which bands do. It is not built: it would guard a case that the count excludes.
 
 ## So that it cannot come back
 
-1. **In every suite a word written while it is read comes out inverted** (simulation only: the synthesis text is unchanged). One function, `px_pkg::sram_clash`, and one line at
+1. **In every suite a word written while it is read comes out inverted** (simulation only: the netlist is that of the RTL with comments in place of these lines, byte for byte). One function, `px_pkg::sram_clash`, and one line at
    the read of `sram_1r1w` and of every other array of 1,024 bits or more with a write and a read port:
 
        if (px_pkg::sram_clash(we && wa == ra)) q <= ~mem[ra];
@@ -120,6 +125,8 @@ but a band without a boundary row writes none, so it would also need to know whi
 2. **In every batch the lockstep with inverting memories, in place of the plain one** (`bin/round.sh`, `chip`). It takes every memory from the netlist,
    also those below 1,024 bits. The RTL beside it must not invert: then both sides would make the same mistake. A bench built without `SRAM_OLD` does not compile.
    valid and ready are compared in every clock, a channel's address and data while it is valid. test10111 frame 1 runs beside the six streams, which do not find the fault above.
+   Tried on the line before BUG-115: the six streams pass, test10111 frame 1 differs from clock 36,142 on. One stream (mf_small_8bit, 244,221 clocks) with everything built:
+   2,246 s and 2,851 s of processor time with inversion, 2,370 s and 2,960 s without, on a busy machine: no cost that shows.
 3. **A check for each of the 51 memories whose order hung on two units or on a count of clocks.** `tools/collide_faults.sh` (nightly) plants a mistake for each:
    the check has to stop it.
 4. **Read enables** where a memory is read in every clock (K60-316). Bits read in every clock:
