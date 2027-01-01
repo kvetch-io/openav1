@@ -46,6 +46,22 @@ makes everything below from one netlist.
 | the DRAM ports | no time given, no pads | the memory controller's times |
 | memories | areas and times of a model, not of a foundry | a real process |
 
+### Batch 41: the smaller row store (planned, no netlist yet)
+
+![plan b41](../synth/chip/floor/plan-b41.svg)
+
+The row store keeps 3.93 instead of 15.73 Mbit (K60-266 F2): 192 memories of 40 bits, luma 64 of 1,024 words, chroma 128 of 256. By the shape model its memories go from 19.0 to 3.1 mm2. **The die goes from 8.41 to 7.11 mm square, 70.7 to 50.6 mm2.** The finished blocks keep their outlines, none is turned. Not a pair of parts is late at 3.03 ns with 0.10 ns of skew, even on the slow
+lower layers (today one is).
+
+| from the row store to | today mm | batch 41 mm | wire ns today, metal5 and 6 / 7 and 8 | batch 41 |
+|---|---:|---:|---:|---:|
+| reconstruction | 6.14 | 3.09 | 1.09 / 0.41 | 0.55 / 0.21 |
+| U and V chain | 5.25 | 2.22 | 0.93 / 0.35 | 0.39 / 0.15 |
+| luma chain | 5.83 | 2.93 | 1.04 / 0.39 | 0.52 / 0.20 |
+| line buffers | 6.66 | 4.27 | 1.18 / 0.45 | 0.76 / 0.29 |
+
+Distances as the plan counts them, to the farthest memory. **Computed, nothing routed.** Assumed: the memories of the shape model, the row store's other cells as today, the netlist's other parts and crossings as in 55fb240b. Not in it: 48 more request bits, and a six-bit addition before the chains' requests, `bk_hold` among them. State `b41` of `synth/chip/floor/changes.tsv`.
+
 ### Room for scan and memory self-test (calculated)
 
 Both come into the blocks before they are laid out for good (K60-305, [chip-test.md](chip-test.md)). **Calculated, not laid out:** no part leaves the range of what has been routed, but `itx2d` comes to its upper end. "Used" is the cells' share of what the memories leave in the part's outline; cells of 55fb240b's netlist after repair.
