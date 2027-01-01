@@ -176,6 +176,15 @@ With multiplexers inside the memory, their side towards the logic is tested by n
 
 No memory is under 0.1 ns.
 
+The same netlists placed without test logic, for what it costs:
+
+| | `tile_syntax` without | with | `itx2d` without | with |
+|---|---:|---:|---:|---:|
+| worst path ending in the block, ns | 0.099 | 0.094 | 0.096 | 0.105 |
+| cells, um2 | 236,800 | 288,450 (+22 %) | 383,219 | 434,632 (+13 %) |
+
+The worst path hardly moves; the differences are of the size two placements differ by. Single memories lose more where there is room, up to 0.49 ns at an address of `tile_syntax`.
+
 **A two-clock exception, not made.** The two shortest paths into memories of the tile engine begin at header fields: `ihdr.order_hint_bits` to the address of the probability memory, `hdr.mi_rows` to the read enable of the motion vector memory. The header stands still from `tile_start` to `tile_done` (`tile_syntax` ends the simulation otherwise). Should an exception ever be needed, two things have to be shown first:
 
 1. in the clock after either field changes, neither memory is read;
@@ -189,12 +198,13 @@ No memory is under 0.1 ns.
 | block | memories | planted faults | found |
 |---|---:|---:|---:|
 | `itx2d` | 48 | 1,440 | all |
+| `tile_syntax` | 19 and a ROM | 287 | all |
 | `ipred` | 4 | 120 | all |
 | `sr_stream` | 7 | 416 | all |
 | `sr_stream` on the IHP kit's memories | 19 | 570 | all |
 | `sr_stream` on the made-up kind | 7 | 208 | all |
 
-  **Not tried yet: the signature of the ROMs**, and `tile_syntax` with its 19 RAMs of many shapes; that run is under way. On the IHP memories the good case also passes with the kit's own Verilog models.
+  In the ROM two faults were planted: one wrong bit, one stuck address line. It is the only one of the 50 ROMs tried. On the IHP memories the good case also passes with the kit's own Verilog models.
 
 - **The engine's own faults:** scan finds 71 % of the 31,240 on `sr_stream`; of 200 drawn from the rest the self-test finds 161. Together 94 %, estimated from those 200: between 92.6 and 95.8 % (95 % interval).
 - **Two more tables** (`tools/chip_mbist_other.py`): `sr_stream` on the IHP kit's two-port memories, 19 of them, with separate enables for memory, reading and writing and their own test pins; and on a made-up kind with active-low enables, data after one or two clocks, and every mixture of own test parts.
