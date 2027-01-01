@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The netlist with scan chains does what the one without did while scan_en is low (docs/chip-test.md, K60-305).
 
-  chip_scan_same.py <before.v> <after.v> <top> <cells.lib> <work dir> [--free] [--all] [--table T]
+  chip_scan_same.py <before.v> <after.v> <top> <cells.lib> <work dir> [--free] [--free-mode] [--all] [--table T]
 
 Both netlists are cut at every flip-flop and clock gate, by instance name: outputs become inputs, and what decides the next state (a flip-flop's next_state
 as the library has it, its clock; a gate's enable, its clock; every input of a memory) becomes outputs. What is left is logic without memory. A solver (yosys sat) compares all of it at once.
@@ -9,7 +9,7 @@ Cells that stand in both netlists with the same name, kind and nets are set asid
 then the same free inputs on both sides, and the solver only has what is left (itx2d: 278,000 cells; all at once did not get through yosys in 20 minutes). --all gives it everything.
 With the memories' self-test in the one after (tools/chip_mbist.py): mt_run and scan_test are 0 too, its own registers (mt_*) hold whatever they like, and nets that it now drives (the
 memories' outputs behind its multiplexers) are compared one by one. --table: the memories are those of that table; a memory's own test pins are then not looked at, but the pin that chooses them is.
-A flip-flop that is missing on one side, or an output, is a difference. --free leaves scan_en free: then the two must differ.
+A flip-flop that is missing on one side, or an output, is a difference. --free leaves scan_en free, --free-mode test_mode (where chip_scan.py --root made one; 0 otherwise): then the two must differ.
 """
 import os, re, subprocess, sys
 TAB = {}
@@ -17,7 +17,8 @@ if "--table" in sys.argv:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from chip_mbist import table; i = sys.argv.index("--table"); TAB = table(sys.argv[i + 1]); del sys.argv[i:i + 2]
 MEM = "|".join([r"c(?:sram|rom)_\d+", *map(re.escape, TAB)])
 quiet = {c: {q for _, p in t["ports"] for f, (q, _) in p.items() if f[0] == "t" and f != "tsel"} for c, t in TAB.items()}; gives = {c: {p["q"][0] for _, p in t["ports"] if "q" in p} for c, t in TAB.items()}
-free = "--free" in sys.argv; full = "--all" in sys.argv; before, after, top, lib, work = [x for x in sys.argv[1:] if x not in ("--free", "--all")]
+free = "--free" in sys.argv; full = "--all" in sys.argv; before, after, top, lib, work = [x for x in sys.argv[1:] if x not in ("--free", "--free-mode", "--all")]; mode = "--free-mode" in sys.argv; root = re.search(r"\binput [^;]*\btest_mode\b", open(after).read())
+if mode and not root: sys.exit("chip_scan_same.py: --free-mode, and there is no test_mode")
 os.makedirs(work, exist_ok=True); L = open(lib).read()
 YOSYS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../toolchain/oss-cad-suite/bin/yosys")      # not the system's
 NAME = r"(?:\\\S+ |[A-Za-z_][\w$]*(?=[\s(]))"
@@ -86,9 +87,9 @@ for name, s, m in (("gold", g, list(range(n))), ("gate", r, [at[k] for k in kr])
 s = open(f"{work}/gate.v").read(); w = re.search(r"input \[(\d+):0\] scan_in;", s); w = int(w[1]) if w else None; bist = "scan_test" in re.findall(r"^\s*input mt_run, (scan_test);", s, re.M); EN = "free_en" if free else "1'b0"
 pl = [x for x in re.findall(r"^[ \t]*(input|output)\s*(\[[^\]]*\])?\s*([^;]+);", open(f"{work}/gold.v").read(), re.M)]
 decl = "".join(f"{a} {b} {x.strip()};\n" for a, b, c in pl for x in c.split(",")); names = [x.strip() for _, _, c in pl for x in c.split(",")]
-more = "input free_en;\n" if free else ""
-shell = lambda name, inner, extra: f"module {name} ({', '.join(names)}{', free_en' if free else ''});\n{decl}{more}{inner} u ({', '.join(f'.{x}({x})' for x in names)}{extra});\nendmodule\n"
-open(f"{work}/shell.v", "w").write(shell("a", "gold", "") + shell("b", "gate", ("" if w is None else f", .scan_en({EN}), .scan_in({w + 1}'b0), .scan_out()") + (", .mt_run(1'b0), .scan_test(1'b0), .mt_done(), .mt_fail()" if bist else "")))
+more = "input free_en;\n" if free or mode else ""
+shell = lambda name, inner, extra: f"module {name} ({', '.join(names)}{', free_en' if free or mode else ''});\n{decl}{more}{inner} u ({', '.join(f'.{x}({x})' for x in names)}{extra});\nendmodule\n"
+open(f"{work}/shell.v", "w").write(shell("a", "gold", "") + shell("b", "gate", ("" if w is None else f", .scan_en({EN}), .scan_in({w + 1}'b0), .scan_out()") + (f", .test_mode({'free_en' if mode else chr(49) + chr(39) + 'b0'})" if root else "") + (", .mt_run(1'b0), .scan_test(1'b0), .mt_done(), .mt_fail()" if bist else "")))
 open(f"{work}/run.ys", "w").write(f"""read_liberty -ignore_miss_func {lib}
 read_verilog {work}/gold.v {work}/gate.v {work}/shell.v
 proc
@@ -100,5 +101,5 @@ hierarchy -top m
 sat -verify -timeout 1500 -prove trigger 0 -set-def-inputs m
 """)
 p = subprocess.run([YOSYS, "-l", f"{work}/yosys.log", "-q", f"{work}/run.ys"], capture_output=True, text=True); t = open(f"{work}/yosys.log").read()
-if "SAT proof finished - no model found: SUCCESS!" in t and p.returncode == 0: print(f"SAME: {sum(k[0] != 'm' for k in kg)} flip-flops and gates, {sum(k[0] == 'm' for k in kg)} pins of memories, {len(names) - 6} ports" + ('' if w is None else f", scan_en {'free' if free else '0'}") + (f", mt_run and scan_test 0, {len(own)} registers and gates of the self-test free, {len(turned)} nets behind its multiplexers compared" if bist else "")); sys.exit(0)
+if "SAT proof finished - no model found: SUCCESS!" in t and p.returncode == 0: print(f"SAME: {sum(k[0] != 'm' for k in kg)} flip-flops and gates, {sum(k[0] == 'm' for k in kg)} pins of memories, {len(names) - 6} ports" + ('' if w is None else f", scan_en {'free' if free else '0'}") + (f", test_mode {'free' if mode else '0'}" if root else "") + (f", mt_run and scan_test 0, {len(own)} registers and gates of the self-test free, {len(turned)} nets behind its multiplexers compared" if bist else "")); sys.exit(0)
 print("DIFFERENT" if "model found: FAIL" in t else "NOT SHOWN: " + (p.stderr.strip().split("\n") or [""])[-1][:300]); sys.exit(1)

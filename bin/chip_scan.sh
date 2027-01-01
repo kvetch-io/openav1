@@ -17,5 +17,6 @@ python3 "$s" insert "$in" "$syn/netlist_scan0.v" "$block" --chains "$n"
 dock --memory 8g -v "$w:/w" -v "$root/synth/chip/lay:/s:ro" -- openroad -no_init -no_splash -exit /s/places.tcl > "$w/places.log" 2>&1 || { tail -5 "$w/places.log" >&2; exit 1; }
 python3 "$s" order "$w/places.txt" "$w/order.txt" --chains "$n"
 python3 "$s" insert "$in" "$w/netlist_scan.v" "$block" --order "$w/order.txt"
+python3 "$s" gates "$w/netlist_scan.v"          # every clock gate has a pin that opens it in test
 python3 "$root/tools/chip_scan_same.py" "$syn/netlist_rt.v" "$w/netlist_scan.v" "$block" "$w/cells.lib" "$w/same" "${same[@]}"
 mv "$w/netlist_scan.v" "$syn/netlist_scan.v"; echo "chip_scan: $syn/netlist_scan.v"

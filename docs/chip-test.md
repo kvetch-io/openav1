@@ -114,7 +114,7 @@ The self-test's own registers are in the chain, so after a failed run "which mem
 | `mt_done`, `mt_fail` | result |
 | `scan_test` | 1 for the whole scan test, capture included: memories off, collars in their place. In normal operation 0 |
 
-At the top: `mt_run` by groups, to limit the current, all `mt_done` together, any `mt_fail`. While a test runs, the root clock gate has to be open. Which package pins carry this is the top's choice and not settled.
+At the top: `mt_run` by groups, to limit the current, all `mt_done` together, any `mt_fail`. While a test runs, the root clock gate has to be open: `test_mode`, [below](#clock-gates). Which package pins carry this is the top's choice and not settled.
 
 **The table** has a line a memory: name of the cell, words, bits, ports, clocks from address to data, for each function the pin's name and whether it is active low, and what the memory brings along for a test. The Nangate45 models are one such table, made from `mems.tsv`; nothing of them is in the generator.
 
@@ -263,8 +263,8 @@ No open tool covers all of it for our netlist, so four small ones of our own did
 
 | | |
 |---|---|
-| `tools/chip_scan.py` | `order`: chains by place. `insert`: flip-flops and clock gates exchanged, chains connected. `--skip` leaves registers out |
-| `tools/chip_scan_same.py` | proves that the netlist with chains does what the one before did while `scan_en` is low |
+| `tools/chip_scan.py` | `order`: chains by place. `insert`: flip-flops and clock gates exchanged, chains connected. `--skip` leaves registers out, `--root` names the gate that `test_mode` opens. `gates`: which pin opens each clock gate |
+| `tools/chip_scan_same.py` | proves that the netlist with chains does what the one before did while `scan_en` and `test_mode` are low |
 | `tools/scan_atpg.py`, `.cpp` | patterns, and the share of stuck-at faults they find; what no pattern finds is proven so by a solver or counted as given up. `--replay` shifts the patterns through the real chain |
 
 ## Trial on `msac`
@@ -420,7 +420,17 @@ A gate that is shut while the chain shifts breaks the chain. So every gate gets 
 
 - All 8,797 gates of eb990c1c are `CLKGATE_X1`, those of the flow and the one from `rtl/clk_gate.sv`. The exchange is made in the netlist; the RTL stays.
 - `SE` is `scan_en`: open while shifting, the gate's own enable while capturing. So the enables are tested too.
-- During the self-test of the memories the root gate between frames has to be held open, or the memories behind it have no clock.
+- **One gate is different: the root gate**, which stops the decoder's clock between frames (`rtl/clk_gate.sv` in `rtl/idle_gate.sv`). Its `SE` is a pin of its own, `test_mode`, 1 for the whole of either test and 0 in
+  operation. Decided 2026-12-31: made in the netlist (`chip_scan.py insert --root`), no pin through the RTL.
+  - Why it: 8,252 of the other 8,728 gates and 1,310 memories get their clock through it. In a capture clock `scan_en` is 0; if the pattern in the registers happened to say "nothing to do", no register behind the root would take
+    anything and the pattern would be lost for all of them. In the self-test `scan_en` is 0 all the time, and the memories would have no clock.
+  - Why only it: every other gate stops a group of registers and nothing else. In the capture clock its own enable has to decide, because a wrong enable shows only by registers that took a value or did not. Held open, the
+    logic of 8,728 enables would go untested. That is the price at the root: a fault in its own enable logic does not show at the gate.
+  - `chip_scan.py gates` reads the finished netlist and says for every gate which pin opens it: `test_mode` where other gates or memories hang behind it, `scan_en` for all others. A gate without a pin, or with the wrong one, is an
+    error. Decoder of 55fb240b: 8,729 gates, 1 by `test_mode`, 8,728 by `scan_en`. Planted on a netlist of two gates: the root on `scan_en`, both on `test_mode`, one left without a pin: each is reported. `bin/chip_scan.sh` runs it
+    on every block.
+  - Proven on the whole decoder of 55fb240b (flat netlist, 264 chains in file order, no self-test): with `scan_en` and `test_mode` 0 all 273,650 flip-flops and gates, 176,726 pins of memories and 93 ports do what they did
+    before. 20 minutes, 40 GB. With `test_mode` left free the same proof says DIFFERENT, as it must.
 - In a real process the cell in `rtl/clk_gate.sv` is replaced by one with a test pin: a line in the flow's cell map.
 
 ## What is not shown
@@ -428,5 +438,6 @@ A gate that is shut while the chain shifts breaks the chain. So every gate gets 
 - Stuck-at faults only. A factory also wants faults of delay, which need patterns at speed.
 - Pins of a block count as reachable. In the chip they are inside; the neighbours' chains reach them.
 - Faults on the clock, on `scan_en` and on the chain itself are counted apart: shifting a pattern through finds most of them.
-- The whole decoder was not given chains: its netlist has a hierarchy, `chip_scan.py` takes one flat module.
+- The whole decoder was given chains in its flat netlist only, in file order, for the proof of the root gate. It was not laid out with them, and no patterns were made for it.
+- The joining of the blocks' chains and self-test pins at the top is not built.
 - Voltage drop while all chains shift: not looked at.
