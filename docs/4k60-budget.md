@@ -6,7 +6,7 @@
 >
 > | pictures of head start, k | 0 | 1 | 2 | 3 | 4 | 8 |
 > |---|---:|---:|---:|---:|---:|---:|
-> | **batches 39 and 40 (eb990c1c, 55fb240b: the same figures), worst of the 154, whole frames (loads and last writes counted; the rows below end at the last tile)** | 673 | 448 | 336 | - | **224** | 165 |
+> | **batches 39 to 41 (eb990c1c, 55fb240b, eb8df9c1: the same figures), worst of the 154, whole frames (loads and last writes counted; the rows below end at the last tile)** | 673 | 448 | 336 | - | **224** | 165 |
 > | streams of the 154 late at 330 MHz, batch 39, whole frames | 63 | 14 | 1 | - | 0 | 0 |
 > | batch 39, worst of all 165, whole frames | 701 | 468 | 351 | - | 234 | 165 |
 > | streams of the 165 late at 330 MHz, batch 39, whole frames | 73 | 22 | 5 | - | 0 | 0 |

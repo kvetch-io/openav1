@@ -1,6 +1,6 @@
 # openav1 decoder: datasheet (draft)
 
-_Draft (K60-182). Figures of 2026-12-31, RTL commit 55fb240b, unless a line names another version._
+_Draft (K60-182). Figures of 2027-01-01, RTL commit eb8df9c1, unless a line names another version._
 
 Each figure has one of these labels:
 
@@ -51,7 +51,7 @@ clock at which no picture is late.
 | content | buffer 0 | buffer 4 | buffer 8 |
 |---|---:|---:|---:|
 | worst of 154 test streams within 40 Mbit/s (TimeLapse, 14.6 Mbit/s; at buffer 8 MINECRAFT, 39.8 Mbit/s) | 673 MHz | **224 MHz** | 165 MHz |
-| worst of all 165 (MINECRAFT, 65.9 Mbit/s; at buffer 8 the one above) | 701 MHz | **234 MHz** | 165 MHz |
+| worst of all 165 (MINECRAFT, 65.9 Mbit/s; at buffer 8 the one above) | 702 MHz | **234 MHz** | 165 MHz |
 | worst of 20 streams of slow presets and rare tools (ReadySetGo, libaom speed 1, 23.3 Mbit/s) | 787 MHz | **262 MHz** | 173 MHz |
 | YouTube clip 4thTTlsnjFo, 10 bits | 363 MHz | 121 MHz | 114 MHz |
 | YouTube clip taras-YGehldC-PA, 8 bits | 393 MHz | 131 MHz | 112 MHz |
@@ -69,28 +69,28 @@ clock at which no picture is late.
 - A frame's time is counted whole: loads of its state, and from START to the last write answered (since batch 39; the rows of older versions elsewhere end at the last tile).
 - Level 5.1 also allows 4096 x 2176 at 60, 7 % more samples than 3840 x 2160. Not measured.
 
-Sources: `need.txt` in `~/ctc/all-u250-b40-55fb240b`, `cov-..`, `sr-..` and `uvg-..` on the build machine (`tools/head_start.py`); `docs/checkpoints/chip.csv`, row 55fb240b.
+Sources: `need.txt` in `~/ctc/all-u250-b41-eb8df9c1`, `cov-..`, `sr-..` and `uvg-..` on the build machine (`tools/head_start.py`); `docs/checkpoints/chip.csv`, row eb8df9c1.
 
 ## Clock reached and size
 
-Synthesis, Nangate45, typical corner, before layout, with the reference cache of 16 KB a port (`REF_CACHE=16`, [ref-cache.md](ref-cache.md)). Source: `docs/checkpoints/chip.csv`, row 55fb240b (2026-12-31).
+Synthesis, Nangate45, typical corner, before layout, with the reference cache of 16 KB a port (`REF_CACHE=16`, [ref-cache.md](ref-cache.md)). Source: `docs/checkpoints/chip.csv`, row eb8df9c1 (2027-01-01).
 
 | | |
 |---|---|
-| clock | **440 MHz** without wires, **411 MHz** with estimated wire lengths (the direction search of CDEF is the slowest). **Typical corner only** (1.10 V, 25 C, average silicon): a chip is signed off at the slow corner, where it is much slower; whether 330 MHz holds there is estimated from published chips, not shown ([chip-corners.md](chip-corners.md)). Every module is synthesised by itself since this version, so unchanged RTL gives the same gates; not claimed to be faster than the 430 and 406 of the version before ([chip-repeat.md](chip-repeat.md)) |
-| after layout | **of the chip: not known.** Seven blocks are laid out to finished metal and meet 330 MHz at the typical corner with extracted wires (2027-01-01, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 400, `blk_syntax` 430, `msac` 506, `sr_stream` 592, `mc_filt` 413; repaired for 330 MHz only, so not their limits. **Hold is met inside the blocks without an allowance for variation across the chip; with a published one only `msac` and `cdef_dir`, laid out with it, meet it; the other five and the tile engine miss it, and `itx2d` needs 3.20 ns of 3.03** ([chip-corners.md](chip-corners.md)); new layouts are made with it. Hold between blocks is shown at the top, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind 411 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
+| clock | **433 MHz** without wires, **403 MHz** with estimated wire lengths (the direction search of CDEF is the slowest). **Typical corner only** (1.10 V, 25 C, average silicon): a chip is signed off at the slow corner, where it is much slower; whether 330 MHz holds there is estimated from published chips, not shown ([chip-corners.md](chip-corners.md)). Batch 40 had 440 and 411 with the same RTL in that block: only the order of its cells differs, and the mean of eight orders is the same, 2.369 ns ([chip-repeat.md](chip-repeat.md)) |
+| after layout | **of the chip: not known.** Seven blocks are laid out to finished metal and meet 330 MHz at the typical corner with extracted wires (2027-01-01, [chip-layout-itx.md](chip-layout-itx.md)), register to register: `itx2d` 342 MHz, `ipred` 379, `cdef_dir` 400, `blk_syntax` 430, `msac` 506, `sr_stream` 592, `mc_filt` 413; repaired for 330 MHz only, so not their limits. **Hold is met inside the blocks without an allowance for variation across the chip; with a published one only `msac` and `cdef_dir`, laid out with it, meet it; the other five and the tile engine miss it, and `itx2d` needs 3.20 ns of 3.03** ([chip-corners.md](chip-corners.md)); new layouts are made with it. Hold between blocks is shown at the top, not yet done. Wires between blocks are not covered; one corner, Nangate45, times at the pins assumed. The wire-length model behind these 403 MHz is up to 24 % too fast on these blocks; the capacitances used for estimates after placement were 1.22 times too small |
 | planned | 330 MHz. Shown at the typical corner only ([chip-corners.md](chip-corners.md)) |
-| logic | 5.125 million NAND2 equivalents. No test logic is in it (scan, memory test: K60-305) |
-| flip-flops | 264,921 |
-| on-chip SRAM | 39.8 Mbit |
+| logic | 5.159 million NAND2 equivalents. No test logic is in it (scan, memory test: K60-305) |
+| flip-flops | 265,223 |
+| on-chip SRAM | 28.0 Mbit (39.8 in the version before: the store in front of the filters holds 16 superblocks in place of 256 lines, K60-266) |
 | ROM | 1.27 Mbit |
 
-- 5.125 M NAND2 is the netlist as mapped, before any repair for load. It contains 119,262 buffers of the mapping. About 0.066 M of it (estimate) are flip-flops in place of five small memories.
-- **The clock figures are of the repaired netlist, which is larger: 5.622 M NAND2.** The repair adds 215,062 more buffers and larger gates, together
-  0.497 M NAND2; none of that is in the 5.125 M. A layout replaces both kinds of buffers with its own.
-- The netlist as it stands once the memories are cut out, with arithmetic still as words, ran beside the RTL for 2,755,330 clocks, 46 frames of seven streams (two with scaled references, one with scaled 128 x 128 blocks of two references), without a difference
+- 5.159 M NAND2 is the netlist as mapped, before any repair for load. It contains 118,424 buffers of the mapping. About 0.066 M of it (estimate) are flip-flops in place of five small memories.
+- **The clock figures are of the repaired netlist, which is larger: 5.660 M NAND2.** The repair adds 216,629 more buffers and larger gates, together
+  0.501 M NAND2; none of that is in the 5.159 M. A layout replaces both kinds of buffers with its own.
+- The netlist as it stands once the memories are cut out, with arithmetic still as words, ran beside the RTL for 2,728,271 clocks, 46 frames of seven streams (two with scaled references, one with scaled 128 x 128 blocks of two references), without a difference
   (`tools/chip_lockstep.py`). **The later stages, mapping to gates and repair for load, are not covered by that**; their proof is in work (K60-293).
-  A structural comparison of the netlist before and after the repair finds all 374 modules equal.
+  A structural comparison of the netlist before and after the repair finds all 568 modules equal.
 - The area of the memories is in none of these figures.
 - **After layout: not known.** Single blocks are being placed and routed; the whole decoder has not been.
 - On 2026-12-25 (32dbc94) it was 7.734 M NAND2 and 276.7 Mbit; the steps are rows of
@@ -106,11 +106,11 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 | reference reads, a-KVphGrfgQ (10 bits) | at least 3.26 | measured beats |
 | reference reads, taras-YGehldC-PA (8 bits) | at least 2.26 | measured beats |
 | reference reads, UEQSkaqrMZA (10 bits) | at least 2.03 | measured beats |
-| reference reads, SwSsKM61Bi4 (8 bits) | at least 1.52 | measured beats |
+| reference reads, SwSsKM61Bi4 (8 bits) | at least 1.53 | measured beats |
 | reference reads, G6aI1-vYHxM (8 bits) | at least 1.40 | measured beats |
 
 - The reads are the counter `M_rf_beats`, 64 bytes a beat, summed over the clip, divided by the pictures shown, times 60.
-  Source: `~/measure4k/recon_<clip>_u250-b40-55fb240b.csv` on the build machine.
+  Source: `~/measure4k/recon_<clip>_u250-b41-eb8df9c1.csv` on the build machine.
 - **They are lower bounds.** Luma and chroma read on two channels, and the counter counts a clock with a beat on both only once.
 - The hungriest frame of 4thTTlsnjFo read at least 95 MB, which is 5.7 GB a second if every frame did.
 - Tile bytes: 0.005 GB a second at 40 Mbit/s (arithmetic).
@@ -119,20 +119,20 @@ Synthesis, Nangate45, typical corner, before layout, with the reference cache of
 
 ## On the FPGA card
 
-Measured, Alveo U250 at 90 MHz, image u250-b40-55fb240b, 3840 x 2160. Speed without the comparison, two passes. The
+Measured, Alveo U250 at 90 MHz, image u250-b41-eb8df9c1, 3840 x 2160. Speed without the comparison, two passes. The
 pictures were compared in a separate pass, all identical to dav1d's.
 
 | clip | bits | pictures | pictures a second |
 |---|---:|---:|---|
-| UEQSkaqrMZA | 10 | 240 | 54.0 / 54.1 |
-| G6aI1-vYHxM | 8 | 240 | 54.9 / 54.8 |
-| a-KVphGrfgQ | 10 | 240 | 53.7 / 53.8 |
-| SwSsKM61Bi4 | 8 | 240 | 53.9 / 54.1 |
-| 4thTTlsnjFo | 10 | 240 | 45.4 / 48.0 |
-| taras-YGehldC-PA | 8 | 250 | 49.0 / 49.3 |
+| UEQSkaqrMZA | 10 | 240 | 53.6 / 53.6 |
+| G6aI1-vYHxM | 8 | 240 | 54.5 / 54.5 |
+| a-KVphGrfgQ | 10 | 240 | 53.6 / 53.7 |
+| SwSsKM61Bi4 | 8 | 240 | 53.8 / 54.1 |
+| 4thTTlsnjFo | 10 | 240 | 48.0 / 48.0 |
+| taras-YGehldC-PA | 8 | 250 | 49.0 / 49.0 |
 
 This includes the host software and PCIe; the host was busy with other work, and the clocks a picture are those of the version before. It is not real time for 60 fps video. Source:
-`~/measure4k/clips4k_u250-b40-55fb240b.txt` on the build machine.
+`~/measure4k/clips4k_u250-b41-eb8df9c1.txt` on the build machine.
 
 ## Reset
 
