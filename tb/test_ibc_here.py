@@ -2,6 +2,7 @@
 in raster order, the block's own the last. A source that begins in column x finds its lines on the chip from the block's superblock row upwards as long
 as that column's superblock is in the list; one row above of 128 is looked at, three of 64. Every width in superblocks, every distance in columns, the
 rows 0 .. 5, the last and three others; the 4x4 positions inside the superblocks at random. IH_FRAME_WIN=0: a whole picture's store."""
+import os
 import random
 import cocotb
 from cocotb.clock import Clock
@@ -12,6 +13,8 @@ from cocotb.triggers import RisingEdge, Timer
 async def every_place(dut):
     cocotb.start_soon(Clock(dut.clk, 2, "ns").start())
     win = int(dut.FRAME_WIN.value); hold = int(dut.HOLD.value); rng = random.Random(1); st = dict(places=0, all=0, part=0, none=0)
+    flat = "TS_NETLIST" in os.environ                # tools/fault_run.py: the netlist's port is one vector, cand[0] on top
+    def cand(k): return int(dut.cand.value) >> 16 * (4 - k) & 0xffff if flat else int(dut.cand[k].value)
     for sb128 in (0, 1):
         dut.sb128.value = sb128; sb = 128 if sb128 else 64; m = sb // 4; n = hold if sb128 else 4 * hold; kup = 1 if sb128 else 3
         for cols in range(1, 4096 // sb + 1):
@@ -24,7 +27,7 @@ async def every_place(dut):
                     dut.src_x.value = src * sb + rng.randrange(sb); await Timer(1, "ns")
                     mine = r * cols + c; row = r + 1
                     while row > 0 and r - (row - 1) <= kup and mine - ((row - 1) * cols + src) < n: row -= 1
-                    want = row * sb if win else 0; hit = int(dut.hit.value); assert hit and hit & (hit - 1) == 0, f"{hit:05b}"; got = int(dut.cand[hit.bit_length() - 1].value)
+                    want = row * sb if win else 0; hit = int(dut.hit.value); assert hit and hit & (hit - 1) == 0, f"{hit:05b}"; got = cand(hit.bit_length() - 1)
                     assert got == want, f"superblocks of {sb}, {cols} a row, block in ({r}, {c}), source column {src}: first {got}, the store has it from line {want}"
                     st["places"] += 1; st["all" if want == 0 else "none" if row == r + 1 else "part"] += 1
     assert not win or st["none"] and st["part"]

@@ -170,7 +170,7 @@ def run_bench(a, env, out, i, limit):
         timer = threading.Timer(limit, lambda: (late.append(1), stop())); timer.start()
     for l in p.stdout:
         lines.append(l)
-        m = re.search(r"AssertionError: (.*)|(%Error.*|%Fatal.*)", l)
+        m = re.search(r"AssertionError: (.*)|(%Error.*|%Fatal.*|(?:Attribute|Type|Index|Key|Value|Name)Error: .*)", l)
         if m and not msg:
             msg = (m[1] or m[2] or "").strip()[:140]
         if re.search(r"cocotb\.regression\s+.*\bfailed\b", l):

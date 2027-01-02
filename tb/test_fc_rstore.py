@@ -19,6 +19,8 @@ from px import PMASK, PW
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
 
+NETLIST = "TS_NETLIST" in os.environ       # tools/fault_run.py: the ports for dec_top's simulation-only comparison are not there
+
 
 @cocotb.test()
 async def fc_rstore_vs_picture(dut):
@@ -26,7 +28,7 @@ async def fc_rstore_vs_picture(dut):
     more = int(os.environ.get("RS_ROWS", "3")); W = int(os.environ.get("RS_W", "144"))
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     for s in ("we", "be", "wplane", "wx", "wy", "wdata", "we_c", "we_d", "row0", "bk_re", "bk_row", "bk_col", "bk_slot", "wbase", "sb128", "ssx", "ssy", "rc_ph", "we16", "be16", "wplane16", "wx16", "wy16", "wdata16", "rc_re", "rc_r16", "rc_col", "rc_plane", "rc_x", "rc_y", "rc_kill"):
-        getattr(dut, s).value = 0
+        if s != "row0" or not NETLIST: getattr(dut, s).value = 0
     await ClockCycles(dut.clk, 2); await Timer(1, "ns")
     stats = dict(taken_back=0, chroma_on_a=0, wide=0, wide_with_lane=0, writes=0, partial=0, blocks=0, old_rows=0, together=0, second=0, lane=0, lane_with_luma=0, rc_writing=0, rc_chain=0, rc_killed=0, held=0, beside=0, runs=0, longest=0, rc_after_write=0, rc_col=0)
     sub, whole = int(os.environ.get("RS_SUB", "1")), int(os.environ.get("RS_WHOLE", "0"))
@@ -191,7 +193,7 @@ async def fc_rstore_vs_picture(dut):
                 if rr < 0 or back >= keep:
                     continue
                 near = back <= 3                               # reconstruction's own reads go three rows up at most
-                dut.row0.value = (rr * sb) // 4
+                if not NETLIST: dut.row0.value = (rr * sb) // 4
                 for _ in range(40):
                     which = rng.choice([[0], [1], [2], [0, 1, 2], [0, 1, 2]])
                     req = {}

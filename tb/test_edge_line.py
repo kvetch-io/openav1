@@ -14,6 +14,7 @@ from cocotb.triggers import RisingEdge, ReadOnly, Timer
 
 FBX = int(os.environ.get("FBX", "9"))
 FBY = int(os.environ.get("FBY", "9"))
+NETLIST = "TS_NETLIST" in os.environ       # tools/fault_run.py: what is simulation only (clash) is not there
 from px import PW
 
 
@@ -61,7 +62,7 @@ async def edge_line_vs_model(dut):
                 if early is not None:
                     assert int(dut.sel_early.value) == early, f"edge {cyc} (sb128 {sb128} ssy {ssy}): sel_early {int(dut.sel_early.value)}, expected {early}"
                     early = None
-                    assert int(dut.clash.value) == hit, f"edge {cyc} (sb128 {sb128} ssy {ssy}): clash {int(dut.clash.value):04b}, expected {hit:04b}"
+                    assert NETLIST or int(dut.clash.value) == hit, f"edge {cyc} (sb128 {sb128} ssy {ssy}): clash {int(dut.clash.value):04b}, expected {hit:04b}"
                 # ---- the read requested two cycles ago is on the outputs now
                 while pend and pend[0][0] == cyc:
                     _, sel, exp4, lane = pend.pop(0)
