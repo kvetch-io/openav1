@@ -138,4 +138,6 @@ but a band without a boundary row writes none, so it would also need to know whi
 clock is compared too, and the report names the first that differs, outputs before inputs. On the netlist with BUG-121 (test10111 frame 1) the decoder's outputs differ from clock 77,716;
 the first port is `bk_hold` of the row store at clock 63,048 of its own clock. With that line corrected 5,258 ports are compared over 251,027 clocks and none differs, nor on `inter_gm_8bit`
 frame 1 (48,229 clocks). Not compared: 2,431 ports of memories, clock cells, the top and five kinds of modules without a clock; the result names them.
+Two inputs may differ while nobody takes them, the global parameters and the distance weights of a block without that reference; they are compared only when they are taken (PORT_WHEN).
+Batch 41's netlist (eb8df9c1): seven frames, 0 of 5,263 ports differ: `inter_gm_8bit` 1 and 5, test4592 0, `te4_flat_8bit` 3, test8899 4, `inter_masks_10bit` 4, test10111 1.
 Exit status of both tools: 1 if something differs, 2 if nothing was judged.
