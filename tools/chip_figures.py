@@ -152,7 +152,7 @@ def main():
             name = path.split('/')[-1] if path else cfg['top']
             ind = '&nbsp;&nbsp;' * depth
             print(f"| {ind}{name} | {m.lstrip(chr(92)).split('$')[0][:40]} | {t['area']:.0f} | {t['area'] / nand / 1e3:.1f} | "
-                  f"{100 * t['area'] / tt['area']:.1f} | {t['ff']} | {t['sram']} | {t['rom']} | {ws} | {mhz} |")
+                  f"{100 * t['area'] / (tt['area'] or 1):.1f} | {t['ff']} | {t['sram']} | {t['rom']} | {ws} | {mhz} |")
             if depth >= a.depth:
                 return
             kids = sorted(inst.get(m, []), key=lambda x: -roll(x[1])['area'])
