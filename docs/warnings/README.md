@@ -354,6 +354,25 @@ Lint of the image and of the defaults against batch 34's records, and of the mer
 
 With `REG_COPIES=1` (by hand) 20 more: the ports of `dec_top` that `dec_host` ties, and the fields a copy leaves out. `reg_read_prove` checks the same on the elaborated design.
 
+## Batch 41's image (u250-b41-eb8df9c1, 2027-01-01)
+
+226 warnings were open, all in the decoder. Read against the source; seven lines were added to `waivers.txt` and one was replaced.
+
+| what | how many | why it is no fault |
+|---|---:|---|
+| memories of `fc_rstore` and one more `sram_1r1w` without byte enables (8-6841) | 194 | four lanes of 10 bits; a Xilinx byte has 8 or 9. Each lane becomes a RAM of its own with its own write enable |
+| `lr_stream`, port `pic_rows` | 13 | no reader since block copies' frames are written out without the filters' shift (step E). The port can go: K60-328 |
+| `ibc_here`, low bits of `src_x` and `mi_col` | 10 | only the superblock column counts |
+| `rf_r_lo1_out`, bits 2 to 6 | 5 | `rf_r_lo` is 0 or 3 |
+| `ssx_q`, `ssy_q` removed | 2 | chroma is always subsampled (`SUB` = 1) |
+| `ge`, 4 bits to 3 | 1 | see below |
+| `ipred__GB0` port `O644[8]` | 1 | not traced, like `O701[8]` below; `ipred`'s chip text is the same as in batch 40 |
+
+**The write enables** were looked at, not assumed: `sram_1r1w` alone, 40 bits in 4 lanes, 256 and 1,024 words. Four RAMB18 each, lane n's data and `we[n]` on the n-th. The message comes there too.
+
+**`ge`** has four bits and the source uses all four, so the message had no explanation. `ibc_here` alone (`FRAME_WIN` = 5, `HOLD` = 16) gives the same message. Its netlist from Vivado was compared with the RTL for
+every input and every start, from the fourth clock on (the module looks two clocks back): equal, with three solvers (Yosys' own, Bitwuzla, Yices). With one bit of one LUT changed all three find the difference.
+
 ## Batch 40's image (u250-b40-55fb240b, 2026-12-31)
 
 146 warnings were open, all in the decoder: 145 in `mc_filt`, whose horizontal pass for scaled runs is new (K60-300), one in `ipred`. Read against the source; nine lines were added to `waivers.txt`.
