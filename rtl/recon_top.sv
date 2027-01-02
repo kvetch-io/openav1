@@ -2353,6 +2353,7 @@ module recon_top
     assign qm_base = qm_lvl_base(qm_lvl) + ((xt.plane != 2'd0) ? 17'(QM_PLANE_STRIDE) : 17'd0) + 17'(qm_offset(xt.txsz));
 `ifndef SYNTHESIS
     logic [16:0] qm_addr_q;                                   // the word in qm_data
+    logic        x_once;                                      // a residual was started since the reset
     logic [16:0] qm_base_q; int qm_fault; initial if (!$value$plusargs("qm_fault=%d", qm_fault)) qm_fault = 0;    // planted: the base a clock late, so a block's first coefficient has the last block's
 `endif
     always_ff @(posedge clk) begin
@@ -2362,7 +2363,8 @@ module recon_top
         qm_base_q <= qm_base; if (qm_fault != 0) qm_base_r <= qm_base_q;
         if (!rst && sd_valid && xs == X_DQ && use_qm && qm_fault < 2 && qm_addr != qm_base + (17'(sc_ci) << xw_cl2) + 17'(sc_cj))
             $fatal(1, "recon_top: the quantiser matrix is read at %0d, the coefficient at %0d, %0d of the block needs %0d", qm_addr, sc_ci, sc_cj, qm_base + (17'(sc_ci) << xw_cl2) + 17'(sc_cj));
-        if (!rst && (x_go_ev || x_go_t) && (sd_valid || d_valid || dq_v2 || dq_v3)) $fatal(1, "recon_top: a residual starts with a coefficient of the one before still at the dequantiser");
+        if (rst) x_once <= 1'b0; else if (x_go_ev || x_go_t) x_once <= 1'b1;      // sd_valid has no reset: before the first start after one it may be anything, and the start clears it
+        if (!rst && (x_go_ev || x_go_t) && ((sd_valid && x_once) || d_valid || dq_v2 || dq_v3)) $fatal(1, "recon_top: a residual starts with a coefficient of the one before still at the dequantiser");
         if (!rst && d_valid && (xs == X_DQ || xs == X_DQ_LAST) && use_qm_r && 32'(qm_addr_q) >= 30 * QM_PLANE_STRIDE) $fatal(1, "recon_top: qm_rom was read at %0d, past its end", qm_addr_q);     // K60-303
         if (!rst && d_valid && (xs == X_DQ || xs == X_DQ_LAST) && {dc_q_r, ac_q_r, use_qm_r} !== {dc_q, ac_q, use_qm})
             $fatal(1, "recon_top: the registered quantisers (%0d, %0d, qm %b) are not the transform block's (%0d, %0d, qm %b)", dc_q_r, ac_q_r, use_qm_r, dc_q, ac_q, use_qm);
