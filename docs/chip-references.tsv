@@ -1,0 +1,102 @@
+# needed ns of every module by itself, Nangate45 typical corner, 1 ns target, before the repair of the timing: mean, least and most of eight orders of its cells.
+# rtl/ of 4ff6185d (batch 41; the same as eb8df9c1's). tools/chip_check.py 4ff6185 --base 4ff6185; what it measures: docs/chip-repeat.md
+# instances: in the decoder; kgate: thousands of NAND2 equivalents, memories not counted. *: run at the module's own defaults, not the decoder's
+module	instances	mean	least	most	kgate	ff	parameters
+axi_rd_guard	3	0.512	0.505	0.530	1.0	57	LN=7
+blk_ctx	4	1.327	1.245	1.478	47.0	4376	CAW=6
+blk_syntax	4	2.100	2.052	2.123	150.5	8881	TPE=2
+cdef_dir	1	2.369	2.311	2.435	172.8	3337	(none)
+cdef_info	1	0.565	0.542	0.599	2.0	173	CW=10
+cdef_row #1	1	1.706	1.678	1.743	87.1	2564	N=8
+cdef_row #2	2	1.686	1.649	1.714	44.0	1296	N=4
+cdef_str	3	1.527	1.419	1.643	1.0	0	(none)
+cdef_stream #1	1	2.369	2.311	2.435	350.9	13065	CW=10 NBMAX=32 NL=8 SUB=0
+cdef_stream #2	2	1.686	1.649	1.714	134.0	8503	CW=10 NBMAX=32 NL=4 SUB=1
+cdf_def	1	0.425	0.407	0.433	1.0	14	(none)
+cdf_gather	1	0.203	0.203	0.203	2.0	192	(none)
+cdf_pick	4	0.370	0.370	0.370	1.0	69	(none)
+cdf_rows #1	1	0.413	0.407	0.415	0.0	3	COPIES=1
+cdf_rows #2	4	0.409	0.407	0.415	0.0	3	COPIES=2
+cdf_save	1	0.959	0.906	0.996	5.0	583	DEPTH=8
+cdf_store	4	0.490	0.480	0.500	4.0	278	TPE=2
+cfl	1	1.739	1.706	1.805	17.0	760	EL=4
+coef_rd	4	1.746	1.671	1.850	16.0	802	CQ_DEPTH=16384
+edge_line	1	0.552	0.506	0.652	4.0	49	FBX=12 FBY=12
+ev_store	4	0.925	0.882	0.958	2.0	107	BRQ_DEPTH=1024 EVQ_DEPTH=4096 XRQ_DEPTH=1024
+fc_lfifo	3	0.784	0.743	0.812	1.0	109	AW=8 W=89
+fc_plane #1	1	2.369	2.311	2.435	788.5	29560	CW=10 LUMA=1 NBMAX=32 SLW=6 SUB=0
+fc_plane #2	2	2.113	2.046	2.182	437.6	22492	CW=10 LUMA=0 NBMAX=32 SLW=6 SUB=1
+fc_rstore	1	0.921	0.895	0.947	67.9	1487	CW=10 FBX=12 FBY=12 SLW=6 SUB=1 WHOLE=0
+fc_top	1	2.369	2.311	2.435	1665.8	74795	CW=10 NBMAX=32 SLW=6 SUB=1
+frame_mem_w	1	0.169	0.169	0.169	0.0	0	FBX=12 FBY=12
+frame_state_w	1	0.920	0.882	0.964	10.4	957	FBX=12 SB128=1
+fs_load	1	1.184	1.153	1.203	7.0	623	OUT=8
+host_ctl	1	0.656	0.601	0.705	1.0	67	UNIT=16
+ibc_fetch	1	0.687	0.683	0.695	8.0	446	FBX=12 FBY=12 NW=3
+ibc_here	1	0.828	0.763	0.944	1.0	117	FRAME_WIN=5 HOLD=16
+ibc_valid	4	0.979	0.929	1.028	2.0	72	(none)
+ipred	1	2.012	1.955	2.105	253.8	9171	NL=4
+ipred_sel	16	0.096	0.096	0.096	0.0	3	(none)
+itx2d	1	2.125	1.997	2.301	478.0	16183	ITX_UNROLL=1 NLANES=2 TW=20
+itx_row	1	1.904	1.843	1.979	25.8	0	TW=20
+itx_unr	1	2.102	1.984	2.301	339.2	12575	TW=20
+lf_cbuf	3	0.404	0.404	0.404	2.0	256	AW=5 DW=8
+lf_edge	6	1.496	1.409	1.560	2.0	0	(none)
+lf_feed	3	1.867	1.792	1.960	12.0	951	CW=10 NBMAX=32 SLW=6
+lf_filt #1	4	1.640	1.587	1.711	14.0	154	LUMA=1 PIPE=1
+lf_filt #2	8	1.328	1.277	1.466	5.0	133	LUMA=0 PIPE=1
+lf_stream #1	1	1.969	1.896	2.150	88.0	2168	CW=10 LUMA=1 NBMAX=32 SUB=0
+lf_stream #2	2	1.845	1.799	1.926	45.9	2079	CW=10 LUMA=0 NBMAX=32 SUB=1
+lr_bconv	3	0.862	0.807	0.907	7.6	816	CW=10
+lr_bstore #1	1	0.355	0.333	0.358	0.0	9	CW=10 SUB=0
+lr_bstore #2	2	0.364	0.358	0.368	0.0	9	CW=10 SUB=1
+lr_merge	1	0.523	0.487	0.573	4.0	581	TE=4
+lr_send	4	0.390	0.385	0.402	0.0	3	(none)
+lr_sgr_ab	11	1.688	1.653	1.731	8.2	146	(none)
+lr_sgr_eng #1	1	1.944	1.905	1.980	124.0	5257	C0=2 C1=3 L=2 N=8 TW=25
+lr_sgr_eng #2	2	1.929	1.895	1.961	84.5	3681	C0=1 C1=2 L=2 N=4 TW=25
+lr_sgr_f #1	1	1.905	1.842	1.980	28.9	774	L=2 N=8
+lr_sgr_f #2	2	1.884	1.827	1.961	25.9	731	L=2 N=4
+lr_stream #1	1	1.949	1.919	1.980	245.1	8161	CW=10 LUMA=1 SG0=2 SG1=3 SUB=0
+lr_stream #2	2	1.939	1.915	1.961	169.6	6377	CW=10 LUMA=0 SG0=1 SG1=2 SUB=1
+lr_syntax	4	1.474	1.404	1.550	11.0	843	TPE=2
+lr_wiener_h #1	1	1.669	1.636	1.708	29.0	442	LUMA=1 N=8
+lr_wiener_h #2	2	1.681	1.638	1.732	19.8	354	LUMA=0 N=8
+lr_wiener_v #1	1	1.810	1.761	1.841	49.0	466	LUMA=1 N=8
+lr_wiener_v #2	2	1.792	1.751	1.822	33.4	346	LUMA=0 N=8
+mc_filt	2	2.107	2.023	2.148	376.2	17074	HW8=2
+mc_lane	1	2.107	2.023	2.148	436.5	21452	FBX=12 FBY=12 HW8=2 NBQ=4 PK10=1 PXW=15 RING=16
+mf_band	4	1.536	1.508	1.577	8.0	170	MFL2C=9 MFL2R=5
+mf_project	1	1.314	1.280	1.339	20.0	1334	OUT=8
+mi_store #1	1	1.085	1.025	1.122	4.0	392	LRC=6 LRR=6 PL=0 SLW=6 SUB=0
+mi_store #2	1	1.031	0.985	1.072	2.0	118	LRC=6 LRR=6 PL=1 SLW=6 SUB=1
+mi_store #3	1	1.058	1.024	1.154	2.0	118	LRC=6 LRR=6 PL=2 SLW=6 SUB=1
+msac	4	1.728	1.691	1.765	28.8	932	TPE=2
+mv_mem	4	0.724	0.675	0.759	4.0	430	ML2C=10
+mv_stack	4	1.764	1.736	1.791	51.2	2561	(none)
+pace_cnt	1	0.784	0.742	0.830	7.0	468	TE=4
+pal_ctx	4	0.606	0.554	0.646	0.0	0	(none)
+pal_syntax	4	1.950	1.878	2.007	17.0	1279	(none)
+pic_flush	1	1.503	1.426	1.560	51.0	4777	BUFN=4 FBX=12 FBY=12 GROUP=1 NS=11 OUTA=4 PFA=2 PK10=1 RLAT=2 SB128=1 STRIP=512
+pic_ring	1	1.339	1.307	1.396	20.1	2450	CW=10 FBX=12 NS=11 STRIP=512
+pic_slots	1	1.339	1.307	1.396	2.0	61	CW=10 NS=11 STRIP=512
+qm_rom	1	0.305	0.305	0.305	0.0	0	(defaults) *
+rec_fifo	4	1.651	1.602	1.732	16.9	1380	DEPTH=32 NBQ=4
+recon_top	1	2.154	2.075	2.301	1902.0	82989	FBX=12 FBY=12 FRAME_WIN=5 HW8=2 IP_LANES=4 ITX_LANES=2 ITX_UNROLL=1 ML2C=10 ML2R=6 NBQ=4 PK10=1 RCH2=1 REF_RING=16 SB_HOLD=16
+ref_cache	0	1.071	1.006	1.134	20.9	2272	(defaults) *
+ref_fetch	2	1.456	1.415	1.526	40.8	1796	HW8=2 PK10=1 RING=16
+reg_bus_src	1	0.445	0.374	0.483	1.0	126	(none)
+reg_tap	0	0.603	0.582	0.618	52.1	5222	(defaults) *
+rf_axi_mux	1	0.574	0.511	0.627	1.0	134	LD=6
+sb_marker	1	0.601	0.589	0.648	1.0	53	NBQ=4
+scan_rom	4	0.305	0.305	0.305	0.0	0	(none)
+seg_band	4	0.305	0.305	0.305	0.0	0	SPL2R=6 SPL2W=6
+sr_stream #1	1	1.450	1.432	1.480	49.9	2012	CW=10 NL=4
+sr_stream #2	3	1.456	1.406	1.514	27.5	1326	CW=10 NL=1
+sr_stream #3	2	1.425	1.387	1.449	35.0	1553	CW=10 NL=2
+sym_seq #1	4	0.412	0.406	0.423	3.0	294	LIT=1
+sym_seq #2	4	0.370	0.366	0.385	3.0	294	LIT=0
+tile_fetch	1	1.488	1.412	1.626	18.1	1488	BUFW=32 NL=8
+tile_syntax	4	2.226	2.151	2.276	288.8	17771	CQ_DEPTH=16384 MFL2C=9 MFL2R=5 ML2C=10 SPL2R=6 SPL2W=6 TPE=2
+warp_setup	1	2.033	1.930	2.132	40.0	1397	(none)
+warp_strip	1	1.505	1.450	1.564	7.0	81	(none)

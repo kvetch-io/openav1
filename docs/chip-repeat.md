@@ -178,6 +178,10 @@ Tried on (2026-12-31, needed ns, mean and range of the eight orders):
 | the same with three gates | 1.719 | 1.785 (1.744 .. 1.860) | SAME, 3.8 % | a loss, but under the limit |
 | `warp_setup`, cf19e1f back to e33f6ac, whose loss K60-221 found in the decoder | 2.081 (1.980 .. 2.168) | 2.553 (2.388 .. 2.664) | SLOWER, 22.7 % | yes |
 
+The figures of every module at batch 41 are in [chip-references.tsv](chip-references.tsv): mean, least and most of the eight orders, 98 rows for 81 modules (a module used with several sets of parameters has a row for each).
+A module with its submodules has the path of the slowest of them: `cdef_dir`'s 2.369 ns is also the figure of `cdef_stream`, `fc_plane` and `fc_top`. `ref_cache` and `reg_tap` ran at their own defaults: `chip_check.py` elaborates
+the decoder without `REF_CACHE=16` and without `REG_COPIES=1` (`tools/chip_params.py` reads the first of `bin/chip_synth.sh`'s two lines of options), so it finds neither there. `qm_rom`'s only parameter is a file name, which is not a number. `qm_rom`, `scan_rom` and `seg_band` are one memory each: 0.305 ns is the model's delay of a memory, not of logic.
+
 ## What it does not do
 
 - **Repeatable is not better by itself.** A change inside a module still redraws that module, by the spread above. Its order has to be chosen again (`chip_draws.py missing`), else it runs with order 0.
