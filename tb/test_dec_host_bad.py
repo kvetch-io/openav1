@@ -212,7 +212,7 @@ class Host:
         self.dut, self.ax, self.g, self.mem = dut, ax, guard, mem
         self.defs = {}
         self.nbuf = 0; self.behind = False
-        self.quit_dma = self.quit_owed = False; self.owed_at_reset = 0
+        self.quit_dma = self.quit_owed = False; self.quit_ref = 0; self.owed_at_reset = 0
         self.buf = TH.TileBuffer(mem)
         self.quit_now = False                                # the reset is on, the host has still to notice
         self.copied = 0; self.seen_err = 0; self.watch_pad = False
