@@ -63,7 +63,7 @@
 > without a head start, 10 with one picture, one with two (by less than 1 %); the worst needs 220 MHz at k = 4 (RiverBank-aom-ra-1t). Over all 176: 97, 12 and 2 late,
 > worst 276 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s). Frames above 5.5 M clocks: 24, batch 36 had 26.
 >
-> The same 176 on batches 39 and 40 (`~/ctc/uvg-u250-b39-eb990c1c` and `~/ctc/uvg-u250-b40-55fb240b`, all bit-exact, the same figures), whole frames: within 40 Mbit/s 101 are late without a head start, 11 with one picture, one with two; the worst needs 224 MHz at k = 4
+> The same 176 on batches 39 to 41 (`~/ctc/uvg-u250-b39-eb990c1c`, `uvg-u250-b40-55fb240b` and `uvg-u250-b41-eb8df9c1`, all bit-exact, the same figures), whole frames: within 40 Mbit/s 101 are late without a head start, 11 with one picture, one with two; the worst needs 224 MHz at k = 4
 > (RiverBank-aom-ra-1t). Over all 176: 109, 13 and 2 late, worst 279 MHz (FlowerKids-aom-hi-sb64, 40.6 Mbit/s).
 >
 > **What these figures leave out (2026-12-30, K60-302): the loads before a frame and the time after its last tile.** The next frame can start only when the filters are done and
