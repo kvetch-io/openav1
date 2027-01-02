@@ -229,7 +229,7 @@ pic_flush.sv	pic_flush	array	0..2	index 0..3	fl_addr[wp]	w_addr <= fl_addr[wp]; 
 pic_flush.sv	pic_flush	array	0..2	index 0..3	fl_addr[wp]	if (k_last) begin fl_addr[wp] <= w_addr + 40'(p_stride); fl_y[wp] <= w_y1; end	a plane, 0..2: the counter stops at the last one; the host's number is 0 or 2 (K60-303)
 pic_flush.sv	pic_flush	array	0..2	index 0..3	fl_y[wp]	if (k_last) begin fl_addr[wp] <= w_addr + 40'(p_stride); fl_y[wp] <= w_y1; end	a plane, 0..2: the counter stops at the last one; the host's number is 0 or 2 (K60-303)
 qm_rom.sv	qm_rom	array	0..100319	index 0..131071	mem[addr]	always_ff @(posedge clk) data <= mem[addr];	quantizer matrix level 15 is not used, and the size is the transform's
-recon_top.sv	recon_top	vector	0..55	index -8..119	ih.order_hints[8 * (int'(r) - 1) +: 8]	dd = rel_dist(ih, ih.order_hints[8 * (int'(r) - 1) +: 8], ih.order_hint);	reference 0 (intra block): computed, and not used then
+recon_top.sv	recon_top	vector	0..55	index -8..119	ih.order_hints[8 * (int'(r) - 1) +: 8]	dd = rel_dist(ih, ih.order_hints[8 * (int'(r) - 1) +: 8], ih.order_hint);	reference 0, no second reference: computed, and the weight is used by mc_filt only in mode 3, which has two (measured: chip_lockstep.py --ports, PORT_WHEN)
 recon_top.sv	recon_top	array	0..3	index -2147483648..2147483647	qdl[i]	return {qdl[i][!order], qdl[i][order]};	a loop's result, 0..3
 recon_top.sv	recon_top	array	0..3	index -2147483648..2147483647	qdl[i]	return {qdl[i][!order], qdl[i][order]};	a loop's result, 0..3
 recon_top.sv	recon_top	vector	0..13	index -2..29	ih.gm_type[2 * (int'(r) - 1) +: 2]	return ih.gm_type[2 * (int'(r) - 1) +: 2];	reference 0 (intra block): computed, and not used then
@@ -241,7 +241,7 @@ recon_top.sv	recon_top	vector	0..1727	index 40..1799	ref_planes[72 * (3 * int'(s
 recon_top.sv	recon_top	vector	0..215	index 0..255	cur_planes[72 * int'(mc_pl) +: 40]	rf_base <= cur_planes[72 * int'(mc_pl) +: 40];	a plane, 0..2
 recon_top.sv	recon_top	vector	0..215	index 40..287	cur_planes[72 * int'(mc_pl) + 40 +: 32]	rf_stride <= cur_planes[72 * int'(mc_pl) + 40 +: 32];	a plane, 0..2
 recon_top.sv	recon_top	vector	0..461	index 0..941	b.sh.obmc[BREC_X * int'(ob_k) + 51 * int'(ob_pass) +: 51]	e = b.sh.obmc[BREC_X * int'(ob_k) + 51 * int'(ob_pass) +: 51];	the neighbour number 4 is the end: computed, and not used then
-recon_top.sv	recon_top	vector	0..1007	index -144..2159	ihdr.gm_params[144 * (int'(ws_ref) - 1) +: 144]	assign ws_gm = ihdr.gm_params[144 * (int'(ws_ref) - 1) +: 144];	reference 0 (intra block): computed, and not used then
+recon_top.sv	recon_top	vector	0..1007	index -144..2159	ihdr.gm_params[144 * (int'(ws_ref) - 1) +: 144]	assign ws_gm = ihdr.gm_params[144 * (int'(ws_ref) - 1) +: 144];	reference 0: computed, and taken by warp_setup only with start && mode, which needs a reference 1..7 (measured: chip_lockstep.py --ports, PORT_WHEN)
 recon_top.sv	recon_top	array	0..7	index -2147483648..2147483647	mk_q0[lo]	mb_sum4[l] = (l < 2) ? 9'(mk_q0[lo]) + 9'(mk_q0[lo + 1]) + 9'(mk_q0[4 + lo]) + 9'(mk_q0[5 + lo])	0, 2 or 4 and at most 3 more, by the expressions above it
 recon_top.sv	recon_top	array	0..7	index -2147483648..2147483647	mk_q0[lo + 1]	mb_sum4[l] = (l < 2) ? 9'(mk_q0[lo]) + 9'(mk_q0[lo + 1]) + 9'(mk_q0[4 + lo]) + 9'(mk_q0[5 + lo])	0, 2 or 4 and at most 3 more, by the expressions above it
 recon_top.sv	recon_top	array	0..7	index -2147483648..2147483647	mk_q0[4 + lo]	mb_sum4[l] = (l < 2) ? 9'(mk_q0[lo]) + 9'(mk_q0[lo + 1]) + 9'(mk_q0[4 + lo]) + 9'(mk_q0[5 + lo])	0, 2 or 4 and at most 3 more, by the expressions above it

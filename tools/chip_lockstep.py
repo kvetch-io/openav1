@@ -86,7 +86,8 @@ NEED = 'bd8:8,bd10:12,inter:15,cfl:8,local_warp:350,obmc:400,compound:100,scaled
 # --ports: what has no ports worth a comparison, the outer dimension of a port with two unpacked ones (Verilator streams one; another such port stops the build), and ports that count only under a condition of the module's other ports
 NO_PORTS = ('sram_1r1w', 'sram_1rw', 'clk_gate', 'copy_ff', 'rst_ff')
 PORT_DIM = {('warp_strip', 'm'): 2}
-PORT_WHEN = {('warp_setup', 'gm_p'): 'start && mode'}       # recon_top reads the global parameters with reference 0 as well, where there are none (tools/open_reads.tsv)
+# recon_top reads the global parameters and the order hints with reference 0 as well, where there are none (tools/open_reads.tsv): a block without a second reference has any distance weights
+PORT_WHEN = {('warp_setup', 'gm_p'): 'start && mode', **{('mc_filt', x): "start && mode == 3'd3" for x in ('wt0', 'wt1')}, **{('mc_lane', x): "req_acc && q_mode == 3'd3" for x in ('q_wt0', 'q_wt1')}}
 PORTS = r'''// written by tools/chip_lockstep.py --ports: every change of a port on one side against the next change on the other
 #include <cstdio>
 #include <cstdlib>
@@ -128,7 +129,8 @@ def ports(w):
                 continue
             wd = int(wd or 0) + 1; i = len(names); names.append(f'{x[1]}\t{x[2]}.{p}\t{d}\t{wd}'); when = PORT_WHEN.get((x[1], p))
             n = PORT_DIM.get((x[1], p), 1); rtl.append(f'    wire [{wd - 1}:0] port_r{i};' + ''.join(f' assign port_r{i}[{wd // n * (n - j) - 1}:{wd // n * (n - 1 - j)}] = {{>>{{{x[2]}.{p}{f"[{j}]" if n > 1 else ""}}}}};' for j in range(n))); nl.append((i, (f'!({when}) ? 64' + "'d0 : " if when else '') + fold(p, wd)))
-            rt.append((i, (f'!({re.sub(r"[a-z]+", lambda q: f"{x[2]}.{q[0]}", when)}) ? 64' + "'d0 : " if when else '') + fold(f'port_r{i}', wd)))
+            there = when and re.sub(r"(?<!')\b[a-z]\w*", lambda q: f'{x[2]}.{q[0]}', when)        # the RTL's ports by their path; the letter of 3'd3 stays
+            rt.append((i, (f'!({there}) ? 64' + "'d0 : " if when else '') + fold(f'port_r{i}', wd)))
         e = m.rindex('endmodule'); parts[k] = m[:e] + '\n'.join([dpi, *block(0, 'clk', 'port_n', nl)]) + '\n' + m[e:]; rtl += block(1, f'{x[2]}.clk', f'port_n{k}', rt)
     open(f'{w}/nl.v', 'w').write(''.join(parts)); open(f'{w}/ports_names.tsv', 'w').write(''.join(f'{x}\n' for x in names)); open(f'{w}/ports.cpp', 'w').write(PORTS)
     kinds = {}
